@@ -495,7 +495,7 @@ func (a *App) decorateNode(node shared.Node, now time.Time) shared.Node {
 	// online; disconnected or heartbeat/frame stale (> nodeHeartbeatStale) is
 	// offline. Nodes with no in-process evidence (old tests / never connected)
 	// keep the legacy TTL fallback below.
-	if ev := a.NodeEvidence(node.ID); ev.Connected || !ev.LastHeartbeatAt.IsZero() {
+	if ev := a.NodeEvidence(node.ID); nodeEvidenceHasEvidence(ev) {
 		if state, _ := nodeChannelVerdict(ev, now); state == nodeChannelOnline {
 			node.Status = shared.NodeOnline
 		} else {

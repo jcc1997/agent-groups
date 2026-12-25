@@ -855,6 +855,10 @@ func (a *Adapter) sendSteer(requestID, text string) {
 }
 
 func (a *Adapter) handleCancel(in adapterproto.Inbound) {
+	if expected := strings.TrimSpace(in.ExpectedTurnID); expected != "" && a.current != expected {
+		a.emit.CancelResult(in.RequestID, true, false, "", "")
+		return
+	}
 	cancelled := a.current != "" || a.streaming
 	a.emit.CancelResult(in.RequestID, true, cancelled, "", "")
 	if cancelled {

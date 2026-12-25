@@ -355,6 +355,24 @@ func (s *agentSupervisor) sendDriver(ctx context.Context, text string, mode Mode
 	return DeliveryResult{Applied: applied, Degraded: rep.degraded, DegradeReason: rep.degradeReason}, nil
 }
 
+// cancelDriverTurn sends a conditional cancel bound to expectedTurnID; the
+// adapter checks it against its own active turn in the same serial handler.
+func (s *agentSupervisor) cancelDriverTurn(ctx context.Context, expectedTurnID string) (bool, error) {
+	rid, ch := s.addPending()
+	defer s.removePending(rid)
+	if err := s.writeDriverFrame(&adapterproto.Inbound{Type: "cancel", RequestID: rid, ExpectedTurnID: expectedTurnID}); err != nil {
+		return false, err
+	}
+	rep, err := s.waitReply(ctx, ch)
+	if err != nil {
+		return false, err
+	}
+	if !rep.ok {
+		return false, rep.err
+	}
+	return rep.cancelled, nil
+}
+
 func (s *agentSupervisor) cancelDriver(ctx context.Context) error {
 	rid, ch := s.addPending()
 	defer s.removePending(rid)

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -47,6 +48,8 @@ type fakeRuntime struct {
 	cancelHook     func(agentID string) error
 	activeTurns    map[string]bool
 	turnKnown      map[string]bool
+	turnTokens     map[string]string
+	turnCounter    int
 }
 
 type fakeSend struct {
@@ -58,7 +61,7 @@ type fakeSend struct {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, events: make(chan runtime.Event, 64), attempts: map[string]int{}, spawnCounts: map[string]int{}, spawnErrs: map[string]error{}, activeTurns: map[string]bool{}, turnKnown: map[string]bool{}}
+	return &fakeRuntime{spawns: map[string]runtime.AgentSpec{}, events: make(chan runtime.Event, 64), attempts: map[string]int{}, spawnCounts: map[string]int{}, spawnErrs: map[string]error{}, activeTurns: map[string]bool{}, turnKnown: map[string]bool{}, turnTokens: map[string]string{}}
 }
 
 func (f *fakeRuntime) setSendErr(err error) {
@@ -94,11 +97,19 @@ func (f *fakeRuntime) setSendResultHook(hook func(agentID, text string, mode run
 func (f *fakeRuntime) setActiveTurn(agentID string, active, known bool) {
 	f.mu.Lock()
 	if known {
+		if active && (!f.activeTurns[agentID] || f.turnTokens[agentID] == "") {
+			f.turnCounter++
+			f.turnTokens[agentID] = fmt.Sprintf("fake-turn-%d", f.turnCounter)
+		}
+		if !active {
+			delete(f.turnTokens, agentID)
+		}
 		f.activeTurns[agentID] = active
 		f.turnKnown[agentID] = true
 	} else {
 		delete(f.activeTurns, agentID)
 		delete(f.turnKnown, agentID)
+		delete(f.turnTokens, agentID)
 	}
 	f.mu.Unlock()
 }
@@ -110,6 +121,36 @@ func (f *fakeRuntime) ActiveTurn(agentID string) (bool, bool) {
 		return false, false
 	}
 	return f.activeTurns[agentID], true
+}
+
+func (f *fakeRuntime) ActiveTurnInfo(agentID string) (bool, string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.turnKnown[agentID] {
+		return false, "", false
+	}
+	return f.activeTurns[agentID], f.turnTokens[agentID], true
+}
+
+// CancelTurn conditionally cancels only if expectedTurnID matches the fake
+// runtime's current active turn token.
+func (f *fakeRuntime) CancelTurn(ctx context.Context, agentID, expectedTurnID string) (bool, error) {
+	f.mu.Lock()
+	current := f.turnTokens[agentID]
+	active := f.activeTurns[agentID]
+	f.mu.Unlock()
+	if !active || current == "" || current != expectedTurnID {
+		return false, nil
+	}
+	if err := f.Cancel(ctx, agentID); err != nil {
+		return false, err
+	}
+	f.mu.Lock()
+	if f.turnTokens[agentID] == expectedTurnID {
+		delete(f.turnTokens, agentID)
+	}
+	f.mu.Unlock()
+	return true, nil
 }
 
 func (f *fakeRuntime) setCancelHook(hook func(agentID string) error) {

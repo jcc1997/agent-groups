@@ -375,6 +375,32 @@ func (m *Manager) Cancel(ctx context.Context, agentID string) error {
 	return sup.cancel(ctx)
 }
 
+// CancelTurn conditionally cancels the exact active turn identified by
+// expectedTurnID. The runtime adapter compares the identity serially with its
+// own active turn; mismatch (or an already-ended turn) is a no-op returning
+// cancelled=false. Runtimes without reliable conditional cancel also return
+// false so the Hub can fall back to followup without killing a newer turn.
+func (m *Manager) CancelTurn(ctx context.Context, agentID, expectedTurnID string) (bool, error) {
+	sup := m.agent(agentID)
+	if sup == nil {
+		return false, newError(CodeAgentNotFound, false, "agent %s has no runtime", agentID)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return sup.cancelTurn(ctx, expectedTurnID)
+}
+
+// ActiveTurnInfo reports active state plus the runtime's current turn
+// identity (empty when unknown) for conditional interrupt cancellation.
+func (m *Manager) ActiveTurnInfo(agentID string) (active bool, turnID string, known bool) {
+	sup := m.agent(agentID)
+	if sup == nil {
+		return false, "", false
+	}
+	return sup.activeTurnInfo()
+}
+
 // Stop gracefully stops the agent runtime. Stopping an unknown or already
 // stopped agent is a no-op so the hub can retry shutdown safely.
 func (m *Manager) Stop(ctx context.Context, agentID string) error {

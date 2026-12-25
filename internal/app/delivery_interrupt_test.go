@@ -98,6 +98,7 @@ func TestInterruptDeliveryDataFlagSteersBusyLeaderToNiuma(t *testing.T) {
 	}
 	niumaID, officeRoom := created.Agent.ID, created.RoomID
 	setTestAgentStatus(t, env, niumaID, shared.AgentRunning)
+	env.rt.setActiveTurn(niumaID, true, true)
 
 	interruptRoomSay(t, env, leaderID, officeRoom, "stop that subtask")
 
@@ -205,6 +206,7 @@ func TestInterruptDeliveryBusySteerRejectedCancelsAndResendsFollowup(t *testing.
 	leaderID, _, leaderRoom := env.createLeader("Leader A")
 	cosID, _ := env.seedCoS()
 	setTestAgentStatus(t, env, leaderID, shared.AgentRunning)
+	env.rt.setActiveTurn(leaderID, true, true)
 
 	var calls []fakeSend
 	env.rt.setSendHook(func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error, bool) {
@@ -291,7 +293,7 @@ func TestInterruptDeliveryIdleDegradedFollowupAcceptedWithoutCancel(t *testing.T
 	}
 }
 
-func TestInterruptDeliveryBusyQueuedFollowupCancelsWithoutResend(t *testing.T) {
+func TestInterruptDeliveryBusyQueuedFollowupAcceptedWithoutCancel(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, leaderRoom := env.createLeader("Leader A")
 	cosID, _ := env.seedCoS()
@@ -314,18 +316,18 @@ func TestInterruptDeliveryBusyQueuedFollowupCancelsWithoutResend(t *testing.T) {
 	if rows[0].RequestedMode != string(runtime.ModeSteer) || rows[0].AppliedMode != string(runtime.ModeFollowup) {
 		t.Fatalf("row = requested %q applied %q, want steer/followup", rows[0].RequestedMode, rows[0].AppliedMode)
 	}
-	if env.rt.cancelCountFor(leaderID) != 1 {
-		t.Fatalf("cancel calls = %d, want 1", env.rt.cancelCountFor(leaderID))
+	if env.rt.cancelCountFor(leaderID) != 0 {
+		t.Fatalf("cancel calls = %d, want 0 (accepted followup is delivered, not cancelled)", env.rt.cancelCountFor(leaderID))
 	}
 	if len(calls) != 1 || calls[0].mode != runtime.ModeSteer {
-		t.Fatalf("send calls = %+v, want only the accepted steer followed by cancel (no resend)", calls)
+		t.Fatalf("send calls = %+v, want only the accepted steer (no cancel, no resend)", calls)
 	}
 	if sends := env.rt.sendsFor(leaderID); len(sends) != 0 {
 		t.Fatalf("unexpected followup resend after accepted queued delivery: %+v", sends)
 	}
 }
 
-func TestInterruptDeliveryCancelFailureAfterAcceptedFollowupDoesNotResend(t *testing.T) {
+func TestInterruptDeliveryAcceptedFollowupIgnoresCancelErrorAndDelivers(t *testing.T) {
 	env := newAppEnvOpts(t, func(d *Deps) {
 		d.DeliveryRetryMax = 2
 		d.DeliveryRetryBackoff = 0
@@ -347,17 +349,17 @@ func TestInterruptDeliveryCancelFailureAfterAcceptedFollowupDoesNotResend(t *tes
 		return runtime.DeliveryResult{}, nil, false
 	})
 
-	interruptRoomSay(t, env, cosID, leaderRoom, "accepted followup cancel fails")
+	interruptRoomSay(t, env, cosID, leaderRoom, "accepted followup ignores cancel")
 
-	row := waitPendingDeliveryError(t, env, leaderID, "cancel did not complete")
-	if row.RequestedMode != string(runtime.ModeSteer) || row.AppliedMode != "" {
-		t.Fatalf("pending row = requested %q applied %q, want steer/empty", row.RequestedMode, row.AppliedMode)
+	rows := waitAppliedDeliveries(t, env, leaderID, 1)
+	if rows[0].RequestedMode != string(runtime.ModeSteer) || rows[0].AppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("applied row = requested %q applied %q, want steer/followup", rows[0].RequestedMode, rows[0].AppliedMode)
 	}
 	if len(calls) != 1 || calls[0].mode != runtime.ModeSteer {
-		t.Fatalf("accepted followup was resent after cancel failure: calls=%+v", calls)
+		t.Fatalf("send calls = %+v, want single accepted steer", calls)
 	}
-	if env.rt.cancelCountFor(leaderID) < 2 {
-		t.Fatalf("cancel retries = %d, want >= 2", env.rt.cancelCountFor(leaderID))
+	if env.rt.cancelCountFor(leaderID) != 0 {
+		t.Fatalf("cancel calls = %d, want 0 for accepted followup", env.rt.cancelCountFor(leaderID))
 	}
 }
 
@@ -408,6 +410,7 @@ func TestInterruptDeliveryCancelFailureKeepsRowPendingWithError(t *testing.T) {
 	leaderID, _, leaderRoom := env.createLeader("Leader A")
 	cosID, _ := env.seedCoS()
 	setTestAgentStatus(t, env, leaderID, shared.AgentRunning)
+	env.rt.setActiveTurn(leaderID, true, true)
 
 	env.rt.setSendHook(func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error, bool) {
 		if mode == runtime.ModeSteer {
@@ -546,6 +549,7 @@ func TestInterruptDeliveryNodeModePassesMode(t *testing.T) {
 	setTestAgentStatus(t, env, leaderID, shared.AgentRunning)
 	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-"+leaderID)
 	snap.TurnActive = boolPtrFlag(true)
+	snap.TurnToken = "turn-node-reject"
 	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
 
 	interruptRoomSay(t, env, cosID, roomID, "node interrupt")
@@ -587,6 +591,7 @@ func TestInterruptDeliveryNodeModeRejectedSteerCancelsAndResendsFollowup(t *test
 	setTestAgentStatus(t, env, leaderID, shared.AgentRunning)
 	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-"+leaderID)
 	snap.TurnActive = boolPtrFlag(true)
+	snap.TurnToken = "turn-node-reject"
 	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
 
 	conn.mu.Lock()
@@ -825,7 +830,7 @@ func TestInterruptDeliveryNodeModeTurnActiveSemantics(t *testing.T) {
 				_ = json.Unmarshal(frame.Payload, &deliver)
 				ack = nodewire.Ack{
 					CommandID: frame.ID, DeliveryID: deliver.DeliveryID,
-					AppliedMode: string(runtime.ModeFollowup), Degraded: true, DegradeReason: "agent-idle",
+					AppliedMode: string(runtime.ModeFollowup), Degraded: boolPtrFlag(true), DegradeReason: "agent-idle",
 					TurnActive: boolPtrFlag(true),
 				}
 			} else {

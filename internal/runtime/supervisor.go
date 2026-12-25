@@ -58,6 +58,7 @@ type agentSupervisor struct {
 	connCh          chan struct{}
 	queued          int
 	pending         map[string]chan reply
+	currentTurnID   string
 
 	dedupeMu    sync.Mutex
 	dedupe      map[string]cachedDelivery
@@ -525,6 +526,18 @@ func (s *agentSupervisor) currentSessionID() string {
 	return s.session
 }
 
+func (s *agentSupervisor) currentTurnIDValue() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.currentTurnID
+}
+
+func (s *agentSupervisor) activeTurnInfo() (active bool, turnID string, known bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state == StateRunning, s.currentTurnID, true
+}
+
 func (s *agentSupervisor) isStopping() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -690,6 +703,31 @@ func (s *agentSupervisor) cancel(ctx context.Context) error {
 		return s.cancelFake(ctx)
 	default:
 		return s.cancelDriver(ctx)
+	}
+}
+
+// cancelTurn conditionally cancels the turn identified by expectedTurnID. The
+// adapter compares the identity in its own serial handler; mismatch is a
+// no-op (cancelled=false). Runtimes without reliable identity (dsh plugin)
+// return false without cancelling.
+func (s *agentSupervisor) cancelTurn(ctx context.Context, expectedTurnID string) (bool, error) {
+	expectedTurnID = strings.TrimSpace(expectedTurnID)
+	if expectedTurnID == "" {
+		return false, nil
+	}
+	switch s.spec.Runtime {
+	case "dsh":
+		return false, nil
+	case "fake":
+		if s.currentTurnIDValue() != expectedTurnID {
+			return false, nil
+		}
+		if err := s.cancelFake(ctx); err != nil {
+			return false, err
+		}
+		return true, nil
+	default:
+		return s.cancelDriverTurn(ctx, expectedTurnID)
 	}
 }
 
@@ -940,16 +978,22 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 	if traceparent == "" {
 		traceparent = s.currentTraceparent()
 	}
-	turnID := dataString(data, "turnId", "turn")
+	turnID := dataString(data, "turnId", "turn", "requestId")
 	if turnID == "" {
 		turnID = flatString("turnId")
 	}
 	switch normalizeEventName(name) {
 	case "turn.started":
 		s.setState(StateRunning)
+		s.mu.Lock()
+		s.currentTurnID = turnID
+		s.mu.Unlock()
 		s.emit(Event{Type: EventTurnStarted, AgentID: s.spec.AgentID, TurnID: turnID})
 	case "turn.finished":
 		s.setState(StateIdle)
+		s.mu.Lock()
+		s.currentTurnID = ""
+		s.mu.Unlock()
 		reason := dataString(data, "reason")
 		if reason == "" {
 			reason = flatString("reason")

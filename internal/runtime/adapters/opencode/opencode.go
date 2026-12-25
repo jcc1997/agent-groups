@@ -186,15 +186,20 @@ type turnState struct {
 	// idle timer until the new turn's own execution.started is observed.
 	awaitingExecutionStart bool
 	cancelRequested        bool
-	timedOut               bool
-	errCode                string
-	errMessage             string
-	errRetryable           bool
-	steers                 int
-	toolCalls              int
-	toolNames              map[string]string
-	toolStarted            map[string]bool
-	usage                  map[string]any
+	// interruptInFlight/deferred bind conditional cancel to the exact turn:
+	// no next turn is dispatched until the interrupt HTTP finishes, so a late
+	// session-level interrupt can never affect the queued T2.
+	interruptInFlight bool
+	interruptDeferred bool
+	timedOut          bool
+	errCode           string
+	errMessage        string
+	errRetryable      bool
+	steers            int
+	toolCalls         int
+	toolNames         map[string]string
+	toolStarted       map[string]bool
+	usage             map[string]any
 }
 
 type queuedSend struct {
@@ -209,6 +214,11 @@ type queuedSend struct {
 type turnTimeoutSignal struct {
 	requestID string
 	gen       uint64
+}
+
+type interruptResult struct {
+	requestID string
+	err       error
 }
 
 // Adapter is one resident per-agent OpenCode driver.
@@ -251,14 +261,15 @@ type Adapter struct {
 	sseReady     chan struct{}
 	sseReadyOnce sync.Once
 
-	cmds        chan adapterproto.Inbound
-	sseCh       chan opencodeEvent
-	sseErr      chan error
-	timeouts    chan turnTimeoutSignal
-	forceEnd    chan string
-	stopCh      chan struct{}
-	stopOnce    sync.Once
-	cleanupOnce sync.Once
+	cmds             chan adapterproto.Inbound
+	sseCh            chan opencodeEvent
+	sseErr           chan error
+	timeouts         chan turnTimeoutSignal
+	forceEnd         chan string
+	interruptResults chan interruptResult
+	stopCh           chan struct{}
+	stopOnce         sync.Once
+	cleanupOnce      sync.Once
 
 	turn     *turnState
 	queue    []queuedSend
@@ -299,22 +310,23 @@ func New(cfg Config) (*Adapter, error) {
 	}
 	transport := &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 4}
 	a := &Adapter{
-		cfg:         cfg,
-		model:       model,
-		sessionID:   sessionID,
-		resumed:     resumed,
-		turnTimeout: timeout,
-		transport:   transport,
-		httpClient:  &http.Client{Transport: transport},
-		cmds:        make(chan adapterproto.Inbound, 64),
-		sseCh:       make(chan opencodeEvent, 512),
-		sseErr:      make(chan error, 1),
-		timeouts:    make(chan turnTimeoutSignal, 1),
-		forceEnd:    make(chan string, 1),
-		stopCh:      make(chan struct{}),
-		serverDone:  make(chan struct{}),
-		sseReady:    make(chan struct{}),
-		stderrTail:  &tailBuffer{max: 16 << 10},
+		cfg:              cfg,
+		model:            model,
+		sessionID:        sessionID,
+		resumed:          resumed,
+		turnTimeout:      timeout,
+		transport:        transport,
+		httpClient:       &http.Client{Transport: transport},
+		cmds:             make(chan adapterproto.Inbound, 64),
+		sseCh:            make(chan opencodeEvent, 512),
+		sseErr:           make(chan error, 1),
+		timeouts:         make(chan turnTimeoutSignal, 1),
+		forceEnd:         make(chan string, 1),
+		interruptResults: make(chan interruptResult, 8),
+		stopCh:           make(chan struct{}),
+		serverDone:       make(chan struct{}),
+		sseReady:         make(chan struct{}),
+		stderrTail:       &tailBuffer{max: 16 << 10},
 	}
 	a.debug = (cfg.Debug != nil && *cfg.Debug) || os.Getenv("OPENCODE_ADAPTER_DEBUG") == "1"
 	return a, nil
@@ -988,6 +1000,8 @@ func (a *Adapter) loop(ctx context.Context) {
 			a.onTurnTimeout(sig)
 		case requestID := <-a.forceEnd:
 			a.onForceEnd(requestID)
+		case res := <-a.interruptResults:
+			a.onInterruptResult(res)
 		case <-ctx.Done():
 			a.shutdown()
 			return
@@ -1077,6 +1091,10 @@ func (a *Adapter) handleCancel(in adapterproto.Inbound) {
 		a.emit.CancelResult(in.RequestID, true, false, "", "")
 		return
 	}
+	if expected := strings.TrimSpace(in.ExpectedTurnID); expected != "" && a.turn.requestID != expected {
+		a.emit.CancelResult(in.RequestID, true, false, "", "")
+		return
+	}
 	a.emit.CancelResult(in.RequestID, true, true, "", "")
 	if a.turn.cancelRequested {
 		return
@@ -1144,6 +1162,11 @@ func (a *Adapter) noteTurnProgress(ev opencodeEvent) bool {
 // onForceEnd kills the server process group (the driver then exits with an
 // error so the supervisor restarts it).
 func (a *Adapter) requestInterrupt(requestID string) {
+	t := a.turn
+	if t == nil || t.requestID != requestID || t.interruptInFlight {
+		return
+	}
+	t.interruptInFlight = true
 	sid := a.sessionID
 	if a.cancelTimer == nil {
 		a.cancelTimer = time.AfterFunc(interruptGrace, func() {
@@ -1155,14 +1178,38 @@ func (a *Adapter) requestInterrupt(requestID string) {
 	}
 	go func() {
 		path := "/api/session/" + url.PathEscape(sid) + "/interrupt"
-		if _, _, err := a.doJSON(context.Background(), http.MethodPost, path, nil, interruptHTTPTimeout); err != nil {
-			a.logf("interrupt request failed: %v", err)
-			select {
-			case a.forceEnd <- requestID:
-			default:
-			}
+		_, _, err := a.doJSON(context.Background(), http.MethodPost, path, nil, interruptHTTPTimeout)
+		select {
+		case a.interruptResults <- interruptResult{requestID: requestID, err: err}:
+		case <-a.stopCh:
 		}
 	}()
+}
+
+// onInterruptResult completes the cancel HTTP coordination. The turn that was
+// being interrupted cannot be finalized/dispatch the queue until this result
+// arrives; if that turn already ended naturally, the interrupt has nothing to
+// affect and no forced server kill is needed.
+func (a *Adapter) onInterruptResult(res interruptResult) {
+	t := a.turn
+	if t == nil || t.requestID != res.requestID {
+		return
+	}
+	t.interruptInFlight = false
+	if res.err != nil {
+		a.logf("interrupt request failed: %v", res.err)
+		if t.interruptDeferred {
+			// The turn already ended naturally while the HTTP call was in
+			// flight; never kill the server / next turn for a stale interrupt.
+			a.finishTurn()
+			return
+		}
+		a.onForceEnd(res.requestID)
+		return
+	}
+	if t.interruptDeferred {
+		a.finishTurn()
+	}
 }
 
 func (a *Adapter) onForceEnd(requestID string) {
@@ -1170,7 +1217,20 @@ func (a *Adapter) onForceEnd(requestID string) {
 	if t == nil || t.requestID != requestID {
 		return
 	}
+	if t.interruptDeferred {
+		// T1 already ended naturally while the interrupt HTTP was in flight.
+		// Finish the deferred wait and dispatch the next turn without killing
+		// the resident server (a late result for T1 is ignored by requestID).
+		// A late/error HTTP timeout is treated as a failed stale interrupt.
+		a.logf("interrupt wait expired after natural turn end requestId=%s; keeping server", requestID)
+		t.interruptInFlight = false
+		t.interruptDeferred = false
+		a.finishTurn()
+		return
+	}
 	a.logf("interrupt grace expired for requestId=%s; killing opencode server", requestID)
+	t.interruptInFlight = false
+	t.interruptDeferred = false
 	a.finishTurn()
 	a.killServerNow()
 }
@@ -1256,6 +1316,16 @@ func (a *Adapter) recordTurnError(e *opencodeError) {
 func (a *Adapter) finishTurn() {
 	t := a.turn
 	if t == nil {
+		return
+	}
+	if t.interruptInFlight {
+		// Wait for the conditional interrupt HTTP to complete before emitting
+		// turn.end or starting the next queued turn.
+		t.interruptDeferred = true
+		if t.timer != nil {
+			t.timer.Stop()
+			t.timer = nil
+		}
 		return
 	}
 	if t.timer != nil {

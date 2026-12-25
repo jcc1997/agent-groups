@@ -130,6 +130,14 @@ func (a *App) updateLastErrorForStatus(ctx context.Context, agentID, status stri
 		a.recordErrorEpisode(ctx, agentID, msg, ev.ErrorCode)
 		a.log.Warn("agent runtime error", "agentId", agentID, "error", msg,
 			"errorCode", ev.ErrorCode, "retryable", ev.ErrorRetryable, "recoverable", ev.ErrorRecoverable)
+	case shared.AgentStalled:
+		// Recoverable stalls (e.g. retryable TURN_TIMEOUT) carry an explicit
+		// error detail: keep it visible as lastError (kind=timeout) without
+		// opening a terminal error episode/notice, until the next successful
+		// running/idle transition clears it.
+		if msg := strings.TrimSpace(ev.Error); msg != "" {
+			a.setLastErrorWithCode(agentID, msg, ev.ErrorCode)
+		}
 	case shared.AgentIdle, shared.AgentRunning, shared.AgentStarting:
 		a.clearLastError(agentID)
 	}

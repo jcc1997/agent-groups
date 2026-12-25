@@ -27,17 +27,15 @@ import (
 const deliveryFollowupRequestSuffix = ":followup"
 
 // interruptSendState survives retries of one sendWithRetry invocation: once a
-// steer attempt was rejected/degraded and we deliberately switched to the
-// followup fallback, later retry attempts must keep sending that followup (same
-// fallback requestId) instead of issuing another steer/cancel against a turn
-// the Hub may already have interrupted. acceptedFollowup covers the case where
-// the runtime accepted a followup queued behind an active turn and Cancel
-// failed: retries only re-issue Cancel and never resend the accepted message.
+// steer attempt was rejected and we switched to the followup fallback, later
+// retry attempts keep sending that followup (same fallback requestId) instead
+// of issuing another steer/cancel against a turn already interrupted. An
+// accepted followup (applied=followup) is never re-sent or cancelled: it is
+// recorded as delivered immediately.
 type interruptSendState struct {
 	fallback          bool
 	fallbackRequestID string
 	replaySteer       bool
-	acceptedFollowup  bool
 }
 
 // deliveryIsInterrupt classifies one delivery batch (or replayed messages) for
@@ -241,6 +239,59 @@ func interruptFallbackRequestID(requestID string) string {
 	return requestID + deliveryFollowupRequestSuffix
 }
 
+// interruptExpectedTurnID returns the runtime/adapter's current active turn
+// identity. ok=false means this runtime cannot reliably identify a turn (old
+// node, DSH plugin) -> the caller must NOT cancel, only fall back to followup.
+func (a *App) interruptExpectedTurnID(agentID string) (string, bool) {
+	if a.runtime == nil {
+		return "", false
+	}
+	type turnInfoReporter interface {
+		ActiveTurnInfo(agentID string) (active bool, turnID string, known bool)
+	}
+	r, ok := a.runtime.(turnInfoReporter)
+	if !ok {
+		return "", false
+	}
+	active, turnID, known := r.ActiveTurnInfo(agentID)
+	turnID = strings.TrimSpace(turnID)
+	if !known || !active || turnID == "" {
+		return "", false
+	}
+	return turnID, true
+}
+
+// cancelTurnForInterrupt requests a conditional cancel bound to the runtime's
+// own active turn identity. It returns (cancelled, canConditionalCancel, err).
+// can=false means the runtime cannot provide reliable conditional cancel;
+// callers must skip Cancel and deliver followup directly.
+func (a *App) cancelTurnForInterrupt(ctx context.Context, agentID string) (bool, bool, error) {
+	expected, ok := a.interruptExpectedTurnID(agentID)
+	if !ok {
+		return false, false, nil
+	}
+	return a.cancelTurnForInterruptExpected(ctx, agentID, expected)
+}
+
+func (a *App) cancelTurnForInterruptExpected(ctx context.Context, agentID, expected string) (bool, bool, error) {
+	if strings.TrimSpace(expected) == "" || a.runtime == nil {
+		return false, false, nil
+	}
+	type conditionalCanceller interface {
+		CancelTurn(ctx context.Context, agentID, expectedTurnID string) (cancelled bool, err error)
+	}
+	cc, ok := a.runtime.(conditionalCanceller)
+	if !ok {
+		return false, false, nil
+	}
+	cancelled, err := cc.CancelTurn(ctx, agentID, expected)
+	if err != nil {
+		a.log.Warn("interrupt delivery conditional cancel failed", "agentId", agentID, "turnId", expected, "error", err)
+		return false, true, err
+	}
+	return cancelled, true, nil
+}
+
 func normalizeInterruptApplied(applied, expected runtime.Mode) runtime.Mode {
 	if applied == "" {
 		return expected
@@ -254,24 +305,17 @@ func normalizeInterruptApplied(applied, expected runtime.Mode) runtime.Mode {
 //     reports UNSUPPORTED_MODE/no-active-turn falls back to followup once with a
 //     fresh requestId;
 //   - busy: try steer first; applied=steer succeeds;
-//   - applied=followup with idle degradation metadata (degraded / reason) or
-//     without an authoritative active turn: the accepted followup is already
-//     running (or unknown/queued), so treat it as delivered and NEVER Cancel;
-//   - applied=followup only when the runtime confirms an independent active turn
-//     AND did not report idle degradation: the accepted followup is queued behind
-//     that turn; Cancel it so the queued followup runs. If Cancel fails, keep the
-//     accepted followup and retry only Cancel (never resend);
-//   - busy steer rejected: cancel the active turn, then resend the same text as
-//     followup with a fresh deterministic requestId;
-//   - any cancel error is returned unchanged so the existing retry/failure
-//     classification applies and the row is never marked applied.
+//   - applied=followup (idle-degraded OR accepted/queued behind the active
+//     turn): the runtime accepted the message, so it is delivered as followup
+//     immediately — never Cancel, never resend, never pending special state;
+//   - busy steer rejected/unsupported (message NOT accepted): conditionally
+//     Cancel the exact active turn via Manager/adapter, then resend as followup
+//     with a deterministic fallback requestId. If the runtime cannot reliably
+//     identify/cancel the turn, skip Cancel and deliver followup directly;
+//   - any cancel error is returned unchanged so the row stays pending and a
+//     later retry re-evaluates from the start (the message was never accepted,
+//     so re-sending cannot duplicate it).
 func (a *App) sendInterruptAttempt(ctx context.Context, agentID, text, requestID string, seq int64, state *interruptSendState) (runtime.Mode, error) {
-	if state != nil && state.acceptedFollowup {
-		if cerr := a.cancelForInterrupt(ctx, agentID); cerr != nil {
-			return "", cerr
-		}
-		return runtime.ModeFollowup, nil
-	}
 	if state != nil && state.replaySteer {
 		fallbackID := interruptFallbackRequestID(requestID)
 		if res, ok := a.deliveryCachedResult(agentID, fallbackID); ok {
@@ -310,6 +354,10 @@ func (a *App) sendInterruptAttempt(ctx context.Context, agentID, text, requestID
 		return normalizeInterruptApplied(res.Applied, runtime.ModeFollowup), nil
 	}
 
+	// Bind any conditional cancel to the turn observed BEFORE the steer
+	// attempt: if the turn switches while the rejected steer is returning, the
+	// cancel must not target the newer turn.
+	expectedTurnID, hasExpectedTurn := a.interruptExpectedTurnID(agentID)
 	res, err := a.sendDeliverySeqModeResult(ctx, agentID, text, requestID, seq, runtime.ModeSteer)
 	if err == nil {
 		applied := normalizeInterruptApplied(res.Applied, runtime.ModeSteer)
@@ -317,25 +365,9 @@ func (a *App) sendInterruptAttempt(ctx context.Context, agentID, text, requestID
 		case runtime.ModeSteer:
 			return runtime.ModeSteer, nil
 		case runtime.ModeFollowup:
-			idleDegraded := res.Degraded || strings.TrimSpace(res.DegradeReason) != ""
-			if !confirmedActive || idleDegraded {
-				// The runtime reported an idle degradation (Claude/OpenCode/Pi/
-				// DSH when no turn was running) or we could not confirm an
-				// independent active turn. The followup either already started
-				// a new turn or its queue status is unknown: cancelling could
-				// kill the just-started turn, so accept it as delivered.
-				return runtime.ModeFollowup, nil
-			}
-			// Confirmed independent active turn + non-degraded accepted
-			// followup means the message is queued behind that turn. Cancel so
-			// the queued followup runs; adapters preserve their queue on cancel
-			// (Claude/OpenCode local queue, DSH keepInbox), so do not resend.
-			if cerr := a.cancelForInterrupt(ctx, agentID); cerr != nil {
-				if state != nil {
-					state.acceptedFollowup = true
-				}
-				return "", cerr
-			}
+			// The message was accepted by the runtime (either idle-degraded or
+			// queued behind the current turn). Treat it as delivered; this
+			// interrupt degrades to "seen after the current turn completes".
 			return runtime.ModeFollowup, nil
 		default:
 			return applied, nil
@@ -356,8 +388,14 @@ func (a *App) sendInterruptAttempt(ctx context.Context, agentID, text, requestID
 		}
 	}
 	if steerRejectedCode(code) || idleSteerUnsupportedCode(code) {
-		if cerr := a.cancelForInterrupt(ctx, agentID); cerr != nil {
+		// Message was NOT accepted. Cancel only the exact turn that rejected
+		// the steer; if the runtime cannot reliably identify/cancel it, do not
+		// cancel at all and deliver the followup directly.
+		if _, canCancel, cerr := a.cancelTurnForInterruptExpected(ctx, agentID, expectedTurnID); cerr != nil {
 			return "", cerr
+		} else if !canCancel && hasExpectedTurn {
+			// hasExpectedTurn is false when the runtime has no reliable turn
+			// identity; canCancel=false only if the runtime lacks CancelTurn.
 		}
 		return a.interruptFallbackFollowup(ctx, agentID, text, requestID, seq, state)
 	}
@@ -377,15 +415,4 @@ func (a *App) interruptFallbackFollowup(ctx context.Context, agentID, text, requ
 		return "", err
 	}
 	return normalizeInterruptApplied(res.Applied, runtime.ModeFollowup), nil
-}
-
-func (a *App) cancelForInterrupt(ctx context.Context, agentID string) error {
-	if a.runtime == nil {
-		return nil
-	}
-	if err := a.runtime.Cancel(ctx, agentID); err != nil {
-		a.log.Warn("interrupt delivery cancel failed", "agentId", agentID, "error", err)
-		return err
-	}
-	return nil
 }

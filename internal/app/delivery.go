@@ -537,7 +537,9 @@ func (a *App) sendWithRetryInterrupt(ctx context.Context, agentID, text, request
 		}
 		// Transport-class errors keep the row pending with last_error (never
 		// failed, no delivery.failed, no cursor advance). Terminal errors are
-		// finalised `failed` by the caller after this returns.
+		// finalised `failed` by the caller after this returns. An accepted
+		// followup persists its real applied mode=followup so replay never
+		// mistakes it for an unapplied steer row.
 		_ = a.store.UpdateDelivery(ctx, requestID, shared.DeliveryPending, "", false, lastErr.Error())
 		if a.deliveryErrorTerminal(ctx, agentID, lastErr) {
 			return "", lastErr
