@@ -17,7 +17,7 @@ export type BoardViewKind = 'board' | 'chat'
 
 export type Route =
   | { name: 'leaders' }
-  | { name: 'leader'; leaderId: string; room: RoomKind; acceptanceRoomId?: string; thread?: string }
+  | { name: 'leader'; leaderId: string; room: RoomKind; acceptanceRoomId?: string; thread?: string; hash?: string }
   | { name: 'leader-config'; leaderId: string }
   | { name: 'acceptances' }
   | { name: 'cos' }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { ComposerPayload, ComposerToken, CoS } from '../types'
 import type { LeaderMessage } from '../lib/leaderView'
 import type { ReferenceCard } from '../lib/referenceCards'
@@ -23,8 +23,13 @@ const props = defineProps<{
   error?: string
   skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
   hasEarlier?: boolean
+  hasLater?: boolean
   loadingEarlier?: boolean
+  loadingLater?: boolean
+  /** First unread seq from this open's newest-page response (0: none). */
+  unreadFromSeq?: number
   onLoadEarlier?: () => void
+  onLoadLater?: () => void
   onRetry?: () => void
   onRetryMessage?: (localId: string) => void
   onDeleteMessage?: (localId: string) => void
@@ -58,9 +63,11 @@ const visibleMessages = computed(() =>
 const bodyRef = ref<HTMLElement | null>(null)
 const {
   atBottom,
+  pendingNew,
   hasNewMessages,
   scrollToBottom,
   onScroll,
+  syncScrollPosition,
   resetToBottom,
 } = useChatScroll({
   el: bodyRef,
@@ -69,6 +76,68 @@ const {
   hasEarlier: () => Boolean(props.hasEarlier),
   loadingEarlier: () => Boolean(props.loadingEarlier),
   loadEarlier: () => props.onLoadEarlier?.(),
+})
+
+/** First visible message at/after unreadFromSeq: the divider sits above it. */
+const firstUnreadId = computed(() => {
+  const from = props.unreadFromSeq ?? 0
+  if (from <= 0) return ''
+  const found = visibleMessages.value.find((message) => (message.seq ?? 0) >= from && (message.seq ?? 0) > 0)
+  return found?.id ?? ''
+})
+
+let anchoredUnreadKey = ''
+async function scrollToFirstUnread(): Promise<void> {
+  const from = props.unreadFromSeq ?? 0
+  if (from <= 0) {
+    anchoredUnreadKey = ''
+    return
+  }
+  const id = firstUnreadId.value
+  if (!id) return
+  const key = `${props.roomId || props.cos.id}:${from}:${id}`
+  if (anchoredUnreadKey === key) return
+  await nextTick()
+  await nextTick()
+  const node = bodyRef.value
+  if (!node) return
+  const target =
+    (node.querySelector('[data-testid="new-messages-divider"]') as HTMLElement | null) ??
+    (node.querySelector(`[data-message-id="${id}"]`) as HTMLElement | null)
+  if (!target) return
+  anchoredUnreadKey = key
+  if (typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ block: 'start' })
+  } else {
+    node.scrollTop = Math.max(0, target.offsetTop - 8)
+  }
+  // Keep the reader's "not at bottom" state in sync after the jump without
+  // firing the near-top earlier-page request.
+  syncScrollPosition()
+}
+
+function onNewMessagesClick(): void {
+  scrollToBottom()
+  if (props.hasLater && !props.loadingLater) props.onLoadLater?.()
+}
+
+watch(
+  [() => visibleMessages.value.length, () => props.unreadFromSeq, firstUnreadId, () => props.roomId],
+  () => {
+    void scrollToFirstUnread()
+  },
+  { immediate: true, flush: 'post' },
+)
+
+watch(
+  () => props.roomId,
+  () => {
+    anchoredUnreadKey = ''
+  },
+)
+
+onMounted(() => {
+  void scrollToFirstUnread()
 })
 
 const composerTokenSources = computed(() => [
@@ -157,7 +226,15 @@ watch(
         >{{ props.loadingEarlier ? '加载中…' : '加载更早的消息' }}</button>
         <div class="timeline boss-timeline">
           <template v-for="message in visibleMessages" :key="message.id">
+            <div
+              v-if="firstUnreadId === message.id"
+              class="new-messages-divider"
+              data-testid="new-messages-divider"
+              role="separator"
+            >新消息</div>
             <MessageBubble
+              :id="'msg-' + message.id"
+              :message-id="message.id"
               :name="message.name"
               :seed="message.from === 'boss' ? '你' : message.from === 'cos' ? 'cos' : message.name"
               :role="message.from === 'boss' ? 'Boss' : message.from === 'cos' ? 'CoS' : ''"
@@ -193,14 +270,22 @@ watch(
             <span><b>{{ props.cos.name }}</b> 正在整理…</span>
           </div>
         </div>
+        <button
+          v-if="props.hasLater"
+          type="button"
+          class="boss-load-later"
+          data-testid="load-later"
+          :disabled="props.loadingLater"
+          @click="props.onLoadLater?.()"
+        >{{ props.loadingLater ? '加载中…' : '加载更多消息' }}</button>
       </div>
       <button
         v-if="hasNewMessages"
         type="button"
         class="new-messages-pill"
         data-testid="new-messages"
-        @click="scrollToBottom"
-      >有新消息 ↓</button>
+        @click="onNewMessagesClick"
+      >{{ pendingNew }} 条新消息 ↓</button>
     </div>
 
     <div class="boss-room-composer">
@@ -236,6 +321,37 @@ watch(
 </template>
 
 <style scoped>
+.new-messages-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  color: var(--copper);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: .04em;
+}
+.new-messages-divider::before,
+.new-messages-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--hair-strong);
+}
+.boss-load-later {
+  display: block;
+  margin: var(--space-2) auto 0;
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+  padding: var(--space-0-5) var(--space-2-5);
+  cursor: pointer;
+}
+.boss-load-later:hover:not(:disabled) { border-color: var(--ink-2); color: var(--ink); }
+.boss-load-later:disabled { opacity: .5; cursor: default; }
 .boss-room-loading { display: grid; gap: var(--space-2); padding: var(--space-4) 0; }
 .boss-room-empty { margin: var(--space-6) 0; font-size: 11px; color: var(--muted); }
 .boss-load-earlier {

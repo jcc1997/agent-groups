@@ -367,6 +367,7 @@ function baseMessageFields(chat: ChatMessage, ctx: MessageViewContext, all: Chat
     errorText: chat.errorText,
     authorId: chat.author,
     kind: chat.kind,
+    seq: chat.seq,
     threadRootId: chat.threadRootId,
     decision,
     decisionNote: note,

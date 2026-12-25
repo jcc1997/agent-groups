@@ -51,13 +51,22 @@ function envelope(data: unknown): Response {
   } as unknown as Response
 }
 
-/** In-memory Hub: GET messages honours afterSeq/limit like the real handler. */
+/** In-memory Hub: GET messages honours afterSeq/beforeSeq/limit like T7. */
 function hub(all: HubRow[]) {
   return vi.fn(async (url: string) => {
     const parsed = new URL(url, 'http://localhost')
-    const afterSeq = Number(parsed.searchParams.get('afterSeq') ?? 0)
+    const afterRaw = parsed.searchParams.get('afterSeq')
+    const beforeRaw = parsed.searchParams.get('beforeSeq')
     const limit = Number(parsed.searchParams.get('limit') ?? 50)
-    const page = all.filter((message) => message.seq > afterSeq).slice(0, limit)
+    let page: HubRow[]
+    if (beforeRaw !== null) {
+      page = all.filter((message) => message.seq < Number(beforeRaw)).slice(-limit)
+    } else if (afterRaw !== null && Number(afterRaw) > 0) {
+      page = all.filter((message) => message.seq > Number(afterRaw)).slice(0, limit)
+    } else {
+      // No position: the newest page (T7 first-screen contract).
+      page = all.slice(-limit)
+    }
     return envelope({ messages: page, latestSeq: all.at(-1)?.seq ?? 0 })
   })
 }
@@ -106,7 +115,7 @@ describe('boss room message sync across the page boundary', () => {
       rooms.applyIncomingMessage({ roomId: 'room-1', message: row(seq) })
     }
 
-    resolveFetch(envelope({ messages: rows(1, 100), latestSeq: 107 }))
+    resolveFetch(envelope({ messages: rows(8, 107), latestSeq: 107 }))
     await loading
 
     const seqs = rooms.messagesOf('room-1').map((message) => message.seq)
@@ -164,18 +173,27 @@ describe('older history stays reachable after opening a long room', () => {
   it('keeps SSE increments that arrive while earlier messages load and leaves the cursor at the max loaded seq', async () => {
     let releaseBackfill!: () => void
     let held = false
+    const all = rows(1, 250)
     const fetchMock = vi.fn((url: string) => {
       const parsed = new URL(url, 'http://localhost')
-      const afterSeq = Number(parsed.searchParams.get('afterSeq') ?? 0)
+      const afterRaw = parsed.searchParams.get('afterSeq')
+      const beforeRaw = parsed.searchParams.get('beforeSeq')
       const limit = Number(parsed.searchParams.get('limit') ?? 50)
-      if (limit === 10 && !held) {
+      if (beforeRaw !== null && !held) {
         // Hold the first scroll-up page so a live message can land mid-flight.
         held = true
         return new Promise<Response>((resolve) => {
-          releaseBackfill = () => resolve(envelope({ messages: rows(141, 150), latestSeq: 250 }))
+          releaseBackfill = () => resolve(envelope({ messages: rows(101, 150), latestSeq: 250 }))
         })
       }
-      const page = rows(1, 250).filter((message) => message.seq > afterSeq).slice(0, limit)
+      let page: HubRow[]
+      if (beforeRaw !== null) {
+        page = all.filter((message) => message.seq < Number(beforeRaw)).slice(-limit)
+      } else if (afterRaw !== null && Number(afterRaw) > 0) {
+        page = all.filter((message) => message.seq > Number(afterRaw)).slice(0, limit)
+      } else {
+        page = all.slice(-limit)
+      }
       return Promise.resolve(envelope({ messages: page, latestSeq: 250 }))
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -209,12 +227,12 @@ describe('older history stays reachable after opening a long room', () => {
 })
 
 /**
- * Chat pagination (req_20261217T140447_1219716b): a room opens on the newest
- * ~20 messages and each scroll-up page adds 10 more, in order, without
- * duplicates or losses, while live SSE messages keep merging in.
+ * Chat pagination: a room opens on the newest 50 messages (T7) and each
+ * scroll-up page adds 50 more via beforeSeq, in order, without duplicates or
+ * losses, while live SSE messages keep merging in.
  */
 describe('chat pagination: newest window and scroll-up pages', () => {
-  it('opens a long room on its newest twenty messages by default', async () => {
+  it('opens a long room on its newest fifty messages by default', async () => {
     const fetchMock = hub(rows(1, 250))
     vi.stubGlobal('fetch', fetchMock)
     const rooms = useRoomsStore()
@@ -223,12 +241,12 @@ describe('chat pagination: newest window and scroll-up pages', () => {
     await rooms.loadMessages('room-1')
 
     expect(rooms.messagesOf('room-1').map((message) => message.seq)).toEqual(
-      rows(231, 250).map((message) => message.seq),
+      rows(201, 250).map((message) => message.seq),
     )
     expect(rooms.hasEarlierMessages('room-1')).toBe(true)
   })
 
-  it('adds exactly ten earlier messages per scroll-up call, in order and without duplicates', async () => {
+  it('adds exactly fifty earlier messages per scroll-up call, in order and without duplicates', async () => {
     const fetchMock = hub(rows(1, 250))
     vi.stubGlobal('fetch', fetchMock)
     const rooms = useRoomsStore()
@@ -238,12 +256,12 @@ describe('chat pagination: newest window and scroll-up pages', () => {
 
     await rooms.loadEarlier('room-1')
     expect(rooms.messagesOf('room-1').map((message) => message.seq)).toEqual(
-      rows(221, 250).map((message) => message.seq),
+      rows(151, 250).map((message) => message.seq),
     )
 
     await rooms.loadEarlier('room-1')
     const seqs = rooms.messagesOf('room-1').map((message) => message.seq)
-    expect(seqs).toEqual(rows(211, 250).map((message) => message.seq))
+    expect(seqs).toEqual(rows(101, 250).map((message) => message.seq))
     expect(new Set(seqs).size).toBe(seqs.length)
   })
 })
