@@ -49,18 +49,18 @@ const (
 	// node-local temp file the Hub points at.
 	fakeScriptMaxResultBytes = 8 << 20
 
-	// fakeScriptSecretaryRole is today's role code for the chief-of-staff
+	// fakeScriptCoSRole is today's role code for the chief-of-staff
 	// agent; the script key for it is fakeScriptChiefKey. Rename in one place
 	// when the role is renamed to CoS.
-	fakeScriptSecretaryRole = "secretary"
-	fakeScriptChiefKey      = "CoS"
+	fakeScriptCoSRole  = "cos"
+	fakeScriptChiefKey = "CoS"
 )
 
 // fakeScriptAgentKey is the single mapping from an agent identity to the
 // script key: the chief-of-staff role is always spoken of as "CoS", everyone
 // else uses their display name.
 func fakeScriptAgentKey(role, displayName string) string {
-	if strings.TrimSpace(role) == fakeScriptSecretaryRole {
+	if strings.TrimSpace(role) == fakeScriptCoSRole {
 		return fakeScriptChiefKey
 	}
 	return strings.TrimSpace(displayName)

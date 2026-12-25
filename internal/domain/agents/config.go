@@ -13,9 +13,9 @@ import (
 var skillsFS embed.FS
 
 // BuiltinSkills lists the M10 built-in skill ids (boss-confirmed list, 2026-12-17;
-// M10 adds `project-playbook`; `requirement-design` retired in favour of
+// M10 adds `project-playbook`; `issue-design` retired in favour of
 // `task-framing`), in the fixed order used by the UI/config. `boss-alignment`,
-// `team-roles`, `secretary-duty`, `git-workflow` and `requirement-design` are
+// `team-roles`, `cos-duty`, `git-workflow` and `issue-design` are
 // retired (their platform rows are cleaned up by the sqlite seed).
 var BuiltinSkills = []string{
 	"platform-model",
@@ -65,7 +65,7 @@ type Config struct {
 	Model    string `json:"model,omitempty"`
 	Provider string `json:"provider,omitempty"`
 	// PermissionMode is the runtime tool-permission mode: workspace-write
-	// (default for secretary: shell asks/denied), danger-full-access (leader /
+	// (default for cos: shell asks/denied), danger-full-access (leader /
 	// niuma default: full tools, no per-call approval), read-only.
 	PermissionMode string `json:"permissionMode,omitempty"`
 	RoleTemplate   string `json:"roleTemplate,omitempty"`
@@ -298,7 +298,7 @@ func platformDefaults(role string) Effective {
 	// working for it) must be able to do real work — shell, git clone, tests —
 	// without per-call approval. The old implicit default (manager's
 	// workspace-write) denied shell and blocked the first self-bootstrap step.
-	// Secretary stays on the tighter workspace-write mode.
+	// CoS stays on the tighter workspace-write mode.
 	pm := "workspace-write"
 	if role == shared.RoleLeader || role == shared.RoleNiuma {
 		pm = "danger-full-access"

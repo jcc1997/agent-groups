@@ -24,15 +24,15 @@ var promptFS embed.FS
 
 // PromptVersion identifies the fixed-layer wording/assembly contract (bump when
 // PlatformIntro / CollaborationWorkflow / HardRules / assembly changes).
-const PromptVersion = "prompt-v8"
+const PromptVersion = "prompt-v9"
 
 // DefaultLeaderTemplateID is the builtin leader persona template used when a
 // new leader has neither an explicit prompt nor a chosen persona template.
 var DefaultLeaderTemplateID = "leader-design-veteran"
 
 const (
-	DefaultSecretaryTemplateID = "secretary-default"
-	DefaultNiumaTemplateID     = "niuma-default"
+	DefaultCoSTemplateID   = "cos-default"
+	DefaultNiumaTemplateID = "niuma-default"
 )
 
 // PersonaSeed is one builtin persona template embedded in the binary. The
@@ -100,7 +100,7 @@ func loadPersonaSeeds() []PersonaSeed {
 }
 
 // PersonaSeeds returns the builtin persona templates in manifest order (3
-// leader templates followed by the default secretary and niuma personas).
+// leader templates followed by the default cos and niuma personas).
 // Callers receive a copy they may modify.
 func PersonaSeeds() []PersonaSeed {
 	src := loadPersonaSeeds()
@@ -140,9 +140,9 @@ func DefaultLeaderPersona() string {
 	return defaultPersonaForRole(shared.RoleLeader, DefaultLeaderTemplateID)
 }
 
-// DefaultSecretaryPersona is the embedded default secretary persona.
-func DefaultSecretaryPersona() string {
-	return defaultPersonaForRole(shared.RoleSecretary, DefaultSecretaryTemplateID)
+// DefaultCoSPersona is the embedded default cos persona.
+func DefaultCoSPersona() string {
+	return defaultPersonaForRole(shared.RoleCoS, DefaultCoSTemplateID)
 }
 
 // DefaultNiumaPersona is the embedded default niuma persona.
@@ -154,7 +154,7 @@ func DefaultNiumaPersona() string {
 func PlatformIntro() string { return promptBody("prompts/platform-intro.md") }
 
 // CollaborationWorkflow is the fixed L0 collaboration contract shared by every
-// role (brief / leader through niuma / secretary duties / leader rollup).
+// role (brief / leader through niuma / cos duties / leader rollup).
 func CollaborationWorkflow() string { return promptBody("prompts/collaboration-workflow.md") }
 
 // HardRules is the fixed L1 execution boundary (tool truth/identity/no_reply).

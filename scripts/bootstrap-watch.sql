@@ -8,7 +8,7 @@ WITH notes AS (
          t.id AS task, t.status AS state, a.status AS agent,
          CAST((julianday('now') - max(julianday(t.updated_at),
               coalesce(notes.last_note, 0))) * 1440 AS INTEGER) AS quiet_minutes
-  FROM tasks t JOIN requirements r ON r.id = t.requirement_id
+  FROM tasks t JOIN issues r ON r.id = t.issue_id
   LEFT JOIN agents a ON a.id = t.owner_agent_id
   LEFT JOIN notes ON notes.task_id = t.id
   WHERE r.project_id = :project AND t.status IN ('in_progress','blocked')

@@ -18,16 +18,16 @@ import (
 // H1 acceptance closure: the Boss pending-acceptance read model plus explicit
 // reject / withdraw / supersede outcomes. Existing approval/reject decisions
 // through the room card stay in place; these paths reuse the same acceptance
-// card / room / requirement rows and write audit rows in the same transaction.
+// card / room / issue rows and write audit rows in the same transaction.
 
 // ----- Boss pending-acceptance read model -----
 
-// BossAcceptanceList implements GET /api/v1/acceptances?status=&requirementId=.
+// BossAcceptanceList implements GET /api/v1/acceptances?status=&issueId=.
 // Every flag is derived at read time from current rows; listing never mutates
-// historical acceptances, requirements or rooms.
-func (a *App) BossAcceptanceList(ctx context.Context, status, requirementID string) (shared.AcceptanceList, error) {
+// historical acceptances, issues or rooms.
+func (a *App) BossAcceptanceList(ctx context.Context, status, issueID string) (shared.AcceptanceList, error) {
 	status = strings.TrimSpace(status)
-	requirementID = strings.TrimSpace(requirementID)
+	issueID = strings.TrimSpace(issueID)
 	if status != "" && !shared.ValidAcceptanceStatus(status) {
 		return shared.AcceptanceList{}, shared.BadArg("status must be one of submitted, accepted, rejected, withdrawn, superseded")
 	}
@@ -46,34 +46,34 @@ func (a *App) BossAcceptanceList(ctx context.Context, status, requirementID stri
 
 	now := time.Now().UTC()
 	var loadErr error
-	reqCache := map[string]shared.Requirement{}
+	reqCache := map[string]shared.Issue{}
 	reqMiss := map[string]bool{}
 	projCache := map[string]shared.Project{}
 	projMiss := map[string]bool{}
 	roomCache := map[string]shared.Room{}
 	roomMiss := map[string]bool{}
-	reqListCache := map[string][]shared.Requirement{}
+	reqListCache := map[string][]shared.Issue{}
 
-	getReq := func(id string) (shared.Requirement, bool) {
+	getReq := func(id string) (shared.Issue, bool) {
 		if id == "" {
-			return shared.Requirement{}, false
+			return shared.Issue{}, false
 		}
 		if r, ok := reqCache[id]; ok {
 			return r, true
 		}
 		if reqMiss[id] {
-			return shared.Requirement{}, false
+			return shared.Issue{}, false
 		}
-		r, found, gerr := a.store.GetRequirement(ctx, id)
+		r, found, gerr := a.store.GetIssue(ctx, id)
 		if gerr != nil {
 			if loadErr == nil {
 				loadErr = internal(gerr)
 			}
-			return shared.Requirement{}, false
+			return shared.Issue{}, false
 		}
 		if !found {
 			reqMiss[id] = true
-			return shared.Requirement{}, false
+			return shared.Issue{}, false
 		}
 		reqCache[id] = r
 		return r, true
@@ -126,14 +126,14 @@ func (a *App) BossAcceptanceList(ctx context.Context, status, requirementID stri
 		roomCache[id] = r
 		return r, true
 	}
-	getProjectReqs := func(projectID string) []shared.Requirement {
+	getProjectReqs := func(projectID string) []shared.Issue {
 		if projectID == "" {
 			return nil
 		}
 		if list, ok := reqListCache[projectID]; ok {
 			return list
 		}
-		list, gerr := a.store.ListRequirements(ctx, projectID)
+		list, gerr := a.store.ListIssues(ctx, projectID)
 		if gerr != nil {
 			if loadErr == nil {
 				loadErr = internal(gerr)
@@ -147,7 +147,7 @@ func (a *App) BossAcceptanceList(ctx context.Context, status, requirementID stri
 	records := make([]*acceptanceQueueRecord, 0, len(all))
 	for _, acc := range all {
 		rec := &acceptanceQueueRecord{acc: acc}
-		rec.req, rec.reqFound = getReq(acc.RequirementID)
+		rec.req, rec.reqFound = getReq(acc.IssueID)
 
 		summary := strings.TrimSpace(acc.Summary)
 		branch := strings.TrimSpace(acc.Branch)
@@ -180,12 +180,12 @@ func (a *App) BossAcceptanceList(ctx context.Context, status, requirementID stri
 		rec.signals = signals
 		rec.evidence = evidence
 
-		requirementIDs := acc.AllRequirementIDs()
+		issueIDs := acc.AllIssueIDs()
 		item := shared.AcceptanceListItem{
 			ID:                  acc.ID,
-			RequirementID:       acc.RequirementID,
-			RequirementIDs:      requirementIDs,
-			RequirementStatus:   "missing",
+			IssueID:             acc.IssueID,
+			IssueIDs:            issueIDs,
+			IssueStatus:         "missing",
 			Round:               acc.Round,
 			LeaderID:            acc.LeaderID,
 			LeaderName:          acc.LeaderID,
@@ -209,16 +209,16 @@ func (a *App) BossAcceptanceList(ctx context.Context, status, requirementID stri
 			SupersedeCandidates: []string{},
 		}
 		if rec.reqFound {
-			item.RequirementTitle = rec.req.Title
-			item.RequirementStatus = rec.req.Status
+			item.IssueTitle = rec.req.Title
+			item.IssueStatus = rec.req.Status
 			item.ProjectID = rec.req.ProjectID
 			if proj, ok := getProject(rec.req.ProjectID); ok {
 				item.ProjectName = proj.Name
 			}
 		}
-		for _, rid := range requirementIDs {
+		for _, rid := range issueIDs {
 			if req, ok := getReq(rid); ok {
-				item.RequirementTitles = append(item.RequirementTitles, req.Title)
+				item.IssueTitles = append(item.IssueTitles, req.Title)
 			}
 		}
 		if ag, ok := agentsByID[acc.LeaderID]; ok {
@@ -289,7 +289,7 @@ func (a *App) BossAcceptanceList(ctx context.Context, status, requirementID stri
 		candidates := []string{}
 		seenCandidate := map[string]bool{}
 		addCandidate := func(id string) {
-			if id == "" || acceptanceHasRequirement(rec.acc, id) || seenCandidate[id] {
+			if id == "" || acceptanceHasIssue(rec.acc, id) || seenCandidate[id] {
 				return
 			}
 			seenCandidate[id] = true
@@ -312,7 +312,7 @@ func (a *App) BossAcceptanceList(ctx context.Context, status, requirementID stri
 			sameBranch := strings.TrimSpace(peer.item.Branch) != "" &&
 				strings.TrimSpace(peer.item.Branch) == strings.TrimSpace(item.Branch)
 			if sameBranch || acceptanceChangesOverlap(rec.signals, peer.signals) {
-				addCandidate(peer.acc.RequirementID)
+				addCandidate(peer.acc.IssueID)
 			}
 		}
 		if rec.reqFound {
@@ -320,7 +320,7 @@ func (a *App) BossAcceptanceList(ctx context.Context, status, requirementID stri
 				if cand.ID == rec.req.ID || seenCandidate[cand.ID] {
 					continue
 				}
-				if cand.Status == shared.RequirementCancelled {
+				if cand.Status == shared.IssueCancelled {
 					continue
 				}
 				if cand.CreatedAt <= rec.req.CreatedAt {
@@ -338,9 +338,9 @@ func (a *App) BossAcceptanceList(ctx context.Context, status, requirementID stri
 		}
 
 		stale := false
-		for _, rid := range item.RequirementIDs {
+		for _, rid := range item.IssueIDs {
 			linked, ok := getReq(rid)
-			if !ok || work.RequirementClosed(linked.Status) {
+			if !ok || work.IssueClosed(linked.Status) {
 				stale = true
 				break
 			}
@@ -365,7 +365,7 @@ func (a *App) BossAcceptanceList(ctx context.Context, status, requirementID stri
 		if status != "" && rec.acc.Status != status {
 			continue
 		}
-		if requirementID != "" && !acceptanceHasRequirement(rec.acc, requirementID) {
+		if issueID != "" && !acceptanceHasIssue(rec.acc, issueID) {
 			continue
 		}
 		out = append(out, rec.item)
@@ -399,7 +399,7 @@ func (a *App) BossAcceptanceAudits(ctx context.Context, acceptanceID string, lim
 type acceptanceQueueRecord struct {
 	acc            shared.Acceptance
 	item           shared.AcceptanceListItem
-	req            shared.Requirement
+	req            shared.Issue
 	reqFound       bool
 	submittedAt    time.Time
 	hasSubmittedAt bool
@@ -730,11 +730,11 @@ func (a *App) BossSupersedeAcceptance(ctx context.Context, acceptanceID string, 
 
 // BossApproveAcceptance implements POST /api/v1/acceptances/{id}/approve.
 // It resolves a submitted acceptance directly (acceptance card -> accepted,
-// requirement -> accepted + closed) without requiring an acceptance room or a
+// issue -> accepted + closed) without requiring an acceptance room or a
 // live leader/member row: a legacy orphan card whose leader is missing or whose
 // room row is gone can still be approved. The semantics mirror the existing
 // card/room approval path: linked open tasks converge to done through
-// convergeRequirementTasksTx, an open acceptance room (if any) closes and
+// convergeIssueTasksTx, an open acceptance room (if any) closes and
 // sites roll back, the leader inbox gets the same acceptance.resolved notice
 // when the leader still exists, acceptance knowledge is written, and a
 // `decision` audit with outcome=accepted is recorded. Replaying an already
@@ -760,7 +760,7 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 
 	var (
 		updatedAcc  shared.Acceptance
-		updatedReq  shared.Requirement
+		updatedReq  shared.Issue
 		updatedRoom *shared.Room
 		project     shared.Project
 		roomClosed  bool
@@ -783,7 +783,7 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 		if current.Status != shared.AcceptanceSubmitted {
 			return shared.Conflict("acceptance is already " + current.Status)
 		}
-		reqs, rerr := a.acceptanceLinkedRequirements(ctx, q, current)
+		reqs, rerr := a.acceptanceLinkedIssues(ctx, q, current)
 		if rerr != nil {
 			return rerr
 		}
@@ -795,17 +795,17 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 		}
 
 		now := nowString()
-		// LEAD-08: acceptance cards are subordinate to the requirement state
-		// machine. A leftover submitted card on a terminal requirement is
+		// LEAD-08: acceptance cards are subordinate to the issue state
+		// machine. A leftover submitted card on a terminal issue is
 		// refused and closed as superseded: approving it would resurrect the
-		// requirement to accepted and rewrite closedAt. n:1 cards are guarded
-		// on every linked requirement.
+		// issue to accepted and rewrite closedAt. n:1 cards are guarded
+		// on every linked issue.
 		for _, linked := range reqs {
-			if !work.RequirementClosed(linked.Status) {
+			if !work.IssueClosed(linked.Status) {
 				continue
 			}
 			card, room, rb, ferr := a.finalizeAcceptanceTx(ctx, q, current, linked, shared.BossMemberID,
-				"requirement is already "+linked.Status, "acceptance.approve", now)
+				"issue is already "+linked.Status, "acceptance.approve", now)
 			if ferr != nil {
 				return ferr
 			}
@@ -814,8 +814,8 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 				terminalFin.rooms = append(terminalFin.rooms, *room)
 			}
 			terminalFin.changes = append(terminalFin.changes, rb...)
-			terminalErr = shared.Conflict("requirement is already closed or accepted").
-				WithHint("the acceptance card was superseded; a terminal requirement cannot be approved")
+			terminalErr = shared.Conflict("issue is already closed or accepted").
+				WithHint("the acceptance card was superseded; a terminal issue cannot be approved")
 			return nil
 		}
 		oldReqStatus := req.Status
@@ -825,8 +825,8 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 		current.Status = shared.AcceptanceAccepted
 		current.ResolvedAt = now
 		// Accepting converges still-open linked tasks of every linked
-		// requirement in the same transaction (H2 invariant).
-		updatedReqs, uerr := a.applyAcceptanceRequirementsTx(ctx, q, current, reqs, shared.AcceptanceAccepted, shared.BossMemberID, now)
+		// issue in the same transaction (H2 invariant).
+		updatedReqs, uerr := a.applyAcceptanceIssuesTx(ctx, q, current, reqs, shared.AcceptanceAccepted, shared.BossMemberID, now)
 		if uerr != nil {
 			return uerr
 		}
@@ -861,20 +861,20 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 		}
 
 		detail := map[string]any{
-			"acceptanceId":              current.ID,
-			"requirementId":             req.ID,
-			"requirementIds":            current.AllRequirementIDs(),
-			"roomId":                    current.RoomID,
-			"round":                     current.Round,
-			"reason":                    note,
-			"outcome":                   shared.AcceptanceAccepted,
-			"status":                    shared.AcceptanceAccepted,
-			"previousStatus":            shared.AcceptanceSubmitted,
-			"requirementStatus":         req.Status,
-			"previousRequirementStatus": oldReqStatus,
-			"decision":                  shared.DecisionApproved,
-			"cardKind":                  shared.CardAcceptance,
-			"refMessageId":              current.ID,
+			"acceptanceId":        current.ID,
+			"issueId":             req.ID,
+			"issueIds":            current.AllIssueIDs(),
+			"roomId":              current.RoomID,
+			"round":               current.Round,
+			"reason":              note,
+			"outcome":             shared.AcceptanceAccepted,
+			"status":              shared.AcceptanceAccepted,
+			"previousStatus":      shared.AcceptanceSubmitted,
+			"issueStatus":         req.Status,
+			"previousIssueStatus": oldReqStatus,
+			"decision":            shared.DecisionApproved,
+			"cardKind":            shared.CardAcceptance,
+			"refMessageId":        current.ID,
 		}
 		if aerr := a.auditWith(ctx, q, shared.BossMemberID, "decision", current.ID, current.RoomID, current.ID, detail); aerr != nil {
 			return aerr
@@ -915,13 +915,13 @@ func (a *App) BossApproveAcceptance(ctx context.Context, acceptanceID string, in
 }
 
 // SupersedeAcceptance resolves a submitted acceptance as superseded. Allowed
-// for Boss (HTTP) and the secretary (MCP); reason is required and supersededBy
-// is an optional replacement requirement id in the same project. The old
-// requirement is cancelled (closed) unless another submitted acceptance still
+// for Boss (HTTP) and the cos (MCP); reason is required and supersededBy
+// is an optional replacement issue id in the same project. The old
+// issue is cancelled (closed) unless another submitted acceptance still
 // needs it, or it was already terminal; the replacement is never mutated.
 func (a *App) SupersedeAcceptance(ctx context.Context, actor actorInfo, acceptanceID string, in shared.AcceptanceSupersedeInput) (shared.AcceptanceOutcomeResult, error) {
-	if actor.Role != shared.RoleBoss && actor.Role != shared.RoleSecretary {
-		return shared.AcceptanceOutcomeResult{}, shared.Forbidden("only boss or secretary can supersede an acceptance")
+	if actor.Role != shared.RoleBoss && actor.Role != shared.RoleCoS {
+		return shared.AcceptanceOutcomeResult{}, shared.Forbidden("only boss or cos can supersede an acceptance")
 	}
 	reason := strings.TrimSpace(in.Reason)
 	if reason == "" {
@@ -942,29 +942,29 @@ func (a *App) SupersedeAcceptance(ctx context.Context, actor actorInfo, acceptan
 		return shared.AcceptanceOutcomeResult{}, shared.Conflict("acceptance is already " + acc.Status)
 	}
 	if supersededBy != "" {
-		oldReq, ok, rerr := a.store.GetRequirement(ctx, acc.RequirementID)
+		oldReq, ok, rerr := a.store.GetIssue(ctx, acc.IssueID)
 		if rerr != nil {
 			return shared.AcceptanceOutcomeResult{}, internal(rerr)
 		}
 		if !ok {
-			return shared.AcceptanceOutcomeResult{}, mapNotFound("requirement not found")
+			return shared.AcceptanceOutcomeResult{}, mapNotFound("issue not found")
 		}
-		target, ok, rerr := a.store.GetRequirement(ctx, supersededBy)
+		target, ok, rerr := a.store.GetIssue(ctx, supersededBy)
 		if rerr != nil {
 			return shared.AcceptanceOutcomeResult{}, internal(rerr)
 		}
 		if !ok {
-			return shared.AcceptanceOutcomeResult{}, mapNotFound("supersededBy requirement not found")
+			return shared.AcceptanceOutcomeResult{}, mapNotFound("supersededBy issue not found")
 		}
 		if target.ProjectID != oldReq.ProjectID {
-			return shared.AcceptanceOutcomeResult{}, shared.BadArg("supersededBy must be a requirement in the same project")
+			return shared.AcceptanceOutcomeResult{}, shared.BadArg("supersededBy must be an issue in the same project")
 		}
 	}
 	return a.resolveAcceptance(ctx, actor, acc.ID, shared.AcceptanceSuperseded, reason, supersededBy)
 }
 
 // WithdrawAcceptance lets the submitting leader withdraw their own pending
-// acceptance (MCP acceptance_withdraw). The room closes, the requirement
+// acceptance (MCP acceptance_withdraw). The room closes, the issue
 // returns to continue (open, or accepting if another submitted card remains),
 // and the card's derived status becomes withdrawn.
 func (a *App) WithdrawAcceptance(ctx context.Context, agentID, acceptanceID string) (shared.AcceptanceOutcomeResult, error) {
@@ -997,42 +997,42 @@ func (a *App) WithdrawAcceptance(ctx context.Context, agentID, acceptanceID stri
 	return a.resolveAcceptance(ctx, agentActor(agent), acc.ID, shared.AcceptanceWithdrawn, "", "")
 }
 
-// acceptanceNextRequirementStatus computes the requirement status transition
+// acceptanceNextIssueStatus computes the issue status transition
 // for one outcome. It returns (status, closedAt, update).
-//   - reject/withdraw: a terminal requirement (accepted/closed/cancelled) is
+//   - reject/withdraw: a terminal issue (accepted/closed/cancelled) is
 //     preserved exactly (status + closedAt); it is never resurrected to
-//     open/accepting by resolving an old card. Otherwise the requirement returns
+//     open/accepting by resolving an old card. Otherwise the issue returns
 //     to open, or stays accepting while another submitted card remains.
-//   - supersede: a terminal requirement is preserved. While another submitted
-//     card remains on a non-terminal requirement, it stays accepting regardless
+//   - supersede: a terminal issue is preserved. While another submitted
+//     card remains on a non-terminal issue, it stays accepting regardless
 //     of supersededBy (the replacement target does not override a pending peer
 //     card); once the last pending card is resolved, a non-terminal old
-//     requirement is cancelled and closed.
-func acceptanceNextRequirementStatus(req shared.Requirement, outcome string, otherSubmitted int, now string) (string, string, bool) {
+//     issue is cancelled and closed.
+func acceptanceNextIssueStatus(req shared.Issue, outcome string, otherSubmitted int, now string) (string, string, bool) {
 	switch outcome {
 	case shared.AcceptanceRejected, shared.AcceptanceWithdrawn:
-		if work.RequirementClosed(req.Status) {
+		if work.IssueClosed(req.Status) {
 			return req.Status, req.ClosedAt, false
 		}
-		next := shared.RequirementOpen
+		next := shared.IssueOpen
 		if otherSubmitted > 0 {
-			next = shared.RequirementAccepting
+			next = shared.IssueAccepting
 		}
 		if req.Status == next && req.ClosedAt == "" {
 			return req.Status, req.ClosedAt, false
 		}
 		return next, "", true
 	case shared.AcceptanceSuperseded:
-		if otherSubmitted > 0 && !work.RequirementClosed(req.Status) {
-			if req.Status == shared.RequirementAccepting && req.ClosedAt == "" {
+		if otherSubmitted > 0 && !work.IssueClosed(req.Status) {
+			if req.Status == shared.IssueAccepting && req.ClosedAt == "" {
 				return req.Status, req.ClosedAt, false
 			}
-			return shared.RequirementAccepting, "", true
+			return shared.IssueAccepting, "", true
 		}
-		if work.RequirementClosed(req.Status) {
+		if work.IssueClosed(req.Status) {
 			return req.Status, req.ClosedAt, false
 		}
-		return shared.RequirementCancelled, now, true
+		return shared.IssueCancelled, now, true
 	}
 	return req.Status, req.ClosedAt, false
 }
@@ -1046,9 +1046,9 @@ type acceptanceFinalize struct {
 	changes     []SiteChange
 }
 
-// acceptanceHasRequirement reports whether an acceptance is linked to reqID.
-func acceptanceHasRequirement(acc shared.Acceptance, reqID string) bool {
-	for _, id := range acc.AllRequirementIDs() {
+// acceptanceHasIssue reports whether an acceptance is linked to reqID.
+func acceptanceHasIssue(acc shared.Acceptance, reqID string) bool {
+	for _, id := range acc.AllIssueIDs() {
 		if id == reqID {
 			return true
 		}
@@ -1056,45 +1056,45 @@ func acceptanceHasRequirement(acc shared.Acceptance, reqID string) bool {
 	return false
 }
 
-// acceptanceLinksOverlap reports whether two acceptances share any requirement.
+// acceptanceLinksOverlap reports whether two acceptances share any issue.
 func acceptanceLinksOverlap(a, b shared.Acceptance) bool {
-	for _, id := range a.AllRequirementIDs() {
-		if acceptanceHasRequirement(b, id) {
+	for _, id := range a.AllIssueIDs() {
+		if acceptanceHasIssue(b, id) {
 			return true
 		}
 	}
 	return false
 }
 
-// acceptanceLinkedRequirements loads every requirement linked by an n:1
-// acceptance (primary first). A missing non-primary requirement is skipped; a
+// acceptanceLinkedIssues loads every issue linked by an n:1
+// acceptance (primary first). A missing non-primary issue is skipped; a
 // missing primary keeps the legacy NOT_FOUND contract.
-func (a *App) acceptanceLinkedRequirements(ctx context.Context, q ports.Queries, acc shared.Acceptance) ([]shared.Requirement, error) {
-	ids := acc.AllRequirementIDs()
-	out := make([]shared.Requirement, 0, len(ids))
+func (a *App) acceptanceLinkedIssues(ctx context.Context, q ports.Queries, acc shared.Acceptance) ([]shared.Issue, error) {
+	ids := acc.AllIssueIDs()
+	out := make([]shared.Issue, 0, len(ids))
 	for _, rid := range ids {
-		req, ok, err := q.GetRequirement(ctx, rid)
+		req, ok, err := q.GetIssue(ctx, rid)
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
-			if rid == acc.RequirementID {
-				return nil, mapNotFound("requirement not found")
+			if rid == acc.IssueID {
+				return nil, mapNotFound("issue not found")
 			}
 			continue
 		}
 		out = append(out, req)
 	}
 	if len(out) == 0 {
-		return nil, mapNotFound("requirement not found")
+		return nil, mapNotFound("issue not found")
 	}
 	return out, nil
 }
 
 // otherSubmittedAcceptances counts the other still-submitted cards linked to a
-// requirement (n:1 aware through ListAcceptancesByRequirement).
-func (a *App) otherSubmittedAcceptances(ctx context.Context, q ports.Queries, requirementID, acceptanceID string) (int, error) {
-	peers, err := q.ListAcceptancesByRequirement(ctx, requirementID)
+// issue (n:1 aware through ListAcceptancesByIssue).
+func (a *App) otherSubmittedAcceptances(ctx context.Context, q ports.Queries, issueID, acceptanceID string) (int, error) {
+	peers, err := q.ListAcceptancesByIssue(ctx, issueID)
 	if err != nil {
 		return 0, err
 	}
@@ -1107,34 +1107,34 @@ func (a *App) otherSubmittedAcceptances(ctx context.Context, q ports.Queries, re
 	return n, nil
 }
 
-// applyAcceptanceRequirementsTx transitions every requirement linked to an
+// applyAcceptanceIssuesTx transitions every issue linked to an
 // acceptance for one outcome (accepted/rejected/withdrawn/superseded) and
-// converges linked tasks for each requirement that becomes terminal. It is the
-// n:1 counterpart of the old single-requirement update in the decision paths.
-func (a *App) applyAcceptanceRequirementsTx(ctx context.Context, q ports.Queries, acc shared.Acceptance, reqs []shared.Requirement, outcome, actorID, now string) ([]shared.Requirement, error) {
-	updated := make([]shared.Requirement, 0, len(reqs))
+// converges linked tasks for each issue that becomes terminal. It is the
+// n:1 counterpart of the old single-issue update in the decision paths.
+func (a *App) applyAcceptanceIssuesTx(ctx context.Context, q ports.Queries, acc shared.Acceptance, reqs []shared.Issue, outcome, actorID, now string) ([]shared.Issue, error) {
+	updated := make([]shared.Issue, 0, len(reqs))
 	for _, req := range reqs {
 		var nextStatus, nextClosedAt string
 		update := true
 		if outcome == shared.AcceptanceAccepted {
-			nextStatus, nextClosedAt = shared.RequirementAccepted, now
+			nextStatus, nextClosedAt = shared.IssueAccepted, now
 		} else {
 			otherSubmitted, err := a.otherSubmittedAcceptances(ctx, q, req.ID, acc.ID)
 			if err != nil {
 				return nil, err
 			}
-			nextStatus, nextClosedAt, update = acceptanceNextRequirementStatus(req, outcome, otherSubmitted, now)
+			nextStatus, nextClosedAt, update = acceptanceNextIssueStatus(req, outcome, otherSubmitted, now)
 		}
 		if update {
-			if err := q.SetRequirementStatus(ctx, req.ID, nextStatus, nextClosedAt, now); err != nil {
+			if err := q.SetIssueStatus(ctx, req.ID, nextStatus, nextClosedAt, now); err != nil {
 				return nil, err
 			}
 			req.Status = nextStatus
 			req.ClosedAt = nextClosedAt
 			req.UpdatedAt = now
 		}
-		if work.RequirementClosed(req.Status) {
-			if _, cerr := a.convergeRequirementTasksTx(ctx, q, req, actorID, "acceptance", now); cerr != nil {
+		if work.IssueClosed(req.Status) {
+			if _, cerr := a.convergeIssueTasksTx(ctx, q, req, actorID, "acceptance", now); cerr != nil {
 				return nil, cerr
 			}
 		}
@@ -1145,13 +1145,13 @@ func (a *App) applyAcceptanceRequirementsTx(ctx context.Context, q ports.Queries
 
 // finalizeAcceptanceTx resolves one submitted acceptance as superseded inside
 // q's transaction. Supersede is the existing outcome for a card that is no
-// longer applicable: it never resurrects a terminal requirement
-// (acceptanceNextRequirementStatus preserves status+closedAt), it closes and
+// longer applicable: it never resurrects a terminal issue
+// (acceptanceNextIssueStatus preserves status+closedAt), it closes and
 // marks read the card's acceptance room, rolls back its sites and writes the
 // same acceptance.supersede audit trail as an explicit supersede, with
 // auto/source markers for an automatic resolution. It never writes the
-// requirement row itself.
-func (a *App) finalizeAcceptanceTx(ctx context.Context, q ports.Queries, card shared.Acceptance, req shared.Requirement, actorID, reason, source, now string) (shared.Acceptance, *shared.Room, []SiteChange, error) {
+// issue row itself.
+func (a *App) finalizeAcceptanceTx(ctx context.Context, q ports.Queries, card shared.Acceptance, req shared.Issue, actorID, reason, source, now string) (shared.Acceptance, *shared.Room, []SiteChange, error) {
 	if err := q.SetAcceptanceStatus(ctx, card.ID, shared.AcceptanceSuperseded, now); err != nil {
 		return shared.Acceptance{}, nil, nil, err
 	}
@@ -1186,18 +1186,18 @@ func (a *App) finalizeAcceptanceTx(ctx context.Context, q ports.Queries, card sh
 		changes = append(changes, rb...)
 	}
 	detail := map[string]any{
-		"acceptanceId":              card.ID,
-		"requirementId":             req.ID,
-		"roomId":                    card.RoomID,
-		"round":                     card.Round,
-		"reason":                    reason,
-		"outcome":                   shared.AcceptanceSuperseded,
-		"status":                    shared.AcceptanceSuperseded,
-		"previousStatus":            shared.AcceptanceSubmitted,
-		"requirementStatus":         req.Status,
-		"previousRequirementStatus": req.Status,
-		"auto":                      true,
-		"source":                    source,
+		"acceptanceId":        card.ID,
+		"issueId":             req.ID,
+		"roomId":              card.RoomID,
+		"round":               card.Round,
+		"reason":              reason,
+		"outcome":             shared.AcceptanceSuperseded,
+		"status":              shared.AcceptanceSuperseded,
+		"previousStatus":      shared.AcceptanceSubmitted,
+		"issueStatus":         req.Status,
+		"previousIssueStatus": req.Status,
+		"auto":                true,
+		"source":              source,
 	}
 	if err := a.auditWith(ctx, q, actorID, "acceptance.supersede", card.ID, card.RoomID, "", detail); err != nil {
 		return shared.Acceptance{}, nil, nil, err
@@ -1206,10 +1206,10 @@ func (a *App) finalizeAcceptanceTx(ctx context.Context, q ports.Queries, card sh
 }
 
 // finalizeAcceptancesTx applies finalizeAcceptanceTx to every still-submitted
-// card of a requirement that just became terminal.
-func (a *App) finalizeAcceptancesTx(ctx context.Context, q ports.Queries, req shared.Requirement, actorID, reason, source, now string) (acceptanceFinalize, error) {
+// card of an issue that just became terminal.
+func (a *App) finalizeAcceptancesTx(ctx context.Context, q ports.Queries, req shared.Issue, actorID, reason, source, now string) (acceptanceFinalize, error) {
 	var out acceptanceFinalize
-	cards, err := q.ListAcceptancesByRequirement(ctx, req.ID)
+	cards, err := q.ListAcceptancesByIssue(ctx, req.ID)
 	if err != nil {
 		return out, err
 	}
@@ -1243,7 +1243,7 @@ func (a *App) publishAcceptanceFinalize(ctx context.Context, out acceptanceFinal
 }
 
 // resolveAcceptance performs withdraw / supersede / closed-room reject in one
-// transaction (acceptance status, requirement transition, room close, site
+// transaction (acceptance status, issue transition, room close, site
 // rollback, audit) and publishes post-commit events.
 func (a *App) resolveAcceptance(ctx context.Context, actor actorInfo, acceptanceID, outcome, reason, supersededBy string) (shared.AcceptanceOutcomeResult, error) {
 	reason = strings.TrimSpace(reason)
@@ -1270,7 +1270,7 @@ func (a *App) resolveAcceptance(ctx context.Context, actor actorInfo, acceptance
 
 	var (
 		updatedAcc  shared.Acceptance
-		updatedReq  shared.Requirement
+		updatedReq  shared.Issue
 		updatedRoom *shared.Room
 		roomClosed  bool
 		changed     bool
@@ -1290,16 +1290,16 @@ func (a *App) resolveAcceptance(ctx context.Context, actor actorInfo, acceptance
 		if current.Status != shared.AcceptanceSubmitted {
 			return shared.Conflict("acceptance is already " + current.Status)
 		}
-		reqs, rerr := a.acceptanceLinkedRequirements(ctx, q, current)
+		reqs, rerr := a.acceptanceLinkedIssues(ctx, q, current)
 		if rerr != nil {
 			return rerr
 		}
 		req := reqs[0]
 		now := nowString()
 		oldReqStatus := req.Status
-		// n:1: every linked requirement transitions; tasks converge for each
-		// requirement that becomes terminal (same H2 invariant as before).
-		updatedReqs, uerr := a.applyAcceptanceRequirementsTx(ctx, q, current, reqs, outcome, actor.ID, now)
+		// n:1: every linked issue transitions; tasks converge for each
+		// issue that becomes terminal (same H2 invariant as before).
+		updatedReqs, uerr := a.applyAcceptanceIssuesTx(ctx, q, current, reqs, outcome, actor.ID, now)
 		if uerr != nil {
 			return uerr
 		}
@@ -1347,17 +1347,17 @@ func (a *App) resolveAcceptance(ctx context.Context, actor actorInfo, acceptance
 			action = "acceptance.supersede"
 		}
 		detail := map[string]any{
-			"acceptanceId":              current.ID,
-			"requirementId":             req.ID,
-			"requirementIds":            current.AllRequirementIDs(),
-			"roomId":                    current.RoomID,
-			"round":                     current.Round,
-			"reason":                    reason,
-			"outcome":                   outcome,
-			"status":                    outcome,
-			"previousStatus":            shared.AcceptanceSubmitted,
-			"requirementStatus":         req.Status,
-			"previousRequirementStatus": oldReqStatus,
+			"acceptanceId":        current.ID,
+			"issueId":             req.ID,
+			"issueIds":            current.AllIssueIDs(),
+			"roomId":              current.RoomID,
+			"round":               current.Round,
+			"reason":              reason,
+			"outcome":             outcome,
+			"status":              outcome,
+			"previousStatus":      shared.AcceptanceSubmitted,
+			"issueStatus":         req.Status,
+			"previousIssueStatus": oldReqStatus,
 		}
 		if outcome == shared.AcceptanceRejected {
 			detail["decision"] = shared.DecisionRejected
@@ -1397,7 +1397,7 @@ func (a *App) resolveAcceptance(ctx context.Context, actor actorInfo, acceptance
 	return a.acceptanceOutcomeResult(ctx, acceptanceID, changed, nil)
 }
 
-// acceptanceOutcomeResult loads the current acceptance, requirement and room
+// acceptanceOutcomeResult loads the current acceptance, issue and room
 // for an outcome response and optionally decorates a decision message.
 func (a *App) acceptanceOutcomeResult(ctx context.Context, acceptanceID string, changed bool, msg *shared.Message) (shared.AcceptanceOutcomeResult, error) {
 	acc, found, err := a.store.GetAcceptance(ctx, acceptanceID)
@@ -1407,12 +1407,12 @@ func (a *App) acceptanceOutcomeResult(ctx context.Context, acceptanceID string, 
 	if !found {
 		return shared.AcceptanceOutcomeResult{}, mapNotFound("acceptance not found")
 	}
-	req, ok, err := a.store.GetRequirement(ctx, acc.RequirementID)
+	req, ok, err := a.store.GetIssue(ctx, acc.IssueID)
 	if err != nil {
 		return shared.AcceptanceOutcomeResult{}, internal(err)
 	}
 	if !ok {
-		return shared.AcceptanceOutcomeResult{}, mapNotFound("requirement not found")
+		return shared.AcceptanceOutcomeResult{}, mapNotFound("issue not found")
 	}
 	var room *shared.Room
 	if acc.RoomID != "" {
@@ -1423,10 +1423,10 @@ func (a *App) acceptanceOutcomeResult(ctx context.Context, acceptanceID string, 
 		}
 	}
 	result := shared.AcceptanceOutcomeResult{
-		Acceptance:  acc,
-		Requirement: req,
-		Room:        room,
-		Changed:     changed,
+		Acceptance: acc,
+		Issue:      req,
+		Room:       room,
+		Changed:    changed,
 	}
 	if msg != nil {
 		decorated := a.DecorateMessage(ctx, *msg)
@@ -1447,13 +1447,13 @@ func (a *App) notifyAcceptanceResolved(ctx context.Context, leaderID string, acc
 		AgentID: leaderID,
 		Kind:    "acceptance.resolved",
 		Payload: json.RawMessage(jsonString(map[string]any{
-			"roomId":         acceptance.RoomID,
-			"cardMessageId":  acceptance.ID,
-			"decision":       decision,
-			"note":           note,
-			"requirementId":  acceptance.RequirementID,
-			"requirementIds": acceptance.AllRequirementIDs(),
-			"acceptanceId":   acceptance.ID,
+			"roomId":        acceptance.RoomID,
+			"cardMessageId": acceptance.ID,
+			"decision":      decision,
+			"note":          note,
+			"issueId":       acceptance.IssueID,
+			"issueIds":      acceptance.AllIssueIDs(),
+			"acceptanceId":  acceptance.ID,
 		})),
 		Priority:  0,
 		Status:    shared.NoticePending,

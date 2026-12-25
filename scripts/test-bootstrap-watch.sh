@@ -2,11 +2,11 @@
 set -eu
 cd "$(dirname "$0")"
 actual=$(sqlite3 -batch -bail :memory: <<'SQL'
-CREATE TABLE tasks(id,requirement_id,owner_agent_id,status,updated_at);
-CREATE TABLE requirements(id,project_id,owner_agent_id);
+CREATE TABLE tasks(id,issue_id,owner_agent_id,status,updated_at);
+CREATE TABLE issues(id,project_id,owner_agent_id);
 CREATE TABLE agents(id,status);
 CREATE TABLE task_notes(task_id,created_at);
-INSERT INTO requirements VALUES ('r','p','lead'),('other','q','lead');
+INSERT INTO issues VALUES ('r','p','lead'),('other','q','lead');
 INSERT INTO agents VALUES ('w','idle'),('s','stopped');
 INSERT INTO tasks VALUES
  ('stale','r','w','in_progress',datetime('now','-13 hours')),

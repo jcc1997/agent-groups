@@ -6,11 +6,11 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// TestProjectActorCanEdit pins D3 §13.5: leaders and the secretary are
+// TestProjectActorCanEdit pins D3 §13.5: leaders and the cos are
 // project-class actors (they may edit work objects regardless of owner), while
 // niuma only edits what it owns and other roles are not project actors.
 func TestProjectActorCanEdit(t *testing.T) {
-	for _, role := range []string{shared.RoleLeader, shared.RoleSecretary} {
+	for _, role := range []string{shared.RoleLeader, shared.RoleCoS} {
 		if !IsProjectActor(role) {
 			t.Fatalf("IsProjectActor(%q) = false, want true", role)
 		}

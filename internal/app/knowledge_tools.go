@@ -32,7 +32,7 @@ const (
 	knowledgeReadRootReserve = 20
 	// memberViewInlineBytes is the larger inline budget for the two member
 	// views (whoami, room_members). A normal leader room (boss + leader +
-	// secretary) or office (leader + up to 20 niuma) would otherwise exceed
+	// cos) or office (leader + up to 20 niuma) would otherwise exceed
 	// the generic 1KB cap; these compact read-only views are the primary
 	// identity/coordination surface, and whoami's long-standing inline keys
 	// must stay directly readable for backwards compatibility. Larger rooms
@@ -71,14 +71,14 @@ func registerKnowledgeTools() {
 			"query":{"type":"string"},
 			"maxChars":{"type":"integer","minimum":500,"maximum":50000,"description":"默认 8000"}
 		},"required":["projectId","query"],"additionalProperties":false}`, toolKBContext)
-	registerTool("kb_write", "写入项目知识库文件（leader / secretary；触发自动 git 语义）。", `{
+	registerTool("kb_write", "写入项目知识库文件（leader / cos；触发自动 git 语义）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"path":{"type":"string"},
 			"content":{"type":"string"},
 			"mode":{"type":"string","enum":["overwrite","append"],"description":"默认 overwrite"}
 		},"required":["projectId","path","content"],"additionalProperties":false}`, toolKBWrite)
-	registerTool("kb_delete", "删除项目知识库文件（leader / secretary）。", `{
+	registerTool("kb_delete", "删除项目知识库文件（leader / cos）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"path":{"type":"string"}
@@ -109,10 +109,10 @@ func requireKnowledge(ctx context.Context, a *App, agentID string, write bool) (
 	if err != nil {
 		return shared.Agent{}, err
 	}
-	// Project knowledge writes: leader + secretary (M7: secretary is boss-level);
+	// Project knowledge writes: leader + cos (M7: cos is boss-level);
 	// reads/search remain open to every agent (existing kb_* permission).
-	if write && agent.Role != shared.RoleLeader && agent.Role != shared.RoleSecretary {
-		return shared.Agent{}, shared.ForbiddenTool("this knowledge tool is only allowed for leaders and the secretary")
+	if write && agent.Role != shared.RoleLeader && agent.Role != shared.RoleCoS {
+		return shared.Agent{}, shared.ForbiddenTool("this knowledge tool is only allowed for leaders and the cos")
 	}
 	if a.knowledge == nil {
 		return shared.Agent{}, shared.InternalErr("knowledge store is not configured")

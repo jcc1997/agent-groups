@@ -28,7 +28,7 @@ func TestFakeReplyEchoDetectionDefaultTemplate(t *testing.T) {
 		t.Fatalf("default reply = %q", reply[:min(len(reply), 80)])
 	}
 	// Second-level delivery embeds the fake reply → two markers → echo.
-	nested := "[agent-groups delivery]\nroom: room-1 latest_seq=2 unread=1\n#2 [text] secretary-x: " + reply + "\nnote: 回复必须用 room_say；知会/审批卡也用 room_say；无需回复调用 no_reply。\n"
+	nested := "[agent-groups delivery]\nroom: room-1 latest_seq=2 unread=1\n#2 [text] cos-x: " + reply + "\nnote: 回复必须用 room_say；知会/审批卡也用 room_say；无需回复调用 no_reply。\n"
 	if !fakeReplyIsEcho(nested, template) {
 		t.Fatalf("delivery containing a fake reply was not detected as echo")
 	}
@@ -40,9 +40,9 @@ func TestFakeReplyEchoDetectionDefaultTemplate(t *testing.T) {
 	}
 	// Mixed coalesced delivery: a NEW boss message plus another agent's fake
 	// reply in the same batch still contains a genuine message → NOT echo
-	// (M7-04 cold recall: boss mentions secretary from the boss room while a
+	// (M7-04 cold recall: boss mentions cos from the boss room while a
 	// leader reply is coalesced into the same delivery).
-	mixed := "[agent-groups delivery]\nroom: room-1 latest_seq=2 unread=2\n#1 [text] boss: 请秘书处理一下\n#2 [text] leader-a: " + reply + "\nnote: 回复必须用 room_say；无需回复调用 no_reply。\n"
+	mixed := "[agent-groups delivery]\nroom: room-1 latest_seq=2 unread=2\n#1 [text] boss: 请 CoS 处理一下\n#2 [text] leader-a: " + reply + "\nnote: 回复必须用 room_say；无需回复调用 no_reply。\n"
 	if fakeReplyIsEcho(mixed, template) {
 		t.Fatalf("mixed batch (new boss message + old fake reply) misclassified as echo")
 	}
@@ -52,7 +52,7 @@ func TestFakeReplyEchoDetectionDefaultTemplate(t *testing.T) {
 		t.Fatalf("deep nested reply chain not detected as echo")
 	}
 	// Two agent-authored replies only (no boss/system message) are all echo.
-	twoReplies := "[agent-groups delivery]\nroom: room-1 latest_seq=3 unread=2\n#2 [text] leader-a: " + reply + "\n#3 [text] secretary-x: " + reply
+	twoReplies := "[agent-groups delivery]\nroom: room-1 latest_seq=3 unread=2\n#2 [text] leader-a: " + reply + "\n#3 [text] cos-x: " + reply
 	if !fakeReplyIsEcho(twoReplies, template) {
 		t.Fatalf("agent-only reply-only batch not detected as echo")
 	}
@@ -84,13 +84,13 @@ func TestFakeReplyEchoDetectionCustomTemplates(t *testing.T) {
 	if fakeReplyIsEcho(fakeTestEnvelope, constant) {
 		t.Fatalf("initial delivery misclassified with constant template")
 	}
-	agentEcho := "[agent-groups delivery]\nroom: room-1 latest_seq=2 unread=1\n#2 [text] secretary-x: 已读\n"
+	agentEcho := "[agent-groups delivery]\nroom: room-1 latest_seq=2 unread=1\n#2 [text] cos-x: 已读\n"
 	if !fakeReplyIsEcho(agentEcho, constant) {
 		t.Fatalf("agent constant-template reply not detected as echo")
 	}
 	// Constant template + mixed batch: new boss message alongside an old agent
 	// reply equal to the template → not echo.
-	mixedConstant := "[agent-groups delivery]\nroom: room-1 latest_seq=2 unread=2\n#1 [text] boss: 请处理\n#2 [text] secretary-x: 已读\n"
+	mixedConstant := "[agent-groups delivery]\nroom: room-1 latest_seq=2 unread=2\n#1 [text] boss: 请处理\n#2 [text] cos-x: 已读\n"
 	if fakeReplyIsEcho(mixedConstant, constant) {
 		t.Fatalf("mixed batch misclassified as echo with constant template")
 	}
@@ -131,7 +131,7 @@ type fakeMCPRecorder struct {
 	says        []string
 	roomSayArgs []map[string]any
 	// spillWhoami makes the whoami tool return the hub's 1KB spill payload
-	// ({truncated,tmpDir,file,hint,tool}) with no roomId, like a secretary with
+	// ({truncated,tmpDir,file,hint,tool}) with no roomId, like a cos with
 	// many rooms does in the E2E suite.
 	spillWhoami bool
 }
@@ -184,7 +184,7 @@ func (r *fakeMCPRecorder) handler(t *testing.T) http.Handler {
 			switch call.Params.Name {
 			case "whoami":
 				if r.spillWhoami {
-					text = `{"ok":true,"data":{"truncated":true,"bytes":1272,"tmpDir":"/hub/tmp/secretary/.agent-groups/tmp/whoami-1","file":"output.txt","tool":"whoami","hint":"结果超过内联上限（1KB/100 行）"}}`
+					text = `{"ok":true,"data":{"truncated":true,"bytes":1272,"tmpDir":"/hub/tmp/cos/.agent-groups/tmp/whoami-1","file":"output.txt","tool":"whoami","hint":"结果超过内联上限（1KB/100 行）"}}`
 				} else {
 					text = `{"ok":true,"data":{"currentRoomId":"room-1","currentRoom":{"id":"room-1","kind":"leader","title":"L"}}}`
 				}
@@ -265,7 +265,7 @@ func TestFakeRuntimeEchoGuardStopsAutoReplyLoop(t *testing.T) {
 
 	// Next delivery already contains the fake reply (as another fake agent in
 	// the same room would produce): must NOT produce a second room_say.
-	nested := "[agent-groups delivery]\nroom: room-1 latest_seq=2 unread=1\n#2 [text] secretary-x: " + says[0] + "\nnote: 回复必须用 room_say；无需回复调用 no_reply。\n"
+	nested := "[agent-groups delivery]\nroom: room-1 latest_seq=2 unread=1\n#2 [text] cos-x: " + says[0] + "\nnote: 回复必须用 room_say；无需回复调用 no_reply。\n"
 	applied, err = m.Send(ctx, "ag-fake1", nested, ModeFollowup)
 	if err != nil {
 		t.Fatalf("Send echo delivery: %v", err)
@@ -302,7 +302,7 @@ func TestFakeRuntimeEchoGuardStopsAutoReplyLoop(t *testing.T) {
 	// M7-04 cold-recall edge: a new boss message arrives in the SAME coalesced
 	// delivery as another agent's old fake reply. The batch is not all-echo, so
 	// the agent must still reply to the new boss message.
-	mixed := "[agent-groups delivery]\nroom: room-1 latest_seq=3 unread=2\n#2 [text] boss: 请秘书跟进一下\n#3 [text] leader-a: " + says[0] + "\nnote: 回复必须用 room_say；无需回复调用 no_reply。\n"
+	mixed := "[agent-groups delivery]\nroom: room-1 latest_seq=3 unread=2\n#2 [text] boss: 请 CoS 跟进一下\n#3 [text] leader-a: " + says[0] + "\nnote: 回复必须用 room_say；无需回复调用 no_reply。\n"
 	if _, err := m.Send(ctx, "ag-fake1", mixed, ModeFollowup); err != nil {
 		t.Fatalf("Send mixed batch: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestFakeRuntimeEchoGuardStopsAutoReplyLoop(t *testing.T) {
 	if got := rec.snapshot(); len(got) != 3 {
 		t.Fatalf("ordinary follow-up room_say count = %d, want 3", len(got))
 	}
-	if !strings.Contains(rec.snapshot()[1], "请秘书跟进一下") {
+	if !strings.Contains(rec.snapshot()[1], "请 CoS 跟进一下") {
 		t.Fatalf("mixed-batch reply did not answer the new boss message: %q", rec.snapshot()[1])
 	}
 }
@@ -393,7 +393,7 @@ func TestFakeWhoamiRoomIDExtraction(t *testing.T) {
 	}
 }
 
-// TestFakeRuntimeWhoamiSpilledStillReplies reproduces M7-01/02: the secretary's
+// TestFakeRuntimeWhoamiSpilledStillReplies reproduces M7-01/02: the cos's
 // whoami result exceeds the 1KB MCP inline cap and is spilled to tmp metadata
 // ({truncated,tmpDir,...}, no roomId). The fake runtime must NOT give up with
 // "no room id discovered": it calls room_say with roomId omitted, so the hub

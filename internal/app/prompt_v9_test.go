@@ -9,12 +9,12 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// TestPromptPreviewV8LeaderAndSecretary covers the prompt-v8 version bump and
+// TestPromptPreviewV9LeaderAndCoS covers the prompt-v9 version bump and
 // the new fixed-workflow / skill guidance through the real prompt-preview
 // surface (the same assembly as buildAgentSpec): a prompt-mode leader gets six
-// folded skills including managing-up, and the secretary's managing-up +
-// fixed workflow cover reply-first, room members and requirement_owner.
-func TestPromptPreviewV8LeaderAndSecretary(t *testing.T) {
+// folded skills including managing-up, and the cos's managing-up +
+// fixed workflow cover reply-first, room members and issue_owner.
+func TestPromptPreviewV9LeaderAndCoS(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 
@@ -28,8 +28,8 @@ func TestPromptPreviewV8LeaderAndSecretary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PromptPreview(leader): %v", err)
 	}
-	if preview.PromptVersion != "prompt-v8" || agents.PromptVersion != "prompt-v8" {
-		t.Fatalf("leader promptVersion = %q, want prompt-v8 (%q)", preview.PromptVersion, agents.PromptVersion)
+	if preview.PromptVersion != "prompt-v9" || agents.PromptVersion != "prompt-v9" {
+		t.Fatalf("leader promptVersion = %q, want prompt-v9 (%q)", preview.PromptVersion, agents.PromptVersion)
 	}
 	if preview.SkillMode != "prompt" || preview.Layers[1].Text != agents.CollaborationWorkflow() || preview.Layers[1].Source != "fixed" {
 		t.Fatalf("leader preview layers/skillMode = %q / %+v", preview.SkillMode, preview.Layers[1])
@@ -48,8 +48,8 @@ func TestPromptPreviewV8LeaderAndSecretary(t *testing.T) {
 		"by default a Rollup is **task-by-task status**",
 		"`room_members`",
 		"`currentRoomMembers`",
-		"`requirement_owner`",
-		"`requirement_update` cannot change the owner",
+		"`issue_owner`",
+		"`issue_update` cannot change the owner",
 		"When you can infer a reasonable answer, decide, state assumptions, proceed, and let the user veto; ask only when truly blocked.",
 		"Restate in your own words what you think the user's goals are and what problem they're trying to solve.",
 		"`/in-your-own-words`",
@@ -60,28 +60,28 @@ func TestPromptPreviewV8LeaderAndSecretary(t *testing.T) {
 		}
 	}
 
-	// Secretary defaults to managing-up only; the fixed workflow supplies the
+	// CoS defaults to managing-up only; the fixed workflow supplies the
 	// reply-first / room / owner rules she shares with every role.
-	sec, err := env.app.CreateSecretary(ctx, CreateSecretaryInput{Name: "Old Humpy V8", Runtime: shared.RuntimeFake})
+	sec, err := env.app.CreateCoS(ctx, CreateCoSInput{Name: "Old Humpy V8", Runtime: shared.RuntimeFake})
 	if err != nil {
-		t.Fatalf("create secretary: %v", err)
+		t.Fatalf("create cos: %v", err)
 	}
 	secPreview, err := env.app.PromptPreview(ctx, sec.Agent.ID)
 	if err != nil {
-		t.Fatalf("PromptPreview(secretary): %v", err)
+		t.Fatalf("PromptPreview(cos): %v", err)
 	}
-	if secPreview.PromptVersion != "prompt-v8" || secPreview.Role != shared.RoleSecretary {
-		t.Fatalf("secretary preview header = %q/%q", secPreview.PromptVersion, secPreview.Role)
+	if secPreview.PromptVersion != "prompt-v9" || secPreview.Role != shared.RoleCoS {
+		t.Fatalf("cos preview header = %q/%q", secPreview.PromptVersion, secPreview.Role)
 	}
 	if secPreview.SkillMode != "prompt" || len(secPreview.SkillIDs) != 1 || secPreview.SkillIDs[0] != "managing-up" {
-		t.Fatalf("secretary skills = %v mode=%q, want [managing-up] prompt", secPreview.SkillIDs, secPreview.SkillMode)
+		t.Fatalf("cos skills = %v mode=%q, want [managing-up] prompt", secPreview.SkillIDs, secPreview.SkillMode)
 	}
 	if secPreview.Layers[1].Text != agents.CollaborationWorkflow() || secPreview.Layers[1].Source != "fixed" {
-		t.Fatalf("secretary workflow layer = %+v", secPreview.Layers[1])
+		t.Fatalf("cos workflow layer = %+v", secPreview.Layers[1])
 	}
 	for _, want := range leaderWants {
 		if !strings.Contains(secPreview.Text, want) {
-			t.Fatalf("secretary prompt-preview text missing %q", want)
+			t.Fatalf("cos prompt-preview text missing %q", want)
 		}
 	}
 
@@ -91,10 +91,10 @@ func TestPromptPreviewV8LeaderAndSecretary(t *testing.T) {
 		t.Fatalf("Meta promptDefaults: %+v err=%v", meta.PromptDefaults, err)
 	}
 	pd := meta.PromptDefaults
-	if pd.PromptVersion != "prompt-v8" || pd.CollaborationWorkflow != agents.CollaborationWorkflow() {
+	if pd.PromptVersion != "prompt-v9" || pd.CollaborationWorkflow != agents.CollaborationWorkflow() {
 		t.Fatalf("meta promptDefaults version/workflow = %q/%q", pd.PromptVersion, pd.CollaborationWorkflow)
 	}
-	for _, want := range []string{"Reply first, then work — for leaders and niuma alike.", "working/thinking indicator", "task-by-task status", "`room_members`", "`requirement_owner`"} {
+	for _, want := range []string{"Reply first, then work — for leaders and niuma alike.", "working/thinking indicator", "task-by-task status", "`room_members`", "`issue_owner`"} {
 		if !strings.Contains(pd.CollaborationWorkflow, want) {
 			t.Fatalf("meta promptDefaults workflow missing %q", want)
 		}

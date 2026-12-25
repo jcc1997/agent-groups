@@ -17,8 +17,8 @@ If the request is really a proposed solution, name the problem behind it and che
 
 After framing, ask whether the work can be Swarmed: can it split into independent parts that several niuma can do in parallel? If yes, name the slices, their boundaries and the integration point; if not, keep it simple and sequential.
 
-Write the frame where the work lives: the task, the room, or the brief for niuma. Keep it short — a paragraph and a few bullets beat a template. Use it to shape the brief and the acceptance check; carry it into the requirement's goal, constraints and single acceptance check when the work becomes a formal requirement. When facts change, update the frame and tell the people it affects. A frame is not a plan; it's what the plan has to be true to.
+Write the frame where the work lives: the task, the room, or the brief for niuma. Keep it short — a paragraph and a few bullets beat a template. Use it to shape the brief and the acceptance check; carry it into the issue's goal, constraints and single acceptance check when the work becomes a formal issue. When facts change, update the frame and tell the people it affects. A frame is not a plan; it's what the plan has to be true to.
 
-**When the work becomes a formal requirement, write the frame into its goal, constraints and single acceptance check.** Split it into tasks that can each be verified independently, and express dependencies with `depends_on`. A requirement can only be closed through acceptance — never by directly changing its terminal state.
+**When the work becomes a formal issue, write the frame into its goal, constraints and single acceptance check.** Split it into tasks that can each be verified independently, and express dependencies with `depends_on`. An issue can only be closed through acceptance — never by directly changing its terminal state.
 
 The test: could someone else say what winning looks like without asking you again?

@@ -158,7 +158,7 @@ func TestRoomSayGateRequiresCaughtUp(t *testing.T) {
 	if toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
 		t.Fatalf("want NOT_CAUGHT_UP before delivery, got %v", toolErr)
 	}
-	for _, want := range []string{"room_read", "never advances", "wait for a new delivery", "room_enter", "Secretary", "restart"} {
+	for _, want := range []string{"room_read", "never advances", "wait for a new delivery", "room_enter", "CoS", "restart"} {
 		if !strings.Contains(toolErr.Hint, want) {
 			t.Fatalf("NOT_CAUGHT_UP hint must give an actionable recovery path (missing %q): %q", want, toolErr.Hint)
 		}
@@ -295,14 +295,14 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 		t.Fatalf("project_create: %v", toolErr)
 	}
 	projectID := projectData.(map[string]any)["id"].(string)
-	reqData, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
+	reqData, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
 		"projectId": projectID, "title": "登录改造", "acceptance": "能登录",
 	})
 	if toolErr != nil {
-		t.Fatalf("requirement_create: %v", toolErr)
+		t.Fatalf("issue_create: %v", toolErr)
 	}
-	requirementID := reqData.(map[string]any)["id"].(string)
-	secID, _ := env.seedSecretary()
+	issueID := reqData.(map[string]any)["id"].(string)
+	secID, _ := env.seedCoS()
 
 	// A niuma cannot submit acceptance.
 	niuma := shared.Agent{
@@ -314,17 +314,17 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 		t.Fatalf("create niuma: %v", err)
 	}
 	if _, toolErr := env.callTool(niuma.ID, "acceptance_submit", map[string]any{
-		"requirementId": requirementID, "summary": "x",
+		"issueId": issueID, "summary": "x",
 	}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
 		t.Fatalf("niuma acceptance_submit: want TOOL_FORBIDDEN, got %v", toolErr)
 	}
 
 	accData, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementId": requirementID,
-		"branch":        "feat/login",
-		"summary":       "完成登录改造",
-		"howVerified":   "go test ./...",
-		"evidence":      []string{"commit:abc"},
+		"issueId":     issueID,
+		"branch":      "feat/login",
+		"summary":     "完成登录改造",
+		"howVerified": "go test ./...",
+		"evidence":    []string{"commit:abc"},
 	})
 	if toolErr != nil {
 		t.Fatalf("acceptance_submit: %v", toolErr)
@@ -342,7 +342,7 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	if room.Kind != shared.RoomLeader {
 		t.Fatalf("acceptance card room = %+v, want the leader room", room)
 	}
-	// M7 membership: boss + leader + secretary; niuma is never a leader-room member.
+	// M7 membership: boss + leader + cos; niuma is never a leader-room member.
 	members, err := env.store.RoomMembers(ctx, roomID)
 	if err != nil {
 		t.Fatalf("acceptance members: %v", err)
@@ -353,8 +353,8 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 		memberIDs[m.AgentID] = m.Role
 		roleSet[m.Role] = true
 	}
-	if !roleSet[shared.RoleBoss] || !roleSet[shared.RoleLeader] || !roleSet[shared.RoleSecretary] || memberIDs[secID] != shared.RoleSecretary {
-		t.Fatalf("acceptance members = %+v, want boss+leader+secretary", members)
+	if !roleSet[shared.RoleBoss] || !roleSet[shared.RoleLeader] || !roleSet[shared.RoleCoS] || memberIDs[secID] != shared.RoleCoS {
+		t.Fatalf("acceptance members = %+v, want boss+leader+cos", members)
 	}
 	if _, isMember := memberIDs[niuma.ID]; isMember {
 		t.Fatalf("niuma must not join the acceptance room: %+v", members)
@@ -363,14 +363,14 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	if len(cards) != 1 || cards[0].Kind != shared.CardAcceptance || cards[0].ID != cardID || cards[0].Status != shared.CardPending {
 		t.Fatalf("acceptance pending cards = %+v", cards)
 	}
-	if cards[0].RequirementID != requirementID || cards[0].Round != 1 {
+	if cards[0].IssueID != issueID || cards[0].Round != 1 {
 		t.Fatalf("acceptance card fields = %+v", cards[0])
 	}
 
 	// The acceptance card is updatable: a second submit for the same
-	// requirement set rewrites it (round 2) instead of adding a card.
+	// issue set rewrites it (round 2) instead of adding a card.
 	accSecondData, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementId": requirementID, "summary": "again",
+		"issueId": issueID, "summary": "again",
 	})
 	if toolErr != nil {
 		t.Fatalf("second acceptance_submit: %v", toolErr)
@@ -383,11 +383,11 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 		t.Fatalf("pending cards after second submit = %+v, want only the updated card", cards)
 	}
 
-	// A card covering a different requirement set is a separate pending card
+	// A card covering a different issue set is a separate pending card
 	// (used below to pin the terminal guard).
-	reqExtra := closureRequirement(t, env, leaderID, projectID, "同项目第二个需求")
+	reqExtra := closureIssue(t, env, leaderID, projectID, "同项目第二个 issue")
 	peerData, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementIds": []string{requirementID, reqExtra}, "summary": "跨需求卡",
+		"issueIds": []string{issueID, reqExtra}, "summary": "跨 issue 卡",
 	})
 	if toolErr != nil {
 		t.Fatalf("peer acceptance_submit: %v", toolErr)
@@ -399,19 +399,19 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 		t.Fatalf("peer acceptance reused the first card: %v", peerAcc)
 	}
 
-	// Boss accepts: requirement accepted, leader room stays open, memory written.
+	// Boss accepts: issue accepted, leader room stays open, memory written.
 	if _, err := env.app.BossSendMessage(ctx, roomID, shared.BossMessageInput{
 		Kind: shared.MessageDecision,
 		Data: []byte(`{"refMessageId":"` + cardID + `","decision":"approved","note":"通过"}`),
 	}); err != nil {
 		t.Fatalf("accept decision: %v", err)
 	}
-	req, found, err := env.store.GetRequirement(ctx, requirementID)
+	req, found, err := env.store.GetIssue(ctx, issueID)
 	if err != nil || !found {
-		t.Fatalf("requirement: %v", err)
+		t.Fatalf("issue: %v", err)
 	}
-	if req.Status != shared.RequirementAccepted || req.ClosedAt == "" {
-		t.Fatalf("requirement after accept = %+v", req)
+	if req.Status != shared.IssueAccepted || req.ClosedAt == "" {
+		t.Fatalf("issue after accept = %+v", req)
 	}
 	room, _, _ = env.store.GetRoom(ctx, roomID)
 	if room.Status != shared.RoomOpen {
@@ -421,8 +421,8 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	if cards := env.pendingCards(leaderID); len(cards) != 1 || cards[0].ID != peerCardID || cards[0].Status != shared.CardPending {
 		t.Fatalf("pending cards after first accept = %+v", cards)
 	}
-	// Rejecting a leftover pending card on an already-terminal requirement
-	// resolves that card but must NOT resurrect the accepted requirement.
+	// Rejecting a leftover pending card on an already-terminal issue
+	// resolves that card but must NOT resurrect the accepted issue.
 	if _, err := env.app.BossSendMessage(ctx, peerRoomID, shared.BossMessageInput{
 		Kind: shared.MessageDecision,
 		Data: []byte(`{"refMessageId":"` + peerCardID + `","decision":"rejected","note":"移动端仍溢出"}`),
@@ -432,23 +432,23 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	if cards := env.pendingCards(leaderID); len(cards) != 0 {
 		t.Fatalf("pending cards after all decisions = %+v", cards)
 	}
-	afterReject, _, _ := env.store.GetRequirement(ctx, requirementID)
-	if afterReject.Status != shared.RequirementAccepted || afterReject.ClosedAt == "" || afterReject.ClosedAt != req.ClosedAt {
-		t.Fatalf("requirement after rejecting leftover card = %+v, want terminal accepted preserved (closedAt=%q)", afterReject, req.ClosedAt)
+	afterReject, _, _ := env.store.GetIssue(ctx, issueID)
+	if afterReject.Status != shared.IssueAccepted || afterReject.ClosedAt == "" || afterReject.ClosedAt != req.ClosedAt {
+		t.Fatalf("issue after rejecting leftover card = %+v, want terminal accepted preserved (closedAt=%q)", afterReject, req.ClosedAt)
 	}
-	if peer := closureRequirementState(t, env, reqExtra); peer.Status != shared.RequirementOpen {
-		t.Fatalf("peer requirement after rejecting the shared card = %+v, want open", peer)
+	if peer := closureIssueState(t, env, reqExtra); peer.Status != shared.IssueOpen {
+		t.Fatalf("peer issue after rejecting the shared card = %+v, want open", peer)
 	}
-	// Rejected path: resubmission reopens the requirement.
-	req2, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
-		"projectId": projectID, "title": "第二个需求",
+	// Rejected path: resubmission reopens the issue.
+	req2, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+		"projectId": projectID, "title": "第二个 issue",
 	})
 	if toolErr != nil {
-		t.Fatalf("second requirement: %v", toolErr)
+		t.Fatalf("second issue: %v", toolErr)
 	}
 	req2ID := req2.(map[string]any)["id"].(string)
 	acc2, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementId": req2ID, "summary": "第二轮验收",
+		"issueId": req2ID, "summary": "第二轮验收",
 	})
 	if toolErr != nil {
 		t.Fatalf("second acceptance: %v", toolErr)
@@ -460,12 +460,12 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("reject decision: %v", err)
 	}
-	req2Read, found, err := env.store.GetRequirement(ctx, req2ID)
+	req2Read, found, err := env.store.GetIssue(ctx, req2ID)
 	if err != nil || !found {
-		t.Fatalf("requirement2: %v", err)
+		t.Fatalf("issue2: %v", err)
 	}
-	if req2Read.Status != shared.RequirementOpen {
-		t.Fatalf("requirement2 status after reject = %v, want open (rework)", req2Read.Status)
+	if req2Read.Status != shared.IssueOpen {
+		t.Fatalf("issue2 status after reject = %v, want open (rework)", req2Read.Status)
 	}
 }
 
@@ -495,25 +495,25 @@ func TestWorkToolsCRUDAndPermissions(t *testing.T) {
 		t.Fatalf("project_update = %v err=%v", updated, toolErr)
 	}
 
-	req, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
-		"projectId": projectID, "title": "需求1", "goal": "g",
+	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+		"projectId": projectID, "title": "issue 1", "goal": "g",
 	})
 	if toolErr != nil {
-		t.Fatalf("requirement_create: %v", toolErr)
+		t.Fatalf("issue_create: %v", toolErr)
 	}
-	requirementID := req.(map[string]any)["id"].(string)
-	reqUpdated, toolErr := env.callTool(leaderID, "requirement_update", map[string]any{
-		"requirementId": requirementID, "title": "需求1改", "status": shared.RequirementDraft,
+	issueID := req.(map[string]any)["id"].(string)
+	reqUpdated, toolErr := env.callTool(leaderID, "issue_update", map[string]any{
+		"issueId": issueID, "title": "issue 1改", "status": shared.IssueDraft,
 	})
 	if toolErr != nil {
-		t.Fatalf("requirement_update: %v", toolErr)
+		t.Fatalf("issue_update: %v", toolErr)
 	}
-	if reqUpdated.(map[string]any)["title"] != "需求1改" {
-		t.Fatalf("requirement_update = %v", reqUpdated)
+	if reqUpdated.(map[string]any)["title"] != "issue 1改" {
+		t.Fatalf("issue_update = %v", reqUpdated)
 	}
 
 	task, toolErr := env.callTool(leaderID, "task_create", map[string]any{
-		"requirementId": requirementID, "title": "任务1", "branch": "feat/x",
+		"issueId": issueID, "title": "任务1", "branch": "feat/x",
 	})
 	if toolErr != nil {
 		t.Fatalf("task_create: %v", toolErr)
@@ -532,12 +532,12 @@ func TestWorkToolsCRUDAndPermissions(t *testing.T) {
 	if _, toolErr := env.callTool(leaderID, "task_read", map[string]any{"taskId": taskID}); toolErr != nil {
 		t.Fatalf("task_read: %v", toolErr)
 	}
-	list, toolErr := env.callTool(leaderID, "task_list", map[string]any{"requirementId": requirementID})
+	list, toolErr := env.callTool(leaderID, "task_list", map[string]any{"issueId": issueID})
 	if toolErr != nil || len(list.(map[string]any)["tasks"].([]any)) != 1 {
 		t.Fatalf("task_list = %v err=%v", list, toolErr)
 	}
 
-	// niuma cannot create projects/requirements/tasks.
+	// niuma cannot create projects/issues/tasks.
 	niuma := shared.Agent{
 		ID: "ag_niuma_work", Role: shared.RoleNiuma, Name: "牛马", LeaderID: leaderID,
 		Status: shared.AgentIdle, Runtime: shared.RuntimeFake,
@@ -750,14 +750,14 @@ func TestAcceptanceApprovedStopsNiuma(t *testing.T) {
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
-	req, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
-		"projectId": project.(map[string]any)["id"], "title": "需求",
+	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+		"projectId": project.(map[string]any)["id"], "title": "issue",
 	})
 	if toolErr != nil {
-		t.Fatalf("requirement_create: %v", toolErr)
+		t.Fatalf("issue_create: %v", toolErr)
 	}
 	acc, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementId": req.(map[string]any)["id"], "summary": "做完了",
+		"issueId": req.(map[string]any)["id"], "summary": "做完了",
 	})
 	if toolErr != nil {
 		t.Fatalf("acceptance_submit: %v", toolErr)
@@ -881,41 +881,41 @@ func TestWhiteboardToolsAndCrossPageRefs(t *testing.T) {
 		t.Fatalf("project_create: %v", toolErr)
 	}
 	projectID := proj.(map[string]any)["id"].(string)
-	req, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
-		"projectId": projectID, "title": "白板需求",
+	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+		"projectId": projectID, "title": "白板 issue",
 	})
 	if toolErr != nil {
-		t.Fatalf("requirement_create: %v", toolErr)
+		t.Fatalf("issue_create: %v", toolErr)
 	}
-	requirementID := req.(map[string]any)["id"].(string)
+	issueID := req.(map[string]any)["id"].(string)
 
 	// Pages + blocks.
 	if _, toolErr := env.callTool(leaderID, "page_create", map[string]any{
-		"requirementId": requirementID, "title": "设计", "pageId": "design",
+		"issueId": issueID, "title": "设计", "pageId": "design",
 	}); toolErr != nil {
 		t.Fatalf("page_create: %v", toolErr)
 	}
 	if _, toolErr := env.callTool(leaderID, "page_create", map[string]any{
-		"requirementId": requirementID, "title": "引用页", "pageId": "refs",
+		"issueId": issueID, "title": "引用页", "pageId": "refs",
 	}); toolErr != nil {
 		t.Fatalf("page_create refs: %v", toolErr)
 	}
 	first, toolErr := env.callTool(leaderID, "block_insert", map[string]any{
-		"requirementId": requirementID, "pageId": "design", "text": "第一块",
+		"issueId": issueID, "pageId": "design", "text": "第一块",
 	})
 	if toolErr != nil {
 		t.Fatalf("block_insert: %v", toolErr)
 	}
 	firstID := first.(map[string]any)["block"].(map[string]any)["id"].(string)
 	second, toolErr := env.callTool(leaderID, "block_insert", map[string]any{
-		"requirementId": requirementID, "pageId": "design", "afterBlockId": firstID, "text": "第二块",
+		"issueId": issueID, "pageId": "design", "afterBlockId": firstID, "text": "第二块",
 	})
 	if toolErr != nil {
 		t.Fatalf("block_insert after: %v", toolErr)
 	}
 	secondID := second.(map[string]any)["block"].(map[string]any)["id"].(string)
 
-	board, toolErr := env.callTool(leaderID, "board_read", map[string]any{"requirementId": requirementID})
+	board, toolErr := env.callTool(leaderID, "board_read", map[string]any{"issueId": issueID})
 	if toolErr != nil {
 		t.Fatalf("board_read: %v", toolErr)
 	}
@@ -934,7 +934,7 @@ func TestWhiteboardToolsAndCrossPageRefs(t *testing.T) {
 	if design == nil || len(design["blocks"].([]any)) != 2 {
 		t.Fatalf("design page = %v", design)
 	}
-	boardRel := filepath.Join("projects", projectID, "requirements", requirementID, "board")
+	boardRel := filepath.Join("projects", projectID, "issues", issueID, "board")
 	if design["path"] != filepath.ToSlash(filepath.Join(boardRel, "design.md")) {
 		t.Fatalf("page path = %v", design["path"])
 	}
@@ -947,32 +947,32 @@ func TestWhiteboardToolsAndCrossPageRefs(t *testing.T) {
 
 	// Cross-page reference blocks deletion of the target block.
 	refBlock, toolErr := env.callTool(leaderID, "block_insert", map[string]any{
-		"requirementId": requirementID, "pageId": "refs", "text": "参见 ((design#" + secondID + "))",
+		"issueId": issueID, "pageId": "refs", "text": "参见 ((design#" + secondID + "))",
 	})
 	if toolErr != nil {
 		t.Fatalf("ref block: %v", toolErr)
 	}
 	refBlockID := refBlock.(map[string]any)["block"].(map[string]any)["id"].(string)
 	if _, toolErr := env.callTool(leaderID, "block_delete", map[string]any{
-		"requirementId": requirementID, "pageId": "design", "blockId": secondID,
+		"issueId": issueID, "pageId": "design", "blockId": secondID,
 	}); toolErr == nil || toolErr.Code != shared.CodeConflict {
 		t.Fatalf("delete referenced block: want CONFLICT, got %v", toolErr)
 	}
 	// Dangling reference shows up as a warning after the reference removal.
 	if _, toolErr := env.callTool(leaderID, "block_patch", map[string]any{
-		"requirementId": requirementID, "pageId": "refs", "blockId": refBlockID, "text": "no refs now",
+		"issueId": issueID, "pageId": "refs", "blockId": refBlockID, "text": "no refs now",
 	}); toolErr != nil {
 		t.Fatalf("block_patch: %v", toolErr)
 	}
 	if _, toolErr := env.callTool(leaderID, "block_delete", map[string]any{
-		"requirementId": requirementID, "pageId": "design", "blockId": secondID,
+		"issueId": issueID, "pageId": "design", "blockId": secondID,
 	}); toolErr != nil {
 		t.Fatalf("delete unreferenced block: %v", toolErr)
 	}
 
 	// Block move within and across pages keeps the id stable.
 	moved, toolErr := env.callTool(leaderID, "block_move", map[string]any{
-		"requirementId": requirementID, "pageId": "design", "blockId": firstID,
+		"issueId": issueID, "pageId": "design", "blockId": firstID,
 		"targetPageId": "refs",
 	})
 	if toolErr != nil {
@@ -981,33 +981,33 @@ func TestWhiteboardToolsAndCrossPageRefs(t *testing.T) {
 	if moved.(map[string]any)["pageId"] != "refs" {
 		t.Fatalf("moved = %v", moved)
 	}
-	board, _ = env.callTool(leaderID, "board_read", map[string]any{"requirementId": requirementID})
+	board, _ = env.callTool(leaderID, "board_read", map[string]any{"issueId": issueID})
 	if got := len(board.(map[string]any)["pages"].([]any)); got != 3 {
 		t.Fatalf("pages after move = %d", got)
 	}
 
 	// page_delete refuses to orphan a referenced page.
 	if _, toolErr := env.callTool(leaderID, "page_create", map[string]any{
-		"requirementId": requirementID, "title": "Empty", "pageId": "empty",
+		"issueId": issueID, "title": "Empty", "pageId": "empty",
 	}); toolErr != nil {
 		t.Fatalf("page_create empty: %v", toolErr)
 	}
 	if _, toolErr := env.callTool(leaderID, "page_delete", map[string]any{
-		"requirementId": requirementID, "pageId": "empty",
+		"issueId": issueID, "pageId": "empty",
 	}); toolErr != nil {
 		t.Fatalf("page_delete: %v", toolErr)
 	}
 
-	// Closed requirements make the board read-only.
-	if err := env.store.SetRequirementStatus(ctx, requirementID, shared.RequirementAccepted, nowString(), nowString()); err != nil {
-		t.Fatalf("close requirement: %v", err)
+	// Closed issues make the board read-only.
+	if err := env.store.SetIssueStatus(ctx, issueID, shared.IssueAccepted, nowString(), nowString()); err != nil {
+		t.Fatalf("close issue: %v", err)
 	}
 	if _, toolErr := env.callTool(leaderID, "block_insert", map[string]any{
-		"requirementId": requirementID, "pageId": "design", "text": "closed",
+		"issueId": issueID, "pageId": "design", "text": "closed",
 	}); toolErr == nil || toolErr.Code != shared.CodeConflict {
-		t.Fatalf("write to closed requirement board: want CONFLICT, got %v", toolErr)
+		t.Fatalf("write to closed issue board: want CONFLICT, got %v", toolErr)
 	}
-	board, toolErr = env.callTool(leaderID, "board_read", map[string]any{"requirementId": requirementID})
+	board, toolErr = env.callTool(leaderID, "board_read", map[string]any{"issueId": issueID})
 	if toolErr != nil || board.(map[string]any)["readOnly"] != true {
 		t.Fatalf("closed board = %v err=%v", board, toolErr)
 	}
@@ -1021,11 +1021,11 @@ func TestWhiteboardToolsAndCrossPageRefs(t *testing.T) {
 	if err := env.store.CreateAgent(ctx, niuma, "{}"); err != nil {
 		t.Fatalf("create niuma: %v", err)
 	}
-	if _, toolErr := env.callTool(niuma.ID, "board_read", map[string]any{"requirementId": requirementID}); toolErr != nil {
+	if _, toolErr := env.callTool(niuma.ID, "board_read", map[string]any{"issueId": issueID}); toolErr != nil {
 		t.Fatalf("niuma board_read: %v", toolErr)
 	}
 	otherID, _, _ := env.createLeader("别人")
-	if _, toolErr := env.callTool(otherID, "board_read", map[string]any{"requirementId": requirementID}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+	if _, toolErr := env.callTool(otherID, "board_read", map[string]any{"issueId": issueID}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
 		t.Fatalf("foreign leader board_read: want FORBIDDEN, got %v", toolErr)
 	}
 }
@@ -1208,7 +1208,7 @@ func TestMeetingFlow(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, leaderRoomID := env.createLeader("周")
 	otherLeaderID, _, otherRoomID := env.createLeader("李")
-	secID, _ := env.seedSecretary()
+	secID, _ := env.seedCoS()
 	ctx := context.Background()
 
 	requested, toolErr := env.callTool(leaderID, "meeting_request", map[string]any{
@@ -1232,7 +1232,7 @@ func TestMeetingFlow(t *testing.T) {
 	if meeting.Status != shared.MeetingRequested || meeting.RoomID != "" {
 		t.Fatalf("requested meeting = %+v", meeting)
 	}
-	if len(meeting.Participants) != 4 { // boss + secretary + requester + invitee
+	if len(meeting.Participants) != 4 { // boss + cos + requester + invitee
 		t.Fatalf("meeting participants = %+v", meeting.Participants)
 	}
 	page, err := env.app.ListMessagesPage(ctx, leaderRoomID, "", 0, 50)
@@ -1269,8 +1269,8 @@ func TestMeetingFlow(t *testing.T) {
 		t.Fatalf("second meeting_request reused meeting id %s", meetingID)
 	}
 
-	// Only boss/secretary can close a meeting: a leader's meeting_close tool is
-	// rejected (boss HTTP / secretary MCP own the state machine).
+	// Only boss/cos can close a meeting: a leader's meeting_close tool is
+	// rejected (boss HTTP / cos MCP own the state machine).
 	if _, toolErr := env.callTool(leaderID, "meeting_close", map[string]any{"meetingId": secondID}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
 		t.Fatalf("leader meeting_close: want TOOL_FORBIDDEN, got %v", toolErr)
 	}

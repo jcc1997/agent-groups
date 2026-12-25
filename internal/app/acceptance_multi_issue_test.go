@@ -9,8 +9,8 @@ import (
 )
 
 // H6/n:1 (req_20261221T070639_b9538eaf): one acceptance card links several
-// requirements. requirementIds is the ordered link list, requirementId stays
-// the primary/first one for compatibility, and every linked requirement follows
+// issues. issueIds is the ordered link list, issueId stays
+// the primary/first one for compatibility, and every linked issue follows
 // the same outcome (accepted/closed or back to continue).
 
 func multiAcceptanceSubmit(t *testing.T, env *appEnv, leaderID string, args map[string]any) map[string]any {
@@ -22,7 +22,7 @@ func multiAcceptanceSubmit(t *testing.T, env *appEnv, leaderID string, args map[
 	return out.(map[string]any)
 }
 
-func multiRequirementIDs(t *testing.T, value any) []string {
+func multiIssueIDs(t *testing.T, value any) []string {
 	t.Helper()
 	raw, ok := value.([]any)
 	if !ok {
@@ -35,55 +35,55 @@ func multiRequirementIDs(t *testing.T, value any) []string {
 	return out
 }
 
-func TestAcceptanceSubmitMultiRequirementCard(t *testing.T) {
+func TestAcceptanceSubmitMultiIssueCard(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 	leaderID, _, leaderRoomID := env.createLeader("n:1 提交 leader")
 	projectID := closureProject(t, env, leaderID, "n:1 提交项目")
-	req1 := closureRequirement(t, env, leaderID, projectID, "需求一")
-	req2 := closureRequirement(t, env, leaderID, projectID, "需求二")
+	req1 := closureIssue(t, env, leaderID, projectID, "issue 一")
+	req2 := closureIssue(t, env, leaderID, projectID, "issue 二")
 
 	out := multiAcceptanceSubmit(t, env, leaderID, map[string]any{
-		"requirementIds": []string{req1, req2},
-		"summary":        "两个需求一起验收",
-		"howVerified":    "go test ./...",
-		"evidence":       []string{"commit:abc123"},
-		"branch":         "feat/n1",
+		"issueIds":    []string{req1, req2},
+		"summary":     "两个 issue 一起验收",
+		"howVerified": "go test ./...",
+		"evidence":    []string{"commit:abc123"},
+		"branch":      "feat/n1",
 	})
 	cardID := out["acceptanceId"].(string)
 	if out["roomId"] != leaderRoomID {
 		t.Fatalf("card room = %v, want leader room %s", out["roomId"], leaderRoomID)
 	}
-	if out["requirementId"] != req1 {
-		t.Fatalf("primary requirementId = %v, want %s", out["requirementId"], req1)
+	if out["issueId"] != req1 {
+		t.Fatalf("primary issueId = %v, want %s", out["issueId"], req1)
 	}
-	if ids := multiRequirementIDs(t, out["requirementIds"]); len(ids) != 2 || ids[0] != req1 || ids[1] != req2 {
-		t.Fatalf("response requirementIds = %v, want [%s %s]", ids, req1, req2)
+	if ids := multiIssueIDs(t, out["issueIds"]); len(ids) != 2 || ids[0] != req1 || ids[1] != req2 {
+		t.Fatalf("response issueIds = %v, want [%s %s]", ids, req1, req2)
 	}
 
-	// Acceptance row: primary stays requirement_id, the full list is persisted.
+	// Acceptance row: primary stays issue_id, the full list is persisted.
 	acc := closureAcceptanceState(t, env, cardID)
-	if acc.RequirementID != req1 {
-		t.Fatalf("acceptance primary = %q, want %q", acc.RequirementID, req1)
+	if acc.IssueID != req1 {
+		t.Fatalf("acceptance primary = %q, want %q", acc.IssueID, req1)
 	}
-	if ids := acc.AllRequirementIDs(); len(ids) != 2 || ids[0] != req1 || ids[1] != req2 {
+	if ids := acc.AllIssueIDs(); len(ids) != 2 || ids[0] != req1 || ids[1] != req2 {
 		t.Fatalf("acceptance links = %v, want [%s %s]", ids, req1, req2)
 	}
 
-	// Card in the leader room carries every linked requirement.
+	// Card in the leader room carries every linked issue.
 	card := acceptanceMessageByID(t, env, leaderRoomID, cardID)
 	if card.Card == nil || card.Card.Kind != shared.CardAcceptance || card.Card.Status != shared.CardPending {
 		t.Fatalf("card projection = %+v", card.Card)
 	}
-	if ids := card.Card.RequirementIDs; len(ids) != 2 || ids[0] != req1 || ids[1] != req2 {
-		t.Fatalf("card requirementIds = %v, want both", ids)
+	if ids := card.Card.IssueIDs; len(ids) != 2 || ids[0] != req1 || ids[1] != req2 {
+		t.Fatalf("card issueIds = %v, want both", ids)
 	}
 
-	// Every linked requirement is accepting in the same round.
+	// Every linked issue is accepting in the same round.
 	for _, rid := range []string{req1, req2} {
-		req := closureRequirementState(t, env, rid)
-		if req.Status != shared.RequirementAccepting || req.AcceptanceRound != 1 {
-			t.Fatalf("requirement %s after multi submit = %+v, want accepting round 1", rid, req)
+		req := closureIssueState(t, env, rid)
+		if req.Status != shared.IssueAccepting || req.AcceptanceRound != 1 {
+			t.Fatalf("issue %s after multi submit = %+v, want accepting round 1", rid, req)
 		}
 	}
 
@@ -93,8 +93,8 @@ func TestAcceptanceSubmitMultiRequirementCard(t *testing.T) {
 		t.Fatalf("BossAcceptanceList: %v", err)
 	}
 	item := closureItemByID(t, list, cardID)
-	if len(item.RequirementIDs) != 2 || len(item.RequirementTitles) != 2 {
-		t.Fatalf("queue item = %+v, want both requirement ids/titles", item)
+	if len(item.IssueIDs) != 2 || len(item.IssueTitles) != 2 {
+		t.Fatalf("queue item = %+v, want both issue ids/titles", item)
 	}
 	filtered, err := env.app.BossAcceptanceList(ctx, "submitted", req2)
 	if err != nil {
@@ -107,21 +107,21 @@ func TestAcceptanceSubmitMultiRequirementCard(t *testing.T) {
 		}
 	}
 	if !foundSecondary {
-		t.Fatalf("secondary requirement filter did not return the shared card: %+v", filtered.Acceptances)
+		t.Fatalf("secondary issue filter did not return the shared card: %+v", filtered.Acceptances)
 	}
 }
 
-func TestAcceptanceApproveMultiRequirementConvergesAll(t *testing.T) {
+func TestAcceptanceApproveMultiIssueConvergesAll(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 	leaderID, _, leaderRoomID := env.createLeader("n:1 通过 leader")
 	projectID := closureProject(t, env, leaderID, "n:1 通过项目")
-	req1 := closureRequirement(t, env, leaderID, projectID, "通过需求一")
-	req2 := closureRequirement(t, env, leaderID, projectID, "通过需求二")
+	req1 := closureIssue(t, env, leaderID, projectID, "通过 issue 一")
+	req2 := closureIssue(t, env, leaderID, projectID, "通过 issue 二")
 
 	taskIDs := map[string]string{}
 	for _, rid := range []string{req1, req2} {
-		out, toolErr := env.callTool(leaderID, "task_create", map[string]any{"requirementId": rid, "title": "实现 " + rid})
+		out, toolErr := env.callTool(leaderID, "task_create", map[string]any{"issueId": rid, "title": "实现 " + rid})
 		if toolErr != nil {
 			t.Fatalf("task_create %s: %v", rid, toolErr)
 		}
@@ -129,8 +129,8 @@ func TestAcceptanceApproveMultiRequirementConvergesAll(t *testing.T) {
 	}
 
 	out := multiAcceptanceSubmit(t, env, leaderID, map[string]any{
-		"requirementIds": []string{req1, req2},
-		"summary":        "一起通过",
+		"issueIds": []string{req1, req2},
+		"summary":  "一起通过",
 	})
 	cardID := out["acceptanceId"].(string)
 
@@ -139,9 +139,9 @@ func TestAcceptanceApproveMultiRequirementConvergesAll(t *testing.T) {
 		t.Fatalf("BossApproveAcceptance multi = %+v err=%v", res, err)
 	}
 	for _, rid := range []string{req1, req2} {
-		req := closureRequirementState(t, env, rid)
-		if req.Status != shared.RequirementAccepted || req.ClosedAt == "" {
-			t.Fatalf("requirement %s after multi approve = %+v, want accepted/closed", rid, req)
+		req := closureIssueState(t, env, rid)
+		if req.Status != shared.IssueAccepted || req.ClosedAt == "" {
+			t.Fatalf("issue %s after multi approve = %+v, want accepted/closed", rid, req)
 		}
 		task, found, terr := env.store.GetTask(ctx, taskIDs[rid])
 		if terr != nil || !found || task.Status != shared.TaskDone {
@@ -166,17 +166,17 @@ func TestAcceptanceApproveMultiRequirementConvergesAll(t *testing.T) {
 	}
 }
 
-func TestAcceptanceRejectMultiRequirementReopensAll(t *testing.T) {
+func TestAcceptanceRejectMultiIssueReopensAll(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 	leaderID, _, leaderRoomID := env.createLeader("n:1 打回 leader")
 	projectID := closureProject(t, env, leaderID, "n:1 打回项目")
-	req1 := closureRequirement(t, env, leaderID, projectID, "打回需求一")
-	req2 := closureRequirement(t, env, leaderID, projectID, "打回需求二")
+	req1 := closureIssue(t, env, leaderID, projectID, "打回 issue 一")
+	req2 := closureIssue(t, env, leaderID, projectID, "打回 issue 二")
 
 	out := multiAcceptanceSubmit(t, env, leaderID, map[string]any{
-		"requirementIds": []string{req1, req2},
-		"summary":        "一起打回",
+		"issueIds": []string{req1, req2},
+		"summary":  "一起打回",
 	})
 	cardID := out["acceptanceId"].(string)
 
@@ -189,9 +189,9 @@ func TestAcceptanceRejectMultiRequirementReopensAll(t *testing.T) {
 		t.Fatalf("boss reject multi: %v", err)
 	}
 	for _, rid := range []string{req1, req2} {
-		req := closureRequirementState(t, env, rid)
-		if req.Status != shared.RequirementOpen || req.ClosedAt != "" {
-			t.Fatalf("requirement %s after multi reject = %+v, want open", rid, req)
+		req := closureIssueState(t, env, rid)
+		if req.Status != shared.IssueOpen || req.ClosedAt != "" {
+			t.Fatalf("issue %s after multi reject = %+v, want open", rid, req)
 		}
 	}
 	card := acceptanceMessageByID(t, env, leaderRoomID, cardID)
@@ -203,25 +203,25 @@ func TestAcceptanceRejectMultiRequirementReopensAll(t *testing.T) {
 	}
 }
 
-func TestAcceptanceWithdrawMultiRequirementReopensAll(t *testing.T) {
+func TestAcceptanceWithdrawMultiIssueReopensAll(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("n:1 撤回 leader")
 	projectID := closureProject(t, env, leaderID, "n:1 撤回项目")
-	req1 := closureRequirement(t, env, leaderID, projectID, "撤回需求一")
-	req2 := closureRequirement(t, env, leaderID, projectID, "撤回需求二")
+	req1 := closureIssue(t, env, leaderID, projectID, "撤回 issue 一")
+	req2 := closureIssue(t, env, leaderID, projectID, "撤回 issue 二")
 
 	out := multiAcceptanceSubmit(t, env, leaderID, map[string]any{
-		"requirementIds": []string{req1, req2},
-		"summary":        "撤回",
+		"issueIds": []string{req1, req2},
+		"summary":  "撤回",
 	})
 	cardID := out["acceptanceId"].(string)
 	if _, toolErr := env.callTool(leaderID, "acceptance_withdraw", map[string]any{"acceptanceId": cardID}); toolErr != nil {
 		t.Fatalf("acceptance_withdraw multi: %v", toolErr)
 	}
 	for _, rid := range []string{req1, req2} {
-		req := closureRequirementState(t, env, rid)
-		if req.Status != shared.RequirementOpen || req.ClosedAt != "" {
-			t.Fatalf("requirement %s after multi withdraw = %+v, want open", rid, req)
+		req := closureIssueState(t, env, rid)
+		if req.Status != shared.IssueOpen || req.ClosedAt != "" {
+			t.Fatalf("issue %s after multi withdraw = %+v, want open", rid, req)
 		}
 	}
 	if got := closureAcceptanceState(t, env, cardID).Status; got != shared.AcceptanceWithdrawn {
@@ -229,46 +229,46 @@ func TestAcceptanceWithdrawMultiRequirementReopensAll(t *testing.T) {
 	}
 }
 
-func TestAcceptanceSubmitMultiRequirementValidation(t *testing.T) {
+func TestAcceptanceSubmitMultiIssueValidation(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("n:1 校验 leader")
 	otherLeaderID, _, _ := env.createLeader("n:1 校验 other leader")
 	projectID := closureProject(t, env, leaderID, "n:1 校验项目")
 	otherProjectID := closureProject(t, env, leaderID, "n:1 另一个项目")
-	req1 := closureRequirement(t, env, leaderID, projectID, "校验需求一")
-	otherProjectReq := closureRequirement(t, env, leaderID, otherProjectID, "别的项目需求")
-	ownedByOther := closureRequirement(t, env, otherLeaderID, projectID, "别人拥有的需求")
+	req1 := closureIssue(t, env, leaderID, projectID, "校验 issue 一")
+	otherProjectReq := closureIssue(t, env, leaderID, otherProjectID, "别的项目 issue")
+	ownedByOther := closureIssue(t, env, otherLeaderID, projectID, "别人拥有的 issue")
 
 	if _, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementIds": []string{req1, otherProjectReq}, "summary": "跨项目",
-	}); toolErr == nil || toolErr.Code != shared.CodeBadArg || toolErr.Message != "requirements must belong to the same project" {
+		"issueIds": []string{req1, otherProjectReq}, "summary": "跨项目",
+	}); toolErr == nil || toolErr.Code != shared.CodeBadArg || toolErr.Message != "issues must belong to the same project" {
 		t.Fatalf("cross-project submit error = %v", toolErr)
 	}
 	if _, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementIds": []string{req1, ownedByOther}, "summary": "别人的需求",
+		"issueIds": []string{req1, ownedByOther}, "summary": "别人的 issue",
 	}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
 		t.Fatalf("other owner submit error = %v", toolErr)
 	}
 	if _, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementIds": []string{req1, "req_missing_n1"}, "summary": "不存在",
+		"issueIds": []string{req1, "iss_missing_n1"}, "summary": "不存在",
 	}); toolErr == nil || toolErr.Code != shared.CodeNotFound {
-		t.Fatalf("missing requirement submit error = %v", toolErr)
+		t.Fatalf("missing issue submit error = %v", toolErr)
 	}
-	if err := env.store.SetRequirementStatus(context.Background(), otherProjectReq, shared.RequirementAccepted, nowString(), nowString()); err != nil {
+	if err := env.store.SetIssueStatus(context.Background(), otherProjectReq, shared.IssueAccepted, nowString(), nowString()); err != nil {
 		t.Fatalf("terminal fixture: %v", err)
 	}
 	if _, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementIds": []string{req1, otherProjectReq}, "summary": "含终态需求",
+		"issueIds": []string{req1, otherProjectReq}, "summary": "含终态 issue",
 	}); toolErr == nil || toolErr.Code != shared.CodeConflict {
-		t.Fatalf("terminal requirement submit error = %v", toolErr)
+		t.Fatalf("terminal issue submit error = %v", toolErr)
 	}
 
-	// A single requirementId still works (legacy callers).
-	out := multiAcceptanceSubmit(t, env, leaderID, map[string]any{"requirementId": req1, "summary": "单需求兼容"})
-	if ids := multiRequirementIDs(t, out["requirementIds"]); len(ids) != 1 || ids[0] != req1 {
-		t.Fatalf("single requirement fallback = %v, want [%s]", ids, req1)
+	// A single issueId still works (legacy callers).
+	out := multiAcceptanceSubmit(t, env, leaderID, map[string]any{"issueId": req1, "summary": "单 issue 兼容"})
+	if ids := multiIssueIDs(t, out["issueIds"]); len(ids) != 1 || ids[0] != req1 {
+		t.Fatalf("single issue fallback = %v, want [%s]", ids, req1)
 	}
-	if got := closureAcceptanceState(t, env, out["acceptanceId"].(string)).AllRequirementIDs(); len(got) != 1 || got[0] != req1 {
+	if got := closureAcceptanceState(t, env, out["acceptanceId"].(string)).AllIssueIDs(); len(got) != 1 || got[0] != req1 {
 		t.Fatalf("single acceptance links = %v, want [%s]", got, req1)
 	}
 }

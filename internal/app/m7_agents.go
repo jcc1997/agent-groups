@@ -22,7 +22,7 @@ func (a *App) loadAgentForAdmin(ctx context.Context, agentID string) (shared.Age
 
 // RestartAgent implements POST /api/v1/agents/{id}/restart: stop → start
 // regardless of the previous lifecycle state. The actor is only used for audit
-// attribution (boss over HTTP, the secretary via the agent_* MCP tools).
+// attribution (boss over HTTP, the cos via the agent_* MCP tools).
 func (a *App) RestartAgent(ctx context.Context, actorID, agentID string) (shared.AgentDetail, error) {
 	agent, err := a.loadAgentForAdmin(ctx, agentID)
 	if err != nil {
@@ -95,8 +95,8 @@ func (a *App) ResetAgentSession(ctx context.Context, actorID, agentID string) (s
 	return a.GetAgentDetail(ctx, agentID)
 }
 
-// DeleteAgent implements DELETE /api/v1/agents/{id}: the secretary is
-// undeletable (403 SECRETARY_UNDELETABLE); every other agent is soft-archived
+// DeleteAgent implements DELETE /api/v1/agents/{id}: the cos is
+// undeletable (403 COS_UNDELETABLE); every other agent is soft-archived
 // (stop runtime, revoke its agent token, status=archived, audit agent.delete).
 // The row (and its rooms/messages) is retained for history.
 func (a *App) DeleteAgent(ctx context.Context, actorID, agentID string) (shared.Agent, error) {
@@ -104,9 +104,9 @@ func (a *App) DeleteAgent(ctx context.Context, actorID, agentID string) (shared.
 	if err != nil {
 		return shared.Agent{}, err
 	}
-	if agent.Role == shared.RoleSecretary {
-		return shared.Agent{}, shared.NewError(shared.CodeSecretaryUndeletable, "the secretary cannot be deleted").
-			WithHint("the secretary is a global singleton; stop it or reset its session instead")
+	if agent.Role == shared.RoleCoS {
+		return shared.Agent{}, shared.NewError(shared.CodeCoSUndeletable, "the cos cannot be deleted").
+			WithHint("the cos is a global singleton; stop it or reset its session instead")
 	}
 	if agent.Status == shared.AgentArchived {
 		return agent, nil

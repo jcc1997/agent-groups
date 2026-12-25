@@ -19,7 +19,7 @@ import (
 	"agent-groups/internal/runtime"
 )
 
-// ----- B2 secretary / agent-admin test harness (self-contained) -----
+// ----- B2 cos / agent-admin test harness (self-contained) -----
 
 type secFakeRuntime struct {
 	mu          sync.Mutex
@@ -133,18 +133,18 @@ func (e *secEnv) createLeader(name string) (agentID, rawToken, roomID string) {
 	return res.Agent.ID, res.Token, res.RoomID
 }
 
-func (e *secEnv) createSecretary(in CreateSecretaryInput) (CreateSecretaryResult, error) {
+func (e *secEnv) createCoS(in CreateCoSInput) (CreateCoSResult, error) {
 	if in.Runtime == "" {
 		in.Runtime = shared.RuntimeDSH
 	}
-	return e.app.CreateSecretary(e.ctx, in)
+	return e.app.CreateCoS(e.ctx, in)
 }
 
-func (e *secEnv) mustCreateSecretary(in CreateSecretaryInput) CreateSecretaryResult {
+func (e *secEnv) mustCreateCoS(in CreateCoSInput) CreateCoSResult {
 	e.t.Helper()
-	res, err := e.createSecretary(in)
+	res, err := e.createCoS(in)
 	if err != nil {
-		e.t.Fatalf("create secretary: %v", err)
+		e.t.Fatalf("create cos: %v", err)
 	}
 	return res
 }
@@ -204,23 +204,23 @@ func asDomainErr(t *testing.T, err error, want string) *shared.Error {
 	return se
 }
 
-// ----- secretary GET / POST -----
+// ----- cos GET / POST -----
 
-func TestSecretaryGetNotCreated(t *testing.T) {
+func TestCoSGetNotCreated(t *testing.T) {
 	e := newSecEnv(t)
-	_, err := e.app.GetSecretary(e.ctx)
-	se := asDomainErr(t, err, shared.CodeSecretaryNotCreated)
+	_, err := e.app.GetCoS(e.ctx)
+	se := asDomainErr(t, err, shared.CodeCoSNotCreated)
 	if shared.HTTPStatus(se.Code) != 404 {
-		t.Fatalf("SECRETARY_NOT_CREATED status = %d, want 404", shared.HTTPStatus(se.Code))
+		t.Fatalf("COS_NOT_CREATED status = %d, want 404", shared.HTTPStatus(se.Code))
 	}
 }
 
-func TestSecretaryCreateDefaultsBossRoomSitesAndToken(t *testing.T) {
+func TestCoSCreateDefaultsBossRoomSitesAndToken(t *testing.T) {
 	e := newSecEnv(t)
-	res := e.mustCreateSecretary(CreateSecretaryInput{Model: "sec-model", Provider: "sec-provider"})
+	res := e.mustCreateCoS(CreateCoSInput{Model: "sec-model", Provider: "sec-provider"})
 
 	// Defaults: fixed id/role, Old Humpy, managing-up, created (NOT started).
-	if res.Agent.ID != "secretary" || res.Agent.Role != shared.RoleSecretary {
+	if res.Agent.ID != "cos" || res.Agent.Role != shared.RoleCoS {
 		t.Fatalf("agent identity = %+v", res.Agent)
 	}
 	if res.Agent.Name != "Old Humpy" {
@@ -238,17 +238,17 @@ func TestSecretaryCreateDefaultsBossRoomSitesAndToken(t *testing.T) {
 	if res.Token == "" {
 		t.Fatalf("one-time token missing")
 	}
-	if raw, ok := e.app.readAgentToken("secretary"); !ok || raw != res.Token {
+	if raw, ok := e.app.readAgentToken("cos"); !ok || raw != res.Token {
 		t.Fatalf("agent token file = %q (ok=%v), want the returned one-time token", raw, ok)
 	}
-	if e.rt.spawnCount("secretary") != 0 {
-		t.Fatalf("secretary was auto-started (%d spawns), want 0", e.rt.spawnCount("secretary"))
+	if e.rt.spawnCount("cos") != 0 {
+		t.Fatalf("cos was auto-started (%d spawns), want 0", e.rt.spawnCount("cos"))
 	}
 	if res.Config == nil || res.EffectiveConfig == nil {
 		t.Fatalf("config/effectiveConfig missing: %s / %s", res.Config, res.EffectiveConfig)
 	}
 
-	// Boss room: kind=boss, members = boss + secretary, title non-empty.
+	// Boss room: kind=boss, members = boss + cos, title non-empty.
 	bossRoomID := res.RoomID
 	if bossRoomID == "" || res.CurrentRoomID != bossRoomID {
 		t.Fatalf("roomId/currentRoomId = %q/%q", bossRoomID, res.CurrentRoomID)
@@ -271,94 +271,94 @@ func TestSecretaryCreateDefaultsBossRoomSitesAndToken(t *testing.T) {
 	for _, m := range members {
 		roles[m.Role] = true
 	}
-	if !roles[shared.RoleBoss] || !roles[shared.RoleSecretary] {
+	if !roles[shared.RoleBoss] || !roles[shared.RoleCoS] {
 		t.Fatalf("boss room roles = %v", roles)
 	}
 	if res.CurrentRoom == nil || res.CurrentRoom.ID != bossRoomID || res.CurrentRoom.Kind != shared.RoomBoss {
 		t.Fatalf("currentRoom = %+v", res.CurrentRoom)
 	}
 
-	// agent_sites: boss + secretary both explicitly sited in the boss room.
+	// agent_sites: boss + cos both explicitly sited in the boss room.
 	if got := e.siteRow(shared.BossMemberID); got != bossRoomID {
 		t.Fatalf("boss site = %s, want boss room %s", got, bossRoomID)
 	}
-	if got := e.siteRow("secretary"); got != bossRoomID {
-		t.Fatalf("secretary site = %s, want boss room %s", got, bossRoomID)
+	if got := e.siteRow("cos"); got != bossRoomID {
+		t.Fatalf("cos site = %s, want boss room %s", got, bossRoomID)
 	}
 
-	// Audit: secretary.create by boss actor (not delegated).
-	actor, delegated, target, _ := e.auditRow("secretary.create")
-	if actor != shared.BossMemberID || delegated != "" || target != "secretary" {
-		t.Fatalf("secretary.create audit = actor:%q delegated:%q target:%q", actor, delegated, target)
+	// Audit: cos.create by boss actor (not delegated).
+	actor, delegated, target, _ := e.auditRow("cos.create")
+	if actor != shared.BossMemberID || delegated != "" || target != "cos" {
+		t.Fatalf("cos.create audit = actor:%q delegated:%q target:%q", actor, delegated, target)
 	}
 
-	// GET /secretary projection.
-	info, err := e.app.GetSecretary(e.ctx)
+	// GET /cos projection.
+	info, err := e.app.GetCoS(e.ctx)
 	if err != nil {
-		t.Fatalf("GetSecretary: %v", err)
+		t.Fatalf("GetCoS: %v", err)
 	}
-	if info.Agent.ID != "secretary" || info.RoomID != bossRoomID || info.CurrentRoomID != bossRoomID {
-		t.Fatalf("GetSecretary = %+v", info)
+	if info.Agent.ID != "cos" || info.RoomID != bossRoomID || info.CurrentRoomID != bossRoomID {
+		t.Fatalf("GetCoS = %+v", info)
 	}
 	if info.CurrentRoom == nil || info.CurrentRoom.Kind != shared.RoomBoss {
-		t.Fatalf("GetSecretary currentRoom = %+v", info.CurrentRoom)
+		t.Fatalf("GetCoS currentRoom = %+v", info.CurrentRoom)
 	}
 	if len(info.Skills) != 1 || info.Skills[0] != "managing-up" {
-		t.Fatalf("GetSecretary skills = %v", info.Skills)
+		t.Fatalf("GetCoS skills = %v", info.Skills)
 	}
 	if len(info.Config) == 0 || len(info.EffectiveConfig) == 0 {
-		t.Fatalf("GetSecretary config projections missing")
+		t.Fatalf("GetCoS config projections missing")
 	}
 	if info.UnreadCount != 0 {
 		t.Fatalf("unreadCount = %d, want 0", info.UnreadCount)
 	}
 
-	// ListSites: boss, secretary (boss room), ordered boss first.
+	// ListSites: boss, cos (boss room), ordered boss first.
 	sites, err := e.app.ListSites(e.ctx)
 	if err != nil {
 		t.Fatalf("ListSites: %v", err)
 	}
 	if len(sites) != 2 {
-		t.Fatalf("ListSites = %+v, want boss+secretary", sites)
+		t.Fatalf("ListSites = %+v, want boss+cos", sites)
 	}
-	if sites[0].AgentID != shared.BossMemberID || sites[1].AgentID != "secretary" {
+	if sites[0].AgentID != shared.BossMemberID || sites[1].AgentID != "cos" {
 		t.Fatalf("ListSites order = %s, %s", sites[0].AgentID, sites[1].AgentID)
 	}
-	if sites[1].Role != shared.RoleSecretary || sites[1].Room.Kind != shared.RoomBoss {
-		t.Fatalf("secretary site entry = %+v", sites[1])
+	if sites[1].Role != shared.RoleCoS || sites[1].Room.Kind != shared.RoomBoss {
+		t.Fatalf("cos site entry = %+v", sites[1])
 	}
 
-	// Agents list: excluded by default, available via role=secretary.
+	// Agents list: excluded by default, available via role=cos.
 	list, err := e.app.ListAgentsFiltered(e.ctx, "", "")
 	if err != nil {
 		t.Fatalf("ListAgentsFiltered: %v", err)
 	}
 	if len(list) != 0 {
-		t.Fatalf("default agents list leaked secretary: %+v", list)
+		t.Fatalf("default agents list leaked cos: %+v", list)
 	}
-	secList, _ := e.app.ListAgentsFiltered(e.ctx, "", shared.RoleSecretary)
-	if len(secList) != 1 || secList[0].ID != "secretary" {
-		t.Fatalf("role=secretary list = %+v", secList)
+	secList, _ := e.app.ListAgentsFiltered(e.ctx, "", shared.RoleCoS)
+	if len(secList) != 1 || secList[0].ID != "cos" {
+		t.Fatalf("role=cos list = %+v", secList)
 	}
-	// Detail readable for secretary.
-	if detail, derr := e.app.GetAgentDetail(e.ctx, "secretary"); derr != nil || detail.Agent.ID != "secretary" {
-		t.Fatalf("GetAgentDetail(secretary) = %+v err=%v", detail, derr)
+	// Detail readable for cos.
+	if detail, derr := e.app.GetAgentDetail(e.ctx, "cos"); derr != nil || detail.Agent.ID != "cos" {
+		t.Fatalf("GetAgentDetail(cos) = %+v err=%v", detail, derr)
 	}
 }
 
-func TestSecretaryCreateRejectsBadInput(t *testing.T) {
+func TestCoSCreateRejectsBadInput(t *testing.T) {
 	e := newSecEnv(t)
-	if _, err := e.app.CreateSecretary(e.ctx, CreateSecretaryInput{Runtime: ""}); err == nil {
+	if _, err := e.app.CreateCoS(e.ctx, CreateCoSInput{Runtime: ""}); err == nil {
 		t.Fatalf("empty runtime accepted")
 	} else {
 		asDomainErr(t, err, shared.CodeBadArg)
 	}
-	if _, err := e.createSecretary(CreateSecretaryInput{Runtime: "bogus"}); err == nil {
+	if _, err := e.createCoS(CreateCoSInput{Runtime: "bogus"}); err == nil {
 		t.Fatalf("bogus runtime accepted")
 	} else {
 		asDomainErr(t, err, shared.CodeBadArg)
 	}
-	if _, err := e.createSecretary(CreateSecretaryInput{Runtime: shared.RuntimeDSH, Skills: []string{"nope"}}); err == nil {
+	if _, err := e.createCoS(CreateCoSInput{Runtime: shared.RuntimeDSH, Skills: []string{"nope"}}); err == nil {
 		t.Fatalf("unknown skill accepted")
 	} else {
 		asDomainErr(t, err, shared.CodeBadArg)
@@ -371,7 +371,7 @@ func TestSecretaryCreateRejectsBadInput(t *testing.T) {
 		t.Fatalf("failed validation created rooms: %+v", rooms)
 	}
 	// Custom name/prompt/skills are honored.
-	res := e.mustCreateSecretary(CreateSecretaryInput{
+	res := e.mustCreateCoS(CreateCoSInput{
 		Runtime: shared.RuntimeDSH, Name: "Ada Lovelace", Prompt: "be brief",
 		Skills: []string{"managing-up", "review-practice"},
 	})
@@ -384,20 +384,20 @@ func TestSecretaryCreateRejectsBadInput(t *testing.T) {
 	}
 	// systemPrompt is accepted as an alias when prompt is absent.
 	e2 := newSecEnv(t)
-	res2 := e2.mustCreateSecretary(CreateSecretaryInput{Runtime: shared.RuntimeDSH, SystemPrompt: "from systemPrompt"})
+	res2 := e2.mustCreateCoS(CreateCoSInput{Runtime: shared.RuntimeDSH, SystemPrompt: "from systemPrompt"})
 	if res2.Prompt != "from systemPrompt" {
 		t.Fatalf("SystemPrompt alias not applied: %q", res2.Prompt)
 	}
 }
 
-func TestSecretaryInfoFollowsBossSite(t *testing.T) {
+func TestCoSInfoFollowsBossSite(t *testing.T) {
 	e := newSecEnv(t)
 	leaderID, _, leaderRoom := e.createLeader("Leader A")
-	res := e.mustCreateSecretary(CreateSecretaryInput{Model: "m", Provider: "p"})
+	res := e.mustCreateCoS(CreateCoSInput{Model: "m", Provider: "p"})
 	bossRoom := res.RoomID
 
-	// Boss posts in the leader room: boss + secretary sites move to the leader
-	// room (reason=send), while the secretary's home/inbox (roomId) stays the
+	// Boss posts in the leader room: boss + cos sites move to the leader
+	// room (reason=send), while the cos's home/inbox (roomId) stays the
 	// boss room and its unread count tracks the boss room only.
 	if _, err := e.app.BossSendMessage(e.ctx, leaderRoom, shared.BossMessageInput{
 		Kind: shared.MessageText, Text: "focus on this leader",
@@ -407,27 +407,27 @@ func TestSecretaryInfoFollowsBossSite(t *testing.T) {
 	if got := e.siteRow(shared.BossMemberID); got != leaderRoom {
 		t.Fatalf("boss site = %s, want leader room %s", got, leaderRoom)
 	}
-	if got := e.siteRow("secretary"); got != leaderRoom {
-		t.Fatalf("secretary site = %s, want leader room %s (follows boss)", got, leaderRoom)
+	if got := e.siteRow("cos"); got != leaderRoom {
+		t.Fatalf("cos site = %s, want leader room %s (follows boss)", got, leaderRoom)
 	}
-	info, err := e.app.GetSecretary(e.ctx)
+	info, err := e.app.GetCoS(e.ctx)
 	if err != nil {
-		t.Fatalf("GetSecretary: %v", err)
+		t.Fatalf("GetCoS: %v", err)
 	}
 	if info.RoomID != bossRoom {
-		t.Fatalf("GetSecretary roomId = %s, want boss room %s", info.RoomID, bossRoom)
+		t.Fatalf("GetCoS roomId = %s, want boss room %s", info.RoomID, bossRoom)
 	}
 	if info.CurrentRoomID != leaderRoom {
-		t.Fatalf("GetSecretary currentRoomId = %s, want leader room %s (follows boss)", info.CurrentRoomID, leaderRoom)
+		t.Fatalf("GetCoS currentRoomId = %s, want leader room %s (follows boss)", info.CurrentRoomID, leaderRoom)
 	}
 	if info.CurrentRoom == nil || info.CurrentRoom.ID != leaderRoom || info.CurrentRoom.Kind != shared.RoomLeader {
-		t.Fatalf("GetSecretary currentRoom = %+v, want leader room", info.CurrentRoom)
+		t.Fatalf("GetCoS currentRoom = %+v, want leader room", info.CurrentRoom)
 	}
 	if info.Agent.CurrentRoomID != leaderRoom || info.Agent.RoomID != bossRoom {
 		t.Fatalf("agent projection currentRoomId/roomId = %s/%s, want %s/%s", info.Agent.CurrentRoomID, info.Agent.RoomID, leaderRoom, bossRoom)
 	}
 	if info.UnreadCount != 0 {
-		t.Fatalf("secretary unreadCount = %d, want 0 (boss room empty)", info.UnreadCount)
+		t.Fatalf("cos unreadCount = %d, want 0 (boss room empty)", info.UnreadCount)
 	}
 	// The leader was force-recalled into its room as well.
 	if got := e.siteRow(leaderID); got != leaderRoom {
@@ -435,36 +435,36 @@ func TestSecretaryInfoFollowsBossSite(t *testing.T) {
 	}
 }
 
-func TestSecretaryCreateDuplicateConflict(t *testing.T) {
+func TestCoSCreateDuplicateConflict(t *testing.T) {
 	e := newSecEnv(t)
-	first := e.mustCreateSecretary(CreateSecretaryInput{})
-	if _, err := e.createSecretary(CreateSecretaryInput{}); err == nil {
-		t.Fatalf("duplicate secretary create succeeded")
+	first := e.mustCreateCoS(CreateCoSInput{})
+	if _, err := e.createCoS(CreateCoSInput{}); err == nil {
+		t.Fatalf("duplicate cos create succeeded")
 	} else {
-		se := asDomainErr(t, err, shared.CodeSecretaryExists)
+		se := asDomainErr(t, err, shared.CodeCoSExists)
 		if shared.HTTPStatus(se.Code) != 409 {
-			t.Fatalf("SECRETARY_EXISTS status = %d, want 409", shared.HTTPStatus(se.Code))
+			t.Fatalf("COS_EXISTS status = %d, want 409", shared.HTTPStatus(se.Code))
 		}
 	}
-	// Still exactly one secretary / one boss room / no duplicate rooms.
+	// Still exactly one cos / one boss room / no duplicate rooms.
 	agents, _ := e.store.ListAgents(e.ctx)
-	if len(agents) != 1 || agents[0].ID != "secretary" {
+	if len(agents) != 1 || agents[0].ID != "cos" {
 		t.Fatalf("agents after duplicate = %+v", agents)
 	}
 	rooms, _ := e.store.ListRooms(e.ctx)
 	if len(rooms) != 1 || rooms[0].ID != first.RoomID {
 		t.Fatalf("rooms after duplicate = %+v", rooms)
 	}
-	if e.auditCount("secretary.create") != 1 {
-		t.Fatalf("secretary.create audits = %d, want 1", e.auditCount("secretary.create"))
+	if e.auditCount("cos.create") != 1 {
+		t.Fatalf("cos.create audits = %d, want 1", e.auditCount("cos.create"))
 	}
 }
 
-func TestSecretaryCreateConcurrentSingleton(t *testing.T) {
+func TestCoSCreateConcurrentSingleton(t *testing.T) {
 	e := newSecEnv(t)
 	const n = 8
 	type outcome struct {
-		res CreateSecretaryResult
+		res CreateCoSResult
 		err error
 	}
 	outcomes := make([]outcome, n)
@@ -475,7 +475,7 @@ func TestSecretaryCreateConcurrentSingleton(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			res, err := e.app.CreateSecretary(e.ctx, CreateSecretaryInput{Runtime: shared.RuntimeDSH, Model: "m", Provider: "p"})
+			res, err := e.app.CreateCoS(e.ctx, CreateCoSInput{Runtime: shared.RuntimeDSH, Model: "m", Provider: "p"})
 			outcomes[i] = outcome{res: res, err: err}
 		}(i)
 	}
@@ -490,17 +490,17 @@ func TestSecretaryCreateConcurrentSingleton(t *testing.T) {
 			bossRoom = o.res.RoomID
 			continue
 		}
-		if se, ok := shared.AsError(o.err); ok && se.Code == shared.CodeSecretaryExists {
+		if se, ok := shared.AsError(o.err); ok && se.Code == shared.CodeCoSExists {
 			exists++
 			continue
 		}
 		t.Fatalf("unexpected concurrent create error: %v", o.err)
 	}
 	if successes != 1 || exists != n-1 {
-		t.Fatalf("concurrent create = %d success / %d SECRETARY_EXISTS, want 1/%d", successes, exists, n-1)
+		t.Fatalf("concurrent create = %d success / %d COS_EXISTS, want 1/%d", successes, exists, n-1)
 	}
 	agents, _ := e.store.ListAgents(e.ctx)
-	if len(agents) != 1 || agents[0].Role != shared.RoleSecretary {
+	if len(agents) != 1 || agents[0].Role != shared.RoleCoS {
 		t.Fatalf("agents after concurrent create = %+v", agents)
 	}
 	rooms, _ := e.store.ListRooms(e.ctx)
@@ -511,17 +511,17 @@ func TestSecretaryCreateConcurrentSingleton(t *testing.T) {
 	if got := e.siteRow(shared.BossMemberID); got != bossRoom {
 		t.Fatalf("boss site = %s, want %s", got, bossRoom)
 	}
-	if got := e.siteRow("secretary"); got != bossRoom {
-		t.Fatalf("secretary site = %s, want %s", got, bossRoom)
+	if got := e.siteRow("cos"); got != bossRoom {
+		t.Fatalf("cos site = %s, want %s", got, bossRoom)
 	}
-	if got := e.auditCount("secretary.create"); got != 1 {
-		t.Fatalf("secretary.create audits = %d, want 1", got)
+	if got := e.auditCount("cos.create"); got != 1 {
+		t.Fatalf("cos.create audits = %d, want 1", got)
 	}
 }
 
-// ----- secretary creation backfill / membership -----
+// ----- cos creation backfill / membership -----
 
-func TestSecretaryCreateBackfillsRoomsAndNewLeaderIncludesSecretary(t *testing.T) {
+func TestCoSCreateBackfillsRoomsAndNewLeaderIncludesCoS(t *testing.T) {
 	e := newSecEnv(t)
 	leaderA, _, roomA := e.createLeader("Leader A")
 	_, _, roomB := e.createLeader("Leader B")
@@ -545,45 +545,45 @@ func TestSecretaryCreateBackfillsRoomsAndNewLeaderIncludesSecretary(t *testing.T
 	mkRoom("room_meet_closed", shared.RoomMeeting, shared.RoomClosed)
 
 	before := e.app.Bus().LastID()
-	res := e.mustCreateSecretary(CreateSecretaryInput{})
+	res := e.mustCreateCoS(CreateCoSInput{})
 
 	for _, roomID := range []string{roomA, roomB, "room_acc", "room_meet_open"} {
-		if !e.memberOf(roomID, "secretary") {
-			t.Fatalf("secretary not backfilled into %s", roomID)
+		if !e.memberOf(roomID, "cos") {
+			t.Fatalf("cos not backfilled into %s", roomID)
 		}
 	}
-	if e.memberOf("room_meet_closed", "secretary") {
-		t.Fatalf("secretary was added to a closed meeting room")
+	if e.memberOf("room_meet_closed", "cos") {
+		t.Fatalf("cos was added to a closed meeting room")
 	}
-	if e.memberOf(officeA.ID, "secretary") {
-		t.Fatalf("secretary must not be a member of an office room")
+	if e.memberOf(officeA.ID, "cos") {
+		t.Fatalf("cos must not be a member of an office room")
 	}
-	// Existing memberships untouched: boss+leader(+secretary) and boss+leader.
+	// Existing memberships untouched: boss+leader(+cos) and boss+leader.
 	membersA, _ := e.store.RoomMembers(e.ctx, roomA)
 	if len(membersA) != 3 {
 		t.Fatalf("leader room A members = %d, want 3: %+v", len(membersA), membersA)
 	}
 
-	// A leader created after the secretary automatically gets the secretary in
+	// A leader created after the cos automatically gets the cos in
 	// its new leader room; the office room stays leader/niuma-only.
 	leaderC, _, roomC := e.createLeader("Leader C")
-	if !e.memberOf(roomC, "secretary") {
-		t.Fatalf("new leader room %s missing secretary", roomC)
+	if !e.memberOf(roomC, "cos") {
+		t.Fatalf("new leader room %s missing cos", roomC)
 	}
 	officeC, ok, err := e.store.OfficeRoomForLeader(e.ctx, leaderC)
 	if err != nil || !ok {
 		t.Fatalf("office for leader C: ok=%v err=%v", ok, err)
 	}
-	if e.memberOf(officeC.ID, "secretary") {
-		t.Fatalf("secretary added to new office room")
+	if e.memberOf(officeC.ID, "cos") {
+		t.Fatalf("cos added to new office room")
 	}
 
-	// Boss/secretary sites moved to the boss room; site.changed emitted for both.
+	// Boss/cos sites moved to the boss room; site.changed emitted for both.
 	if got := e.siteRow(shared.BossMemberID); got != res.RoomID {
 		t.Fatalf("boss site = %s, want boss room %s", got, res.RoomID)
 	}
-	if got := e.siteRow("secretary"); got != res.RoomID {
-		t.Fatalf("secretary site = %s, want boss room %s", got, res.RoomID)
+	if got := e.siteRow("cos"); got != res.RoomID {
+		t.Fatalf("cos site = %s, want boss room %s", got, res.RoomID)
 	}
 	var bossEv, secEv bool
 	for _, ev := range e.eventsSince(before) {
@@ -598,16 +598,16 @@ func TestSecretaryCreateBackfillsRoomsAndNewLeaderIncludesSecretary(t *testing.T
 		if p["agentId"] == shared.BossMemberID && p["reason"] == SiteReasonRoomEnter {
 			bossEv = true
 		}
-		if p["agentId"] == "secretary" && p["role"] == shared.RoleSecretary && p["reason"] == SiteReasonRoomEnter {
+		if p["agentId"] == "cos" && p["role"] == shared.RoleCoS && p["reason"] == SiteReasonRoomEnter {
 			secEv = true
 		}
 	}
 	if !bossEv || !secEv {
-		t.Fatalf("site.changed events after secretary create: boss=%v secretary=%v", bossEv, secEv)
+		t.Fatalf("site.changed events after cos create: boss=%v cos=%v", bossEv, secEv)
 	}
 
-	// ListSites now includes every principal (boss, secretary, leaders) and the
-	// secretary entry is the boss room.
+	// ListSites now includes every principal (boss, cos, leaders) and the
+	// cos entry is the boss room.
 	sites, err := e.app.ListSites(e.ctx)
 	if err != nil {
 		t.Fatalf("ListSites: %v", err)
@@ -616,8 +616,8 @@ func TestSecretaryCreateBackfillsRoomsAndNewLeaderIncludesSecretary(t *testing.T
 	for _, s := range sites {
 		byID[s.AgentID] = s
 	}
-	if byID["secretary"].CurrentRoomID != res.RoomID || byID["secretary"].Role != shared.RoleSecretary {
-		t.Fatalf("ListSites secretary = %+v", byID["secretary"])
+	if byID["cos"].CurrentRoomID != res.RoomID || byID["cos"].Role != shared.RoleCoS {
+		t.Fatalf("ListSites cos = %+v", byID["cos"])
 	}
 	if _, ok := byID[leaderC]; !ok {
 		t.Fatalf("ListSites missing leader C: %+v", sites)
@@ -676,13 +676,13 @@ func TestAgentAdminRestartStopStart(t *testing.T) {
 		asDomainErr(t, err, shared.CodeConflict)
 	}
 
-	// The secretary can be restarted through the same path.
-	res := e.mustCreateSecretary(CreateSecretaryInput{})
-	if _, err := e.app.RestartAgent(e.ctx, shared.BossMemberID, "secretary"); err != nil {
-		t.Fatalf("restart secretary: %v", err)
+	// The cos can be restarted through the same path.
+	res := e.mustCreateCoS(CreateCoSInput{})
+	if _, err := e.app.RestartAgent(e.ctx, shared.BossMemberID, "cos"); err != nil {
+		t.Fatalf("restart cos: %v", err)
 	}
-	if e.rt.spawnCount("secretary") != 1 || e.rt.spawnCount(res.Agent.ID) != 1 {
-		t.Fatalf("secretary spawns = %d, want 1", e.rt.spawnCount("secretary"))
+	if e.rt.spawnCount("cos") != 1 || e.rt.spawnCount(res.Agent.ID) != 1 {
+		t.Fatalf("cos spawns = %d, want 1", e.rt.spawnCount("cos"))
 	}
 }
 
@@ -816,35 +816,35 @@ func TestAgentAdminDeleteSoftArchive(t *testing.T) {
 		asDomainErr(t, err, shared.CodeNotFound)
 	}
 
-	// Secretary is undeletable → 403 SECRETARY_UNDELETABLE.
+	// CoS is undeletable → 403 COS_UNDELETABLE.
 	e2 := newSecEnv(t)
-	e2.mustCreateSecretary(CreateSecretaryInput{})
-	_, err = e2.app.DeleteAgent(e2.ctx, shared.BossMemberID, "secretary")
-	se := asDomainErr(t, err, shared.CodeSecretaryUndeletable)
+	e2.mustCreateCoS(CreateCoSInput{})
+	_, err = e2.app.DeleteAgent(e2.ctx, shared.BossMemberID, "cos")
+	se := asDomainErr(t, err, shared.CodeCoSUndeletable)
 	if shared.HTTPStatus(se.Code) != 403 {
-		t.Fatalf("SECRETARY_UNDELETABLE status = %d, want 403", shared.HTTPStatus(se.Code))
+		t.Fatalf("COS_UNDELETABLE status = %d, want 403", shared.HTTPStatus(se.Code))
 	}
-	if ag, ok, _ := e2.store.GetAgent(e2.ctx, "secretary"); !ok || ag.Status == shared.AgentArchived {
-		t.Fatalf("secretary was archived/deleted: %+v ok=%v", ag, ok)
+	if ag, ok, _ := e2.store.GetAgent(e2.ctx, "cos"); !ok || ag.Status == shared.AgentArchived {
+		t.Fatalf("cos was archived/deleted: %+v ok=%v", ag, ok)
 	}
 	if e2.auditCount("agent.delete") != 0 {
-		t.Fatalf("secretary delete wrote an audit row")
+		t.Fatalf("cos delete wrote an audit row")
 	}
 }
 
 // ----- agent management guards / config runtime switch -----
 
-func TestAgentAdminCreateRejectsSecretaryRoleAndReservedID(t *testing.T) {
+func TestAgentAdminCreateRejectsCoSRoleAndReservedID(t *testing.T) {
 	e := newSecEnv(t)
-	_, err := e.app.CreateLeader(e.ctx, shared.CreateAgentInput{Runtime: shared.RuntimeDSH, Role: shared.RoleSecretary})
+	_, err := e.app.CreateLeader(e.ctx, shared.CreateAgentInput{Runtime: shared.RuntimeDSH, Role: shared.RoleCoS})
 	if err == nil {
-		t.Fatalf("CreateLeader accepted role=secretary")
+		t.Fatalf("CreateLeader accepted role=cos")
 	} else {
 		asDomainErr(t, err, shared.CodeBadArg)
 	}
-	_, err = e.app.CreateLeader(e.ctx, shared.CreateAgentInput{Runtime: shared.RuntimeDSH, Slug: "secretary"})
+	_, err = e.app.CreateLeader(e.ctx, shared.CreateAgentInput{Runtime: shared.RuntimeDSH, Slug: "cos"})
 	if err == nil {
-		t.Fatalf("CreateLeader accepted reserved slug secretary")
+		t.Fatalf("CreateLeader accepted reserved slug cos")
 	} else {
 		asDomainErr(t, err, shared.CodeBadArg)
 	}
@@ -856,11 +856,11 @@ func TestAgentAdminCreateRejectsSecretaryRoleAndReservedID(t *testing.T) {
 
 func TestAgentAdminRuntimeSwitchClearsSession(t *testing.T) {
 	e := newSecEnv(t)
-	e.mustCreateSecretary(CreateSecretaryInput{Model: "m1", Provider: "p"})
-	if err := e.store.SetAgentSession(e.ctx, "secretary", "sess-old", nowString()); err != nil {
+	e.mustCreateCoS(CreateCoSInput{Model: "m1", Provider: "p"})
+	if err := e.store.SetAgentSession(e.ctx, "cos", "sess-old", nowString()); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
-	detail, err := e.app.UpdateAgentConfigBy(e.ctx, shared.BossMemberID, "secretary", json.RawMessage(`{"runtime":"codex","model":"m2"}`))
+	detail, err := e.app.UpdateAgentConfigBy(e.ctx, shared.BossMemberID, "cos", json.RawMessage(`{"runtime":"codex","model":"m2"}`))
 	if err != nil {
 		t.Fatalf("UpdateAgentConfigBy runtime: %v", err)
 	}
@@ -871,10 +871,10 @@ func TestAgentAdminRuntimeSwitchClearsSession(t *testing.T) {
 		t.Fatalf("session id after runtime switch = %q, want cleared", detail.Agent.SessionID)
 	}
 	// A model-only change keeps the session.
-	if err := e.store.SetAgentSession(e.ctx, "secretary", "sess-keep", nowString()); err != nil {
+	if err := e.store.SetAgentSession(e.ctx, "cos", "sess-keep", nowString()); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
-	detail, err = e.app.UpdateAgentConfigBy(e.ctx, shared.BossMemberID, "secretary", json.RawMessage(`{"model":"m3"}`))
+	detail, err = e.app.UpdateAgentConfigBy(e.ctx, shared.BossMemberID, "cos", json.RawMessage(`{"model":"m3"}`))
 	if err != nil {
 		t.Fatalf("UpdateAgentConfigBy model: %v", err)
 	}
@@ -882,7 +882,7 @@ func TestAgentAdminRuntimeSwitchClearsSession(t *testing.T) {
 		t.Fatalf("model-only change cleared session: %q", detail.Agent.SessionID)
 	}
 	// Config audit records the boss actor.
-	audits, err := e.store.ListAgentConfigAudits(e.ctx, "secretary", 10)
+	audits, err := e.store.ListAgentConfigAudits(e.ctx, "cos", 10)
 	if err != nil || len(audits) < 2 {
 		t.Fatalf("config audits = %+v err=%v", audits, err)
 	}
@@ -893,16 +893,16 @@ func TestAgentAdminRuntimeSwitchClearsSession(t *testing.T) {
 	}
 }
 
-func TestAgentAdminSecretaryRenameKeepsIdentityAndSyncsMembers(t *testing.T) {
+func TestAgentAdminCoSRenameKeepsIdentityAndSyncsMembers(t *testing.T) {
 	e := newSecEnv(t)
 	leaderID, _, leaderRoom := e.createLeader("Leader A")
-	e.mustCreateSecretary(CreateSecretaryInput{})
+	e.mustCreateCoS(CreateCoSInput{})
 
-	detail, err := e.app.UpdateAgentConfigBy(e.ctx, shared.BossMemberID, "secretary", json.RawMessage(`{"name":"Wise Hana"}`))
+	detail, err := e.app.UpdateAgentConfigBy(e.ctx, shared.BossMemberID, "cos", json.RawMessage(`{"name":"Wise Hana"}`))
 	if err != nil {
-		t.Fatalf("rename secretary: %v", err)
+		t.Fatalf("rename cos: %v", err)
 	}
-	if detail.Agent.ID != "secretary" || detail.Agent.Role != shared.RoleSecretary {
+	if detail.Agent.ID != "cos" || detail.Agent.Role != shared.RoleCoS {
 		t.Fatalf("rename changed id/role: %+v", detail.Agent)
 	}
 	if detail.Agent.Name != "Wise Hana" {
@@ -913,30 +913,30 @@ func TestAgentAdminSecretaryRenameKeepsIdentityAndSyncsMembers(t *testing.T) {
 		members, _ := e.store.RoomMembers(e.ctx, roomID)
 		found := false
 		for _, m := range members {
-			if m.AgentID == "secretary" {
+			if m.AgentID == "cos" {
 				found = true
 				if m.DisplayName != "Wise Hana" {
-					t.Fatalf("room %s secretary displayName = %q, want Wise Hana", roomID, m.DisplayName)
+					t.Fatalf("room %s cos displayName = %q, want Wise Hana", roomID, m.DisplayName)
 				}
 			}
 		}
 		if !found {
-			t.Fatalf("secretary not a member of room %s", roomID)
+			t.Fatalf("cos not a member of room %s", roomID)
 		}
 	}
-	info, err := e.app.GetSecretary(e.ctx)
+	info, err := e.app.GetCoS(e.ctx)
 	if err != nil || info.Agent.Name != "Wise Hana" {
-		t.Fatalf("GetSecretary after rename = %+v err=%v", info, err)
+		t.Fatalf("GetCoS after rename = %+v err=%v", info, err)
 	}
-	// Audit identity is unchanged: actor is still secretary (delegated_by boss
-	// when the secretary itself performs an admin action).
-	_, err = e.app.UpdateAgentConfigBy(e.ctx, "secretary", leaderID, json.RawMessage(`{"name":"Leader Renamed"}`))
+	// Audit identity is unchanged: actor is still cos (delegated_by boss
+	// when the cos itself performs an admin action).
+	_, err = e.app.UpdateAgentConfigBy(e.ctx, "cos", leaderID, json.RawMessage(`{"name":"Leader Renamed"}`))
 	if err != nil {
-		t.Fatalf("secretary-actor update: %v", err)
+		t.Fatalf("cos-actor update: %v", err)
 	}
 	audits, _ := e.store.ListAgentConfigAudits(e.ctx, leaderID, 5)
-	if len(audits) == 0 || audits[0].ChangedBy != "secretary" {
-		t.Fatalf("secretary-actor config audit = %+v", audits)
+	if len(audits) == 0 || audits[0].ChangedBy != "cos" {
+		t.Fatalf("cos-actor config audit = %+v", audits)
 	}
 	// The leader's leader room membership display name is also in sync.
 	members, _ := e.store.RoomMembers(e.ctx, leaderRoom)
@@ -949,24 +949,24 @@ func TestAgentAdminSecretaryRenameKeepsIdentityAndSyncsMembers(t *testing.T) {
 
 func TestAgentAdminDelegatedAuditActor(t *testing.T) {
 	e := newSecEnv(t)
-	e.mustCreateSecretary(CreateSecretaryInput{})
-	// Secretary acts as the actor for a leader create: audit actor = secretary,
+	e.mustCreateCoS(CreateCoSInput{})
+	// CoS acts as the actor for a leader create: audit actor = cos,
 	// delegated_by = boss.
-	res, err := e.app.CreateLeaderBy(e.ctx, "secretary", shared.CreateAgentInput{
+	res, err := e.app.CreateLeaderBy(e.ctx, "cos", shared.CreateAgentInput{
 		Name: "Leader By Sec", Runtime: shared.RuntimeDSH, Model: "m", Provider: "p",
 	})
 	if err != nil {
-		t.Fatalf("CreateLeaderBy(secretary): %v", err)
+		t.Fatalf("CreateLeaderBy(cos): %v", err)
 	}
 	actor, delegated, target, _ := e.auditRow("agent.create")
-	if actor != "secretary" || delegated != shared.BossMemberID || target != res.Agent.ID {
+	if actor != "cos" || delegated != shared.BossMemberID || target != res.Agent.ID {
 		t.Fatalf("agent.create audit = actor:%q delegated:%q target:%q", actor, delegated, target)
 	}
-	if _, err := e.app.DeleteAgent(e.ctx, "secretary", res.Agent.ID); err != nil {
-		t.Fatalf("DeleteAgent(secretary actor): %v", err)
+	if _, err := e.app.DeleteAgent(e.ctx, "cos", res.Agent.ID); err != nil {
+		t.Fatalf("DeleteAgent(cos actor): %v", err)
 	}
 	actor, delegated, _, _ = e.auditRow("agent.delete")
-	if actor != "secretary" || delegated != shared.BossMemberID {
+	if actor != "cos" || delegated != shared.BossMemberID {
 		t.Fatalf("agent.delete audit = actor:%q delegated:%q", actor, delegated)
 	}
 }
@@ -983,12 +983,12 @@ func TestAgentAdminSharedOfficePerLeader(t *testing.T) {
 	if office.Kind != shared.RoomOffice || office.ID == leaderRoom {
 		t.Fatalf("office room = %+v (leader room %s)", office, leaderRoom)
 	}
-	// Secretary is not a member of the office.
-	if e.memberOf(office.ID, "secretary") {
-		t.Fatalf("secretary is a member of the office")
+	// CoS is not a member of the office.
+	if e.memberOf(office.ID, "cos") {
+		t.Fatalf("cos is a member of the office")
 	}
 
-	e.mustCreateSecretary(CreateSecretaryInput{})
+	e.mustCreateCoS(CreateCoSInput{})
 
 	// Two niuma share the leader's single office.
 	n1, _, r1 := e.createNiumaAndReturn(leaderID, "Niuma A")
@@ -1010,8 +1010,8 @@ func TestAgentAdminSharedOfficePerLeader(t *testing.T) {
 	if _, has := byAgent["boss"]; has {
 		t.Fatalf("boss is a member of the office")
 	}
-	if e.memberOf(office.ID, "secretary") {
-		t.Fatalf("secretary is a member of the shared office")
+	if e.memberOf(office.ID, "cos") {
+		t.Fatalf("cos is a member of the shared office")
 	}
 	// Both niuma default-site to the shared office.
 	for _, id := range []string{n1, n2} {

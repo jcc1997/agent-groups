@@ -12,7 +12,7 @@ import (
 // Skills v2 platform publish: when a platform-fixed skill (created_by_kind =
 // platform) is updated by the boss, the new effective content is pushed to
 // every existing non-archived agent whose raw config selects that skill id —
-// across all roles (leader/secretary/niuma) — without editing any agent
+// across all roles (leader/cos/niuma) — without editing any agent
 // config. This file holds the selection scan, audit shape and hot-reload
 // orchestration; UpdateRepoSkill calls publishPlatformSkillUpdate only after
 // its transaction committed and only for platform rows.
@@ -33,7 +33,7 @@ import (
 //     defaults pick it up);
 //   - while a skill is disabled it is not hydrated into any agent, so edits
 //     made during that window are stored only and take effect on re-enable;
-//   - non-platform skills (leader/secretary/boss-created) keep their existing
+//   - non-platform skills (leader/cos/boss-created) keep their existing
 //     behavior: no automatic publish/hot reload;
 //   - a failed per-agent hot reload never fails the already-committed skill
 //     update: it is recorded as failed/warning in the skill.publish audit row

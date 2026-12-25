@@ -6,14 +6,14 @@ import (
 	"agent-groups/internal/app"
 )
 
-// ----- M7 (B2): secretary + sites control plane -----
+// ----- M7 (B2): cos + sites control plane -----
 //
-// GET  /api/v1/secretary  → SecretaryInfo (404 SECRETARY_NOT_CREATED when absent)
-// POST /api/v1/secretary  → one-time creation (+ raw agent token shown once)
+// GET  /api/v1/cos  → CoSInfo (404 COS_NOT_CREATED when absent)
+// POST /api/v1/cos  → one-time creation (+ raw agent token shown once)
 // GET  /api/v1/sites      → every principal's current site (boss + agents)
 
-func (s *Server) handleGetSecretary(w http.ResponseWriter, r *http.Request) {
-	info, err := s.app.GetSecretary(r.Context())
+func (s *Server) handleGetCoS(w http.ResponseWriter, r *http.Request) {
+	info, err := s.app.GetCoS(r.Context())
 	if err != nil {
 		writeError(w, err)
 		return
@@ -21,13 +21,13 @@ func (s *Server) handleGetSecretary(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, info)
 }
 
-func (s *Server) handleCreateSecretary(w http.ResponseWriter, r *http.Request) {
-	var in app.CreateSecretaryInput
+func (s *Server) handleCreateCoS(w http.ResponseWriter, r *http.Request) {
+	var in app.CreateCoSInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
 		return
 	}
-	result, cerr := s.app.CreateSecretary(r.Context(), in)
+	result, cerr := s.app.CreateCoS(r.Context(), in)
 	if cerr != nil {
 		writeError(w, cerr)
 		return

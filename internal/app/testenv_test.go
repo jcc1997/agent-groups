@@ -22,7 +22,7 @@ import (
 
 // wantToolCount is the production MCP tool surface per B1's contract:
 // 52 - 4 (memory removed) + 6 (knowledge_*) + 2 (meeting tools)
-// + 7 agent_* + 2 settings_* management tools = 65, plus requirement_owner
+// + 7 agent_* + 2 settings_* management tools = 65, plus issue_owner
 // (ownership lifecycle: claim/transfer/release) + room_members
 // + delivery_requeue (F2 dead-letter recovery) + platform_skills_resync (embedded platform-skill resync) = 71.
 const wantToolCount = 71
@@ -324,24 +324,24 @@ func (e *appEnv) pendingCards(agentID string) []shared.Card {
 	return list
 }
 
-// seedSecretary inserts the singleton secretary agent + boss room, adds the
-// secretary to existing leader/acceptance/meeting rooms and points boss +
-// secretary sites at the boss room. It mirrors what POST /api/v1/secretary does
-// (B2) so legacy app tests can exercise secretary-aware behavior.
-func (e *appEnv) seedSecretary() (agentID, bossRoomID string) {
+// seedCoS inserts the singleton cos agent + boss room, adds the
+// cos to existing leader/acceptance/meeting rooms and points boss +
+// cos sites at the boss room. It mirrors what POST /api/v1/cos does
+// (B2) so legacy app tests can exercise cos-aware behavior.
+func (e *appEnv) seedCoS() (agentID, bossRoomID string) {
 	e.t.Helper()
 	ctx := context.Background()
 	now := nowString()
 	secID := "sec-" + id.New("a")[2:]
-	sec := shared.Agent{ID: secID, Role: shared.RoleSecretary, Name: "Old Humpy", Status: shared.AgentCreated, Runtime: shared.RuntimeDSH, CreatedAt: now, UpdatedAt: now}
-	if err := e.store.CreateAgent(ctx, sec, `{"role":"secretary","skills":["managing-up"]}`); err != nil {
-		e.t.Fatalf("seed secretary agent: %v", err)
+	sec := shared.Agent{ID: secID, Role: shared.RoleCoS, Name: "Old Humpy", Status: shared.AgentCreated, Runtime: shared.RuntimeDSH, CreatedAt: now, UpdatedAt: now}
+	if err := e.store.CreateAgent(ctx, sec, `{"role":"cos","skills":["managing-up"]}`); err != nil {
+		e.t.Fatalf("seed cos agent: %v", err)
 	}
 	bossRoomID = id.New("room")
 	room := shared.Room{ID: bossRoomID, Kind: shared.RoomBoss, Title: "Old Humpy", Status: shared.RoomOpen, CreatedAt: now}
 	members := []shared.RoomMember{
 		{ID: id.New("mbr"), RoomID: bossRoomID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
-		{ID: id.New("mbr"), RoomID: bossRoomID, AgentID: secID, Role: shared.RoleSecretary, DisplayName: sec.Name, JoinedAt: now},
+		{ID: id.New("mbr"), RoomID: bossRoomID, AgentID: secID, Role: shared.RoleCoS, DisplayName: sec.Name, JoinedAt: now},
 	}
 	if err := e.store.CreateRoom(ctx, room, members); err != nil {
 		e.t.Fatalf("seed boss room: %v", err)
@@ -357,7 +357,7 @@ func (e *appEnv) seedSecretary() (agentID, bossRoomID string) {
 		if r.Kind == shared.RoomLeader || r.Kind == shared.RoomAcceptance || r.Kind == shared.RoomMeeting {
 			if _, found, err := e.store.GetRoomMemberByAgent(ctx, r.ID, secID); err == nil && !found {
 				_ = e.store.AddRoomMember(ctx, shared.RoomMember{
-					ID: id.New("mbr"), RoomID: r.ID, AgentID: secID, Role: shared.RoleSecretary, DisplayName: sec.Name, JoinedAt: now,
+					ID: id.New("mbr"), RoomID: r.ID, AgentID: secID, Role: shared.RoleCoS, DisplayName: sec.Name, JoinedAt: now,
 				})
 			}
 		}

@@ -159,7 +159,7 @@ func toolPlatformSkillsResync(ctx context.Context, a *App, agentID string, raw j
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
-	actor, err := loadSecretaryActor(ctx, a, agentID)
+	actor, err := loadCoSActor(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}

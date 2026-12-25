@@ -9,7 +9,7 @@ import (
 )
 
 // EventAgentWorking is the ephemeral SSE signal behind the H3 in-room
-// working/thinking indicator (leader/niuma/secretary). It is never persisted
+// working/thinking indicator (leader/niuma/cos). It is never persisted
 // as a chat message and never creates a room. One event shape covers start
 // (working=true), a current-site move while still working (working=true with
 // the new roomId) and clear (working=false). Payload:

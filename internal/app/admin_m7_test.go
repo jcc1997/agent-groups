@@ -14,7 +14,7 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
 	leaderB, roomB := e.createLeader("Leader B")
-	_, _ = e.seedSecretary()
+	_, _ = e.seedCoS()
 	niumaID, officeRoom := e.createNiuma(leaderA, "Niuma A")
 	_ = niumaID
 
@@ -27,16 +27,16 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	now := nowString()
 	proj := shared.Project{ID: "proj-vis", Name: "P", Status: shared.ProjectActive, CreatedAt: now, UpdatedAt: now}
 	_ = e.store.CreateProject(e.ctx, proj)
-	req := shared.Requirement{ID: "req-vis", ProjectID: proj.ID, Title: "验收", OwnerAgentID: leaderA, Status: shared.RequirementOpen, CreatedAt: now, UpdatedAt: now}
-	_ = e.store.CreateRequirement(e.ctx, req)
-	accOut, serr := e.callTool(leaderA, "acceptance_submit", map[string]any{"requirementId": req.ID, "summary": "done"})
+	req := shared.Issue{ID: "req-vis", ProjectID: proj.ID, Title: "验收", OwnerAgentID: leaderA, Status: shared.IssueOpen, CreatedAt: now, UpdatedAt: now}
+	_ = e.store.CreateIssue(e.ctx, req)
+	accOut, serr := e.callTool(leaderA, "acceptance_submit", map[string]any{"issueId": req.ID, "summary": "done"})
 	if serr != nil {
 		t.Fatalf("acceptance_submit: %v", serr)
 	}
 	accRoom := accOut["roomId"].(string)
 	bossRoom, ok, _ := e.store.BossRoom(e.ctx)
 	if !ok {
-		t.Fatalf("boss room missing after seedSecretary")
+		t.Fatalf("boss room missing after seedCoS")
 	}
 
 	rooms, err := e.app.BossRooms(e.ctx, "")
@@ -125,31 +125,31 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	}
 }
 
-// TestM7AgentListHidesSecretaryByDefault: GET /agents excludes the secretary
-// unless role=secretary is requested explicitly.
-func TestM7AgentListHidesSecretaryByDefault(t *testing.T) {
+// TestM7AgentListHidesCoSByDefault: GET /agents excludes the cos
+// unless role=cos is requested explicitly.
+func TestM7AgentListHidesCoSByDefault(t *testing.T) {
 	e := newM7Env(t)
 	leaderID, _ := e.createLeader("Leader A")
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 
 	defaultList, err := e.app.ListAgentsFiltered(e.ctx, "", "")
 	if err != nil {
 		t.Fatalf("ListAgentsFiltered default: %v", err)
 	}
 	for _, ag := range defaultList {
-		if ag.Role == shared.RoleSecretary || ag.ID == secID {
-			t.Fatalf("default /agents list leaked secretary %s", ag.ID)
+		if ag.Role == shared.RoleCoS || ag.ID == secID {
+			t.Fatalf("default /agents list leaked cos %s", ag.ID)
 		}
 	}
 	if len(defaultList) != 1 || defaultList[0].ID != leaderID {
 		t.Fatalf("default agents = %+v, want only leader %s", defaultList, leaderID)
 	}
-	secretaries, err := e.app.ListAgentsFiltered(e.ctx, "", shared.RoleSecretary)
+	secretaries, err := e.app.ListAgentsFiltered(e.ctx, "", shared.RoleCoS)
 	if err != nil {
-		t.Fatalf("ListAgentsFiltered role=secretary: %v", err)
+		t.Fatalf("ListAgentsFiltered role=cos: %v", err)
 	}
 	if len(secretaries) != 1 || secretaries[0].ID != secID {
-		t.Fatalf("role=secretary list = %+v, want [%s]", secretaries, secID)
+		t.Fatalf("role=cos list = %+v, want [%s]", secretaries, secID)
 	}
 	leaders, _ := e.app.ListAgentsFiltered(e.ctx, "", shared.RoleLeader)
 	if len(leaders) != 1 || leaders[0].ID != leaderID {

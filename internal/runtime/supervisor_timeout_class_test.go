@@ -9,7 +9,7 @@ import (
 
 // C 方案（源头分类）回归：可重试的 TURN_TIMEOUT 由 supervisor 归类为可恢复的
 // `stalled`，连续超过阈值才升级为 `error`，不可重试错误仍为 `error`。
-// 对应需求 req_20261220T034101_2ece041d。
+// 对应 issue req_20261220T034101_2ece041d。
 
 func newTimeoutClassSupervisor(t *testing.T) (*agentSupervisor, *eventSink) {
 	t.Helper()

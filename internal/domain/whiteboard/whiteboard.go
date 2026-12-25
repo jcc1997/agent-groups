@@ -1,4 +1,4 @@
-// Package whiteboard holds the requirement-whiteboard file rules (D4 §2.2):
+// Package whiteboard holds the issue-whiteboard file rules (D4 §2.2):
 // markdown is the content truth, blocks carry stable `^id` markers, writes are
 // serialized by the application layer, and cross-page references are validated.
 package whiteboard

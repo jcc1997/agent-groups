@@ -42,12 +42,12 @@ func (a *App) UpdateSettings(patch json.RawMessage) (config.Config, bool, error)
 
 // UpdateSettingsBy applies a JSON merge-patch to config.toml (atomic tmp+rename),
 // validates it and reloads it. actorID is the authenticated writer (boss or a
-// secretary agent for the settings_update MCP tool); audit actor/delegated_by
+// cos agent for the settings_update MCP tool); audit actor/delegated_by
 // are derived from it. server.host/server.port changes require a hub restart;
 // other fields are documented as effective on the next start.
 //
 // M7 onboarding gate: requesting onboarding.completed=true (or flipping it from
-// false to true) without a secretary returns 409 SECRETARY_REQUIRED and writes
+// false to true) without a cos returns 409 COS_REQUIRED and writes
 // nothing to config.toml (D3 §13.7).
 func (a *App) UpdateSettingsBy(ctx context.Context, actorID string, patch json.RawMessage) (config.Config, bool, error) {
 	if strings.TrimSpace(actorID) == "" {
@@ -87,7 +87,7 @@ func (a *App) UpdateSettingsBy(ctx context.Context, actorID string, patch json.R
 	if err := next.Validate(); err != nil {
 		return config.Config{}, false, shared.BadArg(err.Error())
 	}
-	// M7: onboarding cannot complete before the secretary exists. Check before
+	// M7: onboarding cannot complete before the cos exists. Check before
 	// Save so a rejected patch leaves config.toml untouched.
 	onboardingRequested := false
 	if ob, ok := patchObj["onboarding"].(map[string]any); ok {
@@ -96,12 +96,12 @@ func (a *App) UpdateSettingsBy(ctx context.Context, actorID string, patch json.R
 		}
 	}
 	if next.Onboarding.Completed && (onboardingRequested || !current.Onboarding.Completed) {
-		if _, has, serr := a.store.GetAgentByRole(ctx, shared.RoleSecretary); serr != nil {
+		if _, has, serr := a.store.GetAgentByRole(ctx, shared.RoleCoS); serr != nil {
 			return config.Config{}, false, internal(serr)
 		} else if !has {
-			return config.Config{}, false, shared.NewError(shared.CodeSecretaryRequired,
-				"secretary must be created before onboarding can be completed").
-				WithHint("POST /api/v1/secretary first (onboarding step 06), then complete onboarding")
+			return config.Config{}, false, shared.NewError(shared.CodeCoSRequired,
+				"cos must be created before onboarding can be completed").
+				WithHint("POST /api/v1/cos first (onboarding step 06), then complete onboarding")
 		}
 	}
 	if err := config.Save(a.SettingsPath(), next); err != nil {
@@ -214,19 +214,19 @@ func (a *App) BossProjectDetail(ctx context.Context, projectID string) (shared.P
 	if !found {
 		return shared.ProjectDetail{}, mapNotFound("project not found")
 	}
-	requirements, err := a.store.ListRequirements(ctx, projectID)
+	issues, err := a.store.ListIssues(ctx, projectID)
 	if err != nil {
 		return shared.ProjectDetail{}, internal(err)
 	}
-	requirements, err = a.decorateRequirements(ctx, a.store, requirements)
+	issues, err = a.decorateIssues(ctx, a.store, issues)
 	if err != nil {
 		return shared.ProjectDetail{}, internal(err)
 	}
-	return shared.ProjectDetail{Project: project, Requirements: requirements}, nil
+	return shared.ProjectDetail{Project: project, Issues: issues}, nil
 }
 
-// BossRequirements implements GET /api/v1/requirements?projectId=.
-func (a *App) BossRequirements(ctx context.Context, projectID string) ([]shared.Requirement, error) {
+// BossIssues implements GET /api/v1/issues?projectId=.
+func (a *App) BossIssues(ctx context.Context, projectID string) ([]shared.Issue, error) {
 	if projectID == "" {
 		return nil, shared.BadArg("projectId is required")
 	}
@@ -235,53 +235,53 @@ func (a *App) BossRequirements(ctx context.Context, projectID string) ([]shared.
 	} else if !found {
 		return nil, mapNotFound("project not found")
 	}
-	list, err := a.store.ListRequirements(ctx, projectID)
+	list, err := a.store.ListIssues(ctx, projectID)
 	if err != nil {
 		return nil, internal(err)
 	}
-	list, err = a.decorateRequirements(ctx, a.store, list)
+	list, err = a.decorateIssues(ctx, a.store, list)
 	if err != nil {
 		return nil, internal(err)
 	}
 	return list, nil
 }
 
-// BossRequirementDetail implements GET /api/v1/requirements/{id}.
-func (a *App) BossRequirementDetail(ctx context.Context, requirementID string) (shared.RequirementDetail, error) {
-	requirement, found, err := a.store.GetRequirement(ctx, requirementID)
+// BossIssueDetail implements GET /api/v1/issues/{id}.
+func (a *App) BossIssueDetail(ctx context.Context, issueID string) (shared.IssueDetail, error) {
+	issue, found, err := a.store.GetIssue(ctx, issueID)
 	if err != nil {
-		return shared.RequirementDetail{}, internal(err)
+		return shared.IssueDetail{}, internal(err)
 	}
 	if !found {
-		return shared.RequirementDetail{}, mapNotFound("requirement not found")
+		return shared.IssueDetail{}, mapNotFound("issue not found")
 	}
-	tasks, err := a.store.ListTasks(ctx, requirementID)
+	tasks, err := a.store.ListTasks(ctx, issueID)
 	if err != nil {
-		return shared.RequirementDetail{}, internal(err)
+		return shared.IssueDetail{}, internal(err)
 	}
-	requirement, err = a.decorateRequirement(ctx, a.store, requirement, tasks)
+	issue, err = a.decorateIssue(ctx, a.store, issue, tasks)
 	if err != nil {
-		return shared.RequirementDetail{}, internal(err)
+		return shared.IssueDetail{}, internal(err)
 	}
-	tasks, err = a.decorateTasks(ctx, a.store, requirement, tasks)
+	tasks, err = a.decorateTasks(ctx, a.store, issue, tasks)
 	if err != nil {
-		return shared.RequirementDetail{}, internal(err)
+		return shared.IssueDetail{}, internal(err)
 	}
-	return shared.RequirementDetail{Requirement: requirement, Tasks: tasks}, nil
+	return shared.IssueDetail{Issue: issue, Tasks: tasks}, nil
 }
 
-// BossTasks implements GET /api/v1/tasks?requirementId=.
-func (a *App) BossTasks(ctx context.Context, requirementID string) ([]shared.Task, error) {
-	if requirementID == "" {
-		return nil, shared.BadArg("requirementId is required")
+// BossTasks implements GET /api/v1/tasks?issueId=.
+func (a *App) BossTasks(ctx context.Context, issueID string) ([]shared.Task, error) {
+	if issueID == "" {
+		return nil, shared.BadArg("issueId is required")
 	}
-	req, found, err := a.store.GetRequirement(ctx, requirementID)
+	req, found, err := a.store.GetIssue(ctx, issueID)
 	if err != nil {
 		return nil, internal(err)
 	} else if !found {
-		return nil, mapNotFound("requirement not found")
+		return nil, mapNotFound("issue not found")
 	}
-	list, err := a.store.ListTasks(ctx, requirementID)
+	list, err := a.store.ListTasks(ctx, issueID)
 	if err != nil {
 		return nil, internal(err)
 	}
@@ -304,7 +304,7 @@ func (a *App) BossTask(ctx context.Context, taskID string) (shared.Task, error) 
 	return decorated, nil
 }
 
-// ----- boss team / room visibility / requirement lifecycle (B1/B3 rulings) -----
+// ----- boss team / room visibility / issue lifecycle (B1/B3 rulings) -----
 
 // BossRooms lists rooms for the boss, excluding agent-only work rooms (lead
 // ruling Q3: boss must not see leader↔niuma team rooms).
@@ -394,9 +394,9 @@ func (a *App) ListAgentsFiltered(ctx context.Context, leaderID, role string) ([]
 			if agent.Role != role {
 				continue
 			}
-		} else if agent.Role == shared.RoleSecretary {
-			// M7: the singleton secretary is not part of the ordinary Agents
-			// list; callers opt in explicitly with ?role=secretary.
+		} else if agent.Role == shared.RoleCoS {
+			// M7: the singleton cos is not part of the ordinary Agents
+			// list; callers opt in explicitly with ?role=cos.
 			continue
 		}
 		out = append(out, agent)
@@ -404,8 +404,8 @@ func (a *App) ListAgentsFiltered(ctx context.Context, leaderID, role string) ([]
 	return out, nil
 }
 
-// BossTasksFiltered supports GET /api/v1/tasks?requirementId=&assigneeAgentId=.
-func (a *App) BossTasksFiltered(ctx context.Context, requirementID, assigneeAgentID string) ([]shared.Task, error) {
+// BossTasksFiltered supports GET /api/v1/tasks?issueId=&assigneeAgentId=.
+func (a *App) BossTasksFiltered(ctx context.Context, issueID, assigneeAgentID string) ([]shared.Task, error) {
 	switch {
 	case assigneeAgentID != "":
 		if _, found, err := a.store.GetAgent(ctx, assigneeAgentID); err != nil {
@@ -417,8 +417,8 @@ func (a *App) BossTasksFiltered(ctx context.Context, requirementID, assigneeAgen
 		if err != nil {
 			return nil, internal(err)
 		}
-		if requirementID == "" {
-			decorated, derr := a.decorateTaskListAcrossRequirements(ctx, a.store, tasks)
+		if issueID == "" {
+			decorated, derr := a.decorateTaskListAcrossIssues(ctx, a.store, tasks)
 			if derr != nil {
 				return nil, internal(derr)
 			}
@@ -426,106 +426,106 @@ func (a *App) BossTasksFiltered(ctx context.Context, requirementID, assigneeAgen
 		}
 		filtered := make([]shared.Task, 0, len(tasks))
 		for _, task := range tasks {
-			if task.RequirementID == requirementID {
+			if task.IssueID == issueID {
 				filtered = append(filtered, task)
 			}
 		}
-		decorated, derr := a.decorateTaskListAcrossRequirements(ctx, a.store, filtered)
+		decorated, derr := a.decorateTaskListAcrossIssues(ctx, a.store, filtered)
 		if derr != nil {
 			return nil, internal(derr)
 		}
 		return decorated, nil
-	case requirementID != "":
-		return a.BossTasks(ctx, requirementID)
+	case issueID != "":
+		return a.BossTasks(ctx, issueID)
 	default:
-		return nil, shared.BadArg("requirementId or assigneeAgentId is required")
+		return nil, shared.BadArg("issueId or assigneeAgentId is required")
 	}
 }
 
-// BossCancelRequirement implements POST /api/v1/requirements/{id}/cancel
-// (Stage1 16 §2: boss can cancel; cancelled requirements are read-only).
-func (a *App) BossCancelRequirement(ctx context.Context, requirementID, reason string) (shared.Requirement, error) {
-	req, found, err := a.store.GetRequirement(ctx, requirementID)
+// BossCancelIssue implements POST /api/v1/issues/{id}/cancel
+// (Stage1 16 §2: boss can cancel; cancelled issues are read-only).
+func (a *App) BossCancelIssue(ctx context.Context, issueID, reason string) (shared.Issue, error) {
+	req, found, err := a.store.GetIssue(ctx, issueID)
 	if err != nil {
-		return shared.Requirement{}, internal(err)
+		return shared.Issue{}, internal(err)
 	}
 	if !found {
-		return shared.Requirement{}, mapNotFound("requirement not found")
+		return shared.Issue{}, mapNotFound("issue not found")
 	}
-	if req.Status == shared.RequirementCancelled {
-		decorated, derr := a.decorateStoredRequirement(ctx, req)
+	if req.Status == shared.IssueCancelled {
+		decorated, derr := a.decorateStoredIssue(ctx, req)
 		if derr != nil {
-			return shared.Requirement{}, internal(derr)
+			return shared.Issue{}, internal(derr)
 		}
 		return decorated, nil
 	}
 	now := nowString()
-	req.Status = shared.RequirementCancelled
+	req.Status = shared.IssueCancelled
 	req.ClosedAt = now
 	req.UpdatedAt = now
 	var finalized acceptanceFinalize
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
-		if uerr := q.UpdateRequirement(ctx, req); uerr != nil {
+		if uerr := q.UpdateIssue(ctx, req); uerr != nil {
 			return uerr
 		}
-		// Closing/cancelling the requirement converges every still-open linked
+		// Closing/cancelling the issue converges every still-open linked
 		// task to cancelled (no permanent backlog/in_progress after close),
 		// audited per task (task.status detail.auto=true/source=cancel).
-		if _, cerr := a.convergeRequirementTasksTx(ctx, q, req, shared.BossMemberID, "cancel", now); cerr != nil {
+		if _, cerr := a.convergeIssueTasksTx(ctx, q, req, shared.BossMemberID, "cancel", now); cerr != nil {
 			return cerr
 		}
-		// A terminal requirement owns no pending acceptance card: resolve each
+		// A terminal issue owns no pending acceptance card: resolve each
 		// submitted card as superseded in the same transaction (LEAD-08).
-		fin, ferr := a.finalizeAcceptancesTx(ctx, q, req, shared.BossMemberID, "requirement cancelled", "requirement.cancel", now)
+		fin, ferr := a.finalizeAcceptancesTx(ctx, q, req, shared.BossMemberID, "issue cancelled", "issue.cancel", now)
 		if ferr != nil {
 			return ferr
 		}
 		finalized = fin
-		return a.auditWith(ctx, q, shared.BossMemberID, "requirement.cancel", req.ID, "", "", map[string]any{"reason": reason})
+		return a.auditWith(ctx, q, shared.BossMemberID, "issue.cancel", req.ID, "", "", map[string]any{"reason": reason})
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {
-			return shared.Requirement{}, e
+			return shared.Issue{}, e
 		}
-		return shared.Requirement{}, internal(err)
+		return shared.Issue{}, internal(err)
 	}
 	a.publishAcceptanceFinalize(ctx, finalized)
-	a.gitTrigger("requirement-update", req.ID+" cancelled")
-	decorated, derr := a.decorateStoredRequirement(ctx, req)
+	a.gitTrigger("issue-update", req.ID+" cancelled")
+	decorated, derr := a.decorateStoredIssue(ctx, req)
 	if derr != nil {
-		return shared.Requirement{}, internal(derr)
+		return shared.Issue{}, internal(derr)
 	}
 	return decorated, nil
 }
 
-// BossReopenRequirement implements POST /api/v1/requirements/{id}/reopen:
-// accepted/closed requirements only; starts a new acceptance round.
-func (a *App) BossReopenRequirement(ctx context.Context, requirementID string) (shared.Requirement, error) {
-	req, found, err := a.store.GetRequirement(ctx, requirementID)
+// BossReopenIssue implements POST /api/v1/issues/{id}/reopen:
+// accepted/closed issues only; starts a new acceptance round.
+func (a *App) BossReopenIssue(ctx context.Context, issueID string) (shared.Issue, error) {
+	req, found, err := a.store.GetIssue(ctx, issueID)
 	if err != nil {
-		return shared.Requirement{}, internal(err)
+		return shared.Issue{}, internal(err)
 	}
 	if !found {
-		return shared.Requirement{}, mapNotFound("requirement not found")
+		return shared.Issue{}, mapNotFound("issue not found")
 	}
-	if req.Status != shared.RequirementAccepted && req.Status != shared.RequirementClosed {
-		return shared.Requirement{}, shared.Conflict("only accepted/closed requirements can be reopened").
+	if req.Status != shared.IssueAccepted && req.Status != shared.IssueClosed {
+		return shared.Issue{}, shared.Conflict("only accepted/closed issues can be reopened").
 			WithHint("current status: " + req.Status)
 	}
 	now := nowString()
-	req.Status = shared.RequirementOpen
+	req.Status = shared.IssueOpen
 	req.ClosedAt = ""
 	req.AcceptanceRound++
 	req.UpdatedAt = now
-	if err := a.store.UpdateRequirement(ctx, req); err != nil {
-		return shared.Requirement{}, internal(err)
+	if err := a.store.UpdateIssue(ctx, req); err != nil {
+		return shared.Issue{}, internal(err)
 	}
-	a.audit(ctx, a.store, shared.BossMemberID, "requirement.reopen", req.ID,
+	a.audit(ctx, a.store, shared.BossMemberID, "issue.reopen", req.ID,
 		map[string]any{"acceptanceRound": req.AcceptanceRound})
-	a.gitTrigger("requirement-update", req.ID+" reopened")
-	decorated, derr := a.decorateStoredRequirement(ctx, req)
+	a.gitTrigger("issue-update", req.ID+" reopened")
+	decorated, derr := a.decorateStoredIssue(ctx, req)
 	if derr != nil {
-		return shared.Requirement{}, internal(derr)
+		return shared.Issue{}, internal(derr)
 	}
 	return decorated, nil
 }

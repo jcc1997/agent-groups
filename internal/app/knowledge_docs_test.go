@@ -361,7 +361,7 @@ func TestKnowledgeDocsBossRootPermissions(t *testing.T) {
 	leaderID, _ := e.createLeader("Leader A")
 	otherLeaderID, _ := e.createLeader("Leader B")
 	niumaID, _ := e.createNiuma(leaderID, "Niuma A")
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 
 	// Niuma can never touch the boss root (list/read/search/write/append/delete).
 	for _, call := range []struct {
@@ -419,31 +419,31 @@ func TestKnowledgeDocsBossRootPermissions(t *testing.T) {
 		t.Fatalf("leader read after boss delete: want NOT_FOUND, got %v", serr)
 	}
 
-	// The secretary can still write, append, read/list/search and delete the boss root.
-	if _, serr := e.callTool(secID, "knowledge_write", map[string]any{"root": "boss", "path": "prefs/style.md", "content": "secretary notes\n"}); serr != nil {
-		t.Fatalf("secretary write boss root: %v", serr)
+	// The cos can still write, append, read/list/search and delete the boss root.
+	if _, serr := e.callTool(secID, "knowledge_write", map[string]any{"root": "boss", "path": "prefs/style.md", "content": "cos notes\n"}); serr != nil {
+		t.Fatalf("cos write boss root: %v", serr)
 	}
 	if _, serr := e.callTool(secID, "knowledge_append", map[string]any{"root": "boss", "path": "prefs/style.md", "content": "no fluff\n"}); serr != nil {
-		t.Fatalf("secretary append boss root: %v", serr)
+		t.Fatalf("cos append boss root: %v", serr)
 	}
 	secAbs := e.docsDir("boss", "prefs", "style.md")
 	if raw, err := os.ReadFile(secAbs); err != nil || !strings.Contains(string(raw), "no fluff") {
-		t.Fatalf("secretary boss file missing at %s: %v %q", secAbs, err, raw)
+		t.Fatalf("cos boss file missing at %s: %v %q", secAbs, err, raw)
 	}
-	if out, serr := e.callTool(secID, "knowledge_read", map[string]any{"root": "boss", "path": "prefs/style.md"}); serr != nil || !strings.Contains(out["content"].(string), "secretary notes") {
-		t.Fatalf("secretary read boss root: out=%v err=%v", out, serr)
+	if out, serr := e.callTool(secID, "knowledge_read", map[string]any{"root": "boss", "path": "prefs/style.md"}); serr != nil || !strings.Contains(out["content"].(string), "cos notes") {
+		t.Fatalf("cos read boss root: out=%v err=%v", out, serr)
 	}
 	if lst, serr := e.callTool(secID, "knowledge_list", map[string]any{"root": "boss"}); serr != nil || len(lst["files"].([]any)) != 1 {
-		t.Fatalf("secretary list boss root: out=%v err=%v", lst, serr)
+		t.Fatalf("cos list boss root: out=%v err=%v", lst, serr)
 	}
-	if hit, serr := e.callTool(secID, "knowledge_search", map[string]any{"root": "boss", "query": "secretary notes"}); serr != nil || len(hit["hits"].([]any)) != 1 {
-		t.Fatalf("secretary search boss root: out=%v err=%v", hit, serr)
+	if hit, serr := e.callTool(secID, "knowledge_search", map[string]any{"root": "boss", "query": "cos notes"}); serr != nil || len(hit["hits"].([]any)) != 1 {
+		t.Fatalf("cos search boss root: out=%v err=%v", hit, serr)
 	}
 	if _, serr := e.callTool(secID, "knowledge_delete", map[string]any{"root": "boss", "path": "prefs/style.md"}); serr != nil {
-		t.Fatalf("secretary delete boss root: %v", serr)
+		t.Fatalf("cos delete boss root: %v", serr)
 	}
 	if _, err := os.Stat(secAbs); !os.IsNotExist(err) {
-		t.Fatalf("secretary-deleted boss file still exists: %v", err)
+		t.Fatalf("cos-deleted boss file still exists: %v", err)
 	}
 
 	// root=agent stays confined to the caller's own directory: a leader cannot
@@ -475,7 +475,7 @@ func TestKnowledgeDocsProjectRootSharesKBTruth(t *testing.T) {
 	e := newM7Env(t)
 	leaderID, _ := e.createLeader("Leader A")
 	niumaID, _ := e.createNiuma(leaderID, "Niuma A")
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 
 	now := nowString()
 	proj := shared.Project{ID: "proj-docs", Name: "Docs", Status: shared.ProjectActive, CreatedAt: now, UpdatedAt: now}
@@ -528,20 +528,20 @@ func TestKnowledgeDocsProjectRootSharesKBTruth(t *testing.T) {
 		t.Fatalf("niuma project knowledge_read: out=%v err=%v", out, serr)
 	}
 
-	// Secretary has boss-level project knowledge access: kb_write + knowledge_append.
+	// CoS has boss-level project knowledge access: kb_write + knowledge_append.
 	if _, serr := e.callTool(secID, "kb_write", map[string]any{"projectId": proj.ID, "path": "design/api.md", "content": "# API\n\n订单接口设计文档 v2\n", "mode": "overwrite"}); serr != nil {
-		t.Fatalf("secretary kb_write: %v", serr)
+		t.Fatalf("cos kb_write: %v", serr)
 	}
 	if _, serr := e.callTool(secID, "knowledge_append", map[string]any{"root": "project", "projectId": proj.ID, "path": "design/api.md", "content": "补充：幂等约定\n"}); serr != nil {
-		t.Fatalf("secretary project knowledge_append: %v", serr)
+		t.Fatalf("cos project knowledge_append: %v", serr)
 	}
 	raw, _ := os.ReadFile(abs)
 	if !strings.Contains(string(raw), "v2") || !strings.Contains(string(raw), "幂等约定") {
-		t.Fatalf("secretary edits not in shared truth: %q", raw)
+		t.Fatalf("cos edits not in shared truth: %q", raw)
 	}
 	// Delete via knowledge_delete removes the file from disk and the kb FTS index.
 	if _, serr := e.callTool(secID, "knowledge_delete", map[string]any{"root": "project", "projectId": proj.ID, "path": "design/api.md"}); serr != nil {
-		t.Fatalf("secretary project knowledge_delete: %v", serr)
+		t.Fatalf("cos project knowledge_delete: %v", serr)
 	}
 	if _, err := os.Stat(abs); !os.IsNotExist(err) {
 		t.Fatalf("project knowledge file still exists after delete")
@@ -552,7 +552,7 @@ func TestKnowledgeDocsProjectRootSharesKBTruth(t *testing.T) {
 	if hit, serr := e.callTool(leaderID, "kb_search", map[string]any{"projectId": proj.ID, "query": "订单接口设计"}); serr != nil || len(hit["hits"].([]any)) != 0 {
 		t.Fatalf("kb_search after delete: out=%v err=%v", hit, serr)
 	}
-	// Niuma kb_write remains forbidden (only leader/secretary may write project knowledge).
+	// Niuma kb_write remains forbidden (only leader/cos may write project knowledge).
 	if _, serr := e.callTool(niumaID, "kb_write", map[string]any{"projectId": proj.ID, "path": "x.md", "content": "x"}); serr == nil || serr.Code != shared.CodeToolForbidden {
 		t.Fatalf("niuma kb_write: want TOOL_FORBIDDEN, got %v", serr)
 	}

@@ -5,12 +5,12 @@ import "testing"
 func TestM7BlockInsertPreservesMultilineText(t *testing.T) {
 	e := newM7GitEnv(t)
 	leaderID, _ := e.createLeader("Whiteboard Leader")
-	m7SeedProjectRequirement(t, e, leaderID, "proj-whiteboard", "req-whiteboard", "多段白板")
+	m7SeedProjectIssue(t, e, leaderID, "proj-whiteboard", "req-whiteboard", "多段白板")
 
 	text := "# Frame（多段）\n\n## 结果\n第一段。\n\n## 范围\n第二段。\n\n- 不做：第三段。"
 	ins, serr := e.callTool(leaderID, "block_insert", map[string]any{
-		"requirementId": "req-whiteboard",
-		"text":          text,
+		"issueId": "req-whiteboard",
+		"text":    text,
 	})
 	if serr != nil {
 		t.Fatalf("block_insert: %v", serr)
@@ -22,8 +22,8 @@ func TestM7BlockInsertPreservesMultilineText(t *testing.T) {
 	}
 
 	read, serr := e.callTool(leaderID, "block_read", map[string]any{
-		"requirementId": "req-whiteboard",
-		"blockId":       blockID,
+		"issueId": "req-whiteboard",
+		"blockId": blockID,
 	})
 	if serr != nil {
 		t.Fatalf("block_read: %v", serr)
@@ -33,7 +33,7 @@ func TestM7BlockInsertPreservesMultilineText(t *testing.T) {
 		t.Fatalf("block_read text = %q, want %q", got, text)
 	}
 
-	board, serr := e.callTool(leaderID, "board_read", map[string]any{"requirementId": "req-whiteboard"})
+	board, serr := e.callTool(leaderID, "board_read", map[string]any{"issueId": "req-whiteboard"})
 	if serr != nil {
 		t.Fatalf("board_read: %v", serr)
 	}
@@ -52,15 +52,15 @@ func TestM7BlockInsertPreservesMultilineText(t *testing.T) {
 
 	patched := "第一段\n\n第二段\n\n- 第三段"
 	if _, serr := e.callTool(leaderID, "block_patch", map[string]any{
-		"requirementId": "req-whiteboard",
-		"blockId":       blockID,
-		"text":          patched,
+		"issueId": "req-whiteboard",
+		"blockId": blockID,
+		"text":    patched,
 	}); serr != nil {
 		t.Fatalf("block_patch: %v", serr)
 	}
 	read, serr = e.callTool(leaderID, "block_read", map[string]any{
-		"requirementId": "req-whiteboard",
-		"blockId":       blockID,
+		"issueId": "req-whiteboard",
+		"blockId": blockID,
 	})
 	if serr != nil {
 		t.Fatalf("block_read after patch: %v", serr)

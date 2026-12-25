@@ -1,7 +1,7 @@
 package shared
 
 // TaskReconcileInput is the Boss HTTP body for explicitly reconciling stale
-// linked tasks (POST /api/v1/requirements/{id}/tasks/reconcile). Reason is
+// linked tasks (POST /api/v1/issues/{id}/tasks/reconcile). Reason is
 // required for every non-dry-run call and is written to the audit trail.
 type TaskReconcileInput struct {
 	Reason string `json:"reason"`
@@ -19,10 +19,10 @@ type TaskReconcileChange struct {
 }
 
 // TaskReconcileResult is returned by the explicit audited cleanup path. The
-// requirement/tasks carry the derived task-truth flags after the change.
+// issue/tasks carry the derived task-truth flags after the change.
 type TaskReconcileResult struct {
-	Requirement Requirement           `json:"requirement"`
-	Tasks       []Task                `json:"tasks"`
-	Changed     []TaskReconcileChange `json:"changed"`
-	DryRun      bool                  `json:"dryRun,omitempty"`
+	Issue   Issue                 `json:"issue"`
+	Tasks   []Task                `json:"tasks"`
+	Changed []TaskReconcileChange `json:"changed"`
+	DryRun  bool                  `json:"dryRun,omitempty"`
 }

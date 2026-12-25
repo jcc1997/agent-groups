@@ -42,7 +42,7 @@ type PersonaTemplatePatchInput struct {
 
 func validPersonaRole(role string) bool {
 	switch role {
-	case shared.RoleLeader, shared.RoleSecretary, shared.RoleNiuma:
+	case shared.RoleLeader, shared.RoleCoS, shared.RoleNiuma:
 		return true
 	}
 	return false
@@ -75,7 +75,7 @@ func validatePersonaTemplateFields(name, description, body string) (string, stri
 func (a *App) ListPersonaTemplates(ctx context.Context, role string, includeDisabled bool) ([]shared.PersonaTemplate, error) {
 	role = strings.ToLower(strings.TrimSpace(role))
 	if role != "" && !validPersonaRole(role) {
-		return nil, shared.BadArg("invalid persona template role (want leader|secretary|niuma)")
+		return nil, shared.BadArg("invalid persona template role (want leader|cos|niuma)")
 	}
 	rows, err := a.store.ListPersonaTemplates(ctx, role, includeDisabled)
 	if err != nil {
@@ -114,7 +114,7 @@ func (a *App) CreatePersonaTemplateBy(ctx context.Context, in PersonaTemplateCre
 		role = shared.RoleLeader
 	}
 	if !validPersonaRole(role) {
-		return shared.PersonaTemplate{}, shared.BadArg("persona template role must be leader|secretary|niuma")
+		return shared.PersonaTemplate{}, shared.BadArg("persona template role must be leader|cos|niuma")
 	}
 	now := nowString()
 	t := shared.PersonaTemplate{
@@ -285,7 +285,7 @@ func (a *App) applyLeaderCreationPersona(ctx context.Context, in shared.CreateAg
 //	stored prompt non-empty            → custom
 //	personaTemplateId == "none"        → none (explicit no-persona baseline)
 //	leader + provenance template (enabled, role leader) → template body (source template)
-//	otherwise                          → built-in default persona (leader/secretary/niuma)
+//	otherwise                          → built-in default persona (leader/cos/niuma)
 func (a *App) fillEffectivePersona(ctx context.Context, eff *agents.Effective) {
 	prompt := strings.TrimSpace(eff.Prompt)
 	if prompt != "" {
@@ -323,8 +323,8 @@ func (a *App) fillEffectivePersona(ctx context.Context, eff *agents.Effective) {
 		}
 		eff.Prompt = agents.DefaultLeaderPersona()
 		eff.PersonaSource = "default"
-	case shared.RoleSecretary:
-		eff.Prompt = agents.DefaultSecretaryPersona()
+	case shared.RoleCoS:
+		eff.Prompt = agents.DefaultCoSPersona()
 		eff.PersonaSource = "default"
 	case shared.RoleNiuma:
 		eff.Prompt = agents.DefaultNiumaPersona()

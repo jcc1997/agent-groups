@@ -8,8 +8,8 @@ import (
 
 // ----- M7 (B2): agent lifecycle admin (restart / reset-session / delete) -----
 //
-// All three endpoints are boss-token only and work for the secretary as well as
-// ordinary agents (DELETE refuses the secretary with SECRETARY_UNDELETABLE).
+// All three endpoints are boss-token only and work for the cos as well as
+// ordinary agents (DELETE refuses the cos with COS_UNDELETABLE).
 
 func (s *Server) handleRestartAgent(w http.ResponseWriter, r *http.Request) {
 	detail, err := s.app.RestartAgent(r.Context(), shared.BossMemberID, r.PathValue("id"))

@@ -11,7 +11,7 @@ import (
 // Office-to-leader delivery guarantee (req_20261218T113304_f38e3aaa).
 //
 // An office room is a leader's own shared team room: the leader and its niuma
-// are its members (boss and secretary are never members). A niuma-authored
+// are its members (boss and cos are never members). A niuma-authored
 // message in that office — including a Handback with mentions=[] — is meant
 // for that office's leader. The leader must therefore receive a delivery /
 // wakeup even while its current site is elsewhere (leader room, meeting, ...).
@@ -72,7 +72,7 @@ func (a *App) officeLeaderForNiumaMessage(ctx context.Context, q ports.Queries, 
 		return "", false, nil
 	}
 	// Verify the persisted roles too (membership roles are immutable copies,
-	// but guard against stale/hand-seeded rows and keep boss/secretary out).
+	// but guard against stale/hand-seeded rows and keep boss/cos out).
 	author, found, err := q.GetAgent(ctx, msg.AuthorID)
 	if err != nil {
 		return "", false, err

@@ -44,7 +44,7 @@ func TestSkillRepositoryOwnershipAndAudit(t *testing.T) {
 		t.Fatalf("created skill = %v", skill)
 	}
 
-	// skill_get returns the full entry (latest body) to any leader/secretary.
+	// skill_get returns the full entry (latest body) to any leader/cos.
 	got, toolErr := env.callToolFull(leader1, "skill_get", map[string]any{"id": "team-coding-style"})
 	if toolErr != nil {
 		t.Fatalf("leader skill_get: %v", toolErr)
@@ -484,7 +484,7 @@ func TestDSHUsesNativeSkillMode(t *testing.T) {
 	}
 }
 
-// ----- M9: skill_* for leader + secretary, ownership, boss-only defaults -----
+// ----- M9: skill_* for leader + cos, ownership, boss-only defaults -----
 
 func skillFromToolResult(t *testing.T, raw any) map[string]any {
 	t.Helper()
@@ -541,16 +541,16 @@ func wantSkillForbidden(t *testing.T, env *appEnv, actorID, tool string, args ma
 
 // TestSkillPermissionMatrixAndDefaultSelectedLock covers the boss-corrected M9
 // skills permission matrix:
-//   - tool surface stays at wantToolCount (67); the five skill_* descriptions name leader/secretary,
+//   - tool surface stays at wantToolCount (67); the five skill_* descriptions name leader/cos,
 //     the leader-created vs platform-fixed matrix, niuma's limit and boss-only
 //     defaultSelected;
-//   - skill_list/get: leader and secretary read every enabled entry (platform +
+//   - skill_list/get: leader and cos read every enabled entry (platform +
 //     others); niuma is TOOL_FORBIDDEN on all five skill tools;
 //   - leader may update/delete/rename ANY leader-created entry (incl. another
-//     leader's), never platform-, secretary- or boss-created entries;
-//   - secretary may update/delete every non-platform entry (leader-, secretary-,
+//     leader's), never platform-, cos- or boss-created entries;
+//   - cos may update/delete every non-platform entry (leader-, cos-,
 //     boss-created; incl. other agents' rows), never platform-fixed entries;
-//   - defaultSelected=true is boss-only (leader/secretary → TOOL_FORBIDDEN);
+//   - defaultSelected=true is boss-only (leader/cos → TOOL_FORBIDDEN);
 //     boss (HTTP actorKind=boss) overrides all and can set/clear it;
 //   - every skill.* audit row carries the acting agent id; rename keeps the
 //     agent-config reference rewrite.
@@ -559,7 +559,7 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 	ctx := context.Background()
 	leader1, _, _ := env.createLeader("leader-1")
 	leader2, _, _ := env.createLeader("leader-2")
-	secID, _ := env.seedSecretary()
+	secID, _ := env.seedCoS()
 	niumaID, _, _ := env.spawnWorker(leader1, map[string]any{"name": "开发"})
 
 	// ----- tool surface: still wantToolCount (67); five skill tools stay role-agnostic -----
@@ -578,8 +578,8 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 		if !ok {
 			t.Fatalf("tools/list missing %s", name)
 		}
-		if !strings.Contains(desc, "leader/secretary") || !strings.Contains(desc, "niuma") {
-			t.Fatalf("%s description must say leader/secretary and the niuma limit, got %q", name, desc)
+		if !strings.Contains(desc, "leader/cos") || !strings.Contains(desc, "niuma") {
+			t.Fatalf("%s description must say leader/cos and the niuma limit, got %q", name, desc)
 		}
 	}
 	if len(descriptions) != 5 {
@@ -611,23 +611,23 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 	}
 	secSkill := skillFromToolResult(t, func() any {
 		raw, toolErr := env.callTool(secID, "skill_create", map[string]any{
-			"slug": "sec-style", "name": "Secretary 自建", "description": "秘书自建技能", "body": "# secretary style\n",
+			"slug": "sec-style", "name": "CoS 自建", "description": "CoS 自建技能", "body": "# cos style\n",
 		})
 		if toolErr != nil {
-			t.Fatalf("secretary skill_create: %v", toolErr)
+			t.Fatalf("cos skill_create: %v", toolErr)
 		}
 		return raw
 	}())
-	if secSkill["createdBy"] != secID || secSkill["createdByKind"] != "secretary" {
-		t.Fatalf("secretary-created ownership = %v/%v, want %s/secretary", secSkill["createdBy"], secSkill["createdByKind"], secID)
+	if secSkill["createdBy"] != secID || secSkill["createdByKind"] != "cos" {
+		t.Fatalf("cos-created ownership = %v/%v, want %s/cos", secSkill["createdBy"], secSkill["createdByKind"], secID)
 	}
 	if secSkill["defaultSelected"] != false || secSkill["enabled"] != true {
-		t.Fatalf("secretary-created defaults = defaultSelected:%v enabled:%v, want false/true", secSkill["defaultSelected"], secSkill["enabled"])
+		t.Fatalf("cos-created defaults = defaultSelected:%v enabled:%v, want false/true", secSkill["defaultSelected"], secSkill["enabled"])
 	}
 	if got := latestAuditActor(t, env, "skill.create", "sec-style"); got != secID {
-		t.Fatalf("skill.create audit actor = %q, want secretary %q", got, secID)
+		t.Fatalf("skill.create audit actor = %q, want cos %q", got, secID)
 	}
-	// Another leader's skill, a boss-created skill, a second secretary's row and
+	// Another leader's skill, a boss-created skill, a second cos's row and
 	// a disabled boss-created row.
 	if _, toolErr := env.callTool(leader2, "skill_create", map[string]any{
 		"slug": "leader-other", "name": "其他 Leader 技能", "body": "# other leader\n",
@@ -639,10 +639,10 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("boss create skill: %v", err)
 	}
-	if _, err := env.app.CreateRepoSkill(ctx, "another-secretary", "secretary", SkillWriteInput{
-		Slug: "other-sec-created", Name: "另一秘书创建", Body: "b",
+	if _, err := env.app.CreateRepoSkill(ctx, "another-cos", "cos", SkillWriteInput{
+		Slug: "other-sec-created", Name: "另一 CoS 创建", Body: "b",
 	}); err != nil {
-		t.Fatalf("other secretary create skill: %v", err)
+		t.Fatalf("other cos create skill: %v", err)
 	}
 	if _, err := env.app.CreateRepoSkill(ctx, "boss", "boss", SkillWriteInput{
 		Slug: "sec-hidden", Name: "禁用条目", Body: "b", Enabled: boolPtrTest(false),
@@ -650,18 +650,18 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 		t.Fatalf("boss create disabled skill: %v", err)
 	}
 
-	// ----- read: leader + secretary can read everything enabled -----
+	// ----- read: leader + cos can read everything enabled -----
 	list := skillIDsFromList(t, env, secID, map[string]any{})
 	for _, want := range []string{"platform-model", "leader-style", "leader-other", "sec-style", "boss-created", "other-sec-created"} {
 		if _, ok := list[want]; !ok {
-			t.Fatalf("secretary enabled skill_list missing %q: %v", want, list)
+			t.Fatalf("cos enabled skill_list missing %q: %v", want, list)
 		}
 	}
 	if _, ok := list["sec-hidden"]; ok {
-		t.Fatalf("disabled skill shown in secretary enabled-only list")
+		t.Fatalf("disabled skill shown in cos enabled-only list")
 	}
 	if _, ok := skillIDsFromList(t, env, secID, map[string]any{"includeDisabled": true})["sec-hidden"]; !ok {
-		t.Fatalf("disabled skill missing from secretary includeDisabled list")
+		t.Fatalf("disabled skill missing from cos includeDisabled list")
 	}
 	listLeader := skillIDsFromList(t, env, leader2, map[string]any{})
 	for _, want := range []string{"platform-model", "leader-style", "sec-style", "boss-created"} {
@@ -672,10 +672,10 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 	for _, id := range []string{"platform-model", "leader-style", "leader-other", "sec-style", "boss-created"} {
 		raw, toolErr := env.callToolFull(secID, "skill_get", map[string]any{"id": id})
 		if toolErr != nil {
-			t.Fatalf("secretary skill_get %s: %v", id, toolErr)
+			t.Fatalf("cos skill_get %s: %v", id, toolErr)
 		}
 		if got := skillFromToolResult(t, raw)["id"]; got != id {
-			t.Fatalf("secretary skill_get %s returned %v", id, got)
+			t.Fatalf("cos skill_get %s returned %v", id, got)
 		}
 	}
 
@@ -689,30 +689,30 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 		t.Fatalf("niuma skill_create must not create a row")
 	}
 
-	// ----- defaultSelected=true is boss-only (leader + secretary) -----
+	// ----- defaultSelected=true is boss-only (leader + cos) -----
 	wantSkillForbidden(t, env, leader1, "skill_create", map[string]any{
 		"slug": "leader-default", "name": "Leader 默认", "body": "b", "defaultSelected": true,
 	}, "leader skill_create defaultSelected=true")
 	wantSkillForbidden(t, env, secID, "skill_create", map[string]any{
-		"slug": "secretary-default", "name": "Secretary 默认", "body": "b", "defaultSelected": true,
-	}, "secretary skill_create defaultSelected=true")
+		"slug": "cos-default", "name": "CoS 默认", "body": "b", "defaultSelected": true,
+	}, "cos skill_create defaultSelected=true")
 	if _, err := env.app.GetSkillRepo(ctx, "leader-default"); err == nil {
 		t.Fatalf("rejected leader defaultSelected create must not create a row")
 	}
-	if _, err := env.app.GetSkillRepo(ctx, "secretary-default"); err == nil {
-		t.Fatalf("rejected secretary defaultSelected create must not create a row")
+	if _, err := env.app.GetSkillRepo(ctx, "cos-default"); err == nil {
+		t.Fatalf("rejected cos defaultSelected create must not create a row")
 	}
 	wantSkillForbidden(t, env, leader1, "skill_update", map[string]any{
 		"id": "leader-style", "defaultSelected": true, "name": "should not apply",
 	}, "leader skill_update defaultSelected=true")
 	wantSkillForbidden(t, env, secID, "skill_update", map[string]any{
 		"id": "sec-style", "defaultSelected": true, "name": "should not apply",
-	}, "secretary skill_update defaultSelected=true")
+	}, "cos skill_update defaultSelected=true")
 	if got, _ := env.app.GetSkillRepo(ctx, "leader-style"); got.DefaultSelected || got.Name != "Leader 自建" {
 		t.Fatalf("rejected leader update partially applied: %+v", got)
 	}
-	if got, _ := env.app.GetSkillRepo(ctx, "sec-style"); got.DefaultSelected || got.Name != "Secretary 自建" {
-		t.Fatalf("rejected secretary update partially applied: %+v", got)
+	if got, _ := env.app.GetSkillRepo(ctx, "sec-style"); got.DefaultSelected || got.Name != "CoS 自建" {
+		t.Fatalf("rejected cos update partially applied: %+v", got)
 	}
 	// Explicit false is allowed for both roles (create + update).
 	leaderFalse := skillFromToolResult(t, func() any {
@@ -728,21 +728,21 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 		t.Fatalf("defaultSelected = %v, want false", leaderFalse["defaultSelected"])
 	}
 	if _, toolErr := env.callTool(secID, "skill_update", map[string]any{"id": "sec-style", "defaultSelected": false}); toolErr != nil {
-		t.Fatalf("secretary update defaultSelected=false: %v", toolErr)
+		t.Fatalf("cos update defaultSelected=false: %v", toolErr)
 	}
 
-	// enabled stays role-controlled: secretary disables + re-enables own skill.
+	// enabled stays role-controlled: cos disables + re-enables own skill.
 	if _, toolErr := env.callTool(secID, "skill_update", map[string]any{"id": "sec-style", "enabled": false}); toolErr != nil {
-		t.Fatalf("secretary disable own skill: %v", toolErr)
+		t.Fatalf("cos disable own skill: %v", toolErr)
 	}
 	if got, _ := env.app.GetSkillRepo(ctx, "sec-style"); got.Enabled {
-		t.Fatalf("secretary-owned skill still enabled after update")
+		t.Fatalf("cos-owned skill still enabled after update")
 	}
 	if got := latestAuditActor(t, env, "skill.update", "sec-style"); got != secID {
-		t.Fatalf("skill.update audit actor = %q, want secretary %q", got, secID)
+		t.Fatalf("skill.update audit actor = %q, want cos %q", got, secID)
 	}
-	if _, toolErr := env.callTool(secID, "skill_update", map[string]any{"id": "sec-style", "enabled": true, "name": "Secretary 自建 v2", "body": "# secretary style v2\n"}); toolErr != nil {
-		t.Fatalf("secretary update own skill: %v", toolErr)
+	if _, toolErr := env.callTool(secID, "skill_update", map[string]any{"id": "sec-style", "enabled": true, "name": "CoS 自建 v2", "body": "# cos style v2\n"}); toolErr != nil {
+		t.Fatalf("cos update own skill: %v", toolErr)
 	}
 
 	// ----- leader: may update/rename/delete ANY leader-created skill -----
@@ -801,37 +801,37 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 		t.Fatalf("leader1 skill.delete audit actor = %q, want %q", got, leader1)
 	}
 
-	// ----- leader: denied on platform, secretary-created and boss-created -----
+	// ----- leader: denied on platform, cos-created and boss-created -----
 	wantSkillForbidden(t, env, leader1, "skill_update", map[string]any{"id": "platform-model", "name": "hacked"}, "leader update platform-fixed skill")
 	wantSkillForbidden(t, env, leader1, "skill_delete", map[string]any{"id": "platform-model"}, "leader delete platform-fixed skill")
 	wantSkillForbidden(t, env, leader2, "skill_update", map[string]any{"id": "platform-model", "name": "hacked"}, "leader2 update platform-fixed skill")
-	wantSkillForbidden(t, env, leader1, "skill_update", map[string]any{"id": "sec-style", "name": "hacked"}, "leader update secretary-created skill")
-	wantSkillForbidden(t, env, leader1, "skill_delete", map[string]any{"id": "sec-style"}, "leader delete secretary-created skill")
+	wantSkillForbidden(t, env, leader1, "skill_update", map[string]any{"id": "sec-style", "name": "hacked"}, "leader update cos-created skill")
+	wantSkillForbidden(t, env, leader1, "skill_delete", map[string]any{"id": "sec-style"}, "leader delete cos-created skill")
 	wantSkillForbidden(t, env, leader1, "skill_update", map[string]any{"id": "boss-created", "name": "hacked"}, "leader update boss-created skill")
 	wantSkillForbidden(t, env, leader1, "skill_delete", map[string]any{"id": "boss-created"}, "leader delete boss-created skill")
 	// Rejected mutations left the rows untouched.
 	if got, err := env.app.GetSkillRepo(ctx, "platform-model"); err != nil || got.CreatedByKind != "platform" || got.Name == "hacked" {
 		t.Fatalf("platform skill changed by forbidden leader mutation: %+v err=%v", got, err)
 	}
-	if got, err := env.app.GetSkillRepo(ctx, "sec-style"); err != nil || got.Name != "Secretary 自建 v2" || got.CreatedBy != secID {
-		t.Fatalf("secretary skill changed by forbidden leader mutation: %+v err=%v", got, err)
+	if got, err := env.app.GetSkillRepo(ctx, "sec-style"); err != nil || got.Name != "CoS 自建 v2" || got.CreatedBy != secID {
+		t.Fatalf("cos skill changed by forbidden leader mutation: %+v err=%v", got, err)
 	}
 	if got, err := env.app.GetSkillRepo(ctx, "boss-created"); err != nil || got.Name != "老板创建" || got.CreatedByKind != "boss" {
 		t.Fatalf("boss-created skill changed by forbidden leader mutation: %+v err=%v", got, err)
 	}
 
-	// ----- secretary: may update/delete every non-platform entry -----
+	// ----- cos: may update/delete every non-platform entry -----
 	// leader-created: update leader-style-v2, delete a fresh leader-created skill.
 	if _, toolErr := env.callTool(secID, "skill_update", map[string]any{
-		"id": "leader-style-v2", "name": "Secretary 可改的 Leader 技能",
+		"id": "leader-style-v2", "name": "CoS 可改的 Leader 技能",
 	}); toolErr != nil {
-		t.Fatalf("secretary update of leader-created skill should be allowed: %v", toolErr)
+		t.Fatalf("cos update of leader-created skill should be allowed: %v", toolErr)
 	}
 	if got := latestAuditActor(t, env, "skill.update", "leader-style-v2"); got != secID {
-		t.Fatalf("secretary skill.update (leader-created) audit actor = %q, want %q", got, secID)
+		t.Fatalf("cos skill.update (leader-created) audit actor = %q, want %q", got, secID)
 	}
-	if got, err := env.app.GetSkillRepo(ctx, "leader-style-v2"); err != nil || got.CreatedBy != leader1 || got.CreatedByKind != "leader" || got.Name != "Secretary 可改的 Leader 技能" {
-		t.Fatalf("secretary-updated leader skill = %+v err=%v", got, err)
+	if got, err := env.app.GetSkillRepo(ctx, "leader-style-v2"); err != nil || got.CreatedBy != leader1 || got.CreatedByKind != "leader" || got.Name != "CoS 可改的 Leader 技能" {
+		t.Fatalf("cos-updated leader skill = %+v err=%v", got, err)
 	}
 	if _, toolErr := env.callTool(leader1, "skill_create", map[string]any{
 		"slug": "leader-temp", "name": "临时 leader 技能", "body": "b",
@@ -839,69 +839,69 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 		t.Fatalf("leader create leader-temp: %v", toolErr)
 	}
 	if _, toolErr := env.callTool(secID, "skill_delete", map[string]any{"id": "leader-temp"}); toolErr != nil {
-		t.Fatalf("secretary delete of leader-created skill should be allowed: %v", toolErr)
+		t.Fatalf("cos delete of leader-created skill should be allowed: %v", toolErr)
 	}
 	if _, err := env.app.GetSkillRepo(ctx, "leader-temp"); err == nil {
-		t.Fatalf("leader-temp still resolvable after secretary delete")
+		t.Fatalf("leader-temp still resolvable after cos delete")
 	}
 	if got := latestAuditActor(t, env, "skill.delete", "leader-temp"); got != secID {
-		t.Fatalf("secretary skill.delete (leader-created) audit actor = %q, want %q", got, secID)
+		t.Fatalf("cos skill.delete (leader-created) audit actor = %q, want %q", got, secID)
 	}
-	// boss-created: update + delete allowed for the secretary.
-	if _, toolErr := env.callTool(secID, "skill_update", map[string]any{"id": "boss-created", "name": "Secretary 改老板技能"}); toolErr != nil {
-		t.Fatalf("secretary update of boss-created skill should be allowed: %v", toolErr)
+	// boss-created: update + delete allowed for the cos.
+	if _, toolErr := env.callTool(secID, "skill_update", map[string]any{"id": "boss-created", "name": "CoS 改老板技能"}); toolErr != nil {
+		t.Fatalf("cos update of boss-created skill should be allowed: %v", toolErr)
 	}
 	if got := latestAuditActor(t, env, "skill.update", "boss-created"); got != secID {
-		t.Fatalf("secretary skill.update (boss-created) audit actor = %q, want %q", got, secID)
+		t.Fatalf("cos skill.update (boss-created) audit actor = %q, want %q", got, secID)
 	}
 	if _, toolErr := env.callTool(secID, "skill_delete", map[string]any{"id": "boss-created"}); toolErr != nil {
-		t.Fatalf("secretary delete of boss-created skill should be allowed: %v", toolErr)
+		t.Fatalf("cos delete of boss-created skill should be allowed: %v", toolErr)
 	}
 	if _, err := env.app.GetSkillRepo(ctx, "boss-created"); err == nil {
-		t.Fatalf("boss-created skill still resolvable after secretary delete")
+		t.Fatalf("boss-created skill still resolvable after cos delete")
 	}
 	if got := latestAuditActor(t, env, "skill.delete", "boss-created"); got != secID {
-		t.Fatalf("secretary skill.delete (boss-created) audit actor = %q, want %q", got, secID)
+		t.Fatalf("cos skill.delete (boss-created) audit actor = %q, want %q", got, secID)
 	}
-	// another secretary's row: update + delete allowed for the secretary.
-	if _, toolErr := env.callTool(secID, "skill_update", map[string]any{"id": "other-sec-created", "name": "Secretary 可改的秘书技能"}); toolErr != nil {
-		t.Fatalf("secretary update of another secretary's skill should be allowed: %v", toolErr)
+	// another cos's row: update + delete allowed for the cos.
+	if _, toolErr := env.callTool(secID, "skill_update", map[string]any{"id": "other-sec-created", "name": "CoS 可改的 CoS 技能"}); toolErr != nil {
+		t.Fatalf("cos update of another cos's skill should be allowed: %v", toolErr)
 	}
 	if _, toolErr := env.callTool(secID, "skill_delete", map[string]any{"id": "other-sec-created"}); toolErr != nil {
-		t.Fatalf("secretary delete of another secretary's skill should be allowed: %v", toolErr)
+		t.Fatalf("cos delete of another cos's skill should be allowed: %v", toolErr)
 	}
 	if _, err := env.app.GetSkillRepo(ctx, "other-sec-created"); err == nil {
-		t.Fatalf("other-sec-created still resolvable after secretary delete")
+		t.Fatalf("other-sec-created still resolvable after cos delete")
 	}
 
-	// secretary owns rename: refs rewritten + skill.rename audit actor=secretary.
+	// cos owns rename: refs rewritten + skill.rename audit actor=cos.
 	if _, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"skills":["sec-style"]}`)); err != nil {
-		t.Fatalf("assign secretary skill to leader config: %v", err)
+		t.Fatalf("assign cos skill to leader config: %v", err)
 	}
 	renamed := skillFromToolResult(t, func() any {
 		raw, toolErr := env.callTool(secID, "skill_update", map[string]any{
 			"id": "sec-style", "slug": "sec-style-v2",
 		})
 		if toolErr != nil {
-			t.Fatalf("secretary rename own skill: %v", toolErr)
+			t.Fatalf("cos rename own skill: %v", toolErr)
 		}
 		return raw
 	}())
-	if renamed["id"] != "sec-style-v2" || renamed["createdBy"] != secID || renamed["createdByKind"] != "secretary" {
-		t.Fatalf("secretary renamed skill = %v", renamed)
+	if renamed["id"] != "sec-style-v2" || renamed["createdBy"] != secID || renamed["createdByKind"] != "cos" {
+		t.Fatalf("cos renamed skill = %v", renamed)
 	}
 	if _, err := env.app.GetSkillRepo(ctx, "sec-style"); err == nil {
-		t.Fatalf("old secretary skill id still resolvable after rename")
+		t.Fatalf("old cos skill id still resolvable after rename")
 	}
 	rawCfg, err = env.store.GetAgentConfig(ctx, leader1)
 	if err != nil {
-		t.Fatalf("leader config after secretary rename: %v", err)
+		t.Fatalf("leader config after cos rename: %v", err)
 	}
 	if !strings.Contains(string(rawCfg), `"sec-style-v2"`) || strings.Contains(string(rawCfg), `"sec-style"`) {
-		t.Fatalf("leader config skill ref not rewritten after secretary rename: %s", rawCfg)
+		t.Fatalf("leader config skill ref not rewritten after cos rename: %s", rawCfg)
 	}
 	if got := latestAuditActor(t, env, "skill.rename", "sec-style-v2"); got != secID {
-		t.Fatalf("skill.rename audit actor = %q, want secretary %q", got, secID)
+		t.Fatalf("skill.rename audit actor = %q, want cos %q", got, secID)
 	}
 	var renameDetail string
 	if err := env.db.QueryRow(`SELECT detail FROM audit_log WHERE action = 'skill.rename' AND target = 'sec-style-v2' ORDER BY id DESC LIMIT 1`).Scan(&renameDetail); err != nil {
@@ -910,21 +910,21 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 	if !strings.Contains(renameDetail, `"oldId":"sec-style"`) || !strings.Contains(renameDetail, `"newId":"sec-style-v2"`) || !strings.Contains(renameDetail, `"affectedAgents":1`) {
 		t.Fatalf("skill.rename detail = %s", renameDetail)
 	}
-	// secretary deletes own skill: delete audit actor=secretary.
+	// cos deletes own skill: delete audit actor=cos.
 	if _, toolErr := env.callTool(secID, "skill_delete", map[string]any{"id": "sec-style-v2"}); toolErr != nil {
-		t.Fatalf("secretary delete own skill: %v", toolErr)
+		t.Fatalf("cos delete own skill: %v", toolErr)
 	}
 	if _, err := env.app.GetSkillRepo(ctx, "sec-style-v2"); err == nil {
-		t.Fatalf("deleted secretary skill still resolvable")
+		t.Fatalf("deleted cos skill still resolvable")
 	}
 	if got := latestAuditActor(t, env, "skill.delete", "sec-style-v2"); got != secID {
-		t.Fatalf("secretary skill.delete audit actor = %q, want %q", got, secID)
+		t.Fatalf("cos skill.delete audit actor = %q, want %q", got, secID)
 	}
-	// platform stays fixed for the secretary.
-	wantSkillForbidden(t, env, secID, "skill_update", map[string]any{"id": "platform-model", "name": "hacked"}, "secretary update platform-fixed skill")
-	wantSkillForbidden(t, env, secID, "skill_delete", map[string]any{"id": "platform-model"}, "secretary delete platform-fixed skill")
+	// platform stays fixed for the cos.
+	wantSkillForbidden(t, env, secID, "skill_update", map[string]any{"id": "platform-model", "name": "hacked"}, "cos update platform-fixed skill")
+	wantSkillForbidden(t, env, secID, "skill_delete", map[string]any{"id": "platform-model"}, "cos delete platform-fixed skill")
 	if got, err := env.app.GetSkillRepo(ctx, "platform-model"); err != nil || got.CreatedByKind != "platform" || got.Name == "hacked" {
-		t.Fatalf("platform skill changed by forbidden secretary mutation: %+v err=%v", got, err)
+		t.Fatalf("platform skill changed by forbidden cos mutation: %+v err=%v", got, err)
 	}
 
 	// ----- boss (HTTP actorKind=boss) still sets defaultSelected + overrides all -----

@@ -71,7 +71,7 @@ func driftPlatformSkill(t *testing.T, e *m7Env, id, body string) {
 
 func TestPlatformSkillsResyncUpdatesDriftAndAudits(t *testing.T) {
 	e := newM7Env(t)
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 	driftPlatformSkill(t, e, "managing-up", "drifted body")
 
 	out, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{})
@@ -113,7 +113,7 @@ func TestPlatformSkillsResyncUpdatesDriftAndAudits(t *testing.T) {
 
 func TestPlatformSkillsResyncNoDriftWritesNothing(t *testing.T) {
 	e := newM7Env(t)
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 	before, err := e.store.ListSkills(e.ctx, "", true)
 	if err != nil {
 		t.Fatalf("list skills: %v", err)
@@ -144,7 +144,7 @@ func TestPlatformSkillsResyncNoDriftWritesNothing(t *testing.T) {
 
 func TestPlatformSkillsResyncDryRunWritesNothing(t *testing.T) {
 	e := newM7Env(t)
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 	driftPlatformSkill(t, e, "team-delivery", "dry-run drift")
 	auditBefore := resyncAuditCounts(t, e)
 
@@ -184,7 +184,7 @@ func TestPlatformSkillsResyncPermission(t *testing.T) {
 
 func TestPlatformSkillsResyncDefersRunningAgent(t *testing.T) {
 	e := newM7Env(t)
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 	leaderID, _ := e.createLeader("Busy Leader")
 	if err := e.store.UpdateAgentStatus(e.ctx, leaderID, shared.AgentRunning, "", nowString()); err != nil {
 		t.Fatalf("set running: %v", err)
@@ -205,7 +205,7 @@ func TestPlatformSkillsResyncDefersRunningAgent(t *testing.T) {
 
 func TestPlatformSkillsResyncReportsMissingEmbeddedSkill(t *testing.T) {
 	e := newM7Env(t)
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 	if err := e.store.DeleteSkill(e.ctx, "review-practice"); err != nil {
 		t.Fatalf("delete builtin: %v", err)
 	}

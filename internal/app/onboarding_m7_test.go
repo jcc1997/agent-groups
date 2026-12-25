@@ -31,10 +31,10 @@ func (e *m7Env) auditRows(action string) (actor, delegatedBy string) {
 	return actor, delegatedBy
 }
 
-func TestM7OnboardingGateRequiresSecretary(t *testing.T) {
+func TestM7OnboardingGateRequiresCoS(t *testing.T) {
 	e := newM7Env(t)
 
-	// Default: onboarding not complete, no secretary.
+	// Default: onboarding not complete, no cos.
 	if meta, err := e.app.Meta(e.ctx); err != nil {
 		t.Fatalf("Meta: %v", err)
 	} else if meta.OnboardingCompleted {
@@ -45,13 +45,13 @@ func TestM7OnboardingGateRequiresSecretary(t *testing.T) {
 		t.Fatalf("read config.toml: %v", err)
 	}
 
-	// PATCH onboarding.completed=true without a secretary → 409 SECRETARY_REQUIRED,
+	// PATCH onboarding.completed=true without a cos → 409 COS_REQUIRED,
 	// and config.toml is NOT written.
 	_, err = e.patchSettings(`{"onboarding":{"completed":true}}`)
-	if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeSecretaryRequired {
-		t.Fatalf("complete onboarding without secretary: want SECRETARY_REQUIRED, got %v", err)
+	if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeCoSRequired {
+		t.Fatalf("complete onboarding without cos: want COS_REQUIRED, got %v", err)
 	} else if shared.HTTPStatus(se.Code) != 409 {
-		t.Fatalf("SECRETARY_REQUIRED HTTP status = %d, want 409", shared.HTTPStatus(se.Code))
+		t.Fatalf("COS_REQUIRED HTTP status = %d, want 409", shared.HTTPStatus(se.Code))
 	}
 	after, _ := os.ReadFile(filepath.Join(e.dir, "config.toml"))
 	if string(after) != string(before) {
@@ -62,18 +62,18 @@ func TestM7OnboardingGateRequiresSecretary(t *testing.T) {
 		t.Fatalf("config onboarding.completed = true after rejected patch")
 	}
 
-	// Creating the secretary unlocks onboarding completion.
-	_, _ = e.seedSecretary()
+	// Creating the cos unlocks onboarding completion.
+	_, _ = e.seedCoS()
 	cfg, err = e.patchSettings(`{"onboarding":{"completed":true}}`)
 	if err != nil {
-		t.Fatalf("complete onboarding with secretary: %v", err)
+		t.Fatalf("complete onboarding with cos: %v", err)
 	}
 	if !cfg.Onboarding.Completed {
 		t.Fatalf("onboarding.completed not persisted")
 	}
 	meta, _ := e.app.Meta(e.ctx)
 	if !meta.OnboardingCompleted {
-		t.Fatalf("Meta.OnboardingCompleted = false with secretary + config completed")
+		t.Fatalf("Meta.OnboardingCompleted = false with cos + config completed")
 	}
 	// The boss HTTP write is audited as boss, not delegated.
 	if actor, delegated := e.auditRows("settings.update"); actor != "boss" || delegated != "" {
@@ -81,10 +81,10 @@ func TestM7OnboardingGateRequiresSecretary(t *testing.T) {
 	}
 }
 
-func TestM7MetaOnboardingDerivedFromSecretary(t *testing.T) {
+func TestM7MetaOnboardingDerivedFromCoS(t *testing.T) {
 	e := newM7Env(t)
 
-	// Simulate a legacy instance: onboarding completed on disk but no secretary.
+	// Simulate a legacy instance: onboarding completed on disk but no cos.
 	cfg, _ := e.app.Settings()
 	cfg.Onboarding.Completed = true
 	if err := config.Save(e.app.SettingsPath(), cfg); err != nil {
@@ -95,10 +95,10 @@ func TestM7MetaOnboardingDerivedFromSecretary(t *testing.T) {
 		t.Fatalf("Meta: %v", err)
 	}
 	if meta.OnboardingCompleted {
-		t.Fatalf("meta.onboardingCompleted = true without secretary (want completed && secretary exists = false)")
+		t.Fatalf("meta.onboardingCompleted = true without cos (want completed && cos exists = false)")
 	}
-	if !meta.NeedsSecretary {
-		t.Fatalf("meta.needsSecretary = false on a completed-but-no-secretary instance, want true")
+	if !meta.NeedsCoS {
+		t.Fatalf("meta.needsCoS = false on a completed-but-no-cos instance, want true")
 	}
 	// Legacy config flag is not cleared by reading /meta.
 	cfg2, _ := e.app.Settings()
@@ -107,40 +107,40 @@ func TestM7MetaOnboardingDerivedFromSecretary(t *testing.T) {
 	}
 	// Unrelated settings PATCH on a legacy completed instance must still work
 	// (the gate only triggers when the patch asks for completed=true).
-	if _, err := e.patchSettings(`{"prompts":{"roleSecretary":"LEGACY SEC"}}`); err != nil {
+	if _, err := e.patchSettings(`{"prompts":{"roleCoS":"LEGACY SEC"}}`); err != nil {
 		t.Fatalf("unrelated settings patch on legacy instance: %v", err)
 	}
 	cfg3, _ := e.app.Settings()
-	if !cfg3.Onboarding.Completed || cfg3.Prompts.RoleSecretary != "LEGACY SEC" {
+	if !cfg3.Onboarding.Completed || cfg3.Prompts.RoleCoS != "LEGACY SEC" {
 		t.Fatalf("legacy settings after patch = %+v", cfg3.Prompts)
 	}
 	if meta, _ := e.app.Meta(e.ctx); meta.OnboardingCompleted {
-		t.Fatalf("meta.onboardingCompleted should remain false without secretary")
+		t.Fatalf("meta.onboardingCompleted should remain false without cos")
 	}
 
-	// Creating the secretary makes the derived flag true without touching config.
-	_, _ = e.seedSecretary()
+	// Creating the cos makes the derived flag true without touching config.
+	_, _ = e.seedCoS()
 	meta, _ = e.app.Meta(e.ctx)
 	if !meta.OnboardingCompleted {
-		t.Fatalf("meta.onboardingCompleted = false after secretary exists")
+		t.Fatalf("meta.onboardingCompleted = false after cos exists")
 	}
-	if meta.NeedsSecretary {
-		t.Fatalf("meta.needsSecretary = true after secretary exists")
+	if meta.NeedsCoS {
+		t.Fatalf("meta.needsCoS = true after cos exists")
 	}
 }
 
-func TestM7MetaNeedsSecretaryFlag(t *testing.T) {
+func TestM7MetaNeedsCoSFlag(t *testing.T) {
 	// Fresh instance: onboarding not completed → neither flag.
 	e := newM7Env(t)
 	meta, err := e.app.Meta(e.ctx)
 	if err != nil {
 		t.Fatalf("Meta: %v", err)
 	}
-	if meta.OnboardingCompleted || meta.NeedsSecretary {
-		t.Fatalf("fresh meta flags = completed:%v needsSecretary:%v, want false/false", meta.OnboardingCompleted, meta.NeedsSecretary)
+	if meta.OnboardingCompleted || meta.NeedsCoS {
+		t.Fatalf("fresh meta flags = completed:%v needsCoS:%v, want false/false", meta.OnboardingCompleted, meta.NeedsCoS)
 	}
-	// Existing instance: onboarding.completed=true on disk but no secretary yet →
-	// onboardingCompleted=false, needsSecretary=true (C/E show the one-time create
+	// Existing instance: onboarding.completed=true on disk but no cos yet →
+	// onboardingCompleted=false, needsCoS=true (C/E show the one-time create
 	// entry instead of replaying /setup).
 	cfg, _ := e.app.Settings()
 	cfg.Onboarding.Completed = true
@@ -148,21 +148,21 @@ func TestM7MetaNeedsSecretaryFlag(t *testing.T) {
 		t.Fatalf("save config: %v", err)
 	}
 	meta, _ = e.app.Meta(e.ctx)
-	if meta.OnboardingCompleted || !meta.NeedsSecretary {
-		t.Fatalf("legacy meta flags = completed:%v needsSecretary:%v, want false/true", meta.OnboardingCompleted, meta.NeedsSecretary)
+	if meta.OnboardingCompleted || !meta.NeedsCoS {
+		t.Fatalf("legacy meta flags = completed:%v needsCoS:%v, want false/true", meta.OnboardingCompleted, meta.NeedsCoS)
 	}
 	raw, _ := json.Marshal(meta)
-	if !strings.Contains(string(raw), `"needsSecretary":true`) {
-		t.Fatalf("legacy meta JSON missing needsSecretary:true: %s", raw)
+	if !strings.Contains(string(raw), `"needsCoS":true`) {
+		t.Fatalf("legacy meta JSON missing needsCoS:true: %s", raw)
 	}
-	// Once the secretary exists: onboardingCompleted=true, needsSecretary omitted.
-	_, _ = e.seedSecretary()
+	// Once the cos exists: onboardingCompleted=true, needsCoS omitted.
+	_, _ = e.seedCoS()
 	meta, _ = e.app.Meta(e.ctx)
-	if !meta.OnboardingCompleted || meta.NeedsSecretary {
-		t.Fatalf("completed meta flags = completed:%v needsSecretary:%v, want true/false", meta.OnboardingCompleted, meta.NeedsSecretary)
+	if !meta.OnboardingCompleted || meta.NeedsCoS {
+		t.Fatalf("completed meta flags = completed:%v needsCoS:%v, want true/false", meta.OnboardingCompleted, meta.NeedsCoS)
 	}
 	raw, _ = json.Marshal(meta)
-	if strings.Contains(string(raw), `"needsSecretary"`) {
-		t.Fatalf("needsSecretary should be omitted when false: %s", raw)
+	if strings.Contains(string(raw), `"needsCoS"`) {
+		t.Fatalf("needsCoS should be omitted when false: %s", raw)
 	}
 }

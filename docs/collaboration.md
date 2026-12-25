@@ -1,6 +1,6 @@
 # 协作指引：角色层、Skills 与术语
 
-Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的指引里。当前实现以 **PromptVersion `prompt-v8`** 为准。
+Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的指引里。当前实现以 **PromptVersion `prompt-v9`** 为准。
 
 ## 1. 固定 L0 → 可编辑 Persona → Skills → hardRules
 

@@ -21,13 +21,13 @@ func closureProject(t *testing.T, env *appEnv, leaderID, name string) string {
 	return data.(map[string]any)["id"].(string)
 }
 
-func closureRequirement(t *testing.T, env *appEnv, leaderID, projectID, title string) string {
+func closureIssue(t *testing.T, env *appEnv, leaderID, projectID, title string) string {
 	t.Helper()
-	data, ioErr := env.callTool(leaderID, "requirement_create", map[string]any{
+	data, ioErr := env.callTool(leaderID, "issue_create", map[string]any{
 		"projectId": projectID, "title": title, "goal": "goal", "acceptance": "acceptance",
 	})
 	if ioErr != nil {
-		t.Fatalf("requirement_create: %v", ioErr)
+		t.Fatalf("issue_create: %v", ioErr)
 	}
 	return data.(map[string]any)["id"].(string)
 }
@@ -39,14 +39,14 @@ type closureSubmission struct {
 	Round        int
 }
 
-func closureSubmit(t *testing.T, env *appEnv, leaderID, requirementID, summary, howVerified, branch string, evidence []string) closureSubmission {
+func closureSubmit(t *testing.T, env *appEnv, leaderID, issueID, summary, howVerified, branch string, evidence []string) closureSubmission {
 	t.Helper()
 	args := map[string]any{
-		"requirementId": requirementID,
-		"summary":       summary,
-		"howVerified":   howVerified,
-		"branch":        branch,
-		"evidence":      evidence,
+		"issueId":     issueID,
+		"summary":     summary,
+		"howVerified": howVerified,
+		"branch":      branch,
+		"evidence":    evidence,
 	}
 	data, ioErr := env.callTool(leaderID, "acceptance_submit", args)
 	if ioErr != nil {
@@ -62,16 +62,16 @@ func closureSubmit(t *testing.T, env *appEnv, leaderID, requirementID, summary, 
 }
 
 // closureSubmitPeer creates a second pending card on reqID by linking it with
-// peerReqID (n:1): the first card is not updated because the requirement set
+// peerReqID (n:1): the first card is not updated because the issue set
 // differs.
 func closureSubmitPeer(t *testing.T, env *appEnv, leaderID, reqID, peerReqID, summary string) closureSubmission {
 	t.Helper()
 	out, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementIds": []string{reqID, peerReqID},
-		"summary":        summary,
-		"howVerified":    "go test ./...",
-		"branch":         "feat/peer",
-		"evidence":       []string{"PR #99"},
+		"issueIds":    []string{reqID, peerReqID},
+		"summary":     summary,
+		"howVerified": "go test ./...",
+		"branch":      "feat/peer",
+		"evidence":    []string{"PR #99"},
 	})
 	if toolErr != nil {
 		t.Fatalf("acceptance_submit peer: %v", toolErr)
@@ -114,11 +114,11 @@ func closureDetail(t *testing.T, audit shared.AcceptanceAudit) map[string]any {
 	return detail
 }
 
-func closureRequirementState(t *testing.T, env *appEnv, requirementID string) shared.Requirement {
+func closureIssueState(t *testing.T, env *appEnv, issueID string) shared.Issue {
 	t.Helper()
-	req, found, err := env.store.GetRequirement(context.Background(), requirementID)
+	req, found, err := env.store.GetIssue(context.Background(), issueID)
 	if err != nil || !found {
-		t.Fatalf("GetRequirement(%s): found=%v err=%v", requirementID, found, err)
+		t.Fatalf("GetIssue(%s): found=%v err=%v", issueID, found, err)
 	}
 	return req
 }
@@ -194,8 +194,8 @@ func TestBossAcceptanceListDerivesQueueSignalsAndFlags(t *testing.T) {
 	leaderC, _, _ := env.createLeader("归档 leader C")
 	projectID := closureProject(t, env, leaderA, "验收闭环项目")
 
-	// 1) Rich evidence + duplicate card (two submitted cards on one requirement).
-	reqDup := closureRequirement(t, env, leaderA, projectID, "对账页改造")
+	// 1) Rich evidence + duplicate card (two submitted cards on one issue).
+	reqDup := closureIssue(t, env, leaderA, projectID, "对账页改造")
 	rich := []string{
 		"PR #18 https://github.com/jcc1997/agent-groups/pull/18",
 		"commit:0123456789abcdef0123456789abcdef01234567",
@@ -203,12 +203,12 @@ func TestBossAcceptanceListDerivesQueueSignalsAndFlags(t *testing.T) {
 		"screenshot: https://cdn.example.com/shot.png",
 		"make check passed: 12 passed, 0 failed",
 	}
-	reqDupPeer := closureRequirement(t, env, leaderA, projectID, "对账页改造同伴")
+	reqDupPeer := closureIssue(t, env, leaderA, projectID, "对账页改造同伴")
 	card1 := closureSubmit(t, env, leaderA, reqDup, "完成对账页", "go test ./...\nmake check passed", "feat/reconcile", rich)
 	card2 := closureSubmitPeer(t, env, leaderA, reqDup, reqDupPeer, "重复提交")
 
 	// 2) Orphan card from an archived leader, older than the stale threshold.
-	reqOrphan := closureRequirement(t, env, leaderC, projectID, "归档 leader 的需求")
+	reqOrphan := closureIssue(t, env, leaderC, projectID, "归档 leader 的 issue")
 	cardOrphan := closureSubmit(t, env, leaderC, reqOrphan, "归档前的提交", "go test ./...", "feat/orphan",
 		[]string{"preview: https://preview.example.com/orphan"})
 	if _, err := env.app.DeleteAgent(ctx, shared.BossMemberID, leaderC); err != nil {
@@ -219,38 +219,38 @@ func TestBossAcceptanceListDerivesQueueSignalsAndFlags(t *testing.T) {
 		t.Fatalf("age orphan acceptance: %v", err)
 	}
 
-	// 3) Superseded candidate via a newer, similarly titled requirement.
-	reqOld := closureRequirement(t, env, leaderA, projectID, "图片池改造")
+	// 3) Superseded candidate via a newer, similarly titled issue.
+	reqOld := closureIssue(t, env, leaderA, projectID, "图片池改造")
 	cardOld := closureSubmit(t, env, leaderA, reqOld, "旧图片池提交", "go test ./...", "feat/image-pool-old",
 		[]string{"commit:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
-	reqNew := closureRequirement(t, env, leaderA, projectID, "图片池改造 v2")
+	reqNew := closureIssue(t, env, leaderA, projectID, "图片池改造 v2")
 	newReqAt := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
-	if _, err := env.db.Exec(`UPDATE requirements SET created_at = ? WHERE id = ?`, newReqAt, reqNew); err != nil {
-		t.Fatalf("make replacement requirement newer: %v", err)
+	if _, err := env.db.Exec(`UPDATE issues SET created_at = ? WHERE id = ?`, newReqAt, reqNew); err != nil {
+		t.Fatalf("make replacement issue newer: %v", err)
 	}
 
-	// 4) Evidence mismatch: same PR claimed by two different requirements.
-	reqMisA := closureRequirement(t, env, leaderA, projectID, "导出修复 A")
-	reqMisB := closureRequirement(t, env, leaderB, projectID, "导出修复 B")
+	// 4) Evidence mismatch: same PR claimed by two different issues.
+	reqMisA := closureIssue(t, env, leaderA, projectID, "导出修复 A")
+	reqMisB := closureIssue(t, env, leaderB, projectID, "导出修复 B")
 	sharedEvidence := []string{"PR #19 https://github.com/jcc1997/agent-groups/pull/19"}
 	cardMisA := closureSubmit(t, env, leaderA, reqMisA, "A 提交", "go test ./...", "feat/export-a", sharedEvidence)
 	cardMisB := closureSubmit(t, env, leaderB, reqMisB, "B 提交", "go test ./...", "feat/export-b", sharedEvidence)
 
 	// 5) Evidence missing.
-	reqMissing := closureRequirement(t, env, leaderA, projectID, "无证据提交")
+	reqMissing := closureIssue(t, env, leaderA, projectID, "无证据提交")
 	cardMissing := closureSubmit(t, env, leaderA, reqMissing, "做完了但没写证据", "", "feat/no-evidence", nil)
 
-	// 6) Stale because the requirement is already terminal. Boss cancel now
+	// 6) Stale because the issue is already terminal. Boss cancel now
 	// auto-supersedes pending cards (covered by
-	// TestBossCancelRequirementFinalizesPendingAcceptances), so this legacy
-	// submitted card is produced by placing the requirement in the terminal
+	// TestBossCancelIssueFinalizesPendingAcceptances), so this legacy
+	// submitted card is produced by placing the issue in the terminal
 	// state directly, like a pre-fix row.
-	reqTerminal := closureRequirement(t, env, leaderA, projectID, "已取消需求")
+	reqTerminal := closureIssue(t, env, leaderA, projectID, "已取消 issue")
 	cardTerminal := closureSubmit(t, env, leaderA, reqTerminal, "取消后残留卡", "go test ./...", "feat/cancelled",
 		[]string{"commit:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"})
 	terminalAt := nowString()
-	if err := env.store.SetRequirementStatus(ctx, reqTerminal, shared.RequirementCancelled, terminalAt, terminalAt); err != nil {
-		t.Fatalf("fixture terminal requirement: %v", err)
+	if err := env.store.SetIssueStatus(ctx, reqTerminal, shared.IssueCancelled, terminalAt, terminalAt); err != nil {
+		t.Fatalf("fixture terminal issue: %v", err)
 	}
 
 	// Listing is read-only: no state or audit rows change.
@@ -277,7 +277,7 @@ func TestBossAcceptanceListDerivesQueueSignalsAndFlags(t *testing.T) {
 
 	// Rich card: parsed URLs / images / PRs / SHAs / checks and display fields.
 	item := closureItemByID(t, list, card1.AcceptanceID)
-	if item.RequirementID != reqDup || item.RequirementTitle != "对账页改造" || item.ProjectID != projectID ||
+	if item.IssueID != reqDup || item.IssueTitle != "对账页改造" || item.ProjectID != projectID ||
 		item.ProjectName != "验收闭环项目" || item.LeaderID != leaderA || item.LeaderName != "验收 leader A" ||
 		item.Round != 1 || item.Status != shared.AcceptanceSubmitted || item.SubmittedAt == "" {
 		t.Fatalf("rich item fields = %+v", item)
@@ -313,7 +313,7 @@ func TestBossAcceptanceListDerivesQueueSignalsAndFlags(t *testing.T) {
 	if len(item.SupersedeCandidates) != 0 || len(item.Evidence) != len(rich) {
 		t.Fatalf("rich candidates/evidence = %v / %v", item.SupersedeCandidates, item.Evidence)
 	}
-	// Both cards on the same requirement are duplicate candidates.
+	// Both cards on the same issue are duplicate candidates.
 	if !closureFlagSet(closureItemByID(t, list, card2.AcceptanceID))[shared.AcceptanceFlagDuplicate] {
 		t.Fatalf("second duplicate card lacks duplicate flag")
 	}
@@ -336,7 +336,7 @@ func TestBossAcceptanceListDerivesQueueSignalsAndFlags(t *testing.T) {
 		t.Fatalf("superseded candidate = flags %v candidates %v", oldItem.Flags, oldItem.SupersedeCandidates)
 	}
 
-	// Evidence mismatch across two requirements sharing PR #19.
+	// Evidence mismatch across two issues sharing PR #19.
 	misA := closureItemByID(t, list, cardMisA.AcceptanceID)
 	misB := closureItemByID(t, list, cardMisB.AcceptanceID)
 	if !closureFlagSet(misA)[shared.AcceptanceFlagEvidenceMismatch] ||
@@ -349,20 +349,20 @@ func TestBossAcceptanceListDerivesQueueSignalsAndFlags(t *testing.T) {
 		t.Fatalf("missing-evidence flags = %v", missing.Flags)
 	}
 
-	// Terminal requirement makes the still-submitted card stale.
+	// Terminal issue makes the still-submitted card stale.
 	terminal := closureItemByID(t, list, cardTerminal.AcceptanceID)
-	if terminal.RequirementStatus != shared.RequirementCancelled || !closureFlagSet(terminal)[shared.AcceptanceFlagStale] {
-		t.Fatalf("terminal item = status %q flags %v", terminal.RequirementStatus, terminal.Flags)
+	if terminal.IssueStatus != shared.IssueCancelled || !closureFlagSet(terminal)[shared.AcceptanceFlagStale] {
+		t.Fatalf("terminal item = status %q flags %v", terminal.IssueStatus, terminal.Flags)
 	}
 
-	// Filters: requirementId narrows to both duplicate cards; status filters
+	// Filters: issueId narrows to both duplicate cards; status filters
 	// outcomes (none accepted yet); invalid status is rejected before reads.
 	byReq, err := env.app.BossAcceptanceList(ctx, "", reqDup)
 	if err != nil {
-		t.Fatalf("list by requirement: %v", err)
+		t.Fatalf("list by issue: %v", err)
 	}
 	if byReq.Total != 2 {
-		t.Fatalf("list by requirement total = %d, want 2", byReq.Total)
+		t.Fatalf("list by issue total = %d, want 2", byReq.Total)
 	}
 	accepted, err := env.app.BossAcceptanceList(ctx, shared.AcceptanceAccepted, "")
 	if err != nil || accepted.Total != 0 || len(accepted.Acceptances) != 0 {
@@ -382,11 +382,11 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	ctx := context.Background()
 	leaderA, _, _ := env.createLeader("闭环 leader A")
 	leaderB, _, _ := env.createLeader("闭环 leader B")
-	secID, _ := env.seedSecretary()
+	secID, _ := env.seedCoS()
 	projectID := closureProject(t, env, leaderA, "闭环项目")
 
-	// --- existing approve path: audit detail now carries requirement/round/reason ---
-	reqApprove := closureRequirement(t, env, leaderA, projectID, "审批通过路径")
+	// --- existing approve path: audit detail now carries issue/round/reason ---
+	reqApprove := closureIssue(t, env, leaderA, projectID, "审批通过路径")
 	accApprove := closureSubmit(t, env, leaderA, reqApprove, "已完成", "go test ./...", "feat/approve", []string{"commit:abcdef1"})
 	// Card status projection while pending.
 	if got := closureCardStatus(t, env, accApprove.RoomID, accApprove.AcceptanceID); got != shared.CardPending {
@@ -398,9 +398,9 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("approve decision: %v", err)
 	}
-	req := closureRequirementState(t, env, reqApprove)
-	if req.Status != shared.RequirementAccepted || req.ClosedAt == "" {
-		t.Fatalf("requirement after approve = %+v", req)
+	req := closureIssueState(t, env, reqApprove)
+	if req.Status != shared.IssueAccepted || req.ClosedAt == "" {
+		t.Fatalf("issue after approve = %+v", req)
 	}
 	if got := closureCardStatus(t, env, accApprove.RoomID, accApprove.AcceptanceID); got != shared.CardApproved {
 		t.Fatalf("approved card status = %q", got)
@@ -415,13 +415,13 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	}
 	approveDetail := closureDetail(t, approveAudit)
 	if approveDetail["decision"] != "approved" || approveDetail["reason"] != "验收通过" ||
-		approveDetail["acceptanceId"] != accApprove.AcceptanceID || approveDetail["requirementId"] != reqApprove ||
+		approveDetail["acceptanceId"] != accApprove.AcceptanceID || approveDetail["issueId"] != reqApprove ||
 		approveDetail["round"] != float64(1) {
 		t.Fatalf("approve audit detail = %+v", approveDetail)
 	}
 
 	// --- reject requires a reason; missing reason writes nothing ---
-	reqReject := closureRequirement(t, env, leaderA, projectID, "打回路径")
+	reqReject := closureIssue(t, env, leaderA, projectID, "打回路径")
 	accReject := closureSubmit(t, env, leaderA, reqReject, "第一版", "go test ./...", "feat/reject", []string{"PR #20"})
 	var auditCountBefore int
 	if err := env.db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE target = ?`, accReject.AcceptanceID).Scan(&auditCountBefore); err != nil {
@@ -456,7 +456,7 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 		t.Fatalf("BossRejectAcceptance: %v", err)
 	}
 	if !rejected.Changed || rejected.Acceptance.Status != shared.AcceptanceRejected || rejected.Acceptance.ResolvedAt == "" ||
-		rejected.Requirement.Status != shared.RequirementOpen || rejected.Room == nil || rejected.Room.Status != shared.RoomOpen ||
+		rejected.Issue.Status != shared.IssueOpen || rejected.Room == nil || rejected.Room.Status != shared.RoomOpen ||
 		rejected.Message == nil || rejected.Message.Kind != shared.MessageAcceptance || rejected.Message.ID != accReject.AcceptanceID {
 		t.Fatalf("reject result = %+v", rejected)
 	}
@@ -467,7 +467,7 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	rejectDetail := closureDetail(t, rejectAudits[0])
 	if rejectAudits[0].ActorID != shared.BossMemberID || rejectDetail["decision"] != "rejected" ||
 		rejectDetail["reason"] != "移动端溢出" || rejectDetail["acceptanceId"] != accReject.AcceptanceID ||
-		rejectDetail["requirementId"] != reqReject || rejectDetail["round"] != float64(1) {
+		rejectDetail["issueId"] != reqReject || rejectDetail["round"] != float64(1) {
 		t.Fatalf("reject audit = actor %q detail %+v", rejectAudits[0].ActorID, rejectDetail)
 	}
 	if got := closureCardStatus(t, env, accReject.RoomID, accReject.AcceptanceID); got != shared.CardRejected {
@@ -508,10 +508,10 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 		t.Fatalf("supersede after reject error = %v", err)
 	}
 
-	// --- duplicate cards: rejecting one keeps the requirement accepting; the
+	// --- duplicate cards: rejecting one keeps the issue accepting; the
 	// last pending card returns it to open, and the next submit increments round ---
-	reqDup := closureRequirement(t, env, leaderA, projectID, "重复卡打回")
-	reqDupPeer := closureRequirement(t, env, leaderA, projectID, "重复卡打回同伴")
+	reqDup := closureIssue(t, env, leaderA, projectID, "重复卡打回")
+	reqDupPeer := closureIssue(t, env, leaderA, projectID, "重复卡打回同伴")
 	dup1 := closureSubmit(t, env, leaderA, reqDup, "第一次", "go test ./...", "feat/dup", []string{"commit:ccccccc"})
 	dup2 := closureSubmitPeer(t, env, leaderA, reqDup, reqDupPeer, "第二次")
 	if dup2.Round != 2 {
@@ -520,14 +520,14 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	if _, err := env.app.BossRejectAcceptance(ctx, dup1.AcceptanceID, shared.AcceptanceRejectInput{Reason: "重复提交"}); err != nil {
 		t.Fatalf("reject first duplicate: %v", err)
 	}
-	if req := closureRequirementState(t, env, reqDup); req.Status != shared.RequirementAccepting {
-		t.Fatalf("requirement while duplicate pending = %q, want accepting", req.Status)
+	if req := closureIssueState(t, env, reqDup); req.Status != shared.IssueAccepting {
+		t.Fatalf("issue while duplicate pending = %q, want accepting", req.Status)
 	}
 	if _, err := env.app.BossRejectAcceptance(ctx, dup2.AcceptanceID, shared.AcceptanceRejectInput{Reason: "仍需返工"}); err != nil {
 		t.Fatalf("reject second duplicate: %v", err)
 	}
-	if req := closureRequirementState(t, env, reqDup); req.Status != shared.RequirementOpen || req.ClosedAt != "" || req.AcceptanceRound != 2 {
-		t.Fatalf("requirement after rejecting all pending = %+v", req)
+	if req := closureIssueState(t, env, reqDup); req.Status != shared.IssueOpen || req.ClosedAt != "" || req.AcceptanceRound != 2 {
+		t.Fatalf("issue after rejecting all pending = %+v", req)
 	}
 	dup3 := closureSubmit(t, env, leaderA, reqDup, "第三轮", "go test ./...", "feat/dup", []string{"commit:ccccccc"})
 	if dup3.Round != 3 {
@@ -543,7 +543,7 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	}
 
 	// --- withdraw: leader-only, own card only, replay idempotent ---
-	reqWithdraw := closureRequirement(t, env, leaderA, projectID, "撤回路径")
+	reqWithdraw := closureIssue(t, env, leaderA, projectID, "撤回路径")
 	accWithdraw := closureSubmit(t, env, leaderA, reqWithdraw, "先撤回", "go test ./...", "feat/withdraw", []string{"PR #21"})
 	if _, err := env.callTool(leaderB, "acceptance_withdraw", map[string]any{"acceptanceId": accWithdraw.AcceptanceID}); err == nil {
 		t.Fatalf("other leader withdrew someone else's acceptance")
@@ -551,9 +551,9 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 		t.Fatalf("other leader withdraw error = %v", err)
 	}
 	if _, err := env.callTool(secID, "acceptance_withdraw", map[string]any{"acceptanceId": accWithdraw.AcceptanceID}); err == nil {
-		t.Fatalf("secretary withdrew leader acceptance")
+		t.Fatalf("cos withdrew leader acceptance")
 	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeToolForbidden {
-		t.Fatalf("secretary withdraw error = %v", err)
+		t.Fatalf("cos withdraw error = %v", err)
 	}
 	withdrawn, wErr := env.callTool(leaderA, "acceptance_withdraw", map[string]any{"acceptanceId": accWithdraw.AcceptanceID})
 	if wErr != nil {
@@ -567,8 +567,8 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	if accW.Status != shared.AcceptanceWithdrawn || accW.ResolvedAt == "" {
 		t.Fatalf("withdrawn acceptance = %+v", accW)
 	}
-	if req := closureRequirementState(t, env, reqWithdraw); req.Status != shared.RequirementOpen || req.ClosedAt != "" {
-		t.Fatalf("requirement after withdraw = %+v", req)
+	if req := closureIssueState(t, env, reqWithdraw); req.Status != shared.IssueOpen || req.ClosedAt != "" {
+		t.Fatalf("issue after withdraw = %+v", req)
 	}
 	if room := closureRoomState(t, env, accWithdraw.RoomID); room.Kind != shared.RoomLeader || room.Status != shared.RoomOpen {
 		t.Fatalf("leader room after withdraw = %+v, want open", room)
@@ -582,7 +582,7 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	}
 	withdrawDetail := closureDetail(t, withdrawAudits[0])
 	if withdrawAudits[0].ActorID != leaderA || withdrawDetail["outcome"] != "withdrawn" ||
-		withdrawDetail["acceptanceId"] != accWithdraw.AcceptanceID || withdrawDetail["requirementId"] != reqWithdraw ||
+		withdrawDetail["acceptanceId"] != accWithdraw.AcceptanceID || withdrawDetail["issueId"] != reqWithdraw ||
 		withdrawDetail["round"] != float64(1) || withdrawDetail["reason"] != "" {
 		t.Fatalf("withdraw audit = actor %q detail %+v", withdrawAudits[0].ActorID, withdrawDetail)
 	}
@@ -601,9 +601,9 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 		t.Fatalf("withdraw accepted card error = %v", err)
 	}
 
-	// --- supersede: Boss/secretary only, reason + optional replacement required ---
-	reqSuper := closureRequirement(t, env, leaderA, projectID, "旧图片池")
-	reqReplacement := closureRequirement(t, env, leaderA, projectID, "图片池第二版")
+	// --- supersede: Boss/cos only, reason + optional replacement required ---
+	reqSuper := closureIssue(t, env, leaderA, projectID, "旧图片池")
+	reqReplacement := closureIssue(t, env, leaderA, projectID, "图片池第二版")
 	accSuper := closureSubmit(t, env, leaderA, reqSuper, "旧图片池提交", "go test ./...", "feat/old-pool", []string{"PR #22"})
 	// Leader tool forbidden; Boss method requires reason; missing target and
 	// cross-project target fail before any write.
@@ -617,13 +617,13 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeBadArg {
 		t.Fatalf("supersede without reason error = %v", err)
 	}
-	if _, err := env.app.BossSupersedeAcceptance(ctx, accSuper.AcceptanceID, shared.AcceptanceSupersedeInput{Reason: "有替代", SupersededBy: "req_missing"}); err == nil {
+	if _, err := env.app.BossSupersedeAcceptance(ctx, accSuper.AcceptanceID, shared.AcceptanceSupersedeInput{Reason: "有替代", SupersededBy: "iss_missing"}); err == nil {
 		t.Fatalf("supersede with missing target succeeded")
 	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeNotFound {
 		t.Fatalf("supersede missing target error = %v", err)
 	}
 	otherProject := closureProject(t, env, leaderA, "另一个项目")
-	otherReq := closureRequirement(t, env, leaderA, otherProject, "跨项目需求")
+	otherReq := closureIssue(t, env, leaderA, otherProject, "跨项目 issue")
 	if _, err := env.app.BossSupersedeAcceptance(ctx, accSuper.AcceptanceID, shared.AcceptanceSupersedeInput{Reason: "有替代", SupersededBy: otherReq}); err == nil {
 		t.Fatalf("cross-project supersede succeeded")
 	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeBadArg {
@@ -633,7 +633,7 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 		t.Fatalf("failed supersede attempts changed acceptance state")
 	}
 
-	// Secretary supersedes via MCP; audit actor=secretary + delegatedBy=boss.
+	// CoS supersedes via MCP; audit actor=cos + delegatedBy=boss.
 	res, sErr := env.callTool(secID, "acceptance_supersede", map[string]any{
 		"acceptanceId": accSuper.AcceptanceID, "reason": "已由新图片池替代", "supersededBy": reqReplacement,
 	})
@@ -646,12 +646,12 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	if old := closureAcceptanceState(t, env, accSuper.AcceptanceID); old.Status != shared.AcceptanceSuperseded || old.ResolvedAt == "" {
 		t.Fatalf("superseded acceptance = %+v", old)
 	}
-	oldReq := closureRequirementState(t, env, reqSuper)
-	if oldReq.Status != shared.RequirementCancelled || oldReq.ClosedAt == "" {
-		t.Fatalf("old requirement after supersede = %+v", oldReq)
+	oldReq := closureIssueState(t, env, reqSuper)
+	if oldReq.Status != shared.IssueCancelled || oldReq.ClosedAt == "" {
+		t.Fatalf("old issue after supersede = %+v", oldReq)
 	}
-	if replacement := closureRequirementState(t, env, reqReplacement); replacement.Status != shared.RequirementDraft && replacement.Status != shared.RequirementOpen {
-		t.Fatalf("replacement requirement mutated: %+v", replacement)
+	if replacement := closureIssueState(t, env, reqReplacement); replacement.Status != shared.IssueDraft && replacement.Status != shared.IssueOpen {
+		t.Fatalf("replacement issue mutated: %+v", replacement)
 	}
 	if room := closureRoomState(t, env, accSuper.RoomID); room.Kind != shared.RoomLeader || room.Status != shared.RoomOpen {
 		t.Fatalf("leader room after supersede = %+v, want open", room)
@@ -667,7 +667,7 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	superDetail := closureDetail(t, superAudit)
 	if superAudit.ActorID != secID || superAudit.DelegatedBy != shared.BossMemberID ||
 		superDetail["reason"] != "已由新图片池替代" || superDetail["supersededBy"] != reqReplacement ||
-		superDetail["acceptanceId"] != accSuper.AcceptanceID || superDetail["requirementId"] != reqSuper ||
+		superDetail["acceptanceId"] != accSuper.AcceptanceID || superDetail["issueId"] != reqSuper ||
 		superDetail["round"] != float64(1) || superDetail["outcome"] != "superseded" {
 		t.Fatalf("supersede audit = actor %q delegatedBy %q detail %+v", superAudit.ActorID, superAudit.DelegatedBy, superDetail)
 	}
@@ -683,28 +683,28 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	}
 
 	// Boss supersede without a replacement resolves a duplicate: the old
-	// requirement stays accepting while another submitted card remains, then
+	// issue stays accepting while another submitted card remains, then
 	// is cancelled once the last pending card is superseded.
-	reqDupSuper := closureRequirement(t, env, leaderA, projectID, "重复卡替代")
-	reqDupSuperPeer := closureRequirement(t, env, leaderA, projectID, "重复卡替代同伴")
+	reqDupSuper := closureIssue(t, env, leaderA, projectID, "重复卡替代")
+	reqDupSuperPeer := closureIssue(t, env, leaderA, projectID, "重复卡替代同伴")
 	ds1 := closureSubmit(t, env, leaderA, reqDupSuper, "重复一", "go test ./...", "feat/ds", []string{"commit:ddddddd"})
 	ds2 := closureSubmitPeer(t, env, leaderA, reqDupSuper, reqDupSuperPeer, "重复二")
 	bossSuper, bErr := env.app.BossSupersedeAcceptance(ctx, ds1.AcceptanceID, shared.AcceptanceSupersedeInput{Reason: "重复卡收尾"})
 	if bErr != nil {
 		t.Fatalf("BossSupersedeAcceptance own-project duplicate: %v", bErr)
 	}
-	if bossSuper.Requirement.Status != shared.RequirementAccepting {
-		t.Fatalf("requirement while duplicate remains = %q, want accepting", bossSuper.Requirement.Status)
+	if bossSuper.Issue.Status != shared.IssueAccepting {
+		t.Fatalf("issue while duplicate remains = %q, want accepting", bossSuper.Issue.Status)
 	}
 	if _, err := env.app.BossSupersedeAcceptance(ctx, ds2.AcceptanceID, shared.AcceptanceSupersedeInput{Reason: "重复卡收尾"}); err != nil {
 		t.Fatalf("BossSupersedeAcceptance last duplicate: %v", err)
 	}
-	if req := closureRequirementState(t, env, reqDupSuper); req.Status != shared.RequirementCancelled || req.ClosedAt == "" {
-		t.Fatalf("requirement after superseding all duplicates = %+v", req)
+	if req := closureIssueState(t, env, reqDupSuper); req.Status != shared.IssueCancelled || req.ClosedAt == "" {
+		t.Fatalf("issue after superseding all duplicates = %+v", req)
 	}
 
 	// --- closed-room reject fallback: resolves and records the reason on the card ---
-	reqClosed := closureRequirement(t, env, leaderA, projectID, "已关闭房间残留卡")
+	reqClosed := closureIssue(t, env, leaderA, projectID, "已关闭房间残留卡")
 	accClosed := closureSubmit(t, env, leaderA, reqClosed, "残留", "go test ./...", "feat/closed", []string{"PR #23"})
 	legacyClosed := closureSeedLegacyRoom(t, env, leaderA, accClosed)
 	closedAt := nowString()
@@ -715,7 +715,7 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	if cErr != nil {
 		t.Fatalf("closed-room reject fallback: %v", cErr)
 	}
-	if !closedRes.Changed || closedRes.Acceptance.Status != shared.AcceptanceRejected || closedRes.Requirement.Status != shared.RequirementOpen {
+	if !closedRes.Changed || closedRes.Acceptance.Status != shared.AcceptanceRejected || closedRes.Issue.Status != shared.IssueOpen {
 		t.Fatalf("closed-room reject result = %+v", closedRes)
 	}
 	closedAudits := closureAuditsByAction(t, env, accClosed.AcceptanceID, "decision")
@@ -799,20 +799,20 @@ func TestAcceptanceOutcomesAuditRoundAndIdempotency(t *testing.T) {
 	}
 }
 
-// ----- B1/B2 regressions: terminal requirements are never resurrected and a
-// pending peer card keeps a non-terminal requirement accepting even when
-// supersede names a replacement requirement. -----
+// ----- B1/B2 regressions: terminal issues are never resurrected and a
+// pending peer card keeps a non-terminal issue accepting even when
+// supersede names a replacement issue. -----
 
-func TestAcceptanceNextRequirementStatusTerminalAndPeerGuards(t *testing.T) {
+func TestAcceptanceNextIssueStatusTerminalAndPeerGuards(t *testing.T) {
 	closedAt := "2026-12-19T10:00:00Z"
 	now := "2026-12-19T12:00:00Z"
-	// Terminal requirements (accepted / closed / cancelled) are preserved
+	// Terminal issues (accepted / closed / cancelled) are preserved
 	// exactly for every outcome, with or without another submitted card.
-	for _, status := range []string{shared.RequirementAccepted, shared.RequirementClosed, shared.RequirementCancelled} {
+	for _, status := range []string{shared.IssueAccepted, shared.IssueClosed, shared.IssueCancelled} {
 		for _, outcome := range []string{shared.AcceptanceRejected, shared.AcceptanceWithdrawn, shared.AcceptanceSuperseded} {
 			for _, other := range []int{0, 1} {
-				req := shared.Requirement{ID: "req_term", Status: status, ClosedAt: closedAt}
-				gotStatus, gotClosedAt, update := acceptanceNextRequirementStatus(req, outcome, other, now)
+				req := shared.Issue{ID: "iss_term", Status: status, ClosedAt: closedAt}
+				gotStatus, gotClosedAt, update := acceptanceNextIssueStatus(req, outcome, other, now)
 				if gotStatus != status || gotClosedAt != closedAt || update {
 					t.Fatalf("terminal %s/%s other=%d => (%q,%q,%v), want (%q,%q,false)",
 						status, outcome, other, gotStatus, gotClosedAt, update, status, closedAt)
@@ -821,29 +821,29 @@ func TestAcceptanceNextRequirementStatusTerminalAndPeerGuards(t *testing.T) {
 		}
 	}
 
-	// Reject/withdraw on non-terminal requirements: last pending card → open;
+	// Reject/withdraw on non-terminal issues: last pending card → open;
 	// another pending peer keeps it accepting.
-	openReq := shared.Requirement{ID: "req_open", Status: shared.RequirementOpen}
-	if status, closed, update := acceptanceNextRequirementStatus(openReq, shared.AcceptanceRejected, 0, now); status != shared.RequirementOpen || closed != "" || update {
+	openReq := shared.Issue{ID: "iss_open", Status: shared.IssueOpen}
+	if status, closed, update := acceptanceNextIssueStatus(openReq, shared.AcceptanceRejected, 0, now); status != shared.IssueOpen || closed != "" || update {
 		t.Fatalf("reject on open/0 => (%q,%q,%v)", status, closed, update)
 	}
-	acceptingReq := shared.Requirement{ID: "req_acc", Status: shared.RequirementAccepting}
-	if status, closed, update := acceptanceNextRequirementStatus(acceptingReq, shared.AcceptanceWithdrawn, 0, now); status != shared.RequirementOpen || closed != "" || !update {
+	acceptingReq := shared.Issue{ID: "iss_acc", Status: shared.IssueAccepting}
+	if status, closed, update := acceptanceNextIssueStatus(acceptingReq, shared.AcceptanceWithdrawn, 0, now); status != shared.IssueOpen || closed != "" || !update {
 		t.Fatalf("withdraw on accepting/0 => (%q,%q,%v), want open", status, closed, update)
 	}
-	if status, closed, update := acceptanceNextRequirementStatus(acceptingReq, shared.AcceptanceRejected, 1, now); status != shared.RequirementAccepting || closed != "" || update {
+	if status, closed, update := acceptanceNextIssueStatus(acceptingReq, shared.AcceptanceRejected, 1, now); status != shared.IssueAccepting || closed != "" || update {
 		t.Fatalf("reject on accepting/1 => (%q,%q,%v), want accepting", status, closed, update)
 	}
 
-	// Supersede on non-terminal requirements: a pending peer always keeps the
-	// requirement accepting; the last pending card cancels it.
-	if status, closed, update := acceptanceNextRequirementStatus(acceptingReq, shared.AcceptanceSuperseded, 1, now); status != shared.RequirementAccepting || closed != "" || update {
+	// Supersede on non-terminal issues: a pending peer always keeps the
+	// issue accepting; the last pending card cancels it.
+	if status, closed, update := acceptanceNextIssueStatus(acceptingReq, shared.AcceptanceSuperseded, 1, now); status != shared.IssueAccepting || closed != "" || update {
 		t.Fatalf("supersede on accepting/1 => (%q,%q,%v), want accepting", status, closed, update)
 	}
-	if status, closed, update := acceptanceNextRequirementStatus(openReq, shared.AcceptanceSuperseded, 1, now); status != shared.RequirementAccepting || closed != "" || !update {
+	if status, closed, update := acceptanceNextIssueStatus(openReq, shared.AcceptanceSuperseded, 1, now); status != shared.IssueAccepting || closed != "" || !update {
 		t.Fatalf("supersede on open/1 => (%q,%q,%v), want accepting", status, closed, update)
 	}
-	if status, closed, update := acceptanceNextRequirementStatus(acceptingReq, shared.AcceptanceSuperseded, 0, now); status != shared.RequirementCancelled || closed != now || !update {
+	if status, closed, update := acceptanceNextIssueStatus(acceptingReq, shared.AcceptanceSuperseded, 0, now); status != shared.IssueCancelled || closed != now || !update {
 		t.Fatalf("supersede on accepting/0 => (%q,%q,%v), want cancelled/now", status, closed, update)
 	}
 }
@@ -878,12 +878,12 @@ func TestAcceptanceOutcomeTerminalGuardsAndSupersedePeer(t *testing.T) {
 
 	// B1 (room decision path): approve card1 → terminal accepted; rejecting a
 	// leftover duplicate card2 must resolve the card but keep accepted/closedAt.
-	reqDecision := closureRequirement(t, env, leaderA, projectID, "终态-房间裁决打回")
-	reqDecisionPeer := closureRequirement(t, env, leaderA, projectID, "终态-同卡另一需求")
+	reqDecision := closureIssue(t, env, leaderA, projectID, "终态-房间裁决打回")
+	reqDecisionPeer := closureIssue(t, env, leaderA, projectID, "终态-同卡另一 issue")
 	dec1 := closureSubmit(t, env, leaderA, reqDecision, "第一张", "go test ./...", "feat/b1", []string{"PR #41"})
 	dec2Out, toolErr := env.callTool(leaderA, "acceptance_submit", map[string]any{
-		"requirementIds": []string{reqDecision, reqDecisionPeer},
-		"summary":        "残留第二张", "howVerified": "go test ./...", "branch": "feat/b1", "evidence": []string{"PR #41"},
+		"issueIds": []string{reqDecision, reqDecisionPeer},
+		"summary":  "残留第二张", "howVerified": "go test ./...", "branch": "feat/b1", "evidence": []string{"PR #41"},
 	})
 	if toolErr != nil {
 		t.Fatalf("second acceptance_submit: %v", toolErr)
@@ -896,16 +896,16 @@ func TestAcceptanceOutcomeTerminalGuardsAndSupersedePeer(t *testing.T) {
 		Round:        int(dec2Map["round"].(float64)),
 	}
 	approve(dec1.RoomID, dec1.AcceptanceID, "通过第一张")
-	terminal := closureRequirementState(t, env, reqDecision)
-	if terminal.Status != shared.RequirementAccepted || terminal.ClosedAt == "" {
-		t.Fatalf("requirement after approve = %+v", terminal)
+	terminal := closureIssueState(t, env, reqDecision)
+	if terminal.Status != shared.IssueAccepted || terminal.ClosedAt == "" {
+		t.Fatalf("issue after approve = %+v", terminal)
 	}
 	if err := rejectInRoom(dec2.RoomID, dec2.AcceptanceID, "残留卡不再验收"); err != nil {
-		t.Fatalf("room reject on terminal requirement: %v", err)
+		t.Fatalf("room reject on terminal issue: %v", err)
 	}
-	afterRoomReject := closureRequirementState(t, env, reqDecision)
-	if afterRoomReject.Status != shared.RequirementAccepted || afterRoomReject.ClosedAt != terminal.ClosedAt {
-		t.Fatalf("room reject resurrected terminal requirement: %+v, want accepted closedAt=%q", afterRoomReject, terminal.ClosedAt)
+	afterRoomReject := closureIssueState(t, env, reqDecision)
+	if afterRoomReject.Status != shared.IssueAccepted || afterRoomReject.ClosedAt != terminal.ClosedAt {
+		t.Fatalf("room reject resurrected terminal issue: %+v, want accepted closedAt=%q", afterRoomReject, terminal.ClosedAt)
 	}
 	if acc := closureAcceptanceState(t, env, dec2.AcceptanceID); acc.Status != shared.AcceptanceRejected {
 		t.Fatalf("leftover card after room reject = %+v", acc)
@@ -918,15 +918,15 @@ func TestAcceptanceOutcomeTerminalGuardsAndSupersedePeer(t *testing.T) {
 		t.Fatalf("room reject audit = %+v", roomRejectAudits)
 	}
 
-	// B1 (list/API reject + leader withdraw) on a cancelled requirement with two
+	// B1 (list/API reject + leader withdraw) on a cancelled issue with two
 	// pending cards: the cancel now finalizes both cards as superseded (LEAD-08),
 	// so later actions are refused and none may reopen or clear closedAt.
-	reqCancel := closureRequirement(t, env, leaderA, projectID, "终态-已取消需求")
+	reqCancel := closureIssue(t, env, leaderA, projectID, "终态-已取消 issue")
 	can1 := closureSubmit(t, env, leaderA, reqCancel, "取消前提交一", "go test ./...", "feat/b1", []string{"PR #42"})
 	can2 := closureSubmit(t, env, leaderA, reqCancel, "取消前提交二", "go test ./...", "feat/b1", []string{"PR #42"})
-	cancelled, err := env.app.BossCancelRequirement(ctx, reqCancel, "取消需求")
-	if err != nil || cancelled.Status != shared.RequirementCancelled || cancelled.ClosedAt == "" {
-		t.Fatalf("cancel requirement = %+v err=%v", cancelled, err)
+	cancelled, err := env.app.BossCancelIssue(ctx, reqCancel, "取消 issue")
+	if err != nil || cancelled.Status != shared.IssueCancelled || cancelled.ClosedAt == "" {
+		t.Fatalf("cancel issue = %+v err=%v", cancelled, err)
 	}
 	cancelledAt := cancelled.ClosedAt
 	for _, sub := range []closureSubmission{can1, can2} {
@@ -937,26 +937,26 @@ func TestAcceptanceOutcomeTerminalGuardsAndSupersedePeer(t *testing.T) {
 	if _, err := env.app.BossRejectAcceptance(ctx, can1.AcceptanceID, shared.AcceptanceRejectInput{Reason: "已取消，旧卡收尾"}); err == nil {
 		t.Fatalf("reject on auto-superseded card succeeded")
 	}
-	if after := closureRequirementState(t, env, reqCancel); after.Status != shared.RequirementCancelled || after.ClosedAt != cancelledAt {
-		t.Fatalf("API reject resurrected cancelled requirement: %+v, want cancelled closedAt=%q", after, cancelledAt)
+	if after := closureIssueState(t, env, reqCancel); after.Status != shared.IssueCancelled || after.ClosedAt != cancelledAt {
+		t.Fatalf("API reject resurrected cancelled issue: %+v, want cancelled closedAt=%q", after, cancelledAt)
 	}
 	if _, wErr := env.callTool(leaderA, "acceptance_withdraw", map[string]any{"acceptanceId": can2.AcceptanceID}); wErr == nil {
 		t.Fatalf("withdraw on auto-superseded card succeeded")
 	}
-	if after := closureRequirementState(t, env, reqCancel); after.Status != shared.RequirementCancelled || after.ClosedAt != cancelledAt {
-		t.Fatalf("withdraw resurrected cancelled requirement: %+v, want cancelled closedAt=%q", after, cancelledAt)
+	if after := closureIssueState(t, env, reqCancel); after.Status != shared.IssueCancelled || after.ClosedAt != cancelledAt {
+		t.Fatalf("withdraw resurrected cancelled issue: %+v, want cancelled closedAt=%q", after, cancelledAt)
 	}
 	if acc := closureAcceptanceState(t, env, can2.AcceptanceID); acc.Status != shared.AcceptanceSuperseded {
 		t.Fatalf("card after refused withdraw = %+v, want superseded", acc)
 	}
 
 	// B1 (withdraw): duplicate-after-approve withdraw must preserve accepted.
-	reqWithdrawTerm := closureRequirement(t, env, leaderA, projectID, "终态-通过后撤回")
-	reqWithdrawPeer := closureRequirement(t, env, leaderA, projectID, "终态-撤回同伴")
+	reqWithdrawTerm := closureIssue(t, env, leaderA, projectID, "终态-通过后撤回")
+	reqWithdrawPeer := closureIssue(t, env, leaderA, projectID, "终态-撤回同伴")
 	wd1 := closureSubmit(t, env, leaderA, reqWithdrawTerm, "通过卡", "go test ./...", "feat/b1", []string{"PR #43"})
 	wd2Out, toolErr := env.callTool(leaderA, "acceptance_submit", map[string]any{
-		"requirementIds": []string{reqWithdrawTerm, reqWithdrawPeer},
-		"summary":        "待撤回卡", "howVerified": "go test ./...", "branch": "feat/b1", "evidence": []string{"PR #43"},
+		"issueIds": []string{reqWithdrawTerm, reqWithdrawPeer},
+		"summary":  "待撤回卡", "howVerified": "go test ./...", "branch": "feat/b1", "evidence": []string{"PR #43"},
 	})
 	if toolErr != nil {
 		t.Fatalf("second acceptance_submit: %v", toolErr)
@@ -969,15 +969,15 @@ func TestAcceptanceOutcomeTerminalGuardsAndSupersedePeer(t *testing.T) {
 		Round:        int(wd2Map["round"].(float64)),
 	}
 	approve(wd1.RoomID, wd1.AcceptanceID, "通过")
-	wdTerminal := closureRequirementState(t, env, reqWithdrawTerm)
-	if wdTerminal.Status != shared.RequirementAccepted || wdTerminal.ClosedAt == "" {
-		t.Fatalf("requirement after approve (withdraw case) = %+v", wdTerminal)
+	wdTerminal := closureIssueState(t, env, reqWithdrawTerm)
+	if wdTerminal.Status != shared.IssueAccepted || wdTerminal.ClosedAt == "" {
+		t.Fatalf("issue after approve (withdraw case) = %+v", wdTerminal)
 	}
 	if _, wErr := env.callTool(leaderA, "acceptance_withdraw", map[string]any{"acceptanceId": wd2.AcceptanceID}); wErr != nil {
-		t.Fatalf("withdraw leftover card on terminal requirement: %v", wErr)
+		t.Fatalf("withdraw leftover card on terminal issue: %v", wErr)
 	}
-	if after := closureRequirementState(t, env, reqWithdrawTerm); after.Status != shared.RequirementAccepted || after.ClosedAt != wdTerminal.ClosedAt {
-		t.Fatalf("withdraw resurrected terminal requirement: %+v, want accepted closedAt=%q", after, wdTerminal.ClosedAt)
+	if after := closureIssueState(t, env, reqWithdrawTerm); after.Status != shared.IssueAccepted || after.ClosedAt != wdTerminal.ClosedAt {
+		t.Fatalf("withdraw resurrected terminal issue: %+v, want accepted closedAt=%q", after, wdTerminal.ClosedAt)
 	}
 	if acc := closureAcceptanceState(t, env, wd2.AcceptanceID); acc.Status != shared.AcceptanceWithdrawn {
 		t.Fatalf("withdraw leftover card = %+v", acc)
@@ -987,83 +987,83 @@ func TestAcceptanceOutcomeTerminalGuardsAndSupersedePeer(t *testing.T) {
 	}
 
 	// B2: duplicate + replacement target. While the peer card is pending the old
-	// requirement stays accepting even though supersededBy names a different
-	// requirement; the last pending card then cancels the old requirement. The
-	// replacement requirement is untouched throughout.
-	reqPeer := closureRequirement(t, env, leaderA, projectID, "B2-重复替代旧需求")
-	reqRepl := closureRequirement(t, env, leaderA, projectID, "B2-替代新需求")
-	replBefore := closureRequirementState(t, env, reqRepl)
-	reqPeer2 := closureRequirement(t, env, leaderA, projectID, "B2-重复替代旧需求二")
+	// issue stays accepting even though supersededBy names a different
+	// issue; the last pending card then cancels the old issue. The
+	// replacement issue is untouched throughout.
+	reqPeer := closureIssue(t, env, leaderA, projectID, "B2-重复替代旧 issue")
+	reqRepl := closureIssue(t, env, leaderA, projectID, "B2-替代新 issue")
+	replBefore := closureIssueState(t, env, reqRepl)
+	reqPeer2 := closureIssue(t, env, leaderA, projectID, "B2-重复替代旧 issue 二")
 	p1 := closureSubmit(t, env, leaderA, reqPeer, "重复一", "go test ./...", "feat/b2", []string{"PR #44"})
 	p2 := closureSubmitPeer(t, env, leaderA, reqPeer, reqPeer2, "重复二")
 	first, err := env.app.BossSupersedeAcceptance(ctx, p1.AcceptanceID, shared.AcceptanceSupersedeInput{
-		Reason: "由新需求替代（先收一张）", SupersededBy: reqRepl,
+		Reason: "由新 issue 替代（先收一张）", SupersededBy: reqRepl,
 	})
 	if err != nil {
 		t.Fatalf("supersede p1 with replacement: %v", err)
 	}
-	if first.Requirement.Status != shared.RequirementAccepting || first.Requirement.ClosedAt != "" {
-		t.Fatalf("old requirement after superseding one of two cards with replacement = %+v, want accepting", first.Requirement)
+	if first.Issue.Status != shared.IssueAccepting || first.Issue.ClosedAt != "" {
+		t.Fatalf("old issue after superseding one of two cards with replacement = %+v, want accepting", first.Issue)
 	}
 	if acc := closureAcceptanceState(t, env, p1.AcceptanceID); acc.Status != shared.AcceptanceSuperseded {
 		t.Fatalf("p1 acceptance = %+v", acc)
 	}
 	second, err := env.app.BossSupersedeAcceptance(ctx, p2.AcceptanceID, shared.AcceptanceSupersedeInput{
-		Reason: "由新需求替代（收最后一张）", SupersededBy: reqRepl,
+		Reason: "由新 issue 替代（收最后一张）", SupersededBy: reqRepl,
 	})
 	if err != nil {
 		t.Fatalf("supersede p2 with replacement: %v", err)
 	}
-	if second.Requirement.Status != shared.RequirementCancelled || second.Requirement.ClosedAt == "" {
-		t.Fatalf("old requirement after superseding last pending card = %+v, want cancelled", second.Requirement)
+	if second.Issue.Status != shared.IssueCancelled || second.Issue.ClosedAt == "" {
+		t.Fatalf("old issue after superseding last pending card = %+v, want cancelled", second.Issue)
 	}
-	replAfter := closureRequirementState(t, env, reqRepl)
+	replAfter := closureIssueState(t, env, reqRepl)
 	if replAfter.Status != replBefore.Status || replAfter.ClosedAt != replBefore.ClosedAt {
-		t.Fatalf("replacement requirement mutated: before=%+v after=%+v", replBefore, replAfter)
+		t.Fatalf("replacement issue mutated: before=%+v after=%+v", replBefore, replAfter)
 	}
 
-	// B2 same-requirement target (duplicate card pointing at its own requirement)
+	// B2 same-issue target (duplicate card pointing at its own issue)
 	// behaves identically: stays accepting while peer pending, cancels last.
-	reqSelf := closureRequirement(t, env, leaderA, projectID, "B2-同需求重复替代")
-	reqSelfPeer := closureRequirement(t, env, leaderA, projectID, "B2-同需求重复替代同伴")
+	reqSelf := closureIssue(t, env, leaderA, projectID, "B2-同 issue 重复替代")
+	reqSelfPeer := closureIssue(t, env, leaderA, projectID, "B2-同 issue 重复替代同伴")
 	self1 := closureSubmit(t, env, leaderA, reqSelf, "自身重复一", "go test ./...", "feat/b2-self", []string{"PR #45"})
 	self2 := closureSubmitPeer(t, env, leaderA, reqSelf, reqSelfPeer, "自身重复二")
 	selfFirst, err := env.app.BossSupersedeAcceptance(ctx, self1.AcceptanceID, shared.AcceptanceSupersedeInput{
-		Reason: "同需求重复收尾", SupersededBy: reqSelf,
+		Reason: "同 issue 重复收尾", SupersededBy: reqSelf,
 	})
-	if err != nil || selfFirst.Requirement.Status != shared.RequirementAccepting {
-		t.Fatalf("self-target supersede first = %+v err=%v, want accepting", selfFirst.Requirement, err)
+	if err != nil || selfFirst.Issue.Status != shared.IssueAccepting {
+		t.Fatalf("self-target supersede first = %+v err=%v, want accepting", selfFirst.Issue, err)
 	}
 	selfSecond, err := env.app.BossSupersedeAcceptance(ctx, self2.AcceptanceID, shared.AcceptanceSupersedeInput{
-		Reason: "同需求重复收尾", SupersededBy: reqSelf,
+		Reason: "同 issue 重复收尾", SupersededBy: reqSelf,
 	})
-	if err != nil || selfSecond.Requirement.Status != shared.RequirementCancelled || selfSecond.Requirement.ClosedAt == "" {
-		t.Fatalf("self-target supersede last = %+v err=%v, want cancelled", selfSecond.Requirement, err)
+	if err != nil || selfSecond.Issue.Status != shared.IssueCancelled || selfSecond.Issue.ClosedAt == "" {
+		t.Fatalf("self-target supersede last = %+v err=%v, want cancelled", selfSecond.Issue, err)
 	}
 
-	// B1+B2 terminal + peer + replacement: an accepted requirement stays
+	// B1+B2 terminal + peer + replacement: an accepted issue stays
 	// terminal even while superseding one card with a replacement target and
 	// another submitted peer still remains.
-	reqTermPeer := closureRequirement(t, env, leaderA, projectID, "终态-通过后替代")
+	reqTermPeer := closureIssue(t, env, leaderA, projectID, "终态-通过后替代")
 	tp1 := closureSubmit(t, env, leaderA, reqTermPeer, "通过卡", "go test ./...", "feat/b2t", []string{"PR #46"})
-	tpPeerA := closureRequirement(t, env, leaderA, projectID, "终态-残留同伴A")
-	tpPeerB := closureRequirement(t, env, leaderA, projectID, "终态-残留同伴B")
+	tpPeerA := closureIssue(t, env, leaderA, projectID, "终态-残留同伴A")
+	tpPeerB := closureIssue(t, env, leaderA, projectID, "终态-残留同伴B")
 	tp2 := closureSubmitPeer(t, env, leaderA, reqTermPeer, tpPeerA, "残留一")
 	tp3 := closureSubmitPeer(t, env, leaderA, reqTermPeer, tpPeerB, "残留二")
 	approve(tp1.RoomID, tp1.AcceptanceID, "通过")
-	termPeer := closureRequirementState(t, env, reqTermPeer)
-	if termPeer.Status != shared.RequirementAccepted || termPeer.ClosedAt == "" {
-		t.Fatalf("requirement after approve (terminal+peer) = %+v", termPeer)
+	termPeer := closureIssueState(t, env, reqTermPeer)
+	if termPeer.Status != shared.IssueAccepted || termPeer.ClosedAt == "" {
+		t.Fatalf("issue after approve (terminal+peer) = %+v", termPeer)
 	}
 	for _, accID := range []string{tp2.AcceptanceID, tp3.AcceptanceID} {
 		sup, sErr := env.app.BossSupersedeAcceptance(ctx, accID, shared.AcceptanceSupersedeInput{
-			Reason: "已通过，残留卡由新需求替代", SupersededBy: reqRepl,
+			Reason: "已通过，残留卡由新 issue 替代", SupersededBy: reqRepl,
 		})
 		if sErr != nil {
-			t.Fatalf("supersede leftover %s on terminal requirement: %v", accID, sErr)
+			t.Fatalf("supersede leftover %s on terminal issue: %v", accID, sErr)
 		}
-		if sup.Requirement.Status != shared.RequirementAccepted || sup.Requirement.ClosedAt != termPeer.ClosedAt {
-			t.Fatalf("supersede resurrected terminal requirement with peer+replacement: %+v, want accepted closedAt=%q", sup.Requirement, termPeer.ClosedAt)
+		if sup.Issue.Status != shared.IssueAccepted || sup.Issue.ClosedAt != termPeer.ClosedAt {
+			t.Fatalf("supersede resurrected terminal issue with peer+replacement: %+v, want accepted closedAt=%q", sup.Issue, termPeer.ClosedAt)
 		}
 	}
 }
@@ -1079,7 +1079,7 @@ func TestSupersedeConvergesLinkedTasks(t *testing.T) {
 	}
 	newTask := func(reqID, title string) string {
 		t.Helper()
-		out, toolErr := env.callTool(leaderID, "task_create", map[string]any{"requirementId": reqID, "title": title})
+		out, toolErr := env.callTool(leaderID, "task_create", map[string]any{"issueId": reqID, "title": title})
 		if toolErr != nil {
 			t.Fatalf("task_create %s: %v", title, toolErr)
 		}
@@ -1111,20 +1111,20 @@ func TestSupersedeConvergesLinkedTasks(t *testing.T) {
 		}
 		a := audits[0]
 		if a["_actor"] != wantActor || a["status"] != shared.TaskCancelled || a["fromStatus"] != wantFrom ||
-			a["auto"] != true || a["source"] != "acceptance" || a["requirementId"] != reqID ||
-			a["requirementStatus"] != shared.RequirementCancelled {
+			a["auto"] != true || a["source"] != "acceptance" || a["issueId"] != reqID ||
+			a["issueStatus"] != shared.IssueCancelled {
 			t.Fatalf("task %s converge audit = %#v (want actor=%s from=%s cancelled/acceptance)", taskID, a, wantActor, wantFrom)
 		}
 	}
 	assertConvergedSummary := func(reqID, wantActor string, wantCount int) {
 		t.Helper()
-		rows := truthAuditDetails(t, env, "requirement.tasks.converged", reqID)
+		rows := truthAuditDetails(t, env, "issue.tasks.converged", reqID)
 		if len(rows) != 1 {
-			t.Fatalf("requirement.tasks.converged for %s = %d, want 1: %#v", reqID, len(rows), rows)
+			t.Fatalf("issue.tasks.converged for %s = %d, want 1: %#v", reqID, len(rows), rows)
 		}
 		row := rows[0]
 		if row["_actor"] != wantActor || row["auto"] != true || row["source"] != "acceptance" ||
-			row["requirementStatus"] != shared.RequirementCancelled || row["changedCount"] != float64(wantCount) {
+			row["issueStatus"] != shared.IssueCancelled || row["changedCount"] != float64(wantCount) {
 			t.Fatalf("converged summary for %s = %#v, want actor=%s count=%d", reqID, row, wantActor, wantCount)
 		}
 	}
@@ -1135,12 +1135,12 @@ func TestSupersedeConvergesLinkedTasks(t *testing.T) {
 				t.Fatalf("task %s unexpectedly converged: %#v", taskID, audits)
 			}
 		}
-		if rows := truthAuditDetails(t, env, "requirement.tasks.converged", reqID); len(rows) != 0 {
-			t.Fatalf("requirement %s unexpectedly has converged summary: %#v", reqID, rows)
+		if rows := truthAuditDetails(t, env, "issue.tasks.converged", reqID); len(rows) != 0 {
+			t.Fatalf("issue %s unexpectedly has converged summary: %#v", reqID, rows)
 		}
 	}
 
-	// 1) Single-card supersede (no replacement): old requirement cancelled;
+	// 1) Single-card supersede (no replacement): old issue cancelled;
 	// open linked tasks converge to cancelled (backlog/in_progress/blocked), an
 	// already-terminal done task is untouched.
 	_, reqSingle := truthSetupProjectReq(t, env, leaderID, "b3-single-supersede")
@@ -1156,8 +1156,8 @@ func TestSupersedeConvergesLinkedTasks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BossSupersedeAcceptance single: %v", err)
 	}
-	if singleRes.Requirement.Status != shared.RequirementCancelled || singleRes.Requirement.ClosedAt == "" {
-		t.Fatalf("single supersede requirement = %+v, want cancelled+closed", singleRes.Requirement)
+	if singleRes.Issue.Status != shared.IssueCancelled || singleRes.Issue.ClosedAt == "" {
+		t.Fatalf("single supersede issue = %+v, want cancelled+closed", singleRes.Issue)
 	}
 	assertTask(tBacklog, shared.TaskCancelled)
 	assertTask(tProgress, shared.TaskCancelled)
@@ -1175,21 +1175,21 @@ func TestSupersedeConvergesLinkedTasks(t *testing.T) {
 		t.Fatalf("supersede outcome audits = %d, want 1", len(audits))
 	}
 
-	// 2) Duplicate peer + replacement target via secretary MCP: first supersede
-	// keeps the old requirement accepting and must NOT converge tasks; the last
-	// pending card cancels it and converges the task with actor=secretary and
-	// source=acceptance. Replacement requirement/task are untouched.
+	// 2) Duplicate peer + replacement target via cos MCP: first supersede
+	// keeps the old issue accepting and must NOT converge tasks; the last
+	// pending card cancels it and converges the task with actor=cos and
+	// source=acceptance. Replacement issue/task are untouched.
 	projectDup, reqDup := truthSetupProjectReq(t, env, leaderID, "b3-dup-supersede")
-	reqRepl := closureRequirement(t, env, leaderID, projectDup, "b3-replacement")
+	reqRepl := closureIssue(t, env, leaderID, projectDup, "b3-replacement")
 	dupTask := newTask(reqDup, "dup-open-task")
 	replTask := newTask(reqRepl, "replacement-task")
-	replBefore := closureRequirementState(t, env, reqRepl)
-	secID, _ := env.seedSecretary()
-	reqDupExtra := closureRequirement(t, env, leaderID, projectDup, "b3-dup-extra")
+	replBefore := closureIssueState(t, env, reqRepl)
+	secID, _ := env.seedCoS()
+	reqDupExtra := closureIssue(t, env, leaderID, projectDup, "b3-dup-extra")
 	dup1 := closureSubmit(t, env, leaderID, reqDup, "重复一", "go test ./...", "feat/b3-dup", []string{"PR #52"})
 	dup2Out, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementIds": []string{reqDup, reqDupExtra},
-		"summary":        "重复二", "howVerified": "go test ./...", "branch": "feat/b3-dup", "evidence": []string{"PR #52"},
+		"issueIds": []string{reqDup, reqDupExtra},
+		"summary":  "重复二", "howVerified": "go test ./...", "branch": "feat/b3-dup", "evidence": []string{"PR #52"},
 	})
 	if toolErr != nil {
 		t.Fatalf("second acceptance_submit: %v", toolErr)
@@ -1202,34 +1202,34 @@ func TestSupersedeConvergesLinkedTasks(t *testing.T) {
 		Round:        int(dup2Map["round"].(float64)),
 	}
 	if _, sErr := env.callTool(secID, "acceptance_supersede", map[string]any{
-		"acceptanceId": dup1.AcceptanceID, "reason": "由新需求替代（第一张）", "supersededBy": reqRepl,
+		"acceptanceId": dup1.AcceptanceID, "reason": "由新 issue 替代（第一张）", "supersededBy": reqRepl,
 	}); sErr != nil {
-		t.Fatalf("secretary supersede first duplicate: %v", sErr)
+		t.Fatalf("cos supersede first duplicate: %v", sErr)
 	}
-	if req := closureRequirementState(t, env, reqDup); req.Status != shared.RequirementAccepting || req.ClosedAt != "" {
-		t.Fatalf("requirement after superseding first duplicate = %+v, want accepting", req)
+	if req := closureIssueState(t, env, reqDup); req.Status != shared.IssueAccepting || req.ClosedAt != "" {
+		t.Fatalf("issue after superseding first duplicate = %+v, want accepting", req)
 	}
 	assertTask(dupTask, shared.TaskBacklog)
 	assertNoTaskAudits(reqDup, dupTask)
 
 	if _, sErr := env.callTool(secID, "acceptance_supersede", map[string]any{
-		"acceptanceId": dup2.AcceptanceID, "reason": "由新需求替代（最后一张）", "supersededBy": reqRepl,
+		"acceptanceId": dup2.AcceptanceID, "reason": "由新 issue 替代（最后一张）", "supersededBy": reqRepl,
 	}); sErr != nil {
-		t.Fatalf("secretary supersede last duplicate: %v", sErr)
+		t.Fatalf("cos supersede last duplicate: %v", sErr)
 	}
-	if req := closureRequirementState(t, env, reqDup); req.Status != shared.RequirementCancelled || req.ClosedAt == "" {
-		t.Fatalf("requirement after superseding last duplicate = %+v, want cancelled+closed", req)
+	if req := closureIssueState(t, env, reqDup); req.Status != shared.IssueCancelled || req.ClosedAt == "" {
+		t.Fatalf("issue after superseding last duplicate = %+v, want cancelled+closed", req)
 	}
 	assertTask(dupTask, shared.TaskCancelled)
 	assertTaskAudit(reqDup, dupTask, shared.TaskBacklog, secID)
 	assertConvergedSummary(reqDup, secID, 1)
-	// Replacement requirement and its task are not mutated or converged.
+	// Replacement issue and its task are not mutated or converged.
 	assertTask(replTask, shared.TaskBacklog)
 	if audits := truthAuditDetails(t, env, "task.status", replTask); len(audits) != 0 {
 		t.Fatalf("replacement task got converged audit: %#v", audits)
 	}
-	if replAfter := closureRequirementState(t, env, reqRepl); replAfter.Status != replBefore.Status || replAfter.ClosedAt != replBefore.ClosedAt {
-		t.Fatalf("replacement requirement mutated: before=%+v after=%+v", replBefore, replAfter)
+	if replAfter := closureIssueState(t, env, reqRepl); replAfter.Status != replBefore.Status || replAfter.ClosedAt != replBefore.ClosedAt {
+		t.Fatalf("replacement issue mutated: before=%+v after=%+v", replBefore, replAfter)
 	}
 
 	// 3) Reject / withdraw to non-terminal open|accepting do not converge tasks.
@@ -1239,19 +1239,19 @@ func TestSupersedeConvergesLinkedTasks(t *testing.T) {
 	if _, err := env.app.BossRejectAcceptance(ctx, rejAcc.AcceptanceID, shared.AcceptanceRejectInput{Reason: "返工"}); err != nil {
 		t.Fatalf("BossRejectAcceptance non-terminal: %v", err)
 	}
-	if req := closureRequirementState(t, env, reqReject); req.Status != shared.RequirementOpen {
-		t.Fatalf("requirement after reject = %+v, want open", req)
+	if req := closureIssueState(t, env, reqReject); req.Status != shared.IssueOpen {
+		t.Fatalf("issue after reject = %+v, want open", req)
 	}
 	assertTask(rejectTask, shared.TaskBacklog)
 	assertNoTaskAudits(reqReject, rejectTask)
 
 	projectWd, reqWithdraw := truthSetupProjectReq(t, env, leaderID, "b3-withdraw-no-converge")
-	reqWithdrawPeer := closureRequirement(t, env, leaderID, projectWd, "b3-withdraw-peer")
+	reqWithdrawPeer := closureIssue(t, env, leaderID, projectWd, "b3-withdraw-peer")
 	withdrawTask := newTask(reqWithdraw, "withdraw-open-task")
 	wd1 := closureSubmit(t, env, leaderID, reqWithdraw, "撤回一", "go test ./...", "feat/b3-wd", []string{"PR #54"})
 	wd2Out, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementIds": []string{reqWithdraw, reqWithdrawPeer},
-		"summary":        "撤回二", "howVerified": "go test ./...", "branch": "feat/b3-wd", "evidence": []string{"PR #54"},
+		"issueIds": []string{reqWithdraw, reqWithdrawPeer},
+		"summary":  "撤回二", "howVerified": "go test ./...", "branch": "feat/b3-wd", "evidence": []string{"PR #54"},
 	})
 	if toolErr != nil {
 		t.Fatalf("second acceptance_submit: %v", toolErr)
@@ -1266,49 +1266,49 @@ func TestSupersedeConvergesLinkedTasks(t *testing.T) {
 	if _, wErr := env.callTool(leaderID, "acceptance_withdraw", map[string]any{"acceptanceId": wd1.AcceptanceID}); wErr != nil {
 		t.Fatalf("withdraw first: %v", wErr)
 	}
-	if req := closureRequirementState(t, env, reqWithdraw); req.Status != shared.RequirementAccepting {
-		t.Fatalf("requirement after first withdraw = %+v, want accepting", req)
+	if req := closureIssueState(t, env, reqWithdraw); req.Status != shared.IssueAccepting {
+		t.Fatalf("issue after first withdraw = %+v, want accepting", req)
 	}
 	assertTask(withdrawTask, shared.TaskBacklog)
 	assertNoTaskAudits(reqWithdraw, withdrawTask)
 	if _, wErr := env.callTool(leaderID, "acceptance_withdraw", map[string]any{"acceptanceId": wd2.AcceptanceID}); wErr != nil {
 		t.Fatalf("withdraw last: %v", wErr)
 	}
-	if req := closureRequirementState(t, env, reqWithdraw); req.Status != shared.RequirementOpen {
-		t.Fatalf("requirement after last withdraw = %+v, want open", req)
+	if req := closureIssueState(t, env, reqWithdraw); req.Status != shared.IssueOpen {
+		t.Fatalf("issue after last withdraw = %+v, want open", req)
 	}
 	assertTask(withdrawTask, shared.TaskBacklog)
 	assertNoTaskAudits(reqWithdraw, withdrawTask)
 }
 
-// ----- LEAD-08: acceptance cards are subordinate to the requirement state machine -----
+// ----- LEAD-08: acceptance cards are subordinate to the issue state machine -----
 
-// A requirement that becomes terminal owns no pending acceptance card: Boss
+// An issue that becomes terminal owns no pending acceptance card: Boss
 // cancel resolves every submitted card as superseded (the existing "no longer
-// applicable" outcome) in the same transaction, preserving the requirement's
+// applicable" outcome) in the same transaction, preserving the issue's
 // terminal status/closedAt, while already-resolved cards stay untouched.
-func TestBossCancelRequirementFinalizesPendingAcceptances(t *testing.T) {
+func TestBossCancelIssueFinalizesPendingAcceptances(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 	leaderID, _, _ := env.createLeader("取消收尾 leader")
 	projectID := closureProject(t, env, leaderID, "取消收尾项目")
-	reqID := closureRequirement(t, env, leaderID, projectID, "取消收尾需求")
+	reqID := closureIssue(t, env, leaderID, projectID, "取消收尾 issue")
 
 	already := closureSubmit(t, env, leaderID, reqID, "已打回卡", "go test ./...", "feat/cancel", []string{"commit:dddddddddddddddddddddddddddddddddddddddd"})
 	if _, err := env.app.BossRejectAcceptance(ctx, already.AcceptanceID, shared.AcceptanceRejectInput{Reason: "先打回"}); err != nil {
 		t.Fatalf("reject before cancel: %v", err)
 	}
-	// A pending peer card: resubmitting the same requirement set would reuse the
-	// rejected card above, so link a second requirement to keep a separate
+	// A pending peer card: resubmitting the same issue set would reuse the
+	// rejected card above, so link a second issue to keep a separate
 	// pending card (and the rejected card resolved) for the cancel.
-	reqPeer := closureRequirement(t, env, leaderID, projectID, "取消收尾同伴")
+	reqPeer := closureIssue(t, env, leaderID, projectID, "取消收尾同伴")
 	pending := closureSubmitPeer(t, env, leaderID, reqID, reqPeer, "待收尾卡")
 
-	cancelled, err := env.app.BossCancelRequirement(ctx, reqID, "需求作废")
+	cancelled, err := env.app.BossCancelIssue(ctx, reqID, "issue 作废")
 	if err != nil {
-		t.Fatalf("BossCancelRequirement: %v", err)
+		t.Fatalf("BossCancelIssue: %v", err)
 	}
-	if cancelled.Status != shared.RequirementCancelled || cancelled.ClosedAt == "" {
+	if cancelled.Status != shared.IssueCancelled || cancelled.ClosedAt == "" {
 		t.Fatalf("cancel result = %+v", cancelled)
 	}
 	cancelledAt := cancelled.ClosedAt
@@ -1326,8 +1326,8 @@ func TestBossCancelRequirementFinalizesPendingAcceptances(t *testing.T) {
 			t.Fatalf("card %s supersede audits = %d, want 1", sub.AcceptanceID, len(audits))
 		}
 		detail := closureDetail(t, audits[0])
-		if detail["auto"] != true || detail["source"] != "requirement.cancel" ||
-			detail["requirementStatus"] != shared.RequirementCancelled || detail["reason"] != "requirement cancelled" {
+		if detail["auto"] != true || detail["source"] != "issue.cancel" ||
+			detail["issueStatus"] != shared.IssueCancelled || detail["reason"] != "issue cancelled" {
 			t.Fatalf("card %s supersede detail = %#v", sub.AcceptanceID, detail)
 		}
 	}
@@ -1335,7 +1335,7 @@ func TestBossCancelRequirementFinalizesPendingAcceptances(t *testing.T) {
 		t.Fatalf("already rejected card changed by cancel: %+v", card)
 	}
 
-	// Idempotent cancel: no further card/requirement writes or audits.
+	// Idempotent cancel: no further card/issue writes or audits.
 	supersedeCount := func() int {
 		var n int
 		if err := env.db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action = ?`, "acceptance.supersede").Scan(&n); err != nil {
@@ -1344,51 +1344,51 @@ func TestBossCancelRequirementFinalizesPendingAcceptances(t *testing.T) {
 		return n
 	}
 	before := supersedeCount()
-	if _, err := env.app.BossCancelRequirement(ctx, reqID, "再取消一次"); err != nil {
+	if _, err := env.app.BossCancelIssue(ctx, reqID, "再取消一次"); err != nil {
 		t.Fatalf("second cancel: %v", err)
 	}
 	if after := supersedeCount(); after != before {
 		t.Fatalf("second cancel wrote supersede audits: %d -> %d", before, after)
 	}
-	if req := closureRequirementState(t, env, reqID); req.Status != shared.RequirementCancelled || req.ClosedAt != cancelledAt {
-		t.Fatalf("second cancel changed requirement: %+v", req)
+	if req := closureIssueState(t, env, reqID); req.Status != shared.IssueCancelled || req.ClosedAt != cancelledAt {
+		t.Fatalf("second cancel changed issue: %+v", req)
 	}
 
 	// Approving one of the auto-superseded cards is refused without writes.
 	if _, err := env.app.BossApproveAcceptance(ctx, pending.AcceptanceID, shared.AcceptanceApproveInput{}); err == nil {
 		t.Fatalf("approve on auto-superseded card succeeded")
 	}
-	if req := closureRequirementState(t, env, reqID); req.Status != shared.RequirementCancelled || req.ClosedAt != cancelledAt {
-		t.Fatalf("approve after cancel changed requirement: %+v", req)
+	if req := closureIssueState(t, env, reqID); req.Status != shared.IssueCancelled || req.ClosedAt != cancelledAt {
+		t.Fatalf("approve after cancel changed issue: %+v", req)
 	}
 }
 
 // The legacy acceptance-room decision path applies the same terminal guard:
-// an approve on a terminal requirement is refused, preserves the requirement
-// and closes the card as superseded instead of resurrecting the requirement.
-func TestAcceptanceRoomApproveTerminalRequirementRefused(t *testing.T) {
+// an approve on a terminal issue is refused, preserves the issue
+// and closes the card as superseded instead of resurrecting the issue.
+func TestAcceptanceRoomApproveTerminalIssueRefused(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 	leaderID, _, _ := env.createLeader("旧房终态守卫 leader")
 	projectID := closureProject(t, env, leaderID, "旧房终态守卫项目")
-	reqID := closureRequirement(t, env, leaderID, projectID, "旧房终态守卫需求")
+	reqID := closureIssue(t, env, leaderID, projectID, "旧房终态守卫 issue")
 	acc := closureSubmit(t, env, leaderID, reqID, "旧房残留卡", "go test ./...", "feat/room-terminal",
 		[]string{"commit:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
 	closedAt := "2026-12-19T08:00:00Z"
-	if err := env.store.SetRequirementStatus(ctx, reqID, shared.RequirementCancelled, closedAt, nowString()); err != nil {
-		t.Fatalf("fixture set requirement cancelled: %v", err)
+	if err := env.store.SetIssueStatus(ctx, reqID, shared.IssueCancelled, closedAt, nowString()); err != nil {
+		t.Fatalf("fixture set issue cancelled: %v", err)
 	}
 
 	data, _ := json.Marshal(shared.DecisionData{RefMessageID: acc.AcceptanceID, Decision: shared.DecisionApproved, Note: "不该通过"})
 	if _, err := env.app.BossSendMessage(ctx, acc.RoomID, shared.BossMessageInput{Kind: shared.MessageDecision, Data: data}); err == nil {
-		t.Fatalf("room approve on terminal requirement succeeded")
+		t.Fatalf("room approve on terminal issue succeeded")
 	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeConflict ||
-		e.Message != "requirement is already closed or accepted" || e.Hint == "" {
+		e.Message != "issue is already closed or accepted" || e.Hint == "" {
 		t.Fatalf("room approve terminal error = %v", err)
 	}
 
-	if req := closureRequirementState(t, env, reqID); req.Status != shared.RequirementCancelled || req.ClosedAt != closedAt {
-		t.Fatalf("room approve changed terminal requirement: %+v", req)
+	if req := closureIssueState(t, env, reqID); req.Status != shared.IssueCancelled || req.ClosedAt != closedAt {
+		t.Fatalf("room approve changed terminal issue: %+v", req)
 	}
 	if card := closureAcceptanceState(t, env, acc.AcceptanceID); card.Status != shared.AcceptanceSuperseded {
 		t.Fatalf("room approve leftover card = %+v, want superseded", card)

@@ -46,14 +46,14 @@ func hubClosureHas(values []string, want string) bool {
 	return false
 }
 
-func hubClosureSubmit(t *testing.T, env *testEnv, mcpToken, requirementID, summary string, evidence []string) (string, string) {
+func hubClosureSubmit(t *testing.T, env *testEnv, mcpToken, issueID, summary string, evidence []string) (string, string) {
 	t.Helper()
 	data, errPayload := env.toolData(mcpToken, "acceptance_submit", map[string]any{
-		"requirementId": requirementID,
-		"summary":       summary,
-		"howVerified":   "go test ./...\nmake check passed",
-		"branch":        "feat/hub-closure",
-		"evidence":      evidence,
+		"issueId":     issueID,
+		"summary":     summary,
+		"howVerified": "go test ./...\nmake check passed",
+		"branch":      "feat/hub-closure",
+		"evidence":    evidence,
 	})
 	if errPayload != nil {
 		t.Fatalf("acceptance_submit failed: %v", errPayload)
@@ -89,18 +89,18 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 		t.Fatalf("invalid status list status = %d, want 400", status)
 	}
 
-	// Project + requirements via MCP.
+	// Project + issues via MCP.
 	projData, errPayload := env.toolData(mcpToken, "project_create", map[string]any{"name": "H1 验收项目"})
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}
 	projectID := projData.(map[string]any)["id"].(string)
 	newReq := func(title string) string {
-		data, ep := env.toolData(mcpToken, "requirement_create", map[string]any{
+		data, ep := env.toolData(mcpToken, "issue_create", map[string]any{
 			"projectId": projectID, "title": title, "goal": "g", "acceptance": "a",
 		})
 		if ep != nil {
-			t.Fatalf("requirement_create %q: %v", title, ep)
+			t.Fatalf("issue_create %q: %v", title, ep)
 		}
 		return data.(map[string]any)["id"].(string)
 	}
@@ -116,14 +116,14 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 		"make check passed: 12 passed, 0 failed",
 	}
 	accA1, _ := hubClosureSubmit(t, env, mcpToken, reqA, "已完成登录页", evidence)
-	// A card covering a different requirement set stays a separate pending
+	// A card covering a different issue set stays a separate pending
 	// card (the n:1 duplicate case).
 	dupData, dupErr := env.toolData(mcpToken, "acceptance_submit", map[string]any{
-		"requirementIds": []string{reqA, reqC},
-		"summary":        "重复提交",
-		"howVerified":    "go test ./...",
-		"branch":         "feat/hub-closure",
-		"evidence":       evidence,
+		"issueIds":    []string{reqA, reqC},
+		"summary":     "重复提交",
+		"howVerified": "go test ./...",
+		"branch":      "feat/hub-closure",
+		"evidence":    evidence,
 	})
 	if dupErr != nil {
 		t.Fatalf("duplicate acceptance_submit: %v", dupErr)
@@ -141,7 +141,7 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 		t.Fatalf("list total = %v, want 3", list["total"])
 	}
 	item := hubClosureItem(t, list, accA1)
-	if item["requirementId"] != reqA || item["requirementTitle"] != "登录页改造" ||
+	if item["issueId"] != reqA || item["issueTitle"] != "登录页改造" ||
 		item["projectId"] != projectID || item["projectName"] != "H1 验收项目" ||
 		item["leaderId"] != leaderID || item["leaderName"] != "H1 验收 leader" ||
 		item["round"].(float64) != 1 || item["status"] != shared.AcceptanceSubmitted ||
@@ -175,11 +175,11 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 	if second := hubClosureItem(t, list, accA2); !hubClosureHas(hubClosureStrings(t, second["flags"]), shared.AcceptanceFlagDuplicate) {
 		t.Fatalf("second duplicate flags = %v", second["flags"])
 	}
-	// requirementId filter narrows to two cards.
-	_, byReqBody := env.do(http.MethodGet, "/api/v1/acceptances?requirementId="+reqA, env.boss, nil)
+	// issueId filter narrows to two cards.
+	_, byReqBody := env.do(http.MethodGet, "/api/v1/acceptances?issueId="+reqA, env.boss, nil)
 	byReq := byReqBody["data"].(map[string]any)
 	if byReq["total"].(float64) != 2 {
-		t.Fatalf("requirementId filter total = %v, want 2", byReq["total"])
+		t.Fatalf("issueId filter total = %v, want 2", byReq["total"])
 	}
 
 	// Reject requires reason: missing/blank reason → 400 with no state change.
@@ -192,18 +192,18 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 	if status, _ := env.do(http.MethodPost, "/api/v1/acceptances/"+accA1+"/reject", mcpToken, map[string]any{"reason": "x"}); status != http.StatusForbidden {
 		t.Fatalf("agent-token reject status = %d, want 403", status)
 	}
-	// Reject accA1: duplicate accA2 remains → requirement accepting.
+	// Reject accA1: duplicate accA2 remains → issue accepting.
 	status, body = env.do(http.MethodPost, "/api/v1/acceptances/"+accA1+"/reject", env.boss, map[string]any{"reason": "移动端仍溢出"})
 	if status != http.StatusOK {
 		t.Fatalf("reject status = %d body=%v", status, body)
 	}
 	rejected := body["data"].(map[string]any)
 	if rejected["changed"] != true || rejected["acceptance"].(map[string]any)["status"] != shared.AcceptanceRejected ||
-		rejected["requirement"].(map[string]any)["status"] != shared.RequirementAccepting ||
+		rejected["issue"].(map[string]any)["status"] != shared.IssueAccepting ||
 		rejected["room"].(map[string]any)["status"] != shared.RoomOpen {
 		t.Fatalf("reject result = %v", rejected)
 	}
-	// Audit trail via HTTP: decision actor=boss, reason/round/acceptance/requirement.
+	// Audit trail via HTTP: decision actor=boss, reason/round/acceptance/issue.
 	status, body = env.do(http.MethodGet, "/api/v1/acceptances/"+accA1+"/audits", env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("audits status = %d body=%v", status, body)
@@ -228,7 +228,7 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 	}
 	detail, _ := decisionAudit["detail"].(map[string]any)
 	if detail["decision"] != "rejected" || detail["reason"] != "移动端仍溢出" ||
-		detail["acceptanceId"] != accA1 || detail["requirementId"] != reqA || detail["round"].(float64) != 1 {
+		detail["acceptanceId"] != accA1 || detail["issueId"] != reqA || detail["round"].(float64) != 1 {
 		t.Fatalf("decision audit detail = %v", detail)
 	}
 	// Replay is idempotent (changed=false) and adds no audit row.
@@ -248,7 +248,7 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 		t.Fatalf("reject unknown status = %d, want 404", status)
 	}
 
-	// Supersede old requirement card with replacement requirement id.
+	// Supersede old issue card with replacement issue id.
 	status, body = env.do(http.MethodPost, "/api/v1/acceptances/"+accB+"/supersede", env.boss, map[string]any{
 		"reason": "由图片池 v2 替代", "supersededBy": reqC,
 	})
@@ -257,8 +257,8 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 	}
 	super := body["data"].(map[string]any)
 	if super["changed"] != true || super["acceptance"].(map[string]any)["status"] != shared.AcceptanceSuperseded ||
-		super["requirement"].(map[string]any)["status"] != shared.RequirementCancelled ||
-		super["requirement"].(map[string]any)["closedAt"] == "" {
+		super["issue"].(map[string]any)["status"] != shared.IssueCancelled ||
+		super["issue"].(map[string]any)["closedAt"] == "" {
 		t.Fatalf("supersede result = %v", super)
 	}
 	// Replay supersede is idempotent before target validation.
@@ -285,11 +285,11 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 	if !foundSupersede {
 		t.Fatalf("supersede audit missing: %v", auditsSupersede["data"])
 	}
-	// Requirement id + outcome status queries expose outcomes (no SQL needed).
-	_, reqList := env.do(http.MethodGet, "/api/v1/acceptances?requirementId="+reqB, env.boss, nil)
+	// Issue id + outcome status queries expose outcomes (no SQL needed).
+	_, reqList := env.do(http.MethodGet, "/api/v1/acceptances?issueId="+reqB, env.boss, nil)
 	if reqList["data"].(map[string]any)["total"].(float64) != 1 ||
 		reqList["data"].(map[string]any)["acceptances"].([]any)[0].(map[string]any)["status"] != shared.AcceptanceSuperseded {
-		t.Fatalf("requirement outcome query = %v", reqList["data"])
+		t.Fatalf("issue outcome query = %v", reqList["data"])
 	}
 	_, rejectedList := env.do(http.MethodGet, "/api/v1/acceptances?status=rejected", env.boss, nil)
 	if rejectedList["data"].(map[string]any)["total"].(float64) != 1 {
@@ -297,7 +297,7 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 	}
 
 	// Withdraw via leader MCP tool; outcome visible through status filter + audit.
-	reqW := newReq("撤回需求")
+	reqW := newReq("撤回 issue")
 	accW, _ := hubClosureSubmit(t, env, mcpToken, reqW, "先撤回", []string{"PR #20"})
 	if _, ep := env.toolData(mcpToken, "acceptance_withdraw", map[string]any{"acceptanceId": accW}); ep != nil {
 		t.Fatalf("acceptance_withdraw: %v", ep)

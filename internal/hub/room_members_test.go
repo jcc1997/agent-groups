@@ -10,11 +10,11 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// TestMcpRoomMembersWhoamiAndPromptV8 covers room_members over the real MCP
+// TestMcpRoomMembersWhoamiAndPromptV9 covers room_members over the real MCP
 // HTTP endpoint / tools/list, whoami.currentRoomMembers equality, membership
-// authorization, unknown rooms, read-only behavior, and prompt-v8 previews for
-// leader + secretary.
-func TestMcpRoomMembersWhoamiAndPromptV8(t *testing.T) {
+// authorization, unknown rooms, read-only behavior, and prompt-v9 previews for
+// leader + cos.
+func TestMcpRoomMembersWhoamiAndPromptV9(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, token, roomID := env.createLeader("HTTP Room Leader", "fake", "")
 	_, _, otherRoom := env.createLeader("HTTP Other Leader", "fake", "")
@@ -149,8 +149,8 @@ func TestMcpRoomMembersWhoamiAndPromptV8(t *testing.T) {
 		t.Fatalf("leader prompt-preview status=%d body=%v", status, body)
 	}
 	pd := body["data"].(map[string]any)
-	if pd["promptVersion"] != "prompt-v8" {
-		t.Fatalf("leader promptVersion = %v, want prompt-v8", pd["promptVersion"])
+	if pd["promptVersion"] != "prompt-v9" {
+		t.Fatalf("leader promptVersion = %v, want prompt-v9", pd["promptVersion"])
 	}
 	previewText, _ := pd["text"].(string)
 	for _, want := range []string{
@@ -159,8 +159,8 @@ func TestMcpRoomMembersWhoamiAndPromptV8(t *testing.T) {
 		"task-by-task status",
 		"`room_members`",
 		"`currentRoomMembers`",
-		"`requirement_owner`",
-		"`requirement_update` cannot change the owner",
+		"`issue_owner`",
+		"`issue_update` cannot change the owner",
 		"When you can infer a reasonable answer, decide, state assumptions, proceed, and let the user veto; ask only when truly blocked.",
 		"Restate in your own words what you think the user's goals are and what problem they're trying to solve.",
 	} {
@@ -169,37 +169,37 @@ func TestMcpRoomMembersWhoamiAndPromptV8(t *testing.T) {
 		}
 	}
 
-	// Meanwhile the secretary gets the same fixed workflow + managing-up.
-	status, body = env.do(http.MethodPost, "/api/v1/secretary", env.boss, map[string]any{
+	// Meanwhile the cos gets the same fixed workflow + managing-up.
+	status, body = env.do(http.MethodPost, "/api/v1/cos", env.boss, map[string]any{
 		"runtime": "fake", "name": "Old Humpy V7",
 	})
 	if status != http.StatusOK {
-		t.Fatalf("POST /secretary status=%d body=%v", status, body)
+		t.Fatalf("POST /cos status=%d body=%v", status, body)
 	}
 	secData := body["data"].(map[string]any)
 	secToken, _ := secData["token"].(string)
 	if secToken == "" {
-		t.Fatalf("secretary create missing token")
+		t.Fatalf("cos create missing token")
 	}
 	secWhoData, errPayload := env.toolData(secToken, "whoami", map[string]any{})
 	if errPayload != nil {
-		t.Fatalf("secretary whoami error: %v", errPayload)
+		t.Fatalf("cos whoami error: %v", errPayload)
 	}
 	secWho := secWhoData.(map[string]any)
 	secMembers, ok := secWho["currentRoomMembers"].([]any)
 	if !ok || len(secMembers) != 2 {
-		t.Fatalf("secretary currentRoomMembers = %v, want boss + secretary", secWho["currentRoomMembers"])
+		t.Fatalf("cos currentRoomMembers = %v, want boss + cos", secWho["currentRoomMembers"])
 	}
-	if got := secMembers[1].(map[string]any); got["role"] != shared.RoleSecretary || got["agentId"] != "secretary" {
-		t.Fatalf("secretary member = %v", got)
+	if got := secMembers[1].(map[string]any); got["role"] != shared.RoleCoS || got["agentId"] != "cos" {
+		t.Fatalf("cos member = %v", got)
 	}
-	status, body = env.do(http.MethodGet, "/api/v1/agents/"+shared.RoleSecretary+"/prompt-preview", env.boss, nil)
+	status, body = env.do(http.MethodGet, "/api/v1/agents/"+shared.RoleCoS+"/prompt-preview", env.boss, nil)
 	if status != http.StatusOK {
-		t.Fatalf("secretary prompt-preview status=%d body=%v", status, body)
+		t.Fatalf("cos prompt-preview status=%d body=%v", status, body)
 	}
 	spd := body["data"].(map[string]any)
-	if spd["promptVersion"] != "prompt-v8" || spd["role"] != shared.RoleSecretary {
-		t.Fatalf("secretary preview header = %v/%v", spd["promptVersion"], spd["role"])
+	if spd["promptVersion"] != "prompt-v9" || spd["role"] != shared.RoleCoS {
+		t.Fatalf("cos preview header = %v/%v", spd["promptVersion"], spd["role"])
 	}
 	secText, _ := spd["text"].(string)
 	for _, want := range []string{
@@ -207,12 +207,12 @@ func TestMcpRoomMembersWhoamiAndPromptV8(t *testing.T) {
 		"working/thinking indicator",
 		"task-by-task status",
 		"`room_members`",
-		"`requirement_owner`",
+		"`issue_owner`",
 		"When you can infer a reasonable answer, decide, state assumptions, proceed, and let the user veto; ask only when truly blocked.",
 		"Restate in your own words what you think the user's goals are and what problem they're trying to solve.",
 	} {
 		if !strings.Contains(secText, want) {
-			t.Fatalf("secretary prompt-preview missing %q", want)
+			t.Fatalf("cos prompt-preview missing %q", want)
 		}
 	}
 }

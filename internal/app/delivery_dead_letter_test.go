@@ -221,7 +221,7 @@ func TestDeliveryDeadLetterOnBudgetExhaustion(t *testing.T) {
 
 func TestDeliveryRequeueDeadLetterDeliversOriginalRow(t *testing.T) {
 	f := setupDeadLettered(t, nil)
-	secID, _ := f.env.seedSecretary()
+	secID, _ := f.env.seedCoS()
 	f.gate.setBusy(false)
 
 	if _, toolErr := f.env.callTool(secID, "delivery_requeue", map[string]any{
@@ -250,7 +250,7 @@ func TestDeliveryRequeueDeadLetterDeliversOriginalRow(t *testing.T) {
 }
 
 func TestDeliveryRequeueRejectionsHaveNoSideEffects(t *testing.T) {
-	t.Run("non-secretary caller", func(t *testing.T) {
+	t.Run("non-cos caller", func(t *testing.T) {
 		f := setupDeadLettered(t, nil)
 		before := snapshotDeliveryWorld(t, f.env, f.agentID)
 		_, toolErr := f.env.callTool(f.agentID, "delivery_requeue", map[string]any{"deliveryId": f.rowID})
@@ -264,7 +264,7 @@ func TestDeliveryRequeueRejectionsHaveNoSideEffects(t *testing.T) {
 
 	t.Run("unknown delivery", func(t *testing.T) {
 		f := setupDeadLettered(t, nil)
-		secID, _ := f.env.seedSecretary()
+		secID, _ := f.env.seedCoS()
 		before := snapshotDeliveryWorld(t, f.env, f.agentID)
 		_, toolErr := f.env.callTool(secID, "delivery_requeue", map[string]any{"deliveryId": "dlv_missing"})
 		if toolErr == nil || toolErr.Code != shared.CodeNotFound {
@@ -277,7 +277,7 @@ func TestDeliveryRequeueRejectionsHaveNoSideEffects(t *testing.T) {
 
 	t.Run("not failed", func(t *testing.T) {
 		f := setupDeadLettered(t, nil)
-		secID, _ := f.env.seedSecretary()
+		secID, _ := f.env.seedCoS()
 		pending, err := f.env.store.InsertDeliveryWithSeq(context.Background(), shared.Delivery{
 			ID: "dlv-synthetic-pending", AgentID: f.agentID, RoomID: f.roomID, MessageIDs: "[]",
 			RequestedMode: "followup", Status: shared.DeliveryPending, CreatedAt: nowString(),
@@ -311,7 +311,7 @@ func TestDeliveryRequeueRejectionsHaveNoSideEffects(t *testing.T) {
 			t.Fatalf("class = %q, want deferred", failed[0].FailureClass)
 		}
 		waitAuditAtLeast(t, env, "delivery.failed", agentID, 1)
-		secID, _ := env.seedSecretary()
+		secID, _ := env.seedCoS()
 		before := snapshotDeliveryWorld(t, env, agentID)
 		_, toolErr := env.callTool(secID, "delivery_requeue", map[string]any{"deliveryId": failed[0].ID})
 		if toolErr == nil || toolErr.Code != shared.CodeConflict {
@@ -324,7 +324,7 @@ func TestDeliveryRequeueRejectionsHaveNoSideEffects(t *testing.T) {
 
 	t.Run("agent not runnable", func(t *testing.T) {
 		f := setupDeadLettered(t, nil)
-		secID, _ := f.env.seedSecretary()
+		secID, _ := f.env.seedCoS()
 		ctx := context.Background()
 		if err := f.env.store.UpdateAgentStatus(ctx, f.agentID, shared.AgentError, "sess-bp", nowString()); err != nil {
 			t.Fatalf("set agent error: %v", err)
@@ -341,7 +341,7 @@ func TestDeliveryRequeueRejectionsHaveNoSideEffects(t *testing.T) {
 
 	t.Run("node checkpoint projection missing", func(t *testing.T) {
 		f := setupDeadLettered(t, nil)
-		secID, _ := f.env.seedSecretary()
+		secID, _ := f.env.seedCoS()
 		// Conservative: unknown node checkpoint cannot prove seq is still ahead.
 		f.env.app.broker.applySnapshot(f.nodeID, nil)
 		before := snapshotDeliveryWorld(t, f.env, f.agentID)
@@ -362,7 +362,7 @@ func TestDeliveryRequeueRejectionsHaveNoSideEffects(t *testing.T) {
 // receives (nor is falsely credited with) the original payload.
 func TestReviewRequeueAfterLaterAck(t *testing.T) {
 	f := setupDeadLettered(t, nil)
-	sec, _ := f.env.seedSecretary()
+	sec, _ := f.env.seedCoS()
 	f.gate.setBusy(false)
 	if _, err := f.env.bossText(f.roomID, "later message", ""); err != nil {
 		t.Fatal(err)
@@ -413,7 +413,7 @@ func TestReviewRequeueAfterLaterAck(t *testing.T) {
 // because its original age is beyond the 24h transport maxAge.
 func TestReviewRequeueAge(t *testing.T) {
 	f := setupDeadLettered(t, nil)
-	sec, _ := f.env.seedSecretary()
+	sec, _ := f.env.seedCoS()
 	f.gate.setBusy(false)
 	oldCreatedAt := time.Now().UTC().Add(-25 * time.Hour).Format(time.RFC3339)
 	if _, err := f.env.db.Exec("UPDATE deliveries SET created_at=? WHERE id=?", oldCreatedAt, f.rowID); err != nil {
@@ -513,7 +513,7 @@ func TestRequeueAckLossAttemptEvidence(t *testing.T) {
 // prevents immediate age exhaustion, but attempts/maxAge budgets still apply.
 func TestRequeueOldDeadLetterBudgetStillBounded(t *testing.T) {
 	f := setupDeadLettered(t, nil)
-	sec, _ := f.env.seedSecretary()
+	sec, _ := f.env.seedCoS()
 	oldCreatedAt := time.Now().UTC().Add(-25 * time.Hour).Format(time.RFC3339)
 	if _, err := f.env.db.Exec("UPDATE deliveries SET created_at=? WHERE id=?", oldCreatedAt, f.rowID); err != nil {
 		t.Fatal(err)

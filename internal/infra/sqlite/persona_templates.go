@@ -115,7 +115,7 @@ func (c *conn) DeletePersonaTemplate(ctx context.Context, id string) (bool, erro
 }
 
 // seedPlatformPersonas inserts the builtin persona templates from the
-// embedded agents.PersonaSeeds() content (3 leader + secretary-default +
+// embedded agents.PersonaSeeds() content (3 leader + cos-default +
 // niuma-default). It runs after every successful Open: INSERT OR IGNORE
 // keeps it idempotent, never overwrites an existing row and re-seeds a
 // missing builtin. Builtin read-only protection is enforced by the app layer

@@ -64,7 +64,7 @@ func (a *App) loadAgentConfig(ctx context.Context, agentID string) (agents.Confi
 }
 
 // effectiveConfigFor resolves the effective config of one agent:
-// leaders and the secretary against platform defaults (role selected from
+// leaders and the cos against platform defaults (role selected from
 // agent.Role, with the M9 persona resolved in-memory); niuma against leader →
 // role template → platform defaults (D1 §3.2 inheritance order; never the
 // leader's persona). Persona fallback is not written back to the DB.
@@ -79,12 +79,12 @@ func (a *App) effectiveConfigFor(ctx context.Context, agent shared.Agent) (agent
 		eff = agents.EffectiveLeader(selfCfg)
 		// EffectiveLeader resolves the leader platform defaults; the role used
 		// for the fixed workflow / persona block must be the agent's real role —
-		// a secretary is not a leader.
+		// a cos is not a leader.
 		eff.Role = agent.Role
 		// Permission default is role-based: leaders (and niuma) get full tools;
-		// a secretary keeps the tighter workspace-write default unless its
+		// a cos keeps the tighter workspace-write default unless its
 		// config explicitly sets permissionMode.
-		if agent.Role == shared.RoleSecretary && selfCfg.PermissionMode == "" {
+		if agent.Role == shared.RoleCoS && selfCfg.PermissionMode == "" {
 			eff.PermissionMode = "workspace-write"
 		}
 	} else {
@@ -217,12 +217,12 @@ func effectiveConfigJSON(role string, eff agents.Effective) json.RawMessage {
 }
 
 // roomForAgent returns the canonical room projection for an agent:
-// leader → leader room; niuma → its office; secretary → boss room.
+// leader → leader room; niuma → its office; cos → boss room.
 func (a *App) roomForAgent(ctx context.Context, agent shared.Agent) (shared.Room, bool, error) {
 	switch agent.Role {
 	case shared.RoleNiuma:
 		return a.teamRoomForAgent(ctx, agent.ID)
-	case shared.RoleSecretary:
+	case shared.RoleCoS:
 		if r, ok, err := a.store.BossRoom(ctx); err != nil {
 			return shared.Room{}, false, err
 		} else if ok {

@@ -30,45 +30,45 @@ import (
 //
 // Contract coverage:
 //   - owning leader success path: acceptance room, members, card/message,
-//     acceptance row, requirement state, audit row, SSE event order/payloads,
+//     acceptance row, issue state, audit row, SSE event order/payloads,
 //     unchanged sites, cursors, deliveries and all unrelated tables;
-//   - no-owner requirement (secretary-created): any leader may submit; the
+//   - no-owner issue (cos-created): any leader may submit; the
 //     current behavior leaves owner_agent_id unclaimed (see the finding note
 //     below and the PR body);
-//   - other leader / secretary / niuma / closed-requirement / validation
+//   - other leader / cos / niuma / closed-issue / validation
 //     rejections: exact error code+message(+hint), zero writes in every user
 //     table, zero events, unchanged cursors/sites, no runtime sends;
-//   - injected transaction failures at the acceptance write, requirement
+//   - injected transaction failures at the acceptance write, issue
 //     update and audit write: full rollback, zero success events, and a clean
 //     retry afterwards.
 //
-// FINDING (reported, not fixed here): a secretary-created requirement has no
+// FINDING (reported, not fixed here): a cos-created issue has no
 // leader owner. When a leader submits acceptance for it, the acceptance row
-// records that leader (LeaderID) and the requirement enters `accepting`, but
-// requirements.owner_agent_id stays empty. The ownership guard in
+// records that leader (LeaderID) and the issue enters `accepting`, but
+// issues.owner_agent_id stays empty. The ownership guard in
 // toolAcceptanceSubmit therefore does not stop another leader from submitting
-// the same ownerless requirement afterwards (see
-// TestAcceptanceContractNoOwnerRequirement/FindingOwnerUnclaimedSoSecondLeaderCanSubmit).
+// the same ownerless issue afterwards (see
+// TestAcceptanceContractNoOwnerIssue/FindingOwnerUnclaimedSoSecondLeaderCanSubmit).
 // Whether "pick up acceptance" should claim ownership is a Frame/product
 // decision; this baseline pins today's behavior so A2 cannot change it silently.
 
 // ----- fixture -----
 
 type acceptanceContractFixture struct {
-	t             *testing.T
-	ctx           context.Context
-	env           *appEnv
-	leaderAID     string
-	leaderBID     string
-	leaderARoom   string
-	leaderBRoom   string
-	secretaryID   string
-	secretaryName string
-	bossRoomID    string
-	projectID     string
-	reqOwnedID    string // leader A-created requirement: owner=leader A, open, round 0
-	reqNoOwnerID  string // secretary-created requirement: owner="", open, round 0
-	siteRooms     map[string]string
+	t            *testing.T
+	ctx          context.Context
+	env          *appEnv
+	leaderAID    string
+	leaderBID    string
+	leaderARoom  string
+	leaderBRoom  string
+	cosID        string
+	cosName      string
+	bossRoomID   string
+	projectID    string
+	reqOwnedID   string // leader A-created issue: owner=leader A, open, round 0
+	reqNoOwnerID string // cos-created issue: owner="", open, round 0
+	siteRooms    map[string]string
 }
 
 func newAcceptanceContractFixture(t *testing.T) *acceptanceContractFixture {
@@ -76,22 +76,22 @@ func newAcceptanceContractFixture(t *testing.T) *acceptanceContractFixture {
 	return acceptanceContractFixtureOn(t, newAppEnv(t), true)
 }
 
-// acceptanceContractFixtureOn builds the fixture on an existing env. withSecretary
-// controls whether the secretary exists before acceptance_submit; both variants
+// acceptanceContractFixtureOn builds the fixture on an existing env. withCoS
+// controls whether the cos exists before acceptance_submit; both variants
 // are production-reachable and pin the member/site fallback rule.
-func acceptanceContractFixtureOn(t *testing.T, env *appEnv, withSecretary bool) *acceptanceContractFixture {
+func acceptanceContractFixtureOn(t *testing.T, env *appEnv, withCoS bool) *acceptanceContractFixture {
 	t.Helper()
 	f := &acceptanceContractFixture{t: t, ctx: context.Background(), env: env}
 	f.leaderAID, _, f.leaderARoom = env.createLeader("Leader A")
 	f.leaderBID, _, f.leaderBRoom = env.createLeader("Leader B")
-	if withSecretary {
-		res, err := env.app.CreateSecretary(f.ctx, CreateSecretaryInput{Runtime: shared.RuntimeDSH})
+	if withCoS {
+		res, err := env.app.CreateCoS(f.ctx, CreateCoSInput{Runtime: shared.RuntimeDSH})
 		if err != nil {
-			t.Fatalf("create secretary: %v", err)
+			t.Fatalf("create cos: %v", err)
 		}
-		f.secretaryID = res.Agent.ID
+		f.cosID = res.Agent.ID
 		f.bossRoomID = res.RoomID
-		f.secretaryName = env.agent(f.secretaryID).Name
+		f.cosName = env.agent(f.cosID).Name
 	}
 
 	// Normal fixture data goes through the real work tools (not raw inserts), so
@@ -104,50 +104,50 @@ func acceptanceContractFixtureOn(t *testing.T, env *appEnv, withSecretary bool) 
 	}
 	f.projectID = projData.(map[string]any)["id"].(string)
 
-	reqData, toolErr := env.callTool(f.leaderAID, "requirement_create", map[string]any{
+	reqData, toolErr := env.callTool(f.leaderAID, "issue_create", map[string]any{
 		"projectId": f.projectID, "title": "验收契约基线", "goal": "pin acceptance_submit behavior",
 		"acceptance": "contract tests pass without production changes",
 	})
 	if toolErr != nil {
-		t.Fatalf("fixture requirement_create (owned): %v", toolErr)
+		t.Fatalf("fixture issue_create (owned): %v", toolErr)
 	}
 	f.reqOwnedID = reqData.(map[string]any)["id"].(string)
-	owned, found, err := env.store.GetRequirement(f.ctx, f.reqOwnedID)
+	owned, found, err := env.store.GetIssue(f.ctx, f.reqOwnedID)
 	if err != nil || !found {
-		t.Fatalf("fixture owned requirement: found=%v err=%v", found, err)
+		t.Fatalf("fixture owned issue: found=%v err=%v", found, err)
 	}
-	if owned.OwnerAgentID != f.leaderAID || owned.Status != shared.RequirementOpen || owned.AcceptanceRound != 0 {
-		t.Fatalf("fixture owned requirement = %+v, want owner=%s open round=0", owned, f.leaderAID)
+	if owned.OwnerAgentID != f.leaderAID || owned.Status != shared.IssueOpen || owned.AcceptanceRound != 0 {
+		t.Fatalf("fixture owned issue = %+v, want owner=%s open round=0", owned, f.leaderAID)
 	}
 
-	if withSecretary {
-		noOwnerData, toolErr := env.callTool(f.secretaryID, "requirement_create", map[string]any{
-			"projectId": f.projectID, "title": "无主需求契约", "goal": "any leader can pick up acceptance",
+	if withCoS {
+		noOwnerData, toolErr := env.callTool(f.cosID, "issue_create", map[string]any{
+			"projectId": f.projectID, "title": "无主 issue 契约", "goal": "any leader can pick up acceptance",
 		})
 		if toolErr != nil {
-			t.Fatalf("fixture requirement_create (ownerless): %v", toolErr)
+			t.Fatalf("fixture issue_create (ownerless): %v", toolErr)
 		}
 		f.reqNoOwnerID = noOwnerData.(map[string]any)["id"].(string)
-		ownerless, found, err := env.store.GetRequirement(f.ctx, f.reqNoOwnerID)
+		ownerless, found, err := env.store.GetIssue(f.ctx, f.reqNoOwnerID)
 		if err != nil || !found {
-			t.Fatalf("fixture ownerless requirement: found=%v err=%v", found, err)
+			t.Fatalf("fixture ownerless issue: found=%v err=%v", found, err)
 		}
-		if ownerless.OwnerAgentID != "" || ownerless.Status != shared.RequirementOpen || ownerless.AcceptanceRound != 0 {
-			t.Fatalf("fixture ownerless requirement = %+v, want owner=\"\" open round=0", ownerless)
+		if ownerless.OwnerAgentID != "" || ownerless.Status != shared.IssueOpen || ownerless.AcceptanceRound != 0 {
+			t.Fatalf("fixture ownerless issue = %+v, want owner=\"\" open round=0", ownerless)
 		}
 	}
 
 	// Baseline sites: leader A/B sit in their own leader rooms; the boss (and the
-	// secretary when present) sit in the boss room. Without a secretary the boss
+	// cos when present) sit in the boss room. Without a cos the boss
 	// site is the first leader room created (CreateLeader fallback).
 	wantSites := map[string]string{
 		shared.BossMemberID: f.leaderARoom,
 		f.leaderAID:         f.leaderARoom,
 		f.leaderBID:         f.leaderBRoom,
 	}
-	if withSecretary {
+	if withCoS {
 		wantSites[shared.BossMemberID] = f.bossRoomID
-		wantSites[f.secretaryID] = f.bossRoomID
+		wantSites[f.cosID] = f.bossRoomID
 	}
 	f.siteRooms = f.captureSiteRooms(t)
 	if !reflect.DeepEqual(f.siteRooms, wantSites) {
@@ -158,8 +158,8 @@ func acceptanceContractFixtureOn(t *testing.T, env *appEnv, withSecretary bool) 
 
 func (f *acceptanceContractFixture) principals() []string {
 	ps := []string{shared.BossMemberID, f.leaderAID, f.leaderBID}
-	if f.secretaryID != "" {
-		ps = append(ps, f.secretaryID)
+	if f.cosID != "" {
+		ps = append(ps, f.cosID)
 	}
 	return ps
 }
@@ -224,8 +224,8 @@ type acceptanceContractInput struct {
 
 // args builds the MCP tool arguments. Optional fields are omitted when empty so
 // the tests also pin the omitted-field behavior of the card/acceptance payload.
-func (in acceptanceContractInput) args(requirementID string) map[string]any {
-	args := map[string]any{"requirementId": requirementID, "summary": in.summary}
+func (in acceptanceContractInput) args(issueID string) map[string]any {
+	args := map[string]any{"issueId": issueID, "summary": in.summary}
 	if in.branch != "" {
 		args["branch"] = in.branch
 	}
@@ -257,7 +257,7 @@ func (in acceptanceContractInput) evidenceJSON() string {
 // messageData is the expected messages.data JSON for the acceptance card. Note
 // the omitted evidence stays JSON null inside the message/card data, while the
 // acceptances row stores "[]" — current behavior pinned by the success tests.
-func (in acceptanceContractInput) messageData(requirementID, requirementTitle string, round int) map[string]any {
+func (in acceptanceContractInput) messageData(issueID, issueTitle string, round int) map[string]any {
 	var evidence any
 	if in.evidence != nil {
 		values := make([]any, len(in.evidence))
@@ -267,42 +267,42 @@ func (in acceptanceContractInput) messageData(requirementID, requirementTitle st
 		evidence = values
 	}
 	return map[string]any{
-		"requirementId":     requirementID,
-		"requirementIds":    []any{requirementID},
-		"requirementTitles": []any{requirementTitle},
-		"summary":           in.summary,
-		"howVerified":       in.howVerified,
-		"evidence":          evidence,
-		"knownLimits":       in.knownLimits,
-		"branch":            in.branch,
-		"round":             float64(round),
+		"issueId":     issueID,
+		"issueIds":    []any{issueID},
+		"issueTitles": []any{issueTitle},
+		"summary":     in.summary,
+		"howVerified": in.howVerified,
+		"evidence":    evidence,
+		"knownLimits": in.knownLimits,
+		"branch":      in.branch,
+		"round":       float64(round),
 	}
 }
 
-func (in acceptanceContractInput) expectedCard(cardID, requirementID, requirementTitle string, round int) shared.Card {
+func (in acceptanceContractInput) expectedCard(cardID, issueID, issueTitle string, round int) shared.Card {
 	return shared.Card{
-		Kind:           shared.CardAcceptance,
-		ID:             cardID,
-		Status:         shared.CardPending,
-		Title:          "验收：" + requirementTitle,
-		RequirementID:  requirementID,
-		RequirementIDs: []string{requirementID},
-		Summary:        in.summary,
-		HowVerified:    in.howVerified,
-		Evidence:       in.evidence,
-		KnownLimits:    in.knownLimits,
-		Branch:         in.branch,
-		Round:          round,
+		Kind:        shared.CardAcceptance,
+		ID:          cardID,
+		Status:      shared.CardPending,
+		Title:       "验收：" + issueTitle,
+		IssueID:     issueID,
+		IssueIDs:    []string{issueID},
+		Summary:     in.summary,
+		HowVerified: in.howVerified,
+		Evidence:    in.evidence,
+		KnownLimits: in.knownLimits,
+		Branch:      in.branch,
+		Round:       round,
 	}
 }
 
 type acceptanceSubmitted struct {
-	roomID      string
-	cardID      string
-	round       int
-	card        shared.Card
-	requirement shared.Requirement
-	acceptance  shared.Acceptance
+	roomID     string
+	cardID     string
+	round      int
+	card       shared.Card
+	issue      shared.Issue
+	acceptance shared.Acceptance
 }
 
 // ----- success verification -----
@@ -313,20 +313,20 @@ type acceptanceSubmitted struct {
 //   - response shape and IDs;
 //   - exact set/counts of changed SQLite tables (everything else untouched);
 //   - acceptance room row, member set, card message + derived card projection,
-//     acceptance row, requirement transition, audit row;
+//     acceptance row, issue transition, audit row;
 //   - exactly two SSE events in order: room.updated then message.created;
 //   - sites, cursors, runtime sends unchanged; no deliveries/notices.
 //
-// wantOwnerID is the requirement's owner before AND after the call. Current
+// wantOwnerID is the issue's owner before AND after the call. Current
 // acceptance_submit never changes owner_agent_id; the no-owner test documents
 // that this is why another leader can still submit.
-func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture, actorID, requirementID string, in acceptanceContractInput, wantRound int, wantOwnerID string) acceptanceSubmitted {
+func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture, actorID, issueID string, in acceptanceContractInput, wantRound int, wantOwnerID string) acceptanceSubmitted {
 	t.Helper()
 	ctx := f.ctx
 
-	reqBefore, found, err := f.env.store.GetRequirement(ctx, requirementID)
+	reqBefore, found, err := f.env.store.GetIssue(ctx, issueID)
 	if err != nil || !found {
-		t.Fatalf("pre-read requirement %s: found=%v err=%v", requirementID, found, err)
+		t.Fatalf("pre-read issue %s: found=%v err=%v", issueID, found, err)
 	}
 	if reqBefore.AcceptanceRound != wantRound-1 {
 		t.Fatalf("pre-round = %d, want %d before submitting round %d", reqBefore.AcceptanceRound, wantRound-1, wantRound)
@@ -368,16 +368,16 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 		t.Fatalf("sites before submit = %v, want fixture baseline %v", sitesBefore, f.siteRooms)
 	}
 
-	outAny, toolErr := f.env.callTool(actorID, "acceptance_submit", in.args(requirementID))
+	outAny, toolErr := f.env.callTool(actorID, "acceptance_submit", in.args(issueID))
 	if toolErr != nil {
-		t.Fatalf("acceptance_submit(actor=%s req=%s): %v", actorID, requirementID, toolErr)
+		t.Fatalf("acceptance_submit(actor=%s req=%s): %v", actorID, issueID, toolErr)
 	}
 	out, ok := outAny.(map[string]any)
 	if !ok {
 		t.Fatalf("acceptance_submit response type = %T, want map", outAny)
 	}
 	if len(out) != 6 {
-		t.Fatalf("acceptance_submit response keys = %v, want exactly acceptanceId/roomId/messageId/round/requirementId/requirementIds", acceptanceSortedKeys(out))
+		t.Fatalf("acceptance_submit response keys = %v, want exactly acceptanceId/roomId/messageId/round/issueId/issueIds", acceptanceSortedKeys(out))
 	}
 	roomID, _ := out["roomId"].(string)
 	cardID, _ := out["acceptanceId"].(string)
@@ -395,23 +395,23 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 	if int(roundFloat) != wantRound || roundFloat != float64(wantRound) {
 		t.Fatalf("response round = %v, want %d", out["round"], wantRound)
 	}
-	if out["requirementId"] != requirementID {
-		t.Fatalf("response requirementId = %v, want %s", out["requirementId"], requirementID)
+	if out["issueId"] != issueID {
+		t.Fatalf("response issueId = %v, want %s", out["issueId"], issueID)
 	}
-	if ids, _ := out["requirementIds"].([]any); len(ids) != 1 || ids[0] != requirementID {
-		t.Fatalf("response requirementIds = %v, want [%s]", out["requirementIds"], requirementID)
+	if ids, _ := out["issueIds"].([]any); len(ids) != 1 || ids[0] != issueID {
+		t.Fatalf("response issueIds = %v, want [%s]", out["issueIds"], issueID)
 	}
 
 	// --- side-effect invariants: the card lands in the existing leader room ---
-	// (messages +1, acceptances +1, requirements replaced 1:1, audit_log +1 and
+	// (messages +1, acceptances +1, issues replaced 1:1, audit_log +1 and
 	// the submitting leader's cursor upserted). Sites, deliveries, notices,
 	// agents, tokens, tasks, etc. must be byte-for-byte unchanged.
 	wantChanges := map[string][2]int{ // table -> {added rows, removed rows}
-		"messages":     {1, 0},
-		"acceptances":  {1, 0},
-		"requirements": {1, 1},
-		"audit_log":    {1, 0},
-		"cursors":      {1, cursorRowsBefore},
+		"messages":    {1, 0},
+		"acceptances": {1, 0},
+		"issues":      {1, 1},
+		"audit_log":   {1, 0},
+		"cursors":     {1, cursorRowsBefore},
 	}
 	snapAfter := acceptanceSnapshotDB(t, f.env.db)
 	acceptanceRequireDBChanges(t, snapBefore, snapAfter, wantChanges)
@@ -453,7 +453,7 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 		Kind:       shared.MessageAcceptance,
 		CreatedAt:  now,
 	}
-	acceptanceRequireMessageFields(t, "stored card message", msg, wantMsg, in.messageData(requirementID, reqBefore.Title, wantRound))
+	acceptanceRequireMessageFields(t, "stored card message", msg, wantMsg, in.messageData(issueID, reqBefore.Title, wantRound))
 	if msg.Card != nil {
 		t.Fatalf("stored messages row must not persist card projection: %+v", msg.Card)
 	}
@@ -463,35 +463,35 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 		t.Fatalf("acceptance row %s not found: found=%v err=%v", cardID, found, err)
 	}
 	wantAcc := shared.Acceptance{
-		ID:            cardID,
-		RequirementID: requirementID,
-		LeaderID:      actorID,
-		RoomID:        roomID,
-		Summary:       in.summary,
-		Branch:        in.branch,
-		Evidence:      in.evidenceJSON(),
-		Round:         wantRound,
-		Status:        shared.AcceptanceSubmitted,
-		CreatedAt:     now,
+		ID:        cardID,
+		IssueID:   issueID,
+		LeaderID:  actorID,
+		RoomID:    roomID,
+		Summary:   in.summary,
+		Branch:    in.branch,
+		Evidence:  in.evidenceJSON(),
+		Round:     wantRound,
+		Status:    shared.AcceptanceSubmitted,
+		CreatedAt: now,
 	}
 	if !reflect.DeepEqual(acc, wantAcc) {
 		t.Fatalf("acceptance row = %+v, want %+v", acc, wantAcc)
 	}
 
-	reqAfter, found, err := f.env.store.GetRequirement(ctx, requirementID)
+	reqAfter, found, err := f.env.store.GetIssue(ctx, issueID)
 	if err != nil || !found {
-		t.Fatalf("requirement %s after submit: found=%v err=%v", requirementID, found, err)
+		t.Fatalf("issue %s after submit: found=%v err=%v", issueID, found, err)
 	}
 	wantReq := reqBefore
-	wantReq.Status = shared.RequirementAccepting
+	wantReq.Status = shared.IssueAccepting
 	wantReq.AcceptanceRound = wantRound
 	wantReq.UpdatedAt = now
 	wantReq.ClosedAt = ""
 	if !reflect.DeepEqual(reqAfter, wantReq) {
-		t.Fatalf("requirement after submit = %+v, want %+v", reqAfter, wantReq)
+		t.Fatalf("issue after submit = %+v, want %+v", reqAfter, wantReq)
 	}
 	if reqAfter.OwnerAgentID != wantOwnerID {
-		t.Fatalf("requirement owner after submit = %q, want %q (unchanged)", reqAfter.OwnerAgentID, wantOwnerID)
+		t.Fatalf("issue owner after submit = %q, want %q (unchanged)", reqAfter.OwnerAgentID, wantOwnerID)
 	}
 
 	// --- members: the existing leader room membership is unchanged ---
@@ -504,7 +504,7 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 	}
 
 	// --- derived card projection (never persisted on the message row) ---
-	wantCard := in.expectedCard(cardID, requirementID, reqBefore.Title, wantRound)
+	wantCard := in.expectedCard(cardID, issueID, reqBefore.Title, wantRound)
 	decorated := f.env.app.DecorateMessage(ctx, msg)
 	acceptanceRequireCard(t, "decorated acceptance card", decorated.Card, wantCard)
 	pending, err := f.env.app.PendingCards(ctx, actorID)
@@ -563,10 +563,10 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 		t.Fatalf("audit detail = %q: %v", auditDetail, err)
 	}
 	wantAuditDetail := map[string]any{
-		"requirementId":  requirementID,
-		"requirementIds": []any{requirementID},
-		"roomId":         roomID,
-		"round":          float64(wantRound),
+		"issueId":  issueID,
+		"issueIds": []any{issueID},
+		"roomId":   roomID,
+		"round":    float64(wantRound),
 	}
 	if !reflect.DeepEqual(auditDetailMap, wantAuditDetail) {
 		t.Fatalf("audit detail = %#v, want %#v", auditDetailMap, wantAuditDetail)
@@ -604,7 +604,7 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 	if evMsg.RoomID != roomID || evMsg.ID != cardID {
 		t.Fatalf("message.created message id/room = %q/%q, want %q/%q", evMsg.ID, evMsg.RoomID, cardID, roomID)
 	}
-	acceptanceRequireMessageFields(t, "message.created message", evMsg, wantMsg, in.messageData(requirementID, reqBefore.Title, wantRound))
+	acceptanceRequireMessageFields(t, "message.created message", evMsg, wantMsg, in.messageData(issueID, reqBefore.Title, wantRound))
 	acceptanceRequireCard(t, "message.created card", evMsg.Card, wantCard)
 
 	// --- Site, cursors, runtime sends ---
@@ -629,12 +629,12 @@ func acceptanceSubmitAndVerifySuccess(t *testing.T, f *acceptanceContractFixture
 	f.assertNoRuntimeSends(t)
 
 	return acceptanceSubmitted{
-		roomID:      roomID,
-		cardID:      cardID,
-		round:       wantRound,
-		card:        wantCard,
-		requirement: reqAfter,
-		acceptance:  acc,
+		roomID:     roomID,
+		cardID:     cardID,
+		round:      wantRound,
+		card:       wantCard,
+		issue:      reqAfter,
+		acceptance: acc,
 	}
 }
 
@@ -920,8 +920,8 @@ func acceptanceRequireCard(t *testing.T, label string, got *shared.Card, want sh
 		t.Fatalf("%s: card is nil, want %+v", label, want)
 	}
 	if got.Kind != want.Kind || got.ID != want.ID || got.Status != want.Status ||
-		got.Title != want.Title || got.RequirementID != want.RequirementID ||
-		!reflect.DeepEqual(got.RequirementIDs, want.RequirementIDs) ||
+		got.Title != want.Title || got.IssueID != want.IssueID ||
+		!reflect.DeepEqual(got.IssueIDs, want.IssueIDs) ||
 		got.Summary != want.Summary || got.HowVerified != want.HowVerified ||
 		got.KnownLimits != want.KnownLimits || got.Branch != want.Branch || got.Round != want.Round {
 		t.Fatalf("%s: card = %+v, want %+v", label, *got, want)
@@ -1120,11 +1120,11 @@ func (q *acceptanceFaultQueries) InsertAcceptance(ctx context.Context, a shared.
 	return q.Queries.InsertAcceptance(ctx, a)
 }
 
-func (q *acceptanceFaultQueries) UpdateRequirement(ctx context.Context, r shared.Requirement) error {
-	if err := q.record("UpdateRequirement"); err != nil {
+func (q *acceptanceFaultQueries) UpdateIssue(ctx context.Context, r shared.Issue) error {
+	if err := q.record("UpdateIssue"); err != nil {
 		return err
 	}
-	return q.Queries.UpdateRequirement(ctx, r)
+	return q.Queries.UpdateIssue(ctx, r)
 }
 
 func (q *acceptanceFaultQueries) InsertAuditEntry(ctx context.Context, e shared.AuditEntry) error {
@@ -1150,7 +1150,7 @@ func newAcceptanceFaultFixture(t *testing.T) (*acceptanceContractFixture, *accep
 // ----- tests -----
 
 // TestAcceptanceContractOwnedLeaderSuccess pins the full success contract for a
-// leader submitting acceptance of its own requirement.
+// leader submitting acceptance of its own issue.
 func TestAcceptanceContractOwnedLeaderSuccess(t *testing.T) {
 	f := newAcceptanceContractFixture(t)
 	in := acceptanceContractInput{
@@ -1167,24 +1167,24 @@ func TestAcceptanceContractOwnedLeaderSuccess(t *testing.T) {
 	got := acceptanceSubmitAndVerifySuccess(t, f, f.leaderAID, f.reqOwnedID, in, 1, f.leaderAID)
 
 	// The card projection is derived per author: only the submitting leader sees
-	// this pending card; other leaders, the boss and the secretary see none.
+	// this pending card; other leaders, the boss and the cos see none.
 	if cards := f.env.pendingCards(f.leaderAID); len(cards) != 1 || cards[0].ID != got.cardID || cards[0].Status != shared.CardPending {
 		t.Fatalf("leader A pending cards = %+v, want only new pending card %s", cards, got.cardID)
 	}
-	for _, other := range []string{f.leaderBID, f.secretaryID, shared.BossMemberID} {
+	for _, other := range []string{f.leaderBID, f.cosID, shared.BossMemberID} {
 		if cards := f.env.pendingCards(other); len(cards) != 0 {
 			t.Fatalf("pending cards for %s = %+v, want none (card authored by leader A)", other, cards)
 		}
 	}
 
 	// Explicit final-state check of the acceptance lifecycle entry: the
-	// requirement waits for the boss decision (`accepting`), site/cursors intact.
-	req, found, err := f.env.store.GetRequirement(f.ctx, f.reqOwnedID)
+	// issue waits for the boss decision (`accepting`), site/cursors intact.
+	req, found, err := f.env.store.GetIssue(f.ctx, f.reqOwnedID)
 	if err != nil || !found {
-		t.Fatalf("final requirement read: found=%v err=%v", found, err)
+		t.Fatalf("final issue read: found=%v err=%v", found, err)
 	}
-	if req.Status != shared.RequirementAccepting || req.AcceptanceRound != 1 || req.ClosedAt != "" || req.OwnerAgentID != f.leaderAID {
-		t.Fatalf("final requirement = %+v, want accepting round=1 owner=leader A closedAt=\"\"", req)
+	if req.Status != shared.IssueAccepting || req.AcceptanceRound != 1 || req.ClosedAt != "" || req.OwnerAgentID != f.leaderAID {
+		t.Fatalf("final issue = %+v, want accepting round=1 owner=leader A closedAt=\"\"", req)
 	}
 	acc, found, err := f.env.store.GetAcceptance(f.ctx, got.cardID)
 	if err != nil || !found || acc.Status != shared.AcceptanceSubmitted || acc.LeaderID != f.leaderAID || acc.Round != 1 {
@@ -1192,43 +1192,43 @@ func TestAcceptanceContractOwnedLeaderSuccess(t *testing.T) {
 	}
 }
 
-// TestAcceptanceContractMembersWithoutSecretary pins the member fallback when
-// no secretary exists yet: boss + submitting leader only, and the boss/leader
+// TestAcceptanceContractMembersWithoutCoS pins the member fallback when
+// no cos exists yet: boss + submitting leader only, and the boss/leader
 // sites created by CreateLeader remain unchanged.
-func TestAcceptanceContractMembersWithoutSecretary(t *testing.T) {
+func TestAcceptanceContractMembersWithoutCoS(t *testing.T) {
 	f := acceptanceContractFixtureOn(t, newAppEnv(t), false)
-	if f.secretaryID != "" || f.reqNoOwnerID != "" {
-		t.Fatalf("fixture without secretary has secretaryID=%q reqNoOwnerID=%q", f.secretaryID, f.reqNoOwnerID)
+	if f.cosID != "" || f.reqNoOwnerID != "" {
+		t.Fatalf("fixture without cos has cosID=%q reqNoOwnerID=%q", f.cosID, f.reqNoOwnerID)
 	}
 	got := acceptanceSubmitAndVerifySuccess(t, f, f.leaderAID, f.reqOwnedID, acceptanceContractInput{
-		summary: "无 secretary 时的验收成员与 Site 契约",
+		summary: "无 cos 时的验收成员与 Site 契约",
 	}, 1, f.leaderAID)
 	members, err := f.env.store.RoomMembers(f.ctx, got.roomID)
 	if err != nil || len(members) != 2 {
-		t.Fatalf("acceptance members without secretary = %+v err=%v, want exactly boss+leader", members, err)
+		t.Fatalf("acceptance members without cos = %+v err=%v, want exactly boss+leader", members, err)
 	}
 }
 
-// TestAcceptanceContractNoOwnerRequirement covers secretary-created requirements
+// TestAcceptanceContractNoOwnerIssue covers cos-created issues
 // with no leader owner: any leader may submit acceptance (subtest 1), and the
 // current behavior does not claim ownership on submit (subtest 2, the finding
 // documented at the top of this file).
-func TestAcceptanceContractNoOwnerRequirement(t *testing.T) {
+func TestAcceptanceContractNoOwnerIssue(t *testing.T) {
 	t.Run("AnyLeaderCanSubmit", func(t *testing.T) {
 		f := newAcceptanceContractFixture(t)
 		// Minimal args: only the two required fields. This also pins omitted
 		// optional fields: branch/howVerified/knownLimits empty, evidence stays
 		// JSON null in messages.data, while acceptances.evidence stores "[]".
-		in := acceptanceContractInput{summary: "无主需求由 leader B 接手提交"}
+		in := acceptanceContractInput{summary: "无主 issue 由 leader B 接手提交"}
 		got := acceptanceSubmitAndVerifySuccess(t, f, f.leaderBID, f.reqNoOwnerID, in, 1, "")
 
 		// Acceptance row records the submitting leader even though the
-		// requirement row itself stays ownerless.
+		// issue row itself stays ownerless.
 		if got.acceptance.LeaderID != f.leaderBID {
 			t.Fatalf("acceptance leader = %q, want submitting leader B %q", got.acceptance.LeaderID, f.leaderBID)
 		}
-		if got.requirement.OwnerAgentID != "" {
-			t.Fatalf("ownerless requirement gained owner %q on submit; current contract expects owner to stay empty", got.requirement.OwnerAgentID)
+		if got.issue.OwnerAgentID != "" {
+			t.Fatalf("ownerless issue gained owner %q on submit; current contract expects owner to stay empty", got.issue.OwnerAgentID)
 		}
 		if got.acceptance.Evidence != "[]" {
 			t.Fatalf("omitted evidence acceptance row = %q, want \"[]\"", got.acceptance.Evidence)
@@ -1247,23 +1247,23 @@ func TestAcceptanceContractNoOwnerRequirement(t *testing.T) {
 		f := newAcceptanceContractFixture(t)
 
 		first := acceptanceSubmitAndVerifySuccess(t, f, f.leaderBID, f.reqNoOwnerID, acceptanceContractInput{
-			summary: "leader B 先提交无主需求验收",
+			summary: "leader B 先提交无主 issue 验收",
 		}, 1, "")
-		if first.requirement.OwnerAgentID != "" {
-			t.Fatalf("after first submit, requirement owner = %q, want still empty (current behavior)", first.requirement.OwnerAgentID)
+		if first.issue.OwnerAgentID != "" {
+			t.Fatalf("after first submit, issue owner = %q, want still empty (current behavior)", first.issue.OwnerAgentID)
 		}
 
 		// Because owner_agent_id stayed empty, the ownership guard does not fire
 		// for leader A: a second acceptance round from a different leader is
 		// currently accepted, producing a second open acceptance room/card.
 		second := acceptanceSubmitAndVerifySuccess(t, f, f.leaderAID, f.reqNoOwnerID, acceptanceContractInput{
-			summary: "leader A 随后也提交无主需求验收",
+			summary: "leader A 随后也提交无主 issue 验收",
 		}, 2, "")
 		if second.roomID != f.leaderARoom || first.roomID != f.leaderBRoom || second.cardID == first.cardID {
 			t.Fatalf("cards should land in each leader's own room: first=%s/%s second=%s/%s", first.roomID, first.cardID, second.roomID, second.cardID)
 		}
-		if second.requirement.Status != shared.RequirementAccepting || second.requirement.AcceptanceRound != 2 || second.requirement.OwnerAgentID != "" {
-			t.Fatalf("requirement after second leader submit = %+v, want accepting round=2 owner=\"\"", second.requirement)
+		if second.issue.Status != shared.IssueAccepting || second.issue.AcceptanceRound != 2 || second.issue.OwnerAgentID != "" {
+			t.Fatalf("issue after second leader submit = %+v, want accepting round=2 owner=\"\"", second.issue)
 		}
 		// Each leader now owns one unresolved acceptance card; both rooms stay open.
 		if cards := f.env.pendingCards(f.leaderBID); len(cards) != 1 || cards[0].ID != first.cardID || cards[0].Status != shared.CardPending {
@@ -1277,7 +1277,7 @@ func TestAcceptanceContractNoOwnerRequirement(t *testing.T) {
 			t.Fatalf("list rooms: %v", err)
 		}
 		for _, r := range allRooms {
-			if r.Kind == shared.RoomAcceptance && r.RequirementID == f.reqNoOwnerID {
+			if r.Kind == shared.RoomAcceptance && r.IssueID == f.reqNoOwnerID {
 				t.Fatalf("acceptance_submit created a separate acceptance room: %+v", r)
 			}
 		}
@@ -1285,74 +1285,74 @@ func TestAcceptanceContractNoOwnerRequirement(t *testing.T) {
 }
 
 // TestAcceptanceContractOtherLeaderRejected pins the ownership guard: a
-// requirement owned by leader A (leader-created or secretary-created with
+// issue owned by leader A (leader-created or cos-created with
 // ownerAgentId) rejects leader B with FORBIDDEN and zero side effects. The
 // explicitly named owner can still submit successfully.
 func TestAcceptanceContractOtherLeaderRejected(t *testing.T) {
 	f := newAcceptanceContractFixture(t)
 
-	namedData, toolErr := f.env.callTool(f.secretaryID, "requirement_create", map[string]any{
-		"projectId": f.projectID, "title": "秘书指定负责人契约", "ownerAgentId": f.leaderAID,
+	namedData, toolErr := f.env.callTool(f.cosID, "issue_create", map[string]any{
+		"projectId": f.projectID, "title": "CoS 指定负责人契约", "ownerAgentId": f.leaderAID,
 	})
 	if toolErr != nil {
-		t.Fatalf("fixture requirement_create (named owner): %v", toolErr)
+		t.Fatalf("fixture issue_create (named owner): %v", toolErr)
 	}
 	namedID := namedData.(map[string]any)["id"].(string)
-	namedReq, found, err := f.env.store.GetRequirement(f.ctx, namedID)
-	if err != nil || !found || namedReq.OwnerAgentID != f.leaderAID || namedReq.Status != shared.RequirementOpen {
-		t.Fatalf("fixture named-owner requirement = %+v found=%v err=%v", namedReq, found, err)
+	namedReq, found, err := f.env.store.GetIssue(f.ctx, namedID)
+	if err != nil || !found || namedReq.OwnerAgentID != f.leaderAID || namedReq.Status != shared.IssueOpen {
+		t.Fatalf("fixture named-owner issue = %+v found=%v err=%v", namedReq, found, err)
 	}
 
 	for _, tc := range []struct {
 		name  string
 		reqID string
 	}{
-		{"LeaderCreatedOwnedRequirement", f.reqOwnedID},
-		{"SecretaryNamedOwnerRequirement", namedID},
+		{"LeaderCreatedOwnedIssue", f.reqOwnedID},
+		{"CoSNamedOwnerIssue", namedID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			acceptanceSubmitExpectRejection(t, f, acceptanceRejectionSpec{
 				actorID:     f.leaderBID,
-				args:        map[string]any{"requirementId": tc.reqID, "summary": "other leader attempt"},
+				args:        map[string]any{"issueId": tc.reqID, "summary": "other leader attempt"},
 				wantCode:    shared.CodeForbidden,
-				wantMessage: "requirement belongs to another leader",
+				wantMessage: "issue belongs to another leader",
 			})
 		})
 	}
 
-	// Control: the named owner submits the named-owner requirement successfully;
+	// Control: the named owner submits the named-owner issue successfully;
 	// the earlier rejected attempts left no state behind (round still 0 -> 1).
 	acceptanceSubmitAndVerifySuccess(t, f, f.leaderAID, namedID, acceptanceContractInput{
 		summary: "指定负责 leader 本人提交验收",
 	}, 1, f.leaderAID)
 }
 
-// TestAcceptanceContractSecretaryRejected pins the leader-only tool rule for the
-// secretary (TOOL_FORBIDDEN with the actionable room_say hint), for both an
-// owned and an ownerless requirement, with zero side effects.
-func TestAcceptanceContractSecretaryRejected(t *testing.T) {
+// TestAcceptanceContractCoSRejected pins the leader-only tool rule for the
+// cos (TOOL_FORBIDDEN with the actionable room_say hint), for both an
+// owned and an ownerless issue, with zero side effects.
+func TestAcceptanceContractCoSRejected(t *testing.T) {
 	f := newAcceptanceContractFixture(t)
 	for _, tc := range []struct {
 		name  string
 		reqID string
 	}{
-		{"OwnedRequirement", f.reqOwnedID},
-		{"OwnerlessRequirement", f.reqNoOwnerID},
+		{"OwnedIssue", f.reqOwnedID},
+		{"OwnerlessIssue", f.reqNoOwnerID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			acceptanceSubmitExpectRejection(t, f, acceptanceRejectionSpec{
-				actorID:     f.secretaryID,
-				args:        map[string]any{"requirementId": tc.reqID, "summary": "secretary attempt"},
+				actorID:     f.cosID,
+				args:        map[string]any{"issueId": tc.reqID, "summary": "cos attempt"},
 				wantCode:    shared.CodeToolForbidden,
 				wantMessage: "acceptance_submit is only allowed for leaders",
-				wantHint:    "the requirement's leader submits acceptance; the secretary can relay the boss's decision via room_say kind=decision",
+				wantHint:    "the issue's leader submits acceptance; the cos can relay the boss's decision via room_say kind=decision",
 			})
 		})
 	}
 }
 
 // TestAcceptanceContractNiumaRejected pins that a niuma (team worker) gets
-// TOOL_FORBIDDEN without the secretary hint and with zero side effects.
+// TOOL_FORBIDDEN without the cos hint and with zero side effects.
 func TestAcceptanceContractNiumaRejected(t *testing.T) {
 	f := newAcceptanceContractFixture(t)
 	now := nowString()
@@ -1366,53 +1366,53 @@ func TestAcceptanceContractNiumaRejected(t *testing.T) {
 
 	acceptanceSubmitExpectRejection(t, f, acceptanceRejectionSpec{
 		actorID:     niumaID,
-		args:        map[string]any{"requirementId": f.reqOwnedID, "summary": "niuma attempt"},
+		args:        map[string]any{"issueId": f.reqOwnedID, "summary": "niuma attempt"},
 		wantCode:    shared.CodeToolForbidden,
 		wantMessage: "acceptance_submit is only allowed for leaders",
 	})
 }
 
-// TestAcceptanceContractClosedRequirementRejected pins the terminal-state guard
-// for every status treated as closed by work.RequirementClosed: accepted,
-// closed and cancelled. The rejected call must not alter the closed requirement
+// TestAcceptanceContractClosedIssueRejected pins the terminal-state guard
+// for every status treated as closed by work.IssueClosed: accepted,
+// closed and cancelled. The rejected call must not alter the closed issue
 // or any other table/event/site/cursor.
-func TestAcceptanceContractClosedRequirementRejected(t *testing.T) {
+func TestAcceptanceContractClosedIssueRejected(t *testing.T) {
 	for _, status := range []string{
-		shared.RequirementAccepted,
-		shared.RequirementClosed,
-		shared.RequirementCancelled,
+		shared.IssueAccepted,
+		shared.IssueClosed,
+		shared.IssueCancelled,
 	} {
 		status := status
 		t.Run(status, func(t *testing.T) {
 			f := newAcceptanceContractFixture(t)
-			// Place the requirement in the terminal state directly (fixture-only,
+			// Place the issue in the terminal state directly (fixture-only,
 			// like sites_test/cards_test fixtures) so this contract test isolates
 			// the acceptance_submit guard from the boss decision flow.
 			now := nowString()
-			if err := f.env.store.SetRequirementStatus(f.ctx, f.reqOwnedID, status, now, now); err != nil {
-				t.Fatalf("fixture set requirement status %s: %v", status, err)
+			if err := f.env.store.SetIssueStatus(f.ctx, f.reqOwnedID, status, now, now); err != nil {
+				t.Fatalf("fixture set issue status %s: %v", status, err)
 			}
-			closedReq, found, err := f.env.store.GetRequirement(f.ctx, f.reqOwnedID)
+			closedReq, found, err := f.env.store.GetIssue(f.ctx, f.reqOwnedID)
 			if err != nil || !found || closedReq.Status != status || closedReq.ClosedAt == "" || closedReq.OwnerAgentID != f.leaderAID {
-				t.Fatalf("fixture closed requirement = %+v found=%v err=%v", closedReq, found, err)
+				t.Fatalf("fixture closed issue = %+v found=%v err=%v", closedReq, found, err)
 			}
 
 			acceptanceSubmitExpectRejection(t, f, acceptanceRejectionSpec{
 				actorID:     f.leaderAID,
-				args:        map[string]any{"requirementId": f.reqOwnedID, "summary": "closed requirement attempt"},
+				args:        map[string]any{"issueId": f.reqOwnedID, "summary": "closed issue attempt"},
 				wantCode:    shared.CodeConflict,
-				wantMessage: "requirement is already closed or accepted",
+				wantMessage: "issue is already closed or accepted",
 			})
 
-			after, found, err := f.env.store.GetRequirement(f.ctx, f.reqOwnedID)
+			after, found, err := f.env.store.GetIssue(f.ctx, f.reqOwnedID)
 			if err != nil || !found {
-				t.Fatalf("closed requirement after rejection: found=%v err=%v", found, err)
+				t.Fatalf("closed issue after rejection: found=%v err=%v", found, err)
 			}
 			if !reflect.DeepEqual(after, closedReq) {
-				t.Fatalf("closed requirement changed after rejected submit: before=%+v after=%+v", closedReq, after)
+				t.Fatalf("closed issue changed after rejected submit: before=%+v after=%+v", closedReq, after)
 			}
 			if cards := f.env.pendingCards(f.leaderAID); len(cards) != 0 {
-				t.Fatalf("rejected closed-requirement submit created pending cards: %+v", cards)
+				t.Fatalf("rejected closed-issue submit created pending cards: %+v", cards)
 			}
 		})
 	}
@@ -1427,44 +1427,44 @@ func TestAcceptanceContractValidationRejected(t *testing.T) {
 		spec acceptanceRejectionSpec
 	}{
 		{
-			name: "MissingRequirementId",
+			name: "MissingIssueId",
 			spec: acceptanceRejectionSpec{
 				actorID: f.leaderAID, args: map[string]any{"summary": "x"},
-				wantCode: shared.CodeBadArg, wantMessage: "requirementId is required",
+				wantCode: shared.CodeBadArg, wantMessage: "issueId is required",
 			},
 		},
 		{
-			name: "BlankRequirementId",
+			name: "BlankIssueId",
 			spec: acceptanceRejectionSpec{
-				actorID: f.leaderAID, args: map[string]any{"requirementId": " \t ", "summary": "x"},
-				wantCode: shared.CodeBadArg, wantMessage: "requirementId is required",
+				actorID: f.leaderAID, args: map[string]any{"issueId": " \t ", "summary": "x"},
+				wantCode: shared.CodeBadArg, wantMessage: "issueId is required",
 			},
 		},
 		{
 			name: "MissingSummary",
 			spec: acceptanceRejectionSpec{
-				actorID: f.leaderAID, args: map[string]any{"requirementId": f.reqOwnedID},
+				actorID: f.leaderAID, args: map[string]any{"issueId": f.reqOwnedID},
 				wantCode: shared.CodeBadArg, wantMessage: "summary is required",
 			},
 		},
 		{
 			name: "BlankSummary",
 			spec: acceptanceRejectionSpec{
-				actorID: f.leaderAID, args: map[string]any{"requirementId": f.reqOwnedID, "summary": " \n\t "},
+				actorID: f.leaderAID, args: map[string]any{"issueId": f.reqOwnedID, "summary": " \n\t "},
 				wantCode: shared.CodeBadArg, wantMessage: "summary is required",
 			},
 		},
 		{
-			name: "UnknownRequirement",
+			name: "UnknownIssue",
 			spec: acceptanceRejectionSpec{
-				actorID: f.leaderAID, args: map[string]any{"requirementId": "req_missing_acceptance_contract", "summary": "x"},
-				wantCode: shared.CodeNotFound, wantMessage: "requirement not found",
+				actorID: f.leaderAID, args: map[string]any{"issueId": "iss_missing_acceptance_contract", "summary": "x"},
+				wantCode: shared.CodeNotFound, wantMessage: "issue not found",
 			},
 		},
 		{
 			name: "UnknownAgent",
 			spec: acceptanceRejectionSpec{
-				actorID: "ag_missing_acceptance_contract", args: map[string]any{"requirementId": f.reqOwnedID, "summary": "x"},
+				actorID: "ag_missing_acceptance_contract", args: map[string]any{"issueId": f.reqOwnedID, "summary": "x"},
 				wantCode: shared.CodeUnauthorized, wantMessage: "agent not found for token",
 			},
 		},
@@ -1478,7 +1478,7 @@ func TestAcceptanceContractValidationRejected(t *testing.T) {
 }
 
 // TestAcceptanceContractResubmissionAdvancesRound pins CR-004 / current
-// multi-round behavior: while a previous acceptance is pending (requirement
+// multi-round behavior: while a previous acceptance is pending (issue
 // `accepting`), the owner may submit again; a new room + card are created with
 // the next round, both cards stay pending, and prior acceptance/room rows remain.
 func TestAcceptanceContractResubmissionAdvancesRound(t *testing.T) {
@@ -1494,7 +1494,7 @@ func TestAcceptanceContractResubmissionAdvancesRound(t *testing.T) {
 		t.Fatalf("pending cards after round 1 = %+v, want only %s", cards, first.cardID)
 	}
 
-	// Same requirement set: the pending card is updated in place (round 2),
+	// Same issue set: the pending card is updated in place (round 2),
 	// not duplicated.
 	secondOut, toolErr := f.env.callTool(f.leaderAID, "acceptance_submit", acceptanceContractInput{
 		summary:  "第二轮验收提交（补充证据）",
@@ -1523,20 +1523,20 @@ func TestAcceptanceContractResubmissionAdvancesRound(t *testing.T) {
 	if err != nil || !found || acc.Status != shared.AcceptanceSubmitted || acc.Round != 2 {
 		t.Fatalf("updated acceptance = %+v found=%v err=%v, want submitted round 2", acc, found, err)
 	}
-	req, found, err := f.env.store.GetRequirement(f.ctx, f.reqOwnedID)
-	if err != nil || !found || req.Status != shared.RequirementAccepting || req.AcceptanceRound != 2 {
-		t.Fatalf("requirement after resubmission = %+v found=%v err=%v, want accepting round 2", req, found, err)
+	req, found, err := f.env.store.GetIssue(f.ctx, f.reqOwnedID)
+	if err != nil || !found || req.Status != shared.IssueAccepting || req.AcceptanceRound != 2 {
+		t.Fatalf("issue after resubmission = %+v found=%v err=%v, want accepting round 2", req, found, err)
 	}
 }
 
 // TestAcceptanceContractTransactionFailureRollsBack injects a plain write error
-// at each stage of the acceptance transaction (acceptance row, requirement
+// at each stage of the acceptance transaction (acceptance row, issue
 // update, audit row) and proves:
 //   - the error surfaces as INTERNAL through the tool entry;
 //   - the write trace shows earlier writes ran inside the transaction before the
 //     injected failure (so rollback, not "never wrote", is what protects data);
 //   - every user table is unchanged, no success events/sends occurred, and the
-//     requirement still round 0/open;
+//     issue still round 0/open;
 //   - a retry after rollback succeeds cleanly as round 1.
 func TestAcceptanceContractTransactionFailureRollsBack(t *testing.T) {
 	stages := []struct {
@@ -1550,14 +1550,14 @@ func TestAcceptanceContractTransactionFailureRollsBack(t *testing.T) {
 			wantTrace: []string{"InsertMessage", "InsertAcceptance"},
 		},
 		{
-			name:      "UpdateRequirement",
-			failAt:    "UpdateRequirement",
-			wantTrace: []string{"InsertMessage", "InsertAcceptance", "UpdateRequirement"},
+			name:      "UpdateIssue",
+			failAt:    "UpdateIssue",
+			wantTrace: []string{"InsertMessage", "InsertAcceptance", "UpdateIssue"},
 		},
 		{
 			name:      "InsertAuditEntry",
 			failAt:    "InsertAuditEntry",
-			wantTrace: []string{"InsertMessage", "InsertAcceptance", "UpdateRequirement", "InsertAuditEntry"},
+			wantTrace: []string{"InsertMessage", "InsertAcceptance", "UpdateIssue", "InsertAuditEntry"},
 		},
 	}
 	for _, stage := range stages {
@@ -1570,9 +1570,9 @@ func TestAcceptanceContractTransactionFailureRollsBack(t *testing.T) {
 				howVerified: "injected failure at " + stage.failAt,
 				evidence:    []string{"cmd:rollback-contract"},
 			}
-			reqBefore, found, err := f.env.store.GetRequirement(f.ctx, f.reqOwnedID)
-			if err != nil || !found || reqBefore.Status != shared.RequirementOpen || reqBefore.AcceptanceRound != 0 {
-				t.Fatalf("pre-failure requirement = %+v found=%v err=%v", reqBefore, found, err)
+			reqBefore, found, err := f.env.store.GetIssue(f.ctx, f.reqOwnedID)
+			if err != nil || !found || reqBefore.Status != shared.IssueOpen || reqBefore.AcceptanceRound != 0 {
+				t.Fatalf("pre-failure issue = %+v found=%v err=%v", reqBefore, found, err)
 			}
 
 			snapBefore := acceptanceSnapshotDB(t, f.env.db)
@@ -1610,9 +1610,9 @@ func TestAcceptanceContractTransactionFailureRollsBack(t *testing.T) {
 			// Full rollback: no residual rows in any user table.
 			acceptanceRequireNoDBChanges(t, snapBefore, acceptanceSnapshotDB(t, f.env.db))
 
-			reqAfter, found, err := f.env.store.GetRequirement(f.ctx, f.reqOwnedID)
+			reqAfter, found, err := f.env.store.GetIssue(f.ctx, f.reqOwnedID)
 			if err != nil || !found || !reflect.DeepEqual(reqAfter, reqBefore) {
-				t.Fatalf("requirement after rolled-back tx = %+v found=%v err=%v, want unchanged %+v", reqAfter, found, err, reqBefore)
+				t.Fatalf("issue after rolled-back tx = %+v found=%v err=%v, want unchanged %+v", reqAfter, found, err, reqBefore)
 			}
 			if cards := f.env.pendingCards(f.leaderAID); len(cards) != 0 {
 				t.Fatalf("rolled-back tx left pending cards: %+v", cards)
@@ -1622,7 +1622,7 @@ func TestAcceptanceContractTransactionFailureRollsBack(t *testing.T) {
 			f.assertNoRuntimeSends(t)
 
 			// The env remains usable: retry after rollback succeeds as round 1,
-			// so neither the requirement round nor DB/id state was poisoned.
+			// so neither the issue round nor DB/id state was poisoned.
 			acceptanceSubmitAndVerifySuccess(t, f, f.leaderAID, f.reqOwnedID, in, 1, f.leaderAID)
 		})
 	}

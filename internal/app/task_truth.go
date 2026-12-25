@@ -36,8 +36,8 @@ func decorateTaskRecord(reqStatus string, task shared.Task, owners map[string]sh
 }
 
 // decorateTask fills the derived task-truth flags for one task given its
-// requirement. Callers that already loaded the tasks' requirement pass it in.
-func (a *App) decorateTask(ctx context.Context, q ports.Queries, req shared.Requirement, task shared.Task) (shared.Task, error) {
+// issue. Callers that already loaded the tasks' issue pass it in.
+func (a *App) decorateTask(ctx context.Context, q ports.Queries, req shared.Issue, task shared.Task) (shared.Task, error) {
 	owners := map[string]shared.Agent{}
 	if task.OwnerAgentID != "" {
 		ag, found, err := q.GetAgent(ctx, task.OwnerAgentID)
@@ -51,8 +51,8 @@ func (a *App) decorateTask(ctx context.Context, q ports.Queries, req shared.Requ
 	return decorateTaskRecord(req.Status, task, owners), nil
 }
 
-// decorateTasks fills task-truth flags for a requirement's tasks.
-func (a *App) decorateTasks(ctx context.Context, q ports.Queries, req shared.Requirement, tasks []shared.Task) ([]shared.Task, error) {
+// decorateTasks fills task-truth flags for an issue's tasks.
+func (a *App) decorateTasks(ctx context.Context, q ports.Queries, req shared.Issue, tasks []shared.Task) ([]shared.Task, error) {
 	if len(tasks) == 0 {
 		return tasks, nil
 	}
@@ -68,10 +68,10 @@ func (a *App) decorateTasks(ctx context.Context, q ports.Queries, req shared.Req
 }
 
 // decorateTaskByID fills task-truth flags for one task, loading its
-// requirement status and owner agent when the caller has not loaded them.
+// issue status and owner agent when the caller has not loaded them.
 func (a *App) decorateTaskByID(ctx context.Context, q ports.Queries, task shared.Task) (shared.Task, error) {
 	status := ""
-	if req, found, err := q.GetRequirement(ctx, task.RequirementID); err != nil {
+	if req, found, err := q.GetIssue(ctx, task.IssueID); err != nil {
 		return shared.Task{}, err
 	} else if found {
 		status = req.Status
@@ -87,9 +87,9 @@ func (a *App) decorateTaskByID(ctx context.Context, q ports.Queries, task shared
 	return decorateTaskRecord(status, task, owners), nil
 }
 
-// decorateTaskListAcrossRequirements fills task-truth flags for tasks that
-// may belong to different requirements (Boss ?assigneeAgentId= list).
-func (a *App) decorateTaskListAcrossRequirements(ctx context.Context, q ports.Queries, tasks []shared.Task) ([]shared.Task, error) {
+// decorateTaskListAcrossIssues fills task-truth flags for tasks that
+// may belong to different issues (Boss ?assigneeAgentId= list).
+func (a *App) decorateTaskListAcrossIssues(ctx context.Context, q ports.Queries, tasks []shared.Task) ([]shared.Task, error) {
 	if len(tasks) == 0 {
 		return tasks, nil
 	}
@@ -100,14 +100,14 @@ func (a *App) decorateTaskListAcrossRequirements(ctx context.Context, q ports.Qu
 	reqStatus := map[string]string{}
 	out := make([]shared.Task, len(tasks))
 	for i, task := range tasks {
-		status, cached := reqStatus[task.RequirementID]
+		status, cached := reqStatus[task.IssueID]
 		if !cached {
-			if req, found, rerr := q.GetRequirement(ctx, task.RequirementID); rerr != nil {
+			if req, found, rerr := q.GetIssue(ctx, task.IssueID); rerr != nil {
 				return nil, rerr
 			} else if found {
 				status = req.Status
 			}
-			reqStatus[task.RequirementID] = status
+			reqStatus[task.IssueID] = status
 		}
 		out[i] = decorateTaskRecord(status, task, owners)
 	}
@@ -124,7 +124,7 @@ func (a *App) BossFlaggedTasks(ctx context.Context) ([]shared.Task, error) {
 	}
 	out := []shared.Task{}
 	for _, project := range projects {
-		reqs, rerr := a.store.ListRequirements(ctx, project.ID)
+		reqs, rerr := a.store.ListIssues(ctx, project.ID)
 		if rerr != nil {
 			return nil, internal(rerr)
 		}
@@ -149,23 +149,23 @@ func (a *App) BossFlaggedTasks(ctx context.Context) ([]shared.Task, error) {
 
 // ----- explicit audited task reconciliation -----
 
-// BossReconcileRequirementTasks implements POST
-// /api/v1/requirements/{id}/tasks/reconcile. It is the explicit audited path
+// BossReconcileIssueTasks implements POST
+// /api/v1/issues/{id}/tasks/reconcile. It is the explicit audited path
 // to clean legacy/stale task rows without silently rewriting history on read:
-//   - accepted/closed requirement: open linked tasks converge to done;
-//   - cancelled requirement: open linked tasks converge to cancelled;
+//   - accepted/closed issue: open linked tasks converge to done;
+//   - cancelled issue: open linked tasks converge to cancelled;
 //   - otherwise: only stale in_progress tasks (unowned or owner not runnable)
 //     reset to backlog (nobody is working them; inFlight becomes false).
 //
 // Every non-dry-run call requires a reason and writes a
-// requirement.tasks.reconcile audit row plus one task.status row per changed
+// issue.tasks.reconcile audit row plus one task.status row per changed
 // task (detail.auto=true, detail.source="reconcile"). dryRun plans without
-// writing. No requirement owner/title/acceptance or task owner/history is
+// writing. No issue owner/title/acceptance or task owner/history is
 // changed, and no agent is started/reassigned.
-func (a *App) BossReconcileRequirementTasks(ctx context.Context, requirementID string, in shared.TaskReconcileInput) (shared.TaskReconcileResult, error) {
-	reqID := strings.TrimSpace(requirementID)
+func (a *App) BossReconcileIssueTasks(ctx context.Context, issueID string, in shared.TaskReconcileInput) (shared.TaskReconcileResult, error) {
+	reqID := strings.TrimSpace(issueID)
 	if reqID == "" {
-		return shared.TaskReconcileResult{}, shared.BadArg("requirement id is required")
+		return shared.TaskReconcileResult{}, shared.BadArg("issue id is required")
 	}
 	reason := strings.TrimSpace(in.Reason)
 	if len(reason) > 2000 {
@@ -178,7 +178,7 @@ func (a *App) BossReconcileRequirementTasks(ctx context.Context, requirementID s
 
 	now := nowString()
 	var (
-		req     shared.Requirement
+		req     shared.Issue
 		tasks   []shared.Task
 		changes []shared.TaskReconcileChange
 	)
@@ -187,12 +187,12 @@ func (a *App) BossReconcileRequirementTasks(ctx context.Context, requirementID s
 			found bool
 			gerr  error
 		)
-		req, found, gerr = q.GetRequirement(ctx, reqID)
+		req, found, gerr = q.GetIssue(ctx, reqID)
 		if gerr != nil {
 			return gerr
 		}
 		if !found {
-			return shared.NotFound("requirement not found")
+			return shared.NotFound("issue not found")
 		}
 		tasks, gerr = q.ListTasks(ctx, reqID)
 		if gerr != nil {
@@ -227,7 +227,7 @@ func (a *App) BossReconcileRequirementTasks(ctx context.Context, requirementID s
 			why := ""
 			if target != "" {
 				to = target
-				why = "requirement " + req.Status + ": converge open task to " + target
+				why = "issue " + req.Status + ": converge open task to " + target
 			} else if from == shared.TaskInProgress {
 				owner, ownerFound, oerr := getOwner(task.OwnerAgentID)
 				if oerr != nil {
@@ -254,7 +254,7 @@ func (a *App) BossReconcileRequirementTasks(ctx context.Context, requirementID s
 			}
 			if aerr := a.auditWith(ctx, q, shared.BossMemberID, "task.status", task.ID, "", "", map[string]any{
 				"status": to, "fromStatus": from, "reason": why, "auto": true, "source": "reconcile",
-				"requirementId": req.ID, "requirementStatus": req.Status,
+				"issueId": req.ID, "issueStatus": req.Status,
 			}); aerr != nil {
 				return aerr
 			}
@@ -263,8 +263,8 @@ func (a *App) BossReconcileRequirementTasks(ctx context.Context, requirementID s
 		if in.DryRun {
 			return nil
 		}
-		return a.auditWith(ctx, q, shared.BossMemberID, "requirement.tasks.reconcile", req.ID, "", "", map[string]any{
-			"requirementId": req.ID, "requirementStatus": req.Status, "reason": reason,
+		return a.auditWith(ctx, q, shared.BossMemberID, "issue.tasks.reconcile", req.ID, "", "", map[string]any{
+			"issueId": req.ID, "issueStatus": req.Status, "reason": reason,
 			"changes": changes, "changedCount": len(changes), "dryRun": false,
 			"autoRestart": false, "autoReassign": false,
 		})
@@ -275,7 +275,7 @@ func (a *App) BossReconcileRequirementTasks(ctx context.Context, requirementID s
 		}
 		return shared.TaskReconcileResult{}, internal(err)
 	}
-	decoratedReq, derr := a.decorateStoredRequirement(ctx, req)
+	decoratedReq, derr := a.decorateStoredIssue(ctx, req)
 	if derr != nil {
 		return shared.TaskReconcileResult{}, internal(derr)
 	}
@@ -284,20 +284,20 @@ func (a *App) BossReconcileRequirementTasks(ctx context.Context, requirementID s
 		return shared.TaskReconcileResult{}, internal(derr)
 	}
 	return shared.TaskReconcileResult{
-		Requirement: decoratedReq,
-		Tasks:       decoratedTasks,
-		Changed:     changes,
-		DryRun:      in.DryRun,
+		Issue:   decoratedReq,
+		Tasks:   decoratedTasks,
+		Changed: changes,
+		DryRun:  in.DryRun,
 	}, nil
 }
 
-// convergeRequirementTasksTx converges open linked tasks to the terminal task
+// convergeIssueTasksTx converges open linked tasks to the terminal task
 // status implied by req.Status inside an open transaction (acceptance
-// approved, requirement cancelled). It writes one task.status audit row per
+// approved, issue cancelled). It writes one task.status audit row per
 // changed task (detail.auto=true, detail.source=source) and a summary
-// requirement.tasks.converged row when anything changed. Nothing happens for
-// non-terminal requirement statuses (e.g. rejection reopens for rework).
-func (a *App) convergeRequirementTasksTx(ctx context.Context, q ports.Queries, req shared.Requirement, actorID, source, now string) ([]shared.TaskReconcileChange, error) {
+// issue.tasks.converged row when anything changed. Nothing happens for
+// non-terminal issue statuses (e.g. rejection reopens for rework).
+func (a *App) convergeIssueTasksTx(ctx context.Context, q ports.Queries, req shared.Issue, actorID, source, now string) ([]shared.TaskReconcileChange, error) {
 	target := work.ConvergenceTarget(req.Status)
 	if target == "" {
 		return nil, nil
@@ -317,20 +317,20 @@ func (a *App) convergeRequirementTasksTx(ctx context.Context, q ports.Queries, r
 		if err := q.UpdateTask(ctx, task); err != nil {
 			return nil, err
 		}
-		why := "requirement " + req.Status + ": converge open task to " + target
+		why := "issue " + req.Status + ": converge open task to " + target
 		changes = append(changes, shared.TaskReconcileChange{
 			TaskID: task.ID, Title: task.Title, From: from, To: target, Reason: why,
 		})
 		if err := a.auditWith(ctx, q, actorID, "task.status", task.ID, "", "", map[string]any{
 			"status": target, "fromStatus": from, "reason": why, "auto": true, "source": source,
-			"requirementId": req.ID, "requirementStatus": req.Status,
+			"issueId": req.ID, "issueStatus": req.Status,
 		}); err != nil {
 			return nil, err
 		}
 	}
 	if len(changes) > 0 {
-		if err := a.auditWith(ctx, q, actorID, "requirement.tasks.converged", req.ID, "", "", map[string]any{
-			"requirementId": req.ID, "requirementStatus": req.Status, "toStatus": target,
+		if err := a.auditWith(ctx, q, actorID, "issue.tasks.converged", req.ID, "", "", map[string]any{
+			"issueId": req.ID, "issueStatus": req.Status, "toStatus": target,
 			"changes": changes, "changedCount": len(changes), "source": source, "auto": true,
 		}); err != nil {
 			return nil, err
@@ -357,7 +357,7 @@ func taskOwnerRunnableError(ownerID, ownerName string, owner shared.Agent, found
 		}
 	}
 	msg := "task owner is not runnable: " + ownerName + " (" + ownerID + ") is " + owner.Status
-	hint := "task was not assigned: start/wake " + ownerName + " first (Secretary/Boss `agent_start` or UI), then retry task_assign, or assign to another runnable niuma (idle/running/starting/stalled); no auto-restart or auto-reassign was attempted"
+	hint := "task was not assigned: start/wake " + ownerName + " first (CoS/Boss `agent_start` or UI), then retry task_assign, or assign to another runnable niuma (idle/running/starting/stalled); no auto-restart or auto-reassign was attempted"
 	return &shared.Error{
 		Code:    shared.CodeConflict,
 		Message: msg,
@@ -371,12 +371,12 @@ func taskOwnerRunnableError(ownerID, ownerName string, owner shared.Agent, found
 
 // rejectTaskOwner writes the audited rejection + log for a non-runnable task
 // owner target and returns the structured error to the caller. target is the
-// task id (or requirement id for a rejected task_create). source identifies
+// task id (or issue id for a rejected task_create). source identifies
 // the tool (task_assign/task_update/task_create).
-func (a *App) rejectTaskOwner(ctx context.Context, actorID, target, taskID, requirementID, ownerID string, owner shared.Agent, found bool, source string) *shared.Error {
+func (a *App) rejectTaskOwner(ctx context.Context, actorID, target, taskID, issueID, ownerID string, owner shared.Agent, found bool, source string) *shared.Error {
 	err := taskOwnerRunnableError(ownerID, owner.Name, owner, found)
 	detail := map[string]any{
-		"taskId": taskID, "requirementId": requirementID, "ownerAgentId": ownerID,
+		"taskId": taskID, "issueId": issueID, "ownerAgentId": ownerID,
 		"runnable": false, "assigned": false, "reason": err.Message, "errorCode": err.Code,
 		"source": source, "autoRestart": false, "autoReassign": false,
 	}
@@ -388,7 +388,7 @@ func (a *App) rejectTaskOwner(ctx context.Context, actorID, target, taskID, requ
 	}
 	a.audit(ctx, a.store, actorID, "task.assign.rejected", target, detail)
 	a.log.Warn("task assignment rejected: owner not runnable",
-		"actorId", actorID, "source", source, "taskId", taskID, "requirementId", requirementID,
+		"actorId", actorID, "source", source, "taskId", taskID, "issueId", issueID,
 		"ownerAgentId", ownerID, "ownerStatus", detail["ownerStatus"], "reason", err.Message)
 	return err
 }

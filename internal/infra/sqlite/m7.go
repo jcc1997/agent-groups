@@ -103,19 +103,19 @@ func (c *conn) CountAuditEntries(ctx context.Context, action, target, since stri
 
 // ----- meetings (M7: creator + participants, global list) -----
 
-const meetingColumns = `id, room_id, title, agenda, created_by, project_id, requirement_id, status, created_at, confirmed_at, confirmed_by, closed_at, closed_by, minutes, decisions, unresolved`
+const meetingColumns = `id, room_id, title, agenda, created_by, project_id, issue_id, status, created_at, confirmed_at, confirmed_by, closed_at, closed_by, minutes, decisions, unresolved`
 
 func scanMeeting(row scanner) (shared.Meeting, error) {
 	var m shared.Meeting
-	var roomID, projectID, requirementID, confirmedAt, confirmedBy, closedAt, closedBy sql.NullString
-	err := row.Scan(&m.ID, &roomID, &m.Title, &m.Agenda, &m.CreatedBy, &projectID, &requirementID,
+	var roomID, projectID, issueID, confirmedAt, confirmedBy, closedAt, closedBy sql.NullString
+	err := row.Scan(&m.ID, &roomID, &m.Title, &m.Agenda, &m.CreatedBy, &projectID, &issueID,
 		&m.Status, &m.CreatedAt, &confirmedAt, &confirmedBy, &closedAt, &closedBy, &m.Minutes, &m.Decisions, &m.Unresolved)
 	if err != nil {
 		return m, err
 	}
 	m.RoomID = nullString(roomID)
 	m.ProjectID = nullString(projectID)
-	m.RequirementID = nullString(requirementID)
+	m.IssueID = nullString(issueID)
 	m.ConfirmedAt = nullString(confirmedAt)
 	m.ConfirmedBy = nullString(confirmedBy)
 	m.ClosedAt = nullString(closedAt)
@@ -134,9 +134,9 @@ func (c *conn) CreateMeeting(ctx context.Context, m shared.Meeting) error {
 		m.Unresolved = "[]"
 	}
 	_, err := c.exec(ctx,
-		`INSERT INTO meetings (id, room_id, title, agenda, created_by, project_id, requirement_id, status, created_at, confirmed_at, confirmed_by, closed_at, closed_by, minutes, decisions, unresolved)
+		`INSERT INTO meetings (id, room_id, title, agenda, created_by, project_id, issue_id, status, created_at, confirmed_at, confirmed_by, closed_at, closed_by, minutes, decisions, unresolved)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, nullable(m.RoomID), m.Title, m.Agenda, m.CreatedBy, nullable(m.ProjectID), nullable(m.RequirementID),
+		m.ID, nullable(m.RoomID), m.Title, m.Agenda, m.CreatedBy, nullable(m.ProjectID), nullable(m.IssueID),
 		m.Status, m.CreatedAt, nullable(m.ConfirmedAt), nullable(m.ConfirmedBy), nullable(m.ClosedAt), nullable(m.ClosedBy),
 		m.Minutes, m.Decisions, m.Unresolved)
 	return err
@@ -204,10 +204,10 @@ func (c *conn) UpdateMeeting(ctx context.Context, m shared.Meeting) error {
 		m.Unresolved = "[]"
 	}
 	_, err := c.exec(ctx,
-		`UPDATE meetings SET room_id = ?, title = ?, agenda = ?, created_by = ?, project_id = ?, requirement_id = ?,
+		`UPDATE meetings SET room_id = ?, title = ?, agenda = ?, created_by = ?, project_id = ?, issue_id = ?,
 		   status = ?, confirmed_at = ?, confirmed_by = ?, closed_at = ?, closed_by = ?, minutes = ?, decisions = ?, unresolved = ?
 		 WHERE id = ?`,
-		nullable(m.RoomID), m.Title, m.Agenda, m.CreatedBy, nullable(m.ProjectID), nullable(m.RequirementID),
+		nullable(m.RoomID), m.Title, m.Agenda, m.CreatedBy, nullable(m.ProjectID), nullable(m.IssueID),
 		m.Status, nullable(m.ConfirmedAt), nullable(m.ConfirmedBy), nullable(m.ClosedAt), nullable(m.ClosedBy),
 		m.Minutes, m.Decisions, m.Unresolved, m.ID)
 	return err
@@ -217,7 +217,7 @@ func (c *conn) ListMeetingParticipants(ctx context.Context, meetingID string) ([
 	rows, err := c.query(ctx,
 		`SELECT meeting_id, member_id, role, pre_meeting_site_id, joined_at FROM meeting_participants
 		 WHERE meeting_id = ?
-		 ORDER BY CASE role WHEN 'boss' THEN 0 WHEN 'secretary' THEN 1 ELSE 2 END, joined_at, member_id`, meetingID)
+		 ORDER BY CASE role WHEN 'boss' THEN 0 WHEN 'cos' THEN 1 ELSE 2 END, joined_at, member_id`, meetingID)
 	if err != nil {
 		return nil, err
 	}

@@ -455,7 +455,7 @@ func TestApprovalCardAndBossDecision(t *testing.T) {
 	}
 }
 
-func TestAcceptanceFlowClosesRequirementAndRoom(t *testing.T) {
+func TestAcceptanceFlowClosesIssueAndRoom(t *testing.T) {
 	env := newTestEnv(t)
 	agentID, mcpToken, _ := env.createLeader("周", "dsh", "")
 	if status, body := env.do(http.MethodPost, "/api/v1/agents/"+agentID+"/start", env.boss, nil); status != http.StatusOK {
@@ -468,16 +468,16 @@ func TestAcceptanceFlowClosesRequirementAndRoom(t *testing.T) {
 	}
 	projectID := projData.(map[string]any)["id"].(string)
 
-	reqData, errPayload := env.toolData(mcpToken, "requirement_create", map[string]any{
+	reqData, errPayload := env.toolData(mcpToken, "issue_create", map[string]any{
 		"projectId": projectID, "title": "登录改造", "acceptance": "可以登录",
 	})
 	if errPayload != nil {
-		t.Fatalf("requirement_create error: %v", errPayload)
+		t.Fatalf("issue_create error: %v", errPayload)
 	}
-	requirementID := reqData.(map[string]any)["id"].(string)
+	issueID := reqData.(map[string]any)["id"].(string)
 
 	taskData, errPayload := env.toolData(mcpToken, "task_create", map[string]any{
-		"requirementId": requirementID, "title": "实现登录", "branch": "feat/login",
+		"issueId": issueID, "title": "实现登录", "branch": "feat/login",
 	})
 	if errPayload != nil {
 		t.Fatalf("task_create error: %v", errPayload)
@@ -491,11 +491,11 @@ func TestAcceptanceFlowClosesRequirementAndRoom(t *testing.T) {
 	}
 
 	accData, errPayload := env.toolData(mcpToken, "acceptance_submit", map[string]any{
-		"requirementId": requirementID,
-		"branch":        "feat/login",
-		"summary":       "完成登录改造",
-		"howVerified":   "go test ./...",
-		"evidence":      []string{"commit:abc123"},
+		"issueId":     issueID,
+		"branch":      "feat/login",
+		"summary":     "完成登录改造",
+		"howVerified": "go test ./...",
+		"evidence":    []string{"commit:abc123"},
 	})
 	if errPayload != nil {
 		t.Fatalf("acceptance_submit error: %v", errPayload)
@@ -533,18 +533,18 @@ func TestAcceptanceFlowClosesRequirementAndRoom(t *testing.T) {
 		t.Fatalf("acceptance decision status = %d body=%v", status, decBody)
 	}
 
-	// Leader room stays open, requirement accepted, card derived status approved.
+	// Leader room stays open, issue accepted, card derived status approved.
 	_, roomBody := env.do(http.MethodGet, "/api/v1/rooms/"+acceptanceRoomID, env.boss, nil)
 	if roomStatus := roomBody["data"].(map[string]any)["room"].(map[string]any)["status"]; roomStatus != shared.RoomOpen {
 		t.Fatalf("leader room status = %v, want open", roomStatus)
 	}
-	reqRead, errPayload := env.toolData(mcpToken, "requirement_read", map[string]any{"requirementId": requirementID})
+	reqRead, errPayload := env.toolData(mcpToken, "issue_read", map[string]any{"issueId": issueID})
 	if errPayload != nil {
-		t.Fatalf("requirement_read error: %v", errPayload)
+		t.Fatalf("issue_read error: %v", errPayload)
 	}
-	reqObj := reqRead.(map[string]any)["requirement"].(map[string]any)
-	if reqObj["status"] != shared.RequirementAccepted {
-		t.Fatalf("requirement status = %v", reqObj["status"])
+	reqObj := reqRead.(map[string]any)["issue"].(map[string]any)
+	if reqObj["status"] != shared.IssueAccepted {
+		t.Fatalf("issue status = %v", reqObj["status"])
 	}
 	_, msgBody = env.do(http.MethodGet, "/api/v1/rooms/"+acceptanceRoomID+"/messages?afterSeq=0", env.boss, nil)
 	for _, raw := range msgBody["data"].(map[string]any)["messages"].([]any) {
@@ -648,15 +648,15 @@ func TestM4BossReadAPIsSettingsAndTokenRotate(t *testing.T) {
 		t.Fatalf("project_create: %v", errPayload)
 	}
 	projectID := projData.(map[string]any)["id"].(string)
-	reqData, errPayload := env.toolData(mcpToken, "requirement_create", map[string]any{
-		"projectId": projectID, "title": "需求A",
+	reqData, errPayload := env.toolData(mcpToken, "issue_create", map[string]any{
+		"projectId": projectID, "title": "issue A",
 	})
 	if errPayload != nil {
-		t.Fatalf("requirement_create: %v", errPayload)
+		t.Fatalf("issue_create: %v", errPayload)
 	}
-	requirementID := reqData.(map[string]any)["id"].(string)
+	issueID := reqData.(map[string]any)["id"].(string)
 	taskData, errPayload := env.toolData(mcpToken, "task_create", map[string]any{
-		"requirementId": requirementID, "title": "任务A",
+		"issueId": issueID, "title": "任务A",
 	})
 	if errPayload != nil {
 		t.Fatalf("task_create: %v", errPayload)
@@ -672,18 +672,18 @@ func TestM4BossReadAPIsSettingsAndTokenRotate(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("project detail = %d %v", status, body)
 	}
-	if got := len(body["data"].(map[string]any)["requirements"].([]any)); got != 1 {
-		t.Fatalf("project requirements = %d", got)
+	if got := len(body["data"].(map[string]any)["issues"].([]any)); got != 1 {
+		t.Fatalf("project issues = %d", got)
 	}
-	status, body = env.do(http.MethodGet, "/api/v1/requirements?projectId="+projectID, env.boss, nil)
-	if status != http.StatusOK || len(body["data"].(map[string]any)["requirements"].([]any)) != 1 {
-		t.Fatalf("requirements = %d %v", status, body)
+	status, body = env.do(http.MethodGet, "/api/v1/issues?projectId="+projectID, env.boss, nil)
+	if status != http.StatusOK || len(body["data"].(map[string]any)["issues"].([]any)) != 1 {
+		t.Fatalf("issues = %d %v", status, body)
 	}
-	status, body = env.do(http.MethodGet, "/api/v1/requirements/"+requirementID, env.boss, nil)
+	status, body = env.do(http.MethodGet, "/api/v1/issues/"+issueID, env.boss, nil)
 	if status != http.StatusOK || len(body["data"].(map[string]any)["tasks"].([]any)) != 1 {
-		t.Fatalf("requirement detail = %d %v", status, body)
+		t.Fatalf("issue detail = %d %v", status, body)
 	}
-	status, body = env.do(http.MethodGet, "/api/v1/tasks?requirementId="+requirementID, env.boss, nil)
+	status, body = env.do(http.MethodGet, "/api/v1/tasks?issueId="+issueID, env.boss, nil)
 	if status != http.StatusOK || len(body["data"].(map[string]any)["tasks"].([]any)) != 1 {
 		t.Fatalf("tasks = %d %v", status, body)
 	}
@@ -692,7 +692,7 @@ func TestM4BossReadAPIsSettingsAndTokenRotate(t *testing.T) {
 		t.Fatalf("task = %d %v", status, body)
 	}
 	if status, _ := env.do(http.MethodGet, "/api/v1/tasks", env.boss, nil); status != http.StatusBadRequest {
-		t.Fatalf("tasks without requirementId = %d, want 400", status)
+		t.Fatalf("tasks without issueId = %d, want 400", status)
 	}
 
 	// Knowledge tree/file (content truth is markdown on disk).
@@ -813,25 +813,25 @@ func TestBossBoardReadAPI(t *testing.T) {
 		t.Fatalf("project_create: %v", errPayload)
 	}
 	projectID := proj.(map[string]any)["id"].(string)
-	req, errPayload := env.toolData(mcpToken, "requirement_create", map[string]any{
-		"projectId": projectID, "title": "白板需求",
+	req, errPayload := env.toolData(mcpToken, "issue_create", map[string]any{
+		"projectId": projectID, "title": "白板 issue",
 	})
 	if errPayload != nil {
-		t.Fatalf("requirement_create: %v", errPayload)
+		t.Fatalf("issue_create: %v", errPayload)
 	}
-	requirementID := req.(map[string]any)["id"].(string)
+	issueID := req.(map[string]any)["id"].(string)
 	if _, errPayload := env.toolData(mcpToken, "block_insert", map[string]any{
-		"requirementId": requirementID, "pageId": "main", "text": "白板第一块",
+		"issueId": issueID, "pageId": "main", "text": "白板第一块",
 	}); errPayload != nil {
 		t.Fatalf("block_insert: %v", errPayload)
 	}
 
-	status, body := env.do(http.MethodGet, "/api/v1/boards/"+requirementID, env.boss, nil)
+	status, body := env.do(http.MethodGet, "/api/v1/boards/"+issueID, env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("board read = %d %v", status, body)
 	}
 	board := body["data"].(map[string]any)
-	if board["requirementId"] != requirementID || board["readOnly"] != true {
+	if board["issueId"] != issueID || board["readOnly"] != true {
 		t.Fatalf("board = %v", board)
 	}
 	pages := board["pages"].([]any)
@@ -847,18 +847,18 @@ func TestBossBoardReadAPI(t *testing.T) {
 		t.Fatalf("board block = %v", block)
 	}
 	// Markdown truth source exists on disk.
-	boardPath := filepath.Join(env.dir, "projects", projectID, "requirements", requirementID, "board", "main.md")
+	boardPath := filepath.Join(env.dir, "projects", projectID, "issues", issueID, "board", "main.md")
 	if _, err := os.Stat(boardPath); err != nil {
 		t.Fatalf("board markdown missing: %v", err)
 	}
-	if status, _ := env.do(http.MethodGet, "/api/v1/boards/req_missing", env.boss, nil); status != http.StatusNotFound {
+	if status, _ := env.do(http.MethodGet, "/api/v1/boards/iss_missing", env.boss, nil); status != http.StatusNotFound {
 		t.Fatalf("missing board status = %d, want 404", status)
 	}
 }
 
 // TestAgentLifecycleAdminEndpoints pins the M7 control-plane endpoints:
 // restart / reset-session / delete (soft archive + token revocation) and the
-// secretary's undeletable singleton rule.
+// cos's undeletable singleton rule.
 func TestAgentLifecycleAdminEndpoints(t *testing.T) {
 	env := newTestEnv(t)
 	agentID, mcpToken, _ := env.createLeader("周", "fake", "")
@@ -906,23 +906,23 @@ func TestAgentLifecycleAdminEndpoints(t *testing.T) {
 		t.Fatalf("delete missing agent = %d, want 404", status)
 	}
 
-	// Secretary: restart/reset are allowed, DELETE is refused with
-	// SECRETARY_UNDELETABLE.
-	status, body = env.do(http.MethodPost, "/api/v1/secretary", env.boss, map[string]any{"runtime": "fake"})
+	// CoS: restart/reset are allowed, DELETE is refused with
+	// COS_UNDELETABLE.
+	status, body = env.do(http.MethodPost, "/api/v1/cos", env.boss, map[string]any{"runtime": "fake"})
 	if status != http.StatusOK {
-		t.Fatalf("create secretary = %d %v", status, body)
+		t.Fatalf("create cos = %d %v", status, body)
 	}
 	secID := body["data"].(map[string]any)["agent"].(map[string]any)["id"].(string)
 	status, body = env.do(http.MethodPost, "/api/v1/agents/"+secID+"/restart", env.boss, nil)
 	if status != http.StatusOK || body["data"].(map[string]any)["agent"].(map[string]any)["status"] != shared.AgentIdle {
-		t.Fatalf("restart secretary = %d %v", status, body)
+		t.Fatalf("restart cos = %d %v", status, body)
 	}
 	status, body = env.do(http.MethodPost, "/api/v1/agents/"+secID+"/reset-session", env.boss, nil)
 	if status != http.StatusOK || body["data"].(map[string]any)["agent"].(map[string]any)["status"] != shared.AgentIdle {
-		t.Fatalf("reset secretary session = %d %v", status, body)
+		t.Fatalf("reset cos session = %d %v", status, body)
 	}
 	status, body = env.do(http.MethodDelete, "/api/v1/agents/"+secID, env.boss, nil)
-	if status != http.StatusForbidden || body["error"].(map[string]any)["code"] != shared.CodeSecretaryUndeletable {
-		t.Fatalf("delete secretary = %d %v, want 403 SECRETARY_UNDELETABLE", status, body)
+	if status != http.StatusForbidden || body["error"].(map[string]any)["code"] != shared.CodeCoSUndeletable {
+		t.Fatalf("delete cos = %d %v, want 403 COS_UNDELETABLE", status, body)
 	}
 }

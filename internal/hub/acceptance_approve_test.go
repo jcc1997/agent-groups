@@ -25,15 +25,15 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 	projectID := projData.(map[string]any)["id"].(string)
 	newReq := func(title string) string {
 		t.Helper()
-		data, errPayload := env.toolData(mcpToken, "requirement_create", map[string]any{
+		data, errPayload := env.toolData(mcpToken, "issue_create", map[string]any{
 			"projectId": projectID, "title": title, "goal": "g", "acceptance": "a",
 		})
 		if errPayload != nil {
-			t.Fatalf("requirement_create %q: %v", title, errPayload)
+			t.Fatalf("issue_create %q: %v", title, errPayload)
 		}
 		return data.(map[string]any)["id"].(string)
 	}
-	approvedReq := newReq("H4 HTTP 直接通过需求")
+	approvedReq := newReq("H4 HTTP 直接通过 issue")
 	accApprove, accApproveRoom := hubClosureSubmit(t, env, mcpToken, approvedReq, "完成直接通过", []string{"PR #40 https://github.com/jcc1997/agent-groups/pull/40"})
 	approvePath := "/api/v1/acceptances/" + accApprove + "/approve"
 	unreadCount := func(roomID string) int {
@@ -70,17 +70,17 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 	if data["changed"] != true ||
 		data["acceptance"].(map[string]any)["status"] != shared.AcceptanceAccepted ||
 		data["acceptance"].(map[string]any)["resolvedAt"] == "" ||
-		data["requirement"].(map[string]any)["status"] != shared.RequirementAccepted ||
-		data["requirement"].(map[string]any)["closedAt"] == "" ||
+		data["issue"].(map[string]any)["status"] != shared.IssueAccepted ||
+		data["issue"].(map[string]any)["closedAt"] == "" ||
 		data["room"].(map[string]any)["status"] != shared.RoomOpen {
 		t.Fatalf("approve result = %v", data)
 	}
 	if _, present := data["message"]; present {
 		t.Fatalf("direct approve wrote a decision message: %v", data["message"])
 	}
-	req, found, err := env.store.GetRequirement(ctx, approvedReq)
-	if err != nil || !found || req.Status != shared.RequirementAccepted || req.ClosedAt == "" {
-		t.Fatalf("approved requirement = %+v found=%v err=%v", req, found, err)
+	req, found, err := env.store.GetIssue(ctx, approvedReq)
+	if err != nil || !found || req.Status != shared.IssueAccepted || req.ClosedAt == "" {
+		t.Fatalf("approved issue = %+v found=%v err=%v", req, found, err)
 	}
 	room, found, err := env.store.GetRoom(ctx, accApproveRoom)
 	if err != nil || !found || room.Kind != shared.RoomLeader || room.Status != shared.RoomOpen {
@@ -111,7 +111,7 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 	detail, _ := decision["detail"].(map[string]any)
 	if decision["actorId"] != shared.BossMemberID || detail["outcome"] != shared.AcceptanceAccepted ||
 		detail["decision"] != shared.DecisionApproved || detail["reason"] != "HTTP 直接通过" ||
-		detail["acceptanceId"] != accApprove || detail["requirementId"] != approvedReq ||
+		detail["acceptanceId"] != accApprove || detail["issueId"] != approvedReq ||
 		detail["round"].(float64) != 1 {
 		t.Fatalf("approve audit = actor %v detail %v", decision["actorId"], detail)
 	}
@@ -135,7 +135,7 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 	}
 
 	// Rejected card: approve conflicts (409).
-	rejectedReq := newReq("H4 HTTP 已打回需求")
+	rejectedReq := newReq("H4 HTTP 已打回 issue")
 	accRejected, accRejectedRoom := hubClosureSubmit(t, env, mcpToken, rejectedReq, "已打回", []string{"PR #41"})
 	if status, body := env.do(http.MethodPost, "/api/v1/acceptances/"+accRejected+"/reject", env.boss, map[string]any{"reason": "返工"}); status != http.StatusOK {
 		t.Fatalf("reject status = %d body=%v", status, body)
@@ -148,7 +148,7 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 	}
 
 	// Orphan: missing leader row + missing room row (legacy records only).
-	orphanReq := newReq("H4 HTTP 孤儿需求")
+	orphanReq := newReq("H4 HTTP 孤儿 issue")
 	accOrphan, _ := hubClosureSubmit(t, env, mcpToken, orphanReq, "孤儿提交", []string{"PR #42"})
 	if _, err := env.db.Exec(`UPDATE acceptances SET leader_id = ?, room_id = ? WHERE id = ?`,
 		"leader_missing_h4_http", "room_missing_h4_http", accOrphan); err != nil {
@@ -161,16 +161,16 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 	orphanData := body["data"].(map[string]any)
 	if orphanData["changed"] != true ||
 		orphanData["acceptance"].(map[string]any)["status"] != shared.AcceptanceAccepted ||
-		orphanData["requirement"].(map[string]any)["status"] != shared.RequirementAccepted ||
-		orphanData["requirement"].(map[string]any)["closedAt"] == "" {
+		orphanData["issue"].(map[string]any)["status"] != shared.IssueAccepted ||
+		orphanData["issue"].(map[string]any)["closedAt"] == "" {
 		t.Fatalf("orphan approve result = %v", orphanData)
 	}
 	if roomVal, present := orphanData["room"]; present && roomVal != nil {
 		t.Fatalf("orphan approve returned a room: %v", roomVal)
 	}
-	orphanReqState, found, err := env.store.GetRequirement(ctx, orphanReq)
-	if err != nil || !found || orphanReqState.Status != shared.RequirementAccepted || orphanReqState.ClosedAt == "" {
-		t.Fatalf("orphan requirement after approve = %+v found=%v err=%v", orphanReqState, found, err)
+	orphanReqState, found, err := env.store.GetIssue(ctx, orphanReq)
+	if err != nil || !found || orphanReqState.Status != shared.IssueAccepted || orphanReqState.ClosedAt == "" {
+		t.Fatalf("orphan issue after approve = %+v found=%v err=%v", orphanReqState, found, err)
 	}
 	// Queue no longer exposes the orphan as submitted.
 	_, listBody := env.do(http.MethodGet, "/api/v1/acceptances?status=submitted", env.boss, nil)
