@@ -95,6 +95,9 @@ export const useEventsStore = defineStore('events', () => {
     const meetings = useMeetingsStore()
     const secretary = useSecretaryStore()
     await Promise.allSettled([agents.load(true), sites.load(true), meetings.load(true), secretary.load(true)])
+    // The stream may have dropped again while these REST loads were in flight;
+    // their working=true snapshot must not leave a stale pill behind.
+    if (status.value !== 'live') useWorkingStore().clearAll()
   }
 
   function stop(): void {
@@ -140,7 +143,7 @@ export const useEventsStore = defineStore('events', () => {
         break
       }
       case 'message.updated':
-        rooms.applyIncomingMessage(event.data)
+        rooms.applyIncomingMessage(event.data, { countUnread: false })
         break
       case 'room.updated':
         rooms.applyRoomUpdate(event.data)

@@ -5,6 +5,7 @@ import { useMeetingsStore } from '../../src/stores/meetings'
 import { useRoomsStore } from '../../src/stores/rooms'
 import { useSecretaryStore } from '../../src/stores/secretary'
 import { useSitesStore } from '../../src/stores/sites'
+import { useWorkingStore } from '../../src/stores/working'
 
 /**
  * Events store on the real Pinia stores: a hand-built SSE stream goes through
@@ -82,6 +83,34 @@ describe('events store SSE handling', () => {
     events.stop()
   })
 
+  it('does not raise unread when message.updated arrives for a room never loaded', async () => {
+    stubGlobalLoaders()
+    const stream = pendingResponse()
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(stream.response)))
+    const events = useEventsStore()
+    const rooms = useRoomsStore()
+    // An open leader room the boss has read; its card message is not loaded
+    // locally (e.g. after a reload on /acceptances). A queue outcome publishes
+    // message.updated for that card from the leader's author row.
+    rooms.upsertRoom({ id: 'room-update', kind: 'leader', status: 'open', latestSeq: 1, members: [], unreadCount: 0 })
+    expect(rooms.unreadOf('room-update')).toBe(0)
+    events.start()
+    await flush()
+
+    stream.push(
+      frame('1', 'message.updated', {
+        roomId: 'room-update',
+        message: { id: 'm-card', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'acceptance', text: 'card' },
+      }),
+    )
+    await flush()
+
+    expect(rooms.messagesOf('room-update')).toHaveLength(1)
+    expect(rooms.messagesOf('room-update')[0]).toMatchObject({ id: 'm-card', kind: 'acceptance' })
+    expect(rooms.unreadOf('room-update')).toBe(0)
+    events.stop()
+  })
+
   it('ignores events without a room/message and unknown event types', async () => {
     stubGlobalLoaders()
     const stream = pendingResponse()
@@ -141,6 +170,68 @@ describe('events store SSE handling', () => {
     expect(events.resyncEpoch).toBe(epochBefore + 1)
     expect(agents.load.mock.calls.length).toBeGreaterThan(loadsBefore)
     expect(rooms.messagesOf('room-1')).toHaveLength(1)
+
+    events.stop()
+  })
+
+  it('clears working pills when a reconnect resync finishes after the stream dropped again', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    stubGlobalLoaders()
+    const first = pendingResponse()
+    const second = pendingResponse()
+    const fetchMock = vi.fn().mockResolvedValueOnce(first.response).mockResolvedValueOnce(second.response)
+    vi.stubGlobal('fetch', fetchMock)
+    const events = useEventsStore()
+    const agents = useAgentsStore()
+    const working = useWorkingStore()
+    const resyncGate: { release?: () => void } = {}
+    let requestedAt = 0
+    vi.mocked(agents.load).mockImplementation(async () => {
+      requestedAt = Date.now()
+      await new Promise<void>((resolve) => {
+        resyncGate.release = resolve
+      })
+      // Mimic the real load: apply a snapshot that still reports the turn.
+      working.reconcileAgents(
+        [{ id: 'leader-1', name: 'Leader', role: 'leader', status: 'running', currentRoomId: 'room-1', working: true }],
+        requestedAt,
+      )
+      return []
+    })
+    events.start()
+    await flush()
+
+    first.push(
+      frame('1', 'agent.working', {
+        agentId: 'leader-1',
+        agentName: 'Leader',
+        role: 'leader',
+        roomId: 'room-1',
+        working: true,
+      }),
+    )
+    await flush()
+    expect(working.agentsInRoom('room-1')).toHaveLength(1)
+
+    first.close()
+    await flush()
+    expect(events.status).toBe('reconnecting')
+    expect(working.agentsInRoom('room-1')).toHaveLength(0)
+
+    vi.advanceTimersByTime(500)
+    await flush()
+    expect(events.status).toBe('live')
+    expect(agents.load).toHaveBeenCalled()
+
+    // The stream drops while the resync's GET /agents is still in flight;
+    // its late working=true snapshot must not resurrect the pill.
+    second.close()
+    await flush()
+    expect(events.status).toBe('reconnecting')
+    resyncGate.release?.()
+    await flush(40)
+    expect(working.agentsInRoom('room-1')).toHaveLength(0)
 
     events.stop()
   })

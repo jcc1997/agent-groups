@@ -302,13 +302,16 @@ export const useRoomsStore = defineStore('rooms', () => {
     }
   }
 
-  function applyIncomingMessage(data: Record<string, unknown>): void {
+  function applyIncomingMessage(data: Record<string, unknown>, options: { countUnread?: boolean } = {}): void {
     const roomId =
       pickString(data, 'roomId', 'room_id') ?? pickString(pick(data, 'message') as Record<string, unknown>, 'roomId', 'room_id')
     const rawMessage = pick(data, 'message') ?? pick(data, 'msg')
     if (!roomId || !rawMessage) return
     const message = normalizeMessage(rawMessage)
     const isNew = mergeMessage(roomId, message)
+    // message.updated is never a new message, even when the row was not loaded
+    // locally yet: a card outcome must not raise the room unread counter.
+    if (options.countUnread === false) return
     // The boss's own messages advance the boss cursor server-side; everything
     // else raises the room entry counter until the room is read.
     if (!isNew || message.author === 'boss' || message.authorKind === 'boss') return

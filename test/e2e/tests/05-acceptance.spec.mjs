@@ -52,9 +52,10 @@ function queueRow(page, acceptanceId) {
   return page.locator(`[data-testid="acceptance-queue-item"][data-acceptance-id="${acceptanceId}"]`);
 }
 
-// E5 (rewritten): leader submits acceptance → Boss resolves it from the
-// `/acceptances` queue (no acceptance room/tab any more) → requirement
-// accepted + room closed + knowledge memory written; no todos involved.
+// E5: leader submits an acceptance card into its own room → Boss resolves it
+// from the `/acceptances` queue (conversation-first: no separate acceptance
+// room/tab) → requirement accepted + card updated in place + knowledge memory
+// written; no todos involved.
 test('E5 acceptance is approved from the 待验收 queue and closes the requirement', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E5 验收') });
@@ -75,7 +76,9 @@ test('E5 acceptance is approved from the 待验收 queue and closes the requirem
   const beforeRoom = await getRoomApi(hub, submitted.roomId);
   expect(beforeRoom.unreadCount).toBeGreaterThan(0);
 
-  await openShell(page);
+  // Open directly on /acceptances: `/leaders` auto-opens the leader room and
+  // would mark the acceptance card read before the queue outcome is checked.
+  await openShell(page, { path: '/acceptances' });
   await openQueue(page);
   const row = queueRow(page, submitted.acceptanceId);
   await expect(row).toBeVisible({ timeout: 20_000 });
@@ -85,18 +88,18 @@ test('E5 acceptance is approved from the 待验收 queue and closes the requirem
   await expect(row.getByTestId('acceptance-queue-open')).toHaveCount(0);
 
   // 通过 asks for confirmation (optional note), then approves directly.
+  const sitesBeforeApprove = await siteMap(hub);
   await row.getByTestId('acceptance-queue-approve').click();
   await expect(page.getByTestId('confirm-dialog')).toBeVisible();
   await page.getByTestId('acceptance-queue-approve-note').fill('验收通过，辛苦');
   await page.getByTestId('acceptance-queue-confirm-approve').click();
   await expect(row).toHaveCount(0, { timeout: 20_000 });
-  // Approving from the queue marks the closed legacy room read for the Boss
-  // (server unread projection; the live nav-dot clear is covered by the
-  // isolated-hub spec).
-  await waitUntilApi(async () => (await getRoomApi(hub, submitted.roomId)).unreadCount === 0, {
-    timeout: 15_000,
-    message: 'acceptance room unreadCount cleared after queue approve',
-  });
+  // The card lives in the open leader room: a queue outcome updates it in
+  // place and never closes the room or marks the whole conversation read.
+  const openRoom = await getRoomApi(hub, submitted.roomId);
+  expect(openRoom.room.kind).toBe('leader');
+  expect(openRoom.room.status).toBe('open');
+  expect(openRoom.unreadCount).toBeGreaterThan(0);
 
   const req = await waitUntilApi(async () => {
     const res = await apiFetch(hub, `/api/v1/requirements/${requirement.id}`);
@@ -105,12 +108,14 @@ test('E5 acceptance is approved from the 待验收 queue and closes the requirem
   expect(req.closedAt).toBeTruthy();
 
   const room = await getRoomApi(hub, submitted.roomId);
-  expect(room.room.kind).toBe('acceptance');
-  expect(room.room.status).toBe('closed');
+  expect(room.room.kind).toBe('leader');
+  expect(room.room.status).toBe('open');
   const roomMsgs = await listMessagesApi(hub, submitted.roomId);
   const decidedCard = roomMsgs.find((m) => m.id === submitted.messageId);
   expect(decidedCard.card.kind).toBe('acceptance');
   expect(decidedCard.card.status).toBe('approved');
+  expect(decidedCard.data.decision).toBe('approved');
+  expect(decidedCard.data.note).toBe('验收通过，辛苦');
 
   // Decision audit records the direct approval with outcome=accepted.
   const audits = await apiFetch(hub, `/api/v1/acceptances/${submitted.acceptanceId}/audits`);
@@ -132,42 +137,44 @@ test('E5 acceptance is approved from the 待验收 queue and closes the requirem
   expect(fs.existsSync(memoryPath), `acceptance memory missing: ${memoryPath}`).toBe(true);
   expect(fs.readFileSync(memoryPath, 'utf8')).toContain('验收知识');
 
-  // Sites: nobody remains in the closed acceptance room; the leader is home.
+  // Sites: queue approve never moves a site; the leader stays home.
   await waitUntilApi(async () => {
     const sites = await siteMap(hub);
-    return (
-      Object.values(sites).every((row) => row.currentRoomId !== submitted.roomId) &&
-      sites[leader.agentId].currentRoomId === leader.roomId
-    );
-  }, { timeout: 15_000, message: 'sites left acceptance room' });
+    return Object.entries(sitesBeforeApprove).every(([id, prev]) => sites[id]?.currentRoomId === prev.currentRoomId);
+  }, { timeout: 15_000, message: 'sites unchanged after queue approve' });
 
   // CR-004: no /todos endpoint; acceptance outcome is derived from message card.
   const todos = await apiFetch(hub, '/api/v1/todos?status=all');
   expect(todos.status).toBe(404);
 });
 
-// E5 (reject branch): rejecting from the queue closes the room but keeps the
-// requirement open; the requirement is not "accepted" and cannot be reopened
-// until it has been accepted at least once.
-test('E5 acceptance reject from the queue closes the room, keeps requirement open and records the rejected card', async ({ page }) => {
+// E5 (reject branch): rejecting from the queue keeps the leader room open and
+// the requirement open; the requirement is not "accepted" and cannot be
+// reopened until it has been accepted at least once.
+test('E5 acceptance reject from the queue keeps the room open, keeps requirement open and records the rejected card', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E5 打回') });
   const { requirement, submitted } = await submitAcceptance(hub, leader, '第一版登录页');
   expect((await getRoomApi(hub, submitted.roomId)).unreadCount).toBeGreaterThan(0);
 
-  await openShell(page);
+  // Open directly on /acceptances so the leader room (which holds the card)
+  // is not auto-opened and marked read before the reject is checked.
+  await openShell(page, { path: '/acceptances' });
   await openQueue(page);
   const row = queueRow(page, submitted.acceptanceId);
   await expect(row).toBeVisible({ timeout: 20_000 });
+  const sitesBeforeReject = await siteMap(hub);
   await row.getByTestId('acceptance-queue-reject').click();
   await expect(page.getByTestId('confirm-dialog')).toBeVisible();
   await page.getByTestId('acceptance-queue-reason').fill('登录页在移动端仍然溢出');
   await page.getByTestId('acceptance-queue-confirm-reject').click();
   await expect(row).toHaveCount(0, { timeout: 20_000 });
-  await waitUntilApi(async () => (await getRoomApi(hub, submitted.roomId)).unreadCount === 0, {
-    timeout: 15_000,
-    message: 'acceptance room unreadCount cleared after queue reject',
-  });
+  // The card is updated in place in the open leader room; queue reject does
+  // not close the room or mark the whole conversation read.
+  const openRoom = await getRoomApi(hub, submitted.roomId);
+  expect(openRoom.room.kind).toBe('leader');
+  expect(openRoom.room.status).toBe('open');
+  expect(openRoom.unreadCount).toBeGreaterThan(0);
 
   const req = await waitUntilApi(async () => {
     const res = await apiFetch(hub, `/api/v1/requirements/${requirement.id}`);
@@ -178,26 +185,26 @@ test('E5 acceptance reject from the queue closes the room, keeps requirement ope
   expect(req.acceptanceRound).toBe(1);
 
   const room = await getRoomApi(hub, submitted.roomId);
-  expect(room.room.status).toBe('closed');
+  expect(room.room.kind).toBe('leader');
+  expect(room.room.status).toBe('open');
   const roomMsgs = await listMessagesApi(hub, submitted.roomId);
   const decided = roomMsgs.find((m) => m.id === submitted.messageId);
   expect(decided.card.status).toBe('rejected');
-  const decision = roomMsgs.find((m) => m.kind === 'decision');
-  expect(decision.data.decision).toBe('rejected');
-  expect(decision.data.note).toContain('移动端');
+  expect(decided.card.note).toContain('移动端');
+  expect(decided.data.decision).toBe('rejected');
+  expect(decided.data.note).toContain('移动端');
+  // In-place card outcome: no separate decision line in the conversation.
+  expect(roomMsgs.filter((m) => m.kind === 'decision')).toEqual([]);
 
   // Reopen is only for accepted requirements: still-open returns a conflict.
   const reopen = await apiFetch(hub, `/api/v1/requirements/${requirement.id}/reopen`, { method: 'POST', body: '{}' });
   expect(reopen.status).toBe(409);
 
-  // Leader is back home; nobody sits in the closed acceptance room.
+  // No site moved: the leader stays home and the boss stays where it was.
   await waitUntilApi(async () => {
     const sites = await siteMap(hub);
-    return (
-      Object.values(sites).every((row) => row.currentRoomId !== submitted.roomId) &&
-      sites[leader.agentId].currentRoomId === leader.roomId
-    );
-  }, { timeout: 15_000, message: 'sites left acceptance room after reject' });
+    return Object.entries(sitesBeforeReject).every(([id, prev]) => sites[id]?.currentRoomId === prev.currentRoomId);
+  }, { timeout: 15_000, message: 'sites unchanged after queue reject' });
 });
 
 // H4: the Leader workspace is a single direct-room view — no `Leader 房间` /
