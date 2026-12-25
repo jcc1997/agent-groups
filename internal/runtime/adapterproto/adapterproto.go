@@ -125,6 +125,10 @@ type Inbound struct {
 	Mode        string `json:"mode,omitempty"`
 	Reason      string `json:"reason,omitempty"`
 	Traceparent string `json:"traceparent,omitempty"`
+	// ExpectedTurnID optionally binds a cancel to one specific turn identity.
+	// Adapters compare it against their own active turn in the same serial
+	// handler; a mismatch is a no-op cancel_result(cancelled=false).
+	ExpectedTurnID string `json:"expectedTurnId,omitempty"`
 }
 
 // Frame is an adapter → hub frame. Fields are a superset of the per-type
@@ -144,6 +148,7 @@ type Frame struct {
 	AppliedMode    string          `json:"appliedMode,omitempty"`
 	Applied        string          `json:"applied,omitempty"` // legacy spike alias
 	Degraded       *bool           `json:"degraded,omitempty"`
+	DegradeReason  string          `json:"degradeReason,omitempty"`
 	Event          string          `json:"event,omitempty"`
 	Data           json.RawMessage `json:"data,omitempty"`
 	Traceparent    string          `json:"traceparent,omitempty"`

@@ -154,11 +154,13 @@ func (a *App) runReconcilerTick(ctx context.Context, now time.Time) {
 
 // ----- node active judgement -----
 
-// nodeEvidenceHasEvidence reports whether this Hub process holds any live
-// in-memory connection evidence for the node (as opposed to a DB-only row from
-// an old test or a node that never connected).
+// nodeEvidenceHasEvidence reports whether this Hub process holds any in-memory
+// connection evidence for the node (as opposed to a DB-only row from an old
+// test or a node that never connected). LastFrameAt counts too: a connection
+// that dropped before its first heartbeat must project offline instead of
+// falling back to the persisted DB TTL.
 func nodeEvidenceHasEvidence(ev NodeEvidenceSnapshot) bool {
-	return ev.Connected || !ev.LastHeartbeatAt.IsZero()
+	return ev.Connected || !ev.LastHeartbeatAt.IsZero() || !ev.LastFrameAt.IsZero()
 }
 
 // nodeChannelVerdict maps NodeEvidence to online/stale/offline:

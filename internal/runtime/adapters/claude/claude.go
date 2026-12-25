@@ -900,7 +900,11 @@ func (a *Adapter) startTurn(ctx context.Context, cmd adapterproto.Inbound, appli
 		timer:     time.NewTimer(a.turnTimeout),
 	}
 	if !alreadyReported {
-		a.emit.SendResult(cmd.RequestID, true, appliedAs, degraded, "", "")
+		if degraded {
+			a.emit.SendResultWithDegrade(cmd.RequestID, true, appliedAs, true, "agent-idle", "", "")
+		} else {
+			a.emit.SendResult(cmd.RequestID, true, appliedAs, degraded, "", "")
+		}
 	}
 	a.emit.Event("turn.start", map[string]any{"requestId": cmd.RequestID})
 }
@@ -915,6 +919,10 @@ func (a *Adapter) dispatchNextQueued() {
 
 func (a *Adapter) handleCancel(cmd adapterproto.Inbound) {
 	active := a.turn != nil
+	if expected := strings.TrimSpace(cmd.ExpectedTurnID); expected != "" && (!active || a.turn.requestID != expected) {
+		a.emit.CancelResult(cmd.RequestID, true, false, "", "")
+		return
+	}
 	a.emit.CancelResult(cmd.RequestID, true, active, "", "")
 	if !active {
 		return
@@ -998,11 +1006,12 @@ func (a *Adapter) handleClaudeResult(ctx context.Context, ev *claudeEvent) {
 			a.fatalExit(ctx, "RESUME_FAILED", "configured sessionId cannot be resumed: "+message)
 			return
 		}
+		authFailure := adapterutil.IsAuthMessage(message)
 		if a.turn == nil {
 			a.beginImplicitTurn()
 		}
 		if a.turn == nil {
-			if strings.Contains(strings.ToLower(message), "auth") || strings.Contains(strings.ToLower(message), "login") {
+			if authFailure {
 				a.emit.ErrorEvent("AUTH_REQUIRED", adapterutil.Truncate(redact(message), 2000))
 			}
 			return
@@ -1011,10 +1020,14 @@ func (a *Adapter) handleClaudeResult(ctx context.Context, ev *claudeEvent) {
 		if code == "" {
 			code = "RUNTIME_ERROR"
 		}
-		a.finishTurn("error", map[string]any{"code": code, "message": adapterutil.Truncate(redact(message), 2000)}, "")
-		if strings.Contains(strings.ToLower(message), "auth") || strings.Contains(strings.ToLower(message), "login") {
-			a.emit.ErrorEvent("AUTH_REQUIRED", adapterutil.Truncate(redact(message), 2000))
+		if authFailure {
+			code = "AUTH_REQUIRED"
+		} else {
+			code, _ = adapterutil.NormalizeError(code, message, false)
 		}
+		// Exactly one terminal error event per failed turn: auth precedence is
+		// decided before classification and finishTurn emits the sole event.
+		a.finishTurn("error", map[string]any{"code": code, "message": adapterutil.Truncate(redact(message), 2000)}, "")
 		return
 	}
 	if a.turn == nil {

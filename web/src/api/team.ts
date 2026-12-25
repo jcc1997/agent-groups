@@ -30,6 +30,7 @@ import type { Agent } from './types'
 export interface WorkerInput {
   /** Display name; omit/blank lets the hub generate one from the slug. */
   name?: string
+  nodeId?: string
   runtime?: string
   model?: string
   roleTemplate?: 'general' | 'dev' | 'qa'
@@ -63,6 +64,7 @@ export async function createWorker(leaderId: string, input: WorkerInput): Promis
     ...(input.name?.trim() ? { name: input.name.trim() } : {}),
     role: 'niuma',
     leaderId,
+    nodeId: input.nodeId,
     runtime: input.runtime ?? '',
     model: input.model,
     ...(input.roleTemplate ? { roleTemplate: input.roleTemplate } : {}),

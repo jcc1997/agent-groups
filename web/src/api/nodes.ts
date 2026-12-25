@@ -3,10 +3,32 @@ import { asRecord, listOf, pick, pickNumber, pickString } from './normalize'
 
 export type NodeStatus = 'online' | 'recently_lost' | 'offline' | 'revoked'
 
+/** Where a runtime's model list came from (optional, additive node contract):
+ * `probe` = measured on the node, `catalog` = curated candidate list,
+ * `none` = the runtime has no model discovery. Older nodes omit it. */
+export type RuntimeModelsSource = 'probe' | 'catalog' | 'none'
+
+/** Model-list health for one runtime (optional, additive node contract):
+ * `ok` = list usable; `error` = the probe failed (see `modelsError`);
+ * `unsupported` = this runtime has no model discovery. Older nodes omit it. */
+export type RuntimeModelsStatus = 'ok' | 'error' | 'unsupported'
+
 export interface NodeRuntimeCapability {
   id: string
   version?: string
   models?: string[]
+  modelsSource?: RuntimeModelsSource
+  modelsStatus?: RuntimeModelsStatus
+  modelsError?: string
+  modelsFetchedAt?: string
+}
+
+function normalizeModelsSource(raw: string | undefined): RuntimeModelsSource | undefined {
+  return raw === 'probe' || raw === 'catalog' || raw === 'none' ? raw : undefined
+}
+
+function normalizeModelsStatus(raw: string | undefined): RuntimeModelsStatus | undefined {
+  return raw === 'ok' || raw === 'error' || raw === 'unsupported' ? raw : undefined
 }
 
 export interface ExecutionNode {
@@ -27,6 +49,9 @@ export interface ExecutionNode {
   createdAt?: string
   revokedAt?: string
   runtimes: NodeRuntimeCapability[]
+  /** `capabilities.modelsRefresh`: this node build supports the explicit
+   * `POST /nodes/{id}/models/refresh` endpoint. Absent on older nodes. */
+  modelsRefresh?: boolean
 }
 
 export interface NodeJoinToken {
@@ -57,6 +82,12 @@ function normalizeNode(raw: Record<string, unknown>): ExecutionNode {
       id: pickString(rt, 'id', 'name') ?? '',
       version: pickString(rt, 'version') ?? undefined,
       models: listOf(pick(rt, 'models')).map((model) => String(model)),
+      // Additive node capabilities contract; unknown values degrade to
+      // undefined so older nodes stay fully usable in the UI.
+      modelsSource: normalizeModelsSource(pickString(rt, 'modelsSource')),
+      modelsStatus: normalizeModelsStatus(pickString(rt, 'modelsStatus')),
+      modelsError: pickString(rt, 'modelsError'),
+      modelsFetchedAt: pickString(rt, 'modelsFetchedAt'),
     }
   })
   return {
@@ -74,6 +105,7 @@ function normalizeNode(raw: Record<string, unknown>): ExecutionNode {
     createdAt: pickString(raw, 'createdAt') ?? undefined,
     revokedAt: pickString(raw, 'revokedAt') ?? undefined,
     runtimes: runtimes.filter((runtime) => runtime.id),
+    modelsRefresh: pick(capabilities, 'modelsRefresh') === true ? true : undefined,
   }
 }
 
@@ -98,6 +130,22 @@ export async function renameNode(id: string, name: string): Promise<ExecutionNod
 
 export async function revokeNode(id: string): Promise<void> {
   await api.delete(`/nodes/${encodeURIComponent(id)}`)
+}
+
+/**
+ * Ask the node to re-probe its runtime model lists now
+ * (POST /api/v1/nodes/{id}/models/refresh, contract v1). A 200 only means the
+ * refresh flow ran on the node — per-runtime success still lives in each
+ * runtime's `modelsStatus`/`modelsError`. When `runtime` is omitted the node
+ * refreshes every runtime that supports model discovery. Returns the updated
+ * node from the response envelope, normalized like `listNodes`.
+ */
+export async function refreshNodeModels(id: string, runtime?: string): Promise<ExecutionNode | undefined> {
+  const data = asRecord(await api.post<unknown>(`/nodes/${encodeURIComponent(id)}/models/refresh`, {
+    body: runtime ? { runtime } : {},
+  }))
+  const node = pick(data, 'node')
+  return node ? normalizeNode(asRecord(node)) : undefined
 }
 
 /**

@@ -79,13 +79,14 @@ type ReadyFrame struct {
 
 // ResultFrame is send_result / cancel_result (D2 §1.2).
 type ResultFrame struct {
-	Type        string       `json:"type"`
-	RequestID   string       `json:"requestId,omitempty"`
-	OK          bool         `json:"ok"`
-	AppliedMode string       `json:"appliedMode,omitempty"`
-	Degraded    bool         `json:"degraded,omitempty"`
-	Cancelled   *bool        `json:"cancelled,omitempty"`
-	Error       *ResultError `json:"error,omitempty"`
+	Type          string       `json:"type"`
+	RequestID     string       `json:"requestId,omitempty"`
+	OK            bool         `json:"ok"`
+	AppliedMode   string       `json:"appliedMode,omitempty"`
+	Degraded      bool         `json:"degraded,omitempty"`
+	DegradeReason string       `json:"degradeReason,omitempty"`
+	Cancelled     *bool        `json:"cancelled,omitempty"`
+	Error         *ResultError `json:"error,omitempty"`
 }
 
 // EventFrame is one normalized runtime event (D2 §1.2.1).
@@ -114,10 +115,18 @@ func (e *Emitter) Ready(f ReadyFrame) {
 
 // SendResult emits a send_result frame.
 func (e *Emitter) SendResult(requestID string, ok bool, appliedMode string, degraded bool, errCode, errMsg string) {
+	e.SendResultWithDegrade(requestID, ok, appliedMode, degraded, "", errCode, errMsg)
+}
+
+// SendResultWithDegrade emits a send_result frame carrying the additive
+// degradeReason used by the Hub to distinguish idle degradation from a busy
+// queued followup.
+func (e *Emitter) SendResultWithDegrade(requestID string, ok bool, appliedMode string, degraded bool, degradeReason, errCode, errMsg string) {
 	frame := ResultFrame{Type: "send_result", RequestID: requestID, OK: ok}
 	if ok {
 		frame.AppliedMode = appliedMode
 		frame.Degraded = degraded
+		frame.DegradeReason = degradeReason
 	} else {
 		frame.Error = &ResultError{Code: errCode, Message: Truncate(errMsg, 2000)}
 	}
@@ -153,6 +162,7 @@ func (e *Emitter) RetryableErrorEvent(code, message string) {
 }
 
 func (e *Emitter) errorEvent(code, message string, retryable bool) {
+	code, retryable = NormalizeError(code, message, retryable)
 	e.Event("error", map[string]any{
 		"code":      code,
 		"message":   Truncate(message, 2000),
@@ -162,7 +172,174 @@ func (e *Emitter) errorEvent(code, message string, retryable bool) {
 
 // Fatal emits a top-level fatal frame.
 func (e *Emitter) Fatal(code, message string) {
+	code, _ = NormalizeError(code, message, false)
 	e.Encode(FatalFrame{Type: "fatal", Error: &ResultError{Code: code, Message: Truncate(message, 4000)}})
+}
+
+// CodeModelUnavailable is the unified error code emitted when the selected
+// model cannot be used (unknown, inaccessible or disabled model).
+const CodeModelUnavailable = "MODEL_UNAVAILABLE"
+
+// IsModelUnavailableMessage reports whether a provider/adapter message
+// explicitly describes an unusable model. This is only used inside adapters
+// when translating vendor errors into the unified D2 code; the Hub never
+// guesses recoverability from message text.
+func IsModelUnavailableMessage(message string) bool {
+	lower := strings.ToLower(message)
+	// Explicit provider/model-error phrases. Directional wording avoids
+	// misclassifying generic runtime errors such as "invalid model response",
+	// "reasoning_effort is not supported with this model" or "tool call not
+	// supported by this model".
+	for _, marker := range []string{
+		"model_not_found", "model not found", "modelnotfound", "no such model",
+		"unknown model", "unsupported model", "model not supported",
+		"model is not supported", "model unavailable", "model is unavailable",
+		"model not available", "model is not available", "model does not exist",
+		"model doesn't exist", "model is disabled", "model not enabled",
+		"model is invalid", "model is not valid",
+		"model-not-found", "model_not_available", "model-not-available", "model_unavailable",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	if strings.Contains(lower, "invalid model") {
+		// "invalid model: x" / "invalid model gpt-x" are explicit; reject
+		// phrases where "invalid" describes the response/output/call or a
+		// non-model parameter/setting instead.
+		idx := strings.Index(lower, "invalid model")
+		rest := strings.TrimSpace(lower[idx+len("invalid model"):])
+		if rest == "" {
+			return true
+		}
+		for _, suffix := range []string{
+			"response", "output", "reply", "answer", "result", "call", "tool",
+			"parameter", "setting", "config", "option", "request", "input", "prompt",
+		} {
+			if strings.HasPrefix(rest, suffix) {
+				return false
+			}
+		}
+		return true
+	}
+	// Narrow generic branch: an unavailable/not-found/disabled phrase must
+	// follow a standalone "model" word in the same clause (bounded gap), so a
+	// generic "tool not found" after a colon cannot be attributed to the model.
+	for _, marker := range []string{"unavailable", "not available", "not found", "does not exist", "doesn't exist", "disabled"} {
+		if modelNearMarker(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// modelNearMarker reports whether marker appears shortly after a standalone
+// "model" word without crossing a clause boundary.
+func modelNearMarker(lower, marker string) bool {
+	const maxGap = 48
+	for start := 0; start < len(lower); {
+		idx := strings.Index(lower[start:], "model")
+		if idx < 0 {
+			return false
+		}
+		i := start + idx
+		after := i + len("model")
+		if (i == 0 || !isModelWordByte(lower[i-1])) && (after >= len(lower) || !isModelWordByte(lower[after])) {
+			end := after + maxGap
+			if end > len(lower) {
+				end = len(lower)
+			}
+			if strings.Contains(trimAtClauseBoundary(lower[after:end]), marker) {
+				return true
+			}
+		}
+		start = after
+	}
+	return false
+}
+
+func trimAtClauseBoundary(s string) string {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ':', ';', ',', '!', '?', '\n', '\r':
+			return s[:i]
+		case '.':
+			if i+1 >= len(s) || s[i+1] == ' ' || s[i+1] == '\t' || s[i+1] == '\n' {
+				return s[:i]
+			}
+		}
+	}
+	return s
+}
+
+func isModelWordByte(b byte) bool {
+	return isAlphaNum(b) || b == '_'
+}
+
+// IsAuthMessage reports explicit authentication failures (used by adapters
+// before model-unavailable classification so auth always takes precedence).
+func IsAuthMessage(message string) bool {
+	lower := strings.ToLower(message)
+	for _, marker := range []string{
+		"unauthorized", "unauthenticated", "authentication", "not authenticated",
+		"auth_required", "auth required", "auth failed", "auth error",
+		"not logged in", "login required", "please log in", "please login",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	if hasStandaloneWord(lower, "auth") || hasStandaloneWord(lower, "login") {
+		return true
+	}
+	if strings.Contains(lower, "api key") || strings.Contains(lower, "api_key") {
+		for _, marker := range []string{"invalid", "expired", "missing", "required", "revoked", "not valid", "forbidden", "incorrect"} {
+			if strings.Contains(lower, marker) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasStandaloneWord(lower, word string) bool {
+	for start := 0; start <= len(lower)-len(word); {
+		idx := strings.Index(lower[start:], word)
+		if idx < 0 {
+			return false
+		}
+		i := start + idx
+		beforeOK := i == 0 || !isAlphaNum(lower[i-1])
+		after := i + len(word)
+		afterOK := after >= len(lower) || !isAlphaNum(lower[after])
+		if beforeOK && afterOK {
+			return true
+		}
+		start = i + len(word)
+	}
+	return false
+}
+
+func isAlphaNum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+// NormalizeError maps adapter/provider model-unavailable failures onto the
+// unified MODEL_UNAVAILABLE code and makes them non-retryable. Explicit auth
+// failures always keep precedence.
+func NormalizeError(code, message string, retryable bool) (string, bool) {
+	if strings.EqualFold(code, "AUTH_REQUIRED") || IsAuthMessage(message) {
+		return "AUTH_REQUIRED", false
+	}
+	lowerCode := strings.ToLower(code)
+	codeIsModel := strings.Contains(lowerCode, "model") &&
+		(strings.Contains(lowerCode, "notfound") || strings.Contains(lowerCode, "not_found") ||
+			strings.Contains(lowerCode, "unavailable") || strings.Contains(lowerCode, "invalid") ||
+			strings.Contains(lowerCode, "unsupported"))
+	if strings.EqualFold(code, CodeModelUnavailable) || codeIsModel || IsModelUnavailableMessage(message) {
+		return CodeModelUnavailable, false
+	}
+	return code, retryable
 }
 
 // StreamInput reads hub → adapter commands from r until EOF, delivering them on

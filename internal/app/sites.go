@@ -446,6 +446,7 @@ func (a *App) afterSiteChangeDelivery(ctx context.Context, c SiteChange) {
 	// of retained messages; no message is lost or duplicated, only cross-room
 	// ordering can shift.
 	discarded := a.dispatcher.takeAgent(c.AgentID)
+	a.rollbackSystemReminders(discarded)
 	// M6.5: pending/dispatched rows for the old site are cancelled (failed
 	// "site changed", cursor untouched) before the new site's backlog is queued.
 	a.cancelStaleSiteDeliveries(ctx, c.AgentID, c.CurrentRoomID)

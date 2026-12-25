@@ -298,10 +298,15 @@ type Agent struct {
 	Inherited map[string]bool `json:"inherited,omitempty"`
 	// LastTurn is the last runtime turn outcome (D2 §8.1; projection).
 	LastTurn *LastTurn `json:"lastTurn,omitempty"`
-	// LastError is the most recent runtime/spawn failure message (projection;
-	// in-memory, cleared on the next healthy ready). Lets the UI show WHY an
-	// agent is in status=error instead of the opaque "agent is error".
+	// LastError is the most recent runtime/spawn failure message (persisted
+	// diagnostic, cleared on recovery). Lets the UI show WHY an agent is in
+	// status=error instead of the opaque "agent is error".
 	LastError string `json:"lastError,omitempty"`
+	// LastErrorKind/lastErrorCode/lastErrorAt are the explicit classification
+	// and timestamp of LastError (persisted; never inferred from message text).
+	LastErrorKind string `json:"lastErrorKind,omitempty"`
+	LastErrorCode string `json:"lastErrorCode,omitempty"`
+	LastErrorAt   string `json:"lastErrorAt,omitempty"`
 	// LastMessage is the last boss-visible message text in the agent's room.
 	LastMessage string `json:"lastMessage,omitempty"`
 	// LastMessageKind is the kind of the latest boss-visible message.
@@ -316,6 +321,27 @@ type Agent struct {
 	// RoleTemplate/Language are effective-config projections for list consumers.
 	RoleTemplate string `json:"roleTemplate,omitempty"`
 	Language     string `json:"language,omitempty"`
+}
+
+// AgentErrorEvent is one durable error episode (#75). A new row is created
+// when an agent enters status=error; duplicate same-kind/code runtime errors
+// update no row, and a different kind/code opens a new episode. Attempts counts
+// the initial failure plus every recovery attempt in the episode (see app).
+type AgentErrorEvent struct {
+	ID             string `json:"id"`
+	AgentID        string `json:"agentId"`
+	Role           string `json:"role"`
+	Runtime        string `json:"runtime"`
+	Model          string `json:"model"`
+	NodeID         string `json:"nodeId"`
+	Kind           string `json:"kind"`
+	Code           string `json:"code"`
+	Message        string `json:"message"`
+	At             string `json:"at"`
+	Attempts       int    `json:"attempts"`
+	RecoveryAction string `json:"recoveryAction"`
+	RecoveryResult string `json:"recoveryResult"`
+	RecoveredAt    string `json:"recoveredAt"`
 }
 
 // Skill is one shared-repo skill row (Stage4 skills v2; schema v4).

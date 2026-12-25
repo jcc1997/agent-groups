@@ -1178,18 +1178,21 @@ const flowDefs = {
       ev(`restart after stop → idle; new delivery replied seq=${reply2.seq} "${short(reply2.text)}"; lastTurn=replied`);
       await api.post(`/api/v1/agents/${agent.id}/stop`, {});
 
-      // -- offline node start → NODE_OFFLINE -------------------------------
+      // -- offline node create → NODE_OFFLINE ------------------------------
+      // Creating an agent on a node that is not online fails fast with 503
+      // NODE_OFFLINE and leaves no agent behind; node3 stays offline.
+      const offAgentsBefore = (expectOk(await api.get('/api/v1/agents'), 'GET /agents before offline create').agents || []).map((a) => a.id).sort();
       const offCreated = await createLeader(api, { name: 'verify-leader-offline', nodeId: ctx.ids.node3 });
-      const offData = expectOk(offCreated, 'POST /agents on offline node3 (creation allowed)');
-      checkEqual(offData.agent.nodeId, ctx.ids.node3, 'offline leader nodeId');
-      ev(`leader created on offline node3 ${offData.agent.nodeId}: status=${offData.agent.status}`);
-      const offStart = await api.post(`/api/v1/agents/${offData.agent.id}/start`, {});
-      checkEqual(offStart.status, 503, `start on offline node HTTP status (got ${offStart.status} ${JSON.stringify(offStart.error || {})})`);
-      checkEqual(offStart.error && offStart.error.code, 'NODE_OFFLINE', 'start on offline node error code');
-      const offAfter = await getAgent(api, offData.agent.id);
-      check(offAfter.agent.status !== 'idle' && offAfter.agent.status !== 'running',
-        `offline-start failure left agent in active status ${offAfter.agent.status}`);
-      ev(`start on offline node3 → HTTP 503 ${offStart.error.code}: "${short(offStart.error.message)}"; agent status=${offAfter.agent.status}`);
+      checkEqual(offCreated.status, 503, `create on offline node HTTP status (got ${offCreated.status} ${JSON.stringify(offCreated.error || {})})`);
+      checkEqual(offCreated.error && offCreated.error.code, 'NODE_OFFLINE', 'create on offline node error code');
+      const offAgentsAfter = expectOk(await api.get('/api/v1/agents'), 'GET /agents after offline create').agents || [];
+      const offLeaked = offAgentsAfter.filter((a) => !offAgentsBefore.includes(a.id));
+      checkEqual(offLeaked.length, 0, `offline-node create left agent(s) behind: ${offLeaked.map((a) => `${a.id}@${a.nodeId || '?'}`).join(', ')}`);
+      check(!offAgentsAfter.some((a) => a.name === 'verify-leader-offline'),
+        'offline-node create left an agent named verify-leader-offline');
+      const node3AfterOfflineCreate = await getNode(api, ctx.ids.node3);
+      checkEqual(node3AfterOfflineCreate.status, 'offline', 'node3 must stay offline after rejected create');
+      ev(`POST /agents on offline node3 → HTTP 503 ${offCreated.error.code}: "${short(offCreated.error.message)}"; no agent left behind; node3 status=${node3AfterOfflineCreate.status}`);
 
       // -- online node without the effective runtime → RUNTIME_UNAVAILABLE at create --
       // Since 70e5b22 the Hub validates the node's advertised runtime when an

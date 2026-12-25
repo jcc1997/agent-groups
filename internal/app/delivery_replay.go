@@ -209,8 +209,12 @@ func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, 
 		roomID = msgs[0].RoomID
 	}
 	a.noteDelivery(row.AgentID, row.ID, roomID)
+	mode := string(applied)
+	if mode == "" {
+		mode = string(runtime.ModeFollowup)
+	}
 	_, turnSpan := a.startSpan(ctx, "agent.turn", map[string]any{
-		"agent.id": row.AgentID, "room.id": roomID, "delivery.id": row.ID, "mode": "followup",
+		"agent.id": row.AgentID, "room.id": roomID, "delivery.id": row.ID, "mode": mode,
 	})
 	a.noteTurnSpan(row.AgentID, turnSpan)
 	msgRefs := make([]map[string]any, 0, len(msgs))
@@ -231,9 +235,27 @@ func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, 
 // delivered. No turn record is created (it may already exist from the first
 // attempt / the node side).
 func (a *App) settleAppliedDelivery(ctx context.Context, row shared.Delivery, msgs []shared.Message) {
-	mode := row.AppliedMode
+	mode := strings.TrimSpace(row.AppliedMode)
 	if mode == "" {
-		mode = row.RequestedMode
+		if strings.EqualFold(strings.TrimSpace(row.RequestedMode), string(runtime.ModeSteer)) {
+			// A requested-steer row with no persisted applied mode was actually
+			// applied as followup (the runtime accepted it); never settle it as
+			// steer. Prefer the Node snapshot's real checkpoint applied mode,
+			// and default to followup for old nodes lacking the field.
+			if a.nodeExecution && a.broker != nil {
+				if p, ok := a.broker.agentProjection(row.AgentID); ok && p.LastAppliedSeq == row.Seq {
+					m := strings.TrimSpace(p.LastAppliedMode)
+					if m == string(runtime.ModeSteer) || m == string(runtime.ModeFollowup) {
+						mode = m
+					}
+				}
+			}
+			if mode == "" {
+				mode = string(runtime.ModeFollowup)
+			}
+		} else {
+			mode = row.RequestedMode
+		}
 	}
 	_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, mode, "")
 	a.advanceCursorForMessages(ctx, row.AgentID, msgs)
@@ -490,7 +512,9 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	a.setInflight(row.AgentID, inflightRooms...)
 	defer a.clearInflight(row.AgentID)
 
-	applied, lastErr := a.sendWithRetry(ctx, row.AgentID, text, row.ID, row.Seq)
+	interrupt := a.deliveryRowIsInterrupt(ctx, agent, row, msgs)
+	requestedSteer := strings.EqualFold(strings.TrimSpace(row.RequestedMode), string(runtime.ModeSteer))
+	applied, lastErr := a.sendWithRetryInterrupt(ctx, row.AgentID, text, row.ID, row.Seq, interrupt, requestedSteer)
 	if lastErr != nil {
 		if errors.Is(lastErr, errDeliveryCancelled) {
 			return replayFailed

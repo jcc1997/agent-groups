@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type {
   Agent,
@@ -7,22 +7,34 @@ import type {
   EffectiveAgentPermissions,
   PersonaTemplate,
   PromptPreview,
-  RuntimeInfo,
 } from '../api/types'
 import type { ExecutionNode } from '../api/nodes'
 import {
   createAgent,
   getAgentDetail,
+  patchAgentConfig,
   patchAgentConfigResult,
+  resetAgentSession,
   restartAgent,
+  retryAgent,
+  stopAgent,
   type AgentDetail,
 } from '../api/agents'
 import { errorMessage } from '../api/client'
-import { listNodes } from '../api/nodes'
+import { listNodes, refreshNodeModels } from '../api/nodes'
 import { getPromptPreview } from '../api/personaTemplates'
 import { agentStatusLabel, displayStatus } from '../lib/agent'
+import { agentErrorDisplay, computeAgentOffline, isAgentError } from '../lib/cosStatus'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges'
 import { nodeMetaFor, type NiumaFormValue } from '../lib/leaderView'
+import {
+  modelErrorForRuntime,
+  modelHintForRuntime,
+  modelOptionsForRuntime,
+  modelSourceForRuntime,
+  nodeRuntimeOptions,
+  type NodeRuntimeOption,
+} from '../lib/nodeRuntimes'
 import { fixedLayerText, promptSourceLabel } from '../lib/personaTemplates'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
@@ -38,6 +50,7 @@ import Button from './ui/Button.vue'
 import EmptyState from './ui/EmptyState.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
 import Field from './ui/Field.vue'
+import ModelPicker from './ui/ModelPicker.vue'
 import ListRow from './ui/ListRow.vue'
 import SectionHeader from './ui/SectionHeader.vue'
 import SelectInput from './ui/SelectInput.vue'
@@ -71,14 +84,15 @@ const ui = useUiStore()
 const router = useRouter()
 
 const sections = [
-  { id: 'basic', anchor: 'cfg-basic', num: '01', label: '基础', title: '基础' },
-  { id: 'prompt', anchor: 'cfg-prompt', num: '02', label: '提示词', title: '提示词' },
-  { id: 'skills', anchor: 'cfg-skills', num: '03', label: 'Skills', title: 'Skills' },
-  { id: 'tools', anchor: 'cfg-tools', num: '04', label: '工具与权限', title: '工具与权限' },
-  { id: 'team', anchor: 'cfg-team', num: '05', label: '团队', title: '团队' },
+  { id: 'now', anchor: 'cfg-now', hash: 'now', num: '00', label: '现在', title: '现在' },
+  { id: 'basic', anchor: 'cfg-basic', hash: 'model', num: '01', label: '基础', title: '基础' },
+  { id: 'prompt', anchor: 'cfg-prompt', hash: 'prompt', num: '02', label: '提示词', title: '提示词' },
+  { id: 'skills', anchor: 'cfg-skills', hash: 'skills', num: '03', label: 'Skills', title: 'Skills' },
+  { id: 'tools', anchor: 'cfg-tools', hash: 'tools', num: '04', label: '工具与权限', title: '工具与权限' },
+  { id: 'team', anchor: 'cfg-team', hash: 'team', num: '05', label: '团队', title: '团队' },
 ] as const
 
-const active = ref<string>('basic')
+const active = ref<string>('now')
 const root = ref<HTMLElement | null>(null)
 let scroller: HTMLElement | null = null
 
@@ -107,21 +121,23 @@ const runtimeId = ref('')
 const modelValue = ref('')
 const providerValue = ref('')
 const languageValue = ref('')
-const projectId = ref('')
 const prompt = ref('')
 const personaTemplateId = ref('')
 const initialPersonaTemplateId = ref('')
+const initialRuntimeId = ref('')
+const initialModelValue = ref('')
+const initialProviderValue = ref('')
+const initialNodeId = ref('')
 const promptPreview = ref<PromptPreview | null>(null)
 const promptPreviewError = ref('')
 const skills = ref<string[]>([])
 const inheritLeaderConfig = ref(true)
 const permissions = ref<
-  Required<Pick<EffectiveAgentPermissions, 'allowCreateNiuma' | 'requireApproval' | 'workspaceAccess' | 'networkAccess'>> & {
+  Required<Pick<EffectiveAgentPermissions, 'allowCreateNiuma' | 'workspaceAccess' | 'networkAccess'>> & {
     maxNiuma: number
   }
 >({
   allowCreateNiuma: true,
-  requireApproval: true,
   workspaceAccess: true,
   networkAccess: true,
   maxNiuma: 5,
@@ -130,10 +146,19 @@ const permissions = ref<
 const effective = ref<EffectiveAgentConfig>({})
 const inherited = ref<Record<string, boolean>>({})
 
-const readyRuntimes = computed(() => meta.runtimes.filter((item) => item.state === 'ready'))
-const runtimeOptions = computed<RuntimeInfo[]>(() =>
-  readyRuntimes.value.length ? readyRuntimes.value : meta.runtimes,
+const leaderNode = computed(() => nodes.value.find((node) => node.id === agent.value?.nodeId))
+const runtimeOptions = computed<NodeRuntimeOption[]>(() =>
+  nodeRuntimeOptions(leaderNode.value, meta.runtimes),
 )
+const activeRuntime = computed<NodeRuntimeOption | undefined>(
+  () => runtimeOptions.value.find((item) => item.id === runtimeId.value) ?? runtimeOptions.value[0],
+)
+const modelOptions = computed(() => modelOptionsForRuntime(activeRuntime.value))
+const modelSource = computed(() => modelSourceForRuntime(activeRuntime.value))
+const modelHint = computed(() => modelHintForRuntime(activeRuntime.value))
+const modelRefreshError = ref('')
+const modelsRetrying = ref(false)
+const modelError = computed(() => modelErrorForRuntime(activeRuntime.value, modelRefreshError.value))
 const projectOptions = computed(() => projects.projects)
 const repoSkills = computed(() => skillsStore.selectable())
 const skillsAvailable = computed(() => skillsStore.available !== false)
@@ -150,6 +175,27 @@ const branch = computed(() => detail.value?.branch ?? workspaceBinding.value?.br
 const currentRoomId = computed(() => detail.value?.currentRoomId ?? agent.value?.currentRoomId ?? '')
 const nodeMeta = computed(() => nodeMetaFor(nodes.value, agent.value?.nodeId))
 const siteLabel = computed(() => sites.siteLabelOf(props.leaderId))
+const nowTask = computed(() => {
+  const current = agent.value
+  if (!current) return '—'
+  if (current.currentTask && current.currentTaskId) return `${current.currentTask}（${current.currentTaskId}）`
+  return current.currentTask || current.currentTaskId || '—'
+})
+const nowNode = computed(() => {
+  const id = agent.value?.nodeId
+  if (!id) return '—'
+  return leaderNode.value?.name ? `${leaderNode.value.name}（${id}）` : id
+})
+const nowLastError = computed(() => {
+  const current = agent.value
+  if (!current) return ''
+  if (isAgentError(current) || current.lastError?.trim() || current.lastErrorKind) {
+    return agentErrorDisplay(current)
+  }
+  const offline = computeAgentOffline(current, nodes.value)
+  return offline.offline ? offline.reason : ''
+})
+const nowLastErrorAt = computed(() => agent.value?.lastErrorAt?.trim() || '')
 
 function runtimeIdOf(displayName: string | undefined): string {
   if (!displayName || displayName === '—') return ''
@@ -164,7 +210,10 @@ function isInherited(field: string): boolean {
   return inherited.value[field] === true
 }
 
+let applyingServerDetail = false
+
 function applyDetail(data: AgentDetail): void {
+  applyingServerDetail = true
   detail.value = data
   const a = data.agent
   const eff = data.effectiveConfig ?? a.effectiveConfig ?? {}
@@ -178,9 +227,6 @@ function applyDetail(data: AgentDetail): void {
   providerValue.value = typeof raw.provider === 'string' ? raw.provider : ''
   languageValue.value =
     eff.language ?? (typeof raw.language === 'string' ? raw.language : a.language ?? '')
-  projectId.value =
-    eff.defaultProjectId ??
-    (typeof raw.defaultProjectId === 'string' ? raw.defaultProjectId : '')
   // Edit the stored config prompt (NOT the resolved effective fallback): an
   // empty stored prompt means "use template/default fallback" and must stay empty.
   prompt.value = typeof raw.prompt === 'string' ? raw.prompt : ''
@@ -191,6 +237,10 @@ function applyDetail(data: AgentDetail): void {
   personaTemplateId.value = provenance
   initialPersonaTemplateId.value = provenance
   inheritLeaderConfig.value = eff.inheritLeaderConfig ?? true
+  initialRuntimeId.value = runtimeId.value
+  initialModelValue.value = modelValue.value
+  initialProviderValue.value = providerValue.value
+  initialNodeId.value = a.nodeId ?? ''
 
   const rawSkills = Array.isArray(raw.skills) ? (raw.skills as unknown[]).map(String) : []
   const effSkills = Array.isArray(eff.skills) ? eff.skills : rawSkills
@@ -199,12 +249,14 @@ function applyDetail(data: AgentDetail): void {
   const perms = eff.permissions ?? {}
   permissions.value = {
     allowCreateNiuma: perms.allowCreateNiuma ?? true,
-    requireApproval: perms.requireApproval ?? perms.dangerousNeedsApproval ?? true,
     workspaceAccess: perms.workspaceAccess ?? perms.allowWorkspaceOps ?? true,
     networkAccess: perms.networkAccess ?? perms.allowNetwork ?? true,
     maxNiuma: typeof perms.maxNiuma === 'number' ? perms.maxNiuma : 5,
   }
   initialSnapshot.value = snapshot()
+  queueMicrotask(() => {
+    applyingServerDetail = false
+  })
 }
 
 /* --------------------------------- dirty -------------------------------- */
@@ -216,7 +268,6 @@ function snapshot(): string {
     model: modelValue.value,
     provider: providerValue.value,
     language: languageValue.value,
-    projectId: projectId.value,
     prompt: prompt.value,
     personaTemplateId: personaTemplateId.value,
     skills: skills.value,
@@ -227,6 +278,32 @@ function snapshot(): string {
 const initialSnapshot = ref('')
 const dirty = computed(() => initialSnapshot.value !== '' && snapshot() !== initialSnapshot.value)
 const { confirmLeave } = useUnsavedChanges(dirty)
+
+watch(runtimeId, (next, previous) => {
+  if (applyingServerDetail || !previous || next === previous) return
+  modelValue.value = ''
+  providerValue.value = ''
+  modelRefreshError.value = ''
+})
+
+async function retryModels(): Promise<void> {
+  if (modelsRetrying.value) return
+  modelsRetrying.value = true
+  modelRefreshError.value = ''
+  try {
+    const node = leaderNode.value
+    if (node?.modelsRefresh) {
+      try {
+        await refreshNodeModels(node.id, runtimeId.value || undefined)
+      } catch (cause) {
+        modelRefreshError.value = `模型列表刷新失败：${errorMessage(cause)}`
+      }
+    }
+    await loadNodesOnce()
+  } finally {
+    modelsRetrying.value = false
+  }
+}
 
 /* -------------------------------- loading ------------------------------- */
 
@@ -251,6 +328,7 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false
   }
+  if (!initialHashApplied) void applyInitialHash()
 }
 
 /** Effective prompt layers for the read-only L0 preview + persona source (M9). */
@@ -297,18 +375,33 @@ async function loadNodesOnce(): Promise<void> {
 
 /* -------------------------------- saving -------------------------------- */
 
+function patchNeedsRestart(patch: Record<string, unknown>): boolean {
+  const runtimeChanged =
+    typeof patch.runtime === 'string' && patch.runtime !== initialRuntimeId.value
+  const modelChanged =
+    typeof patch.model === 'string' && patch.model !== initialModelValue.value
+  const providerChanged =
+    typeof patch.provider === 'string' && patch.provider !== initialProviderValue.value
+  const nodeChanged =
+    typeof patch.nodeId === 'string' && patch.nodeId !== initialNodeId.value
+  const nameChanged =
+    typeof patch.name === 'string' && patch.name !== agent.value?.name
+  return runtimeChanged || modelChanged || providerChanged || nodeChanged || nameChanged
+}
+
 async function save(): Promise<void> {
   if (saving.value) return
   saving.value = true
   error.value = ''
   savedHint.value = ''
+  let needsRestart = false
+  let saved = false
   try {
     const patch: Record<string, unknown> = {
       prompt: prompt.value,
       permissions: {
         allowCreateNiuma: permissions.value.allowCreateNiuma,
         maxNiuma: Math.max(1, Math.min(20, Number(permissions.value.maxNiuma) || 5)),
-        requireApproval: permissions.value.requireApproval,
         workspaceAccess: permissions.value.workspaceAccess,
         networkAccess: permissions.value.networkAccess,
       },
@@ -324,14 +417,15 @@ async function save(): Promise<void> {
       patch.provider = providerValue.value.trim()
     }
     if (languageValue.value) patch.language = languageValue.value
-    if (projectId.value) patch.defaultProjectId = projectId.value
     // Provenance only (never a live link): send it when the selected template changed.
     if (personaTemplateId.value !== initialPersonaTemplateId.value) {
       patch.personaTemplateId = personaTemplateId.value
     }
+    needsRestart = patchNeedsRestart(patch)
 
     const result = await patchAgentConfigResult(props.leaderId, patch)
     if (result.agent) agents.upsert(result.agent)
+    saved = true
     savedHint.value = result.hotReloaded
       ? '配置已保存；已热更生效。'
       : '配置已保存；下次启动/重启该 leader 生效（停止 → 启动）。'
@@ -344,6 +438,7 @@ async function save(): Promise<void> {
   } finally {
     saving.value = false
   }
+  if (saved && needsRestart) await askRestartAfterSave()
 }
 
 /** Skills section saves PATCH `skills` only (contract §7). */
@@ -376,20 +471,8 @@ const RESTART_CONFIRM_BODY =
 const RESTART_CONFIRM_DIRTY =
   '当前有未保存的修改：这些修改不会被保存或应用，重启后将被丢弃。'
 
-async function restartLeader(): Promise<void> {
-  if (restarting.value || isArchived.value) return
-  const result = await ui.confirm({
-    title: '重启 Leader？',
-    body: dirty.value
-      ? `${RESTART_CONFIRM_BODY} ${RESTART_CONFIRM_DIRTY}`
-      : RESTART_CONFIRM_BODY,
-    confirmLabel: '重启',
-    cancelLabel: '取消',
-    danger: true,
-    confirmTestId: 'config-restart-confirm',
-    cancelTestId: 'config-restart-cancel',
-  })
-  if (!result.ok || restarting.value) return
+async function performRestart(): Promise<void> {
+  if (restarting.value) return
   restarting.value = true
   error.value = ''
   savedHint.value = ''
@@ -409,6 +492,168 @@ async function restartLeader(): Promise<void> {
     ui.toast(error.value, 'error')
   } finally {
     restarting.value = false
+  }
+}
+
+async function askRestartAfterSave(): Promise<void> {
+  if (restarting.value || isArchived.value) return
+  const result = await ui.confirm({
+    title: '保存成功，需要重启才生效',
+    body: 'Runtime、模型、节点或名称修改需要重启 Leader 才会生效。现在重启，还是等它空下来？',
+    confirmLabel: '现在重启',
+    cancelLabel: '等它空下来',
+    confirmTestId: 'config-save-restart-confirm',
+    cancelTestId: 'config-save-restart-cancel',
+  })
+  if (!result.ok) {
+    savedHint.value = '配置已保存；等 Leader 空下来后重启生效。'
+    return
+  }
+  await performRestart()
+}
+
+async function restartLeader(): Promise<void> {
+  if (restarting.value || isArchived.value) return
+  const result = await ui.confirm({
+    title: '重启 Leader？',
+    body: dirty.value
+      ? `${RESTART_CONFIRM_BODY} ${RESTART_CONFIRM_DIRTY}`
+      : RESTART_CONFIRM_BODY,
+    confirmLabel: '重启',
+    cancelLabel: '取消',
+    danger: true,
+    confirmTestId: 'config-restart-confirm',
+    cancelTestId: 'config-restart-cancel',
+  })
+  if (!result.ok || restarting.value) return
+  await performRestart()
+}
+
+/* -------------------------------- now actions --------------------------- */
+
+const stopping = ref(false)
+const resettingSession = ref(false)
+const retryingNow = ref(false)
+const nowModelOpen = ref(false)
+const nowModelValue = ref('')
+const nowChangingModel = ref(false)
+
+async function stopLeader(): Promise<void> {
+  if (stopping.value || restarting.value || isArchived.value) return
+  const result = await ui.confirm({
+    title: '停止 Leader？',
+    body: '停止会中断正在进行的回复；会话、工作区与知识库会保留。',
+    confirmLabel: '停止',
+    cancelLabel: '取消',
+    danger: true,
+    confirmTestId: 'config-now-stop-confirm',
+    cancelTestId: 'config-now-stop-cancel',
+  })
+  if (!result.ok || stopping.value) return
+  stopping.value = true
+  error.value = ''
+  savedHint.value = ''
+  try {
+    const updated = await stopAgent(props.leaderId)
+    if (updated) agents.upsert(updated)
+    await load()
+    if (error.value) {
+      ui.toast(`Leader 已停止，但配置刷新失败：${error.value}`, 'error')
+      return
+    }
+    savedHint.value = 'Leader 已停止；会话与工作区保留。'
+    ui.toast(savedHint.value)
+  } catch (cause) {
+    error.value = `停止失败：${errorMessage(cause)}`
+    ui.toast(error.value, 'error')
+  } finally {
+    stopping.value = false
+  }
+}
+
+async function retryNow(): Promise<void> {
+  if (retryingNow.value || isArchived.value) return
+  retryingNow.value = true
+  error.value = ''
+  savedHint.value = ''
+  try {
+    const updated = await retryAgent(props.leaderId)
+    if (updated) agents.upsert(updated)
+    await load()
+    if (error.value) return
+    savedHint.value = '已重试；配置已刷新。'
+    ui.toast(savedHint.value)
+  } catch (cause) {
+    error.value = `重试失败：${errorMessage(cause)}`
+    ui.toast(error.value, 'error')
+  } finally {
+    retryingNow.value = false
+  }
+}
+
+function toggleNowModel(): void {
+  if (nowModelOpen.value) {
+    nowModelOpen.value = false
+    return
+  }
+  nowModelValue.value = agent.value?.model ?? modelValue.value
+  error.value = ''
+  nowModelOpen.value = true
+}
+
+async function changeNowModel(value: string): Promise<void> {
+  if (!value || nowChangingModel.value || isArchived.value) return
+  nowChangingModel.value = true
+  error.value = ''
+  savedHint.value = ''
+  try {
+    const patched = await patchAgentConfig(props.leaderId, { model: value })
+    if (patched) agents.upsert(patched)
+    const updated = await restartAgent(props.leaderId)
+    if (updated) agents.upsert(updated)
+    await load()
+    if (error.value) return
+    nowModelOpen.value = false
+    savedHint.value = '已换模型并重启；新模型已生效。'
+    ui.toast(savedHint.value)
+  } catch (cause) {
+    error.value = `换模型失败：${errorMessage(cause)}`
+    ui.toast(error.value, 'error')
+  } finally {
+    nowChangingModel.value = false
+  }
+}
+
+async function resetLeaderSession(): Promise<void> {
+  if (resettingSession.value || restarting.value || isArchived.value) return
+  const result = await ui.confirm({
+    title: '清空 Leader 会话？',
+    body: '将清空当前会话记录；知识库与工作区保留，不会删除文件。',
+    confirmLabel: '清空会话',
+    cancelLabel: '取消',
+    danger: true,
+    confirmTestId: 'config-now-reset-confirm',
+    cancelTestId: 'config-now-reset-cancel',
+  })
+  if (!result.ok || resettingSession.value) return
+  resettingSession.value = true
+  error.value = ''
+  savedHint.value = ''
+  try {
+    const updated = await resetAgentSession(props.leaderId)
+    if (updated) agents.upsert(updated)
+    await load()
+    if (error.value) {
+      ui.toast(`Leader 会话已清空，但配置刷新失败：${error.value}`, 'error')
+      return
+    }
+    savedHint.value = 'Leader 会话已清空；知识库和工作区保留。'
+    ui.toast(savedHint.value)
+  } catch (cause) {
+    error.value = `清空会话失败：${errorMessage(cause)}`
+    ui.toast(error.value, 'error')
+  } finally {
+    resettingSession.value = false
   }
 }
 
@@ -441,6 +686,46 @@ function onScroll(): void {
   }
   active.value = current
 }
+
+function currentHashKey(): string {
+  const routeHash = router.currentRoute.value?.hash ?? ''
+  const raw = routeHash || window.location.hash || ''
+  return raw.replace(/^#/, '')
+}
+
+function resolveHashTarget(key: string): { sectionId: string; target: string } | undefined {
+  if (!key) return undefined
+  if (key === 'model') return { sectionId: 'basic', target: 'model' }
+  const section = sections.find(
+    (item) => item.hash === key || item.anchor === key || item.id === key,
+  )
+  if (!section) return undefined
+  return { sectionId: section.id, target: section.anchor }
+}
+
+function scrollToHash(key = currentHashKey()): void {
+  const resolved = resolveHashTarget(key)
+  if (!resolved) return
+  active.value = resolved.sectionId
+  document.getElementById(resolved.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+let initialHashApplied = false
+
+async function applyInitialHash(): Promise<void> {
+  if (initialHashApplied) return
+  initialHashApplied = true
+  await nextTick()
+  scrollToHash()
+}
+
+watch(
+  () => router.currentRoute.value?.hash ?? '',
+  (hash) => {
+    if (!hash) return
+    void nextTick().then(() => scrollToHash(hash.replace(/^#/, '')))
+  },
+)
 
 /* -------------------------------- team ---------------------------------- */
 
@@ -672,6 +957,78 @@ onBeforeUnmount(() => {
         </template>
 
         <div class="settings-content">
+          <!-- 00 现在 -->
+          <section id="cfg-now" class="set-section" data-testid="config-section-now">
+            <SectionHeader num="00" title="现在" />
+            <div class="config-now-grid">
+              <div class="config-now-item">
+                <span class="field-label">正在做</span>
+                <b data-testid="config-now-task">{{ nowTask }}</b>
+              </div>
+              <div class="config-now-item">
+                <span class="field-label">跑在哪台机器</span>
+                <b data-testid="config-now-node">{{ nowNode }}</b>
+              </div>
+              <div class="config-now-item config-now-item--error" :class="{ 'is-error': Boolean(nowLastError) }">
+                <span class="field-label">上次出错</span>
+                <b
+                  data-testid="config-now-last-error"
+                  :class="{ 'config-now-error': Boolean(nowLastError) }"
+                  :title="nowLastErrorAt || undefined"
+                  :role="nowLastError ? 'alert' : undefined"
+                >{{ nowLastError || '—' }}</b>
+              </div>
+            </div>
+            <div class="config-actions-row config-now-actions">
+              <Button
+                data-testid="config-now-stop"
+                :loading="stopping"
+                :disabled="loading || stopping || restarting || resettingSession || saving || isArchived"
+                :on-click="stopLeader"
+              >停止</Button>
+              <Button
+                data-testid="config-now-restart"
+                :loading="restarting"
+                :disabled="loading || stopping || restarting || resettingSession || saving || isArchived"
+                :on-click="restartLeader"
+              >重启</Button>
+              <Button
+                data-testid="config-now-reset-session"
+                :loading="resettingSession"
+                :disabled="loading || stopping || restarting || resettingSession || saving || isArchived"
+                :on-click="resetLeaderSession"
+              >清空会话</Button>
+              <Button
+                v-if="nowLastError"
+                data-testid="config-now-retry"
+                :loading="retryingNow"
+                :disabled="loading || stopping || restarting || resettingSession || retryingNow || saving || isArchived"
+                :on-click="retryNow"
+              >{{ retryingNow ? '重试中…' : '重试' }}</Button>
+              <Button
+                data-testid="config-now-change-model"
+                :disabled="loading || stopping || restarting || resettingSession || nowChangingModel || saving || isArchived"
+                :on-click="toggleNowModel"
+              >{{ nowModelOpen ? '收起换模型' : '换模型' }}</Button>
+            </div>
+            <div v-if="nowModelOpen" class="config-now-model" data-testid="config-now-model-panel">
+              <p v-if="nowChangingModel" class="config-node-hint" data-testid="config-now-model-saving">
+                正在应用新模型并重启…
+              </p>
+              <ModelPicker
+                :options="modelOptions"
+                :model-value="nowModelValue"
+                :source="modelSource"
+                :error="modelError"
+                :hint="modelHint"
+                :retrying="modelsRetrying"
+                :reset-key="`now:${leaderNode?.id ?? ''}:${activeRuntime?.id ?? ''}`"
+                @update:model-value="changeNowModel"
+                @retry="retryModels"
+              />
+            </div>
+          </section>
+
           <!-- 01 基础 -->
           <section id="cfg-basic" class="set-section" data-testid="config-section-basic">
             <SectionHeader num="01" title="基础" />
@@ -692,25 +1049,50 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
               </Field>
-              <Field label="Runtime" hint="不可用的 runtime 不可选；修改后下次启动/重启该 leader 生效（切换 runtime 会开启新 session）。">
-                <SelectInput v-model="runtimeId" data-testid="config-runtime-select">
-                  <option v-for="item in runtimeOptions" :key="item.id" :value="item.id" :disabled="item.state !== 'ready' && readyRuntimes.length > 0">
+              <Field label="Runtime" hint="只列该 leader 所在节点上报的 runtime；修改后下次启动/重启该 leader 生效（切换 runtime 会开启新 session）。">
+                <SelectInput v-model="runtimeId" data-testid="config-runtime-select" :disabled="!runtimeOptions.length">
+                  <option v-if="!runtimeOptions.length" value="">所选节点没有上报 runtime</option>
+                  <option v-for="item in runtimeOptions" :key="item.id" :value="item.id">
                     {{ item.name }}{{ item.state === 'ready' ? ' · 可用' : item.state === 'missing' ? ' · 未安装' : '' }}
                   </option>
                 </SelectInput>
                 <span v-if="isInherited('runtime')" class="config-inherit-tag" data-testid="config-inherited-runtime">继承</span>
+                <p v-if="leaderNode && !runtimeOptions.length" class="config-node-hint" data-testid="config-no-runtime">
+                  所选节点没有上报任何 runtime，不显示其它机器的 runtime。
+                </p>
               </Field>
-              <Field label="模型" hint="留空使用 runtime 默认。">
-                <TextInput v-model="modelValue" data-testid="config-model-input" placeholder="runtime 默认（可留空）" />
-              </Field>
+              <div id="model" class="config-model-anchor">
+                <Field label="模型" hint="来自该 runtime 的模型候选；留空使用 runtime 默认。">
+                <ModelPicker
+                  v-if="modelOptions.length"
+                  v-model="modelValue"
+                  :options="modelOptions"
+                  :source="modelSource"
+                  :error="modelError"
+                  :hint="modelHint"
+                  :retrying="modelsRetrying"
+                  :reset-key="`${leaderNode?.id ?? ''}|${activeRuntime?.id ?? ''}`"
+                  @retry="retryModels"
+                />
+                <template v-else>
+                  <p v-if="modelError" class="config-error" role="alert" data-testid="config-model-error">{{ modelError }}</p>
+                  <button
+                    v-if="modelError"
+                    type="button"
+                    class="btn btn-quiet btn-sm"
+                    data-testid="config-model-retry"
+                    :disabled="modelsRetrying"
+                    @click="retryModels"
+                  >
+                    {{ modelsRetrying ? '重试中…' : '重试获取模型列表' }}
+                  </button>
+                  <TextInput v-model="modelValue" data-testid="config-model-input" placeholder="runtime 默认（可留空）" />
+                  <p v-if="modelHint" class="config-node-hint">{{ modelHint }}</p>
+                </template>
+                </Field>
+              </div>
               <Field label="Provider" hint="DSH 等可指定 provider；留空使用默认。">
                 <TextInput v-model="providerValue" data-testid="config-provider-input" placeholder="runtime 默认（可留空）" />
-              </Field>
-              <Field label="默认项目">
-                <SelectInput v-model="projectId" data-testid="config-project-select">
-                  <option value="">不指定</option>
-                  <option v-for="project in projectOptions" :key="project.id" :value="project.id">{{ project.name }}</option>
-                </SelectInput>
               </Field>
               <Field label="工作语言">
                 <SelectInput v-model="languageValue" data-testid="config-language-select">
@@ -725,7 +1107,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="config-readonly">
-              <div class="config-readonly-row"><span>workspace</span><b class="mono" data-testid="config-workspace-path">{{ workspace || '未绑定工作区（任务分配/默认项目后生成）' }}</b></div>
+              <div class="config-readonly-row"><span>workspace</span><b class="mono" data-testid="config-workspace-path">{{ workspace || '未绑定工作区（任务分配后生成）' }}</b></div>
               <div class="config-readonly-row"><span>projectId</span><b class="mono" data-testid="config-workspace-project">{{ workspaceProject || '—' }}</b></div>
               <div class="config-readonly-row"><span>worktree</span><b class="mono">{{ worktree || '未绑定工作区' }}</b></div>
               <div class="config-readonly-row"><span>branch</span><b class="mono" data-testid="config-workspace-branch">{{ branch || '—' }}</b></div>
@@ -863,14 +1245,6 @@ onBeforeUnmount(() => {
               </ListRow>
               <ListRow variant="setting">
                 <div class="switch-copy">
-                  <b>危险操作需审批<Tag v-if="isInherited('permissions.requireApproval')">继承</Tag></b>
-                </div>
-                <template #trailing>
-                  <Switch v-model="permissions.requireApproval" data-testid="config-require-approval" />
-                </template>
-              </ListRow>
-              <ListRow variant="setting">
-                <div class="switch-copy">
                   <b>同时运行的下属数上限（maxNiuma）<Tag v-if="isInherited('permissions.maxNiuma')">继承</Tag></b>
                 </div>
                 <template #trailing>
@@ -885,7 +1259,7 @@ onBeforeUnmount(() => {
                 </template>
               </ListRow>
             </div>
-            <p class="config-note">权限只影响该 leader，不改变平台安全边界；审批的裁决者仍是 boss。</p>
+            <p class="config-note">权限只影响该 leader，不改变平台安全边界。</p>
           </section>
 
           <!-- 05 团队 -->
@@ -993,7 +1367,6 @@ onBeforeUnmount(() => {
       :leader-node-id="agent?.nodeId"
       :leader-runtime="runtimeId"
       :leader-model="modelValue"
-      :nodes="nodes"
       :runtimes="meta.runtimes"
       :projects="projectOptions.map((p) => ({ id: p.id, name: p.name }))"
       :skills="repoSkills"
@@ -1031,6 +1404,14 @@ onBeforeUnmount(() => {
 .config-readonly-row b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .config-readonly-inline { font-size: 11px; line-height: 38px; color: var(--ink-2); }
 .config-actions-row { display: flex; align-items: center; gap: var(--space-2-5); margin-top: var(--space-3); flex-wrap: wrap; }
+.config-now-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-2-5); }
+.config-now-item { display: grid; gap: var(--space-1); border: 1px solid var(--hair); border-radius: var(--radius-sm); padding: var(--space-2-5); min-width: 0; }
+.config-now-item b { font-size: 12.5px; font-weight: 500; overflow-wrap: anywhere; }
+.config-now-item--error.is-error { border-color: var(--red); }
+.config-now-error { color: var(--red); }
+.config-now-actions { margin-top: var(--space-2-5); }
+.config-now-model { margin-top: var(--space-2-5); display: grid; gap: var(--space-2); max-width: 460px; }
+.config-model-anchor { min-width: 0; }
 .prompt-fixed-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .prompt-fields .prompt-layer p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt-fields .ui-field__hint { white-space: normal; }

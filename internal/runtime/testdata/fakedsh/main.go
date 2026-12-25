@@ -49,13 +49,15 @@ type frame struct {
 	SessionID string `json:"sessionId,omitempty"`
 	Resumed   bool   `json:"resumed,omitempty"`
 
-	RequestID   string `json:"requestId,omitempty"`
-	Text        string `json:"text,omitempty"`
-	Mode        string `json:"mode,omitempty"`
-	AppliedMode string `json:"appliedMode,omitempty"`
-	Applied     string `json:"applied,omitempty"`
-	Cancelled   *bool  `json:"cancelled,omitempty"`
-	OK          *bool  `json:"ok,omitempty"`
+	RequestID     string `json:"requestId,omitempty"`
+	Text          string `json:"text,omitempty"`
+	Mode          string `json:"mode,omitempty"`
+	AppliedMode   string `json:"appliedMode,omitempty"`
+	Applied       string `json:"applied,omitempty"`
+	Degraded      bool   `json:"degraded,omitempty"`
+	DegradeReason string `json:"degradeReason,omitempty"`
+	Cancelled     *bool  `json:"cancelled,omitempty"`
+	OK            *bool  `json:"ok,omitempty"`
 
 	Event string         `json:"event,omitempty"`
 	Data  map[string]any `json:"data,omitempty"`
@@ -255,12 +257,17 @@ func handleDeliver(f *frame) {
 		mode = "followup"
 	}
 	applied := mode
+	degraded := false
+	degradeReason := ""
 	if mode == "steer" && currentFakeTurn() == nil {
 		// Match the real plugin: idle steer degrades to followup explicitly.
 		applied = "followup"
+		degraded = true
+		degradeReason = "agent-idle"
 	}
 	ok := true
-	send(&frame{Type: "deliver_result", RequestID: f.RequestID, OK: &ok, AppliedMode: applied, Applied: applied, Traceparent: currentTraceparent})
+	send(&frame{Type: "deliver_result", RequestID: f.RequestID, OK: &ok, AppliedMode: applied, Applied: applied,
+		Degraded: degraded, DegradeReason: degradeReason, Traceparent: currentTraceparent})
 	turnSeq++
 	if currentFakeTurn() != nil {
 		logf("deliver while running: turn %d steer applied=%s", turnSeq, applied)

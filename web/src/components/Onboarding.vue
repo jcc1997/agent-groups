@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ApiError, errorMessage } from '../api/client'
 import { patchAgentConfig, suggestAgentName } from '../api/agents'
-import { listNodes, type ExecutionNode } from '../api/nodes'
+import { listNodes, refreshNodeModels, type ExecutionNode } from '../api/nodes'
 import { listRooms } from '../api/rooms'
 import { runtimeDisplayName } from '../api/meta'
 import { createCoS as apiCreateCoS } from '../api/cos'
@@ -11,6 +11,14 @@ import { patchSettings } from '../api/settings'
 import { DEFAULT_COS_SKILL_ID, DEFAULT_COS_SKILL_NAME } from '../lib/settingsView'
 import type { CreateAgentInput, CreateCoSInput, PersonaTemplate, RuntimeInfo } from '../api/types'
 import { pickDefaultLeaderTemplate } from '../lib/personaTemplates'
+import {
+  modelErrorForRuntime,
+  modelHintForRuntime,
+  modelOptionsForRuntime,
+  modelSourceForRuntime,
+  nodeRuntimeOptions,
+  type NodeRuntimeOption,
+} from '../lib/nodeRuntimes'
 import { useAgentsStore } from '../stores/agents'
 import { useMetaStore } from '../stores/meta'
 import { usePersonaTemplatesStore } from '../stores/personaTemplates'
@@ -19,6 +27,7 @@ import { useCoSStore } from '../stores/cos'
 import { useSkillsStore } from '../stores/skills'
 import { useUiStore } from '../stores/ui'
 import PersonaTemplatePicker from './persona/PersonaTemplatePicker.vue'
+import ModelPicker from './ui/ModelPicker.vue'
 import Avatar from './ui/Avatar.vue'
 import Button from './ui/Button.vue'
 import Icon from './ui/Icon.vue'
@@ -245,7 +254,6 @@ function skipNode(): void {
 /* -------------------------------------------------------------------------- */
 
 const runtimes = computed<RuntimeInfo[]>(() => meta.runtimes)
-const readyRuntimes = computed(() => runtimes.value.filter((runtime) => runtime.state === 'ready'))
 const rechecking = ref(false)
 
 function runtimeStateLabel(runtime: RuntimeInfo): string {
@@ -269,6 +277,68 @@ function runtimeOptionLabel(runtime: RuntimeInfo): string {
 
 function runtimeNameOf(id: string): string {
   return runtimes.value.find((runtime) => runtime.id === id)?.name || (id ? runtimeDisplayName(id) : '')
+}
+
+/** Runtime choices for step 06: only the step-05 node's reported capabilities. */
+const cosRuntimeChoices = computed<NodeRuntimeOption[]>(() =>
+  nodeRuntimeOptions(selectedNode.value ?? undefined, runtimes.value),
+)
+/** Runtime choices for step 07: only the selected leader node's capabilities. */
+const leaderRuntimeChoices = computed<NodeRuntimeOption[]>(() =>
+  nodeRuntimeOptions(leaderNode.value ?? undefined, runtimes.value),
+)
+const activeCosRuntime = computed<NodeRuntimeOption | undefined>(
+  () => cosRuntimeChoices.value.find((item) => item.id === cosRuntime.value) ?? cosRuntimeChoices.value[0],
+)
+const activeLeaderRuntime = computed<NodeRuntimeOption | undefined>(
+  () => leaderRuntimeChoices.value.find((item) => item.id === leaderRuntime.value) ?? leaderRuntimeChoices.value[0],
+)
+const cosModelOptions = computed(() => modelOptionsForRuntime(activeCosRuntime.value))
+const leaderModelOptions = computed(() => modelOptionsForRuntime(activeLeaderRuntime.value))
+const cosModelHint = computed(() => modelHintForRuntime(activeCosRuntime.value))
+const leaderModelHint = computed(() => modelHintForRuntime(activeLeaderRuntime.value))
+const cosModelSource = computed(() => modelSourceForRuntime(activeCosRuntime.value))
+const leaderModelSource = computed(() => modelSourceForRuntime(activeLeaderRuntime.value))
+const cosModelRefreshError = ref('')
+const leaderModelRefreshError = ref('')
+const cosModelsRetrying = ref(false)
+const leaderModelsRetrying = ref(false)
+const cosModelError = computed(() =>
+  modelErrorForRuntime(activeCosRuntime.value, cosModelRefreshError.value, nodeError.value),
+)
+const leaderModelError = computed(() =>
+  modelErrorForRuntime(activeLeaderRuntime.value, leaderModelRefreshError.value, nodeError.value),
+)
+
+async function retryNodeModels(
+  node: ExecutionNode | null,
+  runtimeId: string,
+  retrying: { value: boolean },
+  errorRef: { value: string },
+): Promise<void> {
+  if (retrying.value) return
+  retrying.value = true
+  errorRef.value = ''
+  try {
+    if (node?.modelsRefresh) {
+      try {
+        await refreshNodeModels(node.id, runtimeId || undefined)
+      } catch (cause) {
+        errorRef.value = `模型列表刷新失败：${errorMessage(cause)}`
+      }
+    }
+    await loadNodes()
+  } finally {
+    retrying.value = false
+  }
+}
+
+function retryCosModels(): Promise<void> {
+  return retryNodeModels(selectedNode.value, cosRuntime.value, cosModelsRetrying, cosModelRefreshError)
+}
+
+function retryLeaderModels(): Promise<void> {
+  return retryNodeModels(leaderNode.value, leaderRuntime.value, leaderModelsRetrying, leaderModelRefreshError)
 }
 
 function runtimeDefaults(runtimeId: string): { model: string; provider: string } {
@@ -326,7 +396,7 @@ const cosCreated = ref(false)
 const cosRunning = ref(false)
 const leaderRoomCount = ref(0)
 
-const cosAvailable = computed(() => readyRuntimes.value.length > 0)
+const cosAvailable = computed(() => cosRuntimeChoices.value.length > 0)
 const cosIsDsh = computed(() => cosRuntime.value === 'dsh')
 const cosIsOpencode = computed(() => cosRuntime.value === 'opencode')
 const cosDshIncomplete = computed(
@@ -376,6 +446,7 @@ function cosErrorSuffix(cause: unknown): string {
 function buildCoSInput(): CreateCoSInput {
   return {
     name: cosName.value.trim() || DEFAULT_COS_NAME,
+    nodeId: selectedNode.value?.status === 'online' ? selectedNode.value.id : undefined,
     runtime: cosRuntime.value,
     model: cosModel.value.trim() || undefined,
     provider: cosProvider.value.trim() || undefined,
@@ -525,7 +596,7 @@ const leaderDshIncomplete = computed(
   () => leaderIsDsh.value && (!leaderModel.value.trim() || !leaderProvider.value.trim()),
 )
 const leaderAvailable = computed(
-  () => leaderNodeUsable.value && readyRuntimes.value.length > 0 && !leaderDshIncomplete.value,
+  () => leaderNodeUsable.value && leaderRuntimeChoices.value.length > 0 && !leaderDshIncomplete.value,
 )
 const leaderPreviewName = computed(() => {
   if (leaderCreated.value) return leaderCreated.value.name
@@ -792,13 +863,23 @@ watch(cosRuntime, (next) => {
 })
 
 watch(
-  readyRuntimes,
+  cosRuntimeChoices,
   (list) => {
     if (cosCreated.value) return
     if (list.some((runtime) => runtime.id === cosRuntime.value)) return
     cosRuntime.value = list[0]?.id ?? ''
   },
   { immediate: true },
+)
+
+watch(
+  () => selectedNode.value?.id ?? '',
+  (next, previous) => {
+    if (!previous || next === previous || cosCreated.value) return
+    cosModel.value = ''
+    cosProvider.value = ''
+    cosModelRefreshError.value = ''
+  },
 )
 
 // Leader runtime defaults.
@@ -812,13 +893,25 @@ watch(leaderRuntime, (next) => {
 })
 
 watch(
-  readyRuntimes,
+  leaderRuntimeChoices,
   (list) => {
     if (leaderCreated.value) return
     if (list.some((runtime) => runtime.id === leaderRuntime.value)) return
     leaderRuntime.value = list[0]?.id ?? ''
   },
   { immediate: true },
+)
+
+watch(
+  () => leaderNode.value?.id ?? '',
+  (next, previous) => {
+    if (!previous || next === previous || leaderCreated.value) return
+    leaderModel.value = ''
+    leaderProvider.value = ''
+    leaderModelTouched.value = false
+    leaderProviderTouched.value = false
+    leaderModelRefreshError.value = ''
+  },
 )
 
 watch(
@@ -1186,9 +1279,9 @@ onBeforeUnmount(() => {
                       data-testid="setup-cos-runtime"
                       :disabled="!cosAvailable || cosBusy"
                     >
-                      <option v-if="!readyRuntimes.length" value="">没有可用的 runtime</option>
+                      <option v-if="!cosRuntimeChoices.length" value="">所选节点没有上报 runtime</option>
                       <option
-                        v-for="runtime in runtimes"
+                        v-for="runtime in cosRuntimeChoices"
                         :key="runtime.id"
                         :value="runtime.id"
                         :disabled="runtime.state !== 'ready'"
@@ -1196,17 +1289,47 @@ onBeforeUnmount(() => {
                         {{ runtimeOptionLabel(runtime) }}
                       </option>
                     </SelectInput>
+                    <span v-if="!cosRuntimeChoices.length" class="ob-setup-warn" data-testid="setup-cos-no-runtime">
+                      所选执行节点没有上报任何 runtime，请返回上一步确认节点或安装 runtime。
+                    </span>
                   </label>
                   <label class="field">
                     <span class="field-label">Model</span>
-                    <TextInput
+                    <ModelPicker
+                      v-if="cosModelOptions.length"
                       v-model="cosModel"
-                      data-testid="setup-cos-model"
-                      autocomplete="off"
-                      :placeholder="cosIsDsh ? '继承本机 DSH 模型' : cosIsOpencode ? '免费默认：deepseek-v4.1-flash-free' : 'runtime 默认'"
-                      :disabled="cosBusy"
-                      @input="cosModelTouched = true"
+                      :options="cosModelOptions"
+                      :source="cosModelSource"
+                      :error="cosModelError"
+                      :hint="cosModelHint"
+                      :loading="cosBusy"
+                      :retrying="cosModelsRetrying"
+                      :reset-key="`${selectedNode?.id ?? ''}|${activeCosRuntime?.id ?? ''}`"
+                      @update:model-value="cosModelTouched = true"
+                      @retry="retryCosModels"
                     />
+                    <template v-else>
+                      <p v-if="cosModelError" class="ob-setup-warn" role="alert" data-testid="setup-cos-model-error">{{ cosModelError }}</p>
+                      <button
+                        v-if="cosModelError"
+                        class="btn btn-quiet btn-sm"
+                        type="button"
+                        data-testid="setup-cos-model-retry"
+                        :disabled="cosModelsRetrying"
+                        @click="retryCosModels"
+                      >
+                        {{ cosModelsRetrying ? '重试中…' : '重试获取模型列表' }}
+                      </button>
+                      <TextInput
+                        v-model="cosModel"
+                        data-testid="setup-cos-model"
+                        autocomplete="off"
+                        :placeholder="cosIsDsh ? '继承本机 DSH 模型' : cosIsOpencode ? '免费默认：deepseek-v4.1-flash-free' : 'runtime 默认'"
+                        :disabled="cosBusy"
+                        @input="cosModelTouched = true"
+                      />
+                      <span v-if="cosModelHint" class="ob-setup-meta">{{ cosModelHint }}</span>
+                    </template>
                   </label>
                 </div>
                 <label class="field">
@@ -1310,7 +1433,7 @@ onBeforeUnmount(() => {
                 <div class="ob-setup-head">
                   <span class="kicker">{{ leaderNode?.name || '节点' }} · runtime 检测</span>
                   <span class="ob-setup-meta">
-                    {{ readyRuntimes.length }} / {{ runtimes.length }} 可用
+                    {{ leaderRuntimeChoices.length }} 个可用
                     <button
                       class="btn btn-quiet btn-sm ob-recheck"
                       type="button"
@@ -1323,7 +1446,7 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
                 <div class="runtime-table">
-                  <div v-for="runtime in runtimes" :key="runtime.id" class="runtime-row">
+                  <div v-for="runtime in leaderRuntimeChoices" :key="runtime.id" class="runtime-row">
                     <div>
                       <b>{{ runtime.name }}</b>
                       <span>{{ runtime.version || runtime.message || '—' }}</span>
@@ -1389,11 +1512,11 @@ onBeforeUnmount(() => {
                     <SelectInput
                       v-model="leaderRuntime"
                       data-testid="setup-leader-runtime"
-                      :disabled="!readyRuntimes.length || leaderCreating"
+                      :disabled="!leaderRuntimeChoices.length || leaderCreating"
                     >
-                      <option v-if="!readyRuntimes.length" value="">没有可用的 runtime</option>
+                      <option v-if="!leaderRuntimeChoices.length" value="">所选节点没有上报 runtime</option>
                       <option
-                        v-for="runtime in runtimes"
+                        v-for="runtime in leaderRuntimeChoices"
                         :key="runtime.id"
                         :value="runtime.id"
                         :disabled="runtime.state !== 'ready'"
@@ -1401,17 +1524,47 @@ onBeforeUnmount(() => {
                         {{ runtimeOptionLabel(runtime) }}
                       </option>
                     </SelectInput>
+                    <span v-if="leaderNode && !leaderRuntimeChoices.length" class="ob-setup-warn" data-testid="setup-leader-no-runtime">
+                      所选节点没有上报任何 runtime，请选择其他节点或先在该节点安装 runtime。
+                    </span>
                   </label>
                   <label class="field">
                     <span class="field-label">Model</span>
-                    <TextInput
+                    <ModelPicker
+                      v-if="leaderModelOptions.length"
                       v-model="leaderModel"
-                      data-testid="setup-leader-model"
-                      autocomplete="off"
-                      :placeholder="leaderIsDsh ? '继承本机 DSH 模型' : leaderIsOpencode ? '免费默认：deepseek-v4.1-flash-free' : 'runtime 默认'"
-                      :disabled="leaderCreating"
-                      @input="leaderModelTouched = true"
+                      :options="leaderModelOptions"
+                      :source="leaderModelSource"
+                      :error="leaderModelError"
+                      :hint="leaderModelHint"
+                      :loading="leaderCreating"
+                      :retrying="leaderModelsRetrying"
+                      :reset-key="`${leaderNodeId}|${activeLeaderRuntime?.id ?? ''}`"
+                      @update:model-value="leaderModelTouched = true"
+                      @retry="retryLeaderModels"
                     />
+                    <template v-else>
+                      <p v-if="leaderModelError" class="ob-setup-warn" role="alert" data-testid="setup-leader-model-error">{{ leaderModelError }}</p>
+                      <button
+                        v-if="leaderModelError"
+                        class="btn btn-quiet btn-sm"
+                        type="button"
+                        data-testid="setup-leader-model-retry"
+                        :disabled="leaderModelsRetrying"
+                        @click="retryLeaderModels"
+                      >
+                        {{ leaderModelsRetrying ? '重试中…' : '重试获取模型列表' }}
+                      </button>
+                      <TextInput
+                        v-model="leaderModel"
+                        data-testid="setup-leader-model"
+                        autocomplete="off"
+                        :placeholder="leaderIsDsh ? '继承本机 DSH 模型' : leaderIsOpencode ? '免费默认：deepseek-v4.1-flash-free' : 'runtime 默认'"
+                        :disabled="leaderCreating"
+                        @input="leaderModelTouched = true"
+                      />
+                      <span v-if="leaderModelHint" class="ob-setup-meta">{{ leaderModelHint }}</span>
+                    </template>
                   </label>
                 </div>
                 <label class="field">
@@ -1427,7 +1580,7 @@ onBeforeUnmount(() => {
                 </label>
                 <p v-if="leaderIsDsh && dshDefaultsHint" class="ob-setup-meta ob-dsh-hint">{{ dshDefaultsHint }}</p>
                 <p v-if="leaderIsOpencode" class="ob-setup-meta ob-dsh-hint">OpenCode 留空默认使用免费模型；可填 <code>opencode/&lt;model&gt;</code> 或裸模型名。</p>
-                <p v-if="leaderNode && readyRuntimes.length === 0" class="ob-setup-warn">
+                <p v-if="leaderNode && leaderRuntimeChoices.length === 0" class="ob-setup-warn">
                   没有可用的 runtime。请在该节点安装并登录任一 runtime 后重新检测；也可以跳过 leader，先进入产品。
                 </p>
                 <p v-if="!leaderNodeUsable" class="ob-setup-warn">

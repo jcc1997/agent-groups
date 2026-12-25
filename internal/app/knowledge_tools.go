@@ -38,14 +38,21 @@ const (
 	// must stay directly readable for backwards compatibility. Larger rooms
 	// still spill to node-local tmp under the same envelope policy.
 	memberViewInlineBytes = 4096
+	// nodeListInlineBytes is the inline budget for node_list. It enumerates
+	// every machine and each runtime's model catalog (a single machine with
+	// ~20 OpenCode models already exceeds 1KB) and has no pagination params,
+	// so it must stay complete inline; it is also exempt from maxInlineLines.
+	nodeListInlineBytes = 1 << 20
 )
 
 // toolInlineByteBudget returns the inline byte cap for one tool. Every tool
-// keeps the D3 §2.2 1KB default except the two bounded member views.
+// keeps the D3 §2.2 1KB default except the bounded member views and node_list.
 func toolInlineByteBudget(tool string) int {
 	switch tool {
 	case "whoami", "room_members":
 		return memberViewInlineBytes
+	case "node_list":
+		return nodeListInlineBytes
 	default:
 		return maxInlineBytes
 	}
@@ -557,7 +564,10 @@ func (a *App) limitToolResult(ctx context.Context, agentID, tool string, data an
 	}
 	lines := toolResultLines(data, raw)
 	budget := toolInlineByteBudget(tool)
-	if len(raw) <= budget && lines <= maxInlineLines {
+	// node_list has no pagination params and is the full machine/model catalog,
+	// so it is exempt from the 100-line pretty-print cap as well.
+	withinLines := lines <= maxInlineLines || tool == "node_list"
+	if len(raw) <= budget && withinLines {
 		return data
 	}
 	budgetLabel := "1KB"

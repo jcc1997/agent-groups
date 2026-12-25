@@ -1,0 +1,503 @@
+import { nextTick } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import LeaderConfig from '../../src/components/LeaderConfig.vue'
+import { useUiStore } from '../../src/stores/ui'
+import type { Agent, EffectiveAgentConfig } from '../../src/api/types'
+import type { ExecutionNode } from '../../src/api/nodes'
+
+const mocks = vi.hoisted(() => ({
+  getAgentDetail: vi.fn(),
+  listAgents: vi.fn(),
+  patchAgentConfigResult: vi.fn(),
+  restartAgent: vi.fn(),
+  patchAgentConfig: vi.fn(),
+  retryAgent: vi.fn(),
+  stopAgent: vi.fn(),
+  resetAgentSession: vi.fn(),
+  getPromptPreview: vi.fn(),
+  listNodes: vi.fn(),
+  refreshNodeModels: vi.fn(),
+  listProjects: vi.fn(),
+  listSites: vi.fn(),
+  listSkills: vi.fn(),
+  listPersonaTemplates: vi.fn(),
+  getMeta: vi.fn(),
+  team: {
+    workersFor: vi.fn(() => []),
+    loadingByLeader: {} as Record<string, boolean>,
+    errorByLeader: {} as Record<string, string>,
+    actionError: '',
+    actingId: '',
+    savingId: '',
+    load: vi.fn(async () => {}),
+    loadDetails: vi.fn(async () => {}),
+    configure: vi.fn(),
+    start: vi.fn(),
+    stop: vi.fn(),
+  },
+}))
+
+vi.mock('../../src/api/agents', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/agents')>()
+  return {
+    ...actual,
+    getAgentDetail: mocks.getAgentDetail,
+    listAgents: mocks.listAgents,
+    patchAgentConfigResult: mocks.patchAgentConfigResult,
+    restartAgent: mocks.restartAgent,
+    patchAgentConfig: mocks.patchAgentConfig,
+    retryAgent: mocks.retryAgent,
+    stopAgent: mocks.stopAgent,
+    resetAgentSession: mocks.resetAgentSession,
+  }
+})
+vi.mock('../../src/api/nodes', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/nodes')>()
+  return {
+    ...actual,
+    listNodes: mocks.listNodes,
+    refreshNodeModels: mocks.refreshNodeModels,
+  }
+})
+vi.mock('../../src/api/personaTemplates', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/personaTemplates')>()
+  return {
+    ...actual,
+    getPromptPreview: mocks.getPromptPreview,
+    listPersonaTemplates: mocks.listPersonaTemplates,
+  }
+})
+vi.mock('../../src/api/projects', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/projects')>()
+  return { ...actual, listProjects: mocks.listProjects }
+})
+vi.mock('../../src/api/sites', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/sites')>()
+  return { ...actual, listSites: mocks.listSites }
+})
+vi.mock('../../src/api/skills', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/skills')>()
+  return { ...actual, listSkills: mocks.listSkills }
+})
+vi.mock('../../src/api/meta', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/meta')>()
+  return { ...actual, getMeta: mocks.getMeta }
+})
+vi.mock('../../src/stores/team', () => ({
+  useTeamStore: () => mocks.team,
+}))
+
+const NODE: ExecutionNode = {
+  id: 'node-a',
+  name: 'Node A',
+  status: 'online',
+  version: '1.2.0',
+  platform: 'linux',
+  arch: 'amd64',
+  compatible: true,
+  compatRange: '',
+  updateAvailable: false,
+  latestVersion: '',
+  modelsRefresh: true,
+  runtimes: [
+    {
+      id: 'opencode',
+      version: '1.0.0',
+      models: ['model-a', 'model-b'],
+      modelsSource: 'probe',
+      modelsStatus: 'ok',
+    },
+    {
+      id: 'claude',
+      version: '2.0.0',
+      models: ['sonnet'],
+      modelsSource: 'catalog',
+      modelsStatus: 'ok',
+    },
+  ],
+}
+
+function baseAgent(overrides: Partial<Agent> = {}): Agent {
+  const effectiveConfig: EffectiveAgentConfig = {
+    role: 'leader',
+    runtime: 'opencode',
+    model: 'model-a',
+    prompt: '基础人格',
+    permissions: {
+      allowCreateNiuma: true,
+      workspaceAccess: true,
+      networkAccess: true,
+      maxNiuma: 5,
+    },
+    inheritLeaderConfig: true,
+  }
+  return {
+    id: 'leader-1',
+    name: 'Brave Alice',
+    role: 'leader',
+    runtime: 'OpenCode',
+    model: 'model-a',
+    status: 'idle',
+    statusRaw: 'idle',
+    nodeId: 'node-a',
+    currentTask: '完成 Agent 页',
+    currentTaskId: 'task-9',
+    lastError: 'TURN_TIMEOUT: 上次回复超时',
+    effectiveConfig,
+    ...overrides,
+  }
+}
+
+function detailFor(agent: Agent) {
+  return {
+    agent,
+    config: { prompt: '基础人格', provider: '', runtime: 'opencode', model: agent.model ?? '' },
+    effectiveConfig: agent.effectiveConfig,
+    inherited: {},
+  }
+}
+
+async function mountPage(options: { hash?: string; agent?: Agent; node?: ExecutionNode } = {}) {
+  const agent = options.agent ?? baseAgent()
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  mocks.getAgentDetail.mockResolvedValue(detailFor(agent))
+  mocks.listAgents.mockResolvedValue([agent])
+  mocks.listNodes.mockResolvedValue([options.node ?? NODE])
+  mocks.listProjects.mockResolvedValue([])
+  mocks.listSites.mockResolvedValue([])
+  mocks.listSkills.mockResolvedValue([])
+  mocks.listPersonaTemplates.mockResolvedValue([])
+  mocks.getMeta.mockResolvedValue({
+    version: 'test',
+    runtimes: [],
+    promptDefaults: { platformIntro: '平台', collaborationWorkflow: '流程', hardRules: '规则' },
+  })
+  mocks.getPromptPreview.mockResolvedValue({ personaSource: 'builtin', layers: [], promptVersion: 'v1' })
+  mocks.patchAgentConfigResult.mockResolvedValue({
+    agent,
+    config: {},
+    effectiveConfig: agent.effectiveConfig,
+  })
+  mocks.restartAgent.mockResolvedValue({ ...agent, status: 'idle' })
+  mocks.patchAgentConfig.mockResolvedValue({ ...agent })
+  mocks.retryAgent.mockResolvedValue({ ...agent, status: 'idle' })
+  mocks.stopAgent.mockResolvedValue({ ...agent, status: 'stopped' })
+  mocks.resetAgentSession.mockResolvedValue({ ...agent })
+
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/agents/:id', component: { template: '<div />' } }],
+  })
+  const path = `/agents/${agent.id}${options.hash ? `#${options.hash}` : ''}`
+  await router.push(path)
+  await router.isReady()
+  const wrapper = mount(LeaderConfig, {
+    props: { leaderId: agent.id, onBack: vi.fn() },
+    attachTo: document.body,
+    global: { plugins: [pinia, router] },
+  })
+  await flushPromises()
+  await nextTick()
+  await flushPromises()
+  return { wrapper, pinia, router }
+}
+
+let scrolledIds: string[] = []
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocks.team.workersFor.mockReturnValue([])
+  mocks.team.load.mockResolvedValue(undefined)
+  mocks.team.loadDetails.mockResolvedValue(undefined)
+  scrolledIds = []
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    writable: true,
+    value: vi.fn(function (this: HTMLElement) {
+      scrolledIds.push(this.id)
+    }),
+  })
+})
+
+describe('Agent 页：现在节', () => {
+  it('shows current task, node and last error, and stop/restart/reset call their APIs', async () => {
+    const { wrapper, pinia } = await mountPage()
+    const ui = useUiStore(pinia)
+    expect(wrapper.get('[data-testid="config-section-now"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="config-now-task"]').text()).toContain('完成 Agent 页')
+    expect(wrapper.get('[data-testid="config-now-task"]').text()).toContain('task-9')
+    expect(wrapper.get('[data-testid="config-now-node"]').text()).toContain('Node A')
+    expect(wrapper.get('[data-testid="config-now-node"]').text()).toContain('node-a')
+    const lastError = wrapper.get('[data-testid="config-now-last-error"]')
+    expect(lastError.text()).toContain('TURN_TIMEOUT')
+    expect(lastError.classes()).toContain('config-now-error')
+
+    await wrapper.get('[data-testid="config-now-stop"]').trigger('click')
+    await flushPromises()
+    expect(ui.confirmRequest?.confirmTestId).toBe('config-now-stop-confirm')
+    ui.resolveConfirm({ ok: true })
+    await flushPromises()
+    expect(mocks.stopAgent).toHaveBeenCalledWith('leader-1')
+    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('Leader 已停止')
+
+    await wrapper.get('[data-testid="config-now-reset-session"]').trigger('click')
+    await flushPromises()
+    expect(ui.confirmRequest?.confirmTestId).toBe('config-now-reset-confirm')
+    ui.resolveConfirm({ ok: true })
+    await flushPromises()
+    expect(mocks.resetAgentSession).toHaveBeenCalledWith('leader-1')
+    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('会话已清空')
+
+    await wrapper.get('[data-testid="config-now-restart"]').trigger('click')
+    await flushPromises()
+    expect(ui.confirmRequest?.confirmTestId).toBe('config-restart-confirm')
+    ui.resolveConfirm({ ok: true })
+    await flushPromises()
+    expect(mocks.restartAgent).toHaveBeenCalledWith('leader-1')
+    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('Leader 已重启')
+  })
+
+  it('shows — when task/node/error are absent', async () => {
+    const { wrapper } = await mountPage({
+      agent: baseAgent({ currentTask: undefined, currentTaskId: undefined, lastError: undefined, nodeId: undefined }),
+    })
+    expect(wrapper.get('[data-testid="config-now-task"]').text()).toBe('—')
+    expect(wrapper.get('[data-testid="config-now-node"]').text()).toBe('—')
+    expect(wrapper.get('[data-testid="config-now-last-error"]').text()).toBe('—')
+  })
+})
+
+describe('Agent 页：锚点与目录', () => {
+  it.each([
+    ['model', 'basic', 'model'],
+    ['prompt', 'prompt', 'cfg-prompt'],
+    ['now', 'now', 'cfg-now'],
+    ['skills', 'skills', 'cfg-skills'],
+    ['team', 'team', 'cfg-team'],
+  ])('hash #%s scrolls to %s and highlights its directory item', async (hash, sectionId, targetId) => {
+    const { wrapper } = await mountPage({ hash })
+    expect(scrolledIds).toContain(targetId)
+    expect(wrapper.get(`[data-testid="config-tab-${sectionId}"]`).attributes('aria-current')).toBe('true')
+  })
+
+  it('directory click scrolls to the section anchor and highlights it', async () => {
+    const { wrapper } = await mountPage()
+    await wrapper.get('[data-testid="config-tab-skills"]').trigger('click')
+    expect(scrolledIds).toContain('cfg-skills')
+    expect(wrapper.get('[data-testid="config-tab-skills"]').attributes('aria-current')).toBe('true')
+  })
+})
+
+describe('Agent 页：保存后重启询问', () => {
+  it('changing model asks now-restart vs wait; now-restart calls restartAgent', async () => {
+    const { wrapper, pinia } = await mountPage()
+    const ui = useUiStore(pinia)
+    await wrapper.get('[data-testid="model-option"][data-model-id="model-b"]').trigger('click')
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.patchAgentConfigResult).toHaveBeenCalledWith(
+      'leader-1',
+      expect.objectContaining({ model: 'model-b' }),
+    )
+    expect(ui.confirmRequest).toMatchObject({
+      confirmLabel: '现在重启',
+      cancelLabel: '等它空下来',
+      confirmTestId: 'config-save-restart-confirm',
+      cancelTestId: 'config-save-restart-cancel',
+    })
+    ui.resolveConfirm({ ok: true })
+    await flushPromises()
+    expect(mocks.restartAgent).toHaveBeenCalledWith('leader-1')
+  })
+
+  it('changing runtime and choosing wait/cancel only saves, no restart', async () => {
+    const { wrapper, pinia } = await mountPage()
+    const ui = useUiStore(pinia)
+    await wrapper.get('[data-testid="config-runtime-select"]').setValue('claude')
+    await flushPromises()
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.patchAgentConfigResult).toHaveBeenCalledWith(
+      'leader-1',
+      expect.objectContaining({ runtime: 'claude' }),
+    )
+    expect(ui.confirmRequest?.confirmTestId).toBe('config-save-restart-confirm')
+    ui.resolveConfirm({ ok: false })
+    await flushPromises()
+    expect(mocks.restartAgent).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('配置已保存')
+  })
+
+  it('changing only name asks to restart; now-restart calls restartAgent and removed fields are not submitted', async () => {
+    const { wrapper, pinia } = await mountPage()
+    const ui = useUiStore(pinia)
+    await wrapper.get('[data-testid="config-name-input"]').setValue('New Name')
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.patchAgentConfigResult).toHaveBeenCalledTimes(1)
+    const patch = mocks.patchAgentConfigResult.mock.calls[0][1] as Record<string, unknown>
+    expect(patch.name).toBe('New Name')
+    expect(patch).not.toHaveProperty('defaultProjectId')
+    expect(patch.permissions).not.toHaveProperty('requireApproval')
+    expect(ui.confirmRequest).toMatchObject({
+      confirmLabel: '现在重启',
+      cancelLabel: '等它空下来',
+      confirmTestId: 'config-save-restart-confirm',
+      cancelTestId: 'config-save-restart-cancel',
+    })
+    ui.resolveConfirm({ ok: true })
+    await flushPromises()
+    expect(mocks.restartAgent).toHaveBeenCalledWith('leader-1')
+  })
+
+  it('saving with unchanged name does not ask to restart', async () => {
+    const { wrapper, pinia } = await mountPage()
+    const ui = useUiStore(pinia)
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.patchAgentConfigResult).toHaveBeenCalledTimes(1)
+    const patch = mocks.patchAgentConfigResult.mock.calls[0][1] as Record<string, unknown>
+    expect(patch).not.toHaveProperty('name')
+    expect(ui.confirmRequest).toBeNull()
+    expect(mocks.restartAgent).not.toHaveBeenCalled()
+  })
+
+  it('restart failure after save shows the reason', async () => {
+    const { wrapper, pinia } = await mountPage()
+    const ui = useUiStore(pinia)
+    mocks.restartAgent.mockRejectedValueOnce(new Error('process exited 1'))
+    await wrapper.get('[data-testid="model-option"][data-model-id="model-b"]').trigger('click')
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
+    ui.resolveConfirm({ ok: true })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="config-error"]').text()).toContain('重启失败：process exited 1')
+  })
+
+  it('removes default project and dangerous-approval controls', async () => {
+    const { wrapper } = await mountPage()
+    expect(wrapper.find('[data-testid="config-project-select"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="config-require-approval"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="config-section-basic"]').text()).not.toContain('默认项目')
+    expect(wrapper.get('[data-testid="config-section-tools"]').text()).not.toContain('危险操作需审批')
+  })
+})
+
+describe('Agent 页：出错/离线原因、重试与换模型', () => {
+  it('shows classified error reason, raw detail and retries with refresh/failure reason', async () => {
+    const errorAgent = baseAgent({
+      status: 'error',
+      statusRaw: 'error',
+      model: 'model-b',
+      lastError: 'provider said no',
+      lastErrorKind: 'model_unavailable',
+      lastErrorAt: '2026-12-25T10:00:00Z',
+    })
+    const { wrapper } = await mountPage({ agent: errorAgent })
+    const lastError = wrapper.get('[data-testid="config-now-last-error"]')
+    expect(lastError.text()).toContain('模型 model-b 不可用')
+    expect(lastError.text()).toContain('provider said no')
+    expect(lastError.attributes('title')).toBe('2026-12-25T10:00:00Z')
+    expect(lastError.classes()).toContain('config-now-error')
+    expect(wrapper.get('[data-testid="config-now-retry"]').exists()).toBe(true)
+
+    const recovered = baseAgent({
+      status: 'idle',
+      statusRaw: 'idle',
+      lastError: undefined,
+      lastErrorKind: undefined,
+    })
+    mocks.getAgentDetail.mockResolvedValue(detailFor(recovered))
+    mocks.retryAgent.mockResolvedValue(recovered)
+    await wrapper.get('[data-testid="config-now-retry"]').trigger('click')
+    await flushPromises()
+    expect(mocks.retryAgent).toHaveBeenCalledWith('leader-1')
+    expect(mocks.getAgentDetail.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(wrapper.get('[data-testid="config-now-last-error"]').text()).toBe('—')
+    expect(wrapper.find('[data-testid="config-now-retry"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('已重试')
+
+    mocks.retryAgent.mockRejectedValueOnce(new Error('retry boom'))
+    const errorAgain = baseAgent({ status: 'error', statusRaw: 'error', lastErrorKind: 'timeout', lastError: 'turn stalled' })
+    mocks.getAgentDetail.mockResolvedValue(detailFor(errorAgain))
+    const mounted = await mountPage({ agent: errorAgain })
+    await mounted.wrapper.get('[data-testid="config-now-retry"]').trigger('click')
+    await flushPromises()
+    expect(mounted.wrapper.get('[data-testid="config-error"]').text()).toContain('重试失败：retry boom')
+  })
+
+  it('shows offline machine/duration as the now error', async () => {
+    const offlineNode: ExecutionNode = {
+      ...NODE,
+      status: 'offline',
+      lastSeenAt: new Date(Date.now() - 5 * 60_000 - 30_000).toISOString(),
+    }
+    const { wrapper } = await mountPage({
+      agent: baseAgent({ lastError: undefined, lastErrorKind: undefined }),
+      node: offlineNode,
+    })
+    const lastError = wrapper.get('[data-testid="config-now-last-error"]')
+    expect(lastError.text()).toContain('Node A')
+    expect(lastError.text()).toContain('断开了')
+    expect(lastError.text()).toContain('5 分钟')
+    expect(lastError.classes()).toContain('config-now-error')
+    expect(wrapper.get('[data-testid="config-now-retry"]').exists()).toBe(true)
+  })
+
+  it('now-section change model patches, auto-restarts, and reports failures', async () => {
+    const errorAgent = baseAgent({
+      status: 'error',
+      statusRaw: 'error',
+      lastError: 'model bad',
+      lastErrorKind: 'model_unavailable',
+      model: 'model-a',
+    })
+    const { wrapper } = await mountPage({ agent: errorAgent })
+    const recovered = baseAgent({
+      status: 'idle',
+      statusRaw: 'idle',
+      model: 'model-b',
+      lastError: undefined,
+      lastErrorKind: undefined,
+    })
+    mocks.getAgentDetail.mockResolvedValue(detailFor(recovered))
+    mocks.patchAgentConfig.mockResolvedValue({ ...errorAgent, model: 'model-b' })
+    mocks.restartAgent.mockResolvedValue(recovered)
+
+    await wrapper.get('[data-testid="config-now-change-model"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="config-now-model-panel"]').exists()).toBe(true)
+    await wrapper
+      .get('[data-testid="config-now-model-panel"] [data-testid="model-option"][data-model-id="model-b"]')
+      .trigger('click')
+    await flushPromises()
+    expect(mocks.patchAgentConfig).toHaveBeenCalledWith('leader-1', { model: 'model-b' })
+    expect(mocks.restartAgent).toHaveBeenCalledWith('leader-1')
+    expect(mocks.patchAgentConfig.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.restartAgent.mock.invocationCallOrder[0],
+    )
+    expect(wrapper.get('[data-testid="config-now-last-error"]').text()).toBe('—')
+    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('换模型')
+
+    mocks.restartAgent.mockClear()
+    mocks.patchAgentConfig.mockClear()
+    const failing = await mountPage({ agent: errorAgent })
+    mocks.patchAgentConfig.mockRejectedValueOnce(new Error('patch boom'))
+    await failing.wrapper.get('[data-testid="config-now-change-model"]').trigger('click')
+    await flushPromises()
+    await failing.wrapper
+      .get('[data-testid="config-now-model-panel"] [data-testid="model-option"][data-model-id="model-b"]')
+      .trigger('click')
+    await flushPromises()
+    expect(mocks.restartAgent).not.toHaveBeenCalled()
+    expect(failing.wrapper.get('[data-testid="config-error"]').text()).toContain('换模型失败：patch boom')
+  })
+})

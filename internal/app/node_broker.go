@@ -37,6 +37,10 @@ const (
 	// for a connected node that stops acknowledging, so a relay can never hang
 	// a tool call or fall back to a Hub-local path.
 	nodeToolOutputAckTimeout = 10 * time.Second
+	// nodeModelsRefreshAckTimeout bounds the Hub wait for one
+	// hub.node.models.refresh ack. It is larger than the node's 10s probe
+	// timeout so a slow/failed probe still returns its per-runtime status.
+	nodeModelsRefreshAckTimeout = 20 * time.Second
 
 	nodeBrokerEventsBuffer = 512
 )
@@ -52,13 +56,27 @@ type nodePending struct {
 // reported by a node (M6.4): processState / sessionId / runtimeVersion /
 // lastAppliedSeq. It is never written to SQLite.
 type nodeAgentProjection struct {
-	AgentID        string
-	Status         string
-	ProcessState   string
-	SessionID      string
-	RuntimeVersion string
-	LastAppliedSeq int64
-	NodeID         string
+	AgentID                  string
+	Status                   string
+	ProcessState             string
+	SessionID                string
+	RuntimeVersion           string
+	LastAppliedSeq           int64
+	LastAppliedMode          string
+	LastAppliedDegraded      bool
+	LastAppliedDegradeReason string
+	// TurnActive is the node-reported additive active-turn state. Nil means
+	// unknown (old node / no evidence); false is an explicit idle report.
+	TurnActive *bool
+	// TurnSeq is the node-local EventSeq of the last applied TurnActive update
+	// (0 for unversioned/old-node updates). Used to reject stale acks/events.
+	TurnSeq int64
+	// TurnToken identifies the active turn (node-reported; empty on old nodes
+	// or when inactive).
+	TurnToken string
+	BootID    string
+	TurnRev   int64
+	NodeID    string
 	// LastAckedAt is the receive time of the last successful node.ack for a
 	// non-tool-output command (P1-C outbound positive-evidence timestamp;
 	// in-memory only, never persisted).
@@ -80,6 +98,7 @@ type nodeBroker struct {
 	// wholesale by node.hello and node.agent.snapshot; updated incrementally by
 	// ack.ProcessState / event.SessionID. Pure memory, never persisted.
 	snapshots map[string]map[string]nodeAgentProjection
+	nodeBoot  map[string]string
 
 	// Per-agent wake serialization: concurrent deliveries for the same agent
 	// must issue at most one implicit hub.agent.start.
@@ -90,6 +109,8 @@ type nodeBroker struct {
 	startAckTimeout time.Duration
 	// toolOutputAckTimeout is a test seam for nodeToolOutputAckTimeout.
 	toolOutputAckTimeout time.Duration
+	// modelsRefreshAckTimeout is a test seam for nodeModelsRefreshAckTimeout.
+	modelsRefreshAckTimeout time.Duration
 }
 
 func newNodeBroker(a *App) *nodeBroker {
@@ -100,6 +121,7 @@ func newNodeBroker(a *App) *nodeBroker {
 		sessions:  map[string]string{},
 		versions:  map[string]string{},
 		snapshots: map[string]map[string]nodeAgentProjection{},
+		nodeBoot:  map[string]string{},
 		wakeLocks: map[string]*sync.Mutex{},
 	}
 }
@@ -129,15 +151,14 @@ func (b *nodeBroker) Spawn(ctx context.Context, spec runtime.AgentSpec) error {
 	if err != nil {
 		return internal(err)
 	}
-	ack, err := b.sendAndWait(ctx, node.ID, spec.AgentID, nodewire.Frame{
+	_, err = b.sendAndWait(ctx, node.ID, spec.AgentID, nodewire.Frame{
 		ID: cmdID, Type: nodewire.TypeAgentStart, Payload: payload,
 	}, b.startTimeout())
 	if err != nil {
 		return err
 	}
-	b.mu.Lock()
-	b.applyAckCommandLocked(spec.AgentID, node.ID, ack, nodewire.TypeAgentStart)
-	b.mu.Unlock()
+	// HandleFrame already folded this ack into the projection when it
+	// resolved the pending command; never apply the same ack twice.
 	return nil
 }
 
@@ -166,20 +187,28 @@ func (b *nodeBroker) SendWithRequestID(ctx context.Context, agentID, text string
 // AgentDeliver.Seq so the Node can dedupe (seq <= lastAppliedSeq) and persist
 // its checkpoint. Retries reuse the same requestID (delivery id) and seq.
 func (b *nodeBroker) SendWithSeq(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error) {
+	res, err := b.SendWithSeqResult(ctx, agentID, text, mode, requestID, seq)
+	return res.Applied, err
+}
+
+// SendWithSeqResult is SendWithSeq carrying the additive applied/degraded
+// metadata. The app delivery layer prefers it over the legacy Mode-only
+// interface.
+func (b *nodeBroker) SendWithSeqResult(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error) {
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" {
 		requestID = id.New("dlv")
 	}
 	agent, found, err := b.app.store.GetAgent(ctx, agentID)
 	if err != nil {
-		return "", internal(err)
+		return runtime.DeliveryResult{}, internal(err)
 	}
 	if !found {
-		return "", shared.NewError(shared.CodeAgentNotRunning, "agent not found: "+agentID)
+		return runtime.DeliveryResult{}, shared.NewError(shared.CodeAgentNotRunning, "agent not found: "+agentID)
 	}
 	node, err := b.app.resolveNodeForAgent(ctx, agent)
 	if err != nil {
-		return "", err
+		return runtime.DeliveryResult{}, err
 	}
 	payload, err := json.Marshal(nodewire.AgentDeliver{
 		CommandID:  requestID,
@@ -190,27 +219,112 @@ func (b *nodeBroker) SendWithSeq(ctx context.Context, agentID, text string, mode
 		Mode:       string(mode),
 	})
 	if err != nil {
-		return "", internal(err)
+		return runtime.DeliveryResult{}, internal(err)
 	}
 	ack, err := b.sendAndWait(ctx, node.ID, agentID, nodewire.Frame{
 		ID: requestID, Type: nodewire.TypeAgentDeliver, Payload: payload,
 	}, nodeDeliverAckTimeout)
 	if err != nil {
-		return "", err
+		return runtime.DeliveryResult{}, err
 	}
-	applied := runtime.Mode(ack.AppliedMode)
+	applied := runtime.Mode(strings.TrimSpace(ack.AppliedMode))
+	degraded := false
+	explicitDegraded := ack.Degraded != nil
+	if explicitDegraded {
+		degraded = *ack.Degraded
+	}
+	reason := strings.TrimSpace(ack.DegradeReason)
 	if applied == "" {
-		applied = mode
+		// Old nodes omit appliedMode when they treat a delivery as plain
+		// followup. Never record a requested steer as applied=steer by guess:
+		// default to followup (and mark the steer request degraded).
+		applied = runtime.ModeFollowup
+		if mode == runtime.ModeSteer {
+			degraded = true
+			if reason == "" {
+				reason = "legacy-node-missing-applied-mode"
+			}
+		}
 	}
+	if applied != runtime.ModeSteer && applied != runtime.ModeFollowup {
+		return runtime.DeliveryResult{}, internal(fmt.Errorf("node ack returned unknown applied mode %q", string(applied)))
+	}
+	// Only synthesize degraded for old nodes that omitted the field. A new
+	// node's explicit degraded=false (non-degraded accepted followup) must be
+	// preserved so interrupt handling still issues Cancel when appropriate.
+	if applied != mode && !degraded && !explicitDegraded {
+		degraded = true
+	}
+	// HandleFrame already applied this ack once when resolving the pending
+	// command.
+	turnToken := strings.TrimSpace(ack.TurnToken)
+	if turnToken == "" {
+		if p, ok := b.agentProjection(agentID); ok && p.TurnToken != "" {
+			turnToken = p.TurnToken
+		}
+	}
+	return runtime.DeliveryResult{Applied: applied, Degraded: degraded, DegradeReason: reason, TurnToken: turnToken}, nil
+}
+
+// SendWithRequestIDResult adapts the per-request delivery call to the
+// detailed result shape (the Node wire ack carries degraded/reason too).
+func (b *nodeBroker) SendWithRequestIDResult(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.DeliveryResult, error) {
+	return b.SendWithSeqResult(ctx, agentID, text, mode, requestID, 0)
+}
+
+// ActiveTurn reports the node-reported active-turn state for agentID.
+// known=false (old node / no snapshot) means unknown; callers treat it as not
+// busy for interrupts.
+func (b *nodeBroker) ActiveTurn(agentID string) (active bool, known bool) {
 	b.mu.Lock()
-	b.applyAckCommandLocked(agentID, node.ID, ack, nodewire.TypeAgentDeliver)
-	b.mu.Unlock()
-	return applied, nil
+	defer b.mu.Unlock()
+	for _, byAgent := range b.snapshots {
+		if p, ok := byAgent[agentID]; ok {
+			if p.TurnActive == nil {
+				return false, false
+			}
+			return *p.TurnActive, true
+		}
+	}
+	return false, false
+}
+
+// ActiveTurnInfo reports the node-reported active turn state and turn token
+// (additive conditional-cancel support).
+func (b *nodeBroker) ActiveTurnInfo(agentID string) (active bool, turnID string, known bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, byAgent := range b.snapshots {
+		if p, ok := byAgent[agentID]; ok {
+			if p.TurnActive == nil {
+				return false, "", false
+			}
+			return *p.TurnActive, p.TurnToken, true
+		}
+	}
+	return false, "", false
+}
+
+// CancelTurn sends a cancel bound to expectedTurnID; the node delegates to its
+// runtime/adapter conditional cancel. A no-op/timeout mismatch still returns
+// success (cancelled false is not distinguishable over this legacy control
+// path; the message was never accepted and resend remains safe).
+func (b *nodeBroker) CancelTurn(ctx context.Context, agentID, expectedTurnID string) (bool, error) {
+	if err := b.controlCommandToken(ctx, agentID, nodewire.TypeAgentCancel, expectedTurnID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Cancel asks the node to cancel the agent's active turn.
 func (b *nodeBroker) Cancel(ctx context.Context, agentID string) error {
 	return b.controlCommand(ctx, agentID, nodewire.TypeAgentCancel)
+}
+
+// CancelWithToken cancels only if the node's active turn still matches
+// expectedTurnToken (additive optional extension used by interrupt retries).
+func (b *nodeBroker) CancelWithToken(ctx context.Context, agentID, expectedTurnToken string) error {
+	return b.controlCommandToken(ctx, agentID, nodewire.TypeAgentCancel, expectedTurnToken)
 }
 
 // Stop asks the node to stop the agent process (session data is kept).
@@ -219,6 +333,10 @@ func (b *nodeBroker) Stop(ctx context.Context, agentID string) error {
 }
 
 func (b *nodeBroker) controlCommand(ctx context.Context, agentID, frameType string) error {
+	return b.controlCommandToken(ctx, agentID, frameType, "")
+}
+
+func (b *nodeBroker) controlCommandToken(ctx context.Context, agentID, frameType, expectedTurnToken string) error {
 	agent, found, err := b.app.store.GetAgent(ctx, agentID)
 	if err != nil {
 		return internal(err)
@@ -237,22 +355,20 @@ func (b *nodeBroker) controlCommand(ctx context.Context, agentID, frameType stri
 	case nodewire.TypeAgentStop:
 		payload, err = json.Marshal(nodewire.AgentStop{CommandID: cmdID, AgentID: agentID})
 	case nodewire.TypeAgentCancel:
-		payload, err = json.Marshal(nodewire.AgentCancel{CommandID: cmdID, AgentID: agentID})
+		payload, err = json.Marshal(nodewire.AgentCancel{CommandID: cmdID, AgentID: agentID, ExpectedTurnToken: expectedTurnToken})
 	default:
 		err = fmt.Errorf("unsupported node frame type %q", frameType)
 	}
 	if err != nil {
 		return internal(err)
 	}
-	ack, err := b.sendAndWait(ctx, node.ID, agentID, nodewire.Frame{
+	_, err = b.sendAndWait(ctx, node.ID, agentID, nodewire.Frame{
 		ID: cmdID, Type: frameType, Payload: payload,
 	}, nodeControlAckTimeout)
 	if err != nil {
 		return err
 	}
-	b.mu.Lock()
-	b.applyAckCommandLocked(agentID, node.ID, ack, frameType)
-	b.mu.Unlock()
+	// HandleFrame already applied this ack when resolving the pending command.
 	return nil
 }
 
@@ -351,6 +467,15 @@ func (b *nodeBroker) toolOutputTimeout() time.Duration {
 		return b.toolOutputAckTimeout
 	}
 	return nodeToolOutputAckTimeout
+}
+
+// modelsRefreshTimeout returns nodeModelsRefreshAckTimeout unless a test set a
+// shorter seam.
+func (b *nodeBroker) modelsRefreshTimeout() time.Duration {
+	if b.modelsRefreshAckTimeout > 0 {
+		return b.modelsRefreshAckTimeout
+	}
+	return nodeModelsRefreshAckTimeout
 }
 
 // nodeSupportsToolOutput reports whether a node advertised node-local
@@ -511,7 +636,7 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			// Late ack after timeout, or from a replaced connection: ignore.
 			return
 		}
-		if p.agentID == "" || !b.agentOwnedByNode(nodeID, p.agentID) {
+		if p.agentID != "" && !b.agentOwnedByNode(nodeID, p.agentID) {
 			b.app.log.Warn("node ack ignored: agent not owned by node or archived",
 				"nodeId", nodeID, "agentId", p.agentID, "commandId", ack.CommandID, "frameType", p.frameType)
 			return
@@ -563,8 +688,21 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 				"nodeId", nodeID, "agentId", we.AgentID, "type", we.Type)
 			return
 		}
-		if we.SessionID != "" || we.RuntimeVersion != "" {
+		eventTurnActive := (*bool)(nil)
+		switch we.Type {
+		case string(runtime.EventTurnStarted):
+			eventTurnActive = boolPtrFlag(true)
+		case string(runtime.EventTurnFinished):
+			eventTurnActive = boolPtrFlag(false)
+		}
+		if we.SessionID != "" || we.RuntimeVersion != "" || we.BootID != "" || eventTurnActive != nil || we.TurnRev > 0 {
 			b.mu.Lock()
+			b.resetNodeBootLocked(nodeID, we.BootID)
+			if eventTurnActive != nil || we.TurnRev > 0 || we.BootID != "" {
+				b.upsertProjectionLocked(nodeID, we.AgentID, func(p *nodeAgentProjection) {
+					applyTurnActiveLocked(p, eventTurnActive, we.TurnToken, we.BootID, we.TurnRev, we.EventSeq)
+				})
+			}
 			if we.SessionID != "" {
 				b.sessions[we.AgentID] = we.SessionID
 			}
@@ -594,6 +732,10 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			ErrorCode:        we.ErrorCode,
 			ErrorRetryable:   we.ErrorRetryable,
 			ErrorRecoverable: we.ErrorRecoverable,
+			EventSeq:         we.EventSeq,
+			TurnToken:        we.TurnToken,
+			BootID:           we.BootID,
+			TurnRev:          we.TurnRev,
 		}
 		select {
 		case b.events <- ev:
@@ -653,8 +795,12 @@ func (b *nodeBroker) sendAndWait(ctx context.Context, nodeID, agentID string, fr
 		return nodewire.Ack{}, ctx.Err()
 	case <-timer.C:
 		b.removePending(frame.ID)
-		return nodewire.Ack{}, shared.NewError("NODE_ACK_TIMEOUT",
-			fmt.Sprintf("node did not acknowledge %s for agent %s within %s", frame.Type, agentID, timeout)).
+		subject := "for node " + nodeID
+		if agentID != "" {
+			subject = "for agent " + agentID
+		}
+		return nodewire.Ack{}, shared.NewError(shared.CodeNodeAckTimeout,
+			fmt.Sprintf("node did not acknowledge %s %s within %s", frame.Type, subject, timeout)).
 			WithRetryable()
 	}
 }
@@ -690,7 +836,10 @@ func ackToError(ack nodewire.Ack) *shared.Error {
 // specToWire converts the Hub-composed runtime.AgentSpec into the wire-safe
 // contract. It is an allow-list: Hub-local Cwd/WorktreePath, the generic Env
 // map and any AG_AGENT_* fallback keys never cross the wire. Only the agent's
-// own MCP token (TokenEnv -> Token) is forwarded.
+// own MCP token (TokenEnv -> Token) and the four per-agent git identity fields
+// (GIT_AUTHOR_NAME/EMAIL, GIT_COMMITTER_NAME/EMAIL as the additive
+// gitAuthor*/gitCommitter* wire fields; empty committer falls back to author)
+// are forwarded.
 func specToWire(spec runtime.AgentSpec) (nodewire.AgentSpec, error) {
 	tokenEnv := strings.TrimSpace(spec.TokenEnv)
 	if tokenEnv == "" {
@@ -707,28 +856,42 @@ func specToWire(spec runtime.AgentSpec) (nodewire.AgentSpec, error) {
 			ID: skill.ID, Title: skill.Title, Description: skill.Description, Content: skill.Content,
 		})
 	}
+	gitAuthorName := strings.TrimSpace(spec.Env["GIT_AUTHOR_NAME"])
+	gitAuthorEmail := strings.TrimSpace(spec.Env["GIT_AUTHOR_EMAIL"])
+	gitCommitterName := strings.TrimSpace(spec.Env["GIT_COMMITTER_NAME"])
+	if gitCommitterName == "" {
+		gitCommitterName = gitAuthorName
+	}
+	gitCommitterEmail := strings.TrimSpace(spec.Env["GIT_COMMITTER_EMAIL"])
+	if gitCommitterEmail == "" {
+		gitCommitterEmail = gitAuthorEmail
+	}
 	return nodewire.AgentSpec{
-		AgentID:          spec.AgentID,
-		Runtime:          spec.Runtime,
-		Model:            spec.Model,
-		Provider:         spec.Provider,
-		SessionID:        spec.SessionID,
-		PermissionMode:   spec.PermissionMode,
-		MCPURL:           spec.MCPURL,
-		TokenEnv:         tokenEnv,
-		Token:            token,
-		Role:             spec.Role,
-		LeaderID:         spec.LeaderID,
-		RoleTemplate:     spec.RoleTemplate,
-		ProjectID:        spec.ProjectID,
-		MaxNiuma:         spec.MaxNiuma,
-		Branch:           spec.Branch,
-		SystemPrompt:     spec.SystemPrompt,
-		Skills:           skills,
-		SkillMode:        spec.SkillMode,
-		Guidance:         spec.Guidance,
-		TurnTimeoutMs:    spec.TurnTimeoutMs,
-		FollowupQueueMax: spec.FollowupQueueMax,
+		AgentID:           spec.AgentID,
+		Runtime:           spec.Runtime,
+		Model:             spec.Model,
+		Provider:          spec.Provider,
+		SessionID:         spec.SessionID,
+		PermissionMode:    spec.PermissionMode,
+		MCPURL:            spec.MCPURL,
+		TokenEnv:          tokenEnv,
+		Token:             token,
+		GitAuthorName:     gitAuthorName,
+		GitAuthorEmail:    gitAuthorEmail,
+		GitCommitterName:  gitCommitterName,
+		GitCommitterEmail: gitCommitterEmail,
+		Role:              spec.Role,
+		LeaderID:          spec.LeaderID,
+		RoleTemplate:      spec.RoleTemplate,
+		ProjectID:         spec.ProjectID,
+		MaxNiuma:          spec.MaxNiuma,
+		Branch:            spec.Branch,
+		SystemPrompt:      spec.SystemPrompt,
+		Skills:            skills,
+		SkillMode:         spec.SkillMode,
+		Guidance:          spec.Guidance,
+		TurnTimeoutMs:     spec.TurnTimeoutMs,
+		FollowupQueueMax:  spec.FollowupQueueMax,
 	}, nil
 }
 
@@ -750,9 +913,62 @@ func configToken(spec runtime.AgentSpec, tokenEnv string) string {
 // (node.hello.Agents and node.agent.snapshot are both replace-all views; an
 // empty list clears every previously reported agent for that node).
 func (b *nodeBroker) applySnapshot(nodeID string, agents []nodewire.AgentSnapshot) {
+	b.applySnapshotWithBoot(nodeID, "", agents)
+}
+
+func (b *nodeBroker) applySnapshotWithBoot(nodeID, bootID string, agents []nodewire.AgentSnapshot) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	bootID = strings.TrimSpace(bootID)
+	if bootID == "" {
+		for _, snap := range agents {
+			if id := strings.TrimSpace(snap.BootID); id != "" {
+				bootID = id
+				break
+			}
+		}
+	}
+	b.resetNodeBootLocked(nodeID, bootID)
 	b.applySnapshotLocked(nodeID, agents)
+}
+
+// resetNodeBootLocked resets a node's in-memory projection when its process
+// BootID changes (node restart): old EventSeq/TurnActive/TurnToken ordering
+// must not leak into the new process. Same/empty BootID is a no-op.
+func (b *nodeBroker) resetNodeBootLocked(nodeID, bootID string) {
+	bootID = strings.TrimSpace(bootID)
+	if nodeID == "" {
+		return
+	}
+	if b.nodeBoot == nil {
+		b.nodeBoot = map[string]string{}
+	}
+	old := strings.TrimSpace(b.nodeBoot[nodeID])
+	if bootID == "" {
+		// New-BootID -> legacy/old-node downgrade: reset the node projection
+		// and forget the boot so subsequent legacy frames use legacy rules.
+		if old != "" {
+			delete(b.snapshots, nodeID)
+			delete(b.nodeBoot, nodeID)
+		}
+		return
+	}
+	if old != bootID {
+		// Includes legacy (old=="") -> new BootID upgrade: the new process
+		// boot takes over and clears old EventSeq/TurnSeq ordering.
+		delete(b.snapshots, nodeID)
+	}
+	b.nodeBoot[nodeID] = bootID
+}
+
+func boolPtrFlag(v bool) *bool { return &v }
+
+func cloneBoolPtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentSnapshot) {
@@ -767,14 +983,83 @@ func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentS
 			continue
 		}
 		prev := old[agentID] // zero value when unknown
+		bootID := strings.TrimSpace(snap.BootID)
+		if bootID == "" {
+			bootID = strings.TrimSpace(b.nodeBoot[nodeID])
+		}
+		if bootID != "" && prev.BootID != "" && prev.BootID != bootID {
+			prev = nodeAgentProjection{}
+		}
+		ps := strings.TrimSpace(snap.ProcessState)
+		isStopSleep := ps == nodewire.ProcessStateStopped || ps == nodewire.ProcessStateSleeping
+		turnRev := snap.TurnRev
+		turnSeq := snap.EventSeq
+		// Staleness: within a versioned boot (TurnRev>0), an older or
+		// rev-less snapshot is stale. Legacy projections (no TurnRev) use
+		// EventSeq when both sides carry one; unversioned legacy frames
+		// (seq=0) are accepted so old nodes can still converge stop->active.
+		stale := false
+		if prev.TurnRev > 0 {
+			if turnRev == 0 || turnRev < prev.TurnRev {
+				stale = true
+			} else if turnRev == prev.TurnRev && turnSeq < prev.TurnSeq {
+				stale = true
+			}
+		} else if prev.TurnSeq > 0 && turnSeq > 0 && turnSeq < prev.TurnSeq {
+			stale = true
+		}
+		// lastAppliedSeq/mode can advance (deliver ack) without changing
+		// TurnRev/EventSeq; an older snapshot must not roll them back.
+		if !stale && snap.LastAppliedSeq < prev.LastAppliedSeq {
+			stale = true
+		}
+		if stale {
+			// Discard the entire stale snapshot: no field writes, no forced
+			// process/turn cleanup, no TurnRev bump.
+			next[agentID] = prev
+			if prev.SessionID != "" {
+				b.sessions[agentID] = prev.SessionID
+			}
+			continue
+		}
+		turnActive := cloneBoolPtr(snap.TurnActive)
+		turnToken := strings.TrimSpace(snap.TurnToken)
+		if prev.TurnSeq > turnSeq {
+			turnSeq = prev.TurnSeq
+		}
+		if turnActive != nil && !*turnActive {
+			turnToken = ""
+		} else if turnActive != nil && *turnActive && turnToken == "" {
+			turnToken = prev.TurnToken
+		}
+		if prev.TurnRev > turnRev {
+			turnRev = prev.TurnRev
+		}
+		// An explicit stopped/sleeping process clears turn state for a
+		// non-stale frame; never synthesize/bump TurnRev here.
+		if isStopSleep {
+			turnActive = boolPtrFlag(false)
+			turnToken = ""
+		}
+		if bootID == "" {
+			bootID = prev.BootID
+		}
 		next[agentID] = nodeAgentProjection{
-			AgentID:        agentID,
-			Status:         snap.Status,
-			ProcessState:   snap.ProcessState,
-			SessionID:      snap.SessionID,
-			RuntimeVersion: prev.RuntimeVersion,
-			LastAppliedSeq: snap.LastAppliedSeq,
-			NodeID:         nodeID,
+			AgentID:                  agentID,
+			Status:                   snap.Status,
+			ProcessState:             snap.ProcessState,
+			SessionID:                snap.SessionID,
+			RuntimeVersion:           prev.RuntimeVersion,
+			LastAppliedSeq:           snap.LastAppliedSeq,
+			LastAppliedMode:          strings.TrimSpace(snap.LastAppliedMode),
+			LastAppliedDegraded:      snap.LastAppliedDegraded,
+			LastAppliedDegradeReason: snap.LastAppliedDegradeReason,
+			TurnActive:               turnActive,
+			TurnSeq:                  turnSeq,
+			TurnToken:                turnToken,
+			BootID:                   bootID,
+			TurnRev:                  turnRev,
+			NodeID:                   nodeID,
 		}
 		if snap.SessionID != "" {
 			b.sessions[agentID] = snap.SessionID
@@ -819,6 +1104,55 @@ func (b *nodeBroker) upsertProjectionLocked(nodeID, agentID string, mutate func(
 	byAgent[agentID] = p
 }
 
+// applyTurnActiveLocked updates TurnActive with (BootID, TurnRev) ordering.
+// A versioned frame (rev>0) is authoritative over legacy frames; a legacy
+// projection (no TurnRev) accepts unversioned legacy frames so old nodes can
+// still converge, and orders EventSeq only when both sides carry one.
+func applyTurnActiveLocked(p *nodeAgentProjection, active *bool, token, bootID string, rev, seq int64) {
+	if p == nil {
+		return
+	}
+	bootID = strings.TrimSpace(bootID)
+	if bootID != "" {
+		p.BootID = bootID
+	}
+	if rev > 0 {
+		if p.TurnRev > 0 && rev < p.TurnRev {
+			return
+		}
+		p.TurnRev = rev
+		if seq > p.TurnSeq {
+			p.TurnSeq = seq
+		}
+	} else if p.TurnRev > 0 {
+		// Unversioned frame on a TurnRev projection: only a newer EventSeq
+		// can apply; seq=0 is stale.
+		if seq == 0 || seq < p.TurnSeq {
+			return
+		}
+		p.TurnSeq = seq
+	} else {
+		// Legacy/old-node frame: seq=0 carries no ordering evidence and is
+		// accepted; positive seq only rejects an older positive seq.
+		if seq > 0 && p.TurnSeq > 0 && seq < p.TurnSeq {
+			return
+		}
+		if seq > p.TurnSeq {
+			p.TurnSeq = seq
+		}
+	}
+	if active != nil {
+		p.TurnActive = cloneBoolPtr(active)
+		if !*active {
+			p.TurnToken = ""
+		}
+	}
+	token = strings.TrimSpace(token)
+	if token != "" && (p.TurnActive == nil || *p.TurnActive) {
+		p.TurnToken = token
+	}
+}
+
 // applyAckCommandLocked folds one node.ack into the in-memory projection:
 // sessionId/runtimeVersion always; processState from Ack.ProcessState, or a
 // command-kind default when an older node omits it (start/deliver→active,
@@ -842,6 +1176,7 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 	if ack.ErrorCode != "" || ack.Error != "" {
 		return
 	}
+	b.resetNodeBootLocked(nodeID, ack.BootID)
 	ackedAt := time.Now().UTC()
 	state := strings.TrimSpace(ack.ProcessState)
 	if state == "" {
@@ -867,7 +1202,13 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 		// full authority and are applied wholesale elsewhere.
 		if ack.Seq > p.LastAppliedSeq {
 			p.LastAppliedSeq = ack.Seq
+			p.LastAppliedMode = strings.TrimSpace(ack.AppliedMode)
+			if ack.Degraded != nil {
+				p.LastAppliedDegraded = *ack.Degraded
+			}
+			p.LastAppliedDegradeReason = ack.DegradeReason
 		}
+		applyTurnActiveLocked(p, ack.TurnActive, ack.TurnToken, ack.BootID, ack.TurnRev, ack.EventSeq)
 		// P1-C: successful command ack is outbound positive evidence.
 		p.LastAckedAt = ackedAt
 	})
