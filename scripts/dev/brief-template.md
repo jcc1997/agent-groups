@@ -34,4 +34,4 @@
 
 - 时间目标 15–20 分钟；卡住约 5 分钟就交回，说明卡在哪。
 - Handback 写清每条验收的真实结果和耗时，没验证的写明。
-- 提交信息用英文，结尾带 `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`；推送分支，不开 PR、不合并。
+- 提交信息用英文，只写标题/正文（不要 `Co-Authored-By` 行）；推送分支，不开 PR、不合并。
