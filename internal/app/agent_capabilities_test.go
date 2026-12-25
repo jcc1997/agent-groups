@@ -810,3 +810,113 @@ func TestBossConfigRollbackSkipsValidationWhenEffectiveUnchanged(t *testing.T) {
 		t.Fatalf("offline rollback result = config %s model %q, want 第二版/opus", detail.Config, detail.Agent.Model)
 	}
 }
+
+func TestWorkerConfigClearModelSwitchRuntimeUsesPostPatchRow(t *testing.T) {
+	env := newNodeModeEnv(t)
+	ctx := context.Background()
+	node := addTestNode(t, env, "runtime-switch-node", nodeModelCaps, nil)
+	env.app.SetLocalNodeID(node.ID)
+	leader, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Name: "运行时切换", Runtime: "claude", Model: "opus", NodeID: node.ID,
+	})
+	if err != nil {
+		t.Fatalf("create leader: %v", err)
+	}
+	niuma, err := env.app.CreateNiuma(ctx, leader.Agent.ID, shared.WorkerCreateInput{
+		Prompt: "运行时切换", Runtime: "claude", Model: "sonnet", NodeID: node.ID,
+	}, shared.BossMemberID)
+	if err != nil {
+		t.Fatalf("create niuma: %v", err)
+	}
+
+	// Clearing model with inheritance still active inherits the leader's opus,
+	// which the opencode runtime on this node does not advertise.
+	_, err = env.app.WorkerConfigPatch(ctx, leader.Agent.ID, niuma.Agent.ID,
+		[]byte(`{"runtime":"opencode","model":""}`))
+	requireAppErrContains(t, err, shared.CodeRuntimeUnavailable, "opus", "opencode", "runtime-switch-node")
+
+	// With inheritance disabled, an explicit incompatible model is still rejected.
+	_, err = env.app.WorkerConfigPatch(ctx, leader.Agent.ID, niuma.Agent.ID,
+		[]byte(`{"runtime":"opencode","model":"sonnet","inheritLeaderConfig":false}`))
+	requireAppErrContains(t, err, shared.CodeRuntimeUnavailable, "sonnet", "opencode", "runtime-switch-node")
+
+	// With inheritance disabled and model cleared, the post-patch row model is
+	// empty, so the runtime switch succeeds with no model check.
+	detail, err := env.app.WorkerConfigPatch(ctx, leader.Agent.ID, niuma.Agent.ID,
+		[]byte(`{"runtime":"opencode","model":"","inheritLeaderConfig":false}`))
+	if err != nil {
+		t.Fatalf("clear model + switch runtime + inherit=false: %v", err)
+	}
+	if detail.Agent.Runtime != "opencode" || detail.Agent.Model != "" {
+		t.Fatalf("niuma row after clear/switch = %s/%s, want opencode/empty", detail.Agent.Runtime, detail.Agent.Model)
+	}
+	var eff struct {
+		Runtime string `json:"runtime"`
+		Model   string `json:"model"`
+	}
+	if jerr := json.Unmarshal(detail.EffectiveConfig, &eff); jerr != nil {
+		t.Fatalf("decode effective config: %v", jerr)
+	}
+	if eff.Runtime != "opencode" || eff.Model != "" {
+		t.Fatalf("effective config after clear/switch = %s/%s, want opencode/empty", eff.Runtime, eff.Model)
+	}
+}
+
+func TestBossConfigRollbackEmptySnapshotModelUsesPostRollbackRow(t *testing.T) {
+	env := newNodeModeEnv(t)
+	ctx := context.Background()
+	node := addTestNode(t, env, "rollback-model-node", nodeModelCaps, nil)
+	env.app.SetLocalNodeID(node.ID)
+	leader, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Name: "回滚模型", Runtime: "claude", Model: "opus", NodeID: node.ID,
+	})
+	if err != nil {
+		t.Fatalf("create leader: %v", err)
+	}
+	niuma, err := env.app.CreateNiuma(ctx, leader.Agent.ID, shared.WorkerCreateInput{
+		Prompt: "回滚模型", Runtime: "claude", Model: "sonnet", NodeID: node.ID,
+	}, shared.BossMemberID)
+	if err != nil {
+		t.Fatalf("create niuma: %v", err)
+	}
+
+	// Target snapshot: opencode + empty model + inheritLeaderConfig=false.
+	// WorkerConfigPatch also clears the row model, then we deliberately create
+	// row/config drift and switch the current config runtime to claude.
+	if _, err := env.app.WorkerConfigPatch(ctx, leader.Agent.ID, niuma.Agent.ID,
+		[]byte(`{"runtime":"opencode","model":"","inheritLeaderConfig":false}`)); err != nil {
+		t.Fatalf("create target snapshot: %v", err)
+	}
+	audits, err := env.app.BossConfigAudits(ctx, niuma.Agent.ID, 20)
+	if err != nil {
+		t.Fatalf("list audits: %v", err)
+	}
+	var targetID string
+	for _, audit := range audits {
+		if strings.Contains(string(audit.After), `"runtime":"opencode"`) &&
+			strings.Contains(string(audit.After), `"inheritLeaderConfig":false`) {
+			targetID = audit.ID
+			break
+		}
+	}
+	if targetID == "" {
+		t.Fatalf("target audit not found: %+v", audits)
+	}
+	if err := env.store.UpdateAgentRuntimeModel(ctx, niuma.Agent.ID, "opencode", "sonnet", nowString()); err != nil {
+		t.Fatalf("drift row model: %v", err)
+	}
+	if _, err := env.app.UpdateAgentConfig(ctx, niuma.Agent.ID, []byte(`{"runtime":"claude"}`)); err != nil {
+		t.Fatalf("prepare current config runtime=claude: %v", err)
+	}
+
+	// Rollback restores the empty snapshot model; the post-rollback row model
+	// is empty, so the resulting opencode/empty pair is valid even though the
+	// pre-rollback row still had sonnet.
+	detail, err := env.app.BossConfigRollback(ctx, niuma.Agent.ID, targetID, true)
+	if err != nil {
+		t.Fatalf("rollback with empty snapshot model: %v", err)
+	}
+	if detail.Agent.Runtime != "opencode" || detail.Agent.Model != "" {
+		t.Fatalf("niuma row after rollback = %s/%s, want opencode/empty", detail.Agent.Runtime, detail.Agent.Model)
+	}
+}

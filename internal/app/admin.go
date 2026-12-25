@@ -578,16 +578,18 @@ func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, c
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
 	}
+	newRuntime := firstNonEmpty(cfg.Runtime, agent.Runtime)
+	newModel := cfg.Model
 	if a.nodeExecution {
 		beforeCfg, berr := agents.Decode(before)
 		if berr != nil {
 			return shared.AgentDetail{}, berr
 		}
-		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, beforeCfg)
+		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, beforeCfg, agent.Runtime, agent.Model)
 		if effErr != nil {
 			return shared.AgentDetail{}, effErr
 		}
-		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, cfg)
+		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, cfg, newRuntime, newModel)
 		if effErr != nil {
 			return shared.AgentDetail{}, effErr
 		}
@@ -606,8 +608,6 @@ func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, c
 		if err := q.PutAgentConfig(ctx, agentID, string(audit.After), "boss", string(before), string(audit.After), now); err != nil {
 			return err
 		}
-		newRuntime := firstNonEmpty(cfg.Runtime, agent.Runtime)
-		newModel := cfg.Model
 		if newRuntime != agent.Runtime || newModel != agent.Model {
 			if err := q.UpdateAgentRuntimeModel(ctx, agentID, newRuntime, newModel, now); err != nil {
 				return err

@@ -388,11 +388,11 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 		if berr != nil {
 			return shared.AgentDetail{}, berr
 		}
-		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, niuma, beforeCfg)
+		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, niuma, beforeCfg, niuma.Runtime, niuma.Model)
 		if effErr != nil {
 			return shared.AgentDetail{}, effErr
 		}
-		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, niuma, merged)
+		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, niuma, merged, newRuntime, newModel)
 		if effErr != nil {
 			return shared.AgentDetail{}, effErr
 		}

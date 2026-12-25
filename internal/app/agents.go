@@ -393,8 +393,9 @@ func (a *App) StopAgent(ctx context.Context, agentID string) (shared.Agent, erro
 // effectiveRuntimeModelForConfig resolves the runtime/model a config would
 // yield for agent, matching buildAgentSpec: niuma resolve through
 // EffectiveNiuma (leader inheritance), leaders/CoS through EffectiveLeader,
-// and the agent row is the final fallback.
-func (a *App) effectiveRuntimeModelForConfig(ctx context.Context, agent shared.Agent, cfg agents.Config) (string, string, *shared.Error) {
+// and rowRuntime/rowModel are the agent-row fallback values (before or after
+// an update, depending on what is being validated).
+func (a *App) effectiveRuntimeModelForConfig(ctx context.Context, agent shared.Agent, cfg agents.Config, rowRuntime, rowModel string) (string, string, *shared.Error) {
 	var eff agents.Effective
 	if agent.Role == shared.RoleNiuma && agent.LeaderID != "" {
 		leaderCfg, lerr := a.loadAgentConfig(ctx, agent.LeaderID)
@@ -405,7 +406,7 @@ func (a *App) effectiveRuntimeModelForConfig(ctx context.Context, agent shared.A
 	} else {
 		eff = agents.EffectiveLeader(cfg)
 	}
-	return firstNonEmpty(eff.Runtime, agent.Runtime), firstNonEmpty(eff.Model, agent.Model), nil
+	return firstNonEmpty(eff.Runtime, rowRuntime), firstNonEmpty(eff.Model, rowModel), nil
 }
 
 // UpdateAgentConfig implements PATCH /api/v1/agents/{id}/config. The body is a
@@ -532,11 +533,11 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 		if berr != nil {
 			return shared.AgentDetail{}, berr
 		}
-		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, beforeCfg)
+		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, beforeCfg, agent.Runtime, agent.Model)
 		if effErr != nil {
 			return shared.AgentDetail{}, effErr
 		}
-		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, mergedCfg)
+		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, mergedCfg, newRuntime, newModel)
 		if effErr != nil {
 			return shared.AgentDetail{}, effErr
 		}
