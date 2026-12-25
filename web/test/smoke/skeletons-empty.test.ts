@@ -7,7 +7,6 @@ import DesktopProjectPage from '../../src/components/project/DesktopProjectPage.
 import IssueDetail from '../../src/components/project/IssueDetail.vue'
 import KnowledgeFileView from '../../src/components/project/KnowledgeFileView.vue'
 import KnowledgeTree from '../../src/components/project/KnowledgeTree.vue'
-import AgentsSection from '../../src/components/settings/AgentsSection.vue'
 import CoSSection from '../../src/components/settings/CoSSection.vue'
 import NodesSection from '../../src/components/settings/NodesSection.vue'
 import PromptTemplatesSection from '../../src/components/settings/PromptTemplatesSection.vue'
@@ -174,42 +173,6 @@ describe('issue detail loading and empty states', () => {
 })
 
 describe('settings sections loading and empty states', () => {
-  it('AgentsSection: row skeleton while loading, then agent rows', async () => {
-    const pending = pendingFetch()
-    const wrapper = mount(AgentsSection)
-    await flushPromises()
-    const skeleton = wrapper.get('[data-testid="agents-loading"]')
-    expect(skeleton.attributes('aria-hidden')).toBe('true')
-    expect(skeleton.classes()).toContain('ui-skeleton--row')
-
-    pending.resolveFetch(
-      jsonResponse(200, {
-        ok: true,
-        data: {
-          agents: [{ id: 'leader-1', name: 'Leader One', role: 'leader', status: 'idle', runtime: 'claude' }],
-          nodes: [],
-        },
-      }),
-    )
-    await flushPromises()
-    await nextTick()
-    expect(wrapper.find('[data-testid="agents-loading"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="agent-row"]').text()).toContain('Leader One')
-  })
-
-  it('AgentsSection: empty state explains what appears here and how to start', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => jsonResponse(200, { ok: true, data: { agents: [], nodes: [] } })),
-    )
-    const wrapper = mount(AgentsSection)
-    await flushPromises()
-    await nextTick()
-    const empty = wrapper.get('[data-testid="agents-empty"]')
-    expect(empty.text()).toContain('还没有 leader 或 niuma')
-    expect(empty.text()).toContain('创建 Leader 后')
-  })
-
   it('NodesSection: row skeleton while loading, then node rows and empty state', async () => {
     const pending = pendingFetch()
     const wrapper = mount(NodesSection)

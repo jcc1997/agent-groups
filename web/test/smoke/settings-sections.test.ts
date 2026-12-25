@@ -1,6 +1,7 @@
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SettingsPage from '../../src/components/SettingsPage.vue'
 import {
@@ -150,13 +151,22 @@ async function mountSettings(section?: string, options: { workspace?: string } =
   mocks.listNodes.mockResolvedValue([])
   mocks.refreshNodeModels.mockResolvedValue(undefined)
   const onNavigate = vi.fn()
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/settings/:section?', name: 'settings', component: { template: '<div />' } },
+      { path: '/rooms', name: 'leaders', component: { template: '<div />' } },
+    ],
+  })
+  await router.push(section ? `/settings/${section}` : '/settings')
+  await router.isReady()
   const wrapper = mount(SettingsPage, {
     props: {
       route: { name: 'settings', section },
       mobile: false,
       onNavigate,
     },
-    global: { plugins: [pinia] },
+    global: { plugins: [pinia, router] },
     attachTo: document.body,
   })
   await flushPromises()
