@@ -481,7 +481,7 @@ func toolProjectCreate(ctx context.Context, a *App, agentID string, raw json.Raw
 		return nil, err
 	}
 	if agent.Role != shared.RoleCoS {
-		return nil, shared.Forbidden("project_create is only allowed for the cos")
+		return nil, shared.ForbiddenTool("project_create is only allowed for the cos")
 	}
 	return a.CreateProjectBy(ctx, agentID, args)
 }
@@ -537,7 +537,7 @@ func toolProjectUpdate(ctx context.Context, a *App, agentID string, raw json.Raw
 		return nil, err
 	}
 	if agent.Role != shared.RoleCoS {
-		return nil, shared.Forbidden("project_update is only allowed for the cos")
+		return nil, shared.ForbiddenTool("project_update is only allowed for the cos")
 	}
 	return a.UpdateProjectBy(ctx, agentID, args.ProjectID, ProjectPatchInput{
 		Name:          args.Name,
@@ -594,7 +594,7 @@ func toolPlaybookUpdate(ctx context.Context, a *App, agentID string, raw json.Ra
 		return nil, err
 	}
 	if agent.Role != shared.RoleCoS {
-		return nil, shared.Forbidden("playbook_update is only allowed for the cos")
+		return nil, shared.ForbiddenTool("playbook_update is only allowed for the cos")
 	}
 	if args.Content == nil {
 		return nil, shared.BadArg("content is required")

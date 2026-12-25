@@ -147,8 +147,8 @@ func TestProjectPlaybookStarterToolsAndIsolation(t *testing.T) {
 	for _, actorID := range []string{leaderID, workerID} {
 		if _, derr := env.callTool(actorID, "playbook_update", map[string]any{
 			"projectId": projectID, "content": "hijacked",
-		}); derr == nil || derr.Code != shared.CodeForbidden {
-			t.Fatalf("playbook_update as %s: want FORBIDDEN, got %v", actorID, derr)
+		}); derr == nil || derr.Code != shared.CodeToolForbidden {
+			t.Fatalf("playbook_update as %s: want TOOL_FORBIDDEN, got %v", actorID, derr)
 		}
 	}
 	stored, _, _, _ = env.store.GetProjectPlaybook(ctx, projectID)
@@ -251,8 +251,8 @@ func TestProjectLocationArchiveAndPermissions(t *testing.T) {
 	// project_create / project_update are CoS-only: Leader and Niuma are
 	// FORBIDDEN and write nothing.
 	for _, actorID := range []string{leaderID, workerID} {
-		if _, derr := env.callTool(actorID, "project_create", map[string]any{"name": "forbidden"}); derr == nil || derr.Code != shared.CodeForbidden {
-			t.Fatalf("project_create as %s: want FORBIDDEN, got %v", actorID, derr)
+		if _, derr := env.callTool(actorID, "project_create", map[string]any{"name": "forbidden"}); derr == nil || derr.Code != shared.CodeToolForbidden {
+			t.Fatalf("project_create as %s: want TOOL_FORBIDDEN, got %v", actorID, derr)
 		}
 	}
 	projects, err := env.store.ListProjects(ctx)
@@ -353,8 +353,8 @@ func TestProjectLocationArchiveAndPermissions(t *testing.T) {
 	for _, actorID := range []string{leaderID, workerID} {
 		if _, derr := env.callTool(actorID, "project_update", map[string]any{
 			"projectId": repoID, "description": "hijacked", "status": "archived",
-		}); derr == nil || derr.Code != shared.CodeForbidden {
-			t.Fatalf("project_update as %s: want FORBIDDEN, got %v", actorID, derr)
+		}); derr == nil || derr.Code != shared.CodeToolForbidden {
+			t.Fatalf("project_update as %s: want TOOL_FORBIDDEN, got %v", actorID, derr)
 		}
 	}
 	afterForbidden, _, _ := env.store.GetProject(ctx, repoID)

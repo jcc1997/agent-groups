@@ -168,8 +168,8 @@ func TestProjectClassRoleBoundaries(t *testing.T) {
 		args map[string]any
 		code string
 	}{
-		{"project_create", map[string]any{"name": "x"}, shared.CodeForbidden},
-		{"project_update", map[string]any{"projectId": projectID, "description": "x"}, shared.CodeForbidden},
+		{"project_create", map[string]any{"name": "x"}, shared.CodeToolForbidden},
+		{"project_update", map[string]any{"projectId": projectID, "description": "x"}, shared.CodeToolForbidden},
 		{"issue_create", map[string]any{"projectId": projectID, "title": "x"}, shared.CodeToolForbidden},
 		{"task_create", map[string]any{"issueId": reqID, "title": "x"}, shared.CodeToolForbidden},
 		{"task_assign", map[string]any{"taskId": taskID, "ownerAgentId": workerID}, shared.CodeToolForbidden},

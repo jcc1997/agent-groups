@@ -546,8 +546,8 @@ func TestWorkToolsCRUDAndPermissions(t *testing.T) {
 	if err := env.store.CreateAgent(ctx, niuma, "{}"); err != nil {
 		t.Fatalf("create niuma: %v", err)
 	}
-	if _, toolErr := env.callTool(niuma.ID, "project_create", map[string]any{"name": "x"}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
-		t.Fatalf("niuma project_create: want FORBIDDEN, got %v", toolErr)
+	if _, toolErr := env.callTool(niuma.ID, "project_create", map[string]any{"name": "x"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("niuma project_create: want TOOL_FORBIDDEN, got %v", toolErr)
 	}
 }
 
