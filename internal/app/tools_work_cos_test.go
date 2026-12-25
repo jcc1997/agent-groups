@@ -153,26 +153,29 @@ func TestProjectClassRoleBoundaries(t *testing.T) {
 	otherLeader, _, _ := env.createLeader("别人")
 	otherWorker, _, _ := env.spawnWorker(otherLeader, map[string]any{"name": "别人开发"})
 
-	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "p"})
+	proj, _ := env.createProjectAsBoss(t, map[string]any{"name": "p"})
 	projectID := proj.(map[string]any)["id"].(string)
 	req, _ := env.callTool(leaderID, "issue_create", map[string]any{"projectId": projectID, "title": "r"})
 	reqID := req.(map[string]any)["id"].(string)
 	task, _ := env.callTool(leaderID, "task_create", map[string]any{"issueId": reqID, "title": "t"})
 	taskID := task.(map[string]any)["id"].(string)
 
-	// niuma is still not a project actor: role-gated tools stay TOOL_FORBIDDEN.
+	// niuma is still not a project actor: project writes are FORBIDDEN since
+	// project_create/project_update are CoS-only; issue/task role gates stay
+	// TOOL_FORBIDDEN.
 	for _, tc := range []struct {
 		tool string
 		args map[string]any
+		code string
 	}{
-		{"project_create", map[string]any{"name": "x"}},
-		{"project_update", map[string]any{"projectId": projectID, "description": "x"}},
-		{"issue_create", map[string]any{"projectId": projectID, "title": "x"}},
-		{"task_create", map[string]any{"issueId": reqID, "title": "x"}},
-		{"task_assign", map[string]any{"taskId": taskID, "ownerAgentId": workerID}},
+		{"project_create", map[string]any{"name": "x"}, shared.CodeToolForbidden},
+		{"project_update", map[string]any{"projectId": projectID, "description": "x"}, shared.CodeToolForbidden},
+		{"issue_create", map[string]any{"projectId": projectID, "title": "x"}, shared.CodeToolForbidden},
+		{"task_create", map[string]any{"issueId": reqID, "title": "x"}, shared.CodeToolForbidden},
+		{"task_assign", map[string]any{"taskId": taskID, "ownerAgentId": workerID}, shared.CodeToolForbidden},
 	} {
-		if _, toolErr := env.callTool(workerID, tc.tool, tc.args); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
-			t.Fatalf("niuma %s: want TOOL_FORBIDDEN, got %v", tc.tool, toolErr)
+		if _, toolErr := env.callTool(workerID, tc.tool, tc.args); toolErr == nil || toolErr.Code != tc.code {
+			t.Fatalf("niuma %s: want %s, got %v", tc.tool, tc.code, toolErr)
 		}
 	}
 	// ... and owner-scoped edits stay FORBIDDEN for a non-owner niuma.

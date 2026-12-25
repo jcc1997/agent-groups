@@ -139,6 +139,12 @@ type Queries interface {
 	GetProject(ctx context.Context, id string) (shared.Project, bool, error)
 	ListProjects(ctx context.Context) ([]shared.Project, error)
 	UpdateProject(ctx context.Context, p shared.Project) error
+	// GetProjectPlaybook returns the stored playbook content + project
+	// updated_at. An empty stored playbook is returned raw (the app layer
+	// applies the starter draft on reads without writing it back).
+	GetProjectPlaybook(ctx context.Context, projectID string) (content, updatedAt string, found bool, err error)
+	// UpdateProjectPlaybook overwrites playbook and updated_at; false = not found.
+	UpdateProjectPlaybook(ctx context.Context, projectID, content, updatedAt string) (bool, error)
 	CreateIssue(ctx context.Context, r shared.Issue) error
 	GetIssue(ctx context.Context, id string) (shared.Issue, bool, error)
 	ListIssues(ctx context.Context, projectID string) ([]shared.Issue, error)

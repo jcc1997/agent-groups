@@ -172,7 +172,7 @@ func TestBossIssueCancelReopenEndpoints(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, leaderToken, _ := env.createLeader("周", "fake", "")
 	_ = leaderID
-	proj, errPayload := env.toolData(leaderToken, "project_create", map[string]any{"name": "p"})
+	proj, errPayload := env.createProjectAsBoss(map[string]any{"name": "p"})
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}

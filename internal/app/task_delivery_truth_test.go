@@ -70,7 +70,7 @@ func truthHasReason(m map[string]any, want string) bool {
 
 func truthSetupProjectReq(t *testing.T, env *appEnv, leaderID, reqTitle string) (projectID, reqID string) {
 	t.Helper()
-	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "truth-" + reqTitle})
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "truth-" + reqTitle})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}

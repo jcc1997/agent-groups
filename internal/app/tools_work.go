@@ -16,21 +16,36 @@ import (
 // registerWorkTools adds the M3 work-domain tools and project/issue/task
 // read/create/update surface (D3 §2.1).
 func registerWorkTools() {
-	registerTool("project_create", "创建项目（leader/cos）。", `{
+	registerTool("project_create", "创建项目（仅 CoS；Boss 走 HTTP）。位置二选一：repo（repoUrl/defaultBranch）或机器目录（nodeId + directory）。", `{
 		"type":"object","properties":{
 			"name":{"type":"string"},
-			"description":{"type":"string"}
+			"description":{"type":"string"},
+			"repoUrl":{"type":"string"},
+			"defaultBranch":{"type":"string"},
+			"nodeId":{"type":"string"},
+			"directory":{"type":"string"}
 		},"required":["name"],"additionalProperties":false}`, toolProjectCreate)
 	registerTool("project_read", "读取项目详情（含 issue 列表）。", `{
 		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolProjectRead)
-	registerTool("project_update", "更新项目（leader/cos）。", `{
+	registerTool("project_update", "更新项目（仅 CoS；Boss 走 HTTP）。空字符串清除位置/描述等字段；status=archived 归档、active 取消归档。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"name":{"type":"string"},
 			"description":{"type":"string"},
+			"repoUrl":{"type":"string"},
+			"defaultBranch":{"type":"string"},
+			"nodeId":{"type":"string"},
+			"directory":{"type":"string"},
 			"status":{"type":"string","enum":["active","archived"]}
 		},"required":["projectId"],"additionalProperties":false}`, toolProjectUpdate)
 	registerTool("project_list", "列出项目。", `{"type":"object","properties":{},"additionalProperties":false}`, toolProjectList)
+	registerTool("playbook_read", "读取项目 Playbook（任意角色可读）。", `{
+		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolPlaybookRead)
+	registerTool("playbook_update", "更新项目 Playbook（仅 CoS；Boss 走 HTTP）。覆盖保存整篇 Markdown。", `{
+		"type":"object","properties":{
+			"projectId":{"type":"string"},
+			"content":{"type":"string"}
+		},"required":["projectId","content"],"additionalProperties":false}`, toolPlaybookUpdate)
 	registerTool("issue_create", "创建 issue（leader/cos；leader 创建时 owner 为该 leader；cos 创建时默认无 leader owner，可用 ownerAgentId 指定负责 leader）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
@@ -457,12 +472,7 @@ func toolAcceptanceSupersede(ctx context.Context, a *App, agentID string, raw js
 // ----- project tools -----
 
 func toolProjectCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	var args struct {
-		Name          string `json:"name"`
-		Description   string `json:"description"`
-		RepoURL       string `json:"repoUrl"`
-		DefaultBranch string `json:"defaultBranch"`
-	}
+	var args ProjectCreateInput
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
@@ -470,24 +480,10 @@ func toolProjectCreate(ctx context.Context, a *App, agentID string, raw json.Raw
 	if err != nil {
 		return nil, err
 	}
-	if !work.IsProjectActor(agent.Role) {
-		return nil, shared.ForbiddenTool("project_create is only allowed for leaders and the cos")
+	if agent.Role != shared.RoleCoS {
+		return nil, shared.ForbiddenTool("project_create is only allowed for the cos")
 	}
-	if verr := work.ValidateProjectCreate(args.Name); verr != nil {
-		return nil, verr
-	}
-	now := nowString()
-	p := shared.Project{
-		ID:            id.New("proj"),
-		Name:          strings.TrimSpace(args.Name),
-		Description:   args.Description,
-		RepoURL:       strings.TrimSpace(args.RepoURL),
-		DefaultBranch: strings.TrimSpace(args.DefaultBranch),
-		Status:        shared.ProjectActive,
-		CreatedAt:     now,
-		UpdatedAt:     now,
-	}
-	return a.createProjectRecord(ctx, agentID, p)
+	return a.CreateProjectBy(ctx, agentID, args)
 }
 
 func toolProjectRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -510,6 +506,7 @@ func toolProjectRead(ctx context.Context, a *App, agentID string, raw json.RawMe
 	if !found {
 		return nil, shared.NotFound("project not found")
 	}
+	p = work.ApplyStarterPlaybook(p)
 	issues, err := a.store.ListIssues(ctx, p.ID)
 	if err != nil {
 		return nil, internal(err)
@@ -523,10 +520,14 @@ func toolProjectRead(ctx context.Context, a *App, agentID string, raw json.RawMe
 
 func toolProjectUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		ProjectID   string  `json:"projectId"`
-		Name        *string `json:"name"`
-		Description *string `json:"description"`
-		Status      *string `json:"status"`
+		ProjectID     string  `json:"projectId"`
+		Name          *string `json:"name"`
+		Description   *string `json:"description"`
+		RepoURL       *string `json:"repoUrl"`
+		DefaultBranch *string `json:"defaultBranch"`
+		NodeID        *string `json:"nodeId"`
+		Directory     *string `json:"directory"`
+		Status        *string `json:"status"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -535,38 +536,18 @@ func toolProjectUpdate(ctx context.Context, a *App, agentID string, raw json.Raw
 	if err != nil {
 		return nil, err
 	}
-	if !work.IsProjectActor(agent.Role) {
-		return nil, shared.ForbiddenTool("project_update is only allowed for leaders and the cos")
+	if agent.Role != shared.RoleCoS {
+		return nil, shared.ForbiddenTool("project_update is only allowed for the cos")
 	}
-	p, found, err := a.store.GetProject(ctx, args.ProjectID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	if !found {
-		return nil, shared.NotFound("project not found")
-	}
-	if args.Name != nil {
-		if verr := work.ValidateProjectCreate(*args.Name); verr != nil {
-			return nil, verr
-		}
-		p.Name = *args.Name
-	}
-	if args.Description != nil {
-		p.Description = *args.Description
-	}
-	if args.Status != nil {
-		if verr := work.ValidateProjectPatch(true, *args.Status); verr != nil {
-			return nil, verr
-		}
-		p.Status = *args.Status
-	}
-	p.UpdatedAt = nowString()
-	if err := a.store.UpdateProject(ctx, p); err != nil {
-		return nil, internal(err)
-	}
-	// M6.3b F11: no worktrees are owned by the hub, so archiving a project is
-	// metadata-only (nothing to remove).
-	return p, nil
+	return a.UpdateProjectBy(ctx, agentID, args.ProjectID, ProjectPatchInput{
+		Name:          args.Name,
+		Description:   args.Description,
+		RepoURL:       args.RepoURL,
+		DefaultBranch: args.DefaultBranch,
+		NodeID:        args.NodeID,
+		Directory:     args.Directory,
+		Status:        args.Status,
+	})
 }
 
 func toolProjectList(ctx context.Context, a *App, agentID string, _ json.RawMessage) (any, error) {
@@ -577,7 +558,52 @@ func toolProjectList(ctx context.Context, a *App, agentID string, _ json.RawMess
 	if err != nil {
 		return nil, internal(err)
 	}
+	for i := range list {
+		list[i] = work.ApplyStarterPlaybook(list[i])
+	}
 	return map[string]any{"projects": list}, nil
+}
+
+func toolPlaybookRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		ProjectID string `json:"projectId"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	if _, err := loadAgent(ctx, a, agentID); err != nil {
+		return nil, err
+	}
+	projectID, content, updatedAt, err := a.ReadProjectPlaybook(ctx, args.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"projectId": projectID, "content": content, "updatedAt": updatedAt}, nil
+}
+
+func toolPlaybookUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		ProjectID string  `json:"projectId"`
+		Content   *string `json:"content"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	agent, err := loadAgent(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if agent.Role != shared.RoleCoS {
+		return nil, shared.ForbiddenTool("playbook_update is only allowed for the cos")
+	}
+	if args.Content == nil {
+		return nil, shared.BadArg("content is required")
+	}
+	projectID, content, updatedAt, err := a.UpdateProjectPlaybook(ctx, agentID, args.ProjectID, *args.Content)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"projectId": projectID, "content": content, "updatedAt": updatedAt}, nil
 }
 
 // ----- issue tools -----

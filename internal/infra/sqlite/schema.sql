@@ -28,7 +28,10 @@ CREATE TABLE projects (
   updated_at      TEXT NOT NULL,
   archived_at     TEXT,
   repo_url        TEXT NOT NULL DEFAULT '',
-  default_branch  TEXT NOT NULL DEFAULT ''
+  default_branch  TEXT NOT NULL DEFAULT '',
+  node_id         TEXT NOT NULL DEFAULT '',
+  directory       TEXT NOT NULL DEFAULT '',
+  playbook        TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE issues (

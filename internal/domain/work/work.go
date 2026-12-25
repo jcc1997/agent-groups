@@ -65,6 +65,66 @@ func ValidateProjectPatch(hasStatus bool, status string) *shared.Error {
 	return nil
 }
 
+// ValidateProjectLocation validates the mutually-exclusive project location
+// metadata: a repo (repoUrl or defaultBranch) or a machine directory
+// (nodeId + directory together). Empty location is allowed (metadata-only).
+func ValidateProjectLocation(repoURL, defaultBranch, nodeID, directory string) *shared.Error {
+	hasRepo := strings.TrimSpace(repoURL) != "" || strings.TrimSpace(defaultBranch) != ""
+	hasMachine := strings.TrimSpace(nodeID) != "" || strings.TrimSpace(directory) != ""
+	if hasRepo && hasMachine {
+		return shared.BadArg("project cannot have both repoUrl/defaultBranch and nodeId/directory")
+	}
+	node := strings.TrimSpace(nodeID)
+	dir := strings.TrimSpace(directory)
+	if (node == "") != (dir == "") {
+		return shared.BadArg("nodeId and directory must be provided together")
+	}
+	return nil
+}
+
+// StarterPlaybook is the initial six-section Playbook for every project.
+func StarterPlaybook() string {
+	return `# Playbook
+
+## Track
+列出项目的工作轨道，每条写「- 名称：负责什么」。
+- 名称：负责什么
+
+## Frame
+接任务时如何框定：目标结果、验收边界、约束与未知项。
+
+## Brief
+leader 给 niuma 写 Brief 的默认写法：范围、交付物、验收方式与回报证据。
+
+## Handback
+niuma 交回 Handback 的默认写法：结果、验证证据、已知限制与未决问题。
+
+## Rollup
+向 Boss 汇报 Rollup 的默认写法：按任务逐项列状态与下一步，并列出阻塞和待 Boss 决策项。
+
+## Proposal
+团队写 Proposal 的默认写法：背景、建议方案、取舍与风险、需要 Boss 确认的决定。
+`
+}
+
+// ApplyStarterPlaybook returns project with the starter Playbook when its
+// stored playbook is empty; it never writes to storage.
+func ApplyStarterPlaybook(p shared.Project) shared.Project {
+	if strings.TrimSpace(p.Playbook) == "" {
+		p.Playbook = StarterPlaybook()
+	}
+	return p
+}
+
+// ApplyStarterPlaybookContent returns content, or the starter draft when
+// content is empty; it never writes to storage.
+func ApplyStarterPlaybookContent(content string) string {
+	if strings.TrimSpace(content) == "" {
+		return StarterPlaybook()
+	}
+	return content
+}
+
 // IssueInput is the shared create/update payload for issues.
 type IssueInput struct {
 	ProjectID   string

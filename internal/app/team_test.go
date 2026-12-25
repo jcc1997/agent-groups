@@ -372,7 +372,7 @@ func TestAcceptanceApprovedStopsRealTeam(t *testing.T) {
 	ctx := context.Background()
 	niumaID, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "开发"})
 
-	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "teamproj"})
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "teamproj"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
@@ -412,7 +412,7 @@ func TestTaskAssignStatusNote(t *testing.T) {
 	otherID, _, _ := env.createLeader("别人")
 	otherNiuma, _, _ := env.spawnWorker(otherID, map[string]any{"name": "别人的开发"})
 
-	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "p"})
+	proj, _ := env.createProjectAsBoss(t, map[string]any{"name": "p"})
 	req, _ := env.callTool(leaderID, "issue_create", map[string]any{
 		"projectId": proj.(map[string]any)["id"], "title": "r",
 	})
@@ -471,7 +471,7 @@ func TestIssueLifecycleBossEndpointsApp(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
-	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "p"})
+	proj, _ := env.createProjectAsBoss(t, map[string]any{"name": "p"})
 	req, _ := env.callTool(leaderID, "issue_create", map[string]any{
 		"projectId": proj.(map[string]any)["id"], "title": "r",
 	})
@@ -508,7 +508,7 @@ func TestIssueLifecycleBossEndpointsApp(t *testing.T) {
 func TestPageIDInvalidIsBadArg(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("周")
-	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "p"})
+	proj, _ := env.createProjectAsBoss(t, map[string]any{"name": "p"})
 	req, _ := env.callTool(leaderID, "issue_create", map[string]any{
 		"projectId": proj.(map[string]any)["id"], "title": "r",
 	})

@@ -509,7 +509,7 @@ func TestAcceptanceFlowClosesIssueAndRoom(t *testing.T) {
 		t.Fatalf("start: %d %v", status, body)
 	}
 
-	projData, errPayload := env.toolData(mcpToken, "project_create", map[string]any{"name": "demo"})
+	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "demo"})
 	if errPayload != nil {
 		t.Fatalf("project_create error: %v", errPayload)
 	}
@@ -690,7 +690,7 @@ func TestM4BossReadAPIsSettingsAndTokenRotate(t *testing.T) {
 	env := newTestEnv(t)
 	agentID, mcpToken, _ := env.createLeader("周", "dsh", "")
 
-	projData, errPayload := env.toolData(mcpToken, "project_create", map[string]any{"name": "demo"})
+	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "demo"})
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}
@@ -855,7 +855,7 @@ func TestM4BossReadAPIsSettingsAndTokenRotate(t *testing.T) {
 func TestBossBoardReadAPI(t *testing.T) {
 	env := newTestEnv(t)
 	_, mcpToken, _ := env.createLeader("周", "dsh", "")
-	proj, errPayload := env.toolData(mcpToken, "project_create", map[string]any{"name": "wb"})
+	proj, errPayload := env.createProjectAsBoss(map[string]any{"name": "wb"})
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}

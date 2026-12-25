@@ -14,7 +14,7 @@ import (
 
 func closureProject(t *testing.T, env *appEnv, leaderID, name string) string {
 	t.Helper()
-	data, ioErr := env.callTool(leaderID, "project_create", map[string]any{"name": name})
+	data, ioErr := env.createProjectAsBoss(t, map[string]any{"name": name})
 	if ioErr != nil {
 		t.Fatalf("project_create: %v", ioErr)
 	}

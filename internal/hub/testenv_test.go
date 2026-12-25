@@ -30,8 +30,8 @@ import (
 // 52 - 4 (memory) + 6 knowledge_* + 2 meeting tools + 7 agent_* +
 // 2 settings_* management tools = 65, plus issue_owner (ownership
 // + delivery_requeue (F2 dead-letter recovery) + platform_skills_resync (embedded platform-skill resync)
-// + node_list (machine/runtime model discovery) = 71 (notice_read deleted).
-const wantToolCount = 71
+// + node_list (machine/runtime model discovery) + playbook_read/playbook_update = 73 (notice_read deleted).
+const wantToolCount = 73
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {
@@ -272,6 +272,21 @@ func (e *testEnv) toolData(token, tool string, args map[string]any) (any, map[st
 	}
 	errPayload, _ := payload["error"].(map[string]any)
 	return nil, errPayload
+}
+
+// createProjectAsBoss creates a project through the Boss HTTP API (the
+// non-MCP project-create path) and returns (project, errorPayload).
+func (e *testEnv) createProjectAsBoss(args map[string]any) (any, map[string]any) {
+	e.t.Helper()
+	status, body := e.do(http.MethodPost, "/api/v1/projects", e.boss, args)
+	if status != http.StatusOK {
+		if errPayload, ok := body["error"].(map[string]any); ok {
+			return nil, errPayload
+		}
+		return nil, body
+	}
+	data, _ := body["data"].(map[string]any)
+	return data["project"], nil
 }
 
 func (e *testEnv) waitSends(agentID string, n int) []fakeSend {

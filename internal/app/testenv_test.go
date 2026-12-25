@@ -26,8 +26,8 @@ import (
 // + 7 agent_* + 2 settings_* management tools = 65, plus issue_owner
 // (ownership lifecycle: claim/transfer/release) + room_members
 // + delivery_requeue (F2 dead-letter recovery) + platform_skills_resync (embedded platform-skill resync)
-// + node_list (machine/runtime model discovery) = 71 (notice_read deleted).
-const wantToolCount = 71
+// + node_list (machine/runtime model discovery) + playbook_read/playbook_update = 73 (notice_read deleted).
+const wantToolCount = 73
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {
@@ -468,6 +468,77 @@ func (e *appEnv) callToolFull(agentID, tool string, args any) (any, *shared.Erro
 		}
 	}
 	return data, nil
+}
+
+// projectCreateAsBoss executes the Boss HTTP project path shared with the app
+// layer; tests that need a project but are not exercising the CoS tool use it.
+func projectCreateAsBoss(t testing.TB, a *App, args map[string]any) (any, *shared.Error) {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatalf("marshal project_create args: %v", err)
+	}
+	var in ProjectCreateInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		t.Fatalf("decode project_create args: %v", err)
+	}
+	p, perr := a.CreateProjectBy(context.Background(), shared.BossMemberID, in)
+	if perr != nil {
+		se, ok := shared.AsError(perr)
+		if !ok {
+			t.Fatalf("project_create returned non-domain error: %v", perr)
+		}
+		return nil, se
+	}
+	encoded, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("encode project: %v", err)
+	}
+	var out any
+	if err := json.Unmarshal(encoded, &out); err != nil {
+		t.Fatalf("decode project: %v", err)
+	}
+	return out, nil
+}
+
+func projectUpdateAsBoss(t testing.TB, a *App, args map[string]any) (any, *shared.Error) {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatalf("marshal project_update args: %v", err)
+	}
+	var in ProjectPatchInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		t.Fatalf("decode project_update args: %v", err)
+	}
+	projectID, _ := args["projectId"].(string)
+	p, perr := a.UpdateProjectBy(context.Background(), shared.BossMemberID, projectID, in)
+	if perr != nil {
+		se, ok := shared.AsError(perr)
+		if !ok {
+			t.Fatalf("project_update returned non-domain error: %v", perr)
+		}
+		return nil, se
+	}
+	encoded, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("encode project: %v", err)
+	}
+	var out any
+	if err := json.Unmarshal(encoded, &out); err != nil {
+		t.Fatalf("decode project: %v", err)
+	}
+	return out, nil
+}
+
+func (e *appEnv) createProjectAsBoss(t testing.TB, args map[string]any) (any, *shared.Error) {
+	e.t.Helper()
+	return projectCreateAsBoss(t, e.app, args)
+}
+
+func (e *appEnv) updateProjectAsBoss(t testing.TB, args map[string]any) (any, *shared.Error) {
+	e.t.Helper()
+	return projectUpdateAsBoss(t, e.app, args)
 }
 
 func (e *appEnv) bossText(roomID, text, clientRequestID string) (shared.Message, error) {

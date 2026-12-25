@@ -220,7 +220,7 @@ func TestKnowledgeReadDefaultLongLineSpillsFullResult(t *testing.T) {
 func TestKBAndKnowledgeReadNodeLocalSpillAndPaging(t *testing.T) {
 	h := newRelayHarness(t, relayToolOutputCaps, nil)
 	leaderID, _ := m64CreateLeader(t, h.env)
-	projAny, terr := h.env.callTool(leaderID, "project_create", map[string]any{"name": "node-local kb"})
+	projAny, terr := h.env.createProjectAsBoss(t, map[string]any{"name": "node-local kb"})
 	if terr != nil {
 		t.Fatalf("project_create: %v", terr)
 	}
@@ -441,7 +441,7 @@ func TestKBAndKnowledgeReadNodeLocalSpillAndPaging(t *testing.T) {
 func TestToolResultLineCapIsEffective(t *testing.T) {
 	e := newM7Env(t)
 	leaderID, _ := e.createLeader("Leader")
-	proj, serr := e.callTool(leaderID, "project_create", map[string]any{"name": "line-cap"})
+	proj, serr := e.createProjectAsBoss(t, map[string]any{"name": "line-cap"})
 	if serr != nil {
 		t.Fatalf("project_create: %v", serr)
 	}

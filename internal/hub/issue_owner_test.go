@@ -75,7 +75,7 @@ func TestIssueOwnerAPIAndBossOverrideHTTP(t *testing.T) {
 	leaderB, tokenB, _ := env.createLeader("Leader B", "dsh", "")
 	leaderC, _, _ := env.createLeader("Leader C", "dsh", "")
 
-	projData, errPayload := env.toolData(tokenA, "project_create", map[string]any{"name": "owner-http"})
+	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "owner-http"})
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}
@@ -335,7 +335,7 @@ func TestIssueOwnerNonInFlightLeaderAndUpdateRejectionHTTP(t *testing.T) {
 	leaderB, tokenB, _ := env.createLeader("Leader B", "dsh", "")
 	leaderC, tokenC, _ := env.createLeader("Leader C", "dsh", "")
 
-	projData, errPayload := env.toolData(tokenA, "project_create", map[string]any{"name": "owner-nonflight-http"})
+	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "owner-nonflight-http"})
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}
