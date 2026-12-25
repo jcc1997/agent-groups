@@ -488,7 +488,7 @@ func TestIssueOwnerProjection(t *testing.T) {
 		t.Fatalf("left owner ownerAgentId = %v, want proud-james", leftRead["ownerAgentId"])
 	}
 	// Old in-progress work under a left owner marks inFlight but stays stale.
-	leftTask := f.inProgressTask(f.leaderA, reqLeft, "orphan work")
+	leftTask := f.inProgressTask(f.sec, reqLeft, "orphan work")
 	assertOwnerProjection(t, f.readReq(f.leaderA, reqLeft), "left", "", false, true, 1, []string{leftTask})
 
 	// Unowned (cos-created, no ownerAgentId).
@@ -568,7 +568,7 @@ func TestIssueClaimLifecycle(t *testing.T) {
 
 	// --- unowned issue with in-progress work: CoS claims, leader denied ---
 	reqU := f.createByCoS("claim-unowned", "")
-	uTask := f.inProgressTask(f.leaderA, reqU, "unowned work")
+	uTask := f.inProgressTask(f.sec, reqU, "unowned work")
 	old := f.touchOld(reqU)
 	f.requireIssueOwnerDenied(f.leaderA, reqU, "claim", "", "leader cannot claim", shared.CodeToolForbidden, "cos")
 	f.requireIssueOwnerDenied(f.leaderB, reqU, "claim", f.leaderA, "leader cannot assign", shared.CodeToolForbidden, "cos")
@@ -660,7 +660,7 @@ func TestIssueClaimLifecycle(t *testing.T) {
 	if _, err := f.env.db.Exec(`UPDATE issues SET owner_agent_id = 'proud-james' WHERE id = ?`, reqLeft); err != nil {
 		t.Fatalf("simulate left owner: %v", err)
 	}
-	leftTask := f.inProgressTask(f.leaderA, reqLeft, "left owner work")
+	leftTask := f.inProgressTask(f.sec, reqLeft, "left owner work")
 	old = f.touchOld(reqLeft)
 	f.requireIssueOwnerDenied(f.leaderA, reqLeft, "claim", "", "leader cannot claim left", shared.CodeToolForbidden, "cos")
 	res, toolErr = f.owner(f.sec, reqLeft, "claim", f.leaderA, "cos claims left-owner issue")

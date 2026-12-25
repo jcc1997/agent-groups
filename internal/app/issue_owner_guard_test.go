@@ -34,12 +34,13 @@ func (f *ownerFixture) taskCount(reqID string) int {
 	return len(tasks)
 }
 
-// TestIssueInFlightGuardOnWorkTools covers the second half of the
-// in-flight protection: a non-owner project actor cannot create/update tasks,
+// TestIssueInFlightGuardOnWorkTools covers the 5.3 task permission matrix and
+// the old in-flight protection: a non-owner leader cannot create/update tasks,
 // edit, assign, change status or note work on another active leader's
-// in-flight issue. Owners and task-owning niuma keep working; unowned
-// and stale-owner issues stay open. A1's acceptance_submit contract is
-// intentionally unchanged (pinned verbatim below).
+// in-flight issue (structured guard), nor on unowned/archived-owner issues
+// (plain FORBIDDEN); the CoS is never guard-blocked. Owners and task-owning
+// niuma keep working. A1's acceptance_submit contract is intentionally
+// unchanged (pinned verbatim below).
 func TestIssueInFlightGuardOnWorkTools(t *testing.T) {
 	f := newOwnerFixture(t)
 
@@ -199,8 +200,11 @@ func TestIssueInFlightGuardOnWorkTools(t *testing.T) {
 		t.Fatalf("set leader A running: %v", err)
 	}
 	assertOwnerProjection(t, f.readReq(f.leaderA, reqRun), "active", f.nameA, true, false, 0, nil)
-	if _, toolErr := f.env.callTool(f.leaderB, "task_create", map[string]any{"issueId": reqRun, "title": "work on running owner"}); toolErr != nil {
-		t.Fatalf("task_create with ownerRunning only: %v", toolErr)
+	if _, toolErr := f.env.callTool(f.leaderA, "task_create", map[string]any{"issueId": reqRun, "title": "own work on running owner"}); toolErr != nil {
+		t.Fatalf("owner task_create with ownerRunning only: %v", toolErr)
+	}
+	if _, toolErr := f.env.callTool(f.leaderB, "task_create", map[string]any{"issueId": reqRun, "title": "foreign work on running owner"}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+		t.Fatalf("non-owner task_create with ownerRunning only: want FORBIDDEN, got %v", toolErr)
 	}
 	if _, toolErr := f.env.callTool(f.sec, "issue_update", map[string]any{"issueId": reqRun, "title": "running-only edited"}); toolErr != nil {
 		t.Fatalf("cos issue_update with ownerRunning only: %v", toolErr)
@@ -223,13 +227,27 @@ func TestIssueInFlightGuardOnWorkTools(t *testing.T) {
 		t.Fatalf("reset leader A idle: %v", err)
 	}
 
-	// Unowned issues are not guarded (A1/ownerless behavior preserved).
+	// Unowned issues: leaders do not own them, so only the CoS may create
+	// tasks (and the old guard does not block the CoS).
 	reqUnowned := f.createByCoS("guard-unowned", "")
-	uTask := f.inProgressTask(f.leaderA, reqUnowned, "unowned in-progress work")
+	uTask := f.inProgressTask(f.sec, reqUnowned, "unowned in-progress work")
+	beforeUnowned := f.taskCount(reqUnowned)
+	beforeCreateAudits := f.countAudit("task.create")
 	if _, toolErr := f.env.callTool(f.leaderB, "task_create", map[string]any{
 		"issueId": reqUnowned, "title": "parallel work",
+	}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+		t.Fatalf("leader task_create on unowned issue: want FORBIDDEN, got %v", toolErr)
+	}
+	if got := f.taskCount(reqUnowned); got != beforeUnowned {
+		t.Fatalf("denied leader task_create on unowned issue wrote a task: %d -> %d", beforeUnowned, got)
+	}
+	if got := f.countAudit("task.create"); got != beforeCreateAudits {
+		t.Fatalf("denied leader task_create on unowned issue wrote audit: %d -> %d", beforeCreateAudits, got)
+	}
+	if _, toolErr := f.env.callTool(f.sec, "task_create", map[string]any{
+		"issueId": reqUnowned, "title": "cos parallel work",
 	}); toolErr != nil {
-		t.Fatalf("task_create on unowned issue: %v", toolErr)
+		t.Fatalf("cos task_create on unowned issue: %v", toolErr)
 	}
 	if _, toolErr := f.env.callTool(f.sec, "issue_update", map[string]any{
 		"issueId": reqUnowned, "title": "unowned edited",
@@ -241,18 +259,22 @@ func TestIssueInFlightGuardOnWorkTools(t *testing.T) {
 	}
 	_ = uTask
 
-	// Stale (archived) owners are not guarded: leaders can take over/work on
-	// the issue before claiming; once claimed, the new active owner is
-	// protected in flight.
+	// Archived (stale) owners: the issue is still owned by leader C, so a
+	// non-owner leader cannot create tasks; the CoS may edit/claim and becomes
+	// the active owner, after which the old owner is protected in flight.
 	reqArch := f.createOwned(f.leaderC, "guard-archived")
 	archTask := f.inProgressTask(f.leaderC, reqArch, "archived work")
 	if err := f.env.store.UpdateAgentStatus(f.ctx, f.leaderC, shared.AgentArchived, "", nowString()); err != nil {
 		t.Fatalf("archive leader C: %v", err)
 	}
+	beforeArchTasks := f.taskCount(reqArch)
 	if _, toolErr := f.env.callTool(f.leaderB, "task_create", map[string]any{
 		"issueId": reqArch, "title": "takeover work",
-	}); toolErr != nil {
-		t.Fatalf("task_create on archived-owner issue: %v", toolErr)
+	}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+		t.Fatalf("leader task_create on archived-owner issue: want FORBIDDEN, got %v", toolErr)
+	}
+	if got := f.taskCount(reqArch); got != beforeArchTasks {
+		t.Fatalf("denied leader task_create on archived-owner issue wrote a task: %d -> %d", beforeArchTasks, got)
 	}
 	if _, toolErr := f.env.callTool(f.sec, "issue_update", map[string]any{
 		"issueId": reqArch, "title": "archived owner edited",

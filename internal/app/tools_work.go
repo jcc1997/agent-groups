@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
@@ -88,40 +87,46 @@ func registerWorkTools() {
 			"ownerAgentId":{"type":"string","description":"仅 CoS：claim 必填目标 active leader；transfer 必填目标 active leader；release 省略或空"},
 			"reason":{"type":"string","description":"可选：写入审计的原因"}
 		},"required":["issueId","action"],"additionalProperties":false}`, toolIssueOwner)
-	registerTool("task_create", "创建任务（leader/cos）。", `{
+	registerTool("task_create", "创建任务（CoS 任意 issue；Leader 只能在自己负责的 issue；Niuma 拒绝）。dependsOn 是同项目任务 id 数组；显式 ownerAgentId 必须是可运行的 Niuma 并自动置 in_progress，否则任务为 backlog、owner 默认为创建者。仍接受旧 description 作为兼容字段。", `{
 		"type":"object","properties":{
 			"issueId":{"type":"string"},
 			"title":{"type":"string"},
-			"description":{"type":"string"},
-			"ownerAgentId":{"type":"string"},
-			"branch":{"type":"string"}
+			"completionCriteria":{"type":"string","description":"怎样算完成"},
+			"brief":{"type":"string","description":"Brief（Markdown）"},
+			"dependsOn":{"type":"array","items":{"type":"string"},"description":"依赖的同项目任务 id 列表"},
+			"ownerAgentId":{"type":"string","description":"可选：可运行 Niuma；省略时默认为创建者"},
+			"branch":{"type":"string"},
+			"description":{"type":"string","description":"兼容旧字段"}
 		},"required":["issueId","title"],"additionalProperties":false}`, toolTaskCreate)
-	registerTool("task_read", "读取任务详情。", `{
+	registerTool("task_read", "读取任务详情（任意角色可读）：顶层保持任务字段（含 brief、completionCriteria、dependsOnIds），并附带 project、playbook（整份，空回退起步稿）与所属 issue 摘要。", `{
 		"type":"object","properties":{"taskId":{"type":"string"}},"required":["taskId"],"additionalProperties":false}`, toolTaskRead)
-	registerTool("task_update", "更新任务（leader/cos 或任务 owner）。", `{
+	registerTool("task_update", "更新任务。CoS 可改任意任务的所有字段（不受旧 in-flight guard 拦截）；Leader 只能改自己负责 issue 下的任务；Niuma 只能改自己负责的任务的 status、branch、mrUrl，带其它字段整单拒绝。dependsOn 为任务 id 数组，变更 owner 仍按可运行目标规则并写 task.assign。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
 			"title":{"type":"string"},
-			"description":{"type":"string"},
+			"completionCriteria":{"type":"string","description":"怎样算完成"},
+			"brief":{"type":"string","description":"Brief（Markdown）"},
+			"dependsOn":{"type":"array","items":{"type":"string"},"description":"依赖的同项目任务 id 列表"},
+			"description":{"type":"string","description":"兼容旧字段"},
 			"status":{"type":"string","enum":["backlog","in_progress","blocked","done","cancelled"]},
 			"ownerAgentId":{"type":"string"},
 			"branch":{"type":"string"},
 			"mrUrl":{"type":"string"}
 		},"required":["taskId"],"additionalProperties":false}`, toolTaskUpdate)
-	registerTool("task_list", "列出某个 issue 下的任务。", `{
+	registerTool("task_list", "列出某个 issue 下的任务（任意角色可读；含 number、completionCriteria、brief、dependsOnIds）。", `{
 		"type":"object","properties":{"issueId":{"type":"string"}},"required":["issueId"],"additionalProperties":false}`, toolTaskList)
-	registerTool("task_assign", "把任务指派给可运行的 niuma（leader 仅自己的 niuma；cos 可指派任意 niuma）或自己/置空；目标必须可运行（starting/idle/running/stalled），stopped/error/archived/created/missing 显式拒绝并写 task.assign.rejected 审计（不自动启动/改派）；成功指派到可运行目标时任务自动置 in_progress（task.assign 审计记录 fromStatus/toStatus），置空时 in_progress 回 backlog。D3 §2.1 任务组。", `{
+	registerTool("task_assign", "把任务指派给可运行的 niuma（只能 CoS 或负责该 issue 的 Leader；leader 仅自己的 niuma，cos 可指派任意 niuma）或自己/置空；目标必须可运行（starting/idle/running/stalled），stopped/error/archived/created/missing 显式拒绝并写 task.assign.rejected 审计（不自动启动/改派）；成功指派到可运行目标时任务自动置 in_progress（task.assign 审计记录 fromStatus/toStatus），置空时 in_progress 回 backlog。D3 §2.1 任务组。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
 			"ownerAgentId":{"type":"string","description":"niuma agentId；空字符串/null 表示回收"}
 		},"required":["taskId"],"additionalProperties":false}`, toolTaskAssign)
-	registerTool("task_status", "更新任务状态（leader/cos 或任务 owner；blocked 必须带原因，写入任务备注）。", `{
+	registerTool("task_status", "更新任务状态（CoS、负责该 issue 的 Leader 或任务自己的 Niuma；legacy blocked 必须带原因，写入任务备注）。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
 			"status":{"type":"string","enum":["backlog","in_progress","blocked","done","cancelled"]},
 			"reason":{"type":"string","description":"blocked 或状态变化说明"}
 		},"required":["taskId","status"],"additionalProperties":false}`, toolTaskStatus)
-	registerTool("task_note", "给任务追加一条备注（leader/cos 或任务 owner；写 task_notes 表）。", `{
+	registerTool("task_note", "给任务追加一条备注（CoS、负责该 issue 的 Leader 或任务自己的 Niuma；写 task_notes 表）。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
 			"text":{"type":"string"}
@@ -566,7 +571,7 @@ func toolProjectUpdate(ctx context.Context, a *App, agentID string, raw json.Raw
 }
 
 func toolProjectList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	if derr := rejectUnknownArgKeys(raw, struct{}{}); derr != nil {
+	if derr := decodeArgsStrict(raw, &struct{}{}); derr != nil {
 		return nil, derr
 	}
 	if _, err := loadAgent(ctx, a, agentID); err != nil {
@@ -627,16 +632,16 @@ func toolPlaybookUpdate(ctx context.Context, a *App, agentID string, raw json.Ra
 // ----- issue tools -----
 
 func toolIssueCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args IssueCreateInput
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
+		return nil, derr
+	}
 	agent, err := loadAgent(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}
 	if agent.Role != shared.RoleCoS {
 		return nil, shared.ForbiddenTool("issue_create is only allowed for the cos")
-	}
-	var args IssueCreateInput
-	if derr := decodeArgsStrict(raw, &args); derr != nil {
-		return nil, derr
 	}
 	// The tool always creates 待处理 (draft); status is not part of the
 	// issue_create schema (only Boss HTTP create may pass status). Reject a
@@ -653,9 +658,6 @@ func toolIssueCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 }
 
 func toolIssueList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	if _, err := loadAgent(ctx, a, agentID); err != nil {
-		return nil, err
-	}
 	var args struct {
 		ProjectID       string `json:"projectId"`
 		Status          string `json:"status"`
@@ -666,6 +668,9 @@ func toolIssueList(ctx context.Context, a *App, agentID string, raw json.RawMess
 	}
 	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
+	}
+	if _, err := loadAgent(ctx, a, agentID); err != nil {
+		return nil, err
 	}
 	issues, err := a.ListIssues(ctx, IssueListFilter{
 		ProjectID:       args.ProjectID,
@@ -738,480 +743,4 @@ func toolIssueUpdate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		Archived:         args.Archived,
 		present:          rawArgKeys(raw),
 	})
-}
-
-// ----- task tools -----
-
-func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	var args struct {
-		IssueID      string `json:"issueId"`
-		Title        string `json:"title"`
-		Description  string `json:"description"`
-		OwnerAgentID string `json:"ownerAgentId"`
-		Branch       string `json:"branch"`
-	}
-	if derr := decodeArgsStrict(raw, &args); derr != nil {
-		return nil, derr
-	}
-	agent, err := loadAgent(ctx, a, agentID)
-	if err != nil {
-		return nil, err
-	}
-	if !work.IsProjectActor(agent.Role) {
-		return nil, shared.ForbiddenTool("task_create is only allowed for leaders and the cos")
-	}
-	if verr := work.ValidateTaskCreate(work.TaskInput{IssueID: args.IssueID, Title: args.Title, Description: args.Description}); verr != nil {
-		return nil, verr
-	}
-	explicitOwner := strings.TrimSpace(args.OwnerAgentID)
-	if explicitOwner != "" {
-		target, tfound, gerr := a.store.GetAgent(ctx, explicitOwner)
-		if gerr != nil {
-			return nil, internal(gerr)
-		}
-		if !tfound || !agents.Runnable(target.Status) {
-			return nil, a.rejectTaskOwner(ctx, agentID, args.IssueID, "", args.IssueID, explicitOwner, target, tfound, "task_create")
-		}
-	}
-	now := nowString()
-	t := shared.Task{
-		ID:          id.New("task"),
-		IssueID:     args.IssueID,
-		Title:       strings.TrimSpace(args.Title),
-		Description: args.Description,
-		Status:      shared.TaskBacklog,
-		Branch:      args.Branch,
-		MRURL:       "",
-		DependsOn:   "[]",
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}
-	// The ownership/in-flight guard runs in the same transaction as the
-	// insert: a non-owner project actor cannot start new work on another
-	// active leader's in-flight issue. Unowned and stale-owner
-	// issues stay open.
-	err = a.store.WithTx(ctx, func(q ports.Queries) error {
-		req, found, gerr := q.GetIssue(ctx, args.IssueID)
-		if gerr != nil {
-			return gerr
-		}
-		if !found {
-			return shared.NotFound("issue not found")
-		}
-		if aerr := a.checkIssueWorkGuard(ctx, q, agent, req, "task_create"); aerr != nil {
-			return aerr
-		}
-		owner := explicitOwner
-		if owner == "" {
-			owner = agentID
-		} else if _, ok, oerr := q.GetAgent(ctx, owner); oerr != nil {
-			return oerr
-		} else if !ok {
-			return shared.NotFound("owner agent not found")
-		}
-		t.OwnerAgentID = owner
-		// Explicit ownerAgentId on create is an assignment to a runnable
-		// target: the task is work and starts in_progress. The implicit
-		// creator-owned default stays backlog (creating a task is not yet
-		// working on it).
-		if explicitOwner != "" {
-			t.Status = shared.TaskInProgress
-		}
-		if cerr := q.CreateTask(ctx, t); cerr != nil {
-			return cerr
-		}
-		return a.auditWith(ctx, q, agentID, "task.create", t.ID, "", "", map[string]any{
-			"issueId": t.IssueID, "ownerAgentId": t.OwnerAgentID, "status": t.Status,
-			"fromStatus": shared.TaskBacklog, "autoInProgress": explicitOwner != "",
-		})
-	})
-	if err != nil {
-		if e, ok := shared.AsError(err); ok {
-			return nil, e
-		}
-		return nil, internal(err)
-	}
-	out, derr := a.decorateTaskByID(ctx, a.store, t)
-	if derr != nil {
-		return nil, internal(derr)
-	}
-	return out, nil
-}
-
-func toolTaskRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	var args struct {
-		TaskID string `json:"taskId"`
-	}
-	if derr := decodeArgsStrict(raw, &args); derr != nil {
-		return nil, derr
-	}
-	if args.TaskID == "" {
-		return nil, shared.BadArg("taskId is required")
-	}
-	if _, err := loadAgent(ctx, a, agentID); err != nil {
-		return nil, err
-	}
-	t, found, err := a.store.GetTask(ctx, args.TaskID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	if !found {
-		return nil, shared.NotFound("task not found")
-	}
-	out, derr := a.decorateTaskByID(ctx, a.store, t)
-	if derr != nil {
-		return nil, internal(derr)
-	}
-	return out, nil
-}
-
-func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	var args struct {
-		TaskID       string  `json:"taskId"`
-		Title        *string `json:"title"`
-		Description  *string `json:"description"`
-		Status       *string `json:"status"`
-		OwnerAgentID *string `json:"ownerAgentId"`
-		Branch       *string `json:"branch"`
-		MRURL        *string `json:"mrUrl"`
-	}
-	if derr := decodeArgsStrict(raw, &args); derr != nil {
-		return nil, derr
-	}
-	agent, err := loadAgent(ctx, a, agentID)
-	if err != nil {
-		return nil, err
-	}
-	t, found, err := a.store.GetTask(ctx, args.TaskID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	if !found {
-		return nil, shared.NotFound("task not found")
-	}
-	if !work.CanEdit(agent.Role, agentID, t.OwnerAgentID) {
-		return nil, shared.Forbidden("only the task owner, a leader, or the cos can update this task")
-	}
-	req, reqFound, rerr := a.store.GetIssue(ctx, t.IssueID)
-	if rerr != nil {
-		return nil, internal(rerr)
-	}
-	if !reqFound {
-		return nil, shared.NotFound("issue not found")
-	}
-	if aerr := a.checkIssueWorkGuard(ctx, a.store, agent, req, "task_update"); aerr != nil {
-		return nil, aerr
-	}
-	previousOwner := t.OwnerAgentID
-	fromStatus := t.Status
-	if args.Status != nil {
-		if verr := work.ValidateTaskPatch(true, *args.Status, false, ""); verr != nil {
-			return nil, verr
-		}
-		t.Status = *args.Status
-	}
-	if args.Title != nil {
-		if verr := work.ValidateTaskPatch(false, "", true, *args.Title); verr != nil {
-			return nil, verr
-		}
-		t.Title = *args.Title
-	}
-	if args.Description != nil {
-		if len(*args.Description) > work.DescriptionMaxLen {
-			return nil, shared.BadArg("description is too long")
-		}
-		t.Description = *args.Description
-	}
-	if args.OwnerAgentID != nil {
-		newOwner := strings.TrimSpace(*args.OwnerAgentID)
-		if newOwner != "" {
-			target, tfound, gerr := a.store.GetAgent(ctx, newOwner)
-			if gerr != nil {
-				return nil, internal(gerr)
-			}
-			if !tfound || !agents.Runnable(target.Status) {
-				return nil, a.rejectTaskOwner(ctx, agentID, t.ID, t.ID, t.IssueID, newOwner, target, tfound, "task_update")
-			}
-		}
-		t.OwnerAgentID = newOwner
-		if args.Status == nil {
-			if newOwner != "" {
-				t.Status = shared.TaskInProgress
-			} else if t.Status == shared.TaskInProgress {
-				t.Status = shared.TaskBacklog
-			}
-		}
-	}
-	if args.Branch != nil {
-		t.Branch = *args.Branch
-	}
-	if args.MRURL != nil {
-		t.MRURL = *args.MRURL
-	}
-	t.UpdatedAt = nowString()
-	if err := a.store.UpdateTask(ctx, t); err != nil {
-		return nil, internal(err)
-	}
-	if args.OwnerAgentID != nil {
-		a.audit(ctx, a.store, agentID, "task.assign", t.ID, map[string]any{
-			"ownerAgentId": t.OwnerAgentID, "previousOwnerAgentId": previousOwner,
-			"fromStatus": fromStatus, "toStatus": t.Status,
-			"autoInProgress": t.Status == shared.TaskInProgress && fromStatus != shared.TaskInProgress && args.Status == nil && t.OwnerAgentID != "",
-			"autoBacklog":    t.Status == shared.TaskBacklog && fromStatus == shared.TaskInProgress && t.OwnerAgentID == "",
-			"assigned":       t.OwnerAgentID != "", "source": "task_update",
-			"autoRestart": false, "autoReassign": false,
-		})
-	}
-	out, derr := a.decorateTask(ctx, a.store, req, t)
-	if derr != nil {
-		return nil, internal(derr)
-	}
-	return out, nil
-}
-
-func toolTaskList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	var args struct {
-		IssueID string `json:"issueId"`
-	}
-	if derr := decodeArgsStrict(raw, &args); derr != nil {
-		return nil, derr
-	}
-	if args.IssueID == "" {
-		return nil, shared.BadArg("issueId is required")
-	}
-	if _, err := loadAgent(ctx, a, agentID); err != nil {
-		return nil, err
-	}
-	list, err := a.store.ListTasks(ctx, args.IssueID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	req, _, rerr := a.store.GetIssue(ctx, args.IssueID)
-	if rerr != nil {
-		return nil, internal(rerr)
-	}
-	list, derr := a.decorateTasks(ctx, a.store, req, list)
-	if derr != nil {
-		return nil, internal(derr)
-	}
-	return map[string]any{"tasks": list}, nil
-}
-
-// ----- task_assign / task_status / task_note (D3 §2.1 任务组, B3) -----
-
-func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	var args struct {
-		TaskID       string  `json:"taskId"`
-		OwnerAgentID *string `json:"ownerAgentId"`
-	}
-	if derr := decodeArgsStrict(raw, &args); derr != nil {
-		return nil, derr
-	}
-	if strings.TrimSpace(args.TaskID) == "" {
-		return nil, shared.BadArg("taskId is required")
-	}
-	actor, err := loadAgent(ctx, a, agentID)
-	if err != nil {
-		return nil, err
-	}
-	if !work.IsProjectActor(actor.Role) {
-		return nil, shared.ForbiddenTool("task_assign is only allowed for leaders and the cos")
-	}
-	task, found, err := a.store.GetTask(ctx, args.TaskID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	if !found {
-		return nil, shared.NotFound("task not found")
-	}
-	req, reqFound, rerr := a.store.GetIssue(ctx, task.IssueID)
-	if rerr != nil {
-		return nil, internal(rerr)
-	}
-	if !reqFound {
-		return nil, shared.NotFound("issue not found")
-	}
-	if aerr := a.checkIssueWorkGuard(ctx, a.store, actor, req, "task_assign"); aerr != nil {
-		return nil, aerr
-	}
-	owner := ""
-	if args.OwnerAgentID != nil {
-		owner = strings.TrimSpace(*args.OwnerAgentID)
-	}
-	now := nowString()
-	previousOwner := task.OwnerAgentID
-	fromStatus := task.Status
-	ownerStatus := ""
-	if owner != "" {
-		target, found, err := a.store.GetAgent(ctx, owner)
-		if err != nil {
-			return nil, internal(err)
-		}
-		if found && owner != agentID && actor.Role != shared.RoleCoS &&
-			(target.Role != shared.RoleNiuma || target.LeaderID != actor.ID) {
-			return nil, shared.Forbidden("task owner must be one of this leader's niuma (or the leader themself)")
-		}
-		// Never fake an assignment to a missing or non-runnable agent, and
-		// never auto-start/restart it: reject with who/why + hint, leave the
-		// task exactly as it was, and record an audited rejection.
-		if !found || !agents.Runnable(target.Status) {
-			return nil, a.rejectTaskOwner(ctx, agentID, task.ID, task.ID, task.IssueID, owner, target, found, "task_assign")
-		}
-		ownerStatus = target.Status
-	}
-	task.OwnerAgentID = owner
-	// Assignment to a runnable target is explicit work: the task moves to
-	// in_progress (never stays backlog after assignment). Clearing the owner
-	// means nobody is working: an in_progress marker resets to backlog.
-	if owner != "" {
-		task.Status = shared.TaskInProgress
-	} else if task.Status == shared.TaskInProgress {
-		task.Status = shared.TaskBacklog
-	}
-	task.UpdatedAt = now
-	if err := a.store.UpdateTask(ctx, task); err != nil {
-		return nil, internal(err)
-	}
-	a.audit(ctx, a.store, agentID, "task.assign", task.ID, map[string]any{
-		"ownerAgentId": owner, "previousOwnerAgentId": previousOwner, "ownerStatus": ownerStatus,
-		"fromStatus": fromStatus, "toStatus": task.Status,
-		"autoInProgress": owner != "" && fromStatus != shared.TaskInProgress,
-		"autoBacklog":    owner == "" && fromStatus == shared.TaskInProgress,
-		"assigned":       owner != "", "runnable": owner != "",
-		"autoRestart": false, "autoReassign": false,
-	})
-	out, derr := a.decorateTask(ctx, a.store, req, task)
-	if derr != nil {
-		return nil, internal(derr)
-	}
-	return out, nil
-}
-
-func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	var args struct {
-		TaskID string `json:"taskId"`
-		Status string `json:"status"`
-		Reason string `json:"reason"`
-	}
-	if derr := decodeArgsStrict(raw, &args); derr != nil {
-		return nil, derr
-	}
-	if strings.TrimSpace(args.TaskID) == "" || strings.TrimSpace(args.Status) == "" {
-		return nil, shared.BadArg("taskId and status are required")
-	}
-	if !work.ValidTaskStatus(args.Status) {
-		return nil, shared.BadArg("invalid task status")
-	}
-	actor, err := loadAgent(ctx, a, agentID)
-	if err != nil {
-		return nil, err
-	}
-	task, found, err := a.store.GetTask(ctx, args.TaskID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	if !found {
-		return nil, shared.NotFound("task not found")
-	}
-	if !work.CanEdit(actor.Role, actor.ID, task.OwnerAgentID) {
-		return nil, shared.Forbidden("only the task owner, a leader, or the cos can update this task")
-	}
-	req, reqFound, rerr := a.store.GetIssue(ctx, task.IssueID)
-	if rerr != nil {
-		return nil, internal(rerr)
-	}
-	if !reqFound {
-		return nil, shared.NotFound("issue not found")
-	}
-	if aerr := a.checkIssueWorkGuard(ctx, a.store, actor, req, "task_status"); aerr != nil {
-		return nil, aerr
-	}
-	reason := strings.TrimSpace(args.Reason)
-	if args.Status == shared.TaskBlocked && reason == "" {
-		return nil, shared.BadArg("blocked tasks require a reason (blocked 必须有原因和下一步)")
-	}
-	now := nowString()
-	var noteID string
-	err = a.store.WithTx(ctx, func(q ports.Queries) error {
-		task.Status = args.Status
-		task.UpdatedAt = now
-		if err := q.UpdateTask(ctx, task); err != nil {
-			return err
-		}
-		if reason != "" {
-			noteID = id.New("tnote")
-			text := reason
-			if args.Status == shared.TaskBlocked {
-				text = "blocked: " + reason
-			}
-			if err := q.InsertTaskNote(ctx, shared.TaskNote{
-				ID: noteID, TaskID: task.ID, AuthorID: actor.ID, Text: text, CreatedAt: now,
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, internal(err)
-	}
-	a.audit(ctx, a.store, agentID, "task.status", task.ID, map[string]any{"status": args.Status, "reason": reason})
-	decoratedTask, derr := a.decorateTask(ctx, a.store, req, task)
-	if derr != nil {
-		return nil, internal(derr)
-	}
-	out := map[string]any{"task": decoratedTask}
-	if noteID != "" {
-		out["noteId"] = noteID
-	}
-	return out, nil
-}
-
-func toolTaskNote(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	var args struct {
-		TaskID string `json:"taskId"`
-		Text   string `json:"text"`
-	}
-	if derr := decodeArgsStrict(raw, &args); derr != nil {
-		return nil, derr
-	}
-	if strings.TrimSpace(args.TaskID) == "" || strings.TrimSpace(args.Text) == "" {
-		return nil, shared.BadArg("taskId and text are required")
-	}
-	if len(args.Text) > work.DescriptionMaxLen {
-		return nil, shared.BadArg("note text is too long")
-	}
-	actor, err := loadAgent(ctx, a, agentID)
-	if err != nil {
-		return nil, err
-	}
-	task, found, err := a.store.GetTask(ctx, args.TaskID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	if !found {
-		return nil, shared.NotFound("task not found")
-	}
-	if !work.CanEdit(actor.Role, actor.ID, task.OwnerAgentID) {
-		return nil, shared.Forbidden("only the task owner, a leader, or the cos can note this task")
-	}
-	req, reqFound, rerr := a.store.GetIssue(ctx, task.IssueID)
-	if rerr != nil {
-		return nil, internal(rerr)
-	}
-	if !reqFound {
-		return nil, shared.NotFound("issue not found")
-	}
-	if aerr := a.checkIssueWorkGuard(ctx, a.store, actor, req, "task_note"); aerr != nil {
-		return nil, aerr
-	}
-	note := shared.TaskNote{
-		ID: id.New("tnote"), TaskID: task.ID, AuthorID: actor.ID,
-		Text: strings.TrimSpace(args.Text), CreatedAt: nowString(),
-	}
-	if err := a.store.InsertTaskNote(ctx, note); err != nil {
-		return nil, internal(err)
-	}
-	a.audit(ctx, a.store, agentID, "task.note", task.ID, map[string]any{"noteId": note.ID})
-	return note, nil
 }

@@ -193,12 +193,33 @@ func TestProjectClassRoleBoundaries(t *testing.T) {
 		}
 	}
 
-	// A niuma that owns a task keeps its existing edit range.
+	// A niuma that owns a task may only update progress fields (status,
+	// branch, mrUrl); title/brief/completionCriteria/dependsOn/description/
+	// ownerAgentId are rejected without writes.
 	if _, toolErr := env.callTool(leaderID, "task_assign", map[string]any{"taskId": taskID, "ownerAgentId": workerID}); toolErr != nil {
 		t.Fatalf("leader task_assign: %v", toolErr)
 	}
-	if _, toolErr := env.callTool(workerID, "task_update", map[string]any{"taskId": taskID, "description": "own"}); toolErr != nil {
-		t.Fatalf("niuma owner task_update: %v", toolErr)
+	for _, forbidden := range []map[string]any{
+		{"taskId": taskID, "description": "own"},
+		{"taskId": taskID, "title": "own"},
+		{"taskId": taskID, "brief": "own"},
+		{"taskId": taskID, "completionCriteria": "own"},
+		{"taskId": taskID, "dependsOn": []string{}},
+		{"taskId": taskID, "ownerAgentId": ""},
+		{"taskId": taskID, "ownerAgentId": nil},
+	} {
+		if _, toolErr := env.callTool(workerID, "task_update", forbidden); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+			t.Fatalf("niuma owner task_update %v: want FORBIDDEN, got %v", forbidden, toolErr)
+		}
+	}
+	ownedUpdate, ownErr := env.callTool(workerID, "task_update", map[string]any{
+		"taskId": taskID, "status": shared.TaskInProgress, "branch": "feat/own", "mrUrl": "http://mr/own",
+	})
+	if ownErr != nil {
+		t.Fatalf("niuma owner task_update progress fields: %v", ownErr)
+	}
+	if m := ownedUpdate.(map[string]any); m["status"] != shared.TaskInProgress || m["branch"] != "feat/own" || m["mrUrl"] != "http://mr/own" || m["description"] != "" {
+		t.Fatalf("niuma owner task_update result = %v", m)
 	}
 
 	// Leader scope is unchanged: own niuma ok, another leader's niuma denied,
