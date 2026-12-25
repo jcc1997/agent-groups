@@ -109,10 +109,17 @@ export interface Agent {
   currentTaskId?: string
   /** Most recent runtime/spawn failure message (AgentDetail projection). */
   lastError?: string
+  /** Explicit failure classification/code/timestamp persisted with lastError (T5a). */
+  lastErrorKind?: string
+  lastErrorCode?: string
+  lastErrorAt?: string
   /** Agent's currently active room (room_enter), when reported. */
   activeRoomId?: string
   /** Execution node the agent is placed on (M6.3). */
   nodeId?: string
+  /** Read-only node projection (T5a): node status and name of the placed node. */
+  nodeStatus?: string
+  nodeName?: string
   /** Current site room projection (GET /agents/{id} M7). */
   currentRoom?: { id: string; kind: string; title?: string }
   /** Read-only current room from GET /agents/{id} (lead ruling Q2). */
