@@ -15,20 +15,20 @@ CoS:
     - agent_create: { role: leader, name: 小周, runtime: fake, projectId: $项目.id }
       save: 小周
     - agent_start: { agentId: $小周.agent.id }
-    - requirement_create:
+    - issue_create:
         projectId: $项目.id
         title: 断网也能记账
         goal: 断网时也能记三笔账，重启后三笔都在；联网后自动同步，不重复。
         acceptance: 飞行模式下记三笔，重启后三笔都在。
         ownerAgentId: $小周.agent.id
-      save: 需求
+      save: issue
     - wait: 500ms
     - room_say: 我已经建好项目「记账本」，也把第一件事交给了小周，他会先写 Frame。
     - room_say:
         roomId: $小周.roomId
         messages:
           - kind: text
-            text: "小周，先做这个 issue「断网也能记账」（编号 $需求.id），先写 Frame，再拆出第一件事。"
+            text: "小周，先做这个 issue「断网也能记账」（编号 $issue.id），先写 Frame，再拆出第一件事。"
 
 小周:
   # 第 1 次被叫醒：CoS 在 Leader 房间派了第一个 issue。
@@ -40,7 +40,7 @@ CoS:
         prompt: 负责记账本的页面和本地存储，按 Brief 做完并交回证据。
       save: 阿牛
     - task_create:
-        requirementId: $需求.id
+        issueId: $issue.id
         title: 实现断网记账和本地存储
         description: 记账页在断网时能写入本地存储，重启后三笔账都在；做完在 thread 里发 Handback，附上验证方式和证据。
         ownerAgentId: $阿牛.agent.id
