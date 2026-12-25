@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import type { MessageContent as MessageContentPart } from '../../api/types'
+import type {
+  DecisionState,
+  MessageContent as MessageContentPart,
+  RequestState,
+} from '../../api/types'
 import type { ChatImage } from '../../lib/chatImages'
 import type { ReferenceCard } from '../../lib/referenceCards'
 import { buildThreadSummary, type ThreadSummary } from '../../lib/threadSummary'
@@ -11,7 +15,7 @@ import MessageContent from './MessageContent.vue'
 import MessageImages from './MessageImages.vue'
 import ReferenceCardView from './ReferenceCard.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   /** Stable message id used to resolve request/decision content in the thread. */
   messageId?: string
   name: string
@@ -19,6 +23,12 @@ const props = defineProps<{
   text: string
   /** Ordered message content array; falls back to `text` when absent/empty. */
   content?: MessageContentPart[]
+  /** Room id + server projections for request/decision cards (T5). */
+  roomId?: string
+  requests?: readonly RequestState[]
+  decisions?: readonly DecisionState[]
+  canDecideRequests?: boolean
+  onFocusRequest?: (requestId: string) => void
   /** Agent ids mentioned by this message (resolved to named mention chips). */
   mentions?: readonly string[]
   html?: string
@@ -44,7 +54,7 @@ const props = defineProps<{
   onRefQuote?: (card: ReferenceCard) => void
   /** Optimistic send still in flight: render lighter until confirmed. */
   pending?: boolean
-}>()
+}>(), { canDecideRequests: true })
 
 const avatarMenuOpen = ref(false)
 const avatarWrapRef = ref<HTMLElement | null>(null)
@@ -160,6 +170,12 @@ function replierSeed(name: string): string {
         :text="props.text"
         :images="props.images"
         :mentions="props.mentions"
+        :message-id="props.messageId"
+        :room-id="props.roomId"
+        :requests="props.requests"
+        :decisions="props.decisions"
+        :can-decide-requests="props.canDecideRequests"
+        :on-focus-request="props.onFocusRequest"
         text-class="msg-text msg-text-rich"
         text-test-id="message-text"
       />
@@ -210,6 +226,12 @@ function replierSeed(name: string): string {
       :text="props.text"
       :images="props.images"
       :mentions="props.mentions"
+      :message-id="props.messageId"
+      :room-id="props.roomId"
+      :requests="props.requests"
+      :decisions="props.decisions"
+      :can-decide-requests="props.canDecideRequests"
+      :on-focus-request="props.onFocusRequest"
       text-class="ui-message__text msg-text-rich"
       text-test-id="message-text"
     />

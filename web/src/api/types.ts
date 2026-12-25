@@ -235,6 +235,42 @@ export interface MessageCardPayload {
   [key: string]: unknown
 }
 
+/** Who a request waits on or who decided it (T5 request projection). */
+export interface RequestActor {
+  id: string
+  name: string
+  role?: string
+  isBoss?: boolean
+}
+
+/** Optional outcome line attached to an approved request (e.g. task 已完成). */
+export interface RequestResult {
+  label?: string
+  refId?: string
+  url?: string
+}
+
+/** Derived state of one request content part in a message (server projection). */
+export interface RequestState {
+  status: 'pending' | 'approved' | 'rejected' | 'withdrawn' | string
+  pendingWith?: RequestActor
+  decidedBy?: RequestActor
+  decidedAt?: string
+  decisionMessageId?: string
+  reason?: string
+  result?: RequestResult
+}
+
+/** Derived summary of one decision content part in a message (T5 projection). */
+export interface DecisionState {
+  request: string
+  kind?: string
+  title?: string
+  url?: string
+  approve: boolean
+  decidedBy?: RequestActor
+}
+
 /** One card object in a message content array (PRD 4.4). */
 export interface MessageContentObject {
   type: 'image' | 'link' | 'request' | 'decision'
@@ -261,6 +297,10 @@ export interface Message {
   reference?: ReferenceCard
   /** Card projection for approval/notice/acceptance/meeting_request messages. */
   card?: MessageCardPayload
+  /** Derived request states (aligned with request content parts, T5). */
+  requests?: RequestState[]
+  /** Derived decision summaries (aligned with decision content parts, T5). */
+  decisions?: DecisionState[]
   /** Agent ids mentioned by this message (`@cos` etc.). */
   mentions?: string[]
   ts?: string

@@ -15,8 +15,23 @@ export type MessagePart =
   | { kind: 'text'; text: string }
   | { kind: 'images'; images: ChatImage[] }
   | { kind: 'links'; links: string[] }
-  | { kind: 'request'; requestKind: string; label: string }
-  | { kind: 'decision'; approve: boolean; label: string }
+  | {
+      kind: 'request'
+      requestKind: string
+      label: string
+      url: string
+      body: string
+      requestIndex: number
+      part: MessageContentObject
+    }
+  | {
+      kind: 'decision'
+      approve: boolean
+      label: string
+      request: string
+      decisionIndex: number
+      part: MessageContentObject
+    }
   | { kind: 'unknown'; partType: string; label: string }
 
 const REQUEST_LABELS: Record<string, string> = {
@@ -47,6 +62,8 @@ export function buildMessageParts(
   let textRun = ''
   let imageRun: ChatImage[] | null = null
   let linkRun: string[] | null = null
+  let requestIndex = 0
+  let decisionIndex = 0
   const contentImageKeys = new Set<string>()
 
   const flushText = (): void => {
@@ -102,7 +119,16 @@ export function buildMessageParts(
     flushRuns()
     if (type === 'request') {
       const kind = stringField(item, 'kind')
-      parts.push({ kind: 'request', requestKind: kind, label: requestLabel(kind) })
+      parts.push({
+        kind: 'request',
+        requestKind: kind,
+        label: requestLabel(kind),
+        url: stringField(item, 'url'),
+        body: stringField(item, 'body'),
+        requestIndex,
+        part: item,
+      })
+      requestIndex += 1
       continue
     }
     if (type === 'decision') {
@@ -111,7 +137,11 @@ export function buildMessageParts(
         kind: 'decision',
         approve,
         label: approve ? '批准：通过' : '批准：不通过',
+        request: stringField(item, 'request'),
+        decisionIndex,
+        part: item,
       })
+      decisionIndex += 1
       continue
     }
     const partType = type || 'card'

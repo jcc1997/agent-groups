@@ -200,6 +200,7 @@ async function send(): Promise<void> {
             :key="message.id"
             :message="message"
             :agent="agent"
+            :room-id="props.room?.id"
             :decisions="props.decisions"
             :on-decide="props.onDecide"
             :on-retry-send="props.onRetrySend"

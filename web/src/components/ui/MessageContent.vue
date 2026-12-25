@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { MessageContent } from '../../api/types'
+import type { DecisionState, MessageContent, RequestState } from '../../api/types'
 import type { ChatImage } from '../../lib/chatImages'
 import { buildMessageParts } from '../../lib/messageParts'
+import DecisionCard from '../room/DecisionCard.vue'
+import RequestCard from '../room/RequestCard.vue'
 import LinkCard from './LinkCard.vue'
 import MarkdownView from './MarkdownView.vue'
 import MessageImages from './MessageImages.vue'
@@ -24,6 +26,15 @@ const props = withDefaults(
     images?: readonly ChatImage[] | null
     /** Agent ids mentioned by the message (highest-priority mention map). */
     mentions?: readonly string[] | null
+    /** Message id + room id let request cards submit decisions and find siblings. */
+    messageId?: string
+    roomId?: string
+    /** Server-derived request/decision projections for content objects (T5). */
+    requests?: readonly RequestState[] | null
+    decisions?: readonly DecisionState[] | null
+    /** Boss pages can decide requests; read-only surfaces pass false. */
+    canDecideRequests?: boolean
+    onFocusRequest?: (requestId: string) => void
     textClass?: string
     textTestId?: string
   }>(),
@@ -32,12 +43,15 @@ const props = withDefaults(
     text: '',
     images: () => [],
     mentions: () => [],
+    canDecideRequests: true,
     textClass: 'msg-text msg-text-rich',
     textTestId: 'message-text',
   },
 )
 
 const parts = computed(() => buildMessageParts(props.content, props.text, props.images))
+const requestStates = computed(() => props.requests ?? [])
+const decisionStates = computed(() => props.decisions ?? [])
 </script>
 
 <template>
@@ -53,6 +67,14 @@ const parts = computed(() => buildMessageParts(props.content, props.text, props.
     <div v-else-if="part.kind === 'links'" class="msg-link-group" data-testid="link-group">
       <LinkCard v-for="(url, linkIndex) in part.links" :key="`${linkIndex}-${url}`" :url="url" />
     </div>
+    <RequestCard
+      v-else-if="part.kind === 'request' && requestStates[part.requestIndex]"
+      :part="part.part"
+      :state="requestStates[part.requestIndex]"
+      :request-message-id="props.messageId"
+      :room-id="props.roomId"
+      :can-decide="props.canDecideRequests !== false"
+    />
     <div
       v-else-if="part.kind === 'request'"
       class="msg-part-placeholder msg-part-request"
@@ -60,6 +82,14 @@ const parts = computed(() => buildMessageParts(props.content, props.text, props.
       :data-request-kind="part.requestKind"
       role="note"
     >{{ part.label }}</div>
+    <DecisionCard
+      v-else-if="part.kind === 'decision' && decisionStates[part.decisionIndex]"
+      :decision="decisionStates[part.decisionIndex]"
+      :part="part.part"
+      :room-id="props.roomId"
+      :message-id="props.messageId"
+      :on-focus-request="props.onFocusRequest"
+    />
     <div
       v-else-if="part.kind === 'decision'"
       class="msg-part-placeholder msg-part-decision"

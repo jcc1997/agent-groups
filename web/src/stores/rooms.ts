@@ -8,14 +8,16 @@ import {
   listRooms,
   normalizeMessage,
   normalizeRoom,
+  normalizeRequestState,
   sendDecision as apiSendDecision,
   sendMessage as apiSendMessage,
+  sendRequestDecision as apiSendRequestDecision,
   type DecisionInput,
   type MessagePage,
 } from '../api/rooms'
 import { errorMessage, newClientRequestId } from '../api/client'
 import { asRecord, pick, pickString } from '../api/normalize'
-import type { ChatMessage, Message, Room } from '../api/types'
+import type { ChatMessage, Message, RequestActor, RequestState, Room } from '../api/types'
 import type { ChatImage } from '../lib/chatImages'
 import { referenceData, type ReferenceCard } from '../lib/referenceCards'
 import { decisionsForRoom } from '../lib/cards'
@@ -32,6 +34,25 @@ import {
 function sortMessages(list: ChatMessage[]): void {
   // Stable sort: confirmed messages order by seq, optimistic (seq 0) keep arrival order.
   list.sort((a, b) => (a.seq > 0 && b.seq > 0 ? a.seq - b.seq : 0))
+}
+
+export interface DecideRequestInput {
+  request: string
+  approve: boolean
+  reason?: string
+  clientRequestId?: string
+}
+
+export interface DecideRequestOutcome {
+  error?: string
+  code?: string
+  status?: number
+  /** 409 details.actual projected as a request state (others just decided it). */
+  actual?: RequestState
+  /** Server-derived state returned on success for immediate card rendering. */
+  state?: RequestState
+  /** Returned decision message merged into the room timeline. */
+  message?: Message
 }
 
 /** Messages loaded when a room opens on its newest page (T7 default 50). */
@@ -557,6 +578,102 @@ export const useRoomsStore = defineStore('rooms', () => {
     }
   }
 
+  function requestDecisionText(message: Message | undefined): string {
+    if (!message) return ''
+    let out = ''
+    for (const part of message.content ?? []) {
+      if (typeof part === 'string') out += part
+    }
+    return out.trim()
+  }
+
+  /** Replace the server-derived request projection on a loaded request message. */
+  function updateRequestProjection(roomId: string, requestId: string, next: RequestState): void {
+    const list = messagesByRoom.value[roomId]
+    if (!list) return
+    const index = list.findIndex((item) => item.id === requestId)
+    if (index < 0) return
+    const current = list[index]!
+    const existing = current.requests ?? []
+    let updated: RequestState[]
+    if (existing.length) {
+      updated = existing.map((state) => {
+        const merged: RequestState = { ...state, ...next }
+        delete merged.pendingWith
+        return merged
+      })
+    } else {
+      const requestParts = (current.content ?? []).filter(
+        (part) => Boolean(part) && typeof part === 'object' && (part as { type?: string }).type === 'request',
+      ).length
+      updated = Array.from({ length: Math.max(1, requestParts) }, () => {
+        const state: RequestState = { ...next }
+        delete state.pendingWith
+        return state
+      })
+    }
+    list.splice(index, 1, { ...current, requests: updated })
+  }
+
+  /**
+   * Boss approve/reject a request via the T5 decision content message. The
+   * returned decision message is merged into the timeline and the request
+   * message's server projection is updated (also authoritative `message.updated`
+   * updates replace it later). 409 CONFLICT returns `details.actual` so the card
+   * can show who already decided.
+   */
+  async function decideRequest(roomId: string, input: DecideRequestInput): Promise<DecideRequestOutcome> {
+    const clientRequestId = input.clientRequestId || newClientRequestId()
+    const request = input.request.trim()
+    const reason = input.reason?.trim() ?? ''
+    try {
+      const message = await apiSendRequestDecision(roomId, {
+        request,
+        approve: input.approve,
+        ...(input.approve ? {} : { reason }),
+        clientRequestId,
+      })
+      if (message) mergeMessage(roomId, message)
+      const summary =
+        message?.decisions?.find((item) => item.request === request) ?? message?.decisions?.[0]
+      const existing = messagesOf(roomId).find((item) => item.id === request)?.requests?.[0]
+      const fallbackActor: RequestActor = { id: 'boss', name: 'Boss', role: 'boss', isBoss: true }
+      const decidedBy = summary?.decidedBy ?? existing?.decidedBy ?? fallbackActor
+      const decidedAt = message?.ts ?? new Date().toISOString()
+      const decisionReason = reason || requestDecisionText(message)
+      const state: RequestState = {
+        status: input.approve ? 'approved' : 'rejected',
+        decidedBy,
+        decidedAt,
+        ...(message?.id ? { decisionMessageId: message.id } : {}),
+        ...(decisionReason ? { reason: decisionReason } : {}),
+        ...(existing?.result ? { result: existing.result } : {}),
+      }
+      updateRequestProjection(roomId, request, state)
+      return { ...(message ? { message } : {}), state }
+    } catch (cause) {
+      const error = cause as { code?: unknown; status?: unknown; details?: unknown }
+      const details = asRecord(error.details)
+      const rawActual = asRecord(details.actual)
+      const actual =
+        Object.keys(rawActual).length > 0 ? normalizeRequestState(rawActual) : undefined
+      const status = typeof error.status === 'number' ? error.status : undefined
+      const code = typeof error.code === 'string' ? error.code : undefined
+      if (actual) {
+        if (typeof rawActual.approve === 'boolean') {
+          ;(actual as RequestState & { approve?: boolean }).approve = rawActual.approve
+        }
+        updateRequestProjection(roomId, request, actual)
+      }
+      return {
+        error: errorMessage(cause),
+        ...(code ? { code } : {}),
+        ...(status !== undefined ? { status } : {}),
+        ...(actual ? { actual } : {}),
+      }
+    }
+  }
+
   async function sendDecision(roomId: string, input: Omit<DecisionInput, 'clientRequestId'>): Promise<string | null> {
     const clientRequestId = newClientRequestId()
     const optimistic: ChatMessage = {
@@ -751,6 +868,7 @@ export const useRoomsStore = defineStore('rooms', () => {
     restoreOutbox,
     sendText,
     sendDecision,
+    decideRequest,
     retry,
     deleteLocal,
     decisionsOf,

@@ -88,6 +88,7 @@ defineExpose({
         <MessageList
           v-else
           :messages="props.messages"
+          :room-id="props.roomId"
           :has-earlier="props.hasEarlier"
           :loading-earlier="props.loadingEarlier"
           :on-load-earlier="props.onLoadEarlier"
