@@ -700,8 +700,8 @@ func TestThreadMessages(t *testing.T) {
 	}
 	for i, raw := range msgs {
 		msg := raw.(map[string]any)
-		if int(msg["seq"].(float64)) != i+1 {
-			t.Fatalf("thread seq[%d] = %v", i, msg["seq"])
+		if int(msg["seq"].(float64)) != int(root.Seq)+i+1 {
+			t.Fatalf("thread seq[%d] = %v, want %d (room-global seq after root)", i, msg["seq"], int(root.Seq)+i+1)
 		}
 		if msg["threadRootId"] != root.ID {
 			t.Fatalf("threadRootId = %v", msg["threadRootId"])

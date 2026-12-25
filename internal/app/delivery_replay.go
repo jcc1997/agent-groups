@@ -393,6 +393,32 @@ func deliveryRowHasSendAttempt(row shared.Delivery) bool {
 
 // ----- replay -----
 
+// threadRootsForMessages loads the root message of every threaded message in
+// msgs so the envelope can render each thread line with its root context.
+func (a *App) threadRootsForMessages(ctx context.Context, msgs []shared.Message) map[string]shared.Message {
+	ids := make([]string, 0)
+	seen := map[string]bool{}
+	for _, m := range msgs {
+		if m.ThreadRootID != "" && !seen[m.ThreadRootID] {
+			seen[m.ThreadRootID] = true
+			ids = append(ids, m.ThreadRootID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	roots, err := a.store.MessagesByIDs(ctx, ids)
+	if err != nil {
+		a.log.Warn("load thread roots for envelope failed", "count", len(ids), "error", err)
+		return nil
+	}
+	out := make(map[string]shared.Message, len(roots))
+	for _, r := range roots {
+		out[r.ID] = r
+	}
+	return out
+}
+
 // processReplayRowLocked handles one pending/dispatched delivery row in seq
 // order. Must be called with the per-agent delivery lock held.
 func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, lastApplied int64) replayOutcome {
@@ -450,28 +476,44 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	}
 
 	if len(msgs) > 0 {
-		// Site gate: room messages are only delivered while their room is the
-		// agent's current site; a stale-site pending row is failed, never sent
-		// and never advances the old-room cursor. Office-leader guarantee:
-		// niuma-authored office messages stay deliverable to that office's
-		// leader even when the leader's current site is elsewhere.
+		// Site gate: non-office room messages are only delivered while their
+		// room is the agent's current site; stale-site rows stay deferred and
+		// never advance the old-room cursor. Office-routed messages are routed
+		// per recipient: addressed messages are delivered regardless of site
+		// (leader exception / niuma team room), while messages never meant for
+		// this agent are dropped from the row and never replayed to it.
 		siteRoomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, row.AgentID)
 		allowed := serr == nil
 		if allowed {
+			kept := make([]shared.Message, 0, len(msgs))
 			for _, m := range msgs {
-				if ok && m.RoomID == siteRoomID {
-					continue
-				}
-				officeDelivery, oerr := a.isOfficeLeaderDelivery(ctx, a.store, row.AgentID, m)
-				if oerr != nil || !officeDelivery {
+				deliverable, derr := a.messageDeliverableTo(ctx, a.store, row.AgentID, m, siteRoomID, ok)
+				if derr != nil {
 					allowed = false
 					break
 				}
+				if deliverable {
+					kept = append(kept, m)
+					continue
+				}
+				_, office, routable, rerr := a.officeRoomRoutability(ctx, a.store, m)
+				if rerr == nil && office && routable {
+					continue // office message addressed to someone else: never replay to this agent
+				}
+				allowed = false
+				break
+			}
+			if allowed {
+				msgs = kept
 			}
 		}
 		if !allowed {
 			a.failDeliveryRow(ctx, row, deliveryFailureDeferred, "site changed: delivery room is no longer the agent's site", false)
 			return replayFailed
+		}
+		if len(msgs) == 0 && len(notices) == 0 {
+			a.settleAppliedDelivery(ctx, row, nil)
+			return replayApplied
 		}
 	} else if len(notices) == 0 {
 		// Notices-only row (or nothing left to deliver): settle applied without
@@ -481,7 +523,7 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	}
 
 	pendingCards, _ := a.PendingCards(ctx, row.AgentID)
-	text := delivery.RenderEnvelope(msgs, notices, pendingCards)
+	text := delivery.RenderEnvelopeWithRoots(msgs, notices, pendingCards, a.threadRootsForMessages(ctx, msgs))
 
 	inflightRooms := []string{row.RoomID}
 	for _, m := range msgs {

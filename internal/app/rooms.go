@@ -130,6 +130,11 @@ func (a *App) ListMessagesPage(ctx context.Context, roomID, threadRootID string,
 	if lerr != nil {
 		return shared.MessagePage{}, lerr
 	}
+	if threadRootID != "" {
+		if root, rerr := a.resolveThreadRoot(ctx, a.store, roomID, threadRootID); rerr == nil {
+			threadRootID = root.ID
+		}
+	}
 	msgs, err := a.store.MessagesAfter(ctx, roomID, threadRootID, afterSeq, limit)
 	if err != nil {
 		return shared.MessagePage{}, internal(err)
@@ -277,20 +282,20 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 	}
 
 	var (
-		msg     shared.Message
-		changes []SiteChange
+		msg           shared.Message
+		resolvedRoot  shared.Message
+		pendingInvite []pendingThreadInvite
+		changes       []SiteChange
 	)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if in.ThreadRootID != "" {
-			root, ok, err := q.GetMessage(ctx, in.ThreadRootID)
-			if err != nil {
-				return err
+			root, rerr := a.resolveThreadRoot(ctx, q, roomID, in.ThreadRootID)
+			if rerr != nil {
+				return rerr
 			}
-			if !ok || root.RoomID != roomID || root.ThreadRootID != "" {
-				return shared.BadArg("threadRootId must reference a room-level message in this room")
-			}
+			resolvedRoot = root
 		}
-		seq, err := q.LatestSeq(ctx, roomID, in.ThreadRootID)
+		seq, err := q.LatestSeq(ctx, roomID, "")
 		if err != nil {
 			return err
 		}
@@ -303,7 +308,7 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 		msg = shared.Message{
 			ID:           id.New("msg"),
 			RoomID:       roomID,
-			ThreadRootID: in.ThreadRootID,
+			ThreadRootID: resolvedRoot.ID,
 			Seq:          seq + 1,
 			AuthorID:     shared.BossMemberID,
 			AuthorKind:   shared.AuthorBoss,
@@ -320,10 +325,15 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 		if err := a.bindImageReferences(ctx, q, imageIDs, roomID, msg.ID); err != nil {
 			return err
 		}
-		if in.ThreadRootID == "" {
-			if err := q.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
-				return err
+		if resolvedRoot.ID != "" {
+			invited, perr := a.prepareThreadMessageTx(ctx, q, room, resolvedRoot, msg, mentions, now)
+			if perr != nil {
+				return perr
 			}
+			pendingInvite = append(pendingInvite, threadInvitesFor(resolvedRoot, msg, invited)...)
+		}
+		if err := q.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
+			return err
 		}
 		sc, serr := a.applySendSiteRulesTx(ctx, q, room, bossActor(), msg.ID, mentions)
 		if serr != nil {
@@ -353,6 +363,7 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 	msg = a.DecorateMessage(ctx, msg)
 	a.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
 	a.PublishSiteChanges(ctx, changes)
+	a.enqueueThreadInvites(ctx, roomID, pendingInvite)
 	a.fanoutRoomMessage(ctx, roomID, "", msg)
 	return msg, nil
 }

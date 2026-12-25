@@ -87,11 +87,11 @@ func (a *App) RequeueDelivery(ctx context.Context, actorID, deliveryID, reason s
 			if ok {
 				allowed := false
 				for _, m := range msgs {
-					if m.RoomID == siteRoomID {
-						allowed = true
-						break
+					deliverable, derr := a.messageDeliverableTo(ctx, a.store, row.AgentID, m, siteRoomID, true)
+					if derr != nil {
+						return shared.Delivery{}, internal(derr)
 					}
-					if office, oerr := a.isOfficeLeaderDelivery(ctx, a.store, row.AgentID, m); oerr == nil && office {
+					if deliverable {
 						allowed = true
 						break
 					}

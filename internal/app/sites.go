@@ -484,12 +484,20 @@ func (a *App) enqueueBacklogWithRetained(ctx context.Context, agentID, roomID st
 	cursor, err := a.store.CursorGet(ctx, agentID, rooms.RoomScope(roomID))
 	if err != nil {
 		a.log.Warn("backlog cursor read failed", "agentId", agentID, "roomId", roomID, "error", err)
-	} else if msgs, err := a.store.MessagesAfter(ctx, roomID, "", cursor, 500); err != nil {
+	} else if msgs, err := a.store.RoomMessagesAfter(ctx, roomID, cursor, 500); err != nil {
 		a.log.Warn("backlog read failed", "agentId", agentID, "roomId", roomID, "error", err)
 	} else {
 		kept := make([]shared.Message, 0, len(msgs))
 		for _, m := range msgs {
 			if m.AuthorID == agentID || pendingIDs[m.ID] {
+				continue
+			}
+			visible, verr := a.messageVisibleIgnoringSite(ctx, a.store, agentID, m)
+			if verr != nil {
+				a.log.Warn("backlog visibility check failed", "agentId", agentID, "messageId", m.ID, "error", verr)
+				continue
+			}
+			if !visible {
 				continue
 			}
 			kept = append(kept, m)
@@ -513,6 +521,32 @@ func (a *App) enqueueBacklogWithRetained(ctx context.Context, agentID, roomID st
 // ...) — the leader's site is not changed and no other member/room is added.
 // If the leader is already sited in the office, it is still queued exactly once.
 func (a *App) fanoutRoomMessage(ctx context.Context, roomID, authorAgentID string, msg shared.Message) {
+	if room, found, rerr := a.store.GetRoom(ctx, roomID); rerr != nil {
+		a.log.Warn("load room for fanout failed", "roomId", roomID, "error", rerr)
+		return
+	} else if found && room.Kind == shared.RoomOffice {
+		roles, merr := a.loadOfficeMemberRoles(ctx, a.store, roomID)
+		if merr != nil {
+			a.log.Warn("load office members for fanout failed", "roomId", roomID, "error", merr)
+			return
+		}
+		if officeRoutableAuthor(roles, msg) {
+			for memberID := range roles.roles {
+				if memberID == "" || memberID == authorAgentID || memberID == msg.AuthorID {
+					continue
+				}
+				addressed, aerr := a.officeMessageAddressedToRole(ctx, a.store, roles, memberID, msg)
+				if aerr != nil {
+					a.log.Warn("office fanout routing check failed", "roomId", roomID, "memberId", memberID, "messageId", msg.ID, "error", aerr)
+					continue
+				}
+				if addressed {
+					a.dispatcher.enqueue(memberID, []shared.Message{msg}, roomID)
+				}
+			}
+			return
+		}
+	}
 	members, err := a.store.RoomAgentMembers(ctx, roomID)
 	if err != nil {
 		a.log.Warn("list room agents failed", "roomId", roomID, "error", err)

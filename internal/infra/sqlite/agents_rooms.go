@@ -507,16 +507,12 @@ func (c *conn) CloseRoom(ctx context.Context, roomID, closedAt string) error {
 	return err
 }
 
-func (c *conn) LatestSeq(ctx context.Context, roomID, threadRootID string) (int64, error) {
+// LatestSeq returns the room-global maximum seq across main messages and all
+// thread replies (threadRootID is accepted for compatibility and ignored).
+func (c *conn) LatestSeq(ctx context.Context, roomID, _ string) (int64, error) {
 	var seq int64
-	var err error
-	if threadRootID == "" {
-		err = c.queryRow(ctx,
-			`SELECT COALESCE(MAX(seq), 0) FROM messages WHERE room_id = ? AND thread_root_id IS NULL`, roomID).Scan(&seq)
-	} else {
-		err = c.queryRow(ctx,
-			`SELECT COALESCE(MAX(seq), 0) FROM messages WHERE room_id = ? AND thread_root_id = ?`, roomID, threadRootID).Scan(&seq)
-	}
+	err := c.queryRow(ctx,
+		`SELECT COALESCE(MAX(seq), 0) FROM messages WHERE room_id = ?`, roomID).Scan(&seq)
 	return seq, err
 }
 
@@ -587,6 +583,56 @@ func (c *conn) MessagesAfter(ctx context.Context, roomID, threadRootID string, a
 	return scanMessages(rows)
 }
 
+// RoomMessagesAfter returns every message in a room (main and thread replies)
+// after afterSeq, ordered by the room-global seq.
+func (c *conn) RoomMessagesAfter(ctx context.Context, roomID string, afterSeq int64, limit int) ([]shared.Message, error) {
+	rows, err := c.query(ctx,
+		`SELECT `+messageColumns+` FROM messages WHERE room_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
+		roomID, afterSeq, limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanMessages(rows)
+}
+
+// EnsureThread creates the thread row for rootMessageID if absent and returns
+// the thread id.
+func (c *conn) EnsureThread(ctx context.Context, threadID, roomID, rootMessageID, createdAt string) (string, error) {
+	if _, err := c.exec(ctx,
+		`INSERT INTO threads (id, room_id, root_message_id, created_at) VALUES (?, ?, ?, ?)
+		 ON CONFLICT(root_message_id) DO NOTHING`, threadID, roomID, rootMessageID, createdAt); err != nil {
+		return "", err
+	}
+	var id string
+	err := c.queryRow(ctx, `SELECT id FROM threads WHERE root_message_id = ?`, rootMessageID).Scan(&id)
+	return id, err
+}
+
+// AddThreadFollower records memberID as a participant of the thread rooted at
+// rootMessageID (idempotent; unknown root is a no-op).
+func (c *conn) AddThreadFollower(ctx context.Context, rootMessageID, memberID string) error {
+	_, err := c.exec(ctx,
+		`INSERT OR IGNORE INTO thread_followers (thread_id, member_id)
+		 SELECT id, ? FROM threads WHERE root_message_id = ?`, memberID, rootMessageID)
+	return err
+}
+
+// IsThreadFollower reports whether memberID participates in the thread rooted
+// at rootMessageID.
+func (c *conn) IsThreadFollower(ctx context.Context, rootMessageID, memberID string) (bool, error) {
+	var one int
+	err := c.queryRow(ctx,
+		`SELECT 1 FROM thread_followers f JOIN threads t ON t.id = f.thread_id
+		 WHERE t.root_message_id = ? AND f.member_id = ? LIMIT 1`, rootMessageID, memberID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (c *conn) GetMessage(ctx context.Context, id string) (shared.Message, bool, error) {
 	m, err := scanMessage(c.queryRow(ctx, `SELECT `+messageColumns+` FROM messages WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -636,10 +682,10 @@ func (c *conn) CursorSet(ctx context.Context, memberID, scope string, seq int64,
 	return err
 }
 
-// LatestMessage returns the latest top-level message in a room.
+// LatestMessage returns the latest message in a room, including thread replies.
 func (c *conn) LatestMessage(ctx context.Context, roomID string) (shared.Message, bool, error) {
 	m, err := scanMessage(c.queryRow(ctx,
-		`SELECT `+messageColumns+` FROM messages WHERE room_id = ? AND thread_root_id IS NULL ORDER BY seq DESC LIMIT 1`, roomID))
+		`SELECT `+messageColumns+` FROM messages WHERE room_id = ? ORDER BY seq DESC LIMIT 1`, roomID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return shared.Message{}, false, nil
 	}
@@ -649,11 +695,12 @@ func (c *conn) LatestMessage(ctx context.Context, roomID string) (shared.Message
 	return m, true, nil
 }
 
-// CountMessagesAfter counts top-level messages newer than a boss read cursor.
+// CountMessagesAfter counts all room messages (main + thread replies) newer
+// than a boss read cursor.
 func (c *conn) CountMessagesAfter(ctx context.Context, roomID string, afterSeq int64) (int, error) {
 	var count int
 	err := c.queryRow(ctx,
-		`SELECT count(*) FROM messages WHERE room_id = ? AND thread_root_id IS NULL AND seq > ?`,
+		`SELECT count(*) FROM messages WHERE room_id = ? AND seq > ?`,
 		roomID, afterSeq).Scan(&count)
 	return count, err
 }

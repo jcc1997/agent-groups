@@ -62,6 +62,13 @@ type Queries interface {
 	InsertMessage(ctx context.Context, m shared.Message) error
 	MessagesByClientIDs(ctx context.Context, ids []string) ([]shared.Message, error)
 	MessagesAfter(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) ([]shared.Message, error)
+	// RoomMessagesAfter returns all room messages (main and thread replies)
+	// ordered by the room-global seq.
+	RoomMessagesAfter(ctx context.Context, roomID string, afterSeq int64, limit int) ([]shared.Message, error)
+	// Threads / thread_followers: thread rows are keyed by their root message.
+	EnsureThread(ctx context.Context, threadID, roomID, rootMessageID, createdAt string) (string, error)
+	AddThreadFollower(ctx context.Context, rootMessageID, memberID string) error
+	IsThreadFollower(ctx context.Context, rootMessageID, memberID string) (bool, error)
 	LatestMessage(ctx context.Context, roomID string) (shared.Message, bool, error)
 	CountMessagesAfter(ctx context.Context, roomID string, afterSeq int64) (int, error)
 	MessagesByIDs(ctx context.Context, ids []string) ([]shared.Message, error)

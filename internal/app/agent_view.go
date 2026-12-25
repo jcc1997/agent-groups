@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"agent-groups/internal/domain/agents"
-	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
@@ -314,12 +313,7 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 			agent.LastMessageKind = decorated.Kind
 			agent.LastCard = decorated.Card
 		}
-		cursor, cerr := a.store.CursorGet(ctx, shared.BossMemberID, rooms.RoomScope(room.ID))
-		if cerr == nil {
-			if unread, uerr := a.store.CountMessagesAfter(ctx, room.ID, cursor); uerr == nil {
-				agent.UnreadCount = unread
-			}
-		}
+		agent.UnreadCount = a.unreadCountForAgent(ctx, a.store, agent.ID, room.ID)
 	}
 	if task, ok, err := a.currentTaskFor(ctx, agent.ID); err == nil && ok {
 		agent.CurrentTaskID = task.ID

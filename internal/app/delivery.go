@@ -292,16 +292,12 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 		}
 		kept := make([]shared.Message, 0, len(b.messages))
 		for _, m := range b.messages {
-			if ok && m.RoomID == siteRoomID {
-				kept = append(kept, m)
+			deliverable, derr := a.messageDeliverableTo(ctx, a.store, b.agentID, m, siteRoomID, ok)
+			if derr != nil {
+				a.log.Warn("delivery routing check failed", "agentId", b.agentID, "messageId", m.ID, "error", derr)
 				continue
 			}
-			officeDelivery, oerr := a.isOfficeLeaderDelivery(ctx, a.store, b.agentID, m)
-			if oerr != nil {
-				a.log.Warn("office-leader delivery check failed", "agentId", b.agentID, "messageId", m.ID, "error", oerr)
-				continue
-			}
-			if officeDelivery {
+			if deliverable {
 				kept = append(kept, m)
 			}
 		}

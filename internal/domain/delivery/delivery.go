@@ -5,6 +5,7 @@ package delivery
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"agent-groups/internal/domain/shared"
@@ -31,6 +32,12 @@ func AuthorLabel(m shared.Message) string {
 // always ends with the reply-contract reminder (D3 §2.6). pending_cards are
 // derived from the agent's authored card messages (CR-004; no todo storage).
 func RenderEnvelope(messages []shared.Message, notices []shared.Notice, pendingCards []shared.Card) string {
+	return RenderEnvelopeWithRoots(messages, notices, pendingCards, nil)
+}
+
+// RenderEnvelopeWithRoots is RenderEnvelope plus the root messages needed to
+// render each threaded message line with its thread/root context (PRD 4.4).
+func RenderEnvelopeWithRoots(messages []shared.Message, notices []shared.Notice, pendingCards []shared.Card, roots map[string]shared.Message) string {
 	var b strings.Builder
 	b.WriteString("[agent-groups delivery]\n")
 	if len(pendingCards) > 0 {
@@ -53,11 +60,31 @@ func RenderEnvelope(messages []shared.Message, notices []shared.Notice, pendingC
 			msgs := byRoom[roomID]
 			thread := ""
 			if msgs[0].ThreadRootID != "" {
-				thread = " thread=" + msgs[0].ThreadRootID
+				sameThread := true
+				for _, m := range msgs[1:] {
+					if m.ThreadRootID != msgs[0].ThreadRootID {
+						sameThread = false
+						break
+					}
+				}
+				if sameThread {
+					thread = " thread=" + msgs[0].ThreadRootID
+				}
 			}
 			fmt.Fprintf(&b, "room: %s%s latest_seq=%d unread=%d\n", roomID, thread, msgs[len(msgs)-1].Seq, len(msgs))
 			for _, m := range msgs {
-				line := fmt.Sprintf("#%d [%s] %s: %s", m.Seq, m.Kind, AuthorLabel(m), RenderContent(m.Content))
+				var line string
+				if m.ThreadRootID != "" {
+					rootSeq := m.ThreadRootID
+					excerpt := "[message]"
+					if root, ok := roots[m.ThreadRootID]; ok {
+						rootSeq = strconv.FormatInt(root.Seq, 10)
+						excerpt = threadRootExcerpt(root)
+					}
+					line = fmt.Sprintf("#%d %s 在 #%s「%s」的 thread 里：%s", m.Seq, AuthorLabel(m), rootSeq, excerpt, RenderContent(m.Content))
+				} else {
+					line = fmt.Sprintf("#%d [%s] %s: %s", m.Seq, m.Kind, AuthorLabel(m), RenderContent(m.Content))
+				}
 				if len(m.Data) > 0 && string(m.Data) != "{}" && string(m.Data) != "null" {
 					line += " data=" + string(m.Data)
 				}
@@ -104,6 +131,36 @@ func RenderContent(content shared.Content) string {
 		prevObject = isObject
 	}
 	return b.String()
+}
+
+// threadRootExcerpt returns the short root-message opening shown in thread
+// delivery lines: text parts joined, trimmed and truncated with "…" when long;
+// card/object-only roots get a non-empty placeholder.
+func threadRootExcerpt(root shared.Message) string {
+	var text strings.Builder
+	for _, part := range root.Content {
+		if part.Type == "" {
+			text.WriteString(part.Text)
+		}
+	}
+	if joined := strings.TrimSpace(strings.Join(strings.Fields(text.String()), " ")); joined != "" {
+		return truncateRunes(joined, 14)
+	}
+	if root.Kind != "" && root.Kind != shared.MessageText {
+		return "[" + root.Kind + "]"
+	}
+	if rendered := strings.TrimSpace(RenderContent(root.Content)); rendered != "" {
+		return truncateRunes(rendered, 14)
+	}
+	return "[message]"
+}
+
+func truncateRunes(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return string(runes[:max]) + "…"
 }
 
 func endsWithSpace(s string) bool {
