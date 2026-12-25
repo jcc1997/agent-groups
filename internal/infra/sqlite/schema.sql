@@ -60,6 +60,7 @@ CREATE UNIQUE INDEX idx_issues_project_number ON issues(project_id, number);
 CREATE TABLE tasks (
   id                  TEXT PRIMARY KEY,
   issue_id            TEXT NOT NULL REFERENCES issues(id),
+  project_id          TEXT NOT NULL DEFAULT '',    -- owning project (from the issue)
   number              INTEGER NOT NULL DEFAULT 0, -- per-project number starting at 1
   title               TEXT NOT NULL,
   description         TEXT NOT NULL DEFAULT '',    -- legacy description (kept for compatibility)
@@ -74,7 +75,7 @@ CREATE TABLE tasks (
   updated_at          TEXT NOT NULL
 );
 CREATE INDEX idx_tasks_issue ON tasks(issue_id, status);
-CREATE UNIQUE INDEX idx_tasks_issue_number ON tasks(issue_id, number) WHERE number > 0;
+CREATE UNIQUE INDEX idx_tasks_project_number ON tasks(project_id, number) WHERE number > 0;
 CREATE TABLE task_notes (
   id         TEXT PRIMARY KEY,
   task_id    TEXT NOT NULL REFERENCES tasks(id),

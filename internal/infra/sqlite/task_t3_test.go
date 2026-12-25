@@ -2,10 +2,13 @@ package sqlite
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
+	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 )
 
@@ -239,4 +242,114 @@ func TestTaskT3ConcurrentProjectNumbering(t *testing.T) {
 	}
 	check("proj-c1", numsA)
 	check("proj-c2", numsB)
+}
+
+func TestTaskT3ProjectUniqueNumbersExplicitAndRollback(t *testing.T) {
+	db, store := openTaskT3TestStore(t)
+	ctx := context.Background()
+	seedTaskT3Project(t, store, "proj-uniq-a")
+	seedTaskT3Project(t, store, "proj-uniq-b")
+	seedTaskT3Issue(t, store, "proj-uniq-a", "iss-uniq-a1")
+	seedTaskT3Issue(t, store, "proj-uniq-a", "iss-uniq-a2")
+	seedTaskT3Issue(t, store, "proj-uniq-b", "iss-uniq-b1")
+	now := "2026-01-01T00:00:00Z"
+
+	// Explicit Number=1 succeeds once per project; project_id is filled from
+	// the task's issue even on the explicit-number path.
+	if err := store.CreateTask(ctx, shared.Task{
+		ID: "t-exp-a1", IssueID: "iss-uniq-a1", Number: 1, Title: "explicit a1", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("explicit 1 on project A issue 1: %v", err)
+	}
+	var projectID string
+	if err := db.QueryRow(`SELECT project_id FROM tasks WHERE id = ?`, "t-exp-a1").Scan(&projectID); err != nil || projectID != "proj-uniq-a" {
+		t.Fatalf("explicit task project_id = %q err=%v, want proj-uniq-a", projectID, err)
+	}
+	// The same Number=1 in the same project on a different issue conflicts
+	// with a readable CONFLICT error and writes no row.
+	err := store.CreateTask(ctx, shared.Task{
+		ID: "t-exp-a2", IssueID: "iss-uniq-a2", Number: 1, Title: "explicit duplicate", CreatedAt: now, UpdatedAt: now,
+	})
+	if err == nil {
+		t.Fatalf("duplicate explicit Number=1 across same-project issues succeeded")
+	}
+	se, ok := shared.AsError(err)
+	if !ok || se.Code != shared.CodeConflict || !strings.Contains(se.Message, "task number") {
+		t.Fatalf("duplicate explicit number error = %#v (raw %v), want readable CONFLICT", se, err)
+	}
+	if _, found, gerr := store.GetTask(ctx, "t-exp-a2"); gerr != nil || found {
+		t.Fatalf("duplicate explicit task stored: found=%v err=%v", found, gerr)
+	}
+	// Different project restarts at 1.
+	if err := store.CreateTask(ctx, shared.Task{
+		ID: "t-exp-b1", IssueID: "iss-uniq-b1", Number: 1, Title: "explicit b1", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("explicit 1 on project B: %v", err)
+	}
+
+	// Auto numbering continues from each project's max, and populates project_id.
+	if err := store.CreateTask(ctx, shared.Task{
+		ID: "t-auto-a2", IssueID: "iss-uniq-a2", Title: "auto a2", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("auto task on project A: %v", err)
+	}
+	autoA, _, _ := store.GetTask(ctx, "t-auto-a2")
+	if autoA.Number != 2 {
+		t.Fatalf("auto project A number = %d, want 2", autoA.Number)
+	}
+	if err := db.QueryRow(`SELECT project_id FROM tasks WHERE id = ?`, "t-auto-a2").Scan(&projectID); err != nil || projectID != "proj-uniq-a" {
+		t.Fatalf("auto task project_id = %q err=%v", projectID, err)
+	}
+	// UpdateTask does not change the task's issue/project ownership.
+	autoA.Title = "auto a2 updated"
+	autoA.UpdatedAt = "2026-01-02T00:00:00Z"
+	if err := store.UpdateTask(ctx, autoA); err != nil {
+		t.Fatalf("update auto task: %v", err)
+	}
+	var storedIssue, storedProject string
+	if err := db.QueryRow(`SELECT issue_id, project_id FROM tasks WHERE id = ?`, "t-auto-a2").Scan(&storedIssue, &storedProject); err != nil ||
+		storedIssue != "iss-uniq-a2" || storedProject != "proj-uniq-a" {
+		t.Fatalf("UpdateTask changed issue/project: issue=%q project=%q err=%v", storedIssue, storedProject, err)
+	}
+
+	// A rolled-back auto/explicit insert consumes no number and leaves no row.
+	abort := errors.New("abort task insert")
+	err = store.WithTx(ctx, func(q ports.Queries) error {
+		if cerr := q.CreateTask(ctx, shared.Task{
+			ID: "t-rollback-auto", IssueID: "iss-uniq-a1", Title: "rollback auto", CreatedAt: now, UpdatedAt: now,
+		}); cerr != nil {
+			return cerr
+		}
+		if cerr := q.CreateTask(ctx, shared.Task{
+			ID: "t-rollback-explicit", IssueID: "iss-uniq-a1", Number: 99, Title: "rollback explicit", CreatedAt: now, UpdatedAt: now,
+		}); cerr != nil {
+			return cerr
+		}
+		return abort
+	})
+	if !errors.Is(err, abort) {
+		t.Fatalf("rollback tx error = %v, want abort", err)
+	}
+	for _, id := range []string{"t-rollback-auto", "t-rollback-explicit"} {
+		if _, found, gerr := store.GetTask(ctx, id); gerr != nil || found {
+			t.Fatalf("rolled back task %s remains: found=%v err=%v", id, found, gerr)
+		}
+	}
+	if err := store.CreateTask(ctx, shared.Task{
+		ID: "t-after-rollback", IssueID: "iss-uniq-a1", Title: "after rollback", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("auto create after rollback: %v", err)
+	}
+	afterRollback, _, _ := store.GetTask(ctx, "t-after-rollback")
+	if afterRollback.Number != 3 {
+		t.Fatalf("auto number after rollback = %d, want 3 (no consumed/residual number)", afterRollback.Number)
+	}
+
+	// Legacy/schema-created rows with number=0 (and default project_id) do not
+	// conflict with each other or with positive project numbers.
+	if _, err := db.Exec(`INSERT INTO tasks (id, issue_id, number, title, created_at, updated_at) VALUES
+		('t-legacy-zero-a', 'iss-uniq-a1', 0, 'legacy a', ?, ?),
+		('t-legacy-zero-b', 'iss-uniq-a2', 0, 'legacy b', ?, ?)`, now, now, now, now); err != nil {
+		t.Fatalf("insert legacy zero-number tasks: %v", err)
+	}
 }

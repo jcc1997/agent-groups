@@ -22,6 +22,44 @@ type TaskReadResult struct {
 	Issue    shared.Issue   `json:"issue"`
 }
 
+// taskTxBeforeRecheckHook is a test seam invoked at the start of a task
+// write transaction, before the fresh task/issue read and permission check.
+// Production leaves it nil; tests use it to simulate a concurrent ownership
+// transfer so in-transaction re-authorization is exercised deterministically.
+var taskTxBeforeRecheckHook func(ctx context.Context, q ports.Queries)
+
+// taskOwnerRejection carries a rejected owner target out of a transaction so
+// the rejection audit can be written (outside the rolled-back tx) without
+// losing it or leaking any task write.
+type taskOwnerRejection struct {
+	ownerID string
+	owner   shared.Agent
+	found   bool
+	source  string
+	target  string
+	taskID  string
+	issueID string
+}
+
+func (e *taskOwnerRejection) Error() string { return "task owner rejected" }
+
+func loadAgentOn(ctx context.Context, q ports.Queries, agentID string) (shared.Agent, *shared.Error) {
+	agent, found, err := q.GetAgent(ctx, agentID)
+	if err != nil {
+		return shared.Agent{}, internal(err)
+	}
+	if !found {
+		return shared.Agent{}, shared.NewError(shared.CodeUnauthorized, "agent not found for token")
+	}
+	return agent, nil
+}
+
+func invokeTaskTxRecheckHook(ctx context.Context, q ports.Queries) {
+	if taskTxBeforeRecheckHook != nil {
+		taskTxBeforeRecheckHook(ctx, q)
+	}
+}
+
 // authorizeTaskIssueMutation enforces the 5.3 task permission matrix for
 // issue-scoped task writes: the CoS may act on any issue (never blocked by
 // the old in-flight guard), a leader only on issues they own, and everyone
@@ -346,170 +384,178 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, shared.BadArg("taskId is required")
 	}
 	present := rawArgKeys(raw)
-	agent, err := loadAgent(ctx, a, agentID)
-	if err != nil {
-		return nil, err
-	}
-	task, found, err := a.store.GetTask(ctx, taskID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	if !found {
-		return nil, shared.NotFound("task not found")
-	}
-	req, reqFound, rerr := a.store.GetIssue(ctx, task.IssueID)
-	if rerr != nil {
-		return nil, internal(rerr)
-	}
-	if !reqFound {
-		return nil, shared.NotFound("issue not found")
-	}
-	switch agent.Role {
-	case shared.RoleCoS:
-		// CoS may edit any task, including on another leader's in-flight
-		// issue, and is not blocked by the old guard.
-	case shared.RoleLeader:
-		if strings.TrimSpace(req.OwnerAgentID) != agent.ID {
-			if gerr := a.checkIssueWorkGuard(ctx, a.store, agent, req, "task_update"); gerr != nil {
-				return nil, gerr
+	var (
+		req       shared.Issue
+		updated   shared.Task
+		touched   bool
+		rejection *taskOwnerRejection
+	)
+	err := a.store.WithTx(ctx, func(q ports.Queries) error {
+		invokeTaskTxRecheckHook(ctx, q)
+		agent, aerr := loadAgentOn(ctx, q, agentID)
+		if aerr != nil {
+			return aerr
+		}
+		task, found, gerr := q.GetTask(ctx, taskID)
+		if gerr != nil {
+			return gerr
+		}
+		if !found {
+			return shared.NotFound("task not found")
+		}
+		issue, reqFound, rerr := q.GetIssue(ctx, task.IssueID)
+		if rerr != nil {
+			return rerr
+		}
+		if !reqFound {
+			return shared.NotFound("issue not found")
+		}
+		req = issue
+		switch agent.Role {
+		case shared.RoleCoS:
+			// CoS may edit any task, including on another leader's in-flight
+			// issue, and is not blocked by the old guard.
+		case shared.RoleLeader:
+			if strings.TrimSpace(req.OwnerAgentID) != agent.ID {
+				if gerr := a.checkIssueWorkGuard(ctx, q, agent, req, "task_update"); gerr != nil {
+					return gerr
+				}
+				return shared.Forbidden("leaders can only update tasks on issues they own")
 			}
-			return nil, shared.Forbidden("leaders can only update tasks on issues they own")
-		}
-	case shared.RoleNiuma:
-		if task.OwnerAgentID != agent.ID {
-			return nil, shared.Forbidden("niuma can only update their own task")
-		}
-		// Any forbidden field, even explicit empty/null, rejects the entire
-		// call before any write/audit/event.
-		for _, field := range []string{"title", "completionCriteria", "brief", "dependsOn", "description", "ownerAgentId"} {
-			if present[field] {
-				return nil, shared.Forbidden("niuma may only update status, branch, or mrUrl of their own task")
+		case shared.RoleNiuma:
+			if task.OwnerAgentID != agent.ID {
+				return shared.Forbidden("niuma can only update their own task")
 			}
+			// Any forbidden field, even explicit empty/null, rejects the entire
+			// call before any write/audit/event.
+			for _, field := range []string{"title", "completionCriteria", "brief", "dependsOn", "description", "ownerAgentId"} {
+				if present[field] {
+					return shared.Forbidden("niuma may only update status, branch, or mrUrl of their own task")
+				}
+			}
+		default:
+			return shared.Forbidden("only the cos, the responsible leader, or the task's niuma owner can update this task")
 		}
-	default:
-		return nil, shared.Forbidden("only the cos, the responsible leader, or the task's niuma owner can update this task")
-	}
 
-	// Validate every argument before side effects (including task.assign
-	// rejection audits for owner changes).
-	statusArg := ""
-	if args.Status != nil {
-		statusArg = strings.TrimSpace(*args.Status)
-	}
-	titleArg := ""
-	if args.Title != nil {
-		titleArg = strings.TrimSpace(*args.Title)
-	}
-	if verr := work.ValidateTaskPatch(args.Status != nil, statusArg, args.Title != nil, titleArg); verr != nil {
-		return nil, verr
-	}
-	var descCheck, criteriaCheck, briefCheck string
-	if args.Description != nil {
-		descCheck = *args.Description
-	}
-	if args.CompletionCriteria != nil {
-		criteriaCheck = *args.CompletionCriteria
-	}
-	if args.Brief != nil {
-		briefCheck = *args.Brief
-	}
-	if verr := work.ValidateTaskFieldLengths(descCheck, criteriaCheck, briefCheck); verr != nil {
-		return nil, verr
-	}
-	hasDeps := present["dependsOn"]
-	var depIDs []string
-	if hasDeps {
-		if args.DependsOn != nil {
-			depIDs = *args.DependsOn
+		// Validate every argument before side effects (including task.assign
+		// rejection audits for owner changes).
+		statusArg := ""
+		if args.Status != nil {
+			statusArg = strings.TrimSpace(*args.Status)
 		}
-		cleaned, derr := validateTaskDependsOn(ctx, a.store, req.ProjectID, task.ID, depIDs)
-		if derr != nil {
-			return nil, derr
+		titleArg := ""
+		if args.Title != nil {
+			titleArg = strings.TrimSpace(*args.Title)
 		}
-		depIDs = cleaned
-	}
-	if args.OwnerAgentID != nil {
-		newOwner := strings.TrimSpace(*args.OwnerAgentID)
-		if newOwner != "" {
-			target, tfound, aerr := a.store.GetAgent(ctx, newOwner)
-			if aerr != nil {
-				return nil, internal(aerr)
+		if verr := work.ValidateTaskPatch(args.Status != nil, statusArg, args.Title != nil, titleArg); verr != nil {
+			return verr
+		}
+		var descCheck, criteriaCheck, briefCheck string
+		if args.Description != nil {
+			descCheck = *args.Description
+		}
+		if args.CompletionCriteria != nil {
+			criteriaCheck = *args.CompletionCriteria
+		}
+		if args.Brief != nil {
+			briefCheck = *args.Brief
+		}
+		if verr := work.ValidateTaskFieldLengths(descCheck, criteriaCheck, briefCheck); verr != nil {
+			return verr
+		}
+		hasDeps := present["dependsOn"]
+		var depIDs []string
+		if hasDeps {
+			if args.DependsOn != nil {
+				depIDs = *args.DependsOn
 			}
-			if !tfound || !agents.Runnable(target.Status) {
-				return nil, a.rejectTaskOwner(ctx, agentID, task.ID, task.ID, task.IssueID, newOwner, target, tfound, "task_update")
+			cleaned, depsErr := validateTaskDependsOn(ctx, q, req.ProjectID, task.ID, depIDs)
+			if depsErr != nil {
+				return depsErr
 			}
+			depIDs = cleaned
 		}
-	}
-
-	updated := task
-	fromStatus := task.Status
-	changed := make([]string, 0, 8)
-	changes := map[string]any{}
-	record := func(field string, change any) {
-		changed = append(changed, field)
-		changes[field] = change
-	}
-	if args.Title != nil && titleArg != updated.Title {
-		record("title", map[string]any{"from": updated.Title, "to": titleArg})
-		updated.Title = titleArg
-	}
-	if args.Description != nil && *args.Description != updated.Description {
-		record("description", map[string]any{"from": auditStringMeta(updated.Description), "to": auditStringMeta(*args.Description)})
-		updated.Description = *args.Description
-	}
-	if args.CompletionCriteria != nil && *args.CompletionCriteria != updated.CompletionCriteria {
-		record("completionCriteria", map[string]any{"from": auditStringMeta(updated.CompletionCriteria), "to": auditStringMeta(*args.CompletionCriteria)})
-		updated.CompletionCriteria = *args.CompletionCriteria
-	}
-	if args.Brief != nil && *args.Brief != updated.Brief {
-		record("brief", map[string]any{"from": auditStringMeta(updated.Brief), "to": auditStringMeta(*args.Brief)})
-		updated.Brief = *args.Brief
-	}
-	if hasDeps {
-		oldIDs := taskDependsOnNonNil(work.ParseDependsOnIDs(task.DependsOn))
-		newIDs := taskDependsOnNonNil(depIDs)
-		if !sameTaskIDs(oldIDs, newIDs) {
-			record("dependsOn", map[string]any{"from": oldIDs, "to": newIDs})
-		}
-		updated.DependsOn = work.EncodeDependsOnIDs(depIDs)
-		updated.DependsOnIDs = depIDs
-	}
-	if args.Status != nil && statusArg != updated.Status {
-		record("status", map[string]any{"from": updated.Status, "to": statusArg})
-		updated.Status = statusArg
-	}
-	if args.Branch != nil && *args.Branch != updated.Branch {
-		record("branch", map[string]any{"from": updated.Branch, "to": *args.Branch})
-		updated.Branch = *args.Branch
-	}
-	if args.MRURL != nil && *args.MRURL != updated.MRURL {
-		record("mrUrl", map[string]any{"from": updated.MRURL, "to": *args.MRURL})
-		updated.MRURL = *args.MRURL
-	}
-	previousOwner := task.OwnerAgentID
-	if args.OwnerAgentID != nil {
-		newOwner := strings.TrimSpace(*args.OwnerAgentID)
-		updated.OwnerAgentID = newOwner
-		if args.Status == nil {
+		if args.OwnerAgentID != nil {
+			newOwner := strings.TrimSpace(*args.OwnerAgentID)
 			if newOwner != "" {
-				updated.Status = shared.TaskInProgress
-			} else if updated.Status == shared.TaskInProgress {
-				updated.Status = shared.TaskBacklog
+				target, tfound, gerr := q.GetAgent(ctx, newOwner)
+				if gerr != nil {
+					return gerr
+				}
+				if !tfound || !agents.Runnable(target.Status) {
+					rejection = &taskOwnerRejection{
+						ownerID: newOwner, owner: target, found: tfound, source: "task_update",
+						target: task.ID, taskID: task.ID, issueID: task.IssueID,
+					}
+					return rejection
+				}
 			}
 		}
-	}
-	touched := args.Title != nil || args.Description != nil || args.CompletionCriteria != nil ||
-		args.Brief != nil || hasDeps || args.Status != nil || args.Branch != nil ||
-		args.MRURL != nil || args.OwnerAgentID != nil
-	if !touched {
-		out, derr := a.decorateTask(ctx, a.store, req, updated)
-		if derr != nil {
-			return nil, internal(derr)
+
+		updated = task
+		fromStatus := task.Status
+		changed := make([]string, 0, 8)
+		changes := map[string]any{}
+		record := func(field string, change any) {
+			changed = append(changed, field)
+			changes[field] = change
 		}
-		return out, nil
-	}
-	updated.UpdatedAt = nowString()
-	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		if args.Title != nil && titleArg != updated.Title {
+			record("title", map[string]any{"from": updated.Title, "to": titleArg})
+			updated.Title = titleArg
+		}
+		if args.Description != nil && *args.Description != updated.Description {
+			record("description", map[string]any{"from": auditStringMeta(updated.Description), "to": auditStringMeta(*args.Description)})
+			updated.Description = *args.Description
+		}
+		if args.CompletionCriteria != nil && *args.CompletionCriteria != updated.CompletionCriteria {
+			record("completionCriteria", map[string]any{"from": auditStringMeta(updated.CompletionCriteria), "to": auditStringMeta(*args.CompletionCriteria)})
+			updated.CompletionCriteria = *args.CompletionCriteria
+		}
+		if args.Brief != nil && *args.Brief != updated.Brief {
+			record("brief", map[string]any{"from": auditStringMeta(updated.Brief), "to": auditStringMeta(*args.Brief)})
+			updated.Brief = *args.Brief
+		}
+		if hasDeps {
+			oldIDs := taskDependsOnNonNil(work.ParseDependsOnIDs(task.DependsOn))
+			newIDs := taskDependsOnNonNil(depIDs)
+			if !sameTaskIDs(oldIDs, newIDs) {
+				record("dependsOn", map[string]any{"from": oldIDs, "to": newIDs})
+			}
+			updated.DependsOn = work.EncodeDependsOnIDs(depIDs)
+			updated.DependsOnIDs = depIDs
+		}
+		if args.Status != nil && statusArg != updated.Status {
+			record("status", map[string]any{"from": updated.Status, "to": statusArg})
+			updated.Status = statusArg
+		}
+		if args.Branch != nil && *args.Branch != updated.Branch {
+			record("branch", map[string]any{"from": updated.Branch, "to": *args.Branch})
+			updated.Branch = *args.Branch
+		}
+		if args.MRURL != nil && *args.MRURL != updated.MRURL {
+			record("mrUrl", map[string]any{"from": updated.MRURL, "to": *args.MRURL})
+			updated.MRURL = *args.MRURL
+		}
+		previousOwner := task.OwnerAgentID
+		if args.OwnerAgentID != nil {
+			newOwner := strings.TrimSpace(*args.OwnerAgentID)
+			updated.OwnerAgentID = newOwner
+			if args.Status == nil {
+				if newOwner != "" {
+					updated.Status = shared.TaskInProgress
+				} else if updated.Status == shared.TaskInProgress {
+					updated.Status = shared.TaskBacklog
+				}
+			}
+		}
+		touched = args.Title != nil || args.Description != nil || args.CompletionCriteria != nil ||
+			args.Brief != nil || hasDeps || args.Status != nil || args.Branch != nil ||
+			args.MRURL != nil || args.OwnerAgentID != nil
+		if !touched {
+			return nil
+		}
+		updated.UpdatedAt = nowString()
 		if uerr := q.UpdateTask(ctx, updated); uerr != nil {
 			return uerr
 		}
@@ -549,15 +595,21 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil
 	})
 	if err != nil {
+		if rejection != nil {
+			return nil, a.rejectTaskOwner(ctx, agentID, rejection.target, rejection.taskID, rejection.issueID,
+				rejection.ownerID, rejection.owner, rejection.found, rejection.source)
+		}
 		if e, ok := shared.AsError(err); ok {
 			return nil, e
 		}
 		return nil, internal(err)
 	}
-	a.publishTaskUpdated(req.ProjectID, updated.IssueID, updated.ID, "update")
-	out, derr := a.decorateTask(ctx, a.store, req, updated)
-	if derr != nil {
-		return nil, internal(derr)
+	if touched {
+		a.publishTaskUpdated(req.ProjectID, updated.IssueID, updated.ID, "update")
+	}
+	out, decorateErr := a.decorateTask(ctx, a.store, req, updated)
+	if decorateErr != nil {
+		return nil, internal(decorateErr)
 	}
 	return out, nil
 }
@@ -607,60 +659,72 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if taskID == "" {
 		return nil, shared.BadArg("taskId is required")
 	}
-	actor, err := loadAgent(ctx, a, agentID)
-	if err != nil {
-		return nil, err
-	}
-	if actor.Role != shared.RoleCoS && actor.Role != shared.RoleLeader {
-		return nil, shared.ForbiddenTool("task_assign is only allowed for the cos or the responsible leader")
-	}
-	task, found, err := a.store.GetTask(ctx, taskID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	if !found {
-		return nil, shared.NotFound("task not found")
-	}
-	req, reqFound, rerr := a.store.GetIssue(ctx, task.IssueID)
-	if rerr != nil {
-		return nil, internal(rerr)
-	}
-	if !reqFound {
-		return nil, shared.NotFound("issue not found")
-	}
-	if perr := a.authorizeTaskIssueMutation(ctx, a.store, actor, req, "task_assign"); perr != nil {
-		return nil, perr
-	}
 	owner := ""
 	if args.OwnerAgentID != nil {
 		owner = strings.TrimSpace(*args.OwnerAgentID)
 	}
-	ownerStatus := ""
-	if owner != "" {
-		target, tfound, aerr := a.store.GetAgent(ctx, owner)
+	var (
+		req       shared.Issue
+		task      shared.Task
+		rejection *taskOwnerRejection
+	)
+	err := a.store.WithTx(ctx, func(q ports.Queries) error {
+		invokeTaskTxRecheckHook(ctx, q)
+		actor, aerr := loadAgentOn(ctx, q, agentID)
 		if aerr != nil {
-			return nil, internal(aerr)
+			return aerr
 		}
-		if tfound && owner != agentID && actor.Role != shared.RoleCoS &&
-			(target.Role != shared.RoleNiuma || target.LeaderID != actor.ID) {
-			return nil, shared.Forbidden("task owner must be one of this leader's niuma (or the leader themself)")
+		if actor.Role != shared.RoleCoS && actor.Role != shared.RoleLeader {
+			return shared.ForbiddenTool("task_assign is only allowed for the cos or the responsible leader")
 		}
-		if !tfound || !agents.Runnable(target.Status) {
-			return nil, a.rejectTaskOwner(ctx, agentID, task.ID, task.ID, task.IssueID, owner, target, tfound, "task_assign")
+		loaded, found, gerr := q.GetTask(ctx, taskID)
+		if gerr != nil {
+			return gerr
 		}
-		ownerStatus = target.Status
-	}
-	now := nowString()
-	previousOwner := task.OwnerAgentID
-	fromStatus := task.Status
-	task.OwnerAgentID = owner
-	if owner != "" {
-		task.Status = shared.TaskInProgress
-	} else if task.Status == shared.TaskInProgress {
-		task.Status = shared.TaskBacklog
-	}
-	task.UpdatedAt = now
-	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		if !found {
+			return shared.NotFound("task not found")
+		}
+		task = loaded
+		issue, reqFound, rerr := q.GetIssue(ctx, task.IssueID)
+		if rerr != nil {
+			return rerr
+		}
+		if !reqFound {
+			return shared.NotFound("issue not found")
+		}
+		req = issue
+		if perr := a.authorizeTaskIssueMutation(ctx, q, actor, req, "task_assign"); perr != nil {
+			return perr
+		}
+		ownerStatus := ""
+		if owner != "" {
+			target, tfound, gerr := q.GetAgent(ctx, owner)
+			if gerr != nil {
+				return gerr
+			}
+			if tfound && owner != agentID && actor.Role != shared.RoleCoS &&
+				(target.Role != shared.RoleNiuma || target.LeaderID != actor.ID) {
+				return shared.Forbidden("task owner must be one of this leader's niuma (or the leader themself)")
+			}
+			if !tfound || !agents.Runnable(target.Status) {
+				rejection = &taskOwnerRejection{
+					ownerID: owner, owner: target, found: tfound, source: "task_assign",
+					target: task.ID, taskID: task.ID, issueID: task.IssueID,
+				}
+				return rejection
+			}
+			ownerStatus = target.Status
+		}
+		now := nowString()
+		previousOwner := task.OwnerAgentID
+		fromStatus := task.Status
+		task.OwnerAgentID = owner
+		if owner != "" {
+			task.Status = shared.TaskInProgress
+		} else if task.Status == shared.TaskInProgress {
+			task.Status = shared.TaskBacklog
+		}
+		task.UpdatedAt = now
 		if uerr := q.UpdateTask(ctx, task); uerr != nil {
 			return uerr
 		}
@@ -674,15 +738,19 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 		})
 	})
 	if err != nil {
+		if rejection != nil {
+			return nil, a.rejectTaskOwner(ctx, agentID, rejection.target, rejection.taskID, rejection.issueID,
+				rejection.ownerID, rejection.owner, rejection.found, rejection.source)
+		}
 		if e, ok := shared.AsError(err); ok {
 			return nil, e
 		}
 		return nil, internal(err)
 	}
 	a.publishTaskUpdated(req.ProjectID, req.ID, task.ID, "assign")
-	out, derr := a.decorateTask(ctx, a.store, req, task)
-	if derr != nil {
-		return nil, internal(derr)
+	out, decorateErr := a.decorateTask(ctx, a.store, req, task)
+	if decorateErr != nil {
+		return nil, internal(decorateErr)
 	}
 	return out, nil
 }
@@ -705,35 +773,42 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if !work.ValidTaskStatus(args.Status) {
 		return nil, shared.BadArg("invalid task status")
 	}
-	actor, err := loadAgent(ctx, a, agentID)
-	if err != nil {
-		return nil, err
-	}
-	task, found, err := a.store.GetTask(ctx, taskID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	if !found {
-		return nil, shared.NotFound("task not found")
-	}
-	req, reqFound, rerr := a.store.GetIssue(ctx, task.IssueID)
-	if rerr != nil {
-		return nil, internal(rerr)
-	}
-	if !reqFound {
-		return nil, shared.NotFound("issue not found")
-	}
-	if perr := a.authorizeTaskStatusOrNote(ctx, a.store, actor, req, task, "task_status"); perr != nil {
-		return nil, perr
-	}
 	reason := strings.TrimSpace(args.Reason)
-	if args.Status == shared.TaskBlocked && reason == "" {
-		return nil, shared.BadArg("blocked tasks require a reason (blocked 必须有原因和下一步)")
-	}
-	now := nowString()
-	fromStatus := task.Status
-	var noteID string
-	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+	var (
+		req    shared.Issue
+		task   shared.Task
+		noteID string
+	)
+	err := a.store.WithTx(ctx, func(q ports.Queries) error {
+		invokeTaskTxRecheckHook(ctx, q)
+		actor, aerr := loadAgentOn(ctx, q, agentID)
+		if aerr != nil {
+			return aerr
+		}
+		loaded, found, gerr := q.GetTask(ctx, taskID)
+		if gerr != nil {
+			return gerr
+		}
+		if !found {
+			return shared.NotFound("task not found")
+		}
+		task = loaded
+		issue, reqFound, rerr := q.GetIssue(ctx, task.IssueID)
+		if rerr != nil {
+			return rerr
+		}
+		if !reqFound {
+			return shared.NotFound("issue not found")
+		}
+		req = issue
+		if perr := a.authorizeTaskStatusOrNote(ctx, q, actor, req, task, "task_status"); perr != nil {
+			return perr
+		}
+		if args.Status == shared.TaskBlocked && reason == "" {
+			return shared.BadArg("blocked tasks require a reason (blocked 必须有原因和下一步)")
+		}
+		now := nowString()
+		fromStatus := task.Status
 		task.Status = args.Status
 		task.UpdatedAt = now
 		if uerr := q.UpdateTask(ctx, task); uerr != nil {
@@ -767,9 +842,9 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, internal(err)
 	}
 	a.publishTaskUpdated(req.ProjectID, req.ID, task.ID, "status")
-	decoratedTask, derr := a.decorateTask(ctx, a.store, req, task)
-	if derr != nil {
-		return nil, internal(derr)
+	decoratedTask, decorateErr := a.decorateTask(ctx, a.store, req, task)
+	if decorateErr != nil {
+		return nil, internal(decorateErr)
 	}
 	out := map[string]any{"task": decoratedTask}
 	if noteID != "" {
@@ -795,32 +870,35 @@ func toolTaskNote(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if len(args.Text) > work.DescriptionMaxLen {
 		return nil, shared.BadArg("note text is too long")
 	}
-	actor, err := loadAgent(ctx, a, agentID)
-	if err != nil {
-		return nil, err
-	}
-	task, found, err := a.store.GetTask(ctx, taskID)
-	if err != nil {
-		return nil, internal(err)
-	}
-	if !found {
-		return nil, shared.NotFound("task not found")
-	}
-	req, reqFound, rerr := a.store.GetIssue(ctx, task.IssueID)
-	if rerr != nil {
-		return nil, internal(rerr)
-	}
-	if !reqFound {
-		return nil, shared.NotFound("issue not found")
-	}
-	if perr := a.authorizeTaskStatusOrNote(ctx, a.store, actor, req, task, "task_note"); perr != nil {
-		return nil, perr
-	}
 	note := shared.TaskNote{
-		ID: id.New("tnote"), TaskID: task.ID, AuthorID: actor.ID,
+		ID: id.New("tnote"), TaskID: taskID, AuthorID: agentID,
 		Text: strings.TrimSpace(args.Text), CreatedAt: nowString(),
 	}
-	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+	var req shared.Issue
+	err := a.store.WithTx(ctx, func(q ports.Queries) error {
+		invokeTaskTxRecheckHook(ctx, q)
+		actor, aerr := loadAgentOn(ctx, q, agentID)
+		if aerr != nil {
+			return aerr
+		}
+		task, found, gerr := q.GetTask(ctx, taskID)
+		if gerr != nil {
+			return gerr
+		}
+		if !found {
+			return shared.NotFound("task not found")
+		}
+		issue, reqFound, rerr := q.GetIssue(ctx, task.IssueID)
+		if rerr != nil {
+			return rerr
+		}
+		if !reqFound {
+			return shared.NotFound("issue not found")
+		}
+		req = issue
+		if perr := a.authorizeTaskStatusOrNote(ctx, q, actor, req, task, "task_note"); perr != nil {
+			return perr
+		}
 		if ierr := q.InsertTaskNote(ctx, note); ierr != nil {
 			return ierr
 		}
@@ -834,6 +912,6 @@ func toolTaskNote(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		}
 		return nil, internal(err)
 	}
-	a.publishTaskUpdated(req.ProjectID, req.ID, task.ID, "note")
+	a.publishTaskUpdated(req.ProjectID, req.ID, taskID, "note")
 	return note, nil
 }

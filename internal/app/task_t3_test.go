@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
+	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/domain/work"
 )
@@ -431,9 +433,13 @@ func TestTaskT3PermissionMatrix(t *testing.T) {
 		t.Fatalf("cos task_note on leader in-flight issue: %v", toolErr)
 	}
 
-	// Niuma owner may update only status/branch/mrUrl on its own task; any
-	// forbidden field (including empty/null) rejects the entire call.
-	owned := f.createTask(f.leaderA, f.issueA, "owned work", nil)
+	// Niuma owner may update only status/branch/mrUrl on its own task; every
+	// forbidden field (including explicit empty/null) rejects the entire call
+	// and leaves all stored values untouched.
+	owned := f.createTask(f.leaderA, f.issueA, "owned work", map[string]any{
+		"completionCriteria": "own criteria", "brief": "own brief", "description": "own description",
+		"dependsOn": []string{taskAID}, "branch": "feat/initial",
+	})
 	ownedID := owned["id"].(string)
 	if _, toolErr := env.callTool(f.leaderA, "task_assign", map[string]any{"taskId": ownedID, "ownerAgentId": f.workerA}); toolErr != nil {
 		t.Fatalf("assign owned work: %v", toolErr)
@@ -441,25 +447,31 @@ func TestTaskT3PermissionMatrix(t *testing.T) {
 	beforeEvent = env.app.Bus().LastID()
 	beforeAuditRows := f.auditCount("task.update", ownedID)
 	beforeOwned := f.storedTask(ownedID)
-	forbiddenFields := []map[string]any{
-		{"taskId": ownedID, "title": "x"},
-		{"taskId": ownedID, "completionCriteria": "x"},
-		{"taskId": ownedID, "brief": "x"},
-		{"taskId": ownedID, "dependsOn": []string{}},
-		{"taskId": ownedID, "description": "x"},
-		{"taskId": ownedID, "ownerAgentId": ""},
-		{"taskId": ownedID, "title": nil},
-		{"taskId": ownedID, "brief": ""},
-		{"taskId": ownedID, "ownerAgentId": nil},
+	forbiddenFields := []struct {
+		name     string
+		variants []any
+	}{
+		{"title", []any{"new title", "", nil}},
+		{"completionCriteria", []any{"new criteria", "", nil}},
+		{"brief", []any{"new brief", "", nil}},
+		{"dependsOn", []any{[]string{}, []string{taskAID}, nil}},
+		{"description", []any{"new description", "", nil}},
+		{"ownerAgentId", []any{f.workerB, f.workerA, "", nil}},
 	}
-	for _, args := range forbiddenFields {
-		if _, toolErr := env.callTool(f.workerA, "task_update", args); toolErr == nil || toolErr.Code != shared.CodeForbidden {
-			t.Fatalf("niuma task_update forbidden %v: want FORBIDDEN, got %v", args, toolErr)
+	for _, field := range forbiddenFields {
+		for _, value := range field.variants {
+			args := map[string]any{"taskId": ownedID, field.name: value}
+			if _, toolErr := env.callTool(f.workerA, "task_update", args); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+				t.Fatalf("niuma task_update forbidden %s=%#v: want FORBIDDEN, got %v", field.name, value, toolErr)
+			}
 		}
 	}
-	if got := f.storedTask(ownedID); got.Title != beforeOwned.Title || got.Brief != beforeOwned.Brief ||
+	if got := f.storedTask(ownedID); got.Title != beforeOwned.Title ||
+		got.CompletionCriteria != beforeOwned.CompletionCriteria || got.Brief != beforeOwned.Brief ||
 		got.Description != beforeOwned.Description || got.OwnerAgentID != beforeOwned.OwnerAgentID ||
-		got.Status != beforeOwned.Status || got.DependsOn != beforeOwned.DependsOn {
+		got.Status != beforeOwned.Status || got.Branch != beforeOwned.Branch || got.MRURL != beforeOwned.MRURL ||
+		got.DependsOn != beforeOwned.DependsOn || len(got.DependsOnIDs) != len(beforeOwned.DependsOnIDs) ||
+		got.UpdatedAt != beforeOwned.UpdatedAt {
 		t.Fatalf("forbidden niuma updates changed task: %+v -> %+v", beforeOwned, got)
 	}
 	if got := f.auditCount("task.update", ownedID); got != beforeAuditRows {
@@ -506,6 +518,86 @@ func TestTaskT3PermissionMatrix(t *testing.T) {
 	}
 	if got := f.storedTask(ownedID); got.Status != shared.TaskDone {
 		t.Fatalf("niuma own task_status stored = %+v", got)
+	}
+}
+
+func TestTaskT3WritesReauthorizeInsideTransaction(t *testing.T) {
+	f := newT3TaskFixture(t)
+	env := f.env
+	task := f.createTask(f.leaderA, f.issueA, "tx guard task", nil)
+	taskID := task["id"].(string)
+
+	oldHook := taskTxBeforeRecheckHook
+	t.Cleanup(func() { taskTxBeforeRecheckHook = oldHook })
+	// Simulate a concurrent issue_owner transfer that becomes visible after
+	// any caller-side state read but before this write transaction's fresh
+	// authorization. The permission check must see the new owner inside the
+	// same transaction and reject the stale owner without writes.
+	hookCalls := 0
+	taskTxBeforeRecheckHook = func(ctx context.Context, q ports.Queries) {
+		hookCalls++
+		if err := q.SetIssueOwner(ctx, f.issueA, f.leaderB, nowString()); err != nil {
+			t.Fatalf("hook transfer issue owner: %v", err)
+		}
+	}
+	noteCount := func() int {
+		var n int
+		if err := env.db.QueryRow(`SELECT COUNT(*) FROM task_notes WHERE task_id = ?`, taskID).Scan(&n); err != nil {
+			t.Fatalf("count task notes: %v", err)
+		}
+		return n
+	}
+	cases := []struct {
+		name string
+		tool string
+		args map[string]any
+	}{
+		{"task_update", "task_update", map[string]any{"taskId": taskID, "title": "stale owner edit"}},
+		{"task_assign", "task_assign", map[string]any{"taskId": taskID, "ownerAgentId": f.workerA}},
+		{"task_status", "task_status", map[string]any{"taskId": taskID, "status": shared.TaskDone}},
+		{"task_note", "task_note", map[string]any{"taskId": taskID, "text": "stale owner note"}},
+	}
+	for _, tc := range cases {
+		beforeTask := f.storedTask(taskID)
+		beforeIssue, found, err := env.store.GetIssue(context.Background(), f.issueA)
+		if err != nil || !found || beforeIssue.OwnerAgentID != f.leaderA {
+			t.Fatalf("%s setup issue = %+v found=%v err=%v", tc.name, beforeIssue, found, err)
+		}
+		beforeAudits := countAllAudits(t, env)
+		beforeNotes := noteCount()
+		beforeEvent := env.app.Bus().LastID()
+		_, toolErr := env.callTool(f.leaderA, tc.tool, tc.args)
+		if toolErr == nil || toolErr.Code != shared.CodeForbidden {
+			t.Fatalf("%s by stale owner after in-tx transfer: want FORBIDDEN, got %v", tc.name, toolErr)
+		}
+		afterTask := f.storedTask(taskID)
+		if !reflect.DeepEqual(afterTask, beforeTask) {
+			t.Fatalf("%s stale owner changed task: %+v -> %+v", tc.name, beforeTask, afterTask)
+		}
+		afterIssue, found, err := env.store.GetIssue(context.Background(), f.issueA)
+		if err != nil || !found || afterIssue.OwnerAgentID != f.leaderA {
+			t.Fatalf("%s rolled-back transfer issue = %+v found=%v err=%v", tc.name, afterIssue, found, err)
+		}
+		if got := countAllAudits(t, env); got != beforeAudits {
+			t.Fatalf("%s stale owner wrote audits: %d -> %d", tc.name, beforeAudits, got)
+		}
+		if got := noteCount(); got != beforeNotes {
+			t.Fatalf("%s stale owner wrote notes: %d -> %d", tc.name, beforeNotes, got)
+		}
+		if evs := f.taskEvents(beforeEvent, f.issueA); len(evs) != 0 {
+			t.Fatalf("%s stale owner published events: %v", tc.name, evs)
+		}
+	}
+	if hookCalls != len(cases) {
+		t.Fatalf("in-tx recheck hook calls = %d, want %d", hookCalls, len(cases))
+	}
+
+	// The hook (including its in-tx owner transfer) is rolled back; the real
+	// owner can still update normally once no concurrent transfer occurs.
+	taskTxBeforeRecheckHook = oldHook
+	updated, toolErr := env.callTool(f.leaderA, "task_update", map[string]any{"taskId": taskID, "title": "owner edit after rollback"})
+	if toolErr != nil || updated.(map[string]any)["title"] != "owner edit after rollback" {
+		t.Fatalf("owner update after rollback: %v err=%v", updated, toolErr)
 	}
 }
 

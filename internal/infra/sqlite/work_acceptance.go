@@ -214,6 +214,19 @@ func scanTask(row scanner) (shared.Task, error) {
 	return t, nil
 }
 
+func taskNumberConflictError(err error) error {
+	if err == nil {
+		return nil
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "unique constraint failed") &&
+		(strings.Contains(lower, "tasks.project_id") || strings.Contains(lower, "idx_tasks_project_number")) {
+		return shared.Conflict("task number already exists in this project").
+			WithHint("task numbers are unique per project; omit number to auto-assign the next available number")
+	}
+	return err
+}
+
 func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
 	if t.Status == "" {
 		t.Status = shared.TaskBacklog
@@ -226,20 +239,27 @@ func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
 		}
 	}
 	if t.Number > 0 {
-		_, err := c.exec(ctx,
-			`INSERT INTO tasks (id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			t.ID, t.IssueID, t.Number, t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status,
-			nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt)
-		return err
+		res, err := c.exec(ctx,
+			`INSERT INTO tasks (id, issue_id, project_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
+			 SELECT ?, i.id, i.project_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			   FROM issues i WHERE i.id = ?`,
+			t.ID, t.Number, t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status,
+			nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt, t.IssueID)
+		if err != nil {
+			return taskNumberConflictError(err)
+		}
+		if n, rerr := res.RowsAffected(); rerr == nil && n == 0 {
+			return shared.NotFound("issue not found")
+		}
+		return nil
 	}
-	// Per-project task numbers start at 1 (join the issue's project id). The
-	// INSERT..SELECT computes max+1 atomically in one write statement while
-	// SQLite serializes writes, so concurrent creates never share a project
-	// number; explicit numbers continue from max.
+	// Per-project task numbers start at 1. The INSERT..SELECT computes max+1
+	// atomically in one write statement while SQLite serializes writes, so
+	// concurrent creates never share a project number; explicit numbers
+	// continue from max. project_id comes from the owning issue.
 	res, err := c.exec(ctx,
-		`INSERT INTO tasks (id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
-		 SELECT ?, i.id,
+		`INSERT INTO tasks (id, issue_id, project_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
+		 SELECT ?, i.id, i.project_id,
 		        COALESCE((SELECT MAX(t.number)
 		                    FROM tasks t
 		                    JOIN issues ti ON ti.id = t.issue_id
@@ -249,7 +269,7 @@ func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
 		t.ID, t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status,
 		nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt, t.IssueID)
 	if err != nil {
-		return err
+		return taskNumberConflictError(err)
 	}
 	if n, rerr := res.RowsAffected(); rerr == nil && n == 0 {
 		return shared.NotFound("issue not found")
@@ -313,6 +333,8 @@ func (c *conn) InsertTaskNote(ctx context.Context, note shared.TaskNote) error {
 }
 
 func (c *conn) UpdateTask(ctx context.Context, t shared.Task) error {
+	// issue_id/project_id are immutable here: a task stays under its issue
+	// (and therefore project) even if the caller mutates a stale struct.
 	if t.DependsOn == "" {
 		if len(t.DependsOnIDs) > 0 {
 			t.DependsOn = work.EncodeDependsOnIDs(t.DependsOnIDs)
