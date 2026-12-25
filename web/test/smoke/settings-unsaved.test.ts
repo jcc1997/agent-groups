@@ -33,7 +33,7 @@ async function mountSettings() {
   await router.isReady()
   const onNavigate = vi.fn()
   const wrapper = mount(SettingsPage, {
-    props: { route: { name: 'settings' }, mobile: false, onNavigate },
+    props: { route: { name: 'settings' }, onNavigate },
     global: { plugins: [router] },
   })
   await flushPromises()

@@ -69,39 +69,13 @@
 .medium-chat-head button { border: 0; background: none; color: var(--muted); font-size: 11px; }
 .medium-chat-body { min-height: 0; overflow: auto; padding: var(--space-3) var(--space-4); }
 .medium-chat-body .meeting-timeline { max-width: none; }
-
-.meeting-mobile { padding-bottom: calc(var(--space-14) + var(--space-6)); }
-.mobile-chat-view { padding: var(--space-4) var(--space-3-5); }
-.mobile-meeting-composer {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 60;
-  padding: var(--space-2) var(--space-3) calc(var(--space-2) + var(--safe-bottom));
-  background: var(--paper);
-  border-top: 1px solid var(--hair);
-}
-
-@media (max-width: 720px) {
-  .meeting-desktop, .meeting-medium { display: none; }
-  .meeting-mobile .board-content { padding: var(--space-4) var(--space-3-5) 0; }
-}
-}
-
-/* The mobile composer wrapper owns the separation line; the inner
-   Composer must not draw a second border-top. */
-.mobile-meeting-composer .composer,
-.mobile-meeting-composer .ui-composer {
-  border-top: 0;
-  padding: 0;
 }
 
 /* Final meeting layout / unified floating composer. */
 .room-inner { display: flex; flex-direction: column; height: 100%; }
 .room-inner:has(.meeting-desktop),
 .room-inner:has(.meeting-medium) { max-width: 1096px; }
-.meeting-desktop, .meeting-medium, .meeting-mobile { flex: 1; min-height: 0; height: 100%; }
+.meeting-desktop, .meeting-medium { flex: 1; min-height: 0; height: 100%; }
 
 .meeting-desktop { grid-template-columns: minmax(0, 1fr) 360px; align-items: stretch; }
 .meeting-desktop .board-content { overflow: auto; padding-right: var(--space-6); }
@@ -140,19 +114,6 @@
 .medium-chat-body .meeting-timeline { max-width: none; }
 .medium-composer { padding: var(--space-2); }
 .medium-composer .composer-box { box-shadow: none; border-radius: 10px; }
-
-/* Mobile: no wrapper border; the floating composer itself owns the surface. */
-.mobile-meeting-composer {
-  padding: var(--space-2) var(--space-3) calc(var(--space-2) + var(--safe-bottom));
-  border-top: 0;
-  background: transparent;
-}
-.meeting-mobile { padding-bottom: calc(var(--space-14) + var(--space-6)); }
-.mobile-chat-view { padding: var(--space-4) var(--space-3-5); }
-
-@media (max-width: 720px) {
-  .medium-panel { display: none; }
-}
 
 /* The composer is a normal child of the medium panel; old absolute-position
    rules must not remove it from the panel's height. */
@@ -195,6 +156,3 @@
   border-color: var(--copper);
   box-shadow: 0 0 0 3px rgba(160, 78, 44, .1), 0 18px 48px -18px rgba(27, 26, 23, .26);
 }
-
-/* Mobile discussion is just the chat; no redundant section heading. */
-.mobile-chat-view { padding-top: var(--space-5); }

@@ -3,23 +3,16 @@ import { describe, expect, it, vi } from 'vitest'
 import AppTopbar from '../../src/components/AppTopbar.vue'
 import ConnectionBanner from '../../src/components/ConnectionBanner.vue'
 import DesktopShell from '../../src/components/DesktopShell.vue'
-import MobileTopbar from '../../src/components/MobileTopbar.vue'
 
 /**
  * Connection state must be assertable from the UI (E2E/debug), not only in the
- * store: both topbars expose the same `sse-status` hook and a data-state value.
+ * store: the desktop topbar exposes the `sse-status` hook and a data-state value.
  */
 const handlers = {
   onTheme: vi.fn(),
   onSearch: vi.fn(),
 }
-const mobileHandlers = {
-  bossSite: 'Boss',
-  onSitePanel: vi.fn(),
-  ...handlers,
-}
-
-describe('SSE connection status in the topbars', () => {
+describe('SSE connection status in the desktop topbar', () => {
   it('renders connected/disconnected on desktop', () => {
     const wrapper = mount(AppTopbar, { props: { connected: true, ...handlers } })
     const status = wrapper.get('[data-testid="sse-status"]')
@@ -44,14 +37,6 @@ describe('SSE connection status in the topbars', () => {
     await wrapper.get('[data-testid="theme-toggle"]').trigger('click')
     expect(onSearch).toHaveBeenCalledTimes(1)
     expect(onTheme).toHaveBeenCalledTimes(1)
-  })
-
-  it('renders connected/disconnected on mobile', () => {
-    const wrapper = mount(MobileTopbar, { props: { connected: true, ...mobileHandlers } })
-    expect(wrapper.get('[data-testid="sse-status"]').attributes('data-state')).toBe('connected')
-
-    const offline = mount(MobileTopbar, { props: { connected: false, ...mobileHandlers } })
-    expect(offline.get('[data-testid="sse-status"]').attributes('data-state')).toBe('disconnected')
   })
 })
 

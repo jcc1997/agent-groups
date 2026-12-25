@@ -89,7 +89,7 @@ async function mountSearch(options: Parameters<typeof setupFetch>[0] = {}) {
   const fetchMock = setupFetch(options)
   const onNavigate = vi.fn()
   const onClose = vi.fn()
-  const wrapper = mount(SearchOverlay, { props: { mobile: false, onNavigate, onClose } })
+  const wrapper = mount(SearchOverlay, { props: { onNavigate, onClose } })
   await flushPromises()
   await nextTick()
   await flushPromises()

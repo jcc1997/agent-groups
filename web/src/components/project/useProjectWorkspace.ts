@@ -23,7 +23,7 @@ interface WorkspaceOptions {
 }
 
 /**
- * Real-data workspace shared by the desktop and mobile project pages (F).
+ * Real-data workspace for the desktop project pages (F).
  *
  * Owns the fetch/error/loading state for projects, issues, knowledge
  * files and the issue lifecycle actions; both shells only arrange the
@@ -79,7 +79,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     return activeProjectDetail.value?.project ?? projects.value.find((item) => item.id === id)
   })
   const issues = computed<Issue[]>(() => activeProjectDetail.value?.issues ?? [])
-  /** View-only status filter shared by the desktop rail, desktop list and mobile list. */
+  /** View-only status filter shared by the desktop rail and desktop list. */
   const issueFilter = ref<IssueFilter>(DEFAULT_ISSUE_FILTER)
   const filteredIssues = computed<Issue[]>(() =>
     filterIssues(issues.value, issueFilter.value),

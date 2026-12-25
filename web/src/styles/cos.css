@@ -22,9 +22,6 @@
 .site-trigger .ui-icon { color: var(--copper); flex: 0 0 auto; }
 .site-trigger-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .site-trigger-caret { color: var(--muted); font-size: 11px; line-height: 1; }
-.mobile-site { width: auto; padding: 0 var(--space-1-75); gap: var(--space-0-75); }
-.mobile-site-label { font-family: var(--mono); font-size: 8px; }
-.mobile-topbar .site-trigger { height: 26px; max-width: 200px; }
 
 /* site popover */
 .site-backdrop {

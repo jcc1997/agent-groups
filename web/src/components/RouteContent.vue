@@ -2,33 +2,28 @@
 import { computed } from 'vue'
 import type { PageProps, Route } from '../types'
 import DesktopLeaderPage from './leader/DesktopLeaderPage.vue'
-import MobileLeaderPage from './leader/MobileLeaderPage.vue'
 import DesktopCoSPage from './leader/DesktopCoSPage.vue'
-import MobileCoSPage from './leader/MobileCoSPage.vue'
 import MeetingsPage from './MeetingsPage.vue'
 import MeetingRoomPage from './MeetingRoomPage.vue'
 import AcceptancesPage from './AcceptancesPage.vue'
 import DesktopProjectPage from './project/DesktopProjectPage.vue'
-import MobileProjectPage from './project/MobileProjectPage.vue'
 import NotFoundPage from './NotFoundPage.vue'
 import PageStub from './PageStub.vue'
 import SettingsPage from './SettingsPage.vue'
 
 /**
  * Frozen dispatch contract (A slice):
- *   props = { route, mobile, onNavigate }
+ *   props = { route, onNavigate }
  * Page containers receive exactly `PageProps` and read stores themselves.
  * Leaf components stay props + callbacks. Do not add per-slice props here.
  */
 const props = defineProps<{
   route: Route
-  mobile: boolean
   onNavigate: (path: string) => void
 }>()
 
 const pageProps = computed<PageProps>(() => ({
   route: props.route,
-  mobile: props.mobile,
   onNavigate: props.onNavigate,
 }))
 
@@ -54,20 +49,17 @@ const isProjects = computed(
 
 <template>
   <template v-if="isCoS">
-    <MobileCoSPage v-if="props.mobile" v-bind="pageProps" />
-    <DesktopCoSPage v-else v-bind="pageProps" />
+    <DesktopCoSPage v-bind="pageProps" />
   </template>
   <template v-else-if="isLeaders">
-    <MobileLeaderPage v-if="props.mobile" v-bind="pageProps" />
-    <DesktopLeaderPage v-else v-bind="pageProps" />
+    <DesktopLeaderPage v-bind="pageProps" />
   </template>
   <MeetingsPage v-else-if="isMeetings" v-bind="pageProps" />
   <MeetingRoomPage v-else-if="isMeeting" v-bind="pageProps" />
   <AcceptancesPage v-else-if="isAcceptances" v-bind="pageProps" />
   <PageStub v-else-if="props.route.name === 'project-playbook'" title="Playbook" />
   <template v-else-if="isProjects">
-    <MobileProjectPage v-if="props.mobile" v-bind="pageProps" />
-    <DesktopProjectPage v-else v-bind="pageProps" />
+    <DesktopProjectPage v-bind="pageProps" />
   </template>
   <NotFoundPage v-else-if="props.route.name === 'not-found'" :on-navigate="props.onNavigate" />
   <SettingsPage v-else v-bind="pageProps" />
