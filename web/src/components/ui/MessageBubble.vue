@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { MessageContent as MessageContentPart } from '../../api/types'
 import type { ChatImage } from '../../lib/chatImages'
 import type { ReferenceCard } from '../../lib/referenceCards'
+import { buildThreadSummary, type ThreadSummary } from '../../lib/threadSummary'
 import type { ThreadReply } from '../../types'
 import Avatar from './Avatar.vue'
 import Icon from '../Icon.vue'
 import MessageContent from './MessageContent.vue'
 import MessageImages from './MessageImages.vue'
-import MessageThread from './MessageThread.vue'
 import ReferenceCardView from './ReferenceCard.vue'
 
 const props = defineProps<{
+  /** Stable message id used to resolve request/decision content in the thread. */
+  messageId?: string
   name: string
   seed?: string | number
   text: string
@@ -26,73 +28,89 @@ const props = defineProps<{
   at?: string
   variant?: 'timeline' | 'compact'
   replies?: ThreadReply[]
-  onStartThread?: () => void
-  onThreadToggle?: (open: boolean) => void
+  /** Room pages opt into thread UI; CoS Chat and meetings leave this off. */
+  threadEnabled?: boolean
+  /** Room-wide summary projection (unresolved requests); falls back to local replies. */
+  threadSummary?: ThreadSummary
+  leaderName?: string
+  cosName?: string
+  /** Hover 「回复」: opens/selects this message's thread. */
+  onReply?: () => void
+  /** Click thread summary row: opens this message's thread in the side panel. */
+  onOpenThread?: () => void
   onMention?: (name: string) => void
   onRefQuote?: (card: ReferenceCard) => void
   /** Optimistic send still in flight: render lighter until confirmed. */
   pending?: boolean
 }>()
 
-const threadOpen = ref(false)
-const longPressed = ref(false)
-let pressTimer: ReturnType<typeof setTimeout> | null = null
-let startX = 0
-let startY = 0
-function toggleThread() {
-  if (!props.replies?.length) return
-  threadOpen.value = !threadOpen.value
-  props.onThreadToggle?.(threadOpen.value)
-}
-function startLongPress(event: PointerEvent) {
-  if (!props.onStartThread) return
-  longPressed.value = false
-  startX = event.clientX
-  startY = event.clientY
-  pressTimer = setTimeout(() => {
-    pressTimer = null
-    longPressed.value = true
-    props.onStartThread?.()
-  }, 480)
-}
-function moveLongPress(event: PointerEvent) {
-  if (!pressTimer) return
-  if (Math.abs(event.clientX - startX) > 8 || Math.abs(event.clientY - startY) > 8) cancelLongPress()
-}
-function cancelLongPress() {
-  if (pressTimer) clearTimeout(pressTimer)
-  pressTimer = null
-}
-let avatarTimer: ReturnType<typeof setTimeout> | null = null
-function startAvatarPress() {
+const avatarMenuOpen = ref(false)
+const avatarWrapRef = ref<HTMLElement | null>(null)
+
+function openAvatarMenu(): void {
   if (!props.onMention) return
-  avatarTimer = setTimeout(() => {
-    avatarTimer = null
-    longPressed.value = true
-    props.onMention?.(props.name)
-  }, 480)
+  avatarMenuOpen.value = true
 }
-function cancelAvatarPress() {
-  if (avatarTimer) clearTimeout(avatarTimer)
-  avatarTimer = null
+function closeAvatarMenu(): void {
+  avatarMenuOpen.value = false
 }
-function handleClick() {
-  if (longPressed.value) {
-    longPressed.value = false
-    return
-  }
-  toggleThread()
+function onAvatarContextMenu(event: MouseEvent): void {
+  if (!props.onMention) return
+  event.preventDefault()
+  event.stopPropagation()
+  openAvatarMenu()
 }
-watch(
-  () => props.replies?.length || 0,
-  (next, prev) => {
-    if (next > prev) threadOpen.value = true
-  },
-)
-onBeforeUnmount(() => {
-  cancelLongPress()
-  cancelAvatarPress()
+function mentionCurrent(): void {
+  const name = props.name
+  closeAvatarMenu()
+  props.onMention?.(name)
+}
+function onDocumentPointerDown(event: PointerEvent): void {
+  const target = event.target as Node | null
+  if (target && avatarWrapRef.value?.contains(target)) return
+  closeAvatarMenu()
+}
+watch(avatarMenuOpen, (open) => {
+  if (typeof document === 'undefined') return
+  if (open) document.addEventListener('pointerdown', onDocumentPointerDown)
+  else document.removeEventListener('pointerdown', onDocumentPointerDown)
 })
+onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') document.removeEventListener('pointerdown', onDocumentPointerDown)
+})
+
+const summary = computed<ThreadSummary | undefined>(() => {
+  if (props.threadSummary) return props.threadSummary
+  if (!props.threadEnabled) return undefined
+  return buildThreadSummary(
+    {
+      id: props.messageId,
+      name: props.name,
+      role: props.role,
+      content: props.content,
+      text: props.text,
+      replies: props.replies,
+    },
+    {
+      leaderName: props.leaderName,
+      cosName: props.cosName,
+      rootId: props.messageId,
+    },
+  )
+})
+const showSummary = computed(() => Boolean(props.threadEnabled && summary.value && summary.value.count > 0))
+const summaryRepliers = computed(() => summary.value?.repliers ?? [])
+const latestAt = computed(() => summary.value?.latest?.at || '刚刚')
+const summaryText = computed(() => {
+  const value = summary.value
+  if (!value) return ''
+  const latestName = value.latest?.name || value.repliers.at(-1) || '成员'
+  const who = value.repliers.length ? value.repliers.join('、') : latestName
+  return `${value.count} 条回复 · ${who} 回复过 · 最近 ${latestName} ${latestAt.value}`
+})
+function replierSeed(name: string): string {
+  return props.replies?.find((reply) => reply.name === name)?.seed ?? name
+}
 </script>
 
 <template>
@@ -100,21 +118,32 @@ onBeforeUnmount(() => {
     v-if="props.variant !== 'compact'"
     class="msg ui-message"
     data-testid="message-item"
-    :class="{ boss: props.tone === 'boss', cos: props.tone === 'cos', 'has-thread': Boolean(props.replies?.length), 'thread-open': threadOpen, pending: props.pending }"
-    @click="handleClick"
-    @pointerdown="startLongPress"
-    @pointermove="moveLongPress"
-    @pointerup="cancelLongPress"
-    @pointercancel="cancelLongPress"
-    @pointerleave="cancelLongPress"
+    :data-message-id="props.messageId"
+    :class="{
+      boss: props.tone === 'boss',
+      cos: props.tone === 'cos',
+      'has-thread': showSummary,
+      'thread-enabled': props.threadEnabled,
+      pending: props.pending,
+    }"
   >
-    <span
-      class="msg-avatar-wrap"
-      @pointerdown.stop="startAvatarPress"
-      @pointerup.stop="cancelAvatarPress"
-      @pointerleave.stop="cancelAvatarPress"
-      @pointercancel.stop="cancelAvatarPress"
-    ><Avatar :name="props.name" :seed="props.seed ?? props.name" size="lg" class="msg-avatar" /></span>
+    <span ref="avatarWrapRef" class="msg-avatar-wrap" @contextmenu="onAvatarContextMenu">
+      <Avatar :name="props.name" :seed="props.seed ?? props.name" size="lg" class="msg-avatar" />
+      <div
+        v-if="avatarMenuOpen && props.onMention"
+        class="avatar-context-menu"
+        role="menu"
+        data-testid="avatar-menu"
+      >
+        <button
+          type="button"
+          class="avatar-context-menu-item"
+          role="menuitem"
+          data-testid="avatar-mention"
+          @click.stop="mentionCurrent"
+        >@ 他</button>
+      </div>
+    </span>
     <div class="ui-message__body">
       <div class="msg-meta">
         <span>{{ props.name }}</span><span v-if="props.role">{{ props.role }}</span><span v-if="props.at" class="msg-time">{{ props.at }}</span>
@@ -138,16 +167,37 @@ onBeforeUnmount(() => {
       />
       <slot />
       <button
-        v-if="props.replies?.length"
+        v-if="showSummary"
         type="button"
-        class="msg-thread-toggle"
-        :aria-expanded="threadOpen"
-        @click.stop="toggleThread"
+        class="msg-thread-summary"
+        data-testid="thread-summary"
+        :title="`打开 thread：${summaryText}`"
+        @click.stop="props.onOpenThread?.()"
       >
-        {{ threadOpen ? '收起回复' : `${props.replies.length} 条回复` }}
-        <Icon name="chevron-right" :size="12" />
+        <span class="thread-summary-avatars" aria-hidden="true">
+          <Avatar
+            v-for="replier in summaryRepliers.slice(0, 3)"
+            :key="replier"
+            :name="replier"
+            :seed="replierSeed(replier)"
+            size="sm"
+            class="thread-summary-avatar"
+          />
+        </span>
+        <span v-if="summary?.pendingRequest" class="thread-summary-request" data-testid="thread-summary-request">{{ summary.pendingRequest.text }}</span>
+        <span v-if="summary?.pendingRequest" class="thread-summary-sep" aria-hidden="true">·</span>
+        <span class="thread-summary-text" data-testid="thread-summary-text">{{ summaryText }}</span>
+        <Icon name="chevron-right" :size="12" class="thread-summary-chevron" />
       </button>
-      <MessageThread v-if="threadOpen && props.replies?.length" :replies="props.replies" />
+      <div v-if="props.threadEnabled" class="msg-actions">
+        <button
+          type="button"
+          class="msg-reply-button"
+          data-testid="message-reply"
+          aria-label="回复"
+          @click.stop="props.onReply?.()"
+        >回复</button>
+      </div>
     </div>
   </article>
   <article v-else class="discussion-msg ui-message ui-message--compact" data-testid="message-item">

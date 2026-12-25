@@ -108,6 +108,15 @@ export interface ThreadReply {
   reference?: ReferenceCard
   tokens?: ComposerToken[]
   at?: string
+  /** Room-wide message seq; thread replies render in this order. */
+  seq?: number
+  ts?: string
+  threadRootId?: string
+  authorId?: string
+  pending?: boolean
+  failed?: boolean
+  errorText?: string
+  clientRequestId?: string
 }
 
 export type MessageFrom = 'leader' | 'boss' | 'cos' | 'system'
