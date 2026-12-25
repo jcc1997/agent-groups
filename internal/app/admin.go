@@ -574,22 +574,32 @@ func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, c
 	if !found {
 		return shared.AgentDetail{}, mapNotFound("agent not found")
 	}
+	before, err := a.store.GetAgentConfig(ctx, agentID)
+	if err != nil {
+		return shared.AgentDetail{}, internal(err)
+	}
 	if a.nodeExecution {
-		node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
-		if nerr != nil {
-			return shared.AgentDetail{}, nerr
+		beforeCfg, berr := agents.Decode(before)
+		if berr != nil {
+			return shared.AgentDetail{}, berr
+		}
+		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, beforeCfg)
+		if effErr != nil {
+			return shared.AgentDetail{}, effErr
 		}
 		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, cfg)
 		if effErr != nil {
 			return shared.AgentDetail{}, effErr
 		}
-		if vErr := validateNodeRuntimeModel(node, effRuntime, effModel); vErr != nil {
-			return shared.AgentDetail{}, vErr
+		if oldEffRuntime != effRuntime || oldEffModel != effModel {
+			node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
+			if nerr != nil {
+				return shared.AgentDetail{}, nerr
+			}
+			if vErr := validateNodeRuntimeModel(node, effRuntime, effModel); vErr != nil {
+				return shared.AgentDetail{}, vErr
+			}
 		}
-	}
-	before, err := a.store.GetAgentConfig(ctx, agentID)
-	if err != nil {
-		return shared.AgentDetail{}, internal(err)
 	}
 	now := nowString()
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {

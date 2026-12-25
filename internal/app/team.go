@@ -130,7 +130,10 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 		niumaCfg.Model = leaderEff.Model
 	}
 	if a.nodeExecution {
-		if vErr := validateNodeRuntimeModel(placementNode, rt, niumaCfg.Model); vErr != nil {
+		eff := agents.EffectiveNiuma(leaderCfg, niumaCfg)
+		effRuntime := firstNonEmpty(eff.Runtime, rt)
+		effModel := firstNonEmpty(eff.Model, niumaCfg.Model)
+		if vErr := validateNodeRuntimeModel(placementNode, effRuntime, effModel); vErr != nil {
 			return shared.WorkerCreated{}, vErr
 		}
 	}
@@ -380,20 +383,27 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 	if !shared.IsRuntime(newRuntime) {
 		return shared.AgentDetail{}, shared.BadArg("unsupported runtime " + newRuntime)
 	}
-	_, runtimePatched := patchObj["runtime"]
-	_, modelPatched := patchObj["model"]
-	_, inheritPatched := patchObj["inheritLeaderConfig"]
-	if a.nodeExecution && (runtimePatched || modelPatched || inheritPatched) {
-		node, nerr := a.resolveNodeForCreate(ctx, niuma.NodeID)
-		if nerr != nil {
-			return shared.AgentDetail{}, nerr
+	if a.nodeExecution {
+		beforeCfg, berr := agents.Decode(before)
+		if berr != nil {
+			return shared.AgentDetail{}, berr
+		}
+		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, niuma, beforeCfg)
+		if effErr != nil {
+			return shared.AgentDetail{}, effErr
 		}
 		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, niuma, merged)
 		if effErr != nil {
 			return shared.AgentDetail{}, effErr
 		}
-		if vErr := validateNodeRuntimeModel(node, effRuntime, effModel); vErr != nil {
-			return shared.AgentDetail{}, vErr
+		if oldEffRuntime != effRuntime || oldEffModel != effModel {
+			node, nerr := a.resolveNodeForCreate(ctx, niuma.NodeID)
+			if nerr != nil {
+				return shared.AgentDetail{}, nerr
+			}
+			if vErr := validateNodeRuntimeModel(node, effRuntime, effModel); vErr != nil {
+				return shared.AgentDetail{}, vErr
+			}
 		}
 	}
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {

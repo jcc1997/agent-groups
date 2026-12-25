@@ -527,23 +527,30 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 		newModel = mergedCfg.Model
 	}
 	runtimeChanged := newRuntime != agent.Runtime
-	_, runtimePatched := p["runtime"]
-	_, modelPatched := p["model"]
-	_, inheritPatched := p["inheritLeaderConfig"]
-	if a.nodeExecution && (changedNodeID != "" || runtimePatched || modelPatched || inheritPatched) {
-		if !targetNodeResolved {
-			node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
-			if nerr != nil {
-				return shared.AgentDetail{}, nerr
-			}
-			targetNode = node
+	if a.nodeExecution {
+		beforeCfg, berr := agents.Decode(before)
+		if berr != nil {
+			return shared.AgentDetail{}, berr
+		}
+		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, beforeCfg)
+		if effErr != nil {
+			return shared.AgentDetail{}, effErr
 		}
 		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, mergedCfg)
 		if effErr != nil {
 			return shared.AgentDetail{}, effErr
 		}
-		if vErr := validateNodeRuntimeModel(targetNode, effRuntime, effModel); vErr != nil {
-			return shared.AgentDetail{}, vErr
+		if changedNodeID != "" || oldEffRuntime != effRuntime || oldEffModel != effModel {
+			if !targetNodeResolved {
+				node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
+				if nerr != nil {
+					return shared.AgentDetail{}, nerr
+				}
+				targetNode = node
+			}
+			if vErr := validateNodeRuntimeModel(targetNode, effRuntime, effModel); vErr != nil {
+				return shared.AgentDetail{}, vErr
+			}
 		}
 	}
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {

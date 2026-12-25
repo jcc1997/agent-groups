@@ -551,3 +551,262 @@ func TestBossConfigRollbackValidatesNode(t *testing.T) {
 	requireAppErrContains(t, err, shared.CodeNodeOffline, "rollback-node", "offline")
 	assertRollbackUnchanged("offline node")
 }
+
+func TestConfigValidationSkipsUnchangedEffectiveRuntimeModel(t *testing.T) {
+	newEnv := func(t *testing.T) (*appEnv, *fakeNodeConn, shared.Node, shared.CreateAgentResult, shared.WorkerCreated) {
+		t.Helper()
+		env := newNodeModeEnv(t)
+		ctx := context.Background()
+		conn := &fakeNodeConn{}
+		node := addTestNode(t, env, "steady-node", nodeModelCaps, conn)
+		env.app.SetLocalNodeID(node.ID)
+		leader, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+			Name: "稳态", Runtime: "claude", Model: "opus", NodeID: node.ID,
+		})
+		if err != nil {
+			t.Fatalf("create leader: %v", err)
+		}
+		niuma, err := env.app.CreateNiuma(ctx, leader.Agent.ID, shared.WorkerCreateInput{
+			Prompt: "稳态", Runtime: "claude", Model: "sonnet", NodeID: node.ID,
+		}, shared.BossMemberID)
+		if err != nil {
+			t.Fatalf("create niuma: %v", err)
+		}
+		return env, conn, node, leader, niuma
+	}
+
+	t.Run("offline node unchanged effective runtime/model", func(t *testing.T) {
+		env, conn, node, leader, niuma := newEnv(t)
+		ctx := context.Background()
+		env.app.RecordNodeHeartbeat(node.ID, nodewire.Heartbeat{})
+		env.app.UnregisterNodeConnection(node.ID, conn)
+		off, err := env.app.GetNode(ctx, node.ID)
+		if err != nil || off.Status != shared.NodeOffline {
+			t.Fatalf("node status = %q err=%v, want offline", off.Status, err)
+		}
+
+		// Frontend-style saves carry runtime/model keys even when those values
+		// do not change; saving a prompt on an offline node must still succeed.
+		if _, err := env.app.UpdateAgentConfig(ctx, leader.Agent.ID,
+			[]byte(`{"prompt":"离线只改提示词","runtime":"claude","model":"opus"}`)); err != nil {
+			t.Fatalf("leader prompt save with unchanged runtime/model on offline node: %v", err)
+		}
+		if _, err := env.app.WorkerConfigPatch(ctx, leader.Agent.ID, niuma.Agent.ID,
+			[]byte(`{"prompt":"离线只改提示词","runtime":"claude","model":"sonnet"}`)); err != nil {
+			t.Fatalf("worker prompt save with unchanged runtime/model on offline node: %v", err)
+		}
+
+		// An actual effective runtime/model change is still rejected offline.
+		_, err = env.app.UpdateAgentConfig(ctx, leader.Agent.ID, []byte(`{"model":"haiku"}`))
+		requireAppErrContains(t, err, shared.CodeNodeOffline, "steady-node", "offline")
+		_, err = env.app.WorkerConfigPatch(ctx, leader.Agent.ID, niuma.Agent.ID, []byte(`{"model":"haiku"}`))
+		requireAppErrContains(t, err, shared.CodeNodeOffline, "steady-node", "offline")
+	})
+
+	t.Run("changed node capabilities unchanged effective runtime/model", func(t *testing.T) {
+		env, _, node, leader, niuma := newEnv(t)
+		ctx := context.Background()
+		if _, err := env.app.NodeConnected(ctx, node.ID, nodewire.Hello{
+			Protocol: nodewire.ProtocolVersion, Version: "test", Platform: "linux", Arch: "amd64",
+			Capabilities: json.RawMessage(`{"runtimes":[{"id":"claude","models":["other-model"],"modelsStatus":"ok"}]}`),
+		}); err != nil {
+			t.Fatalf("change node caps: %v", err)
+		}
+
+		// The node's advertised model list changed, but the effective runtime/
+		// model did not; saving unrelated fields must not trigger validation.
+		if _, err := env.app.UpdateAgentConfig(ctx, leader.Agent.ID,
+			[]byte(`{"prompt":"模型列表变了但有效值未变","runtime":"claude","model":"opus"}`)); err != nil {
+			t.Fatalf("leader prompt save with unchanged runtime/model after caps change: %v", err)
+		}
+		if _, err := env.app.WorkerConfigPatch(ctx, leader.Agent.ID, niuma.Agent.ID,
+			[]byte(`{"prompt":"模型列表变了但有效值未变","runtime":"claude","model":"sonnet"}`)); err != nil {
+			t.Fatalf("worker prompt save with unchanged runtime/model after caps change: %v", err)
+		}
+
+		// Changing an effective model is validated against the new model list.
+		_, err := env.app.UpdateAgentConfig(ctx, leader.Agent.ID, []byte(`{"model":"opus-2"}`))
+		requireAppErrContains(t, err, shared.CodeRuntimeUnavailable, "opus-2", "claude", "steady-node")
+		_, err = env.app.WorkerConfigPatch(ctx, leader.Agent.ID, niuma.Agent.ID, []byte(`{"model":"sonnet-2"}`))
+		requireAppErrContains(t, err, shared.CodeRuntimeUnavailable, "sonnet-2", "claude", "steady-node")
+	})
+}
+
+func TestInheritLeaderConfigToggleValidatesEffectiveRuntimeAndModel(t *testing.T) {
+	env := newNodeModeEnv(t)
+	ctx := context.Background()
+	leaderNode := addTestNode(t, env, "toggle-leader-node", nodeModelCaps, nil)
+	workerConn := &fakeNodeConn{}
+	workerNode := addTestNode(t, env, "toggle-worker-node", claudeSonnetCaps, workerConn)
+	env.app.SetLocalNodeID(leaderNode.ID)
+	leader, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Name: "开关源", Runtime: "claude", Model: "opus", NodeID: leaderNode.ID,
+	})
+	if err != nil {
+		t.Fatalf("create leader: %v", err)
+	}
+
+	// inheritLeaderConfig=false with the model cleared: effective model is
+	// empty until the switch flips on and inherits the leader's opus.
+	inheriting, err := env.app.CreateNiuma(ctx, leader.Agent.ID, shared.WorkerCreateInput{
+		Prompt: "开关继承", Runtime: "claude", Model: "sonnet",
+		Config: json.RawMessage(`{"model":null,"inheritLeaderConfig":false}`),
+		NodeID: workerNode.ID,
+	}, shared.BossMemberID)
+	if err != nil {
+		t.Fatalf("create niuma with inherit disabled: %v", err)
+	}
+	_, err = env.app.WorkerConfigPatch(ctx, leader.Agent.ID, inheriting.Agent.ID,
+		[]byte(`{"inheritLeaderConfig":true}`))
+	requireAppErrContains(t, err, shared.CodeRuntimeUnavailable, "opus", "claude", "toggle-worker-node")
+	_, err = env.app.UpdateAgentConfig(ctx, inheriting.Agent.ID, []byte(`{"inheritLeaderConfig":true}`))
+	requireAppErrContains(t, err, shared.CodeRuntimeUnavailable, "opus", "claude", "toggle-worker-node")
+
+	// Explicit runtime/model values keep the effective pair unchanged across
+	// the inherit switch, so toggling it is allowed even with the node offline.
+	explicit, err := env.app.CreateNiuma(ctx, leader.Agent.ID, shared.WorkerCreateInput{
+		Prompt: "开关不变", Runtime: "claude", Model: "sonnet", NodeID: workerNode.ID,
+	}, shared.BossMemberID)
+	if err != nil {
+		t.Fatalf("create niuma with explicit runtime/model: %v", err)
+	}
+	env.app.RecordNodeHeartbeat(workerNode.ID, nodewire.Heartbeat{})
+	env.app.UnregisterNodeConnection(workerNode.ID, workerConn)
+	off, err := env.app.GetNode(ctx, workerNode.ID)
+	if err != nil || off.Status != shared.NodeOffline {
+		t.Fatalf("worker node status = %q err=%v, want offline", off.Status, err)
+	}
+	if _, err := env.app.UpdateAgentConfig(ctx, explicit.Agent.ID, []byte(`{"inheritLeaderConfig":false}`)); err != nil {
+		t.Fatalf("toggle inherit off with unchanged effective values on offline node: %v", err)
+	}
+	detail, err := env.app.WorkerConfigPatch(ctx, leader.Agent.ID, explicit.Agent.ID,
+		[]byte(`{"inheritLeaderConfig":true}`))
+	if err != nil {
+		t.Fatalf("toggle inherit on with unchanged effective values on offline node: %v", err)
+	}
+	if detail.Agent.Runtime != "claude" || detail.Agent.Model != "sonnet" {
+		t.Fatalf("explicit niuma after inherit toggle = %s/%s, want claude/sonnet", detail.Agent.Runtime, detail.Agent.Model)
+	}
+}
+
+func TestCreateNiumaValidatesEffectiveModelFromConfig(t *testing.T) {
+	env := newNodeModeEnv(t)
+	ctx := context.Background()
+	leaderNode := addTestNode(t, env, "config-leader-node", nodeModelCaps, nil)
+	targetNode := addTestNode(t, env, "config-target-node", claudeSonnetCaps, nil)
+	env.app.SetLocalNodeID(leaderNode.ID)
+	leader, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Name: "配置清空", Runtime: "claude", Model: "opus", NodeID: leaderNode.ID,
+	})
+	if err != nil {
+		t.Fatalf("create leader: %v", err)
+	}
+	before, err := env.store.ListAgents(ctx)
+	if err != nil {
+		t.Fatalf("list agents before: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		config string
+	}{
+		{"config model null inherits leader opus", `{"model":null}`},
+		{"config model empty inherits leader opus", `{"model":""}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, cerr := env.app.CreateNiuma(ctx, leader.Agent.ID, shared.WorkerCreateInput{
+				Prompt: "配置清空模型", Runtime: "claude", Model: "sonnet",
+				Config: json.RawMessage(tc.config), NodeID: targetNode.ID,
+			}, shared.BossMemberID)
+			requireAppErrContains(t, cerr, shared.CodeRuntimeUnavailable, "opus", "claude", "config-target-node")
+		})
+	}
+
+	after, err := env.store.ListAgents(ctx)
+	if err != nil {
+		t.Fatalf("list agents after: %v", err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("rejected CreateNiuma persisted rows: before=%d after=%d", len(before), len(after))
+	}
+}
+
+func TestBossConfigRollbackSkipsValidationWhenEffectiveUnchanged(t *testing.T) {
+	env := newNodeModeEnv(t)
+	ctx := context.Background()
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "rollback-skip-node", nodeModelCaps, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leader, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
+		Name: "回滚跳过", Runtime: "claude", Model: "opus", NodeID: node.ID,
+	})
+	if err != nil {
+		t.Fatalf("create leader: %v", err)
+	}
+
+	if _, err := env.app.UpdateAgentConfig(ctx, leader.Agent.ID, []byte(`{"prompt":"第一版"}`)); err != nil {
+		t.Fatalf("set prompt 1: %v", err)
+	}
+	audits, err := env.app.BossConfigAudits(ctx, leader.Agent.ID, 20)
+	if err != nil {
+		t.Fatalf("list audits: %v", err)
+	}
+	var targetFirst string
+	for _, audit := range audits {
+		if strings.Contains(string(audit.After), "第一版") {
+			targetFirst = audit.ID
+			break
+		}
+	}
+	if targetFirst == "" {
+		t.Fatalf("audit with prompt 第一版 not found: %+v", audits)
+	}
+	if _, err := env.app.UpdateAgentConfig(ctx, leader.Agent.ID, []byte(`{"prompt":"第二版"}`)); err != nil {
+		t.Fatalf("set prompt 2: %v", err)
+	}
+	audits, err = env.app.BossConfigAudits(ctx, leader.Agent.ID, 20)
+	if err != nil {
+		t.Fatalf("list audits after prompt 2: %v", err)
+	}
+	var targetSecond string
+	for _, audit := range audits {
+		if strings.Contains(string(audit.After), "第二版") {
+			targetSecond = audit.ID
+			break
+		}
+	}
+	if targetSecond == "" {
+		t.Fatalf("audit with prompt 第二版 not found: %+v", audits)
+	}
+
+	// Node model list changed, but the rollback changes only the prompt:
+	// effective runtime/model are unchanged, so rollback succeeds.
+	if _, err := env.app.NodeConnected(ctx, node.ID, nodewire.Hello{
+		Protocol: nodewire.ProtocolVersion, Version: "test", Platform: "linux", Arch: "amd64",
+		Capabilities: json.RawMessage(`{"runtimes":[{"id":"claude","models":["other-model"],"modelsStatus":"ok"}]}`),
+	}); err != nil {
+		t.Fatalf("change node caps: %v", err)
+	}
+	detail, err := env.app.BossConfigRollback(ctx, leader.Agent.ID, targetFirst, true)
+	if err != nil {
+		t.Fatalf("prompt-only rollback after node model list change: %v", err)
+	}
+	if !strings.Contains(string(detail.Config), "第一版") || detail.Agent.Model != "opus" {
+		t.Fatalf("rollback result = config %s model %q, want 第一版/opus", detail.Config, detail.Agent.Model)
+	}
+
+	// Node offline, rollback again changes only prompt: still succeeds.
+	env.app.RecordNodeHeartbeat(node.ID, nodewire.Heartbeat{})
+	env.app.UnregisterNodeConnection(node.ID, conn)
+	off, err := env.app.GetNode(ctx, node.ID)
+	if err != nil || off.Status != shared.NodeOffline {
+		t.Fatalf("node status = %q err=%v, want offline", off.Status, err)
+	}
+	detail, err = env.app.BossConfigRollback(ctx, leader.Agent.ID, targetSecond, true)
+	if err != nil {
+		t.Fatalf("prompt-only rollback on offline node: %v", err)
+	}
+	if !strings.Contains(string(detail.Config), "第二版") || detail.Agent.Model != "opus" {
+		t.Fatalf("offline rollback result = config %s model %q, want 第二版/opus", detail.Config, detail.Agent.Model)
+	}
+}
