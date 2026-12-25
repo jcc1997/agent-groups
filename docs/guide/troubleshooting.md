@@ -55,7 +55,7 @@
 | 想回滚文件型数据 | `git -C <data> checkout -- <path>`（DB 不在 git 里，不能回滚） |
 | `database is locked` | 同一数据目录开了两个 hub；只保留一个进程（启动时对 `<data>/.lock` 加 flock，第二实例会直接报错退出） |
 | 全量 E2E 偶发 `SQLITE_BUSY_SNAPSHOT (517)` 或陈旧读 | 旧版 modernc sqlite v1.34.4 的 cancel-query WAL 读快照泄漏（修复见 [self-bootstrap-case.md](../engineering/self-bootstrap-case.md) §7）；`v1.0.1-m14fix7` 起升到 v1.46.1 并有回归测试 |
-| 升级后启动失败 | 看迁移错误；保留旧二进制 + 文件型数据用 git 回滚，DB 用迁移前 `.bak` 兜底 |
+| 升级后启动失败 | 看启动错误；旧格式（v1–99）数据目录会被拒绝且不改动，需先备份再用 `--data-dir` 指定新目录；文件型数据用 git 回滚，DB 无内置备份 |
 | 想清空旧 leader/聊天但保留 requirements/项目/知识 | **不要直接删全部 rooms**：会把唯一 boss room 一并删除并触发上面的登录报错 | 先停写/备份；保留 requirements、projects、knowledge、skills、nodes 等；清空旧 leader、chat rooms/messages/deliveries/meetings/secretary 会话与日志后，按上一行重建空老板房/boss+secretary 成员/site/cursor；重启验证 `/secretary`。参见 [self-bootstrap-case.md](../engineering/self-bootstrap-case.md) §3.2 |
 | 想彻底重来 | 停 hub → `rm -rf <data>` → 重启（会丢数据，重新生成 token） |
 

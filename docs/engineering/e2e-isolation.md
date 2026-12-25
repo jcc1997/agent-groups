@@ -8,7 +8,7 @@
 
 ## 1. 范围与不变量
 
-- `01-setup-onboarding`、`09-restart`、`11-migration-upgrade` 三份 Spec 的首次设置、重启、迁移不再依赖共享套件 Hub 的状态或进程。每个测试拥有自己的 Hub 进程树、临时数据目录、本地 Node 数据目录、工作区和临时端口。
+- `01-setup-onboarding`、`09-restart`、`11-migration-upgrade` 三份 Spec 的首次设置、重启、旧数据拒绝不再依赖共享套件 Hub 的状态或进程。每个测试拥有自己的 Hub 进程树、临时数据目录、本地 Node 数据目录、工作区和临时端口。
 - 其余 Spec 仍运行在 `global-setup.mjs` 启动的唯一共享 Hub 上，保持默认单 Worker 串行。**在其余共享状态消除之前，`fullyParallel` 保持 `false`、`workers` 保持 `1`，不得全局开启。**
 - 所有数据目录均为 `os.tmpdir()` 下的 `ag-e2e-*` 临时目录。测试不读写 `~/.agent-groups`、`.dev/data` 或仓库 `./data`；`startIsolatedHub` 在启动前拒绝不在临时目录下的 `dataDir`。
 - 测试失败、启动失败和 teardown 失败都不得被静默吞掉：清理失败会抛出并让测试/套件失败；残留记录留给下一次同端口的 global setup/teardown 重试。
@@ -18,7 +18,7 @@
 
 | 对象 | 共享串行路径（其余 Spec） | 隔离路径（01/09/11） |
 |---|---|---|
-| Hub 数据目录 | `global-setup` 新建 `ag-e2e-*` | 每个测试 `startIsolatedHub()` 新建 `ag-e2e-isolated-*`；09 重启复用同一目录；11 使用 `v1-database.mjs` 生成的 `ag-e2e-v1-*` |
+| Hub 数据目录 | `global-setup` 新建 `ag-e2e-*` | 每个测试 `startIsolatedHub()` 新建 `ag-e2e-isolated-*`；09 重启复用同一目录；11 的旧数据目录由 `v1-database.mjs` 生成 `ag-e2e-legacy-*`，新目录走 `startIsolatedHub()` 的 `ag-e2e-isolated-*` |
 | Node 数据目录 | `<dataDir>-node` | 同样为 `<dataDir>-node`；因 `dataDir` 独立而独立 |
 | 工作区 | `<dataDir>/workspace` | 同样位于实例自己的 `dataDir` 内 |
 | 端口 | `E2E_HUB_PORT`（默认 45995；`make e2e` 为 45990） | `freePort()` 分配的空闲端口；09 重启复用同一端口；拒绝 `make dev` 的 4517 |
@@ -45,7 +45,7 @@
 ### 2.3 确定性 fixture
 
 - `fixtures/isolated-hub.mjs`：基于 `@playwright/test` 扩展的 `test`/`expect`，提供 `isolatedHubs.start(options)`；所有实例在测试结束后必停。
-- `fixtures/v1-database.mjs`：确定性 v1 数据目录夹具（固定项目 ID/名称、`schema_v1.sql`、`PRAGMA user_version=1`、一个 boss token 行）。一次性 boss token 随机生成，不提交密钥；生成失败时自行清理临时目录。实际迁移断言仍由 `11-migration-upgrade.spec.mjs` 执行。
+- `fixtures/v1-database.mjs`：旧格式（`user_version=1` 或 `12`）数据目录夹具，用真实 `sqlite3` CLI 建小库；`11-migration-upgrade.spec.mjs` 断言新版拒绝启动、退出码非零、全目录 sha256+mtime+size 不变，再用新目录验证首次设置页面。
 - `fixtures/isolation-assertions.mjs`：`assertIsolatedHub`（临时目录、`-node` 兄弟目录、端口、真实进程、与共享 Hub 的 PID/端口/数据目录互异）、`assertDistinctHubs`、`expectHubStopped`（PID/进程组/进程树/数据目录均清理，`keepData` 时保留数据与 Node 目录）、`readSharedHubState`。
 - `fixtures/harness-lifecycle.mjs` / `harness-registry.mjs`：进程树、临时目录守卫、注册表与遗留清理实现。
 

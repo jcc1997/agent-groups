@@ -71,7 +71,7 @@ Hub 与执行节点可以分机部署：Node 主动出站 `wss://<hub>/api/v1/no
 └─ obs/                 # traces/metrics（不进 git）
 ```
 
-以上是 hub 数据目录；agent 的实际工作目录/会话由执行节点管理（默认见上 `<workspaceRoot>/<agentId>`），节点自身数据在 `<data>-node`（`node.json` 0600、`agents/<agentId>/state.json` 0600、runtime 目录/节点日志等；远程独立节点见 [`distributed-node.md`](distributed-node.md)）。旧版本数据不保证迁移；当前 schema 为 v10（append-only 迁移）。
+以上是 hub 数据目录；agent 的实际工作目录/会话由执行节点管理（默认见上 `<workspaceRoot>/<agentId>`），节点自身数据在 `<data>-node`（`node.json` 0600、`agents/<agentId>/state.json` 0600、runtime 目录/节点日志等；远程独立节点见 [`distributed-node.md`](distributed-node.md)）。旧格式（v1–99）数据目录不迁移：启动时停下说明，提示先备份并用 `--data-dir` 指定一个新目录，目录里的文件不会被改动；当前 schema 为 v100（单一 `schema.sql`，发布后只追加迁移）。
 
 **图片池**：聊天图片不再以 base64 写进消息，而是上传到 Hub 图片池（`image_pool` 表 + `images/` 文件），消息 `data.images` 只存引用。默认单张 5 MiB、池总量 1 GiB（超限拒绝且无残留），png/jpeg/gif/webp 按 magic bytes 判定，sha256 去重。下载走 `GET /api/v1/images/{id}`（boss/agent/node token；agent 需为图片绑定房间成员或上传者）；旧 base64 消息保留原样仍可读（兼容读取，不迁移）。节点投递时会把图片写到 `<workspaceRoot>/<agentId>/.agent-groups/images/` 并把可读路径注入信封。
 
@@ -226,8 +226,8 @@ max_per_agent_mb = 200  # 单个 agent 的 Hub 本地回退 tmp 上限
 
 ## 9. 升级 / 回滚 / 重置
 
-- **升级**：停 hub → 替换二进制 → 启动；DB 迁移 append-only、启动时自动执行，迁移前自动 git checkpoint + `hub.db.bak`（0600、不进 git）；自动 git 每日 snapshot + `git gc --auto`；
-- **回滚**：旧二进制 + 文件型数据 `git checkout`；DB `.bak` 仅用于升级失败兜底（不是备份功能）；
+- **升级**：停 hub → 替换二进制 → 启动；发布后的 DB 迁移 append-only、启动时自动执行，迁移前自动 git checkpoint；自动 git 每日 snapshot + `git gc --auto`；
+- **回滚**：旧二进制 + 文件型数据 `git checkout`；DB 无内置备份/快照（升级前请自行备份数据目录）；旧格式（v1–99）数据目录启动时直接拒绝且不改动；
 - **重置**（会丢数据）：停 hub → `rm -rf <data>` → 重新启动，重新走首次 token；
 - **单实例**：启动时对 `<data>/.lock` 加 flock；同一数据目录第二次启动会直接报错退出（不会损坏 DB）。
 

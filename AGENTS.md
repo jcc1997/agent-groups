@@ -40,7 +40,7 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 代码约束：
 
 - 领域层不直接依赖 SQLite、HTTP 或 Runtime 实现。
-- 数据库迁移只追加 `schema_vN.sql`，不改已发布的文件。
+- 数据库 schema 在重启发布前可以直接改 `internal/infra/sqlite/schema.sql`（当前 `user_version = 100`）；发布之后只追加 `db.go` 里的迁移，不再改已发布的文件。旧格式（v1–99）数据目录启动时直接拒绝，不改动任何文件。
 - 改动权限或知识目录时，同时更新 `docs/architecture.md` 和 `docs/collaboration.md`。
 - **Hub 提供给团队的内容不能出现 CoS**：提示词、内置 skill、成员列表、消息作者、工具返回和错误提示都只有 Boss。见 `docs/glossary.md`。
 

@@ -8,7 +8,7 @@
 
 - **Go 1.27+**（`go.mod`）；`go test -race` 另需 C 编译器/cgo（macOS 为 Xcode Command Line Tools；Linux 为 gcc/clang）。
 - **Node 24 + pnpm 10**：`web` 单测/typecheck/build 与 E2E；`test/distributed` harness 需 Node ≥ 20（Node 24 已测）。
-- **sqlite3 CLI**：`make e2e` 的 `11-migration-upgrade` 通过 `test/e2e/fixtures/v1-database.mjs` 调用真实 `sqlite3`，完整 E2E 需要它；`test/distributed` 中可选（只用于白盒 DB 证据，缺失时相关断言退化为说明）。
+- **sqlite3 CLI**：`make e2e` 的 `11-migration-upgrade`（F21 旧数据拒绝）通过 `test/e2e/fixtures/v1-database.mjs` 调用真实 `sqlite3` 建旧格式（v1/v12）库，完整 E2E 需要它；`test/distributed` 中可选（只用于白盒 DB 证据，缺失时相关断言退化为说明）。
 - **Chromium**：仅 `make e2e` 需要，由 Playwright 安装/缓存。
 - **bash + git/tar/sed/mktemp**：`make test-preview` 的 `deploy/preview/preview.sh` 回归（本地 stub，无需真实 ssh/Docker）。
 - **umask 022**：部分 Hub 节点默认 `umask 0077`；此时 `make check` 会在 `internal/node` 的 `TestInstallNodeUpdateFailureKeepsOldBinary` 报 `old exe mode changed to 700, want 755`——这是环境误报，不是产品回归。执行 `make check` / `make verify` 时用 `umask 022`（如 `umask 022 && make check`）。
@@ -32,7 +32,7 @@
 | `make test-contract` | 三组契约套件（见下）：G2 架构边界、R1 runtime conformance ×3、A1 验收行为契约 | Go 1.27+；无浏览器/pnpm/sqlite3/凭据 | 约 44s（runtime ~41s，架构 ~1.2s，app 契约 ~0.6s） |
 | `make test-race` | `go test -race ./internal/node ./internal/runtime/... -count=1`：Node 生命周期与全部 runtime 包/适配器的 race 检测 | Go 1.27+ + C 编译器/cgo；无 Node/pnpm/Chromium/凭据 | 约 35s |
 | `make test-distributed` | 先 `build`（web 构建内嵌 + `bin/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试）跑 M6 F1–F11 | Go + Node 24 + pnpm（build）；Node ≥ 20 运行 harness；`sqlite3` 可选；不得与 `make e2e` 并发 | 实测 78s（build ~13s + harness 64.9s，11/11 PASSED） |
-| `make e2e` | 先 `build`，再 `cd test/e2e && E2E_HUB_PORT=45990 npx playwright test`：Playwright 45 tests（真实 Hub 二进制 + fake runtime；单 worker；端口 45990；含 E1 隔离与 11 迁移升级） | build 依赖 + `test/e2e/node_modules`（`npm ci`）+ Chromium + `sqlite3` CLI；不需要模型凭据 | 实测 191s（含 build；Playwright 3.1m，45 passed） |
+| `make e2e` | 先 `build`，再 `cd test/e2e && E2E_HUB_PORT=45990 npx playwright test`：Playwright 45 tests（真实 Hub 二进制 + fake runtime；单 worker；端口 45990；含 E1 隔离与 11 旧数据拒绝） | build 依赖 + `test/e2e/node_modules`（`npm ci`）+ Chromium + `sqlite3` CLI；不需要模型凭据 | 实测 191s（含 build；Playwright 3.1m，45 passed） |
 | `make verify` | 完整本地回归阶梯：`check` → `test-contract` → `test-race` → `test-distributed` → `e2e`，顺序执行、失败即停；同一检出/SHA | 以上全部 | 全绿约 6–7 min（e2e 3.1m 为主）；F4 修复后 2026-12-20 实测全绿（各步耗时见 PR 证据） |
 
 ## 各目标说明
@@ -80,7 +80,7 @@ go test ./internal/app -run 'TestAcceptanceContract' -count=1
 
 ### make e2e
 
-先 `build`，再 `cd test/e2e && E2E_HUB_PORT=45990 npx playwright test`：真实 Hub 二进制 + fake runtime；`workers: 1`；每 spec 超时 120s、action 15s；01/09/11 隔离用例使用独立临时 Hub；当前 **45 tests**。依赖 `test/e2e/node_modules`（`npm ci`）、Chromium、`sqlite3` CLI（11 迁移升级用例）；build 依赖同前。本机实测 191s（含 build；Playwright 3.1m，45 passed）。失败非零退出；套件无 `test.skip`，Playwright 配置无重试。需与 distributed 串行。
+先 `build`，再 `cd test/e2e && E2E_HUB_PORT=45990 npx playwright test`：真实 Hub 二进制 + fake runtime；`workers: 1`；每 spec 超时 120s、action 15s；01/09/11 隔离用例使用独立临时 Hub；当前 **45 tests**。依赖 `test/e2e/node_modules`（`npm ci`）、Chromium、`sqlite3` CLI（11 旧数据拒绝用例）；build 依赖同前。本机实测 191s（含 build；Playwright 3.1m，45 passed）。失败非零退出；套件无 `test.skip`，Playwright 配置无重试。需与 distributed 串行。
 
 ### make verify
 
