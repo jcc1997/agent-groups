@@ -1,0 +1,748 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"agent-groups/internal/domain/ports"
+	"agent-groups/internal/domain/rooms"
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/platform/id"
+)
+
+// RequestDecisionHandler is the module-5 registration point for a request
+// decision. It runs inside the same SQLite transaction that stores the
+// decision message: returning an error rolls back the message, decision rows
+// and every other side effect. It is called for both approve=true and
+// approve=false (inspect dec.Approve); the optional result is recorded on the
+// request decision (the first non-empty result wins when a message has
+// multiple request parts).
+type RequestDecisionHandler func(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error)
+
+// RegisterRequestDecisionHandler registers (or, with nil, removes) the handler
+// for a request kind (handback|final_rollup|proposal). Unregistered kinds are
+// a no-op for both approval and rejection. Registration is concurrency-safe.
+func (a *App) RegisterRequestDecisionHandler(kind string, handler RequestDecisionHandler) {
+	kind = strings.TrimSpace(kind)
+	a.requestDecisionMu.Lock()
+	defer a.requestDecisionMu.Unlock()
+	if a.requestDecisionHooks == nil {
+		a.requestDecisionHooks = map[string]RequestDecisionHandler{}
+	}
+	if handler == nil {
+		delete(a.requestDecisionHooks, kind)
+		return
+	}
+	a.requestDecisionHooks[kind] = handler
+}
+
+func (a *App) requestDecisionHandler(kind string) RequestDecisionHandler {
+	a.requestDecisionMu.RLock()
+	defer a.requestDecisionMu.RUnlock()
+	return a.requestDecisionHooks[kind]
+}
+
+// UpdateRequestDecisionResult lets module 5/9 update the optional result line
+// after a decision (the request projection reflects it on the next read).
+func (a *App) UpdateRequestDecisionResult(ctx context.Context, requestMessageID string, result shared.RequestResult, updatedAt string) error {
+	if updatedAt == "" {
+		updatedAt = nowString()
+	}
+	if err := a.store.UpdateRequestDecisionResult(ctx, requestMessageID, requestResultClean(result), updatedAt); err != nil {
+		return internal(err)
+	}
+	return nil
+}
+
+// WithdrawRequest marks an undecided request as withdrawn ("不用批了") for
+// module 5/9. An already approved/rejected request is never overwritten.
+func (a *App) WithdrawRequest(ctx context.Context, requestMessageID, updatedAt string) error {
+	if updatedAt == "" {
+		updatedAt = nowString()
+	}
+	if err := a.store.WithdrawRequestDecision(ctx, requestMessageID, updatedAt); err != nil {
+		return internal(err)
+	}
+	return nil
+}
+
+func requestResultEmpty(r shared.RequestResult) bool {
+	return strings.TrimSpace(r.Label) == "" && strings.TrimSpace(r.RefID) == "" && strings.TrimSpace(r.URL) == ""
+}
+
+func requestResultClean(r shared.RequestResult) shared.RequestResult {
+	return shared.RequestResult{
+		Label: strings.TrimSpace(r.Label),
+		RefID: strings.TrimSpace(r.RefID),
+		URL:   strings.TrimSpace(r.URL),
+	}
+}
+
+func requestActorForAgent(ag shared.Agent) shared.RequestActor {
+	name := strings.TrimSpace(ag.Name)
+	if ag.Role == shared.RoleCoS {
+		name = "CoS"
+	}
+	if name == "" {
+		name = ag.ID
+	}
+	return shared.RequestActor{ID: ag.ID, Name: name, Role: ag.Role}
+}
+
+func bossRequestActor() shared.RequestActor {
+	return shared.RequestActor{ID: shared.BossMemberID, Name: "Boss", Role: shared.RoleBoss, IsBoss: true}
+}
+
+func (a *App) requestActorForInfo(ctx context.Context, q ports.Queries, actor actorInfo) (shared.RequestActor, error) {
+	if actor.Role == shared.RoleBoss || actor.ID == shared.BossMemberID {
+		return bossRequestActor(), nil
+	}
+	if actor.Role == shared.RoleCoS {
+		return shared.RequestActor{ID: actor.ID, Name: "CoS", Role: shared.RoleCoS}, nil
+	}
+	ag, found, err := q.GetAgent(ctx, actor.ID)
+	if err != nil {
+		return shared.RequestActor{}, internal(err)
+	}
+	if !found {
+		name := strings.TrimSpace(actor.ID)
+		return shared.RequestActor{ID: actor.ID, Name: name, Role: actor.Role}, nil
+	}
+	return requestActorForAgent(ag), nil
+}
+
+func contentHasDecisionParts(c shared.Content) bool {
+	for _, p := range c {
+		if p.Type == shared.ContentTypeDecision {
+			return true
+		}
+	}
+	return false
+}
+
+func contentHasRequestParts(c shared.Content) bool {
+	for _, p := range c {
+		if p.Type == shared.ContentTypeRequest {
+			return true
+		}
+	}
+	return false
+}
+
+func firstRequestPart(c shared.Content) (shared.RequestContent, bool) {
+	for _, p := range c {
+		if p.Type == shared.ContentTypeRequest && p.Request != nil {
+			return *p.Request, true
+		}
+	}
+	return shared.RequestContent{}, false
+}
+
+// requestRecipientForKind resolves who can approve a request kind:
+// handback → the Niuma author's Leader; final_rollup/proposal → CoS.
+func (a *App) requestRecipientForKind(ctx context.Context, q ports.Queries, roomID, authorID, kind string) (shared.RequestActor, bool, error) {
+	switch kind {
+	case shared.RequestKindHandback:
+		ag, found, err := q.GetAgent(ctx, authorID)
+		if err != nil {
+			return shared.RequestActor{}, false, err
+		}
+		if !found {
+			return shared.RequestActor{}, false, nil
+		}
+		leaderID := strings.TrimSpace(ag.LeaderID)
+		if leaderID == "" {
+			roles, rerr := a.loadOfficeMemberRoles(ctx, q, roomID)
+			if rerr != nil {
+				return shared.RequestActor{}, false, rerr
+			}
+			leaderID = roles.leaderID
+		}
+		if leaderID == "" {
+			return shared.RequestActor{}, false, nil
+		}
+		leader, found, err := q.GetAgent(ctx, leaderID)
+		if err != nil {
+			return shared.RequestActor{}, false, err
+		}
+		if !found {
+			return shared.RequestActor{ID: leaderID, Name: leaderID, Role: shared.RoleLeader}, true, nil
+		}
+		return requestActorForAgent(leader), true, nil
+	case shared.RequestKindFinalRollup, shared.RequestKindProposal:
+		sec, found, err := q.GetAgentByRole(ctx, shared.RoleCoS)
+		if err != nil {
+			return shared.RequestActor{}, false, err
+		}
+		if !found {
+			return shared.RequestActor{}, false, nil
+		}
+		return requestActorForAgent(sec), true, nil
+	default:
+		return shared.RequestActor{}, false, nil
+	}
+}
+
+func decisionPartError(code string, msgIndex, partIndex int, requestID, reason, message string) *shared.Error {
+	e := shared.NewError(code, message)
+	e.Details = map[string]any{
+		"messageIndex": msgIndex,
+		"partIndex":    partIndex,
+		"requestId":    requestID,
+		"reason":       reason,
+	}
+	return e
+}
+
+type requestDecisionActual struct {
+	Status            string                `json:"status"`
+	Approve           bool                  `json:"approve"`
+	DecidedBy         *shared.RequestActor  `json:"decidedBy,omitempty"`
+	DecidedAt         string                `json:"decidedAt,omitempty"`
+	DecisionMessageID string                `json:"decisionMessageId,omitempty"`
+	Reason            string                `json:"reason,omitempty"`
+	Result            *shared.RequestResult `json:"result,omitempty"`
+}
+
+func requestDecisionState(rec shared.RequestDecisionRecord) shared.MessageRequestState {
+	st := shared.MessageRequestState{
+		Status:            rec.Status,
+		DecidedAt:         rec.DecidedAt,
+		DecisionMessageID: rec.DecisionMessageID,
+		Reason:            strings.TrimSpace(rec.Reason),
+	}
+	if rec.DecidedBy.ID != "" || rec.DecidedBy.Name != "" || rec.DecidedBy.Role != "" {
+		actor := rec.DecidedBy
+		st.DecidedBy = &actor
+	}
+	if !requestResultEmpty(rec.Result) {
+		res := requestResultClean(rec.Result)
+		st.Result = &res
+	}
+	return st
+}
+
+func requestDecisionConflictError(msgIndex, partIndex int, requestID string, rec shared.RequestDecisionRecord) *shared.Error {
+	st := requestDecisionState(rec)
+	actual := requestDecisionActual{
+		Status:            st.Status,
+		Approve:           rec.Approve,
+		DecidedBy:         st.DecidedBy,
+		DecidedAt:         st.DecidedAt,
+		DecisionMessageID: st.DecisionMessageID,
+		Reason:            st.Reason,
+		Result:            st.Result,
+	}
+	e := shared.Conflict("request " + requestID + " has already been " + rec.Status).
+		WithHint("only the first decision takes effect; details.actual carries who decided and the result")
+	e.Details = map[string]any{
+		"messageIndex": msgIndex,
+		"partIndex":    partIndex,
+		"requestId":    requestID,
+		"reason":       "already_decided",
+		"actual":       actual,
+	}
+	return e
+}
+
+func (a *App) resolveDecisionRequest(ctx context.Context, q ports.Queries, roomID, requestID string, msgIndex, partIndex int) (shared.Message, shared.RequestContent, shared.RequestActor, error) {
+	reqID := strings.TrimSpace(requestID)
+	if reqID == "" {
+		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionPartError(
+			shared.CodeBadArg, msgIndex, partIndex, reqID, "request_required",
+			fmt.Sprintf("messages[%d].content[%d]: decision request is required", msgIndex, partIndex))
+	}
+	reqMsg, found, err := q.GetMessage(ctx, reqID)
+	if err != nil {
+		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, internal(err)
+	}
+	if !found {
+		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionPartError(
+			shared.CodeBadArg, msgIndex, partIndex, reqID, "request_not_found",
+			fmt.Sprintf("messages[%d].content[%d]: request message %s not found", msgIndex, partIndex, reqID))
+	}
+	if reqMsg.RoomID != roomID {
+		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionPartError(
+			shared.CodeBadArg, msgIndex, partIndex, reqID, "request_not_in_room",
+			fmt.Sprintf("messages[%d].content[%d]: request message %s is not in this room", msgIndex, partIndex, reqID))
+	}
+	reqPart, ok := firstRequestPart(reqMsg.Content)
+	if !ok {
+		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionPartError(
+			shared.CodeBadArg, msgIndex, partIndex, reqID, "not_request_message",
+			fmt.Sprintf("messages[%d].content[%d]: message %s is not a request message", msgIndex, partIndex, reqID))
+	}
+	recipient, ok, err := a.requestRecipientForKind(ctx, q, roomID, reqMsg.AuthorID, reqPart.Kind)
+	if err != nil {
+		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, internal(err)
+	}
+	if !ok {
+		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionPartError(
+			shared.CodeBadArg, msgIndex, partIndex, reqID, "recipient_not_found",
+			fmt.Sprintf("messages[%d].content[%d]: request %s has no resolvable recipient", msgIndex, partIndex, reqID))
+	}
+	return reqMsg, reqPart, recipient, nil
+}
+
+func (a *App) validateRequestDecider(ctx context.Context, q ports.Queries, roomID string, actor actorInfo, reqMsg shared.Message, recipient shared.RequestActor, msgIndex, partIndex int, requestID string) error {
+	if actor.Role == shared.RoleBoss || actor.ID == shared.BossMemberID {
+		member, err := q.IsBossMember(ctx, roomID)
+		if err != nil {
+			return internal(err)
+		}
+		if !member {
+			return decisionPartError(shared.CodeForbidden, msgIndex, partIndex, requestID, "boss_not_member",
+				"boss is not a member of this room")
+		}
+		return nil
+	}
+	if actor.ID == reqMsg.AuthorID {
+		return decisionPartError(shared.CodeForbidden, msgIndex, partIndex, requestID, "self_decision",
+			fmt.Sprintf("messages[%d].content[%d]: the request author cannot decide their own request %s", msgIndex, partIndex, requestID))
+	}
+	if actor.ID != recipient.ID {
+		return decisionPartError(shared.CodeForbidden, msgIndex, partIndex, requestID, "not_recipient",
+			fmt.Sprintf("messages[%d].content[%d]: only the request recipient or boss can decide request %s", msgIndex, partIndex, requestID))
+	}
+	return nil
+}
+
+// sayDecisionPlan is one validated decision part in a room_say message.
+type sayDecisionPlan struct {
+	partIndex int
+	requestID string
+	dec       shared.DecisionContent
+	reqMsg    shared.Message
+	reqPart   shared.RequestContent
+	recipient shared.RequestActor
+}
+
+// sayMessagePlan carries per-message request/decision planning for one batch.
+type sayMessagePlan struct {
+	autoThreadRootID string
+	decisions        []sayDecisionPlan
+}
+
+// prepareSayBatchRequestDecisions validates request recipients and decision
+// targets/authorization before the posting gate. It returns one plan per batch
+// message (nil when the batch has no request/decision content).
+func (a *App) prepareSayBatchRequestDecisions(ctx context.Context, q ports.Queries, room shared.Room, actor actorInfo, batch rooms.SayBatch) ([]sayMessagePlan, error) {
+	hasAny := false
+	for _, in := range batch.Messages {
+		if contentHasRequestParts(in.Content) || contentHasDecisionParts(in.Content) {
+			hasAny = true
+			break
+		}
+	}
+	if !hasAny {
+		return nil, nil
+	}
+	plans := make([]sayMessagePlan, len(batch.Messages))
+	seenRequests := map[string]bool{}
+	for i, in := range batch.Messages {
+		for j, part := range in.Content {
+			if part.Type != shared.ContentTypeRequest || part.Request == nil {
+				continue
+			}
+			if _, ok, err := a.requestRecipientForKind(ctx, q, room.ID, actor.ID, part.Request.Kind); err != nil {
+				return nil, internal(err)
+			} else if !ok {
+				return nil, decisionPartError(shared.CodeBadArg, i, j, "", "recipient_not_found",
+					fmt.Sprintf("messages[%d].content[%d]: request recipient not found", i, j))
+			}
+		}
+		var decs []sayDecisionPlan
+		for j, part := range in.Content {
+			if part.Type != shared.ContentTypeDecision {
+				continue
+			}
+			if part.Decision == nil {
+				return nil, decisionPartError(shared.CodeBadArg, i, j, "", "decision_required",
+					fmt.Sprintf("messages[%d].content[%d].decision is required", i, j))
+			}
+			dec := *part.Decision
+			reqID := strings.TrimSpace(dec.Request)
+			if seenRequests[reqID] {
+				return nil, decisionPartError(shared.CodeBadArg, i, j, reqID, "duplicate_request",
+					fmt.Sprintf("messages[%d].content[%d]: duplicate decision for request %s", i, j, reqID))
+			}
+			reqMsg, reqPart, recipient, rerr := a.resolveDecisionRequest(ctx, q, room.ID, reqID, i, j)
+			if rerr != nil {
+				return nil, rerr
+			}
+			if aerr := a.validateRequestDecider(ctx, q, room.ID, actor, reqMsg, recipient, i, j, reqID); aerr != nil {
+				return nil, aerr
+			}
+			if rec, found, derr := q.GetRequestDecision(ctx, reqID); derr != nil {
+				return nil, internal(derr)
+			} else if found {
+				return nil, requestDecisionConflictError(i, j, reqID, rec)
+			}
+			seenRequests[reqID] = true
+			decs = append(decs, sayDecisionPlan{
+				partIndex: j, requestID: reqID, dec: dec, reqMsg: reqMsg, reqPart: reqPart, recipient: recipient,
+			})
+		}
+		plans[i].decisions = decs
+		if len(decs) == 1 {
+			explicit := firstNonEmpty(in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID)
+			if strings.TrimSpace(explicit) == "" {
+				rootID := decs[0].reqMsg.ThreadRootID
+				if rootID == "" {
+					rootID = decs[0].reqMsg.ID
+				}
+				plans[i].autoThreadRootID = rootID
+			}
+		}
+	}
+	return plans, nil
+}
+
+// validateSayBatchDecisionPlanTx revalidates and reloads the plan inside the
+// write transaction. The request_decisions primary key is the final atomic
+// guard; this check returns the existing actual result for a losing concurrent
+// decision.
+func (a *App) validateSayBatchDecisionPlanTx(ctx context.Context, q ports.Queries, room shared.Room, actor actorInfo, plans []sayMessagePlan) error {
+	seen := map[string]bool{}
+	for i := range plans {
+		for j := range plans[i].decisions {
+			dp := &plans[i].decisions[j]
+			reqID := strings.TrimSpace(dp.requestID)
+			if seen[reqID] {
+				return decisionPartError(shared.CodeBadArg, i, dp.partIndex, reqID, "duplicate_request",
+					fmt.Sprintf("messages[%d].content[%d]: duplicate decision for request %s", i, dp.partIndex, reqID))
+			}
+			reqMsg, reqPart, recipient, err := a.resolveDecisionRequest(ctx, q, room.ID, reqID, i, dp.partIndex)
+			if err != nil {
+				return err
+			}
+			if aerr := a.validateRequestDecider(ctx, q, room.ID, actor, reqMsg, recipient, i, dp.partIndex, reqID); aerr != nil {
+				return aerr
+			}
+			if rec, found, derr := q.GetRequestDecision(ctx, reqID); derr != nil {
+				return internal(derr)
+			} else if found {
+				return requestDecisionConflictError(i, dp.partIndex, reqID, rec)
+			}
+			seen[reqID] = true
+			dp.reqMsg = reqMsg
+			dp.reqPart = reqPart
+			dp.recipient = recipient
+		}
+	}
+	return nil
+}
+
+// invokeRequestDecisionHandlersTx calls the registered handler for each
+// request part in reqMsg inside the active transaction. The first non-empty
+// returned result wins (ordinary one-request messages return exactly one).
+func (a *App) invokeRequestDecisionHandlersTx(ctx context.Context, q ports.Queries, reqMsg shared.Message, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+	var result shared.RequestResult
+	for _, part := range reqMsg.Content {
+		if part.Type != shared.ContentTypeRequest || part.Request == nil {
+			continue
+		}
+		handler := a.requestDecisionHandler(part.Request.Kind)
+		if handler == nil {
+			continue
+		}
+		res, err := handler(ctx, q, reqMsg, *part.Request, dec, decMsg)
+		if err != nil {
+			return shared.RequestResult{}, err
+		}
+		res = requestResultClean(res)
+		if requestResultEmpty(result) && !requestResultEmpty(res) {
+			result = res
+		}
+	}
+	return result, nil
+}
+
+func decisionAuditItem(dp sayDecisionPlan) map[string]any {
+	return map[string]any{
+		"requestId": dp.requestID,
+		"approve":   dp.dec.Approve,
+		"kind":      dp.reqPart.Kind,
+	}
+}
+
+func decisionAuditItems(plans []sayDecisionPlan) []map[string]any {
+	items := make([]map[string]any, 0, len(plans))
+	for _, dp := range plans {
+		items = append(items, decisionAuditItem(dp))
+	}
+	return items
+}
+
+func requestDecisionAuditDetails(roomID, msgID string, actor actorInfo, plans []sayDecisionPlan) map[string]any {
+	return map[string]any{
+		"roomId":    roomID,
+		"messageId": msgID,
+		"actorId":   actor.ID,
+		"actorRole": actor.Role,
+		"decisions": decisionAuditItems(plans),
+	}
+}
+
+// decorateRequestViews attaches the derived request/decision projections to a
+// message JSON. Storage content is never mutated; pending/decided state comes
+// from request_decisions rows.
+func (a *App) decorateRequestViews(ctx context.Context, m *shared.Message) {
+	if contentHasRequestParts(m.Content) {
+		states := make([]shared.MessageRequestState, 0, 1)
+		rec, recFound, _ := a.store.GetRequestDecision(ctx, m.ID)
+		for _, part := range m.Content {
+			if part.Type != shared.ContentTypeRequest || part.Request == nil {
+				continue
+			}
+			if recFound {
+				states = append(states, requestDecisionState(rec))
+				continue
+			}
+			st := shared.MessageRequestState{Status: shared.RequestStatusPending}
+			if actor, ok, err := a.requestRecipientForKind(ctx, a.store, m.RoomID, m.AuthorID, part.Request.Kind); err == nil && ok {
+				a := actor
+				st.PendingWith = &a
+			}
+			states = append(states, st)
+		}
+		m.Requests = states
+	}
+	if contentHasDecisionParts(m.Content) {
+		summaries := make([]shared.MessageDecisionSummary, 0, 1)
+		for _, part := range m.Content {
+			if part.Type != shared.ContentTypeDecision || part.Decision == nil {
+				continue
+			}
+			reqID := strings.TrimSpace(part.Decision.Request)
+			s := shared.MessageDecisionSummary{Request: reqID, Approve: part.Decision.Approve}
+			if reqMsg, found, err := a.store.GetMessage(ctx, reqID); err == nil && found {
+				if reqPart, ok := firstRequestPart(reqMsg.Content); ok {
+					s.Kind = reqPart.Kind
+					s.Title = truncateCardTitle(strings.TrimSpace(reqPart.Body))
+					s.URL = reqPart.URL
+				}
+			}
+			if rec, found, err := a.store.GetRequestDecision(ctx, reqID); err == nil && found && rec.DecisionMessageID == m.ID {
+				if rec.DecidedBy.ID != "" || rec.DecidedBy.Name != "" || rec.DecidedBy.Role != "" {
+					actor := rec.DecidedBy
+					s.DecidedBy = &actor
+				}
+			}
+			if s.DecidedBy == nil {
+				actor, _ := a.requestActorForInfo(ctx, a.store, actorInfo{ID: m.AuthorID, Role: m.AuthorKind, AuthorKind: m.AuthorKind})
+				s.DecidedBy = &actor
+			}
+			summaries = append(summaries, s)
+		}
+		m.Decisions = summaries
+	}
+}
+
+// bossRequestDecision implements POST /api/v1/rooms/{id}/messages with content
+// decision parts: the stored message is authored by CoS, while the decision
+// record/audit identify Boss as the operator (decidedBy.isBoss=true).
+func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.BossMessageInput) (shared.Message, error) {
+	room, found, err := a.store.GetRoom(ctx, roomID)
+	if err != nil {
+		return shared.Message{}, internal(err)
+	}
+	if !found {
+		return shared.Message{}, mapNotFound("room not found")
+	}
+	if room.Status == shared.RoomClosed {
+		return shared.Message{}, shared.NewError(shared.CodeRoomClosed, "room is closed")
+	}
+	bossMember, err := a.store.IsBossMember(ctx, roomID)
+	if err != nil {
+		return shared.Message{}, internal(err)
+	}
+	if !bossMember {
+		return shared.Message{}, shared.Forbidden("boss is not a member of this room")
+	}
+	cos, found, err := a.store.GetAgentByRole(ctx, shared.RoleCoS)
+	if err != nil {
+		return shared.Message{}, internal(err)
+	}
+	if !found {
+		return shared.Message{}, shared.NewError(shared.CodeCoSNotCreated, "cos agent is required to record a boss request decision")
+	}
+
+	clientMsgID := strings.TrimSpace(in.ClientRequestID)
+	scopedID := scopedClientID(shared.BossMemberID, clientMsgID, 0)
+	if clientMsgID != "" {
+		if existing, derr := a.messagesByClientIDs(ctx, []string{scopedID}); derr != nil {
+			return shared.Message{}, derr
+		} else if len(existing) == 1 {
+			existing[0].ClientMsgID = clientMsgID
+			return a.DecorateMessage(ctx, existing[0]), nil
+		}
+	}
+
+	batch := rooms.SayBatch{
+		RoomID:          roomID,
+		ReplyTo:         in.ThreadRootID,
+		ThreadRootID:    in.ThreadRootID,
+		Messages:        []rooms.SayInput{{Kind: shared.MessageText, Content: in.Content, Data: in.Data, ReplyTo: in.ThreadRootID}},
+		Mentions:        in.Mentions,
+		ClientRequestID: in.ClientRequestID,
+	}
+	actor := bossActor()
+	plans, perr := a.prepareSayBatchRequestDecisions(ctx, a.store, room, actor, batch)
+	if perr != nil {
+		if e, ok := shared.AsError(perr); ok {
+			return shared.Message{}, e
+		}
+		return shared.Message{}, internal(perr)
+	}
+	mentions, merr := a.validateBossMentions(ctx, a.store, roomID, in.Mentions)
+	if merr != nil {
+		return shared.Message{}, merr
+	}
+	now := nowString()
+	var (
+		msg           shared.Message
+		resolvedRoot  shared.Message
+		pendingInvite []pendingThreadInvite
+		changes       []SiteChange
+	)
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		if len(plans) > 0 {
+			if verr := a.validateSayBatchDecisionPlanTx(ctx, q, room, actor, plans); verr != nil {
+				return verr
+			}
+		}
+		threadRoot := strings.TrimSpace(in.ThreadRootID)
+		if threadRoot == "" && len(plans) > 0 {
+			threadRoot = plans[0].autoThreadRootID
+		}
+		if threadRoot != "" {
+			root, rerr := a.resolveThreadRoot(ctx, q, roomID, threadRoot)
+			if rerr != nil {
+				return rerr
+			}
+			resolvedRoot = root
+		}
+		seq, serr := q.LatestSeq(ctx, roomID, "")
+		if serr != nil {
+			return serr
+		}
+		mentionsJSON, _ := json.Marshal(mentions)
+		data, imageIDs, derr := a.normalizeMessageData(ctx, q, actor, nil, rooms.NormalizeData(in.Data))
+		if derr != nil {
+			return derr
+		}
+		msg = shared.Message{
+			ID:           id.New("msg"),
+			RoomID:       roomID,
+			ThreadRootID: resolvedRoot.ID,
+			Seq:          seq + 1,
+			AuthorID:     cos.ID,
+			AuthorKind:   shared.AuthorCoS,
+			Content:      in.Content,
+			Kind:         shared.MessageText,
+			Data:         data,
+			Mentions:     mentionsJSON,
+			ClientMsgID:  scopedID,
+			CreatedAt:    now,
+		}
+		if err := q.InsertMessage(ctx, msg); err != nil {
+			return err
+		}
+		if err := a.bindImageReferences(ctx, q, imageIDs, roomID, msg.ID); err != nil {
+			return err
+		}
+		if len(plans) > 0 {
+			reason := strings.TrimSpace(msg.Content.PlainText())
+			for _, dp := range plans[0].decisions {
+				status := shared.RequestStatusRejected
+				if dp.dec.Approve {
+					status = shared.RequestStatusApproved
+				}
+				rec := shared.RequestDecisionRecord{
+					RequestMessageID:  dp.requestID,
+					DecisionMessageID: msg.ID,
+					Status:            status,
+					Approve:           dp.dec.Approve,
+					DecidedBy:         bossRequestActor(),
+					DecidedAt:         now,
+					Reason:            reason,
+					UpdatedAt:         now,
+				}
+				if ierr := q.InsertRequestDecision(ctx, rec); ierr != nil {
+					return ierr
+				}
+				res, herr := a.invokeRequestDecisionHandlersTx(ctx, q, dp.reqMsg, dp.dec, msg)
+				if herr != nil {
+					return herr
+				}
+				if !requestResultEmpty(res) {
+					if uerr := q.UpdateRequestDecisionResult(ctx, dp.requestID, requestResultClean(res), now); uerr != nil {
+						return uerr
+					}
+				}
+			}
+		}
+		if resolvedRoot.ID != "" {
+			invited, perr := a.prepareThreadMessageTx(ctx, q, room, resolvedRoot, msg, mentions, now)
+			if perr != nil {
+				return perr
+			}
+			pendingInvite = append(pendingInvite, threadInvitesFor(resolvedRoot, msg, invited)...)
+		}
+		if err := q.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
+			return err
+		}
+		cs, serr := a.applySendSiteRulesTx(ctx, q, room, agentActor(cos), msg.ID, mentions)
+		if serr != nil {
+			return serr
+		}
+		changes = cs
+		sendDetail := map[string]any{
+			"roomId": roomID, "kind": msg.Kind, "mentions": mentions,
+			"authorId": cos.ID, "authorKind": shared.AuthorCoS, "operator": shared.BossMemberID,
+		}
+		if len(plans) > 0 {
+			sendDetail["decisions"] = decisionAuditItems(plans[0].decisions)
+		}
+		if aerr := a.auditWith(ctx, q, shared.BossMemberID, "message.send", msg.ID, roomID, msg.ID, sendDetail); aerr != nil {
+			return aerr
+		}
+		if len(plans) > 0 {
+			detail := requestDecisionAuditDetails(roomID, msg.ID, actor, plans[0].decisions)
+			detail["authorId"] = cos.ID
+			detail["authorRole"] = shared.AuthorCoS
+			detail["operator"] = shared.BossMemberID
+			detail["operatorRole"] = shared.RoleBoss
+			if aerr := a.auditWith(ctx, q, shared.BossMemberID, "request.decision", msg.ID, roomID, msg.ID, detail); aerr != nil {
+				return aerr
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if e, ok := shared.AsError(err); ok {
+			return shared.Message{}, e
+		}
+		if isUniqueViolation(err) {
+			if clientMsgID != "" {
+				if existing, derr := a.messagesByClientIDs(ctx, []string{scopedID}); derr == nil && len(existing) == 1 {
+					existing[0].ClientMsgID = clientMsgID
+					return a.DecorateMessage(ctx, existing[0]), nil
+				}
+			}
+			return shared.Message{}, shared.Conflict("request has already been decided or duplicate clientRequestId")
+		}
+		return shared.Message{}, internal(err)
+	}
+	if clientMsgID != "" {
+		msg.ClientMsgID = clientMsgID
+	}
+	msg = a.DecorateMessage(ctx, msg)
+	a.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
+	a.PublishSiteChanges(ctx, changes)
+	a.enqueueSendBatch(ctx, roomID, cos.ID, []shared.Message{msg}, pendingInvite)
+	return msg, nil
+}

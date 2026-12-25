@@ -454,6 +454,71 @@ type DecisionContent struct {
 	Approve bool   `json:"approve"`
 }
 
+// Request decision states projected onto request messages (PRD 4.4). Pending
+// is derived when no decision row exists; withdrawn is reserved for modules
+// that cancel an issue/task before it is decided.
+const (
+	RequestStatusPending   = "pending"
+	RequestStatusApproved  = "approved"
+	RequestStatusRejected  = "rejected"
+	RequestStatusWithdrawn = "withdrawn"
+)
+
+// RequestActor identifies who a request waits on or who decided it.
+type RequestActor struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Role   string `json:"role"`
+	IsBoss bool   `json:"isBoss,omitempty"`
+}
+
+// RequestResult is the optional result line attached to a request decision
+// (for example "task 已完成"). Modules can return it from a decision handler
+// or update it after a decision.
+type RequestResult struct {
+	Label string `json:"label,omitempty"`
+	RefID string `json:"refId,omitempty"`
+	URL   string `json:"url,omitempty"`
+}
+
+// MessageRequestState is the derived read-only state of one request part in a
+// message JSON (aligned with the message's request parts in content order).
+type MessageRequestState struct {
+	Status            string         `json:"status"` // pending|approved|rejected|withdrawn
+	PendingWith       *RequestActor  `json:"pendingWith,omitempty"`
+	DecidedBy         *RequestActor  `json:"decidedBy,omitempty"`
+	DecidedAt         string         `json:"decidedAt,omitempty"`
+	DecisionMessageID string         `json:"decisionMessageId,omitempty"`
+	Reason            string         `json:"reason,omitempty"`
+	Result            *RequestResult `json:"result,omitempty"`
+}
+
+// MessageDecisionSummary is the derived read-only summary of one decision part
+// in a message JSON, for the small decision card rendered by the UI.
+type MessageDecisionSummary struct {
+	Request   string        `json:"request"`
+	Kind      string        `json:"kind,omitempty"`
+	Title     string        `json:"title,omitempty"`
+	URL       string        `json:"url,omitempty"`
+	Approve   bool          `json:"approve"`
+	DecidedBy *RequestActor `json:"decidedBy,omitempty"`
+}
+
+// RequestDecisionRecord is the persisted final decision for one request
+// message (request_decisions table). A request message can contain multiple
+// request parts; the decision applies to the message as a whole.
+type RequestDecisionRecord struct {
+	RequestMessageID  string
+	DecisionMessageID string
+	Status            string
+	Approve           bool
+	DecidedBy         RequestActor
+	DecidedAt         string
+	Reason            string
+	Result            RequestResult
+	UpdatedAt         string
+}
+
 // ContentPart is one element of a Content array. Type is "" for a plain text
 // segment (Text) and one of the ContentType* constants for an object part
 // (the matching pointer is set).
@@ -678,6 +743,10 @@ type Message struct {
 	CreatedAt    string          `json:"createdAt"`
 	// Card is the read-only derived card projection (CR-004). Never persisted.
 	Card *Card `json:"card,omitempty"`
+	// Requests is the derived state of each request part in Content order.
+	Requests []MessageRequestState `json:"requests,omitempty"`
+	// Decisions summarizes each decision part in Content order.
+	Decisions []MessageDecisionSummary `json:"decisions,omitempty"`
 }
 
 // Card is the read-only derived projection attached to card messages (CR-004).

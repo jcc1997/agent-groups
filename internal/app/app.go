@@ -93,6 +93,8 @@ type App struct {
 	git                  ports.GitCommitter
 	idemMu               sync.Mutex
 	idem                 map[string]string
+	requestDecisionMu    sync.RWMutex
+	requestDecisionHooks map[string]RequestDecisionHandler
 	imageMu              sync.Mutex
 	dataDir              string
 	version              string

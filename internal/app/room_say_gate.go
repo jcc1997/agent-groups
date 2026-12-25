@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/rooms"
@@ -18,19 +19,23 @@ type sayGateTarget struct {
 
 // sayBatchTargets resolves every message's reply target in a room_say batch
 // the same way insertion does, deduping targets so a batch may mix main and
-// several threads without checking/reporting a scope twice.
-func (a *App) sayBatchTargets(ctx context.Context, q ports.Queries, roomID string, batch rooms.SayBatch) ([]sayGateTarget, error) {
+// several threads without checking/reporting a scope twice. autoRoots maps a
+// message index to the request thread root used by single-decision approval
+// messages that have no explicit reply_to/threadRootId.
+func (a *App) sayBatchTargets(ctx context.Context, q ports.Queries, roomID string, batch rooms.SayBatch, autoRoots map[int]string) ([]sayGateTarget, error) {
 	out := make([]sayGateTarget, 0, len(batch.Messages))
 	seen := map[string]bool{}
-	for _, in := range batch.Messages {
-		raw := firstNonEmpty(in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID)
-		rootID := ""
-		if raw != "" {
-			root, err := a.resolveThreadRoot(ctx, q, roomID, raw)
-			if err != nil {
-				return nil, err
+	for i, in := range batch.Messages {
+		rootID := strings.TrimSpace(autoRoots[i])
+		if rootID == "" {
+			raw := firstNonEmpty(in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID)
+			if raw != "" {
+				root, err := a.resolveThreadRoot(ctx, q, roomID, raw)
+				if err != nil {
+					return nil, err
+				}
+				rootID = root.ID
 			}
-			rootID = root.ID
 		}
 		if seen[rootID] {
 			continue

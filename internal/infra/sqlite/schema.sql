@@ -113,6 +113,27 @@ CREATE INDEX idx_messages_thread ON messages(thread_root_id, seq);
 CREATE INDEX idx_messages_reference ON messages(reference);
 CREATE UNIQUE INDEX idx_messages_decision_ref ON messages(reference) WHERE kind = 'decision';
 
+-- PRD 4.4 content request/decision state: one final decision per request
+-- message (the PK makes concurrent approvals race-safe). The decision message
+-- itself stays a normal messages row whose content array holds decision parts.
+CREATE TABLE request_decisions (
+  request_message_id  TEXT PRIMARY KEY REFERENCES messages(id),
+  decision_message_id TEXT NOT NULL DEFAULT '',
+  status              TEXT NOT NULL,            -- approved|rejected|withdrawn
+  approve             INTEGER NOT NULL DEFAULT 0,
+  decided_by_id       TEXT NOT NULL DEFAULT '',
+  decided_by_name     TEXT NOT NULL DEFAULT '',
+  decided_by_role     TEXT NOT NULL DEFAULT '',
+  decided_by_is_boss  INTEGER NOT NULL DEFAULT 0,
+  decided_at          TEXT NOT NULL DEFAULT '',
+  reason              TEXT NOT NULL DEFAULT '',
+  result_label        TEXT NOT NULL DEFAULT '',
+  result_ref_id       TEXT NOT NULL DEFAULT '',
+  result_url          TEXT NOT NULL DEFAULT '',
+  updated_at          TEXT NOT NULL
+);
+CREATE INDEX idx_request_decisions_message ON request_decisions(decision_message_id);
+
 CREATE TABLE threads (
   id              TEXT PRIMARY KEY,
   room_id         TEXT NOT NULL REFERENCES rooms(id),

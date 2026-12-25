@@ -203,6 +203,7 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 // message. Used by every message read path (REST, MCP, SSE).
 func (a *App) DecorateMessage(ctx context.Context, m shared.Message) shared.Message {
 	m.Card = a.cardFor(ctx, m)
+	a.decorateRequestViews(ctx, &m)
 	return m
 }
 

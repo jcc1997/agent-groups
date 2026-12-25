@@ -1,0 +1,78 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"agent-groups/internal/domain/shared"
+)
+
+// InsertRequestDecision records the single final decision for a request
+// message. The request_message_id primary key raises a UNIQUE constraint error
+// when a concurrent writer already decided it.
+func (c *conn) InsertRequestDecision(ctx context.Context, d shared.RequestDecisionRecord) error {
+	approve := 0
+	if d.Approve {
+		approve = 1
+	}
+	isBoss := 0
+	if d.DecidedBy.IsBoss {
+		isBoss = 1
+	}
+	_, err := c.exec(ctx,
+		`INSERT INTO request_decisions (
+			request_message_id, decision_message_id, status, approve,
+			decided_by_id, decided_by_name, decided_by_role, decided_by_is_boss,
+			decided_at, reason, result_label, result_ref_id, result_url, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.RequestMessageID, d.DecisionMessageID, d.Status, approve,
+		d.DecidedBy.ID, d.DecidedBy.Name, d.DecidedBy.Role, isBoss,
+		d.DecidedAt, d.Reason, d.Result.Label, d.Result.RefID, d.Result.URL, d.UpdatedAt,
+	)
+	return err
+}
+
+func (c *conn) GetRequestDecision(ctx context.Context, requestMessageID string) (shared.RequestDecisionRecord, bool, error) {
+	var (
+		d               shared.RequestDecisionRecord
+		approve, isBoss int
+	)
+	err := c.queryRow(ctx,
+		`SELECT request_message_id, decision_message_id, status, approve,
+		        decided_by_id, decided_by_name, decided_by_role, decided_by_is_boss,
+		        decided_at, reason, result_label, result_ref_id, result_url, updated_at
+		 FROM request_decisions WHERE request_message_id = ?`, requestMessageID).
+		Scan(&d.RequestMessageID, &d.DecisionMessageID, &d.Status, &approve,
+			&d.DecidedBy.ID, &d.DecidedBy.Name, &d.DecidedBy.Role, &isBoss,
+			&d.DecidedAt, &d.Reason, &d.Result.Label, &d.Result.RefID, &d.Result.URL, &d.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return shared.RequestDecisionRecord{}, false, nil
+	}
+	if err != nil {
+		return shared.RequestDecisionRecord{}, false, err
+	}
+	d.Approve = approve != 0
+	d.DecidedBy.IsBoss = isBoss != 0
+	return d, true, nil
+}
+
+func (c *conn) UpdateRequestDecisionResult(ctx context.Context, requestMessageID string, result shared.RequestResult, updatedAt string) error {
+	_, err := c.exec(ctx,
+		`UPDATE request_decisions
+		 SET result_label = ?, result_ref_id = ?, result_url = ?, updated_at = ?
+		 WHERE request_message_id = ?`,
+		result.Label, result.RefID, result.URL, updatedAt, requestMessageID)
+	return err
+}
+
+// WithdrawRequestDecision marks an undecided request as withdrawn. An already
+// approved/rejected row is never overwritten.
+func (c *conn) WithdrawRequestDecision(ctx context.Context, requestMessageID, updatedAt string) error {
+	_, err := c.exec(ctx,
+		`INSERT INTO request_decisions (request_message_id, status, updated_at)
+		 VALUES (?, ?, ?)
+		 ON CONFLICT(request_message_id) DO NOTHING`,
+		requestMessageID, shared.RequestStatusWithdrawn, updatedAt)
+	return err
+}
