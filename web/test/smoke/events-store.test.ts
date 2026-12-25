@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { useAgentsStore } from '../../src/stores/agents'
 import { useEventsStore } from '../../src/stores/events'
 import { useMeetingsStore } from '../../src/stores/meetings'
+import { useProjectsStore } from '../../src/stores/projects'
 import { useRoomsStore } from '../../src/stores/rooms'
 import { useCoSStore } from '../../src/stores/cos'
 import { useSitesStore } from '../../src/stores/sites'
@@ -43,6 +44,8 @@ function stubGlobalLoaders() {
   vi.spyOn(useMeetingsStore(), 'load').mockResolvedValue([])
   vi.spyOn(useSitesStore(), 'load').mockResolvedValue([])
   vi.spyOn(useCoSStore(), 'load').mockResolvedValue(null)
+  vi.spyOn(useRoomsStore(), 'loadAllRooms').mockResolvedValue([])
+  vi.spyOn(useProjectsStore(), 'loadProjects').mockResolvedValue([])
 }
 
 describe('events store SSE handling', () => {
@@ -169,6 +172,8 @@ describe('events store SSE handling', () => {
     expect(events.status).toBe('live')
     expect(events.resyncEpoch).toBe(epochBefore + 1)
     expect(agents.load.mock.calls.length).toBeGreaterThan(loadsBefore)
+    expect(rooms.loadAllRooms).toHaveBeenCalledWith(true)
+    expect(useProjectsStore().loadProjects).toHaveBeenCalledWith(true)
     expect(rooms.messagesOf('room-1')).toHaveLength(1)
 
     events.stop()

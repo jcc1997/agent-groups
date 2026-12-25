@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type {
   Agent,
@@ -21,9 +21,11 @@ import { errorMessage } from '../api/client'
 import { listNodes } from '../api/nodes'
 import { getPromptPreview } from '../api/personaTemplates'
 import { agentStatusLabel, displayStatus } from '../lib/agent'
+import { useUnsavedChanges } from '../composables/useUnsavedChanges'
 import { nodeMetaFor, type NiumaFormValue } from '../lib/leaderView'
 import { fixedLayerText, promptSourceLabel } from '../lib/personaTemplates'
 import { useAgentsStore } from '../stores/agents'
+import { useEventsStore } from '../stores/events'
 import { useMetaStore } from '../stores/meta'
 import { usePersonaTemplatesStore } from '../stores/personaTemplates'
 import { useProjectsStore } from '../stores/projects'
@@ -58,6 +60,7 @@ import NiumaDialog from './skills/NiumaDialog.vue'
 const props = defineProps<{ leaderId: string; onBack: () => void }>()
 
 const agents = useAgentsStore()
+const events = useEventsStore()
 const meta = useMetaStore()
 const projects = useProjectsStore()
 const personaTemplates = usePersonaTemplatesStore()
@@ -223,7 +226,7 @@ function snapshot(): string {
 }
 const initialSnapshot = ref('')
 const dirty = computed(() => initialSnapshot.value !== '' && snapshot() !== initialSnapshot.value)
-const allowLeave = ref(false)
+const { confirmLeave } = useUnsavedChanges(dirty)
 
 /* -------------------------------- loading ------------------------------- */
 
@@ -411,41 +414,13 @@ async function restartLeader(): Promise<void> {
 
 /* ------------------------------- navigation ----------------------------- */
 
-async function confirmDiscardIfDirty(): Promise<boolean> {
-  if (!dirty.value || allowLeave.value) return true
-  const result = await ui.confirm({
-    title: '有未保存的修改，离开将丢失。',
-    confirmLabel: '离开',
-    cancelLabel: '留下',
-    danger: true,
-  })
-  if (!result.ok) return false
-  allowLeave.value = true
-  return true
-}
-
 async function handleBack(): Promise<void> {
-  if (!(await confirmDiscardIfDirty())) return
+  if (!(await confirmLeave())) return
   props.onBack()
 }
 
-
-function manageSkillsRepo(): void {
-  if (dirty.value) {
-    void ui
-      .confirm({
-        title: '有未保存的修改，离开将丢失。',
-        confirmLabel: '去管理',
-        cancelLabel: '留下',
-        danger: true,
-      })
-      .then((result) => {
-        if (!result.ok) return
-        allowLeave.value = true
-        void router.push('/settings/skills')
-      })
-    return
-  }
+async function manageSkillsRepo(): Promise<void> {
+  if (!(await confirmLeave({ confirmLabel: '去管理' }))) return
   void router.push('/settings/skills')
 }
 
@@ -597,13 +572,23 @@ async function submitNiuma(value: NiumaFormValue): Promise<void> {
 
 /* -------------------------------- lifecycle ----------------------------- */
 
-let removeRouteGuard: (() => void) | null = null
-
-function onBeforeUnload(event: BeforeUnloadEvent): void {
-  if (!dirty.value || allowLeave.value) return
-  event.preventDefault()
-  event.returnValue = ''
-}
+// SSE reconnect catch-up: reload the config unless the boss has unsaved edits;
+// nodes, team and read-only prompt data refresh either way.
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (!epoch) return
+    if (!dirty.value) {
+      void load()
+    } else {
+      void skillsStore.load(true)
+      void personaTemplates.load()
+      void loadPromptPreview()
+    }
+    void loadNodesOnce()
+    void loadTeam(true)
+  },
+)
 
 onMounted(() => {
   void load()
@@ -612,17 +597,10 @@ onMounted(() => {
   scroller = root.value?.closest<HTMLElement>('.room-body') ?? null
   scroller?.addEventListener('scroll', onScroll, { passive: true })
   onScroll()
-  // RouteContent dispatches pages outside RouterView, so register the dirty
-  // guard on the global router while this page is mounted.
-  removeRouteGuard = router.beforeEach(async () => confirmDiscardIfDirty())
-  window.addEventListener('beforeunload', onBeforeUnload)
 })
 
 onBeforeUnmount(() => {
   scroller?.removeEventListener('scroll', onScroll)
-  removeRouteGuard?.()
-  removeRouteGuard = null
-  window.removeEventListener('beforeunload', onBeforeUnload)
 })
 </script>
 

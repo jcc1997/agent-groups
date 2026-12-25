@@ -7,8 +7,7 @@
    The 760px measure, 320px desktop discussion rail and the block rhythm are
    kept from the original whiteboard (app.css), then repaired for the newer
    room shell: the discussion rail follows the board height instead of a
-   fixed short card, and the mobile chat state fills the remaining viewport
-   with its composer in reach.
+   fixed short card.
    ========================================================================== */
 
 .board-workspace {
@@ -27,7 +26,6 @@
 }
 
 .room-inner:has(.board-workspace) { max-width: 1096px; }
-.mobile-board-composer { display: none; }
 
 .board-board-area {
   min-width: 0;
@@ -195,7 +193,7 @@
   }
 }
 
-/* --- Mobile: board / chat is a local switch, never a second tab bar ------- */
+/* --- Narrow viewports: board and chat stack in one column ----------------- */
 @media (max-width: 720px) {
   .board-workspace {
     min-height: 0;
@@ -208,19 +206,6 @@
   .board-blocks {
     max-width: none;
     padding-left: var(--space-5);
-  }
-
-  .board-workspace.mobile-chat .board-board-area {
-    display: none;
-  }
-
-  .board-workspace.mobile-chat .desktop-discussion {
-    display: flex !important;
-    position: static;
-    height: min(720px, calc(100dvh - 280px - env(safe-area-inset-bottom, 0px)));
-    min-height: 320px;
-    max-height: none;
-    margin-top: 0;
   }
 }
 

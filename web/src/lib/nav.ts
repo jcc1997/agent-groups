@@ -8,11 +8,9 @@ export interface NavItemDefinition {
   path: string
 }
 
-/** Primary navigation shared by the desktop sidebar and the mobile tabbar. */
+/** Primary navigation used by the desktop sidebar. */
 export const navItems: NavItemDefinition[] = [
-  { id: 'leaders', label: 'Leader', icon: 'leader', path: '/leaders' },
-  { id: 'acceptances', label: '待验收', icon: 'acceptance', path: '/acceptances' },
-  { id: 'meetings', label: '会议', icon: 'meetings', path: '/meetings' },
   { id: 'projects', label: '项目', icon: 'projects', path: '/projects' },
+  { id: 'leaders', label: '房间', icon: 'leader', path: '/rooms' },
   { id: 'settings', label: '设置', icon: 'settings', path: '/settings' },
 ]

@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Agent, AgentStatus, ChatMessage } from '../../src/api/types'
 import { buildLeaderViews, isArchivedAgent, messageViews, resolveActiveLeaderId } from '../../src/lib/leaderView'
 import DesktopLeaderIndex from '../../src/components/leader/DesktopLeaderIndex.vue'
-import MobileLeaderIndex from '../../src/components/leader/MobileLeaderIndex.vue'
 
 function makeAgent(id: string, role: string, statusRaw: string, status: AgentStatus = 'idle'): Agent {
   return {
@@ -103,17 +102,17 @@ describe('leader index archived toggle', () => {
     expect(wrapper.get('[data-testid="leader-archived"]').text()).toBe('已归档')
   })
 
-  it('mobile: renders the toggle in its "hide" state and archived badge', () => {
-    const wrapper = mount(MobileLeaderIndex, {
-      props: { ...baseProps(), showArchived: true },
-    })
+  it('desktop: renders the toggle in its "hide" state and archived badge', () => {
+    const wrapper = mountDesktop({ ...baseProps(), showArchived: true })
     expect(wrapper.get('[data-testid="leader-toggle-archived"]').text()).toBe('隐藏已归档')
     expect(wrapper.get('[data-testid="leader-archived"]').text()).toBe('已归档')
   })
 
   it('hides the toggle when there is nothing archived', () => {
-    const wrapper = mount(MobileLeaderIndex, {
-      props: { ...baseProps(), leaders: [buildLeaderViews([active])[0]], archivedCount: 0 },
+    const wrapper = mountDesktop({
+      ...baseProps(),
+      leaders: [buildLeaderViews([active])[0]],
+      archivedCount: 0,
     })
     expect(wrapper.find('[data-testid="leader-toggle-archived"]').exists()).toBe(false)
   })

@@ -8,6 +8,7 @@ import { useMeetingsStore } from './meetings'
 import { useNodesStore } from './nodes'
 import { useRoomsStore } from './rooms'
 import { useCoSStore } from './cos'
+import { useProjectsStore } from './projects'
 import { useSitesStore } from './sites'
 import { useUiStore } from './ui'
 import { useWorkingStore } from './working'
@@ -94,7 +95,16 @@ export const useEventsStore = defineStore('events', () => {
     const sites = useSitesStore()
     const meetings = useMeetingsStore()
     const cos = useCoSStore()
-    await Promise.allSettled([agents.load(true), sites.load(true), meetings.load(true), cos.load(true)])
+    const rooms = useRoomsStore()
+    const projects = useProjectsStore()
+    await Promise.allSettled([
+      agents.load(true),
+      sites.load(true),
+      meetings.load(true),
+      cos.load(true),
+      rooms.loadAllRooms(true),
+      projects.loadProjects(true),
+    ])
     // The stream may have dropped again while these REST loads were in flight;
     // their working=true snapshot must not leave a stale pill behind.
     if (status.value !== 'live') useWorkingStore().clearAll()
