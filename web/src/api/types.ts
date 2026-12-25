@@ -107,6 +107,8 @@ export interface Agent {
   /** Current assigned task summary/id, when the hub reports it. */
   currentTask?: string
   currentTaskId?: string
+  /** Most recent runtime/spawn failure message (AgentDetail projection). */
+  lastError?: string
   /** Agent's currently active room (room_enter), when reported. */
   activeRoomId?: string
   /** Execution node the agent is placed on (M6.3). */

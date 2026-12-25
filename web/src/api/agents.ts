@@ -227,6 +227,7 @@ function normalizeAgentBase(payload: unknown): Agent {
     leaderId: pickString(record, 'leaderId', 'leader_id'),
     currentTask: currentTaskOf(record),
     currentTaskId: pickString(record, 'currentTaskId', 'current_task_id'),
+    lastError: pickString(record, 'lastError', 'last_error') ?? undefined,
     activeRoomId: pickString(record, 'activeRoomId', 'active_room_id'),
     currentRoomId: pickString(record, 'currentRoomId', 'current_room_id', 'activeRoomId', 'active_room_id'),
     currentRoom: normalizeCurrentRoom(pick(record, 'currentRoom', 'current_room')),
