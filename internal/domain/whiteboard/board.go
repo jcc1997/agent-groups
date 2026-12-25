@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"agent-groups/internal/domain/shared"
 )
@@ -26,6 +27,7 @@ const (
 // by every ApplyOps call.
 const (
 	BadLineInvalidJSON    = "invalid_json"
+	BadLineInvalidUTF8    = "invalid_utf8"
 	BadLineMissingID      = "missing_id"
 	BadLineInvalidID      = "invalid_id"
 	BadLineDuplicateID    = "duplicate_id"
@@ -175,9 +177,15 @@ func badBoardLine(line string, lineNo int, kind, reason, nodeID, typ string) (No
 }
 
 func parseBoardLine(line string, lineNo int, seen map[string]bool) (Node, *BadLine) {
+	if !utf8.ValidString(line) {
+		return badBoardLine(line, lineNo, BadLineInvalidUTF8, "line contains invalid UTF-8 bytes", "", "")
+	}
 	trimmed := strings.TrimSpace(line)
 	if !strings.HasPrefix(trimmed, "{") {
 		return badBoardLine(line, lineNo, BadLineInvalidJSON, "line is not a JSON object", "", "")
+	}
+	if !validJSONSurrogates(trimmed) {
+		return badBoardLine(line, lineNo, BadLineInvalidJSON, "unpaired UTF-16 surrogate escape", "", "")
 	}
 	var raw struct {
 		ID   *string `json:"id"`
@@ -231,6 +239,75 @@ func parseBoardLine(line string, lineNo int, seen map[string]bool) (Node, *BadLi
 	}
 	seen[id] = true
 	return node, nil
+}
+
+// validJSONSurrogates reports whether every \uD800-\uDFFF escape inside JSON
+// string literals is a well-formed high+low surrogate pair. encoding/json
+// otherwise silently replaces lone surrogate escapes with U+FFFD.
+func validJSONSurrogates(s string) bool {
+	inString := false
+	for i := 0; i < len(s); i++ {
+		if !inString {
+			if s[i] == '"' {
+				inString = true
+			}
+			continue
+		}
+		switch s[i] {
+		case '"':
+			inString = false
+		case '\\':
+			if i+1 >= len(s) {
+				return true // malformed JSON; json.Unmarshal will reject it
+			}
+			if s[i+1] != 'u' {
+				i++ // skip the escaped character (e.g. \" or \\)
+				continue
+			}
+			r, ok := parseHex4(s, i+2)
+			if !ok {
+				return true // malformed \u escape; json.Unmarshal will reject it
+			}
+			i += 5 // index of the last hex digit
+			if r >= 0xD800 && r <= 0xDBFF {
+				next := i + 1
+				if next+1 >= len(s) || s[next] != '\\' || s[next+1] != 'u' {
+					return false
+				}
+				low, ok := parseHex4(s, next+2)
+				if !ok || low < 0xDC00 || low > 0xDFFF {
+					return false
+				}
+				i = next + 5
+			} else if r >= 0xDC00 && r <= 0xDFFF {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func parseHex4(s string, start int) (uint16, bool) {
+	if start < 0 || start+4 > len(s) {
+		return 0, false
+	}
+	var v uint16
+	for i := 0; i < 4; i++ {
+		c := s[start+i]
+		var digit uint16
+		switch {
+		case c >= '0' && c <= '9':
+			digit = uint16(c - '0')
+		case c >= 'a' && c <= 'f':
+			digit = uint16(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			digit = uint16(c-'A') + 10
+		default:
+			return 0, false
+		}
+		v = v<<4 | digit
+	}
+	return v, true
 }
 
 // SerializeBoard renders a document as canonical .board.jsonl: valid nodes are

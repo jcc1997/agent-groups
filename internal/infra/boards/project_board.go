@@ -66,11 +66,39 @@ func (s *boardLockSet) mutexFor(key string) *sync.Mutex {
 }
 
 func (s *Store) lockProjectBoard(abs string) *sync.Mutex {
-	key := filepath.Clean(abs)
-	if canonical, err := filepath.Abs(key); err == nil {
-		key = canonical
+	return s.boardLocks.mutexFor(projectBoardLockKey(abs))
+}
+
+// projectBoardLockKey returns the canonical lock key for one board path.
+// Symlinks are resolved through the deepest existing ancestor, then any
+// remaining (not yet created) path segments are appended. This makes aliases
+// such as knowledge/alias/x.board.jsonl and knowledge/real/x.board.jsonl map
+// to the same mutex whether the file or its parent directories exist yet.
+// The key is lower-cased so differently-cased paths cannot lock twice on a
+// case-insensitive volume (on a case-sensitive volume this only over-serializes
+// files whose names differ only by case).
+func projectBoardLockKey(abs string) string {
+	clean := filepath.Clean(abs)
+	if canonical, err := filepath.Abs(clean); err == nil {
+		clean = canonical
 	}
-	return s.boardLocks.mutexFor(key)
+	probe := clean
+	var tail []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(probe); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return strings.ToLower(filepath.Clean(resolved))
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			break
+		}
+		tail = append(tail, filepath.Base(probe))
+		probe = parent
+	}
+	return strings.ToLower(clean)
 }
 
 // projectBoardRoot returns <data>/projects/<projectId>/knowledge, sharing the

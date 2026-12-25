@@ -690,3 +690,228 @@ func TestProjectBoardAtomicWriteFailureLeavesNoTemp(t *testing.T) {
 		t.Fatalf("failed atomic write changed target: info=%v err=%v", info, err)
 	}
 }
+
+func TestProjectBoardLockKeyCanonicalizesAliases(t *testing.T) {
+	dataDir := t.TempDir()
+	root := filepath.Join(dataDir, "projects", "proj", "knowledge")
+	realDir := filepath.Join(root, "real")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatalf("mkdir real dir: %v", err)
+	}
+	if err := os.Symlink("real", filepath.Join(root, "alias")); err != nil {
+		t.Fatalf("symlink alias dir: %v", err)
+	}
+	realFile := filepath.Join(realDir, "x.board.jsonl")
+
+	if got, want := projectBoardLockKey(filepath.Join(root, "alias", "x.board.jsonl")), projectBoardLockKey(realFile); got != want {
+		t.Fatalf("dir alias key = %q, want real key %q", got, want)
+	}
+	if got, want := projectBoardLockKey(filepath.Join(root, "alias", "not-yet.board.jsonl")), projectBoardLockKey(filepath.Join(realDir, "not-yet.board.jsonl")); got != want {
+		t.Fatalf("missing-file alias key = %q, want real key %q", got, want)
+	}
+	if got, want := projectBoardLockKey(filepath.Join(realDir, ".", "x.board.jsonl")), projectBoardLockKey(realFile); got != want {
+		t.Fatalf("relative spelling key = %q, want %q", got, want)
+	}
+	if got, want := projectBoardLockKey(filepath.Join(realDir, "X.BOARD.JSONL")), projectBoardLockKey(realFile); got != want {
+		t.Fatalf("case-variant key = %q, want %q", got, want)
+	}
+	if got, want := projectBoardLockKey(filepath.Join(realDir, "y.board.jsonl")), projectBoardLockKey(realFile); got == want {
+		t.Fatalf("different files share lock key %q", got)
+	}
+	if err := os.WriteFile(realFile, []byte("x\n"), 0o600); err != nil {
+		t.Fatalf("write real file: %v", err)
+	}
+	if err := os.Symlink("x.board.jsonl", filepath.Join(realDir, "link.board.jsonl")); err != nil {
+		t.Fatalf("symlink file: %v", err)
+	}
+	if got, want := projectBoardLockKey(filepath.Join(realDir, "link.board.jsonl")), projectBoardLockKey(realFile); got != want {
+		t.Fatalf("file symlink key = %q, want %q", got, want)
+	}
+}
+
+func TestProjectBoardConcurrentAliasPathsShareLock(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store := New(dataDir)
+	root := filepath.Join(dataDir, "projects", "proj", "knowledge")
+	realDir := filepath.Join(root, "real")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatalf("mkdir real dir: %v", err)
+	}
+	if err := os.Symlink("real", filepath.Join(root, "alias")); err != nil {
+		t.Fatalf("symlink alias dir: %v", err)
+	}
+
+	// Concurrent same-rev updates through an in-root symlink alias and its
+	// real path must share one lock: exactly one succeeds, the other conflicts.
+	for round := 0; round < 3; round++ {
+		realRel := fmt.Sprintf("real/review-%d.board.jsonl", round)
+		aliasRel := fmt.Sprintf("alias/review-%d.board.jsonl", round)
+		created, err := store.ApplyProjectBoardOps(ctx, "proj", realRel, []whiteboard.Op{
+			{Op: "insert", Type: whiteboard.TypeMarkdown, Text: "start"},
+		})
+		if err != nil {
+			t.Fatalf("round %d seed: %v", round, err)
+		}
+		id := created.Nodes()[0].ID
+		viaAlias, err := store.ReadProjectBoard(ctx, "proj", aliasRel)
+		if err != nil || !viaAlias.Exists || len(viaAlias.Nodes()) != 1 || viaAlias.Nodes()[0].ID != id {
+			t.Fatalf("round %d alias read = %+v err=%v", round, viaAlias, err)
+		}
+
+		rels := []string{aliasRel, realRel}
+		texts := []string{"alias-edit", "real-edit"}
+		errs := make([]error, 2)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := 0; i < 2; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				<-start
+				_, errs[i] = store.ApplyProjectBoardOps(ctx, "proj", rels[i], []whiteboard.Op{
+					{Op: "update", ID: id, Rev: 1, Text: texts[i]},
+				})
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+
+		var successes, conflicts int
+		var winnerText string
+		for i, err := range errs {
+			if err == nil {
+				successes++
+				winnerText = texts[i]
+				continue
+			}
+			requireBoardCode(t, err, shared.CodeConflict)
+			actual, ok := whiteboard.ConflictActual(err)
+			if !ok || actual.ID != id || actual.Rev != 2 {
+				t.Fatalf("round %d conflict actual = %+v ok=%v err=%v", round, actual, ok, err)
+			}
+			conflicts++
+		}
+		if successes != 1 || conflicts != 1 {
+			t.Fatalf("round %d alias/real update: successes=%d conflicts=%d errs=%v", round, successes, conflicts, errs)
+		}
+		for _, rel := range rels {
+			final, err := store.ReadProjectBoard(ctx, "proj", rel)
+			if err != nil {
+				t.Fatalf("round %d read %s: %v", round, rel, err)
+			}
+			nodes := final.Nodes()
+			if len(nodes) != 1 || nodes[0].ID != id || nodes[0].Rev != 2 || nodes[0].Text != winnerText {
+				t.Fatalf("round %d final via %s = %+v, winner %q", round, rel, nodes, winnerText)
+			}
+		}
+	}
+
+	// Concurrent inserts creating a missing file through alias and real paths
+	// must share the lock (including the nonexistent-parent canonicalization)
+	// so no insert is lost.
+	const n = 6
+	errs := make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			rel := "real/new.board.jsonl"
+			if i%2 == 1 {
+				rel = "alias/new.board.jsonl"
+			}
+			_, errs[i] = store.ApplyProjectBoardOps(ctx, "proj", rel, []whiteboard.Op{
+				{Op: "insert", Type: whiteboard.TypeMarkdown, Text: fmt.Sprintf("new-%02d", i)},
+			})
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("alias/real insert %d failed: %v", i, err)
+		}
+	}
+	for _, rel := range []string{"real/new.board.jsonl", "alias/new.board.jsonl"} {
+		final, err := store.ReadProjectBoard(ctx, "proj", rel)
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		nodes := final.Nodes()
+		if len(nodes) != n {
+			t.Fatalf("via %s nodes = %d, want %d: %+v", rel, len(nodes), n, nodes)
+		}
+		texts := map[string]bool{}
+		ids := map[string]bool{}
+		for _, node := range nodes {
+			texts[node.Text] = true
+			if ids[node.ID] {
+				t.Fatalf("duplicate node id %q", node.ID)
+			}
+			ids[node.ID] = true
+		}
+		for i := 0; i < n; i++ {
+			if !texts[fmt.Sprintf("new-%02d", i)] {
+				t.Fatalf("via %s lost insert new-%02d; texts=%v", rel, i, texts)
+			}
+		}
+	}
+
+	// On case-insensitive volumes, paths differing only by case also refer to
+	// one physical file and must share the lock.
+	probe := filepath.Join(realDir, "CaseProbe.board.jsonl")
+	if err := os.WriteFile(probe, []byte("probe"), 0o600); err != nil {
+		t.Fatalf("write case probe: %v", err)
+	}
+	_, caseErr := os.Stat(filepath.Join(realDir, "caseprobe.board.jsonl"))
+	_ = os.Remove(probe)
+	if caseErr == nil {
+		upperRel := "real/CaseX.board.jsonl"
+		lowerRel := "real/casex.board.jsonl"
+		created, err := store.ApplyProjectBoardOps(ctx, "proj", upperRel, []whiteboard.Op{
+			{Op: "insert", Type: whiteboard.TypeMarkdown, Text: "case-start"},
+		})
+		if err != nil {
+			t.Fatalf("case seed: %v", err)
+		}
+		id := created.Nodes()[0].ID
+		texts := []string{"case-upper", "case-lower"}
+		rels := []string{upperRel, lowerRel}
+		cerrs := make([]error, 2)
+		cstart := make(chan struct{})
+		var cwg sync.WaitGroup
+		for i := 0; i < 2; i++ {
+			cwg.Add(1)
+			go func(i int) {
+				defer cwg.Done()
+				<-cstart
+				_, cerrs[i] = store.ApplyProjectBoardOps(ctx, "proj", rels[i], []whiteboard.Op{
+					{Op: "update", ID: id, Rev: 1, Text: texts[i]},
+				})
+			}(i)
+		}
+		close(cstart)
+		cwg.Wait()
+		var successes, conflicts int
+		var winner string
+		for i, err := range cerrs {
+			if err == nil {
+				successes++
+				winner = texts[i]
+				continue
+			}
+			requireBoardCode(t, err, shared.CodeConflict)
+			conflicts++
+		}
+		if successes != 1 || conflicts != 1 {
+			t.Fatalf("case variant update: successes=%d conflicts=%d errs=%v", successes, conflicts, cerrs)
+		}
+		final, err := store.ReadProjectBoard(ctx, "proj", upperRel)
+		if err != nil || len(final.Nodes()) != 1 || final.Nodes()[0].Rev != 2 || final.Nodes()[0].Text != winner {
+			t.Fatalf("case variant final = %+v err=%v winner=%q", final, err, winner)
+		}
+	}
+}

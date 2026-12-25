@@ -1,6 +1,7 @@
 package whiteboard
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"strings"
@@ -839,4 +840,87 @@ raw-secret-bad-line
 	if got := ExtractText(nil); got != "" {
 		t.Fatalf("ExtractText(nil) = %q", got)
 	}
+}
+
+func TestBoardParseRejectsInvalidUTF8AndUnpairedSurrogates(t *testing.T) {
+	t.Run("invalid utf8 bytes preserved", func(t *testing.T) {
+		invalidLine := append([]byte(`{"id":"n1a0","rev":1,"type":"markdown","text":"bad`), 0xff)
+		invalidLine = append(invalidLine, []byte(`byte"}`)...)
+		goodLine := []byte(`{"id":"n2b4","rev":1,"type":"markdown","text":"good"}`)
+		raw := bytes.Join([][]byte{invalidLine, goodLine}, []byte("\n"))
+		raw = append(raw, '\n')
+
+		doc := ParseBoard(raw)
+		nodes := doc.Nodes()
+		if len(nodes) != 1 || nodes[0].ID != "n2b4" || nodes[0].Text != "good" {
+			t.Fatalf("nodes = %+v, want only n2b4", nodes)
+		}
+		bad := doc.BadLines()
+		if len(bad) != 1 || bad[0].Line != 1 || bad[0].Kind != BadLineInvalidUTF8 {
+			t.Fatalf("bad lines = %+v, want one invalid_utf8 at line 1", bad)
+		}
+		if !bytes.Equal([]byte(bad[0].Raw), invalidLine) {
+			t.Fatalf("bad raw = %q, want original bytes %q", []byte(bad[0].Raw), invalidLine)
+		}
+		out := SerializeBoard(doc)
+		if !bytes.Equal(out, raw) {
+			t.Fatalf("serialize changed invalid line bytes:\n%q\nwant:\n%q", out, raw)
+		}
+		if bytes.Contains(out, []byte("\uFFFD")) {
+			t.Fatalf("serialize replaced invalid byte with U+FFFD: %q", out)
+		}
+		again := ParseBoard(out)
+		if len(again.Nodes()) != 1 || len(again.BadLines()) != 1 || !bytes.Equal(SerializeBoard(again), raw) {
+			t.Fatalf("reparse not stable: nodes=%+v bad=%+v", again.Nodes(), again.BadLines())
+		}
+	})
+
+	t.Run("unpaired surrogate escapes preserved", func(t *testing.T) {
+		lines := []string{
+			`{"id":"n3c8","rev":1,"type":"markdown","text":"high \uD800 alone"}`,
+			`{"id":"n4d5","rev":1,"type":"markdown","text":"low \uDC00 alone"}`,
+			`{"id":"n5e6","rev":1,"type":"markdown","text":"high \uD800 then \u0041"}`,
+			`{"id":"n6f7","rev":1,"type":"markdown","text":"ok \uD83D\uDE00 pair"}`,
+			`{"id":"n7a8","rev":1,"type":"markdown","text":"literal \\uD800 not escape"}`,
+		}
+		raw := strings.Join(lines, "\n") + "\n"
+		doc := ParseBoard([]byte(raw))
+		nodes := doc.Nodes()
+		if len(nodes) != 2 {
+			t.Fatalf("nodes = %+v, want only valid pair + escaped backslash nodes", nodes)
+		}
+		if nodes[0].ID != "n6f7" || nodes[0].Text != "ok 😀 pair" {
+			t.Fatalf("surrogate pair node = %+v", nodes[0])
+		}
+		if nodes[1].ID != "n7a8" || nodes[1].Text != `literal \uD800 not escape` {
+			t.Fatalf("escaped backslash node = %+v", nodes[1])
+		}
+		bad := doc.BadLines()
+		if len(bad) != 3 {
+			t.Fatalf("bad lines = %+v, want 3", bad)
+		}
+		for i, wantLine := range []int{1, 2, 3} {
+			if bad[i].Line != wantLine || bad[i].Kind != BadLineInvalidJSON || bad[i].Raw != lines[wantLine-1] {
+				t.Fatalf("bad[%d] = %+v, want line %d raw %q", i, bad[i], wantLine, lines[wantLine-1])
+			}
+		}
+		out := SerializeBoard(doc)
+		for _, badRaw := range lines[:3] {
+			if !strings.Contains(string(out), badRaw+"\n") {
+				t.Fatalf("serialized output lost bad line %q:\n%s", badRaw, out)
+			}
+		}
+		if strings.Contains(string(out), "\uFFFD") {
+			t.Fatalf("serialized output contains replacement char: %q", out)
+		}
+		for _, id := range []string{"n3c8", "n4d5", "n5e6"} {
+			if _, ok := doc.NodeByID(id); ok {
+				t.Fatalf("bad-line id %s appeared as a node", id)
+			}
+		}
+		again := ParseBoard(out)
+		if len(again.Nodes()) != 2 || len(again.BadLines()) != 3 || !bytes.Equal(SerializeBoard(again), out) {
+			t.Fatalf("surrogate reparse not stable: nodes=%+v bad=%+v", again.Nodes(), again.BadLines())
+		}
+	})
 }
