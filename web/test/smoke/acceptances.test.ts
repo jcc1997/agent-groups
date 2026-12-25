@@ -336,19 +336,23 @@ describe('H1 acceptance queue (Boss 待验收)', () => {
     confirmWrapper.unmount()
   })
 
-  it('shared nav exposes 待验收 and legacy acceptance URLs resolve to the direct Leader room', () => {
-    expect(navItems).toContainEqual({ id: 'acceptances', label: '待验收', icon: 'acceptance', path: '/acceptances' })
-    const route = viewRouteFromRouter({ name: 'acceptances', params: {}, query: {} })
-    expect(route).toEqual({ name: 'acceptances' })
-    expect(routePath(route)).toBe('/acceptances')
-    expect(routeMeta(route).section).toBe('acceptances')
+  it('shared nav lists only projects, rooms and settings; room routes map legacy acceptance to the direct room', () => {
+    expect(navItems).toEqual([
+      { id: 'projects', label: '项目', icon: 'projects', path: '/projects' },
+      { id: 'leaders', label: '房间', icon: 'leader', path: '/rooms' },
+      { id: 'settings', label: '设置', icon: 'settings', path: '/settings' },
+    ])
+    const route = viewRouteFromRouter({ name: 'leaders', params: {}, query: {} })
+    expect(route).toEqual({ name: 'leaders' })
+    expect(routePath(route)).toBe('/rooms')
+    expect(routeMeta(route).section).toBe('leaders')
     expect(routeMeta(route).view).toBe('root')
 
-    const legacy = viewRouteFromRouter({ name: 'leader-acceptance', params: { leaderId: 'leader-a' }, query: { room: 'room_x' } })
-    expect(legacy).toEqual({ name: 'leader', leaderId: 'leader-a', room: 'direct' })
-    expect(routePath(legacy)).toBe('/leaders/leader-a/direct')
+    const room = viewRouteFromRouter({ name: 'leader', params: { room: 'leader-a' }, query: {} })
+    expect(room).toEqual({ name: 'leader', leaderId: 'leader-a', room: 'direct' })
+    expect(routePath(room)).toBe('/rooms/leader-a')
     // Even a stale route-shaped acceptance room only maps to the direct room.
-    expect(routePath({ name: 'leader', leaderId: 'leader-a', room: 'acceptance' })).toBe('/leaders/leader-a/direct')
+    expect(routePath({ name: 'leader', leaderId: 'leader-a', room: 'acceptance' })).toBe('/rooms/leader-a')
     // The Leader workspace exposes no acceptance tab even when legacy data has one.
     const withAcceptance = { id: 'leader-a', acceptance: { summary: 'old' } } as unknown as Leader
     expect(roomsForLeader(withAcceptance)).toEqual(['direct'])

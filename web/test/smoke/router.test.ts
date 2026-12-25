@@ -1,50 +1,208 @@
+import { mount } from '@vue/test-utils'
+import type { RouteLocationNormalized, RouteLocationNormalizedLoaded } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Room } from '../../src/api/types'
-import { getRoom } from '../../src/api/rooms'
-import router from '../../src/router'
+import RouteContent from '../../src/components/RouteContent.vue'
+import router, { routeMeta, routePath, scrollBehavior, viewRouteFromRouter } from '../../src/router'
 
-vi.mock('../../src/api/rooms', () => ({ getRoom: vi.fn() }))
-
-const getRoomMock = vi.mocked(getRoom)
-
-function acceptanceRoom(overrides: Partial<Room> = {}): Room {
-  return {
-    id: 'room-a',
-    kind: 'acceptance',
-    status: 'open',
-    latestSeq: 0,
-    members: ['boss', 'leader-a'],
-    ...overrides,
-  }
+function currentView() {
+  return viewRouteFromRouter(router.currentRoute.value)
 }
 
-// The old acceptance-room links are pure redirects now. Their query may carry
-// the one-time `?token=` from an access URL: losing it strands the boss on the
-// login page, so every redirect hop must keep it.
-describe('legacy room redirects keep the query string', () => {
+describe('page frame routes', () => {
   beforeEach(async () => {
-    getRoomMock.mockReset()
-    await router.replace('/leaders')
+    await router.replace('/rooms')
   })
 
-  it('keeps the one-time token when a legacy acceptance room resolves to its Leader', async () => {
-    getRoomMock.mockResolvedValue(acceptanceRoom({ agentId: 'leader-a' }))
-    await router.push('/rooms/acceptance/room-a?token=abc123&from=bookmark')
-    expect(router.currentRoute.value.path).toBe('/leaders/leader-a/direct')
+  it('resolves /projects to the projects page', async () => {
+    await router.push('/projects')
+    expect(router.currentRoute.value.name).toBe('projects')
+    expect(currentView()).toEqual({ name: 'projects' })
+  })
+
+  it('resolves /projects/:id/issues to the existing project page', async () => {
+    await router.push('/projects/proj-1/issues')
+    expect(router.currentRoute.value.name).toBe('project')
+    expect(currentView()).toEqual({ name: 'project', projectId: 'proj-1' })
+  })
+
+  it('resolves /projects/:id/issues/:issueId and keeps its hash across a refresh', async () => {
+    await router.push('/projects/proj-1/issues/iss-1#task-31')
+    expect(router.currentRoute.value.name).toBe('project-issue')
+    expect(router.currentRoute.value.hash).toBe('#task-31')
+    expect(currentView()).toEqual({
+      name: 'project-issue',
+      projectId: 'proj-1',
+      issueId: 'iss-1',
+    })
+
+    await router.replace(router.currentRoute.value.fullPath)
+    expect(router.currentRoute.value.hash).toBe('#task-31')
+    expect(currentView()).toEqual({
+      name: 'project-issue',
+      projectId: 'proj-1',
+      issueId: 'iss-1',
+    })
+  })
+
+  it('resolves /projects/:id/playbook to the placeholder route', async () => {
+    await router.push('/projects/proj-1/playbook#frame')
+    expect(router.currentRoute.value.name).toBe('project-playbook')
+    expect(router.currentRoute.value.hash).toBe('#frame')
+    expect(currentView()).toEqual({ name: 'project-playbook', projectId: 'proj-1' })
+  })
+
+  it('renders the PageStub placeholder for project-playbook', () => {
+    const wrapper = mount(RouteContent, {
+      props: {
+        route: { name: 'project-playbook', projectId: 'proj-1' },
+        mobile: false,
+        onNavigate: vi.fn(),
+      },
+    })
+    expect(wrapper.get('[data-testid="page-stub"]').text()).toContain('Playbook')
+  })
+
+  it('resolves /projects/:id/docs/... and joins the path segments into fileId', async () => {
+    await router.push('/projects/proj-1/docs/docs/guide.md#intro')
+    expect(router.currentRoute.value.name).toBe('project-knowledge')
+    expect(router.currentRoute.value.hash).toBe('#intro')
+    expect(currentView()).toEqual({
+      name: 'project-knowledge',
+      projectId: 'proj-1',
+      fileId: 'docs/guide.md',
+    })
+
+    await router.push('/projects/proj-1/docs')
+    expect(currentView()).toEqual({
+      name: 'project-knowledge',
+      projectId: 'proj-1',
+      fileId: '',
+    })
+  })
+
+  it('resolves /agents/:agent to LeaderConfig with the temporary leaderId mapping', async () => {
+    await router.push('/agents/leader-a#model')
+    expect(router.currentRoute.value.name).toBe('leader-config')
+    expect(router.currentRoute.value.hash).toBe('#model')
+    expect(currentView()).toEqual({ name: 'leader-config', leaderId: 'leader-a' })
+  })
+
+  it('resolves /rooms and /rooms/:room to the existing Leader pages', async () => {
+    await router.push('/rooms')
+    expect(router.currentRoute.value.name).toBe('leaders')
+    expect(currentView()).toEqual({ name: 'leaders' })
+
+    await router.push('/rooms/room-1#msg-abc')
+    expect(router.currentRoute.value.name).toBe('leader')
+    expect(router.currentRoute.value.hash).toBe('#msg-abc')
+    expect(currentView()).toEqual({ name: 'leader', leaderId: 'room-1', room: 'direct' })
+  })
+
+  it('resolves /settings and /settings/:section', async () => {
+    await router.push('/settings')
+    expect(router.currentRoute.value.name).toBe('settings')
+    expect(currentView()).toEqual({ name: 'settings', section: undefined })
+
+    await router.push('/settings/cos')
+    expect(currentView()).toEqual({ name: 'settings', section: 'cos' })
+  })
+
+  it('keeps /setup and the temporary /projects/:id/settings route', async () => {
+    await router.push('/setup')
+    expect(router.currentRoute.value.name).toBe('setup')
+
+    await router.push('/projects/proj-1/settings')
+    expect(router.currentRoute.value.name).toBe('project-settings')
+    expect(currentView()).toEqual({ name: 'project-settings', projectId: 'proj-1' })
+  })
+
+  it('redirects / to /rooms keeping the query and hash', async () => {
+    await router.push('/?token=abc123&from=bookmark#frame')
+    expect(router.currentRoute.value.path).toBe('/rooms')
     expect(router.currentRoute.value.query).toEqual({ token: 'abc123', from: 'bookmark' })
+    expect(router.currentRoute.value.hash).toBe('#frame')
   })
 
-  it('keeps the one-time token when the legacy acceptance room cannot be read', async () => {
-    getRoomMock.mockRejectedValue(new Error('NOT_FOUND'))
-    await router.push('/rooms/acceptance/room-missing?token=def456')
-    expect(router.currentRoute.value.path).toBe('/leaders')
-    expect(router.currentRoute.value.query).toEqual({ token: 'def456' })
+  it('redirects unknown and removed old addresses to /rooms', async () => {
+    for (const path of [
+      '/nope',
+      '/leaders',
+      '/leaders/leader-a/direct',
+      '/leaders/leader-a/acceptance',
+      '/leaders/leader-a/config',
+      '/acceptances',
+      '/cos',
+      '/meetings',
+      '/meetings/m-1',
+      '/meetings/m-1/chat',
+      '/rooms/acceptance/room-a',
+      '/rooms/meeting/m-1',
+      '/projects/proj-1',
+      '/projects/proj-1/knowledge/docs%2Fguide.md',
+      '/projects/proj-1/board/iss-1',
+    ]) {
+      await router.push(path)
+      expect(router.currentRoute.value.path, path).toBe('/rooms')
+    }
   })
 
-  it('keeps the one-time token on deeper legacy acceptance links', async () => {
-    await router.push('/rooms/acceptance/room-a/messages?token=ghi789')
-    expect(router.currentRoute.value.path).toBe('/leaders')
-    expect(router.currentRoute.value.query).toEqual({ token: 'ghi789' })
-    expect(getRoomMock).not.toHaveBeenCalled()
+  it('keeps the query when an old address lands on /rooms', async () => {
+    await router.push('/rooms/acceptance/room-a?token=def456&from=bookmark')
+    expect(router.currentRoute.value.path).toBe('/rooms')
+    expect(router.currentRoute.value.query).toEqual({ token: 'def456', from: 'bookmark' })
+  })
+})
+
+describe('route helpers use the new URLs', () => {
+  it('builds every new URL from a Route', () => {
+    expect(routePath({ name: 'leaders' })).toBe('/rooms')
+    expect(routePath({ name: 'leader', leaderId: 'room-1', room: 'direct' })).toBe('/rooms/room-1')
+    expect(routePath({ name: 'leader-config', leaderId: 'leader-a' })).toBe('/agents/leader-a')
+    expect(routePath({ name: 'projects' })).toBe('/projects')
+    expect(routePath({ name: 'project', projectId: 'proj-1' })).toBe('/projects/proj-1/issues')
+    expect(routePath({ name: 'project-playbook', projectId: 'proj-1' })).toBe(
+      '/projects/proj-1/playbook',
+    )
+    expect(routePath({ name: 'project-settings', projectId: 'proj-1' })).toBe(
+      '/projects/proj-1/settings',
+    )
+    expect(
+      routePath({ name: 'project-knowledge', projectId: 'proj-1', fileId: 'docs/guide.md' }),
+    ).toBe('/projects/proj-1/docs/docs/guide.md')
+    expect(routePath({ name: 'project-knowledge', projectId: 'proj-1', fileId: '' })).toBe(
+      '/projects/proj-1/docs',
+    )
+    expect(
+      routePath({ name: 'project-issue', projectId: 'proj-1', issueId: 'iss-1' }),
+    ).toBe('/projects/proj-1/issues/iss-1')
+    expect(routePath({ name: 'settings', section: 'cos' })).toBe('/settings/cos')
+  })
+
+  it('points every backPath at the new addresses', () => {
+    expect(routeMeta({ name: 'leader', leaderId: 'room-1', room: 'direct' }).backPath).toBe('/rooms')
+    expect(routeMeta({ name: 'leader-config', leaderId: 'leader-a' }).backPath).toBe('/rooms/leader-a')
+    expect(routeMeta({ name: 'project', projectId: 'proj-1' }).backPath).toBe('/projects')
+    for (const route of [
+      { name: 'project-settings' as const, projectId: 'proj-1' },
+      { name: 'project-knowledge' as const, projectId: 'proj-1', fileId: 'docs/guide.md' },
+      { name: 'project-issue' as const, projectId: 'proj-1', issueId: 'iss-1' },
+      { name: 'project-playbook' as const, projectId: 'proj-1' },
+    ]) {
+      expect(routeMeta(route).backPath).toBe('/projects/proj-1/issues')
+    }
+  })
+
+  it('scrolls to an existing hash target and falls back to the top otherwise', () => {
+    const to = (hash: string) => ({ hash }) as unknown as RouteLocationNormalized
+    const from = {} as unknown as RouteLocationNormalizedLoaded
+
+    expect(scrollBehavior(to(''), from, null)).toEqual({ top: 0 })
+    expect(scrollBehavior(to('#frame'), from, null)).toEqual({ top: 0 })
+
+    const target = document.createElement('div')
+    target.id = 'frame'
+    document.body.appendChild(target)
+    expect(scrollBehavior(to('#frame'), from, null)).toEqual({ el: '#frame' })
+    expect(scrollBehavior(to('#task-31'), from, null)).toEqual({ top: 0 })
   })
 })

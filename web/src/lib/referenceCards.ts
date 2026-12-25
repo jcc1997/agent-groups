@@ -174,7 +174,8 @@ export function boardReferenceTarget(
 /** Knowledge route; only the project root has a reader in this web app. */
 export function knowledgeReferencePath(card: KnowledgeReference): string | undefined {
   if (card.root !== 'project' || !card.projectId) return undefined
-  return `/projects/${encodeURIComponent(card.projectId)}/knowledge/${encodeURIComponent(card.path)}`
+  const filePath = card.path.split('/').filter(Boolean).map(encodeURIComponent).join('/')
+  return `/projects/${encodeURIComponent(card.projectId)}/docs/${filePath}`
 }
 
 /** Attachment download URL (fetched with the bearer token, never a bare link). */
@@ -208,7 +209,8 @@ function splitLink(value: string): { path: string; query: URLSearchParams } | nu
  * Supported:
  * - /projects/{projectId}/issues/{issueId}?view=board[&page=&block=]
  * - /projects/{projectId}/board/{issueId} (legacy board link)
- * - /projects/{projectId}/knowledge/{path}
+ * - /projects/{projectId}/docs/{path}
+ * - /projects/{projectId}/knowledge/{path} (legacy knowledge link)
  * - /api/v1/images/{id}
  */
 export function parseReferenceLink(value: string): ReferenceCard | undefined {
@@ -234,7 +236,7 @@ export function parseReferenceLink(value: string): ReferenceCard | undefined {
   if (segments[0] !== 'projects' || !segments[1]) return undefined
   const projectId = segments[1]
 
-  if (segments[2] === 'knowledge' && segments.length >= 4) {
+  if ((segments[2] === 'docs' || segments[2] === 'knowledge') && segments.length >= 4) {
     return { kind: 'knowledge', root: 'project', projectId, path: segments.slice(3).join('/') }
   }
 

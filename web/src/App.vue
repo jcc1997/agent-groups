@@ -215,9 +215,9 @@ function applyRouteGate(): void {
   const completed = onboardingCompleted.value
   const needs = needsCoS.value
   // Existing instance without a cos: never re-run onboarding. Land on
-  // /leaders (one-time CoS entry) even when opened directly on /setup.
+  // /rooms (one-time CoS entry) even when opened directly on /setup.
   if (needs) {
-    if (routerRoute.name === 'setup') void router.replace('/leaders')
+    if (routerRoute.name === 'setup') void router.replace('/rooms')
     return
   }
   // Only a genuinely un-onboarded instance goes to /setup. `undefined` (old
@@ -227,7 +227,7 @@ function applyRouteGate(): void {
     return
   }
   if (completed === true && routerRoute.name === 'setup') {
-    void router.replace('/leaders')
+    void router.replace('/rooms')
   }
 }
 
@@ -237,7 +237,7 @@ watch(
     if (session.phase !== 'ready') return
     applyRouteGate()
     const needs = needsCoS.value
-    // Existing instance missing a cos → land on /leaders and load shell
+    // Existing instance missing a cos → land on /rooms and load shell
     // data (agents may be empty) so C's "创建 CoS" entry is visible.
     if (needs) {
       void ensureShellData()

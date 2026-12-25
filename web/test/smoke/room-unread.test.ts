@@ -136,13 +136,13 @@ describe('unread indicators', () => {
       props: { active: 'leaders', onNavigate: vi.fn(), unread: { leaders: true } },
     })
     expect(globalNav.find('[data-testid="nav-leaders-unread"]').exists()).toBe(true)
-    expect(globalNav.find('[data-testid="nav-meetings-unread"]').exists()).toBe(false)
+    expect(globalNav.find('[data-testid="nav-projects-unread"]').exists()).toBe(false)
 
     const tabbar = mount(MobileTabbar, {
-      props: { active: 'meetings', onNavigate: vi.fn(), unread: { meetings: true } },
+      props: { active: 'projects', onNavigate: vi.fn(), unread: { leaders: true } },
     })
-    expect(tabbar.find('[data-testid="nav-meetings-unread"]').exists()).toBe(true)
-    expect(tabbar.find('[data-testid="nav-leaders-unread"]').exists()).toBe(false)
+    expect(tabbar.find('[data-testid="nav-leaders-unread"]').exists()).toBe(true)
+    expect(tabbar.find('[data-testid="nav-projects-unread"]').exists()).toBe(false)
   })
 
   it('RoomTabs shows unread on non-active rooms only', () => {
