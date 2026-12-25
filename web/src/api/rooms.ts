@@ -10,6 +10,9 @@ import type {
   MessageContentObject,
   Room,
   RoomKind,
+  RoomLatestMessage,
+  RoomMember,
+  RoomMemberLike,
   SendMessageInput,
 } from './types'
 
@@ -26,8 +29,8 @@ function normalizeRoomKind(raw: string): RoomKind {
   return kind
 }
 
-function normalizeMembers(record: Record<string, unknown>): string[] {
-  const members: string[] = []
+function normalizeMembers(record: Record<string, unknown>): RoomMemberLike[] {
+  const members: RoomMemberLike[] = []
   for (const item of listOf(record, 'members', 'participants')) {
     if (typeof item === 'string') {
       members.push(item)
@@ -35,21 +38,74 @@ function normalizeMembers(record: Record<string, unknown>): string[] {
     }
     const member = asRecord(item)
     const agentId = pickString(member, 'agentId', 'agent_id')
-    const role = (pickString(member, 'role') ?? '').toLowerCase()
-    if (agentId) {
-      members.push(agentId)
-      continue
-    }
-    // M7 room members are rows: boss has no agentId (member id is "boss"),
-    // other roles carry agentId. Legacy payloads only had ids.
-    if (role === 'boss') {
-      members.push('boss')
-      continue
-    }
+    const role = pickString(member, 'role')
+    const roleLower = (role ?? '').toLowerCase()
     const id = pickString(member, 'id', 'memberId', 'member_id')
-    if (id && (role === 'leader' || role === 'niuma' || role === 'cos')) members.push(id)
+    // M7/T7 room members are rows: keep id/agentId/role/displayName so the UI
+    // can derive the Leader and @ candidates. Legacy payloads only had ids.
+    if (agentId || id || role) {
+      const displayName = pickString(member, 'displayName', 'display_name', 'name')
+      const roomId = pickString(member, 'roomId', 'room_id')
+      const joinedAt = pickString(member, 'joinedAt', 'joined_at')
+      const row: RoomMember = {
+        ...(id ? { id } : {}),
+        ...(roomId ? { roomId } : {}),
+        ...(agentId ? { agentId } : {}),
+        ...(role ? { role } : {}),
+        ...(displayName ? { displayName } : {}),
+        ...(joinedAt ? { joinedAt } : {}),
+      }
+      // Boss rows have no agentId; keep them so members is complete, and legacy
+      // `members.includes('boss')` checks can use the helper.
+      if (roleLower === 'boss') members.push({ ...row, id: row.id ?? 'boss' })
+      else if (agentId || (id && (roleLower === 'leader' || roleLower === 'niuma' || roleLower === 'cos'))) members.push(row)
+    } else {
+      const fallbackId = pickString(member, 'memberId', 'member_id')
+      if (fallbackId) members.push(fallbackId)
+    }
   }
   return members
+}
+
+/** Agent id (or legacy string id) for a room member row. */
+export function roomMemberId(member: RoomMemberLike): string {
+  if (typeof member === 'string') return member
+  const role = (member.role ?? '').toLowerCase()
+  if (role === 'boss' && !member.agentId) return member.id ?? 'boss'
+  if (member.agentId) return member.agentId
+  return member.id ?? ''
+}
+
+export function roomMemberRole(member: RoomMemberLike): string {
+  return typeof member === 'string' ? '' : (member.role ?? '').toLowerCase()
+}
+
+export function roomMemberDisplayName(member: RoomMemberLike): string {
+  return typeof member === 'string' ? '' : (member.displayName ?? '')
+}
+
+export function roomMemberIds(room: Pick<Room, 'members'> | undefined): string[] {
+  return (room?.members ?? []).map(roomMemberId).filter(Boolean)
+}
+
+function normalizeRoomLatestMessage(raw: unknown): RoomLatestMessage | undefined {
+  if (raw === null || raw === undefined) return undefined
+  if (typeof raw !== 'object') return undefined
+  const record = asRecord(raw)
+  const id = pickString(record, 'id', 'messageId', 'message_id', 'msgId', 'msg_id')
+  const seq = pickNumber(record, 'seq', 'sequence', 'order')
+  if (!id && seq === undefined && !pickString(record, 'text', 'content')) return undefined
+  return {
+    id: id ?? '',
+    seq: seq ?? 0,
+    createdAt: pickString(record, 'createdAt', 'created_at', 'ts', 'time', 'at', 'sentAt', 'sent_at'),
+    authorId: pickString(record, 'authorId', 'author_id', 'author'),
+    authorName: pickString(record, 'authorName', 'author_name', 'displayName', 'display_name', 'name'),
+    authorRole: pickString(record, 'authorRole', 'author_role', 'authorKind', 'author_kind'),
+    kind: pickString(record, 'kind', 'type', 'messageKind', 'message_kind'),
+    text: pickString(record, 'text', 'contentText', 'content_text'),
+    threadRootId: pickString(record, 'threadRootId', 'thread_root_id', 'rootId', 'root_id'),
+  }
 }
 
 function normalizeMeeting(raw: unknown): MeetingInfo | undefined {
@@ -82,6 +138,7 @@ export function normalizeRoom(payload: unknown): Room {
     latestSeq: pickNumber(record, 'latestSeq', 'latest_seq', 'lastSeq', 'last_seq', 'seq') ?? 0,
     unreadCount: pickNumber(record, 'unreadCount', 'unread_count') ?? undefined,
     members: normalizeMembers(record),
+    latestMessage: normalizeRoomLatestMessage(pick(record, 'latestMessage', 'latest_message')) ?? null,
     meeting: normalizeMeeting(pick(record, 'meeting')),
     issueId: pickString(record, 'issueId', 'issue_id'),
     bossRoomId: pickString(record, 'bossRoomId', 'boss_room_id'),
@@ -238,10 +295,16 @@ function normalizeRoomSummary(entry: unknown): Room {
   const nested = asRecord(pick(record, 'room'))
   if (Object.keys(nested).length) {
     const room = normalizeRoom(nested)
+    const summaryMembers = listOf(record, 'members')
+    const latestRaw = pick(record, 'latestMessage', 'latest_message')
     return {
       ...room,
       latestSeq: pickNumber(record, 'latestSeq', 'latest_seq') ?? room.latestSeq,
       unreadCount: pickNumber(record, 'unreadCount', 'unread_count') ?? room.unreadCount,
+      ...(summaryMembers.length ? { members: normalizeMembers(record) } : {}),
+      ...(latestRaw !== undefined
+        ? { latestMessage: normalizeRoomLatestMessage(latestRaw) ?? null }
+        : {}),
     }
   }
   return normalizeRoom(entry)

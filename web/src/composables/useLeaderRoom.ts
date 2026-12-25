@@ -3,7 +3,7 @@ import { retryAgent } from '../api/agents'
 import { approveAcceptance, rejectAcceptance } from '../api/acceptances'
 import { errorMessage } from '../api/client'
 import { uploadImages } from '../api/images'
-import { listRooms } from '../api/rooms'
+import { listRooms, roomMemberDisplayName, roomMemberIds, roomMemberRole } from '../api/rooms'
 import type { ChatMessage } from '../api/types'
 import { useRoomDraft } from './useRoomDraft'
 import type { ChatImage } from '../lib/chatImages'
@@ -92,11 +92,22 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return direct?.id ?? current.directRoomId ?? ''
   })
 
-  // There is one Leader room view. Legacy acceptance rooms are never exposed
-  // in the Leader workspace: `roomsTabs` is kept for callers but only lists
-  // the direct room.
+  // Route /rooms/{room} carries a room id (T7: leader or office room). Legacy
+  // /rooms/{leaderId} links still fall back to the Leader's direct room.
+  const routeRoomId = computed(() => {
+    const current = route()
+    if (current.name !== 'leader') return ''
+    const id = current.leaderId
+    if (!id) return ''
+    const room = rooms.roomsById[id]
+    if (!room) return ''
+    const kind = (room.kind ?? '').toLowerCase()
+    return kind === 'leader' || kind === 'direct' || kind === 'office' || kind === 'work' ? id : ''
+  })
+
+  // One room view per route: Leader room or team room.
   const roomsTabs = computed<RoomKind[]>(() => ['direct'])
-  const currentRoomId = computed(() => directRoomId.value)
+  const currentRoomId = computed(() => routeRoomId.value || directRoomId.value)
   const currentRoom = computed(() => (currentRoomId.value ? rooms.roomsById[currentRoomId.value] : undefined))
 
   /* --------------------------- messages / decisions ---------------------- */
@@ -115,7 +126,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
 
   const directMessageViews = computed(() => {
-    const rid = directRoomId.value
+    const rid = currentRoomId.value
     if (!rid) return { top: [] as LeaderMessage[], repliesByRoot: new Map<string, ThreadReply[]>() }
     return messageViews(rooms.messagesOf(rid), contextFor(rid))
   })
@@ -126,13 +137,13 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   // Older history is not silently dropped when the room opens on its newest
   // window: the view can offer an explicit "load earlier" action.
   const hasEarlierMessages = computed(() =>
-    directRoomId.value ? rooms.hasEarlierMessages(directRoomId.value) : false,
+    currentRoomId.value ? rooms.hasEarlierMessages(currentRoomId.value) : false,
   )
   const loadingEarlier = computed(() =>
-    Boolean(directRoomId.value && rooms.loadingEarlier[directRoomId.value]),
+    Boolean(currentRoomId.value && rooms.loadingEarlier[currentRoomId.value]),
   )
   async function loadEarlierMessages(): Promise<void> {
-    const roomId = directRoomId.value
+    const roomId = currentRoomId.value
     if (roomId) await rooms.loadEarlier(roomId)
   }
 
@@ -141,7 +152,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   // Structured per-room draft (scope = direct room id): text, draft images and
   // quoted reference all survive switching rooms and refreshes.
   const { draft, updateDraftHtml, updateDraft: updateDraftState, clearDraft } = useRoomDraft(
-    () => directRoomId.value,
+    () => currentRoomId.value,
   )
   function updateDraft(value: string): void {
     updateDraftHtml(value)
@@ -243,31 +254,36 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     threadMissingId.value = id
   }
 
+  function currentRoomPath(): string {
+    const current = route()
+    return currentRoomId.value || (current.name === 'leader' ? current.leaderId : '')
+  }
+
   function startThread(message: Message): void {
     dismissedRouteThreadId = ''
     threadMissingId.value = ''
     threadFocusReplyId.value = ''
     threadTarget.value = message
     const current = route()
-    const targetLeaderId = leaderId.value || routeLeaderId.value
-    if (!targetLeaderId) return
+    const targetRoomId = currentRoomPath()
+    if (!targetRoomId) return
     if (
       current.name === 'leader' &&
-      current.leaderId === targetLeaderId &&
+      current.leaderId === targetRoomId &&
       routeThreadId.value === message.id
     ) {
       return
     }
     navigate(
-      routePath({ name: 'leader', leaderId: targetLeaderId, room: 'direct', thread: message.id }),
+      routePath({ name: 'leader', leaderId: targetRoomId, room: 'direct', thread: message.id }),
     )
   }
   function cancelThread(): void {
     dismissedRouteThreadId = routeThreadId.value
     clearThreadState()
-    const targetLeaderId = leaderId.value || routeLeaderId.value
-    if (!targetLeaderId) return
-    navigate(routePath({ name: 'leader', leaderId: targetLeaderId, room: 'direct' }))
+    const targetRoomId = currentRoomPath()
+    if (!targetRoomId) return
+    navigate(routePath({ name: 'leader', leaderId: targetRoomId, room: 'direct' }))
   }
   function repliesFor(message: Message): ThreadReply[] {
     return message.replies ?? []
@@ -290,25 +306,39 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     const out: ComposerToken[] = []
     const seen = new Set<string>()
     const cosId = cosStore.id
-    // A leader room always contains the cos (M7).
-    if (cosId) {
+    const room = currentRoom.value
+    const roomKind = (room?.kind ?? '').toLowerCase()
+    const isTeamRoom = roomKind === 'office' || roomKind === 'work'
+    const memberIds = roomMemberIds(room)
+    const memberInfo = new Map<string, { role: string; displayName: string }>()
+    for (const member of room?.members ?? []) {
+      const id = typeof member === 'string' ? member : member.agentId || member.id || ''
+      if (!id) continue
+      memberInfo.set(id, {
+        role: roomMemberRole(member),
+        displayName: roomMemberDisplayName(member),
+      })
+    }
+    // Leader rooms always contain the cos (M7); team rooms only when the
+    // room summary lists cos as a member.
+    if (cosId && (!isTeamRoom || memberIds.includes(cosId))) {
       out.push({ type: 'mention', id: cosId, label: 'CoS', description: '助理 / 文书' })
       seen.add(cosId)
     }
-    const ids = new Set<string>()
-    for (const id of currentRoom.value?.members ?? []) ids.add(id)
+    const ids = new Set<string>(memberIds)
     ids.add(current.id)
     for (const id of ids) {
       if (!id || id === 'boss' || id === 'cos' || seen.has(id)) continue
       const agent = agents.byId.get(id)
-      const isLeader = agent?.role === 'leader' || id === current.id
-      if (!agent && !isLeader) continue
-      const label = agent?.name ?? current.name
+      const info = memberInfo.get(id)
+      const isLeader = agent?.role === 'leader' || id === current.id || info?.role === 'leader'
+      if (!agent && !isLeader && !info?.displayName) continue
+      const label = agent?.name ?? info?.displayName ?? (isLeader ? current.name : id)
       const description = isLeader
         ? 'Leader'
-        : agent?.role === 'niuma'
-          ? `niuma · ${agent.roleTemplate || '通用'}`
-          : agent?.role || ''
+        : agent?.role === 'niuma' || info?.role === 'niuma'
+          ? `niuma · ${agent?.roleTemplate || '通用'}`
+          : agent?.role || info?.role || ''
       out.push({ type: 'mention', id, label, description: description || undefined })
       seen.add(id)
     }
@@ -377,13 +407,16 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     const seq = ++loadSeq
     loading.value = true
     try {
-      await rooms.loadAgentRooms(current.id, loadOptions.force === true)
+      await Promise.allSettled([
+        rooms.loadAgentRooms(current.id, loadOptions.force === true),
+        rooms.loadAllRooms(loadOptions.force === true),
+      ])
       if (seq !== loadSeq) return
-      const directId = directRoomId.value
-      if (directId) {
-        if (!rooms.roomsById[directId] || loadOptions.force) await rooms.loadRoom(directId)
+      const targetId = currentRoomId.value
+      if (targetId) {
+        if (!rooms.roomsById[targetId] || loadOptions.force) await rooms.loadRoom(targetId)
         if (seq !== loadSeq) return
-        await rooms.loadMessages(directId)
+        await rooms.loadMessages(targetId)
         if (seq !== loadSeq) return
       }
       // GET messages marks the room read for the boss cursor; refresh the
@@ -400,24 +433,15 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     await load({ force: true })
   }
 
-  // A primitive key (not an array literal): a getter returning a fresh array
-  // would look "changed" on every re-evaluation and reload in a loop.
+  // Reload when the leader or the routed room changes (Leader room <-> team room).
   watch(
-    () => leader.value?.id ?? '',
-    () => {
-      clearThreadState()
+    [() => leader.value?.id ?? '', () => currentRoomId.value],
+    ([nextLeaderId], previous) => {
+      if (!nextLeaderId) return
+      if (previous && previous[0] !== nextLeaderId) clearThreadState()
       void load()
     },
     { immediate: true },
-  )
-
-  watch(
-    () => leader.value?.id ?? '',
-    () => {
-      decisionError.value = ''
-      actionError.value = ''
-      clearThreadState()
-    },
   )
 
   // Route query drives open/close. Only close on an actual transition away
@@ -463,6 +487,9 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     | { failedInRoom: true }
     | { ok: true }
 
+  // Leader rooms and team (office) rooms share this send path; messages POST
+  // to the routed room id. Backend 3-T6 (Boss speaking as CoS in team rooms
+  // with a Boss marker) is not wired here yet.
   async function sendTo(
     targetRoomId: string,
     payload: ComposerPayload,
@@ -498,7 +525,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
 
   async function send(payload: ComposerPayload): Promise<string | null> {
-    const outcome = await sendTo(directRoomId.value, payload)
+    const outcome = await sendTo(currentRoomId.value, payload)
     if ('error' in outcome) {
       // Pre-send failure: keep the composer/draft content for another try.
       updateDraftHtml(payload.html || payload.text)
@@ -514,7 +541,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   async function sendThread(payload: ComposerPayload): Promise<string | null> {
     const rootId = threadRoot.value?.id
     if (!rootId) return 'thread 还没有准备好，稍后再试。'
-    const outcome = await sendTo(directRoomId.value, payload, rootId)
+    const outcome = await sendTo(currentRoomId.value, payload, rootId)
     if ('error' in outcome) {
       // Pre-send failure (validation/upload) keeps the thread draft editable.
       updateThreadDraftHtml(payload.html || payload.text)
@@ -547,6 +574,16 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   const decisionError = ref('')
   const actionError = ref('')
   const confirmingMeetingId = ref('')
+
+  watch(
+    [() => leader.value?.id ?? '', () => currentRoomId.value],
+    ([nextLeaderId, nextRoomId], previous) => {
+      if (!previous || (previous[0] === nextLeaderId && previous[1] === nextRoomId)) return
+      decisionError.value = ''
+      actionError.value = ''
+      clearThreadState()
+    },
+  )
 
   function messageForCard(cardId: string): LeaderMessage | undefined {
     return messages.value.find(
@@ -711,8 +748,9 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     navigate(routePath({ name: 'leader-config', leaderId: leaderId.value }))
   }
   function backToDirect(): void {
-    if (!leaderId.value) return
-    navigate(routePath({ name: 'leader', leaderId: leaderId.value, room: 'direct' }))
+    const targetRoomId = currentRoomId.value || directRoomId.value || leaderId.value
+    if (!targetRoomId) return
+    navigate(routePath({ name: 'leader', leaderId: targetRoomId, room: 'direct' }))
   }
 
   return {

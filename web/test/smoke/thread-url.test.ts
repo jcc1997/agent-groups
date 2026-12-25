@@ -204,18 +204,18 @@ describe('thread URL state on DesktopLeaderPage', () => {
 
     await wrapper.get('[data-message-id="root-a"] [data-testid="thread-summary"]').trigger('click')
     await flushPromises()
-    expect(onNavigate).toHaveBeenLastCalledWith('/rooms/leader-1?thread=root-a')
+    expect(onNavigate).toHaveBeenLastCalledWith('/rooms/room-la?thread=root-a')
     const panel = wrapper.get('[data-testid="thread-panel"]')
     expect(panel.get('[data-testid="thread-root-text"]').text()).toContain('根 A')
 
     await panel.get('[data-testid="thread-panel-close"]').trigger('click')
     await flushPromises()
-    expect(onNavigate).toHaveBeenLastCalledWith('/rooms/leader-1')
+    expect(onNavigate).toHaveBeenLastCalledWith('/rooms/room-la')
     expect(wrapper.find('[data-testid="thread-panel"]').exists()).toBe(false)
 
     await wrapper.get('[data-message-id="root-b"] [data-testid="message-reply"]').trigger('click')
     await flushPromises()
-    expect(onNavigate).toHaveBeenLastCalledWith('/rooms/leader-1?thread=root-b')
+    expect(onNavigate).toHaveBeenLastCalledWith('/rooms/room-la?thread=root-b')
     expect(wrapper.get('[data-testid="thread-panel"] [data-testid="thread-root-text"]').text()).toContain(
       '根 B',
     )
@@ -272,7 +272,7 @@ describe('thread URL state on DesktopLeaderPage', () => {
 
     await panel.get('[data-testid="thread-missing-close"]').trigger('click')
     await flushPromises()
-    expect(onNavigate).toHaveBeenLastCalledWith('/rooms/leader-1')
+    expect(onNavigate).toHaveBeenLastCalledWith('/rooms/room-la')
     expect(wrapper.find('[data-testid="thread-panel"]').exists()).toBe(false)
   })
 
@@ -312,7 +312,7 @@ describe('thread URL state on DesktopLeaderPage', () => {
 
       await wrapper.get('[data-testid="thread-back"]').trigger('click')
       await flushPromises()
-      expect(onNavigate).toHaveBeenLastCalledWith('/rooms/leader-1')
+      expect(onNavigate).toHaveBeenLastCalledWith('/rooms/room-la')
       expect(wrapper.find('[data-testid="thread-panel"]').exists()).toBe(false)
       expect(wrapper.get('section.room').classes()).not.toContain('thread-fullscreen')
       expect(wrapper.get('.room-body').isVisible()).toBe(true)
@@ -346,7 +346,7 @@ describe('thread URL state on DesktopLeaderPage', () => {
 
     await forced.wrapper.get('[data-testid="thread-back"]').trigger('click')
     await flushPromises()
-    expect(forced.onNavigate).toHaveBeenLastCalledWith('/rooms/leader-1')
+    expect(forced.onNavigate).toHaveBeenLastCalledWith('/rooms/room-la')
     expect(forced.wrapper.find('[data-testid="thread-panel"]').exists()).toBe(false)
   })
 })

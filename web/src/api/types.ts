@@ -158,6 +158,30 @@ export interface MeetingInfo {
   closedAt?: string
 }
 
+export interface RoomMember {
+  id?: string
+  roomId?: string
+  agentId?: string
+  role?: string
+  displayName?: string
+  joinedAt?: string
+}
+
+/** Legacy room payloads listed agent ids; T7 room summaries list member rows. */
+export type RoomMemberLike = string | RoomMember
+
+export interface RoomLatestMessage {
+  id: string
+  seq: number
+  createdAt?: string
+  authorId?: string
+  authorName?: string
+  authorRole?: string
+  kind?: string
+  text?: string
+  threadRootId?: string
+}
+
 export interface Room {
   id: string
   kind: RoomKind
@@ -167,7 +191,9 @@ export interface Room {
   latestSeq: number
   /** Messages after the boss read cursor (room entry red dot). */
   unreadCount?: number
-  members: string[]
+  members: RoomMemberLike[]
+  /** Newest message projection from GET /rooms summaries (T7). */
+  latestMessage?: RoomLatestMessage | null
   meeting?: MeetingInfo
   /** Issue bound to a meeting/acceptance room (M7). */
   issueId?: string

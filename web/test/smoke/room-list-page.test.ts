@@ -1,0 +1,552 @@
+import { nextTick } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Agent, Room, RoomMember } from '../../src/api/types'
+import { listRooms } from '../../src/api/rooms'
+import type { ChatMessage } from '../../src/api/types'
+import type { Route } from '../../src/types'
+import DesktopLeaderIndex from '../../src/components/leader/DesktopLeaderIndex.vue'
+import DesktopLeaderPage from '../../src/components/leader/DesktopLeaderPage.vue'
+import { buildLeaderViews } from '../../src/lib/leaderView'
+import {
+  anchorActiveRow,
+  buildRoomListRows,
+  formatRoomRelativeTime,
+  sortRoomRows,
+} from '../../src/lib/roomList'
+import { resetDraftCacheForTests } from '../../src/lib/drafts'
+import { resetOutboxCacheForTests } from '../../src/lib/outbox'
+
+function envelope(payload: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(payload),
+  } as unknown as Response
+}
+function ok(data: unknown): Response {
+  return envelope({ ok: true, data })
+}
+
+const NOW = Date.now()
+const isoMinutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()
+
+function member(
+  id: string,
+  roomId: string,
+  agentId: string,
+  role: string,
+  displayName: string,
+): RoomMember {
+  return { id, roomId, agentId, role, displayName, joinedAt: isoMinutesAgo(120) }
+}
+
+function leaderAgent(id: string, name: string, overrides: Partial<Agent> = {}): Agent {
+  return {
+    id,
+    name,
+    role: 'leader',
+    runtime: 'dsh',
+    status: 'idle',
+    statusRaw: 'idle',
+    ...overrides,
+  }
+}
+
+function niumaAgent(id: string, name: string, leaderId: string): Agent {
+  return {
+    id,
+    name,
+    role: 'niuma',
+    runtime: 'opencode',
+    status: 'idle',
+    statusRaw: 'idle',
+    leaderId,
+  }
+}
+
+function room(overrides: Partial<Room> & Pick<Room, 'id' | 'kind'>): Room {
+  return {
+    status: 'open',
+    latestSeq: 0,
+    members: [],
+    latestMessage: null,
+    ...overrides,
+  }
+}
+
+const AGENTS: Agent[] = [
+  leaderAgent('leader-1', '小周', { status: 'busy', statusRaw: 'busy', directRoomId: 'room-leader-1' }),
+  leaderAgent('leader-2', '老王', { status: 'error', statusRaw: 'error', directRoomId: 'room-leader-2' }),
+  niumaAgent('niuma-1', '阿牛', 'leader-1'),
+  niumaAgent('niuma-2', '阿花', 'leader-1'),
+]
+
+const ROOMS: Room[] = [
+  room({
+    id: 'room-leader-1',
+    kind: 'leader',
+    agentId: 'leader-1',
+    latestSeq: 5,
+    latestMessage: {
+      id: 'm5',
+      seq: 5,
+      createdAt: isoMinutesAgo(5),
+      authorId: 'leader-1',
+      authorName: '小周',
+      authorRole: 'leader',
+      kind: 'text',
+      text: 'Frame 写好了',
+    },
+    members: [
+      member('mem-boss', 'room-leader-1', '', 'boss', '你'),
+      member('mem-leader', 'room-leader-1', 'leader-1', 'leader', '小周'),
+    ],
+  }),
+  room({
+    id: 'room-office-1',
+    kind: 'office',
+    agentId: 'leader-1',
+    latestSeq: 4,
+    latestMessage: {
+      id: 'm4',
+      seq: 4,
+      createdAt: isoMinutesAgo(2),
+      authorId: 'niuma-1',
+      authorName: '阿牛',
+      authorRole: 'niuma',
+      kind: 'text',
+      text: '做完了',
+    },
+    members: [
+      member('mem-leader', 'room-office-1', 'leader-1', 'leader', '小周'),
+      member('mem-n1', 'room-office-1', 'niuma-1', 'niuma', '阿牛'),
+      member('mem-n2', 'room-office-1', 'niuma-2', 'niuma', '阿花'),
+    ],
+  }),
+  room({
+    id: 'room-leader-2',
+    kind: 'leader',
+    agentId: 'leader-2',
+    latestSeq: 3,
+    latestMessage: {
+      id: 'm3',
+      seq: 3,
+      createdAt: isoMinutesAgo(60),
+      authorId: 'leader-2',
+      authorName: '老王',
+      authorRole: 'leader',
+      kind: 'text',
+      text: 'Frame 写好了',
+      threadRootId: 'root-1',
+    },
+    members: ['boss', 'leader-2'],
+  }),
+  room({
+    id: 'room-office-2',
+    kind: 'office',
+    agentId: 'leader-2',
+    latestSeq: 0,
+    latestMessage: null,
+    members: [member('mem-l2', 'room-office-2', 'leader-2', 'leader', '老王')],
+  }),
+  // Old rooms are never listed.
+  room({
+    id: 'room-meeting-1',
+    kind: 'meeting',
+    latestSeq: 99,
+    latestMessage: { id: 'm99', seq: 99, createdAt: isoMinutesAgo(1), text: 'meeting noise' },
+  }),
+  room({
+    id: 'room-acceptance-1',
+    kind: 'acceptance',
+    latestSeq: 98,
+    latestMessage: { id: 'm98', seq: 98, createdAt: isoMinutesAgo(1), text: 'acceptance noise' },
+  }),
+]
+
+const OFFICE_MESSAGES: ChatMessage[] = [
+  {
+    id: 'office-root',
+    seq: 1,
+    author: 'leader-1',
+    authorName: '小周',
+    authorKind: 'leader',
+    kind: 'text',
+    content: ['团队开始干活'],
+    data: {},
+  },
+  {
+    id: 'office-reply',
+    seq: 2,
+    author: 'niuma-1',
+    authorName: '阿牛',
+    authorKind: 'niuma',
+    kind: 'text',
+    content: ['收到'],
+    threadRootId: 'office-root',
+    data: {},
+  },
+]
+
+function pageFetch(options: { messages?: ChatMessage[]; rooms?: Room[] } = {}) {
+  const messages = options.messages ?? OFFICE_MESSAGES
+  const rooms = options.rooms ?? ROOMS
+  const posts: Array<{ url: string; body: Record<string, unknown> }> = []
+  const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+    const url = String(input)
+    if (url.includes('/messages')) {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
+        posts.push({ url, body })
+        return ok({
+          message: {
+            id: 'sent-1',
+            seq: 3,
+            author: 'boss',
+            authorKind: 'boss',
+            kind: 'text',
+            content: body.content,
+            threadRootId: body.threadRootId,
+            clientRequestId: body.clientRequestId,
+          },
+        })
+      }
+      return ok({ messages, latestSeq: 2 })
+    }
+    const single = url.match(/\/rooms\/([^/?]+)(\?|$)/)
+    if (single) {
+      const id = decodeURIComponent(single[1]!)
+      switch (id) {
+        case 'room-office-1':
+          return ok({
+            room: {
+              id,
+              kind: 'office',
+              status: 'open',
+              latestSeq: 2,
+              members: [
+                member('mem-leader', id, 'leader-1', 'leader', '小周'),
+                member('mem-n1', id, 'niuma-1', 'niuma', '阿牛'),
+                member('mem-n2', id, 'niuma-2', 'niuma', '阿花'),
+              ],
+            },
+          })
+        case 'room-leader-1':
+          return ok({
+            room: { id, kind: 'leader', agentId: 'leader-1', status: 'open', latestSeq: 5, members: ['boss', 'leader-1'] },
+          })
+        default:
+          return ok({
+            room: rooms.find((item) => item.id === id) ?? { id, kind: 'leader', status: 'open', latestSeq: 0, members: [] },
+          })
+      }
+    }
+    if (url.includes('/rooms')) return ok({ rooms })
+    if (url.includes('/agents')) return ok({ agents: AGENTS })
+    if (url.includes('/sites')) {
+      return ok({ sites: [{ agentId: 'boss', role: 'boss', currentRoomId: 'room-boss', room: { id: 'room-boss', kind: 'boss' } }] })
+    }
+    if (url.includes('/meetings')) return ok({ meetings: [] })
+    if (url.includes('/skills')) return ok({ skills: [] })
+    if (url.includes('/nodes')) return ok({ nodes: [] })
+    if (url.includes('/cos')) {
+      return ok({
+        agent: { id: 'cos-1', name: 'CoS', role: 'cos', runtime: 'dsh', status: 'idle' },
+        roomId: 'room-boss',
+        currentRoomId: 'room-boss',
+      })
+    }
+    if (url.includes('/meta')) return ok({ runtimes: [] })
+    return ok({})
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return { fetchMock, posts }
+}
+
+async function waitFor(check: () => boolean, timeoutMs = 1500): Promise<void> {
+  const started = Date.now()
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) throw new Error('waitFor timed out')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await flushPromises()
+  }
+}
+
+function mountPage(route: Route, options: { messages?: ChatMessage[]; rooms?: Room[] } = {}) {
+  const { fetchMock, posts } = pageFetch(options)
+  const onNavigate = vi.fn()
+  const wrapper = mount(DesktopLeaderPage, {
+    attachTo: document.body,
+    props: { route, onNavigate },
+  })
+  return { wrapper, onNavigate, fetchMock, posts }
+}
+
+beforeEach(() => {
+  resetDraftCacheForTests()
+  resetOutboxCacheForTests()
+})
+
+describe('room list view model', () => {
+  it('formats relative time and shows no dot for idle/stopped leaders', () => {
+    expect(formatRoomRelativeTime(new Date(NOW - 10_000).toISOString(), NOW)).toBe('刚刚')
+    expect(formatRoomRelativeTime(new Date(NOW - 5 * 60_000).toISOString(), NOW)).toBe('5 分')
+    expect(formatRoomRelativeTime(new Date(NOW - 2 * 3_600_000).toISOString(), NOW)).toBe('2 小时')
+    expect(formatRoomRelativeTime(undefined, NOW)).toBe('')
+
+    const idle = leaderAgent('leader-idle', '空闲 Leader', { directRoomId: 'room-leader-idle' })
+    const views = buildLeaderViews([idle])
+    const rows = buildRoomListRows(
+      [room({ id: 'room-leader-idle', kind: 'leader', agentId: 'leader-idle', members: ['leader-idle'] })],
+      views,
+      [idle],
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.dotState).toBe('none')
+  })
+
+  it('sorts newer activity first, empty rooms last, and anchors the active row in place', () => {
+    const agents = [
+      leaderAgent('leader-a', 'A'),
+      leaderAgent('leader-b', 'B'),
+      leaderAgent('leader-c', 'C'),
+    ]
+    const baseRooms = [
+      room({ id: 'room-a', kind: 'leader', agentId: 'leader-a', latestMessage: { id: 'a', seq: 3, createdAt: isoMinutesAgo(3), text: 'A' }, members: ['leader-a'] }),
+      room({ id: 'room-b', kind: 'leader', agentId: 'leader-b', latestMessage: { id: 'b', seq: 2, createdAt: isoMinutesAgo(2), text: 'B' }, members: ['leader-b'] }),
+      room({ id: 'room-c', kind: 'leader', agentId: 'leader-c', latestMessage: { id: 'c', seq: 1, createdAt: isoMinutesAgo(1), text: 'C' }, members: ['leader-c'] }),
+      room({ id: 'room-empty', kind: 'leader', agentId: 'leader-a', latestMessage: null, members: ['leader-a'] }),
+    ]
+    const leaders = buildLeaderViews(agents, [], { 'leader-a': 'room-a', 'leader-b': 'room-b', 'leader-c': 'room-c' })
+    const sorted = sortRoomRows(buildRoomListRows(baseRooms, leaders, agents))
+    expect(sorted.map((row) => row.roomId)).toEqual(['room-a', 'room-b', 'room-c', 'room-empty'])
+
+    const anchored = anchorActiveRow(sorted, 'room-b', 1)
+    expect(anchored.map((row) => row.roomId)).toEqual(['room-a', 'room-b', 'room-c', 'room-empty'])
+  })
+})
+
+describe('room list in DesktopLeaderPage', () => {
+  it('lists leader + team rooms with names, times, previews, dots, no CoS/unread, and navigates', async () => {
+    const { wrapper, onNavigate } = mountPage({ name: 'leaders' })
+    await waitFor(() => wrapper.findAll('[data-testid="leader-row"]').length === 4)
+
+    const rows = wrapper.findAll('[data-testid="leader-row"]')
+    expect(rows.map((row) => row.attributes('data-room-id'))).toEqual([
+      'room-leader-1',
+      'room-office-1',
+      'room-leader-2',
+      'room-office-2',
+    ])
+    const byId = (id: string) => wrapper.get(`[data-testid="leader-row"][data-room-id="${id}"]`)
+
+    expect(byId('room-leader-1').text()).toContain('小周')
+    expect(byId('room-leader-1').text()).toContain('Frame 写好了')
+    expect(byId('room-leader-1').text()).toMatch(/\d+ 分|刚刚/)
+    expect(byId('room-office-1').text()).toContain('小周 的团队')
+    expect(byId('room-office-1').text()).toContain('阿牛：做完了')
+    expect(byId('room-leader-2').text()).toContain('回复：Frame 写好了')
+
+    // Old rows/filters never leak into the new room list.
+    const indexText = wrapper.get('[data-testid="leader-index"]').text()
+    expect(indexText).not.toContain('room-meeting-1')
+    expect(indexText).not.toContain('meeting noise')
+    expect(indexText).not.toContain('acceptance noise')
+    expect(indexText).not.toContain('dsh')
+    expect(wrapper.find('[data-testid="cos-row"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cos-row-loading"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="leader-unread"]').exists()).toBe(false)
+    expect(wrapper.find('.unread-badge').exists()).toBe(false)
+
+    // Working = copper dot, error = red dot.
+    expect(byId('room-leader-1').get('.room-status-dot').attributes('data-state')).toBe('working')
+    expect(byId('room-office-1').get('.room-status-dot').attributes('data-state')).toBe('working')
+    expect(byId('room-leader-2').get('.room-status-dot').attributes('data-state')).toBe('error')
+    expect(byId('room-office-2').get('.room-status-dot').attributes('data-state')).toBe('error')
+
+    // ⓘ opens the agent page without entering the room.
+    await byId('room-office-1').get('[data-testid="room-info"]').trigger('click')
+    expect(onNavigate).toHaveBeenLastCalledWith('/agents/leader-1')
+    expect(onNavigate).toHaveBeenCalledTimes(1)
+
+    // Row click navigates to that room id.
+    await byId('room-office-1').trigger('click')
+    expect(onNavigate).toHaveBeenLastCalledWith('/rooms/room-office-1')
+
+    // ＋ opens the existing create-leader dialog.
+    await wrapper.get('[data-testid="room-create"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="create-leader-dialog"]').exists()).toBe(true)
+  })
+
+  it('freezes the active row slot while its room gets new activity, then re-sorts on switch', async () => {
+    const agents = [
+      leaderAgent('leader-a', 'A'),
+      leaderAgent('leader-b', 'B'),
+      leaderAgent('leader-c', 'C'),
+    ]
+    const makeRooms = (bSeq: number): Room[] => [
+      room({ id: 'room-a', kind: 'leader', agentId: 'leader-a', latestSeq: 3, latestMessage: { id: 'a', seq: 3, createdAt: isoMinutesAgo(30), text: 'A' }, members: ['leader-a'] }),
+      room({ id: 'room-b', kind: 'leader', agentId: 'leader-b', latestSeq: bSeq, latestMessage: { id: 'b', seq: bSeq, createdAt: isoMinutesAgo(1), text: 'B' }, members: ['leader-b'] }),
+      room({ id: 'room-c', kind: 'leader', agentId: 'leader-c', latestSeq: 1, latestMessage: { id: 'c', seq: 1, createdAt: isoMinutesAgo(60), text: 'C' }, members: ['leader-c'] }),
+    ]
+    const leaders = buildLeaderViews(agents, [], { 'leader-a': 'room-a', 'leader-b': 'room-b', 'leader-c': 'room-c' })
+    const wrapper = mount(DesktopLeaderIndex, {
+      props: {
+        rooms: makeRooms(2),
+        agents,
+        leaders,
+        activeRoomId: 'room-b',
+        onSelectRoom: vi.fn(),
+        onOpenAgent: vi.fn(),
+        onClickIndex: vi.fn(),
+        onFocusList: vi.fn(),
+        onPointerDown: vi.fn(),
+      },
+    })
+    const order = () => wrapper.findAll('[data-testid="leader-row"]').map((row) => row.attributes('data-room-id'))
+    expect(order()).toEqual(['room-a', 'room-b', 'room-c'])
+
+    // B gets a newer message (seq 10): it must not jump while it is active.
+    await wrapper.setProps({ rooms: makeRooms(10) })
+    await nextTick()
+    expect(order()).toEqual(['room-a', 'room-b', 'room-c'])
+
+    // Switching active to C re-sorts by recency around C's new slot.
+    await wrapper.setProps({ activeRoomId: 'room-c' })
+    await nextTick()
+    expect(order()).toEqual(['room-b', 'room-a', 'room-c'])
+  })
+})
+
+describe('team room route and header', () => {
+  it('opens /rooms/{officeRoomId}, loads its messages, sends to that room id, lists members for @, and shows only name/status/info', async () => {
+    const { wrapper, onNavigate, fetchMock, posts } = mountPage({
+      name: 'leader',
+      leaderId: 'room-office-1',
+      room: 'direct',
+    })
+    await waitFor(() => wrapper.find('[data-message-id="office-root"]').exists())
+
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/rooms/room-office-1/messages'))).toBe(true)
+    expect(wrapper.get('[data-testid="room-name"]').text()).toBe('小周 的团队')
+    const headerText = wrapper.get('.room-head').text()
+    expect(headerText).not.toContain('dsh')
+    expect(headerText).not.toContain('未回复')
+    expect(wrapper.find('[data-testid="unreplied-retry"]').exists()).toBe(false)
+    expect(wrapper.find('.room-site').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="leader-config-open"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="room-info"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="room-info"]').trigger('click')
+    expect(onNavigate).toHaveBeenLastCalledWith('/agents/leader-1')
+
+    // @ candidates include this team room's members (Leader + niumas).
+    const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
+    editor.innerHTML = '@'
+    Object.defineProperty(editor, 'innerText', { configurable: true, get: () => '@' })
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    await flushPromises()
+    const candidateMenu = document.body.querySelector('[data-testid="composer-candidates"]')
+    expect(candidateMenu).toBeTruthy()
+    expect(candidateMenu!.textContent ?? '').toContain('小周')
+    expect(candidateMenu!.textContent ?? '').toContain('阿牛')
+    expect(candidateMenu!.textContent ?? '').toContain('阿花')
+
+    // Sending posts to the office room id.
+    editor.innerHTML = '大家好'
+    Object.defineProperty(editor, 'innerText', { configurable: true, get: () => '大家好' })
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    await wrapper.get('[data-testid="chat-send"]').trigger('click')
+    await waitFor(() => posts.length === 1)
+    expect(posts[0]!.url).toContain('/rooms/room-office-1/messages')
+    expect(posts[0]!.body.content).toEqual(['大家好'])
+  })
+
+  it('keeps ?thread= working when the URL carries the room id', async () => {
+    const { wrapper } = mountPage({
+      name: 'leader',
+      leaderId: 'room-office-1',
+      room: 'direct',
+      thread: 'office-reply',
+    })
+    await waitFor(() => wrapper.find('[data-testid="thread-panel"]').exists())
+    const panel = wrapper.get('[data-testid="thread-panel"]')
+    expect(panel.get('[data-testid="thread-root-text"]').text()).toContain('团队开始干活')
+    expect(panel.get('[data-testid="thread-reply"]').text()).toContain('收到')
+  })
+
+  it('maps legacy /rooms/{leaderId} to that Leader room and keeps thread URLs on the room id', async () => {
+    const { wrapper, onNavigate, fetchMock } = mountPage({
+      name: 'leader',
+      leaderId: 'leader-1',
+      room: 'direct',
+      thread: 'office-reply',
+    })
+    await waitFor(() => wrapper.find('[data-testid="thread-panel"]').exists())
+    expect(wrapper.get('[data-testid="room-name"]').text()).toBe('小周')
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('/rooms/room-leader-1/messages')),
+    ).toBe(true)
+    await wrapper.get('[data-testid="thread-panel-close"]').trigger('click')
+    await flushPromises()
+    expect(onNavigate).toHaveBeenLastCalledWith('/rooms/room-leader-1')
+  })
+})
+
+describe('room summary contract and direct room-id routing', () => {
+  it('listRooms keeps latestMessage and member rows from T7 summaries', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        ok({
+          rooms: [
+            {
+              room: { id: 'room-office-9', kind: 'office', status: 'open', latestSeq: 7 },
+              members: [
+                { id: 'm1', roomId: 'room-office-9', agentId: 'leader-9', role: 'leader', displayName: '小九', joinedAt: '2026-12-01T00:00:00Z' },
+                { id: 'm2', roomId: 'room-office-9', agentId: 'niuma-9', role: 'niuma', displayName: '阿九', joinedAt: '2026-12-01T00:00:00Z' },
+              ],
+              latestMessage: {
+                id: 'msg-7',
+                seq: 7,
+                createdAt: '2026-12-25T10:00:00Z',
+                authorId: 'niuma-9',
+                authorName: '阿九',
+                authorRole: 'niuma',
+                kind: 'text',
+                text: '交付完成',
+                threadRootId: 'root-1',
+              },
+            },
+          ],
+        }),
+      ),
+    )
+    const [room] = await listRooms()
+    expect(room!.latestMessage).toMatchObject({
+      id: 'msg-7',
+      seq: 7,
+      authorName: '阿九',
+      text: '交付完成',
+      threadRootId: 'root-1',
+    })
+    expect(room!.members).toHaveLength(2)
+    expect(room!.members[0]).toMatchObject({ agentId: 'leader-9', role: 'leader', displayName: '小九' })
+  })
+
+  it('opens /rooms/{leaderRoomId} as the Leader room', async () => {
+    const { wrapper, fetchMock } = mountPage({
+      name: 'leader',
+      leaderId: 'room-leader-1',
+      room: 'direct',
+    })
+    await waitFor(() => wrapper.find('[data-testid="message-item"]').exists())
+    expect(wrapper.get('[data-testid="room-name"]').text()).toBe('小周')
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('/rooms/room-leader-1/messages')),
+    ).toBe(true)
+    expect(wrapper.find('[data-testid="room-info"]').exists()).toBe(true)
+  })
+})
