@@ -509,22 +509,17 @@ notice 只有一种，格式只有一份：
 
 ```ts
 type Notice = {
-  rooms: {            // 有未读的房间，等回复的排在前面
-    room: string; name: string; project: string
-    unread: number; needsReply: boolean
-    latest: string    // 最新一句
-    url: string
-  }[]
-  system: { text: string; url: string }[]   // 不属于任何房间的事
+  rooms: { room: string; name: string; unread: number; latest: string }[]  // 有未读的房间
+  system: string[]                                                        // 不属于任何房间的事
 }
 ```
 
 Agent 看到的样子：
 
 ```text
-你有 3 个房间有未读，其中 2 个在等你回复：
-· 小周 · 记账本      2 条  等你看：断网记账的 Frame
-· 小林 · 记账本      1 条  等你回复：「存储格式定了吗？」
+你有 3 个房间有未读：
+· 小周 · 记账本      2 条  断网记账的 Frame 写好了
+· 小林 · 记账本      1 条  「存储格式定了吗？」
 · 小陈 · 行业跟踪    1 条  汇报
 系统通知 1 条：
 · Boss 把 #13 导出报表的优先级改成了高
@@ -543,10 +538,10 @@ Agent 看到的样子：
 |---|---|---|
 | `notice_list` | 拉一份当前的 notice | 改造，现在只有系统通知，加上房间未读 |
 | `room_read` | 默认给出未读的，看过就算已读；也能往前翻。不改变 site | 改造 |
-| `room_say` | 说话，可以带链接和请求，可以 @ 人，可以标「等回复」。CoS 说完 site 不变，Leader 说完就到了那个房间 | 改造 |
+| `room_say` | 说话，可以带链接和请求，可以 @ 人。CoS 说完 site 不变，Leader 说完就到了那个房间 | 改造 |
 | `room_enter` | Leader 换房间，过去后收到那里的未读 | 沿用 |
 
-**先看哪个由 Agent 自己决定**，Hub 只把等回复的排在前面。
+**先看哪个由 Agent 自己决定**，Hub 只按时间排，等得最久的在前面。
 
 #### 消息：交接就是说话
 
@@ -583,7 +578,7 @@ type Request = { type: 'request'; kind: 'handback' | 'final_rollup' | 'proposal'
 | Leader 写好 Frame | 「Frame 写好了，你看第 2 条」+ issue 链接 |
 | CoS 看完 Frame | 「清楚了，动手吧」，或者「第 2 条没法检查，改一下」 |
 | Leader 派 task | 「@阿牛 做这个」+ task 链接 |
-| Niuma 卡住 | 「卡在这里，需要……」，标上等回复 |
+| Niuma 卡住 | 「卡在这里，需要……」 |
 
 **内容写在哪**：**Frame 是 issue 上的一个字段，Brief 是 task 上的一个字段**，都是一段 Markdown，格式按项目的 Playbook。消息里只放链接，不抄一遍。
 
@@ -857,7 +852,7 @@ sequenceDiagram
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
 | Niuma | 自己机器上的工具 | Runtime 驱动 | 干活。提交代码时带着自己的名字 |
-| Niuma | `room_say`：卡在哪里、需要什么，标上等回复 | 房间 | 叫醒 Leader |
+| Niuma | `room_say`：卡在哪里、需要什么 | 房间 | 叫醒 Leader |
 | Hub | 持续显示它在忙什么 | Node、页面框架 | Boss、CoS、Leader 都看得到 |
 
 **在哪里干活**：每个 Agent 有自己的工作目录〔沿用〕。项目是 repo，就各自拉一份，互不干扰；项目是某台机器上的目录，Leader 和 Niuma 就要建在那台机器上。
@@ -1135,7 +1130,7 @@ CoS 只有一个，项目有很多个。它像人一样工作：**派出去就�
 | 要做到 | 怎么做 | 模块 |
 |---|---|---|
 | **不等** | 派出去这一轮就结束，对方有结果会变成未读 | 通知与投递 |
-| **先急后缓** | notice 把等回复的排在前面，CoS 自己决定先看哪个 | 通知与投递、skill |
+| **先急后缓** | notice 里有每个房间最新一句，CoS 自己决定先看哪个 | 通知与投递、skill |
 | **能打断** | Boss 的话直接插进正在进行的这一轮，答完再接着干。Claude、Codex、Pi、OpenCode 本身支持，Hub 现在没用上；DSH 要再确认 | Runtime 驱动 |
 | **不混** | 每次 `room_read` 只看一个房间，每条消息都标明是哪个 issue | 房间 |
 | **不忘** | 走到哪一步由 Hub 按 issue 状态算出来，用 `work_overview` 随时能看，不靠 CoS 自己记。它的空间只记 Hub 里没有的，比如 Boss 的偏好 | CoS、文档 |
@@ -1192,7 +1187,6 @@ flowchart TB
 | `content` | 内容数组：文字、图片、链接、请求，见 4.4 |
 | `reply_to`、`decision` | 回复哪条；回复请求时写通过或不通过 |
 | `mentions` | @ 谁 |
-| `needs_reply` | 要对方回复，对方的 notice 里会排在前面 |
 | `interrupt` | 立刻打断对方，只有「停下」「方向变了」才用 |
 
 **话说重叠了怎么办**：CoS 正要回小林，小林又补了一句。这时发送会先退回来，附上新的那句，并算作已读，CoS 看完再决定怎么回。现在也有这层保护，但只会报错，看不到新的那句，要改。
@@ -1232,19 +1226,19 @@ CoS 是一个常驻的 Agent，**从头到尾只有一个会话**。它不会同
 **第 2 轮 · 闲着的时候，三位 Leader 先后找来**
 
 ```text
-notice  你有 3 个房间有未读，其中 2 个在等你回复：
-        · 小周 · 记账本    1 条  等你看：断网记账的 Frame
-        · 小林 · 记账本    1 条  等你回复：「存储格式定了吗？」
+notice  你有 3 个房间有未读：
+        · 小周 · 记账本    1 条  断网记账的 Frame 写好了
+        · 小林 · 记账本    1 条  「存储格式定了吗？」
         · 小陈 · 行业跟踪  1 条  汇报
 
         小林的问题要小周来答，先看小林
 调用  room_read(小林的房间)
 返回  小林：小周那边的存储格式定了吗？没定的话，我不知道该按什么来同步。
-调用  room_say(小周的房间, issue: 11, needs_reply,
+调用  room_say(小周的房间, issue: 11,
         请把存储格式写成项目文档，标明哪些以后不会变。小林要按它做同步。)
 返回  没发出去，小周的房间有未读：
         小周：断网记账的 Frame 写好了  /projects/jizhang/issues/11#frame
-调用  room_say(小周的房间, issue: 11, needs_reply, 同样的话)
+调用  room_say(小周的房间, issue: 11, 同样的话)
 返回  ok
 调用  room_say(小林的房间, issue: 12,
         还没定，我在问小周。你先框同步的触发和去重，格式那部分留着。)
@@ -1271,7 +1265,7 @@ CoS 没有停下来等小周。小周回复时，会变成一条新的未读。
 
 ```text
 notice  你有 1 个房间有未读：
-        · 小周 · 记账本    2 条  回复了你的问题；等你看：断网记账的 Frame，改过了
+        · 小周 · 记账本    2 条  回复了你的问题；断网记账的 Frame 改好了
 
 调用  room_read(小周的房间)
 返回  小周 回复「请把存储格式写成项目文档」：写好了 /projects/jizhang/docs/storage-format
@@ -1298,7 +1292,7 @@ notice  你有 1 个房间有未读：
 
 ```text
 notice  你有 1 个房间有未读：
-        · 小林 · 记账本    1 条  等你回复：「断网时改了同一笔账，以哪边为准？」
+        · 小林 · 记账本    1 条  「断网时改了同一笔账，以哪边为准？」
 
 调用  room_read(小林的房间)
 调用  room_say(小林的房间, issue: 12, 以最后改的为准。)
@@ -1325,7 +1319,7 @@ Leader 小周，site 在团队房间
 返回    ok，task 31 完成
 结束
 notice  你有 1 个房间有未读：
-        · CoS          1 条  等你回复：报表要不要一起改？
+        · CoS          1 条  「报表要不要一起改？」
 调用    room_read(Leader 房间)
 调用    room_say(Leader 房间, 不用，报表不在这次范围里)      site 换到 Leader 房间
 结束
@@ -1340,7 +1334,7 @@ Niuma 阿牛，site 永远在团队房间
 
 ### 先办哪一件
 
-这是 skill 教的，Hub 只把等回复的排在前面：
+这是 skill 教的：
 
 1. Boss 的话最先。
 2. 有人在等你的，先办。其中先办能让最多人动起来的，比如小林的问题要小周来答，就先去问小周。
@@ -1351,7 +1345,7 @@ Niuma 阿牛，site 永远在团队房间
 | 情况 | 谁先开口 | 怎么走 | 什么时候算说完 |
 |---|---|---|---|
 | **派活** | CoS | 说一句话加 issue 链接 → Leader 用自己的话复述 → 理解错了 CoS 当场纠正 | Leader 开始 Frame |
-| **提问** | Leader | `room_say` 标上等回复 → CoS 查、想、回答。答不了就先回「我去问 Boss」，再去 CoS Chat 问 | Leader 得到明确答案 |
+| **提问** | Leader | `room_say` → CoS 查、想、回答。答不了就先回「我去问 Boss」，再去 CoS Chat 问 | Leader 得到明确答案 |
 | **看 Frame、验收** | Leader | Frame 写好了说一声，做完了发 Final Rollup 请求 → CoS 说可以，或写清哪里不行 → Leader 改了再交 | 通过。来回三次还不行，CoS 停下来重新讲一遍想要什么 |
 | **追问进展** | CoS | 先看 `work_overview`，Hub 里有的不去打扰；看不出来才问 | Leader 回复 |
 | **改方向** | CoS | `interrupt` 告诉受影响的每一位：哪里变了、手上的怎么处理 → 每位复述 → 该改的 Frame 改了重交 | 每一位都确认了 |
@@ -1509,7 +1503,7 @@ erDiagram
 | 东西 | 内容 | 来自现在的 |
 |---|---|---|
 | **房间** | 类型：CoS Chat、Leader 房间、团队房间 | `rooms`，去掉会议和验收两种 |
-| **消息** | 内容数组（文字、图片、链接、请求）、作者、是不是 Boss 说的、哪个 issue、@ 了谁、要不要回复、回复的是哪条、Boss 当时在看的 URL | `messages`，正文改成数组 |
+| **消息** | 内容数组（文字、图片、链接、请求）、作者、是不是 Boss 说的、哪个 issue、@ 了谁、回复的是哪条、Boss 当时在看的 URL | `messages`，正文改成数组 |
 | **已读位置** | 谁、哪个房间、读到第几条、通知到第几条 | `cursors`，加上通知到第几条 |
 | **site** | 每个 Agent 现在在哪个房间。Boss 没有 | `agent_sites`，去掉 Boss 那一行 |
 | **系统通知** | 给谁、什么事、URL | `notices`，沿用 |
@@ -1809,7 +1803,7 @@ flowchart LR
 | L3 | P0 | 第 2 步 | CoS 说 Frame 哪里不行，Leader 改好再说 | 双方都收到对方的话；issue 上是改好的 Frame |
 | L4 | P0 | 第 2 步 | Leader 发两个 Proposal 请求，CoS 一个通过、一个不通过 | 通过的自动建好 issue，内容和请求一致；不通过的没有建；Leader 两个都收到结果 |
 | L5 | P0 | 第 2 步 | Leader 建 task、写 Brief，在团队房间 @ 一位 Niuma | 这位 Niuma 被叫醒并读到 Brief；同一房间的另一位没有被叫醒 |
-| L6 | P1 | 第 4 步 | Niuma 说卡住了，标上等回复 | Leader 被叫醒；notice 里排在前面 |
+| L6 | P1 | 第 4 步 | Niuma 在团队房间说卡住了，Leader 当时在 Leader 房间 | Leader 被叫醒，读得到原因 |
 | L7 | P0 | 第 2 步 | Niuma 发 Handback 请求，Leader 先不通过，再通过 | 不通过时 task 还是进行中，Niuma 收到原因；通过后变成完成 |
 | L8 | P0 | 第 2 步 | Leader 发 Final Rollup 请求，CoS 先不通过，再通过 | 不通过时 issue 还是进行中，Leader 收到原因；通过后变成完成 |
 | L9 | P0 | 第 2 步 | 从 I1 到 L8 连着走完，CoS 接着派第二个 issue | 中间 Boss 没有任何操作 |
