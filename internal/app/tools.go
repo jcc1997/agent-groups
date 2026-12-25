@@ -38,20 +38,24 @@ func registerTool(name, description, schema string, h toolHandler) {
 func init() {
 	registerTool("whoami", "返回当前 agent 的身份、角色、当前房间、当前房间成员（currentRoomMembers）与 boss 直聊房间 id。", `{"type":"object","properties":{},"additionalProperties":false}`,
 		toolWhoAmI)
-	registerTool("room_read", "读取房间（或线程）消息，返回消息列表与 latestSeq。默认返回未读消息并推进已读位置（看过就算已读）；显式 afterSeq 为历史回看不回退已读位置；带 threadRootId 只读该 thread 的根与回复并记录 thread 读位置。", `{
+	registerTool("room_read", "读取房间（或线程）消息，返回消息列表与 latestSeq。默认返回未读消息并推进已读位置（看过就算已读）；显式 afterSeq 为历史回看不回退已读位置；带 thread（或兼容 threadRootId，根或回复 id）只读该 thread 的根与回复并记录 thread 读位置。room 沿用 roomId 别名。", `{
 		"type":"object",
 		"properties":{
-			"roomId":{"type":"string","description":"房间 id；省略时用当前直聊房间"},
-			"threadRootId":{"type":"string","description":"线程根消息 id（可选）"},
+			"room":{"type":"string","description":"房间 id；省略时用当前直聊房间（兼容 roomId）"},
+			"thread":{"type":"string","description":"线程根或回复消息 id（可选；兼容 threadRootId）"},
+			"roomId":{"type":"string","description":"兼容旧参数名（room 优先）"},
+			"threadRootId":{"type":"string","description":"兼容旧参数名（thread 优先）"},
 			"afterSeq":{"type":"integer","minimum":0,"description":"只返回 seq 大于该值的消息"},
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小，默认 10"}
 		},
 		"additionalProperties":false}`, toolRoomRead)
-	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，cos 可单条 kind=decision）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。text 消息的 data.ref 可带白板/知识库/文件引用卡片（服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 仅由 boss/cos 触发强制召回 Leader。", `{
+	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，cos 可单条 kind=decision）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。text 消息的 data.ref 可带白板/知识库/文件引用卡片（服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 仅由 boss/cos 触发强制召回 Leader。reply_to 回复消息并进入其 thread（兼容 threadRootId）；interrupt 仅 CoS 在 Leader 房或 Leader 在团队房可用，整批消息打标并强制召回对方。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前 site 房间"},
-			"threadRootId":{"type":"string","description":"线程根消息 id（可选，整批生效）"},
+			"reply_to":{"type":"string","description":"回复哪条消息 id（根或 thread 内的回复均可，整批生效）；优先于旧 threadRootId"},
+			"threadRootId":{"type":"string","description":"兼容旧参数名（reply_to 优先，整批生效）"},
+			"interrupt":{"type":"boolean","description":"立刻打断对方（仅 CoS 在 Leader 房、Leader 在团队房可用；整批消息生效）"},
 			"mentions":{"type":"array","items":{"type":"string"},"description":"要强制召回进本房间的 Leader agentId 列表（仅 boss/cos 的 mention 生效；CoS/Niuma 固定 site，非成员忽略）"},
 			"messages":{"type":"array","minItems":1,"maxItems":10,"items":{
 				"type":"object",
@@ -59,7 +63,8 @@ func init() {
 					"kind":{"type":"string","enum":["text","notice","approval_request","decision"]},
 					"content":{"type":"array","description":"消息内容数组：文字为字符串；卡片为对象 {type:image|link|request|decision,...}","items":{"type":["string","object"]}},
 					"data":{"type":"object","description":"卡片载荷；approval_request 需要 action（可选 summary/risk/options）；decision 需要 refMessageId/decision；text 可带 ref={type:board|knowledge|file,...} 引用白板页/块、知识库文件或附件（服务端校验存在与权限并规范化）"},
-					"threadRootId":{"type":"string"}
+					"reply_to":{"type":"string","description":"兼容逐条 reply_to（reply_to 优先于 threadRootId）"},
+					"threadRootId":{"type":"string","description":"兼容旧逐条参数名"}
 				},
 				"required":["content"],
 				"additionalProperties":false}},
@@ -380,6 +385,8 @@ func toolWhoAmI(ctx context.Context, a *App, agentID string, _ json.RawMessage) 
 
 func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
+		Room         string `json:"room"`
+		Thread       string `json:"thread"`
 		RoomID       string `json:"roomId"`
 		ThreadRootID string `json:"threadRootId"`
 		AfterSeq     *int64 `json:"afterSeq"`
@@ -388,6 +395,8 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
+	args.RoomID = firstNonEmpty(args.Room, args.RoomID)
+	args.ThreadRootID = firstNonEmpty(args.Thread, args.ThreadRootID)
 	agent, err := loadAgent(ctx, a, agentID)
 	if err != nil {
 		return nil, err
@@ -494,13 +503,18 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		// Tolerate the single-message shorthand used by some runtimes:
 		// {content: [...], kind?, data?, mentions?}.
 		var single struct {
-			Kind     string          `json:"kind"`
-			Content  shared.Content  `json:"content"`
-			Data     json.RawMessage `json:"data"`
-			Mentions []string        `json:"mentions"`
+			Kind         string          `json:"kind"`
+			Content      shared.Content  `json:"content"`
+			Data         json.RawMessage `json:"data"`
+			ReplyTo      string          `json:"reply_to"`
+			ThreadRootID string          `json:"threadRootId"`
+			Mentions     []string        `json:"mentions"`
 		}
 		if json.Unmarshal(raw, &single) == nil && (len(single.Content) > 0 || len(single.Data) > 0) {
-			batch.Messages = []rooms.SayInput{{Kind: single.Kind, Content: single.Content, Data: single.Data}}
+			batch.Messages = []rooms.SayInput{{
+				Kind: single.Kind, Content: single.Content, Data: single.Data,
+				ReplyTo: single.ReplyTo, ThreadRootID: single.ThreadRootID,
+			}}
 			batch.Mentions = single.Mentions
 		}
 	}
@@ -522,8 +536,11 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		if agent.Role != shared.RoleCoS {
 			return nil, shared.ForbiddenTool("decision messages can only be sent by boss or cos")
 		}
-		if strings.TrimSpace(batch.Messages[0].ThreadRootID) != "" || strings.TrimSpace(batch.ThreadRootID) != "" {
-			return nil, shared.BadArg("decision messages must be room-level (no threadRootId)")
+		if strings.TrimSpace(firstNonEmpty(batch.Messages[0].ReplyTo, batch.ReplyTo, batch.Messages[0].ThreadRootID, batch.ThreadRootID)) != "" {
+			return nil, shared.BadArg("decision messages must be room-level (no reply_to/threadRootId)")
+		}
+		if batch.Interrupt {
+			return nil, shared.BadArg("interrupt is not supported for decision messages")
 		}
 		msg, derr := a.decideByActor(ctx, agentActor(agent), room.ID, shared.BossMessageInput{
 			Kind: shared.MessageDecision, Content: batch.Messages[0].Content, Data: batch.Messages[0].Data,
@@ -620,10 +637,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			if kind == "" {
 				kind = shared.MessageText
 			}
-			threadRoot := in.ThreadRootID
-			if threadRoot == "" {
-				threadRoot = batch.ThreadRootID
-			}
+			threadRoot := firstNonEmpty(in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID)
 			var root shared.Message
 			if threadRoot != "" {
 				resolved, rerr := a.resolveThreadRoot(ctx, q, room.ID, threadRoot)
@@ -640,6 +654,9 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			data, imageIDs, derr := a.normalizeMessageData(ctx, q, agentActor(agent), &agent, rooms.NormalizeData(in.Data))
 			if derr != nil {
 				return derr
+			}
+			if batch.Interrupt {
+				data = markMessageInterrupt(data)
 			}
 			msg := shared.Message{
 				ID:           id.New("msg"),
@@ -688,10 +705,18 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			if serr != nil {
 				return serr
 			}
+			if batch.Interrupt {
+				ics, ierr := a.applyInterruptSiteRulesTx(ctx, q, room, agentActor(agent), last.ID)
+				if ierr != nil {
+					return ierr
+				}
+				cs = append(cs, ics...)
+			}
 			changes = cs
 		}
 		return a.auditWith(ctx, q, agentID, "room.say", room.ID, room.ID, "", map[string]any{
-			"roomId": room.ID, "count": len(createdMsgs), "clientRequestId": clientRequestID, "mentions": validMentions,
+			"roomId": room.ID, "count": len(createdMsgs), "clientRequestId": clientRequestID,
+			"mentions": validMentions, "interrupt": batch.Interrupt,
 		})
 	})
 	if err != nil {
@@ -755,6 +780,18 @@ func itoa(i int) string {
 		i /= 10
 	}
 	return string(digits[pos:])
+}
+
+// markMessageInterrupt stamps a room_say batch's durable interrupt marker on
+// each created message's data object (issue 4 T6 delivery layer consumes it).
+func markMessageInterrupt(raw json.RawMessage) json.RawMessage {
+	m := cardDataMap(raw)
+	m["interrupt"] = true
+	out, err := json.Marshal(m)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 func cardDataMap(raw json.RawMessage) map[string]any {

@@ -52,6 +52,64 @@ func (a *App) markAcceptanceRoomReadTx(ctx context.Context, q ports.Queries, roo
 	return q.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), latest, now)
 }
 
+// roomLatestMessageView projects the newest room message (including thread
+// replies) for GET /rooms summaries. Text contains only plain text content;
+// cards/images contribute nothing.
+func (a *App) roomLatestMessageView(ctx context.Context, roomID string) (*shared.RoomLatestMessage, error) {
+	msg, found, err := a.store.LatestMessage(ctx, roomID)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, nil
+	}
+	authorName := msg.AuthorID
+	authorRole := msg.AuthorKind
+	switch {
+	case msg.AuthorKind == shared.AuthorBoss || msg.AuthorID == shared.BossMemberID:
+		authorName, authorRole = "Boss", shared.RoleBoss
+	case msg.AuthorKind == shared.AuthorSystem || msg.AuthorID == shared.AuthorSystem:
+		authorName, authorRole = "System", shared.AuthorSystem
+	default:
+		if ag, ok, gerr := a.store.GetAgent(ctx, msg.AuthorID); gerr == nil && ok {
+			authorName, authorRole = ag.Name, ag.Role
+		}
+	}
+	return &shared.RoomLatestMessage{
+		ID:           msg.ID,
+		Seq:          msg.Seq,
+		CreatedAt:    msg.CreatedAt,
+		AuthorID:     msg.AuthorID,
+		AuthorName:   authorName,
+		AuthorRole:   authorRole,
+		Kind:         msg.Kind,
+		Text:         msg.Content.PlainText(),
+		ThreadRootID: msg.ThreadRootID,
+	}, nil
+}
+
+// roomSummaryView builds one GET /rooms list row: room, latestSeq, boss unread
+// projection, latest message and members (T7 read-only summary fields).
+func (a *App) roomSummaryView(ctx context.Context, room shared.Room, includeUnread bool) (shared.RoomSummary, error) {
+	seq, err := a.store.LatestSeq(ctx, room.ID, "")
+	if err != nil {
+		return shared.RoomSummary{}, err
+	}
+	latest, err := a.roomLatestMessageView(ctx, room.ID)
+	if err != nil {
+		return shared.RoomSummary{}, err
+	}
+	members, err := a.store.RoomMembers(ctx, room.ID)
+	if err != nil {
+		return shared.RoomSummary{}, err
+	}
+	summary := shared.RoomSummary{Room: room, LatestSeq: seq, LatestMessage: latest, Members: members}
+	if includeUnread {
+		summary.UnreadCount = a.bossUnreadCount(ctx, room.ID)
+	}
+	return summary, nil
+}
+
 // ListRooms implements GET /api/v1/rooms (optionally filtered by agentId).
 func (a *App) ListRooms(ctx context.Context, agentID string) ([]shared.RoomSummary, error) {
 	var (
@@ -68,11 +126,11 @@ func (a *App) ListRooms(ctx context.Context, agentID string) ([]shared.RoomSumma
 	}
 	out := make([]shared.RoomSummary, 0, len(list))
 	for _, room := range list {
-		seq, err := a.store.LatestSeq(ctx, room.ID, "")
-		if err != nil {
-			return nil, internal(err)
+		summary, serr := a.roomSummaryView(ctx, room, false)
+		if serr != nil {
+			return nil, internal(serr)
 		}
-		out = append(out, shared.RoomSummary{Room: room, LatestSeq: seq})
+		out = append(out, summary)
 	}
 	return out, nil
 }
@@ -94,9 +152,16 @@ func (a *App) GetRoom(ctx context.Context, roomID string) (shared.RoomDetail, er
 	if err != nil {
 		return shared.RoomDetail{}, internal(err)
 	}
+	latest, err := a.roomLatestMessageView(ctx, roomID)
+	if err != nil {
+		return shared.RoomDetail{}, internal(err)
+	}
 	detail := shared.RoomDetail{
-		RoomSummary: shared.RoomSummary{Room: room, LatestSeq: seq, UnreadCount: a.bossUnreadCount(ctx, roomID)},
-		Members:     members,
+		RoomSummary: shared.RoomSummary{
+			Room: room, LatestSeq: seq, UnreadCount: a.bossUnreadCount(ctx, roomID),
+			LatestMessage: latest,
+		},
+		Members: members,
 	}
 	if room.Kind == shared.RoomMeeting {
 		if meeting, ok, err := a.store.GetMeetingByRoom(ctx, roomID); err != nil {
@@ -118,9 +183,19 @@ func (a *App) ListMessages(ctx context.Context, roomID, threadRootID string, aft
 	return a.ListMessagesPage(ctx, roomID, threadRootID, afterSeq, limit)
 }
 
+// MessagePageOptions carries the T7 positional message window selectors.
+// AfterSeq remains the fourth ListMessages/ListMessagesPage argument.
+type MessagePageOptions struct {
+	BeforeSeq       int64
+	AroundSeq       int64
+	AroundMessageID string
+}
+
 // ListMessagesPage is ListMessages with an explicit limit. Messages carry the
-// derived read-only card projection (CR-004).
-func (a *App) ListMessagesPage(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int) (shared.MessagePage, error) {
+// derived read-only card projection (CR-004). Without a position it returns
+// the newest page; BeforeSeq/AroundSeq/AroundMessageID select a positional
+// window (mutually exclusive with each other and an explicit AfterSeq > 0).
+func (a *App) ListMessagesPage(ctx context.Context, roomID, threadRootID string, afterSeq int64, limit int, opt ...MessagePageOptions) (shared.MessagePage, error) {
 	if _, found, err := a.store.GetRoom(ctx, roomID); err != nil {
 		return shared.MessagePage{}, internal(err)
 	} else if !found {
@@ -130,25 +205,105 @@ func (a *App) ListMessagesPage(ctx context.Context, roomID, threadRootID string,
 	if lerr != nil {
 		return shared.MessagePage{}, lerr
 	}
+	var opts MessagePageOptions
+	if len(opt) > 0 {
+		opts = opt[0]
+	}
+	aroundID := strings.TrimSpace(opts.AroundMessageID)
+	if afterSeq < 0 || opts.BeforeSeq < 0 || opts.AroundSeq < 0 {
+		return shared.MessagePage{}, shared.BadArg("message position parameters must be non-negative")
+	}
+	positions := 0
+	if afterSeq > 0 {
+		positions++
+	}
+	if opts.BeforeSeq > 0 {
+		positions++
+	}
+	if opts.AroundSeq > 0 {
+		positions++
+	}
+	if aroundID != "" {
+		positions++
+	}
+	if positions > 1 {
+		return shared.MessagePage{}, shared.BadArg("afterSeq, beforeSeq, aroundSeq and aroundMessageId are mutually exclusive")
+	}
+	positioned := positions > 0
+	threadFilter := threadRootID
+	threadValid := true
 	if threadRootID != "" {
 		if root, rerr := a.resolveThreadRoot(ctx, a.store, roomID, threadRootID); rerr == nil {
-			threadRootID = root.ID
+			threadFilter = root.ID
+		} else {
+			threadValid = false
 		}
-	}
-	msgs, err := a.store.MessagesAfter(ctx, roomID, threadRootID, afterSeq, limit)
-	if err != nil {
-		return shared.MessagePage{}, internal(err)
 	}
 	latest, err := a.store.LatestSeq(ctx, roomID, "")
 	if err != nil {
 		return shared.MessagePage{}, internal(err)
 	}
-	if threadRootID == "" && latest > 0 {
-		// Boss reading a room marks it read; leader-list unread badges derive
-		// from this cursor. Reading never changes any site.
-		_ = a.store.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), latest, nowString())
+	var msgs []shared.Message
+	anchorMissing := false
+	if aroundID != "" {
+		target, found, gerr := a.store.GetMessage(ctx, aroundID)
+		if gerr != nil {
+			return shared.MessagePage{}, internal(gerr)
+		}
+		belongs := found && target.RoomID == roomID
+		if belongs && threadRootID != "" {
+			belongs = threadValid && (target.ID == threadFilter || target.ThreadRootID == threadFilter)
+		}
+		if !belongs {
+			anchorMissing = true
+			msgs = []shared.Message{}
+		} else {
+			opts.AroundSeq = target.Seq
+		}
 	}
-	return shared.MessagePage{Messages: a.DecorateMessages(ctx, msgs), LatestSeq: latest}, nil
+	switch {
+	case anchorMissing:
+		// Missing/cross-room anchor: empty page, no cursor advance.
+	case opts.AroundSeq > 0:
+		msgs, err = a.store.MessagesAround(ctx, roomID, threadFilter, opts.AroundSeq, limit)
+	case opts.BeforeSeq > 0:
+		msgs, err = a.store.MessagesBefore(ctx, roomID, threadFilter, opts.BeforeSeq, limit)
+	case afterSeq > 0:
+		msgs, err = a.store.MessagesAfter(ctx, roomID, threadFilter, afterSeq, limit)
+	default:
+		// Unpositioned load is the newest page (latest limit messages).
+		msgs, err = a.store.MessagesBefore(ctx, roomID, threadFilter, latest+1, limit)
+	}
+	if err != nil {
+		return shared.MessagePage{}, internal(err)
+	}
+	var unreadFromSeq int64
+	if !positioned && threadRootID == "" {
+		cursor, cerr := a.store.CursorGet(ctx, shared.BossMemberID, rooms.RoomScope(roomID))
+		if cerr == nil {
+			if unread, uerr := a.store.CountMessagesAfter(ctx, roomID, cursor); uerr == nil && unread > 0 {
+				unreadFromSeq = cursor + 1
+			}
+		}
+	}
+	if threadRootID == "" {
+		switch {
+		case positioned:
+			// Explicit position: advance monotonically only to the newest
+			// message actually returned; reading history never marks later
+			// unread messages read.
+			if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+				if cur, cerr := a.store.CursorGet(ctx, shared.BossMemberID, rooms.RoomScope(roomID)); cerr == nil && maxSeq > cur {
+					_ = a.store.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), maxSeq, nowString())
+				}
+			}
+		case latest > 0:
+			// Boss reading the newest page marks the room read; leader-list
+			// unread badges derive from this cursor. Reading never changes site.
+			_ = a.store.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), latest, nowString())
+		}
+	}
+	return shared.MessagePage{Messages: a.DecorateMessages(ctx, msgs), LatestSeq: latest, UnreadFromSeq: unreadFromSeq}, nil
 }
 
 // CloseRoom implements POST /api/v1/rooms/{id}/close (boss action):

@@ -729,8 +729,8 @@ func TestThreadMessages(t *testing.T) {
 		t.Fatalf("thread page = %+v", page.Messages)
 	}
 	roomPage, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 10)
-	if err != nil || len(roomPage.Messages) != 1 {
-		t.Fatalf("room page = %+v err=%v", roomPage.Messages, err)
+	if err != nil || len(roomPage.Messages) != 3 {
+		t.Fatalf("room timeline page = %+v err=%v, want root + 2 thread replies", roomPage.Messages, err)
 	}
 
 	read, toolErr := env.callTool(agentID, "room_read", map[string]any{

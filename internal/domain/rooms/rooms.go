@@ -26,16 +26,39 @@ type SayInput struct {
 	Kind         string          `json:"kind"`
 	Content      shared.Content  `json:"content"`
 	Data         json.RawMessage `json:"data,omitempty"`
-	ThreadRootID string          `json:"threadRootId,omitempty"`
+	ReplyTo      string          `json:"reply_to,omitempty"`
+	ThreadRootID string          `json:"threadRootId,omitempty"` // legacy alias of reply_to
 }
 
 // SayBatch is the room_say tool argument set after parsing.
 type SayBatch struct {
 	RoomID          string     `json:"roomId"`
-	ThreadRootID    string     `json:"threadRootId,omitempty"`
+	ReplyTo         string     `json:"reply_to,omitempty"`
+	ThreadRootID    string     `json:"threadRootId,omitempty"` // legacy alias of reply_to
+	Interrupt       bool       `json:"interrupt,omitempty"`
 	Messages        []SayInput `json:"messages"`
 	Mentions        []string   `json:"mentions,omitempty"`
 	ClientRequestID string     `json:"clientRequestId,omitempty"`
+}
+
+// InterruptDataKey is the durable message data flag consumed by the delivery
+// layer for interrupt semantics. It must only be stamped by the server from a
+// validated top-level room_say interrupt parameter, never forged by clients.
+const InterruptDataKey = "interrupt"
+
+// HasInterruptData reports whether raw data carries a top-level interrupt key.
+// Callers reject untrusted client-supplied data interrupt fields; the server
+// stamps data.interrupt only after validating the top-level parameter.
+func HasInterruptData(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return false
+	}
+	_, ok := fields[InterruptDataKey]
+	return ok
 }
 
 // NormalizeData returns the card payload as a valid JSON object, defaulting to
@@ -52,6 +75,21 @@ func NormalizeData(raw json.RawMessage) json.RawMessage {
 func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shared.Error {
 	if room.Status == shared.RoomClosed {
 		return shared.NewError(shared.CodeRoomClosed, "room is closed").WithHint("closed rooms are read-only")
+	}
+	if batch.Interrupt {
+		allowed := (authorRole == shared.RoleCoS && room.Kind == shared.RoomLeader) ||
+			(authorRole == shared.RoleLeader && room.Kind == shared.RoomOffice)
+		if !allowed {
+			return shared.BadArg("interrupt is only allowed for CoS in a Leader room or a Leader in a team room")
+		}
+	}
+	if !batch.Interrupt {
+		for i, m := range batch.Messages {
+			if HasInterruptData(m.Data) {
+				return shared.Errorf(shared.CodeBadArg,
+					"messages[%d].data.interrupt is not allowed; use the top-level interrupt parameter", i)
+			}
+		}
 	}
 	if len(batch.Messages) == 0 {
 		return shared.BadArg("messages must contain at least one message")
@@ -128,6 +166,9 @@ func ValidateApprovalData(raw json.RawMessage) *shared.Error {
 // ValidateBossMessage validates a boss POST /api/v1/rooms/{id}/messages body.
 // It returns the normalized kind.
 func ValidateBossMessage(in shared.BossMessageInput) (string, *shared.Error) {
+	if HasInterruptData(in.Data) {
+		return "", shared.BadArg("data.interrupt is not allowed on boss messages; interrupt is only a room_say parameter")
+	}
 	kind := in.Kind
 	if kind == "" {
 		kind = shared.MessageText

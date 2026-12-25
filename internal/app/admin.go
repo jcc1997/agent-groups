@@ -323,14 +323,17 @@ func (a *App) BossRooms(ctx context.Context, agentID string) ([]shared.RoomSumma
 	}
 	out := make([]shared.RoomSummary, 0, len(list))
 	for _, room := range list {
-		if room.Kind == shared.RoomOffice {
+		// Unfiltered boss room lists keep hiding agent-only team rooms. The
+		// agent-filtered query (used by T14a's leader/team room list) includes
+		// the agent's team room with its members and latest message.
+		if room.Kind == shared.RoomOffice && agentID == "" {
 			continue
 		}
-		seq, err := a.store.LatestSeq(ctx, room.ID, "")
-		if err != nil {
-			return nil, internal(err)
+		summary, serr := a.roomSummaryView(ctx, room, true)
+		if serr != nil {
+			return nil, internal(serr)
 		}
-		out = append(out, shared.RoomSummary{Room: room, LatestSeq: seq, UnreadCount: a.bossUnreadCount(ctx, room.ID)})
+		out = append(out, summary)
 	}
 	return out, nil
 }

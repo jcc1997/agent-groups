@@ -710,6 +710,39 @@ func (a *App) applySendSiteRulesTx(ctx context.Context, q ports.Queries, room sh
 	return changes, nil
 }
 
+// applyInterruptSiteRulesTx applies the T7 interrupt force-recall: CoS in a
+// Leader room pulls that room's Leader(s) to the room using the existing
+// force-recall site mechanism. For a Leader in a team room, Niuma sites are
+// already fixed there, so the durable data.interrupt marker is the recall
+// signal and the fixed-site recall call is a no-op.
+func (a *App) applyInterruptSiteRulesTx(ctx context.Context, q ports.Queries, room shared.Room, actor actorInfo, msgID string) ([]SiteChange, error) {
+	var changes []SiteChange
+	var targetRole string
+	switch {
+	case actor.Role == shared.RoleCoS && room.Kind == shared.RoomLeader:
+		targetRole = shared.RoleLeader
+	case actor.Role == shared.RoleLeader && room.Kind == shared.RoomOffice:
+		targetRole = shared.RoleNiuma
+	default:
+		return changes, nil
+	}
+	members, err := q.RoomAgentMembers(ctx, room.ID)
+	if err != nil {
+		return changes, err
+	}
+	for _, m := range members {
+		if m.Role != targetRole || m.AgentID == "" || m.AgentID == actor.ID {
+			continue
+		}
+		cs, cerr := a.ApplySiteChangeTx(ctx, q, m.AgentID, room.ID, SiteReasonForceRecall, actor.ID, msgID)
+		if cerr != nil {
+			return changes, cerr
+		}
+		changes = append(changes, cs...)
+	}
+	return changes, nil
+}
+
 // EnterMeetingSitesTx moves every Leader participant to the meeting room
 // inside the caller's transaction. Boss has no site, CoS stays in CoS Chat
 // and Niuma stays in its team office, so only Leaders move. Caller publishes
