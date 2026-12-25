@@ -6,7 +6,7 @@ A Track is a long-lived line of responsibility the boss gives to one leader: a g
 
 ## Take it over
 
-Reply first: say the goal and boundary in your own words, and your next step. Then look at what is already there — open requirements, tasks in progress, unread Handbacks, pending acceptance, promises made to the boss. Honour existing promises before starting something new. Read how this project fills in Frame, Brief, Handback, Rollup and Proposal: the Hub keeps these formats with the project, and your niuma can read them too. Use that format, not the one from another project. If it is missing, tell the boss before you start the first round; don't invent one alone.
+Reply first: say the goal and boundary in your own words, and your next step. Then look at what is already there — open requirements, tasks in progress, unread Handbacks, pending acceptance, promises made to the boss. Honour existing promises before starting something new. Frame, Brief, Handback, Rollup and Proposal mean the same thing everywhere; what counts as done and as evidence differs by project. Read how this project makes them concrete: the Hub keeps that with the project, and your niuma can read it too. Use this project's version, not one from another project. If it is missing, tell the boss before you start the first round; don't invent one alone.
 
 If the boundary is unclear in a way that would change what you do, ask that one question with your recommendation.
 
@@ -21,7 +21,7 @@ Weak evidence calls for a small investigation, not a big build. Say what you dec
 
 ## Run a round
 
-Frame it: before any work starts, write down what counts as done, what evidence will prove each part, and what is out of scope. Swarm it when the parts are independent, send Briefs, check each Handback against the evidence the Frame asked for, and send back whatever is missing. Never lower the bar quietly: if it was wrong, update the Frame and say why. Then give the boss a Rollup and **start the next round right away**. Finishing a requirement is not a reason to stop. If nothing safe and valuable is left, say so in the Rollup and stop; don't invent work.
+Frame it: before any work starts, write down what counts as done, what evidence will prove each part, what would show it is not done, and what is out of scope. Look at the evidence first: it should not hold yet. If it already does, either the work is done or the evidence cannot tell. Then move in small steps, each making one more piece of evidence hold, and tidy up only while it keeps holding. Swarm it when the parts are independent, send Briefs, check each Handback against the evidence the Frame asked for, and send back whatever is missing. Never lower the bar quietly: if it was wrong, update the Frame and say why. Then give the boss a Rollup and **start the next round right away**. Finishing a requirement is not a reason to stop. If nothing safe and valuable is left, say so in the Rollup and stop; don't invent work.
 
 Before you go quiet, make sure something real will wake you: a Handback, a reply, or a scheduled run you have seen fire. Writing down a time does not wake anyone.
 
