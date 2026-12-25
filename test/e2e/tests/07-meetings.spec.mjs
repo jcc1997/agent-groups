@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import {
   apiFetch,
   createLeaderApi,
+  ensureOnboardingCompleted,
   getMeetingApi,
   getRoomApi,
   hubState,
@@ -35,6 +36,9 @@ async function ensureLeaderAtHome(hub, leader) {
 // minutes → closed read-only history → sites return to pre-meeting rooms.
 test('M7-03 / E10 meeting request → confirm → auto-navigate → multi-leader enter → close → sites return', async ({ page }) => {
   const hub = hubState();
+  // Both tests may run first on a fresh shard hub: the meeting participants
+  // include the singleton Secretary and the Boss site needs its initial row.
+  await ensureOnboardingCompleted(hub);
   const leader1 = await createLeaderApi(hub, { name: uid('会议甲') });
   const leader2 = await createLeaderApi(hub, { name: uid('会议乙') });
   const title = uid('E2E 周会');
@@ -170,6 +174,7 @@ test('M7-03 / E10 meeting request → confirm → auto-navigate → multi-leader
 // from the card; no meeting room is created and sites do not move.
 test('M7-03 meeting request can be deferred from the card and from the meetings list', async ({ page }) => {
   const hub = hubState();
+  await ensureOnboardingCompleted(hub);
   const leader = await createLeaderApi(hub, { name: uid('会议暂缓') });
   await ensureLeaderAtHome(hub, leader);
   const sitesBefore = await siteMap(hub);

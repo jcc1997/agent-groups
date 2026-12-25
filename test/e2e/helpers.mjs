@@ -102,6 +102,15 @@ export async function openShell(page, options = {}) {
   return hub;
 }
 
+/** Wait until the hub's auto-started local execution node has connected. */
+export async function waitForLocalNodeOnline(hub, message = 'local node online') {
+  await waitUntilApi(async () => {
+    const res = await apiFetch(hub, '/api/v1/nodes');
+    const nodes = res.body?.data?.nodes || res.body?.data || [];
+    return Array.isArray(nodes) && nodes.some((node) => node.status === 'online');
+  }, { timeout: 20_000, message });
+}
+
 /**
  * Makes sure the singleton Secretary is actually running on the current hub
  * process. Agent rows stay "idle" in SQLite across a hub restart even though
@@ -112,11 +121,7 @@ export async function openShell(page, options = {}) {
 export async function ensureSecretaryAlive(hub) {
   const info = await getSecretaryApi(hub);
   if (!info?.agent?.id) throw new Error('hub has no Secretary to restart');
-  await waitUntilApi(async () => {
-    const res = await apiFetch(hub, '/api/v1/nodes');
-    const nodes = res.body?.data?.nodes || res.body?.data || [];
-    return Array.isArray(nodes) && nodes.some((node) => node.status === 'online');
-  }, { timeout: 20_000, message: 'local node online before restarting Secretary' });
+  await waitForLocalNodeOnline(hub, 'local node online before restarting Secretary');
   const res = await apiFetch(hub, `/api/v1/agents/${encodeURIComponent(info.agent.id)}/restart`, {
     method: 'POST',
     body: '{}',
@@ -330,6 +335,8 @@ export async function createSecretaryApi(hub, options = {}) {
   // per-port harness state so later API/MCP assertions can use the real token.
   if (token) remember('secretaryToken', token);
   // POST /secretary only creates; the 06 step explicitly starts it afterwards.
+  // A fresh hub rejects start until its local execution node connects.
+  await waitForLocalNodeOnline(hub, 'local node online before starting secretary');
   const started = await apiFetch(hub, `/api/v1/agents/${encodeURIComponent(agent.id)}/start`, {
     method: 'POST',
     body: '{}',
@@ -382,6 +389,7 @@ export async function createLeaderApi(hub, options = {}) {
   const token = data.token || '';
   const roomId = data.roomId || '';
   if (!agent?.id) throw new Error(`create leader response missing agent: ${JSON.stringify(created.body)}`);
+  await waitForLocalNodeOnline(hub, 'local node online before starting leader');
   const started = await apiFetch(hub, `/api/v1/agents/${encodeURIComponent(agent.id)}/start`, {
     method: 'POST',
     body: '{}',
