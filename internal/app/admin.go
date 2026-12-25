@@ -306,8 +306,9 @@ func (a *App) BossTask(ctx context.Context, taskID string) (shared.Task, error) 
 
 // ----- boss team / room visibility / issue lifecycle (B1/B3 rulings) -----
 
-// BossRooms lists rooms for the boss, excluding agent-only work rooms (lead
-// ruling Q3: boss must not see leader↔niuma team rooms).
+// BossRooms lists rooms for the boss. T6 opens team rooms (office) to the
+// boss: every room kind is listed (agent-filtered queries keep their existing
+// agentId filter contract).
 func (a *App) BossRooms(ctx context.Context, agentID string) ([]shared.RoomSummary, error) {
 	var (
 		list []shared.Room
@@ -323,12 +324,6 @@ func (a *App) BossRooms(ctx context.Context, agentID string) ([]shared.RoomSumma
 	}
 	out := make([]shared.RoomSummary, 0, len(list))
 	for _, room := range list {
-		// Unfiltered boss room lists keep hiding agent-only team rooms. The
-		// agent-filtered query (used by T14a's leader/team room list) includes
-		// the agent's team room with its members and latest message.
-		if room.Kind == shared.RoomOffice && agentID == "" {
-			continue
-		}
 		summary, serr := a.roomSummaryView(ctx, room, true)
 		if serr != nil {
 			return nil, internal(serr)
@@ -338,21 +333,20 @@ func (a *App) BossRooms(ctx context.Context, agentID string) ([]shared.RoomSumma
 	return out, nil
 }
 
-// RoomVisibleToBoss reports whether the boss may read the room (work rooms are
-// agent-only per lead ruling Q3).
+// RoomVisibleToBoss reports whether the boss may read the room. T6 opens
+// office (team) rooms to the boss; leader/boss/meeting/acceptance keep their
+// prior visibility and unknown rooms stay invisible.
 func (a *App) RoomVisibleToBoss(ctx context.Context, roomID string) (bool, error) {
-	room, found, err := a.store.GetRoom(ctx, roomID)
+	_, found, err := a.store.GetRoom(ctx, roomID)
 	if err != nil {
 		return false, internal(err)
 	}
-	if !found {
-		return false, nil
-	}
-	return room.Kind != shared.RoomOffice, nil
+	return found, nil
 }
 
-// BossEventVisible filters SSE events: workspace team-room events never reach the
-// boss stream (lead ruling Q3); events without a roomId pass through.
+// BossEventVisible filters SSE events to boss-visible rooms (same
+// RoomVisibleToBoss rule as room reads, including team/office rooms since T6);
+// events without a roomId pass through.
 func (a *App) BossEventVisible(typ string, data json.RawMessage) bool {
 	switch typ {
 	case "message.created", "message.updated", "room.updated", "room.closed", "delivery.failed", EventAgentWorking:

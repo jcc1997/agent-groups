@@ -93,7 +93,7 @@ func (a *App) buildNotice(ctx context.Context, agentID string) (noticeBuild, err
 		ranked = append(ranked, rankedRoom{
 			room: noticeRoom{
 				Room:   room.ID,
-				Name:   a.noticeAuthorName(ctx, latest),
+				Name:   a.noticeAuthorNameForAgent(ctx, agent, latest),
 				Unread: len(msgs),
 				Latest: noticeLatestText(latest),
 			},
@@ -159,7 +159,7 @@ func (a *App) noticeCandidateRooms(ctx context.Context, agent shared.Agent, site
 // surface to the CoS: only @CoS or Boss-authored messages qualify.
 func noticeCoSOfficeQualifies(msgs []shared.Message, cosID string) bool {
 	for _, m := range msgs {
-		if m.AuthorID == shared.BossMemberID || m.AuthorKind == shared.AuthorBoss {
+		if m.BossAuthored || m.AuthorID == shared.BossMemberID || m.AuthorKind == shared.AuthorBoss {
 			return true
 		}
 		if mentionsSet(m.Mentions)[cosID] {
@@ -202,6 +202,17 @@ func (a *App) visibleUnreadMessagesForAgent(ctx context.Context, q ports.Queries
 		}
 	}
 	return out, nil
+}
+
+// noticeAuthorNameForAgent renders the author label for one notice viewer.
+// Only the CoS sees that a CoS-authored message was actually said by Boss;
+// Leader/Niuma views never carry the Boss marker or wording.
+func (a *App) noticeAuthorNameForAgent(ctx context.Context, agent shared.Agent, m shared.Message) string {
+	name := a.noticeAuthorName(ctx, m)
+	if agent.Role == shared.RoleCoS && m.BossAuthored {
+		return name + "（Boss 说的）"
+	}
+	return name
 }
 
 func (a *App) noticeAuthorName(ctx context.Context, m shared.Message) string {

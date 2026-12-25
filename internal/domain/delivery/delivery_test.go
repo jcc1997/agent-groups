@@ -134,3 +134,23 @@ func TestRenderEnvelopeSingleThreadHeaderAndLine(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderEnvelopeBossAuthoredMarker(t *testing.T) {
+	main := shared.Message{ID: "m1", RoomID: "room_1", Seq: 1, AuthorID: "cos", AuthorKind: shared.AuthorCoS,
+		BossAuthored: true, Kind: shared.MessageText, Content: shared.TextContent("按钮放底部")}
+	root := shared.Message{ID: "root", RoomID: "room_1", Seq: 1, AuthorID: "cos", AuthorKind: shared.AuthorCoS,
+		BossAuthored: true, Kind: shared.MessageText, Content: shared.TextContent("根")}
+	reply := shared.Message{ID: "m2", RoomID: "room_1", ThreadRootID: "root", Seq: 2, AuthorID: "cos", AuthorKind: shared.AuthorCoS,
+		BossAuthored: true, Kind: shared.MessageText, Content: shared.TextContent("thread 里")}
+	text := RenderEnvelopeWithRoots([]shared.Message{main, reply}, nil, nil, map[string]shared.Message{"root": root})
+	if !strings.Contains(text, "#1 [text] cos（Boss 说的）: 按钮放底部") ||
+		!strings.Contains(text, "#2 cos（Boss 说的） 在 #1「根」的 thread 里：thread 里") {
+		t.Fatalf("Boss-authored envelope marker missing:\n%s", text)
+	}
+	// Non-CoS views clear the bool before rendering; false must emit no marker.
+	main.BossAuthored = false
+	plain := RenderEnvelopeWithRoots([]shared.Message{main}, nil, nil, nil)
+	if strings.Contains(plain, "Boss") {
+		t.Fatalf("unmarked envelope leaked Boss:\n%s", plain)
+	}
+}

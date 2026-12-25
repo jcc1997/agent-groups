@@ -16,8 +16,8 @@ import (
 //
 //	{agentId, agentName, role, roomId, working, reason, at, since?}
 //
-// Only boss-visible rooms are announced: office rooms stay invisible to the
-// boss stream, exactly like their messages.
+// Only boss-visible rooms are announced (same RoomVisibleToBoss rule as
+// messages; T6 opens team/office rooms to the boss).
 const EventAgentWorking = "agent.working"
 
 // workingState is the in-memory projection of one active working indicator.
@@ -87,8 +87,8 @@ func (a *App) agentWorkingStarted(ctx context.Context, agentID, reason string) {
 	}
 	visible, verr := a.RoomVisibleToBoss(ctx, roomID)
 	if verr != nil || !visible {
-		// Office rooms are agent-only: never announce work there. If the agent
-		// was announced in a visible room before, clear that stale indicator.
+		// Not boss-visible (missing/unreadable room): keep indicators hidden,
+		// and clear any stale indicator from an earlier visible room.
 		a.agentWorkingStopped(agentID, reason)
 		return
 	}
@@ -130,7 +130,7 @@ func (a *App) agentWorkingStarted(ctx context.Context, agentID, reason string) {
 
 // agentWorkingStopped clears the in-memory working state and emits one
 // agent.working working=false event. It is a no-op when the agent was not
-// announced working (e.g. it only worked in an office room).
+// announced working (e.g. it only worked in a non-visible room).
 func (a *App) agentWorkingStopped(agentID, reason string) {
 	if agentID == "" || agentID == shared.BossMemberID {
 		return

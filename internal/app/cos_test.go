@@ -1018,18 +1018,22 @@ func TestAgentAdminSharedOfficePerLeader(t *testing.T) {
 			t.Fatalf("niuma %s site = %s, want office %s", id, got, office.ID)
 		}
 	}
-	// Boss cannot see/read the office: hidden from /rooms and rejected.
+	// T6: Boss can see/read the office through /rooms and RoomVisibleToBoss.
 	rooms, err := e.app.BossRooms(e.ctx, "")
 	if err != nil {
 		t.Fatalf("BossRooms: %v", err)
 	}
+	sawOffice := false
 	for _, r := range rooms {
-		if r.Room.Kind == shared.RoomOffice || r.Room.ID == office.ID {
-			t.Fatalf("BossRooms leaked office room: %+v", r.Room)
+		if r.Room.Kind == shared.RoomOffice && r.Room.ID == office.ID {
+			sawOffice = true
 		}
 	}
-	if visible, verr := e.app.RoomVisibleToBoss(e.ctx, office.ID); verr != nil || visible {
-		t.Fatalf("RoomVisibleToBoss(office) = %v err=%v, want false", visible, verr)
+	if !sawOffice {
+		t.Fatalf("BossRooms missing office room %s: %+v", office.ID, rooms)
+	}
+	if visible, verr := e.app.RoomVisibleToBoss(e.ctx, office.ID); verr != nil || !visible {
+		t.Fatalf("RoomVisibleToBoss(office) = %v err=%v, want true", visible, verr)
 	}
 	// ListSites still lists both niuma on the shared office.
 	sites, _ := e.app.ListSites(e.ctx)

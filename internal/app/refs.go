@@ -46,6 +46,7 @@ func truncateReferenceLabel(s string) string {
 // ids to bind to the message. Both are reference-only: no referenced content is
 // copied into the message row.
 func (a *App) normalizeMessageData(ctx context.Context, q ports.Queries, actor actorInfo, agent *shared.Agent, data json.RawMessage) (json.RawMessage, []string, error) {
+	data = stripReservedBossMarkerData(data)
 	normalized, imageIDs, err := a.normalizeMessageImages(ctx, q, data)
 	if err != nil {
 		return nil, nil, err
@@ -55,6 +56,38 @@ func (a *App) normalizeMessageData(ctx context.Context, q ports.Queries, actor a
 		return nil, nil, err
 	}
 	return normalized, append(imageIDs, refIDs...), nil
+}
+
+// stripReservedBossMarkerData removes reserved Boss-delegation marker keys from
+// client-supplied data. The durable marker lives in the top-level
+// messages.boss_authored column; no client (including Leader/Niuma) can forge
+// it through data, and Boss-as-CoS rows never carry a duplicate marker key.
+func stripReservedBossMarkerData(data json.RawMessage) json.RawMessage {
+	if len(data) == 0 {
+		return data
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return data
+	}
+	changed := false
+	for _, key := range []string{"bossAuthored", "boss_authored", "delegatedByBoss", "spokenByBoss"} {
+		if _, ok := fields[key]; ok {
+			delete(fields, key)
+			changed = true
+		}
+	}
+	if !changed {
+		return data
+	}
+	if len(fields) == 0 {
+		return json.RawMessage("{}")
+	}
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return data
+	}
+	return out
 }
 
 // normalizeMessageReferences rewrites data.ref (when present) with the

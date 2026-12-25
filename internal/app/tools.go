@@ -406,8 +406,12 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if rerr != nil {
 		return nil, rerr
 	}
-	if merr := a.requireMember(ctx, room.ID, agentID); merr != nil {
-		return nil, merr
+	// CoS may read team rooms (PRD 4.4/4.8) even though it is not a member;
+	// every other room/tool keeps the membership gate.
+	if !(agent.Role == shared.RoleCoS && room.Kind == shared.RoomOffice) {
+		if merr := a.requireMember(ctx, room.ID, agentID); merr != nil {
+			return nil, merr
+		}
 	}
 	if args.Limit <= 0 {
 		args.Limit = 10
@@ -485,7 +489,7 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		return nil, internal(err)
 	}
 	// room_read never changes the caller's site (M7); messages carry derived cards.
-	return map[string]any{"messages": a.DecorateMessages(ctx, msgs), "latestSeq": latest}, nil
+	return map[string]any{"messages": a.DecorateMessagesForAgent(ctx, agent, msgs), "latestSeq": latest}, nil
 }
 
 // ----- room_say -----
@@ -550,7 +554,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		if derr != nil {
 			return nil, derr
 		}
-		return map[string]any{"messages": []shared.Message{a.DecorateMessage(ctx, msg)}}, nil
+		return map[string]any{"messages": []shared.Message{a.DecorateMessageForAgent(ctx, agent, msg)}}, nil
 	}
 	for _, in := range batch.Messages {
 		if in.Kind == shared.MessageDecision {
@@ -571,7 +575,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			return nil, err
 		} else if len(existing) == len(clientIDs) {
 			stripClientScope(existing, clientRequestID)
-			return map[string]any{"messages": a.DecorateMessages(ctx, existing)}, nil
+			return map[string]any{"messages": a.DecorateMessagesForAgent(ctx, agent, existing)}, nil
 		}
 	}
 
@@ -805,7 +809,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		if isUniqueViolation(err) && clientRequestID != "" {
 			if existing, derr := a.messagesByClientIDs(ctx, clientIDs); derr == nil && len(existing) == len(clientIDs) {
 				stripClientScope(existing, clientRequestID)
-				return map[string]any{"messages": a.DecorateMessages(ctx, existing)}, nil
+				return map[string]any{"messages": a.DecorateMessagesForAgent(ctx, agent, existing)}, nil
 			}
 			return nil, shared.Conflict("duplicate clientRequestId")
 		}
@@ -814,7 +818,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 
 	stripClientScope(createdMsgs, clientRequestID)
 	for i := range createdMsgs {
-		createdMsgs[i] = a.DecorateMessage(ctx, createdMsgs[i])
+		createdMsgs[i] = a.DecorateMessageForAgent(ctx, agent, createdMsgs[i])
 	}
 	for _, m := range createdMsgs {
 		a.publish("message.created", map[string]any{"roomId": room.ID, "message": m})

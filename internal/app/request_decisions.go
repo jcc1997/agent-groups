@@ -167,6 +167,35 @@ func bossRequestActor() shared.RequestActor {
 	return shared.RequestActor{ID: shared.BossMemberID, Name: "Boss", Role: shared.RoleBoss, IsBoss: true}
 }
 
+// coSDecisionActor returns the identity Leader/Niuma should see for a decision
+// actually made by Boss: the actual CoS agent's id/name/role, without the Boss
+// marker. When CoS has not been created yet, fall back to the generic CoS
+// identity (still no Boss marker).
+func (a *App) coSDecisionActor(ctx context.Context, q ports.Queries) shared.RequestActor {
+	if ag, found, err := q.GetAgentByRole(ctx, shared.RoleCoS); err == nil && found {
+		name := strings.TrimSpace(ag.Name)
+		if name == "" {
+			name = "CoS"
+		}
+		return shared.RequestActor{ID: ag.ID, Name: name, Role: shared.RoleCoS}
+	}
+	return shared.RequestActor{ID: shared.RoleCoS, Name: "CoS", Role: shared.RoleCoS}
+}
+
+// maskBossDecisionActorForViewer rewrites a Boss decidedBy actor to the CoS
+// identity for non-CoS/non-Boss viewers (Leader/Niuma). CoS and Boss views keep
+// the real Boss actor. Non-Boss actors pass through unchanged.
+func (a *App) maskBossDecisionActorForViewer(ctx context.Context, q ports.Queries, actor *shared.RequestActor, viewerRole string) *shared.RequestActor {
+	if actor == nil || viewerRole == shared.RoleCoS || viewerRole == shared.RoleBoss {
+		return actor
+	}
+	if !actor.IsBoss && actor.ID != shared.BossMemberID && actor.Role != shared.RoleBoss {
+		return actor
+	}
+	masked := a.coSDecisionActor(ctx, q)
+	return &masked
+}
+
 func (a *App) requestActorForInfo(ctx context.Context, q ports.Queries, actor actorInfo) (shared.RequestActor, error) {
 	if actor.Role == shared.RoleBoss || actor.ID == shared.BossMemberID {
 		return bossRequestActor(), nil
@@ -335,8 +364,9 @@ func requestDecisionState(rec shared.RequestDecisionRecord) shared.MessageReques
 	return st
 }
 
-func requestDecisionConflictError(msgIndex, partIndex int, requestID string, rec shared.RequestDecisionRecord) *shared.Error {
+func (a *App) requestDecisionConflictError(ctx context.Context, q ports.Queries, viewerRole string, msgIndex, partIndex int, requestID string, rec shared.RequestDecisionRecord) *shared.Error {
 	st := requestDecisionState(rec)
+	st.DecidedBy = a.maskBossDecisionActorForViewer(ctx, q, st.DecidedBy, viewerRole)
 	actual := requestDecisionActual{
 		Status:            st.Status,
 		Approve:           rec.Approve,
@@ -483,6 +513,12 @@ func (a *App) resolveDecisionRequest(ctx context.Context, q ports.Queries, roomI
 
 func (a *App) validateRequestDecider(ctx context.Context, q ports.Queries, roomID string, actor actorInfo, reqMsg shared.Message, recipient shared.RequestActor, msgIndex, partIndex int, requestID string) error {
 	if actor.Role == shared.RoleBoss || actor.ID == shared.BossMemberID {
+		if room, found, err := q.GetRoom(ctx, roomID); err != nil {
+			return internal(err)
+		} else if found && (room.Kind == shared.RoomLeader || room.Kind == shared.RoomOffice) {
+			// T6: Boss may speak in Leader/team rooms as CoS without being a member.
+			return nil
+		}
 		member, err := q.IsBossMember(ctx, roomID)
 		if err != nil {
 			return internal(err)
@@ -573,7 +609,7 @@ func (a *App) prepareSayBatchRequestDecisions(ctx context.Context, q ports.Queri
 			if rec, found, derr := q.GetRequestDecision(ctx, reqID); derr != nil {
 				return nil, internal(derr)
 			} else if found {
-				return nil, requestDecisionConflictError(i, j, reqID, rec)
+				return nil, a.requestDecisionConflictError(ctx, q, actor.Role, i, j, reqID, rec)
 			}
 			seenRequests[reqID] = true
 			decs = append(decs, sayDecisionPlan{
@@ -619,7 +655,7 @@ func (a *App) validateSayBatchDecisionPlanTx(ctx context.Context, q ports.Querie
 			if rec, found, derr := q.GetRequestDecision(ctx, reqID); derr != nil {
 				return internal(derr)
 			} else if found {
-				return requestDecisionConflictError(i, dp.partIndex, reqID, rec)
+				return a.requestDecisionConflictError(ctx, q, actor.Role, i, dp.partIndex, reqID, rec)
 			}
 			seen[reqID] = true
 			dp.reqMsg = reqMsg
@@ -750,12 +786,14 @@ func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.
 	if room.Status == shared.RoomClosed {
 		return shared.Message{}, shared.NewError(shared.CodeRoomClosed, "room is closed")
 	}
-	bossMember, err := a.store.IsBossMember(ctx, roomID)
-	if err != nil {
-		return shared.Message{}, internal(err)
-	}
-	if !bossMember {
-		return shared.Message{}, shared.Forbidden("boss is not a member of this room")
+	if room.Kind != shared.RoomLeader && room.Kind != shared.RoomOffice {
+		bossMember, merr := a.store.IsBossMember(ctx, roomID)
+		if merr != nil {
+			return shared.Message{}, internal(merr)
+		}
+		if !bossMember {
+			return shared.Message{}, shared.Forbidden("boss is not a member of this room")
+		}
 	}
 	cos, found, err := a.store.GetAgentByRole(ctx, shared.RoleCoS)
 	if err != nil {
@@ -795,6 +833,11 @@ func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.
 	mentions, merr := a.validateBossMentions(ctx, a.store, roomID, in.Mentions)
 	if merr != nil {
 		return shared.Message{}, merr
+	}
+	if (room.Kind == shared.RoomLeader || room.Kind == shared.RoomOffice) && len(mentions) == 0 {
+		if leaderID := a.roomLeaderID(ctx, roomID); leaderID != "" {
+			mentions = append(mentions, leaderID)
+		}
 	}
 	now := nowString()
 	var (
@@ -836,6 +879,7 @@ func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.
 			Seq:          seq + 1,
 			AuthorID:     cos.ID,
 			AuthorKind:   shared.AuthorCoS,
+			BossAuthored: true,
 			Content:      in.Content,
 			Kind:         shared.MessageText,
 			Data:         data,
@@ -896,8 +940,9 @@ func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.
 		}
 		changes = cs
 		sendDetail := map[string]any{
-			"roomId": roomID, "kind": msg.Kind, "mentions": mentions,
+			"roomId": roomID, "messageId": msg.ID, "kind": msg.Kind, "mentions": mentions,
 			"authorId": cos.ID, "authorKind": shared.AuthorCoS, "operator": shared.BossMemberID,
+			"bossAuthored": true,
 		}
 		if len(plans) > 0 {
 			sendDetail["decisions"] = decisionAuditItems(plans[0].decisions)
@@ -939,6 +984,8 @@ func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.
 	a.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
 	a.publishRequestMessageUpdates(ctx, requestDecisionIDs(plans)...)
 	a.PublishSiteChanges(ctx, changes)
-	a.enqueueSendBatch(ctx, roomID, cos.ID, []shared.Message{msg}, pendingInvite)
+	// Boss-authored (as CoS): pass no author agent so the CoS remains an unread
+	// notice candidate for this message (it must see Boss spoke; not own).
+	a.enqueueSendBatch(ctx, roomID, "", []shared.Message{msg}, pendingInvite)
 	return msg, nil
 }
