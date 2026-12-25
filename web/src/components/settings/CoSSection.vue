@@ -859,7 +859,6 @@ onBeforeUnmount(() => {
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
-}
 .settings-empty {
   display: flex;
   align-items: center;
