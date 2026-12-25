@@ -1007,21 +1007,13 @@ sequenceDiagram
 
 **CoS 不模拟点击和打字。** 它改的是数据，不是按钮，所以 PC 和手机都一样能用，页面改版也不影响它。
 
-**什么时候直接翻页，什么时候只给「去看看」**：
+**CoS 调用后，Boss 当前的页面直接就过去了，不用点任何东西。**
 
-```mermaid
-flowchart TB
-  A["CoS 调用 page_router"] --> B{"是在回 Boss 刚说的话？"}
-  B -->|不是| L["聊天里出现「去看看」<br/>点了才跳"]
-  B -->|是| D{"Boss 有没保存的内容，<br/>或已经自己换了页？"}
-  D -->|有| L
-  D -->|没有| O["直接翻过去<br/>聊天里留一个「返回」"]
-```
-
-- 这个判断由页面来做，不靠 CoS 自觉，所以 **Boss 正在看的东西不会突然被切走**。
-- **PC**：聊天窗浮着不动，后面的页面翻过去。**手机**：聊天收成半屏，露出上面的页面。
-- **同时开着电脑和手机**：只翻 Boss 刚才说话的那一台。
-- **Boss 不在**：不翻，聊天里留下「去看看」，回来再点。
+- **什么时候该翻**由 skill 教：正在和 Boss 聊这件事，或者刚按 Boss 说的改好了，就翻过去给他看；Boss 没在聊的时候不翻。
+- **只有一种情况页面会拦下来**：Boss 有正在编辑、还没保存的内容。CoS 会收到「没翻成」，在聊天里说一声就行。
+- **PC**：聊天窗浮着不动，后面的页面换过去。**手机**：聊天收成半屏，露出上面的页面。
+- **同时开着几个窗口**：只动 Boss 刚才说话的那一个。
+- 想回到刚才的页面，用浏览器的后退。
 
 ### 用 URL 定位
 
@@ -1038,7 +1030,6 @@ flowchart TB
 有了 URL，其他几件事都不用另做：
 
 - **Boss 在看什么**：就是当前的 URL，说话时一起带上。
-- **「去看看」**：就是一个链接。**「返回」**：就是浏览器的后退。
 - **CoS 不用自己拼 URL**：每个工具返回结果时都带上对应的 URL，直接交给 `page_router`。
 - **PC 和手机用同一套 URL**，各自决定怎么显示。同一个链接在哪边打开都对，也能存成书签、发给自己。
 - **刷新不丢位置**：看哪一页、怎么筛选、在哪个标签，都在 URL 里。
@@ -1052,9 +1043,9 @@ CoS 有一个工具 `page_router`，调用它就等于在 Boss 当前的页面�
 |---|---|
 | `action` | `push` 打开新位置，后退能回来；`replace` 原地换，适合调整筛选；`current` 只问 Boss 现在在哪 |
 | `to` | Hub 里的 URL，比如 `/team/xiaozhou/config#model`。各工具的返回结果里都带着，不用自己拼 |
-| 返回 | `ok` 加上现在的 URL；没翻成就说明原因：`unsaved` 有没保存的内容，`moved` Boss 自己换了页，`offline` 页面没开着，`not_found` 没有这一页 |
+| 返回 | 成功就给出现在的 URL；没翻成就说原因：有没保存的内容、页面没开着、没有这一页 |
 
-CoS 拿到的是真实结果，不会以为翻成功了。没翻成时，聊天里自动留下「去看看」链接。
+CoS 拿到的是真实结果，不会以为翻成功了。
 
 ```mermaid
 sequenceDiagram
@@ -1064,7 +1055,6 @@ sequenceDiagram
   participant R as Vue Router
   C->>H: page_router push /team/xiaozhou/config#model
   H->>P: 实时消息 ui.navigate，只发给这个窗口
-  P->>P: 有没保存的内容？Boss 自己换过页？
   P->>R: router.push(to)
   R->>R: 换页，滚到 #model
   R-->>P: 成功，或者被拦下
@@ -1080,12 +1070,9 @@ async function onNavigate(cmd: NavigateCommand) {
   if (cmd.action === 'current') return report(cmd, 'ok')
   if (router.resolve(cmd.to).name === 'not-found') return report(cmd, 'not_found')
   if (unsaved.any) return report(cmd, 'unsaved')
-  // Boss 说完话之后自己换了页，就不打扰
-  if (route.fullPath !== chat.lastKnownPath) return report(cmd, 'moved')
 
   const failure = await router[cmd.action](cmd.to) // push 或 replace
   if (isNavigationFailure(failure, NavigationFailureType.aborted)) return report(cmd, 'unsaved')
-  chat.lastKnownPath = route.fullPath
   return report(cmd, 'ok')
 }
 ```
