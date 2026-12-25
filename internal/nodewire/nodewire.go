@@ -72,6 +72,12 @@ const (
 	// never ack it, so the Hub first checks the node's advertised toolOutput
 	// capability and always bounds the ack wait.
 	TypeToolOutputWrite = "hub.tool.output.write"
+	// TypeNodeModelsRefresh asks the node to re-run runtime model discovery
+	// (optionally just one runtime) and ack with its refreshed capabilities.
+	// Additive: protocol version stays 1; old nodes ignore the unknown frame
+	// type and never ack it, so the Hub first checks the node's advertised
+	// modelsRefresh capability and always bounds the ack wait.
+	TypeNodeModelsRefresh = "hub.node.models.refresh"
 )
 
 // Tool-output wire error codes (additive; returned in Ack.ErrorCode and
@@ -172,6 +178,11 @@ type Heartbeat struct {
 	Epoch  string        `json:"epoch,omitempty"`
 	SentAt string        `json:"sentAt,omitempty"`
 	Agents []AgentDigest `json:"agents,omitempty"`
+	// Capabilities carries the node's latest capabilities snapshot (additive,
+	// omitempty). New nodes refresh model discovery in the background and
+	// publish the result on the next heartbeat; old nodes omit it and the Hub
+	// keeps using the handshake hello capabilities.
+	Capabilities json.RawMessage `json:"capabilities,omitempty"`
 }
 
 // AgentDigest is one agent's node-reported runtime summary carried in
@@ -224,11 +235,15 @@ type Ack struct {
 	// TmpDir/File/Bytes are set on a successful hub.tool.output.write ack
 	// (additive): the node-local directory, basename and byte count of the
 	// persisted full result JSON (TmpDir/output.txt). Never a Hub-local path.
-	TmpDir    string `json:"tmpDir,omitempty"`
-	File      string `json:"file,omitempty"`
-	Bytes     int    `json:"bytes,omitempty"`
-	ErrorCode string `json:"errorCode,omitempty"`
-	Error     string `json:"error,omitempty"`
+	TmpDir string `json:"tmpDir,omitempty"`
+	File   string `json:"file,omitempty"`
+	Bytes  int    `json:"bytes,omitempty"`
+	// Capabilities is returned on a successful hub.node.models.refresh ack
+	// (additive): the node's refreshed capabilities snapshot, persisted by the
+	// Hub before it answers the refresh HTTP request.
+	Capabilities json.RawMessage `json:"capabilities,omitempty"`
+	ErrorCode    string          `json:"errorCode,omitempty"`
+	Error        string          `json:"error,omitempty"`
 }
 
 // Skill is one resolved skill entry carried in the wire AgentSpec.
@@ -312,6 +327,14 @@ type AgentStop struct {
 type AgentCancel struct {
 	CommandID string `json:"commandId"`
 	AgentID   string `json:"agentId"`
+}
+
+// ModelsRefresh is the Hub → Node payload for TypeNodeModelsRefresh
+// (hub.node.models.refresh). Runtime is optional: empty refreshes every runtime
+// that supports model discovery; a non-empty value must be a known runtime id.
+type ModelsRefresh struct {
+	CommandID string `json:"commandId"`
+	Runtime   string `json:"runtime,omitempty"`
 }
 
 // NodeRevoked tells a connected node that the Hub revoked it; the node stops
