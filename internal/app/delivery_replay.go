@@ -214,12 +214,24 @@ func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, 
 
 // settleAppliedDelivery settles a row the node already applied (ack lost or a
 // crash between ack and the hub's applied write) without re-sending anything:
-// status applied, cursor repaired from message_ids. No turn record is created
+// status applied, snapshot side effects applied (notified_seq/notices
+// delivered), cursor repaired from message_ids. No turn record is created
 // (it may already exist from the first attempt / the node side).
 func (a *App) settleAppliedDelivery(ctx context.Context, row shared.Delivery, msgs []shared.Message) {
 	mode := row.AppliedMode
 	if mode == "" {
 		mode = row.RequestedMode
+	}
+	// Apply notice snapshot BEFORE finalizing applied: if the process dies
+	// between the two writes, the row stays replayable and the idempotent
+	// snapshot is reapplied on the next settlement instead of re-pushing a
+	// duplicate notice. A snapshot that fails to apply leaves the row pending.
+	if snap, ok := parseNoticeSnapshot(row.NoticeSnapshot); ok {
+		if err := a.applyNoticeSnapshot(ctx, row.AgentID, snap); err != nil {
+			a.log.Warn("settle applied: apply notice snapshot failed", "deliveryId", row.ID,
+				"agentId", row.AgentID, "error", err)
+			return
+		}
 	}
 	_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, mode, "")
 	a.advanceCursorForMessages(ctx, row.AgentID, msgs)
@@ -278,6 +290,13 @@ func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, class de
 		// may move and unblock room_say even though cursor stays behind. The
 		// per-agent delivery lock is held by every failDeliveryRow caller.
 		a.advanceResolvedWatermarkLocked(ctx, row.AgentID, row.RoomID)
+	}
+	if row.NoticeSnapshot != "" {
+		// The notice snapshot's side effects were never applied (delivery
+		// failed/abandoned). Do not silently lose the notice: an idle agent
+		// gets a fresh check (the pending notice rows/rooms are still
+		// unnotified); non-idle agents are retried by their idle hooks.
+		a.scheduleNoticeCheck(ctx, row.AgentID)
 	}
 }
 
@@ -402,6 +421,69 @@ func (a *App) threadRootsForMessages(ctx context.Context, msgs []shared.Message)
 	return out
 }
 
+// replaySystemRowLocked handles a pending/dispatched RoomID=="system" row.
+// Legacy no_reply reminders are ephemeral and have no snapshot (abandoned as
+// before). Unified notice rows carry a snapshot: resend the exact stored text
+// only while the agent is idle, then apply the snapshot before finalizing
+// applied. Transport failures stay pending for auto-drain/hello replay.
+func (a *App) replaySystemRowLocked(ctx context.Context, row shared.Delivery) replayOutcome {
+	snap, ok := parseNoticeSnapshot(row.NoticeSnapshot)
+	if !ok || strings.TrimSpace(snap.Text) == "" {
+		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "system reminder cannot be replayed after transport failure", false)
+		return replayFailed
+	}
+	agent, found, gerr := a.store.GetAgent(ctx, row.AgentID)
+	if gerr != nil || !found {
+		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "agent not found", false)
+		return replayFailed
+	}
+	switch agent.Status {
+	case shared.AgentStopped, shared.AgentError, shared.AgentArchived, shared.AgentCreated:
+		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned,
+			"notice not pushed while agent is "+agent.Status, false)
+		return replayFailed
+	case shared.AgentIdle:
+		if a.hasInflight(row.AgentID) {
+			return replayDeferred
+		}
+	default:
+		// Busy: never interrupt; wait for the next idle transition hook.
+		return replayDeferred
+	}
+	// A pull via notice_list may have already applied the same side effects
+	// while this transport-failed row was waiting to replay: settle it without
+	// re-pushing the same notice.
+	if a.noticeSnapshotSatisfied(ctx, row.AgentID, snap) {
+		mode := row.AppliedMode
+		if mode == "" {
+			mode = row.RequestedMode
+		}
+		_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, mode, "")
+		a.scheduleNoticeCheck(ctx, row.AgentID)
+		return replayApplied
+	}
+	applied, lastErr := a.sendWithRetry(ctx, row.AgentID, snap.Text, row.ID, row.Seq)
+	if lastErr != nil {
+		if errors.Is(lastErr, errDeliveryCancelled) {
+			return replayFailed
+		}
+		if a.deliveryErrorTerminal(ctx, row.AgentID, lastErr) {
+			a.failDeliveryRow(ctx, row, a.classifyDeliverySendError(ctx, row.AgentID, lastErr), lastErr.Error(), false)
+			return replayFailed
+		}
+		// Transport-class: row stays pending; auto-drain/hello replay retries.
+		return replayDeferred
+	}
+	if err := a.applyNoticeSnapshot(ctx, row.AgentID, snap); err != nil {
+		a.log.Warn("replay notice: apply snapshot failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", err)
+		a.notePendingDelivery(row.AgentID)
+		return replayDeferred
+	}
+	_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, string(applied), "")
+	a.scheduleNoticeCheck(ctx, row.AgentID)
+	return replayApplied
+}
+
 // processReplayRowLocked handles one pending/dispatched delivery row in seq
 // order. Must be called with the per-agent delivery lock held.
 func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, lastApplied int64) replayOutcome {
@@ -427,10 +509,11 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		return replayFailed
 	}
 
-	// 2) system reminders have no message rows to rebuild text from.
+	// 2) system rows: reminders have no message rows to rebuild text from;
+	//    notice rows carry their snapshot text so they can be resent or
+	//    settled without losing/duplicating the notice.
 	if row.RoomID == "system" {
-		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "system reminder cannot be replayed after transport failure", false)
-		return replayFailed
+		return a.replaySystemRowLocked(ctx, row)
 	}
 
 	// 3) a room batch whose messages vanished cannot be reconstructed.

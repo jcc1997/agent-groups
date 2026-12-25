@@ -797,6 +797,11 @@ type Delivery struct {
 	// Seq is the per-agent monotonic delivery sequence (schema v8, M6.5).
 	// The store allocates 1..N per agent; 0 means unallocated/legacy.
 	Seq int64 `json:"seq,omitempty"`
+	// NoticeSnapshot is the store-only unified notice snapshot carried by a
+	// RoomID=="system" notice row (per-room notified_seq, included notice ids
+	// and rendered text). It lets replay/settle apply the notification state
+	// after an applied ack is recovered or resend the exact notice text.
+	NoticeSnapshot string `json:"-"`
 }
 
 // Node is one execution machine registered with the hub (D8).

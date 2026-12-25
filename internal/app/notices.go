@@ -279,11 +279,65 @@ func renderNoticeSummary(s noticeSummary) string {
 
 func (b noticeBuild) text() string { return renderNoticeSummary(b.Summary) }
 
-// markNoticeNotified records that the included rooms were notified up to their
-// latest visible unread seq and marks included system notices delivered.
-func (a *App) markNoticeNotified(ctx context.Context, agentID string, b noticeBuild) error {
+// noticeSnapshot is persisted with the system delivery row carrying a notice
+// push. It captures the exact push side effects (per-room notified_seq and
+// pending notice ids) plus the rendered text so replay can resend the same
+// notice row or settle an applied ack without re-pushing a duplicate.
+type noticeSnapshot struct {
+	NotifiedSeq map[string]int64 `json:"notifiedSeq,omitempty"`
+	NoticeIDs   []string         `json:"noticeIds,omitempty"`
+	Text        string           `json:"text"`
+}
+
+func snapshotOfBuild(b noticeBuild) noticeSnapshot {
+	snap := noticeSnapshot{Text: b.text()}
+	if len(b.RoomLatestSeq) > 0 {
+		snap.NotifiedSeq = make(map[string]int64, len(b.RoomLatestSeq))
+		for roomID, seq := range b.RoomLatestSeq {
+			if seq > 0 {
+				snap.NotifiedSeq[roomID] = seq
+			}
+		}
+	}
+	if len(b.PendingNotices) > 0 {
+		snap.NoticeIDs = make([]string, 0, len(b.PendingNotices))
+		for _, n := range b.PendingNotices {
+			snap.NoticeIDs = append(snap.NoticeIDs, n.ID)
+		}
+	}
+	return snap
+}
+
+func encodeNoticeSnapshot(snap noticeSnapshot) string {
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func parseNoticeSnapshot(raw string) (noticeSnapshot, bool) {
+	var snap noticeSnapshot
+	if strings.TrimSpace(raw) == "" {
+		return snap, false
+	}
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		return noticeSnapshot{}, false
+	}
+	if strings.TrimSpace(snap.Text) == "" && len(snap.NotifiedSeq) == 0 && len(snap.NoticeIDs) == 0 {
+		return noticeSnapshot{}, false
+	}
+	return snap, true
+}
+
+// applyNoticeSnapshot applies the push side effects recorded in the snapshot:
+// advance each included room's notified_seq and mark included system notices
+// delivered. It is idempotent and must run only after the notice row is known
+// to have been applied/sent (or on replay settlement), never on transport
+// failure before delivery.
+func (a *App) applyNoticeSnapshot(ctx context.Context, agentID string, snap noticeSnapshot) error {
 	now := nowString()
-	for roomID, seq := range b.RoomLatestSeq {
+	for roomID, seq := range snap.NotifiedSeq {
 		if seq <= 0 {
 			continue
 		}
@@ -291,16 +345,18 @@ func (a *App) markNoticeNotified(ctx context.Context, agentID string, b noticeBu
 			return err
 		}
 	}
-	if len(b.PendingNotices) > 0 {
-		ids := make([]string, 0, len(b.PendingNotices))
-		for _, n := range b.PendingNotices {
-			ids = append(ids, n.ID)
-		}
-		if err := a.store.MarkNoticesDelivered(ctx, ids, now); err != nil {
+	if len(snap.NoticeIDs) > 0 {
+		if err := a.store.MarkNoticesDelivered(ctx, snap.NoticeIDs, now); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// markNoticeNotified records that the included rooms were notified up to their
+// latest visible unread seq and marks included system notices delivered.
+func (a *App) markNoticeNotified(ctx context.Context, agentID string, b noticeBuild) error {
+	return a.applyNoticeSnapshot(ctx, agentID, snapshotOfBuild(b))
 }
 
 // noticeHasNew reports whether there is an unnotified room update (latest
@@ -365,68 +421,118 @@ func (a *App) scheduleNoticeCheck(ctx context.Context, agentID string) {
 	}
 }
 
-// finishNoticePushLocked runs the unified idle notice push under the per-agent
-// delivery lock. When the agent is busy, unsent unnotified state is left
-// intact and the dispatcher retries on the next window; once idle, new state
-// is pushed as a system row and then marked notified/delivered.
-func (a *App) finishNoticePushLocked(ctx context.Context, agentID string) {
-	if a.pushNoticeIfIdleLocked(ctx, agentID) && a.dispatcher != nil {
-		a.dispatcher.enqueueNotices(agentID)
+// noticeSnapshotSatisfied reports whether all side effects captured in the
+// snapshot are already recorded (for example notice_list pulled the same
+// notice while a transport-failed notice row was pending). Replaying such a
+// row should settle it without pushing the same notice again.
+func (a *App) noticeSnapshotSatisfied(ctx context.Context, agentID string, snap noticeSnapshot) bool {
+	hasState := false
+	for roomID, seq := range snap.NotifiedSeq {
+		if seq <= 0 {
+			continue
+		}
+		hasState = true
+		cur, err := a.store.CursorGet(ctx, agentID, noticeScope(roomID))
+		if err != nil || cur < seq {
+			return false
+		}
 	}
+	if len(snap.NoticeIDs) > 0 {
+		hasState = true
+		pending, err := a.store.PendingNotices(ctx, agentID)
+		if err != nil {
+			return false
+		}
+		pendingSet := make(map[string]bool, len(pending))
+		for _, n := range pending {
+			pendingSet[n.ID] = true
+		}
+		for _, id := range snap.NoticeIDs {
+			if pendingSet[id] {
+				return false
+			}
+		}
+	}
+	return hasState
 }
 
-func (a *App) pushNoticeIfIdleLocked(ctx context.Context, agentID string) bool {
-	if agentID == "" || agentID == shared.BossMemberID {
+// hasPendingNoticeSystemRow reports whether agentID has a pending/dispatched
+// snapshot-backed notice system row that should be replayed before building a
+// fresh notice (preventing duplicate pushes while a transport failure awaits
+// replay).
+func (a *App) hasPendingNoticeSystemRow(ctx context.Context, agentID string) bool {
+	rows, err := a.store.ListDeliveriesForReplay(ctx, agentID, nil)
+	if err != nil {
 		return false
+	}
+	for _, row := range rows {
+		if row.RoomID == "system" && row.NoticeSnapshot != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// finishNoticePushLocked runs the unified idle notice push under the per-agent
+// delivery lock. Busy agents are skipped without rescheduling: every idle
+// transition path calls scheduleNoticeCheck, so there is no per-window scan
+// loop while an agent is busy. Once idle, new state is pushed as a snapshot-
+// backed system row and its side effects are applied only after send success.
+func (a *App) finishNoticePushLocked(ctx context.Context, agentID string) {
+	a.pushNoticeIfIdleLocked(ctx, agentID)
+}
+
+func (a *App) pushNoticeIfIdleLocked(ctx context.Context, agentID string) {
+	if agentID == "" || agentID == shared.BossMemberID {
+		return
+	}
+	// Check idle before any notice build/scan; busy agents are left to the
+	// idle transition hook instead of polling every delivery window.
+	if agent, found, err := a.store.GetAgent(ctx, agentID); err != nil || !found ||
+		agent.Status != shared.AgentIdle || a.hasInflight(agentID) {
+		return
+	}
+	// If an older notice snapshot row is still pending, replay it first: it
+	// may apply the snapshot (so a new build must not duplicate it), and if it
+	// remains transport-pending the auto-drain/backoff owns the retry. Do not
+	// replay unrelated pending room rows here: idle notice checks must not
+	// change room delivery retry counts.
+	if a.hasPendingNoticeSystemRow(ctx, agentID) {
+		if a.replayPendingForAgentLocked(ctx, agentID) {
+			return
+		}
+		if agent, found, err := a.store.GetAgent(ctx, agentID); err != nil || !found ||
+			agent.Status != shared.AgentIdle || a.hasInflight(agentID) {
+			return
+		}
 	}
 	built, err := a.buildNotice(ctx, agentID)
 	if err != nil {
 		a.log.Warn("build notice failed", "agentId", agentID, "error", err)
-		return false
+		return
 	}
 	hasNew, err := a.noticeHasNew(ctx, agentID, built)
 	if err != nil {
 		a.log.Warn("notice notified_seq read failed", "agentId", agentID, "error", err)
-		return false
+		return
 	}
 	if !hasNew {
-		return false
+		return
 	}
 	text := built.text()
 	if text == "" {
-		return false
+		return
 	}
-	busyRetry := func(agent shared.Agent) bool {
-		if a.hasInflight(agentID) {
-			return agent.Status != shared.AgentStopped && agent.Status != shared.AgentError && agent.Status != shared.AgentArchived && agent.Status != shared.AgentCreated
-		}
-		switch agent.Status {
-		case shared.AgentStarting, shared.AgentRunning, shared.AgentStalled:
-			return true
-		}
-		return false
+	// Recheck immediately before sending: if a concurrent runtime turn made
+	// the agent busy after the build, skip and wait for the next idle hook.
+	if agent, found, err := a.store.GetAgent(ctx, agentID); err != nil || !found ||
+		agent.Status != shared.AgentIdle || a.hasInflight(agentID) {
+		return
 	}
-	agent, found, gerr := a.store.GetAgent(ctx, agentID)
-	if gerr != nil || !found {
-		return false
+	snapshotJSON := encodeNoticeSnapshot(snapshotOfBuild(built))
+	if snapshotJSON == "" {
+		a.log.Warn("encode notice snapshot failed", "agentId", agentID)
+		return
 	}
-	if agent.Status != shared.AgentIdle || a.hasInflight(agentID) {
-		return busyRetry(agent)
-	}
-	// Recheck immediately before sending: if a concurrent runtime turn made the
-	// agent busy after the build, skip and wait for the next idle transition.
-	agent, found, gerr = a.store.GetAgent(ctx, agentID)
-	if gerr != nil || !found {
-		return false
-	}
-	if agent.Status != shared.AgentIdle || a.hasInflight(agentID) {
-		return busyRetry(agent)
-	}
-	if !a.deliverRawSystemLocked(ctx, agentID, text) {
-		return false
-	}
-	if err := a.markNoticeNotified(ctx, agentID, built); err != nil {
-		a.log.Warn("mark notice notified failed", "agentId", agentID, "error", err)
-	}
-	return false
+	a.deliverSystemRowLocked(ctx, agentID, text, snapshotJSON)
 }

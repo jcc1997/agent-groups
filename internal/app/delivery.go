@@ -397,10 +397,10 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 	a.processReplayRowLocked(ctx, stored, a.lastAppliedSeqFor(b.agentID))
 }
 
-// deliverSystemLocked handles non-room system messages (no_reply reminder) via
-// their own persistent "system" row. Text is not reconstructible from message
-// ids, so a transport failure leaves the row pending until the next hello replay
-// (which fails it terminally — reminders are ephemeral and best-effort).
+// deliverSystemLocked handles non-room system reminders (no_reply) via their
+// own persistent "system" row. Reminder rows carry no snapshot: text is not
+// reconstructible from message ids, so replay abandons them as best-effort.
+// Notice pushes use deliverSystemRowLocked with a snapshot and are replayable.
 func (a *App) deliverSystemLocked(ctx context.Context, b *deliveryBatch) {
 	if len(b.system) == 0 {
 		return
@@ -409,8 +409,16 @@ func (a *App) deliverSystemLocked(ctx context.Context, b *deliveryBatch) {
 }
 
 // deliverRawSystemLocked sends one raw text as a persistent "system" delivery
-// row. Shared by no_reply reminders and the unified idle notice push.
+// row (no snapshot side effects; used by no_reply reminders).
 func (a *App) deliverRawSystemLocked(ctx context.Context, agentID, text string) bool {
+	return a.deliverSystemRowLocked(ctx, agentID, text, "")
+}
+
+// deliverSystemRowLocked sends one raw text as a persistent "system" delivery
+// row. Shared by no_reply reminders and the unified idle notice push; notice
+// rows carry a JSON snapshot so replay/settle can apply notified_seq and mark
+// system notices delivered only after the row is known applied.
+func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapshotJSON string) bool {
 	if text == "" {
 		return false
 	}
@@ -438,7 +446,8 @@ func (a *App) deliverRawSystemLocked(ctx context.Context, agentID, text string) 
 	}
 	now := nowString()
 	row := shared.Delivery{ID: id.New("dlv"), AgentID: agentID, RoomID: "system",
-		MessageIDs: "[]", RequestedMode: string(runtime.ModeFollowup), Status: shared.DeliveryPending, CreatedAt: now}
+		MessageIDs: "[]", RequestedMode: string(runtime.ModeFollowup), Status: shared.DeliveryPending,
+		CreatedAt: now, NoticeSnapshot: snapshotJSON}
 	stored, ierr := a.store.InsertDeliveryWithSeq(ctx, row)
 	if ierr != nil {
 		a.log.Warn("insert system delivery failed", "agentId", agentID, "error", ierr)
@@ -450,6 +459,22 @@ func (a *App) deliverRawSystemLocked(ctx context.Context, agentID, text string) 
 			a.failDeliveryRow(ctx, stored, a.classifyDeliverySendError(ctx, agentID, lastErr), lastErr.Error(), true)
 		}
 		return false
+	}
+	// Apply snapshot side effects BEFORE finalizing applied: a crash between
+	// them leaves the row replayable, and replay settlement reapplies the
+	// idempotent snapshot instead of re-pushing a duplicate notice.
+	if snapshotJSON != "" {
+		snap, ok := parseNoticeSnapshot(snapshotJSON)
+		if !ok {
+			a.log.Warn("decode notice snapshot failed", "agentId", agentID, "deliveryId", stored.ID)
+			a.notePendingDelivery(agentID)
+			return false
+		}
+		if err := a.applyNoticeSnapshot(ctx, agentID, snap); err != nil {
+			a.log.Warn("apply notice snapshot failed", "agentId", agentID, "deliveryId", stored.ID, "error", err)
+			a.notePendingDelivery(agentID)
+			return false
+		}
 	}
 	_ = a.store.FinalizeDelivery(ctx, stored.ID, shared.DeliveryApplied, string(applied), "")
 	return true

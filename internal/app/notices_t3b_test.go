@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -664,5 +665,268 @@ func TestT3bDeliveryAppliedSchedulesIdleNotice(t *testing.T) {
 	push := t3bWaitNoticePush(t, e, secID, 1)
 	if push != "unread - 1\n- Leader (1): waiting" {
 		t.Fatalf("post-delivery notice push = %q", push)
+	}
+}
+
+// ----- snapshot-backed notice delivery tests (review follow-up) -----
+
+func t3bNewNoticeDeliveryEnv(t *testing.T) *appEnv {
+	t.Helper()
+	return newAppEnvOpts(t, func(d *Deps) {
+		d.DeliveryWindow = 20 * time.Millisecond
+		d.DeliveryRetryMax = 1
+		d.DeliveryPendingRetryBase = time.Hour
+		d.DeliveryPendingRetryMax = time.Hour
+	})
+}
+
+func t3bAppSeedNoticeUnread(t *testing.T, env *appEnv, leaderID, roomID, cosID, noticeID, message, roomText string) {
+	t.Helper()
+	ctx := context.Background()
+	if err := env.store.UpdateAgentStatus(ctx, cosID, shared.AgentIdle, "", nowString()); err != nil {
+		t.Fatalf("set CoS idle: %v", err)
+	}
+	msg := shared.Message{
+		ID: "msg_t3b_app_" + noticeID, RoomID: roomID, Seq: 1,
+		AuthorID: leaderID, AuthorKind: shared.AuthorLeader,
+		Content: shared.TextContent(roomText), Kind: shared.MessageText,
+		Mentions: json.RawMessage("[]"), Data: json.RawMessage("{}"), CreatedAt: nowString(),
+	}
+	if err := env.store.InsertMessage(ctx, msg); err != nil {
+		t.Fatalf("insert room message: %v", err)
+	}
+	payload, _ := json.Marshal(map[string]any{"message": message})
+	if err := env.store.InsertNotice(ctx, shared.Notice{
+		ID: noticeID, AgentID: cosID, Kind: "delivery.failed", Payload: payload,
+		Status: shared.NoticePending, CreatedAt: nowString(),
+	}); err != nil {
+		t.Fatalf("insert notice: %v", err)
+	}
+}
+
+func t3bAppWaitPendingSystemRow(t *testing.T, env *appEnv, agentID string) shared.Delivery {
+	t.Helper()
+	ctx := context.Background()
+	var found shared.Delivery
+	waitUntil(t, "pending system notice row with snapshot", func() bool {
+		rows, err := env.store.ListDeliveriesForReplay(ctx, agentID, nil)
+		if err != nil {
+			return false
+		}
+		for _, row := range rows {
+			if row.RoomID == "system" && row.NoticeSnapshot != "" && row.Attempts > 0 {
+				found = row
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
+func TestT3bNoticeTransportFailureReplayResendsSnapshot(t *testing.T) {
+	env := t3bNewNoticeDeliveryEnv(t)
+	ctx := context.Background()
+	leaderID, _, roomID := env.createLeader("Leader")
+	secID, _ := env.seedCoS()
+	t3bAppSeedNoticeUnread(t, env, leaderID, roomID, secID, "not_t3b_transport", "system waiting", "room waiting")
+
+	env.rt.setSendErr(shared.NewError(shared.CodeNodeOffline, "offline"))
+	env.app.dispatcher.enqueueNotices(secID)
+	row := t3bAppWaitPendingSystemRow(t, env, secID)
+
+	// Transport failure: row stays pending with its snapshot; side effects are
+	// NOT applied yet and the notice remains pending.
+	if row.Status != shared.DeliveryPending {
+		t.Fatalf("row status after transport failure = %q, want pending", row.Status)
+	}
+	if pending, err := env.store.PendingNotices(ctx, secID); err != nil || len(pending) != 1 {
+		t.Fatalf("pending notices after transport failure = %d err=%v, want 1", len(pending), err)
+	}
+	if cur, _ := env.store.CursorGet(ctx, secID, noticeScope(roomID)); cur != 0 {
+		t.Fatalf("notified_seq after transport failure = %d, want 0", cur)
+	}
+	if sends := env.rt.sendsFor(secID); len(sends) != 0 {
+		t.Fatalf("sends after transport failure = %+v", sends)
+	}
+
+	// Replay resends the exact snapshot text (same row/seq) and applies the
+	// snapshot only after success: no lost notice.
+	env.rt.setSendErr(nil)
+	unlock := env.app.lockAgentDelivery(secID)
+	remaining := env.app.replayPendingForAgentLocked(ctx, secID)
+	unlock()
+	if remaining {
+		t.Fatalf("replay still reports pending rows after recovery")
+	}
+	wantText := "unread - 1\n- Leader (1): room wait…\nsystem - 1\n- system waiting"
+	sends := env.rt.sendsFor(secID)
+	if len(sends) != 1 || sends[0].text != wantText {
+		t.Fatalf("recovered notice sends = %+v, want exactly %q", sends, wantText)
+	}
+	if pending, err := env.store.PendingNotices(ctx, secID); err != nil || len(pending) != 0 {
+		t.Fatalf("pending notices after replay = %d err=%v, want 0", len(pending), err)
+	}
+	if cur, _ := env.store.CursorGet(ctx, secID, noticeScope(roomID)); cur != 1 {
+		t.Fatalf("notified_seq after replay = %d, want 1", cur)
+	}
+	got, found, err := env.store.GetDelivery(ctx, row.ID)
+	if err != nil || !found || got.Status != shared.DeliveryApplied {
+		t.Fatalf("replayed row = %+v found=%v err=%v, want applied", got, found, err)
+	}
+}
+
+func TestT3bNoticeAbandonedReschedulesForIdlePush(t *testing.T) {
+	env := t3bNewNoticeDeliveryEnv(t)
+	ctx := context.Background()
+	leaderID, _, roomID := env.createLeader("Leader")
+	secID, _ := env.seedCoS()
+	t3bAppSeedNoticeUnread(t, env, leaderID, roomID, secID, "not_t3b_abandon", "system abandoned", "room abandoned")
+
+	env.rt.setSendErr(shared.NewError(shared.CodeNodeOffline, "offline"))
+	env.app.dispatcher.enqueueNotices(secID)
+	row := t3bAppWaitPendingSystemRow(t, env, secID)
+
+	// Simulate the pending row being abandoned without ever applying: the
+	// notice side effects were not recorded and the agent is idle, so the
+	// failure hook must schedule a fresh notice check (no silent loss).
+	unlock := env.app.lockAgentDelivery(secID)
+	env.app.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "transport budget exhausted", false)
+	unlock()
+	env.rt.setSendErr(nil)
+	wantText := "unread - 1\n- Leader (1): room aban…\nsystem - 1\n- system abandoned"
+	waitUntil(t, "fresh notice push after abandoned notice row", func() bool {
+		for _, s := range env.rt.sendsFor(secID) {
+			if s.text == wantText {
+				return true
+			}
+		}
+		return false
+	})
+	if pending, err := env.store.PendingNotices(ctx, secID); err != nil || len(pending) != 0 {
+		t.Fatalf("pending notices after rescheduled push = %d err=%v, want 0", len(pending), err)
+	}
+	if cur, _ := env.store.CursorGet(ctx, secID, noticeScope(roomID)); cur != 1 {
+		t.Fatalf("notified_seq after rescheduled push = %d, want 1", cur)
+	}
+}
+
+func TestT3bNoticeAckLossSettleAppliesSnapshotWithoutRepush(t *testing.T) {
+	env := t3bNewNoticeDeliveryEnv(t)
+	ctx := context.Background()
+	leaderID, _, roomID := env.createLeader("Leader")
+	secID, _ := env.seedCoS()
+	t3bAppSeedNoticeUnread(t, env, leaderID, roomID, secID, "not_t3b_ackloss", "system acklost", "room acklost")
+
+	env.rt.setSendErr(shared.NewError(shared.CodeNodeOffline, "offline"))
+	env.app.dispatcher.enqueueNotices(secID)
+	row := t3bAppWaitPendingSystemRow(t, env, secID)
+	env.rt.setSendErr(nil)
+
+	// Node reports the row already applied (ack lost): replay settles it from
+	// lastAppliedSeq without sending; the snapshot marks the notice/room as
+	// notified/delivered so a subsequent idle check does not re-push it.
+	unlock := env.app.lockAgentDelivery(secID)
+	outcome := env.app.processReplayRowLocked(ctx, row, row.Seq)
+	unlock()
+	if outcome != replayApplied {
+		t.Fatalf("ack-loss replay outcome = %v, want replayApplied", outcome)
+	}
+	if sends := env.rt.sendsFor(secID); len(sends) != 0 {
+		t.Fatalf("ack-loss settle re-sent notice: %+v", sends)
+	}
+	if pending, err := env.store.PendingNotices(ctx, secID); err != nil || len(pending) != 0 {
+		t.Fatalf("pending notices after settle = %d err=%v, want 0", len(pending), err)
+	}
+	if cur, _ := env.store.CursorGet(ctx, secID, noticeScope(roomID)); cur != 1 {
+		t.Fatalf("notified_seq after settle = %d, want 1", cur)
+	}
+	got, found, err := env.store.GetDelivery(ctx, row.ID)
+	if err != nil || !found || got.Status != shared.DeliveryApplied {
+		t.Fatalf("settled row = %+v found=%v err=%v, want applied", got, found, err)
+	}
+
+	// Subsequent idle checks/builds see no new state and must not push again.
+	unlock = env.app.lockAgentDelivery(secID)
+	env.app.pushNoticeIfIdleLocked(ctx, secID)
+	unlock()
+	time.Sleep(60 * time.Millisecond)
+	if sends := env.rt.sendsFor(secID); len(sends) != 0 {
+		t.Fatalf("notice re-pushed after ack-loss settle: %+v", sends)
+	}
+}
+
+func TestT3bBusyNoticeCheckDoesNotRequeue(t *testing.T) {
+	e := newM7EnvWindow(t, 20*time.Millisecond)
+	leader, leaderRoom := e.createLeader("Leader")
+	secID, _ := e.seedCoS()
+	if err := e.store.UpdateAgentStatus(e.ctx, secID, shared.AgentRunning, "", nowString()); err != nil {
+		t.Fatalf("set CoS busy: %v", err)
+	}
+	t3bInsertMessage(t, e, leaderRoom, 1, "", leader, shared.AuthorLeader, shared.TextContent("busy unread"), "", nil, "")
+	e.app.dispatcher.enqueueNotices(secID)
+	time.Sleep(90 * time.Millisecond)
+
+	// A busy agent must clear the notice marker instead of re-enqueueing a
+	// retry every window; the idle transition hook is the only retry point.
+	e.app.dispatcher.mu.Lock()
+	batches := len(e.app.dispatcher.batches)
+	e.app.dispatcher.mu.Unlock()
+	if batches != 0 {
+		t.Fatalf("busy notice check left %d queued batches, want 0", batches)
+	}
+	if sends := t3bNoticePushTexts(e, secID); len(sends) != 0 {
+		t.Fatalf("busy notice check pushed: %v", sends)
+	}
+
+	// The idle transition still triggers the push exactly once.
+	e.rt.events <- runtime.Event{Type: runtime.EventStatus, AgentID: secID, Status: shared.AgentIdle}
+	push := t3bWaitNoticePush(t, e, secID, 1)
+	if push != "unread - 1\n- Leader (1): busy unre…" {
+		t.Fatalf("idle-triggered push = %q", push)
+	}
+	time.Sleep(70 * time.Millisecond)
+	if pushes := t3bNoticePushTexts(e, secID); len(pushes) != 1 {
+		t.Fatalf("idle push repeated: %v", pushes)
+	}
+}
+
+func TestT3bNoticePullBeforeReplaySuppressesDuplicate(t *testing.T) {
+	env := t3bNewNoticeDeliveryEnv(t)
+	ctx := context.Background()
+	leaderID, _, roomID := env.createLeader("Leader")
+	secID, _ := env.seedCoS()
+	t3bAppSeedNoticeUnread(t, env, leaderID, roomID, secID, "not_t3b_pulled", "system pulled", "room pulled")
+
+	env.rt.setSendErr(shared.NewError(shared.CodeNodeOffline, "offline"))
+	env.app.dispatcher.enqueueNotices(secID)
+	row := t3bAppWaitPendingSystemRow(t, env, secID)
+
+	// The agent pulls the same notice while the failed push row is pending:
+	// notified_seq and delivered status are recorded by the pull.
+	out, terr := env.callTool(secID, "notice_list", map[string]any{})
+	if terr != nil {
+		t.Fatalf("notice_list: %v", terr)
+	}
+	if system := out.(map[string]any)["system"].([]any); len(system) != 1 {
+		t.Fatalf("pulled system = %v, want 1 line", system)
+	}
+
+	// Replaying the pending row after recovery must not push the same notice
+	// again; it settles applied because the snapshot is already satisfied.
+	env.rt.setSendErr(nil)
+	unlock := env.app.lockAgentDelivery(secID)
+	remaining := env.app.replayPendingForAgentLocked(ctx, secID)
+	unlock()
+	if remaining {
+		t.Fatalf("pending notice row not settled after pull")
+	}
+	time.Sleep(60 * time.Millisecond)
+	if sends := env.rt.sendsFor(secID); len(sends) != 0 {
+		t.Fatalf("notice re-pushed after pull: %+v", sends)
+	}
+	got, found, err := env.store.GetDelivery(ctx, row.ID)
+	if err != nil || !found || got.Status != shared.DeliveryApplied {
+		t.Fatalf("pulled notice row = %+v found=%v err=%v, want applied", got, found, err)
 	}
 }

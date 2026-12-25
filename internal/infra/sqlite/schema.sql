@@ -150,7 +150,8 @@ CREATE TABLE deliveries (
   created_at     TEXT NOT NULL,
   seq            INTEGER NOT NULL DEFAULT 0,
   failure_class  TEXT,
-  requeued_at    TEXT
+  requeued_at    TEXT,
+  notice_snapshot TEXT                           -- JSON snapshot for unified notice system rows
 );
 CREATE INDEX idx_deliveries_agent ON deliveries(agent_id, status);
 CREATE UNIQUE INDEX idx_deliveries_agent_seq ON deliveries(agent_id, seq);
