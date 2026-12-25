@@ -509,20 +509,20 @@ notice 只有一种，格式只有一份：
 
 ```ts
 type Notice = {
-  rooms: { room: string; name: string; unread: number; latest: string }[]  // 有未读的房间
+  rooms: { room: string; name: string; unread: number; latest: string }[]  // room 是 id，name 是人名
   system: string[]                                                        // 不属于任何房间的事
 }
 ```
 
-Agent 看到的样子：
+Agent 看到的样子，和 IM 的会话列表一样：谁、几条、最新一句。
 
 ```text
-你有 3 个房间有未读：
-· 小周 · 记账本      2 条  断网记账的 Frame 写好了
-· 小林 · 记账本      1 条  「存储格式定了吗？」
-· 小陈 · 行业跟踪    1 条  汇报
-系统通知 1 条：
-· Boss 把 #13 导出报表的优先级改成了高
+unread - 3
+- 小周 (2): 断网记账的 Frame 写好了
+- 小林 (1): 存储格式定了吗？
+- 小陈 (1): 五家看完三家，明天请你验收
+system - 1
+- Boss 把 #13 的优先级改成了高
 ```
 
 | | 谁发起 | 什么时候 | 内容 |
@@ -1219,17 +1219,17 @@ CoS 是一个常驻的 Agent，**从头到尾只有一个会话**。它不会同
 返回  ok
 调用  room_say(开工了。小周做断网记账，小林做同步，Frame 出来我先看。)
 调用  notice_list()
-返回  没有未读
+返回  unread - 0
 结束
 ```
 
 **第 2 轮 · 闲着的时候，三位 Leader 先后找来**
 
 ```text
-notice  你有 3 个房间有未读：
-        · 小周 · 记账本    1 条  断网记账的 Frame 写好了
-        · 小林 · 记账本    1 条  「存储格式定了吗？」
-        · 小陈 · 行业跟踪  1 条  汇报
+notice  unread - 3
+        - 小周 (1): 断网记账的 Frame 写好了
+        - 小林 (1): 存储格式定了吗？
+        - 小陈 (1): 五家看完三家，明天请你验收
 
         小林的问题要小周来答，先看小林
 调用  room_read(小林的房间)
@@ -1255,7 +1255,7 @@ notice  你有 3 个房间有未读：
 返回  小陈：五家看完三家，明天请你验收。
         看过就行，不用回
 调用  notice_list()
-返回  没有未读
+返回  unread - 0
 结束
 ```
 
@@ -1264,8 +1264,8 @@ CoS 没有停下来等小周。小周回复时，会变成一条新的未读。
 **第 3 轮 · 正在看 Frame，Boss 插话**
 
 ```text
-notice  你有 1 个房间有未读：
-        · 小周 · 记账本    2 条  回复了你的问题；断网记账的 Frame 改好了
+notice  unread - 1
+        - 小周 (2): 回复了你的问题；断网记账的 Frame 改好了
 
 调用  room_read(小周的房间)
 返回  小周 回复「请把存储格式写成项目文档」：写好了 /projects/jizhang/docs/storage-format
@@ -1282,7 +1282,7 @@ notice  你有 1 个房间有未读：
 调用  room_say(小林的房间, issue: 12, 格式定了，在这个链接，按它来。id 和时间两项不会变。)
 返回  ok
 调用  notice_list()
-返回  没有未读
+返回  unread - 0
 结束
 ```
 
@@ -1291,8 +1291,8 @@ notice  你有 1 个房间有未读：
 **第 4 轮 · 发消息时，对方刚好又说了一句**
 
 ```text
-notice  你有 1 个房间有未读：
-        · 小林 · 记账本    1 条  「断网时改了同一笔账，以哪边为准？」
+notice  unread - 1
+        - 小林 (1): 断网时改了同一笔账，以哪边为准？
 
 调用  room_read(小林的房间)
 调用  room_say(小林的房间, issue: 12, 以最后改的为准。)
@@ -1300,7 +1300,7 @@ notice  你有 1 个房间有未读：
 调用  room_say(小林的房间, issue: 12, 以最后改的为准，删除也算一次修改。)
 返回  ok
 调用  notice_list()
-返回  没有未读
+返回  unread - 0
 结束
 ```
 
@@ -1318,8 +1318,8 @@ Leader 小周，site 在团队房间
           [ 可以了，接着做这个。, 链接 task 32 ])
 返回    ok，task 31 完成
 结束
-notice  你有 1 个房间有未读：
-        · CoS          1 条  「报表要不要一起改？」
+notice  unread - 1
+        - CoS (1): 报表要不要一起改？
 调用    room_read(Leader 房间)
 调用    room_say(Leader 房间, 不用，报表不在这次范围里)      site 换到 Leader 房间
 结束
