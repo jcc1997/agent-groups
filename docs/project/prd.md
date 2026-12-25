@@ -1029,7 +1029,7 @@ sequenceDiagram
 | **`?` 后面** | 怎么筛选 | `/projects/{项目}/issues?status=blocked` |
 | **`#` 后面** | 这一页的哪个位置 | `/projects/{项目}/playbook#frame`、`…/issues/{issue}#task-{task}` |
 
-比如 CoS 换了 Leader 的模型，就打开 `/team/{Leader}/config#model`，页面直接滚到模型那一项。房间里的某条消息是 `/rooms/{房间}#msg-{消息}`。
+比如 CoS 换了 Leader 的模型，就打开 `/agents/{Leader}#model`，页面直接滚到模型那一项。房间里的某条消息是 `/rooms/{房间}#msg-{消息}`。
 
 有了 URL，其他几件事都不用另做：
 
@@ -1046,7 +1046,7 @@ CoS 有一个工具 `page_router`，调用它就等于在 Boss 当前的页面�
 | 参数 | 说明 |
 |---|---|
 | `action` | `push` 打开新位置，后退能回来；`replace` 原地换，适合调整筛选；`current` 只问 Boss 现在在哪 |
-| `to` | Hub 里的 URL，比如 `/team/xiaozhou/config#model`。各工具的返回结果里都带着，不用自己拼 |
+| `to` | Hub 里的 URL，比如 `/agents/xiaozhou#model`。各工具的返回结果里都带着，不用自己拼 |
 | 返回 | 成功就给出现在的 URL；没翻成就说原因：有没保存的内容、页面没开着、没有这一页 |
 
 CoS 拿到的是真实结果，不会以为翻成功了。
@@ -1057,13 +1057,13 @@ sequenceDiagram
   participant H as Hub
   participant P as Boss 说话的那个窗口
   participant R as Vue Router
-  C->>H: page_router push /team/xiaozhou/config#model
+  C->>H: page_router push /agents/xiaozhou#model
   H->>P: 实时消息 ui.navigate，只发给这个窗口
   P->>R: router.push(to)
   R->>R: 换页，滚到 #model
   R-->>P: 成功，或者被拦下
   P-->>H: 回报结果和现在的 URL
-  H-->>C: ok，/team/xiaozhou/config#model
+  H-->>C: ok，/agents/xiaozhou#model
 ```
 
 **页面收到之后**（示意）：
@@ -1100,7 +1100,7 @@ export const createRoutes = (views: Views): RouteRecordRaw[] => [
   { path: '/projects/:projectId/issues', name: 'issues', component: views.IssueList },
   { path: '/projects/:projectId/issues/:issueId', name: 'issue', component: views.IssueDetail },
   { path: '/projects/:projectId/playbook', name: 'playbook', component: views.Playbook },
-  { path: '/team/:agentId/config', name: 'agent-config', component: views.AgentConfig },
+  { path: '/agents/:agentId', name: 'agent', component: views.Agent },
   { path: '/rooms/:roomId', name: 'room', component: views.Room },
   // …
   { path: '/:rest(.*)*', name: 'not-found', component: views.NotFound },
@@ -1145,7 +1145,7 @@ CoS 只有一个，项目有很多个。它像人一样工作：**派出去就�
 
 | | 普通房间 | CoS Chat |
 |---|---|---|
-| **在哪里** | 团队页里 | 浮在每个页面上，不出现在房间列表 |
+| **在哪里** | 房间页里 | 浮在每个页面上，不出现在房间列表 |
 | **有谁** | CoS、Leader、Niuma | 只有 Boss 和 CoS，不能加人 |
 | **线程、关闭、成员列表** | 视需要 | 都没有，从头到尾一个连续的对话 |
 | **每条消息多记什么** | 没有 | Boss 当时在看哪个 URL |
@@ -1209,9 +1209,9 @@ CoS 是一个常驻的 Agent，**从头到尾只有一个会话**。它不会同
 调用  node_list()
 返回  Mac：在线，Claude Code，可用模型 opus、sonnet
 调用  agent_create(role: leader, name: 小周, project: 记账本, node: Mac, model: opus)
-返回  ok，/team/xiaozhou
+返回  ok，/agents/xiaozhou
 调用  agent_create(role: leader, name: 小林, project: 记账本, node: Mac, model: opus)
-返回  ok，/team/xiaolin
+返回  ok，/agents/xiaolin
 调用  issue_update(11, leader: 小周, status: 进行中)
 调用  room_say(小周的房间, [ 先做这个，同步要靠它。, 卡片 /projects/jizhang/issues/11 ])
 返回  ok
@@ -1552,13 +1552,13 @@ CoS 能改 task，是给特殊情况留的。平时由 Leader 做，skill 要求
 ```mermaid
 flowchart TB
   N["导航"] --> P["项目"]
-  N --> T["团队"]
+  N --> T["房间"]
   N --> S["设置"]
   P --> P1["一个项目"]
   P1 --> A["issue"] --> A1["一个 issue<br/>Frame、task、对话"]
   P1 --> C["Playbook"]
   P1 --> D["文档"]
-  T --> T1["一个 Agent<br/>在做什么、房间、配置"]
+  T --> T1["一个房间<br/>对话、批请求"] --> T2["一个 Agent<br/>在做什么、配置"]
   S --> S1["机器、skill、CoS、访问、通知"]
   CH["CoS Chat 浮在所有页面上"]
 ```
@@ -1571,9 +1571,8 @@ flowchart TB
 | 一个 issue | `/projects/{项目}/issues/{编号}`，加 `#frame` `#task-31` `#talk` 定位 |
 | Playbook | `/projects/{项目}/playbook#frame` |
 | 文档 | `/projects/{项目}/docs/{路径}` |
-| 团队 | `/team` |
-| 一个 Agent | `/team/{Agent}`，配置在 `/team/{Agent}/config#model` |
-| 房间 | `/rooms/{房间}#msg-{消息}` |
+| 一个 Agent 的信息和配置 | `/agents/{Agent}#model` |
+| 房间 | `/rooms`，打开一个是 `/rooms/{房间}#msg-{消息}` |
 | 设置 | `/settings/{哪一类}` |
 
 ## 6.2 PC
@@ -1585,7 +1584,7 @@ flowchart TB
 │ 项目   │ 记账本                                          │
 │  记账本 │ issue   Playbook   文档                         │
 │  行业… │                                                 │
-│ 团队   │ （当前页面）                                     │
+│ 房间   │ （当前页面）                                     │
 │ 设置   │                                                 │
 │        │                          ┌─ CoS ──────────── _ ┐│
 │        │                          │ 在看断网记账的 Frame ││
@@ -1645,9 +1644,27 @@ flowchart TB
 - 右边列出带了这个 issue 卡片的消息，点一下跳到房间里看上下文。Boss 在这里说话，就是在 Leader 房间说，自动带上这个 issue 的卡片。
 - `⋯` 里有取消、改派、归档；完成之后有重新打开。
 
-### 团队
+### 房间
 
-按项目分组：Leader 下面是它的 Niuma。每个人写明**状态、正在做哪个 task、几条未读**。点进去有三块：在做什么、房间、配置。
+就是一个 IM：左边会话列表，右边对话。
+
+```text
+┌────────┬──────────────────┬──────────────────────────────┐
+│ 项目   │ 记账本            │ 小周            ● 工作中   ⓘ │
+│ 房间   │  小周       刚刚  │                              │
+│ 设置   │   Frame 写好了    │ CoS：先做这个，同步要靠它     │
+│        │  小周的团队  2 分  │  ┌ #11 断网记账 · 进行中 ┐   │
+│        │   阿牛：做完了    │ 小周：Frame 写好了            │
+│        │  小林      10 分  │ CoS［Boss］：按钮放底部       │
+│        │ 行业跟踪          │                              │
+│        │  小陈      1 小时 │ [ 以 CoS 的名义说…          ] │
+└────────┴──────────────────┴──────────────────────────────┘
+```
+
+- **列表**按项目分组，每位 Leader 两个：和 CoS 的房间、它的团队房间。每行写最新一句和时间，正在工作的有个标记。CoS Chat 不在这里，它一直浮在页面上。
+- **对话**里，issue、task、文档显示成卡片，点了就打开；请求卡片上有「通过」「不通过」。
+- **Boss 说话**用的是 CoS 的名义，输入框里写明这一点。
+- **点头像或 ⓘ**，打开这个 Agent 的信息：状态、在做哪个 task、机器、模型、skill，可以改，也可以停止和重启。不另做团队页。
 
 ### 设置
 
@@ -1668,7 +1685,7 @@ flowchart TB
 │ 进行中 等 CoS 批  │   │ 2 联网后不重复     │   │                  │
 │                  │   │                  │   │                  │
 │ [跟 CoS 说…     ]│   │ [跟 CoS 说…     ]│   │ [ 说点什么…  发送]│
-│ 项目  团队  设置  │   │                  │   │                  │
+│ 项目  房间  设置  │   │                  │   │                  │
 └──────────────────┘   └──────────────────┘   └──────────────────┘
      列表                  一个 issue              聊天半屏展开
 ```
@@ -1781,7 +1798,7 @@ flowchart LR
 | C2 | P1 | 第 3 步 | CoS 正在干活时 Boss 说话 | 这句话在当前这一轮里就送到，不用等这一轮结束 |
 | C3 | P0 | 第 1 步 | Boss 不停换页面，同时 Leader 给 CoS 发消息 | CoS 的 site 一直是 CoS Chat，消息一条不漏 |
 | C4 | P1 | 第 4 步 | 聊到一半重启 Hub | 聊天记录还在，CoS 接着原来的会话 |
-| C5 | P1 | 第 3 步 | CoS 调用 `page_router` 打开 `/team/{Leader}/config#model` | Boss 不用点，页面直接跳过去，模型那一项在可见范围内；聊天窗和没发出去的字都还在 |
+| C5 | P1 | 第 3 步 | CoS 调用 `page_router` 打开 `/agents/{Leader}#model` | Boss 不用点，页面直接跳过去，模型那一项在可见范围内；聊天窗和没发出去的字都还在 |
 | C6 | P2 | 以后 | Boss 开着两个窗口 | 只有刚才说话的那个窗口跳转 |
 | C7 | P2 | 以后 | Boss 有没保存的内容时 CoS 翻页 | 页面不动，内容还在，CoS 收到没翻成的原因 |
 | C8 | P1 | 第 3 步 | CoS 改了 Boss 正在看的 issue | 不刷新就看到新内容 |
