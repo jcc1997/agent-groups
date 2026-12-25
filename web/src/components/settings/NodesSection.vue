@@ -36,6 +36,11 @@ const STATUS_META: Record<NodeStatus, { label: string; tone: NodeTone }> = {
 const STATUS_ORDER: NodeStatus[] = ['online', 'recently_lost', 'offline', 'revoked']
 const legend = STATUS_ORDER.map((status) => ({ status, ...STATUS_META[status] }))
 
+const props = defineProps<{
+  /** Reports an in-progress node rename so SettingsPage can guard leaving. */
+  onDirtyChange?: (dirty: boolean) => void
+}>()
+
 const meta = useMetaStore()
 const events = useEventsStore()
 const agents = useAgentsStore()
@@ -56,6 +61,16 @@ const renamingId = ref('')
 const renameValue = ref('')
 const renameSaving = ref(false)
 const renameError = ref('')
+const renamingDirty = computed(() => {
+  if (!renamingId.value) return false
+  const node = nodes.value.find((item) => item.id === renamingId.value)
+  return Boolean(node && renameValue.value.trim() !== node.name)
+})
+watch(
+  renamingDirty,
+  (value) => props.onDirtyChange?.(value),
+  { immediate: true },
+)
 const revokingId = ref('')
 const updatingId = ref('')
 

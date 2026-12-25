@@ -35,6 +35,8 @@ import CoSCreateDialog from './CoSCreateDialog.vue'
  */
 const props = defineProps<{
   onNavigate: (path: string) => void
+  /** Reports unsaved section edits so SettingsPage can guard leaving. */
+  onDirtyChange?: (dirty: boolean) => void
 }>()
 
 const meta = useMetaStore()
@@ -189,6 +191,11 @@ const cosDirty = computed(() => {
   if (!base) return false
   return !sameDraft(draftValue(), base)
 })
+watch(
+  cosDirty,
+  (value) => props.onDirtyChange?.(value),
+  { immediate: true },
+)
 const switchingRuntime = computed(() => Boolean(baseline.value && draft.runtimeId !== baseline.value.runtimeId))
 
 const readyRuntimes = computed(() => meta.runtimes.filter((runtime) => runtime.state === 'ready'))
