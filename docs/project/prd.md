@@ -2,7 +2,9 @@
 
 2026-12-25 · **第一轮评审：第一到第四部分** · 确认后再写后五部分
 
-> 流程是 PRD → TD → 研发。本文只讲为什么做、给谁用、怎么用、做到什么样。怎么实现写在 TD 里。
+> 流程是 PRD → TD → 研发。PRD 讲为什么做、给谁用、怎么用、做到什么样。PRD 确认后，TD 接着写在本文后面。
+>
+> 图里的颜色：黄色是 Boss，蓝色是 CoS，绿色是 Leader，灰色是 Niuma。
 
 ---
 
@@ -13,6 +15,37 @@
 **根源是产品模型错了，所以跑不起来。**
 
 旧模型以 Boss 为中心：Boss 带着一群 Agent，在一个个房间里聊天，Secretary 在旁边帮忙。Agent 做完一步就停下，等 Boss 看、等 Boss 说下一步。Boss 一走，团队就停。
+
+**旧模型**：每一圈都要经过 Boss。
+
+```mermaid
+flowchart LR
+  B["Boss 说下一步"] --> A["Agent 做一步"] --> W["停下，等 Boss 看"] --> B
+  class B boss
+  class A,W niuma
+  classDef boss fill:#fde68a,stroke:#b45309,color:#1f2937
+  classDef cos fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
+  classDef leader fill:#bbf7d0,stroke:#15803d,color:#1f2937
+  classDef niuma fill:#e5e7eb,stroke:#4b5563,color:#1f2937
+```
+
+**新模型**：Boss 在圈外，圈自己转。
+
+```mermaid
+flowchart LR
+  B["Boss 说清想要什么"] -->|开工| C["CoS 派 issue"]
+  C --> L["Leader 框定、拆开"] --> N["Niuma 干活"] --> R["Leader 检查、汇报"] --> V["CoS 验收"]
+  V -->|下一个| C
+  B -.->|随时能看、能插手| C
+  class B boss
+  class C,V cos
+  class L,R leader
+  class N niuma
+  classDef boss fill:#fde68a,stroke:#b45309,color:#1f2937
+  classDef cos fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
+  classDef leader fill:#bbf7d0,stroke:#15803d,color:#1f2937
+  classDef niuma fill:#e5e7eb,stroke:#4b5563,color:#1f2937
+```
 
 这不是少几个功能的问题。模型不变，加再多房间、会议和验收卡，也只是让 Boss 有更多地方要盯。
 
@@ -52,8 +85,22 @@
 
 ## 2.1 怎么组织人
 
-```text
-Boss ⇄ CoS ⇄ Leader ⇄ Niuma
+```mermaid
+flowchart TB
+  B["Boss"] <-->|"聊需求、看结果"| C["CoS，只有一个"]
+  C <-->|"派 issue / 汇报"| L1["Leader A"]
+  C <-->|"派 issue / 汇报"| L2["Leader B"]
+  L1 <-->|"派 task / 交回"| N1["Niuma"]
+  L1 <-->|"派 task / 交回"| N2["Niuma"]
+  L2 <-->|"派 task / 交回"| N3["Niuma"]
+  class B boss
+  class C cos
+  class L1,L2 leader
+  class N1,N2,N3 niuma
+  classDef boss fill:#fde68a,stroke:#b45309,color:#1f2937
+  classDef cos fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
+  classDef leader fill:#bbf7d0,stroke:#15803d,color:#1f2937
+  classDef niuma fill:#e5e7eb,stroke:#4b5563,color:#1f2937
 ```
 
 | 角色 | 像公司里的谁 | 负责 | 不做 |
@@ -69,11 +116,38 @@ Boss ⇄ CoS ⇄ Leader ⇄ Niuma
 
 ## 2.2 怎么推进事
 
-```text
-项目
-└─ Track           业务线，长期维护
-   └─ issue        要做的一件事
-      └─ task      拆出来的一份活
+**东西怎么分层**：
+
+```mermaid
+flowchart TB
+  P["项目：记账本"] --> T1["Track：记账"]
+  P --> T2["Track：同步"]
+  P --> T3["Track：报表"]
+  T1 --> I1["issue：断网也能记账"]
+  T2 --> I2["issue：联网后自动同步"]
+  I1 --> K1["task：把账先存在手机上"]
+  I1 --> K2["task：断网时给出提示"]
+```
+
+Track 是业务线，长期维护；issue 是要做的一件事；task 是拆出来的一份活。
+
+**六个词怎么串起来**：Track 定好业务线，其余五个词是围着 issue 的动作。
+
+```mermaid
+flowchart LR
+  C["CoS"] -->|派 issue| L["Leader"]
+  L -->|Frame| C
+  L -->|Brief| N["Niuma"]
+  N -->|Handback| L
+  L -->|Rollup| C
+  L -.->|Proposal| C
+  class C cos
+  class L leader
+  class N niuma
+  classDef boss fill:#fde68a,stroke:#b45309,color:#1f2937
+  classDef cos fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
+  classDef leader fill:#bbf7d0,stroke:#15803d,color:#1f2937
+  classDef niuma fill:#e5e7eb,stroke:#4b5563,color:#1f2937
 ```
 
 | | 是什么 | 谁对谁 |
@@ -158,29 +232,57 @@ Boss ⇄ CoS ⇄ Leader ⇄ Niuma
 
 ## 4.1 总览
 
-```text
- 一次    ① 首次设置
-          ↓
- 聊清    ② 聊需求  →  ③ 建项目、写 Playbook  →  ④ 开工
-          ↓
-┌─→ ⑤ CoS 派 issue
-│         ↓
-│   ⑥ Leader Frame  ←── 退回 ──┐
-│         ↓                    │
-│   ⑦ CoS 看 Frame ────────────┘
-│         ↓ 通过
-│   ⑧ Leader Brief  →  ⑨ Niuma working  →  ⑩ Handback
-│         ↑                                   │
-│         └────────────── 退回 ───────────────┤
-│                                             ↓ 接受
-│   ⑫ CoS 验收 ←────────────────────── ⑪ Leader Rollup
-│         ↓ 通过
-└── ⑬ 接着做下一个（可能来自 Proposal）
-
-任何时候    ⑭ Boss 插手
+```mermaid
+flowchart TB
+  S1["① 首次设置"] --> S2["② 聊需求"] --> S3["③ 建项目、写 Playbook"] --> S4{"④ Boss 说开工？"}
+  S4 -->|还没说清| S2
+  S4 -->|开工| S5["⑤ CoS 派 issue"]
+  S5 --> S6["⑥ Leader Frame"] --> S7{"⑦ CoS 看 Frame"}
+  S7 -->|退回| S6
+  S7 -->|通过| S8["⑧ Leader Brief"]
+  S8 --> S9["⑨ Niuma working"] --> S10{"⑩ Handback<br/>Leader 看成果"}
+  S10 -->|退回| S9
+  S10 -->|"接受，还有 task"| S8
+  S10 -->|task 都完成| S11["⑪ Leader Rollup<br/>请 CoS 验收"]
+  S11 --> S12{"⑫ CoS 验收"}
+  S12 -->|退回| S8
+  S12 -->|通过| S13{"⑬ 还有下一个？"}
+  S13 -->|有| S5
+  S13 -->|都做完了| E["告诉 Boss，建议接下来做什么"]
+  E --> S2
+  class S1,S4 boss
+  class S2,S3,S5,S7,S12,S13,E cos
+  class S6,S8,S10,S11 leader
+  class S9 niuma
+  classDef boss fill:#fde68a,stroke:#b45309,color:#1f2937
+  classDef cos fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
+  classDef leader fill:#bbf7d0,stroke:#15803d,color:#1f2937
+  classDef niuma fill:#e5e7eb,stroke:#4b5563,color:#1f2937
 ```
 
+⑭ Boss 插手可以发生在任何一步，见 4.4。
+
 **issue 的状态跟着流程走**：
+
+```mermaid
+stateDiagram-v2
+  state "待开始" as s1
+  state "框定中" as s2
+  state "待确认" as s3
+  state "进行中" as s4
+  state "待验收" as s5
+  state "完成" as s6
+  [*] --> s1
+  s1 --> s2: CoS 派出
+  s2 --> s3: Leader 交 Frame
+  s3 --> s2: CoS 退回
+  s3 --> s4: CoS 通过
+  s4 --> s3: Frame 要改
+  s4 --> s5: Leader 请验收
+  s5 --> s4: CoS 退回
+  s5 --> s6: CoS 通过
+  s6 --> s4: Boss 重新打开
+```
 
 | 状态 | 意思 | 在谁手上 |
 |---|---|---|
@@ -198,6 +300,26 @@ Boss ⇄ CoS ⇄ Leader ⇄ Niuma
 > 下面每一步都写明用到 Hub 的什么能力：**〔沿用〕** 现在就有，**〔改造〕** 有但不合用，**〔新增〕** 现在没有。
 
 ## 4.2 开始
+
+```mermaid
+sequenceDiagram
+  actor B as Boss
+  participant C as CoS
+  participant H as Hub 页面
+  participant L as Leader
+  B->>H: ① 接入 Node，创建 CoS
+  C->>B: 想做什么？
+  loop ② 直到没有含糊的地方
+    C->>B: 一轮问题，每个带建议
+    B->>C: 可以，或者哪里不同意
+    C->>H: ③ 更新项目、Track、Playbook、issue
+    H-->>B: 当场看到，可以直接改
+  end
+  C->>B: ④ 复述一遍，可以开工吗？
+  B->>C: 开工
+  C->>L: 创建 Leader，派第一个 issue
+  Note over B: 可以离开了
+```
 
 ### ① 首次设置
 
@@ -259,6 +381,33 @@ Boss 说「开工」，CoS 创建 Leader，派出第一件活。目录或 repo �
 
 ## 4.3 一圈
 
+一个 issue 顺利走完时，谁跟谁说了什么：
+
+```mermaid
+sequenceDiagram
+  participant C as CoS
+  participant L as Leader
+  participant N as Niuma
+  C->>L: ⑤ 派 issue
+  Note over C,L: 框定中
+  L->>C: ⑥ 交 Frame
+  Note over C,L: 待确认
+  C->>L: ⑦ 看清楚了，通过
+  Note over C,L: 进行中
+  loop 每个 task
+    L->>N: ⑧ Brief
+    N->>N: ⑨ working
+    N->>L: ⑩ Handback
+    L->>N: 接受，或者退回再改
+  end
+  L->>C: ⑪ Rollup，请验收
+  Note over C,L: 待验收
+  C->>C: ⑫ 照着 Frame 逐条对
+  C->>L: 通过
+  Note over C,L: 完成
+  C->>L: ⑬ 派下一个 issue
+```
+
 ### ⑤ CoS 派 issue
 
 CoS 在 Leader 的房间里直接交代：做哪个 issue、为什么现在做、先 Frame 给我看。Leader 立刻收到，用自己的话复述一遍，开始 Frame。
@@ -311,7 +460,30 @@ Leader 给每个 task 写一份 Brief，交给一位 Niuma。Brief 不靠聊天�
 
 ### ⑨ Niuma working
 
-Niuma 在自己的工作区里干活。Boss、CoS 和 Leader 都能看到它在忙什么。
+Niuma 在自己的工作区里干活。Boss、CoS 和 Leader 都能看到它在忙什么。干不下去时，按下面的路走，**每条路都有人接，不会停在那里等 Boss**：
+
+```mermaid
+flowchart LR
+  W["Niuma 干不下去"] --> Q{"为什么"}
+  Q -->|需要权限| P["CoS 批或不批"]
+  Q -->|卡住了| L["Leader 处理"]
+  Q -->|超时、断线| R["Hub 自动恢复"]
+  Q -->|模型不能用| M["CoS 换一个模型"]
+  L -->|解决不了| C["CoS 处理"]
+  R -->|恢复不了| L
+  P --> G["接着干"]
+  L --> G
+  R --> G
+  M --> G
+  C --> G
+  class W,G niuma
+  class P,M,C cos
+  class L leader
+  classDef boss fill:#fde68a,stroke:#b45309,color:#1f2937
+  classDef cos fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
+  classDef leader fill:#bbf7d0,stroke:#15803d,color:#1f2937
+  classDef niuma fill:#e5e7eb,stroke:#4b5563,color:#1f2937
+```
 
 - **需要权限**：请求送到 CoS，CoS 批或不批，Niuma 接着干。不用等 Boss。
 - **卡住了**：告诉 Leader 卡在哪里、需要什么。Leader 解决不了再找 CoS。
@@ -360,6 +532,26 @@ issue 完成后 CoS 立刻派下一个，按优先级来，不等 Boss。
 
 **Proposal 从这里接回来**：Leader 发现值得做的新东西，写明背景、几个方案和推荐，手上的活不停。CoS 看完：
 
+```mermaid
+flowchart LR
+  F["Leader 发现一件事"] --> Q{"影响手上的 issue？"}
+  Q -->|影响| K["加一个 task 修掉"]
+  Q -->|不影响，值得做| P["提 Proposal"]
+  P --> D{"CoS 看"}
+  D -->|在目标内，值得做| I["变成 issue，排进去"]
+  D -->|不做| N["写明原因，留着备查"]
+  D -->|超出聊定的目标| B["告诉 Boss，由 Boss 决定"]
+  B -->|做| I
+  B -->|不做| N
+  class F,K,P leader
+  class D,I,N cos
+  class B boss
+  classDef boss fill:#fde68a,stroke:#b45309,color:#1f2937
+  classDef cos fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
+  classDef leader fill:#bbf7d0,stroke:#15803d,color:#1f2937
+  classDef niuma fill:#e5e7eb,stroke:#4b5563,color:#1f2937
+```
+
 - **采纳**：变成一个 issue，排进去
 - **不采纳**：写明原因，以后还能查到
 - **超出聊定的目标**：CoS 在聊天里告诉 Boss，其他事照常推进
@@ -371,6 +563,21 @@ issue 完成后 CoS 立刻派下一个，按优先级来，不等 Boss。
 **用到的能力**：Proposal〔新增〕· issue 按优先级排列〔新增〕
 
 ## 4.4 ⑭ Boss 插手
+
+```mermaid
+sequenceDiagram
+  actor B as Boss
+  participant C as CoS
+  participant L as Leader
+  Note over B,L: 在 CoS Chat 里说
+  B->>C: 同步先别做了
+  C->>L: 停下同步，先做报表
+  L->>C: 收到
+  Note over B,L: 直接在团队房间里说
+  B->>L: 按钮放底部（团队看到的是 CoS）
+  L->>C: 收到，已经加进 task
+  Note over C: 知道这句是 Boss 说的，后面由 CoS 跟
+```
 
 | 在哪里 | 怎么插手 | 会发生什么 |
 |---|---|---|
@@ -385,7 +592,38 @@ issue 完成后 CoS 立刻派下一个，按优先级来，不等 Boss。
 
 **用到的能力**：Boss 能看所有房间〔改造，现在看不到 Leader 和 Niuma 的房间〕· 以 CoS 的名义说话，并记下是 Boss 说的〔新增〕· 改动通知到相关的人〔新增〕
 
-## 4.5 能力汇总
+## 4.5 CoS 同时管很多条线
+
+CoS 只有一个，项目有很多个。它像人一样工作：**派出去就办下一件，有回音再接着办，Boss 开口先答 Boss。**
+
+```mermaid
+sequenceDiagram
+  actor B as Boss
+  participant C as CoS
+  participant L1 as 记账本 Leader
+  participant L2 as 行业跟踪 Leader
+  C->>L1: 派 issue
+  Note over C: 不等，去办下一件
+  C->>L2: 派 issue
+  L1->>C: 交 Frame
+  C->>C: 开始看记账本的 Frame
+  L2->>C: 行业跟踪请验收
+  Note over C: 记下来，排在后面
+  B->>C: 记账本怎么样了？
+  Note over C: 先停下来答 Boss
+  C->>B: 刚交了 Frame，我在看
+  C->>L1: 接着看完，通过
+  C->>L2: 开始验收
+```
+
+- **先后顺序**：Boss 说的话 → 卡住别人的事（等看 Frame、等批权限、等验收）→ 其他。
+- **每条线走到哪了**，记在 CoS 自己的空间里。重启或换模型后接着办，不用 Boss 再说一遍。
+- **很长的东西**可以让帮手先读，由 CoS 自己下判断。
+- **两个项目的事不混**：每句话都带着是哪个项目、哪个 issue。
+
+**用到的能力**：Boss 开口时能打断 CoS〔改造〕· 多条消息排队，不丢〔改造〕· CoS 自己的空间〔新增〕· 临时帮手〔新增〕
+
+## 4.6 能力汇总
 
 | 能力 | 用在哪几步 | |
 |---|---|---|
@@ -398,7 +636,7 @@ issue 完成后 CoS 立刻派下一个，按优先级来，不等 Boss。
 | 权限请求 | ⑨ | 改造 |
 | 出错恢复、git 身份 | ⑨ | 改造 |
 | skill | ②⑤⑥⑧⑩⑫ | 改造 |
-| **CoS**：自己的位置、空间、shell，收到所有 Leader 的话 | 几乎每一步 | 新增 |
+| **CoS**：自己的位置、空间、shell、帮手，收到所有 Leader 的话，能被 Boss 打断 | 几乎每一步 | 新增 |
 | **CoS Chat** | ②③④⑬⑭ | 新增 |
 | **Track、Playbook** | ③⑤⑥⑪⑫ | 新增 |
 | **Frame、Brief、Handback 留在 issue 和 task 上** | ⑥⑦⑧⑩⑫ | 新增 |
