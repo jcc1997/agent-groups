@@ -213,7 +213,7 @@ describe('message card title components', () => {
       authorName: 'Leader',
       authorKind: 'leader',
       kind: 'approval_request',
-      text: '',
+      content: [],
       data: {
         action: '审批 **方案** `v3` <img src=x onerror=alert(1)>',
         summary: '说明',
@@ -247,7 +247,7 @@ describe('message card title components', () => {
           seq: 2,
           author: 'leader',
           kind: 'notice',
-          text: '知会 **提醒** `v4` [文档](https://example.com/doc)',
+          content: ['知会 **提醒** `v4` [文档](https://example.com/doc)'],
           data: {},
         },
       },

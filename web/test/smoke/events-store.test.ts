@@ -59,24 +59,24 @@ describe('events store SSE handling', () => {
     stream.push(
       frame('1', 'message.created', {
         roomId: 'room-1',
-        message: { id: 'm1', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'text', text: 'hello' },
+        message: { id: 'm1', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'text', content: ['hello'] },
       }),
     )
     await flush()
     expect(rooms.messagesOf('room-1')).toHaveLength(1)
-    expect(rooms.messagesOf('room-1')[0]).toMatchObject({ id: 'm1', text: 'hello' })
+    expect(rooms.messagesOf('room-1')[0]).toMatchObject({ id: 'm1', content: ['hello'] })
     expect(rooms.unreadOf('room-1')).toBe(1)
     expect(agents.load).toHaveBeenCalled()
 
     stream.push(
       frame('2', 'message.updated', {
         roomId: 'room-1',
-        message: { id: 'm1', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'text', text: 'edited' },
+        message: { id: 'm1', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'text', content: ['edited'] },
       }),
     )
     await flush()
     expect(rooms.messagesOf('room-1')).toHaveLength(1)
-    expect(rooms.messagesOf('room-1')[0].text).toBe('edited')
+    expect(rooms.messagesOf('room-1')[0].content).toEqual(['edited'])
     // An update is not a new message: the unread counter must not move.
     expect(rooms.unreadOf('room-1')).toBe(1)
 
@@ -100,7 +100,7 @@ describe('events store SSE handling', () => {
     stream.push(
       frame('1', 'message.updated', {
         roomId: 'room-update',
-        message: { id: 'm-card', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'acceptance', text: 'card' },
+        message: { id: 'm-card', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'acceptance', content: ['card'] },
       }),
     )
     await flush()
@@ -147,7 +147,7 @@ describe('events store SSE handling', () => {
     first.push(
       frame('7', 'message.created', {
         roomId: 'room-1',
-        message: { id: 'm1', seq: 7, author: 'leader-a', authorKind: 'leader', kind: 'text', text: 'before drop' },
+        message: { id: 'm1', seq: 7, author: 'leader-a', authorKind: 'leader', kind: 'text', content: ['before drop'] },
       }),
     )
     await flush()

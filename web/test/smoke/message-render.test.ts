@@ -52,7 +52,7 @@ function chat(overrides: Partial<ChatMessage> = {}): ChatMessage {
     seq: 1,
     author: 'leader-1',
     kind: 'text',
-    text: '',
+    content: [],
     data: {},
     ...overrides,
   }
@@ -172,7 +172,7 @@ describe('MessageItem markdown rendering', () => {
   it('renders text-kind messages through the shared renderer', () => {
     const wrapper = mount(MessageItem, {
       props: {
-        message: chat({ text: '第一行\n第二行\n\n**粗**\n\n- 一' }),
+        message: chat({ content: ['第一行\n第二行\n\n**粗**\n\n- 一'] }),
         agent,
         decisions: new Map(),
         onDecide: () => {},
@@ -188,7 +188,7 @@ describe('MessageItem markdown rendering', () => {
   it('renders tables in direct-room messages through the shared renderer', () => {
     const wrapper = mount(MessageItem, {
       props: {
-        message: chat({ text: '| a | b |\n| - | - |\n| 1 | 2 |' }),
+        message: chat({ content: ['| a | b |\n| - | - |\n| 1 | 2 |'] }),
         agent,
         decisions: new Map(),
         onDecide: () => {},
@@ -203,7 +203,7 @@ describe('MessageItem markdown rendering', () => {
   it('leaves card-kind messages to their card components', () => {
     const wrapper = mount(MessageItem, {
       props: {
-        message: chat({ kind: 'notice', text: '通知正文' }),
+        message: chat({ kind: 'notice', content: ['通知正文'] }),
         agent,
         decisions: new Map(),
         onDecide: () => {},

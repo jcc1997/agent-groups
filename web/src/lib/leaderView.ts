@@ -18,6 +18,7 @@ import type {
 import type { CardDecision } from './cards'
 import { isDecisionRejected, messageCardView, messageFromOf } from './cards'
 import { formatClock } from './format'
+import { messageText } from './messageContent'
 
 /**
  * Store/API → prototype view-model adapter for the Leader workspace.
@@ -81,12 +82,13 @@ export interface CoSView extends CoS {
 
 function cardPayloadToView(payload: MessageCardPayload | null | undefined): ViewMessageCard | undefined {
   if (!payload) return undefined
+  const pseudoText = payload.text || payload.title || ''
   const pseudo: ApiMessage = {
     id: payload.id || 'card',
     seq: 0,
     author: '',
     kind: payload.kind,
-    text: payload.text || payload.title || '',
+    content: pseudoText ? [pseudoText] : [],
     data: {},
     card: payload,
   }
@@ -344,12 +346,13 @@ function baseMessageFields(chat: ChatMessage, ctx: MessageViewContext, all: Chat
   const context = { ...ctx, allMessages: all } as MessageViewContext & { allMessages?: ChatMessage[] }
   const data = (chat.data ?? {}) as Record<string, unknown>
   const decision = typeof data.decision === 'string' ? data.decision : undefined
-  const note = typeof data.note === 'string' ? data.note : chat.text
+  const text = messageText(chat)
+  const note = typeof data.note === 'string' ? data.note : text
   return {
     id: chat.id,
     from,
     name,
-    text: chat.kind === 'decision' ? '' : chat.text,
+    text: chat.kind === 'decision' ? '' : text,
     html: chat.kind === 'decision' ? undefined : undefined,
     images: chat.images,
     reference: chat.reference,
@@ -376,7 +379,7 @@ function threadReplyOf(chat: ChatMessage, ctx: MessageViewContext): ThreadReply 
     name: nameOfMessage(chat, ctx, from),
     role: from === 'boss' ? 'Boss' : from === 'cos' ? 'CoS' : undefined,
     seed: seedOfMessage(chat, ctx, from, nameOfMessage(chat, ctx, from)),
-    text: chat.text,
+    text: messageText(chat),
     images: chat.images,
     reference: chat.reference,
     at: formatClock(chat.ts),

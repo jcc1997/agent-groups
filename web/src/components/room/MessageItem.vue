@@ -4,6 +4,7 @@ import type { Agent, ChatMessage } from '../../api/types'
 import { bossAuthor, messageAuthorName, type CardDecision } from '../../lib/cards'
 import { formatClock } from '../../lib/format'
 import { renderMarkdown } from '../../lib/markdown'
+import { messageText } from '../../lib/messageContent'
 import type { ReferenceCard } from '../../lib/referenceCards'
 import Avatar from '../ui/Avatar.vue'
 import MessageImages from '../ui/MessageImages.vue'
@@ -37,9 +38,10 @@ const isCardKind = computed(() =>
   ['approval_request', 'notice', 'acceptance', 'decision'].includes(props.message.kind),
 )
 /** Text is stored raw; Markdown is parsed at display time by the shared safe renderer. */
-const textHtml = computed(() =>
-  props.message.kind === 'text' && props.message.text ? renderMarkdown(props.message.text) : '',
-)
+const textHtml = computed(() => {
+  const text = props.message.kind === 'text' ? messageText(props.message) : ''
+  return text ? renderMarkdown(text) : ''
+})
 </script>
 
 <template>

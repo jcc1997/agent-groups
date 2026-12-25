@@ -24,7 +24,7 @@ function sentMessage(over: Record<string, unknown> = {}) {
     author: 'boss',
     authorKind: 'boss',
     kind: 'text',
-    text: '',
+    content: [],
     data: { images: [IMAGE] },
     ...over,
   }
@@ -38,7 +38,7 @@ describe('message image normalization', () => {
 
   it('keeps legacy inline data URLs readable', () => {
     const legacy = 'data:image/png;base64,AAAA'
-    const message = normalizeMessage({ id: 'm', seq: 1, kind: 'text', text: '', data: { images: [legacy] } })
+    const message = normalizeMessage({ id: 'm', seq: 1, kind: 'text', content: [], data: { images: [legacy] } })
     expect(message.images).toEqual([{ url: legacy }])
   })
 
@@ -47,14 +47,14 @@ describe('message image normalization', () => {
       id: 'm',
       seq: 1,
       kind: 'text',
-      text: '',
+      content: [],
       data: JSON.stringify({ images: [{ id: 'img-2', url: '/api/v1/images/img-2' }] }),
     })
     expect(message.images).toEqual([{ id: 'img-2', url: '/api/v1/images/img-2' }])
   })
 
   it('leaves messages without images untouched', () => {
-    expect(normalizeMessage({ id: 'm', seq: 1, kind: 'text', text: 'hi' }).images).toBeUndefined()
+    expect(normalizeMessage({ id: 'm', seq: 1, kind: 'text', content: ['hi'] }).images).toBeUndefined()
   })
 })
 
@@ -71,8 +71,9 @@ describe('rooms store sends image references', () => {
     expect(url).toBe('/api/v1/rooms/room-1/messages')
     const body = JSON.parse(String(init.body)) as Record<string, unknown>
     expect(body.data).toEqual({ images: [IMAGE] })
-    // An image-only message has no text field at all (omitEmpty).
+    // An image-only message has no text field and no empty content array (omitEmpty).
     expect(body.text).toBeUndefined()
+    expect(body.content).toBeUndefined()
     expect(body.clientRequestId).toBeTruthy()
 
     const messages = rooms.messagesOf('room-1')

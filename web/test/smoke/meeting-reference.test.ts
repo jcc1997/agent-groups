@@ -181,7 +181,7 @@ describe('meeting send path reaches rooms.sendText with data.ref', () => {
           seq: 1,
           author: 'boss',
           kind: 'text',
-          text: '',
+          content: [],
           data: { ref: { type: 'file', id: 'img-1' } },
         },
       }),

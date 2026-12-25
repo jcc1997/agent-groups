@@ -200,6 +200,15 @@ export interface MessageCardPayload {
   [key: string]: unknown
 }
 
+/** One card object in a message content array (PRD 4.4). */
+export interface MessageContentObject {
+  type: 'image' | 'link' | 'request' | 'decision'
+  [key: string]: unknown
+}
+
+/** Message content array element: plain text string or a typed card object. */
+export type MessageContent = string | MessageContentObject
+
 export interface Message {
   id: string
   seq: number
@@ -208,7 +217,8 @@ export interface Message {
   /** Canonical author kind: boss | leader | niuma | cos | system. */
   authorKind?: string
   kind: MessageKind
-  text: string
+  /** Ordered content array: text strings and typed card objects. */
+  content: MessageContent[]
   data: Record<string, unknown>
   /** Chat images normalized from `data.images` (pool references or legacy inline data URLs). */
   images?: ChatImage[]
@@ -457,7 +467,7 @@ export interface CreateAgentInput extends CreateLeaderInput {
 
 export interface SendMessageInput {
   kind: 'text' | 'decision'
-  text?: string
+  content?: MessageContent[]
   data?: Record<string, unknown>
   /** Mentioned agent ids (must be current room members). */
   mentions?: string[]

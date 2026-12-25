@@ -2,7 +2,16 @@ import { api } from './client'
 import { asRecord, listOf, omitEmpty, pick, pickNumber, pickString } from './normalize'
 import { parseChatImages } from '../lib/chatImages'
 import { parseReference } from '../lib/referenceCards'
-import type { MeetingInfo, Message, MessageCardPayload, Room, RoomKind, SendMessageInput } from './types'
+import type {
+  MeetingInfo,
+  Message,
+  MessageCardPayload,
+  MessageContent,
+  MessageContentObject,
+  Room,
+  RoomKind,
+  SendMessageInput,
+} from './types'
 
 export const BOSS_AUTHOR = 'boss'
 
@@ -165,6 +174,25 @@ function normalizeMentions(value: unknown): string[] {
   }).filter(Boolean)
 }
 
+/** Keep text strings and typed card objects from a message content array. */
+function normalizeContent(value: unknown): MessageContent[] {
+  if (!Array.isArray(value)) return []
+  const parts: MessageContent[] = []
+  for (const item of value) {
+    if (typeof item === 'string') {
+      parts.push(item)
+      continue
+    }
+    if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const record = item as Record<string, unknown>
+      if (typeof record.type === 'string' && record.type) {
+        parts.push(record as MessageContentObject)
+      }
+    }
+  }
+  return parts
+}
+
 export function normalizeMessage(payload: unknown): Message {
   const record = asRecord(payload)
   const kind = (pickString(record, 'kind', 'type', 'messageKind', 'message_kind') ?? 'text').toLowerCase()
@@ -193,9 +221,7 @@ export function normalizeMessage(payload: unknown): Message {
     authorName,
     authorKind,
     kind,
-    text:
-      pickString(record, 'text', 'content', 'body', 'message') ??
-      (kind === 'text' ? '' : pickString(data, 'summary', 'title', 'action') ?? ''),
+    content: normalizeContent(pick(record, 'content')),
     data,
     ...(images.length ? { images } : {}),
     ...(reference ? { reference } : {}),
@@ -286,7 +312,7 @@ function extractMessage(payload: unknown): Message | undefined {
   if (single) return normalizeMessage(single)
   const messages = listOf(record, 'messages')
   if (messages.length) return normalizeMessage(messages[messages.length - 1])
-  if (pickString(record, 'id', 'messageId', 'message_id') && pick(record, 'seq', 'kind', 'text')) {
+  if (pickString(record, 'id', 'messageId', 'message_id') && pick(record, 'seq', 'kind', 'content')) {
     return normalizeMessage(record)
   }
   return undefined
@@ -296,7 +322,7 @@ function extractMessage(payload: unknown): Message | undefined {
 export async function sendMessage(roomId: string, input: SendMessageInput): Promise<Message | undefined> {
   const body = omitEmpty({
     kind: input.kind,
-    text: input.text,
+    content: input.content,
     data: input.data,
     mentions: input.mentions,
     threadRootId: input.threadRootId,
@@ -324,7 +350,7 @@ export function sendDecision(roomId: string, input: DecisionInput): Promise<Mess
   })
   return sendMessage(roomId, {
     kind: 'decision',
-    text: input.note ?? '',
+    content: input.note ? [input.note] : undefined,
     data,
     clientRequestId: input.clientRequestId,
   })

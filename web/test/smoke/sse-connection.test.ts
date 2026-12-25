@@ -87,7 +87,7 @@ describe('SseConnection', () => {
           responseFrom([
             ': ping\n\n',
             'id: evt-1\nevent: message.created\ndata: {"type":"message.created","ts":"2026-12-20T00:00:00Z","data":{"roomId":"r1","message":{"id":"m1","seq":1}}}\n\n',
-            'id: evt-2\ndata: {"type":"message.updated","data":{"roomId":"r1","message":{"id":"m1","seq":1,"text":"edited"}}}\n\n',
+            'id: evt-2\ndata: {"type":"message.updated","data":{"roomId":"r1","message":{"id":"m1","seq":1,"content":["edited"]}}}\n\n',
             'id: evt-3\ndata: not-json\n\n',
           ]),
         ),
@@ -107,7 +107,7 @@ describe('SseConnection', () => {
       id: 'evt-2',
       type: 'message.updated',
       ts: undefined,
-      data: { roomId: 'r1', message: { id: 'm1', seq: 1, text: 'edited' } },
+      data: { roomId: 'r1', message: { id: 'm1', seq: 1, content: ['edited'] } },
     })
     // Malformed JSON is dropped, not delivered as an empty event.
     expect(events.map((event) => event.id)).toEqual(['evt-1', 'evt-2'])

@@ -379,7 +379,7 @@ export const useRoomsStore = defineStore('rooms', () => {
       authorName: '你',
       authorKind: 'boss',
       kind: 'text',
-      text: trimmed,
+      content: trimmed ? [trimmed] : [],
       data,
       images: images.length ? images : undefined,
       reference,
@@ -393,7 +393,7 @@ export const useRoomsStore = defineStore('rooms', () => {
     try {
       const message = await apiSendMessage(roomId, {
         kind: 'text',
-        text: trimmed,
+        content: trimmed ? [trimmed] : undefined,
         data: Object.keys(data).length ? data : undefined,
         mentions: options.mentions,
         threadRootId: options.threadRootId,
@@ -415,7 +415,7 @@ export const useRoomsStore = defineStore('rooms', () => {
       author: BOSS_AUTHOR,
       authorName: '你',
       kind: 'decision',
-      text: input.note ?? '',
+      content: input.note ? [input.note] : [],
       data: {
         refMessageId: input.refMessageId,
         decision: input.decision,
@@ -447,7 +447,7 @@ export const useRoomsStore = defineStore('rooms', () => {
     try {
       const message = await apiSendMessage(roomId, {
         kind: target.kind === 'decision' ? 'decision' : 'text',
-        text: target.text,
+        content: target.content,
         data: asRecord(target.data),
         mentions: target.mentions,
         threadRootId: target.threadRootId,
