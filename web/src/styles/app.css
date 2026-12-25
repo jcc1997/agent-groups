@@ -806,6 +806,25 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .msg-text-rich p { margin: 0 0 var(--space-1); }
 .msg-text-rich p:last-child { margin-bottom: 0; }
 .msg-text-rich ul, .msg-text-rich ol { margin: var(--space-1) 0; padding-left: var(--space-5); }
+/* Shared mention chip from Markdown (web/src/lib/markdown.ts): @name with
+   tinted background; click opens the agent page. */
+.mention-chip {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 1px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--copper-soft);
+  color: var(--copper-ink);
+  font: inherit;
+  line-height: 1.45;
+  vertical-align: baseline;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mention-chip:hover { text-decoration: underline; }
+.mention-chip:focus-visible { outline: 2px solid var(--copper); outline-offset: 1px; }
 /* Shared Markdown table wrapper (web/src/lib/markdown.ts): wide tables scroll
    inside their own box on every surface that renders Markdown. */
 .md-table { max-width: 100%; overflow-x: auto; }

@@ -114,6 +114,7 @@ export interface ThreadReply {
   ts?: string
   threadRootId?: string
   authorId?: string
+  mentions?: string[]
   pending?: boolean
   failed?: boolean
   errorText?: string
@@ -134,6 +135,8 @@ export interface Message {
   images?: ChatImage[]
   /** Quoted-reference card (message data.ref): board / knowledge / file. */
   reference?: ReferenceCard
+  /** Agent ids mentioned by this message (`@name` mention chips). */
+  mentions?: string[]
   replies?: ThreadReply[]
   at?: string
   tokens?: ComposerToken[]
@@ -162,6 +165,7 @@ export interface ChatMessage {
   html?: string
   images?: ChatImage[]
   reference?: ReferenceCard
+  mentions?: string[]
   replies?: ThreadReply[]
   at?: string
   tokens?: ComposerToken[]

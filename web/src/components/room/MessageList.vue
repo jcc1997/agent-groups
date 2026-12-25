@@ -34,6 +34,7 @@ defineProps<{
       :content="message.content"
       :html="message.html"
       :images="message.images"
+      :mentions="message.mentions"
       :reference="message.reference"
       :on-ref-quote="onRefQuote"
       :replies="message.replies"

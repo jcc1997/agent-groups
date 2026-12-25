@@ -72,6 +72,7 @@ const text = computed(() => (props.message.kind === 'text' ? messageText(props.m
         :content="props.message.content"
         :text="text"
         :images="props.message.images"
+        :mentions="props.message.mentions"
         text-class="msg-text msg-text-rich"
         text-test-id="message-text"
       />

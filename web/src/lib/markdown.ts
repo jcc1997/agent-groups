@@ -21,6 +21,13 @@
  */
 import MarkdownIt from 'markdown-it'
 import type { MarkdownIt as MarkdownItInstance, RendererRule, StateCore, Token } from 'markdown-it'
+import { splitMentionText, type MentionTarget } from './mentionChips'
+
+export interface MarkdownEnv {
+  /** Resolved agent mention targets (longest name first is not required). */
+  mentions?: readonly MentionTarget[]
+  [key: string]: unknown
+}
 
 export function escapeHtml(source: string): string {
   return source
@@ -176,6 +183,55 @@ function protectTableCodePipes(state: StateCore): void {
   if (changed) state.src = lines.join('\n')
 }
 
+/** Replace `@name` inside plain inline text tokens with clickable agent chips. */
+function mentionChipsRule(state: StateCore): void {
+  const env = (state.env ?? {}) as MarkdownEnv
+  const targets = env.mentions ?? []
+  if (!targets.length) return
+  for (const block of state.tokens) {
+    if (block.type !== 'inline' || !block.children?.length) continue
+    const children: Token[] = []
+    let linkDepth = 0
+    let changed = false
+    for (const child of block.children) {
+      if (child.type === 'link_open') {
+        linkDepth += 1
+        children.push(child)
+        continue
+      }
+      if (child.type === 'link_close') {
+        linkDepth = Math.max(0, linkDepth - 1)
+        children.push(child)
+        continue
+      }
+      if (child.type !== 'text' || linkDepth > 0 || !child.content) {
+        children.push(child)
+        continue
+      }
+      const pieces = splitMentionText(child.content, targets)
+      if (pieces.length === 1 && typeof pieces[0] === 'string') {
+        children.push(child)
+        continue
+      }
+      changed = true
+      for (const piece of pieces) {
+        if (typeof piece === 'string') {
+          if (!piece) continue
+          const token = new state.Token('text', '', 0)
+          token.content = piece
+          children.push(token)
+          continue
+        }
+        const token = new state.Token('mention_chip', '', 0)
+        token.content = piece.label
+        token.meta = { agentId: piece.agentId }
+        children.push(token)
+      }
+    }
+    if (changed) block.children = children
+  }
+}
+
 function createMarkdown(breaks: boolean): MarkdownItInstance {
   const md = new MarkdownIt({
     html: false,
@@ -192,6 +248,7 @@ function createMarkdown(breaks: boolean): MarkdownItInstance {
 
   md.core.ruler.before('block', 'table_code_pipes', protectTableCodePipes)
   md.core.ruler.after('inline', 'task_list', taskListRule)
+  md.core.ruler.after('inline', 'mention_chips', mentionChipsRule)
 
   const defaultLinkOpen = md.renderer.rules.link_open
   md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
@@ -228,6 +285,13 @@ function createMarkdown(breaks: boolean): MarkdownItInstance {
     return `<input class="md-task-checkbox" type="checkbox" disabled${checked ? ' checked' : ''} aria-label="${checked ? '已完成' : '未完成'}"> `
   }
 
+  md.renderer.rules.mention_chip = (tokens, idx) => {
+    const token = tokens[idx]
+    const agentId = typeof token.meta?.agentId === 'string' ? token.meta.agentId : ''
+    const label = token.content ?? ''
+    return `<button type="button" class="mention-chip" data-testid="mention-chip" data-agent-id="${escapeHtml(agentId)}">${escapeHtml(label)}</button>`
+  }
+
   return md
 }
 
@@ -235,8 +299,8 @@ const blockMarkdown = createMarkdown(true)
 const inlineMarkdown = createMarkdown(false)
 
 /** Render Markdown to safe HTML for `v-html` (paragraphs keep single line breaks). */
-export function renderMarkdown(source: string): string {
-  return blockMarkdown.render(source ?? '')
+export function renderMarkdown(source: string, env?: MarkdownEnv): string {
+  return blockMarkdown.render(source ?? '', (env ?? {}) as Parameters<typeof blockMarkdown.render>[1])
 }
 
 /**
