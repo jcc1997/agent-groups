@@ -71,6 +71,33 @@ func NormalizeData(raw json.RawMessage) json.RawMessage {
 	return raw
 }
 
+func contentPartError(base *shared.Error, message string, msgIndex, partIndex int, requestID, fallbackReason string) *shared.Error {
+	reason := fallbackReason
+	if d, ok := base.Details.(map[string]any); ok {
+		if r, _ := d["reason"].(string); r != "" {
+			reason = r
+		}
+	}
+	out := *base
+	out.Message = message
+	out.Details = map[string]any{
+		"messageIndex": msgIndex,
+		"partIndex":    partIndex,
+		"requestId":    requestID,
+		"reason":       reason,
+	}
+	return &out
+}
+
+func requestPartFailure(reason, message string) *shared.Error {
+	e := shared.NewError(shared.CodeBadArg, message)
+	if reason == "request_role_forbidden" {
+		e.Code = shared.CodeForbidden
+	}
+	e.Details = map[string]any{"reason": reason}
+	return e
+}
+
 // ValidateRequestPart validates one request content part and the author role
 // allowed to send its kind (PRD 4.4): Niuma sends handback to its Leader;
 // Leader sends final_rollup/proposal to CoS.
@@ -78,17 +105,17 @@ func ValidateRequestPart(req shared.RequestContent, authorRole string) *shared.E
 	switch req.Kind {
 	case shared.RequestKindHandback:
 		if authorRole != shared.RoleNiuma {
-			return shared.Forbidden("handback requests can only be sent by a niuma")
+			return requestPartFailure("request_role_forbidden", "handback requests can only be sent by a niuma")
 		}
 	case shared.RequestKindFinalRollup, shared.RequestKindProposal:
 		if authorRole != shared.RoleLeader {
-			return shared.Forbidden(req.Kind + " requests can only be sent by a leader")
+			return requestPartFailure("request_role_forbidden", req.Kind+" requests can only be sent by a leader")
 		}
 	default:
-		return shared.BadArg("request kind must be handback, final_rollup or proposal")
+		return requestPartFailure("invalid_request_kind", "request kind must be handback, final_rollup or proposal")
 	}
 	if strings.TrimSpace(req.Body) == "" {
-		return shared.BadArg("request body is required")
+		return requestPartFailure("request_body_required", "request body is required")
 	}
 	return nil
 }
@@ -96,7 +123,9 @@ func ValidateRequestPart(req shared.RequestContent, authorRole string) *shared.E
 // ValidateDecisionPart validates one decision content part's shape.
 func ValidateDecisionPart(dec shared.DecisionContent) *shared.Error {
 	if strings.TrimSpace(dec.Request) == "" {
-		return shared.BadArg("decision request is required")
+		e := shared.BadArg("decision request is required")
+		e.Details = map[string]any{"reason": "request_required"}
+		return e
 	}
 	return nil
 }
@@ -104,20 +133,25 @@ func ValidateDecisionPart(dec shared.DecisionContent) *shared.Error {
 // ValidateDecisionContent validates decision parts against the message body:
 // request IDs must be present and rejections require non-empty text in the
 // same message. prefix is used in error messages (for example "messages[0]").
-func ValidateDecisionContent(content shared.Content, prefix string) *shared.Error {
+func ValidateDecisionContent(content shared.Content, prefix string, msgIndex int) *shared.Error {
 	for j, part := range content {
 		if part.Type != shared.ContentTypeDecision {
 			continue
 		}
 		if part.Decision == nil {
-			return shared.Errorf(shared.CodeBadArg, "%s.content[%d].decision is required", prefix, j)
+			base := shared.BadArg("decision part is required")
+			return contentPartError(base, fmt.Sprintf("%s.content[%d].decision is required", prefix, j),
+				msgIndex, j, "", "decision_required")
 		}
+		reqID := strings.TrimSpace(part.Decision.Request)
 		if err := ValidateDecisionPart(*part.Decision); err != nil {
-			return shared.Errorf(err.Code, "%s.content[%d]: %s", prefix, j, err.Message)
+			return contentPartError(err, fmt.Sprintf("%s.content[%d]: %s", prefix, j, err.Message),
+				msgIndex, j, reqID, "request_required")
 		}
 		if !part.Decision.Approve && !content.HasText() {
-			return shared.Errorf(shared.CodeBadArg,
-				"%s.content[%d]: approve=false requires non-empty text content in the same message", prefix, j)
+			return contentPartError(shared.BadArg("reject reason required"),
+				fmt.Sprintf("%s.content[%d]: approve=false requires non-empty text content in the same message", prefix, j),
+				msgIndex, j, reqID, "reject_reason_required")
 		}
 	}
 	return nil
@@ -207,7 +241,8 @@ func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shar
 					return shared.Errorf(shared.CodeBadArg, "messages[%d].content[%d].request is required", i, j)
 				}
 				if rerr := ValidateRequestPart(*part.Request, authorRole); rerr != nil {
-					return shared.Errorf(rerr.Code, "messages[%d].content[%d]: %s", i, j, rerr.Message)
+					return contentPartError(rerr, fmt.Sprintf("messages[%d].content[%d]: %s", i, j, rerr.Message),
+						i, j, "", "invalid_request")
 				}
 			case shared.ContentTypeDecision:
 				hasDecision = true
@@ -220,7 +255,7 @@ func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shar
 			if batch.Interrupt {
 				return shared.Errorf(shared.CodeBadArg, "messages[%d]: decision messages cannot use interrupt", i)
 			}
-			if derr := ValidateDecisionContent(m.Content, fmt.Sprintf("messages[%d]", i)); derr != nil {
+			if derr := ValidateDecisionContent(m.Content, fmt.Sprintf("messages[%d]", i), i); derr != nil {
 				return derr
 			}
 		}
@@ -265,13 +300,15 @@ func ValidateBossMessage(in shared.BossMessageInput) (string, *shared.Error) {
 		for j, part := range in.Content {
 			switch part.Type {
 			case shared.ContentTypeRequest:
-				return "", shared.Errorf(shared.CodeBadArg, "content[%d]: boss messages cannot contain request parts", j)
+				base := shared.BadArg("boss request parts forbidden")
+				return "", contentPartError(base, fmt.Sprintf("content[%d]: boss messages cannot contain request parts", j),
+					0, j, "", "boss_request_forbidden")
 			case shared.ContentTypeDecision:
 				hasDecision = true
 			}
 		}
 		if hasDecision {
-			if err := ValidateDecisionContent(in.Content, "content"); err != nil {
+			if err := ValidateDecisionContent(in.Content, "content", 0); err != nil {
 				return "", err
 			}
 		}

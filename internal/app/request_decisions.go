@@ -50,10 +50,13 @@ func (a *App) UpdateRequestDecisionResult(ctx context.Context, requestMessageID 
 	if updatedAt == "" {
 		updatedAt = nowString()
 	}
-	if err := a.store.UpdateRequestDecisionResult(ctx, requestMessageID, requestResultClean(result), updatedAt); err != nil {
+	changed, err := a.store.UpdateRequestDecisionResult(ctx, requestMessageID, requestResultClean(result), updatedAt)
+	if err != nil {
 		return internal(err)
 	}
-	a.publishRequestMessageUpdates(ctx, requestMessageID)
+	if changed {
+		a.publishRequestMessageUpdates(ctx, requestMessageID)
+	}
 	return nil
 }
 
@@ -63,10 +66,13 @@ func (a *App) WithdrawRequest(ctx context.Context, requestMessageID, updatedAt s
 	if updatedAt == "" {
 		updatedAt = nowString()
 	}
-	if err := a.store.WithdrawRequestDecision(ctx, requestMessageID, updatedAt); err != nil {
+	changed, err := a.store.WithdrawRequestDecision(ctx, requestMessageID, updatedAt)
+	if err != nil {
 		return internal(err)
 	}
-	a.publishRequestMessageUpdates(ctx, requestMessageID)
+	if changed {
+		a.publishRequestMessageUpdates(ctx, requestMessageID)
+	}
 	return nil
 }
 
@@ -88,6 +94,31 @@ func requestDecisionIDs(plans []sayMessagePlan) []string {
 	return out
 }
 
+// unscopeStoredClientMsgID reverses scopedClientID for event payloads: the
+// stored client_msg_id is "<actor>:<raw>#<index>" while API/tool responses
+// expose the raw clientRequestId (and message.created strips it the same way).
+func unscopeStoredClientMsgID(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if idx := strings.LastIndex(raw, "#"); idx >= 0 && idx+1 < len(raw) {
+		digits := true
+		for _, r := range raw[idx+1:] {
+			if r < '0' || r > '9' {
+				digits = false
+				break
+			}
+		}
+		if digits {
+			raw = raw[:idx]
+		}
+	}
+	if idx := strings.Index(raw, ":"); idx >= 0 {
+		raw = raw[idx+1:]
+	}
+	return raw
+}
+
 // publishRequestMessageUpdates emits message.updated for each existing request
 // message after its derived decision state changed (decision, result update or
 // withdrawal). It reads/decorates the committed message and skips missing ids.
@@ -103,6 +134,7 @@ func (a *App) publishRequestMessageUpdates(ctx context.Context, requestMessageID
 		if err != nil || !found {
 			continue
 		}
+		msg.ClientMsgID = unscopeStoredClientMsgID(msg.ClientMsgID)
 		decorated := a.DecorateMessage(ctx, msg)
 		a.publish("message.updated", map[string]any{"roomId": decorated.RoomID, "message": decorated})
 	}
@@ -180,49 +212,88 @@ func firstRequestPart(c shared.Content) (shared.RequestContent, bool) {
 	return shared.RequestContent{}, false
 }
 
-// requestRecipientForKind resolves who can approve a request kind:
-// handback → the Niuma author's Leader; final_rollup/proposal → CoS.
-func (a *App) requestRecipientForKind(ctx context.Context, q ports.Queries, roomID, authorID, kind string) (shared.RequestActor, bool, error) {
+func requestRecipientFailureMessage(reason string) string {
+	switch reason {
+	case "recipient_not_member":
+		return "request recipient is not a member of this room"
+	case "invalid_request_room":
+		return "request kind is not allowed in this room type"
+	default:
+		return "request has no resolvable recipient in this room"
+	}
+}
+
+// requestRecipientForKind resolves who can approve a request kind and checks
+// that the recipient can actually decide in this room (member and compatible
+// room kind): handback → the Niuma author's Leader in an office room;
+// final_rollup/proposal → CoS in a leader room. ok=false returns a stable
+// reason string used in structured validation details.
+func (a *App) requestRecipientForKind(ctx context.Context, q ports.Queries, roomID, authorID, kind string) (shared.RequestActor, bool, string, error) {
+	var recipient shared.RequestActor
 	switch kind {
 	case shared.RequestKindHandback:
 		ag, found, err := q.GetAgent(ctx, authorID)
 		if err != nil {
-			return shared.RequestActor{}, false, err
+			return shared.RequestActor{}, false, "", err
 		}
 		if !found {
-			return shared.RequestActor{}, false, nil
+			return shared.RequestActor{}, false, "recipient_not_found", nil
 		}
 		leaderID := strings.TrimSpace(ag.LeaderID)
 		if leaderID == "" {
 			roles, rerr := a.loadOfficeMemberRoles(ctx, q, roomID)
 			if rerr != nil {
-				return shared.RequestActor{}, false, rerr
+				return shared.RequestActor{}, false, "", rerr
 			}
 			leaderID = roles.leaderID
 		}
 		if leaderID == "" {
-			return shared.RequestActor{}, false, nil
+			return shared.RequestActor{}, false, "recipient_not_found", nil
 		}
 		leader, found, err := q.GetAgent(ctx, leaderID)
 		if err != nil {
-			return shared.RequestActor{}, false, err
+			return shared.RequestActor{}, false, "", err
 		}
 		if !found {
-			return shared.RequestActor{ID: leaderID, Name: leaderID, Role: shared.RoleLeader}, true, nil
+			recipient = shared.RequestActor{ID: leaderID, Name: leaderID, Role: shared.RoleLeader}
+		} else {
+			recipient = requestActorForAgent(leader)
 		}
-		return requestActorForAgent(leader), true, nil
 	case shared.RequestKindFinalRollup, shared.RequestKindProposal:
 		sec, found, err := q.GetAgentByRole(ctx, shared.RoleCoS)
 		if err != nil {
-			return shared.RequestActor{}, false, err
+			return shared.RequestActor{}, false, "", err
 		}
 		if !found {
-			return shared.RequestActor{}, false, nil
+			return shared.RequestActor{}, false, "recipient_not_found", nil
 		}
-		return requestActorForAgent(sec), true, nil
+		recipient = requestActorForAgent(sec)
 	default:
-		return shared.RequestActor{}, false, nil
+		return shared.RequestActor{}, false, "invalid_request_kind", nil
 	}
+	room, found, err := q.GetRoom(ctx, roomID)
+	if err != nil {
+		return shared.RequestActor{}, false, "", err
+	}
+	if !found {
+		return recipient, false, "invalid_request_room", nil
+	}
+	if _, member, err := q.GetRoomMemberByAgent(ctx, roomID, recipient.ID); err != nil {
+		return shared.RequestActor{}, false, "", err
+	} else if !member {
+		return recipient, false, "recipient_not_member", nil
+	}
+	switch kind {
+	case shared.RequestKindHandback:
+		if room.Kind != shared.RoomOffice {
+			return recipient, false, "invalid_request_room", nil
+		}
+	case shared.RequestKindFinalRollup, shared.RequestKindProposal:
+		if room.Kind != shared.RoomLeader {
+			return recipient, false, "invalid_request_room", nil
+		}
+	}
+	return recipient, true, "", nil
 }
 
 func decisionPartError(code string, msgIndex, partIndex int, requestID, reason, message string) *shared.Error {
@@ -314,14 +385,14 @@ func (a *App) resolveDecisionRequest(ctx context.Context, q ports.Queries, roomI
 			shared.CodeBadArg, msgIndex, partIndex, reqID, "not_request_message",
 			fmt.Sprintf("messages[%d].content[%d]: message %s is not a request message", msgIndex, partIndex, reqID))
 	}
-	recipient, ok, err := a.requestRecipientForKind(ctx, q, roomID, reqMsg.AuthorID, reqPart.Kind)
+	recipient, ok, reason, err := a.requestRecipientForKind(ctx, q, roomID, reqMsg.AuthorID, reqPart.Kind)
 	if err != nil {
 		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, internal(err)
 	}
 	if !ok {
 		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionPartError(
-			shared.CodeBadArg, msgIndex, partIndex, reqID, "recipient_not_found",
-			fmt.Sprintf("messages[%d].content[%d]: request %s has no resolvable recipient", msgIndex, partIndex, reqID))
+			shared.CodeBadArg, msgIndex, partIndex, reqID, reason,
+			fmt.Sprintf("messages[%d].content[%d]: request %s: %s", msgIndex, partIndex, reqID, requestRecipientFailureMessage(reason)))
 	}
 	return reqMsg, reqPart, recipient, nil
 }
@@ -386,11 +457,11 @@ func (a *App) prepareSayBatchRequestDecisions(ctx context.Context, q ports.Queri
 			if part.Type != shared.ContentTypeRequest || part.Request == nil {
 				continue
 			}
-			if _, ok, err := a.requestRecipientForKind(ctx, q, room.ID, actor.ID, part.Request.Kind); err != nil {
+			if _, ok, reason, err := a.requestRecipientForKind(ctx, q, room.ID, actor.ID, part.Request.Kind); err != nil {
 				return nil, internal(err)
 			} else if !ok {
-				return nil, decisionPartError(shared.CodeBadArg, i, j, "", "recipient_not_found",
-					fmt.Sprintf("messages[%d].content[%d]: request recipient not found", i, j))
+				return nil, decisionPartError(shared.CodeBadArg, i, j, "", reason,
+					fmt.Sprintf("messages[%d].content[%d]: %s", i, j, requestRecipientFailureMessage(reason)))
 			}
 		}
 		var decs []sayDecisionPlan
@@ -542,7 +613,7 @@ func (a *App) decorateRequestViews(ctx context.Context, m *shared.Message) {
 				continue
 			}
 			st := shared.MessageRequestState{Status: shared.RequestStatusPending}
-			if actor, ok, err := a.requestRecipientForKind(ctx, a.store, m.RoomID, m.AuthorID, part.Request.Kind); err == nil && ok {
+			if actor, ok, _, err := a.requestRecipientForKind(ctx, a.store, m.RoomID, m.AuthorID, part.Request.Kind); err == nil && ok {
 				a := actor
 				st.PendingWith = &a
 			}
@@ -719,7 +790,7 @@ func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.
 					return herr
 				}
 				if !requestResultEmpty(res) {
-					if uerr := q.UpdateRequestDecisionResult(ctx, dp.requestID, requestResultClean(res), now); uerr != nil {
+					if _, uerr := q.UpdateRequestDecisionResult(ctx, dp.requestID, requestResultClean(res), now); uerr != nil {
 						return uerr
 					}
 				}

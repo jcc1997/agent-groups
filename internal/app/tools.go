@@ -747,7 +747,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 						return herr
 					}
 					if !requestResultEmpty(res) {
-						if uerr := q.UpdateRequestDecisionResult(ctx, dp.requestID, requestResultClean(res), now); uerr != nil {
+						if _, uerr := q.UpdateRequestDecisionResult(ctx, dp.requestID, requestResultClean(res), now); uerr != nil {
 							return uerr
 						}
 					}

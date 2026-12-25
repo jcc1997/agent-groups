@@ -80,8 +80,8 @@ type Queries interface {
 	// the atomic "only decided once" constraint.
 	InsertRequestDecision(ctx context.Context, d shared.RequestDecisionRecord) error
 	GetRequestDecision(ctx context.Context, requestMessageID string) (shared.RequestDecisionRecord, bool, error)
-	UpdateRequestDecisionResult(ctx context.Context, requestMessageID string, result shared.RequestResult, updatedAt string) error
-	WithdrawRequestDecision(ctx context.Context, requestMessageID, updatedAt string) error
+	UpdateRequestDecisionResult(ctx context.Context, requestMessageID string, result shared.RequestResult, updatedAt string) (bool, error)
+	WithdrawRequestDecision(ctx context.Context, requestMessageID, updatedAt string) (bool, error)
 	CursorGet(ctx context.Context, memberID, scope string) (int64, error)
 	CursorSet(ctx context.Context, memberID, scope string, seq int64, updatedAt string) error
 	UpdateRoomMemberDisplayName(ctx context.Context, roomID, agentID, displayName string) error

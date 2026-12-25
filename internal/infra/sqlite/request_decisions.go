@@ -57,22 +57,38 @@ func (c *conn) GetRequestDecision(ctx context.Context, requestMessageID string) 
 	return d, true, nil
 }
 
-func (c *conn) UpdateRequestDecisionResult(ctx context.Context, requestMessageID string, result shared.RequestResult, updatedAt string) error {
-	_, err := c.exec(ctx,
+func (c *conn) UpdateRequestDecisionResult(ctx context.Context, requestMessageID string, result shared.RequestResult, updatedAt string) (bool, error) {
+	res, err := c.exec(ctx,
 		`UPDATE request_decisions
 		 SET result_label = ?, result_ref_id = ?, result_url = ?, updated_at = ?
 		 WHERE request_message_id = ?`,
 		result.Label, result.RefID, result.URL, updatedAt, requestMessageID)
-	return err
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
-// WithdrawRequestDecision marks an undecided request as withdrawn. An already
-// approved/rejected row is never overwritten.
-func (c *conn) WithdrawRequestDecision(ctx context.Context, requestMessageID, updatedAt string) error {
-	_, err := c.exec(ctx,
+// WithdrawRequestDecision marks an undecided request message as withdrawn. An
+// already approved/rejected/withdrawn row or a missing message is a no-op
+// (changed=false).
+func (c *conn) WithdrawRequestDecision(ctx context.Context, requestMessageID, updatedAt string) (bool, error) {
+	res, err := c.exec(ctx,
 		`INSERT INTO request_decisions (request_message_id, status, updated_at)
-		 VALUES (?, ?, ?)
+		 SELECT ?, ?, ?
+		 WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?)
 		 ON CONFLICT(request_message_id) DO NOTHING`,
-		requestMessageID, shared.RequestStatusWithdrawn, updatedAt)
-	return err
+		requestMessageID, shared.RequestStatusWithdrawn, updatedAt, requestMessageID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
