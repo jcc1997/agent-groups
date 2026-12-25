@@ -99,6 +99,8 @@ E2E_HUB_PORT=46400 npx playwright test tests/05-acceptance.spec.mjs
 
 顺序递归 make：`check` → `test-contract` → `test-race` → `test-distributed` → `e2e`（用 `$(MAKE)` 逐行执行，任一步失败立即停止；不是并列 prerequisites，避免 `-j` 时并发导致端口/数据冲突）。同一检出 SHA、同一本地构建。依赖以上全部（Go + C 编译器/cgo、Node 24 + pnpm、`web/node_modules`、`test/e2e/node_modules`、Chromium、sqlite3 CLI）。全绿约 5–7 min（e2e 为 4 个并行 shard，约 1.4–1.9 min；其余步骤耗时见上表；共享机器负载会拉长 Go 测试与 e2e）。无跳过开关。
 
+**平时不用跑**：只在发布候选或整体验收前跑一次；平时是 task 自己的单元测试、合并时的 `make check` 和代码有改动时的 `make e2e`。
+
 ### 跳过/失败语义汇总
 
 - 各目标没有“跳过整个 target”的环境开关；缺工具（go/C 编译器、node/pnpm、sqlite3、Chromium）会让对应命令直接失败。
@@ -113,7 +115,7 @@ E2E_HUB_PORT=46400 npx playwright test tests/05-acceptance.spec.mjs
 
 ## 按改动范围追加检查
 
-所有改动先过 `make check` 和 `git diff --check`。下面的要求叠加，结果必须来自最终提交。
+每个 task 先跑自己改动的测试；代码有改动的合并前过 `make check` 和 `git diff --check`。下面的要求叠加，结果必须来自最终提交。
 
 | 改了什么 | 还要证明什么 |
 |---|---|

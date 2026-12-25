@@ -28,7 +28,7 @@
 ## 验收
 
 - 要跑的最小命令集（自己改的包 / 相关的几条 spec）：
-- 整套 `make check`、`make e2e`、`make verify` 由 Leader 在合并和批次结束时跑。
+- 整套 `make check`、`make e2e` 由合并的人在代码有改动时跑；`make verify` 只在发布候选或整体验收前跑。
 
 ## 预算和交回
 

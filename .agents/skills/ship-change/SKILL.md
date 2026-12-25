@@ -45,7 +45,7 @@ description: Take one change in the Agent Groups repository from a Brief to a me
 ## 5. 合并
 
 - 只有获授权的集成人合并，有依赖的按顺序合。有冲突先 rebase，重跑受影响的检查。合并前确认最新 main 上检查仍然通过。
-- 合并的人跑 `make check` + `make e2e`（有 `make verify` 的批次在批次结束跑一次）。
+- 代码有改动时，合并的人跑 `make check` + `make e2e`；`make verify` 只在发布候选或整体验收前跑。
 - 合并后在 main 上再跑一次 `make check`。失败就先修复或回退，再合下一个。
 - 看得见的界面和产品行为变化，用 [feature-acceptance](../feature-acceptance/SKILL.md) 交 Boss 验收。
 - **合并不等于发布。** 发布和回退按 [release.md](../../../docs/engineering/release.md) 另行授权。
