@@ -178,20 +178,17 @@ func TestF11HubHasNoWorkspaceRepoOrWorktreeBoundary(t *testing.T) {
 		t.Fatalf("project issues = %v", readBack.(map[string]any)["issues"])
 	}
 
-	// Whiteboard still writes under projects/<pid>/issues/<rid>/board,
-	// never the retired <data>/boards path or a workspace.
-	blockOut, toolErr := env.callTool(leaderID, "block_insert", map[string]any{
-		"issueId": reqID, "text": "边界白板块",
-	})
-	if toolErr != nil {
-		t.Fatalf("block_insert: %v", toolErr)
+	// Project whiteboards are .board.jsonl files under the project knowledge
+	// root, never the retired issue-board or <data>/boards paths/workspace.
+	if _, toolErr := env.callTool(leaderID, "board_edit", map[string]any{
+		"projectId": projectID, "path": "boards/workspace.board.jsonl",
+		"ops": []map[string]any{{"op": "insert", "type": "markdown", "text": "边界白板块"}},
+	}); toolErr != nil {
+		t.Fatalf("board_edit: %v", toolErr)
 	}
-	if blockOut.(map[string]any)["pageId"] != "main" {
-		t.Fatalf("block_insert pageId = %v", blockOut.(map[string]any)["pageId"])
-	}
-	boardPath := filepath.Join(env.dir, "projects", projectID, "issues", reqID, "board", "main.md")
+	boardPath := filepath.Join(env.dir, "projects", projectID, "knowledge", "boards", "workspace.board.jsonl")
 	if raw, err := os.ReadFile(boardPath); err != nil || !strings.Contains(string(raw), "边界白板块") {
-		t.Fatalf("board file missing/without block at %s: err=%v content=%q", boardPath, err, raw)
+		t.Fatalf("board file missing/without node at %s: err=%v content=%q", boardPath, err, raw)
 	}
 	if _, err := os.Stat(filepath.Join(env.dir, "boards")); !os.IsNotExist(err) {
 		t.Fatalf("legacy boards/ dir must not be created (stat err=%v)", err)

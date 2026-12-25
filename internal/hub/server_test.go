@@ -852,60 +852,6 @@ func TestM4BossReadAPIsSettingsAndTokenRotate(t *testing.T) {
 	}
 }
 
-func TestBossBoardReadAPI(t *testing.T) {
-	env := newTestEnv(t)
-	_, mcpToken, _ := env.createLeader("周", "dsh", "")
-	proj, errPayload := env.toolData(mcpToken, "project_create", map[string]any{"name": "wb"})
-	if errPayload != nil {
-		t.Fatalf("project_create: %v", errPayload)
-	}
-	projectID := proj.(map[string]any)["id"].(string)
-	req, errPayload := env.toolData(mcpToken, "issue_create", map[string]any{
-		"projectId": projectID, "title": "白板 issue",
-	})
-	if errPayload != nil {
-		t.Fatalf("issue_create: %v", errPayload)
-	}
-	issueID := req.(map[string]any)["id"].(string)
-	if _, errPayload := env.toolData(mcpToken, "block_insert", map[string]any{
-		"issueId": issueID, "pageId": "main", "text": "白板第一块",
-	}); errPayload != nil {
-		t.Fatalf("block_insert: %v", errPayload)
-	}
-
-	status, body := env.do(http.MethodGet, "/api/v1/boards/"+issueID, env.boss, nil)
-	if status != http.StatusOK {
-		t.Fatalf("board read = %d %v", status, body)
-	}
-	board := body["data"].(map[string]any)
-	if board["issueId"] != issueID || board["readOnly"] != true {
-		t.Fatalf("board = %v", board)
-	}
-	pages := board["pages"].([]any)
-	if len(pages) != 1 {
-		t.Fatalf("board pages = %v", pages)
-	}
-	page := pages[0].(map[string]any)
-	if page["pageId"] != "main" || len(page["blocks"].([]any)) != 1 {
-		t.Fatalf("board page = %v", page)
-	}
-	block := page["blocks"].([]any)[0].(map[string]any)
-	if block["text"] != "白板第一块" || block["id"] == "" {
-		t.Fatalf("board block = %v", block)
-	}
-	// Markdown truth source exists on disk.
-	boardPath := filepath.Join(env.dir, "projects", projectID, "issues", issueID, "board", "main.md")
-	if _, err := os.Stat(boardPath); err != nil {
-		t.Fatalf("board markdown missing: %v", err)
-	}
-	if status, _ := env.do(http.MethodGet, "/api/v1/boards/iss_missing", env.boss, nil); status != http.StatusNotFound {
-		t.Fatalf("missing board status = %d, want 404", status)
-	}
-}
-
-// TestAgentLifecycleAdminEndpoints pins the M7 control-plane endpoints:
-// restart / reset-session / delete (soft archive + token revocation) and the
-// cos's undeletable singleton rule.
 func TestAgentLifecycleAdminEndpoints(t *testing.T) {
 	env := newTestEnv(t)
 	agentID, mcpToken, _ := env.createLeader("周", "fake", "")

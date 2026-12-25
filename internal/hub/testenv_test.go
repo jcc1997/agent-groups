@@ -30,8 +30,10 @@ import (
 // 52 - 4 (memory) + 6 knowledge_* + 2 meeting tools + 7 agent_* +
 // 2 settings_* management tools = 65, plus issue_owner (ownership
 // + delivery_requeue (F2 dead-letter recovery) + platform_skills_resync (embedded platform-skill resync)
-// + node_list (machine/runtime model discovery) = 71 (notice_read deleted).
-const wantToolCount = 71
+// + node_list (machine/runtime model discovery) = 71 (notice_read deleted);
+// 6-T2 replaced the 9 legacy issue-board tools (board_read + block_* + page_*)
+// with board_read + board_edit (-7) = 64.
+const wantToolCount = 64
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {

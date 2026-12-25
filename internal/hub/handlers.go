@@ -346,15 +346,6 @@ func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, rotated)
 }
 
-func (s *Server) handleGetBoard(w http.ResponseWriter, r *http.Request) {
-	board, err := s.app.BossBoard(r.Context(), r.PathValue("issueId"))
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeOK(w, board)
-}
-
 func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, s.app.GitStatus())
 }

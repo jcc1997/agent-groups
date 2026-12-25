@@ -21,9 +21,6 @@ const maxReferenceLabelRunes = 200
 // derived values can never reach storage.
 type referenceTarget struct {
 	Type      string `json:"type"`
-	IssueID   string `json:"issueId"`
-	PageID    string `json:"pageId"`
-	BlockID   string `json:"blockId"`
 	Root      string `json:"root"`
 	ProjectID string `json:"projectId"`
 	AgentID   string `json:"agentId"`
@@ -137,9 +134,6 @@ func (a *App) resolveReference(ctx context.Context, q ports.Queries, actor actor
 	}
 	ref := shared.Reference{Type: strings.ToLower(strings.TrimSpace(in.Type)), Label: truncateReferenceLabel(in.Label)}
 	switch ref.Type {
-	case shared.RefTypeBoard:
-		ref, rerr := a.resolveBoardReference(ctx, q, agent, in, ref)
-		return ref, "", rerr
 	case shared.RefTypeKnowledge:
 		ref, rerr := a.resolveKnowledgeReference(ctx, q, agent, in, ref)
 		return ref, "", rerr
@@ -147,52 +141,8 @@ func (a *App) resolveReference(ctx context.Context, q ports.Queries, actor actor
 		ref, rerr := a.resolveFileReference(ctx, q, actor, in, ref)
 		return ref, ref.ID, rerr
 	default:
-		return shared.Reference{}, "", shared.BadArg("data.ref.type must be board|knowledge|file")
+		return shared.Reference{}, "", shared.BadArg("data.ref.type must be knowledge|file")
 	}
-}
-
-func (a *App) resolveBoardReference(ctx context.Context, q ports.Queries, agent *shared.Agent, in referenceTarget, ref shared.Reference) (shared.Reference, *shared.Error) {
-	issueID := strings.TrimSpace(in.IssueID)
-	if issueID == "" {
-		return shared.Reference{}, shared.BadArg("data.ref.issueId is required for type=board")
-	}
-	pageID := strings.TrimSpace(in.PageID)
-	if pageID == "" {
-		pageID = defaultPageID
-	}
-	if perr := validatePageID(pageID); perr != nil {
-		return shared.Reference{}, perr
-	}
-	req, found, err := q.GetIssue(ctx, issueID)
-	if err != nil {
-		return shared.Reference{}, internal(err)
-	}
-	if !found {
-		return shared.Reference{}, shared.NotFound("issue not found: " + issueID)
-	}
-	if agent != nil {
-		if aerr := boardAccessAllowed(*agent, req); aerr != nil {
-			return shared.Reference{}, aerr
-		}
-	}
-	if a.boards == nil {
-		return shared.Reference{}, shared.InternalErr("whiteboard store is not configured")
-	}
-	page, found, err := a.boards.ReadPage(ctx, req.ProjectID, req.ID, pageID)
-	if err != nil {
-		return shared.Reference{}, internal(err)
-	}
-	if !found {
-		return shared.Reference{}, shared.NotFound("board page not found: " + pageID)
-	}
-	blockID := strings.TrimSpace(in.BlockID)
-	if blockID != "" && blockIndex(page, blockID) < 0 {
-		return shared.Reference{}, shared.NotFound("board block not found: " + blockID)
-	}
-	ref.IssueID = req.ID
-	ref.PageID = pageID
-	ref.BlockID = blockID
-	return ref, nil
 }
 
 func (a *App) resolveKnowledgeReference(ctx context.Context, q ports.Queries, agent *shared.Agent, in referenceTarget, ref shared.Reference) (shared.Reference, *shared.Error) {

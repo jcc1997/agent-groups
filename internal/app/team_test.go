@@ -505,21 +505,6 @@ func TestIssueLifecycleBossEndpointsApp(t *testing.T) {
 	}
 }
 
-func TestPageIDInvalidIsBadArg(t *testing.T) {
-	env := newAppEnv(t)
-	leaderID, _, _ := env.createLeader("周")
-	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "p"})
-	req, _ := env.callTool(leaderID, "issue_create", map[string]any{
-		"projectId": proj.(map[string]any)["id"], "title": "r",
-	})
-	reqID := req.(map[string]any)["id"].(string)
-	if _, toolErr := env.callTool(leaderID, "block_read", map[string]any{
-		"issueId": reqID, "pageId": "Bad Page!",
-	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
-		t.Fatalf("invalid pageId: want BAD_ARG, got %v", toolErr)
-	}
-}
-
 func TestSSEClientMsgIDIsRawRequestID(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, roomID := env.createLeader("周")
