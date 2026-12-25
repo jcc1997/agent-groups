@@ -51,33 +51,27 @@ func t3aAssertHasSiteEvent(t *testing.T, label string, events []map[string]any, 
 	t.Fatalf("%s: missing site.changed for %s reason=%s room=%s in %v", label, agentID, reason, roomID, events)
 }
 
+func t3aCoSCursor(t *testing.T, e *m7Env, agentID, roomID string) int64 {
+	t.Helper()
+	cursor, err := e.store.CursorGet(e.ctx, agentID, rooms.RoomScope(roomID))
+	if err != nil {
+		t.Fatalf("cursor get %s/%s: %v", agentID, roomID, err)
+	}
+	return cursor
+}
+
 // t3aAssertOffSiteCoSSendKeepsUnread verifies an off-site CoS room_say did not
 // advance its cursor in that room: default room_read still returns the prior
-// message and the room remains unread.
-func t3aAssertOffSiteCoSSendKeepsUnread(t *testing.T, e *m7Env, agentID, roomID string, priorSeq int64) {
+// unread message, then advances the room cursor to the max returned seq and
+// clears the unread state.
+func t3aAssertOffSiteCoSSendKeepsUnread(t *testing.T, e *m7Env, agentID, roomID string, priorSeq, cursorBeforeSend int64) {
 	t.Helper()
 	cursor, err := e.store.CursorGet(e.ctx, agentID, rooms.RoomScope(roomID))
 	if err != nil {
 		t.Fatalf("cursor after off-site cos room_say: %v", err)
 	}
-	if cursor != 0 {
-		t.Fatalf("cursor after off-site cos room_say = %d, want 0 (must not swallow unread)", cursor)
-	}
-	seqs := roomReadSeqs(t, e, agentID, map[string]any{"roomId": roomID})
-	sawPrior := false
-	for _, seq := range seqs {
-		if seq == priorSeq {
-			sawPrior = true
-			break
-		}
-	}
-	if !sawPrior {
-		t.Fatalf("default room_read after off-site cos room_say seqs = %v, want prior seq %d", seqs, priorSeq)
-	}
-	if cursorAfter, cerr := e.store.CursorGet(e.ctx, agentID, rooms.RoomScope(roomID)); cerr != nil {
-		t.Fatalf("cursor after room_read: %v", cerr)
-	} else if cursorAfter != 0 {
-		t.Fatalf("cursor after room_read = %d, want 0 (room_read never advances)", cursorAfter)
+	if cursor != cursorBeforeSend {
+		t.Fatalf("cursor after off-site cos room_say = %d, want %d (must not swallow unread)", cursor, cursorBeforeSend)
 	}
 	room, found, rerr := e.store.GetRoom(e.ctx, roomID)
 	if rerr != nil || !found {
@@ -87,9 +81,37 @@ func t3aAssertOffSiteCoSSendKeepsUnread(t *testing.T, e *m7Env, agentID, roomID 
 	if aerr != nil || !found {
 		t.Fatalf("get agent for unread check: found=%v err=%v", found, aerr)
 	}
-	unread, uerr := e.app.hasUnreadVisibleAfter(e.ctx, e.store, room, agent, cursor)
-	if uerr != nil || !unread {
-		t.Fatalf("room unread after off-site cos room_say = %v err=%v, want true", unread, uerr)
+	unreadBefore, uerr := e.app.hasUnreadVisibleAfter(e.ctx, e.store, room, agent, cursor)
+	if uerr != nil || !unreadBefore {
+		t.Fatalf("room unread before room_read after off-site cos room_say = %v err=%v, want true", unreadBefore, uerr)
+	}
+	seqs := roomReadSeqs(t, e, agentID, map[string]any{"roomId": roomID})
+	sawPrior := false
+	var maxRead int64
+	for _, seq := range seqs {
+		if seq == priorSeq {
+			sawPrior = true
+		}
+		if seq > maxRead {
+			maxRead = seq
+		}
+	}
+	if !sawPrior {
+		t.Fatalf("default room_read after off-site cos room_say seqs = %v, want prior seq %d", seqs, priorSeq)
+	}
+	if maxRead < priorSeq {
+		t.Fatalf("default room_read after off-site cos room_say max = %d, want >= prior seq %d", maxRead, priorSeq)
+	}
+	cursorAfter, cerr := e.store.CursorGet(e.ctx, agentID, rooms.RoomScope(roomID))
+	if cerr != nil {
+		t.Fatalf("cursor after room_read: %v", cerr)
+	}
+	if cursorAfter != maxRead {
+		t.Fatalf("cursor after room_read = %d, want max returned seq %d (room_read marks returned messages read)", cursorAfter, maxRead)
+	}
+	unreadAfter, uerr := e.app.hasUnreadVisibleAfter(e.ctx, e.store, room, agent, cursorAfter)
+	if uerr != nil || unreadAfter {
+		t.Fatalf("room unread after room_read = %v err=%v, want false", unreadAfter, uerr)
 	}
 }
 
@@ -197,6 +219,7 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 	// CoS room_say in a Leader room keeps CoS Chat fixed (even with unread in
 	// the room because CoS is no longer directly delivered there).
 	before = e.app.Bus().LastID()
+	cursorBeforeSend := t3aCoSCursor(t, e, secID, roomA)
 	if _, terr := e.callTool(secID, "room_say", map[string]any{
 		"roomId":   roomA,
 		"messages": []map[string]any{{"kind": "text", "content": []any{"cos to leader A"}}},
@@ -204,7 +227,7 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 		t.Fatalf("cos room_say in leader room: %v", terr)
 	}
 	assertFixed("after cos room_say leader room")
-	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, roomA, bossRecall.Seq)
+	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, roomA, bossRecall.Seq, cursorBeforeSend)
 	t3aAssertNoSiteEventsFor(t, "cos room_say leader room", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
 	// CoS in a team (office) room: office membership stays T6 scope (CoS is not
@@ -218,6 +241,7 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 	}
 	priorTeam := sayInOffice(t, e, niumaA, officeA, "", nil, "team prior")
 	before = e.app.Bus().LastID()
+	cursorBeforeSend = t3aCoSCursor(t, e, secID, officeA)
 	if _, terr := e.callTool(secID, "room_say", map[string]any{
 		"roomId":   officeA,
 		"messages": []map[string]any{{"kind": "text", "content": []any{"cos to team room"}}},
@@ -225,7 +249,7 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 		t.Fatalf("cos room_say in team room: %v", terr)
 	}
 	assertFixed("after cos room_say team room")
-	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, officeA, messageSeq(t, priorTeam))
+	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, officeA, messageSeq(t, priorTeam), cursorBeforeSend)
 	t3aAssertNoSiteEventsFor(t, "cos room_say team room", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
 	// CoS room_enter is a fixed-site no-op returning CoS Chat.
@@ -261,6 +285,7 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 
 	meetingPrior := e.bossSend(meetingRoom, "meeting prior")
 	before = e.app.Bus().LastID()
+	cursorBeforeSend = t3aCoSCursor(t, e, secID, meetingRoom)
 	if _, terr := e.callTool(secID, "room_say", map[string]any{
 		"roomId":   meetingRoom,
 		"messages": []map[string]any{{"kind": "text", "content": []any{"cos in meeting"}}},
@@ -268,7 +293,7 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 		t.Fatalf("cos room_say in meeting: %v", terr)
 	}
 	assertFixed("after cos room_say meeting")
-	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, meetingRoom, meetingPrior.Seq)
+	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, meetingRoom, meetingPrior.Seq, cursorBeforeSend)
 	t3aAssertNoSiteEventsFor(t, "cos room_say meeting", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
 	before = e.app.Bus().LastID()
@@ -747,6 +772,7 @@ func TestT3aCoSDecisionsOffSitePreserveUnread(t *testing.T) {
 	// CoS room_say kind=decision in a non-site Leader room must not advance
 	// the CoS cursor there (approval_request branch).
 	before := e.app.Bus().LastID()
+	cursorBeforeDecision := t3aCoSCursor(t, e, secID, roomA)
 	if _, terr := e.callTool(secID, "room_say", map[string]any{
 		"roomId":   roomA,
 		"messages": []map[string]any{{"kind": "decision", "data": map[string]any{"refMessageId": cardID, "decision": "approved"}}},
@@ -756,7 +782,7 @@ func TestT3aCoSDecisionsOffSitePreserveUnread(t *testing.T) {
 	if got := e.siteRow(secID); got != bossRoom {
 		t.Fatalf("cos site after approval decision = %s, want CoS Chat %s", got, bossRoom)
 	}
-	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, roomA, prior.Seq)
+	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, roomA, prior.Seq, cursorBeforeDecision)
 	t3aAssertNoSiteEventsFor(t, "cos approval decision", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
 	// Acceptance decision branch updates the card in place (no decision message
@@ -780,7 +806,12 @@ func TestT3aCoSDecisionsOffSitePreserveUnread(t *testing.T) {
 	if accCardID == "" {
 		t.Fatalf("acceptance card id missing in %v", accOut)
 	}
+	// The approval branch's room_read above advanced CoS's read position in
+	// roomA; add a fresh unread message so the acceptance branch can prove the
+	// decision itself does not advance the cursor and room_read still reads it.
+	accPrior := e.bossSend(roomA, "boss before acceptance decision")
 	before = e.app.Bus().LastID()
+	cursorBeforeAccept := t3aCoSCursor(t, e, secID, roomA)
 	if _, terr := e.callTool(secID, "room_say", map[string]any{
 		"roomId":   roomA,
 		"messages": []map[string]any{{"kind": "decision", "data": map[string]any{"refMessageId": accCardID, "decision": "approved"}}},
@@ -790,7 +821,7 @@ func TestT3aCoSDecisionsOffSitePreserveUnread(t *testing.T) {
 	if got := e.siteRow(secID); got != bossRoom {
 		t.Fatalf("cos site after acceptance decision = %s, want CoS Chat %s", got, bossRoom)
 	}
-	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, roomA, prior.Seq)
+	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, roomA, accPrior.Seq, cursorBeforeAccept)
 	t3aAssertNoSiteEventsFor(t, "cos acceptance decision", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 }
 

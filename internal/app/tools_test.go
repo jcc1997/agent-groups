@@ -158,7 +158,7 @@ func TestRoomSayGateRequiresCaughtUp(t *testing.T) {
 	if toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
 		t.Fatalf("want NOT_CAUGHT_UP before delivery, got %v", toolErr)
 	}
-	for _, want := range []string{"room_read", "never advances", "wait for a new delivery", "room_enter", "CoS", "restart"} {
+	for _, want := range []string{"room_read", "read cursor", "wait for a new delivery", "room_enter", "CoS", "restart"} {
 		if !strings.Contains(toolErr.Hint, want) {
 			t.Fatalf("NOT_CAUGHT_UP hint must give an actionable recovery path (missing %q): %q", want, toolErr.Hint)
 		}
@@ -727,8 +727,12 @@ func TestThreadMessages(t *testing.T) {
 	if toolErr != nil {
 		t.Fatalf("room_read thread: %v", toolErr)
 	}
-	if got := len(read.(map[string]any)["messages"].([]any)); got != 2 {
-		t.Fatalf("room_read thread messages = %d, want 2", got)
+	readMsgs := read.(map[string]any)["messages"].([]any)
+	if len(readMsgs) != 3 {
+		t.Fatalf("room_read thread messages = %d, want 3 (root + 2 replies)", len(readMsgs))
+	}
+	if first := readMsgs[0].(map[string]any); first["id"] != root.ID {
+		t.Fatalf("room_read thread first message = %v, want root %s", first["id"], root.ID)
 	}
 }
 

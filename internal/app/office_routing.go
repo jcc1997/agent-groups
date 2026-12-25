@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"agent-groups/internal/domain/ports"
+	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
 )
 
@@ -162,20 +163,95 @@ func (a *App) messageVisibleIgnoringSite(ctx context.Context, q ports.Queries, a
 	return a.officeMessageAddressedToRole(ctx, q, roles, agentID, msg)
 }
 
-// hasUnreadVisibleAfter reports whether a message the agent should receive
-// exists after afterSeq. For an office niuma this ignores other threads'
-// messages (so they never block room_say's caught-up gate); leader/other rooms
-// compare the global room latest seq.
-func (a *App) hasUnreadVisibleAfter(ctx context.Context, q ports.Queries, room shared.Room, agent shared.Agent, afterSeq int64) (bool, error) {
-	if room.Kind != shared.RoomOffice || agent.Role != shared.RoleNiuma {
-		latest, err := q.LatestSeq(ctx, room.ID, "")
-		return latest > afterSeq, err
+// agentReadCursors is one agent's unified read position in one room: the room
+// cursor (room:<id>) plus lazy thread cursors (thread:<rootId>). A message is
+// read when its seq is at or before the room cursor, or when it belongs to a
+// thread (including being that thread's root) whose cursor covers its seq.
+// Callers still exclude the agent's own messages from unread.
+type agentReadCursors struct {
+	q            ports.Queries
+	agentID      string
+	roomID       string
+	roomCursor   int64
+	threadCursor map[string]int64
+}
+
+func (a *App) loadAgentReadCursors(ctx context.Context, q ports.Queries, agentID, roomID string) (*agentReadCursors, error) {
+	cursor, err := q.CursorGet(ctx, agentID, rooms.RoomScope(roomID))
+	if err != nil {
+		return nil, err
 	}
-	roles, err := a.loadOfficeMemberRoles(ctx, q, room.ID)
+	return &agentReadCursors{
+		q: q, agentID: agentID, roomID: roomID, roomCursor: cursor,
+		threadCursor: map[string]int64{},
+	}, nil
+}
+
+func (r *agentReadCursors) threadCursorFor(ctx context.Context, rootID string) (int64, error) {
+	if rootID == "" {
+		return 0, nil
+	}
+	if cursor, ok := r.threadCursor[rootID]; ok {
+		return cursor, nil
+	}
+	cursor, err := r.q.CursorGet(ctx, r.agentID, rooms.ThreadScope(rootID))
+	if err != nil {
+		return 0, err
+	}
+	r.threadCursor[rootID] = cursor
+	return cursor, nil
+}
+
+// isRead applies the unified read predicate: seq <= room cursor, or a thread
+// message (reply keyed by ThreadRootID, top-level root keyed by its own id)
+// with seq <= its thread cursor.
+func (r *agentReadCursors) isRead(ctx context.Context, msg shared.Message) (bool, error) {
+	if msg.Seq <= r.roomCursor {
+		return true, nil
+	}
+	rootID := msg.ThreadRootID
+	if rootID == "" {
+		rootID = msg.ID
+	}
+	cursor, err := r.threadCursorFor(ctx, rootID)
 	if err != nil {
 		return false, err
 	}
-	after := afterSeq
+	return msg.Seq <= cursor, nil
+}
+
+// messageUnreadForAgent is the unified unread predicate shared by room_read,
+// unread counts and the room_say caught-up gate. floor is the caller's
+// effective room floor (e.g. max(afterSeq, room cursor) or the resolved
+// watermark); own messages are never unread.
+func (a *App) messageUnreadForAgent(ctx context.Context, q ports.Queries, room shared.Room, agent shared.Agent, msg shared.Message, read *agentReadCursors, floor int64) (bool, error) {
+	if msg.Seq <= floor || msg.AuthorID == agent.ID {
+		return false, nil
+	}
+	if read != nil {
+		alreadyRead, err := read.isRead(ctx, msg)
+		if err != nil || alreadyRead {
+			return false, err
+		}
+	}
+	return a.readVisibleForAgent(ctx, q, room, agent, msg)
+}
+
+// hasUnreadVisibleAfter reports whether the agent has an unread visible message
+// after afterSeq under the unified read predicate. afterSeq is the gate floor
+// (for room_say, max(cursor, resolved watermark)); an office niuma only sees
+// addressed main messages and threads it participates in through
+// readVisibleForAgent, so unrelated threads never block the gate.
+func (a *App) hasUnreadVisibleAfter(ctx context.Context, q ports.Queries, room shared.Room, agent shared.Agent, afterSeq int64) (bool, error) {
+	read, err := a.loadAgentReadCursors(ctx, q, agent.ID, room.ID)
+	if err != nil {
+		return false, err
+	}
+	floor := afterSeq
+	if read.roomCursor > floor {
+		floor = read.roomCursor
+	}
+	after := floor
 	for {
 		msgs, err := q.RoomMessagesAfter(ctx, room.ID, after, 500)
 		if err != nil {
@@ -185,14 +261,11 @@ func (a *App) hasUnreadVisibleAfter(ctx context.Context, q ports.Queries, room s
 			return false, nil
 		}
 		for _, m := range msgs {
-			if m.AuthorID == agent.ID {
-				continue
+			unread, uerr := a.messageUnreadForAgent(ctx, q, room, agent, m, read, floor)
+			if uerr != nil {
+				return false, uerr
 			}
-			ok, oerr := a.officeMessageAddressedToRole(ctx, q, roles, agent.ID, m)
-			if oerr != nil {
-				return false, oerr
-			}
-			if ok {
+			if unread {
 				return true, nil
 			}
 		}
@@ -224,11 +297,12 @@ func (a *App) readVisibleForAgent(ctx context.Context, q ports.Queries, room sha
 	return a.officeMessageAddressedToRole(ctx, q, roles, agent.ID, msg)
 }
 
-// unreadCountForAgent counts messages after the agent's own room read cursor
-// that are meant for it (office niuma: only main addressed + participated
-// threads; others: whole room timeline).
+// unreadCountForAgent counts unread messages visible to the agent using the
+// unified read predicate: room cursor or thread cursor marks a message read,
+// own messages are excluded, and office routing keeps unrelated threads and
+// unaddressed main messages out of the count.
 func (a *App) unreadCountForAgent(ctx context.Context, q ports.Queries, agentID, roomID string) int {
-	cursor, err := q.CursorGet(ctx, agentID, roomScope(roomID))
+	read, err := a.loadAgentReadCursors(ctx, q, agentID, roomID)
 	if err != nil {
 		return 0
 	}
@@ -240,33 +314,21 @@ func (a *App) unreadCountForAgent(ctx context.Context, q ports.Queries, agentID,
 	if err != nil || !found {
 		return 0
 	}
-	var roles officeMemberRoles
-	officeNiuma := room.Kind == shared.RoomOffice && agent.Role == shared.RoleNiuma
-	if officeNiuma {
-		roles, err = a.loadOfficeMemberRoles(ctx, q, room.ID)
-		if err != nil {
-			return 0
-		}
-	}
 	count := 0
-	after := cursor
+	after := read.roomCursor
 	for {
 		msgs, merr := q.RoomMessagesAfter(ctx, room.ID, after, 500)
 		if merr != nil || len(msgs) == 0 {
 			break
 		}
 		for _, m := range msgs {
-			if m.AuthorID == agentID {
-				continue
+			unread, uerr := a.messageUnreadForAgent(ctx, q, room, agent, m, read, read.roomCursor)
+			if uerr != nil {
+				return count
 			}
-			if officeNiuma {
-				ok, oerr := a.officeMessageAddressedToRole(ctx, q, roles, agentID, m)
-				if oerr == nil && ok {
-					count++
-				}
-				continue
+			if unread {
+				count++
 			}
-			count++
 		}
 		after = msgs[len(msgs)-1].Seq
 		if len(msgs) < 500 {
@@ -280,8 +342,52 @@ func (a *App) unreadCountForAgent(ctx context.Context, q ports.Queries, agentID,
 func roomScope(roomID string) string { return "room:" + roomID }
 
 // visibleMessagesAfter pages room messages (main + thread replies) and returns
-// up to limit entries visible to agent under the room_read filter.
+// up to limit unread entries visible to agent under the unified read
+// predicate (room cursor, thread cursors, own messages, office visibility).
 func (a *App) visibleMessagesAfter(ctx context.Context, q ports.Queries, room shared.Room, agent shared.Agent, afterSeq int64, limit int) ([]shared.Message, error) {
+	read, err := a.loadAgentReadCursors(ctx, q, agent.ID, room.ID)
+	if err != nil {
+		return nil, err
+	}
+	floor := afterSeq
+	if read.roomCursor > floor {
+		floor = read.roomCursor
+	}
+	out := make([]shared.Message, 0, limit)
+	after := floor
+	for len(out) < limit {
+		page, err := q.RoomMessagesAfter(ctx, room.ID, after, 200)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			break
+		}
+		for _, m := range page {
+			unread, uerr := a.messageUnreadForAgent(ctx, q, room, agent, m, read, floor)
+			if uerr != nil {
+				return nil, uerr
+			}
+			if unread {
+				out = append(out, m)
+				if len(out) >= limit {
+					return out, nil
+				}
+			}
+		}
+		after = page[len(page)-1].Seq
+		if len(page) < 200 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// visibleHistoryMessagesAfter returns visible messages after afterSeq for an
+// explicit afterSeq room_read history view. It deliberately does not apply the
+// read predicate (history may include already-read or own messages); the
+// caller only advances the room cursor monotonically to the max returned seq.
+func (a *App) visibleHistoryMessagesAfter(ctx context.Context, q ports.Queries, room shared.Room, agent shared.Agent, afterSeq int64, limit int) ([]shared.Message, error) {
 	out := make([]shared.Message, 0, limit)
 	after := afterSeq
 	for len(out) < limit {
@@ -310,4 +416,79 @@ func (a *App) visibleMessagesAfter(ctx context.Context, q ports.Queries, room sh
 		}
 	}
 	return out, nil
+}
+
+// explicitThreadVisibleForAgent applies the normal read visibility check for
+// an explicitly selected thread. A non-participant office niuma may explicitly
+// name a thread and read it without becoming a follower (PRD 4.4), so that
+// single denial is overridden; every other denial stays hidden.
+func (a *App) explicitThreadVisibleForAgent(ctx context.Context, q ports.Queries, room shared.Room, agent shared.Agent, msg shared.Message) (bool, error) {
+	visible, err := a.readVisibleForAgent(ctx, q, room, agent, msg)
+	if err != nil || visible {
+		return visible, err
+	}
+	if room.Kind == shared.RoomOffice && agent.Role == shared.RoleNiuma {
+		return true, nil
+	}
+	return false, nil
+}
+
+// threadMessagesAfter returns the explicitly selected thread's root plus its
+// replies in ascending room-global seq after afterSeq (thread-internal
+// afterSeq), capped at limit. Callers already verified room membership; the
+// explicit thread selection grants a non-participant niuma read access without
+// adding it as a thread follower.
+func (a *App) threadMessagesAfter(ctx context.Context, q ports.Queries, room shared.Room, agent shared.Agent, root shared.Message, afterSeq int64, limit int) ([]shared.Message, error) {
+	out := make([]shared.Message, 0, limit)
+	if root.Seq > afterSeq {
+		visible, err := a.explicitThreadVisibleForAgent(ctx, q, room, agent, root)
+		if err != nil {
+			return nil, err
+		}
+		if visible {
+			out = append(out, root)
+			if len(out) >= limit {
+				return out, nil
+			}
+		}
+	}
+	after := afterSeq
+	for len(out) < limit {
+		page, err := q.MessagesAfter(ctx, room.ID, root.ID, after, 200)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			break
+		}
+		for _, m := range page {
+			visible, verr := a.explicitThreadVisibleForAgent(ctx, q, room, agent, m)
+			if verr != nil {
+				return nil, verr
+			}
+			if !visible {
+				continue
+			}
+			out = append(out, m)
+			if len(out) >= limit {
+				return out, nil
+			}
+		}
+		after = page[len(page)-1].Seq
+		if len(page) < 200 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// maxMessageSeq returns the largest seq in msgs (0 when empty).
+func maxMessageSeq(msgs []shared.Message) int64 {
+	var max int64
+	for _, m := range msgs {
+		if m.Seq > max {
+			max = m.Seq
+		}
+	}
+	return max
 }

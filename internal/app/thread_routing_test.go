@@ -254,10 +254,10 @@ func TestThreadInviteReadAndNoAutoJoin(t *testing.T) {
 	e.waitSends(leader, 1)
 	e.waitCaughtUp(a, office)
 
-	// B may explicitly read the thread without joining; future replies are
-	// still not delivered to B.
-	if seqs := roomReadSeqs(t, e, b, map[string]any{"roomId": office, "threadRootId": rootID}); len(seqs) != 1 || seqs[0] != messageSeq(t, first) {
-		t.Fatalf("B thread read = %v, want [%d]", seqs, messageSeq(t, first))
+	// B may explicitly read the thread (root + replies) without joining;
+	// future replies are still not delivered to B.
+	if seqs := roomReadSeqs(t, e, b, map[string]any{"roomId": office, "threadRootId": rootID}); len(seqs) != 2 || seqs[0] != messageSeq(t, root) || seqs[1] != messageSeq(t, first) {
+		t.Fatalf("B thread read = %v, want [%d %d]", seqs, messageSeq(t, root), messageSeq(t, first))
 	}
 	if joined, err := e.store.IsThreadFollower(context.Background(), rootID, b); err != nil || joined {
 		t.Fatalf("reading thread joined B: joined=%v err=%v", joined, err)
@@ -286,9 +286,9 @@ func TestThreadInviteReadAndNoAutoJoin(t *testing.T) {
 	if joined, err := e.store.IsThreadFollower(context.Background(), rootID, b); err != nil || !joined {
 		t.Fatalf("mid-thread @ did not record B follower: joined=%v err=%v", joined, err)
 	}
-	// Thread read now returns all replies for B (root excluded, as before).
-	if seqs := roomReadSeqs(t, e, b, map[string]any{"roomId": office, "threadRootId": rootID}); len(seqs) != 3 {
-		t.Fatalf("B thread read after invite = %v, want 3 replies", seqs)
+	// Thread read now returns the root plus all replies for B.
+	if seqs := roomReadSeqs(t, e, b, map[string]any{"roomId": office, "threadRootId": rootID}); len(seqs) != 4 || seqs[0] != messageSeq(t, root) {
+		t.Fatalf("B thread read after invite = %v, want root + 3 replies", seqs)
 	}
 
 	// Subsequent thread replies reach B without resending the root.
@@ -386,54 +386,106 @@ func TestRoomReadDefaultVisibilityAndThreadAll(t *testing.T) {
 	insert("msg_reply_b", 4, rootB.ID, b, shared.AuthorNiuma, "reply B", nil)
 	insert("msg_thread_b_leader", 5, rootB.ID, leader, shared.AuthorLeader, "leader followup B", nil)
 
-	if got, want := roomReadSeqs(t, e, a, map[string]any{"roomId": office}), []int64{1, 2}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("A default room_read = %v, want %v", got, want)
-	}
-	if got, want := roomReadSeqs(t, e, b, map[string]any{"roomId": office}), []int64{3, 4, 5}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
-		t.Fatalf("B default room_read = %v, want %v", got, want)
-	}
-	if got, want := roomReadSeqs(t, e, leader, map[string]any{"roomId": office}), []int64{1, 2, 3, 4, 5}; len(got) != len(want) {
-		t.Fatalf("leader default room_read = %v, want %v", got, want)
-	}
-
-	// A non-participant may read thread B entirely (resolving even a reply id
-	// to the root) without joining it.
-	if got := roomReadSeqs(t, e, a, map[string]any{"roomId": office, "threadRootId": rootB.ID}); len(got) != 2 || got[0] != 4 || got[1] != 5 {
-		t.Fatalf("A read thread B = %v, want [4 5]", got)
-	}
-	if got := roomReadSeqs(t, e, a, map[string]any{"roomId": office, "threadRootId": "msg_reply_b"}); len(got) != 2 {
-		t.Fatalf("A read thread B via reply id = %v, want 2 replies", got)
-	}
-	if joined, err := e.store.IsThreadFollower(ctx, rootB.ID, a); err != nil || joined {
-		t.Fatalf("reading thread B joined A: joined=%v err=%v", joined, err)
-	}
-
-	// Default room_read starts after the caller's room cursor (unread); an
-	// explicit afterSeq reads history from that seq.
-	if err := e.store.CursorSet(ctx, a, rooms.RoomScope(office), 1, now); err != nil {
-		t.Fatalf("cursor set A: %v", err)
-	}
-	if got, want := roomReadSeqs(t, e, a, map[string]any{"roomId": office}), []int64{2}; len(got) != 1 || got[0] != want[0] {
-		t.Fatalf("A unread room_read = %v, want %v", got, want)
-	}
-	if got := roomReadSeqs(t, e, a, map[string]any{"roomId": office, "afterSeq": 0}); len(got) != 2 {
-		t.Fatalf("A history room_read = %v, want 2 visible messages", got)
-	}
-
 	// Unread counts: niuma only visible main + participated threads (own
 	// messages excluded); non-participant A does not count thread B.
 	if got := e.app.unreadCountForAgent(ctx, e.store, b, office); got != 2 {
 		t.Fatalf("B unread = %d, want 2 (root B + leader thread reply; own reply excluded)", got)
 	}
+	if got := e.app.unreadCountForAgent(ctx, e.store, a, office); got != 1 {
+		t.Fatalf("A unread = %d, want 1 (own reply excluded; thread B not visible)", got)
+	}
+	if got := e.app.unreadCountForAgent(ctx, e.store, leader, office); got != 2 {
+		t.Fatalf("leader unread = %d, want 2 (niuma replies; own roots/followup excluded)", got)
+	}
+
+	// Default room_read returns unread visible messages, excludes own
+	// messages, and advances the room cursor to the max returned seq.
+	if got, want := roomReadSeqs(t, e, a, map[string]any{"roomId": office}), []int64{1}; len(got) != len(want) || got[0] != want[0] {
+		t.Fatalf("A default room_read = %v, want %v", got, want)
+	}
+	if cur, err := e.store.CursorGet(ctx, a, rooms.RoomScope(office)); err != nil || cur != 1 {
+		t.Fatalf("A room cursor after default read = %d err=%v, want 1", cur, err)
+	}
+	if got, want := roomReadSeqs(t, e, b, map[string]any{"roomId": office}), []int64{3, 5}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("B default room_read = %v, want %v", got, want)
+	}
+	if cur, err := e.store.CursorGet(ctx, b, rooms.RoomScope(office)); err != nil || cur != 5 {
+		t.Fatalf("B room cursor after default read = %d err=%v, want 5", cur, err)
+	}
+	if got, want := roomReadSeqs(t, e, leader, map[string]any{"roomId": office}), []int64{2, 4}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("leader default room_read = %v, want %v", got, want)
+	}
+	if cur, err := e.store.CursorGet(ctx, leader, rooms.RoomScope(office)); err != nil || cur != 4 {
+		t.Fatalf("leader room cursor after default read = %d err=%v, want 4", cur, err)
+	}
+	if got := roomReadSeqs(t, e, a, map[string]any{"roomId": office}); len(got) != 0 {
+		t.Fatalf("A second default room_read = %v, want empty (caught up)", got)
+	}
+
+	// A non-participant may read thread B entirely (root + replies, resolving
+	// even a reply id to the root) without joining it. Thread read advances
+	// only thread:<rootB>; A's room cursor stays at 1.
+	if got, want := roomReadSeqs(t, e, a, map[string]any{"roomId": office, "threadRootId": rootB.ID}), []int64{3, 4, 5}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("A read thread B = %v, want %v", got, want)
+	}
+	if got, want := roomReadSeqs(t, e, a, map[string]any{"roomId": office, "threadRootId": "msg_reply_b"}), []int64{3, 4, 5}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("A read thread B via reply id = %v, want %v", got, want)
+	}
+	if joined, err := e.store.IsThreadFollower(ctx, rootB.ID, a); err != nil || joined {
+		t.Fatalf("reading thread B joined A: joined=%v err=%v", joined, err)
+	}
+	if cur, err := e.store.CursorGet(ctx, a, rooms.ThreadScope(rootB.ID)); err != nil || cur != 5 {
+		t.Fatalf("A thread B cursor = %d err=%v, want 5", cur, err)
+	}
+	if cur, err := e.store.CursorGet(ctx, a, rooms.RoomScope(office)); err != nil || cur != 1 {
+		t.Fatalf("A room cursor after thread read = %d err=%v, want 1 (thread read must not move it)", cur, err)
+	}
+	// Thread-read messages are no longer unread for A, but room local logic
+	// did not swallow anything into the room cursor.
 	if got := e.app.unreadCountForAgent(ctx, e.store, a, office); got != 0 {
-		t.Fatalf("A unread after cursor 1 = %d, want 0 (thread B not visible, own reply excluded)", got)
+		t.Fatalf("A unread after thread read = %d, want 0", got)
 	}
-	if err := e.store.CursorSet(ctx, leader, rooms.RoomScope(office), 2, now); err != nil {
-		t.Fatalf("cursor set leader: %v", err)
+	if unread, err := e.app.hasUnreadVisibleAfter(ctx, e.store, mustGetRoom(t, e, office), mustGetAgent(t, e, a), 1); err != nil || unread {
+		t.Fatalf("A hasUnread after thread read = %v err=%v, want false", unread, err)
 	}
-	if got := e.app.unreadCountForAgent(ctx, e.store, leader, office); got != 1 {
-		t.Fatalf("leader unread after cursor 2 = %d, want 1 (B's thread reply; own root/thread followup excluded)", got)
+
+	// Explicit afterSeq history still returns read/own visible messages and
+	// never moves B's cursor backwards (all returned seqs are <= cursor 5).
+	if got, want := roomReadSeqs(t, e, b, map[string]any{"roomId": office, "afterSeq": 0}), []int64{3, 4, 5}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("B history room_read = %v, want %v", got, want)
 	}
+	if cur, err := e.store.CursorGet(ctx, b, rooms.RoomScope(office)); err != nil || cur != 5 {
+		t.Fatalf("B room cursor after history = %d err=%v, want 5 (no regression)", cur, err)
+	}
+	if got := roomReadSeqs(t, e, a, map[string]any{"roomId": office, "afterSeq": 0}); len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("A history room_read = %v, want [1 2] visible messages", got)
+	}
+	// A's history returned visible seq 2 newer than room cursor 1, so that
+	// visible message advances the cursor; unread stays empty.
+	if cur, err := e.store.CursorGet(ctx, a, rooms.RoomScope(office)); err != nil || cur != 2 {
+		t.Fatalf("A room cursor after history = %d err=%v, want 2", cur, err)
+	}
+	if got := e.app.unreadCountForAgent(ctx, e.store, a, office); got != 0 {
+		t.Fatalf("A unread after history = %d, want 0", got)
+	}
+}
+
+func mustGetRoom(t *testing.T, e *m7Env, roomID string) shared.Room {
+	t.Helper()
+	room, found, err := e.store.GetRoom(e.ctx, roomID)
+	if err != nil || !found {
+		t.Fatalf("get room %s: found=%v err=%v", roomID, found, err)
+	}
+	return room
+}
+
+func mustGetAgent(t *testing.T, e *m7Env, agentID string) shared.Agent {
+	t.Helper()
+	agent, found, err := e.store.GetAgent(e.ctx, agentID)
+	if err != nil || !found {
+		t.Fatalf("get agent %s: found=%v err=%v", agentID, found, err)
+	}
+	return agent
 }
 
 // TestThreadRootValidationErrors checks missing and cross-room threadRootId

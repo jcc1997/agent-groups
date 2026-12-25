@@ -410,6 +410,7 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if args.Limit > 100 {
 		args.Limit = 100
 	}
+	now := nowString()
 	var msgs []shared.Message
 	if args.ThreadRootID != "" {
 		root, rerr := a.resolveThreadRoot(ctx, a.store, room.ID, args.ThreadRootID)
@@ -420,19 +421,40 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		if args.AfterSeq != nil {
 			start = *args.AfterSeq
 		}
-		msgs, err = a.store.MessagesAfter(ctx, room.ID, root.ID, start, args.Limit)
+		msgs, err = a.threadMessagesAfter(ctx, a.store, room, agent, root, start, args.Limit)
+		if err != nil {
+			return nil, internal(err)
+		}
+		// Thread reads record their own thread:<rootId> position and never move
+		// the room cursor, so main/other-thread unread stays untouched.
+		if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+			if cerr := a.store.CursorSet(ctx, agentID, rooms.ThreadScope(root.ID), maxSeq, now); cerr != nil {
+				return nil, internal(cerr)
+			}
+		}
 	} else {
-		start, cerr := a.store.CursorGet(ctx, agentID, rooms.RoomScope(room.ID))
-		if cerr != nil {
-			return nil, internal(cerr)
-		}
 		if args.AfterSeq != nil {
-			start = *args.AfterSeq
+			// Explicit afterSeq is a history view: already-read/own messages stay
+			// visible; CursorSet MAX only moves the cursor forward if this page
+			// actually returns visible messages newer than it.
+			msgs, err = a.visibleHistoryMessagesAfter(ctx, a.store, room, agent, *args.AfterSeq, args.Limit)
+		} else {
+			start, cerr := a.store.CursorGet(ctx, agentID, rooms.RoomScope(room.ID))
+			if cerr != nil {
+				return nil, internal(cerr)
+			}
+			// Default room_read returns unread visible messages; returning up to
+			// limit marks only those returned as read (the rest stays unread).
+			msgs, err = a.visibleMessagesAfter(ctx, a.store, room, agent, start, args.Limit)
 		}
-		msgs, err = a.visibleMessagesAfter(ctx, a.store, room, agent, start, args.Limit)
-	}
-	if err != nil {
-		return nil, internal(err)
+		if err != nil {
+			return nil, internal(err)
+		}
+		if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+			if cerr := a.store.CursorSet(ctx, agentID, rooms.RoomScope(room.ID), maxSeq, now); cerr != nil {
+				return nil, internal(cerr)
+			}
+		}
 	}
 	latest, err := a.store.LatestSeq(ctx, room.ID, "")
 	if err != nil {
@@ -537,7 +559,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		}
 		if unread && !a.isInflight(agentID, room.ID) {
 			return nil, shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
-				WithHint("room_read (reading) never advances the delivery cursor; wait for a new delivery, switch site with room_enter to trigger redelivery, ask the CoS to restart this agent, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
+				WithHint("call room_read to read the unread messages and advance the read cursor; wait for a new delivery, switch site with room_enter to trigger redelivery, ask the CoS to restart this agent, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
 		}
 	}
 
