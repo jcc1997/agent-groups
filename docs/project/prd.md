@@ -505,9 +505,17 @@ flowchart TB
 - **团队房间**对 CoS 是能看、不提醒，@ 它才有 notice。Boss 在那里说了话，CoS 也会收到 notice，因为后面由它接着跟。
 - **Boss 在团队房间说话**，没 @ 人就当作 @ 了 Leader。
 
-#### 团队房间：一个 task 一个 thread
+#### 团队房间：Leader 和 Niuma 在 thread 里单独聊
 
-团队房间里是**一位 Leader 对好几位 Niuma**，同时在说好几个 task。全挤在主对话里，每位 Niuma 都会收到一堆跟自己无关的话，既费钱又容易做岔。所以**团队房间靠 thread 分开**：Leader 派 task 的那条消息就是 thread 的开头，之后的提问、卡住、Handback、退回、通过，全在这个 thread 里。
+团队房间里是**一位 Leader 对好几位 Niuma**，同时在说好几个 task。全挤在主对话里，每位 Niuma 都会收到一堆跟自己无关的话，既费钱又容易做岔。所以 **Leader 和某位 Niuma 要单独讨论，就开一个 thread**，不打扰其他人。
+
+**围绕什么开 thread，Hub 不规定**，由他们自己看情况：
+
+- 最常见的是一个 task 一个 thread：接着派活的那条消息往下聊，提问、卡住、Handback、批准都在里面。
+- 一个 task 里有件事要细谈，可以另开一个；几个相关的小 task 也可以在同一个里谈。
+- Leader 和 Niuma 都能开，回复任意一条消息就行。thread 和 task 没有绑定关系。
+
+下面是最常见的样子：
 
 ```mermaid
 flowchart LR
@@ -530,9 +538,8 @@ flowchart LR
 | **主对话，Niuma 没 @ 人** | 只给 Leader |
 
 - **没参与的 Niuma 完全不受影响**：不送达、不叫醒、不算它的未读，`room_read` 默认也不给它。想看可以自己指定那个 thread 去读。
-- **中途叫人进来**，比如请另一位 Niuma 复核：在 thread 里 @ 它。它收到这一句和开头那条派活的消息，之前的来回用 `room_read({ room, thread })` 自己看。
-- **一位 Niuma 手上有两个 task**，就是两个 thread。每条消息都写明是哪个 thread，不会混。
-- **派下一个 task 是另一条主对话消息**，不接在上一个 thread 后面。
+- **中途叫人进来**，比如请另一位 Niuma 复核：在 thread 里 @ 它。它收到这一句和 thread 开头那条消息，之前的来回用 `room_read({ room, thread })` 自己看。
+- **一位 Niuma 可以同时在几个 thread 里**。每条消息都写明是哪个 thread，不会混。
 - **Boss 没有 site。** 它只是在看页面，走到哪都不影响消息送给谁。
 
 #### notice：Hub 可以推，Agent 也可以拉
@@ -607,7 +614,7 @@ type Decision = { type: 'decision'; request: string; approve: boolean }  // requ
 - **Hub 看到批准就去做**：检查能不能批，把 task、issue 改好，和这条消息一起存下。一次批几个时，有一个不能批，整条都不发出去，并说明是哪个、为什么。
 - **不通过时**，issue 和 task 的状态不变，对方看到原因，改好再发一次请求。
 - **Boss 也能批**：直接点卡片上的按钮，等于以 CoS 的名义发了一条带批准的消息。
-- **内容是数组，所以可以放在一起说**：CoS 一条消息批两个请求，或者批完接着派下一个 issue。团队房间里，下一个 task 另发一条，好开自己的 thread。
+- **内容是数组，所以可以放在一起说**：CoS 一条消息批两个请求，或者批完接着派下一个 issue。
 
 **其他交接都只是文字加链接**：
 
@@ -828,7 +835,7 @@ sequenceDiagram
   R1-->>C: notice
   C->>R1: ⑦ 清楚了，动手吧
   R1-->>L: 送达
-  L->>R2: ⑧ @阿牛 做这个 ＋ task 卡片，开出一个 thread
+  L->>R2: ⑧ @阿牛 做这个 ＋ task 卡片
   R2-->>N: 只送给阿牛
   Note over N: ⑨ working
   N->>R2: ⑩ 在 thread 里［请求：Handback］
@@ -890,7 +897,7 @@ sequenceDiagram
 |---|---|---|---|
 | Leader | `worker_spawn` | Agent 管理 | 有合适的 Niuma |
 | Leader | `task_create`：标题、Brief、交给谁，状态进行中 | task | Brief 写在 task 上 |
-| Leader | 在团队房间主对话 `room_say`：@ 那位 Niuma + task 卡片 | 房间 | 开出这个 task 的 thread，只叫醒这位 Niuma |
+| Leader | 在团队房间主对话 `room_say`：@ 那位 Niuma + task 卡片 | 房间 | 只叫醒这位 Niuma，后面的讨论接着这条开 thread |
 
 **Brief 也是一段 Markdown**：要什么结果、只改哪里、不能动什么、要通过什么检查、交回什么。Niuma 用 `task_read` 打开，附上整份 Playbook。
 
@@ -901,7 +908,7 @@ sequenceDiagram
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
 | Niuma | 自己机器上的工具 | Runtime 驱动 | 干活。提交代码时带着自己的名字 |
-| Niuma | 在 task 的 thread 里 `room_say`：卡在哪里、需要什么 | 房间 | 叫醒 Leader，别的 Niuma 收不到 |
+| Niuma | 在 thread 里 `room_say`：卡在哪里、需要什么 | 房间 | 叫醒 Leader，别的 Niuma 收不到 |
 | Hub | 持续显示它在忙什么 | Node、页面框架 | Boss、CoS、Leader 都看得到 |
 
 **在哪里干活**：每个 Agent 有自己的工作目录〔沿用〕。项目是 repo，就各自拉一份，互不干扰；项目是某台机器上的目录，Leader 和 Niuma 就要建在那台机器上。
@@ -930,7 +937,7 @@ flowchart LR
 
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
-| Niuma | 在 task 的 thread 里 `room_say`，带 **Handback 请求**：对照 Brief 写做到没有、在哪里看、哪些没验证 | 房间 | 叫醒 Leader |
+| Niuma | 在 thread 里 `room_say`，带 **Handback 请求**：对照 Brief 写做到没有、在哪里看、哪些没验证 | 房间 | 叫醒 Leader |
 | Leader | 亲自打开看；代码这类在 thread 里 @ 另一位 Niuma 复核 | Runtime 驱动 | 做的人不能自己说通过 |
 | Leader | 发批准：通过 | 房间 → task | task 完成 |
 | Leader | 发批准：不通过，写明差在哪 | 房间 | task 还是进行中，Niuma 接着改，改好再发一次 |
@@ -1451,7 +1458,7 @@ Leader 小周，site 在团队房间
 返回    ok，task 32
 调用    room_say(团队房间, [ 批准：阿牛的请求，通过, 可以了 ])     自动进 thread #31
 返回    ok，task 31 完成
-调用    room_say(团队房间, [ 接着做这个。, 卡片 task 32 ], mentions: 阿牛)     主对话，开出 thread #32
+调用    room_say(团队房间, [ 接着做这个。, 卡片 task 32 ], mentions: 阿牛)     主对话
 返回    ok
 结束
 notice  unread - 1
@@ -2008,7 +2015,7 @@ board_edit({ projectId, path, ops: [     // 文件不存在就新建；一次可
 
 **围绕一条消息的来回，收在它的 thread 里**，主对话只留重点。
 
-- **团队房间**离不开它：一个 task 一个 thread，主对话就是一份派活清单，每条下面看得出谁在做、有没有请求在等。为什么这样分，见 4.4。
+- **团队房间**离不开它：Leader 和 Niuma 在 thread 里单独讨论，主对话只剩派活和大家都要知道的事，每条下面看得出谁在聊、有没有请求在等。为什么这样分，见 4.4。
 - **Leader 房间**里同时聊几个 issue 时用它。请求没通过、后面怎么改，也都在请求所在的 thread 里。
 
 ```text
@@ -2049,7 +2056,7 @@ board_edit({ projectId, path, ops: [     // 文件不存在就新建；一次可
 | **收到的样子** | 写明在哪个 thread，并带原消息的开头：`#15 小周 在 #12「Frame 写好了…」的 thread 里：好，改完了` |
 | **怎么读** | `room_read` 按顺序给出未读的，包括 thread 里的；带上 `thread` 就只读那一个 thread 的全部来回 |
 | **批准** | 批准也是消息内容，进哪里见 4.4，请求卡片同时变成结果 |
-| **什么时候用** | skill 里写：团队房间里，一个 task 的事都在它的 thread 里说，派活和大家都要知道的才发主对话。Leader 房间里，接着说同一件事就回复，新的事另发一条 |
+| **什么时候用** | skill 里写：团队房间里，只跟某几个人有关的讨论在 thread 里说，派活和大家都要知道的才发主对话。Leader 房间里，接着说同一件事就回复，新的事另发一条 |
 
 **现在要补的**：回复另有一套编号，不算未读；Hub 重启后页面不再加载它；只能长按才能开始，选中文字时会误触发。CoS Chat 只有 Boss 和 CoS 两个人，沿用现在的做法不开 thread，回复显示成一行引用。
 
@@ -2383,7 +2390,7 @@ Leader 和 Niuma 房间里的新消息，对 Boss 不算未读，不显示红点
 
 **F5 一位 Leader 同时带三位 Niuma**
 
-> Leader 在主对话连派三个 task，@ 三位 Niuma → 三人各在自己的 thread 里干活、提问 → 阿牛说卡住了，这时 Leader 在 Leader 房间 → Leader 回来解决 → Leader 在阿牛的 thread 里 @ 阿花复核 → 三个都交回、通过 → Leader 在主对话说一句大家都要知道的
+> Leader 在主对话连派三个 task，@ 三位 Niuma → 三人各开 thread 和 Leader 讨论 → 阿牛说卡住了，这时 Leader 在 Leader 房间 → Leader 回来解决 → Leader 在阿牛的 thread 里 @ 阿花复核 → 三个都交回、通过 → Leader 在主对话说一句大家都要知道的
 
 - 三个 thread 分开。**每位 Niuma 收到的内容里，没有一条别人 thread 的话**，也没有因为别人的话被叫醒。
 - 阿牛卡住时，Leader 不在团队房间也被叫醒，读得到原因，知道是哪个 thread。
@@ -2581,7 +2588,7 @@ flowchart LR
 - 六个词各一句话，照 2.2。
 - 上下级：Niuma 找 Leader，Leader 找 CoS，不越级，Leader 之间也不直接商量。
 - 别人只看得到 `room_say` 说的话。接到活，先用自己的话说一遍理解再动手；之后**有新内容才说**，没有就用 `no_reply`，不发「收到」「辛苦了」。
-- **团队房间里，一个 task 的事只在它的 thread 里说**：提问、卡住、Handback、批准都是。主对话只用来派 task 和说大家都要知道的事。
+- **团队房间里，只跟你和对方有关的，就在 thread 里单独说**，别让其他人都收到。多数时候一个 task 一个 thread 就够，需要时可以另开。主对话用来派 task 和说大家都要知道的事。
 - Leader 房间里，接着说同一件事就回复那条消息，新的事另发一条。
 - 合并、发布、删除、花钱之前，先问上一级。Playbook 里另外写了可以直接做的除外。
 - 说「做完了」就要附上别人打得开的证据。没验证的直接说没验证。
@@ -2681,7 +2688,7 @@ flowchart LR
 
 什么时候用：Frame 过了，要派 task 和收 Handback。
 
-- **每个 task 在主对话单独发一条**，@ 那位 Niuma，开出它的 thread，之后只在里面谈。不把几个 task 写进同一条。
+- 派 task 在主对话 @ 那位 Niuma，后面的讨论接着这条开 thread。多数时候一个 task 一个 thread，有事要单独细谈就另开。
 - 主对话里不 @ 人，所有 Niuma 都会收到。只有大家都要知道的才这样发。
 - 一个 task 一份 Brief，不看聊天记录也能照着做：要什么结果、只改哪里、不能动什么、要过哪些检查、交回什么。
 - 互不影响的同时派。同一处同一时间只有一位在改。
@@ -2698,7 +2705,7 @@ flowchart LR
 3. 交回之前，照 Brief 的每条检查自己过一遍。
 4. **Handback 先写没做到和没验证的**，再逐条写结果和在哪里看。证据要在别的机器上也打得开。
 5. 卡住了，说清卡在哪、试过什么、需要谁做什么。
-6. 从头到尾都回在这个 task 的 thread 里。
+6. 和 Leader 的讨论放在 thread 里，不发到主对话。
 
 ## 8.7 新项目的 Playbook 起步稿
 
@@ -2855,7 +2862,7 @@ flowchart LR
 
 ### 10. task 从 Brief 到 Handback
 
-- **做完能看到**：Leader 同时派三个 task，开出三个 thread，三位 Niuma 各做各的，互相收不到；谁卡住或交回，Leader 不管在哪个房间都收得到；通过后 task 变成完成。
+- **做完能看到**：Leader 同时派三个 task，和三位 Niuma 各在 thread 里讨论，互相收不到；谁卡住或交回，Leader 不管在哪个房间都收得到；通过后 task 变成完成。
 - **动哪里**：`internal/app/{task_truth,tools_work,office_delivery}.go`、task 的 Brief 字段、issue 页的 task 部分。
 
 ### 11. 三种角色的 skill，跑通一圈
@@ -2956,15 +2963,17 @@ flowchart LR
 |---|---|---|
 | 一 | 1 | |
 | 二 | 2、3、4 | |
-| 三 | 5、6、8 | **请 Boss 看**：装好、和 CoS 聊 |
+| 三 | 5、6、8 | 给 Boss 试：装好，和 CoS 聊几句 |
 | 四 | 7、9、10、12、17 | |
-| 五 | 11 | **请 Boss 看**：真的 Agent 走完一圈，方向对不对 |
+| 五 | 11 | **等 Boss 确认**：看真的 Agent 做完一个 issue 的全过程 |
 | 六 | 13、15、18 | |
 | 七 | 14、16 | |
-| 八 | 19，然后 20 | **请 Boss 看**：整体验收 |
+| 八 | 19，然后 20 | **等 Boss 确认**：整体验收 |
 
 - 12 和 17 不依赖那一圈，放进第四批，不占后面的时间。
-- 请 Boss 看的时候不停工，不依赖这次反馈的接着做。**只有第五批例外**：方向没确认，不开始第六批。
+- **第三批做完**：能装、能聊了，Boss 想试就试。我不等，接着做第四批，有意见随时改。
+- **第五批做完，停下来等 Boss。** 这时第一次有真的 CoS、Leader、Niuma 从派活做到验收。Boss 看过程是不是想要的样子，觉得对了再做第六批，免得在错的方向上接着加东西。
+- **第八批做完**：全部做好，Boss 自己用一遍，说可以才算完成。
 - 同一批里会改到同一个文件的，Frame 时排好先后。最容易撞的是 `tools.go`、`rooms.go` 和 issue 页。
 
 ## 9.4 怎么做、怎么审
@@ -3015,16 +3024,8 @@ flowchart LR
 - **你正在用的 Hub 一直不动。** 开发和试跑都另起一个 Hub，用单独的数据目录和端口。
 - **单独开一条 `restart` 分支**，20 个 issue 都合到这里，整体验收通过才合进 `main`。这段时间 `main` 只修急的，修了同步过来。
 - **新的数据结构在发布前可以直接改**，不用一版版追加；发布之后，恢复「只追加」的规矩。
-- **真的切换时**，每一步都先请你确认：
-
-| 步骤 | 做什么 | 出问题怎么退 |
-|---|---|---|
-| 1 | 停掉旧 Hub，把 `~/.agent-groups` 改名留作备份，不删 | 改回原名 |
-| 2 | 装新版，用默认目录从零开始，走两步首次设置 | 装回旧版，目录改回原名，和以前一样 |
-| 3 | 其他机器上的 `ag-node` 一起升级，重新接入 | 装回旧版 |
-| 4 | 用稳之后，由你决定备份留多久 | — |
-
-旧项目不搬过来。里面有想留的文档，从备份里拷进新项目。
+- **真的切换时**：停掉旧 Hub，清空 `~/.agent-groups`，装新版，从首次设置开始。其他机器上的 `ag-node` 一起升级，重新接入。
+- **旧数据不备份、不搬**，清空后找不回来。所以整体验收通过才切换，清空前我再跟 Boss 说一声。
 
 ## 10.2 风险
 
