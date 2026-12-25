@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { errorMessage } from '../../api/client'
 import { listNodes, type ExecutionNode } from '../../api/nodes'
 import { agentStatusLabel, workerRoleLabel } from '../../lib/agent'
 import { useAgentsStore } from '../../stores/agents'
+import { useEventsStore } from '../../stores/events'
 import { useMetaStore } from '../../stores/meta'
 import Avatar from '../ui/Avatar.vue'
 import Tag from '../ui/Tag.vue'
@@ -14,6 +15,7 @@ import Tag from '../ui/Tag.vue'
  * the real `/nodes` list; the data path falls back to `<dataDir>/agents/<id>`.
  */
 const agentsStore = useAgentsStore()
+const events = useEventsStore()
 const meta = useMetaStore()
 
 const nodes = ref<ExecutionNode[]>([])
@@ -73,9 +75,27 @@ async function load(): Promise<void> {
   }
 }
 
+async function refreshNodes(): Promise<void> {
+  nodesError.value = ''
+  try {
+    nodes.value = await listNodes()
+  } catch (cause) {
+    nodes.value = []
+    nodesError.value = errorMessage(cause)
+  }
+}
+
 onMounted(() => {
   void load()
 })
+
+// SSE reconnect catch-up: agents refresh globally; only the local node list is ours.
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (epoch) void refreshNodes()
+  },
+)
 </script>
 
 <template>

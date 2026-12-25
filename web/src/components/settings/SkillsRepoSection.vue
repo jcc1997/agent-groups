@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { Skill } from '../../api/types'
 import { formatShortTime } from '../../lib/settingsView'
 import { useAgentsStore } from '../../stores/agents'
+import { useEventsStore } from '../../stores/events'
 import { useSkillsStore } from '../../stores/skills'
 import Button from '../ui/Button.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
@@ -17,6 +18,7 @@ import SkillEditorDialog from '../skills/SkillEditorDialog.vue'
  * Markdown preview, defaultSelected, enabled, delete).
  */
 const store = useSkillsStore()
+const events = useEventsStore()
 const agents = useAgentsStore()
 const editing = ref<Skill | null>(null)
 const editorOpen = ref(false)
@@ -72,6 +74,13 @@ async function retryLoad(): Promise<void> {
 onMounted(async () => {
   await Promise.all([store.load(true), agents.load()])
 })
+
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (epoch) void store.load(true)
+  },
+)
 </script>
 
 <template>

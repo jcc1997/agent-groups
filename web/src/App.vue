@@ -353,6 +353,7 @@ function noop(): void {}
         :section="meta.section"
         :active="meta.section"
         :connected="connected"
+        :connection-status="events.status"
         :offline="offlineNodes"
         :version="appVersion"
         :on-theme="toggleTheme"

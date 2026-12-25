@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { errorMessage } from '../../api/client'
 import { runtimeDisplayName } from '../../api/meta'
 import {
@@ -14,6 +14,7 @@ import {
 } from '../../api/nodes'
 import { formatShortTime } from '../../lib/settingsView'
 import { useAgentsStore } from '../../stores/agents'
+import { useEventsStore } from '../../stores/events'
 import { useMetaStore } from '../../stores/meta'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
@@ -36,6 +37,7 @@ const STATUS_ORDER: NodeStatus[] = ['online', 'recently_lost', 'offline', 'revok
 const legend = STATUS_ORDER.map((status) => ({ status, ...STATUS_META[status] }))
 
 const meta = useMetaStore()
+const events = useEventsStore()
 const agents = useAgentsStore()
 const ui = useUiStore()
 
@@ -265,6 +267,14 @@ onMounted(async () => {
     if (!joinOpen.value && !renamingId.value) void load()
   }, 15_000)
 })
+
+// SSE reconnect catch-up: refresh the node registry right away.
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (epoch) void load()
+  },
+)
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)

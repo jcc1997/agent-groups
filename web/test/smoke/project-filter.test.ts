@@ -13,6 +13,7 @@ import {
 import type { Issue } from '../../src/api/types'
 import type { Route } from '../../src/types'
 import { useAgentsStore } from '../../src/stores/agents'
+import { useEventsStore } from '../../src/stores/events'
 import { useProjectsStore } from '../../src/stores/projects'
 
 function jsonResponse(status: number, payload: unknown): Response {
@@ -249,5 +250,21 @@ describe('mobile project page status filter', () => {
     await nextTick()
     expect(rowIds(wrapper, 'issue-row')).toEqual(['iss_open', 'iss_accepting'])
     expect(fetchMock.mock.calls.some(([, init]) => Boolean(init?.method && init.method !== 'GET'))).toBe(false)
+  })
+})
+
+describe('project page reconnect refresh', () => {
+  it('reloads the open project and its knowledge tree when resyncEpoch advances', async () => {
+    const { fetchMock } = await mountPage(DesktopProjectPage, ALL_ISSUES)
+    const projectsStore = useProjectsStore()
+    const loadProject = vi.spyOn(projectsStore, 'loadProject').mockResolvedValue(projectsStore.details.proj_1)
+    fetchMock.mockClear()
+
+    useEventsStore().resyncEpoch += 1
+    await nextTick()
+    await flushPromises()
+
+    expect(loadProject).toHaveBeenCalledWith('proj_1', true)
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/projects/proj_1/knowledge/tree'))).toBe(true)
   })
 })
