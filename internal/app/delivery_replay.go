@@ -291,13 +291,11 @@ func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, class de
 		// per-agent delivery lock is held by every failDeliveryRow caller.
 		a.advanceResolvedWatermarkLocked(ctx, row.AgentID, row.RoomID)
 	}
-	if row.NoticeSnapshot != "" {
-		// The notice snapshot's side effects were never applied (delivery
-		// failed/abandoned). Do not silently lose the notice: an idle agent
-		// gets a fresh check (the pending notice rows/rooms are still
-		// unnotified); non-idle agents are retried by their idle hooks.
-		a.scheduleNoticeCheck(ctx, row.AgentID)
-	}
+	// Terminal/abandoned notice rows must NOT immediately schedule a fresh
+	// notice check: the agent is still idle and the same terminal failure would
+	// rebuild a new snapshot row every window (1Hz failure loop). The pending
+	// notice rows/rooms remain unnotified; a later external trigger (idle
+	// transition, start/turn end, new room message) or notice_list can retry.
 }
 
 // deliveryErrorTerminal classifies a send error. Transport-class errors

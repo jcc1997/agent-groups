@@ -776,7 +776,25 @@ func TestT3bNoticeTransportFailureReplayResendsSnapshot(t *testing.T) {
 	}
 }
 
-func TestT3bNoticeAbandonedReschedulesForIdlePush(t *testing.T) {
+func t3bAppSystemDeliveryRows(t *testing.T, env *appEnv, agentID string) []shared.Delivery {
+	t.Helper()
+	ctx := context.Background()
+	out := []shared.Delivery{}
+	for _, status := range []string{shared.DeliveryPending, shared.DeliveryDispatched, shared.DeliveryApplied, shared.DeliveryFailed} {
+		rows, err := env.store.ListDeliveriesByStatus(ctx, status, 100)
+		if err != nil {
+			t.Fatalf("list deliveries %s: %v", status, err)
+		}
+		for _, row := range rows {
+			if row.AgentID == agentID && row.RoomID == "system" {
+				out = append(out, row)
+			}
+		}
+	}
+	return out
+}
+
+func TestT3bNoticeAbandonedWaitsForExternalTrigger(t *testing.T) {
 	env := t3bNewNoticeDeliveryEnv(t)
 	ctx := context.Background()
 	leaderID, _, roomID := env.createLeader("Leader")
@@ -787,15 +805,29 @@ func TestT3bNoticeAbandonedReschedulesForIdlePush(t *testing.T) {
 	env.app.dispatcher.enqueueNotices(secID)
 	row := t3bAppWaitPendingSystemRow(t, env, secID)
 
-	// Simulate the pending row being abandoned without ever applying: the
-	// notice side effects were not recorded and the agent is idle, so the
-	// failure hook must schedule a fresh notice check (no silent loss).
+	// Simulate the pending row being abandoned without ever applying: it must
+	// NOT immediately rebuild a fresh notice row in a 1Hz loop. The notice
+	// state stays unnotified until an external trigger arrives.
 	unlock := env.app.lockAgentDelivery(secID)
 	env.app.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "transport budget exhausted", false)
 	unlock()
 	env.rt.setSendErr(nil)
+	time.Sleep(140 * time.Millisecond)
+	if sends := env.rt.sendsFor(secID); len(sends) != 0 {
+		t.Fatalf("abandoned notice row rescheduled without external trigger: %+v", sends)
+	}
+	rows := t3bAppSystemDeliveryRows(t, env, secID)
+	if len(rows) != 1 || rows[0].Status != shared.DeliveryFailed || rows[0].NoticeSnapshot == "" {
+		t.Fatalf("system rows after abandoned quiet window = %+v, want single failed snapshot row", rows)
+	}
+	if pending, err := env.store.PendingNotices(ctx, secID); err != nil || len(pending) != 1 {
+		t.Fatalf("pending notices after abandon = %d err=%v, want 1", len(pending), err)
+	}
+
+	// An external idle trigger retries and succeeds now that transport is back.
+	env.rt.events <- runtime.Event{Type: runtime.EventStatus, AgentID: secID, Status: shared.AgentIdle}
 	wantText := "unread - 1\n- Leader (1): room aban…\nsystem - 1\n- system abandoned"
-	waitUntil(t, "fresh notice push after abandoned notice row", func() bool {
+	waitUntil(t, "notice push after external trigger", func() bool {
 		for _, s := range env.rt.sendsFor(secID) {
 			if s.text == wantText {
 				return true
@@ -804,10 +836,76 @@ func TestT3bNoticeAbandonedReschedulesForIdlePush(t *testing.T) {
 		return false
 	})
 	if pending, err := env.store.PendingNotices(ctx, secID); err != nil || len(pending) != 0 {
-		t.Fatalf("pending notices after rescheduled push = %d err=%v, want 0", len(pending), err)
+		t.Fatalf("pending notices after external push = %d err=%v, want 0", len(pending), err)
 	}
 	if cur, _ := env.store.CursorGet(ctx, secID, noticeScope(roomID)); cur != 1 {
-		t.Fatalf("notified_seq after rescheduled push = %d, want 1", cur)
+		t.Fatalf("notified_seq after external push = %d, want 1", cur)
+	}
+}
+
+func TestT3bNoticeTerminalErrorAttemptsOncePerExternalTrigger(t *testing.T) {
+	env := t3bNewNoticeDeliveryEnv(t)
+	ctx := context.Background()
+	leaderID, _, roomID := env.createLeader("Leader")
+	secID, _ := env.seedCoS()
+	t3bAppSeedNoticeUnread(t, env, leaderID, roomID, secID, "not_t3b_terminal", "system terminal", "room terminal")
+
+	// Idle + terminal send error: exactly one attempt in the first window, then
+	// no new snapshot row every window.
+	env.rt.setSendErr(shared.NewError(shared.CodeRuntimeUnavailable, "runtime unavailable"))
+	env.app.dispatcher.enqueueNotices(secID)
+	waitUntil(t, "first terminal notice failure", func() bool {
+		return env.rt.attemptsFor(secID) == 1 && len(t3bAppSystemDeliveryRows(t, env, secID)) == 1
+	})
+	time.Sleep(160 * time.Millisecond)
+	rows := t3bAppSystemDeliveryRows(t, env, secID)
+	if len(rows) != 1 || rows[0].Status != shared.DeliveryFailed {
+		t.Fatalf("terminal failure looped: system rows = %+v, want 1 failed row", rows)
+	}
+	if attempts := env.rt.attemptsFor(secID); attempts != 1 {
+		t.Fatalf("terminal failure attempts = %d, want 1", attempts)
+	}
+	if sends := env.rt.sendsFor(secID); len(sends) != 0 {
+		t.Fatalf("terminal failure sends = %+v, want none", sends)
+	}
+	if env.app.dispatcher.pendingCount() != 0 {
+		t.Fatalf("terminal failure left notice batches queued")
+	}
+	if pending, err := env.store.PendingNotices(ctx, secID); err != nil || len(pending) != 1 {
+		t.Fatalf("pending notices after terminal failure = %d err=%v, want 1", len(pending), err)
+	}
+	if cur, _ := env.store.CursorGet(ctx, secID, noticeScope(roomID)); cur != 0 {
+		t.Fatalf("notified_seq after terminal failure = %d, want 0", cur)
+	}
+
+	// External trigger retries once; if the error persists it still makes
+	// exactly one new attempt (no loop).
+	env.rt.events <- runtime.Event{Type: runtime.EventStatus, AgentID: secID, Status: shared.AgentIdle}
+	waitUntil(t, "second terminal attempt after external trigger", func() bool {
+		return env.rt.attemptsFor(secID) == 2 && len(t3bAppSystemDeliveryRows(t, env, secID)) == 2
+	})
+	time.Sleep(140 * time.Millisecond)
+	if attempts := env.rt.attemptsFor(secID); attempts != 2 {
+		t.Fatalf("terminal failure looped after external trigger: attempts = %d, want 2", attempts)
+	}
+
+	// Runtime recovers; another external trigger pushes successfully.
+	env.rt.setSendErr(nil)
+	env.rt.events <- runtime.Event{Type: runtime.EventStatus, AgentID: secID, Status: shared.AgentIdle}
+	wantText := "unread - 1\n- Leader (1): room term…\nsystem - 1\n- system terminal"
+	waitUntil(t, "notice push after terminal recovery", func() bool {
+		for _, s := range env.rt.sendsFor(secID) {
+			if s.text == wantText {
+				return true
+			}
+		}
+		return false
+	})
+	if pending, err := env.store.PendingNotices(ctx, secID); err != nil || len(pending) != 0 {
+		t.Fatalf("pending notices after recovery = %d err=%v, want 0", len(pending), err)
+	}
+	if cur, _ := env.store.CursorGet(ctx, secID, noticeScope(roomID)); cur != 1 {
+		t.Fatalf("notified_seq after recovery = %d, want 1", cur)
 	}
 }
 

@@ -498,13 +498,12 @@ func (a *App) pushNoticeIfIdleLocked(ctx context.Context, agentID string) {
 	// replay unrelated pending room rows here: idle notice checks must not
 	// change room delivery retry counts.
 	if a.hasPendingNoticeSystemRow(ctx, agentID) {
-		if a.replayPendingForAgentLocked(ctx, agentID) {
-			return
-		}
-		if agent, found, err := a.store.GetAgent(ctx, agentID); err != nil || !found ||
-			agent.Status != shared.AgentIdle || a.hasInflight(agentID) {
-			return
-		}
+		// Replay the existing snapshot row and stop here whether it succeeds
+		// (snapshot applied) or fails (terminal/abandoned). Never rebuild a new
+		// notice row in the same flush after a notice-row attempt, or a terminal
+		// error would immediately create another row; external triggers retry.
+		a.replayPendingForAgentLocked(ctx, agentID)
+		return
 	}
 	built, err := a.buildNotice(ctx, agentID)
 	if err != nil {
