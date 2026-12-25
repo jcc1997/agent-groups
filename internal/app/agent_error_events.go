@@ -98,13 +98,17 @@ func (a *App) recordRecoveryFailure(ctx context.Context, agentID, message, code 
 	latest, ok, err := a.store.GetLatestAgentErrorEvent(ctx, agentID)
 	if err == nil && ok && latest.RecoveredAt == "" {
 		kind := classifyLastErrorKind(code)
-		if latest.Kind != kind || latest.Code != code || latest.Message != message {
-			latest.Kind = kind
-			latest.Code = code
-			latest.Message = message
-			if uerr := a.store.UpdateAgentErrorEvent(ctx, latest); uerr != nil {
-				a.log.Warn("update agent error event failed", "agentId", agentID, "eventId", latest.ID, "error", uerr)
-			}
+		latest.Kind = kind
+		latest.Code = code
+		latest.Message = message
+		latest.At = nowString()
+		if agent, found, aerr := a.store.GetAgent(ctx, agentID); aerr == nil && found {
+			latest.Runtime = agent.Runtime
+			latest.Model = agent.Model
+			latest.NodeID = agent.NodeID
+		}
+		if uerr := a.store.UpdateAgentErrorEvent(ctx, latest); uerr != nil {
+			a.log.Warn("update agent error event failed", "agentId", agentID, "eventId", latest.ID, "error", uerr)
 		}
 		return
 	}

@@ -167,6 +167,8 @@ func (a *App) RetryAgent(ctx context.Context, actorID, agentID string) (shared.A
 		token := lt.At + "|" + lt.Status + "|" + lt.RoomID
 		now := time.Now()
 		duplicate := false
+		var prevReminded bool
+		var prevLastRemind time.Time
 		a.turnsMu.Lock()
 		st := a.turns[agentID]
 		if st == nil {
@@ -176,6 +178,8 @@ func (a *App) RetryAgent(ctx context.Context, actorID, agentID string) (shared.A
 		if st.manualRetryFor == token {
 			duplicate = true
 		} else {
+			prevReminded = st.reminded
+			prevLastRemind = st.lastRemind
 			st.manualRetryFor = token
 			// Count this manual reminder as the reminder for the current
 			// no-reply streak so turnFinished does not immediately send a
@@ -190,7 +194,21 @@ func (a *App) RetryAgent(ctx context.Context, actorID, agentID string) (shared.A
 			})
 			return a.GetAgentDetail(ctx, agentID)
 		}
-		a.enqueueSystemReminder(agentID, unrepliedRetryText)
+		// Roll back the optimistic dedupe/reminder state if the dispatcher
+		// drops or fails to send the reminder; guarded by the token so a newer
+		// turn can never be clobbered by a late failure.
+		rollback := func() {
+			a.turnsMu.Lock()
+			defer a.turnsMu.Unlock()
+			cur := a.turns[agentID]
+			if cur == nil || cur.manualRetryFor != token {
+				return
+			}
+			cur.manualRetryFor = ""
+			cur.reminded = prevReminded
+			cur.lastRemind = prevLastRemind
+		}
+		a.enqueueSystemReminderWithRollback(agentID, unrepliedRetryText, rollback)
 		if a.hasUnresolvedErrorEpisode(ctx, agentID) {
 			a.recordRecoveryAttempt(ctx, agentID, recoveryActionRetry, recoveryResultOK, true)
 		}

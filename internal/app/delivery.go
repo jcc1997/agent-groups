@@ -21,7 +21,10 @@ type deliveryBatch struct {
 	messages   []shared.Message
 	hasNotices bool
 	system     []string // non-room platform messages (D2 §8.1 reminders)
-	timer      *time.Timer
+	// systemRollbacks runs when the corresponding queued system reminder is
+	// dropped or fails before delivery (e.g. manual unreplied retry state).
+	systemRollbacks []func()
+	timer           *time.Timer
 }
 
 // deliveryDispatcher coalesces room messages and pushes one envelope per
@@ -109,17 +112,28 @@ func (d *deliveryDispatcher) takeAgent(agentID string) *deliveryBatch {
 
 // dropAgent discards any pending (not yet flushed) batch for agentID.
 func (d *deliveryDispatcher) dropAgent(agentID string) {
-	_ = d.takeAgent(agentID)
+	if b := d.takeAgent(agentID); b != nil {
+		d.app.rollbackSystemReminders(b)
+	}
 }
 
 // enqueueSystem queues a non-room platform message (e.g. no_reply reminder).
 func (d *deliveryDispatcher) enqueueSystem(agentID, text string) {
+	d.enqueueSystemWithRollback(agentID, text, nil)
+}
+
+// enqueueSystemWithRollback queues a non-room platform message and registers a
+// callback that runs if that reminder is dropped or fails before delivery.
+func (d *deliveryDispatcher) enqueueSystemWithRollback(agentID, text string, onFailure func()) {
 	if text == "" {
 		return
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.stopped {
+		d.mu.Unlock()
+		if onFailure != nil {
+			onFailure()
+		}
 		return
 	}
 	b := d.batches[agentID]
@@ -128,7 +142,9 @@ func (d *deliveryDispatcher) enqueueSystem(agentID, text string) {
 		d.batches[agentID] = b
 	}
 	b.system = append(b.system, text)
+	b.systemRollbacks = append(b.systemRollbacks, onFailure)
 	d.scheduleLocked(b)
+	d.mu.Unlock()
 }
 
 // enqueueNotices asks for an idle inbox flush (notices are merged into delivery).
@@ -214,6 +230,7 @@ func (a *App) deliverBatch(ctx context.Context, b *deliveryBatch) {
 		if first {
 			child.hasNotices = b.hasNotices
 			child.system = b.system
+			child.systemRollbacks = b.systemRollbacks
 			first = false
 		}
 		a.deliverChunkLocked(ctx, child)
@@ -255,6 +272,7 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 				if i == 0 {
 					child.hasNotices = b.hasNotices
 					child.system = b.system
+					child.systemRollbacks = b.systemRollbacks
 				}
 				a.deliverChunkLocked(ctx, child)
 			}
@@ -288,6 +306,7 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 		siteRoomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, b.agentID)
 		if serr != nil {
 			a.log.Warn("delivery dropped: no current site", "agentId", b.agentID, "batchRoom", b.roomID)
+			a.rollbackSystemReminders(b)
 			return
 		}
 		kept := make([]shared.Message, 0, len(b.messages))
@@ -307,6 +326,7 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 		}
 		if !ok && len(kept) == 0 {
 			a.log.Warn("delivery dropped: no current site", "agentId", b.agentID, "batchRoom", b.roomID)
+			a.rollbackSystemReminders(b)
 			return
 		}
 		if len(kept) != len(b.messages) {
@@ -385,6 +405,7 @@ func (a *App) deliverSystemLocked(ctx context.Context, b *deliveryBatch) {
 				"agentId": b.agentID, "roomId": "system", "messages": 0,
 				"error": errText,
 			})
+			a.rollbackSystemReminders(b)
 			return
 		}
 	}
@@ -394,6 +415,7 @@ func (a *App) deliverSystemLocked(ctx context.Context, b *deliveryBatch) {
 			a.notePendingDelivery(b.agentID)
 		}
 		a.log.Info("system reminder dropped: older pending delivery exists", "agentId", b.agentID)
+		a.rollbackSystemReminders(b)
 		return
 	}
 	now := nowString()
@@ -403,6 +425,7 @@ func (a *App) deliverSystemLocked(ctx context.Context, b *deliveryBatch) {
 	stored, ierr := a.store.InsertDeliveryWithSeq(ctx, row)
 	if ierr != nil {
 		a.log.Warn("insert system delivery failed", "agentId", b.agentID, "error", ierr)
+		a.rollbackSystemReminders(b)
 		return
 	}
 	applied, lastErr := a.sendWithRetry(ctx, b.agentID, text, stored.ID, stored.Seq)
@@ -410,9 +433,26 @@ func (a *App) deliverSystemLocked(ctx context.Context, b *deliveryBatch) {
 		if a.deliveryErrorTerminal(ctx, b.agentID, lastErr) {
 			a.failDeliveryRow(ctx, stored, a.classifyDeliverySendError(ctx, b.agentID, lastErr), lastErr.Error(), true)
 		}
+		a.rollbackSystemReminders(b)
 		return
 	}
 	_ = a.store.FinalizeDelivery(ctx, stored.ID, shared.DeliveryApplied, string(applied), "")
+	b.systemRollbacks = nil
+}
+
+// rollbackSystemReminders runs the failure callbacks of any queued system
+// reminders in b and clears them so a retry/drain cannot invoke them twice.
+func (a *App) rollbackSystemReminders(b *deliveryBatch) {
+	if b == nil || len(b.systemRollbacks) == 0 {
+		return
+	}
+	callbacks := b.systemRollbacks
+	b.systemRollbacks = nil
+	for _, fn := range callbacks {
+		if fn != nil {
+			fn()
+		}
+	}
 }
 
 // pendingCount returns the number of queued agent batches (metrics snapshot).
