@@ -264,14 +264,48 @@ func TestRefreshNodeModelsOfflineTimeoutAndRevoked(t *testing.T) {
 	}
 }
 
+// TestRefreshNodeModelsRejectsInvalidAckCapabilities drives real frames
+// through the broker: valid JSON that is not an object (string/null/array/
+// number) must be rejected before it can overwrite the persisted snapshot.
 func TestRefreshNodeModelsRejectsInvalidAckCapabilities(t *testing.T) {
 	env, node, _, control := newModelsNodeHarness(t, modelsRefreshEnabledCaps)
-	// An ack whose capabilities cannot be JSON-encoded never reaches the hub
-	// (the harness marshal drops the payload), so the broker rejects it at the
-	// bounded ack timeout; shorten the seam to keep the test fast.
-	env.app.broker.modelsRefreshAckTimeout = 100 * time.Millisecond
-	control.replies = []nodewire.Ack{{Capabilities: json.RawMessage("{not-json")}}
-	if _, err := env.app.RefreshNodeModels(context.Background(), node.ID, ""); err == nil {
-		t.Fatal("invalid ack capabilities = nil error")
+	ctx := context.Background()
+	for _, rawCaps := range []string{`"garbage"`, `null`, `[]`, `42`} {
+		control.replies = append(control.replies, nodewire.Ack{Capabilities: json.RawMessage(rawCaps)})
+		if _, err := env.app.RefreshNodeModels(ctx, node.ID, ""); err == nil {
+			t.Fatalf("non-object ack capabilities %s = nil error, want error", rawCaps)
+		} else if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeInternal {
+			t.Fatalf("non-object ack capabilities %s error = %v, want INTERNAL", rawCaps, err)
+		}
+		stored, found, err := env.store.GetNode(ctx, node.ID)
+		if err != nil || !found {
+			t.Fatalf("GetNode after %s: found=%v err=%v", rawCaps, found, err)
+		}
+		if string(stored.Capabilities) != modelsRefreshEnabledCaps {
+			t.Fatalf("non-object ack capabilities %s were persisted: %s", rawCaps, stored.Capabilities)
+		}
+	}
+}
+
+// modelsWriteFailConn fails every outbound send, simulating a connection that
+// breaks while the Hub writes the refresh command.
+type modelsWriteFailConn struct{ err error }
+
+func (c modelsWriteFailConn) Send(context.Context, nodewire.Frame) error { return c.err }
+func (c modelsWriteFailConn) Close()                                     {}
+
+func TestRefreshNodeModelsWriteFailureIsRetryableOffline(t *testing.T) {
+	env, node, _, _ := newModelsNodeHarness(t, modelsRefreshEnabledCaps)
+	failConn := modelsWriteFailConn{err: errors.New("write: broken pipe")}
+	env.app.RegisterNodeConnection(node.ID, failConn)
+	t.Cleanup(func() { env.app.UnregisterNodeConnection(node.ID, failConn) })
+
+	_, err := env.app.RefreshNodeModels(context.Background(), node.ID, "")
+	if err == nil {
+		t.Fatal("write failure refresh = nil error, want NODE_OFFLINE")
+	}
+	se, ok := shared.AsError(err)
+	if !ok || se.Code != shared.CodeNodeOffline || !se.Retryable || shared.HTTPStatus(se.Code) != 503 {
+		t.Fatalf("write failure error = %v, want NODE_OFFLINE/503 retryable", err)
 	}
 }

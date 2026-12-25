@@ -57,10 +57,15 @@ func (a *App) RefreshNodeModels(ctx context.Context, nodeID, runtimeName string)
 			}
 			return shared.Node{}, se
 		}
-		return shared.Node{}, internal(err)
+		// A raw connection write error means the node dropped while we were
+		// sending the refresh frame: treat it as offline (retryable 503), not
+		// an opaque INTERNAL 500.
+		return shared.Node{}, shared.NewError(shared.CodeNodeOffline,
+			"node "+node.Name+" connection failed before acknowledgement: "+err.Error()).
+			WithHint("wait for the node to reconnect").WithRetryable()
 	}
 	if len(ack.Capabilities) > 0 {
-		if !json.Valid(ack.Capabilities) {
+		if !isNodeCapabilitiesObject(ack.Capabilities) {
 			return shared.Node{}, internal(errBadNodeCapabilities)
 		}
 		if err := a.store.UpdateNodeHeartbeat(ctx, node.ID, node.Version, node.Platform, node.Arch,
@@ -87,3 +92,15 @@ func nodeSupportsModelsRefresh(node shared.Node) bool {
 }
 
 var errBadNodeCapabilities = shared.InternalErr("node returned invalid capabilities")
+
+// isNodeCapabilitiesObject reports whether raw is a JSON object (not a
+// string, null, array or scalar), so malformed acks never overwrite the
+// persisted capabilities snapshot.
+func isNodeCapabilitiesObject(raw json.RawMessage) bool {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed[0] != '{' {
+		return false
+	}
+	var obj map[string]json.RawMessage
+	return json.Unmarshal([]byte(trimmed), &obj) == nil
+}

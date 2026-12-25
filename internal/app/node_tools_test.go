@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -137,5 +138,114 @@ func TestNodeListReportsOnlineOfflineAndRuntimeModels(t *testing.T) {
 	// Sanity: the result is ordinary JSON (no nil slices, no raw capabilities).
 	if _, err := json.Marshal(result); err != nil {
 		t.Fatalf("node_list result is not JSON-encodable: %v", err)
+	}
+}
+
+// TestNodeListStaysInlineForRealisticModelCatalog proves node_list is not
+// truncated by the generic 1KB / 100-line inline caps: three machines each
+// with 25 OpenCode models exceed both limits but every node and model must
+// reach the agent intact.
+func TestNodeListStaysInlineForRealisticModelCatalog(t *testing.T) {
+	env := newNodeModeEnv(t)
+	const modelsPerNode = 25
+	nodeIDs := make([]string, 0, 3)
+	for n := 0; n < 3; n++ {
+		models := make([]string, 0, modelsPerNode)
+		for i := 0; i < modelsPerNode; i++ {
+			models = append(models, fmt.Sprintf("opencode-go/model-%02d", i))
+		}
+		caps, err := json.Marshal(map[string]any{
+			"runtimes": []any{
+				map[string]any{"id": "opencode", "version": "0.2.0", "models": models,
+					"modelsSource": "probe", "modelsStatus": "ok"},
+				map[string]any{"id": "claude", "version": "2.1.0", "models": []string{"sonnet", "opus", "haiku"},
+					"modelsSource": "catalog", "modelsStatus": "ok"},
+			},
+			"modelsRefresh": true,
+		})
+		if err != nil {
+			t.Fatalf("marshal capabilities: %v", err)
+		}
+		node := addTestNode(t, env, fmt.Sprintf("machine-%d", n), string(caps), nil)
+		nodeIDs = append(nodeIDs, node.ID)
+	}
+
+	result, toolErr := env.callTool("agent-node-list-big", "node_list", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("node_list returned error: %+v", toolErr)
+	}
+	out, ok := result.(map[string]any)
+	if !ok {
+		t.Fatalf("node_list result = %T %v, want object", result, result)
+	}
+	if _, truncated := out["truncated"]; truncated {
+		t.Fatalf("node_list was truncated instead of staying inline: %v", out)
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatalf("marshal node_list result: %v", err)
+	}
+	if len(raw) <= maxInlineBytes {
+		t.Fatalf("fixture = %d bytes, want > generic inline cap %d", len(raw), maxInlineBytes)
+	}
+	if lines := toolResultLines(result, raw); lines <= maxInlineLines {
+		t.Fatalf("fixture pretty-prints to %d lines, want > generic cap %d", lines, maxInlineLines)
+	}
+
+	nodes, _ := out["nodes"].([]any)
+	if len(nodes) != len(nodeIDs) {
+		t.Fatalf("node_list returned %d nodes, want %d", len(nodes), len(nodeIDs))
+	}
+	byID := map[string]map[string]any{}
+	for _, rawNode := range nodes {
+		item, ok := rawNode.(map[string]any)
+		if !ok {
+			t.Fatalf("node entry = %T, want object", rawNode)
+		}
+		id, _ := item["id"].(string)
+		byID[id] = item
+	}
+	for _, id := range nodeIDs {
+		item, ok := byID[id]
+		if !ok {
+			t.Fatalf("node %s missing from node_list result: %v", id, out)
+		}
+		runtimes, _ := item["runtimes"].([]any)
+		if len(runtimes) != 2 {
+			t.Fatalf("node %s runtimes = %v, want 2", id, runtimes)
+		}
+		oc := runtimes[0].(map[string]any)
+		models, _ := oc["models"].([]any)
+		if len(models) != modelsPerNode {
+			t.Fatalf("node %s opencode models = %d, want %d complete", id, len(models), modelsPerNode)
+		}
+		if models[0] != "opencode-go/model-00" || models[modelsPerNode-1] != fmt.Sprintf("opencode-go/model-%02d", modelsPerNode-1) {
+			t.Fatalf("node %s opencode models first/last = %v/%v", id, models[0], models[modelsPerNode-1])
+		}
+	}
+}
+
+// TestNodeListExcludesRevokedNodes pins that revoked machines are not offered
+// as placement/model choices even though they still carry old capabilities.
+func TestNodeListExcludesRevokedNodes(t *testing.T) {
+	env := newNodeModeEnv(t)
+	ctx := context.Background()
+	active := addTestNode(t, env, "active-node", `{"runtimes":[{"id":"claude","models":["sonnet"],"modelsStatus":"ok"}]}`, nil)
+	revoked := addTestNode(t, env, "revoked-node", `{"runtimes":[{"id":"claude","models":["opus"],"modelsStatus":"ok"}]}`, nil)
+	if err := env.app.RevokeNode(ctx, revoked.ID); err != nil {
+		t.Fatalf("revoke node: %v", err)
+	}
+
+	result, toolErr := env.callTool("agent-node-list-revoked", "node_list", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("node_list returned error: %+v", toolErr)
+	}
+	out := result.(map[string]any)
+	nodes, _ := out["nodes"].([]any)
+	if len(nodes) != 1 {
+		t.Fatalf("node_list returned %d nodes, want only the active node: %v", len(nodes), nodes)
+	}
+	if got := nodes[0].(map[string]any)["id"]; got != active.ID {
+		t.Fatalf("node_list[0] = %v, want active node %s", got, active.ID)
 	}
 }

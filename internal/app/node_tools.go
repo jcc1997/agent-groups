@@ -11,7 +11,7 @@ import (
 // registerNodeTools registers the machine/model discovery surface (PRD 4.4).
 // The tool table has no role filtering yet, so every agent sees node_list.
 func registerNodeTools() {
-	registerTool("node_list", "列出所有机器（Node）：id、名字、是否在线，以及每台机器上各 Runtime 的模型（models、modelsStatus、modelsError 如有）。CoS 开工时用它挑机器、Runtime 和模型；没有能力信息的老节点返回空模型列表和 unknown 状态。", `{
+	registerTool("node_list", "列出所有机器（Node）：id、名字、是否在线，以及每台机器上各 Runtime 的模型（models、modelsStatus、modelsError 如有）。CoS 开工时用它挑机器、Runtime 和模型；没有能力信息的老节点返回空模型列表和 unknown 状态；已撤销的机器不列出。", `{
 		"type":"object","properties":{},"additionalProperties":false}`, toolNodeList)
 }
 
@@ -79,6 +79,11 @@ func toolNodeList(ctx context.Context, a *App, _ string, _ json.RawMessage) (any
 	}
 	items := make([]nodeListItem, 0, len(nodes))
 	for _, node := range nodes {
+		// Revoked machines are terminal (token invalid, agents stopped); they
+		// must not be offered as placement/model choices.
+		if node.RevokedAt != "" {
+			continue
+		}
 		items = append(items, nodeListItem{
 			ID:       node.ID,
 			Name:     node.Name,
