@@ -336,7 +336,7 @@ test_list_does_not_source_state() {
     printf 'IMAGE=ag-preview:crafted\n'
     printf 'SCRIPT=start`touch %s`\n' "$T/marker-list-script"
     printf 'REF=feat/pwn$(touch %s)\n' "$T/marker-list-ref"
-    printf 'TOKEN=agb_preview_demo\n'
+    printf 'TOKEN=agb_crafted_state_token\n'
     printf 'PUBLIC_URL=https://preview.invalid:9001\n'
     printf 'CREATED_AT=2026-12-20T00:00:00Z\n'
   } > "$state"
@@ -356,7 +356,7 @@ test_list_does_not_source_state() {
     printf "CONTAINER=ag-preview-x'; touch %s; #\n" "$T/marker-list-container"
     printf 'IMAGE=ag-preview:crafted-bad\n'
     printf 'SCRIPT=start\n'
-    printf 'TOKEN=agb_preview_demo\n'
+    printf 'TOKEN=agb_crafted_state_token\n'
     printf 'PUBLIC_URL=https://preview.invalid:9004\n'
     printf 'CREATED_AT=2026-12-20T00:00:00Z\n'
   } > "$bad_state"
@@ -380,7 +380,7 @@ test_state_backed_docker_fields_are_validated() {
     printf "CONTAINER=ag-preview-x'; touch %s; #\n" "$T/marker-down-container"
     printf 'IMAGE=ag-preview:x\n'
     printf 'SCRIPT=start\n'
-    printf 'TOKEN=agb_preview_demo\n'
+    printf 'TOKEN=agb_crafted_state_token\n'
     printf 'PUBLIC_URL=https://preview.invalid:9002\n'
     printf 'CREATED_AT=2026-12-20T00:00:00Z\n'
   } > "$state"
@@ -399,7 +399,7 @@ test_state_backed_docker_fields_are_validated() {
     printf 'CONTAINER=ag-preview-y\n'
     printf "IMAGE=ag-preview:y'; touch %s; #\n" "$T/marker-down-image"
     printf 'SCRIPT=start\n'
-    printf 'TOKEN=agb_preview_demo\n'
+    printf 'TOKEN=agb_crafted_state_token\n'
     printf 'PUBLIC_URL=https://preview.invalid:9003\n'
     printf 'CREATED_AT=2026-12-20T00:00:00Z\n'
   } > "$state"
@@ -412,7 +412,7 @@ test_state_backed_docker_fields_are_validated() {
 test_token_output_is_not_executed_or_persisted() {
   reset_remote tokeninj
   marker="$T/marker-token"
-  export FAKE_DOCKER_FORCE_TOKEN="agb_preview_\$(id>$marker)"
+  export FAKE_DOCKER_FORCE_TOKEN="agb_crafted_\$(id>$marker)"
   if "$PREVIEW" up --pr "$SHA" --name tok \
       > "$T/tok.out" 2> "$T/tok.err"; then
     fail "up accepted a token with shell metacharacters"
