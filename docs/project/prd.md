@@ -283,16 +283,16 @@ Hub、Node、Agent 三层现在就是这样分的〔沿用〕。要改的是 Hub
 
 ```mermaid
 flowchart LR
-  A["一个业务动作<br/>例如 退回 Frame"] --> B["在一次保存里写好<br/>新状态、改动记录、待发通知"]
+  A["一个业务动作<br/>例如 批准 Handback"] --> B["在一次保存里写好<br/>新状态、改动记录、待发通知"]
   B --> C["叫醒该知道的 Agent"]
   B --> D["刷新页面"]
 ```
 
 现在是每个功能自己决定发不发，结果派了 task 对方不知道，issue 变了页面不刷新。统一之后，新功能不用再各写一遍，Hub 中途重启也不会漏发。
 
-**3. 一切交接都在房间里说。** 派活、交 Frame、Handback、验收，都是往房间里发一条带卡片的消息，状态跟着卡片变。对话是主线，issue 和 task 的状态是对话的结果。见 4.4。
+**3. 一切交接都在房间里说。** 派活、看 Frame、Handback、验收都是对话。大多数只是文字加链接；要对方点头的，带一张请求卡片，批了 Hub 就去改状态。见 4.4。
 
-**4. 能力在 Hub，做法在 Playbook 和 skill。** Hub 不强制先后，比如 Frame 没通过也能派 task，但页面上看得出来。**没有它核心流程就走不通的，才做进 Hub；其余先用 skill 约束，实际用下来管不住，再考虑做成功能。** 见 4.14。
+**4. 能力在 Hub，做法在 Playbook 和 skill。** Hub 不强制先后，比如 CoS 还没看 Frame，Leader 也能派 task，由 skill 要求它先等。**没有它核心流程就走不通的，才做进 Hub；其余先用 skill 约束，实际用下来管不住，再考虑做成功能。** 见 4.14。
 
 ## 4.2 Track
 
@@ -355,14 +355,14 @@ flowchart TB
 | 模块 | 职责 | 主要数据 | 现状和改法 |
 |---|---|---|---|
 | **项目** | 项目是什么、在哪里干活 | 名字、目标、位置（repo，或某台机器上的目录） | 〔改造〕现在只是一条记录，不知道代码在哪 |
-| **issue** | 一件事从提出到完成，包括 Frame、验收和 Proposal | issue 和它的状态；Frame、验收、Proposal 是消息里的卡片 | issue〔改造〕自现在的需求；卡片〔新增〕。旧的验收卡、验收页〔删除〕 |
-| **task** | 一份活从派出到接受，包括 Brief 和 Handback | task 和它的状态；Brief、Handback 是消息里的卡片 | task〔改造〕，现在能记录但派了不通知；卡片〔新增〕 |
+| **issue** | 一件事从提出到完成，包括 Frame、验收和 Proposal | issue、它的状态和 Frame | 〔改造〕自现在的需求。旧的验收卡、验收页〔删除〕 |
+| **task** | 一份活从派出到接受，包括 Brief 和 Handback | task、它的状态和 Brief | 〔改造〕现在能记录，但派了不通知 |
 
 ### 沟通 Track
 
 | 模块 | 职责 | 主要数据 | 现状和改法 |
 |---|---|---|---|
-| **房间** | 团队说话的地方，只有两种：**Leader 房间**（CoS 和 Leader）、**团队房间**（Leader 和它的 Niuma） | 房间；消息，内容是数组，可以带卡片；是谁说的 | 〔改造〕消息从只能一种内容改成内容数组；Boss 现在看不到团队房间，要放开；会议房、验收房〔删除〕 |
+| **房间** | 团队说话的地方，只有两种：**Leader 房间**（CoS 和 Leader）、**团队房间**（Leader 和它的 Niuma） | 房间；消息，内容是数组，可以带链接和请求；是谁说的 | 〔改造〕消息从只能一种内容改成内容数组；Boss 现在看不到团队房间，要放开；会议房、验收房〔删除〕 |
 | **通知与投递** | site 房间的消息直接送到，其他房间的未读在对方空闲时发 notice，叫醒休眠的 Agent | site、已读位置、投递记录、系统通知 | 〔改造〕site 和投递沿用；CoS 的 site 固定，其他房间的未读加上 notice，见 4.4 |
 
 ### 文档和知识 Track
@@ -399,7 +399,7 @@ flowchart TB
 |---|---|---|
 | **Secretary** | 后端约 50 个文件提到它 | CoS |
 | **会议** | 后端约 900 行，加 3 套页面 | 在房间里直接说 |
-| **验收卡和验收页** | 后端约 2000 行，加 1 个页面 | issue 上的验收 |
+| **验收卡和验收页** | 后端约 2000 行，加 1 个页面 | 房间里的 Final Rollup 请求 |
 | **审批卡** | 只有 Leader 能发 | 直接在房间里问 |
 
 这些和现有代码缠得比较紧，不能一删了之，所以**先让新的跑起来，再拆旧的**。
@@ -419,10 +419,10 @@ flowchart TB
 | 翻到某一页给 Boss 看，见 4.9 | `page_router` | CoS Chat | 新增 |
 | 建项目、改项目 | `project_create` `project_update` | 项目 | 改造，加上位置 |
 | 写 Playbook | `playbook_update` | Playbook | 新增 |
-| 建 issue、改 issue、取消 | `issue_create` `issue_update` `issue_cancel` | issue | 改造自 `requirement_*` |
+| 建 issue、改 issue、交给谁、取消 | `issue_create` `issue_update` | issue | 改造自 `requirement_*` |
 | 创建、启停 Agent，换模型 | `agent_create` 等 | Agent 管理 | 沿用 |
 | 看有哪些机器和模型 | `node_list` | Node | 新增 |
-| 和 Leader 说话、派 issue、看 Frame、验收、决定 Proposal | `room_read` `room_say`，带 `issue` 或 `decision` 卡片 | 房间 | 改造 |
+| 和 Leader 说话、批准 Final Rollup 和 Proposal | `room_read` `room_say` | 房间 | 改造 |
 | 改 skill，包括自己的 | `skill_update` 等 | skill 和提示词 | 沿用 |
 | 看代码、跑检查 | 自己的 shell | Runtime 驱动 | 改造，现在默认权限较低 |
 
@@ -431,16 +431,17 @@ flowchart TB
 | 做什么 | 工具 | 模块 | |
 |---|---|---|---|
 | 创建、停止 Niuma | `worker_spawn` `worker_stop` | Agent 管理 | 沿用 |
-| 加 task、改 task | `task_create` `task_update` | task | 沿用 |
-| 和 CoS 说话：交 Frame、请验收、提 Proposal、汇报、提问 | `room_say`，带 `frame`、`acceptance` 或 `proposal` 卡片 | 房间 | 改造 |
-| 和 Niuma 说话：派 task、接受或退回 Handback | `room_say`，带 `task` 或 `decision` 卡片 | 房间 | 改造 |
+| 建 task、写 Brief、交给谁 | `task_create` `task_update` | task | 改造，加上 Brief |
+| 写 Frame | `issue_update`，只能改自己负责的 issue 的 Frame | issue | 改造 |
+| 和 CoS 说话，发 Final Rollup 和 Proposal 请求 | `room_say` | 房间 | 改造 |
+| 和 Niuma 说话，批准 Handback | `room_say` | 房间 | 改造 |
 
 ### Niuma 的工具
 
 | 做什么 | 工具 | 模块 | |
 |---|---|---|---|
 | 记进展 | `task_note` | task | 沿用 |
-| 交 Handback、说卡住了、提问 | `room_say`，带 `handback` 或 `blocked` 卡片 | 房间 | 改造 |
+| 和 Leader 说话，发 Handback 请求 | `room_say` | 房间 | 改造 |
 
 ### 大家都有的
 
@@ -453,7 +454,7 @@ flowchart TB
 | 和 CoS 聊 | 新增 |
 | 看所有项目、issue、task、房间，按条件筛选 | 改造，团队房间现在看不到 |
 | 新建和修改项目、issue、Playbook | 新增，现在只能取消和重新打开 |
-| 通过或退回 Frame 和验收 | 新增，平时由 CoS 做 |
+| 批准 Handback、Final Rollup、Proposal | 新增，平时由 CoS 和 Leader 做 |
 | 在任何房间说话 | 改造 |
 | 管理机器、Agent、skill、设置 | 沿用，界面重做 |
 
@@ -469,7 +470,7 @@ CoS、Leader、Niuma 用**同一套机制**，沿用现有的 site 概念。
 
 ```mermaid
 flowchart TB
-  M["某个房间来了新消息或卡片"] --> S{"这个房间是你的 site？"}
+  M["某个房间来了新消息"] --> S{"这个房间是你的 site？"}
   S -->|是| D["全文直接送到你的会话"]
   S -->|不是| U["变成这个房间的未读"]
   U --> I{"你空闲吗？"}
@@ -505,52 +506,49 @@ flowchart TB
 |---|---|---|
 | `inbox` | 所有有未读的房间：谁、几条、最新一句、哪个 issue、是不是在等你回复 | 新增，把 `notice_list` 并进来 |
 | `room_read` | 默认给出未读的，看过就算已读；也能往前翻。不改变 site | 改造 |
-| `room_say` | 说话，可以 @ 人，可以标「等回复」。CoS 说完 site 不变，Leader 说完就到了那个房间 | 改造 |
+| `room_say` | 说话，可以带链接和请求，可以 @ 人，可以标「等回复」。CoS 说完 site 不变，Leader 说完就到了那个房间 | 改造 |
 | `room_enter` | Leader 换房间，过去后收到那里的未读 | 沿用 |
 
 **先看哪个由 Agent 自己决定**，Hub 只把等回复的排在前面。
 
-#### 消息和卡片：交接就是说话
+#### 消息：交接就是说话
 
-**所有交接都是在房间里说一句话。** 派 issue、交 Frame、派 task、Handback、验收、提 Proposal，没有各自的工具，都是 `room_say`，内容里带一张卡片。
-
-一条消息的内容是一个数组，多数时候只有文字，需要时放卡片：
+**所有交接都是在房间里说一句话。** 一条消息的内容是一个数组，多数时候只有文字，需要时放卡片：
 
 ```ts
-type MsgContent = string | Image | Ref | Card
+type MsgContent = string | Image | Link | Request
 
-room_say({
-  room: '小周的 Leader 房间',
-  issue: 11,
-  content: [
-    '断网记账的 Frame 好了，存储格式我想先定下来，你看第 2 条。',
-    { type: 'frame', issue: 11, done: [ /* 完成标准 */ ], scope: { /* … */ }, tasks: [ /* … */ ] },
-  ],
-})
+// 1. 链接：纯粹指一下是哪个东西，页面显示标题和状态，点了就打开
+type Link = { type: 'link'; url: string }
+
+// 2. 请求：要对方批，批了 Hub 就去做
+type Request = { type: 'request'; kind: 'handback' | 'final_rollup' | 'proposal'; url?: string; body: string }
 ```
 
-**Hub 收到带卡片的消息时，在一次保存里做两件事**：存下消息，并按卡片改 issue 或 task 的状态。卡片不合规矩，整条消息都发不出去，并说明原因。
+**卡片只有这两种。** 能用一句话加一个链接说清的，就不用请求。
 
-| 卡片 | 谁发给谁 | 里面有什么 | 状态怎么变 |
+| 请求 | 谁向谁 | 意思 | 批了之后 Hub 做什么 |
 |---|---|---|---|
-| `issue` | CoS → Leader | 哪个 issue | issue：待开始 → 框定中 |
-| `frame` | Leader → CoS | 完成标准、范围、task 列表、其他 | issue：框定中 → 待确认 |
-| `task` | Leader → Niuma | 哪个 task、Brief | task：待派 → 进行中 |
-| `blocked` | Niuma → Leader | 哪个 task、卡在哪、需要什么 | task：进行中 → 卡住 |
-| `handback` | Niuma → Leader | 哪个 task、逐条结果和证据、没验证的 | task：进行中 → 待检查 |
-| `acceptance` | Leader → CoS | 哪些 issue、每条标准的结果和证据 | issue：进行中 → 待验收 |
-| `proposal` | Leader → CoS | 背景、几个方案、推荐 | 等 CoS 看 |
-| `decision` | 收到卡片的人 → 发卡片的人 | 回的是哪张卡片、通过或退回、原因 | 按那张卡片往前走或退回上一步 |
+| **Handback** | Niuma → Leader | 这个 task 做完了，请确认 | task 变成完成 |
+| **Final Rollup** | Leader → CoS | 这个 issue 做完了，请验收 | issue 变成完成 |
+| **Proposal** | Leader → CoS | 建议新增一个 issue | 自动建好这个 issue |
 
-- **只有一种回应**：`frame`、`handback`、`acceptance`、`proposal` 都用同一张 `decision` 回。
-- **一条消息可以放几样东西**。比如 Leader 一次说完：接受 Handback、派下一个 task，再加一句话。
-- **卡片就是真相**。Frame 不另存一份，issue 上只记「现在用的是哪张 Frame 卡片」。重新交就是再发一张，旧的还在对话里，天然就有记录。
-- **Boss 在页面上点「通过」**，就是以 CoS 的名义在房间里发一张 `decision`。
-- **对方怎么知道**：和普通消息完全一样，按 site、未读和 notice 走。
+- **怎么批**：回复那条消息，带上通过或不通过，再说一句原因：`room_say({ reply_to, decision: 'approve', content: ['可以'] })`。现在的消息已经支持这样回应〔沿用〕。
+- **不通过时**，issue 和 task 的状态不变，对方看到原因，改好再发一次请求。
+- **Boss 也能批**：直接点卡片上的按钮，等于以 CoS 的名义回复。
+- **一条消息可以既批又派**：Leader 回「可以了，接着做这个」，后面跟一个 task 链接。
 
-**什么用卡片，什么用工具**：要交给另一个人、等对方接着办的，用卡片。只是改数据、没有对话对象的，用工具，比如建项目、写 Playbook、建 issue、创建 Agent。
+**其他交接都只是文字加链接**：
 
-现在的消息已经有 `kind` 和 `data`，也已经有 `decision` 回应卡片的做法〔改造〕：把一条消息只能是一种，改成内容数组；去掉旧的 `approval_request`、`meeting_request`、`acceptance` 三种。
+| 要说的事 | 怎么说 |
+|---|---|
+| CoS 派 issue | 「小周，先做这个，同步要靠它」+ issue 链接 |
+| Leader 写好 Frame | 「Frame 写好了，你看第 2 条」+ issue 链接 |
+| CoS 看完 Frame | 「清楚了，动手吧」，或者「第 2 条没法检查，改一下」 |
+| Leader 派 task | 「@阿牛 做这个」+ task 链接 |
+| Niuma 卡住 | 「卡在这里，需要……」，标上等回复 |
+
+**内容写在哪**：**Frame 是 issue 上的一个字段，Brief 是 task 上的一个字段**，都是一段 Markdown，格式按项目的 Playbook。消息里只放链接，不抄一遍。
 
 #### 不属于任何房间的事
 
@@ -570,11 +568,19 @@ room_say({
 1. **Boss 在 CoS Chat 说话。**
 2. **CoS 对 Leader、或 Leader 对 Niuma 说话时带了 `interrupt`**，比如「停下」「方向变了」。对方的 site 同时被拉到这个房间，也就是现有的「强制召回」。
 
-#### 不会反复吵，也不会没人管
+#### 不会死循环
 
-- 一秒内来的几条合成一条 notice。
-- 同一批未读只发一次，有新消息时再一起提。
-- 每个 Agent 有几条未读，页面上看得到。
+要防的有三种，现有代码已经解决前两种，新加的未读 notice 要按同样的办法处理：
+
+| 怎么会循环 | 怎么防 | |
+|---|---|---|
+| Agent 一轮结束没说话 → Hub 提醒 → 又没说话 → 再提醒 | 每一轮要么说话，要么调用 `no_reply`。两样都没有才提醒，**连着只提醒一次**，而且十分钟内不重复 | 〔沿用〕 |
+| 同一条通知反复送 | 送过就记下，不再送 | 〔沿用〕 |
+| **空闲 → 发未读 notice → Agent 看了没读 → 又空闲 → 又发** | Hub 记下每个房间**通知到第几条**。只有出现比它更新的消息才会再发，光是「还有未读」不发 | 〔新增〕 |
+
+- **通知到第几条**和**读到第几条**是两回事：没读也算通知过了。没读的一直留在 `inbox`，有新消息时一起提。
+- 自己说的话不算自己的未读。
+- **两个 Agent 互相客气**，「收到」「好的」来回不停：靠 skill 管，没有新内容就用 `no_reply`。这条在试跑时要专门看。
 
 #### 现有代码怎么复用
 
@@ -623,38 +629,16 @@ flowchart TB
 
 ⑭ Boss 插手可以发生在任何一步，见 4.8。
 
-**issue 的状态跟着流程走**：
+**issue 的状态很简单**，task 也一样：
 
-```mermaid
-stateDiagram-v2
-  state "待开始" as s1
-  state "框定中" as s2
-  state "待确认" as s3
-  state "进行中" as s4
-  state "待验收" as s5
-  state "完成" as s6
-  [*] --> s1
-  s1 --> s2: CoS 派出
-  s2 --> s3: Leader 交 Frame
-  s3 --> s2: CoS 退回
-  s3 --> s4: CoS 通过
-  s4 --> s3: Frame 要改
-  s4 --> s5: Leader 请验收
-  s5 --> s4: CoS 退回
-  s5 --> s6: CoS 通过
-  s6 --> s4: Boss 重新打开
-```
+| 状态 | 意思 |
+|---|---|
+| **待处理** | 建好了，还没开始 |
+| **进行中** | 有人在做 |
+| **完成** | 请求被批准 |
+| **取消** | 不做了 |
 
-| 状态 | 意思 | 在谁手上 |
-|---|---|---|
-| 待开始 | 建好了，还没派 | CoS |
-| 框定中 | 正在 Frame | Leader |
-| 待确认 | Frame 交了，等 CoS 看 | CoS |
-| 进行中 | Niuma 在干 | Leader |
-| 待验收 | 做完了，等 CoS 验收 | CoS |
-| 完成 | 验收通过 | — |
-
-被退回就回到上一步，并标出「被退回」和原因。也可以取消。完成和取消的可以归档，归档后默认不显示。
+走到哪一步，看对话和请求就知道，不用给每一步都设一个状态。完成和取消的可以归档，归档后默认不显示。
 
 **流程靠消息转**：每一步的结果都由「通知与投递」直接送到下一个人手上，并叫醒对方。没有人需要定时去看。
 
@@ -721,7 +705,7 @@ sequenceDiagram
 |---|---|---|---|
 | CoS | `project_create` | 项目 | 有了名字、目标和位置（repo 或某台机器的目录） |
 | CoS | `playbook_update` | Playbook | 一篇写好，六个词各一节。Track 那一节写明分哪几条、各负责什么 |
-| CoS | `issue_create` | issue | 首批 issue，状态**待开始** |
+| CoS | `issue_create` | issue | 首批 issue，状态**待处理** |
 | CoS | `page_router` 翻到刚建好的内容 | CoS Chat、页面框架 | Boss 边聊边看到它成形，规则见 4.9 |
 | Boss | 直接在页面上改 | 同上各模块 | 马上生效，CoS 收到「Boss 改了什么」 |
 
@@ -756,113 +740,86 @@ sequenceDiagram
   participant L as Leader
   participant R2 as 团队房间
   participant N as Niuma
-  C->>R1: ⑤ 做这个 ［issue 卡片］
+  C->>R1: ⑤ 先做这个 ＋ issue 链接
   R1-->>L: 送达
-  L->>R1: ⑥ Frame 好了 ［frame 卡片］
+  L->>R1: ⑥ Frame 写好了 ＋ issue 链接
   R1-->>C: notice
-  C->>R1: ⑦ 可以 ［decision 通过］
-  R1-->>L: 送达，task 已按 Frame 建好
-  L->>R2: ⑧ @阿牛 ［task 卡片，带 Brief］
+  C->>R1: ⑦ 清楚了，动手吧
+  R1-->>L: 送达
+  L->>R2: ⑧ @阿牛 做这个 ＋ task 链接
   R2-->>N: 送达
   Note over N: ⑨ working
-  N->>R2: ⑩ 做完了 ［handback 卡片］
+  N->>R2: ⑩ ［请求：Handback］
   R2-->>L: 送达
-  L->>R2: 接受 ［decision 通过］
-  L->>R1: ⑪ 请验收 ［acceptance 卡片］
+  L->>R2: 通过，task 完成
+  L->>R1: ⑪ ［请求：Final Rollup］
   R1-->>C: notice
-  C->>R1: ⑫ 通过 ［decision］⑬ 接着做这个 ［issue 卡片］
+  C->>R1: ⑫ 通过，issue 完成。⑬ 接着做这个 ＋ issue 链接
 ```
 
-实线都是 `room_say`，方括号里是带的卡片；虚线是 Hub 按 site、未读和 notice 送过去。状态跟着卡片变，见 4.4。下面写「叫醒」都是这个意思。
+实线都是 `room_say`，虚线是 Hub 按 site、未读和 notice 送过去，见 4.4。下面写「叫醒」都是这个意思。
 
 ### ⑤ CoS 派 issue
 
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
-| CoS | 在 Leader 房间 `room_say`，带 `issue` 卡片，说明为什么现在做 | 房间 → issue | 状态变成**框定中**，记下 Leader |
-| Hub | Leader 的 site 在这里就直接送到，不在就发 notice | 通知与投递 | Leader 用 `issue_read` 打开完整的一份 |
+| CoS | `issue_update`：定下 Leader，状态改成进行中 | issue | issue 有人负责了 |
+| CoS | 在 Leader 房间 `room_say`：为什么现在做 + issue 链接 | 房间 | 叫醒 Leader |
+| Leader | `issue_read` | issue | 一次看全，不用到处找 |
 
-**`issue_read` 给 Leader 的一份**，不用再到处找：
-
-- issue 的背景和想要的结果
-- 项目的目标和位置
-- 项目的整份 Playbook
-- CoS 的交代
-
-**页面**：issue 显示「框定中 · 小周」；Leader 还没读时显示「未读」。
+`issue_read` 给 Leader 的内容：issue 的背景和想要的结果、项目的目标和位置、整份 Playbook。
 
 - **Leader 正忙**：手上这一轮结束就收到。
-- **Leader 离线**：卡片留在房间里，上线就有 notice。CoS 看得到它没读，可以改派。
-- **改派**：原来的 Leader 也会收到通知，停下来。
+- **Leader 离线**：消息留在房间里，上线就有 notice。CoS 看得到它没读，可以改派。
 
 ### ⑥ Leader Frame
 
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
 | Leader | shell、`kb_search` 看真实的代码或资料 | Runtime 驱动、文档 | 先了解清楚再写 |
-| Leader | 不清楚就在 Leader 房间问，`room_say` | 房间 | CoS 被叫醒，能答就答，答不了问 Boss |
-| Leader | `room_say`，带 `frame` 卡片 | 房间 → issue | 状态变成**待确认**，叫醒 CoS |
+| Leader | 不清楚就在房间里问 | 房间 | CoS 能答就答，答不了问 Boss |
+| Leader | `issue_update`：写 Frame | issue | Frame 写在 issue 上 |
+| Leader | `room_say`：Frame 写好了 + issue 链接 | 房间 | 叫醒 CoS |
 
-**一份 Frame 的内容**：
+**Frame 是一段 Markdown**，格式按 Playbook。不管什么项目，都要让人看清三件事：
 
-| 部分 | 内容 | 例子 |
-|---|---|---|
-| 怎样算完成 | 一条一条写，每条都能答「是」或「否」，并说明用什么证明 | 飞行模式下记三笔，重启后三笔都在。用录屏证明 |
-| 范围 | 动哪里，不动哪里 | 动记账页和本地存储，不动报表 |
-| 拆成哪些 task | 每个 task 怎样算完成，谁先谁后 | 先做本地存储，再做断网提示 |
-| 项目要求的其他内容 | 按 Playbook 的 Frame 那一节写 | 要跑哪些测试 |
+| | 例子 |
+|---|---|
+| **怎样算完成**：每条都能答「是」或「否」，并说明用什么证明 | 飞行模式下记三笔，重启后三笔都在。用录屏证明 |
+| **动哪里，不动哪里** | 动记账页和本地存储，不动报表 |
+| **打算拆成哪些 task** | 先做本地存储，再做断网提示 |
 
-前三部分每个项目都有，页面和验收会逐条用到。第四部分是自由文字，软件、研究、财务各写各的。
-
-- **比想的大**：Leader 在房间里建议拆成几个 issue，CoS 来建。
+- **比想的大**：Leader 建议拆成几个 issue，CoS 来建。
 
 ### ⑦ CoS 看 Frame
 
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
 | CoS | `issue_read`，需要时用 shell 看代码 | issue、Runtime 驱动 | 判断：是不是 Boss 要的结果、能不能直接检查、Niuma 会不会要猜 |
-| CoS | `room_say`，带 `decision` 卡片：通过 | 房间 → issue、task | 状态变成**进行中**，按 Frame 自动建好 task，叫醒 Leader |
-| CoS | `room_say`，带 `decision` 卡片：退回，写明哪一条、为什么 | 房间 → issue | 状态回到**框定中**，叫醒 Leader |
+| CoS | `room_say`：清楚了，动手吧；或者哪一条不清楚、为什么 | 房间 | 叫醒 Leader，接着做或者改 |
 
-**页面**：完成标准逐条显示，被退回时显示原因。
+**这一步就是对话**，没有单独的状态，也不用走请求。「CoS 看清楚了再动手」由 skill 要求。
 
-- **做到一半发现 Frame 错了**：Leader 改好重新交，说明改了什么、为什么，状态回到待确认，CoS 再看一次。已经在做的 task 由 Leader 决定停不停。
-- **Leader 没等通过就派 task**：由 skill 要求先等通过，Hub 不拦。issue 还停在待确认、task 却在进行中，页面上一眼能看出来。
+- **做到一半发现 Frame 错了**：Leader 改好，在房间里说改了什么、为什么，CoS 再看一次。
 
 ### ⑧ Leader Brief
 
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
 | Leader | `worker_spawn` | Agent 管理 | 有合适的 Niuma |
-| Leader | 在团队房间 `room_say`，@ 一位 Niuma，带 `task` 卡片，里面写 Brief | 房间 → task | task 变成**进行中**，叫醒 Niuma |
+| Leader | `task_create`：标题、Brief、交给谁，状态进行中 | task | Brief 写在 task 上 |
+| Leader | 在团队房间 `room_say`：@ 那位 Niuma + task 链接 | 房间 | 叫醒 Niuma |
 
-**一份 Brief 的内容**：要什么结果、只改哪里、不能动什么、要通过什么检查、交回什么。具体按 Playbook 的 Brief 那一节写。Niuma 用 `task_read` 打开时附上整份 Playbook，skill 告诉它看 Brief 和 Handback 两节。
+**Brief 也是一段 Markdown**：要什么结果、只改哪里、不能动什么、要通过什么检查、交回什么。Niuma 用 `task_read` 打开，附上整份 Playbook。
 
-互不影响的 task 可以同时派给几位 Niuma。**task 的状态**是：
-
-```mermaid
-stateDiagram-v2
-  state "待派" as t1
-  state "进行中" as t2
-  state "卡住" as t3
-  state "待检查" as t4
-  state "完成" as t5
-  [*] --> t1
-  t1 --> t2: Leader 派出
-  t2 --> t3: Niuma 说卡住了
-  t3 --> t2: Leader 处理好
-  t2 --> t4: Niuma 交 Handback
-  t4 --> t2: Leader 退回
-  t4 --> t5: Leader 接受
-```
+互不影响的 task 可以同时派给几位 Niuma。
 
 ### ⑨ Niuma working
 
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
 | Niuma | 自己机器上的工具 | Runtime 驱动 | 干活。提交代码时带着自己的名字 |
-| Niuma | `task_note` | task | 记下重要进展 |
-| Niuma | `room_say`，带 `blocked` 卡片：卡在哪里、需要什么 | 房间 → task | 变成**卡住**，叫醒 Leader |
+| Niuma | `room_say`：卡在哪里、需要什么，标上等回复 | 房间 | 叫醒 Leader |
 | Hub | 持续显示它在忙什么 | Node、页面框架 | Boss、CoS、Leader 都看得到 |
 
 **在哪里干活**：每个 Agent 有自己的工作目录〔沿用〕。项目是 repo，就各自拉一份，互不干扰；项目是某台机器上的目录，Leader 和 Niuma 就要建在那台机器上。
@@ -874,79 +831,73 @@ flowchart LR
   W["Niuma 干不下去"] --> Q{"为什么"}
   Q -->|卡住了、要拿主意| L["Leader 处理"]
   Q -->|超时、断线| R["Hub 自动恢复"]
-  Q -->|模型不能用| M["Hub 通知 Leader 和 CoS"]
+  Q -->|模型不能用| M["Leader 或 CoS 换一个模型"]
   L -->|解决不了| C["CoS 处理"]
   R -->|恢复不了| L
-  M --> X["换一个模型"]
   L --> G["接着干"]
   C --> G
   R --> G
-  X --> G
+  M --> G
 ```
 
 - **必须先问的事**：Leader 和 Niuma 默认可以直接干活，不会弹出来等人批〔沿用〕。合并、发布、花钱这类要先问的，写在 Playbook 里，由 skill 要求先问再做：Niuma 问 Leader，Leader 问 CoS。
-- **超时、断线、重启**：接着原来的会话做，消息不丢。有一种少见的情况可能会把同一条消息再处理一遍，所以派出、交回这些工具重复调用时结果不变。
-- **不能悄悄停下**：由 skill 要求，每一轮结束前，要么交回，要么说卡住，要么说清在等谁。
+- **超时、断线、重启**：接着原来的会话做，消息不丢。
+- **不能悄悄停下**：由 skill 要求，每一轮结束前，要么发 Handback，要么说卡住，要么说清在等谁。
 
 ### ⑩ Handback
 
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
-| Niuma | `room_say`，带 `handback` 卡片：对照 Brief 逐条写做到没有、在哪里看、哪些没验证 | 房间 → task | 变成**待检查**，叫醒 Leader |
+| Niuma | `room_say`，带 **Handback 请求**：对照 Brief 写做到没有、在哪里看、哪些没验证 | 房间 | 叫醒 Leader |
 | Leader | 亲自打开看；代码这类请另一位 Niuma 复核 | Runtime 驱动 | 做的人不能自己说通过 |
-| Leader | `room_say`，带 `decision` 卡片：接受 | 房间 → task | 变成**完成** |
-| Leader | `room_say`，带 `decision` 卡片：退回，写明差在哪 | 房间 → task | 回到**进行中**，叫醒 Niuma |
+| Leader | 回复通过 | 房间 → task | task 完成 |
+| Leader | 回复不通过，写明差在哪 | 房间 | task 还是进行中，Niuma 接着改，改好再发一次 |
 
-交的东西必须在别的机器上也能打开，比如 PR、链接、上传到 Hub 的截图和文档。
-
-**页面**：task 上显示最新的 Handback；之前交过什么、为什么退回，在对话里都能翻到。
+交的东西要在别的机器上也能打开，比如 PR、链接、上传到 Hub 的截图和文档。
 
 ### ⑪ Leader Rollup
 
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
-| Leader | `room_say` 告诉 CoS 有什么更新 | 房间 → 通知与投递 | CoS 有一条未读，不急就晚点看 |
-| Leader | `room_say`，带 `acceptance` 卡片：哪几个 issue、每条完成标准的结果和证据 | 房间 → issue | 状态变成**待验收**，叫醒 CoS |
+| Leader | `room_say`：有什么更新，需要时带链接 | 房间 | CoS 有一条未读，不急就晚点看 |
+| Leader | 全做完了，带 **Final Rollup 请求**：对照 Frame，每条的结果和证据 | 房间 | 叫醒 CoS |
 
 > 记账本：断网记账做完了，请验收，PR 和体验地址在这里。同步功能 Niuma 小李在做，明天能给你看。
 
-什么时候说、说什么，看 Playbook 的 Rollup 那一节。
-
-- **还有 task 没完成就请验收**：不拦，但 CoS 会看到哪几个没完成。
+平常的 Rollup 只是说话，**只有最后请验收的那次才是请求**。几个 issue 可以放在一起请。什么时候说、说什么，看 Playbook 的 Rollup 那一节。
 
 ### ⑫ CoS 验收
 
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
-| CoS | `issue_read` | issue | 看到 Frame 和每条证据，一一对应 |
+| CoS | `issue_read` | issue | 拿着 Frame，对照 Final Rollup 逐条看 |
 | CoS | shell 跑检查、打开体验地址 | Runtime 驱动 | 亲自确认，不只听汇报 |
-| CoS | `room_say`，带 `decision` 卡片：通过 | 房间 → issue | 状态变成**完成**，告诉 Leader。合并、发布按 Playbook 做 |
-| CoS | `room_say`，带 `decision` 卡片：退回，写明哪条没达到 | 房间 → issue | 回到**进行中**，叫醒 Leader |
-
-**页面**：每条完成标准旁边是证据和 CoS 的判断。Boss 不用点什么，想看就看；觉得不行，可以重新打开并写明原因。
+| CoS | 回复通过 | 房间 → issue | issue 完成。合并、发布按 Playbook 做 |
+| CoS | 回复不通过，写明哪条没达到 | 房间 | issue 还是进行中，Leader 接着做 |
 
 - **CoS 自己打不开**，比如要在真手机上看：让 Leader 补录屏，或者请 Boss 看一眼，同时继续办别的。
+- **Boss 觉得不行**：在页面上把 issue 改回进行中，说明原因。
 
 ### ⑬ 接着做下一个
 
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
-| CoS | `work_overview` | CoS | 看到还有哪些 issue、谁有空、什么在等它 |
-| CoS | `room_say`，带 `issue` 卡片 | 房间 → issue | 按优先级派下一个，回到 ⑤ |
-| Leader | `room_say`，带 `proposal` 卡片：背景、几个方案、推荐 | 房间 | CoS 收到，Leader 手上的活不停 |
-| CoS | `room_say`，带 `decision` 卡片 | 房间 → issue | 采纳就建一个 issue；不采纳写明原因，留在对话里能查 |
+| CoS | `work_overview` | CoS | 看到还有哪些 issue、谁有空 |
+| CoS | 按优先级派下一个 | issue、房间 | 回到 ⑤ |
+| Leader | 随时可以发 **Proposal 请求**：背景、几个方案、推荐 | 房间 | CoS 收到，Leader 手上的活不停 |
+| CoS | 回复通过 | 房间 → issue | 自动建好 issue，状态待处理 |
+| CoS | 回复不通过，写明原因 | 房间 | 留在对话里能查 |
 
 ```mermaid
 flowchart LR
   F["Leader 发现一件事"] --> Q{"影响手上的 issue？"}
   Q -->|影响| K["加一个 task 修掉"]
-  Q -->|不影响，值得做| P["提 Proposal"]
+  Q -->|不影响，值得做| P["发 Proposal 请求"]
   P --> D{"CoS 看"}
-  D -->|在目标内，值得做| I["变成 issue，排进去"]
-  D -->|不做| N["写明原因，留着备查"]
-  D -->|超出聊定的目标| B["告诉 Boss，由 Boss 决定"]
-  B -->|做| I
-  B -->|不做| N
+  D -->|通过| I["自动建好 issue"]
+  D -->|不通过| N["说明原因"]
+  D -->|超出聊定的目标| B["先问 Boss"]
+  B --> D
 ```
 
 - **聊定的都做完了**：CoS 告诉 Boss 做成了什么、建议接下来做什么，然后停下。
@@ -1200,7 +1151,8 @@ flowchart TB
 |---|---|
 | `room` | 在哪个房间说，不填就是自己的 site。所以 CoS 不填就是回 Boss，跟 Leader 说话必须写明是哪个房间。万一漏了，话只会发到 Boss 这里，不会发错给别的 Leader |
 | `issue` | 说的是哪个 issue，不针对某件事时可以不填 |
-| `content` | 内容数组：文字、图片、引用、卡片，见 4.4 |
+| `content` | 内容数组：文字、图片、链接、请求，见 4.4 |
+| `reply_to`、`decision` | 回复哪条；回复请求时写通过或不通过 |
 | `mentions` | @ 谁 |
 | `needs_reply` | 要对方回复，对方的 `inbox` 里会排在前面 |
 | `interrupt` | 立刻打断对方，只有「停下」「方向变了」才用 |
@@ -1227,10 +1179,12 @@ CoS 是一个常驻的 Agent，**从头到尾只有一个会话**。它不会同
 返回  ok，/team/xiaozhou
 调用  agent_create(role: leader, name: 小林, project: 记账本, node: Mac, model: opus)
 返回  ok，/team/xiaolin
-调用  room_say(小周的房间, [ 先做这个，同步要靠它。, {issue: 11 断网记账} ])
-返回  ok，11 变成框定中
-调用  room_say(小林的房间, [ 先 Frame，存储部分等小周定。, {issue: 12 联网同步} ])
-返回  ok，12 变成框定中
+调用  issue_update(11, leader: 小周, status: 进行中)
+调用  room_say(小周的房间, [ 先做这个，同步要靠它。, 链接 /projects/jizhang/issues/11 ])
+返回  ok
+调用  issue_update(12, leader: 小林, status: 进行中)
+调用  room_say(小林的房间, [ 先 Frame，存储部分等小周定。, 链接 /projects/jizhang/issues/12 ])
+返回  ok
 调用  room_say(开工了。小周做断网记账，小林做同步，Frame 出来我先看。)
 调用  inbox()
 返回  没有未读
@@ -1251,7 +1205,7 @@ notice  你有 3 个房间有未读，其中 2 个在等你回复：
 调用  room_say(小周的房间, issue: 11, needs_reply,
         请把存储格式写成项目文档，标明哪些以后不会变。小林要按它做同步。)
 返回  没发出去，小周的房间有未读：
-        [卡片] 小周交了断网记账的 Frame  /projects/jizhang/issues/11#frame
+        小周：断网记账的 Frame 写好了  /projects/jizhang/issues/11#frame
 调用  room_say(小周的房间, issue: 11, needs_reply, 同样的话)
 返回  ok
 调用  room_say(小林的房间, issue: 12,
@@ -1262,9 +1216,8 @@ notice  你有 3 个房间有未读，其中 2 个在等你回复：
 调用  issue_read(issue: 11)
 返回  想要的结果、Frame 全文、同项目里正在做的其他 issue 动哪里
 调用  shell：在自己的空间里拉代码，看记账页现在怎么存数据
-调用  room_say(小周的房间, [ 第 2 条「离线体验良好」没法检查，写成具体操作和看到的结果。,
-        {decision: 退回, 回的是: 小周的 frame 卡片} ])
-返回  ok，状态回到框定中
+调用  room_say(小周的房间, [ Frame 第 2 条「离线体验良好」没法检查，写成具体操作和看到的结果。 ])
+返回  ok
 
 调用  room_read(小陈的房间)
 返回  小陈：五家看完三家，明天请你验收。
@@ -1284,15 +1237,15 @@ notice  你有 1 个房间有未读：
 
 调用  room_read(小周的房间)
 返回  小周 回复「请把存储格式写成项目文档」：写好了 /projects/jizhang/docs/storage-format
-      [卡片] 小周重新交了断网记账的 Frame：第 2 条改成了具体操作
+      小周：Frame 改好了，第 2 条写成了具体操作  /projects/jizhang/issues/11#frame
 调用  issue_read(issue: 11)
 返回  改好的 Frame
 
 插入  [CoS Chat] Boss：记账本怎么样了？
 调用  room_say(断网记账的 Frame 改了一次，我正在看。同步在等它的存储格式，刚写好。)
         接着看刚才的 Frame
-调用  room_say(小周的房间, [ 清楚了，动手吧。, {decision: 通过, 回的是: 小周的 frame 卡片} ])
-返回  ok，11 变成进行中，建好 3 个 task
+调用  room_say(小周的房间, [ Frame 清楚了，动手吧。 ])
+返回  ok
 调用  kb_read(/projects/jizhang/docs/storage-format)
 调用  room_say(小林的房间, issue: 12, 格式定了，在这个链接，按它来。id 和时间两项不会变。)
 返回  ok
@@ -1325,10 +1278,13 @@ notice  你有 1 个房间有未读：
 
 ```text
 Leader 小周，site 在团队房间
-送达    [团队房间] [卡片] 阿牛交了 Handback：本地存储
-调用    task_read(task: 31)            看 Handback，对照 Brief，打开 PR
-调用    room_say(团队房间, @阿牛, [ 本地存储可以了，接着做断网提示。,
-          {decision: 通过, 回的是: 阿牛的 handback 卡片}, {task: 32 断网提示, brief: …} ])
+送达    [团队房间] 阿牛：［请求 Handback］本地存储做完了，PR 和测试在这里
+调用    task_read(task: 31)            对照 Brief，打开 PR 看
+调用    task_create(断网提示, brief: …, niuma: 阿牛, status: 进行中)
+返回    ok，task 32
+调用    room_say(团队房间, reply_to: 阿牛的请求, decision: approve,
+          [ 可以了，接着做这个。, 链接 task 32 ])
+返回    ok，task 31 完成
 结束
 notice  你有 1 个房间有未读：
         · CoS          1 条  等你回复：报表要不要一起改？
@@ -1337,11 +1293,10 @@ notice  你有 1 个房间有未读：
 结束
 
 Niuma 阿牛，site 永远在团队房间
-送达    [团队房间] 小周 @阿牛：本地存储可以了，接着做断网提示。
-        [decision 通过：本地存储]  [task 32 断网提示]
+送达    [团队房间] 小周 通过了你的 Handback：可以了，接着做这个。［链接 task 32 断网提示］
 调用    task_read(task: 32)            Brief 全文，和 Playbook 里怎么交 Handback
         干活
-调用    room_say(团队房间, [ 做完了，真手机上还没试。, {handback: 32, 逐条结果和证据} ])
+调用    room_say(团队房间, ［请求 Handback：task 32］逐条结果和证据，真手机上还没试)
 结束
 ```
 
@@ -1357,9 +1312,9 @@ Niuma 阿牛，site 永远在团队房间
 
 | 情况 | 谁先开口 | 怎么走 | 什么时候算说完 |
 |---|---|---|---|
-| **派活** | CoS | `issue` 卡片 → Leader 用自己的话复述 → 理解错了 CoS 当场纠正 | Leader 开始 Frame |
+| **派活** | CoS | 说一句话加 issue 链接 → Leader 用自己的话复述 → 理解错了 CoS 当场纠正 | Leader 开始 Frame |
 | **提问** | Leader | `room_say` 标上等回复 → CoS 查、想、回答。答不了就先回「我去问 Boss」，再去 CoS Chat 问 | Leader 得到明确答案 |
-| **看 Frame、验收** | Leader | `frame` 或 `acceptance` 卡片 → CoS 回 `decision`：通过，或写清哪里不行 → Leader 改了再交 | 通过。来回三次还不行，CoS 停下来重新讲一遍想要什么 |
+| **看 Frame、验收** | Leader | Frame 写好了说一声，做完了发 Final Rollup 请求 → CoS 说可以，或写清哪里不行 → Leader 改了再交 | 通过。来回三次还不行，CoS 停下来重新讲一遍想要什么 |
 | **追问进展** | CoS | 先看 `work_overview`，Hub 里有的不去打扰；看不出来才问 | Leader 回复 |
 | **改方向** | CoS | `interrupt` 告诉受影响的每一位：哪里变了、手上的怎么处理 → 每位复述 → 该改的 Frame 改了重交 | 每一位都确认了 |
 | **协调** | CoS 或 Leader | 见下面 | 结果写进 issue 或文档 |
@@ -1404,7 +1359,7 @@ sequenceDiagram
 | Leader 离线 | 消息留在房间里，上线后 Hub 数出未读，发一条 notice。CoS 看得到它没读，决定等还是改派 |
 | Leader 一直不回 | issue 停在那里不动，CoS 在 `work_overview` 里看得出来，再问一次或改派 |
 | CoS 说错了对象 | 每条消息都显示项目和 issue，Leader 发现不是自己的事就说一声 |
-| 改派到一半 | 新 Leader 收到 issue、Frame、task 和之前的对话链接；原来的 Leader 收到停下的通知 |
+| 改派到一半 | CoS 换掉 issue 的 Leader，在新房间发链接，在原来的房间说一声停下。新 Leader 从 issue 和 task 上看得到做到哪了 |
 | Leader 太多，CoS 忙不过来 | 页面上看得到它有几条未读。先看实际情况，再决定要不要调整 |
 
 ## 4.12 每一步用到哪些模块
@@ -1415,16 +1370,16 @@ sequenceDiagram
 | ② 聊需求 | CoS Chat、通知与投递 | CoS Chat、Boss 插话 |
 | ③ 建项目 | 项目、Playbook、issue、CoS Chat | Playbook、Boss 能改、CoS 能翻页 |
 | ④ 开工 | Agent 管理、Node | 模型列表 |
-| ⑤ 派 issue | issue、房间、通知与投递 | 消息内容数组和卡片、未读、`inbox`、notice |
-| ⑥⑦ Frame | issue | Frame、通过和退回 |
-| ⑧ Brief | task | Brief、派出就叫醒 |
+| ⑤ 派 issue | issue、房间、通知与投递 | 消息内容数组、链接、未读、`inbox`、notice |
+| ⑥⑦ Frame | issue | issue 上的 Frame 字段 |
+| ⑧ Brief | task | task 上的 Brief 字段 |
 | ⑨ working | Runtime 驱动、Node | 模型告警、git 身份 |
-| ⑩ Handback | task | Handback、接受和退回 |
-| ⑪⑫ 验收 | issue | 按 Frame 逐条验收 |
+| ⑩ Handback | task | 请求卡片，批了就改状态 |
+| ⑪⑫ 验收 | issue | Final Rollup 请求 |
 | ⑬ 下一个 | CoS、issue | `work_overview`、Proposal |
 | ⑭ 插手 | 房间、issue、CoS Chat | 以 CoS 名义说话、放开团队房间 |
 
-**最底下的是「消息卡片、未读和 notice」**，⑤ 到 ⑭ 都靠它，要最先做。
+**最底下的是「消息内容、未读和 notice」**，⑤ 到 ⑭ 都靠它，要最先做。
 
 ## 4.13 几个关键选择
 
@@ -1434,10 +1389,11 @@ sequenceDiagram
 | **CoS 怎么操作页面** | 改数据让页面刷新，用 `page_router` 直接操作 Vue Router | 没选模拟点击，PC 和手机要各教一遍，页面一改就失灵 |
 | **CoS Chat 要不要复用 room** | 底层就是 room，用现有那个全 Hub 唯一的 Boss 房间；界面上不当 room 看，见 4.10 | 没选另做一套存储：site 必须指向一个房间，另做就要给 CoS 单独写一份送达、未读、补发和打断。代价是不好做逐字显示、改掉一句重新生成、多个会话，这些这次都不需要 |
 | **权限** | 默认放行，必须先问的写在 Playbook，由 skill 要求 | 没选弹窗审批。它不在核心流程里，先看 skill 管不管得住 |
-| **Frame 的格式** | 完成标准、范围、task 固定，其余自由写 | 没选全部自由写，那样不能逐条验收；也没选每个项目自定义字段，太重 |
+| **Frame 和 Brief 的格式** | issue 和 task 上各一段 Markdown，格式按 Playbook | 没选拆成固定字段。每个项目写法不同，先用文字，不够再说 |
 | **代码目录** | Hub 只记项目在哪，Agent 自己去拉 | 没选由 Hub 管理每个分支和目录，这属于项目自己的做法 |
 | **Track 要不要单独存** | 不单独存：写在 Playbook 里，issue 上是一个标签，能按它筛选 | 没选做成单独的一张表和一个页面，核心流程用不上。代价是改了 Track 名字，旧 issue 的标签要 CoS 顺手改 |
-| **怎么交接** | 都是 `room_say` 带卡片，消息内容是数组 | 没选给每种交接单独做一个工具。那样对话和状态是两条线，要另外同步，工具也会多出十来个 |
+| **怎么交接** | 都是 `room_say`。平常是文字加链接，要对方点头的才用请求，只有 Handback、Final Rollup、Proposal 三种 | 没选给每种交接做一个工具或一种卡片。那样要记的东西太多，状态也跟着变多 |
+| **issue 有几种状态** | 待处理、进行中、完成、取消 | 没选给 Frame、待确认、待验收各设一个状态。走到哪一步，看对话就知道 |
 | **怎么通知 Agent** | 沿用 site：在的房间直接送到，不在的房间空闲时发 notice，Agent 自己去看。CoS 永远在 CoS Chat | 没选由 Hub 给所有房间的消息排队再推给 CoS。先看什么该由它自己判断 |
 | **旧数据** | 新的数据结构从头开始 | 没选一步步升级旧数据，你已经确认不要旧数据 |
 | **旧代码** | 新的跑通后再拆 | 没选先拆，拆的过程中 Hub 会一直不能用 |
@@ -1485,7 +1441,7 @@ erDiagram
 
 三条规矩：
 
-1. **交接的内容只存在消息里。** Frame、Brief、Handback、验收、Proposal 都是消息里的卡片，issue 和 task 只记「现在用的是哪张卡片」，不另存一份。Playbook 是一篇文档，改了就覆盖。
+1. **长期要看的写在东西上，来回说的留在消息里。** Frame 是 issue 的字段，Brief 是 task 的字段，Playbook 是一篇文档，改了就覆盖。Handback、Final Rollup、Proposal 是消息里的请求。
 2. **不要的就归档**，归档后默认不显示。
 3. **记一行谁改了什么**，分清是 Boss 还是 CoS。现在已经有这个记录，沿用。
 
@@ -1497,13 +1453,9 @@ erDiagram
 |---|---|---|
 | **项目** | 名字、目标、位置、状态（进行中、已归档） | `projects`，加位置 |
 | 位置 | 三选一：还没有；repo 地址和默认分支；某台机器上的目录 | 现在只有 repo 地址，没有机器和目录 |
-| **issue** | 编号（项目内从 1 开始）、标题、背景、想要的结果、Track 标签、优先级（高、中、低）、状态、负责的 Leader、在等哪个 issue、现在用的 Frame 和验收是哪张卡片 | `requirements` |
-| Frame，`frame` 卡片 | 完成标准、动哪里和不动哪里、task 列表、按 Playbook 写的其他内容 | 新增 |
-| 完成标准 | 每条一句话，用什么证明；验收时在旁边填结果和证据 | 新增 |
-| **task** | 编号、标题、怎样算完成、先要做完哪些 task、负责的 Niuma、状态；Brief 在 `task` 卡片里 | `tasks` |
-| Handback，`handback` 卡片 | 逐条结果、证据、没验证的 | 新增 |
-| 验收，`acceptance` 卡片 | 每条标准的结果和证据 | 取代 `acceptances` |
-| Proposal，`proposal` 卡片 | 标题、背景、几个方案、推荐哪个；采纳后记下变成了哪个 issue | 新增 |
+| **issue** | 编号（项目内从 1 开始）、标题、背景、想要的结果、Track 标签、优先级（高、中、低）、状态、负责的 Leader、在等哪个 issue、**Frame** | `requirements` |
+| **task** | 编号、标题、怎样算完成、先要做完哪些 task、负责的 Niuma、状态、**Brief** | `tasks` |
+| 请求，在消息里 | 哪一种（Handback、Final Rollup、Proposal）、针对哪个 task 或 issue、正文、批了没有。Proposal 多带新 issue 的标题、背景和想要的结果 | 改造自现在的卡片和 `acceptances` |
 
 **证据**用链接、上传到 Hub 的文件，或 Hub 里的文档，别人也要打得开。由 skill 要求，Hub 不检查。
 
@@ -1519,8 +1471,8 @@ erDiagram
 | 东西 | 内容 | 来自现在的 |
 |---|---|---|
 | **房间** | 类型：CoS Chat、Leader 房间、团队房间 | `rooms`，去掉会议和验收两种 |
-| **消息** | 内容数组（文字、图片、引用、卡片）、作者、是不是 Boss 说的、哪个 issue、@ 了谁、要不要回复、回复的是哪条、Boss 当时在看的 URL | `messages`，正文改成数组 |
-| **已读位置** | 谁、哪个房间、看到第几条 | `cursors`，沿用 |
+| **消息** | 内容数组（文字、图片、链接、请求）、作者、是不是 Boss 说的、哪个 issue、@ 了谁、要不要回复、回复的是哪条、Boss 当时在看的 URL | `messages`，正文改成数组 |
+| **已读位置** | 谁、哪个房间、读到第几条、通知到第几条 | `cursors`，加上通知到第几条 |
 | **site** | 每个 Agent 现在在哪个房间。Boss 没有 | `agent_sites`，去掉 Boss 那一行 |
 | **系统通知** | 给谁、什么事、URL | `notices`，沿用 |
 
@@ -1539,21 +1491,19 @@ Hub 只检查「这件事是不是归你」，不检查先后顺序。
 |---|---|---|---|---|
 | 项目、Playbook | 能改 | 能改 | 只看，建议用说的 | 只看 |
 | issue 的内容、优先级、派给谁 | 能改 | 能改 | 只看 | 只看 |
-| Frame | 通过、退回 | 通过、退回 | 提交自己负责的 | 只看 |
-| task 和 Brief | 能改 | 能改 | 改自己负责的 issue 里的 | 说卡住、记进展 |
-| Handback | 接受、退回 | 接受、退回 | 接受、退回自己团队的 | 提交自己的 |
-| 验收 | 通过、退回、重新打开 | 通过、退回 | 提交自己负责的 | 只看 |
-| Proposal | 决定 | 决定 | 提交 | 告诉 Leader |
+| Frame | 能改 | 能改 | 写自己负责的 | 只看 |
+| task 和 Brief | 能改 | 能改 | 改自己负责的 issue 里的 | 记进展 |
+| Handback | 批 | 批 | 批自己团队的 | 发自己的 |
+| Final Rollup | 批，也能重新打开 issue | 批 | 发自己负责的 | 只看 |
+| Proposal | 批 | 批 | 发 | 告诉 Leader |
 | 创建和停止 Agent | 都能 | Leader 和 Niuma | 自己的 Niuma | 不能 |
 | skill | 能改 | 能改 | 只看 | 只看 |
 
 CoS 能改 task，是给特殊情况留的。平时由 Leader 做，skill 要求它不越过 Leader。
 
-## 5.4 两个动作的过程
+## 5.4 批准一个请求
 
-**通过 Frame**：CoS 发 `decision` 卡片 → 同一次保存里，issue 变成进行中，按 Frame 的列表建好 task。中途重新交 Frame 再通过时，不自动动已有的 task，由 Leader 自己加减。
-
-**改派 issue**：CoS 在新 Leader 的房间发 `issue` 卡片，在原来的房间说一声停下。没做完的 task 由新 Leader 重新派。
+回复和状态在一次保存里一起生效：存下回复 → task 或 issue 变成完成，或者建好新的 issue → 叫醒发请求的人。**同一个请求只能批一次**；只有收请求的人和 Boss 能批。
 
 ## 5.5 从零开始
 
@@ -1573,10 +1523,9 @@ flowchart TB
   N --> T["团队"]
   N --> S["设置"]
   P --> P1["一个项目"]
-  P1 --> A["issue"] --> A1["一个 issue<br/>Frame、task、验收、对话"]
+  P1 --> A["issue"] --> A1["一个 issue<br/>Frame、task、对话"]
   P1 --> C["Playbook"]
   P1 --> D["文档"]
-  P1 --> E["Proposal"]
   T --> T1["一个 Agent<br/>在做什么、房间、配置"]
   S --> S1["机器、skill、CoS、访问、通知"]
   CH["CoS Chat 浮在所有页面上"]
@@ -1587,10 +1536,9 @@ flowchart TB
 | 项目列表 | `/projects` |
 | 所有项目的 issue | `/issues` |
 | 一个项目，默认显示 issue | `/projects/{项目}/issues` |
-| 一个 issue | `/projects/{项目}/issues/{编号}`，加 `#frame` `#task-31` `#review` `#talk` 定位 |
+| 一个 issue | `/projects/{项目}/issues/{编号}`，加 `#frame` `#task-31` `#talk` 定位 |
 | Playbook | `/projects/{项目}/playbook#frame` |
 | 文档 | `/projects/{项目}/docs/{路径}` |
-| Proposal | `/projects/{项目}/proposals#{Proposal}` |
 | 团队 | `/team` |
 | 一个 Agent | `/team/{Agent}`，配置在 `/team/{Agent}/config#model` |
 | 房间 | `/rooms/{房间}#msg-{消息}` |
@@ -1603,7 +1551,7 @@ flowchart TB
 ```text
 ┌────────┬────────────────────────────────────────────────┐
 │ 项目   │ 记账本                                          │
-│  记账本 │ issue   Playbook   文档   Proposal              │
+│  记账本 │ issue   Playbook   文档                         │
 │  行业… │                                                 │
 │ 团队   │ （当前页面）                                     │
 │ 设置   │                                                 │
@@ -1630,12 +1578,12 @@ flowchart TB
 记账本 · 未完成 ▾   Track ▾   Leader ▾   优先级 ▾            [新建]
 ───────────────────────────────────────────────────────────
 #11 断网记账          进行中    小周   task 1/3   高   2 分钟前
-#12 联网后自动同步    待确认    小林   等 CoS 看   高   刚刚
-#13 导出报表          待开始    —                 低   昨天
+#12 联网后自动同步    进行中    小林   等 CoS 批   高   刚刚
+#13 导出报表          待处理    —                 低   昨天
 ```
 
 - 默认只显示未完成的。筛选条件写进 URL，能存成书签。
-- 每行写明**现在卡在谁手上**，不用点进去猜。
+- 有请求没批的，写明在等谁。
 - 归档的默认隐藏，筛选里能打开。
 
 ### 一个 issue
@@ -1645,23 +1593,23 @@ flowchart TB
 ┌───────────────────────────────────────┬──────────────────┐
 │ 背景和想要的结果                  [改] │ 对话              │
 │                                       │ 只显示这个 issue  │
-│ Frame · CoS 已通过                    │                   │
-│  ✓ 飞行模式记三笔，重启后都在  录屏    │ 小周：…           │
-│  ○ 联网后多三笔，不重复        测试    │ CoS：…            │
+│ Frame                            [改] │                   │
+│  1 飞行模式记三笔，重启后都在  录屏    │ 小周：…           │
+│  2 联网后多三笔，不重复        测试    │ CoS：…            │
 │  动：记账页、本地存储   不动：报表      │ CoS（Boss 说的）：…│
 │                                       │                   │
 │ task                                  │                   │
 │  31 本地存储   完成     阿牛   ▸       │                   │
 │  32 断网提示   进行中   阿牛   ▸       │                   │
 │                                       │                   │
-│ 验收   还没提交                        │                   │
+│                                       │ ［请求］通过 不通过│
 │ 改动记录 ▸                             │ [ 以 CoS 的名义说…]│
 └───────────────────────────────────────┴──────────────────┘
 ```
 
-- **从上到下就是流程**：想要什么 → Frame → task → 验收。
-- 点开 task，在原地看 Brief 和 Handback。
-- 每条完成标准旁边放证据和 CoS 的判断，图片直接能看。
+- 左边是长期要看的：想要什么、Frame、task；右边是对话，请求也在里面批。
+- 点开 task，在原地看 Brief。
+- 图片直接能看，链接显示标题和状态。
 - 右边是 Leader 房间里和这个 issue 有关的话。Boss 在这里说，就是在 Leader 房间说。
 - `⋯` 里有取消、改派、归档；完成之后有重新打开。
 
@@ -1684,8 +1632,8 @@ flowchart TB
 │ #11 断网记账      │   │ 目标 Frame task 对话│   ├──────────────────┤
 │ 进行中 小周 1/3   │   │ ───────────────── │   │ CoS               │
 │                  │   │ Frame             │   │ Boss：这个先做     │
-│ #12 联网同步      │   │ ✓ 飞行模式记三笔   │   │ CoS：改好了        │
-│ 待确认 等 CoS 看  │   │ ○ 联网后不重复     │   │                  │
+│ #12 联网同步      │   │ 1 飞行模式记三笔   │   │ CoS：改好了        │
+│ 进行中 等 CoS 批  │   │ 2 联网后不重复     │   │                  │
 │                  │   │                  │   │                  │
 │ [跟 CoS 说…     ]│   │ [跟 CoS 说…     ]│   │ [ 说点什么…  发送]│
 │ 项目  团队  设置  │   │                  │   │                  │
@@ -1737,13 +1685,11 @@ Leader 和 Niuma 房间里的新消息，对 Boss 不算未读，不显示红点
 
 **第一批**，也就是这次要完成的：
 
-首次设置、CoS、CoS Chat、`page_router`、项目、Playbook、issue、Frame、task 和 Brief、Handback、验收、site 和 notice、`interrupt`、Boss 看所有房间并插手，以及去掉 Secretary、会议、验收页。只做 PC 页面。
+首次设置、CoS、CoS Chat、`page_router`、项目、Playbook、issue、Frame、task 和 Brief、Handback、Final Rollup、Proposal、site 和 notice、`interrupt`、Boss 看所有房间并插手，以及去掉 Secretary、会议、验收页。只做 PC 页面。
 
 **第二批**，第一批通过后再做，不影响这次算不算完成：
 
-手机页面、Proposal 卡片和页面、模型不可用时自动通知、记录 CoS 跑过的命令、所有项目的 issue 总表、白板挂到 issue 上。
-
-第一批里没有 Proposal 卡片，Leader 在房间里提，CoS 直接建 issue。
+手机页面、模型不可用时自动通知、记录 CoS 跑过的命令、所有项目的 issue 总表、白板挂到 issue 上。
 
 ## 7.2 怎么测
 
@@ -1756,17 +1702,17 @@ Leader 和 Niuma 房间里的新消息，对 Boss 不算未读，不显示红点
 
 ## 7.3 自动用例
 
-一共 39 条。先看优先级和分批，再看每条的内容。
+一共 41 条。先看优先级和分批，再看每条的内容。
 
 | 优先级 | 意思 | 条数 |
 |---|---|---|
-| **P0** | 没有它，一个 issue 走不到完成 | 17 |
+| **P0** | 没有它，一个 issue 走不到完成 | 19 |
 | **P1** | 流程能走，但 Boss 没法放心离开，或者没法插手 | 17 |
 | **P2** | 少了也能用，这次不做也算完成 | 5 |
 
 ```mermaid
 flowchart LR
-  M1["第 1 步 消息通<br/>6 条 P0"] --> M2["第 2 步 走完一圈<br/>11 条 P0"]
+  M1["第 1 步 消息通<br/>8 条 P0"] --> M2["第 2 步 走完一圈<br/>11 条 P0"]
   M2 --> R1["真实试跑 T1、T2<br/>一个项目一个 issue"]
   R1 --> M3["第 3 步 看得见、能插手<br/>9 条 P1"]
   R1 --> M4["第 4 步 稳<br/>8 条 P1"]
@@ -1777,7 +1723,7 @@ flowchart LR
 
 | 步骤 | 做完之后能怎样 | 用例 |
 |---|---|---|
-| **第 1 步 消息通** | 装好就能和 CoS 聊；Leader 找 CoS，CoS 一定知道 | S1、C3、N1、N2、N3、N4 |
+| **第 1 步 消息通** | 装好就能和 CoS 聊；Leader 找 CoS，CoS 一定知道 | S1、C3、N1、N2、N3、N4、N8、N9 |
 | **第 2 步 走完一圈** | 一个 issue 从派出走到完成，再接着下一个，不用 Boss | I1、L1、L2、L3、L4、L5、L7、L8、L9、L10、A3 |
 | **第 3 步 看得见、能插手** | Boss 看得到所有事，随时能说话、能改；CoS 能带着 Boss 看页面 | C1、C2、C5、C8、I2、I3、B1、B2、N7 |
 | **第 4 步 稳** | 断线、重启、卡住都接得住；旧的入口去干净 | S3、C4、L6、N5、N6、A1、A4、A5 |
@@ -1812,7 +1758,7 @@ flowchart LR
 
 | 编号 | 优先级 | 哪一步 | 用例 | 通过的标准 |
 |---|---|---|---|---|
-| I1 | P0 | 第 2 步 | CoS 用工具建项目、Playbook 和两个 issue | 页面上都看得到，issue 状态是待开始 |
+| I1 | P0 | 第 2 步 | CoS 用工具建项目、Playbook 和两个 issue | 页面上都看得到，issue 状态是待处理 |
 | I2 | P1 | 第 3 步 | Boss 在页面上改 issue 的优先级 | 马上生效；CoS 收到通知；记录写明是 Boss 改的 |
 | I3 | P1 | 第 3 步 | 按 Track、Leader、状态、优先级筛选 | 结果正确；刷新后筛选还在；归档的默认不显示 |
 
@@ -1820,16 +1766,16 @@ flowchart LR
 
 | 编号 | 优先级 | 哪一步 | 用例 | 通过的标准 |
 |---|---|---|---|---|
-| L1 | P0 | 第 2 步 | CoS 派 issue | 状态变成框定中；Leader 被叫醒；`issue_read` 里有背景、想要的结果、项目位置和 Playbook |
-| L2 | P0 | 第 2 步 | Leader 交 Frame | 状态变成待确认；CoS 收到 notice |
-| L3 | P0 | 第 2 步 | CoS 退回 Frame | 状态回到框定中；Leader 收到退回的原因 |
-| L4 | P0 | 第 2 步 | CoS 通过 Frame | 状态变成进行中；task 按 Frame 建好，一个不多一个不少 |
-| L5 | P0 | 第 2 步 | Leader 把 task 派给一位 Niuma | 这位 Niuma 被叫醒并读到 Brief；同一房间的另一位没有被叫醒 |
-| L6 | P1 | 第 4 步 | Niuma 说卡住了 | task 变成卡住；Leader 被叫醒 |
-| L7 | P0 | 第 2 步 | Niuma 交 Handback，Leader 先退回，再接受 | 状态依次是待检查、进行中、待检查、完成；每次对方都被叫醒 |
-| L8 | P0 | 第 2 步 | Leader 请验收，CoS 先退回，再通过 | 状态依次是待验收、进行中、待验收、完成；每次对方都被叫醒 |
+| L1 | P0 | 第 2 步 | CoS 把 issue 交给 Leader，在房间里发链接 | issue 变成进行中；Leader 被叫醒；`issue_read` 里有背景、想要的结果、项目位置和 Playbook |
+| L2 | P0 | 第 2 步 | Leader 写好 Frame，在房间里说一声 | CoS 收到 notice；打开 issue 看得到 Frame |
+| L3 | P0 | 第 2 步 | CoS 说 Frame 哪里不行，Leader 改好再说 | 双方都收到对方的话；issue 上是改好的 Frame |
+| L4 | P0 | 第 2 步 | Leader 发两个 Proposal 请求，CoS 一个通过、一个不通过 | 通过的自动建好 issue，内容和请求一致；不通过的没有建；Leader 两个都收到结果 |
+| L5 | P0 | 第 2 步 | Leader 建 task、写 Brief，在团队房间 @ 一位 Niuma | 这位 Niuma 被叫醒并读到 Brief；同一房间的另一位没有被叫醒 |
+| L6 | P1 | 第 4 步 | Niuma 说卡住了，标上等回复 | Leader 被叫醒；`inbox` 里排在前面 |
+| L7 | P0 | 第 2 步 | Niuma 发 Handback 请求，Leader 先不通过，再通过 | 不通过时 task 还是进行中，Niuma 收到原因；通过后变成完成 |
+| L8 | P0 | 第 2 步 | Leader 发 Final Rollup 请求，CoS 先不通过，再通过 | 不通过时 issue 还是进行中，Leader 收到原因；通过后变成完成 |
 | L9 | P0 | 第 2 步 | 从 I1 到 L8 连着走完，CoS 接着派第二个 issue | 中间 Boss 没有任何操作 |
-| L10 | P0 | 第 2 步 | 一条消息里放两张卡片，其中一张不合规矩 | 整条都没发出去，说明了原因；issue 和 task 的状态都没变。改对后再发，两张同时生效 |
+| L10 | P0 | 第 2 步 | 不该批的人来批；同一个请求批两次 | 都被拒绝并说明原因；状态没变，Proposal 没有多建 issue |
 
 ### site 和 notice
 
@@ -1842,6 +1788,8 @@ flowchart LR
 | N5 | P1 | 第 4 步 | 发消息时，对方刚好又说了一句 | 先不发出去，返回新的那句；再发一次就成功 |
 | N6 | P1 | 第 4 步 | 机器断线、Hub 重启，各来一次 | 恢复后该收到的都收到，没有丢；同一个动作没有做两遍 |
 | N7 | P1 | 第 3 步 | CoS 对正在干活的 Leader 带 `interrupt` 说「停下」 | 在 Leader 当前这一轮里就送到 |
+| N8 | P0 | 第 1 步 | CoS 收到 notice，但有一个房间没读就结束了 | 空闲之后不再重复发；等有新消息时，才一起再发一条 |
+| N9 | P0 | 第 1 步 | Agent 一轮结束，既没说话也没用 `no_reply` | 只提醒一次；再次沉默就停下，不会一直转 |
 
 ### Boss 插手
 
@@ -1855,7 +1803,7 @@ flowchart LR
 
 | 编号 | 优先级 | 哪一步 | 用例 | 通过的标准 |
 |---|---|---|---|---|
-| A1 | P1 | 第 4 步 | Leader 甲给 Leader 乙的 issue 交 Frame | 被拒绝，并说明原因 |
+| A1 | P1 | 第 4 步 | Leader 甲改 Leader 乙的 issue 的 Frame | 被拒绝，并说明原因 |
 | A2 | P2 | 以后 | 三个角色各自列出工具 | 只看到自己能用的 |
 | A3 | P0 | 第 2 步 | 两个项目同时在走 | 每个 Agent 收到的都只有自己项目的内容 |
 | A4 | P1 | 第 4 步 | 查页面和工具清单 | 没有 Secretary、会议、验收页、审批卡的入口 |
@@ -1877,7 +1825,7 @@ T3 是最后的门槛。同一个版本上跑通一次就算过；中途改了�
 
 同时满足才算完成：
 
-1. P0 和 P1 的 34 条自动用例全部通过，而且连跑三次都通过。P2 不影响。
+1. P0 和 P1 的 36 条自动用例全部通过，而且连跑三次都通过。P2 不影响。
 2. T1 到 T5 都有记录，T3 通过。
 3. 现在就有的 6 个 E2E 失败已经修好，或者因为功能去掉而删除，没有跳过的。
 4. 五种 Runtime 原有的测试仍然通过。`interrupt` 和 Boss 插话至少在 Claude Code 上真实跑通，其他 Runtime 写明支不支持。
