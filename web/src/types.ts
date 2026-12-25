@@ -29,6 +29,7 @@ export type Route =
   | { name: 'project-knowledge'; projectId: string; fileId: string }
   | { name: 'project-issue'; projectId: string; issueId: string }
   | { name: 'settings'; section?: string }
+  | { name: 'not-found' }
 
 /** Uniform page contract injected by `RouteContent.vue` (A slice, frozen). */
 export interface PageProps {

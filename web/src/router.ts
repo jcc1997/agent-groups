@@ -86,10 +86,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '房间' },
   },
   { path: '/settings/:section?', name: 'settings', component: EmptyRoute, meta: { title: '设置' } },
-  // Old addresses are gone; until T3 renders a not-found page, anything unknown lands on rooms.
+  // Unknown paths and removed old addresses render the not-found page inside the shell.
   {
     path: '/:pathMatch(.*)*',
-    redirect: (to) => ({ path: '/rooms', query: to.query, hash: to.hash }),
+    name: 'not-found',
+    component: EmptyRoute,
+    meta: { title: '没有这一页' },
   },
 ]
 
@@ -164,6 +166,9 @@ export function routePath(route: Route): string {
       return `/projects/${encodeURIComponent(route.projectId)}/issues/${encodeURIComponent(route.issueId)}`
     case 'settings':
       return `/settings${route.section ? '/' + route.section : ''}`
+    // Any unmatched URL renders not-found; `/404` is the conventional address for it.
+    case 'not-found':
+      return '/404'
   }
 }
 
@@ -260,6 +265,8 @@ export function routeMeta(route: Route): RouteMeta {
       }
     case 'settings':
       return { section: 'settings', view: 'root', depth: 0, title: '设置' }
+    case 'not-found':
+      return { section: 'projects', view: 'root', depth: 0, title: '没有这一页' }
   }
 }
 
@@ -306,7 +313,8 @@ export function viewRouteFromRouter(
       const section = typeof params.section === 'string' && params.section ? params.section : undefined
       return { name: 'settings', section }
     }
+    case 'not-found':
     default:
-      return { name: 'leaders' }
+      return { name: 'not-found' }
   }
 }
