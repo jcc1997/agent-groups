@@ -132,6 +132,7 @@ export const useEventsStore = defineStore('events', () => {
     const meetings = useMeetingsStore()
     const cos = useCoSStore()
     const nodes = useNodesStore()
+    const projects = useProjectsStore()
     const ui = useUiStore()
     const working = useWorkingStore()
 
@@ -227,6 +228,14 @@ export const useEventsStore = defineStore('events', () => {
         // Online/offline transitions patch the node projection in place; the
         // footer counts follow reactively.
         nodes.applyHealthEvent(event.data)
+        break
+      }
+      case 'project.updated': {
+        projects.applyProjectUpdated(event.data)
+        break
+      }
+      case 'playbook.updated': {
+        projects.applyPlaybookUpdated(event.data)
         break
       }
       case 'site.changed': {

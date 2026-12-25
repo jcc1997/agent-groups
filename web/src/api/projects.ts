@@ -1,17 +1,43 @@
 import { api } from './client'
 import { asRecord, asNumber, asString, listOf, omitEmpty, pick, pickBool, pickString, pickNumber } from './normalize'
-import type { Project, Issue, Task } from './types'
+import type { Project, ProjectPatch, ProjectPlaybook, Issue, Task } from './types'
 
-function normalizeProject(payload: unknown): Project {
+export function normalizeProject(payload: unknown): Project {
   const record = asRecord(payload)
   return {
     id: pickString(record, 'id', 'projectId', 'project_id') ?? '',
     name: pickString(record, 'name', 'title') ?? '未命名项目',
     description: pickString(record, 'description', 'desc'),
     status: (pickString(record, 'status', 'state') ?? 'active').toLowerCase(),
+    repoUrl: pickString(record, 'repoUrl', 'repo_url'),
+    defaultBranch: pickString(record, 'defaultBranch', 'default_branch'),
+    nodeId: pickString(record, 'nodeId', 'node_id'),
+    directory: pickString(record, 'directory', 'dir'),
+    playbook: pickString(record, 'playbook', 'playbookContent', 'playbook_content'),
     createdAt: pickString(record, 'createdAt', 'created_at'),
     updatedAt: pickString(record, 'updatedAt', 'updated_at'),
     archivedAt: pickString(record, 'archivedAt', 'archived_at'),
+  }
+}
+
+export function normalizeProjectPlaybook(
+  payload: unknown,
+  fallbackProjectId = '',
+): ProjectPlaybook {
+  const data = asRecord(payload)
+  const nested = asRecord(pick(data, 'playbook'))
+  const source = Object.keys(nested).length ? { ...data, ...nested } : data
+  const contentRaw = source.content
+  const content =
+    typeof contentRaw === 'string'
+      ? contentRaw
+      : contentRaw === undefined || contentRaw === null
+        ? ''
+        : String(contentRaw)
+  return {
+    projectId: pickString(source, 'projectId', 'project_id') ?? fallbackProjectId,
+    content,
+    updatedAt: pickString(source, 'updatedAt', 'updated_at'),
   }
 }
 
@@ -34,6 +60,7 @@ export function normalizeIssue(payload: unknown): Issue {
   // inFlight is derived from explicitly marked in_progress work only;
   // ownerRunning is informational and never makes an issue in flight.
   const inFlight = pickBool(record, 'inFlight', 'in_flight') ?? inFlightTaskCount > 0
+  const pendingRequest = pick(record, 'pendingRequest', 'pending_request')
   return {
     id: pickString(record, 'id', 'issueId', 'issue_id') ?? '',
     projectId: pickString(record, 'projectId', 'project_id') ?? '',
@@ -50,6 +77,7 @@ export function normalizeIssue(payload: unknown): Issue {
     inFlightTaskCount,
     status: (pickString(record, 'status', 'state') ?? 'draft').toLowerCase(),
     acceptanceRound: pickNumber(record, 'acceptanceRound', 'acceptance_round', 'round') ?? 0,
+    ...(pendingRequest !== undefined && pendingRequest !== null ? { pendingRequest } : {}),
     createdAt: pickString(record, 'createdAt', 'created_at'),
     updatedAt: pickString(record, 'updatedAt', 'updated_at'),
     closedAt: pickString(record, 'closedAt', 'closed_at'),
@@ -77,17 +105,70 @@ export function normalizeTask(payload: unknown): Task {
 export interface CreateProjectInput {
   name: string
   description?: string
+  repoUrl?: string
+  defaultBranch?: string
+  nodeId?: string
+  directory?: string
 }
 
 /** POST /api/v1/projects (boss; task-32 setup flow). */
 export async function createProject(input: CreateProjectInput): Promise<Project> {
   const data = asRecord(
     await api.post<unknown>('/projects', {
-      body: omitEmpty({ name: input.name.trim(), description: input.description?.trim() }),
+      body: omitEmpty({
+        name: input.name.trim(),
+        description: input.description?.trim(),
+        repoUrl: input.repoUrl?.trim(),
+        defaultBranch: input.defaultBranch?.trim(),
+        nodeId: input.nodeId?.trim(),
+        directory: input.directory?.trim(),
+      }),
       timeoutMs: 30_000,
     }),
   )
   return normalizeProject(pick(data, 'project') ?? data)
+}
+
+/** PATCH /api/v1/projects/{id}: omitted fields stay unchanged, empty strings clear. */
+export async function updateProject(id: string, patch: ProjectPatch): Promise<Project> {
+  const body: Record<string, unknown> = {}
+  for (const key of [
+    'name',
+    'description',
+    'repoUrl',
+    'defaultBranch',
+    'nodeId',
+    'directory',
+    'status',
+  ] as const) {
+    const value = patch[key]
+    if (value !== undefined) body[key] = value
+  }
+  const data = asRecord(
+    await api.patch<unknown>(`/projects/${encodeURIComponent(id)}`, {
+      body,
+      timeoutMs: 30_000,
+    }),
+  )
+  return normalizeProject(pick(data, 'project') ?? data)
+}
+
+/** GET /api/v1/projects/{id}/playbook → {projectId, content, updatedAt}. */
+export async function getProjectPlaybook(projectId: string): Promise<ProjectPlaybook> {
+  const data = await api.get<unknown>(`/projects/${encodeURIComponent(projectId)}/playbook`)
+  return normalizeProjectPlaybook(data, projectId)
+}
+
+/** PUT /api/v1/projects/{id}/playbook body {content} → {projectId, content, updatedAt}. */
+export async function updateProjectPlaybook(
+  projectId: string,
+  content: string,
+): Promise<ProjectPlaybook> {
+  const data = await api.request<unknown>('PUT', `/projects/${encodeURIComponent(projectId)}/playbook`, {
+    body: { content },
+    timeoutMs: 30_000,
+  })
+  return normalizeProjectPlaybook(data, projectId)
 }
 
 export async function listProjects(): Promise<Project[]> {

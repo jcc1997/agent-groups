@@ -1,0 +1,330 @@
+import { nextTick } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
+import { vi } from 'vitest'
+import DesktopProjectPage from '../../src/components/project/DesktopProjectPage.vue'
+import type { ExecutionNode } from '../../src/api/nodes'
+import type { Issue, Project } from '../../src/api/types'
+import { viewRouteFromRouter } from '../../src/router'
+import type { Route } from '../../src/types'
+
+export function jsonResponse(status: number, payload: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(payload),
+  } as unknown as Response
+}
+
+export function issue(id: string, status: string, title = `issue ${id}`, extra: Partial<Issue> = {}): Issue {
+  return {
+    id,
+    projectId: 'proj-1',
+    title,
+    goal: '目标',
+    acceptance: '验收',
+    constraints: '',
+    status,
+    acceptanceRound: status === 'accepted' ? 1 : 0,
+    ...extra,
+  }
+}
+
+export function project(overrides: Partial<Project> = {}): Project {
+  return {
+    id: 'proj-1',
+    name: '项目一',
+    description: '',
+    status: 'active',
+    ...overrides,
+  }
+}
+
+export function node(overrides: Partial<ExecutionNode> = {}): ExecutionNode {
+  return {
+    id: 'node-1',
+    name: '构建机',
+    status: 'online',
+    version: '1.0.0',
+    platform: 'darwin',
+    arch: 'arm64',
+    compatible: true,
+    compatRange: '',
+    updateAvailable: false,
+    latestVersion: '',
+    runtimes: [],
+    ...overrides,
+  }
+}
+
+export interface PlaybookRecord {
+  content: string
+  updatedAt?: string
+}
+
+export interface HubOptions {
+  projects: Project[]
+  issues?: Record<string, Issue[]>
+  playbooks?: Record<string, PlaybookRecord>
+  nodes?: ExecutionNode[]
+  /** Force one write (POST/PATCH/PUT) to fail with this envelope message. */
+  failWrite?: { method?: string; pathMatch?: string; status?: number; message: string }
+}
+
+export interface HubCall {
+  method: string
+  path: string
+  url: string
+  body: unknown
+}
+
+export interface ProjectHub {
+  calls: HubCall[]
+  fetchMock: ReturnType<typeof vi.fn>
+  projects: Project[]
+  playbooks: Record<string, PlaybookRecord>
+  pushSse: (type: string, data: unknown, id?: string) => void
+  writes: () => HubCall[]
+}
+
+const encoder = new TextEncoder()
+
+/** In-memory Hub fake covering the project/playbook/read APIs used by the page. */
+export function createProjectHub(options: HubOptions): ProjectHub {
+  const projects = options.projects.map((item) => ({ ...item }))
+  const issues = options.issues ?? {}
+  const playbooks: Record<string, PlaybookRecord> = {}
+  for (const [id, record] of Object.entries(options.playbooks ?? {})) {
+    playbooks[id] = { ...record }
+  }
+  const nodes = options.nodes ?? []
+  const calls: HubCall[] = []
+  let nextProject = 1
+  let clock = 1
+  let eventsController: ReadableStreamDefaultController<Uint8Array> | null = null
+
+  function eventsStream(): ReadableStream<Uint8Array> {
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        eventsController = controller
+      },
+    })
+  }
+
+  function pushSse(type: string, data: unknown, id = String(clock++)): void {
+    eventsController?.enqueue(
+      encoder.encode(`id: ${id}\nevent: ${type}\ndata: ${JSON.stringify({ type, data })}\n\n`),
+    )
+  }
+
+  function writeFailure(method: string, path: string): Response | null {
+    const fail = options.failWrite
+    if (!fail) return null
+    if (fail.method && fail.method.toUpperCase() !== method) return null
+    if (fail.pathMatch && !path.includes(fail.pathMatch)) return null
+    return jsonResponse(fail.status ?? 400, {
+      ok: false,
+      error: { code: 'BAD_ARG', message: fail.message },
+    })
+  }
+
+  function timestamp(): string {
+    const second = String(clock++).padStart(2, '0')
+    return `2026-12-26T01:00:${second}Z`
+  }
+
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const rawUrl = String(input)
+    const url = new URL(rawUrl, 'http://localhost')
+    const path = url.pathname
+    const method = (init?.method ?? 'GET').toUpperCase()
+    let body: unknown
+    if (typeof init?.body === 'string') {
+      try {
+        body = JSON.parse(init.body)
+      } catch {
+        body = init.body
+      }
+    }
+
+    if (path === '/api/v1/events') {
+      return { ok: true, status: 200, body: eventsStream() } as unknown as Response
+    }
+
+    calls.push({ method, path, url: `${path}${url.search}`, body })
+    if (method !== 'GET') {
+      const failure = writeFailure(method, path)
+      if (failure) return failure
+    }
+
+    if (method === 'GET' && path === '/api/v1/projects') {
+      return jsonResponse(200, { ok: true, data: { projects } })
+    }
+    if (method === 'POST' && path === '/api/v1/projects') {
+      const data = (body ?? {}) as Record<string, unknown>
+      const id = `proj-new-${nextProject++}`
+      const created: Project = {
+        id,
+        name: String(data.name ?? ''),
+        description: typeof data.description === 'string' ? data.description : '',
+        status: 'active',
+        ...(typeof data.repoUrl === 'string' ? { repoUrl: data.repoUrl } : {}),
+        ...(typeof data.defaultBranch === 'string' ? { defaultBranch: data.defaultBranch } : {}),
+        ...(typeof data.nodeId === 'string' ? { nodeId: data.nodeId } : {}),
+        ...(typeof data.directory === 'string' ? { directory: data.directory } : {}),
+        createdAt: timestamp(),
+        updatedAt: timestamp(),
+      }
+      projects.unshift(created)
+      return jsonResponse(200, { ok: true, data: { project: created } })
+    }
+
+    const playbookMatch = /^\/api\/v1\/projects\/([^/]+)\/playbook$/.exec(path)
+    if (playbookMatch) {
+      const id = decodeURIComponent(playbookMatch[1]!)
+      if (method === 'GET') {
+        const record = playbooks[id]
+        if (!record) {
+          return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'project not found' } })
+        }
+        return jsonResponse(200, {
+          ok: true,
+          data: { projectId: id, content: record.content, updatedAt: record.updatedAt ?? timestamp() },
+        })
+      }
+      if (method === 'PUT') {
+        const data = (body ?? {}) as Record<string, unknown>
+        if (typeof data.content !== 'string' || !data.content.trim()) {
+          return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'content is required' } })
+        }
+        const updatedAt = timestamp()
+        playbooks[id] = { content: data.content, updatedAt }
+        return jsonResponse(200, {
+          ok: true,
+          data: { projectId: id, content: data.content, updatedAt },
+        })
+      }
+    }
+
+    const knowledgeMatch = /^\/api\/v1\/projects\/([^/]+)\/knowledge\/tree$/.exec(path)
+    if (knowledgeMatch && method === 'GET') {
+      return jsonResponse(200, {
+        ok: true,
+        data: { projectId: decodeURIComponent(knowledgeMatch[1]!), files: [] },
+      })
+    }
+
+    const projectMatch = /^\/api\/v1\/projects\/([^/]+)$/.exec(path)
+    if (projectMatch) {
+      const id = decodeURIComponent(projectMatch[1]!)
+      const found = projects.find((item) => item.id === id)
+      if (method === 'GET') {
+        if (!found) {
+          return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'project not found' } })
+        }
+        return jsonResponse(200, {
+          ok: true,
+          data: { project: found, issues: issues[id] ?? [] },
+        })
+      }
+      if (method === 'PATCH') {
+        if (!found) {
+          return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'project not found' } })
+        }
+        const data = (body ?? {}) as Record<string, unknown>
+        for (const key of [
+          'name',
+          'description',
+          'repoUrl',
+          'defaultBranch',
+          'nodeId',
+          'directory',
+          'status',
+        ] as const) {
+          if (!Object.prototype.hasOwnProperty.call(data, key)) continue
+          const value = data[key]
+          if (typeof value !== 'string') continue
+          if (key === 'name' || key === 'description' || key === 'status' || value !== '') {
+            found[key] = value
+          } else {
+            delete found[key]
+          }
+        }
+        if (found.status === 'archived') found.archivedAt = timestamp()
+        else delete found.archivedAt
+        found.updatedAt = timestamp()
+        return jsonResponse(200, { ok: true, data: { project: found } })
+      }
+    }
+
+    const issueMatch = /^\/api\/v1\/issues\/([^/]+)$/.exec(path)
+    if (issueMatch && method === 'GET') {
+      const id = decodeURIComponent(issueMatch[1]!)
+      const found = Object.values(issues).flat().find((item) => item.id === id)
+      if (!found) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'issue not found' } })
+      }
+      return jsonResponse(200, { ok: true, data: { issue: found, tasks: [] } })
+    }
+
+    if (method === 'GET' && path === '/api/v1/agents') {
+      return jsonResponse(200, { ok: true, data: { agents: [] } })
+    }
+    if (method === 'GET' && path === '/api/v1/nodes') {
+      return jsonResponse(200, { ok: true, data: { nodes } })
+    }
+
+    return jsonResponse(200, { ok: true, data: {} })
+  })
+
+  vi.stubGlobal('fetch', fetchMock)
+
+  return {
+    calls,
+    fetchMock,
+    projects,
+    playbooks,
+    pushSse,
+    writes: () => calls.filter((call) => call.method !== 'GET'),
+  }
+}
+
+/** Router-backed mount that keeps route props in sync with onNavigate like App.vue. */
+export async function mountProjectPage(initialPath: string, hub: ProjectHub) {
+  const page = { template: '<div />' }
+  const router: Router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/projects', name: 'projects', component: page },
+      { path: '/projects/:id/issues', name: 'project', component: page },
+      { path: '/projects/:id/issues/:issueId', name: 'project-issue', component: page },
+      { path: '/projects/:id/playbook', name: 'project-playbook', component: page },
+      { path: '/projects/:id/docs/:path*', name: 'project-knowledge', component: page },
+      { path: '/projects/:id/settings', name: 'project-settings', component: page },
+    ],
+  })
+  await router.push(initialPath)
+  await router.isReady()
+  const currentRoute = (): Route => viewRouteFromRouter(router.currentRoute.value)
+  let wrapper: ReturnType<typeof mount> | undefined
+  const onNavigate = vi.fn(async (path: string) => {
+    await router.push(path)
+    await nextTick()
+    if (wrapper) await wrapper.setProps({ route: currentRoute() })
+  })
+  wrapper = mount(DesktopProjectPage, {
+    props: { route: currentRoute(), onNavigate },
+    global: { plugins: [router] },
+    attachTo: document.body,
+  })
+  await flushPromises()
+  await nextTick()
+  await flushPromises()
+  return { wrapper, router, onNavigate }
+}
+
+export async function flushSse(times = 30): Promise<void> {
+  for (let index = 0; index < times; index += 1) await Promise.resolve()
+  await nextTick()
+  await flushPromises()
+}

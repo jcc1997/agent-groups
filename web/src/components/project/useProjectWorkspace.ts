@@ -2,17 +2,24 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { errorMessage } from '../../api/client'
 import { getKnowledgeFile, getKnowledgeTree } from '../../api/knowledge'
-import { cancelIssue, reopenIssue } from '../../api/projects'
-import type { Agent, KnowledgeFile, KnowledgeFileContent, Project, Issue, Task } from '../../api/types'
+import { cancelIssue, reopenIssue, type CreateProjectInput } from '../../api/projects'
+import type { Agent, KnowledgeFile, KnowledgeFileContent, Project, Issue, ProjectPatch, Task } from '../../api/types'
 import { isNotFoundError, issueCanCancel, issueCanReopen } from '../../lib/projectView'
 import {
   DEFAULT_ISSUE_FILTER,
   filterIssues,
   type IssueFilter,
 } from '../../lib/projectFilter'
+import { projectCreateInput, projectEditPatch, type ProjectFormValue } from '../../lib/projectForm'
+import {
+  readLastProjectId,
+  rememberLastProjectId,
+  selectInitialProjectId,
+} from '../../lib/projectShell'
 import { routePath } from '../../router'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
+import { useNodesStore } from '../../stores/nodes'
 import { useProjectsStore } from '../../stores/projects'
 import { useUiStore } from '../../stores/ui'
 import type { PageProps } from '../../types'
@@ -34,11 +41,21 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   const projectsStore = useProjectsStore()
   const agentsStore = useAgentsStore()
   const events = useEventsStore()
+  const nodesStore = useNodesStore()
   const ui = useUiStore()
   const rootOverview = options.rootOverview === true
 
   const createOpen = ref(false)
   const creating = ref(false)
+  const editOpen = ref(false)
+  const savingEdit = ref(false)
+  const lastViewedId = ref(readLastProjectId())
+  const routeHash = computed(() => {
+    const fromRouter = typeof routerRoute.hash === 'string' ? routerRoute.hash : ''
+    const fromRoute = (props.route as { hash?: string }).hash ?? ''
+    const fromWindow = typeof window !== 'undefined' ? window.location.hash : ''
+    return (fromRouter || fromRoute || fromWindow || '').replace(/^#/, '')
+  })
 
   const routeName = computed(() => props.route.name)
 
@@ -46,6 +63,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     const route = props.route
     if (
       route.name === 'project' ||
+      route.name === 'project-playbook' ||
       route.name === 'project-settings' ||
       route.name === 'project-knowledge' ||
       route.name === 'project-issue'
@@ -62,10 +80,17 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   const projectsLoaded = computed(() => projectsStore.loaded)
   const projectsError = computed(() => projectsStore.error)
 
-  /** Project shown in the pane: route project, or the first project on desktop `/projects`. */
+  /**
+   * Project shown in the pane: route project, or the remembered/first project
+   * on desktop `/projects`. Remembered ids that vanished or are archived fall
+   * back to the first active project, then the first project.
+   */
+  const initialProjectId = computed(() =>
+    selectInitialProjectId(projects.value, lastViewedId.value),
+  )
   const activeProjectId = computed(() => {
     if (projectId.value) return projectId.value
-    if (rootOverview && props.route.name === 'projects') return projects.value[0]?.id ?? ''
+    if (rootOverview && props.route.name === 'projects') return initialProjectId.value
     return ''
   })
 
@@ -76,7 +101,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   const project = computed<Project | undefined>(() => {
     const id = activeProjectId.value
     if (!id) return undefined
-    return activeProjectDetail.value?.project ?? projects.value.find((item) => item.id === id)
+    return projects.value.find((item) => item.id === id) ?? activeProjectDetail.value?.project
   })
   const issues = computed<Issue[]>(() => activeProjectDetail.value?.issues ?? [])
   /** View-only status filter shared by the desktop rail and desktop list. */
@@ -140,6 +165,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
 
   async function loadProjects(force = false): Promise<void> {
     await projectsStore.loadProjects(force)
+    if (projectsStore.projects.length) void projectsStore.prefetchDetails()
   }
 
   function prefetchProjects(): void {
@@ -147,6 +173,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   }
 
   function openProject(id: string): void {
+    rememberProjectId(id)
     props.onNavigate(routePath({ name: 'project', projectId: id }))
   }
 
@@ -187,11 +214,65 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     if (id) props.onNavigate(routePath({ name: 'project-knowledge', projectId: id, fileId }))
   }
 
+  function openIssuesTab(projectIdValue = activeProjectId.value): void {
+    if (projectIdValue) props.onNavigate(routePath({ name: 'project', projectId: projectIdValue }))
+  }
+
+  function openPlaybookTab(projectIdValue = activeProjectId.value): void {
+    if (projectIdValue) props.onNavigate(routePath({ name: 'project-playbook', projectId: projectIdValue }))
+  }
+
+  function openDocsTab(projectIdValue = activeProjectId.value): void {
+    if (projectIdValue) props.onNavigate(routePath({ name: 'project-knowledge', projectId: projectIdValue, fileId: '' }))
+  }
+
   function openLeader(agentId: string): void {
     if (agentId) props.onNavigate(routePath({ name: 'leader', leaderId: agentId, room: 'direct' }))
   }
 
+  /* ------------------------------- playbook ------------------------------- */
+
+  const formNodes = computed(() => nodesStore.activeNodes)
+  const playbook = computed(() => {
+    const id = projectId.value
+    return id ? projectsStore.playbooks[id] : undefined
+  })
+  const playbookContent = computed(() => {
+    const id = projectId.value
+    if (!id) return ''
+    const loaded = projectsStore.playbooks[id]
+    if (loaded) return loaded.content
+    return project.value?.playbook ?? ''
+  })
+  const playbookUpdatedAt = computed(() => playbook.value?.updatedAt)
+  const playbookLoading = computed(() =>
+    Boolean(projectId.value && projectsStore.playbookLoading[projectId.value]),
+  )
+  const playbookError = computed(() =>
+    projectId.value ? projectsStore.playbookError[projectId.value] ?? '' : '',
+  )
+  const playbookSaving = computed(() =>
+    Boolean(projectId.value && projectsStore.playbookSaving[projectId.value]),
+  )
+
+  async function retryPlaybook(): Promise<void> {
+    const id = projectId.value
+    if (id) await projectsStore.loadPlaybook(id, true)
+  }
+
+  async function savePlaybook(content: string): Promise<string | undefined> {
+    const id = projectId.value
+    if (!id) return '项目还没有准备好，请稍后再试。'
+    try {
+      await projectsStore.savePlaybook(id, content)
+      return undefined
+    } catch (cause) {
+      return errorMessage(cause)
+    }
+  }
+
   function openCreate(): void {
+    void nodesStore.load()
     createOpen.value = true
   }
 
@@ -200,12 +281,14 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     createOpen.value = false
   }
 
-  async function createProject(input: { name: string; description?: string }): Promise<string | undefined> {
+  async function createProject(value: ProjectFormValue): Promise<string | undefined> {
     if (creating.value) return undefined
     creating.value = true
     try {
+      const input: CreateProjectInput = projectCreateInput(value)
       const created = await projectsStore.create(input)
       createOpen.value = false
+      rememberProjectId(created.id)
       ui.toast(`项目「${created.name}」已创建`)
       await projectsStore.loadProject(created.id)
       props.onNavigate(routePath({ name: 'project', projectId: created.id }))
@@ -215,6 +298,70 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     } finally {
       creating.value = false
     }
+  }
+
+  function openEdit(): void {
+    void nodesStore.load()
+    editOpen.value = true
+  }
+
+  function closeEdit(): void {
+    if (savingEdit.value) return
+    editOpen.value = false
+  }
+
+  async function updateProject(value: ProjectFormValue, projectIdOverride = activeProjectId.value): Promise<string | undefined> {
+    if (!projectIdOverride || savingEdit.value) return undefined
+    savingEdit.value = true
+    try {
+      const patch: ProjectPatch = projectEditPatch(value)
+      const updated = await projectsStore.update(projectIdOverride, patch)
+      editOpen.value = false
+      ui.toast(`项目「${updated.name}」已更新`)
+      return undefined
+    } catch (cause) {
+      return errorMessage(cause)
+    } finally {
+      savingEdit.value = false
+    }
+  }
+
+  async function setProjectArchived(project: Project, archived: boolean): Promise<void> {
+    if (!project?.id) return
+    if (archived) {
+      const result = await ui.confirm({
+        title: '归档项目？',
+        body: '归档后项目默认从项目栏隐藏，issue、知识库与 Playbook 都会保留；可在「显示已归档」里取消归档。',
+        confirmLabel: '归档',
+        cancelLabel: '取消',
+        danger: true,
+        confirmTestId: 'project-archive-confirm',
+        cancelTestId: 'project-archive-cancel',
+      })
+      if (!result.ok) return
+    }
+    try {
+      const updated = await projectsStore.update(project.id, { status: archived ? 'archived' : 'active' })
+      ui.toast(
+        archived ? `项目「${updated.name}」已归档` : `项目「${updated.name}」已取消归档`,
+      )
+    } catch (cause) {
+      ui.toast(`操作失败：${errorMessage(cause)}`, 'error')
+    }
+  }
+
+  function archiveProject(project: Project): Promise<void> {
+    return setProjectArchived(project, true)
+  }
+
+  function unarchiveProject(project: Project): Promise<void> {
+    return setProjectArchived(project, false)
+  }
+
+  function rememberProjectId(projectIdValue: string): void {
+    if (!projectIdValue) return
+    lastViewedId.value = projectIdValue
+    rememberLastProjectId(projectIdValue)
   }
 
   function agentById(agentId?: string): Agent | undefined {
@@ -427,9 +574,19 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       if (!pid) return
       void projectsStore.loadProject(pid)
       void agentsStore.load()
+      if (name === 'project-playbook') void projectsStore.loadPlaybook(pid)
       if (name === 'project' || name === 'project-knowledge' || (name === 'projects' && rootOverview)) {
         void loadKnowledge(pid)
       }
+    },
+    { immediate: true },
+  )
+
+  // Remember the opened project for `/projects` (root) across reloads.
+  watch(
+    activeProjectId,
+    (id) => {
+      if (id) rememberProjectId(id)
     },
     { immediate: true },
   )
@@ -460,6 +617,9 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       const name = props.route.name
       if (name === 'project' || name === 'project-knowledge' || (name === 'projects' && rootOverview)) {
         void loadKnowledge(pid)
+      }
+      if (name === 'project-playbook') {
+        void projectsStore.loadPlaybook(pid, true)
       }
       if (name === 'project-knowledge' && knowledgeFileId.value) {
         void loadFile(pid, knowledgeFileId.value)
@@ -511,6 +671,9 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     openProjects,
     openSettings,
     openKnowledge,
+    openIssuesTab,
+    openPlaybookTab,
+    openDocsTab,
     openLeader,
     openBoard,
     backToIssue,
@@ -556,11 +719,28 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     issueDetailOf,
     issueLoadingOf,
     issueErrorOf,
-    // create dialog
+    // create/edit project dialog
     createOpen,
     creating,
     openCreate,
     closeCreate,
     createProject,
+    editOpen,
+    savingEdit,
+    openEdit,
+    closeEdit,
+    updateProject,
+    formNodes,
+    archiveProject,
+    unarchiveProject,
+    // playbook
+    routeHash,
+    playbookContent,
+    playbookUpdatedAt,
+    playbookLoading,
+    playbookError,
+    playbookSaving,
+    savePlaybook,
+    retryPlaybook,
   }
 }
