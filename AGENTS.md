@@ -75,6 +75,7 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 
 ## 仓库工作习惯
 
+- 每个 task 用 `scripts/dev/task-new.sh <branch> [base]` 开独立 worktree，合并后 `scripts/dev/task-done.sh <branch>` 清理；怎么派活和复核见 [ship-change](.agents/skills/ship-change/SKILL.md) 与 [Playbook](docs/project/playbook.md)。
 - 不提交构建产物、测试结果、`.dev/` 数据和密钥。
 - 改动后至少跑 `make check`；涉及 UI/流程时再跑 `make e2e`；发布候选/完整本地回归跑 `make verify`（见 [docs/engineering/ci.md](docs/engineering/ci.md)）。
 - 文档（需求 / review / 使用指南）与代码行为同步更新，没做完的功能不写成已完成。
