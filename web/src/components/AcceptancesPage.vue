@@ -11,7 +11,7 @@ import ErrorBanner from './ui/ErrorBanner.vue'
 import PageHeader from './ui/PageHeader.vue'
 
 /**
- * H1 Boss pending-acceptance queue (`/acceptances`, desktop + mobile).
+ * H1 Boss pending-acceptance queue (`/acceptances`, desktop).
  *
  * The acceptance UX: every submitted acceptance plus the Boss outcomes —
  * approve, reject (reason required) and supersede (reason required, optional

@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { Skill } from '../../api/types'
 import { formatShortTime } from '../../lib/settingsView'
 import { useAgentsStore } from '../../stores/agents'
+import { useEventsStore } from '../../stores/events'
 import { useSkillsStore } from '../../stores/skills'
 import Button from '../ui/Button.vue'
+import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
+import Skeleton from '../ui/Skeleton.vue'
 import Tag from '../ui/Tag.vue'
 import TextInput from '../ui/TextInput.vue'
 import SkillEditorDialog from '../skills/SkillEditorDialog.vue'
@@ -17,6 +20,7 @@ import SkillEditorDialog from '../skills/SkillEditorDialog.vue'
  * Markdown preview, defaultSelected, enabled, delete).
  */
 const store = useSkillsStore()
+const events = useEventsStore()
 const agents = useAgentsStore()
 const editing = ref<Skill | null>(null)
 const editorOpen = ref(false)
@@ -72,6 +76,13 @@ async function retryLoad(): Promise<void> {
 onMounted(async () => {
   await Promise.all([store.load(true), agents.load()])
 })
+
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (epoch) void store.load(true)
+  },
+)
 </script>
 
 <template>
@@ -105,12 +116,22 @@ onMounted(async () => {
       </Button>
     </div>
 
-    <div v-if="store.loading && !list.length" class="skill-repo-empty" role="status" data-testid="skills-loading">
-      正在读取 Skills 仓库…
-    </div>
-    <div v-else-if="!list.length" class="skill-repo-empty" data-testid="skills-empty">
-      {{ store.query ? '没有匹配的 skill' : '还没有 skill。' }}
-    </div>
+    <Skeleton
+      v-if="store.loading && !list.length"
+      variant="row"
+      :count="4"
+      test-id="skills-loading"
+    />
+    <EmptyState
+      v-else-if="!list.length"
+      :title="store.query ? '没有匹配的 skill' : '还没有 skill'"
+      :description="
+        store.query
+          ? '换个关键词，或清空搜索查看仓库全部 skill。'
+          : 'Skill 让 agent 复用一套做法；点右上角「＋ 新增 skill」创建第一个。'
+      "
+      data-testid="skills-empty"
+    />
     <div v-else class="skill-repo-list" data-testid="skills-list">
       <button
         v-for="skill in list"

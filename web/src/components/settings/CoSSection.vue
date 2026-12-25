@@ -22,7 +22,9 @@ import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
+import EmptyState from '../ui/EmptyState.vue'
 import Icon from '../ui/Icon.vue'
+import Skeleton from '../ui/Skeleton.vue'
 import Tag from '../ui/Tag.vue'
 import CoSCreateDialog from './CoSCreateDialog.vue'
 
@@ -35,6 +37,8 @@ import CoSCreateDialog from './CoSCreateDialog.vue'
  */
 const props = defineProps<{
   onNavigate: (path: string) => void
+  /** Reports unsaved section edits so SettingsPage can guard leaving. */
+  onDirtyChange?: (dirty: boolean) => void
 }>()
 
 const meta = useMetaStore()
@@ -223,6 +227,11 @@ const cosDirty = computed(() => {
   if (!base) return false
   return !sameDraft(draftValue(), base)
 })
+watch(
+  cosDirty,
+  (value) => props.onDirtyChange?.(value),
+  { immediate: true },
+)
 const switchingRuntime = computed(() => Boolean(baseline.value && draft.runtimeId !== baseline.value.runtimeId))
 
 const readyRuntimes = computed(() => meta.runtimes.filter((runtime) => runtime.state === 'ready'))
@@ -508,19 +517,26 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="cos-settings-wrap">
-    <div v-if="cos.loading && !cos.info && !cos.loaded" class="settings-empty" role="status" data-testid="cos-loading">
-      正在读取 CoS…
-    </div>
+    <Skeleton
+      v-if="cos.loading && !cos.info && !cos.loaded"
+      variant="card"
+      :count="2"
+      test-id="cos-loading"
+    />
 
     <div v-else-if="cos.error && !cos.info" class="settings-error" role="alert" data-testid="cos-load-error">
       读取 CoS 失败：{{ cos.error }}
       <button type="button" class="settings-text-btn" @click="retryLoad">重试</button>
     </div>
 
-    <div v-else-if="!cos.info" class="settings-empty" data-testid="cos-empty">
-      <p class="settings-empty-text">还没有 CoS。</p>
+    <EmptyState
+      v-else-if="!cos.info"
+      title="还没有 CoS"
+      description="CoS 帮你使用 Hub、按你的指示传话与整理文书；创建后会有一个老板房，可以直接给它下指示。"
+      data-testid="cos-empty"
+    >
       <Button size="sm" variant="solid" data-testid="cos-create" :on-click="openCreate">创建 CoS</Button>
-    </div>
+    </EmptyState>
 
     <div v-else class="set-body cos-settings">
       <div class="cos-identity" data-testid="cos-identity">
@@ -703,7 +719,12 @@ onBeforeUnmount(() => {
           Skills 仓库读取失败。{{ skills.error || '' }}
           <button type="button" class="settings-text-btn" @click="retrySkills">重试</button>
         </p>
-        <p v-else-if="skills.loading && !skills.loaded" class="cos-skill-note">正在读取 Skills 仓库…</p>
+        <Skeleton
+          v-else-if="skills.loading && !skills.loaded"
+          variant="text"
+          :lines="2"
+          test-id="cos-skills-loading"
+        />
         <div v-else-if="skillOptions.length" class="skill-cfg-list cos-skill-list" data-testid="cos-skills">
           <label
             v-for="skill in skillOptions"
@@ -725,7 +746,12 @@ onBeforeUnmount(() => {
             </span>
           </label>
         </div>
-        <p v-else-if="skills.loaded" class="cos-skill-note">仓库里还没有 skill。</p>
+        <EmptyState
+          v-else-if="skills.loaded"
+          title="仓库里还没有 skill"
+          description="Skill 让 agent 复用一套做法；点右上角「管理 skill 仓库」创建后回来勾选。"
+          data-testid="cos-skills-empty"
+        />
         <p v-if="defaultSkillWarning" class="cos-inline-warn" role="status" data-testid="cos-default-skill-warning">
           仓库中未启用 {{ DEFAULT_COS_SKILL_ID }}（{{ DEFAULT_COS_SKILL_NAME }}）；下次启动不再注入。
         </p>

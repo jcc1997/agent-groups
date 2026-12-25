@@ -19,7 +19,7 @@ export interface SettingsSectionDef {
   id: SettingsSectionId
   anchor: string
   num: string
-  /** Short label used by the directory / mobile segment row. */
+  /** Short label used by the directory. */
   label: string
   /** Section title (title case, no trailing descriptions). */
   title: string

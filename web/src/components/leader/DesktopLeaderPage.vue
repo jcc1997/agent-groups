@@ -473,6 +473,7 @@ const replyTarget = computed(() => {
           :cos-latest-text="cosLatest"
           :cos-node="cosNode"
           :cos-loading="cosStore.loading && !cosStore.loaded"
+          :loading="!pageLoaded"
           :active-id="selectedId"
           :show-archived="showArchived"
           :archived-count="archivedLeaderCount"
@@ -480,6 +481,7 @@ const replyTarget = computed(() => {
           :on-select="selectLeader"
           :on-select-co-s="selectCoS"
           :on-create-co-s="createCoS"
+          :on-create="() => (showCreate = true)"
           :on-click-index="clickIndex"
           :on-focus-list="focusList"
           :on-pointer-down="onListPointerDown"
@@ -553,12 +555,13 @@ const replyTarget = computed(() => {
                 </div>
               </div>
 
-              <p
+              <EmptyState
                 v-else-if="roomInitialised && !currentMessages.length && !roomError"
-                class="room-empty-line"
-              >
-                还没有消息。
-              </p>
+                class="room-empty"
+                data-testid="room-empty"
+                title="还没有消息"
+                description="在下面给 Leader 发第一条消息，说明你的目标；它的回复和进展会显示在这里。"
+              />
 
               <div v-if="hasEarlierMessages" class="load-earlier-row">
                 <button
@@ -687,7 +690,7 @@ const replyTarget = computed(() => {
   cursor: pointer;
 }
 .room-action-error { margin: 0 0 var(--space-2); font-size: 11px; color: var(--red); line-height: 1.6; }
-.room-empty-line { margin: var(--space-5) 0; font-size: 11px; color: var(--muted); }
+.room-empty { padding: var(--space-5) 0; }
 .load-earlier-row { display: flex; justify-content: center; margin: var(--space-2) 0; }
 .load-earlier { color: var(--muted); }
 .leader-msg-fail {

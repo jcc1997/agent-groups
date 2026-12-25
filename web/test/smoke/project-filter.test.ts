@@ -3,7 +3,6 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import DesktopProjectPage from '../../src/components/project/DesktopProjectPage.vue'
-import MobileProjectPage from '../../src/components/project/MobileProjectPage.vue'
 import IssueFilterBar from '../../src/components/project/IssueFilterBar.vue'
 import {
   DEFAULT_ISSUE_FILTER,
@@ -13,6 +12,7 @@ import {
 import type { Issue } from '../../src/api/types'
 import type { Route } from '../../src/types'
 import { useAgentsStore } from '../../src/stores/agents'
+import { useEventsStore } from '../../src/stores/events'
 import { useProjectsStore } from '../../src/stores/projects'
 
 function jsonResponse(status: number, payload: unknown): Response {
@@ -49,16 +49,16 @@ function makeRouter() {
   return createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/projects/:id', name: 'project', component: page },
+      { path: '/projects/:id/issues', name: 'project', component: page },
       { path: '/projects/:id/issues/:issueId', name: 'project-issue', component: page },
-      { path: '/projects/:id/knowledge/:fileId?', name: 'project-knowledge', component: page },
+      { path: '/projects/:id/docs/:path*', name: 'project-knowledge', component: page },
       { path: '/projects/:id/settings', name: 'project-settings', component: page },
     ],
   })
 }
 
 async function mountPage(
-  component: typeof DesktopProjectPage | typeof MobileProjectPage,
+  component: typeof DesktopProjectPage,
   issues: Issue[],
 ) {
   const project = { id: 'proj_1', name: '筛选测试项目', status: 'active' }
@@ -93,12 +93,12 @@ async function mountPage(
   vi.stubGlobal('fetch', fetchMock)
 
   const router = makeRouter()
-  await router.push('/projects/proj_1')
+  await router.push('/projects/proj_1/issues')
   await router.isReady()
 
   const route: Route = { name: 'project', projectId: 'proj_1' }
   const wrapper = mount(component, {
-    props: { route, mobile: component === MobileProjectPage, onNavigate: vi.fn() },
+    props: { route, onNavigate: vi.fn() },
     global: { plugins: [router] },
     attachTo: document.body,
   })
@@ -225,29 +225,18 @@ describe('desktop project page status filter', () => {
   })
 })
 
-describe('mobile project page status filter', () => {
-  it('uses the same default filter and updates the mobile list on switch', async () => {
-    const { wrapper, fetchMock } = await mountPage(MobileProjectPage, ALL_ISSUES)
+describe('project page reconnect refresh', () => {
+  it('reloads the open project and its knowledge tree when resyncEpoch advances', async () => {
+    const { fetchMock } = await mountPage(DesktopProjectPage, ALL_ISSUES)
+    const projectsStore = useProjectsStore()
+    const loadProject = vi.spyOn(projectsStore, 'loadProject').mockResolvedValue(projectsStore.details.proj_1)
+    fetchMock.mockClear()
 
-    expect(wrapper.find('[data-testid="mobile-issue-toolbar"]').exists()).toBe(true)
-    expect(rowIds(wrapper, 'issue-row')).toEqual(['iss_open', 'iss_accepting'])
-
-    await wrapper.get('[data-testid="issue-filter-accepted"]').trigger('click')
+    useEventsStore().resyncEpoch += 1
     await nextTick()
-    expect(rowIds(wrapper, 'issue-row')).toEqual(['iss_accepted'])
+    await flushPromises()
 
-    await wrapper.get('[data-testid="issue-filter-all"]').trigger('click')
-    await nextTick()
-    expect(rowIds(wrapper, 'issue-row')).toEqual([
-      'iss_open',
-      'iss_accepting',
-      'iss_accepted',
-      'iss_cancelled',
-    ])
-
-    await wrapper.get('[data-testid="issue-filter-active"]').trigger('click')
-    await nextTick()
-    expect(rowIds(wrapper, 'issue-row')).toEqual(['iss_open', 'iss_accepting'])
-    expect(fetchMock.mock.calls.some(([, init]) => Boolean(init?.method && init.method !== 'GET'))).toBe(false)
+    expect(loadProject).toHaveBeenCalledWith('proj_1', true)
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/projects/proj_1/knowledge/tree'))).toBe(true)
   })
 })

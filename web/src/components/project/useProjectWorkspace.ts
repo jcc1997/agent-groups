@@ -12,6 +12,7 @@ import {
 } from '../../lib/projectFilter'
 import { routePath } from '../../router'
 import { useAgentsStore } from '../../stores/agents'
+import { useEventsStore } from '../../stores/events'
 import { useProjectsStore } from '../../stores/projects'
 import { useUiStore } from '../../stores/ui'
 import type { PageProps } from '../../types'
@@ -22,7 +23,7 @@ interface WorkspaceOptions {
 }
 
 /**
- * Real-data workspace shared by the desktop and mobile project pages (F).
+ * Real-data workspace for the desktop project pages (F).
  *
  * Owns the fetch/error/loading state for projects, issues, knowledge
  * files and the issue lifecycle actions; both shells only arrange the
@@ -32,6 +33,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   const routerRoute = useRoute()
   const projectsStore = useProjectsStore()
   const agentsStore = useAgentsStore()
+  const events = useEventsStore()
   const ui = useUiStore()
   const rootOverview = options.rootOverview === true
 
@@ -77,7 +79,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     return activeProjectDetail.value?.project ?? projects.value.find((item) => item.id === id)
   })
   const issues = computed<Issue[]>(() => activeProjectDetail.value?.issues ?? [])
-  /** View-only status filter shared by the desktop rail, desktop list and mobile list. */
+  /** View-only status filter shared by the desktop rail and desktop list. */
   const issueFilter = ref<IssueFilter>(DEFAULT_ISSUE_FILTER)
   const filteredIssues = computed<Issue[]>(() =>
     filterIssues(issues.value, issueFilter.value),
@@ -444,6 +446,28 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       if (name === 'project-issue' && id) void projectsStore.loadIssue(id)
     },
     { immediate: true },
+  )
+
+  // SSE reconnect catch-up: reload the open project, issue and knowledge
+  // surfaces so a gap while disconnected cannot leave stale detail data.
+  watch(
+    () => events.resyncEpoch,
+    (epoch) => {
+      if (!epoch) return
+      const pid = activeProjectId.value
+      if (!pid) return
+      void projectsStore.loadProject(pid, true)
+      const name = props.route.name
+      if (name === 'project' || name === 'project-knowledge' || (name === 'projects' && rootOverview)) {
+        void loadKnowledge(pid)
+      }
+      if (name === 'project-knowledge' && knowledgeFileId.value) {
+        void loadFile(pid, knowledgeFileId.value)
+      }
+      if (name === 'project-issue' && issueId.value) {
+        void projectsStore.loadIssue(issueId.value, true)
+      }
+    },
   )
 
   // Knowledge file reader for `/projects/:id/knowledge/:fileId?`.

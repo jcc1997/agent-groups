@@ -724,7 +724,7 @@ type AcceptanceList struct {
 
 // AcceptanceListItem is one Boss-facing acceptance queue row. It joins the
 // acceptance row with its issue, project, leader/room state and parsed
-// evidence; Flags are derived heuristics (documented in boss-usage.md).
+// evidence; Flags are derived heuristics.
 type AcceptanceListItem struct {
 	ID                  string   `json:"id"`
 	IssueID             string   `json:"issueId"`

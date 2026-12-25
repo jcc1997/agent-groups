@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { errorMessage } from '../../api/client'
 import type { PersonaTemplate } from '../../api/types'
 import { isBuiltinTemplate } from '../../lib/personaTemplates'
 import { useAgentsStore } from '../../stores/agents'
+import { useEventsStore } from '../../stores/events'
 import { useMetaStore } from '../../stores/meta'
 import { usePersonaTemplatesStore } from '../../stores/personaTemplates'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
+import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import SelectInput from '../ui/SelectInput.vue'
+import Skeleton from '../ui/Skeleton.vue'
 import Tag from '../ui/Tag.vue'
 import PersonaTemplateEditorDialog from './PersonaTemplateEditorDialog.vue'
 
@@ -23,6 +26,7 @@ import PersonaTemplateEditorDialog from './PersonaTemplateEditorDialog.vue'
 const props = defineProps<{ onNavigate: (path: string) => void }>()
 
 const meta = useMetaStore()
+const events = useEventsStore()
 const store = usePersonaTemplatesStore()
 const agents = useAgentsStore()
 const ui = useUiStore()
@@ -97,6 +101,13 @@ onMounted(() => {
   void store.load(true)
   void agents.load()
 })
+
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (epoch) void store.load(true)
+  },
+)
 </script>
 
 <template>
@@ -115,15 +126,18 @@ onMounted(() => {
       </p>
       <div class="prompt-layer" data-testid="prompt-layer-platform">
         <div class="prompt-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
-        <p>{{ fixed?.platformIntro || '（平台介绍加载中…）' }}</p>
+        <Skeleton v-if="meta.loading && !fixed" variant="text" :lines="2" test-id="prompt-fixed-platform-loading" />
+        <p v-else>{{ fixed?.platformIntro || '—' }}</p>
       </div>
       <div class="prompt-layer" data-testid="prompt-layer-workflow">
         <div class="prompt-layer-head"><span>协作流程</span><Tag>产品固定</Tag></div>
-        <p>{{ fixed?.collaborationWorkflow || '（协作流程加载中…）' }}</p>
+        <Skeleton v-if="meta.loading && !fixed" variant="text" :lines="2" test-id="prompt-fixed-workflow-loading" />
+        <p v-else>{{ fixed?.collaborationWorkflow || '—' }}</p>
       </div>
       <div class="prompt-layer" data-testid="prompt-layer-hardrules">
         <div class="prompt-layer-head"><span>硬规则</span><Tag>产品固定</Tag><Tag>最后注入</Tag></div>
-        <p>{{ fixed?.hardRules || '（硬规则加载中…）' }}</p>
+        <Skeleton v-if="meta.loading && !fixed" variant="text" :lines="2" test-id="prompt-fixed-hardrules-loading" />
+        <p v-else>{{ fixed?.hardRules || '—' }}</p>
       </div>
     </div>
 
@@ -175,12 +189,18 @@ onMounted(() => {
         test-id="prompt-template-error"
       />
 
-      <div v-if="store.loading && !templates.length" class="prompt-empty" role="status" data-testid="prompt-template-loading">
-        正在读取模板库…
-      </div>
-      <div v-else-if="store.loaded && !templates.length && store.available !== false" class="prompt-empty" data-testid="prompt-template-empty">
-        模板库为空；可新建第一个 Leader 人格模板。
-      </div>
+      <Skeleton
+        v-if="store.loading && !templates.length"
+        variant="row"
+        :count="2"
+        test-id="prompt-template-loading"
+      />
+      <EmptyState
+        v-else-if="store.loaded && !templates.length && store.available !== false"
+        title="还没有人格模板"
+        description="人格模板用来复用 Leader 的人格正文；点「＋ 新建模板」创建第一个模板，内置模板也会显示在列表里。"
+        data-testid="prompt-template-empty"
+      />
       <div v-else class="pt-list" data-testid="prompt-template-list">
         <article
           v-for="template in templates"
@@ -290,7 +310,6 @@ onMounted(() => {
   cursor: pointer;
 }
 .prompt-link-note { margin-top: var(--space-1-5) !important; font-size: 10.5px; color: var(--muted); }
-.prompt-empty { font-size: 12px; color: var(--muted); padding: var(--space-2) 0; }
 .pt-list { display: grid; gap: var(--space-1-5); }
 .pt-row {
   display: grid;

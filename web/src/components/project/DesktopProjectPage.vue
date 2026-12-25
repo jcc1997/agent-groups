@@ -18,6 +18,7 @@ import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import PageHeader from '../ui/PageHeader.vue'
+import Skeleton from '../ui/Skeleton.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
 import KnowledgeFileView from './KnowledgeFileView.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
@@ -243,7 +244,12 @@ function selectKnowledgeFile(path: string): void {
         <div class="project-skeleton-row"></div>
         <div class="project-skeleton-row"></div>
       </div>
-      <EmptyState v-else title="还没有项目" data-testid="projects-empty">
+      <EmptyState
+        v-else
+        title="还没有项目"
+        description="项目用来组织一个目标的 issue 与知识库。点「＋ 新建项目」开始，或跟 CoS 说说你想做什么。"
+        data-testid="projects-empty"
+      >
         <Button size="sm" variant="solid" data-testid="projects-create-empty" :on-click="openCreate">＋ 新建项目</Button>
       </EmptyState>
     </template>
@@ -251,7 +257,18 @@ function selectKnowledgeFile(path: string): void {
     <SplitLayout v-else class="project-page" variant="directory">
       <template #index>
         <nav class="project-list" aria-label="项目列表" data-testid="project-rail">
-          <div v-if="!projects.length" class="project-issue-hint">{{ projectsLoading ? '加载中…' : '还没有项目' }}</div>
+          <Skeleton
+            v-if="!projects.length && projectsLoading"
+            variant="text"
+            :lines="3"
+            test-id="project-rail-loading"
+          />
+          <EmptyState
+            v-else-if="!projects.length"
+            title="还没有项目"
+            description="点右上角「＋ 新建项目」开始，或跟 CoS 说说你想做什么。"
+            data-testid="projects-rail-empty"
+          />
           <div v-else class="project-filter-row" data-testid="project-filter-row">
             <IssueFilterBar
               :model-value="issueFilter"
@@ -286,16 +303,22 @@ function selectKnowledgeFile(path: string): void {
               </button>
             </div>
             <div v-if="expandedProjects[item.id]" class="project-issues">
-              <div
+              <Skeleton
                 v-if="projectDetailLoading(item.id) && !issuesOf(item.id).length"
-                class="project-issue-hint"
-                data-testid="project-issues-loading"
-              >加载中…</div>
+                variant="text"
+                :lines="2"
+                test-id="project-issues-loading"
+              />
               <template v-else-if="projectDetailError(item.id) && !issuesOf(item.id).length">
                 <div class="project-issue-hint project-issue-error">{{ projectDetailError(item.id) }}</div>
                 <button type="button" class="project-issue-retry" @click="ensureProject(item.id, true)">重试</button>
               </template>
-              <div v-else-if="!issuesOf(item.id).length" class="project-issue-hint">还没有 issue</div>
+              <EmptyState
+                v-else-if="!issuesOf(item.id).length"
+                title="还没有 issue"
+                description="Leader 会按目标拆 issue 并推进；可以先在 Leader 房间告诉它要做什么。"
+                data-testid="project-issues-empty"
+              />
               <div
                 v-else-if="!filteredIssuesOf(item.id).length"
                 class="project-issue-hint project-issue-filter-empty"
@@ -339,7 +362,12 @@ function selectKnowledgeFile(path: string): void {
             <div class="project-skeleton-row"></div>
             <div class="project-skeleton-row"></div>
           </div>
-          <EmptyState v-else-if="!project && !projectError" title="项目不存在" data-testid="project-not-found">
+          <EmptyState
+            v-else-if="!project && !projectError"
+            title="项目不存在"
+            description="项目可能已被归档、删除，或链接有误。可以返回项目列表重新选择。"
+            data-testid="project-not-found"
+          >
             <Button size="sm" :on-click="openProjects">返回项目列表</Button>
           </EmptyState>
           <template v-else-if="projectDetail && project">
@@ -394,15 +422,22 @@ function selectKnowledgeFile(path: string): void {
                   <div v-if="expandedReqId === req.id" class="issue-tree-body">
                     <p class="issue-tree-goal">{{ req.goal || '—' }}</p>
                     <div class="issue-tree-tasks">
-                      <div
+                      <Skeleton
                         v-if="issueLoadingOf(req.id) && !issueDetailOf(req.id)"
-                        class="issue-tree-hint"
-                      >加载中…</div>
+                        variant="text"
+                        :lines="2"
+                        test-id="issue-tree-tasks-loading"
+                      />
                       <template v-else-if="issueErrorOf(req.id) && !issueDetailOf(req.id)">
                         <div class="issue-tree-hint issue-tree-error">{{ issueErrorOf(req.id) }}</div>
                         <button type="button" class="issue-tree-retry" @click="ensureIssue(req.id, true)">重试</button>
                       </template>
-                      <div v-else-if="!treeTasks(req.id).length" class="issue-tree-hint">还没有任务。</div>
+                      <EmptyState
+                        v-else-if="!treeTasks(req.id).length"
+                        title="还没有任务"
+                        description="Leader 会把这个 issue 拆成任务并派给 niuma；可以在任务出现前先确认 issue 的目标。"
+                        data-testid="issue-tree-tasks-empty"
+                      />
                       <template v-else>
                         <button
                           v-for="task in treeTasks(req.id)"
@@ -434,9 +469,13 @@ function selectKnowledgeFile(path: string): void {
                 >查看全部 issue</button>
               </div>
             </template>
-            <div v-else class="doc-section" data-testid="issues-empty">
-              <div class="doc-text muted">还没有 issue。</div>
-            </div>
+            <EmptyState
+              v-else
+              class="doc-section"
+              title="还没有 issue"
+              description="issue 是项目的推进单位：Leader 会按目标拆出 issue、派任务并验收。可以先在 Leader 房间说明目标，或跟 CoS 说说你想做什么。"
+              data-testid="issues-empty"
+            />
 
             <div class="knowledge-section">
               <div class="knowledge-head">
@@ -483,11 +522,13 @@ function selectKnowledgeFile(path: string): void {
               <EmptyState
                 v-if="!knowledgeFileId"
                 title="选择一个知识文件"
+                description="从左侧文件树选择文件查看；如果还没有文件，可以先在项目里保存文档，或让 Leader 整理知识库。"
                 data-testid="knowledge-reader-empty"
               />
               <EmptyState
                 v-else-if="fileNotFound"
                 title="文件不存在"
+                description="文件可能已被移动或删除；可以返回知识库或项目重新查找。"
                 data-testid="knowledge-file-missing"
               >
                 <Button size="sm" :on-click="() => openKnowledge()">返回知识库</Button>
@@ -527,7 +568,12 @@ function selectKnowledgeFile(path: string): void {
             <div class="project-skeleton-line"></div>
             <div class="project-skeleton-row"></div>
           </div>
-          <EmptyState v-else-if="!project && !projectError" title="项目不存在" data-testid="project-not-found">
+          <EmptyState
+            v-else-if="!project && !projectError"
+            title="项目不存在"
+            description="项目可能已被归档、删除，或链接有误。可以返回项目列表重新选择。"
+            data-testid="project-not-found"
+          >
             <Button size="sm" :on-click="openProjects">返回项目列表</Button>
           </EmptyState>
           <template v-else-if="projectDetail && project">
@@ -613,7 +659,12 @@ function selectKnowledgeFile(path: string): void {
               <div class="project-skeleton-line"></div>
               <div class="project-skeleton-row"></div>
             </div>
-            <EmptyState v-else title="issue 不存在" data-testid="issue-not-found">
+            <EmptyState
+              v-else
+              title="issue 不存在"
+              description="这个 issue 可能已被删除、取消，或链接所属项目不对；可以返回项目或项目列表。"
+              data-testid="issue-not-found"
+            >
               <Button size="sm" :on-click="backToProject">返回项目</Button>
               <Button size="sm" :on-click="openProjects">返回项目列表</Button>
             </EmptyState>

@@ -30,6 +30,7 @@ const props = withDefaults(
     searchable?: boolean
     defaultExpanded?: boolean
     emptyTitle?: string
+    emptyDescription?: string
     onSelect: (path: string) => void
     onRetry?: () => void
   }>(),
@@ -40,6 +41,7 @@ const props = withDefaults(
     searchable: false,
     defaultExpanded: true,
     emptyTitle: '还没有知识文件',
+    emptyDescription: '知识库用来放项目文档；在项目里保存文档或让 Leader 整理后会出现在这里。',
   },
 )
 
@@ -149,12 +151,14 @@ watch(
     <EmptyState
       v-else-if="!props.files.length && !props.error"
       :title="props.emptyTitle"
+      :description="props.emptyDescription"
       data-testid="knowledge-empty"
     />
 
     <EmptyState
       v-else-if="props.files.length && !filteredFiles.length"
       title="没有匹配的文件"
+      description="换个关键词，或清空搜索查看全部知识文件。"
       data-testid="knowledge-empty"
     />
 

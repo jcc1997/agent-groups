@@ -26,5 +26,3 @@ Boss 免掉某一项时，记下原因和范围。
 - **打回**：在原 issue 上修，重新提交会更新同一张卡。新增的范围另开 issue。
 - **不验了**：用 `acceptance_withdraw` 关闭。
 - **通过**：不等人催，rebase 最新 main、重跑受影响的检查、合并、汇报合并 SHA。要上线的按[发布流程](../../../../docs/engineering/release.md)取得授权。
-
-Hub 里的具体操作见[使用手册](../../../../docs/guide/boss-usage.md#5-验收)。

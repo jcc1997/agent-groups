@@ -133,11 +133,10 @@
 }
 .composer-box.is-dragging { outline: 2px dashed var(--accent, #6b8afd); outline-offset: -4px; }
 
-/* Mobile composers: give the send action a real inset from the box edge. */
+/* Narrow rooms: give the send action a real inset from the box edge. */
 @media (max-width: 720px) {
   .room > .composer { padding-left: var(--space-3-5); padding-right: var(--space-3-5); }
   .room > .composer .composer-box { padding: var(--space-2); }
-  /* mobile.css sets a higher-specificity 12px gutter; keep the room gutter at 14px. */
   .app[data-view="detail"] .room > .composer {
     padding-left: var(--space-3-5);
     padding-right: var(--space-3-5);
