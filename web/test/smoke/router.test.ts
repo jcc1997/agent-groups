@@ -123,7 +123,7 @@ describe('page frame routes', () => {
     expect(router.currentRoute.value.hash).toBe('#frame')
   })
 
-  it('redirects unknown and removed old addresses to /rooms', async () => {
+  it('renders not-found for unknown and removed old addresses', async () => {
     for (const path of [
       '/nope',
       '/leaders',
@@ -142,14 +142,29 @@ describe('page frame routes', () => {
       '/projects/proj-1/board/iss-1',
     ]) {
       await router.push(path)
-      expect(router.currentRoute.value.path, path).toBe('/rooms')
+      expect(router.currentRoute.value.name, path).toBe('not-found')
+      expect(currentView(), path).toEqual({ name: 'not-found' })
     }
   })
 
-  it('keeps the query when an old address lands on /rooms', async () => {
+  it('keeps the address and query on an unknown path and sets the not-found title', async () => {
     await router.push('/rooms/acceptance/room-a?token=def456&from=bookmark')
-    expect(router.currentRoute.value.path).toBe('/rooms')
+    expect(router.currentRoute.value.name).toBe('not-found')
+    expect(router.currentRoute.value.path).toBe('/rooms/acceptance/room-a')
     expect(router.currentRoute.value.query).toEqual({ token: 'def456', from: 'bookmark' })
+    expect(document.title).toContain('没有这一页')
+  })
+
+  it('dispatches not-found through RouteContent with its two navigation entries', async () => {
+    const onNavigate = vi.fn()
+    const wrapper = mount(RouteContent, {
+      props: { route: { name: 'not-found' }, mobile: false, onNavigate },
+    })
+    expect(wrapper.get('[data-testid="not-found-page"]').text()).toContain('没有这一页')
+    await wrapper.get('[data-testid="not-found-projects"]').trigger('click')
+    await wrapper.get('[data-testid="not-found-rooms"]').trigger('click')
+    expect(onNavigate).toHaveBeenNthCalledWith(1, '/projects')
+    expect(onNavigate).toHaveBeenNthCalledWith(2, '/rooms')
   })
 })
 
@@ -176,6 +191,13 @@ describe('route helpers use the new URLs', () => {
       routePath({ name: 'project-issue', projectId: 'proj-1', issueId: 'iss-1' }),
     ).toBe('/projects/proj-1/issues/iss-1')
     expect(routePath({ name: 'settings', section: 'cos' })).toBe('/settings/cos')
+  })
+
+  it('maps not-found metadata to a valid section and title', () => {
+    const meta = routeMeta({ name: 'not-found' })
+    expect(meta.title).toBe('没有这一页')
+    expect(['leaders', 'acceptances', 'meetings', 'projects', 'settings']).toContain(meta.section)
+    expect(meta.view).toBe('root')
   })
 
   it('points every backPath at the new addresses', () => {

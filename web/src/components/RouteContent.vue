@@ -10,6 +10,7 @@ import MeetingRoomPage from './MeetingRoomPage.vue'
 import AcceptancesPage from './AcceptancesPage.vue'
 import DesktopProjectPage from './project/DesktopProjectPage.vue'
 import MobileProjectPage from './project/MobileProjectPage.vue'
+import NotFoundPage from './NotFoundPage.vue'
 import PageStub from './PageStub.vue'
 import SettingsPage from './SettingsPage.vue'
 
@@ -68,5 +69,6 @@ const isProjects = computed(
     <MobileProjectPage v-if="props.mobile" v-bind="pageProps" />
     <DesktopProjectPage v-else v-bind="pageProps" />
   </template>
+  <NotFoundPage v-else-if="props.route.name === 'not-found'" :on-navigate="props.onNavigate" />
   <SettingsPage v-else v-bind="pageProps" />
 </template>
