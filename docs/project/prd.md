@@ -1265,7 +1265,7 @@ CoS 没有停下来等小周。小周回复时，会变成一条新的未读。
 
 ```text
 notice  unread - 1
-        - 小周 (2): 回复了你的问题；断网记账的 Frame 改好了
+        - 小周 (2): 断网记账的 Frame 改好了
 
 调用  room_read(小周的房间)
 返回  小周 回复「请把存储格式写成项目文档」：写好了 /projects/jizhang/docs/storage-format
