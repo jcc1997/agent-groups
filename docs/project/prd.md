@@ -348,7 +348,7 @@ flowchart TB
 | 模块 | 职责 | 主要数据 | 现状和改法 |
 |---|---|---|---|
 | **CoS** | 唯一的 CoS：它是谁、手上有什么在等它、它自己的空间 | 一个 CoS 角色；一份「等我处理」清单，由 issue 和 task 的状态算出来 | 〔改造〕Secretary 的单例、管理类工具可以留。它的 site 现在跟着 Boss 走，会漏掉别处的消息，改成永远在 CoS Chat |
-| **CoS Chat** | Boss 和 CoS 的一个连续对话；CoS 知道 Boss 在看哪一页，也能翻页 | 消息，每条附上 Boss 当时在看哪一页。和房间用同一种存法，但不算房间，没有成员 | 〔新增〕界面全新，消息的保存、图片、引用沿用 |
+| **CoS Chat** | Boss 和 CoS 的一个连续对话；CoS 知道 Boss 在看哪一页，也能翻页 | 底层就是现有的 Boss 房间，每条消息多记 Boss 当时在看哪个 URL | 〔新增〕界面全新，消息的保存、图片、引用沿用 |
 
 ### 项目管理 Track
 
@@ -415,7 +415,7 @@ flowchart TB
 | 做什么 | 工具 | 模块 | |
 |---|---|---|---|
 | 看全局：哪些在等我、每个项目走到哪 | `work_overview` | CoS | 新增 |
-| 在 CoS Chat 里回 Boss | `boss_say` | CoS Chat | 新增 |
+| 在 CoS Chat 里回 Boss | `room_say`，不填房间 | CoS Chat | 沿用 |
 | 翻到某一页给 Boss 看，见 4.9 | `page_router` | CoS Chat | 新增 |
 | 建项目、改项目 | `project_create` `project_update` | 项目和 Track | 改造，加上位置 |
 | 建 Track、改 Track | `track_save` | 项目和 Track | 新增 |
@@ -684,7 +684,7 @@ sequenceDiagram
 |---|---|---|---|
 | Boss | 在 CoS Chat 说话 | CoS Chat → 通知与投递 | CoS 立刻被叫醒，正在忙也会先看到 |
 | CoS | shell、`kb_search` 查现有代码和资料 | Runtime 驱动、文档 | 能查到的不问 Boss |
-| CoS | `boss_say` 一轮问几个当下能答的问题，每个带建议 | CoS Chat | Boss 回「可以」，或只说不同意的 |
+| CoS | `room_say` 一轮问几个当下能答的问题，每个带建议 | CoS Chat | Boss 回「可以」，或只说不同意的 |
 | CoS | `knowledge_write` 记下聊定的事 | 文档 | 存在 CoS 自己的空间，重启、换模型都不丢 |
 
 - **怎么问**由 CoS 的「聊需求」skill 教。问到没有含糊的地方为止。
@@ -717,7 +717,7 @@ sequenceDiagram
 
 | 谁 | 用什么 | 模块 | 结果 |
 |---|---|---|---|
-| CoS | `boss_say` 复述一遍 | CoS Chat | Boss 说「开工」 |
+| CoS | `room_say` 复述一遍 | CoS Chat | Boss 说「开工」 |
 | CoS | `node_list` 看哪台机器、哪个模型能用 | Node | 不靠猜 |
 | CoS | `agent_create` | Agent 管理 → Node → Runtime 驱动 | Leader 启动，Leader 房间和团队房间一起建好 |
 
@@ -985,7 +985,7 @@ sequenceDiagram
   H-->>P: 刷新，Boss 当场看到变化
   C->>H: page_router 打开同步这条 Track
   H-->>P: 翻到那一页
-  C->>H: boss_say 改好了，同步那边也要跟着调，你看一下
+  C->>H: room_say 改好了，同步那边也要跟着调，你看一下
   H-->>P: 显示在聊天里
 ```
 
@@ -1138,6 +1138,19 @@ CoS 只有一个，项目有很多个。它像人一样工作：**派出去就�
 | **不漏** | 停下之前再看一遍 `inbox`；就算忘了，空闲时 Hub 也会发 notice | 通知与投递、skill |
 | **读长东西** | 用 Runtime 自带的帮手先读，由 CoS 自己下判断。Hub 不另做一套 | skill 和提示词 |
 
+### CoS Chat 和普通房间有什么不同
+
+底层是同一种 room，下面这些不一样：
+
+| | 普通房间 | CoS Chat |
+|---|---|---|
+| **在哪里** | 团队页里 | 浮在每个页面上，不出现在房间列表 |
+| **有谁** | CoS、Leader、Niuma | 只有 Boss 和 CoS，不能加人 |
+| **线程、关闭、成员列表** | 视需要 | 都没有，从头到尾一个连续的对话 |
+| **每条消息多记什么** | 哪个 issue | Boss 当时在看哪个 URL |
+| **对方在忙时显示** | 工作中 | 具体在做什么，比如「在看记账本的 Frame」 |
+| **有人说话时** | 等这一轮结束 | Boss 的话马上插进去 |
+
 **`inbox` 和 `work_overview` 的区别**：`inbox` 是「谁找我」，`work_overview` 是「所有事走到哪了」。
 
 ## 4.11 CoS 怎么和多个 Leader 沟通
@@ -1170,7 +1183,7 @@ flowchart TB
 
 | 参数 | 说明 |
 |---|---|
-| `room` | 在哪个房间说。CoS 在 Leader 房间说话时**必须写明**，漏了就报错，不猜；其他人不填就是 site |
+| `room` | 在哪个房间说，不填就是自己的 site。所以 CoS 不填就是回 Boss，跟 Leader 说话必须写明是哪个房间。万一漏了，话只会发到 Boss 这里，不会发错给别的 Leader |
 | `issue` | 说的是哪个 issue，不针对某件事时可以不填 |
 | `mentions` | @ 谁 |
 | `needs_reply` | 要对方回复。对方没回之前，两边都看得到 |
@@ -1202,7 +1215,7 @@ CoS 是一个常驻的 Agent，**从头到尾只有一个会话**。它不会同
 返回  ok，卡片已发到小周的房间
 调用  issue_dispatch(issue: 12 联网同步, to: 小林, note: 先 Frame，存储部分等小周定)
 返回  ok，卡片已发到小林的房间
-调用  boss_say(开工了。小周做断网记账，小林做同步，Frame 出来我先看。)
+调用  room_say(开工了。小周做断网记账，小林做同步，Frame 出来我先看。)
 调用  inbox()
 返回  没有未读
 结束
@@ -1260,7 +1273,7 @@ notice  你有 1 个房间有未读：
 返回  Frame 第 2 版，和第 1 版的差别
 
 插入  [CoS Chat] Boss：记账本怎么样了？
-调用  boss_say(断网记账的 Frame 改了第 2 版，我正在看。同步在等它的存储格式，刚写好。)
+调用  room_say(断网记账的 Frame 改了第 2 版，我正在看。同步在等它的存储格式，刚写好。)
         接着看刚才的 Frame
 调用  frame_review(issue: 11, version: 2, decision: approve)
 返回  ok，状态变成进行中，建好 3 个 task
@@ -1401,9 +1414,9 @@ sequenceDiagram
 
 | 选择 | 选了什么 | 没选什么，为什么 |
 |---|---|---|
-| **CoS 怎么回 Boss** | 用 `boss_say` 一条一条发，同时显示它在做什么 | 没选逐字显示 CoS 的全部输出。它同时管很多条线，输出里混着别的项目的事 |
+| **CoS 怎么回 Boss** | 用 `room_say` 一条一条发，同时显示它在做什么 | 没选逐字显示 CoS 的全部输出。它同时管很多条线，输出里混着别的项目的事 |
 | **CoS 怎么操作页面** | 改数据让页面刷新，用 `page_router` 直接操作 Vue Router | 没选模拟点击，PC 和手机要各教一遍，页面一改就失灵 |
-| **CoS Chat 存在哪** | 和房间用同一种消息存法，界面上不是房间 | 没选另做一套存储，图片、引用、搜索都要重写 |
+| **CoS Chat 要不要复用 room** | 底层就是 room，用现有那个全 Hub 唯一的 Boss 房间；界面上不当 room 看，见 4.10 | 没选另做一套存储：site 必须指向一个房间，另做就要给 CoS 单独写一份送达、未读、补发和打断。代价是不好做逐字显示、改掉一句重新生成、多个会话，这些这次都不需要 |
 | **权限** | 默认放行，必须先问的写在 Playbook，由 skill 要求 | 没选弹窗审批。它不在核心流程里，先看 skill 管不管得住 |
 | **Frame 的格式** | 完成标准、范围、task 固定，其余自由写 | 没选全部自由写，那样不能逐条验收；也没选每个项目自定义字段，太重 |
 | **代码目录** | Hub 只记项目在哪，Agent 自己去拉 | 没选由 Hub 管理每个分支和目录，这属于项目自己的做法 |
