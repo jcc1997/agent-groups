@@ -344,8 +344,9 @@ func (a *App) RoomVisibleToBoss(ctx context.Context, roomID string) (bool, error
 	return found, nil
 }
 
-// BossEventVisible filters SSE events: workspace team-room events never reach the
-// boss stream (lead ruling Q3); events without a roomId pass through.
+// BossEventVisible filters SSE events to boss-visible rooms (same
+// RoomVisibleToBoss rule as room reads, including team/office rooms since T6);
+// events without a roomId pass through.
 func (a *App) BossEventVisible(typ string, data json.RawMessage) bool {
 	switch typ {
 	case "message.created", "message.updated", "room.updated", "room.closed", "delivery.failed", EventAgentWorking:
@@ -367,15 +368,6 @@ func (a *App) BossEventVisible(typ string, data json.RawMessage) bool {
 	}
 	if roomID == "" || roomID == "system" {
 		return true
-	}
-	if typ == EventAgentWorking {
-		// Office working indicators stay hidden (working projection is not
-		// part of the T6 team-room message visibility change).
-		visible, err := a.workingRoomVisibleToBoss(context.Background(), roomID)
-		if err != nil {
-			return true
-		}
-		return visible
 	}
 	visible, err := a.RoomVisibleToBoss(context.Background(), roomID)
 	if err != nil {

@@ -60,6 +60,23 @@ func t6NoBossTrace(t *testing.T, label string, raw string) {
 	}
 }
 
+func t6ReadOneMessage(t *testing.T, e *m7Env, agentID string, args map[string]any) map[string]any {
+	t.Helper()
+	out, terr := e.callTool(agentID, "room_read", args)
+	if terr != nil {
+		t.Fatalf("room_read %s %v: %v", agentID, args, terr)
+	}
+	raw, ok := out["messages"].([]any)
+	if !ok || len(raw) == 0 {
+		t.Fatalf("room_read %s %v returned no inline messages (truncated=%v): %v", agentID, args, out["truncated"], out)
+	}
+	m, ok := raw[0].(map[string]any)
+	if !ok {
+		t.Fatalf("room_read message shape: %#v", raw[0])
+	}
+	return m
+}
+
 func TestT6BossAsCoSLeaderRoomViewsAndAudit(t *testing.T) {
 	e := newM7EnvWindow(t, 20*time.Millisecond)
 	leader, leaderRoom := e.createLeader("Leader")
@@ -485,5 +502,211 @@ func TestT6BossAsCoSValidationIdempotencyAndForge(t *testing.T) {
 	}
 	if _, has := forgedView["authorId"]; !has || forgedView["authorId"] != niuma {
 		t.Fatalf("forged view author = %v, want %s", forgedView["authorId"], niuma)
+	}
+}
+
+func t6DecisionActor(t *testing.T, msg map[string]any, field string) map[string]any {
+	t.Helper()
+	if msg == nil {
+		t.Fatalf("missing message while reading %s decidedBy", field)
+	}
+	raw, ok := msg[field].([]any)
+	if !ok || len(raw) == 0 {
+		t.Fatalf("message missing %s projection: %v", field, msg)
+	}
+	entry, ok := raw[0].(map[string]any)
+	if !ok {
+		t.Fatalf("%s entry shape: %#v", field, raw[0])
+	}
+	actor, ok := entry["decidedBy"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s entry missing decidedBy: %v", field, entry)
+	}
+	return actor
+}
+
+func t6AssertMaskedDecisionActor(t *testing.T, label string, actor map[string]any, cosID string) {
+	t.Helper()
+	if actor["id"] != cosID || actor["name"] != "Old Humpy" || actor["role"] != shared.RoleCoS {
+		t.Fatalf("%s decidedBy = %v, want actual CoS identity %s/Old Humpy/cos", label, actor, cosID)
+	}
+	if _, has := actor["isBoss"]; has {
+		t.Fatalf("%s decidedBy still carries isBoss: %v", label, actor)
+	}
+}
+
+func TestT6DecisionProjectionsAndConflictMaskBossForAgents(t *testing.T) {
+	e, leader, leaderRoom, niuma, office, cosID := t5Env(t)
+
+	// Boss approves a final_rollup request in the Leader room (authored as CoS,
+	// decidedBy Boss in storage).
+	req := t5SendRequest(t, e, leader, leaderRoom, shared.RequestKindFinalRollup, "final body", "", "")
+	reqID := messageID(t, req)
+	dec, err := e.app.BossSendMessage(e.ctx, leaderRoom, shared.BossMessageInput{
+		Kind: shared.MessageText,
+		Content: shared.Content{
+			shared.DecisionPart(shared.DecisionContent{Request: reqID, Approve: true}),
+			shared.TextPart("同意"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("boss final_rollup decision: %v", err)
+	}
+
+	// Leader room_read sees CoS identity for both request and decision decidedBy
+	// and no Boss marker/trace. Read one message at a time to stay under the
+	// tool's 1KB inline limit.
+	reqSeq := int64(req["seq"].(float64))
+	leaderReq := t6ReadOneMessage(t, e, leader, map[string]any{"roomId": leaderRoom, "afterSeq": reqSeq - 1, "limit": 1})
+	leaderDec := t6ReadOneMessage(t, e, leader, map[string]any{"roomId": leaderRoom, "afterSeq": dec.Seq - 1, "limit": 1})
+	if leaderReq["id"] != reqID || leaderDec["id"] != dec.ID {
+		t.Fatalf("leader room_read picked wrong messages: req=%v dec=%v, want %s/%s", leaderReq["id"], leaderDec["id"], reqID, dec.ID)
+	}
+	t6AssertMaskedDecisionActor(t, "leader request projection", t6DecisionActor(t, leaderReq, "requests"), cosID)
+	t6AssertMaskedDecisionActor(t, "leader decision projection", t6DecisionActor(t, leaderDec, "decisions"), cosID)
+	leaderRaw, _ := json.Marshal([]map[string]any{leaderReq, leaderDec})
+	t6NoBossTrace(t, "leader request/decision views", string(leaderRaw))
+
+	// CoS and Boss views keep the real Boss decidedBy identity.
+	cosReq := t6ReadOneMessage(t, e, cosID, map[string]any{"roomId": leaderRoom, "afterSeq": reqSeq - 1, "limit": 1})
+	cosDec := t6ReadOneMessage(t, e, cosID, map[string]any{"roomId": leaderRoom, "afterSeq": dec.Seq - 1, "limit": 1})
+	for _, tc := range []struct {
+		label string
+		msg   map[string]any
+		field string
+	}{
+		{"cos request projection", cosReq, "requests"},
+		{"cos decision projection", cosDec, "decisions"},
+	} {
+		actor := t6DecisionActor(t, tc.msg, tc.field)
+		if actor["id"] != shared.BossMemberID || actor["name"] != "Boss" || actor["role"] != shared.RoleBoss || actor["isBoss"] != true {
+			t.Fatalf("%s decidedBy = %v, want Boss identity preserved", tc.label, actor)
+		}
+	}
+
+	// Boss approves a Handback in the office; Niuma's thread read of the
+	// decision must also mask decidedBy to CoS.
+	hb := t5SendRequest(t, e, niuma, office, shared.RequestKindHandback, "office handback", "", "")
+	hbID := messageID(t, hb)
+	hbDec, err := e.app.BossSendMessage(e.ctx, office, shared.BossMessageInput{
+		Kind: shared.MessageText,
+		Content: shared.Content{
+			shared.DecisionPart(shared.DecisionContent{Request: hbID, Approve: true}),
+			shared.TextPart("收到"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("boss office handback decision: %v", err)
+	}
+	niumaDec := t6ReadOneMessage(t, e, niuma, map[string]any{
+		"roomId": office, "threadRootId": hbID, "afterSeq": hbDec.Seq - 1, "limit": 1,
+	})
+	if niumaDec["id"] != hbDec.ID {
+		t.Fatalf("niuma thread read picked %v, want boss decision %s", niumaDec["id"], hbDec.ID)
+	}
+	t6AssertMaskedDecisionActor(t, "niuma thread decision projection", t6DecisionActor(t, niumaDec, "decisions"), cosID)
+	niumaRaw, _ := json.Marshal(niumaDec)
+	t6NoBossTrace(t, "niuma thread decision view", string(niumaRaw))
+
+	// Conflict error for Leader deciding an already Boss-decided Handback masks
+	// details.actual.decidedBy to the CoS identity.
+	_, conflictErr := t5SayDecision(t, e, leader, office, hbID, true, "我也同意", "", "")
+	if conflictErr == nil || conflictErr.Code != shared.CodeConflict {
+		t.Fatalf("leader re-decision error = %v, want CONFLICT", conflictErr)
+	}
+	conflictDetails := t5ErrorDetailsFor(t, conflictErr)
+	actual, _ := conflictDetails["actual"].(map[string]any)
+	conflictActor, _ := actual["decidedBy"].(map[string]any)
+	t6AssertMaskedDecisionActor(t, "leader conflict error", conflictActor, cosID)
+	conflictRaw, _ := json.Marshal(conflictErr)
+	t6NoBossTrace(t, "leader conflict error", string(conflictRaw))
+
+	// CoS conflict error keeps the Boss decidedBy identity.
+	_, cosConflict := t5SayDecision(t, e, cosID, leaderRoom, reqID, true, "我也同意", "", "")
+	if cosConflict == nil || cosConflict.Code != shared.CodeConflict {
+		t.Fatalf("cos re-decision error = %v, want CONFLICT", cosConflict)
+	}
+	cosDetails := t5ErrorDetailsFor(t, cosConflict)
+	cosActual, _ := cosDetails["actual"].(map[string]any)
+	cosActor, _ := cosActual["decidedBy"].(map[string]any)
+	if cosActor["id"] != shared.BossMemberID || cosActor["name"] != "Boss" || cosActor["isBoss"] != true {
+		t.Fatalf("cos conflict decidedBy = %v, want Boss preserved", cosActor)
+	}
+}
+
+func TestT6MissingCoSOfficeFallbackForbiddenAndNoNiumaDelivery(t *testing.T) {
+	e := newM7EnvWindow(t, 20*time.Millisecond)
+	leader, leaderRoom := e.createLeader("Leader")
+	niuma, office := e.createNiuma(leader, "阿牛")
+	if _, found, err := e.store.GetAgentByRole(e.ctx, shared.RoleCoS); err != nil || found {
+		t.Fatalf("precondition CoS absent: found=%v err=%v", found, err)
+	}
+
+	// Before CoS exists, Boss is not an office member: the legacy membership
+	// check must reject, with no stored message and no Niuma delivery.
+	beforeSeq := t5Latest(t, e, office)
+	beforeNiuma := len(e.rt.sendsFor(niuma))
+	beforeLeader := len(e.rt.sendsFor(leader))
+	if _, err := e.app.BossSendMessage(e.ctx, office, shared.BossMessageInput{
+		Kind: shared.MessageText, Content: shared.TextContent("没有 CoS 的团队消息"),
+	}); err == nil {
+		t.Fatalf("office Boss message without CoS accepted")
+	} else if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeForbidden {
+		t.Fatalf("office Boss message without CoS error = %v, want FORBIDDEN", err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	if got := t5Latest(t, e, office); got != beforeSeq {
+		t.Fatalf("forbidden office Boss message inserted: seq %d -> %d", beforeSeq, got)
+	}
+	if len(e.rt.sendsFor(niuma)) != beforeNiuma || len(e.rt.sendsFor(leader)) != beforeLeader {
+		t.Fatalf("forbidden office Boss message delivered: niuma %d->%d leader %d->%d",
+			beforeNiuma, len(e.rt.sendsFor(niuma)), beforeLeader, len(e.rt.sendsFor(leader)))
+	}
+
+	// Leader room legacy Boss fallback (Boss is a member there) still works:
+	// legacy Boss identity, no BossAuthored marker, no default CoS mention.
+	legacy, err := e.app.BossSendMessage(e.ctx, leaderRoom, shared.BossMessageInput{
+		Kind: shared.MessageText, Content: shared.TextContent("legacy leader message"),
+	})
+	if err != nil {
+		t.Fatalf("legacy leader-room Boss message without CoS: %v", err)
+	}
+	if legacy.AuthorID != shared.BossMemberID || legacy.AuthorKind != shared.AuthorBoss || legacy.BossAuthored {
+		t.Fatalf("legacy leader-room message = author %s/%s marker=%v, want legacy Boss without marker", legacy.AuthorID, legacy.AuthorKind, legacy.BossAuthored)
+	}
+	if len(mentionsSet(legacy.Mentions)) != 0 {
+		t.Fatalf("legacy leader-room mentions = %s, want none without CoS", legacy.Mentions)
+	}
+}
+
+func TestT6MessageVisibleIgnoringSiteCoSBossAuthored(t *testing.T) {
+	e := newM7Env(t)
+	e.createLeader("Leader")
+	cosID, bossRoom := e.seedCoS()
+	msg := shared.Message{
+		ID: "msg_t6_cos_boss_decision", RoomID: bossRoom, Seq: 1,
+		AuthorID: cosID, AuthorKind: shared.AuthorCoS, BossAuthored: true,
+		Kind: shared.MessageText, Content: shared.TextContent("boss-auth decision"),
+		Data: json.RawMessage("{}"), Mentions: json.RawMessage("[]"), CreatedAt: nowString(),
+	}
+
+	// CoS's own BossAuthored message is visible to CoS in backlog/resolved-walk
+	// checks, matching the CoS own-BossAuthored unread exception.
+	visible, err := e.app.messageVisibleIgnoringSite(e.ctx, e.store, cosID, msg)
+	if err != nil || !visible {
+		t.Fatalf("messageVisibleIgnoringSite(CoS own BossAuthored) = %v, %v; want true", visible, err)
+	}
+	unread, uerr := e.app.messageUnreadIgnoringSite(e.ctx, e.store, cosID, msg, nil, 0)
+	if uerr != nil || !unread {
+		t.Fatalf("messageUnreadIgnoringSite(CoS own BossAuthored) = %v, %v; want true", unread, uerr)
+	}
+
+	// An ordinary own CoS message stays invisible/read.
+	msg.BossAuthored = false
+	if visible, err := e.app.messageVisibleIgnoringSite(e.ctx, e.store, cosID, msg); err != nil || visible {
+		t.Fatalf("messageVisibleIgnoringSite(CoS own normal) = %v, %v; want false", visible, err)
+	}
+	if unread, err := e.app.messageUnreadIgnoringSite(e.ctx, e.store, cosID, msg, nil, 0); err != nil || unread {
+		t.Fatalf("messageUnreadIgnoringSite(CoS own normal) = %v, %v; want false", unread, err)
 	}
 }

@@ -16,8 +16,8 @@ import (
 //
 //	{agentId, agentName, role, roomId, working, reason, at, since?}
 //
-// Only boss-visible rooms are announced: office rooms stay invisible to the
-// boss stream, exactly like their messages.
+// Only boss-visible rooms are announced (same RoomVisibleToBoss rule as
+// messages; T6 opens team/office rooms to the boss).
 const EventAgentWorking = "agent.working"
 
 // workingState is the in-memory projection of one active working indicator.
@@ -85,11 +85,10 @@ func (a *App) agentWorkingStarted(ctx context.Context, agentID, reason string) {
 	if serr != nil || !ok || roomID == "" {
 		return
 	}
-	visible, verr := a.workingRoomVisibleToBoss(ctx, roomID)
+	visible, verr := a.RoomVisibleToBoss(ctx, roomID)
 	if verr != nil || !visible {
-		// Office working indicators stay hidden from the boss stream/API. If
-		// the agent was announced in a visible room before, clear that stale
-		// indicator.
+		// Not boss-visible (missing/unreadable room): keep indicators hidden,
+		// and clear any stale indicator from an earlier visible room.
 		a.agentWorkingStopped(agentID, reason)
 		return
 	}
@@ -131,20 +130,7 @@ func (a *App) agentWorkingStarted(ctx context.Context, agentID, reason string) {
 
 // agentWorkingStopped clears the in-memory working state and emits one
 // agent.working working=false event. It is a no-op when the agent was not
-// announced working (e.g. it only worked in an office room).
-// workingRoomVisibleToBoss keeps working indicators hidden for office rooms
-// (the T6 visibility change covers messages/room reads, not the working pill).
-func (a *App) workingRoomVisibleToBoss(ctx context.Context, roomID string) (bool, error) {
-	room, found, err := a.store.GetRoom(ctx, roomID)
-	if err != nil {
-		return false, internal(err)
-	}
-	if !found || room.Kind == shared.RoomOffice {
-		return false, nil
-	}
-	return true, nil
-}
-
+// announced working (e.g. it only worked in a non-visible room).
 func (a *App) agentWorkingStopped(agentID, reason string) {
 	if agentID == "" || agentID == shared.BossMemberID {
 		return
@@ -218,7 +204,7 @@ func (a *App) applyWorkingSiteChanges(ctx context.Context, changes []SiteChange)
 		if c.AgentID == "" || c.AgentID == shared.BossMemberID || c.CurrentRoomID == "" {
 			continue
 		}
-		visible, err := a.workingRoomVisibleToBoss(ctx, c.CurrentRoomID)
+		visible, err := a.RoomVisibleToBoss(ctx, c.CurrentRoomID)
 		if err != nil || !visible {
 			a.agentWorkingStopped(c.AgentID, "site.changed")
 			continue

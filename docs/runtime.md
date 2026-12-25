@@ -116,8 +116,8 @@ issue `req_20261217T140447_29e2b3b9`：Leader / niuma 开始干活时，其**当
 
 - **开始**：runtime 归一化事件 `turn.started`（或 `status: running|active`）到达 Hub 后，发布 SSE `agent.working`，`roomId` 取该 agent 的当前 site（`resolveSiteRoomID`）。同一 `(agentId, roomId)` 的重复 start/status 去重，不重复发事件。
 - **清理**：`turn.finished`、非 running 的 `status`（`idle`/`error`/`stalled`/`offline`/`disconnected`/`restarting`/`ready` 等）、`fatal`、`ready`、`stop`/`archive`/`delete`、节点 WebSocket 断连（`UnregisterNodeConnection` 仅清 live 状态，DB 状态仍由既有 node hello/reconcile 负责）。清理事件仍带原 `agentId`/`roomId`/`since`，`working:false`。
-- **只对 boss 可见房间发布**：office 房间与 office 消息同等不可见（`BossEventVisible` 过滤 `agent.working`）；niuma 只有会议房间是 boss 可见的当前 site（office 保持不可见）。
-- **当前 site 变更**：回合进行中 agent 移动 site（`room_enter` / 被召回 / 会议确认等）时发布一条 `working:true` + 新 `roomId`（`reason:"site.changed"`，保留 `since`），旧房间不残留；移到 office（不可见）或不再 running 时发 `working:false`。
+- **只对 boss 可见房间发布**：`BossEventVisible` 对 `agent.working` 沿用消息的 `RoomVisibleToBoss` 规则（3-T6 起 `office` 团队房间对 boss 可见，office 内 agent 的 working 同样发布到 boss SSE 并进入 `GET /agents` 投影）；未知/不可见房间不发布。
+- **当前 site 变更**：回合进行中 agent 移动 site（`room_enter` / 被召回 / 会议确认等）时发布一条 `working:true` + 新 `roomId`（`reason:"site.changed"`，保留 `since`），旧房间不残留；移到不可见房间或不再 running 时发 `working:false`。office 不再是例外：移入/移出 office 按可见房间正常发布迁移事件。
 - **终态/迟到事件与站点竞态**：`agentWorkingStarted` 在 `workingMu` 内重读持久行，只有 `status=running` 才可开始/移动指示；`stop`/`archive`/`delete`/`error` 之后的迟到 `turn.started` / `status:running` 一律拒绝并清理 stale（不产生 `agent.working`），`applyWorkingSiteChanges` 也走同一校验，不会因旧 tracked 状态跳过检查而重启终态 agent 的指示。`turn.finished`/stop/archive/delete 的清理路径保持不变。
 - **中途回执不隐藏（active-turn 语义，2026-12-19 确认）**：回合内 Agent 的 `room_say`（先回执/ack）不清除指示；回合结束（通常紧接最终回复）、出错、stop/archive/delete、断连才清。因此“先回复再长干活”（prompt-v8 ack-first）期间仍显示“干活中…”，回执本身不会让指示消失；不做 token 级流式。
 - **只读投影（重载/API）**：`GET /api/v1/agents`、`GET /api/v1/agents/{id}`（以及 `/api/v1/cos` 的 `agent`）带 `working: true`、`workingRoomId`、`workingSince`；只在 live boss-visible 回合出现（无新表/列/迁移）。前端重载与 SSE 重连时从该投影 + `currentRoomId` 恢复：**当前 site（`currentRoomId`）优先于 `workingRoomId`**（后者仅在快照缺当前 site 时作回退，避免 site 变更瞬态把指示放回旧房间）；**不**根据持久 `status=running` 推断——清理/断连/终态后即使旧状态行仍为 running，也不会复活旧指示；真实运行中的 live 回合会恢复，已清空/终态/无 live 回合不显示。
@@ -174,10 +174,10 @@ SSE 事件（`event: message` 内的 JSON 形状）：
 - **自动证据**：
 
   ```bash
-  # 后端：app 生命周期/清理/多 agent/site 移动/office 隐藏/stop/archive/node disconnect
+  # 后端：app 生命周期/清理/多 agent/site 移动/office 可见/stop/archive/node disconnect
   # + B1 终态后迟到事件/站点竞态拒绝、active-turn 中途 ack 不清除回归
   go test ./internal/app -run TestWorking -count=1 -v
-  # Hub SSE 实流：agent.working start/clear、无消息持久化、office 不泄漏
+  # Hub SSE 实流：agent.working start/clear、无消息持久化、office 可见
   go test ./internal/hub -run TestAgentWorkingSSE -count=1 -v
   # 前端 store + 组件
   cd web && pnpm vitest run test/smoke/working.test.ts

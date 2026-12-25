@@ -25,11 +25,12 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 ### Office 房间与 Handback 投递（2026-12-18，`req_20261218T113304_f38e3aaa`）
 
-- 每个 leader 的 office 房间就是该 leader 的共享团队房间：成员仅该 leader 与其 niuma；boss / cos 不是 office 成员。
+- 每个 leader 的 office 房间就是该 leader 的共享团队房间：成员仅该 leader 与其 niuma；boss / cos 不是 office 成员，但 3-T6 起 Boss 可查看团队房间并发言，CoS 可只读团队房间并收到其未读 notice。
 - niuma 在 office 中发出的消息（包括 `mentions=[]` 的 Handback）必须投递给该 office 的 leader 并唤醒其空闲 runtime；即使 leader 当前 site 在 Leader 房间 / 会议等其他房间，也不改变 leader 的 site、不新增成员、不通知无关成员或其他房间。
 - 若 leader 已在该 office，同一消息仍只投递一次；niuma 连发多条消息沿用现有合批、去重、per-agent `seq`、ACK、重试与重连重放语义（同一合批窗口内按房间形成投递行，不按原始消息逐条唤醒）。
 - 合批窗口尚未 flush 时 leader 切换 site（如 `room_enter`、boss 在 Leader 房间发消息强制召回）也不丢消息：仅丢弃旧 site 房间的未投递消息以及该批次的 `system`/notice 标记（沿用旧 `dropAgent` 语义；pending notices 仍由投递刷新时从 DB 重新加载），已排队的 niuma office 消息保留并与目标房间 backlog 合并去重/保持顺序，不重复投递、不撤销新 site。
 - 该保证按结构判定（office 房间 + niuma 成员作者 + 该 office 的 leader 成员接收者），不依赖 `@mention` 或文本前缀；非 office 房间、非 niuma 作者不适用。
+- **Boss 以 CoS 名义在团队房间说话（3-T6）**：Boss 在 `leader` / `office` 房间发言以 CoS 身份落库（`AuthorID`/`AuthorKind` 为 CoS，顶层 durable `bossAuthored` 标记）；无显式 @ 默认 @Leader（只送 Leader，不广播给全部 Niuma），显式 @ 只送被 @ 成员，thread 回复按 T2 参与规则。Boss 与 CoS 的视图/notice/投递可识别「Boss 说的」；Leader 与 Niuma 看到的就是 CoS 说的——其消息视图、请求/裁决投影、冲突错误、notice 和投递信封不出现 `bossAuthored` / `Boss 说的` / Boss 身份（Boss 的 `decidedBy` 改写为实际 CoS 身份）。CoS 未创建时沿用 3-T6 前 legacy Boss 成员校验与路由语义，office 非成员仍被拒，不把 Boss 消息投给 office 里的 Niuma。
 
 **项目类权限（2026-12-18）**：`project_*`、`issue_*`、`task_*`（含白板与项目知识）可由 **leader 和 cos** 使用；cos 是 boss 级 project actor（D3 §13.5），不受“仅自己的 issue/团队”限制——`task_assign` 可指派任意 niuma；`issue_create` 可传 `ownerAgentId` 指定负责 leader，省略时 issue 暂没有 leader owner，任意 leader 可接手验收。`acceptance_submit` 仍仅 leader（cos 不创建验收；Boss 在 `/acceptances` 待验收队列直接通过/打回/替代，验收不再有独立房间或验收 tab）；`worker_*`、`meeting_request` 也仍仅 leader（cos 走 boss 级 `agent_*`/`meeting_create`）。niuma 范围不变。
 

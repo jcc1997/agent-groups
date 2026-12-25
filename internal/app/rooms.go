@@ -444,8 +444,9 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 	// T6: in Leader and team (office) rooms Boss speaks through the CoS
 	// identity, recording the durable boss_authored marker. Other rooms keep
 	// the legacy Boss identity (CoS Chat still shows Boss as Boss). If the CoS
-	// has not been created yet, the legacy Boss identity is retained so those
-	// rooms keep working during onboarding.
+	// has not been created yet, fall back to the legacy Boss identity and
+	// membership rules (Boss is not an office member, so office non-members
+	// stay forbidden and no legacy Boss message reaches office Niuma).
 	asCoS := room.Kind == shared.RoomLeader || room.Kind == shared.RoomOffice
 	var (
 		coAuthor *shared.Agent
@@ -460,7 +461,9 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 			authorID, authKind = sec.ID, shared.AuthorCoS
 		}
 	}
-	if coAuthor == nil && !asCoS {
+	if coAuthor == nil {
+		// CoS is absent (or the room is not a Leader/office room): fall back
+		// to the pre-T6 legacy Boss rules, including the membership check.
 		bossMember, merr := a.store.IsBossMember(ctx, roomID)
 		if merr != nil {
 			return shared.Message{}, internal(merr)

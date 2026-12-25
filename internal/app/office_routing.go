@@ -180,7 +180,17 @@ func (a *App) messageDeliverableTo(ctx context.Context, q ports.Queries, agentID
 // agentID; everything else stays visible as before.
 func (a *App) messageVisibleIgnoringSite(ctx context.Context, q ports.Queries, agentID string, msg shared.Message) (bool, error) {
 	if msg.AuthorID == agentID {
-		return false, nil
+		if !msg.BossAuthored {
+			return false, nil
+		}
+		// Boss-as-CoS messages carry AuthorID=CoS, but the CoS itself still
+		// sees them as non-own/visible (Boss spoke, not CoS). Match
+		// messageUnreadForAgent's own-BossAuthored exception.
+		ag, found, err := q.GetAgent(ctx, agentID)
+		if err != nil {
+			return false, err
+		}
+		return found && ag.Role == shared.RoleCoS, nil
 	}
 	roles, office, routable, err := a.officeRoomRoutability(ctx, q, msg)
 	if err != nil || !office || !routable {

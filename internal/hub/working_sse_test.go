@@ -162,10 +162,10 @@ func TestAgentWorkingSSEStartClearNoPersistence(t *testing.T) {
 	}
 }
 
-// TestAgentWorkingSSEHidesOffice: niuma work in an agent-only office room never
-// reaches the boss SSE stream (same invisibility rule as office messages) and
-// never appears on the read-only projection.
-func TestAgentWorkingSSEHidesOffice(t *testing.T) {
+// TestAgentWorkingSSEIncludesOffice: T6 opens team/office rooms to the boss, so
+// niuma work in an office room reaches the boss SSE stream and the read-only
+// projection exactly like office messages.
+func TestAgentWorkingSSEIncludesOffice(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, leaderToken, _ := env.createLeader("Leader Office", "dsh", "")
 	beforeStart := env.app.Bus().LastID()
@@ -205,9 +205,10 @@ func TestAgentWorkingSSEHidesOffice(t *testing.T) {
 	br := bufio.NewReader(resp.Body)
 
 	env.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: niumaID, TurnID: "turn-office"}
-	// Drain the stream briefly: agent.status running may arrive, agent.working must not.
-	deadline := time.Now().Add(450 * time.Millisecond)
-	for time.Now().Before(deadline) {
+	// The office working start must arrive on the boss SSE stream.
+	var got map[string]any
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && got == nil {
 		ev, ok := readSSEFrame(t, br, time.Until(deadline))
 		if !ok {
 			break
@@ -215,14 +216,28 @@ func TestAgentWorkingSSEHidesOffice(t *testing.T) {
 		if ev["type"] != app.EventAgentWorking {
 			continue
 		}
-		if payload, _ := ev["data"].(map[string]any); payload["agentId"] == niumaID {
-			t.Fatalf("office working leaked on boss SSE: %v", payload)
+		if payload, _ := ev["data"].(map[string]any); payload["agentId"] == niumaID && payload["working"] == true {
+			got = payload
 		}
 	}
-	if agent := getAgentDetailData(t, env, niumaID); agent["working"] == true {
-		t.Fatalf("office working leaked into API projection: %v", agent)
+	if got == nil {
+		t.Fatalf("no office agent.working start event on boss SSE")
 	}
-	if raw, _ := json.Marshal(map[string]any{"agentId": niumaID, "roomId": officeRoom, "working": true}); env.app.BossEventVisible(app.EventAgentWorking, raw) {
-		t.Fatalf("BossEventVisible accepted agent.working for office room")
+	if got["roomId"] != officeRoom || got["role"] != shared.RoleNiuma || got["reason"] != "turn.started" {
+		t.Fatalf("office agent.working payload = %v, want room %s role niuma", got, officeRoom)
+	}
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(waitDeadline) {
+		agent := getAgentDetailData(t, env, niumaID)
+		if agent["working"] == true && agent["workingRoomId"] == officeRoom {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if agent := getAgentDetailData(t, env, niumaID); agent["working"] != true || agent["workingRoomId"] != officeRoom {
+		t.Fatalf("office working projection = %v, want working at %s", agent, officeRoom)
+	}
+	if raw, _ := json.Marshal(map[string]any{"agentId": niumaID, "roomId": officeRoom, "working": true}); !env.app.BossEventVisible(app.EventAgentWorking, raw) {
+		t.Fatalf("BossEventVisible rejected agent.working for office room")
 	}
 }
