@@ -12,16 +12,21 @@
 
 ### Track：我们有哪几条业务线
 
-| Track | 业务范围 | 代码范围 |
-|---|---|---|
-| **Boss 入口** | CoS、Web 界面、首次使用 | `web/src`、`internal/app/secretary.go`（将由 CoS 取代） |
-| **项目管理** | 项目、issue、task、验收 | `internal/domain/work`、`internal/app/{tools_work,acceptance_closure}.go` |
-| **沟通** | 房间、会议、消息投递 | `internal/domain/{rooms,delivery}`、`internal/app/{delivery,rooms,meetings}*.go` |
-| **知识** | 文档、白板、记忆 | `internal/domain/{knowledge,whiteboard}`、`internal/infra/boards` |
-| **执行** | Node、各种 Runtime | `internal/{node,nodewire,nodedist,runtime}` |
-| **方法论** | 六个词、提示词、内置 skill | `internal/domain/agents`、`docs/concepts.md` |
+每条都要长期有人维护，也能单独变好。
 
-这是初稿，等 Boss 确认。
+| Track | 长期要做好什么 | 主要代码 |
+|---|---|---|
+| **CoS** | 用户聊着就能把项目建起来、管起来 | `internal/app/{setup,secretary}.go`（Secretary 将由 CoS 取代）、`web/src/pages/SetupPage.vue` |
+| **项目管理** | issue 和 task 走到哪一步、在谁手上，一眼看清 | `internal/domain/work`、`internal/app/{tools_work,acceptance_closure}.go` |
+| **沟通** | 消息送得到，不丢，不乱 | `internal/domain/{rooms,delivery}`、`internal/app/{rooms,delivery,meetings}*.go` |
+| **文档和知识** | 写下的东西找得到、用得上 | `internal/domain/{knowledge,whiteboard}`、`internal/infra/{boards,files,autogit}` |
+| **Runtime** | 各种 Agent 在各台机器上稳定干活 | `internal/{runtime,node,nodewire,nodedist}` |
+| **方法论** | Leader 和 Niuma 拿到提示词和 skill，就会这样做事 | `internal/domain/agents`、`docs/concepts.md` |
+| **Infra** | 我们自己开发、检查、发布得顺，在用的 Hub 稳定 | `Makefile`、`scripts`、`test`、`.github`、`internal/infra/sqlite` |
+
+Web 界面跟着各条 Track 的功能走，不单独成一条。方法论写给所有用户的 Leader，只有我们自己用的 Playbook 和仓库 skill 归 Infra。
+
+**Bootstrap 不是一条 Track，是我们做事的方式**：用 Hub 开发 Hub。用着不顺，就按问题所在的 Track 提 Proposal，每个人都有这个责任。
 
 ### Frame：怎么框定一个 issue
 
@@ -56,7 +61,7 @@ Leader 先看代码，再写清四件事：怎样算完成、动哪块代码、�
 
 每个工作日一次。攒够一批能验收的，或者卡住了，随时发。按 Track 分段，写做完的、可以一起验收的、谁在做什么、卡住的、接下来做什么。
 
-> **执行**
+> **Runtime**
 > **请验收**：新 runtime 已在验收环境，约 5 分钟。PR 和步骤见链接
 > **在做**：Niuma A 补 Linux 上的重启恢复
 > **接下来**：整理各 runtime 共用的测试

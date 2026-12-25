@@ -95,7 +95,7 @@
 | **Owner** | issue 的 Leader 就是负责人 |
 | **Charter** | Track 的范围 |
 | **Proposal 的旧含义**（超出授权时请求决定） | Rollup 里的「需要决定」 |
-| **Secretary** | 取消。CoS 不是团队成员，没有席位。代码随规划第 8 项移除 |
+| **Secretary** | 取消。CoS 不是团队成员，没有席位。代码随 issue C5 移除 |
 
 ## 还没定
 

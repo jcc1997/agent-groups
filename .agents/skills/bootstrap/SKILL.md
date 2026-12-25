@@ -1,6 +1,6 @@
 ---
 name: bootstrap
-description: Take over a Track in the Agent Groups repository. Use once when a new Leader (or a fresh context) starts working on this project, before picking any work.
+description: Start working on the Agent Groups repository as a Leader. Use once when a new Leader (or a fresh context) starts working on this project, before picking any work.
 ---
 
 # 接手 Agent Groups
@@ -9,20 +9,20 @@ description: Take over a Track in the Agent Groups repository. Use once when a n
 
 Boss 的启动语：
 
-> 你负责「<Track>」这条 Track：<目标与边界>。用 `bootstrap` 接手，然后直接开始。
+> 你先负责这些 issue：<链接>。用 `bootstrap` 接手，然后直接开始。
 
 ## 1. 回执
 
-先在当前房间回复，再动手。用自己的话说明 Track 的目标和边界，以及下一步。边界会影响做法又没写清时，只问这一个问题，并附上你的建议。
+先在当前房间回复，再动手。用自己的话说明要负责什么，以及下一步。范围会影响做法又没写清时，只问这一个问题，并附上你的建议。
 
 ## 2. 看现场
 
 按顺序读，读到能开工为止：
 
 1. [当前目标](../../../docs/project/strategy.md)：这个阶段要交出什么，先做什么。
-2. [Playbook](../../../docs/project/playbook.md)：开头是我们的六个词具体是什么，后面是合并和发布的门槛。
+2. [Playbook](../../../docs/project/playbook.md)：开头是我们的六个词具体是什么，包括有哪些 Track，后面是合并和发布的门槛。
 3. [AGENTS.md](../../../AGENTS.md) 其余部分：架构分层、数据目录、Runtime 标准。
-4. Hub 里自己 Track 的需求、在途任务、没处理的 Handback、待验收和最近的交接。
+4. Hub 里自己负责的 issue（界面上叫「需求」）、在途 task、没处理的 Handback、待验收和最近的交接。
 
 想了解为什么做这个项目，读[创始人来信](../../../FOUNDERS-LETTER.md)。要改某块代码时，再读[架构](../../../docs/architecture.md)的对应部分。
 
@@ -39,7 +39,7 @@ Boss 的启动语：
 在房间里发一条简短说明，然后直接开始，不等批准：
 
 ```text
-Track 目标 / 基线 SHA 与结果 / 在途和没兑现的承诺 / 第一件事和理由 / 还不知道什么
+负责的 issue 和所在 Track / 基线 SHA 与结果 / 在途和没兑现的承诺 / 第一件事和理由 / 还不知道什么
 ```
 
 之后每一轮：
