@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import LinkCard from '../../src/components/ui/LinkCard.vue'
 import type { Issue, Project, Task } from '../../src/api/types'
 import { parseLinkTarget } from '../../src/lib/linkCards'
-import router from '../../src/router'
+import router, { viewRouteFromRouter } from '../../src/router'
 import { useAgentsStore } from '../../src/stores/agents'
 import { useProjectsStore } from '../../src/stores/projects'
 
@@ -278,7 +278,12 @@ describe('LinkCard navigation', () => {
     await wrapper.get('[data-testid="link-card"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/projects/p1/docs/docs/architecture.md')
-    expect(router.currentRoute.value.params.fileId).toBe('docs/architecture.md')
+    expect(router.currentRoute.value.name).toBe('project-knowledge')
+    expect(viewRouteFromRouter(router.currentRoute.value)).toMatchObject({
+      name: 'project-knowledge',
+      projectId: 'p1',
+      fileId: 'docs/architecture.md',
+    })
   })
 
   it('opens a new tab on meta/ctrl click and middle click without changing the current route', async () => {
