@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type {
   Agent,
@@ -24,6 +24,7 @@ import { agentStatusLabel, displayStatus } from '../lib/agent'
 import { nodeMetaFor, type NiumaFormValue } from '../lib/leaderView'
 import { fixedLayerText, promptSourceLabel } from '../lib/personaTemplates'
 import { useAgentsStore } from '../stores/agents'
+import { useEventsStore } from '../stores/events'
 import { useMetaStore } from '../stores/meta'
 import { usePersonaTemplatesStore } from '../stores/personaTemplates'
 import { useProjectsStore } from '../stores/projects'
@@ -58,6 +59,7 @@ import NiumaDialog from './skills/NiumaDialog.vue'
 const props = defineProps<{ leaderId: string; onBack: () => void }>()
 
 const agents = useAgentsStore()
+const events = useEventsStore()
 const meta = useMetaStore()
 const projects = useProjectsStore()
 const personaTemplates = usePersonaTemplatesStore()
@@ -596,6 +598,24 @@ async function submitNiuma(value: NiumaFormValue): Promise<void> {
 }
 
 /* -------------------------------- lifecycle ----------------------------- */
+
+// SSE reconnect catch-up: reload the config unless the boss has unsaved edits;
+// nodes, team and read-only prompt data refresh either way.
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (!epoch) return
+    if (!dirty.value) {
+      void load()
+    } else {
+      void skillsStore.load(true)
+      void personaTemplates.load()
+      void loadPromptPreview()
+    }
+    void loadNodesOnce()
+    void loadTeam(true)
+  },
+)
 
 let removeRouteGuard: (() => void) | null = null
 

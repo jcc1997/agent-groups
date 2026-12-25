@@ -1,6 +1,8 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import AppTopbar from '../../src/components/AppTopbar.vue'
+import ConnectionBanner from '../../src/components/ConnectionBanner.vue'
+import DesktopShell from '../../src/components/DesktopShell.vue'
 import MobileTopbar from '../../src/components/MobileTopbar.vue'
 
 /**
@@ -50,5 +52,42 @@ describe('SSE connection status in the topbars', () => {
 
     const offline = mount(MobileTopbar, { props: { connected: false, ...mobileHandlers } })
     expect(offline.get('[data-testid="sse-status"]').attributes('data-state')).toBe('disconnected')
+  })
+})
+
+describe('connection lost banner', () => {
+  it('shows 连接断了，正在重连 while reconnecting or offline and hides it when live', () => {
+    for (const status of ['reconnecting', 'offline'] as const) {
+      const wrapper = mount(ConnectionBanner, { props: { status } })
+      const banner = wrapper.get('[data-testid="connection-banner"]')
+      expect(banner.text()).toContain('连接断了，正在重连')
+      expect(banner.attributes('role')).toBe('status')
+    }
+    for (const status of ['live', 'connecting', 'idle'] as const) {
+      const wrapper = mount(ConnectionBanner, { props: { status } })
+      expect(wrapper.find('[data-testid="connection-banner"]').exists()).toBe(false)
+    }
+  })
+
+  it('renders inside the desktop shell below the topbar and keeps the page interactive', async () => {
+    const wrapper = mount(DesktopShell, {
+      props: {
+        detail: false,
+        page: 'leaders',
+        section: 'leaders',
+        active: 'leaders',
+        connected: false,
+        connectionStatus: 'reconnecting',
+        onTheme: vi.fn(),
+        onSearch: vi.fn(),
+        onNavigate: vi.fn(),
+      },
+      slots: { default: '<div data-testid="page-content">content</div>' },
+    })
+    expect(wrapper.get('[data-testid="connection-banner"]').text()).toContain('连接断了，正在重连')
+    expect(wrapper.find('[data-testid="page-content"]').exists()).toBe(true)
+
+    await wrapper.setProps({ connectionStatus: 'live' })
+    expect(wrapper.find('[data-testid="connection-banner"]').exists()).toBe(false)
   })
 })

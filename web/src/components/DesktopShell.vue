@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
+import type { SseState } from '../api/sse'
 import type { Route } from '../types'
 import type { NavSection } from '../router'
 import AppTopbar from './AppTopbar.vue'
+import ConnectionBanner from './ConnectionBanner.vue'
 import GlobalNav from './GlobalNav.vue'
 
 const props = defineProps<{
@@ -15,6 +17,8 @@ const props = defineProps<{
   onSearch: () => void
   onNavigate: (path: string) => void
   connected?: boolean
+  /** Event-stream state driving the non-blocking reconnect strip. */
+  connectionStatus?: SseState
   /** Non-online node count shown in the bottom-left footer when > 0. */
   offline?: number
   /** Hub/app version shown in the footer. */
@@ -68,6 +72,7 @@ useEventListener(window, 'blur', onPointerUp)
     data-testid="app-shell"
   >
     <AppTopbar :connected="props.connected" :on-theme="props.onTheme" :on-search="props.onSearch" />
+    <ConnectionBanner :status="props.connectionStatus" />
     <div class="workspace">
       <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" :version="props.version" :offline="props.offline" />
       <button

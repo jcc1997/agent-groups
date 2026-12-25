@@ -162,7 +162,14 @@ async function refreshAutoGit(): Promise<void> {
   }
 }
 
-async function loadPage(): Promise<void> {
+async function loadPage(resync = false): Promise<void> {
+  if (resync) {
+    // Global projections (agents/sites/cos) are refreshed by the events store;
+    // only reload this page's own data and keep unsaved drafts intact.
+    await Promise.allSettled([meta.load(true), settings.load(), refreshAutoGit()])
+    syncSettingsDraft()
+    return
+  }
   await Promise.allSettled([
     meta.load(),
     agents.load(),
@@ -174,6 +181,14 @@ async function loadPage(): Promise<void> {
   // The saved-key watcher alone would not fire when settings were cached first.
   syncSettingsDraft(true)
 }
+
+// SSE reconnect catch-up for the settings page's own data.
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (epoch) void loadPage(true)
+  },
+)
 
 /* -------------------------------------------------------------------------- */
 /* Access (token rotate)                                                      */

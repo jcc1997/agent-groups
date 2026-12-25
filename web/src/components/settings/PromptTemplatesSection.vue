@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { errorMessage } from '../../api/client'
 import type { PersonaTemplate } from '../../api/types'
 import { isBuiltinTemplate } from '../../lib/personaTemplates'
 import { useAgentsStore } from '../../stores/agents'
+import { useEventsStore } from '../../stores/events'
 import { useMetaStore } from '../../stores/meta'
 import { usePersonaTemplatesStore } from '../../stores/personaTemplates'
 import { useUiStore } from '../../stores/ui'
@@ -23,6 +24,7 @@ import PersonaTemplateEditorDialog from './PersonaTemplateEditorDialog.vue'
 const props = defineProps<{ onNavigate: (path: string) => void }>()
 
 const meta = useMetaStore()
+const events = useEventsStore()
 const store = usePersonaTemplatesStore()
 const agents = useAgentsStore()
 const ui = useUiStore()
@@ -97,6 +99,13 @@ onMounted(() => {
   void store.load(true)
   void agents.load()
 })
+
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (epoch) void store.load(true)
+  },
+)
 </script>
 
 <template>

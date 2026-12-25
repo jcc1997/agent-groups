@@ -12,6 +12,7 @@ import {
 } from '../../lib/projectFilter'
 import { routePath } from '../../router'
 import { useAgentsStore } from '../../stores/agents'
+import { useEventsStore } from '../../stores/events'
 import { useProjectsStore } from '../../stores/projects'
 import { useUiStore } from '../../stores/ui'
 import type { PageProps } from '../../types'
@@ -32,6 +33,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   const routerRoute = useRoute()
   const projectsStore = useProjectsStore()
   const agentsStore = useAgentsStore()
+  const events = useEventsStore()
   const ui = useUiStore()
   const rootOverview = options.rootOverview === true
 
@@ -444,6 +446,28 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       if (name === 'project-issue' && id) void projectsStore.loadIssue(id)
     },
     { immediate: true },
+  )
+
+  // SSE reconnect catch-up: reload the open project, issue and knowledge
+  // surfaces so a gap while disconnected cannot leave stale detail data.
+  watch(
+    () => events.resyncEpoch,
+    (epoch) => {
+      if (!epoch) return
+      const pid = activeProjectId.value
+      if (!pid) return
+      void projectsStore.loadProject(pid, true)
+      const name = props.route.name
+      if (name === 'project' || name === 'project-knowledge' || (name === 'projects' && rootOverview)) {
+        void loadKnowledge(pid)
+      }
+      if (name === 'project-knowledge' && knowledgeFileId.value) {
+        void loadFile(pid, knowledgeFileId.value)
+      }
+      if (name === 'project-issue' && issueId.value) {
+        void projectsStore.loadIssue(issueId.value, true)
+      }
+    },
   )
 
   // Knowledge file reader for `/projects/:id/knowledge/:fileId?`.
