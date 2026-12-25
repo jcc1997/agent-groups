@@ -357,7 +357,7 @@ completed = false
 [prompts]
 role_leader = ""
 role_niuma = ""
-role_secretary = ""
+role_cos = ""
 `;
 }
 

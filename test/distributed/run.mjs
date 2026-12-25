@@ -1756,12 +1756,12 @@ const flowDefs = {
       const project = await mcpTool(ctx.base, data.token, 'project_create', { name: projName, description: 'metadata only; no repo clone/worktree' });
       check(project && project.id, 'project_create did not return project id');
       ev(`leader ${leader.id} on local node; project ${project.id} created via MCP (metadata-only)`);
-      const requirement = await mcpTool(ctx.base, data.token, 'requirement_create', {
-        projectId: project.id, title: `F11 边界需求 ${RUN_ID}`, goal: '验证 Hub 不持有 repo/worktree', acceptance: 'Hub 数据目录无 repo/worktree/agent runtime',
+      const issue = await mcpTool(ctx.base, data.token, 'issue_create', {
+        projectId: project.id, title: `F11 边界issue ${RUN_ID}`, goal: '验证 Hub 不持有 repo/worktree', acceptance: 'Hub 数据目录无 repo/worktree/agent runtime',
       });
-      check(requirement && requirement.id, 'requirement_create did not return requirement id');
+      check(issue && issue.id, 'issue_create did not return issue id');
       expectOk(await api.patch(`/api/v1/agents/${leader.id}/config`, { defaultProjectId: project.id }), 'PATCH defaultProjectId');
-      ev(`leader defaultProjectId=${project.id}; requirement ${requirement.id} created`);
+      ev(`leader defaultProjectId=${project.id}; issue ${issue.id} created`);
 
       expectOk(await api.post(`/api/v1/agents/${leader.id}/start`, {}), 'start F11 leader');
       await waitAgentIdle(api, leader.id, opts.timeoutMs);
@@ -1775,8 +1775,8 @@ const flowDefs = {
       const kbMarker = `F11-kb-${RUN_ID}`;
       await mcpTool(ctx.base, data.token, 'knowledge_write', { root: 'project', projectId: project.id, path: 'design/api.md', content: `# API\n\n${kbMarker}\n` });
       const blockMarker = `F11-board-${RUN_ID}`;
-      await mcpTool(ctx.base, data.token, 'block_insert', { requirementId: requirement.id, text: blockMarker });
-      ev(`leader MCP writes: knowledge project:${project.id}:design/api.md, whiteboard block on requirement ${requirement.id}`);
+      await mcpTool(ctx.base, data.token, 'block_insert', { issueId: issue.id, text: blockMarker });
+      ev(`leader MCP writes: knowledge project:${project.id}:design/api.md, whiteboard block on issue ${issue.id}`);
 
       // hub data dir boundary: only control-plane files + metadata/knowledge/board
       const tree = walkRel(dirs.hubData);
@@ -1798,7 +1798,7 @@ const flowDefs = {
       ev(`hub boundary walk (${tree.length} entries): no nested .git/repo/worktree/workspaces/wt/legacy boards/; hub agents/=[${agentEntries.map((e) => e.name).join(', ')}] (token files only); root .git is hub's own auto-git`);
 
       const kbPath = path.join(dirs.hubData, 'projects', project.id, 'knowledge', 'design', 'api.md');
-      const boardPath = path.join(dirs.hubData, 'projects', project.id, 'requirements', requirement.id, 'board', 'main.md');
+      const boardPath = path.join(dirs.hubData, 'projects', project.id, 'issues', issue.id, 'board', 'main.md');
       check(fs.existsSync(kbPath) && fs.readFileSync(kbPath, 'utf8').includes(kbMarker), `project knowledge file missing/marker absent: ${kbPath}`);
       check(fs.existsSync(boardPath) && fs.readFileSync(boardPath, 'utf8').includes(blockMarker), `project board file missing/marker absent: ${boardPath}`);
       ev(`metadata files under hub projects/: knowledge=${path.relative(dirs.hubData, kbPath)}, board=${path.relative(dirs.hubData, boardPath)}`);
@@ -1806,16 +1806,16 @@ const flowDefs = {
       // readable through boss read APIs
       const proj = expectOk(await api.get(`/api/v1/projects/${project.id}`), 'GET /projects/{id}');
       checkEqual(proj.project && proj.project.name, projName, 'project metadata name');
-      check((proj.requirements || []).some((r) => r.id === requirement.id), 'project detail missing requirement');
-      ev(`GET /projects/${project.id} → 200 project "${proj.project.name}" with requirement ${requirement.id}`);
+      check((proj.issues || []).some((r) => r.id === issue.id), 'project detail missing issue');
+      ev(`GET /projects/${project.id} → 200 project "${proj.project.name}" with issue ${issue.id}`);
       const ktree = expectOk(await api.get(`/api/v1/projects/${project.id}/knowledge/tree`), 'GET knowledge/tree');
       check((ktree.files || []).some((f) => String(f.path).endsWith('design/api.md')), 'knowledge tree missing design/api.md');
       const kfile = expectOk(await api.get(`/api/v1/projects/${project.id}/knowledge/file?path=${encodeURIComponent('design/api.md')}`), 'GET knowledge/file');
       check(String(kfile.content || '').includes(kbMarker), 'knowledge file API content missing marker');
       ev(`GET knowledge tree/file → 200 (${(ktree.files || []).length} file(s), content has marker)`);
-      const board = expectOk(await api.get(`/api/v1/boards/${requirement.id}`), 'GET /boards/{requirementId}');
+      const board = expectOk(await api.get(`/api/v1/boards/${issue.id}`), 'GET /boards/{issueId}');
       check(JSON.stringify(board).includes(blockMarker), 'board API payload missing block marker');
-      ev(`GET /boards/${requirement.id} → 200, board payload contains block marker (readOnly=${board.readOnly})`);
+      ev(`GET /boards/${issue.id} → 200, board payload contains block marker (readOnly=${board.readOnly})`);
 
       const detailRaw = JSON.stringify(await getAgent(api, leader.id));
       check(!/"workspace"\s*:/.test(detailRaw) && !/"worktree"\s*:/.test(detailRaw) && !/"branch"\s*:/.test(detailRaw),
