@@ -392,7 +392,7 @@ func TestCoSHTTPSitesAndSSEEvents(t *testing.T) {
 	time.Sleep(120 * time.Millisecond) // let the handler subscribe to the bus
 
 	// 1) POST /cos creates CoS Chat and fixes the cos site there; Boss has no
-	// site, so creating the cos emits no site.changed for boss/cos.
+	// site, so creating the cos emits site.changed only for cos.
 	status, body := env.do(http.MethodPost, "/api/v1/cos", env.boss, map[string]any{
 		"runtime": "dsh", "model": "sec-model", "provider": "sec-provider",
 	})
@@ -405,6 +405,27 @@ func TestCoSHTTPSitesAndSSEEvents(t *testing.T) {
 	}
 	if site, has, serr := env.store.GetSite(t.Context(), "cos"); serr != nil || !has || site.CurrentRoomID != bossRoomID {
 		t.Fatalf("cos site after POST /cos = %+v has=%v err=%v, want CoS Chat %s", site, has, serr, bossRoomID)
+	}
+	seenCosSite := false
+	deadline := time.Now().Add(3 * time.Second)
+	for !seenCosSite && time.Now().Before(deadline) {
+		ev, ok := readSSEFrame(t, br, time.Until(deadline))
+		if !ok {
+			break
+		}
+		if ev["type"] != "site.changed" {
+			continue
+		}
+		data, _ := ev["data"].(map[string]any)
+		if data["agentId"] == shared.BossMemberID {
+			t.Fatalf("POST /cos SSE emitted site.changed for Boss: %v", data)
+		}
+		if data["agentId"] == "cos" && data["currentRoomId"] == bossRoomID && data["role"] == shared.RoleCoS {
+			seenCosSite = true
+		}
+	}
+	if !seenCosSite {
+		t.Fatalf("SSE site.changed (cos create) not delivered")
 	}
 
 	// 2) Approval card in the leader room + boss decision → message.updated.
@@ -433,7 +454,7 @@ func TestCoSHTTPSitesAndSSEEvents(t *testing.T) {
 		t.Fatalf("decision POST = %d %v", status, decBody)
 	}
 	seenUpdated := false
-	deadline := time.Now().Add(3 * time.Second)
+	deadline = time.Now().Add(3 * time.Second)
 	for !seenUpdated && time.Now().Before(deadline) {
 		ev, ok := readSSEFrame(t, br, time.Until(deadline))
 		if !ok {

@@ -638,8 +638,13 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		}
 		if len(createdMsgs) > 0 {
 			last := createdMsgs[len(createdMsgs)-1]
-			if err := q.CursorSet(ctx, agentID, rooms.RoomScope(room.ID), last.Seq, now); err != nil {
-				return err
+			// Only a delivered/caught-up sender advances its read cursor. CoS
+			// speaking in a non-site room skips that gate and is not delivered
+			// there; advancing to its own seq would swallow earlier unread.
+			if !skipCaughtUp {
+				if err := q.CursorSet(ctx, agentID, rooms.RoomScope(room.ID), last.Seq, now); err != nil {
+					return err
+				}
 			}
 			// Sender site + boss/cos mention recall rules (M7 D3 §13.3),
 			// applied once per successful send (source = last message id).

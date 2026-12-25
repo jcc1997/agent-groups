@@ -51,6 +51,48 @@ func t3aAssertHasSiteEvent(t *testing.T, label string, events []map[string]any, 
 	t.Fatalf("%s: missing site.changed for %s reason=%s room=%s in %v", label, agentID, reason, roomID, events)
 }
 
+// t3aAssertOffSiteCoSSendKeepsUnread verifies an off-site CoS room_say did not
+// advance its cursor in that room: default room_read still returns the prior
+// message and the room remains unread.
+func t3aAssertOffSiteCoSSendKeepsUnread(t *testing.T, e *m7Env, agentID, roomID string, priorSeq int64) {
+	t.Helper()
+	cursor, err := e.store.CursorGet(e.ctx, agentID, rooms.RoomScope(roomID))
+	if err != nil {
+		t.Fatalf("cursor after off-site cos room_say: %v", err)
+	}
+	if cursor != 0 {
+		t.Fatalf("cursor after off-site cos room_say = %d, want 0 (must not swallow unread)", cursor)
+	}
+	seqs := roomReadSeqs(t, e, agentID, map[string]any{"roomId": roomID})
+	sawPrior := false
+	for _, seq := range seqs {
+		if seq == priorSeq {
+			sawPrior = true
+			break
+		}
+	}
+	if !sawPrior {
+		t.Fatalf("default room_read after off-site cos room_say seqs = %v, want prior seq %d", seqs, priorSeq)
+	}
+	if cursorAfter, cerr := e.store.CursorGet(e.ctx, agentID, rooms.RoomScope(roomID)); cerr != nil {
+		t.Fatalf("cursor after room_read: %v", cerr)
+	} else if cursorAfter != 0 {
+		t.Fatalf("cursor after room_read = %d, want 0 (room_read never advances)", cursorAfter)
+	}
+	room, found, rerr := e.store.GetRoom(e.ctx, roomID)
+	if rerr != nil || !found {
+		t.Fatalf("get room for unread check: found=%v err=%v", found, rerr)
+	}
+	agent, found, aerr := e.store.GetAgent(e.ctx, agentID)
+	if aerr != nil || !found {
+		t.Fatalf("get agent for unread check: found=%v err=%v", found, aerr)
+	}
+	unread, uerr := e.app.hasUnreadVisibleAfter(e.ctx, e.store, room, agent, cursor)
+	if uerr != nil || !unread {
+		t.Fatalf("room unread after off-site cos room_say = %v err=%v, want true", unread, uerr)
+	}
+}
+
 func t3aAssertBossNoSiteRow(t *testing.T, e *m7Env, label string) {
 	t.Helper()
 	if _, has, err := e.store.GetSite(e.ctx, shared.BossMemberID); err != nil || has {
@@ -145,7 +187,7 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 		t.Fatalf("leader A room_enter office: %v", err)
 	}
 	before = e.app.Bus().LastID()
-	e.bossSend(roomA, "A come back")
+	bossRecall := e.bossSend(roomA, "A come back")
 	if got := e.siteRow(leaderA); got != roomA {
 		t.Fatalf("leader A site after boss leader-room message = %s, want %s", got, roomA)
 	}
@@ -162,6 +204,7 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 		t.Fatalf("cos room_say in leader room: %v", terr)
 	}
 	assertFixed("after cos room_say leader room")
+	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, roomA, bossRecall.Seq)
 	t3aAssertNoSiteEventsFor(t, "cos room_say leader room", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
 	// CoS in a team (office) room: office membership stays T6 scope (CoS is not
@@ -173,6 +216,7 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 	}); aerr != nil {
 		t.Fatalf("seed cos office membership fixture: %v", aerr)
 	}
+	priorTeam := sayInOffice(t, e, niumaA, officeA, "", nil, "team prior")
 	before = e.app.Bus().LastID()
 	if _, terr := e.callTool(secID, "room_say", map[string]any{
 		"roomId":   officeA,
@@ -181,6 +225,7 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 		t.Fatalf("cos room_say in team room: %v", terr)
 	}
 	assertFixed("after cos room_say team room")
+	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, officeA, messageSeq(t, priorTeam))
 	t3aAssertNoSiteEventsFor(t, "cos room_say team room", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
 	// CoS room_enter is a fixed-site no-op returning CoS Chat.
@@ -214,6 +259,7 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 	assertFixed("after meeting enter")
 	t3aAssertNoSiteEventsFor(t, "meeting enter", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
+	meetingPrior := e.bossSend(meetingRoom, "meeting prior")
 	before = e.app.Bus().LastID()
 	if _, terr := e.callTool(secID, "room_say", map[string]any{
 		"roomId":   meetingRoom,
@@ -222,6 +268,7 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 		t.Fatalf("cos room_say in meeting: %v", terr)
 	}
 	assertFixed("after cos room_say meeting")
+	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, meetingRoom, meetingPrior.Seq)
 	t3aAssertNoSiteEventsFor(t, "cos room_say meeting", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
 	before = e.app.Bus().LastID()

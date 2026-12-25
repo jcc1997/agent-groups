@@ -340,6 +340,15 @@ func (a *App) CreateCoS(ctx context.Context, in CreateCoSInput) (CreateCoSResult
 	}
 	// Post-commit side effects follow CreateLeader's pattern.
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": "created"})
+	// CoS starts fixed in CoS Chat: publish its site.changed so SSE-driven
+	// clients refetch /sites (Boss has no site event).
+	a.PublishSiteChanges(ctx, []SiteChange{{
+		AgentID:       CoSAgentID,
+		Role:          shared.RoleCoS,
+		CurrentRoomID: bossRoomID,
+		Reason:        SiteReasonRoomEnter,
+		Actor:         shared.BossMemberID,
+	}})
 	a.gitTrigger("onboarding", name)
 
 	info, ierr := a.GetCoS(ctx)

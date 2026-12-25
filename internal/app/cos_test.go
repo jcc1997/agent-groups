@@ -572,17 +572,34 @@ func TestCoSCreateBackfillsRoomsAndNewLeaderIncludesCoS(t *testing.T) {
 	}
 
 	// CoS is fixed in the boss room and Boss has no site row; creating the
-	// singleton emits no site.changed events (no move).
+	// singleton publishes only the CoS fixed-site event (CoS Chat).
 	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
 		t.Fatalf("boss site row after cos create: has=%v err=%v, want none", has, serr)
 	}
 	if got := e.siteRow("cos"); got != res.RoomID {
 		t.Fatalf("cos site = %s, want boss room %s", got, res.RoomID)
 	}
+	sawCosSiteEvent := false
 	for _, ev := range e.eventsSince(before) {
-		if ev.Type == "site.changed" {
-			t.Fatalf("cos create emitted site.changed: %s", ev.Data)
+		if ev.Type != "site.changed" {
+			continue
 		}
+		var payload map[string]any
+		if jerr := json.Unmarshal(ev.Data, &payload); jerr != nil {
+			t.Fatalf("decode site.changed: %v", jerr)
+		}
+		if payload["agentId"] == shared.BossMemberID {
+			t.Fatalf("cos create emitted SiteChanged for Boss: %v", payload)
+		}
+		if payload["agentId"] == "cos" {
+			if payload["currentRoomId"] != res.RoomID || payload["role"] != shared.RoleCoS {
+				t.Fatalf("cos create site.changed = %v, want fixed CoS Chat %s", payload, res.RoomID)
+			}
+			sawCosSiteEvent = true
+		}
+	}
+	if !sawCosSiteEvent {
+		t.Fatalf("cos create did not emit site.changed for cos")
 	}
 
 	// ListSites includes agent principals only (cos, leaders; no Boss) and the
