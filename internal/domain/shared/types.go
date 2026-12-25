@@ -975,6 +975,9 @@ type Project struct {
 	Status        string `json:"status"`
 	RepoURL       string `json:"repoUrl,omitempty"`
 	DefaultBranch string `json:"defaultBranch,omitempty"`
+	NodeID        string `json:"nodeId,omitempty"`
+	Directory     string `json:"directory,omitempty"`
+	Playbook      string `json:"playbook,omitempty"`
 	CreatedAt     string `json:"createdAt"`
 	UpdatedAt     string `json:"updatedAt"`
 	ArchivedAt    string `json:"archivedAt,omitempty"`

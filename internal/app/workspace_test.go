@@ -23,7 +23,7 @@ func TestF11HubHasNoWorkspaceRepoOrWorktreeBoundary(t *testing.T) {
 	// project_create keeps repoUrl/defaultBranch as metadata. An unreachable
 	// URL must not be cloned or fetched (the old Hub path failed here).
 	const repoURL = "https://example.invalid/team/never-cloned.git"
-	created, toolErr := env.callTool(leaderID, "project_create", map[string]any{
+	created, toolErr := env.createProjectAsBoss(t, map[string]any{
 		"name": "边界项目", "repoUrl": repoURL, "defaultBranch": "main",
 	})
 	if toolErr != nil {
@@ -48,7 +48,7 @@ func TestF11HubHasNoWorkspaceRepoOrWorktreeBoundary(t *testing.T) {
 	}
 
 	// The project row and its metadata are still readable through the API/tool.
-	read, toolErr := env.callTool(leaderID, "project_read", map[string]any{"projectId": projectID})
+	read, toolErr := env.callToolFull(leaderID, "project_read", map[string]any{"projectId": projectID})
 	if toolErr != nil {
 		t.Fatalf("project_read: %v", toolErr)
 	}
@@ -170,7 +170,7 @@ func TestF11HubHasNoWorkspaceRepoOrWorktreeBoundary(t *testing.T) {
 	}); toolErr != nil {
 		t.Fatalf("task_assign: %v", toolErr)
 	}
-	readBack, toolErr := env.callTool(leaderID, "project_read", map[string]any{"projectId": projectID})
+	readBack, toolErr := env.callToolFull(leaderID, "project_read", map[string]any{"projectId": projectID})
 	if toolErr != nil {
 		t.Fatalf("project_read after task: %v", toolErr)
 	}
@@ -225,12 +225,12 @@ func TestF11HubHasNoWorkspaceRepoOrWorktreeBoundary(t *testing.T) {
 
 	// Archiving the project is metadata-only: no worktree cleanup needed and
 	// the row/board/knowledge remain readable.
-	if _, toolErr := env.callTool(leaderID, "project_update", map[string]any{
+	if _, toolErr := env.updateProjectAsBoss(t, map[string]any{
 		"projectId": projectID, "status": "archived",
 	}); toolErr != nil {
 		t.Fatalf("project_update archive: %v", toolErr)
 	}
-	archived, toolErr := env.callTool(leaderID, "project_read", map[string]any{"projectId": projectID})
+	archived, toolErr := env.callToolFull(leaderID, "project_read", map[string]any{"projectId": projectID})
 	if toolErr != nil {
 		t.Fatalf("project_read archived: %v", toolErr)
 	}

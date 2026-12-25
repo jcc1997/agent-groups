@@ -96,7 +96,7 @@ func acceptanceContractFixtureOn(t *testing.T, env *appEnv, withCoS bool) *accep
 
 	// Normal fixture data goes through the real work tools (not raw inserts), so
 	// the starting layout matches what the Hub actually writes.
-	projData, toolErr := env.callTool(f.leaderAID, "project_create", map[string]any{
+	projData, toolErr := env.createProjectAsBoss(t, map[string]any{
 		"name": "acceptance-contract", "description": "A1 acceptance behavior baseline",
 	})
 	if toolErr != nil {

@@ -18,7 +18,7 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 	ctx := context.Background()
 	leaderID, mcpToken, _ := env.createLeader("H4 HTTP 直接通过 leader", "dsh", "")
 
-	projData, ep := env.toolData(mcpToken, "project_create", map[string]any{"name": "H4 HTTP 直接通过项目"})
+	projData, ep := env.createProjectAsBoss(map[string]any{"name": "H4 HTTP 直接通过项目"})
 	if ep != nil {
 		t.Fatalf("project_create: %v", ep)
 	}

@@ -12,6 +12,7 @@ import (
 	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/domain/work"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
@@ -202,6 +203,9 @@ func (a *App) BossProjects(ctx context.Context) ([]shared.Project, error) {
 	if err != nil {
 		return nil, internal(err)
 	}
+	for i := range list {
+		list[i] = work.ApplyStarterPlaybook(list[i])
+	}
 	return list, nil
 }
 
@@ -214,6 +218,7 @@ func (a *App) BossProjectDetail(ctx context.Context, projectID string) (shared.P
 	if !found {
 		return shared.ProjectDetail{}, mapNotFound("project not found")
 	}
+	project = work.ApplyStarterPlaybook(project)
 	issues, err := a.store.ListIssues(ctx, projectID)
 	if err != nil {
 		return shared.ProjectDetail{}, internal(err)

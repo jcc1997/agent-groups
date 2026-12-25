@@ -290,7 +290,7 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
 
-	projectData, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "demo"})
+	projectData, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "demo"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
@@ -474,13 +474,13 @@ func TestWorkToolsCRUDAndPermissions(t *testing.T) {
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
 
-	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "demo", "description": "d"})
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "demo", "description": "d"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
 	projectID := proj.(map[string]any)["id"].(string)
 
-	read, toolErr := env.callTool(leaderID, "project_read", map[string]any{"projectId": projectID})
+	read, toolErr := env.callToolFull(leaderID, "project_read", map[string]any{"projectId": projectID})
 	if toolErr != nil {
 		t.Fatalf("project_read: %v", toolErr)
 	}
@@ -488,7 +488,7 @@ func TestWorkToolsCRUDAndPermissions(t *testing.T) {
 		t.Fatalf("project_read = %v", read)
 	}
 
-	updated, toolErr := env.callTool(leaderID, "project_update", map[string]any{
+	updated, toolErr := env.updateProjectAsBoss(t, map[string]any{
 		"projectId": projectID, "description": "updated",
 	})
 	if toolErr != nil || updated.(map[string]any)["description"] != "updated" {
@@ -546,8 +546,8 @@ func TestWorkToolsCRUDAndPermissions(t *testing.T) {
 	if err := env.store.CreateAgent(ctx, niuma, "{}"); err != nil {
 		t.Fatalf("create niuma: %v", err)
 	}
-	if _, toolErr := env.callTool(niuma.ID, "project_create", map[string]any{"name": "x"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
-		t.Fatalf("niuma project_create: want TOOL_FORBIDDEN, got %v", toolErr)
+	if _, toolErr := env.callTool(niuma.ID, "project_create", map[string]any{"name": "x"}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+		t.Fatalf("niuma project_create: want FORBIDDEN, got %v", toolErr)
 	}
 }
 
@@ -762,7 +762,7 @@ func TestAcceptanceApprovedStopsNiuma(t *testing.T) {
 		t.Fatalf("create niuma: %v", err)
 	}
 
-	project, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "demo"})
+	project, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "demo"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
@@ -892,7 +892,7 @@ func TestWhiteboardToolsAndCrossPageRefs(t *testing.T) {
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
 
-	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "wb"})
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "wb"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
@@ -1050,7 +1050,7 @@ func TestKnowledgeToolsAndMemoryRemoved(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
-	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "kbproj"})
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "kbproj"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}

@@ -90,7 +90,7 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 	}
 
 	// Project + issues via MCP.
-	projData, errPayload := env.toolData(mcpToken, "project_create", map[string]any{"name": "H1 验收项目"})
+	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "H1 验收项目"})
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}

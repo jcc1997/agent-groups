@@ -41,7 +41,7 @@ func TestTaskDeliveryTruthHTTPAndMCP(t *testing.T) {
 		t.Fatalf("worker_stop: %v", errPayload)
 	}
 
-	projData, errPayload := env.toolData(token, "project_create", map[string]any{"name": "truth-http"})
+	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "truth-http"})
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}

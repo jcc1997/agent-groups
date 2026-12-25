@@ -12,12 +12,13 @@ import (
 
 // ----- projects -----
 
-const projectColumns = `id, name, description, status, repo_url, default_branch, created_at, updated_at, archived_at`
+const projectColumns = `id, name, description, status, repo_url, default_branch, node_id, directory, playbook, created_at, updated_at, archived_at`
 
 func scanProject(row scanner) (shared.Project, error) {
 	var p shared.Project
 	var archivedAt sql.NullString
-	err := row.Scan(&p.ID, &p.Name, &p.Description, &p.Status, &p.RepoURL, &p.DefaultBranch, &p.CreatedAt, &p.UpdatedAt, &archivedAt)
+	err := row.Scan(&p.ID, &p.Name, &p.Description, &p.Status, &p.RepoURL, &p.DefaultBranch,
+		&p.NodeID, &p.Directory, &p.Playbook, &p.CreatedAt, &p.UpdatedAt, &archivedAt)
 	if err != nil {
 		return p, err
 	}
@@ -27,10 +28,10 @@ func scanProject(row scanner) (shared.Project, error) {
 
 func (c *conn) CreateProject(ctx context.Context, p shared.Project) error {
 	_, err := c.exec(ctx,
-		`INSERT INTO projects (id, name, description, status, repo_url, default_branch, created_at, updated_at, archived_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO projects (id, name, description, status, repo_url, default_branch, node_id, directory, playbook, created_at, updated_at, archived_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.Name, p.Description, p.Status, p.RepoURL, p.DefaultBranch,
-		p.CreatedAt, p.UpdatedAt, nullable(p.ArchivedAt))
+		p.NodeID, p.Directory, p.Playbook, p.CreatedAt, p.UpdatedAt, nullable(p.ArchivedAt))
 	return err
 }
 
@@ -64,10 +65,36 @@ func (c *conn) ListProjects(ctx context.Context) ([]shared.Project, error) {
 
 func (c *conn) UpdateProject(ctx context.Context, p shared.Project) error {
 	_, err := c.exec(ctx,
-		`UPDATE projects SET name = ?, description = ?, status = ?, repo_url = ?, default_branch = ?, updated_at = ?, archived_at = ? WHERE id = ?`,
-		p.Name, p.Description, p.Status, p.RepoURL, p.DefaultBranch,
+		`UPDATE projects SET name = ?, description = ?, status = ?, repo_url = ?, default_branch = ?, node_id = ?, directory = ?, playbook = ?, updated_at = ?, archived_at = ? WHERE id = ?`,
+		p.Name, p.Description, p.Status, p.RepoURL, p.DefaultBranch, p.NodeID, p.Directory, p.Playbook,
 		p.UpdatedAt, nullable(p.ArchivedAt), p.ID)
 	return err
+}
+
+func (c *conn) GetProjectPlaybook(ctx context.Context, projectID string) (content, updatedAt string, found bool, err error) {
+	row := c.queryRow(ctx, `SELECT playbook, updated_at FROM projects WHERE id = ?`, projectID)
+	err = row.Scan(&content, &updatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	return content, updatedAt, true, nil
+}
+
+func (c *conn) UpdateProjectPlaybook(ctx context.Context, projectID, content, updatedAt string) (bool, error) {
+	res, err := c.exec(ctx,
+		`UPDATE projects SET playbook = ?, updated_at = ? WHERE id = ?`,
+		content, updatedAt, projectID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // ----- issues -----

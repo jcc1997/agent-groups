@@ -36,7 +36,7 @@ func newOwnerFixture(t *testing.T) *ownerFixture {
 	b, _, _ := env.createLeader("Leader B")
 	c, _, _ := env.createLeader("Leader C")
 	sec, _ := env.seedCoS()
-	projData, toolErr := env.callTool(a, "project_create", map[string]any{"name": "owner-lifecycle", "description": "owner lifecycle tests"})
+	projData, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "owner-lifecycle", "description": "owner lifecycle tests"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
