@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"agent-groups/internal/app"
@@ -234,6 +235,52 @@ func (s *Server) handleGetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, detail)
+}
+
+func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
+	var in app.IssueCreateInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	issue, err := s.app.BossCreateIssue(r.Context(), r.PathValue("id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"issue": issue})
+}
+
+func (s *Server) handlePatchIssue(w http.ResponseWriter, r *http.Request) {
+	var in app.IssuePatchInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	issue, err := s.app.BossUpdateIssue(r.Context(), r.PathValue("id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"issue": issue})
+}
+
+func (s *Server) handleIssueChanges(w http.ResponseWriter, r *http.Request) {
+	limit := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			writeError(w, shared.BadArg("limit must be an integer"))
+			return
+		}
+		limit = n
+	}
+	changes, err := s.app.BossIssueChanges(r.Context(), r.PathValue("id"), limit)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"changes": changes})
 }
 
 func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {

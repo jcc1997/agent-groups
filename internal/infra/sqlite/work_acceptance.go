@@ -99,26 +99,48 @@ func (c *conn) UpdateProjectPlaybook(ctx context.Context, projectID, content, up
 
 // ----- issues -----
 
-const issueColumns = `id, project_id, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, created_at, updated_at, closed_at`
+const issueColumns = `id, project_id, number, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, priority, track, waiting_on_issue_id, frame, created_at, updated_at, closed_at, archived_at`
 
 func scanIssue(row scanner) (shared.Issue, error) {
 	var r shared.Issue
-	var closedAt sql.NullString
-	err := row.Scan(&r.ID, &r.ProjectID, &r.Title, &r.Goal, &r.Acceptance, &r.Constraints, &r.OwnerAgentID,
-		&r.Status, &r.AcceptanceRound, &r.CreatedAt, &r.UpdatedAt, &closedAt)
+	var closedAt, archivedAt sql.NullString
+	err := row.Scan(&r.ID, &r.ProjectID, &r.Number, &r.Title, &r.Goal, &r.Acceptance, &r.Constraints, &r.OwnerAgentID,
+		&r.Status, &r.AcceptanceRound, &r.Priority, &r.Track, &r.WaitingOnIssueID, &r.Frame,
+		&r.CreatedAt, &r.UpdatedAt, &closedAt, &archivedAt)
 	if err != nil {
 		return r, err
 	}
 	r.ClosedAt = nullString(closedAt)
+	r.ArchivedAt = nullString(archivedAt)
 	return r, nil
 }
 
 func (c *conn) CreateIssue(ctx context.Context, r shared.Issue) error {
+	if r.Priority == "" {
+		r.Priority = shared.IssuePriorityMedium
+	}
+	if r.Status == "" {
+		r.Status = shared.IssueDraft
+	}
+	if r.Number > 0 {
+		_, err := c.exec(ctx,
+			`INSERT INTO issues (id, project_id, number, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, priority, track, waiting_on_issue_id, frame, created_at, updated_at, closed_at, archived_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.ID, r.ProjectID, r.Number, r.Title, r.Goal, r.Acceptance, r.Constraints, r.OwnerAgentID,
+			r.Status, r.AcceptanceRound, r.Priority, r.Track, r.WaitingOnIssueID, r.Frame,
+			r.CreatedAt, r.UpdatedAt, nullable(r.ClosedAt), nullable(r.ArchivedAt))
+		return err
+	}
+	// Per-project number starts at 1; the INSERT..SELECT computes max+1 in
+	// the same write statement (paired with the UNIQUE(project_id, number)
+	// index) so concurrent creates never share a number.
 	_, err := c.exec(ctx,
-		`INSERT INTO issues (id, project_id, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, created_at, updated_at, closed_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO issues (id, project_id, number, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, priority, track, waiting_on_issue_id, frame, created_at, updated_at, closed_at, archived_at)
+		 SELECT ?, ?, COALESCE(MAX(number), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		   FROM issues WHERE project_id = ?`,
 		r.ID, r.ProjectID, r.Title, r.Goal, r.Acceptance, r.Constraints, r.OwnerAgentID,
-		r.Status, r.AcceptanceRound, r.CreatedAt, r.UpdatedAt, nullable(r.ClosedAt))
+		r.Status, r.AcceptanceRound, r.Priority, r.Track, r.WaitingOnIssueID, r.Frame,
+		r.CreatedAt, r.UpdatedAt, nullable(r.ClosedAt), nullable(r.ArchivedAt), r.ProjectID)
 	return err
 }
 
@@ -134,7 +156,7 @@ func (c *conn) GetIssue(ctx context.Context, id string) (shared.Issue, bool, err
 }
 
 func (c *conn) ListIssues(ctx context.Context, projectID string) ([]shared.Issue, error) {
-	rows, err := c.query(ctx, `SELECT `+issueColumns+` FROM issues WHERE project_id = ? ORDER BY created_at`, projectID)
+	rows, err := c.query(ctx, `SELECT `+issueColumns+` FROM issues WHERE project_id = ? ORDER BY number, created_at`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -152,8 +174,9 @@ func (c *conn) ListIssues(ctx context.Context, projectID string) ([]shared.Issue
 
 func (c *conn) UpdateIssue(ctx context.Context, r shared.Issue) error {
 	_, err := c.exec(ctx,
-		`UPDATE issues SET title = ?, goal = ?, acceptance = ?, constraints = ?, status = ?, acceptance_round = ?, updated_at = ?, closed_at = ? WHERE id = ?`,
-		r.Title, r.Goal, r.Acceptance, r.Constraints, r.Status, r.AcceptanceRound, r.UpdatedAt, nullable(r.ClosedAt), r.ID)
+		`UPDATE issues SET title = ?, goal = ?, acceptance = ?, constraints = ?, owner_agent_id = ?, status = ?, acceptance_round = ?, priority = ?, track = ?, waiting_on_issue_id = ?, frame = ?, updated_at = ?, closed_at = ?, archived_at = ? WHERE id = ?`,
+		r.Title, r.Goal, r.Acceptance, r.Constraints, r.OwnerAgentID, r.Status, r.AcceptanceRound,
+		r.Priority, r.Track, r.WaitingOnIssueID, r.Frame, r.UpdatedAt, nullable(r.ClosedAt), nullable(r.ArchivedAt), r.ID)
 	return err
 }
 

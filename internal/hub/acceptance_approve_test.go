@@ -25,7 +25,7 @@ func TestAcceptanceApproveHTTPDirectAndOrphan(t *testing.T) {
 	projectID := projData.(map[string]any)["id"].(string)
 	newReq := func(title string) string {
 		t.Helper()
-		data, errPayload := env.toolData(mcpToken, "issue_create", map[string]any{
+		data, errPayload := env.issueCreateLegacy(mcpToken, map[string]any{
 			"projectId": projectID, "title": title, "goal": "g", "acceptance": "a",
 		})
 		if errPayload != nil {

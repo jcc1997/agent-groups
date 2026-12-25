@@ -145,7 +145,7 @@ func TestF11HubHasNoWorkspaceRepoOrWorktreeBoundary(t *testing.T) {
 
 	// Issues, tasks and task_assign still work; assigning a task no
 	// longer switches/creates a worktree for its owner.
-	reqOut, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+	reqOut, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": projectID, "title": "边界 issue",
 	})
 	if toolErr != nil {

@@ -46,7 +46,7 @@ func TestTaskDeliveryTruthHTTPAndMCP(t *testing.T) {
 		t.Fatalf("project_create: %v", errPayload)
 	}
 	projectID := projData.(map[string]any)["id"].(string)
-	reqData, errPayload := env.toolData(token, "issue_create", map[string]any{"projectId": projectID, "title": "truth-http-req"})
+	reqData, errPayload := env.issueCreateLegacy(token, map[string]any{"projectId": projectID, "title": "truth-http-req"})
 	if errPayload != nil {
 		t.Fatalf("issue_create: %v", errPayload)
 	}

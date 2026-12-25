@@ -259,3 +259,43 @@ func (c *conn) SetMeetingParticipantPreSite(ctx context.Context, meetingID, memb
 		nullable(preSiteID), meetingID, memberID)
 	return err
 }
+
+// ListAuditEntriesByTargets returns audit_log rows whose target is in targets,
+// newest first by id (shared by GET /api/v1/issues/{id}/changes).
+func (c *conn) ListAuditEntriesByTargets(ctx context.Context, targets []string, limit int) ([]shared.AuditEntry, error) {
+	out := []shared.AuditEntry{}
+	if len(targets) == 0 {
+		return out, nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(targets)), ",")
+	args := make([]any, 0, len(targets)+1)
+	for _, t := range targets {
+		args = append(args, t)
+	}
+	args = append(args, limit)
+	rows, err := c.query(ctx,
+		`SELECT id, actor_id, action, COALESCE(target, ''), COALESCE(detail, '{}'), COALESCE(trace_id, ''),
+		        created_at, COALESCE(delegated_by, ''), COALESCE(source_room_id, ''), COALESCE(source_message_id, '')
+		   FROM audit_log
+		  WHERE target IN (`+ph+`)
+		  ORDER BY id DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var e shared.AuditEntry
+		if err := rows.Scan(&e.ID, &e.ActorID, &e.Action, &e.Target, &e.Detail, &e.TraceID,
+			&e.CreatedAt, &e.DelegatedBy, &e.SourceRoomID, &e.SourceMessageID); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

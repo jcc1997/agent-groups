@@ -110,6 +110,12 @@ func TestSchemaColumnsAndIndexes(t *testing.T) {
 			t.Fatalf("audit_log missing column %q", c)
 		}
 	}
+	issues := columns("issues")
+	for _, c := range []string{"number", "priority", "track", "waiting_on_issue_id", "frame", "archived_at"} {
+		if !issues[c] {
+			t.Fatalf("issues missing column %q", c)
+		}
+	}
 	projects := columns("projects")
 	for _, c := range []string{"repo_url", "default_branch", "node_id", "directory", "playbook"} {
 		if !projects[c] {

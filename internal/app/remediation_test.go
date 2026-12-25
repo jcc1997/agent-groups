@@ -105,7 +105,7 @@ func TestIssueAutoBoardAndMoveReferenceValidation(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("周")
 	proj, _ := env.createProjectAsBoss(t, map[string]any{"name": "wb"})
-	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+	req, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": proj.(map[string]any)["id"], "title": "白板 issue",
 	})
 	if toolErr != nil {

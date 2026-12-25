@@ -135,6 +135,123 @@ type IssueInput struct {
 	Status      string
 }
 
+// ValidIssuePriority reports whether priority is one of high|medium|low.
+func ValidIssuePriority(priority string) bool {
+	switch priority {
+	case shared.IssuePriorityHigh, shared.IssuePriorityMedium, shared.IssuePriorityLow:
+		return true
+	}
+	return false
+}
+
+// ValidateIssuePriority validates a normalized issue priority.
+func ValidateIssuePriority(priority string) *shared.Error {
+	if !ValidIssuePriority(priority) {
+		return shared.BadArg("priority must be high, medium, or low")
+	}
+	return nil
+}
+
+// DisplayIssueStatus maps legacy acceptance-only states onto the four issue
+// states shown by new tools/pages: accepting/rejected -> open, closed ->
+// accepted. Stored values remain unchanged for legacy acceptance code.
+func DisplayIssueStatus(status string) string {
+	switch status {
+	case shared.IssueAccepting, shared.IssueRejected:
+		return shared.IssueOpen
+	case shared.IssueClosed:
+		return shared.IssueAccepted
+	default:
+		return status
+	}
+}
+
+// IssueArchivable reports whether an issue in this stored status may be
+// archived: only completed (accepted/legacy closed) or cancelled issues.
+func IssueArchivable(status string) bool {
+	return status == shared.IssueAccepted || status == shared.IssueClosed || status == shared.IssueCancelled
+}
+
+// ValidIssueUpdateStatus reports whether issue_update/PATCH may set status.
+// accepted is produced only by Final Rollup/acceptance and is rejected with
+// CONFLICT by callers; legacy accepting/rejected/closed are not writable.
+func ValidIssueUpdateStatus(status string) bool {
+	return status == shared.IssueDraft || status == shared.IssueOpen || status == shared.IssueCancelled
+}
+
+// PlaybookTracks parses the Track names from a project's Playbook
+// "## Track" section. Each track is written "- 名称：负责什么" (Chinese or
+// ASCII colon); the starter placeholder "名称"/负责什么 example is ignored.
+func PlaybookTracks(playbook string) []string {
+	lines := strings.Split(playbook, "\n")
+	inTrack := false
+	tracks := make([]string, 0, 4)
+	seen := map[string]bool{}
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "## ") {
+			heading := strings.TrimSpace(strings.TrimPrefix(line, "## "))
+			if strings.EqualFold(heading, "Track") {
+				inTrack = true
+				continue
+			}
+			if inTrack {
+				break
+			}
+			continue
+		}
+		if !inTrack || line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "*") {
+			continue
+		}
+		item := strings.TrimSpace(line[1:])
+		sep := ""
+		sepIdx := -1
+		// Chinese colon takes 3 bytes; pick whichever delimiter appears first.
+		cn := strings.Index(item, "：")
+		ascii := strings.Index(item, ":")
+		switch {
+		case cn >= 0 && (ascii < 0 || cn < ascii):
+			sep, sepIdx = "：", cn
+		case ascii >= 0:
+			sep, sepIdx = ":", ascii
+		}
+		if sep == "" || sepIdx <= 0 {
+			continue
+		}
+		name := strings.TrimSpace(item[:sepIdx])
+		desc := strings.TrimSpace(item[sepIdx+len(sep):])
+		if name == "" || name == "名称" || strings.Contains(name, "负责什么") || strings.Contains(desc, "负责什么") {
+			continue
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		tracks = append(tracks, name)
+	}
+	return tracks
+}
+
+// ValidateIssueTrack validates that track is empty or a Track name parsed
+// from the project's Playbook.
+func ValidateIssueTrack(playbook, track string) *shared.Error {
+	track = strings.TrimSpace(track)
+	if track == "" {
+		return nil
+	}
+	for _, name := range PlaybookTracks(playbook) {
+		if name == track {
+			return nil
+		}
+	}
+	return shared.BadArg("track " + strconvQuote(track) + " is not defined in the project Playbook ## Track section")
+}
+
+func strconvQuote(s string) string { return "\"" + strings.ReplaceAll(s, "\"", "\\\"") + "\"" }
+
 // ValidateIssueCreate validates issue creation input.
 func ValidateIssueCreate(in IssueInput) *shared.Error {
 	if strings.TrimSpace(in.ProjectID) == "" {

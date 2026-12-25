@@ -149,13 +149,17 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/v1/projects/{id}/playbook", s.requireBoss(http.HandlerFunc(s.handleUpdateProjectPlaybook)))
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/tree", s.requireBoss(http.HandlerFunc(s.handleKnowledgeTree)))
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/file", s.requireBoss(http.HandlerFunc(s.handleKnowledgeFile)))
+	mux.Handle("POST /api/v1/projects/{id}/issues", s.requireBoss(http.HandlerFunc(s.handleCreateIssue)))
 	mux.Handle("GET /api/v1/issues", s.requireBoss(http.HandlerFunc(s.handleListIssues)))
 	mux.Handle("GET /api/v1/issues/{id}", s.requireBoss(http.HandlerFunc(s.handleGetIssue)))
-	// Ownership lifecycle: claim/transfer/release happen through the agent
-	// MCP tool issue_owner (non-Boss, guarded in-flight). The Boss-only
-	// owner endpoint is the override that wins regardless of in-flight state
-	// and requires an explicit reason + scope (audited); the audits endpoint
-	// exposes the ownership trail. Neither issues a bypass token.
+	mux.Handle("PATCH /api/v1/issues/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchIssue)))
+	mux.Handle("GET /api/v1/issues/{id}/changes", s.requireBoss(http.HandlerFunc(s.handleIssueChanges)))
+	// Ownership lifecycle: claim/transfer/release happen through the
+	// CoS-only MCP tool issue_owner (leaders/Niuma are TOOL_FORBIDDEN; the
+	// CoS is not blocked by in-flight work). The Boss-only owner endpoint is
+	// the override that wins regardless of in-flight state and requires an
+	// explicit reason + scope (audited); the audits endpoint exposes the
+	// ownership trail. Neither issues a bypass token.
 	mux.Handle("POST /api/v1/issues/{id}/owner", s.requireBoss(http.HandlerFunc(s.handleOverrideIssueOwner)))
 	mux.Handle("GET /api/v1/issues/{id}/owner/audits", s.requireBoss(http.HandlerFunc(s.handleIssueOwnerAudits)))
 	mux.Handle("GET /api/v1/tasks", s.requireBoss(http.HandlerFunc(s.handleListTasks)))

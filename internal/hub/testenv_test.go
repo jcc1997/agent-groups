@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -30,8 +31,8 @@ import (
 // 52 - 4 (memory) + 6 knowledge_* + 2 meeting tools + 7 agent_* +
 // 2 settings_* management tools = 65, plus issue_owner (ownership
 // + delivery_requeue (F2 dead-letter recovery) + platform_skills_resync (embedded platform-skill resync)
-// + node_list (machine/runtime model discovery) + playbook_read/playbook_update = 73 (notice_read deleted).
-const wantToolCount = 73
+// + node_list (machine/runtime model discovery) + playbook_read/playbook_update + issue_list = 74 (notice_read deleted).
+const wantToolCount = 74
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {
@@ -105,14 +106,15 @@ func (f *fakeRuntime) sendsFor(agentID string) []fakeSend {
 }
 
 type testEnv struct {
-	t      *testing.T
-	server *httptest.Server
-	app    *app.App
-	store  *sqlite.Store
-	rt     *fakeRuntime
-	boss   string
-	dir    string
-	db     *sqlite.DB
+	t           *testing.T
+	server      *httptest.Server
+	app         *app.App
+	store       *sqlite.Store
+	rt          *fakeRuntime
+	boss        string
+	dir         string
+	db          *sqlite.DB
+	tokenAgents map[string]string
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -171,7 +173,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	s := New(Deps{Config: config.Default(), App: a, DataDir: dir, Version: "test", Tracer: tracer})
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
-	return &testEnv{t: t, server: ts, app: a, store: store, rt: rt, boss: bossRaw, dir: dir, db: db}
+	return &testEnv{t: t, server: ts, app: a, store: store, rt: rt, boss: bossRaw, dir: dir, db: db, tokenAgents: map[string]string{}}
 }
 
 // do performs one JSON request and returns the HTTP status and decoded body.
@@ -233,6 +235,7 @@ func (e *testEnv) createLeader(name, runtimeName, model string) (agentID, mcpTok
 	if agentID == "" || mcpToken == "" || roomID == "" {
 		e.t.Fatalf("incomplete create response: %v", data)
 	}
+	e.tokenAgents[mcpToken] = agentID
 	return agentID, mcpToken, roomID
 }
 
@@ -272,6 +275,63 @@ func (e *testEnv) toolData(token, tool string, args map[string]any) (any, map[st
 	}
 	errPayload, _ := payload["error"].(map[string]any)
 	return nil, errPayload
+}
+
+// toolDataFull runs toolData and, when the MCP result spilled to a tmp file
+// (existing 1KB inline cap), loads the complete JSON payload back.
+func (e *testEnv) toolDataFull(token, tool string, args map[string]any) (any, map[string]any) {
+	e.t.Helper()
+	data, errPayload := e.toolData(token, tool, args)
+	if errPayload != nil {
+		return nil, errPayload
+	}
+	if m, ok := data.(map[string]any); ok && m["truncated"] == true {
+		if dir, _ := m["tmpDir"].(string); dir != "" {
+			raw, err := os.ReadFile(filepath.Join(dir, "output.txt"))
+			if err == nil {
+				var full any
+				if json.Unmarshal(raw, &full) == nil {
+					return full, nil
+				}
+			}
+		}
+	}
+	return data, nil
+}
+
+// issueCreateLegacy creates an issue for pre-T2 hub fixtures: leader tokens
+// used to create issues (with themselves as owner); T2 makes issue_create
+// CoS-only, so leader fixtures route through the shared Boss HTTP create
+// path with that leader as ownerAgentId. Non-leader calls stay on the tool.
+func (e *testEnv) issueCreateLegacy(token string, args map[string]any) (any, map[string]any) {
+	e.t.Helper()
+	agentID := e.tokenAgents[token]
+	if agentID != "" {
+		ag, found, err := e.store.GetAgent(context.Background(), agentID)
+		if err != nil {
+			e.t.Fatalf("get issue_create actor: %v", err)
+		}
+		if found && ag.Role == shared.RoleLeader {
+			copied := make(map[string]any, len(args)+1)
+			for k, v := range args {
+				copied[k] = v
+			}
+			if _, ok := copied["ownerAgentId"]; !ok {
+				copied["ownerAgentId"] = agentID
+			}
+			projectID, _ := copied["projectId"].(string)
+			status, body := e.do(http.MethodPost, "/api/v1/projects/"+projectID+"/issues", e.boss, copied)
+			if status != http.StatusOK {
+				if errPayload, ok := body["error"].(map[string]any); ok {
+					return nil, errPayload
+				}
+				return nil, body
+			}
+			data, _ := body["data"].(map[string]any)
+			return data["issue"], nil
+		}
+	}
+	return e.toolData(token, "issue_create", args)
 }
 
 // createProjectAsBoss creates a project through the Boss HTTP API (the
