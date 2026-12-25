@@ -1,6 +1,6 @@
 # Boss 工作台 · 重构 Frame
 
-> **先读[术语](../glossary.md)和[本轮规划](../project/plan.md)。** 本页和其他文档写于术语确定之前，冲突处以这两页为准。交互部分将在体验讨论后重写。
+> **先读[术语](../glossary.md)和 [PRD](../project/prd.md)。** 本页和其他文档写于术语确定之前，冲突处以这两页为准。交互部分将在体验讨论后重写。
 
 [给下一位接手的人](letter.md) · **直接开工** · [工程卡与依赖](frame.md) · [HTTP、事件与存储契约](contracts.md) · [联调夹具](scenario.json)
 
