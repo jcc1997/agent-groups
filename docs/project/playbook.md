@@ -41,13 +41,13 @@ Leader 先看代码，再写清四件事：怎样算完成、动哪块代码、�
 
 ## Brief：怎么交给 Niuma
 
-一个 task 一份，没有聊天记录也能照着做。一份 Brief 有五部分：要什么、不碰什么、怎么做、验收、预算和交回。同一个文件同一时间只有一个人改，谁写的不能自己复核；要不要复核见 [ship-change](../../.agents/skills/ship-change/SKILL.md) 的强度表。完整例子见 [brief.md](../../.agents/skills/feature-acceptance/references/brief.md)。
+一个 task 一份，没有聊天记录也能照着做。一份 Brief 有五部分：要什么、不碰什么、怎么做、验收、预算和交回。同一个文件同一时间只有一个人改，谁写的不能自己复核；要不要复核见 [ship-change](../../.agents/skills/ship-change/SKILL.md) 的强度表。模板见 [brief-template.md](../../scripts/dev/brief-template.md)；要跑哪些检查、审不审、预算和超时怎么办见 [ship-change](../../.agents/skills/ship-change/SKILL.md)。
 
 - **要什么**：结果和怎样算完成（对应 Frame 的哪几条）
 - **不碰什么**：范围、别人正在改的目录
 - **怎么做**：从哪看起、给映射或命令、机械改动用脚本、先写测试还是直接改、注意事项
-- **验收**：要跑的最小命令集（自己改的包/相关的几条 spec）；整套 `make check`、`make e2e` 由合并的人在代码有改动时跑，`make verify` 只在发布候选或整体验收前跑
-- **预算和交回**：时间目标 15–20 分钟；卡住约 5 分钟就交回并说明卡在哪；超过 20 分钟 Leader 先看提交到哪，再决定拆出去；Handback 写清每条验收的真实结果和耗时
+- **验收**：要跑的最小命令集（自己改的包 / 相关的几条 spec）
+- **预算和交回**：时间目标、卡住怎么办、Handback 写什么（见 [ship-change](../../.agents/skills/ship-change/SKILL.md)）
 
 > **要什么**：task 1 常驻 driver 做好，对应 Frame「假 CLI 测试通过」：多轮同一 session、取消、超时、重启恢复都过。
 >

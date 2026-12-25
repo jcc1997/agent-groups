@@ -3,22 +3,17 @@
 需要 Go 1.27+、Node 24、pnpm 10、make、Git、sqlite3。
 
 ```bash
-# 自己的检出
-git status -sb
+# 在仓库根（restart 分支）
 git fetch origin
-git rev-parse origin/main
-git worktree add ../ag-<slug> -b <分支名> origin/main
+scripts/dev/task-new.sh <branch> origin/restart   # 新 worktree，自动铺 .dev/env.sh 和依赖
 
-# 在新工作树里
-(cd web && pnpm install --frozen-lockfile)
+# 在新 worktree 里
+. .dev/env.sh      # Node 24 + pnpm 10
 make check
-
-# 要跑浏览器测试时
-(cd test/e2e && npm ci && npx playwright install chromium)
 ```
 
 - 开发用 `make dev`（数据在 `.dev/data`），`make run` 用项目内 `./data`。
-- `make e2e` 使用固定端口 45990，同一台机器上只能串行跑。
+- `make e2e` 默认 4 个并行 shard（端口 46401–46404），不要和 `make test-distributed` 并发。
 - 日志、截图和测试数据先脱敏。构建产物、密钥和测试输出不进仓库。
 - 缺写权限时继续做只读分析，明确说明交付受阻。
 

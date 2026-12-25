@@ -24,9 +24,9 @@
 |---|---|
 | 第一次接手这个项目的工作 | `bootstrap` |
 | 改代码或文档，直到合并 | `ship-change` |
-| 把成果交给 Boss 验收 | `feature-acceptance` |
+| 完整的结果交给 Boss 验收 | `feature-acceptance` |
 
-选题、接续和移交照内置 skill `internal/domain/agents/skills/run-a-track.md` 做。当前目标见 `docs/project/strategy.md`，术语见 `docs/glossary.md`，其他文档见 `docs/README.md`。
+当前计划见 [PRD](docs/project/prd.md) 第 9 部分，当前目标见 [strategy.md](docs/project/strategy.md)，术语见 [glossary.md](docs/glossary.md)，其他文档见 [docs/README.md](docs/README.md)。
 
 ## 架构分层：基础设施 vs 协作指引
 
@@ -77,5 +77,5 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 
 - 每个 task 用 `scripts/dev/task-new.sh <branch> [base]` 开独立 worktree，合并后 `scripts/dev/task-done.sh <branch>` 清理；怎么派活和复核见 [ship-change](.agents/skills/ship-change/SKILL.md) 与 [Playbook](docs/project/playbook.md)。
 - 不提交构建产物、测试结果、`.dev/` 数据和密钥。
-- 每个 task 跑自己改动的测试；合并时跑 `make check`，代码改到 UI/流程再跑 `make e2e`；`make verify` 只在发布候选或整体验收前跑（见 [docs/engineering/ci.md](docs/engineering/ci.md)）。
+- 每个 task 跑自己改动的测试；代码有改动的 issue 合并时跑 `make check`；完整 `make e2e` 在集成测试跑；`make verify` 只在发布候选或整体验收前跑（见 [docs/engineering/ci.md](docs/engineering/ci.md)）。
 - 文档（需求 / review / 使用指南）与代码行为同步更新，没做完的功能不写成已完成。
