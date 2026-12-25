@@ -17,9 +17,12 @@ import (
 	"agent-groups/internal/domain/whiteboard"
 )
 
-// Store reads/writes issue whiteboard markdown files.
+// Store reads/writes issue whiteboard markdown files and project whiteboard
+// .board.jsonl files.
 type Store struct {
 	dataDir string
+	// boardLocks serializes read-modify-write of each project board file.
+	boardLocks boardLockSet
 }
 
 // New builds a board store rooted at dataDir.
