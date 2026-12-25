@@ -4,7 +4,7 @@ Agent Groups 要解决一件事：**人怎么放心地把事情交给一群 Agen
 
 我们的答案是一套方法论：怎么组织人，怎么推进事。Hub 是按这套方法论做的平台。**平台是工具，不是约束。**
 
-> **进行中**：Track、Proposal 和 CoS Chat 还在开发；CoS 角色已可用（原 Secretary）。现在能用什么，见[使用手册](guide/boss-usage.md)。为什么做它，见[创始人来信](../FOUNDERS-LETTER.md)。
+> **当前状态**：产品按 [restart 设计](project/prd.md) 推进第一个可用版本，阶段目标见[当前目标](project/strategy.md)。为什么做它，见[创始人来信](../FOUNDERS-LETTER.md)。
 
 ## 怎么组织人：三层
 

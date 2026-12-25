@@ -316,7 +316,11 @@ func TestRepoDocsAnchorsAgree(t *testing.T) {
 		}
 	}
 	// The release anchors must at least agree with each other (the live check
-	// compares them to GET /api/v1/health's version).
+	// compares them to GET /api/v1/health's version). While the guide docs are
+	// removed there are no release anchors.
+	if len(releaseAnchorSpecs) == 0 {
+		return
+	}
 	first := ""
 	for _, r := range evaluateAnchorSpecs(root, releaseAnchorSpecs, "") {
 		if r.Got == "" {

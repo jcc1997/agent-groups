@@ -256,18 +256,12 @@ type anchorResult struct {
 var promptAnchorSpecs = []anchorSpec{
 	{"docs/collaboration.md current PromptVersion", "docs/collaboration.md", "当前实现以 \\*\\*PromptVersion `([^`]+)`\\*\\* 为准"},
 	{"docs/glossary.md current PromptVersion", "docs/glossary.md", "当前 PromptVersion = (prompt-v[0-9]+)"},
-	{"docs/guide/operator.md current prompt", "docs/guide/operator.md", "角色层与 Skills（当前 (prompt-v[0-9]+)）"},
-	{"docs/guide/boss-usage.md current prompt", "docs/guide/boss-usage.md", "角色层与 Skills（当前 (prompt-v[0-9]+)）"},
-	{"docs/guide/troubleshooting.md promptVersion", "docs/guide/troubleshooting.md", "`promptVersion` 应为 `(prompt-v[0-9]+)`"},
 }
 
-// Release-version anchors: the "current production" statements in
-// guide docs must equal the live Hub /api/v1/health version.
-var releaseAnchorSpecs = []anchorSpec{
-	{"docs/guide/deploy.md current production", "docs/guide/deploy.md", "状态：当前生产 \\*\\*`([^`]+)`（"},
-	{"docs/guide/operator.md current production", "docs/guide/operator.md", "当前生产 `([^`]+)`"},
-	{"docs/guide/boss-usage.md current production", "docs/guide/boss-usage.md", "当前生产 `([^`]+)`"},
-}
+// Release-version anchors: "current production" statements in docs must equal
+// the live Hub /api/v1/health version. The guide docs were removed on
+// 2026-12-25; add specs again when docs that state the production version return.
+var releaseAnchorSpecs []anchorSpec
 
 func evaluateAnchorSpecs(repoRoot string, specs []anchorSpec, want string) []anchorResult {
 	out := make([]anchorResult, 0, len(specs))

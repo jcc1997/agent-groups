@@ -33,7 +33,7 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 **项目类权限（2026-12-18）**：`project_*`、`issue_*`、`task_*`（含白板与项目知识）可由 **leader 和 cos** 使用；cos 是 boss 级 project actor（D3 §13.5），不受“仅自己的 issue/团队”限制——`task_assign` 可指派任意 niuma；`issue_create` 可传 `ownerAgentId` 指定负责 leader，省略时 issue 暂没有 leader owner，任意 leader 可接手验收。`acceptance_submit` 仍仅 leader（cos 不创建验收；Boss 在 `/acceptances` 待验收队列直接通过/打回/替代，验收不再有独立房间或验收 tab）；`worker_*`、`meeting_request` 也仍仅 leader（cos 走 boss 级 `agent_*`/`meeting_create`）。niuma 范围不变。
 
-**issue 归属与 in-flight 保护（2026-12-19 修正）**：`inFlight` **仅**当 issue 存在 `in_progress` 任务（显式工作标记）；`ownerRunning`（owner agent 正在 running）只作展示/审计信息，**不参与** in-flight 判定、不触发 guard、不锁定归属。`issue_owner`（`claim`/`transfer`/`release`）规则：**非 in-flight** 时任意 leader 或 cos 都可变更 owner——leader 的 `claim` 只能归自己，可 `transfer` 给 active 未归档 leader，可 `release`；适用于其他 active leader 的 owner、无主及旧 owner（`left`/`archived`）；无主/旧 owner 即使有旧 `in_progress` 任务也可由 leader `claim` 归自己 / cos `claim`/`transfer`/`release`。**in-flight 且 owner 是另一位 active leader** 时，非 owner 的 leader/cos 不能 `claim`/`transfer`/`release`，也不能通过 7 个受 guard 的 MCP 工具（`issue_owner`、`issue_update`、`task_create`、`task_update`、`task_status`、`task_assign`、`task_note`）改 issue/task；当前 owner 本人仍可 `release`/`transfer` 自己的 issue，其余唯一例外是 Boss 通过 `POST /api/v1/issues/{id}/owner` 显式覆盖（必填 reason/scope，写审计，不发放绕过 token）；owner 本人及其 task-owning niuma 仍可继续工作。白板写入不在该 guard 范围（仍按既有 board 权限与 `board.*` 审计）。`issue_update` 不能改 owner：原始参数含 `ownerAgentId`/`owner_agent_id` 时直接 `BAD_ARG` 并提示改用 `issue_owner` 或 Boss 覆盖（不再静默忽略）；不要为绕过归属/in-flight 规则新建重复替换 issue 或 cancel 原单。详见 [engineering/issue-ownership.md](engineering/issue-ownership.md)。
+**issue 归属与 in-flight 保护（2026-12-19 修正）**：`inFlight` **仅**当 issue 存在 `in_progress` 任务（显式工作标记）；`ownerRunning`（owner agent 正在 running）只作展示/审计信息，**不参与** in-flight 判定、不触发 guard、不锁定归属。`issue_owner`（`claim`/`transfer`/`release`）规则：**非 in-flight** 时任意 leader 或 cos 都可变更 owner——leader 的 `claim` 只能归自己，可 `transfer` 给 active 未归档 leader，可 `release`；适用于其他 active leader 的 owner、无主及旧 owner（`left`/`archived`）；无主/旧 owner 即使有旧 `in_progress` 任务也可由 leader `claim` 归自己 / cos `claim`/`transfer`/`release`。**in-flight 且 owner 是另一位 active leader** 时，非 owner 的 leader/cos 不能 `claim`/`transfer`/`release`，也不能通过 7 个受 guard 的 MCP 工具（`issue_owner`、`issue_update`、`task_create`、`task_update`、`task_status`、`task_assign`、`task_note`）改 issue/task；当前 owner 本人仍可 `release`/`transfer` 自己的 issue，其余唯一例外是 Boss 通过 `POST /api/v1/issues/{id}/owner` 显式覆盖（必填 reason/scope，写审计，不发放绕过 token）；owner 本人及其 task-owning niuma 仍可继续工作。白板写入不在该 guard 范围（仍按既有 board 权限与 `board.*` 审计）。`issue_update` 不能改 owner：原始参数含 `ownerAgentId`/`owner_agent_id` 时直接 `BAD_ARG` 并提示改用 `issue_owner` 或 Boss 覆盖（不再静默忽略）；不要为绕过归属/in-flight 规则新建重复替换 issue 或 cancel 原单。
 
 固定 L0 的协作词汇（[glossary.md](glossary.md)）：**Frame / Brief / Swarm / Handback / Rollup / Playbook**。其中 `Swarm` 是 leader 的并行打法（不是平台工具/对象），`Rollup` 默认是**按任务逐项状态**的持续汇报（验收 Rollup 是冻结快照的另一件产物），`Handback` 是 niuma 交付回复（替代旧称 Report）。术语表固定嵌入 L0，不是 skill。
 
@@ -50,7 +50,7 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 - **先回复，再干活（Reply first, then work）**：新请求、改派、纠正或启动指令到达后，**先**在房间发一条简短 `room_say`——收到 + 用自己的话复述目标与问题（own-words understanding），必要时附 Frame / 下一步——**再**创建/启动任务或开工；不得用 `no_reply` 跳过应有回执；`no_reply` 只用于确实无需对外回复的回合。
 - **同房成员可见 + 直接协作**：协调、handoff 或催办前，先 `room_members`（或 `whoami` 的 `currentRoomMembers`）看当前房间有谁、是什么角色与状态；用 `room_say` 点名相关成员的 `agentId` 直接沟通/handoff（在角色权限和 boss 指示范围内），不依赖 Boss 逐个 @ 转达。涉及自己角色/工作/handoff 的消息即使没有 `@` 也应回复；无关消息可 `no_reply`。
-- **issue 归属只走正确入口**：改 owner 只能用 `issue_owner`（`claim|transfer|release`）或 Boss 显式覆盖；`issue_update` 不能改 owner；不得为绕过归属/in-flight 规则新建重复替换 issue 或 cancel 原单；被 in-flight 挡住时找 owner 或 Boss（权限/guard 细节以 [engineering/issue-ownership.md](engineering/issue-ownership.md) 及后续政策变更为准）。
+- **issue 归属只走正确入口**：改 owner 只能用 `issue_owner`（`claim|transfer|release`）或 Boss 显式覆盖；`issue_update` 不能改 owner；不得为绕过归属/in-flight 规则新建重复替换 issue 或 cancel 原单；被 in-flight 挡住时找 owner 或 Boss（权限/guard 细节以代码及后续政策变更为准）。
 
 `managing-up` 同时补入两份源 skill 的原文与触发（不替代固定层规则）：
 
@@ -123,5 +123,4 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 - [glossary.md](glossary.md)：Frame / Brief / Swarm / Handback / Rollup / Playbook 的完整定义
 - [architecture.md](architecture.md)：room、knowledge、task/acceptance 与 MCP 工具
-- [guide/boss-usage.md](guide/boss-usage.md)：在 UI 里配置人格/技能与使用团队
 - [history.md](history.md)：已移出工作树的阶段记录与评测归档；当前值以本文为准

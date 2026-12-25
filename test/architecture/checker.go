@@ -6,9 +6,7 @@
 // violation with the importing file and a stable rule ID.
 //
 // The boundaries come from:
-//   - docs/engineering/improvement-plan.md (G2)
-//   - docs/engineering/architecture-review.md
-//   - docs/architecture.md and docs/guide/distributed-node.md
+//   - docs/architecture.md
 //   - test/distributed/README.md, flows F10 (Hub-only collaboration, no
 //     node-to-node channel) and F11 (the Hub owns metadata only; the Node owns
 //     workspaces and execution)
@@ -777,8 +775,8 @@ func lineOf(fset *token.FileSet, pos token.Pos) int {
 	return fset.Position(pos).Line
 }
 
-// checkF10 encodes the static F10 boundary from test/distributed/README.md and
-// docs/guide/distributed-node.md. It runs whenever the module contains both the
+// checkF10 encodes the static F10 boundary from test/distributed/README.md. It
+// runs whenever the module contains both the
 // wire protocol and node packages (always true in this repository).
 func (c *checker) checkF10() error {
 	nw, hasWire := c.g.byRel["internal/nodewire"]

@@ -40,7 +40,7 @@
 //   - final Hub delivery row (status/seq/applied_mode/attempts), room cursor,
 //     agent projection, and any hub "settled via lastAppliedSeq" log lines.
 //
-// Non-goals / gaps (also in docs/engineering/delivery-semantics.md)
+// Non-goals / gaps
 //   - no exactly-once claim: W2 expects a duplicate runtime receive (total 2);
 //     W1 and W3 expect total 1; all rows end `applied`;
 //   - the scripted peer is a wire test double, not the real Node binary. Real

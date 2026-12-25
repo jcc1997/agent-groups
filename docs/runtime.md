@@ -1,6 +1,6 @@
 # Runtime 与执行节点
 
-Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integration-standard.md](runtime-integration-standard.md)；部署与模型配置见 [guide/operator.md](guide/operator.md#6-runtime-准备)。
+Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integration-standard.md](runtime-integration-standard.md)。
 
 | Runtime | 接入方式（当前标准） | 状态 | 备注 |
 |---|---|---|---|
@@ -17,8 +17,7 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 - **隔离**：每 agent 独立 workspace、HOME/XDG、runtime home 与凭据；token/provider key 只走 env 或 0600 文件，不写 config/日志/仓库。
 - **指令与 MCP**：平台组装的 system prompt/instructions（固定 L0 + persona + prompt-mode skills + hardRules）必须注入；平台 MCP endpoint 以 remote/MCP 配置接入（70 个工具），模型不靠 shell/curl 绕过。
 - **Node 放置**：Node 通过 `node` 子命令运行并上报 runtime 能力；只有装了对应 CLI 的 Node 才出现在可放置列表。单机模式 Hub 自动拉起本机 Node。
-- **模型/provider**：创建或配置 agent 时填写；空 model 使用 runtime 默认（OpenCode 默认免费模型 `opencode/deepseek-v4.1-flash-free`，可用性随 OpenCode 上架变化；可通过 `opencode models` 查看可用项）。不同 runtime 的凭据来源见 [guide/operator.md](guide/operator.md#6-runtime-准备)。
-- **Node 部署/安全/撤销**：[guide/distributed-node.md](guide/distributed-node.md)。
+- **模型/provider**：创建或配置 agent 时填写；空 model 使用 runtime 默认（OpenCode 默认免费模型 `opencode/deepseek-v4.1-flash-free`，可用性随 OpenCode 上架变化；可通过 `opencode models` 查看可用项）。
 
 ## macOS 上 agent 的 git 认证（GitHub.com HTTPS）
 
@@ -41,14 +40,12 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 - 真实 2-turn smoke 通过（OpenCode v2.6.0）：同一常驻 server / 同一 session `ses_d7c27cd40ffe5u13F0qdWGsfBw` 跨两轮与 stop→start 复用；`whoami` / `room_say` MCP 工具 ok、system prompt / instructions marker 生效；单常驻 server 进程、stop 后无残留、无 `opencode run` 进程；turn1 12574ms / turn2 7778ms。证据与收口判定见 [history.md](history.md)（历史 M10 记录）。
 - 权限：不再使用 `--auto`；每个 session 下发显式 permission ruleset，`permission.asked` 由 driver 自动应答——默认 `workspace-write` 允许平台 MCP 与 workspace 内读写，拒绝敏感读取（hub.log / hub-data / 凭据等）与 workspace 外读/写，并**默认拒绝 bash/shell**（OpenCode v2 bash 无 OS sandbox；`danger-full-access` 为显式 opt-in，敏感读取仍拒绝）；`read-only` 拒绝变更操作。**Node 本地工具 tmp 读取**：OpenCode v2.6.0 规则匹配是字面路径、最后匹配生效（workspace 内文件由 `FileAccess.resolve` 转成相对 resource，如 `.agent-groups/tmp/<run>/output.txt`）。因此本 agent 自己 `<cwd>/.agent-groups/tmp/**` 的读取规则是 **`ask`（不是 allow）**：强制进入 driver 的 `permissionDecision`，先解析 symlink/真实路径，只有仍落在该 agent 自己的 tmp 根内才放行；symlink 逃逸、tmp 根被 symlink 替换或目标缺失一律 reject（**含 `danger-full-access`**）。其他 `.agent-groups`（绝对路径与相对路径）在规则层 `deny`（修复相对 `.agent-groups` 落入基线 allow 的问题）；tmp 内写入/编辑在 `workspace-write` 下仍拒绝。说明：OpenCode 规则层不跟随 symlink，其他普通 workspace 路径的既有 symlink 行为不在本改动范围。
 - turn 超时（M14，2026-12-18）：基于活跃 turn 所属 session 的**进展事件重置的空闲计时**（text delta、tool input/called/success/failed、usage.updated、execution.started、permission.asked）；其他 session、超时/取消后的迟到事件与未知事件不续命（取消/超时后启动的下一轮须先收到自己的 `execution.started` 才接受进展重置）。默认空闲预算 **10 分钟**，显式配置上限 **30 分钟**（manager 对 OpenCode 保证 ≥30s；显式 >175s 的 OpenCode 覆盖不再被截断）；其他 runtime 的 driver 默认 170s 与 manager 的 30s–175s 显式覆盖校验不变。真正静默超时 → interrupt → `TURN_TIMEOUT`（`code`/`message`/`retryable` 形状不变，可恢复）；`lastError` 在 agent 保持 `error`（如 `TURN_TIMEOUT` 后的 `turn.finished` 映射 idle 被拒绝）时保留，只有成功转换到 running/idle 才清除。
-- 已知边界：真实 Mac 的 mid-turn steer/cancel、`permission.asked→reply→ReadTool` 端到端与 own-tmp 读取/symlink 拒绝尚未做真机验收（fake server 单测 + 真实 v2.6.0 规则层 permission 测试覆盖；见 [self-bootstrap-case.md §7](engineering/self-bootstrap-case.md)）；SSE 断线重连不重放已错过事件；空 model 默认免费 `opencode/deepseek-v4.1-flash-free`；OpenCode v2 的 `GET /api/config` 会回显 env 明文，因此本地 API URL / password 只在 driver 内使用、不对外泄露。
+- 已知边界：真实 Mac 的 mid-turn steer/cancel、`permission.asked→reply→ReadTool` 端到端与 own-tmp 读取/symlink 拒绝尚未做真机验收（fake server 单测 + 真实 v2.6.0 规则层 permission 测试覆盖）；SSE 断线重连不重放已错过事件；空 model 默认免费 `opencode/deepseek-v4.1-flash-free`；OpenCode v2 的 `GET /api/config` 会回显 env 明文，因此本地 API URL / password 只在 driver 内使用、不对外泄露。
 - 接入历史（M8 one-shot 接入与当时限制）与常驻 spike 已移出工作树，见 [history.md](history.md)（历史 M8/M10 记录）；当前实现以本节为准。
 
 ## 相关
 
 - [runtime-integration-standard.md](runtime-integration-standard.md)（10 条准入标准、当前状态表、教训）
-- [guide/operator.md](guide/operator.md)（runtime CLI 准备、provider 凭据、模型选择）
-- [guide/distributed-node.md](guide/distributed-node.md)（Node 加入/升级/撤销）
 
 ## H3 工作状态（`agent.working`，2026-12-19）
 

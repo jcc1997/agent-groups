@@ -12,8 +12,8 @@ import (
 
 // TestDeliveryDeadlockAfterTurnTimeoutErrorRepro is the deterministic
 // end-to-end regression for the production deadlock in
-// req_20261220T034101_2ece041d + req_20261220T105937_f0906d49 (see
-// docs/engineering/delivery-deadlock-investigation.md). I1+I2+I3 are in:
+// req_20261220T034101_2ece041d + req_20261220T105937_f0906d49.
+// I1+I2+I3 are in:
 // the chain below must now recover without a manual agent_start or site switch.
 //
 // Chain exercised here (test env only):
