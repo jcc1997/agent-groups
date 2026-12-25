@@ -1,42 +1,24 @@
 ---
 name: feature-acceptance
-description: Use when the lead turns boss UI/feature feedback into subagent work, waits for worker reports, and reports back for acceptance.
+description: Hand a complete result to Boss for acceptance, and report progress. Use only after integration testing (P0 first round, full second round).
 ---
 
-# Feature Acceptance
+# 交给 Boss 验收
 
-Use two lightweight artifacts: a standalone **brief** for one worker, and one boss-facing **rollup** for boss acceptance. No stage workflow, separate `subagent-lead` / `boss-accepts-ui` skills, pstack 24-principle list, model routing, or PR stack.
+**Boss 只验收完整的结果。** 基础模块（地基、页面框架、沟通、Runtime、项目管理等单个模块）不送 Boss 验收，合并后在进度里报一声。fake runtime 是我们自己跑自动用例和演示用的工具，不是给 Boss 验收的东西。
 
-## One loop
+两轮验收（[PRD](../../../docs/project/prd.md) 7.6）：
 
-**Boss feedback → brief (worker) → worker result → rollup (boss) → boss accepts or rejects.**
+- **第一轮**：集成测试跑通 P0（F1–F4）之后。
+- **第二轮**：P1（F5–F22）和真 Agent 试跑（T1–T5）之后。
 
-- **Accepted** closes the ID and removes it from later rollups. **Rejected** becomes a new brief under the same ID, with the prior brief/result and a concrete current-vs-expected. A new issue gets a new ID — never reuse an old ID for different work.
-- The **accept owner** is explicit in every brief and rollup. UI/feature acceptance defaults to **Boss**; change it only when Boss names another owner. The lead never self-accepts and does not add design review or a verifier to second-guess visual acceptance. Mechanical checks (build, route reachable, console errors, etc.) are reported as facts, not as visual sign-off.
-- **One writer per file at a time.** Name the exact files and sole writer in Write scope; sequence or split overlapping scopes before dispatch.
-- **Freeze the reviewed snapshot.** Pending same-screen feedback does not get silently swapped into the version under review; it gets a new ID, or becomes the next attempt of a rejected ID.
-- **Dispatch, then wait; don't poll.** After handing off a brief, end the turn and wait for the worker to report. A worker's `send_message` or completion wakes the lead and starts the next turn; it needs no checking in between. Do not poll files, task boards, processes, or `wait_agent` just to watch progress. Look or wait only when an expected worker is silent or blocking the next step, or when the user asks.
+写法见 [references/submit.md](references/submit.md)：说清**在验收环境你会看到什么**、**这次请你验收什么**，对照 Frame 的「怎样算完成」逐条。不贴原始日志和完整 diff。
 
-## Brief
+## 平时报进度
 
-Read [references/brief.md](references/brief.md) before composing a brief. Send the worker a self-contained handoff that works without chat history. Fill every field: **Goal** (observable outcome), **Now**, **Write scope**, **Not** (anti-misread), **Read/Skills**, **Accept**, **Verify**, and **Report shape**. On rework, include the prior brief/result and concrete current-vs-expected.
+按任务状态（task-by-task）：一行一个在途模块或 task——名字、状态、变了什么/下一步；只列卡住的和要 Boss 拍板的。没变化的不写，细节放链接。带上每个 task 的耗时和 tokens。
 
-A worker replies with only **DONE / ISSUES / BLOCKED**, plus files, observed evidence, and gaps. The worker must actively send that report before finishing — a silent finish is not a report. Never self-accept or claim PASS; only the named accept owner accepts.
+## 打回和通过
 
-## Rollup
-
-Before submitting to Boss, meet the bar in [references/submit.md](references/submit.md). Read [references/rollup.md](references/rollup.md) before composing the rollup. Start with the frozen **commit + preview**. **Every brief ID in scope appears exactly once in a rollup** — as **ready-for-acceptance**, **not ready**, **blocked**, or **cancelled**. Accepted IDs are closed and omitted. No silent gaps: include every ID even when its state is poor. **No evidence = not ready** (stale evidence is no evidence).
-
-For each ID give **where to look**, **what to see**, and **status**. Keep it boss-facing: no raw logs or dumps. The rollup only puts ready IDs in front of the accept owner for a decision; it never marks them accepted.
-
-Statuses: **ready-for-acceptance** = worker DONE, required evidence present for this commit, mechanical checks pass, preview reachable; **not ready** = in progress, open issues, missing/stale evidence, failing check, or no preview; **blocked** = needs a decision, access, or dependency outside the worker's control (say what/who); **cancelled** = dropped, duplicate, or superseded (say why).
-
-## Status rollup (default for "what's going on / progress")
-
-This is not the acceptance table above. Use it when the Boss asks for status/current situation, not when handing over a frozen snapshot for accept/reject:
-
-- One line per active task/issue: **name (or short id) — state — what changed / next step**. States: done / merged / deployed / in progress / blocked / waiting-for-acceptance / needs Boss action.
-- Then only blockers and what the Boss must decide or do, with owner.
-- Omit tasks unchanged since the last report unless blocked or waiting on the Boss.
-- No process diary, raw commands/logs, commit/SHA dumps, full evidence or test inventories by default; link the PR/evidence/doc and expand only if the Boss asks or a decision needs it.
-- One rollup per task/scope, not a re-narration of what was done. Keep it short enough to scan in one pass.
+- **打回**：在原 issue 上修，重新提交更新同一张卡；新增范围另开 issue。
+- **通过**：rebase 最新分支、重跑受影响的检查、合并、汇报合并 SHA；要上线的按[发布流程](../../../docs/engineering/release.md)取得授权。

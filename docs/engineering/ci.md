@@ -99,7 +99,7 @@ E2E_HUB_PORT=46400 npx playwright test tests/05-acceptance.spec.mjs
 
 顺序递归 make：`check` → `test-contract` → `test-race` → `test-distributed` → `e2e`（用 `$(MAKE)` 逐行执行，任一步失败立即停止；不是并列 prerequisites，避免 `-j` 时并发导致端口/数据冲突）。同一检出 SHA、同一本地构建。依赖以上全部（Go + C 编译器/cgo、Node 24 + pnpm、`web/node_modules`、`test/e2e/node_modules`、Chromium、sqlite3 CLI）。全绿约 5–7 min（e2e 为 4 个并行 shard，约 1.4–1.9 min；其余步骤耗时见上表；共享机器负载会拉长 Go 测试与 e2e）。无跳过开关。
 
-**平时不用跑**：只在发布候选或整体验收前跑一次；平时是 task 自己的单元测试、合并时的 `make check` 和代码有改动时的 `make e2e`。
+**平时不用跑**：只在发布候选或整体验收前跑一次；平时是 task 自己的单元测试和合并时的 `make check`，完整 `make e2e` 在集成测试里跑。
 
 ### 跳过/失败语义汇总
 
@@ -120,7 +120,7 @@ E2E_HUB_PORT=46400 npx playwright test tests/05-acceptance.spec.mjs
 | 改了什么 | 还要证明什么 |
 |---|---|
 | 缺陷、领域规则、验收 | 保留先失败后通过的最小用例。拒绝时没有写入和多余事件，成功时提交后才通知 |
-| 界面或流程 | `make e2e`，附桌面和手机截图 |
+| 界面或流程 | 组件/store 测试；合并前把页面打开看一眼；完整流程的 `make e2e` 和截图在集成测试里跑 |
 | Runtime | `go test ./internal/runtime/...`，覆盖续聊、取消、恢复和清理。按[接入标准](../runtime-integration-standard.md)给出真实两轮记录，模拟结果单列 |
 | Node、投递、并发 | `make test-distributed` 和 `make test-race`。断线重连后核对最终状态和副作用次数 |
 | 存储、协议、权限 | 用旧版样本验证升级、重复启动和失败恢复，不兼容和越权的请求被拒绝。写明新旧版本组合和不可逆的地方 |
