@@ -1194,7 +1194,7 @@ func TestT7NodeBrokerBootIDResetsProjectionAndProcessStateClearsTurn(t *testing.
 	stopped.TurnActive = boolPtrFlag(true)
 	stopped.TurnToken = "turn-stale"
 	stopped.EventSeq = 0
-	stopped.TurnRev = 0
+	stopped.TurnRev = 2 // genuine newer stopped snapshot (not stale)
 	stopped.BootID = "boot-2"
 	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{stopped}})
 	p, _ = env.app.broker.agentProjection(leaderID)
@@ -1247,11 +1247,168 @@ func TestT7HelloStoppedSnapshotClearsTurnActive(t *testing.T) {
 	stopped.TurnActive = boolPtrFlag(true)
 	stopped.TurnToken = "turn-old"
 	stopped.EventSeq = 0
-	stopped.TurnRev = 0
+	stopped.TurnRev = 6 // genuine newer stopped hello snapshot (not stale)
 	stopped.BootID = "boot-1"
 	env.app.HandleNodeHello(node.ID, nodewire.Hello{Protocol: nodewire.ProtocolVersion, BootID: "boot-1", Agents: []nodewire.AgentSnapshot{stopped}})
 	p, ok := env.app.broker.agentProjection(leaderID)
 	if !ok || p.TurnActive == nil || *p.TurnActive || p.TurnToken != "" {
 		t.Fatalf("projection after hello stopped = %+v ok=%v, want inactive empty token", p, ok)
 	}
+}
+
+// Review fix: ack/complete lost, Node checkpoint has LastAppliedSeq and real
+// LastAppliedMode=followup; replay settlement must use snapshot applied mode
+// (and fallback followup for old nodes), never record requested steer.
+func TestT7ReplayAckLostUsesSnapshotLastAppliedMode(t *testing.T) {
+	env := t7NodeModeEnv(t)
+	ctx := context.Background()
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-last-mode", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, roomID := m64CreateLeader(t, env)
+	cosID, _ := env.seedCoS()
+	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-last-mode", nowString()); err != nil {
+		t.Fatalf("seed running: %v", err)
+	}
+	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-last-mode")
+	snap.Status = shared.AgentRunning
+	snap.LastAppliedSeq = 1
+	snap.LastAppliedMode = string(runtime.ModeFollowup)
+	snap.BootID = "boot-mode"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
+
+	msg := shared.Message{
+		ID: "msg_last_mode", RoomID: roomID, Seq: 1,
+		AuthorID: cosID, AuthorKind: shared.AuthorCoS,
+		Text: "ack lost followup", Kind: shared.MessageText,
+		Data: json.RawMessage(`{"interrupt":true}`), CreatedAt: nowString(),
+	}
+	if err := env.store.InsertMessage(ctx, msg); err != nil {
+		t.Fatalf("insert message: %v", err)
+	}
+	ids, _ := json.Marshal([]string{msg.ID})
+	row, err := env.store.InsertDeliveryWithSeq(ctx, shared.Delivery{
+		ID: "dlv_last_mode", AgentID: leaderID, RoomID: roomID,
+		MessageIDs: string(ids), RequestedMode: string(runtime.ModeSteer),
+		Status: shared.DeliveryDispatched, Attempts: 1, Seq: 1, CreatedAt: nowString(),
+	})
+	if err != nil {
+		t.Fatalf("insert delivery: %v", err)
+	}
+	unlock := env.app.lockAgentDelivery(leaderID)
+	outcome := env.app.processReplayRowLocked(ctx, row, 1)
+	unlock()
+	if outcome != replayApplied {
+		t.Fatalf("replay outcome = %v, want replayApplied", outcome)
+	}
+	got, found, err := env.store.GetDelivery(ctx, row.ID)
+	if err != nil || !found || got.Status != shared.DeliveryApplied || got.AppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("settled row = %+v found=%v err=%v, want applied followup (not steer)", got, found, err)
+	}
+	if len(conn.framesOfType(nodewire.TypeAgentDeliver)) != 0 || len(conn.framesOfType(nodewire.TypeAgentCancel)) != 0 {
+		t.Fatalf("replay sent frames after checkpoint settlement")
+	}
+}
+
+// Review fix: a stale snapshot is discarded wholesale (no status/session/
+// applied-seq writes, no forced stopped clear, no TurnRev bump), so a newer
+// active frame after a delayed stale stopped snapshot still wins.
+func TestT7StaleSnapshotWholeDiscardAndLegacyConvergence(t *testing.T) {
+	env := newNodeModeEnv(t)
+	ctx := context.Background()
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-t7-whole-stale", `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, _ := m64CreateLeader(t, env)
+
+	newer := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-new")
+	newer.Status = shared.AgentRunning
+	newer.SessionID = "sess-new"
+	newer.LastAppliedSeq = 3
+	newer.LastAppliedMode = string(runtime.ModeFollowup)
+	newer.TurnActive = boolPtrFlag(true)
+	newer.TurnToken = "turn-new"
+	newer.EventSeq = 7
+	newer.TurnRev = 5
+	newer.BootID = "boot-stale"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{newer}})
+
+	stale := m64Snap(leaderID, nodewire.ProcessStateSleeping, "sess-old")
+	stale.Status = shared.AgentIdle
+	stale.LastAppliedSeq = 0
+	stale.TurnActive = boolPtrFlag(false)
+	stale.TurnToken = ""
+	stale.EventSeq = 5
+	stale.TurnRev = 2
+	stale.BootID = "boot-stale"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{stale}})
+
+	p, _ := env.app.broker.agentProjection(leaderID)
+	if p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "turn-new" || p.TurnRev != 5 ||
+		p.ProcessState != nodewire.ProcessStateActive || p.SessionID != "sess-new" ||
+		p.LastAppliedSeq != 3 || p.LastAppliedMode != string(runtime.ModeFollowup) {
+		t.Fatalf("projection after stale snapshot = %+v, want all fields preserved from newer frame", p)
+	}
+	after := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-new")
+	after.Status = shared.AgentRunning
+	after.TurnActive = boolPtrFlag(true)
+	after.TurnToken = "turn-next"
+	after.EventSeq = 8
+	after.TurnRev = 6
+	after.BootID = "boot-stale"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{after}})
+	p, _ = env.app.broker.agentProjection(leaderID)
+	if p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "turn-next" || p.TurnRev != 6 {
+		t.Fatalf("projection after newer active = %+v, want active turn-next rev6", p)
+	}
+
+	// Legacy: no TurnRev/EventSeq frames converge stop/sleeping -> active.
+	legacyID, _ := m64CreateLeader(t, env)
+	legacyActive := m64Snap(legacyID, nodewire.ProcessStateActive, "sess-legacy")
+	legacyActive.Status = shared.AgentRunning
+	legacyActive.TurnActive = boolPtrFlag(true)
+	legacyActive.TurnToken = "legacy-t1"
+	legacyActive.EventSeq = 10
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{legacyActive}})
+	legacyStop := m64Snap(legacyID, nodewire.ProcessStateSleeping, "sess-legacy")
+	legacyStop.Status = shared.AgentIdle
+	legacyStop.TurnActive = boolPtrFlag(false)
+	legacyStop.EventSeq = 0
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{legacyStop}})
+	p, _ = env.app.broker.agentProjection(legacyID)
+	if p.TurnActive == nil || *p.TurnActive || p.TurnToken != "" {
+		t.Fatalf("legacy sleep projection = %+v, want inactive", p)
+	}
+	legacyWake := m64Snap(legacyID, nodewire.ProcessStateActive, "sess-legacy")
+	legacyWake.Status = shared.AgentRunning
+	legacyWake.TurnActive = boolPtrFlag(true)
+	legacyWake.TurnToken = "legacy-t2"
+	legacyWake.EventSeq = 0
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{legacyWake}})
+	p, _ = env.app.broker.agentProjection(legacyID)
+	if p.TurnActive == nil || !*p.TurnActive || p.TurnToken != "legacy-t2" {
+		t.Fatalf("legacy wake projection = %+v, want active legacy-t2", p)
+	}
+
+	// Legacy projection (BootID="") upgraded to a new non-empty BootID resets
+	// and accepts new low EventSeq frame.
+	upgradeID, _ := m64CreateLeader(t, env)
+	oldUpgrade := m64Snap(upgradeID, nodewire.ProcessStateActive, "sess-up")
+	oldUpgrade.Status = shared.AgentRunning
+	oldUpgrade.TurnActive = boolPtrFlag(true)
+	oldUpgrade.TurnToken = "old-turn"
+	oldUpgrade.EventSeq = 50
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{oldUpgrade}})
+	newBoot := m64Snap(upgradeID, nodewire.ProcessStateActive, "sess-up")
+	newBoot.Status = shared.AgentRunning
+	newBoot.TurnActive = boolPtrFlag(false)
+	newBoot.EventSeq = 1
+	newBoot.TurnRev = 1
+	newBoot.BootID = "boot-upgrade"
+	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{newBoot}})
+	p, _ = env.app.broker.agentProjection(upgradeID)
+	if p.BootID != "boot-upgrade" || p.TurnActive == nil || *p.TurnActive || p.TurnRev != 1 {
+		t.Fatalf("upgrade projection = %+v, want boot-upgrade inactive rev1", p)
+	}
+	_ = ctx
 }

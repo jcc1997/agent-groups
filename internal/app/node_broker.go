@@ -56,12 +56,15 @@ type nodePending struct {
 // reported by a node (M6.4): processState / sessionId / runtimeVersion /
 // lastAppliedSeq. It is never written to SQLite.
 type nodeAgentProjection struct {
-	AgentID        string
-	Status         string
-	ProcessState   string
-	SessionID      string
-	RuntimeVersion string
-	LastAppliedSeq int64
+	AgentID                  string
+	Status                   string
+	ProcessState             string
+	SessionID                string
+	RuntimeVersion           string
+	LastAppliedSeq           int64
+	LastAppliedMode          string
+	LastAppliedDegraded      bool
+	LastAppliedDegradeReason string
 	// TurnActive is the node-reported additive active-turn state. Nil means
 	// unknown (old node / no evidence); false is an explicit idle report.
 	TurnActive *bool
@@ -940,7 +943,9 @@ func (b *nodeBroker) resetNodeBootLocked(nodeID, bootID string) {
 	if b.nodeBoot == nil {
 		b.nodeBoot = map[string]string{}
 	}
-	if old := strings.TrimSpace(b.nodeBoot[nodeID]); old != "" && old != bootID {
+	if old := strings.TrimSpace(b.nodeBoot[nodeID]); old != bootID {
+		// Includes legacy (old=="") -> new BootID upgrade: the new process
+		// boot takes over and clears old EventSeq/TurnSeq ordering.
 		delete(b.snapshots, nodeID)
 	}
 	b.nodeBoot[nodeID] = bootID
@@ -975,65 +980,69 @@ func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentS
 		if bootID != "" && prev.BootID != "" && prev.BootID != bootID {
 			prev = nodeAgentProjection{}
 		}
-		// Monotonic merge within one BootID: TurnRev is authoritative when
-		// present; EventSeq is the legacy fallback for old nodes. A stale
-		// snapshot (older/equal EventSeq without newer TurnRev) never regresses.
-		turnActive := cloneBoolPtr(snap.TurnActive)
-		turnSeq := snap.EventSeq
-		turnToken := strings.TrimSpace(snap.TurnToken)
+		ps := strings.TrimSpace(snap.ProcessState)
+		isStopSleep := ps == nodewire.ProcessStateStopped || ps == nodewire.ProcessStateSleeping
 		turnRev := snap.TurnRev
+		turnSeq := snap.EventSeq
+		// Staleness: within a versioned boot (TurnRev>0), an older or
+		// rev-less snapshot is stale. Legacy projections (no TurnRev) use
+		// EventSeq when both sides carry one; unversioned legacy frames
+		// (seq=0) are accepted so old nodes can still converge stop->active.
 		stale := false
 		if prev.TurnRev > 0 {
 			if turnRev == 0 || turnRev < prev.TurnRev {
 				stale = true
 			}
-		} else if prev.TurnSeq > 0 && (turnSeq == 0 || turnSeq < prev.TurnSeq) {
+		} else if prev.TurnSeq > 0 && turnSeq > 0 && turnSeq < prev.TurnSeq {
 			stale = true
 		}
 		if stale {
-			turnActive = cloneBoolPtr(prev.TurnActive)
-			turnSeq = prev.TurnSeq
-			turnToken = prev.TurnToken
-			turnRev = prev.TurnRev
-		} else {
-			if prev.TurnSeq > turnSeq {
-				turnSeq = prev.TurnSeq
+			// Discard the entire stale snapshot: no field writes, no forced
+			// process/turn cleanup, no TurnRev bump.
+			next[agentID] = prev
+			if prev.SessionID != "" {
+				b.sessions[agentID] = prev.SessionID
 			}
-			if turnActive != nil && !*turnActive {
-				turnToken = ""
-			} else if turnActive != nil && *turnActive && turnToken == "" {
-				turnToken = prev.TurnToken
-			}
-			if turnRev == 0 && prev.TurnRev > 0 {
-				turnRev = prev.TurnRev
-			}
+			continue
 		}
-		// An explicit stopped/sleeping process is stronger than any retained
-		// turn state: always clear TurnActive/TurnToken (even when EventSeq=0).
-		ps := strings.TrimSpace(snap.ProcessState)
-		if ps == nodewire.ProcessStateStopped || ps == nodewire.ProcessStateSleeping {
+		turnActive := cloneBoolPtr(snap.TurnActive)
+		turnToken := strings.TrimSpace(snap.TurnToken)
+		if prev.TurnSeq > turnSeq {
+			turnSeq = prev.TurnSeq
+		}
+		if turnActive != nil && !*turnActive {
+			turnToken = ""
+		} else if turnActive != nil && *turnActive && turnToken == "" {
+			turnToken = prev.TurnToken
+		}
+		if prev.TurnRev > turnRev {
+			turnRev = prev.TurnRev
+		}
+		// An explicit stopped/sleeping process clears turn state for a
+		// non-stale frame; never synthesize/bump TurnRev here.
+		if isStopSleep {
 			turnActive = boolPtrFlag(false)
 			turnToken = ""
-			if turnRev <= prev.TurnRev {
-				turnRev = prev.TurnRev + 1
-			}
 		}
 		if bootID == "" {
 			bootID = prev.BootID
 		}
 		next[agentID] = nodeAgentProjection{
-			AgentID:        agentID,
-			Status:         snap.Status,
-			ProcessState:   snap.ProcessState,
-			SessionID:      snap.SessionID,
-			RuntimeVersion: prev.RuntimeVersion,
-			LastAppliedSeq: snap.LastAppliedSeq,
-			TurnActive:     turnActive,
-			TurnSeq:        turnSeq,
-			TurnToken:      turnToken,
-			BootID:         bootID,
-			TurnRev:        turnRev,
-			NodeID:         nodeID,
+			AgentID:                  agentID,
+			Status:                   snap.Status,
+			ProcessState:             snap.ProcessState,
+			SessionID:                snap.SessionID,
+			RuntimeVersion:           prev.RuntimeVersion,
+			LastAppliedSeq:           snap.LastAppliedSeq,
+			LastAppliedMode:          strings.TrimSpace(snap.LastAppliedMode),
+			LastAppliedDegraded:      snap.LastAppliedDegraded,
+			LastAppliedDegradeReason: snap.LastAppliedDegradeReason,
+			TurnActive:               turnActive,
+			TurnSeq:                  turnSeq,
+			TurnToken:                turnToken,
+			BootID:                   bootID,
+			TurnRev:                  turnRev,
+			NodeID:                   nodeID,
 		}
 		if snap.SessionID != "" {
 			b.sessions[agentID] = snap.SessionID
@@ -1078,10 +1087,10 @@ func (b *nodeBroker) upsertProjectionLocked(nodeID, agentID string, mutate func(
 	byAgent[agentID] = p
 }
 
-// applyTurnActiveLocked updates TurnActive with (BootID, TurnRev) ordering
-// (EventSeq fallback for old nodes): a frame carrying an older revision/seq
-// never regresses newer state. Unversioned frames apply only while no
-// versioned state is known.
+// applyTurnActiveLocked updates TurnActive with (BootID, TurnRev) ordering.
+// A versioned frame (rev>0) is authoritative over legacy frames; a legacy
+// projection (no TurnRev) accepts unversioned legacy frames so old nodes can
+// still converge, and orders EventSeq only when both sides carry one.
 func applyTurnActiveLocked(p *nodeAgentProjection, active *bool, token, bootID string, rev, seq int64) {
 	if p == nil {
 		return
@@ -1094,26 +1103,26 @@ func applyTurnActiveLocked(p *nodeAgentProjection, active *bool, token, bootID s
 		if p.TurnRev > 0 && rev < p.TurnRev {
 			return
 		}
-		if p.TurnRev == 0 && p.TurnSeq > 0 && seq > 0 && seq < p.TurnSeq {
-			return
-		}
 		p.TurnRev = rev
 		if seq > p.TurnSeq {
 			p.TurnSeq = seq
 		}
 	} else if p.TurnRev > 0 {
-		// An unversioned frame must not overwrite newer TurnRev state.
+		// Unversioned frame on a TurnRev projection: only a newer EventSeq
+		// can apply; seq=0 is stale.
 		if seq == 0 || seq < p.TurnSeq {
 			return
 		}
 		p.TurnSeq = seq
-	} else if seq > 0 {
-		if seq < p.TurnSeq {
+	} else {
+		// Legacy/old-node frame: seq=0 carries no ordering evidence and is
+		// accepted; positive seq only rejects an older positive seq.
+		if seq > 0 && p.TurnSeq > 0 && seq < p.TurnSeq {
 			return
 		}
-		p.TurnSeq = seq
-	} else if p.TurnSeq > 0 {
-		return
+		if seq > p.TurnSeq {
+			p.TurnSeq = seq
+		}
 	}
 	if active != nil {
 		p.TurnActive = cloneBoolPtr(active)
@@ -1176,6 +1185,11 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 		// full authority and are applied wholesale elsewhere.
 		if ack.Seq > p.LastAppliedSeq {
 			p.LastAppliedSeq = ack.Seq
+			p.LastAppliedMode = strings.TrimSpace(ack.AppliedMode)
+			if ack.Degraded != nil {
+				p.LastAppliedDegraded = *ack.Degraded
+			}
+			p.LastAppliedDegradeReason = ack.DegradeReason
 		}
 		applyTurnActiveLocked(p, ack.TurnActive, ack.TurnToken, ack.BootID, ack.TurnRev, ack.EventSeq)
 		// P1-C: successful command ack is outbound positive evidence.

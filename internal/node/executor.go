@@ -490,16 +490,19 @@ func (e *Executor) Snapshot() []nodewire.AgentSnapshot {
 			turnToken = st.activeTurnToken
 		}
 		out = append(out, nodewire.AgentSnapshot{
-			AgentID:        agentID,
-			Status:         "stopped",
-			ProcessState:   st.processState,
-			SessionID:      st.sessionID,
-			LastAppliedSeq: st.lastAppliedSeq,
-			TurnActive:     boolPtr(st.turnActive),
-			EventSeq:       e.eventSeqs[agentID],
-			TurnToken:      turnToken,
-			BootID:         e.bootID,
-			TurnRev:        st.turnRev,
+			AgentID:                  agentID,
+			Status:                   "stopped",
+			ProcessState:             st.processState,
+			SessionID:                st.sessionID,
+			LastAppliedSeq:           st.lastAppliedSeq,
+			LastAppliedMode:          st.lastAppliedMode,
+			LastAppliedDegraded:      st.lastAppliedDegraded,
+			LastAppliedDegradeReason: st.lastAppliedDegradeReason,
+			TurnActive:               boolPtr(st.turnActive),
+			EventSeq:                 e.eventSeqs[agentID],
+			TurnToken:                turnToken,
+			BootID:                   e.bootID,
+			TurnRev:                  st.turnRev,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AgentID < out[j].AgentID })

@@ -129,6 +129,11 @@ type AgentSnapshot struct {
 	ProcessState   string `json:"processState,omitempty"`
 	SessionID      string `json:"sessionId,omitempty"`
 	LastAppliedSeq int64  `json:"lastAppliedSeq,omitempty"`
+	// LastAppliedMode/Degraded expose the checkpoint's real applied mode so
+	// replay settlement never records an accepted followup as requested steer.
+	LastAppliedMode          string `json:"lastAppliedMode,omitempty"`
+	LastAppliedDegraded      bool   `json:"lastAppliedDegraded,omitempty"`
+	LastAppliedDegradeReason string `json:"lastAppliedDegradeReason,omitempty"`
 	// TurnActive is additive: true while the node observes an active turn for
 	// this agent. Nil (old nodes / unknown) means "unknown / not busy".
 	TurnActive *bool `json:"turnActive,omitempty"`
