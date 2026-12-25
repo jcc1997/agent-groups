@@ -23,6 +23,7 @@ const props = defineProps<{ name: string; size?: number }>()
     <template v-else-if="props.name === 'board'"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 4.5v15M15 4.5v15"/></template>
     <template v-else-if="props.name === 'book'"><path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H20v17H7.5A2.5 2.5 0 0 0 5 21.5z"/><path d="M5 19.5A2.5 2.5 0 0 1 7.5 17H20"/></template>
     <template v-else-if="props.name === 'chevron-right'"><path d="m9 6 6 6-6 6"/></template>
+    <template v-else-if="props.name === 'info'"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.6" r=".9" fill="currentColor" stroke="none"/></template>
     <template v-else-if="props.name === 'plus'"><path d="M12 5v14M5 12h14"/></template>
     <template v-else-if="props.name === 'refresh'"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></template>
     <template v-else-if="props.name === 'status-idle'"><path d="M4.5 10h11v5.4a2.6 2.6 0 0 1-2.6 2.6H7.1a2.6 2.6 0 0 1-2.6-2.6V10Z"/><path d="M15.5 11.2h1.1a2.4 2.4 0 0 1 0 4.8h-1.1"/><path d="M8.3 3.2v3.2M12.2 2.3v4.1"/><path d="M3.5 20.6h13"/></template>

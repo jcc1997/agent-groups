@@ -69,7 +69,6 @@ describe('leader list loading and empty states', () => {
     const skeleton = wrapper.get('[data-testid="leader-index-loading"]')
     expect(skeleton.attributes('aria-hidden')).toBe('true')
     expect(skeleton.classes()).toContain('ui-skeleton--row')
-    expect(wrapper.find('[data-testid="cos-row-loading"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="leader-empty"]').exists()).toBe(false)
 
     await wrapper.setProps({ loading: false, cosLoading: false })

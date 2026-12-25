@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { ApiError, errorMessage } from '../api/client'
 import { patchAgentConfig, suggestAgentName } from '../api/agents'
 import { listNodes, type ExecutionNode } from '../api/nodes'
-import { listRooms } from '../api/rooms'
+import { listRooms, roomMemberIds } from '../api/rooms'
 import { runtimeDisplayName } from '../api/meta'
 import { createCoS as apiCreateCoS } from '../api/cos'
 import { patchSettings } from '../api/settings'
@@ -408,7 +408,7 @@ async function refreshLeaderRoomCount(): Promise<void> {
   if (!id) return
   try {
     const rooms = await listRooms()
-    leaderRoomCount.value = rooms.filter((room) => room.kind === 'leader' && room.members.includes(id)).length
+    leaderRoomCount.value = rooms.filter((room) => room.kind === 'leader' && roomMemberIds(room).includes(id)).length
   } catch {
     leaderRoomCount.value = 0
   }

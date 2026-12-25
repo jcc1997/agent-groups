@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import type { PageProps, Leader } from '../../types'
+import type { PageProps } from '../../types'
 import type { ReferenceCard } from '../../lib/referenceCards'
 import { consumeListFocusPending, markListFocusPending } from '../../lib/listFocusIntent'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { useChatScroll } from '../../composables/useChatScroll'
 import { useViewport } from '../../composables/useViewport'
-import { leaderPresence, leaderPresenceLabel } from '../../lib/leader'
+import { leaderPresence } from '../../lib/leader'
 import {
   bossSiteKind,
   buildLeaderViews,
@@ -22,6 +22,9 @@ import {
 } from '../../lib/leaderView'
 import { errorMessage } from '../../api/client'
 import { listNodes, type ExecutionNode } from '../../api/nodes'
+import { roomMemberId, roomMemberIds, roomMemberRole } from '../../api/rooms'
+import type { Room } from '../../api/types'
+import { roomListKind, type RoomListRow } from '../../lib/roomList'
 import { routePath } from '../../router'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
@@ -99,6 +102,9 @@ const directRoomIds = computed<Record<string, string>>(() => {
   return directIds
 })
 
+/** All known room summaries (leader + team rooms) for the list and route resolution. */
+const roomList = computed<Room[]>(() => Object.values(rooms.roomsById))
+
 /**
  * Every leader, archived included. The detail pane resolves from this list so a
  * routed leader stays reachable even when the rows hide it (archived filter).
@@ -122,7 +128,6 @@ const cosPresenceValue = computed(() =>
   cosPresence(cosView.value?.status, bossSiteKind(sites.sites)),
 )
 const cosLatest = computed(() => cosLatestText(cosView.value))
-const bossSiteText = computed(() => sites.bossSiteText)
 
 async function loadNodes(): Promise<void> {
   try {
@@ -144,10 +149,13 @@ async function loadData(force = false): Promise<void> {
       meetings.load(),
     ])
     if (agents.error) pageError.value = agents.error
-    // Preload rooms for every leader (archived included) so toggling the
-    // archived filter on never shows rows without their direct room id.
+    // Preload all room summaries (T7: leader + team rooms with latestMessage
+    // and members) and per-leader rooms so the list and /rooms/{room} resolve.
     const list = buildLeaderViews(agents.agents, nodes.value, {}, { includeArchived: true })
-    await Promise.allSettled(list.map((item) => rooms.loadAgentRooms(item.id, force)))
+    await Promise.allSettled([
+      rooms.loadAllRooms(force),
+      ...list.map((item) => rooms.loadAgentRooms(item.id, force)),
+    ])
     pageLoaded.value = true
   } catch (cause) {
     pageError.value = errorMessage(cause)
@@ -165,9 +173,50 @@ watch(
 
 /* ----------------------------- route / panes ---------------------------- */
 
-const routeLeaderId = computed(() =>
-  props.route.name === 'leader' || props.route.name === 'leader-config' ? props.route.leaderId : '',
+/** Leader id derived from a room summary: member role=leader, direct/team match. */
+function roomLeaderId(room: Room | undefined): string {
+  if (!room) return ''
+  for (const member of room.members ?? []) {
+    if (roomMemberRole(member) === 'leader') {
+      const id = roomMemberId(member)
+      if (id) return id
+    }
+  }
+  if (room.agentId && allLeaders.value.some((item) => item.id === room.agentId)) return room.agentId
+  const byDirect = allLeaders.value.find((item) => item.directRoomId === room.id)
+  if (byDirect) return byDirect.id
+  const memberIds = roomMemberIds(room)
+  const byMember = allLeaders.value.find((item) => memberIds.includes(item.id))
+  if (byMember) return byMember.id
+  const byAgentRooms = allLeaders.value.find((item) =>
+    (rooms.roomIdsByAgent[item.id] ?? []).includes(room.id),
+  )
+  if (byAgentRooms) return byAgentRooms.id
+  return room.agentId ?? ''
+}
+
+const routeRoom = computed<Room | undefined>(() =>
+  props.route.name === 'leader' ? rooms.roomsById[props.route.leaderId] : undefined,
 )
+const routeRoomListed = computed(() => {
+  const room = routeRoom.value
+  return room && roomListKind(room) ? room.id : ''
+})
+// /rooms/{roomId} resolves a leader/team room to its leader; legacy
+// /rooms/{leaderId} links still map to that leader's Leader room.
+const routeLeaderId = computed(() => {
+  if (props.route.name === 'leader-config') return props.route.leaderId
+  if (props.route.name !== 'leader') return ''
+  const segment = props.route.leaderId
+  if (!segment) return ''
+  if (routeRoomListed.value) return roomLeaderId(routeRoom.value) || segment
+  if (agents.byId.get(segment)?.role === 'leader') return segment
+  const directLeader = Object.entries(directRoomIds.value).find(([, roomId]) => roomId === segment)
+  if (directLeader) return directLeader[0]
+  const roomMatch = allLeaders.value.find((item) => item.directRoomId === segment)
+  if (roomMatch) return roomMatch.id
+  return segment
+})
 const activeId = ref(routeLeaderId.value || '')
 const paneMode = ref<'closed' | 'narrow' | 'open'>(
   routeLeaderId.value ? 'open' : activeId.value ? 'narrow' : 'closed',
@@ -184,6 +233,10 @@ const selectedId = computed(() => routeLeaderId.value || activeId.value)
 const leader = computed<LeaderView | undefined>(() =>
   allLeaders.value.find((item) => item.id === selectedId.value),
 )
+const activeRoomId = computed(() => {
+  if (routeRoomListed.value) return routeRoomListed.value
+  return leader.value?.directRoomId || allLeaders.value.find((item) => item.id === activeId.value)?.directRoomId || ''
+})
 const paneOpen = computed(() => viewState.value !== 'closed')
 const paneState = computed<'closed' | 'narrow' | 'open'>(() =>
   leader.value ? viewState.value : roomRoute.value ? 'open' : 'closed',
@@ -202,11 +255,15 @@ watch(
   { immediate: true },
 )
 
+watch(routeLeaderId, (id) => {
+  if (id) activeId.value = id
+})
+
 watch(
   () => props.route,
   (next) => {
     if (next.name === 'leader' || next.name === 'leader-config') {
-      activeId.value = next.leaderId
+      activeId.value = routeLeaderId.value || next.leaderId
       const pending = consumeListFocusPending()
       paneMode.value = isCompact.value ? 'open' : pending ? 'narrow' : 'open'
     } else if (next.name === 'leaders') {
@@ -243,33 +300,30 @@ function clickIndex(event: MouseEvent): void {
 function focusRoom(): void {
   if (paneMode.value === 'closed') return
   paneMode.value = 'open'
-  if (props.route.name === 'leaders' || (props.route.name === 'leader' && props.route.leaderId !== activeId.value)) {
-    props.onNavigate(routePath({ name: 'leader', leaderId: activeId.value, room: 'direct' }))
+  if (props.route.name === 'leaders' && activeRoomId.value) {
+    props.onNavigate(routePath({ name: 'leader', leaderId: activeRoomId.value, room: 'direct' }))
   }
 }
-function selectLeader(leaderItem: Leader): void {
-  activeId.value = leaderItem.id
+function selectRoom(row: RoomListRow): void {
+  activeId.value = row.leaderId
   if (isCompact.value) {
-    if (props.route.name === 'leader' && props.route.leaderId === leaderItem.id) return
-    props.onNavigate(routePath({ name: 'leader', leaderId: leaderItem.id, room: 'direct' }))
+    if (props.route.name === 'leader' && props.route.leaderId === row.roomId) return
+    props.onNavigate(routePath({ name: 'leader', leaderId: row.roomId, room: 'direct' }))
     return
   }
   // Selecting from the list keeps the list focused (narrow); the URL follows
-  // the selection so reload / back-forward never points at another leader.
+  // the selected room id so reload / back-forward stay on that room.
   paneMode.value = 'narrow'
-  if (props.route.name === 'leader' && props.route.leaderId === leaderItem.id) return
+  if (props.route.name === 'leader' && props.route.leaderId === row.roomId) return
   markListFocusPending()
-  props.onNavigate(routePath({ name: 'leader', leaderId: leaderItem.id, room: 'direct' }))
+  props.onNavigate(routePath({ name: 'leader', leaderId: row.roomId, room: 'direct' }))
 }
-function selectCoS(): void {
-  if (!isCompact.value) markListFocusPending()
-  props.onNavigate(routePath({ name: 'cos' }))
+function openAgentInfo(leaderId: string): void {
+  if (!leaderId) return
+  props.onNavigate(routePath({ name: 'leader-config', leaderId }))
 }
 function backToList(): void {
   props.onNavigate(routePath({ name: 'leaders' }))
-}
-function createCoS(): void {
-  props.onNavigate('/settings/cos')
 }
 
 /* ------------------------------- leader room ----------------------------- */
@@ -277,6 +331,7 @@ function createCoS(): void {
 const {
   isConfig,
   currentRoomId,
+  currentRoom,
   currentMessages,
   threadRoot,
   threadReplies,
@@ -314,9 +369,6 @@ const {
   initialised: roomInitialised,
   error: roomError,
   reload: reloadRoom,
-  unreplied,
-  retryingUnreplied,
-  retryUnreplied,
   openConfig,
   backToDirect,
   hasEarlierMessages,
@@ -385,7 +437,25 @@ function quoteReference(card: ReferenceCard): void {
 const leaderPresenceValue = computed(() =>
   leaderPresence(leader.value?.status, leaderSites.value[leader.value?.id ?? '']),
 )
-const leaderPresenceText = computed(() => leaderPresenceLabel(leaderPresenceValue.value))
+const roomIsTeam = computed(() => {
+  const kind = (currentRoom.value?.kind ?? rooms.roomsById[currentRoomId.value]?.kind ?? '').toLowerCase()
+  return kind === 'office' || kind === 'work'
+})
+const roomTitle = computed(() => {
+  if (!leader.value) return ''
+  return roomIsTeam.value ? `${leader.value.name} 的团队` : leader.value.name
+})
+const roomStatusText = computed(() => {
+  const current = leader.value
+  if (!current) return ''
+  const status = current.status
+  if (status === 'error') return '出错'
+  if (status === 'busy' || status === 'starting' || status === 'unreplied' || current.agent?.working === true) {
+    return '工作中'
+  }
+  if (status === 'stopped' || status === 'stalled' || status === 'offline') return '已停止'
+  return '空闲'
+})
 
 /* ------------------------------- creating ------------------------------- */
 
@@ -421,7 +491,8 @@ async function createLeader(value: CreateValue): Promise<void> {
     showCreate.value = false
     await loadData(true)
     activeId.value = created.id
-    props.onNavigate(routePath({ name: 'leader', leaderId: created.id, room: 'direct' }))
+    const createdRoomId = directRoomIds.value[created.id] || created.id
+    props.onNavigate(routePath({ name: 'leader', leaderId: createdRoomId, room: 'direct' }))
   } catch (cause) {
     createError.value = errorMessage(cause)
   } finally {
@@ -445,9 +516,6 @@ function onRetry(localId: string): void {
 }
 function onDelete(localId: string): void {
   deleteMessage(localId)
-}
-function onRetryUnreplied(): void {
-  void retryUnreplied()
 }
 function seedOfMessage(message: LeaderMessage): string {
   if (message.from === 'boss') return '你'
@@ -484,7 +552,9 @@ function roleOfMessage(message: LeaderMessage): string {
     <SplitLayout variant="leader" :state="paneState" :class="{ 'is-compact': isCompact }">
       <template #index>
         <DesktopLeaderIndex
-          :leaders="leaders"
+          :rooms="roomList"
+          :agents="agents.agents"
+          :leaders="allLeaders"
           :leader-sites="leaderSites"
           :cos="cosView"
           :cos-unread="cosUnread"
@@ -493,13 +563,13 @@ function roleOfMessage(message: LeaderMessage): string {
           :cos-node="cosNode"
           :cos-loading="cosStore.loading && !cosStore.loaded"
           :loading="!pageLoaded"
+          :active-room-id="activeRoomId"
           :active-id="selectedId"
           :show-archived="showArchived"
           :archived-count="archivedLeaderCount"
           :on-toggle-archived="() => (showArchived = !showArchived)"
-          :on-select="selectLeader"
-          :on-select-co-s="selectCoS"
-          :on-create-co-s="createCoS"
+          :on-select-room="selectRoom"
+          :on-open-agent="openAgentInfo"
           :on-create="() => (showCreate = true)"
           :on-click-index="clickIndex"
           :on-focus-list="focusList"
@@ -528,32 +598,21 @@ function roleOfMessage(message: LeaderMessage): string {
           <div class="room-head-inner">
             <div class="room-title-row">
               <div>
-                <div class="room-name">{{ leader.name }}</div>
+                <div class="room-name" data-testid="room-name">{{ roomTitle }}</div>
                 <div class="room-meta">
-                  <span>{{ leader.runtime }}</span>
-                  <span class="room-presence" :data-presence="leaderPresenceValue">{{ leaderPresenceText }}</span>
-                  <span v-if="unreplied" class="room-unreplied">
-                    未回复
-                    <button
-                      type="button"
-                      class="room-retry"
-                      data-testid="unreplied-retry"
-                      :disabled="retryingUnreplied"
-                      @click.stop="onRetryUnreplied"
-                    >{{ retryingUnreplied ? '重试中…' : '重试' }}</button>
-                  </span>
-                  <span class="room-site">{{ bossSiteText }}</span>
+                  <span class="room-presence" :data-presence="leaderPresenceValue">{{ roomStatusText }}</span>
                 </div>
               </div>
             </div>
             <IconButton
               v-if="!isConfig"
               class="room-config-entry"
-              label="Leader 配置"
-              data-testid="leader-config-open"
+              label="查看 Agent"
+              title="查看 Agent"
+              data-testid="room-info"
               :on-click="openConfig"
             >
-              <Icon name="settings" :size="15" />
+              <Icon name="info" :size="15" />
             </IconButton>
           </div>
         </header>
@@ -750,8 +809,8 @@ function roleOfMessage(message: LeaderMessage): string {
       </section>
 
       <div v-else-if="!leader && roomRoute && pageLoaded" class="leader-room-missing">
-        <EmptyState title="没有找到这个 leader" description="它可能已被删除，或链接有误。">
-          <Button :on-click="backToList">返回 Leader 列表</Button>
+        <EmptyState title="没有找到这个房间" description="它可能已被删除，或链接有误。">
+          <Button :on-click="backToList">返回房间列表</Button>
         </EmptyState>
       </div>
     </SplitLayout>
