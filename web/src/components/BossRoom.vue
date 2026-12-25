@@ -159,6 +159,7 @@ watch(
               :seed="message.from === 'boss' ? '你' : message.from === 'cos' ? 'cos' : message.name"
               :role="message.from === 'boss' ? 'Boss' : message.from === 'cos' ? 'CoS' : ''"
               :text="message.text"
+              :content="message.content"
               :html="message.html"
               :images="message.images"
               :reference="message.reference"

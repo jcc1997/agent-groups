@@ -587,6 +587,7 @@ const replyTarget = computed(() => {
                     :seed="seedOfMessage(message)"
                     :role="roleOfMessage(message)"
                     :text="message.text"
+                    :content="message.content"
                     :html="message.html"
                     :images="message.images"
                     :reference="message.reference"

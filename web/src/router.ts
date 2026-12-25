@@ -109,6 +109,14 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '知识库' },
   },
   {
+    // Link-card / PRD document URLs: `/projects/{project}/docs/{path}`.
+    // Rendered by the same project knowledge reader as project-knowledge.
+    path: '/projects/:id/docs/:fileId(.*)',
+    name: 'project-docs',
+    component: EmptyRoute,
+    meta: { title: '文档' },
+  },
+  {
     path: '/projects/:id/issues/:issueId',
     name: 'project-issue',
     component: EmptyRoute,
@@ -328,6 +336,12 @@ export function viewRouteFromRouter(
     case 'project-settings':
       return { name: 'project-settings', projectId: String(params.id) }
     case 'project-knowledge':
+      return {
+        name: 'project-knowledge',
+        projectId: String(params.id),
+        fileId: typeof params.fileId === 'string' ? params.fileId : '',
+      }
+    case 'project-docs':
       return {
         name: 'project-knowledge',
         projectId: String(params.id),
