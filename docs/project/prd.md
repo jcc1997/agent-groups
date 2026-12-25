@@ -417,7 +417,7 @@ flowchart TB
 |---|---|---|---|
 | 看全局：哪些在等我、每个项目走到哪 | `work_overview` | CoS | 新增 |
 | 在 CoS Chat 里回 Boss | `boss_say` | CoS Chat | 新增 |
-| 翻到某一页给 Boss 看，见 4.9 | `page_show` | CoS Chat | 新增 |
+| 翻到某一页给 Boss 看，见 4.9 | `page_router` | CoS Chat | 新增 |
 | 建项目、改项目 | `project_create` `project_update` | 项目和 Track | 改造，加上位置 |
 | 建 Track、改 Track | `track_save` | 项目和 Track | 新增 |
 | 写 Playbook | `playbook_update` | Playbook | 新增 |
@@ -617,7 +617,7 @@ sequenceDiagram
 | CoS | `track_save` | 项目和 Track | 每条 Track 写明负责什么 |
 | CoS | `playbook_update` | Playbook | 六段写好，存成第 1 版 |
 | CoS | `issue_create` | issue | 首批 issue，状态**待开始** |
-| CoS | `page_show` 翻到刚建好的内容 | CoS Chat、页面框架 | Boss 边聊边看到它成形，规则见 4.9 |
+| CoS | `page_router` 翻到刚建好的内容 | CoS Chat、页面框架 | Boss 边聊边看到它成形，规则见 4.9 |
 | Boss | 直接在页面上改 | 同上各模块 | 马上生效，CoS 收到「Boss 改了什么」 |
 
 - **issue 写什么**：背景、想要的结果、属于哪条 Track、优先级。不写怎么做，那是 Leader 的事。
@@ -899,7 +899,7 @@ sequenceDiagram
   H-->>C: 叫醒，写明 Boss 正在看断网记账
   C->>H: issue_update 改优先级和想要的结果
   H-->>P: 刷新，Boss 当场看到变化
-  C->>H: page_show 打开同步这条 Track
+  C->>H: page_router 打开同步这条 Track
   H-->>P: 翻到那一页
   C->>H: boss_say 改好了，同步那边也要跟着调，你看一下
   H-->>P: 显示在聊天里
@@ -909,7 +909,7 @@ sequenceDiagram
 |---|---|---|
 | **知道 Boss 在看什么** | Boss 每说一句话，页面自动附上当时在哪一页、哪个项目、哪个 issue。所以 Boss 说「这个先做」，CoS 知道是哪个 | CoS Chat、页面框架 |
 | **改页面上的内容** | CoS 用工具改数据，页面自动刷新。能改项目、Track、Playbook、issue，和 Boss 自己在页面上改是同一套动作 | 各业务模块、通知与投递 |
-| **翻到某一页** | `page_show`，能打开项目、Track、issue、某一版 Frame、task、Playbook 的某一段、房间里的某条消息、文档，或者筛选好的 issue 列表，比如「记账本里卡住的」 | CoS Chat、页面框架 |
+| **翻到某一页** | `page_router`，能打开项目、Track、issue、某一版 Frame、task、Playbook 的某一段、房间里的某条消息、文档，或者筛选好的 issue 列表，比如「记账本里卡住的」 | CoS Chat、页面框架 |
 
 **CoS 不模拟点击和打字。** 它改的是数据，不是按钮，所以 PC 和手机都一样能用，页面改版也不影响它。
 
@@ -917,7 +917,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TB
-  A["CoS 调用 page_show"] --> B{"是在回 Boss 刚说的话？"}
+  A["CoS 调用 page_router"] --> B{"是在回 Boss 刚说的话？"}
   B -->|不是| L["聊天里出现「去看看」<br/>点了才跳"]
   B -->|是| D{"Boss 有没保存的内容，<br/>或已经自己换了页？"}
   D -->|有| L
@@ -945,14 +945,100 @@ flowchart TB
 
 - **Boss 在看什么**：就是当前的 URL，说话时一起带上。
 - **「去看看」**：就是一个链接。**「返回」**：就是浏览器的后退。
-- **CoS 不用自己拼 URL**：每个工具返回结果时都带上对应的 URL，直接交给 `page_show`。
+- **CoS 不用自己拼 URL**：每个工具返回结果时都带上对应的 URL，直接交给 `page_router`。
 - **PC 和手机用同一套 URL**，各自决定怎么显示。同一个链接在哪边打开都对，也能存成书签、发给自己。
-- **刷新不丢位置**：看哪一页、怎么筛选、在哪个标签，都写在 URL 里。
+- **刷新不丢位置**：看哪一页、怎么筛选、在哪个标签，都在 URL 里。
 - **打开的东西已经不在了**：显示「已经删除或归档」，给出上一层的链接，不留白页。
 
-`page_show` 只接受 Hub 自己的页面，不能打开外部网址；外部链接在聊天里发给 Boss 点。
+### 技术实现：CoS 直接操作 Vue Router
 
-这一轮不做圈选和高亮，定位到那个位置就够了。
+CoS 有一个工具 `page_router`，调用它就等于在 Boss 当前的页面里执行 `router.push()`。
+
+| 参数 | 说明 |
+|---|---|
+| `action` | `push` 打开新位置，后退能回来；`replace` 原地换，适合调整筛选；`current` 只问 Boss 现在在哪 |
+| `to` | Hub 里的 URL，比如 `/team/xiaozhou/config#model`。各工具的返回结果里都带着，不用自己拼 |
+| 返回 | `ok` 加上现在的 URL；没翻成就说明原因：`unsaved` 有没保存的内容，`moved` Boss 自己换了页，`offline` 页面没开着，`not_found` 没有这一页 |
+
+CoS 拿到的是真实结果，不会以为翻成功了。没翻成时，聊天里自动留下「去看看」链接。
+
+```mermaid
+sequenceDiagram
+  participant C as CoS
+  participant H as Hub
+  participant P as Boss 说话的那个窗口
+  participant R as Vue Router
+  C->>H: page_router push /team/xiaozhou/config#model
+  H->>P: 实时消息 ui.navigate，只发给这个窗口
+  P->>P: 有没保存的内容？Boss 自己换过页？
+  P->>R: router.push(to)
+  R->>R: 换页，滚到 #model
+  R-->>P: 成功，或者被拦下
+  P-->>H: 回报结果和现在的 URL
+  H-->>C: ok，/team/xiaozhou/config#model
+```
+
+**页面收到之后**（示意）：
+
+```ts
+// 每个浏览器窗口启动时生成一个 viewId，连接实时消息和发送聊天时都带上
+async function onNavigate(cmd: NavigateCommand) {
+  if (cmd.action === 'current') return report(cmd, 'ok')
+  if (router.resolve(cmd.to).name === 'not-found') return report(cmd, 'not_found')
+  if (unsaved.any) return report(cmd, 'unsaved')
+  // Boss 说完话之后自己换了页，就不打扰
+  if (route.fullPath !== chat.lastKnownPath) return report(cmd, 'moved')
+
+  const failure = await router[cmd.action](cmd.to) // push 或 replace
+  if (isNavigationFailure(failure, NavigationFailureType.aborted)) return report(cmd, 'unsaved')
+  chat.lastKnownPath = route.fullPath
+  return report(cmd, 'ok')
+}
+```
+
+**滚到 `#` 的位置**：内容往往是翻页之后才加载出来的，所以要等目标出现再滚。
+
+```ts
+// 页面里：<section id="model">…</section>
+watch(() => route.fullPath, async () => {
+  if (!route.hash) return
+  const el = await waitForElement(decodeURIComponent(route.hash.slice(1)), 3000)
+  el?.scrollIntoView({ block: 'start' })
+}, { immediate: true, flush: 'post' })
+```
+
+**PC 和手机共用一张路由表，页面组件各用各的**：
+
+```ts
+// core/routes.ts：两边共用，URL 和参数只定义一次
+export const createRoutes = (views: Views): RouteRecordRaw[] => [
+  { path: '/projects/:projectId/issues', name: 'issues', component: views.IssueList },
+  { path: '/projects/:projectId/issues/:issueId', name: 'issue', component: views.IssueDetail },
+  { path: '/projects/:projectId/playbook', name: 'playbook', component: views.Playbook },
+  { path: '/team/:agentId/config', name: 'agent-config', component: views.AgentConfig },
+  { path: '/rooms/:roomId', name: 'room', component: views.Room },
+  // …
+  { path: '/:rest(.*)*', name: 'not-found', component: views.NotFound },
+]
+// pc/main.ts      createRoutes(pcViews)
+// mobile/main.ts  createRoutes(mobileViews)
+```
+
+CoS Chat 放在 `<RouterView />` 外面，所以怎么翻页，聊天内容和没发出去的字都还在。
+
+**筛选、标签、版本一律从 `route.query` 读，改的时候也写回 URL**，不另存一份。这样 CoS 翻到 `?status=blocked`，和 Boss 自己点筛选，走的是同一条路。
+
+**现有代码要改的**：
+
+| 现状 | 改成 |
+|---|---|
+| 已经用 `createWebHistory`，URL 是普通路径 | 沿用，`#` 正好空出来用作定位 |
+| `scrollBehavior` 总是回到顶部，不管 `#` | 有 `#` 就滚过去，后退回到原来的位置，其他情况才回顶部 |
+| 路由都指向一个空组件，再由 `RouteContent` 判断显示哪一页 | 去掉这一层，用真正的 `<RouterView />` |
+| 打开不存在的页面，悄悄跳到 Leader 列表 | 显示「没有这一页」，CoS 也会知道 |
+| 实时消息发给所有打开的窗口，断线重连会补发 | `ui.navigate` 只发给 Boss 刚说话的窗口，而且**不补发**，免得重连后突然翻到几分钟前的页面 |
+
+`page_router` 只能打开 Hub 自己的页面；外部链接在聊天里发给 Boss 点。这一轮不做圈选和高亮，定位到那个位置就够了。
 
 ## 4.10 CoS 同时管很多条线
 
@@ -1003,7 +1089,7 @@ flowchart LR
 | 选择 | 选了什么 | 没选什么，为什么 |
 |---|---|---|
 | **CoS 怎么回 Boss** | 用 `boss_say` 一条一条发，同时显示它在做什么 | 没选逐字显示 CoS 的全部输出。它同时管很多条线，输出里混着别的项目的事 |
-| **CoS 怎么操作页面** | 改数据让页面刷新，用 URL 定位 | 没选模拟点击，PC 和手机要各教一遍，页面一改就失灵 |
+| **CoS 怎么操作页面** | 改数据让页面刷新，用 `page_router` 直接操作 Vue Router | 没选模拟点击，PC 和手机要各教一遍，页面一改就失灵 |
 | **CoS Chat 存在哪** | 和房间用同一种消息存法，界面上不是房间 | 没选另做一套存储，图片、引用、搜索都要重写 |
 | **权限** | 默认放行，必须先问的写在 Playbook，由 skill 要求 | 没选弹窗审批。它不在核心流程里，先看 skill 管不管得住 |
 | **Frame 的格式** | 完成标准、范围、task 固定，其余自由写 | 没选全部自由写，那样不能逐条验收；也没选每个项目自定义字段，太重 |
