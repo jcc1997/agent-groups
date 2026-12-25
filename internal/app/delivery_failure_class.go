@@ -12,7 +12,7 @@ import (
 // A terminal delivery failure is either:
 //   - abandoned: an explicit dead-letter. The row will not be retried
 //     automatically; the sender is notified, the dead-letter is audited and a
-//     Secretary/Boss can requeue it manually (same id/seq/message_ids).
+//     CoS/Boss can requeue it manually (same id/seq/message_ids).
 //   - deferred: terminal for now, but the message can be re-offered later by
 //     backlog (site changed, agent stopped, runtime unavailable). No
 //     dead-letter notice; the cursor is intentionally left untouched.

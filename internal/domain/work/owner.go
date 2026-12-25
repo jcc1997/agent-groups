@@ -7,7 +7,7 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// Requirement ownership projection constants (derived on read; never stored).
+// Issue ownership projection constants (derived on read; never stored).
 //
 //	none     - owner_agent_id is empty (unowned; any leader may claim).
 //	active   - the owner is an existing, non-archived leader.
@@ -21,7 +21,7 @@ const (
 	OwnerStatusArchived = "archived"
 )
 
-// Ownership operation names (MCP requirement_owner actions and audit detail).
+// Ownership operation names (MCP issue_owner actions and audit detail).
 const (
 	OwnerActionClaim    = "claim"
 	OwnerActionTransfer = "transfer"
@@ -31,48 +31,48 @@ const (
 	OwnerActionOverride = "override"
 )
 
-// Audit actions written for ownership changes. The target is the requirement
+// Audit actions written for ownership changes. The target is the issue
 // id; the detail JSON records from/to/reason/scope/in-flight context.
 const (
-	AuditRequirementClaim    = "requirement.claim"
-	AuditRequirementTransfer = "requirement.transfer"
-	AuditRequirementRelease  = "requirement.release"
-	AuditRequirementOverride = "requirement.owner.override"
+	AuditIssueClaim    = "issue.claim"
+	AuditIssueTransfer = "issue.transfer"
+	AuditIssueRelease  = "issue.release"
+	AuditIssueOverride = "issue.owner.override"
 )
 
-// OwnerAuditActions returns every audit action that changes requirement
+// OwnerAuditActions returns every audit action that changes issue
 // ownership. Boss owner-audit reads filter audit_log by these actions.
 func OwnerAuditActions() []string {
-	return []string{AuditRequirementClaim, AuditRequirementTransfer, AuditRequirementRelease, AuditRequirementOverride}
+	return []string{AuditIssueClaim, AuditIssueTransfer, AuditIssueRelease, AuditIssueOverride}
 }
 
 // AuditActionFor maps an ownership operation to its audit action.
 func AuditActionFor(action string, override bool) string {
 	if override {
-		return AuditRequirementOverride
+		return AuditIssueOverride
 	}
 	switch action {
 	case OwnerActionClaim:
-		return AuditRequirementClaim
+		return AuditIssueClaim
 	case OwnerActionTransfer:
-		return AuditRequirementTransfer
+		return AuditIssueTransfer
 	case OwnerActionRelease:
-		return AuditRequirementRelease
+		return AuditIssueRelease
 	default:
 		return ""
 	}
 }
 
 // OwnerSnapshot is the derived ownership + in-flight projection of one
-// requirement. It is computed from the requirement's owner id, the owner agent
-// row (if any), and the requirement's tasks.
+// issue. It is computed from the issue's owner id, the owner agent
+// row (if any), and the issue's tasks.
 //
-// InFlight means the requirement has explicitly marked work: at least one task
+// InFlight means the issue has explicitly marked work: at least one task
 // is in_progress. OwnerRunning only reports that the active owner agent's
 // runtime status is running; it is informational (display/audit) and never
 // makes InFlight true and never triggers the ownership guard. The ownership
-// guard only protects an active other owner's requirement while it is in
-// flight; unowned and stale (left/archived) requirements stay claimable even
+// guard only protects an active other owner's issue while it is in
+// flight; unowned and stale (left/archived) issues stay claimable even
 // if old in-progress tasks remain.
 type OwnerSnapshot struct {
 	OwnerStatus       string
@@ -83,7 +83,7 @@ type OwnerSnapshot struct {
 	InFlightTaskCount int
 }
 
-// DescribeOwner derives the ownership projection for a requirement.
+// DescribeOwner derives the ownership projection for an issue.
 func DescribeOwner(ownerID string, owner shared.Agent, ownerFound bool, tasks []shared.Task) OwnerSnapshot {
 	snap := OwnerSnapshot{OwnerStatus: OwnerStatusNone}
 	if strings.TrimSpace(ownerID) != "" {
@@ -110,7 +110,7 @@ func DescribeOwner(ownerID string, owner shared.Agent, ownerFound bool, tasks []
 }
 
 // ApplyOwnerSnapshot fills the derived read-projection fields on r.
-func ApplyOwnerSnapshot(r *shared.Requirement, snap OwnerSnapshot) {
+func ApplyOwnerSnapshot(r *shared.Issue, snap OwnerSnapshot) {
 	r.OwnerStatus = snap.OwnerStatus
 	r.OwnerName = snap.OwnerName
 	r.OwnerRunning = snap.OwnerRunning
@@ -122,7 +122,7 @@ func ApplyOwnerSnapshot(r *shared.Requirement, snap OwnerSnapshot) {
 // OwnerChange describes one requested ownership change and the current
 // ownership/in-flight state it is evaluated against.
 type OwnerChange struct {
-	RequirementID     string
+	IssueID           string
 	ActorID           string
 	ActorRole         string
 	Action            string // claim|transfer|release
@@ -142,10 +142,10 @@ type OwnerChange struct {
 // CanOverrideHint returns the actionable Boss-override hint shown when an
 // actor is blocked by ownership rules. The override is the Boss HTTP request
 // itself: it sets the owner directly and does not issue a bypass token.
-func CanOverrideHint(requirementID string) string {
+func CanOverrideHint(issueID string) string {
 	return fmt.Sprintf(
-		"Boss can override ownership via POST /api/v1/requirements/%s/owner (Boss token) with JSON {\"ownerAgentId\":\"<active leader id, or empty to release>\",\"reason\":\"...\",\"scope\":\"in-flight\"}",
-		requirementID)
+		"Boss can override ownership via POST /api/v1/issues/%s/owner (Boss token) with JSON {\"ownerAgentId\":\"<active leader id, or empty to release>\",\"reason\":\"...\",\"scope\":\"in-flight\"}",
+		issueID)
 }
 
 // ValidateOwnerOverride enforces the Boss override contract: an explicit
@@ -193,7 +193,7 @@ func ownerLabel(c OwnerChange) string {
 
 func ownerErrorDetails(c OwnerChange, protected bool) map[string]any {
 	return map[string]any{
-		"requirementId":     c.RequirementID,
+		"issueId":           c.IssueID,
 		"ownerAgentId":      c.CurrentOwnerID,
 		"ownerName":         c.CurrentOwnerName,
 		"ownerStatus":       c.CurrentOwnerState,
@@ -205,14 +205,14 @@ func ownerErrorDetails(c OwnerChange, protected bool) map[string]any {
 		"protected":         protected,
 		"bossOverride": map[string]any{
 			"method":   "POST",
-			"path":     "/api/v1/requirements/" + c.RequirementID + "/owner",
+			"path":     "/api/v1/issues/" + c.IssueID + "/owner",
 			"required": []string{"ownerAgentId", "reason", "scope"},
 		},
 	}
 }
 
 // InFlightProtectedError is the actionable FORBIDDEN error for changing,
-// claiming, taking over or starting work on a requirement owned by another
+// claiming, taking over or starting work on an issue owned by another
 // active leader while it is in flight (it has in_progress task(s)). It names
 // the owner and the in-progress work and points non-Boss actors at the Boss
 // override API. OwnerRunning is reported in details for audit only and is not
@@ -226,11 +226,11 @@ func InFlightProtectedError(c OwnerChange) *shared.Error {
 	if len(reasons) == 0 {
 		reasons = append(reasons, "in-flight work is active")
 	}
-	msg := fmt.Sprintf("requirement is owned by another active leader and in-flight: %s — %s",
+	msg := fmt.Sprintf("issue is owned by another active leader and in-flight: %s — %s",
 		ownerLabel(c), strings.Join(reasons, "; "))
 	hint := fmt.Sprintf(
-		"in-flight means at least one in_progress task exists; non-Boss actors cannot claim, change, take over or start work on another active leader's in-flight requirement via requirement_owner, requirement_update or task_* tools (whiteboard writes are not guarded). When no in_progress task exists, any leader or secretary may change ownership via requirement_owner (claim|transfer|release). Otherwise ask the owner to transfer/release it, or ask Boss to override via POST /api/v1/requirements/%s/owner with {\"ownerAgentId\":\"<active leader id, or empty to release>\",\"reason\":\"...\",\"scope\":\"in-flight\"} (Boss token)",
-		c.RequirementID)
+		"in-flight means at least one in_progress task exists; non-Boss actors cannot claim, change, take over or start work on another active leader's in-flight issue via issue_owner, issue_update or task_* tools (whiteboard writes are not guarded). When no in_progress task exists, any leader or cos may change ownership via issue_owner (claim|transfer|release). Otherwise ask the owner to transfer/release it, or ask Boss to override via POST /api/v1/issues/%s/owner with {\"ownerAgentId\":\"<active leader id, or empty to release>\",\"reason\":\"...\",\"scope\":\"in-flight\"} (Boss token)",
+		c.IssueID)
 	return &shared.Error{
 		Code:    shared.CodeForbidden,
 		Message: msg,
@@ -242,11 +242,11 @@ func InFlightProtectedError(c OwnerChange) *shared.Error {
 func staleNonOwnerError(c OwnerChange) *shared.Error {
 	var msg, hint string
 	if c.Action == OwnerActionRelease {
-		msg = "only the current owner or the secretary can release this requirement"
-		hint = "leaders can claim an unowned or stale (left/archived) requirement for themselves first; or ask the secretary to release it"
+		msg = "only the current owner or the cos can release this issue"
+		hint = "leaders can claim an unowned or stale (left/archived) issue for themselves first; or ask the cos to release it"
 	} else {
-		msg = "only the current owner or the secretary can transfer this requirement"
-		hint = "leaders can claim an unowned or stale (left/archived) requirement for themselves first, then transfer it; or ask the secretary to reassign it"
+		msg = "only the current owner or the cos can transfer this issue"
+		hint = "leaders can claim an unowned or stale (left/archived) issue for themselves first, then transfer it; or ask the cos to reassign it"
 	}
 	return &shared.Error{
 		Code:    shared.CodeForbidden,
@@ -260,20 +260,20 @@ func staleNonOwnerError(c OwnerChange) *shared.Error {
 //
 //   - The Boss override bypasses the in-flight guard (the App layer still
 //     validates target owner and requires reason/scope separately).
-//   - "In flight" means the requirement has explicitly marked work: at least
+//   - "In flight" means the issue has explicitly marked work: at least
 //     one in_progress task. ownerRunning is informational only and never a
 //     guard trigger.
-//   - Not in flight: any leader or secretary (project actor) may change
-//     ownership of the requirement regardless of the current owner state
+//   - Not in flight: any leader or cos (project actor) may change
+//     ownership of the issue regardless of the current owner state
 //     (active-other, unowned, left or archived). Leaders may claim only for
 //     themselves; target validation (active, non-archived leader) is done by
 //     the App layer.
-//   - In flight + another active leader owns the requirement: no non-Boss
-//     actor (leader or secretary) may claim/transfer/release it. The current
-//     owner acting on their own requirement stays allowed.
+//   - In flight + another active leader owns the issue: no non-Boss
+//     actor (leader or cos) may claim/transfer/release it. The current
+//     owner acting on their own issue stays allowed.
 //   - In flight + unowned/stale owner: there is no active owner to protect,
 //     so the stale/unowned safeguard is preserved — a leader may claim for
-//     themselves; the secretary may claim/transfer/release.
+//     themselves; the cos may claim/transfer/release.
 //   - Idempotent no-op (requested owner == current owner) is allowed for any
 //     actor before the protection checks (the App writes no updated_at/audit).
 func AuthorizeOwnerChange(c OwnerChange) *shared.Error {
@@ -297,33 +297,33 @@ func AuthorizeOwnerChange(c OwnerChange) *shared.Error {
 	default:
 		return shared.BadArg("action must be claim, transfer, or release")
 	}
-	if c.ActorRole != shared.RoleLeader && c.ActorRole != shared.RoleSecretary {
-		return shared.ForbiddenTool("requirement_owner is only allowed for leaders and the secretary")
+	if c.ActorRole != shared.RoleLeader && c.ActorRole != shared.RoleCoS {
+		return shared.ForbiddenTool("issue_owner is only allowed for leaders and the cos")
 	}
 	// A leader always claims for themselves; handing an unowned/stale
-	// requirement to another leader is a secretary/Boss operation (or claim
+	// issue to another leader is a cos/Boss operation (or claim
 	// first, then transfer).
 	if c.Action == OwnerActionClaim && c.ActorRole == shared.RoleLeader && target != c.ActorID {
-		return shared.Forbidden("leaders can only claim a requirement for themselves").
-			WithHint("ask the target leader to claim it, or ask the secretary/Boss to reassign it via POST /api/v1/requirements/" + c.RequirementID + "/owner")
+		return shared.Forbidden("leaders can only claim an issue for themselves").
+			WithHint("ask the target leader to claim it, or ask the cos/Boss to reassign it via POST /api/v1/issues/" + c.IssueID + "/owner")
 	}
 	current := strings.TrimSpace(c.CurrentOwnerID)
 	// No-op: the requested owner is already the current owner (including
-	// releasing an already-unowned requirement). No state change and no audit.
+	// releasing an already-unowned issue). No state change and no audit.
 	if target == current {
 		return nil
 	}
-	// The current owner may release or hand over their own requirement even
+	// The current owner may release or hand over their own issue even
 	// while in flight; the protection exists for *another* active owner.
 	if current != "" && c.ActorID == current {
 		return nil
 	}
-	// Another active leader owns the requirement and it has in-progress work:
+	// Another active leader owns the issue and it has in-progress work:
 	// no non-Boss actor may change its ownership.
 	if c.CurrentOwnerState == OwnerStatusActive && c.InFlight {
 		return InFlightProtectedError(c)
 	}
-	// Not in flight: any leader or secretary may claim/transfer/release,
+	// Not in flight: any leader or cos may claim/transfer/release,
 	// including an active-other, unowned or stale owner. Leader claim remains
 	// self-only (validated above); the App validates the target owner.
 	if !c.InFlight {
@@ -331,10 +331,10 @@ func AuthorizeOwnerChange(c OwnerChange) *shared.Error {
 	}
 	// In flight but unowned or stale (left/archived) owner: there is no active
 	// leader to protect. Preserve the existing safeguard: a leader may claim
-	// it for themselves (even with in-progress tasks); the secretary may also
+	// it for themselves (even with in-progress tasks); the cos may also
 	// claim/transfer/release. A non-owner leader still cannot transfer or
 	// release stale work without claiming first.
-	if c.ActorRole == shared.RoleSecretary {
+	if c.ActorRole == shared.RoleCoS {
 		return nil
 	}
 	switch c.Action {

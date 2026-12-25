@@ -43,10 +43,10 @@ func IsRuntime(rt string) bool {
 
 // Agent roles (D4 agents.role).
 const (
-	RoleLeader    = "leader"
-	RoleNiuma     = "niuma"
-	RoleSecretary = "secretary" // global singleton staff chief (M7)
-	RoleBoss      = "boss"      // room member role only
+	RoleLeader = "leader"
+	RoleNiuma  = "niuma"
+	RoleCoS    = "cos"  // global singleton staff chief (M7)
+	RoleBoss   = "boss" // room member role only
 )
 
 // M6.4 sessionState projections (derived by the Hub, never persisted):
@@ -114,9 +114,9 @@ const (
 type Reference struct {
 	Type string `json:"type"`
 	// board target
-	RequirementID string `json:"requirementId,omitempty"`
-	PageID        string `json:"pageId,omitempty"`
-	BlockID       string `json:"blockId,omitempty"`
+	IssueID string `json:"issueId,omitempty"`
+	PageID  string `json:"pageId,omitempty"`
+	BlockID string `json:"blockId,omitempty"`
 	// knowledge target
 	Root      string `json:"root,omitempty"`
 	ProjectID string `json:"projectId,omitempty"`
@@ -130,11 +130,11 @@ type Reference struct {
 
 // Author kinds (D4 messages.author_kind).
 const (
-	AuthorBoss      = "boss"
-	AuthorLeader    = "leader"
-	AuthorNiuma     = "niuma"
-	AuthorSecretary = "secretary"
-	AuthorSystem    = "system"
+	AuthorBoss   = "boss"
+	AuthorLeader = "leader"
+	AuthorNiuma  = "niuma"
+	AuthorCoS    = "cos"
+	AuthorSystem = "system"
 )
 
 // Card projection kinds / statuses (CR-004: cards are derived from messages,
@@ -166,15 +166,15 @@ const (
 	DecisionRejected = "rejected"
 )
 
-// Requirement statuses (D4 requirements.status).
+// Issue statuses (D4 issues.status).
 const (
-	RequirementDraft     = "draft"
-	RequirementOpen      = "open"
-	RequirementAccepting = "accepting"
-	RequirementAccepted  = "accepted"
-	RequirementRejected  = "rejected"
-	RequirementClosed    = "closed"
-	RequirementCancelled = "cancelled"
+	IssueDraft     = "draft"
+	IssueOpen      = "open"
+	IssueAccepting = "accepting"
+	IssueAccepted  = "accepted"
+	IssueRejected  = "rejected"
+	IssueClosed    = "closed"
+	IssueCancelled = "cancelled"
 )
 
 // Task statuses (D4 tasks.status).
@@ -386,13 +386,13 @@ type LastTurn struct {
 
 // Room is one room (D4 rooms).
 type Room struct {
-	ID            string `json:"id"`
-	Kind          string `json:"kind"`
-	Title         string `json:"title"`
-	RequirementID string `json:"requirementId,omitempty"`
-	Status        string `json:"status"`
-	CreatedAt     string `json:"createdAt"`
-	ClosedAt      string `json:"closedAt,omitempty"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Title     string `json:"title"`
+	IssueID   string `json:"issueId,omitempty"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"createdAt"`
+	ClosedAt  string `json:"closedAt,omitempty"`
 }
 
 // RoomMember is one room membership (D4 room_members).
@@ -446,14 +446,14 @@ type Card struct {
 	ProjectID      string   `json:"projectId,omitempty"`
 
 	// acceptance fields
-	RequirementID  string   `json:"requirementId,omitempty"`
-	RequirementIDs []string `json:"requirementIds,omitempty"`
-	Summary        string   `json:"summary,omitempty"`
-	HowVerified    string   `json:"howVerified,omitempty"`
-	Evidence       []string `json:"evidence,omitempty"`
-	KnownLimits    string   `json:"knownLimits,omitempty"`
-	Branch         string   `json:"branch,omitempty"`
-	Round          int      `json:"round,omitempty"`
+	IssueID     string   `json:"issueId,omitempty"`
+	IssueIDs    []string `json:"issueIds,omitempty"`
+	Summary     string   `json:"summary,omitempty"`
+	HowVerified string   `json:"howVerified,omitempty"`
+	Evidence    []string `json:"evidence,omitempty"`
+	KnownLimits string   `json:"knownLimits,omitempty"`
+	Branch      string   `json:"branch,omitempty"`
+	Round       int      `json:"round,omitempty"`
 	// Note carries the Boss note / reject reason of an acceptance result card.
 	Note string `json:"note,omitempty"`
 }
@@ -621,8 +621,8 @@ type Project struct {
 	ArchivedAt    string `json:"archivedAt,omitempty"`
 }
 
-// Requirement is a work requirement (D4 requirements).
-type Requirement struct {
+// Issue is a work issue (D4 issues).
+type Issue struct {
 	ID           string `json:"id"`
 	ProjectID    string `json:"projectId"`
 	Title        string `json:"title"`
@@ -651,24 +651,24 @@ type Requirement struct {
 
 // Task is a work task (D4 tasks).
 type Task struct {
-	ID            string `json:"id"`
-	RequirementID string `json:"requirementId"`
-	Title         string `json:"title"`
-	Description   string `json:"description"`
-	Status        string `json:"status"`
-	OwnerAgentID  string `json:"ownerAgentId,omitempty"`
-	Branch        string `json:"branch"`
-	MRURL         string `json:"mrUrl"`
-	DependsOn     string `json:"dependsOn"`
-	CreatedAt     string `json:"createdAt"`
-	UpdatedAt     string `json:"updatedAt"`
+	ID           string `json:"id"`
+	IssueID      string `json:"issueId"`
+	Title        string `json:"title"`
+	Description  string `json:"description"`
+	Status       string `json:"status"`
+	OwnerAgentID string `json:"ownerAgentId,omitempty"`
+	Branch       string `json:"branch"`
+	MRURL        string `json:"mrUrl"`
+	DependsOn    string `json:"dependsOn"`
+	CreatedAt    string `json:"createdAt"`
+	UpdatedAt    string `json:"updatedAt"`
 
 	// Derived task-truth projection (read model; never persisted). Filled by
 	// the application layer on task reads; raw store rows carry zero values.
 	//   ownerAgentStatus  owner agent runtime status (none|missing|<status>)
 	//   ownerRunnable     owner exists and can receive work
 	//   unowned           no owner is assigned
-	//   awaitingAcceptance  backlog task under an accepting requirement
+	//   awaitingAcceptance  backlog task under an accepting issue
 	//                     (delivered work awaiting the Boss decision)
 	//   stale / staleReasons  stored state no longer reflects real work; an
 	//                     explicit audited reconcile or reassignment is needed.
@@ -682,28 +682,28 @@ type Task struct {
 
 // Acceptance is one acceptance round (D4 acceptances; id = card message id).
 type Acceptance struct {
-	ID            string `json:"id"`
-	RequirementID string `json:"requirementId"`
-	// RequirementIDs is the full n:1 link list (primary first); legacy rows
-	// leave it empty and AllRequirementIDs falls back to RequirementID.
-	RequirementIDs []string `json:"requirementIds,omitempty"`
-	LeaderID       string   `json:"leaderId"`
-	RoomID         string   `json:"roomId"`
-	Summary        string   `json:"summary"`
-	Branch         string   `json:"branch"`
-	Evidence       string   `json:"evidence"`
-	Round          int      `json:"round"`
-	Status         string   `json:"status"`
-	CreatedAt      string   `json:"createdAt"`
-	ResolvedAt     string   `json:"resolvedAt,omitempty"`
+	ID      string `json:"id"`
+	IssueID string `json:"issueId"`
+	// IssueIDs is the full n:1 link list (primary first); legacy rows
+	// leave it empty and AllIssueIDs falls back to IssueID.
+	IssueIDs   []string `json:"issueIds,omitempty"`
+	LeaderID   string   `json:"leaderId"`
+	RoomID     string   `json:"roomId"`
+	Summary    string   `json:"summary"`
+	Branch     string   `json:"branch"`
+	Evidence   string   `json:"evidence"`
+	Round      int      `json:"round"`
+	Status     string   `json:"status"`
+	CreatedAt  string   `json:"createdAt"`
+	ResolvedAt string   `json:"resolvedAt,omitempty"`
 }
 
-// AllRequirementIDs returns the deduped n:1 link list, falling back to the
-// primary RequirementID for legacy rows.
-func (a Acceptance) AllRequirementIDs() []string {
-	out := make([]string, 0, len(a.RequirementIDs)+1)
+// AllIssueIDs returns the deduped n:1 link list, falling back to the
+// primary IssueID for legacy rows.
+func (a Acceptance) AllIssueIDs() []string {
+	out := make([]string, 0, len(a.IssueIDs)+1)
 	seen := map[string]bool{}
-	for _, raw := range append([]string{a.RequirementID}, a.RequirementIDs...) {
+	for _, raw := range append([]string{a.IssueID}, a.IssueIDs...) {
 		id := strings.TrimSpace(raw)
 		if id == "" || seen[id] {
 			continue
@@ -723,15 +723,15 @@ type AcceptanceList struct {
 }
 
 // AcceptanceListItem is one Boss-facing acceptance queue row. It joins the
-// acceptance row with its requirement, project, leader/room state and parsed
+// acceptance row with its issue, project, leader/room state and parsed
 // evidence; Flags are derived heuristics (documented in boss-usage.md).
 type AcceptanceListItem struct {
 	ID                  string   `json:"id"`
-	RequirementID       string   `json:"requirementId"`
-	RequirementIDs      []string `json:"requirementIds,omitempty"`
-	RequirementTitle    string   `json:"requirementTitle"`
-	RequirementTitles   []string `json:"requirementTitles,omitempty"`
-	RequirementStatus   string   `json:"requirementStatus"`
+	IssueID             string   `json:"issueId"`
+	IssueIDs            []string `json:"issueIds,omitempty"`
+	IssueTitle          string   `json:"issueTitle"`
+	IssueTitles         []string `json:"issueTitles,omitempty"`
+	IssueStatus         string   `json:"issueStatus"`
 	ProjectID           string   `json:"projectId"`
 	ProjectName         string   `json:"projectName"`
 	Round               int      `json:"round"`
@@ -782,11 +782,11 @@ type AcceptanceApproveInput struct {
 // false on an idempotent replay (already in the requested state); Message is
 // present when this outcome wrote a decision message (reject).
 type AcceptanceOutcomeResult struct {
-	Acceptance  Acceptance  `json:"acceptance"`
-	Requirement Requirement `json:"requirement"`
-	Room        *Room       `json:"room,omitempty"`
-	Message     *Message    `json:"message,omitempty"`
-	Changed     bool        `json:"changed"`
+	Acceptance Acceptance `json:"acceptance"`
+	Issue      Issue      `json:"issue"`
+	Room       *Room      `json:"room,omitempty"`
+	Message    *Message   `json:"message,omitempty"`
+	Changed    bool       `json:"changed"`
 }
 
 // AcceptanceAudit is one audit_log row exposed for an acceptance
@@ -1044,12 +1044,12 @@ type MetaOutput struct {
 	Runtimes        RuntimeDetection  `json:"runtimes"`
 	Obs             ObsMeta           `json:"obs"`
 	// OnboardingCompleted is the derived first-run flag: config
-	// [onboarding].completed && the secretary exists (M7).
+	// [onboarding].completed && the cos exists (M7).
 	OnboardingCompleted bool `json:"onboardingCompleted"`
-	// NeedsSecretary marks an existing instance whose onboarding was completed
-	// before M7 but has no secretary yet: the frontend must NOT send it back to
-	// /setup; instead C/E offer the one-time create-secretary entry.
-	NeedsSecretary bool `json:"needsSecretary,omitempty"`
+	// NeedsCoS marks an existing instance whose onboarding was completed
+	// before M7 but has no cos yet: the frontend must NOT send it back to
+	// /setup; instead C/E offer the one-time create-cos entry.
+	NeedsCoS bool `json:"needsCoS,omitempty"`
 	// DshDefaults is a first-run form prefill hint only (M6.3b F11): it mirrors
 	// the Hub host's DSH CLI default model/provider so the UI can prefill empty
 	// inputs. It is NEVER applied as an execution default — the node resolves
@@ -1067,7 +1067,7 @@ type PromptDefaults struct {
 	PlatformIntro           string `json:"platformIntro"`
 	CollaborationWorkflow   string `json:"collaborationWorkflow"`
 	HardRules               string `json:"hardRules"`
-	DefaultSecretaryPersona string `json:"defaultSecretaryPersona"`
+	DefaultCoSPersona       string `json:"defaultCoSPersona"`
 	DefaultNiumaPersona     string `json:"defaultNiumaPersona"`
 	DefaultLeaderTemplateID string `json:"defaultLeaderTemplateId"`
 	PromptVersion           string `json:"promptVersion"`
@@ -1086,53 +1086,53 @@ type DshDefaults struct {
 
 // AcceptanceSubmitInput is the acceptance_submit tool arguments (D3 §2.4).
 type AcceptanceSubmitInput struct {
-	RequirementID  string   `json:"requirementId"`
-	RequirementIDs []string `json:"requirementIds,omitempty"`
-	Branch         string   `json:"branch,omitempty"`
-	Summary        string   `json:"summary"`
-	HowVerified    string   `json:"howVerified,omitempty"`
-	Evidence       []string `json:"evidence,omitempty"`
-	KnownLimits    string   `json:"knownLimits,omitempty"`
+	IssueID     string   `json:"issueId"`
+	IssueIDs    []string `json:"issueIds,omitempty"`
+	Branch      string   `json:"branch,omitempty"`
+	Summary     string   `json:"summary"`
+	HowVerified string   `json:"howVerified,omitempty"`
+	Evidence    []string `json:"evidence,omitempty"`
+	KnownLimits string   `json:"knownLimits,omitempty"`
 }
 
 // ProjectDetail is GET /api/v1/projects/{id}.
 type ProjectDetail struct {
-	Project      Project       `json:"project"`
-	Requirements []Requirement `json:"requirements"`
+	Project Project `json:"project"`
+	Issues  []Issue `json:"issues"`
 }
 
-// RequirementDetail is GET /api/v1/requirements/{id}.
-type RequirementDetail struct {
-	Requirement Requirement `json:"requirement"`
-	Tasks       []Task      `json:"tasks"`
+// IssueDetail is GET /api/v1/issues/{id}.
+type IssueDetail struct {
+	Issue Issue  `json:"issue"`
+	Tasks []Task `json:"tasks"`
 }
 
-// RequirementOwnerOverrideInput is the Boss HTTP body for
-// POST /api/v1/requirements/{id}/owner. OwnerAgentID points at an active
+// IssueOwnerOverrideInput is the Boss HTTP body for
+// POST /api/v1/issues/{id}/owner. OwnerAgentID points at an active
 // (non-archived) leader; an explicit empty string releases ownership. The
 // pointer distinguishes an omitted field (bad arg) from an intentional release.
 // Reason and Scope are both required and recorded in the audit entry.
-type RequirementOwnerOverrideInput struct {
+type IssueOwnerOverrideInput struct {
 	OwnerAgentID *string `json:"ownerAgentId"`
 	Reason       string  `json:"reason"`
 	Scope        string  `json:"scope"`
 }
 
-// RequirementOwnerResult is the result of an ownership operation (MCP
-// requirement_owner or Boss POST /requirements/{id}/owner). Changed=false is
+// IssueOwnerResult is the result of an ownership operation (MCP
+// issue_owner or Boss POST /issues/{id}/owner). Changed=false is
 // an idempotent no-op (the requested owner was already current), with no
 // updated_at write and no audit row.
-type RequirementOwnerResult struct {
-	Requirement          Requirement `json:"requirement"`
-	PreviousOwnerAgentID string      `json:"previousOwnerAgentId"`
-	Changed              bool        `json:"changed"`
-	Action               string      `json:"action"`
+type IssueOwnerResult struct {
+	Issue                Issue  `json:"issue"`
+	PreviousOwnerAgentID string `json:"previousOwnerAgentId"`
+	Changed              bool   `json:"changed"`
+	Action               string `json:"action"`
 }
 
-// RequirementOwnerAudit is one ownership audit_log row exposed to the Boss
-// (GET /api/v1/requirements/{id}/owner/audits). Detail carries
+// IssueOwnerAudit is one ownership audit_log row exposed to the Boss
+// (GET /api/v1/issues/{id}/owner/audits). Detail carries
 // from/to/fromOwnerStatus/reason/scope/override/in-flight context.
-type RequirementOwnerAudit struct {
+type IssueOwnerAudit struct {
 	ID          int64           `json:"id"`
 	ActorID     string          `json:"actorId"`
 	Action      string          `json:"action"`
@@ -1205,32 +1205,32 @@ type BoardWarning struct {
 	Message       string `json:"message"`
 }
 
-// Board is GET /api/v1/boards/{requirementId} and board_read.
+// Board is GET /api/v1/boards/{issueId} and board_read.
 type Board struct {
-	RequirementID string         `json:"requirementId"`
-	ReadOnly      bool           `json:"readOnly"`
-	Pages         []BoardPage    `json:"pages"`
-	Warnings      []BoardWarning `json:"warnings"`
+	IssueID  string         `json:"issueId"`
+	ReadOnly bool           `json:"readOnly"`
+	Pages    []BoardPage    `json:"pages"`
+	Warnings []BoardWarning `json:"warnings"`
 }
 
 // Meeting is one global meeting lifecycle record (M7 D4 §9.4).
 type Meeting struct {
-	ID            string `json:"id"`
-	RoomID        string `json:"roomId,omitempty"`
-	Title         string `json:"title"`
-	Agenda        string `json:"agenda,omitempty"`
-	CreatedBy     string `json:"createdBy"`
-	ProjectID     string `json:"projectId,omitempty"`
-	RequirementID string `json:"requirementId,omitempty"`
-	Status        string `json:"status"`
-	CreatedAt     string `json:"createdAt"`
-	ConfirmedAt   string `json:"confirmedAt,omitempty"`
-	ConfirmedBy   string `json:"confirmedBy,omitempty"`
-	ClosedAt      string `json:"closedAt,omitempty"`
-	ClosedBy      string `json:"closedBy,omitempty"`
-	Minutes       string `json:"minutes,omitempty"`
-	Decisions     string `json:"decisions,omitempty"`
-	Unresolved    string `json:"unresolved,omitempty"`
+	ID          string `json:"id"`
+	RoomID      string `json:"roomId,omitempty"`
+	Title       string `json:"title"`
+	Agenda      string `json:"agenda,omitempty"`
+	CreatedBy   string `json:"createdBy"`
+	ProjectID   string `json:"projectId,omitempty"`
+	IssueID     string `json:"issueId,omitempty"`
+	Status      string `json:"status"`
+	CreatedAt   string `json:"createdAt"`
+	ConfirmedAt string `json:"confirmedAt,omitempty"`
+	ConfirmedBy string `json:"confirmedBy,omitempty"`
+	ClosedAt    string `json:"closedAt,omitempty"`
+	ClosedBy    string `json:"closedBy,omitempty"`
+	Minutes     string `json:"minutes,omitempty"`
+	Decisions   string `json:"decisions,omitempty"`
+	Unresolved  string `json:"unresolved,omitempty"`
 	// Participants is a read projection (meeting_participants rows).
 	Participants []MeetingParticipant `json:"participants,omitempty"`
 }

@@ -14,9 +14,9 @@ import (
 
 // M7 knowledge free documents (D3 §13.6): six MCP tools over three roots:
 //   - agent   → knowledge/agents/<callerId>/ (own dir only, any agent)
-//   - boss    → knowledge/boss/ (read: boss|leader|secretary; write: leader|secretary)
+//   - boss    → knowledge/boss/ (read: boss|leader|cos; write: leader|cos)
 //   - project → projects/<projectId>/knowledge/ (same truth as kb_*; write
-//     leader|secretary, read any agent)
+//     leader|cos, read any agent)
 //
 // No FTS table is created for agent/boss roots (file traversal search); the
 // project root delegates search to the derived kb FTS index.
@@ -38,7 +38,7 @@ func registerKnowledgeDocsTools() {
 			"offsetLines":{"type":"integer","minimum":0},
 			"maxLines":{"type":"integer","minimum":1,"maximum":1000}
 		},"required":["root","path"],"additionalProperties":false}`, toolKnowledgeRead)
-	registerTool("knowledge_write", "写入自由知识文档（≤256KB；相对路径；触发自动 git）。boss 根 leader/secretary 可写；project 根 leader/secretary 可写。", `{
+	registerTool("knowledge_write", "写入自由知识文档（≤256KB；相对路径；触发自动 git）。boss 根 leader/cos 可写；project 根 leader/cos 可写。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
@@ -53,7 +53,7 @@ func registerKnowledgeDocsTools() {
 			"path":{"type":"string","description":"相对 root 的路径"},
 			"content":{"type":"string"}
 		},"required":["root","path","content"],"additionalProperties":false}`, toolKnowledgeAppend)
-	registerTool("knowledge_delete", "删除自由知识文档（boss 根 leader/secretary 可删；project 根 leader/secretary）。", `{
+	registerTool("knowledge_delete", "删除自由知识文档（boss 根 leader/cos 可删；project 根 leader/cos）。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
@@ -96,7 +96,7 @@ func (a *App) knowledgeDocRoot(ctx context.Context, root, projectID string) (fil
 }
 
 // knowledgeRootAllowed enforces the D3 §13.6 permission matrix for one root.
-// M9: the boss root is writable by leaders as well as the secretary.
+// M9: the boss root is writable by leaders as well as the cos.
 func knowledgeRootAllowed(actor shared.Agent, root string, write bool) *shared.Error {
 	switch root {
 	case "agent":
@@ -106,13 +106,13 @@ func knowledgeRootAllowed(actor shared.Agent, root string, write bool) *shared.E
 		if actor.Role == shared.RoleNiuma {
 			return shared.NewError(shared.CodeKnowledgeRootForbidden, "niuma cannot access the boss knowledge root")
 		}
-		if write && actor.Role != shared.RoleLeader && actor.Role != shared.RoleSecretary {
-			return shared.NewError(shared.CodeKnowledgeRootForbidden, "only leaders and the secretary can write or delete the boss knowledge root")
+		if write && actor.Role != shared.RoleLeader && actor.Role != shared.RoleCoS {
+			return shared.NewError(shared.CodeKnowledgeRootForbidden, "only leaders and the cos can write or delete the boss knowledge root")
 		}
 		return nil
 	case "project":
-		if write && actor.Role != shared.RoleLeader && actor.Role != shared.RoleSecretary {
-			return shared.NewError(shared.CodeKnowledgeRootForbidden, "only leaders and the secretary can write or delete project knowledge")
+		if write && actor.Role != shared.RoleLeader && actor.Role != shared.RoleCoS {
+			return shared.NewError(shared.CodeKnowledgeRootForbidden, "only leaders and the cos can write or delete project knowledge")
 		}
 		return nil
 	}

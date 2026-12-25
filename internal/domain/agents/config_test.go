@@ -52,7 +52,7 @@ func TestEffectiveNiumaDoesNotInheritSkills(t *testing.T) {
 }
 
 // TestPersonaSeedsAndDefaults pins the embedded M9 content contract: five
-// builtin persona seeds (3 leader + secretary/niuma defaults), the default
+// builtin persona seeds (3 leader + cos/niuma defaults), the default
 // leader template id, and fixed L0 / hard-rule exports.
 func TestPersonaSeedsAndDefaults(t *testing.T) {
 	seeds := PersonaSeeds()
@@ -72,7 +72,7 @@ func TestPersonaSeedsAndDefaults(t *testing.T) {
 		}
 		byID[s.ID] = s
 	}
-	for _, id := range []string{"leader-design-veteran", "leader-eng-pragmatic", "leader-product-delivery", "secretary-default", "niuma-default"} {
+	for _, id := range []string{"leader-design-veteran", "leader-eng-pragmatic", "leader-product-delivery", "cos-default", "niuma-default"} {
 		if _, ok := byID[id]; !ok {
 			t.Fatalf("missing builtin seed %q", id)
 		}
@@ -86,8 +86,8 @@ func TestPersonaSeedsAndDefaults(t *testing.T) {
 		t.Fatalf("leader default flags wrong: design=%v eng=%v product=%v",
 			byID["leader-design-veteran"].Default, byID["leader-eng-pragmatic"].Default, byID["leader-product-delivery"].Default)
 	}
-	if byID["secretary-default"].Role != shared.RoleSecretary || !byID["secretary-default"].Default {
-		t.Fatalf("secretary-default seed = %+v", byID["secretary-default"])
+	if byID["cos-default"].Role != shared.RoleCoS || !byID["cos-default"].Default {
+		t.Fatalf("cos-default seed = %+v", byID["cos-default"])
 	}
 	if byID["niuma-default"].Role != shared.RoleNiuma || !byID["niuma-default"].Default {
 		t.Fatalf("niuma-default seed = %+v", byID["niuma-default"])
@@ -98,8 +98,8 @@ func TestPersonaSeedsAndDefaults(t *testing.T) {
 	if DefaultLeaderPersona() != byID["leader-design-veteran"].Body {
 		t.Fatalf("DefaultLeaderPersona does not match default seed body")
 	}
-	if DefaultSecretaryPersona() != byID["secretary-default"].Body {
-		t.Fatalf("DefaultSecretaryPersona does not match secretary seed body")
+	if DefaultCoSPersona() != byID["cos-default"].Body {
+		t.Fatalf("DefaultCoSPersona does not match cos seed body")
 	}
 	if DefaultNiumaPersona() != byID["niuma-default"].Body {
 		t.Fatalf("DefaultNiumaPersona does not match niuma seed body")
@@ -329,7 +329,7 @@ func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
 			t.Fatalf("builtin %q must start with a Goal sentence, got %q", id, first)
 		}
 	}
-	for _, retired := range []string{"boss-alignment", "team-roles", "secretary-duty", "git-workflow", "requirement-design", "boss-communication"} {
+	for _, retired := range []string{"boss-alignment", "team-roles", "cos-duty", "git-workflow", "issue-design", "boss-communication"} {
 		if _, content := SkillContent(retired); content != "" {
 			t.Fatalf("retired builtin %q is still embedded", retired)
 		}
@@ -363,7 +363,7 @@ func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
 		t.Fatalf("platform-model still claims the removed one-pending-boss-todo rule")
 	}
 	// task-framing is the approved frame candidate with the retired
-	// requirement-design platform rules merged in (goal/constraints/acceptance,
+	// issue-design platform rules merged in (goal/constraints/acceptance,
 	// independently verifiable tasks + depends_on, acceptance-only closure).
 	if title, content := SkillContent("task-framing"); title != "接任务先定框" {
 		t.Fatalf("task-framing title = %q, want 接任务先定框", title)
@@ -373,8 +373,8 @@ func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
 				t.Fatalf("task-framing body missing %q", want)
 			}
 		}
-		if strings.Contains(content, "requirement-design") {
-			t.Fatalf("task-framing must not refer to the retired requirement-design skill")
+		if strings.Contains(content, "issue-design") {
+			t.Fatalf("task-framing must not refer to the retired issue-design skill")
 		}
 	}
 	// project-playbook is the M10 builtin: doc text block verbatim (H1 + Goal +
@@ -391,7 +391,7 @@ func TestBuiltinSkillsM9ListAndGoal(t *testing.T) {
 }
 
 // TestPermissionModeDefaults pins the 2026-12-18 permission policy: leader and
-// niuma default to full tool access (the self-bootstrap blockers), secretary
+// niuma default to full tool access (the self-bootstrap blockers), cos
 // keeps the tighter workspace-write mode; an explicit config value wins.
 func TestPermissionModeDefaults(t *testing.T) {
 	if got := EffectiveLeader(Config{}).PermissionMode; got != "danger-full-access" {
@@ -403,23 +403,23 @@ func TestPermissionModeDefaults(t *testing.T) {
 	if got := EffectiveNiuma(Config{}, Config{}).PermissionMode; got != "danger-full-access" {
 		t.Fatalf("niuma default permissionMode = %q, want danger-full-access", got)
 	}
-	if got := platformDefaults(shared.RoleSecretary).PermissionMode; got != "workspace-write" {
-		t.Fatalf("secretary default permissionMode = %q, want workspace-write", got)
+	if got := platformDefaults(shared.RoleCoS).PermissionMode; got != "workspace-write" {
+		t.Fatalf("cos default permissionMode = %q, want workspace-write", got)
 	}
 	if err := Validate(Config{PermissionMode: "bogus"}); err == nil {
 		t.Fatalf("Validate accepted unknown permissionMode")
 	}
 }
 
-// TestPromptV8CollaborationGuidance pins prompt-v8: ack-first applies to
+// TestPromptV9CollaborationGuidance pins prompt-v9: ack-first applies to
 // leaders and niuma alike (receipt + own-words restatement + next step before
 // work; no_reply only for purely informational/unrelated messages; the Hub
 // working/thinking indicator is status only and never replaces the receipt);
 // the default Rollup is task-by-task status (an acceptance Rollup snapshot is
-// distinct); prompt-v7's room-member and requirement_owner rules stay intact.
-func TestPromptV8CollaborationGuidance(t *testing.T) {
-	if PromptVersion != "prompt-v8" {
-		t.Fatalf("PromptVersion = %q, want prompt-v8", PromptVersion)
+// distinct); prompt-v7's room-member and issue_owner rules stay intact.
+func TestPromptV9CollaborationGuidance(t *testing.T) {
+	if PromptVersion != "prompt-v9" {
+		t.Fatalf("PromptVersion = %q, want prompt-v9", PromptVersion)
 	}
 	wf := CollaborationWorkflow()
 	for _, want := range []string{
@@ -434,11 +434,11 @@ func TestPromptV8CollaborationGuidance(t *testing.T) {
 		"working/thinking indicator",
 		"is not a chat message, and does not replace your receipt",
 		"by default a Rollup is **task-by-task status**",
-		"one line per active task or requirement",
+		"one line per active task or issue",
 		"An acceptance Rollup for a frozen snapshot is a separate artifact",
 	} {
 		if !strings.Contains(wf, want) {
-			t.Fatalf("CollaborationWorkflow (prompt-v8) missing %q", want)
+			t.Fatalf("CollaborationWorkflow (prompt-v9) missing %q", want)
 		}
 	}
 	// The prompt-v7 room-member + ownership rules must not be weakened.
@@ -448,15 +448,15 @@ func TestPromptV8CollaborationGuidance(t *testing.T) {
 		"`currentRoomMembers`",
 		"`agentId`",
 		"A message concerning your role, work, or a handoff deserves a reply even without an `@`",
-		"`requirement_owner`",
+		"`issue_owner`",
 		"`claim`, `transfer`, `release`",
-		"`requirement_update` cannot change the owner",
-		"Never create a duplicate replacement requirement or cancel the original",
+		"`issue_update` cannot change the owner",
+		"Never create a duplicate replacement issue or cancel the original",
 		"in-flight",
 		"ask its owner or the boss",
 	} {
 		if !strings.Contains(wf, want) {
-			t.Fatalf("CollaborationWorkflow (prompt-v8) missing prompt-v7 rule %q", want)
+			t.Fatalf("CollaborationWorkflow (prompt-v9) missing prompt-v7 rule %q", want)
 		}
 	}
 	// The old conclusion/options-first Rollup definition conflicted with the
@@ -466,16 +466,16 @@ func TestPromptV8CollaborationGuidance(t *testing.T) {
 		"a leader's ongoing report to the boss — conclusion, options",
 	} {
 		if strings.Contains(wf, banned) {
-			t.Fatalf("CollaborationWorkflow (prompt-v8) still carries the old Rollup definition %q", banned)
+			t.Fatalf("CollaborationWorkflow (prompt-v9) still carries the old Rollup definition %q", banned)
 		}
 	}
 
-	// The fixed workflow is injected for every role (leader/secretary/niuma),
-	// so the reply-first + room/owner rules cover the secretary even though her
+	// The fixed workflow is injected for every role (leader/cos/niuma),
+	// so the reply-first + room/owner rules cover the cos even though her
 	// only default skill is managing-up.
-	for _, role := range []string{shared.RoleLeader, shared.RoleSecretary, shared.RoleNiuma} {
+	for _, role := range []string{shared.RoleLeader, shared.RoleCoS, shared.RoleNiuma} {
 		text := FinalInstructionsFor(Effective{Role: role}, SkillModeNative)
-		for _, want := range []string{wf, "Reply first, then work — for leaders and niuma alike.", "`room_members`", "`requirement_owner`", "currentRoomMembers", "task-by-task status"} {
+		for _, want := range []string{wf, "Reply first, then work — for leaders and niuma alike.", "`room_members`", "`issue_owner`", "currentRoomMembers", "task-by-task status"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("assembled prompt for role %s missing fixed workflow text %q", role, want)
 			}
@@ -498,8 +498,8 @@ func TestPromptV8CollaborationGuidance(t *testing.T) {
 		}},
 		{"platform-model", []string{
 			"`room_members`", "`currentRoomMembers`", "`agentId`", "`room_say`",
-			"`requirement_owner`", "`requirement_update`", "`claim`", "`transfer`", "`release`",
-			"in-flight", "重复替换需求", "`no_reply`", "leader 与 niuma 都一样", "working/thinking",
+			"`issue_owner`", "`issue_update`", "`claim`", "`transfer`", "`release`",
+			"in-flight", "重复替换 issue", "`no_reply`", "leader 与 niuma 都一样", "working/thinking",
 		}},
 		{"team-delivery", []string{"`room_members`", "`currentRoomMembers`", "`agentId`", "`room_say`", "`no_reply`", "Rollup 默认按任务状态", "先回执，再干活", "leader 同样适用", "working/thinking"}},
 		{"task-framing", []string{"`room_say`", "`no_reply`", "`room_members`", "`whoami`", "leaders and niuma alike", "review or acceptance feedback", "working/thinking indicator"}},
@@ -508,7 +508,7 @@ func TestPromptV8CollaborationGuidance(t *testing.T) {
 		_, content := SkillContent(tc.id)
 		for _, want := range tc.want {
 			if !strings.Contains(content, want) {
-				t.Fatalf("builtin %q missing prompt-v8 guidance %q", tc.id, want)
+				t.Fatalf("builtin %q missing prompt-v9 guidance %q", tc.id, want)
 			}
 		}
 	}

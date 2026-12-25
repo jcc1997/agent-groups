@@ -9,28 +9,28 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// ----- M7 management surface (B3): boss-level agent_* tools, secretary only -----
+// ----- M7 management surface (B3): boss-level agent_* tools, cos only -----
 //
 // These seven MCP tools mirror the boss HTTP /api/v1/agents control plane. Only
-// the global secretary may call them (the boss uses HTTP); leaders/niuma keep
+// the global cos may call them (the boss uses HTTP); leaders/niuma keep
 // their existing worker_* tools. The handlers reuse the same app use cases as
 // the HTTP API and only add: role enforcement, JSON argument shaping, compact
-// projections and audit attribution. The actor is the authenticated secretary
+// projections and audit attribution. The actor is the authenticated cos
 // id; delegated_by=boss is derived server-side (never trusted from the client).
 
 func registerAgentAdminTools() {
-	registerTool("agent_list", "列出 agent（leader/niuma；默认排除 secretary，可按 role/leaderId/status 过滤）。仅 secretary 可调用（boss 级管理面）。", `{
+	registerTool("agent_list", "列出 agent（leader/niuma；默认排除 cos，可按 role/leaderId/status 过滤）。仅 cos 可调用（boss 级管理面）。", `{
 		"type":"object","properties":{
-			"role":{"type":"string","enum":["leader","niuma","secretary"],"description":"可选：按角色过滤；省略时默认排除 secretary"},
+			"role":{"type":"string","enum":["leader","niuma","cos"],"description":"可选：按角色过滤；省略时默认排除 cos"},
 			"leaderId":{"type":"string","description":"可选：只列属于该 leader 的 niuma"},
 			"status":{"type":"string","description":"可选：按生命周期状态过滤（created|starting|idle|running|stalled|stopped|error|archived）"}
 		},"additionalProperties":false}`, toolAgentList)
 
-	registerTool("agent_get", "读取一个 agent 的详情（身份/状态/配置/生效配置/当前 site/room）。仅 secretary 可调用。", `{
+	registerTool("agent_get", "读取一个 agent 的详情（身份/状态/配置/生效配置/当前 site/room）。仅 cos 可调用。", `{
 		"type":"object","properties":{"agentId":{"type":"string","description":"agent id"}},
 		"required":["agentId"],"additionalProperties":false}`, toolAgentGet)
 
-	registerTool("agent_create", "创建 leader 或 niuma（role=leader|niuma，默认 leader；禁止创建 secretary）。仅 secretary 可调用。返回 agent 与一次性 token；niuma 会立即启动并返回 roomId，leader 创建后需 agent_start。", `{
+	registerTool("agent_create", "创建 leader 或 niuma（role=leader|niuma，默认 leader；禁止创建 cos）。仅 cos 可调用。返回 agent 与一次性 token；niuma 会立即启动并返回 roomId，leader 创建后需 agent_start。", `{
 		"type":"object","properties":{
 			"role":{"type":"string","enum":["leader","niuma"],"description":"leader（默认）或 niuma"},
 			"name":{"type":"string","description":"显示名（可选；缺省按生成的 slug 展示）"},
@@ -52,7 +52,7 @@ func registerAgentAdminTools() {
 			"config":{"type":"object","description":"额外 agent 配置 merge patch（permissions/prompts 等）"}
 		},"additionalProperties":false}`, toolAgentCreate)
 
-	registerTool("agent_update", "修改 agent 配置（name/runtime/model/provider/prompt/skills/roleTemplate/language/permissions/nodeId 等 merge patch；不能改 role）。仅 secretary 可调用。", `{
+	registerTool("agent_update", "修改 agent 配置（name/runtime/model/provider/prompt/skills/roleTemplate/language/permissions/nodeId 等 merge patch；不能改 role）。仅 cos 可调用。", `{
 		"type":"object","properties":{
 			"agentId":{"type":"string","description":"要修改的 agentId"},
 			"name":{"type":"string"},"runtime":{"type":"string"},"model":{"type":"string"},"provider":{"type":"string"},
@@ -62,31 +62,31 @@ func registerAgentAdminTools() {
 			"patch":{"type":"object","description":"可选：显式包裹的 config merge-patch（也可直接把字段平铺在参数里）"}
 		},"required":["agentId"],"additionalProperties":true}`, toolAgentUpdate)
 
-	registerTool("agent_start", "启动一个 agent（幂等；已运行则直接返回）。仅 secretary 可调用。", `{
+	registerTool("agent_start", "启动一个 agent（幂等；已运行则直接返回）。仅 cos 可调用。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentStart)
 
-	registerTool("agent_stop", "停止一个 agent。仅 secretary 可调用。", `{
+	registerTool("agent_stop", "停止一个 agent。仅 cos 可调用。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentStop)
 
-	registerTool("agent_delete", "软归档一个 agent（停止运行时 + 吊销 token + status=archived，保留历史）。不能删除 secretary。仅 secretary 可调用。", `{
+	registerTool("agent_delete", "软归档一个 agent（停止运行时 + 吊销 token + status=archived，保留历史）。不能删除 cos。仅 cos 可调用。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentDelete)
 
-	registerTool("delivery_requeue", "手动重投一条 failed 投递行（保留原 id/seq/message_ids，重置重试预算）并交由自动排水发送。仅 secretary 可调用；目标 agent 必须可运行、消息存在、房间是当前 site。", `{
+	registerTool("delivery_requeue", "手动重投一条 failed 投递行（保留原 id/seq/message_ids，重置重试预算）并交由自动排水发送。仅 cos 可调用；目标 agent 必须可运行、消息存在、房间是当前 site。", `{
 		"type":"object","properties":{
 			"deliveryId":{"type":"string","description":"要重投的 delivery id"},
 			"reason":{"type":"string","description":"可选：重投原因（写入审计）"}
 		},"required":["deliveryId"],"additionalProperties":false}`, toolDeliveryRequeue)
 }
 
-// loadSecretaryActor resolves the caller and enforces the secretary-only rule
+// loadCoSActor resolves the caller and enforces the cos-only rule
 // shared by the agent_* and settings_* management tools.
-func loadSecretaryActor(ctx context.Context, a *App, agentID string) (shared.Agent, error) {
+func loadCoSActor(ctx context.Context, a *App, agentID string) (shared.Agent, error) {
 	agent, err := loadAgent(ctx, a, agentID)
 	if err != nil {
 		return shared.Agent{}, err
 	}
-	if agent.Role != shared.RoleSecretary {
-		return shared.Agent{}, shared.ForbiddenTool("agent_* / settings_* tools are only allowed for the secretary").
+	if agent.Role != shared.RoleCoS {
+		return shared.Agent{}, shared.ForbiddenTool("agent_* / settings_* tools are only allowed for the cos").
 			WithHint("the boss uses the HTTP API; leaders/niuma keep their existing tools")
 	}
 	return agent, nil
@@ -157,7 +157,7 @@ func adminAgentDetailView(detail shared.AgentDetail) map[string]any {
 }
 
 func toolAgentList(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	if _, err := loadSecretaryActor(ctx, a, agentID); err != nil {
+	if _, err := loadCoSActor(ctx, a, agentID); err != nil {
 		return nil, err
 	}
 	var args struct {
@@ -170,9 +170,9 @@ func toolAgentList(ctx context.Context, a *App, agentID string, raw json.RawMess
 	}
 	role := strings.TrimSpace(args.Role)
 	switch role {
-	case "", shared.RoleLeader, shared.RoleNiuma, shared.RoleSecretary:
+	case "", shared.RoleLeader, shared.RoleNiuma, shared.RoleCoS:
 	default:
-		return nil, shared.BadArg("role must be leader|niuma|secretary")
+		return nil, shared.BadArg("role must be leader|niuma|cos")
 	}
 	list, err := a.ListAgentsFiltered(ctx, strings.TrimSpace(args.LeaderID), role)
 	if err != nil {
@@ -190,7 +190,7 @@ func toolAgentList(ctx context.Context, a *App, agentID string, raw json.RawMess
 }
 
 func toolAgentGet(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	if _, err := loadSecretaryActor(ctx, a, agentID); err != nil {
+	if _, err := loadCoSActor(ctx, a, agentID); err != nil {
 		return nil, err
 	}
 	var args struct {
@@ -211,7 +211,7 @@ func toolAgentGet(ctx context.Context, a *App, agentID string, raw json.RawMessa
 }
 
 func toolAgentCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	actor, err := loadSecretaryActor(ctx, a, agentID)
+	actor, err := loadCoSActor(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -247,11 +247,11 @@ func toolAgentCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 	projectID := firstNonEmpty(strings.TrimSpace(args.ProjectID), strings.TrimSpace(args.DefaultProjectID))
 
 	switch role {
-	case shared.RoleSecretary:
-		// The secretary is a singleton created only through POST /api/v1/secretary.
-		return nil, shared.NewError(shared.CodeSecretaryExists,
-			"secretary is a singleton and cannot be created through agent_create").
-			WithHint("use POST /api/v1/secretary (onboarding step 06); agent_create only supports leader|niuma")
+	case shared.RoleCoS:
+		// The cos is a singleton created only through POST /api/v1/cos.
+		return nil, shared.NewError(shared.CodeCoSExists,
+			"cos is a singleton and cannot be created through agent_create").
+			WithHint("use POST /api/v1/cos (onboarding step 06); agent_create only supports leader|niuma")
 	case shared.RoleLeader:
 		in := shared.CreateAgentInput{
 			Name: strings.TrimSpace(args.Name), Slug: strings.TrimSpace(args.Slug),
@@ -298,7 +298,7 @@ func toolAgentCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		}
 		// CreateNiuma records the domain audit (worker.spawn); also record the
 		// admin-surface action so every agent_create has a consistent audit row
-		// (actor=secretary, delegated_by=boss derived server-side).
+		// (actor=cos, delegated_by=boss derived server-side).
 		_ = a.auditWith(ctx, a.store, actor.ID, "agent.create", created.Agent.ID, "", "", map[string]any{
 			"role": shared.RoleNiuma, "leaderId": leaderID, "runtime": created.Agent.Runtime,
 			"nodeId": created.Agent.NodeID, "roomId": created.RoomID,
@@ -321,7 +321,7 @@ func toolAgentCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 }
 
 func toolAgentUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	actor, err := loadSecretaryActor(ctx, a, agentID)
+	actor, err := loadCoSActor(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -369,7 +369,7 @@ func toolAgentUpdate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		return nil, cerr
 	}
 	// The config change itself is recorded in agent_config_audits (changedBy=
-	// secretary); add the audit_log row for the admin-surface action.
+	// cos); add the audit_log row for the admin-surface action.
 	_ = a.auditWith(ctx, a.store, actor.ID, "agent.update", target, "", "", map[string]any{
 		"fields": adminSortedKeys(args),
 	})
@@ -377,7 +377,7 @@ func toolAgentUpdate(ctx context.Context, a *App, agentID string, raw json.RawMe
 }
 
 func toolAgentStart(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	actor, err := loadSecretaryActor(ctx, a, agentID)
+	actor, err := loadCoSActor(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +403,7 @@ func toolAgentStart(ctx context.Context, a *App, agentID string, raw json.RawMes
 }
 
 func toolAgentStop(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	actor, err := loadSecretaryActor(ctx, a, agentID)
+	actor, err := loadCoSActor(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -429,7 +429,7 @@ func toolAgentStop(ctx context.Context, a *App, agentID string, raw json.RawMess
 }
 
 func toolAgentDelete(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	actor, err := loadSecretaryActor(ctx, a, agentID)
+	actor, err := loadCoSActor(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -443,9 +443,9 @@ func toolAgentDelete(ctx context.Context, a *App, agentID string, raw json.RawMe
 	if target == "" {
 		return nil, shared.BadArg("agentId is required")
 	}
-	// DeleteAgent refuses the secretary (SECRETARY_UNDELETABLE), soft-archives
+	// DeleteAgent refuses the cos (COS_UNDELETABLE), soft-archives
 	// every other agent (stop + revoke token + status=archived) and writes the
-	// audit row actor=secretary, delegated_by=boss.
+	// audit row actor=cos, delegated_by=boss.
 	agent, serr := a.DeleteAgent(ctx, actor.ID, target)
 	if serr != nil {
 		return nil, serr
@@ -455,7 +455,7 @@ func toolAgentDelete(ctx context.Context, a *App, agentID string, raw json.RawMe
 }
 
 func toolDeliveryRequeue(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	actor, err := loadSecretaryActor(ctx, a, agentID)
+	actor, err := loadCoSActor(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}

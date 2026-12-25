@@ -35,7 +35,7 @@ func newOwnerFixture(t *testing.T) *ownerFixture {
 	a, _, _ := env.createLeader("Leader A")
 	b, _, _ := env.createLeader("Leader B")
 	c, _, _ := env.createLeader("Leader C")
-	sec, _ := env.seedSecretary()
+	sec, _ := env.seedCoS()
 	projData, toolErr := env.callTool(a, "project_create", map[string]any{"name": "owner-lifecycle", "description": "owner lifecycle tests"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
@@ -51,45 +51,45 @@ func newOwnerFixture(t *testing.T) *ownerFixture {
 
 func (f *ownerFixture) createOwned(actor, title string) string {
 	f.t.Helper()
-	data, toolErr := f.env.callTool(actor, "requirement_create", map[string]any{
+	data, toolErr := f.env.callTool(actor, "issue_create", map[string]any{
 		"projectId": f.projectID, "title": title, "goal": "goal-" + title, "acceptance": "accept-" + title,
 	})
 	if toolErr != nil {
-		f.t.Fatalf("requirement_create(%s): %v", title, toolErr)
+		f.t.Fatalf("issue_create(%s): %v", title, toolErr)
 	}
 	m := data.(map[string]any)
 	if m["ownerAgentId"] != actor {
-		f.t.Fatalf("requirement_create(%s) owner = %v, want %s", title, m["ownerAgentId"], actor)
+		f.t.Fatalf("issue_create(%s) owner = %v, want %s", title, m["ownerAgentId"], actor)
 	}
 	if m["ownerStatus"] != "active" {
-		f.t.Fatalf("requirement_create(%s) ownerStatus = %v, want active", title, m["ownerStatus"])
+		f.t.Fatalf("issue_create(%s) ownerStatus = %v, want active", title, m["ownerStatus"])
 	}
 	if m["ownerName"] != f.env.agent(actor).Name {
-		f.t.Fatalf("requirement_create(%s) ownerName = %v, want %s", title, m["ownerName"], f.env.agent(actor).Name)
+		f.t.Fatalf("issue_create(%s) ownerName = %v, want %s", title, m["ownerName"], f.env.agent(actor).Name)
 	}
 	return m["id"].(string)
 }
 
-func (f *ownerFixture) createBySecretary(title, owner string) string {
+func (f *ownerFixture) createByCoS(title, owner string) string {
 	f.t.Helper()
 	args := map[string]any{"projectId": f.projectID, "title": title, "goal": "goal-" + title}
 	if owner != "" {
 		args["ownerAgentId"] = owner
 	}
-	data, toolErr := f.env.callTool(f.sec, "requirement_create", args)
+	data, toolErr := f.env.callTool(f.sec, "issue_create", args)
 	if toolErr != nil {
-		f.t.Fatalf("secretary requirement_create(%s): %v", title, toolErr)
+		f.t.Fatalf("cos issue_create(%s): %v", title, toolErr)
 	}
 	m := data.(map[string]any)
 	if m["ownerAgentId"] != owner {
-		f.t.Fatalf("secretary requirement_create(%s) owner = %v, want %q", title, m["ownerAgentId"], owner)
+		f.t.Fatalf("cos issue_create(%s) owner = %v, want %q", title, m["ownerAgentId"], owner)
 	}
 	wantStatus := "none"
 	if owner != "" {
 		wantStatus = "active"
 	}
 	if m["ownerStatus"] != wantStatus {
-		f.t.Fatalf("secretary requirement_create(%s) ownerStatus = %v, want %s", title, m["ownerStatus"], wantStatus)
+		f.t.Fatalf("cos issue_create(%s) ownerStatus = %v, want %s", title, m["ownerStatus"], wantStatus)
 	}
 	return m["id"].(string)
 }
@@ -97,7 +97,7 @@ func (f *ownerFixture) createBySecretary(title, owner string) string {
 func (f *ownerFixture) createTask(actor, reqID, title string) string {
 	f.t.Helper()
 	data, toolErr := f.env.callTool(actor, "task_create", map[string]any{
-		"requirementId": reqID, "title": title, "branch": "feat/owner-lifecycle",
+		"issueId": reqID, "title": title, "branch": "feat/owner-lifecycle",
 	})
 	if toolErr != nil {
 		f.t.Fatalf("task_create(%s): %v", title, toolErr)
@@ -123,18 +123,18 @@ func (f *ownerFixture) inProgressTask(actor, reqID, title string) string {
 
 func (f *ownerFixture) readReq(actor, reqID string) map[string]any {
 	f.t.Helper()
-	data, toolErr := f.env.callTool(actor, "requirement_read", map[string]any{"requirementId": reqID})
+	data, toolErr := f.env.callTool(actor, "issue_read", map[string]any{"issueId": reqID})
 	if toolErr != nil {
-		f.t.Fatalf("requirement_read(%s): %v", reqID, toolErr)
+		f.t.Fatalf("issue_read(%s): %v", reqID, toolErr)
 	}
-	return data.(map[string]any)["requirement"].(map[string]any)
+	return data.(map[string]any)["issue"].(map[string]any)
 }
 
-func (f *ownerFixture) stored(reqID string) shared.Requirement {
+func (f *ownerFixture) stored(reqID string) shared.Issue {
 	f.t.Helper()
-	req, found, err := f.env.store.GetRequirement(f.ctx, reqID)
+	req, found, err := f.env.store.GetIssue(f.ctx, reqID)
 	if err != nil || !found {
-		f.t.Fatalf("stored requirement %s: found=%v err=%v", reqID, found, err)
+		f.t.Fatalf("stored issue %s: found=%v err=%v", reqID, found, err)
 	}
 	return req
 }
@@ -142,24 +142,24 @@ func (f *ownerFixture) stored(reqID string) shared.Requirement {
 func (f *ownerFixture) touchOld(reqID string) string {
 	f.t.Helper()
 	old := "2000-01-01T00:00:00Z"
-	if _, err := f.env.db.Exec(`UPDATE requirements SET updated_at = ? WHERE id = ?`, old, reqID); err != nil {
+	if _, err := f.env.db.Exec(`UPDATE issues SET updated_at = ? WHERE id = ?`, old, reqID); err != nil {
 		f.t.Fatalf("reset updated_at: %v", err)
 	}
 	return old
 }
 
-// owner calls the requirement_owner MCP tool. Empty ownerAgentID is omitted
+// owner calls the issue_owner MCP tool. Empty ownerAgentID is omitted
 // from the arguments (claim defaults to the leader; release takes none).
 func (f *ownerFixture) owner(actorID, reqID, action, owner, reason string) (map[string]any, *shared.Error) {
 	f.t.Helper()
-	args := map[string]any{"requirementId": reqID, "action": action}
+	args := map[string]any{"issueId": reqID, "action": action}
 	if owner != "" {
 		args["ownerAgentId"] = owner
 	}
 	if reason != "" {
 		args["reason"] = reason
 	}
-	data, toolErr := f.env.callTool(actorID, "requirement_owner", args)
+	data, toolErr := f.env.callTool(actorID, "issue_owner", args)
 	if toolErr != nil {
 		return nil, toolErr
 	}
@@ -174,8 +174,8 @@ type ownerAuditRow struct {
 	Detail      map[string]any
 }
 
-// audits returns the ownership audit rows for one requirement in insertion
-// order. Unrelated audit actions (e.g. requirement.create / task.*) are
+// audits returns the ownership audit rows for one issue in insertion
+// order. Unrelated audit actions (e.g. issue.create / task.*) are
 // excluded because they target other rows or are not ownership changes.
 func (f *ownerFixture) audits(reqID string) []ownerAuditRow {
 	f.t.Helper()
@@ -183,7 +183,7 @@ func (f *ownerFixture) audits(reqID string) []ownerAuditRow {
 		`SELECT actor_id, action, COALESCE(delegated_by, ''), detail, created_at
 		   FROM audit_log
 		  WHERE target = ?
-		    AND action IN ('requirement.claim', 'requirement.transfer', 'requirement.release', 'requirement.owner.override')
+		    AND action IN ('issue.claim', 'issue.transfer', 'issue.release', 'issue.owner.override')
 		  ORDER BY id ASC`, reqID)
 	if err != nil {
 		f.t.Fatalf("query ownership audits: %v", err)
@@ -335,7 +335,7 @@ func requireOwnerProtectedError(t *testing.T, err *shared.Error, reqID, ownerID,
 	if strings.Contains(err.Message, "owner agent is currently running") {
 		t.Fatalf("protected message wrongly uses ownerRunning as an in-flight reason: %q", err.Message)
 	}
-	overridePath := "/api/v1/requirements/" + reqID + "/owner"
+	overridePath := "/api/v1/issues/" + reqID + "/owner"
 	if !strings.Contains(err.Hint, "Boss") || !strings.Contains(err.Hint, overridePath) || !strings.Contains(err.Hint, "scope") {
 		t.Fatalf("protected hint lacks Boss override path/scope: %q", err.Hint)
 	}
@@ -381,25 +381,25 @@ func ownerDetailStrings(t *testing.T, v any) []string {
 	return out
 }
 
-// TestRequirementOwnerProjection covers the read projection on requirement
-// detail/list surfaces (MCP requirement_read/project_read and Boss read APIs)
+// TestIssueOwnerProjection covers the read projection on issue
+// detail/list surfaces (MCP issue_read/project_read and Boss read APIs)
 // for every owner state and both in-flight sources.
-func TestRequirementOwnerProjection(t *testing.T) {
+func TestIssueOwnerProjection(t *testing.T) {
 	f := newOwnerFixture(t)
 
 	reqIdle := f.createOwned(f.leaderA, "active-idle")
 	assertOwnerProjection(t, f.readReq(f.leaderA, reqIdle), "active", f.nameA, false, false, 0, nil)
 
-	// requirement_update result carries the same projection.
-	updated, toolErr := f.env.callTool(f.leaderA, "requirement_update", map[string]any{
-		"requirementId": reqIdle, "title": "active-idle-renamed",
+	// issue_update result carries the same projection.
+	updated, toolErr := f.env.callTool(f.leaderA, "issue_update", map[string]any{
+		"issueId": reqIdle, "title": "active-idle-renamed",
 	})
 	if toolErr != nil {
-		t.Fatalf("requirement_update: %v", toolErr)
+		t.Fatalf("issue_update: %v", toolErr)
 	}
 	assertOwnerProjection(t, updated.(map[string]any), "active", f.nameA, false, false, 0, nil)
 
-	// In-progress task makes the requirement in flight.
+	// In-progress task makes the issue in flight.
 	reqWork := f.createOwned(f.leaderA, "active-inprogress")
 	workTask := f.inProgressTask(f.leaderA, reqWork, "work in progress")
 	assertOwnerProjection(t, f.readReq(f.leaderA, reqWork), "active", f.nameA, false, true, 1, []string{workTask})
@@ -416,26 +416,26 @@ func TestRequirementOwnerProjection(t *testing.T) {
 	assertOwnerProjection(t, f.readReq(f.leaderA, reqWork), "active", f.nameA, true, true, 1, []string{workTask})
 
 	// Boss list/detail and project_read/project detail carry the projection.
-	list, err := f.env.app.BossRequirements(f.ctx, f.projectID)
+	list, err := f.env.app.BossIssues(f.ctx, f.projectID)
 	if err != nil {
-		t.Fatalf("BossRequirements: %v", err)
+		t.Fatalf("BossIssues: %v", err)
 	}
-	byID := map[string]shared.Requirement{}
+	byID := map[string]shared.Issue{}
 	for _, req := range list {
 		byID[req.ID] = req
 	}
 	if got := byID[reqRunning]; got.OwnerStatus != "active" || got.OwnerName != f.nameA || !got.OwnerRunning || got.InFlight || got.InFlightTaskCount != 0 {
-		t.Fatalf("BossRequirements projection for running owner = %+v", got)
+		t.Fatalf("BossIssues projection for running owner = %+v", got)
 	}
 	if got := byID[reqWork]; got.OwnerStatus != "active" || !got.InFlight || got.InFlightTaskCount != 1 || !reflect.DeepEqual(got.InFlightTaskIDs, []string{workTask}) {
-		t.Fatalf("BossRequirements projection for in-progress task = %+v", got)
+		t.Fatalf("BossIssues projection for in-progress task = %+v", got)
 	}
 	projectDetail, err := f.env.app.BossProjectDetail(f.ctx, f.projectID)
 	if err != nil {
 		t.Fatalf("BossProjectDetail: %v", err)
 	}
-	var detailReq shared.Requirement
-	for _, req := range projectDetail.Requirements {
+	var detailReq shared.Issue
+	for _, req := range projectDetail.Issues {
 		if req.ID == reqWork {
 			detailReq = req
 		}
@@ -443,19 +443,19 @@ func TestRequirementOwnerProjection(t *testing.T) {
 	if detailReq.OwnerStatus != "active" || !detailReq.InFlight || detailReq.InFlightTaskCount != 1 {
 		t.Fatalf("BossProjectDetail projection = %+v", detailReq)
 	}
-	reqDetail, err := f.env.app.BossRequirementDetail(f.ctx, reqWork)
+	reqDetail, err := f.env.app.BossIssueDetail(f.ctx, reqWork)
 	if err != nil {
-		t.Fatalf("BossRequirementDetail: %v", err)
+		t.Fatalf("BossIssueDetail: %v", err)
 	}
-	if reqDetail.Requirement.OwnerStatus != "active" || !reqDetail.Requirement.InFlight || reqDetail.Requirement.InFlightTaskCount != 1 {
-		t.Fatalf("BossRequirementDetail projection = %+v", reqDetail.Requirement)
+	if reqDetail.Issue.OwnerStatus != "active" || !reqDetail.Issue.InFlight || reqDetail.Issue.InFlightTaskCount != 1 {
+		t.Fatalf("BossIssueDetail projection = %+v", reqDetail.Issue)
 	}
 	projRead, toolErr := f.env.callToolFull(f.leaderA, "project_read", map[string]any{"projectId": f.projectID})
 	if toolErr != nil {
 		t.Fatalf("project_read: %v", toolErr)
 	}
 	foundProjReq := false
-	for _, raw := range projRead.(map[string]any)["requirements"].([]any) {
+	for _, raw := range projRead.(map[string]any)["issues"].([]any) {
 		m := raw.(map[string]any)
 		if m["id"] == reqRunning {
 			foundProjReq = true
@@ -463,7 +463,7 @@ func TestRequirementOwnerProjection(t *testing.T) {
 		}
 	}
 	if !foundProjReq {
-		t.Fatalf("project_read missing requirement %s", reqRunning)
+		t.Fatalf("project_read missing issue %s", reqRunning)
 	}
 	if err := f.env.store.UpdateAgentStatus(f.ctx, f.leaderA, shared.AgentIdle, "sess-owner-a", nowString()); err != nil {
 		t.Fatalf("reset leader A idle: %v", err)
@@ -479,7 +479,7 @@ func TestRequirementOwnerProjection(t *testing.T) {
 
 	// Left owner: the owner agent record no longer exists (stale data).
 	reqLeft := f.createOwned(f.leaderB, "left-owner")
-	if _, err := f.env.db.Exec(`UPDATE requirements SET owner_agent_id = 'proud-james' WHERE id = ?`, reqLeft); err != nil {
+	if _, err := f.env.db.Exec(`UPDATE issues SET owner_agent_id = 'proud-james' WHERE id = ?`, reqLeft); err != nil {
 		t.Fatalf("simulate missing owner: %v", err)
 	}
 	leftRead := f.readReq(f.leaderA, reqLeft)
@@ -491,8 +491,8 @@ func TestRequirementOwnerProjection(t *testing.T) {
 	leftTask := f.inProgressTask(f.leaderA, reqLeft, "orphan work")
 	assertOwnerProjection(t, f.readReq(f.leaderA, reqLeft), "left", "", false, true, 1, []string{leftTask})
 
-	// Unowned (secretary-created, no ownerAgentId).
-	reqUnowned := f.createBySecretary("unowned", "")
+	// Unowned (cos-created, no ownerAgentId).
+	reqUnowned := f.createByCoS("unowned", "")
 	unownedRead := f.readReq(f.leaderA, reqUnowned)
 	assertOwnerProjection(t, unownedRead, "none", "", false, false, 0, nil)
 	if unownedRead["ownerAgentId"] != "" {
@@ -500,13 +500,13 @@ func TestRequirementOwnerProjection(t *testing.T) {
 	}
 }
 
-// TestRequirementNonLeaderOwnerTreatedAsLeftAndClaimable covers the `left`
+// TestIssueNonLeaderOwnerTreatedAsLeftAndClaimable covers the `left`
 // definition for an existing agent that is no longer a leader (for example an
-// old secretary/niuma owner left behind after role changes).
-func TestRequirementNonLeaderOwnerTreatedAsLeftAndClaimable(t *testing.T) {
+// old cos/niuma owner left behind after role changes).
+func TestIssueNonLeaderOwnerTreatedAsLeftAndClaimable(t *testing.T) {
 	f := newOwnerFixture(t)
 	req := f.createOwned(f.leaderB, "non-leader-owner")
-	if _, err := f.env.db.Exec(`UPDATE requirements SET owner_agent_id = ? WHERE id = ?`, f.sec, req); err != nil {
+	if _, err := f.env.db.Exec(`UPDATE issues SET owner_agent_id = ? WHERE id = ?`, f.sec, req); err != nil {
 		t.Fatalf("set non-leader owner: %v", err)
 	}
 	assertOwnerProjection(t, f.readReq(f.leaderA, req), "left", f.nameSec, false, false, 0, nil)
@@ -519,26 +519,26 @@ func TestRequirementNonLeaderOwnerTreatedAsLeftAndClaimable(t *testing.T) {
 	if res["changed"] != true || res["previousOwnerAgentId"] != f.sec {
 		t.Fatalf("claim from non-leader owner result = %v", res)
 	}
-	assertOwnerProjection(t, res["requirement"].(map[string]any), "active", f.nameA, false, false, 0, nil)
+	assertOwnerProjection(t, res["issue"].(map[string]any), "active", f.nameA, false, false, 0, nil)
 	if after := f.stored(req); after.OwnerAgentID != f.leaderA || after.UpdatedAt == old {
 		t.Fatalf("claim from non-leader owner stored = %+v", after)
 	}
 	audits := f.audits(req)
-	if len(audits) != 1 || audits[0].Action != "requirement.claim" || audits[0].Actor != f.leaderA ||
+	if len(audits) != 1 || audits[0].Action != "issue.claim" || audits[0].Actor != f.leaderA ||
 		audits[0].Detail["from"] != f.sec || audits[0].Detail["to"] != f.leaderA ||
 		audits[0].Detail["fromOwnerStatus"] != "left" {
 		t.Fatalf("claim from non-leader owner audit = %+v", audits)
 	}
 }
 
-// TestRequirementClaimLifecycle covers claim permissions for unowned, left,
+// TestIssueClaimLifecycle covers claim permissions for unowned, left,
 // archived and active-other owners, audit rows, updated_at, preservation, and
 // the in-flight guard.
-func TestRequirementClaimLifecycle(t *testing.T) {
+func TestIssueClaimLifecycle(t *testing.T) {
 	f := newOwnerFixture(t)
 
-	// --- unowned requirement with in-progress work: claimable by a leader ---
-	reqUnowned := f.createBySecretary("claim-unowned", "")
+	// --- unowned issue with in-progress work: claimable by a leader ---
+	reqUnowned := f.createByCoS("claim-unowned", "")
 	preTask := f.inProgressTask(f.leaderA, reqUnowned, "unowned work")
 	before := f.stored(reqUnowned)
 	old := f.touchOld(reqUnowned)
@@ -549,7 +549,7 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 	if res["changed"] != true || res["action"] != "claim" || res["previousOwnerAgentId"] != "" {
 		t.Fatalf("claim result = %v", res)
 	}
-	claimed := res["requirement"].(map[string]any)
+	claimed := res["issue"].(map[string]any)
 	if claimed["ownerAgentId"] != f.leaderA {
 		t.Fatalf("claimed ownerAgentId = %v, want %s", claimed["ownerAgentId"], f.leaderA)
 	}
@@ -571,7 +571,7 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 		t.Fatalf("claim audits = %d, want 1: %+v", len(audits), audits)
 	}
 	a := audits[0]
-	if a.Actor != f.leaderA || a.Action != "requirement.claim" || a.DelegatedBy != "" || a.CreatedAt == "" {
+	if a.Actor != f.leaderA || a.Action != "issue.claim" || a.DelegatedBy != "" || a.CreatedAt == "" {
 		t.Fatalf("claim audit row = %+v", a)
 	}
 	if a.Detail["from"] != "" || a.Detail["to"] != f.leaderA || a.Detail["fromOwnerStatus"] != "none" ||
@@ -595,39 +595,39 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 		_, toolErr := f.owner(f.leaderB, reqUnowned, tc.action, tc.target, "should be denied")
 		requireOwnerProtectedError(t, toolErr, reqUnowned, f.leaderA, f.nameA, tc.action, []string{preTask}, false)
 		if got := f.stored(reqUnowned); got.OwnerAgentID != f.leaderA || got.UpdatedAt != old {
-			t.Fatalf("%s on protected requirement changed state: %+v", tc.name, got)
+			t.Fatalf("%s on protected issue changed state: %+v", tc.name, got)
 		}
 		if got := len(f.audits(reqUnowned)); got != 1 {
-			t.Fatalf("%s on protected requirement wrote audit rows: %d", tc.name, got)
+			t.Fatalf("%s on protected issue wrote audit rows: %d", tc.name, got)
 		}
 	}
-	// Even the secretary is a non-Boss actor for an active in-flight owner.
+	// Even the cos is a non-Boss actor for an active in-flight owner.
 	old = f.touchOld(reqUnowned)
-	_, toolErr = f.owner(f.sec, reqUnowned, "claim", f.leaderC, "secretary should be denied")
+	_, toolErr = f.owner(f.sec, reqUnowned, "claim", f.leaderC, "cos should be denied")
 	requireOwnerProtectedError(t, toolErr, reqUnowned, f.leaderA, f.nameA, "claim", []string{preTask}, false)
 	if got := f.stored(reqUnowned); got.OwnerAgentID != f.leaderA || got.UpdatedAt != old {
-		t.Fatalf("secretary claim on protected requirement changed state: %+v", got)
+		t.Fatalf("cos claim on protected issue changed state: %+v", got)
 	}
 
 	// --- left owner (missing agent): claimable without Boss ---
 	reqLeft := f.createOwned(f.leaderB, "claim-left")
-	if _, err := f.env.db.Exec(`UPDATE requirements SET owner_agent_id = 'proud-james' WHERE id = ?`, reqLeft); err != nil {
+	if _, err := f.env.db.Exec(`UPDATE issues SET owner_agent_id = 'proud-james' WHERE id = ?`, reqLeft); err != nil {
 		t.Fatalf("simulate left owner: %v", err)
 	}
 	leftTask := f.inProgressTask(f.leaderA, reqLeft, "left-owner work")
 	old = f.touchOld(reqLeft)
 	res, toolErr = f.owner(f.leaderA, reqLeft, "claim", "", "stale owner left")
 	if toolErr != nil {
-		t.Fatalf("leader claim left-owner requirement: %v", toolErr)
+		t.Fatalf("leader claim left-owner issue: %v", toolErr)
 	}
 	if res["changed"] != true || res["previousOwnerAgentId"] != "proud-james" {
 		t.Fatalf("left claim result = %v", res)
 	}
-	assertOwnerProjection(t, res["requirement"].(map[string]any), "active", f.nameA, false, true, 1, []string{leftTask})
+	assertOwnerProjection(t, res["issue"].(map[string]any), "active", f.nameA, false, true, 1, []string{leftTask})
 	if after := f.stored(reqLeft); after.OwnerAgentID != f.leaderA || after.UpdatedAt == old {
 		t.Fatalf("left claim stored = %+v", after)
 	}
-	if audits := f.audits(reqLeft); len(audits) != 1 || audits[0].Action != "requirement.claim" ||
+	if audits := f.audits(reqLeft); len(audits) != 1 || audits[0].Action != "issue.claim" ||
 		audits[0].Detail["from"] != "proud-james" || audits[0].Detail["to"] != f.leaderA ||
 		audits[0].Detail["fromOwnerStatus"] != "left" || audits[0].Detail["inFlight"] != true {
 		t.Fatalf("left claim audit = %+v", f.audits(reqLeft))
@@ -642,51 +642,51 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 	old = f.touchOld(reqArch)
 	res, toolErr = f.owner(f.leaderB, reqArch, "claim", "", "stale owner archived")
 	if toolErr != nil {
-		t.Fatalf("leader claim archived-owner requirement: %v", toolErr)
+		t.Fatalf("leader claim archived-owner issue: %v", toolErr)
 	}
 	if res["changed"] != true || res["previousOwnerAgentId"] != f.leaderC {
 		t.Fatalf("archived claim result = %v", res)
 	}
-	assertOwnerProjection(t, res["requirement"].(map[string]any), "active", f.nameB, false, true, 1, []string{archTask})
+	assertOwnerProjection(t, res["issue"].(map[string]any), "active", f.nameB, false, true, 1, []string{archTask})
 	if after := f.stored(reqArch); after.OwnerAgentID != f.leaderB || after.UpdatedAt == old {
 		t.Fatalf("archived claim stored = %+v", after)
 	}
 	audits = f.audits(reqArch)
-	if len(audits) != 1 || audits[0].Action != "requirement.claim" || audits[0].Actor != f.leaderB ||
+	if len(audits) != 1 || audits[0].Action != "issue.claim" || audits[0].Actor != f.leaderB ||
 		audits[0].Detail["from"] != f.leaderC || audits[0].Detail["fromOwnerStatus"] != "archived" {
 		t.Fatalf("archived claim audit = %+v", audits)
 	}
 
-	// --- secretary can claim unowned/stale for an active leader ---
-	reqSec := f.createBySecretary("sec-claim", "")
+	// --- cos can claim unowned/stale for an active leader ---
+	reqSec := f.createByCoS("sec-claim", "")
 	old = f.touchOld(reqSec)
 	res, toolErr = f.owner(f.sec, reqSec, "claim", f.leaderA, "assign to leader A")
 	if toolErr != nil {
-		t.Fatalf("secretary claim unowned: %v", toolErr)
+		t.Fatalf("cos claim unowned: %v", toolErr)
 	}
 	if res["changed"] != true || res["action"] != "claim" || res["previousOwnerAgentId"] != "" {
-		t.Fatalf("secretary claim result = %v", res)
+		t.Fatalf("cos claim result = %v", res)
 	}
-	secClaimed := res["requirement"].(map[string]any)
+	secClaimed := res["issue"].(map[string]any)
 	if secClaimed["ownerAgentId"] != f.leaderA {
-		t.Fatalf("secretary claim owner = %v, want %s", secClaimed["ownerAgentId"], f.leaderA)
+		t.Fatalf("cos claim owner = %v, want %s", secClaimed["ownerAgentId"], f.leaderA)
 	}
 	assertOwnerProjection(t, secClaimed, "active", f.nameA, false, false, 0, nil)
 	audits = f.audits(reqSec)
-	if len(audits) != 1 || audits[0].Actor != f.sec || audits[0].Action != "requirement.claim" ||
-		audits[0].DelegatedBy != shared.BossMemberID || audits[0].Detail["actorRole"] != shared.RoleSecretary ||
+	if len(audits) != 1 || audits[0].Actor != f.sec || audits[0].Action != "issue.claim" ||
+		audits[0].DelegatedBy != shared.BossMemberID || audits[0].Detail["actorRole"] != shared.RoleCoS ||
 		audits[0].Detail["to"] != f.leaderA || audits[0].Detail["fromOwnerStatus"] != "none" {
-		t.Fatalf("secretary claim audit = %+v", audits)
+		t.Fatalf("cos claim audit = %+v", audits)
 	}
 	if after := f.stored(reqSec); after.OwnerAgentID != f.leaderA || after.UpdatedAt == old {
-		t.Fatalf("secretary claim stored = %+v", after)
+		t.Fatalf("cos claim stored = %+v", after)
 	}
 
 	// --- a leader may only claim for themselves ---
-	reqOther := f.createBySecretary("leader-claim-other", "")
+	reqOther := f.createByCoS("leader-claim-other", "")
 	old = f.touchOld(reqOther)
 	_, toolErr = f.owner(f.leaderA, reqOther, "claim", f.leaderB, "assign B")
-	requireOwnerErr(t, toolErr, shared.CodeForbidden, "leaders can only claim a requirement for themselves", "/api/v1/requirements/"+reqOther+"/owner")
+	requireOwnerErr(t, toolErr, shared.CodeForbidden, "leaders can only claim an issue for themselves", "/api/v1/issues/"+reqOther+"/owner")
 	if got := f.stored(reqOther); got.OwnerAgentID != "" || got.UpdatedAt != old {
 		t.Fatalf("leader claim-for-other changed state: %+v", got)
 	}
@@ -711,28 +711,28 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 	} {
 		reqActive := f.createOwned(f.leaderB, "active-idle-"+tc.name)
 		old = f.touchOld(reqActive)
-		cRes, cErr := f.owner(f.leaderA, reqActive, tc.action, tc.target, "change active non-in-flight requirement")
+		cRes, cErr := f.owner(f.leaderA, reqActive, tc.action, tc.target, "change active non-in-flight issue")
 		if cErr != nil {
-			t.Fatalf("leader %s on active non-in-flight requirement: %v", tc.name, cErr)
+			t.Fatalf("leader %s on active non-in-flight issue: %v", tc.name, cErr)
 		}
 		if cRes["changed"] != true || cRes["action"] != tc.action || cRes["previousOwnerAgentId"] != f.leaderB {
 			t.Fatalf("leader %s on active non-in-flight result = %v", tc.name, cRes)
 		}
-		if got := cRes["requirement"].(map[string]any)["ownerAgentId"]; got != tc.want {
+		if got := cRes["issue"].(map[string]any)["ownerAgentId"]; got != tc.want {
 			t.Fatalf("leader %s on active non-in-flight owner = %v, want %q", tc.name, got, tc.want)
 		}
 		if after := f.stored(reqActive); after.OwnerAgentID != tc.want || after.UpdatedAt == old {
 			t.Fatalf("leader %s on active non-in-flight stored = %+v", tc.name, after)
 		}
 		audits := f.audits(reqActive)
-		if len(audits) != 1 || audits[0].Actor != f.leaderA || audits[0].Action != "requirement."+tc.action ||
+		if len(audits) != 1 || audits[0].Actor != f.leaderA || audits[0].Action != "issue."+tc.action ||
 			audits[0].Detail["from"] != f.leaderB || audits[0].Detail["to"] != tc.want ||
 			audits[0].Detail["fromOwnerStatus"] != "active" || audits[0].Detail["inFlight"] != false {
 			t.Fatalf("leader %s on active non-in-flight audit = %+v", tc.name, audits)
 		}
 	}
 
-	// A leader transferring an active-other non-in-flight requirement to
+	// A leader transferring an active-other non-in-flight issue to
 	// themselves is allowed (target self).
 	reqSelfTransfer := f.createOwned(f.leaderB, "active-idle-self-transfer")
 	old = f.touchOld(reqSelfTransfer)
@@ -741,7 +741,7 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 		t.Fatalf("leader transfer active non-in-flight to self: %v", toolErr)
 	}
 	if res["changed"] != true || res["action"] != "transfer" ||
-		res["requirement"].(map[string]any)["ownerAgentId"] != f.leaderA {
+		res["issue"].(map[string]any)["ownerAgentId"] != f.leaderA {
 		t.Fatalf("leader transfer active non-in-flight to self result = %v", res)
 	}
 	if after := f.stored(reqSelfTransfer); after.OwnerAgentID != f.leaderA || after.UpdatedAt == old {
@@ -750,26 +750,26 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 
 	// --- unowned / stale (left) non-in-flight owners: leaders may now also
 	// transfer or release, not only claim. ---
-	reqUnownedMove := f.createBySecretary("unowned-leader-move", "")
+	reqUnownedMove := f.createByCoS("unowned-leader-move", "")
 	old = f.touchOld(reqUnownedMove)
 	res, toolErr = f.owner(f.leaderA, reqUnownedMove, "transfer", leaderD, "hand unowned work to D")
 	if toolErr != nil {
 		t.Fatalf("leader transfer unowned non-in-flight: %v", toolErr)
 	}
 	if res["changed"] != true || res["action"] != "transfer" ||
-		res["requirement"].(map[string]any)["ownerAgentId"] != leaderD ||
+		res["issue"].(map[string]any)["ownerAgentId"] != leaderD ||
 		res["previousOwnerAgentId"] != "" {
 		t.Fatalf("leader transfer unowned non-in-flight result = %v", res)
 	}
 	audits = f.audits(reqUnownedMove)
-	if len(audits) != 1 || audits[0].Actor != f.leaderA || audits[0].Action != "requirement.transfer" ||
+	if len(audits) != 1 || audits[0].Actor != f.leaderA || audits[0].Action != "issue.transfer" ||
 		audits[0].Detail["from"] != "" || audits[0].Detail["to"] != leaderD ||
 		audits[0].Detail["fromOwnerStatus"] != "none" {
 		t.Fatalf("leader transfer unowned non-in-flight audit = %+v", audits)
 	}
 
 	reqLeftMove := f.createOwned(f.leaderB, "left-leader-release")
-	if _, err := f.env.db.Exec(`UPDATE requirements SET owner_agent_id = 'proud-james' WHERE id = ?`, reqLeftMove); err != nil {
+	if _, err := f.env.db.Exec(`UPDATE issues SET owner_agent_id = 'proud-james' WHERE id = ?`, reqLeftMove); err != nil {
 		t.Fatalf("simulate left owner: %v", err)
 	}
 	old = f.touchOld(reqLeftMove)
@@ -778,7 +778,7 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 		t.Fatalf("leader release left non-in-flight: %v", toolErr)
 	}
 	if res["changed"] != true || res["action"] != "release" ||
-		res["requirement"].(map[string]any)["ownerAgentId"] != "" ||
+		res["issue"].(map[string]any)["ownerAgentId"] != "" ||
 		res["previousOwnerAgentId"] != "proud-james" {
 		t.Fatalf("leader release left non-in-flight result = %v", res)
 	}
@@ -786,29 +786,29 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 		t.Fatalf("leader release left non-in-flight stored = %+v", after)
 	}
 
-	// --- the secretary may reassign an active non-in-flight requirement ---
+	// --- the cos may reassign an active non-in-flight issue ---
 	reqReassign := f.createOwned(f.leaderB, "active-idle-reassign")
 	old = f.touchOld(reqReassign)
 	res, toolErr = f.owner(f.sec, reqReassign, "claim", f.leaderA, "boss asked to rebalance")
 	if toolErr != nil {
-		t.Fatalf("secretary claim active non-in-flight: %v", toolErr)
+		t.Fatalf("cos claim active non-in-flight: %v", toolErr)
 	}
 	if res["changed"] != true || res["action"] != "claim" || res["previousOwnerAgentId"] != f.leaderB {
-		t.Fatalf("secretary reassign result = %v", res)
+		t.Fatalf("cos reassign result = %v", res)
 	}
-	reassigned := res["requirement"].(map[string]any)
+	reassigned := res["issue"].(map[string]any)
 	if reassigned["ownerAgentId"] != f.leaderA {
-		t.Fatalf("secretary reassign owner = %v, want %s", reassigned["ownerAgentId"], f.leaderA)
+		t.Fatalf("cos reassign owner = %v, want %s", reassigned["ownerAgentId"], f.leaderA)
 	}
 	assertOwnerProjection(t, reassigned, "active", f.nameA, false, false, 0, nil)
 	audits = f.audits(reqReassign)
-	if len(audits) != 1 || audits[0].Actor != f.sec || audits[0].Action != "requirement.claim" ||
+	if len(audits) != 1 || audits[0].Actor != f.sec || audits[0].Action != "issue.claim" ||
 		audits[0].Detail["from"] != f.leaderB || audits[0].Detail["to"] != f.leaderA ||
 		audits[0].Detail["fromOwnerStatus"] != "active" || audits[0].Detail["inFlight"] != false {
-		t.Fatalf("secretary reassign audit = %+v", audits)
+		t.Fatalf("cos reassign audit = %+v", audits)
 	}
 	if after := f.stored(reqReassign); after.OwnerAgentID != f.leaderA || after.UpdatedAt == old {
-		t.Fatalf("secretary reassign stored = %+v", after)
+		t.Fatalf("cos reassign stored = %+v", after)
 	}
 
 	// --- idempotent no-ops do not bump updated_at or write audits ---
@@ -827,7 +827,7 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 	if got := len(f.audits(reqNoop)); got != 0 {
 		t.Fatalf("owner claim no-op wrote audits: %d", got)
 	}
-	reqEmpty := f.createBySecretary("already-unowned", "")
+	reqEmpty := f.createByCoS("already-unowned", "")
 	old = f.touchOld(reqEmpty)
 	res, toolErr = f.owner(f.sec, reqEmpty, "release", "", "nothing to release")
 	if toolErr != nil {
@@ -843,8 +843,8 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 		t.Fatalf("release unowned no-op wrote audits: %d", got)
 	}
 
-	// --- owner releases own in-flight requirement; work is preserved and the
-	// now-unowned requirement is claimable even with in-flight tasks ---
+	// --- owner releases own in-flight issue; work is preserved and the
+	// now-unowned issue is claimable even with in-flight tasks ---
 	reqRelease := f.createOwned(f.leaderA, "owner-release")
 	ownTask := f.inProgressTask(f.leaderA, reqRelease, "own in-flight work")
 	old = f.touchOld(reqRelease)
@@ -855,7 +855,7 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 	if res["changed"] != true || res["action"] != "release" || res["previousOwnerAgentId"] != f.leaderA {
 		t.Fatalf("owner release result = %v", res)
 	}
-	released := res["requirement"].(map[string]any)
+	released := res["issue"].(map[string]any)
 	if released["ownerAgentId"] != "" {
 		t.Fatalf("released ownerAgentId = %v, want empty", released["ownerAgentId"])
 	}
@@ -867,7 +867,7 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 		t.Fatalf("release did not preserve in-progress task: %+v found=%v err=%v", task, found, err)
 	}
 	audits = f.audits(reqRelease)
-	if len(audits) != 1 || audits[0].Actor != f.leaderA || audits[0].Action != "requirement.release" ||
+	if len(audits) != 1 || audits[0].Actor != f.leaderA || audits[0].Action != "issue.release" ||
 		audits[0].Detail["from"] != f.leaderA || audits[0].Detail["to"] != "" ||
 		audits[0].Detail["fromOwnerStatus"] != "active" || audits[0].Detail["inFlight"] != true ||
 		audits[0].Detail["reason"] != "handing back to pool" {
@@ -875,22 +875,22 @@ func TestRequirementClaimLifecycle(t *testing.T) {
 	}
 	res, toolErr = f.owner(f.leaderB, reqRelease, "claim", "", "pick up released work")
 	if toolErr != nil {
-		t.Fatalf("claim released requirement: %v", toolErr)
+		t.Fatalf("claim released issue: %v", toolErr)
 	}
-	if res["previousOwnerAgentId"] != "" || res["requirement"].(map[string]any)["ownerAgentId"] != f.leaderB {
+	if res["previousOwnerAgentId"] != "" || res["issue"].(map[string]any)["ownerAgentId"] != f.leaderB {
 		t.Fatalf("claim after release result = %v", res)
 	}
 	audits = f.audits(reqRelease)
-	if len(audits) != 2 || audits[1].Action != "requirement.claim" || audits[1].Detail["from"] != "" ||
+	if len(audits) != 2 || audits[1].Action != "issue.claim" || audits[1].Detail["from"] != "" ||
 		audits[1].Detail["fromOwnerStatus"] != "none" || audits[1].Detail["to"] != f.leaderB {
 		t.Fatalf("claim-after-release audits = %+v", audits)
 	}
 }
 
-// TestRequirementTransferAndReleaseLifecycle covers transfer/release target
-// validation, secretary powers on non-in-flight requirements, and self
+// TestIssueTransferAndReleaseLifecycle covers transfer/release target
+// validation, cos powers on non-in-flight issues, and self
 // handover while in flight.
-func TestRequirementTransferAndReleaseLifecycle(t *testing.T) {
+func TestIssueTransferAndReleaseLifecycle(t *testing.T) {
 	f := newOwnerFixture(t)
 
 	req := f.createOwned(f.leaderA, "transfer-inflight")
@@ -898,12 +898,12 @@ func TestRequirementTransferAndReleaseLifecycle(t *testing.T) {
 	old := f.touchOld(req)
 	res, toolErr := f.owner(f.leaderA, req, "transfer", f.leaderC, "hand over to C")
 	if toolErr != nil {
-		t.Fatalf("owner transfer own in-flight requirement: %v", toolErr)
+		t.Fatalf("owner transfer own in-flight issue: %v", toolErr)
 	}
 	if res["changed"] != true || res["action"] != "transfer" || res["previousOwnerAgentId"] != f.leaderA {
 		t.Fatalf("transfer result = %v", res)
 	}
-	transferred := res["requirement"].(map[string]any)
+	transferred := res["issue"].(map[string]any)
 	if transferred["ownerAgentId"] != f.leaderC {
 		t.Fatalf("transferred owner = %v, want %s", transferred["ownerAgentId"], f.leaderC)
 	}
@@ -915,7 +915,7 @@ func TestRequirementTransferAndReleaseLifecycle(t *testing.T) {
 		t.Fatalf("transfer did not preserve task: %+v found=%v err=%v", taskAfter, found, err)
 	}
 	audits := f.audits(req)
-	if len(audits) != 1 || audits[0].Actor != f.leaderA || audits[0].Action != "requirement.transfer" ||
+	if len(audits) != 1 || audits[0].Actor != f.leaderA || audits[0].Action != "issue.transfer" ||
 		audits[0].Detail["from"] != f.leaderA || audits[0].Detail["to"] != f.leaderC ||
 		audits[0].Detail["fromOwnerStatus"] != "active" || audits[0].Detail["inFlight"] != true ||
 		audits[0].Detail["reason"] != "hand over to C" {
@@ -930,7 +930,7 @@ func TestRequirementTransferAndReleaseLifecycle(t *testing.T) {
 	if got := f.stored(req); got.OwnerAgentID != f.leaderC || got.UpdatedAt != old {
 		t.Fatalf("old owner release changed state: %+v", got)
 	}
-	_, toolErr = f.owner(f.sec, req, "release", "", "secretary release in-flight")
+	_, toolErr = f.owner(f.sec, req, "release", "", "cos release in-flight")
 	requireOwnerProtectedError(t, toolErr, req, f.leaderC, f.nameC, "release", []string{task}, false)
 
 	// --- target validation ---
@@ -968,16 +968,16 @@ func TestRequirementTransferAndReleaseLifecycle(t *testing.T) {
 		t.Fatalf("transfer-to-self wrote audits: %d", got)
 	}
 
-	// A non-owner leader may now take over an active, non-in-flight requirement
+	// A non-owner leader may now take over an active, non-in-flight issue
 	// even by transferring it to themselves (target self).
 	reqLeaderTakeover := f.createOwned(f.leaderA, "leader-takeover")
 	old = f.touchOld(reqLeaderTakeover)
-	res, toolErr = f.owner(f.leaderC, reqLeaderTakeover, "transfer", f.leaderC, "take idle requirement")
+	res, toolErr = f.owner(f.leaderC, reqLeaderTakeover, "transfer", f.leaderC, "take idle issue")
 	if toolErr != nil {
 		t.Fatalf("non-owner leader transfer of active non-in-flight: %v", toolErr)
 	}
 	if res["changed"] != true || res["action"] != "transfer" ||
-		res["requirement"].(map[string]any)["ownerAgentId"] != f.leaderC ||
+		res["issue"].(map[string]any)["ownerAgentId"] != f.leaderC ||
 		res["previousOwnerAgentId"] != f.leaderA {
 		t.Fatalf("non-owner leader transfer result = %v", res)
 	}
@@ -985,48 +985,48 @@ func TestRequirementTransferAndReleaseLifecycle(t *testing.T) {
 		t.Fatalf("non-owner leader transfer stored = %+v", after)
 	}
 
-	// Secretary may transfer an active non-in-flight requirement to another
+	// CoS may transfer an active non-in-flight issue to another
 	// active leader, and may release it.
 	old = f.touchOld(reqTarget)
 	res, toolErr = f.owner(f.sec, reqTarget, "transfer", f.leaderC, "rebalance workload")
 	if toolErr != nil {
-		t.Fatalf("secretary transfer active non-in-flight: %v", toolErr)
+		t.Fatalf("cos transfer active non-in-flight: %v", toolErr)
 	}
 	if res["changed"] != true || res["action"] != "transfer" || res["previousOwnerAgentId"] != f.leaderA ||
-		res["requirement"].(map[string]any)["ownerAgentId"] != f.leaderC {
-		t.Fatalf("secretary transfer result = %v", res)
+		res["issue"].(map[string]any)["ownerAgentId"] != f.leaderC {
+		t.Fatalf("cos transfer result = %v", res)
 	}
-	assertOwnerProjection(t, res["requirement"].(map[string]any), "active", f.nameC, false, false, 0, nil)
+	assertOwnerProjection(t, res["issue"].(map[string]any), "active", f.nameC, false, false, 0, nil)
 	audits = f.audits(reqTarget)
-	if len(audits) != 1 || audits[0].Actor != f.sec || audits[0].Action != "requirement.transfer" ||
+	if len(audits) != 1 || audits[0].Actor != f.sec || audits[0].Action != "issue.transfer" ||
 		audits[0].DelegatedBy != shared.BossMemberID || audits[0].Detail["from"] != f.leaderA ||
 		audits[0].Detail["to"] != f.leaderC || audits[0].Detail["inFlight"] != false {
-		t.Fatalf("secretary transfer audit = %+v", audits)
+		t.Fatalf("cos transfer audit = %+v", audits)
 	}
 	if after := f.stored(reqTarget); after.OwnerAgentID != f.leaderC || after.UpdatedAt == old {
-		t.Fatalf("secretary transfer stored = %+v", after)
+		t.Fatalf("cos transfer stored = %+v", after)
 	}
 	old = f.touchOld(reqTarget)
 	res, toolErr = f.owner(f.sec, reqTarget, "release", "", "return to pool")
 	if toolErr != nil {
-		t.Fatalf("secretary release active non-in-flight: %v", toolErr)
+		t.Fatalf("cos release active non-in-flight: %v", toolErr)
 	}
 	if res["changed"] != true || res["action"] != "release" || res["previousOwnerAgentId"] != f.leaderC ||
-		res["requirement"].(map[string]any)["ownerAgentId"] != "" {
-		t.Fatalf("secretary release result = %v", res)
+		res["issue"].(map[string]any)["ownerAgentId"] != "" {
+		t.Fatalf("cos release result = %v", res)
 	}
-	assertOwnerProjection(t, res["requirement"].(map[string]any), "none", "", false, false, 0, nil)
+	assertOwnerProjection(t, res["issue"].(map[string]any), "none", "", false, false, 0, nil)
 	audits = f.audits(reqTarget)
-	if len(audits) != 2 || audits[1].Actor != f.sec || audits[1].Action != "requirement.release" ||
+	if len(audits) != 2 || audits[1].Actor != f.sec || audits[1].Action != "issue.release" ||
 		audits[1].Detail["from"] != f.leaderC || audits[1].Detail["to"] != "" ||
 		audits[1].Detail["fromOwnerStatus"] != "active" {
-		t.Fatalf("secretary release audit = %+v", audits)
+		t.Fatalf("cos release audit = %+v", audits)
 	}
 	if after := f.stored(reqTarget); after.OwnerAgentID != "" || after.UpdatedAt == old {
-		t.Fatalf("secretary release stored = %+v", after)
+		t.Fatalf("cos release stored = %+v", after)
 	}
 
-	// Owner C may release their own in-flight requirement (req); tasks remain.
+	// Owner C may release their own in-flight issue (req); tasks remain.
 	old = f.touchOld(req)
 	res, toolErr = f.owner(f.leaderC, req, "release", "", "owner done")
 	if toolErr != nil {
@@ -1035,7 +1035,7 @@ func TestRequirementTransferAndReleaseLifecycle(t *testing.T) {
 	if res["changed"] != true || res["action"] != "release" || res["previousOwnerAgentId"] != f.leaderC {
 		t.Fatalf("owner release in-flight result = %v", res)
 	}
-	assertOwnerProjection(t, res["requirement"].(map[string]any), "none", "", false, true, 1, []string{task})
+	assertOwnerProjection(t, res["issue"].(map[string]any), "none", "", false, true, 1, []string{task})
 	if after := f.stored(req); after.OwnerAgentID != "" || after.UpdatedAt == old {
 		t.Fatalf("owner release in-flight stored = %+v", after)
 	}
@@ -1044,26 +1044,26 @@ func TestRequirementTransferAndReleaseLifecycle(t *testing.T) {
 	}
 }
 
-// TestRequirementOwnerArgumentValidation covers malformed MCP arguments.
-func TestRequirementOwnerArgumentValidation(t *testing.T) {
+// TestIssueOwnerArgumentValidation covers malformed MCP arguments.
+func TestIssueOwnerArgumentValidation(t *testing.T) {
 	f := newOwnerFixture(t)
 	req := f.createOwned(f.leaderA, "arg-validation")
 	old := f.touchOld(req)
 
 	call := func(args map[string]any) *shared.Error {
 		t.Helper()
-		_, toolErr := f.env.callTool(f.leaderA, "requirement_owner", args)
+		_, toolErr := f.env.callTool(f.leaderA, "issue_owner", args)
 		return toolErr
 	}
-	requireOwnerErr(t, call(map[string]any{"requirementId": req, "action": "steal"}), shared.CodeBadArg, "action must be claim, transfer, or release", "")
-	requireOwnerErr(t, call(map[string]any{"requirementId": req, "action": "transfer"}), shared.CodeBadArg, "ownerAgentId is required for transfer", "")
-	requireOwnerErr(t, call(map[string]any{"requirementId": req, "action": "release", "ownerAgentId": f.leaderB}), shared.CodeBadArg, "release takes no ownerAgentId", "")
-	requireOwnerErr(t, call(map[string]any{"requirementId": "", "action": "claim"}), shared.CodeBadArg, "requirementId is required", "")
-	requireOwnerErr(t, call(map[string]any{"requirementId": req, "action": "claim", "reason": strings.Repeat("x", 2001)}), shared.CodeBadArg, "reason is too long", "")
+	requireOwnerErr(t, call(map[string]any{"issueId": req, "action": "steal"}), shared.CodeBadArg, "action must be claim, transfer, or release", "")
+	requireOwnerErr(t, call(map[string]any{"issueId": req, "action": "transfer"}), shared.CodeBadArg, "ownerAgentId is required for transfer", "")
+	requireOwnerErr(t, call(map[string]any{"issueId": req, "action": "release", "ownerAgentId": f.leaderB}), shared.CodeBadArg, "release takes no ownerAgentId", "")
+	requireOwnerErr(t, call(map[string]any{"issueId": "", "action": "claim"}), shared.CodeBadArg, "issueId is required", "")
+	requireOwnerErr(t, call(map[string]any{"issueId": req, "action": "claim", "reason": strings.Repeat("x", 2001)}), shared.CodeBadArg, "reason is too long", "")
 	// niuma cannot use ownership tools.
 	worker, _, _ := f.env.spawnWorker(f.leaderA, map[string]any{"name": "Dev"})
-	_, toolErr := f.env.callTool(worker, "requirement_owner", map[string]any{"requirementId": req, "action": "claim"})
-	requireOwnerErr(t, toolErr, shared.CodeToolForbidden, "only allowed for leaders and the secretary", "")
+	_, toolErr := f.env.callTool(worker, "issue_owner", map[string]any{"issueId": req, "action": "claim"})
+	requireOwnerErr(t, toolErr, shared.CodeToolForbidden, "only allowed for leaders and the cos", "")
 	if got := f.stored(req); got.OwnerAgentID != f.leaderA || got.UpdatedAt != old {
 		t.Fatalf("invalid ownership args changed state: %+v", got)
 	}
@@ -1072,13 +1072,13 @@ func TestRequirementOwnerArgumentValidation(t *testing.T) {
 	}
 }
 
-// TestRequirementUpdateRejectsOwnerAgentId covers the guidance fix: an
-// ownership key passed to requirement_update must fail with BAD_ARG plus an
+// TestIssueUpdateRejectsOwnerAgentId covers the guidance fix: an
+// ownership key passed to issue_update must fail with BAD_ARG plus an
 // actionable hint (instead of being silently ignored). Nothing is written or
-// audited and normal requirement_update behavior is unchanged.
-func TestRequirementUpdateRejectsOwnerAgentId(t *testing.T) {
+// audited and normal issue_update behavior is unchanged.
+func TestIssueUpdateRejectsOwnerAgentId(t *testing.T) {
 	f := newOwnerFixture(t)
-	req := f.createOwned(f.leaderA, "requirement-update-owner-key")
+	req := f.createOwned(f.leaderA, "issue-update-owner-key")
 	old := f.touchOld(req)
 	auditTotal := func() int {
 		t.Helper()
@@ -1093,63 +1093,63 @@ func TestRequirementUpdateRejectsOwnerAgentId(t *testing.T) {
 		name string
 		args map[string]any
 	}{
-		{"camelCase string", map[string]any{"requirementId": req, "title": "should-not-apply", "ownerAgentId": f.leaderB}},
-		{"camelCase empty string", map[string]any{"requirementId": req, "ownerAgentId": ""}},
-		{"camelCase null", map[string]any{"requirementId": req, "ownerAgentId": nil}},
-		{"snake_case", map[string]any{"requirementId": req, "owner_agent_id": f.leaderB}},
-		{"upper case", map[string]any{"requirementId": req, "OWNERAGENTID": f.leaderB}},
-		{"mixed case", map[string]any{"requirementId": req, "OwnerAgentId": f.leaderB}},
-		{"mixed case snake", map[string]any{"requirementId": req, "Owner_Agent_Id": f.leaderB}},
+		{"camelCase string", map[string]any{"issueId": req, "title": "should-not-apply", "ownerAgentId": f.leaderB}},
+		{"camelCase empty string", map[string]any{"issueId": req, "ownerAgentId": ""}},
+		{"camelCase null", map[string]any{"issueId": req, "ownerAgentId": nil}},
+		{"snake_case", map[string]any{"issueId": req, "owner_agent_id": f.leaderB}},
+		{"upper case", map[string]any{"issueId": req, "OWNERAGENTID": f.leaderB}},
+		{"mixed case", map[string]any{"issueId": req, "OwnerAgentId": f.leaderB}},
+		{"mixed case snake", map[string]any{"issueId": req, "Owner_Agent_Id": f.leaderB}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, toolErr := f.env.callTool(f.leaderA, "requirement_update", tc.args)
-			requireOwnerErr(t, toolErr, shared.CodeBadArg, "requirement_owner", "requirement_owner")
+			_, toolErr := f.env.callTool(f.leaderA, "issue_update", tc.args)
+			requireOwnerErr(t, toolErr, shared.CodeBadArg, "issue_owner", "issue_owner")
 			if !strings.Contains(toolErr.Message, "claim|transfer|release") {
 				t.Fatalf("message lacks action hint: %q", toolErr.Message)
 			}
 			if !strings.Contains(toolErr.Hint, "claim|transfer|release") || !strings.Contains(toolErr.Hint, "Boss") ||
-				!strings.Contains(toolErr.Hint, "/api/v1/requirements/"+req+"/owner") {
+				!strings.Contains(toolErr.Hint, "/api/v1/issues/"+req+"/owner") {
 				t.Fatalf("hint is not actionable: %q", toolErr.Hint)
 			}
-			if got := f.stored(req); got.OwnerAgentID != f.leaderA || got.Title != "requirement-update-owner-key" || got.UpdatedAt != old {
-				t.Fatalf("rejected requirement_update changed state: %+v", got)
+			if got := f.stored(req); got.OwnerAgentID != f.leaderA || got.Title != "issue-update-owner-key" || got.UpdatedAt != old {
+				t.Fatalf("rejected issue_update changed state: %+v", got)
 			}
 			if got := auditTotal(); got != baseAudits {
-				t.Fatalf("rejected requirement_update wrote audits: %d -> %d", baseAudits, got)
+				t.Fatalf("rejected issue_update wrote audits: %d -> %d", baseAudits, got)
 			}
 		})
 	}
 
-	// The ownership key is rejected before requirementId/argument validation:
-	// a missing requirementId plus ownerAgentId still returns the ownership
-	// BAD_ARG (not a generic requirementId error) and changes nothing.
-	t.Run("ownerAgentId rejection precedes missing requirementId", func(t *testing.T) {
-		_, toolErr := f.env.callTool(f.leaderA, "requirement_update", map[string]any{
+	// The ownership key is rejected before issueId/argument validation:
+	// a missing issueId plus ownerAgentId still returns the ownership
+	// BAD_ARG (not a generic issueId error) and changes nothing.
+	t.Run("ownerAgentId rejection precedes missing issueId", func(t *testing.T) {
+		_, toolErr := f.env.callTool(f.leaderA, "issue_update", map[string]any{
 			"title": "no-id", "OWNERAGENTID": f.leaderB,
 		})
-		requireOwnerErr(t, toolErr, shared.CodeBadArg, "requirement_owner", "requirement_owner")
+		requireOwnerErr(t, toolErr, shared.CodeBadArg, "issue_owner", "issue_owner")
 		if !strings.Contains(toolErr.Message, "OWNERAGENTID") {
 			t.Fatalf("message should name the offending key: %q", toolErr.Message)
 		}
-		if !strings.Contains(toolErr.Hint, "POST /api/v1/requirements/{id}/owner") {
+		if !strings.Contains(toolErr.Hint, "POST /api/v1/issues/{id}/owner") {
 			t.Fatalf("missing-id hint should carry the {id} placeholder: %q", toolErr.Hint)
 		}
 		if got := auditTotal(); got != baseAudits {
-			t.Fatalf("missing-id rejected requirement_update wrote audits: %d -> %d", baseAudits, got)
+			t.Fatalf("missing-id rejected issue_update wrote audits: %d -> %d", baseAudits, got)
 		}
 	})
 
-	// Requirement fields not touching ownership still update normally.
-	updated, toolErr := f.env.callTool(f.leaderA, "requirement_update", map[string]any{
-		"requirementId": req, "title": "renamed-without-owner",
+	// Issue fields not touching ownership still update normally.
+	updated, toolErr := f.env.callTool(f.leaderA, "issue_update", map[string]any{
+		"issueId": req, "title": "renamed-without-owner",
 	})
 	if toolErr != nil {
-		t.Fatalf("normal requirement_update: %v", toolErr)
+		t.Fatalf("normal issue_update: %v", toolErr)
 	}
 	if got := updated.(map[string]any); got["title"] != "renamed-without-owner" || got["ownerAgentId"] != f.leaderA {
-		t.Fatalf("normal requirement_update result = %v", got)
+		t.Fatalf("normal issue_update result = %v", got)
 	}
 	if got := f.stored(req); got.UpdatedAt == old || got.Title != "renamed-without-owner" || got.OwnerAgentID != f.leaderA {
-		t.Fatalf("normal requirement_update stored = %+v", got)
+		t.Fatalf("normal issue_update stored = %+v", got)
 	}
 }

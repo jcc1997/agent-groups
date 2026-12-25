@@ -6,7 +6,7 @@ package runtime
 //
 //	AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime/ -run TestRealDriver -v
 //
-// Requirements: real `codex` / `claude` binaries with a logged-in CLI. The test
+// Issues: real `codex` / `claude` binaries with a logged-in CLI. The test
 // sends one minimal turn and asserts turn.end; it costs one cheap model call.
 
 import (

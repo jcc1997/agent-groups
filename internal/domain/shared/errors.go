@@ -39,11 +39,11 @@ const (
 	// before a delivery / after AGENT_NOT_RUNNING) does not get a node start ack.
 	CodeWakeTimeout = "WAKE_TIMEOUT"
 	CodeInternal    = "INTERNAL"
-	// M7 secretary / meeting / knowledge codes (D3 §13.7).
-	CodeSecretaryExists           = "SECRETARY_EXISTS"
-	CodeSecretaryNotCreated       = "SECRETARY_NOT_CREATED"
-	CodeSecretaryUndeletable      = "SECRETARY_UNDELETABLE"
-	CodeSecretaryRequired         = "SECRETARY_REQUIRED"
+	// M7 cos / meeting / knowledge codes (D3 §13.7).
+	CodeCoSExists                 = "COS_EXISTS"
+	CodeCoSNotCreated             = "COS_NOT_CREATED"
+	CodeCoSUndeletable            = "COS_UNDELETABLE"
+	CodeCoSRequired               = "COS_REQUIRED"
 	CodeMeetingStateConflict      = "MEETING_STATE_CONFLICT"
 	CodeMeetingParticipantInvalid = "MEETING_PARTICIPANT_INVALID"
 	CodeKnowledgePathInvalid      = "KNOWLEDGE_PATH_INVALID"
@@ -124,12 +124,12 @@ func HTTPStatus(code string) int {
 		return http.StatusBadRequest
 	case CodeUnauthorized, CodeTokenRevoked:
 		return http.StatusUnauthorized
-	case CodeForbidden, CodeToolForbidden, CodeToolNotFound, CodeSecretaryUndeletable, CodeKnowledgeRootForbidden:
+	case CodeForbidden, CodeToolForbidden, CodeToolNotFound, CodeCoSUndeletable, CodeKnowledgeRootForbidden:
 		return http.StatusForbidden
-	case CodeNotFound, CodeSecretaryNotCreated:
+	case CodeNotFound, CodeCoSNotCreated:
 		return http.StatusNotFound
 	case CodeConflict, CodeRoomClosed, CodeNotCaughtUp, CodeNodeImmutable, CodeAgentNotRunning,
-		CodeSecretaryExists, CodeSecretaryRequired, CodeMeetingStateConflict,
+		CodeCoSExists, CodeCoSRequired, CodeMeetingStateConflict,
 		CodeNodeVersionIncompatible, CodeNodeUpdateUnavailable:
 		return http.StatusConflict
 	case CodeAsyncBusy, CodeRateLimited:

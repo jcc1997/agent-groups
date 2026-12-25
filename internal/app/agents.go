@@ -15,18 +15,18 @@ import (
 )
 
 // CreateLeader creates a leader agent, its per-agent MCP token, its agent config,
-// its permanent leader room with boss (+ the secretary when it exists) and its
+// its permanent leader room with boss (+ the cos when it exists) and its
 // per-leader shared office room (M7). Returns the raw token once.
 func (a *App) CreateLeader(ctx context.Context, in shared.CreateAgentInput) (shared.CreateAgentResult, error) {
 	return a.CreateLeaderBy(ctx, shared.BossMemberID, in)
 }
 
 // CreateLeaderBy is CreateLeader with an explicit audit actor: "boss" for the
-// HTTP API, or the secretary id for the agent_create MCP tool. The actor only
+// HTTP API, or the cos id for the agent_create MCP tool. The actor only
 // affects audit attribution (delegated_by is derived server-side).
 func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.CreateAgentInput) (shared.CreateAgentResult, error) {
-	if in.Role == shared.RoleSecretary {
-		return shared.CreateAgentResult{}, shared.BadArg("role=secretary is not allowed; use POST /api/v1/secretary")
+	if in.Role == shared.RoleCoS {
+		return shared.CreateAgentResult{}, shared.BadArg("role=cos is not allowed; use POST /api/v1/cos")
 	}
 	if in.Role != "" && in.Role != shared.RoleLeader {
 		return shared.CreateAgentResult{}, shared.BadArg("role must be leader|niuma")
@@ -43,8 +43,8 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 		if !names.ValidSlug(agentID) {
 			return shared.CreateAgentResult{}, shared.BadArg("slug must match ^[a-z0-9]+(-[a-z0-9]+)*$")
 		}
-		if agentID == SecretaryAgentID {
-			return shared.CreateAgentResult{}, shared.BadArg("agent id 'secretary' is reserved for the secretary")
+		if agentID == CoSAgentID {
+			return shared.CreateAgentResult{}, shared.BadArg("agent id 'cos' is reserved for the cos")
 		}
 		if _, found, err := a.store.GetAgent(ctx, agentID); err != nil {
 			return shared.CreateAgentResult{}, internal(err)
@@ -76,7 +76,7 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 	}
 	roomID := id.New("room")
 	// M7: every leader owns one shared office room (leader + its niuma only;
-	// boss/secretary are never members). Niuma are added to it by CreateNiuma.
+	// boss/cos are never members). Niuma are added to it by CreateNiuma.
 	officeRoomID := id.New("room")
 	displayName := agentDisplayName(in.Name, agentID)
 	if len(displayName) > agents.NameMaxLen {
@@ -147,14 +147,14 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 		if err := q.CreateAgent(ctx, agent, string(cfgRaw)); err != nil {
 			return err
 		}
-		// M7: new leader rooms automatically include the secretary when it
-		// already exists (otherwise POST /secretary backfills later).
-		if sec, hasSec, serr := q.GetAgentByRole(ctx, shared.RoleSecretary); serr != nil {
+		// M7: new leader rooms automatically include the cos when it
+		// already exists (otherwise POST /cos backfills later).
+		if sec, hasSec, serr := q.GetAgentByRole(ctx, shared.RoleCoS); serr != nil {
 			return serr
 		} else if hasSec {
 			members = append(members, shared.RoomMember{
 				ID: id.New("mbr"), RoomID: roomID, AgentID: sec.ID,
-				Role: shared.RoleSecretary, DisplayName: sec.Name, JoinedAt: now,
+				Role: shared.RoleCoS, DisplayName: sec.Name, JoinedAt: now,
 			})
 		}
 		if err := q.CreateRoom(ctx, room, members); err != nil {
@@ -168,7 +168,7 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 		}
 		// M7 site: a new leader starts sited in its leader room; the boss gets
 		// an initial site row on the earliest room (leader room on legacy/no
-		// secretary instances; the secretary creation later resets both to the
+		// cos instances; the cos creation later resets both to the
 		// boss room).
 		if err := q.SetSite(ctx, agentID, roomID, now); err != nil {
 			return err
@@ -395,7 +395,7 @@ func (a *App) UpdateAgentConfig(ctx context.Context, agentID string, patch json.
 }
 
 // UpdateAgentConfigBy is UpdateAgentConfig with an explicit audit actor (boss
-// over HTTP, or the secretary via the agent_update MCP tool). When the runtime
+// over HTTP, or the cos via the agent_update MCP tool). When the runtime
 // changes the persisted session id is cleared so the next start opens a new
 // session (M7: 切 runtime 清 session).
 func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, patch json.RawMessage) (shared.AgentDetail, error) {
@@ -521,7 +521,7 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 			if err := q.UpdateAgentName(ctx, agentID, newName, now); err != nil {
 				return err
 			}
-			// Keep every room membership row in sync (the secretary is a member
+			// Keep every room membership row in sync (the cos is a member
 			// of many rooms: boss room, leader rooms, acceptance/meeting rooms).
 			if memberRooms, rerr := q.ListRoomsByAgent(ctx, agentID); rerr == nil {
 				for _, room := range memberRooms {

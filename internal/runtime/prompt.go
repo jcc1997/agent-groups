@@ -13,7 +13,7 @@ import (
 //
 // Ownership: the application layer (hub-backend) owns prompt composition. It
 // resolves the effective configuration (inheritance, role guidance, personal /
-// project / requirement notes, built-in skill texts, delivery-envelope guidance
+// project / issue notes, built-in skill texts, delivery-envelope guidance
 // from D3 §2.6 and the D2 §8.1 hard rule) and passes the FINAL instruction text
 // as AgentSpec.SystemPrompt. The runtime layer only injects that text into each
 // runtime and never re-composes or re-orders prompt layers.

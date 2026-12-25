@@ -11,10 +11,10 @@ import (
 
 // ----- ownership projection -----
 
-// describeRequirementOwner computes the derived ownership/in-flight snapshot
-// for one requirement, loading the owner agent (if any) and the tasks through
+// describeIssueOwner computes the derived ownership/in-flight snapshot
+// for one issue, loading the owner agent (if any) and the tasks through
 // q (the store or an open transaction).
-func (a *App) describeRequirementOwner(ctx context.Context, q ports.Queries, req shared.Requirement, tasks []shared.Task) (work.OwnerSnapshot, error) {
+func (a *App) describeIssueOwner(ctx context.Context, q ports.Queries, req shared.Issue, tasks []shared.Task) (work.OwnerSnapshot, error) {
 	var (
 		owner shared.Agent
 		found bool
@@ -30,20 +30,20 @@ func (a *App) describeRequirementOwner(ctx context.Context, q ports.Queries, req
 	return work.DescribeOwner(ownerID, owner, found, tasks), nil
 }
 
-// decorateRequirement fills the read projection for one requirement whose
+// decorateIssue fills the read projection for one issue whose
 // tasks are already loaded.
-func (a *App) decorateRequirement(ctx context.Context, q ports.Queries, req shared.Requirement, tasks []shared.Task) (shared.Requirement, error) {
-	snap, err := a.describeRequirementOwner(ctx, q, req, tasks)
+func (a *App) decorateIssue(ctx context.Context, q ports.Queries, req shared.Issue, tasks []shared.Task) (shared.Issue, error) {
+	snap, err := a.describeIssueOwner(ctx, q, req, tasks)
 	if err != nil {
-		return shared.Requirement{}, err
+		return shared.Issue{}, err
 	}
 	work.ApplyOwnerSnapshot(&req, snap)
 	return req, nil
 }
 
-// decorateRequirements fills the ownership + in-flight read projection for a
-// list of requirements (Boss list/detail, MCP project/requirement reads).
-func (a *App) decorateRequirements(ctx context.Context, q ports.Queries, reqs []shared.Requirement) ([]shared.Requirement, error) {
+// decorateIssues fills the ownership + in-flight read projection for a
+// list of issues (Boss list/detail, MCP project/issue reads).
+func (a *App) decorateIssues(ctx context.Context, q ports.Queries, reqs []shared.Issue) ([]shared.Issue, error) {
 	if len(reqs) == 0 {
 		return reqs, nil
 	}
@@ -55,7 +55,7 @@ func (a *App) decorateRequirements(ctx context.Context, q ports.Queries, reqs []
 	for _, ag := range agents {
 		byID[ag.ID] = ag
 	}
-	out := make([]shared.Requirement, len(reqs))
+	out := make([]shared.Issue, len(reqs))
 	for i, req := range reqs {
 		tasks, err := q.ListTasks(ctx, req.ID)
 		if err != nil {
@@ -70,28 +70,28 @@ func (a *App) decorateRequirements(ctx context.Context, q ports.Queries, reqs []
 	return out, nil
 }
 
-// decorateStoredRequirement loads the requirement's tasks and fills the
+// decorateStoredIssue loads the issue's tasks and fills the
 // ownership + in-flight read projection (used by create/update tool results).
-func (a *App) decorateStoredRequirement(ctx context.Context, req shared.Requirement) (shared.Requirement, error) {
+func (a *App) decorateStoredIssue(ctx context.Context, req shared.Issue) (shared.Issue, error) {
 	tasks, err := a.store.ListTasks(ctx, req.ID)
 	if err != nil {
-		return shared.Requirement{}, err
+		return shared.Issue{}, err
 	}
-	return a.decorateRequirement(ctx, a.store, req, tasks)
+	return a.decorateIssue(ctx, a.store, req, tasks)
 }
 
-// ----- in-flight work guard (task/requirement edits) -----
+// ----- in-flight work guard (task/issue edits) -----
 
-// checkRequirementWorkGuard enforces the in-flight protection for project
-// actors (leaders and the secretary) other than the owner: while another
-// active leader owns the requirement and it is in flight (at least one
-// in_progress task exists), non-owner actors must not change the requirement,
+// checkIssueWorkGuard enforces the in-flight protection for project
+// actors (leaders and the cos) other than the owner: while another
+// active leader owns the issue and it is in flight (at least one
+// in_progress task exists), non-owner actors must not change the issue,
 // create/update its tasks or start new work on it. ownerRunning is
 // informational only and never triggers this guard. The owner acting on their
-// own requirement is always allowed; unowned and stale (left/archived owner)
-// requirements are not blocked here; Boss override goes through the Boss HTTP
+// own issue is always allowed; unowned and stale (left/archived owner)
+// issues are not blocked here; Boss override goes through the Boss HTTP
 // owner endpoint instead of these tools.
-func (a *App) checkRequirementWorkGuard(ctx context.Context, q ports.Queries, actor shared.Agent, req shared.Requirement, action string) *shared.Error {
+func (a *App) checkIssueWorkGuard(ctx context.Context, q ports.Queries, actor shared.Agent, req shared.Issue, action string) *shared.Error {
 	if !work.IsProjectActor(actor.Role) {
 		return nil
 	}
@@ -103,7 +103,7 @@ func (a *App) checkRequirementWorkGuard(ctx context.Context, q ports.Queries, ac
 	if err != nil {
 		return internal(err)
 	}
-	snap, err := a.describeRequirementOwner(ctx, q, req, tasks)
+	snap, err := a.describeIssueOwner(ctx, q, req, tasks)
 	if err != nil {
 		return internal(err)
 	}
@@ -111,7 +111,7 @@ func (a *App) checkRequirementWorkGuard(ctx context.Context, q ports.Queries, ac
 		return nil
 	}
 	return work.InFlightProtectedError(work.OwnerChange{
-		RequirementID:     req.ID,
+		IssueID:           req.ID,
 		ActorID:           actor.ID,
 		ActorRole:         actor.Role,
 		Action:            action,
@@ -137,35 +137,35 @@ type ownerChangeOptions struct {
 	override    bool
 }
 
-// RequirementOwnerBy performs an ownership claim/transfer/release for an
-// authenticated agent (MCP requirement_owner).
-func (a *App) RequirementOwnerBy(ctx context.Context, actorID, requirementID, action, ownerAgentID, reason string) (shared.RequirementOwnerResult, error) {
+// IssueOwnerBy performs an ownership claim/transfer/release for an
+// authenticated agent (MCP issue_owner).
+func (a *App) IssueOwnerBy(ctx context.Context, actorID, issueID, action, ownerAgentID, reason string) (shared.IssueOwnerResult, error) {
 	actor, err := loadAgent(ctx, a, actorID)
 	if err != nil {
-		return shared.RequirementOwnerResult{}, err
+		return shared.IssueOwnerResult{}, err
 	}
 	if !work.IsProjectActor(actor.Role) {
-		return shared.RequirementOwnerResult{}, shared.ForbiddenTool("requirement_owner is only allowed for leaders and the secretary")
+		return shared.IssueOwnerResult{}, shared.ForbiddenTool("issue_owner is only allowed for leaders and the cos")
 	}
-	return a.RequirementOwner(ctx, actor, requirementID, action, ownerAgentID, reason)
+	return a.IssueOwner(ctx, actor, issueID, action, ownerAgentID, reason)
 }
 
-// RequirementOwner is the agent-facing ownership operation shared by the MCP
+// IssueOwner is the agent-facing ownership operation shared by the MCP
 // tool and tests. It normalizes claim/transfer/release arguments; permission
 // and in-flight protection live in work.AuthorizeOwnerChange.
-func (a *App) RequirementOwner(ctx context.Context, actor shared.Agent, requirementID, action, ownerAgentID, reason string) (shared.RequirementOwnerResult, error) {
-	if strings.TrimSpace(requirementID) == "" {
-		return shared.RequirementOwnerResult{}, shared.BadArg("requirementId is required")
+func (a *App) IssueOwner(ctx context.Context, actor shared.Agent, issueID, action, ownerAgentID, reason string) (shared.IssueOwnerResult, error) {
+	if strings.TrimSpace(issueID) == "" {
+		return shared.IssueOwnerResult{}, shared.BadArg("issueId is required")
 	}
 	action = strings.ToLower(strings.TrimSpace(action))
 	switch action {
 	case work.OwnerActionClaim, work.OwnerActionTransfer, work.OwnerActionRelease:
 	default:
-		return shared.RequirementOwnerResult{}, shared.BadArg("action must be claim, transfer, or release")
+		return shared.IssueOwnerResult{}, shared.BadArg("action must be claim, transfer, or release")
 	}
 	reason = strings.TrimSpace(reason)
 	if verr := work.ValidateOwnerReason(reason); verr != nil {
-		return shared.RequirementOwnerResult{}, verr
+		return shared.IssueOwnerResult{}, verr
 	}
 	target := strings.TrimSpace(ownerAgentID)
 	switch action {
@@ -177,18 +177,18 @@ func (a *App) RequirementOwner(ctx context.Context, actor shared.Agent, requirem
 			// A leader claiming for another leader is rejected by
 			// AuthorizeOwnerChange with an actionable message.
 		} else if target == "" {
-			return shared.RequirementOwnerResult{}, shared.BadArg("ownerAgentId is required when the secretary claims a requirement (target active leader)")
+			return shared.IssueOwnerResult{}, shared.BadArg("ownerAgentId is required when the cos claims an issue (target active leader)")
 		}
 	case work.OwnerActionTransfer:
 		if target == "" {
-			return shared.RequirementOwnerResult{}, shared.BadArg("ownerAgentId is required for transfer")
+			return shared.IssueOwnerResult{}, shared.BadArg("ownerAgentId is required for transfer")
 		}
 	case work.OwnerActionRelease:
 		if target != "" {
-			return shared.RequirementOwnerResult{}, shared.BadArg("release takes no ownerAgentId; omit it or pass an empty string")
+			return shared.IssueOwnerResult{}, shared.BadArg("release takes no ownerAgentId; omit it or pass an empty string")
 		}
 	}
-	return a.applyRequirementOwnerChange(ctx, requirementID, ownerChangeOptions{
+	return a.applyIssueOwnerChange(ctx, issueID, ownerChangeOptions{
 		actorID:     actor.ID,
 		actorRole:   actor.Role,
 		action:      action,
@@ -197,24 +197,24 @@ func (a *App) RequirementOwner(ctx context.Context, actor shared.Agent, requirem
 	})
 }
 
-// BossOverrideRequirementOwner implements POST /api/v1/requirements/{id}/owner:
+// BossOverrideIssueOwner implements POST /api/v1/issues/{id}/owner:
 // the authenticated Boss may assign/transfer/release ownership regardless of
 // in-flight state, with required reason + scope and a full audit entry. The
 // override sets the owner directly; it does not mint a bypass token.
-func (a *App) BossOverrideRequirementOwner(ctx context.Context, requirementID string, in shared.RequirementOwnerOverrideInput) (shared.RequirementOwnerResult, error) {
-	if strings.TrimSpace(requirementID) == "" {
-		return shared.RequirementOwnerResult{}, shared.BadArg("requirement id is required")
+func (a *App) BossOverrideIssueOwner(ctx context.Context, issueID string, in shared.IssueOwnerOverrideInput) (shared.IssueOwnerResult, error) {
+	if strings.TrimSpace(issueID) == "" {
+		return shared.IssueOwnerResult{}, shared.BadArg("issue id is required")
 	}
 	if in.OwnerAgentID == nil {
-		return shared.RequirementOwnerResult{}, shared.BadArg("ownerAgentId is required (pass an empty string to release ownership)")
+		return shared.IssueOwnerResult{}, shared.BadArg("ownerAgentId is required (pass an empty string to release ownership)")
 	}
 	target := strings.TrimSpace(*in.OwnerAgentID)
 	reason := strings.TrimSpace(in.Reason)
 	scope := strings.TrimSpace(in.Scope)
 	if verr := work.ValidateOwnerOverride(reason, scope); verr != nil {
-		return shared.RequirementOwnerResult{}, verr
+		return shared.IssueOwnerResult{}, verr
 	}
-	return a.applyRequirementOwnerChange(ctx, requirementID, ownerChangeOptions{
+	return a.applyIssueOwnerChange(ctx, issueID, ownerChangeOptions{
 		actorID:     shared.BossMemberID,
 		actorRole:   shared.RoleBoss,
 		action:      work.OwnerActionOverride,
@@ -232,22 +232,22 @@ func ownerResultAction(opt ownerChangeOptions) string {
 	return opt.action
 }
 
-func (a *App) applyRequirementOwnerChange(ctx context.Context, requirementID string, opt ownerChangeOptions) (shared.RequirementOwnerResult, error) {
-	var result shared.RequirementOwnerResult
+func (a *App) applyIssueOwnerChange(ctx context.Context, issueID string, opt ownerChangeOptions) (shared.IssueOwnerResult, error) {
+	var result shared.IssueOwnerResult
 	now := nowString()
 	err := a.store.WithTx(ctx, func(q ports.Queries) error {
-		req, found, err := q.GetRequirement(ctx, requirementID)
+		req, found, err := q.GetIssue(ctx, issueID)
 		if err != nil {
 			return err
 		}
 		if !found {
-			return shared.NotFound("requirement not found")
+			return shared.NotFound("issue not found")
 		}
-		tasks, err := q.ListTasks(ctx, requirementID)
+		tasks, err := q.ListTasks(ctx, issueID)
 		if err != nil {
 			return err
 		}
-		snap, err := a.describeRequirementOwner(ctx, q, req, tasks)
+		snap, err := a.describeIssueOwner(ctx, q, req, tasks)
 		if err != nil {
 			return err
 		}
@@ -275,7 +275,7 @@ func (a *App) applyRequirementOwnerChange(ctx context.Context, requirementID str
 		}
 
 		if aerr := work.AuthorizeOwnerChange(work.OwnerChange{
-			RequirementID:     req.ID,
+			IssueID:           req.ID,
 			ActorID:           opt.actorID,
 			ActorRole:         opt.actorRole,
 			Action:            opt.action,
@@ -295,12 +295,12 @@ func (a *App) applyRequirementOwnerChange(ctx context.Context, requirementID str
 		}
 
 		// Idempotent no-op (requested owner is already current): no
-		// updated_at write, no audit row and no change to the requirement.
+		// updated_at write, no audit row and no change to the issue.
 		if target == prevOwner {
 			projected := req
 			work.ApplyOwnerSnapshot(&projected, snap)
-			result = shared.RequirementOwnerResult{
-				Requirement:          projected,
+			result = shared.IssueOwnerResult{
+				Issue:                projected,
 				PreviousOwnerAgentID: prevOwner,
 				Changed:              false,
 				Action:               ownerResultAction(opt),
@@ -308,14 +308,14 @@ func (a *App) applyRequirementOwnerChange(ctx context.Context, requirementID str
 			return nil
 		}
 
-		if err := q.SetRequirementOwner(ctx, req.ID, target, now); err != nil {
+		if err := q.SetIssueOwner(ctx, req.ID, target, now); err != nil {
 			return err
 		}
 		// Audit: actor_id = who, created_at = when, detail.from/to/reason (+
 		// scope, prior owner state, in-flight context and whether it was a
-		// Boss override). The target is the requirement id.
+		// Boss override). The target is the issue id.
 		detail := map[string]any{
-			"requirementId":     req.ID,
+			"issueId":           req.ID,
 			"from":              prevOwner,
 			"to":                target,
 			"fromOwnerStatus":   snap.OwnerStatus,
@@ -337,8 +337,8 @@ func (a *App) applyRequirementOwnerChange(ctx context.Context, requirementID str
 		updated.OwnerAgentID = target
 		updated.UpdatedAt = now
 		work.ApplyOwnerSnapshot(&updated, work.DescribeOwner(target, targetAgent, targetFound, tasks))
-		result = shared.RequirementOwnerResult{
-			Requirement:          updated,
+		result = shared.IssueOwnerResult{
+			Issue:                updated,
 			PreviousOwnerAgentID: prevOwner,
 			Changed:              true,
 			Action:               ownerResultAction(opt),
@@ -347,20 +347,20 @@ func (a *App) applyRequirementOwnerChange(ctx context.Context, requirementID str
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {
-			return shared.RequirementOwnerResult{}, e
+			return shared.IssueOwnerResult{}, e
 		}
-		return shared.RequirementOwnerResult{}, internal(err)
+		return shared.IssueOwnerResult{}, internal(err)
 	}
 	return result, nil
 }
 
-// BossRequirementOwnerAudits returns the ownership audit trail for one
-// requirement (newest first), backing GET /requirements/{id}/owner/audits.
-func (a *App) BossRequirementOwnerAudits(ctx context.Context, requirementID string, limit int) ([]shared.RequirementOwnerAudit, error) {
-	if _, found, err := a.store.GetRequirement(ctx, requirementID); err != nil {
+// BossIssueOwnerAudits returns the ownership audit trail for one
+// issue (newest first), backing GET /issues/{id}/owner/audits.
+func (a *App) BossIssueOwnerAudits(ctx context.Context, issueID string, limit int) ([]shared.IssueOwnerAudit, error) {
+	if _, found, err := a.store.GetIssue(ctx, issueID); err != nil {
 		return nil, internal(err)
 	} else if !found {
-		return nil, mapNotFound("requirement not found")
+		return nil, mapNotFound("issue not found")
 	}
 	if limit <= 0 {
 		limit = 20
@@ -368,7 +368,7 @@ func (a *App) BossRequirementOwnerAudits(ctx context.Context, requirementID stri
 	if limit > 100 {
 		limit = 100
 	}
-	list, err := a.store.ListRequirementOwnerAudits(ctx, requirementID, work.OwnerAuditActions(), limit)
+	list, err := a.store.ListIssueOwnerAudits(ctx, issueID, work.OwnerAuditActions(), limit)
 	if err != nil {
 		return nil, internal(err)
 	}

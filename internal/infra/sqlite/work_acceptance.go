@@ -70,12 +70,12 @@ func (c *conn) UpdateProject(ctx context.Context, p shared.Project) error {
 	return err
 }
 
-// ----- requirements -----
+// ----- issues -----
 
-const requirementColumns = `id, project_id, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, created_at, updated_at, closed_at`
+const issueColumns = `id, project_id, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, created_at, updated_at, closed_at`
 
-func scanRequirement(row scanner) (shared.Requirement, error) {
-	var r shared.Requirement
+func scanIssue(row scanner) (shared.Issue, error) {
+	var r shared.Issue
 	var closedAt sql.NullString
 	err := row.Scan(&r.ID, &r.ProjectID, &r.Title, &r.Goal, &r.Acceptance, &r.Constraints, &r.OwnerAgentID,
 		&r.Status, &r.AcceptanceRound, &r.CreatedAt, &r.UpdatedAt, &closedAt)
@@ -86,35 +86,35 @@ func scanRequirement(row scanner) (shared.Requirement, error) {
 	return r, nil
 }
 
-func (c *conn) CreateRequirement(ctx context.Context, r shared.Requirement) error {
+func (c *conn) CreateIssue(ctx context.Context, r shared.Issue) error {
 	_, err := c.exec(ctx,
-		`INSERT INTO requirements (id, project_id, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, created_at, updated_at, closed_at)
+		`INSERT INTO issues (id, project_id, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, created_at, updated_at, closed_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.ProjectID, r.Title, r.Goal, r.Acceptance, r.Constraints, r.OwnerAgentID,
 		r.Status, r.AcceptanceRound, r.CreatedAt, r.UpdatedAt, nullable(r.ClosedAt))
 	return err
 }
 
-func (c *conn) GetRequirement(ctx context.Context, id string) (shared.Requirement, bool, error) {
-	r, err := scanRequirement(c.queryRow(ctx, `SELECT `+requirementColumns+` FROM requirements WHERE id = ?`, id))
+func (c *conn) GetIssue(ctx context.Context, id string) (shared.Issue, bool, error) {
+	r, err := scanIssue(c.queryRow(ctx, `SELECT `+issueColumns+` FROM issues WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return shared.Requirement{}, false, nil
+		return shared.Issue{}, false, nil
 	}
 	if err != nil {
-		return shared.Requirement{}, false, err
+		return shared.Issue{}, false, err
 	}
 	return r, true, nil
 }
 
-func (c *conn) ListRequirements(ctx context.Context, projectID string) ([]shared.Requirement, error) {
-	rows, err := c.query(ctx, `SELECT `+requirementColumns+` FROM requirements WHERE project_id = ? ORDER BY created_at`, projectID)
+func (c *conn) ListIssues(ctx context.Context, projectID string) ([]shared.Issue, error) {
+	rows, err := c.query(ctx, `SELECT `+issueColumns+` FROM issues WHERE project_id = ? ORDER BY created_at`, projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	out := []shared.Requirement{}
+	out := []shared.Issue{}
 	for rows.Next() {
-		r, err := scanRequirement(rows)
+		r, err := scanIssue(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -123,37 +123,37 @@ func (c *conn) ListRequirements(ctx context.Context, projectID string) ([]shared
 	return out, rows.Err()
 }
 
-func (c *conn) UpdateRequirement(ctx context.Context, r shared.Requirement) error {
+func (c *conn) UpdateIssue(ctx context.Context, r shared.Issue) error {
 	_, err := c.exec(ctx,
-		`UPDATE requirements SET title = ?, goal = ?, acceptance = ?, constraints = ?, status = ?, acceptance_round = ?, updated_at = ?, closed_at = ? WHERE id = ?`,
+		`UPDATE issues SET title = ?, goal = ?, acceptance = ?, constraints = ?, status = ?, acceptance_round = ?, updated_at = ?, closed_at = ? WHERE id = ?`,
 		r.Title, r.Goal, r.Acceptance, r.Constraints, r.Status, r.AcceptanceRound, r.UpdatedAt, nullable(r.ClosedAt), r.ID)
 	return err
 }
 
-func (c *conn) SetRequirementStatus(ctx context.Context, id, status, closedAt, updatedAt string) error {
+func (c *conn) SetIssueStatus(ctx context.Context, id, status, closedAt, updatedAt string) error {
 	_, err := c.exec(ctx,
-		`UPDATE requirements SET status = ?, closed_at = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE issues SET status = ?, closed_at = ?, updated_at = ? WHERE id = ?`,
 		status, nullable(closedAt), updatedAt, id)
 	return err
 }
 
-// SetRequirementOwner changes only the ownership columns, preserving the
-// requirement row, its tasks, history and evidence.
-func (c *conn) SetRequirementOwner(ctx context.Context, id, ownerAgentID, updatedAt string) error {
+// SetIssueOwner changes only the ownership columns, preserving the
+// issue row, its tasks, history and evidence.
+func (c *conn) SetIssueOwner(ctx context.Context, id, ownerAgentID, updatedAt string) error {
 	_, err := c.exec(ctx,
-		`UPDATE requirements SET owner_agent_id = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE issues SET owner_agent_id = ?, updated_at = ? WHERE id = ?`,
 		ownerAgentID, updatedAt, id)
 	return err
 }
 
 // ----- tasks -----
 
-const taskColumns = `id, requirement_id, title, description, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at`
+const taskColumns = `id, issue_id, title, description, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at`
 
 func scanTask(row scanner) (shared.Task, error) {
 	var t shared.Task
 	var owner sql.NullString
-	err := row.Scan(&t.ID, &t.RequirementID, &t.Title, &t.Description, &t.Status, &owner,
+	err := row.Scan(&t.ID, &t.IssueID, &t.Title, &t.Description, &t.Status, &owner,
 		&t.Branch, &t.MRURL, &t.DependsOn, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return t, err
@@ -167,9 +167,9 @@ func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
 		t.DependsOn = "[]"
 	}
 	_, err := c.exec(ctx,
-		`INSERT INTO tasks (id, requirement_id, title, description, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
+		`INSERT INTO tasks (id, issue_id, title, description, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, t.RequirementID, t.Title, t.Description, t.Status, nullable(t.OwnerAgentID),
+		t.ID, t.IssueID, t.Title, t.Description, t.Status, nullable(t.OwnerAgentID),
 		t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt)
 	return err
 }
@@ -185,8 +185,8 @@ func (c *conn) GetTask(ctx context.Context, id string) (shared.Task, bool, error
 	return t, true, nil
 }
 
-func (c *conn) ListTasks(ctx context.Context, requirementID string) ([]shared.Task, error) {
-	rows, err := c.query(ctx, `SELECT `+taskColumns+` FROM tasks WHERE requirement_id = ? ORDER BY created_at`, requirementID)
+func (c *conn) ListTasks(ctx context.Context, issueID string) ([]shared.Task, error) {
+	rows, err := c.query(ctx, `SELECT `+taskColumns+` FROM tasks WHERE issue_id = ? ORDER BY created_at`, issueID)
 	if err != nil {
 		return nil, err
 	}
@@ -238,21 +238,21 @@ func (c *conn) UpdateTask(ctx context.Context, t shared.Task) error {
 
 // ----- acceptances -----
 
-const acceptanceColumns = `id, requirement_id, leader_id, room_id, summary, branch, evidence, round, status, created_at, resolved_at, requirement_ids`
+const acceptanceColumns = `id, issue_id, leader_id, room_id, summary, branch, evidence, round, status, created_at, resolved_at, issue_ids`
 
 func scanAcceptance(row scanner) (shared.Acceptance, error) {
 	var a shared.Acceptance
 	var roomID, resolvedAt sql.NullString
-	var requirementIDs string
-	err := row.Scan(&a.ID, &a.RequirementID, &a.LeaderID, &roomID, &a.Summary, &a.Branch, &a.Evidence,
-		&a.Round, &a.Status, &a.CreatedAt, &resolvedAt, &requirementIDs)
+	var issueIDs string
+	err := row.Scan(&a.ID, &a.IssueID, &a.LeaderID, &roomID, &a.Summary, &a.Branch, &a.Evidence,
+		&a.Round, &a.Status, &a.CreatedAt, &resolvedAt, &issueIDs)
 	if err != nil {
 		return a, err
 	}
 	a.RoomID = nullString(roomID)
 	a.ResolvedAt = nullString(resolvedAt)
-	if requirementIDs != "" && requirementIDs != "[]" {
-		_ = json.Unmarshal([]byte(requirementIDs), &a.RequirementIDs)
+	if issueIDs != "" && issueIDs != "[]" {
+		_ = json.Unmarshal([]byte(issueIDs), &a.IssueIDs)
 	}
 	return a, nil
 }
@@ -261,17 +261,17 @@ func (c *conn) InsertAcceptance(ctx context.Context, a shared.Acceptance) error 
 	if a.Evidence == "" {
 		a.Evidence = "[]"
 	}
-	requirementIDs := "[]"
-	if list := a.AllRequirementIDs(); len(list) > 1 {
+	issueIDs := "[]"
+	if list := a.AllIssueIDs(); len(list) > 1 {
 		if raw, err := json.Marshal(list); err == nil {
-			requirementIDs = string(raw)
+			issueIDs = string(raw)
 		}
 	}
 	_, err := c.exec(ctx,
-		`INSERT INTO acceptances (id, requirement_id, leader_id, room_id, summary, branch, evidence, round, status, created_at, resolved_at, requirement_ids)
+		`INSERT INTO acceptances (id, issue_id, leader_id, room_id, summary, branch, evidence, round, status, created_at, resolved_at, issue_ids)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.ID, a.RequirementID, a.LeaderID, nullable(a.RoomID), a.Summary, a.Branch, a.Evidence,
-		a.Round, a.Status, a.CreatedAt, nullable(a.ResolvedAt), requirementIDs)
+		a.ID, a.IssueID, a.LeaderID, nullable(a.RoomID), a.Summary, a.Branch, a.Evidence,
+		a.Round, a.Status, a.CreatedAt, nullable(a.ResolvedAt), issueIDs)
 	return err
 }
 
@@ -316,8 +316,8 @@ func (c *conn) ListAcceptances(ctx context.Context) ([]shared.Acceptance, error)
 	return out, rows.Err()
 }
 
-func (c *conn) ListAcceptancesByRequirement(ctx context.Context, requirementID string) ([]shared.Acceptance, error) {
-	// n:1 links live in the JSON requirement_ids column; the table is small, so
+func (c *conn) ListAcceptancesByIssue(ctx context.Context, issueID string) ([]shared.Acceptance, error) {
+	// n:1 links live in the JSON issue_ids column; the table is small, so
 	// filter in Go instead of relying on JSON string matching.
 	all, err := c.ListAcceptances(ctx)
 	if err != nil {
@@ -325,8 +325,8 @@ func (c *conn) ListAcceptancesByRequirement(ctx context.Context, requirementID s
 	}
 	out := []shared.Acceptance{}
 	for _, a := range all {
-		for _, id := range a.AllRequirementIDs() {
-			if id == requirementID {
+		for _, id := range a.AllIssueIDs() {
+			if id == issueID {
 				out = append(out, a)
 				break
 			}
@@ -340,16 +340,16 @@ func (c *conn) ListAcceptancesByRequirement(ctx context.Context, requirementID s
 // evidence) and reopens it: status returns to submitted and the previous
 // resolution timestamp is cleared.
 func (c *conn) UpdateAcceptanceSubmission(ctx context.Context, a shared.Acceptance) error {
-	requirementIDs := "[]"
-	if list := a.AllRequirementIDs(); len(list) > 1 {
+	issueIDs := "[]"
+	if list := a.AllIssueIDs(); len(list) > 1 {
 		if raw, err := json.Marshal(list); err == nil {
-			requirementIDs = string(raw)
+			issueIDs = string(raw)
 		}
 	}
 	_, err := c.exec(ctx,
-		`UPDATE acceptances SET requirement_id = ?, requirement_ids = ?, summary = ?, branch = ?, evidence = ?, round = ?, status = ?, resolved_at = ?
+		`UPDATE acceptances SET issue_id = ?, issue_ids = ?, summary = ?, branch = ?, evidence = ?, round = ?, status = ?, resolved_at = ?
 		 WHERE id = ?`,
-		a.RequirementID, requirementIDs, a.Summary, a.Branch, a.Evidence, a.Round, a.Status, nullable(a.ResolvedAt), a.ID)
+		a.IssueID, issueIDs, a.Summary, a.Branch, a.Evidence, a.Round, a.Status, nullable(a.ResolvedAt), a.ID)
 	return err
 }
 
@@ -373,10 +373,10 @@ func (c *conn) InsertAudit(ctx context.Context, actorID, action, target, detail,
 	return err
 }
 
-// ListRequirementOwnerAudits returns ownership audit rows for one requirement,
+// ListIssueOwnerAudits returns ownership audit rows for one issue,
 // newest first. actions is the allowlist of ownership audit action names.
-func (c *conn) ListRequirementOwnerAudits(ctx context.Context, target string, actions []string, limit int) ([]shared.RequirementOwnerAudit, error) {
-	out := []shared.RequirementOwnerAudit{}
+func (c *conn) ListIssueOwnerAudits(ctx context.Context, target string, actions []string, limit int) ([]shared.IssueOwnerAudit, error) {
+	out := []shared.IssueOwnerAudit{}
 	if len(actions) == 0 {
 		return out, nil
 	}
@@ -404,7 +404,7 @@ func (c *conn) ListRequirementOwnerAudits(ctx context.Context, target string, ac
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var (
-			audit  shared.RequirementOwnerAudit
+			audit  shared.IssueOwnerAudit
 			detail string
 		)
 		if err := rows.Scan(&audit.ID, &audit.ActorID, &audit.Action, &audit.Target, &detail, &audit.CreatedAt, &audit.DelegatedBy); err != nil {

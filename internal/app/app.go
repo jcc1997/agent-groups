@@ -364,8 +364,8 @@ func (a *App) warnLegacyPromptOverrides() {
 	if strings.TrimSpace(cfg.Prompts.RoleNiuma) != "" {
 		set = append(set, "role_niuma")
 	}
-	if strings.TrimSpace(cfg.Prompts.RoleSecretary) != "" {
-		set = append(set, "role_secretary")
+	if strings.TrimSpace(cfg.Prompts.RoleCoS) != "" {
+		set = append(set, "role_cos")
 	}
 	if len(set) > 0 {
 		a.log.Warn("legacy config.toml [prompts] overrides are ignored since M9; edit per-agent personas or persona templates instead",
@@ -449,20 +449,20 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 		runtimes[shared.RuntimeFake] = shared.RuntimeInfo{Available: true, Version: "fake", State: "ready"}
 	}
 	onboardingCompleted := false
-	needsSecretary := false
+	needsCoS := false
 	if cfg, _, cerr := config.Load(a.SettingsPath()); cerr != nil {
 		a.log.Warn("load settings for meta failed", "error", cerr)
 	} else {
-		// M7: onboarding only counts as complete when the secretary exists.
-		_, hasSecretary, serr := a.secretaryAgent(ctx)
+		// M7: onboarding only counts as complete when the cos exists.
+		_, hasCoS, serr := a.cosAgent(ctx)
 		if serr != nil {
-			a.log.Warn("load secretary for meta failed", "error", serr)
+			a.log.Warn("load cos for meta failed", "error", serr)
 		}
-		onboardingCompleted = cfg.Onboarding.Completed && hasSecretary
+		onboardingCompleted = cfg.Onboarding.Completed && hasCoS
 		// Existing instance: onboarding already completed before M7 but no
-		// secretary yet → frontend uses the one-time create-secretary entry
+		// cos yet → frontend uses the one-time create-cos entry
 		// instead of replaying /setup.
-		needsSecretary = cfg.Onboarding.Completed && !hasSecretary
+		needsCoS = cfg.Onboarding.Completed && !hasCoS
 	}
 	// M6.3b F11: dshDefaults is a first-run form prefill hint only (the UI uses
 	// it to prefill empty inputs). It is not an execution default: StartAgent /
@@ -484,7 +484,7 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 		StartedAt:           a.startedAt.Format(time.RFC3339),
 		Runtimes:            runtimes,
 		OnboardingCompleted: onboardingCompleted,
-		NeedsSecretary:      needsSecretary,
+		NeedsCoS:            needsCoS,
 		DshDefaults: &shared.DshDefaults{
 			Model:                localDSH.Model,
 			Provider:             localDSH.Provider,
@@ -496,7 +496,7 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 			PlatformIntro:           agents.PlatformIntro(),
 			CollaborationWorkflow:   agents.CollaborationWorkflow(),
 			HardRules:               agents.HardRules(),
-			DefaultSecretaryPersona: agents.DefaultSecretaryPersona(),
+			DefaultCoSPersona:       agents.DefaultCoSPersona(),
 			DefaultNiumaPersona:     agents.DefaultNiumaPersona(),
 			DefaultLeaderTemplateID: agents.DefaultLeaderTemplateID,
 			PromptVersion:           agents.PromptVersion,
@@ -543,7 +543,7 @@ func jsonString(v any) string {
 }
 
 // audit writes one audit_log row inside q (tx or store). When the actor is a
-// secretary agent, delegated_by='boss' is derived server-side (never trusted
+// cos agent, delegated_by='boss' is derived server-side (never trusted
 // from the client).
 func (a *App) audit(ctx context.Context, q ports.Queries, actorID, action, target string, detail any) {
 	_ = a.auditWith(ctx, q, actorID, action, target, "", "", detail)
@@ -562,7 +562,7 @@ func (a *App) auditWith(ctx context.Context, q ports.Queries, actorID, action, t
 		SourceMessageID: sourceMessageID,
 	}
 	if actorID != "" && actorID != shared.BossMemberID {
-		if ag, found, err := q.GetAgent(ctx, actorID); err == nil && found && ag.Role == shared.RoleSecretary {
+		if ag, found, err := q.GetAgent(ctx, actorID); err == nil && found && ag.Role == shared.RoleCoS {
 			entry.DelegatedBy = shared.BossMemberID
 		}
 	}

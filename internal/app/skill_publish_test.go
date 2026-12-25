@@ -205,7 +205,7 @@ func requireAuditArrayKeysForTest(t *testing.T, detail map[string]any, keys ...s
 
 // TestPlatformSkillPublishHotReloadsSelectedIdleAgents covers the happy path:
 // a boss update to a seeded platform skill (name/description/body) publishes
-// to every idle selected agent across leader/secretary/niuma without touching
+// to every idle selected agent across leader/cos/niuma without touching
 // raw configs or sessions. DSH (native skill) and codex (prompt-folded skill)
 // agents both receive the new content; selected idle agents are Stop→Start
 // reloaded once each, while unselected agents are untouched. Busy (running/
@@ -228,8 +228,8 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 	}
 	startAgentForTest(t, env, leaderOther)
 
-	// secretary: seeded config selects managing-up by default; idle.
-	secID, _ := env.seedSecretary()
+	// cos: seeded config selects managing-up by default; idle.
+	secID, _ := env.seedCoS()
 	startAgentForTest(t, env, secID)
 
 	// niuma-selected: explicit managing-up; idle.
@@ -1389,7 +1389,7 @@ func TestPlatformSkillPublishFailedDBUpdateTriggersNothing(t *testing.T) {
 // TestPlatformSkillPublishBoundaries covers the non-publish cases: a
 // defaultSelected-only change and brand-new platform skills never rewrite or
 // reload existing agents; a no-op platform update publishes nothing; and
-// non-platform skills (leader/secretary/boss-created) keep their existing
+// non-platform skills (leader/cos/boss-created) keep their existing
 // behavior (no auto publish/reload, rename ref rewrite unchanged).
 func TestPlatformSkillPublishBoundaries(t *testing.T) {
 	ctx := context.Background()
@@ -1550,7 +1550,7 @@ func TestPlatformSkillPublishBoundaries(t *testing.T) {
 			slug        string
 		}{
 			{"leader-created", shared.RoleLeader, "leader-owned-skill"},
-			{"secretary-created", shared.RoleSecretary, "secretary-owned-skill"},
+			{"cos-created", shared.RoleCoS, "cos-owned-skill"},
 			{"boss-created", shared.RoleBoss, "boss-owned-skill"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1559,7 +1559,7 @@ func TestPlatformSkillPublishBoundaries(t *testing.T) {
 				actorID := "boss"
 				if tc.creatorKind == shared.RoleLeader {
 					actorID = leaderID
-				} else if tc.creatorKind == shared.RoleSecretary {
+				} else if tc.creatorKind == shared.RoleCoS {
 					actorID = "sec-creator"
 				}
 				if _, err := env.app.CreateRepoSkill(ctx, actorID, tc.creatorKind, SkillWriteInput{

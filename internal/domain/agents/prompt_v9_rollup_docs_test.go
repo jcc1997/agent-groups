@@ -16,12 +16,12 @@ func readRepoFileForPromptTest(t *testing.T, rel string) string {
 	return string(raw)
 }
 
-// TestPromptV8RollupConsistentAcrossL0GlossaryPlaybook pins that the fixed L0
+// TestPromptV9RollupConsistentAcrossL0GlossaryPlaybook pins that the fixed L0
 // Rollup definition, docs/glossary.md and the canonical Playbook all agree:
 // default Rollup = task-by-task status; an acceptance Rollup for a frozen
 // snapshot is a separate artifact. The old conclusion/options-first L0 wording
 // must stay gone.
-func TestPromptV8RollupConsistentAcrossL0GlossaryPlaybook(t *testing.T) {
+func TestPromptV9RollupConsistentAcrossL0GlossaryPlaybook(t *testing.T) {
 	wf := CollaborationWorkflow()
 	if !strings.Contains(wf, "task-by-task status") || !strings.Contains(wf, "acceptance Rollup") {
 		t.Fatalf("fixed L0 Rollup must name task-by-task status and the separate acceptance Rollup")

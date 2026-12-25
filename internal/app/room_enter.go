@@ -10,13 +10,13 @@ import (
 )
 
 func registerRoomEnterTool() {
-	registerTool("room_enter", "显式切换自己的 site（当前房间）：必须是成员且房间 open；打开页面/查看不要调用。secretary 调用不移动，返回 boss 当前 site。", `{
+	registerTool("room_enter", "显式切换自己的 site（当前房间）：必须是成员且房间 open；打开页面/查看不要调用。cos 调用不移动，返回 boss 当前 site。", `{
 		"type":"object","properties":{"roomId":{"type":"string"}},"required":["roomId"],"additionalProperties":false}`, toolRoomEnter)
 }
 
 // RoomEnter implements the explicit room_enter site switch (M7 D3 §13.1):
 // membership + open room required; only the caller's own site changes. The
-// secretary has no independent site — the call is a no-op returning the boss's
+// cos has no independent site — the call is a no-op returning the boss's
 // current site/room. Reading a room never calls this.
 func (a *App) RoomEnter(ctx context.Context, agentID, roomID string) (map[string]any, error) {
 	agent, err := loadAgent(ctx, a, agentID)
@@ -34,19 +34,19 @@ func (a *App) RoomEnter(ctx context.Context, agentID, roomID string) (map[string
 	if !found {
 		return nil, shared.NotFound("room not found")
 	}
-	if agent.Role == shared.RoleSecretary {
-		// Secretary site always equals boss site: return it, move nobody.
+	if agent.Role == shared.RoleCoS {
+		// CoS site always equals boss site: return it, move nobody.
 		site, serr := a.CurrentSite(ctx, shared.BossMemberID)
 		if serr != nil {
 			return nil, serr
 		}
 		return map[string]any{
-			"roomId":               site.CurrentRoomID,
-			"currentRoomId":        site.CurrentRoomID,
-			"previousRoomId":       site.CurrentRoomID,
-			"room":                 site.Room,
-			"secretaryFollowsBoss": true,
-			"noOp":                 true,
+			"roomId":         site.CurrentRoomID,
+			"currentRoomId":  site.CurrentRoomID,
+			"previousRoomId": site.CurrentRoomID,
+			"room":           site.Room,
+			"cosFollowsBoss": true,
+			"noOp":           true,
 		}, nil
 	}
 	if merr := a.requireMember(ctx, room.ID, agentID); merr != nil {

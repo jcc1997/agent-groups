@@ -8,27 +8,27 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// ----- M7 management surface (B3): settings_get / settings_update (secretary only) -----
+// ----- M7 management surface (B3): settings_get / settings_update (cos only) -----
 //
-// Mirrors GET/PATCH /api/v1/settings for the secretary's boss-level MCP surface.
+// Mirrors GET/PATCH /api/v1/settings for the cos's boss-level MCP surface.
 // Ordinary settings only: API keys / tokens / credentials are never part of
 // config.toml, are never returned by settings_get and are rejected by
 // settings_update before any write happens. The write goes through
-// UpdateSettingsBy (merge-patch, atomic save, onboarding secretary gate,
-// audit actor=secretary / delegated_by=boss derived server-side).
+// UpdateSettingsBy (merge-patch, atomic save, onboarding cos gate,
+// audit actor=cos / delegated_by=boss derived server-side).
 
 func registerSettingsTools() {
-	registerTool("settings_get", "读取实例设置（config.toml；server/delivery/autogit 等普通设置，永不含密钥/token）。仅 secretary 可调用。", `{
+	registerTool("settings_get", "读取实例设置（config.toml；server/delivery/autogit 等普通设置，永不含密钥/token）。仅 cos 可调用。", `{
 		"type":"object","properties":{},"additionalProperties":false}`, toolSettingsGet)
 
-	registerTool("settings_update", "更新实例设置（JSON merge-patch，与 PATCH /api/v1/settings 同形；如 onboarding.completed、autogit、server/delivery 等）。禁止密钥/token 字段；旧 [prompts] role_* 自 M9 起忽略。仅 secretary 可调用。", `{
+	registerTool("settings_update", "更新实例设置（JSON merge-patch，与 PATCH /api/v1/settings 同形；如 onboarding.completed、autogit、server/delivery 等）。禁止密钥/token 字段；旧 [prompts] role_* 自 M9 起忽略。仅 cos 可调用。", `{
 		"type":"object","properties":{
 			"patch":{"type":"object","description":"可选：显式包裹的 settings merge-patch；也可直接把顶层设置字段平铺传入（如 onboarding / server / delivery / autogit）"}
 		},"additionalProperties":true}`, toolSettingsUpdate)
 }
 
 func toolSettingsGet(ctx context.Context, a *App, agentID string, _ json.RawMessage) (any, error) {
-	if _, err := loadSecretaryActor(ctx, a, agentID); err != nil {
+	if _, err := loadCoSActor(ctx, a, agentID); err != nil {
 		return nil, err
 	}
 	cfg, err := a.Settings()
@@ -75,7 +75,7 @@ func forbiddenSettingsField(raw map[string]json.RawMessage, prefix string) strin
 }
 
 // splitKeyWords splits a settings key into lowercase words on separators and
-// camelCase boundaries (apiKey -> [api key], roleSecretary -> [role secretary]).
+// camelCase boundaries (apiKey -> [api key], roleCoS -> [role cos]).
 func splitKeyWords(key string) []string {
 	runes := []rune(key)
 	out := make([]string, 0, 3)
@@ -105,7 +105,7 @@ func splitKeyWords(key string) []string {
 
 // looksLikeCredentialKey reports whether a settings field name looks like a
 // credential (API key / token / password / secret...). Word-based matching
-// keeps legitimate names such as prompts.roleSecretary (words: role, secretary)
+// keeps legitimate names such as prompts.roleCoS (words: role, cos)
 // while still catching apiKey / api_key / accessToken / credentials.password.
 func looksLikeCredentialKey(key string) bool {
 	for _, word := range splitKeyWords(strings.TrimSpace(key)) {
@@ -121,7 +121,7 @@ func looksLikeCredentialKey(key string) bool {
 }
 
 func toolSettingsUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	actor, err := loadSecretaryActor(ctx, a, agentID)
+	actor, err := loadCoSActor(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func toolSettingsUpdate(ctx context.Context, a *App, agentID string, raw json.Ra
 		return nil, shared.BadArg("settings patch must be a JSON object")
 	}
 	// Tolerate an explicit {"patch": {...}} wrapper: both
-	// {"prompts":{"roleSecretary":"..."}} and {"patch":{"prompts":{...}}} work.
+	// {"prompts":{"roleCoS":"..."}} and {"patch":{"prompts":{...}}} work.
 	if rawPatch, has := args["patch"]; has && len(args) == 1 {
 		var inner map[string]json.RawMessage
 		if jerr := json.Unmarshal(rawPatch, &inner); jerr != nil {

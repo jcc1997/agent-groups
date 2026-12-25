@@ -41,7 +41,7 @@ func TestOpenFreshIsVersion100(t *testing.T) {
 		t.Fatalf("table count = %d, want 29 (28 regular + kb_fts)", count)
 	}
 
-	for _, name := range []string{"meta", "access_tokens", "projects", "requirements", "tasks", "task_notes", "rooms", "room_members", "messages", "threads", "thread_followers", "cursors", "deliveries", "notices", "acceptances", "agents", "agent_configs", "agent_config_audits", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "meeting_participants", "meetings", "persona_templates", "image_pool"} {
+	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "rooms", "room_members", "messages", "threads", "thread_followers", "cursors", "deliveries", "notices", "acceptances", "agents", "agent_configs", "agent_config_audits", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "meeting_participants", "meetings", "persona_templates", "image_pool"} {
 		var found string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = ?`, name).Scan(&found); err != nil {
 			t.Fatalf("table %q missing: %v", name, err)
@@ -96,7 +96,7 @@ func TestSchemaColumnsAndIndexes(t *testing.T) {
 		}
 	}
 	meetings := columns("meetings")
-	for _, c := range []string{"id", "room_id", "title", "agenda", "created_by", "project_id", "requirement_id", "status", "created_at", "confirmed_at", "confirmed_by", "closed_at", "closed_by", "minutes", "decisions", "unresolved"} {
+	for _, c := range []string{"id", "room_id", "title", "agenda", "created_by", "project_id", "issue_id", "status", "created_at", "confirmed_at", "confirmed_by", "closed_at", "closed_by", "minutes", "decisions", "unresolved"} {
 		if !meetings[c] {
 			t.Fatalf("meetings missing column %q", c)
 		}
@@ -133,8 +133,8 @@ func TestSchemaColumnsAndIndexes(t *testing.T) {
 		}
 	}
 	acceptances := columns("acceptances")
-	if !acceptances["requirement_ids"] {
-		t.Fatalf("acceptances missing column requirement_ids")
+	if !acceptances["issue_ids"] {
+		t.Fatalf("acceptances missing column issue_ids")
 	}
 	// persona_templates.
 	personas := columns("persona_templates")
@@ -150,7 +150,7 @@ func TestSchemaColumnsAndIndexes(t *testing.T) {
 		}
 	}
 
-	for _, idx := range []string{"idx_agent_sites_room", "idx_rooms_boss_singleton", "idx_agents_singleton_secretary", "idx_meetings_status", "idx_messages_decision_ref", "idx_deliveries_agent_seq", "idx_persona_templates_role", "idx_image_pool_room"} {
+	for _, idx := range []string{"idx_agent_sites_room", "idx_rooms_boss_singleton", "idx_agents_singleton_cos", "idx_meetings_status", "idx_messages_decision_ref", "idx_deliveries_agent_seq", "idx_persona_templates_role", "idx_image_pool_room"} {
 		var name string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, idx).Scan(&name); err != nil {
 			t.Fatalf("index %q missing: %v", idx, err)
@@ -326,7 +326,7 @@ func TestSkillsSeedFresh(t *testing.T) {
 			t.Fatalf("skill %q = default:%d enabled:%d, want 0/1", id, def, enabled)
 		}
 	}
-	for _, id := range []string{"boss-alignment", "team-roles", "secretary-duty", "git-workflow", "requirement-design", "boss-communication"} {
+	for _, id := range []string{"boss-alignment", "team-roles", "cos-duty", "git-workflow", "issue-design", "boss-communication"} {
 		var n int
 		if err := db.QueryRow(`SELECT count(*) FROM skills WHERE id = ?`, id).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("retired skill %q seeded (n=%d err=%v)", id, n, err)

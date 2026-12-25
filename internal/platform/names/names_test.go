@@ -20,7 +20,7 @@ func TestWordBankIsCurated(t *testing.T) {
 	check("person name", personNames)
 }
 
-func TestWordBankContainsSecretaryDefault(t *testing.T) {
+func TestWordBankContainsCoSDefault(t *testing.T) {
 	contains := func(words []string, want string) bool {
 		for _, word := range words {
 			if word == want {
@@ -30,7 +30,7 @@ func TestWordBankContainsSecretaryDefault(t *testing.T) {
 		return false
 	}
 	if !contains(adjectives, "old") || !contains(personNames, "humpy") {
-		t.Fatal("word bank must contain old + humpy for the default secretary name")
+		t.Fatal("word bank must contain old + humpy for the default cos name")
 	}
 	if got := DisplayName("old-humpy"); got != "Old Humpy" {
 		t.Fatalf("DisplayName(old-humpy) = %q", got)

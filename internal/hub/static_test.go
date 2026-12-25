@@ -25,7 +25,7 @@ func TestSPAHandlerServesIndexAndAssets(t *testing.T) {
 	handler := newSPAHandler(staticTestFS())
 
 	// Root and client-side routes fall back to index.html (no-store).
-	for _, path := range []string{"/", "/leaders/abc", "/projects/1/board/req_1"} {
+	for _, path := range []string{"/", "/leaders/abc", "/projects/1/board/iss_1"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)

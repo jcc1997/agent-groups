@@ -1,6 +1,6 @@
-// Package work holds project/requirement/task rules (D4 work tables, D1 §3.2
-// work: one acceptance path per requirement, one owner per task, one leader per
-// requirement). Storage and transitions across domains are orchestrated by the
+// Package work holds project/issue/task rules (D4 work tables, D1 §3.2
+// work: one acceptance path per issue, one owner per task, one leader per
+// issue). Storage and transitions across domains are orchestrated by the
 // application layer.
 package work
 
@@ -16,12 +16,12 @@ const (
 	DescriptionMaxLen = 16384
 )
 
-// ValidRequirementStatus reports whether status is a valid requirement state.
-func ValidRequirementStatus(status string) bool {
+// ValidIssueStatus reports whether status is a valid issue state.
+func ValidIssueStatus(status string) bool {
 	switch status {
-	case shared.RequirementDraft, shared.RequirementOpen, shared.RequirementAccepting,
-		shared.RequirementAccepted, shared.RequirementRejected, shared.RequirementClosed,
-		shared.RequirementCancelled:
+	case shared.IssueDraft, shared.IssueOpen, shared.IssueAccepting,
+		shared.IssueAccepted, shared.IssueRejected, shared.IssueClosed,
+		shared.IssueCancelled:
 		return true
 	}
 	return false
@@ -41,9 +41,9 @@ func ValidProjectStatus(status string) bool {
 	return status == shared.ProjectActive || status == shared.ProjectArchived
 }
 
-// RequirementClosed reports whether a requirement no longer accepts changes.
-func RequirementClosed(status string) bool {
-	return status == shared.RequirementAccepted || status == shared.RequirementClosed || status == shared.RequirementCancelled
+// IssueClosed reports whether an issue no longer accepts changes.
+func IssueClosed(status string) bool {
+	return status == shared.IssueAccepted || status == shared.IssueClosed || status == shared.IssueCancelled
 }
 
 // ValidateProjectCreate validates project creation input.
@@ -65,8 +65,8 @@ func ValidateProjectPatch(hasStatus bool, status string) *shared.Error {
 	return nil
 }
 
-// RequirementInput is the shared create/update payload for requirements.
-type RequirementInput struct {
+// IssueInput is the shared create/update payload for issues.
+type IssueInput struct {
 	ProjectID   string
 	Title       string
 	Goal        string
@@ -75,8 +75,8 @@ type RequirementInput struct {
 	Status      string
 }
 
-// ValidateRequirementCreate validates requirement creation input.
-func ValidateRequirementCreate(in RequirementInput) *shared.Error {
+// ValidateIssueCreate validates issue creation input.
+func ValidateIssueCreate(in IssueInput) *shared.Error {
 	if strings.TrimSpace(in.ProjectID) == "" {
 		return shared.BadArg("projectId is required")
 	}
@@ -88,15 +88,15 @@ func ValidateRequirementCreate(in RequirementInput) *shared.Error {
 	}
 	total := len(in.Goal) + len(in.Acceptance) + len(in.Constraints)
 	if total > DescriptionMaxLen {
-		return shared.BadArg("requirement text is too long")
+		return shared.BadArg("issue text is too long")
 	}
 	return nil
 }
 
-// ValidateRequirementPatch validates an update patch.
-func ValidateRequirementPatch(hasStatus bool, status string, title string, hasTitle bool) *shared.Error {
-	if hasStatus && !ValidRequirementStatus(status) {
-		return shared.BadArg("invalid requirement status")
+// ValidateIssuePatch validates an update patch.
+func ValidateIssuePatch(hasStatus bool, status string, title string, hasTitle bool) *shared.Error {
+	if hasStatus && !ValidIssueStatus(status) {
+		return shared.BadArg("invalid issue status")
 	}
 	if hasTitle {
 		if strings.TrimSpace(title) == "" {
@@ -111,19 +111,19 @@ func ValidateRequirementPatch(hasStatus bool, status string, title string, hasTi
 
 // TaskInput is the shared create/update payload for tasks.
 type TaskInput struct {
-	RequirementID string
-	Title         string
-	Description   string
-	Status        string
-	OwnerAgentID  string
-	Branch        string
-	MRURL         string
+	IssueID      string
+	Title        string
+	Description  string
+	Status       string
+	OwnerAgentID string
+	Branch       string
+	MRURL        string
 }
 
 // ValidateTaskCreate validates task creation input.
 func ValidateTaskCreate(in TaskInput) *shared.Error {
-	if strings.TrimSpace(in.RequirementID) == "" {
-		return shared.BadArg("requirementId is required")
+	if strings.TrimSpace(in.IssueID) == "" {
+		return shared.BadArg("issueId is required")
 	}
 	if strings.TrimSpace(in.Title) == "" {
 		return shared.BadArg("title is required")
@@ -155,17 +155,17 @@ func ValidateTaskPatch(hasStatus bool, status string, hasTitle bool, title strin
 
 // CanEdit reports whether the actor may modify a work object owned by ownerID.
 //
-// D3 §13.5: the secretary has boss-level project/requirement/task access, so
-// leaders and the secretary are project actors; niuma only edits objects it
+// D3 §13.5: the cos has boss-level project/issue/task access, so
+// leaders and the cos are project actors; niuma only edits objects it
 // owns.
 func CanEdit(actorRole, actorID, ownerID string) bool {
 	return IsProjectActor(actorRole) || actorID == ownerID
 }
 
 // IsProjectActor reports whether role may act on project-class objects
-// (projects, requirements, tasks) without being their owner. D3 §13.5 gives
-// the secretary boss-level project/requirement/task access; niuma keeps its
+// (projects, issues, tasks) without being their owner. D3 §13.5 gives
+// the cos boss-level project/issue/task access; niuma keeps its
 // existing owner-scoped range.
 func IsProjectActor(role string) bool {
-	return role == shared.RoleLeader || role == shared.RoleSecretary
+	return role == shared.RoleLeader || role == shared.RoleCoS
 }

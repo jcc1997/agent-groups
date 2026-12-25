@@ -95,12 +95,12 @@ func TestPersonaTemplateCRUD(t *testing.T) {
 		Role: "leader", Enabled: false, SortOrder: 50,
 		CreatedBy: "boss", CreatedByKind: "boss", CreatedAt: now, UpdatedAt: now,
 	}
-	customSecretary := shared.PersonaTemplate{
-		ID: "custom-secretary", Name: "Custom Secretary", Body: "BODY SECRETARY",
-		Role: "secretary", Enabled: true, SortOrder: 25,
+	customCoS := shared.PersonaTemplate{
+		ID: "custom-cos", Name: "Custom CoS", Body: "BODY COS",
+		Role: "cos", Enabled: true, SortOrder: 25,
 		CreatedBy: "boss", CreatedByKind: "boss", CreatedAt: now, UpdatedAt: now,
 	}
-	for _, tmpl := range []shared.PersonaTemplate{customDisabled, customSecretary} {
+	for _, tmpl := range []shared.PersonaTemplate{customDisabled, customCoS} {
 		if err := s.CreatePersonaTemplate(ctx, tmpl); err != nil {
 			t.Fatalf("CreatePersonaTemplate %s: %v", tmpl.ID, err)
 		}
@@ -131,9 +131,9 @@ func TestPersonaTemplateCRUD(t *testing.T) {
 			t.Fatalf("disabled template leaked into enabled list")
 		}
 	}
-	secretaryEnabled, err := s.ListPersonaTemplates(ctx, "secretary", false)
-	if err != nil || len(secretaryEnabled) != 2 {
-		t.Fatalf("secretary enabled = %d err=%v, want 1 builtin + 1 custom", len(secretaryEnabled), err)
+	cosEnabled, err := s.ListPersonaTemplates(ctx, "cos", false)
+	if err != nil || len(cosEnabled) != 2 {
+		t.Fatalf("cos enabled = %d err=%v, want 1 builtin + 1 custom", len(cosEnabled), err)
 	}
 	niumaEnabled, err := s.ListPersonaTemplates(ctx, "niuma", false)
 	if err != nil || len(niumaEnabled) != 1 {
@@ -149,7 +149,7 @@ func TestPersonaTemplateCRUD(t *testing.T) {
 	upd.Name = "Custom A2"
 	upd.Description = "desc A2"
 	upd.Body = "BODY A2"
-	upd.Role = "secretary"
+	upd.Role = "cos"
 	upd.Builtin = false
 	upd.Enabled = false
 	upd.SortOrder = 99
@@ -175,15 +175,15 @@ func TestPersonaTemplateCRUD(t *testing.T) {
 			t.Fatalf("updated disabled template still in enabled leader list")
 		}
 	}
-	secretaryDisabled, _ := s.ListPersonaTemplates(ctx, "secretary", true)
+	cosDisabled, _ := s.ListPersonaTemplates(ctx, "cos", true)
 	sawDisabled := false
-	for _, row := range secretaryDisabled {
+	for _, row := range cosDisabled {
 		if row.ID == upd.ID {
 			sawDisabled = !row.Enabled
 		}
 	}
 	if !sawDisabled {
-		t.Fatalf("updated template not listed as disabled secretary template")
+		t.Fatalf("updated template not listed as disabled cos template")
 	}
 
 	// Update nonexistent id → (false, nil).
@@ -194,7 +194,7 @@ func TestPersonaTemplateCRUD(t *testing.T) {
 	}
 
 	// Delete: true once, false afterwards; missing id → false; row gone.
-	last := customSecretary
+	last := customCoS
 	if found, err := s.DeletePersonaTemplate(ctx, last.ID); err != nil || !found {
 		t.Fatalf("DeletePersonaTemplate(%s) = found:%v err=%v, want true nil", last.ID, found, err)
 	}
@@ -208,7 +208,7 @@ func TestPersonaTemplateCRUD(t *testing.T) {
 		t.Fatalf("deleted template still visible: ok=%v err=%v", ok, err)
 	}
 	// Remaining: 5 builtin + custom-leader-disabled + custom-leader-a (now
-	// disabled secretary) = 7.
+	// disabled cos) = 7.
 	remaining, err := s.ListPersonaTemplates(ctx, "", true)
 	if err != nil || len(remaining) != 7 {
 		t.Fatalf("remaining templates = %d err=%v, want 7", len(remaining), err)
@@ -226,7 +226,7 @@ func TestPersonaTemplateEmptyList(t *testing.T) {
 			t.Fatalf("delete seed %q = found:%v err=%v", row.ID, found, err)
 		}
 	}
-	for _, role := range []string{"", "leader", "secretary", "niuma"} {
+	for _, role := range []string{"", "leader", "cos", "niuma"} {
 		got, err := s.ListPersonaTemplates(ctx, role, true)
 		if err != nil {
 			t.Fatalf("empty list role=%q: %v", role, err)

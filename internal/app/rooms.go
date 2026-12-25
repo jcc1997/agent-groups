@@ -36,7 +36,7 @@ func (a *App) bossUnreadCount(ctx context.Context, roomID string) int {
 // it read. Otherwise its submitted card message(s) stay after the Boss cursor
 // forever and keep the Leader nav unread dot lit. The old room-decision path
 // advanced the actor cursor via its new decision message; direct approve,
-// reject/supersede/withdraw, secretary decisions and the read-only close have
+// reject/supersede/withdraw, cos decisions and the read-only close have
 // no Boss decision message, so they advance the Boss cursor explicitly.
 func (a *App) markAcceptanceRoomReadTx(ctx context.Context, q ports.Queries, roomID, now string) error {
 	if roomID == "" {
@@ -178,7 +178,7 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 			return room, nil
 		}
 		// Lead ruling Q11: boss manual close of an acceptance room = reject with
-		// note "closed by boss" (keeps acceptance/requirement/site consistent).
+		// note "closed by boss" (keeps acceptance/issue/site consistent).
 		if acceptance, found, err := a.store.GetAcceptanceByRoom(ctx, roomID); err != nil {
 			return shared.Room{}, internal(err)
 		} else if found && acceptance.Status == shared.AcceptanceSubmitted {
@@ -229,7 +229,7 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 }
 
 // BossSendMessage implements POST /api/v1/rooms/{id}/messages for boss:
-// text messages move the boss site (and the secretary), recall the leader when
+// text messages move the boss site (and the cos), recall the leader when
 // posted in a leader room, and apply boss mentions; decision messages are
 // handled by the decision path (no todo side effects, CR-004).
 func (a *App) BossSendMessage(ctx context.Context, roomID string, in shared.BossMessageInput) (shared.Message, error) {
@@ -363,8 +363,8 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 }
 
 // decideByActor applies a decision on an approval/acceptance card (D3 §2.5,
-// M2/M3, M7 secretary): actor is boss (HTTP) or the secretary (MCP room_say
-// kind=decision; authorKind=secretary, audit delegated_by=boss). There is no
+// M2/M3, M7 cos): actor is boss (HTTP) or the cos (MCP room_say
+// kind=decision; authorKind=cos, audit delegated_by=boss). There is no
 // todo dependency: card state is derived from the decision message and the
 // acceptance row. Multiple unresolved cards in one room are allowed.
 func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string, in shared.BossMessageInput) (shared.Message, error) {
@@ -390,12 +390,12 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		if !bossMember {
 			return shared.Message{}, shared.Forbidden("boss is not a member of this room")
 		}
-	} else if actor.Role == shared.RoleSecretary {
+	} else if actor.Role == shared.RoleCoS {
 		if merr := a.requireMember(ctx, roomID, actor.ID); merr != nil {
 			return shared.Message{}, merr
 		}
 	} else {
-		return shared.Message{}, shared.Forbidden("decision messages can only be sent by boss or secretary")
+		return shared.Message{}, shared.Forbidden("decision messages can only be sent by boss or cos")
 	}
 
 	clientMsgID := strings.TrimSpace(in.ClientRequestID)
@@ -413,8 +413,8 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		msg          shared.Message
 		card         shared.Message
 		acceptance   shared.Acceptance
-		requirement  shared.Requirement
-		linkedReqs   []shared.Requirement
+		issue        shared.Issue
+		linkedReqs   []shared.Issue
 		project      shared.Project
 		isAcceptance bool
 		roomClosed   bool
@@ -459,28 +459,28 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 				return shared.BadArg("rejection reason is required")
 			}
 			leaderID = acceptance.LeaderID
-			reqs, rerr := a.acceptanceLinkedRequirements(ctx, q, acceptance)
+			reqs, rerr := a.acceptanceLinkedIssues(ctx, q, acceptance)
 			if rerr != nil {
 				return rerr
 			}
 			linkedReqs = reqs
-			requirement = linkedReqs[0]
-			project, _, err = q.GetProject(ctx, requirement.ProjectID)
+			issue = linkedReqs[0]
+			project, _, err = q.GetProject(ctx, issue.ProjectID)
 			if err != nil {
 				return err
 			}
 			// LEAD-08: the legacy room approve path applies the same terminal
-			// guard as the direct approve: a terminal requirement is never
+			// guard as the direct approve: a terminal issue is never
 			// resurrected to accepted and its closedAt is never rewritten. The
 			// leftover card is resolved as superseded in this transaction.
-			// n:1 cards are guarded on every linked requirement.
+			// n:1 cards are guarded on every linked issue.
 			if dd.Decision == shared.DecisionApproved {
 				for _, linked := range linkedReqs {
-					if !work.RequirementClosed(linked.Status) {
+					if !work.IssueClosed(linked.Status) {
 						continue
 					}
 					finalCard, closedRoom, rb, ferr := a.finalizeAcceptanceTx(ctx, q, acceptance, linked, actor.ID,
-						"requirement is already "+linked.Status, "acceptance.room-approve", now)
+						"issue is already "+linked.Status, "acceptance.room-approve", now)
 					if ferr != nil {
 						return ferr
 					}
@@ -489,8 +489,8 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 						terminalFin.rooms = append(terminalFin.rooms, *closedRoom)
 					}
 					terminalFin.changes = append(terminalFin.changes, rb...)
-					terminalErr = shared.Conflict("requirement is already closed or accepted").
-						WithHint("the acceptance card was superseded; a terminal requirement cannot be approved")
+					terminalErr = shared.Conflict("issue is already closed or accepted").
+						WithHint("the acceptance card was superseded; a terminal issue cannot be approved")
 					return nil
 				}
 			}
@@ -504,14 +504,14 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			if err := q.SetAcceptanceStatus(ctx, acceptance.ID, status, now); err != nil {
 				return err
 			}
-			// n:1: every linked requirement transitions (approve accepted/closed,
-			// reject per acceptanceNextRequirementStatus) and tasks converge for
-			// each requirement that becomes terminal.
-			updatedReqs, uerr := a.applyAcceptanceRequirementsTx(ctx, q, acceptance, linkedReqs, status, actor.ID, now)
+			// n:1: every linked issue transitions (approve accepted/closed,
+			// reject per acceptanceNextIssueStatus) and tasks converge for
+			// each issue that becomes terminal.
+			updatedReqs, uerr := a.applyAcceptanceIssuesTx(ctx, q, acceptance, linkedReqs, status, actor.ID, now)
 			if uerr != nil {
 				return uerr
 			}
-			requirement = updatedReqs[0]
+			issue = updatedReqs[0]
 			// The acceptance card is the one updatable message: record the
 			// outcome on it instead of posting a decision line.
 			cardData := cardDataMap(card.Data)
@@ -536,7 +536,7 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 					return err
 				}
 				// Acceptance rooms are legacy-only; closing one must also mark it
-				// read for the Boss (secretary decisions included).
+				// read for the Boss (cos decisions included).
 				if err := a.markAcceptanceRoomReadTx(ctx, q, roomID, now); err != nil {
 					return err
 				}
@@ -587,11 +587,11 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		auditDetail := map[string]any{
 			"roomId": roomID, "decision": dd.Decision, "cardKind": card.Kind, "refMessageId": dd.RefMessageID,
 		}
-		// Acceptance decisions carry the requirement/round/reason so the audit
+		// Acceptance decisions carry the issue/round/reason so the audit
 		// trail is queryable and comparable with withdraw/supersede outcomes.
 		if isAcceptance {
 			auditDetail["acceptanceId"] = acceptance.ID
-			auditDetail["requirementId"] = acceptance.RequirementID
+			auditDetail["issueId"] = acceptance.IssueID
 			auditDetail["round"] = acceptance.Round
 			auditDetail["reason"] = strings.TrimSpace(dd.Note)
 		}
@@ -617,7 +617,7 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		if clientMsgID != "" {
 			msg.ClientMsgID = clientMsgID
 		}
-		if actor.Role == shared.RoleSecretary {
+		if actor.Role == shared.RoleCoS {
 			authorAgentID = actor.ID
 		}
 		a.publish("message.created", map[string]any{"roomId": roomID, "message": a.DecorateMessage(ctx, msg)})
@@ -644,7 +644,7 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 	}
 	if isAcceptance {
 		notice.Kind = "acceptance.resolved"
-		noticePayload["requirementId"] = acceptance.RequirementID
+		noticePayload["issueId"] = acceptance.IssueID
 		noticePayload["acceptanceId"] = acceptance.ID
 	}
 	notice.Payload = json.RawMessage(jsonString(noticePayload))
@@ -666,14 +666,14 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 	}
 
 	if isAcceptance {
-		a.gitTrigger("acceptance", requirement.ID+" "+dd.Decision)
+		a.gitTrigger("acceptance", issue.ID+" "+dd.Decision)
 	}
 	if isAcceptance {
 		if dd.Decision == shared.DecisionApproved {
 			if acceptance.LeaderID != "" {
 				a.stopNiuma(ctx, acceptance.LeaderID)
 			}
-			a.writeAcceptanceKnowledge(ctx, project, requirement, acceptance, dd.Note)
+			a.writeAcceptanceKnowledge(ctx, project, issue, acceptance, dd.Note)
 		}
 		// The decision message itself is the card's result source (status from
 		// the acceptance row, note/reason from the decision), so the card in
@@ -683,18 +683,18 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 }
 
 // writeAcceptanceKnowledge records a minimal acceptance memory file (M3).
-func (a *App) writeAcceptanceKnowledge(ctx context.Context, project shared.Project, req shared.Requirement, acc shared.Acceptance, note string) {
+func (a *App) writeAcceptanceKnowledge(ctx context.Context, project shared.Project, req shared.Issue, acc shared.Acceptance, note string) {
 	if a.knowledge == nil || project.ID == "" || req.ID == "" {
 		return
 	}
 	acc.ResolvedAt = nowString()
 	mem := knowledge.RenderAcceptanceMemory(project, req, acc, note)
 	if _, err := a.knowledge.WriteKnowledge(ctx, req.ProjectID, mem.Path, mem.Content); err != nil {
-		a.log.Warn("write acceptance knowledge failed", "requirementId", req.ID, "error", err)
+		a.log.Warn("write acceptance knowledge failed", "issueId", req.ID, "error", err)
 		return
 	}
 	a.audit(ctx, a.store, shared.BossMemberID, "knowledge.write", mem.Path,
-		map[string]any{"requirementId": req.ID, "projectId": req.ProjectID})
+		map[string]any{"issueId": req.ID, "projectId": req.ProjectID})
 }
 
 // messagesByClientIDs loads previously stored messages for idempotent replay,

@@ -391,7 +391,7 @@ var fallbackPlatformTools = []string{
 	"notice_list", "notice_read", "acceptance_submit",
 	"meeting_request", "meeting_close",
 	"worker_spawn", "worker_list", "worker_stop", "worker_config",
-	"project_list", "requirement_read", "task_list",
+	"project_list", "issue_read", "task_list",
 	"kb_search", "kb_read", "kb_context", "memory_capture",
 	"board_read", "block_read",
 }

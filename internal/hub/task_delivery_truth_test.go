@@ -21,7 +21,7 @@ func hubTaskMap(t *testing.T, v any) map[string]any {
 // TestTaskDeliveryTruthHTTPAndMCP covers the H2 HTTP/MCP surface: task_assign
 // rejects a stopped target with actionable error details over MCP; task read
 // endpoints expose task-truth flags; GET /api/v1/tasks/stale lists flagged
-// tasks; POST /api/v1/requirements/{id}/tasks/reconcile requires an explicit
+// tasks; POST /api/v1/issues/{id}/tasks/reconcile requires an explicit
 // reason, is Boss-only/audited, and resets a stale in_progress task.
 func TestTaskDeliveryTruthHTTPAndMCP(t *testing.T) {
 	env := newTestEnv(t)
@@ -46,13 +46,13 @@ func TestTaskDeliveryTruthHTTPAndMCP(t *testing.T) {
 		t.Fatalf("project_create: %v", errPayload)
 	}
 	projectID := projData.(map[string]any)["id"].(string)
-	reqData, errPayload := env.toolData(token, "requirement_create", map[string]any{"projectId": projectID, "title": "truth-http-req"})
+	reqData, errPayload := env.toolData(token, "issue_create", map[string]any{"projectId": projectID, "title": "truth-http-req"})
 	if errPayload != nil {
-		t.Fatalf("requirement_create: %v", errPayload)
+		t.Fatalf("issue_create: %v", errPayload)
 	}
 	reqID := reqData.(map[string]any)["id"].(string)
 	newTask := func(title string) string {
-		data, errPayload := env.toolData(token, "task_create", map[string]any{"requirementId": reqID, "title": title})
+		data, errPayload := env.toolData(token, "task_create", map[string]any{"issueId": reqID, "title": title})
 		if errPayload != nil {
 			t.Fatalf("task_create %s: %v", title, errPayload)
 		}
@@ -117,14 +117,14 @@ func TestTaskDeliveryTruthHTTPAndMCP(t *testing.T) {
 	if _, err := env.db.Exec(`UPDATE tasks SET status = 'in_progress', owner_agent_id = 'ghost-owner' WHERE id = ?`, taskID); err != nil {
 		t.Fatalf("seed legacy task: %v", err)
 	}
-	status, body = env.do(http.MethodGet, "/api/v1/requirements/"+reqID, env.boss, nil)
+	status, body = env.do(http.MethodGet, "/api/v1/issues/"+reqID, env.boss, nil)
 	if status != http.StatusOK {
-		t.Fatalf("GET requirement detail = %d %v", status, body)
+		t.Fatalf("GET issue detail = %d %v", status, body)
 	}
 	detail := body["data"].(map[string]any)
-	reqMap := detail["requirement"].(map[string]any)
+	reqMap := detail["issue"].(map[string]any)
 	if reqMap["inFlight"] != true || reqMap["inFlightTaskCount"] != float64(2) {
-		t.Fatalf("requirement inFlight = %#v, want true/2 (inFlight stays has in_progress)", reqMap)
+		t.Fatalf("issue inFlight = %#v, want true/2 (inFlight stays has in_progress)", reqMap)
 	}
 	var staleTask map[string]any
 	for _, item := range detail["tasks"].([]any) {
@@ -142,8 +142,8 @@ func TestTaskDeliveryTruthHTTPAndMCP(t *testing.T) {
 		t.Fatalf("stale task reasons = %#v", staleTask["staleReasons"])
 	}
 
-	// GET /api/v1/tasks?requirementId= is decorated too.
-	status, body = env.do(http.MethodGet, "/api/v1/tasks?requirementId="+reqID, env.boss, nil)
+	// GET /api/v1/tasks?issueId= is decorated too.
+	status, body = env.do(http.MethodGet, "/api/v1/tasks?issueId="+reqID, env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("GET tasks = %d %v", status, body)
 	}
@@ -180,11 +180,11 @@ func TestTaskDeliveryTruthHTTPAndMCP(t *testing.T) {
 	}
 
 	// Reconcile is Boss-only.
-	if status, body := env.do(http.MethodPost, "/api/v1/requirements/"+reqID+"/tasks/reconcile", otherToken, map[string]any{"reason": "nope"}); status == http.StatusOK {
+	if status, body := env.do(http.MethodPost, "/api/v1/issues/"+reqID+"/tasks/reconcile", otherToken, map[string]any{"reason": "nope"}); status == http.StatusOK {
 		t.Fatalf("non-Boss reconcile succeeded: %d %v", status, body)
 	}
 	// Empty reason is rejected (audited path requires a reason); no state change.
-	status, body = env.do(http.MethodPost, "/api/v1/requirements/"+reqID+"/tasks/reconcile", env.boss, map[string]any{})
+	status, body = env.do(http.MethodPost, "/api/v1/issues/"+reqID+"/tasks/reconcile", env.boss, map[string]any{})
 	if status != http.StatusBadRequest {
 		t.Fatalf("reconcile without reason status = %d %v, want 400", status, body)
 	}
@@ -196,7 +196,7 @@ func TestTaskDeliveryTruthHTTPAndMCP(t *testing.T) {
 		t.Fatalf("rejected reconcile changed task: %q err=%v", stillStatus, err)
 	}
 	// Explicit reconcile resets only the stale in_progress task to backlog.
-	status, body = env.do(http.MethodPost, "/api/v1/requirements/"+reqID+"/tasks/reconcile", env.boss, map[string]any{"reason": "legacy stale in-progress cleanup"})
+	status, body = env.do(http.MethodPost, "/api/v1/issues/"+reqID+"/tasks/reconcile", env.boss, map[string]any{"reason": "legacy stale in-progress cleanup"})
 	if status != http.StatusOK {
 		t.Fatalf("reconcile = %d %v", status, body)
 	}
@@ -209,7 +209,7 @@ func TestTaskDeliveryTruthHTTPAndMCP(t *testing.T) {
 	if ch["taskId"] != taskID || ch["from"] != shared.TaskInProgress || ch["to"] != shared.TaskBacklog {
 		t.Fatalf("reconcile change = %#v", ch)
 	}
-	after := hubTaskMap(t, res["requirement"])
+	after := hubTaskMap(t, res["issue"])
 	if after["inFlight"] != true || after["inFlightTaskCount"] != float64(1) {
 		t.Fatalf("after reconcile inFlight = %#v, want true/1 (healthy task remains)", after)
 	}
@@ -226,8 +226,8 @@ func TestTaskDeliveryTruthHTTPAndMCP(t *testing.T) {
 	// Audited: summary + per-task task.status (auto/source=reconcile) actor=boss.
 	var adetail string
 	var aactor string
-	if err := env.db.QueryRow(`SELECT actor_id, detail FROM audit_log WHERE action = 'requirement.tasks.reconcile' AND target = ? ORDER BY id DESC LIMIT 1`, reqID).Scan(&aactor, &adetail); err != nil {
-		t.Fatalf("requirement.tasks.reconcile audit: %v", err)
+	if err := env.db.QueryRow(`SELECT actor_id, detail FROM audit_log WHERE action = 'issue.tasks.reconcile' AND target = ? ORDER BY id DESC LIMIT 1`, reqID).Scan(&aactor, &adetail); err != nil {
+		t.Fatalf("issue.tasks.reconcile audit: %v", err)
 	}
 	ad := map[string]any{}
 	if err := json.Unmarshal([]byte(adetail), &ad); err != nil || aactor != shared.BossMemberID || ad["reason"] != "legacy stale in-progress cleanup" ||
@@ -240,7 +240,7 @@ func TestTaskDeliveryTruthHTTPAndMCP(t *testing.T) {
 	}
 	td := map[string]any{}
 	if err := json.Unmarshal([]byte(tdetail), &td); err != nil || td["status"] != shared.TaskBacklog || td["fromStatus"] != shared.TaskInProgress ||
-		td["auto"] != true || td["source"] != "reconcile" || td["requirementId"] != reqID {
+		td["auto"] != true || td["source"] != "reconcile" || td["issueId"] != reqID {
 		t.Fatalf("reconcile task.status audit = %#v err=%v", td, err)
 	}
 	// No agent was started/reassigned by reconcile or rejection.

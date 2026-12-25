@@ -35,16 +35,16 @@ func TestValidateSayBatchKindsAndLimits(t *testing.T) {
 			}
 		}
 	}
-	// secretary may send a decision card (authorKind=secretary); approval cards stay leader-only.
+	// cos may send a decision card (authorKind=cos); approval cards stay leader-only.
 	validDecision := SayBatch{Messages: []SayInput{{Kind: shared.MessageDecision, Text: "ok", Data: json.RawMessage(`{"refMessageId":"msg_1","decision":"approved"}`)}}}
-	if err := ValidateSayBatch(room, shared.RoleSecretary, validDecision); err != nil {
-		t.Fatalf("secretary decision: %v", err)
+	if err := ValidateSayBatch(room, shared.RoleCoS, validDecision); err != nil {
+		t.Fatalf("cos decision: %v", err)
 	}
-	if err := ValidateSayBatch(room, shared.RoleSecretary, SayBatch{Messages: []SayInput{{Kind: shared.MessageDecision, Text: "x", Data: json.RawMessage(`{"refMessageId":"m","decision":"maybe"}`)}}}); err == nil || err.Code != shared.CodeBadArg {
-		t.Fatalf("secretary bad decision data: want BAD_ARG, got %v", err)
+	if err := ValidateSayBatch(room, shared.RoleCoS, SayBatch{Messages: []SayInput{{Kind: shared.MessageDecision, Text: "x", Data: json.RawMessage(`{"refMessageId":"m","decision":"maybe"}`)}}}); err == nil || err.Code != shared.CodeBadArg {
+		t.Fatalf("cos bad decision data: want BAD_ARG, got %v", err)
 	}
-	if err := ValidateSayBatch(room, shared.RoleSecretary, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Text: "x", Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
-		t.Fatalf("secretary approval card: want FORBIDDEN, got %v", err)
+	if err := ValidateSayBatch(room, shared.RoleCoS, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Text: "x", Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
+		t.Fatalf("cos approval card: want FORBIDDEN, got %v", err)
 	}
 	// meeting_request cards only come from the meeting_request tool.
 	if err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageMeetingRequest, Text: "x"}}}); err == nil || err.Code != shared.CodeForbidden {
@@ -115,7 +115,7 @@ func TestValidateBossMessageTextOrImages(t *testing.T) {
 // existence and permissions are resolved by the application layer.
 func TestReferenceDataAllowsEmptyText(t *testing.T) {
 	room := leaderRoom()
-	ref := json.RawMessage(`{"ref":{"type":"board","requirementId":"req_1","pageId":"main"}}`)
+	ref := json.RawMessage(`{"ref":{"type":"board","issueId":"iss_1","pageId":"main"}}`)
 	if err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Data: ref}}}); err != nil {
 		t.Fatalf("ref-only text: %v", err)
 	}

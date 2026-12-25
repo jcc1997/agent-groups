@@ -106,45 +106,45 @@ func TestSetupOnboardingMetaAndSettings(t *testing.T) {
 		t.Fatalf("onboardingCompleted default = %v", body["data"].(map[string]any)["onboardingCompleted"])
 	}
 
-	// M7 onboarding gate: onboarding cannot be completed before the secretary
+	// M7 onboarding gate: onboarding cannot be completed before the cos
 	// exists (step 06); the rejected patch must not persist anything.
 	status, body = env.do("PATCH", "/api/v1/settings", env.boss, map[string]any{
 		"onboarding": map[string]any{"completed": true},
 	})
 	if status != 409 {
-		t.Fatalf("complete onboarding without secretary = %d %v, want 409", status, body)
+		t.Fatalf("complete onboarding without cos = %d %v, want 409", status, body)
 	}
-	if code := body["error"].(map[string]any)["code"]; code != "SECRETARY_REQUIRED" {
-		t.Fatalf("onboarding gate error = %v, want SECRETARY_REQUIRED", code)
+	if code := body["error"].(map[string]any)["code"]; code != "COS_REQUIRED" {
+		t.Fatalf("onboarding gate error = %v, want COS_REQUIRED", code)
 	}
 	status, body = env.do("GET", "/api/v1/settings", env.boss, nil)
 	if status != 200 || body["data"].(map[string]any)["onboarding"].(map[string]any)["completed"] != false {
 		t.Fatalf("rejected patch must not persist onboarding: %d %v", status, body)
 	}
 
-	// GET /secretary before creation: 404 SECRETARY_NOT_CREATED.
-	status, body = env.do("GET", "/api/v1/secretary", env.boss, nil)
-	if status != 404 || body["error"].(map[string]any)["code"] != "SECRETARY_NOT_CREATED" {
-		t.Fatalf("GET /secretary before create = %d %v", status, body)
+	// GET /cos before creation: 404 COS_NOT_CREATED.
+	status, body = env.do("GET", "/api/v1/cos", env.boss, nil)
+	if status != 404 || body["error"].(map[string]any)["code"] != "COS_NOT_CREATED" {
+		t.Fatalf("GET /cos before create = %d %v", status, body)
 	}
 
-	// Onboarding step 06: create the secretary once (does not auto-start).
-	status, body = env.do("POST", "/api/v1/secretary", env.boss, map[string]any{"runtime": "fake"})
+	// Onboarding step 06: create the cos once (does not auto-start).
+	status, body = env.do("POST", "/api/v1/cos", env.boss, map[string]any{"runtime": "fake"})
 	if status != 200 {
-		t.Fatalf("POST /secretary = %d %v", status, body)
+		t.Fatalf("POST /cos = %d %v", status, body)
 	}
 	sec := body["data"].(map[string]any)
 	secAgent := sec["agent"].(map[string]any)
-	if secAgent["role"] != "secretary" || sec["token"] == nil || sec["token"] == "" || sec["roomId"] == "" || sec["currentRoomId"] == "" {
-		t.Fatalf("secretary create result = %v", sec)
+	if secAgent["role"] != "cos" || sec["token"] == nil || sec["token"] == "" || sec["roomId"] == "" || sec["currentRoomId"] == "" {
+		t.Fatalf("cos create result = %v", sec)
 	}
 	if secAgent["status"] != "created" {
-		t.Fatalf("secretary must not auto-start: %v", secAgent["status"])
+		t.Fatalf("cos must not auto-start: %v", secAgent["status"])
 	}
 	// The singleton cannot be created twice.
-	status, body = env.do("POST", "/api/v1/secretary", env.boss, map[string]any{"runtime": "fake"})
-	if status != 409 || body["error"].(map[string]any)["code"] != "SECRETARY_EXISTS" {
-		t.Fatalf("second POST /secretary = %d %v, want 409 SECRETARY_EXISTS", status, body)
+	status, body = env.do("POST", "/api/v1/cos", env.boss, map[string]any{"runtime": "fake"})
+	if status != 409 || body["error"].(map[string]any)["code"] != "COS_EXISTS" {
+		t.Fatalf("second POST /cos = %d %v, want 409 COS_EXISTS", status, body)
 	}
 
 	// Settings PATCH now persists onboarding + autogit (deep merge) and reloads.

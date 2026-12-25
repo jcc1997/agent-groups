@@ -77,17 +77,17 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 	case shared.MessageAcceptance:
 		data := cardDataMap(m.Data)
 		c := &shared.Card{
-			Kind:           shared.CardAcceptance,
-			ID:             m.ID,
-			Status:         shared.CardPending,
-			RequirementID:  stringOf(data["requirementId"]),
-			RequirementIDs: stringSliceOf(data["requirementIds"]),
-			Summary:        stringOf(data["summary"]),
-			HowVerified:    stringOf(data["howVerified"]),
-			Evidence:       stringSliceOf(data["evidence"]),
-			KnownLimits:    stringOf(data["knownLimits"]),
-			Branch:         stringOf(data["branch"]),
-			Note:           stringOf(data["note"]),
+			Kind:        shared.CardAcceptance,
+			ID:          m.ID,
+			Status:      shared.CardPending,
+			IssueID:     stringOf(data["issueId"]),
+			IssueIDs:    stringSliceOf(data["issueIds"]),
+			Summary:     stringOf(data["summary"]),
+			HowVerified: stringOf(data["howVerified"]),
+			Evidence:    stringSliceOf(data["evidence"]),
+			KnownLimits: stringOf(data["knownLimits"]),
+			Branch:      stringOf(data["branch"]),
+			Note:        stringOf(data["note"]),
 		}
 		if v, ok := data["round"].(float64); ok {
 			c.Round = int(v)
@@ -99,11 +99,11 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 			acceptanceID = m.ID
 		}
 		if acc, found, err := a.store.GetAcceptance(ctx, acceptanceID); err == nil && found {
-			if c.RequirementID == "" {
-				c.RequirementID = acc.RequirementID
+			if c.IssueID == "" {
+				c.IssueID = acc.IssueID
 			}
-			if len(c.RequirementIDs) == 0 {
-				c.RequirementIDs = acc.AllRequirementIDs()
+			if len(c.IssueIDs) == 0 {
+				c.IssueIDs = acc.AllIssueIDs()
 			}
 			if c.Summary == "" {
 				c.Summary = acc.Summary
@@ -130,8 +130,8 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 				c.Status = shared.CardPending
 			}
 		}
-		if c.RequirementID != "" {
-			if req, found, err := a.store.GetRequirement(ctx, c.RequirementID); err == nil && found && strings.TrimSpace(req.Title) != "" {
+		if c.IssueID != "" {
+			if req, found, err := a.store.GetIssue(ctx, c.IssueID); err == nil && found && strings.TrimSpace(req.Title) != "" {
 				c.Title = truncateCardTitle("验收：" + req.Title)
 			}
 		}
@@ -171,7 +171,7 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 			Agenda:         stringOf(data["agenda"]),
 			ParticipantIDs: stringSliceOf(data["participantIds"]),
 			ProjectID:      stringOf(data["projectId"]),
-			RequirementID:  stringOf(data["requirementId"]),
+			IssueID:        stringOf(data["issueId"]),
 		}
 		if c.MeetingID != "" {
 			if mtg, found, err := a.store.GetMeeting(ctx, c.MeetingID); err == nil && found {

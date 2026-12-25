@@ -89,8 +89,8 @@ func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shar
 				return err
 			}
 		case shared.MessageDecision:
-			if authorRole != shared.RoleSecretary {
-				return shared.Forbidden("decision messages can only be sent by boss or secretary")
+			if authorRole != shared.RoleCoS {
+				return shared.Forbidden("decision messages can only be sent by boss or cos")
 			}
 			if _, err := ParseDecision(m.Data); err != nil {
 				return err

@@ -13,28 +13,28 @@ import (
 	"agent-groups/internal/platform/token"
 )
 
-// Secretary singleton identity (M7 W3/W4/W5).
+// CoS singleton identity (M7 W3/W4/W5).
 //
-// The secretary is a globally unique agent (role=secretary) with a stable id
-// "secretary" and a display name (default "Old Humpy"). The name is editable /
+// The cos is a globally unique agent (role=cos) with a stable id
+// "cos" and a display name (default "Old Humpy"). The name is editable /
 // refreshable without changing the id, role, site or audit identity.
 const (
-	// SecretaryAgentID is the fixed id/slug of the singleton secretary.
-	SecretaryAgentID = "secretary"
-	// DefaultSecretaryName is the default display name for a new secretary.
-	DefaultSecretaryName = "Old Humpy"
+	// CoSAgentID is the fixed id/slug of the singleton cos.
+	CoSAgentID = "cos"
+	// DefaultCoSName is the default display name for a new cos.
+	DefaultCoSName = "Old Humpy"
 )
 
-// DefaultSecretarySkills is the default skill selection for a new secretary.
-var DefaultSecretarySkills = []string{"managing-up"}
+// DefaultCoSSkills is the default skill selection for a new cos.
+var DefaultCoSSkills = []string{"managing-up"}
 
-// CreateSecretaryInput is the POST /api/v1/secretary body (M7 W3/W4).
-type CreateSecretaryInput struct {
+// CreateCoSInput is the POST /api/v1/cos body (M7 W3/W4).
+type CreateCoSInput struct {
 	Runtime string `json:"runtime"`
 	Model   string `json:"model,omitempty"`
 	// Provider is the model provider (e.g. for DSH).
 	Provider string `json:"provider,omitempty"`
-	// Name is the display name; omitted/empty → DefaultSecretaryName.
+	// Name is the display name; omitted/empty → DefaultCoSName.
 	Name string `json:"name,omitempty"`
 	// Prompt and SystemPrompt are accepted aliases for the personal prompt.
 	Prompt       string   `json:"prompt,omitempty"`
@@ -43,8 +43,8 @@ type CreateSecretaryInput struct {
 	NodeID       string   `json:"nodeId,omitempty"`
 }
 
-// SecretaryInfo is GET /api/v1/secretary (no token/secrets).
-type SecretaryInfo struct {
+// CoSInfo is GET /api/v1/cos (no token/secrets).
+type CoSInfo struct {
 	Agent           shared.Agent    `json:"agent"`
 	Config          json.RawMessage `json:"config,omitempty"`
 	EffectiveConfig json.RawMessage `json:"effectiveConfig,omitempty"`
@@ -52,15 +52,15 @@ type SecretaryInfo struct {
 	Skills          []string        `json:"skills"`
 	CurrentRoomID   string          `json:"currentRoomId"`
 	CurrentRoom     *shared.RoomRef `json:"currentRoom,omitempty"`
-	// RoomID is the boss room (the secretary's home / inbox); CurrentRoomID is
-	// the secretary's live site, which always follows the boss.
+	// RoomID is the boss room (the cos's home / inbox); CurrentRoomID is
+	// the cos's live site, which always follows the boss.
 	RoomID      string `json:"roomId"`
 	UnreadCount int    `json:"unreadCount"`
 }
 
-// CreateSecretaryResult is the one-time POST /api/v1/secretary response. Token
+// CreateCoSResult is the one-time POST /api/v1/cos response. Token
 // is returned exactly once (never readable again through the API).
-type CreateSecretaryResult struct {
+type CreateCoSResult struct {
 	Agent           shared.Agent    `json:"agent"`
 	Token           string          `json:"token"`
 	RoomID          string          `json:"roomId"`
@@ -73,36 +73,36 @@ type CreateSecretaryResult struct {
 	UnreadCount     int             `json:"unreadCount"`
 }
 
-// secretaryExistsError is the 409 SECRETARY_EXISTS domain error.
-func secretaryExistsError() *shared.Error {
-	return shared.NewError(shared.CodeSecretaryExists, "secretary already exists").
-		WithHint("only one secretary is allowed; edit it via PATCH /api/v1/agents/{id}/config or Settings → Secretary")
+// cosExistsError is the 409 COS_EXISTS domain error.
+func cosExistsError() *shared.Error {
+	return shared.NewError(shared.CodeCoSExists, "cos already exists").
+		WithHint("only one cos is allowed; edit it via PATCH /api/v1/agents/{id}/config or Settings → CoS")
 }
 
-// GetSecretary implements GET /api/v1/secretary. A missing secretary returns
-// 404 SECRETARY_NOT_CREATED (never creates one implicitly).
-func (a *App) GetSecretary(ctx context.Context) (SecretaryInfo, error) {
-	ag, found, err := a.store.GetAgentByRole(ctx, shared.RoleSecretary)
+// GetCoS implements GET /api/v1/cos. A missing cos returns
+// 404 COS_NOT_CREATED (never creates one implicitly).
+func (a *App) GetCoS(ctx context.Context) (CoSInfo, error) {
+	ag, found, err := a.store.GetAgentByRole(ctx, shared.RoleCoS)
 	if err != nil {
-		return SecretaryInfo{}, internal(err)
+		return CoSInfo{}, internal(err)
 	}
 	if !found {
-		return SecretaryInfo{}, shared.NewError(shared.CodeSecretaryNotCreated, "secretary has not been created").
-			WithHint("POST /api/v1/secretary to create the singleton secretary")
+		return CoSInfo{}, shared.NewError(shared.CodeCoSNotCreated, "cos has not been created").
+			WithHint("POST /api/v1/cos to create the singleton cos")
 	}
-	return a.secretaryInfo(ctx, ag)
+	return a.cosInfo(ctx, ag)
 }
 
-// secretaryInfo builds the read projection for the singleton secretary.
-func (a *App) secretaryInfo(ctx context.Context, ag shared.Agent) (SecretaryInfo, error) {
+// cosInfo builds the read projection for the singleton cos.
+func (a *App) cosInfo(ctx context.Context, ag shared.Agent) (CoSInfo, error) {
 	decorated := a.decorateAgent(ctx, ag)
 	rawCfg, err := a.store.GetAgentConfig(ctx, ag.ID)
 	if err != nil {
-		return SecretaryInfo{}, internal(err)
+		return CoSInfo{}, internal(err)
 	}
 	eff, _, _, derr := a.effectiveConfigFor(ctx, ag)
 	if derr != nil {
-		return SecretaryInfo{}, derr
+		return CoSInfo{}, derr
 	}
 	skills := eff.SkillIDs()
 	if skills == nil {
@@ -125,7 +125,7 @@ func (a *App) secretaryInfo(ctx context.Context, ag shared.Agent) (SecretaryInfo
 			}
 		}
 	}
-	return SecretaryInfo{
+	return CoSInfo{
 		Agent:           decorated,
 		Config:          rawCfg,
 		EffectiveConfig: effectiveConfigJSON(ag.Role, eff),
@@ -138,81 +138,81 @@ func (a *App) secretaryInfo(ctx context.Context, ag shared.Agent) (SecretaryInfo
 	}, nil
 }
 
-// CreateSecretary implements POST /api/v1/secretary: one-time, transactional
-// creation of the global secretary, its boss room, membership backfill and
+// CreateCoS implements POST /api/v1/cos: one-time, transactional
+// creation of the global cos, its boss room, membership backfill and
 // site setup. It never starts the agent (onboarding step 06 calls start after).
 //
 // One transaction:
-//   - insert the secretary agent + config + agent token (partial unique index on
-//     agents(role) is the concurrency backstop → 409 SECRETARY_EXISTS);
-//   - create the singleton boss room (boss + secretary; unique index backstop);
-//   - add the secretary to every existing leader room, acceptance room and open
+//   - insert the cos agent + config + agent token (partial unique index on
+//     agents(role) is the concurrency backstop → 409 COS_EXISTS);
+//   - create the singleton boss room (boss + cos; unique index backstop);
+//   - add the cos to every existing leader room, acceptance room and open
 //     meeting room;
-//   - set boss + secretary site = boss room (secretary follows boss);
-//   - write the audit row `secretary.create` (actor boss).
-func (a *App) CreateSecretary(ctx context.Context, in CreateSecretaryInput) (CreateSecretaryResult, error) {
+//   - set boss + cos site = boss room (cos follows boss);
+//   - write the audit row `cos.create` (actor boss).
+func (a *App) CreateCoS(ctx context.Context, in CreateCoSInput) (CreateCoSResult, error) {
 	runtimeName := strings.TrimSpace(in.Runtime)
 	if runtimeName == "" {
-		return CreateSecretaryResult{}, shared.BadArg("runtime is required (dsh|codex|claude|pi|opencode)")
+		return CreateCoSResult{}, shared.BadArg("runtime is required (dsh|codex|claude|pi|opencode)")
 	}
 	if !shared.IsRuntime(runtimeName) {
-		return CreateSecretaryResult{}, shared.BadArg("unsupported runtime " + runtimeName + " (want dsh|codex|claude|pi|opencode; fake for dev/E2E)")
+		return CreateCoSResult{}, shared.BadArg("unsupported runtime " + runtimeName + " (want dsh|codex|claude|pi|opencode; fake for dev/E2E)")
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
-		name = DefaultSecretaryName
+		name = DefaultCoSName
 	}
 	if len(name) > agents.NameMaxLen {
-		return CreateSecretaryResult{}, shared.BadArg("name is too long")
+		return CreateCoSResult{}, shared.BadArg("name is too long")
 	}
 	prompt := strings.TrimSpace(in.Prompt)
 	if prompt == "" {
 		prompt = strings.TrimSpace(in.SystemPrompt)
 	}
 	if prompt == "" {
-		// M9: a new secretary starts from the embedded default persona; the boss
+		// M9: a new cos starts from the embedded default persona; the boss
 		// can edit it later (fixed layers are always injected separately).
-		prompt = agents.DefaultSecretaryPersona()
+		prompt = agents.DefaultCoSPersona()
 	}
 	skillIDs := append([]string{}, in.Skills...)
 	if len(skillIDs) == 0 {
-		skillIDs = append([]string{}, DefaultSecretarySkills...)
+		skillIDs = append([]string{}, DefaultCoSSkills...)
 	}
 	normalizedSkills, serr := a.validateSkillSelection(ctx, skillIDs)
 	if serr != nil {
-		return CreateSecretaryResult{}, serr
+		return CreateCoSResult{}, serr
 	}
 	if len(normalizedSkills) == 0 {
-		normalizedSkills = append([]string{}, DefaultSecretarySkills...)
+		normalizedSkills = append([]string{}, DefaultCoSSkills...)
 	}
 
 	nodeID := strings.TrimSpace(in.NodeID)
 	if a.nodeExecution {
 		node, nerr := a.resolveNodeForCreate(ctx, nodeID)
 		if nerr != nil {
-			return CreateSecretaryResult{}, nerr
+			return CreateCoSResult{}, nerr
 		}
 		nodeID = node.ID
 	}
 
 	// Fast-path existence check for a clean 409 before doing any work.
-	if _, hasSec, serr := a.store.GetAgentByRole(ctx, shared.RoleSecretary); serr != nil {
-		return CreateSecretaryResult{}, internal(serr)
+	if _, hasSec, serr := a.store.GetAgentByRole(ctx, shared.RoleCoS); serr != nil {
+		return CreateCoSResult{}, internal(serr)
 	} else if hasSec {
-		return CreateSecretaryResult{}, secretaryExistsError()
+		return CreateCoSResult{}, cosExistsError()
 	}
-	if existing, found, gerr := a.store.GetAgent(ctx, SecretaryAgentID); gerr != nil {
-		return CreateSecretaryResult{}, internal(gerr)
+	if existing, found, gerr := a.store.GetAgent(ctx, CoSAgentID); gerr != nil {
+		return CreateCoSResult{}, internal(gerr)
 	} else if found {
-		if existing.Role == shared.RoleSecretary {
-			return CreateSecretaryResult{}, secretaryExistsError()
+		if existing.Role == shared.RoleCoS {
+			return CreateCoSResult{}, cosExistsError()
 		}
-		return CreateSecretaryResult{}, shared.Conflict("agent id 'secretary' is reserved for the secretary")
+		return CreateCoSResult{}, shared.Conflict("agent id 'cos' is reserved for the cos")
 	}
 
 	now := nowString()
 	cfg := agents.Config{
-		Role:     shared.RoleSecretary,
+		Role:     shared.RoleCoS,
 		Runtime:  runtimeName,
 		Model:    strings.TrimSpace(in.Model),
 		Provider: strings.TrimSpace(in.Provider),
@@ -221,14 +221,14 @@ func (a *App) CreateSecretary(ctx context.Context, in CreateSecretaryInput) (Cre
 		Language: "zh",
 	}
 	if verr := agents.Validate(cfg); verr != nil {
-		return CreateSecretaryResult{}, verr
+		return CreateCoSResult{}, verr
 	}
 	cfgRaw := agents.Encode(cfg)
 	rawToken, hash := token.Generate(token.KindAgent)
 
 	agent := shared.Agent{
-		ID:        SecretaryAgentID,
-		Role:      shared.RoleSecretary,
+		ID:        CoSAgentID,
+		Role:      shared.RoleCoS,
 		Name:      name,
 		Status:    shared.AgentCreated,
 		Runtime:   runtimeName,
@@ -247,7 +247,7 @@ func (a *App) CreateSecretary(ctx context.Context, in CreateSecretaryInput) (Cre
 	}
 	bossMembers := []shared.RoomMember{
 		{ID: id.New("mbr"), RoomID: bossRoomID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
-		{ID: id.New("mbr"), RoomID: bossRoomID, AgentID: SecretaryAgentID, Role: shared.RoleSecretary, DisplayName: name, JoinedAt: now},
+		{ID: id.New("mbr"), RoomID: bossRoomID, AgentID: CoSAgentID, Role: shared.RoleCoS, DisplayName: name, JoinedAt: now},
 	}
 
 	var (
@@ -257,20 +257,20 @@ func (a *App) CreateSecretary(ctx context.Context, in CreateSecretaryInput) (Cre
 	err := a.store.WithTx(ctx, func(q ports.Queries) error {
 		// Re-check inside the immediate transaction: concurrent creators serialize
 		// on SQLite's write lock; the partial unique index is the final backstop.
-		if _, has, gerr := q.GetAgentByRole(ctx, shared.RoleSecretary); gerr != nil {
+		if _, has, gerr := q.GetAgentByRole(ctx, shared.RoleCoS); gerr != nil {
 			return gerr
 		} else if has {
-			return secretaryExistsError()
+			return cosExistsError()
 		}
 		if _, hasRoom, rerr := q.BossRoom(ctx); rerr != nil {
 			return rerr
 		} else if hasRoom {
-			return secretaryExistsError()
+			return cosExistsError()
 		}
 		if err := q.CreateAgent(ctx, agent, string(cfgRaw)); err != nil {
 			return err
 		}
-		if err := q.ReplaceAgentToken(ctx, SecretaryAgentID, hash, now); err != nil {
+		if err := q.ReplaceAgentToken(ctx, CoSAgentID, hash, now); err != nil {
 			return err
 		}
 		if err := q.CreateRoom(ctx, bossRoom, bossMembers); err != nil {
@@ -278,7 +278,7 @@ func (a *App) CreateSecretary(ctx context.Context, in CreateSecretaryInput) (Cre
 		}
 
 		// Backfill: every existing leader room, acceptance room, and still-open
-		// meeting room gets the secretary as a member (M7 D4 §9.7).
+		// meeting room gets the cos as a member (M7 D4 §9.7).
 		allRooms, lerr := q.ListRooms(ctx)
 		if lerr != nil {
 			return lerr
@@ -297,24 +297,24 @@ func (a *App) CreateSecretary(ctx context.Context, in CreateSecretaryInput) (Cre
 			if !add {
 				continue
 			}
-			if _, member, merr := q.GetRoomMemberByAgent(ctx, room.ID, SecretaryAgentID); merr != nil {
+			if _, member, merr := q.GetRoomMemberByAgent(ctx, room.ID, CoSAgentID); merr != nil {
 				return merr
 			} else if member {
 				continue
 			}
 			if err := q.AddRoomMember(ctx, shared.RoomMember{
-				ID: id.New("mbr"), RoomID: room.ID, AgentID: SecretaryAgentID,
-				Role: shared.RoleSecretary, DisplayName: name, JoinedAt: now,
+				ID: id.New("mbr"), RoomID: room.ID, AgentID: CoSAgentID,
+				Role: shared.RoleCoS, DisplayName: name, JoinedAt: now,
 			}); err != nil {
 				return err
 			}
 			backfilledRooms = append(backfilledRooms, room.ID)
 		}
 
-		// Site setup: boss + secretary to the boss room. ApplySiteChangeTx moves
-		// the boss and atomically carries the secretary along, auditing both and
+		// Site setup: boss + cos to the boss room. ApplySiteChangeTx moves
+		// the boss and atomically carries the cos along, auditing both and
 		// returning the changes to publish after commit.
-		cs, aerr := a.ApplySiteChangeTx(ctx, q, shared.BossMemberID, bossRoomID, SiteReasonRoomEnter, SecretaryAgentID, "")
+		cs, aerr := a.ApplySiteChangeTx(ctx, q, shared.BossMemberID, bossRoomID, SiteReasonRoomEnter, CoSAgentID, "")
 		if aerr != nil {
 			return aerr
 		}
@@ -329,19 +329,19 @@ func (a *App) CreateSecretary(ctx context.Context, in CreateSecretaryInput) (Cre
 				return err
 			}
 		}
-		if _, has, gerr := q.GetSite(ctx, SecretaryAgentID); gerr != nil {
+		if _, has, gerr := q.GetSite(ctx, CoSAgentID); gerr != nil {
 			return gerr
 		} else if !has {
-			if err := q.SetSite(ctx, SecretaryAgentID, bossRoomID, now); err != nil {
+			if err := q.SetSite(ctx, CoSAgentID, bossRoomID, now); err != nil {
 				return err
 			}
-		} else if row, h, rerr := q.GetSite(ctx, SecretaryAgentID); rerr == nil && h && row.CurrentRoomID != bossRoomID {
-			if err := q.SetSite(ctx, SecretaryAgentID, bossRoomID, now); err != nil {
+		} else if row, h, rerr := q.GetSite(ctx, CoSAgentID); rerr == nil && h && row.CurrentRoomID != bossRoomID {
+			if err := q.SetSite(ctx, CoSAgentID, bossRoomID, now); err != nil {
 				return err
 			}
 		}
 
-		return a.auditWith(ctx, q, shared.BossMemberID, "secretary.create", SecretaryAgentID, "", "",
+		return a.auditWith(ctx, q, shared.BossMemberID, "cos.create", CoSAgentID, "", "",
 			map[string]any{
 				"name":            name,
 				"runtime":         runtimeName,
@@ -354,27 +354,27 @@ func (a *App) CreateSecretary(ctx context.Context, in CreateSecretaryInput) (Cre
 	})
 	if err != nil {
 		if e, ok := shared.AsError(err); ok {
-			return CreateSecretaryResult{}, e
+			return CreateCoSResult{}, e
 		}
 		if sqlite.IsUniqueViolation(err) {
-			return CreateSecretaryResult{}, secretaryExistsError()
+			return CreateCoSResult{}, cosExistsError()
 		}
-		return CreateSecretaryResult{}, internal(err)
+		return CreateCoSResult{}, internal(err)
 	}
 
 	if err := a.writeAgentFile(agent, rawToken); err != nil {
-		return CreateSecretaryResult{}, internal(err)
+		return CreateCoSResult{}, internal(err)
 	}
 	// Post-commit side effects follow CreateLeader's pattern.
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": "created"})
 	a.PublishSiteChanges(ctx, changes)
 	a.gitTrigger("onboarding", name)
 
-	info, ierr := a.GetSecretary(ctx)
+	info, ierr := a.GetCoS(ctx)
 	if ierr != nil {
-		return CreateSecretaryResult{}, ierr
+		return CreateCoSResult{}, ierr
 	}
-	return CreateSecretaryResult{
+	return CreateCoSResult{
 		Agent:           info.Agent,
 		Token:           rawToken,
 		RoomID:          info.RoomID,

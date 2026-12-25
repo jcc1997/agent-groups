@@ -9,18 +9,18 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// TestEffectiveConfigRoleLayersSecretaryAndLeader guards the Stage 5 role
+// TestEffectiveConfigRoleLayersCoSAndLeader guards the Stage 5 role
 // prompt fixes on the M9 layered prompt model: the effective Role follows
-// agent.Role (secretary is not injected a leader role layer), fixed L0/首 rules
+// agent.Role (cos is not injected a leader role layer), fixed L0/首 rules
 // are always present, and retired config.toml [prompts] role_* overrides are
 // ignored.
-func TestEffectiveConfigRoleLayersSecretaryAndLeader(t *testing.T) {
+func TestEffectiveConfigRoleLayersCoSAndLeader(t *testing.T) {
 	e := newSecEnv(t)
 	ctx := e.ctx
 
-	secRes, err := e.app.CreateSecretary(ctx, CreateSecretaryInput{Runtime: shared.RuntimeDSH, Prompt: "SECRETARY-PERSONA"})
+	secRes, err := e.app.CreateCoS(ctx, CreateCoSInput{Runtime: shared.RuntimeDSH, Prompt: "COS-PERSONA"})
 	if err != nil {
-		t.Fatalf("create secretary: %v", err)
+		t.Fatalf("create cos: %v", err)
 	}
 	leaderRes, err := e.app.CreateLeader(ctx, shared.CreateAgentInput{
 		Name: "Role Layer Leader", Runtime: shared.RuntimeDSH, Model: "leader-model", Provider: "leader-provider",
@@ -33,46 +33,46 @@ func TestEffectiveConfigRoleLayersSecretaryAndLeader(t *testing.T) {
 	}
 	// Retired global role overrides: kept parseable in config.toml for one
 	// release but must never enter any prompt.
-	if _, _, err := e.app.UpdateSettings([]byte(`{"prompts":{"roleSecretary":"LEGACY-SECRETARY-ROLE","roleLeader":"LEGACY-LEADER-ROLE","roleNiuma":"LEGACY-NIUMA-ROLE"}}`)); err != nil {
+	if _, _, err := e.app.UpdateSettings([]byte(`{"prompts":{"roleCoS":"LEGACY-COS-ROLE","roleLeader":"LEGACY-LEADER-ROLE","roleNiuma":"LEGACY-NIUMA-ROLE"}}`)); err != nil {
 		t.Fatalf("set legacy prompt overrides: %v", err)
 	}
 
-	t.Run("secretary", func(t *testing.T) {
+	t.Run("cos", func(t *testing.T) {
 		ag, found, gerr := e.store.GetAgent(ctx, secRes.Agent.ID)
-		if gerr != nil || !found || ag.Role != shared.RoleSecretary {
-			t.Fatalf("get secretary: found=%v role=%q err=%v", found, ag.Role, gerr)
+		if gerr != nil || !found || ag.Role != shared.RoleCoS {
+			t.Fatalf("get cos: found=%v role=%q err=%v", found, ag.Role, gerr)
 		}
 		eff, _, _, serr := e.app.effectiveConfigFor(ctx, ag)
 		if serr != nil {
-			t.Fatalf("effectiveConfigFor(secretary): %v", serr)
+			t.Fatalf("effectiveConfigFor(cos): %v", serr)
 		}
-		if eff.Role != shared.RoleSecretary {
-			t.Fatalf("secretary eff.Role = %q, want secretary", eff.Role)
+		if eff.Role != shared.RoleCoS {
+			t.Fatalf("cos eff.Role = %q, want cos", eff.Role)
 		}
-		if eff.Prompt != "SECRETARY-PERSONA" || eff.PersonaSource != "custom" {
-			t.Fatalf("secretary persona = %q source=%q", eff.Prompt, eff.PersonaSource)
+		if eff.Prompt != "COS-PERSONA" || eff.PersonaSource != "custom" {
+			t.Fatalf("cos persona = %q source=%q", eff.Prompt, eff.PersonaSource)
 		}
 		text := agents.FinalInstructionsFor(eff, agents.SkillModeNative)
-		if !strings.Contains(text, "SECRETARY-PERSONA") || !strings.Contains(text, agents.CollaborationWorkflow()) || !strings.HasSuffix(text, agents.HardRules()) {
-			t.Fatalf("secretary prompt missing persona/fixed layers:\n%s", text)
+		if !strings.Contains(text, "COS-PERSONA") || !strings.Contains(text, agents.CollaborationWorkflow()) || !strings.HasSuffix(text, agents.HardRules()) {
+			t.Fatalf("cos prompt missing persona/fixed layers:\n%s", text)
 		}
 		spec, specErr := e.app.buildAgentSpec(ctx, ag)
 		if specErr != nil {
-			t.Fatalf("buildAgentSpec(secretary): %v", specErr)
+			t.Fatalf("buildAgentSpec(cos): %v", specErr)
 		}
-		if spec.Role != shared.RoleSecretary || spec.SystemPrompt != text {
-			t.Fatalf("secretary spec role=%q or SystemPrompt differs from FinalInstructionsFor", spec.Role)
+		if spec.Role != shared.RoleCoS || spec.SystemPrompt != text {
+			t.Fatalf("cos spec role=%q or SystemPrompt differs from FinalInstructionsFor", spec.Role)
 		}
 		if spec.Env["AG_AGENT_GUIDANCE"] != agents.CollaborationWorkflow() {
-			t.Fatalf("secretary AG_AGENT_GUIDANCE is not the fixed collaboration workflow")
+			t.Fatalf("cos AG_AGENT_GUIDANCE is not the fixed collaboration workflow")
 		}
-		for _, legacy := range []string{"LEGACY-SECRETARY-ROLE", "LEGACY-LEADER-ROLE", "LEGACY-NIUMA-ROLE"} {
+		for _, legacy := range []string{"LEGACY-COS-ROLE", "LEGACY-LEADER-ROLE", "LEGACY-NIUMA-ROLE"} {
 			if strings.Contains(spec.SystemPrompt, legacy) {
-				t.Fatalf("legacy global prompt override %q leaked into secretary prompt", legacy)
+				t.Fatalf("legacy global prompt override %q leaked into cos prompt", legacy)
 			}
 		}
 		if strings.Contains(spec.SystemPrompt, agents.DefaultLeaderPersona()) {
-			t.Fatalf("secretary prompt contains the leader default persona")
+			t.Fatalf("cos prompt contains the leader default persona")
 		}
 	})
 
@@ -99,13 +99,13 @@ func TestEffectiveConfigRoleLayersSecretaryAndLeader(t *testing.T) {
 		if spec.SystemPrompt != text || spec.Env["AG_AGENT_GUIDANCE"] != agents.CollaborationWorkflow() {
 			t.Fatalf("leader spec prompt/guidance mismatch")
 		}
-		for _, legacy := range []string{"LEGACY-SECRETARY-ROLE", "LEGACY-LEADER-ROLE", "LEGACY-NIUMA-ROLE"} {
+		for _, legacy := range []string{"LEGACY-COS-ROLE", "LEGACY-LEADER-ROLE", "LEGACY-NIUMA-ROLE"} {
 			if strings.Contains(spec.SystemPrompt, legacy) {
 				t.Fatalf("legacy global prompt override %q leaked into leader prompt", legacy)
 			}
 		}
-		if strings.Contains(spec.SystemPrompt, agents.DefaultSecretaryPersona()) {
-			t.Fatalf("leader prompt contains the secretary default persona")
+		if strings.Contains(spec.SystemPrompt, agents.DefaultCoSPersona()) {
+			t.Fatalf("leader prompt contains the cos default persona")
 		}
 	})
 }

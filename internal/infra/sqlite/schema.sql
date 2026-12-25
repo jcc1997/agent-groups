@@ -18,7 +18,7 @@ CREATE TABLE access_tokens (
   rotated_from TEXT
 );
 
--- ===== work: project / requirement / task =====
+-- ===== work: project / issue / task =====
 CREATE TABLE projects (
   id              TEXT PRIMARY KEY,
   name            TEXT NOT NULL,
@@ -31,7 +31,7 @@ CREATE TABLE projects (
   default_branch  TEXT NOT NULL DEFAULT ''
 );
 
-CREATE TABLE requirements (
+CREATE TABLE issues (
   id              TEXT PRIMARY KEY,
   project_id      TEXT NOT NULL REFERENCES projects(id),
   title           TEXT NOT NULL,
@@ -45,11 +45,11 @@ CREATE TABLE requirements (
   updated_at      TEXT NOT NULL,
   closed_at       TEXT
 );
-CREATE INDEX idx_requirements_project ON requirements(project_id, status);
+CREATE INDEX idx_issues_project ON issues(project_id, status);
 
 CREATE TABLE tasks (
   id              TEXT PRIMARY KEY,
-  requirement_id  TEXT NOT NULL REFERENCES requirements(id),
+  issue_id        TEXT NOT NULL REFERENCES issues(id),
   title           TEXT NOT NULL,
   description     TEXT NOT NULL DEFAULT '',
   status          TEXT NOT NULL DEFAULT 'backlog', -- backlog|in_progress|blocked|done|cancelled
@@ -60,7 +60,7 @@ CREATE TABLE tasks (
   created_at      TEXT NOT NULL,
   updated_at      TEXT NOT NULL
 );
-CREATE INDEX idx_tasks_requirement ON tasks(requirement_id, status);
+CREATE INDEX idx_tasks_issue ON tasks(issue_id, status);
 
 CREATE TABLE task_notes (
   id         TEXT PRIMARY KEY,
@@ -75,7 +75,7 @@ CREATE TABLE rooms (
   id             TEXT PRIMARY KEY,
   kind           TEXT NOT NULL,                 -- boss|leader|office|meeting|acceptance
   title          TEXT NOT NULL DEFAULT '',
-  requirement_id TEXT,
+  issue_id       TEXT,
   status         TEXT NOT NULL DEFAULT 'open',  -- open|closing|closed
   created_at     TEXT NOT NULL,
   closed_at      TEXT
@@ -170,7 +170,7 @@ CREATE INDEX idx_notices_agent ON notices(agent_id, status, priority, created_at
 
 CREATE TABLE acceptances (
   id              TEXT PRIMARY KEY,             -- = 验收卡消息 id（messages.id）
-  requirement_id  TEXT NOT NULL,
+  issue_id        TEXT NOT NULL,
   leader_id       TEXT NOT NULL,
   room_id         TEXT,
   summary         TEXT NOT NULL DEFAULT '',
@@ -180,13 +180,13 @@ CREATE TABLE acceptances (
   status          TEXT NOT NULL DEFAULT 'submitted', -- submitted|accepted|rejected
   created_at      TEXT NOT NULL,
   resolved_at     TEXT,
-  requirement_ids TEXT NOT NULL DEFAULT '[]'
+  issue_ids       TEXT NOT NULL DEFAULT '[]'
 );
 
 -- ===== agents =====
 CREATE TABLE agents (
   id           TEXT PRIMARY KEY,
-  role         TEXT NOT NULL,                   -- leader|niuma|secretary
+  role         TEXT NOT NULL,                   -- leader|niuma|cos
   name         TEXT NOT NULL,
   leader_id    TEXT,                            -- niuma 所属 leader
   status       TEXT NOT NULL DEFAULT 'created', -- created|starting|idle|running|stalled|stopped|error|archived
@@ -199,7 +199,7 @@ CREATE TABLE agents (
   node_id      TEXT
 );
 CREATE INDEX idx_agents_leader ON agents(leader_id, status);
-CREATE UNIQUE INDEX idx_agents_singleton_secretary ON agents(role) WHERE role = 'secretary';
+CREATE UNIQUE INDEX idx_agents_singleton_cos ON agents(role) WHERE role = 'cos';
 
 CREATE TABLE agent_configs (
   agent_id   TEXT PRIMARY KEY REFERENCES agents(id),
@@ -305,7 +305,7 @@ CREATE TABLE meetings (
   agenda         TEXT NOT NULL DEFAULT '',
   created_by     TEXT NOT NULL,
   project_id     TEXT,
-  requirement_id TEXT,
+  issue_id       TEXT,
   status         TEXT NOT NULL DEFAULT 'requested',
   created_at     TEXT NOT NULL,
   confirmed_at   TEXT,
