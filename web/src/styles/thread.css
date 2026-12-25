@@ -145,10 +145,22 @@ section.room.thread-open > .thread-panel {
   grid-column: 2;
   grid-row: 1 / span 3;
 }
-@media (max-width: 720px) {
-  /* T11b replaces this with the full-screen thread mode; keep the main
-     composer in the grid while the fixed side panel is open. */
-  section.room.thread-open > .composer { position: static; }
+/* Fullscreen thread mode (<=720px or forceFull): single column, main
+   conversation and composer hidden behind the panel. */
+section.room.thread-open.thread-fullscreen {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+section.room.thread-open.thread-fullscreen > .room-head,
+section.room.thread-open.thread-fullscreen > .room-body,
+section.room.thread-open.thread-fullscreen > .composer {
+  display: none;
+}
+section.room.thread-open.thread-fullscreen > .thread-panel {
+  grid-column: 1;
+  grid-row: 1;
+  width: 100%;
+  border-left: 0;
 }
 
 .thread-panel {
@@ -169,6 +181,33 @@ section.room.thread-open > .thread-panel {
   gap: var(--space-2);
   padding: var(--space-3-25) var(--space-4);
   border-bottom: 1px solid var(--hair);
+}
+.thread-panel-head-start {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.thread-panel-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 6px;
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.thread-panel-back:hover {
+  border-color: var(--copper);
+  color: var(--copper-ink);
+}
+.thread-panel--fullscreen {
+  width: 100%;
+  border-left: 0;
 }
 .thread-panel-title {
   margin: 0;
@@ -282,6 +321,45 @@ section.room.thread-open > .thread-panel {
   margin: 0;
   color: var(--muted);
   font-size: 11px;
+}
+.thread-panel-missing {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+}
+.thread-panel-missing-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.thread-panel-missing-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+.thread-panel .thread-reply {
+  border-radius: 6px;
+}
+.thread-panel .thread-reply.is-thread-target {
+  margin: -4px;
+  padding: 4px;
+  background: var(--copper-soft);
+  box-shadow: 0 0 0 2px rgba(160, 78, 44, .2);
+  animation: thread-reply-flash 1.4s var(--ease);
+}
+@keyframes thread-reply-flash {
+  0%, 25% {
+    background: var(--copper-soft);
+    box-shadow: 0 0 0 3px rgba(160, 78, 44, .3);
+  }
+  100% {
+    background: var(--copper-soft);
+    box-shadow: 0 0 0 0 transparent;
+  }
 }
 .thread-panel-composer {
   flex: 0 0 auto;

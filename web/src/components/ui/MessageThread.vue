@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { ThreadReply } from '../../types'
 import { orderThreadReplies } from '../../lib/threadSummary'
 import Avatar from './Avatar.vue'
@@ -8,22 +8,78 @@ import ReferenceCard from './ReferenceCard.vue'
 
 const props = defineProps<{
   replies: ThreadReply[]
+  /** Deep-link target reply id: scroll to it and flash briefly. */
+  focusReplyId?: string
   onRetry?: (localId: string) => void
   onDelete?: (localId: string) => void
 }>()
 
 const orderedReplies = computed(() => orderThreadReplies(props.replies ?? []))
+const listRef = ref<HTMLElement | null>(null)
+const focusedReplyId = ref('')
+let focusTimer: ReturnType<typeof setTimeout> | null = null
+let focusSeq = 0
+
+function findReplyElement(replyId: string): HTMLElement | undefined {
+  const list = listRef.value
+  if (!list) return undefined
+  return Array.from(list.querySelectorAll<HTMLElement>('[data-testid="thread-reply"]')).find(
+    (el) => el.dataset.replyId === replyId,
+  )
+}
+
+async function applyFocusReply(replyId: string): Promise<void> {
+  const seq = ++focusSeq
+  if (focusTimer) {
+    clearTimeout(focusTimer)
+    focusTimer = null
+  }
+  if (!replyId) {
+    focusedReplyId.value = ''
+    return
+  }
+  let target = findReplyElement(replyId)
+  if (!target) {
+    await nextTick()
+    if (seq !== focusSeq) return
+    target = findReplyElement(replyId)
+  }
+  if (!target) return
+  target.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  focusedReplyId.value = replyId
+  focusTimer = setTimeout(() => {
+    if (focusedReplyId.value === replyId) focusedReplyId.value = ''
+    focusTimer = null
+  }, 1400)
+}
+
+watch(
+  [
+    () => props.focusReplyId ?? '',
+    () => orderedReplies.value.map((reply) => reply.id).join('|'),
+  ],
+  ([replyId]) => {
+    void applyFocusReply(replyId)
+  },
+  { immediate: true, flush: 'post' },
+)
+
+onBeforeUnmount(() => {
+  focusSeq += 1
+  if (focusTimer) clearTimeout(focusTimer)
+})
 </script>
 
 <template>
-  <div class="msg-thread" data-testid="thread-replies" @click.stop>
+  <div ref="listRef" class="msg-thread" data-testid="thread-replies" @click.stop>
     <div
       v-for="reply in orderedReplies"
       :key="reply.id"
       class="thread-reply"
-      :class="{ pending: reply.pending, failed: reply.failed }"
+      :class="{ pending: reply.pending, failed: reply.failed, 'is-thread-target': focusedReplyId === reply.id }"
       data-testid="thread-reply"
       :data-reply-id="reply.id"
+      :data-thread-target="focusedReplyId === reply.id ? 'true' : undefined"
     >
       <Avatar :name="reply.name" :seed="reply.seed ?? reply.name" size="sm" class="thread-avatar" />
       <div class="thread-reply-body">

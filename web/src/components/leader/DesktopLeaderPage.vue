@@ -49,7 +49,11 @@ import LeaderConfig from '../LeaderConfig.vue'
 import CreateLeaderDialog from './CreateLeaderDialog.vue'
 import DesktopLeaderIndex from './DesktopLeaderIndex.vue'
 
-const props = defineProps<PageProps>()
+// `forceFull` is the module-7 hook: when CoS Chat is expanded, pass true to
+// occupy the room conversation area with the thread panel even on wide screens.
+const props = withDefaults(defineProps<PageProps & { forceFull?: boolean }>(), {
+  forceFull: false,
+})
 
 const agents = useAgentsStore()
 const rooms = useRoomsStore()
@@ -61,9 +65,11 @@ const metaStore = useMetaStore()
 const events = useEventsStore()
 const ui = useUiStore()
 
-const { width } = useViewport()
+const { width, size: viewportSize } = useViewport()
 /** 721–900 is a compact page stack: the list page OR the room page, never both. */
 const isCompact = computed(() => width.value > 720 && width.value <= 900)
+/** Thread panel occupies the conversation area at <= 720px (or via forceFull). */
+const THREAD_FULLSCREEN_MAX_WIDTH = 720
 
 /* --------------------------------- data --------------------------------- */
 
@@ -274,6 +280,9 @@ const {
   currentMessages,
   threadRoot,
   threadReplies,
+  threadMissingId,
+  threadFocusReplyId,
+  threadOpen,
   threadDraftKey,
   threadDraft,
   threadSummaryFor,
@@ -318,6 +327,16 @@ const {
   leader: () => leader.value,
   navigate: (path) => props.onNavigate(path),
 })
+
+const threadFullscreen = computed(
+  () =>
+    threadOpen.value &&
+    !isConfig.value &&
+    (props.forceFull ||
+      viewportSize.value === 'small' ||
+      width.value <= THREAD_FULLSCREEN_MAX_WIDTH),
+)
+const threadRootCard = computed(() => threadRoot.value?.card)
 
 // Chat scrolling: open on the newest message, follow only from the bottom,
 // hint otherwise, and pull one earlier page near the top.
@@ -498,11 +517,14 @@ function roleOfMessage(message: LeaderMessage): string {
       <section
         v-if="leader && paneOpen"
         class="room"
-        :class="{ 'thread-open': Boolean(threadRoot) && !isConfig }"
+        :class="{
+          'thread-open': threadOpen && !isConfig,
+          'thread-fullscreen': threadFullscreen && !isConfig,
+        }"
         @focusin="focusRoom"
         @click="focusRoom"
       >
-        <header class="room-head">
+        <header v-show="!threadFullscreen" class="room-head">
           <div class="room-head-inner">
             <div class="room-title-row">
               <div>
@@ -536,7 +558,7 @@ function roleOfMessage(message: LeaderMessage): string {
           </div>
         </header>
 
-        <div ref="roomBodyRef" class="room-body" @scroll.passive="onScroll">
+        <div v-show="!threadFullscreen" ref="roomBodyRef" class="room-body" @scroll.passive="onScroll">
           <div class="room-inner">
             <LeaderConfig v-if="isConfig" :leader-id="leader.id" :on-back="backToDirect" />
 
@@ -665,6 +687,7 @@ function roleOfMessage(message: LeaderMessage): string {
 
         <Composer
           v-if="!isConfig"
+          v-show="!threadFullscreen"
           ref="composerRef"
           allow-images
           :model-value="draft.html"
@@ -681,9 +704,13 @@ function roleOfMessage(message: LeaderMessage): string {
         />
 
         <ThreadPanel
-          v-if="threadRoot && !isConfig"
+          v-if="threadOpen && !isConfig"
           :root="threadRoot"
           :replies="threadReplies"
+          :missing-thread-id="threadMissingId"
+          :focus-reply-id="threadFocusReplyId"
+          :fullscreen="threadFullscreen"
+          :force-full="props.forceFull"
           :room-id="currentRoomId"
           :draft="threadDraft"
           :draft-key="threadDraftKey"
@@ -699,17 +726,17 @@ function roleOfMessage(message: LeaderMessage): string {
           :token-request="tokenRequest || undefined"
         >
           <MessageCard
-            v-if="threadRoot.card"
-            :card="threadRoot.card"
+            v-if="threadRoot && threadRootCard"
+            :card="threadRootCard"
             :leaders="leaders"
             :cos-name="cosView?.name"
             :on-decide="onCardDecide"
             :on-confirm-meeting="onCardConfirm"
             :on-defer-meeting="onCardDefer"
           >
-            <template v-if="threadRoot.card.kind === 'acceptance'" #acceptance>
+            <template v-if="threadRootCard.kind === 'acceptance'" #acceptance>
               <AcceptanceCard
-                :card="threadRoot.card"
+                :card="threadRootCard"
                 :deciding="decidingId === threadRoot.id"
                 :error-text="decisionError"
                 :on-accept="() => threadRoot && decideById(threadRoot.id, 'approved')"
