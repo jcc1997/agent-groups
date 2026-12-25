@@ -332,16 +332,16 @@ type AgentErrorEvent struct {
 	AgentID        string `json:"agentId"`
 	Role           string `json:"role"`
 	Runtime        string `json:"runtime"`
-	Model          string `json:"model,omitempty"`
-	NodeID         string `json:"nodeId,omitempty"`
+	Model          string `json:"model"`
+	NodeID         string `json:"nodeId"`
 	Kind           string `json:"kind"`
-	Code           string `json:"code,omitempty"`
+	Code           string `json:"code"`
 	Message        string `json:"message"`
 	At             string `json:"at"`
 	Attempts       int    `json:"attempts"`
-	RecoveryAction string `json:"recoveryAction,omitempty"`
-	RecoveryResult string `json:"recoveryResult,omitempty"`
-	RecoveredAt    string `json:"recoveredAt,omitempty"`
+	RecoveryAction string `json:"recoveryAction"`
+	RecoveryResult string `json:"recoveryResult"`
+	RecoveredAt    string `json:"recoveredAt"`
 }
 
 // Skill is one shared-repo skill row (Stage4 skills v2; schema v4).
