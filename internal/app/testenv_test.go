@@ -33,18 +33,25 @@ type fakeRuntime struct {
 	mu          sync.Mutex
 	spawns      map[string]runtime.AgentSpec
 	sends       []fakeSend
+	sendCalls   []fakeSend
+	cancels     []string
 	stops       []string
 	events      chan runtime.Event
 	attempts    map[string]int
 	spawnCounts map[string]int
 	spawnErrs   map[string]error
 	sendErr     error
+	cancelErr   error
+	sendHook    func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error, bool)
+	cancelHook  func(agentID string) error
 }
 
 type fakeSend struct {
-	agentID string
-	text    string
-	mode    runtime.Mode
+	agentID   string
+	text      string
+	mode      runtime.Mode
+	requestID string
+	seq       int64
 }
 
 func newFakeRuntime() *fakeRuntime {
@@ -55,6 +62,39 @@ func (f *fakeRuntime) setSendErr(err error) {
 	f.mu.Lock()
 	f.sendErr = err
 	f.mu.Unlock()
+}
+
+func (f *fakeRuntime) setCancelErr(err error) {
+	f.mu.Lock()
+	f.cancelErr = err
+	f.mu.Unlock()
+}
+
+// setSendHook installs a test hook invoked before the default send behavior.
+// A handled=true result is returned as-is (errors included); handled=false
+// falls through to the default sendErr/recording behavior.
+func (f *fakeRuntime) setSendHook(hook func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error, bool)) {
+	f.mu.Lock()
+	f.sendHook = hook
+	f.mu.Unlock()
+}
+
+func (f *fakeRuntime) setCancelHook(hook func(agentID string) error) {
+	f.mu.Lock()
+	f.cancelHook = hook
+	f.mu.Unlock()
+}
+
+func (f *fakeRuntime) cancelCountFor(agentID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, id := range f.cancels {
+		if id == agentID {
+			n++
+		}
+	}
+	return n
 }
 
 func (f *fakeRuntime) spawnCountFor(agentID string) int {
@@ -102,12 +142,38 @@ func (f *fakeRuntime) Spawn(_ context.Context, spec runtime.AgentSpec) error {
 	return nil
 }
 
-func (f *fakeRuntime) Send(_ context.Context, agentID, text string, mode runtime.Mode) (runtime.Mode, error) {
+func (f *fakeRuntime) Send(ctx context.Context, agentID, text string, mode runtime.Mode) (runtime.Mode, error) {
+	return f.sendWithMeta(agentID, text, mode, "", 0)
+}
+
+// SendWithRequestID and SendWithSeq let tests observe the delivery requestId
+// (and seq) just like the real runtime.Manager / nodeBroker path does.
+func (f *fakeRuntime) SendWithRequestID(_ context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.Mode, error) {
+	return f.sendWithMeta(agentID, text, mode, requestID, 0)
+}
+
+func (f *fakeRuntime) SendWithSeq(_ context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error) {
+	return f.sendWithMeta(agentID, text, mode, requestID, seq)
+}
+
+func (f *fakeRuntime) sendWithMeta(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error) {
 	f.mu.Lock()
 	f.attempts[agentID]++
+	hook := f.sendHook
 	err := f.sendErr
+	f.mu.Unlock()
+	if hook != nil {
+		if applied, herr, handled := hook(agentID, text, mode, requestID, seq); handled {
+			f.mu.Lock()
+			f.sendCalls = append(f.sendCalls, fakeSend{agentID: agentID, text: text, mode: mode, requestID: requestID, seq: seq})
+			f.mu.Unlock()
+			return applied, herr
+		}
+	}
+	f.mu.Lock()
+	f.sendCalls = append(f.sendCalls, fakeSend{agentID: agentID, text: text, mode: mode, requestID: requestID, seq: seq})
 	if err == nil {
-		f.sends = append(f.sends, fakeSend{agentID: agentID, text: text, mode: mode})
+		f.sends = append(f.sends, fakeSend{agentID: agentID, text: text, mode: mode, requestID: requestID, seq: seq})
 	}
 	f.mu.Unlock()
 	if err != nil {
@@ -116,7 +182,29 @@ func (f *fakeRuntime) Send(_ context.Context, agentID, text string, mode runtime
 	return mode, nil
 }
 
-func (f *fakeRuntime) Cancel(context.Context, string) error { return nil }
+func (f *fakeRuntime) sendCallsFor(agentID string) []fakeSend {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]fakeSend, 0, len(f.sendCalls))
+	for _, s := range f.sendCalls {
+		if s.agentID == agentID {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (f *fakeRuntime) Cancel(_ context.Context, agentID string) error {
+	f.mu.Lock()
+	f.cancels = append(f.cancels, agentID)
+	hook := f.cancelHook
+	err := f.cancelErr
+	f.mu.Unlock()
+	if hook != nil {
+		return hook(agentID)
+	}
+	return err
+}
 
 func (f *fakeRuntime) Stop(_ context.Context, agentID string) error {
 	f.mu.Lock()

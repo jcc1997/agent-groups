@@ -354,6 +354,18 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 	if len(b.messages) > 0 {
 		roomID = b.messages[0].RoomID
 	}
+	// 4-T6: record the mode actually requested for this delivery: steer only
+	// for an interrupt batch whose recipient is busy, otherwise followup.
+	// applied_mode later records what the runtime actually did (a busy steer
+	// may degrade to followup).
+	requestedMode := runtime.ModeFollowup
+	if len(b.messages) > 0 {
+		if agent, found, aerr := a.store.GetAgent(ctx, b.agentID); aerr == nil && found {
+			if a.deliveryIsInterrupt(ctx, agent, b.messages) && a.deliveryAgentBusy(ctx, b.agentID) {
+				requestedMode = runtime.ModeSteer
+			}
+		}
+	}
 
 	// Drain older pending/dispatched rows in seq order before allocating a newer
 	// seq. If an older row is still undeliverable (transport class), persist this
@@ -366,7 +378,7 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 		AgentID:       b.agentID,
 		RoomID:        roomID,
 		MessageIDs:    string(idsJSON),
-		RequestedMode: string(runtime.ModeFollowup),
+		RequestedMode: string(requestedMode),
 		Status:        shared.DeliveryPending,
 		CreatedAt:     now,
 	}
@@ -476,6 +488,14 @@ func (d *deliveryDispatcher) pendingCount() int {
 // retry (and hello replay); terminal errors return immediately so the caller
 // can finalise `failed`.
 func (a *App) sendWithRetry(ctx context.Context, agentID, text, requestID string, seq int64) (runtime.Mode, error) {
+	return a.sendWithRetryMode(ctx, agentID, text, requestID, seq, false)
+}
+
+// sendWithRetryMode is sendWithRetry with the 4-T6 interrupt flag. Interrupt
+// rows keep the same persisted requestId/seq across transport retries, while
+// their internal steer/cancel/followup-fallback transitions are handled per
+// attempt (see delivery_interrupt.go).
+func (a *App) sendWithRetryMode(ctx context.Context, agentID, text, requestID string, seq int64, interrupt bool) (runtime.Mode, error) {
 	maxAttempts := a.deliveryRetryMax
 	if maxAttempts < 1 {
 		maxAttempts = 1
@@ -484,6 +504,7 @@ func (a *App) sendWithRetry(ctx context.Context, agentID, text, requestID string
 		applied runtime.Mode
 		lastErr error
 	)
+	interruptState := &interruptSendState{}
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if a.isDeliveryCancelled(requestID) {
 			return "", errDeliveryCancelled
@@ -496,7 +517,11 @@ func (a *App) sendWithRetry(ctx context.Context, agentID, text, requestID string
 				"site changed: delivery room is no longer the agent's current site")
 			return "", errDeliveryCancelled
 		}
-		applied, lastErr = a.sendDeliverySeq(ctx, agentID, text, requestID, seq)
+		if interrupt {
+			applied, lastErr = a.sendInterruptAttempt(ctx, agentID, text, requestID, seq, interruptState)
+		} else {
+			applied, lastErr = a.sendDeliverySeqMode(ctx, agentID, text, requestID, seq, runtime.ModeFollowup)
+		}
 		if lastErr == nil {
 			return applied, nil
 		}
@@ -540,6 +565,12 @@ func (a *App) sendDelivery(ctx context.Context, agentID, text, requestID string)
 	return a.sendDeliverySeq(ctx, agentID, text, requestID, 0)
 }
 
+// sendDeliverySeq keeps the legacy followup-only signature for existing
+// callers/tests.
+func (a *App) sendDeliverySeq(ctx context.Context, agentID, text, requestID string, seq int64) (runtime.Mode, error) {
+	return a.sendDeliverySeqMode(ctx, agentID, text, requestID, seq, runtime.ModeFollowup)
+}
+
 // sendDeliverySeq sends one delivery attempt and, in node mode, wires the M6.4
 // implicit wake in front of it:
 //   - snapshot says the node process is sleeping/stopped while the DB status is
@@ -550,20 +581,23 @@ func (a *App) sendDelivery(ctx context.Context, agentID, text, requestID string)
 //     once (same delivery id + seq, so node-side dedupe stays safe).
 //
 // Explicit stopped/created/error/archived DB states are never auto-woken.
-func (a *App) sendDeliverySeq(ctx context.Context, agentID, text, requestID string, seq int64) (runtime.Mode, error) {
+func (a *App) sendDeliverySeqMode(ctx context.Context, agentID, text, requestID string, seq int64, mode runtime.Mode) (runtime.Mode, error) {
+	if mode != runtime.ModeSteer {
+		mode = runtime.ModeFollowup
+	}
 	if a.nodeExecution {
 		if err := a.preWakeForDelivery(ctx, agentID); err != nil {
 			return "", err
 		}
 	}
-	applied, lastErr := a.sendDeliveryOnce(ctx, agentID, text, requestID, seq)
+	applied, lastErr := a.sendDeliveryOnceMode(ctx, agentID, text, requestID, seq, mode)
 	if lastErr == nil || !a.nodeExecution {
 		return applied, lastErr
 	}
 	if woke, werr := a.wakeAfterAgentNotRunning(ctx, agentID, lastErr); werr != nil {
 		return "", werr
 	} else if woke {
-		return a.sendDeliveryOnce(ctx, agentID, text, requestID, seq)
+		return a.sendDeliveryOnceMode(ctx, agentID, text, requestID, seq, mode)
 	}
 	return applied, lastErr
 }
@@ -572,17 +606,24 @@ func (a *App) sendDeliverySeq(ctx context.Context, agentID, text, requestID stri
 // SendWithRequestID interface, then the plain runtime.Port Send. In-process
 // fake runtimes keep working through the fallbacks.
 func (a *App) sendDeliveryOnce(ctx context.Context, agentID, text, requestID string, seq int64) (runtime.Mode, error) {
+	return a.sendDeliveryOnceMode(ctx, agentID, text, requestID, seq, runtime.ModeFollowup)
+}
+
+func (a *App) sendDeliveryOnceMode(ctx context.Context, agentID, text, requestID string, seq int64, mode runtime.Mode) (runtime.Mode, error) {
+	if mode != runtime.ModeSteer {
+		mode = runtime.ModeFollowup
+	}
 	if sender, ok := a.runtime.(interface {
 		SendWithSeq(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error)
 	}); ok {
-		return sender.SendWithSeq(ctx, agentID, text, runtime.ModeFollowup, requestID, seq)
+		return sender.SendWithSeq(ctx, agentID, text, mode, requestID, seq)
 	}
 	if sender, ok := a.runtime.(interface {
 		SendWithRequestID(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.Mode, error)
 	}); ok {
-		return sender.SendWithRequestID(ctx, agentID, text, runtime.ModeFollowup, requestID)
+		return sender.SendWithRequestID(ctx, agentID, text, mode, requestID)
 	}
-	return a.runtime.Send(ctx, agentID, text, runtime.ModeFollowup)
+	return a.runtime.Send(ctx, agentID, text, mode)
 }
 
 // recoverQueuedDeliveries is the M6.5 hub-startup hook. It no longer fails or
