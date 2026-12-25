@@ -121,9 +121,16 @@ describe('MessageBubble markdown rendering', () => {
     expect(table.get('th.md-align-right').text()).toBe('数值')
 
     const anchors = body.findAll('a')
-    expect(anchors).toHaveLength(1)
+    expect(anchors).toHaveLength(2)
     expect(anchors[0]!.text()).toBe('长链接')
     expect(anchors[0]!.attributes('href')).toBe(`https://example.com/${'a'.repeat(120)}`)
+    // The bare URL on the last line is auto-linked too.
+    expect(anchors[1]!.text()).toBe(`https://example.com/${'b'.repeat(120)}`)
+    expect(anchors[1]!.attributes('href')).toBe(`https://example.com/${'b'.repeat(120)}`)
+    for (const anchor of anchors) {
+      expect(anchor.attributes('target')).toBe('_blank')
+      expect(anchor.attributes('rel')).toBe('noopener noreferrer')
+    }
   })
 
   it('keeps a reference card next to rendered Markdown', () => {

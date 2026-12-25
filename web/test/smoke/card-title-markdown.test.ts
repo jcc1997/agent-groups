@@ -37,7 +37,12 @@ describe('renderInlineMarkdown (message card titles)', () => {
     const doc = parse(html)
     expect(doc.body.textContent).toContain('# 标题')
     expect(doc.body.textContent).toContain('- 列表项')
-    expect(doc.body.textContent).toContain('```js')
+    expect(doc.body.textContent).toContain('1. 有序项')
+    expect(doc.body.textContent).toContain('> 引用')
+    expect(doc.body.textContent).toContain('| a | b |')
+    // Triple-backtick fences stay inline code; no <pre> block is created.
+    expect(doc.body.querySelector('pre')).toBeNull()
+    expect(doc.body.querySelector('code')?.textContent).toContain('const x = 1')
   })
 
   it('keeps legacy plain-text titles unchanged', () => {

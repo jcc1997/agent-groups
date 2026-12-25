@@ -3,10 +3,10 @@ import { computed } from 'vue'
 import type { Agent, ChatMessage } from '../../api/types'
 import { bossAuthor, messageAuthorName, type CardDecision } from '../../lib/cards'
 import { formatClock } from '../../lib/format'
-import { renderMarkdown } from '../../lib/markdown'
 import { messageText } from '../../lib/messageContent'
 import type { ReferenceCard } from '../../lib/referenceCards'
 import Avatar from '../ui/Avatar.vue'
+import MarkdownView from '../ui/MarkdownView.vue'
 import MessageImages from '../ui/MessageImages.vue'
 import ReferenceCardView from '../ui/ReferenceCard.vue'
 import AcceptanceCard from './AcceptanceCard.vue'
@@ -38,10 +38,7 @@ const isCardKind = computed(() =>
   ['approval_request', 'notice', 'acceptance', 'decision'].includes(props.message.kind),
 )
 /** Text is stored raw; Markdown is parsed at display time by the shared safe renderer. */
-const textHtml = computed(() => {
-  const text = props.message.kind === 'text' ? messageText(props.message) : ''
-  return text ? renderMarkdown(text) : ''
-})
+const text = computed(() => (props.message.kind === 'text' ? messageText(props.message) : ''))
 </script>
 
 <template>
@@ -69,7 +66,7 @@ const textHtml = computed(() => {
         <span v-else-if="props.message.failed" class="msg-state failed">发送失败</span>
       </div>
 
-      <div v-if="textHtml" class="msg-text msg-text-rich" data-testid="message-text" v-html="textHtml"></div>
+      <MarkdownView v-if="text" class="msg-text msg-text-rich" data-testid="message-text" :source="text" />
       <MessageImages v-if="props.message.images?.length" :images="props.message.images" />
 
       <ApprovalCard
