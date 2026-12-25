@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { ComposerPayload, ComposerToken, Secretary } from '../types'
+import type { ComposerPayload, ComposerToken, CoS } from '../types'
 import type { LeaderMessage } from '../lib/leaderView'
 import type { ReferenceCard } from '../lib/referenceCards'
 import { getDraft, setDraft } from '../lib/drafts'
@@ -13,7 +13,7 @@ import MessageBubble from './ui/MessageBubble.vue'
 import Tag from './ui/Tag.vue'
 
 const props = defineProps<{
-  secretary: Secretary
+  cos: CoS
   messages: LeaderMessage[]
   thinking?: boolean
   siteText?: string
@@ -29,7 +29,7 @@ const props = defineProps<{
   onOpenSettings?: () => void
 }>()
 
-const draftKey = computed(() => `boss-room:${props.secretary.id || 'secretary'}`)
+const draftKey = computed(() => `boss-room:${props.cos.id || 'cos'}`)
 const draft = ref(getDraft(draftKey.value))
 const sendError = ref('')
 const composerRef = ref<{ insertReference?: (card: ReferenceCard) => void } | null>(null)
@@ -46,10 +46,10 @@ watch(
   (value) => setDraft(draftKey.value, value),
 )
 
-const stopped = computed(() => props.secretary.status === 'stopped')
+const stopped = computed(() => props.cos.status === 'stopped')
 
 const bossSkillIds = computed(() =>
-  props.secretary.skills.length ? props.secretary.skills : ['__none__'],
+  props.cos.skills.length ? props.cos.skills : ['__none__'],
 )
 
 const visibleMessages = computed(() =>
@@ -76,7 +76,7 @@ const composerTokenSources = computed(() => [
   {
     type: 'mention',
     label: '成员',
-    items: [{ type: 'mention', id: props.secretary.id, label: 'Secretary', description: '助理 / 文书' }] as ComposerToken[],
+    items: [{ type: 'mention', id: props.cos.id, label: 'CoS', description: '助理 / 文书' }] as ComposerToken[],
   },
 ])
 
@@ -101,7 +101,7 @@ async function send(payload: ComposerPayload): Promise<string | null> {
 }
 
 watch(
-  () => props.secretary.id,
+  () => props.cos.id,
   () => {
     sendError.value = ''
     resetToBottom()
@@ -119,11 +119,11 @@ watch(
 </script>
 
 <template>
-  <section class="boss-room" data-testid="boss-room" aria-label="Boss room：和 Secretary 的对话">
+  <section class="boss-room" data-testid="boss-room" aria-label="Boss room：和 CoS 的对话">
     <header class="boss-room-head">
       <div class="boss-room-title">
-        <h2>{{ props.secretary.name }}</h2>
-        <Tag>Secretary</Tag>
+        <h2>{{ props.cos.name }}</h2>
+        <Tag>CoS</Tag>
       </div>
       <div class="boss-room-site mono">
         <Icon name="site" :size="12" />
@@ -156,14 +156,14 @@ watch(
           <template v-for="message in visibleMessages" :key="message.id">
             <MessageBubble
               :name="message.name"
-              :seed="message.from === 'boss' ? '你' : message.from === 'secretary' ? 'secretary' : message.name"
-              :role="message.from === 'boss' ? 'Boss' : message.from === 'secretary' ? 'Secretary' : ''"
+              :seed="message.from === 'boss' ? '你' : message.from === 'cos' ? 'cos' : message.name"
+              :role="message.from === 'boss' ? 'Boss' : message.from === 'cos' ? 'CoS' : ''"
               :text="message.text"
               :html="message.html"
               :images="message.images"
               :reference="message.reference"
               :on-ref-quote="quoteReference"
-              :tone="message.from === 'boss' ? 'boss' : message.from === 'secretary' ? 'secretary' : 'leader'"
+              :tone="message.from === 'boss' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
               :at="message.at"
             />
             <div v-if="message.failed" class="boss-msg-fail" role="alert">
@@ -176,9 +176,9 @@ watch(
               >重发</button>
             </div>
           </template>
-          <div v-if="props.thinking" class="secretary-typing" role="status" aria-live="polite">
-            <Avatar :name="props.secretary.name" seed="secretary" size="lg" />
-            <span><b>{{ props.secretary.name }}</b> 正在整理…</span>
+          <div v-if="props.thinking" class="cos-typing" role="status" aria-live="polite">
+            <Avatar :name="props.cos.name" seed="cos" size="lg" />
+            <span><b>{{ props.cos.name }}</b> 正在整理…</span>
           </div>
         </div>
       </div>
@@ -197,7 +197,7 @@ watch(
         <Composer
           v-if="!stopped"
           ref="composerRef"
-          placeholder="对 Secretary 说点什么…"
+          placeholder="对 CoS 说点什么…"
           allow-images
           :model-value="draft"
           :on-update="updateDraft"
@@ -207,11 +207,11 @@ watch(
           :skill-options="props.skillOptions"
         />
         <div v-else class="boss-room-stopped" role="status">
-          秘书已停止。去
+          CoS 已停止。去
           <a
-            href="/settings/secretary"
+            href="/settings/cos"
             @click.prevent="props.onOpenSettings?.()"
-          >设置 → Secretary</a>
+          >设置 → CoS</a>
           启动后再发消息。
         </div>
       </div>

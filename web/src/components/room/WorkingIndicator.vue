@@ -5,7 +5,7 @@ import Avatar from '../ui/Avatar.vue'
 
 /**
  * H3: transient in-room "working / thinking" indication (leader, niuma,
- * secretary). Purely presentational: it reads the working store, never a chat
+ * cos). Purely presentational: it reads the working store, never a chat
  * message; `data-testid="working-indicator"` / `working-agent` are the stable
  * hooks for live/E2E verification. Not a `.message-item` and not persisted.
  */

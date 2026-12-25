@@ -117,17 +117,17 @@ type Queries interface {
 	GetProject(ctx context.Context, id string) (shared.Project, bool, error)
 	ListProjects(ctx context.Context) ([]shared.Project, error)
 	UpdateProject(ctx context.Context, p shared.Project) error
-	CreateRequirement(ctx context.Context, r shared.Requirement) error
-	GetRequirement(ctx context.Context, id string) (shared.Requirement, bool, error)
-	ListRequirements(ctx context.Context, projectID string) ([]shared.Requirement, error)
-	UpdateRequirement(ctx context.Context, r shared.Requirement) error
-	SetRequirementStatus(ctx context.Context, id, status, closedAt, updatedAt string) error
-	// SetRequirementOwner changes only owner_agent_id + updated_at (ownership
+	CreateIssue(ctx context.Context, r shared.Issue) error
+	GetIssue(ctx context.Context, id string) (shared.Issue, bool, error)
+	ListIssues(ctx context.Context, projectID string) ([]shared.Issue, error)
+	UpdateIssue(ctx context.Context, r shared.Issue) error
+	SetIssueStatus(ctx context.Context, id, status, closedAt, updatedAt string) error
+	// SetIssueOwner changes only owner_agent_id + updated_at (ownership
 	// lifecycle: claim/transfer/release/override); tasks/evidence are preserved.
-	SetRequirementOwner(ctx context.Context, id, ownerAgentID, updatedAt string) error
+	SetIssueOwner(ctx context.Context, id, ownerAgentID, updatedAt string) error
 	CreateTask(ctx context.Context, t shared.Task) error
 	GetTask(ctx context.Context, id string) (shared.Task, bool, error)
-	ListTasks(ctx context.Context, requirementID string) ([]shared.Task, error)
+	ListTasks(ctx context.Context, issueID string) ([]shared.Task, error)
 	ListTasksByOwner(ctx context.Context, agentID string) ([]shared.Task, error)
 	UpdateTask(ctx context.Context, t shared.Task) error
 	InsertTaskNote(ctx context.Context, note shared.TaskNote) error
@@ -137,7 +137,7 @@ type Queries interface {
 	GetAcceptance(ctx context.Context, id string) (shared.Acceptance, bool, error)
 	GetAcceptanceByRoom(ctx context.Context, roomID string) (shared.Acceptance, bool, error)
 	ListAcceptances(ctx context.Context) ([]shared.Acceptance, error)
-	ListAcceptancesByRequirement(ctx context.Context, requirementID string) ([]shared.Acceptance, error)
+	ListAcceptancesByIssue(ctx context.Context, issueID string) ([]shared.Acceptance, error)
 	SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error
 	// UpdateAcceptanceSubmission rewrites the mutable submission fields of an
 	// acceptance card reused for a new round (n:1 links, round, summary,
@@ -155,9 +155,9 @@ type Queries interface {
 	// CountAuditEntries counts system audit rows for action+target since a
 	// timestamp (durable quota state, e.g. agent error reconciliation).
 	CountAuditEntries(ctx context.Context, action, target, since string) (int, error)
-	// ListRequirementOwnerAudits returns ownership audit rows for one
-	// requirement (target = requirement id), newest first.
-	ListRequirementOwnerAudits(ctx context.Context, target string, actions []string, limit int) ([]shared.RequirementOwnerAudit, error)
+	// ListIssueOwnerAudits returns ownership audit rows for one
+	// issue (target = issue id), newest first.
+	ListIssueOwnerAudits(ctx context.Context, target string, actions []string, limit int) ([]shared.IssueOwnerAudit, error)
 
 	// ----- image pool (schema v11) -----
 	InsertImage(ctx context.Context, img shared.Image) error
@@ -243,13 +243,13 @@ type GitCommitter interface {
 }
 
 // BoardStore persists whiteboard markdown files below
-// <data>/projects/<projectId>/requirements/<requirementId>/board/<pageId>.md
+// <data>/projects/<projectId>/issues/<issueId>/board/<pageId>.md
 // (M7 D4 §9.1: content truth is markdown, same page/block/^id semantics).
 type BoardStore interface {
-	ListPages(ctx context.Context, projectID, requirementID string) ([]shared.BoardPage, error)
-	ReadPage(ctx context.Context, projectID, requirementID, pageID string) (shared.BoardPage, bool, error)
-	WritePage(ctx context.Context, projectID, requirementID string, page shared.BoardPage) error
-	DeletePage(ctx context.Context, projectID, requirementID, pageID string) error
+	ListPages(ctx context.Context, projectID, issueID string) ([]shared.BoardPage, error)
+	ReadPage(ctx context.Context, projectID, issueID, pageID string) (shared.BoardPage, bool, error)
+	WritePage(ctx context.Context, projectID, issueID string, page shared.BoardPage) error
+	DeletePage(ctx context.Context, projectID, issueID, pageID string) error
 }
 
 // Knowledge stores markdown knowledge files below

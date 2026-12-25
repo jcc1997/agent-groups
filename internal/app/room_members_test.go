@@ -115,11 +115,11 @@ func assertMemberKeys(t *testing.T, m map[string]any, agentMember bool) {
 }
 
 // assertRoomMemberOrder checks the documented deterministic ordering:
-// joinedAt ascending, then role (boss → leader → secretary → niuma → other),
+// joinedAt ascending, then role (boss → leader → cos → niuma → other),
 // then agentId, displayName, status.
 func assertRoomMemberOrder(t *testing.T, members []map[string]any) {
 	t.Helper()
-	rank := map[string]int{shared.RoleBoss: 0, shared.RoleLeader: 1, shared.RoleSecretary: 2, shared.RoleNiuma: 3}
+	rank := map[string]int{shared.RoleBoss: 0, shared.RoleLeader: 1, shared.RoleCoS: 2, shared.RoleNiuma: 3}
 	for i := 1; i < len(members); i++ {
 		prev, cur := members[i-1], members[i]
 		pj, cj := prev["joinedAt"].(string), cur["joinedAt"].(string)
@@ -172,13 +172,13 @@ func requireRoomToolError(t *testing.T, call func(agentID, tool string, args any
 }
 
 // TestRoomMembersDefaultCurrentRoomAndRoles covers default current-room
-// resolution, explicit roomId, role/field shapes for boss/leader/secretary/
+// resolution, explicit roomId, role/field shapes for boss/leader/cos/
 // niuma, membership authorization, unknown rooms and invalid args.
 func TestRoomMembersDefaultCurrentRoomAndRoles(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, leaderRoom := e.createLeader("Leader A")
 	leaderB, leaderBRoom := e.createLeader("Leader B")
-	secID, bossRoom := e.seedSecretary()
+	secID, bossRoom := e.seedCoS()
 	niumaA, officeRoom := e.createNiuma(leaderA, "Niuma One")
 	waitRoomMemberStatus(t, e, niumaA, shared.AgentIdle)
 	setRoomMemberStatus(t, e, leaderA, shared.AgentRunning)
@@ -190,10 +190,10 @@ func TestRoomMembersDefaultCurrentRoomAndRoles(t *testing.T) {
 		return e.callTool(agentID, tool, args)
 	}
 
-	// Leader A default current room = its leader room (boss + leader + secretary).
+	// Leader A default current room = its leader room (boss + leader + cos).
 	roomID, members := callRoomMembers(t, call, leaderA, map[string]any{})
 	if roomID != leaderRoom || len(members) != 3 {
-		t.Fatalf("leader A default room=%s members=%v, want %s with boss/leader/secretary", roomID, members, leaderRoom)
+		t.Fatalf("leader A default room=%s members=%v, want %s with boss/leader/cos", roomID, members, leaderRoom)
 	}
 	assertRoomMemberOrder(t, members)
 	boss := findRoleMember(t, members, shared.RoleBoss)
@@ -208,14 +208,14 @@ func TestRoomMembersDefaultCurrentRoomAndRoles(t *testing.T) {
 	}
 	secM := findAgentMember(t, members, secID)
 	assertMemberKeys(t, secM, true)
-	if secM["role"] != shared.RoleSecretary || secM["displayName"] != "Old Humpy" || secM["status"] != shared.AgentStopped {
-		t.Fatalf("secretary member = %v", secM)
+	if secM["role"] != shared.RoleCoS || secM["displayName"] != "Old Humpy" || secM["status"] != shared.AgentStopped {
+		t.Fatalf("cos member = %v", secM)
 	}
 	if raw, _ := json.Marshal(members); strings.Contains(string(raw), "token-") || strings.Contains(string(raw), "session") || strings.Contains(string(raw), "config") {
 		t.Fatalf("room_members leaked private fields: %s", raw)
 	}
 
-	// Niuma default current room = shared office (leader + niuma; no boss/secretary).
+	// Niuma default current room = shared office (leader + niuma; no boss/cos).
 	roomID, members = callRoomMembers(t, call, niumaA, map[string]any{})
 	if roomID != officeRoom || len(members) != 2 {
 		t.Fatalf("niuma default room=%s members=%v, want office %s", roomID, members, officeRoom)
@@ -243,7 +243,7 @@ func TestRoomMembersDefaultCurrentRoomAndRoles(t *testing.T) {
 	}
 
 	// Only members may query: niuma cannot read a leader room, another leader
-	// cannot read leader A's room, and the secretary cannot read the office.
+	// cannot read leader A's room, and the cos cannot read the office.
 	requireRoomToolError(t, call, niumaA, "room_members", map[string]any{"roomId": leaderRoom}, shared.CodeForbidden, "not a member")
 	requireRoomToolError(t, call, leaderB, "room_members", map[string]any{"roomId": leaderRoom}, shared.CodeForbidden, "not a member")
 	requireRoomToolError(t, call, secID, "room_members", map[string]any{"roomId": officeRoom}, shared.CodeForbidden, "not a member")
@@ -402,7 +402,7 @@ func TestRoomMembersAndWhoamiAreReadOnly(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 	leaderID, _, leaderRoom := env.createLeader("Leader A")
-	secID, bossRoom := env.seedSecretary()
+	secID, bossRoom := env.seedCoS()
 	niumaID, _, officeRoom := env.spawnWorker(leaderID, map[string]any{"name": "Niuma One", "runtime": "fake"})
 
 	// Drain any startup status write before the baseline snapshot.
@@ -472,7 +472,7 @@ func TestRoomMembersAndWhoamiAreReadOnly(t *testing.T) {
 func TestWhoamiCurrentRoomMembers(t *testing.T) {
 	e := newM7Env(t)
 	leader, leaderRoom := e.createLeader("Leader A")
-	secID, bossRoom := e.seedSecretary()
+	secID, bossRoom := e.seedCoS()
 	niuma, officeRoom := e.createNiuma(leader, "Niuma One")
 	waitRoomMemberStatus(t, e, niuma, shared.AgentIdle)
 	setRoomMemberStatus(t, e, secID, shared.AgentStopped)
@@ -502,12 +502,12 @@ func TestWhoamiCurrentRoomMembers(t *testing.T) {
 
 	// Leader: old keys remain, plus currentRoomMembers matching room_members.
 	who, members := whoamiMembers(leader)
-	for _, key := range []string{"agentId", "role", "displayName", "leaderId", "currentRoomId", "currentRoom", "homeRoomId", "roomId", "rooms", "runtime", "model", "status", "secretaryId"} {
+	for _, key := range []string{"agentId", "role", "displayName", "leaderId", "currentRoomId", "currentRoom", "homeRoomId", "roomId", "rooms", "runtime", "model", "status", "cosId"} {
 		if _, ok := who[key]; !ok {
 			t.Fatalf("whoami missing legacy key %q: %v", key, who)
 		}
 	}
-	if who["agentId"] != leader || who["role"] != shared.RoleLeader || who["currentRoomId"] != leaderRoom || who["roomId"] != leaderRoom || who["secretaryId"] != secID {
+	if who["agentId"] != leader || who["role"] != shared.RoleLeader || who["currentRoomId"] != leaderRoom || who["roomId"] != leaderRoom || who["cosId"] != secID {
 		t.Fatalf("whoami identity/site = %v", who)
 	}
 	roomID, direct := callRoomMembers(t, call, leader, map[string]any{})
@@ -518,11 +518,11 @@ func TestWhoamiCurrentRoomMembers(t *testing.T) {
 	if m := findRoleMember(t, members, shared.RoleBoss); m["status"] != nil {
 		t.Fatalf("boss member gained status: %v", m)
 	}
-	if m := findAgentMember(t, members, secID); m["status"] != shared.AgentStopped || m["role"] != shared.RoleSecretary {
-		t.Fatalf("secretary member = %v", m)
+	if m := findAgentMember(t, members, secID); m["status"] != shared.AgentStopped || m["role"] != shared.RoleCoS {
+		t.Fatalf("cos member = %v", m)
 	}
 
-	// Niuma: current room = office; members exclude boss/secretary.
+	// Niuma: current room = office; members exclude boss/cos.
 	whoN, membersN := whoamiMembers(niuma)
 	if whoN["currentRoomId"] != officeRoom || whoN["leaderId"] != leader {
 		t.Fatalf("niuma whoami = %v", whoN)
@@ -534,16 +534,16 @@ func TestWhoamiCurrentRoomMembers(t *testing.T) {
 	findAgentMember(t, membersN, leader)
 	findAgentMember(t, membersN, niuma)
 
-	// Secretary: follows the boss's site (boss room), members = boss + secretary.
+	// CoS: follows the boss's site (boss room), members = boss + cos.
 	whoS, membersS := whoamiMembers(secID)
 	if whoS["currentRoomId"] != bossRoom {
-		t.Fatalf("secretary whoami currentRoomId = %v, want %s", whoS["currentRoomId"], bossRoom)
+		t.Fatalf("cos whoami currentRoomId = %v, want %s", whoS["currentRoomId"], bossRoom)
 	}
-	if _, has := whoS["secretaryId"]; has {
-		t.Fatalf("secretary whoami exposed secretaryId: %v", whoS)
+	if _, has := whoS["cosId"]; has {
+		t.Fatalf("cos whoami exposed cosId: %v", whoS)
 	}
 	if len(membersS) != 2 {
-		t.Fatalf("secretary whoami members = %v", membersS)
+		t.Fatalf("cos whoami members = %v", membersS)
 	}
 	findRoleMember(t, membersS, shared.RoleBoss)
 	findAgentMember(t, membersS, secID)
@@ -585,7 +585,7 @@ func TestMemberViewSpillOver4KBBudget(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 	leaderID, _, leaderRoom := env.createLeader("Leader Spill")
-	_, _ = env.seedSecretary()
+	_, _ = env.seedCoS()
 	// Enough dangling legacy members to push the compact view past 4KB.
 	for i := 0; i < 40; i++ {
 		if err := env.store.AddRoomMember(ctx, shared.RoomMember{
@@ -595,7 +595,7 @@ func TestMemberViewSpillOver4KBBudget(t *testing.T) {
 			t.Fatalf("add ghost member %d: %v", i, err)
 		}
 	}
-	const wantMembers = 43 // boss + leader + secretary + 40 ghosts
+	const wantMembers = 43 // boss + leader + cos + 40 ghosts
 
 	out, serr := env.callTool(leaderID, "room_members", map[string]any{})
 	if serr != nil {

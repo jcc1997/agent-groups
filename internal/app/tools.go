@@ -47,12 +47,12 @@ func init() {
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小，默认 10"}
 		},
 		"additionalProperties":false}`, toolRoomRead)
-	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，secretary 可单条 kind=decision）。text 消息的 data.ref 可带白板/知识库/文件引用卡片（服务端校验目标存在与读权限并规范化，只存引用）；发送成功后发送者 site=房间（secretary 除外）；mentions 由 boss/secretary 触发强制召回。", `{
+	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，cos 可单条 kind=decision）。text 消息的 data.ref 可带白板/知识库/文件引用卡片（服务端校验目标存在与读权限并规范化，只存引用）；发送成功后发送者 site=房间（cos 除外）；mentions 由 boss/cos 触发强制召回。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前 site 房间"},
 			"threadRootId":{"type":"string","description":"线程根消息 id（可选，整批生效）"},
-			"mentions":{"type":"array","items":{"type":"string"},"description":"要强制召回进本房间的 agentId 列表（仅 boss/secretary 的 mention 生效；非成员忽略）"},
+			"mentions":{"type":"array","items":{"type":"string"},"description":"要强制召回进本房间的 agentId 列表（仅 boss/cos 的 mention 生效；非成员忽略）"},
 			"messages":{"type":"array","minItems":1,"maxItems":10,"items":{
 				"type":"object",
 				"properties":{
@@ -83,11 +83,11 @@ func init() {
 		"properties":{"noticeId":{"type":"string"}},
 		"required":["noticeId"],
 		"additionalProperties":false}`, toolNoticeRead)
-	registerTool("acceptance_submit", "提交验收：在 leader 房间对话流发验收卡（leader 专用；secretary 不建验收，可用 room_say kind=decision 代 boss 裁决，由负责 leader 提交）。一张卡可关联多个需求（requirementIds，兼容单 requirementId）。", `{
+	registerTool("acceptance_submit", "提交验收：在 leader 房间对话流发验收卡（leader 专用；cos 不建验收，可用 room_say kind=decision 代 boss 裁决，由负责 leader 提交）。一张卡可关联多个 issue（issueIds，兼容单 issueId）。", `{
 		"type":"object",
 		"properties":{
-			"requirementId":{"type":"string","description":"主需求（兼容单需求；与 requirementIds 二选一）"},
-			"requirementIds":{"type":"array","items":{"type":"string"},"description":"关联的多个需求（n:1；首项为主需求，须同项目）"},
+			"issueId":{"type":"string","description":"主 issue（兼容单 issue；与 issueIds 二选一）"},
+			"issueIds":{"type":"array","items":{"type":"string"},"description":"关联的多个 issue（n:1；首项为主 issue，须同项目）"},
 			"branch":{"type":"string","description":"任务分支（记录证据）"},
 			"summary":{"type":"string","description":"做了什么（一句话）"},
 			"howVerified":{"type":"string","description":"怎么验证的"},
@@ -96,17 +96,17 @@ func init() {
 		},
 		"required":["summary"],
 		"additionalProperties":false}`, toolAcceptanceSubmit)
-	registerTool("acceptance_withdraw", "撤回自己提交的待验收卡（仅提交该验收的 leader；房间关闭、需求回到可继续状态，卡状态 withdrawn；写 acceptance.withdraw 审计）。", `{
+	registerTool("acceptance_withdraw", "撤回自己提交的待验收卡（仅提交该验收的 leader；房间关闭、 issue 回到可继续状态，卡状态 withdrawn；写 acceptance.withdraw 审计）。", `{
 		"type":"object",
 		"properties":{"acceptanceId":{"type":"string","description":"验收卡 / acceptance id（acceptance_submit 返回的 acceptanceId）"}},
 		"required":["acceptanceId"],
 		"additionalProperties":false}`, toolAcceptanceWithdraw)
-	registerTool("acceptance_supersede", "把待验收卡标记为已被替代（仅 secretary；boss 走 HTTP POST /api/v1/acceptances/{id}/supersede；必填 reason，可选 supersededBy 新需求 id；写 acceptance.supersede 审计）。", `{
+	registerTool("acceptance_supersede", "把待验收卡标记为已被替代（仅 cos；boss 走 HTTP POST /api/v1/acceptances/{id}/supersede；必填 reason，可选 supersededBy 新 issue id；写 acceptance.supersede 审计）。", `{
 		"type":"object",
 		"properties":{
 			"acceptanceId":{"type":"string","description":"验收卡 / acceptance id"},
 			"reason":{"type":"string","description":"替代原因（必填）"},
-			"supersededBy":{"type":"string","description":"替代需求 id（可选，须同项目）"}
+			"supersededBy":{"type":"string","description":"替代 issue id（可选，须同项目）"}
 		},
 		"required":["acceptanceId","reason"],
 		"additionalProperties":false}`, toolAcceptanceSupersede)
@@ -297,7 +297,7 @@ func (a *App) currentRoom(ctx context.Context, agent shared.Agent) (shared.Room,
 	if room, ok, err := a.teamRoomForAgent(ctx, agent.ID); err == nil && ok {
 		return room, nil
 	}
-	if agent.Role == shared.RoleSecretary {
+	if agent.Role == shared.RoleCoS {
 		if room, ok, err := a.store.BossRoom(ctx); err == nil && ok {
 			return room, nil
 		}
@@ -373,9 +373,9 @@ func toolWhoAmI(ctx context.Context, a *App, agentID string, _ json.RawMessage) 
 		"model":              agent.Model,
 		"status":             agent.Status,
 	}
-	if agent.Role != shared.RoleSecretary {
-		if sec, ok, _ := a.secretaryAgent(ctx); ok {
-			out["secretaryId"] = sec.ID
+	if agent.Role != shared.RoleCoS {
+		if sec, ok, _ := a.cosAgent(ctx); ok {
+			out["cosId"] = sec.ID
 		}
 	}
 	return out, nil
@@ -458,12 +458,12 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		return nil, verr
 	}
 
-	// M7: `room_say kind=decision` is allowed for the secretary only (single
+	// M7: `room_say kind=decision` is allowed for the cos only (single
 	// message): it goes through the same decision path as boss HTTP, authoring
-	// the message as secretary (audit actor=secretary, delegated_by=boss).
+	// the message as cos (audit actor=cos, delegated_by=boss).
 	if len(batch.Messages) == 1 && batch.Messages[0].Kind == shared.MessageDecision {
-		if agent.Role != shared.RoleSecretary {
-			return nil, shared.ForbiddenTool("decision messages can only be sent by boss or secretary")
+		if agent.Role != shared.RoleCoS {
+			return nil, shared.ForbiddenTool("decision messages can only be sent by boss or cos")
 		}
 		if strings.TrimSpace(batch.Messages[0].ThreadRootID) != "" || strings.TrimSpace(batch.ThreadRootID) != "" {
 			return nil, shared.BadArg("decision messages must be room-level (no threadRootId)")
@@ -506,7 +506,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	}
 	if latest > caughtUp && !a.isInflight(agentID, room.ID) {
 		return nil, shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
-			WithHint("room_read (reading) never advances the delivery cursor; wait for a new delivery, switch site with room_enter to trigger redelivery, ask the Secretary to restart this agent, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
+			WithHint("room_read (reading) never advances the delivery cursor; wait for a new delivery, switch site with room_enter to trigger redelivery, ask the CoS to restart this agent, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
 	}
 
 	// Idempotent batch replay on clientRequestId (D3 §2.5).
@@ -525,7 +525,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	}
 
 	// Mentions are agentIds; non-members are ordinary text (never pulled into
-	// the room). Only boss/secretary mentions trigger force-recall (below).
+	// the room). Only boss/cos mentions trigger force-recall (below).
 	mentionsJSON, _ := json.Marshal([]string{})
 	validMentions := make([]string, 0, len(batch.Mentions))
 	for _, rawID := range normalizeMentions(batch.Mentions) {
@@ -594,7 +594,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 					return err
 				}
 			}
-			// Sender site + boss/secretary mention recall rules (M7 D3 §13.3),
+			// Sender site + boss/cos mention recall rules (M7 D3 §13.3),
 			// applied once per successful send (source = last message id).
 			cs, serr := a.applySendSiteRulesTx(ctx, q, room, agentActor(agent), last.ID, validMentions)
 			if serr != nil {

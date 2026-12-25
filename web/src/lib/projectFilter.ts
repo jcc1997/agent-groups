@@ -1,37 +1,37 @@
-import type { Requirement } from '../api/types'
+import type { Issue } from '../api/types'
 
 /**
- * Project page requirement view filter (Boss seq219).
+ * Project page issue view filter (Boss seq219).
  *
- * Pure view-only filtering: never mutates requirement status or calls a write
+ * Pure view-only filtering: never mutates issue status or calls a write
  * API. The default `active` view keeps `open` and `accepting` (including
- * ownerless accepting requirements awaiting Boss acceptance) and hides
+ * ownerless accepting issues awaiting Boss acceptance) and hides
  * `accepted` / `cancelled` history until the Boss asks for it.
  */
-export type RequirementFilter = 'active' | 'accepted' | 'cancelled' | 'all'
+export type IssueFilter = 'active' | 'accepted' | 'cancelled' | 'all'
 
-export interface RequirementFilterOption {
-  value: RequirementFilter
+export interface IssueFilterOption {
+  value: IssueFilter
   label: string
 }
 
-export const DEFAULT_REQUIREMENT_FILTER: RequirementFilter = 'active'
+export const DEFAULT_ISSUE_FILTER: IssueFilter = 'active'
 
-export const REQUIREMENT_FILTER_OPTIONS: readonly RequirementFilterOption[] = [
+export const ISSUE_FILTER_OPTIONS: readonly IssueFilterOption[] = [
   { value: 'active', label: '未完成' },
   { value: 'accepted', label: '已验收' },
   { value: 'cancelled', label: '已取消' },
   { value: 'all', label: '全部' },
 ]
 
-export function isActiveRequirementStatus(status: string): boolean {
+export function isActiveIssueStatus(status: string): boolean {
   return status === 'open' || status === 'accepting'
 }
 
-export function matchesRequirementFilter(status: string, filter: RequirementFilter): boolean {
+export function matchesIssueFilter(status: string, filter: IssueFilter): boolean {
   switch (filter) {
     case 'active':
-      return isActiveRequirementStatus(status)
+      return isActiveIssueStatus(status)
     case 'accepted':
       return status === 'accepted'
     case 'cancelled':
@@ -41,28 +41,28 @@ export function matchesRequirementFilter(status: string, filter: RequirementFilt
   }
 }
 
-export function filterRequirements<T extends Pick<Requirement, 'status'>>(
+export function filterIssues<T extends Pick<Issue, 'status'>>(
   items: readonly T[],
-  filter: RequirementFilter,
+  filter: IssueFilter,
 ): T[] {
-  return items.filter((item) => matchesRequirementFilter(item.status, filter))
+  return items.filter((item) => matchesIssueFilter(item.status, filter))
 }
 
-export function requirementFilterLabel(filter: RequirementFilter): string {
-  return REQUIREMENT_FILTER_OPTIONS.find((option) => option.value === filter)?.label ?? '全部'
+export function issueFilterLabel(filter: IssueFilter): string {
+  return ISSUE_FILTER_OPTIONS.find((option) => option.value === filter)?.label ?? '全部'
 }
 
-export function requirementFilterEmptyText(filter: RequirementFilter, hasAny: boolean): string {
-  if (!hasAny) return '还没有需求。'
-  if (filter === 'active') return '当前筛选下没有未完成需求。'
-  if (filter === 'accepted') return '当前筛选下没有已验收需求。'
-  if (filter === 'cancelled') return '当前筛选下没有已取消需求。'
-  return '当前筛选下没有需求。'
+export function issueFilterEmptyText(filter: IssueFilter, hasAny: boolean): string {
+  if (!hasAny) return '还没有 issue。'
+  if (filter === 'active') return '当前筛选下没有未完成 issue。'
+  if (filter === 'accepted') return '当前筛选下没有已验收 issue。'
+  if (filter === 'cancelled') return '当前筛选下没有已取消 issue。'
+  return '当前筛选下没有 issue。'
 }
 
-export function requirementFilterRailEmptyText(filter: RequirementFilter): string {
-  if (filter === 'active') return '当前筛选无未完成需求'
-  if (filter === 'accepted') return '当前筛选无已验收需求'
-  if (filter === 'cancelled') return '当前筛选无已取消需求'
-  return '当前筛选无需求'
+export function issueFilterRailEmptyText(filter: IssueFilter): string {
+  if (filter === 'active') return '当前筛选无未完成 issue'
+  if (filter === 'accepted') return '当前筛选无已验收 issue'
+  if (filter === 'cancelled') return '当前筛选无已取消 issue'
+  return '当前筛选无 issue'
 }

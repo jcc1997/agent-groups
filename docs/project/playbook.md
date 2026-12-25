@@ -8,7 +8,7 @@
 
 | Track | 长期要做好什么 | 主要代码 |
 |---|---|---|
-| **CoS** | 用户聊着就能把项目建起来、管起来 | `internal/app/{setup,secretary}.go`（Secretary 将由 CoS 取代）、`web/src/pages/SetupPage.vue` |
+| **CoS** | 用户聊着就能把项目建起来、管起来 | `internal/app/{setup,cos}.go`、`web/src/pages/SetupPage.vue` |
 | **项目管理** | issue 和 task 走到哪一步、在谁手上，一眼看清 | `internal/domain/work`、`internal/app/{tools_work,acceptance_closure}.go` |
 | **沟通** | 消息送得到，不丢，不乱 | `internal/domain/{rooms,delivery}`、`internal/app/{rooms,delivery,meetings}*.go` |
 | **文档和知识** | 写下的东西找得到、用得上 | `internal/domain/{knowledge,whiteboard}`、`internal/infra/{boards,files,autogit}` |
@@ -41,9 +41,23 @@ Leader 先看代码，再写清四件事：怎样算完成、动哪块代码、�
 
 ## Brief：怎么交给 Niuma
 
-一个 task 一份，没有聊天记录也能照着做：要什么结果、改哪些文件、用什么分支、要通过哪些测试、不能动什么、谁来复核。同一个文件同一时间只有一个人改，作者和复核人不能是同一个。完整例子见 [brief.md](../../.agents/skills/feature-acceptance/references/brief.md)。
+一个 task 一份，没有聊天记录也能照着做。一份 Brief 有五部分：要什么、不碰什么、怎么做、验收、预算和交回。同一个文件同一时间只有一个人改，谁写的不能自己复核；要不要复核见 [ship-change](../../.agents/skills/ship-change/SKILL.md) 的强度表。完整例子见 [brief.md](../../.agents/skills/feature-acceptance/references/brief.md)。
 
-> 实现 task 1。分支 `req/<需求ID>-runtime-driver`，只改 `internal/runtime/adapters/<新 runtime>`。先写假 CLI 测试并看到它失败，再实现。不做 one-shot 退路。交给另一个模型家族的 Niuma 复核。
+- **要什么**：结果和怎样算完成（对应 Frame 的哪几条）
+- **不碰什么**：范围、别人正在改的目录
+- **怎么做**：从哪看起、给映射或命令、机械改动用脚本、先写测试还是直接改、注意事项
+- **验收**：要跑的最小命令集（自己改的包/相关的几条 spec）；整套 `make check`、`make e2e` 由合并的人在代码有改动时跑，`make verify` 只在发布候选或整体验收前跑
+- **预算和交回**：时间目标 15–20 分钟；卡住约 5 分钟就交回并说明卡在哪；超过 20 分钟 Leader 先看提交到哪，再决定拆出去；Handback 写清每条验收的真实结果和耗时
+
+> **要什么**：task 1 常驻 driver 做好，对应 Frame「假 CLI 测试通过」：多轮同一 session、取消、超时、重启恢复都过。
+>
+> **不碰什么**：只改 `internal/runtime/adapters/<新 runtime>` 和假 CLI 测试文件，不动投递和房间。
+>
+> **怎么做**：分支 `issue/<issue ID>-runtime-driver`，从 `docs/runtime-integration-standard.md` 看起。先写假 CLI 测试并看到它失败，再实现；不做 one-shot 退路。
+>
+> **验收**：`go test ./internal/runtime -run Test<新 runtime> -count=1` 通过。
+>
+> **预算和交回**：目标 15–20 分钟；卡住约 5 分钟就交回，说明卡在哪。Handback 写清每条验收的真实结果和耗时，没验证的写明。
 
 ## Handback：交回什么
 
@@ -54,6 +68,8 @@ Leader 先看代码，再写清四件事：怎样算完成、动哪块代码、�
 ## Rollup：怎么向上汇报
 
 每个工作日一次。攒够一批能验收的，或者卡住了，随时发。日常 Rollup 默认按任务状态（task-by-task status）：按 Track 分段，一行一个 task，写做完的、可以一起验收的、谁在做什么、卡住的、接下来做什么。没变化的不写，细节放链接。
+
+带上成本——每个 task 花了多少时间、多少 tokens、复核花了多少；超预算就拆细或改成脚本。
 
 > **Runtime**
 > **请验收**：新 runtime 已在验收环境，约 5 分钟。PR 和步骤见链接

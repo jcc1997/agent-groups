@@ -304,14 +304,14 @@ launchctl bootout gui/$(id -u)/com.example.agent-groups-node
 
 ### 6.1 升级
 
-1. **Hub**：停 hub（systemd stop / SIGTERM）→ 替换二进制 → 启动。DB migration append-only 自动执行（升级前自动写 `hub.db.bak` 与 git checkpoint）。启动时：上次 `starting`/`running` 且未确认的 agent → `stalled`（保留 session，可恢复）；`idle` 不变（等 hello replay / 消息 auto-wake）；pending/dispatched 投保留，等 Node hello 触发 replay（运行中因 `QUEUE_FULL` 回压或可重试传输失败留下的 pending 由 Hub 有界退避自动重投、不依赖重连或手动重启）。
+1. **Hub**：停 hub（systemd stop / SIGTERM）→ 替换二进制 → 启动。发布后的 DB migration append-only 自动执行（升级前自动 git checkpoint）；旧格式（v1–99）数据目录启动时直接拒绝且不改动。启动时：上次 `starting`/`running` 且未确认的 agent → `stalled`（保留 session，可恢复）；`idle` 不变（等 hello replay / 消息 auto-wake）；pending/dispatched 投保留，等 Node hello 触发 replay（运行中因 `QUEUE_FULL` 回压或可重试传输失败留下的 pending 由 Hub 有界退避自动重投、不依赖重连或手动重启）。
 2. **Node**：停 node → 替换二进制 → 启动（`node run` 用 node.json 重连，hello 带全量 Agents 快照与 `lastAppliedSeq`）。Hub 收到 hello 后按快照 reconcile，并按 seq 重放未确认投递（`seq<=lastAppliedSeq` 直接结算，不重发）。
 3. **版本一致**：Hub/Node 协议版本必须相同（当前 v1）；版本不匹配会被 `node.welcome{error:PROTOCOL_MISMATCH}` 拒绝。升级时先停两端的执行流量（或先升 Hub 再尽快升 Node）。回压死锁修复不改协议，但需要 **Hub 与 Node 都升级**：Node 侧 runtime supervisor 不再缓存 `QUEUE_FULL` 等失败结果，Hub 侧负责 pending 的有界退避重投与回压解除事件触发。
 
 ### 6.2 回滚
 
 - 停进程 → 换回旧二进制 → 启动；**数据目录保持**（Node `node.json`/`state.json`/workspace、Hub `<data>` 全部保留）。
-- Hub DB 的 `hub.db.bak` 只作升级失败兜底，不是备份；文件型数据可 `git -C <hubData> checkout -- <path>`。schema v8 之后的旧二进制不应直接打开新库（会拒绝/需回滚备份）。
+- Hub DB 无内置备份/快照；升级前请自行备份数据目录；文件型数据可 `git -C <hubData> checkout -- <path>`。旧格式（v1–99）数据会被新版拒绝且不改动，旧二进制也不应直接打开新库。
 - Node 回滚只需保留数据目录与 workspace；session 与 `lastAppliedSeq` 仍在 `state.json`。
 
 ### 6.3 撤销节点（Revoke，F9）

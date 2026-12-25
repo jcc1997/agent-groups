@@ -8,7 +8,7 @@ import matcha from '../../assets/avatars/jelly-matcha.svg'
 import sky from '../../assets/avatars/jelly-sky.svg'
 import coral from '../../assets/avatars/jelly-coral.svg'
 import honey from '../../assets/avatars/jelly-honey.svg'
-import secretary from '../../assets/avatars/jelly-secretary.svg'
+import cos from '../../assets/avatars/jelly-cos.svg'
 
 const props = defineProps<{
   name: string
@@ -26,21 +26,21 @@ function hashOf(value: string) {
 }
 
 /**
- * The secretary always gets its dedicated avatar. Seed is the contract; the
+ * The cos always gets its dedicated avatar. Seed is the contract; the
  * name fallback covers callers that only have a display name (e.g. replies).
  */
-function isSecretaryAvatar(seed: string | number | undefined, name: string) {
+function isCoSAvatar(seed: string | number | undefined, name: string) {
   const seedKey = String(seed ?? '').trim().toLowerCase()
-  if (seedKey === 'secretary') return true
+  if (seedKey === 'cos') return true
   const nameKey = String(name ?? '').trim().toLowerCase()
-  const secretaryName = nameKey === 'old humpy' || nameKey === 'secretary'
+  const cosName = nameKey === 'old humpy' || nameKey === 'cos'
   // Some callers (e.g. thread replies) pass the display name as both seed and name.
-  return secretaryName && (!seedKey || seedKey === nameKey)
+  return cosName && (!seedKey || seedKey === nameKey)
 }
 
 function avatarFor(seed: string | number | undefined, name: string) {
-  // The secretary asset never joins the leader pool, so leaders cannot collide with it.
-  if (isSecretaryAvatar(seed, name)) return secretary
+  // The cos asset never joins the leader pool, so leaders cannot collide with it.
+  if (isCoSAvatar(seed, name)) return cos
   const key = String(seed ?? name)
   return avatars[hashOf(key) % avatars.length]
 }

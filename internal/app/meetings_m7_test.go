@@ -123,12 +123,12 @@ func meetingTestSiteEvents(t *testing.T, raw []json.RawMessage, reason string) i
 
 // TestMeetingM7RequestValidation covers meeting_request: leader-only, own
 // leader-room-only (nested rejection), participant validation/dedupe, project &
-// requirement links, card/message projections and the no-room/no-site contract.
+// issue links, card/message projections and the no-room/no-site contract.
 func TestMeetingM7RequestValidation(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
 	leaderB, roomB := e.createLeader("Leader B")
-	secID, bossRoom := e.seedSecretary()
+	secID, bossRoom := e.seedCoS()
 	niuma, _ := e.createNiuma(leaderA, "Niuma A")
 	niumaArchived, _ := e.createNiuma(leaderA, "Niuma B")
 
@@ -157,12 +157,12 @@ func TestMeetingM7RequestValidation(t *testing.T) {
 		t.Fatalf("archived participant: want MEETING_PARTICIPANT_INVALID, got %v", serr)
 	}
 
-	// Unknown project / requirement references are NOT_FOUND.
+	// Unknown project / issue references are NOT_FOUND.
 	if _, serr := e.callTool(leaderA, "meeting_request", map[string]any{"title": "p", "projectId": "proj_missing"}); serr == nil || serr.Code != shared.CodeNotFound {
 		t.Fatalf("missing project: want NOT_FOUND, got %v", serr)
 	}
-	if _, serr := e.callTool(leaderA, "meeting_request", map[string]any{"title": "r", "requirementId": "req_missing"}); serr == nil || serr.Code != shared.CodeNotFound {
-		t.Fatalf("missing requirement: want NOT_FOUND, got %v", serr)
+	if _, serr := e.callTool(leaderA, "meeting_request", map[string]any{"title": "r", "issueId": "iss_missing"}); serr == nil || serr.Code != shared.CodeNotFound {
+		t.Fatalf("missing issue: want NOT_FOUND, got %v", serr)
 	}
 	now := nowString()
 	for _, p := range []shared.Project{
@@ -173,29 +173,29 @@ func TestMeetingM7RequestValidation(t *testing.T) {
 			t.Fatalf("create project: %v", err)
 		}
 	}
-	if err := e.store.CreateRequirement(e.ctx, shared.Requirement{
-		ID: "req_meet", ProjectID: "proj_meet", Title: "Meet Requirement", Status: shared.RequirementOpen,
+	if err := e.store.CreateIssue(e.ctx, shared.Issue{
+		ID: "iss_meet", ProjectID: "proj_meet", Title: "Meet Issue", Status: shared.IssueOpen,
 		CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
-		t.Fatalf("create requirement: %v", err)
+		t.Fatalf("create issue: %v", err)
 	}
-	// A requirement must belong to the supplied project.
+	// An issue must belong to the supplied project.
 	if _, serr := e.callTool(leaderA, "meeting_request", map[string]any{
-		"title": "mismatch", "projectId": "proj_other", "requirementId": "req_meet",
+		"title": "mismatch", "projectId": "proj_other", "issueId": "iss_meet",
 	}); serr == nil || serr.Code != shared.CodeBadArg {
-		t.Fatalf("project/requirement mismatch: want BAD_ARG, got %v", serr)
+		t.Fatalf("project/issue mismatch: want BAD_ARG, got %v", serr)
 	}
 
 	roomsBefore := meetingTestRoomCount(e, shared.RoomMeeting)
 
-	// Valid request: self/boss/secretary are auto-included and deduplicated;
+	// Valid request: self/boss/cos are auto-included and deduplicated;
 	// participantIds may name them (legal, no error) without duplicating rows.
 	beforeEvents := e.app.Bus().LastID()
 	res, serr := e.callTool(leaderA, "meeting_request", map[string]any{
 		"title":          "  Q4 发布对齐  ",
 		"agenda":         " 1) 范围 2) 时间 ",
 		"participantIds": []string{leaderA, "boss", secID, leaderB, leaderB, leaderB},
-		"requirementId":  "req_meet",
+		"issueId":        "iss_meet",
 	})
 	if serr != nil {
 		t.Fatalf("meeting_request: %v", serr)
@@ -218,13 +218,13 @@ func TestMeetingM7RequestValidation(t *testing.T) {
 	if mtg.Title != "Q4 发布对齐" || mtg.Agenda != "1) 范围 2) 时间" {
 		t.Fatalf("meeting title/agenda not trimmed: %+v", mtg)
 	}
-	if mtg.CreatedBy != leaderA || mtg.ProjectID != "proj_meet" || mtg.RequirementID != "req_meet" {
+	if mtg.CreatedBy != leaderA || mtg.ProjectID != "proj_meet" || mtg.IssueID != "iss_meet" {
 		t.Fatalf("meeting links/creator = %+v", mtg)
 	}
 	if len(mtg.Participants) != 4 {
-		t.Fatalf("participants = %+v, want boss+secretary+leaderA+leaderB (deduped)", mtg.Participants)
+		t.Fatalf("participants = %+v, want boss+cos+leaderA+leaderB (deduped)", mtg.Participants)
 	}
-	wantRoles := map[string]string{"boss": shared.RoleBoss, secID: shared.RoleSecretary, leaderA: shared.RoleLeader, leaderB: shared.RoleLeader}
+	wantRoles := map[string]string{"boss": shared.RoleBoss, secID: shared.RoleCoS, leaderA: shared.RoleLeader, leaderB: shared.RoleLeader}
 	wantNames := map[string]string{"boss": "Boss", secID: "Old Humpy", leaderA: "Leader A", leaderB: "Leader B"}
 	seen := map[string]bool{}
 	for _, p := range mtg.Participants {
@@ -257,7 +257,7 @@ func TestMeetingM7RequestValidation(t *testing.T) {
 	if !meetingTestSameIDs(card.ParticipantIDs, leaderA, leaderB) {
 		t.Fatalf("card participantIds = %+v, want [%s %s]", card.ParticipantIDs, leaderA, leaderB)
 	}
-	if card.ProjectID != "proj_meet" || card.RequirementID != "req_meet" || card.ID != cardMsg.ID {
+	if card.ProjectID != "proj_meet" || card.IssueID != "iss_meet" || card.ID != cardMsg.ID {
 		t.Fatalf("card links/id = %+v (msg %s)", card, cardMsg.ID)
 	}
 	if cardMsg.AuthorID != leaderA || cardMsg.AuthorKind != shared.RoleLeader || cardMsg.Kind != shared.MessageMeetingRequest {
@@ -282,7 +282,7 @@ func TestMeetingM7RequestValidation(t *testing.T) {
 		t.Fatalf("meeting.request audit detail = %s", detailJSON)
 	}
 
-	// Multiple pending requests are allowed; empty participantIds = boss + secretary + requester only.
+	// Multiple pending requests are allowed; empty participantIds = boss + cos + requester only.
 	second, serr := e.callTool(leaderA, "meeting_request", map[string]any{"title": "第二个会议"})
 	if serr != nil {
 		t.Fatalf("second meeting_request: %v", serr)
@@ -296,7 +296,7 @@ func TestMeetingM7RequestValidation(t *testing.T) {
 		t.Fatalf("second meeting detail: %v", err)
 	}
 	if len(secondDetail.Participants) != 3 {
-		t.Fatalf("empty participantIds participants = %+v, want boss+secretary+requester", secondDetail.Participants)
+		t.Fatalf("empty participantIds participants = %+v, want boss+cos+requester", secondDetail.Participants)
 	}
 	_, secondCard := meetingTestCard(t, e, roomA, secondID)
 	if !meetingTestSameIDs(secondCard.ParticipantIDs, leaderA) {
@@ -355,17 +355,17 @@ func TestMeetingM7RequestValidation(t *testing.T) {
 
 // TestMeetingM7ConfirmIdempotentSitesAndAudit covers the requested→open
 // transition: room+members, pre-meeting sites, site enter, card/events, audit
-// attribution (secretary delegated_by=boss), idempotent replay, role
+// attribution (cos delegated_by=boss), idempotent replay, role
 // enforcement and close restoration.
 func TestMeetingM7ConfirmIdempotentSitesAndAudit(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
 	leaderB, roomB := e.createLeader("Leader B")
-	secID, bossRoom := e.seedSecretary()
+	secID, bossRoom := e.seedCoS()
 	niumaID, _ := e.createNiuma(leaderA, "Niuma A")
 	officeRoom := e.siteRow(niumaID)
 
-	// Only boss/secretary may confirm/create/close; leaders and niuma get TOOL_FORBIDDEN.
+	// Only boss/cos may confirm/create/close; leaders and niuma get TOOL_FORBIDDEN.
 	for _, tc := range []struct {
 		actor string
 		tool  string
@@ -394,7 +394,7 @@ func TestMeetingM7ConfirmIdempotentSitesAndAudit(t *testing.T) {
 	before := e.app.Bus().LastID()
 	out, serr := e.callTool(secID, "meeting_confirm", map[string]any{"meetingId": req.ID})
 	if serr != nil {
-		t.Fatalf("meeting_confirm as secretary: %v", serr)
+		t.Fatalf("meeting_confirm as cos: %v", serr)
 	}
 	roomID, _ := out["roomId"].(string)
 	if roomID == "" || out["meetingId"] != req.ID || out["status"] != shared.MeetingOpen || out["entered"] != true {
@@ -423,7 +423,7 @@ func TestMeetingM7ConfirmIdempotentSitesAndAudit(t *testing.T) {
 	for _, m := range detail.Members {
 		memberRoles[m.Role]++
 	}
-	if memberRoles[shared.RoleBoss] != 1 || memberRoles[shared.RoleSecretary] != 1 || memberRoles[shared.RoleLeader] != 2 || memberRoles[shared.RoleNiuma] != 1 {
+	if memberRoles[shared.RoleBoss] != 1 || memberRoles[shared.RoleCoS] != 1 || memberRoles[shared.RoleLeader] != 2 || memberRoles[shared.RoleNiuma] != 1 {
 		t.Fatalf("meeting room member roles = %v", memberRoles)
 	}
 
@@ -470,7 +470,7 @@ func TestMeetingM7ConfirmIdempotentSitesAndAudit(t *testing.T) {
 		t.Fatalf("confirm emitted message.created unexpectedly: %d", len(evs["message.created"]))
 	}
 
-	// Audit: actor=secretary, delegated_by=boss (derived server-side).
+	// Audit: actor=cos, delegated_by=boss (derived server-side).
 	actor, delegated, detailJSON := meetingTestAudit(t, e, "meeting.confirm")
 	if actor != secID || delegated != shared.BossMemberID {
 		t.Fatalf("meeting.confirm audit actor=%q delegated=%q, want %q/boss", actor, delegated, secID)
@@ -504,11 +504,11 @@ func TestMeetingM7ConfirmIdempotentSitesAndAudit(t *testing.T) {
 		t.Fatalf("meeting.confirm audit rows after replay = %d, want 1", n)
 	}
 
-	// Closing as secretary: all still-in-meeting members restore their pre sites.
+	// Closing as cos: all still-in-meeting members restore their pre sites.
 	beforeClose := e.app.Bus().LastID()
 	closed, serr := e.callTool(secID, "meeting_close", map[string]any{"meetingId": req.ID})
 	if serr != nil {
-		t.Fatalf("meeting_close as secretary: %v", serr)
+		t.Fatalf("meeting_close as cos: %v", serr)
 	}
 	if closed["status"] != shared.MeetingClosed || closed["roomId"] != roomID {
 		t.Fatalf("close result = %v", closed)
@@ -587,13 +587,13 @@ func TestMeetingM7ConfirmIdempotentSitesAndAudit(t *testing.T) {
 }
 
 // TestMeetingM7ConfirmConcurrent hammers ConfirmMeeting from concurrent
-// goroutines (boss HTTP path + secretary MCP path): exactly one room may be
+// goroutines (boss HTTP path + cos MCP path): exactly one room may be
 // created and every caller must receive the same roomId.
 func TestMeetingM7ConfirmConcurrent(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, _ := e.createLeader("Leader A")
 	leaderB, _ := e.createLeader("Leader B")
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 	req, err := e.app.RequestMeeting(e.ctx, leaderA, MeetingCreateInput{Title: "Concurrent", ParticipantIDs: []string{leaderB}})
 	if err != nil {
 		t.Fatalf("request meeting: %v", err)
@@ -665,7 +665,7 @@ func TestMeetingM7ConfirmConcurrent(t *testing.T) {
 // TestMeetingM7CloseRestoreAndCancel covers open→closed site restoration: still
 // in-meeting members return to preMeetingSiteId, recalled members keep their
 // current site, a closed pre-meeting room falls back to the home room, the
-// secretary follows boss, and requested→cancelled declines the card without
+// cos follows boss, and requested→cancelled declines the card without
 // touching rooms/sites.
 func TestMeetingM7CloseRestoreAndCancel(t *testing.T) {
 	e := newM7Env(t)
@@ -673,16 +673,16 @@ func TestMeetingM7CloseRestoreAndCancel(t *testing.T) {
 	leaderB, roomB := e.createLeader("Leader B")
 	leaderC, roomC := e.createLeader("Leader C")
 	_, roomD := e.createLeader("Spare D")
-	secID, bossRoom := e.seedSecretary()
+	secID, bossRoom := e.seedCoS()
 
-	// Secretary directly creates the meeting (no request card).
+	// CoS directly creates the meeting (no request card).
 	before := e.app.Bus().LastID()
 	out, serr := e.callTool(secID, "meeting_create", map[string]any{
 		"title": "Close semantics", "agenda": "agenda",
 		"participantIds": []string{leaderA, leaderB, leaderC},
 	})
 	if serr != nil {
-		t.Fatalf("meeting_create as secretary: %v", serr)
+		t.Fatalf("meeting_create as cos: %v", serr)
 	}
 	meetingID, _ := out["meetingId"].(string)
 	roomID, _ := out["roomId"].(string)
@@ -726,10 +726,10 @@ func TestMeetingM7CloseRestoreAndCancel(t *testing.T) {
 	if closed["status"] != shared.MeetingClosed || closed["roomId"] != roomID {
 		t.Fatalf("close result = %v", closed)
 	}
-	// Restored = those still sited in the meeting room (boss, secretary, A, C);
+	// Restored = those still sited in the meeting room (boss, cos, A, C);
 	// stayed = the recalled leader B.
 	if !meetingTestSameIDs(closed["restored"], "boss", secID, leaderA, leaderC) {
-		t.Fatalf("restored = %v, want boss+secretary+leaderA+leaderC", closed["restored"])
+		t.Fatalf("restored = %v, want boss+cos+leaderA+leaderC", closed["restored"])
 	}
 	if !meetingTestSameIDs(closed["stayed"], leaderB) {
 		t.Fatalf("stayed = %v, want [%s]", closed["stayed"], leaderB)
@@ -747,7 +747,7 @@ func TestMeetingM7CloseRestoreAndCancel(t *testing.T) {
 		t.Fatalf("boss site after close = %s, want %s", got, bossRoom)
 	}
 	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("secretary site after close = %s, want %s", got, bossRoom)
+		t.Fatalf("cos site after close = %s, want %s", got, bossRoom)
 	}
 	closedRoom, _, _ := e.store.GetRoom(e.ctx, roomID)
 	if closedRoom.Status != shared.RoomClosed {
@@ -847,13 +847,13 @@ func TestMeetingM7CloseRestoreAndCancel(t *testing.T) {
 	}
 }
 
-// TestMeetingM7CloseAfterBossRecall: if the boss (and therefore the secretary
+// TestMeetingM7CloseAfterBossRecall: if the boss (and therefore the cos
 // following it) was recalled to a leader room mid-meeting, close leaves all
 // recalled members where they are (restored is empty, stayed lists them).
 func TestMeetingM7CloseAfterBossRecall(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 	out, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
 		Title: "Boss recall", ParticipantIDs: []string{leaderA},
 	})
@@ -862,7 +862,7 @@ func TestMeetingM7CloseAfterBossRecall(t *testing.T) {
 	}
 	meetingID := out["meetingId"].(string)
 	roomID := out["roomId"].(string)
-	// Boss speaks in leader A's room: boss + secretary move there, and the
+	// Boss speaks in leader A's room: boss + cos move there, and the
 	// leader-room force-recall pulls leader A there too.
 	e.bossSend(roomA, "back to your room")
 	for _, principal := range []string{"boss", secID, leaderA} {
@@ -881,7 +881,7 @@ func TestMeetingM7CloseAfterBossRecall(t *testing.T) {
 		t.Fatalf("restored after boss recall = %v, want empty", got)
 	}
 	if !meetingTestSameIDs(closed["stayed"], "boss", secID, leaderA) {
-		t.Fatalf("stayed after boss recall = %v, want boss+secretary+leaderA", closed["stayed"])
+		t.Fatalf("stayed after boss recall = %v, want boss+cos+leaderA", closed["stayed"])
 	}
 	for _, principal := range []string{"boss", secID, leaderA} {
 		if got := e.siteRow(principal); got != roomA {
@@ -889,7 +889,7 @@ func TestMeetingM7CloseAfterBossRecall(t *testing.T) {
 		}
 	}
 	if e.siteRow("boss") != e.siteRow(secID) {
-		t.Fatalf("secretary did not follow boss: boss=%s secretary=%s", e.siteRow("boss"), e.siteRow(secID))
+		t.Fatalf("cos did not follow boss: boss=%s cos=%s", e.siteRow("boss"), e.siteRow(secID))
 	}
 	roomAfter, _, _ := e.store.GetRoom(e.ctx, roomID)
 	if roomAfter.Status != shared.RoomClosed {
@@ -902,7 +902,7 @@ func TestMeetingM7CloseAfterBossRecall(t *testing.T) {
 func TestMeetingM7ListDetailFilters(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, _ := e.createLeader("Leader A")
-	e.seedSecretary()
+	e.seedCoS()
 	now := nowString()
 	for _, id := range []string{"proj_one", "proj_two"} {
 		if err := e.store.CreateProject(e.ctx, shared.Project{

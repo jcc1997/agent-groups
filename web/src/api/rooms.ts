@@ -38,7 +38,7 @@ function normalizeMembers(record: Record<string, unknown>): string[] {
       continue
     }
     const id = pickString(member, 'id', 'memberId', 'member_id')
-    if (id && (role === 'leader' || role === 'niuma' || role === 'secretary')) members.push(id)
+    if (id && (role === 'leader' || role === 'niuma' || role === 'cos')) members.push(id)
   }
   return members
 }
@@ -51,7 +51,7 @@ function normalizeMeeting(raw: unknown): MeetingInfo | undefined {
     id,
     roomId: pickString(record, 'roomId', 'room_id') ?? '',
     leaderId: pickString(record, 'leaderId', 'leader_id'),
-    requirementId: pickString(record, 'requirementId', 'requirement_id'),
+    issueId: pickString(record, 'issueId', 'issue_id'),
     title: pickString(record, 'title', 'name') ?? '',
     status: (pickString(record, 'status', 'state') ?? 'open').toLowerCase(),
     createdAt: pickString(record, 'createdAt', 'created_at'),
@@ -74,7 +74,7 @@ export function normalizeRoom(payload: unknown): Room {
     unreadCount: pickNumber(record, 'unreadCount', 'unread_count') ?? undefined,
     members: normalizeMembers(record),
     meeting: normalizeMeeting(pick(record, 'meeting')),
-    requirementId: pickString(record, 'requirementId', 'requirement_id'),
+    issueId: pickString(record, 'issueId', 'issue_id'),
     bossRoomId: pickString(record, 'bossRoomId', 'boss_room_id'),
   }
 }
@@ -95,7 +95,7 @@ function normalizeAuthor(record: Record<string, unknown>): NormalizedAuthor {
     const kind = (pickString(authorRecord, 'authorKind', 'author_kind') ?? authorKind).toLowerCase()
     const author = pickString(authorRecord, 'id', 'agentId', 'agent_id', 'role') ?? BOSS_AUTHOR
     return {
-      author: kind === 'boss' ? BOSS_AUTHOR : kind === 'system' ? 'system' : kind === 'secretary' ? 'secretary' : author,
+      author: kind === 'boss' ? BOSS_AUTHOR : kind === 'system' ? 'system' : kind === 'cos' ? 'cos' : author,
       authorName: pickString(authorRecord, 'name', 'displayName', 'display_name'),
       authorKind: kind || undefined,
     }
@@ -112,8 +112,8 @@ function normalizeAuthor(record: Record<string, unknown>): NormalizedAuthor {
       ? BOSS_AUTHOR
       : effectiveKind === 'system'
         ? 'system'
-        : effectiveKind === 'secretary'
-          ? 'secretary'
+        : effectiveKind === 'cos'
+          ? 'cos'
           : author
   return { author: resolved, authorName, authorKind: effectiveKind || undefined }
 }
@@ -152,7 +152,7 @@ export function normalizeCardPayload(payload: unknown): MessageCardPayload | und
     agenda: pickString(record, 'agenda') ?? undefined,
     meetingId: pickString(record, 'meetingId', 'meeting_id') ?? undefined,
     projectId: pickString(record, 'projectId', 'project_id') ?? undefined,
-    requirementId: pickString(record, 'requirementId', 'requirement_id') ?? undefined,
+    issueId: pickString(record, 'issueId', 'issue_id') ?? undefined,
     ...(participants.length ? { participantIds: participants } : {}),
   }
 }
@@ -235,7 +235,7 @@ export async function getRoom(id: string): Promise<Room> {
   const base = normalizeRoom(Object.keys(nested).length ? nested : data)
   const members = listOf(record, 'members')
   // For leader/acceptance rooms the owner is the member with role=leader.
-  // Boss has no agentId and secretary is also a member, so never "first agentId".
+  // Boss has no agentId and cos is also a member, so never "first agentId".
   const leaderMember = members
     .map((member) => asRecord(member))
     .find((member) => (pickString(member, 'role') ?? '').toLowerCase() === 'leader' && pickString(member, 'agentId', 'agent_id'))

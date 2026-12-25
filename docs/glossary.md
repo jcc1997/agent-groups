@@ -12,7 +12,7 @@
 
 **Hub 发给团队的内容只能用第一类。** 产品里的 Leader 和 Niuma 只知道有 Boss，不知道有 CoS。这条约束管的是提示词、skill、成员列表、消息作者、工具返回和错误提示，不管本仓库的文档。
 
-> **实现状态（2026-12-25）**：当前 PromptVersion = prompt-v8，内置提示词里只有 Frame / Brief / Swarm / Handback / Rollup / Playbook。Track、Proposal、「需要决定」和 CoS 还没实现，见 [PRD](project/prd.md)。PRD 确认后，本页按它更新，在那之前不一致的以 PRD 为准。
+> **实现状态（2026-12-25）**：当前 PromptVersion = prompt-v9，内置提示词里只有 Frame / Brief / Swarm / Handback / Rollup / Playbook。CoS 已是代码和提示词里的角色名（原 Secretary）；CoS Chat / site 行为、Track、Proposal 和「需要决定」还没实现，见 [PRD](project/prd.md)。
 
 ## 团队术语
 
@@ -21,7 +21,7 @@
 | 术语 | 含义 | 不是什么 |
 |---|---|---|
 | **Track** | 项目长期维护的业务线，有明确的业务范围，软件项目还有代码范围 | 不是任务，不是某位 Leader 的职责。Leader 和 Track 没有绑定 |
-| **issue** | Track 里要做的一件事，有一位 Leader 负责。代码和界面里现在叫「需求」 | 不等于 task |
+| **issue** | Track 里要做的一件事，有一位 Leader 负责 | 不等于 task |
 | **task** | Leader 从 issue 里拆出的一份活，对应一份 Brief 和一份 Handback | |
 | **Frame** | 动作：Leader 框定一个 issue。从怎样算完成倒推，弄清动哪一块、拆成哪几个 task | 不是填一份文档，也不是复述目标 |
 | **Brief** | Leader 把一个 task 交给 Niuma：结果、范围、要通过的检查 | 不是背景介绍 |
@@ -86,7 +86,7 @@
 | **Site** | Agent 当前所在的房间，影响消息投递 |
 | **Office** | 一位 Leader 和其 Niuma 共用的房间 |
 | **Delivery** | 把房间消息送到 Agent 的一次投递，至少一次，不保证只有一次。见[投递语义](engineering/delivery-semantics.md) |
-| **需求 owner / in-flight** | 代码里记录需求归哪位 Leader 的字段，以及它有进行中任务时的保护。只是字段名，不是协作术语。见[需求归属](engineering/requirement-ownership.md) |
+| **issue owner / in-flight** | 代码里记录 issue 归哪位 Leader 的字段，以及它有进行中任务时的保护。只是字段名，不是协作术语。见[issue 归属](engineering/issue-ownership.md) |
 
 ## 不再使用
 
@@ -95,11 +95,4 @@
 | **Owner** | issue 的 Leader 就是负责人 |
 | **Charter** | Track 的范围 |
 | **Proposal 的旧含义**（超出授权时请求决定） | Rollup 里的「需要决定」 |
-| **Secretary** | 取消。CoS 不是团队成员，没有席位。代码随 PRD 的 issue 3 移除 |
-
-## 还没定
-
-- 代码和界面里的「需求」是否改名为 issue。
-- 需求 owner 字段和工具是否改名。
-
-见 [PRD](project/prd.md)。
+| **Secretary** | 旧名；现在叫 CoS（见 Boss 层术语） |

@@ -21,7 +21,7 @@
 | 文档 | 看什么 |
 |---|---|
 | [当前目标](project/strategy.md) | 这个阶段要交出什么，先做什么 |
-| [restart 设计](project/prd.md) | 产品 restart 的需求和设计，正在分段评审 |
+| [restart 设计](project/prd.md) | 产品 restart 的需求和设计，设计已定，正在按 issue 实施 |
 | [Playbook](project/playbook.md) | 我们的六个词具体是什么 |
 | [验证入口](engineering/ci.md) | 各项检查覆盖什么、不同改动要加跑什么 |
 | [发布、回退和事故](engineering/release.md) | 合并之后怎么上线，出问题怎么办 |
@@ -38,7 +38,7 @@
 | [架构](architecture.md) | Hub 与 Node、数据、权限、MCP 工具 |
 | [协作指引](collaboration.md) | 提示词分层、Persona、内置 skill、权限 |
 | [Runtime](runtime.md)、[接入标准](runtime-integration-standard.md) | 各 Runtime 的现状和准入要求 |
-| [需求归属](engineering/requirement-ownership.md) | 需求归哪位 Leader，怎样转移，在途保护 |
+| [issue 归属](engineering/issue-ownership.md) | issue 归哪位 Leader，怎样转移，在途保护 |
 | [投递语义](engineering/delivery-semantics.md) | 消息投递保证什么。[死锁调查](engineering/delivery-deadlock-investigation.md)、[恢复方案](engineering/delivery-recovery-plan-A.md)、[Hub 与 Node 双向通信](engineering/hub-node-dual-channel-design.md) |
 | [E2E 隔离](engineering/e2e-isolation.md) | 浏览器测试的隔离边界 |
 | [架构边界测试](../test/architecture/README.md)、[Runtime 契约](../internal/runtime/testdata/conformance/README.md)、[Web 单测](../web/test/README.md) | 三组专项测试 |

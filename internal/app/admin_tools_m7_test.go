@@ -133,13 +133,13 @@ func adminHasIDs(t *testing.T, items []map[string]any, want ...string) {
 	}
 }
 
-// TestAdminToolsSecretaryOnly: all nine management tools are boss-level MCP
-// surface reserved for the secretary; leaders/niuma get TOOL_FORBIDDEN and no
+// TestAdminToolsCoSOnly: all nine management tools are boss-level MCP
+// surface reserved for the cos; leaders/niuma get TOOL_FORBIDDEN and no
 // state is changed.
-func TestAdminToolsSecretaryOnly(t *testing.T) {
+func TestAdminToolsCoSOnly(t *testing.T) {
 	e := newM7Env(t)
 	leaderID, _ := e.createLeader("Leader A")
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 	niumaID, _ := e.createNiuma(leaderID, "Niuma A")
 
 	calls := []struct {
@@ -154,7 +154,7 @@ func TestAdminToolsSecretaryOnly(t *testing.T) {
 		{"agent_stop", map[string]any{"agentId": leaderID}},
 		{"agent_delete", map[string]any{"agentId": leaderID}},
 		{"settings_get", map[string]any{}},
-		{"settings_update", map[string]any{"prompts": map[string]any{"roleSecretary": "hacked"}}},
+		{"settings_update", map[string]any{"prompts": map[string]any{"roleCoS": "hacked"}}},
 	}
 	for _, tc := range calls {
 		for _, actor := range []string{leaderID, niumaID} {
@@ -167,30 +167,30 @@ func TestAdminToolsSecretaryOnly(t *testing.T) {
 	if ag := adminAgent(t, e, leaderID); ag.Name != "Leader A" || ag.Status == shared.AgentArchived {
 		t.Fatalf("leader changed by denied admin call: %+v", ag)
 	}
-	if ag := adminAgent(t, e, secID); ag.Role != shared.RoleSecretary || ag.Status == shared.AgentArchived {
-		t.Fatalf("secretary changed by denied admin call: %+v", ag)
+	if ag := adminAgent(t, e, secID); ag.Role != shared.RoleCoS || ag.Status == shared.AgentArchived {
+		t.Fatalf("cos changed by denied admin call: %+v", ag)
 	}
-	if cfg, err := e.app.Settings(); err != nil || cfg.Prompts.RoleSecretary != "" {
+	if cfg, err := e.app.Settings(); err != nil || cfg.Prompts.RoleCoS != "" {
 		t.Fatalf("settings changed by denied settings_update: %+v err=%v", cfg.Prompts, err)
 	}
 }
 
-// TestAdminToolsAgentListGet covers agent_list filters/projection (secretary
+// TestAdminToolsAgentListGet covers agent_list filters/projection (cos
 // excluded by default, role/leaderId/status filters) and agent_get detail.
 func TestAdminToolsAgentListGet(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
 	leaderB, roomB := e.createLeader("Leader B")
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 	niumaA, _ := e.createNiuma(leaderA, "Niuma A")
 	niumaB, _ := e.createNiuma(leaderB, "Niuma B")
 
-	// Default list: leaders + niuma, secretary excluded.
+	// Default list: leaders + niuma, cos excluded.
 	all := adminListAgents(t, e, secID, map[string]any{})
 	adminHasIDs(t, all, leaderA, leaderB, niumaA, niumaB)
 	for _, item := range all {
 		if item["id"] == secID {
-			t.Fatalf("default agent_list must exclude the secretary: %v", all)
+			t.Fatalf("default agent_list must exclude the cos: %v", all)
 		}
 		for _, key := range []string{"id", "role", "name", "status", "runtime", "model"} {
 			if _, ok := item[key]; !ok {
@@ -208,7 +208,7 @@ func TestAdminToolsAgentListGet(t *testing.T) {
 	// role filter.
 	adminHasIDs(t, adminListAgents(t, e, secID, map[string]any{"role": "leader"}), leaderA, leaderB)
 	adminHasIDs(t, adminListAgents(t, e, secID, map[string]any{"role": "niuma"}), niumaA, niumaB)
-	adminHasIDs(t, adminListAgents(t, e, secID, map[string]any{"role": "secretary"}), secID)
+	adminHasIDs(t, adminListAgents(t, e, secID, map[string]any{"role": "cos"}), secID)
 	// leaderId filter: only that leader's niuma.
 	adminHasIDs(t, adminListAgents(t, e, secID, map[string]any{"leaderId": leaderA}), niumaA)
 	// status filter: leaders are created, niuma were auto-started (idle).
@@ -244,14 +244,14 @@ func TestAdminToolsAgentListGet(t *testing.T) {
 		t.Fatalf("agent_get leaked a token")
 	}
 
-	// agent_get secretary is allowed (boss-level read), niuma carries leaderId.
+	// agent_get cos is allowed (boss-level read), niuma carries leaderId.
 	secOut, serr := adminToolCall(t, e, secID, "agent_get", map[string]any{"agentId": secID})
 	if serr != nil {
-		t.Fatalf("agent_get secretary: %v", serr)
+		t.Fatalf("agent_get cos: %v", serr)
 	}
 	secView, _ := secOut["agent"].(map[string]any)
-	if adminStr(secView, "role") != shared.RoleSecretary {
-		t.Fatalf("agent_get secretary agent = %v", secView)
+	if adminStr(secView, "role") != shared.RoleCoS {
+		t.Fatalf("agent_get cos agent = %v", secView)
 	}
 	niumaOut, serr := adminToolCall(t, e, secID, "agent_get", map[string]any{"agentId": niumaA})
 	if serr != nil {
@@ -273,12 +273,12 @@ func TestAdminToolsAgentListGet(t *testing.T) {
 }
 
 // TestAdminToolsAgentCreateUpdateLifecycle covers agent_create (leader/niuma,
-// secretary rejected), agent_update (config audit + audit_log), agent_start,
-// agent_stop and agent_delete (soft archive, secretary protection).
+// cos rejected), agent_update (config audit + audit_log), agent_start,
+// agent_stop and agent_delete (soft archive, cos protection).
 func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, _ := e.createLeader("Leader A")
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 
 	// --- agent_create leader ---
 	out, serr := adminToolCall(t, e, secID, "agent_create", map[string]any{
@@ -305,18 +305,18 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 	if terr != nil || !found || revoked || info.Kind != token.KindAgent || info.AgentID != newID {
 		t.Fatalf("agent_create token lookup = %+v revoked=%v found=%v err=%v", info, revoked, found, terr)
 	}
-	// CreateLeaderBy adds the secretary to the new leader room.
+	// CreateLeaderBy adds the cos to the new leader room.
 	members, _ := e.store.RoomMembers(e.ctx, newRoom)
 	hasSec := false
 	for _, m := range members {
-		if m.AgentID == secID && m.Role == shared.RoleSecretary {
+		if m.AgentID == secID && m.Role == shared.RoleCoS {
 			hasSec = true
 		}
 	}
 	if !hasSec {
-		t.Fatalf("new leader room members = %+v, want secretary included", members)
+		t.Fatalf("new leader room members = %+v, want cos included", members)
 	}
-	// Audit: actor=secretary, delegated_by=boss, target=new agent.
+	// Audit: actor=cos, delegated_by=boss, target=new agent.
 	actor, delegated, detailJSON := meetingTestAudit(t, e, "agent.create")
 	if actor != secID || delegated != shared.BossMemberID || !strings.Contains(detailJSON, `"leader"`) {
 		t.Fatalf("agent.create audit actor=%q delegated=%q detail=%s", actor, delegated, detailJSON)
@@ -341,7 +341,7 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 		t.Fatalf("agent config after update = %s", cfgAfter)
 	}
 	if got := adminConfigAuditChangedBy(t, e, newID); got != secID {
-		t.Fatalf("config audit changedBy = %q, want secretary %q", got, secID)
+		t.Fatalf("config audit changedBy = %q, want cos %q", got, secID)
 	}
 	actor, delegated, detailJSON = meetingTestAudit(t, e, "agent.update")
 	if actor != secID || delegated != shared.BossMemberID || !strings.Contains(detailJSON, "name") || !strings.Contains(detailJSON, "prompt") {
@@ -358,7 +358,7 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 		t.Fatalf("agent config after wrapped patch = %s", cfgAfter)
 	}
 	// Role changes are rejected; empty patch/invalid targets are rejected.
-	if _, serr := adminToolCall(t, e, secID, "agent_update", map[string]any{"agentId": newID, "role": "secretary"}); serr == nil || serr.Code != shared.CodeBadArg {
+	if _, serr := adminToolCall(t, e, secID, "agent_update", map[string]any{"agentId": newID, "role": "cos"}); serr == nil || serr.Code != shared.CodeBadArg {
 		t.Fatalf("agent_update role change: want BAD_ARG, got %v", serr)
 	}
 	if agNow := adminAgent(t, e, newID); agNow.Role != shared.RoleLeader {
@@ -381,7 +381,7 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 	}
 	actor, delegated, _ = meetingTestAudit(t, e, "agent.start")
 	if actor != secID || delegated != shared.BossMemberID {
-		t.Fatalf("agent.start audit actor=%q delegated=%q, want secretary/boss", actor, delegated)
+		t.Fatalf("agent.start audit actor=%q delegated=%q, want cos/boss", actor, delegated)
 	}
 	if _, serr := adminToolCall(t, e, secID, "agent_start", map[string]any{"agentId": newID}); serr != nil {
 		t.Fatalf("idempotent agent_start: %v", serr)
@@ -395,7 +395,7 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 	}
 	actor, delegated, _ = meetingTestAudit(t, e, "agent.stop")
 	if actor != secID || delegated != shared.BossMemberID {
-		t.Fatalf("agent.stop audit actor=%q delegated=%q, want secretary/boss", actor, delegated)
+		t.Fatalf("agent.stop audit actor=%q delegated=%q, want cos/boss", actor, delegated)
 	}
 	if _, serr := e.callTool(secID, "agent_start", map[string]any{"agentId": "ag_missing"}); serr == nil || serr.Code != shared.CodeNotFound {
 		t.Fatalf("agent_start missing: want NOT_FOUND, got %v", serr)
@@ -421,21 +421,21 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 	}
 	actor, delegated, _ = meetingTestAudit(t, e, "agent.delete")
 	if actor != secID || delegated != shared.BossMemberID {
-		t.Fatalf("agent.delete audit actor=%q delegated=%q, want secretary/boss", actor, delegated)
+		t.Fatalf("agent.delete audit actor=%q delegated=%q, want cos/boss", actor, delegated)
 	}
 	// Archived agents show up under status=archived and can no longer start.
 	adminHasIDs(t, adminListAgents(t, e, secID, map[string]any{"status": shared.AgentArchived}), newID)
 	if _, serr := e.callTool(secID, "agent_start", map[string]any{"agentId": newID}); serr == nil || serr.Code != shared.CodeConflict {
 		t.Fatalf("agent_start archived: want CONFLICT, got %v", serr)
 	}
-	// The secretary is undeletable (403 SECRETARY_UNDELETABLE).
-	if _, serr := e.callTool(secID, "agent_delete", map[string]any{"agentId": secID}); serr == nil || serr.Code != shared.CodeSecretaryUndeletable {
-		t.Fatalf("agent_delete secretary: want SECRETARY_UNDELETABLE, got %v", serr)
+	// The cos is undeletable (403 COS_UNDELETABLE).
+	if _, serr := e.callTool(secID, "agent_delete", map[string]any{"agentId": secID}); serr == nil || serr.Code != shared.CodeCoSUndeletable {
+		t.Fatalf("agent_delete cos: want COS_UNDELETABLE, got %v", serr)
 	} else if shared.HTTPStatus(serr.Code) != 403 {
-		t.Fatalf("SECRETARY_UNDELETABLE HTTP status = %d, want 403", shared.HTTPStatus(serr.Code))
+		t.Fatalf("COS_UNDELETABLE HTTP status = %d, want 403", shared.HTTPStatus(serr.Code))
 	}
-	if sec := adminAgent(t, e, secID); sec.Status == shared.AgentArchived || sec.Role != shared.RoleSecretary {
-		t.Fatalf("secretary changed by delete attempt: %+v", sec)
+	if sec := adminAgent(t, e, secID); sec.Status == shared.AgentArchived || sec.Role != shared.RoleCoS {
+		t.Fatalf("cos changed by delete attempt: %+v", sec)
 	}
 	if _, serr := e.callTool(secID, "agent_delete", map[string]any{"agentId": "ag_missing"}); serr == nil || serr.Code != shared.CodeNotFound {
 		t.Fatalf("agent_delete missing: want NOT_FOUND, got %v", serr)
@@ -478,9 +478,9 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 		t.Fatalf("worker.spawn audit target = %q, want %q", target, nID)
 	}
 
-	// agent_create validation: secretary singleton, bad role, missing/unknown leader, missing runtime.
-	if _, serr := e.callTool(secID, "agent_create", map[string]any{"role": "secretary", "name": "S2", "runtime": "dsh"}); serr == nil || serr.Code != shared.CodeSecretaryExists {
-		t.Fatalf("agent_create secretary: want SECRETARY_EXISTS, got %v", serr)
+	// agent_create validation: cos singleton, bad role, missing/unknown leader, missing runtime.
+	if _, serr := e.callTool(secID, "agent_create", map[string]any{"role": "cos", "name": "S2", "runtime": "dsh"}); serr == nil || serr.Code != shared.CodeCoSExists {
+		t.Fatalf("agent_create cos: want COS_EXISTS, got %v", serr)
 	}
 	if _, serr := e.callTool(secID, "agent_create", map[string]any{"role": "boss", "name": "B", "runtime": "dsh"}); serr == nil || serr.Code != shared.CodeBadArg {
 		t.Fatalf("agent_create bad role: want BAD_ARG, got %v", serr)
@@ -496,11 +496,11 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 	}
 }
 
-// TestAdminToolsSettings covers settings_get/settings_update: secretary-only
+// TestAdminToolsSettings covers settings_get/settings_update: cos-only
 // audit attribution, persistence, wrapped patch and credential-field rejection.
 func TestAdminToolsSettings(t *testing.T) {
 	e := newM7Env(t)
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 	_, _ = e.createLeader("Leader A")
 
 	// settings_get returns ordinary settings and no credential-shaped keys.
@@ -517,8 +517,8 @@ func TestAdminToolsSettings(t *testing.T) {
 			t.Fatalf("settings_get missing section %q: %v", section, settings)
 		}
 	}
-	if _, has := settings["prompts"].(map[string]any)["roleSecretary"]; !has {
-		t.Fatalf("settings prompts missing roleSecretary: %v", settings["prompts"])
+	if _, has := settings["prompts"].(map[string]any)["roleCoS"]; !has {
+		t.Fatalf("settings prompts missing roleCoS: %v", settings["prompts"])
 	}
 	var credentialKeys []string
 	var walkKeys func(prefix string, v any)
@@ -546,27 +546,27 @@ func TestAdminToolsSettings(t *testing.T) {
 		t.Fatalf("settings_get exposed credential-shaped keys: %v", credentialKeys)
 	}
 
-	// settings_update: prompts.roleSecretary persists and is audited.
+	// settings_update: prompts.roleCoS persists and is audited.
 	updated, serr := adminToolCall(t, e, secID, "settings_update", map[string]any{
-		"prompts": map[string]any{"roleSecretary": "你是秘书，按 BLUF 汇报。"},
+		"prompts": map[string]any{"roleCoS": "你是 CoS，按 BLUF 汇报。"},
 	})
 	if serr != nil {
 		t.Fatalf("settings_update: %v", serr)
 	}
 	updSettings, _ := updated["settings"].(map[string]any)
 	updPrompts, _ := updSettings["prompts"].(map[string]any)
-	if adminStr(updPrompts, "roleSecretary") != "你是秘书，按 BLUF 汇报。" {
+	if adminStr(updPrompts, "roleCoS") != "你是 CoS，按 BLUF 汇报。" {
 		t.Fatalf("settings_update result = %v", updated)
 	}
 	if updated["restartRequired"] != false {
 		t.Fatalf("prompts patch restartRequired = %v, want false", updated["restartRequired"])
 	}
 	cfg, err := e.app.Settings()
-	if err != nil || cfg.Prompts.RoleSecretary != "你是秘书，按 BLUF 汇报。" {
-		t.Fatalf("persisted roleSecretary = %q err=%v", cfg.Prompts.RoleSecretary, err)
+	if err != nil || cfg.Prompts.RoleCoS != "你是 CoS，按 BLUF 汇报。" {
+		t.Fatalf("persisted roleCoS = %q err=%v", cfg.Prompts.RoleCoS, err)
 	}
 	actor, delegated, detailJSON := meetingTestAudit(t, e, "settings.update")
-	if actor != secID || delegated != shared.BossMemberID || !strings.Contains(detailJSON, "roleSecretary") {
+	if actor != secID || delegated != shared.BossMemberID || !strings.Contains(detailJSON, "roleCoS") {
 		t.Fatalf("settings.update audit actor=%q delegated=%q detail=%s", actor, delegated, detailJSON)
 	}
 
@@ -580,12 +580,12 @@ func TestAdminToolsSettings(t *testing.T) {
 		t.Fatalf("roleLeader after wrapped patch = %q", cfg.Prompts.RoleLeader)
 	}
 
-	// onboarding.completed=true is allowed here because the secretary exists
+	// onboarding.completed=true is allowed here because the cos exists
 	// (B4 gate): the patch succeeds and persists.
 	if _, serr := adminToolCall(t, e, secID, "settings_update", map[string]any{
 		"onboarding": map[string]any{"completed": true},
 	}); serr != nil {
-		t.Fatalf("settings_update onboarding with secretary: %v", serr)
+		t.Fatalf("settings_update onboarding with cos: %v", serr)
 	}
 	if cfg, _ := e.app.Settings(); !cfg.Onboarding.Completed {
 		t.Fatalf("onboarding.completed not persisted")
@@ -597,7 +597,7 @@ func TestAdminToolsSettings(t *testing.T) {
 	badPatches := []map[string]any{
 		{"apiKey": "sk-123"},
 		{"token": "abc"},
-		{"prompts": map[string]any{"roleSecretary": "changed"}, "secret": "s"},
+		{"prompts": map[string]any{"roleCoS": "changed"}, "secret": "s"},
 		{"server": map[string]any{"token": "nested-token"}},
 		{"credentials": map[string]any{"password": "p"}},
 		{"nested": []any{map[string]any{"api_key": "k"}}},

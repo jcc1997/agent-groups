@@ -170,14 +170,14 @@ func TestM7NoticeAndAcceptanceCardProjection(t *testing.T) {
 		t.Fatalf("notice card = %+v", noticeMsg.Card)
 	}
 
-	// acceptance card: pending -> approved, fields from acceptance + requirement title.
+	// acceptance card: pending -> approved, fields from acceptance + issue title.
 	now := nowString()
 	proj := shared.Project{ID: "proj-c", Name: "P", Status: shared.ProjectActive, CreatedAt: now, UpdatedAt: now}
 	_ = e.store.CreateProject(e.ctx, proj)
-	req := shared.Requirement{ID: "req-c", ProjectID: proj.ID, Title: "支付对账", OwnerAgentID: leaderID, Status: shared.RequirementOpen, CreatedAt: now, UpdatedAt: now}
-	_ = e.store.CreateRequirement(e.ctx, req)
+	req := shared.Issue{ID: "req-c", ProjectID: proj.ID, Title: "支付对账", OwnerAgentID: leaderID, Status: shared.IssueOpen, CreatedAt: now, UpdatedAt: now}
+	_ = e.store.CreateIssue(e.ctx, req)
 	accOut, serr := e.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementId": req.ID, "summary": "已完成", "howVerified": "单测", "evidence": []string{"cmd:go test"},
+		"issueId": req.ID, "summary": "已完成", "howVerified": "单测", "evidence": []string{"cmd:go test"},
 		"knownLimits": "仅内网", "branch": "feat/acc",
 	})
 	if serr != nil {
@@ -199,7 +199,7 @@ func TestM7NoticeAndAcceptanceCardProjection(t *testing.T) {
 	if c.Kind != shared.CardAcceptance || c.Status != shared.CardPending || c.ID != cardID {
 		t.Fatalf("acceptance card = %+v", c)
 	}
-	if c.RequirementID != req.ID || c.Summary != "已完成" || c.HowVerified != "单测" || c.KnownLimits != "仅内网" || c.Branch != "feat/acc" || c.Round != 1 {
+	if c.IssueID != req.ID || c.Summary != "已完成" || c.HowVerified != "单测" || c.KnownLimits != "仅内网" || c.Branch != "feat/acc" || c.Round != 1 {
 		t.Fatalf("acceptance card fields = %+v", c)
 	}
 	if c.Title != "验收：支付对账" {
@@ -250,7 +250,7 @@ func TestM7MeetingRequestCardStatusFlow(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
 	leaderB, _ := e.createLeader("Leader B")
-	_, _ = e.seedSecretary()
+	_, _ = e.seedCoS()
 
 	res, serr := e.callTool(leaderA, "meeting_request", map[string]any{
 		"title": "Q4 发布对齐", "agenda": "1) 范围 2) 时间", "participantIds": []string{leaderB},

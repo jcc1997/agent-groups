@@ -15,11 +15,11 @@ export const useMetaStore = defineStore('meta', () => {
   const version = computed(() => meta.value?.version ?? '')
   const dataDir = computed(() => meta.value?.dataDir ?? '')
   /**
-   * B4 gate: `onboarding.completed && no secretary`. An existing instance in
+   * B4 gate: `onboarding.completed && no cos`. An existing instance in
    * this state keeps `onboardingCompleted=false` but must NOT be sent back to
-   * /setup — it creates the secretary once from /leaders (or Settings).
+   * /setup — it creates the cos once from /leaders (or Settings).
    */
-  const needsSecretary = computed(() => meta.value?.needsSecretary === true)
+  const needsCoS = computed(() => meta.value?.needsCoS === true)
 
   async function load(force = false): Promise<MetaInfo | null> {
     if (loaded.value && !force && meta.value) return meta.value
@@ -43,5 +43,5 @@ export const useMetaStore = defineStore('meta', () => {
     error.value = ''
   }
 
-  return { meta, loading, error, loaded, runtimes, readyRuntimeCount, version, dataDir, needsSecretary, load, reset }
+  return { meta, loading, error, loaded, runtimes, readyRuntimeCount, version, dataDir, needsCoS, load, reset }
 })

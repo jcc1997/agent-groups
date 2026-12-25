@@ -22,71 +22,71 @@ func validatePageID(pageID string) *shared.Error {
 }
 
 func registerBoardTools() {
-	registerTool("board_read", "读取需求白板（页/块 + 失效引用警告）。", `{
-		"type":"object","properties":{"requirementId":{"type":"string"}},"required":["requirementId"],"additionalProperties":false}`, toolBoardRead)
+	registerTool("board_read", "读取 issue 白板（页/块 + 失效引用警告）。", `{
+		"type":"object","properties":{"issueId":{"type":"string"}},"required":["issueId"],"additionalProperties":false}`, toolBoardRead)
 	registerTool("block_read", "读取一个白板块（blockId 省略时列出该页全部块）。", `{
 		"type":"object","properties":{
-			"requirementId":{"type":"string"},
+			"issueId":{"type":"string"},
 			"pageId":{"type":"string"},
 			"blockId":{"type":"string"}
-		},"required":["requirementId"],"additionalProperties":false}`, toolBlockRead)
+		},"required":["issueId"],"additionalProperties":false}`, toolBlockRead)
 	registerTool("block_insert", "在白板页中插入一块（afterBlockId 为空时追加到末尾）。", `{
 		"type":"object","properties":{
-			"requirementId":{"type":"string"},
+			"issueId":{"type":"string"},
 			"pageId":{"type":"string","description":"默认 main"},
 			"afterBlockId":{"type":"string"},
 			"text":{"type":"string"}
-		},"required":["requirementId","text"],"additionalProperties":false}`, toolBlockInsert)
+		},"required":["issueId","text"],"additionalProperties":false}`, toolBlockInsert)
 	registerTool("block_patch", "修改白板块内容（块 id 不变）。", `{
 		"type":"object","properties":{
-			"requirementId":{"type":"string"},
+			"issueId":{"type":"string"},
 			"pageId":{"type":"string"},
 			"blockId":{"type":"string"},
 			"text":{"type":"string"}
-		},"required":["requirementId","blockId","text"],"additionalProperties":false}`, toolBlockPatch)
+		},"required":["issueId","blockId","text"],"additionalProperties":false}`, toolBlockPatch)
 	registerTool("block_move", "移动白板块（可在页内或跨页移动）。", `{
 		"type":"object","properties":{
-			"requirementId":{"type":"string"},
+			"issueId":{"type":"string"},
 			"pageId":{"type":"string"},
 			"blockId":{"type":"string"},
 			"targetPageId":{"type":"string"},
 			"afterBlockId":{"type":"string"}
-		},"required":["requirementId","blockId"],"additionalProperties":false}`, toolBlockMove)
+		},"required":["issueId","blockId"],"additionalProperties":false}`, toolBlockMove)
 	registerTool("block_delete", "删除白板块；若有跨页引用指向它则拒绝。", `{
 		"type":"object","properties":{
-			"requirementId":{"type":"string"},
+			"issueId":{"type":"string"},
 			"pageId":{"type":"string"},
 			"blockId":{"type":"string"}
-		},"required":["requirementId","blockId"],"additionalProperties":false}`, toolBlockDelete)
+		},"required":["issueId","blockId"],"additionalProperties":false}`, toolBlockDelete)
 	registerTool("page_create", "创建白板页。", `{
 		"type":"object","properties":{
-			"requirementId":{"type":"string"},
+			"issueId":{"type":"string"},
 			"title":{"type":"string"},
 			"pageId":{"type":"string","description":"可选；默认由标题生成"}
-		},"required":["requirementId","title"],"additionalProperties":false}`, toolPageCreate)
+		},"required":["issueId","title"],"additionalProperties":false}`, toolPageCreate)
 	registerTool("page_update", "重命名白板页标题（pageId 不变）。", `{
 		"type":"object","properties":{
-			"requirementId":{"type":"string"},
+			"issueId":{"type":"string"},
 			"pageId":{"type":"string"},
 			"title":{"type":"string"}
-		},"required":["requirementId","pageId","title"],"additionalProperties":false}`, toolPageUpdate)
+		},"required":["issueId","pageId","title"],"additionalProperties":false}`, toolPageUpdate)
 	registerTool("page_delete", "删除白板页；若有跨页引用指向该页则拒绝。", `{
 		"type":"object","properties":{
-			"requirementId":{"type":"string"},
+			"issueId":{"type":"string"},
 			"pageId":{"type":"string"}
-		},"required":["requirementId","pageId"],"additionalProperties":false}`, toolPageDelete)
+		},"required":["issueId","pageId"],"additionalProperties":false}`, toolPageDelete)
 }
 
-// BoardRead returns the whole requirement board (agent tool).
-func (a *App) BoardRead(ctx context.Context, agentID, requirementID string) (shared.Board, error) {
-	req, _, err := a.boardRequirement(ctx, agentID, requirementID)
+// BoardRead returns the whole issue board (agent tool).
+func (a *App) BoardRead(ctx context.Context, agentID, issueID string) (shared.Board, error) {
+	req, _, err := a.boardIssue(ctx, agentID, issueID)
 	if err != nil {
 		return shared.Board{}, err
 	}
 	return a.readBoard(ctx, req)
 }
 
-func (a *App) readBoard(ctx context.Context, req shared.Requirement) (shared.Board, error) {
+func (a *App) readBoard(ctx context.Context, req shared.Issue) (shared.Board, error) {
 	if a.boards == nil {
 		return shared.Board{}, shared.InternalErr("whiteboard store is not configured")
 	}
@@ -98,21 +98,21 @@ func (a *App) readBoard(ctx context.Context, req shared.Requirement) (shared.Boa
 		pages = []shared.BoardPage{}
 	}
 	return shared.Board{
-		RequirementID: req.ID,
-		ReadOnly:      work.RequirementClosed(req.Status),
-		Pages:         pages,
-		Warnings:      boardWarnings(pages),
+		IssueID:  req.ID,
+		ReadOnly: work.IssueClosed(req.Status),
+		Pages:    pages,
+		Warnings: boardWarnings(pages),
 	}, nil
 }
 
-// BossBoard implements GET /api/v1/boards/{requirementId} (boss read-only view).
-func (a *App) BossBoard(ctx context.Context, requirementID string) (shared.Board, error) {
-	req, found, err := a.store.GetRequirement(ctx, requirementID)
+// BossBoard implements GET /api/v1/boards/{issueId} (boss read-only view).
+func (a *App) BossBoard(ctx context.Context, issueID string) (shared.Board, error) {
+	req, found, err := a.store.GetIssue(ctx, issueID)
 	if err != nil {
 		return shared.Board{}, internal(err)
 	}
 	if !found {
-		return shared.Board{}, mapNotFound("requirement not found")
+		return shared.Board{}, mapNotFound("issue not found")
 	}
 	board, berr := a.readBoard(ctx, req)
 	if berr != nil {
@@ -122,30 +122,30 @@ func (a *App) BossBoard(ctx context.Context, requirementID string) (shared.Board
 	return board, nil
 }
 
-// boardRequirement loads + authorizes the requirement for an agent.
-func (a *App) boardRequirement(ctx context.Context, agentID, requirementID string) (shared.Requirement, shared.Agent, error) {
+// boardIssue loads + authorizes the issue for an agent.
+func (a *App) boardIssue(ctx context.Context, agentID, issueID string) (shared.Issue, shared.Agent, error) {
 	agent, err := loadAgent(ctx, a, agentID)
 	if err != nil {
-		return shared.Requirement{}, shared.Agent{}, err
+		return shared.Issue{}, shared.Agent{}, err
 	}
-	req, found, err := a.store.GetRequirement(ctx, strings.TrimSpace(requirementID))
+	req, found, err := a.store.GetIssue(ctx, strings.TrimSpace(issueID))
 	if err != nil {
-		return shared.Requirement{}, shared.Agent{}, internal(err)
+		return shared.Issue{}, shared.Agent{}, internal(err)
 	}
 	if !found {
-		return shared.Requirement{}, shared.Agent{}, shared.NotFound("requirement not found")
+		return shared.Issue{}, shared.Agent{}, shared.NotFound("issue not found")
 	}
 	if aerr := boardAccessAllowed(agent, req); aerr != nil {
-		return shared.Requirement{}, shared.Agent{}, aerr
+		return shared.Issue{}, shared.Agent{}, aerr
 	}
 	return req, agent, nil
 }
 
-// boardAccessAllowed applies the whiteboard permission rule: the secretary has
-// boss-level project/requirement access (D3 §13.6); otherwise an owned
-// requirement is limited to its leader (and that leader's niuma).
-func boardAccessAllowed(agent shared.Agent, req shared.Requirement) *shared.Error {
-	if agent.Role == shared.RoleSecretary {
+// boardAccessAllowed applies the whiteboard permission rule: the cos has
+// boss-level project/issue access (D3 §13.6); otherwise an owned
+// issue is limited to its leader (and that leader's niuma).
+func boardAccessAllowed(agent shared.Agent, req shared.Issue) *shared.Error {
+	if agent.Role == shared.RoleCoS {
 		return nil
 	}
 	if req.OwnerAgentID == "" {
@@ -156,15 +156,15 @@ func boardAccessAllowed(agent shared.Agent, req shared.Requirement) *shared.Erro
 		allowed = agent.LeaderID == req.OwnerAgentID
 	}
 	if !allowed {
-		return shared.Forbidden("agent does not belong to this requirement's leader")
+		return shared.Forbidden("agent does not belong to this issue's leader")
 	}
 	return nil
 }
 
-// ensureBoardWritable rejects mutations on closed requirements (D1: 需求关闭后只读).
-func ensureBoardWritable(req shared.Requirement) *shared.Error {
-	if work.RequirementClosed(req.Status) {
-		return shared.Conflict("requirement is closed; whiteboard is read-only")
+// ensureBoardWritable rejects mutations on closed issues (D1: issue 关闭后只读).
+func ensureBoardWritable(req shared.Issue) *shared.Error {
+	if work.IssueClosed(req.Status) {
+		return shared.Conflict("issue is closed; whiteboard is read-only")
 	}
 	return nil
 }
@@ -204,7 +204,7 @@ func boardWarnings(pages []shared.BoardPage) []shared.BoardWarning {
 	return warnings
 }
 
-func (a *App) loadPage(ctx context.Context, req shared.Requirement, pageID string, create bool) (shared.BoardPage, *shared.Error) {
+func (a *App) loadPage(ctx context.Context, req shared.Issue, pageID string, create bool) (shared.BoardPage, *shared.Error) {
 	page, found, err := a.boards.ReadPage(ctx, req.ProjectID, req.ID, pageID)
 	if err != nil {
 		return shared.BoardPage{}, internal(err)
@@ -251,19 +251,19 @@ func reindex(blocks []shared.BoardBlock) {
 
 func toolBoardRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		RequirementID string `json:"requirementId"`
+		IssueID string `json:"issueId"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
-	return a.BoardRead(ctx, agentID, args.RequirementID)
+	return a.BoardRead(ctx, agentID, args.IssueID)
 }
 
 func toolBlockRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		RequirementID string `json:"requirementId"`
-		PageID        string `json:"pageId"`
-		BlockID       string `json:"blockId"`
+		IssueID string `json:"issueId"`
+		PageID  string `json:"pageId"`
+		BlockID string `json:"blockId"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -271,7 +271,7 @@ func toolBlockRead(ctx context.Context, a *App, agentID string, raw json.RawMess
 	if verr := validatePageID(args.PageID); verr != nil {
 		return nil, verr
 	}
-	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
+	req, _, err := a.boardIssue(ctx, agentID, args.IssueID)
 	if err != nil {
 		return nil, err
 	}
@@ -292,10 +292,10 @@ func toolBlockRead(ctx context.Context, a *App, agentID string, raw json.RawMess
 
 func toolBlockInsert(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		RequirementID string `json:"requirementId"`
-		PageID        string `json:"pageId"`
-		AfterBlockID  string `json:"afterBlockId"`
-		Text          string `json:"text"`
+		IssueID      string `json:"issueId"`
+		PageID       string `json:"pageId"`
+		AfterBlockID string `json:"afterBlockId"`
+		Text         string `json:"text"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -309,7 +309,7 @@ func toolBlockInsert(ctx context.Context, a *App, agentID string, raw json.RawMe
 	if verr := validatePageID(args.PageID); verr != nil {
 		return nil, verr
 	}
-	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
+	req, _, err := a.boardIssue(ctx, agentID, args.IssueID)
 	if err != nil {
 		return nil, err
 	}
@@ -337,10 +337,10 @@ func toolBlockInsert(ctx context.Context, a *App, agentID string, raw json.RawMe
 
 func toolBlockPatch(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		RequirementID string `json:"requirementId"`
-		PageID        string `json:"pageId"`
-		BlockID       string `json:"blockId"`
-		Text          string `json:"text"`
+		IssueID string `json:"issueId"`
+		PageID  string `json:"pageId"`
+		BlockID string `json:"blockId"`
+		Text    string `json:"text"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -348,7 +348,7 @@ func toolBlockPatch(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if verr := validatePageID(args.PageID); verr != nil {
 		return nil, verr
 	}
-	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
+	req, _, err := a.boardIssue(ctx, agentID, args.IssueID)
 	if err != nil {
 		return nil, err
 	}
@@ -376,11 +376,11 @@ func toolBlockPatch(ctx context.Context, a *App, agentID string, raw json.RawMes
 
 func toolBlockMove(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		RequirementID string `json:"requirementId"`
-		PageID        string `json:"pageId"`
-		BlockID       string `json:"blockId"`
-		TargetPageID  string `json:"targetPageId"`
-		AfterBlockID  string `json:"afterBlockId"`
+		IssueID      string `json:"issueId"`
+		PageID       string `json:"pageId"`
+		BlockID      string `json:"blockId"`
+		TargetPageID string `json:"targetPageId"`
+		AfterBlockID string `json:"afterBlockId"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -391,7 +391,7 @@ func toolBlockMove(ctx context.Context, a *App, agentID string, raw json.RawMess
 	if verr := validatePageID(args.TargetPageID); verr != nil {
 		return nil, verr
 	}
-	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
+	req, _, err := a.boardIssue(ctx, agentID, args.IssueID)
 	if err != nil {
 		return nil, err
 	}
@@ -455,14 +455,14 @@ func toolBlockMove(ctx context.Context, a *App, agentID string, raw json.RawMess
 
 func toolBlockDelete(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		RequirementID string `json:"requirementId"`
-		PageID        string `json:"pageId"`
-		BlockID       string `json:"blockId"`
+		IssueID string `json:"issueId"`
+		PageID  string `json:"pageId"`
+		BlockID string `json:"blockId"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
-	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
+	req, _, err := a.boardIssue(ctx, agentID, args.IssueID)
 	if err != nil {
 		return nil, err
 	}
@@ -500,9 +500,9 @@ func toolBlockDelete(ctx context.Context, a *App, agentID string, raw json.RawMe
 
 func toolPageCreate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		RequirementID string `json:"requirementId"`
-		Title         string `json:"title"`
-		PageID        string `json:"pageId"`
+		IssueID string `json:"issueId"`
+		Title   string `json:"title"`
+		PageID  string `json:"pageId"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -513,7 +513,7 @@ func toolPageCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if verr := validatePageID(args.PageID); verr != nil {
 		return nil, verr
 	}
-	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
+	req, _, err := a.boardIssue(ctx, agentID, args.IssueID)
 	if err != nil {
 		return nil, err
 	}
@@ -545,9 +545,9 @@ func toolPageCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 
 func toolPageUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		RequirementID string `json:"requirementId"`
-		PageID        string `json:"pageId"`
-		Title         string `json:"title"`
+		IssueID string `json:"issueId"`
+		PageID  string `json:"pageId"`
+		Title   string `json:"title"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -558,7 +558,7 @@ func toolPageUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if verr := validatePageID(args.PageID); verr != nil {
 		return nil, verr
 	}
-	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
+	req, _, err := a.boardIssue(ctx, agentID, args.IssueID)
 	if err != nil {
 		return nil, err
 	}
@@ -582,8 +582,8 @@ func toolPageUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 
 func toolPageDelete(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		RequirementID string `json:"requirementId"`
-		PageID        string `json:"pageId"`
+		IssueID string `json:"issueId"`
+		PageID  string `json:"pageId"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -591,7 +591,7 @@ func toolPageDelete(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if verr := validatePageID(args.PageID); verr != nil {
 		return nil, verr
 	}
-	req, _, err := a.boardRequirement(ctx, agentID, args.RequirementID)
+	req, _, err := a.boardIssue(ctx, agentID, args.IssueID)
 	if err != nil {
 		return nil, err
 	}

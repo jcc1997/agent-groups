@@ -1,28 +1,28 @@
-# E2E 浏览器测试隔离（E1）
+# E2E 浏览器测试隔离（E1）与并行分片
 
-2026-12-18 · 基线 `a053594` · 对应 [持续迭代整改计划](improvement-plan.md) 的 E1。
+2026-12-18 · 基线 `a053594` · 对应 [持续迭代整改计划](improvement-plan.md) 的 E1。2026-12-25 按 issue 1 / T3 更新：`make e2e` 改为 4 个并行 shard（`test/e2e/run-shards.mjs`），补齐 shard 顺序依赖，并记录当前隔离边界、清理规则、运行方式与实测结果。
 
-> **2026-12-18 复核注记（E1 已合入 main `c9c4a9f`，APPROVE WITH FOLLOW-UPS）**：独立复核确认 01/09/11 隔离、并发、失败与 SIGKILL 清理主路径；同时发现需后续加固的边界：`global-teardown`/退出信号路径仍用 `verifyOwnership:false`（stale PID 复用可能误杀无关进程；正常失败/SIGKILL 路径安全）、binary/port 预校验失败可能泄漏 caller temp dir、cleanup 自身失败/runner 退出时“留给下次重试”并不总成立、09 仍会把隔离 hub 的 secretary token 写入 shared state、未改的 `m7-03` 仍直接 `startIsolatedHub` 并吞清理错误，以及 derived/explicit 端口可能与 4517 重合。以上不阻塞基线，但依赖严格隔离/CI 前应修复；详见 [self-bootstrap-case.md §7](self-bootstrap-case.md)。
+> 历史复核注记（2026-12-18，E1 已合入 main `c9c4a9f`）：确认 01/09/11 隔离、并发、失败与 SIGKILL 清理主路径；当时列出的边界（`verifyOwnership`、注册表重试、Vite 残留等）见下方「限制与后续」。当前实现已覆盖其中正常失败、Ctrl-C 与遗留清理路径。
 
-本文说明浏览器 E2E 的隔离边界、清理规则、运行方式和已知失败；不改变产品行为，也不修复其他任务负责的 Spec。
+本文说明浏览器 E2E 的隔离边界、清理规则、运行方式和已知限制；不改变产品行为。
 
 ## 1. 范围与不变量
 
-- `01-setup-onboarding`、`09-restart`、`11-migration-upgrade` 三份 Spec 的首次设置、重启、迁移不再依赖共享套件 Hub 的状态或进程。每个测试拥有自己的 Hub 进程树、临时数据目录、本地 Node 数据目录、工作区和临时端口。
-- 其余 Spec 仍运行在 `global-setup.mjs` 启动的唯一共享 Hub 上，保持默认单 Worker 串行。**在其余共享状态消除之前，`fullyParallel` 保持 `false`、`workers` 保持 `1`，不得全局开启。**
+- 使用独立临时 Hub（`startIsolatedHub()` / `isolatedHubs` fixture）的 Spec：`01-setup-onboarding`（首次设置）、`09-restart`（重启）、`11-migration-upgrade`（旧数据拒绝）、`23-working-indicator`、`24-acceptance-unread-isolated`、`28-reference-cards`、`29-pwa` 和 `m7-03-settings-cos` 的 legacy 用例。每个实例拥有自己的 Hub 进程树、临时数据目录、本地 Node 数据目录、工作区和临时端口。
+- 其余 Spec 运行在各自 shard 的共享 Hub 上（由该 shard 的 `global-setup.mjs` 启动；每个 shard 一份）。shard 内保持默认单 Worker 串行：**在共享状态全部消除之前，`fullyParallel` 保持 `false`、`workers` 保持 `1`，不得在 shard 内开启并行。**
 - 所有数据目录均为 `os.tmpdir()` 下的 `ag-e2e-*` 临时目录。测试不读写 `~/.agent-groups`、`.dev/data` 或仓库 `./data`；`startIsolatedHub` 在启动前拒绝不在临时目录下的 `dataDir`。
 - 测试失败、启动失败和 teardown 失败都不得被静默吞掉：清理失败会抛出并让测试/套件失败；残留记录留给下一次同端口的 global setup/teardown 重试。
 - 令牌只存在于忽略提交的 `.tmp/hub-<port>.json` / Hub 状态中；隔离实例注册表不含令牌，错误信息会脱敏 `token=` 与 `Authorization: Bearer ...`。
 
 ## 2. 隔离模型
 
-| 对象 | 共享串行路径（其余 Spec） | 隔离路径（01/09/11） |
+| 对象 | 共享串行路径（其余 Spec；每个 shard 一份） | 隔离路径（01/09/11/23-working/24/28/29、m7-03 legacy） |
 |---|---|---|
-| Hub 数据目录 | `global-setup` 新建 `ag-e2e-*` | 每个测试 `startIsolatedHub()` 新建 `ag-e2e-isolated-*`；09 重启复用同一目录；11 使用 `v1-database.mjs` 生成的 `ag-e2e-v1-*` |
+| Hub 数据目录 | shard 的 `global-setup` 新建 `ag-e2e-*` | 每个测试 `startIsolatedHub()` 新建 `ag-e2e-isolated-*`；09/ m7-03 重启复用同一目录；11 的旧数据目录由 `v1-database.mjs` 生成 `ag-e2e-legacy-*`（`user_version` 1 或 12），新目录走 `startIsolatedHub()` 的 `ag-e2e-isolated-*` |
 | Node 数据目录 | `<dataDir>-node` | 同样为 `<dataDir>-node`；因 `dataDir` 独立而独立 |
 | 工作区 | `<dataDir>/workspace` | 同样位于实例自己的 `dataDir` 内 |
-| 端口 | `E2E_HUB_PORT`（默认 45995；`make e2e` 为 45990） | `freePort()` 分配的空闲端口；09 重启复用同一端口；拒绝 `make dev` 的 4517 |
-| 进程 | `global-setup` 启动，`global-teardown` 停止 | Playwright `isolatedHubs` fixture 启动并跟踪，测试结束/失败自动停止；09/11 成功路径还显式 `stop()` 并断言清理 |
+| 端口 | 每个 shard 一个 `E2E_HUB_PORT`（默认 45995；`make e2e` 为 46401–46404） | `freePort()` 分配的空闲端口；重启复用同一端口；拒绝 `make dev` 的 4517 |
+| 进程 | 各 shard 的 `global-setup` 启动，`global-teardown` 停止 | `isolatedHubs` fixture（01/09/11/24）或 `startIsolatedHub` + `try/finally`（23-working/28/29/m7-03）启动并停止；测试结束/失败时停止 |
 | 状态文件 | `.tmp/hub-<hubPort>.json` | `.tmp/isolated-<hubPort>.json` 注册表（仅本套件端口，记录 pid/port/dataDir，无令牌） |
 
 ### 2.1 进程树与清理
@@ -32,75 +32,70 @@
 - `startIsolatedHub` 启动失败时（例如二进制缺失/损坏数据库/端口不可用），在 `catch` 中终止已启动的整棵进程树、移除本次临时目录并注销注册表记录，然后抛出去敏后的错误。
 - `isolatedHubs` fixture 跟踪测试内所有实例；测试断言失败或抛错时 Playwright 仍会执行 fixture teardown 并逐个 `stop()`；清理失败会追加到测试错误中。
 - 遗留清理：共享 Hub 的状态文件与隔离注册表按 `E2E_HUB_PORT` 分文件。下一次同端口 global setup 启动前，会先停止并清理上次崩溃残留的共享 Hub 和隔离实例；global teardown 也会兜底清扫隔离注册表。POSIX 下在发信号前用 `ps` 核对进程组/命令确实引用该实例的临时数据目录，避免 PID 复用误杀无关进程；身份不匹配时只清理临时目录，不发信号。
-- `global-setup` 另注册 `process.once('exit')` 同步兜底（SIGTERM/SIGKILL 进程组 + 移除临时目录），用于未执行 teardown 的异常退出；SIGKILL 击穿所有处理器时由下一次 setup 的遗留清理兜底（前提是状态/注册表文件已落盘）。
+- `global-setup` 另注册 `process.once('exit')` 同步兜底（SIGKILL 进程组 + 移除临时目录），用于未执行 teardown 的异常退出；SIGKILL 击穿所有处理器时由下一次 setup 的遗留清理兜底（前提是状态/注册表文件已落盘）。
 - Windows 回退为 `taskkill /PID <pid> /T [/F]`（无进程组与 `ps` 身份核对）；本仓库 E2E 的实测平台为 macOS/POSIX，Windows 路径未经实测。
 
 ### 2.2 端口与配置
 
 - 端口解析逻辑在运行时位于 `fixtures/harness-config.mjs`，并在 `playwright.config.ts` 内联一份等价校验（配置由 Playwright 以 CommonJS 方式加载；若配置导入 ESM helper，Node 会把该 helper 缓存为 CJS，随后 Spec 的 ESM 命名导入会失败）。两处需同步修改。
-- `E2E_HUB_PORT` 默认 45995，`make e2e` 固定 45990；显式拒绝 4517（`make dev`）。`E2E_WEB_PORT` 未设置时按 `5273 + (hubPort - 45995)` 推导，因此只设置不同 `E2E_HUB_PORT` 的两个并发运行也会得到不同 Vite 端口（45990→5268、45991→5269、45992→5270…）。若推导结果越界、等于 Hub 端口或已被占用，进程会快速失败；此时显式设置 `E2E_WEB_PORT` 或换端口。
-- Playwright `outputDir` 为 `test/e2e/test-results/<hubPort>-<webPort>`；日志在 `.tmp/hub-<hubPort>.log`，均被 `.gitignore` 忽略。
-- Vite 使用 `reuseExistingServer: false`；两个并发运行各自启动/停止自己的 Vite，不共享已有开发服务器。
+- `E2E_HUB_PORT` 默认 45995；`make e2e` 通过 `run-shards.mjs` 为 4 个 shard 分别设置 `E2E_PORT_BASE + i`（默认 base 46400 → 46401–46404）。`E2E_WEB_PORT` 未设置时按 `5273 + (hubPort - 45995)` 推导，因此每个 shard 自动获得独立 Vite 端口（46400→5678、46401→5679、46402→5680、46403→5681、46404→5682）。若推导结果越界、等于 Hub 端口或已被占用，进程会快速失败；此时显式设置 `E2E_WEB_PORT` 或换端口。
+- Playwright `outputDir` 为 `test/e2e/test-results/<hubPort>-<webPort>`；日志在 `.tmp/hub-<hubPort>.log`，均被 `.gitignore` 忽略。`run-shards.mjs` 把每个 shard 的列表/JSON 报告写到 `.tmp/shards-<stamp>-<pid>/shard-<i>.log|json`。
+- Vite 使用 `reuseExistingServer: false`；每个 shard 各自启动/停止自己的 Vite，不共享已有开发服务器。
 
-### 2.3 确定性 fixture
+### 2.3 确定性 fixture 与顺序依赖
 
 - `fixtures/isolated-hub.mjs`：基于 `@playwright/test` 扩展的 `test`/`expect`，提供 `isolatedHubs.start(options)`；所有实例在测试结束后必停。
-- `fixtures/v1-database.mjs`：确定性 v1 数据目录夹具（固定项目 ID/名称、`schema_v1.sql`、`PRAGMA user_version=1`、一个 boss token 行）。一次性 boss token 随机生成，不提交密钥；生成失败时自行清理临时目录。实际迁移断言仍由 `11-migration-upgrade.spec.mjs` 执行。
+- `fixtures/v1-database.mjs`：用真实 `sqlite3` CLI 建的旧格式（`user_version=1` 或 `12`）数据目录夹具（`ag-e2e-legacy-*`，含固定项目行 `proj_e2e_legacy_fixture`）；生成失败时自行清理临时目录。`11-migration-upgrade.spec.mjs` 断言新版在旧目录上非零退出并给出中文拒绝提示（如「这是旧版数据，新版不能用」「未改动」）、目录递归 sha256+mtime+size 不变、无兄弟 `-node` 目录，再用 `startIsolatedHub()` 的新目录确认首次设置页面与 `/meta` 的 `db_schema_version=100`。
 - `fixtures/isolation-assertions.mjs`：`assertIsolatedHub`（临时目录、`-node` 兄弟目录、端口、真实进程、与共享 Hub 的 PID/端口/数据目录互异）、`assertDistinctHubs`、`expectHubStopped`（PID/进程组/进程树/数据目录均清理，`keepData` 时保留数据与 Node 目录）、`readSharedHubState`。
 - `fixtures/harness-lifecycle.mjs` / `harness-registry.mjs`：进程树、临时目录守卫、注册表与遗留清理实现。
+- 共享 Hub 的 Spec 不再假定文件顺序：`openShell` / `ensureOnboardingCompleted` 在首次使用时完成 onboarding；`createCoSApi` / `createLeaderApi` 在 `POST /start` 前等待本地 Node 在线（避免 503 `NODE_OFFLINE`）；`07-meetings` 两个测试都先确保 onboarding；`22-leader-restart` 等 agent detail 稳定后再取 sessionId，且重启后等待相同 sessionId。分片后每个 shard 的共享 Hub 从零启动，仍依赖这些自举逻辑。
 
 ## 3. 运行方式
 
-单个 Spec（共享套件 Hub 仍会由 global setup 启动，但该 Spec 不读写其状态）：
+完整套件（默认 4 个并行 shard，端口 46401–46404 / Vite 5679–5682）：
+
+```bash
+make e2e
+# 覆盖 shard 数 / 端口基准（4 是 12 核 Mac 的可靠默认值）
+E2E_SHARDS=4 E2E_PORT_BASE=46400 make e2e
+```
+
+`make e2e` 先 `make build`，再由 `run-shards.mjs` 并发启动每个 shard 的 Playwright + Hub + Vite；每个 shard 跑完整分配到的 spec 文件（Playwright `--shard=i/N`，同一文件不拆分）。结束时打印每个 shard 的结果与耗时、列出全部失败用例并汇总 `E2E result: N tests, P passed, F failed (...)`；任一 shard 失败/缺报告即非零退出。`run-shards.mjs` 收到 Ctrl-C（SIGINT/SIGTERM）会向各 shard 进程组转发信号，等待后 `SIGKILL` 超时 shard，再清扫 Hub 状态文件、隔离注册表和按端口匹配的 Vite/Hub 进程，最后以 130 退出。
+
+单个 Spec（共享套件 Hub 仍会由 global setup 启动，但隔离 Spec 不读写其状态；端口仍不得用 4517）：
 
 ```bash
 cd test/e2e
-E2E_HUB_PORT=45990 npx playwright test tests/01-setup-onboarding.spec.mjs
-E2E_HUB_PORT=45990 npx playwright test tests/09-restart.spec.mjs
-E2E_HUB_PORT=45990 npx playwright test tests/11-migration-upgrade.spec.mjs
+E2E_HUB_PORT=46400 npx playwright test tests/05-acceptance.spec.mjs
+E2E_HUB_PORT=46400 npx playwright test tests/01-setup-onboarding.spec.mjs
+E2E_HUB_PORT=46400 npx playwright test tests/23-working-indicator.spec.mjs
 ```
 
-完整串行套件：
-
-```bash
-make e2e   # make build 后执行 E2E_HUB_PORT=45990 npx playwright test
-```
-
-两个独立 Spec 在不同端口并发（只需给不同 `E2E_HUB_PORT`；Web 端口自动推导为 5269/5270）：
+两个独立 Spec 在不同端口并发（给不同 `E2E_HUB_PORT`；Web 端口自动推导为 5678/5679）：
 
 ```bash
 cd test/e2e
-E2E_HUB_PORT=45991 npx playwright test tests/01-setup-onboarding.spec.mjs > /tmp/e1-01.log 2>&1 &
-E2E_HUB_PORT=45992 npx playwright test tests/09-restart.spec.mjs > /tmp/e1-09.log 2>&1 &
+E2E_HUB_PORT=46400 npx playwright test tests/01-setup-onboarding.spec.mjs > /tmp/e1-01.log 2>&1 &
+E2E_HUB_PORT=46401 npx playwright test tests/09-restart.spec.mjs > /tmp/e1-09.log 2>&1 &
 wait
 ```
 
-若所在机器 5269/5270 已被其他服务占用，追加 `E2E_WEB_PORT=<free>`（两个进程必须各不相同）。
+若所在机器端口已被其他服务占用，追加 `E2E_WEB_PORT=<free>`（两个进程必须各不相同），或换 `E2E_HUB_PORT` / `E2E_PORT_BASE`。本机 2026-12-25 实测记录见下方第 4 节。
 
-## 4. 验证记录（2026-12-18，基线 `a053594`）
+## 4. 验证记录（2026-12-25，分支 `i01/t3`）
 
-- **01 单跑**：`E2E_HUB_PORT=45990 npx playwright test tests/01-setup-onboarding.spec.mjs` → **4 passed (15.6s)**（含新增的两个隔离用例）。
-- **09 单跑**：`E2E_HUB_PORT=45990 npx playwright test tests/09-restart.spec.mjs` → **1 passed (8.7s)**。
-- **11 单跑**：`E2E_HUB_PORT=45990 npx playwright test tests/11-migration-upgrade.spec.mjs` → **1 passed (969ms)**。
-- **并发**：45991 上跑 01、45992 上跑 09 → **01 4 passed (17.9s)，09 1 passed (10.8s)**，两个进程退出码均为 0。运行中从 `.tmp/isolated-45991.json` / `.tmp/isolated-45992.json` 观察到的隔离实例：
-  - 45991：PID 47708@61975 `ag-e2e-isolated-J5oNGv`；PID 48762@62156 `…-QWskSc`；PID 48997@62175 `…-LxNM6f`；PID 49064@62180 `…-7YxTw5`（另有共享 Hub 47542@45991 `ag-e2e-nWAYu8`）。
-  - 45992：启动 PID 47709、重启后 PID 48261，均在端口 61976 上使用同一 `ag-e2e-isolated-JGDwbn`（另有共享 Hub 47541@45992 `ag-e2e-UAMcx3`）。
-  - Vite 分别监听 5269/5270；所有 PID、端口、数据目录互异；结束后本 worktree 无 `ag-e2e-*` 进程/目录残留，`.tmp` 只剩忽略的 Hub 日志。
-- **失败清理（临时探针，未提交）**：临时 Spec 启动 isolated Hub（PID 53842、端口 62721、`ag-e2e-isolated-paSS4K`）后主动抛错；Playwright 退出码 1，fixture teardown 后 `pidAlive=false`、`groupAlive=false`、`owned=false`、`procs=0`，data/node/workspace 目录、隔离注册表与共享状态文件均不存在。
-- **启动失败清理**：`01` 中“corrupt hub.db”测试（约 0.26s）验证 `startIsolatedHub` 抛错后临时目录与进程全部清理，且不留下 `ag-e2e-*` 进程。
-- **遗留清理（模拟崩溃）**：临时 Node 脚本通过 `startIsolatedHub()` 启动实例（PID 61761、端口 63785、`ag-e2e-isolated-ajeUej`）后以 SIGKILL 终止自身；崩溃后实例仍在运行、目录与注册表均残留且身份匹配。随后在同一 `E2E_HUB_PORT=45998` 运行 `03-approval.spec.mjs`：global setup 先清扫遗留（运行后 `pidAlive=false`、`groupAlive=false`、`owned=false`、`procs=0`，data/node/workspace 目录与 `isolated-45998.json` 均不存在），再正常启动共享 Hub，**1 passed (5.0s)**，结束无本 worktree 进程残留。
-- **完整 `make e2e`**（本地 16:00）：`make build` 后执行 `E2E_HUB_PORT=45990 npx playwright test` → **40 tests / 25 files，39 passed / 1 failed（1.6m）**，`make` 因该失败返回非零。唯一失败为既有的 `06-tool-tmp-output.spec.mjs`（旧契约：`read.file` 期望 `output.txt`，实际 `undefined`，见下）；`08-autogit.spec.mjs` 本次通过（5.7s），其已知 SQLite 517 偶发问题未复现。结束后无本 worktree 的 `ag-e2e-*` 进程或临时目录残留，`.tmp` 仅有被忽略的日志。
-
-### 已知无关失败（基线 `a053594` 已存在，本次未修改 06/08）
-
-- `06-tool-tmp-output.spec.mjs`：旧契约（测试仍期待 `read.file === 'output.txt'`、`tmpDir` 位于 `<dataDir>/tmp` 下等旧行为），在基线与本分支均失败；`make e2e` 因此不是全绿。
-- `08-autogit.spec.mjs`：已知 SQLite `database is locked (517)` 偶发竞态，归属其他任务调查。它不保证每次失败，本分支这次运行通过（5.7s）；不把它计入稳定的绿色通过，也不在 E1 修复或放宽。
+- **rename 后（issue 1 / T6a）**：当前套件为 63 tests / 40 spec 文件；全量 `make e2e`（4 shards）63 passed / 0 failed（约 86s）。下方 T3 记录里的 61 tests 是 rename 前的历史测量。
+- **完整 `make e2e`（4 shard）**：最终代码（含 `31f0796` working-pill 重连修复）上连续 3 次 `make e2e` 全绿：e2e 105.1s / 83.3s / 84.3s（含 build 的 `make e2e` 实际 113.7s / 88.6s / 89.6s），每次 61 tests / 61 passed / 0 failed。单次分片耗时示例：第 2 次 17.8s/53.6s/63.1s/83.3s，第 3 次 17.8s/53.6s/63.0s/84.3s。
+- **完整串行套件**：`cd test/e2e && E2E_HUB_PORT=46400 npx playwright test` → **61 passed (4.7m)**（2026-12-25，最终 web 重连修复前；`22-leader-restart` 4 个测试均通过）。`22-leader-restart.spec.mjs` 单跑在修复后连续 3 次均 **4 passed (5.9s / 6.5s / 5.5s)**，并在 4-shard 运行中多次通过。
+- **2 shard 运行 Ctrl-C**：`node test/e2e/run-shards.mjs --shards 2 --base-port 46420` 运行中发送 SIGINT → 退出码 130；无残留 Hub/Vite/Node/Playwright 进程指向 46421/46422，`.tmp/hub-*.json`、`.tmp/isolated-*.json` 及隔离实例临时目录均被清理。
+- **单 spec 与隔离**：`05-acceptance.spec.mjs` 3 passed；`23-acceptance-closure.spec.mjs` 1 passed；`24-acceptance-unread-isolated.spec.mjs` 1 passed（隔离 Hub）。`01/09/11/23-working/24/28/29` 隔离路径与 `m7-03` legacy 隔离 Hub 均在 shard 中通过。
+- **并行 shard 下的顺序依赖修复**：6-shard 首次运行暴露 `07-meetings` 未 onboarding、`22-leader-restart` 的 sessionId 竞态、`28-reference-cards` 的 `NODE_OFFLINE`、`m7-03` CoS 停/启超时与 10s 工具输出确认超时；5-shard 运行还暴露了工作指示器在 SSE 重连期间被迟到的 `GET /agents` 快照重新点亮（已用 `events.ts` 重连后清理修复并加 Web 单测）。修复后 4-shard 连续全绿（5/6 shard 因机器负载会饱和，不采用）。
+- **已解决历史失败**：`06-tool-tmp-output` 与 `08-autogit` 在 2026-12-25 的 4-shard 运行中均通过；`22-leader-restart` 单跑与 shard 中多次通过。旧的「基线 40 tests / 06/08 已知失败」记录已过时，不再适用。
 
 ## 5. 限制与后续
 
-- 其余 Spec 仍共享单个 Hub 与 Vite 套件状态；任何进一步开启 `fullyParallel` 的改动必须先消除这些共享状态。
-- 进程组清理和遗留身份核对依赖 POSIX（本任务实测 macOS；Linux 使用相同 POSIX `ps`/信号参数但未单独实测）；Windows 仅提供 `taskkill /T` 回退。SIGKILL 击穿整个测试进程时，只能依赖下一次同端口启动/teardown 清扫，且要求状态已落盘、`ps` 可核对身份。
-- Vite dev server 由 Playwright `webServer` 管理，不在本任务的 registry 内。整个 runner 被 SIGKILL 时 Vite 可能残留并占用推导的 Web 端口，下一次运行会快速失败；此时清理残留 Vite 或显式设置空闲的 `E2E_WEB_PORT`。
-- 自动推导的 Vite 端口可能与机器上其它非 E2E 服务冲突；冲突时快速失败并需显式 `E2E_WEB_PORT`。
+- 共享 Spec 仍共享该 shard 的单个 Hub 与 Vite 套件状态；任何进一步开启 shard 内 `fullyParallel` 的改动必须先消除这些共享状态。不同 shard 之间通过独立 Hub/Vite/数据目录隔离。
+- 4 shard 是 12 核 Mac（含其它任务共享机器）的默认折中：5/6 shard 会放大 Node↔Hub RPC 的 10s 确认超时，导致重试、变慢或偶发失败；机器空载时也不是越多 shard 越快。
+- 进程组清理和遗留身份核对依赖 POSIX（本任务实测 macOS；Linux 使用相同 POSIX `ps`/信号参数但未单独实测）；Windows 仅提供 `taskkill /T` 回退。`run-shards.mjs` 自身被 SIGKILL 时，下一次同端口启动能清理 Hub/隔离实例，但 Vite 可能残留并占用推导的 Web 端口；此时清理残留 Vite 或换 `E2E_PORT_BASE`/显式 `E2E_WEB_PORT`。
+- 自动推导的 Vite 端口可能与机器上其它非 E2E 服务冲突；冲突时快速失败并需显式设置空闲端口。
 - 临时目录清理失败会显式报错并保留注册表/状态以便重试，不会静默丢弃；但若机器重启后 `TMPDIR` 变化或状态文件被手工删除，遗留临时目录需人工确认后清理。
-- 本任务不修复 `06-tool-tmp-output` / `08-autogit`（另有人负责），不改生产数据、`Makefile`、CI 工作流或其它 Spec。

@@ -12,10 +12,10 @@ import (
 	"agent-groups/internal/platform/id"
 )
 
-// seedRefProjectRequirement creates a project + requirement owned by leaderID
+// seedRefProjectIssue creates a project + issue owned by leaderID
 // directly in the store (test fixture only; no permission bypass in production
 // code paths).
-func seedRefProjectRequirement(t *testing.T, e *appEnv, leaderID, projectID, requirementID string) {
+func seedRefProjectIssue(t *testing.T, e *appEnv, leaderID, projectID, issueID string) {
 	t.Helper()
 	ctx := context.Background()
 	now := nowString()
@@ -26,11 +26,11 @@ func seedRefProjectRequirement(t *testing.T, e *appEnv, leaderID, projectID, req
 			t.Fatalf("create project: %v", err)
 		}
 	}
-	if err := e.store.CreateRequirement(ctx, shared.Requirement{
-		ID: requirementID, ProjectID: projectID, Title: "Requirement " + requirementID,
-		OwnerAgentID: leaderID, Status: shared.RequirementOpen, CreatedAt: now, UpdatedAt: now,
+	if err := e.store.CreateIssue(ctx, shared.Issue{
+		ID: issueID, ProjectID: projectID, Title: "Issue " + issueID,
+		OwnerAgentID: leaderID, Status: shared.IssueOpen, CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
-		t.Fatalf("create requirement: %v", err)
+		t.Fatalf("create issue: %v", err)
 	}
 }
 
@@ -69,11 +69,11 @@ func TestReferenceCardsNormalizeThreeTypes(t *testing.T) {
 	ctx := context.Background()
 	leaderID, _, roomID := env.createLeader("Leader A")
 	const (
-		projectID     = "proj-ref"
-		requirementID = "req-ref"
+		projectID = "proj-ref"
+		issueID   = "req-ref"
 	)
-	seedRefProjectRequirement(t, env, leaderID, projectID, requirementID)
-	if err := env.app.boards.WritePage(ctx, projectID, requirementID, shared.BoardPage{
+	seedRefProjectIssue(t, env, leaderID, projectID, issueID)
+	if err := env.app.boards.WritePage(ctx, projectID, issueID, shared.BoardPage{
 		ID: "main", Title: "Main board",
 		Blocks: []shared.BoardBlock{{ID: "b_one", Text: "BOARD SECRET CONTENT", Index: 0}},
 	}); err != nil {
@@ -93,7 +93,7 @@ func TestReferenceCardsNormalizeThreeTypes(t *testing.T) {
 		"roomId": roomID,
 		"messages": []map[string]any{
 			{"kind": "text", "text": "", "data": map[string]any{"ref": map[string]any{
-				"type": "board", "requirementId": requirementID, "pageId": "main", "blockId": "b_one",
+				"type": "board", "issueId": issueID, "pageId": "main", "blockId": "b_one",
 				"label": "  看板  ", "url": "http://evil.example/board", "text": "forged board text",
 			}}},
 			{"kind": "text", "text": "", "data": map[string]any{"ref": map[string]any{
@@ -115,7 +115,7 @@ func TestReferenceCardsNormalizeThreeTypes(t *testing.T) {
 	sent := msgs[len(msgs)-3:]
 
 	_, ref := messageDataRef(t, sent[0])
-	if want := map[string]any{"type": "board", "requirementId": requirementID, "pageId": "main", "blockId": "b_one", "label": "看板"}; !reflect.DeepEqual(ref, want) {
+	if want := map[string]any{"type": "board", "issueId": issueID, "pageId": "main", "blockId": "b_one", "label": "看板"}; !reflect.DeepEqual(ref, want) {
 		t.Fatalf("board ref = %#v, want %#v", ref, want)
 	}
 	if raw := string(sent[0].Data); strings.Contains(raw, "BOARD SECRET CONTENT") || strings.Contains(raw, "evil.example") || strings.Contains(raw, "forged") {
@@ -158,8 +158,8 @@ func TestReferenceCardRejectionsLeaveNoResidue(t *testing.T) {
 	ctx := context.Background()
 	leaderID, _, roomID := env.createLeader("Leader A")
 	otherLeaderID, _, _ := env.createLeader("Leader B")
-	seedRefProjectRequirement(t, env, leaderID, "proj-a", "req-a")
-	seedRefProjectRequirement(t, env, otherLeaderID, "proj-b", "req-b")
+	seedRefProjectIssue(t, env, leaderID, "proj-a", "req-a")
+	seedRefProjectIssue(t, env, otherLeaderID, "proj-b", "req-b")
 	if err := env.app.boards.WritePage(ctx, "proj-b", "req-b", shared.BoardPage{
 		ID: "main", Title: "Other board", Blocks: []shared.BoardBlock{{ID: "b_b", Text: "other", Index: 0}},
 	}); err != nil {
@@ -187,10 +187,10 @@ func TestReferenceCardRejectionsLeaveNoResidue(t *testing.T) {
 		ref      map[string]any
 		wantCode string
 	}{
-		{"board of another leader", leaderID, roomID, map[string]any{"type": "board", "requirementId": "req-b", "pageId": "main"}, shared.CodeForbidden},
-		{"board missing requirement", leaderID, roomID, map[string]any{"type": "board", "requirementId": "req-nope"}, shared.CodeNotFound},
-		{"board missing page", leaderID, roomID, map[string]any{"type": "board", "requirementId": "req-a", "pageId": "nope"}, shared.CodeNotFound},
-		{"board missing block", leaderID, roomID, map[string]any{"type": "board", "requirementId": "req-a", "pageId": "main", "blockId": "b_nope"}, shared.CodeNotFound},
+		{"board of another leader", leaderID, roomID, map[string]any{"type": "board", "issueId": "req-b", "pageId": "main"}, shared.CodeForbidden},
+		{"board missing issue", leaderID, roomID, map[string]any{"type": "board", "issueId": "req-nope"}, shared.CodeNotFound},
+		{"board missing page", leaderID, roomID, map[string]any{"type": "board", "issueId": "req-a", "pageId": "nope"}, shared.CodeNotFound},
+		{"board missing block", leaderID, roomID, map[string]any{"type": "board", "issueId": "req-a", "pageId": "main", "blockId": "b_nope"}, shared.CodeNotFound},
 		{"niuma cannot reference boss knowledge", niumaID, niumaRoom, map[string]any{"type": "knowledge", "root": "boss", "path": "secret.md"}, shared.CodeKnowledgeRootForbidden},
 		{"knowledge missing file", leaderID, roomID, map[string]any{"type": "knowledge", "root": "project", "projectId": "proj-a", "path": "missing.md"}, shared.CodeNotFound},
 		{"knowledge path escape", leaderID, roomID, map[string]any{"type": "knowledge", "root": "project", "projectId": "proj-a", "path": "../secret.md"}, shared.CodeKnowledgePathInvalid},
@@ -221,7 +221,7 @@ func TestBossReferenceCardNormalized(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 	leaderID, _, roomID := env.createLeader("Leader A")
-	seedRefProjectRequirement(t, env, leaderID, "proj-boss", "req-boss")
+	seedRefProjectIssue(t, env, leaderID, "proj-boss", "req-boss")
 	if err := env.app.boards.WritePage(ctx, "proj-boss", "req-boss", shared.BoardPage{
 		ID: "main", Title: "Boss board", Blocks: []shared.BoardBlock{{ID: "b_boss", Text: "BOSS BOARD SECRET", Index: 0}},
 	}); err != nil {
@@ -229,7 +229,7 @@ func TestBossReferenceCardNormalized(t *testing.T) {
 	}
 	msg, err := env.app.BossSendMessage(ctx, roomID, shared.BossMessageInput{
 		Kind: shared.MessageText, Text: "",
-		Data: json.RawMessage(`{"ref":{"type":"board","requirementId":"req-boss","pageId":"main","blockId":"b_boss","url":"http://evil.example"}}`),
+		Data: json.RawMessage(`{"ref":{"type":"board","issueId":"req-boss","pageId":"main","blockId":"b_boss","url":"http://evil.example"}}`),
 	})
 	if err != nil {
 		t.Fatalf("boss reference card: %v", err)
@@ -238,7 +238,7 @@ func TestBossReferenceCardNormalized(t *testing.T) {
 		t.Fatalf("message kind = %s, want text", msg.Kind)
 	}
 	_, ref := messageDataRef(t, msg)
-	if want := map[string]any{"type": "board", "requirementId": "req-boss", "pageId": "main", "blockId": "b_boss"}; !reflect.DeepEqual(ref, want) {
+	if want := map[string]any{"type": "board", "issueId": "req-boss", "pageId": "main", "blockId": "b_boss"}; !reflect.DeepEqual(ref, want) {
 		t.Fatalf("boss board ref = %#v, want %#v", ref, want)
 	}
 	if raw := string(msg.Data); strings.Contains(raw, "BOSS BOARD SECRET") || strings.Contains(raw, "evil.example") {

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { apiFetch, createLeaderApi, hubState, openShell, uid } from '../helpers.mjs';
+import { apiFetch, createLeaderApi, hubState, openShell, uid, waitUntilApi } from '../helpers.mjs';
 
 // Leader settings restart: the config page exposes 重启 behind the shared
 // confirm dialog (cancel never calls the API), warns when unsaved edits would
@@ -16,6 +16,24 @@ async function agentDetail(hub, agentId) {
   return res.body.data;
 }
 
+// StartAgent returns once the runtime acknowledged spawn; the session id is
+// persisted from the spawn/ready event slightly later. Wait for the settled
+// detail instead of racing it.
+async function readyLeaderDetail(hub, agentId) {
+  return waitUntilApi(async () => {
+    const detail = await agentDetail(hub, agentId);
+    return detail.agent.status === 'idle' && detail.agent.sessionId ? detail : null;
+  }, { timeout: 15_000, message: 'leader idle with a session id' });
+}
+
+// After restart the session must come back with the same id.
+async function restartedLeaderDetail(hub, agentId, sessionId) {
+  return waitUntilApi(async () => {
+    const detail = await agentDetail(hub, agentId);
+    return detail.agent.status === 'idle' && detail.agent.sessionId === sessionId ? detail : null;
+  }, { timeout: 15_000, message: 'restarted leader idle with the same session id' });
+}
+
 function isRestartResponse(agentId) {
   return (response) =>
     response.request().method() === 'POST' &&
@@ -27,7 +45,7 @@ test('Leader settings restart confirms first, warns on unsaved edits, preserves 
   const leader = await createLeaderApi(hub, { name: uid('重启 Leader') });
   const leaderId = leader.agentId;
 
-  const before = await agentDetail(hub, leaderId);
+  const before = await readyLeaderDetail(hub, leaderId);
   expect(before.agent.status).toBe('idle');
   expect(before.agent.sessionId).toBeTruthy();
 
@@ -107,7 +125,7 @@ test('Leader settings restart confirms first, warns on unsaved edits, preserves 
   expect(restartRequests.length).toBe(1);
 
   // Persisted result: idle again with the very same session id (session kept).
-  const after = await agentDetail(hub, leaderId);
+  const after = await restartedLeaderDetail(hub, leaderId, before.agent.sessionId);
   expect(after.agent.status).toBe('idle');
   expect(after.agent.sessionId).toBe(before.agent.sessionId);
   expect(after.agent.sessionId).toBeTruthy();
@@ -117,7 +135,7 @@ test('Leader settings restart stays available when the Leader status is error', 
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('异常恢复 Leader') });
   const leaderId = leader.agentId;
-  const before = await agentDetail(hub, leaderId);
+  const before = await readyLeaderDetail(hub, leaderId);
   expect(before.agent.status).toBe('idle');
   expect(before.agent.sessionId).toBeTruthy();
 
@@ -162,7 +180,7 @@ test('Leader settings restart stays available when the Leader status is error', 
   await expect(config.getByTestId('config-agent-status')).toHaveText('空闲');
   await expect(restart).toBeEnabled({ timeout: 20_000 });
 
-  const after = await agentDetail(hub, leaderId);
+  const after = await restartedLeaderDetail(hub, leaderId, before.agent.sessionId);
   expect(after.agent.status).toBe('idle');
   expect(after.agent.sessionId).toBe(before.agent.sessionId);
 });

@@ -150,7 +150,7 @@ func TestBossTeamEndpoints(t *testing.T) {
 	_ = leaderToken
 }
 
-func TestBossRequirementCancelReopenEndpoints(t *testing.T) {
+func TestBossIssueCancelReopenEndpoints(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, leaderToken, _ := env.createLeader("周", "fake", "")
 	_ = leaderID
@@ -158,36 +158,36 @@ func TestBossRequirementCancelReopenEndpoints(t *testing.T) {
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}
-	req, errPayload := env.toolData(leaderToken, "requirement_create", map[string]any{
+	req, errPayload := env.toolData(leaderToken, "issue_create", map[string]any{
 		"projectId": proj.(map[string]any)["id"], "title": "r",
 	})
 	if errPayload != nil {
-		t.Fatalf("requirement_create: %v", errPayload)
+		t.Fatalf("issue_create: %v", errPayload)
 	}
 	reqID := req.(map[string]any)["id"].(string)
 
-	status, body := env.do(http.MethodPost, "/api/v1/requirements/"+reqID+"/cancel", env.boss, map[string]any{"reason": "不需要了"})
-	if status != http.StatusOK || body["data"].(map[string]any)["requirement"].(map[string]any)["status"] != shared.RequirementCancelled {
+	status, body := env.do(http.MethodPost, "/api/v1/issues/"+reqID+"/cancel", env.boss, map[string]any{"reason": "不需要了"})
+	if status != http.StatusOK || body["data"].(map[string]any)["issue"].(map[string]any)["status"] != shared.IssueCancelled {
 		t.Fatalf("cancel = %d %v", status, body)
 	}
-	if status, body := env.do(http.MethodPost, "/api/v1/requirements/"+reqID+"/reopen", env.boss, nil); status != http.StatusConflict {
+	if status, body := env.do(http.MethodPost, "/api/v1/issues/"+reqID+"/reopen", env.boss, nil); status != http.StatusConflict {
 		t.Fatalf("reopen cancelled = %d %v, want 409", status, body)
 	}
 	// Force accepted via store, then reopen increments the acceptance round.
 	ctx := context.Background()
-	before, found, err := env.store.GetRequirement(ctx, reqID)
+	before, found, err := env.store.GetIssue(ctx, reqID)
 	if err != nil || !found {
-		t.Fatalf("get requirement: %v", err)
+		t.Fatalf("get issue: %v", err)
 	}
-	if err := env.store.SetRequirementStatus(ctx, reqID, shared.RequirementAccepted, time.Now().UTC().Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339)); err != nil {
+	if err := env.store.SetIssueStatus(ctx, reqID, shared.IssueAccepted, time.Now().UTC().Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339)); err != nil {
 		t.Fatalf("set accepted: %v", err)
 	}
-	status, body = env.do(http.MethodPost, "/api/v1/requirements/"+reqID+"/reopen", env.boss, nil)
+	status, body = env.do(http.MethodPost, "/api/v1/issues/"+reqID+"/reopen", env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("reopen = %d %v", status, body)
 	}
-	reopened := body["data"].(map[string]any)["requirement"].(map[string]any)
-	if reopened["status"] != shared.RequirementOpen || reopened["closedAt"] != nil {
+	reopened := body["data"].(map[string]any)["issue"].(map[string]any)
+	if reopened["status"] != shared.IssueOpen || reopened["closedAt"] != nil {
 		t.Fatalf("reopened = %v", reopened)
 	}
 	if int(reopened["acceptanceRound"].(float64)) != before.AcceptanceRound+1 {
@@ -290,60 +290,60 @@ func TestConfigAuditAndRollbackEndpoints(t *testing.T) {
 	}
 }
 
-// TestOfficeHiddenAndSecretaryMembershipHTTP pins the M7 hub contract:
-// secretary backfill into existing leader rooms, GET /agents secrecy, office
-// invisibility for boss + secretary, and GET /sites principal coverage.
-func TestOfficeHiddenAndSecretaryMembershipHTTP(t *testing.T) {
+// TestOfficeHiddenAndCoSMembershipHTTP pins the M7 hub contract:
+// cos backfill into existing leader rooms, GET /agents secrecy, office
+// invisibility for boss + cos, and GET /sites principal coverage.
+func TestOfficeHiddenAndCoSMembershipHTTP(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, _, leaderRoomID := env.createLeader("周", "fake", "")
 
-	// Secretary created after the leader: POST /secretary backfills the existing
+	// CoS created after the leader: POST /cos backfills the existing
 	// leader room and creates the boss room.
-	status, body := env.do(http.MethodPost, "/api/v1/secretary", env.boss, map[string]any{"runtime": "fake"})
+	status, body := env.do(http.MethodPost, "/api/v1/cos", env.boss, map[string]any{"runtime": "fake"})
 	if status != http.StatusOK {
-		t.Fatalf("POST /secretary = %d %v", status, body)
+		t.Fatalf("POST /cos = %d %v", status, body)
 	}
 	sec := body["data"].(map[string]any)
 	secAgent := sec["agent"].(map[string]any)
 	secID := secAgent["id"].(string)
 	secToken, _ := sec["token"].(string)
-	if secAgent["role"] != shared.RoleSecretary || secID == "" || secToken == "" {
-		t.Fatalf("secretary create result = %v", sec)
+	if secAgent["role"] != shared.RoleCoS || secID == "" || secToken == "" {
+		t.Fatalf("cos create result = %v", sec)
 	}
 
-	// The existing leader room now contains the secretary too.
+	// The existing leader room now contains the cos too.
 	status, roomBody := env.do(http.MethodGet, "/api/v1/rooms/"+leaderRoomID, env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("leader room = %d %v", status, roomBody)
 	}
-	hasSecretary := false
+	hasCoS := false
 	for _, raw := range roomBody["data"].(map[string]any)["members"].([]any) {
 		m := raw.(map[string]any)
-		if m["role"] == shared.RoleSecretary && m["agentId"] == secID {
-			hasSecretary = true
+		if m["role"] == shared.RoleCoS && m["agentId"] == secID {
+			hasCoS = true
 		}
 	}
-	if !hasSecretary {
-		t.Fatalf("leader room members missing secretary: %v", roomBody["data"].(map[string]any)["members"])
+	if !hasCoS {
+		t.Fatalf("leader room members missing cos: %v", roomBody["data"].(map[string]any)["members"])
 	}
 
-	// GET /agents hides the singleton secretary unless ?role=secretary is asked.
+	// GET /agents hides the singleton cos unless ?role=cos is asked.
 	status, agentsBody := env.do(http.MethodGet, "/api/v1/agents", env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("agents = %d %v", status, agentsBody)
 	}
 	for _, raw := range agentsBody["data"].(map[string]any)["agents"].([]any) {
-		if raw.(map[string]any)["role"] == shared.RoleSecretary {
-			t.Fatalf("default GET /agents leaked secretary: %v", raw)
+		if raw.(map[string]any)["role"] == shared.RoleCoS {
+			t.Fatalf("default GET /agents leaked cos: %v", raw)
 		}
 	}
-	status, secAgentsBody := env.do(http.MethodGet, "/api/v1/agents?role=secretary", env.boss, nil)
+	status, secAgentsBody := env.do(http.MethodGet, "/api/v1/agents?role=cos", env.boss, nil)
 	if status != http.StatusOK {
-		t.Fatalf("agents?role=secretary = %d %v", status, secAgentsBody)
+		t.Fatalf("agents?role=cos = %d %v", status, secAgentsBody)
 	}
 	secAgents := secAgentsBody["data"].(map[string]any)["agents"].([]any)
 	if len(secAgents) != 1 || secAgents[0].(map[string]any)["id"] != secID {
-		t.Fatalf("secretary agents = %v", secAgents)
+		t.Fatalf("cos agents = %v", secAgents)
 	}
 
 	// Create a niuma: it joins the leader's shared office.
@@ -367,18 +367,18 @@ func TestOfficeHiddenAndSecretaryMembershipHTTP(t *testing.T) {
 			t.Fatalf("GET /rooms leaked office: %v", roomsBody)
 		}
 	}
-	// Secretary is not an office member: its whoami room list has no office.
+	// CoS is not an office member: its whoami room list has no office.
 	who, errPayload := env.toolData(secToken, "whoami", map[string]any{})
 	if errPayload != nil {
-		t.Fatalf("secretary whoami error: %v", errPayload)
+		t.Fatalf("cos whoami error: %v", errPayload)
 	}
 	for _, raw := range who.(map[string]any)["rooms"].([]any) {
 		if raw.(map[string]any)["kind"] == shared.RoomOffice {
-			t.Fatalf("secretary whoami leaked office: %v", who)
+			t.Fatalf("cos whoami leaked office: %v", who)
 		}
 	}
 
-	// GET /sites lists every principal: boss + secretary + leader + niuma.
+	// GET /sites lists every principal: boss + cos + leader + niuma.
 	status, sitesBody := env.do(http.MethodGet, "/api/v1/sites", env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("GET /sites = %d %v", status, sitesBody)

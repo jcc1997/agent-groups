@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import {
   apiFetch,
   createLeaderApi,
+  ensureOnboardingCompleted,
   getMeetingApi,
   getRoomApi,
   hubState,
@@ -31,10 +32,13 @@ async function ensureLeaderAtHome(hub, leader) {
 
 // E10 + M7-03: leader requests a meeting → boss confirms the card in the
 // leader room → automatic navigation to `/meetings/:meetingId` → multiple
-// leaders + secretary enter the meeting room (sites) → chat → close without
+// leaders + CoS enter the meeting room (sites) → chat → close without
 // minutes → closed read-only history → sites return to pre-meeting rooms.
 test('M7-03 / E10 meeting request → confirm → auto-navigate → multi-leader enter → close → sites return', async ({ page }) => {
   const hub = hubState();
+  // Both tests may run first on a fresh shard hub: the meeting participants
+  // include the singleton CoS and the Boss site needs its initial row.
+  await ensureOnboardingCompleted(hub);
   const leader1 = await createLeaderApi(hub, { name: uid('会议甲') });
   const leader2 = await createLeaderApi(hub, { name: uid('会议乙') });
   const title = uid('E2E 周会');
@@ -57,7 +61,7 @@ test('M7-03 / E10 meeting request → confirm → auto-navigate → multi-leader
   expect(detail.status).toBe('requested');
   expect(detail.roomId || '').toBe('');
   const participantIds = detail.participants.map((p) => p.agentId);
-  expect(participantIds).toEqual(expect.arrayContaining(['boss', 'secretary', leader1.agentId, leader2.agentId]));
+  expect(participantIds).toEqual(expect.arrayContaining(['boss', 'cos', leader1.agentId, leader2.agentId]));
   const roomMessages = await listMessagesApi(hub, leader1.roomId);
   const requestCard = roomMessages.find((m) => m.kind === 'meeting_request' && m.card?.meetingId === mid);
   expect(requestCard).toBeTruthy();
@@ -89,7 +93,7 @@ test('M7-03 / E10 meeting request → confirm → auto-navigate → multi-leader
   await expect(page.getByTestId('meeting-page')).toHaveAttribute('data-state', 'ready', { timeout: 25_000 });
   const room = page.getByTestId('meeting-room');
   await expect(room).toHaveAttribute('data-room-status', 'open', { timeout: 20_000 });
-  // No linked requirement → discussion-only (no board), chat is available.
+  // No linked issue → discussion-only (no board), chat is available.
   await expect(page.getByTestId('meeting-chat')).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('[data-testid="meeting-chat"][data-discussion-only="true"]')).toBeVisible();
   await expect(page.getByTestId('meeting-board')).toHaveCount(0);
@@ -104,7 +108,7 @@ test('M7-03 / E10 meeting request → confirm → auto-navigate → multi-leader
   expect(meetingRoomId).toBeTruthy();
   await waitUntilApi(async () => {
     const sites = await siteMap(hub);
-    return ['boss', 'secretary', leader1.agentId, leader2.agentId].every(
+    return ['boss', 'cos', leader1.agentId, leader2.agentId].every(
       (id) => sites[id]?.currentRoomId === meetingRoomId && sites[id]?.room?.kind === 'meeting',
     );
   }, { timeout: 15_000, message: 'all participants entered meeting room (sites)' });
@@ -145,7 +149,7 @@ test('M7-03 / E10 meeting request → confirm → auto-navigate → multi-leader
     const sites = await siteMap(hub);
     return (
       sites.boss.currentRoomId === bossPre &&
-      sites.secretary.currentRoomId === sites.boss.currentRoomId &&
+      sites.cos.currentRoomId === sites.boss.currentRoomId &&
       sites[leader1.agentId].currentRoomId === leader1.roomId &&
       sites[leader2.agentId].currentRoomId === leader2.roomId
     );
@@ -170,6 +174,7 @@ test('M7-03 / E10 meeting request → confirm → auto-navigate → multi-leader
 // from the card; no meeting room is created and sites do not move.
 test('M7-03 meeting request can be deferred from the card and from the meetings list', async ({ page }) => {
   const hub = hubState();
+  await ensureOnboardingCompleted(hub);
   const leader = await createLeaderApi(hub, { name: uid('会议暂缓') });
   await ensureLeaderAtHome(hub, leader);
   const sitesBefore = await siteMap(hub);

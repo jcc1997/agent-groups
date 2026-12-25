@@ -1,6 +1,6 @@
 import { api } from './client'
 import { asRecord, asNumber, asString, listOf, omitEmpty, pick, pickBool, pickString, pickNumber } from './normalize'
-import type { Project, Requirement, Task } from './types'
+import type { Project, Issue, Task } from './types'
 
 function normalizeProject(payload: unknown): Project {
   const record = asRecord(payload)
@@ -15,7 +15,7 @@ function normalizeProject(payload: unknown): Project {
   }
 }
 
-export function normalizeRequirement(payload: unknown): Requirement {
+export function normalizeIssue(payload: unknown): Issue {
   const record = asRecord(payload)
   const ownerAgentId = pickString(record, 'ownerAgentId', 'owner_agent_id', 'leaderId', 'leader_id')
   const rawOwnerStatus = (pickString(record, 'ownerStatus', 'owner_status') ?? '').toLowerCase()
@@ -32,12 +32,12 @@ export function normalizeRequirement(payload: unknown): Requirement {
   const inFlightTaskCount = pickNumber(record, 'inFlightTaskCount', 'in_flight_task_count') ?? inFlightTaskIds.length
   const ownerRunning = pickBool(record, 'ownerRunning', 'owner_running') ?? false
   // inFlight is derived from explicitly marked in_progress work only;
-  // ownerRunning is informational and never makes a requirement in flight.
+  // ownerRunning is informational and never makes an issue in flight.
   const inFlight = pickBool(record, 'inFlight', 'in_flight') ?? inFlightTaskCount > 0
   return {
-    id: pickString(record, 'id', 'requirementId', 'requirement_id') ?? '',
+    id: pickString(record, 'id', 'issueId', 'issue_id') ?? '',
     projectId: pickString(record, 'projectId', 'project_id') ?? '',
-    title: pickString(record, 'title', 'name') ?? '未命名需求',
+    title: pickString(record, 'title', 'name') ?? '未命名 issue',
     goal: pickString(record, 'goal', 'summary') ?? '',
     acceptance: pickString(record, 'acceptance', 'acceptanceCriteria', 'acceptance_criteria') ?? '',
     constraints: pickString(record, 'constraints', 'constraint') ?? '',
@@ -60,7 +60,7 @@ export function normalizeTask(payload: unknown): Task {
   const record = asRecord(payload)
   return {
     id: pickString(record, 'id', 'taskId', 'task_id') ?? '',
-    requirementId: pickString(record, 'requirementId', 'requirement_id') ?? '',
+    issueId: pickString(record, 'issueId', 'issue_id') ?? '',
     title: pickString(record, 'title', 'name') ?? '未命名任务',
     description: pickString(record, 'description', 'detail'),
     status: (pickString(record, 'status', 'state') ?? 'backlog').toLowerCase(),
@@ -99,7 +99,7 @@ export async function listProjects(): Promise<Project[]> {
 
 export interface ProjectDetail {
   project: Project
-  requirements: Requirement[]
+  issues: Issue[]
 }
 
 export async function getProject(id: string): Promise<ProjectDetail> {
@@ -107,33 +107,33 @@ export async function getProject(id: string): Promise<ProjectDetail> {
   const record = asRecord(data)
   return {
     project: normalizeProject(pick(record, 'project') ?? data),
-    requirements: listOf(record, 'requirements').map(normalizeRequirement).filter((item) => Boolean(item.id)),
+    issues: listOf(record, 'issues').map(normalizeIssue).filter((item) => Boolean(item.id)),
   }
 }
 
-export async function listRequirements(projectId: string): Promise<Requirement[]> {
-  const data = await api.get<unknown>('/requirements', { query: { projectId } })
-  return listOf(data, 'requirements', 'items', 'list')
-    .map(normalizeRequirement)
+export async function listIssues(projectId: string): Promise<Issue[]> {
+  const data = await api.get<unknown>('/issues', { query: { projectId } })
+  return listOf(data, 'issues', 'items', 'list')
+    .map(normalizeIssue)
     .filter((item) => Boolean(item.id))
 }
 
-export interface RequirementDetail {
-  requirement: Requirement
+export interface IssueDetail {
+  issue: Issue
   tasks: Task[]
 }
 
-export async function getRequirement(id: string): Promise<RequirementDetail> {
-  const data = await api.get<unknown>(`/requirements/${encodeURIComponent(id)}`)
+export async function getIssue(id: string): Promise<IssueDetail> {
+  const data = await api.get<unknown>(`/issues/${encodeURIComponent(id)}`)
   const record = asRecord(data)
   return {
-    requirement: normalizeRequirement(pick(record, 'requirement') ?? data),
+    issue: normalizeIssue(pick(record, 'issue') ?? data),
     tasks: listOf(record, 'tasks').map(normalizeTask).filter((item) => Boolean(item.id)),
   }
 }
 
-export async function listTasks(requirementId: string): Promise<Task[]> {
-  const data = await api.get<unknown>('/tasks', { query: { requirementId } })
+export async function listTasks(issueId: string): Promise<Task[]> {
+  const data = await api.get<unknown>('/tasks', { query: { issueId } })
   return listOf(data, 'tasks', 'items', 'list')
     .map(normalizeTask)
     .filter((item) => Boolean(item.id))
@@ -145,23 +145,23 @@ export async function getTask(id: string): Promise<Task> {
   return normalizeTask(pick(record, 'task') ?? data)
 }
 
-/** POST /requirements/{id}/cancel {reason?} → {requirement} (N14 boss UI). */
-export async function cancelRequirement(id: string, reason?: string): Promise<Requirement> {
-  const data = await api.post<unknown>(`/requirements/${encodeURIComponent(id)}/cancel`, {
+/** POST /issues/{id}/cancel {reason?} → {issue} (N14 boss UI). */
+export async function cancelIssue(id: string, reason?: string): Promise<Issue> {
+  const data = await api.post<unknown>(`/issues/${encodeURIComponent(id)}/cancel`, {
     body: omitEmpty({ reason }),
     timeoutMs: 20_000,
   })
   const record = asRecord(data)
-  return normalizeRequirement(pick(record, 'requirement') ?? data)
+  return normalizeIssue(pick(record, 'issue') ?? data)
 }
 
-/** POST /requirements/{id}/reopen → {requirement} (accepted/closed only; round+1). */
-export async function reopenRequirement(id: string): Promise<Requirement> {
-  const data = await api.post<unknown>(`/requirements/${encodeURIComponent(id)}/reopen`, {
+/** POST /issues/{id}/reopen → {issue} (accepted/closed only; round+1). */
+export async function reopenIssue(id: string): Promise<Issue> {
+  const data = await api.post<unknown>(`/issues/${encodeURIComponent(id)}/reopen`, {
     timeoutMs: 20_000,
   })
   const record = asRecord(data)
-  return normalizeRequirement(pick(record, 'requirement') ?? data)
+  return normalizeIssue(pick(record, 'issue') ?? data)
 }
 
 /** Small helper used by list rows; keeps unknown status text visible. */

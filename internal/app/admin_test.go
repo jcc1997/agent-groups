@@ -21,15 +21,15 @@ func TestBossReadAPIsAndKnowledgeFiles(t *testing.T) {
 		t.Fatalf("project_create: %v", toolErr)
 	}
 	projectID := proj.(map[string]any)["id"].(string)
-	req, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
-		"projectId": projectID, "title": "需求A",
+	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+		"projectId": projectID, "title": "issue A",
 	})
 	if toolErr != nil {
-		t.Fatalf("requirement_create: %v", toolErr)
+		t.Fatalf("issue_create: %v", toolErr)
 	}
-	requirementID := req.(map[string]any)["id"].(string)
+	issueID := req.(map[string]any)["id"].(string)
 	task, toolErr := env.callTool(leaderID, "task_create", map[string]any{
-		"requirementId": requirementID, "title": "任务A",
+		"issueId": issueID, "title": "任务A",
 	})
 	if toolErr != nil {
 		t.Fatalf("task_create: %v", toolErr)
@@ -41,18 +41,18 @@ func TestBossReadAPIsAndKnowledgeFiles(t *testing.T) {
 		t.Fatalf("projects = %+v err=%v", projects, err)
 	}
 	detail, err := env.app.BossProjectDetail(ctx, projectID)
-	if err != nil || len(detail.Requirements) != 1 || detail.Project.Name != "demo" {
+	if err != nil || len(detail.Issues) != 1 || detail.Project.Name != "demo" {
 		t.Fatalf("project detail = %+v err=%v", detail, err)
 	}
-	requirements, err := env.app.BossRequirements(ctx, projectID)
-	if err != nil || len(requirements) != 1 {
-		t.Fatalf("requirements = %+v err=%v", requirements, err)
+	issues, err := env.app.BossIssues(ctx, projectID)
+	if err != nil || len(issues) != 1 {
+		t.Fatalf("issues = %+v err=%v", issues, err)
 	}
-	reqDetail, err := env.app.BossRequirementDetail(ctx, requirementID)
-	if err != nil || len(reqDetail.Tasks) != 1 || reqDetail.Requirement.Title != "需求A" {
-		t.Fatalf("requirement detail = %+v err=%v", reqDetail, err)
+	reqDetail, err := env.app.BossIssueDetail(ctx, issueID)
+	if err != nil || len(reqDetail.Tasks) != 1 || reqDetail.Issue.Title != "issue A" {
+		t.Fatalf("issue detail = %+v err=%v", reqDetail, err)
 	}
-	tasks, err := env.app.BossTasks(ctx, requirementID)
+	tasks, err := env.app.BossTasks(ctx, issueID)
 	if err != nil || len(tasks) != 1 {
 		t.Fatalf("tasks = %+v err=%v", tasks, err)
 	}
@@ -78,7 +78,7 @@ func TestBossReadAPIsAndKnowledgeFiles(t *testing.T) {
 		t.Fatalf("path traversal must be rejected")
 	}
 	// The acceptance memory writer uses the same tree (M3 smoke).
-	if _, err := writer.WriteKnowledge(ctx, projectID, "acceptance/req_x.md", "# 验收"); err != nil {
+	if _, err := writer.WriteKnowledge(ctx, projectID, "acceptance/iss_x.md", "# 验收"); err != nil {
 		t.Fatalf("write acceptance memory: %v", err)
 	}
 	tree, err = env.app.KnowledgeTree(ctx, projectID)

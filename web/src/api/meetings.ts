@@ -51,7 +51,7 @@ export function normalizeMeetingSummary(payload: unknown): MeetingSummary {
     status: (pickString(record, 'status', 'state') ?? 'requested').toLowerCase(),
     createdBy: pickString(record, 'createdBy', 'created_by'),
     projectId: pickString(record, 'projectId', 'project_id'),
-    requirementId: pickString(record, 'requirementId', 'requirement_id'),
+    issueId: pickString(record, 'issueId', 'issue_id'),
     createdAt: pickString(record, 'createdAt', 'created_at'),
     confirmedAt: pickString(record, 'confirmedAt', 'confirmed_at'),
     closedAt: pickString(record, 'closedAt', 'closed_at'),
@@ -128,7 +128,7 @@ export async function createMeeting(input: CreateMeetingInput): Promise<ConfirmM
     agenda: input.agenda?.trim(),
     participantIds: input.participantIds,
     projectId: input.projectId,
-    requirementId: input.requirementId,
+    issueId: input.issueId,
   })
   const data = asRecord(await api.post<unknown>('/meetings', { body, timeoutMs: 45_000 }))
   return {

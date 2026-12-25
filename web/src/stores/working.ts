@@ -10,7 +10,7 @@ import type { Agent } from '../api/types'
  * `agent.working` SSE event `{agentId, agentName, role, roomId, working,
  * reason, at, since?}`. The store only holds ids/names/rooms for the pill; it
  * never touches messages/DB. Reload reconciles from GET /agents (and
- * /secretary) `working`/`currentRoomId`, so a still-running turn reappears and
+ * /cos) `working`/`currentRoomId`, so a still-running turn reappears and
  * a cleared/errored/disconnected one never resurrects from an old status row.
  */
 export interface WorkingAgent {
@@ -111,7 +111,7 @@ export const useWorkingStore = defineStore('working', () => {
   /**
    * Reconcile the read-only projection from GET /agents. Only agents the hub
    * explicitly marks `working` are shown (never inferred from persisted
-   * status); stale non-secretary entries for agents no longer listed clear.
+   * status); stale non-cos entries for agents no longer listed clear.
    */
   function reconcileAgents(list: WorkingReconcileAgent[], requestedAt = Date.now()): void {
     const next: Record<string, WorkingAgent> = { ...byAgent.value }
@@ -140,24 +140,24 @@ export const useWorkingStore = defineStore('working', () => {
         delete next[agent.id]
       }
     }
-    // The agents list is authoritative for non-secretary agents; the
-    // secretary is not in GET /agents and is reconciled from /secretary.
+    // The agents list is authoritative for non-cos agents; the
+    // cos is not in GET /agents and is reconciled from /cos.
     for (const [id, entry] of Object.entries(next)) {
-      if (present.has(id) || entry.role === 'secretary') continue
+      if (present.has(id) || entry.role === 'cos') continue
       delete next[id]
     }
     byAgent.value = next
   }
 
-  /** Reconcile the singleton secretary from GET /secretary (agent payload). */
-  function reconcileSecretary(agent: WorkingReconcileAgent | null | undefined, requestedAt = Date.now()): void {
+  /** Reconcile the singleton cos from GET /cos (agent payload). */
+  function reconcileCoS(agent: WorkingReconcileAgent | null | undefined, requestedAt = Date.now()): void {
     const agentId = agent?.id
     if (!agentId) {
-      // Secretary not created/loaded: drop stale secretary entries (never a
+      // CoS not created/loaded: drop stale cos entries (never a
       // live event newer than the request).
       const next = { ...byAgent.value }
       for (const [id, entry] of Object.entries(next)) {
-        if (entry.role !== 'secretary') continue
+        if (entry.role !== 'cos') continue
         if (lastEventAt[id] !== undefined && lastEventAt[id] >= requestedAt) continue
         delete next[id]
       }
@@ -174,8 +174,8 @@ export const useWorkingStore = defineStore('working', () => {
       set(agentId, {
         agentId,
         roomId,
-        agentName: agent.name ?? 'Secretary',
-        role: agent.role ?? 'secretary',
+        agentName: agent.name ?? 'CoS',
+        role: agent.role ?? 'cos',
         since: agent.workingSince,
       })
       return
@@ -213,7 +213,7 @@ export const useWorkingStore = defineStore('working', () => {
     clearAll,
     applySiteChange,
     reconcileAgents,
-    reconcileSecretary,
+    reconcileCoS,
     agentsInRoom,
     isWorking,
     reset,

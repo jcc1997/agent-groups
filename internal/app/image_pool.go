@@ -16,7 +16,7 @@ import (
 	"agent-groups/internal/platform/token"
 )
 
-// Hub image pool (LEAD images requirement): content-addressed files under
+// Hub image pool (LEAD images issue): content-addressed files under
 // <dataDir>/images, referenced from messages as data.images. Message rows only
 // store references; legacy base64 messages stay untouched and readable (their
 // data is never re-validated on read, only on write).

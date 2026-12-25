@@ -61,7 +61,7 @@ func (a *App) notifyDeliveryFailure(ctx context.Context, row shared.Delivery, re
 		if err != nil || !found {
 			continue
 		}
-		if ag.Role != shared.RoleLeader && ag.Role != shared.RoleNiuma && ag.Role != shared.RoleSecretary {
+		if ag.Role != shared.RoleLeader && ag.Role != shared.RoleNiuma && ag.Role != shared.RoleCoS {
 			continue
 		}
 		seen[m.AuthorID] = true
@@ -86,7 +86,7 @@ func (a *App) notifyDeliveryFailure(ctx context.Context, row shared.Delivery, re
 			"error":        reason,
 			"messageIds":   messageIDs,
 			"message":      targetName + " (" + row.AgentID + ") 未收到消息：" + reason,
-			"hint":         "消息未丢弃，仍在房间记录中；请先启动/唤醒接收方（Secretary/Boss 调 agent_start 或 UI 启动）后重发，或把工作改派给其他可运行的 niuma；平台不会自动重启或自动改派。",
+			"hint":         "消息未丢弃，仍在房间记录中；请先启动/唤醒接收方（CoS/Boss 调 agent_start 或 UI 启动）后重发，或把工作改派给其他可运行的 niuma；平台不会自动重启或自动改派。",
 			"autoRestart":  false,
 			"autoReassign": false,
 		}

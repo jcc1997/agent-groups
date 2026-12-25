@@ -8,7 +8,7 @@ import { asRecord, pickString } from '../api/normalize'
  * rewrites it into the canonical shape; the frontend only stores the target
  * identity and never copies the referenced content.
  *
- * - board:     {type:"board", requirementId, pageId, blockId?, label?}
+ * - board:     {type:"board", issueId, pageId, blockId?, label?}
  * - knowledge: {type:"knowledge", root:"agent|boss|project", projectId?, agentId?, path, label?}
  * - file:      {type:"file", id, label?}   (image-pool attachment id)
  *
@@ -18,7 +18,7 @@ import { asRecord, pickString } from '../api/normalize'
 
 export interface BoardReference {
   kind: 'board'
-  requirementId: string
+  issueId: string
   pageId: string
   blockId?: string
   label?: string
@@ -63,11 +63,11 @@ export function parseReference(value: unknown): ReferenceCard | undefined {
   const label = optionalString(record, 'label')
 
   if (type === 'board') {
-    const requirementId = pickString(record, 'requirementId', 'requirement_id')
-    if (!requirementId) return undefined
+    const issueId = pickString(record, 'issueId', 'issue_id')
+    if (!issueId) return undefined
     return {
       kind: 'board',
-      requirementId,
+      issueId,
       pageId: pickString(record, 'pageId', 'page_id') ?? 'main',
       blockId: optionalString(record, 'blockId', 'block_id'),
       label,
@@ -102,7 +102,7 @@ export function referenceData(card: ReferenceCard): Record<string, unknown> {
   if (card.kind === 'board') {
     return {
       type: 'board',
-      requirementId: card.requirementId,
+      issueId: card.issueId,
       pageId: card.pageId,
       ...(card.blockId ? { blockId: card.blockId } : {}),
       ...(card.label ? { label: card.label } : {}),
@@ -150,7 +150,7 @@ export function referenceTitle(card: ReferenceCard): string {
 
 export function referenceSummary(card: ReferenceCard): string {
   if (card.kind === 'board') {
-    return [`需求 ${card.requirementId}`, `页 ${card.pageId}`, card.blockId ? `块 ${card.blockId}` : '']
+    return [`issue ${card.issueId}`, `页 ${card.pageId}`, card.blockId ? `块 ${card.blockId}` : '']
       .filter(Boolean)
       .join(' · ')
   }
@@ -158,7 +158,7 @@ export function referenceSummary(card: ReferenceCard): string {
   return `附件 · ${card.id}`
 }
 
-/** Board route (the requirement page opens its read-only whiteboard). */
+/** Board route (the issue page opens its read-only whiteboard). */
 export function boardReferenceTarget(
   card: BoardReference,
   projectId: string,
@@ -166,7 +166,7 @@ export function boardReferenceTarget(
   const query: Record<string, string> = { view: 'board', page: card.pageId }
   if (card.blockId) query.block = card.blockId
   return {
-    path: `/projects/${encodeURIComponent(projectId)}/requirement/${encodeURIComponent(card.requirementId)}`,
+    path: `/projects/${encodeURIComponent(projectId)}/issues/${encodeURIComponent(card.issueId)}`,
     query,
   }
 }
@@ -206,8 +206,8 @@ function splitLink(value: string): { path: string; query: URLSearchParams } | nu
  * object by its link instead of building a new search UI.
  *
  * Supported:
- * - /projects/{projectId}/requirement/{requirementId}?view=board[&page=&block=]
- * - /projects/{projectId}/board/{requirementId} (legacy board link)
+ * - /projects/{projectId}/issues/{issueId}?view=board[&page=&block=]
+ * - /projects/{projectId}/board/{issueId} (legacy board link)
  * - /projects/{projectId}/knowledge/{path}
  * - /api/v1/images/{id}
  */
@@ -238,14 +238,14 @@ export function parseReferenceLink(value: string): ReferenceCard | undefined {
     return { kind: 'knowledge', root: 'project', projectId, path: segments.slice(3).join('/') }
   }
 
-  const requirementId = segments[2] === 'requirement' || segments[2] === 'board' ? segments[3] : ''
-  if (!requirementId) return undefined
-  // A plain requirement link is not a board reference; require the board view
+  const issueId = segments[2] === 'issues' || segments[2] === 'board' ? segments[3] : ''
+  if (!issueId) return undefined
+  // A plain issue link is not a board reference; require the board view
   // (the legacy /board/ path always is one).
-  if (segments[2] === 'requirement' && split.query.get('view') !== 'board') return undefined
+  if (segments[2] === 'issues' && split.query.get('view') !== 'board') return undefined
   return {
     kind: 'board',
-    requirementId,
+    issueId,
     pageId: split.query.get('page') || 'main',
     blockId: split.query.get('block') || undefined,
   }

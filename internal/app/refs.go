@@ -20,16 +20,16 @@ const maxReferenceLabelRunes = 200
 // struct drops every unknown field (url, sha256, size, text, ...), so forged
 // derived values can never reach storage.
 type referenceTarget struct {
-	Type          string `json:"type"`
-	RequirementID string `json:"requirementId"`
-	PageID        string `json:"pageId"`
-	BlockID       string `json:"blockId"`
-	Root          string `json:"root"`
-	ProjectID     string `json:"projectId"`
-	AgentID       string `json:"agentId"`
-	Path          string `json:"path"`
-	ID            string `json:"id"`
-	Label         string `json:"label"`
+	Type      string `json:"type"`
+	IssueID   string `json:"issueId"`
+	PageID    string `json:"pageId"`
+	BlockID   string `json:"blockId"`
+	Root      string `json:"root"`
+	ProjectID string `json:"projectId"`
+	AgentID   string `json:"agentId"`
+	Path      string `json:"path"`
+	ID        string `json:"id"`
+	Label     string `json:"label"`
 }
 
 func truncateReferenceLabel(s string) string {
@@ -119,9 +119,9 @@ func (a *App) resolveReference(ctx context.Context, q ports.Queries, actor actor
 }
 
 func (a *App) resolveBoardReference(ctx context.Context, q ports.Queries, agent *shared.Agent, in referenceTarget, ref shared.Reference) (shared.Reference, *shared.Error) {
-	requirementID := strings.TrimSpace(in.RequirementID)
-	if requirementID == "" {
-		return shared.Reference{}, shared.BadArg("data.ref.requirementId is required for type=board")
+	issueID := strings.TrimSpace(in.IssueID)
+	if issueID == "" {
+		return shared.Reference{}, shared.BadArg("data.ref.issueId is required for type=board")
 	}
 	pageID := strings.TrimSpace(in.PageID)
 	if pageID == "" {
@@ -130,12 +130,12 @@ func (a *App) resolveBoardReference(ctx context.Context, q ports.Queries, agent 
 	if perr := validatePageID(pageID); perr != nil {
 		return shared.Reference{}, perr
 	}
-	req, found, err := q.GetRequirement(ctx, requirementID)
+	req, found, err := q.GetIssue(ctx, issueID)
 	if err != nil {
 		return shared.Reference{}, internal(err)
 	}
 	if !found {
-		return shared.Reference{}, shared.NotFound("requirement not found: " + requirementID)
+		return shared.Reference{}, shared.NotFound("issue not found: " + issueID)
 	}
 	if agent != nil {
 		if aerr := boardAccessAllowed(*agent, req); aerr != nil {
@@ -156,7 +156,7 @@ func (a *App) resolveBoardReference(ctx context.Context, q ports.Queries, agent 
 	if blockID != "" && blockIndex(page, blockID) < 0 {
 		return shared.Reference{}, shared.NotFound("board block not found: " + blockID)
 	}
-	ref.RequirementID = req.ID
+	ref.IssueID = req.ID
 	ref.PageID = pageID
 	ref.BlockID = blockID
 	return ref, nil

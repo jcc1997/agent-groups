@@ -120,16 +120,16 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/images/{id}", http.HandlerFunc(s.handleGetImage))
 	mux.Handle("GET /api/v1/events", s.requireBoss(http.HandlerFunc(s.handleEvents)))
 
-	// M7 (B2) secretary + sites + agent lifecycle control plane (boss token only).
-	// Handlers live in secretary_handlers.go / m7_agent_handlers.go.
-	mux.Handle("GET /api/v1/secretary", s.requireBoss(http.HandlerFunc(s.handleGetSecretary)))
-	mux.Handle("POST /api/v1/secretary", s.requireBoss(http.HandlerFunc(s.handleCreateSecretary)))
+	// M7 (B2) cos + sites + agent lifecycle control plane (boss token only).
+	// Handlers live in cos_handlers.go / m7_agent_handlers.go.
+	mux.Handle("GET /api/v1/cos", s.requireBoss(http.HandlerFunc(s.handleGetCoS)))
+	mux.Handle("POST /api/v1/cos", s.requireBoss(http.HandlerFunc(s.handleCreateCoS)))
 	mux.Handle("GET /api/v1/sites", s.requireBoss(http.HandlerFunc(s.handleListSites)))
 	mux.Handle("POST /api/v1/agents/{id}/restart", s.requireBoss(http.HandlerFunc(s.handleRestartAgent)))
 	mux.Handle("POST /api/v1/agents/{id}/reset-session", s.requireBoss(http.HandlerFunc(s.handleResetAgentSession)))
 	mux.Handle("DELETE /api/v1/agents/{id}", s.requireBoss(http.HandlerFunc(s.handleDeleteAgent)))
 
-	// M7 global meetings HTTP API (B3; boss token only). The secretary drives
+	// M7 global meetings HTTP API (B3; boss token only). The cos drives
 	// confirm/create/close through the MCP tools instead.
 	mux.Handle("GET /api/v1/meetings", s.requireBoss(http.HandlerFunc(s.handleListMeetings)))
 	mux.Handle("POST /api/v1/meetings", s.requireBoss(http.HandlerFunc(s.handleCreateMeeting)))
@@ -143,23 +143,23 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/projects/{id}", s.requireBoss(http.HandlerFunc(s.handleGetProject)))
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/tree", s.requireBoss(http.HandlerFunc(s.handleKnowledgeTree)))
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/file", s.requireBoss(http.HandlerFunc(s.handleKnowledgeFile)))
-	mux.Handle("GET /api/v1/requirements", s.requireBoss(http.HandlerFunc(s.handleListRequirements)))
-	mux.Handle("GET /api/v1/requirements/{id}", s.requireBoss(http.HandlerFunc(s.handleGetRequirement)))
+	mux.Handle("GET /api/v1/issues", s.requireBoss(http.HandlerFunc(s.handleListIssues)))
+	mux.Handle("GET /api/v1/issues/{id}", s.requireBoss(http.HandlerFunc(s.handleGetIssue)))
 	// Ownership lifecycle: claim/transfer/release happen through the agent
-	// MCP tool requirement_owner (non-Boss, guarded in-flight). The Boss-only
+	// MCP tool issue_owner (non-Boss, guarded in-flight). The Boss-only
 	// owner endpoint is the override that wins regardless of in-flight state
 	// and requires an explicit reason + scope (audited); the audits endpoint
 	// exposes the ownership trail. Neither issues a bypass token.
-	mux.Handle("POST /api/v1/requirements/{id}/owner", s.requireBoss(http.HandlerFunc(s.handleOverrideRequirementOwner)))
-	mux.Handle("GET /api/v1/requirements/{id}/owner/audits", s.requireBoss(http.HandlerFunc(s.handleRequirementOwnerAudits)))
+	mux.Handle("POST /api/v1/issues/{id}/owner", s.requireBoss(http.HandlerFunc(s.handleOverrideIssueOwner)))
+	mux.Handle("GET /api/v1/issues/{id}/owner/audits", s.requireBoss(http.HandlerFunc(s.handleIssueOwnerAudits)))
 	mux.Handle("GET /api/v1/tasks", s.requireBoss(http.HandlerFunc(s.handleListTasks)))
 	// H2 task truth: Boss query for flagged stale/unowned/awaiting-acceptance
 	// tasks + explicit audited reconciliation of linked tasks.
 	mux.Handle("GET /api/v1/tasks/stale", s.requireBoss(http.HandlerFunc(s.handleListStaleTasks)))
 	mux.Handle("GET /api/v1/tasks/{id}", s.requireBoss(http.HandlerFunc(s.handleGetTask)))
-	mux.Handle("POST /api/v1/requirements/{id}/tasks/reconcile", s.requireBoss(http.HandlerFunc(s.handleReconcileRequirementTasks)))
-	mux.Handle("POST /api/v1/requirements/{id}/cancel", s.requireBoss(http.HandlerFunc(s.handleCancelRequirement)))
-	mux.Handle("POST /api/v1/requirements/{id}/reopen", s.requireBoss(http.HandlerFunc(s.handleReopenRequirement)))
+	mux.Handle("POST /api/v1/issues/{id}/tasks/reconcile", s.requireBoss(http.HandlerFunc(s.handleReconcileIssueTasks)))
+	mux.Handle("POST /api/v1/issues/{id}/cancel", s.requireBoss(http.HandlerFunc(s.handleCancelIssue)))
+	mux.Handle("POST /api/v1/issues/{id}/reopen", s.requireBoss(http.HandlerFunc(s.handleReopenIssue)))
 	// H1 acceptance closure: Boss pending-acceptance read model + explicit
 	// reject / supersede outcomes + outcome audit trail (Boss token only).
 	mux.Handle("GET /api/v1/acceptances", s.requireBoss(http.HandlerFunc(s.handleListAcceptances)))
@@ -167,7 +167,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/acceptances/{id}/approve", s.requireBoss(http.HandlerFunc(s.handleApproveAcceptance)))
 	mux.Handle("POST /api/v1/acceptances/{id}/reject", s.requireBoss(http.HandlerFunc(s.handleRejectAcceptance)))
 	mux.Handle("POST /api/v1/acceptances/{id}/supersede", s.requireBoss(http.HandlerFunc(s.handleSupersedeAcceptance)))
-	mux.Handle("GET /api/v1/boards/{requirementId}", s.requireBoss(http.HandlerFunc(s.handleGetBoard)))
+	mux.Handle("GET /api/v1/boards/{issueId}", s.requireBoss(http.HandlerFunc(s.handleGetBoard)))
 	mux.Handle("GET /api/v1/skills", s.requireBoss(http.HandlerFunc(s.handleListSkills)))
 	mux.Handle("POST /api/v1/skills", s.requireBoss(http.HandlerFunc(s.handleCreateSkill)))
 	mux.Handle("GET /api/v1/skills/{id}", s.requireBoss(http.HandlerFunc(s.handleGetSkill)))

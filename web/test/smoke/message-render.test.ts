@@ -133,7 +133,7 @@ describe('MessageBubble markdown rendering', () => {
         text: '**结论**\n\n| a | b |\n| - | - |\n| 1 | 2 |',
         reference: parseReference({
           type: 'board',
-          requirementId: 'req-1',
+          issueId: 'iss-1',
           pageId: 'main',
           label: '决议',
         }),

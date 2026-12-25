@@ -32,6 +32,10 @@ done
 exec bash -c "$*"
 STUB
 
+# docker stub: `run` gives each new container its own random-looking boss token
+# (like a fresh empty hub data dir does), and `logs` prints the hub's first-run
+# `open: .../?token=...` line. `exec` fails: preview.sh must not read a token
+# file from inside the container.
 cat > "$BIN/docker" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -42,8 +46,36 @@ case "$sub" in
     printf '%s\n' "$*" >> "${FAKE_DOCKER_INSPECT_LOG:-/dev/null}"
     printf '%s\n' "${FAKE_DOCKER_STATUS:-running}"
     ;;
-  exec) printf '%s\n' "${FAKE_PREVIEW_TOKEN:-agb_preview_demo}" ;;
-  run) printf '%s\n' "$*" >> "${FAKE_DOCKER_RUN_LOG:-/dev/null}" ;;
+  run)
+    printf '%s\n' "$*" >> "${FAKE_DOCKER_RUN_LOG:-/dev/null}"
+    name=""
+    prev=""
+    for arg in "$@"; do
+      if [ "$prev" = "--name" ]; then name="$arg"; fi
+      prev="$arg"
+    done
+    if [ -n "${FAKE_DOCKER_TOKEN_DIR:-}" ] && [ -n "$name" ]; then
+      n=0
+      if [ -f "$FAKE_DOCKER_TOKEN_DIR/count" ]; then n="$(cat "$FAKE_DOCKER_TOKEN_DIR/count")"; fi
+      n=$((n + 1))
+      printf '%s\n' "$n" > "$FAKE_DOCKER_TOKEN_DIR/count"
+      printf 'agb_preview_token_%s\n' "$n" > "$FAKE_DOCKER_TOKEN_DIR/$name"
+    fi
+    ;;
+  logs)
+    container="${!#}"
+    token=""
+    if [ -n "${FAKE_DOCKER_FORCE_TOKEN:-}" ]; then
+      token="$FAKE_DOCKER_FORCE_TOKEN"
+    elif [ -n "${FAKE_DOCKER_TOKEN_DIR:-}" ] && [ -f "$FAKE_DOCKER_TOKEN_DIR/$container" ]; then
+      token="$(cat "$FAKE_DOCKER_TOKEN_DIR/$container")"
+    fi
+    if [ -n "$token" ]; then
+      printf 'agent-groups 0.1.0 listening at http://0.0.0.0:4517\n'
+      printf 'open: %s/?token=%s\n' "${FAKE_HUB_ORIGIN:-https://preview.invalid:9000}" "$token"
+    fi
+    ;;
+  exec) exit 1 ;;
   *) : ;;
 esac
 exit 0
@@ -89,7 +121,6 @@ export PREVIEW_PORT_MIN=9000
 export PREVIEW_PORT_MAX=9005
 export PREVIEW_BACKEND_OFFSET=10000
 export PREVIEW_PNPM=true
-export FAKE_PREVIEW_TOKEN=agb_preview_demo
 
 reset_remote() {
   local root="$T/remote-$1"
@@ -98,18 +129,20 @@ reset_remote() {
   export CADDY_PREVIEW_FILE="$root/etc/caddy/preview.caddy"
   export FAKE_DOCKER_RUN_LOG="$root/docker-run.log"
   export FAKE_DOCKER_INSPECT_LOG="$root/docker-inspect.log"
-  mkdir -p "$(dirname "$CADDYFILE")"
+  export FAKE_DOCKER_TOKEN_DIR="$root/docker-tokens"
+  mkdir -p "$(dirname "$CADDYFILE")" "$FAKE_DOCKER_TOKEN_DIR"
   printf 'localhost:80 {\n}\n' > "$CADDYFILE"
 }
 
-# A tiny stand-in repo with the preview toolchain committed, so `up` can run
-# with stubbed pnpm/go/docker/ssh without needing the real project tree.
+# A tiny stand-in repo with the preview toolchain and scripts committed, so
+# `up` can run with stubbed pnpm/go/docker/ssh without needing the real project
+# tree. There are no preview fixtures: every `up` starts a fresh empty Hub.
 REPO="$T/repo"
-mkdir -p "$REPO/deploy/preview/fixtures/demo" "$REPO/web/dist"
+mkdir -p "$REPO/deploy/preview" "$REPO/test/e2e/scripts" "$REPO/web/dist"
 cp "$PREVIEW_SRC/preview.sh" "$PREVIEW_SRC/Dockerfile" "$PREVIEW_SRC/entrypoint.sh" \
   "$REPO/deploy/preview/"
-cp "$PREVIEW_SRC/fixtures/demo/data.tar.gz" "$PREVIEW_SRC/fixtures/demo/README.md" \
-  "$PREVIEW_SRC/fixtures/demo/token" "$REPO/deploy/preview/fixtures/demo/"
+cp "$REPO_ROOT/test/e2e/scripts/start.yaml" "$REPO_ROOT/test/e2e/scripts/error-unknown-tool.yaml" \
+  "$REPO/test/e2e/scripts/"
 chmod +x "$REPO/deploy/preview/preview.sh" "$REPO/deploy/preview/entrypoint.sh"
 touch "$REPO/web/dist/.gitkeep"
 git -C "$REPO" init -q
@@ -131,9 +164,98 @@ fail() {
   exit 1
 }
 
+test_up_wipes_data_dir_and_runs_script() {
+  reset_remote scripted
+  mkdir -p "$PREVIEW_ROOT/data/wiped"
+  printf 'stale\n' > "$PREVIEW_ROOT/data/wiped/stale.txt"
+
+  "$PREVIEW" up --pr "$SHA" --name wiped \
+    > "$T/wiped.out" 2> "$T/wiped.err" || { cat "$T/wiped.err" >&2; fail "up failed"; }
+
+  [ ! -e "$PREVIEW_ROOT/data/wiped/stale.txt" ] || fail "up did not wipe the preview data dir"
+  [ -d "$PREVIEW_ROOT/data/wiped" ] || fail "up did not recreate the preview data dir"
+  [ -f "$PREVIEW_ROOT/scripts/start.yaml" ] || fail "up did not ship the default script"
+  cmp -s "$REPO/test/e2e/scripts/start.yaml" "$PREVIEW_ROOT/scripts/start.yaml" \
+    || fail "shipped script differs from the repo script"
+
+  runlog="$(cat "$FAKE_DOCKER_RUN_LOG")"
+  case "$runlog" in *"$PREVIEW_ROOT/scripts/start.yaml:/scripts/start.yaml:ro"*) ;; *)
+    fail "docker run did not mount the script read-only" ;; esac
+  case "$runlog" in *"AG_E2E_FAKE_RUNTIME=1"*) ;; *)
+    fail "docker run did not enable the fake runtime" ;; esac
+  case "$runlog" in *"AG_FAKE_SCRIPT=/scripts/start.yaml"*) ;; *)
+    fail "docker run did not point at the mounted script" ;; esac
+  case "$runlog" in *"AG_FAKE_SCRIPT_SPEED=1"*) ;; *)
+    fail "docker run did not set the readable script pace" ;; esac
+  case "$runlog" in *"$PREVIEW_ROOT/data/wiped:/data"*) ;; *)
+    fail "docker run did not mount the fresh data dir" ;; esac
+  case "$runlog" in
+    *fixtures*|*PREVIEW_SCENARIO*|*PREVIEW_FIXTURE*|*preview-token*) fail "docker run still uses fixture plumbing" ;;
+  esac
+
+  state="$PREVIEW_ROOT/state/wiped.env"
+  grep -q '^SCRIPT=start$' "$state" || fail "state is missing SCRIPT=start"
+  if grep -q '^SCENARIO=' "$state"; then fail "state still has SCENARIO"; fi
+  grep -q '^TOKEN=agb_preview_token_1$' "$state" || fail "state token mismatch"
+  grep -qxF 'https://preview.invalid:9000/?token=agb_preview_token_1' "$T/wiped.out" \
+    || fail "printed URL mismatch: $(cat "$T/wiped.out")"
+
+  "$PREVIEW" list > "$T/wiped-list.out" 2> "$T/wiped-list.err" || fail "list failed"
+  grep -q 'script=start' "$T/wiped-list.out" || fail "list omitted script"
+  if grep -q 'scenario=' "$T/wiped-list.out"; then fail "list still prints scenario"; fi
+  "$PREVIEW" down --name wiped >/dev/null 2>&1 || fail "down failed"
+  [ ! -e "$state" ] || fail "down left state behind"
+}
+
+test_up_with_named_script() {
+  reset_remote namedscript
+  "$PREVIEW" up --pr "$SHA" --name err --script error-unknown-tool \
+    > "$T/named.out" 2> "$T/named.err" || { cat "$T/named.err" >&2; fail "up with named script failed"; }
+  [ -f "$PREVIEW_ROOT/scripts/error-unknown-tool.yaml" ] || fail "up did not ship the named script"
+  cmp -s "$REPO/test/e2e/scripts/error-unknown-tool.yaml" "$PREVIEW_ROOT/scripts/error-unknown-tool.yaml" \
+    || fail "shipped named script differs from the repo script"
+  runlog="$(cat "$FAKE_DOCKER_RUN_LOG")"
+  case "$runlog" in *"$PREVIEW_ROOT/scripts/error-unknown-tool.yaml:/scripts/error-unknown-tool.yaml:ro"*) ;; *)
+    fail "docker run did not mount the named script read-only" ;; esac
+  case "$runlog" in *"AG_FAKE_SCRIPT=/scripts/error-unknown-tool.yaml"*) ;; *)
+    fail "docker run did not point at the named script" ;; esac
+  grep -q '^SCRIPT=error-unknown-tool$' "$PREVIEW_ROOT/state/err.env" || fail "state is missing SCRIPT"
+  grep -qxF 'https://preview.invalid:9000/?token=agb_preview_token_1' "$T/named.out" \
+    || fail "printed URL mismatch: $(cat "$T/named.out")"
+}
+
+test_up_script_none_starts_plain_hub() {
+  reset_remote plain
+  "$PREVIEW" up --pr "$SHA" --name plain --script none \
+    > "$T/plain.out" 2> "$T/plain.err" || { cat "$T/plain.err" >&2; fail "up --script none failed"; }
+  [ ! -e "$PREVIEW_ROOT/scripts/none.yaml" ] || fail "--script none shipped a script file"
+  runlog="$(cat "$FAKE_DOCKER_RUN_LOG")"
+  case "$runlog" in
+    *AG_E2E_FAKE_RUNTIME*|*AG_FAKE_SCRIPT*|*/scripts/*) fail "plain hub still uses the fake runtime script" ;;
+  esac
+  grep -q '^SCRIPT=none$' "$PREVIEW_ROOT/state/plain.env" || fail "state is missing SCRIPT=none"
+  grep -qxF 'https://preview.invalid:9000/?token=agb_preview_token_1' "$T/plain.out" \
+    || fail "printed URL mismatch: $(cat "$T/plain.out")"
+  "$PREVIEW" list > "$T/plain-list.out" 2>&1 || fail "list failed"
+  grep -q 'script=none' "$T/plain-list.out" || fail "list omitted script=none"
+}
+
+test_two_ups_get_different_tokens() {
+  reset_remote twotokens
+  "$PREVIEW" up --pr "$SHA" --name one --script start \
+    > "$T/one.out" 2> "$T/one.err" || { cat "$T/one.err" >&2; fail "first up failed"; }
+  "$PREVIEW" up --pr "$SHA" --name two --script start \
+    > "$T/two.out" 2> "$T/two.err" || { cat "$T/two.err" >&2; fail "second up failed"; }
+  url1="$(head -n1 "$T/one.out")"
+  url2="$(head -n1 "$T/two.out")"
+  [ "$url1" = 'https://preview.invalid:9000/?token=agb_preview_token_1' ] || fail "first URL mismatch: $url1"
+  [ "$url2" = 'https://preview.invalid:9001/?token=agb_preview_token_2' ] || fail "second URL mismatch: $url2"
+  [ "$url1" != "$url2" ] || fail "two ups printed the same URL"
+}
+
 test_up_ref_is_not_executed_or_persisted() {
   reset_remote upref
-  "$PREVIEW" up --pr "$MALICIOUS_REF" --name pwn --scenario demo \
+  "$PREVIEW" up --pr "$MALICIOUS_REF" --name pwn \
     > "$T/up.out" 2> "$T/up.err" || { cat "$T/up.err" >&2; fail "preview up failed"; }
   [ ! -e "$MARKER_UP" ] || fail "up executed command substitution from --pr ref: $(cat "$MARKER_UP" 2>/dev/null)"
   state="$PREVIEW_ROOT/state/pwn.env"
@@ -142,8 +264,8 @@ test_up_ref_is_not_executed_or_persisted() {
     fail "state file still persists unused REF"
   fi
   grep -q "^SHA=$SHA\$" "$state" || fail "state file is missing SHA"
-  grep -q '^SCENARIO=demo$' "$state" || fail "state file is missing SCENARIO"
-  want_url='https://preview.invalid:9000/?token=agb_preview_demo&scenario=demo'
+  grep -q '^SCRIPT=start$' "$state" || fail "state file is missing SCRIPT"
+  want_url='https://preview.invalid:9000/?token=agb_preview_token_1'
   grep -qxF "$want_url" "$T/up.out" || fail "up output did not contain the ready URL"
 
   "$PREVIEW" list > "$T/list.out" 2> "$T/list.err" || fail "list failed"
@@ -151,7 +273,7 @@ test_up_ref_is_not_executed_or_persisted() {
   grep -q 'pwn' "$T/list.out" || fail "list omitted the preview"
   grep -q 'port=9000' "$T/list.out" || fail "list omitted port"
   grep -q 'status=running' "$T/list.out" || fail "list omitted status"
-  grep -q 'scenario=demo' "$T/list.out" || fail "list omitted scenario"
+  grep -q 'script=start' "$T/list.out" || fail "list omitted script"
 
   got_url="$("$PREVIEW" url --name pwn)"
   [ "$got_url" = "$want_url" ] || fail "url subcommand returned '$got_url'"
@@ -162,36 +284,44 @@ test_up_ref_is_not_executed_or_persisted() {
   [ ! -e "$PREVIEW_ROOT/caddy/pwn.caddy" ] || fail "down did not remove caddy block"
 }
 
-test_up_rejects_invalid_scenario() {
-  reset_remote badscenario
-  if "$PREVIEW" up --pr "$SHA" --name bad --scenario '../fixtures/demo' \
-      > "$T/scn.out" 2> "$T/scn.err"; then
-    fail "up accepted a non-name scenario"
+test_up_rejects_bad_script_before_remote() {
+  reset_remote badscript
+
+  for bad in '../scripts/start' 'Start' 'has space' 'no_such_script' ''; do
+    rm -rf "$PREVIEW_ROOT"
+    if "$PREVIEW" up --pr "$SHA" --name bad --script "$bad" \
+        > "$T/script.out" 2> "$T/script.err"; then
+      fail "up accepted invalid script '$bad'"
+    fi
+    [ ! -e "$PREVIEW_ROOT/state" ] || fail "invalid script '$bad' reached remote state"
+    [ ! -e "$FAKE_DOCKER_RUN_LOG" ] || fail "invalid script '$bad' reached docker run"
+    if [ "$bad" = 'no_such_script' ]; then
+      grep -q 'unknown script' "$T/script.err" || fail "up did not report unknown script"
+    else
+      grep -q 'invalid script' "$T/script.err" || fail "up did not report invalid script '$bad'"
+    fi
+  done
+
+  bad_script="$(printf 'start\ntouch %s' "$T/marker-script")"
+  rm -rf "$PREVIEW_ROOT"
+  if "$PREVIEW" up --pr "$SHA" --name bad --script "$bad_script" \
+      > "$T/script2.out" 2> "$T/script2.err"; then
+    fail "up accepted a multiline --script"
   fi
-  grep -q 'invalid scenario' "$T/scn.err" || fail "up did not report invalid scenario"
-  [ ! -e "$PREVIEW_ROOT/state/bad.env" ] || fail "invalid scenario reached remote state"
+  [ ! -e "$T/marker-script" ] || fail "up executed a multiline --script"
+  [ ! -e "$PREVIEW_ROOT/state" ] || fail "multiline --script reached remote state"
+  grep -q 'invalid script' "$T/script2.err" || fail "up did not reject multiline --script in validator"
 }
 
 test_up_rejects_multiline_name() {
   reset_remote multiname
   bad_name="$(printf 'pwn\nid')"
-  if "$PREVIEW" up --pr "$SHA" --name "$bad_name" --scenario demo \
+  if "$PREVIEW" up --pr "$SHA" --name "$bad_name" --script start \
       > "$T/mln-name.out" 2> "$T/mln-name.err"; then
     fail "up accepted a multiline --name"
   fi
   grep -q 'invalid name' "$T/mln-name.err" || fail "up did not reject multiline --name in validator"
   [ ! -e "$PREVIEW_ROOT/state" ] || fail "multiline --name reached remote state"
-}
-
-test_up_rejects_multiline_scenario() {
-  reset_remote multiscenario
-  bad_scenario="$(printf 'demo\nid')"
-  if "$PREVIEW" up --pr "$SHA" --name mls --scenario "$bad_scenario" \
-      > "$T/mln-scn.out" 2> "$T/mln-scn.err"; then
-    fail "up accepted a multiline --scenario"
-  fi
-  grep -q 'invalid scenario' "$T/mln-scn.err" || fail "up did not reject multiline --scenario in validator"
-  [ ! -e "$PREVIEW_ROOT/state" ] || fail "multiline --scenario reached remote state"
 }
 
 test_list_does_not_source_state() {
@@ -204,17 +334,18 @@ test_list_does_not_source_state() {
     printf 'BACKEND=19001\n'
     printf 'CONTAINER=ag-preview-crafted\n'
     printf 'IMAGE=ag-preview:crafted\n'
-    printf 'SCENARIO=demo`touch %s`\n' "$T/marker-list-scn"
+    printf 'SCRIPT=start`touch %s`\n' "$T/marker-list-script"
     printf 'REF=feat/pwn$(touch %s)\n' "$T/marker-list-ref"
-    printf 'TOKEN=agb_preview_demo\n'
+    printf 'TOKEN=agb_crafted_state_token\n'
     printf 'PUBLIC_URL=https://preview.invalid:9001\n'
     printf 'CREATED_AT=2026-12-20T00:00:00Z\n'
   } > "$state"
   "$PREVIEW" list > "$T/list2.out" 2> "$T/list2.err" || { cat "$T/list2.err" >&2; fail "list failed"; }
-  [ ! -e "$T/marker-list-scn" ] || fail "list executed SCENARIO from state file"
+  [ ! -e "$T/marker-list-script" ] || fail "list executed SCRIPT from state file"
   [ ! -e "$T/marker-list-ref" ] || fail "list executed REF from state file"
   grep -q 'port=9001' "$T/list2.out" || fail "list omitted port"
   grep -q 'status=running' "$T/list2.out" || fail "list omitted status"
+  grep -q 'script=start' "$T/list2.out" || fail "list omitted script"
   grep -q 'ag-preview-crafted' "$FAKE_DOCKER_INSPECT_LOG" || fail "list did not inspect the valid container"
 
   bad_state="$PREVIEW_ROOT/state/crafted-bad.env"
@@ -224,8 +355,8 @@ test_list_does_not_source_state() {
     printf 'BACKEND=19004\n'
     printf "CONTAINER=ag-preview-x'; touch %s; #\n" "$T/marker-list-container"
     printf 'IMAGE=ag-preview:crafted-bad\n'
-    printf 'SCENARIO=demo\n'
-    printf 'TOKEN=agb_preview_demo\n'
+    printf 'SCRIPT=start\n'
+    printf 'TOKEN=agb_crafted_state_token\n'
     printf 'PUBLIC_URL=https://preview.invalid:9004\n'
     printf 'CREATED_AT=2026-12-20T00:00:00Z\n'
   } > "$bad_state"
@@ -248,8 +379,8 @@ test_state_backed_docker_fields_are_validated() {
     printf 'BACKEND=19002\n'
     printf "CONTAINER=ag-preview-x'; touch %s; #\n" "$T/marker-down-container"
     printf 'IMAGE=ag-preview:x\n'
-    printf 'SCENARIO=demo\n'
-    printf 'TOKEN=agb_preview_demo\n'
+    printf 'SCRIPT=start\n'
+    printf 'TOKEN=agb_crafted_state_token\n'
     printf 'PUBLIC_URL=https://preview.invalid:9002\n'
     printf 'CREATED_AT=2026-12-20T00:00:00Z\n'
   } > "$state"
@@ -267,8 +398,8 @@ test_state_backed_docker_fields_are_validated() {
     printf 'BACKEND=19003\n'
     printf 'CONTAINER=ag-preview-y\n'
     printf "IMAGE=ag-preview:y'; touch %s; #\n" "$T/marker-down-image"
-    printf 'SCENARIO=demo\n'
-    printf 'TOKEN=agb_preview_demo\n'
+    printf 'SCRIPT=start\n'
+    printf 'TOKEN=agb_crafted_state_token\n'
     printf 'PUBLIC_URL=https://preview.invalid:9003\n'
     printf 'CREATED_AT=2026-12-20T00:00:00Z\n'
   } > "$state"
@@ -281,8 +412,8 @@ test_state_backed_docker_fields_are_validated() {
 test_token_output_is_not_executed_or_persisted() {
   reset_remote tokeninj
   marker="$T/marker-token"
-  export FAKE_PREVIEW_TOKEN="agb_preview_\$(id>$marker)"
-  if "$PREVIEW" up --pr "$SHA" --name tok --scenario demo \
+  export FAKE_DOCKER_FORCE_TOKEN="agb_crafted_\$(id>$marker)"
+  if "$PREVIEW" up --pr "$SHA" --name tok \
       > "$T/tok.out" 2> "$T/tok.err"; then
     fail "up accepted a token with shell metacharacters"
   fi
@@ -293,14 +424,15 @@ test_token_output_is_not_executed_or_persisted() {
 
 test_normal_up_down_flow() {
   reset_remote normal
-  "$PREVIEW" up --pr "$SHA" --name ok --scenario demo \
+  "$PREVIEW" up --pr "$SHA" --name ok --script start \
     > "$T/normal.out" 2> "$T/normal.err" || { cat "$T/normal.err" >&2; fail "normal up failed"; }
-  grep -qxF 'https://preview.invalid:9000/?token=agb_preview_demo&scenario=demo' "$T/normal.out" \
+  grep -qxF 'https://preview.invalid:9000/?token=agb_preview_token_1' "$T/normal.out" \
     || fail "normal up URL mismatch"
   [ -f "$PREVIEW_ROOT/state/ok.env" ] || fail "normal up did not write state"
   "$PREVIEW" list > "$T/normal-list.out" 2>&1 || fail "normal list failed"
   grep -q 'ok ' "$T/normal-list.out" || fail "normal list omitted preview"
   grep -q 'status=running' "$T/normal-list.out" || fail "normal list omitted status"
+  grep -q 'script=start' "$T/normal-list.out" || fail "normal list omitted script"
   "$PREVIEW" down --name ok >/dev/null 2>&1 || fail "normal down failed"
   [ ! -e "$PREVIEW_ROOT/state/ok.env" ] || fail "normal down left state behind"
 }
@@ -321,10 +453,13 @@ run_test() {
 }
 
 FAILED=0
+run_test test_up_wipes_data_dir_and_runs_script
+run_test test_up_with_named_script
+run_test test_up_script_none_starts_plain_hub
+run_test test_two_ups_get_different_tokens
 run_test test_up_ref_is_not_executed_or_persisted
-run_test test_up_rejects_invalid_scenario
+run_test test_up_rejects_bad_script_before_remote
 run_test test_up_rejects_multiline_name
-run_test test_up_rejects_multiline_scenario
 run_test test_list_does_not_source_state
 run_test test_state_backed_docker_fields_are_validated
 run_test test_token_output_is_not_executed_or_persisted

@@ -215,12 +215,12 @@ func TestM9CreateAgentWithPersonaTemplateAndPreview(t *testing.T) {
 		t.Fatalf("meta status=%d body=%v", status, body)
 	}
 	pd := body["data"].(map[string]any)["promptDefaults"].(map[string]any)
-	for _, key := range []string{"platformIntro", "collaborationWorkflow", "hardRules", "defaultSecretaryPersona", "defaultNiumaPersona", "defaultLeaderTemplateId", "promptVersion"} {
+	for _, key := range []string{"platformIntro", "collaborationWorkflow", "hardRules", "defaultCoSPersona", "defaultNiumaPersona", "defaultLeaderTemplateId", "promptVersion"} {
 		if s, ok := pd[key].(string); !ok || s == "" {
 			t.Fatalf("promptDefaults[%q] missing/empty: %v", key, pd[key])
 		}
 	}
-	for _, old := range []string{"roleLeader", "roleNiuma", "roleSecretary"} {
+	for _, old := range []string{"roleLeader", "roleNiuma", "roleCoS"} {
 		if _, has := pd[old]; has {
 			t.Fatalf("promptDefaults still has retired field %q", old)
 		}

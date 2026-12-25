@@ -47,7 +47,7 @@ export function hubState() {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Cross-test shared state (things only available once, e.g. secretary token)  */
+/* Cross-test shared state (things only available once, e.g. cos token)  */
 /* -------------------------------------------------------------------------- */
 
 export function sharedState() {
@@ -94,7 +94,7 @@ export async function openApp(page, options = {}) {
 export async function openShell(page, options = {}) {
   const hub = options.hub || hubState();
   // The shared hub is expected to be onboarded once; tests that run alone
-  // (single spec file) bootstrap the singleton Secretary + onboarding via the
+  // (single spec file) bootstrap the singleton CoS + onboarding via the
   // real API, exactly like an operator finishing first-run setup.
   if (options.ensureBase !== false) await ensureOnboardingCompleted(hub);
   await openApp(page, { ...options, hub, path: options.path || '/leaders' });
@@ -102,48 +102,53 @@ export async function openShell(page, options = {}) {
   return hub;
 }
 
-/**
- * Makes sure the singleton Secretary is actually running on the current hub
- * process. Agent rows stay "idle" in SQLite across a hub restart even though
- * the old runtime process is gone, so a real restart through the public API is
- * needed before tests that expect Secretary replies (E9 restarts the shared
- * hub earlier in the suite). Idempotent: restarting a live Secretary is safe.
- */
-export async function ensureSecretaryAlive(hub) {
-  const info = await getSecretaryApi(hub);
-  if (!info?.agent?.id) throw new Error('hub has no Secretary to restart');
+/** Wait until the hub's auto-started local execution node has connected. */
+export async function waitForLocalNodeOnline(hub, message = 'local node online') {
   await waitUntilApi(async () => {
     const res = await apiFetch(hub, '/api/v1/nodes');
     const nodes = res.body?.data?.nodes || res.body?.data || [];
     return Array.isArray(nodes) && nodes.some((node) => node.status === 'online');
-  }, { timeout: 20_000, message: 'local node online before restarting Secretary' });
+  }, { timeout: 20_000, message });
+}
+
+/**
+ * Makes sure the singleton CoS is actually running on the current hub
+ * process. Agent rows stay "idle" in SQLite across a hub restart even though
+ * the old runtime process is gone, so a real restart through the public API is
+ * needed before tests that expect CoS replies (E9 restarts the shared
+ * hub earlier in the suite). Idempotent: restarting a live CoS is safe.
+ */
+export async function ensureCoSAlive(hub) {
+  const info = await getCoSApi(hub);
+  if (!info?.agent?.id) throw new Error('hub has no CoS to restart');
+  await waitForLocalNodeOnline(hub, 'local node online before restarting CoS');
   const res = await apiFetch(hub, `/api/v1/agents/${encodeURIComponent(info.agent.id)}/restart`, {
     method: 'POST',
     body: '{}',
   });
   if (res.status !== 200) {
-    throw new Error(`restart secretary failed: HTTP ${res.status} ${JSON.stringify(res.body)}`);
+    throw new Error(`restart cos failed: HTTP ${res.status} ${JSON.stringify(res.body)}`);
   }
   await waitUntilApi(async () => {
-    const next = await getSecretaryApi(hub);
+    const next = await getCoSApi(hub);
     return Boolean(next) && next.agent.status !== 'stopped' && next.agent.status !== 'created';
-  }, { timeout: 15_000, message: 'secretary running after restart' });
-  return getSecretaryApi(hub);
+  }, { timeout: 15_000, message: 'cos running after restart' });
+  return getCoSApi(hub);
 }
 
 /**
  * Idempotently completes the base instance state used by the shared hub:
- * singleton Secretary created+started, onboarding completed, autogit on.
- * Returns the Secretary API info (agent etc.).
+ * singleton CoS created+started, onboarding completed, autogit on.
+ * Returns the CoS API info (agent etc.).
  */
 export async function ensureOnboardingCompleted(hub) {
   const meta = await apiFetch(hub, '/api/v1/meta');
   if (meta.status !== 200) throw new Error(`GET /meta failed: ${JSON.stringify(meta.body)}`);
-  if (meta.body.data?.onboardingCompleted === true) return getSecretaryApi(hub);
-  let secretaryInfo = await getSecretaryApi(hub);
-  if (!secretaryInfo) {
-    await createSecretaryApi(hub, { runtime: 'fake', name: 'E2E 秘书' });
-    secretaryInfo = await getSecretaryApi(hub);
+  if (meta.body.data?.onboardingCompleted === true) return getCoSApi(hub);
+  let cosInfo = await getCoSApi(hub);
+  if (!cosInfo) {
+    await createCoSApi(hub, { runtime: 'fake', name: 'E2E CoS' });
+    cosInfo = await getCoSApi(hub);
   }
   const patched = await apiFetch(hub, '/api/v1/settings', {
     method: 'PATCH',
@@ -156,7 +161,7 @@ export async function ensureOnboardingCompleted(hub) {
     const next = await apiFetch(hub, '/api/v1/meta');
     return next.body.data?.onboardingCompleted === true;
   }, { timeout: 10_000, message: 'onboardingCompleted' });
-  return getSecretaryApi(hub);
+  return getCoSApi(hub);
 }
 
 /** Navigate inside the SPA without re-sending the token. */
@@ -289,11 +294,11 @@ export async function waitForStableSeq(hub, roomId, options = {}) {
 /* -------------------------------------------------------------------------- */
 
 /**
- * Creates the singleton Secretary through the boss API when the instance does
+ * Creates the singleton CoS through the boss API when the instance does
  * not have one yet. Returns its agent / token (token is only returned at
  * creation) / boss room id.
  */
-export async function createSecretaryApi(hub, options = {}) {
+export async function createCoSApi(hub, options = {}) {
   const payload = {
     runtime: options.runtime || 'fake',
     ...(options.name ? { name: options.name } : {}),
@@ -303,7 +308,7 @@ export async function createSecretaryApi(hub, options = {}) {
     ...(options.skills ? { skills: options.skills } : {}),
     ...(options.nodeId ? { nodeId: options.nodeId } : {}),
   };
-  const created = await apiFetch(hub, '/api/v1/secretary', {
+  const created = await apiFetch(hub, '/api/v1/cos', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -316,41 +321,43 @@ export async function createSecretaryApi(hub, options = {}) {
     roomId = created.body.data.roomId || created.body.data.currentRoomId || '';
   } else if (created.status === 409) {
     // Already exists — adopt it (read-only; the token is only shown once).
-    const existing = await apiFetch(hub, '/api/v1/secretary');
+    const existing = await apiFetch(hub, '/api/v1/cos');
     if (existing.status !== 200) {
-      throw new Error(`create secretary conflict then GET failed: ${JSON.stringify(existing.body)}`);
+      throw new Error(`create cos conflict then GET failed: ${JSON.stringify(existing.body)}`);
     }
     agent = existing.body.data.agent;
     roomId = existing.body.data.roomId || existing.body.data.currentRoomId || '';
   } else {
-    throw new Error(`create secretary failed: HTTP ${created.status} ${JSON.stringify(created.body)}`);
+    throw new Error(`create cos failed: HTTP ${created.status} ${JSON.stringify(created.body)}`);
   }
-  if (!agent?.id) throw new Error(`secretary response missing agent: ${JSON.stringify(created.body)}`);
+  if (!agent?.id) throw new Error(`cos response missing agent: ${JSON.stringify(created.body)}`);
   // The raw agent token is returned once at creation; remember it in the
   // per-port harness state so later API/MCP assertions can use the real token.
-  if (token) remember('secretaryToken', token);
-  // POST /secretary only creates; the 06 step explicitly starts it afterwards.
+  if (token) remember('cosToken', token);
+  // POST /cos only creates; the 06 step explicitly starts it afterwards.
+  // A fresh hub rejects start until its local execution node connects.
+  await waitForLocalNodeOnline(hub, 'local node online before starting cos');
   const started = await apiFetch(hub, `/api/v1/agents/${encodeURIComponent(agent.id)}/start`, {
     method: 'POST',
     body: '{}',
   });
   if (started.status !== 200) {
-    throw new Error(`start secretary failed: HTTP ${started.status} ${JSON.stringify(started.body)}`);
+    throw new Error(`start cos failed: HTTP ${started.status} ${JSON.stringify(started.body)}`);
   }
   return { agent, agentId: agent.id, token, roomId, created: created.status === 200 };
 }
 
-/** Raw secretary agent token, only available when this run created the singleton. */
-export function secretaryAgentToken() {
-  return sharedState().secretaryToken || '';
+/** Raw cos agent token, only available when this run created the singleton. */
+export function cosAgentToken() {
+  return sharedState().cosToken || '';
 }
 
-/** GET /api/v1/secretary (null when not created). */
-export async function getSecretaryApi(hub) {
-  const res = await apiFetch(hub, '/api/v1/secretary');
+/** GET /api/v1/cos (null when not created). */
+export async function getCoSApi(hub) {
+  const res = await apiFetch(hub, '/api/v1/cos');
   if (res.status === 404) return null;
   if (res.status !== 200) {
-    throw new Error(`GET /secretary failed: HTTP ${res.status} ${JSON.stringify(res.body)}`);
+    throw new Error(`GET /cos failed: HTTP ${res.status} ${JSON.stringify(res.body)}`);
   }
   return res.body.data;
 }
@@ -382,6 +389,7 @@ export async function createLeaderApi(hub, options = {}) {
   const token = data.token || '';
   const roomId = data.roomId || '';
   if (!agent?.id) throw new Error(`create leader response missing agent: ${JSON.stringify(created.body)}`);
+  await waitForLocalNodeOnline(hub, 'local node online before starting leader');
   const started = await apiFetch(hub, `/api/v1/agents/${encodeURIComponent(agent.id)}/start`, {
     method: 'POST',
     body: '{}',
@@ -491,6 +499,97 @@ export async function waitUntilApi(fn, options = {}) {
     await sleep(options.interval ?? 250);
   }
   throw new Error(`${options.message || 'condition'} not met within ${timeout}ms (last=${JSON.stringify(last)})`);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Fake script log (AG_FAKE_SCRIPT playback records under nodeDataDir)         */
+/* -------------------------------------------------------------------------- */
+
+export const fakeScriptLogName = 'fake-script.log.jsonl';
+export const fakeScriptStateName = 'fake-script-state.json';
+
+export function fakeScriptLogPath(nodeDataDir) {
+  return path.join(nodeDataDir, fakeScriptLogName);
+}
+
+/** Reads the fake script JSONL log; malformed lines become error rows. */
+export function readFakeScriptLog(nodeDataDir) {
+  const file = fakeScriptLogPath(nodeDataDir);
+  if (!fs.existsSync(file)) return [];
+  const rows = [];
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    try {
+      rows.push(JSON.parse(line));
+    } catch {
+      rows.push({ type: 'unreadable', ok: false, error: `log line ${i + 1} is not JSON: ${line}` });
+    }
+  }
+  return rows;
+}
+
+/** One readable line for a failed log row, e.g. `小周 第 2 段第 3 步 task_create：…`. */
+export function formatFakeScriptFailure(row) {
+  const agent = row.agent || row.agentId || '未知 agent';
+  const reason = row.error || row.note || '失败';
+  if (row.type === 'load') return `加载剧本失败：${reason}`;
+  if (row.segment && row.step) {
+    const tool = row.tool ? ` ${row.tool}` : '';
+    return `${agent} 第 ${row.segment} 段第 ${row.step} 步${tool}：${reason}`;
+  }
+  if (row.segment) return `${agent} 第 ${row.segment} 段：${reason}`;
+  return `${agent}：${reason}`;
+}
+
+/** All failed rows from the script log, formatted for a test failure message. */
+export function fakeScriptFailures(nodeDataDir) {
+  return readFakeScriptLog(nodeDataDir)
+    .filter((row) => row && row.ok === false)
+    .map(formatFakeScriptFailure);
+}
+
+/** Throws with every failed script row when the log contains any failure. */
+export function assertNoFakeScriptFailures(nodeDataDir) {
+  const failures = fakeScriptFailures(nodeDataDir);
+  if (failures.length) {
+    throw new Error(`假运行时剧本出错：\n${failures.join('\n')}`);
+  }
+}
+
+function describeFakeScriptLog(rows) {
+  if (!rows.length) return '（没有日志）';
+  return rows.slice(-30).map((row) => {
+    if (row.ok === false) return `  ERROR ${formatFakeScriptFailure(row)}`;
+    const parts = [row.type || '?', row.agent || row.agentId || ''];
+    if (row.segment) parts.push(`第 ${row.segment} 段`);
+    if (row.step) parts.push(`第 ${row.step} 步`);
+    if (row.tool) parts.push(row.tool);
+    if (row.note) parts.push(`(${row.note})`);
+    return `  ${parts.join(' ')}`;
+  }).join('\n');
+}
+
+/**
+ * Polls the fake script log until `predicate(rows)` is truthy. On timeout the
+ * thrown error carries every failed row in the readable format plus a trace.
+ */
+export async function waitForFakeScriptLog(nodeDataDir, predicate, options = {}) {
+  const timeout = options.timeout ?? 20_000;
+  const deadline = Date.now() + timeout;
+  let rows = [];
+  while (Date.now() < deadline) {
+    rows = readFakeScriptLog(nodeDataDir);
+    if (predicate(rows)) return rows;
+    await sleep(options.interval ?? 150);
+  }
+  const failures = rows.filter((row) => row.ok === false).map(formatFakeScriptFailure);
+  throw new Error(
+    `${options.message || '假运行时剧本日志条件'} 未在 ${timeout}ms 内满足\n` +
+    (failures.length ? `出错：\n${failures.join('\n')}\n` : '') +
+    `日志：\n${describeFakeScriptLog(rows)}`,
+  );
 }
 
 /* -------------------------------------------------------------------------- */

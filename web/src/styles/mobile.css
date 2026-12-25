@@ -960,7 +960,7 @@
 }
 
 @media (max-width: 720px) {
-  .requirement-card .requirement-title { font-size: 16px; }
+  .issue-card .issue-title { font-size: 16px; }
 }
 
 @media (max-width: 720px) {

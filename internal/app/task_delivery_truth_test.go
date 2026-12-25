@@ -75,17 +75,17 @@ func truthSetupProjectReq(t *testing.T, env *appEnv, leaderID, reqTitle string) 
 		t.Fatalf("project_create: %v", toolErr)
 	}
 	projectID = truthMap(t, proj)["id"].(string)
-	req, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
+	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
 		"projectId": projectID, "title": reqTitle,
 	})
 	if toolErr != nil {
-		t.Fatalf("requirement_create: %v", toolErr)
+		t.Fatalf("issue_create: %v", toolErr)
 	}
 	return projectID, truthMap(t, req)["id"].(string)
 }
 
 // TestTaskAssignRejectsNonRunnableTargetsAndMarksRunnableInProgress covers H2
-// requirement 1: non-runnable/missing targets are rejected with an explicit
+// issue 1: non-runnable/missing targets are rejected with an explicit
 // error + hint + task.assign.rejected audit and zero state change; runnable
 // targets (starting/idle/running/stalled) auto-move the task to in_progress;
 // clearing the owner returns an in_progress task to backlog; no agent is
@@ -137,7 +137,7 @@ func TestTaskAssignRejectsNonRunnableTargetsAndMarksRunnableInProgress(t *testin
 	}
 	for _, tc := range rejects {
 		t.Run("reject-"+tc.name, func(t *testing.T) {
-			taskOut, toolErr := env.callTool(leaderID, "task_create", map[string]any{"requirementId": reqID, "title": "t-" + tc.name})
+			taskOut, toolErr := env.callTool(leaderID, "task_create", map[string]any{"issueId": reqID, "title": "t-" + tc.name})
 			if toolErr != nil {
 				t.Fatalf("task_create: %v", toolErr)
 			}
@@ -182,7 +182,7 @@ func TestTaskAssignRejectsNonRunnableTargetsAndMarksRunnableInProgress(t *testin
 				t.Fatalf("task.assign.rejected audits = %d, want 1: %v", len(audits), audits)
 			}
 			a := audits[0]
-			if a["_actor"] != leaderID || a["requirementId"] != reqID || a["taskId"] != taskID || a["ownerAgentId"] != tc.owner ||
+			if a["_actor"] != leaderID || a["issueId"] != reqID || a["taskId"] != taskID || a["ownerAgentId"] != tc.owner ||
 				a["ownerStatus"] != tc.wantStatus || a["errorCode"] != tc.wantCode || a["source"] != "task_assign" ||
 				a["runnable"] != false || a["assigned"] != false || a["autoRestart"] != false || a["autoReassign"] != false {
 				t.Fatalf("rejection audit = %#v", a)
@@ -197,7 +197,7 @@ func TestTaskAssignRejectsNonRunnableTargetsAndMarksRunnableInProgress(t *testin
 	t.Run("task_create-explicit-owner", func(t *testing.T) {
 		beforeTasks, _ := env.store.ListTasks(ctx, reqID)
 		_, toolErr := env.callTool(leaderID, "task_create", map[string]any{
-			"requirementId": reqID, "title": "assigned at create", "ownerAgentId": stoppedID,
+			"issueId": reqID, "title": "assigned at create", "ownerAgentId": stoppedID,
 		})
 		if toolErr == nil || toolErr.Code != shared.CodeConflict {
 			t.Fatalf("task_create explicit stopped owner: want CONFLICT, got %v", toolErr)
@@ -212,7 +212,7 @@ func TestTaskAssignRejectsNonRunnableTargetsAndMarksRunnableInProgress(t *testin
 		}
 	})
 	t.Run("task_update-owner", func(t *testing.T) {
-		taskOut, _ := env.callTool(leaderID, "task_create", map[string]any{"requirementId": reqID, "title": "update owner bypass"})
+		taskOut, _ := env.callTool(leaderID, "task_create", map[string]any{"issueId": reqID, "title": "update owner bypass"})
 		taskID := truthMap(t, taskOut)["id"].(string)
 		_, toolErr := env.callTool(leaderID, "task_update", map[string]any{"taskId": taskID, "ownerAgentId": stoppedID})
 		if toolErr == nil || toolErr.Code != shared.CodeConflict {
@@ -235,7 +235,7 @@ func TestTaskAssignRejectsNonRunnableTargetsAndMarksRunnableInProgress(t *testin
 			if err := env.store.UpdateAgentStatus(ctx, worker, status, "sess-"+status, nowString()); err != nil {
 				t.Fatalf("set worker %s: %v", status, err)
 			}
-			taskOut, _ := env.callTool(leaderID, "task_create", map[string]any{"requirementId": reqID, "title": "work " + status})
+			taskOut, _ := env.callTool(leaderID, "task_create", map[string]any{"issueId": reqID, "title": "work " + status})
 			taskID := truthMap(t, taskOut)["id"].(string)
 			assigned, toolErr := env.callTool(leaderID, "task_assign", map[string]any{"taskId": taskID, "ownerAgentId": worker})
 			if toolErr != nil {
@@ -265,20 +265,20 @@ func TestTaskAssignRejectsNonRunnableTargetsAndMarksRunnableInProgress(t *testin
 	}
 
 	// inFlight stays "has an in_progress task": assignment set it.
-	reqRead, toolErr := env.callToolFull(leaderID, "requirement_read", map[string]any{"requirementId": reqID})
+	reqRead, toolErr := env.callToolFull(leaderID, "issue_read", map[string]any{"issueId": reqID})
 	if toolErr != nil {
-		t.Fatalf("requirement_read: %v", toolErr)
+		t.Fatalf("issue_read: %v", toolErr)
 	}
-	reqMap := truthMap(t, truthMap(t, reqRead)["requirement"])
+	reqMap := truthMap(t, truthMap(t, reqRead)["issue"])
 	if reqMap["inFlight"] != true || reqMap["inFlightTaskCount"] == float64(0) {
-		t.Fatalf("requirement inFlight after assignments = %#v", reqMap)
+		t.Fatalf("issue inFlight after assignments = %#v", reqMap)
 	}
 
 	// No auto-start happened; explicit start then assign works.
 	if got := env.rt.spawnCountFor(stoppedID); got != spawnBefore {
 		t.Fatalf("agent was auto-restarted: spawn count %d -> %d", spawnBefore, got)
 	}
-	retryTask, _ := env.callTool(leaderID, "task_create", map[string]any{"requirementId": reqID, "title": "retry after start"})
+	retryTask, _ := env.callTool(leaderID, "task_create", map[string]any{"issueId": reqID, "title": "retry after start"})
 	retryID := truthMap(t, retryTask)["id"].(string)
 	if _, err := env.app.StartAgent(ctx, stoppedID); err != nil {
 		t.Fatalf("explicit StartAgent(stopped): %v", err)
@@ -296,7 +296,7 @@ func TestTaskAssignRejectsNonRunnableTargetsAndMarksRunnableInProgress(t *testin
 
 	// Clearing the owner: an in_progress task returns to backlog (honest: nobody is working).
 	_, clearReq := truthSetupProjectReq(t, env, leaderID, "assign-clear")
-	clearOut, _ := env.callTool(leaderID, "task_create", map[string]any{"requirementId": clearReq, "title": "clear owner"})
+	clearOut, _ := env.callTool(leaderID, "task_create", map[string]any{"issueId": clearReq, "title": "clear owner"})
 	clearID := truthMap(t, clearOut)["id"].(string)
 	worker, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "Clear Worker"})
 	if _, toolErr := env.callTool(leaderID, "task_assign", map[string]any{"taskId": clearID, "ownerAgentId": worker}); toolErr != nil {
@@ -318,9 +318,9 @@ func TestTaskAssignRejectsNonRunnableTargetsAndMarksRunnableInProgress(t *testin
 	if last["fromStatus"] != shared.TaskInProgress || last["toStatus"] != shared.TaskBacklog || last["autoBacklog"] != true || last["ownerAgentId"] != "" {
 		t.Fatalf("clear task.assign audit = %#v", last)
 	}
-	clearReqRead, _ := env.callToolFull(leaderID, "requirement_read", map[string]any{"requirementId": clearReq})
-	if truthMap(t, truthMap(t, clearReqRead)["requirement"])["inFlight"] != false {
-		t.Fatalf("requirement remained inFlight after owner cleared")
+	clearReqRead, _ := env.callToolFull(leaderID, "issue_read", map[string]any{"issueId": clearReq})
+	if truthMap(t, truthMap(t, clearReqRead)["issue"])["inFlight"] != false {
+		t.Fatalf("issue remained inFlight after owner cleared")
 	}
 }
 
@@ -501,7 +501,7 @@ func TestOfficeMessageToStoppedNiumaFailureVisibleToLeader(t *testing.T) {
 			if tc.canStart {
 				before := env.rt.spawnCountFor(fastID)
 				if _, err := env.app.StartAgent(ctx, fastID); err != nil {
-					t.Fatalf("leader/secretary explicit start of %s: %v", tc.status, err)
+					t.Fatalf("leader/cos explicit start of %s: %v", tc.status, err)
 				}
 				if got := env.rt.spawnCountFor(fastID); got != before+1 {
 					t.Fatalf("explicit start spawn count = %d, want %d", got, before+1)
@@ -528,7 +528,7 @@ func TestOfficeMessageToStoppedNiumaFailureVisibleToLeader(t *testing.T) {
 	}
 }
 
-// TestTaskTruthFlagsExposeStaleUnownedAndDeliveredBacklog covers H2 requirement
+// TestTaskTruthFlagsExposeStaleUnownedAndDeliveredBacklog covers H2 issue
 // 3 read model: stale in_progress, unowned, and delivered-still-backlog flags
 // are queryable via task reads; inFlight stays "has in_progress".
 func TestTaskTruthFlagsExposeStaleUnownedAndDeliveredBacklog(t *testing.T) {
@@ -545,7 +545,7 @@ func TestTaskTruthFlagsExposeStaleUnownedAndDeliveredBacklog(t *testing.T) {
 	}
 	_, reqID := truthSetupProjectReq(t, env, leaderID, "flags-open")
 	seed := func(title, req, owner, status string) string {
-		out, toolErr := env.callTool(leaderID, "task_create", map[string]any{"requirementId": req, "title": title})
+		out, toolErr := env.callTool(leaderID, "task_create", map[string]any{"issueId": req, "title": title})
 		if toolErr != nil {
 			t.Fatalf("task_create %s: %v", title, toolErr)
 		}
@@ -566,12 +566,12 @@ func TestTaskTruthFlagsExposeStaleUnownedAndDeliveredBacklog(t *testing.T) {
 	tUnownedBacklog := seed("unowned backlog", reqID, "", shared.TaskBacklog)
 	tDone := seed("done", reqID, healthyWorker, shared.TaskDone)
 
-	read, toolErr := env.callToolFull(leaderID, "requirement_read", map[string]any{"requirementId": reqID})
+	read, toolErr := env.callToolFull(leaderID, "issue_read", map[string]any{"issueId": reqID})
 	if toolErr != nil {
-		t.Fatalf("requirement_read: %v", toolErr)
+		t.Fatalf("issue_read: %v", toolErr)
 	}
 	readMap := truthMap(t, read)
-	reqMap := truthMap(t, readMap["requirement"])
+	reqMap := truthMap(t, readMap["issue"])
 	if reqMap["inFlight"] != true || reqMap["inFlightTaskCount"] != float64(4) {
 		t.Fatalf("inFlight projection changed: %#v", reqMap)
 	}
@@ -612,7 +612,7 @@ func TestTaskTruthFlagsExposeStaleUnownedAndDeliveredBacklog(t *testing.T) {
 	if m := truthMap(t, taskRead); m["stale"] != true || m["ownerAgentStatus"] != shared.AgentStopped || !truthHasReason(m, "owner_not_runnable") {
 		t.Fatalf("task_read flags = %#v", m)
 	}
-	listOut, toolErr := env.callToolFull(leaderID, "task_list", map[string]any{"requirementId": reqID})
+	listOut, toolErr := env.callToolFull(leaderID, "task_list", map[string]any{"issueId": reqID})
 	if toolErr != nil {
 		t.Fatalf("task_list: %v", toolErr)
 	}
@@ -639,19 +639,19 @@ func TestTaskTruthFlagsExposeStaleUnownedAndDeliveredBacklog(t *testing.T) {
 		}
 	}
 
-	// accepting requirement: delivered work still backlog is flagged, inFlight false.
+	// accepting issue: delivered work still backlog is flagged, inFlight false.
 	_, reqAccepting := truthSetupProjectReq(t, env, leaderID, "flags-accepting")
-	if err := env.store.SetRequirementStatus(ctx, reqAccepting, shared.RequirementAccepting, "", nowString()); err != nil {
+	if err := env.store.SetIssueStatus(ctx, reqAccepting, shared.IssueAccepting, "", nowString()); err != nil {
 		t.Fatalf("set accepting: %v", err)
 	}
 	tAwaiting := seed("delivered still backlog", reqAccepting, healthyWorker, shared.TaskBacklog)
 	tAcceptingBacklog := seed("plain backlog", reqAccepting, "", shared.TaskBacklog)
-	detail, err := env.app.BossRequirementDetail(ctx, reqAccepting)
+	detail, err := env.app.BossIssueDetail(ctx, reqAccepting)
 	if err != nil {
-		t.Fatalf("BossRequirementDetail accepting: %v", err)
+		t.Fatalf("BossIssueDetail accepting: %v", err)
 	}
-	if detail.Requirement.InFlight || detail.Requirement.InFlightTaskCount != 0 {
-		t.Fatalf("accepting req inFlight = %v count=%d, want false/0", detail.Requirement.InFlight, detail.Requirement.InFlightTaskCount)
+	if detail.Issue.InFlight || detail.Issue.InFlightTaskCount != 0 {
+		t.Fatalf("accepting req inFlight = %v count=%d, want false/0", detail.Issue.InFlight, detail.Issue.InFlightTaskCount)
 	}
 	byID := map[string]shared.Task{}
 	for _, task := range detail.Tasks {
@@ -667,9 +667,9 @@ func TestTaskTruthFlagsExposeStaleUnownedAndDeliveredBacklog(t *testing.T) {
 		t.Fatalf("plain accepting backlog flags = %+v", m)
 	}
 
-	// accepted requirement with open task (legacy): stale requirement_closed_with_open_task.
+	// accepted issue with open task (legacy): stale issue_closed_with_open_task.
 	_, reqAccepted := truthSetupProjectReq(t, env, leaderID, "flags-accepted")
-	if err := env.store.SetRequirementStatus(ctx, reqAccepted, shared.RequirementAccepted, nowString(), nowString()); err != nil {
+	if err := env.store.SetIssueStatus(ctx, reqAccepted, shared.IssueAccepted, nowString(), nowString()); err != nil {
 		t.Fatalf("set accepted: %v", err)
 	}
 	tLegacyOpen := seed("legacy open under accepted", reqAccepted, healthyWorker, shared.TaskInProgress)
@@ -682,7 +682,7 @@ func TestTaskTruthFlagsExposeStaleUnownedAndDeliveredBacklog(t *testing.T) {
 	for _, task := range acceptedTasks {
 		accByID[task.ID] = task
 	}
-	if m := accByID[tLegacyOpen]; !m.Stale || len(m.StaleReasons) != 1 || m.StaleReasons[0] != "requirement_closed_with_open_task" {
+	if m := accByID[tLegacyOpen]; !m.Stale || len(m.StaleReasons) != 1 || m.StaleReasons[0] != "issue_closed_with_open_task" {
 		t.Fatalf("legacy accepted open flags = %+v", m)
 	}
 	if m := accByID[tLegacyDone]; m.Stale || len(m.StaleReasons) != 0 {
@@ -717,11 +717,11 @@ func TestTaskTruthFlagsExposeStaleUnownedAndDeliveredBacklog(t *testing.T) {
 	}
 }
 
-// TestAcceptanceAndCancelConvergeLinkedTasks covers requirement 3 cascade:
+// TestAcceptanceAndCancelConvergeLinkedTasks covers issue 3 cascade:
 // acceptance approval converges open linked tasks to done; rejection leaves
-// them (rework); requirement cancellation (Boss cancel and requirement_update)
+// them (rework); issue cancellation (Boss cancel and issue_update)
 // converges them to cancelled. Every transition writes task.status audit rows
-// (detail.auto=true) plus a requirement.tasks.converged summary.
+// (detail.auto=true) plus an issue.tasks.converged summary.
 func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
@@ -731,7 +731,7 @@ func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 	}
 	_, reqID := truthSetupProjectReq(t, env, leaderID, "converge-accept")
 	newTask := func(req, title string) string {
-		out, toolErr := env.callTool(leaderID, "task_create", map[string]any{"requirementId": req, "title": title})
+		out, toolErr := env.callTool(leaderID, "task_create", map[string]any{"issueId": req, "title": title})
 		if toolErr != nil {
 			t.Fatalf("task_create %s: %v", title, toolErr)
 		}
@@ -752,7 +752,7 @@ func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 	setTaskStatus(doneTask, shared.TaskDone)
 	setTaskStatus(cancelledTask, shared.TaskCancelled)
 
-	accOut, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{"requirementId": reqID, "summary": "delivered"})
+	accOut, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{"issueId": reqID, "summary": "delivered"})
 	if toolErr != nil {
 		t.Fatalf("acceptance_submit: %v", toolErr)
 	}
@@ -763,9 +763,9 @@ func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("approve acceptance: %v", err)
 	}
-	storedReq, _, _ := env.store.GetRequirement(ctx, reqID)
-	if storedReq.Status != shared.RequirementAccepted {
-		t.Fatalf("requirement after approval = %s, want accepted", storedReq.Status)
+	storedReq, _, _ := env.store.GetIssue(ctx, reqID)
+	if storedReq.Status != shared.IssueAccepted {
+		t.Fatalf("issue after approval = %s, want accepted", storedReq.Status)
 	}
 	for _, id := range []string{backlog, inProgress, blocked} {
 		task, _, _ := env.store.GetTask(ctx, id)
@@ -778,7 +778,7 @@ func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 		}
 		a := audits[0]
 		if a["_actor"] != shared.BossMemberID || a["status"] != shared.TaskDone || a["auto"] != true || a["source"] != "acceptance" ||
-			a["requirementId"] != reqID || a["requirementStatus"] != shared.RequirementAccepted || a["fromStatus"] == shared.TaskDone {
+			a["issueId"] != reqID || a["issueStatus"] != shared.IssueAccepted || a["fromStatus"] == shared.TaskDone {
 			t.Fatalf("converge audit for %s = %#v", id, a)
 		}
 	}
@@ -791,24 +791,24 @@ func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 	if got := truthAuditDetails(t, env, "task.status", doneTask); len(got) != 0 {
 		t.Fatalf("terminal done task got task.status audit: %v", got)
 	}
-	summary := truthAuditDetails(t, env, "requirement.tasks.converged", reqID)
+	summary := truthAuditDetails(t, env, "issue.tasks.converged", reqID)
 	if len(summary) != 1 || summary[0]["_actor"] != shared.BossMemberID || summary[0]["source"] != "acceptance" ||
-		summary[0]["auto"] != true || summary[0]["requirementStatus"] != shared.RequirementAccepted || summary[0]["changedCount"] != float64(3) {
+		summary[0]["auto"] != true || summary[0]["issueStatus"] != shared.IssueAccepted || summary[0]["changedCount"] != float64(3) {
 		t.Fatalf("converged summary audit = %#v", summary)
 	}
-	reqDetail, err := env.app.BossRequirementDetail(ctx, reqID)
+	reqDetail, err := env.app.BossIssueDetail(ctx, reqID)
 	if err != nil {
-		t.Fatalf("BossRequirementDetail: %v", err)
+		t.Fatalf("BossIssueDetail: %v", err)
 	}
-	if reqDetail.Requirement.InFlight || reqDetail.Requirement.InFlightTaskCount != 0 {
-		t.Fatalf("accepted requirement still inFlight: %+v", reqDetail.Requirement)
+	if reqDetail.Issue.InFlight || reqDetail.Issue.InFlightTaskCount != 0 {
+		t.Fatalf("accepted issue still inFlight: %+v", reqDetail.Issue)
 	}
 
 	// Rejection reopens for rework and must NOT converge tasks.
 	_, reqReject := truthSetupProjectReq(t, env, leaderID, "converge-reject")
 	rejectTask := newTask(reqReject, "still working")
 	setTaskStatus(rejectTask, shared.TaskInProgress)
-	rejAcc, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{"requirementId": reqReject, "summary": "try"})
+	rejAcc, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{"issueId": reqReject, "summary": "try"})
 	if toolErr != nil {
 		t.Fatalf("acceptance_submit reject: %v", toolErr)
 	}
@@ -819,8 +819,8 @@ func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("reject acceptance: %v", err)
 	}
-	if got, _, _ := env.store.GetRequirement(ctx, reqReject); got.Status != shared.RequirementOpen {
-		t.Fatalf("rejected requirement status = %s, want open", got.Status)
+	if got, _, _ := env.store.GetIssue(ctx, reqReject); got.Status != shared.IssueOpen {
+		t.Fatalf("rejected issue status = %s, want open", got.Status)
 	}
 	if got, _, _ := env.store.GetTask(ctx, rejectTask); got.Status != shared.TaskInProgress {
 		t.Fatalf("rejected acceptance changed task: %s, want in_progress", got.Status)
@@ -828,7 +828,7 @@ func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 	if got := truthAuditDetails(t, env, "task.status", rejectTask); len(got) != 0 {
 		t.Fatalf("rejection wrote task.status audits: %v", got)
 	}
-	if got := truthAuditDetails(t, env, "requirement.tasks.converged", reqReject); len(got) != 0 {
+	if got := truthAuditDetails(t, env, "issue.tasks.converged", reqReject); len(got) != 0 {
 		t.Fatalf("rejection wrote converged summary: %v", got)
 	}
 
@@ -837,11 +837,11 @@ func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 	cancelBacklog := newTask(reqCancel, "cancel backlog")
 	cancelInProgress := newTask(reqCancel, "cancel in-progress")
 	setTaskStatus(cancelInProgress, shared.TaskInProgress)
-	cancelled, err := env.app.BossCancelRequirement(ctx, reqCancel, "no longer needed")
+	cancelled, err := env.app.BossCancelIssue(ctx, reqCancel, "no longer needed")
 	if err != nil {
-		t.Fatalf("BossCancelRequirement: %v", err)
+		t.Fatalf("BossCancelIssue: %v", err)
 	}
-	if cancelled.Status != shared.RequirementCancelled || cancelled.InFlight {
+	if cancelled.Status != shared.IssueCancelled || cancelled.InFlight {
 		t.Fatalf("cancel result = %+v", cancelled)
 	}
 	for _, id := range []string{cancelBacklog, cancelInProgress} {
@@ -850,39 +850,39 @@ func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 		}
 		audits := truthAuditDetails(t, env, "task.status", id)
 		if len(audits) != 1 || audits[0]["_actor"] != shared.BossMemberID || audits[0]["status"] != shared.TaskCancelled ||
-			audits[0]["auto"] != true || audits[0]["source"] != "cancel" || audits[0]["requirementStatus"] != shared.RequirementCancelled {
+			audits[0]["auto"] != true || audits[0]["source"] != "cancel" || audits[0]["issueStatus"] != shared.IssueCancelled {
 			t.Fatalf("cancel converge audit %s = %#v", id, audits)
 		}
 	}
 	if got := truthAuditDetails(t, env, "task.status", cancelBacklog); len(got) != 1 || got[0]["fromStatus"] != shared.TaskBacklog {
 		t.Fatalf("backlog cancel audit = %#v", got)
 	}
-	if got := truthAuditDetails(t, env, "requirement.tasks.converged", reqCancel); len(got) != 1 || got[0]["source"] != "cancel" || got[0]["changedCount"] != float64(2) {
+	if got := truthAuditDetails(t, env, "issue.tasks.converged", reqCancel); len(got) != 1 || got[0]["source"] != "cancel" || got[0]["changedCount"] != float64(2) {
 		t.Fatalf("cancel converged summary = %#v", got)
 	}
-	cancelAudits := truthAuditDetails(t, env, "requirement.cancel", reqCancel)
+	cancelAudits := truthAuditDetails(t, env, "issue.cancel", reqCancel)
 	if len(cancelAudits) != 1 || cancelAudits[0]["_actor"] != shared.BossMemberID || cancelAudits[0]["reason"] != "no longer needed" {
-		t.Fatalf("requirement.cancel audit = %#v", cancelAudits)
+		t.Fatalf("issue.cancel audit = %#v", cancelAudits)
 	}
 
-	// requirement_update status=cancelled also converges linked tasks.
+	// issue_update status=cancelled also converges linked tasks.
 	_, reqUpdate := truthSetupProjectReq(t, env, leaderID, "converge-update")
 	updateTask := newTask(reqUpdate, "updated cancel")
 	setTaskStatus(updateTask, shared.TaskInProgress)
-	if _, toolErr := env.callTool(leaderID, "requirement_update", map[string]any{
-		"requirementId": reqUpdate, "status": shared.RequirementCancelled,
+	if _, toolErr := env.callTool(leaderID, "issue_update", map[string]any{
+		"issueId": reqUpdate, "status": shared.IssueCancelled,
 	}); toolErr != nil {
-		t.Fatalf("requirement_update cancelled: %v", toolErr)
+		t.Fatalf("issue_update cancelled: %v", toolErr)
 	}
 	if got, _, _ := env.store.GetTask(ctx, updateTask); got.Status != shared.TaskCancelled {
-		t.Fatalf("requirement_update cancelled task = %s, want cancelled", got.Status)
+		t.Fatalf("issue_update cancelled task = %s, want cancelled", got.Status)
 	}
 	upAudits := truthAuditDetails(t, env, "task.status", updateTask)
-	if len(upAudits) != 1 || upAudits[0]["_actor"] != leaderID || upAudits[0]["auto"] != true || upAudits[0]["source"] != "requirement_update" {
-		t.Fatalf("requirement_update converge audit = %#v", upAudits)
+	if len(upAudits) != 1 || upAudits[0]["_actor"] != leaderID || upAudits[0]["auto"] != true || upAudits[0]["source"] != "issue_update" {
+		t.Fatalf("issue_update converge audit = %#v", upAudits)
 	}
-	if got := truthAuditDetails(t, env, "requirement.tasks.converged", reqUpdate); len(got) != 1 || got[0]["source"] != "requirement_update" {
-		t.Fatalf("requirement_update converged summary = %#v", got)
+	if got := truthAuditDetails(t, env, "issue.tasks.converged", reqUpdate); len(got) != 1 || got[0]["source"] != "issue_update" {
+		t.Fatalf("issue_update converged summary = %#v", got)
 	}
 }
 
@@ -904,7 +904,7 @@ func TestBossReconcileLegacyStaleTasksAudited(t *testing.T) {
 	}
 	_, reqLegacy := truthSetupProjectReq(t, env, leaderID, "legacy-accepted")
 	seed := func(title, req, owner, status string) string {
-		out, toolErr := env.callTool(leaderID, "task_create", map[string]any{"requirementId": req, "title": title})
+		out, toolErr := env.callTool(leaderID, "task_create", map[string]any{"issueId": req, "title": title})
 		if toolErr != nil {
 			t.Fatalf("task_create %s: %v", title, toolErr)
 		}
@@ -920,31 +920,31 @@ func TestBossReconcileLegacyStaleTasksAudited(t *testing.T) {
 	}
 	legacyBacklog := seed("legacy backlog", reqLegacy, healthyWorker, shared.TaskBacklog)
 	legacyProgress := seed("legacy in-progress", reqLegacy, healthyWorker, shared.TaskInProgress)
-	if err := env.store.SetRequirementStatus(ctx, reqLegacy, shared.RequirementAccepted, nowString(), nowString()); err != nil {
+	if err := env.store.SetIssueStatus(ctx, reqLegacy, shared.IssueAccepted, nowString(), nowString()); err != nil {
 		t.Fatalf("legacy accepted status: %v", err)
 	}
-	before, err := env.app.BossRequirementDetail(ctx, reqLegacy)
+	before, err := env.app.BossIssueDetail(ctx, reqLegacy)
 	if err != nil {
-		t.Fatalf("BossRequirementDetail before: %v", err)
+		t.Fatalf("BossIssueDetail before: %v", err)
 	}
-	if !before.Requirement.InFlight || before.Requirement.InFlightTaskCount != 1 {
-		t.Fatalf("legacy accepted inFlight = %v count=%d, want true/1", before.Requirement.InFlight, before.Requirement.InFlightTaskCount)
+	if !before.Issue.InFlight || before.Issue.InFlightTaskCount != 1 {
+		t.Fatalf("legacy accepted inFlight = %v count=%d, want true/1", before.Issue.InFlight, before.Issue.InFlightTaskCount)
 	}
 	for _, task := range before.Tasks {
-		if !task.Stale || len(task.StaleReasons) != 1 || task.StaleReasons[0] != "requirement_closed_with_open_task" {
+		if !task.Stale || len(task.StaleReasons) != 1 || task.StaleReasons[0] != "issue_closed_with_open_task" {
 			t.Fatalf("legacy task %s flags = %+v", task.ID, task)
 		}
 	}
 
 	// dryRun plans the changes without writing statuses or audits.
-	dry, err := env.app.BossReconcileRequirementTasks(ctx, reqLegacy, shared.TaskReconcileInput{Reason: "legacy cleanup plan", DryRun: true})
+	dry, err := env.app.BossReconcileIssueTasks(ctx, reqLegacy, shared.TaskReconcileInput{Reason: "legacy cleanup plan", DryRun: true})
 	if err != nil {
 		t.Fatalf("reconcile dryRun: %v", err)
 	}
 	if !dry.DryRun || len(dry.Changed) != 2 {
 		t.Fatalf("dryRun result = %+v", dry)
 	}
-	if got := truthAuditDetails(t, env, "requirement.tasks.reconcile", reqLegacy); len(got) != 0 {
+	if got := truthAuditDetails(t, env, "issue.tasks.reconcile", reqLegacy); len(got) != 0 {
 		t.Fatalf("dryRun wrote reconcile audit: %v", got)
 	}
 	if got, _, _ := env.store.GetTask(ctx, legacyBacklog); got.Status != shared.TaskBacklog {
@@ -955,7 +955,7 @@ func TestBossReconcileLegacyStaleTasksAudited(t *testing.T) {
 	}
 
 	// Empty reason is rejected for a non-dry-run explicit reconcile.
-	if _, err := env.app.BossReconcileRequirementTasks(ctx, reqLegacy, shared.TaskReconcileInput{}); err == nil {
+	if _, err := env.app.BossReconcileIssueTasks(ctx, reqLegacy, shared.TaskReconcileInput{}); err == nil {
 		t.Fatalf("reconcile without reason: want error")
 	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeBadArg {
 		t.Fatalf("reconcile without reason error = %v, want BAD_ARG", err)
@@ -963,16 +963,16 @@ func TestBossReconcileLegacyStaleTasksAudited(t *testing.T) {
 	if got, _, _ := env.store.GetTask(ctx, legacyBacklog); got.Status != shared.TaskBacklog {
 		t.Fatalf("rejected reconcile changed task: %s", got.Status)
 	}
-	if got := truthAuditDetails(t, env, "requirement.tasks.reconcile", reqLegacy); len(got) != 0 {
+	if got := truthAuditDetails(t, env, "issue.tasks.reconcile", reqLegacy); len(got) != 0 {
 		t.Fatalf("rejected reconcile wrote audit: %v", got)
 	}
 
 	// Explicit reconcile: backlog/in_progress -> done, audited per task + summary.
-	res, err := env.app.BossReconcileRequirementTasks(ctx, reqLegacy, shared.TaskReconcileInput{Reason: "cleanup accepted legacy tasks"})
+	res, err := env.app.BossReconcileIssueTasks(ctx, reqLegacy, shared.TaskReconcileInput{Reason: "cleanup accepted legacy tasks"})
 	if err != nil {
 		t.Fatalf("reconcile: %v", err)
 	}
-	if res.DryRun || len(res.Changed) != 2 || res.Requirement.InFlight || res.Requirement.InFlightTaskCount != 0 {
+	if res.DryRun || len(res.Changed) != 2 || res.Issue.InFlight || res.Issue.InFlightTaskCount != 0 {
 		t.Fatalf("reconcile result = %+v", res)
 	}
 	for _, id := range []string{legacyBacklog, legacyProgress} {
@@ -981,25 +981,25 @@ func TestBossReconcileLegacyStaleTasksAudited(t *testing.T) {
 		}
 		audits := truthAuditDetails(t, env, "task.status", id)
 		if len(audits) != 1 || audits[0]["_actor"] != shared.BossMemberID || audits[0]["status"] != shared.TaskDone ||
-			audits[0]["auto"] != true || audits[0]["source"] != "reconcile" || audits[0]["requirementId"] != reqLegacy {
+			audits[0]["auto"] != true || audits[0]["source"] != "reconcile" || audits[0]["issueId"] != reqLegacy {
 			t.Fatalf("reconcile task.status audit %s = %#v", id, audits)
 		}
 	}
-	summaries := truthAuditDetails(t, env, "requirement.tasks.reconcile", reqLegacy)
+	summaries := truthAuditDetails(t, env, "issue.tasks.reconcile", reqLegacy)
 	if len(summaries) != 1 {
 		t.Fatalf("reconcile audits = %d, want 1: %#v", len(summaries), summaries)
 	}
 	sum := summaries[0]
 	if sum["_actor"] != shared.BossMemberID || sum["reason"] != "cleanup accepted legacy tasks" || sum["changedCount"] != float64(2) ||
-		sum["requirementStatus"] != shared.RequirementAccepted || sum["autoRestart"] != false || sum["autoReassign"] != false {
+		sum["issueStatus"] != shared.IssueAccepted || sum["autoRestart"] != false || sum["autoReassign"] != false {
 		t.Fatalf("reconcile audit = %#v", sum)
 	}
 	if changes, _ := sum["changes"].([]any); len(changes) != 2 {
 		t.Fatalf("reconcile audit changes = %#v", sum["changes"])
 	}
-	after, err := env.app.BossRequirementDetail(ctx, reqLegacy)
+	after, err := env.app.BossIssueDetail(ctx, reqLegacy)
 	if err != nil {
-		t.Fatalf("BossRequirementDetail after: %v", err)
+		t.Fatalf("BossIssueDetail after: %v", err)
 	}
 	for _, task := range after.Tasks {
 		if task.Stale || len(task.StaleReasons) != 0 {
@@ -1007,21 +1007,21 @@ func TestBossReconcileLegacyStaleTasksAudited(t *testing.T) {
 		}
 	}
 	// Second explicit call is still audited even with zero changes.
-	again, err := env.app.BossReconcileRequirementTasks(ctx, reqLegacy, shared.TaskReconcileInput{Reason: "verify idempotent cleanup"})
+	again, err := env.app.BossReconcileIssueTasks(ctx, reqLegacy, shared.TaskReconcileInput{Reason: "verify idempotent cleanup"})
 	if err != nil || len(again.Changed) != 0 {
 		t.Fatalf("second reconcile = %+v err=%v", again, err)
 	}
-	if got := truthAuditDetails(t, env, "requirement.tasks.reconcile", reqLegacy); len(got) != 2 {
+	if got := truthAuditDetails(t, env, "issue.tasks.reconcile", reqLegacy); len(got) != 2 {
 		t.Fatalf("second reconcile audits = %d, want 2", len(got))
 	}
 
-	// Cancelled legacy requirement converges open tasks to cancelled.
+	// Cancelled legacy issue converges open tasks to cancelled.
 	_, reqCancelled := truthSetupProjectReq(t, env, leaderID, "legacy-cancelled")
 	cancelledTask := seed("legacy cancel", reqCancelled, healthyWorker, shared.TaskInProgress)
-	if err := env.store.SetRequirementStatus(ctx, reqCancelled, shared.RequirementCancelled, nowString(), nowString()); err != nil {
+	if err := env.store.SetIssueStatus(ctx, reqCancelled, shared.IssueCancelled, nowString(), nowString()); err != nil {
 		t.Fatalf("legacy cancelled status: %v", err)
 	}
-	cres, err := env.app.BossReconcileRequirementTasks(ctx, reqCancelled, shared.TaskReconcileInput{Reason: "cleanup cancelled legacy"})
+	cres, err := env.app.BossReconcileIssueTasks(ctx, reqCancelled, shared.TaskReconcileInput{Reason: "cleanup cancelled legacy"})
 	if err != nil || len(cres.Changed) != 1 || cres.Changed[0].To != shared.TaskCancelled {
 		t.Fatalf("cancelled reconcile = %+v err=%v", cres, err)
 	}
@@ -1029,14 +1029,14 @@ func TestBossReconcileLegacyStaleTasksAudited(t *testing.T) {
 		t.Fatalf("cancelled legacy task = %s, want cancelled", got.Status)
 	}
 
-	// Open requirement: stale in_progress (unowned / stopped owner) resets to backlog;
+	// Open issue: stale in_progress (unowned / stopped owner) resets to backlog;
 	// healthy in_progress stays; owners are preserved; no agent is spawned/reassigned.
 	_, reqOpen := truthSetupProjectReq(t, env, leaderID, "reconcile-open")
 	unownedProgress := seed("unowned progress", reqOpen, "", shared.TaskInProgress)
 	stoppedProgress := seed("stopped owner progress", reqOpen, stoppedWorker, shared.TaskInProgress)
 	healthyProgress := seed("healthy progress", reqOpen, healthyWorker, shared.TaskInProgress)
 	spawnsBefore := env.rt.spawnCountFor(stoppedWorker)
-	ores, err := env.app.BossReconcileRequirementTasks(ctx, reqOpen, shared.TaskReconcileInput{Reason: "reset stale in-progress owners"})
+	ores, err := env.app.BossReconcileIssueTasks(ctx, reqOpen, shared.TaskReconcileInput{Reason: "reset stale in-progress owners"})
 	if err != nil {
 		t.Fatalf("reconcile open: %v", err)
 	}
@@ -1059,24 +1059,24 @@ func TestBossReconcileLegacyStaleTasksAudited(t *testing.T) {
 	if got, _, _ := env.store.GetTask(ctx, healthyProgress); got.Status != shared.TaskInProgress || got.OwnerAgentID != healthyWorker {
 		t.Fatalf("healthy in_progress was touched: %+v", got)
 	}
-	openDetail, err := env.app.BossRequirementDetail(ctx, reqOpen)
+	openDetail, err := env.app.BossIssueDetail(ctx, reqOpen)
 	if err != nil {
-		t.Fatalf("BossRequirementDetail open after: %v", err)
+		t.Fatalf("BossIssueDetail open after: %v", err)
 	}
-	if !openDetail.Requirement.InFlight || openDetail.Requirement.InFlightTaskCount != 1 || openDetail.Requirement.InFlightTaskIDs[0] != healthyProgress {
-		t.Fatalf("open inFlight after reconcile = %+v, want only healthy task %s", openDetail.Requirement, healthyProgress)
+	if !openDetail.Issue.InFlight || openDetail.Issue.InFlightTaskCount != 1 || openDetail.Issue.InFlightTaskIDs[0] != healthyProgress {
+		t.Fatalf("open inFlight after reconcile = %+v, want only healthy task %s", openDetail.Issue, healthyProgress)
 	}
 	if got := env.rt.spawnCountFor(stoppedWorker); got != spawnsBefore {
 		t.Fatalf("reconcile auto-started an agent: %d -> %d", spawnsBefore, got)
 	}
 
-	// Unknown requirement is NOT_FOUND with no audit.
-	if _, err := env.app.BossReconcileRequirementTasks(ctx, "req_missing_truth", shared.TaskReconcileInput{Reason: "x"}); err == nil {
-		t.Fatalf("reconcile unknown requirement: want error")
+	// Unknown issue is NOT_FOUND with no audit.
+	if _, err := env.app.BossReconcileIssueTasks(ctx, "iss_missing_truth", shared.TaskReconcileInput{Reason: "x"}); err == nil {
+		t.Fatalf("reconcile unknown issue: want error")
 	} else if e, ok := shared.AsError(err); !ok || e.Code != shared.CodeNotFound {
-		t.Fatalf("reconcile unknown requirement error = %v", err)
+		t.Fatalf("reconcile unknown issue error = %v", err)
 	}
-	if got := truthAuditDetails(t, env, "requirement.tasks.reconcile", "req_missing_truth"); len(got) != 0 {
+	if got := truthAuditDetails(t, env, "issue.tasks.reconcile", "iss_missing_truth"); len(got) != 0 {
 		t.Fatalf("unknown reconcile wrote audit: %v", got)
 	}
 }

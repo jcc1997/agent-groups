@@ -17,7 +17,7 @@ type MeetingCreateInput struct {
 	Agenda         string   `json:"agenda,omitempty"`
 	ParticipantIDs []string `json:"participantIds,omitempty"`
 	ProjectID      string   `json:"projectId,omitempty"`
-	RequirementID  string   `json:"requirementId,omitempty"`
+	IssueID        string   `json:"issueId,omitempty"`
 }
 
 func registerMeetingTools() {
@@ -25,21 +25,21 @@ func registerMeetingTools() {
 		"type":"object","properties":{
 			"title":{"type":"string","description":"会议主题"},
 			"agenda":{"type":"string","description":"议题清单（可选）"},
-			"participantIds":{"type":"array","items":{"type":"string"},"description":"被邀请的 leader/niuma agentId 数组（可空；boss+secretary+发起者自动加入）"},
+			"participantIds":{"type":"array","items":{"type":"string"},"description":"被邀请的 leader/niuma agentId 数组（可空；boss+cos+发起者自动加入）"},
 			"projectId":{"type":"string","description":"关联项目（可选）"},
-			"requirementId":{"type":"string","description":"关联需求（可选）"}
+			"issueId":{"type":"string","description":"关联 issue（可选）"}
 		},"required":["title"],"additionalProperties":false}`, toolMeetingRequest)
-	registerTool("meeting_confirm", "确认会议请求（仅 secretary；boss 用 HTTP）：建 meeting room + 全员入场 + 记 preMeetingSite；幂等。", `{
+	registerTool("meeting_confirm", "确认会议请求（仅 cos；boss 用 HTTP）：建 meeting room + 全员入场 + 记 preMeetingSite；幂等。", `{
 		"type":"object","properties":{"meetingId":{"type":"string"}},"required":["meetingId"],"additionalProperties":false}`, toolMeetingConfirm)
-	registerTool("meeting_create", "直接创建会议（仅 secretary；boss 用 HTTP）：立即建 room + 全员入场 + preMeetingSite。", `{
+	registerTool("meeting_create", "直接创建会议（仅 cos；boss 用 HTTP）：立即建 room + 全员入场 + preMeetingSite。", `{
 		"type":"object","properties":{
 			"title":{"type":"string"},
 			"agenda":{"type":"string"},
 			"participantIds":{"type":"array","items":{"type":"string"}},
 			"projectId":{"type":"string"},
-			"requirementId":{"type":"string"}
+			"issueId":{"type":"string"}
 		},"required":["title"],"additionalProperties":false}`, toolMeetingCreate)
-	registerTool("meeting_close", "关闭/取消会议（仅 secretary；boss 用 HTTP）：open→closed 回位，requested→cancelled；无纪要校验。", `{
+	registerTool("meeting_close", "关闭/取消会议（仅 cos；boss 用 HTTP）：open→closed 回位，requested→cancelled；无纪要校验。", `{
 		"type":"object","properties":{
 			"meetingId":{"type":"string"},
 			"roomId":{"type":"string"}
@@ -48,7 +48,7 @@ func registerMeetingTools() {
 
 // ----- shared meeting helpers -----
 
-// meetingActor resolves a meeting control actor: 'boss' (HTTP) or the secretary
+// meetingActor resolves a meeting control actor: 'boss' (HTTP) or the cos
 // agent (MCP). Other roles get TOOL_FORBIDDEN.
 func (a *App) meetingActor(ctx context.Context, actorID string) (actorInfo, error) {
 	if actorID == shared.BossMemberID {
@@ -61,8 +61,8 @@ func (a *App) meetingActor(ctx context.Context, actorID string) (actorInfo, erro
 	if !found {
 		return actorInfo{}, shared.NewError(shared.CodeUnauthorized, "agent not found for token")
 	}
-	if agent.Role != shared.RoleSecretary {
-		return actorInfo{}, shared.ForbiddenTool("meeting confirm/create/close is allowed for boss or secretary only")
+	if agent.Role != shared.RoleCoS {
+		return actorInfo{}, shared.ForbiddenTool("meeting confirm/create/close is allowed for boss or cos only")
 	}
 	return agentActor(agent), nil
 }
@@ -116,7 +116,7 @@ func participantNames(ctx context.Context, q ports.Queries, ps []shared.MeetingP
 
 // validateMeetingInvites validates participantIds: only leaders and niuma are
 // inviteable, unknown/archived agents are invalid, and duplicates are collapsed
-// (first occurrence wins). The boss, the secretary and the requester are always
+// (first occurrence wins). The boss, the cos and the requester are always
 // auto-included, so naming them explicitly is accepted and simply deduplicated.
 // Invalid references are rejected with MEETING_PARTICIPANT_INVALID.
 func (a *App) validateMeetingInvites(ctx context.Context, ids []string) ([]string, *shared.Error) {
@@ -128,7 +128,7 @@ func (a *App) validateMeetingInvites(ctx context.Context, ids []string) ([]strin
 			return nil, shared.NewError(shared.CodeMeetingParticipantInvalid, "participantIds contains an empty id")
 		}
 		if seen[target] {
-			continue // dedupe (boss/secretary/requester are auto-included too)
+			continue // dedupe (boss/cos/requester are auto-included too)
 		}
 		seen[target] = true
 		if target == shared.BossMemberID {
@@ -144,7 +144,7 @@ func (a *App) validateMeetingInvites(ctx context.Context, ids []string) ([]strin
 		if ag.Status == shared.AgentArchived {
 			return nil, shared.NewError(shared.CodeMeetingParticipantInvalid, "participant is archived: "+target)
 		}
-		if ag.Role == shared.RoleSecretary {
+		if ag.Role == shared.RoleCoS {
 			continue // always auto-included
 		}
 		if ag.Role != shared.RoleLeader && ag.Role != shared.RoleNiuma {
@@ -155,10 +155,10 @@ func (a *App) validateMeetingInvites(ctx context.Context, ids []string) ([]strin
 	return out, nil
 }
 
-// validateMeetingProjectRequirement checks optional projectId/requirementId.
-func (a *App) validateMeetingProjectRequirement(ctx context.Context, projectID, requirementID string) (string, string, *shared.Error) {
+// validateMeetingProjectIssue checks optional projectId/issueId.
+func (a *App) validateMeetingProjectIssue(ctx context.Context, projectID, issueID string) (string, string, *shared.Error) {
 	projectID = strings.TrimSpace(projectID)
-	requirementID = strings.TrimSpace(requirementID)
+	issueID = strings.TrimSpace(issueID)
 	if projectID != "" {
 		if _, found, err := a.store.GetProject(ctx, projectID); err != nil {
 			return "", "", internal(err)
@@ -166,21 +166,21 @@ func (a *App) validateMeetingProjectRequirement(ctx context.Context, projectID, 
 			return "", "", shared.NotFound("project not found")
 		}
 	}
-	if requirementID != "" {
-		req, found, err := a.store.GetRequirement(ctx, requirementID)
+	if issueID != "" {
+		req, found, err := a.store.GetIssue(ctx, issueID)
 		if err != nil {
 			return "", "", internal(err)
 		}
 		if !found {
-			return "", "", shared.NotFound("requirement not found")
+			return "", "", shared.NotFound("issue not found")
 		}
 		if projectID == "" {
 			projectID = req.ProjectID
 		} else if req.ProjectID != projectID {
-			return "", "", shared.BadArg("requirement does not belong to project")
+			return "", "", shared.BadArg("issue does not belong to project")
 		}
 	}
-	return projectID, requirementID, nil
+	return projectID, issueID, nil
 }
 
 // ----- meeting_request (leader MCP) -----
@@ -228,7 +228,7 @@ func (a *App) RequestMeeting(ctx context.Context, leaderID string, in MeetingCre
 	}
 	if !siteOK || currentSite != room.ID {
 		return shared.Meeting{}, shared.ForbiddenTool("meeting_request is only allowed in the leader's own leader room").
-			WithHint("room_enter your leader room first, or ask boss/secretary to create the meeting")
+			WithHint("room_enter your leader room first, or ask boss/cos to create the meeting")
 	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
@@ -238,7 +238,7 @@ func (a *App) RequestMeeting(ctx context.Context, leaderID string, in MeetingCre
 	if verr != nil {
 		return shared.Meeting{}, verr
 	}
-	projectID, requirementID, perr := a.validateMeetingProjectRequirement(ctx, in.ProjectID, in.RequirementID)
+	projectID, issueID, perr := a.validateMeetingProjectIssue(ctx, in.ProjectID, in.IssueID)
 	if perr != nil {
 		return shared.Meeting{}, perr
 	}
@@ -246,17 +246,17 @@ func (a *App) RequestMeeting(ctx context.Context, leaderID string, in MeetingCre
 	now := nowString()
 	meetingID := id.New("mtg")
 
-	// Participants: boss + secretary (if any) + requester + invitees. The
+	// Participants: boss + cos (if any) + requester + invitees. The
 	// auto-included principals are deduplicated against participantIds, so
-	// naming boss/secretary/the requester explicitly is accepted.
+	// naming boss/cos/the requester explicitly is accepted.
 	participants := []shared.MeetingParticipant{
 		{MeetingID: meetingID, AgentID: shared.BossMemberID, Role: shared.RoleBoss, Name: "Boss", JoinedAt: now},
 	}
 	included := map[string]bool{shared.BossMemberID: true, leaderID: true}
-	if sec, has, serr := a.secretaryAgent(ctx); serr != nil {
+	if sec, has, serr := a.cosAgent(ctx); serr != nil {
 		return shared.Meeting{}, serr
 	} else if has {
-		participants = append(participants, shared.MeetingParticipant{MeetingID: meetingID, AgentID: sec.ID, Role: shared.RoleSecretary, Name: sec.Name, JoinedAt: now})
+		participants = append(participants, shared.MeetingParticipant{MeetingID: meetingID, AgentID: sec.ID, Role: shared.RoleCoS, Name: sec.Name, JoinedAt: now})
 		included[sec.ID] = true
 	}
 	participants = append(participants, shared.MeetingParticipant{MeetingID: meetingID, AgentID: leaderID, Role: shared.RoleLeader, Name: agent.Name, JoinedAt: now})
@@ -272,7 +272,7 @@ func (a *App) RequestMeeting(ctx context.Context, leaderID string, in MeetingCre
 	}
 	meeting := shared.Meeting{
 		ID: meetingID, Title: title, Agenda: agenda, CreatedBy: leaderID,
-		ProjectID: projectID, RequirementID: requirementID,
+		ProjectID: projectID, IssueID: issueID,
 		Status: shared.MeetingRequested, CreatedAt: now,
 	}
 	cardData := map[string]any{
@@ -282,8 +282,8 @@ func (a *App) RequestMeeting(ctx context.Context, leaderID string, in MeetingCre
 	if projectID != "" {
 		cardData["projectId"] = projectID
 	}
-	if requirementID != "" {
-		cardData["requirementId"] = requirementID
+	if issueID != "" {
+		cardData["issueId"] = issueID
 	}
 
 	var card shared.Message
@@ -318,7 +318,7 @@ func (a *App) RequestMeeting(ctx context.Context, leaderID string, in MeetingCre
 		}
 		return a.auditWith(ctx, q, leaderID, "meeting.request", meetingID, room.ID, card.ID, map[string]any{
 			"meetingId": meetingID, "roomId": room.ID, "title": title, "participantIds": cardParticipants,
-			"projectId": projectID, "requirementId": requirementID,
+			"projectId": projectID, "issueId": issueID,
 		})
 	})
 	if err != nil {
@@ -338,8 +338,8 @@ func (a *App) RequestMeeting(ctx context.Context, leaderID string, in MeetingCre
 
 // ----- meeting_confirm / meeting_create -----
 
-// ensureRequiredParticipants adds boss + secretary + creator when missing
-// (defensive: confirm always yields v1 meetings with boss + secretary).
+// ensureRequiredParticipants adds boss + cos + creator when missing
+// (defensive: confirm always yields v1 meetings with boss + cos).
 func (a *App) ensureRequiredParticipants(ctx context.Context, q ports.Queries, m shared.Meeting, existing []shared.MeetingParticipant, now string) ([]shared.MeetingParticipant, error) {
 	seen := map[string]bool{}
 	for _, p := range existing {
@@ -353,10 +353,10 @@ func (a *App) ensureRequiredParticipants(ctx context.Context, q ports.Queries, m
 		existing = append(existing, shared.MeetingParticipant{MeetingID: m.ID, AgentID: id, Role: role, Name: name, JoinedAt: now})
 	}
 	add(shared.BossMemberID, shared.RoleBoss, "Boss")
-	if sec, has, err := q.GetAgentByRole(ctx, shared.RoleSecretary); err != nil {
+	if sec, has, err := q.GetAgentByRole(ctx, shared.RoleCoS); err != nil {
 		return nil, err
 	} else if has {
-		add(sec.ID, shared.RoleSecretary, sec.Name)
+		add(sec.ID, shared.RoleCoS, sec.Name)
 	}
 	if m.CreatedBy != "" && m.CreatedBy != shared.BossMemberID {
 		if ag, found, err := q.GetAgent(ctx, m.CreatedBy); err != nil {
@@ -420,7 +420,7 @@ func toolMeetingConfirm(ctx context.Context, a *App, agentID string, raw json.Ra
 
 // ConfirmMeeting confirms a requested meeting: creates the meeting room, adds
 // members, records every participant's pre_meeting_site_id, moves everyone into
-// the room (boss first, secretary follows) and marks the meeting open, in one
+// the room (boss first, cos follows) and marks the meeting open, in one
 // transaction. Replaying confirm on an already-open meeting returns the same
 // room without side effects; other states → MEETING_STATE_CONFLICT.
 func (a *App) ConfirmMeeting(ctx context.Context, actorID, meetingID string) (map[string]any, error) {
@@ -476,7 +476,7 @@ func (a *App) ConfirmMeeting(ctx context.Context, actorID, meetingID string) (ma
 		}
 		participants = all
 		roomID := id.New("room")
-		room = shared.Room{ID: roomID, Kind: shared.RoomMeeting, Title: m.Title, RequirementID: m.RequirementID, Status: shared.RoomOpen, CreatedAt: now}
+		room = shared.Room{ID: roomID, Kind: shared.RoomMeeting, Title: m.Title, IssueID: m.IssueID, Status: shared.RoomOpen, CreatedAt: now}
 		members, merr := roomMembersForMeeting(ctx, q, roomID, participants, now)
 		if merr != nil {
 			return merr
@@ -546,7 +546,7 @@ func toolMeetingCreate(ctx context.Context, a *App, agentID string, raw json.Raw
 }
 
 // CreateMeetingDirect creates an open meeting directly (boss HTTP POST
-// /meetings or secretary MCP meeting_create): room + members + pre-meeting
+// /meetings or cos MCP meeting_create): room + members + pre-meeting
 // sites + everyone enters, in one transaction.
 func (a *App) CreateMeetingDirect(ctx context.Context, actorID string, in MeetingCreateInput) (map[string]any, error) {
 	actor, err := a.meetingActor(ctx, actorID)
@@ -561,7 +561,7 @@ func (a *App) CreateMeetingDirect(ctx context.Context, actorID string, in Meetin
 	if verr != nil {
 		return nil, verr
 	}
-	projectID, requirementID, perr := a.validateMeetingProjectRequirement(ctx, in.ProjectID, in.RequirementID)
+	projectID, issueID, perr := a.validateMeetingProjectIssue(ctx, in.ProjectID, in.IssueID)
 	if perr != nil {
 		return nil, perr
 	}
@@ -570,20 +570,20 @@ func (a *App) CreateMeetingDirect(ctx context.Context, actorID string, in Meetin
 	meetingID := id.New("mtg")
 	meeting := shared.Meeting{
 		ID: meetingID, Title: title, Agenda: agenda, CreatedBy: actor.ID,
-		ProjectID: projectID, RequirementID: requirementID,
+		ProjectID: projectID, IssueID: issueID,
 		Status: shared.MeetingOpen, CreatedAt: now, ConfirmedAt: now, ConfirmedBy: actor.ID,
 	}
 	participants := []shared.MeetingParticipant{
 		{MeetingID: meetingID, AgentID: shared.BossMemberID, Role: shared.RoleBoss, Name: "Boss", JoinedAt: now},
 	}
 	included := map[string]bool{shared.BossMemberID: true}
-	if sec, has, serr := a.secretaryAgent(ctx); serr != nil {
+	if sec, has, serr := a.cosAgent(ctx); serr != nil {
 		return nil, serr
 	} else if has {
-		participants = append(participants, shared.MeetingParticipant{MeetingID: meetingID, AgentID: sec.ID, Role: shared.RoleSecretary, Name: sec.Name, JoinedAt: now})
+		participants = append(participants, shared.MeetingParticipant{MeetingID: meetingID, AgentID: sec.ID, Role: shared.RoleCoS, Name: sec.Name, JoinedAt: now})
 		included[sec.ID] = true
 	}
-	if actor.Role == shared.RoleSecretary {
+	if actor.Role == shared.RoleCoS {
 		if ag, found, _ := a.store.GetAgent(ctx, actor.ID); found && !included[ag.ID] {
 			included[ag.ID] = true
 			participants = append(participants, shared.MeetingParticipant{MeetingID: meetingID, AgentID: ag.ID, Role: ag.Role, Name: ag.Name, JoinedAt: now})
@@ -610,7 +610,7 @@ func (a *App) CreateMeetingDirect(ctx context.Context, actorID string, in Meetin
 			}
 		}
 		roomID := id.New("room")
-		room = shared.Room{ID: roomID, Kind: shared.RoomMeeting, Title: title, RequirementID: requirementID, Status: shared.RoomOpen, CreatedAt: now}
+		room = shared.Room{ID: roomID, Kind: shared.RoomMeeting, Title: title, IssueID: issueID, Status: shared.RoomOpen, CreatedAt: now}
 		members, merr := roomMembersForMeeting(ctx, q, roomID, participants, now)
 		if merr != nil {
 			return merr
@@ -678,7 +678,7 @@ func toolMeetingClose(ctx context.Context, a *App, agentID string, raw json.RawM
 // CloseMeeting closes an open meeting (requested → cancelled): room read-only;
 // participants still sited in the meeting room go back to their recorded
 // pre_meeting_site_id (closed/missing pre → home room), recalled members keep
-// their current site; secretary follows boss. No minutes gate. Idempotent on
+// their current site; cos follows boss. No minutes gate. Idempotent on
 // already closed/cancelled meetings.
 func (a *App) CloseMeeting(ctx context.Context, actorID, meetingID string) (map[string]any, error) {
 	actor, err := a.meetingActor(ctx, actorID)

@@ -52,7 +52,7 @@ test('H3 leader working indicator: current leader room, reload mid-turn, clears 
     await expect(leaderPill).toBeVisible({ timeout: 5000 });
     await expect(leaderPill).toContainText('干活中');
     await expect(leaderPill).toHaveAttribute('data-agent-role', 'leader');
-    // Multiple agents in the same leader room (leader + secretary) show independently.
+    // Multiple agents in the same leader room (leader + CoS) show independently.
     await expect(indicator).toHaveAttribute('data-count', /\d+/);
 
     // Not a chat message: no message row with the pill text and none persisted.
@@ -146,7 +146,7 @@ test('H3 meeting room: leader + niuma working indicators show independently, sur
     await expect(page.getByTestId('meeting-chat')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
 
-    // Boss posts in the meeting room → leader, niuma (+ secretary) turns start
+    // Boss posts in the meeting room → leader, niuma (+ cos) turns start
     // and are held; each working in the same room shows its own pill.
     const text = `H3 会议开工 ${uid('mwork')}`;
     await page.getByTestId('chat-composer').fill(text);

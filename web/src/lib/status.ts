@@ -5,7 +5,7 @@ const PROJECT_STATUS: Record<string, string> = {
   archived: '已归档',
 }
 
-const REQUIREMENT_STATUS: Record<string, string> = {
+const ISSUE_STATUS: Record<string, string> = {
   draft: '草稿',
   open: '进行中',
   accepting: '待验收',
@@ -31,15 +31,15 @@ export function projectStatusLabel(status: string): string {
   return labelOf(PROJECT_STATUS, status)
 }
 
-export function requirementStatusLabel(status: string): string {
-  return labelOf(REQUIREMENT_STATUS, status)
+export function issueStatusLabel(status: string): string {
+  return labelOf(ISSUE_STATUS, status)
 }
 
 export function taskStatusLabel(status: string): string {
   return labelOf(TASK_STATUS, status)
 }
 
-export function requirementStatusTone(status: string): string {
+export function issueStatusTone(status: string): string {
   if (status === 'accepted' || status === 'closed') return 'done'
   if (status === 'rejected' || status === 'cancelled') return 'bad'
   if (status === 'accepting') return 'warn'

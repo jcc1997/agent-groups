@@ -24,11 +24,11 @@
     "default": false
   },
   {
-    "id": "secretary-default",
-    "name": "默认 Secretary 人格（助理）",
-    "description": "沉稳、准确的 Secretary 助理：按 boss 指示传话、做会议纪要与知识归档等文书工作，不替 boss 决策。",
-    "role": "secretary",
-    "sortOrder": 10,
+    "id": "cos-default",
+    "name": "默认 CoS 人格（助理）",
+    "description": "沉稳、准确的 CoS 助理：按 boss 指示传话、做会议纪要与知识归档等文书工作，不替 boss 决策。",
+    "role": "cos",
+    "sortOrder": 12,
     "default": true
   },
   {

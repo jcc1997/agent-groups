@@ -58,7 +58,7 @@ func TestM9PersonaTemplatesCRUDAndBuiltinProtection(t *testing.T) {
 			t.Fatalf("leader template[%d] = %+v, want builtin %s", i, leaders[i], w)
 		}
 	}
-	for _, role := range []string{"secretary", "niuma"} {
+	for _, role := range []string{"cos", "niuma"} {
 		rows, lerr := env.app.ListPersonaTemplates(ctx, role, false)
 		if lerr != nil || len(rows) != 1 || rows[0].Builtin != true {
 			t.Fatalf("%s templates = %+v err=%v", role, rows, lerr)
@@ -286,12 +286,12 @@ func TestM9LeaderCreationPersonaCopyAndProvenance(t *testing.T) {
 		} else if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeBadArg {
 			t.Fatalf("disabled template error = %v, want BAD_ARG", err)
 		}
-		secTpl, err := env.app.CreatePersonaTemplateBy(ctx, PersonaTemplateCreateInput{Name: "Secretary Tpl", Body: "SEC-TPL", Role: shared.RoleSecretary})
+		secTpl, err := env.app.CreatePersonaTemplateBy(ctx, PersonaTemplateCreateInput{Name: "CoS Tpl", Body: "SEC-TPL", Role: shared.RoleCoS})
 		if err != nil {
-			t.Fatalf("create secretary tpl: %v", err)
+			t.Fatalf("create cos tpl: %v", err)
 		}
 		if _, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{Name: "Wrong Role Leader", Runtime: shared.RuntimeDSH, PersonaTemplateID: secTpl.ID}); err == nil {
-			t.Fatalf("secretary-role template accepted for leader")
+			t.Fatalf("cos-role template accepted for leader")
 		} else if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeBadArg {
 			t.Fatalf("wrong-role template error = %v, want BAD_ARG", err)
 		}
@@ -429,46 +429,46 @@ func TestM9EffectivePersonaFallbackAndNoneBaseline(t *testing.T) {
 	}
 }
 
-func TestM9SecretaryAndNiumaDefaults(t *testing.T) {
+func TestM9CoSAndNiumaDefaults(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 
-	// New secretary with no prompt stores the default secretary persona.
-	sec, err := env.app.CreateSecretary(ctx, CreateSecretaryInput{Runtime: shared.RuntimeDSH})
+	// New cos with no prompt stores the default cos persona.
+	sec, err := env.app.CreateCoS(ctx, CreateCoSInput{Runtime: shared.RuntimeDSH})
 	if err != nil {
-		t.Fatalf("create secretary: %v", err)
+		t.Fatalf("create cos: %v", err)
 	}
 	cfg := m9AgentConfig(t, env, sec.Agent.ID)
-	if cfg.Prompt != agents.DefaultSecretaryPersona() {
-		t.Fatalf("secretary default prompt not stored (len %d vs %d)", len(cfg.Prompt), len(agents.DefaultSecretaryPersona()))
+	if cfg.Prompt != agents.DefaultCoSPersona() {
+		t.Fatalf("cos default prompt not stored (len %d vs %d)", len(cfg.Prompt), len(agents.DefaultCoSPersona()))
 	}
-	// Clearing the stored prompt falls back to the default secretary persona.
+	// Clearing the stored prompt falls back to the default cos persona.
 	if _, err := env.app.UpdateAgentConfig(ctx, sec.Agent.ID, []byte(`{"prompt":""}`)); err != nil {
-		t.Fatalf("clear secretary prompt: %v", err)
+		t.Fatalf("clear cos prompt: %v", err)
 	}
 	ag, _, _ := env.store.GetAgent(ctx, sec.Agent.ID)
 	eff, _, _, serr := env.app.effectiveConfigFor(ctx, ag)
-	if serr != nil || eff.Role != shared.RoleSecretary || eff.Prompt != agents.DefaultSecretaryPersona() || eff.PersonaSource != "default" {
-		t.Fatalf("secretary fallback = role:%q source:%q err=%v", eff.Role, eff.PersonaSource, serr)
+	if serr != nil || eff.Role != shared.RoleCoS || eff.Prompt != agents.DefaultCoSPersona() || eff.PersonaSource != "default" {
+		t.Fatalf("cos fallback = role:%q source:%q err=%v", eff.Role, eff.PersonaSource, serr)
 	}
 	spec, err := env.app.buildAgentSpec(ctx, ag)
 	if err != nil {
-		t.Fatalf("buildAgentSpec(secretary): %v", err)
+		t.Fatalf("buildAgentSpec(cos): %v", err)
 	}
-	if !strings.Contains(spec.SystemPrompt, agents.DefaultSecretaryPersona()) || !strings.Contains(spec.SystemPrompt, agents.CollaborationWorkflow()) {
-		t.Fatalf("secretary SystemPrompt missing default persona/workflow")
+	if !strings.Contains(spec.SystemPrompt, agents.DefaultCoSPersona()) || !strings.Contains(spec.SystemPrompt, agents.CollaborationWorkflow()) {
+		t.Fatalf("cos SystemPrompt missing default persona/workflow")
 	}
 	if strings.Contains(spec.SystemPrompt, agents.DefaultLeaderPersona()) || strings.Contains(spec.SystemPrompt, agents.DefaultNiumaPersona()) {
-		t.Fatalf("secretary SystemPrompt contains leader/niuma persona")
+		t.Fatalf("cos SystemPrompt contains leader/niuma persona")
 	}
-	// Explicit none baseline for secretary.
+	// Explicit none baseline for cos.
 	if _, err := env.app.UpdateAgentConfig(ctx, sec.Agent.ID, []byte(`{"prompt":"","personaTemplateId":"none"}`)); err != nil {
-		t.Fatalf("secretary none patch: %v", err)
+		t.Fatalf("cos none patch: %v", err)
 	}
 	ag, _, _ = env.store.GetAgent(ctx, sec.Agent.ID)
 	eff, _, _, serr = env.app.effectiveConfigFor(ctx, ag)
 	if serr != nil || eff.PersonaSource != "none" || eff.Prompt != "" {
-		t.Fatalf("secretary none = source:%q prompt:%q err=%v", eff.PersonaSource, eff.Prompt, serr)
+		t.Fatalf("cos none = source:%q prompt:%q err=%v", eff.PersonaSource, eff.Prompt, serr)
 	}
 
 	// Niuma: empty prompt → default niuma persona (not leader prompt).
@@ -615,7 +615,7 @@ func TestM9PromptPreviewLayersAndMeta(t *testing.T) {
 	}
 	pd := meta.PromptDefaults
 	if pd.PlatformIntro != agents.PlatformIntro() || pd.CollaborationWorkflow != agents.CollaborationWorkflow() ||
-		pd.HardRules != agents.HardRules() || pd.DefaultSecretaryPersona != agents.DefaultSecretaryPersona() ||
+		pd.HardRules != agents.HardRules() || pd.DefaultCoSPersona != agents.DefaultCoSPersona() ||
 		pd.DefaultNiumaPersona != agents.DefaultNiumaPersona() || pd.DefaultLeaderTemplateID != agents.DefaultLeaderTemplateID ||
 		pd.PromptVersion != agents.PromptVersion || pd.PromptVersion == "" {
 		t.Fatalf("Meta.PromptDefaults mismatch: %+v", pd)
@@ -623,12 +623,12 @@ func TestM9PromptPreviewLayersAndMeta(t *testing.T) {
 	raw, _ := json.Marshal(pd)
 	var obj map[string]any
 	_ = json.Unmarshal(raw, &obj)
-	for _, old := range []string{"roleLeader", "roleNiuma", "roleSecretary"} {
+	for _, old := range []string{"roleLeader", "roleNiuma", "roleCoS"} {
 		if _, has := obj[old]; has {
 			t.Fatalf("PromptDefaults still exposes retired %q: %s", old, raw)
 		}
 	}
-	for _, key := range []string{"platformIntro", "collaborationWorkflow", "hardRules", "defaultSecretaryPersona", "defaultNiumaPersona", "defaultLeaderTemplateId", "promptVersion"} {
+	for _, key := range []string{"platformIntro", "collaborationWorkflow", "hardRules", "defaultCoSPersona", "defaultNiumaPersona", "defaultLeaderTemplateId", "promptVersion"} {
 		if _, has := obj[key]; !has {
 			t.Fatalf("PromptDefaults missing %q: %s", key, raw)
 		}

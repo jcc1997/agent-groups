@@ -4,15 +4,15 @@ import type {
   ChatMessage,
   Message as ApiMessage,
   MessageCardPayload,
-  SecretaryInfo,
+  CoSInfo,
 } from '../api/types'
 import type { ExecutionNode } from '../api/nodes'
 import type {
   Leader,
   Message,
   MessageCard as ViewMessageCard,
-  Secretary,
-  SecretaryStatus,
+  CoS,
+  CoSStatus,
   ThreadReply,
 } from '../types'
 import type { CardDecision } from './cards'
@@ -22,7 +22,7 @@ import { formatClock } from './format'
 /**
  * Store/API → prototype view-model adapter for the Leader workspace.
  *
- * Leaf components consume prototype-shaped `Leader` / `Message` / `Secretary`
+ * Leaf components consume prototype-shaped `Leader` / `Message` / `CoS`
  * objects; this module is the only place that knows about `Agent`,
  * `ChatMessage`, `AgentSite` and card payloads.
  */
@@ -55,7 +55,7 @@ export function nodeMetaFor(nodes: ExecutionNode[] | undefined, nodeId?: string)
 }
 
 /* -------------------------------------------------------------------------- */
-/* Leader / secretary view models                                              */
+/* Leader / cos view models                                              */
 /* -------------------------------------------------------------------------- */
 
 export interface LeaderView extends Leader {
@@ -73,7 +73,7 @@ export interface LeaderView extends Leader {
   archived: boolean
 }
 
-export interface SecretaryView extends Secretary {
+export interface CoSView extends CoS {
   lastMessage?: string
   lastMessageKind?: string
   lastCard?: ViewMessageCard | null
@@ -147,7 +147,7 @@ export interface LeaderViewOptions {
 }
 
 /**
- * Leader rows derived from GET /agents (secretary + niuma are excluded).
+ * Leader rows derived from GET /agents (cos + niuma are excluded).
  * Archived leaders are hidden by default; pass `includeArchived` to show them
  * (the leader index exposes that as a "显示已归档" toggle).
  */
@@ -158,7 +158,7 @@ export function buildLeaderViews(
   options: LeaderViewOptions = {},
 ): LeaderView[] {
   return agents
-    .filter((agent) => agent.role !== 'niuma' && agent.role !== 'secretary')
+    .filter((agent) => agent.role !== 'niuma' && agent.role !== 'cos')
     .filter((agent) => options.includeArchived === true || !isArchivedAgent(agent))
     .map((agent) => leaderToView(agent, nodes, directRoomIds[agent.id] ?? ''))
 }
@@ -179,7 +179,7 @@ export function resolveActiveLeaderId(
   return rows[0]?.id ?? ''
 }
 
-export function secretaryStatusOf(status: string | undefined): SecretaryStatus {
+export function cosStatusOf(status: string | undefined): CoSStatus {
   if (
     status === 'busy' ||
     status === 'idle' ||
@@ -194,10 +194,10 @@ export function secretaryStatusOf(status: string | undefined): SecretaryStatus {
   return 'unknown'
 }
 
-export function buildSecretaryView(
-  info: SecretaryInfo | null,
+export function buildCoSView(
+  info: CoSInfo | null,
   messages: Message[] = [],
-): SecretaryView | null {
+): CoSView | null {
   if (!info) return null
   const agent = info.agent
   const effective = (info.effectiveConfig ?? {}) as Record<string, unknown>
@@ -211,7 +211,7 @@ export function buildSecretaryView(
     provider: typeof effective.provider === 'string' ? effective.provider : undefined,
     prompt: info.prompt,
     skills: info.skills ?? [],
-    status: secretaryStatusOf(agent.status),
+    status: cosStatusOf(agent.status),
     messages,
     unreadCount: info.unreadCount ?? 0,
     currentRoomId: info.currentRoomId,
@@ -222,22 +222,22 @@ export function buildSecretaryView(
   }
 }
 
-export function secretaryPresence(status: SecretaryStatus | undefined, siteKind?: string): 'idle' | 'working' | 'meeting' | 'stopped' {
+export function cosPresence(status: CoSStatus | undefined, siteKind?: string): 'idle' | 'working' | 'meeting' | 'stopped' {
   if (siteKind?.startsWith('meeting:')) return 'meeting'
   if (status === 'busy' || status === 'starting') return 'working'
   if (status === 'stopped' || status === 'stalled' || status === 'sleeping' || status === 'error') return 'stopped'
   return 'idle'
 }
 
-/** Latest preview line for the secretary pin (boss room last message). */
-export function secretaryLatestText(secretary: SecretaryView | null): string {
-  if (!secretary) return ''
-  if (secretary.lastCard) {
-    if (secretary.lastCard.kind === 'notice') return secretary.lastCard.text || secretary.lastMessage || ''
-    return secretary.lastCard.title || secretary.lastMessage || ''
+/** Latest preview line for the cos pin (boss room last message). */
+export function cosLatestText(cos: CoSView | null): string {
+  if (!cos) return ''
+  if (cos.lastCard) {
+    if (cos.lastCard.kind === 'notice') return cos.lastCard.text || cos.lastMessage || ''
+    return cos.lastCard.title || cos.lastMessage || ''
   }
-  if (secretary.lastMessage) return secretary.lastMessage
-  const list = secretary.messages ?? []
+  if (cos.lastMessage) return cos.lastMessage
+  const list = cos.messages ?? []
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const message = list[i]
     if (message.text?.trim()) return message.text.trim()
@@ -278,11 +278,11 @@ export function bossSiteKind(sites: AgentSite[]): string {
 export interface MessageViewContext {
   leaderId: string
   leaderName: string
-  secretaryName?: string
+  cosName?: string
   decisions?: Map<string, CardDecision>
   /** Resolve a meeting request card's status from the real meetings store. */
   meetingStatus?: (meetingId?: string) => 'pending' | 'confirmed' | 'declined' | undefined
-  /** Fallback display names for author ids (niuma/leader/secretary). */
+  /** Fallback display names for author ids (niuma/leader/cos). */
   nameOf?: (agentId: string) => string | undefined
 }
 
@@ -303,7 +303,7 @@ export interface MessageViews {
 function nameOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: Message['from']): string {
   if (from === 'boss') return '你'
   if (from === 'system') return '系统'
-  if (from === 'secretary') return ctx.secretaryName || chat.authorName || 'Secretary'
+  if (from === 'cos') return ctx.cosName || chat.authorName || 'CoS'
   if (chat.author === ctx.leaderId) return ctx.leaderName
   if (chat.authorName) return chat.authorName
   return ctx.nameOf?.(chat.author) ?? chat.author ?? ctx.leaderName
@@ -311,7 +311,7 @@ function nameOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: Message
 
 function seedOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: Message['from'], name: string): string {
   if (from === 'boss') return '你'
-  if (from === 'secretary') return 'secretary'
+  if (from === 'cos') return 'cos'
   if (from === 'system') return 'system'
   if (chat.author === ctx.leaderId) return ctx.leaderId
   return chat.author || name
@@ -319,7 +319,7 @@ function seedOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: Message
 
 function roleOfMessage(from: Message['from']): string | undefined {
   if (from === 'boss') return 'Boss'
-  if (from === 'secretary') return 'Secretary'
+  if (from === 'cos') return 'CoS'
   return undefined
 }
 
@@ -374,7 +374,7 @@ function threadReplyOf(chat: ChatMessage, ctx: MessageViewContext): ThreadReply 
   return {
     id: chat.id,
     name: nameOfMessage(chat, ctx, from),
-    role: from === 'boss' ? 'Boss' : from === 'secretary' ? 'Secretary' : undefined,
+    role: from === 'boss' ? 'Boss' : from === 'cos' ? 'CoS' : undefined,
     seed: seedOfMessage(chat, ctx, from, nameOfMessage(chat, ctx, from)),
     text: chat.text,
     images: chat.images,
@@ -428,11 +428,11 @@ export interface MessageMeta {
 }
 
 export function messageSeed(message: Message): string {
-  return (message as Message & MessageMeta).seed ?? (message.from === 'boss' ? '你' : message.from === 'secretary' ? 'secretary' : message.name)
+  return (message as Message & MessageMeta).seed ?? (message.from === 'boss' ? '你' : message.from === 'cos' ? 'cos' : message.name)
 }
 
 export function messageRole(message: Message): string {
-  return (message as Message & MessageMeta).role ?? (message.from === 'boss' ? 'Boss' : message.from === 'secretary' ? 'Secretary' : '')
+  return (message as Message & MessageMeta).role ?? (message.from === 'boss' ? 'Boss' : message.from === 'cos' ? 'CoS' : '')
 }
 
 /* -------------------------------------------------------------------------- */

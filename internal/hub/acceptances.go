@@ -11,20 +11,20 @@ import (
 
 // H1 acceptance closure Boss HTTP API (all Boss-token only):
 //
-//	GET  /api/v1/acceptances?status=&requirementId=
+//	GET  /api/v1/acceptances?status=&issueId=
 //	GET  /api/v1/acceptances/{id}/audits
 //	POST /api/v1/acceptances/{id}/approve       {note?}
 //	POST /api/v1/acceptances/{id}/reject       {reason, clientRequestId?}
 //	POST /api/v1/acceptances/{id}/supersede    {reason, supersededBy?}
 //
-// The direct approve endpoint resolves the acceptance (and its requirement,
+// The direct approve endpoint resolves the acceptance (and its issue,
 // tasks, room if any) without needing an acceptance room or a leader/member
 // row. The legacy room decision path (POST /api/v1/rooms/{id}/messages
 // kind=decision) stays compatible for old callers; reject reuses that path
 // when the room is still open.
 
 func (s *Server) handleListAcceptances(w http.ResponseWriter, r *http.Request) {
-	list, err := s.app.BossAcceptanceList(r.Context(), r.URL.Query().Get("status"), r.URL.Query().Get("requirementId"))
+	list, err := s.app.BossAcceptanceList(r.Context(), r.URL.Query().Get("status"), r.URL.Query().Get("issueId"))
 	if err != nil {
 		writeError(w, err)
 		return

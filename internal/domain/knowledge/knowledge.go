@@ -20,10 +20,10 @@ type MemoryFile struct {
 	Content string
 }
 
-// SafeRequirementFile returns a filesystem-safe file name for a requirement.
-func SafeRequirementFile(requirementID string) string {
+// SafeIssueFile returns a filesystem-safe file name for an issue.
+func SafeIssueFile(issueID string) string {
 	var b strings.Builder
-	for _, r := range requirementID {
+	for _, r := range issueID {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
 			b.WriteRune(r)
@@ -33,17 +33,17 @@ func SafeRequirementFile(requirementID string) string {
 	}
 	name := strings.Trim(b.String(), "-")
 	if name == "" {
-		name = "requirement"
+		name = "issue"
 	}
 	return name + ".md"
 }
 
 // RenderAcceptanceMemory renders projects/<id>/knowledge/acceptance/<req>.md.
 // It is intentionally minimal (title, goal, accepted summary, evidence, note).
-func RenderAcceptanceMemory(project shared.Project, req shared.Requirement, acc shared.Acceptance, note string) MemoryFile {
+func RenderAcceptanceMemory(project shared.Project, req shared.Issue, acc shared.Acceptance, note string) MemoryFile {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# 验收知识：%s\n\n", req.Title)
-	fmt.Fprintf(&b, "- requirement: %s\n", req.ID)
+	fmt.Fprintf(&b, "- issue: %s\n", req.ID)
 	fmt.Fprintf(&b, "- project: %s\n", project.ID)
 	fmt.Fprintf(&b, "- accepted_at: %s\n", acc.ResolvedAt)
 	fmt.Fprintf(&b, "- round: %d\n", acc.Round)
@@ -68,7 +68,7 @@ func RenderAcceptanceMemory(project shared.Project, req shared.Requirement, acc 
 	}
 	b.WriteString("\n")
 	return MemoryFile{
-		Path:    path.Join(AcceptanceDir, SafeRequirementFile(req.ID)),
+		Path:    path.Join(AcceptanceDir, SafeIssueFile(req.ID)),
 		Content: b.String(),
 	}
 }

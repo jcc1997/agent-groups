@@ -3,17 +3,17 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import BossRoom from '../../src/components/BossRoom.vue'
 import type { LeaderMessage } from '../../src/lib/leaderView'
-import type { Secretary } from '../../src/types'
+import type { CoS } from '../../src/types'
 
 /**
- * Boss ↔ Secretary chat scrolling (req_20261217T140447_1219716b): the room
+ * Boss ↔ CoS chat scrolling (req_20261217T140447_1219716b): the room
  * opens on the newest message, follows new ones only from the bottom, hints
  * instead of jumping while the boss reads older messages, and asks for an
  * earlier page when scrolled near the top.
  */
-const secretary: Secretary = {
+const cos: CoS = {
   id: 'sec_1',
-  name: 'Secretary',
+  name: 'CoS',
   runtime: 'dsh',
   skills: [],
   status: 'idle',
@@ -21,7 +21,7 @@ const secretary: Secretary = {
 }
 
 function message(seq: number): LeaderMessage {
-  return { id: `m-${seq}`, from: 'secretary', name: 'Secretary', text: `message ${seq}`, seq }
+  return { id: `m-${seq}`, from: 'cos', name: 'CoS', text: `message ${seq}`, seq }
 }
 
 function messages(count: number): LeaderMessage[] {
@@ -48,7 +48,7 @@ function mockScroll(element: HTMLElement, height: () => number) {
 function setupBossRoom(extra: Record<string, unknown> = {}, count = 20) {
   let height = count * 50
   const wrapper = mount(BossRoom, {
-    props: { secretary, messages: messages(count), onSend: vi.fn(), ...extra },
+    props: { cos, messages: messages(count), onSend: vi.fn(), ...extra },
     attachTo: document.body,
   })
   const element = wrapper.get('.boss-room-body').element as HTMLElement

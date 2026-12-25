@@ -143,20 +143,20 @@ func TestF11HubHasNoWorkspaceRepoOrWorktreeBoundary(t *testing.T) {
 		t.Fatalf("hub created repo/worktree artifacts: %v", repoArtifacts)
 	}
 
-	// Requirements, tasks and task_assign still work; assigning a task no
+	// Issues, tasks and task_assign still work; assigning a task no
 	// longer switches/creates a worktree for its owner.
-	reqOut, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
-		"projectId": projectID, "title": "边界需求",
+	reqOut, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+		"projectId": projectID, "title": "边界 issue",
 	})
 	if toolErr != nil {
-		t.Fatalf("requirement_create: %v", toolErr)
+		t.Fatalf("issue_create: %v", toolErr)
 	}
 	reqID, _ := reqOut.(map[string]any)["id"].(string)
 	if reqID == "" {
-		t.Fatalf("requirement id missing: %v", reqOut)
+		t.Fatalf("issue id missing: %v", reqOut)
 	}
 	taskOut, toolErr := env.callTool(leaderID, "task_create", map[string]any{
-		"requirementId": reqID, "title": "边界任务",
+		"issueId": reqID, "title": "边界任务",
 	})
 	if toolErr != nil {
 		t.Fatalf("task_create: %v", toolErr)
@@ -174,14 +174,14 @@ func TestF11HubHasNoWorkspaceRepoOrWorktreeBoundary(t *testing.T) {
 	if toolErr != nil {
 		t.Fatalf("project_read after task: %v", toolErr)
 	}
-	if reqs, _ := readBack.(map[string]any)["requirements"].([]any); len(reqs) != 1 {
-		t.Fatalf("project requirements = %v", readBack.(map[string]any)["requirements"])
+	if reqs, _ := readBack.(map[string]any)["issues"].([]any); len(reqs) != 1 {
+		t.Fatalf("project issues = %v", readBack.(map[string]any)["issues"])
 	}
 
-	// Whiteboard still writes under projects/<pid>/requirements/<rid>/board,
+	// Whiteboard still writes under projects/<pid>/issues/<rid>/board,
 	// never the retired <data>/boards path or a workspace.
 	blockOut, toolErr := env.callTool(leaderID, "block_insert", map[string]any{
-		"requirementId": reqID, "text": "边界白板块",
+		"issueId": reqID, "text": "边界白板块",
 	})
 	if toolErr != nil {
 		t.Fatalf("block_insert: %v", toolErr)
@@ -189,7 +189,7 @@ func TestF11HubHasNoWorkspaceRepoOrWorktreeBoundary(t *testing.T) {
 	if blockOut.(map[string]any)["pageId"] != "main" {
 		t.Fatalf("block_insert pageId = %v", blockOut.(map[string]any)["pageId"])
 	}
-	boardPath := filepath.Join(env.dir, "projects", projectID, "requirements", reqID, "board", "main.md")
+	boardPath := filepath.Join(env.dir, "projects", projectID, "issues", reqID, "board", "main.md")
 	if raw, err := os.ReadFile(boardPath); err != nil || !strings.Contains(string(raw), "边界白板块") {
 		t.Fatalf("board file missing/without block at %s: err=%v content=%q", boardPath, err, raw)
 	}
@@ -217,9 +217,9 @@ func TestF11HubHasNoWorkspaceRepoOrWorktreeBoundary(t *testing.T) {
 	if kerr != nil || !strings.Contains(doc["content"].(string), "边界项目知识文档") {
 		t.Fatalf("KnowledgeFile = %v err=%v", doc, kerr)
 	}
-	// Boss project read API still returns the row + requirements + metadata.
+	// Boss project read API still returns the row + issues + metadata.
 	projectDetail, derr := env.app.BossProjectDetail(ctx, projectID)
-	if derr != nil || projectDetail.Project.RepoURL != repoURL || projectDetail.Project.DefaultBranch != "main" || len(projectDetail.Requirements) != 1 {
+	if derr != nil || projectDetail.Project.RepoURL != repoURL || projectDetail.Project.DefaultBranch != "main" || len(projectDetail.Issues) != 1 {
 		t.Fatalf("BossProjectDetail = %+v err=%v", projectDetail, derr)
 	}
 

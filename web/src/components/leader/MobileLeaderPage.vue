@@ -9,12 +9,12 @@ import { leaderPresence, leaderPresenceLabel } from '../../lib/leader'
 import {
   bossSiteKind,
   buildLeaderViews,
-  buildSecretaryView,
+  buildCoSView,
   isArchivedAgent,
   leaderSiteKinds,
   nodeMetaFor,
-  secretaryLatestText,
-  secretaryPresence,
+  cosLatestText,
+  cosPresence,
   type LeaderMessage,
   type LeaderView,
 } from '../../lib/leaderView'
@@ -26,7 +26,7 @@ import { useEventsStore } from '../../stores/events'
 import { useMeetingsStore } from '../../stores/meetings'
 import { useMetaStore } from '../../stores/meta'
 import { useRoomsStore } from '../../stores/rooms'
-import { useSecretaryStore } from '../../stores/secretary'
+import { useCoSStore } from '../../stores/cos'
 import { useSitesStore } from '../../stores/sites'
 import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
@@ -50,7 +50,7 @@ const props = defineProps<PageProps>()
 const agents = useAgentsStore()
 const rooms = useRoomsStore()
 const sites = useSitesStore()
-const secretaryStore = useSecretaryStore()
+const cosStore = useCoSStore()
 const skills = useSkillsStore()
 const meetings = useMeetingsStore()
 const metaStore = useMetaStore()
@@ -69,14 +69,14 @@ const showArchived = ref(false)
 const archivedLeaderCount = computed(
   () =>
     agents.agents.filter(
-      (agent) => agent.role !== 'niuma' && agent.role !== 'secretary' && isArchivedAgent(agent),
+      (agent) => agent.role !== 'niuma' && agent.role !== 'cos' && isArchivedAgent(agent),
     ).length,
 )
 
 const directRoomIds = computed<Record<string, string>>(() => {
   const directIds: Record<string, string> = {}
   for (const agent of agents.agents) {
-    if (agent.role === 'niuma' || agent.role === 'secretary') continue
+    if (agent.role === 'niuma' || agent.role === 'cos') continue
     const direct = rooms.roomsOf(agent.id).find((room) => room.kind === 'leader' || room.kind === 'direct')
     if (direct) directIds[agent.id] = direct.id
   }
@@ -95,14 +95,14 @@ const leaders = computed<LeaderView[]>(() =>
   }),
 )
 
-const secretaryView = computed(() => buildSecretaryView(secretaryStore.info, []))
-const secretaryNode = computed(() => nodeMetaFor(nodes.value, secretaryView.value?.nodeId))
+const cosView = computed(() => buildCoSView(cosStore.info, []))
+const cosNode = computed(() => nodeMetaFor(nodes.value, cosView.value?.nodeId))
 const leaderSites = computed(() => leaderSiteKinds(sites.sites))
-const secretaryUnread = computed(() => (secretaryView.value?.unreadCount ?? 0) > 0)
-const secretaryPresenceValue = computed(() =>
-  secretaryPresence(secretaryView.value?.status, bossSiteKind(sites.sites)),
+const cosUnread = computed(() => (cosView.value?.unreadCount ?? 0) > 0)
+const cosPresenceValue = computed(() =>
+  cosPresence(cosView.value?.status, bossSiteKind(sites.sites)),
 )
-const secretaryLatest = computed(() => secretaryLatestText(secretaryView.value))
+const cosLatest = computed(() => cosLatestText(cosView.value))
 const bossSiteText = computed(() => sites.bossSiteText)
 
 async function loadNodes(): Promise<void> {
@@ -120,7 +120,7 @@ async function loadData(force = false): Promise<void> {
       agents.load(force),
       metaStore.load(),
       sites.load(),
-      secretaryStore.load(),
+      cosStore.load(),
       skills.load(true),
       meetings.load(),
     ])
@@ -162,11 +162,11 @@ onMounted(() => {
 function selectLeader(leaderItem: Leader): void {
   props.onNavigate(routePath({ name: 'leader', leaderId: leaderItem.id, room: 'direct' }))
 }
-function selectSecretary(): void {
-  props.onNavigate(routePath({ name: 'secretary' }))
+function selectCoS(): void {
+  props.onNavigate(routePath({ name: 'cos' }))
 }
-function createSecretary(): void {
-  props.onNavigate('/settings/secretary')
+function createCoS(): void {
+  props.onNavigate('/settings/cos')
 }
 
 const {
@@ -334,7 +334,7 @@ function onRetryUnreplied(): void {
 
 function seedOfMessage(message: LeaderMessage): string {
   if (message.from === 'boss') return '你'
-  if (message.from === 'secretary') return 'secretary'
+  if (message.from === 'cos') return 'cos'
   if (message.from === 'system') return 'system'
   if (message.authorId && message.authorId !== leader.value?.id) return message.authorId
   return leader.value?.id ?? message.name
@@ -342,7 +342,7 @@ function seedOfMessage(message: LeaderMessage): string {
 
 function roleOfMessage(message: LeaderMessage): string {
   if (message.from === 'boss') return 'Boss'
-  if (message.from === 'secretary') return 'Secretary'
+  if (message.from === 'cos') return 'CoS'
   return ''
 }
 
@@ -374,18 +374,18 @@ const replyTarget = computed(() => {
       <MobileLeaderIndex
         :leaders="leaders"
         :leader-sites="leaderSites"
-        :secretary="secretaryView"
-        :secretary-unread="secretaryUnread"
-        :secretary-presence="secretaryPresenceValue"
-        :secretary-latest-text="secretaryLatest"
-        :secretary-node="secretaryNode"
-        :secretary-loading="secretaryStore.loading && !secretaryStore.loaded"
+        :cos="cosView"
+        :cos-unread="cosUnread"
+        :cos-presence="cosPresenceValue"
+        :cos-latest-text="cosLatest"
+        :cos-node="cosNode"
+        :cos-loading="cosStore.loading && !cosStore.loaded"
         :show-archived="showArchived"
         :archived-count="archivedLeaderCount"
         :on-toggle-archived="() => (showArchived = !showArchived)"
         :on-select="selectLeader"
-        :on-select-secretary="selectSecretary"
-        :on-create-secretary="createSecretary"
+        :on-select-co-s="selectCoS"
+        :on-create-co-s="createCoS"
       />
     </template>
 
@@ -486,7 +486,7 @@ const replyTarget = computed(() => {
                   :on-ref-quote="quoteReference"
                   :replies="repliesFor(message)"
                   :at="message.at"
-                  :tone="message.from === 'boss' ? 'boss' : message.from === 'secretary' ? 'secretary' : 'leader'"
+                  :tone="message.from === 'boss' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
                   :on-start-thread="() => startThread(message)"
                   :on-thread-toggle="(open: boolean) => handleThreadToggle(message, open)"
                   :on-mention="mention"
@@ -495,7 +495,7 @@ const replyTarget = computed(() => {
                     v-if="message.card"
                     :card="message.card"
                     :leaders="leaders"
-                    :secretary-name="secretaryView?.name"
+                    :cos-name="cosView?.name"
                     :on-decide="onCardDecide"
                     :on-confirm-meeting="onCardConfirm"
                     :on-defer-meeting="onCardDefer"

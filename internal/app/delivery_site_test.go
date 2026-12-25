@@ -142,17 +142,17 @@ func TestM7FlushSiteGateRechecksBeforeSend(t *testing.T) {
 	}
 }
 
-// TestM7SecretaryDeliveryFollowsBoss: secretary's live delivery and backlog
+// TestM7CoSDeliveryFollowsBoss: cos's live delivery and backlog
 // follow the boss's site (boss room / leader room / meeting), never an
 // independent site.
-func TestM7SecretaryDeliveryFollowsBoss(t *testing.T) {
+func TestM7CoSDeliveryFollowsBoss(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
 	leaderB, roomB := e.createLeader("Leader B")
-	secID, _ := e.seedSecretary()
+	secID, _ := e.seedCoS()
 
-	// Boss posts in leader A's room: boss + secretary move to roomA and both
-	// leader A and the secretary receive the message.
+	// Boss posts in leader A's room: boss + cos move to roomA and both
+	// leader A and the cos receive the message.
 	e.bossSend(roomA, "hello A")
 	waitSendsA := e.waitSends(leaderA, 1)
 	if len(waitSendsA) == 0 || !strings.Contains(waitSendsA[0].text, "hello A") {
@@ -160,16 +160,16 @@ func TestM7SecretaryDeliveryFollowsBoss(t *testing.T) {
 	}
 	secSends := e.waitSends(secID, 1)
 	if len(secSends) == 0 || !strings.Contains(secSends[0].text, "hello A") {
-		t.Fatalf("secretary did not receive backlog for boss's new site:\n%+v", secSends)
+		t.Fatalf("cos did not receive backlog for boss's new site:\n%+v", secSends)
 	}
 	if e.siteRow(secID) != roomA || e.siteRow(shared.BossMemberID) != roomA {
-		t.Fatalf("boss/secretary site = %s/%s, want %s", e.siteRow(shared.BossMemberID), e.siteRow(secID), roomA)
+		t.Fatalf("boss/cos site = %s/%s, want %s", e.siteRow(shared.BossMemberID), e.siteRow(secID), roomA)
 	}
 	if got := e.siteRow(leaderB); got != roomB {
 		t.Fatalf("leader B moved unexpectedly to %s", got)
 	}
 
-	// Next boss message is in leader B's room: secretary follows, B receives live.
+	// Next boss message is in leader B's room: cos follows, B receives live.
 	e.bossSend(roomB, "hello B")
 	waitSendsB := e.waitSends(leaderB, 1)
 	if len(waitSendsB) == 0 || !strings.Contains(waitSendsB[0].text, "hello B") {
@@ -178,10 +178,10 @@ func TestM7SecretaryDeliveryFollowsBoss(t *testing.T) {
 	secSends = e.waitSends(secID, 2)
 	last := secSends[len(secSends)-1]
 	if !strings.Contains(last.text, "hello B") {
-		t.Fatalf("secretary did not receive the leader B message after following boss:\n%+v", secSends)
+		t.Fatalf("cos did not receive the leader B message after following boss:\n%+v", secSends)
 	}
 	if e.siteRow(secID) != roomB {
-		t.Fatalf("secretary site = %s, want %s", e.siteRow(secID), roomB)
+		t.Fatalf("cos site = %s, want %s", e.siteRow(secID), roomB)
 	}
 }
 

@@ -35,7 +35,7 @@ Statuses: **ready-for-acceptance** = worker DONE, required evidence present for 
 
 This is not the acceptance table above. Use it when the Boss asks for status/current situation, not when handing over a frozen snapshot for accept/reject:
 
-- One line per active task/requirement: **name (or short id) — state — what changed / next step**. States: done / merged / deployed / in progress / blocked / waiting-for-acceptance / needs Boss action.
+- One line per active task/issue: **name (or short id) — state — what changed / next step**. States: done / merged / deployed / in progress / blocked / waiting-for-acceptance / needs Boss action.
 - Then only blockers and what the Boss must decide or do, with owner.
 - Omit tasks unchanged since the last report unless blocked or waiting on the Boss.
 - No process diary, raw commands/logs, commit/SHA dumps, full evidence or test inventories by default; link the PR/evidence/doc and expand only if the Boss asks or a decision needs it.

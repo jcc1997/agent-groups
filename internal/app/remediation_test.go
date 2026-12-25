@@ -101,49 +101,49 @@ func TestKnowledgeIncrementalFTS(t *testing.T) {
 	_ = ctx
 }
 
-func TestRequirementAutoBoardAndMoveReferenceValidation(t *testing.T) {
+func TestIssueAutoBoardAndMoveReferenceValidation(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("周")
 	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "wb"})
-	req, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
-		"projectId": proj.(map[string]any)["id"], "title": "白板需求",
+	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+		"projectId": proj.(map[string]any)["id"], "title": "白板 issue",
 	})
 	if toolErr != nil {
-		t.Fatalf("requirement_create: %v", toolErr)
+		t.Fatalf("issue_create: %v", toolErr)
 	}
 	reqID := req.(map[string]any)["id"].(string)
 	projectID := proj.(map[string]any)["id"].(string)
-	mainPath := filepath.Join(env.dir, "projects", projectID, "requirements", reqID, "board", "main.md")
+	mainPath := filepath.Join(env.dir, "projects", projectID, "issues", reqID, "board", "main.md")
 	if _, err := os.Stat(mainPath); err != nil {
-		t.Fatalf("requirement board main page not auto-created: %v", err)
+		t.Fatalf("issue board main page not auto-created: %v", err)
 	}
 	if _, err := env.callTool(leaderID, "page_create", map[string]any{
-		"requirementId": reqID, "title": "设计", "pageId": "design",
+		"issueId": reqID, "title": "设计", "pageId": "design",
 	}); err != nil {
 		t.Fatalf("page_create design: %v", err)
 	}
 	if _, err := env.callTool(leaderID, "page_create", map[string]any{
-		"requirementId": reqID, "title": "引用", "pageId": "refs",
+		"issueId": reqID, "title": "引用", "pageId": "refs",
 	}); err != nil {
 		t.Fatalf("page_create refs: %v", err)
 	}
 	b1, _ := env.callTool(leaderID, "block_insert", map[string]any{
-		"requirementId": reqID, "pageId": "design", "text": "被引用块",
+		"issueId": reqID, "pageId": "design", "text": "被引用块",
 	})
 	blockID := b1.(map[string]any)["block"].(map[string]any)["id"].(string)
 	if _, err := env.callTool(leaderID, "block_insert", map[string]any{
-		"requirementId": reqID, "pageId": "refs", "text": "参见 ((design#" + blockID + "))",
+		"issueId": reqID, "pageId": "refs", "text": "参见 ((design#" + blockID + "))",
 	}); err != nil {
 		t.Fatalf("ref block: %v", err)
 	}
 	if _, toolErr := env.callTool(leaderID, "block_move", map[string]any{
-		"requirementId": reqID, "pageId": "design", "blockId": blockID, "targetPageId": "refs",
+		"issueId": reqID, "pageId": "design", "blockId": blockID, "targetPageId": "refs",
 	}); toolErr == nil || toolErr.Code != shared.CodeConflict {
 		t.Fatalf("cross-page move of referenced block: want CONFLICT, got %v", toolErr)
 	}
 	// Same-page move is allowed and keeps the id stable.
 	moved, toolErr := env.callTool(leaderID, "block_move", map[string]any{
-		"requirementId": reqID, "pageId": "design", "blockId": blockID,
+		"issueId": reqID, "pageId": "design", "blockId": blockID,
 	})
 	if toolErr != nil || moved.(map[string]any)["block"].(map[string]any)["id"] != blockID {
 		t.Fatalf("same-page move = %v err=%v", moved, toolErr)

@@ -50,7 +50,7 @@ func TestParseEmptyAndMalformed(t *testing.T) {
 }
 
 func TestParsePreservesMultilineBlocks(t *testing.T) {
-	raw := []byte("# 需求\n\n^b_frame\n# Frame\n\n## 结果\n第一段。\n\n## 范围\n第二段。\n\n^b_tail\n尾块\n")
+	raw := []byte("# issue\n\n^b_frame\n# Frame\n\n## 结果\n第一段。\n\n## 范围\n第二段。\n\n^b_tail\n尾块\n")
 	page, err := Parse("main", raw)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -99,8 +99,8 @@ func TestRefsIn(t *testing.T) {
 
 func TestNewIDs(t *testing.T) {
 	a, b := NewBlockID(), NewBlockID()
-	if a == b || !ValidPageID(NewPageID("Hello World 需求")) {
-		t.Fatalf("ids = %s %s page=%s", a, b, NewPageID("Hello World 需求"))
+	if a == b || !ValidPageID(NewPageID("Hello World issue")) {
+		t.Fatalf("ids = %s %s page=%s", a, b, NewPageID("Hello World issue"))
 	}
 	if got := NewPageID("Auth Refresh!"); got != "auth-refresh" {
 		t.Fatalf("slug = %q", got)

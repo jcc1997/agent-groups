@@ -6,7 +6,7 @@ package runtime
 //
 //	AG_RUN_DSH_INTEGRATION=1 go test ./internal/runtime/ -run TestRealDSH -v
 //
-// Requirements on the machine: `dsh` 0.2.2-rc.5 in PATH, node, and
+// Issues on the machine: `dsh` 0.2.2-rc.5 in PATH, node, and
 // plugins/dsh present in the repo (the plugin is installed into a throw-away
 // per-agent DSH_HOME; pnpm comes from dsh). No model credentials are used: the
 // test only exercises Host boot, the control-plane handshake and MCP tool

@@ -179,7 +179,7 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 		{ID: id.New("mbr"), RoomID: roomID, AgentID: niumaID, Role: shared.RoleNiuma, DisplayName: name, JoinedAt: now},
 	}
 	// M7: one shared office room per leader (all its niuma co-located; boss and
-	// secretary are never members). Reuse the leader's existing office when
+	// cos are never members). Reuse the leader's existing office when
 	// there is one, otherwise create it (leader room creation normally already
 	// created an empty office for new leaders).
 	officeRoomID := ""
@@ -280,7 +280,7 @@ func (a *App) activeNiumaCount(ctx context.Context, leaderID, skipAgentID string
 // names the limit and the hint gives an actionable path.
 func maxNiumaReached(max int) *shared.Error {
 	return shared.Conflict("leader has reached max_niuma (" + itoa(max) + ")").
-		WithHint("stop/archive a running niuma first (stopped/archived niuma no longer count), or ask the boss/secretary to raise permissions.maxNiuma on the leader config (1..20)")
+		WithHint("stop/archive a running niuma first (stopped/archived niuma no longer count), or ask the boss/cos to raise permissions.maxNiuma on the leader config (1..20)")
 }
 
 // ListWorkers lists a leader's niuma with projections (MCP + boss HTTP).

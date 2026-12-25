@@ -66,9 +66,9 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   await expect(page.getByTestId('dialog-skill-task-execution')).toBeChecked();
   await expect(page.getByTestId('dialog-skill-task-framing')).toBeChecked();
   await expect(page.getByTestId('dialog-skill-team-delivery')).toBeChecked();
-  await expect(page.getByTestId('dialog-skill-requirement-design')).toHaveCount(0);
+  await expect(page.getByTestId('dialog-skill-issue-design')).toHaveCount(0);
   await expect(page.getByTestId('dialog-skill-review-practice')).not.toBeChecked();
-  await expect(page.getByTestId('dialog-skill-secretary-duty')).toHaveCount(0);
+  await expect(page.getByTestId('dialog-skill-cos-duty')).toHaveCount(0);
 
   // Selecting another builtin template refills the editable persona body.
   await templateSelect.selectOption('leader-eng-pragmatic');

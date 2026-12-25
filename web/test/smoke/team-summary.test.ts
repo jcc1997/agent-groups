@@ -40,7 +40,7 @@ describe('leader overview', () => {
       agent({ id: 'l3', role: 'leader', status: 'stopped' }),
       // Non-leaders never make the team overview.
       agent({ id: 'n1', role: 'niuma', status: 'busy' }),
-      agent({ id: 's1', role: 'secretary', status: 'busy' }),
+      agent({ id: 's1', role: 'cos', status: 'busy' }),
     ])
     expect(view).toEqual({ total: 3, working: 1, idle: 1 })
   })

@@ -45,7 +45,7 @@ ssh cloud "sqlite3 'file:/var/lib/agent-groups/hub.db?mode=ro' \"SELECT count(*)
 
 ## 2. 同步 platform skills（平台内操作；不需要 boss token）
 
-canonical body 就是二进制内嵌的 `internal/domain/agents/skills/*.md`，不读外部仓库、不需要 PATCH 请求。由 **Secretary** 通过 MCP 调用 `platform_skills_resync`：
+canonical body 就是二进制内嵌的 `internal/domain/agents/skills/*.md`，不读外部仓库、不需要 PATCH 请求。由 **CoS** 通过 MCP 调用 `platform_skills_resync`：
 
 - 先 dry run：`{"dryRun": true}` → 只报告 `updated`，不写库、不发审计。
 - 再执行：`{}` → 只更新 live body 与内嵌 canonical 不一致的 platform skill；全等时**不写任何表**。
@@ -102,7 +102,7 @@ echo "exit=$?"      # 必须为 0，最后一行 RESULT: OK
 
 | drift 行 | 处理 |
 |---|---|
-| `SKILL x DRIFT body differs` | Secretary 调 `platform_skills_resync`（先 `dryRun`）→ §2 审计 |
+| `SKILL x DRIFT body differs` | CoS 调 `platform_skills_resync`（先 `dryRun`）→ §2 审计 |
 | `SKILL x DRIFT live skill missing` | 平台操作只更新不创建：按 §2 / collaboration §4 的 platform skill 创建流程新建后重跑 |
 | `PLAYBOOK DRIFT ... provenance=false` | §3 payload + `kb_write`（旧版无 provenance 正常） |
 | `PLAYBOOK DRIFT ... source_sha256 does not match` | repo Playbook 改过但线上还是旧 hash：重跑 §3 |

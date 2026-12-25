@@ -14,53 +14,49 @@ import {
   waitUntilApi,
 } from '../helpers.mjs';
 
-// H4 regression (isolated hub): the shared suite hub accumulates unread DIRECT
-// leader rooms from earlier specs (01–04), so the global `nav-leaders-unread`
-// dot cannot be asserted on it. This fresh hub leaves exactly one unread room —
-// the legacy acceptance room — and verifies:
-//   1. `nav-leaders-unread` is visible before approve (the room is never opened
-//      from the UI, so only the queue outcome can mark it read);
-//   2. approving from `/acceptances` clears the server `unreadCount` to 0 AND
-//      clears the live nav dot through SSE (no reload), covering the local
-//      `room.closed` / late `message.updated` handling in the rooms store.
-test('H4 isolated: queue approve clears the live Leader nav unread dot', async ({ page, isolatedHubs }) => {
+// H4 regression (isolated hub, conversation-first): the active leader room
+// holds the acceptance card, so that room is the only unread source. On
+// `/acceptances` the Leader nav dot is visible before the queue outcome. A
+// queue approve updates the card in place — the leader room stays open and
+// unread (the queue never marks the whole conversation read) and the live
+// `message.updated` event does not raise the unread count. Opening the leader
+// room reads it and clears the live nav dot without a reload.
+test('H4 isolated: queue approve keeps the unread leader room open; opening it clears the live Leader nav unread dot', async ({ page, isolatedHubs }) => {
   const iso = await isolatedHubs.start();
   const hub = iso.hub;
 
   await ensureOnboardingCompleted(hub);
   const leader = await createLeaderApi(hub, { name: uid('H4 未读隔离') });
+  // Let any in-flight leader creation reply settle and mark the direct room
+  // read (GET messages advances the Boss cursor).
+  await waitForStableSeq(hub, leader.roomId, { quietMs: 800, timeout: 15_000 });
+  // Clear any other unread rooms left by onboarding (e.g. the boss room) so
+  // the global nav dot can only come from the card's leader room under test.
+  const otherUnread = (await listRoomsApi(hub)).filter((entry) => entry.unreadCount > 0);
+  for (const entry of otherUnread) await listMessagesApi(hub, entry.room.id);
+  expect((await listRoomsApi(hub)).filter((entry) => entry.unreadCount > 0)).toEqual([]);
+
   const project = await mcpTool(hub, leader.token, 'project_create', { name: uid('H4 未读隔离项目') });
-  const requirement = await mcpTool(hub, leader.token, 'requirement_create', {
+  const issue = await mcpTool(hub, leader.token, 'issue_create', {
     projectId: project.id,
-    title: uid('H4 未读隔离需求'),
+    title: uid('H4 未读隔离 issue'),
     goal: 'g',
     acceptance: 'a',
   });
   const submitted = await mcpTool(hub, leader.token, 'acceptance_submit', {
-    requirementId: requirement.id,
+    issueId: issue.id,
     summary: '唯一未读来源',
     howVerified: 'go test ./...',
     evidence: ['commit:isolated-unread'],
   });
-  expect(submitted.roomId).toBeTruthy();
+  expect(submitted.roomId).toBe(leader.roomId);
 
-  // Archive the leader before Boss resolution. An accepted outcome would send
-  // the leader a notice; a live fake runtime would answer in the direct room,
+  // Archive the leader before Boss resolution. An accepted outcome sends the
+  // leader a notice; a live fake runtime would answer in the leader room,
   // which is itself a legitimate unread source. Archived agents are skipped by
-  // delivery, so the legacy acceptance room stays the only possible unread.
+  // delivery, so the submitted card stays the only unread message.
   const archived = await apiFetch(hub, `/api/v1/agents/${encodeURIComponent(leader.agentId)}`, { method: 'DELETE' });
   expect(archived.status, JSON.stringify(archived.body)).toBe(200);
-
-  // Let any in-flight leader creation reply settle and mark the direct room
-  // read (the wait helper reads messages, which advances the Boss cursor).
-  await waitForStableSeq(hub, leader.roomId, { quietMs: 800, timeout: 15_000 });
-  // Clear any other non-acceptance unread room left by onboarding (e.g. a
-  // secretary/leader notice) so the global nav dot can only come from the
-  // acceptance room under test. Never read the acceptance room itself.
-  const otherUnread = (await listRoomsApi(hub)).filter(
-    (entry) => entry.unreadCount > 0 && entry.room?.id !== submitted.roomId,
-  );
-  for (const entry of otherUnread) await listMessagesApi(hub, entry.room.id);
 
   const unreadBefore = (await listRoomsApi(hub))
     .filter((entry) => entry.unreadCount > 0)
@@ -68,31 +64,58 @@ test('H4 isolated: queue approve clears the live Leader nav unread dot', async (
   expect(unreadBefore).toEqual([submitted.roomId]);
   expect((await getRoomApi(hub, submitted.roomId)).unreadCount).toBeGreaterThan(0);
 
+  // Open directly on `/acceptances`: `/leaders` auto-opens the active leader
+  // room (and would mark the acceptance card read) before the queue outcome.
   await openShell(page, { hub, path: '/acceptances' });
   await expect(page.getByTestId('acceptances-page')).toBeVisible({ timeout: 25_000 });
   const row = page.locator(`[data-testid="acceptance-queue-item"][data-acceptance-id="${submitted.acceptanceId}"]`);
   await expect(row).toBeVisible({ timeout: 20_000 });
-  // Global nav dot: visible before approve, sourced only from the acceptance room.
+  // Global nav dot: visible before approve, sourced only from the leader room.
   await expect(page.getByTestId('nav-leaders-unread')).toBeVisible({ timeout: 15_000 });
 
   await row.getByTestId('acceptance-queue-approve').click();
   await expect(page.getByTestId('confirm-dialog')).toBeVisible();
+  await page.getByTestId('acceptance-queue-approve-note').fill('验收通过');
   await page.getByTestId('acceptance-queue-confirm-approve').click();
   await expect(row).toHaveCount(0, { timeout: 20_000 });
 
-  // Server projection cleared, and the live SSE local clear must drop the dot
-  // without a reload.
+  // In-place card outcome: the leader room stays open and unread (the queue
+  // never advances the Boss cursor over the whole conversation).
+  await waitUntilApi(async () => {
+    const room = await getRoomApi(hub, submitted.roomId);
+    return room.room.status === 'open' && room.unreadCount > 0;
+  }, { timeout: 15_000, message: 'leader room stays open + unread after queue approve' });
+  const approved = await apiOK(hub, `/api/v1/issues/${issue.id}`);
+  expect(approved.issue.status).toBe('accepted');
+  const stillUnread = (await listRoomsApi(hub)).filter((entry) => entry.unreadCount > 0);
+  expect(stillUnread.map((entry) => entry.room?.id)).toEqual([submitted.roomId]);
+  await expect(page.getByTestId('nav-leaders-unread')).toBeVisible();
+
+  // Opening the leader room reads it (GET messages advances the Boss cursor):
+  // the server unread clears and the live nav dot disappears without a reload.
+  await page.getByTestId('nav-leaders').click();
+  await expect(page).toHaveURL(/\/leaders$/, { timeout: 15_000 });
+  await page.getByTestId('leader-toggle-archived').click();
+  const leaderRow = page.locator(`[data-testid="leader-row"][data-agent-id="${leader.agentId}"]`);
+  await expect(leaderRow).toBeVisible({ timeout: 15_000 });
+  await leaderRow.click();
+  await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/direct$`), { timeout: 15_000 });
+  await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('message-item').filter({ hasText: '唯一未读来源' }).first()).toBeVisible({ timeout: 20_000 });
   await waitUntilApi(async () => (await getRoomApi(hub, submitted.roomId)).unreadCount === 0, {
     timeout: 15_000,
-    message: 'acceptance room unreadCount cleared after queue approve',
+    message: 'leader room unread clears after opening it',
   });
   await expect(page.getByTestId('nav-leaders-unread')).toHaveCount(0, { timeout: 15_000 });
-
-  // Stay clear: no late message update / direct-room notice re-lights the dot.
-  await page.waitForTimeout(600);
   expect((await listRoomsApi(hub)).filter((entry) => entry.unreadCount > 0)).toEqual([]);
-  await expect(page.getByTestId('nav-leaders-unread')).toHaveCount(0);
 
-  const approved = await apiOK(hub, `/api/v1/requirements/${requirement.id}`);
-  expect(approved.requirement.status).toBe('accepted');
+  // The card itself was updated in place: approved with the note, one card
+  // message only, and no separate decision line in the conversation.
+  const msgs = await listMessagesApi(hub, submitted.roomId);
+  const card = msgs.find((m) => m.id === submitted.messageId);
+  expect(card?.card?.status).toBe('approved');
+  expect(card?.card?.note).toBe('验收通过');
+  expect(card?.data?.decision).toBe('approved');
+  expect(msgs.filter((m) => m.kind === 'acceptance')).toHaveLength(1);
+  expect(msgs.filter((m) => m.kind === 'decision')).toEqual([]);
 });

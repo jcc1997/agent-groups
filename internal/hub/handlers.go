@@ -22,8 +22,8 @@ func firstNonEmptyString(values ...string) string {
 // ----- agents -----
 
 func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
-	// M7: ListAgentsFiltered excludes the global secretary by default; pass
-	// ?role=secretary explicitly to fetch it.
+	// M7: ListAgentsFiltered excludes the global cos by default; pass
+	// ?role=cos explicitly to fetch it.
 	list, err := s.app.ListAgentsFiltered(r.Context(), r.URL.Query().Get("leaderId"), r.URL.Query().Get("role"))
 	if err != nil {
 		writeError(w, err)
@@ -38,8 +38,8 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	if in.Role == shared.RoleSecretary {
-		writeError(w, shared.BadArg("role=secretary is not allowed; use POST /api/v1/secretary"))
+	if in.Role == shared.RoleCoS {
+		writeError(w, shared.BadArg("role=cos is not allowed; use POST /api/v1/cos"))
 		return
 	}
 	if in.Role == shared.RoleNiuma {
@@ -213,17 +213,17 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, detail)
 }
 
-func (s *Server) handleListRequirements(w http.ResponseWriter, r *http.Request) {
-	list, err := s.app.BossRequirements(r.Context(), r.URL.Query().Get("projectId"))
+func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
+	list, err := s.app.BossIssues(r.Context(), r.URL.Query().Get("projectId"))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeOK(w, map[string]any{"requirements": list})
+	writeOK(w, map[string]any{"issues": list})
 }
 
-func (s *Server) handleGetRequirement(w http.ResponseWriter, r *http.Request) {
-	detail, err := s.app.BossRequirementDetail(r.Context(), r.PathValue("id"))
+func (s *Server) handleGetIssue(w http.ResponseWriter, r *http.Request) {
+	detail, err := s.app.BossIssueDetail(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -232,7 +232,7 @@ func (s *Server) handleGetRequirement(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
-	list, err := s.app.BossTasksFiltered(r.Context(), r.URL.Query().Get("requirementId"), r.URL.Query().Get("assigneeAgentId"))
+	list, err := s.app.BossTasksFiltered(r.Context(), r.URL.Query().Get("issueId"), r.URL.Query().Get("assigneeAgentId"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -261,17 +261,17 @@ func (s *Server) handleListStaleTasks(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, map[string]any{"tasks": tasks})
 }
 
-// handleReconcileRequirementTasks implements POST
-// /api/v1/requirements/{id}/tasks/reconcile (Boss token): the explicit audited
-// path to converge linked open tasks for a terminal requirement or reset stale
+// handleReconcileIssueTasks implements POST
+// /api/v1/issues/{id}/tasks/reconcile (Boss token): the explicit audited
+// path to converge linked open tasks for a terminal issue or reset stale
 // in_progress tasks to backlog. Body: {reason, dryRun?}.
-func (s *Server) handleReconcileRequirementTasks(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleReconcileIssueTasks(w http.ResponseWriter, r *http.Request) {
 	var in shared.TaskReconcileInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
 		return
 	}
-	res, err := s.app.BossReconcileRequirementTasks(r.Context(), r.PathValue("id"), in)
+	res, err := s.app.BossReconcileIssueTasks(r.Context(), r.PathValue("id"), in)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -342,7 +342,7 @@ func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetBoard(w http.ResponseWriter, r *http.Request) {
-	board, err := s.app.BossBoard(r.Context(), r.PathValue("requirementId"))
+	board, err := s.app.BossBoard(r.Context(), r.PathValue("issueId"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -354,7 +354,7 @@ func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, s.app.GitStatus())
 }
 
-// ----- B1 team + requirement lifecycle (boss API) -----
+// ----- B1 team + issue lifecycle (boss API) -----
 
 func (s *Server) handleListWorkers(w http.ResponseWriter, r *http.Request) {
 	workers, err := s.app.ListWorkers(r.Context(), r.PathValue("id"), r.URL.Query().Get("status"))
@@ -383,26 +383,26 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleCancelRequirement(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleCancelIssue(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Reason string `json:"reason,omitempty"`
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
-	req, err := s.app.BossCancelRequirement(r.Context(), r.PathValue("id"), body.Reason)
+	req, err := s.app.BossCancelIssue(r.Context(), r.PathValue("id"), body.Reason)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeOK(w, map[string]any{"requirement": req})
+	writeOK(w, map[string]any{"issue": req})
 }
 
-func (s *Server) handleReopenRequirement(w http.ResponseWriter, r *http.Request) {
-	req, err := s.app.BossReopenRequirement(r.Context(), r.PathValue("id"))
+func (s *Server) handleReopenIssue(w http.ResponseWriter, r *http.Request) {
+	req, err := s.app.BossReopenIssue(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeOK(w, map[string]any{"requirement": req})
+	writeOK(w, map[string]any{"issue": req})
 }
 
 // bossRoomAllowed guards boss access to agent-only work rooms (lead ruling Q3).

@@ -146,6 +146,11 @@ type Manager struct {
 	dshVersionChecked bool
 	dshVersionValue   string
 	dshVersionErr     error
+
+	// fakeScript is the optional AG_FAKE_SCRIPT playback engine (lazy; nil
+	// when script playback is disabled). See fakescript.go.
+	fakeScriptOnce sync.Once
+	fakeScript     *fakeScriptEngine
 }
 
 // NewManager builds a manager bound to deps.DataDir. The returned manager is

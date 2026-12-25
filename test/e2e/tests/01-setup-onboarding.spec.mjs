@@ -14,12 +14,12 @@ import { listProcessesForDataDir } from '../fixtures/harness-lifecycle.mjs';
 
 // E1 (rewritten for the Stage 4 IA): first run goes through the real 8-step
 // onboarding UI in the embedded SPA of a pristine, throwaway hub:
-//   01–04 intro → 05 node → 06 Secretary (required) → 07 leader (optional)
-//   → 08 project (optional) → lands on /secretary (boss room).
+//   01–04 intro → 05 node → 06 CoS (required) → 07 leader (optional)
+//   → 08 project (optional) → lands on /cos (boss room).
 // The shared E2E hub is deliberately NOT used here so this test can run
 // alone and always starts from a genuinely fresh data dir.
 
-test('E1 8-step onboarding creates Secretary, leader and project and lands on /secretary', async ({ page, isolatedHubs }) => {
+test('E1 8-step onboarding creates CoS, leader and project and lands on /cos', async ({ page, isolatedHubs }) => {
   const iso = await isolatedHubs.start();
   assertIsolatedHub(iso.hub);
   try {
@@ -30,7 +30,7 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
     expect(initialMeta.status).toBe(200);
     const pd = initialMeta.body.data.promptDefaults;
     expect(pd.defaultLeaderTemplateId).toBe('leader-design-veteran');
-    expect(pd.defaultSecretaryPersona).toBeTruthy();
+    expect(pd.defaultCoSPersona).toBeTruthy();
     const leaderTemplates = (await apiFetch(hub, '/api/v1/persona-templates?role=leader')).body.data.templates;
     const defaultLeaderTpl = leaderTemplates.find((tpl) => tpl.id === 'leader-design-veteran');
     expect(defaultLeaderTpl?.builtin).toBe(true);
@@ -58,41 +58,41 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
     await page.getByTestId('setup-node-continue').click();
     await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '6');
 
-    // 06: Secretary is required — there is no skip and no generic "next".
-    await expect(page.getByTestId('setup-secretary-step')).toBeVisible();
-    await expect(page.getByTestId('setup-secretary-create')).toBeVisible();
+    // 06: CoS is required — there is no skip and no generic "next".
+    await expect(page.getByTestId('setup-cos-step')).toBeVisible();
+    await expect(page.getByTestId('setup-cos-create')).toBeVisible();
     await expect(page.getByTestId('setup-leader-skip')).toHaveCount(0);
     await expect(page.getByTestId('setup-next')).toHaveCount(0);
     await expect(page.getByTestId('setup-skip-intro')).toHaveCount(0);
-    // M9: 06 defaults to the new Secretary persona from meta + managing-up.
-    await expect(page.getByTestId('setup-secretary-prompt')).toHaveValue(pd.defaultSecretaryPersona, { timeout: 15_000 });
-    await expect(page.getByTestId('setup-secretary-fixed-layers')).toBeVisible();
-    await expect(page.getByTestId('setup-secretary-fixed-layers')).toContainText(pd.collaborationWorkflow);
-    await expect(page.getByTestId('setup-secretary-fixed-layers')).toContainText(pd.hardRules);
-    await expect(page.getByTestId('setup-secretary-skill-managing-up')).toBeChecked({ timeout: 15_000 });
-    await expect(page.getByTestId('setup-secretary-skill-secretary-duty')).toHaveCount(0);
+    // M9: 06 defaults to the new CoS persona from meta + managing-up.
+    await expect(page.getByTestId('setup-cos-prompt')).toHaveValue(pd.defaultCoSPersona, { timeout: 15_000 });
+    await expect(page.getByTestId('setup-cos-fixed-layers')).toBeVisible();
+    await expect(page.getByTestId('setup-cos-fixed-layers')).toContainText(pd.collaborationWorkflow);
+    await expect(page.getByTestId('setup-cos-fixed-layers')).toContainText(pd.hardRules);
+    await expect(page.getByTestId('setup-cos-skill-managing-up')).toBeChecked({ timeout: 15_000 });
+    await expect(page.getByTestId('setup-cos-skill-cos-duty')).toHaveCount(0);
 
-    await page.getByTestId('setup-secretary-name').fill('E2E 秘书');
-    await page.getByTestId('setup-secretary-runtime').selectOption('fake');
-    await expect(page.getByTestId('setup-secretary-create')).toBeEnabled();
-    await page.getByTestId('setup-secretary-create').click();
-    await expect(page.getByTestId('setup-secretary-created')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('setup-cos-name').fill('E2E CoS');
+    await page.getByTestId('setup-cos-runtime').selectOption('fake');
+    await expect(page.getByTestId('setup-cos-create')).toBeEnabled();
+    await page.getByTestId('setup-cos-create').click();
+    await expect(page.getByTestId('setup-cos-created')).toBeVisible({ timeout: 30_000 });
     // Creation keeps the user on step 06 until the explicit "继续" click.
     await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '6');
 
-    const secretary = await waitUntilApi(async () => {
-      const res = await apiFetch(hub, '/api/v1/secretary');
+    const cos = await waitUntilApi(async () => {
+      const res = await apiFetch(hub, '/api/v1/cos');
       if (res.status !== 200) return null;
       const data = res.body.data;
       return data?.agent?.id && data.agent.status !== 'created' ? data : null;
-    }, { timeout: 15_000, message: 'secretary created and started' });
-    expect(secretary.agent.name).toBe('E2E 秘书');
-    expect(secretary.agent.runtime).toBe('fake');
-    expect(secretary.agent.status).not.toBe('stopped');
-    expect(secretary.skills).toEqual(['managing-up']);
-    expect(secretary.prompt).toBe(pd.defaultSecretaryPersona);
+    }, { timeout: 15_000, message: 'cos created and started' });
+    expect(cos.agent.name).toBe('E2E CoS');
+    expect(cos.agent.runtime).toBe('fake');
+    expect(cos.agent.status).not.toBe('stopped');
+    expect(cos.skills).toEqual(['managing-up']);
+    expect(cos.prompt).toBe(pd.defaultCoSPersona);
 
-    await page.getByTestId('setup-secretary-create').click();
+    await page.getByTestId('setup-cos-create').click();
     await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '7');
 
     // 07: first leader (optional, but exercised here on the default fake runtime).
@@ -135,17 +135,17 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
     await page.getByTestId('setup-project-name').fill('E2E 首个项目');
     await page.getByTestId('setup-project-create').click();
 
-    await expect(page).toHaveURL(/\/secretary$/, { timeout: 30_000 });
+    await expect(page).toHaveURL(/\/cos$/, { timeout: 30_000 });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
     await expect(page.getByTestId('boss-room')).toBeVisible({ timeout: 25_000 });
 
-    // Persisted contract: onboarding completed, secretary exists, project created.
+    // Persisted contract: onboarding completed, cos exists, project created.
     const meta = await waitUntilApi(async () => {
       const res = await apiFetch(hub, '/api/v1/meta');
       return res.body?.data?.onboardingCompleted === true ? res.body.data : null;
     }, { timeout: 15_000, message: 'onboardingCompleted true' });
     expect(meta.db_schema_version).toBe(EXPECTED_SCHEMA_VERSION);
-    expect(meta.needsSecretary).not.toBe(true);
+    expect(meta.needsCoS).not.toBe(true);
     const projects = await apiFetch(hub, '/api/v1/projects');
     expect((projects.body.data.projects || []).some((p) => p.name === 'E2E 首个项目')).toBe(true);
 
@@ -159,36 +159,36 @@ test('E1 8-step onboarding creates Secretary, leader and project and lands on /s
     const todos = await apiFetch(hub, '/api/v1/todos?status=all');
     expect(todos.status).toBe(404);
 
-    // Sites: boss + secretary share the boss room; the first leader sits in its leader room.
+    // Sites: boss + cos share the boss room; the first leader sits in its leader room.
     const sites = await apiFetch(hub, '/api/v1/sites');
     expect(sites.status).toBe(200);
     const byAgent = Object.fromEntries(sites.body.data.map((row) => [row.agentId, row]));
     expect(byAgent.boss.room.kind).toBe('boss');
-    expect(byAgent.secretary.currentRoomId).toBe(byAgent.boss.currentRoomId);
+    expect(byAgent.cos.currentRoomId).toBe(byAgent.boss.currentRoomId);
     expect(byAgent[leader.id].room.kind).toBe('leader');
   } finally {
     await iso.stop();
   }
 });
 
-test('M7 onboarding gate: 06 Secretary cannot be skipped and completion is rejected without one', async ({ page, isolatedHubs }) => {
+test('M7 onboarding gate: 06 CoS cannot be skipped and completion is rejected without one', async ({ page, isolatedHubs }) => {
   const iso = await isolatedHubs.start();
   assertIsolatedHub(iso.hub);
   try {
     const hub = iso.hub;
-    // Backend gate: onboarding cannot complete before the singleton Secretary exists.
+    // Backend gate: onboarding cannot complete before the singleton CoS exists.
     const before = await apiFetch(hub, '/api/v1/meta');
     expect(before.body.data.onboardingCompleted).toBe(false);
-    const notCreated = await apiFetch(hub, '/api/v1/secretary');
+    const notCreated = await apiFetch(hub, '/api/v1/cos');
     expect(notCreated.status).toBe(404);
-    expect(notCreated.body.error.code).toBe('SECRETARY_NOT_CREATED');
+    expect(notCreated.body.error.code).toBe('COS_NOT_CREATED');
 
     const rejected = await apiFetch(hub, '/api/v1/settings', {
       method: 'PATCH',
       body: JSON.stringify({ onboarding: { completed: true } }),
     });
     expect(rejected.status).toBe(409);
-    expect(rejected.body.error.code).toBe('SECRETARY_REQUIRED');
+    expect(rejected.body.error.code).toBe('COS_REQUIRED');
     const afterReject = await apiFetch(hub, '/api/v1/meta');
     expect(afterReject.body.data.onboardingCompleted).toBe(false);
 
@@ -200,11 +200,11 @@ test('M7 onboarding gate: 06 Secretary cannot be skipped and completion is rejec
     await expect(page.getByTestId('setup-node-continue')).toBeEnabled({ timeout: 25_000 });
     await page.getByTestId('setup-node-continue').click();
     await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '6');
-    await expect(page.getByTestId('setup-secretary-step')).toBeVisible();
+    await expect(page.getByTestId('setup-cos-step')).toBeVisible();
     await expect(page.getByTestId('setup-leader-skip')).toHaveCount(0);
     await expect(page.getByTestId('setup-project-skip')).toHaveCount(0);
     await expect(page.getByTestId('setup-next')).toHaveCount(0);
-    await expect(page.getByTestId('setup-secretary-create')).toBeVisible();
+    await expect(page.getByTestId('setup-cos-create')).toBeVisible();
 
     // Reloading step 06 does not let the user jump past it either.
     await page.reload({ waitUntil: 'domcontentloaded' });

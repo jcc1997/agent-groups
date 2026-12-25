@@ -8,7 +8,7 @@ import "testing"
 func TestBossRoomUnreadProjection(t *testing.T) {
 	e := newM7Env(t)
 	_, leaderRoom := e.createLeader("Leader A")
-	secID, bossRoom := e.seedSecretary()
+	secID, bossRoom := e.seedCoS()
 
 	say := func(roomID, text string) {
 		t.Helper()
@@ -16,7 +16,7 @@ func TestBossRoomUnreadProjection(t *testing.T) {
 			"roomId":   roomID,
 			"messages": []map[string]any{{"text": text}},
 		}); serr != nil {
-			t.Fatalf("secretary say in %s: %v", roomID, serr)
+			t.Fatalf("cos say in %s: %v", roomID, serr)
 		}
 	}
 	say(leaderRoom, "one")

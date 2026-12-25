@@ -2,13 +2,13 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { errorMessage } from '../../api/client'
 import { getKnowledgeFile, getKnowledgeTree } from '../../api/knowledge'
-import { cancelRequirement, reopenRequirement } from '../../api/projects'
-import type { Agent, KnowledgeFile, KnowledgeFileContent, Project, Requirement, Task } from '../../api/types'
-import { isNotFoundError, requirementCanCancel, requirementCanReopen } from '../../lib/projectView'
+import { cancelIssue, reopenIssue } from '../../api/projects'
+import type { Agent, KnowledgeFile, KnowledgeFileContent, Project, Issue, Task } from '../../api/types'
+import { isNotFoundError, issueCanCancel, issueCanReopen } from '../../lib/projectView'
 import {
-  DEFAULT_REQUIREMENT_FILTER,
-  filterRequirements,
-  type RequirementFilter,
+  DEFAULT_ISSUE_FILTER,
+  filterIssues,
+  type IssueFilter,
 } from '../../lib/projectFilter'
 import { routePath } from '../../router'
 import { useAgentsStore } from '../../stores/agents'
@@ -24,8 +24,8 @@ interface WorkspaceOptions {
 /**
  * Real-data workspace shared by the desktop and mobile project pages (F).
  *
- * Owns the fetch/error/loading state for projects, requirements, knowledge
- * files and the requirement lifecycle actions; both shells only arrange the
+ * Owns the fetch/error/loading state for projects, issues, knowledge
+ * files and the issue lifecycle actions; both shells only arrange the
  * prototype layouts around it. No mock data is read here.
  */
 export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions = {}) {
@@ -46,13 +46,13 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       route.name === 'project' ||
       route.name === 'project-settings' ||
       route.name === 'project-knowledge' ||
-      route.name === 'project-requirement'
+      route.name === 'project-issue'
     ) {
       return route.projectId
     }
     return ''
   })
-  const requirementId = computed(() => (props.route.name === 'project-requirement' ? props.route.requirementId : ''))
+  const issueId = computed(() => (props.route.name === 'project-issue' ? props.route.issueId : ''))
   const knowledgeFileId = computed(() => (props.route.name === 'project-knowledge' ? props.route.fileId : ''))
 
   const projects = computed<Project[]>(() => projectsStore.projects)
@@ -76,51 +76,51 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     if (!id) return undefined
     return activeProjectDetail.value?.project ?? projects.value.find((item) => item.id === id)
   })
-  const requirements = computed<Requirement[]>(() => activeProjectDetail.value?.requirements ?? [])
+  const issues = computed<Issue[]>(() => activeProjectDetail.value?.issues ?? [])
   /** View-only status filter shared by the desktop rail, desktop list and mobile list. */
-  const requirementFilter = ref<RequirementFilter>(DEFAULT_REQUIREMENT_FILTER)
-  const filteredRequirements = computed<Requirement[]>(() =>
-    filterRequirements(requirements.value, requirementFilter.value),
+  const issueFilter = ref<IssueFilter>(DEFAULT_ISSUE_FILTER)
+  const filteredIssues = computed<Issue[]>(() =>
+    filterIssues(issues.value, issueFilter.value),
   )
-  function setRequirementFilter(value: RequirementFilter): void {
-    requirementFilter.value = value
+  function setIssueFilter(value: IssueFilter): void {
+    issueFilter.value = value
   }
-  function filteredRequirementsOf(id: string): Requirement[] {
-    return filterRequirements(requirementsOf(id), requirementFilter.value)
+  function filteredIssuesOf(id: string): Issue[] {
+    return filterIssues(issuesOf(id), issueFilter.value)
   }
   const projectLoading = computed(() => Boolean(activeProjectId.value && projectsStore.detailLoading[activeProjectId.value]))
   const projectError = computed(() => (activeProjectId.value ? projectsStore.detailError[activeProjectId.value] ?? '' : ''))
 
-  const requirementDetail = computed(() => (requirementId.value ? projectsStore.requirementDetails[requirementId.value] : undefined))
-  const selectedRequirement = computed<Requirement | undefined>(() => {
-    const id = requirementId.value
+  const issueDetail = computed(() => (issueId.value ? projectsStore.issueDetails[issueId.value] : undefined))
+  const selectedIssue = computed<Issue | undefined>(() => {
+    const id = issueId.value
     if (!id) return undefined
-    const fromDetail = requirementDetail.value?.requirement
+    const fromDetail = issueDetail.value?.issue
     if (fromDetail && (!fromDetail.projectId || fromDetail.projectId === projectId.value)) return fromDetail
-    return requirements.value.find((item) => item.id === id)
+    return issues.value.find((item) => item.id === id)
   })
-  const requirementTasks = computed<Task[]>(() => requirementDetail.value?.tasks ?? [])
-  const requirementLoading = computed(() => Boolean(requirementId.value && projectsStore.requirementLoading[requirementId.value]))
-  const requirementError = computed(() => (requirementId.value ? projectsStore.requirementError[requirementId.value] ?? '' : ''))
-  const requirementActionBusy = ref(false)
-  const requirementActionError = ref('')
+  const issueTasks = computed<Task[]>(() => issueDetail.value?.tasks ?? [])
+  const issueLoading = computed(() => Boolean(issueId.value && projectsStore.issueLoading[issueId.value]))
+  const issueError = computed(() => (issueId.value ? projectsStore.issueError[issueId.value] ?? '' : ''))
+  const issueActionBusy = ref(false)
+  const issueActionError = ref('')
   const boardView = ref(false)
   /** Reference-card deep link: `?view=board&page=..&block=..` opens that board target. */
   const boardPageId = computed(() => {
-    if (props.route.name !== 'project-requirement') return ''
+    if (props.route.name !== 'project-issue') return ''
     const value = routerRoute.query.page
     return (Array.isArray(value) ? value[0] : value) ?? ''
   })
   const boardBlockId = computed(() => {
-    if (props.route.name !== 'project-requirement') return ''
+    if (props.route.name !== 'project-issue') return ''
     const value = routerRoute.query.block
     return (Array.isArray(value) ? value[0] : value) ?? ''
   })
   const pendingTaskId = ref('')
 
   const agents = computed<Agent[]>(() => agentsStore.agents)
-  const canCancel = computed(() => requirementCanCancel(selectedRequirement.value))
-  const canReopen = computed(() => requirementCanReopen(selectedRequirement.value))
+  const canCancel = computed(() => issueCanCancel(selectedIssue.value))
+  const canReopen = computed(() => issueCanReopen(selectedIssue.value))
 
   /* ----------------------------- knowledge ------------------------------- */
 
@@ -148,12 +148,12 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     props.onNavigate(routePath({ name: 'project', projectId: id }))
   }
 
-  function openRequirement(reqId: string, fromProjectId = activeProjectId.value, focusTaskId = ''): void {
-    if (!fromProjectId || !reqId) return
+  function openIssue(id: string, fromProjectId = activeProjectId.value, focusTaskId = ''): void {
+    if (!fromProjectId || !id) return
     pendingTaskId.value = focusTaskId
-    requirementActionError.value = ''
+    issueActionError.value = ''
     props.onNavigate(
-      routePath({ name: 'project-requirement', projectId: fromProjectId, requirementId: reqId }),
+      routePath({ name: 'project-issue', projectId: fromProjectId, issueId: id }),
     )
   }
 
@@ -161,7 +161,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     boardView.value = true
   }
 
-  function backToRequirement(): void {
+  function backToIssue(): void {
     boardView.value = false
   }
 
@@ -219,14 +219,14 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     return agentId ? agentsStore.byId.get(agentId) : undefined
   }
 
-  function ownerOf(requirement: Requirement): Agent | undefined {
-    return agentById(requirement.ownerAgentId)
+  function ownerOf(issue: Issue): Agent | undefined {
+    return agentById(issue.ownerAgentId)
   }
 
-  /* ------------------------- project / requirement ----------------------- */
+  /* ------------------------- project / issue ----------------------- */
 
-  function requirementsOf(id: string): Requirement[] {
-    return projectsStore.details[id]?.requirements ?? []
+  function issuesOf(id: string): Issue[] {
+    return projectsStore.details[id]?.issues ?? []
   }
 
   function projectDetailLoaded(id: string): boolean {
@@ -246,27 +246,27 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     return projectsStore.loadProject(id, force)
   }
 
-  function ensureRequirement(id: string, force = false): Promise<unknown> {
+  function ensureIssue(id: string, force = false): Promise<unknown> {
     if (!id) return Promise.resolve(undefined)
-    return projectsStore.loadRequirement(id, force)
+    return projectsStore.loadIssue(id, force)
   }
 
-  function requirementDetailOf(id: string) {
-    return id ? projectsStore.requirementDetails[id] : undefined
+  function issueDetailOf(id: string) {
+    return id ? projectsStore.issueDetails[id] : undefined
   }
 
-  function requirementLoadingOf(id: string): boolean {
-    return Boolean(id && projectsStore.requirementLoading[id])
+  function issueLoadingOf(id: string): boolean {
+    return Boolean(id && projectsStore.issueLoading[id])
   }
 
-  function requirementErrorOf(id: string): string {
-    return id ? projectsStore.requirementError[id] ?? '' : ''
+  function issueErrorOf(id: string): string {
+    return id ? projectsStore.issueError[id] ?? '' : ''
   }
 
-  async function refreshRequirement(): Promise<void> {
+  async function refreshIssue(): Promise<void> {
     const jobs: Promise<unknown>[] = []
     if (projectId.value) jobs.push(projectsStore.loadProject(projectId.value, true))
-    if (requirementId.value) jobs.push(projectsStore.loadRequirement(requirementId.value, true))
+    if (issueId.value) jobs.push(projectsStore.loadIssue(issueId.value, true))
     await Promise.all(jobs)
   }
 
@@ -276,56 +276,56 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     await Promise.all([projectsStore.loadProject(id, true), loadKnowledge(id)])
   }
 
-  async function cancelSelectedRequirement(): Promise<void> {
-    const requirement = selectedRequirement.value
-    if (!requirement || requirementActionBusy.value) return
+  async function cancelSelectedIssue(): Promise<void> {
+    const issue = selectedIssue.value
+    if (!issue || issueActionBusy.value) return
     const result = await ui.confirm({
-      title: '取消需求？',
-      body: '取消后需求关闭（已取消的需求不能重开，只能新建需求）；原因会写入审计记录。',
-      confirmLabel: '取消需求',
+      title: '取消 issue？',
+      body: '取消后 issue 关闭（已取消的 issue 不能重开，只能新建 issue）；原因会写入审计记录。',
+      confirmLabel: '取消 issue',
       danger: true,
-      note: { label: '取消原因（可选）', placeholder: '例如：需求方向调整', required: false },
-      noteTestId: 'requirement-reason-input',
-      confirmTestId: 'requirement-cancel-confirm',
-      cancelTestId: 'requirement-cancel-dismiss',
+      note: { label: '取消原因（可选）', placeholder: '例如：issue 方向调整', required: false },
+      noteTestId: 'issue-reason-input',
+      confirmTestId: 'issue-cancel-confirm',
+      cancelTestId: 'issue-cancel-dismiss',
     })
     if (!result.ok) return
-    requirementActionBusy.value = true
-    requirementActionError.value = ''
+    issueActionBusy.value = true
+    issueActionError.value = ''
     try {
-      await cancelRequirement(requirement.id, result.note)
-      await refreshRequirement()
-      ui.toast('需求已取消')
+      await cancelIssue(issue.id, result.note)
+      await refreshIssue()
+      ui.toast('issue 已取消')
     } catch (cause) {
-      requirementActionError.value = errorMessage(cause)
-      ui.toast(`取消失败：${requirementActionError.value}`, 'error')
+      issueActionError.value = errorMessage(cause)
+      ui.toast(`取消失败：${issueActionError.value}`, 'error')
     } finally {
-      requirementActionBusy.value = false
+      issueActionBusy.value = false
     }
   }
 
-  async function reopenSelectedRequirement(): Promise<void> {
-    const requirement = selectedRequirement.value
-    if (!requirement || requirementActionBusy.value) return
+  async function reopenSelectedIssue(): Promise<void> {
+    const issue = selectedIssue.value
+    if (!issue || issueActionBusy.value) return
     const result = await ui.confirm({
-      title: '重开需求？',
-      body: '重开会开启新一轮验收（验收轮次 +1），需求回到进行中；任务与知识库保留。',
-      confirmLabel: '重开需求',
-      confirmTestId: 'requirement-reopen-confirm',
-      cancelTestId: 'requirement-reopen-dismiss',
+      title: '重开 issue？',
+      body: '重开会开启新一轮验收（验收轮次 +1），issue 回到进行中；任务与知识库保留。',
+      confirmLabel: '重开 issue',
+      confirmTestId: 'issue-reopen-confirm',
+      cancelTestId: 'issue-reopen-dismiss',
     })
     if (!result.ok) return
-    requirementActionBusy.value = true
-    requirementActionError.value = ''
+    issueActionBusy.value = true
+    issueActionError.value = ''
     try {
-      await reopenRequirement(requirement.id)
-      await refreshRequirement()
-      ui.toast('需求已重开，等待新一轮交付/验收')
+      await reopenIssue(issue.id)
+      await refreshIssue()
+      ui.toast('issue 已重开，等待新一轮交付/验收')
     } catch (cause) {
-      requirementActionError.value = errorMessage(cause)
-      ui.toast(`重开失败：${requirementActionError.value}`, 'error')
+      issueActionError.value = errorMessage(cause)
+      ui.toast(`重开失败：${issueActionError.value}`, 'error')
     } finally {
-      requirementActionBusy.value = false
+      issueActionBusy.value = false
     }
   }
 
@@ -432,16 +432,16 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     { immediate: true },
   )
 
-  // Requirement detail (tasks) for `/projects/:id/requirement/:reqId`.
+  // Issue detail (tasks) for `/projects/:id/issues/:issueId`.
   watch(
-    () => [props.route.name, requirementId.value] as const,
-    ([name, reqId]) => {
-      requirementActionError.value = ''
-      requirementActionBusy.value = false
+    () => [props.route.name, issueId.value] as const,
+    ([name, id]) => {
+      issueActionError.value = ''
+      issueActionBusy.value = false
       const viewQuery = routerRoute.query.view
       const wantsBoard = Array.isArray(viewQuery) ? viewQuery.includes('board') : viewQuery === 'board'
-      boardView.value = name === 'project-requirement' && Boolean(reqId) && wantsBoard
-      if (name === 'project-requirement' && reqId) void projectsStore.loadRequirement(reqId)
+      boardView.value = name === 'project-issue' && Boolean(id) && wantsBoard
+      if (name === 'project-issue' && id) void projectsStore.loadIssue(id)
     },
     { immediate: true },
   )
@@ -463,7 +463,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     // routing
     routeName,
     projectId,
-    requirementId,
+    issueId,
     knowledgeFileId,
     activeProjectId,
     // projects
@@ -473,45 +473,45 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     projectsError,
     project,
     projectDetail: activeProjectDetail,
-    requirements,
-    requirementFilter,
-    filteredRequirements,
-    filteredRequirementsOf,
-    setRequirementFilter,
+    issues,
+    issueFilter,
+    filteredIssues,
+    filteredIssuesOf,
+    setIssueFilter,
     projectLoading,
     projectError,
     loadProjects,
     prefetchProjects,
     openProject,
-    openRequirement,
+    openIssue,
     openProjects,
     openSettings,
     openKnowledge,
     openLeader,
     openBoard,
-    backToRequirement,
+    backToIssue,
     backToProject,
     // agents
     agents,
     agentById,
     ownerOf,
-    // requirement
-    selectedRequirement,
-    requirementTasks,
-    requirementLoading,
-    requirementError,
-    requirementActionBusy,
-    requirementActionError,
+    // issue
+    selectedIssue,
+    issueTasks,
+    issueLoading,
+    issueError,
+    issueActionBusy,
+    issueActionError,
     boardView,
     boardPageId,
     boardBlockId,
     pendingTaskId,
     canCancel,
     canReopen,
-    refreshRequirement,
+    refreshIssue,
     retryProject,
-    cancelSelectedRequirement,
-    reopenSelectedRequirement,
+    cancelSelectedIssue,
+    reopenSelectedIssue,
     // knowledge
     knowledgeFiles,
     knowledgeLoading,
@@ -523,15 +523,15 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     reloadKnowledge,
     reloadFile,
     // project detail helpers (rail / expandable tree)
-    requirementsOf,
+    issuesOf,
     projectDetailLoaded,
     projectDetailLoading,
     projectDetailError,
     ensureProject,
-    ensureRequirement,
-    requirementDetailOf,
-    requirementLoadingOf,
-    requirementErrorOf,
+    ensureIssue,
+    issueDetailOf,
+    issueLoadingOf,
+    issueErrorOf,
     // create dialog
     createOpen,
     creating,

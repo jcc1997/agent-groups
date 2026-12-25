@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import {
   apiFetch,
   createLeaderApi,
-  getSecretaryApi,
+  getCoSApi,
   go,
   hubState,
   openShell,
@@ -29,10 +29,10 @@ async function previewOf(hub, agentId) {
 }
 
 // T8 (M9 rewrite): Settings → 05 提示词 is no longer an editable global role
-// prompt form. The three fixed layers and the default Secretary / Niuma
+// prompt form. The three fixed layers and the default CoS / Niuma
 // personas are read-only previews; /meta exposes the 7 M9 promptDefaults and
 // no legacy role_* fields; legacy [prompts] role_* overrides are ignored by the
-// runtime prompt assembly (Secretary old-role bug fixed).
+// runtime prompt assembly (CoS old-role bug fixed).
 test('T8 Settings 06 fixed layers + default personas are read-only; meta promptDefaults are M9 and legacy role_* overrides are ignored', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('T8 固定层') });
@@ -41,23 +41,23 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   // /meta promptDefaults: exactly the 7 M9 fields, no legacy role_*.
   expect(Object.keys(pd).sort()).toEqual([
     'collaborationWorkflow',
+    'defaultCoSPersona',
     'defaultLeaderTemplateId',
     'defaultNiumaPersona',
-    'defaultSecretaryPersona',
     'hardRules',
     'platformIntro',
     'promptVersion',
   ]);
-  for (const retired of ['roleLeader', 'roleNiuma', 'roleSecretary']) {
+  for (const retired of ['roleLeader', 'roleNiuma', 'roleCoS']) {
     expect(pd).not.toHaveProperty(retired);
   }
   expect(pd.defaultLeaderTemplateId).toBe('leader-design-veteran');
-  expect(pd.promptVersion).toBe('prompt-v8');
-  for (const key of ['platformIntro', 'collaborationWorkflow', 'hardRules', 'defaultSecretaryPersona', 'defaultNiumaPersona']) {
+  expect(pd.promptVersion).toBe('prompt-v9');
+  for (const key of ['platformIntro', 'collaborationWorkflow', 'hardRules', 'defaultCoSPersona', 'defaultNiumaPersona']) {
     expect(typeof pd[key], `promptDefaults.${key}`).toBe('string');
     expect(pd[key].length, `promptDefaults.${key} length`).toBeGreaterThan(40);
   }
-  expect(pd.collaborationWorkflow).toContain('The secretary helps the boss');
+  expect(pd.collaborationWorkflow).toContain('The CoS helps the boss');
   // prompt-v6 fixed L0 additions (kept in v7): let the niuma own the Brief
   // (no repeated check-ins) and use a reviewer from a different model family
   // when possible.
@@ -65,12 +65,12 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(pd.collaborationWorkflow).toContain("don't check in repeatedly");
   expect(pd.collaborationWorkflow).toContain('different model family');
   // prompt-v7 fixed L0 additions: reply first then work, room member
-  // awareness, and requirement_owner-only ownership changes.
+  // awareness, and issue_owner-only ownership changes.
   expect(pd.collaborationWorkflow).toContain('Reply first, then work');
   expect(pd.collaborationWorkflow).toContain('room_members');
   expect(pd.collaborationWorkflow).toContain('currentRoomMembers');
-  expect(pd.collaborationWorkflow).toContain('requirement_owner');
-  expect(pd.collaborationWorkflow).toContain('requirement_update');
+  expect(pd.collaborationWorkflow).toContain('issue_owner');
+  expect(pd.collaborationWorkflow).toContain('issue_update');
   expect(pd.collaborationWorkflow).toContain('in-flight');
   // prompt-v8 fixed L0 additions: ack-first for leaders and niuma alike with
   // own-words restatement + next step, no_reply boundary, working/thinking
@@ -102,23 +102,23 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   await expect(page.getByTestId('prompt-layer-hardrules')).toContainText(pd.hardRules);
   await expect(fixedBlock.locator('textarea, input, select, [contenteditable="true"]')).toHaveCount(0);
 
-  // Default Secretary / Niuma personas: read-only, from meta.
+  // Default CoS / Niuma personas: read-only, from meta.
   const defaults = page.getByTestId('prompt-default-personas');
   await expect(defaults).toBeVisible();
-  await expect(page.getByTestId('prompt-default-secretary')).toContainText(pd.defaultSecretaryPersona);
+  await expect(page.getByTestId('prompt-default-cos')).toContainText(pd.defaultCoSPersona);
   await expect(page.getByTestId('prompt-default-niuma')).toContainText(pd.defaultNiumaPersona);
   await expect(defaults.locator('textarea, input, select, [contenteditable="true"]')).toHaveCount(0);
 
-  // The Secretary entry links to Settings → Secretary.
-  await page.getByTestId('prompt-open-secretary').click();
-  await expect(page).toHaveURL(/\/settings\/secretary$/, { timeout: 15_000 });
-  await expect(page.getByTestId('settings-section-secretary')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('settings-section-secretary')).toContainText('Secretary 人格（Persona）');
+  // The CoS entry links to Settings → CoS.
+  await page.getByTestId('prompt-open-cos').click();
+  await expect(page).toHaveURL(/\/settings\/cos$/, { timeout: 15_000 });
+  await expect(page.getByTestId('settings-section-cos')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('settings-section-cos')).toContainText('CoS 人格（Persona）');
   await go(page, '/settings/prompts');
   await expect(page.getByTestId('prompts-section')).toBeVisible({ timeout: 20_000 });
 
   // Prompt preview: fixed L0/L1 layers + hard rules always injected; leader
-  // persona comes from the default builtin template; Secretary gets its own
+  // persona comes from the default builtin template; CoS gets its own
   // default persona (not the leader role layer).
   const templates = (await apiFetch(hub, '/api/v1/persona-templates?role=leader')).body.data.templates;
   const defaultLeaderTemplate = templates.find((tpl) => tpl.id === 'leader-design-veteran');
@@ -152,7 +152,7 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(leaderPreview.text).toContain('working/thinking indicator');
   expect(leaderPreview.text).toContain('task-by-task status');
   expect(leaderPreview.text).toContain('room_members');
-  expect(leaderPreview.text).toContain('requirement_owner');
+  expect(leaderPreview.text).toContain('issue_owner');
   expect(layerOf(leaderPreview, 'skills')?.source).toBe('prompt');
   expect([...(leaderPreview.skillIds || [])].sort()).toEqual([
     'managing-up',
@@ -163,11 +163,11 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
     'team-delivery',
   ]);
 
-  const secretary = await getSecretaryApi(hub);
-  const secretaryPreview = await previewOf(hub, 'secretary');
-  expect(secretaryPreview.role).toBe('secretary');
-  expect(secretaryPreview.promptVersion).toBe(pd.promptVersion);
-  expect((secretaryPreview.layers || []).map((layer) => layer.key)).toEqual([
+  const cos = await getCoSApi(hub);
+  const cosPreview = await previewOf(hub, 'cos');
+  expect(cosPreview.role).toBe('cos');
+  expect(cosPreview.promptVersion).toBe(pd.promptVersion);
+  expect((cosPreview.layers || []).map((layer) => layer.key)).toEqual([
     'platformIntro',
     'collaborationWorkflow',
     'persona',
@@ -175,14 +175,14 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
     'hardRules',
   ]);
   for (const key of FIXED_KEYS) {
-    expect(layerOf(secretaryPreview, key)?.text, `secretary preview ${key}`).toBe(pd[key]);
+    expect(layerOf(cosPreview, key)?.text, `cos preview ${key}`).toBe(pd[key]);
   }
-  expect(layerOf(secretaryPreview, 'persona')?.text).toBe(secretary.prompt || pd.defaultSecretaryPersona);
-  expect(layerOf(secretaryPreview, 'persona')?.text).not.toBe(defaultLeaderTemplate.body);
-  expect(secretaryPreview.text).toContain('The secretary helps the boss');
-  expect(secretaryPreview.text).toContain('After you give a Brief, let the niuma own it');
-  expect(secretaryPreview.text).toContain('different model family');
-  expect([...(secretaryPreview.skillIds || [])]).toEqual(['managing-up']);
+  expect(layerOf(cosPreview, 'persona')?.text).toBe(cos.prompt || pd.defaultCoSPersona);
+  expect(layerOf(cosPreview, 'persona')?.text).not.toBe(defaultLeaderTemplate.body);
+  expect(cosPreview.text).toContain('The CoS helps the boss');
+  expect(cosPreview.text).toContain('After you give a Brief, let the niuma own it');
+  expect(cosPreview.text).toContain('different model family');
+  expect([...(cosPreview.skillIds || [])]).toEqual(['managing-up']);
 
   // Fixed layers are always present even for the explicit no-persona baseline.
   const noneRes = await apiFetch(hub, '/api/v1/agents', {
@@ -203,27 +203,27 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(layerOf(nonePreview, 'skills')?.included).toBe(true);
 
   // Legacy [prompts] role_* overrides remain parseable (compat) but are NOT
-  // active: meta and prompt assembly stay unchanged (old Secretary role bug).
+  // active: meta and prompt assembly stay unchanged (old CoS role bug).
   const legacy = await apiFetch(hub, '/api/v1/settings', {
     method: 'PATCH',
     body: JSON.stringify({
       prompts: {
         roleLeader: 'LEGACY-LEADER-ROLE-SHOULD-BE-IGNORED',
         roleNiuma: 'LEGACY-NIUMA-ROLE-SHOULD-BE-IGNORED',
-        roleSecretary: 'LEGACY-SECRETARY-ROLE-SHOULD-BE-IGNORED',
+        roleCoS: 'LEGACY-COS-ROLE-SHOULD-BE-IGNORED',
       },
     }),
   });
   expect(legacy.status).toBe(200);
   const pdAfter = await metaPromptDefaults(hub);
   expect(JSON.stringify(pdAfter)).toBe(JSON.stringify(pd));
-  expect(pdAfter).not.toHaveProperty('roleSecretary');
+  expect(pdAfter).not.toHaveProperty('roleCoS');
   const leaderAfter = await previewOf(hub, leader.agentId);
-  const secretaryAfter = await previewOf(hub, 'secretary');
+  const cosAfter = await previewOf(hub, 'cos');
   expect(JSON.stringify(leaderAfter)).toBe(JSON.stringify(leaderPreview));
-  expect(JSON.stringify(secretaryAfter)).toBe(JSON.stringify(secretaryPreview));
+  expect(JSON.stringify(cosAfter)).toBe(JSON.stringify(cosPreview));
   expect(JSON.stringify(leaderAfter)).not.toContain('LEGACY-');
-  expect(JSON.stringify(secretaryAfter)).not.toContain('LEGACY-');
+  expect(JSON.stringify(cosAfter)).not.toContain('LEGACY-');
 });
 
 // T8 (M9 leader template library): 3 builtin leader templates read-only;
@@ -243,7 +243,7 @@ test('T8 Leader template library: 3 builtin read-only, custom create/edit/apply/
   await expect(library).toBeVisible();
   await expect(page.getByTestId('prompt-template-new')).toBeVisible();
 
-  // Only the 3 builtin leader templates are in the leader library (secretary /
+  // Only the 3 builtin leader templates are in the leader library (cos /
   // niuma defaults are exposed in the read-only block, not as leader choices).
   const builtinRows = page.locator('[data-testid="prompt-template-row"][data-builtin="true"]');
   await expect(builtinRows).toHaveCount(3, { timeout: 15_000 });
@@ -252,7 +252,7 @@ test('T8 Leader template library: 3 builtin read-only, custom create/edit/apply/
     'leader-eng-pragmatic',
     'leader-product-delivery',
   ]);
-  for (const other of ['secretary-default', 'niuma-default']) {
+  for (const other of ['cos-default', 'niuma-default']) {
     await expect(page.locator(`[data-testid="prompt-template-row"][data-template-id="${other}"]`)).toHaveCount(0);
   }
   for (const id of ['leader-design-veteran', 'leader-eng-pragmatic', 'leader-product-delivery']) {

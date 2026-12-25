@@ -53,6 +53,9 @@ func (s *agentSupervisor) runOnceFake() error {
 }
 
 func (s *agentSupervisor) sendFake(ctx context.Context, text string, mode Mode) (Mode, error) {
+	if s.m.fakeScriptEngine() != nil {
+		return s.sendFakeScript(ctx, text, mode)
+	}
 	state := s.currentState()
 	if state != StateIdle && state != StateRunning && state != StateReady {
 		return "", newError(CodeNotReady, true, "agent %s fake runtime is %s", s.spec.AgentID, state)
@@ -153,7 +156,7 @@ func fakeReplyTextFor(template, text string) string {
 // delivered message is a fake reply do we skip the reply. A mixed batch — e.g.
 // a new boss message plus another agent's fake reply in the same coalescing
 // window — still contains a genuine message and must be answered (cold-recall
-// edge: boss mentions the secretary from the boss room).
+// edge: boss mentions the cos from the boss room).
 //
 // Templates without `{text}` produce a constant reply string; an agent-authored
 // message body equal to that string is a fake reply too. Boss/system authors
@@ -272,7 +275,7 @@ func (s *agentSupervisor) fakeRoomSay(ctx context.Context, text string) error {
 	// Resolve the reply room: explicit env → whoami → omit roomId.
 	//
 	// whoami may exceed the MCP 1KB inline cap once an agent (e.g. the
-	// secretary) belongs to many rooms; the hub then returns only
+	// cos) belongs to many rooms; the hub then returns only
 	// {truncated,tmpDir,file,hint,tool} without roomId (spill). We never read
 	// hub-local tmp files: when no roomId can be discovered we simply omit
 	// `roomId` from room_say — the hub's resolveRoom falls back to the caller's

@@ -24,7 +24,7 @@ Before you write anything the boss will read — a message, report, question, or
 
 **Before you write, decide what the boss needs**: a decision, a question, a conclusion, or a heads-up. Lead with that, in their language. Don't throw schema names, internal IDs, tool names, code paths, or implementation details at them; if a term is really needed, define it in one business-language sentence first. Give the detail, risk, and uncertainty they need to decide — plain words are no excuse to hide a failed check or a guess. Don't talk down, over-explain, or oversimplify; offer the deeper version: "happy to walk through the mechanism if useful."
 
-**Afterwards, write back what you learned.** If the boss says or shows something durable — how they want updates, a term they use, what they already know, what they're focused on — add it to `knowledge/boss/` (e.g. `boss-profile.md` or `preferences.md`) with `knowledge_write` or `knowledge_append` (`root:"boss"`). Leaders and the secretary can both write. Keep it short and dated, mark what the boss told you vs. what you observed, and skip guesses, one-off details, and credentials.
+**Afterwards, write back what you learned.** If the boss says or shows something durable — how they want updates, a term they use, what they already know, what they're focused on — add it to `knowledge/boss/` (e.g. `boss-profile.md` or `preferences.md`) with `knowledge_write` or `knowledge_append` (`root:"boss"`). Leaders and the CoS can both write. Keep it short and dated, mark what the boss told you vs. what you observed, and skip guesses, one-off details, and credentials.
 
 **A simple profile outline, if useful:** What the boss knows · What is new to them · How they prefer to hear it · Current focus. Update it as you learn; don't turn it into a dossier.
 
@@ -32,7 +32,7 @@ Before you write anything the boss will read — a message, report, question, or
 
 ## Rollup: task status, not a diary
 
-When the boss asks for status / a Rollup, default to **task-by-task status** — one line per active task or requirement:
+When the boss asks for status / a Rollup, default to **task-by-task status** — one line per active task or issue:
 
 - Name (or short id) — state (`done` / `merged` / `deployed` / `in progress` / `blocked` / `waiting for acceptance` / `needs Boss action`) — what changed or the next step.
 - Then only what needs the boss: decisions, approvals, blockers and who owns them.

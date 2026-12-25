@@ -40,7 +40,7 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 代码约束：
 
 - 领域层不直接依赖 SQLite、HTTP 或 Runtime 实现。
-- 数据库迁移只追加 `schema_vN.sql`，不改已发布的文件。
+- 数据库 schema 在重启发布前可以直接改 `internal/infra/sqlite/schema.sql`（当前 `user_version = 100`）；发布之后只追加 `db.go` 里的迁移，不再改已发布的文件。旧格式（v1–99）数据目录启动时直接拒绝，不改动任何文件。
 - 改动权限或知识目录时，同时更新 `docs/architecture.md` 和 `docs/collaboration.md`。
 - **Hub 提供给团队的内容不能出现 CoS**：提示词、内置 skill、成员列表、消息作者、工具返回和错误提示都只有 Boss。见 `docs/glossary.md`。
 
@@ -69,12 +69,13 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 ## 开发入口
 
 - `make dev`：启动 Vite + hub，固定使用 `.dev/data`（test only）。
-- `make e2e`：构建后用一次性临时数据目录跑 Playwright。
-- `make check`：gofmt / vet / Go 单元测试 / 前端 typecheck / Web 单测（64 tests）/ preview 脚本回归。
+- `make e2e`：构建后用一次性临时数据目录跑 Playwright（默认 4 个并行 shard）。
+- `make check`：gofmt / vet / Go 单元测试 / 前端 typecheck / Web 单测（266 tests）/ preview 脚本回归。
 - 正式使用：构建出的 binary 默认读 `~/.agent-groups`；不要用 `make dev` 对着正式目录跑。
 
 ## 仓库工作习惯
 
+- 每个 task 用 `scripts/dev/task-new.sh <branch> [base]` 开独立 worktree，合并后 `scripts/dev/task-done.sh <branch>` 清理；怎么派活和复核见 [ship-change](.agents/skills/ship-change/SKILL.md) 与 [Playbook](docs/project/playbook.md)。
 - 不提交构建产物、测试结果、`.dev/` 数据和密钥。
-- 改动后至少跑 `make check`；涉及 UI/流程时再跑 `make e2e`；发布候选/完整本地回归跑 `make verify`（见 [docs/engineering/ci.md](docs/engineering/ci.md)）。
+- 每个 task 跑自己改动的测试；合并时跑 `make check`，代码改到 UI/流程再跑 `make e2e`；`make verify` 只在发布候选或整体验收前跑（见 [docs/engineering/ci.md](docs/engineering/ci.md)）。
 - 文档（需求 / review / 使用指南）与代码行为同步更新，没做完的功能不写成已完成。

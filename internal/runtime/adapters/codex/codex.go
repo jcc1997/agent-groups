@@ -7,7 +7,7 @@
 // agent, exchanging the normalized JSONL frames over an io.Pipe pair; the driver
 // spawns and supervises the external `codex app-server` agent process.
 //
-// Capabilities per D2 §1.3 are hard requirements: followup, steer, resume and
+// Capabilities per D2 §1.3 are hard issues: followup, steer, resume and
 // cancel are all implemented; a steer without an active turn is rejected with
 // UNSUPPORTED_MODE/ NO_ACTIVE_TURN instead of being silently degraded.
 package codex

@@ -63,15 +63,15 @@ test('reference cards E2E: board/knowledge/file render+route, unknown ref falls 
     await ensureOnboardingCompleted(hub);
     const leader = await createLeaderApi(hub, { name: uid('卡片 E2E Leader') });
 
-    // Real targets: a requirement board block and a project knowledge file.
+    // Real targets: a issue board block and a project knowledge file.
     const project = await mcpTool(hub, leader.token, 'project_create', { name: uid('卡片 E2E 项目') });
-    const requirement = await mcpTool(hub, leader.token, 'requirement_create', {
+    const issue = await mcpTool(hub, leader.token, 'issue_create', {
       projectId: project.id,
-      title: uid('卡片 E2E 需求'),
+      title: uid('卡片 E2E issue'),
       goal: 'reference card target',
     });
     const inserted = await mcpTool(hub, leader.token, 'block_insert', {
-      requirementId: requirement.id,
+      issueId: issue.id,
       text: `白板块 ${uid('blk')}`,
     });
     const blockId = inserted.block.id;
@@ -112,7 +112,7 @@ test('reference cards E2E: board/knowledge/file render+route, unknown ref falls 
       messages: [
         {
           text: '看这个白板块',
-          data: { ref: { type: 'board', requirementId: requirement.id, pageId: 'main', blockId, label: boardLabel } },
+          data: { ref: { type: 'board', issueId: issue.id, pageId: 'main', blockId, label: boardLabel } },
         },
         {
           text: '看这个知识文件',
@@ -154,7 +154,7 @@ test('reference cards E2E: board/knowledge/file render+route, unknown ref falls 
     await expect(boardCard).toBeVisible({ timeout: 20_000 });
     await expect(boardCard).toHaveAttribute('data-reference-type', 'board');
     await expect(boardCard.getByTestId('reference-card-title')).toHaveText(boardLabel);
-    await expect(boardCard.getByTestId('reference-card-summary')).toContainText(`需求 ${requirement.id}`);
+    await expect(boardCard.getByTestId('reference-card-summary')).toContainText(`issue ${issue.id}`);
     await expect(boardCard.getByTestId('reference-card-summary')).toContainText(`块 ${blockId}`);
     await expect(boardCard.locator('.reference-card-icon svg')).toBeVisible();
 
@@ -205,9 +205,9 @@ test('reference cards E2E: board/knowledge/file render+route, unknown ref falls 
     await expect(quotedCard).toHaveCount(1, { timeout: 20_000 });
     await expect(chip).toHaveCount(0);
 
-    // 4) Board card → requirement board page, referenced block flashed.
+    // 4) Board card → issue board page, referenced block flashed.
     await boardCard.getByTestId('reference-card-open').click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/requirement/${requirement.id}\\?`), { timeout: 20_000 });
+    await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/issues/${issue.id}\\?`), { timeout: 20_000 });
     const boardUrl = new URL(page.url());
     expect(boardUrl.searchParams.get('view')).toBe('board');
     expect(boardUrl.searchParams.get('page')).toBe('main');

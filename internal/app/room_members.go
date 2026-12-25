@@ -30,7 +30,7 @@ type roomMemberView struct {
 const roomMemberStatusLeft = "left"
 
 func registerRoomMembersTool() {
-	registerTool("room_members", "列出房间成员（boss/leader/secretary/niuma）：role、displayName、joinedAt，agent 成员另含 agentId 与 status（idle/running/stopped/error/archived 等；归档成员仍保留为 archived，缺失 agent 记录标 left）。仅房间成员可查；默认当前房间；只读、不写审计。", `{
+	registerTool("room_members", "列出房间成员（boss/leader/cos/niuma）：role、displayName、joinedAt，agent 成员另含 agentId 与 status（idle/running/stopped/error/archived 等；归档成员仍保留为 archived，缺失 agent 记录标 left）。仅房间成员可查；默认当前房间；只读、不写审计。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前房间"}
@@ -66,7 +66,7 @@ func toolRoomMembers(ctx context.Context, a *App, agentID string, raw json.RawMe
 // roomMemberViews resolves the current membership of one room with each agent
 // member's live status. Read-only: it never writes rows, cursors or audits.
 // The order is deterministic: joinedAt ascending, then role (boss → leader →
-// secretary → niuma → other), role name, agentId, displayName, status.
+// cos → niuma → other), role name, agentId, displayName, status.
 func (a *App) roomMemberViews(ctx context.Context, roomID string) ([]roomMemberView, *shared.Error) {
 	rows, err := a.store.RoomMembers(ctx, roomID)
 	if err != nil {
@@ -107,7 +107,7 @@ func roomMemberRoleRank(role string) int {
 		return 0
 	case shared.RoleLeader:
 		return 1
-	case shared.RoleSecretary:
+	case shared.RoleCoS:
 		return 2
 	case shared.RoleNiuma:
 		return 3

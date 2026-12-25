@@ -3,23 +3,27 @@
 #
 # Runs one isolated Hub container per unmerged PR on the Hub host, publishes it
 # over HTTPS on a dedicated port (9000-9100) through Caddy, and prints the
-# ready-to-open URL (boss login token in the query string). Mock data comes
-# from a committed fixture snapshot; the production data directory is never
-# touched.
+# ready-to-open URL (boss login token in the query string). Every `up` wipes
+# that preview's data directory first, so the Hub starts empty and generates a
+# new random boss token; the printed link opens logged in. The production data
+# directory is never touched.
 #
 # Usage:
-#   preview.sh up   --pr <git-ref> [--name NAME] [--scenario demo] [--port N]
+#   preview.sh up   --pr <git-ref> [--name NAME] [--script NAME] [--port N]
 #   preview.sh down --name NAME [--purge]
 #   preview.sh list
 #   preview.sh url  --name NAME
 #   preview.sh logs --name NAME
 #
-# The script runs where the repository lives and drives the Hub host over SSH
-# (docker, Caddy). See deploy/preview/README.md for prerequisites.
+# --script picks test/e2e/scripts/<NAME>.yaml for the scripted fake runtime
+# (default: start). --script none starts a plain empty Hub with no fake
+# runtime. The script runs where the repository lives and drives the Hub host
+# over SSH (docker, Caddy). See deploy/preview/README.md for prerequisites.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SELF_DIR="$REPO_ROOT/deploy/preview"
+SCRIPTS_DIR="$REPO_ROOT/test/e2e/scripts"
 
 # --- configuration (environment overridable) -------------------------------
 PREVIEW_REMOTE="${PREVIEW_REMOTE:-root@43.153.79.19}"
@@ -41,7 +45,7 @@ log()  { printf '%s\n' "$*" >&2; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 usage() {
-  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
   exit "${1:-0}"
 }
 
@@ -51,6 +55,7 @@ ssh_run() {
 }
 
 valid_name() {
+  local LC_ALL=C
   case "${1:-}" in
     ''|*[!a-z0-9._-]*) return 1 ;;
     [a-z0-9]*) return 0 ;;
@@ -59,6 +64,7 @@ valid_name() {
 }
 
 valid_container() {
+  local LC_ALL=C
   case "${1:-}" in
     ''|*[!a-z0-9._-]*) return 1 ;;
     ag-preview-[a-z0-9]*) return 0 ;;
@@ -67,6 +73,7 @@ valid_container() {
 }
 
 valid_image() {
+  local LC_ALL=C
   case "${1:-}" in
     ''|*[!a-z0-9.:_-]*) return 1 ;;
     ag-preview:[a-z0-9]*) return 0 ;;
@@ -75,6 +82,7 @@ valid_image() {
 }
 
 valid_token() {
+  local LC_ALL=C
   case "${1:-}" in
     ''|*[!A-Za-z0-9._-]*) return 1 ;;
     [A-Za-z0-9]*) return 0 ;;
@@ -119,7 +127,7 @@ alloc_port() {
 }
 
 ensure_remote_layout() {
-  ssh_run "mkdir -p '$PREVIEW_ROOT'/{state,caddy,data,fixtures,context} && touch '$CADDY_PREVIEW_FILE'"
+  ssh_run "mkdir -p '$PREVIEW_ROOT'/{state,caddy,data,scripts,context} && touch '$CADDY_PREVIEW_FILE'"
 }
 
 ensure_caddy_import() {
@@ -150,12 +158,12 @@ sync_caddy() {
 state_path() { printf '%s/state/%s.env' "$PREVIEW_ROOT" "$1"; }
 
 cmd_up() {
-  ref=""; name=""; scenario="demo"; port=""
+  ref=""; name=""; script="start"; port=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --pr) ref="$2"; shift 2 ;;
       --name) name="$2"; shift 2 ;;
-      --scenario) scenario="$2"; shift 2 ;;
+      --script) script="$2"; shift 2 ;;
       --port) port="$2"; shift 2 ;;
       *) die "unknown option $1" ;;
     esac
@@ -170,8 +178,12 @@ cmd_up() {
   fi
   valid_name "$name" || die "invalid name '$name'"
 
-  valid_name "$scenario" || die "invalid scenario '$scenario' (want [a-z0-9][a-z0-9._-]*)"
-  [ -f "$SELF_DIR/fixtures/$scenario/data.tar.gz" ] || die "unknown scenario '$scenario' (no deploy/preview/fixtures/$scenario/data.tar.gz)"
+  script_src=""
+  if [ "$script" != "none" ]; then
+    valid_name "$script" || die "invalid script '$script' (want [a-z0-9][a-z0-9._-]* or none)"
+    script_src="$SCRIPTS_DIR/$script.yaml"
+    [ -f "$script_src" ] || die "unknown script '$script' (no test/e2e/scripts/$script.yaml)"
+  fi
 
   ensure_remote_layout
   if ssh_run "test -f '$(state_path "$name")'"; then
@@ -218,20 +230,27 @@ cmd_up() {
   tar -C "$work/ctx" -cf - . | ssh_run "mkdir -p '$PREVIEW_ROOT/context/$name' && tar -xf - -C '$PREVIEW_ROOT/context/$name'"
   ssh_run "cd '$PREVIEW_ROOT/context/$name' && docker build -q -t '$image' . >/dev/null"
 
-  log "==> syncing fixture '$scenario'"
-  tar -C "$SELF_DIR/fixtures/$scenario" -cf - . | ssh_run "mkdir -p '$PREVIEW_ROOT/fixtures/$scenario' && tar -xf - -C '$PREVIEW_ROOT/fixtures/$scenario'"
+  script_mount=""
+  script_env=""
+  if [ "$script" != "none" ]; then
+    log "==> uploading script '$script'"
+    ssh_run "mkdir -p '$PREVIEW_ROOT/scripts'"
+    ssh_run "cat > '$PREVIEW_ROOT/scripts/$script.yaml'" < "$script_src"
+    script_mount="-v '$PREVIEW_ROOT/scripts/$script.yaml:/scripts/$script.yaml:ro'"
+    script_env="-e AG_E2E_FAKE_RUNTIME=1 -e AG_FAKE_SCRIPT='/scripts/$script.yaml' -e AG_FAKE_SCRIPT_SPEED=1"
+  fi
 
   public_url="$PREVIEW_ORIGIN:$port"
   log "==> starting $container on 127.0.0.1:$backend (public $public_url)"
-  ssh_run "mkdir -p '$PREVIEW_ROOT/data/$name' && docker rm -f '$container' >/dev/null 2>&1 || true
+  ssh_run "rm -rf '$PREVIEW_ROOT/data/$name' && mkdir -p '$PREVIEW_ROOT/data/$name' || exit 1
+    docker rm -f '$container' >/dev/null 2>&1 || true
     docker run -d --name '$container' \
       --memory '$PREVIEW_MEMORY' --memory-swap '$PREVIEW_MEMORY' --cpus '$PREVIEW_CPUS' \
       --label agent-groups-preview='$name' \
       -p 127.0.0.1:$backend:4517 \
       -v '$PREVIEW_ROOT/data/$name:/data' \
-      -v '$PREVIEW_ROOT/fixtures/$scenario:/fixtures/$scenario:ro' \
-      -e PREVIEW_SCENARIO='$scenario' \
-      -e PREVIEW_FIXTURE_DIR=/fixtures \
+      $script_mount \
+      $script_env \
       -e PREVIEW_PUBLIC_URL='$public_url' \
       '$image' >/dev/null"
 
@@ -249,7 +268,18 @@ cmd_up() {
     die "hub did not become healthy; container removed"
   fi
 
-  token="$(ssh_run "docker exec '$container' cat /data/.preview-token 2>/dev/null || docker logs '$container' 2>&1 | sed -n 's#.*token=\([^ ]*\).*#\1#p' | head -n1")"
+  # The empty data dir makes the Hub create a random boss token and print its
+  # one-time access URL in the logs; read it (retrying: health can answer
+  # before the hub prints the link while the local node is still starting).
+  log "==> reading the first-run boss token"
+  token=""
+  i=0
+  while [ "$i" -lt 30 ]; do
+    token="$(ssh_run "docker logs '$container' 2>&1" 2>/dev/null | sed -n 's#^open: .*[?&]token=\([^[:space:]]*\).*$#\1#p' | head -n1 || true)"
+    if [ -n "$token" ]; then break; fi
+    i=$((i + 1))
+    sleep 1
+  done
   [ -n "$token" ] || die "could not determine the preview boss token"
   valid_token "$token" || die "invalid preview boss token"
 
@@ -262,7 +292,7 @@ cmd_up() {
     printf 'CONTAINER=%s\n' "$container"
     printf 'IMAGE=%s\n' "$image"
     printf 'SHA=%s\n' "$sha"
-    printf 'SCENARIO=%s\n' "$scenario"
+    printf 'SCRIPT=%s\n' "$script"
     printf 'TOKEN=%s\n' "$token"
     printf 'PUBLIC_URL=%s\n' "$public_url"
     printf 'CREATED_AT=%s\n' "$created"
@@ -287,8 +317,7 @@ preview_url() {
   [ -n "$st" ] || return 1
   token="$(printf '%s\n' "$st" | sed -n 's/^TOKEN=//p' | head -n1)"
   pub="$(printf '%s\n' "$st" | sed -n 's/^PUBLIC_URL=//p' | head -n1)"
-  scenario="$(printf '%s\n' "$st" | sed -n 's/^SCENARIO=//p' | head -n1)"
-  printf '%s/?token=%s&scenario=%s\n' "$pub" "$token" "$scenario"
+  printf '%s/?token=%s\n' "$pub" "$token"
 }
 
 cmd_down() {
@@ -324,7 +353,7 @@ cmd_list() {
     port=\$(sed -n 's/^PORT=//p' \"\$f\" | head -n1)
     backend=\$(sed -n 's/^BACKEND=//p' \"\$f\" | head -n1)
     container=\$(sed -n 's/^CONTAINER=//p' \"\$f\" | head -n1)
-    scenario=\$(sed -n 's/^SCENARIO=//p' \"\$f\" | head -n1)
+    script=\$(sed -n 's/^SCRIPT=//p' \"\$f\" | head -n1)
     if [ -z \"\$container\" ]; then
       status=missing
     else
@@ -343,7 +372,7 @@ cmd_list() {
         status=invalid
       fi
     fi
-    printf '%-40s port=%s backend=%s status=%s scenario=%s\n' \"\$name\" \"\$port\" \"\$backend\" \"\$status\" \"\$scenario\"
+    printf '%-40s port=%s backend=%s status=%s script=%s\n' \"\$name\" \"\$port\" \"\$backend\" \"\$status\" \"\$script\"
   done"
 }
 

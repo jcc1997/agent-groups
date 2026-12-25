@@ -159,12 +159,14 @@ make node-dist VERSION=v1.0.1-m14fix3
 
 ## 9. 验收预览环境（未合并 PR）
 
-验收未合并 PR 时不必自己部署或造数据：`deploy/preview/` 提供一条命令，在 Hub 所在机器上起一个隔离的 Hub 容器（对应 PR 的二进制 + 内嵌前端 + mock 数据），通过 Caddy 以 `https://43-153-79-19.sslip.io:<9000-9100>` 暴露，并复用应用自己的 boss 登录 token。
+验收未合并 PR 时不必自己部署或造数据：`deploy/preview/` 提供一条命令，在 Hub 所在机器上起一个隔离的 Hub 容器（对应 PR 的二进制 + 内嵌前端），通过 Caddy 以 `https://43-153-79-19.sslip.io:<9000-9100>` 暴露。每次 `up` 先清空该预览的数据目录，Hub 从空库启动并生成随机 boss token；`preview.sh` 从 Hub 首启日志的 `open: …?token=…` 行读出 token，打印可直接打开、已登录的链接（每次 `up` 的 token 都不同）。
 
 ```bash
-deploy/preview/preview.sh up --pr <未合并分支> --scenario demo   # 输出可直接打开的 URL
+deploy/preview/preview.sh up --pr <未合并分支> [--script start]  # 默认 start；--script none 为不带 fake runtime 的空 Hub
 deploy/preview/preview.sh list
+deploy/preview/preview.sh url --name <name>
+deploy/preview/preview.sh logs --name <name>
 deploy/preview/preview.sh down --name <name> [--purge]
 ```
 
-容器限 1G 内存、独立 data dir（`/opt/agent-groups-preview/`），不接触 `/var/lib/agent-groups`；Caddy 只增加一个 `import` 行且每次 reload 前先 validate。详细设计与 mock 数据（fixtures）见 `deploy/preview/README.md`。
+`--script <name>` 取仓库里的 `test/e2e/scripts/<name>.yaml`（默认 `start`），随 `up` 发布并只读挂载到容器内 `/scripts/<name>.yaml`，容器环境 `AG_E2E_FAKE_RUNTIME=1`、`AG_FAKE_SCRIPT=/scripts/<name>.yaml`、`AG_FAKE_SCRIPT_SPEED=1`。容器限 1G 内存、独立 data dir（`/opt/agent-groups-preview/`），不接触 `/var/lib/agent-groups`；Caddy 只增加一个 `import` 行且每次 reload 前先 validate。工具链回归见 `make test-preview`（11 个用例，纯本地 stub）；详细设计与安全说明见 `deploy/preview/README.md`。

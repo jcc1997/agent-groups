@@ -29,10 +29,10 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 
 ## 权限模式（permissionMode，2026-12-18）
 
-- **角色默认（产品决策）**：leader 与 niuma 默认 `danger-full-access`——他们需要直接使用 shell、git 与测试，不能逐次等待审批；secretary 默认 `workspace-write`。`permissionMode` 可显式配置为 `workspace-write` / `danger-full-access` / `read-only`；`workspace-write` 与 `read-only` 始终保持受限，不得因缺省或降级被提升为全权。
+- **角色默认（产品决策）**：leader 与 niuma 默认 `danger-full-access`——他们需要直接使用 shell、git 与测试，不能逐次等待审批；cos 默认 `workspace-write`。`permissionMode` 可显式配置为 `workspace-write` / `danger-full-access` / `read-only`；`workspace-write` 与 `read-only` 始终保持受限，不得因缺省或降级被提升为全权。
 - **Claude Code**：`danger-full-access` → `--permission-mode bypassPermissions` 加 `--allow-dangerously-skip-permissions`（新版 Claude Code 要求二者同时传入）；`workspace-write` → `acceptEdits`，`read-only` → `plan`，后两者均不传 `--allow-dangerously-skip-permissions`；缺省/未知值回退 `acceptEdits`（ADR-0008：不默认 bypass）。
 - **Codex**：`Config.Sandbox` 为空时由 `PermissionMode` 派生 thread sandbox——`danger-full-access`（含 `bypasspermissions`/`full`）→ `danger-full-access`；`read-only`（含 `readonly`/`plan`）→ `read-only`；`workspace-write`/`default`/空/未知 → `workspace-write`；显式 `Sandbox` 始终优先。
-- **风险取舍**：在 Claude 上 `danger-full-access` 是 CLI 级权限 bypass，在 Codex 上是无沙箱的主机访问（可读写主机文件、执行 shell）；这是为让 leader/niuma 完成真实工作而**有意接受的主机级 bypass 风险**（见 [SECURITY.md](../SECURITY.md)）。OpenCode 的 `danger-full-access` 仍由 session ruleset 拒绝敏感读取（见下）；secretary 或显式降级为 `workspace-write`/`read-only` 的 agent 不应被提升到该模式。
+- **风险取舍**：在 Claude 上 `danger-full-access` 是 CLI 级权限 bypass，在 Codex 上是无沙箱的主机访问（可读写主机文件、执行 shell）；这是为让 leader/niuma 完成真实工作而**有意接受的主机级 bypass 风险**（见 [SECURITY.md](../SECURITY.md)）。OpenCode 的 `danger-full-access` 仍由 session ruleset 拒绝敏感读取（见下）；cos 或显式降级为 `workspace-write`/`read-only` 的 agent 不应被提升到该模式。
 - **证据边界**：上述 Claude 映射由 fake Claude CLI 的 argv dump 断言（`TestClaudePermissionModeArgs`），Codex 由 fake `thread/start` 参数断言（`TestCodexSandboxMapping`、`TestCodexSandboxFollowsPermissionMode`），角色默认由 `TestPermissionModeDefaults` 固定；均为 fake/参数级证据，未在真实 Claude/Codex CLI 上真机验收。
 
 ## OpenCode 现状（M10 常驻整改完成）
@@ -52,7 +52,7 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 
 ## H3 工作状态（`agent.working`，2026-12-19）
 
-需求 `req_20261217T140447_29e2b3b9`：Leader / niuma 开始干活时，其**当前 site 房间**立即显示临时的“干活中…”指示；不写入 `messages`/DB、不新建房间、不生成假聊天消息，不做逐 token 流式输出。提示层的“先回复/ack”规则由对应改动负责；本层只提供 Hub 自动状态 + 可见指示。
+issue `req_20261217T140447_29e2b3b9`：Leader / niuma 开始干活时，其**当前 site 房间**立即显示临时的“干活中…”指示；不写入 `messages`/DB、不新建房间、不生成假聊天消息，不做逐 token 流式输出。提示层的“先回复/ack”规则由对应改动负责；本层只提供 Hub 自动状态 + 可见指示。
 
 ### 后端语义
 
@@ -62,7 +62,7 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 - **当前 site 变更**：回合进行中 agent 移动 site（`room_enter` / 被召回 / 会议确认等）时发布一条 `working:true` + 新 `roomId`（`reason:"site.changed"`，保留 `since`），旧房间不残留；移到 office（不可见）或不再 running 时发 `working:false`。
 - **终态/迟到事件与站点竞态**：`agentWorkingStarted` 在 `workingMu` 内重读持久行，只有 `status=running` 才可开始/移动指示；`stop`/`archive`/`delete`/`error` 之后的迟到 `turn.started` / `status:running` 一律拒绝并清理 stale（不产生 `agent.working`），`applyWorkingSiteChanges` 也走同一校验，不会因旧 tracked 状态跳过检查而重启终态 agent 的指示。`turn.finished`/stop/archive/delete 的清理路径保持不变。
 - **中途回执不隐藏（active-turn 语义，2026-12-19 确认）**：回合内 Agent 的 `room_say`（先回执/ack）不清除指示；回合结束（通常紧接最终回复）、出错、stop/archive/delete、断连才清。因此“先回复再长干活”（prompt-v8 ack-first）期间仍显示“干活中…”，回执本身不会让指示消失；不做 token 级流式。
-- **只读投影（重载/API）**：`GET /api/v1/agents`、`GET /api/v1/agents/{id}`（以及 `/api/v1/secretary` 的 `agent`）带 `working: true`、`workingRoomId`、`workingSince`；只在 live boss-visible 回合出现（无新表/列/迁移）。前端重载与 SSE 重连时从该投影 + `currentRoomId` 恢复：**当前 site（`currentRoomId`）优先于 `workingRoomId`**（后者仅在快照缺当前 site 时作回退，避免 site 变更瞬态把指示放回旧房间）；**不**根据持久 `status=running` 推断——清理/断连/终态后即使旧状态行仍为 running，也不会复活旧指示；真实运行中的 live 回合会恢复，已清空/终态/无 live 回合不显示。
+- **只读投影（重载/API）**：`GET /api/v1/agents`、`GET /api/v1/agents/{id}`（以及 `/api/v1/cos` 的 `agent`）带 `working: true`、`workingRoomId`、`workingSince`；只在 live boss-visible 回合出现（无新表/列/迁移）。前端重载与 SSE 重连时从该投影 + `currentRoomId` 恢复：**当前 site（`currentRoomId`）优先于 `workingRoomId`**（后者仅在快照缺当前 site 时作回退，避免 site 变更瞬态把指示放回旧房间）；**不**根据持久 `status=running` 推断——清理/断连/终态后即使旧状态行仍为 running，也不会复活旧指示；真实运行中的 live 回合会恢复，已清空/终态/无 live 回合不显示。
 - **Hub 重启的边界**：Hub 重启会清空其内存 working 状态与 SSE 指示（本机 local node 随 Hub 停止，通常已无 live 回合）；**远端执行节点上仍在跑的活动回合**不会在重启后自动重建指示，直到该节点重新连接并有后续 runtime 事件（如新的 `turn.started` / `status:running`）到达；既有启动 reconcile / node hello 仍负责 DB 状态，不新增 working 持久化。
 - **不影响**既有 `agent.status`、`message.created`、`site.changed`、投递/游标/消息表逻辑。
 
@@ -89,10 +89,10 @@ SSE 事件（`event: message` 内的 JSON 形状）：
 
 ### 前端 UI
 
-- **位置**：Leader 房间（`DesktopLeaderPage`/`MobileLeaderPage`，直聊 + 验收 timeline 末尾）与会议讨论（`MeetingDesktop`/`MeetingMedium`/`MeetingMobile`/讨论-only `BoardWorkspace`）；`MeetingRoomPage` 把 `roomId` 传入。Boss 房保留既有“正在整理…”（`secretary-typing`，由 secretary busy/starting 驱动）不改；新指示在 Leader/验收/会议房间对 leader、niuma、secretary 生效（同房多 agent 各自一行、按 `roomId` 精确匹配）。
+- **位置**：Leader 房间（`DesktopLeaderPage`/`MobileLeaderPage`，直聊 + 验收 timeline 末尾）与会议讨论（`MeetingDesktop`/`MeetingMedium`/`MeetingMobile`/讨论-only `BoardWorkspace`）；`MeetingRoomPage` 把 `roomId` 传入。Boss 房保留既有“正在整理…”（`cos-typing`，由 cos busy/starting 驱动）不改；新指示在 Leader/验收/会议房间对 leader、niuma、cos 生效（同房多 agent 各自一行、按 `roomId` 精确匹配）。
 - **样式/稳定性**：头像 + 姓名 + “干活中…”，虚线 pill（`WorkingIndicator.vue`，非 `.message-item` / `.msg`，无时间戳，不进入消息列表/DB）。
 - **DOM 钩子**：`[data-testid="working-indicator"][data-room-id][data-count][role="status"]`；每个 agent 为 `[data-testid="working-agent"][data-agent-id][data-agent-role]`。样式在 `WorkingIndicator.vue` scoped，`prefers-reduced-motion` 下关闭动画。
-- **状态仓库**：`web/src/stores/working.ts`（只存 id/name/role/room；SSE `agent.working` 驱动；`agent.status` 非 running 作为兜底清理；`site.changed` 移动；SSE `reconnecting`/`offline`/`stop`/`reset` 清空，`live` 重连后用 `refreshGlobalState`（含 `/secretary`）对账）。竞态保护：REST 快照只对“请求发出后没有更新 live 信号”的 agent 生效，旧快照不会覆盖新 start/clear。
+- **状态仓库**：`web/src/stores/working.ts`（只存 id/name/role/room；SSE `agent.working` 驱动；`agent.status` 非 running 作为兜底清理；`site.changed` 移动；SSE `reconnecting`/`offline`/`stop`/`reset` 清空，`live` 重连后用 `refreshGlobalState`（含 `/cos`）对账）。竞态保护：REST 快照只对“请求发出后没有更新 live 信号”的 agent 生效，旧快照不会覆盖新 start/clear。
 - **不持久化**：指示器不写 `messages` 行、不发 `message.created`、不建 room；E2E/Go 测试断言消息数不因指示器增加且消息文本不含“干活中”。
 
 ### 观测与证据命令

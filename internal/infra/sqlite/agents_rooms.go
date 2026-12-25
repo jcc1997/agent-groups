@@ -61,7 +61,7 @@ func (c *conn) GetAgent(ctx context.Context, id string) (shared.Agent, bool, err
 	return a, true, nil
 }
 
-// GetAgentByRole returns the first agent with the given role (secretary singleton).
+// GetAgentByRole returns the first agent with the given role (cos singleton).
 func (c *conn) GetAgentByRole(ctx context.Context, role string) (shared.Agent, bool, error) {
 	a, err := scanAgent(c.queryRow(ctx, `SELECT `+agentColumns+` FROM agents WHERE role = ? ORDER BY created_at LIMIT 1`, role))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -317,24 +317,24 @@ func (c *conn) InsertToken(ctx context.Context, id, tokenHash, kind, agentID, cr
 
 // ----- rooms -----
 
-const roomColumns = `id, kind, title, requirement_id, status, created_at, closed_at`
+const roomColumns = `id, kind, title, issue_id, status, created_at, closed_at`
 
 func scanRoom(row scanner) (shared.Room, error) {
 	var r shared.Room
-	var requirementID, closedAt sql.NullString
-	err := row.Scan(&r.ID, &r.Kind, &r.Title, &requirementID, &r.Status, &r.CreatedAt, &closedAt)
+	var issueID, closedAt sql.NullString
+	err := row.Scan(&r.ID, &r.Kind, &r.Title, &issueID, &r.Status, &r.CreatedAt, &closedAt)
 	if err != nil {
 		return r, err
 	}
-	r.RequirementID = nullString(requirementID)
+	r.IssueID = nullString(issueID)
 	r.ClosedAt = nullString(closedAt)
 	return r, nil
 }
 
 func (c *conn) CreateRoom(ctx context.Context, room shared.Room, members []shared.RoomMember) error {
 	if _, err := c.exec(ctx,
-		`INSERT INTO rooms (id, kind, title, requirement_id, status, created_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		room.ID, room.Kind, room.Title, nullable(room.RequirementID), room.Status, room.CreatedAt, nullable(room.ClosedAt)); err != nil {
+		`INSERT INTO rooms (id, kind, title, issue_id, status, created_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		room.ID, room.Kind, room.Title, nullable(room.IssueID), room.Status, room.CreatedAt, nullable(room.ClosedAt)); err != nil {
 		return err
 	}
 	for _, m := range members {
@@ -368,7 +368,7 @@ func (c *conn) ListRooms(ctx context.Context) ([]shared.Room, error) {
 
 func (c *conn) ListRoomsByAgent(ctx context.Context, agentID string) ([]shared.Room, error) {
 	rows, err := c.query(ctx,
-		`SELECT DISTINCT r.id, r.kind, r.title, r.requirement_id, r.status, r.created_at, r.closed_at
+		`SELECT DISTINCT r.id, r.kind, r.title, r.issue_id, r.status, r.created_at, r.closed_at
 		 FROM rooms r JOIN room_members m ON m.room_id = r.id
 		 WHERE m.agent_id = ? ORDER BY r.created_at`, agentID)
 	if err != nil {
@@ -448,7 +448,7 @@ func (c *conn) IsBossMember(ctx context.Context, roomID string) (bool, error) {
 	return n > 0, err
 }
 
-// AddRoomMember appends one room membership row (M7 office sharing / secretary backfill).
+// AddRoomMember appends one room membership row (M7 office sharing / cos backfill).
 func (c *conn) AddRoomMember(ctx context.Context, m shared.RoomMember) error {
 	_, err := c.exec(ctx,
 		`INSERT INTO room_members (id, room_id, agent_id, role, display_name, joined_at) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -460,7 +460,7 @@ func (c *conn) AddRoomMember(ctx context.Context, m shared.RoomMember) error {
 // for the as-built direct room).
 func (c *conn) LeaderRoomForAgent(ctx context.Context, agentID string) (shared.Room, bool, error) {
 	r, err := scanRoom(c.queryRow(ctx,
-		`SELECT r.id, r.kind, r.title, r.requirement_id, r.status, r.created_at, r.closed_at
+		`SELECT r.id, r.kind, r.title, r.issue_id, r.status, r.created_at, r.closed_at
 		 FROM rooms r JOIN room_members m ON m.room_id = r.id
 		 WHERE r.kind = ? AND m.agent_id = ? ORDER BY r.created_at LIMIT 1`, shared.RoomLeader, agentID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -476,7 +476,7 @@ func (c *conn) LeaderRoomForAgent(ctx context.Context, agentID string) (shared.R
 // per leader; niuma share it). The earliest office room wins.
 func (c *conn) OfficeRoomForLeader(ctx context.Context, leaderID string) (shared.Room, bool, error) {
 	r, err := scanRoom(c.queryRow(ctx,
-		`SELECT r.id, r.kind, r.title, r.requirement_id, r.status, r.created_at, r.closed_at
+		`SELECT r.id, r.kind, r.title, r.issue_id, r.status, r.created_at, r.closed_at
 		 FROM rooms r JOIN room_members m ON m.room_id = r.id
 		 WHERE r.kind = ? AND m.agent_id = ? ORDER BY r.created_at LIMIT 1`, shared.RoomOffice, leaderID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -489,7 +489,7 @@ func (c *conn) OfficeRoomForLeader(ctx context.Context, leaderID string) (shared
 }
 
 // BossRoom returns the singleton boss room when it exists (created with the
-// secretary; migration never creates one).
+// cos; migration never creates one).
 func (c *conn) BossRoom(ctx context.Context) (shared.Room, bool, error) {
 	r, err := scanRoom(c.queryRow(ctx,
 		`SELECT `+roomColumns+` FROM rooms WHERE kind = ? ORDER BY created_at LIMIT 1`, shared.RoomBoss))

@@ -39,7 +39,7 @@ const creatorLabels: Record<string, string> = {
   platform: '平台自带',
   boss: '老板',
   leader: 'Leader',
-  secretary: 'Secretary',
+  cos: 'CoS',
 }
 
 const ownerLabel = computed(() => {
@@ -278,7 +278,7 @@ onMounted(() => {
 
       <div class="doc-meta-row">
         <span v-if="ownerLabel" class="doc-owner" data-testid="skill-owner-tag" :data-created-by-kind="props.skill?.createdByKind || ''">归属：{{ ownerLabel }}</span>
-        <label class="doc-switch" title="仅 boss 可设默认选中；leader / secretary 自建 skill 不能设为全局默认">
+        <label class="doc-switch" title="仅 boss 可设默认选中；leader / CoS 自建 skill 不能设为全局默认">
           <span>默认选中</span>
           <Switch v-model="defaultSelected" data-testid="skill-default" aria-label="默认选中" />
         </label>
@@ -289,7 +289,7 @@ onMounted(() => {
         <span v-if="metaText" class="doc-meta">{{ metaText }}</span>
       </div>
       <p class="doc-owner-note" data-testid="skill-default-hint">
-        “默认选中”仅 boss 在设置页可设，用于新建 leader 的默认勾选；leader / secretary 自建 skill 不会成为全局默认。boss 可管理全部条目（含平台自带），内置 skill 由平台自带、leader / secretary 不可改删。
+        “默认选中”仅 boss 在设置页可设，用于新建 leader 的默认勾选；leader / CoS 自建 skill 不会成为全局默认。boss 可管理全部条目（含平台自带），内置 skill 由平台自带、leader / CoS 不可改删。
       </p>
 
       <footer class="doc-footer">

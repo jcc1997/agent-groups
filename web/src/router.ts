@@ -75,7 +75,7 @@ const routes: RouteRecordRaw[] = [
       return { path: `/leaders/${encodeURIComponent(String(to.params.leaderId))}/direct`, query }
     },
   },
-  { path: '/secretary', name: 'secretary', component: EmptyRoute, meta: { title: 'Secretary' } },
+  { path: '/cos', name: 'cos', component: EmptyRoute, meta: { title: 'CoS' } },
   { path: '/meetings', name: 'meetings', component: EmptyRoute, meta: { title: '会议' } },
   {
     path: '/meetings/:meetingId',
@@ -109,10 +109,10 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '知识库' },
   },
   {
-    path: '/projects/:id/requirement/:requirementId',
-    name: 'project-requirement',
+    path: '/projects/:id/issues/:issueId',
+    name: 'project-issue',
     component: EmptyRoute,
-    meta: { title: '需求' },
+    meta: { title: 'issue' },
   },
   { path: '/settings/:section?', name: 'settings', component: EmptyRoute, meta: { title: '设置' } },
 
@@ -128,7 +128,7 @@ const routes: RouteRecordRaw[] = [
     beforeEnter: async (to) => {
       try {
         const room = await getRoom(String(to.params.id))
-        const leaderId = room.agentId || room.members.find((member) => member !== 'boss' && member !== 'secretary')
+        const leaderId = room.agentId || room.members.find((member) => member !== 'boss' && member !== 'cos')
         if (leaderId) {
           // Keep the query (the one-time `?token=` may still be in it) like the
           // meeting redirect above; dropping it strands old links on login.
@@ -141,9 +141,9 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
-    path: '/projects/:id/board/:reqId',
+    path: '/projects/:id/board/:issueId',
     redirect: (to) => ({
-      path: `/projects/${String(to.params.id)}/requirement/${String(to.params.reqId)}`,
+      path: `/projects/${String(to.params.id)}/issues/${String(to.params.issueId)}`,
       query: { ...to.query, view: 'board' },
     }),
   },
@@ -183,8 +183,8 @@ export function routePath(route: Route): string {
       return `/leaders/${encodeURIComponent(route.leaderId)}/config`
     case 'acceptances':
       return '/acceptances'
-    case 'secretary':
-      return '/secretary'
+    case 'cos':
+      return '/cos'
     case 'meetings':
       return '/meetings'
     case 'meeting':
@@ -201,8 +201,8 @@ export function routePath(route: Route): string {
       return route.fileId
         ? `/projects/${encodeURIComponent(route.projectId)}/knowledge/${encodeURIComponent(route.fileId)}`
         : `/projects/${encodeURIComponent(route.projectId)}/knowledge`
-    case 'project-requirement':
-      return `/projects/${encodeURIComponent(route.projectId)}/requirement/${encodeURIComponent(route.requirementId)}`
+    case 'project-issue':
+      return `/projects/${encodeURIComponent(route.projectId)}/issues/${encodeURIComponent(route.issueId)}`
     case 'settings':
       return `/settings${route.section ? '/' + route.section : ''}`
   }
@@ -232,12 +232,12 @@ export function routeMeta(route: Route): RouteMeta {
       }
     case 'acceptances':
       return { section: 'acceptances', view: 'root', depth: 0, title: '待验收' }
-    case 'secretary':
+    case 'cos':
       return {
         section: 'leaders',
         view: 'detail',
         depth: 1,
-        title: 'Secretary',
+        title: 'CoS',
         backPath: '/leaders',
         backLabel: 'Leader 列表',
       }
@@ -281,12 +281,12 @@ export function routeMeta(route: Route): RouteMeta {
         backPath: `/projects/${route.projectId}`,
         backLabel: '项目',
       }
-    case 'project-requirement':
+    case 'project-issue':
       return {
         section: 'projects',
         view: 'detail',
         depth: 2,
-        title: '需求',
+        title: 'issue',
         backPath: `/projects/${route.projectId}`,
         backLabel: '项目',
       }
@@ -313,8 +313,8 @@ export function viewRouteFromRouter(
       return { name: 'leader-config', leaderId: String(params.leaderId) }
     case 'acceptances':
       return { name: 'acceptances' }
-    case 'secretary':
-      return { name: 'secretary' }
+    case 'cos':
+      return { name: 'cos' }
     case 'meetings':
       return { name: 'meetings' }
     case 'meeting':
@@ -333,11 +333,11 @@ export function viewRouteFromRouter(
         projectId: String(params.id),
         fileId: typeof params.fileId === 'string' ? params.fileId : '',
       }
-    case 'project-requirement':
+    case 'project-issue':
       return {
-        name: 'project-requirement',
+        name: 'project-issue',
         projectId: String(params.id),
-        requirementId: String(params.requirementId),
+        issueId: String(params.issueId),
       }
     case 'settings': {
       const section = typeof params.section === 'string' && params.section ? params.section : undefined

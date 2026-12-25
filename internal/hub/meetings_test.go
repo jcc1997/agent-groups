@@ -12,27 +12,27 @@ import (
 	"agent-groups/internal/platform/id"
 )
 
-// seedHubSecretary creates the singleton secretary + boss room and backfills
-// membership/sites the way POST /api/v1/secretary does (B2), so the B3 meeting
-// HTTP tests do not depend on the secretary HTTP routes landing first.
-func seedHubSecretary(t *testing.T, e *testEnv) (secID, bossRoomID string) {
+// seedHubCoS creates the singleton cos + boss room and backfills
+// membership/sites the way POST /api/v1/cos does (B2), so the B3 meeting
+// HTTP tests do not depend on the cos HTTP routes landing first.
+func seedHubCoS(t *testing.T, e *testEnv) (secID, bossRoomID string) {
 	t.Helper()
 	ctx := context.Background()
 	now := time.Now().UTC().Format(time.RFC3339)
 	secID = "sec-" + id.New("a")[2:]
 	sec := shared.Agent{
-		ID: secID, Role: shared.RoleSecretary, Name: "Old Humpy",
+		ID: secID, Role: shared.RoleCoS, Name: "Old Humpy",
 		Status: shared.AgentCreated, Runtime: shared.RuntimeDSH,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := e.store.CreateAgent(ctx, sec, `{"role":"secretary","skills":["managing-up"]}`); err != nil {
-		t.Fatalf("seed secretary agent: %v", err)
+	if err := e.store.CreateAgent(ctx, sec, `{"role":"cos","skills":["managing-up"]}`); err != nil {
+		t.Fatalf("seed cos agent: %v", err)
 	}
 	bossRoomID = id.New("room")
 	room := shared.Room{ID: bossRoomID, Kind: shared.RoomBoss, Title: "Old Humpy", Status: shared.RoomOpen, CreatedAt: now}
 	members := []shared.RoomMember{
 		{ID: id.New("mbr"), RoomID: bossRoomID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
-		{ID: id.New("mbr"), RoomID: bossRoomID, AgentID: secID, Role: shared.RoleSecretary, DisplayName: sec.Name, JoinedAt: now},
+		{ID: id.New("mbr"), RoomID: bossRoomID, AgentID: secID, Role: shared.RoleCoS, DisplayName: sec.Name, JoinedAt: now},
 	}
 	if err := e.store.CreateRoom(ctx, room, members); err != nil {
 		t.Fatalf("seed boss room: %v", err)
@@ -48,7 +48,7 @@ func seedHubSecretary(t *testing.T, e *testEnv) (secID, bossRoomID string) {
 		if r.Kind == shared.RoomLeader || r.Kind == shared.RoomAcceptance || r.Kind == shared.RoomMeeting {
 			if _, found, ferr := e.store.GetRoomMemberByAgent(ctx, r.ID, secID); ferr == nil && !found {
 				_ = e.store.AddRoomMember(ctx, shared.RoomMember{
-					ID: id.New("mbr"), RoomID: r.ID, AgentID: secID, Role: shared.RoleSecretary, DisplayName: sec.Name, JoinedAt: now,
+					ID: id.New("mbr"), RoomID: r.ID, AgentID: secID, Role: shared.RoleCoS, DisplayName: sec.Name, JoinedAt: now,
 				})
 			}
 		}
@@ -119,9 +119,9 @@ func TestMeetingHTTPAuthValidationCreateClose(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, leaderToken, leaderRoom := env.createLeader("Leader A", shared.RuntimeFake, "")
 	_, _, _ = env.createLeader("Leader B", shared.RuntimeFake, "")
-	secID, bossRoom := seedHubSecretary(t, env)
+	secID, bossRoom := seedHubCoS(t, env)
 
-	// Auth: boss token only; agent tokens (even the secretary's) get 403 on HTTP.
+	// Auth: boss token only; agent tokens (even the cos's) get 403 on HTTP.
 	if status, _ := env.do(http.MethodGet, "/api/v1/meetings", "", nil); status != http.StatusUnauthorized {
 		t.Fatalf("GET /meetings without token = %d, want 401", status)
 	}
@@ -155,7 +155,7 @@ func TestMeetingHTTPAuthValidationCreateClose(t *testing.T) {
 	}
 
 	// Direct create (= meeting_create): open meeting + room + everyone enters.
-	// Explicitly naming boss/secretary is legal and deduplicated.
+	// Explicitly naming boss/cos is legal and deduplicated.
 	status, body = env.do(http.MethodPost, "/api/v1/meetings", env.boss, map[string]any{
 		"title": "Kickoff", "agenda": "agenda 1",
 		"participantIds": []string{leaderID, "boss", secID},
@@ -171,7 +171,7 @@ func TestMeetingHTTPAuthValidationCreateClose(t *testing.T) {
 	}
 	participants, _ := created["participants"].([]any)
 	if len(participants) != 3 {
-		t.Fatalf("create participants = %v, want boss+secretary+leader (deduped)", created["participants"])
+		t.Fatalf("create participants = %v, want boss+cos+leader (deduped)", created["participants"])
 	}
 
 	// Global list carries participants (name/role) and the default statuses.
@@ -252,9 +252,9 @@ func TestMeetingHTTPAuthValidationCreateClose(t *testing.T) {
 		t.Fatalf("close response = %v", closed)
 	}
 	if restored := meetingStringList(closed["restored"]); !meetingHasID(restored, leaderID) || !meetingHasID(restored, "boss") {
-		t.Fatalf("close restored = %v, want boss+leader+secretary", closed["restored"])
+		t.Fatalf("close restored = %v, want boss+leader+cos", closed["restored"])
 	}
-	// Sites restored: leader → leader room, boss + secretary → boss room.
+	// Sites restored: leader → leader room, boss + cos → boss room.
 	if site, _, _ := env.store.GetSite(ctx, leaderID); site.CurrentRoomID != leaderRoom {
 		t.Fatalf("leader site after close = %q, want %q", site.CurrentRoomID, leaderRoom)
 	}
@@ -262,7 +262,7 @@ func TestMeetingHTTPAuthValidationCreateClose(t *testing.T) {
 		t.Fatalf("boss site after close = %q, want %q", site.CurrentRoomID, bossRoom)
 	}
 	if site, _, _ := env.store.GetSite(ctx, secID); site.CurrentRoomID != bossRoom {
-		t.Fatalf("secretary site after close = %q, want %q", site.CurrentRoomID, bossRoom)
+		t.Fatalf("cos site after close = %q, want %q", site.CurrentRoomID, bossRoom)
 	}
 	// Lists: default + status=closed include it; status=cancelled does not.
 	_, body = env.do(http.MethodGet, "/api/v1/meetings?status=closed", env.boss, nil)
@@ -293,7 +293,7 @@ func TestMeetingHTTPRequestConfirmCloseSSE(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, leaderToken, _ := env.createLeader("Leader A", shared.RuntimeFake, "")
 	otherID, _, _ := env.createLeader("Leader B", shared.RuntimeFake, "")
-	secID, _ := seedHubSecretary(t, env)
+	secID, _ := seedHubCoS(t, env)
 
 	// Leader requests a meeting through MCP (only its own leader room).
 	reqData, errPayload := env.toolData(leaderToken, "meeting_request", map[string]any{
@@ -328,7 +328,7 @@ func TestMeetingHTTPRequestConfirmCloseSSE(t *testing.T) {
 		t.Fatalf("requested detail = %v", pendingDetail)
 	}
 	if ps, _ := pendingDetail["participants"].([]any); len(ps) != 4 {
-		t.Fatalf("requested participants = %v, want boss+secretary+leaderA+leaderB", pendingDetail["participants"])
+		t.Fatalf("requested participants = %v, want boss+cos+leaderA+leaderB", pendingDetail["participants"])
 	}
 
 	// Open the SSE stream before confirming, then confirm over HTTP.
@@ -360,7 +360,7 @@ func TestMeetingHTTPRequestConfirmCloseSSE(t *testing.T) {
 	if roomID == "" || confirmed["status"] != shared.MeetingOpen || confirmed["entered"] != true {
 		t.Fatalf("confirm response = %v", confirmed)
 	}
-	// All four participants (boss, secretary, both leaders) are in the room.
+	// All four participants (boss, cos, both leaders) are in the room.
 	ctx := context.Background()
 	for _, principal := range []string{"boss", secID, leaderID, otherID} {
 		if site, _, _ := env.store.GetSite(ctx, principal); site.CurrentRoomID != roomID {
@@ -458,7 +458,7 @@ func TestMeetingHTTPRequestConfirmCloseSSE(t *testing.T) {
 func TestMeetingHTTPRoomCloseBranch(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, _, leaderRoom := env.createLeader("Leader A", shared.RuntimeFake, "")
-	secID, bossRoom := seedHubSecretary(t, env)
+	secID, bossRoom := seedHubCoS(t, env)
 
 	status, body := env.do(http.MethodPost, "/api/v1/meetings", env.boss, map[string]any{
 		"title": "Room close", "participantIds": []string{leaderID},
@@ -487,7 +487,7 @@ func TestMeetingHTTPRoomCloseBranch(t *testing.T) {
 	if closedDetail["status"] != shared.MeetingClosed || closedDetail["closedAt"] == "" {
 		t.Fatalf("meeting after room close = %v, want closed", closedDetail)
 	}
-	// Sites restored: leader → leader room; boss/secretary → boss room.
+	// Sites restored: leader → leader room; boss/cos → boss room.
 	ctx := context.Background()
 	if site, _, _ := env.store.GetSite(ctx, leaderID); site.CurrentRoomID != leaderRoom {
 		t.Fatalf("leader site after room close = %q, want %q", site.CurrentRoomID, leaderRoom)
@@ -496,7 +496,7 @@ func TestMeetingHTTPRoomCloseBranch(t *testing.T) {
 		t.Fatalf("boss site after room close = %q, want %q", site.CurrentRoomID, bossRoom)
 	}
 	if site, _, _ := env.store.GetSite(ctx, secID); site.CurrentRoomID != bossRoom {
-		t.Fatalf("secretary site after room close = %q, want %q", site.CurrentRoomID, bossRoom)
+		t.Fatalf("cos site after room close = %q, want %q", site.CurrentRoomID, bossRoom)
 	}
 	// Confirm after the room-level close → 409 conflict.
 	status, body = env.do(http.MethodPost, "/api/v1/meetings/"+meetingID+"/confirm", env.boss, nil)

@@ -90,7 +90,7 @@ func TestWorkerLifecycleConfigInheritanceAndSpawnSpec(t *testing.T) {
 	}
 
 	// Office room: leader+niuma members, NO boss member. Niuma of the same
-	// leader share one office room (B2); boss/secretary cannot see it.
+	// leader share one office room (B2); boss/cos cannot see it.
 	room, found, err := env.store.GetRoom(ctx, roomID)
 	if err != nil || !found {
 		t.Fatalf("team room: %v", err)
@@ -363,14 +363,14 @@ func TestAcceptanceApprovedStopsRealTeam(t *testing.T) {
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
-	req, toolErr := env.callTool(leaderID, "requirement_create", map[string]any{
-		"projectId": proj.(map[string]any)["id"], "title": "团队验收需求",
+	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+		"projectId": proj.(map[string]any)["id"], "title": "团队验收 issue",
 	})
 	if toolErr != nil {
-		t.Fatalf("requirement_create: %v", toolErr)
+		t.Fatalf("issue_create: %v", toolErr)
 	}
 	acc, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"requirementId": req.(map[string]any)["id"], "summary": "完成",
+		"issueId": req.(map[string]any)["id"], "summary": "完成",
 	})
 	if toolErr != nil {
 		t.Fatalf("acceptance_submit: %v", toolErr)
@@ -400,11 +400,11 @@ func TestTaskAssignStatusNote(t *testing.T) {
 	otherNiuma, _, _ := env.spawnWorker(otherID, map[string]any{"name": "别人的开发"})
 
 	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "p"})
-	req, _ := env.callTool(leaderID, "requirement_create", map[string]any{
+	req, _ := env.callTool(leaderID, "issue_create", map[string]any{
 		"projectId": proj.(map[string]any)["id"], "title": "r",
 	})
 	task, toolErr := env.callTool(leaderID, "task_create", map[string]any{
-		"requirementId": req.(map[string]any)["id"], "title": "实现登录",
+		"issueId": req.(map[string]any)["id"], "title": "实现登录",
 	})
 	if toolErr != nil {
 		t.Fatalf("task_create: %v", toolErr)
@@ -454,37 +454,37 @@ func TestTaskAssignStatusNote(t *testing.T) {
 	}
 }
 
-func TestRequirementLifecycleBossEndpointsApp(t *testing.T) {
+func TestIssueLifecycleBossEndpointsApp(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
 	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "p"})
-	req, _ := env.callTool(leaderID, "requirement_create", map[string]any{
+	req, _ := env.callTool(leaderID, "issue_create", map[string]any{
 		"projectId": proj.(map[string]any)["id"], "title": "r",
 	})
 	reqID := req.(map[string]any)["id"].(string)
 
-	// requirement_update cannot set accepted/closed (B6 X1).
-	if _, toolErr := env.callTool(leaderID, "requirement_update", map[string]any{
-		"requirementId": reqID, "status": shared.RequirementAccepted,
+	// issue_update cannot set accepted/closed (B6 X1).
+	if _, toolErr := env.callTool(leaderID, "issue_update", map[string]any{
+		"issueId": reqID, "status": shared.IssueAccepted,
 	}); toolErr == nil || toolErr.Code != shared.CodeConflict {
-		t.Fatalf("requirement_update accepted: want CONFLICT, got %v", toolErr)
+		t.Fatalf("issue_update accepted: want CONFLICT, got %v", toolErr)
 	}
 	// Boss cancel then reopen.
-	cancelled, err := env.app.BossCancelRequirement(ctx, reqID, "not needed")
-	if err != nil || cancelled.Status != shared.RequirementCancelled {
+	cancelled, err := env.app.BossCancelIssue(ctx, reqID, "not needed")
+	if err != nil || cancelled.Status != shared.IssueCancelled {
 		t.Fatalf("cancel = %+v err=%v", cancelled, err)
 	}
-	if _, err := env.app.BossReopenRequirement(ctx, reqID); err == nil {
-		t.Fatalf("reopen cancelled requirement must fail")
+	if _, err := env.app.BossReopenIssue(ctx, reqID); err == nil {
+		t.Fatalf("reopen cancelled issue must fail")
 	}
 	// accepted->reopen path.
-	if err := env.store.SetRequirementStatus(ctx, reqID, shared.RequirementAccepted, nowString(), nowString()); err != nil {
+	if err := env.store.SetIssueStatus(ctx, reqID, shared.IssueAccepted, nowString(), nowString()); err != nil {
 		t.Fatalf("set accepted: %v", err)
 	}
-	before, _, _ := env.store.GetRequirement(ctx, reqID)
-	reopened, err := env.app.BossReopenRequirement(ctx, reqID)
-	if err != nil || reopened.Status != shared.RequirementOpen || reopened.ClosedAt != "" {
+	before, _, _ := env.store.GetIssue(ctx, reqID)
+	reopened, err := env.app.BossReopenIssue(ctx, reqID)
+	if err != nil || reopened.Status != shared.IssueOpen || reopened.ClosedAt != "" {
 		t.Fatalf("reopen = %+v err=%v", reopened, err)
 	}
 	if reopened.AcceptanceRound != before.AcceptanceRound+1 {
@@ -496,12 +496,12 @@ func TestPageIDInvalidIsBadArg(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("周")
 	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "p"})
-	req, _ := env.callTool(leaderID, "requirement_create", map[string]any{
+	req, _ := env.callTool(leaderID, "issue_create", map[string]any{
 		"projectId": proj.(map[string]any)["id"], "title": "r",
 	})
 	reqID := req.(map[string]any)["id"].(string)
 	if _, toolErr := env.callTool(leaderID, "block_read", map[string]any{
-		"requirementId": reqID, "pageId": "Bad Page!",
+		"issueId": reqID, "pageId": "Bad Page!",
 	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
 		t.Fatalf("invalid pageId: want BAD_ARG, got %v", toolErr)
 	}
@@ -609,34 +609,34 @@ func TestTurnReplyContractLastTurnAndReminder(t *testing.T) {
 	_ = ctx
 }
 
-// TestSharedOfficeAndSecretaryMembershipRules pins the M7 room model:
+// TestSharedOfficeAndCoSMembershipRules pins the M7 room model:
 //   - one shared office room per leader (all its niuma co-located);
-//   - office members are leader + niuma only (boss and secretary never join);
-//   - the office is invisible to the boss and to the secretary's room list;
-//   - the leader room automatically includes the secretary when it exists.
-func TestSharedOfficeAndSecretaryMembershipRules(t *testing.T) {
+//   - office members are leader + niuma only (boss and cos never join);
+//   - the office is invisible to the boss and to the cos's room list;
+//   - the leader room automatically includes the cos when it exists.
+func TestSharedOfficeAndCoSMembershipRules(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
-	secID, bossRoomID := env.seedSecretary()
+	secID, bossRoomID := env.seedCoS()
 
 	leaderID, _, leaderRoomID := env.createLeader("周")
 	leaderMembers, err := env.store.RoomMembers(ctx, leaderRoomID)
 	if err != nil {
 		t.Fatalf("leader members: %v", err)
 	}
-	hasSecretary, hasBoss := false, false
+	hasCoS, hasBoss := false, false
 	for _, m := range leaderMembers {
 		switch m.Role {
-		case shared.RoleSecretary:
+		case shared.RoleCoS:
 			if m.AgentID == secID {
-				hasSecretary = true
+				hasCoS = true
 			}
 		case shared.RoleBoss:
 			hasBoss = true
 		}
 	}
-	if !hasSecretary || !hasBoss {
-		t.Fatalf("leader room members = %+v, want boss+leader+secretary", leaderMembers)
+	if !hasCoS || !hasBoss {
+		t.Fatalf("leader room members = %+v, want boss+leader+cos", leaderMembers)
 	}
 
 	n1, _, office1 := env.spawnWorker(leaderID, map[string]any{"name": "开发一"})
@@ -657,8 +657,8 @@ func TestSharedOfficeAndSecretaryMembershipRules(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, m := range officeMembers {
-		if m.Role == shared.RoleBoss || m.Role == shared.RoleSecretary {
-			t.Fatalf("boss/secretary must never join the office: %+v", officeMembers)
+		if m.Role == shared.RoleBoss || m.Role == shared.RoleCoS {
+			t.Fatalf("boss/cos must never join the office: %+v", officeMembers)
 		}
 		seen[m.AgentID] = true
 	}
@@ -677,19 +677,19 @@ func TestSharedOfficeAndSecretaryMembershipRules(t *testing.T) {
 			t.Fatalf("boss rooms leaked office: %+v", bossRooms)
 		}
 	}
-	// The secretary is a member of the boss room + leader room, never the office.
+	// The cos is a member of the boss room + leader room, never the office.
 	secRooms, err := env.store.ListRoomsByAgent(ctx, secID)
 	if err != nil {
-		t.Fatalf("secretary rooms: %v", err)
+		t.Fatalf("cos rooms: %v", err)
 	}
 	secRoomIDs := map[string]bool{}
 	for _, r := range secRooms {
 		secRoomIDs[r.ID] = true
 		if r.Kind == shared.RoomOffice {
-			t.Fatalf("secretary room list leaked office: %+v", secRooms)
+			t.Fatalf("cos room list leaked office: %+v", secRooms)
 		}
 	}
 	if !secRoomIDs[bossRoomID] || !secRoomIDs[leaderRoomID] {
-		t.Fatalf("secretary rooms = %+v, want boss room %s and leader room %s", secRooms, bossRoomID, leaderRoomID)
+		t.Fatalf("cos rooms = %+v, want boss room %s and leader room %s", secRooms, bossRoomID, leaderRoomID)
 	}
 }
