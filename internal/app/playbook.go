@@ -32,6 +32,12 @@ func (a *App) UpdateProjectPlaybook(ctx context.Context, actorID, projectID, con
 	if perr := a.requireProjectWriter(ctx, actorID); perr != nil {
 		return "", "", "", perr
 	}
+	if content == "" {
+		return "", "", "", shared.BadArg("content is required")
+	}
+	if strings.TrimSpace(content) == "" {
+		return "", "", "", shared.BadArg("content must not be empty")
+	}
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return "", "", "", shared.BadArg("projectId is required")

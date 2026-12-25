@@ -583,8 +583,8 @@ func toolPlaybookRead(ctx context.Context, a *App, agentID string, raw json.RawM
 
 func toolPlaybookUpdate(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		ProjectID string `json:"projectId"`
-		Content   string `json:"content"`
+		ProjectID string  `json:"projectId"`
+		Content   *string `json:"content"`
 	}
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
@@ -596,7 +596,10 @@ func toolPlaybookUpdate(ctx context.Context, a *App, agentID string, raw json.Ra
 	if agent.Role != shared.RoleCoS {
 		return nil, shared.Forbidden("playbook_update is only allowed for the cos")
 	}
-	projectID, content, updatedAt, err := a.UpdateProjectPlaybook(ctx, agentID, args.ProjectID, args.Content)
+	if args.Content == nil {
+		return nil, shared.BadArg("content is required")
+	}
+	projectID, content, updatedAt, err := a.UpdateProjectPlaybook(ctx, agentID, args.ProjectID, *args.Content)
 	if err != nil {
 		return nil, err
 	}

@@ -512,3 +512,112 @@ func TestWorkChangedNotifyBossProjectAndPlaybook(t *testing.T) {
 		t.Fatalf("nil-dispatcher notice count = %d want %d err=%v", len(afterBare), len(noticesAfter)+1, err)
 	}
 }
+
+func TestPlaybookUpdateRejectsMissingOrEmptyContent(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	cosID, _ := env.seedCoS()
+	created, toolErr := env.callTool(cosID, "project_create", map[string]any{"name": "guard"})
+	if toolErr != nil {
+		t.Fatalf("project_create: %v", toolErr)
+	}
+	projectID := created.(map[string]any)["id"].(string)
+	original := "# Playbook\n\n## Track\n- 名称：原始\n\n## Frame\nORIGINAL_CUSTOM_BODY"
+	if _, uerr := env.callTool(cosID, "playbook_update", map[string]any{
+		"projectId": projectID, "content": original,
+	}); uerr != nil {
+		t.Fatalf("seed custom playbook: %v", uerr)
+	}
+	auditBefore := projectAuditCount(t, env, "playbook.update", projectID)
+	noticesBefore, err := env.store.ListNotices(ctx, cosID, "", 50)
+	if err != nil {
+		t.Fatalf("list notices: %v", err)
+	}
+	beforeFailures := env.app.Bus().LastID()
+
+	// Tool path: omitted content, explicit empty, and whitespace-only are all BAD_ARG.
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"missing", map[string]any{"projectId": projectID}},
+		{"empty", map[string]any{"projectId": projectID, "content": ""}},
+		{"whitespace", map[string]any{"projectId": projectID, "content": "  \n\t "}},
+	} {
+		_, derr := env.callTool(cosID, "playbook_update", tc.args)
+		if derr == nil || derr.Code != shared.CodeBadArg || !strings.Contains(strings.ToLower(derr.Message), "content") {
+			t.Fatalf("playbook_update %s: want BAD_ARG mentioning content, got %v", tc.name, derr)
+		}
+	}
+	// App layer (shared by Boss HTTP) rejects the same inputs directly.
+	for _, tc := range []struct {
+		name   string
+		actor  string
+		fields string
+	}{
+		{"boss empty", shared.BossMemberID, ""},
+		{"boss whitespace", shared.BossMemberID, " \t\n "},
+		{"cos empty", cosID, ""},
+		{"cos whitespace", cosID, "   "},
+	} {
+		_, _, _, aerr := env.app.UpdateProjectPlaybook(ctx, tc.actor, projectID, tc.fields)
+		se, ok := shared.AsError(aerr)
+		if aerr == nil || !ok || se.Code != shared.CodeBadArg || !strings.Contains(strings.ToLower(se.Message), "content") {
+			t.Fatalf("UpdateProjectPlaybook %s: want BAD_ARG mentioning content, got %v", tc.name, aerr)
+		}
+	}
+
+	stored, _, found, gerr := env.store.GetProjectPlaybook(ctx, projectID)
+	if gerr != nil || !found || stored != original {
+		t.Fatalf("rejected updates changed stored playbook: found=%v err=%v equal=%v", found, gerr, stored == original)
+	}
+	readBack, rerr := env.callTool(cosID, "playbook_read", map[string]any{"projectId": projectID})
+	if rerr != nil || readBack.(map[string]any)["content"] != original {
+		t.Fatalf("playbook_read after rejected updates = %v err=%v", readBack, rerr)
+	}
+	if got := projectAuditCount(t, env, "playbook.update", projectID); got != auditBefore {
+		t.Fatalf("rejected updates wrote audit: %d -> %d", auditBefore, got)
+	}
+	noticesAfter, err := env.store.ListNotices(ctx, cosID, "", 50)
+	if err != nil || len(noticesAfter) != len(noticesBefore) {
+		t.Fatalf("rejected updates wrote notices: %d -> %d err=%v", len(noticesBefore), len(noticesAfter), err)
+	}
+	failReplay, _, cancelFail := env.app.Bus().Subscribe(beforeFailures, 128)
+	cancelFail()
+	for _, ev := range failReplay {
+		if ev.Type == "playbook.updated" || ev.Type == "project.updated" {
+			t.Fatalf("rejected updates published %s", ev.Type)
+		}
+	}
+
+	// A legal non-empty content still saves, audits, and publishes.
+	newer := "# Playbook\n\n## Track\n- 名称：新版本\n"
+	beforeLegal := env.app.Bus().LastID()
+	if _, uerr := env.callTool(cosID, "playbook_update", map[string]any{
+		"projectId": projectID, "content": newer,
+	}); uerr != nil {
+		t.Fatalf("legal playbook_update: %v", uerr)
+	}
+	stored, _, _, _ = env.store.GetProjectPlaybook(ctx, projectID)
+	if stored != newer {
+		t.Fatalf("legal update stored %q, want %q", stored, newer)
+	}
+	if got := projectAuditCount(t, env, "playbook.update", projectID); got != auditBefore+1 {
+		t.Fatalf("legal update audit count = %d, want %d", got, auditBefore+1)
+	}
+	legalReplay, _, cancelLegal := env.app.Bus().Subscribe(beforeLegal, 64)
+	cancelLegal()
+	foundEvent := false
+	for _, ev := range legalReplay {
+		if ev.Type != "playbook.updated" {
+			continue
+		}
+		var payload map[string]any
+		if json.Unmarshal(ev.Data, &payload) == nil && payload["projectId"] == projectID {
+			foundEvent = true
+		}
+	}
+	if !foundEvent {
+		t.Fatalf("legal update did not publish playbook.updated")
+	}
+}

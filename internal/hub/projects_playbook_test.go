@@ -141,6 +141,63 @@ func TestProjectPlaybookHTTPBossPatchSSEAndCoSNotice(t *testing.T) {
 		t.Fatalf("GET updated playbook = %d %v", status, body)
 	}
 
+	// Missing, empty, or whitespace-only content is BAD_ARG on HTTP PUT too;
+	// failures leave content/audit/notices/SSE untouched.
+	var playbookAuditsBefore int
+	if err := env.db.QueryRow(
+		`SELECT COUNT(*) FROM audit_log WHERE action = 'playbook.update' AND target = ?`, projectID,
+	).Scan(&playbookAuditsBefore); err != nil {
+		t.Fatalf("count playbook audits: %v", err)
+	}
+	noticesBeforeReject, err := env.store.ListNotices(ctx, cosID, "", 50)
+	if err != nil {
+		t.Fatalf("list notices before reject: %v", err)
+	}
+	busBeforeReject := env.app.Bus().LastID()
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"missing content", map[string]any{}},
+		{"empty content", map[string]any{"content": ""}},
+		{"whitespace content", map[string]any{"content": "  \n\t "}},
+	} {
+		status, body = env.do(http.MethodPut, "/api/v1/projects/"+projectID+"/playbook", env.boss, tc.body)
+		if status != http.StatusBadRequest {
+			t.Fatalf("PUT playbook %s = %d %v, want 400", tc.name, status, body)
+		}
+		errObj, _ := body["error"].(map[string]any)
+		code, _ := errObj["code"].(string)
+		msg, _ := errObj["message"].(string)
+		if code != shared.CodeBadArg || !strings.Contains(strings.ToLower(msg), "content") {
+			t.Fatalf("PUT playbook %s error = %v, want BAD_ARG mentioning content", tc.name, body)
+		}
+	}
+	status, body = env.do(http.MethodGet, "/api/v1/projects/"+projectID+"/playbook", env.boss, nil)
+	if status != http.StatusOK || dataOf(t, body)["content"] != custom {
+		t.Fatalf("GET playbook after rejected PUTs = %d %v", status, body)
+	}
+	var playbookAuditsAfter int
+	if err := env.db.QueryRow(
+		`SELECT COUNT(*) FROM audit_log WHERE action = 'playbook.update' AND target = ?`, projectID,
+	).Scan(&playbookAuditsAfter); err != nil {
+		t.Fatalf("count playbook audits after reject: %v", err)
+	}
+	if playbookAuditsAfter != playbookAuditsBefore {
+		t.Fatalf("rejected PUTs wrote audit: %d -> %d", playbookAuditsBefore, playbookAuditsAfter)
+	}
+	noticesAfterReject, err := env.store.ListNotices(ctx, cosID, "", 50)
+	if err != nil || len(noticesAfterReject) != len(noticesBeforeReject) {
+		t.Fatalf("rejected PUTs wrote notices: %d -> %d err=%v", len(noticesBeforeReject), len(noticesAfterReject), err)
+	}
+	rejectReplay, _, cancelRejectReplay := env.app.Bus().Subscribe(busBeforeReject, 128)
+	cancelRejectReplay()
+	for _, ev := range rejectReplay {
+		if ev.Type == "playbook.updated" || ev.Type == "project.updated" {
+			t.Fatalf("rejected PUT published %s", ev.Type)
+		}
+	}
+
 	// Audits: actor boss, detail carries changed fields/summary, no full Playbook.
 	var actor, detail string
 	if err := env.db.QueryRow(
