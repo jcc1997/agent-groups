@@ -93,6 +93,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/nodes/{id}", s.requireBoss(http.HandlerFunc(s.handleRevokeNode)))
 	mux.Handle("POST /api/v1/nodes/{id}/heartbeat", http.HandlerFunc(s.handleNodeHeartbeat))
 	mux.Handle("GET /api/v1/nodes/{id}/capabilities", s.requireBoss(http.HandlerFunc(s.handleNodeCapabilities)))
+	mux.Handle("POST /api/v1/nodes/{id}/models/refresh", s.requireBoss(http.HandlerFunc(s.handleNodeModelsRefresh)))
 	mux.Handle("POST /api/v1/nodes/{id}/update", s.requireBoss(http.HandlerFunc(s.handleRequestNodeUpdate)))
 	// Hub-hosted node artifacts: authenticated with the requesting node's own
 	// bearer token (not a boss token); only manifest-listed files are served.
