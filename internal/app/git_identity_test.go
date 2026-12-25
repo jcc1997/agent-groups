@@ -59,6 +59,70 @@ func TestAgentGitIdentityFallsBackToID(t *testing.T) {
 	if name2 != "小周" || email2 != "agent-2@agents.local" {
 		t.Fatalf("named identity = %q <%s>", name2, email2)
 	}
+	for _, tc := range []struct {
+		name      string
+		agent     shared.Agent
+		wantName  string
+		wantEmail string
+	}{
+		{name: "blank id and name", agent: shared.Agent{ID: "  ", Name: "  "}, wantName: "agent", wantEmail: "agent@agents.local"},
+		{name: "missing id", agent: shared.Agent{}, wantName: "agent", wantEmail: "agent@agents.local"},
+		{name: "named row without id", agent: shared.Agent{Name: " 小周 "}, wantName: "小周", wantEmail: "agent@agents.local"},
+	} {
+		gotName, gotEmail := agentGitIdentity(tc.agent)
+		if gotName != tc.wantName || gotEmail != tc.wantEmail {
+			t.Fatalf("%s: identity = %q <%s>, want %q <%s>", tc.name, gotName, gotEmail, tc.wantName, tc.wantEmail)
+		}
+	}
+}
+
+func TestRenameTakesEffectOnRestartSpec(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderID, _, _ := env.createLeader("旧名字")
+
+	if _, err := env.app.StartAgent(ctx, leaderID); err != nil {
+		t.Fatalf("StartAgent: %v", err)
+	}
+	before, ok := env.rt.spawnSpecFor(leaderID)
+	if !ok {
+		t.Fatalf("no initial spawn spec")
+	}
+	if got := before.Env["GIT_AUTHOR_NAME"]; got != "旧名字" {
+		t.Fatalf("initial GIT_AUTHOR_NAME = %q, want 旧名字", got)
+	}
+
+	detail, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"name":"新名字"}`))
+	if err != nil {
+		t.Fatalf("UpdateAgentConfig rename: %v", err)
+	}
+	if detail.Agent.Name != "新名字" {
+		t.Fatalf("renamed agent name = %q, want 新名字", detail.Agent.Name)
+	}
+	// Saving the display name updates the row only; the running process keeps
+	// its old env until the restart prompted by the UI.
+	if got := env.rt.spawnCountFor(leaderID); got != 1 {
+		t.Fatalf("rename should not respawn running agent; spawn count = %d", got)
+	}
+
+	if _, err := env.app.RestartAgent(ctx, shared.BossMemberID, leaderID); err != nil {
+		t.Fatalf("RestartAgent: %v", err)
+	}
+	after, ok := env.rt.spawnSpecFor(leaderID)
+	if !ok {
+		t.Fatalf("no spawn spec after restart")
+	}
+	wantEmail := leaderID + "@agents.local"
+	for key, want := range map[string]string{
+		"GIT_AUTHOR_NAME":     "新名字",
+		"GIT_COMMITTER_NAME":  "新名字",
+		"GIT_AUTHOR_EMAIL":    wantEmail,
+		"GIT_COMMITTER_EMAIL": wantEmail,
+	} {
+		if got := after.Env[key]; got != want {
+			t.Fatalf("restarted spec Env[%s] = %q, want %q", key, got, want)
+		}
+	}
 }
 
 func isASCII(s string) bool {

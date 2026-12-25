@@ -709,7 +709,10 @@ func ackToError(ack nodewire.Ack) *shared.Error {
 // specToWire converts the Hub-composed runtime.AgentSpec into the wire-safe
 // contract. It is an allow-list: Hub-local Cwd/WorktreePath, the generic Env
 // map and any AG_AGENT_* fallback keys never cross the wire. Only the agent's
-// own MCP token (TokenEnv -> Token) is forwarded.
+// own MCP token (TokenEnv -> Token) and the four per-agent git identity fields
+// (GIT_AUTHOR_NAME/EMAIL, GIT_COMMITTER_NAME/EMAIL as the additive
+// gitAuthor*/gitCommitter* wire fields; empty committer falls back to author)
+// are forwarded.
 func specToWire(spec runtime.AgentSpec) (nodewire.AgentSpec, error) {
 	tokenEnv := strings.TrimSpace(spec.TokenEnv)
 	if tokenEnv == "" {

@@ -372,7 +372,9 @@ function patchNeedsRestart(patch: Record<string, unknown>): boolean {
     typeof patch.provider === 'string' && patch.provider !== initialProviderValue.value
   const nodeChanged =
     typeof patch.nodeId === 'string' && patch.nodeId !== initialNodeId.value
-  return runtimeChanged || modelChanged || providerChanged || nodeChanged
+  const nameChanged =
+    typeof patch.name === 'string' && patch.name !== agent.value?.name
+  return runtimeChanged || modelChanged || providerChanged || nodeChanged || nameChanged
 }
 
 async function save(): Promise<void> {
@@ -485,7 +487,7 @@ async function askRestartAfterSave(): Promise<void> {
   if (restarting.value || isArchived.value) return
   const result = await ui.confirm({
     title: '保存成功，需要重启才生效',
-    body: 'Runtime、模型或节点修改需要重启 Leader 才会生效。现在重启，还是等它空下来？',
+    body: 'Runtime、模型、节点或名称修改需要重启 Leader 才会生效。现在重启，还是等它空下来？',
     confirmLabel: '现在重启',
     cancelLabel: '等它空下来',
     confirmTestId: 'config-save-restart-confirm',

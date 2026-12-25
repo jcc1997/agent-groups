@@ -439,14 +439,23 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 }
 
 // agentGitIdentity returns the per-agent git commit identity: display name
-// (falling back to agent ID when empty) and a stable unique ASCII email. It is
-// passed only through the child process environment, never written to gitconfig.
+// (falling back to agent ID, then the literal "agent" for an illegal blank
+// row) and a stable unique ASCII email. It is passed only through the child
+// process environment, never written to gitconfig.
 func agentGitIdentity(agent shared.Agent) (name, email string) {
+	id := strings.TrimSpace(agent.ID)
+	if id == "" {
+		// Defensive fallback for an illegal row with no ID: always emit a
+		// valid, non-empty git identity instead of an invalid "<empty>@..." email.
+		id = "agent"
+	}
 	name = strings.TrimSpace(agent.Name)
 	if name == "" {
 		name = strings.TrimSpace(agent.ID)
 	}
-	id := strings.TrimSpace(agent.ID)
+	if name == "" {
+		name = id
+	}
 	return name, id + "@agents.local"
 }
 

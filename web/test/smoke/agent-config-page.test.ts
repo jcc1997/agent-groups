@@ -328,7 +328,7 @@ describe('Agent 页：保存后重启询问', () => {
     expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('配置已保存')
   })
 
-  it('changing only name does not ask to restart; removed fields are not submitted', async () => {
+  it('changing only name asks to restart; now-restart calls restartAgent and removed fields are not submitted', async () => {
     const { wrapper, pinia } = await mountPage()
     const ui = useUiStore(pinia)
     await wrapper.get('[data-testid="config-name-input"]').setValue('New Name')
@@ -340,6 +340,26 @@ describe('Agent 页：保存后重启询问', () => {
     expect(patch.name).toBe('New Name')
     expect(patch).not.toHaveProperty('defaultProjectId')
     expect(patch.permissions).not.toHaveProperty('requireApproval')
+    expect(ui.confirmRequest).toMatchObject({
+      confirmLabel: '现在重启',
+      cancelLabel: '等它空下来',
+      confirmTestId: 'config-save-restart-confirm',
+      cancelTestId: 'config-save-restart-cancel',
+    })
+    ui.resolveConfirm({ ok: true })
+    await flushPromises()
+    expect(mocks.restartAgent).toHaveBeenCalledWith('leader-1')
+  })
+
+  it('saving with unchanged name does not ask to restart', async () => {
+    const { wrapper, pinia } = await mountPage()
+    const ui = useUiStore(pinia)
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.patchAgentConfigResult).toHaveBeenCalledTimes(1)
+    const patch = mocks.patchAgentConfigResult.mock.calls[0][1] as Record<string, unknown>
+    expect(patch).not.toHaveProperty('name')
     expect(ui.confirmRequest).toBeNull()
     expect(mocks.restartAgent).not.toHaveBeenCalled()
   })
