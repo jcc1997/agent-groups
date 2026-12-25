@@ -494,6 +494,97 @@ export async function waitUntilApi(fn, options = {}) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Fake script log (AG_FAKE_SCRIPT playback records under nodeDataDir)         */
+/* -------------------------------------------------------------------------- */
+
+export const fakeScriptLogName = 'fake-script.log.jsonl';
+export const fakeScriptStateName = 'fake-script-state.json';
+
+export function fakeScriptLogPath(nodeDataDir) {
+  return path.join(nodeDataDir, fakeScriptLogName);
+}
+
+/** Reads the fake script JSONL log; malformed lines become error rows. */
+export function readFakeScriptLog(nodeDataDir) {
+  const file = fakeScriptLogPath(nodeDataDir);
+  if (!fs.existsSync(file)) return [];
+  const rows = [];
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    try {
+      rows.push(JSON.parse(line));
+    } catch {
+      rows.push({ type: 'unreadable', ok: false, error: `log line ${i + 1} is not JSON: ${line}` });
+    }
+  }
+  return rows;
+}
+
+/** One readable line for a failed log row, e.g. `小周 第 2 段第 3 步 task_create：…`. */
+export function formatFakeScriptFailure(row) {
+  const agent = row.agent || row.agentId || '未知 agent';
+  const reason = row.error || row.note || '失败';
+  if (row.type === 'load') return `加载剧本失败：${reason}`;
+  if (row.segment && row.step) {
+    const tool = row.tool ? ` ${row.tool}` : '';
+    return `${agent} 第 ${row.segment} 段第 ${row.step} 步${tool}：${reason}`;
+  }
+  if (row.segment) return `${agent} 第 ${row.segment} 段：${reason}`;
+  return `${agent}：${reason}`;
+}
+
+/** All failed rows from the script log, formatted for a test failure message. */
+export function fakeScriptFailures(nodeDataDir) {
+  return readFakeScriptLog(nodeDataDir)
+    .filter((row) => row && row.ok === false)
+    .map(formatFakeScriptFailure);
+}
+
+/** Throws with every failed script row when the log contains any failure. */
+export function assertNoFakeScriptFailures(nodeDataDir) {
+  const failures = fakeScriptFailures(nodeDataDir);
+  if (failures.length) {
+    throw new Error(`假运行时剧本出错：\n${failures.join('\n')}`);
+  }
+}
+
+function describeFakeScriptLog(rows) {
+  if (!rows.length) return '（没有日志）';
+  return rows.slice(-30).map((row) => {
+    if (row.ok === false) return `  ERROR ${formatFakeScriptFailure(row)}`;
+    const parts = [row.type || '?', row.agent || row.agentId || ''];
+    if (row.segment) parts.push(`第 ${row.segment} 段`);
+    if (row.step) parts.push(`第 ${row.step} 步`);
+    if (row.tool) parts.push(row.tool);
+    if (row.note) parts.push(`(${row.note})`);
+    return `  ${parts.join(' ')}`;
+  }).join('\n');
+}
+
+/**
+ * Polls the fake script log until `predicate(rows)` is truthy. On timeout the
+ * thrown error carries every failed row in the readable format plus a trace.
+ */
+export async function waitForFakeScriptLog(nodeDataDir, predicate, options = {}) {
+  const timeout = options.timeout ?? 20_000;
+  const deadline = Date.now() + timeout;
+  let rows = [];
+  while (Date.now() < deadline) {
+    rows = readFakeScriptLog(nodeDataDir);
+    if (predicate(rows)) return rows;
+    await sleep(options.interval ?? 150);
+  }
+  const failures = rows.filter((row) => row.ok === false).map(formatFakeScriptFailure);
+  throw new Error(
+    `${options.message || '假运行时剧本日志条件'} 未在 ${timeout}ms 内满足\n` +
+    (failures.length ? `出错：\n${failures.join('\n')}\n` : '') +
+    `日志：\n${describeFakeScriptLog(rows)}`,
+  );
+}
+
+/* -------------------------------------------------------------------------- */
 /* Isolated hub (pristine instance for first-run / gate / migration tests)     */
 /* -------------------------------------------------------------------------- */
 
