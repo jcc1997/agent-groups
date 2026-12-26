@@ -135,11 +135,6 @@ const cosKnowledgePath = computed(() => {
   return id ? `knowledge/agents/${id}/` : ''
 })
 const cosSpaceNode = computed(() => cos.info?.agent?.nodeId || '')
-const cosWorkspaceMissingNote = computed(() =>
-  cos.info && !cosWorkspace.value
-    ? '接口没有返回 workspace / workspaceDir 路径；工作目录由执行节点本地管理。'
-    : '',
-)
 
 /** Snapshot of what the hub reports as saved (defaults folded in for stable diffs). */
 function savedSnapshot(): CoSDraft | null {
@@ -638,13 +633,13 @@ onBeforeUnmount(() => {
         </p>
       </div>
 
-      <!-- 它自己的空间 -->
+      <!-- CoS 的空间 -->
       <div class="ui-card ui-card-padded cos-card cos-space-block" data-testid="cos-space">
-        <h3 class="cos-card-title">它自己的空间</h3>
+        <h3 class="cos-card-title">知识空间与执行节点</h3>
         <div class="cos-space-grid">
-          <div class="cos-space-item">
+          <div v-if="cosWorkspace" class="cos-space-item">
             <span class="cos-space-k">工作空间</span>
-            <span class="cos-space-v mono" data-testid="cos-workspace">{{ cosWorkspace || '—' }}</span>
+            <span class="cos-space-v mono" data-testid="cos-workspace">{{ cosWorkspace }}</span>
           </div>
           <div class="cos-space-item">
             <span class="cos-space-k">知识空间</span>
@@ -655,9 +650,6 @@ onBeforeUnmount(() => {
             <span class="cos-space-v mono" data-testid="cos-space-node">{{ cosSpaceNode || '—' }}</span>
           </div>
         </div>
-        <p v-if="cosWorkspaceMissingNote" class="set-hint" data-testid="cos-workspace-note">
-          {{ cosWorkspaceMissingNote }}
-        </p>
       </div>
 
       <!-- 提示词 -->
@@ -840,7 +832,7 @@ onBeforeUnmount(() => {
 .cos-space-block { display: block; }
 .cos-space-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: var(--space-2) var(--space-4);
 }
 .cos-space-item { display: grid; gap: 2px; min-width: 0; }

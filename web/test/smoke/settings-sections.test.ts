@@ -451,6 +451,8 @@ describe('Settings CoS 节：字段与自己的空间', () => {
     expect(cos.text()).not.toContain('助理 / 文书')
 
     expect(cos.find('[data-testid="cos-space"]').exists()).toBe(true)
+    expect(cos.get('[data-testid="cos-space"] h3').text()).toBe('知识空间与执行节点')
+    expect(cos.get('[data-testid="cos-space"]').text()).not.toContain('它自己的空间')
     expect(cos.get('[data-testid="cos-workspace"]').text()).toBe('/workspace/cos-1')
     expect(cos.get('[data-testid="cos-knowledge"]').text()).toBe('knowledge/agents/cos-1/')
     expect(cos.get('[data-testid="cos-space-node"]').text()).toBe('node-a')
@@ -487,12 +489,18 @@ describe('Settings CoS 节：字段与自己的空间', () => {
     expect(legacyCos.text()).not.toContain('旧协作流程')
   })
 
-  it('shows — plus an honest note when workspace is not reported', async () => {
+  it('hides the workspace row and technical note when workspace is not reported', async () => {
     const { wrapper } = await mountSettings('cos')
     const cos = wrapper.get('[data-testid="settings-section-cos"]')
-    expect(cos.get('[data-testid="cos-workspace"]').text()).toBe('—')
-    expect(cos.get('[data-testid="cos-workspace-note"]').text()).toContain('没有返回 workspace')
+    const space = cos.get('[data-testid="cos-space"]')
+    expect(space.get('h3').text()).toBe('知识空间与执行节点')
+    expect(space.text()).not.toContain('它自己的空间')
+    expect(space.text()).not.toContain('工作空间')
+    expect(cos.find('[data-testid="cos-workspace"]').exists()).toBe(false)
+    expect(cos.find('[data-testid="cos-workspace-note"]').exists()).toBe(false)
+    expect(space.text()).not.toContain('workspaceDir')
     expect(cos.get('[data-testid="cos-knowledge"]').text()).toBe('knowledge/agents/cos-1/')
+    expect(cos.get('[data-testid="cos-space-node"]').text()).toBe('node-a')
   })
 })
 

@@ -85,6 +85,10 @@ function cellKey(cell: AvatarCell | null, index: number): string {
 <style scoped>
 .team-avatar {
   display: inline-grid;
+  /* Pin the root's single track: an auto row would grow to the grid's
+     content height (the inherited line box) and overflow the fixed box. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   place-items: stretch;
   flex: 0 0 auto;
   overflow: hidden;
@@ -99,23 +103,31 @@ function cellKey(cell: AvatarCell | null, index: number): string {
 
 .team-avatar-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
   width: 100%;
   height: 100%;
   gap: 1px;
   background: var(--hair);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .team-avatar-cell {
   min-width: 0;
   min-height: 0;
+  width: 100%;
+  height: 100%;
   display: block;
   overflow: hidden;
   background: var(--paper);
+  /* No inherited line-box strut: cells stay exactly one track tall. */
+  line-height: 0;
 }
 .team-avatar-cell.is-empty { background: var(--paper); }
 .team-avatar-cell :deep(.avatar) {
+  display: block;
   width: 100%;
   height: 100%;
   border: 0;
