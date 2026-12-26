@@ -5,11 +5,13 @@ import {
   createIssueApi,
   createLeaderApi,
   createProjectApi,
+  ensureOnboardingCompleted,
   go,
   hubState,
   listMessagesApi,
   mcpTool,
   openShell,
+  postBossDecision,
   uid,
   waitUntilApi,
 } from '../helpers.mjs';
@@ -55,19 +57,16 @@ async function approveFinalRollup(hub, leader, issueId) {
     const list = await listMessagesApi(hub, leader.roomId);
     return list.find((m) => m.requests?.some((r) => r.status === 'pending')) || null;
   }, { timeout: 15_000, message: 'final_rollup request pending' });
-  const decision = await apiFetch(hub, `/api/v1/rooms/${leader.roomId}/messages`, {
-    method: 'POST',
-    body: JSON.stringify({
-      kind: 'text',
-      content: [{ type: 'decision', request: pending.id, approve: true }],
-    }),
-  });
-  expect(decision.status, JSON.stringify(decision.body)).toBe(200);
+  // Boss approves the Final Rollup through the current content-part decision
+  // API (Boss token on the leader room's messages endpoint).
+  await postBossDecision(hub, leader.roomId, pending.id, true);
   await expect.poll(async () => (await issueDetail(hub, issueId)).status, { timeout: 20_000 }).toBe('accepted');
 }
 
 test('T34 project status filter: default incomplete, status switch, history deep links, empty state and long titles', async ({ page }) => {
   const hub = hubState();
+  // A Final Rollup request needs the singleton CoS as its recipient in the leader room.
+  await ensureOnboardingCompleted(hub);
   const leader = await createLeaderApi(hub, { name: uid('T34 筛选') });
   const project = await createProjectApi(hub, uid('T34 筛选项目'));
   const emptyProject = await createProjectApi(hub, uid('T34 筛选空项目'));
