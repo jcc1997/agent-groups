@@ -118,13 +118,13 @@ function updatedLabel(issue: Issue): string {
 .issue-row {
   display: grid;
   grid-template-columns:
-    minmax(42px, 0.35fr)
-    minmax(160px, 2.6fr)
-    minmax(132px, 1.3fr)
-    minmax(116px, 1.1fr)
-    minmax(44px, 0.45fr)
-    minmax(42px, 0.4fr)
-    minmax(112px, 1fr);
+    40px
+    minmax(0, 1fr)
+    128px
+    112px
+    48px
+    44px
+    132px;
   align-items: center;
   column-gap: var(--space-3);
   min-width: 760px;
@@ -140,6 +140,11 @@ function updatedLabel(issue: Issue): string {
   letter-spacing: .04em;
   color: var(--muted);
   white-space: nowrap;
+}
+.issue-list-head span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .issue-row {
   width: 100%;

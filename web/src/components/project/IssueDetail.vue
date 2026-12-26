@@ -39,10 +39,10 @@ import { ISSUE_PRIORITY_OPTIONS, issueListStatusLabel, issueListStatusTone } fro
 import { issueOwnerView } from '../../lib/issueOwner'
 import { leaderPresence, leaderPresenceLabel } from '../../lib/leader'
 import Avatar from '../ui/Avatar.vue'
-import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
+import IconButton from '../ui/IconButton.vue'
 import MarkdownView from '../ui/MarkdownView.vue'
 import Select, { type SelectOption } from '../ui/Select.vue'
 import IssueEditDialog from './IssueEditDialog.vue'
@@ -275,21 +275,34 @@ const frameInputRef = ref<HTMLTextAreaElement | null>(null)
 const hasFrame = computed(() => (props.issue.frame ?? '').trim() !== '')
 const emptyFrameCopy = computed(() => emptyIssueFrameCopy(props.issue, props.agents))
 
+const goalDirty = computed(() => goalEditing.value && goalDraft.value !== goalBase.value)
+const frameDirty = computed(() => frameEditing.value && frameDraft.value !== frameBase.value)
 // Any unsaved draft in either editor blocks leaving via router / beforeunload.
-const dirty = computed(
-  () =>
-    (goalEditing.value && goalDraft.value !== goalBase.value) ||
-    (frameEditing.value && frameDraft.value !== frameBase.value),
-)
+const dirty = computed(() => goalDirty.value || frameDirty.value)
 const { allowLeave } = useUnsavedChanges(dirty)
 
 function startEditGoal(): void {
   if (goalSaving.value) return
+  if (goalEditing.value) {
+    void nextTick(() => goalInputRef.value?.focus?.())
+    return
+  }
   goalBase.value = props.issue.goal ?? ''
   goalDraft.value = goalBase.value
   goalError.value = ''
   goalEditing.value = true
   void nextTick(() => goalInputRef.value?.focus?.())
+}
+
+function onGoalViewClick(event: MouseEvent): void {
+  const target = event.target as Element | null
+  if (target?.closest('a, button')) return
+  startEditGoal()
+}
+
+function onGoalBlur(): void {
+  if (goalSaving.value) return
+  if (!goalDirty.value && !goalError.value) goalEditing.value = false
 }
 
 function cancelGoal(): void {
@@ -300,7 +313,7 @@ function cancelGoal(): void {
 }
 
 async function saveGoal(): Promise<void> {
-  if (goalSaving.value || !goalEditing.value) return
+  if (goalSaving.value || !goalEditing.value || !goalDirty.value) return
   const content = goalDraft.value
   goalSaving.value = true
   goalError.value = ''
@@ -332,11 +345,26 @@ function onGoalKeydown(event: KeyboardEvent): void {
 
 function startEditFrame(): void {
   if (frameSaving.value) return
+  if (frameEditing.value) {
+    void nextTick(() => frameInputRef.value?.focus?.())
+    return
+  }
   frameBase.value = props.issue.frame ?? ''
   frameDraft.value = frameBase.value
   frameError.value = ''
   frameEditing.value = true
   void nextTick(() => frameInputRef.value?.focus?.())
+}
+
+function onFrameViewClick(event: MouseEvent): void {
+  const target = event.target as Element | null
+  if (target?.closest('a, button')) return
+  startEditFrame()
+}
+
+function onFrameBlur(): void {
+  if (frameSaving.value) return
+  if (!frameDirty.value && !frameError.value) frameEditing.value = false
 }
 
 function cancelFrame(): void {
@@ -347,7 +375,7 @@ function cancelFrame(): void {
 }
 
 async function saveFrame(): Promise<void> {
-  if (frameSaving.value || !frameEditing.value) return
+  if (frameSaving.value || !frameEditing.value || !frameDirty.value) return
   const content = frameDraft.value
   frameSaving.value = true
   frameError.value = ''
@@ -827,13 +855,6 @@ onBeforeUnmount(() => {
     <section class="issue-block issue-edit-section" data-testid="issue-goal-section">
       <div class="issue-block-head">
         <h3>背景和想要的结果</h3>
-        <Button
-          v-if="!goalEditing"
-          size="sm"
-          variant="quiet"
-          data-testid="issue-goal-edit"
-          :on-click="startEditGoal"
-        >编辑</Button>
       </div>
       <template v-if="goalEditing">
         <textarea
@@ -844,47 +865,54 @@ onBeforeUnmount(() => {
           aria-label="背景和想要的结果"
           :disabled="goalSaving"
           @keydown="onGoalKeydown"
+          @blur="onGoalBlur"
         ></textarea>
         <p v-if="goalError" class="issue-edit-error" data-testid="issue-goal-error" role="alert">
           {{ goalError }}
         </p>
         <div class="issue-edit-actions">
-          <Button
-            size="sm"
-            variant="solid"
-            data-testid="issue-goal-save"
-            :loading="goalSaving"
-            :disabled="goalSaving"
-            :on-click="saveGoal"
-          >保存</Button>
-          <Button
-            size="sm"
-            variant="quiet"
-            data-testid="issue-goal-cancel"
-            :disabled="goalSaving"
-            :on-click="cancelGoal"
-          >取消</Button>
           <span class="issue-edit-hint">⌘/Ctrl + Enter 保存 · Esc 取消</span>
+          <div v-if="goalDirty" class="issue-edit-icons" data-testid="issue-goal-actions">
+            <IconButton
+              data-testid="issue-goal-save"
+              label="保存"
+              title="保存"
+              :on-click="saveGoal"
+            >
+              <Icon name="check" :size="15" />
+            </IconButton>
+            <IconButton
+              data-testid="issue-goal-cancel"
+              label="取消"
+              title="取消"
+              :on-click="cancelGoal"
+            >
+              <Icon name="close" :size="15" />
+            </IconButton>
+          </div>
         </div>
       </template>
-      <MarkdownView
+      <div
         v-else
-        class="issue-markdown-body issue-goal-content"
-        data-testid="issue-goal"
-        :source="props.issue.goal"
-      />
+        class="issue-direct-edit"
+        data-testid="issue-goal-view"
+        tabindex="0"
+        aria-label="编辑背景和想要的结果"
+        @click="onGoalViewClick"
+        @keydown.enter.prevent="startEditGoal"
+        @keydown.space.prevent="startEditGoal"
+      >
+        <MarkdownView
+          class="issue-markdown-body issue-goal-content"
+          data-testid="issue-goal"
+          :source="props.issue.goal"
+        />
+      </div>
     </section>
 
     <section class="issue-block issue-edit-section" data-testid="issue-frame-section">
       <div class="issue-block-head">
         <h3>Frame</h3>
-        <Button
-          v-if="!frameEditing"
-          size="sm"
-          variant="quiet"
-          data-testid="issue-frame-edit"
-          :on-click="startEditFrame"
-        >编辑</Button>
       </div>
       <template v-if="frameEditing">
         <textarea
@@ -895,30 +923,43 @@ onBeforeUnmount(() => {
           aria-label="Frame"
           :disabled="frameSaving"
           @keydown="onFrameKeydown"
+          @blur="onFrameBlur"
         ></textarea>
         <p v-if="frameError" class="issue-edit-error" data-testid="issue-frame-error" role="alert">
           {{ frameError }}
         </p>
         <div class="issue-edit-actions">
-          <Button
-            size="sm"
-            variant="solid"
-            data-testid="issue-frame-save"
-            :loading="frameSaving"
-            :disabled="frameSaving"
-            :on-click="saveFrame"
-          >保存</Button>
-          <Button
-            size="sm"
-            variant="quiet"
-            data-testid="issue-frame-cancel"
-            :disabled="frameSaving"
-            :on-click="cancelFrame"
-          >取消</Button>
           <span class="issue-edit-hint">⌘/Ctrl + Enter 保存 · Esc 取消</span>
+          <div v-if="frameDirty" class="issue-edit-icons" data-testid="issue-frame-actions">
+            <IconButton
+              data-testid="issue-frame-save"
+              label="保存"
+              title="保存"
+              :on-click="saveFrame"
+            >
+              <Icon name="check" :size="15" />
+            </IconButton>
+            <IconButton
+              data-testid="issue-frame-cancel"
+              label="取消"
+              title="取消"
+              :on-click="cancelFrame"
+            >
+              <Icon name="close" :size="15" />
+            </IconButton>
+          </div>
         </div>
       </template>
-      <template v-else>
+      <div
+        v-else
+        class="issue-direct-edit"
+        data-testid="issue-frame-view"
+        tabindex="0"
+        aria-label="编辑 Frame"
+        @click="onFrameViewClick"
+        @keydown.enter.prevent="startEditFrame"
+        @keydown.space.prevent="startEditFrame"
+      >
         <p v-if="!hasFrame" class="issue-empty issue-frame-empty" data-testid="issue-frame-empty">
           {{ emptyFrameCopy }}
         </p>
@@ -928,7 +969,7 @@ onBeforeUnmount(() => {
           data-testid="issue-frame"
           :source="props.issue.frame ?? ''"
         />
-      </template>
+      </div>
     </section>
 
     <section class="issue-block issue-tasks-block" data-testid="issue-tasks">
@@ -1319,6 +1360,19 @@ onBeforeUnmount(() => {
 .issue-edit-section .issue-block-head {
   align-items: center;
 }
+.issue-direct-edit {
+  cursor: text;
+  border-radius: 6px;
+  outline: none;
+  transition: background-color 0.15s var(--ease);
+}
+.issue-direct-edit:hover {
+  background: color-mix(in srgb, var(--sheet-2) 60%, transparent);
+}
+.issue-direct-edit:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
+}
 .issue-markdown-body {
   overflow-wrap: anywhere;
 }
@@ -1334,9 +1388,16 @@ onBeforeUnmount(() => {
 .issue-edit-actions {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-2-5);
+}
+.issue-edit-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
 }
 .issue-edit-hint {
   color: var(--muted);

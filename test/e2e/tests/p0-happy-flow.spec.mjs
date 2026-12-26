@@ -324,7 +324,9 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(observer.getByTestId('issue-owner')).toHaveAttribute('title', /Fake \(dev\/E2E\)/);
     await expect(observer.getByTestId('issue-goal')).toContainText('背景：');
     await expect(observer.getByTestId('issue-goal')).toContainText('想要的结果：');
-    await expect(observer.getByTestId('project-locator')).toHaveText('记账本 - 断网也能记账');
+    // Feedback 116: the issue page drops the redundant project crumb and Track hint.
+    await expect(observer.getByTestId('project-locator')).toHaveCount(0);
+    await expect(observer.getByTestId('issue-track-source-hint')).toHaveCount(0);
     await expect(observer.getByTestId('project-location')).toHaveCount(0);
     // Leader's Frame shows up on the open issue detail through SSE.
     await expect(observer.getByTestId('issue-frame')).toContainText('Frame：断网也能记账', { timeout: 20_000 });

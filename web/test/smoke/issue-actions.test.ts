@@ -808,7 +808,7 @@ describe('issue changes log', () => {
     const hub = makeHub({ changes: [ch({ id: 1, summary: '旧改动' })] })
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
     expect(wrapper.get('[data-testid="issue-change-list"]').text()).toContain('旧改动')
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     await wrapper.get('[data-testid="issue-goal-input"]').setValue('新目标草稿')
     hub.changes['iss-1'] = [ch({ id: 2, summary: 'goal 更新后的改动' }), ch({ id: 1, summary: '旧改动' })]
     await wrapper.get('[data-testid="issue-goal-save"]').trigger('click')
@@ -822,7 +822,7 @@ describe('issue changes log', () => {
     const events = useEventsStore()
     events.start()
     await flushSse()
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     await wrapper.get('[data-testid="issue-goal-input"]').setValue('正在写的草稿')
 
     hub.changes['iss-1'] = [ch({ id: 2, summary: 'SSE 后的改动' }), ch({ id: 1, summary: '旧改动' })]
