@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"time"
 
@@ -114,16 +115,47 @@ func (c *conn) DeletePersonaTemplate(ctx context.Context, id string) (bool, erro
 	return n > 0, nil
 }
 
-// seedPlatformPersonas inserts the builtin persona templates from the
-// embedded agents.PersonaSeeds() content (3 leader + cos-default +
-// niuma-default). It runs after every successful Open: INSERT OR IGNORE
-// keeps it idempotent, never overwrites an existing row and re-seeds a
-// missing builtin. Builtin read-only protection is enforced by the app layer
-// (the store itself has ordinary CRUD methods).
+const (
+	platformPersonasSeedKey     = "platform_personas_seed_version"
+	platformPersonasSeedVersion = "prompt-v10"
+)
+
+// seedPlatformPersonas seeds the builtin persona templates from the embedded
+// agents.PersonaSeeds() content (3 leader + cos-default + niuma-default). A
+// pre-prompt-v10 database (no marker) upgrades its existing platform-owned
+// builtin rows to the new seeds once; rows with the same id owned by anyone
+// else are never touched. Missing builtins are always re-added with INSERT OR
+// IGNORE; once the marker is recorded, reopening never overwrites an existing
+// row again (local edits survive). Builtin read-only protection is enforced by
+// the app layer (the store itself has ordinary CRUD methods).
 func (db *DB) seedPlatformPersonas() error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var marker string
+	markerErr := tx.QueryRow(`SELECT value FROM meta WHERE key = ?`, platformPersonasSeedKey).Scan(&marker)
+	if markerErr != nil && markerErr != sql.ErrNoRows {
+		return markerErr
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	for _, s := range agents.PersonaSeeds() {
-		if _, err := db.Exec(
+	seeds := agents.PersonaSeeds()
+	if marker != platformPersonasSeedVersion {
+		// One-time prompt-v10 upgrade of legacy platform builtin rows.
+		for _, s := range seeds {
+			if _, err := tx.Exec(
+				`UPDATE persona_templates
+				 SET name = ?, description = ?, body = ?, role = ?, builtin = ?, enabled = 1, sort_order = ?, updated_at = ?
+				 WHERE id = ? AND created_by_kind = 'platform'`,
+				s.Name, s.Description, s.Body, s.Role, boolInt(s.Builtin), s.SortOrder, now, s.ID); err != nil {
+				return err
+			}
+		}
+	}
+	for _, s := range seeds {
+		if _, err := tx.Exec(
 			`INSERT OR IGNORE INTO persona_templates
 			 (id, name, description, body, role, builtin, enabled, sort_order, created_by, created_by_kind, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, 1, 1, ?, 'platform', 'platform', ?, ?)`,
@@ -131,5 +163,13 @@ func (db *DB) seedPlatformPersonas() error {
 			return err
 		}
 	}
-	return nil
+	if marker != platformPersonasSeedVersion {
+		if _, err := tx.Exec(
+			`INSERT INTO meta (key, value) VALUES (?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			platformPersonasSeedKey, platformPersonasSeedVersion); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

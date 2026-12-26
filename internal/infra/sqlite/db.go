@@ -4,6 +4,7 @@ package sqlite
 import (
 	"database/sql"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"agent-groups/internal/domain/agents"
+	"agent-groups/internal/domain/shared"
 
 	_ "modernc.org/sqlite"
 )
@@ -269,6 +271,12 @@ func (db *DB) seedPlatformSkills() error {
 				return err
 			}
 		}
+		// Still in the same one-time upgrade transaction: agent configs that
+		// still point at retired platform skill ids move to the new defaults
+		// so CoS/Leader/Niuma do not end up with empty effective skills.
+		if err := migrateLegacyAgentConfigSkills(tx, now); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(
 			`INSERT INTO meta (key, value) VALUES (?, ?)
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
@@ -351,4 +359,130 @@ func seedSkillDescription(body string) string {
 		return line
 	}
 	return ""
+}
+
+// migrateLegacyAgentConfigSkills rewrites the skills array of every existing
+// agent_configs row during the one-time prompt-v10 platform skills upgrade.
+// Only rows whose skills array references a retired platform skill id change:
+// an array consisting solely of retired ids moves to the role default set
+// (cos/leader/niuma; missing or unknown role defaults to leader), while a
+// mixed array drops the retired ids, dedupes and keeps the remaining order
+// (falling back to the role default set if nothing remains). Other config
+// fields are preserved. Changed rows bump version and updated_at.
+func migrateLegacyAgentConfigSkills(tx *sql.Tx, now string) error {
+	rows, err := tx.Query(`SELECT agent_id, config FROM agent_configs`)
+	if err != nil {
+		return fmt.Errorf("query agent_configs: %w", err)
+	}
+	type configRow struct{ agentID, config string }
+	var items []configRow
+	for rows.Next() {
+		var it configRow
+		if err := rows.Scan(&it.agentID, &it.config); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan agent_configs: %w", err)
+		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("iterate agent_configs: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close agent_configs: %w", err)
+	}
+
+	retired := make(map[string]bool, len(retiredPlatformSkillIDs))
+	for _, id := range retiredPlatformSkillIDs {
+		retired[id] = true
+	}
+	for _, it := range items {
+		migrated, changed := migrateAgentConfigSkillsJSON(it.config, retired)
+		if !changed {
+			continue
+		}
+		if _, err := tx.Exec(
+			`UPDATE agent_configs SET config = ?, updated_at = ?, version = version + 1 WHERE agent_id = ?`,
+			migrated, now, it.agentID); err != nil {
+			return fmt.Errorf("migrate agent_configs %q: %w", it.agentID, err)
+		}
+	}
+	return nil
+}
+
+// migrateAgentConfigSkillsJSON returns the migrated config JSON and whether it
+// changed. Configs that are not JSON objects, have no skills array, have an
+// empty/nil/non-array skills value, or reference no retired id are untouched.
+func migrateAgentConfigSkillsJSON(config string, retired map[string]bool) (string, bool) {
+	var cfg map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(config), &cfg); err != nil || cfg == nil {
+		return config, false
+	}
+	rawSkills, ok := cfg["skills"]
+	if !ok {
+		return config, false
+	}
+	var skills []string
+	if err := json.Unmarshal(rawSkills, &skills); err != nil || len(skills) == 0 {
+		return config, false
+	}
+	hasRetired := false
+	for _, id := range skills {
+		if retired[id] {
+			hasRetired = true
+			break
+		}
+	}
+	if !hasRetired {
+		return config, false
+	}
+
+	allRetired := true
+	kept := make([]string, 0, len(skills))
+	seen := make(map[string]bool, len(skills))
+	for _, id := range skills {
+		if retired[id] {
+			continue
+		}
+		allRetired = false
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		kept = append(kept, id)
+	}
+	next := kept
+	if allRetired || len(kept) == 0 {
+		next = defaultSkillsForConfigRole(cfg)
+	}
+	encoded, err := json.Marshal(next)
+	if err != nil {
+		return config, false
+	}
+	cfg["skills"] = encoded
+	out, err := json.Marshal(cfg)
+	if err != nil {
+		return config, false
+	}
+	return string(out), true
+}
+
+// defaultSkillsForConfigRole resolves the prompt-v10 default skill set for the
+// role stored in the config JSON (missing or unknown role defaults to leader).
+func defaultSkillsForConfigRole(cfg map[string]json.RawMessage) []string {
+	role := shared.RoleLeader
+	if rawRole, ok := cfg["role"]; ok {
+		var r string
+		if err := json.Unmarshal(rawRole, &r); err == nil && r != "" {
+			role = r
+		}
+	}
+	switch role {
+	case shared.RoleCoS:
+		return agents.CopyDefaultSkillIDs(agents.DefaultCoSSkillIDs)
+	case shared.RoleNiuma:
+		return agents.CopyDefaultSkillIDs(agents.DefaultNiumaSkillIDs)
+	default:
+		return agents.CopyDefaultSkillIDs(agents.DefaultLeaderSkillIDs)
+	}
 }
