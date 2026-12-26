@@ -175,3 +175,12 @@ describe('NiumaDialog node/runtime/model selection', () => {
     expect((input.element as HTMLInputElement).value).toBe('Regenerated Name')
   })
 })
+
+describe('NiumaDialog prompt-v10 persona hint', () => {
+  it('says persona changes take effect on the next message, not after stop/start', async () => {
+    const { wrapper } = await mountDialog([nodeA()])
+    const text = wrapper.text()
+    expect(text).toContain('下一条消息自动生效')
+    expect(text).not.toMatch(/下次启动|停止→再启动/)
+  })
+})

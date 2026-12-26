@@ -437,11 +437,18 @@ export interface MetaInfo {
 }
 
 /**
- * M9 prompt layers exposed by GET /meta.promptDefaults. Fixed L0 texts are
- * read-only; the default persona texts feed CoS/Niuma defaults and the
- * default leader template id selects the initial template in pickers.
+ * M9/prompt-v10 prompt layers exposed by GET /meta.promptDefaults. Fixed L0
+ * texts are read-only; commonPrompt merges the legacy platformIntro and
+ * collaborationWorkflow aliases (kept for compatibility), and the per-role
+ * prompts feed the preview. Default persona texts feed CoS/Niuma defaults and
+ * the default leader template id selects the initial template in pickers.
  */
 export interface PromptDefaults {
+  commonPrompt?: string
+  cosPrompt?: string
+  leaderPrompt?: string
+  niumaPrompt?: string
+  /** Legacy aliases for commonPrompt (both equal commonPrompt on prompt-v10). */
   platformIntro?: string
   collaborationWorkflow?: string
   hardRules?: string
@@ -491,6 +498,8 @@ export interface PromptPreview {
   agentId: string
   role?: string
   promptVersion?: string
+  commonPrompt?: string
+  rolePrompt?: string
   personaSource?: string
   personaTemplateId?: string
   skillMode?: string

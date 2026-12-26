@@ -38,7 +38,7 @@ import {
   nodeRuntimeOptions,
   type NodeRuntimeOption,
 } from '../lib/nodeRuntimes'
-import { fixedLayerText, promptSourceLabel } from '../lib/personaTemplates'
+import { fixedLayerText, previewLayer, promptSourceLabel } from '../lib/personaTemplates'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
 import { useMetaStore } from '../stores/meta'
@@ -354,12 +354,19 @@ async function loadPromptPreview(): Promise<void> {
   }
 }
 
-const fixedPlatform = computed(() =>
-  fixedLayerText('platformIntro', meta.meta?.promptDefaults, promptPreview.value),
+const fixedCommon = computed(() =>
+  fixedLayerText('commonPrompt', meta.meta?.promptDefaults, promptPreview.value),
 )
-const fixedWorkflow = computed(() =>
-  fixedLayerText('collaborationWorkflow', meta.meta?.promptDefaults, promptPreview.value),
-)
+const fixedRole = computed(() => {
+  const text = fixedLayerText(
+    'rolePrompt',
+    meta.meta?.promptDefaults,
+    promptPreview.value,
+    agent.value?.role || 'leader',
+  )
+  // Legacy fixtures only carry the old common aliases; don't repeat them twice.
+  return text && text !== fixedCommon.value ? text : ''
+})
 const fixedHardRules = computed(() =>
   fixedLayerText('hardRules', meta.meta?.promptDefaults, promptPreview.value),
 )
@@ -370,7 +377,7 @@ const effectivePersonaSource = computed(() =>
   promptSourceLabel(promptPreview.value?.personaSource, promptPreview.value?.personaTemplateId),
 )
 const personaFallbackText = computed(
-  () => promptPreview.value?.layers?.find((layer) => layer.key === 'persona')?.text ?? '',
+  () => previewLayer(promptPreview.value, 'persona')?.text ?? '',
 )
 
 function applyPersonaTemplate(template: PersonaTemplate): void {
@@ -438,9 +445,9 @@ async function save(): Promise<void> {
     const result = await patchAgentConfigResult(props.leaderId, patch)
     if (result.agent) agents.upsert(result.agent)
     saved = true
-    savedHint.value = result.hotReloaded
-      ? '配置已保存；已热更生效。'
-      : '配置已保存；下次启动/重启该 leader 生效（停止 → 启动）。'
+    if (result.hotReloaded) savedHint.value = '配置已保存；已热更生效。'
+    else if (needsRestart) savedHint.value = '配置已保存；下次启动/重启该 leader 生效（停止 → 启动）。'
+    else savedHint.value = '配置已保存；下一条消息自动生效。'
     ui.toast('leader 配置已保存')
     initialSnapshot.value = ''
     await load()
@@ -464,8 +471,8 @@ async function saveSkillsOnly(): Promise<void> {
     })
     if (result.agent) agents.upsert(result.agent)
     skillsHint.value = result.warning
-      ? `Skills 已保存；下次启动/重启该 leader 生效。（${result.warning}）`
-      : 'Skills 已保存；下次启动/重启该 leader 生效（停止 → 启动）。'
+      ? `Skills 已保存；下一条消息自动生效。（${result.warning}）`
+      : 'Skills 已保存；下一条消息自动生效。'
     ui.toast('leader skills 已保存')
     await load()
   } catch (cause) {
@@ -1140,15 +1147,15 @@ onBeforeUnmount(() => {
                 <Tag v-if="promptVersion" data-testid="config-prompt-version">{{ promptVersion }}</Tag>
               </div>
               <p class="config-note">
-                平台介绍、协作流程、硬规则由产品固定并始终注入，不能在此编辑或删除；下方只编辑该 leader 的人格。
+                共同提示词、角色提示词、硬规则由产品固定并始终注入，不能在此编辑或删除；下方只编辑该 leader 的人格。
               </p>
-              <div class="prompt-layer" data-testid="config-layer-platform">
-                <div class="prompt-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
-                <p>{{ fixedPlatform || '平台介绍由产品固定。' }}</p>
+              <div class="prompt-layer" data-testid="config-layer-common">
+                <div class="prompt-layer-head"><span>共同提示词</span><Tag>产品固定</Tag></div>
+                <p>{{ fixedCommon || '共同提示词由产品固定。' }}</p>
               </div>
-              <div class="prompt-layer" data-testid="config-layer-workflow">
-                <div class="prompt-layer-head"><span>协作流程</span><Tag>产品固定</Tag></div>
-                <p>{{ fixedWorkflow || '协作流程由产品固定。' }}</p>
+              <div class="prompt-layer" data-testid="config-layer-role">
+                <div class="prompt-layer-head"><span>角色提示词</span><Tag>产品固定</Tag></div>
+                <p>{{ fixedRole || '角色提示词由产品固定。' }}</p>
               </div>
               <div class="prompt-layer" data-testid="config-layer-hardrules">
                 <div class="prompt-layer-head"><span>硬规则</span><Tag>产品固定</Tag><Tag>最后注入</Tag></div>
@@ -1171,7 +1178,7 @@ onBeforeUnmount(() => {
 
               <Field
                 label="Leader 人格（Persona）"
-                hint="只对该 leader 生效；固定层始终由平台注入。保存后下次启动/重启该 leader 生效（停止 → 启动）。留空时按关联模板或默认人格回退。"
+                hint="只对该 leader 生效；固定层（共同提示词、角色提示词、硬规则）始终由平台注入。保存后下一条消息自动生效。留空时按关联模板或默认人格回退。"
               >
                 <Textarea
                   v-model="prompt"
@@ -1184,7 +1191,7 @@ onBeforeUnmount(() => {
                 已保存状态生效人格来源：{{ promptPreview ? effectivePersonaSource : (promptPreviewError ? '读取失败（保存后仍按配置生效）' : '加载中…') }}
               </p>
               <p v-if="!prompt.trim() && personaFallbackText" class="config-note" data-testid="config-persona-fallback">
-                当前人格输入为空：实际会回退使用「{{ effectivePersonaSource }}」人格；保持空输入并在下次启动/重启后按回退生效。
+                当前人格输入为空：实际会回退使用「{{ effectivePersonaSource }}」人格；保持空输入，下一条消息自动按回退人格生效。
               </p>
               <details v-if="!prompt.trim() && personaFallbackText" class="config-fallback" data-testid="config-persona-fallback-body">
                 <summary>查看回退人格正文（只读）</summary>

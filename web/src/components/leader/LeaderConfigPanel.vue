@@ -16,7 +16,7 @@ import {
 import { errorMessage } from '../../api/client'
 import { refreshNodeModels } from '../../api/nodes'
 import { getPromptPreview } from '../../api/personaTemplates'
-import { fixedLayerText, promptSourceLabel } from '../../lib/personaTemplates'
+import { fixedLayerText, previewLayer, promptSourceLabel } from '../../lib/personaTemplates'
 import {
   modelErrorForRuntime,
   modelHintForRuntime,
@@ -91,6 +91,9 @@ const prompt = ref('')
 const personaTemplateId = ref('')
 const initialPersonaTemplateId = ref('')
 const promptPreview = ref<PromptPreview | null>(null)
+const initialRuntime = ref('')
+const initialModel = ref('')
+const initialName = ref('')
 const skills = ref<string[]>([])
 const inheritLeaderConfig = ref(true)
 const savingSkills = ref(false)
@@ -163,6 +166,9 @@ function applyDetail(detailAgent: Agent, rawConfig: Record<string, unknown>, eff
   projectId.value = effectiveConfig.defaultProjectId ?? (typeof rawConfig.defaultProjectId === 'string' ? rawConfig.defaultProjectId : '')
   // Edit the stored config prompt, never the resolved fallback text.
   prompt.value = typeof rawConfig.prompt === 'string' ? rawConfig.prompt : ''
+  initialRuntime.value = runtime.value
+  initialModel.value = model.value
+  initialName.value = nameValue.value
   const provenance =
     typeof rawConfig.personaTemplateId === 'string'
       ? rawConfig.personaTemplateId
@@ -243,12 +249,18 @@ onMounted(() => {
   void load()
 })
 
-const fixedPlatform = computed(() =>
-  fixedLayerText('platformIntro', meta.meta?.promptDefaults, promptPreview.value),
+const fixedCommon = computed(() =>
+  fixedLayerText('commonPrompt', meta.meta?.promptDefaults, promptPreview.value),
 )
-const fixedWorkflow = computed(() =>
-  fixedLayerText('collaborationWorkflow', meta.meta?.promptDefaults, promptPreview.value),
-)
+const fixedRole = computed(() => {
+  const text = fixedLayerText(
+    'rolePrompt',
+    meta.meta?.promptDefaults,
+    promptPreview.value,
+    props.leader.role || 'leader',
+  )
+  return text && text !== fixedCommon.value ? text : ''
+})
 const fixedHardRules = computed(() =>
   fixedLayerText('hardRules', meta.meta?.promptDefaults, promptPreview.value),
 )
@@ -259,7 +271,7 @@ const effectivePersonaSource = computed(() =>
   promptSourceLabel(promptPreview.value?.personaSource, promptPreview.value?.personaTemplateId),
 )
 const personaFallbackText = computed(
-  () => promptPreview.value?.layers?.find((layer) => layer.key === 'persona')?.text ?? '',
+  () => previewLayer(promptPreview.value, 'persona')?.text ?? '',
 )
 
 function applyPersonaTemplate(template: PersonaTemplate): void {
@@ -276,7 +288,7 @@ async function saveSkillsOnly(): Promise<void> {
       skills: selectedEnabledSkills.value,
     })
     if (result.agent) agents.upsert(result.agent)
-    skillsHint.value = 'Skills 已保存；下次启动/重启该 leader 生效（停止 → 启动）。'
+    skillsHint.value = 'Skills 已保存；下一条消息自动生效。'
     ui.toast('leader skills 已保存')
     await load()
   } catch (cause) {
@@ -318,9 +330,15 @@ async function save(): Promise<void> {
     if (personaTemplateId.value !== initialPersonaTemplateId.value) {
       patch.personaTemplateId = personaTemplateId.value
     }
+    const needsRestart =
+      (Boolean(runtime.value) && runtime.value !== initialRuntime.value) ||
+      model.value.trim() !== initialModel.value ||
+      (Boolean(nameValue.value.trim()) && nameValue.value.trim() !== initialName.value)
     const updated = await patchAgentConfig(props.leader.id, patch)
     if (updated) agents.upsert(updated)
-    savedHint.value = '配置已保存；下次启动/重启该 leader 生效（停止 → 启动）。'
+    savedHint.value = needsRestart
+      ? '配置已保存；下次启动/重启该 leader 生效（停止 → 启动）。'
+      : '配置已保存；下一条消息自动生效。'
     ui.toast('leader 配置已保存')
     await load()
   } catch (cause) {
@@ -458,12 +476,12 @@ async function save(): Promise<void> {
             <h3 class="config-title">分层提示词</h3>
             <div class="config-layers">
               <div class="config-layer">
-                <div class="config-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
-                <p class="config-layer-body">{{ fixedPlatform || '平台介绍由产品固定。' }}</p>
+                <div class="config-layer-head"><span>共同提示词</span><Tag>产品固定</Tag></div>
+                <p class="config-layer-body">{{ fixedCommon || '共同提示词由产品固定。' }}</p>
               </div>
               <div class="config-layer">
-                <div class="config-layer-head"><span>协作流程</span><Tag>产品固定</Tag></div>
-                <p class="config-layer-body">{{ fixedWorkflow || '协作流程由产品固定。' }}</p>
+                <div class="config-layer-head"><span>角色提示词</span><Tag>产品固定</Tag></div>
+                <p class="config-layer-body">{{ fixedRole || '角色提示词由产品固定。' }}</p>
               </div>
               <div class="config-layer">
                 <div class="config-layer-head"><span>硬规则</span><Tag>产品固定</Tag><Tag>最后注入</Tag></div>
@@ -483,7 +501,7 @@ async function save(): Promise<void> {
                 @apply="applyPersonaTemplate"
               />
             </Field>
-            <Field label="Leader 人格（Persona）" hint="只对该 leader 生效；保存后下次启动/重启该 leader 生效（停止 → 启动）。">
+            <Field label="Leader 人格（Persona）" hint="只对该 leader 生效；保存后下一条消息自动生效。">
               <Textarea v-model="prompt" rows="6" data-testid="config-prompt-input" placeholder="从上方模板预填，或写这套 Leader 的人格；留空则按关联模板/默认人格回退。" />
             </Field>
             <p v-if="!prompt.trim() && personaFallbackText" class="config-note" data-testid="config-persona-fallback">

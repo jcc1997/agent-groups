@@ -335,7 +335,7 @@ function updateSkills(ids: string[]): void {
       </label>
       <p v-if="props.member && inherited.inheritLeaderConfig" class="niuma-inherit-hint">当前继承自 leader；修改并保存即覆盖。</p>
 
-      <Field label="Niuma 人格（仅此 niuma）" hint="由 leader 为这个 niuma 配置；空时回退平台默认 Niuma 人格，不继承 leader 人格。保存后需停止→再启动该 niuma 生效。">
+      <Field label="Niuma 人格（仅此 niuma）" hint="由 leader 为这个 niuma 配置；空时回退平台默认 Niuma 人格，不继承 leader 人格。保存后下一条消息自动生效。">
         <Textarea
           v-model="prompt"
           :data-testid="props.mode === 'edit' ? 'niuma-config-prompt' : 'worker-prompt-input'"

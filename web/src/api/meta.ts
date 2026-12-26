@@ -161,12 +161,21 @@ function normalizeMeta(payload: unknown): MetaInfo {
   }
 }
 
-function normalizePromptDefaults(value: unknown): PromptDefaults | undefined {
+export function normalizePromptDefaults(value: unknown): PromptDefaults | undefined {
   const record = asRecord(value)
   if (!Object.keys(record).length) return undefined
+  const platformIntro = pickString(record, 'platformIntro', 'platform_intro')
+  const collaborationWorkflow = pickString(record, 'collaborationWorkflow', 'collaboration_workflow')
   return {
-    platformIntro: pickString(record, 'platformIntro', 'platform_intro'),
-    collaborationWorkflow: pickString(record, 'collaborationWorkflow', 'collaboration_workflow'),
+    commonPrompt:
+      pickString(record, 'commonPrompt', 'common_prompt') ??
+      platformIntro ??
+      collaborationWorkflow,
+    cosPrompt: pickString(record, 'cosPrompt', 'cos_prompt'),
+    leaderPrompt: pickString(record, 'leaderPrompt', 'leader_prompt'),
+    niumaPrompt: pickString(record, 'niumaPrompt', 'niuma_prompt'),
+    platformIntro,
+    collaborationWorkflow,
     hardRules: pickString(record, 'hardRules', 'hard_rules'),
     defaultCoSPersona: pickString(record, 'defaultCoSPersona', 'default_cos_persona'),
     defaultNiumaPersona: pickString(record, 'defaultNiumaPersona', 'default_niuma_persona'),

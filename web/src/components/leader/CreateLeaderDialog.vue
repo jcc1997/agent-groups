@@ -352,7 +352,7 @@ function submit(): void {
         />
       </Field>
 
-      <Field label="Leader 人格（Persona）" hint="只对该 leader 生效；固定层（平台介绍、协作流程、硬规则）由平台只读注入，不在此编辑。保存后下次启动/重启该 leader 生效。">
+      <Field label="Leader 人格（Persona）" hint="只对该 leader 生效；固定层（共同提示词、角色提示词、硬规则）由平台只读注入，不在此编辑。保存后下一条消息自动生效。">
         <Textarea
           v-model="prompt"
           data-testid="dialog-prompt-input"

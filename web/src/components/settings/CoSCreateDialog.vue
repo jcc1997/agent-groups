@@ -11,6 +11,7 @@ import {
   runtimeNeedsProvider,
   settingsRuntimeLabel,
 } from '../../lib/settingsView'
+import { fixedLayerText } from '../../lib/personaTemplates'
 import { useAgentsStore } from '../../stores/agents'
 import { useMetaStore } from '../../stores/meta'
 import { useCoSStore } from '../../stores/cos'
@@ -44,6 +45,11 @@ const defaultCoSPersona = computed(
   () => meta.meta?.promptDefaults?.defaultCoSPersona?.trim() || '',
 )
 const fixed = computed(() => meta.meta?.promptDefaults)
+const fixedCommon = computed(() => fixedLayerText('commonPrompt', fixed.value, null))
+const fixedCosRole = computed(() => {
+  const text = fixedLayerText('rolePrompt', fixed.value, null, 'cos')
+  return text && text !== fixedCommon.value ? text : ''
+})
 const selectedSkills = ref<string[]>([...DEFAULT_COS_SKILL_IDS])
 const skillsTouched = ref(false)
 
@@ -442,14 +448,14 @@ onBeforeUnmount(() => {
             @input="promptTouched = true"
           ></textarea>
           <p class="cos-create-note">
-            助理 / 文书定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。固定层（平台介绍、协作流程、硬规则）由平台只读注入，不在此编辑。
+            助理 / 文书定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。固定层（共同提示词、CoS 角色提示词、硬规则）由平台只读注入，不在此编辑。
           </p>
         </div>
         <details class="cos-fixed-layers" data-testid="cos-create-fixed-layers">
           <summary>查看固定层（只读）</summary>
-          <div class="cos-fixed-layer"><b>平台介绍</b><p>{{ fixed?.platformIntro || '—' }}</p></div>
-          <div class="cos-fixed-layer"><b>协作流程</b><p>{{ fixed?.collaborationWorkflow || '—' }}</p></div>
-          <div class="cos-fixed-layer"><b>硬规则</b><p>{{ fixed?.hardRules || '—' }}</p></div>
+          <div class="cos-fixed-layer"><b>共同提示词</b><p data-testid="cos-create-fixed-common">{{ fixedCommon || '—' }}</p></div>
+          <div v-if="fixedCosRole" class="cos-fixed-layer"><b>CoS 角色提示词</b><p data-testid="cos-create-fixed-role">{{ fixedCosRole }}</p></div>
+          <div class="cos-fixed-layer"><b>硬规则</b><p data-testid="cos-create-fixed-hardrules">{{ fixed?.hardRules || '—' }}</p></div>
         </details>
 
         <div class="field">
