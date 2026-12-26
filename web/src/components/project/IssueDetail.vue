@@ -2,9 +2,27 @@
 import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Router } from 'vue-router'
 import { errorMessage } from '../../api/client'
-import type { Agent, Issue, IssuePatch, Task } from '../../api/types'
+import type {
+  Agent,
+  Issue,
+  IssueChange,
+  IssueOwnerOverrideInput,
+  IssueOwnerOverrideResult,
+  IssuePatch,
+  Task,
+} from '../../api/types'
 import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
 import { formatDateTime } from '../../lib/format'
+import {
+  issueActionCanArchive,
+  issueActionCanCancel,
+  issueActionCanReopen,
+  issueActionCanUnarchive,
+  issueChangeActorView,
+  issueChangeKey,
+  issueChangeMessageTarget,
+  issueIsArchived,
+} from '../../lib/issueActions'
 import {
   emptyIssueFrameCopy,
   issuePendingRequestBanner,
@@ -25,6 +43,8 @@ import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
 import MarkdownView from '../ui/MarkdownView.vue'
+import IssueEditDialog from './IssueEditDialog.vue'
+import IssueOwnerDialog from './IssueOwnerDialog.vue'
 
 /**
  * Issue detail page (T7a): header (`#number title`, four-state status,
@@ -42,8 +62,14 @@ const props = withDefaults(
     issue: Issue
     tasks?: Task[]
     agents?: Agent[]
+    /** Project issues for the edit dialog's waiting-on selector. */
+    issues?: Issue[]
     /** Playbook Track names for the Track selector. */
     tracks?: string[]
+    /** T7b changes log + loading/error states. */
+    changes?: IssueChange[]
+    changesLoading?: boolean
+    changesError?: string
     /** Current route hash (with or without `#`) for `#task-N` deep links. */
     hash?: string
     loading?: boolean
@@ -63,11 +89,20 @@ const props = withDefaults(
     onRetry?: () => void
     onUpdateIssue?: (patch: IssuePatch) => Promise<unknown>
     onOpenPendingRequest?: (url: string) => void
+    onEditIssue?: (value: { title: string; waitingOnIssueId: string }) => Promise<void>
+    onArchiveIssue?: (archived: boolean) => void | Promise<void>
+    onOverrideOwner?: (input: IssueOwnerOverrideInput) => Promise<IssueOwnerOverrideResult | void>
+    onRetryChanges?: () => void
+    onOpenChangeMessage?: (url: string) => void
   }>(),
   {
     tasks: () => [],
     agents: () => [],
+    issues: () => [],
     tracks: () => [],
+    changes: () => [],
+    changesLoading: false,
+    changesError: '',
     hash: '',
     loading: false,
     error: '',
@@ -342,6 +377,105 @@ watch(
   },
 )
 
+/* --------------------------- more menu / dialogs ------------------------- */
+
+const menuOpen = ref(false)
+const menuWrapRef = ref<HTMLElement | null>(null)
+const menuButtonRef = ref<HTMLButtonElement | null>(null)
+const editOpen = ref(false)
+const ownerOpen = ref(false)
+
+const isArchived = computed(() => issueIsArchived(props.issue))
+const canCancelAction = computed(() => issueActionCanCancel(props.issue))
+const canReopenAction = computed(() => issueActionCanReopen(props.issue))
+const canArchiveAction = computed(() => issueActionCanArchive(props.issue))
+const canUnarchiveAction = computed(() => issueActionCanUnarchive(props.issue))
+
+function toggleMenu(): void {
+  menuOpen.value = !menuOpen.value
+}
+
+function closeMenu(): void {
+  menuOpen.value = false
+}
+
+function onDocumentClick(event: MouseEvent): void {
+  if (!menuOpen.value) return
+  const wrap = menuWrapRef.value
+  const target = event.target as Node | null
+  if (wrap && target && wrap.contains(target)) return
+  closeMenu()
+}
+
+function onWindowKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || !menuOpen.value) return
+  event.preventDefault()
+  closeMenu()
+  menuButtonRef.value?.focus?.()
+}
+
+function handleMenuAction(action: 'edit' | 'cancel' | 'reopen' | 'owner' | 'archive' | 'unarchive'): void {
+  if (props.actionBusy) return
+  closeMenu()
+  switch (action) {
+    case 'edit':
+      editOpen.value = true
+      break
+    case 'owner':
+      ownerOpen.value = true
+      break
+    case 'cancel':
+      void Promise.resolve(props.onCancel?.()).catch(() => {})
+      break
+    case 'reopen':
+      void Promise.resolve(props.onReopen?.()).catch(() => {})
+      break
+    case 'archive':
+      void Promise.resolve(props.onArchiveIssue?.(true)).catch(() => {})
+      break
+    case 'unarchive':
+      void Promise.resolve(props.onArchiveIssue?.(false)).catch(() => {})
+      break
+  }
+}
+
+async function saveIssueMeta(value: { title: string; waitingOnIssueId: string }): Promise<void> {
+  if (!props.onEditIssue) throw new Error('issue 暂时无法保存，请稍后重试。')
+  await props.onEditIssue(value)
+}
+
+async function submitOwnerOverride(input: IssueOwnerOverrideInput): Promise<IssueOwnerOverrideResult | void> {
+  if (!props.onOverrideOwner) throw new Error('issue 暂时无法改派，请稍后重试。')
+  return props.onOverrideOwner(input)
+}
+
+function closeEditDialog(): void {
+  editOpen.value = false
+}
+
+function closeOwnerDialog(): void {
+  ownerOpen.value = false
+}
+
+/* ------------------------------- changes -------------------------------- */
+
+function changeActor(change: IssueChange) {
+  return issueChangeActorView(change)
+}
+
+function changeTarget(change: IssueChange): string {
+  return issueChangeMessageTarget(change)
+}
+
+function openChangeMessage(target: string): void {
+  if (!target) return
+  if (props.onOpenChangeMessage) {
+    props.onOpenChangeMessage(target)
+    return
+  }
+  if (router?.push) void Promise.resolve(router.push(target)).catch(() => {})
+}
+
 /* ------------------------------ task list -------------------------------- */
 
 const expandedTaskId = ref('')
@@ -424,6 +558,8 @@ watch(
 
 onMounted(() => {
   void applyTaskAnchor(currentHash.value)
+  document.addEventListener('click', onDocumentClick)
+  window.addEventListener('keydown', onWindowKeydown)
 })
 
 watch(
@@ -437,6 +573,8 @@ watch(
 onBeforeUnmount(() => {
   if (highlightTimer) clearTimeout(highlightTimer)
   highlightTimer = null
+  document.removeEventListener('click', onDocumentClick)
+  window.removeEventListener('keydown', onWindowKeydown)
 })
 </script>
 
@@ -449,7 +587,82 @@ onBeforeUnmount(() => {
     :data-issue-status="props.issue.status"
   >
     <header class="issue-detail-head">
-      <h2 class="issue-detail-title" data-testid="issue-title" :title="props.issue.title">#{{ props.issue.number ?? 0 }} {{ props.issue.title }}</h2>
+      <div class="issue-title-row">
+        <h2 class="issue-detail-title" data-testid="issue-title" :title="props.issue.title">#{{ props.issue.number ?? 0 }} {{ props.issue.title }}</h2>
+        <span v-if="isArchived" class="issue-archived-badge" data-testid="issue-archived-badge">已归档</span>
+        <div ref="menuWrapRef" class="issue-more" @click.stop>
+          <button
+            ref="menuButtonRef"
+            type="button"
+            class="issue-more-trigger"
+            data-testid="issue-more-menu"
+            aria-haspopup="menu"
+            :aria-expanded="menuOpen"
+            aria-label="更多操作"
+            @click.stop="toggleMenu"
+          >⋯</button>
+          <div
+            v-if="menuOpen"
+            class="issue-more-dropdown"
+            role="menu"
+            data-testid="issue-more-dropdown"
+            @click.stop
+          >
+            <button
+              type="button"
+              role="menuitem"
+              class="issue-more-item"
+              data-testid="issue-menu-edit"
+              :disabled="props.actionBusy"
+              @click="handleMenuAction('edit')"
+            >编辑</button>
+            <button
+              v-if="canCancelAction"
+              type="button"
+              role="menuitem"
+              class="issue-more-item"
+              data-testid="issue-menu-cancel"
+              :disabled="props.actionBusy"
+              @click="handleMenuAction('cancel')"
+            >取消</button>
+            <button
+              v-if="canReopenAction"
+              type="button"
+              role="menuitem"
+              class="issue-more-item"
+              data-testid="issue-menu-reopen"
+              :disabled="props.actionBusy"
+              @click="handleMenuAction('reopen')"
+            >重新打开</button>
+            <button
+              type="button"
+              role="menuitem"
+              class="issue-more-item"
+              data-testid="issue-menu-owner"
+              :disabled="props.actionBusy"
+              @click="handleMenuAction('owner')"
+            >改派</button>
+            <button
+              v-if="canArchiveAction"
+              type="button"
+              role="menuitem"
+              class="issue-more-item"
+              data-testid="issue-menu-archive"
+              :disabled="props.actionBusy"
+              @click="handleMenuAction('archive')"
+            >归档</button>
+            <button
+              v-if="canUnarchiveAction"
+              type="button"
+              role="menuitem"
+              class="issue-more-item"
+              data-testid="issue-menu-unarchive"
+              :disabled="props.actionBusy"
+              @click="handleMenuAction('unarchive')"
+            >取消归档</button>
+          </div>
+        </div>
+      </div>
 
       <a
         v-if="pendingBanner"
@@ -525,23 +738,6 @@ onBeforeUnmount(() => {
             {{ issueStatusText }}
           </span>
           <span class="issue-task-count">{{ props.tasks.length }} 个任务</span>
-        </div>
-        <div v-if="props.canCancel || props.canReopen" class="issue-actions">
-          <Button
-            v-if="props.canCancel"
-            size="sm"
-            variant="quiet"
-            data-testid="issue-cancel"
-            :disabled="props.actionBusy"
-            :on-click="props.onCancel"
-          >取消 issue</Button>
-          <Button
-            v-if="props.canReopen"
-            size="sm"
-            data-testid="issue-reopen"
-            :disabled="props.actionBusy"
-            :on-click="props.onReopen"
-          >重开 issue</Button>
         </div>
       </div>
 
@@ -826,6 +1022,84 @@ onBeforeUnmount(() => {
         </article>
       </div>
     </section>
+
+    <section class="issue-block issue-changes-block" data-testid="issue-changes">
+      <div class="issue-block-head">
+        <h3>改动记录</h3>
+        <span v-if="!props.changesLoading && !props.changesError">{{ props.changes.length }} 条</span>
+      </div>
+
+      <ErrorBanner
+        v-if="props.changesError"
+        message="改动记录加载失败，请重试。"
+        :hint="props.changesError"
+        :retrying="props.changesLoading"
+        :on-retry="props.onRetryChanges"
+        test-id="issue-changes-error"
+      />
+      <div
+        v-if="props.changesLoading && !props.changes.length"
+        class="issue-tasks-skeleton"
+        aria-hidden="true"
+        data-testid="issue-changes-loading"
+      >
+        <div class="issue-skeleton-row"></div>
+        <div class="issue-skeleton-row short"></div>
+      </div>
+      <EmptyState
+        v-else-if="!props.changes.length && !props.changesError"
+        title="还没有改动记录"
+        description="对 issue 的编辑、改派、取消、重新打开和归档都会记录在这里。"
+        data-testid="issue-changes-empty"
+      />
+      <ol v-if="props.changes.length" class="issue-change-list" data-testid="issue-change-list">
+        <li
+          v-for="change in props.changes"
+          :key="issueChangeKey(change)"
+          class="issue-change-item"
+          data-testid="issue-change-row"
+          :data-change-id="String(change.id)"
+          :data-action="change.action"
+        >
+          <div class="issue-change-main">
+            <div class="issue-change-meta">
+              <span class="issue-change-actor" data-testid="issue-change-actor">{{ changeActor(change).label }}</span>
+              <span
+                v-if="changeActor(change).roleTag"
+                class="issue-change-role"
+                data-testid="issue-change-role"
+              >{{ changeActor(change).roleTag }}</span>
+              <time class="issue-change-time" data-testid="issue-change-time" :datetime="change.createdAt || undefined">
+                {{ formatDateTime(change.createdAt) || '—' }}
+              </time>
+            </div>
+            <p class="issue-change-summary" data-testid="issue-change-summary">{{ change.summary }}</p>
+          </div>
+          <a
+            v-if="changeTarget(change)"
+            class="issue-change-message"
+            :href="changeTarget(change)"
+            data-testid="issue-change-message-link"
+            @click.prevent.stop="openChangeMessage(changeTarget(change))"
+          >查看消息</a>
+        </li>
+      </ol>
+    </section>
+
+    <IssueEditDialog
+      v-if="editOpen"
+      :issue="props.issue"
+      :issues="props.issues"
+      :on-close="closeEditDialog"
+      :on-save="saveIssueMeta"
+    />
+    <IssueOwnerDialog
+      v-if="ownerOpen"
+      :issue="props.issue"
+      :agents="props.agents"
+      :on-close="closeOwnerDialog"
+      :on-submit="submitOwnerOverride"
+    />
   </article>
 </template>
 
@@ -1122,6 +1396,156 @@ onBeforeUnmount(() => {
   text-decoration: underline;
   text-underline-offset: 2px;
   overflow-wrap: anywhere;
+}
+/* T7b title row + more menu */
+.issue-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  min-width: 0;
+}
+.issue-title-row .issue-detail-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+.issue-archived-badge {
+  flex: 0 0 auto;
+  margin-top: 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: var(--sheet-2);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.issue-more {
+  position: relative;
+  flex: 0 0 auto;
+}
+.issue-more-trigger {
+  width: 30px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.issue-more-trigger:hover,
+.issue-more-trigger[aria-expanded='true'] {
+  border-color: var(--hair);
+  background: var(--sheet-2);
+  color: var(--ink);
+}
+.issue-more-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  min-width: 148px;
+  padding: var(--space-1);
+  border: 1px solid var(--hair-strong);
+  border-radius: 8px;
+  background: var(--sheet);
+  box-shadow: 0 16px 40px -20px rgba(0, 0, 0, 0.45);
+  display: grid;
+  gap: 2px;
+}
+.issue-more-item {
+  width: 100%;
+  padding: var(--space-1-5) var(--space-2);
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.issue-more-item:hover:not(:disabled) {
+  background: var(--sheet-2);
+}
+.issue-more-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+/* T7b changes log */
+.issue-changes-block {
+  margin-top: var(--space-4);
+}
+.issue-change-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0;
+}
+.issue-change-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2-5) 0;
+  border-top: 1px solid var(--hair);
+}
+.issue-change-item:first-child {
+  border-top: 0;
+}
+.issue-change-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.issue-change-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  margin-bottom: 3px;
+}
+.issue-change-actor {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.issue-change-role {
+  font-size: 10.5px;
+  color: var(--muted);
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  padding: 0 5px;
+  line-height: 1.5;
+}
+.issue-change-time {
+  font-size: 11px;
+  color: var(--muted);
+}
+.issue-change-summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.issue-change-message {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 3px 8px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--copper-ink);
+  font-size: 11.5px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.issue-change-message:hover {
+  border-color: var(--copper);
+  background: var(--sheet-2);
 }
 @media (max-width: 720px) {
   .issue-detail-title {

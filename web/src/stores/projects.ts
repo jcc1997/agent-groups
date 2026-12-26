@@ -5,9 +5,11 @@ import {
   createProject,
   getProject,
   getIssue,
+  getIssueChanges as getIssueChangesApi,
   getProjectPlaybook,
   listProjects,
   normalizeProject,
+  overrideIssueOwner as overrideIssueOwnerApi,
   updateIssue as updateIssueApi,
   updateProject,
   updateProjectPlaybook,
@@ -18,7 +20,16 @@ import {
 } from '../api/projects'
 import { errorMessage } from '../api/client'
 import { asRecord, pick, pickString } from '../api/normalize'
-import type { Issue, IssuePatch, Project, ProjectPatch, ProjectPlaybook } from '../api/types'
+import type {
+  Issue,
+  IssueChange,
+  IssueOwnerOverrideInput,
+  IssueOwnerOverrideResult,
+  IssuePatch,
+  Project,
+  ProjectPatch,
+  ProjectPlaybook,
+} from '../api/types'
 
 export type IssueActivityKind = 'issue' | 'task'
 
@@ -43,6 +54,12 @@ export const useProjectsStore = defineStore('projects', () => {
   const issueDetails = ref<Record<string, IssueDetail>>({})
   const issueLoading = ref<Record<string, boolean>>({})
   const issueError = ref<Record<string, string>>({})
+
+  const issueChanges = ref<Record<string, IssueChange[]>>({})
+  const issueChangesLoading = ref<Record<string, boolean>>({})
+  const issueChangesError = ref<Record<string, string>>({})
+  const issueChangesTokens = new Map<string, number>()
+  let issueChangesToken = 0
 
   const updating = ref<Record<string, boolean>>({})
   const playbooks = ref<Record<string, ProjectPlaybook>>({})
@@ -160,13 +177,10 @@ export const useProjectsStore = defineStore('projects', () => {
     return created
   }
 
-  /**
-   * PATCH /issues/{id}: replace the loaded issue detail and every loaded
-   * project-detail list entry with the server projection.
-   */
-  async function updateIssue(issueId: string, patch: IssuePatch): Promise<Issue> {
-    if (!issueId) throw new Error('issueId is required')
-    const updated = await updateIssueApi(issueId, patch)
+  /** Apply one authoritative issue projection to detail + every loaded list. */
+  function applyIssueProjection(updated: Issue): void {
+    if (!updated.id) return
+    const issueId = updated.id
     const detail = issueDetails.value[issueId]
     if (detail) {
       issueDetails.value = {
@@ -185,7 +199,68 @@ export const useProjectsStore = defineStore('projects', () => {
       detailsChanged = true
     }
     if (detailsChanged) details.value = nextDetails
+  }
+
+  /**
+   * PATCH /issues/{id}: replace the loaded issue detail and every loaded
+   * project-detail list entry with the server projection.
+   */
+  async function updateIssue(issueId: string, patch: IssuePatch): Promise<Issue> {
+    if (!issueId) throw new Error('issueId is required')
+    const updated = await updateIssueApi(issueId, patch)
+    applyIssueProjection(updated)
     return updated
+  }
+
+  /**
+   * POST /issues/{id}/owner: apply the returned issue projection and expose
+   * previousOwnerAgentId/changed/action to the caller.
+   */
+  async function overrideIssueOwner(
+    issueId: string,
+    input: IssueOwnerOverrideInput,
+  ): Promise<IssueOwnerOverrideResult> {
+    if (!issueId) throw new Error('issueId is required')
+    const result = await overrideIssueOwnerApi(issueId, input)
+    applyIssueProjection(result.issue)
+    return result
+  }
+
+  /**
+   * GET /issues/{id}/changes?limit=50. Failures are stored per issue and never
+   * thrown so changes loading cannot block the rest of the issue page.
+   */
+  async function loadIssueChanges(
+    issueId: string,
+    force = false,
+    limit = 50,
+  ): Promise<IssueChange[] | undefined> {
+    if (!issueId) return undefined
+    if (!force && issueChanges.value[issueId] && !issueChangesError.value[issueId]) {
+      return issueChanges.value[issueId]
+    }
+    const token = ++issueChangesToken
+    issueChangesTokens.set(issueId, token)
+    issueChangesLoading.value = { ...issueChangesLoading.value, [issueId]: true }
+    issueChangesError.value = { ...issueChangesError.value, [issueId]: '' }
+    try {
+      const list = await getIssueChangesApi(issueId, limit)
+      if (issueChangesTokens.get(issueId) === token) {
+        issueChanges.value = { ...issueChanges.value, [issueId]: list }
+      }
+      return list
+    } catch (cause) {
+      if (issueChangesTokens.get(issueId) === token) {
+        issueChangesError.value = { ...issueChangesError.value, [issueId]: errorMessage(cause) }
+      }
+      return undefined
+    } finally {
+      if (issueChangesTokens.get(issueId) === token) {
+        const nextLoading = { ...issueChangesLoading.value }
+        delete nextLoading[issueId]
+        issueChangesLoading.value = nextLoading
+      }
+    }
   }
 
   /**
@@ -319,6 +394,10 @@ export const useProjectsStore = defineStore('projects', () => {
     issueDetails.value = {}
     issueLoading.value = {}
     issueError.value = {}
+    issueChanges.value = {}
+    issueChangesLoading.value = {}
+    issueChangesError.value = {}
+    issueChangesTokens.clear()
     updating.value = {}
     playbooks.value = {}
     playbookLoading.value = {}
@@ -338,6 +417,9 @@ export const useProjectsStore = defineStore('projects', () => {
     issueDetails,
     issueLoading,
     issueError,
+    issueChanges,
+    issueChangesLoading,
+    issueChangesError,
     updating,
     playbooks,
     playbookLoading,
@@ -349,6 +431,8 @@ export const useProjectsStore = defineStore('projects', () => {
     create,
     createIssue,
     updateIssue,
+    overrideIssueOwner,
+    loadIssueChanges,
     applyIssueActivity,
     update,
     applyProjectUpdate,

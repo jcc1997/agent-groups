@@ -4,7 +4,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { vi } from 'vitest'
 import DesktopProjectPage from '../../src/components/project/DesktopProjectPage.vue'
 import type { ExecutionNode } from '../../src/api/nodes'
-import type { Agent, Issue, Project, Task } from '../../src/api/types'
+import type { Agent, Issue, IssueChange, Project, Task } from '../../src/api/types'
 import { issueTracksFromPlaybook } from '../../src/lib/issueList'
 import { viewRouteFromRouter } from '../../src/router'
 import type { Route } from '../../src/types'
@@ -80,6 +80,8 @@ export interface HubOptions {
   issues?: Record<string, Issue[]>
   /** Tasks keyed by issue id (GET /issues/{id} detail). */
   tasks?: Record<string, Task[]>
+  /** Change log entries keyed by issue id (GET /issues/{id}/changes). */
+  changes?: Record<string, IssueChange[]>
   playbooks?: Record<string, PlaybookRecord>
   nodes?: ExecutionNode[]
   agents?: Agent[]
@@ -100,6 +102,7 @@ export interface ProjectHub {
   projects: Project[]
   issues: Record<string, Issue[]>
   tasks: Record<string, Task[]>
+  changes: Record<string, IssueChange[]>
   playbooks: Record<string, PlaybookRecord>
   agents: Agent[]
   pushSse: (type: string, data: unknown, id?: string) => void
@@ -113,6 +116,7 @@ export function createProjectHub(options: HubOptions): ProjectHub {
   const projects = options.projects.map((item) => ({ ...item }))
   const issues = options.issues ?? {}
   const tasks = options.tasks ?? {}
+  const changes = options.changes ?? {}
   const playbooks: Record<string, PlaybookRecord> = {}
   for (const [id, record] of Object.entries(options.playbooks ?? {})) {
     playbooks[id] = { ...record }
@@ -320,6 +324,115 @@ export function createProjectHub(options: HubOptions): ProjectHub {
       }
     }
 
+    const issueChangesMatch = /^\/api\/v1\/issues\/([^/]+)\/changes$/.exec(path)
+    if (issueChangesMatch && method === 'GET') {
+      const id = decodeURIComponent(issueChangesMatch[1]!)
+      const found = Object.values(issues).flat().find((item) => item.id === id)
+      if (!found) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'issue not found' } })
+      }
+      const rawLimit = Number(url.searchParams.get('limit') ?? '')
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 50
+      return jsonResponse(200, {
+        ok: true,
+        data: { changes: (changes[id] ?? []).slice(0, limit) },
+      })
+    }
+
+    const issueOwnerMatch = /^\/api\/v1\/issues\/([^/]+)\/owner$/.exec(path)
+    if (issueOwnerMatch && method === 'POST') {
+      const id = decodeURIComponent(issueOwnerMatch[1]!)
+      const found = Object.values(issues).flat().find((item) => item.id === id)
+      if (!found) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'issue not found' } })
+      }
+      const data = (body ?? {}) as Record<string, unknown>
+      if (typeof data.ownerAgentId !== 'string') {
+        return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'ownerAgentId is required' } })
+      }
+      const target = data.ownerAgentId.trim()
+      const previous = (found.ownerAgentId ?? '').trim()
+      let targetName: string | undefined
+      if (target) {
+        const targetAgent = agents.find((item) => item.id === target)
+        if (!targetAgent) {
+          return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'owner agent not found' } })
+        }
+        if ((targetAgent.role ?? '').toLowerCase() !== 'leader' || (targetAgent.statusRaw ?? '').toLowerCase() === 'archived') {
+          return jsonResponse(400, {
+            ok: false,
+            error: { code: 'BAD_ARG', message: 'ownerAgentId must be an active (non-archived) leader' },
+          })
+        }
+        targetName = targetAgent.name
+      }
+      const reason = typeof data.reason === 'string' ? data.reason.trim() : ''
+      const scope = typeof data.scope === 'string' ? data.scope.trim() : ''
+      if (!reason || !scope) {
+        return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'reason and scope are required' } })
+      }
+      const changed = target !== previous
+      if (changed) {
+        if (target) {
+          found.ownerAgentId = target
+          found.ownerName = targetName
+          found.ownerStatus = 'active'
+        } else {
+          delete found.ownerAgentId
+          delete found.ownerName
+          found.ownerStatus = 'none'
+        }
+        found.updatedAt = timestamp()
+      }
+      return jsonResponse(200, {
+        ok: true,
+        data: {
+          issue: found,
+          previousOwnerAgentId: previous,
+          changed,
+          action: 'override',
+        },
+      })
+    }
+
+    const issueCancelMatch = /^\/api\/v1\/issues\/([^/]+)\/cancel$/.exec(path)
+    if (issueCancelMatch && method === 'POST') {
+      const id = decodeURIComponent(issueCancelMatch[1]!)
+      const found = Object.values(issues).flat().find((item) => item.id === id)
+      if (!found) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'issue not found' } })
+      }
+      if (found.status !== 'cancelled') {
+        found.status = 'cancelled'
+        found.closedAt = timestamp()
+        found.updatedAt = timestamp()
+      }
+      return jsonResponse(200, { ok: true, data: { issue: found } })
+    }
+
+    const issueReopenMatch = /^\/api\/v1\/issues\/([^/]+)\/reopen$/.exec(path)
+    if (issueReopenMatch && method === 'POST') {
+      const id = decodeURIComponent(issueReopenMatch[1]!)
+      const found = Object.values(issues).flat().find((item) => item.id === id)
+      if (!found) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'issue not found' } })
+      }
+      if (!['accepted', 'closed', 'cancelled'].includes(found.status)) {
+        return jsonResponse(409, {
+          ok: false,
+          error: {
+            code: 'CONFLICT',
+            message: 'only accepted, closed, or cancelled issues can be reopened',
+          },
+        })
+      }
+      found.status = 'open'
+      delete found.closedAt
+      delete found.archivedAt
+      found.updatedAt = timestamp()
+      return jsonResponse(200, { ok: true, data: { issue: found } })
+    }
+
     const issueMatch = /^\/api\/v1\/issues\/([^/]+)$/.exec(path)
     if (issueMatch) {
       const id = decodeURIComponent(issueMatch[1]!)
@@ -345,6 +458,12 @@ export function createProjectHub(options: HubOptions): ProjectHub {
       }
       if (method === 'PATCH') {
         const data = (body ?? {}) as Record<string, unknown>
+        if (data.archived === true && !['accepted', 'closed', 'cancelled'].includes(found.status)) {
+          return jsonResponse(409, {
+            ok: false,
+            error: { code: 'CONFLICT', message: 'only accepted or cancelled issues can be archived' },
+          })
+        }
         for (const key of [
           'title',
           'goal',
@@ -387,6 +506,7 @@ export function createProjectHub(options: HubOptions): ProjectHub {
     projects,
     issues,
     tasks,
+    changes,
     playbooks,
     agents,
     pushSse,

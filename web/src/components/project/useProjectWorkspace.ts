@@ -3,7 +3,19 @@ import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { errorMessage } from '../../api/client'
 import { getKnowledgeFile, getKnowledgeTree } from '../../api/knowledge'
 import { cancelIssue, reopenIssue, type CreateProjectInput } from '../../api/projects'
-import type { Agent, Issue, IssuePatch, KnowledgeFile, KnowledgeFileContent, Project, ProjectPatch, Task } from '../../api/types'
+import type {
+  Agent,
+  Issue,
+  IssueChange,
+  IssueOwnerOverrideInput,
+  IssueOwnerOverrideResult,
+  IssuePatch,
+  KnowledgeFile,
+  KnowledgeFileContent,
+  Project,
+  ProjectPatch,
+  Task,
+} from '../../api/types'
 import {
   activeLeaderOptions,
   issueTracksFromPlaybook,
@@ -162,6 +174,15 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   const issueTasks = computed<Task[]>(() => issueDetail.value?.tasks ?? [])
   const issueLoading = computed(() => Boolean(issueId.value && projectsStore.issueLoading[issueId.value]))
   const issueError = computed(() => (issueId.value ? projectsStore.issueError[issueId.value] ?? '' : ''))
+  const issueChanges = computed<IssueChange[]>(() =>
+    issueId.value ? projectsStore.issueChanges[issueId.value] ?? [] : [],
+  )
+  const issueChangesLoading = computed(() =>
+    Boolean(issueId.value && projectsStore.issueChangesLoading[issueId.value]),
+  )
+  const issueChangesError = computed(() =>
+    issueId.value ? projectsStore.issueChangesError[issueId.value] ?? '' : '',
+  )
   const issueActionBusy = ref(false)
   const issueActionError = ref('')
   const pendingTaskId = ref('')
@@ -254,7 +275,66 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   async function updateSelectedIssue(patch: IssuePatch): Promise<Issue> {
     const issue = selectedIssue.value
     if (!issue) throw new Error('issue 不存在或已关闭')
-    return projectsStore.updateIssue(issue.id, patch)
+    const updated = await projectsStore.updateIssue(issue.id, patch)
+    // Every successful write on this page refreshes the change log (a failed
+    // changes fetch is surfaced inside the changes section and never rolls
+    // the write back).
+    await projectsStore.loadIssueChanges(issue.id, true)
+    return updated
+  }
+
+  async function editSelectedIssue(input: { title: string; waitingOnIssueId: string }): Promise<void> {
+    const issue = selectedIssue.value
+    if (!issue) throw new Error('issue 不存在或已关闭')
+    await updateSelectedIssue({
+      title: input.title.trim(),
+      waitingOnIssueId: input.waitingOnIssueId.trim(),
+    })
+    ui.toast('issue 已更新')
+  }
+
+  async function archiveSelectedIssue(archived: boolean): Promise<void> {
+    const issue = selectedIssue.value
+    if (!issue || issueActionBusy.value) return
+    const result = await ui.confirm({
+      title: archived ? '归档 issue？' : '取消归档 issue？',
+      body: archived
+        ? '归档后 issue 默认从 issue 列表隐藏，任务和改动记录都会保留；可在筛选「已归档」里查看。'
+        : '取消归档后 issue 恢复显示在 issue 列表中。',
+      confirmLabel: archived ? '归档' : '取消归档',
+      cancelLabel: '取消',
+      danger: archived,
+      confirmTestId: archived ? 'issue-archive-confirm' : 'issue-unarchive-confirm',
+      cancelTestId: archived ? 'issue-archive-cancel' : 'issue-unarchive-cancel',
+    })
+    if (!result.ok) return
+    issueActionBusy.value = true
+    issueActionError.value = ''
+    try {
+      await updateSelectedIssue({ archived })
+      ui.toast(archived ? 'issue 已归档' : 'issue 已取消归档')
+    } catch (cause) {
+      issueActionError.value = errorMessage(cause)
+      ui.toast(`${archived ? '归档' : '取消归档'}失败：${issueActionError.value}`, 'error')
+    } finally {
+      issueActionBusy.value = false
+    }
+  }
+
+  async function overrideSelectedIssueOwner(
+    input: IssueOwnerOverrideInput,
+  ): Promise<IssueOwnerOverrideResult> {
+    const issue = selectedIssue.value
+    if (!issue) throw new Error('issue 不存在或已关闭')
+    const result = await projectsStore.overrideIssueOwner(issue.id, input)
+    await projectsStore.loadIssueChanges(issue.id, true)
+    ui.toast(result.changed ? '负责人已更新' : '负责人未变化')
+    return result
+  }
+
+  function retryIssueChanges(): void {
+    const id = issueId.value
+    if (id) void projectsStore.loadIssueChanges(id, true)
   }
 
   /* ------------------------------- playbook ------------------------------- */
@@ -506,7 +586,10 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   async function refreshIssue(): Promise<void> {
     const jobs: Promise<unknown>[] = []
     if (projectId.value) jobs.push(projectsStore.loadProject(projectId.value, true))
-    if (issueId.value) jobs.push(projectsStore.loadIssue(issueId.value, true))
+    if (issueId.value) {
+      jobs.push(projectsStore.loadIssue(issueId.value, true))
+      jobs.push(projectsStore.loadIssueChanges(issueId.value, true))
+    }
     await Promise.all(jobs)
   }
 
@@ -521,7 +604,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     if (!issue || issueActionBusy.value) return
     const result = await ui.confirm({
       title: '取消 issue？',
-      body: '取消后 issue 关闭（已取消的 issue 不能重开，只能新建 issue）；原因会写入审计记录。',
+      body: '取消后 issue 关闭，之后仍可重新打开；原因会写入审计记录。',
       confirmLabel: '取消 issue',
       danger: true,
       note: { label: '取消原因（可选）', placeholder: '例如：issue 方向调整', required: false },
@@ -682,13 +765,17 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     { immediate: true },
   )
 
-  // Issue detail (tasks) for `/projects/:id/issues/:issueId`.
+  // Issue detail (tasks + changes) for `/projects/:id/issues/:issueId`.
+  // Changing issue or project reloads both surfaces.
   watch(
-    () => [props.route.name, issueId.value] as const,
-    ([name, id]) => {
+    () => [props.route.name, projectId.value, issueId.value] as const,
+    ([name, , id]) => {
       issueActionError.value = ''
       issueActionBusy.value = false
-      if (name === 'project-issue' && id) void projectsStore.loadIssue(id)
+      if (name === 'project-issue' && id) {
+        void projectsStore.loadIssue(id)
+        void projectsStore.loadIssueChanges(id, true)
+      }
     },
     { immediate: true },
   )
@@ -746,6 +833,10 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
           if (projectsStore.issueDetails[detailId]) {
             jobs.push(projectsStore.loadIssue(detailId, true))
           }
+        }
+        // Changes refresh once per coalesced SSE batch, for the open issue.
+        if (issueId.value) {
+          jobs.push(projectsStore.loadIssueChanges(issueId.value, true))
         }
         await Promise.all(jobs)
       }
@@ -805,6 +896,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       }
       if (name === 'project-issue' && issueId.value) {
         void projectsStore.loadIssue(issueId.value, true)
+        void projectsStore.loadIssueChanges(issueId.value, true)
       }
     },
   )
@@ -860,6 +952,10 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     openLeader,
     openPendingRequest,
     updateSelectedIssue,
+    editSelectedIssue,
+    archiveSelectedIssue,
+    overrideSelectedIssueOwner,
+    retryIssueChanges,
     backToProject,
     createIssueOpen,
     creatingIssue,
@@ -877,6 +973,9 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     issueError,
     issueActionBusy,
     issueActionError,
+    issueChanges,
+    issueChangesLoading,
+    issueChangesError,
     pendingTaskId,
     canCancel,
     canReopen,
