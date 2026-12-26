@@ -11,6 +11,7 @@ import ToastHost from './components/ui/ToastHost.vue'
 import { onUnauthorized } from './api/client'
 import { routeMeta, viewRouteFromRouter } from './router'
 import { setupRedirect, shouldShowSetup } from './lib/setupGate'
+import { useViewContextSync } from './composables/useViewContextSync'
 import { nodeOverview } from './lib/teamSummary'
 import { useAgentsStore } from './stores/agents'
 import { useEventsStore } from './stores/events'
@@ -27,6 +28,7 @@ import type { Route } from './types'
 
 const router = useRouter()
 const routerRoute = useRoute()
+useViewContextSync()
 
 const session = useSessionStore()
 const ui = useUiStore()

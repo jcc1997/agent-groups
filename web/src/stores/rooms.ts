@@ -531,7 +531,14 @@ export const useRoomsStore = defineStore('rooms', () => {
   async function sendText(
     roomId: string,
     text: string,
-    options: { mentions?: string[]; threadRootId?: string; images?: ChatImage[]; reference?: ReferenceCard } = {},
+    options: {
+      mentions?: string[]
+      threadRootId?: string
+      images?: ChatImage[]
+      reference?: ReferenceCard
+      viewId?: string
+      viewUrl?: string
+    } = {},
   ): Promise<string | null> {
     const trimmed = text.trim()
     // Messages store references only: id + url (the hub re-validates the url).
@@ -558,6 +565,8 @@ export const useRoomsStore = defineStore('rooms', () => {
       ts: new Date().toISOString(),
       clientRequestId,
       pending: true,
+      ...(options.viewId ? { viewId: options.viewId } : {}),
+      ...(options.viewUrl ? { viewUrl: options.viewUrl } : {}),
     }
     messagesByRoom.value[roomId] = [...messagesOf(roomId), optimistic]
     putOutboxMessage(roomId, optimistic)
@@ -569,6 +578,8 @@ export const useRoomsStore = defineStore('rooms', () => {
         mentions: options.mentions,
         threadRootId: options.threadRootId,
         clientRequestId,
+        ...(options.viewId ? { viewId: options.viewId } : {}),
+        ...(options.viewUrl ? { viewUrl: options.viewUrl } : {}),
       })
       confirmLocal(roomId, clientRequestId, message)
       return null

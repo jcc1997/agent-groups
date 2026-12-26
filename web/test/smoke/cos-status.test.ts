@@ -8,6 +8,7 @@ import DesktopShell from '../../src/components/DesktopShell.vue'
 import { normalizeCoSInfo } from '../../src/api/cos'
 import { resolveCosStatus } from '../../src/lib/cosStatus'
 import { useCoSStore } from '../../src/stores/cos'
+import { useCosChatStore } from '../../src/stores/cosChat'
 import { useNodesStore } from '../../src/stores/nodes'
 
 const mocks = vi.hoisted(() => ({
@@ -326,17 +327,30 @@ describe('global CoS alert in the desktop shell', () => {
 describe('CoS status toggle in the topbar', () => {
   const handlers = { connected: true, onTheme: vi.fn(), onSearch: vi.fn() }
 
-  it('shows normal/error/offline states, tooltip reason and navigates to the agent page', async () => {
+  it('shows normal/error/offline states, tooltip reason and toggles CoS Chat without navigating', async () => {
     seedCos({ status: 'idle', statusRaw: 'idle', lastError: undefined, lastErrorKind: undefined })
     seedNodes()
     const onNavigate = vi.fn()
+    const chat = useCosChatStore()
     const wrapper = mount(AppTopbar, { props: { ...handlers, onNavigate } })
     let toggle = wrapper.get('[data-testid="cos-status-toggle"]')
     expect(toggle.attributes('data-state')).toBe('ok')
     expect(toggle.classes()).not.toContain('is-bad')
     expect(toggle.text()).toContain('CoS')
+    expect(chat.open).toBe(true)
     await toggle.trigger('click')
-    expect(onNavigate).toHaveBeenCalledWith('/agents/cos-1')
+    expect(chat.open).toBe(false)
+    expect(onNavigate).not.toHaveBeenCalled()
+    chat.setOpen(false)
+    chat.addUnread(2)
+    await nextTick()
+    toggle = wrapper.get('[data-testid="cos-status-toggle"]')
+    expect(wrapper.get('[data-testid="cos-chat-unread"]').text()).toBe('2')
+    await toggle.trigger('click')
+    expect(chat.open).toBe(true)
+    expect(chat.unreadCount).toBe(0)
+    expect(wrapper.find('[data-testid="cos-chat-unread"]').exists()).toBe(false)
+    expect(onNavigate).not.toHaveBeenCalled()
 
     seedCos({ lastErrorKind: 'timeout', lastError: 'turn timeout raw' })
     await nextTick()
