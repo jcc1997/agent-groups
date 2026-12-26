@@ -5,7 +5,12 @@ import BoardContent from '../../src/components/room/BoardContent.vue'
 import { normalizeMessage } from '../../src/api/rooms'
 import type { Board, Issue, Project } from '../../src/api/types'
 import { messageViews } from '../../src/lib/leaderView'
-import { parseReference, parseReferenceLink } from '../../src/lib/referenceCards'
+import {
+  knowledgeReferencePath,
+  parseReference,
+  parseReferenceLink,
+  referenceData,
+} from '../../src/lib/referenceCards'
 import { toViewMessage } from '../../src/lib/meetingView'
 import router, { viewRouteFromRouter } from '../../src/router'
 import { useProjectsStore } from '../../src/stores/projects'
@@ -91,6 +96,36 @@ describe('reference card parsing', () => {
     expect(parseReferenceLink('/api/v1/images/img-1')).toMatchObject({ kind: 'file', id: 'img-1' })
     expect(parseReferenceLink('/projects/proj-1/issues/iss-1')).toBeUndefined()
     expect(parseReferenceLink('just some text')).toBeUndefined()
+  })
+
+  it('keeps .board.jsonl paths and encoded node anchors from docs links', () => {
+    const ref = parseReferenceLink(
+      '/projects/proj-1/docs/%E7%99%BD%E6%9D%BF%20%E8%AE%A1%E5%88%92%231.board.jsonl#node%201%23x',
+    )
+    expect(ref).toMatchObject({
+      kind: 'knowledge',
+      root: 'project',
+      projectId: 'proj-1',
+      path: '白板 计划#1.board.jsonl',
+      nodeId: 'node 1#x',
+    })
+    expect(knowledgeReferencePath(ref!)).toBe(
+      '/projects/proj-1/docs/%E7%99%BD%E6%9D%BF%20%E8%AE%A1%E5%88%92%231.board.jsonl#node%201%23x',
+    )
+    expect(referenceData(ref!)).toMatchObject({
+      type: 'knowledge',
+      root: 'project',
+      projectId: 'proj-1',
+      path: '白板 计划#1.board.jsonl',
+      nodeId: 'node 1#x',
+    })
+    expect(parseReferenceLink('/projects/proj-1/docs/prd.board.jsonl#n1a0')).toMatchObject({
+      kind: 'knowledge',
+      root: 'project',
+      projectId: 'proj-1',
+      path: 'prd.board.jsonl',
+      nodeId: 'n1a0',
+    })
   })
 })
 
@@ -199,6 +234,24 @@ describe('MessageBubble reference rendering', () => {
       name: 'project-knowledge',
       projectId: 'proj-1',
       fileId: 'docs/guide.md',
+    })
+  })
+
+  it('opens a board knowledge reference at the new docs route with its node hash', async () => {
+    await router.push('/rooms')
+    const reference = parseReferenceLink('/projects/proj-1/docs/prd.board.jsonl#n1a0')!
+    const wrapper = mount(MessageBubble, {
+      props: { name: 'Leader', text: '', reference },
+      global: { plugins: [router] },
+    })
+    await wrapper.get('[data-testid="reference-card-open"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/docs/prd.board.jsonl')
+    expect(router.currentRoute.value.hash).toBe('#n1a0')
+    expect(viewRouteFromRouter(router.currentRoute.value)).toMatchObject({
+      name: 'project-knowledge',
+      projectId: 'proj-1',
+      fileId: 'prd.board.jsonl',
     })
   })
 
