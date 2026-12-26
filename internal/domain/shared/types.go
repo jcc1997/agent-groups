@@ -119,6 +119,8 @@ type Reference struct {
 	ProjectID string `json:"projectId,omitempty"`
 	AgentID   string `json:"agentId,omitempty"`
 	Path      string `json:"path,omitempty"`
+	// NodeID is the optional whiteboard node anchor for a .board.jsonl path.
+	NodeID string `json:"nodeId,omitempty"`
 	// file/attachment target (image pool id)
 	ID string `json:"id,omitempty"`
 	// Label is an optional bounded display label supplied by the sender.
