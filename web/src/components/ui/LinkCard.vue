@@ -327,7 +327,13 @@ const internalCard = computed<InternalCard | null>(() => {
 
   const storeDetail = t.kind === 'task' ? projects.issueDetails[t.issueId] : undefined
   const tasks = t.kind === 'task' ? storeDetail?.tasks ?? localIssue.value?.tasks ?? [] : []
-  const task = t.kind === 'task' ? tasks.find((item) => item.id === t.taskId) : undefined
+  // Deep links use the `#task-{number}` anchor rendered by IssueDetail; older
+  // links may still carry the task id after `#task-`.
+  const task =
+    t.kind === 'task'
+      ? tasks.find((item) => item.id === t.taskId) ??
+        tasks.find((item) => (item.number ?? 0) > 0 && String(item.number) === t.taskId)
+      : undefined
 
   const docFile =
     t.kind === 'doc' && localTree.value

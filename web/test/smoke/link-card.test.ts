@@ -210,6 +210,34 @@ describe('LinkCard issue / task / docs', () => {
     expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('已完成')
   })
 
+  it('resolves a #task-{number} anchor by task number when the task id differs', async () => {
+    const projects = useProjectsStore()
+    projects.details.p1 = { project: project(), issues: [issue()] }
+    projects.issueDetails.i1 = {
+      issue: issue(),
+      tasks: [
+        task({
+          id: 'task_abc',
+          number: 1,
+          title: '实现断网记账和本地存储',
+          status: 'done',
+          ownerAgentId: 'a2',
+        }),
+      ],
+    }
+    const agents = useAgentsStore()
+    agents.agents = [{ id: 'a2', name: '阿牛', role: 'niuma', runtime: 'fake', status: 'idle', statusRaw: 'idle' }]
+
+    const wrapper = mountCard('/projects/p1/issues/i1#task-1')
+    await flushPromises()
+    const card = wrapper.get('[data-testid="link-card"]')
+    expect(card.attributes('data-kind')).toBe('task')
+    expect(card.attributes('data-unavailable')).toBeUndefined()
+    expect(wrapper.get('[data-testid="link-card-title"]').text()).toBe('实现断网记账和本地存储')
+    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('已完成')
+    expect(wrapper.get('[data-testid="link-card-owner"]').text()).toBe('阿牛')
+  })
+
   it('renders a docs card with filename title and path, and loads the knowledge tree', async () => {
     api.getKnowledgeTree.mockResolvedValue({
       projectId: 'p1',
