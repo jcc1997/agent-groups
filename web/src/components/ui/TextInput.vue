@@ -4,6 +4,7 @@ defineOptions({ inheritAttrs: false })
 const props = defineProps<{
   modelValue?: string | number | null
   type?: string
+  size?: 'md' | 'sm'
 }>()
 const emit = defineEmits<{ (event: 'update:modelValue', value: string | number): void }>()
 
@@ -17,8 +18,19 @@ function onInput(event: Event): void {
   <input
     v-bind="$attrs"
     class="input ui-control"
+    :class="{ 'ui-input--sm': props.size === 'sm' }"
     :type="props.type || 'text'"
     :value="props.modelValue ?? ''"
     @input="onInput"
   />
 </template>
+
+<style scoped>
+.ui-input--sm {
+  height: 28px;
+  padding: 4px var(--space-2);
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+</style>

@@ -3,7 +3,6 @@ import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BoardReadResult } from '../../src/api/types'
 import { useEventsStore } from '../../src/stores/events'
-import { useUiStore } from '../../src/stores/ui'
 import {
   createProjectHub,
   flushSse,
@@ -122,8 +121,15 @@ function mockRect(element: Element, top = 100, height = 100): void {
     }) as DOMRect
 }
 
+async function hoverNode(wrapper: VueWrapper, id: string) {
+  await wrapper.get(`#${id}`).trigger('mouseenter')
+  await nextTick()
+  return wrapper.get('[data-testid="board-node-tools"]')
+}
+
 async function startEdit(wrapper: VueWrapper, id: string) {
-  await wrapper.get(`#${id} [data-testid="board-node-edit"]`).trigger('click')
+  await hoverNode(wrapper, id)
+  await wrapper.get('[data-testid="board-node-edit"]').trigger('click')
   await nextTick()
   return wrapper.get(`#${id} [data-testid="board-node-editor"]`)
 }
@@ -261,7 +267,8 @@ describe('board in-place node editing (T4)', () => {
     const { wrapper, hub } = await openBoard()
     const editor = await startEdit(wrapper, 'n1a0')
     await editor.setValue('未保存的草稿')
-    await wrapper.get('#n2b4 [data-testid="board-node-edit"]').trigger('click')
+    await hoverNode(wrapper, 'n2b4')
+    await wrapper.get('[data-testid="board-node-edit"]').trigger('click')
     await nextTick()
     expect(wrapper.get('[data-testid="board-action-error"]').text()).toBe('请先保存或取消当前节点的编辑。')
     expect(wrapper.find('#n2b4 [data-testid="board-node-editor"]').exists()).toBe(false)
@@ -276,7 +283,8 @@ describe('board in-place node editing (T4)', () => {
     await wrapper.get('#n1a0 [data-testid="board-node-cancel"]').trigger('click')
     await nextTick()
     expect(wrapper.find('#n1a0 [data-testid="board-node-editor"]').exists()).toBe(false)
-    await wrapper.get('#n2b4 [data-testid="board-node-edit"]').trigger('click')
+    await hoverNode(wrapper, 'n2b4')
+    await wrapper.get('[data-testid="board-node-edit"]').trigger('click')
     await nextTick()
     expect(wrapper.find('#n2b4 [data-testid="board-node-editor"]').exists()).toBe(true)
   })
@@ -294,14 +302,15 @@ describe('board in-place node editing (T4)', () => {
     ])
     expect(wrapper.get('#n1a0 [data-testid="board-node-error"]').text()).toBe('disk is read-only')
     expect((wrapper.get('#n1a0 [data-testid="board-node-editor"]').element as HTMLTextAreaElement).value).toBe('保留的草稿')
-    expect(wrapper.find('#n1a0 [data-testid="board-node-edit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="board-node-tools"]').exists()).toBe(false)
   })
 })
 
 describe('board insert operations (T4)', () => {
   it('inserts after a node, before the first node, and at the end with the right payloads', async () => {
     const { wrapper, hub } = await openBoard()
-    await wrapper.get('[data-testid="board-insert-after"][data-after="n1a0"]').trigger('click')
+    await hoverNode(wrapper, 'n1a0')
+    await wrapper.get('[data-testid="board-insert-after"]').trigger('click')
     await nextTick()
     let form = wrapper.get('[data-testid="board-insert-form"]')
     await form.get('[data-testid="board-insert-type"]').setValue('mermaid')
@@ -315,7 +324,8 @@ describe('board insert operations (T4)', () => {
     const firstInsertedId = hub.boards[PID]![BOARD_PATH]!.nodes[1]!.id
     expect(nodeOrder(wrapper)[1]).toBe(firstInsertedId)
 
-    await wrapper.get('#n1a0 [data-testid="board-insert-before"]').trigger('click')
+    await hoverNode(wrapper, 'n1a0')
+    await wrapper.get('[data-testid="board-insert-before"]').trigger('click')
     await nextTick()
     form = wrapper.get('[data-testid="board-insert-form"]')
     await form.get('[data-testid="board-insert-type"]').setValue('markdown')
@@ -369,24 +379,63 @@ describe('board insert operations (T4)', () => {
     expect(wrapper.get('[data-testid="board-node"]').attributes('data-node-type')).toBe('image')
   })
 
-  it('places hover node tools and before/after insert triggers inside each node, keeping only a compact end entry', async () => {
+  it('renders one shared 2x2 icon group to the left of the hovered block, hides on leave, and keeps no move/delete buttons', async () => {
     const { wrapper, hub } = await openBoard()
-    const ids = ['n1a0', 'n2b4', 'n3c8', 'n4d5']
-    for (const id of ids) {
-      const tools = wrapper.get(`#${id} .docs-board-node-tools`)
-      expect(tools.find('[data-testid="board-drag-handle"]').exists()).toBe(true)
-      expect(tools.find('[data-testid="board-node-edit"]').exists()).toBe(true)
-      expect(tools.find('[data-testid="board-insert-before"]').attributes('data-before')).toBe(id)
-      expect(tools.find('[data-testid="board-insert-after"]').attributes('data-after')).toBe(id)
-    }
-    expect(wrapper.findAll('[data-testid="board-insert-before"]')).toHaveLength(4)
-    expect(wrapper.findAll('[data-testid="board-insert-after"]')).toHaveLength(4)
-    // No permanent full-width insert rows between nodes; only the compact end entry remains.
-    expect(wrapper.findAll('[data-testid="board-nodes"] > .docs-board-insert-slot')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="board-insert-end"]').classes()).toContain('docs-board-insert-btn--end')
+    // No persistent per-node toolbar exists before hovering.
+    expect(wrapper.findAll('[data-testid="board-node-tools"]')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="board-node-edit"]').exists()).toBe(false)
 
-    // Insert before a non-first node via its own hover trigger.
-    await wrapper.get('#n2b4 [data-testid="board-insert-before"]').trigger('click')
+    const node = wrapper.get('#n2b4')
+    Object.defineProperty(node.element, 'offsetLeft', { configurable: true, value: 120 })
+    Object.defineProperty(node.element, 'offsetTop', { configurable: true, value: 40 })
+    await node.trigger('mouseenter')
+    await nextTick()
+
+    expect(wrapper.findAll('[data-testid="board-node-tools"]')).toHaveLength(1)
+    const tools = wrapper.get('[data-testid="board-node-tools"]')
+    expect(tools.attributes('data-node-id')).toBe('n2b4')
+    expect(tools.attributes('role')).toBe('toolbar')
+    expect((tools.element as HTMLElement).style.top).toBe('40px')
+    expect((tools.element as HTMLElement).style.left).toBe('64px')
+    expect(tools.findAll('button')).toHaveLength(4)
+    for (const testId of ['board-node-edit', 'board-insert-before', 'board-insert-after', 'board-node-quote']) {
+      const button = tools.get(`[data-testid="${testId}"]`)
+      expect(button.text().trim()).toBe('')
+      expect(button.attributes('aria-label')).toBeTruthy()
+      expect(button.attributes('title')).toBeTruthy()
+      expect(button.find('svg').exists()).toBe(true)
+    }
+    expect(tools.get('[data-testid="board-insert-before"]').attributes('data-before')).toBe('n2b4')
+    expect(tools.get('[data-testid="board-insert-after"]').attributes('data-after')).toBe('n2b4')
+    expect(wrapper.find('[data-testid="board-node-move-up"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="board-node-move-down"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="board-node-delete"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="board-drag-handle"]').exists()).toBe(false)
+
+    // Hovering another block moves the same single group (never one DOM copy per block).
+    await node.trigger('mouseleave')
+    await nextTick()
+    expect(wrapper.findAll('[data-testid="board-node-tools"]')).toHaveLength(0)
+    await wrapper.get('#n1a0').trigger('mouseenter')
+    await nextTick()
+    expect(wrapper.findAll('[data-testid="board-node-tools"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="board-node-edit"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="board-node-tools"]').attributes('data-node-id')).toBe('n1a0')
+    expect(wrapper.get('[data-testid="board-insert-before"]').attributes('data-before')).toBe('n1a0')
+
+    // Focus also reveals the group; leaving focus hides it.
+    await wrapper.get('#n1a0').trigger('mouseleave')
+    await wrapper.get('#n4d5').trigger('focusin')
+    await nextTick()
+    expect(wrapper.get('[data-testid="board-node-tools"]').attributes('data-node-id')).toBe('n4d5')
+    await wrapper.get('#n4d5').trigger('focusout')
+    await nextTick()
+    expect(wrapper.findAll('[data-testid="board-node-tools"]')).toHaveLength(0)
+
+    // The insert-before button opens the insert form before the hovered node.
+    await wrapper.get('#n2b4').trigger('mouseenter')
+    await nextTick()
+    await wrapper.get('[data-testid="board-insert-before"]').trigger('click')
     await nextTick()
     const form = wrapper.get('[data-testid="board-insert-form"]')
     await form.get('[data-testid="board-insert-text"]').setValue('插在流程前')
@@ -399,6 +448,13 @@ describe('board insert operations (T4)', () => {
     expect(nodeOrder(wrapper)).toHaveLength(5)
     expect(nodeOrder(wrapper)[1]).not.toBe('n2b4')
     expect(nodeOrder(wrapper)[2]).toBe('n2b4')
+
+    // Every editable block reserves at least the icon-group height; only the compact end entry remains.
+    for (const id of ['n1a0', 'n2b4', 'n3c8', 'n4d5']) {
+      expect((wrapper.get(`#${id}`).element as HTMLElement).style.minHeight).toBe('56px')
+    }
+    expect(wrapper.findAll('[data-testid="board-nodes"] > .docs-board-insert-slot')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="board-insert-end"]').classes()).toContain('docs-board-insert-btn--end')
   })
 
   it('keeps the insert form and draft with error on failure; cancel closes without posting', async () => {
@@ -420,23 +476,6 @@ describe('board insert operations (T4)', () => {
 })
 
 describe('board move and reorder (T4)', () => {
-  it('moves with up/down buttons, disables first/last, and updates order/TOC', async () => {
-    const { wrapper, hub } = await openBoard()
-    expect(wrapper.get('#n1a0 [data-testid="board-node-move-up"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('#n4d5 [data-testid="board-node-move-down"]').attributes('disabled')).toBeDefined()
-
-    await wrapper.get('#n2b4 [data-testid="board-node-move-up"]').trigger('click')
-    await flushPromises()
-    expect(lastOps(hub)).toEqual([{ op: 'move', id: 'n2b4', before: 'n1a0' }])
-    expect(nodeOrder(wrapper)).toEqual(['n2b4', 'n1a0', 'n3c8', 'n4d5'])
-    expect(wrapper.findAll('[data-testid="board-toc-item"]')[0]!.attributes('data-node-id')).toBe('n2b4')
-
-    await wrapper.get('#n2b4 [data-testid="board-node-move-down"]').trigger('click')
-    await flushPromises()
-    expect(lastOps(hub)).toEqual([{ op: 'move', id: 'n2b4', after: 'n1a0' }])
-    expect(nodeOrder(wrapper)).toEqual(['n1a0', 'n2b4', 'n3c8', 'n4d5'])
-  })
-
   it('drags nodes before/after by pointer position, skips self and no-op drops, and restores order on failure', async () => {
     const { wrapper, hub } = await openBoard()
     const n1 = wrapper.get('#n1a0').element
@@ -482,7 +521,15 @@ describe('board move and reorder (T4)', () => {
     failBoardOps(failing, 500, 'INTERNAL', 'move failed')
     const failingMounted = await openBoard(failing)
     const failingWrapper = failingMounted.wrapper
-    await failingWrapper.get('#n2b4 [data-testid="board-node-move-up"]').trigger('click')
+    const failN1 = failingWrapper.get('#n1a0').element
+    const failN2 = failingWrapper.get('#n2b4').element
+    mockRect(failN1, 100, 100)
+    mockRect(failN2, 200, 100)
+    fireDrag(failN2, 'dragstart')
+    await nextTick()
+    fireDrag(failN1, 'dragover', { clientY: 110 })
+    await nextTick()
+    fireDrag(failN1, 'drop', { clientY: 110 })
     await flushPromises()
     expect(attemptedOps(failing)).toEqual([{ op: 'move', id: 'n2b4', before: 'n1a0' }])
     expect(failingWrapper.get('[data-testid="board-action-error"]').text()).toBe('move failed')
@@ -490,37 +537,7 @@ describe('board move and reorder (T4)', () => {
   })
 })
 
-describe('board delete and rev conflicts (T4)', () => {
-  it('confirms delete, sends delete with rev, removes node and updates TOC; cancel/error keep node', async () => {
-    const { wrapper, hub } = await openBoard()
-    const ui = useUiStore()
-    const confirm = vi.spyOn(ui, 'confirm').mockResolvedValueOnce({ ok: false })
-    await wrapper.get('#n2b4 [data-testid="board-node-delete"]').trigger('click')
-    await flushPromises()
-    expect(opsWrites(hub)).toHaveLength(0)
-    expect(wrapper.find('#n2b4').exists()).toBe(true)
-
-    confirm.mockResolvedValueOnce({ ok: true })
-    await wrapper.get('#n2b4 [data-testid="board-node-delete"]').trigger('click')
-    await flushPromises()
-    expect(lastOps(hub)).toEqual([{ op: 'delete', id: 'n2b4', rev: 1 }])
-    expect(wrapper.find('#n2b4').exists()).toBe(false)
-    expect(wrapper.findAll('[data-testid="board-toc-item"]').map((item) => item.text())).not.toContain('流程')
-  })
-
-  it('keeps the node and reports a readable error when delete fails without conflict', async () => {
-    const hub = boardHub()
-    failBoardOps(hub, 500, 'INTERNAL', 'delete failed')
-    const { wrapper } = await openBoard(hub)
-    vi.spyOn(useUiStore(), 'confirm').mockResolvedValue({ ok: true })
-    await wrapper.get('#n2b4 [data-testid="board-node-delete"]').trigger('click')
-    await flushPromises()
-    expect(attemptedOps(hub)).toEqual([{ op: 'delete', id: 'n2b4', rev: 1 }])
-    expect(wrapper.find('#n2b4').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="board-action-error"]').text()).toBe('delete failed')
-    expect(hub.boards[PID]![BOARD_PATH]!.nodes[1]!.id).toBe('n2b4')
-  })
-
+describe('board update conflicts (T4)', () => {
   it('update conflict shows actual latest rev/content with draft preserved; retry uses actual.rev and succeeds', async () => {
     const { wrapper, hub } = await openBoard()
     const editor = await startEdit(wrapper, 'n1a0')
@@ -571,28 +588,6 @@ describe('board delete and rev conflicts (T4)', () => {
     expect(wrapper.find('#n1a0 [data-testid="board-node-editor"]').exists()).toBe(false)
     expect(wrapper.get('#n1a0').text()).toContain('服务端最新')
     expect(hub.boards[PID]![BOARD_PATH]!.nodes[0]!.text).toBe('服务端最新')
-  })
-
-  it('delete conflict keeps the node, shows actual latest rev/content, and explicit retry deletes with actual.rev', async () => {
-    const { wrapper, hub } = await openBoard()
-    const ui = useUiStore()
-    vi.spyOn(ui, 'confirm').mockResolvedValue({ ok: true })
-    hub.boards[PID]![BOARD_PATH]!.nodes[0] = { id: 'n1a0', rev: 4, type: 'markdown', text: 'CoS 更新后的节点' }
-    await wrapper.get('#n1a0 [data-testid="board-node-delete"]').trigger('click')
-    await flushPromises()
-    expect(lastOps(hub)).toEqual([{ op: 'delete', id: 'n1a0', rev: 1 }])
-    expect(wrapper.find('#n1a0').exists()).toBe(true)
-    const conflict = wrapper.get('#n1a0 [data-testid="board-conflict"]')
-    expect(conflict.text()).toContain('CoS 刚改过这里')
-    expect(conflict.text()).toContain('rev 4')
-    expect(conflict.get('[data-testid="board-conflict-actual"]').text()).toBe('CoS 更新后的节点')
-    expect(hub.boards[PID]![BOARD_PATH]!.nodes[0]!.id).toBe('n1a0')
-
-    await conflict.get('[data-testid="board-conflict-retry"]').trigger('click')
-    await flushPromises()
-    expect(lastOps(hub)).toEqual([{ op: 'delete', id: 'n1a0', rev: 4 }])
-    expect(wrapper.find('#n1a0').exists()).toBe(false)
-    expect(hub.boards[PID]![BOARD_PATH]!.nodes.find((node) => node.id === 'n1a0')).toBeUndefined()
   })
 })
 

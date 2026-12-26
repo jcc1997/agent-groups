@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BoardReadResult } from '../../src/api/types'
@@ -29,13 +29,20 @@ function boardFixture(): BoardReadResult {
 
 async function mountBoard() {
   const wrapper = mount(BoardView, {
-    props: { board: boardFixture() },
+    props: { board: boardFixture(), onOps: async () => undefined },
     global: { plugins: [router] },
     attachTo: document.body,
   })
   await flushPromises()
   await nextTick()
   return wrapper
+}
+
+async function quoteFromNode(wrapper: VueWrapper, id: string): Promise<void> {
+  await wrapper.get(`#${id}`).trigger('mouseenter')
+  await nextTick()
+  expect(wrapper.get('[data-testid="board-node-tools"]').attributes('data-node-id')).toBe(id)
+  await wrapper.get('[data-testid="board-node-quote"]').trigger('click')
 }
 
 function findTextNode(root: Node, needle: string): Text {
@@ -147,11 +154,14 @@ describe('BoardView quote-to-chat entry', () => {
     const toast = vi.spyOn(ui, 'toast')
     const store = useChatQuoteStore()
 
-    expect(wrapper.find('#n1a0 [data-testid="board-node-quote"]').exists()).toBe(true)
-    await wrapper.get('#n1a0 [data-testid="board-node-quote"]').trigger('click')
-    await wrapper.get('#n2b4 [data-testid="board-node-quote"]').trigger('click')
-    await wrapper.get('#n3c8 [data-testid="board-node-quote"]').trigger('click')
-    await wrapper.get('#n1a0 [data-testid="board-node-quote"]').trigger('click')
+    await wrapper.get('#n1a0').trigger('mouseenter')
+    await nextTick()
+    expect(wrapper.find('[data-testid="board-node-tools"][data-node-id="n1a0"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="board-node-quote"]').exists()).toBe(true)
+    await quoteFromNode(wrapper, 'n1a0')
+    await quoteFromNode(wrapper, 'n2b4')
+    await quoteFromNode(wrapper, 'n3c8')
+    await quoteFromNode(wrapper, 'n1a0')
 
     expect(store.pending).toHaveLength(4)
     expect(store.pending[0]).toMatchObject({
@@ -189,8 +199,8 @@ describe('BoardView quote-to-chat entry', () => {
     const selectionButton = wrapper.get('[data-testid="board-selection-quote"]')
     expect(selectionButton.text()).toBe('引用到聊天')
 
-    // The node toolbar quote button also prefers the active selection.
-    await wrapper.get('#n1a0 [data-testid="board-node-quote"]').trigger('click')
+    // The shared node toolbar quote button also prefers the active selection.
+    await quoteFromNode(wrapper, 'n1a0')
     expect(store.pending[0]).toMatchObject({
       nodeId: 'n1a0',
       text: '目标一',
@@ -204,7 +214,7 @@ describe('BoardView quote-to-chat entry', () => {
     expect(window.getSelection()?.toString()).toBe('目标一')
 
     // A selection inside node A does not leak into a quote from node B.
-    await wrapper.get('#n2b4 [data-testid="board-node-quote"]').trigger('click')
+    await quoteFromNode(wrapper, 'n2b4')
     expect(store.pending[2]).toMatchObject({
       nodeId: 'n2b4',
       text: 'https://example.com/docs',

@@ -87,13 +87,15 @@ async function hoverNode(page, id) {
   await expect(locator).toBeVisible({ timeout: 20_000 });
   await locator.scrollIntoViewIfNeeded();
   await locator.hover();
-  await expect(locator.getByTestId('board-node-edit')).toBeVisible();
+  const tools = page.locator('[data-testid="board-node-tools"]');
+  await expect(tools).toHaveAttribute('data-node-id', id);
+  await expect(tools).toBeVisible();
   return locator;
 }
 
 async function startBossEdit(page, id, text) {
   const node = await hoverNode(page, id);
-  await node.getByTestId('board-node-edit').click();
+  await page.locator('[data-testid="board-node-edit"]').click();
   const editor = node.getByTestId('board-node-editor');
   await expect(editor).toBeVisible();
   await editor.fill(text);
@@ -101,8 +103,8 @@ async function startBossEdit(page, id, text) {
 }
 
 async function quoteNodeToChat(page, id) {
-  const node = await hoverNode(page, id);
-  await node.getByTestId('board-node-quote').click();
+  await hoverNode(page, id);
+  await page.locator('[data-testid="board-node-quote"]').click();
 }
 
 async function appendToComposer(page, composer, text) {

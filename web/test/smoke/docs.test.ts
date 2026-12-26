@@ -392,6 +392,63 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(browse().style.display).toBe('none')
   })
 
+  it('keeps an icon-only tree toggle beside a small search input, filters the tree, and shows hierarchy in a tinted container', async () => {
+    const hub = docsHub({
+      extraFiles: [
+        { path: 'docs/nested/deep.md', content: '# Deep\n' },
+        { path: 'docs/guide-extra.md', content: '# Extra\n' },
+      ],
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/docs/docs/guide.md', hub)
+    await flushPromises()
+    await nextTick()
+
+    const toggle = wrapper.get('[data-testid="knowledge-tree-toggle"]')
+    expect(toggle.text().trim()).toBe('')
+    expect(toggle.find('svg').exists()).toBe(true)
+    expect(toggle.attributes('aria-label')).toBe('展开知识树')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('[data-testid="knowledge-search"]').exists()).toBe(false)
+
+    await toggle.trigger('click')
+    await nextTick()
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(toggle.attributes('aria-label')).toBe('收起知识树')
+
+    const bar = wrapper.get('.knowledge-browser-bar')
+    const searchInput = bar.get('[data-testid="knowledge-search"]')
+    expect(searchInput.classes()).toContain('ui-input--sm')
+    // The collapse/expand icon button sits immediately to the right of the search box.
+    expect(searchInput.element.parentElement?.nextElementSibling).toBe(toggle.element)
+
+    const container = wrapper.get('[data-testid="knowledge-tree-container"]')
+    expect(container.find('[data-testid="knowledge-tree"]').exists()).toBe(true)
+    const selected = wrapper.get('[data-testid="knowledge-file-link"][data-file-path="docs/guide.md"]')
+    expect(selected.classes()).toContain('selected')
+    expect(selected.attributes('aria-selected')).toBe('true')
+    const docsFolder = wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs"]')
+    expect(docsFolder.classes()).toContain('folder')
+    expect(docsFolder.attributes('aria-expanded')).toBe('true')
+    const nestedFolder = wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs/nested"]')
+    expect(nestedFolder.classes()).toContain('nested')
+    expect(nestedFolder.attributes('data-depth')).toBe('1')
+    expect(Number.parseInt((nestedFolder.element as HTMLElement).style.paddingLeft)).toBeGreaterThan(
+      Number.parseInt((docsFolder.element as HTMLElement).style.paddingLeft),
+    )
+    expect((nestedFolder.element as HTMLElement).style.getPropertyValue('--knowledge-guide-left')).toBeTruthy()
+    const deep = wrapper.get('[data-testid="knowledge-file-link"][data-file-path="docs/nested/deep.md"]')
+    expect(deep.attributes('data-depth')).toBe('2')
+    expect(deep.classes()).toContain('nested')
+
+    await searchInput.setValue('deep')
+    await nextTick()
+    expect(wrapper.find('[data-testid="knowledge-file-link"][data-file-path="docs/nested/deep.md"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="knowledge-file-link"][data-file-path="docs/guide.md"]').exists()).toBe(false)
+    await searchInput.setValue('')
+    await nextTick()
+    expect(wrapper.find('[data-testid="knowledge-file-link"][data-file-path="docs/guide.md"]').exists()).toBe(true)
+  })
+
   it('renders all node types, mermaid success and failure reason, image safety/fallback, link card and bad lines in order', async () => {
     const board = boardFixture()
     board.nodes = [

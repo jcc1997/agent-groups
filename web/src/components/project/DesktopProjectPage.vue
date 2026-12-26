@@ -19,6 +19,7 @@ import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import PageHeader from '../ui/PageHeader.vue'
+import TextInput from '../ui/TextInput.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
 import DocsPanel from '../docs/DocsPanel.vue'
 import CreateIssueDialog from './CreateIssueDialog.vue'
@@ -151,6 +152,7 @@ const menuOpen = ref(false)
 const menuWrapRef = ref<HTMLElement | null>(null)
 /** Docs file list starts open when no file is selected and folds away once a doc opens. */
 const treeOpen = ref(true)
+const knowledgeQuery = ref('')
 watch(
   knowledgeFileId,
   (path) => {
@@ -568,18 +570,30 @@ function selectKnowledgeFile(path: string): void {
           <template v-else-if="isKnowledgeRoute">
             <div class="knowledge-browser" :class="{ 'tree-open': treeOpen }">
               <div class="knowledge-browser-bar">
+                <div v-if="treeOpen" class="knowledge-search-row">
+                  <Icon name="search" :size="13" class="knowledge-search-icon" />
+                  <TextInput
+                    v-model="knowledgeQuery"
+                    size="sm"
+                    type="search"
+                    class="knowledge-filter"
+                    data-testid="knowledge-search"
+                    placeholder="搜索文件路径"
+                    aria-label="搜索知识库文件"
+                    autocomplete="off"
+                  />
+                </div>
                 <button
                   type="button"
                   class="knowledge-tree-toggle"
                   data-testid="knowledge-tree-toggle"
                   :aria-expanded="treeOpen"
                   aria-controls="knowledge-tree-panel"
-                  :title="treeOpen ? '收起知识文件' : '展开知识文件'"
+                  :aria-label="treeOpen ? '收起知识树' : '展开知识树'"
+                  :title="treeOpen ? '收起知识树' : '展开知识树'"
                   @click="treeOpen = !treeOpen"
                 >
-                  <Icon name="chevron-right" :size="12" class="knowledge-tree-chevron" :class="{ open: treeOpen }" />
-                  <span>知识文件</span>
-                  <span class="knowledge-tree-count">{{ knowledgeFiles.length }}</span>
+                  <Icon :name="treeOpen ? 'chevron-left' : 'chevron-right'" :size="15" />
                 </button>
               </div>
               <aside
@@ -589,7 +603,7 @@ function selectKnowledgeFile(path: string): void {
                 aria-label="知识库文件"
               >
                 <KnowledgeTree
-                  searchable
+                  :query="knowledgeQuery"
                   :files="knowledgeFiles"
                   :selected-path="knowledgeFileId"
                   :loading="knowledgeLoading"
@@ -1213,34 +1227,49 @@ function selectKnowledgeFile(path: string): void {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  min-height: 28px;
+}
+.knowledge-search-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 0 168px;
   min-width: 0;
 }
+.knowledge-search-icon {
+  position: absolute;
+  left: var(--space-2);
+  color: var(--muted);
+  pointer-events: none;
+}
+.knowledge-browser-bar .knowledge-filter {
+  width: 100%;
+  padding-left: calc(var(--space-2) + 19px);
+}
 .knowledge-tree-toggle {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: 1px solid var(--hair);
   border-radius: 6px;
   background: var(--sheet);
-  padding: var(--space-1) var(--space-2);
-  font-size: 11px;
   color: var(--ink-2);
   cursor: pointer;
 }
 .knowledge-tree-toggle:hover {
   border-color: var(--hair-strong);
+  background: var(--sheet-2);
   color: var(--ink);
 }
-.knowledge-tree-chevron {
-  transition: transform .18s var(--ease);
-}
-.knowledge-tree-chevron.open {
-  transform: rotate(90deg);
-}
-.knowledge-tree-count {
-  font-family: var(--mono);
-  font-size: 9px;
-  color: var(--muted);
+.knowledge-tree-toggle:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 1px;
 }
 .knowledge-browser-index,
 .knowledge-browser-main {
@@ -1254,9 +1283,6 @@ function selectKnowledgeFile(path: string): void {
 }
 .knowledge-browser.tree-open .knowledge-browser-main {
   grid-column: 2;
-}
-.knowledge-browser-index .knowledge-widget :deep(.knowledge-tree) {
-  margin-top: var(--space-1-5);
 }
 .project-skeleton {
   display: grid;
@@ -1299,6 +1325,9 @@ function selectKnowledgeFile(path: string): void {
   .knowledge-browser.tree-open {
     grid-template-columns: 180px minmax(0, 1fr);
     gap: var(--space-4);
+  }
+  .knowledge-search-row {
+    flex-basis: 146px;
   }
 }
 @media (max-width: 900px) {
