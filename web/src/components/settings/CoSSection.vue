@@ -18,15 +18,12 @@ import {
 import { useAgentsStore } from '../../stores/agents'
 import { useMetaStore } from '../../stores/meta'
 import { useCoSStore } from '../../stores/cos'
-import { useSitesStore } from '../../stores/sites'
 import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
-import Icon from '../ui/Icon.vue'
 import Skeleton from '../ui/Skeleton.vue'
-import Tag from '../ui/Tag.vue'
 import CoSCreateDialog from './CoSCreateDialog.vue'
 
 /**
@@ -44,7 +41,6 @@ const props = defineProps<{
 
 const meta = useMetaStore()
 const cos = useCoSStore()
-const sites = useSitesStore()
 const skills = useSkillsStore()
 const agents = useAgentsStore()
 const ui = useUiStore()
@@ -136,11 +132,6 @@ const cosWorkspace = computed(() => (cos.info ? workspaceFromRecord(cos.info) : 
 const cosKnowledgePath = computed(() => {
   const id = cos.info?.agent?.id
   return id ? `knowledge/agents/${id}/` : ''
-})
-const cosSpaceRoom = computed(() => {
-  const info = cos.info
-  if (!info) return ''
-  return info.currentRoom?.title || info.currentRoom?.id || info.currentRoomId || info.roomId || ''
 })
 const cosSpaceNode = computed(() => cos.info?.agent?.nodeId || '')
 const cosWorkspaceMissingNote = computed(() =>
@@ -514,7 +505,6 @@ function onResetClick(): void {
 
 onMounted(() => {
   void skills.load()
-  void sites.load()
   syncDraft()
 })
 
@@ -552,22 +542,12 @@ onBeforeUnmount(() => {
         <span class="cos-identity-avatar"><Avatar :name="displayName" seed="cos" /></span>
         <div class="cos-identity-meta">
           <span class="cos-identity-name">{{ displayName }}</span>
-          <Tag
-            class="cos-status-tag"
-            :class="`tone-${statusMeta.tone}`"
-            data-testid="cos-status"
-            :data-status="statusMeta.key"
-          ><span class="dot" aria-hidden="true"></span>{{ statusMeta.label }}</Tag>
-          <span class="cos-site-chip mono" data-testid="cos-site" :title="sites.bossSiteText">
-            <Icon name="site" :size="12" /> {{ sites.bossSiteText }}
-          </span>
         </div>
       </div>
 
       <div class="cos-space-block" data-testid="cos-space">
         <div class="cos-space-head">
           <span class="field-label">它自己的空间</span>
-          <span class="cos-space-hint">Boss 与 CoS 的空间位置</span>
         </div>
         <div class="cos-space-grid">
           <div class="cos-space-item">
@@ -577,10 +557,6 @@ onBeforeUnmount(() => {
           <div class="cos-space-item">
             <span class="cos-space-k">知识空间</span>
             <span class="cos-space-v mono" data-testid="cos-knowledge">{{ cosKnowledgePath || '—' }}</span>
-          </div>
-          <div class="cos-space-item">
-            <span class="cos-space-k">当前房间</span>
-            <span class="cos-space-v mono" data-testid="cos-space-room">{{ cosSpaceRoom || '—' }}</span>
           </div>
           <div class="cos-space-item">
             <span class="cos-space-k">执行节点</span>

@@ -658,36 +658,6 @@
   font-family: var(--mono);
   font-size: 9px;
 }
-.settings-page .node-legend {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  flex-wrap: wrap;
-  margin-top: var(--space-3);
-  padding-top: var(--space-2-5);
-  border-top: 1px dashed var(--hair);
-  font-size: 10px;
-  color: var(--muted);
-}
-.settings-page .node-legend-label {
-  font-family: var(--mono);
-  font-size: 8.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.settings-page .node-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-25);
-  cursor: default;
-}
-.settings-page .node-legend-item .dot {
-  background: currentColor;
-}
-.settings-page .node-legend-item.tone-ok { color: var(--green); }
-.settings-page .node-legend-item.tone-warn { color: var(--amber); }
-.settings-page .node-legend-item.tone-muted { color: var(--muted); }
-.settings-page .node-legend-item.tone-bad { color: var(--red); }
 .settings-page .node-tombstone {
   margin-top: var(--space-2);
   font-size: 10px;

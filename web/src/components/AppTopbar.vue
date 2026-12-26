@@ -5,6 +5,7 @@ import { useCoSStore } from '../stores/cos'
 import { useCosChatStore } from '../stores/cosChat'
 import { useNodesStore } from '../stores/nodes'
 import Icon from './Icon.vue'
+import Avatar from './ui/Avatar.vue'
 
 const props = defineProps<{
   connected?: boolean
@@ -18,12 +19,14 @@ const chat = useCosChatStore()
 const nodes = useNodesStore()
 const status = computed(() => resolveCosStatus(cos.agent, nodes.nodes))
 const hasCos = computed(() => Boolean(cos.id || cos.name))
+const cosName = computed(() => cos.name || 'CoS')
 const toggleState = computed(() => (status.value.state === 'ok' ? 'ok' : status.value.state))
 const toggleTitle = computed(() =>
   status.value.state === 'ok'
-    ? `${cos.name || 'CoS'} · 正常`
+    ? `${cosName.value} · 正常`
     : status.value.summary || status.value.message,
 )
+const statusDotBusy = computed(() => cos.status === 'busy' || cos.status === 'starting')
 
 function toggleCosChat(): void {
   chat.toggle()
@@ -65,15 +68,12 @@ function toggleCosChat(): void {
         :class="{ 'is-bad': status.state !== 'ok' }"
         @click.stop="toggleCosChat"
       >
+        <Avatar :name="cosName" seed="cos" size="sm" />
         <span
-          class="dot"
-          :class="{
-            busy: cos.status === 'busy' || cos.status === 'starting',
-            off: status.state !== 'ok',
-          }"
+          class="cos-toggle-status-dot"
+          :class="{ busy: statusDotBusy, off: status.state !== 'ok' }"
+          aria-hidden="true"
         ></span>
-        <span class="cos-toggle-name">{{ cos.name || 'CoS' }}</span>
-        <span v-if="status.state !== 'ok'" class="cos-toggle-badge">{{ status.state === 'error' ? '异常' : '离线' }}</span>
         <span
           v-if="chat.unreadCount > 0"
           class="cos-toggle-unread"
@@ -92,36 +92,70 @@ function toggleCosChat(): void {
 </template>
 
 <style scoped>
-.cos-toggle {
+.topbar-tools {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
-  height: 26px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--hair);
+  gap: var(--space-1);
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.topbar-tools .icon-btn {
+  flex: 0 0 auto;
+}
+.cos-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: var(--sheet);
+  background: none;
   color: var(--ink-2);
-  font-size: 11px;
   line-height: 1;
   cursor: pointer;
 }
-.cos-toggle:hover { border-color: var(--hair-strong); color: var(--ink); }
+.cos-toggle:hover { border-color: var(--hair); background: var(--sheet-2); }
 .cos-toggle.is-bad {
   border-color: var(--red);
   background: var(--red-soft);
   color: var(--red);
 }
-.cos-toggle-inner { display: inline-flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
-.cos-toggle-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cos-toggle-badge { font-size: 9px; font-weight: 600; }
+.cos-toggle-inner {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cos-toggle-status-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--paper);
+  border-radius: 50%;
+  background: var(--green);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.cos-toggle-status-dot.busy { background: var(--amber); }
+.cos-toggle-status-dot.off { background: var(--red); }
 .cos-toggle-unread {
+  position: absolute;
+  top: -4px;
+  right: -5px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 15px;
   height: 15px;
   padding: 0 4px;
+  border: 1.5px solid var(--paper);
   border-radius: 999px;
   background: var(--red);
   color: var(--sheet);
@@ -129,6 +163,6 @@ function toggleCosChat(): void {
   font-size: 9px;
   font-weight: 600;
   line-height: 1;
+  pointer-events: none;
 }
-.cos-toggle:has(.cos-toggle-unread) { border-color: var(--red); }
 </style>
