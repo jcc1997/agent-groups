@@ -25,8 +25,8 @@ import {
 import { useCoSStore } from '../stores/cos'
 import { useMetaStore } from '../stores/meta'
 import { useUiStore } from '../stores/ui'
-import Avatar from './ui/Avatar.vue'
 import Button from './ui/Button.vue'
+import Icon from './Icon.vue'
 import ModelPicker from './ui/ModelPicker.vue'
 import SelectInput from './ui/SelectInput.vue'
 import TextInput from './ui/TextInput.vue'
@@ -200,13 +200,6 @@ const selectedNode = computed<ExecutionNode | null>(
   () => nodes.value.find((node) => node.id === nodeId.value) ?? null,
 )
 const selectedNodeUsable = computed(() => isUsableNode(selectedNode.value))
-const selectedMachineLabel = computed(() => {
-  const node = selectedNode.value
-  if (!node) return '未选择'
-  const label = machineLabel(node)
-  const name = node.name?.trim() || ''
-  return name && !label.includes(name) ? `${label} · ${name}` : label
-})
 
 async function loadNodes(): Promise<void> {
   try {
@@ -374,9 +367,6 @@ const localRuntimeOverview = computed(() => runtimeOverviewFor(localNode.value))
 const localReadyRuntimes = computed(() =>
   localRuntimeOverview.value.filter((item) => item.usable && item.state === 'ready'),
 )
-const localModelCount = computed(() =>
-  localReadyRuntimes.value.reduce((sum, item) => sum + item.modelCount, 0),
-)
 
 const localSummary = computed(() => {
   const node = localNode.value
@@ -423,26 +413,36 @@ function runtimeNeedsModelRefresh(runtime: NodeRuntimeCapability): boolean {
   return !runtime.models?.length
 }
 
+function needsModelRefresh(node: ExecutionNode | null | undefined): node is ExecutionNode {
+  return Boolean(
+    node && isSelectableNode(node) && node.modelsRefresh && node.runtimes.some(runtimeNeedsModelRefresh),
+  )
+}
+
 async function recheckRuntimes(): Promise<void> {
   if (rechecking.value) return
   rechecking.value = true
   setupError.value = ''
   try {
     await Promise.all([meta.load(true), loadNodes()])
-    const candidate = localNode.value
-    if (
-      candidate &&
-      isSelectableNode(candidate) &&
-      candidate.modelsRefresh &&
-      candidate.runtimes.some(runtimeNeedsModelRefresh)
-    ) {
+    // Refresh models for the local machine and the machine currently selected
+    // on step 2 (may be another node), without duplicating the same node.
+    const candidates: ExecutionNode[] = []
+    for (const node of [localNode.value, selectedNode.value]) {
+      if (needsModelRefresh(node) && !candidates.some((candidate) => candidate.id === node.id)) {
+        candidates.push(node)
+      }
+    }
+    let modelsRefreshed = false
+    for (const candidate of candidates) {
       try {
         await refreshNodeModels(candidate.id)
+        modelsRefreshed = true
       } catch (cause) {
         ui.toast(`模型列表刷新失败：${errorMessage(cause)}`, 'error')
       }
-      await loadNodes()
     }
+    if (modelsRefreshed) await loadNodes()
     ensureSelectedNodeValid()
     if (meta.error) ui.toast(`Runtime 检测失败：${meta.error}`, 'error')
     else if (hasUsableRuntime.value) ui.toast('已重新检测，Runtime 可用', 'info')
@@ -981,6 +981,76 @@ async function completeOnboarding(): Promise<void> {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Right-hand summary plate (status only; details stay in the main column)     */
+/* -------------------------------------------------------------------------- */
+
+const setupSummaryStatus = computed(() => {
+  if (step.value === 1) return localReadyRuntimes.value.length ? '已就绪' : '待检测'
+  if (!cos.info) return '待创建'
+  return cosStarted.value ? '已启动' : cosStatusLabel.value
+})
+
+interface SetupSummaryCheck {
+  key: 'node' | 'runtime' | 'config'
+  label: string
+  state: 'ok' | 'pending'
+  stateLabel: string
+}
+
+const setupSummaryChecks = computed<SetupSummaryCheck[]>(() => {
+  if (step.value === 1) {
+    const node = localNode.value
+    const nodeReady = Boolean(node && localNodeOnline.value)
+    const runtimeReady = localReadyRuntimes.value.length > 0
+    return [
+      {
+        key: 'node',
+        label: '本机接入',
+        state: nodeReady ? 'ok' : 'pending',
+        stateLabel: nodeReady ? '已接入' : node ? '未在线' : '等待接入',
+      },
+      {
+        key: 'runtime',
+        label: '可用 Runtime',
+        state: runtimeReady ? 'ok' : 'pending',
+        stateLabel: runtimeReady ? '可用' : '暂无',
+      },
+    ]
+  }
+  const configReady = nameError.value
+    ? false
+    : cos.info
+      ? true
+      : selectedNodeUsable.value && activeCosRuntime.value?.state === 'ready'
+  return [
+    {
+      key: 'config',
+      label: '配置',
+      state: configReady ? 'ok' : 'pending',
+      stateLabel: configReady ? '已就绪' : '待完善',
+    },
+  ]
+})
+
+const setupNextStep = computed(() => {
+  if (step.value === 1) {
+    if (hasUsableRuntime.value) return '下一步：选择 Runtime 与模型，创建你的 CoS。'
+    if (!localNode.value) return '下一步：确认 Hub 正在运行，等待本机节点接入。'
+    if (!localNodeOnline.value) return '下一步：启动本机节点后刷新检测。'
+    return '下一步：安装并登录任一 Runtime 后刷新检测。'
+  }
+  if (!cos.info) {
+    if (!hasUsableRuntime.value) return '下一步：先准备可用的 Runtime，再创建 CoS。'
+    if (!selectedNodeUsable.value || !activeCosRuntime.value) return '下一步：选择可用的机器与 Runtime。'
+    if (nameError.value) return '下一步：修正名字后创建 CoS。'
+    return `下一步：点击「${cosPrimaryLabel.value}」，完成后进入房间。`
+  }
+  if (cosStarted.value) return `下一步：点击「${cosPrimaryLabel.value}」。`
+  if (cosStatusRaw.value === 'starting') return '下一步：CoS 正在启动，请稍候…'
+  return `下一步：点击「${cosPrimaryLabel.value}」，完成后进入房间。`
+})
+
+/* -------------------------------------------------------------------------- */
 /* Watchers / lifecycle                                                        */
 /* -------------------------------------------------------------------------- */
 
@@ -1074,6 +1144,18 @@ onBeforeUnmount(() => {
       </div>
       <span class="ob-step" data-testid="setup-step-label">{{ stepLabel }}</span>
       <span class="topbar-spacer"></span>
+      <button
+        class="icon-btn ob-refresh"
+        type="button"
+        data-testid="setup-refresh"
+        title="刷新节点、Runtime 与模型"
+        aria-label="刷新节点、Runtime 与模型"
+        :aria-busy="rechecking ? 'true' : undefined"
+        :disabled="rechecking || busy"
+        @click="recheckRuntimes"
+      >
+        <Icon name="refresh" :class="{ 'ob-refresh-icon--spin': rechecking }" />
+      </button>
     </header>
     <div
       class="ob-progress"
@@ -1410,78 +1492,22 @@ onBeforeUnmount(() => {
             <div class="ob-plate" data-testid="setup-summary-plate">
               <div class="ob-plate-top">
                 <span>{{ step === 1 ? '本机 / 01' : 'CoS / 02' }}</span>
-                <span>
-                  {{
-                    step === 1
-                      ? localReadyRuntimes.length
-                        ? '已就绪'
-                        : '待检测'
-                      : cos.info
-                        ? cosStarted
-                          ? '已启动'
-                          : cosStatusLabel
-                        : '待创建'
-                  }}
-                </span>
+                <span>{{ setupSummaryStatus }}</span>
               </div>
 
-              <template v-if="step === 1">
-                <div class="ob-preview-agent">
-                  <span class="avatar">{{ localNodeInitial }}</span>
-                  <div>
-                    <b>{{ localNodeLabel }}</b>
-                    <span class="mono">
-                      {{
-                        localNode
-                          ? `${localNode.name} · ${localNode.platform || '—'} · ${localNode.arch || '—'}`
-                          : '等待执行节点'
-                      }}
-                    </span>
-                  </div>
-                </div>
-                <div class="ob-preview-meta">
-                  <span>状态</span>
-                  <b>{{ localNode ? machineStatusLabel(localNode.status) : '未接入' }}</b>
-                </div>
-                <div class="ob-preview-meta">
-                  <span>可用 Runtime</span>
-                  <b>{{ localReadyRuntimes.length }} 个</b>
-                </div>
-                <div class="ob-preview-meta">
-                  <span>可用模型</span>
-                  <b>{{ localModelCount }} 个</b>
-                </div>
-              </template>
+              <div
+                v-for="check in setupSummaryChecks"
+                :key="check.key"
+                class="ob-preview-meta"
+                data-testid="setup-summary-check"
+                :data-check="check.key"
+                :data-state="check.state"
+              >
+                <span>{{ check.label }}</span>
+                <b>{{ check.stateLabel }}</b>
+              </div>
 
-              <template v-else>
-                <div class="ob-preview-agent">
-                  <Avatar :name="cosName || DEFAULT_COS_NAME" seed="cos" />
-                  <div>
-                    <b>{{ cosName.trim() || DEFAULT_COS_NAME }}</b>
-                    <span class="mono">CoS</span>
-                  </div>
-                </div>
-                <div class="ob-preview-meta">
-                  <span>机器</span>
-                  <b>{{ selectedMachineLabel }}</b>
-                </div>
-                <div class="ob-preview-meta">
-                  <span>Runtime</span>
-                  <b>{{ runtimeNameOf(cosRuntime) || '未选择' }}</b>
-                </div>
-                <div class="ob-preview-meta">
-                  <span>模型</span>
-                  <b>{{ cosModel.trim() || 'runtime 默认' }}</b>
-                </div>
-                <div v-if="cos.info" class="ob-preview-meta">
-                  <span>状态</span>
-                  <b>{{ cosStarted ? '已启动' : cosStatusLabel }}</b>
-                </div>
-              </template>
-
-              <p class="ob-setup-meta ob-plate-note">
-                {{ step === 1 ? '下一步选择 CoS 的 Runtime 与模型。' : '完成设置后将进入房间。' }}
-              </p>
+              <p class="ob-setup-meta ob-plate-note" data-testid="setup-summary-next">{{ setupNextStep }}</p>
             </div>
           </aside>
         </section>
@@ -1796,6 +1822,25 @@ onBeforeUnmount(() => {
 
 .ob-plate-note {
   margin-top: var(--space-3);
+}
+
+.ob-refresh {
+  flex: 0 0 auto;
+}
+
+.ob-refresh:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.ob-refresh-icon--spin {
+  animation: ob-refresh-spin .7s linear infinite;
+}
+
+@keyframes ob-refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (max-width: 720px) {
