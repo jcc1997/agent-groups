@@ -1,0 +1,116 @@
+# p1-f8-three-leaders.yaml —— PRD 7.3 P1 F8「CoS 同时应付三位 Leader」。
+# 前面准备（三位 Leader、其中一位在团队房间、一个项目用于 Boss 翻页面）由 spec 通过 Boss API 建好；
+# 剧本只演：
+#   CoS 第 1 段：首次设置 kickoff，先向 Boss 打招呼；
+#   CoS 第 2 段：Boss 说「你先忙」，CoS 分别去三位 Leader 的房间找他们，然后忙 7 秒；
+#     忙的过程中三位 Leader 先后来信（小林在 thread 里回，小陈先收到 notice 再回）；
+#   CoS 第 3 段：忙完收到一条 notice 才被叫醒：用 notice_list 再看一次，读小周和小林两个房间，
+#     然后保持在工作里（等外面用 MCP 试"对方补了一句"的重叠），最后 no_reply。
+# 注意：CoS 的 come-back 回复（对方补了一句被退回、再发成功）由 spec 用 CoS 的真实 MCP token 驱动，
+# 因为 fake script 没有重试/判断分支；其余全部由剧本和真实 Hub 路径完成。
+
+CoS:
+  # 第 1 段：首次设置完成 kickoff，先开口。
+  - - room_say: 你好，我是小秘，有事随时说。
+
+  # 第 2 段：Boss 说「你先忙」。CoS 去三位 Leader 的房间找他们（site 仍是 CoS Chat），
+  # 然后忙 7 秒；这期间三位 Leader 先后来信。
+  - - agent_get: { agentId: xiao-zhou }
+      save: 小周资料
+    - agent_get: { agentId: xiao-lin }
+      save: 小林资料
+    - agent_get: { agentId: xiao-chen }
+      save: 小陈资料
+    - room_say:
+        roomId: $小周资料.roomId
+        messages:
+          - kind: text
+            content:
+              - 报一下进度
+      save: 问小周
+    - room_say:
+        roomId: $小林资料.roomId
+        messages:
+          - kind: text
+            content:
+              - Frame 写好了吗
+      save: 问小林
+    - room_say:
+        roomId: $小陈资料.roomId
+        messages:
+          - kind: text
+            content:
+              - 汇报一下
+      save: 问小陈
+    - wait: 7s
+    - no_reply: { reason: 忙完了，等空闲时再看未读 }
+
+  # 第 3 段：忙完收到一条 notice 后被叫醒。用 notice_list 再看一次，读两个房间，
+  # 保持在工作里等 spec 用 MCP 回小周（对方刚好补了一句），再结束。
+  - - notice_list: {}
+      save: 通知
+    - room_read: { roomId: $小周资料.roomId }
+      save: 读小周
+    - room_read: { roomId: $小林资料.roomId }
+      save: 读小林
+    - wait: 8s
+    - no_reply: { reason: 读过两个房间，还剩一个没读 }
+
+  # 第 4 段：过一会儿没读的小陈又发来一条，新的 notice 把 CoS 叫醒。
+  - - notice_list: {}
+      save: 通知2
+    - no_reply: { reason: 小陈又来一条，晚点再看 }
+
+小周:
+  # 第 1 段：收到 CoS 来问，先回一句；过一会儿对方回的时候刚好又补一句。
+  - - wait: 300ms
+    - room_say:
+        roomId: $小周资料.roomId
+        messages:
+          - kind: text
+            content:
+              - 进度正常
+      save: 小周回复
+    - wait: 12s
+    - room_say:
+        roomId: $小周资料.roomId
+        messages:
+          - kind: text
+            content:
+              - 刚才忘了说，测试也过了
+      save: 小周补充
+
+小林:
+  # 第 1 段：收到 CoS 来问，在 thread 里回，并且带上一个链接卡片（latest 只应是文字）。
+  - - wait: 800ms
+    - room_say:
+        roomId: $小林资料.roomId
+        reply_to: $问小林.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 格式定了吗
+              - type: link
+                url: /projects/p1
+      save: 小林回复
+
+小陈:
+  # 第 1 段：小陈在团队房间，先收到 CoS 的 notice；读完房间回一句；
+  # 过一会儿同一个房间又来一条。
+  - - room_read: { roomId: $小陈资料.roomId }
+      save: 小陈读
+    - room_say:
+        roomId: $小陈资料.roomId
+        messages:
+          - kind: text
+            content:
+              - 五家看完三家
+      save: 小陈回复
+    - wait: 24s
+    - room_say:
+        roomId: $小陈资料.roomId
+        messages:
+          - kind: text
+            content:
+              - 补充：三家都验收了
+      save: 小陈再来

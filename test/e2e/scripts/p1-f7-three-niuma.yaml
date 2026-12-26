@@ -1,0 +1,342 @@
+# p1-f7-three-niuma.yaml —— PRD 7.3 P1 F7「一位 Leader 同时带三位 Niuma」。
+# 前面准备（项目、issue 负责人）由 spec 通过 Boss API 建好；剧本只演对话：
+#   L1：Leader 在主对话连派三个 task，@ 阿牛 / 阿花 / 阿强，然后回到 Leader 房间；
+#   L2-L4：三人在各自 thread 里和 Leader 讨论（Leader 回完都回 Leader 房间）；
+#   阿牛说卡住了（此时 Leader 在 Leader 房间，仍被叫醒并读得到原因 / thread）；
+#   L5：Leader 回到团队房间解决，在阿牛 thread 里 @ 阿花 复核；
+#   阿花收到这一句和派活那条，读 thread 看到之前来回，回复复核；
+#   三个 Niuma 在各自 thread 发 Handback，Leader 逐个通过；
+#   L9：Leader 在主对话说一句大家都要知道的（不 @ 人 → 三位都收到）。
+# 第 3 位阿强从不进入阿牛 / 阿花的 thread，只收到自己的派活、回答和最后那句。
+
+小周:
+  # 第 1 段：Boss 在 Leader 房间说「开始派活」。派三个 task，@ 三位 Niuma，回 Leader 房间。
+  - - issue_list: { status: open }
+      save: 议题
+    - worker_spawn:
+        name: 阿牛
+        runtime: fake
+        projectId: $议题.issues.0.projectId
+        prompt: 负责本地存储和重启恢复，按 Brief 做完并交回。
+      save: 阿牛
+    - worker_spawn:
+        name: 阿花
+        runtime: fake
+        projectId: $议题.issues.0.projectId
+        prompt: 负责页面验收和状态提示，按 Brief 做完并交回。
+      save: 阿花
+    - worker_spawn:
+        name: 阿强
+        runtime: fake
+        projectId: $议题.issues.0.projectId
+        prompt: 负责接口联调，按 Brief 做完并交回。
+      save: 阿强
+    - task_create:
+        issueId: $议题.issues.0.id
+        title: 本地存储
+        completionCriteria: 本地存储、重启恢复和离线提示都做到，测试通过。
+        brief: 按项目 Playbook 写 Handback，逐条写做到没有和证据。
+        ownerAgentId: $阿牛.agent.id
+      save: 任务牛
+    - task_create:
+        issueId: $议题.issues.0.id
+        title: 页面验收
+        completionCriteria: 页面状态提示和复核都完成，测试通过。
+        brief: 按项目 Playbook 写 Handback，逐条写做到没有和证据。
+        ownerAgentId: $阿花.agent.id
+      save: 任务花
+    - task_create:
+        issueId: $议题.issues.0.id
+        title: 接口联调
+        completionCriteria: 接口联调和测试都完成。
+        brief: 按项目 Playbook 写 Handback，逐条写做到没有和证据。
+        ownerAgentId: $阿强.agent.id
+      save: 任务强
+    - room_say:
+        roomId: $阿牛.roomId
+        mentions: [$阿牛.agent.id]
+        messages:
+          - kind: text
+            content:
+              - "@阿牛 做「本地存储」这个 task，做完在 thread 里交回。"
+              - type: link
+                url: "/projects/$议题.issues.0.projectId/issues/$议题.issues.0.id#task-$任务牛.number"
+      save: 派活牛
+    - room_say:
+        roomId: $阿牛.roomId
+        mentions: [$阿花.agent.id]
+        messages:
+          - kind: text
+            content:
+              - "@阿花 做「页面验收」这个 task，做完在 thread 里交回。"
+              - type: link
+                url: "/projects/$议题.issues.0.projectId/issues/$议题.issues.0.id#task-$任务花.number"
+      save: 派活花
+    - room_say:
+        roomId: $阿牛.roomId
+        mentions: [$阿强.agent.id]
+        messages:
+          - kind: text
+            content:
+              - "@阿强 做「接口联调」这个 task，做完在 thread 里交回。"
+              - type: link
+                url: "/projects/$议题.issues.0.projectId/issues/$议题.issues.0.id#task-$任务强.number"
+      save: 派活强
+    - whoami: {}
+      save: 小周我
+    - room_enter: { roomId: $小周我.homeRoomId }
+
+  # 第 2 段：阿牛在 thread 里问格式。Leader 回答后回到 Leader 房间。
+  - - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $阿牛提问.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 先用 JSONL 按行追加，每条带 id 和时间。
+    - room_enter: { roomId: $小周我.homeRoomId }
+
+  # 第 3 段：阿花在 thread 里问卡片位置。Leader 回答后回到 Leader 房间。
+  - - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $阿花提问.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 卡片放底部，先做页面的状态提示。
+    - room_enter: { roomId: $小周我.homeRoomId }
+
+  # 第 4 段：阿强在 thread 里问字段名。Leader 回答后回到 Leader 房间。
+  - - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $阿强提问.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 接口先按本地存储来，字段用账目名。
+    - room_enter: { roomId: $小周我.homeRoomId }
+
+  # 第 5 段：阿牛说卡住了。此时 Leader 在 Leader 房间也被叫醒；
+  # 读得到原因和 thread，回到团队房间解决，并在阿牛 thread 里 @ 阿花 复核。
+  - - whoami: {}
+      save: 卡住时Leader
+    - room_read:
+        roomId: $阿牛.roomId
+        thread: $派活牛.messages.0.id
+      save: 卡住线程
+    - room_enter: { roomId: $阿牛.roomId }
+    - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $卡住消息.messages.0.id
+        mentions: [$阿花.agent.id]
+        messages:
+          - kind: text
+            content:
+              - 先 flush 再重建索引；@阿花 你复核一下存储写入。
+      save: 复核消息
+    - whoami: {}
+      save: 解决后Leader
+
+  # 第 6 段：阿牛发 Handback，Leader 通过。
+  - - wait: 1s
+    - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $交付牛.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 通过，本地存储做完了。
+              - type: decision
+                request: $交付牛.messages.0.id
+                approve: true
+
+  # 第 7 段：阿花复核回复，无需回复。
+  - - no_reply: { reason: 阿花复核通过，不需要再回复 }
+
+  # 第 8 段：阿花发 Handback，Leader 通过。
+  - - wait: 1s
+    - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $交付花.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 通过，页面验收做完了。
+              - type: decision
+                request: $交付花.messages.0.id
+                approve: true
+
+  # 第 9 段：阿强发 Handback，Leader 通过；随后在主对话说一句大家都要知道的。
+  - - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $交付强.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 通过，接口联调做完了。
+              - type: decision
+                request: $交付强.messages.0.id
+                approve: true
+    - wait: 2s
+    - room_say:
+        roomId: $阿牛.roomId
+        messages:
+          - kind: text
+            content:
+              - 三位都交回了，三个 task 都通过。大家按这个节奏继续。
+
+阿牛:
+  # 第 1 段：收到派活，在 thread 里问格式。
+  - - task_read: { taskId: $任务牛.id }
+    - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $派活牛.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 收到。本地存储的格式用 JSONL 可以吗？
+      save: 阿牛提问
+
+  # 第 2 段：Leader 回答。做了一会儿，在 thread 里说卡住了。
+  - - wait: 8s
+    - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $派活牛.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 卡住了：写进文件了，但重启后列表是空的，是不是要先写索引？
+      save: 卡住消息
+
+  # 第 3 段：Leader 回团队房间解决并 @ 阿花。阿牛发 Handback。
+  - - wait: 500ms
+    - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $派活牛.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 对照 Brief，本地存储、重启恢复和离线提示都做到了；测试通过。
+              - type: request
+                kind: handback
+                taskId: $任务牛.id
+                url: "/projects/$议题.issues.0.projectId/issues/$议题.issues.0.id#task-$任务牛.number"
+                body: 对照 Brief 逐条都做到了，证据已附。
+      save: 交付牛
+
+  # 第 4 段：Leader 通过 Handback。
+  - - no_reply: { reason: 收到通过，没有后续动作 }
+
+  # 第 5 段：阿花复核回复（同在阿牛 thread 里）。
+  - - no_reply: { reason: 阿花复核消息不需要回复 }
+
+  # 第 6 段：Leader 在主对话说大家都要知道的事。读一遍自己看得到的内容存档。
+  - - room_read:
+        roomId: $阿牛.roomId
+        afterSeq: 0
+        limit: 100
+      save: 阿牛可见
+    - no_reply: { reason: 收到大家都要知道的事 }
+
+阿花:
+  # 第 1 段：收到派活，在 thread 里问卡片位置。
+  - - wait: 3s
+    - task_read: { taskId: $任务花.id }
+    - room_say:
+        roomId: $阿花.roomId
+        reply_to: $派活花.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 收到，我先看页面。卡片要放底部吗？
+      save: 阿花提问
+
+  # 第 2 段：Leader 回答。
+  - - no_reply: { reason: 收到 Leader 回答 }
+
+  # 第 3 段：在阿牛 thread 里被 @。收到这一句和派活那条；
+  # 读 thread 能看到之前的来回，然后回复复核。
+  - - wait: 6s
+    - room_read:
+        roomId: $阿花.roomId
+        thread: $派活牛.messages.0.id
+      save: 阿花读牛线程
+    - room_say:
+        roomId: $阿花.roomId
+        reply_to: $复核消息.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 看过 thread 了，写入逻辑没问题，复核通过。
+      save: 复核回复
+
+  # 第 4 段：阿牛在 thread 里发 Handback（阿花是参与者）。
+  - - no_reply: { reason: 阿牛 Handback 不需要阿花回复 }
+
+  # 第 5 段：Leader 通过阿牛的 Handback。随后阿花在自己的 thread 发 Handback。
+  - - wait: 3s
+    - room_say:
+        roomId: $阿花.roomId
+        reply_to: $派活花.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 对照 Brief，页面状态提示和复核都完成了；测试通过。
+              - type: request
+                kind: handback
+                taskId: $任务花.id
+                url: "/projects/$议题.issues.0.projectId/issues/$议题.issues.0.id#task-$任务花.number"
+                body: 对照 Brief 逐条都做到了，证据已附。
+      save: 交付花
+
+  # 第 6 段：Leader 通过阿花的 Handback。
+  - - no_reply: { reason: 收到通过，没有后续动作 }
+
+  # 第 7 段：Leader 在主对话说大家都要知道的事。读一遍自己看得到的内容存档。
+  - - room_read:
+        roomId: $阿花.roomId
+        afterSeq: 0
+        limit: 100
+      save: 阿花可见
+    - no_reply: { reason: 收到大家都要知道的事 }
+
+阿强:
+  # 第 1 段：收到派活，在 thread 里问字段名；做很久后发 Handback。
+  - - wait: 6s
+    - task_read: { taskId: $任务强.id }
+    - room_say:
+        roomId: $阿强.roomId
+        reply_to: $派活强.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 收到，我开始做接口。字段用账目名吗？
+      save: 阿强提问
+    - wait: 24s
+    - room_say:
+        roomId: $阿强.roomId
+        reply_to: $派活强.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 对照 Brief，接口联调和测试都完成了。
+              - type: request
+                kind: handback
+                taskId: $任务强.id
+                url: "/projects/$议题.issues.0.projectId/issues/$议题.issues.0.id#task-$任务强.number"
+                body: 对照 Brief 逐条都做到了，证据已附。
+      save: 交付强
+
+  # 第 2 段：Leader 回答字段名。
+  - - no_reply: { reason: 收到 Leader 回答 }
+
+  # 第 3 段：Leader 通过阿强的 Handback。
+  - - no_reply: { reason: 收到通过，没有后续动作 }
+
+  # 第 4 段：Leader 在主对话说大家都要知道的事。读一遍自己看得到的内容存档。
+  - - room_read:
+        roomId: $阿强.roomId
+        afterSeq: 0
+        limit: 100
+      save: 阿强可见
+    - no_reply: { reason: 收到大家都要知道的事 }
