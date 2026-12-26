@@ -547,21 +547,28 @@ describe('CoSChat document dock linkage', () => {
     expect(layout.docked).toBe(true)
     expect(layout.docDocked).toBe(true)
     expect(layout.docInset).toBe(380)
+    const chatEl = () => wrapper.get('[data-testid="cos-chat"]')
+    expect(chatEl().classes()).toContain('is-docked')
+    expect(chatEl().attributes('data-cos-chat-docked')).toBe('true')
 
     await wrapper.get('[data-testid="cos-chat-collapse"]').trigger('click')
     await nextTick()
     expect(chat.open).toBe(false)
     expect(layout.docked).toBe(false)
     expect(layout.docDocked).toBe(false)
+    expect(chatEl().classes()).not.toContain('is-docked')
+    expect(chatEl().attributes('data-cos-chat-docked')).toBe('false')
 
     chat.setOpen(true)
     await nextTick()
     expect(layout.docked).toBe(true)
+    expect(chatEl().classes()).toContain('is-docked')
 
     await router!.push('/projects/p1/issues/issue-11')
     await flushPromises()
     expect(layout.docked).toBe(false)
     expect(layout.docInset).toBe(0)
+    expect(chatEl().classes()).not.toContain('is-docked')
 
     await router!.push('/projects/p1/docs/prd.board.jsonl')
     await flushPromises()

@@ -24,8 +24,14 @@ func staticTestFS() fstest.MapFS {
 func TestSPAHandlerServesIndexAndAssets(t *testing.T) {
 	handler := newSPAHandler(staticTestFS())
 
-	// Root and client-side routes fall back to index.html (no-store).
-	for _, path := range []string{"/", "/leaders/abc", "/projects/1/board/iss_1"} {
+	// Root and client-side routes fall back to index.html (no-store), including
+	// project document routes whose file path carries an extension.
+	for _, path := range []string{
+		"/", "/leaders/abc", "/projects/1/board/iss_1",
+		"/projects/proj_1/docs/prd.board.jsonl",
+		"/projects/proj_1/docs/notes.md",
+		"/projects/proj_1/docs/sub/%E7%99%BD%E6%9D%BF.board.jsonl",
+	} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -54,8 +60,12 @@ func TestSPAHandlerServesIndexAndAssets(t *testing.T) {
 		t.Fatalf("asset body = %q", body)
 	}
 
-	// Missing assets and API paths are 404, not index.html.
-	for _, path := range []string{"/assets/missing.js", "/api/v1/meta", "/api/v1/nope"} {
+	// Missing assets and API paths are 404, not index.html (and only project
+	// docs routes get the dotted-path fallback).
+	for _, path := range []string{
+		"/assets/missing.js", "/api/v1/meta", "/api/v1/nope",
+		"/projects/proj_1/issues/iss_1.json", "/projects/proj_1/docs-x/a.js",
+	} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec = httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)

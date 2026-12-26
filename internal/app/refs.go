@@ -8,6 +8,7 @@ import (
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/domain/whiteboard"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/platform/token"
 )
@@ -25,6 +26,7 @@ type referenceTarget struct {
 	ProjectID string `json:"projectId"`
 	AgentID   string `json:"agentId"`
 	Path      string `json:"path"`
+	NodeID    string `json:"nodeId"`
 	ID        string `json:"id"`
 	Label     string `json:"label"`
 }
@@ -195,8 +197,22 @@ func (a *App) resolveKnowledgeReference(ctx context.Context, q ports.Queries, ag
 			return shared.Reference{}, kerr
 		}
 	}
-	if _, err := a.docsStore().Read(ctx, root, path); err != nil {
+	raw, err := a.docsStore().Read(ctx, root, path)
+	if err != nil {
 		return shared.Reference{}, knowledgePathError(err, path)
+	}
+	// A whiteboard node anchor is optional; when given on a .board.jsonl path it
+	// must name an existing node so quote cards keep their exact position. Other
+	// knowledge documents keep the pre-existing behaviour (anchor ignored).
+	nodeID := strings.TrimSpace(in.NodeID)
+	if nodeID != "" && isProjectBoardPath(path) {
+		if !whiteboard.ValidNodeID(nodeID) {
+			return shared.Reference{}, shared.BadArg("data.ref.nodeId is invalid")
+		}
+		if _, ok := whiteboard.ParseBoard(raw).NodeByID(nodeID); !ok {
+			return shared.Reference{}, shared.NotFound("whiteboard node not found: " + nodeID)
+		}
+		ref.NodeID = nodeID
 	}
 	ref.Root = root.Kind
 	ref.Path = path

@@ -577,8 +577,10 @@ watch(
   <aside
     v-show="chatStore.open"
     class="cos-chat"
+    :class="{ 'is-docked': chatLayout.docDocked }"
     data-testid="cos-chat"
     data-cos-chat-state="open"
+    :data-cos-chat-docked="chatLayout.docDocked ? 'true' : 'false'"
     aria-label="CoS Chat：和 CoS 的对话"
   >
     <button
@@ -836,6 +838,13 @@ watch(
   box-shadow: var(--shadow);
   overflow: hidden;
   color: var(--ink);
+}
+/* Document pages reserve the right dock width on the page; dock the chat there
+   instead of centering it over the whiteboard / document content. */
+.cos-chat.is-docked {
+  left: auto;
+  right: var(--space-4, 16px);
+  transform: translateY(-50%);
 }
 .cos-chat-collapse {
   flex: 0 0 auto;
