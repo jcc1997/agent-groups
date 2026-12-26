@@ -36,7 +36,10 @@
                 | 长代码 | 已确认 | 阿牛 | 2026-12-26 | 需要滚动 | 正常 |
 
 阿牛:
-  - - room_read:
+  # 让 Leader 先完成回复，避免两人同时 room_say 时一方撞上正常的
+  # NOT_CAUGHT_UP 未追平门（阿牛随后的 room_read 会读到 Leader 的回复再发）。
+  - - wait: 1s
+    - room_read:
         afterSeq: 99
         limit: 1
       save: 根消息
