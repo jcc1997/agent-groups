@@ -41,6 +41,7 @@ import PageHeader from '../ui/PageHeader.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
 import ThreadPanel from '../ui/ThreadPanel.vue'
 import RoomActivityLine from '../room/RoomActivityLine.vue'
+import WorkingIndicator from '../room/WorkingIndicator.vue'
 import LeaderConfig from '../LeaderConfig.vue'
 import CreateLeaderDialog from './CreateLeaderDialog.vue'
 import DesktopLeaderIndex from './DesktopLeaderIndex.vue'
@@ -880,6 +881,7 @@ function roleOfMessage(message: LeaderMessage): string {
                   :leader-id="leader.id"
                   :on-navigate="props.onNavigate"
                 />
+                <WorkingIndicator v-if="currentRoomId && !threadOpen" :room-id="currentRoomId" />
               </div>
               <div v-if="hasLaterMessages" class="load-earlier-row load-later-row">
                 <button

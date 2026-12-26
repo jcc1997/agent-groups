@@ -799,4 +799,58 @@ describe('DesktopLeaderPage activity row wiring', () => {
     expect(replies[0]!.find('[data-testid="boss-authored-badge"]').exists()).toBe(true)
     expect(replies[1]!.find('[data-testid="boss-authored-badge"]').exists()).toBe(false)
   })
+
+  it('renders the transient working indicator in the main room timeline and clears it when work ends', async () => {
+    const busy = makeAgent({ status: 'busy', statusRaw: 'running' })
+    seedAgents([busy])
+    seedLeaderRoom('room-leader-1')
+    pageFetch({
+      agents: [busy],
+      rooms: [
+        makeRoom({
+          id: 'room-leader-1',
+          kind: 'leader',
+          agentId: 'leader-1',
+          members: ['boss', 'leader-1'],
+        }),
+      ],
+      messages: [],
+    })
+    const wrapper = mount(DesktopLeaderPage, {
+      attachTo: document.body,
+      props: {
+        route: { name: 'leader', leaderId: 'room-leader-1', room: 'direct' } as Route,
+        onNavigate: vi.fn(),
+      },
+    })
+    await waitFor(() => wrapper.find('[data-testid="chat-composer"]').exists())
+    expect(wrapper.find('[data-testid="working-indicator"]').exists()).toBe(false)
+
+    useWorkingStore().applyEvent({
+      agentId: 'leader-1',
+      agentName: '小周',
+      role: 'leader',
+      roomId: 'room-leader-1',
+      working: true,
+      reason: 'turn.started',
+    })
+    await nextTick()
+    const indicator = wrapper.get('[data-testid="working-indicator"]')
+    expect(indicator.attributes('data-room-id')).toBe('room-leader-1')
+    expect(indicator.attributes('data-count')).toBe('1')
+    const pill = indicator.get('[data-testid="working-agent"][data-agent-id="leader-1"]')
+    expect(pill.text()).toContain('小周')
+    expect(pill.text()).toContain('干活中')
+    expect(wrapper.get('.timeline').element.contains(indicator.element)).toBe(true)
+    expect(wrapper.findAll('.message-item').some((node) => node.text().includes('干活中'))).toBe(false)
+
+    useWorkingStore().applyEvent({
+      agentId: 'leader-1',
+      working: false,
+      roomId: 'room-leader-1',
+      reason: 'turn.finished',
+    })
+    await nextTick()
+    expect(wrapper.find('[data-testid="working-indicator"]').exists()).toBe(false)
+  })
 })
