@@ -182,7 +182,7 @@ func TestPlatformSkillsResyncPermission(t *testing.T) {
 	}
 }
 
-func TestPlatformSkillsResyncDefersRunningAgent(t *testing.T) {
+func TestPlatformSkillsResyncMarksRunningAgentForNextTurnRefresh(t *testing.T) {
 	e := newM7Env(t)
 	secID, _ := e.seedCoS()
 	leaderID, _ := e.createLeader("Busy Leader")
@@ -195,8 +195,29 @@ func TestPlatformSkillsResyncDefersRunningAgent(t *testing.T) {
 	if toolErr != nil {
 		t.Fatalf("resync: %v", toolErr)
 	}
-	if deferred := resyncIDs(t, out, "deferred"); !hasID(deferred, leaderID) {
-		t.Fatalf("deferred = %v, want running leader %s", deferred, leaderID)
+	// 8-T3: no Stop/Start/deferred-restart wait; live selected agents are
+	// listed for next-turn delivery refresh. Compatibility keys stay present.
+	if deferred := resyncIDs(t, out, "deferred"); len(deferred) != 0 {
+		t.Fatalf("deferred = %v, want [] (no restart wait)", deferred)
+	}
+	refresh := resyncIDs(t, out, "nextTurnRefresh")
+	if !hasID(refresh, leaderID) {
+		t.Fatalf("nextTurnRefresh = %v, want running leader %s", refresh, leaderID)
+	}
+	if _, ok := out["checked"]; !ok {
+		t.Fatalf("resync result missing checked: %v", out)
+	}
+	if _, ok := out["updated"]; !ok {
+		t.Fatalf("resync result missing updated: %v", out)
+	}
+	if _, ok := out["unchanged"]; !ok {
+		t.Fatalf("resync result missing unchanged: %v", out)
+	}
+	if _, ok := out["failed"]; !ok {
+		t.Fatalf("resync result missing failed: %v", out)
+	}
+	if _, ok := out["warnings"]; !ok {
+		t.Fatalf("resync result missing warnings: %v", out)
 	}
 	if ag, _, _ := e.store.GetAgent(e.ctx, leaderID); ag.Status != shared.AgentRunning {
 		t.Fatalf("running agent status changed to %q", ag.Status)

@@ -155,6 +155,12 @@ type App struct {
 	deliveryCancelMu  sync.Mutex
 	deliveryCancelled map[string]bool
 
+	// 8-T3 in-memory delivered instruction/skill version per agent (digest).
+	// Empty/absent = unknown (fresh Hub process or restart → at most one safe
+	// refresh resend on the next real delivery).
+	instructionVersionMu sync.Mutex
+	instructionVersions  map[string]string
+
 	nodeConnsMu sync.RWMutex
 	nodeConns   map[string]NodeConnection
 

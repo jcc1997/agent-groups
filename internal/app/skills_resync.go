@@ -20,21 +20,26 @@ import (
 // an external script to PATCH drifted live rows. This operation does it inside
 // the platform: compare each builtin's live body with the embedded one and,
 // only for drifted rows, run the existing platform-skill update+auto-publish
-// path (skill.publish semantics: idle agents hot reload, busy ones deferred,
-// stopped ones never auto-started, archived skipped).
+// path (skill.publish semantics: live selected agents get the latest
+// instructions/skills on their next delivery — no Stop/Start; stopped ones are
+// never auto-started; archived skipped).
 //
 // It is idempotent: when every body matches, no table is written (not even the
 // summary audit). A dry run never writes.
 
-// PlatformSkillsResyncResult is the MCP tool result shape.
+// PlatformSkillsResyncResult is the MCP tool result shape. Deferred is kept for
+// compatibility and stays empty (nothing waits for a restart anymore);
+// NextTurnRefresh lists sorted live selected agents that will receive the
+// updated content on their next delivery.
 type PlatformSkillsResyncResult struct {
-	DryRun    bool     `json:"dryRun"`
-	Checked   int      `json:"checked"`
-	Updated   []string `json:"updated"`
-	Unchanged []string `json:"unchanged"`
-	Deferred  []string `json:"deferred"`
-	Failed    []string `json:"failed"`
-	Warnings  []string `json:"warnings"`
+	DryRun          bool     `json:"dryRun"`
+	Checked         int      `json:"checked"`
+	Updated         []string `json:"updated"`
+	Unchanged       []string `json:"unchanged"`
+	Deferred        []string `json:"deferred"`
+	NextTurnRefresh []string `json:"nextTurnRefresh"`
+	Failed          []string `json:"failed"`
+	Warnings        []string `json:"warnings"`
 }
 
 // ResyncPlatformSkills compares the live platform skills with the embedded
@@ -42,14 +47,15 @@ type PlatformSkillsResyncResult struct {
 // change without writing.
 func (a *App) ResyncPlatformSkills(ctx context.Context, actorID string, dryRun bool) (PlatformSkillsResyncResult, error) {
 	res := PlatformSkillsResyncResult{
-		DryRun:    dryRun,
-		Updated:   []string{},
-		Unchanged: []string{},
-		Deferred:  []string{},
-		Failed:    []string{},
-		Warnings:  []string{},
+		DryRun:          dryRun,
+		Updated:         []string{},
+		Unchanged:       []string{},
+		Deferred:        []string{},
+		NextTurnRefresh: []string{},
+		Failed:          []string{},
+		Warnings:        []string{},
 	}
-	deferred := map[string]bool{}
+	nextTurnRefresh := map[string]bool{}
 
 	for _, id := range agents.BuiltinSkills {
 		res.Checked++
@@ -88,8 +94,8 @@ func (a *App) ResyncPlatformSkills(ctx context.Context, actorID string, dryRun b
 			continue
 		}
 		res.Updated = append(res.Updated, id)
-		for _, agentID := range publish.Deferred {
-			deferred[agentID] = true
+		for _, agentID := range publish.NextTurnRefresh {
+			nextTurnRefresh[agentID] = true
 		}
 		for _, f := range publish.Failed {
 			res.Warnings = append(res.Warnings, id+"/"+f.AgentID+": "+f.Warning)
@@ -97,18 +103,20 @@ func (a *App) ResyncPlatformSkills(ctx context.Context, actorID string, dryRun b
 		res.Warnings = append(res.Warnings, publish.Warnings...)
 	}
 
-	for id := range deferred {
-		res.Deferred = append(res.Deferred, id)
+	for id := range nextTurnRefresh {
+		res.NextTurnRefresh = append(res.NextTurnRefresh, id)
 	}
 	sort.Strings(res.Updated)
 	sort.Strings(res.Unchanged)
 	sort.Strings(res.Deferred)
+	sort.Strings(res.NextTurnRefresh)
 	sort.Strings(res.Failed)
 
 	if !dryRun && (len(res.Updated) > 0 || len(res.Failed) > 0) {
 		a.audit(ctx, a.store, actorID, "skill.resync", "platform-skills", map[string]any{
 			"checked": res.Checked, "updated": res.Updated, "unchanged": len(res.Unchanged),
-			"deferred": res.Deferred, "failed": res.Failed, "warnings": len(res.Warnings),
+			"deferred": res.Deferred, "nextTurnRefresh": res.NextTurnRefresh,
+			"failed": res.Failed, "warnings": len(res.Warnings),
 		})
 	}
 	return res, nil
@@ -116,7 +124,7 @@ func (a *App) ResyncPlatformSkills(ctx context.Context, actorID string, dryRun b
 
 // resyncPlatformSkillBody writes the canonical body through the existing
 // platform-skill path and returns the auto-publish audit detail so the caller
-// can report deferred agents.
+// can report next-turn-refresh agents.
 func (a *App) resyncPlatformSkillBody(ctx context.Context, actorID string, current shared.Skill, body string) (skillPublishAudit, error) {
 	now := nowString()
 	detail, _ := json.Marshal(map[string]any{

@@ -471,7 +471,7 @@ func TestT4ConcurrentRoomSayNoticeCoalescedNotDuplicated(t *testing.T) {
 		t.Fatalf("coalesced notice missing full unread count %d:\n%s", len(texts), push)
 	}
 	pullOut := t3bListNotice(t, e, secID)
-	if got := t3bNoticeToolText(t, pullOut); got != push {
+	if got := t3bNoticeToolText(t, pullOut); got != stripInstructionRefresh(push) {
 		t.Fatalf("notice_list pull != first push:\nlist:\n%s\npush:\n%s", got, push)
 	}
 	roomsOut := t3bNoticeRooms(t, pullOut)

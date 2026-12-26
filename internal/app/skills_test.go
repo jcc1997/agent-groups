@@ -270,15 +270,16 @@ func TestLeaderSkillDefaultsNoInheritanceAndSkipsMissing(t *testing.T) {
 
 func boolPtrTest(v bool) *bool { return &v }
 
-func TestNiumaSkillsHotReloadKeepsSession(t *testing.T) {
+func TestNiumaSkillsConfigPatchNoHotReloadKeepsSession(t *testing.T) {
 	env := newAppEnv(t)
 	leader1, _, _ := env.createLeader("leader-1")
 	ctx := context.Background()
 	niumaID, _, _ := env.spawnWorker(leader1, map[string]any{"name": "开发", "skills": []string{"do-task"}})
-	if got := env.rt.spawnCountFor(niumaID); got != 1 {
-		t.Fatalf("initial spawn count = %d", got)
-	}
-	// Simulate an existing runtime session that the reload must preserve.
+	baseSpawns := env.rt.spawnCountFor(niumaID)
+	baseStops := env.rt.stopsFor(niumaID)
+	oldSpec := env.rt.spawns[niumaID]
+	// Simulate an existing runtime session/status that the config patch must
+	// preserve without restarting.
 	if err := env.store.UpdateAgentStatus(ctx, niumaID, shared.AgentIdle, "sess-hot", nowString()); err != nil {
 		t.Fatalf("set session: %v", err)
 	}
@@ -290,21 +291,28 @@ func TestNiumaSkillsHotReloadKeepsSession(t *testing.T) {
 		t.Fatalf("worker_config skills: %v", toolErr)
 	}
 	result := updated.(map[string]any)
-	if result["hotReloaded"] != true {
-		t.Fatalf("worker_config hotReloaded = %v (want true); warning=%v", result["hotReloaded"], result["warning"])
+	if result["hotReloaded"] == true {
+		t.Fatalf("worker_config hotReloaded = true; no Stop→Start should run")
 	}
-	if got := env.rt.spawnCountFor(niumaID); got != 2 {
-		t.Fatalf("spawn count after hot reload = %d, want 2 (stop+start)", got)
+	if got := env.rt.spawnCountFor(niumaID); got != baseSpawns {
+		t.Fatalf("spawn count after config patch = %d, want %d (no hot reload)", got, baseSpawns)
+	}
+	if got := env.rt.stopsFor(niumaID); got != baseStops {
+		t.Fatalf("runtime stops after config patch = %d, want %d", got, baseStops)
 	}
 	spec := env.rt.spawns[niumaID]
-	if len(spec.Skills) != 1 || spec.Skills[0].ID != "advance-issue" || spec.Skills[0].Content == "" {
-		t.Fatalf("hot-reloaded spec skills = %+v", spec.Skills)
-	}
-	if spec.SessionID != "sess-hot" {
-		t.Fatalf("hot reload lost session: %q", spec.SessionID)
+	if spec.SkillMode != oldSpec.SkillMode || len(spec.Skills) != len(oldSpec.Skills) ||
+		spec.Skills[0].ID != "do-task" || spec.Skills[0].Content != oldSpec.Skills[0].Content {
+		t.Fatalf("running spec skills changed without restart: %+v", spec.Skills)
 	}
 	if got := env.agent(niumaID).Status; got != shared.AgentIdle {
-		t.Fatalf("niuma status after hot reload = %v", got)
+		t.Fatalf("niuma status after config patch = %v", got)
+	}
+	if got := env.agent(niumaID).SessionID; got != "sess-hot" {
+		t.Fatalf("config patch changed session: %q", got)
+	}
+	if effSk, ok := effectiveSkillForTest(t, env, niumaID, "advance-issue"); !ok || effSk.Content == "" {
+		t.Fatalf("effective niuma skill after config patch = %+v ok=%v", effSk, ok)
 	}
 
 	// Disabled selection via worker_config is rejected and does not reload.
@@ -316,11 +324,11 @@ func TestNiumaSkillsHotReloadKeepsSession(t *testing.T) {
 	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
 		t.Fatalf("disabled worker skill: want BAD_ARG, got %v", toolErr)
 	}
-	if got := env.rt.spawnCountFor(niumaID); got != 2 {
-		t.Fatalf("rejected config must not reload (spawns=%d)", got)
+	if got := env.rt.spawnCountFor(niumaID); got != baseSpawns {
+		t.Fatalf("rejected config reloaded niuma (spawns=%d)", got)
 	}
 
-	// Leaders are not hot reloaded (next start only), even though the API accepts skills.
+	// Leaders accept skills config without any hot reload either.
 	detail, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"skills":["write-frame"]}`))
 	if err != nil {
 		t.Fatalf("leader skills patch: %v", err)

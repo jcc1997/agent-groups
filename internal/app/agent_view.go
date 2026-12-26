@@ -395,6 +395,9 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	skillsJSON, _ := json.Marshal(skillIDs)
 	skillMode := effectiveSkillMode(eff, agent)
 	finalPrompt := agents.FinalInstructionsFor(eff, skillMode)
+	// 8-T3: digest of the effective instructions/skills injected by this
+	// Spawn, seeded as delivered after a successful Start.
+	instructionDigest := instructionRefreshOf(eff).Digest
 	gitName, gitEmail := agentGitIdentity(agent)
 	env := map[string]string{
 		"GIT_AUTHOR_NAME":        gitName,
@@ -440,15 +443,16 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		WorktreePath: "",
 		Branch:       "",
 		// B1 identity/team + resolved prompt (runtime injects; A+B contract).
-		Role:         agent.Role,
-		LeaderID:     agent.LeaderID,
-		RoleTemplate: eff.RoleTemplate,
-		ProjectID:    eff.DefaultProjectID,
-		MaxNiuma:     maxNiumaOrZero(agent.Role, eff.MaxNiuma),
-		SystemPrompt: finalPrompt,
-		Skills:       skills,
-		SkillMode:    string(skillMode),
-		Guidance:     agents.CommonPrompt(),
+		Role:              agent.Role,
+		LeaderID:          agent.LeaderID,
+		RoleTemplate:      eff.RoleTemplate,
+		ProjectID:         eff.DefaultProjectID,
+		MaxNiuma:          maxNiumaOrZero(agent.Role, eff.MaxNiuma),
+		SystemPrompt:      finalPrompt,
+		Skills:            skills,
+		SkillMode:         string(skillMode),
+		Guidance:          agents.CommonPrompt(),
+		InstructionDigest: instructionDigest,
 	}
 	return spec, nil
 }

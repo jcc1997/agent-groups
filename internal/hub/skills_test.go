@@ -89,7 +89,7 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 		t.Fatalf("unknown skill selection = %d, want 400", status)
 	}
 
-	// Niuma skills: worker create + PATCH config hot reload.
+	// Niuma skills: worker create + PATCH config saves only (no Stop→Start).
 	status, body = env.do(http.MethodPost, "/api/v1/leaders/"+leaderID+"/workers", env.boss, map[string]any{
 		"name": "开发", "runtime": "fake", "skills": []string{"do-task"},
 	})
@@ -105,10 +105,13 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 		t.Fatalf("patch niuma skills = %d %v", status, body)
 	}
 	patched := body["data"].(map[string]any)
-	if patched["hotReloaded"] != true {
-		t.Fatalf("niuma hotReloaded = %v warning=%v", patched["hotReloaded"], patched["warning"])
+	if patched["hotReloaded"] == true {
+		t.Fatalf("niuma patch hotReloaded = true; no Stop→Start should run")
 	}
-	// Leaders are not hot reloaded.
+	if warn, _ := patched["warning"].(string); warn != "" {
+		t.Fatalf("niuma patch warning = %q, want none", warn)
+	}
+	// Leaders are not hot reloaded either.
 	status, body = env.do(http.MethodPatch, "/api/v1/agents/"+leaderID+"/config", env.boss, map[string]any{
 		"skills": []string{"write-frame"},
 	})

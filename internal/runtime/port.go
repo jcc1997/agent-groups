@@ -161,6 +161,11 @@ type AgentSpec struct {
 	Skills       []Skill // resolved skills; Content may be empty (id/title only)
 	SkillMode    string  // native: materialize for runtime discovery; prompt: folded by app
 	Guidance     string  // initial per-task/team guidance, injected as its own section
+	// InstructionDigest is the Hub-computed fingerprint of the effective
+	// instructions/skills actually injected by this Spawn (additive,
+	// non-serialized; adapters do not consume it). The Hub records it after a
+	// successful Start so the first delivery does not repeat the refresh block.
+	InstructionDigest string `json:"-"`
 	// TurnTimeoutMs / FollowupQueueMax optionally override per-runtime defaults.
 	TurnTimeoutMs    int
 	FollowupQueueMax int

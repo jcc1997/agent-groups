@@ -203,7 +203,7 @@ func TestT3bF8CoSBusyThreeLeaderRoomsNoticeWalkthrough(t *testing.T) {
 
 	// Pull is byte-for-byte the same text as the push.
 	out := t3bListNotice(t, e, secID)
-	if got := t3bNoticeToolText(t, out); got != push {
+	if got := t3bNoticeToolText(t, out); got != stripInstructionRefresh(push) {
 		t.Fatalf("notice_list text != push text:\nlist:\n%s\npush:\n%s", got, push)
 	}
 	rooms := t3bNoticeRooms(t, out)
@@ -240,7 +240,7 @@ func TestT3bF8CoSBusyThreeLeaderRoomsNoticeWalkthrough(t *testing.T) {
 		t.Fatalf("second notice push = \n%s", push2)
 	}
 	out = t3bListNotice(t, e, secID)
-	if got := t3bNoticeToolText(t, out); got != push2 {
+	if got := t3bNoticeToolText(t, out); got != stripInstructionRefresh(push2) {
 		t.Fatalf("second notice_list != push:\n%s\n---\n%s", got, push2)
 	}
 
@@ -761,8 +761,9 @@ func TestT3bNoticeTransportFailureReplayResendsSnapshot(t *testing.T) {
 	}
 	wantText := "unread - 1\n- Leader (1): room wait…\nsystem - 1\n- system waiting"
 	sends := env.rt.sendsFor(secID)
-	if len(sends) != 1 || sends[0].text != wantText {
-		t.Fatalf("recovered notice sends = %+v, want exactly %q", sends, wantText)
+	if len(sends) != 1 || stripInstructionRefresh(sends[0].text) != wantText ||
+		instructionRefreshMarkerCount(sends[0].text) != 1 {
+		t.Fatalf("recovered notice sends = %+v, want exactly %q + one instruction refresh", sends, wantText)
 	}
 	if pending, err := env.store.PendingNotices(ctx, secID); err != nil || len(pending) != 0 {
 		t.Fatalf("pending notices after replay = %d err=%v, want 0", len(pending), err)
@@ -828,12 +829,19 @@ func TestT3bNoticeAbandonedWaitsForExternalTrigger(t *testing.T) {
 	env.rt.events <- runtime.Event{Type: runtime.EventStatus, AgentID: secID, Status: shared.AgentIdle}
 	wantText := "unread - 1\n- Leader (1): room aban…\nsystem - 1\n- system abandoned"
 	waitUntil(t, "notice push after external trigger", func() bool {
+		matched := false
 		for _, s := range env.rt.sendsFor(secID) {
-			if s.text == wantText {
-				return true
+			if stripInstructionRefresh(s.text) == wantText {
+				matched = true
+				break
 			}
 		}
-		return false
+		if !matched {
+			return false
+		}
+		pending, err := env.store.PendingNotices(ctx, secID)
+		cur, _ := env.store.CursorGet(ctx, secID, noticeScope(roomID))
+		return err == nil && len(pending) == 0 && cur == 1
 	})
 	if pending, err := env.store.PendingNotices(ctx, secID); err != nil || len(pending) != 0 {
 		t.Fatalf("pending notices after external push = %d err=%v, want 0", len(pending), err)
@@ -894,12 +902,19 @@ func TestT3bNoticeTerminalErrorAttemptsOncePerExternalTrigger(t *testing.T) {
 	env.rt.events <- runtime.Event{Type: runtime.EventStatus, AgentID: secID, Status: shared.AgentIdle}
 	wantText := "unread - 1\n- Leader (1): room term…\nsystem - 1\n- system terminal"
 	waitUntil(t, "notice push after terminal recovery", func() bool {
+		matched := false
 		for _, s := range env.rt.sendsFor(secID) {
-			if s.text == wantText {
-				return true
+			if stripInstructionRefresh(s.text) == wantText {
+				matched = true
+				break
 			}
 		}
-		return false
+		if !matched {
+			return false
+		}
+		pending, err := env.store.PendingNotices(ctx, secID)
+		cur, _ := env.store.CursorGet(ctx, secID, noticeScope(roomID))
+		return err == nil && len(pending) == 0 && cur == 1
 	})
 	if pending, err := env.store.PendingNotices(ctx, secID); err != nil || len(pending) != 0 {
 		t.Fatalf("pending notices after recovery = %d err=%v, want 0", len(pending), err)
@@ -980,7 +995,7 @@ func TestT3bBusyNoticeCheckDoesNotRequeue(t *testing.T) {
 	// The idle transition still triggers the push exactly once.
 	e.rt.events <- runtime.Event{Type: runtime.EventStatus, AgentID: secID, Status: shared.AgentIdle}
 	push := t3bWaitNoticePush(t, e, secID, 1)
-	if push != "unread - 1\n- Leader (1): busy unre…" {
+	if stripInstructionRefresh(push) != "unread - 1\n- Leader (1): busy unre…" {
 		t.Fatalf("idle-triggered push = %q", push)
 	}
 	time.Sleep(70 * time.Millisecond)
