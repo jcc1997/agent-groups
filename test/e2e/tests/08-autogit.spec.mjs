@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
-import { apiFetch, createLeaderApi, hubState, mcpTool, uid } from '../helpers.mjs';
+import { apiFetch, createIssueApi, createLeaderApi, createProjectApi, hubState, mcpTool, uid } from '../helpers.mjs';
 
 const gitOut = (dataDir, args) => {
   try {
@@ -24,12 +24,12 @@ const gitOut = (dataDir, args) => {
 test('E8 auto-git commits knowledge + board writes and ignores runtime agents dir and DB', async () => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E8 自动git') });
-  const project = await mcpTool(hub, leader.token, 'project_create', { name: uid('E8 GIT') });
-  const issue = await mcpTool(hub, leader.token, 'issue_create', {
-    projectId: project.id,
+  const project = await createProjectApi(hub, uid('E8 GIT'));
+  const issue = await createIssueApi(hub, project.id, {
     title: uid('E8 自动git issue'),
     goal: '验证自动提交',
-    acceptance: '文件入 git',
+    frame: '文件入 git',
+    ownerAgentId: leader.agentId,
   });
 
   const marker = `auto-git-${Date.now()}`;

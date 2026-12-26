@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
-import { apiFetch, createLeaderApi, hubState, mcpTool, uid, waitUntilApi } from '../helpers.mjs';
+import { apiFetch, createIssueApi, createLeaderApi, createProjectApi, hubState, listMessagesApi, mcpTool, uid, waitUntilApi } from '../helpers.mjs';
 
 // MCP tool results over the D3 §2.2 inline cap (1KB / 100 lines) are
 // materialized into the agent tmp dir as {truncated,tmpDir,file,...}. Read the
@@ -15,9 +15,8 @@ function unwrapToolResult(result) {
 
 // B8/T2 (Stage 4): leader spawns a niuma team over MCP; one shared office
 // room per leader (all niuma co-located, boss/cos never members); office
-// delivery works both ways; the boss cannot read the office; acceptance
-// approval stops the real team and accepts the issue.
-test('T2 niuma shared-office lifecycle, office isolation and acceptance stops the team', async () => {
+// delivery works both ways; the boss cannot read the office; Final Rollup approval accepts the issue.
+test('T2 niuma shared-office lifecycle, office isolation and Final Rollup accepts the issue', async () => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('T2 团队') });
 
@@ -80,40 +79,36 @@ test('T2 niuma shared-office lifecycle, office isolation and acceptance stops th
     );
   }, { timeout: 25_000, message: 'leader task + niuma reply in the shared office' });
 
-  // acceptance flow: project/issue -> acceptance_submit -> boss approves.
-  const project = await mcpTool(hub, leader.token, 'project_create', { name: uid('T2 团队项目') });
-  const issue = await mcpTool(hub, leader.token, 'issue_create', {
-    projectId: project.id,
+  // Final Rollup flow: project/issue -> leader final_rollup request -> Boss approves.
+  const project = await createProjectApi(hub, uid('T2 团队项目'));
+  const issue = await createIssueApi(hub, project.id, {
     title: uid('T2 团队 issue'),
     goal: 'g',
-    acceptance: 'a',
+    frame: 'f',
+    ownerAgentId: leader.agentId,
   });
-  const submitted = await mcpTool(hub, leader.token, 'acceptance_submit', {
-    issueId: issue.id,
-    summary: '团队完成',
-    howVerified: 'go test 绿',
-    evidence: ['commit:abc'],
-    knownLimits: '无',
+  await mcpTool(hub, leader.token, 'room_enter', { roomId: leader.roomId });
+  await mcpTool(hub, leader.token, 'room_say', {
+    roomId: leader.roomId,
+    messages: [
+      {
+        kind: 'text',
+        content: [{ type: 'request', kind: 'final_rollup', body: '团队完成', issueIds: [issue.id] }],
+      },
+    ],
   });
-  expect(submitted.roomId).toBeTruthy();
-  expect(submitted.messageId).toBeTruthy();
-  const decision = await apiFetch(hub, `/api/v1/rooms/${submitted.roomId}/messages`, {
+  const pending = await waitUntilApi(async () => {
+    const list = await listMessagesApi(hub, leader.roomId);
+    return list.find((m) => m.requests?.some((r) => r.status === 'pending')) || null;
+  }, { timeout: 15_000, message: 'leader final_rollup request pending' });
+  const decision = await apiFetch(hub, `/api/v1/rooms/${leader.roomId}/messages`, {
     method: 'POST',
     body: JSON.stringify({
-      kind: 'decision',
-      data: { refMessageId: submitted.messageId, decision: 'approved', note: '通过' },
+      kind: 'text',
+      content: [{ type: 'decision', request: pending.id, approve: true }, '通过'],
     }),
   });
   expect(decision.status).toBe(200);
-
-  // niuma stopped (acceptance-approved stops the team), issue accepted.
-  await waitUntilApi(async () => {
-    const list = await apiFetch(hub, '/api/v1/agents?role=niuma');
-    const all = list.body.data.agents || [];
-    const w1 = all.find((a) => a.id === niuma.agentId);
-    const w2 = all.find((a) => a.id === niuma2.agentId);
-    return w1?.status === 'stopped' && w2?.status === 'stopped';
-  }, { timeout: 25_000, message: 'acceptance approved stops the team' });
 
   const req = await apiFetch(hub, `/api/v1/issues/${issue.id}`);
   expect(req.status).toBe(200);

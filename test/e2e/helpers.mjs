@@ -97,7 +97,7 @@ export async function openShell(page, options = {}) {
   // (single spec file) bootstrap the singleton CoS + onboarding via the
   // real API, exactly like an operator finishing first-run setup.
   if (options.ensureBase !== false) await ensureOnboardingCompleted(hub);
-  await openApp(page, { ...options, hub, path: options.path || '/leaders' });
+  await openApp(page, { ...options, hub, path: options.path || '/rooms' });
   await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
   return hub;
 }
@@ -411,6 +411,17 @@ export async function createProjectApi(hub, name, description = '') {
   return project;
 }
 
+/** Creates an issue as boss (POST /api/v1/projects/{id}/issues). */
+export async function createIssueApi(hub, projectId, input) {
+  const data = await apiOK(hub, `/api/v1/projects/${encodeURIComponent(projectId)}/issues`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  const issue = data.issue || data;
+  if (!issue?.id) throw new Error(`create issue response missing issue: ${JSON.stringify(data)}`);
+  return issue;
+}
+
 /** Lists agents (boss API) with optional query string, e.g. `?role=niuma`. */
 export async function listAgentsApi(hub, query = '') {
   const data = await apiOK(hub, `/api/v1/agents${query}`);
@@ -441,17 +452,7 @@ export async function listMessagesApi(hub, roomId, query = '?afterSeq=0&limit=20
   return data.messages || [];
 }
 
-export async function listMeetingsApi(hub, status = '') {
-  const data = await apiOK(hub, `/api/v1/meetings${status ? `?status=${encodeURIComponent(status)}` : ''}`);
-  if (Array.isArray(data)) return data;
-  return data.meetings || [];
-}
-
-export async function getMeetingApi(hub, meetingId) {
-  return apiOK(hub, `/api/v1/meetings/${encodeURIComponent(meetingId)}`);
-}
-
-/** Boss posts a message (kind text, or decision) through the boss HTTP API. */
+/** Boss posts a message (content array with optional text/decision parts) through the boss HTTP API. */
 export async function postBossMessage(hub, roomId, payload) {
   let body;
   if (typeof payload === 'string') {
@@ -467,11 +468,11 @@ export async function postBossMessage(hub, roomId, payload) {
   return data.message || data;
 }
 
-export async function postBossDecision(hub, roomId, refMessageId, decision, note = '') {
-  return postBossMessage(hub, roomId, {
-    kind: 'decision',
-    data: { refMessageId, decision, ...(note ? { note } : {}) },
-  });
+/** Boss decides a request message (new content-part flow) through the boss HTTP API. */
+export async function postBossDecision(hub, roomId, requestMessageId, approve, text = '') {
+  const content = [{ type: 'decision', request: requestMessageId, approve: Boolean(approve) }];
+  if (text) content.push(text);
+  return postBossMessage(hub, roomId, { kind: 'text', content });
 }
 
 /** Boss closes a room through POST /api/v1/rooms/{id}/close. */

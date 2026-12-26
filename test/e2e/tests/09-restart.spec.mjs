@@ -97,15 +97,16 @@ test('E9 hub restarts on the same data dir with the current schema, data intact 
     return Array.isArray(list) && list.some((n) => n.status === 'online');
   }, { timeout: 20_000, message: 'local node reconnects after restart' });
 
-  // All four nav entries still work on the restarted hub (real embedded SPA).
-  await openShell(page, { hub });
-  for (const id of ['leaders', 'meetings', 'projects', 'settings']) {
+  // All three current nav entries still work on the restarted hub (real
+  // embedded SPA); the removed /meetings address shows the not-found page.
+  await openShell(page, { hub, path: '/rooms' });
+  for (const id of ['leaders', 'projects', 'settings']) {
     await expect(page.getByTestId(`nav-${id}`)).toBeVisible();
   }
 
-  await page.getByTestId('nav-meetings').click();
+  await openShell(page, { hub, path: '/meetings' });
   await expect(page).toHaveURL(/\/meetings$/);
-  await expect(page.getByTestId('meetings-page')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('not-found-page')).toBeVisible({ timeout: 15_000 });
 
   await page.getByTestId('nav-projects').click();
   await expect(page).toHaveURL(/\/projects$/);
@@ -116,7 +117,7 @@ test('E9 hub restarts on the same data dir with the current schema, data intact 
   await expect(page.getByTestId('settings-panel')).toBeVisible({ timeout: 15_000 });
 
   await page.getByTestId('nav-leaders').click();
-  await expect(page).toHaveURL(/\/leaders$/);
+  await expect(page).toHaveURL(/\/rooms$/);
   await expect(page.getByTestId('leader-index')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator(`[data-testid="leader-row"][data-agent-id="${leaderId}"]`)).toBeVisible();
 

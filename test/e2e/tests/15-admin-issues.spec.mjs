@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { apiFetch, createLeaderApi, go, hubState, mcpTool, openShell, uid } from '../helpers.mjs';
+import { apiFetch, createIssueApi, createLeaderApi, createProjectApi, go, hubState, listMessagesApi, mcpTool, openShell, uid, waitUntilApi } from '../helpers.mjs';
 
 const issueStatus = async (hub, issueId) => {
   const res = await apiFetch(hub, `/api/v1/issues/${issueId}`);
@@ -14,17 +14,17 @@ const issueStatus = async (hub, issueId) => {
 test('T4-ADMIN issue cancel/reopen UI + board view + config rollback + FTS incremental', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('T4 管理') });
-  const project = await mcpTool(hub, leader.token, 'project_create', { name: uid('T4 管理项目') });
-  const reqA = await mcpTool(hub, leader.token, 'issue_create', {
-    projectId: project.id,
+  const project = await createProjectApi(hub, uid('T4 管理项目'));
+  const reqA = await createIssueApi(hub, project.id, {
     title: uid('E2E 取消 issue'),
     goal: 'g',
+    ownerAgentId: leader.agentId,
   });
-  const reqB = await mcpTool(hub, leader.token, 'issue_create', {
-    projectId: project.id,
+  const reqB = await createIssueApi(hub, project.id, {
     title: uid('E2E 重开 issue'),
     goal: 'g',
-    acceptance: 'a',
+    frame: 'a',
+    ownerAgentId: leader.agentId,
   });
 
   // A board block lives in the new path and is visible in the read-only board
@@ -59,18 +59,25 @@ test('T4-ADMIN issue cancel/reopen UI + board view + config rollback + FTS incre
     .poll(async () => (await issueStatus(hub, reqA.id)).status, { timeout: 20_000 })
     .toBe('cancelled');
 
-  // N14 reopen through the UI after an accepted acceptance round.
-  const submitted = await mcpTool(hub, leader.token, 'acceptance_submit', {
-    issueId: reqB.id,
-    summary: 's',
-    howVerified: 'v',
-    evidence: ['commit:1'],
+  // N14 reopen through the UI after an accepted Final Rollup.
+  await mcpTool(hub, leader.token, 'room_say', {
+    roomId: leader.roomId,
+    messages: [
+      {
+        kind: 'text',
+        content: [{ type: 'request', kind: 'final_rollup', body: 's', issueIds: [reqB.id] }],
+      },
+    ],
   });
-  const decision = await apiFetch(hub, `/api/v1/rooms/${submitted.roomId}/messages`, {
+  const pending = await waitUntilApi(async () => {
+    const list = await listMessagesApi(hub, leader.roomId);
+    return list.find((m) => m.requests?.some((r) => r.status === 'pending')) || null;
+  }, { timeout: 15_000, message: 'final_rollup request pending' });
+  const decision = await apiFetch(hub, `/api/v1/rooms/${leader.roomId}/messages`, {
     method: 'POST',
     body: JSON.stringify({
-      kind: 'decision',
-      data: { refMessageId: submitted.messageId, decision: 'approved' },
+      kind: 'text',
+      content: [{ type: 'decision', request: pending.id, approve: true }],
     }),
   });
   expect(decision.status).toBe(200);
@@ -88,7 +95,7 @@ test('T4-ADMIN issue cancel/reopen UI + board view + config rollback + FTS incre
       const req = await issueStatus(hub, reqB.id);
       return `${req.status}:${req.acceptanceRound}`;
     }, { timeout: 20_000 })
-    .toBe('open:2');
+    .toBe('open:1');
 
   // N16 config audits + rollback (boss API).
   const patch = (prompt) =>
