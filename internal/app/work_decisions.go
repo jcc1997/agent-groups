@@ -134,51 +134,67 @@ func dedupeIssueIDs(raw []string) []string {
 	return out
 }
 
-func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
-	if !dec.Approve {
-		for _, issueID := range dedupeIssueIDs(req.IssueIDs) {
-			issue, found, err := q.GetIssue(ctx, issueID)
-			if err != nil || !found {
-				continue
-			}
-			stageDecisionEvent(ctx, "issue.updated", map[string]any{
-				"projectId": issue.ProjectID, "issueId": issue.ID, "action": "decision-rejected",
-			})
-		}
-		return shared.RequestResult{}, nil
-	}
+// validateFinalRollupRequestTargets applies the approval-time target rules for
+// one final_rollup request against current data: the request author must still
+// be a leader, the deduped issueIds must be non-empty, every issue must exist,
+// belong to one project and be owned by the author, and must not be cancelled,
+// archived or already completed. It is shared by approval and read-model
+// projection so pendingRequest/awaitingCoS never expose a request whose
+// approval would fail for target/author reasons.
+func (a *App) validateFinalRollupRequestTargets(ctx context.Context, q ports.Queries, reqMsg shared.Message, rawIssueIDs []string) ([]shared.Issue, error) {
 	if err := workDecisionAuthorRole(ctx, q, reqMsg, shared.RoleLeader); err != nil {
-		return shared.RequestResult{}, err
+		return nil, err
 	}
-	issueIDs := dedupeIssueIDs(req.IssueIDs)
+	issueIDs := dedupeIssueIDs(rawIssueIDs)
 	if len(issueIDs) == 0 {
-		return shared.RequestResult{}, shared.BadArg("final_rollup request requires issueIds")
+		return nil, shared.BadArg("final_rollup request requires issueIds")
 	}
 	issues := make([]shared.Issue, 0, len(issueIDs))
 	projectID := ""
 	for _, issueID := range issueIDs {
 		issue, found, err := q.GetIssue(ctx, issueID)
 		if err != nil {
-			return shared.RequestResult{}, workDecisionQueryErr(err)
+			return nil, workDecisionQueryErr(err)
 		}
 		if !found {
-			return shared.RequestResult{}, shared.NotFound("issue not found: " + issueID)
+			return nil, shared.NotFound("issue not found: " + issueID)
 		}
 		if projectID == "" {
 			projectID = issue.ProjectID
 		} else if issue.ProjectID != projectID {
-			return shared.RequestResult{}, shared.BadArg("final_rollup issues must all belong to the same project")
+			return nil, shared.BadArg("final_rollup issues must all belong to the same project")
 		}
 		if strings.TrimSpace(issue.OwnerAgentID) != strings.TrimSpace(reqMsg.AuthorID) {
-			return shared.RequestResult{}, shared.BadArg("final_rollup issues must be owned by the request author: " + issueID)
+			return nil, shared.BadArg("final_rollup issues must be owned by the request author: " + issueID)
 		}
 		if issue.Status == shared.IssueCancelled || strings.TrimSpace(issue.ArchivedAt) != "" {
-			return shared.RequestResult{}, shared.Conflict("issue is cancelled or archived: " + issueID)
+			return nil, shared.Conflict("issue is cancelled or archived: " + issueID)
 		}
 		if issue.Status == shared.IssueAccepted || issue.Status == shared.IssueClosed {
-			return shared.RequestResult{}, shared.Conflict("issue is already completed: " + issueID)
+			return nil, shared.Conflict("issue is already completed: " + issueID)
 		}
 		issues = append(issues, issue)
+	}
+	return issues, nil
+}
+
+func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+	if !dec.Approve {
+		// Rejection is always allowed, but only targets that pass the same
+		// validation as approval can have been projected as pending; notify
+		// just those issues and stay silent for invalid/foreign targets.
+		if issues, verr := a.validateFinalRollupRequestTargets(ctx, q, reqMsg, req.IssueIDs); verr == nil {
+			for _, issue := range issues {
+				stageDecisionEvent(ctx, "issue.updated", map[string]any{
+					"projectId": issue.ProjectID, "issueId": issue.ID, "action": "decision-rejected",
+				})
+			}
+		}
+		return shared.RequestResult{}, nil
+	}
+	issues, verr := a.validateFinalRollupRequestTargets(ctx, q, reqMsg, req.IssueIDs)
+	if verr != nil {
+		return shared.RequestResult{}, verr
 	}
 
 	label := "issue 已完成"

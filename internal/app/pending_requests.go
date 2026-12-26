@@ -147,7 +147,22 @@ func (a *App) pendingRequestSnapshot(ctx context.Context, q ports.Queries) (pend
 				}
 				switch req.Kind {
 				case shared.RequestKindFinalRollup:
-					entry.issueIDs = dedupeIssueIDs(req.IssueIDs)
+					// Only valid targets can ever be approved and projected:
+					// author is a current Leader, issueIds are non-empty and
+					// all exist in one project, are owned by the author and
+					// are not cancelled/archived/completed. Invalid requests
+					// stay out of both byIssue and awaitingCoS.
+					issues, verr := a.validateFinalRollupRequestTargets(ctx, q, msg, req.IssueIDs)
+					if verr != nil {
+						if se, ok := shared.AsError(verr); ok && se.Code != shared.CodeInternal {
+							continue
+						}
+						return snap, verr
+					}
+					entry.issueIDs = make([]string, 0, len(issues))
+					for _, issue := range issues {
+						entry.issueIDs = append(entry.issueIDs, issue.ID)
+					}
 					snap.entries = append(snap.entries, entry)
 					pending := shared.IssuePendingRequest{
 						MessageID:  msg.ID,

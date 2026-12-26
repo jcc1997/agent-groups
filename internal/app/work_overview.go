@@ -54,6 +54,14 @@ func (a *App) WorkOverview(ctx context.Context) (shared.WorkOverview, error) {
 	if err != nil {
 		return out, internal(err)
 	}
+	// Explicit stable project ordering: created_at, then id for same-second
+	// creation ties (ListProjects preserves the same primary order).
+	sort.SliceStable(projects, func(i, j int) bool {
+		if projects[i].CreatedAt != projects[j].CreatedAt {
+			return projects[i].CreatedAt < projects[j].CreatedAt
+		}
+		return projects[i].ID < projects[j].ID
+	})
 	type projectBucket struct {
 		project shared.Project
 		raw     []shared.Issue
