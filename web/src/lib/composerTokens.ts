@@ -51,7 +51,9 @@ export function parseComposerTrigger(text: string): ComposerTriggerState | null 
 
 /** Generic serialization contract shared by mentions, page nodes, skills. */
 export function tokenText(token: ComposerToken): string {
-  return token.type === 'skill' ? `/${token.label}` : `@${token.label}`
+  // Skills read as a labelled tag (`skill: chat-requirements`) instead of a
+  // bare `/slug` that looks like a slash command; the token id stays the slug.
+  return token.type === 'skill' ? `skill: ${token.label}` : `@${token.label}`
 }
 
 export function createTokenElement(token: ComposerToken): HTMLElement {

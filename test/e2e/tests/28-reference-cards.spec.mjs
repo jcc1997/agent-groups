@@ -6,6 +6,7 @@ import {
   createLeaderApi,
   createProjectApi,
   ensureOnboardingCompleted,
+  hideCosChat,
   listMessagesApi,
   mcpTool,
   openShell,
@@ -190,10 +191,7 @@ test('reference cards E2E: knowledge/whiteboard/file render+route, unknown ref f
     const room = page.locator('.room');
     await expect(room.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
     // The floating CoS chat overlaps room content; collapse it like a user.
-    const collapseCosChat = async () => {
-      const collapse = page.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]');
-      if (await collapse.isVisible().catch(() => false)) await collapse.click();
-    };
+    const collapseCosChat = () => hideCosChat(page);
     const openRoom = async () => {
       await page.goto(`${hub.baseURL}/rooms/${leader.roomId}`, { waitUntil: 'domcontentloaded' });
       await expect(room.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });

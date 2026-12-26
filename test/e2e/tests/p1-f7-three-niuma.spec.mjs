@@ -8,6 +8,7 @@ import {
   createCoSApi,
   createLeaderApi,
   createProjectApi,
+  hideCosChat,
   listAgentsApi,
   listMessagesApi,
   listRoomsApi,
@@ -157,10 +158,7 @@ test('P1 F7: one Leader runs three Niuma in separate threads — isolation, stuc
     // Collapse the floating CoS Chat so it does not cover the team room and
     // thread panel while Boss inspects the threads.
     const cosChat = page.getByTestId('cos-chat');
-    if (await cosChat.isVisible().catch(() => false)) {
-      await cosChat.getByTestId('cos-chat-collapse').click();
-      await expect(cosChat).toBeHidden({ timeout: 5_000 });
-    }
+    await hideCosChat(page);
 
     /* --------------------- wait for the whole script playback ---------------- */
     await waitForFakeScriptLog(iso.state.nodeDataDir, (rows) => {

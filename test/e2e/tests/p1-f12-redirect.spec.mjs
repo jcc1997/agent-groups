@@ -8,6 +8,7 @@ import {
   apiOK,
   assertNoFakeScriptFailures,
   getCoSApi,
+  hideCosChat,
   listAgentsApi,
   listMessagesApi,
   openApp,
@@ -135,8 +136,7 @@ test('P1 F12 redirect: Boss redirects on the issue page while CoS/Leader are wor
     /* ------- Boss opens the synced issue page through the real UI ----------- */
     // Collapse the floating CoS Chat first so it cannot cover the project /
     // issue rows; reopen it from the topbar once the issue page is open.
-    await cosChat.locator('[data-testid="cos-chat-collapse"]').click();
-    await expect(cosChat).toBeHidden();
+    await hideCosChat(page);
     await page.getByTestId('nav-projects').click();
     await expect(page).toHaveURL(/\/projects$/);
     await expect(page.getByTestId('projects-page')).toBeVisible({ timeout: 20_000 });

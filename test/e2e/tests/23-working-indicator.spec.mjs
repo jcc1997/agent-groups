@@ -4,6 +4,7 @@ import { test, expect } from '@playwright/test';
 import {
   createLeaderApi,
   ensureOnboardingCompleted,
+  hideCosChat,
   listMessagesApi,
   openShell,
   startIsolatedHub,
@@ -50,8 +51,7 @@ test('H3 leader working indicator: current leader room, reload mid-turn, clears 
 
     await openShell(page, { hub, path: `/rooms/${leader.roomId}` });
     const room = page.locator('section.room');
-    const collapse = page.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]');
-    if (await collapse.isVisible().catch(() => false)) await collapse.click();
+    await hideCosChat(page);
     await expect(room.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
 
     // ---- desktop: boss sends one message → held turn → indicator visible ----
@@ -79,8 +79,7 @@ test('H3 leader working indicator: current leader room, reload mid-turn, clears 
     // read-only `working` projection (reconcile after GET /agents).
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
-    const collapseAfterReload = page.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]');
-    if (await collapseAfterReload.isVisible().catch(() => false)) await collapseAfterReload.click();
+    await hideCosChat(page);
     await expect(room.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
     const restored = page.locator(`[data-testid="working-indicator"] [data-testid="working-agent"][data-agent-id="${leader.agentId}"]`);
     await expect(restored).toBeVisible({ timeout: 8000 });

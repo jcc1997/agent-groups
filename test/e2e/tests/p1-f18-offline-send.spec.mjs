@@ -117,6 +117,9 @@ test('P1 F18 offline send: failure stays visible across refresh with empty compo
     /* ---------------- 2) refresh: outbox restores the failed message ---------- */
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
+    // Refresh keeps CoS Chat hidden (076); Boss reopens it from the topbar.
+    await expect(cosChat).toBeHidden({ timeout: 20_000 });
+    await page.getByTestId('cos-status-toggle').click();
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
     await expect(cosChat.locator('[data-testid="message-item"]').filter({ hasText: text }).first()).toBeVisible({ timeout: 15_000 });
     await expect(cosChat.locator('.cos-chat-msg-fail')).toBeVisible({ timeout: 10_000 });
@@ -148,6 +151,8 @@ test('P1 F18 offline send: failure stays visible across refresh with empty compo
     // Refresh again: the outbox entry is gone, still exactly one Boss message.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
+    await expect(cosChat).toBeHidden({ timeout: 20_000 });
+    await page.getByTestId('cos-status-toggle').click();
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
     await expect(cosChat.locator('[data-testid="message-item"]').filter({ hasText: text }).first()).toBeVisible({ timeout: 15_000 });
     await expect(cosChat.locator('.cos-chat-msg-fail')).toHaveCount(0);

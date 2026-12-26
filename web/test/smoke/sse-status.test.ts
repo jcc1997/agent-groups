@@ -10,7 +10,6 @@ import DesktopShell from '../../src/components/DesktopShell.vue'
  */
 const handlers = {
   onTheme: vi.fn(),
-  onSearch: vi.fn(),
 }
 describe('SSE connection status in the desktop topbar', () => {
   it('renders connected/disconnected on desktop', () => {
@@ -24,18 +23,15 @@ describe('SSE connection status in the desktop topbar', () => {
     expect(offline.get('[data-testid="sse-status"]').text()).toContain('重连中')
   })
 
-  it('keeps only brand, connection, search and theme on the desktop topbar', async () => {
-    const onSearch = vi.fn()
+  it('keeps only brand, connection and theme on the desktop topbar (search removed)', async () => {
     const onTheme = vi.fn()
-    const wrapper = mount(AppTopbar, { props: { connected: true, onSearch, onTheme } })
+    const wrapper = mount(AppTopbar, { props: { connected: true, onTheme } })
     expect(wrapper.text()).toContain('Agent Groups')
     expect(wrapper.find('[data-testid="site-pill"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="topbar-settings"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="search-trigger"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="search-trigger"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="theme-toggle"]').exists()).toBe(true)
-    await wrapper.get('[data-testid="search-trigger"]').trigger('click')
     await wrapper.get('[data-testid="theme-toggle"]').trigger('click')
-    expect(onSearch).toHaveBeenCalledTimes(1)
     expect(onTheme).toHaveBeenCalledTimes(1)
   })
 })
@@ -64,7 +60,6 @@ describe('connection lost banner', () => {
         connected: false,
         connectionStatus: 'reconnecting',
         onTheme: vi.fn(),
-        onSearch: vi.fn(),
         onNavigate: vi.fn(),
       },
       slots: { default: '<div data-testid="page-content">content</div>' },

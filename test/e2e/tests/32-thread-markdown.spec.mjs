@@ -3,6 +3,7 @@ import {
   apiFetch,
   apiOK,
   createLeaderApi,
+  hideCosChat,
   hubState,
   openShell,
   postBossMessage,
@@ -17,8 +18,7 @@ import {
 // old 390px assertions are gone.
 
 async function collapseCosChat(page) {
-  const collapse = page.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]');
-  if (await collapse.isVisible().catch(() => false)) await collapse.click();
+  await hideCosChat(page);
 }
 
 /** Create a Leader + one Niuma to get a team (office) room, then stop the leader. */

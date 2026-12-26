@@ -5,6 +5,7 @@ import {
   createLeaderApi,
   createProjectApi,
   ensureOnboardingCompleted,
+  hideCosChat,
   hubState,
   listMessagesApi,
   mcpTool,
@@ -72,10 +73,7 @@ test('E31 RequestCard body renders safe Markdown and keeps actions on desktop an
   const room = page.locator('.room');
   await expect(room.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
   // The floating CoS chat overlaps the room content; collapse it like a user.
-  const collapseCosChat = async () => {
-    const collapse = page.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]');
-    if (await collapse.isVisible().catch(() => false)) await collapse.click();
-  };
+  const collapseCosChat = () => hideCosChat(page);
   await collapseCosChat();
 
   const requestCard = page.locator(`[data-testid="request-card"][data-request-message-id="${requestId}"]`);

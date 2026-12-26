@@ -10,6 +10,7 @@ import {
   createProjectApi,
   getAgentApi,
   getCoSApi,
+  hideCosChat,
   listMessagesApi,
   mcpTool,
   openApp,
@@ -167,8 +168,7 @@ test('P1 F13 Boss interjects in a room: team threads visible, Leader sees CoS wi
     await openApp(page, { hub, path: '/rooms' });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
     await expect(page.getByTestId('leader-index')).toBeVisible({ timeout: 15_000 });
-    const collapse = page.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]');
-    if (await collapse.isVisible().catch(() => false)) await collapse.click();
+    await hideCosChat(page);
 
     const teamRow = page.locator('[data-testid="leader-row"][data-room-kind="office"]');
     await expect(teamRow).toBeVisible({ timeout: 15_000 });

@@ -5,6 +5,7 @@ import {
   apiFetch,
   assertNoFakeScriptFailures,
   here,
+  hideCosChat,
   listAgentsApi,
   listMessagesApi,
   mcpToolError,
@@ -90,8 +91,7 @@ test('P1 F5: every gate is rejected first, then approved (Frame, Handback, Final
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
     const cosChat = page.locator('[data-testid="cos-chat"]');
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
-    await cosChat.locator('[data-testid="cos-chat-collapse"]').click();
-    await expect(cosChat).toBeHidden();
+    await hideCosChat(page);
 
     /* ------------------- prep built by scripted CoS --------------------- */
     const setup = await waitUntilApi(async () => {

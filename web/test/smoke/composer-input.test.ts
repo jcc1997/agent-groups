@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import UiComposer from '../../src/components/ui/Composer.vue'
+import { createTokenElement, readTokens } from '../../src/lib/composerTokens'
 
 /** jsdom does not implement innerText; define it like a real contenteditable. */
 function setEditorValue(element: HTMLElement, html: string, text: string): void {
@@ -105,5 +106,23 @@ describe('ui/Composer (plain-text multiline input)', () => {
     expect(element.innerHTML).not.toContain('<b>')
     expect(element.textContent).toBe('**pasted** <b>rich</b>')
     expect(onUpdate).toHaveBeenCalledWith('**pasted** &lt;b&gt;rich&lt;/b&gt;')
+  })
+})
+
+describe('composer skill token tag (071)', () => {
+  it('renders skill tokens as "skill: <id>" while keeping the skill id payload', () => {
+    const skill = createTokenElement({ type: 'skill', id: 'chat-requirements', label: 'chat-requirements' })
+    expect(skill.textContent?.trim()).toBe('skill: chat-requirements')
+    expect(skill.textContent).not.toContain('/chat-requirements')
+    expect(skill.dataset.tokenType).toBe('skill')
+    expect(skill.dataset.tokenId).toBe('chat-requirements')
+    const host = document.createElement('div')
+    host.appendChild(skill)
+    host.appendChild(createTokenElement({ type: 'mention', id: 'a1', label: '小周' }))
+    expect(readTokens(host)).toEqual([
+      { type: 'skill', id: 'chat-requirements', label: 'chat-requirements' },
+      { type: 'mention', id: 'a1', label: '小周' },
+    ])
+    expect(createTokenElement({ type: 'mention', id: 'a1', label: '小周' }).textContent?.trim()).toBe('@小周')
   })
 })

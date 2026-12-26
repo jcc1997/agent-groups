@@ -111,7 +111,6 @@ function mountShell(page: 'leaders' | 'settings' | 'projects' = 'leaders', onNav
         connected: true,
         connectionStatus: 'live' as const,
         onTheme: vi.fn(),
-        onSearch: vi.fn(),
         onNavigate,
       },
       slots: { default: '<div data-testid="page-content">page</div>' },
@@ -325,7 +324,7 @@ describe('global CoS alert in the desktop shell', () => {
 })
 
 describe('CoS status toggle in the topbar', () => {
-  const handlers = { connected: true, onTheme: vi.fn(), onSearch: vi.fn() }
+  const handlers = { connected: true, onTheme: vi.fn() }
 
   it('shows normal/error/offline states, tooltip reason and toggles CoS Chat without navigating', async () => {
     seedCos({ status: 'idle', statusRaw: 'idle', lastError: undefined, lastErrorKind: undefined })
@@ -342,11 +341,17 @@ describe('CoS status toggle in the topbar', () => {
     expect(toggle.get('.cos-toggle-status-dot').classes()).not.toContain('off')
     expect(toggle.attributes('aria-label')).toContain('CoS')
     expect(toggle.text()).not.toContain('CoS')
+    const shortcut = wrapper.get('[data-testid="cos-chat-shortcut"]')
+    expect(['⌘K', 'Ctrl K']).toContain(shortcut.text())
+    // Default state is hidden (refreshing never pops the window open).
+    expect(chat.open).toBe(false)
+    expect(chat.visible).toBe(false)
+    await toggle.trigger('click')
     expect(chat.open).toBe(true)
+    expect(chat.focusNonce).toBe(1)
+    expect(onNavigate).not.toHaveBeenCalled()
     await toggle.trigger('click')
     expect(chat.open).toBe(false)
-    expect(onNavigate).not.toHaveBeenCalled()
-    chat.setOpen(false)
     chat.addUnread(2)
     await nextTick()
     toggle = wrapper.get('[data-testid="cos-status-toggle"]')

@@ -4,6 +4,7 @@ import { test, expect } from '@playwright/test';
 import {
   apiFetch,
   assertNoFakeScriptFailures,
+  hideCosChat,
   listAgentsApi,
   openApp,
   sleep,
@@ -206,9 +207,8 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await page.getByTestId('nav-projects').click();
     await expect(page).toHaveURL(/\/projects$/);
     await expect(page.getByTestId('projects-page')).toBeVisible({ timeout: 20_000 });
-    // Centered CoS Chat covers page content; collapse it like Boss would.
-    await cosChat.locator('[data-testid="cos-chat-collapse"]').click();
-    await expect(cosChat).toBeHidden();
+    // Centered CoS Chat covers page content; collapse and close it like Boss would.
+    await hideCosChat(page);
     const projectRow = page.locator('[data-testid="project-row"]').filter({ hasText: '记账本' }).first();
     await expect(projectRow).toBeVisible({ timeout: 15_000 });
     await expect(projectRow.getByTestId('project-row-counts')).toContainText('2 进行中 · 0 等批准');
@@ -285,8 +285,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
       window.__p0NoReload = 'observer-f3';
     });
     const observerDocsStart = observerDocs.length;
-    await observer.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]').click();
-    await expect(observer.locator('[data-testid="cos-chat"]')).toBeHidden();
+    await hideCosChat(observer);
 
     /* ------------------------------ F3 ------------------------------- */
     // Boss says 「开工」 on the main page. From this moment the main page gets

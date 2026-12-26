@@ -4,6 +4,7 @@ import {
   apiFetch,
   assertNoFakeScriptFailures,
   here,
+  hideCosChat,
   listAgentsApi,
   listMessagesApi,
   openApp,
@@ -88,8 +89,7 @@ test('P1 F6: Leader sends two Proposals; CoS approves one and rejects the other 
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
     const cosChat = page.locator('[data-testid="cos-chat"]');
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
-    await cosChat.locator('[data-testid="cos-chat-collapse"]').click();
-    await expect(cosChat).toBeHidden();
+    await hideCosChat(page);
 
     /* ------------------- prep built by scripted CoS --------------------- */
     const setup = await waitUntilApi(async () => {

@@ -9,6 +9,7 @@ import {
   createLeaderApi,
   createProjectApi,
   getCoSApi,
+  hideCosChat,
   listMessagesApi,
   listRoomsApi,
   listSitesApi,
@@ -158,8 +159,7 @@ test('P1 F8: CoS busy with three Leaders — one notice, notice_list matches, ov
     // Boss sends the busy trigger in CoS Chat (real UI input), then collapses
     // the floating window so page switching is not blocked by it.
     const cosChat = await sendInCosChat(page, BOSS_BUSY);
-    await cosChat.locator('[data-testid="cos-chat-collapse"]').click();
-    await expect(cosChat).toBeHidden({ timeout: 5_000 });
+    await hideCosChat(page);
     // Boss keeps switching pages while CoS is busy; CoS site must stay CoS Chat.
     await page.getByTestId('nav-projects').click();
     await expect(page).toHaveURL(/\/projects$/, { timeout: 5_000 });

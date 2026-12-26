@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
   createLeaderApi,
+  hideCosChat,
   hubState,
   listMessagesApi,
   openShell,
@@ -30,8 +31,7 @@ function plainText(message) {
 
 async function openLeaderRoom(page, leader) {
   await openShell(page);
-  const collapse = page.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]');
-  if (await collapse.isVisible().catch(() => false)) await collapse.click();
+  await hideCosChat(page);
   const row = page.locator(`[data-testid="leader-row"][data-room-kind="leader"][data-room-id="${leader.roomId}"]`);
   await expect(row).toBeVisible({ timeout: 25_000 });
   await row.click();
