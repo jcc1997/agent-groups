@@ -89,7 +89,9 @@ describe('page frame routes', () => {
     expect(page.attributes('data-route')).toBe('project-playbook')
     expect(wrapper.find('[data-testid="playbook-page"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="playbook-body"]').text()).toContain('目标说明')
-    expect(wrapper.get('[data-testid="project-tab-playbook"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-testid="project-locator"]').text()).toBe('项目一 - Playbook')
+    expect(wrapper.findAll('[data-testid="project-back"], [data-testid="project-back-to-list"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="project-back"]').exists()).toBe(true)
   })
 
   it('resolves /projects/:id/docs/... and joins the path segments into fileId', async () => {

@@ -11,14 +11,13 @@ import {
   projectCountsLabel,
   projectLocationSummary,
 } from '../../lib/projectShell'
+import { projectLocatorTitle } from '../../lib/projectView'
 import type { PageProps } from '../../types'
 import CreateProjectDialog from '../projects/CreateProjectDialog.vue'
 import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
-import IconButton from '../ui/IconButton.vue'
-import PageHeader from '../ui/PageHeader.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
 import DocsPanel from '../docs/DocsPanel.vue'
 import CreateIssueDialog from './CreateIssueDialog.vue'
@@ -102,7 +101,6 @@ const {
   openProject,
   openIssue,
   openProjects,
-  openIssuesTab,
   openPlaybookTab,
   openDocsTab,
   openKnowledge,
@@ -258,13 +256,18 @@ watch(
   { immediate: true },
 )
 
-const activeTab = computed<'issues' | 'playbook' | 'docs' | ''>(() => {
-  if (routeName.value === 'project' || routeName.value === 'project-issue') {
-    return 'issues'
-  }
-  if (routeName.value === 'project-playbook') return 'playbook'
-  if (routeName.value === 'project-knowledge') return 'docs'
-  return ''
+const locatorTitle = computed(() =>
+  projectLocatorTitle({
+    routeName: routeName.value,
+    projectName: project.value?.name,
+    issueTitle: selectedIssue.value?.title,
+    issueNotFound: issueNotFound.value,
+  }),
+)
+const locatorTestId = computed(() => {
+  if (isProjectsRoot.value) return 'projects-title'
+  if (isOverviewRoute.value) return 'project-title'
+  return 'project-locator'
 })
 
 const locationSummary = computed(() =>
@@ -339,11 +342,90 @@ function selectKnowledgeFile(path: string): void {
     :data-cos-chat-docked="chatLayout.docDocked ? 'true' : 'false'"
     :data-cos-chat-inset="chatLayout.docInset"
   >
-    <PageHeader title="项目">
-      <template #actions>
+    <header class="page-head project-locator-head" data-testid="project-locator-head">
+      <div class="project-locator-copy">
+        <button
+          v-if="isOverviewRoute"
+          type="button"
+          class="project-back-link"
+          data-testid="project-back-to-list"
+          title="返回项目列表"
+          @click="openProjects"
+        >
+          <Icon name="arrow-left" :size="13" />
+          <span>项目列表</span>
+        </button>
+        <button
+          v-else-if="!isProjectsRoot"
+          type="button"
+          class="project-back-link"
+          data-testid="project-back"
+          title="返回项目"
+          @click="backToProject"
+        >
+          <Icon name="arrow-left" :size="13" />
+          <span>返回项目</span>
+        </button>
+        <div class="project-locator-row">
+          <h1
+            class="page-title project-locator-title"
+            :class="{ 'issue-crumb': isIssueRoute }"
+            :data-testid="locatorTestId"
+            :title="locatorTitle"
+          >{{ locatorTitle }}</h1>
+          <span
+            v-if="project && isArchivedProject(project)"
+            class="project-archived-tag"
+            data-testid="project-archived-tag"
+          >已归档</span>
+        </div>
+        <p
+          v-if="isOverviewRoute && project"
+          class="page-sub project-desc"
+          data-testid="project-description"
+        >{{ headerDescription }}</p>
+        <p
+          v-if="isIssueRoute"
+          class="project-locator-hint"
+          data-testid="issue-track-source-hint"
+        >Track 是来自项目 Playbook 的标签。</p>
+      </div>
+      <div class="page-actions project-locator-actions">
+        <div v-if="isOverviewRoute && project" ref="menuWrapRef" class="project-menu-wrap">
+          <button
+            type="button"
+            class="project-menu-button"
+            data-testid="project-menu"
+            aria-label="项目操作"
+            aria-haspopup="menu"
+            :aria-expanded="menuOpen"
+            @click="toggleMenu"
+          >⋯</button>
+          <div
+            v-if="menuOpen"
+            class="project-menu"
+            role="menu"
+            data-testid="project-menu-list"
+          >
+            <button
+              type="button"
+              class="project-menu-item"
+              role="menuitem"
+              data-testid="project-edit"
+              @click="openEditFromMenu"
+            >编辑项目</button>
+            <button
+              type="button"
+              class="project-menu-item"
+              role="menuitem"
+              data-testid="project-archive"
+              @click="onArchiveClick"
+            >{{ isArchivedProject(project) ? '取消归档' : '归档项目' }}</button>
+          </div>
+        </div>
         <Button size="sm" variant="solid" data-testid="projects-create" :on-click="openCreate">＋ 新建项目</Button>
-      </template>
-    </PageHeader>
+      </div>
+    </header>
 
     <ErrorBanner
       v-if="projectsError && projects.length"
@@ -453,104 +535,12 @@ function selectKnowledgeFile(path: string): void {
         <EmptyState
           v-else-if="!project && !projectError"
           title="项目不存在"
-          description="项目可能已被归档、删除，或链接有误。可以返回项目列表重新选择。"
+          description="项目可能已被归档、删除，或链接有误。可以用左上角的返回按钮回到项目列表重新选择。"
           data-testid="project-not-found"
-        >
-          <Button size="sm" :on-click="openProjects">返回项目列表</Button>
-        </EmptyState>
+        />
 
         <template v-else-if="project">
-          <header class="project-panel-head">
-            <div class="project-panel-copy">
-              <button
-                type="button"
-                class="project-back-list"
-                data-testid="project-back-to-list"
-                title="返回项目列表并切换项目"
-                @click="openProjects"
-              >
-                <Icon name="arrow-left" :size="13" />
-                <span>项目列表</span>
-              </button>
-              <div class="project-title-row">
-                <h2 class="project-title" data-testid="project-title" :title="project.name">{{ project.name }}</h2>
-                <span
-                  v-if="isArchivedProject(project)"
-                  class="project-archived-tag"
-                  data-testid="project-archived-tag"
-                >已归档</span>
-              </div>
-              <p class="project-desc" data-testid="project-description">{{ headerDescription }}</p>
-              <p class="project-location" data-testid="project-location">
-                <span class="project-location-label">位置</span>
-                <span class="project-location-text">{{ locationSummary }}</span>
-              </p>
-            </div>
-            <div ref="menuWrapRef" class="project-menu-wrap">
-              <button
-                type="button"
-                class="project-menu-button"
-                data-testid="project-menu"
-                aria-label="项目操作"
-                aria-haspopup="menu"
-                :aria-expanded="menuOpen"
-                @click="toggleMenu"
-              >⋯</button>
-              <div
-                v-if="menuOpen"
-                class="project-menu"
-                role="menu"
-                data-testid="project-menu-list"
-              >
-                <button
-                  type="button"
-                  class="project-menu-item"
-                  role="menuitem"
-                  data-testid="project-edit"
-                  @click="openEditFromMenu"
-                >编辑项目</button>
-                <button
-                  type="button"
-                  class="project-menu-item"
-                  role="menuitem"
-                  data-testid="project-archive"
-                  @click="onArchiveClick"
-                >{{ isArchivedProject(project) ? '取消归档' : '归档项目' }}</button>
-              </div>
-            </div>
-          </header>
-
-          <nav class="project-tabs" role="tablist" aria-label="项目内容" data-testid="project-tabs">
-            <button
-              type="button"
-              class="project-tab"
-              :class="{ active: activeTab === 'issues' }"
-              role="tab"
-              :aria-selected="activeTab === 'issues'"
-              data-testid="project-tab-issues"
-              @click="openIssuesTab(project.id)"
-            >issue</button>
-            <button
-              type="button"
-              class="project-tab"
-              :class="{ active: activeTab === 'playbook' }"
-              role="tab"
-              :aria-selected="activeTab === 'playbook'"
-              data-testid="project-tab-playbook"
-              @click="openPlaybookTab(project.id)"
-            >Playbook</button>
-            <button
-              type="button"
-              class="project-tab"
-              :class="{ active: activeTab === 'docs' }"
-              role="tab"
-              :aria-selected="activeTab === 'docs'"
-              data-testid="project-tab-docs"
-              @click="openDocsTab(project.id)"
-            >文档</button>
-          </nav>
-
-          <!-- Playbook tab: `/projects/:id/playbook` (also supports #frame deep links). -->
+          <!-- Playbook page: `/projects/:id/playbook` (also supports #frame deep links). -->
           <ProjectPlaybookPanel
             v-if="isPlaybookRoute"
             :project-id="project.id"
@@ -608,12 +598,9 @@ function selectKnowledgeFile(path: string): void {
                 <EmptyState
                   v-else-if="currentDocNotFound"
                   title="文件不存在"
-                  description="文件可能已被移动或删除；可以返回知识库或项目重新查找。"
+                  description="文件可能已被移动或删除；可以在左侧「知识文件」里选择其他文件查看。"
                   data-testid="knowledge-file-missing"
-                >
-                  <Button size="sm" :on-click="() => openKnowledge()">返回知识库</Button>
-                  <Button size="sm" :on-click="backToProject">返回项目</Button>
-                </EmptyState>
+                />
                 <DocsPanel
                   v-else
                   :project-id="project.id"
@@ -640,12 +627,6 @@ function selectKnowledgeFile(path: string): void {
 
           <!-- Legacy read-only project settings: `/projects/:id/settings`. -->
           <template v-else-if="isSettingsRoute">
-            <div class="detail-bar project-detail-bar">
-              <IconButton label="返回项目" data-testid="project-back" :on-click="backToProject">
-                <Icon name="arrow-left" :size="15" />
-              </IconButton>
-              <span class="kicker">项目设置</span>
-            </div>
             <p class="project-settings-note">项目内容由 leader 维护，你看到的是最新状态。</p>
             <dl class="project-settings-list" data-testid="project-settings-readonly">
               <div><dt>项目名</dt><dd>{{ project.name }}</dd></div>
@@ -661,17 +642,6 @@ function selectKnowledgeFile(path: string): void {
 
           <!-- Issue detail: `/projects/:id/issues/:issueId`. -->
           <template v-else-if="isIssueRoute">
-            <div class="detail-bar project-detail-bar issue-detail-bar">
-              <IconButton
-                label="返回项目"
-                data-testid="project-back"
-                :on-click="backToProject"
-              >
-                <Icon name="arrow-left" :size="15" />
-              </IconButton>
-              <span class="issue-crumb">issue：{{ project.name || '项目' }} / {{ selectedIssue?.title || '…' }}</span>
-            </div>
-
             <ErrorBanner
               v-if="projectError && selectedIssue"
               class="issue-project-error"
@@ -729,76 +699,102 @@ function selectKnowledgeFile(path: string): void {
               <EmptyState
                 v-else
                 title="issue 不存在"
-                description="这个 issue 可能已被删除、取消，或链接所属项目不对；可以返回项目或项目列表。"
+                description="这个 issue 可能已被删除、取消，或链接所属项目不对；可以用左上角的返回按钮回到项目。"
                 data-testid="issue-not-found"
-              >
-                <Button size="sm" :on-click="backToProject">返回项目</Button>
-                <Button size="sm" :on-click="openProjects">返回项目列表</Button>
-              </EmptyState>
+              />
             </template>
           </template>
 
-          <!-- Issue tab: `/projects/:id/issues` (URL filters + fixed sort). -->
+          <!-- Project home: one issue-list section, then Playbook / Docs entry cards. -->
           <template v-else-if="isOverviewRoute">
-            <div class="issue-list-toolbar">
-              <div class="issue-list-toolbar-copy">
-                <h3 class="issue-list-heading">issue</h3>
-                <span class="issue-list-count">{{ issues.length }} 个</span>
+            <section
+              class="project-issue-list-section"
+              data-testid="project-issue-list"
+              aria-label="列表"
+            >
+              <div class="issue-list-toolbar">
+                <div class="issue-list-toolbar-copy">
+                  <h3 class="issue-list-heading">列表</h3>
+                  <span class="issue-list-count">{{ issues.length }} 个</span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="solid"
+                  data-testid="issue-create"
+                  :on-click="openCreateIssue"
+                >＋ 新建 issue</Button>
               </div>
-              <Button
-                size="sm"
-                variant="solid"
-                data-testid="issue-create"
-                :on-click="openCreateIssue"
-              >＋ 新建 issue</Button>
-            </div>
 
-            <div class="project-issue-filter-row" data-testid="project-filter-row">
-              <IssueFilterBar
-                :filters="issueFilters"
-                :tracks="issueTracks"
-                :leaders="issueLeaderOptions"
-                @change="updateIssueFilter"
-                @clear="clearIssueFilters"
+              <div class="project-issue-filter-row" data-testid="project-filter-row">
+                <IssueFilterBar
+                  :filters="issueFilters"
+                  :tracks="issueTracks"
+                  :leaders="issueLeaderOptions"
+                  @change="updateIssueFilter"
+                  @clear="clearIssueFilters"
+                />
+              </div>
+
+              <IssueList
+                v-if="visibleIssues.length"
+                :issues="visibleIssues"
+                :agents="agents"
+                @open="openIssueFromList"
               />
-            </div>
 
-            <IssueList
-              v-if="visibleIssues.length"
-              :issues="visibleIssues"
-              :agents="agents"
-              @open="openIssueFromList"
-            />
+              <EmptyState
+                v-else-if="!issues.length"
+                class="doc-section issue-list-empty"
+                title="还没有 issue"
+                :description="issueEmptyCopy"
+                data-testid="issues-empty"
+              >
+                <Button
+                  size="sm"
+                  variant="solid"
+                  data-testid="issue-create-empty"
+                  :on-click="openCreateIssue"
+                >＋ 新建 issue</Button>
+              </EmptyState>
 
-            <EmptyState
-              v-else-if="!issues.length"
-              class="doc-section issue-list-empty"
-              title="还没有 issue"
-              :description="issueEmptyCopy"
-              data-testid="issues-empty"
-            >
-              <Button
-                size="sm"
-                variant="solid"
-                data-testid="issue-create-empty"
-                :on-click="openCreateIssue"
-              >＋ 新建 issue</Button>
-            </EmptyState>
+              <EmptyState
+                v-else
+                class="doc-section issue-filter-empty"
+                title="当前筛选下没有 issue"
+                :description="issueFilteredEmptyCopy"
+                data-testid="issues-filter-empty"
+              >
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="issues-filter-clear"
+                  :on-click="clearIssueFilters"
+                >清除筛选</Button>
+              </EmptyState>
+            </section>
 
-            <EmptyState
-              v-else
-              class="doc-section issue-filter-empty"
-              title="当前筛选下没有 issue"
-              :description="issueFilteredEmptyCopy"
-              data-testid="issues-filter-empty"
-            >
-              <Button
-                size="sm"
-                variant="outline"
-                data-testid="issues-filter-clear"
-                :on-click="clearIssueFilters"
-              >清除筛选</Button>
-            </EmptyState>
+            <section class="project-entries" data-testid="project-entries" aria-label="项目入口">
+              <button
+                type="button"
+                class="project-entry-card"
+                data-testid="project-tab-playbook"
+                @click="openPlaybookTab(project.id)"
+              >
+                <span class="project-entry-title">Playbook</span>
+                <span class="project-entry-desc">项目的 Track、Frame、Brief、Handback、Rollup 与 Proposal</span>
+                <Icon name="chevron-right" :size="14" class="project-entry-arrow" />
+              </button>
+              <button
+                type="button"
+                class="project-entry-card"
+                data-testid="project-tab-docs"
+                @click="openDocsTab(project.id)"
+              >
+                <span class="project-entry-title">文档</span>
+                <span class="project-entry-desc">项目知识库、文档与白板</span>
+                <Icon name="chevron-right" :size="14" class="project-entry-arrow" />
+              </button>
+            </section>
           </template>
         </template>
       </div>
@@ -950,78 +946,65 @@ function selectKnowledgeFile(path: string): void {
   color: var(--muted);
   white-space: nowrap;
 }
-.project-panel-head {
-  display: flex;
+.project-locator-head {
   align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-  min-width: 0;
 }
-.project-panel-copy {
+.project-locator-copy {
+  display: grid;
+  gap: var(--space-1);
   min-width: 0;
+  flex: 1 1 auto;
 }
-.project-back-list {
+.project-back-link {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  margin: 0 0 var(--space-1-5);
+  width: fit-content;
+  margin: 0;
   padding: 0;
   border: 0;
   background: none;
   font-size: 11px;
+  line-height: 1.5;
   color: var(--muted);
   cursor: pointer;
 }
-.project-back-list:hover {
+.project-back-link:hover {
   color: var(--ink);
 }
-.project-back-list .ui-icon,
-.project-back-list svg {
+.project-back-link .ui-icon,
+.project-back-link svg {
   flex: 0 0 auto;
 }
-.project-title-row {
+.project-locator-row {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
   min-width: 0;
 }
-.project-title {
+.project-locator-title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--serif);
-  font-size: 26px;
-  font-weight: 500;
-  line-height: 1.2;
 }
 .project-desc {
-  margin: var(--space-1-5) 0 0;
+  margin: var(--space-1) 0 0;
   font-size: 12px;
   line-height: 1.6;
   color: var(--ink-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.project-location {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-1-5);
-  margin: var(--space-1-5) 0 0;
-  font-size: 11px;
+.project-locator-hint {
+  margin: var(--space-1) 0 0;
+  font-size: 10.5px;
   line-height: 1.55;
   color: var(--muted);
-  min-width: 0;
 }
-.project-location-label {
+.project-locator-actions {
+  align-items: center;
   flex: 0 0 auto;
-  font-family: var(--mono);
-  font-size: 8.5px;
-  letter-spacing: .06em;
-}
-.project-location-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .project-menu-wrap {
   position: relative;
@@ -1074,31 +1057,59 @@ function selectKnowledgeFile(path: string): void {
   background: var(--sheet-2);
   color: var(--ink);
 }
-.project-tabs {
-  display: flex;
+.project-issue-list-section {
+  min-width: 0;
+}
+.project-entries {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}
+.project-entry-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'title arrow'
+    'desc arrow';
   align-items: center;
-  gap: var(--space-4-5);
-  margin: var(--space-4) 0 var(--space-4);
-  border-bottom: 1px solid var(--hair);
-  overflow-x: auto;
-}
-.project-tab {
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: none;
-  padding: var(--space-1-75) var(--space-0-75) var(--space-2);
-  font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-3-5) var(--space-4);
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  background: var(--sheet);
+  text-align: left;
   cursor: pointer;
+  transition: border-color .15s var(--ease), background .15s var(--ease);
 }
-.project-tab:hover {
+.project-entry-card:hover,
+.project-entry-card:focus-visible {
+  border-color: var(--copper);
+  background: var(--sheet-2);
+}
+.project-entry-title {
+  grid-area: title;
+  font-family: var(--serif);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.25;
   color: var(--ink);
 }
-.project-tab.active {
+.project-entry-desc {
+  grid-area: desc;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.project-entry-arrow {
+  grid-area: arrow;
+  color: var(--muted);
+}
+.project-entry-card:hover .project-entry-arrow {
   color: var(--ink);
-  border-bottom-color: var(--copper);
-  font-weight: 600;
 }
 .issue-list-toolbar {
   display: flex;
@@ -1142,26 +1153,6 @@ function selectKnowledgeFile(path: string): void {
 }
 .issue-tree-error {
   color: var(--red);
-}
-.project-detail-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-4);
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--hair);
-  min-height: var(--space-8);
-}
-.project-detail-bar .icon-btn {
-  margin-left: calc(var(--space-1) * -1);
-}
-.project-detail-bar > .kicker {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-transform: none;
-  letter-spacing: 0.02em;
 }
 .issue-crumb {
   min-width: 0;
@@ -1302,6 +1293,9 @@ function selectKnowledgeFile(path: string): void {
   }
 }
 @media (max-width: 900px) {
+  .project-entries {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .knowledge-browser.tree-open {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);

@@ -216,20 +216,28 @@ test('P1 F9 two projects at once: same Leader, each issue/task read returns its 
       await projectRow(page, expectation.name).click();
       await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/issues$`));
       await expect(page.getByTestId('project-title')).toHaveText(expectation.name, { timeout: 15_000 });
-      await expect(page.getByTestId('project-location')).toContainText(expectation.repoUrl);
-      await expect(page.getByTestId('project-location')).toContainText(expectation.branch);
+      await expect(page.getByTestId('project-location')).toHaveCount(0);
+      await expect(page.getByTestId('project-issue-list')).toBeVisible();
+      await expect(
+        page.locator('[data-testid="project-back"], [data-testid="project-back-to-list"]'),
+      ).toHaveCount(1);
 
-      // Playbook tab: this project's markers/tracks only.
+      // Playbook card: this project's markers/tracks only.
       await page.getByTestId('project-tab-playbook').click();
       await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/playbook$`));
+      await expect(page.getByTestId('project-locator')).toHaveText(`${expectation.name} - Playbook`);
+      await expect(
+        page.locator('[data-testid="project-back"], [data-testid="project-back-to-list"]'),
+      ).toHaveCount(1);
       const playbookBody = page.getByTestId('playbook-body');
       await expect(playbookBody).toContainText(expectation.marker, { timeout: 15_000 });
       await expect(playbookBody).toContainText(expectation.track);
       await expect(playbookBody).not.toContainText(expectation.otherMarker);
       await expect(playbookBody).not.toContainText(expectation.otherTrack);
 
-      // Issue detail: completed issue with the right Frame, location and task.
-      await page.getByTestId('project-tab-issues').click();
+      // Back to project home, then open the issue detail: completed issue with
+      // the right Frame and task.
+      await page.getByTestId('project-back').click();
       await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/issues$`));
       // Accepted issues are hidden by the default 未完成 filter.
       await page.getByTestId('issue-filter-status').selectOption('all');
@@ -243,8 +251,8 @@ test('P1 F9 two projects at once: same Leader, each issue/task read returns its 
       await expect(page.getByTestId('issue-title')).toContainText(expectation.issueTitle);
       await expect(page.getByTestId('issue-status')).toHaveText('完成');
       await expect(page.getByTestId('issue-owner')).toContainText('小周');
-      await expect(page.getByTestId('project-location')).toContainText(expectation.repoUrl);
-      await expect(page.getByTestId('project-location')).toContainText(expectation.branch);
+      await expect(page.getByTestId('project-locator')).toHaveText(`${expectation.name} - ${expectation.issueTitle}`);
+      await expect(page.getByTestId('project-location')).toHaveCount(0);
       await expect(page.getByTestId('issue-goal')).not.toContainText(expectation.otherProject);
       await expect(page.getByTestId('issue-frame')).toContainText(expectation.frameText);
       await expect(page.getByTestId('task-row')).toHaveCount(1);

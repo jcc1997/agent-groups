@@ -23,6 +23,7 @@ import {
   projectLocationSummary,
   selectInitialProjectId,
 } from '../../src/lib/projectShell'
+import { projectLocatorTitle } from '../../src/lib/projectView'
 import { useEventsStore } from '../../src/stores/events'
 import { useNodesStore } from '../../src/stores/nodes'
 import { useProjectsStore } from '../../src/stores/projects'
@@ -408,10 +409,12 @@ describe('desktop project shell', () => {
     expect(wrapper.find('[data-testid="project-rail"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('已归档项目')
     expect(wrapper.get('[data-testid="project-archived-tag"]').text()).toBe('已归档')
-    expect(wrapper.get('[data-testid="project-tab-issues"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-testid="project-issue-list"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="project-tab-issues"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="project-back-to-list"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="project-back"]').exists()).toBe(false)
 
-    // Header: name with ellipsis title, description, location summary, active issue tab.
+    // Header: name with ellipsis title, description, no location line; list + two cards.
     await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.fullPath).toBe('/projects')
@@ -420,19 +423,18 @@ describe('desktop project shell', () => {
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe(longName)
     expect(wrapper.get('[data-testid="project-title"]').attributes('title')).toBe(longName)
     expect(wrapper.get('[data-testid="project-description"]').text()).toBe('项目说明')
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('https://github.com/acme/app')
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('默认分支 main')
-    expect(wrapper.get('[data-testid="project-tab-issues"]').attributes('aria-selected')).toBe('true')
-    expect(wrapper.get('[data-testid="project-tab-playbook"]').attributes('aria-selected')).toBe('false')
-    expect(wrapper.get('[data-testid="project-tab-docs"]').attributes('aria-selected')).toBe('false')
+    expect(wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="project-tabs"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="project-tab-playbook"]').text()).toContain('Playbook')
+    expect(wrapper.get('[data-testid="project-tab-docs"]').text()).toContain('文档')
 
-    // Node location summary uses the node name + directory.
+    // Node location data stays in the project model (shown on the legacy settings page).
     await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-testid="project-row"][data-project-id="proj-c"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('第二活跃项目')
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('机器目录：构建机 · /srv/app')
+    expect(wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
   })
 
   it('remembers opened projects and keeps /projects as the list page', async () => {
@@ -567,6 +569,156 @@ describe('desktop project shell', () => {
   })
 })
 
+describe('project navigation hierarchy (feedback 067/091)', () => {
+  it('builds the single two-level locator text per route', () => {
+    expect(projectLocatorTitle({ routeName: 'projects' })).toBe('项目')
+    expect(projectLocatorTitle({ routeName: 'project', projectName: '记账本' })).toBe('记账本')
+    expect(projectLocatorTitle({ routeName: 'project-playbook', projectName: '记账本' })).toBe(
+      '记账本 - Playbook',
+    )
+    expect(projectLocatorTitle({ routeName: 'project-knowledge', projectName: '记账本' })).toBe(
+      '记账本 - 文档',
+    )
+    expect(
+      projectLocatorTitle({ routeName: 'project-issue', projectName: '记账本', issueTitle: '同步不重复' }),
+    ).toBe('记账本 - 同步不重复')
+    expect(
+      projectLocatorTitle({ routeName: 'project-issue', projectName: '记账本', issueNotFound: true }),
+    ).toBe('记账本 - issue 不存在')
+    expect(projectLocatorTitle({ routeName: 'project-settings', projectName: '记账本' })).toBe(
+      '记账本 - 项目设置',
+    )
+  })
+
+  it('keeps one back button per page and the issue/ project/ playbook/ docs locators', async () => {
+    const hub = createProjectHub({
+      projects: [
+        project({
+          id: 'proj-1',
+          name: '记账本',
+          repoUrl: 'https://github.com/acme/app',
+          defaultBranch: 'main',
+        }),
+      ],
+      issues: {
+        'proj-1': [issue('iss-1', 'open', '同步不重复', { projectId: 'proj-1', number: 2 })],
+      },
+      playbooks: {
+        'proj-1': { content: '## Track\n\n- 同步与存储：负责同步\n', updatedAt: '2026-12-26T00:00:00Z' },
+      },
+      knowledge: { 'proj-1': [{ path: 'docs/guide.md', content: '# 指南' }] },
+    })
+    const backs = (wrapper: Awaited<ReturnType<typeof mountProjectPage>>['wrapper']) =>
+      wrapper.findAll('[data-testid="project-back"], [data-testid="project-back-to-list"]')
+
+    // Project list: plain 项目 text, no back button.
+    const root = await mountProjectPage('/projects', hub)
+    expect(root.wrapper.get('[data-testid="projects-title"]').text()).toBe('项目')
+    expect(backs(root.wrapper)).toHaveLength(0)
+    expect(root.wrapper.find('[data-testid="project-title"]').exists()).toBe(false)
+    root.wrapper.unmount()
+
+    // Project home: 项目名 locator, single 项目列表 back, one 列表 section then two cards.
+    const home = await mountProjectPage('/projects/proj-1/issues', hub)
+    expect(home.wrapper.get('[data-testid="project-title"]').text()).toBe('记账本')
+    expect(backs(home.wrapper)).toHaveLength(1)
+    expect(home.wrapper.get('[data-testid="project-back-to-list"]').exists()).toBe(true)
+    expect(home.wrapper.find('[data-testid="project-back"]').exists()).toBe(false)
+    expect(home.wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
+    expect(home.wrapper.get('[data-testid="project-issue-list"]').text()).toContain('列表')
+    expect(home.wrapper.find('[data-testid="project-tab-issues"]').exists()).toBe(false)
+    expect(home.wrapper.find('[data-testid="project-tabs"]').exists()).toBe(false)
+    const cards = home.wrapper.findAll('[data-testid="project-entries"] .project-entry-card')
+    expect(cards.map((card) => card.attributes('data-testid'))).toEqual([
+      'project-tab-playbook',
+      'project-tab-docs',
+    ])
+    expect(cards.map((card) => card.text())).toEqual([
+      expect.stringContaining('Playbook'),
+      expect.stringContaining('文档'),
+    ])
+    expect(
+      home.wrapper.get('[data-testid="project-issue-list"]').element.compareDocumentPosition(
+        home.wrapper.get('[data-testid="project-entries"]').element,
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
+    await home.wrapper.get('[data-testid="project-tab-playbook"]').trigger('click')
+    await flushPromises()
+    expect(home.router.currentRoute.value.path).toBe('/projects/proj-1/playbook')
+    expect(home.wrapper.find('[data-testid="project-title"]').exists()).toBe(false)
+    expect(home.wrapper.get('[data-testid="project-locator"]').text()).toBe('记账本 - Playbook')
+    expect(backs(home.wrapper)).toHaveLength(1)
+    expect(home.wrapper.get('[data-testid="project-back"]').exists()).toBe(true)
+    expect(home.wrapper.find('[data-testid="project-back-to-list"]').exists()).toBe(false)
+    expect(home.wrapper.find('[data-testid="project-tab-playbook"]').exists()).toBe(false)
+
+    // Playbook back goes to project home (not the project list), then the home back goes to /projects.
+    await home.wrapper.get('[data-testid="project-back"]').trigger('click')
+    await flushPromises()
+    expect(home.router.currentRoute.value.path).toBe('/projects/proj-1/issues')
+    await home.wrapper.get('[data-testid="project-tab-docs"]').trigger('click')
+    await flushPromises()
+    expect(home.router.currentRoute.value.path).toBe('/projects/proj-1/docs')
+    expect(home.wrapper.get('[data-testid="project-locator"]').text()).toBe('记账本 - 文档')
+    expect(backs(home.wrapper)).toHaveLength(1)
+    await home.wrapper.get('[data-testid="project-back"]').trigger('click')
+    await flushPromises()
+    expect(home.router.currentRoute.value.path).toBe('/projects/proj-1/issues')
+    await home.wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await flushPromises()
+    expect(home.router.currentRoute.value.path).toBe('/projects')
+    home.wrapper.unmount()
+
+    // Issue page: 项目名 - issue 名, single back to project home, Playbook tag hint.
+    const issuePage = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const locator = issuePage.wrapper.get('[data-testid="project-locator"]')
+    expect(locator.text()).toBe('记账本 - 同步不重复')
+    expect(locator.classes()).toContain('issue-crumb')
+    expect(issuePage.wrapper.text()).not.toContain('issue：记账本')
+    expect(backs(issuePage.wrapper)).toHaveLength(1)
+    expect(issuePage.wrapper.get('[data-testid="project-back"]').exists()).toBe(true)
+    expect(issuePage.wrapper.find('[data-testid="project-back-to-list"]').exists()).toBe(false)
+    expect(issuePage.wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
+    expect(issuePage.wrapper.get('[data-testid="issue-track-source-hint"]').text()).toContain(
+      'Track 是来自项目 Playbook 的标签',
+    )
+    await issuePage.wrapper.get('[data-testid="project-back"]').trigger('click')
+    await flushPromises()
+    expect(issuePage.router.currentRoute.value.path).toBe('/projects/proj-1/issues')
+    issuePage.wrapper.unmount()
+  })
+
+  it('only offers Playbook-defined Tracks on the issue detail Track selector', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '项目一' })],
+      issues: {
+        'proj-1': [
+          issue('iss-1', 'open', '事项', {
+            projectId: 'proj-1',
+            number: 1,
+            track: '后端',
+          }),
+        ],
+      },
+      playbooks: {
+        'proj-1': {
+          content: '## Track\n\n- 前端：负责页面\n- 后端：负责服务\n',
+          updatedAt: '2026-12-26T00:00:00Z',
+        },
+      },
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    await wrapper.get('[data-testid="issue-track-select"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[role="option"]').map((option) => option.text())).toEqual([
+      '未设置',
+      '前端',
+      '后端',
+    ])
+  })
+})
+
 describe('project create and edit dialogs', () => {
   it('validates name/location, keeps modes mutually exclusive, and creates a repo project', async () => {
     const hub = createProjectHub({
@@ -637,8 +789,7 @@ describe('project create and edit dialogs', () => {
     expect(router.currentRoute.value.fullPath).toBe('/projects/proj-new-1/issues')
     expect(wrapper.find('[data-testid="project-rail"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('新仓库项目')
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('https://github.com/acme/new')
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('默认分支 dev')
+    expect(wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
     await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="project-row"][data-project-id="proj-new-1"]').text()).toContain('新仓库项目')
@@ -671,7 +822,7 @@ describe('project create and edit dialogs', () => {
         body: { name: '节点项目', nodeId: 'node-1', directory: '/srv/app' },
       }),
     ])
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('机器目录：构建机 · /srv/app')
+    expect(wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
   })
 
   it('shows backend errors inline without dropping input, and cancel closes without a write', async () => {
@@ -750,7 +901,7 @@ describe('project create and edit dialogs', () => {
     expect(wrapper.find('[data-testid="projects-create-dialog"]').exists()).toBe(false)
     expect(hub.writes()).toEqual([])
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('原项目名')
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('https://github.com/acme/old')
+    expect(wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
 
     // Reopen, rename + description, save: PATCH keeps the existing location untouched.
     await wrapper.get('[data-testid="project-menu"]').trigger('click')
@@ -778,8 +929,7 @@ describe('project create and edit dialogs', () => {
     expect(wrapper.find('[data-testid="projects-create-dialog"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('改名项目')
     expect(wrapper.get('[data-testid="project-description"]').text()).toBe('新说明')
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('https://github.com/acme/old')
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('默认分支 main')
+    expect(wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
     await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="project-row"][data-project-id="proj-1"]').text()).toContain('改名项目')
@@ -816,7 +966,7 @@ describe('project create and edit dialogs', () => {
         },
       }),
     ])
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('机器目录：构建机 · /srv/app')
+    expect(wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
   })
 
   it('shows edit backend errors inline and preserves inputs without closing', async () => {
@@ -861,7 +1011,7 @@ describe('project create and edit dialogs', () => {
     await flushSse()
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('SSE 新名')
     expect(wrapper.get('[data-testid="project-description"]').text()).toBe('SSE 新说明')
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('https://github.com/acme/sse')
+    expect(wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
 
     // While editing, SSE updates the underlying header/list but keeps typed input.
     await wrapper.get('[data-testid="project-menu"]').trigger('click')
@@ -880,7 +1030,7 @@ describe('project create and edit dialogs', () => {
     await flushSse()
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('SSE 第二次名')
     expect(wrapper.get('[data-testid="project-description"]').text()).toBe('SSE 第二次说明')
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('还没有')
+    expect(wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="projects-create-dialog"]').exists()).toBe(true)
     expect((wrapper.get('[data-testid="project-name-input"]').element as HTMLInputElement).value).toBe('正在输入的草稿名')
 

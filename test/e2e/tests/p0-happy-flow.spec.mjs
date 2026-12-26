@@ -216,8 +216,13 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/issues$`));
     await expect(page.getByTestId('project-title')).toHaveText('记账本', { timeout: 15_000 });
     await expect(page.getByTestId('project-description')).toContainText('断网也能记账');
-    await expect(page.getByTestId('project-location')).toContainText('git@example.com:team/jizhangben.git');
-    await expect(page.getByTestId('project-location')).toContainText('main');
+    await expect(page.getByTestId('project-location')).toHaveCount(0);
+    await expect(page.getByTestId('project-issue-list')).toBeVisible();
+    await expect(page.getByTestId('project-tab-playbook')).toBeVisible();
+    await expect(page.getByTestId('project-tab-docs')).toBeVisible();
+    await expect(
+      page.locator('[data-testid="project-back"], [data-testid="project-back-to-list"]'),
+    ).toHaveCount(1);
     const issue1Row = issueRow(page, '断网也能记账');
     const issue2Row = issueRow(page, '同步不重复');
     await expect(issue1Row).toBeVisible({ timeout: 15_000 });
@@ -237,6 +242,10 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await page.getByTestId('project-tab-playbook').click();
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/playbook$`));
     await expect(page.getByTestId('playbook-page')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('project-locator')).toHaveText('记账本 - Playbook');
+    await expect(
+      page.locator('[data-testid="project-back"], [data-testid="project-back-to-list"]'),
+    ).toHaveCount(1);
     const playbookBody = page.getByTestId('playbook-body');
     for (const expected of [
       '同步与存储',
@@ -250,7 +259,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
       await expect(playbookBody).toContainText(expected);
     }
 
-    await page.getByTestId('project-tab-issues').click();
+    await page.getByTestId('project-back').click();
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/issues$`));
     await expect(issueRow(page, '断网也能记账')).toBeVisible({ timeout: 15_000 });
     await issueRow(page, '断网也能记账').click();
@@ -316,7 +325,8 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(observer.getByTestId('issue-owner')).toContainText('Fake (dev/E2E)');
     await expect(observer.getByTestId('issue-goal')).toContainText('背景：');
     await expect(observer.getByTestId('issue-goal')).toContainText('想要的结果：');
-    await expect(observer.getByTestId('project-location')).toContainText('git@example.com:team/jizhangben.git');
+    await expect(observer.getByTestId('project-locator')).toHaveText('记账本 - 断网也能记账');
+    await expect(observer.getByTestId('project-location')).toHaveCount(0);
     // Leader's Frame shows up on the open issue detail through SSE.
     await expect(observer.getByTestId('issue-frame')).toContainText('Frame：断网也能记账', { timeout: 20_000 });
     await expect(observer.getByTestId('issue-frame')).toContainText('怎样算完成');
