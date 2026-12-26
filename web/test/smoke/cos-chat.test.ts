@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, IssueDetail } from '../../src/api/types'
 import type { ExecutionNode } from '../../src/api/nodes'
 import CoSChat from '../../src/components/CoSChat.vue'
+import { createTokenElement } from '../../src/lib/composerTokens'
 import { resetDraftCacheForTests, readRoomDraft } from '../../src/lib/drafts'
+import { useAgentsStore } from '../../src/stores/agents'
 import { useChatQuoteStore } from '../../src/stores/chatQuotes'
 import { useCoSStore } from '../../src/stores/cos'
 import { useCosChatStore } from '../../src/stores/cosChat'
@@ -702,5 +704,71 @@ describe('Message bubble corner radii (075) and skill tag label (071)', () => {
     expect(appCss).toMatch(/\.msg\.boss \.msg-text \{[^}]*border-radius:\s*8px 2px 8px 8px;/)
     expect(cosCss).toMatch(/\.msg\.cos \.msg-text \{[^}]*border-radius:\s*2px 7px 7px 7px;/)
     expect(cosCss).toMatch(/\.boss-timeline \.msg\.cos \.msg-text \{[^}]*border-radius:\s*2px 8px 8px 8px;/)
+  })
+})
+
+
+describe('CoSChat # person reference and role wording (072)', () => {
+  function seedPeople(): void {
+    useAgentsStore().agents = [
+      testAgent({ id: 'cos-1', name: 'CoS', role: 'cos' }),
+      { id: 'leader-1', name: '小周', role: 'leader', runtime: 'fake', status: 'idle', statusRaw: 'idle' },
+      { id: 'niuma-1', name: '阿牛', role: 'niuma', runtime: 'fake', status: 'idle', statusRaw: 'idle', roleTemplate: '财务' },
+      { id: 'leader-old', name: '旧周', role: 'leader', runtime: 'fake', status: 'stopped', statusRaw: 'archived' },
+    ]
+  }
+
+  it('opens # member candidates (Leader/Niuma, excluding CoS and archived) and no longer opens @', async () => {
+    const { wrapper } = await mountChat()
+    seedPeople()
+    expect(wrapper.text()).not.toContain('助理 / 文书')
+    const composer = wrapper.get('[data-testid="chat-composer"]')
+
+    // @ no longer opens a CoS mention picker.
+    setEditor(wrapper, '@', '@')
+    await composer.trigger('input')
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="composer-candidates"]')).toBeNull()
+
+    // # lists real team members only.
+    setEditor(wrapper, '#', '#')
+    await composer.trigger('input')
+    await flushPromises()
+    const listbox = document.body.querySelector('[data-testid="composer-candidates"]') as HTMLElement | null
+    expect(listbox).toBeTruthy()
+    const options = [...listbox!.querySelectorAll<HTMLElement>('[data-testid="composer-candidate"]')]
+    expect(options.map((el) => el.getAttribute('data-candidate-token'))).toEqual(['niuma-1', 'leader-1'])
+    for (const option of options) {
+      expect(option.getAttribute('data-candidate-type')).toBe('person-ref')
+    }
+    const text = listbox!.textContent ?? ''
+    expect(text).toContain('小周')
+    expect(text).toContain('Leader')
+    expect(text).toContain('阿牛')
+    expect(text).toContain('niuma · 财务')
+    expect(text).not.toContain('CoS')
+    expect(text).not.toContain('旧周')
+  })
+
+  it('sends "#小周 的模型要改为 xxx" as plain text without any mention notification', async () => {
+    const { wrapper, hub } = await mountChat()
+    seedPeople()
+    const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
+    editor.innerHTML = ''
+    editor.appendChild(createTokenElement({ type: 'person-ref', id: 'leader-1', label: '小周' }))
+    editor.appendChild(document.createTextNode('的模型要改为 xxx'))
+    Object.defineProperty(editor, 'innerText', {
+      configurable: true,
+      get: () => editor.textContent ?? '',
+    })
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    await flushPromises()
+    await wrapper.get('[data-testid="chat-send"]').trigger('click')
+    await flushPromises()
+
+    expect(hub.state.posts).toHaveLength(1)
+    expect(hub.state.posts[0]!.content).toEqual(['#小周 的模型要改为 xxx'])
+    expect(hub.state.posts[0]!.mentions).toBeUndefined()
+    expect(JSON.stringify(hub.state.posts[0])).not.toContain('leader-1')
   })
 })

@@ -8,11 +8,12 @@ export interface ComposerToken {
 export interface ComposerTokenSource {
   type: string
   label?: string
+  /** Prefix that opens this source, e.g. '#' for person references. Defaults to '@' for mentions. */
   trigger?: string
   items: ComposerToken[]
 }
 
-export type ComposerTriggerKind = 'mention' | 'skill'
+export type ComposerTriggerKind = 'mention' | 'person-ref' | 'skill'
 
 export interface ComposerTriggerState {
   kind: ComposerTriggerKind
@@ -33,13 +34,17 @@ export interface ComposerCandidate {
 
 /**
  * Detect a pending trigger at the end of the composer text.
- * Mentions keep the existing trailing "@query" rule. Skills open from "/" or
- * the explicit "/skill" prefix at the start of the input or after whitespace,
- * so paths and URLs typed mid-word do not open the picker.
+ * Mentions keep the existing trailing "@query" rule. Person references use
+ * "#query" at the start of the input or after whitespace, so URL anchors and
+ * mid-word "#" stay plain text. Skills open from "/" or the explicit "/skill"
+ * prefix at the start of the input or after whitespace, so paths and URLs
+ * typed mid-word do not open the picker.
  */
 export function parseComposerTrigger(text: string): ComposerTriggerState | null {
   const mention = text.match(/@([^\s@]*)$/)
   if (mention) return { kind: 'mention', query: mention[1], raw: mention[0] }
+  const personRef = text.match(/(?:^|[\s\u00a0])(#([^\s#]*))$/)
+  if (personRef) return { kind: 'person-ref', query: personRef[2], raw: personRef[1] }
   const skill = text.match(/(?:^|[\s\u00a0])(\/(?:skill(?:\s+|$))?[^\s/]*)$/)
   if (skill) {
     const raw = skill[1]
@@ -53,7 +58,11 @@ export function parseComposerTrigger(text: string): ComposerTriggerState | null 
 export function tokenText(token: ComposerToken): string {
   // Skills read as a labelled tag (`skill: chat-requirements`) instead of a
   // bare `/slug` that looks like a slash command; the token id stays the slug.
-  return token.type === 'skill' ? `skill: ${token.label}` : `@${token.label}`
+  if (token.type === 'skill') return `skill: ${token.label}`
+  // Person references read as `#小周`: a plain-text name for CoS to read, not
+  // an @mention (no notification is delivered).
+  if (token.type === 'person-ref') return `#${token.label}`
+  return `@${token.label}`
 }
 
 export function createTokenElement(token: ComposerToken): HTMLElement {
@@ -91,4 +100,39 @@ export function parseBoardReference(value: string): ParsedBoardReference | null 
 
 export function boardReferenceId(ref: ParsedBoardReference): string {
   return `${ref.pageId}#^${ref.blockId}`
+}
+
+export interface PersonRefAgent {
+  id: string
+  name: string
+  role: string
+  roleTemplate?: string
+  statusRaw?: string
+}
+
+/**
+ * Build the `#` person-reference source from the team agents (Leaders and
+ * Niumas only): excludes CoS itself, Boss and archived agents, labels each
+ * item with the agent name and describes its real role.
+ */
+export function buildPersonRefSource(
+  agents: PersonRefAgent[],
+  options: { excludeIds?: (string | undefined | null)[] } = {},
+): ComposerTokenSource {
+  const excluded = new Set<string>(['boss'])
+  for (const id of options.excludeIds ?? []) if (id) excluded.add(id)
+  const items: ComposerToken[] = []
+  const seen = new Set<string>()
+  for (const agent of agents) {
+    const role = (agent.role || '').toLowerCase()
+    if (role !== 'leader' && role !== 'niuma') continue
+    if (!agent.id || !agent.name || excluded.has(agent.id) || seen.has(agent.id)) continue
+    if ((agent.statusRaw || '').toLowerCase() === 'archived') continue
+    seen.add(agent.id)
+    const description =
+      role === 'leader' ? 'Leader' : `niuma · ${agent.roleTemplate || '通用'}`
+    items.push({ type: 'person-ref', id: agent.id, label: agent.name, description })
+  }
+  items.sort((a, b) => a.label.localeCompare(b.label, 'zh'))
+  return { type: 'person-ref', trigger: '#', label: '成员', items }
 }

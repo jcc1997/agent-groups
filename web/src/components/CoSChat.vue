@@ -2,9 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Agent } from '../api/types'
-import type { ComposerPayload, ComposerToken } from '../types'
+import type { ComposerPayload } from '../types'
 import type { LeaderMessage } from '../lib/leaderView'
 import { patchAgentConfig } from '../api/agents'
+import { buildPersonRefSource } from '../lib/composerTokens'
 import { errorMessage } from '../api/client'
 import { refreshNodeModels } from '../api/nodes'
 import { useChatScroll } from '../composables/useChatScroll'
@@ -24,6 +25,7 @@ import {
   type NodeRuntimeOption,
 } from '../lib/nodeRuntimes'
 import { useChatQuoteStore } from '../stores/chatQuotes'
+import { useAgentsStore } from '../stores/agents'
 import { useCoSStore } from '../stores/cos'
 import { useCosChatStore } from '../stores/cosChat'
 import { COS_CHAT_DOCK_WIDTH, useCosChatLayoutStore } from '../stores/cosChatLayout'
@@ -51,6 +53,7 @@ const props = defineProps<{
 
 const injectedRouter = useRouter() as ReturnType<typeof useRouter> | undefined
 const cosStore = useCoSStore()
+const agentsStore = useAgentsStore()
 const nodesStore = useNodesStore()
 const chatStore = useCosChatStore()
 const chatLayout = useCosChatLayoutStore()
@@ -154,19 +157,10 @@ const bossSkillIds = computed(() => {
   return skills.length ? skills : ['__none__']
 })
 
+// CoS Chat has no @ mention: `#` references a team member (Leader/Niuma) as
+// plain-text name so CoS reads who is meant without notifying anyone.
 const composerTokenSources = computed(() => [
-  {
-    type: 'mention',
-    label: '成员',
-    items: [
-      {
-        type: 'mention',
-        id: cosStore.id || 'cos',
-        label: cosName.value,
-        description: '助理 / 文书',
-      },
-    ] as ComposerToken[],
-  },
+  buildPersonRefSource(agentsStore.agents, { excludeIds: [cosId.value, cosStore.id, 'boss'] }),
 ])
 
 const bodyRef = ref<HTMLElement | null>(null)

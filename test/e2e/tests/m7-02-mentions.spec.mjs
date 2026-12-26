@@ -22,11 +22,12 @@ function messageText(m) {
 
 // E-M7-04: composer `/skill` candidates come from the real shared skills repo
 // (restricted to the room agent's selected skills), and the `@` mention picker
-// lists the real room members (CoS + leader). The Boss opens the Leader room
-// at `/rooms/{roomId}`, picks CoS from the picker, sends the mention;
-// `mentions: ['cos']` is persisted and the Leader replies through the real
+// lists the real room members (Leader/Niuma only — CoS is no longer an @
+// candidate, feedback 072). The Boss opens the Leader room at
+// `/rooms/{roomId}`, picks the Leader from the picker, sends the mention;
+// `mentions: [leaderId]` is persisted and the Leader replies through the real
 // runtime path while CoS sees the room unread in CoS Chat (fixed site).
-test('M7-04 @cos mention + /skill candidates use real members and real skills', async ({ page }) => {
+test('M7-04 @leader mention (no CoS mention) + /skill candidates use real members and real skills', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('M7 提及') });
   const detail = await apiFetch(hub, `/api/v1/agents/${leader.agentId}`);
@@ -84,14 +85,14 @@ test('M7-04 @cos mention + /skill candidates use real members and real skills', 
   const mentionCandidates = page.locator('[data-testid="composer-candidate"][data-candidate-type="mention"]');
   await expect(mentionCandidates.first()).toBeVisible({ timeout: 10_000 });
   const mentionTokens = await mentionCandidates.evaluateAll((els) => els.map((el) => el.getAttribute('data-candidate-token')));
-  expect(mentionTokens).toContain('cos');
+  expect(mentionTokens).not.toContain('cos');
   expect(mentionTokens).toContain(leader.agentId);
-  await expect(page.locator('[data-testid="composer-candidate"][data-candidate-token="cos"]')).toContainText('CoS');
+  await expect(page.locator('[data-testid="composer-candidate"][data-candidate-token="cos"]')).toHaveCount(0);
   await expect(page.locator(`[data-testid="composer-candidate"][data-candidate-token="${leader.agentId}"]`)).toContainText(leader.agent.name);
 
-  await page.locator('[data-testid="composer-candidate"][data-candidate-token="cos"]').click();
+  await page.locator(`[data-testid="composer-candidate"][data-candidate-token="${leader.agentId}"]`).click();
   await expect(
-    page.locator('[data-testid="composer-candidate-token"][data-token-type="mention"][data-token-id="cos"]'),
+    page.locator(`[data-testid="composer-candidate-token"][data-token-type="mention"][data-token-id="${leader.agentId}"]`),
   ).toBeVisible({ timeout: 10_000 });
   await expect(candidates).toHaveCount(0);
 
@@ -109,9 +110,10 @@ test('M7-04 @cos mention + /skill candidates use real members and real skills', 
     const found = msgs.find((m) => m.bossAuthored === true && messageText(m).includes('请看下当前进度'));
     return found && Array.isArray(found.mentions) ? found : null;
   }, { timeout: 15_000, message: 'boss message with mentions persisted' });
-  expect(sent.mentions).toContain('cos');
+  expect(sent.mentions).toContain(leader.agentId);
+  expect(sent.mentions).not.toContain('cos');
   expect(messageText(sent)).toContain('请看下当前进度');
-  expect(messageText(sent).toLowerCase()).toContain('cos');
+  expect(messageText(sent)).toContain(leader.agent.name);
 
   // The Leader receives the mention message through the real delivery path and replies.
   await waitUntilApi(async () => {

@@ -464,6 +464,7 @@ describe('team room route and header', () => {
     expect(candidateMenu!.textContent ?? '').toContain('小周')
     expect(candidateMenu!.textContent ?? '').toContain('阿牛')
     expect(candidateMenu!.textContent ?? '').toContain('阿花')
+    expect(candidateMenu!.textContent ?? '').not.toContain('CoS')
 
     // Sending posts to the office room id.
     editor.innerHTML = '大家好'
@@ -473,6 +474,20 @@ describe('team room route and header', () => {
     await waitFor(() => posts.length === 1)
     expect(posts[0]!.url).toContain('/rooms/room-office-1/messages')
     expect(posts[0]!.body.content).toEqual(['大家好'])
+  })
+
+  it('leader-room @ candidates list the Leader only and never CoS (072)', async () => {
+    const { wrapper } = mountPage({ name: 'leader', leaderId: 'room-leader-1', room: 'direct' })
+    await waitFor(() => wrapper.find('[data-testid="message-item"]').exists())
+    const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
+    editor.innerHTML = '@'
+    Object.defineProperty(editor, 'innerText', { configurable: true, get: () => '@' })
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    await flushPromises()
+    const candidateMenu = document.body.querySelector('[data-testid="composer-candidates"]')
+    expect(candidateMenu).toBeTruthy()
+    expect(candidateMenu!.textContent ?? '').toContain('小周')
+    expect(candidateMenu!.textContent ?? '').not.toContain('CoS')
   })
 
   it('keeps ?thread= working when the URL carries the room id', async () => {
