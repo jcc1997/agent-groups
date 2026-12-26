@@ -83,7 +83,9 @@ func (w *KnowledgeWriter) DeleteKnowledge(_ context.Context, projectID, relPath 
 	return os.Remove(abs)
 }
 
-// KnowledgeTree lists markdown files below the knowledge root with metadata.
+// KnowledgeTree lists ordinary markdown documents (.md/.markdown) and
+// whiteboard files (*.board.jsonl, case-insensitive) below the knowledge root
+// with metadata. Other files, temp files and symlinks are omitted.
 func (w *KnowledgeWriter) KnowledgeTree(_ context.Context, projectID string) ([]shared.KnowledgeFile, error) {
 	root, err := w.knowledgeRoot(projectID)
 	if err != nil {
@@ -97,7 +99,10 @@ func (w *KnowledgeWriter) KnowledgeTree(_ context.Context, projectID string) ([]
 			}
 			return walkErr
 		}
-		if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if d.IsDir() || !d.Type().IsRegular() || !isKnowledgeTreeFile(d.Name()) {
 			return nil
 		}
 		info, err := d.Info()
@@ -120,6 +125,15 @@ func (w *KnowledgeWriter) KnowledgeTree(_ context.Context, projectID string) ([]
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil
+}
+
+// isKnowledgeTreeFile reports whether a project knowledge file is shown in
+// the docs tree: ordinary markdown plus whiteboard files (case-insensitive).
+func isKnowledgeTreeFile(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasSuffix(lower, ".md") ||
+		strings.HasSuffix(lower, ".markdown") ||
+		strings.HasSuffix(lower, ".board.jsonl")
 }
 
 func safeSegment(s string) string {

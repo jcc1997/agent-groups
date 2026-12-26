@@ -146,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/projects/{id}", s.requireBoss(http.HandlerFunc(s.handleGetProject)))
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/tree", s.requireBoss(http.HandlerFunc(s.handleKnowledgeTree)))
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/file", s.requireBoss(http.HandlerFunc(s.handleKnowledgeFile)))
+	mux.Handle("PUT /api/v1/projects/{id}/knowledge/file", s.requireBoss(http.HandlerFunc(s.handleWriteKnowledgeFile)))
 	mux.Handle("GET /api/v1/issues", s.requireBoss(http.HandlerFunc(s.handleListIssues)))
 	mux.Handle("GET /api/v1/issues/{id}", s.requireBoss(http.HandlerFunc(s.handleGetIssue)))
 	// Ownership lifecycle: claim/transfer/release happen through the agent
