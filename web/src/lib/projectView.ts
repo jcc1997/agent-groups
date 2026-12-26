@@ -1,6 +1,5 @@
 import { ApiError } from '../api/client'
 import type { KnowledgeFile, Issue } from '../api/types'
-import { formatBytes } from './status'
 
 /**
  * Project / issue / knowledge view helpers (F slice).
@@ -39,7 +38,7 @@ export interface KnowledgeTreeNode {
   /** Folder path or full file path. */
   path: string
   depth: number
-  /** Folder: "N 个文件"; file: human size. */
+  /** Folder: "N 个文件"; files do not show a size in the tree. */
   meta?: string
   file?: KnowledgeFile
   children: KnowledgeTreeNode[]
@@ -113,7 +112,6 @@ export function buildKnowledgeTree(files: KnowledgeFile[]): KnowledgeTreeNode[] 
       name,
       path: file.path,
       depth,
-      meta: formatBytes(file.bytes),
       file,
       children: [],
     })

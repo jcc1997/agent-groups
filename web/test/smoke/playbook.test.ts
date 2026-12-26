@@ -567,6 +567,10 @@ describe('playbook page', () => {
     await nextTick()
     await wrapper.get('[data-testid="playbook-editor-frame"]').setValue('离开前的草稿')
     confirm.mockResolvedValueOnce({ ok: true })
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects')
     await wrapper.get('[data-testid="project-row"][data-project-id="proj-2"]').trigger('click')
     await flushPromises()
     await flushPromises()
@@ -595,7 +599,7 @@ describe('playbook page', () => {
 
     // Deny route leave: URL, editor and draft stay.
     confirm.mockResolvedValueOnce({ ok: false })
-    await wrapper.get('[data-testid="project-row"][data-project-id="proj-2"]').trigger('click')
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
     await flushPromises()
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(router.currentRoute.value.path).toBe('/projects/proj-1/playbook')
@@ -604,8 +608,13 @@ describe('playbook page', () => {
       '未保存草稿',
     )
 
-    // Confirm route leave: switches project, no PUT.
+    // Confirm route leave: returns to the project list, then switching projects needs no extra prompt, no PUT.
     confirm.mockResolvedValueOnce({ ok: true })
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(router.currentRoute.value.path).toBe('/projects')
     await wrapper.get('[data-testid="project-row"][data-project-id="proj-2"]').trigger('click')
     await flushPromises()
     await flushPromises()

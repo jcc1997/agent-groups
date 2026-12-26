@@ -171,7 +171,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     const projectId = decodeURIComponent(boardMatch[1]);
     await expect(page.getByTestId('docs-panel')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('docs-kind')).toHaveText('白板');
-    await expect(page.getByTestId('docs-title')).toHaveText('prd.board.jsonl');
+    await expect(page.getByTestId('docs-title')).toHaveText('prd');
 
     const markdownNode = page.locator('[data-testid="board-node"][data-node-type="markdown"]');
     await expect(markdownNode).toHaveCount(1);
@@ -206,7 +206,12 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     // tests and exercised by clicking the board before the issues exist).
     await page.getByTestId('nav-projects').click();
     await expect(page).toHaveURL(/\/projects$/);
-    await expect(page.locator('[data-testid="projects-page"], [data-testid="project-page"]').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('projects-page')).toBeVisible({ timeout: 20_000 });
+    const projectRow = page.locator('[data-testid="project-row"]').filter({ hasText: '记账本' }).first();
+    await expect(projectRow).toBeVisible({ timeout: 15_000 });
+    await expect(projectRow.getByTestId('project-row-counts')).toContainText('2 进行中 · 0 等批准');
+    await projectRow.click();
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/issues$`));
     await expect(page.getByTestId('project-title')).toHaveText('记账本', { timeout: 15_000 });
     await expect(page.getByTestId('project-description')).toContainText('断网也能记账');
     await expect(page.getByTestId('project-location')).toContainText('git@example.com:team/jizhangben.git');
@@ -215,7 +220,6 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     const issue2Row = issueRow(page, '同步不重复');
     await expect(issue1Row).toBeVisible({ timeout: 15_000 });
     await expect(issue2Row).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId('project-row-counts')).toContainText('2 进行中 · 0 等批准');
     await expect(page.getByTestId('issue-row')).toHaveCount(2);
     await expect(issue1Row.getByTestId('issue-row-number')).toHaveText('#1');
     await expect(issue1Row.getByTestId('issue-row-title')).toHaveText('断网也能记账');
@@ -293,6 +297,8 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     // First issue flips to 进行中 / owner 小周 before the final acceptance.
     await observer.getByTestId('nav-projects').click();
     await expect(observer).toHaveURL(/\/projects$/);
+    await observer.locator('[data-testid="project-row"]').filter({ hasText: '记账本' }).first().click();
+    await expect(observer).toHaveURL(new RegExp(`/projects/${projectId}/issues$`));
     const obsIssue1 = issueRow(observer, '断网也能记账');
     await expect(obsIssue1).toBeVisible({ timeout: 20_000 });
     await expect(obsIssue1.getByTestId('issue-row-status-label')).toHaveText('进行中');
@@ -465,8 +471,12 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     // Project issue list final: 完成 / 进行中 owners 小周, task progress.
     await observer.getByTestId('nav-projects').click();
     await expect(observer).toHaveURL(/\/projects$/);
+    const finalProjectRow = observer.locator('[data-testid="project-row"]').filter({ hasText: '记账本' }).first();
+    await expect(finalProjectRow).toBeVisible({ timeout: 15_000 });
+    await expect(finalProjectRow.getByTestId('project-row-counts')).toContainText('1 进行中 · 0 等批准');
+    await finalProjectRow.click();
+    await expect(observer).toHaveURL(new RegExp(`/projects/${projectId}/issues$`));
     await expect(observer.getByTestId('project-title')).toHaveText('记账本', { timeout: 15_000 });
-    await expect(observer.getByTestId('project-row-counts')).toContainText('1 进行中 · 0 等批准');
     // The default list filter is 未完成: accepted issue1 is hidden, open issue2 shows.
     await expect(issueRow(observer, '同步不重复')).toBeVisible({ timeout: 15_000 });
     await expect(issueRow(observer, '断网也能记账')).toHaveCount(0);

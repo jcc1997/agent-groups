@@ -342,7 +342,7 @@ describe('project form and shell pure helpers', () => {
 })
 
 describe('desktop project shell', () => {
-  it('lists projects only with counts, long-name titles, location summary, and archived toggle', async () => {
+  it('lists projects at /projects, opens a project without the middle rail, and returns to the list', async () => {
     const longName = '这是一个非常非常长的项目名称用来验证左栏省略和悬浮时能看到完整名称'
     const hub = createProjectHub({
       projects: [
@@ -369,7 +369,9 @@ describe('desktop project shell', () => {
     await useNodesStore().load()
     const { wrapper, router } = await mountProjectPage('/projects', hub)
 
-    expect(wrapper.get('[data-testid="projects-page"]').attributes('data-project-id')).toBe('proj-a')
+    // `/projects` is the project list; no project pane is opened beside it.
+    expect(wrapper.get('[data-testid="projects-page"]').attributes('data-project-id')).toBeUndefined()
+    expect(wrapper.find('[data-testid="project-title"]').exists()).toBe(false)
 
     // Rail lists projects only: no expanded issue tree, no issue rows, no filter.
     const rail = wrapper.get('[data-testid="project-rail"]')
@@ -390,16 +392,6 @@ describe('desktop project shell', () => {
     expect(rowC.get('[data-testid="project-row-counts"]').text()).toBe('1 进行中 · 0 等批准')
     expect(rail.find('[data-testid="project-row"][data-project-id="proj-b"]').exists()).toBe(false)
 
-    // Header: name with ellipsis title, description, location summary, active issue tab.
-    expect(wrapper.get('[data-testid="project-title"]').text()).toBe(longName)
-    expect(wrapper.get('[data-testid="project-title"]').attributes('title')).toBe(longName)
-    expect(wrapper.get('[data-testid="project-description"]').text()).toBe('项目说明')
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('https://github.com/acme/app')
-    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('默认分支 main')
-    expect(wrapper.get('[data-testid="project-tab-issues"]').attributes('aria-selected')).toBe('true')
-    expect(wrapper.get('[data-testid="project-tab-playbook"]').attributes('aria-selected')).toBe('false')
-    expect(wrapper.get('[data-testid="project-tab-docs"]').attributes('aria-selected')).toBe('false')
-
     // Show archived: archived row appears with its tag and remains enterable.
     await wrapper.get('[data-testid="project-show-archived"]').setValue(true)
     await nextTick()
@@ -412,18 +404,38 @@ describe('desktop project shell', () => {
     await archivedRow.trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.fullPath).toBe('/projects/proj-b/issues')
+    // Inside a project: pane only (no middle project column) + a clear back link.
+    expect(wrapper.find('[data-testid="project-rail"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('已归档项目')
     expect(wrapper.get('[data-testid="project-archived-tag"]').text()).toBe('已归档')
     expect(wrapper.get('[data-testid="project-tab-issues"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-testid="project-back-to-list"]').exists()).toBe(true)
+
+    // Header: name with ellipsis title, description, location summary, active issue tab.
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/projects')
+    await wrapper.get('[data-testid="project-row"][data-project-id="proj-a"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="project-title"]').text()).toBe(longName)
+    expect(wrapper.get('[data-testid="project-title"]').attributes('title')).toBe(longName)
+    expect(wrapper.get('[data-testid="project-description"]').text()).toBe('项目说明')
+    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('https://github.com/acme/app')
+    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('默认分支 main')
+    expect(wrapper.get('[data-testid="project-tab-issues"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-testid="project-tab-playbook"]').attributes('aria-selected')).toBe('false')
+    expect(wrapper.get('[data-testid="project-tab-docs"]').attributes('aria-selected')).toBe('false')
 
     // Node location summary uses the node name + directory.
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await flushPromises()
     await wrapper.get('[data-testid="project-row"][data-project-id="proj-c"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('第二活跃项目')
     expect(wrapper.get('[data-testid="project-location"]').text()).toContain('机器目录：构建机 · /srv/app')
   })
 
-  it('opens the last-viewed project from localStorage, falls back on missing/archived, and remembers opened projects', async () => {
+  it('remembers opened projects and keeps /projects as the list page', async () => {
     localStorage.setItem(LAST_PROJECT_STORAGE_KEY, 'proj-c')
     const hub = createProjectHub({
       projects: [
@@ -432,10 +444,12 @@ describe('desktop project shell', () => {
         project({ id: 'proj-c', name: '上次项目' }),
       ],
     })
-    const { wrapper, onNavigate } = await mountProjectPage('/projects', hub)
-    expect(wrapper.get('[data-testid="projects-page"]').attributes('data-project-id')).toBe('proj-c')
-    expect(wrapper.get('[data-testid="project-title"]').text()).toBe('上次项目')
-    expect(localStorage.getItem(LAST_PROJECT_STORAGE_KEY)).toBe('proj-c')
+    const { wrapper, router } = await mountProjectPage('/projects', hub)
+    expect(wrapper.get('[data-testid="projects-page"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="project-title"]').exists()).toBe(false)
+    expect(
+      wrapper.findAll('[data-testid="project-rail"] [data-testid="project-row"]').map((row) => row.attributes('data-project-id')),
+    ).toEqual(['proj-a', 'proj-c'])
 
     // Opening another project updates the remembered id and navigates to its issue tab.
     await wrapper.get('[data-testid="project-row"][data-project-id="proj-a"]').trigger('click')
@@ -443,14 +457,15 @@ describe('desktop project shell', () => {
     expect(localStorage.getItem(LAST_PROJECT_STORAGE_KEY)).toBe('proj-a')
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('第一活跃')
 
-    // Returning to `/projects` reopens the remembered project.
-    await onNavigate('/projects')
+    // Returning to `/projects` goes back to the project list.
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="projects-page"]').attributes('data-project-id')).toBe('proj-a')
-    expect(wrapper.get('[data-testid="project-title"]').text()).toBe('第一活跃')
+    expect(router.currentRoute.value.fullPath).toBe('/projects')
+    expect(wrapper.get('[data-testid="projects-page"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="project-title"]').exists()).toBe(false)
   })
 
-  it('falls back to the first active project when the remembered project is missing or archived', async () => {
+  it('keeps /projects as the list when the remembered project is missing or archived', async () => {
     localStorage.setItem(LAST_PROJECT_STORAGE_KEY, 'proj-archived')
     const hub = createProjectHub({
       projects: [
@@ -460,8 +475,10 @@ describe('desktop project shell', () => {
       ],
     })
     const { wrapper } = await mountProjectPage('/projects', hub)
-    expect(wrapper.get('[data-testid="projects-page"]').attributes('data-project-id')).toBe('proj-first')
-    expect(wrapper.get('[data-testid="project-title"]').text()).toBe('第一活跃')
+    expect(wrapper.find('[data-testid="project-title"]').exists()).toBe(false)
+    expect(
+      wrapper.findAll('[data-testid="project-rail"] [data-testid="project-row"]').map((row) => row.attributes('data-project-id')),
+    ).toEqual(['proj-first', 'proj-second'])
 
     localStorage.setItem(LAST_PROJECT_STORAGE_KEY, 'does-not-exist')
     const hubMissing = createProjectHub({
@@ -471,10 +488,15 @@ describe('desktop project shell', () => {
       ],
     })
     const { wrapper: missingWrapper } = await mountProjectPage('/projects', hubMissing)
-    expect(missingWrapper.get('[data-testid="projects-page"]').attributes('data-project-id')).toBe('proj-first')
+    expect(missingWrapper.find('[data-testid="project-title"]').exists()).toBe(false)
+    expect(
+      missingWrapper
+        .findAll('[data-testid="project-rail"] [data-testid="project-row"]')
+        .map((row) => row.attributes('data-project-id')),
+    ).toEqual(['proj-first', 'proj-second'])
   })
 
-  it('archives after confirm via PATCH, hides it by default, and unarchives back to active', async () => {
+  it('archives after confirm via PATCH, hides it from the list by default, and unarchives back to active', async () => {
     const hub = createProjectHub({
       projects: [
         project({ id: 'proj-a', name: '项目 A', repoUrl: 'https://github.com/acme/a' }),
@@ -499,9 +521,13 @@ describe('desktop project shell', () => {
     )
     expect(hub.writes()).toEqual([])
     expect(wrapper.find('[data-testid="project-archived-tag"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await flushPromises()
     expect(wrapper.find('[data-testid="project-row"][data-project-id="proj-a"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="project-row"][data-project-id="proj-a"]').trigger('click')
+    await flushPromises()
 
-    // Confirmed archive PATCHes status=archived, hides the rail row, keeps the pane open.
+    // Confirmed archive PATCHes status=archived, keeps the pane open with the tag.
     confirm.mockResolvedValueOnce({ ok: true })
     await wrapper.get('[data-testid="project-menu"]').trigger('click')
     await wrapper.get('[data-testid="project-archive"]').trigger('click')
@@ -509,15 +535,21 @@ describe('desktop project shell', () => {
     expect(hub.writes()).toEqual([
       expect.objectContaining({ method: 'PATCH', path: '/api/v1/projects/proj-a', body: { status: 'archived' } }),
     ])
-    expect(wrapper.find('[data-testid="project-row"][data-project-id="proj-a"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('项目 A')
     expect(wrapper.get('[data-testid="project-archived-tag"]').text()).toBe('已归档')
     expect(ui.toasts.some((toast) => toast.message === '项目「项目 A」已归档')).toBe(true)
 
-    // Toggle shows the archived row; unarchive PATCHes status=active and restores it.
+    // Back on the list the archived project is hidden until 显示已归档 is toggled.
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="project-row"][data-project-id="proj-a"]').exists()).toBe(false)
     await wrapper.get('[data-testid="project-show-archived"]').setValue(true)
     await nextTick()
     expect(wrapper.find('[data-testid="project-row"][data-project-id="proj-a"]').exists()).toBe(true)
+
+    // Unarchiving from the project menu PATCHes status=active and restores it.
+    await wrapper.get('[data-testid="project-row"][data-project-id="proj-a"]').trigger('click')
+    await flushPromises()
     await wrapper.get('[data-testid="project-menu"]').trigger('click')
     expect(wrapper.get('[data-testid="project-archive"]').text()).toBe('取消归档')
     await wrapper.get('[data-testid="project-archive"]').trigger('click')
@@ -528,6 +560,8 @@ describe('desktop project shell', () => {
       body: { status: 'active' },
     })
     expect(wrapper.find('[data-testid="project-archived-tag"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await flushPromises()
     expect(wrapper.get('[data-testid="project-row"][data-project-id="proj-a"]').attributes('data-archived')).toBeUndefined()
     expect(ui.toasts.some((toast) => toast.message === '项目「项目 A」已取消归档')).toBe(true)
   })
@@ -601,10 +635,13 @@ describe('project create and edit dialogs', () => {
     ])
     expect(wrapper.find('[data-testid="projects-create-dialog"]').exists()).toBe(false)
     expect(router.currentRoute.value.fullPath).toBe('/projects/proj-new-1/issues')
+    expect(wrapper.find('[data-testid="project-rail"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('新仓库项目')
     expect(wrapper.get('[data-testid="project-location"]').text()).toContain('https://github.com/acme/new')
     expect(wrapper.get('[data-testid="project-location"]').text()).toContain('默认分支 dev')
-    expect(wrapper.get('[data-testid="project-row"][data-project-id="proj-new-1"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="project-row"][data-project-id="proj-new-1"]').text()).toContain('新仓库项目')
     expect(ui.toasts.some((toast) => toast.message === '项目「新仓库项目」已创建')).toBe(true)
   })
 
@@ -680,7 +717,7 @@ describe('project create and edit dialogs', () => {
     expect(hub.writes()).toHaveLength(1)
   })
 
-  it('edits a project with PATCH, updates rail/header, and cancel discards changes', async () => {
+  it('edits a project with PATCH (location hidden and kept), updates header, and cancel discards changes', async () => {
     const hub = createProjectHub({
       projects: [
         project({
@@ -696,34 +733,31 @@ describe('project create and edit dialogs', () => {
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
     const ui = useUiStore()
 
-    // Open edit, verify initial values, then cancel: no PATCH.
+    // Open edit: name is prefilled, the location block is hidden in edit mode, cancel discards.
     await wrapper.get('[data-testid="project-menu"]').trigger('click')
     await wrapper.get('[data-testid="project-edit"]').trigger('click')
     await flushPromises()
     const dialog = () => wrapper.get('[data-testid="projects-create-dialog"]')
     expect(dialog().attributes('data-mode')).toBe('edit')
     expect((wrapper.get('[data-testid="project-name-input"]').element as HTMLInputElement).value).toBe('原项目名')
-    expect((wrapper.get('[data-testid="project-repo-url-input"]').element as HTMLInputElement).value).toBe(
-      'https://github.com/acme/old',
-    )
-    expect((wrapper.get('[data-testid="project-location-repo"]').element as HTMLInputElement).checked).toBe(true)
+    expect((wrapper.get('[data-testid="project-description-input"]').element as HTMLTextAreaElement).value).toBe('原说明')
+    expect(wrapper.find('[data-testid="project-location-mode"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="project-repo-url-input"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="project-location-repo"]').exists()).toBe(false)
     await wrapper.get('[data-testid="project-name-input"]').setValue('不保存的名字')
     await wrapper.get('[data-testid="project-create-cancel"]').trigger('click')
     await nextTick()
     expect(wrapper.find('[data-testid="projects-create-dialog"]').exists()).toBe(false)
     expect(hub.writes()).toEqual([])
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('原项目名')
+    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('https://github.com/acme/old')
 
-    // Reopen, switch repo -> node, save: PATCH clears repo fields and sends node fields.
+    // Reopen, rename + description, save: PATCH keeps the existing location untouched.
     await wrapper.get('[data-testid="project-menu"]').trigger('click')
     await wrapper.get('[data-testid="project-edit"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-testid="project-name-input"]').setValue('改名项目')
     await wrapper.get('[data-testid="project-description-input"]').setValue('新说明')
-    await wrapper.get('[data-testid="project-location-node"]').setValue(true)
-    await nextTick()
-    await wrapper.get('[data-testid="project-node-select"]').setValue('node-1')
-    await wrapper.get('[data-testid="project-directory-input"]').setValue('/srv/app')
     await dialog().trigger('submit')
     await flushPromises()
 
@@ -734,6 +768,47 @@ describe('project create and edit dialogs', () => {
         body: {
           name: '改名项目',
           description: '新说明',
+          repoUrl: 'https://github.com/acme/old',
+          defaultBranch: 'main',
+          nodeId: '',
+          directory: '',
+        },
+      }),
+    ])
+    expect(wrapper.find('[data-testid="projects-create-dialog"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="project-title"]').text()).toBe('改名项目')
+    expect(wrapper.get('[data-testid="project-description"]').text()).toBe('新说明')
+    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('https://github.com/acme/old')
+    expect(wrapper.get('[data-testid="project-location"]').text()).toContain('默认分支 main')
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="project-row"][data-project-id="proj-1"]').text()).toContain('改名项目')
+    expect(ui.toasts.some((toast) => toast.message === '项目「改名项目」已更新')).toBe(true)
+  })
+
+  it('keeps machine-directory location untouched when editing name and description', async () => {
+    const hub = createProjectHub({
+      projects: [
+        project({ id: 'proj-1', name: '节点项目', nodeId: 'node-1', directory: '/srv/app' }),
+      ],
+      nodes: [node({ id: 'node-1', name: '构建机' })],
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+    await wrapper.get('[data-testid="project-menu"]').trigger('click')
+    await wrapper.get('[data-testid="project-edit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="project-location-mode"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="project-node-select"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="project-name-input"]').setValue('节点改名')
+    await wrapper.get('[data-testid="projects-create-dialog"]').trigger('submit')
+    await flushPromises()
+    expect(hub.writes()).toEqual([
+      expect.objectContaining({
+        method: 'PATCH',
+        path: '/api/v1/projects/proj-1',
+        body: {
+          name: '节点改名',
+          description: '',
           repoUrl: '',
           defaultBranch: '',
           nodeId: 'node-1',
@@ -741,12 +816,7 @@ describe('project create and edit dialogs', () => {
         },
       }),
     ])
-    expect(wrapper.find('[data-testid="projects-create-dialog"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="project-title"]').text()).toBe('改名项目')
-    expect(wrapper.get('[data-testid="project-description"]').text()).toBe('新说明')
     expect(wrapper.get('[data-testid="project-location"]').text()).toContain('机器目录：构建机 · /srv/app')
-    expect(wrapper.get('[data-testid="project-row"][data-project-id="proj-1"]').text()).toContain('改名项目')
-    expect(ui.toasts.some((toast) => toast.message === '项目「改名项目」已更新')).toBe(true)
   })
 
   it('shows edit backend errors inline and preserves inputs without closing', async () => {
@@ -792,7 +862,6 @@ describe('project create and edit dialogs', () => {
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('SSE 新名')
     expect(wrapper.get('[data-testid="project-description"]').text()).toBe('SSE 新说明')
     expect(wrapper.get('[data-testid="project-location"]').text()).toContain('https://github.com/acme/sse')
-    expect(wrapper.get('[data-testid="project-row"][data-project-id="proj-1"]').text()).toContain('SSE 新名')
 
     // While editing, SSE updates the underlying header/list but keeps typed input.
     await wrapper.get('[data-testid="project-menu"]').trigger('click')
@@ -814,6 +883,13 @@ describe('project create and edit dialogs', () => {
     expect(wrapper.get('[data-testid="project-location"]').text()).toContain('还没有')
     expect(wrapper.find('[data-testid="projects-create-dialog"]').exists()).toBe(true)
     expect((wrapper.get('[data-testid="project-name-input"]').element as HTMLInputElement).value).toBe('正在输入的草稿名')
+
+    // The list reflects the SSE rename too.
+    await wrapper.get('[data-testid="projects-create-close"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="project-row"][data-project-id="proj-1"]').text()).toContain('SSE 第二次名')
     events.stop()
   })
 })

@@ -666,9 +666,8 @@ describe('issue list SSE realtime', () => {
       },
       agents: [agent({ id: 'leader-a', name: 'Leader Alpha' })],
     })
-    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues?priority=high', hub)
+    const { wrapper, router, onNavigate } = await mountProjectPage('/projects/proj-1/issues?priority=high', hub)
     expect(rowIds(wrapper)).toEqual(['iss-a', 'iss-b'])
-    expect(wrapper.get('[data-testid="project-row-counts"]').text()).toBe('3 进行中 · 0 等批准')
     expect(rowById(wrapper, 'iss-a').get('[data-testid="issue-row-tasks"]').text()).toBe('1/3')
     const events = useEventsStore()
     events.start()
@@ -687,7 +686,7 @@ describe('issue list SSE realtime', () => {
     expect(rowById(wrapper, 'iss-a').get('[data-testid="issue-row-tasks"]').text()).toBe('2/3')
     expect(rowIds(wrapper)).toEqual(['iss-a', 'iss-b'])
 
-    // issue.updated brings pendingRequest first, updates row content and rail counts.
+    // issue.updated brings pendingRequest first and updates the row content.
     const beta = hub.issues['proj-1']!.find((item) => item.id === 'iss-b')!
     beta.title = 'Beta 待批'
     beta.pendingRequest = {
@@ -705,7 +704,6 @@ describe('issue list SSE realtime', () => {
     expect(rowIds(wrapper)).toEqual(['iss-b', 'iss-a'])
     expect(rowById(wrapper, 'iss-b').get('[data-testid="issue-row-title"]').text()).toBe('Beta 待批')
     expect(rowById(wrapper, 'iss-b').get('[data-testid="issue-row-pending"]').text()).toBe('等 CoS 批')
-    expect(wrapper.get('[data-testid="project-row-counts"]').text()).toBe('3 进行中 · 1 等批准')
 
     // playbook.updated reparses the Track filter options.
     hub.pushSse('playbook.updated', {
@@ -719,6 +717,13 @@ describe('issue list SSE realtime', () => {
         (wrapper.get('[data-testid="issue-filter-track"]').element as HTMLSelectElement).options,
       ).map((option) => option.value),
     ).toEqual(['', '新轨道', '__none__'])
+
+    // The project list reflects the SSE counts too.
+    await onNavigate('/projects')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="project-row"][data-project-id="proj-1"] [data-testid="project-row-counts"]').text()).toBe(
+      '3 进行中 · 1 等批准',
+    )
   })
 
   it('reloads a loaded issue detail on issue.updated/task.updated', async () => {
