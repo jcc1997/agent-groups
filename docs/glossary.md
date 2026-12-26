@@ -12,7 +12,7 @@
 
 **Hub 发给团队的内容只能用第一类。** 产品里的 Leader 和 Niuma 只知道有 Boss，不知道有 CoS。这条约束管的是提示词、skill、成员列表、消息作者、工具返回和错误提示，不管本仓库的文档。
 
-> **实现状态（2026-12-25）**：当前 PromptVersion = prompt-v9，内置提示词里只有 Frame / Brief / Swarm / Handback / Rollup / Playbook。CoS 已是代码和提示词里的角色名（原 Secretary）；CoS Chat / site 行为、Track、Proposal 和「需要决定」还没实现，见 [PRD](project/prd.md)。
+> **实现状态（2026-12-26，后端 as-built）**：当前 PromptVersion = prompt-v9，固定 L0 仍用 Frame / Brief / Swarm / Handback / Rollup / Playbook；CoS Chat / site 行为、Track、Proposal、Request、裁决与 `work_overview` 等后端已实现；提示词/skill 文案与页面同步见 [PRD](project/prd.md)。
 
 ## 团队术语
 
@@ -29,6 +29,8 @@
 | **Handback** | Niuma 对照 Brief 交回成果，并说明没解决的 | 不是过程流水账，不隐藏失败 |
 | **Rollup** | Leader 持续向上汇报手上的工作，默认是任务逐项状态（task-by-task status）：做完的、在做的和谁在做、卡住的、需要决定的。攒够一批就邀请验收 | 不是转发 Handback，也不等到最后才做 |
 | **Proposal** | Leader 提议增加一个 issue：背景、可选方案、推荐 | 不是请示眼前的事怎么办 |
+| **Final Rollup** | Leader 在 Leader 房间发给 CoS 的请求：请验收并关闭一组已完成的 issue；批了这些 issue 变成完成 | 不是日常任务状态 Rollup，也不是冻结版本验收清单（验收 Rollup） |
+| **Request（请求）** | 消息里请对方点头的一件事，共三种：Handback（Niuma→Leader）、Final Rollup（Leader→CoS）、Proposal（Leader→CoS）；可以批准、拒绝或撤回 | 不是普通聊天消息，也不是「需要决定」 |
 | **Playbook** | 这个项目自己的六个词：Track、Frame、Brief、Handback、Rollup、Proposal 在这里具体是什么。项目开始时聊出第一版，团队边做边改 | 不是平台预置的流程，也不是操作手册。具体怎么操作写成 skill |
 
 **验收 Rollup（acceptance Rollup）** 是邀请验收时附的清单，对应一个冻结的版本。
