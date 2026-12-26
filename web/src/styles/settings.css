@@ -6,7 +6,6 @@
 
 .settings-page {
   --copper-ink: #8c3f23;
-  --ink-inverse: #fbfaf6;
   --sheet-3: #efebe2;
   --r-xs: 3px;
   --r-sm: 6px;
@@ -388,7 +387,7 @@
 }
 .settings-page .switch[aria-checked="true"]::after {
   transform: translateX(16px);
-  background: var(--ink-inverse);
+  background: var(--sheet);
 }
 .settings-page .set-select {
   width: 120px;
@@ -763,10 +762,9 @@
    - One layout for every settings surface: left directory (sticky, 176px,
      right hairline border) + right content column (max 720px). Both pages
      share spacing, section hierarchy and the same controls.
-   - Sections have no top rule; separators are bottom hairlines. The first
-     section title lines up with the directory title (`.settings-index-title`).
-   - Global Settings has no extra small "设置" directory label; Leader config
-     keeps its "配置" directory title and aligns it with "运行状态".
+   - Sections have no top rule; separators are bottom hairlines. Neither
+     surface shows a directory title; the first directory entry lines up with
+     the first section heading.
    - Page/section type: section title = serif 22px/1.2 weight 500; number =
      mono 9px copper-ink; descriptions and hints = muted 11–12px/1.6.
 
@@ -809,28 +807,24 @@
   align-items: start;
 }
 .settings-shell .ui-split__index {
-  border-right: 1px solid var(--hair);
-  padding-right: var(--space-4);
+  position: sticky;
+  top: var(--space-4);
+  align-self: start;
+  max-height: calc(100vh - var(--space-10));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-right: 0;
+  padding-right: 0;
   min-width: 0;
 }
 .settings-shell .settings-content { min-width: 0; }
-.settings-shell .settings-index {
-  position: sticky;
-  top: 0;
-  align-self: start;
+.settings-shell .ui-split__index .settings-index {
+  position: static;
+  top: auto;
+  align-self: auto;
   display: grid;
   gap: var(--space-0-25);
   padding-top: 0;
-}
-.settings-shell .settings-index-title {
-  font-family: var(--serif);
-  font-size: var(--settings-title);
-  line-height: 1.2;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  color: var(--muted);
-  padding: 0 var(--space-2-5) var(--space-3);
-  margin: 0;
 }
 .settings-shell .settings-link {
   display: flex;
@@ -868,7 +862,8 @@
 }
 
 /* --- sections (bottom separators, no top rules) --- */
-.settings-shell .set-section {
+.settings-shell .set-section,
+.settings-shell .settings-content .set-section {
   scroll-margin-top: var(--space-6);
   margin: 0 0 var(--space-7);
   padding: 0 0 var(--space-7);
@@ -1066,7 +1061,7 @@
 }
 .settings-shell .switch[aria-checked='true']::after {
   transform: translateX(16px);
-  background: var(--ink-inverse);
+  background: var(--sheet);
 }
 .settings-shell .switch:hover:not(:disabled) { border-color: var(--ink-2); }
 .settings-shell .switch[aria-checked='true']:hover:not(:disabled) { border-color: var(--copper-ink); }
@@ -1103,7 +1098,7 @@
   gap: var(--space-2) var(--space-4);
   align-items: start;
   padding: var(--space-3) 0;
-  border-bottom: 1px solid var(--hair);
+  border-bottom: 0;
 }
 .settings-shell .ui-field--row:first-child,
 .settings-shell .ui-form-row:first-child { padding-top: var(--space-1); }
@@ -1244,6 +1239,8 @@
 .settings-shell .config-readonly {
   margin-top: var(--space-3);
   padding: var(--space-2-5) var(--space-3-5);
+  border: 0;
+  background: var(--sheet-2);
   display: grid;
   gap: var(--space-2);
 }
@@ -1272,13 +1269,15 @@
     position: sticky;
     top: 0;
     z-index: 2;
+    max-height: none;
+    overflow: visible;
     margin: 0 0 var(--space-4);
     padding: 0 0 var(--space-1);
     border-right: 0;
     border-bottom: 1px solid var(--hair);
     background: var(--paper);
   }
-  .settings-shell .settings-index {
+  .settings-shell .ui-split__index .settings-index {
     display: flex;
     gap: var(--space-1);
     overflow-x: auto;
@@ -1286,8 +1285,8 @@
     padding: 0 0 var(--space-1);
     white-space: nowrap;
     scrollbar-width: thin;
+    max-height: none;
   }
-  .settings-shell .settings-index-title { display: none; }
   .settings-shell .settings-link { flex: 0 0 auto; white-space: nowrap; }
   .settings-shell .ui-section-head > .set-desc,
   .settings-shell .ui-section-head > .config-section-desc { margin-left: 0; }

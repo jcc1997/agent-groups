@@ -153,28 +153,42 @@ function baseAgent(overrides: Partial<Agent> = {}): Agent {
   }
 }
 
-function detailFor(agent: Agent, configPrompt = '基础人格') {
+function detailFor(agent: Agent, configPrompt = '基础人格', personaTemplateId = '') {
   return {
     agent,
-    config: { prompt: configPrompt, provider: '', runtime: 'opencode', model: agent.model ?? '' },
+    config: {
+      prompt: configPrompt,
+      provider: '',
+      runtime: 'opencode',
+      model: agent.model ?? '',
+      ...(personaTemplateId ? { personaTemplateId } : {}),
+    },
     effectiveConfig: agent.effectiveConfig,
     inherited: {},
   }
 }
 
-async function mountPage(options: { hash?: string; agent?: Agent; node?: ExecutionNode; detailError?: unknown; configPrompt?: string } = {}) {
+async function mountPage(options: {
+  hash?: string
+  agent?: Agent
+  node?: ExecutionNode
+  detailError?: unknown
+  configPrompt?: string
+  personaTemplateId?: string
+  templates?: unknown[]
+} = {}) {
   const agent = options.agent ?? baseAgent()
   const pinia = createPinia()
   setActivePinia(pinia)
   mocks.getAgentDetail.mockReset()
   if (options.detailError) mocks.getAgentDetail.mockRejectedValue(options.detailError)
-  else mocks.getAgentDetail.mockResolvedValue(detailFor(agent, options.configPrompt))
+  else mocks.getAgentDetail.mockResolvedValue(detailFor(agent, options.configPrompt, options.personaTemplateId))
   mocks.listAgents.mockResolvedValue([agent])
   mocks.listNodes.mockResolvedValue([options.node ?? NODE])
   mocks.listProjects.mockResolvedValue([])
   mocks.listSites.mockResolvedValue([])
   mocks.listSkills.mockResolvedValue([])
-  mocks.listPersonaTemplates.mockResolvedValue([])
+  mocks.listPersonaTemplates.mockResolvedValue(options.templates ?? [])
   mocks.getMeta.mockResolvedValue({
     version: 'test',
     runtimes: [],
@@ -453,12 +467,15 @@ describe('Agent 页：prompt-v10 固定层与生效提示', () => {
     expect(wrapper.get('[data-testid="config-prompt-version"]').text()).toBe('prompt-v10')
   })
 
-  it('shows next-message hints for persona and skills saves instead of restart hints', async () => {
+  it('shows next-message feedback for persona and skills saves instead of restart hints', async () => {
     const { wrapper } = await mountPage()
     const promptSection = wrapper.get('[data-testid="config-section-prompt"]')
-    expect(promptSection.text()).toContain('下一条消息自动生效')
+    // 104: drop the long explanatory hints; keep labels, flags and read-only markers.
+    expect(promptSection.text()).not.toContain('选择模板会把人格正文填入')
+    expect(promptSection.text()).not.toContain('只对该 leader 生效')
+    expect(promptSection.text()).not.toContain('共同提示词、角色提示词、硬规则由产品固定')
     expect(promptSection.text()).not.toMatch(/下次启动|停止 → 启动|重启该 leader/)
-    expect(promptSection.text()).toContain('共同提示词、角色提示词、硬规则由产品固定')
+    expect(promptSection.text()).toContain('固定层（只读）')
 
     await wrapper.get('[data-testid="config-prompt-input"]').setValue('新的 Leader 人格')
     await wrapper.get('[data-testid="config-save"]').trigger('click')
@@ -797,5 +814,90 @@ describe('Agent 页：出错/离线原因、重试与换模型', () => {
     await flushPromises()
     expect(mocks.restartAgent).not.toHaveBeenCalled()
     expect(failing.wrapper.get('[data-testid="config-error"]').text()).toContain('换模型失败：patch boom')
+  })
+})
+
+describe('Agent 页：视觉清理（反馈 098–106、131）', () => {
+  it('drops the directory title and keeps the directory aligned with the first section', async () => {
+    const { wrapper } = await mountPage()
+    const index = wrapper.get('.settings-index')
+    expect(index.attributes('role')).toBe('navigation')
+    expect(index.find('.settings-index-title').exists()).toBe(false)
+    expect(index.text()).not.toContain('配置')
+    expect(wrapper.get('[data-testid="config-tab-now"]').exists()).toBe(true)
+  })
+
+  it('renders the shared split shell and section structure without the old index title', async () => {
+    const { wrapper } = await mountPage()
+    const root = wrapper.get('[data-testid="leader-config-panel"]')
+    expect(root.classes()).toContain('settings-shell')
+    expect(root.find('aside.split-index.ui-split__index').exists()).toBe(true)
+    const nowSection = wrapper.get('[data-testid="config-section-now"]')
+    expect(nowSection.classes()).toContain('set-section')
+    // 104: the now section no longer explains itself with a long description.
+    expect(nowSection.find('.config-section-desc').exists()).toBe(false)
+  })
+
+  it('removes the persona template description under the picker and the save-as description field', async () => {
+    const template = {
+      id: 'tpl-design',
+      name: '设计型',
+      description: '有产品审美的设计工程师型 Leader 风格',
+      body: '设计人格正文',
+      role: 'leader',
+      builtin: true,
+      enabled: true,
+    }
+    const { wrapper } = await mountPage({ personaTemplateId: 'tpl-design', templates: [template] })
+    const picker = wrapper.get('[data-testid="config-template-picker"]')
+    expect(picker.text()).toContain('设计型')
+    expect(wrapper.find('[data-testid="config-template-desc"]').exists()).toBe(false)
+    expect(picker.text()).not.toContain(template.description)
+
+    await wrapper.get('[data-testid="config-save-template"]').trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector<HTMLElement>('[data-testid="config-template-save-dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.querySelector('[data-testid="config-template-desc-input"]')).toBeNull()
+    expect(dialog?.textContent).not.toContain('说明（可选）')
+    expect(dialog?.textContent).not.toContain('把当前人格正文复制成一个自定义模板')
+    expect(dialog?.querySelector('[data-testid="config-template-name"]')).not.toBeNull()
+    expect(dialog?.querySelector('[data-testid="config-template-body"]')).not.toBeNull()
+    wrapper.unmount()
+  })
+
+  it('explains the switch state via aria-checked and toggles through the shared Switch', async () => {
+    const { wrapper } = await mountPage()
+    const toggle = wrapper.get('[data-testid="config-inherit-toggle"]')
+    expect(toggle.classes()).toContain('switch')
+    expect(toggle.classes()).toContain('ui-switch')
+    expect(toggle.attributes('role')).toBe('switch')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    await toggle.trigger('click')
+    expect(wrapper.get('[data-testid="config-inherit-toggle"]').attributes('aria-checked')).toBe('false')
+  })
+
+  it('renders niuma stop as an icon-only button with stop label/title and keeps it clickable', async () => {
+    const worker: Agent = {
+      id: 'majestic-jerry',
+      name: '阿牛',
+      role: 'niuma',
+      runtime: 'Fake (dev/E2E)',
+      status: 'idle',
+      statusRaw: 'idle',
+      leaderId: 'leader-1',
+      nodeId: 'node-a',
+    }
+    mocks.team.workersFor.mockReturnValue([worker])
+    mocks.team.stop = vi.fn(async () => worker)
+    const { wrapper } = await mountPage()
+    const stop = wrapper.get('[data-testid="niuma-stop"]')
+    expect(stop.text().trim()).toBe('')
+    expect(stop.attributes('aria-label')).toBe('停止')
+    expect(stop.attributes('title')).toBe('停止')
+    expect(stop.find('svg').exists()).toBe(true)
+    await stop.trigger('click')
+    await flushPromises()
+    expect(mocks.team.stop).toHaveBeenCalledWith('majestic-jerry')
   })
 })

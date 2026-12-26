@@ -972,7 +972,6 @@ onBeforeUnmount(() => {
       <SplitLayout variant="directory">
         <template #index>
           <div class="settings-index" role="navigation" aria-label="配置分区">
-            <div class="settings-index-title">配置</div>
             <button
               v-for="section in sections"
               :key="section.id"
@@ -991,9 +990,7 @@ onBeforeUnmount(() => {
         <div class="settings-content">
           <!-- 00 运行状态 -->
           <section id="cfg-now" class="set-section" data-testid="config-section-now">
-            <SectionHeader num="00" title="运行状态">
-              <p class="config-section-desc">Leader 进程现在在做什么、在哪台机器上，以及最近一次出错。</p>
-            </SectionHeader>
+            <SectionHeader num="00" title="运行状态" />
             <div class="config-now-card ui-card ui-settings-card">
               <div class="config-now-top">
                 <span class="config-now-state" :data-tone="nowStatusDot">
@@ -1196,9 +1193,6 @@ onBeforeUnmount(() => {
                 <span class="field-label">固定层（只读）</span>
                 <Tag v-if="promptVersion" data-testid="config-prompt-version">{{ promptVersion }}</Tag>
               </div>
-              <p class="config-note">
-                共同提示词、角色提示词、硬规则由产品固定并始终注入，不能在此编辑或删除；下方只编辑该 leader 的人格。点击各块可展开查看正文。
-              </p>
               <details class="prompt-layer ui-collapse" data-testid="config-layer-common">
                 <summary class="prompt-layer-head"><span>共同提示词</span><Tag>产品固定</Tag></summary>
                 <p class="prompt-layer-body">{{ fixedCommon || '共同提示词由产品固定。' }}</p>
@@ -1213,11 +1207,7 @@ onBeforeUnmount(() => {
               </details>
 
               <div class="ui-form-rows">
-                <Field
-                  layout="row"
-                  label="人物模板（Persona）"
-                  hint="选择模板会把人格正文填入下方输入框，可继续修改；修改后仍记录来源模板。内置模板只读，可另存为我的模板。"
-                >
+                <Field layout="row" label="人物模板（Persona）">
                   <PersonaTemplatePicker
                     v-model="personaTemplateId"
                     :prompt="prompt"
@@ -1228,24 +1218,20 @@ onBeforeUnmount(() => {
                   />
                 </Field>
 
-                <Field
-                  layout="row"
-                  label="Leader 人格（Persona）"
-                  hint="只对该 leader 生效；固定层（共同提示词、角色提示词、硬规则）始终由平台注入。保存后下一条消息自动生效。留空时按关联模板或默认人格回退。"
-                >
+                <Field layout="row" label="Leader 人格（Persona）">
                   <Textarea
                     v-model="prompt"
                     rows="6"
                     data-testid="config-prompt-input"
-                    placeholder="从上方模板预填，或写这套 Leader 的人格；留空则使用默认人格。"
+                    placeholder="留空使用默认人格"
                   />
                 </Field>
               </div>
               <p class="config-note" data-testid="config-persona-source">
-                已保存状态生效人格来源：{{ promptPreview ? effectivePersonaSource : (promptPreviewError ? '读取失败（保存后仍按配置生效）' : '加载中…') }}
+                生效人格来源：{{ promptPreview ? effectivePersonaSource : (promptPreviewError ? '读取失败' : '加载中…') }}
               </p>
               <p v-if="!prompt.trim() && personaFallbackText" class="config-note" data-testid="config-persona-fallback">
-                当前人格输入为空：实际会回退使用「{{ effectivePersonaSource }}」人格；保持空输入，下一条消息自动按回退人格生效。
+                当前为空，使用「{{ effectivePersonaSource }}」人格。
               </p>
               <details v-if="!prompt.trim() && personaFallbackText" class="config-fallback ui-collapse" data-testid="config-persona-fallback-body">
                 <summary>查看回退人格正文（只读）</summary>
@@ -1396,14 +1382,17 @@ onBeforeUnmount(() => {
                     :loading="team.actingId === worker.id"
                     :on-click="() => startWorker(worker)"
                   >启动</Button>
-                  <Button
+                  <IconButton
                     v-if="canStop(worker)"
-                    size="sm"
-                    variant="quiet"
+                    class="niuma-icon-btn"
                     data-testid="niuma-stop"
-                    :loading="team.actingId === worker.id"
+                    label="停止"
+                    title="停止"
+                    :disabled="team.actingId === worker.id"
                     :on-click="() => stopWorker(worker)"
-                  >停止</Button>
+                  >
+                    <Icon :name="team.actingId === worker.id ? 'spinner' : 'power'" :size="15" />
+                  </IconButton>
                   <Button
                     size="sm"
                     variant="quiet"
@@ -1464,7 +1453,7 @@ onBeforeUnmount(() => {
 .config-now-value { font-size: 12px; font-weight: 500; color: var(--ink); overflow-wrap: anywhere; }
 .config-now-field.is-error .config-now-value { color: var(--red); }
 .config-now-error { color: var(--red); }
-.config-actions-row.config-now-actions { margin-top: 0; padding: var(--space-2) var(--space-3-5); border-top: 1px solid var(--hair); background: var(--sheet-2); gap: var(--space-1-5); }
+.config-actions-row.config-now-actions { margin-top: 0; padding: var(--space-2) var(--space-3-5); border-top: 0; background: var(--sheet-2); border-radius: 0 0 var(--settings-radius, 10px) var(--settings-radius, 10px); gap: var(--space-1-5); }
 .config-now-model { margin-top: var(--space-2-5); display: grid; gap: var(--space-2); max-width: 460px; }
 .config-model-anchor { min-width: 0; }
 .prompt-fixed-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
@@ -1499,6 +1488,7 @@ onBeforeUnmount(() => {
 .niuma-skill-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
 .niuma-skill-empty { font-size: 9.5px; color: var(--muted); }
 .niuma-actions { display: flex; gap: var(--space-1); flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.niuma-icon-btn { width: 28px; height: 28px; }
 .team-skeleton { display: grid; gap: var(--space-2); }
 .team-panel { scroll-margin-top: var(--space-6); }
 @media (max-width: 720px) {

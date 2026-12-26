@@ -183,7 +183,7 @@ h1, h2, h3, p { margin: 0; }
 
 /* config / settings layout */
 .split-page { display: grid; grid-template-columns: 210px minmax(0,1fr); gap: var(--space-9); }
-.split-index { border-right: 1px solid var(--hair); padding-right: var(--space-4); }
+.split-index { border-right: 0; padding-right: 0; }
 .split-link { display: flex; gap: var(--space-2-5); align-items: baseline; width: 100%; border: 0; background: none; text-align: left; padding: var(--space-1-75) var(--space-2); border-radius: 5px; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .split-link .n { font-family: var(--mono); font-size: 8.5px; }
 .split-link.active { color: var(--ink); background: var(--sheet-2); font-weight: 500; }

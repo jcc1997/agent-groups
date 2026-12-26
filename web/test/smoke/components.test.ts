@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ToastHost from '../../src/components/ui/ToastHost.vue'
 import Tabs from '../../src/components/ui/Tabs.vue'
+import Switch from '../../src/components/ui/Switch.vue'
 import { useUiStore } from '../../src/stores/ui'
 
 describe('ToastHost.vue (real Pinia store + DOM events)', () => {
@@ -81,5 +82,30 @@ describe('Tabs.vue (click callback and rendered selection)', () => {
     expect(tabs[1]?.attributes('aria-selected')).toBe('true')
     expect(tabs[1]?.text()).toContain('动态')
     expect(tabs[1]?.text()).toContain('2')
+  })
+})
+
+describe('Switch.vue (shared pill switch)', () => {
+  it('renders a switch button with the ui-switch class and toggles modelValue', async () => {
+    const wrapper = mount(Switch, {
+      props: { modelValue: false },
+      attrs: { 'data-testid': 'sample-switch', 'aria-label': '示例开关' },
+    })
+    const button = wrapper.get('[data-testid="sample-switch"]')
+    expect(button.element.tagName).toBe('BUTTON')
+    expect(button.classes()).toEqual(expect.arrayContaining(['switch', 'ui-switch']))
+    expect(button.attributes('role')).toBe('switch')
+    expect(button.attributes('aria-checked')).toBe('false')
+    await button.trigger('click')
+    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([true])
+  })
+
+  it('reflects checked and disabled states and ignores clicks while disabled', async () => {
+    const wrapper = mount(Switch, { props: { modelValue: true, disabled: true } })
+    const button = wrapper.get('button')
+    expect(button.attributes('aria-checked')).toBe('true')
+    expect(button.attributes('disabled')).toBeDefined()
+    await button.trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
   })
 })
