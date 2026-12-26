@@ -178,10 +178,12 @@ func (a *App) RegisterPageView(viewID string) (*PageViewConnection, *shared.Erro
 	st.views[viewID] = conn
 	if old != nil {
 		removePendingForConnLocked(st, old)
+		// Close while still holding the lock so the replaced connection's SSE
+		// loop cannot write one more already-queued command after this swap.
+		old.close()
 	}
 	st.mu.Unlock()
 	if old != nil {
-		old.close()
 		drainViewCommands(old)
 	}
 	return conn, nil
@@ -205,8 +207,8 @@ func (a *App) UnregisterPageView(conn *PageViewConnection) {
 		delete(st.urls, conn.viewID)
 	}
 	removePendingForConnLocked(st, conn)
-	st.mu.Unlock()
 	conn.close()
+	st.mu.Unlock()
 	drainViewCommands(conn)
 }
 
