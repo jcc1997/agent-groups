@@ -213,7 +213,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await hideCosChat(page);
     const projectRow = page.locator('[data-testid="project-row"]').filter({ hasText: '记账本' }).first();
     await expect(projectRow).toBeVisible({ timeout: 15_000 });
-    await expect(projectRow.getByTestId('project-row-counts')).toContainText('2 进行中 · 0 等批准');
+    await expect(projectRow.getByTestId('project-row-counts')).toContainText('2 个 issue · 0 进行中 · 2 未处理 · 0 位 Leader');
     await projectRow.click();
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/issues$`));
     await expect(page.getByTestId('project-title')).toHaveText('记账本', { timeout: 15_000 });
@@ -326,8 +326,8 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(observer.getByTestId('issue-owner')).toHaveAttribute('title', /Fake \(dev\/E2E\)/);
     await expect(observer.getByTestId('issue-goal')).toContainText('背景：');
     await expect(observer.getByTestId('issue-goal')).toContainText('想要的结果：');
-    // Feedback 116: the issue page drops the redundant project crumb and Track hint.
-    await expect(observer.getByTestId('project-locator')).toHaveCount(0);
+    // Feedback 172: issue detail uses the same unified project header; no crumb/Track hint.
+    await expect(observer.getByTestId('project-locator')).toHaveText('记账本 - 断网也能记账');
     await expect(observer.getByTestId('issue-track-source-hint')).toHaveCount(0);
     await expect(observer.getByTestId('project-location')).toHaveCount(0);
     // Leader's Frame shows up on the open issue detail through SSE.
@@ -489,7 +489,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(observer).toHaveURL(/\/projects$/);
     const finalProjectRow = observer.locator('[data-testid="project-row"]').filter({ hasText: '记账本' }).first();
     await expect(finalProjectRow).toBeVisible({ timeout: 15_000 });
-    await expect(finalProjectRow.getByTestId('project-row-counts')).toContainText('1 进行中 · 0 等批准');
+    await expect(finalProjectRow.getByTestId('project-row-counts')).toContainText('2 个 issue · 1 进行中 · 0 未处理 · 1 位 Leader');
     await finalProjectRow.click();
     await expect(observer).toHaveURL(new RegExp(`/projects/${projectId}/issues$`));
     await expect(observer.getByTestId('project-title')).toHaveText('记账本', { timeout: 15_000 });

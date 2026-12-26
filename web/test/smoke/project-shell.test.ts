@@ -328,8 +328,26 @@ describe('project form and shell pure helpers', () => {
       issue('c', 'accepted', 'C', { pendingRequest: { id: 'req-2' } }),
       issue('d', 'cancelled', 'D'),
     ])
-    expect(counts).toEqual({ active: 2, pendingApproval: 2 })
-    expect(projectCountsLabel(undefined)).toBe('0 进行中 · 0 等批准')
+    expect(counts).toEqual({ total: 4, active: 2, unhandled: 0, pendingApproval: 2, leaders: 0 })
+    expect(projectCountsLabel(undefined)).toBe('0 个 issue · 0 进行中 · 0 未处理 · 0 位 Leader')
+
+    // Feedback 153: total / in-progress / unhandled / participating Leaders.
+    const mixed = [
+      issue('e', 'draft', 'E', { ownerAgentId: 'leader-a' }),
+      issue('f', 'open', 'F', { ownerAgentId: 'leader-a' }),
+      issue('g', 'open', 'G', { ownerAgentId: 'leader-b', pendingRequest: { id: 'req-3' } }),
+      issue('h', 'open', 'H', { ownerAgentId: 'leader-c', archivedAt: '2026-12-25T00:00:00Z' }),
+    ]
+    expect(projectIssueCounts(mixed)).toEqual({
+      total: 3,
+      active: 2,
+      unhandled: 1,
+      pendingApproval: 1,
+      leaders: 2,
+    })
+    expect(projectCountsLabel(mixed)).toBe(
+      '3 个 issue · 2 进行中 · 1 未处理 · 2 位 Leader · 1 等批准',
+    )
 
     expect(projectLocationSummary(project())).toBe('还没有')
     expect(
@@ -390,13 +408,33 @@ describe('desktop project shell', () => {
     const rowA = rail.get('[data-testid="project-row"][data-project-id="proj-a"]')
     expect(rowA.attributes('title')).toBe(longName)
     expect(rowA.get('.project-row-name').attributes('title')).toBe(longName)
-    expect(rowA.get('[data-testid="project-row-counts"]').text()).toBe('2 进行中 · 1 等批准')
+    expect(rowA.get('[data-testid="project-row-counts"]').text()).toBe(
+      '3 个 issue · 2 进行中 · 0 未处理 · 0 位 Leader · 1 等批准',
+    )
     const rowC = rail.get('[data-testid="project-row"][data-project-id="proj-c"]')
-    expect(rowC.get('[data-testid="project-row-counts"]').text()).toBe('1 进行中 · 0 等批准')
+    expect(rowC.get('[data-testid="project-row-counts"]').text()).toBe(
+      '1 个 issue · 1 进行中 · 0 未处理 · 0 位 Leader',
+    )
     expect(rail.find('[data-testid="project-row"][data-project-id="proj-b"]').exists()).toBe(false)
 
+    // The filter is the same label + Select control as the issue filter bar (149).
+    const archivedSelect = wrapper.get('[data-testid="project-show-archived"]')
+    expect(archivedSelect.element.tagName).toBe('SELECT')
+    expect(
+      Array.from((archivedSelect.element as HTMLSelectElement).options).map((option) => [
+        option.value,
+        option.text,
+      ]),
+    ).toEqual([
+      ['active', '未归档'],
+      ['all', '全部（含已归档）'],
+    ])
+    expect((archivedSelect.element as HTMLSelectElement).value).toBe('active')
+    expect(wrapper.get('.project-rail-filter-label').text()).toBe('状态')
+    expect(wrapper.find('.project-archived-toggle').exists()).toBe(false)
+
     // Show archived: archived row appears with its tag and remains enterable.
-    await wrapper.get('[data-testid="project-show-archived"]').setValue(true)
+    await archivedSelect.setValue('all')
     await nextTick()
     const rowsShown = wrapper.findAll('[data-testid="project-rail"] [data-testid="project-row"]')
     expect(rowsShown.map((row) => row.attributes('data-project-id'))).toEqual(['proj-a', 'proj-b', 'proj-c'])
@@ -547,7 +585,7 @@ describe('desktop project shell', () => {
     await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="project-row"][data-project-id="proj-a"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="project-show-archived"]').setValue(true)
+    await wrapper.get('[data-testid="project-show-archived"]').setValue('all')
     await nextTick()
     expect(wrapper.find('[data-testid="project-row"][data-project-id="proj-a"]').exists()).toBe(true)
 
@@ -592,7 +630,7 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     )
   })
 
-  it('keeps one back button per page and the issue/ project/ playbook/ docs locators', async () => {
+  it('keeps one back control per page and the issue/ project/ playbook/ docs locators', async () => {
     const hub = createProjectHub({
       projects: [
         project({
@@ -613,10 +651,14 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     const backs = (wrapper: Awaited<ReturnType<typeof mountProjectPage>>['wrapper']) =>
       wrapper.findAll('[data-testid="project-back"], [data-testid="project-back-to-list"]')
 
-    // Project list: plain 项目 text, no back button.
+    // Project list: 项目 title, no back or caption; only the create button.
     const root = await mountProjectPage('/projects', hub)
     expect(root.wrapper.get('[data-testid="projects-title"]').text()).toBe('项目')
     expect(backs(root.wrapper)).toHaveLength(0)
+    expect(root.wrapper.find('[data-testid="project-back-caption"]').exists()).toBe(false)
+    expect(root.wrapper.get('[data-testid="project-locator-head"]').exists()).toBe(true)
+    expect(root.wrapper.get('[data-testid="projects-create"]').exists()).toBe(true)
+    expect(root.wrapper.find('[data-testid="project-menu"]').exists()).toBe(false)
     expect(root.wrapper.find('[data-testid="project-title"]').exists()).toBe(false)
     root.wrapper.unmount()
 
@@ -626,6 +668,9 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     expect(backs(home.wrapper)).toHaveLength(1)
     expect(home.wrapper.get('[data-testid="project-back-to-list"]').exists()).toBe(true)
     expect(home.wrapper.find('[data-testid="project-back"]').exists()).toBe(false)
+    expect(home.wrapper.get('[data-testid="project-back-caption"]').text()).toBe('项目列表')
+    expect(home.wrapper.find('[data-testid="projects-create"]').exists()).toBe(false)
+    expect(home.wrapper.get('[data-testid="project-menu"]').exists()).toBe(true)
     expect(home.wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
     expect(home.wrapper.get('[data-testid="project-issue-list"]').text()).toContain('列表')
     expect(home.wrapper.find('[data-testid="project-tab-issues"]').exists()).toBe(false)
@@ -653,6 +698,9 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     expect(backs(home.wrapper)).toHaveLength(1)
     expect(home.wrapper.get('[data-testid="project-back"]').exists()).toBe(true)
     expect(home.wrapper.find('[data-testid="project-back-to-list"]').exists()).toBe(false)
+    expect(home.wrapper.get('[data-testid="project-back-caption"]').text()).toBe('返回项目')
+    expect(home.wrapper.find('[data-testid="projects-create"]').exists()).toBe(false)
+    expect(home.wrapper.get('[data-testid="project-menu"]').exists()).toBe(true)
     expect(home.wrapper.find('[data-testid="project-tab-playbook"]').exists()).toBe(false)
 
     // Playbook back goes to project home (not the project list), then the home back goes to /projects.
@@ -663,7 +711,13 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     await flushPromises()
     expect(home.router.currentRoute.value.path).toBe('/projects/proj-1/docs')
     expect(home.wrapper.get('[data-testid="project-locator"]').text()).toBe('记账本 - 文档')
+    expect(home.wrapper.get('[data-testid="project-back-caption"]').text()).toBe('返回项目')
     expect(backs(home.wrapper)).toHaveLength(1)
+    expect(home.wrapper.find('[data-testid="projects-create"]').exists()).toBe(false)
+    expect(home.wrapper.get('[data-testid="project-menu"]').exists()).toBe(true)
+    // 172: docs are a fixed left tree + right content layout, no page-width bar.
+    expect(home.wrapper.find('.knowledge-browser-bar').exists()).toBe(false)
+    expect(home.wrapper.get('.knowledge-browser-index [data-testid="knowledge-search"]').exists()).toBe(true)
     await home.wrapper.get('[data-testid="project-back"]').trigger('click')
     await flushPromises()
     expect(home.router.currentRoute.value.path).toBe('/projects/proj-1/issues')
@@ -672,13 +726,12 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     expect(home.router.currentRoute.value.path).toBe('/projects')
     home.wrapper.unmount()
 
-    // Issue page: no project crumb or Track hint; the issue title is the
-    // heading, and the single back button lives in the right-side actions.
+    // Issue page: unified header on top (back + caption + locator + settings), no create button.
     const issuePage = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
-    expect(issuePage.wrapper.find('[data-testid="project-locator"]').exists()).toBe(false)
+    expect(issuePage.wrapper.get('[data-testid="project-locator"]').text()).toBe('记账本 - 同步不重复')
     expect(issuePage.wrapper.find('.issue-crumb').exists()).toBe(false)
     expect(issuePage.wrapper.find('[data-testid="issue-track-source-hint"]').exists()).toBe(false)
-    expect(issuePage.wrapper.find('.project-locator-row').exists()).toBe(false)
+    expect(issuePage.wrapper.find('.project-locator-row').exists()).toBe(true)
     expect(issuePage.wrapper.text()).not.toContain('Track 是来自项目 Playbook 的标签')
     expect(issuePage.wrapper.get('[data-testid="issue-title"]').text()).toContain('同步不重复')
     expect(issuePage.wrapper.text()).not.toContain('issue：记账本')
@@ -687,19 +740,19 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     expect(issueBack.exists()).toBe(true)
     expect(issuePage.wrapper.find('[data-testid="project-back-to-list"]').exists()).toBe(false)
     expect(issuePage.wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
-    const issueActions = issuePage.wrapper.get('[data-testid="project-locator-actions"]')
-    expect(issueActions.find('[data-testid="project-back"]').exists()).toBe(true)
-    expect(issueActions.find('[data-testid="projects-create"]').exists()).toBe(true)
+    expect(issuePage.wrapper.get('[data-testid="project-back-caption"]').text()).toBe('返回项目')
+    expect(issuePage.wrapper.find('[data-testid="projects-create"]').exists()).toBe(false)
+    expect(issuePage.wrapper.get('[data-testid="project-menu"]').exists()).toBe(true)
     expect(issueBack.attributes('title')).toBe('返回项目')
-    expect(issueBack.text()).toBe('返回项目')
-    expect(issueBack.get('svg[data-icon="arrow-left"]').attributes('width')).toBe('18')
+    expect(issueBack.attributes('aria-label')).toBe('返回项目')
+    expect(issueBack.get('svg[data-icon="arrow-left"]').attributes('width')).toBe('20')
     await issueBack.trigger('click')
     await flushPromises()
     expect(issuePage.router.currentRoute.value.path).toBe('/projects/proj-1/issues')
     issuePage.wrapper.unmount()
   })
 
-  it('117 renders a large right-aligned back button with the small destination caption on every project page', async () => {
+  it('172 unifies the header design/order/size across every project page', async () => {
     const hub = createProjectHub({
       projects: [project({ id: 'proj-1', name: '记账本' })],
       issues: {
@@ -708,41 +761,79 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
       playbooks: {
         'proj-1': { content: '## Track\n\n- 同步与存储：负责同步\n', updatedAt: '2026-12-26T00:00:00Z' },
       },
+      knowledge: { 'proj-1': [{ path: 'docs/guide.md', content: '# 指南' }] },
     })
+    const routes: Array<{ path: string; title: string; titleTestId: string; backTestId?: string; backLabel?: string }> = [
+      { path: '/projects', title: '项目', titleTestId: 'projects-title' },
+      { path: '/projects/proj-1/issues', title: '记账本', titleTestId: 'project-title', backTestId: 'project-back-to-list', backLabel: '项目列表' },
+      { path: '/projects/proj-1/issues/iss-1', title: '记账本 - 同步不重复', titleTestId: 'project-locator', backTestId: 'project-back', backLabel: '返回项目' },
+      { path: '/projects/proj-1/playbook', title: '记账本 - Playbook', titleTestId: 'project-locator', backTestId: 'project-back', backLabel: '返回项目' },
+      { path: '/projects/proj-1/docs', title: '记账本 - 文档', titleTestId: 'project-locator', backTestId: 'project-back', backLabel: '返回项目' },
+      { path: '/projects/proj-1/settings', title: '记账本 - 项目设置', titleTestId: 'project-locator', backTestId: 'project-back', backLabel: '返回项目' },
+    ]
+    for (const item of routes) {
+      const { wrapper } = await mountProjectPage(item.path, hub)
+      const header = wrapper.get('[data-testid="project-locator-head"]')
+      expect(header.element.tagName).toBe('HEADER')
+      const title = header.get(`[data-testid="${item.titleTestId}"]`)
+      expect(title.text()).toBe(item.title)
+      // Every page title uses the same .page-title sizing.
+      expect(title.classes()).toContain('page-title')
+      if (item.backTestId) {
+        const back = header.get(`[data-testid="${item.backTestId}"]`)
+        const caption = header.get('[data-testid="project-back-caption"]')
+        expect(caption.text()).toBe(item.backLabel)
+        expect(back.attributes('title')).toBe(item.backLabel === '项目列表' ? '返回项目列表' : '返回项目')
+        // Left → right order: back arrow, caption, current page title; both on the left.
+        expect(
+          back.element.compareDocumentPosition(caption.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy()
+        expect(
+          caption.element.compareDocumentPosition(title.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy()
+        expect(header.get('.project-page-head-main').element.contains(back.element)).toBe(true)
+        expect(header.get('.project-page-head-main').element.contains(title.element)).toBe(true)
+        const actions = header.get('[data-testid="project-locator-actions"]')
+        expect(actions.element.contains(back.element)).toBe(false)
+      } else {
+        expect(header.find('[data-testid="project-back-caption"]').exists()).toBe(false)
+      }
+      // Project pages never offer the create-project button; every project page
+      // carries the settings menu on the far right.
+      if (item.path === '/projects') {
+        expect(header.find('[data-testid="project-menu"]').exists()).toBe(false)
+        expect(header.get('[data-testid="project-locator-actions"]').find('[data-testid="projects-create"]').exists()).toBe(true)
+      } else {
+        expect(wrapper.find('[data-testid="projects-create"]').exists()).toBe(false)
+        const actions = header.get('[data-testid="project-locator-actions"]')
+        const menu = actions.get('[data-testid="project-menu"]')
+        expect(menu.attributes('aria-label')).toBe('项目设置')
+        expect(menu.get('svg[data-icon="settings"]').exists()).toBe(true)
+      }
+      wrapper.unmount()
+    }
 
-    const home = await mountProjectPage('/projects/proj-1/issues', hub)
-    const homeActions = home.wrapper.get('[data-testid="project-locator-actions"]')
-    const listBack = homeActions.get('[data-testid="project-back-to-list"]')
-    expect(listBack.text()).toBe('项目列表')
-    expect(listBack.attributes('title')).toBe('返回项目列表')
-    expect(listBack.get('svg[data-icon="arrow-left"]').attributes('width')).toBe('18')
-    expect(home.wrapper.get('[data-testid="project-title"]').text()).toBe('记账本')
-
-    const playbook = await mountProjectPage('/projects/proj-1/playbook', hub)
-    const playbookBack = playbook.wrapper
-      .get('[data-testid="project-locator-actions"]')
-      .get('[data-testid="project-back"]')
-    expect(playbookBack.text()).toBe('返回项目')
-    expect(playbook.wrapper.get('[data-testid="project-locator"]').text()).toBe('记账本 - Playbook')
-
-    const source = fs.readFileSync(
+    // The header is one shared component with the same dimensions on every page.
+    const headerSource = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/ProjectPageHeader.vue'),
+      'utf8',
+    )
+    const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
+    expect(css).toMatch(/\.project-page-head\s*\{[^}]*align-items:\s*flex-end/s)
+    expect(css).toMatch(/\.project-back-button\s*\{[^}]*min-height:\s*40px/s)
+    expect(css).toMatch(/\.project-back-button\s*\{[^}]*border:\s*1px solid/s)
+    const captionRule = css.match(/\.project-back-caption\s*\{([^}]*)\}/)
+    expect(captionRule, '.project-back-caption rule').toBeTruthy()
+    expect(Number(captionRule![1]!.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 0)).toBeLessThanOrEqual(12)
+    expect(css).toMatch(/\.project-locator-actions\s*\{[^}]*align-items:\s*flex-end/s)
+    const pageSource = fs.readFileSync(
       path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'),
       'utf8',
     )
-    const css = source.slice(source.indexOf('<style scoped>'))
-    const backRule = css.match(/\.project-back-button\s*\{([^}]*)\}/)
-    expect(backRule, '.project-back-button rule').toBeTruthy()
-    const minHeight = Number(backRule![1]!.match(/min-height:\s*(\d+)px/)?.[1] ?? 0)
-    expect(minHeight).toBeGreaterThanOrEqual(36)
-    expect(backRule![1]).toMatch(/border:\s*1px solid/)
-    expect(backRule![1]).toMatch(/padding:/)
-    const labelRule = css.match(/\.project-back-label\s*\{([^}]*)\}/)
-    expect(labelRule, '.project-back-label rule').toBeTruthy()
-    expect(Number(labelRule![1]!.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 0)).toBeLessThanOrEqual(12)
-    expect(css).toMatch(/\.project-locator-head\s*\{[^}]*align-items:\s*flex-end/s)
-    expect(css).toMatch(/\.project-locator-actions\s*\{[^}]*align-items:\s*flex-end/s)
-    expect(source.indexOf('data-testid="project-back"')).toBeLessThan(source.indexOf('data-testid="projects-create"'))
+    expect(pageSource).toContain("import ProjectPageHeader from './ProjectPageHeader.vue'")
+    expect(pageSource).toMatch(/<Button\s+v-if="isProjectsRoot"[\s\S]*?projects-create/s)
   })
+
 
   it('only offers Playbook-defined Tracks on the issue detail Track selector', async () => {
     const hub = createProjectHub({
@@ -780,7 +871,7 @@ describe('project create and edit dialogs', () => {
       projects: [project({ id: 'proj-1', name: '现有项目' })],
       nodes: [node({ id: 'node-1', name: '构建机' }), node({ id: 'node-rev', name: '已撤销', status: 'revoked' })],
     })
-    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues', hub)
+    const { wrapper, router } = await mountProjectPage('/projects', hub)
     const ui = useUiStore()
 
     await wrapper.get('[data-testid="projects-create"]').trigger('click')
@@ -856,7 +947,7 @@ describe('project create and edit dialogs', () => {
       projects: [project({ id: 'proj-1', name: '现有项目' })],
       nodes: [node({ id: 'node-1', name: '构建机' })],
     })
-    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+    const { wrapper } = await mountProjectPage('/projects', hub)
     await wrapper.get('[data-testid="projects-create"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-testid="project-name-input"]').setValue('节点项目')
@@ -885,7 +976,7 @@ describe('project create and edit dialogs', () => {
       projects: [project({ id: 'proj-1', name: '现有项目' })],
       failWrite: { method: 'POST', message: '仓库地址格式不对' },
     })
-    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+    const { wrapper } = await mountProjectPage('/projects', hub)
 
     // Cancel before submitting writes nothing.
     await wrapper.get('[data-testid="projects-create"]').trigger('click')

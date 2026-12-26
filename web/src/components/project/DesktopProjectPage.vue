@@ -18,6 +18,7 @@ import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
+import SelectInput from '../ui/SelectInput.vue'
 import TextInput from '../ui/TextInput.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
 import DocsPanel from '../docs/DocsPanel.vue'
@@ -25,6 +26,7 @@ import CreateIssueDialog from './CreateIssueDialog.vue'
 import IssueDetail from './IssueDetail.vue'
 import IssueFilterBar from './IssueFilterBar.vue'
 import IssueList from './IssueList.vue'
+import ProjectPageHeader from './ProjectPageHeader.vue'
 import ProjectPlaybookPanel from './ProjectPlaybookPanel.vue'
 import { useProjectWorkspace } from './useProjectWorkspace'
 import { useProjectsStore } from '../../stores/projects'
@@ -144,19 +146,14 @@ const {
   retryPlaybook,
 } = ws
 
-const showArchived = ref(false)
+/** `/projects` filter: `active` hides archived projects (default), `all` shows them too. */
+const archivedFilter = ref<'active' | 'all'>('active')
+const showArchived = computed(() => archivedFilter.value === 'all')
 const menuOpen = ref(false)
 const menuWrapRef = ref<HTMLElement | null>(null)
-/** Docs file list starts open when no file is selected and folds away once a doc opens. */
+/** Docs file tree is persistent on the left (172) and only folds via the toggle. */
 const treeOpen = ref(true)
 const knowledgeQuery = ref('')
-watch(
-  knowledgeFileId,
-  (path) => {
-    if (path) treeOpen.value = false
-  },
-  { immediate: true },
-)
 
 const isProjectsRoot = computed(() => routeName.value === 'projects')
 const isOverviewRoute = computed(() => routeName.value === 'project')
@@ -336,84 +333,59 @@ function selectKnowledgeFile(path: string): void {
     :data-route="routeName"
     :data-project-id="activeProjectId || undefined"
   >
-    <header class="page-head project-locator-head" data-testid="project-locator-head">
-      <div v-if="!isIssueRoute" class="project-locator-copy">
-        <div class="project-locator-row">
-          <h1
-            class="page-title project-locator-title"
-            :data-testid="locatorTestId"
-            :title="locatorTitle"
-          >{{ locatorTitle }}</h1>
-          <span
-            v-if="project && isArchivedProject(project)"
-            class="project-archived-tag"
-            data-testid="project-archived-tag"
-          >已归档</span>
-        </div>
-        <p
-          v-if="isOverviewRoute && project"
-          class="page-sub project-desc"
-          data-testid="project-description"
-        >{{ headerDescription }}</p>
-      </div>
-      <div class="page-actions project-locator-actions" data-testid="project-locator-actions">
+    <ProjectPageHeader
+      :title="locatorTitle"
+      :title-test-id="locatorTestId"
+      :back-label="isProjectsRoot ? undefined : isOverviewRoute ? '项目列表' : '返回项目'"
+      :back-test-id="isProjectsRoot ? undefined : isOverviewRoute ? 'project-back-to-list' : 'project-back'"
+      :back-title="isOverviewRoute ? '返回项目列表' : '返回项目'"
+      :on-back="isOverviewRoute ? openProjects : backToProject"
+      :archived="!isProjectsRoot && Boolean(project) && isArchivedProject(project)"
+      :description="isOverviewRoute && project ? headerDescription : undefined"
+    >
+      <Button
+        v-if="isProjectsRoot"
+        size="sm"
+        variant="solid"
+        data-testid="projects-create"
+        :on-click="openCreate"
+      >＋ 新建项目</Button>
+      <div v-if="!isProjectsRoot && project" ref="menuWrapRef" class="project-menu-wrap">
         <button
-          v-if="isOverviewRoute"
           type="button"
-          class="project-back-button"
-          data-testid="project-back-to-list"
-          title="返回项目列表"
-          @click="openProjects"
+          class="project-menu-button"
+          data-testid="project-menu"
+          aria-label="项目设置"
+          title="项目设置"
+          aria-haspopup="menu"
+          :aria-expanded="menuOpen"
+          @click="toggleMenu"
         >
-          <Icon name="arrow-left" :size="18" class="project-back-icon" />
-          <span class="project-back-label">项目列表</span>
+          <Icon name="settings" :size="16" />
         </button>
-        <button
-          v-else-if="!isProjectsRoot"
-          type="button"
-          class="project-back-button"
-          data-testid="project-back"
-          title="返回项目"
-          @click="backToProject"
+        <div
+          v-if="menuOpen"
+          class="project-menu"
+          role="menu"
+          data-testid="project-menu-list"
         >
-          <Icon name="arrow-left" :size="18" class="project-back-icon" />
-          <span class="project-back-label">返回项目</span>
-        </button>
-        <div v-if="isOverviewRoute && project" ref="menuWrapRef" class="project-menu-wrap">
           <button
             type="button"
-            class="project-menu-button"
-            data-testid="project-menu"
-            aria-label="项目操作"
-            aria-haspopup="menu"
-            :aria-expanded="menuOpen"
-            @click="toggleMenu"
-          >⋯</button>
-          <div
-            v-if="menuOpen"
-            class="project-menu"
-            role="menu"
-            data-testid="project-menu-list"
-          >
-            <button
-              type="button"
-              class="project-menu-item"
-              role="menuitem"
-              data-testid="project-edit"
-              @click="openEditFromMenu"
-            >编辑项目</button>
-            <button
-              type="button"
-              class="project-menu-item"
-              role="menuitem"
-              data-testid="project-archive"
-              @click="onArchiveClick"
-            >{{ isArchivedProject(project) ? '取消归档' : '归档项目' }}</button>
-          </div>
+            class="project-menu-item"
+            role="menuitem"
+            data-testid="project-edit"
+            @click="openEditFromMenu"
+          >编辑项目</button>
+          <button
+            type="button"
+            class="project-menu-item"
+            role="menuitem"
+            data-testid="project-archive"
+            @click="onArchiveClick"
+          >{{ isArchivedProject(project) ? '取消归档' : '归档项目' }}</button>
         </div>
-        <Button size="sm" variant="solid" data-testid="projects-create" :on-click="openCreate">＋ 新建项目</Button>
       </div>
-    </header>
+    </ProjectPageHeader>
 
     <ErrorBanner
       v-if="projectsError && projects.length"
@@ -451,13 +423,17 @@ function selectKnowledgeFile(path: string): void {
       <nav v-else class="project-list project-list-page" aria-label="项目列表" data-testid="project-rail">
         <div class="project-rail-head">
           <span class="project-rail-label">项目</span>
-          <label class="project-archived-toggle">
-            <input
-              v-model="showArchived"
-              type="checkbox"
+          <label class="project-rail-filter">
+            <span class="project-rail-filter-label">状态</span>
+            <SelectInput
+              v-model="archivedFilter"
+              class="project-rail-filter-select"
               data-testid="project-show-archived"
-            />
-            <span>显示已归档</span>
+              aria-label="项目状态"
+            >
+              <option value="active">未归档</option>
+              <option value="all">全部（含已归档）</option>
+            </SelectInput>
           </label>
         </div>
 
@@ -465,7 +441,7 @@ function selectKnowledgeFile(path: string): void {
           v-if="!visibleProjects.length"
           class="project-rail-empty"
           data-testid="project-rail-empty"
-        >没有显示的项目；勾选「显示已归档」可查看已归档项目。</p>
+        >没有显示的项目；「状态」选择「全部（含已归档）」可查看已归档项目。</p>
 
         <div
           v-for="item in visibleProjects"
@@ -544,40 +520,40 @@ function selectKnowledgeFile(path: string): void {
 
           <!-- Docs tab: `/projects/:id/docs/:fileId?` (existing knowledge browser kept). -->
           <template v-else-if="isKnowledgeRoute">
-            <div class="knowledge-browser" :class="{ 'tree-open': treeOpen }">
-              <div class="knowledge-browser-bar">
-                <div v-if="treeOpen" class="knowledge-search-row">
-                  <Icon name="search" :size="13" class="knowledge-search-icon" />
-                  <TextInput
-                    v-model="knowledgeQuery"
-                    size="sm"
-                    type="search"
-                    class="knowledge-filter"
-                    data-testid="knowledge-search"
-                    placeholder="搜索文件路径"
-                    aria-label="搜索知识库文件"
-                    autocomplete="off"
-                  />
-                </div>
-                <button
-                  type="button"
-                  class="knowledge-tree-toggle"
-                  data-testid="knowledge-tree-toggle"
-                  :aria-expanded="treeOpen"
-                  aria-controls="knowledge-tree-panel"
-                  :aria-label="treeOpen ? '收起知识树' : '展开知识树'"
-                  :title="treeOpen ? '收起知识树' : '展开知识树'"
-                  @click="treeOpen = !treeOpen"
-                >
-                  <Icon :name="treeOpen ? 'chevron-left' : 'chevron-right'" :size="15" />
-                </button>
-              </div>
+            <div class="knowledge-browser" :class="{ 'tree-open': treeOpen, 'tree-closed': !treeOpen }">
               <aside
                 v-show="treeOpen"
                 id="knowledge-tree-panel"
                 class="knowledge-browser-index"
                 aria-label="知识库文件"
               >
+                <div class="knowledge-index-head">
+                  <div class="knowledge-search-row">
+                    <Icon name="search" :size="13" class="knowledge-search-icon" />
+                    <TextInput
+                      v-model="knowledgeQuery"
+                      size="sm"
+                      type="search"
+                      class="knowledge-filter"
+                      data-testid="knowledge-search"
+                      placeholder="搜索文件路径"
+                      aria-label="搜索知识库文件"
+                      autocomplete="off"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    class="knowledge-tree-toggle"
+                    data-testid="knowledge-tree-toggle"
+                    :aria-expanded="treeOpen"
+                    aria-controls="knowledge-tree-panel"
+                    :aria-label="treeOpen ? '收起知识树' : '展开知识树'"
+                    :title="treeOpen ? '收起知识树' : '展开知识树'"
+                    @click="treeOpen = !treeOpen"
+                  >
+                    <Icon name="chevron-left" :size="15" />
+                  </button>
+                </div>
                 <KnowledgeTree
                   :query="knowledgeQuery"
                   :files="knowledgeFiles"
@@ -589,6 +565,19 @@ function selectKnowledgeFile(path: string): void {
                 />
               </aside>
               <div class="knowledge-browser-main">
+                <button
+                  v-if="!treeOpen"
+                  type="button"
+                  class="knowledge-tree-toggle knowledge-tree-restore"
+                  data-testid="knowledge-tree-toggle"
+                  :aria-expanded="treeOpen"
+                  aria-controls="knowledge-tree-panel"
+                  aria-label="展开知识树"
+                  title="展开知识树"
+                  @click="treeOpen = true"
+                >
+                  <Icon name="chevron-right" :size="15" />
+                </button>
                 <EmptyState
                   v-if="!knowledgeFileId"
                   title="选择一个知识文件"
@@ -848,7 +837,7 @@ function selectKnowledgeFile(path: string): void {
 }
 .project-rail-head {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: var(--space-2);
   margin-bottom: var(--space-2);
@@ -861,18 +850,31 @@ function selectKnowledgeFile(path: string): void {
   letter-spacing: .08em;
   color: var(--muted);
 }
-.project-archived-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: 10px;
+/* Same label + Select control treatment as IssueFilterBar (feedback 149). */
+.project-rail-filter {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.project-rail-filter-label {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: .05em;
   color: var(--muted);
   white-space: nowrap;
-  cursor: pointer;
 }
-.project-archived-toggle input {
-  margin: 0;
-  accent-color: var(--copper);
+.project-rail-filter-select {
+  width: auto;
+  min-width: 112px;
+  max-width: 180px;
+  height: 28px;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 11px;
+}
+.project-rail-filter-select:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 1px;
 }
 .project-rail-empty {
   margin: var(--space-2) 0;
@@ -940,27 +942,22 @@ function selectKnowledgeFile(path: string): void {
   color: var(--muted);
   white-space: nowrap;
 }
-.project-locator-head {
-  align-items: flex-end;
+.project-menu-wrap {
+  position: relative;
+  flex: 0 0 auto;
 }
-.project-locator-copy {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-  flex: 1 1 auto;
-}
-/* Large back button: big arrow control with the small destination caption. */
-.project-back-button {
+/* Project settings menu: same 40px control size as the back button. */
+.project-menu-button {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  min-height: 40px;
-  padding: var(--space-1-5) var(--space-3);
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
   border: 1px solid var(--hair);
   border-radius: 8px;
   background: var(--sheet);
   color: var(--ink-2);
-  font: inherit;
   line-height: 1;
   cursor: pointer;
   transition:
@@ -968,73 +965,16 @@ function selectKnowledgeFile(path: string): void {
     background 0.15s var(--ease),
     color 0.15s var(--ease);
 }
-.project-back-button:hover {
+.project-menu-button:hover,
+.project-menu-button[aria-expanded='true'] {
   border-color: var(--hair-strong);
   background: var(--sheet-2);
   color: var(--ink);
 }
-.project-back-button:focus-visible {
+.project-menu-button:focus-visible {
   outline: none;
   border-color: var(--copper);
   box-shadow: 0 0 0 3px rgba(160, 78, 44, 0.16);
-}
-.project-back-icon {
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-  color: var(--copper-ink);
-}
-.project-back-label {
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.project-locator-row {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.project-locator-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.project-desc {
-  margin: var(--space-1) 0 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--ink-2);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.project-locator-actions {
-  align-items: flex-end;
-  flex: 0 0 auto;
-  margin-left: auto;
-}
-.project-menu-wrap {
-  position: relative;
-  flex: 0 0 auto;
-}
-.project-menu-button {
-  width: 28px;
-  height: 28px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: none;
-  color: var(--muted);
-  font-size: 17px;
-  line-height: 1;
-  cursor: pointer;
-}
-.project-menu-button:hover,
-.project-menu-button[aria-expanded='true'] {
-  background: var(--sheet-2);
-  border-color: var(--hair);
-  color: var(--ink);
 }
 .project-menu {
   position: absolute;
@@ -1208,19 +1148,19 @@ function selectKnowledgeFile(path: string): void {
 .knowledge-browser.tree-open {
   grid-template-columns: 208px minmax(0, 1fr);
 }
-.knowledge-browser-bar {
-  grid-column: 1 / -1;
+/* Search lives at the top of the left tree panel; no standalone page-width bar. */
+.knowledge-index-head {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
+  margin-bottom: var(--space-2);
   min-width: 0;
-  min-height: 28px;
 }
 .knowledge-search-row {
   position: relative;
   display: flex;
   align-items: center;
-  flex: 0 0 168px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 .knowledge-search-icon {
@@ -1229,7 +1169,7 @@ function selectKnowledgeFile(path: string): void {
   color: var(--muted);
   pointer-events: none;
 }
-.knowledge-browser-bar .knowledge-filter {
+.knowledge-browser-index .knowledge-filter {
   width: 100%;
   padding-left: calc(var(--space-2) + 19px);
 }
@@ -1264,10 +1204,20 @@ function selectKnowledgeFile(path: string): void {
   grid-column: 1;
 }
 .knowledge-browser-main {
+  position: relative;
   grid-column: 1;
 }
 .knowledge-browser.tree-open .knowledge-browser-main {
   grid-column: 2;
+}
+/* Collapsed tree: a small icon at the top-left of the content restores it. */
+.knowledge-browser.tree-closed .knowledge-browser-main {
+  padding-left: 36px;
+}
+.knowledge-tree-restore {
+  position: absolute;
+  top: 0;
+  left: 0;
 }
 .project-skeleton {
   display: grid;
@@ -1310,9 +1260,6 @@ function selectKnowledgeFile(path: string): void {
   .knowledge-browser.tree-open {
     grid-template-columns: 180px minmax(0, 1fr);
     gap: var(--space-4);
-  }
-  .knowledge-search-row {
-    flex-basis: 146px;
   }
 }
 @media (max-width: 900px) {
