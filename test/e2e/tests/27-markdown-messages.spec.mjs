@@ -11,19 +11,41 @@ import {
 
 // E27: chat input stays plain text but keeps line breaks; message display
 // renders Markdown through the shared escaping-first renderer, safely and
-// without horizontal overflow on desktop or mobile.
+// without horizontal overflow on desktop. Legacy mobile pages were removed in
+// the first batch (PRD 6.3/7.1), so the old 390px assertions are gone.
+
+function plainText(message) {
+  if (!message) return '';
+  if (typeof message.text === 'string' && message.text.trim()) return message.text;
+  const parts = Array.isArray(message.content) ? message.content : [];
+  return parts
+    .map((part) => {
+      if (typeof part === 'string') return part;
+      if (part && typeof part === 'object' && typeof part.text === 'string') return part.text;
+      return '';
+    })
+    .join(' ')
+    .trim();
+}
 
 async function openLeaderRoom(page, leader) {
   await openShell(page);
-  const row = page.locator(`[data-testid="leader-row"][data-agent-id="${leader.agentId}"]`);
+  const collapse = page.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]');
+  if (await collapse.isVisible().catch(() => false)) await collapse.click();
+  const row = page.locator(`[data-testid="leader-row"][data-room-kind="leader"][data-room-id="${leader.roomId}"]`);
   await expect(row).toBeVisible({ timeout: 25_000 });
   await row.click();
-  await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/direct`), { timeout: 15_000 });
-  await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
+  await expect(page).toHaveURL(new RegExp(`/rooms/${leader.roomId}`), { timeout: 15_000 });
+  await expect(page.locator('section.room [data-testid="chat-composer"]')).toBeVisible({ timeout: 20_000 });
 }
 
 function messageByText(page, text) {
-  return page.getByTestId('message-item').filter({ hasText: text }).filter({ visible: true }).first();
+  return page
+    .locator('.room-body')
+    .getByTestId('message-item')
+    .filter({ hasText: text })
+    .filter({ visible: true })
+    .first();
 }
 
 test('E27a multiline composer input is kept as raw text and rendered line by line', async ({ page }) => {
@@ -31,11 +53,12 @@ test('E27a multiline composer input is kept as raw text and rendered line by lin
   const leader = await createLeaderApi(hub, { name: uid('E27a Leader') });
   await openLeaderRoom(page, leader);
 
-  const composer = page.getByTestId('chat-composer');
+  const room = page.locator('section.room');
+  const composer = room.getByTestId('chat-composer');
   await composer.fill('第一行');
   await composer.press('Shift+Enter');
   await composer.pressSequentially('第二行 **加粗**');
-  await page.getByTestId('chat-send').click();
+  await room.getByTestId('chat-send').click();
 
   const bubble = messageByText(page, '第一行');
   await expect(bubble).toBeVisible({ timeout: 20_000 });
@@ -49,14 +72,14 @@ test('E27a multiline composer input is kept as raw text and rendered line by lin
     const messages = await listMessagesApi(hub, leader.roomId);
     return messages.some(
       (message) =>
-        message.authorKind === 'boss' &&
-        (message.text || '').startsWith('第一行') &&
-        (message.text || '').includes('\n第二行'),
+        message.bossAuthored === true &&
+        plainText(message).startsWith('第一行') &&
+        plainText(message).includes('\n第二行'),
     );
   }, { timeout: 20_000, message: 'multiline boss message stored raw' });
 });
 
-test('E27b Markdown renders in messages and code blocks never widen the page', async ({ page }) => {
+test('E27b Markdown renders in messages and code blocks never widen the page (desktop)', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E27b Leader') });
   await openLeaderRoom(page, leader);
@@ -118,18 +141,9 @@ test('E27b Markdown renders in messages and code blocks never widen the page', a
     expect(box.documentWidth).toBeLessThanOrEqual(box.viewport + 1);
   }
   await expectNoHorizontalOverflow();
-
-  // Same guarantee on a phone-width viewport (mobile leader page).
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator('.mobile-leader-page')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
-  await expect(bubble).toBeVisible({ timeout: 20_000 });
-  // Let the responsive switch and the room-enter animation settle before measuring.
-  await page.waitForTimeout(400);
-  await expectNoHorizontalOverflow();
 });
 
-test('E27c a long report renders every block without widening desktop or phone', async ({ page }) => {
+test('E27c a long report renders every block without widening the desktop page', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E27c Leader') });
   await openLeaderRoom(page, leader);
@@ -216,14 +230,6 @@ test('E27c a long report renders every block without widening desktop or phone',
     expect(box.right).toBeLessThanOrEqual(box.viewport + 1);
     expect(box.overflowX).toBe('auto');
   }
-  await expectNoPageOverflow();
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator('.mobile-leader-page')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
-  await expect(bubble).toBeVisible({ timeout: 20_000 });
-  // Let the responsive switch and the room-enter animation settle before measuring.
-  await page.waitForTimeout(400);
   await expectNoPageOverflow();
 });
 

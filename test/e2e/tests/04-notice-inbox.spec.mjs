@@ -13,10 +13,24 @@ import {
   waitUntilApi,
 } from '../helpers.mjs';
 
-// E3 (rewritten for request/decision): notice cards render as timeline
-// messages; a Boss decision on a Final Rollup request appends only the
-// decision message; notice_list keeps the unified {rooms, system} shape
-// (notice_read is deleted, no todo surface).
+function plainText(message) {
+  if (!message) return '';
+  if (typeof message.text === 'string' && message.text.trim()) return message.text;
+  const parts = Array.isArray(message.content) ? message.content : [];
+  return parts
+    .map((part) => {
+      if (typeof part === 'string') return part;
+      if (part && typeof part === 'object' && typeof part.text === 'string') return part.text;
+      return '';
+    })
+    .join(' ')
+    .trim();
+}
+
+// E3 (rewritten for request/decision): notice messages render as regular
+// timeline messages (NoticeCard is gone); a Boss decision on a Final Rollup
+// request appends only the decision message; notice_list keeps the unified
+// {rooms, system} shape (notice_read is deleted, no todo surface).
 test('E3 notice inbox: request decision appends only the decision message; notice cards render as messages', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E3 通知') });
@@ -24,18 +38,20 @@ test('E3 notice inbox: request decision appends only the decision message; notic
   const banner = `知会：今晚维护 ${uid('notice')}`;
   const sent = await mcpTool(hub, leader.token, 'room_say', {
     roomId: leader.roomId,
-    messages: [{ kind: 'notice', text: banner }],
+    messages: [{ kind: 'notice', content: [banner] }],
   });
   expect(sent).toBeTruthy();
   const sentMessages = await listMessagesApi(hub, leader.roomId);
   const noticeMsg = sentMessages.find((m) => m.kind === 'notice');
   expect(noticeMsg).toBeTruthy();
   expect(noticeMsg.card).toMatchObject({ kind: 'notice' });
-  expect(noticeMsg.card.text || noticeMsg.text).toContain(banner);
+  expect(noticeMsg.card.text || plainText(noticeMsg)).toContain(banner);
 
-  // Notice cards render in the leader room timeline.
+  // Notice messages render as regular message items in the leader room timeline.
   await openShell(page, { path: `/rooms/${leader.roomId}` });
-  await expect(page.getByTestId('notice-card').filter({ hasText: banner })).toBeVisible({ timeout: 25_000 });
+  await expect(
+    page.locator('.room-body [data-testid="message-item"]').filter({ hasText: banner }).first(),
+  ).toBeVisible({ timeout: 25_000 });
 
   // A Final Rollup request from the leader (new request content part).
   const project = await createProjectApi(hub, uid('E3 通知项目'));
