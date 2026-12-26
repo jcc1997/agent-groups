@@ -13,15 +13,6 @@ import { useRoomDraft } from '../composables/useRoomDraft'
 import { useViewContextSync } from '../composables/useViewContextSync'
 import { appendQuoteHtml, quoteReferenceCard } from '../lib/chatQuoteDraft'
 import type { ReferenceCard } from '../lib/referenceCards'
-import {
-  COS_CHAT_MIN_HEIGHT,
-  COS_CHAT_MIN_WIDTH,
-  clampChatWindowRect,
-  currentViewport,
-  readChatWindowRect,
-  writeChatWindowRect,
-  type ChatWindowRect,
-} from '../lib/cosChatWindow'
 import { resolveCosStatus } from '../lib/cosStatus'
 import { pageLabelForUrl } from '../lib/pageContext'
 import {
@@ -35,17 +26,15 @@ import {
 import { useChatQuoteStore } from '../stores/chatQuotes'
 import { useCoSStore } from '../stores/cos'
 import { useCosChatStore } from '../stores/cosChat'
-import { useCosChatLayoutStore } from '../stores/cosChatLayout'
+import { COS_CHAT_DOCK_WIDTH, useCosChatLayoutStore } from '../stores/cosChatLayout'
 import { useNodesStore } from '../stores/nodes'
 import { useViewContextStore } from '../stores/viewContext'
-import Avatar from './ui/Avatar.vue'
 import Button from './ui/Button.vue'
 import Composer from './ui/Composer.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
 import Icon from './Icon.vue'
 import MessageBubble from './ui/MessageBubble.vue'
 import ModelPicker from './ui/ModelPicker.vue'
-import Tag from './ui/Tag.vue'
 
 /**
  * CoS Chat floating window (PRD 6.2 / 4.9).
@@ -517,104 +506,6 @@ function openSettings(): void {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Floating geometry: default right dock, drag, resize, persistence, clamp    */
-/* -------------------------------------------------------------------------- */
-
-const windowRect = ref<ChatWindowRect>(readChatWindowRect())
-const windowStyle = computed(() => ({
-  left: `${windowRect.value.x}px`,
-  top: `${windowRect.value.y}px`,
-  width: `${windowRect.value.width}px`,
-  height: `${windowRect.value.height}px`,
-}))
-
-type InteractionMode = 'move' | 'resize'
-interface WindowInteraction {
-  mode: InteractionMode
-  startX: number
-  startY: number
-  startRect: ChatWindowRect
-}
-let interaction: WindowInteraction | null = null
-
-function persistRect(): void {
-  writeChatWindowRect({ ...windowRect.value })
-}
-
-function onWindowPointerMove(event: PointerEvent): void {
-  if (!interaction) return
-  const clientX = Number(event.clientX) || 0
-  const clientY = Number(event.clientY) || 0
-  const dx = clientX - interaction.startX
-  const dy = clientY - interaction.startY
-  const start = interaction.startRect
-  const next =
-    interaction.mode === 'move'
-      ? { ...start, x: start.x + dx, y: start.y + dy }
-      : {
-          ...start,
-          width: Math.max(COS_CHAT_MIN_WIDTH, start.width + dx),
-          height: Math.max(COS_CHAT_MIN_HEIGHT, start.height + dy),
-        }
-  windowRect.value = clampChatWindowRect(next, currentViewport())
-  persistRect()
-}
-
-function stopInteraction(): void {
-  if (!interaction) return
-  interaction = null
-  if (typeof window !== 'undefined') {
-    window.removeEventListener('pointermove', onWindowPointerMove)
-    window.removeEventListener('pointerup', stopInteraction)
-    window.removeEventListener('pointercancel', stopInteraction)
-    window.removeEventListener('blur', stopInteraction)
-  }
-  if (typeof document !== 'undefined') {
-    document.body.style.userSelect = ''
-    document.body.style.cursor = ''
-  }
-  persistRect()
-}
-
-function beginInteraction(event: PointerEvent, mode: InteractionMode): void {
-  if (event.button !== undefined && event.button !== 0) return
-  if (mode === 'move') {
-    const target = event.target as HTMLElement | null
-    if (target?.closest?.('button, a, input, textarea, select, [contenteditable="true"]')) return
-  }
-  event.preventDefault?.()
-  interaction = {
-    mode,
-    startX: Number(event.clientX) || 0,
-    startY: Number(event.clientY) || 0,
-    startRect: { ...windowRect.value },
-  }
-  if (typeof window !== 'undefined') {
-    window.addEventListener('pointermove', onWindowPointerMove)
-    window.addEventListener('pointerup', stopInteraction)
-    window.addEventListener('pointercancel', stopInteraction)
-    window.addEventListener('blur', stopInteraction)
-  }
-  if (typeof document !== 'undefined') {
-    document.body.style.userSelect = 'none'
-    document.body.style.cursor = mode === 'move' ? 'grabbing' : 'nwse-resize'
-  }
-}
-
-function startDrag(event: PointerEvent): void {
-  beginInteraction(event, 'move')
-}
-
-function startResize(event: PointerEvent): void {
-  beginInteraction(event, 'resize')
-}
-
-function onWindowResize(): void {
-  windowRect.value = clampChatWindowRect(windowRect.value, currentViewport())
-  persistRect()
-}
-
-/* -------------------------------------------------------------------------- */
 /* Document page dock linkage                                                 */
 /* -------------------------------------------------------------------------- */
 
@@ -627,14 +518,10 @@ const isDocsRoute = computed(() => {
 function syncDock(): void {
   const docked = Boolean(chatStore.open && isDocsRoute.value)
   chatLayout.setCosChatDocked(docked)
-  if (docked) chatLayout.setCosChatDockWidth(windowRect.value.width)
+  if (docked) chatLayout.setCosChatDockWidth(COS_CHAT_DOCK_WIDTH)
 }
 
-watch(
-  [() => chatStore.open, isDocsRoute, () => windowRect.value.width],
-  syncDock,
-  { immediate: true },
-)
+watch([() => chatStore.open, isDocsRoute], syncDock, { immediate: true })
 
 /* -------------------------------------------------------------------------- */
 /* Keyboard (⌘J toggle; never steals typing/search)                           */
@@ -665,9 +552,7 @@ function onShortcutKeydown(event: KeyboardEvent): void {
 onMounted(() => {
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', onShortcutKeydown)
-    window.addEventListener('resize', onWindowResize)
   }
-  windowRect.value = clampChatWindowRect(windowRect.value, currentViewport())
   syncDock()
   if (!initialised.value) void load()
 })
@@ -675,9 +560,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', onShortcutKeydown)
-    window.removeEventListener('resize', onWindowResize)
   }
-  stopInteraction()
   chatLayout.setCosChatDocked(false)
 })
 
@@ -694,32 +577,20 @@ watch(
   <aside
     v-show="chatStore.open"
     class="cos-chat"
-    :style="windowStyle"
     data-testid="cos-chat"
     data-cos-chat-state="open"
     aria-label="CoS Chat：和 CoS 的对话"
   >
-    <header
-      class="cos-chat-head"
-      data-testid="cos-chat-drag-handle"
-      title="拖动移动"
-      @pointerdown="startDrag"
+    <button
+      type="button"
+      class="cos-chat-collapse"
+      data-testid="cos-chat-collapse"
+      aria-label="收起 CoS Chat"
+      title="收起（⌘J）"
+      @click.stop="chatStore.setOpen(false)"
     >
-      <div class="cos-chat-title">
-        <Avatar :name="cosName" seed="cos" size="sm" />
-        <strong class="cos-chat-name">{{ cosName }}</strong>
-        <Tag>CoS</Tag>
-        <span class="cos-chat-viewing" data-testid="cos-chat-viewing">在看 {{ pageLabel }}</span>
-      </div>
-      <button
-        type="button"
-        class="cos-chat-collapse"
-        data-testid="cos-chat-collapse"
-        aria-label="收起 CoS Chat"
-        title="收起（⌘J）"
-        @click.stop="chatStore.setOpen(false)"
-      >–</button>
-    </header>
+      <Icon name="close" :size="14" />
+    </button>
 
     <div
       v-if="status.state !== 'ok'"
@@ -864,7 +735,6 @@ watch(
             </div>
           </template>
           <div v-if="thinking" class="cos-typing" role="status" aria-live="polite">
-            <Avatar :name="cosName" seed="cos" size="lg" />
             <span><b>{{ cosName }}</b> 正在整理…</span>
           </div>
         </div>
@@ -941,14 +811,6 @@ watch(
         </div>
       </div>
     </div>
-
-    <div
-      class="cos-chat-resize"
-      data-testid="cos-chat-resize"
-      title="拖动调整大小"
-      aria-hidden="true"
-      @pointerdown.stop.prevent="startResize"
-    ></div>
   </aside>
 </template>
 
@@ -956,8 +818,16 @@ watch(
 .cos-chat {
   position: fixed;
   z-index: 40;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
+  width: 380px;
+  max-width: calc(100vw - 24px);
+  height: min(760px, calc(100vh - 24px));
+  height: min(760px, calc(100dvh - 24px));
+  max-height: calc(100dvh - 24px);
   min-width: 0;
   min-height: 0;
   border: 1px solid var(--hair-strong);
@@ -967,53 +837,18 @@ watch(
   overflow: hidden;
   color: var(--ink);
 }
-.cos-chat-head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--hair);
-  background: var(--sheet-2);
-  cursor: grab;
-  user-select: none;
-  touch-action: none;
-}
-.cos-chat-head:active { cursor: grabbing; }
-.cos-chat-title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-}
-.cos-chat-name {
-  font-family: var(--serif);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-.cos-chat-viewing {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 9.5px;
-  letter-spacing: .02em;
-}
 .cos-chat-collapse {
   flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
+  align-self: flex-end;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin: var(--space-2) var(--space-2) 0;
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: 999px;
   background: var(--sheet);
   color: var(--muted);
-  font-size: 15px;
-  line-height: 1;
   cursor: pointer;
 }
 .cos-chat-collapse:hover { border-color: var(--ink-2); color: var(--ink); }
@@ -1085,7 +920,15 @@ watch(
 }
 .cos-chat-load-more:hover:not(:disabled) { border-color: var(--ink-2); color: var(--ink); }
 .cos-chat-load-more:disabled { opacity: .5; cursor: default; }
-.cos-chat-timeline :deep(.msg) { margin-bottom: var(--space-3); }
+.cos-chat-timeline :deep(.msg),
+.cos-chat-timeline :deep(.msg.boss) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  margin-left: 0;
+  margin-bottom: var(--space-3);
+}
+/* CoS and Boss messages carry no avatars in the floating chat. */
+.cos-chat-timeline :deep(.msg-avatar-wrap) { display: none; }
 .cos-chat-timeline :deep(.msg-time) { font-size: 9.5px; }
 .cos-typing {
   display: flex;
@@ -1098,9 +941,9 @@ watch(
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin: -4px 0 var(--space-3) 44px;
+  margin: -4px 0 var(--space-3) 0;
   padding: 2px var(--space-2);
-  max-width: calc(100% - 44px);
+  max-width: 100%;
   border: 1px solid var(--hair);
   border-radius: 999px;
   background: var(--sheet-2);
@@ -1115,7 +958,7 @@ watch(
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: -6px 0 var(--space-3) 44px;
+  margin: -6px 0 var(--space-3) 0;
   font-size: 10.5px;
   color: var(--red);
 }
@@ -1181,16 +1024,6 @@ watch(
   background: var(--sheet-2);
 }
 .cos-chat-stopped a { color: var(--copper-ink); text-decoration: underline; }
-.cos-chat-resize {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 16px;
-  height: 16px;
-  cursor: nwse-resize;
-  background: linear-gradient(135deg, transparent 0 55%, var(--hair-strong) 55% 62%, transparent 62% 70%, var(--hair-strong) 70% 77%, transparent 77%);
-  touch-action: none;
-}
 .cos-chat :deep(.composer) { padding: 0; border: 0; background: none; }
 .cos-chat :deep(.composer-box) { padding: var(--space-2); }
 .cos-chat :deep(.ui-message__body) { min-width: 0; }
