@@ -21,7 +21,7 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	// Legacy acceptance room kind stays visible to the boss.
 	now := nowString()
 	accRoom := "room_vis_acc"
-	if cerr := e.store.CreateRoom(e.ctx, shared.Room{ID: accRoom, Kind: shared.RoomAcceptance, Title: "验收", Status: shared.RoomOpen, CreatedAt: now}, []shared.RoomMember{
+	if cerr := e.store.CreateRoom(e.ctx, shared.Room{ID: accRoom, Kind: shared.RoomLeader, Title: "验收", Status: shared.RoomOpen, CreatedAt: now}, []shared.RoomMember{
 		{ID: "mbr_vis_acc_boss", RoomID: accRoom, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
 		{ID: "mbr_vis_acc_leader", RoomID: accRoom, AgentID: leaderA, Role: shared.RoleLeader, DisplayName: "Leader A", JoinedAt: now},
 	}); cerr != nil {

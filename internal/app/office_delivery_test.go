@@ -127,7 +127,7 @@ func (e *appEnv) createSharedRoom(t *testing.T, title string, agentIDs ...string
 	if sec, found, err := e.store.GetAgentByRole(ctx, shared.RoleCoS); err == nil && found {
 		add(sec)
 	}
-	room := shared.Room{ID: roomID, Kind: shared.RoomAcceptance, Title: title, Status: shared.RoomOpen, CreatedAt: now}
+	room := shared.Room{ID: roomID, Kind: shared.RoomLeader, Title: title, Status: shared.RoomOpen, CreatedAt: now}
 	if err := e.store.CreateRoom(ctx, room, members); err != nil {
 		t.Fatalf("create shared room: %v", err)
 	}

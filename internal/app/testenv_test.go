@@ -30,8 +30,8 @@ import (
 // 6-T2 replaced the 9 legacy issue-board tools (board_read + block_* + page_*)
 // with board_read + board_edit (-7) = 64; issue 5 adds playbook_read,
 // playbook_update, issue_list and work_overview (+4) = 68;
-// issue 7 adds page_router (+1) = 69.
-const wantToolCount = 69
+// issue 7 adds page_router (+1) = 69; issue 9 removes 7 legacy meeting/acceptance tools (-7) = 62.
+const wantToolCount = 62
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {
@@ -652,7 +652,7 @@ func (e *appEnv) seedCoS() (agentID, bossRoomID string) {
 		if r.ID == bossRoomID {
 			continue
 		}
-		if r.Kind == shared.RoomLeader || r.Kind == shared.RoomMeeting {
+		if r.Kind == shared.RoomLeader {
 			if _, found, err := e.store.GetRoomMemberByAgent(ctx, r.ID, secID); err == nil && !found {
 				_ = e.store.AddRoomMember(ctx, shared.RoomMember{
 					ID: id.New("mbr"), RoomID: r.ID, AgentID: secID, Role: shared.RoleCoS, DisplayName: sec.Name, JoinedAt: now,

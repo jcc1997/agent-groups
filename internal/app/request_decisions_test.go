@@ -1095,11 +1095,11 @@ func TestT5RequestPlacementValidationAndRecheck(t *testing.T) {
 	t.Run("niuma handback in unrelated meeting room", func(t *testing.T) {
 		e, _, _, niuma, _, _ := t5Env(t)
 		now := nowString()
-		roomID := "room_t5_unrelated_meeting"
-		room := shared.Room{ID: roomID, Kind: shared.RoomMeeting, Title: "unrelated", Status: shared.RoomOpen, CreatedAt: now}
+		roomID := "room_t5_unrelated_office"
+		room := shared.Room{ID: roomID, Kind: shared.RoomOffice, Title: "unrelated", Status: shared.RoomOpen, CreatedAt: now}
 		members := []shared.RoomMember{{ID: "mbr_t5_meeting_niuma", RoomID: roomID, AgentID: niuma, Role: shared.RoleNiuma, DisplayName: "阿牛", JoinedAt: now}}
 		if err := e.store.CreateRoom(e.ctx, room, members); err != nil {
-			t.Fatalf("create unrelated meeting room: %v", err)
+			t.Fatalf("create unrelated office room: %v", err)
 		}
 		before := t5Latest(t, e, roomID)
 		_, terr := e.callTool(niuma, "room_say", map[string]any{
@@ -1115,14 +1115,14 @@ func TestT5RequestPlacementValidationAndRecheck(t *testing.T) {
 	t.Run("decision revalidates orphan request room kind", func(t *testing.T) {
 		e, leader, _, _, _, cosID := t5Env(t)
 		now := nowString()
-		roomID := "room_t5_orphan_meeting"
-		room := shared.Room{ID: roomID, Kind: shared.RoomMeeting, Title: "orphan room", Status: shared.RoomOpen, CreatedAt: now}
+		roomID := "room_t5_orphan_office"
+		room := shared.Room{ID: roomID, Kind: shared.RoomOffice, Title: "orphan room", Status: shared.RoomOpen, CreatedAt: now}
 		members := []shared.RoomMember{
 			{ID: "mbr_t5_orphan_leader", RoomID: roomID, AgentID: leader, Role: shared.RoleLeader, DisplayName: "Leader", JoinedAt: now},
 			{ID: "mbr_t5_orphan_cos", RoomID: roomID, AgentID: cosID, Role: shared.RoleCoS, DisplayName: "CoS", JoinedAt: now},
 		}
 		if err := e.store.CreateRoom(e.ctx, room, members); err != nil {
-			t.Fatalf("create orphan meeting room: %v", err)
+			t.Fatalf("create orphan office room: %v", err)
 		}
 		orphan := t5InsertRequestMessage(t, e, roomID, "msg_t5_orphan_final", leader, shared.AuthorLeader, shared.RequestKindFinalRollup, "orphan")
 		before := t5Latest(t, e, roomID)

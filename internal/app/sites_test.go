@@ -148,11 +148,17 @@ func (e *m7Env) createNiuma(leaderID, name string) (agentID, roomID string) {
 	return res.Agent.ID, res.RoomID
 }
 
-// createSharedRoom seeds a generic shared non-leader room (acceptance kind,
-// no acceptance row) whose members are Boss, the CoS (when it exists) and the
-// given agents. Tests use it for site/delivery/message flows that need a room
-// shared by multiple agents.
+// createSharedRoom seeds a generic shared non-leader room whose members are
+// Boss, the CoS (when it exists) and the given agents. Tests use it for
+// site/delivery/message flows that need a room shared by multiple agents.
 func (e *m7Env) createSharedRoom(t *testing.T, title string, agentIDs ...string) string {
+	t.Helper()
+	return e.createSharedRoomKind(t, shared.RoomLeader, title, agentIDs...)
+}
+
+// createSharedRoomKind is createSharedRoom with an explicit persistent room
+// kind (leader or office) for tests that exercise non-recall delivery.
+func (e *m7Env) createSharedRoomKind(t *testing.T, kind, title string, agentIDs ...string) string {
 	t.Helper()
 	now := nowString()
 	roomID := id.New("room")
@@ -175,7 +181,7 @@ func (e *m7Env) createSharedRoom(t *testing.T, title string, agentIDs ...string)
 	if sec, found, err := e.store.GetAgentByRole(e.ctx, shared.RoleCoS); err == nil && found {
 		add(sec)
 	}
-	room := shared.Room{ID: roomID, Kind: shared.RoomAcceptance, Title: title, Status: shared.RoomOpen, CreatedAt: now}
+	room := shared.Room{ID: roomID, Kind: kind, Title: title, Status: shared.RoomOpen, CreatedAt: now}
 	if err := e.store.CreateRoom(e.ctx, room, members); err != nil {
 		t.Fatalf("create shared room: %v", err)
 	}
@@ -583,7 +589,7 @@ func TestM7RoomEnterRules(t *testing.T) {
 		t.Fatalf("niuma room_enter leader room: want FORBIDDEN, got %v", err)
 	}
 	// Closed room rejected.
-	closedRoom := shared.Room{ID: id.New("room"), Kind: shared.RoomAcceptance, Title: "closed", Status: shared.RoomClosed, CreatedAt: nowString()}
+	closedRoom := shared.Room{ID: id.New("room"), Kind: shared.RoomLeader, Title: "closed", Status: shared.RoomClosed, CreatedAt: nowString()}
 	if cerr := e.store.CreateRoom(e.ctx, closedRoom, []shared.RoomMember{{ID: id.New("mbr"), RoomID: closedRoom.ID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: nowString()}}); cerr != nil {
 		t.Fatalf("seed closed room: %v", cerr)
 	}

@@ -20,8 +20,8 @@ func TestValidateSayBatchKindsAndLimits(t *testing.T) {
 		t.Fatalf("text niuma: %v", err)
 	}
 	// notice cards stay leader + leader room only.
-	meeting := shared.Room{ID: "room_2", Kind: shared.RoomMeeting, Status: shared.RoomOpen}
-	if err := ValidateSayBatch(meeting, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageNotice, Content: shared.TextContent("x")}}}); err == nil || err.Code != shared.CodeForbidden {
+	office := shared.Room{ID: "room_2", Kind: shared.RoomOffice, Status: shared.RoomOpen}
+	if err := ValidateSayBatch(office, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageNotice, Content: shared.TextContent("x")}}}); err == nil || err.Code != shared.CodeForbidden {
 		t.Fatalf("notice outside leader room: want FORBIDDEN, got %v", err)
 	}
 	// Removed legacy card/decision kinds are rejected as not allowed.

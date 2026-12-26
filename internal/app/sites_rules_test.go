@@ -961,43 +961,31 @@ func TestT3aCoSDirectDeliveryGateUsesFixedSite(t *testing.T) {
 
 func TestT3aCoSDecisionsOffSitePreserveUnread(t *testing.T) {
 	e := newM7Env(t)
+	registerRequestDecisionStubs(e.app)
 	leaderA, roomA := e.createLeader("Leader A")
 	secID, bossRoom := e.seedCoS()
 
-	prior := e.bossSend(roomA, "boss asks approval")
+	_ = e.bossSend(roomA, "boss asks approval")
 	e.waitSends(leaderA, 1)
 	e.waitCaughtUp(leaderA, roomA)
-	cardOut, terr := e.callTool(leaderA, "room_say", map[string]any{
-		"roomId": roomA,
-		"messages": []map[string]any{{
-			"kind": "approval_request", "content": []any{"approve deploy"},
-			"data": map[string]any{"action": "deploy"},
-		}},
-	})
-	if terr != nil {
-		t.Fatalf("leader approval_request room_say: %v", terr)
-	}
-	cardID, _ := officeSentMessages(t, cardOut)[0]["id"].(string)
-	if cardID == "" {
-		t.Fatalf("approval card id missing in %v", cardOut)
-	}
+	req := t5SendRequest(t, e, leaderA, roomA, shared.RequestKindProposal, "approve deploy", "", "")
+	reqID := messageID(t, req)
+	t5CatchUp(t, e, secID, roomA)
 
-	// CoS room_say kind=decision in a non-site Leader room must not advance
-	// the CoS cursor there (approval_request branch).
+	// CoS decision in a non-site Leader room must not advance its room cursor
+	// or move its fixed site (new request/decision flow).
 	before := e.app.Bus().LastID()
 	cursorBeforeDecision := t3aCoSCursor(t, e, secID, roomA)
-	if _, terr := e.callTool(secID, "room_say", map[string]any{
-		"roomId":   roomA,
-		"messages": []map[string]any{{"kind": "decision", "data": map[string]any{"refMessageId": cardID, "decision": "approved"}}},
-	}); terr != nil {
-		t.Fatalf("cos approval decision room_say: %v", terr)
+	if _, terr := t5SayDecision(t, e, secID, roomA, reqID, true, "ok", "", ""); terr != nil {
+		t.Fatalf("cos proposal decision room_say: %v", terr)
 	}
 	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("cos site after approval decision = %s, want CoS Chat %s", got, bossRoom)
+		t.Fatalf("cos site after proposal decision = %s, want CoS Chat %s", got, bossRoom)
 	}
-	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, roomA, prior.Seq, cursorBeforeDecision)
-	t3aAssertNoSiteEventsFor(t, "cos approval decision", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
-
+	if got := t3aCoSCursor(t, e, secID, roomA); got != cursorBeforeDecision {
+		t.Fatalf("cos cursor after off-site decision = %d, want %d", got, cursorBeforeDecision)
+	}
+	t3aAssertNoSiteEventsFor(t, "cos proposal decision", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 }
 
 func TestT3aStaleFixedSiteRowsRepaired(t *testing.T) {

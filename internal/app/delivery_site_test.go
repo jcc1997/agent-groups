@@ -18,7 +18,7 @@ func TestM7RealtimeOnlyAtSiteBacklogOnReturn(t *testing.T) {
 	leaderB, leaderBRoom := e.createLeader("Leader B")
 
 	// Both leaders enter a shared room; B then explicitly returns to its leader room.
-	sharedRoom := e.createSharedRoom(t, "Sync", leaderA, leaderB)
+	sharedRoom := e.createSharedRoomKind(t, shared.RoomOffice, "Sync", leaderA, leaderB)
 	for _, lid := range []string{leaderA, leaderB} {
 		if _, err := e.app.RoomEnter(e.ctx, lid, sharedRoom); err != nil {
 			t.Fatalf("leader %s room_enter shared room: %v", lid, err)
@@ -112,7 +112,7 @@ func TestM7FlushSiteGateRechecksBeforeSend(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, _ := e.createLeader("Leader A")
 	leaderB, leaderBRoom := e.createLeader("Leader B")
-	sharedRoom := e.createSharedRoom(t, "Gate", leaderA, leaderB)
+	sharedRoom := e.createSharedRoomKind(t, shared.RoomOffice, "Gate", leaderA, leaderB)
 	for _, lid := range []string{leaderA, leaderB} {
 		if _, err := e.app.RoomEnter(e.ctx, lid, sharedRoom); err != nil {
 			t.Fatalf("leader %s room_enter shared room: %v", lid, err)
