@@ -167,7 +167,10 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   const saveDialog = page.getByTestId('config-template-save-dialog');
   await expect(saveDialog).toBeVisible({ timeout: 10_000 });
   await page.getByTestId('config-template-name').fill(savedTemplateName);
-  await page.getByTestId('config-template-desc-input').fill('E2E 从 Leader 配置另存');
+  // Feedback 103: the save-as dialog only asks for the template name + body;
+  // the old optional description field (and its prefilled value) is gone.
+  await expect(saveDialog).not.toContainText('说明（可选）');
+  await expect(page.getByTestId('config-template-desc-input')).toHaveCount(0);
   await page.getByTestId('config-template-save-confirm').click();
   await expect(saveDialog).toHaveCount(0, { timeout: 15_000 });
   await expect(page.getByTestId('config-template-saved')).toContainText('已保存为我的模板', { timeout: 15_000 });
