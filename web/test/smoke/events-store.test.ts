@@ -7,6 +7,7 @@ import { useRoomsStore } from '../../src/stores/rooms'
 import { useCoSStore } from '../../src/stores/cos'
 import { useSitesStore } from '../../src/stores/sites'
 import { useWorkingStore } from '../../src/stores/working'
+import { useViewContextStore } from '../../src/stores/viewContext'
 
 /**
  * Events store on the real Pinia stores: a hand-built SSE stream goes through
@@ -277,6 +278,65 @@ describe('events store SSE handling', () => {
     vi.advanceTimersByTime(60_000)
     await flush()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+    events.stop()
+  })
+})
+
+
+describe('events store ui.navigate + viewId', () => {
+  it('connects with the memory viewId and sends id-less ui.navigate to page_router without touching cursor/global state', async () => {
+    stubGlobalLoaders()
+    const stream = pendingResponse()
+    const resultPosts: Array<{ url: string; body: Record<string, unknown> }> = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/v1/events')) return stream.response
+      if (url.includes('/ui/commands/')) {
+        resultPosts.push({
+          url,
+          body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+        })
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ok: true, data: { accepted: true } }),
+        } as unknown as Response
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ok: true, data: {} }),
+      } as unknown as Response
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const events = useEventsStore()
+    const rooms = useRoomsStore()
+    const viewContext = useViewContextStore()
+    events.start()
+    await flush()
+
+    const firstUrl = new URL(String(fetchMock.mock.calls[0]![0]), 'http://localhost')
+    expect(firstUrl.pathname).toBe('/api/v1/events')
+    expect(firstUrl.searchParams.get('viewId')).toBe(viewContext.viewId)
+
+    stream.push(frame('5', 'something.else', {}))
+    await flush()
+    expect(events.lastEventId).toBe('5')
+
+    // Id-less directed command: must not advance Last-Event-ID or touch room state.
+    stream.push(
+      'event: message\ndata: {"type":"ui.navigate","data":{"commandId":"cmd-1","action":"current","to":""}}\n\n',
+    )
+    await flush(40)
+    await vi.waitFor(() => expect(resultPosts).toHaveLength(1))
+    expect(events.lastEventId).toBe('5')
+    expect(rooms.messagesOf('room-1')).toHaveLength(0)
+    expect(resultPosts[0]!.url).toContain('/api/v1/ui/commands/cmd-1/result')
+    expect(resultPosts[0]!.body).toMatchObject({
+      viewId: viewContext.viewId,
+      status: 'ok',
+    })
+    expect(typeof resultPosts[0]!.body.url).toBe('string')
     events.stop()
   })
 })

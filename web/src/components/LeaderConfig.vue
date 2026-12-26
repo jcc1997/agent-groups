@@ -26,6 +26,9 @@ import { getPromptPreview } from '../api/personaTemplates'
 import { agentStatusLabel, displayStatus } from '../lib/agent'
 import { agentErrorDisplay, computeAgentOffline, isAgentError } from '../lib/cosStatus'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges'
+import { isNotFoundError } from '../lib/projectView'
+import { usePageSettled } from '../lib/pageSettled'
+import { scrollElementIntoView } from '../lib/hashScroll'
 import { nodeMetaFor, type NiumaFormValue } from '../lib/leaderView'
 import {
   modelErrorForRuntime,
@@ -98,6 +101,8 @@ let scroller: HTMLElement | null = null
 
 const loading = ref(false)
 const error = ref('')
+const detailLoaded = ref(false)
+const loadNotFound = ref(false)
 const savedHint = ref('')
 const saving = ref(false)
 const savingSkills = ref(false)
@@ -310,6 +315,7 @@ async function retryModels(): Promise<void> {
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
+  loadNotFound.value = false
   try {
     await Promise.allSettled([
       meta.load(),
@@ -325,11 +331,17 @@ async function load(): Promise<void> {
     await loadPromptPreview()
   } catch (cause) {
     error.value = errorMessage(cause)
+    loadNotFound.value = isNotFoundError(cause)
   } finally {
     loading.value = false
+    detailLoaded.value = true
   }
-  if (!initialHashApplied) void applyInitialHash()
+  if (!loadNotFound.value && !initialHashApplied) void applyInitialHash()
 }
+
+usePageSettled(() =>
+  !detailLoaded.value ? 'pending' : loadNotFound.value ? 'not_found' : 'ok',
+)
 
 /** Effective prompt layers for the read-only L0 preview + persona source (M9). */
 async function loadPromptPreview(): Promise<void> {
@@ -673,7 +685,8 @@ async function manageSkillsRepo(): Promise<void> {
 
 function scrollTo(id: string, anchor: string): void {
   active.value = id
-  document.getElementById(anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const target = document.getElementById(anchor)
+  if (target) scrollElementIntoView(target, { behavior: 'smooth', block: 'start' })
 }
 
 function onScroll(): void {
@@ -707,7 +720,8 @@ function scrollToHash(key = currentHashKey()): void {
   const resolved = resolveHashTarget(key)
   if (!resolved) return
   active.value = resolved.sectionId
-  document.getElementById(resolved.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const target = document.getElementById(resolved.target)
+  if (target) scrollElementIntoView(target, { behavior: 'smooth', block: 'start' })
 }
 
 let initialHashApplied = false

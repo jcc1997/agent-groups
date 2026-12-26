@@ -7,6 +7,13 @@ import {
 } from 'vue-router'
 import type { Route } from './types'
 import { bootstrapTokenFromUrl } from './api/auth'
+import {
+  HASH_TARGET_TIMEOUT_MS,
+  scrollMainToTop,
+  scrollToHash,
+} from './lib/hashScroll'
+
+export { hashTargetId, scrollToHash } from './lib/hashScroll'
 
 export type NavSection = 'leaders' | 'acceptances' | 'meetings' | 'projects' | 'settings'
 export type RouteView = 'root' | 'detail'
@@ -94,24 +101,34 @@ const routes: RouteRecordRaw[] = [
   },
 ]
 
-export function hashTargetId(hash: string): string {
-  try {
-    return decodeURIComponent(hash.slice(1))
-  } catch {
-    return hash.slice(1)
+export interface ScrollBehaviorOptions {
+  /** Anchor wait budget (default 3000ms); injectable for fast tests. */
+  timeoutMs?: number
+  intervalMs?: number
+}
+
+/**
+ * Shared route scroll behavior: with `#hash`, wait up to 3s for the target to
+ * appear (data-loaded anchors), scroll once, and return false so Vue Router
+ * does not scroll a second time. Without a hash (or when the anchor never
+ * appears) reset to the top.
+ */
+export function createScrollBehavior(options: ScrollBehaviorOptions = {}): RouterScrollBehavior {
+  const timeoutMs = options.timeoutMs ?? HASH_TARGET_TIMEOUT_MS
+  return async (to) => {
+    if (to.hash) {
+      const found = await scrollToHash(to.hash, {
+        timeoutMs,
+        intervalMs: options.intervalMs,
+      })
+      if (found) return false
+    }
+    scrollMainToTop()
+    return { top: 0 }
   }
 }
 
-/** Scroll to `#id` when the page rendered it; otherwise go to the top. */
-export const scrollBehavior: RouterScrollBehavior = (to) => {
-  if (to.hash) {
-    const id = hashTargetId(to.hash)
-    if (id && typeof document !== 'undefined' && document.getElementById(id)) {
-      return { el: `#${id}` }
-    }
-  }
-  return { top: 0 }
-}
+export const scrollBehavior: RouterScrollBehavior = createScrollBehavior()
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),

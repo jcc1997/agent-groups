@@ -1,5 +1,6 @@
-import { defineComponent, h, nextTick, effectScope, ref } from 'vue'
+import { computed, defineComponent, h, nextTick, effectScope, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter, useRoute, useRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { listMessages } from '../../src/api/rooms'
 import BossRoom from '../../src/components/BossRoom.vue'
@@ -9,6 +10,9 @@ import { useChatScroll } from '../../src/composables/useChatScroll'
 import { resetDraftCacheForTests } from '../../src/lib/drafts'
 import { resetOutboxCacheForTests } from '../../src/lib/outbox'
 import { useEventsStore } from '../../src/stores/events'
+import { createPageRouter } from '../../src/lib/pageRouter'
+import { clearPageSettled } from '../../src/lib/pageSettled'
+import { viewRouteFromRouter } from '../../src/router'
 import { useRoomsStore } from '../../src/stores/rooms'
 import type { LeaderMessage } from '../../src/lib/leaderView'
 import type { CoS, Route } from '../../src/types'
@@ -556,6 +560,86 @@ describe('message hash deep links (#msg-{id})', () => {
     } finally {
       wrapper.unmount()
       Element.prototype.scrollIntoView = original
+    }
+  })
+
+  it('executor deep-links an unloaded message via loadAround and reports anchor_missing for a missing one', async () => {
+    resetDraftCacheForTests()
+    resetOutboxCacheForTests()
+    const all = rows(1, 100)
+    const fetchMock = leaderPageFetch(all)
+    vi.stubGlobal('fetch', fetchMock)
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/rooms', name: 'leaders', component: { template: '<div />' } },
+        { path: '/rooms/:room', name: 'leader', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/rooms/room-1')
+    await router.isReady()
+    const Host = defineComponent({
+      setup() {
+        const route = useRoute()
+        const r = useRouter()
+        const view = computed(() => viewRouteFromRouter(route))
+        return () =>
+          h(DesktopLeaderPage, {
+            route: view.value,
+            onNavigate: (path: string) => {
+              void r.push(path)
+            },
+          })
+      },
+    })
+    const wrapper = mount(Host, {
+      global: { plugins: [router] },
+      attachTo: document.body,
+    })
+    const results: Array<{ commandId: string; body: Record<string, unknown> }> = []
+    const executor = createPageRouter({
+      router,
+      getViewId: () => 'view-room',
+      hasUnsaved: () => false,
+      reportResult: (commandId, body) => {
+        results.push({ commandId, body: { ...body } })
+      },
+      settleTimeoutMs: 1200,
+      anchorTimeoutMs: 120,
+      intervalMs: 10,
+      log: vi.fn(),
+    })
+    try {
+      await waitFor(() => wrapper.find('[data-message-id="msg-100"]').exists(), 2000)
+      executor.enqueue({ commandId: 'deep', action: 'push', to: '/rooms/room-1#msg-msg-40' })
+      await executor.waitForIdle()
+      expect(results[0]).toEqual({
+        commandId: 'deep',
+        body: { viewId: 'view-room', status: 'ok', url: '/rooms/room-1#msg-msg-40' },
+      })
+      expect(
+        messageUrls(fetchMock).some((url) => url.searchParams.get('aroundMessageId') === 'msg-40'),
+      ).toBe(true)
+      await waitFor(() => wrapper.find('[data-message-id="msg-40"]').exists(), 1000)
+
+      executor.enqueue({
+        commandId: 'missing',
+        action: 'push',
+        to: '/rooms/room-1#msg-msg-missing',
+      })
+      await executor.waitForIdle()
+      expect(results[1]).toEqual({
+        commandId: 'missing',
+        body: {
+          viewId: 'view-room',
+          status: 'anchor_missing',
+          url: '/rooms/room-1#msg-msg-missing',
+        },
+      })
+      await waitFor(() => wrapper.find('[data-testid="msg-target-hint"]').exists(), 1000)
+    } finally {
+      wrapper.unmount()
+      clearPageSettled()
     }
   })
 

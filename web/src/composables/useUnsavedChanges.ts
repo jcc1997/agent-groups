@@ -1,6 +1,7 @@
 import { getCurrentInstance, onBeforeUnmount, onMounted, ref, toValue, type MaybeRefOrGetter } from 'vue'
 import type { RouteLocationNormalized, Router } from 'vue-router'
 import { useUiStore, type ConfirmOptions } from '../stores/ui'
+import { registerUnsavedChanges } from '../stores/unsaved'
 
 export interface UnsavedChangesOptions {
   /**
@@ -32,6 +33,7 @@ export function useUnsavedChanges(
   const ui = useUiStore()
   const allowLeave = ref(false)
   let removeRouteGuard: (() => void) | null = null
+  let removeRegistry: (() => void) | null = null
 
   async function confirmLeave(overrides: Partial<ConfirmOptions> = {}): Promise<boolean> {
     if (!toValue(dirty) || allowLeave.value) return true
@@ -54,6 +56,7 @@ export function useUnsavedChanges(
   }
 
   onMounted(() => {
+    removeRegistry = registerUnsavedChanges(() => toValue(dirty) && !allowLeave.value)
     // RouteContent dispatches pages outside RouterView; register the guard on
     // the global router while this editable page is mounted.
     if (router?.beforeEach) {
@@ -66,6 +69,8 @@ export function useUnsavedChanges(
   })
 
   onBeforeUnmount(() => {
+    removeRegistry?.()
+    removeRegistry = null
     removeRouteGuard?.()
     removeRouteGuard = null
     window.removeEventListener('beforeunload', onBeforeUnload)

@@ -5,6 +5,8 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import LeaderConfig from '../../src/components/LeaderConfig.vue'
 import { useUiStore } from '../../src/stores/ui'
+import { ApiError } from '../../src/api/client'
+import { clearPageSettled, waitForPageSettled } from '../../src/lib/pageSettled'
 import type { Agent, EffectiveAgentConfig } from '../../src/api/types'
 import type { ExecutionNode } from '../../src/api/nodes'
 
@@ -160,11 +162,13 @@ function detailFor(agent: Agent) {
   }
 }
 
-async function mountPage(options: { hash?: string; agent?: Agent; node?: ExecutionNode } = {}) {
+async function mountPage(options: { hash?: string; agent?: Agent; node?: ExecutionNode; detailError?: unknown } = {}) {
   const agent = options.agent ?? baseAgent()
   const pinia = createPinia()
   setActivePinia(pinia)
-  mocks.getAgentDetail.mockResolvedValue(detailFor(agent))
+  mocks.getAgentDetail.mockReset()
+  if (options.detailError) mocks.getAgentDetail.mockRejectedValue(options.detailError)
+  else mocks.getAgentDetail.mockResolvedValue(detailFor(agent))
   mocks.listAgents.mockResolvedValue([agent])
   mocks.listNodes.mockResolvedValue([options.node ?? NODE])
   mocks.listProjects.mockResolvedValue([])
@@ -282,6 +286,23 @@ describe('Agent 页：锚点与目录', () => {
     const { wrapper } = await mountPage({ hash })
     expect(scrolledIds).toContain(targetId)
     expect(wrapper.get(`[data-testid="config-tab-${sectionId}"]`).attributes('aria-current')).toBe('true')
+  })
+
+  it('reports settled ok for #model and not_found when GET /agents/{id} returns 404', async () => {
+    clearPageSettled()
+    const found = await mountPage({ hash: 'model' })
+    expect(await waitForPageSettled('/agents/leader-1#model', { timeoutMs: 1000 })).toBe('ok')
+    expect(found.wrapper.find('#model').exists()).toBe(true)
+    expect(scrolledIds).toContain('model')
+    found.wrapper.unmount()
+
+    clearPageSettled()
+    const missing = await mountPage({
+      hash: 'model',
+      detailError: new ApiError('NOT_FOUND', 'agent not found', { status: 404 }),
+    })
+    expect(await waitForPageSettled('/agents/leader-1#model', { timeoutMs: 1000 })).toBe('not_found')
+    missing.wrapper.unmount()
   })
 
   it('directory click scrolls to the section anchor and highlights it', async () => {

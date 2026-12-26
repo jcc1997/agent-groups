@@ -19,6 +19,7 @@ import {
   type IssueDetail,
 } from '../api/projects'
 import { errorMessage } from '../api/client'
+import { isNotFoundError } from '../lib/projectView'
 import { asRecord, pick, pickString } from '../api/normalize'
 import type {
   Issue,
@@ -50,10 +51,14 @@ export const useProjectsStore = defineStore('projects', () => {
   const details = ref<Record<string, ProjectDetail>>({})
   const detailLoading = ref<Record<string, boolean>>({})
   const detailError = ref<Record<string, string>>({})
+  /** True when the last GET /projects/{id} failed with 404/NOT_FOUND. */
+  const detailNotFound = ref<Record<string, boolean>>({})
 
   const issueDetails = ref<Record<string, IssueDetail>>({})
   const issueLoading = ref<Record<string, boolean>>({})
   const issueError = ref<Record<string, string>>({})
+  /** True when the last GET /issues/{id} failed with 404/NOT_FOUND. */
+  const issueNotFound = ref<Record<string, boolean>>({})
 
   const issueChanges = ref<Record<string, IssueChange[]>>({})
   const issueChangesLoading = ref<Record<string, boolean>>({})
@@ -316,6 +321,7 @@ export const useProjectsStore = defineStore('projects', () => {
     if (details.value[projectId] && !force) return details.value[projectId]
     detailLoading.value[projectId] = true
     detailError.value[projectId] = ''
+    detailNotFound.value = { ...detailNotFound.value, [projectId]: false }
     try {
       const detail = await getProject(projectId)
       details.value[projectId] = detail
@@ -325,6 +331,9 @@ export const useProjectsStore = defineStore('projects', () => {
       return detail
     } catch (cause) {
       detailError.value[projectId] = errorMessage(cause)
+      if (isNotFoundError(cause)) {
+        detailNotFound.value = { ...detailNotFound.value, [projectId]: true }
+      }
       return undefined
     } finally {
       detailLoading.value[projectId] = false
@@ -335,12 +344,16 @@ export const useProjectsStore = defineStore('projects', () => {
     if (issueDetails.value[issueId] && !force) return issueDetails.value[issueId]
     issueLoading.value[issueId] = true
     issueError.value[issueId] = ''
+    issueNotFound.value = { ...issueNotFound.value, [issueId]: false }
     try {
       const detail = await getIssue(issueId)
       issueDetails.value[issueId] = detail
       return detail
     } catch (cause) {
       issueError.value[issueId] = errorMessage(cause)
+      if (isNotFoundError(cause)) {
+        issueNotFound.value = { ...issueNotFound.value, [issueId]: true }
+      }
       return undefined
     } finally {
       issueLoading.value[issueId] = false
@@ -391,9 +404,11 @@ export const useProjectsStore = defineStore('projects', () => {
     details.value = {}
     detailLoading.value = {}
     detailError.value = {}
+    detailNotFound.value = {}
     issueDetails.value = {}
     issueLoading.value = {}
     issueError.value = {}
+    issueNotFound.value = {}
     issueChanges.value = {}
     issueChangesLoading.value = {}
     issueChangesError.value = {}
@@ -414,9 +429,11 @@ export const useProjectsStore = defineStore('projects', () => {
     details,
     detailLoading,
     detailError,
+    detailNotFound,
     issueDetails,
     issueLoading,
     issueError,
+    issueNotFound,
     issueChanges,
     issueChangesLoading,
     issueChangesError,

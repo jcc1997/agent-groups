@@ -14,6 +14,8 @@ import { useProjectsStore } from './projects'
 import { useSitesStore } from './sites'
 import { useUiStore } from './ui'
 import { useWorkingStore } from './working'
+import { useViewContextStore } from './viewContext'
+import { usePageRouterStore } from './pageRouter'
 
 export interface BoardActivityEvent {
   projectId: string
@@ -87,6 +89,7 @@ export const useEventsStore = defineStore('events', () => {
   function start(): void {
     if (connection) return
     connection = new SseConnection({
+      viewId: useViewContextStore().viewId,
       onEvent: handleEvent,
       onState: (next, retryAttempt) => {
         status.value = next
@@ -203,6 +206,13 @@ export const useEventsStore = defineStore('events', () => {
     const projects = useProjectsStore()
     const ui = useUiStore()
     const working = useWorkingStore()
+
+    // Directed page commands are not part of the global event bus: they do not
+    // touch the shared cursor/state and go straight to the FIFO executor.
+    if (event.type === 'ui.navigate') {
+      usePageRouterStore().enqueue(event.data)
+      return
+    }
 
     lastEventId.value = event.id ?? lastEventId.value
 
