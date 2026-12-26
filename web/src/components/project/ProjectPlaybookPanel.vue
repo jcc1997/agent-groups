@@ -105,16 +105,22 @@ function enhanceTrackLinks(): void {
     }
     seen.add(key)
     if (item.querySelector('a.playbook-track-link')) continue
+    item.textContent = ''
+    const text = document.createElement('span')
+    text.className = 'playbook-track-text'
+    text.textContent = `${parsedItem.name}：${parsedItem.responsibility}`
+    item.appendChild(text)
+    // The description stays plain text; a separate trailing link says where it
+    // goes (feedback 090): 看该 Track 的 issue → /projects/:id/issues?track=...
     const anchor = document.createElement('a')
     anchor.className = 'playbook-track-link'
     anchor.setAttribute('data-testid', 'playbook-track-link')
     anchor.dataset.trackName = parsedItem.name
     anchor.href = playbookTrackHref(props.projectId, parsedItem.name)
-    const hint = `查看该 Track 的 issue：${parsedItem.name}：${parsedItem.responsibility}`
+    const hint = `查看该 Track 的 issue：${parsedItem.name}`
     anchor.title = hint
     anchor.setAttribute('aria-label', hint)
-    anchor.textContent = `${parsedItem.name}：${parsedItem.responsibility}`
-    item.textContent = ''
+    anchor.textContent = '看该 Track 的 issue'
     item.appendChild(anchor)
   }
 }
@@ -592,14 +598,36 @@ onBeforeUnmount(() => {
   padding: var(--space-1-5) var(--space-2);
   text-align: left;
 }
-.playbook-md :deep(.playbook-track-link) {
-  color: var(--copper-ink);
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 2px;
-  font-weight: 500;
+.playbook-md :deep([data-testid='playbook-section-track'] li) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
 }
-.playbook-md :deep(.playbook-track-link:hover) {
+.playbook-md :deep(.playbook-track-text) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.playbook-md :deep(.playbook-track-link) {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--copper-ink);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.6;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.playbook-md :deep(.playbook-track-link:hover),
+.playbook-md :deep(.playbook-track-link:focus-visible) {
+  border-color: var(--copper);
+  background: var(--sheet-2);
   color: var(--ink);
 }
 .playbook-editors {

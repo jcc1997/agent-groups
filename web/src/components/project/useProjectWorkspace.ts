@@ -385,9 +385,17 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     return loaded?.content ?? ''
   })
   const issueTracks = computed<string[]>(() => issueTracksFromPlaybook(issuePlaybookContent.value))
-  /** Issue detail Track options: detail `tracks`, else its playbook, else project tracks. */
+  /**
+   * Issue detail Track options: Playbook-defined Tracks only. Tracks are not
+   * a stored entity (PRD 4.13): they are written in the Playbook `## Track`
+   * section and an issue just carries one as a label, so the Playbook content
+   * is preferred; backend `detail.tracks` and the project Playbook are
+   * equivalent fallbacks when the detail payload omits the Playbook.
+   */
   const issueDetailTracks = computed<string[]>(() => {
     const detail = issueDetail.value
+    const detailPlaybook = detail?.playbook ?? ''
+    if (detailPlaybook.trim()) return issueTracksFromPlaybook(detailPlaybook)
     if (detail?.tracks?.length) {
       const seen = new Set<string>()
       const names: string[] = []
@@ -399,8 +407,6 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       }
       if (names.length) return names
     }
-    const detailPlaybook = detail?.playbook ?? ''
-    if (detailPlaybook.trim()) return issueTracksFromPlaybook(detailPlaybook)
     return issueTracks.value
   })
   const playbookUpdatedAt = computed(() => playbook.value?.updatedAt)

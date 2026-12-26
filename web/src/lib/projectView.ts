@@ -155,6 +155,46 @@ export function knowledgeAncestorFolderPaths(path: string): string[] {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Top locator copy                                                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Single top locator text for the project pages (feedback 067):
+ * - `/projects` → `项目`
+ * - project home → `<项目名>`
+ * - Playbook → `<项目名> - Playbook`
+ * - docs → `<项目名> - 文档`
+ * - issue → `<项目名> - <issue 名>`
+ * - settings → `<项目名> - 项目设置`
+ */
+export function projectLocatorTitle(input: {
+  routeName: string
+  projectName?: string
+  issueTitle?: string
+  issueNotFound?: boolean
+}): string {
+  const name = (input.projectName ?? '').trim() || '项目'
+  switch (input.routeName) {
+    case 'projects':
+      return '项目'
+    case 'project':
+      return name
+    case 'project-playbook':
+      return `${name} - Playbook`
+    case 'project-knowledge':
+      return `${name} - 文档`
+    case 'project-issue': {
+      const title = (input.issueTitle ?? '').trim() || (input.issueNotFound ? 'issue 不存在' : 'issue')
+      return `${name} - ${title}`
+    }
+    case 'project-settings':
+      return `${name} - 项目设置`
+    default:
+      return name
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /* API error helpers                                                           */
 /* -------------------------------------------------------------------------- */
 

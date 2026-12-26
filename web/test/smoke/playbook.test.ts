@@ -238,14 +238,15 @@ describe('playbook page', () => {
     })
     const { wrapper, router } = await mountProjectPage('/projects/proj-1/playbook#frame', hub)
 
-    // Route dispatch + project tabs (Playbook active).
+    // Route dispatch + locator (项目名 - Playbook) and the single back to project home.
     expect(wrapper.get('[data-testid="project-page"]').attributes('data-route')).toBe('project-playbook')
     expect(wrapper.find('[data-testid="page-stub"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="playbook-page"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="project-tab-issues"]').attributes('aria-selected')).toBe('false')
-    expect(wrapper.get('[data-testid="project-tab-playbook"]').attributes('aria-selected')).toBe('true')
-    expect(wrapper.get('[data-testid="project-tab-docs"]').attributes('aria-selected')).toBe('false')
-    expect(wrapper.get('[data-testid="project-tab-playbook"]').classes()).toContain('active')
+    expect(wrapper.get('[data-testid="project-locator"]').text()).toBe('项目一 - Playbook')
+    expect(wrapper.findAll('[data-testid="project-back"], [data-testid="project-back-to-list"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="project-back"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="project-back-to-list"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="project-tabs"]').exists()).toBe(false)
 
     // TOC: fixed order, all six items always present.
     expect(
@@ -290,12 +291,22 @@ describe('playbook page', () => {
     expect(frameToc.classes()).not.toContain('active')
 
     // Track list: placeholder and any line containing 负责什么 are ignored, duplicates removed.
+    // The description stays plain text; each row ends with an explicit link to its issues.
     const links = wrapper.findAll('[data-testid="playbook-track-link"]')
-    expect(links.map((link) => link.text())).toEqual(['前端：负责界面实现', 'Backend：owns the API'])
+    expect(links.map((link) => link.text())).toEqual(['看该 Track 的 issue', '看该 Track 的 issue'])
+    expect(links[0]!.attributes('data-track-name')).toBe('前端')
+    expect(links[1]!.attributes('data-track-name')).toBe('Backend')
     expect(links[0]!.attributes('href')).toBe(`/projects/proj-1/issues?track=${encodeURIComponent('前端')}`)
     expect(links[1]!.attributes('href')).toBe(`/projects/proj-1/issues?track=${encodeURIComponent('Backend')}`)
     expect(links[0]!.attributes('title')).toContain('查看该 Track 的 issue')
     expect(links[0]!.attributes('aria-label')).toContain('查看该 Track 的 issue')
+    const trackSection = wrapper.get('[data-testid="playbook-section-track"]')
+    expect(trackSection.text()).toContain('前端：负责界面实现')
+    expect(trackSection.text()).toContain('Backend：owns the API')
+    expect(trackSection.findAll('.playbook-track-text').map((node) => node.text())).toEqual([
+      '前端：负责界面实现',
+      'Backend：owns the API',
+    ])
     expect(body.text()).toContain('名称：负责什么')
     expect(body.text()).not.toContain('重复项应被忽略')
 
@@ -562,13 +573,17 @@ describe('playbook page', () => {
     expect(wrapper.get('[data-testid="playbook-body"]').text()).toContain('键盘保存')
 
     // A confirmed cancel did not consume the route-leave confirmation for a
-    // later dirty draft: leaving the project still asks.
+    // later dirty draft: leaving the project still asks. The Playbook back
+    // goes to project home; the project-list back stays on project home.
     await wrapper.get('[data-testid="playbook-edit"]').trigger('click')
     await nextTick()
     await wrapper.get('[data-testid="playbook-editor-frame"]').setValue('离开前的草稿')
     confirm.mockResolvedValueOnce({ ok: true })
-    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await wrapper.get('[data-testid="project-back"]').trigger('click')
     await flushPromises()
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues')
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/projects')
     await wrapper.get('[data-testid="project-row"][data-project-id="proj-2"]').trigger('click')
@@ -599,7 +614,7 @@ describe('playbook page', () => {
 
     // Deny route leave: URL, editor and draft stay.
     confirm.mockResolvedValueOnce({ ok: false })
-    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await wrapper.get('[data-testid="project-back"]').trigger('click')
     await flushPromises()
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(router.currentRoute.value.path).toBe('/projects/proj-1/playbook')
@@ -608,12 +623,16 @@ describe('playbook page', () => {
       '未保存草稿',
     )
 
-    // Confirm route leave: returns to the project list, then switching projects needs no extra prompt, no PUT.
+    // Confirm route leave: returns to project home, then switching projects
+    // needs no extra prompt, no PUT.
     confirm.mockResolvedValueOnce({ ok: true })
-    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await wrapper.get('[data-testid="project-back"]').trigger('click')
     await flushPromises()
     await flushPromises()
     expect(confirm).toHaveBeenCalledTimes(2)
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues')
+    await wrapper.get('[data-testid="project-back-to-list"]').trigger('click')
+    await flushPromises()
     expect(router.currentRoute.value.path).toBe('/projects')
     await wrapper.get('[data-testid="project-row"][data-project-id="proj-2"]').trigger('click')
     await flushPromises()
