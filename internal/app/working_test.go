@@ -242,56 +242,51 @@ func TestWorkingClearsOnErrorStatusFatalReadyDisconnect(t *testing.T) {
 	}
 }
 
-func TestWorkingMultipleAgentsInMeetingRoomIndependent(t *testing.T) {
+func TestWorkingMultipleAgentsInSharedRoomIndependent(t *testing.T) {
 	e := newM7Env(t)
 	leaderID, _ := startWorkingLeader(t, e, "Leader Meet")
 	leader2ID, _ := startWorkingLeader(t, e, "Leader Meet Two")
 
-	// Boss creates an open meeting with two Leaders → both are sited in the
-	// boss-visible meeting room.
-	created, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
-		Title: "H3 sync", ParticipantIDs: []string{leaderID, leader2ID},
-	})
-	if err != nil {
-		t.Fatalf("create meeting: %v", err)
-	}
-	meetingRoom, _ := created["roomId"].(string)
-	if meetingRoom == "" {
-		t.Fatalf("meeting room missing: %v", created)
+	// Both Leaders enter the same shared boss-visible room.
+	sharedRoom := e.createSharedRoom(t, "H3 sync", leaderID, leader2ID)
+	for _, id := range []string{leaderID, leader2ID} {
+		if _, err := e.app.RoomEnter(e.ctx, id, sharedRoom); err != nil {
+			t.Fatalf("leader %s room_enter shared room: %v", id, err)
+		}
 	}
 	for _, id := range []string{leaderID, leader2ID} {
-		if got, _, _, err := e.app.resolveSiteRoomID(e.ctx, e.store, id); err != nil || got != meetingRoom {
-			t.Fatalf("site of %s = %q err=%v, want meeting room %s", id, got, err, meetingRoom)
+		if got, _, _, err := e.app.resolveSiteRoomID(e.ctx, e.store, id); err != nil || got != sharedRoom {
+			t.Fatalf("site of %s = %q err=%v, want shared room %s", id, got, err, sharedRoom)
 		}
 	}
 
-	// Both agents start turns in the same meeting room: each gets its own
+	// Both agents start turns in the same shared room: each gets its own
 	// indicator event (same roomId, independent agentId) and projection.
 	before := e.app.Bus().LastID()
 	e.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: leaderID, TurnID: "m-leader"}
 	e.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: leader2ID, TurnID: "m-leader2"}
 	leaderStart := waitWorkingEvent(t, e, before, leaderID, true)
 	leader2Start := waitWorkingEvent(t, e, before, leader2ID, true)
-	assertWorkingPayload(t, leaderStart, leaderID, "Leader Meet", shared.RoleLeader, meetingRoom, "turn.started", true)
-	assertWorkingPayload(t, leader2Start, leader2ID, "Leader Meet Two", shared.RoleLeader, meetingRoom, "turn.started", true)
+	assertWorkingPayload(t, leaderStart, leaderID, "Leader Meet", shared.RoleLeader, sharedRoom, "turn.started", true)
+	assertWorkingPayload(t, leader2Start, leader2ID, "Leader Meet Two", shared.RoleLeader, sharedRoom, "turn.started", true)
 	if got := len(workingEvents(e, before)); got != 2 {
 		t.Fatalf("agent.working events for two working agents = %d, want 2: %v", got, workingEvents(e, before))
 	}
 	for _, id := range []string{leaderID, leader2ID} {
 		ag := workingAgentDetail(t, e, id)
-		if !ag.Working || ag.WorkingRoomID != meetingRoom || ag.Status != shared.AgentRunning {
+		if !ag.Working || ag.WorkingRoomID != sharedRoom || ag.Status != shared.AgentRunning {
 			t.Fatalf("agent %s projection = status:%q working:%v room:%q", id, ag.Status, ag.Working, ag.WorkingRoomID)
 		}
 	}
-	if latest, _ := e.store.LatestSeq(e.ctx, meetingRoom, ""); latest != 0 {
-		t.Fatalf("meeting latestSeq = %d, want 0 (no indicator message persisted)", latest)
+	if latest, _ := e.store.LatestSeq(e.ctx, sharedRoom, ""); latest != 0 {
+		t.Fatalf("shared room latestSeq = %d, want 0 (no indicator message persisted)", latest)
 	}
 
 	// Leader 1 finishes first: only it clears; Leader 2 keeps its indicator.
 	leaderFinishBefore := e.app.Bus().LastID()
 	e.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: leaderID, TurnID: "m-leader", Status: "completed"}
 	stop := waitWorkingEvent(t, e, leaderFinishBefore, leaderID, false)
-	assertWorkingPayload(t, stop, leaderID, "Leader Meet", shared.RoleLeader, meetingRoom, "turn.finished", false)
+	assertWorkingPayload(t, stop, leaderID, "Leader Meet", shared.RoleLeader, sharedRoom, "turn.finished", false)
 	waitUntil(t, "leader 1 idle while leader 2 still working", func() bool {
 		l := workingAgentDetail(t, e, leaderID)
 		l2 := workingAgentDetail(t, e, leader2ID)
@@ -305,7 +300,7 @@ func TestWorkingMultipleAgentsInMeetingRoomIndependent(t *testing.T) {
 	leader2FinishBefore := e.app.Bus().LastID()
 	e.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: leader2ID, TurnID: "m-leader2", Status: "completed"}
 	stop2 := waitWorkingEvent(t, e, leader2FinishBefore, leader2ID, false)
-	assertWorkingPayload(t, stop2, leader2ID, "Leader Meet Two", shared.RoleLeader, meetingRoom, "turn.finished", false)
+	assertWorkingPayload(t, stop2, leader2ID, "Leader Meet Two", shared.RoleLeader, sharedRoom, "turn.finished", false)
 	waitUntil(t, "leader 2 idle and cleared", func() bool {
 		l2 := workingAgentDetail(t, e, leader2ID)
 		return l2.Status == shared.AgentIdle && !l2.Working
@@ -376,29 +371,26 @@ func TestWorkingSiteMoveAndOfficeVisibility(t *testing.T) {
 		t.Fatalf("leader move back since = %v, want turn start since %v", back["since"], initialSince)
 	}
 
-	// Creating a meeting moves the Leader (working, tracked) into the visible
-	// meeting room; Niuma stays fixed in its visible office (indicator kept).
-	meetingBefore := e.app.Bus().LastID()
-	created, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
-		Title: "Move sync", ParticipantIDs: []string{leaderID, niumaID},
-	})
-	if err != nil {
-		t.Fatalf("create meeting: %v", err)
+	// Entering a shared room moves the Leader (working, tracked) into it; Niuma
+	// stays fixed in its visible office (indicator kept).
+	moveBefore := e.app.Bus().LastID()
+	sharedRoom := e.createSharedRoom(t, "Move sync", leaderID, niumaID)
+	if _, err := e.app.RoomEnter(e.ctx, leaderID, sharedRoom); err != nil {
+		t.Fatalf("leader room_enter shared room: %v", err)
 	}
-	meetingRoom, _ := created["roomId"].(string)
-	lMoved := waitWorkingEvent(t, e, meetingBefore, leaderID, true)
-	assertWorkingPayload(t, lMoved, leaderID, "Leader Move", shared.RoleLeader, meetingRoom, "site.changed", true)
+	lMoved := waitWorkingEvent(t, e, moveBefore, leaderID, true)
+	assertWorkingPayload(t, lMoved, leaderID, "Leader Move", shared.RoleLeader, sharedRoom, "site.changed", true)
 	if lMoved["since"] != initialSince {
 		t.Fatalf("leader moved since = %v, want turn start since %v", lMoved["since"], initialSince)
 	}
-	if got := len(workingEvents(e, meetingBefore)); got != 1 {
-		t.Fatalf("meeting site move working events = %d, want 1 (leader only): %v", got, workingEvents(e, meetingBefore))
+	if got := len(workingEvents(e, moveBefore)); got != 1 {
+		t.Fatalf("site move working events = %d, want 1 (leader only): %v", got, workingEvents(e, moveBefore))
 	}
 	if got := e.siteRow(niumaID); got != officeRoom {
-		t.Fatalf("niuma site after meeting = %s, want fixed office %s", got, officeRoom)
+		t.Fatalf("niuma site after move = %s, want fixed office %s", got, officeRoom)
 	}
 	if nag := workingAgentDetail(t, e, niumaID); !nag.Working || nag.WorkingRoomID != officeRoom {
-		t.Fatalf("niuma meeting working projection = working=%v room=%q, want office %s", nag.Working, nag.WorkingRoomID, officeRoom)
+		t.Fatalf("niuma working projection after move = working=%v room=%q, want office %s", nag.Working, nag.WorkingRoomID, officeRoom)
 	}
 
 	// Finishing clears the leader; Niuma's turn finish in the visible office
@@ -406,7 +398,7 @@ func TestWorkingSiteMoveAndOfficeVisibility(t *testing.T) {
 	leaderEndBefore := e.app.Bus().LastID()
 	e.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: leaderID}
 	lStop := waitWorkingEvent(t, e, leaderEndBefore, leaderID, false)
-	assertWorkingPayload(t, lStop, leaderID, "Leader Move", shared.RoleLeader, meetingRoom, "turn.finished", false)
+	assertWorkingPayload(t, lStop, leaderID, "Leader Move", shared.RoleLeader, sharedRoom, "turn.finished", false)
 	niumaEndBefore := e.app.Bus().LastID()
 	e.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: niumaID}
 	nStop := waitWorkingEvent(t, e, niumaEndBefore, niumaID, false)

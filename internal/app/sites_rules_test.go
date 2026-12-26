@@ -198,7 +198,7 @@ func t3aAssertBossNoSiteRow(t *testing.T, e *m7Env, label string) {
 	}
 }
 
-func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
+func TestT3aCoSSiteFixedAcrossBossAcceptanceAndRooms(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
 	leaderB, roomB := e.createLeader("Leader B")
@@ -356,57 +356,58 @@ func TestT3aCoSSiteFixedAcrossBossMeetingAcceptanceAndRooms(t *testing.T) {
 	assertFixed("after cos room_enter")
 	t3aAssertNoSiteEventsFor(t, "cos room_enter", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
-	// Meeting enter/leave only moves Leaders; CoS stays in CoS Chat.
+	// Shared room enter/leave only moves Leaders; CoS stays in CoS Chat.
+	sharedRoom := e.createSharedRoom(t, "T3a shared", leaderA, leaderB)
 	before = e.app.Bus().LastID()
-	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
-		Title: "T3a sync", Agenda: "agenda", ParticipantIDs: []string{leaderA, leaderB},
-	})
-	if err != nil {
-		t.Fatalf("CreateMeetingDirect: %v", err)
+	for _, lid := range []string{leaderA, leaderB} {
+		if _, err := e.app.RoomEnter(e.ctx, lid, sharedRoom); err != nil {
+			t.Fatalf("leader %s room_enter shared room: %v", lid, err)
+		}
 	}
-	meetingRoom := res["roomId"].(string)
-	meetingID := res["meetingId"].(string)
-	if got := e.siteRow(leaderA); got != meetingRoom {
-		t.Fatalf("leader A site after meeting enter = %s, want %s", got, meetingRoom)
+	if got := e.siteRow(leaderA); got != sharedRoom {
+		t.Fatalf("leader A site after shared room enter = %s, want %s", got, sharedRoom)
 	}
-	if got := e.siteRow(leaderB); got != meetingRoom {
-		t.Fatalf("leader B site after meeting enter = %s, want %s", got, meetingRoom)
+	if got := e.siteRow(leaderB); got != sharedRoom {
+		t.Fatalf("leader B site after shared room enter = %s, want %s", got, sharedRoom)
 	}
-	assertFixed("after meeting enter")
-	t3aAssertNoSiteEventsFor(t, "meeting enter", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
+	assertFixed("after shared room enter")
+	t3aAssertNoSiteEventsFor(t, "shared room enter", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
-	meetingPrior := e.bossSend(meetingRoom, "meeting prior")
-	threadRoot, threadReply = t3aSeedThreadUnread(t, e, secID, meetingRoom)
+	roomPrior := e.bossSend(sharedRoom, "room prior")
+	threadRoot, threadReply = t3aSeedThreadUnread(t, e, secID, sharedRoom)
 	before = e.app.Bus().LastID()
-	t3aCallOffSiteCoSOverlapThenRetry(t, e, secID, meetingRoom, map[string]any{
-		"roomId": meetingRoom, "clientRequestId": "t3a-cos-meeting-room",
-		"messages": []map[string]any{{"kind": "text", "content": []any{"cos in meeting"}}},
-	}, []int64{meetingPrior.Seq})
-	assertFixed("after cos room_say meeting")
-	if cur := t3cCursor(t, e, secID, rooms.MainScope(meetingRoom)); cur != meetingPrior.Seq {
-		t.Fatalf("cos main cursor in meeting room after overlap rejection = %d, want %d", cur, meetingPrior.Seq)
+	t3aCallOffSiteCoSOverlapThenRetry(t, e, secID, sharedRoom, map[string]any{
+		"roomId": sharedRoom, "clientRequestId": "t3a-cos-shared-room",
+		"messages": []map[string]any{{"kind": "text", "content": []any{"cos in shared room"}}},
+	}, []int64{roomPrior.Seq})
+	assertFixed("after cos room_say shared room")
+	if cur := t3cCursor(t, e, secID, rooms.MainScope(sharedRoom)); cur != roomPrior.Seq {
+		t.Fatalf("cos main cursor in shared room after overlap rejection = %d, want %d", cur, roomPrior.Seq)
 	}
 	if cur := t3cCursor(t, e, secID, rooms.ThreadScope(threadRoot.ID)); cur != threadRoot.Seq {
-		t.Fatalf("cos thread cursor in meeting room after overlap flow = %d, want %d", cur, threadRoot.Seq)
+		t.Fatalf("cos thread cursor in shared room after overlap flow = %d, want %d", cur, threadRoot.Seq)
 	}
-	if cur := t3aCoSCursor(t, e, secID, meetingRoom); cur != 0 {
-		t.Fatalf("cos room cursor in meeting room after overlap flow = %d, want 0", cur)
+	if cur := t3aCoSCursor(t, e, secID, sharedRoom); cur != 0 {
+		t.Fatalf("cos room cursor in shared room after overlap flow = %d, want 0", cur)
 	}
-	t3aAssertThreadUnreadPreserved(t, e, secID, meetingRoom, threadReply)
-	t3aAssertNoSiteEventsFor(t, "cos room_say meeting", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
+	t3aAssertThreadUnreadPreserved(t, e, secID, sharedRoom, threadReply)
+	t3aAssertNoSiteEventsFor(t, "cos room_say shared room", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
 	before = e.app.Bus().LastID()
-	if _, err := e.app.CloseMeeting(e.ctx, shared.BossMemberID, meetingID); err != nil {
-		t.Fatalf("CloseMeeting: %v", err)
+	if _, err := e.app.RoomEnter(e.ctx, leaderA, roomA); err != nil {
+		t.Fatalf("leader A leave shared room: %v", err)
+	}
+	if _, err := e.app.RoomEnter(e.ctx, leaderB, roomB); err != nil {
+		t.Fatalf("leader B leave shared room: %v", err)
 	}
 	if got := e.siteRow(leaderA); got != roomA {
-		t.Fatalf("leader A site after meeting close = %s, want %s", got, roomA)
+		t.Fatalf("leader A site after shared room leave = %s, want %s", got, roomA)
 	}
 	if got := e.siteRow(leaderB); got != roomB {
-		t.Fatalf("leader B site after meeting close = %s, want %s", got, roomB)
+		t.Fatalf("leader B site after shared room leave = %s, want %s", got, roomB)
 	}
-	assertFixed("after meeting close")
-	t3aAssertNoSiteEventsFor(t, "meeting close", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
+	assertFixed("after shared room leave")
+	t3aAssertNoSiteEventsFor(t, "shared room leave", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
 	// Acceptance submit + Boss decision keep CoS fixed and Boss without a site.
 	now = nowString()
@@ -644,47 +645,46 @@ func TestT3aLeaderSiteMovesRoomEnterAndForceRecall(t *testing.T) {
 	}
 	t3aAssertHasSiteEvent(t, "leader room_say team room", t3aSiteChangedEvents(t, e, before), leaderA, SiteReasonSend, officeA)
 
-	// Meeting room: Boss mention force-recalls a Leader who moved back to its
+	// Shared room: Boss mention force-recalls a Leader who moved back to its
 	// office.
-	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
-		Title: "T3a recall", Agenda: "agenda", ParticipantIDs: []string{leaderA, leaderB},
-	})
-	if err != nil {
-		t.Fatalf("CreateMeetingDirect: %v", err)
+	sharedRoom := e.createSharedRoom(t, "T3a recall", leaderA, leaderB)
+	for _, lid := range []string{leaderA, leaderB} {
+		if _, err := e.app.RoomEnter(e.ctx, lid, sharedRoom); err != nil {
+			t.Fatalf("leader %s room_enter shared room: %v", lid, err)
+		}
 	}
-	meetingRoom := res["roomId"].(string)
 	if _, err := e.app.RoomEnter(e.ctx, leaderB, officeB); err != nil {
 		t.Fatalf("leader B room_enter office: %v", err)
 	}
 	before = e.app.Bus().LastID()
-	bossRejoin := e.bossSend(meetingRoom, "B please rejoin", leaderB)
-	if got := e.siteRow(leaderB); got != meetingRoom {
-		t.Fatalf("leader B site after boss mention = %s, want %s", got, meetingRoom)
+	bossRejoin := e.bossSend(sharedRoom, "B please rejoin", leaderB)
+	if got := e.siteRow(leaderB); got != sharedRoom {
+		t.Fatalf("leader B site after boss mention = %s, want %s", got, sharedRoom)
 	}
-	t3aAssertHasSiteEvent(t, "boss mention recall", t3aSiteChangedEvents(t, e, before), leaderB, SiteReasonForceRecall, meetingRoom)
+	t3aAssertHasSiteEvent(t, "boss mention recall", t3aSiteChangedEvents(t, e, before), leaderB, SiteReasonForceRecall, sharedRoom)
 
 	// CoS mention also force-recalls a Leader, but first hits the overlap gate
 	// for the unread Boss message; the rejection must not recall or move sites.
 	if _, err := e.app.RoomEnter(e.ctx, leaderB, officeB); err != nil {
-		t.Fatalf("leader B leave meeting again: %v", err)
+		t.Fatalf("leader B leave shared room again: %v", err)
 	}
 	before = e.app.Bus().LastID()
-	t3aCallOffSiteCoSOverlapThenRetry(t, e, secID, meetingRoom, map[string]any{
-		"roomId": meetingRoom, "mentions": []string{leaderB},
+	t3aCallOffSiteCoSOverlapThenRetry(t, e, secID, sharedRoom, map[string]any{
+		"roomId": sharedRoom, "mentions": []string{leaderB},
 		"clientRequestId": "t3a-cos-mention-leader",
 		"messages":        []map[string]any{{"kind": "text", "content": []any{"B please join"}}},
 	}, []int64{bossRejoin.Seq})
-	if got := e.siteRow(leaderB); got != meetingRoom {
-		t.Fatalf("leader B site after cos mention = %s, want %s", got, meetingRoom)
+	if got := e.siteRow(leaderB); got != sharedRoom {
+		t.Fatalf("leader B site after cos mention = %s, want %s", got, sharedRoom)
 	}
-	t3aAssertHasSiteEvent(t, "cos mention recall", t3aSiteChangedEvents(t, e, before), leaderB, SiteReasonForceRecall, meetingRoom)
+	t3aAssertHasSiteEvent(t, "cos mention recall", t3aSiteChangedEvents(t, e, before), leaderB, SiteReasonForceRecall, sharedRoom)
 	if got := e.siteRow(secID); got != bossRoom {
 		t.Fatalf("cos site after mention recall = %s, want CoS Chat %s", got, bossRoom)
 	}
-	if cur := t3cCursor(t, e, secID, rooms.MainScope(meetingRoom)); cur != bossRejoin.Seq {
+	if cur := t3cCursor(t, e, secID, rooms.MainScope(sharedRoom)); cur != bossRejoin.Seq {
 		t.Fatalf("cos main cursor after mention overlap = %d, want %d", cur, bossRejoin.Seq)
 	}
-	if cur := t3aCoSCursor(t, e, secID, meetingRoom); cur != 0 {
+	if cur := t3aCoSCursor(t, e, secID, sharedRoom); cur != 0 {
 		t.Fatalf("cos room cursor after mention overlap = %d, want 0", cur)
 	}
 }
@@ -722,7 +722,7 @@ func TestT3aNiumaSiteFixedAndNotRecallable(t *testing.T) {
 	}
 	t3aAssertNoSiteEventsFor(t, "niuma main room_say", t3aSiteChangedEvents(t, e, before), niumaA)
 
-	// room_enter is rejected for Niuma (own office, leader room, meeting room).
+	// room_enter is rejected for Niuma (own office, leader room).
 	for _, roomID := range []string{office, roomA} {
 		if _, err := e.app.RoomEnter(e.ctx, niumaA, roomID); err == nil {
 			t.Fatalf("niuma room_enter %s succeeded, want FORBIDDEN", roomID)
@@ -734,40 +734,37 @@ func TestT3aNiumaSiteFixedAndNotRecallable(t *testing.T) {
 		t.Fatalf("niuma site after rejected room_enter = %s, want office %s", got, office)
 	}
 
-	// Niuma is a meeting participant but is never moved into the meeting room,
-	// and Boss/CoS mentions never force-recall it out of the office.
-	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
-		Title: "T3a niuma meeting", Agenda: "agenda", ParticipantIDs: []string{leaderA, niumaA},
-	})
-	if err != nil {
-		t.Fatalf("CreateMeetingDirect: %v", err)
+	// Niuma is a shared-room member but is never moved into it, and Boss/CoS
+	// mentions never force-recall it out of the office.
+	sharedRoom := e.createSharedRoom(t, "T3a niuma room", leaderA, niumaA)
+	if _, err := e.app.RoomEnter(e.ctx, leaderA, sharedRoom); err != nil {
+		t.Fatalf("leader A room_enter shared room: %v", err)
 	}
-	meetingRoom := res["roomId"].(string)
-	if got := e.siteRow(leaderA); got != meetingRoom {
-		t.Fatalf("leader A site after meeting enter = %s, want %s", got, meetingRoom)
+	if got := e.siteRow(leaderA); got != sharedRoom {
+		t.Fatalf("leader A site after shared room enter = %s, want %s", got, sharedRoom)
 	}
 	if got := e.siteRow(niumaA); got != office {
-		t.Fatalf("niuma site after meeting enter = %s, want office %s", got, office)
+		t.Fatalf("niuma site after shared room enter = %s, want office %s", got, office)
 	}
 	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("cos site after meeting enter = %s, want CoS Chat %s", got, bossRoom)
+		t.Fatalf("cos site after shared room enter = %s, want CoS Chat %s", got, bossRoom)
 	}
-	if _, err := e.app.RoomEnter(e.ctx, niumaA, meetingRoom); err == nil {
-		t.Fatalf("niuma room_enter meeting room succeeded, want FORBIDDEN")
+	if _, err := e.app.RoomEnter(e.ctx, niumaA, sharedRoom); err == nil {
+		t.Fatalf("niuma room_enter shared room succeeded, want FORBIDDEN")
 	} else if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeForbidden {
-		t.Fatalf("niuma room_enter meeting room = %v, want FORBIDDEN", err)
+		t.Fatalf("niuma room_enter shared room = %v, want FORBIDDEN", err)
 	}
 
 	before = e.app.Bus().LastID()
-	bossNiuma := e.bossSend(meetingRoom, "Niuma please join", niumaA)
+	bossNiuma := e.bossSend(sharedRoom, "Niuma please join", niumaA)
 	if got := e.siteRow(niumaA); got != office {
 		t.Fatalf("niuma site after boss mention = %s, want office %s", got, office)
 	}
 	t3aAssertNoSiteEventsFor(t, "boss mention niuma", t3aSiteChangedEvents(t, e, before), niumaA)
 
 	before = e.app.Bus().LastID()
-	t3aCallOffSiteCoSOverlapThenRetry(t, e, secID, meetingRoom, map[string]any{
-		"roomId": meetingRoom, "mentions": []string{niumaA},
+	t3aCallOffSiteCoSOverlapThenRetry(t, e, secID, sharedRoom, map[string]any{
+		"roomId": sharedRoom, "mentions": []string{niumaA},
 		"clientRequestId": "t3a-cos-mention-niuma",
 		"messages":        []map[string]any{{"kind": "text", "content": []any{"Niuma please join"}}},
 	}, []int64{bossNiuma.Seq})
@@ -778,22 +775,12 @@ func TestT3aNiumaSiteFixedAndNotRecallable(t *testing.T) {
 		t.Fatalf("cos site after mentioning niuma = %s, want CoS Chat %s", got, bossRoom)
 	}
 	t3aAssertNoSiteEventsFor(t, "cos mention niuma", t3aSiteChangedEvents(t, e, before), niumaA, secID)
-	if cur := t3cCursor(t, e, secID, rooms.MainScope(meetingRoom)); cur != bossNiuma.Seq {
+	if cur := t3cCursor(t, e, secID, rooms.MainScope(sharedRoom)); cur != bossNiuma.Seq {
 		t.Fatalf("cos main cursor after mention niuma overlap = %d, want %d", cur, bossNiuma.Seq)
 	}
-	if cur := t3aCoSCursor(t, e, secID, meetingRoom); cur != 0 {
+	if cur := t3aCoSCursor(t, e, secID, sharedRoom); cur != 0 {
 		t.Fatalf("cos room cursor after mention niuma overlap = %d, want 0", cur)
 	}
-
-	// Closing the meeting also leaves Niuma fixed in its office.
-	before = e.app.Bus().LastID()
-	if _, err := e.app.CloseMeeting(e.ctx, shared.BossMemberID, res["meetingId"].(string)); err != nil {
-		t.Fatalf("CloseMeeting: %v", err)
-	}
-	if got := e.siteRow(niumaA); got != office {
-		t.Fatalf("niuma site after meeting close = %s, want office %s", got, office)
-	}
-	t3aAssertNoSiteEventsFor(t, "meeting close niuma", t3aSiteChangedEvents(t, e, before), niumaA)
 }
 
 func TestT3aBossHasNoSiteAndUnreadProjection(t *testing.T) {

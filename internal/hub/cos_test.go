@@ -472,35 +472,7 @@ func TestCoSHTTPSitesAndSSEEvents(t *testing.T) {
 		t.Fatalf("SSE message.updated (approval approved) not delivered")
 	}
 
-	// 3) Meeting created via boss HTTP → meeting.updated over SSE.
-	status, meetBody := env.do(http.MethodPost, "/api/v1/meetings", env.boss, map[string]any{
-		"title": "Sync", "participantIds": []string{leaderID},
-	})
-	if status != http.StatusOK {
-		t.Fatalf("POST /meetings = %d %v", status, meetBody)
-	}
-	meetingID := dataOf(t, meetBody)["meetingId"].(string)
-	seenMeeting := false
-	deadline = time.Now().Add(3 * time.Second)
-	for !seenMeeting && time.Now().Before(deadline) {
-		ev, ok := readSSEFrame(t, br, time.Until(deadline))
-		if !ok {
-			break
-		}
-		if ev["type"] != "meeting.updated" {
-			continue
-		}
-		data, _ := ev["data"].(map[string]any)
-		m, _ := data["meeting"].(map[string]any)
-		if m["id"] == meetingID && m["status"] == shared.MeetingOpen {
-			seenMeeting = true
-		}
-	}
-	if !seenMeeting {
-		t.Fatalf("SSE meeting.updated (created) not delivered")
-	}
-
-	// 4) SSE must not leak office-room events: a niuma's office message stays
+	// 3) SSE must not leak office-room events: a niuma's office message stays
 	// hidden from the boss stream, while the same stream remains usable.
 	niumaRes, nerr := env.app.CreateNiuma(t.Context(), leaderID, shared.WorkerCreateInput{
 		Name: "Niuma A", Runtime: "dsh", Prompt: "work",

@@ -347,7 +347,7 @@ func (a *App) BossRooms(ctx context.Context, agentID string) ([]shared.RoomSumma
 }
 
 // RoomVisibleToBoss reports whether the boss may read the room. T6 opens
-// office (team) rooms to the boss; leader/boss/meeting/acceptance keep their
+// office (team) rooms to the boss; leader/boss/acceptance keep their
 // prior visibility and unknown rooms stay invisible.
 func (a *App) RoomVisibleToBoss(ctx context.Context, roomID string) (bool, error) {
 	_, found, err := a.store.GetRoom(ctx, roomID)

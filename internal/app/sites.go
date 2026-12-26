@@ -13,8 +13,6 @@ import (
 const (
 	SiteReasonSend            = "send"
 	SiteReasonForceRecall     = "force_recall"
-	SiteReasonMeetingEnter    = "meeting_enter"
-	SiteReasonMeetingLeave    = "meeting_leave"
 	SiteReasonRoomEnter       = "room_enter"
 	SiteReasonAcceptanceClose = "acceptance_close"
 )
@@ -113,7 +111,7 @@ func (a *App) homeRoom(ctx context.Context, q ports.Queries, principalID string)
 		return shared.Room{}, false, err
 	}
 	for _, r := range list {
-		if r.Kind != shared.RoomMeeting && r.Kind != shared.RoomAcceptance {
+		if r.Kind != shared.RoomAcceptance {
 			return r, true, nil
 		}
 	}
@@ -334,7 +332,7 @@ func (a *App) ApplySiteChangeTx(ctx context.Context, q ports.Queries, principalI
 	}
 	switch role {
 	case shared.RoleLeader:
-		if room.Kind != shared.RoomLeader && room.Kind != shared.RoomOffice && room.Kind != shared.RoomMeeting && room.Kind != shared.RoomAcceptance {
+		if room.Kind != shared.RoomLeader && room.Kind != shared.RoomOffice && room.Kind != shared.RoomAcceptance {
 			return nil, shared.BadArg("leader cannot be sited in a " + room.Kind + " room")
 		}
 		if _, member, merr := q.GetRoomMemberByAgent(ctx, room.ID, principalID); merr != nil {
@@ -432,8 +430,7 @@ func (a *App) afterSiteChangeDelivery(ctx context.Context, c SiteChange) {
 }
 
 // enqueueBacklog queues top-level messages of roomID with seq > the agent's
-// cursor (backlog catch-up after a site change / room_enter / meeting enter or
-// leave). It never advances cursors; the delivery flush does that after Send.
+// cursor (backlog catch-up after a site change / room_enter). It never advances cursors; the delivery flush does that after Send.
 func (a *App) enqueueBacklog(ctx context.Context, agentID, roomID string) {
 	a.enqueueBacklogWithRetained(ctx, agentID, roomID, nil)
 }
@@ -495,8 +492,8 @@ func (a *App) enqueueBacklogWithRetained(ctx context.Context, agentID, roomID st
 //
 // Office exception: an office room is the leader's own shared team room. When
 // a niuma member authors a message in its office, that office's leader is also
-// queued even if the leader's current site is elsewhere (leader room, meeting,
-// ...) — the leader's site is not changed and no other member/room is added.
+// queued even if the leader's current site is elsewhere (leader room, ...)
+// — the leader's site is not changed and no other member/room is added.
 // If the leader is already sited in the office, it is still queued exactly once.
 func (a *App) fanoutRoomMessage(ctx context.Context, roomID, authorAgentID string, msg shared.Message) {
 	for _, agentID := range a.fanoutRecipients(ctx, roomID, authorAgentID, msg) {
@@ -742,103 +739,6 @@ func (a *App) applyInterruptSiteRulesTx(ctx context.Context, q ports.Queries, ro
 		changes = append(changes, cs...)
 	}
 	return changes, nil
-}
-
-// EnterMeetingSitesTx moves every Leader participant to the meeting room
-// inside the caller's transaction. Boss has no site, CoS stays in CoS Chat
-// and Niuma stays in its team office, so only Leaders move. Caller publishes
-// the returned changes.
-func (a *App) EnterMeetingSitesTx(ctx context.Context, q ports.Queries, roomID string, participants []shared.MeetingParticipant, actor string) ([]SiteChange, error) {
-	var changes []SiteChange
-	seen := map[string]bool{}
-	for _, p := range participants {
-		if p.AgentID == "" || p.AgentID == shared.BossMemberID || seen[p.AgentID] {
-			continue
-		}
-		seen[p.AgentID] = true
-		ag, found, err := q.GetAgent(ctx, p.AgentID)
-		if err != nil {
-			return changes, err
-		}
-		if !found || ag.Role != shared.RoleLeader {
-			continue
-		}
-		cs, err := a.ApplySiteChangeTx(ctx, q, p.AgentID, roomID, SiteReasonMeetingEnter, actor, "")
-		if err != nil {
-			return changes, err
-		}
-		changes = append(changes, cs...)
-	}
-	return changes, nil
-}
-
-// RestoreMeetingSitesTx restores sites after a meeting closes inside the
-// caller's transaction: only Leader participants whose current site is still
-// the meeting room go back to their pre_meeting_site_id (closed/missing pre
-// falls back to home). CoS/Niuma never moved, and Boss has no site, so they
-// are untouched and emit no site events.
-func (a *App) RestoreMeetingSitesTx(ctx context.Context, q ports.Queries, meeting shared.Meeting, participants []shared.MeetingParticipant, actor string) ([]SiteChange, error) {
-	var changes []SiteChange
-	if meeting.RoomID == "" {
-		return changes, nil
-	}
-	// The meeting room is already closed when this runs, so use the raw
-	// agent_sites row to decide "still sited in the meeting room"; resolveSiteRoomID
-	// would drop a closed room and fall back to the home room.
-	currentRoom := func(principalID string) string {
-		if raw := a.rawSiteRoom(ctx, q, principalID); raw != "" {
-			return raw
-		}
-		id, _, ok, err := a.resolveSiteRoomID(ctx, q, principalID)
-		if err != nil || !ok {
-			return ""
-		}
-		return id
-	}
-	for _, p := range participants {
-		if p.AgentID == "" || p.AgentID == shared.BossMemberID || p.Role == shared.RoleCoS || p.Role == shared.RoleNiuma {
-			continue
-		}
-		ag, found, err := q.GetAgent(ctx, p.AgentID)
-		if err != nil {
-			return changes, err
-		}
-		if !found || ag.Role != shared.RoleLeader {
-			continue
-		}
-		if currentRoom(p.AgentID) != meeting.RoomID {
-			continue
-		}
-		target := a.restoreTarget(ctx, q, p.AgentID, p.PreMeetingSiteID, meeting.RoomID)
-		if target == "" {
-			continue
-		}
-		cs, err := a.ApplySiteChangeTx(ctx, q, p.AgentID, target, SiteReasonMeetingLeave, actor, "")
-		if err != nil {
-			return changes, err
-		}
-		changes = append(changes, cs...)
-	}
-	return changes, nil
-}
-
-// restoreTarget resolves where a meeting participant should land on close:
-// preMeetingSiteID when that room is still open and not the meeting itself,
-// otherwise the role's home room.
-func (a *App) restoreTarget(ctx context.Context, q ports.Queries, principalID, preSiteID, meetingRoomID string) string {
-	if preSiteID != "" && preSiteID != meetingRoomID {
-		if r, found, err := q.GetRoom(ctx, preSiteID); err == nil && found && r.Status != shared.RoomClosed {
-			return preSiteID
-		}
-	}
-	home, ok, err := a.homeRoom(ctx, q, principalID)
-	if err != nil || !ok {
-		return ""
-	}
-	if home.ID == meetingRoomID {
-		return ""
-	}
-	return home.ID
 }
 
 // rollbackAcceptanceSitesTx returns a Leader still sited in a legacy

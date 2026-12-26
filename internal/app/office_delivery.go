@@ -14,7 +14,7 @@ import (
 // are its members (boss and cos are never members). A niuma-authored
 // message in that office — including a Handback with mentions=[] — is meant
 // for that office's leader. The leader must therefore receive a delivery /
-// wakeup even while its current site is elsewhere (leader room, meeting, ...).
+// wakeup even while its current site is elsewhere (leader room, ...).
 //
 // This is deliberately a narrow exception to the site gate:
 //   - it applies only to messages in kind=office rooms authored by a niuma
