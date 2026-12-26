@@ -737,7 +737,7 @@ describe('CoSChat document dock linkage', () => {
     await nextTick()
     expect(layout.docked).toBe(true)
     expect(layout.docDocked).toBe(true)
-    expect(layout.docInset).toBe(380)
+    expect(layout.docInset).toBe(600)
     const chatEl = () => wrapper.get('[data-testid="cos-chat"]')
     expect(chatEl().classes()).toContain('is-docked')
     expect(chatEl().attributes('data-cos-chat-docked')).toBe('true')

@@ -14,6 +14,7 @@ import {
   openShell,
   readFakeScriptLog,
   repoRoot,
+  showCosChat,
   sleep,
   waitForFakeScriptLog,
   waitUntilApi,
@@ -282,6 +283,7 @@ test('P1 F19 disconnect + hub restart: no false idle, pending messages replay on
 
     /* ------------------- 3) Boss and CoS are chatting ---------------------- */
     await openShell(page, { hub, path: '/rooms' });
+    await showCosChat(page);
     const cosChat = page.locator('[data-testid="cos-chat"]');
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
     const composer = cosChat.locator('[data-testid="chat-composer"]');
@@ -431,6 +433,7 @@ test('P1 F19 disconnect + hub restart: no false idle, pending messages replay on
 
     /* ------------------- 7) final state visible in the UI ------------------- */
     await openShell(page, { hub, path: '/rooms' });
+    await showCosChat(page);
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
     await expect(cosMsg(MSG1)).toBeVisible({ timeout: 15_000 });
     await expect(cosMsg(MSG2)).toBeVisible({ timeout: 15_000 });

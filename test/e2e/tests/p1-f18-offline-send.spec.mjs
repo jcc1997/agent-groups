@@ -4,6 +4,7 @@ import {
   getCoSApi,
   listMessagesApi,
   openShell,
+  showCosChat,
   startIsolatedHub,
   waitForStableSeq,
 } from '../helpers.mjs';
@@ -59,6 +60,7 @@ test('P1 F18 offline send: failure stays visible across refresh with empty compo
     expect(roomId).toBeTruthy();
 
     await openShell(page, { hub, path: '/rooms' });
+    await showCosChat(page);
     const cosChat = page.locator('[data-testid="cos-chat"]');
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
     const composer = cosChat.locator('[data-testid="chat-composer"]');

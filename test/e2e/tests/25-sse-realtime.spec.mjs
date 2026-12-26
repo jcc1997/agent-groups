@@ -6,6 +6,7 @@ import {
   hubState,
   openShell,
   postBossMessage,
+  showCosChat,
   uid,
 } from '../helpers.mjs';
 
@@ -53,6 +54,7 @@ test('E25a SSE: Boss message appears live in the leader room and in the floating
   const cos = await getCoSApi(hub);
   const cosRoomId = cos.roomId || cos.agent.roomId;
   const cosChat = page.locator('[data-testid="cos-chat"]');
+  await showCosChat(page);
   await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'open');
   await expect(page.getByTestId('sse-status')).toHaveAttribute('data-state', 'connected');
   const secText = `E25 CoS 实时 ${uid('msg')}`;

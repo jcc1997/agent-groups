@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 /** PRD default width reserved on the right when CoS Chat is docked. */
-export const COS_CHAT_DOCK_WIDTH = 380
+export const COS_CHAT_DOCK_WIDTH = 600
 
 /**
  * Shared layout state between the project document page and issue 7's CoS

@@ -12,6 +12,7 @@ import {
   createIssueApi,
   createLeaderApi,
   getAgentApi,
+  hideCosChat,
   listMessagesApi,
   mcpTool,
   openApp,
@@ -311,6 +312,7 @@ test('P1 F20 Niuma commits code: repo task is cloned, changed, committed in Nium
     /* --------------------- Boss dispatches from UI ----------------------- */
     await openApp(page, { hub, path: '/rooms' });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
+    await hideCosChat(page);
     const leaderRow = page.locator('[data-testid="leader-row"][data-room-kind="leader"]').filter({ hasText: '小周' }).first();
     await expect(leaderRow).toBeVisible({ timeout: 15_000 });
     await leaderRow.click();

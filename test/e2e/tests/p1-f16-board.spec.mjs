@@ -105,6 +105,14 @@ async function startBossEdit(page, id, text) {
 async function quoteNodeToChat(page, id) {
   await hoverNode(page, id);
   await page.locator('[data-testid="board-node-quote"]').click();
+  // Clicking a board control outside the floating window collapses the chat
+  // (feedback 039); the quote waits in the inbox until Boss re-expands the
+  // compact bar.
+  const chat = page.locator('[data-testid="cos-chat"]');
+  if ((await chat.getAttribute('data-cos-chat-state')) === 'collapsed') {
+    await chat.locator('[data-testid="chat-composer"]').click();
+  }
+  await expect(chat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: 5_000 });
 }
 
 async function appendToComposer(page, composer, text) {

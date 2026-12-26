@@ -565,7 +565,11 @@ function onComposerPointerDown(event: PointerEvent): void {
   if (chatStore.collapsed) chatStore.expand()
 }
 
-function onComposerFocusIn(): void {
+function onComposerFocusIn(event?: FocusEvent): void {
+  const target = event?.target as Element | null
+  // Focusing the collapsed bar's close button must not re-expand the dialog
+  // before its click handler can hide the whole window.
+  if (target?.closest?.('[data-testid="cos-chat-close"]')) return
   if (chatStore.collapsed) chatStore.expand()
 }
 

@@ -170,6 +170,20 @@ export async function go(page, pathName) {
 }
 
 /**
+ * Ensure the floating CoS Chat is expanded (hidden / collapsed → topbar toggle).
+ * Refresh and full navigations keep it hidden (feedback 076), so specs that
+ * need the dialog open after a reload call this instead of assuming auto-open.
+ */
+export async function showCosChat(page) {
+  const chat = page.locator('[data-testid="cos-chat"]');
+  const state = await chat.getAttribute('data-cos-chat-state', { timeout: 10_000 });
+  if (state !== 'open') {
+    await page.getByTestId('cos-status-toggle').click();
+  }
+  await expect(chat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: 5_000 });
+}
+
+/**
  * Collapse (click outside) and then close the floating CoS Chat from its
  * compact input bar, so it stops covering page content. No-op when already
  * hidden. Matches the feedback 039–041 interaction: an outside pointerdown
