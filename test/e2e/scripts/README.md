@@ -47,3 +47,20 @@ CoS:
 - `start.yaml`：happy start，只用今天已有的工具，演一遍现在的产品能走到的流程。
 - `p0.yaml`：PRD 7.3 的 P0 happy flow（F1–F4），用当前真实工具和参数演完四幕：F1 CoS 先开口；F2 聊需求、写白板（Markdown + mermaid）、发链接（Boss 点开看白板）、写 Playbook、建两个 issue；F3 Boss 说「开工」后 CoS 建 Leader 小周、小周建 Niuma 阿牛并写 Frame；F4 小周拆 task、阿牛 Handback、小周批准并 Final Rollup、CoS 批准并派第二个 issue、告诉 Boss。Boss 只在 F3「开工」前说话，之后全靠 `room_say` / request / decision 的投递和通知串联；末尾用 `no_reply` 收住批准和回应的空闲唤醒。`AG_FAKE_SCRIPT_SPEED=1` 时留 2s 给 Boss 看白板。预览里可用 `test/e2e/preplay-p0.mjs` 通过 Boss HTTP API 把全新空 Hub 驱动到这一完成态并校验最终状态（见 [deploy/preview/README.md](../../../deploy/preview/README.md)）。
 - `error-unknown-tool.yaml`：E2E 错误用例，第一步调不存在的工具。
+- P1 各流程的剧本与对应 spec 同名（`p1-f*.yaml` ↔ `test/e2e/tests/p1-*.spec.mjs`）；流程细节以每个 YAML 顶部注释为准：
+  - `p1-f5-rejections.yaml`：F5 每一关先退回再通过（Frame、Handback、Final Rollup）；退回原因与自批拒绝由 spec 用真实 MCP 验证。
+  - `p1-f6-proposals.yaml`：F6 一条消息两个 Proposal，CoS 一准一驳，批准的自动建 issue 并派出。
+  - `p1-f7-three-niuma.yaml`：F7 一位 Leader 同时带三位 Niuma，三人各自 thread、Handback 和主对话广播。
+  - `p1-f8-three-leaders.yaml`：F8 CoS 同时应付三位 Leader（忙碌中收到多条来信 / notice）；部分重叠回复由 spec 用 CoS 真实 MCP 驱动。
+  - `p1-f9-two-projects.yaml`：F9 两个项目同时走（各自仓库、Track、issue、Handback、Final Rollup）。
+  - `p1-f10-permissions.yaml`：F10 权限拒绝路径由 spec 用真实 MCP 直接触发；剧本只提供安静回合。
+  - `p1-f11-silence.yaml`：F11 不吭声的 Agent（CoS 不发言被提醒一次、再沉默就停）与 `no_reply` 互相不叫醒。
+  - `p1-f12-redirect.yaml`：F12 Boss 在聊天里改方向（CoS steer 到进行中的一轮，再带 interrupt 叫停小周）。
+  - `p1-f13-boss-interject.yaml`：F13 Boss 在 Leader 房间插话（以 CoS 身份到达，CoS 收到 notice 后接话）。
+  - `p1-f14-page-edit.yaml`：F14 页面上直接改和批（优先级、同期批 Final Rollup、驳回写原因）；页面操作由 spec 驱动。
+  - `p1-f15-page-router.yaml`：F15 CoS 带 Boss 看页面（改模型后 `page_router` 到 `/agents/xiaozhou#model`，再到不存在的 issue）。
+  - `p1-f16-board.yaml`：F16 用白板聊需求（CoS 建项目、写白板并 `page_router` 带 Boss 到白板，后续改节点 / 插流程图）。
+  - `p1-f17.yaml`：F17 团队房间翻旧消息、用 thread 聊（`room_read` 从 seq 100 追平，再 `reply_to` 进同一 thread；重启后进度保留）。
+  - `p1-f19-recovery.yaml`：F19 干到一半断线、重启（节点断线期间 Boss 消息、恢复后补投与续做）。
+  - `p1-f20-repo-commit.yaml`：F20 Niuma 提交代码（真实 `claude` 适配器 + 测试替身 CLI 在节点 workspace 做真实 git 提交/推送）。
+- F18（离线发消息）和 F22（旧页面消失）没有假剧本，由 spec 直接驱动页面 / API。
