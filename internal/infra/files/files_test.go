@@ -241,3 +241,135 @@ func TestProjectRootIdentityRejectsSiblingSymlink(t *testing.T) {
 		t.Fatalf("empty project ListAll = %v err=%v, want empty", listed, err)
 	}
 }
+
+// TestProjectRootRejectsNonDirectoryComponents pins that projects/, the
+// project directory and knowledge/ must all be real directories (not regular
+// files) so ListAll cannot return "." and Search/Tree cannot read a non-dir.
+func TestProjectRootRejectsNonDirectoryComponents(t *testing.T) {
+	ctx := context.Background()
+
+	dataDir := t.TempDir()
+	knowledgeFile := filepath.Join(dataDir, "projects", "p", "knowledge")
+	if err := os.MkdirAll(filepath.Dir(knowledgeFile), 0o700); err != nil {
+		t.Fatalf("mkdir project dir: %v", err)
+	}
+	if err := os.WriteFile(knowledgeFile, []byte("NOT A DIR"), 0o600); err != nil {
+		t.Fatalf("write knowledge file: %v", err)
+	}
+	writer := NewKnowledgeWriter(dataDir)
+	docs := NewDocsStore(dataDir)
+	root := DocRoot{Kind: "project", ProjectID: "p"}
+	if tree, err := writer.KnowledgeTree(ctx, "p"); !errors.Is(err, ErrPathEscape) || len(tree) != 0 {
+		t.Fatalf("knowledge file tree = %v err=%v, want ErrPathEscape", tree, err)
+	}
+	if listed, err := docs.ListAll(ctx, root, ""); !errors.Is(err, ErrPathEscape) || len(listed) != 0 {
+		t.Fatalf("knowledge file ListAll = %v err=%v, want ErrPathEscape", listed, err)
+	}
+	if hits, err := docs.Search(ctx, root, "NOT", 10); !errors.Is(err, ErrPathEscape) || len(hits) != 0 {
+		t.Fatalf("knowledge file Search = %v err=%v, want ErrPathEscape", hits, err)
+	}
+
+	dataDir2 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dataDir2, "projects"), []byte("PROJECTS FILE"), 0o600); err != nil {
+		t.Fatalf("write projects file: %v", err)
+	}
+	writer2 := NewKnowledgeWriter(dataDir2)
+	docs2 := NewDocsStore(dataDir2)
+	if tree, err := writer2.KnowledgeTree(ctx, "p"); !errors.Is(err, ErrPathEscape) || len(tree) != 0 {
+		t.Fatalf("projects file tree = %v err=%v, want ErrPathEscape", tree, err)
+	}
+	if listed, err := docs2.ListAll(ctx, root, ""); !errors.Is(err, ErrPathEscape) || len(listed) != 0 {
+		t.Fatalf("projects file ListAll = %v err=%v, want ErrPathEscape", listed, err)
+	}
+
+	dataDir3 := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dataDir3, "projects"), 0o700); err != nil {
+		t.Fatalf("mkdir projects3: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir3, "projects", "p"), []byte("PROJECT FILE"), 0o600); err != nil {
+		t.Fatalf("write project file: %v", err)
+	}
+	writer3 := NewKnowledgeWriter(dataDir3)
+	docs3 := NewDocsStore(dataDir3)
+	if tree, err := writer3.KnowledgeTree(ctx, "p"); !errors.Is(err, ErrPathEscape) || len(tree) != 0 {
+		t.Fatalf("project file tree = %v err=%v, want ErrPathEscape", tree, err)
+	}
+	if listed, err := docs3.ListAll(ctx, root, ""); !errors.Is(err, ErrPathEscape) || len(listed) != 0 {
+		t.Fatalf("project file ListAll = %v err=%v, want ErrPathEscape", listed, err)
+	}
+}
+
+// TestProjectIDStrictValidationRejectsNormalizedSibling pins raw project ID
+// validation across KnowledgeWriter and DocsStore: inputs that safeSegment
+// would rewrite (including "../p2") are rejected without touching p2, while a
+// normal project ID keeps working.
+func TestProjectIDStrictValidationRejectsNormalizedSibling(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	p2Root := filepath.Join(dataDir, "projects", "p2", "knowledge")
+	if err := os.MkdirAll(p2Root, 0o700); err != nil {
+		t.Fatalf("mkdir p2 knowledge: %v", err)
+	}
+	secretAbs := filepath.Join(p2Root, "secret.md")
+	if err := os.WriteFile(secretAbs, []byte("SIBLING SECRET"), 0o600); err != nil {
+		t.Fatalf("write p2 secret: %v", err)
+	}
+	writer := NewKnowledgeWriter(dataDir)
+	docs := NewDocsStore(dataDir)
+
+	invalid := []string{
+		"../p2", "..", ".", "a/b", `a\b`, " p2", "p2 ", "p2\t", "p2\n",
+		"p2\x00", "p2\x01", "p.2", "p@2", "-p2", "p2-", "", "   ", "/p2",
+	}
+	for _, projectID := range invalid {
+		root := DocRoot{Kind: "project", ProjectID: projectID}
+		check := func(label string, err error) {
+			t.Helper()
+			if !errors.Is(err, ErrPathInvalid) {
+				t.Fatalf("projectID %q %s err = %v, want ErrPathInvalid", projectID, label, err)
+			}
+		}
+		_, err := writer.KnowledgeTree(ctx, projectID)
+		check("KnowledgeTree", err)
+		_, err = writer.ReadKnowledge(ctx, projectID, "secret.md")
+		check("ReadKnowledge", err)
+		_, err = writer.WriteKnowledge(ctx, projectID, "new.md", "x")
+		check("WriteKnowledge", err)
+		check("DeleteKnowledge", writer.DeleteKnowledge(ctx, projectID, "secret.md"))
+		_, err = docs.RootDir(root)
+		check("RootDir", err)
+		_, err = docs.ListAll(ctx, root, "")
+		check("ListAll", err)
+		_, err = docs.Read(ctx, root, "secret.md")
+		check("Read", err)
+		_, err = docs.Write(ctx, root, "new.md", "x")
+		check("Write", err)
+		check("Delete", docs.Delete(ctx, root, "secret.md"))
+		_, err = docs.Search(ctx, root, "SIBLING", 10)
+		check("Search", err)
+	}
+	if raw, err := os.ReadFile(secretAbs); err != nil || string(raw) != "SIBLING SECRET" {
+		t.Fatalf("p2 secret changed by invalid project IDs: raw=%q err=%v", raw, err)
+	}
+	if _, err := os.Stat(filepath.Join(p2Root, "new.md")); !os.IsNotExist(err) {
+		t.Fatalf("invalid project ID wrote new.md into p2: %v", err)
+	}
+
+	const normal = "proj_abc123"
+	if _, err := writer.WriteKnowledge(ctx, normal, "notes/a.md", "NORMAL"); err != nil {
+		t.Fatalf("normal project WriteKnowledge: %v", err)
+	}
+	tree, err := writer.KnowledgeTree(ctx, normal)
+	if err != nil || len(tree) != 1 || tree[0].Path != "notes/a.md" {
+		t.Fatalf("normal project tree = %v err=%v, want notes/a.md", tree, err)
+	}
+	rootNormal := DocRoot{Kind: "project", ProjectID: normal}
+	rootDir, err := docs.RootDir(rootNormal)
+	if err != nil || rootDir != filepath.Join(dataDir, "projects", normal, "knowledge") {
+		t.Fatalf("normal RootDir = %q err=%v", rootDir, err)
+	}
+	listed, err := docs.ListAll(ctx, rootNormal, "")
+	if err != nil || len(listed) != 1 || listed[0].Path != "notes/a.md" {
+		t.Fatalf("normal ListAll = %v err=%v, want notes/a.md", listed, err)
+	}
+}

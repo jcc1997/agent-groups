@@ -59,11 +59,12 @@ func (d *DocsStore) RootDir(root DocRoot) (string, error) {
 	case "boss":
 		return filepath.Join(d.dataDir, "knowledge", "boss"), nil
 	case "project":
-		if strings.TrimSpace(root.ProjectID) == "" || strings.ContainsAny(root.ProjectID, "/\\\x00") {
+		if !validProjectSegment(root.ProjectID) {
 			return "", ErrPathInvalid
 		}
-		// Same root as KnowledgeWriter (project knowledge truth).
-		return filepath.Join(d.dataDir, "projects", safeSegment(root.ProjectID), "knowledge"), nil
+		// Same root as KnowledgeWriter (project knowledge truth); projectID is
+		// already canonical so no normalization can fold it to another project.
+		return filepath.Join(d.dataDir, "projects", root.ProjectID, "knowledge"), nil
 	default:
 		return "", ErrPathInvalid
 	}
@@ -106,7 +107,10 @@ func (d *DocsStore) ensureRootWithinData(rootDir string) error {
 // inside the same data dir) return ErrPathEscape. Errors never include the
 // absolute data dir path.
 func ensureProjectRootWithinData(dataDir, rootDir, projectID string) error {
-	seg := safeSegment(projectID)
+	if !validProjectSegment(projectID) {
+		return ErrPathInvalid
+	}
+	seg := projectID
 	expectedLexical := filepath.Join(filepath.Clean(dataDir), "projects", seg, "knowledge")
 	if filepath.Clean(rootDir) != expectedLexical {
 		return ErrPathEscape
@@ -121,7 +125,7 @@ func ensureProjectRootWithinData(dataDir, rootDir, projectID string) error {
 			}
 			return ErrPathEscape
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			return ErrPathEscape
 		}
 	}
@@ -144,6 +148,14 @@ func ensureProjectRootWithinData(dataDir, rootDir, projectID string) error {
 		return ErrPathEscape
 	}
 	return nil
+}
+
+// validProjectSegment reports whether projectID is already a canonical safe
+// path segment: non-empty and unchanged by safeSegment (so no empty/dot/dotdot,
+// separators, whitespace, control chars, or anything normalization would fold
+// into another project directory).
+func validProjectSegment(projectID string) bool {
+	return projectID != "" && safeSegment(projectID) == projectID
 }
 
 func validSegment(s string) bool {

@@ -47,12 +47,14 @@ func (w *KnowledgeWriter) WriteKnowledge(_ context.Context, projectID, relPath, 
 	return abs, nil
 }
 
-// knowledgeRoot returns <data>/projects/<projectId>/knowledge.
+// knowledgeRoot returns <data>/projects/<projectId>/knowledge. projectID must
+// already be a canonical safe segment (same validation as DocsStore project
+// roots) so inputs like "../p2" cannot normalize into a sibling project.
 func (w *KnowledgeWriter) knowledgeRoot(projectID string) (string, error) {
-	if strings.TrimSpace(projectID) == "" {
-		return "", fmt.Errorf("projectId is required")
+	if !validProjectSegment(projectID) {
+		return "", ErrPathInvalid
 	}
-	return filepath.Join(w.dataDir, "projects", safeSegment(projectID), "knowledge"), nil
+	return filepath.Join(w.dataDir, "projects", projectID, "knowledge"), nil
 }
 
 // checkedKnowledgeRoot returns the knowledge root after the same project
