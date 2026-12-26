@@ -1,4 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import UiComposer from '../../src/components/ui/Composer.vue'
 import {
@@ -146,6 +148,50 @@ describe('ui/Composer borderless variant', () => {
     expect(borderless.get('.composer-box').exists()).toBe(true)
     expect(borderless.get('[data-testid="chat-composer"]').exists()).toBe(true)
     expect(borderless.get('[data-testid="chat-send"]').exists()).toBe(true)
+  })
+})
+
+describe('ui/Composer input-above-toolbar layout and long-text scrolling (110/111)', () => {
+  it('stacks the input above a bottom toolbar with + on the left and send on the right', () => {
+    const wrapper = mount(UiComposer, {
+      props: { modelValue: '', allowImages: true, onUpdate: vi.fn(), onSend: vi.fn() },
+    })
+    const row = wrapper.get('.composer-input-row')
+    const children = row.findAll(':scope > *')
+    expect(children.map((child) => child.classes()).flat()).toEqual(
+      expect.arrayContaining(['composer-editor', 'composer-toolbar']),
+    )
+    const editorIndex = children.findIndex((child) => child.classes().includes('composer-editor'))
+    const toolbarIndex = children.findIndex((child) => child.classes().includes('composer-toolbar'))
+    expect(editorIndex).toBeGreaterThanOrEqual(0)
+    expect(toolbarIndex).toBeGreaterThan(editorIndex)
+
+    const toolbar = wrapper.get('.composer-toolbar')
+    expect(toolbar.find('[data-testid="chat-composer"]').exists()).toBe(false)
+    const buttons = toolbar.findAll('button')
+    expect(buttons.map((button) => button.attributes('data-testid'))).toEqual(['composer-attach', 'chat-send'])
+    expect(buttons[0]!.classes()).toContain('composer-attach')
+    expect(buttons[1]!.classes()).toContain('composer-send')
+  })
+
+  it('keeps the toolbar/editor separated so long text scrolls inside the editor up to a capped height', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/styles/composer.css'), 'utf8')
+    // Input stacks above the toolbar row, so the editor is never beside (+/send).
+    expect(css).toMatch(/\.composer-input-row \{[^}]*flex-direction:\s*column/)
+    expect(css).toMatch(/\.composer-toolbar \{[^}]*display:\s*flex/)
+    expect(css).toMatch(/\.composer-toolbar \{[^}]*justify-content:\s*space-between/)
+    // Auto-grow to a max height, then scroll inside the editor itself.
+    expect(css).toMatch(/\.composer-editor \{[^}]*max-height:\s*160px/)
+    expect(css).toMatch(/\.composer-editor \{[^}]*overflow-y:\s*auto/)
+    // The send button belongs to the toolbar row, not an absolute overlay.
+    expect(css).toMatch(/\.composer-send \{[^}]*position:\s*static/)
+  })
+
+  it('places the thread panel composer above the collapsed CoS Chat bar so both stay usable', () => {
+    const threadCss = readFileSync(resolve(process.cwd(), 'src/styles/thread.css'), 'utf8')
+    const chatSfc = readFileSync(resolve(process.cwd(), 'src/components/CoSChat.vue'), 'utf8')
+    expect(threadCss).toMatch(/\.thread-panel-composer \{[^}]*position:\s*relative[^}]*z-index:\s*40/)
+    expect(chatSfc).toMatch(/\.cos-chat\.is-collapsed \{[^}]*z-index:\s*39/)
   })
 })
 

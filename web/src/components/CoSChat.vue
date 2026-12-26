@@ -28,7 +28,6 @@ import { useChatQuoteStore } from '../stores/chatQuotes'
 import { useAgentsStore } from '../stores/agents'
 import { useCoSStore } from '../stores/cos'
 import { useCosChatStore } from '../stores/cosChat'
-import { COS_CHAT_DOCK_WIDTH, useCosChatLayoutStore } from '../stores/cosChatLayout'
 import { useNodesStore } from '../stores/nodes'
 import { useViewContextStore } from '../stores/viewContext'
 import Button from './ui/Button.vue'
@@ -56,7 +55,6 @@ const cosStore = useCoSStore()
 const agentsStore = useAgentsStore()
 const nodesStore = useNodesStore()
 const chatStore = useCosChatStore()
-const chatLayout = useCosChatLayoutStore()
 const quoteStore = useChatQuoteStore()
 const viewContext = useViewContextStore()
 const { pageLabel, sources } = useViewContextSync()
@@ -502,24 +500,6 @@ function openSettings(): void {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Document page dock linkage                                                 */
-/* -------------------------------------------------------------------------- */
-
-const isDocsRoute = computed(() => {
-  const path = viewContext.viewPath || ''
-  if (/^\/projects\/[^/]+\/docs(?:\/|$)/.test(path)) return true
-  return pageLabelForUrl(viewContext.viewUrl, sources) === '文档' && Boolean(viewContext.viewPath)
-})
-
-function syncDock(): void {
-  const docked = Boolean(chatStore.open && isDocsRoute.value)
-  chatLayout.setCosChatDocked(docked)
-  if (docked) chatLayout.setCosChatDockWidth(COS_CHAT_DOCK_WIDTH)
-}
-
-watch([() => chatStore.open, isDocsRoute], syncDock, { immediate: true })
-
-/* -------------------------------------------------------------------------- */
 /* Window state: outside click, collapsed bar, focus                          */
 /* -------------------------------------------------------------------------- */
 
@@ -590,7 +570,10 @@ function onShortcutKeydown(event: KeyboardEvent): void {
   if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
   const key = (event.key || '').toLowerCase()
   if (key !== 'k' && key !== 'j') return
-  if (isTypingTarget(event.target)) return
+  // Feedback 109: ⌘K / Ctrl+K must still open and focus CoS Chat while the
+  // caret is in any input (thread replies, room composer, forms). Only ⌘J
+  // stays out of typing targets so it never steals a keystroke.
+  if (key === 'j' && isTypingTarget(event.target)) return
   event.preventDefault()
   if (key === 'k') chatStore.openAndFocus()
   else chatStore.toggle()
@@ -607,7 +590,6 @@ onMounted(() => {
     window.addEventListener('keydown', onShortcutKeydown)
     document.addEventListener('pointerdown', onDocumentPointerDown)
   }
-  syncDock()
   if (!initialised.value) void load()
 })
 
@@ -618,7 +600,6 @@ onBeforeUnmount(() => {
   if (typeof document !== 'undefined') {
     document.removeEventListener('pointerdown', onDocumentPointerDown)
   }
-  chatLayout.setCosChatDocked(false)
 })
 
 watch(
@@ -636,13 +617,11 @@ watch(
     ref="chatRoot"
     class="cos-chat"
     :class="{
-      'is-docked': chatLayout.docDocked,
       'is-open': chatStore.open,
       'is-collapsed': chatStore.collapsed,
     }"
     data-testid="cos-chat"
     :data-cos-chat-state="chatStore.state"
-    :data-cos-chat-docked="chatLayout.docDocked ? 'true' : 'false'"
     aria-label="CoS Chat：和 CoS 的对话"
   >
     <div
@@ -822,16 +801,13 @@ watch(
     >
       <div class="cos-chat-inner">
         <p v-if="sendError" class="cos-chat-send-error" role="alert">{{ sendError }}</p>
-        <div class="cos-chat-context-chip" data-testid="cos-chat-context-chip">
-          <Icon name="site" :size="11" />
-          <span class="cos-chat-context-label" data-testid="cos-chat-context-label">正在看：{{ pageLabel }}</span>
-        </div>
         <div class="cos-chat-input-row">
           <Composer
             v-if="!stopped"
             ref="composerRef"
             placeholder="对 CoS 说点什么…"
             allow-images
+            borderless
             :model-value="draft.html"
             :initial-images="draft.images"
             :initial-reference="draft.reference"
@@ -854,6 +830,12 @@ watch(
           >
             <Icon name="close" :size="14" />
           </button>
+        </div>
+        <div v-if="chatStore.open" class="cos-chat-context-row">
+          <div class="cos-chat-context-chip" data-testid="cos-chat-context-chip">
+            <Icon name="site" :size="11" />
+            <span class="cos-chat-context-label" data-testid="cos-chat-context-label">正在看：{{ pageLabel }}</span>
+          </div>
         </div>
         <div v-if="stopped" class="cos-chat-stopped" role="status">
           CoS 已停止。去
@@ -888,24 +870,22 @@ watch(
   color: var(--ink);
   transition:
     transform .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
-    width .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
-    max-width .24s var(--ease, cubic-bezier(.22, .61, .36, 1));
+    width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    max-width .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
 }
-/* Collapsed: a compact input bar resting near the bottom of the viewport. */
+/* Collapsed: a compact input bar resting near the bottom of the viewport,
+   leaving a real gap to the bottom edge (feedback 092 — never half cut off). */
 .cos-chat.is-collapsed {
+  z-index: 39;
   width: 440px;
   height: auto;
-  transform: translate(-50%, calc(50dvh - 50% - 12px));
-}
-/* Document pages reserve the right dock width on the page; dock the chat there
-   instead of centering it over the whiteboard / document content. */
-.cos-chat.is-docked {
-  left: auto;
-  right: var(--space-4, 16px);
-  transform: translateY(-50%);
-}
-.cos-chat.is-docked.is-collapsed {
-  transform: translateY(calc(50dvh - 50% - 12px));
+  transform: translate(-50%, calc(50dvh - 100% - 24px));
+  /* Two-stage collapse: ① the chat history folds (body, 0s), ② then the
+     window narrows after the delay below. */
+  transition:
+    transform .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)) .24s,
+    max-width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)) .24s;
 }
 .cos-chat-error {
   position: relative;
@@ -961,9 +941,11 @@ watch(
   position: relative;
   opacity: 1;
   transition:
-    max-height .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    max-height .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
     opacity .18s ease,
-    padding .24s var(--ease, cubic-bezier(.22, .61, .36, 1));
+    padding .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
+  /* Expanding: widen first, then bring the history back. */
+  transition-delay: .24s;
 }
 .cos-chat.is-collapsed .cos-chat-body {
   max-height: 0;
@@ -972,6 +954,8 @@ watch(
   overflow: hidden;
   opacity: 0;
   pointer-events: none;
+  /* Collapsing: fold the history first (no delay), then narrow the window. */
+  transition-delay: 0s;
 }
 .cos-chat-inner { width: 100%; min-width: 0; }
 .cos-chat-loading { display: grid; gap: var(--space-2); padding: var(--space-4) 0; }
@@ -995,8 +979,11 @@ watch(
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
   margin-left: 0;
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-1-5);
 }
+/* Feedback 130: tighter message rhythm (18px -> 12px between messages plus a
+   6px margin, ~1/3 less than before) while staying readable. */
+.cos-chat-timeline { gap: var(--space-3); }
 /* CoS and Boss messages carry no avatars in the floating chat. */
 .cos-chat-timeline :deep(.msg-avatar-wrap) { display: none; }
 .cos-chat-timeline :deep(.msg-time) { font-size: 9.5px; }
@@ -1050,11 +1037,20 @@ watch(
 }
 .cos-chat.is-collapsed .cos-chat-composer { border-top: 0; }
 .cos-chat-send-error { margin: 0 0 var(--space-1-5); font-size: 11px; color: var(--red); line-height: 1.5; }
-.cos-chat-context-chip {
+/* Feedback 129: the site context is a compact tag below the composer's + row,
+   not a full-width row above the input. */
+.cos-chat-context-row {
   display: flex;
+  justify-content: flex-start;
+  margin-top: var(--space-1-5);
+  min-width: 0;
+}
+.cos-chat-context-chip {
+  display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  margin-bottom: var(--space-1);
+  width: fit-content;
+  max-width: 100%;
   padding: 1px var(--space-2);
   border: 1px solid var(--hair);
   border-radius: 999px;
@@ -1070,7 +1066,6 @@ watch(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1 1 auto;
 }
 .cos-chat-input-row {
   display: flex;

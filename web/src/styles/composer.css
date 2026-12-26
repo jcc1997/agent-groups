@@ -17,7 +17,7 @@
     border-color: var(--copper);
     box-shadow: 0 0 0 3px rgba(160, 78, 44, .1), 0 8px 28px -20px rgba(27, 26, 23, .3);
   }
-  /* The send action belongs to the input row, not to an absolute overlay. */
+  /* The send action belongs to the bottom toolbar row, not to an absolute overlay. */
   .composer-send {
     position: static;
     flex: 0 0 auto;
@@ -25,7 +25,7 @@
     place-items: center;
     width: 30px;
     height: 30px;
-    margin: 0 0 var(--space-0-5) var(--space-1);
+    margin: 0;
     border: 0;
     border-radius: 50%;
     background: var(--copper);
@@ -34,12 +34,45 @@
   .composer-send:disabled { background: var(--hair-strong); color: var(--sheet); cursor: default; }
 }
 
-/* Rich editor + attachments (Codex-like composer). */
+/* Codex-like composer: the input occupies its own zone above a bottom
+   toolbar row (+ on the left, circular send on the right). Text never runs
+   under the buttons: it grows to max-height and scrolls inside the editor. */
 .composer-input-row {
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+  min-width: 0;
+  width: 100%;
+}
+.composer-editor {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  max-height: 160px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--space-1) var(--space-1-5);
+  font-size: 13px;
+  line-height: 1.5;
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.composer-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  pointer-events: none;
+}
+.composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-1);
   width: 100%;
+  min-width: 0;
 }
 .composer-attach {
   flex: 0 0 auto;
@@ -53,31 +86,14 @@
   color: var(--muted);
 }
 .composer-attach:hover { background: var(--sheet-2); color: var(--ink); }
-.composer-editor {
-  flex: 1;
-  min-width: 0;
-  min-height: 30px;
-  max-height: 160px;
-  overflow: auto;
-  padding: var(--space-1-5) var(--space-1) var(--space-1-5) var(--space-1);
-  font-size: 13px;
-  line-height: 1.5;
-  outline: none;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.composer-editor:empty::before {
-  content: attr(data-placeholder);
-  color: var(--muted);
-  pointer-events: none;
-}
-/* Attachments stack above the input row, never beside it. */
+.composer-send { margin-left: auto; }
+/* Attachments stack above the input area, never beside it. */
 .composer-attachments {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   width: 100%;
-  padding: 0 var(--space-2) var(--space-2) var(--space-9);
+  padding: 0 var(--space-2) var(--space-2);
 }
 .composer-attachment {
   position: relative;
@@ -117,7 +133,7 @@
 }
 .composer-attachment-error {
   margin: 0;
-  padding: 0 var(--space-2) var(--space-1) var(--space-9);
+  padding: 0 var(--space-2) var(--space-1);
   color: var(--red);
   font-size: 10.5px;
   line-height: 1.5;

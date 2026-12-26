@@ -27,7 +27,6 @@ import IssueFilterBar from './IssueFilterBar.vue'
 import IssueList from './IssueList.vue'
 import ProjectPlaybookPanel from './ProjectPlaybookPanel.vue'
 import { useProjectWorkspace } from './useProjectWorkspace'
-import { useCosChatLayoutStore } from '../../stores/cosChatLayout'
 import { useProjectsStore } from '../../stores/projects'
 import { isBoardDocPath } from '../../lib/projectDocs'
 import { usePageSettled } from '../../lib/pageSettled'
@@ -162,8 +161,6 @@ watch(
 const isProjectsRoot = computed(() => routeName.value === 'projects')
 const isOverviewRoute = computed(() => routeName.value === 'project')
 const isKnowledgeRoute = computed(() => routeName.value === 'project-knowledge')
-const chatLayout = useCosChatLayoutStore()
-watch(isKnowledgeRoute, (active) => chatLayout.setDocumentActive(active), { immediate: true })
 const isSettingsRoute = computed(() => routeName.value === 'project-settings')
 const isIssueRoute = computed(() => routeName.value === 'project-issue')
 const isPlaybookRoute = computed(() => routeName.value === 'project-playbook')
@@ -309,7 +306,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown)
   window.removeEventListener('keydown', onDocumentKeydown)
-  chatLayout.clearDocumentLayout()
 })
 
 function openEditFromMenu(): void {
@@ -336,13 +332,9 @@ function selectKnowledgeFile(path: string): void {
 <template>
   <section
     class="desktop-project-page"
-    :class="{ 'is-cos-chat-docked': chatLayout.docDocked }"
-    :style="chatLayout.layoutStyle"
     :data-testid="rootTestId"
     :data-route="routeName"
     :data-project-id="activeProjectId || undefined"
-    :data-cos-chat-docked="chatLayout.docDocked ? 'true' : 'false'"
-    :data-cos-chat-inset="chatLayout.docInset"
   >
     <header class="page-head project-locator-head" data-testid="project-locator-head">
       <div class="project-locator-copy">
@@ -846,12 +838,6 @@ function selectKnowledgeFile(path: string): void {
 .desktop-project-page {
   min-width: 0;
   position: relative;
-}
-/* CoS Chat right dock: reserve the dock width so the page never sits under it. */
-.desktop-project-page.is-cos-chat-docked {
-  box-sizing: border-box;
-  padding-right: var(--cos-chat-dock-inset, 0px);
-  transition: padding-right .24s var(--ease);
 }
 .project-list-error {
   margin-bottom: var(--space-4);

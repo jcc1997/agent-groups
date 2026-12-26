@@ -721,16 +721,6 @@ watch(
         {{ attachmentError }}
       </p>
       <div class="composer-input-row">
-        <button
-          v-if="props.allowImages"
-          class="composer-attach"
-          type="button"
-          aria-label="添加图片"
-          data-testid="composer-attach"
-          @click="pickFiles"
-        >
-          <Icon name="plus" :size="17" />
-        </button>
         <div
           ref="editor"
           class="composer-editor"
@@ -748,16 +738,28 @@ watch(
           @keydown="onKeydown"
           @paste="onPaste"
         ></div>
-        <button
-          class="composer-send"
-          type="button"
-          data-testid="chat-send"
-          :aria-label="props.sendLabel || '发送'"
-          :disabled="!canSend"
-          @click="send"
-        >
-          <Icon name="arrow-up" :size="15" />
-        </button>
+        <div class="composer-toolbar">
+          <button
+            v-if="props.allowImages"
+            class="composer-attach"
+            type="button"
+            aria-label="添加图片"
+            data-testid="composer-attach"
+            @click="pickFiles"
+          >
+            <Icon name="plus" :size="17" />
+          </button>
+          <button
+            class="composer-send"
+            type="button"
+            data-testid="chat-send"
+            :aria-label="props.sendLabel || '发送'"
+            :disabled="!canSend"
+            @click="send"
+          >
+            <Icon name="arrow-up" :size="15" />
+          </button>
+        </div>
       </div>
     </div>
     <ComposerCandidates
