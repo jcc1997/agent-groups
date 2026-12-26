@@ -10,7 +10,6 @@ import type {
 } from '../api/types'
 import type { ExecutionNode } from '../api/nodes'
 import {
-  createAgent,
   getAgentDetail,
   patchAgentConfig,
   patchAgentConfigResult,
@@ -118,11 +117,6 @@ const nodes = ref<ExecutionNode[]>([])
 
 const agent = computed<Agent | undefined>(() => detail.value?.agent ?? agents.byId.get(props.leaderId))
 const isArchived = computed(() => (agent.value?.statusRaw ?? '').toLowerCase() === 'archived')
-const agentStatusText = computed(() => {
-  const current = agent.value
-  if (!current) return ''
-  return isArchived.value ? '已归档' : agentStatusLabel(current)
-})
 
 /* ------------------------------- fields --------------------------------- */
 
@@ -180,27 +174,13 @@ const selectedEnabledSkills = computed(() =>
 const workspaceBinding = computed(() => detail.value?.workspaceBinding ?? agent.value?.workspaceBinding)
 const workspace = computed(() => detail.value?.workspace ?? workspaceBinding.value?.path ?? agent.value?.workspace ?? '')
 const workspaceProject = computed(() => workspaceBinding.value?.projectId ?? agent.value?.workspaceBinding?.projectId ?? '')
-const worktree = computed(() => detail.value?.worktree ?? agent.value?.worktree ?? workspace.value)
 const branch = computed(() => detail.value?.branch ?? workspaceBinding.value?.branch ?? agent.value?.branch ?? '')
-const currentRoomId = computed(() => detail.value?.currentRoomId ?? agent.value?.currentRoomId ?? '')
 const nodeMeta = computed(() => nodeMetaFor(nodes.value, agent.value?.nodeId))
-const siteLabel = computed(() => sites.siteLabelOf(props.leaderId))
 const nowTask = computed(() => {
   const current = agent.value
   if (!current) return '—'
   if (current.currentTask && current.currentTaskId) return `${current.currentTask}（${current.currentTaskId}）`
   return current.currentTask || current.currentTaskId || '—'
-})
-const nowNodeName = computed(() => {
-  const id = agent.value?.nodeId
-  if (!id) return '—'
-  return leaderNode.value?.name || id
-})
-const nowNodeId = computed(() => {
-  const id = agent.value?.nodeId
-  if (!id) return ''
-  const name = leaderNode.value?.name
-  return name && name !== id ? id : ''
 })
 function dotForStatus(status: string): 'busy' | 'idle' | 'off' | 'stalled' {
   if (status === 'busy' || status === 'starting') return 'busy'
@@ -778,7 +758,6 @@ watch(
 /* -------------------------------- team ---------------------------------- */
 
 const niumaDialogOpen = ref(false)
-const niumaDialogMode = ref<'create' | 'edit'>('create')
 const editingWorker = ref<Agent | null>(null)
 const niumaSubmitting = ref(false)
 const niumaError = ref('')
@@ -862,13 +841,6 @@ async function restartWorker(worker: Agent): Promise<void> {
   }
 }
 
-function openCreateNiuma(): void {
-  niumaDialogMode.value = 'create'
-  editingWorker.value = null
-  niumaError.value = ''
-  niumaDialogOpen.value = true
-}
-
 async function openEditNiuma(worker: Agent): Promise<void> {
   niumaError.value = ''
   try {
@@ -877,7 +849,6 @@ async function openEditNiuma(worker: Agent): Promise<void> {
     // best effort
   }
   editingWorker.value = team.workersFor(props.leaderId).find((item) => item.id === worker.id) ?? worker
-  niumaDialogMode.value = 'edit'
   niumaDialogOpen.value = true
 }
 
@@ -892,38 +863,22 @@ async function submitNiuma(value: NiumaFormValue): Promise<void> {
   niumaSubmitting.value = true
   niumaError.value = ''
   try {
-    if (niumaDialogMode.value === 'create') {
-      const created = await createAgent({
-        role: 'niuma',
-        leaderId: props.leaderId,
-        name: value.name.trim() || undefined,
-        runtime: value.runtime ?? '',
-        model: value.model || undefined,
-        nodeId: value.nodeId || undefined,
-        prompt: value.prompt,
-        skills: value.skills,
-        inheritLeaderConfig: value.inheritLeaderConfig,
-        language: value.language || undefined,
-        defaultProjectId: value.projectId || undefined,
-      })
-      ui.toast(`niuma「${created.name}」已创建（id: ${created.id}）`)
-    } else if (editingWorker.value) {
-      const worker = editingWorker.value
-      const patch: Record<string, unknown> = {
-        prompt: value.prompt,
-        inheritLeaderConfig: value.inheritLeaderConfig,
-        skills: value.skills,
-      }
-      if (value.name.trim() && value.name.trim() !== worker.name) patch.name = value.name.trim()
-      if (value.runtime) patch.runtime = value.runtime
-      patch.model = value.model ?? ''
-      if (value.language) patch.language = value.language
-      if (value.projectId) patch.defaultProjectId = value.projectId
-      const result = await team.configure(worker.id, patch)
-      if (!result) throw new Error(team.actionError || '保存失败，请重试。')
-      if (result.hotReloaded) ui.toast('已热更：运行中的 niuma 已用新配置重启')
-      else ui.toast('已保存，下一次启动生效')
+    const worker = editingWorker.value
+    if (!worker) throw new Error('未找到要配置的 niuma。')
+    const patch: Record<string, unknown> = {
+      prompt: value.prompt,
+      inheritLeaderConfig: value.inheritLeaderConfig,
+      skills: value.skills,
     }
+    if (value.name.trim() && value.name.trim() !== worker.name) patch.name = value.name.trim()
+    if (value.runtime) patch.runtime = value.runtime
+    patch.model = value.model ?? ''
+    if (value.language) patch.language = value.language
+    if (value.projectId) patch.defaultProjectId = value.projectId
+    const result = await team.configure(worker.id, patch)
+    if (!result) throw new Error(team.actionError || '保存失败，请重试。')
+    if (result.hotReloaded) ui.toast('已热更：运行中的 niuma 已用新配置重启')
+    else ui.toast('已保存，下一次启动生效')
     closeNiumaDialog()
     await loadTeam(true)
     if (agents.loaded) await agents.load(true)
@@ -969,22 +924,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="root" class="leader-config" data-testid="leader-config-panel" :data-agent-id="props.leaderId">
+  <div ref="root" class="leader-config settings-shell" data-testid="leader-config-panel" :data-agent-id="props.leaderId">
     <div class="config-head">
       <IconButton data-testid="config-back" label="返回" title="返回上一页" :on-click="handleBack">
         <Icon name="arrow-left" :size="16" />
       </IconButton>
       <div class="config-head-copy">
         <div class="config-title">Leader 配置</div>
-        <div class="config-sub">
-          <span>{{ agent?.name || props.leaderId }}</span>
-          <span
-            v-if="agent"
-            class="config-status"
-            :data-status="isArchived ? 'archived' : agent.status"
-            data-testid="config-agent-status"
-          >{{ agentStatusText }}</span>
-        </div>
       </div>
       <div class="config-actions">
         <Button
@@ -995,7 +941,7 @@ onBeforeUnmount(() => {
           :loading="restarting"
           :disabled="loading || restarting || saving || savingSkills || isArchived"
           :on-click="restartLeader"
-        ><Icon v-if="!restarting" name="refresh" :size="15" /></Button>
+        ><Icon v-if="!restarting" name="power" :size="15" /></Button>
         <Button
           class="config-icon-btn"
           variant="solid"
@@ -1025,13 +971,13 @@ onBeforeUnmount(() => {
     <template v-else>
       <SplitLayout variant="directory">
         <template #index>
-          <div class="settings-index">
-            <div class="nav-label">配置</div>
+          <div class="settings-index" role="navigation" aria-label="配置分区">
+            <div class="settings-index-title">配置</div>
             <button
               v-for="section in sections"
               :key="section.id"
               type="button"
-              class="split-link"
+              class="settings-link"
               :class="{ active: active === section.id }"
               :data-testid="`config-tab-${section.id}`"
               :aria-current="active === section.id ? 'true' : undefined"
@@ -1048,7 +994,7 @@ onBeforeUnmount(() => {
             <SectionHeader num="00" title="运行状态">
               <p class="config-section-desc">Leader 进程现在在做什么、在哪台机器上，以及最近一次出错。</p>
             </SectionHeader>
-            <div class="config-now-card">
+            <div class="config-now-card ui-card ui-settings-card">
               <div class="config-now-top">
                 <span class="config-now-state" :data-tone="nowStatusDot">
                   <StatusDot :status="nowStatusDot" :label="nowStatusLabel" />
@@ -1058,12 +1004,6 @@ onBeforeUnmount(() => {
                   <div class="config-now-field">
                     <span class="config-now-label">正在做</span>
                     <b class="config-now-value" data-testid="config-now-task" :title="nowTask">{{ nowTask }}</b>
-                  </div>
-                  <div class="config-now-field">
-                    <span class="config-now-label">所在机器</span>
-                    <span class="config-now-value" data-testid="config-now-node" :title="nodeMeta.title">
-                      <span>{{ nowNodeName }}</span><span v-if="nowNodeId" class="config-now-node-id mono" :title="`节点 ID：${nowNodeId}`"> {{ nowNodeId }}</span>
-                    </span>
                   </div>
                   <div class="config-now-field" :class="{ 'is-error': Boolean(nowLastError) }">
                     <span class="config-now-label">上次出错</span>
@@ -1131,8 +1071,8 @@ onBeforeUnmount(() => {
           <!-- 01 基础 -->
           <section id="cfg-basic" class="set-section" data-testid="config-section-basic">
             <SectionHeader num="01" title="基础" />
-            <div class="form-grid">
-              <Field label="名字">
+            <div class="ui-form-rows">
+              <Field layout="row" label="名字">
                 <TextInput
                   v-model="nameValue"
                   data-testid="config-name-input"
@@ -1141,7 +1081,7 @@ onBeforeUnmount(() => {
                   title="显示名可改；slug id 不可改。"
                 />
               </Field>
-              <Field label="slug">
+              <Field layout="row" label="slug">
                 <div
                   class="config-readonly-inline mono"
                   data-testid="config-agent-slug"
@@ -1149,7 +1089,7 @@ onBeforeUnmount(() => {
                   title="用于 URL / API / 目录。"
                 >{{ props.leaderId }}</div>
               </Field>
-              <Field class="config-node-field" label="执行节点">
+              <Field layout="row" label="执行节点">
                 <div class="node-field-row" title="由创建时选择；启动后只读。">
                   <span class="mono node-inline" :class="'tone-' + nodeMeta.tone" :title="nodeMeta.title">
                     {{ nodeMeta.label }}
@@ -1157,9 +1097,10 @@ onBeforeUnmount(() => {
                   <span v-if="agent?.nodeId" class="node-state-chip" :class="'tone-' + nodeMeta.tone">
                     <span class="dot"></span>{{ nodeMeta.title.replace('执行节点：', '') }}
                   </span>
+                  <span v-if="agent?.nodeId" class="node-id mono" title="节点 ID">{{ agent.nodeId }}</span>
                 </div>
               </Field>
-              <Field label="Runtime">
+              <Field layout="row" label="Runtime">
                 <SelectInput
                   v-model="runtimeId"
                   data-testid="config-runtime-select"
@@ -1176,43 +1117,41 @@ onBeforeUnmount(() => {
                   所选节点没有上报任何 runtime，不显示其它机器的 runtime。
                 </p>
               </Field>
-              <div id="model" class="config-model-anchor">
-                <Field label="模型">
-                  <ModelPicker
-                    v-if="modelOptions.length"
+              <Field id="model" layout="row" class="config-model-anchor" label="模型">
+                <ModelPicker
+                  v-if="modelOptions.length"
+                  v-model="modelValue"
+                  :options="modelOptions"
+                  :source="modelSource"
+                  :error="modelError"
+                  :hint="modelHint"
+                  :retrying="modelsRetrying"
+                  :reset-key="`${leaderNode?.id ?? ''}|${activeRuntime?.id ?? ''}`"
+                  title="来自该 runtime 的模型候选；留空使用 runtime 默认。"
+                  @retry="retryModels"
+                />
+                <template v-else>
+                  <p v-if="modelError" class="config-error" role="alert" data-testid="config-model-error">{{ modelError }}</p>
+                  <button
+                    v-if="modelError"
+                    type="button"
+                    class="btn btn-quiet btn-sm"
+                    data-testid="config-model-retry"
+                    :disabled="modelsRetrying"
+                    @click="retryModels"
+                  >
+                    {{ modelsRetrying ? '重试中…' : '重试获取模型列表' }}
+                  </button>
+                  <TextInput
                     v-model="modelValue"
-                    :options="modelOptions"
-                    :source="modelSource"
-                    :error="modelError"
-                    :hint="modelHint"
-                    :retrying="modelsRetrying"
-                    :reset-key="`${leaderNode?.id ?? ''}|${activeRuntime?.id ?? ''}`"
+                    data-testid="config-model-input"
+                    placeholder="runtime 默认（可留空）"
                     title="来自该 runtime 的模型候选；留空使用 runtime 默认。"
-                    @retry="retryModels"
                   />
-                  <template v-else>
-                    <p v-if="modelError" class="config-error" role="alert" data-testid="config-model-error">{{ modelError }}</p>
-                    <button
-                      v-if="modelError"
-                      type="button"
-                      class="btn btn-quiet btn-sm"
-                      data-testid="config-model-retry"
-                      :disabled="modelsRetrying"
-                      @click="retryModels"
-                    >
-                      {{ modelsRetrying ? '重试中…' : '重试获取模型列表' }}
-                    </button>
-                    <TextInput
-                      v-model="modelValue"
-                      data-testid="config-model-input"
-                      placeholder="runtime 默认（可留空）"
-                      title="来自该 runtime 的模型候选；留空使用 runtime 默认。"
-                    />
-                    <p v-if="modelHint" class="config-node-hint">{{ modelHint }}</p>
-                  </template>
-                </Field>
-              </div>
-              <Field label="Provider">
+                  <p v-if="modelHint" class="config-node-hint">{{ modelHint }}</p>
+                </template>
+              </Field>
+              <Field layout="row" label="Provider">
                 <TextInput
                   v-model="providerValue"
                   data-testid="config-provider-input"
@@ -1220,14 +1159,14 @@ onBeforeUnmount(() => {
                   title="DSH 等可指定 provider；留空使用默认。"
                 />
               </Field>
-              <Field label="工作语言">
+              <Field layout="row" label="工作语言">
                 <SelectInput v-model="languageValue" data-testid="config-language-select">
                   <option value="">默认（中文）</option>
                   <option value="zh">中文</option>
                   <option value="en">English</option>
                 </SelectInput>
               </Field>
-              <Field label="继承上级配置">
+              <Field layout="row" label="继承上级配置">
                 <Switch
                   v-model="inheritLeaderConfig"
                   data-testid="config-inherit-toggle"
@@ -1240,14 +1179,11 @@ onBeforeUnmount(() => {
               class="config-readonly"
               title="`继承` 标记来自 GET /agents/{id} 的 inherited 映射；保存即覆盖对应字段的继承值。打开/保存配置不改变 site。"
             >
-              <div class="config-readonly-head">工作区与绑定（只读）</div>
+              <div class="config-readonly-head">工作区绑定（只读）</div>
               <div class="config-readonly-grid">
-                <div class="config-readonly-row"><span>workspace</span><b class="mono" data-testid="config-workspace-path">{{ workspace || '未绑定工作区（任务分配后生成）' }}</b></div>
-                <div class="config-readonly-row"><span>project</span><b class="mono" data-testid="config-workspace-project">{{ workspaceProject || '—' }}</b></div>
-                <div class="config-readonly-row"><span>worktree</span><b class="mono">{{ worktree || '未绑定工作区' }}</b></div>
-                <div class="config-readonly-row"><span>branch</span><b class="mono" data-testid="config-workspace-branch">{{ branch || '—' }}</b></div>
-                <div class="config-readonly-row"><span>当前房间</span><b class="mono">{{ currentRoomId || '—' }}</b></div>
-                <div class="config-readonly-row"><span>site</span><b class="mono">{{ siteLabel ? `site: ${siteLabel}` : '—' }}</b></div>
+                <div class="config-readonly-row"><span>工作区</span><b class="mono" data-testid="config-workspace-path" :title="workspace || undefined">{{ workspace || '未绑定工作区（任务分配后生成）' }}</b></div>
+                <div class="config-readonly-row"><span>项目</span><b class="mono" data-testid="config-workspace-project">{{ workspaceProject || '—' }}</b></div>
+                <div class="config-readonly-row"><span>分支</span><b class="mono" data-testid="config-workspace-branch">{{ branch || '—' }}</b></div>
               </div>
             </div>
           </section>
@@ -1261,53 +1197,57 @@ onBeforeUnmount(() => {
                 <Tag v-if="promptVersion" data-testid="config-prompt-version">{{ promptVersion }}</Tag>
               </div>
               <p class="config-note">
-                共同提示词、角色提示词、硬规则由产品固定并始终注入，不能在此编辑或删除；下方只编辑该 leader 的人格。
+                共同提示词、角色提示词、硬规则由产品固定并始终注入，不能在此编辑或删除；下方只编辑该 leader 的人格。点击各块可展开查看正文。
               </p>
-              <div class="prompt-layer" data-testid="config-layer-common">
-                <div class="prompt-layer-head"><span>共同提示词</span><Tag>产品固定</Tag></div>
-                <p>{{ fixedCommon || '共同提示词由产品固定。' }}</p>
-              </div>
-              <div class="prompt-layer" data-testid="config-layer-role">
-                <div class="prompt-layer-head"><span>角色提示词</span><Tag>产品固定</Tag></div>
-                <p>{{ fixedRole || '角色提示词由产品固定。' }}</p>
-              </div>
-              <div class="prompt-layer" data-testid="config-layer-hardrules">
-                <div class="prompt-layer-head"><span>硬规则</span><Tag>产品固定</Tag><Tag>最后注入</Tag></div>
-                <p>{{ fixedHardRules || '硬规则由产品固定。' }}</p>
-              </div>
+              <details class="prompt-layer ui-collapse" data-testid="config-layer-common">
+                <summary class="prompt-layer-head"><span>共同提示词</span><Tag>产品固定</Tag></summary>
+                <p class="prompt-layer-body">{{ fixedCommon || '共同提示词由产品固定。' }}</p>
+              </details>
+              <details class="prompt-layer ui-collapse" data-testid="config-layer-role">
+                <summary class="prompt-layer-head"><span>角色提示词</span><Tag>产品固定</Tag></summary>
+                <p class="prompt-layer-body">{{ fixedRole || '角色提示词由产品固定。' }}</p>
+              </details>
+              <details class="prompt-layer ui-collapse" data-testid="config-layer-hardrules">
+                <summary class="prompt-layer-head"><span>硬规则</span><Tag>产品固定</Tag><Tag>最后注入</Tag></summary>
+                <p class="prompt-layer-body">{{ fixedHardRules || '硬规则由产品固定。' }}</p>
+              </details>
 
-              <Field
-                label="人物模板（Persona）"
-                hint="选择模板会把人格正文填入下方输入框，可继续修改；修改后仍记录来源模板。内置模板只读，可另存为我的模板。"
-              >
-                <PersonaTemplatePicker
-                  v-model="personaTemplateId"
-                  :prompt="prompt"
-                  role="leader"
-                  test-id="config"
-                  show-reapply
-                  @apply="applyPersonaTemplate"
-                />
-              </Field>
+              <div class="ui-form-rows">
+                <Field
+                  layout="row"
+                  label="人物模板（Persona）"
+                  hint="选择模板会把人格正文填入下方输入框，可继续修改；修改后仍记录来源模板。内置模板只读，可另存为我的模板。"
+                >
+                  <PersonaTemplatePicker
+                    v-model="personaTemplateId"
+                    :prompt="prompt"
+                    role="leader"
+                    test-id="config"
+                    show-reapply
+                    @apply="applyPersonaTemplate"
+                  />
+                </Field>
 
-              <Field
-                label="Leader 人格（Persona）"
-                hint="只对该 leader 生效；固定层（共同提示词、角色提示词、硬规则）始终由平台注入。保存后下一条消息自动生效。留空时按关联模板或默认人格回退。"
-              >
-                <Textarea
-                  v-model="prompt"
-                  rows="6"
-                  data-testid="config-prompt-input"
-                  placeholder="从上方模板预填，或写这套 Leader 的人格；留空则使用默认人格。"
-                />
-              </Field>
+                <Field
+                  layout="row"
+                  label="Leader 人格（Persona）"
+                  hint="只对该 leader 生效；固定层（共同提示词、角色提示词、硬规则）始终由平台注入。保存后下一条消息自动生效。留空时按关联模板或默认人格回退。"
+                >
+                  <Textarea
+                    v-model="prompt"
+                    rows="6"
+                    data-testid="config-prompt-input"
+                    placeholder="从上方模板预填，或写这套 Leader 的人格；留空则使用默认人格。"
+                  />
+                </Field>
+              </div>
               <p class="config-note" data-testid="config-persona-source">
                 已保存状态生效人格来源：{{ promptPreview ? effectivePersonaSource : (promptPreviewError ? '读取失败（保存后仍按配置生效）' : '加载中…') }}
               </p>
               <p v-if="!prompt.trim() && personaFallbackText" class="config-note" data-testid="config-persona-fallback">
                 当前人格输入为空：实际会回退使用「{{ effectivePersonaSource }}」人格；保持空输入，下一条消息自动按回退人格生效。
               </p>
-              <details v-if="!prompt.trim() && personaFallbackText" class="config-fallback" data-testid="config-persona-fallback-body">
+              <details v-if="!prompt.trim() && personaFallbackText" class="config-fallback ui-collapse" data-testid="config-persona-fallback-body">
                 <summary>查看回退人格正文（只读）</summary>
                 <p>{{ personaFallbackText }}</p>
               </details>
@@ -1353,18 +1293,20 @@ onBeforeUnmount(() => {
           <!-- 04 工具与权限 -->
           <section id="cfg-tools" class="set-section" data-testid="config-section-tools">
             <SectionHeader num="04" title="工具与权限" />
-            <div class="config-toggles">
+            <div class="config-toggles ui-card ui-card-padded">
               <ListRow variant="setting">
-                <div class="switch-copy">
+                <div class="ui-row-label">
                   <b>允许创建 niuma<Tag v-if="isInherited('permissions.allowCreateNiuma')">继承</Tag></b>
+                  <span class="ui-hint">允许该 leader 招聘、配置和启动 niuma 下属。</span>
                 </div>
                 <template #trailing>
-                  <Switch v-model="permissions.allowCreateNiuma" data-testid="config-allow-create-niuma" />
+                  <Switch v-model="permissions.allowCreateNiuma" data-testid="config-allow-create-niuma" aria-label="允许创建 niuma" />
                 </template>
               </ListRow>
               <ListRow variant="setting">
-                <div class="switch-copy">
+                <div class="ui-row-label">
                   <b>同时运行的下属数上限（maxNiuma）<Tag v-if="isInherited('permissions.maxNiuma')">继承</Tag></b>
+                  <span class="ui-hint">1–20，默认 5；超出的 niuma 不会被同时启动。</span>
                 </div>
                 <template #trailing>
                   <TextInput
@@ -1374,6 +1316,7 @@ onBeforeUnmount(() => {
                     min="1"
                     max="20"
                     data-testid="config-max-niuma"
+                    aria-label="同时运行的下属数上限"
                   />
                 </template>
               </ListRow>
@@ -1396,10 +1339,8 @@ onBeforeUnmount(() => {
               v-else-if="!workers.length"
               data-testid="team-empty"
               title="还没有 niuma"
-              description="niuma 由 leader 招聘，或由你在下面创建。"
-            >
-              <Button size="sm" variant="solid" data-testid="niuma-create" :on-click="openCreateNiuma">＋ 创建 niuma</Button>
-            </EmptyState>
+              description="niuma 由 leader 招聘；招聘后会出现在这里，可查看状态和配置。"
+            />
 
             <div v-else class="team-list">
               <article
@@ -1481,10 +1422,6 @@ onBeforeUnmount(() => {
               </article>
             </div>
 
-            <div v-if="workers.length" class="config-actions-row">
-              <Button size="sm" data-testid="niuma-create" :on-click="openCreateNiuma">＋ 创建 niuma</Button>
-              <span class="config-note">默认节点：{{ nodeMeta.label }}</span>
-            </div>
           </section>
         </div>
       </SplitLayout>
@@ -1492,13 +1429,7 @@ onBeforeUnmount(() => {
 
     <NiumaDialog
       v-if="niumaDialogOpen"
-      :mode="niumaDialogMode"
       :member="editingWorker"
-      :leader-id="props.leaderId"
-      :leader-name="agent?.name"
-      :leader-node-id="agent?.nodeId"
-      :leader-runtime="runtimeId"
-      :leader-model="modelValue"
       :runtimes="meta.runtimes"
       :projects="projectOptions.map((p) => ({ id: p.id, name: p.name }))"
       :skills="repoSkills"
@@ -1511,69 +1442,39 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* Shared Switch exposes aria-checked; the prototype `.switch.on` only exists in
-   app.css — make the on state visible in the config page and niuma dialog. */
-.leader-config :deep(.switch[aria-checked='true']) {
-  background: var(--copper);
-  border-color: var(--copper);
-}
-.leader-config :deep(.switch[aria-checked='true'])::after {
-  left: 16px;
-  background: var(--sheet);
-}
-/* Editable controls use the same light surface as the page, not the darker
-   paper tone. */
-.leader-config :deep(.input),
-.leader-config :deep(.select),
-.leader-config :deep(.textarea) {
-  background: var(--sheet);
-}
 .config-head-copy { flex: 1; min-width: 0; }
 .config-icon-btn { width: 32px; height: 32px; padding: 0; justify-content: center; gap: 0; }
 .config-icon-btn :deep(.btn-spinner) { margin-right: 0; }
-.config-section-desc { margin-top: var(--space-1); font-size: 11px; color: var(--muted); line-height: 1.6; }
-.config-sub { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); font-family: var(--mono); font-size: 9.5px; color: var(--muted); margin-top: var(--space-0-5); }
-.config-status { border: 1px solid var(--hair); border-radius: 999px; padding: 0 var(--space-1-5); font-size: 8.5px; line-height: 1.6; }
-.config-status[data-status='error'] { color: var(--red); border-color: var(--red); }
-.config-status[data-status='archived'] { color: var(--amber); border-color: var(--amber); }
 .config-actions { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--space-1); }
 .config-archived-note { margin: 0 0 var(--space-2); }
 .config-error { margin: 0 0 var(--space-2); color: var(--red); font-size: 11px; line-height: 1.6; }
 .config-dirty { margin: 0 0 var(--space-2); font-family: var(--mono); font-size: 9px; color: var(--amber); }
-.config-inherit-tag { display: inline-block; margin-top: var(--space-0-5); font-family: var(--mono); font-size: 8px; color: var(--amber); border: 1px solid var(--amber); border-radius: 3px; padding: 0 3px; }
-.config-readonly { margin-top: var(--space-3); padding: var(--space-2-5) var(--space-3); border: 1px solid var(--hair); border-radius: 8px; background: var(--sheet-2); display: grid; gap: var(--space-2); }
-.config-readonly-head { font-family: var(--mono); font-size: 8.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-.config-readonly-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1-5) var(--space-4); }
-.config-readonly-row { display: grid; gap: 1px; min-width: 0; font-size: 11px; }
-.config-readonly-row span { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
-.config-readonly-row b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.config-readonly-inline { font-size: 11px; line-height: 38px; color: var(--ink-2); }
+.config-inherit-tag { display: inline-block; margin-left: var(--space-1-5); font-family: var(--mono); font-size: 8px; color: var(--amber); border: 1px solid var(--amber); border-radius: 3px; padding: 0 3px; vertical-align: 1px; }
+.config-readonly-inline { font-family: var(--mono); font-size: 12px; line-height: 36px; color: var(--ink-2); }
+.node-id { font-size: 10.5px; color: var(--muted); overflow-wrap: anywhere; }
 .config-actions-row { display: flex; align-items: center; gap: var(--space-2-5); margin-top: var(--space-3); flex-wrap: wrap; }
-.config-now-card { border: 1px solid var(--hair); border-radius: var(--radius-sm); background: var(--sheet); overflow: hidden; }
+.config-now-card { overflow: hidden; }
 .config-now-top { display: flex; align-items: flex-start; gap: var(--space-4); padding: var(--space-3) var(--space-3-5); }
 .config-now-state { display: inline-flex; align-items: center; gap: var(--space-1-5); flex: 0 0 auto; padding: var(--space-1) var(--space-2); border: 1px solid var(--hair); border-radius: 999px; background: var(--sheet-2); font-size: 11px; font-weight: 500; color: var(--ink-2); white-space: nowrap; }
 .config-now-state[data-tone='busy'] { color: var(--copper-ink); border-color: var(--copper); }
 .config-now-state[data-tone='off'] { color: var(--muted); }
-.config-now-facts { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-2) var(--space-4); }
+.config-now-facts { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-2) var(--space-5); }
 .config-now-field { display: grid; gap: var(--space-0-75); min-width: 0; }
 .config-now-label { font-family: var(--mono); font-size: 8.5px; letter-spacing: .04em; color: var(--muted); }
 .config-now-value { font-size: 12px; font-weight: 500; color: var(--ink); overflow-wrap: anywhere; }
 .config-now-field.is-error .config-now-value { color: var(--red); }
-.config-now-node-id { font-family: var(--mono); font-size: 9.5px; font-weight: 400; color: var(--muted); }
 .config-now-error { color: var(--red); }
 .config-actions-row.config-now-actions { margin-top: 0; padding: var(--space-2) var(--space-3-5); border-top: 1px solid var(--hair); background: var(--sheet-2); gap: var(--space-1-5); }
 .config-now-model { margin-top: var(--space-2-5); display: grid; gap: var(--space-2); max-width: 460px; }
 .config-model-anchor { min-width: 0; }
 .prompt-fixed-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.prompt-fields .prompt-layer p { white-space: pre-wrap; overflow-wrap: anywhere; }
-.prompt-fields .ui-field__hint { white-space: normal; }
-.config-fallback { border: 1px dashed var(--hair-strong); border-radius: 6px; padding: var(--space-2) var(--space-2-5); background: var(--sheet-2); }
-.config-fallback summary { cursor: pointer; font-size: 10.5px; color: var(--muted); }
-.config-fallback p { margin: var(--space-1-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; line-height: 1.65; color: var(--ink-2); }
+.prompt-layer-head { margin: 0; }
+.prompt-fields :deep(.ui-field__hint) { white-space: normal; }
+.config-fallback summary { font-size: 11px; font-weight: 500; color: var(--muted); }
 .config-toggles { display: grid; }
-.config-num-input { width: 84px; }
 .config-toggles :deep(.ui-row__main) { min-width: 0; }
-.config-toggles :deep(.switch-copy b) { display: inline-flex; align-items: center; gap: var(--space-1-5); }
+.config-toggles :deep(.ui-row-label b) { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: 12.5px; font-weight: 500; }
+.config-num-input { width: 88px; }
 .team-list { display: grid; gap: var(--space-2); }
 .niuma-row {
   display: grid;
@@ -1582,7 +1483,7 @@ onBeforeUnmount(() => {
   align-items: start;
   padding: var(--space-2-5) var(--space-3);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--settings-radius, 10px);
   background: var(--sheet);
 }
 .niuma-row:hover { border-color: var(--hair-strong); }
@@ -1603,7 +1504,6 @@ onBeforeUnmount(() => {
 @media (max-width: 720px) {
   .config-now-top { flex-direction: column; gap: var(--space-2-5); }
   .config-now-facts { grid-template-columns: 1fr; }
-  .config-readonly-grid { grid-template-columns: 1fr; }
   .niuma-row { grid-template-columns: 28px minmax(0, 1fr); }
   .niuma-actions { grid-column: 1 / -1; justify-content: flex-start; }
 }

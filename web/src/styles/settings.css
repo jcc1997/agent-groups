@@ -755,3 +755,582 @@
   color: var(--green);
   border-color: var(--hair-strong);
 }
+
+/* ==========================================================================
+   Settings design spec v2 (shared by SettingsPage and Leader config)
+
+   Shell:
+   - One layout for every settings surface: left directory (sticky, 176px,
+     right hairline border) + right content column (max 720px). Both pages
+     share spacing, section hierarchy and the same controls.
+   - Sections have no top rule; separators are bottom hairlines. The first
+     section title lines up with the directory title (`.settings-index-title`).
+   - Global Settings has no extra small "设置" directory label; Leader config
+     keeps its "配置" directory title and aligns it with "运行状态".
+   - Page/section type: section title = serif 22px/1.2 weight 500; number =
+     mono 9px copper-ink; descriptions and hints = muted 11–12px/1.6.
+
+   Controls:
+   - Cards: 1px hair border, 10px radius, sheet surface.
+   - Inputs / selects / textareas: sheet surface, 1px hair-strong border,
+     8px radius, 36px min height; hover border ink-2; focus copper ring;
+     disabled muted on sheet-2; error red border/ring.
+   - Buttons: 8px radius, 32px height (small 28px); solid copper primary,
+     outline default, quiet borderless; shared focus ring.
+   - Switch: 36×20 pill, sheet-3 track, 14px knob; checked copper track.
+   - Checkbox: 16px box, 4px radius, copper checked (ui/Checkbox.vue).
+   - Setting rows (`ListRow variant="setting"` / `.def-row`): left label +
+     description, right control, bottom hairline.
+   - Form fields (`Field layout="row"` / `.ui-form-row`): 128px left label
+     column + right control column; hint sits under the control.
+   - Explanatory copy (`.ui-hint` and all legacy hint classes):
+     muted 11px/1.6, no bold, 4px top gap.
+   - Prompt layers are collapsible `<details class="ui-collapse">` blocks,
+     compact by default (summary + chevron) and expand to the body text.
+   ========================================================================== */
+
+.settings-shell {
+  --settings-index: 176px;
+  --settings-gap: 48px;
+  --settings-content: 720px;
+  --settings-label-col: 128px;
+  --settings-radius: 10px;
+  --settings-control-radius: 8px;
+}
+
+.settings-shell.settings-page { max-width: 1000px; }
+
+/* --- shell layout --- */
+.settings-shell .ui-split,
+.settings-shell .split-page {
+  display: grid;
+  grid-template-columns: var(--settings-index) minmax(0, var(--settings-content));
+  gap: var(--settings-gap);
+  align-items: start;
+}
+.settings-shell .ui-split__index {
+  border-right: 1px solid var(--hair);
+  padding-right: var(--space-4);
+  min-width: 0;
+}
+.settings-shell .settings-content { min-width: 0; }
+.settings-shell .settings-index {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  display: grid;
+  gap: var(--space-0-25);
+  padding-top: 0;
+}
+.settings-shell .settings-index-title {
+  font-family: var(--serif);
+  font-size: var(--settings-title);
+  line-height: 1.2;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--muted);
+  padding: 0 var(--space-2-5) var(--space-3);
+  margin: 0;
+}
+.settings-shell .settings-link {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  position: relative;
+  width: 100%;
+  padding: var(--space-1-5) var(--space-2-5);
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+  transition: color 120ms var(--ease), background-color 120ms var(--ease);
+}
+.settings-shell .settings-link .n {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--hair-strong);
+  letter-spacing: 0.04em;
+}
+.settings-shell .settings-link:hover { color: var(--ink); background: var(--sheet-2); }
+.settings-shell .settings-link.active {
+  color: var(--ink);
+  background: var(--sheet-2);
+  font-weight: 600;
+}
+.settings-shell .settings-link.active .n { color: var(--copper-ink); }
+.settings-shell .settings-link:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--copper);
+}
+
+/* --- sections (bottom separators, no top rules) --- */
+.settings-shell .set-section {
+  scroll-margin-top: var(--space-6);
+  margin: 0 0 var(--space-7);
+  padding: 0 0 var(--space-7);
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+}
+.settings-shell .set-section:last-child {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.settings-shell .ui-section-head {
+  display: block;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+}
+.settings-shell .set-head {
+  display: grid;
+  grid-template-columns: var(--settings-head-num) minmax(0, 1fr);
+  gap: var(--settings-head-gap);
+  align-items: baseline;
+  margin: 0;
+  padding: 0;
+}
+.settings-shell .set-num {
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+  color: var(--copper-ink);
+  padding: 0;
+}
+.settings-shell .set-title {
+  font-family: var(--serif);
+  font-size: var(--settings-title);
+  line-height: 1.2;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  margin: 0;
+}
+.settings-shell .ui-section-head > .set-desc,
+.settings-shell .ui-section-head > .config-section-desc {
+  margin: var(--space-1-5) 0 0 calc(var(--settings-head-num) + var(--settings-head-gap));
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+  max-width: 560px;
+}
+.settings-shell .config-head { margin-bottom: var(--space-6); }
+.settings-shell .config-title {
+  font-family: var(--serif);
+  font-size: 28px;
+  line-height: 1.2;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+/* --- cards --- */
+.settings-shell .ui-card,
+.settings-shell .config-now-card,
+.settings-shell .cos-space-block,
+.settings-shell .config-readonly {
+  border: 1px solid var(--hair);
+  border-radius: var(--settings-radius);
+  background: var(--sheet);
+}
+.settings-shell .ui-card-padded { padding: var(--space-3) var(--space-3-5); }
+
+/* --- controls: input / select / textarea --- */
+.settings-shell .input,
+.settings-shell .select,
+.settings-shell .textarea {
+  width: 100%;
+  min-height: 36px;
+  padding: var(--space-2) var(--space-2-5);
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--settings-control-radius);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease), background-color 140ms var(--ease);
+}
+.settings-shell .select {
+  padding-right: var(--space-8);
+  cursor: pointer;
+}
+.settings-shell .textarea { min-height: 96px; resize: vertical; }
+.settings-shell .input:hover:not(:disabled),
+.settings-shell .select:hover:not(:disabled),
+.settings-shell .textarea:hover:not(:disabled) { border-color: var(--ink-2); }
+.settings-shell .input:focus,
+.settings-shell .select:focus,
+.settings-shell .textarea:focus {
+  outline: none;
+  border-color: var(--copper);
+  box-shadow: 0 0 0 3px rgba(160, 78, 44, .14);
+}
+.settings-shell .input:disabled,
+.settings-shell .select:disabled,
+.settings-shell .textarea:disabled {
+  opacity: .6;
+  background: var(--sheet-2);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.settings-shell .input[aria-invalid='true'],
+.settings-shell .select[aria-invalid='true'],
+.settings-shell .textarea[aria-invalid='true'],
+.settings-shell .input.is-error,
+.settings-shell .select.is-error,
+.settings-shell .textarea.is-error {
+  border-color: var(--red);
+  box-shadow: 0 0 0 3px rgba(160, 59, 48, .14);
+}
+
+/* --- buttons + icon buttons --- */
+.settings-shell .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-5);
+  height: 32px;
+  padding: 0 var(--space-2-75);
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--settings-control-radius);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease), border-color 120ms var(--ease), color 120ms var(--ease);
+}
+.settings-shell .btn:hover:not(:disabled) { background: var(--sheet-2); border-color: var(--ink-2); }
+.settings-shell .btn:active:not(:disabled) { background: var(--sheet-3); }
+.settings-shell .btn:focus-visible {
+  outline: none;
+  border-color: var(--copper);
+  box-shadow: 0 0 0 3px rgba(160, 78, 44, .16);
+}
+.settings-shell .btn:disabled { opacity: .5; cursor: not-allowed; }
+.settings-shell .btn-solid { background: var(--copper); border-color: var(--copper); color: var(--sheet); }
+.settings-shell .btn-solid:hover:not(:disabled) { background: var(--copper-ink); border-color: var(--copper-ink); }
+.settings-shell .btn-quiet { border-color: transparent; background: transparent; color: var(--ink-2); padding: 0 var(--space-2); }
+.settings-shell .btn-quiet:hover:not(:disabled) { background: var(--sheet-2); border-color: transparent; color: var(--ink); }
+.settings-shell .btn-danger { border-color: transparent; background: transparent; color: var(--red); padding: 0 var(--space-2); }
+.settings-shell .btn-danger:hover:not(:disabled) { background: var(--red-soft); border-color: transparent; color: var(--red); }
+.settings-shell .btn-sm { height: 28px; padding: 0 var(--space-2-25); font-size: 12px; }
+.settings-shell .icon-btn {
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: var(--settings-control-radius);
+  background: none;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.settings-shell .icon-btn:hover { color: var(--ink); border-color: var(--hair); background: var(--sheet-2); }
+.settings-shell .icon-btn:focus-visible { outline: none; border-color: var(--copper); box-shadow: 0 0 0 3px rgba(160, 78, 44, .16); }
+.settings-shell .icon-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* --- switch --- */
+.settings-shell .switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: var(--sheet-3);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
+}
+.settings-shell .switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--sheet);
+  box-shadow: 0 1px 2px rgba(27, 26, 23, .22);
+  transition: transform 140ms var(--ease), background-color 140ms var(--ease);
+}
+.settings-shell .switch[aria-checked='true'] {
+  background: var(--copper);
+  border-color: var(--copper);
+}
+.settings-shell .switch[aria-checked='true']::after {
+  transform: translateX(16px);
+  background: var(--ink-inverse);
+}
+.settings-shell .switch:hover:not(:disabled) { border-color: var(--ink-2); }
+.settings-shell .switch[aria-checked='true']:hover:not(:disabled) { border-color: var(--copper-ink); }
+.settings-shell .switch:focus-visible {
+  outline: none;
+  border-color: var(--copper);
+  box-shadow: 0 0 0 3px rgba(160, 78, 44, .16);
+}
+.settings-shell .switch:disabled { opacity: .5; cursor: not-allowed; }
+
+/* --- hints / explanatory copy --- */
+.settings-shell .ui-hint,
+.settings-shell .set-hint,
+.settings-shell .config-node-hint,
+.settings-shell .config-note,
+.settings-shell .ui-field__hint,
+.settings-shell .prompt-note,
+.settings-shell .def-d,
+.settings-shell .cos-space-block .set-hint,
+.settings-shell .config-readonly-note {
+  margin: var(--space-1) 0 0;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+/* --- form rows: left label, right control (Field layout=row) --- */
+.settings-shell .ui-form-rows { display: grid; }
+.settings-shell .ui-field--row,
+.settings-shell .ui-form-row {
+  display: grid;
+  grid-template-columns: var(--settings-label-col) minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  align-items: start;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--hair);
+}
+.settings-shell .ui-field--row:first-child,
+.settings-shell .ui-form-row:first-child { padding-top: var(--space-1); }
+.settings-shell .ui-field--row:last-child,
+.settings-shell .ui-form-row:last-child { border-bottom: 0; padding-bottom: var(--space-1); }
+.settings-shell .ui-field--row > .field-label,
+.settings-shell .ui-form-row > .ui-form-label {
+  padding-top: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.settings-shell .ui-field--row > .ui-field__control,
+.settings-shell .ui-form-row > .ui-form-control {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1-5);
+  justify-items: stretch;
+}
+.settings-shell .ui-field--row > .ui-field__hint {
+  grid-column: 2;
+  margin: 0;
+}
+.settings-shell .ui-form-row > .ui-form-hint {
+  grid-column: 2;
+  margin: 0;
+}
+.settings-shell .field-label {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+/* --- setting rows (ListRow variant=setting + legacy .def-row) --- */
+.settings-shell .ui-row--setting,
+.settings-shell .def-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  padding: var(--space-3) 0;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+}
+.settings-shell .ui-row--setting:first-child,
+.settings-shell .def-row:first-child { padding-top: var(--space-1); }
+.settings-shell .ui-row--setting:last-child,
+.settings-shell .def-row:last-child { border-bottom: 0; }
+.settings-shell .ui-row--setting .ui-row__main { min-width: 0; display: grid; gap: var(--space-0-75); }
+.settings-shell .ui-row__label { font-size: 12.5px; font-weight: 500; color: var(--ink); line-height: 1.45; }
+.settings-shell .ui-row--setting .ui-row__trailing { display: flex; align-items: center; gap: var(--space-2); margin-left: 0; }
+.settings-shell .def-k { font-size: 12.5px; font-weight: 600; line-height: 1.45; color: var(--ink); }
+.settings-shell .def-v { display: flex; align-items: center; gap: var(--space-1-75); flex-wrap: wrap; justify-content: flex-end; }
+
+/* --- collapsible blocks (prompt layers / fallback) --- */
+.settings-shell .ui-collapse,
+.settings-shell .prompt-layer,
+.settings-shell .cos-fixed-layers,
+.settings-shell .config-fallback {
+  border: 1px solid var(--hair);
+  border-radius: var(--settings-control-radius);
+  background: var(--sheet-2);
+  padding: var(--space-2-5) var(--space-3);
+}
+.settings-shell .ui-collapse > summary,
+.settings-shell .prompt-layer > summary,
+.settings-shell .cos-fixed-layers > summary,
+.settings-shell .config-fallback > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  list-style: none;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.settings-shell .ui-collapse > summary::-webkit-details-marker,
+.settings-shell .prompt-layer > summary::-webkit-details-marker,
+.settings-shell .cos-fixed-layers > summary::-webkit-details-marker,
+.settings-shell .config-fallback > summary::-webkit-details-marker { display: none; }
+.settings-shell .ui-collapse > summary::after,
+.settings-shell .prompt-layer > summary::after,
+.settings-shell .cos-fixed-layers > summary::after,
+.settings-shell .config-fallback > summary::after {
+  content: "";
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 140ms var(--ease);
+}
+.settings-shell .ui-collapse[open] > summary::after,
+.settings-shell .prompt-layer[open] > summary::after,
+.settings-shell .cos-fixed-layers[open] > summary::after,
+.settings-shell .config-fallback[open] > summary::after {
+  transform: translateY(1px) rotate(225deg);
+}
+.settings-shell .ui-collapse > summary:focus-visible,
+.settings-shell .prompt-layer > summary:focus-visible,
+.settings-shell .cos-fixed-layers > summary:focus-visible,
+.settings-shell .config-fallback > summary:focus-visible {
+  outline: none;
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px var(--copper);
+}
+.settings-shell .ui-collapse-body,
+.settings-shell .prompt-layer-body,
+.settings-shell .prompt-layer > p,
+.settings-shell .cos-fixed-layer p,
+.settings-shell .config-fallback p {
+  margin: var(--space-1-5) 0 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* --- page/section misc values --- */
+.settings-shell .set-mono {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.settings-shell .set-mono-sm {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+.settings-shell .config-readonly {
+  margin-top: var(--space-3);
+  padding: var(--space-2-5) var(--space-3-5);
+  display: grid;
+  gap: var(--space-2);
+}
+.settings-shell .config-readonly-head {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-2);
+}
+.settings-shell .config-readonly-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2) var(--space-4); }
+.settings-shell .config-readonly-row { display: grid; gap: 2px; min-width: 0; font-size: 12px; }
+.settings-shell .config-readonly-row span { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
+.settings-shell .config-readonly-row b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* --- responsive: directory to a horizontal strip, controls stay full width --- */
+@media (max-width: 1180px) {
+  .settings-shell .ui-split,
+  .settings-shell .split-page { grid-template-columns: 160px minmax(0, 1fr); gap: var(--space-9); }
+}
+@media (max-width: 980px) {
+  .settings-shell .ui-split,
+  .settings-shell .split-page { display: block; }
+  .settings-shell .ui-split__index {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    margin: 0 0 var(--space-4);
+    padding: 0 0 var(--space-1);
+    border-right: 0;
+    border-bottom: 1px solid var(--hair);
+    background: var(--paper);
+  }
+  .settings-shell .settings-index {
+    display: flex;
+    gap: var(--space-1);
+    overflow-x: auto;
+    position: static;
+    padding: 0 0 var(--space-1);
+    white-space: nowrap;
+    scrollbar-width: thin;
+  }
+  .settings-shell .settings-index-title { display: none; }
+  .settings-shell .settings-link { flex: 0 0 auto; white-space: nowrap; }
+  .settings-shell .ui-section-head > .set-desc,
+  .settings-shell .ui-section-head > .config-section-desc { margin-left: 0; }
+  .settings-shell .config-readonly-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 720px) {
+  .settings-shell .ui-field--row,
+  .settings-shell .ui-form-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-1-5); }
+  .settings-shell .ui-field--row > .field-label,
+  .settings-shell .ui-form-row > .ui-form-label { padding-top: 0; }
+  .settings-shell .ui-field--row > .ui-field__hint,
+  .settings-shell .ui-form-row > .ui-form-hint { grid-column: 1; }
+  .settings-shell .config-readonly-grid { grid-template-columns: 1fr; }
+  .settings-shell .def-row,
+  .settings-shell .ui-row--setting { gap: var(--space-3); }
+}
+
+/* Surface adoption for existing settings sections (nodes / skills / data). */
+.settings-shell .prompt-layer-head { margin: 0; }
+.settings-shell .skill-repo-row,
+.settings-shell .node-row { border-radius: var(--settings-radius); background: var(--sheet); }
+.settings-shell .knowledge-dirs,
+.settings-shell .autogit-status { border-radius: var(--settings-control-radius); }
+.settings-shell .config-toggles.ui-card { padding-top: var(--space-2); padding-bottom: var(--space-2); }
+.settings-shell .config-toggles.ui-card .ui-row--setting:first-child { padding-top: var(--space-2); }
+.settings-shell .config-toggles.ui-card .ui-row--setting:last-child { padding-bottom: var(--space-2); }
+.settings-shell .token-panel { display: grid; gap: var(--space-2); }
+.settings-shell .token-panel .set-token-label { margin: 0; }
+.settings-shell .token-panel .token-hint { margin: 0; }
+
+/* Shared shell width + directory active bar for both pages. */
+.settings-shell { max-width: 1000px; }
+.settings-shell .settings-link::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--space-2-5) * -1);
+  top: var(--space-1-25);
+  bottom: var(--space-1-25);
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+}
+.settings-shell .settings-link.active::before { background: var(--copper); }
+@media (max-width: 980px) {
+  .settings-shell .settings-link::before { display: none; }
+}

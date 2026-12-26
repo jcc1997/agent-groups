@@ -7,6 +7,7 @@ const props = defineProps<{ name: string; size?: number }>()
     :width="props.size || 16"
     :height="props.size || 16"
     viewBox="0 0 24 24"
+    :data-icon="props.name"
     fill="none"
     stroke="currentColor"
     stroke-width="1.5"
@@ -31,6 +32,7 @@ const props = defineProps<{ name: string; size?: number }>()
     <template v-else-if="props.name === 'check'"><path d="m5 12.5 4.5 4.5L19 7" /></template>
     <template v-else-if="props.name === 'close'"><path d="M6 6l12 12M18 6 6 18" /></template>
     <template v-else-if="props.name === 'refresh'"><path d="M20 12a8 8 0 1 1-2.4-5.7" /><path d="M20 4.5V10h-5.5" /></template>
+    <template v-else-if="props.name === 'power'"><path d="M12 3.5v8" /><path d="M6.6 6.9a8 8 0 1 0 10.8 0" /></template>
     <template v-else-if="props.name === 'copy'"><rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" /></template>
     <template v-else-if="props.name === 'warning'"><path d="M12 3.5 21 19H3z" /><path d="M12 9.5v4.5M12 17h.01" /></template>
     <template v-else-if="props.name === 'board'"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><path d="M3.5 9h17M9 9v10.5" /></template>

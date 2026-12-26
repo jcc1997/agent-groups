@@ -63,7 +63,7 @@ test('Leader settings restart confirms first, warns on unsaved edits, preserves 
   await expect(config.getByTestId('config-back')).toBeVisible();
   await expect(config.getByTestId('config-save')).toBeVisible();
   await expect(config.getByTestId('config-save')).toHaveAttribute('aria-label', '保存配置');
-  await expect(config.getByTestId('config-agent-status')).toHaveText('空闲');
+  await expect(config.getByTestId('config-now-status')).toHaveText('空闲');
 
   // Track the real restart endpoint so cancel can be proven side-effect-free.
   const restartRequests = [];
@@ -123,7 +123,7 @@ test('Leader settings restart confirms first, warns on unsaved edits, preserves 
   // is reflected in the page (idle, not stale).
   await expect(config.getByTestId('config-feedback')).toContainText('Leader 已重启；会话与工作区保留。');
   await expect(page.locator('[data-testid="toast"]').filter({ hasText: 'Leader 已重启' })).toBeVisible();
-  await expect(config.getByTestId('config-agent-status')).toHaveText('空闲');
+  await expect(config.getByTestId('config-now-status')).toHaveText('空闲');
   await expect(config.getByTestId('config-restart')).toBeEnabled({ timeout: 20_000 });
   await expect(config.getByTestId('config-dirty')).toHaveCount(0);
   await expect(promptInput).toHaveValue(originalPrompt);
@@ -165,7 +165,7 @@ test('Leader settings restart stays available when the Leader status is error', 
   await expect(config).toBeVisible({ timeout: 20_000 });
   const restart = config.getByTestId('config-restart');
   // An error status must not block the recovery action.
-  await expect(config.getByTestId('config-agent-status')).toHaveText('异常', { timeout: 15_000 });
+  await expect(config.getByTestId('config-now-status')).toHaveText('异常', { timeout: 15_000 });
   await expect(restart).toBeVisible();
   await expect(restart).toBeEnabled();
   await expect(config.getByTestId('config-restart-archived-note')).toHaveCount(0);
@@ -182,7 +182,7 @@ test('Leader settings restart stays available when the Leader status is error', 
 
   // Recovery completes and the refreshed status (idle) replaces the error.
   await expect(config.getByTestId('config-feedback')).toContainText('Leader 已重启；会话与工作区保留。');
-  await expect(config.getByTestId('config-agent-status')).toHaveText('空闲');
+  await expect(config.getByTestId('config-now-status')).toHaveText('空闲');
   await expect(restart).toBeEnabled({ timeout: 20_000 });
 
   const after = await restartedLeaderDetail(hub, leaderId, before.agent.sessionId);
@@ -233,5 +233,5 @@ test('Leader settings restart surfaces a real failure and archived leaders are n
   await expect(archivedNote).toBeVisible();
   await expect(archivedNote).toContainText('已归档');
   await expect(archivedNote).toContainText('不可重启');
-  await expect(config.getByTestId('config-agent-status')).toHaveText('已归档');
+  await expect(config.getByTestId('config-now-status')).toHaveText('已归档');
 });

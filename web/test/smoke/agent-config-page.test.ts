@@ -153,22 +153,22 @@ function baseAgent(overrides: Partial<Agent> = {}): Agent {
   }
 }
 
-function detailFor(agent: Agent) {
+function detailFor(agent: Agent, configPrompt = '基础人格') {
   return {
     agent,
-    config: { prompt: '基础人格', provider: '', runtime: 'opencode', model: agent.model ?? '' },
+    config: { prompt: configPrompt, provider: '', runtime: 'opencode', model: agent.model ?? '' },
     effectiveConfig: agent.effectiveConfig,
     inherited: {},
   }
 }
 
-async function mountPage(options: { hash?: string; agent?: Agent; node?: ExecutionNode; detailError?: unknown } = {}) {
+async function mountPage(options: { hash?: string; agent?: Agent; node?: ExecutionNode; detailError?: unknown; configPrompt?: string } = {}) {
   const agent = options.agent ?? baseAgent()
   const pinia = createPinia()
   setActivePinia(pinia)
   mocks.getAgentDetail.mockReset()
   if (options.detailError) mocks.getAgentDetail.mockRejectedValue(options.detailError)
-  else mocks.getAgentDetail.mockResolvedValue(detailFor(agent))
+  else mocks.getAgentDetail.mockResolvedValue(detailFor(agent, options.configPrompt))
   mocks.listAgents.mockResolvedValue([agent])
   mocks.listNodes.mockResolvedValue([options.node ?? NODE])
   mocks.listProjects.mockResolvedValue([])
@@ -255,8 +255,12 @@ describe('Agent 页：现在节', () => {
     expect(wrapper.get('[data-testid="config-section-now"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="config-now-task"]').text()).toContain('完成 Agent 页')
     expect(wrapper.get('[data-testid="config-now-task"]').text()).toContain('task-9')
-    expect(wrapper.get('[data-testid="config-now-node"]').text()).toContain('Node A')
-    expect(wrapper.get('[data-testid="config-now-node"]').text()).toContain('node-a')
+    const nowSection = wrapper.get('[data-testid="config-section-now"]')
+    expect(nowSection.find('[data-testid="config-now-node"]').exists()).toBe(false)
+    expect(nowSection.text()).not.toContain('所在机器')
+    const basicSection = wrapper.get('[data-testid="config-section-basic"]')
+    expect(basicSection.text()).toContain('Node A')
+    expect(basicSection.text()).toContain('node-a')
     const lastError = wrapper.get('[data-testid="config-now-last-error"]')
     expect(lastError.text()).toContain('TURN_TIMEOUT')
     expect(lastError.classes()).toContain('config-now-error')
@@ -291,7 +295,6 @@ describe('Agent 页：现在节', () => {
       agent: baseAgent({ currentTask: undefined, currentTaskId: undefined, lastError: undefined, nodeId: undefined }),
     })
     expect(wrapper.get('[data-testid="config-now-task"]').text()).toBe('—')
-    expect(wrapper.get('[data-testid="config-now-node"]').text()).toBe('—')
     expect(wrapper.get('[data-testid="config-now-last-error"]').text()).toBe('—')
   })
 })
@@ -509,13 +512,80 @@ describe('Agent 页：头部与布局反馈', () => {
     expect(save.find('svg').exists()).toBe(true)
   })
 
-  it('shows a readable status summary in the now section and keeps node ids subdued', async () => {
+  it('shows the now summary without repeating machine info, and keeps node info in basic', async () => {
     const { wrapper } = await mountPage()
     expect(wrapper.get('[data-testid="config-now-status"]').text()).toContain('空闲')
-    const node = wrapper.get('[data-testid="config-now-node"]')
-    expect(node.text()).toContain('Node A')
-    expect(node.text()).toContain('node-a')
-    expect(node.get('.config-now-node-id').attributes('title')).toContain('node-a')
+    expect(wrapper.find('[data-testid="config-sub"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="config-agent-status"]').exists()).toBe(false)
+    expect(wrapper.find('.config-sub').exists()).toBe(false)
+    const nowCard = wrapper.get('.config-now-card')
+    expect(nowCard.classes()).toContain('ui-settings-card')
+    // 046: no duplicated machine/node facts in the now card.
+    expect(nowCard.text()).not.toContain('所在机器')
+    expect(nowCard.find('[data-testid="config-now-node"]').exists()).toBe(false)
+    // 045: restart uses the power icon.
+    expect(wrapper.get('[data-testid="config-restart"] svg').attributes('data-icon')).toBe('power')
+    // 047: basic uses left-label/right-control rows instead of the old 2-col grid.
+    const basic = wrapper.get('[data-testid="config-section-basic"]')
+    expect(basic.find('.form-grid').exists()).toBe(false)
+    const rows = basic.findAll('.ui-field--row')
+    expect(rows.length).toBeGreaterThanOrEqual(8)
+    expect(basic.get('[data-testid="config-agent-slug"]').text()).toBe('leader-1')
+    expect(basic.text()).toContain('Node A')
+    expect(basic.text()).toContain('node-a')
+  })
+
+  it('shows only meaningful workspace bindings and drops duplicated worktree/room/site rows', async () => {
+    const { wrapper } = await mountPage()
+    const basic = wrapper.get('[data-testid="config-section-basic"]')
+    expect(basic.text()).toContain('工作区绑定（只读）')
+    expect(basic.get('[data-testid="config-workspace-path"]').exists()).toBe(true)
+    expect(basic.get('[data-testid="config-workspace-project"]').exists()).toBe(true)
+    expect(basic.get('[data-testid="config-workspace-branch"]').exists()).toBe(true)
+    const readonly = basic.get('.config-readonly')
+    expect(readonly.text()).not.toContain('worktree')
+    expect(readonly.text()).not.toContain('当前房间')
+    expect(readonly.text()).not.toContain('site')
+  })
+
+  it('renders tools and permissions as shared setting rows with hints', async () => {
+    const { wrapper } = await mountPage()
+    const tools = wrapper.get('[data-testid="config-section-tools"]')
+    const rows = tools.findAll('.ui-row--setting')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].find('.ui-row-label .ui-hint').exists()).toBe(true)
+    expect(rows[1].find('.ui-row-label .ui-hint').exists()).toBe(true)
+    expect(tools.find('.switch-copy').exists()).toBe(false)
+    expect(tools.get('[data-testid="config-allow-create-niuma"]').classes()).toContain('switch')
+    expect(tools.get('[data-testid="config-max-niuma"]').classes()).toContain('input')
+  })
+
+  it('removes every Boss UI entry for creating niuma', async () => {
+    const { wrapper } = await mountPage()
+    const team = wrapper.get('[data-testid="team-panel"]')
+    expect(team.find('[data-testid="niuma-create"]').exists()).toBe(false)
+    expect(team.text()).not.toContain('创建 niuma')
+    expect(team.find('[data-testid="team-empty"]').text()).toContain('niuma 由 leader 招聘')
+  })
+
+  it('keeps fixed prompt layers collapsible and closed by default, including the fallback body', async () => {
+    const { wrapper } = await mountPage({ configPrompt: '' })
+    for (const id of ['config-layer-common', 'config-layer-role', 'config-layer-hardrules']) {
+      const layer = wrapper.get(`[data-testid="${id}"]`)
+      expect(layer.element.tagName).toBe('DETAILS')
+      expect(layer.classes()).toContain('ui-collapse')
+      expect(layer.attributes('open')).toBeUndefined()
+      expect(layer.find('summary').exists()).toBe(true)
+    }
+    expect(wrapper.get('[data-testid="config-layer-common"]').text()).toContain('共同提示词正文')
+    expect(wrapper.get('[data-testid="config-layer-role"]').text()).toContain('Leader 预览角色提示词')
+    expect(wrapper.get('[data-testid="config-layer-hardrules"]').text()).toContain('硬规则正文')
+    const fallback = wrapper.get('[data-testid="config-persona-fallback-body"]')
+    expect(fallback.element.tagName).toBe('DETAILS')
+    expect(fallback.attributes('open')).toBeUndefined()
+    expect(fallback.text()).toContain('默认 Leader 人格回退正文')
+    ;(fallback.element as HTMLDetailsElement).open = true
+    expect(fallback.attributes('open')).toBeDefined()
   })
 
   it('keeps every editable basic field while moving helper copy into tooltips', async () => {
