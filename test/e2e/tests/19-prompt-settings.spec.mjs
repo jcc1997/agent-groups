@@ -66,7 +66,7 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(pd.platformIntro).toBe(pd.commonPrompt);
   expect(pd.collaborationWorkflow).toBe(pd.commonPrompt);
   expect(pd.commonPrompt).toContain('Niuma 找 Leader，Leader 找 CoS');
-  expect(pd.commonPrompt).toContain('只有 `room_say` 里说的话');
+  expect(pd.commonPrompt).toContain('别人只看得到你在 `room_say` 里说的话');
   expect(pd.commonPrompt).toContain('合并、发布、删除、花钱之前，先问上一级');
   expect(pd.commonPrompt).toContain('task-by-task status');
   expect(pd.commonPrompt).toContain('acceptance Rollup');
@@ -147,13 +147,11 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(leaderPreview.text).toContain('你对手上的 issue 负责');
   expect(leaderPreview.text).toContain('Frame 要等 CoS 说可以再派活');
   expect(layerOf(leaderPreview, 'skills')?.source).toBe('prompt');
+  // prompt-v10: new leaders default to the 3 Leader skills (sorted skillIds).
   expect([...(leaderPreview.skillIds || [])].sort()).toEqual([
-    'managing-up',
-    'platform-model',
-    'project-playbook',
-    'task-execution',
-    'task-framing',
-    'team-delivery',
+    'advance-issue',
+    'lead-niuma',
+    'write-frame',
   ]);
 
   const cos = await getCoSApi(hub);
@@ -176,7 +174,14 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(cosPreview.text).toContain('替 Boss 管所有项目');
   expect(cosPreview.text).toContain('第一次开工要等 Boss 说「开工」');
   expect(cosPreview.text).toContain('task-by-task status');
-  expect([...(cosPreview.skillIds || [])]).toEqual(['managing-up']);
+  // prompt-v10: the CoS singleton defaults to the 5 CoS skills (sorted skillIds).
+  expect([...(cosPreview.skillIds || [])]).toEqual([
+    'chat-requirements',
+    'kickoff-project',
+    'review-frame',
+    'show-boss-page',
+    'talk-to-leaders',
+  ]);
 
   // Fixed layers are always present even for the explicit no-persona baseline.
   const noneRes = await apiFetch(hub, '/api/v1/agents', {
