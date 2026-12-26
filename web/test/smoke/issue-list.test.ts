@@ -111,7 +111,7 @@ describe('issue data model and create API', () => {
     }
     expect(normalizeIssue({ id: 'iss_4', pendingRequest: {} }).pendingRequest).toEqual({})
 
-    // Legacy fields kept compatible.
+    // Legacy alias fields kept compatible; removed acceptance/constraints drop.
     const legacy = normalizeIssue({
       id: 'iss_5',
       status: 'open',
@@ -121,12 +121,13 @@ describe('issue data model and create API', () => {
       in_flight_task_ids: ['task_1'],
     })
     expect(legacy).toMatchObject({
-      acceptance: '旧验收',
-      constraints: '旧约束',
       ownerName: '旧负责人',
       inFlightTaskIds: ['task_1'],
       inFlightTaskCount: 1,
     })
+    if ('acceptance' in legacy || 'constraints' in legacy) {
+      throw new Error('normalizeIssue must not keep legacy acceptance/constraints fields')
+    }
   })
 
   it('createIssue POSTs only the chosen fields (omitEmpty), normalizes {issue}, and surfaces envelope errors', async () => {

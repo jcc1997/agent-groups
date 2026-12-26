@@ -136,7 +136,7 @@ func inPlaceholders(values []string) (string, []any) {
 }
 
 // messageColumns is shared by every message SELECT for scanMessage.
-const messageColumns = `id, room_id, thread_root_id, seq, author_id, author_kind, boss_authored, view_id, view_url, content, kind, data, mentions, reference, client_msg_id, created_at`
+const messageColumns = `id, room_id, thread_root_id, seq, author_id, author_kind, boss_authored, view_id, view_url, content, kind, data, mentions, client_msg_id, created_at`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -144,11 +144,11 @@ type scanner interface {
 
 func scanMessage(row scanner) (shared.Message, error) {
 	var m shared.Message
-	var threadRoot, reference, clientMsg, viewID, viewURL sql.NullString
+	var threadRoot, clientMsg, viewID, viewURL sql.NullString
 	var content, data, mentions string
 	var bossAuthored int
 	err := row.Scan(&m.ID, &m.RoomID, &threadRoot, &m.Seq, &m.AuthorID, &m.AuthorKind, &bossAuthored,
-		&viewID, &viewURL, &content, &m.Kind, &data, &mentions, &reference, &clientMsg, &m.CreatedAt)
+		&viewID, &viewURL, &content, &m.Kind, &data, &mentions, &clientMsg, &m.CreatedAt)
 	if err != nil {
 		return m, err
 	}
@@ -171,7 +171,6 @@ func scanMessage(row scanner) (shared.Message, error) {
 		m.Mentions = []byte("[]")
 	}
 	m.ThreadRootID = nullString(threadRoot)
-	m.Reference = nullString(reference)
 	m.ClientMsgID = nullString(clientMsg)
 	return m, nil
 }

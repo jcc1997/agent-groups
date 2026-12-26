@@ -30,8 +30,6 @@ const ISSUE: Issue = {
   projectId: 'proj-1',
   title: 'Alpha issue 实现',
   goal: 'alpha 目标',
-  acceptance: '验收',
-  constraints: '',
   status: 'open',
   acceptanceRound: 0,
 }

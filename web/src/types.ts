@@ -237,7 +237,6 @@ export interface Issue {
   leaderId?: string
   goal: string
   criteria: string
-  constraints: string
   tasks: Task[]
 }
 

@@ -62,28 +62,6 @@ func (c *conn) ListSites(ctx context.Context) ([]shared.Site, error) {
 	return out, rows.Err()
 }
 
-// ----- cards (derived) -----
-
-// AuthorMessagesByKinds returns card-kind messages authored by authorID, newest
-// first, for pending_cards derivation (CR-004: no persisted card state).
-func (c *conn) AuthorMessagesByKinds(ctx context.Context, authorID string, kinds []string, limit int) ([]shared.Message, error) {
-	if len(kinds) == 0 {
-		return nil, nil
-	}
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
-	ph, args := inPlaceholders(kinds)
-	args = append([]any{authorID}, args...)
-	args = append(args, limit)
-	rows, err := c.query(ctx,
-		`SELECT `+messageColumns+` FROM messages WHERE author_id = ? AND kind IN (`+ph+`) ORDER BY created_at DESC, seq DESC LIMIT ?`, args...)
-	if err != nil {
-		return nil, err
-	}
-	return scanMessages(rows)
-}
-
 // ----- audit (M7 delegated_by + source columns) -----
 
 func (c *conn) InsertAuditEntry(ctx context.Context, e shared.AuditEntry) error {

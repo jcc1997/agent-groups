@@ -40,10 +40,8 @@ CREATE TABLE issues (
   number          INTEGER NOT NULL DEFAULT 0,
   title           TEXT NOT NULL,
   goal            TEXT NOT NULL DEFAULT '',
-  acceptance      TEXT NOT NULL DEFAULT '',
-  constraints     TEXT NOT NULL DEFAULT '',
   owner_agent_id  TEXT NOT NULL,
-  status          TEXT NOT NULL DEFAULT 'draft',  -- draft|open|accepted|cancelled (legacy accepting|rejected|closed)
+  status          TEXT NOT NULL DEFAULT 'draft',  -- draft|open|accepted|cancelled
   acceptance_round INTEGER NOT NULL DEFAULT 0,
   priority        TEXT NOT NULL DEFAULT 'medium', -- high|medium|low
   track           TEXT NOT NULL DEFAULT '',
@@ -87,7 +85,7 @@ CREATE TABLE task_notes (
 -- ===== rooms: room / member / message / thread / cursor =====
 CREATE TABLE rooms (
   id             TEXT PRIMARY KEY,
-  kind           TEXT NOT NULL,                 -- boss|leader|office|meeting|acceptance
+  kind           TEXT NOT NULL,                 -- boss|leader|office
   title          TEXT NOT NULL DEFAULT '',
   issue_id       TEXT,
   status         TEXT NOT NULL DEFAULT 'open',  -- open|closing|closed
@@ -116,10 +114,9 @@ CREATE TABLE messages (
   view_id        TEXT NOT NULL DEFAULT '',      -- Boss 页面窗口 id（内部，不序列化）
   view_url       TEXT NOT NULL DEFAULT '',      -- Boss 发消息时所在 Hub 页面 URL（仅 Boss/CoS 可见）
   content        TEXT NOT NULL DEFAULT '[]',    -- JSON 数组：文字字符串或卡片对象（image/link/request/decision）
-  kind           TEXT NOT NULL DEFAULT 'text',  -- text|notice|approval_request|acceptance|decision
-  data           TEXT NOT NULL DEFAULT '{}',    -- JSON：卡片载荷（审批/裁决/验收证据）
+  kind           TEXT NOT NULL DEFAULT 'text',  -- text|notice
+  data           TEXT NOT NULL DEFAULT '{}',    -- JSON：卡片载荷（notice 等）
   mentions       TEXT NOT NULL DEFAULT '[]',    -- JSON
-  reference      TEXT,                          -- 引用：decision → 审批/验收卡消息 id
   client_msg_id  TEXT,                          -- 幂等键（room_say 批次第 i 条用 <clientRequestId>#<i>）
   created_at     TEXT NOT NULL,
   UNIQUE(room_id, seq),
@@ -127,8 +124,6 @@ CREATE TABLE messages (
 );
 CREATE INDEX idx_messages_room_seq ON messages(room_id, seq);
 CREATE INDEX idx_messages_thread ON messages(thread_root_id, seq);
-CREATE INDEX idx_messages_reference ON messages(reference);
-CREATE UNIQUE INDEX idx_messages_decision_ref ON messages(reference) WHERE kind = 'decision';
 
 -- PRD 4.4 content request/decision state: one final decision per request
 -- message (the PK makes concurrent approvals race-safe). The decision message
@@ -198,7 +193,7 @@ CREATE UNIQUE INDEX idx_deliveries_agent_seq ON deliveries(agent_id, seq);
 CREATE TABLE notices (
   id           TEXT PRIMARY KEY,
   agent_id     TEXT NOT NULL,
-  kind         TEXT NOT NULL,                    -- room.invited|room.mentioned|task.assigned|approval.request|approval.resolved…
+  kind         TEXT NOT NULL,                    -- delivery.failed|work.changed|agent.error
   payload      TEXT NOT NULL DEFAULT '{}',       -- JSON
   priority     INTEGER NOT NULL DEFAULT 0,
   status       TEXT NOT NULL DEFAULT 'pending',  -- pending|delivered
@@ -206,21 +201,6 @@ CREATE TABLE notices (
   delivered_at TEXT
 );
 CREATE INDEX idx_notices_agent ON notices(agent_id, status, priority, created_at);
-
-CREATE TABLE acceptances (
-  id              TEXT PRIMARY KEY,             -- = 验收卡消息 id（messages.id）
-  issue_id        TEXT NOT NULL,
-  leader_id       TEXT NOT NULL,
-  room_id         TEXT,
-  summary         TEXT NOT NULL DEFAULT '',
-  branch          TEXT NOT NULL DEFAULT '',
-  evidence        TEXT NOT NULL DEFAULT '[]',   -- JSON
-  round           INTEGER NOT NULL DEFAULT 1,
-  status          TEXT NOT NULL DEFAULT 'submitted', -- submitted|accepted|rejected
-  created_at      TEXT NOT NULL,
-  resolved_at     TEXT,
-  issue_ids       TEXT NOT NULL DEFAULT '[]'
-);
 
 -- ===== agents =====
 CREATE TABLE agents (
@@ -357,36 +337,6 @@ CREATE TABLE agent_sites (
 CREATE INDEX idx_agent_sites_room ON agent_sites(current_room_id);
 
 CREATE UNIQUE INDEX idx_rooms_boss_singleton ON rooms(kind) WHERE kind = 'boss';
-
--- ===== meetings =====
-CREATE TABLE meetings (
-  id             TEXT PRIMARY KEY,
-  room_id        TEXT UNIQUE,
-  title          TEXT NOT NULL,
-  agenda         TEXT NOT NULL DEFAULT '',
-  created_by     TEXT NOT NULL,
-  project_id     TEXT,
-  issue_id       TEXT,
-  status         TEXT NOT NULL DEFAULT 'requested',
-  created_at     TEXT NOT NULL,
-  confirmed_at   TEXT,
-  confirmed_by   TEXT,
-  closed_at      TEXT,
-  closed_by      TEXT,
-  minutes        TEXT NOT NULL DEFAULT '',
-  decisions      TEXT NOT NULL DEFAULT '[]',
-  unresolved     TEXT NOT NULL DEFAULT '[]'
-);
-CREATE INDEX idx_meetings_status ON meetings(status, created_at);
-
-CREATE TABLE meeting_participants (
-  meeting_id          TEXT NOT NULL REFERENCES meetings(id),
-  member_id           TEXT NOT NULL,
-  role                TEXT NOT NULL,
-  pre_meeting_site_id TEXT,
-  joined_at           TEXT NOT NULL,
-  PRIMARY KEY (meeting_id, member_id)
-);
 
 -- ===== persona templates =====
 CREATE TABLE persona_templates (

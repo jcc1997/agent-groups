@@ -25,7 +25,7 @@ func TestValidateSayBatchKindsAndLimits(t *testing.T) {
 		t.Fatalf("notice outside leader room: want FORBIDDEN, got %v", err)
 	}
 	// Removed legacy card/decision kinds are rejected as not allowed.
-	for _, kind := range []string{shared.MessageApprovalRequest, shared.MessageDecision, shared.MessageAcceptance, shared.MessageMeetingRequest} {
+	for _, kind := range []string{"approval_request", "decision", "acceptance", "meeting_request"} {
 		if err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: kind, Content: shared.TextContent("x"), Data: json.RawMessage(`{"action":"a","refMessageId":"m","decision":"approved"}`)}}}); err == nil || err.Code != shared.CodeBadArg {
 			t.Fatalf("legacy kind %s: want BAD_ARG, got %v", kind, err)
 		}

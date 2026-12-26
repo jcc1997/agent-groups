@@ -49,7 +49,7 @@ func TestIssueT2NumbersAndFieldsRoundTrip(t *testing.T) {
 		t.Fatalf("get a1: ok=%v err=%v", ok, err)
 	}
 	if a1.Number != 1 || a1.Status != shared.IssueDraft || a1.Priority != shared.IssuePriorityMedium ||
-		a1.Track != "" || a1.WaitingOnIssueID != "" || a1.Frame != "" || a1.ArchivedAt != "" {
+		a1.Track != "" || a1.WaitingOnIssueID != "" || a1.Frame != "" || a1.ArchivedAt != "" || a1.AcceptanceRound != 0 {
 		t.Fatalf("defaults = %+v", a1)
 	}
 	a2, _, _ := store.GetIssue(ctx, "iss_a2")
@@ -60,8 +60,8 @@ func TestIssueT2NumbersAndFieldsRoundTrip(t *testing.T) {
 
 	// All new fields round-trip through CreateIssue/UpdateIssue/ListIssues.
 	full := shared.Issue{
-		ID: "iss_a3", ProjectID: "proj-a", Number: 9, Title: "full", Goal: "goal",
-		OwnerAgentID: "leader-1", Status: shared.IssueOpen, Priority: shared.IssuePriorityHigh,
+		ID: "iss_a3", ProjectID: "proj-a", Number: 9, Title: "full", Goal: "goal text",
+		OwnerAgentID: "leader-1", Status: shared.IssueOpen, AcceptanceRound: 2, Priority: shared.IssuePriorityHigh,
 		Track: "研发", WaitingOnIssueID: "iss_a1", Frame: "frame text",
 		ArchivedAt: now, CreatedAt: now, UpdatedAt: now,
 	}
@@ -70,10 +70,13 @@ func TestIssueT2NumbersAndFieldsRoundTrip(t *testing.T) {
 	}
 	got, ok, err := store.GetIssue(ctx, "iss_a3")
 	if err != nil || !ok || got.Number != 9 || got.Priority != shared.IssuePriorityHigh || got.Track != "研发" ||
+		got.Goal != "goal text" || got.AcceptanceRound != 2 ||
 		got.WaitingOnIssueID != "iss_a1" || got.Frame != "frame text" || got.ArchivedAt != now || got.OwnerAgentID != "leader-1" {
 		t.Fatalf("full roundtrip = %+v ok=%v err=%v", got, ok, err)
 	}
 	got.Frame = "frame 2"
+	got.Goal = "goal 2"
+	got.AcceptanceRound = 3
 	got.Priority = shared.IssuePriorityLow
 	got.WaitingOnIssueID = ""
 	got.ArchivedAt = ""
@@ -81,7 +84,8 @@ func TestIssueT2NumbersAndFieldsRoundTrip(t *testing.T) {
 		t.Fatalf("update full: %v", err)
 	}
 	after, _, _ := store.GetIssue(ctx, "iss_a3")
-	if after.Frame != "frame 2" || after.Priority != shared.IssuePriorityLow || after.WaitingOnIssueID != "" || after.ArchivedAt != "" {
+	if after.Frame != "frame 2" || after.Goal != "goal 2" || after.AcceptanceRound != 3 ||
+		after.Priority != shared.IssuePriorityLow || after.WaitingOnIssueID != "" || after.ArchivedAt != "" {
 		t.Fatalf("updated full = %+v", after)
 	}
 	// Next auto number continues from max number in this project only.

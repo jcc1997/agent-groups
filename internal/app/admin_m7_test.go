@@ -94,7 +94,7 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	}
 	leaderUpdated, _ := json.Marshal(map[string]any{
 		"roomId":  roomA,
-		"message": map[string]any{"id": "m3", "roomId": roomA, "kind": "approval_request"},
+		"message": map[string]any{"id": "m3", "roomId": roomA, "kind": "notice"},
 	})
 	if !e.app.BossEventVisible("message.updated", leaderUpdated) {
 		t.Fatalf("leader room message.updated hidden from boss SSE")

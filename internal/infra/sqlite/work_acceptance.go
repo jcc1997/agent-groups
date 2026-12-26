@@ -100,12 +100,12 @@ func (c *conn) UpdateProjectPlaybook(ctx context.Context, projectID, content, up
 
 // ----- issues -----
 
-const issueColumns = `id, project_id, number, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, priority, track, waiting_on_issue_id, frame, created_at, updated_at, closed_at, archived_at`
+const issueColumns = `id, project_id, number, title, goal, owner_agent_id, status, acceptance_round, priority, track, waiting_on_issue_id, frame, created_at, updated_at, closed_at, archived_at`
 
 func scanIssue(row scanner) (shared.Issue, error) {
 	var r shared.Issue
 	var closedAt, archivedAt sql.NullString
-	err := row.Scan(&r.ID, &r.ProjectID, &r.Number, &r.Title, &r.Goal, &r.Acceptance, &r.Constraints, &r.OwnerAgentID,
+	err := row.Scan(&r.ID, &r.ProjectID, &r.Number, &r.Title, &r.Goal, &r.OwnerAgentID,
 		&r.Status, &r.AcceptanceRound, &r.Priority, &r.Track, &r.WaitingOnIssueID, &r.Frame,
 		&r.CreatedAt, &r.UpdatedAt, &closedAt, &archivedAt)
 	if err != nil {
@@ -125,9 +125,9 @@ func (c *conn) CreateIssue(ctx context.Context, r shared.Issue) error {
 	}
 	if r.Number > 0 {
 		_, err := c.exec(ctx,
-			`INSERT INTO issues (id, project_id, number, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, priority, track, waiting_on_issue_id, frame, created_at, updated_at, closed_at, archived_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			r.ID, r.ProjectID, r.Number, r.Title, r.Goal, r.Acceptance, r.Constraints, r.OwnerAgentID,
+			`INSERT INTO issues (id, project_id, number, title, goal, owner_agent_id, status, acceptance_round, priority, track, waiting_on_issue_id, frame, created_at, updated_at, closed_at, archived_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.ID, r.ProjectID, r.Number, r.Title, r.Goal, r.OwnerAgentID,
 			r.Status, r.AcceptanceRound, r.Priority, r.Track, r.WaitingOnIssueID, r.Frame,
 			r.CreatedAt, r.UpdatedAt, nullable(r.ClosedAt), nullable(r.ArchivedAt))
 		return err
@@ -136,10 +136,10 @@ func (c *conn) CreateIssue(ctx context.Context, r shared.Issue) error {
 	// the same write statement (paired with the UNIQUE(project_id, number)
 	// index) so concurrent creates never share a number.
 	_, err := c.exec(ctx,
-		`INSERT INTO issues (id, project_id, number, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, priority, track, waiting_on_issue_id, frame, created_at, updated_at, closed_at, archived_at)
-		 SELECT ?, ?, COALESCE(MAX(number), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		`INSERT INTO issues (id, project_id, number, title, goal, owner_agent_id, status, acceptance_round, priority, track, waiting_on_issue_id, frame, created_at, updated_at, closed_at, archived_at)
+		 SELECT ?, ?, COALESCE(MAX(number), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		   FROM issues WHERE project_id = ?`,
-		r.ID, r.ProjectID, r.Title, r.Goal, r.Acceptance, r.Constraints, r.OwnerAgentID,
+		r.ID, r.ProjectID, r.Title, r.Goal, r.OwnerAgentID,
 		r.Status, r.AcceptanceRound, r.Priority, r.Track, r.WaitingOnIssueID, r.Frame,
 		r.CreatedAt, r.UpdatedAt, nullable(r.ClosedAt), nullable(r.ArchivedAt), r.ProjectID)
 	return err
@@ -175,8 +175,8 @@ func (c *conn) ListIssues(ctx context.Context, projectID string) ([]shared.Issue
 
 func (c *conn) UpdateIssue(ctx context.Context, r shared.Issue) error {
 	_, err := c.exec(ctx,
-		`UPDATE issues SET title = ?, goal = ?, acceptance = ?, constraints = ?, owner_agent_id = ?, status = ?, acceptance_round = ?, priority = ?, track = ?, waiting_on_issue_id = ?, frame = ?, updated_at = ?, closed_at = ?, archived_at = ? WHERE id = ?`,
-		r.Title, r.Goal, r.Acceptance, r.Constraints, r.OwnerAgentID, r.Status, r.AcceptanceRound,
+		`UPDATE issues SET title = ?, goal = ?, owner_agent_id = ?, status = ?, acceptance_round = ?, priority = ?, track = ?, waiting_on_issue_id = ?, frame = ?, updated_at = ?, closed_at = ?, archived_at = ? WHERE id = ?`,
+		r.Title, r.Goal, r.OwnerAgentID, r.Status, r.AcceptanceRound,
 		r.Priority, r.Track, r.WaitingOnIssueID, r.Frame, r.UpdatedAt, nullable(r.ClosedAt), nullable(r.ArchivedAt), r.ID)
 	return err
 }

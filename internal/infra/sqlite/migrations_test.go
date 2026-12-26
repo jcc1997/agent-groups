@@ -33,23 +33,23 @@ func TestOpenFreshIsVersion100(t *testing.T) {
 		t.Fatalf("BaseVersion=%d LatestVersion=%d, want 100/100", BaseVersion, LatestVersion)
 	}
 
-	// 29 regular tables + kb_fts (virtual); exclude FTS shadow tables.
+	// 27 regular tables + kb_fts (virtual); exclude FTS shadow tables.
 	var count int
 	err = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'kb_fts_%'`).Scan(&count)
 	if err != nil {
 		t.Fatalf("count tables: %v", err)
 	}
-	if count != 31 {
-		t.Fatalf("table count = %d, want 31 (30 regular + kb_fts)", count)
+	if count != 28 {
+		t.Fatalf("table count = %d, want 28 (27 regular + kb_fts)", count)
 	}
 
-	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "acceptances", "agents", "agent_configs", "agent_config_audits", "agent_error_events", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "meeting_participants", "meetings", "persona_templates", "image_pool"} {
+	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "agents", "agent_configs", "agent_config_audits", "agent_error_events", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "persona_templates", "image_pool"} {
 		var found string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = ?`, name).Scan(&found); err != nil {
 			t.Fatalf("table %q missing: %v", name, err)
 		}
 	}
-	for _, dropped := range []string{"todos", "boss_memories", "subscriptions", "containers", "images", "container_execs"} {
+	for _, dropped := range []string{"todos", "boss_memories", "subscriptions", "containers", "images", "container_execs", "acceptances", "meetings", "meeting_participants"} {
 		var name string
 		err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = ?`, dropped).Scan(&name)
 		if err == nil {
@@ -91,21 +91,6 @@ func TestSchemaColumnsAndIndexes(t *testing.T) {
 			t.Fatalf("agent_sites missing column %q", c)
 		}
 	}
-	participants := columns("meeting_participants")
-	for _, c := range []string{"meeting_id", "member_id", "role", "pre_meeting_site_id", "joined_at"} {
-		if !participants[c] {
-			t.Fatalf("meeting_participants missing column %q", c)
-		}
-	}
-	meetings := columns("meetings")
-	for _, c := range []string{"id", "room_id", "title", "agenda", "created_by", "project_id", "issue_id", "status", "created_at", "confirmed_at", "confirmed_by", "closed_at", "closed_by", "minutes", "decisions", "unresolved"} {
-		if !meetings[c] {
-			t.Fatalf("meetings missing column %q", c)
-		}
-	}
-	if meetings["leader_id"] {
-		t.Fatalf("meetings.leader_id should not exist")
-	}
 	audit := columns("audit_log")
 	for _, c := range []string{"delegated_by", "source_room_id", "source_message_id"} {
 		if !audit[c] {
@@ -113,9 +98,29 @@ func TestSchemaColumnsAndIndexes(t *testing.T) {
 		}
 	}
 	issues := columns("issues")
-	for _, c := range []string{"number", "priority", "track", "waiting_on_issue_id", "frame", "archived_at"} {
+	for _, c := range []string{"number", "goal", "status", "acceptance_round", "priority", "track", "waiting_on_issue_id", "frame", "archived_at"} {
 		if !issues[c] {
 			t.Fatalf("issues missing column %q", c)
+		}
+	}
+	for _, legacy := range []string{"acceptance", "constraints"} {
+		if issues[legacy] {
+			t.Fatalf("issues.%s should be gone", legacy)
+		}
+	}
+	messages := columns("messages")
+	for _, c := range []string{"id", "room_id", "thread_root_id", "seq", "author_id", "author_kind", "boss_authored", "view_id", "view_url", "content", "kind", "data", "mentions", "client_msg_id", "created_at"} {
+		if !messages[c] {
+			t.Fatalf("messages missing column %q", c)
+		}
+	}
+	if messages["reference"] {
+		t.Fatalf("messages.reference should be gone")
+	}
+	decisions := columns("request_decisions")
+	for _, c := range []string{"request_message_id", "decision_message_id", "status", "approve", "decided_by_id", "decided_by_name", "decided_by_role", "decided_by_is_boss", "decided_at", "reason", "result_label", "result_ref_id", "result_url", "updated_at"} {
+		if !decisions[c] {
+			t.Fatalf("request_decisions missing column %q", c)
 		}
 	}
 	projects := columns("projects")
@@ -140,10 +145,6 @@ func TestSchemaColumnsAndIndexes(t *testing.T) {
 			t.Fatalf("deliveries missing column %q", c)
 		}
 	}
-	acceptances := columns("acceptances")
-	if !acceptances["issue_ids"] {
-		t.Fatalf("acceptances missing column issue_ids")
-	}
 	// persona_templates.
 	personas := columns("persona_templates")
 	for _, c := range []string{"id", "name", "description", "body", "role", "builtin", "enabled", "sort_order", "created_by", "created_by_kind", "created_at", "updated_at"} {
@@ -158,10 +159,20 @@ func TestSchemaColumnsAndIndexes(t *testing.T) {
 		}
 	}
 
-	for _, idx := range []string{"idx_agent_sites_room", "idx_rooms_boss_singleton", "idx_agents_singleton_cos", "idx_meetings_status", "idx_messages_decision_ref", "idx_deliveries_agent_seq", "idx_persona_templates_role", "idx_image_pool_room"} {
+	for _, idx := range []string{"idx_agent_sites_room", "idx_rooms_boss_singleton", "idx_agents_singleton_cos", "idx_messages_room_seq", "idx_messages_thread", "idx_request_decisions_message", "idx_deliveries_agent_seq", "idx_persona_templates_role", "idx_image_pool_room"} {
 		var name string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, idx).Scan(&name); err != nil {
 			t.Fatalf("index %q missing: %v", idx, err)
+		}
+	}
+	for _, droppedIdx := range []string{"idx_messages_reference", "idx_messages_decision_ref", "idx_meetings_status"} {
+		var name string
+		err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, droppedIdx).Scan(&name)
+		if err == nil {
+			t.Fatalf("legacy index %q should be gone", droppedIdx)
+		}
+		if err != sql.ErrNoRows {
+			t.Fatalf("lookup dropped index %q: %v", droppedIdx, err)
 		}
 	}
 }

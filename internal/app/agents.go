@@ -621,7 +621,7 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 				return err
 			}
 			// Keep every room membership row in sync (the cos is a member
-			// of many rooms: boss room, leader rooms, acceptance rooms).
+			// of many rooms: boss room, leader rooms, team office rooms).
 			if memberRooms, rerr := q.ListRoomsByAgent(ctx, agentID); rerr == nil {
 				for _, room := range memberRooms {
 					if err := q.UpdateRoomMemberDisplayName(ctx, room.ID, agentID, newName); err != nil {

@@ -97,10 +97,7 @@ type Queries interface {
 	DeleteSite(ctx context.Context, agentID string) error
 	ListSites(ctx context.Context) ([]shared.Site, error)
 
-	// ----- cards (derived) / notices / deliveries -----
-	// AuthorMessagesByKinds returns card-kind messages authored by agentID
-	// (newest first) for pending_cards derivation.
-	AuthorMessagesByKinds(ctx context.Context, authorID string, kinds []string, limit int) ([]shared.Message, error)
+	// ----- notices / deliveries -----
 	InsertNotice(ctx context.Context, n shared.Notice) error
 	ListNotices(ctx context.Context, agentID, status string, limit int) ([]shared.Notice, error)
 	PendingNotices(ctx context.Context, agentID string) ([]shared.Notice, error)

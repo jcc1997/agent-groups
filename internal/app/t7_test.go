@@ -486,8 +486,9 @@ func TestT7RoomSayAndBossHTTPRejectForgedInterruptData(t *testing.T) {
 			Data: json.RawMessage(`{"interrupt":true}`),
 		}},
 		{"decision", leaderRoom, shared.BossMessageInput{
-			Kind: shared.MessageDecision,
-			Data: json.RawMessage(`{"refMessageId":"msg_x","decision":"approved","interrupt":true}`),
+			Kind:    shared.MessageText,
+			Content: shared.Content{shared.DecisionPart(shared.DecisionContent{Request: "msg_x", Approve: true})},
+			Data:    json.RawMessage(`{"interrupt":true}`),
 		}},
 	} {
 		before, _ := e.store.LatestSeq(e.ctx, tc.room, "")
