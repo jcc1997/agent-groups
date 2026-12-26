@@ -34,18 +34,22 @@
   .composer-send:disabled { background: var(--hair-strong); color: var(--sheet); cursor: default; }
 }
 
-/* Codex-like composer: the input occupies its own zone above a bottom
-   toolbar row (+ on the left, circular send on the right). Text never runs
-   under the buttons: it grows to max-height and scrolls inside the editor. */
+/* Adaptive Codex-like composer (feedback 110/111/133): a compact single row
+   (+ | text | send) while the content fits one line; once the text needs to
+   wrap it switches to the two-row layout (text above; + on the left, send on
+   the right below). Text never runs under the buttons: it grows to max-height
+   and scrolls inside the editor. */
 .composer-input-row {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-1);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "attach editor send";
+  align-items: center;
+  column-gap: var(--space-1);
   min-width: 0;
   width: 100%;
 }
 .composer-editor {
+  grid-area: editor;
   display: block;
   width: 100%;
   min-width: 0;
@@ -67,14 +71,10 @@
   pointer-events: none;
 }
 .composer-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-1);
-  width: 100%;
-  min-width: 0;
+  display: contents;
 }
 .composer-attach {
+  grid-area: attach;
   flex: 0 0 auto;
   width: 30px;
   height: 30px;
@@ -86,7 +86,23 @@
   color: var(--muted);
 }
 .composer-attach:hover { background: var(--sheet-2); color: var(--ink); }
-.composer-send { margin-left: auto; }
+.composer-send { grid-area: send; margin-left: 0; }
+/* Multiline: the text gets its own zone above a bottom toolbar row. */
+.composer--multiline .composer-input-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+}
+.composer--multiline .composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  width: 100%;
+  min-width: 0;
+}
+.composer--multiline .composer-send { margin-left: auto; }
 /* Attachments stack above the input area, never beside it. */
 .composer-attachments {
   display: flex;

@@ -162,13 +162,14 @@ test('P1 F12 redirect: Boss redirects on the issue page while CoS/Leader are wor
     await expect(page.getByTestId('issue-frame')).toContainText('Frame：断网也能记账', { timeout: 15_000 });
     await expect(page.getByTestId('issue-frame')).toContainText('飞行模式下记三笔账');
 
-    // CoS Chat carries the current page as context (正在看：<issue title>).
+    // CoS Chat carries the current page as context in the sent payload, but
+    // feedback 134 removed the 「正在看」 composer chip.
     await page.getByTestId('cos-chat-toggle').click();
     await expect(cosChat).toBeVisible({ timeout: 10_000 });
-    await expect(cosChat.locator('[data-testid="cos-chat-context-chip"]')).toBeVisible({ timeout: 10_000 });
-    await expect(cosChat.locator('[data-testid="cos-chat-context-label"]')).toContainText(ISSUE_TITLE, {
-      timeout: 10_000,
-    });
+    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: 10_000 });
+    await expect(cosChat.locator('[data-testid="cos-chat-context-chip"]')).toHaveCount(0);
+    await expect(cosChat.locator('[data-testid="cos-chat-context-label"]')).toHaveCount(0);
+    await expect(cosChat.locator('[data-testid="chat-composer"]')).toBeVisible();
 
     /* -------- Boss says 「这个先别做了」 from the issue page -------------- */
     const cosComposer = cosChat.locator('[data-testid="chat-composer"]');

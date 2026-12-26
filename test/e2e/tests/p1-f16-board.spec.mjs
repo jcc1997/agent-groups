@@ -108,29 +108,32 @@ async function startBossEdit(page, id, text) {
   return node;
 }
 
-// Feedback 128: CoS Chat is a centred floating window on every page (no
-// right-side dock), so collapse it while the Boss works on the whiteboard;
-// clicking a board node or quoting keeps it collapsed until reopened.
+// Feedback 137: clicking outside an empty composer hides the whole window;
+// with a draft it collapses to the compact bar. Either way the dialog stops
+// covering the whiteboard while Boss works on it.
 async function collapseCosChat(page) {
   const chat = page.locator('[data-testid="cos-chat"]');
   if ((await chat.getAttribute('data-cos-chat-state')) === 'open') {
     await page.evaluate(() => {
       document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     });
-    await expect(chat).toHaveAttribute('data-cos-chat-state', 'collapsed', { timeout: 5_000 });
   }
+  await expect(chat).not.toHaveAttribute('data-cos-chat-state', 'open', { timeout: 5_000 });
 }
 
 async function quoteNodeToChat(page, id) {
   await collapseCosChat(page);
   await hoverNode(page, id);
   await page.locator('[data-testid="board-node-quote"]').click();
-  // Clicking a board control outside the floating window collapses the chat
-  // (feedback 039); the quote waits in the inbox until Boss re-expands the
-  // compact bar.
+  // Clicking a board control outside the floating window collapses/hides it
+  // (feedback 039/137); the quote waits in the inbox until Boss reopens the
+  // chat from the compact bar or the topbar toggle.
   const chat = page.locator('[data-testid="cos-chat"]');
-  if ((await chat.getAttribute('data-cos-chat-state')) === 'collapsed') {
+  const state = await chat.getAttribute('data-cos-chat-state');
+  if (state === 'collapsed') {
     await chat.locator('[data-testid="chat-composer"]').click();
+  } else if (state !== 'open') {
+    await page.getByTestId('cos-status-toggle').click();
   }
   await expect(chat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: 5_000 });
 }
