@@ -1,0 +1,848 @@
+import { nextTick } from 'vue'
+import { flushPromises } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../src/api/client'
+import { createIssue, normalizeIssue } from '../../src/api/projects'
+import type { Issue } from '../../src/api/types'
+import { formatDateTime } from '../../src/lib/format'
+import { useEventsStore } from '../../src/stores/events'
+import { useProjectsStore } from '../../src/stores/projects'
+import { useUiStore } from '../../src/stores/ui'
+import {
+  agent,
+  createProjectHub,
+  flushSse,
+  issue,
+  jsonResponse,
+  mountProjectPage,
+  project,
+} from './projectTestUtils'
+
+const TRACK_PLAYBOOK = `# Playbook
+
+## Track
+- 前端：负责页面
+- 后端：负责服务
+`
+
+function rowIds(wrapper: Awaited<ReturnType<typeof mountProjectPage>>['wrapper']): string[] {
+  return wrapper
+    .findAll('[data-testid="issue-row"]')
+    .map((node) => node.attributes('data-issue-id') ?? '')
+}
+
+function rowById(
+  wrapper: Awaited<ReturnType<typeof mountProjectPage>>['wrapper'],
+  id: string,
+) {
+  return wrapper.get(`[data-testid="issue-row"][data-issue-id="${id}"]`)
+}
+
+describe('issue data model and create API', () => {
+  it('normalizes number, priority, track, frame, task counts, archive, pendingRequest and defaults', () => {
+    const normalized = normalizeIssue({
+      id: 'iss_1',
+      project_id: 'proj-1',
+      number: '7',
+      title: '带全部新字段的 issue',
+      goal: '目标',
+      frame: 'Frame 内容',
+      priority: 'HIGH',
+      track: '前端',
+      waiting_on_issue_id: 'iss_0',
+      task_total: 3,
+      task_done: 1,
+      archived_at: '2026-12-26T00:00:00Z',
+      owner_agent_id: 'leader-a',
+      status: 'accepting',
+      pending_request: {
+        message_id: 'm1',
+        room_id: 'r1',
+        author_id: 'cos-agent',
+        author_name: 'CoS',
+        kind: 'acceptance',
+        body: '请批准',
+        created_at: '2026-12-26T01:00:00Z',
+        url: '/rooms/r1/m1',
+      },
+    })
+    expect(normalized).toMatchObject({
+      id: 'iss_1',
+      projectId: 'proj-1',
+      number: 7,
+      title: '带全部新字段的 issue',
+      frame: 'Frame 内容',
+      priority: 'high',
+      track: '前端',
+      waitingOnIssueId: 'iss_0',
+      taskTotal: 3,
+      taskDone: 1,
+      archivedAt: '2026-12-26T00:00:00Z',
+      ownerAgentId: 'leader-a',
+      status: 'accepting',
+    })
+    expect(normalized.pendingRequest).toMatchObject({
+      messageId: 'm1',
+      roomId: 'r1',
+      authorId: 'cos-agent',
+      authorName: 'CoS',
+      kind: 'acceptance',
+      body: '请批准',
+      createdAt: '2026-12-26T01:00:00Z',
+      url: '/rooms/r1/m1',
+    })
+
+    const minimal = normalizeIssue({ id: 'iss_2', status: 'draft' })
+    expect(minimal).toMatchObject({
+      number: 0,
+      priority: '',
+      taskTotal: 0,
+      taskDone: 0,
+      frame: '',
+      ownerStatus: 'none',
+    })
+    expect(minimal.pendingRequest).toBeUndefined()
+    expect(minimal.track).toBeUndefined()
+    expect(minimal.waitingOnIssueId).toBeUndefined()
+    expect(minimal.archivedAt).toBeUndefined()
+
+    for (const bad of [null, 'text', 42, ['x']]) {
+      expect(normalizeIssue({ id: 'iss_3', pendingRequest: bad }).pendingRequest).toBeUndefined()
+    }
+    expect(normalizeIssue({ id: 'iss_4', pendingRequest: {} }).pendingRequest).toEqual({})
+
+    // Legacy fields kept compatible.
+    const legacy = normalizeIssue({
+      id: 'iss_5',
+      status: 'open',
+      acceptance: '旧验收',
+      constraints: '旧约束',
+      owner_name: '旧负责人',
+      in_flight_task_ids: ['task_1'],
+    })
+    expect(legacy).toMatchObject({
+      acceptance: '旧验收',
+      constraints: '旧约束',
+      ownerName: '旧负责人',
+      inFlightTaskIds: ['task_1'],
+      inFlightTaskCount: 1,
+    })
+  })
+
+  it('createIssue POSTs only the chosen fields (omitEmpty), normalizes {issue}, and surfaces envelope errors', async () => {
+    const requests: { url: string; method?: string; body: unknown }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/api/v1/projects/proj-1/issues') && init?.method === 'POST') {
+          const parsedBody = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
+          requests.push({
+            url,
+            method: init.method,
+            body: parsedBody,
+          })
+          if (parsedBody.track === '不存在') {
+            return jsonResponse(400, {
+              ok: false,
+              error: { code: 'BAD_ARG', message: 'track 不在 Playbook 中' },
+            })
+          }
+          return jsonResponse(200, {
+            ok: true,
+            data: {
+              issue: {
+                id: 'iss_new',
+                project_id: 'proj-1',
+                number: 9,
+                title: '新 issue',
+                goal: '目标',
+                priority: 'high',
+                track: '前端',
+                status: 'draft',
+                task_total: 2,
+                task_done: 0,
+                pending_request: { message_id: 'm1', body: '待批' },
+              },
+            },
+          })
+        }
+        return jsonResponse(400, {
+          ok: false,
+          error: { code: 'BAD_ARG', message: 'track 不在 Playbook 中' },
+        })
+      }),
+    )
+
+    const created = await createIssue('proj-1', {
+      title: '  新 issue  ',
+      goal: '  目标  ',
+      track: ' 前端 ',
+      priority: 'high',
+      ownerAgentId: '',
+      waitingOnIssueId: undefined,
+    })
+    expect(requests[0]).toEqual({
+      url: '/api/v1/projects/proj-1/issues',
+      method: 'POST',
+      body: { title: '新 issue', goal: '目标', track: '前端', priority: 'high' },
+    })
+    expect(requests[0]!.body).not.toHaveProperty('importance')
+    expect(requests[0]!.body).not.toHaveProperty('frame')
+    expect(requests[0]!.body).not.toHaveProperty('ownerAgentId')
+    expect(requests[0]!.body).not.toHaveProperty('waitingOnIssueId')
+    expect(created).toMatchObject({
+      id: 'iss_new',
+      projectId: 'proj-1',
+      number: 9,
+      priority: 'high',
+      track: '前端',
+      taskTotal: 2,
+      taskDone: 0,
+      status: 'draft',
+    })
+    expect(created.pendingRequest).toMatchObject({ messageId: 'm1', body: '待批' })
+
+    await expect(createIssue('proj-1', { title: '坏 track', track: '不存在' })).rejects.toMatchObject({
+      name: 'ApiError',
+      message: 'track 不在 Playbook 中',
+    })
+    await expect(createIssue('proj-1', { title: '坏 track', track: '不存在' })).rejects.toBeInstanceOf(
+      ApiError,
+    )
+  })
+})
+
+describe('issue list rendering', () => {
+  it('renders aligned columns, labels, leader avatar, tasks, priority, long-title tooltip and row navigation', async () => {
+    const longTitle = '这是一个特别长的 issue 标题'.repeat(8)
+    const projectOne = project({ id: 'proj-1', name: '项目一', playbook: TRACK_PLAYBOOK })
+    const issues: Issue[] = [
+      issue('iss-open', 'open', '普通进行中', {
+        projectId: 'proj-1',
+        number: 2,
+        priority: 'low',
+        track: '后端',
+        updatedAt: '2026-12-26T01:00:00Z',
+      }),
+      issue('iss-pending', 'draft', '待批 issue', {
+        projectId: 'proj-1',
+        number: 1,
+        priority: 'high',
+        track: '前端',
+        ownerAgentId: 'leader-a',
+        taskTotal: 3,
+        taskDone: 1,
+        updatedAt: '2026-12-25T01:00:00Z',
+        pendingRequest: {
+          messageId: 'm1',
+          roomId: 'r1',
+          authorId: 'cos',
+          authorName: 'CoS',
+          kind: 'acceptance',
+          body: '请批准',
+          createdAt: '2026-12-25T00:30:00Z',
+        },
+      }),
+      issue('iss-long', 'accepted', longTitle, {
+        projectId: 'proj-1',
+        number: 3,
+        priority: 'medium',
+        track: '前端',
+        ownerAgentId: 'leader-b',
+        taskTotal: 2,
+        taskDone: 2,
+        updatedAt: '2026-12-26T03:00:00Z',
+      }),
+      issue('iss-cancel', 'cancelled', '取消的', {
+        projectId: 'proj-1',
+        number: 4,
+        priority: '',
+        updatedAt: '2026-12-20T01:00:00Z',
+      }),
+    ]
+    const hub = createProjectHub({
+      projects: [projectOne],
+      issues: { 'proj-1': issues },
+      agents: [
+        agent({ id: 'leader-a', name: 'Leader Alpha' }),
+        agent({ id: 'leader-b', name: 'Leader Beta' }),
+      ],
+    })
+    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues?status=all', hub)
+
+    const headers = wrapper.get('[data-testid="issue-list-head"]').findAll('span').map((node) => node.text())
+    expect(headers).toEqual(['#', '标题', '状态', '负责 Leader', '任务', '优先级', '最近动静'])
+
+    // Pending first; remaining sorted by updatedAt desc.
+    expect(rowIds(wrapper)).toEqual(['iss-pending', 'iss-long', 'iss-open', 'iss-cancel'])
+
+    const pendingRow = rowById(wrapper, 'iss-pending')
+    expect(pendingRow.get('[data-testid="issue-row-number"]').text()).toBe('#1')
+    expect(pendingRow.get('[data-testid="issue-row-title"]').text()).toBe('待批 issue')
+    expect(pendingRow.get('[data-testid="issue-row-status-label"]').text()).toBe('待处理')
+    expect(pendingRow.get('[data-testid="issue-row-pending"]').text()).toBe('等 CoS 批')
+    expect(pendingRow.get('[data-testid="issue-row-leader"]').text()).toContain('Leader Alpha')
+    expect(pendingRow.get('[data-testid="issue-row-leader"] .ui-avatar').attributes('title')).toBe('Leader Alpha')
+    expect(pendingRow.get('[data-testid="issue-row-tasks"]').text()).toBe('1/3')
+    expect(pendingRow.get('[data-testid="issue-row-priority"]').text()).toBe('高')
+    expect(pendingRow.get('[data-testid="issue-row-priority"]').classes()).toContain('issue-priority--high')
+    expect(pendingRow.get('[data-testid="issue-row-updated"]').text()).toBe(
+      formatDateTime('2026-12-25T01:00:00Z'),
+    )
+
+    const longRow = rowById(wrapper, 'iss-long')
+    expect(longRow.get('[data-testid="issue-row-title"]').attributes('title')).toBe(longTitle)
+    expect(longRow.get('[data-testid="issue-row-status-label"]').text()).toBe('完成')
+    expect(longRow.get('[data-testid="issue-row-priority"]').text()).toBe('中')
+    expect(longRow.get('[data-testid="issue-row-leader"]').text()).toContain('Leader Beta')
+    expect(longRow.get('[data-testid="issue-row-leader"] .ui-avatar').exists()).toBe(true)
+
+    const openRow = rowById(wrapper, 'iss-open')
+    expect(openRow.get('[data-testid="issue-row-status-label"]').text()).toBe('进行中')
+    expect(openRow.get('[data-testid="issue-row-tasks"]').text()).toBe('0/0')
+    expect(openRow.get('[data-testid="issue-row-priority"]').text()).toBe('低')
+    expect(openRow.get('[data-testid="issue-row-leader"]').text()).toContain('未指派')
+    expect(openRow.find('[data-testid="issue-row-leader"] .ui-avatar').exists()).toBe(false)
+    expect(openRow.find('[data-testid="issue-row-pending"]').exists()).toBe(false)
+
+    const cancelRow = rowById(wrapper, 'iss-cancel')
+    expect(cancelRow.get('[data-testid="issue-row-status-label"]').text()).toBe('取消')
+    expect(cancelRow.get('[data-testid="issue-row-priority"]').text()).toBe('—')
+    expect(cancelRow.get('[data-testid="issue-row-number"]').text()).toBe('#4')
+
+    // Row is a single button with no nested interactive children; clicking navigates to detail.
+    const clickable = rowById(wrapper, 'iss-open')
+    expect(clickable.element.tagName).toBe('BUTTON')
+    expect(clickable.findAll('button, a').length).toBe(0)
+    await clickable.trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues/iss-open')
+  })
+
+  it('keeps archived rows hidden by default and marks them when status=archived or all', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '归档筛选', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss-open', 'open', '进行中', { projectId: 'proj-1', number: 1, updatedAt: '2026-12-26T02:00:00Z' }),
+          issue('iss-arch', 'open', '归档 issue', {
+            projectId: 'proj-1',
+            number: 2,
+            archivedAt: '2026-12-25T02:00:00Z',
+            updatedAt: '2026-12-25T01:00:00Z',
+          }),
+        ],
+      },
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+    expect(rowIds(wrapper)).toEqual(['iss-open'])
+    expect(wrapper.find('[data-testid="issue-row-archived"]').exists()).toBe(false)
+
+    const archived = await mountProjectPage('/projects/proj-1/issues?status=archived', createProjectHub({
+      projects: [project({ id: 'proj-1', name: '归档筛选', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss-open', 'open', '进行中', { projectId: 'proj-1', number: 1, updatedAt: '2026-12-26T02:00:00Z' }),
+          issue('iss-arch', 'open', '归档 issue', {
+            projectId: 'proj-1',
+            number: 2,
+            archivedAt: '2026-12-25T02:00:00Z',
+            updatedAt: '2026-12-25T01:00:00Z',
+          }),
+        ],
+      },
+    }))
+    expect(rowIds(archived.wrapper)).toEqual(['iss-arch'])
+    expect(archived.wrapper.get('[data-testid="issue-row-archived"]').text()).toBe('已归档')
+  })
+})
+
+describe('issue list empty states and create dialog', () => {
+  it('shows the no-issue prompt with 跟 CoS 说说你想做什么 and opens the create dialog', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '空项目', playbook: TRACK_PLAYBOOK })],
+      issues: {},
+      agents: [],
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+    const empty = wrapper.get('[data-testid="issues-empty"]')
+    expect(empty.text()).toContain('跟 CoS 说说你想做什么')
+    expect(empty.find('[data-testid="issue-create-empty"]').text()).toContain('新建 issue')
+    expect(empty.find('[data-testid="issue-create-empty"]').text()).toContain('＋')
+    expect(wrapper.find('[data-testid="issues-filter-empty"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="issue-create"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="issue-create-dialog"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="issue-create-cancel"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="issue-create-dialog"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="issue-create-empty"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="issue-create-dialog"]').exists()).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect(wrapper.find('[data-testid="issue-create-dialog"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="issue-create-empty"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="issue-create-dialog"]').exists()).toBe(true)
+    await wrapper.get('.create-backdrop').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="issue-create-dialog"]').exists()).toBe(false)
+  })
+
+  it('shows a filtered-empty state with clear action when issues exist but no filter match', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '筛选空态', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss-low', 'open', '低优先级', {
+            projectId: 'proj-1',
+            number: 1,
+            priority: 'low',
+            updatedAt: '2026-12-26T01:00:00Z',
+          }),
+        ],
+      },
+    })
+    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues?priority=high', hub)
+    expect(wrapper.find('[data-testid="issues-empty"]').exists()).toBe(false)
+    const empty = wrapper.get('[data-testid="issues-filter-empty"]')
+    expect(empty.text()).toContain('当前筛选下没有 issue')
+    await empty.get('[data-testid="issues-filter-clear"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(router.currentRoute.value.query).toEqual({})
+    expect(wrapper.find('[data-testid="issues-filter-empty"]').exists()).toBe(false)
+    expect(rowIds(wrapper)).toEqual(['iss-low'])
+  })
+
+  it('validates title, submits the exact create payload, shows toast and navigates to the new issue', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '项目一', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss_1', 'open', '现有 issue', {
+            projectId: 'proj-1',
+            number: 1,
+            track: '前端',
+          }),
+        ],
+      },
+      agents: [
+        agent({ id: 'leader-a', name: 'Leader Alpha' }),
+        agent({ id: 'leader-b', name: 'Leader Beta', status: 'archived' as never }),
+        agent({ id: 'niuma-1', name: 'Niuma', role: 'niuma' }),
+      ],
+    })
+    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues', hub)
+    await wrapper.get('[data-testid="issue-create"]').trigger('click')
+    await nextTick()
+
+    const dialog = wrapper.get('[data-testid="issue-create-dialog"]')
+    const titleInput = dialog.get('[data-testid="issue-title-input"]')
+    const trackSelect = dialog.get('[data-testid="issue-track-select"]')
+    const prioritySelect = dialog.get('[data-testid="issue-priority-select"]')
+    const leaderSelect = dialog.get('[data-testid="issue-leader-select"]')
+    const waitingSelect = dialog.get('[data-testid="issue-waiting-select"]')
+
+    expect((titleInput.element as HTMLInputElement).value).toBe('')
+    expect((dialog.get('[data-testid="issue-goal-input"]').element as HTMLTextAreaElement).value).toBe('')
+    expect((trackSelect.element as HTMLSelectElement).value).toBe('')
+    expect((prioritySelect.element as HTMLSelectElement).value).toBe('medium')
+    expect((leaderSelect.element as HTMLSelectElement).value).toBe('')
+    expect((waitingSelect.element as HTMLSelectElement).value).toBe('')
+    expect(
+      Array.from((trackSelect.element as HTMLSelectElement).options).map((option) => option.value),
+    ).toEqual(['', '前端', '后端'])
+    expect(
+      Array.from((prioritySelect.element as HTMLSelectElement).options).map((option) => option.value),
+    ).toEqual(['high', 'medium', 'low'])
+    expect(
+      Array.from((leaderSelect.element as HTMLSelectElement).options).map((option) => option.value),
+    ).toEqual(['', 'leader-a'])
+    expect(
+      Array.from((waitingSelect.element as HTMLSelectElement).options).map((option) => option.text),
+    ).toEqual(['无', '#1 现有 issue'])
+
+    // Required validation: inline error, no POST.
+    await dialog.get('[data-testid="issue-create-submit"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="issue-create-error"]').text()).toBe('请填写 issue 标题')
+    expect(hub.writes()).toEqual([])
+
+    await titleInput.setValue('  新 issue  ')
+    await dialog.get('[data-testid="issue-goal-input"]').setValue('背景和想要的结果')
+    await trackSelect.setValue('前端')
+    await prioritySelect.setValue('high')
+    await leaderSelect.setValue('leader-a')
+    await waitingSelect.setValue('iss_1')
+    await dialog.get('[data-testid="issue-create-submit"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    await flushSse()
+
+    const writes = hub.writes()
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).toMatchObject({ method: 'POST', path: '/api/v1/projects/proj-1/issues' })
+    expect(writes[0]!.body).toEqual({
+      title: '新 issue',
+      goal: '背景和想要的结果',
+      track: '前端',
+      priority: 'high',
+      ownerAgentId: 'leader-a',
+      waitingOnIssueId: 'iss_1',
+    })
+    expect(writes[0]!.body).not.toHaveProperty('importance')
+    expect(writes[0]!.body).not.toHaveProperty('frame')
+
+    expect(wrapper.find('[data-testid="issue-create-dialog"]').exists()).toBe(false)
+    expect(useUiStore().toasts.some((toast) => toast.message.includes('新 issue'))).toBe(true)
+    expect(useProjectsStore().details['proj-1']?.issues.some((item) => item.id === 'iss-new-1')).toBe(true)
+    expect(hub.issues['proj-1']?.some((item) => item.id === 'iss-new-1')).toBe(true)
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues/iss-new-1')
+  })
+
+  it('omits empty optional fields when only the title is filled', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '项目一', playbook: TRACK_PLAYBOOK })],
+      issues: {},
+      agents: [],
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+    await wrapper.get('[data-testid="issue-create"]').trigger('click')
+    await nextTick()
+    const dialog = wrapper.get('[data-testid="issue-create-dialog"]')
+    await dialog.get('[data-testid="issue-title-input"]').setValue('仅标题')
+    await dialog.get('[data-testid="issue-create-submit"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    const writes = hub.writes()
+    expect(writes).toHaveLength(1)
+    expect(writes[0]!.body).toEqual({ title: '仅标题', priority: 'medium' })
+  })
+
+  it('shows the backend error in the dialog and preserves all inputs on failure', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '项目一', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss_1', 'open', '现有 issue', { projectId: 'proj-1', number: 1 }),
+        ],
+      },
+      agents: [agent({ id: 'leader-a', name: 'Leader Alpha' })],
+      failWrite: {
+        method: 'POST',
+        pathMatch: '/api/v1/projects/proj-1/issues',
+        message: 'track 不在 Playbook 的 Track 列表里',
+      },
+    })
+    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues', hub)
+    await wrapper.get('[data-testid="issue-create"]').trigger('click')
+    await nextTick()
+    const dialog = wrapper.get('[data-testid="issue-create-dialog"]')
+    await dialog.get('[data-testid="issue-title-input"]').setValue('失败的 issue')
+    await dialog.get('[data-testid="issue-goal-input"]').setValue('保留这段背景')
+    await dialog.get('[data-testid="issue-track-select"]').setValue('前端')
+    await dialog.get('[data-testid="issue-leader-select"]').setValue('leader-a')
+    await dialog.get('[data-testid="issue-create-submit"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+
+    expect(hub.writes()).toHaveLength(1)
+    expect(wrapper.find('[data-testid="issue-create-dialog"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="issue-create-error"]').text()).toBe(
+      'track 不在 Playbook 的 Track 列表里',
+    )
+    expect((wrapper.get('[data-testid="issue-title-input"]').element as HTMLInputElement).value).toBe(
+      '失败的 issue',
+    )
+    expect((wrapper.get('[data-testid="issue-goal-input"]').element as HTMLTextAreaElement).value).toBe(
+      '保留这段背景',
+    )
+    expect((wrapper.get('[data-testid="issue-track-select"]').element as HTMLSelectElement).value).toBe('前端')
+    expect((wrapper.get('[data-testid="issue-leader-select"]').element as HTMLSelectElement).value).toBe(
+      'leader-a',
+    )
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues')
+
+    // Editing clears the old error and lets the boss retry.
+    await wrapper.get('[data-testid="issue-title-input"]').setValue('修改后的 issue')
+    await nextTick()
+    expect(wrapper.find('[data-testid="issue-create-error"]').exists()).toBe(false)
+  })
+
+  it('disables the submit control while creating and ignores duplicate submits', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '项目一', playbook: TRACK_PLAYBOOK })],
+      issues: {},
+      agents: [],
+    })
+    const baseFetch = hub.fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let postAttempts = 0
+    hub.fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'POST' && String(input).includes('/projects/proj-1/issues')) {
+        postAttempts += 1
+        await gate
+      }
+      return baseFetch(input, init)
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+    await wrapper.get('[data-testid="issue-create"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="issue-title-input"]').setValue('防重复 issue')
+    const form = wrapper.get('[data-testid="issue-create-dialog"]')
+    await form.trigger('submit')
+    await nextTick()
+    const submit = wrapper.get('[data-testid="issue-create-submit"]')
+    expect(submit.attributes('disabled')).toBeDefined()
+    await form.trigger('submit')
+    await nextTick()
+    expect(postAttempts).toBe(1)
+    release()
+    await flushPromises()
+    await flushSse()
+    expect(postAttempts).toBe(1)
+    expect(hub.writes()).toHaveLength(1)
+    expect(wrapper.find('[data-testid="issue-create-dialog"]').exists()).toBe(false)
+  })
+})
+
+describe('issue list SSE realtime', () => {
+  it('refreshes task counts/rows from task.updated and issue.updated while preserving URL filters', async () => {
+    const projectOne = project({ id: 'proj-1', name: '实时项目', playbook: TRACK_PLAYBOOK })
+    const hub = createProjectHub({
+      projects: [projectOne],
+      issues: {
+        'proj-1': [
+          issue('iss-a', 'open', 'Alpha', {
+            projectId: 'proj-1',
+            number: 1,
+            priority: 'high',
+            track: '前端',
+            ownerAgentId: 'leader-a',
+            taskTotal: 3,
+            taskDone: 1,
+            updatedAt: '2026-12-26T02:00:00Z',
+          }),
+          issue('iss-b', 'draft', 'Beta', {
+            projectId: 'proj-1',
+            number: 2,
+            priority: 'high',
+            track: '前端',
+            taskTotal: 1,
+            taskDone: 0,
+            updatedAt: '2026-12-26T01:00:00Z',
+          }),
+          issue('iss-c', 'open', 'Gamma', {
+            projectId: 'proj-1',
+            number: 3,
+            priority: 'low',
+            track: '后端',
+            taskTotal: 1,
+            taskDone: 0,
+            updatedAt: '2026-12-26T04:00:00Z',
+          }),
+          issue('iss-d', 'accepted', 'Done', {
+            projectId: 'proj-1',
+            number: 4,
+            priority: 'high',
+            track: '前端',
+            updatedAt: '2026-12-26T03:00:00Z',
+          }),
+        ],
+      },
+      agents: [agent({ id: 'leader-a', name: 'Leader Alpha' })],
+    })
+    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues?priority=high', hub)
+    expect(rowIds(wrapper)).toEqual(['iss-a', 'iss-b'])
+    expect(wrapper.get('[data-testid="project-row-counts"]').text()).toBe('3 进行中 · 0 等批准')
+    expect(rowById(wrapper, 'iss-a').get('[data-testid="issue-row-tasks"]').text()).toBe('1/3')
+    const events = useEventsStore()
+    events.start()
+    await flushSse()
+
+    // task.updated reloads taskDone/taskTotal via loadProject(force) without losing filters.
+    hub.issues['proj-1']!.find((item) => item.id === 'iss-a')!.taskDone = 2
+    hub.pushSse('task.updated', {
+      projectId: 'proj-1',
+      issueId: 'iss-a',
+      taskId: 'task-1',
+      action: 'update',
+    })
+    await flushSse()
+    expect(router.currentRoute.value.query).toEqual({ priority: 'high' })
+    expect(rowById(wrapper, 'iss-a').get('[data-testid="issue-row-tasks"]').text()).toBe('2/3')
+    expect(rowIds(wrapper)).toEqual(['iss-a', 'iss-b'])
+
+    // issue.updated brings pendingRequest first, updates row content and rail counts.
+    const beta = hub.issues['proj-1']!.find((item) => item.id === 'iss-b')!
+    beta.title = 'Beta 待批'
+    beta.pendingRequest = {
+      messageId: 'm1',
+      roomId: 'r1',
+      authorId: 'cos',
+      authorName: 'CoS',
+      kind: 'acceptance',
+      body: '请批准',
+      createdAt: '2026-12-26T05:00:00Z',
+    }
+    hub.pushSse('issue.updated', { projectId: 'proj-1', issueId: 'iss-b', action: 'update' })
+    await flushSse()
+    expect(router.currentRoute.value.query).toEqual({ priority: 'high' })
+    expect(rowIds(wrapper)).toEqual(['iss-b', 'iss-a'])
+    expect(rowById(wrapper, 'iss-b').get('[data-testid="issue-row-title"]').text()).toBe('Beta 待批')
+    expect(rowById(wrapper, 'iss-b').get('[data-testid="issue-row-pending"]').text()).toBe('等 CoS 批')
+    expect(wrapper.get('[data-testid="project-row-counts"]').text()).toBe('3 进行中 · 1 等批准')
+
+    // playbook.updated reparses the Track filter options.
+    hub.pushSse('playbook.updated', {
+      projectId: 'proj-1',
+      content: '## Track\n- 新轨道：负责新方向\n',
+      updatedAt: '2026-12-26T06:00:00Z',
+    })
+    await flushSse()
+    expect(
+      Array.from(
+        (wrapper.get('[data-testid="issue-filter-track"]').element as HTMLSelectElement).options,
+      ).map((option) => option.value),
+    ).toEqual(['', '新轨道', '__none__'])
+  })
+
+  it('reloads a loaded issue detail on issue.updated/task.updated', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '详情刷新', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss-a', 'open', 'Alpha', {
+            projectId: 'proj-1',
+            number: 1,
+            priority: 'high',
+            taskTotal: 2,
+            taskDone: 0,
+            updatedAt: '2026-12-26T02:00:00Z',
+          }),
+        ],
+      },
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+    await wrapper.get('[data-testid="issue-row"]').trigger('click')
+    await flushPromises()
+    const events = useEventsStore()
+    events.start()
+    await flushSse()
+    expect(useProjectsStore().issueDetails['iss-a']).toBeTruthy()
+    hub.calls.length = 0
+
+    hub.issues['proj-1']![0]!.taskDone = 1
+    hub.pushSse('task.updated', {
+      projectId: 'proj-1',
+      issueId: 'iss-a',
+      taskId: 'task-1',
+      action: 'update',
+    })
+    await flushSse()
+    expect(
+      hub.calls.some((call) => call.method === 'GET' && call.path === '/api/v1/projects/proj-1'),
+    ).toBe(true)
+    expect(hub.calls.some((call) => call.method === 'GET' && call.path === '/api/v1/issues/iss-a')).toBe(
+      true,
+    )
+  })
+
+  it('coalesces rapid issue/task events so forced project reloads never overlap', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '并发刷新', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss-a', 'open', 'Alpha', { projectId: 'proj-1', number: 1, priority: 'high' }),
+        ],
+      },
+    })
+    await mountProjectPage('/projects/proj-1/issues', hub)
+    const projectsStore = useProjectsStore()
+    const original = projectsStore.loadProject.bind(projectsStore)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let calls = 0
+    let active = 0
+    let maxActive = 0
+    vi.spyOn(projectsStore, 'loadProject').mockImplementation(async (projectIdValue, force) => {
+      calls += 1
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      if (calls === 1) await gate
+      try {
+        return await original(projectIdValue, force)
+      } finally {
+        active -= 1
+      }
+    })
+
+    projectsStore.applyIssueActivity({ projectId: 'proj-1', issueId: 'iss-a', action: 'u1' }, 'issue')
+    projectsStore.applyIssueActivity({ projectId: 'proj-1', issueId: 'iss-a', action: 'u2' }, 'task')
+    projectsStore.applyIssueActivity({ projectId: 'proj-1', issueId: 'iss-a', action: 'u3' }, 'issue')
+    await Promise.resolve()
+    await nextTick()
+    expect(calls).toBe(1)
+    expect(active).toBe(1)
+    expect(maxActive).toBe(1)
+
+    release()
+    await flushSse()
+    expect(maxActive).toBe(1)
+    expect(calls).toBeLessThanOrEqual(2)
+    expect(calls).toBeGreaterThanOrEqual(1)
+  })
+})
+
+describe('Playbook Track link into the issue list', () => {
+  it('opens the issue list with ?track applied and rows filtered', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: 'Playbook 项目' })],
+      playbooks: { 'proj-1': { content: TRACK_PLAYBOOK, updatedAt: '2026-12-26T00:00:00Z' } },
+      issues: {
+        'proj-1': [
+          issue('iss-front', 'open', '前端 issue', {
+            projectId: 'proj-1',
+            number: 1,
+            track: '前端',
+            updatedAt: '2026-12-26T02:00:00Z',
+          }),
+          issue('iss-back', 'open', '后端 issue', {
+            projectId: 'proj-1',
+            number: 2,
+            track: '后端',
+            updatedAt: '2026-12-26T03:00:00Z',
+          }),
+        ],
+      },
+    })
+    const { wrapper, router } = await mountProjectPage('/projects/proj-1/playbook', hub)
+    const links = wrapper.findAll('[data-testid="playbook-track-link"]')
+    expect(links).toHaveLength(2)
+    expect(links[0]!.attributes('href')).toBe(`/projects/proj-1/issues?track=${encodeURIComponent('前端')}`)
+    await links[0]!.trigger('click')
+    await flushPromises()
+    await nextTick()
+    await flushSse()
+
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues')
+    expect(router.currentRoute.value.query).toEqual({ track: '前端' })
+    expect((wrapper.get('[data-testid="issue-filter-track"]').element as HTMLSelectElement).value).toBe('前端')
+    expect(rowIds(wrapper)).toEqual(['iss-front'])
+  })
+})

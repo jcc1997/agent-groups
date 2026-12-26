@@ -83,7 +83,7 @@ func TestBossProjectBoardHTTPAndMCPConflict(t *testing.T) {
 	}
 	cosID := body["data"].(map[string]any)["agent"].(map[string]any)["id"].(string)
 
-	projData, errPayload := env.toolData(leaderToken, "project_create", map[string]any{"name": "HTTP Board Project"})
+	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "HTTP Board Project"})
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}
@@ -390,7 +390,7 @@ func TestBossProjectBoardHTTPAndMCPConflict(t *testing.T) {
 func TestBossProjectBoardHTTPPathComponentFileIsBadArg(t *testing.T) {
 	env := newTestEnv(t)
 	_, leaderToken, _ := env.createLeader("HTTP Path Error Leader", "fake", "")
-	projData, errPayload := env.toolData(leaderToken, "project_create", map[string]any{"name": "HTTP Path Error Project"})
+	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "HTTP Path Error Project"})
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}

@@ -139,6 +139,12 @@ type Queries interface {
 	GetProject(ctx context.Context, id string) (shared.Project, bool, error)
 	ListProjects(ctx context.Context) ([]shared.Project, error)
 	UpdateProject(ctx context.Context, p shared.Project) error
+	// GetProjectPlaybook returns the stored playbook content + project
+	// updated_at. An empty stored playbook is returned raw (the app layer
+	// applies the starter draft on reads without writing it back).
+	GetProjectPlaybook(ctx context.Context, projectID string) (content, updatedAt string, found bool, err error)
+	// UpdateProjectPlaybook overwrites playbook and updated_at; false = not found.
+	UpdateProjectPlaybook(ctx context.Context, projectID, content, updatedAt string) (bool, error)
 	CreateIssue(ctx context.Context, r shared.Issue) error
 	GetIssue(ctx context.Context, id string) (shared.Issue, bool, error)
 	ListIssues(ctx context.Context, projectID string) ([]shared.Issue, error)
@@ -174,6 +180,9 @@ type Queries interface {
 	ListAcceptanceAudits(ctx context.Context, acceptanceID string, limit int) ([]shared.AcceptanceAudit, error)
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
 	InsertAuditEntry(ctx context.Context, e shared.AuditEntry) error
+	// ListAuditEntriesByTargets returns audit_log rows targeting any of the
+	// given ids, newest first (id DESC).
+	ListAuditEntriesByTargets(ctx context.Context, targets []string, limit int) ([]shared.AuditEntry, error)
 	// CountAuditEntries counts system audit rows for action+target since a
 	// timestamp (durable quota state, e.g. agent error reconciliation).
 	CountAuditEntries(ctx context.Context, action, target, since string) (int, error)

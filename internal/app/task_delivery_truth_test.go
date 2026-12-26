@@ -70,12 +70,12 @@ func truthHasReason(m map[string]any, want string) bool {
 
 func truthSetupProjectReq(t *testing.T, env *appEnv, leaderID, reqTitle string) (projectID, reqID string) {
 	t.Helper()
-	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "truth-" + reqTitle})
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "truth-" + reqTitle})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
 	projectID = truthMap(t, proj)["id"].(string)
-	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+	req, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": projectID, "title": reqTitle,
 	})
 	if toolErr != nil {
@@ -868,11 +868,12 @@ func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 		t.Fatalf("issue.cancel audit = %#v", cancelAudits)
 	}
 
-	// issue_update status=cancelled also converges linked tasks.
+	// issue_update status=cancelled also converges linked tasks (CoS update).
+	secID, _ := env.seedCoS()
 	_, reqUpdate := truthSetupProjectReq(t, env, leaderID, "converge-update")
 	updateTask := newTask(reqUpdate, "updated cancel")
 	setTaskStatus(updateTask, shared.TaskInProgress)
-	if _, toolErr := env.callTool(leaderID, "issue_update", map[string]any{
+	if _, toolErr := env.callTool(secID, "issue_update", map[string]any{
 		"issueId": reqUpdate, "status": shared.IssueCancelled,
 	}); toolErr != nil {
 		t.Fatalf("issue_update cancelled: %v", toolErr)
@@ -881,7 +882,7 @@ func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 		t.Fatalf("issue_update cancelled task = %s, want cancelled", got.Status)
 	}
 	upAudits := truthAuditDetails(t, env, "task.status", updateTask)
-	if len(upAudits) != 1 || upAudits[0]["_actor"] != leaderID || upAudits[0]["auto"] != true || upAudits[0]["source"] != "issue_update" {
+	if len(upAudits) != 1 || upAudits[0]["_actor"] != secID || upAudits[0]["auto"] != true || upAudits[0]["source"] != "issue_update" {
 		t.Fatalf("issue_update converge audit = %#v", upAudits)
 	}
 	if got := truthAuditDetails(t, env, "issue.tasks.converged", reqUpdate); len(got) != 1 || got[0]["source"] != "issue_update" {

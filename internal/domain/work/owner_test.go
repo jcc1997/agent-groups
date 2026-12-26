@@ -160,333 +160,143 @@ func requireOwnerErr(t *testing.T, err *shared.Error, code, msgContains, hintCon
 	}
 }
 
-func TestAuthorizeOwnerChangeInFlightGuard(t *testing.T) {
-	t.Run("leader denied claim in-flight with owner and reason", func(t *testing.T) {
-		c := ownerBase()
-		err := AuthorizeOwnerChange(c)
-		requireOwnerErr(t, err, shared.CodeForbidden, "in-flight", "Boss")
-		if !strings.Contains(err.Message, "Alice (leader-a)") || !strings.Contains(err.Message, "1 in-progress task(s): task_1") {
-			t.Fatalf("message lacks owner/in-flight detail: %q", err.Message)
-		}
-		if !strings.Contains(err.Hint, "/api/v1/issues/iss_owner_1/owner") || !strings.Contains(err.Hint, "scope") {
-			t.Fatalf("hint lacks Boss override path/scope: %q", err.Hint)
-		}
-		details, ok := err.Details.(map[string]any)
-		if !ok {
-			t.Fatalf("details = %#v", err.Details)
-		}
-		if details["protected"] != true || details["ownerAgentId"] != "leader-a" || details["inFlight"] != true ||
-			details["ownerStatus"] != OwnerStatusActive || details["inFlightTaskCount"] != 1 {
-			t.Fatalf("details = %#v", details)
-		}
-		override, _ := details["bossOverride"].(map[string]any)
-		if override["method"] != "POST" || override["path"] != "/api/v1/issues/iss_owner_1/owner" {
-			t.Fatalf("override details = %#v", details["bossOverride"])
-		}
-	})
-	t.Run("leader denied transfer and release in-flight", func(t *testing.T) {
-		for _, action := range []string{OwnerActionTransfer, OwnerActionRelease} {
-			c := ownerBase()
-			c.Action = action
-			if action == OwnerActionRelease {
-				c.TargetOwnerID = ""
-			}
-			requireOwnerErr(t, AuthorizeOwnerChange(c), shared.CodeForbidden, "in-flight", "Boss")
-		}
-	})
-	t.Run("owner running alone does not trigger the guard", func(t *testing.T) {
-		// ownerRunning is informational only: without in_progress work the
-		// issue is not in flight and any leader/cos may change it.
-		for _, action := range []string{OwnerActionClaim, OwnerActionTransfer, OwnerActionRelease} {
-			c := ownerBase()
-			c.Action = action
-			c.InFlight = false
-			c.InFlightTaskIDs, c.InFlightTaskCount = nil, 0
-			c.OwnerRunning = true
-			switch action {
-			case OwnerActionClaim:
-				c.TargetOwnerID = c.ActorID
-			case OwnerActionTransfer:
-				c.TargetOwnerID = "leader-c"
-			case OwnerActionRelease:
-				c.TargetOwnerID = ""
-			}
-			if err := AuthorizeOwnerChange(c); err != nil {
-				t.Fatalf("%s with ownerRunning only: %v", action, err)
-			}
-		}
-	})
-	t.Run("in-flight error reports ownerRunning only as detail, not as the reason", func(t *testing.T) {
-		c := ownerBase()
-		c.OwnerRunning = true
-		err := AuthorizeOwnerChange(c)
-		requireOwnerErr(t, err, shared.CodeForbidden, "in-flight", "Boss")
-		if strings.Contains(err.Message, "owner agent is currently running") {
-			t.Fatalf("message wrongly uses ownerRunning as the in-flight reason: %q", err.Message)
-		}
-		if !strings.Contains(err.Message, "1 in-progress task(s): task_1") {
-			t.Fatalf("message lacks the in-progress task reason: %q", err.Message)
-		}
-		details, _ := err.Details.(map[string]any)
-		if details["ownerRunning"] != true || details["inFlight"] != true {
-			t.Fatalf("details = %#v, want informational ownerRunning and inFlight", details)
-		}
-	})
-	t.Run("cos is also a non-Boss actor", func(t *testing.T) {
-		c := ownerBase()
-		c.ActorID, c.ActorRole = "cos-1", shared.RoleCoS
-		c.Action = OwnerActionRelease
-		c.TargetOwnerID = ""
-		requireOwnerErr(t, AuthorizeOwnerChange(c), shared.CodeForbidden, "in-flight", "Boss")
-	})
-	t.Run("owner may release or hand over own in-flight issue", func(t *testing.T) {
-		release := ownerBase()
-		release.ActorID = "leader-a"
-		release.Action = OwnerActionRelease
-		release.TargetOwnerID = ""
-		if err := AuthorizeOwnerChange(release); err != nil {
-			t.Fatalf("owner release own in-flight: %v", err)
-		}
-		handover := ownerBase()
-		handover.ActorID = "leader-a"
-		handover.Action = OwnerActionTransfer
-		handover.TargetOwnerID = "leader-c"
-		if err := AuthorizeOwnerChange(handover); err != nil {
-			t.Fatalf("owner transfer own in-flight: %v", err)
-		}
-	})
-	t.Run("Boss override bypasses the guard", func(t *testing.T) {
-		c := ownerBase()
-		c.Override = true
-		c.TargetOwnerID = "leader-c"
-		if err := AuthorizeOwnerChange(c); err != nil {
-			t.Fatalf("override: %v", err)
-		}
-	})
+func TestInFlightProtectedErrorDetails(t *testing.T) {
+	c := ownerBase()
+	c.OwnerRunning = true
+	err := InFlightProtectedError(c)
+	requireOwnerErr(t, err, shared.CodeForbidden, "in-flight", "Boss")
+	if !strings.Contains(err.Message, "Alice (leader-a)") || !strings.Contains(err.Message, "1 in-progress task(s): task_1") {
+		t.Fatalf("message lacks owner/in-flight detail: %q", err.Message)
+	}
+	if strings.Contains(err.Message, "owner agent is currently running") {
+		t.Fatalf("message wrongly uses ownerRunning as the in-flight reason: %q", err.Message)
+	}
+	if !strings.Contains(err.Hint, "/api/v1/issues/iss_owner_1/owner") || !strings.Contains(err.Hint, "scope") {
+		t.Fatalf("hint lacks Boss override path/scope: %q", err.Hint)
+	}
+	details, ok := err.Details.(map[string]any)
+	if !ok {
+		t.Fatalf("details = %#v", err.Details)
+	}
+	if details["protected"] != true || details["ownerAgentId"] != "leader-a" || details["inFlight"] != true ||
+		details["ownerStatus"] != OwnerStatusActive || details["inFlightTaskCount"] != 1 || details["ownerRunning"] != true {
+		t.Fatalf("details = %#v", details)
+	}
+	override, _ := details["bossOverride"].(map[string]any)
+	if override["method"] != "POST" || override["path"] != "/api/v1/issues/iss_owner_1/owner" {
+		t.Fatalf("override details = %#v", details["bossOverride"])
+	}
 }
 
-func TestAuthorizeOwnerChangeActiveNonInFlight(t *testing.T) {
-	base := ownerBase()
-	base.InFlight = false
-	base.InFlightTaskIDs, base.InFlightTaskCount = nil, 0
-
-	t.Run("leader may claim, transfer or release active-other non-in-flight issue", func(t *testing.T) {
-		for _, action := range []string{OwnerActionClaim, OwnerActionTransfer, OwnerActionRelease} {
-			c := base
-			c.Action = action
-			switch action {
-			case OwnerActionClaim:
-				c.TargetOwnerID = c.ActorID
-			case OwnerActionTransfer:
-				c.TargetOwnerID = "leader-c"
-			case OwnerActionRelease:
-				c.TargetOwnerID = ""
-			}
-			if err := AuthorizeOwnerChange(c); err != nil {
-				t.Fatalf("leader %s active non-in-flight: %v", action, err)
-			}
+func TestAuthorizeOwnerChangeCoSOnlyMatrix(t *testing.T) {
+	t.Run("leaders are denied all ownership actions in every state", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			ownerID    string
+			ownerState string
+			inFlight   bool
+			action     string
+			target     string
+		}{
+			{"claim self active in-flight other", "leader-a", OwnerStatusActive, true, OwnerActionClaim, "leader-b"},
+			{"claim self unowned", "", OwnerStatusNone, false, OwnerActionClaim, "leader-b"},
+			{"claim self stale in-flight", "leader-a", OwnerStatusLeft, true, OwnerActionClaim, "leader-b"},
+			{"transfer own active in-flight", "leader-b", OwnerStatusActive, true, OwnerActionTransfer, "leader-c"},
+			{"release own active in-flight", "leader-b", OwnerStatusActive, true, OwnerActionRelease, ""},
+			{"transfer active non-in-flight", "leader-a", OwnerStatusActive, false, OwnerActionTransfer, "leader-c"},
+			{"release unowned", "", OwnerStatusNone, false, OwnerActionRelease, ""},
+			{"claim other leader", "leader-a", OwnerStatusActive, false, OwnerActionClaim, "leader-c"},
 		}
-	})
-
-	t.Run("ownerRunning alone keeps active-other issue not in flight", func(t *testing.T) {
-		for _, action := range []string{OwnerActionClaim, OwnerActionTransfer, OwnerActionRelease} {
-			c := base
-			c.Action = action
-			c.OwnerRunning = true
-			switch action {
-			case OwnerActionClaim:
-				c.TargetOwnerID = c.ActorID
-			case OwnerActionTransfer:
-				c.TargetOwnerID = "leader-c"
-			case OwnerActionRelease:
-				c.TargetOwnerID = ""
-			}
-			if err := AuthorizeOwnerChange(c); err != nil {
-				t.Fatalf("leader %s active-other ownerRunning-only: %v", action, err)
-			}
-		}
-	})
-
-	t.Run("cos may reassign or release active non-in-flight issue", func(t *testing.T) {
-		for _, action := range []string{OwnerActionClaim, OwnerActionTransfer, OwnerActionRelease} {
-			c := base
-			c.ActorID, c.ActorRole = "cos-1", shared.RoleCoS
-			c.Action = action
-			c.TargetOwnerID = "leader-c"
-			if action == OwnerActionRelease {
-				c.TargetOwnerID = ""
-			}
-			if err := AuthorizeOwnerChange(c); err != nil {
-				t.Fatalf("cos %s active non-in-flight: %v", action, err)
-			}
-		}
-	})
-}
-
-func TestAuthorizeOwnerChangeUnownedAndStale(t *testing.T) {
-	t.Run("leader claims unowned for self", func(t *testing.T) {
-		c := ownerBase()
-		c.CurrentOwnerID, c.CurrentOwnerName, c.CurrentOwnerState = "", "", OwnerStatusNone
-		c.InFlight, c.InFlightTaskIDs, c.InFlightTaskCount = false, nil, 0
-		c.TargetOwnerID = "leader-b"
-		if err := AuthorizeOwnerChange(c); err != nil {
-			t.Fatalf("claim unowned: %v", err)
-		}
-	})
-	t.Run("leader claims stale owner for self even with old in-progress tasks", func(t *testing.T) {
-		for _, state := range []string{OwnerStatusLeft, OwnerStatusArchived} {
+		for _, tc := range cases {
 			c := ownerBase()
-			c.CurrentOwnerState = state
-			c.InFlight = true
-			c.TargetOwnerID = "leader-b"
-			if err := AuthorizeOwnerChange(c); err != nil {
-				t.Fatalf("claim stale %s: %v", state, err)
+			c.ActorID, c.ActorRole = "leader-b", shared.RoleLeader
+			c.CurrentOwnerID, c.CurrentOwnerName, c.CurrentOwnerState = tc.ownerID, "", tc.ownerState
+			c.InFlight = tc.inFlight
+			if !tc.inFlight {
+				c.InFlightTaskIDs, c.InFlightTaskCount = nil, 0
 			}
+			c.Action, c.TargetOwnerID = tc.action, tc.target
+			err := AuthorizeOwnerChange(c)
+			requireOwnerErr(t, err, shared.CodeToolForbidden, "only allowed for the cos", "")
 		}
 	})
-	t.Run("leader cannot claim for another leader", func(t *testing.T) {
+	t.Run("niuma is denied with TOOL_FORBIDDEN", func(t *testing.T) {
 		c := ownerBase()
+		c.ActorID, c.ActorRole = "worker-1", shared.RoleNiuma
 		c.CurrentOwnerID, c.CurrentOwnerName, c.CurrentOwnerState = "", "", OwnerStatusNone
-		c.InFlight, c.InFlightTaskIDs, c.InFlightTaskCount = false, nil, 0
-		c.TargetOwnerID = "leader-c"
-		err := AuthorizeOwnerChange(c)
-		requireOwnerErr(t, err, shared.CodeForbidden, "leaders can only claim an issue for themselves", "/api/v1/issues/iss_owner_1/owner")
-	})
-	t.Run("leader may transfer or release stale/unowned issue when not in flight", func(t *testing.T) {
-		for _, state := range []string{OwnerStatusNone, OwnerStatusLeft, OwnerStatusArchived} {
-			for _, action := range []string{OwnerActionTransfer, OwnerActionRelease} {
-				if state == OwnerStatusNone && action == OwnerActionRelease {
-					// Releasing an already-unowned issue is an idempotent no-op.
-					continue
-				}
-				c := ownerBase()
-				c.CurrentOwnerState = state
-				if state == OwnerStatusNone {
-					c.CurrentOwnerID, c.CurrentOwnerName = "", ""
-				}
-				c.InFlight = false
-				c.Action = action
-				c.TargetOwnerID = "leader-c"
-				if action == OwnerActionRelease {
-					c.TargetOwnerID = ""
-				}
-				if err := AuthorizeOwnerChange(c); err != nil {
-					t.Fatalf("leader %s %s non-in-flight: %v", state, action, err)
-				}
-			}
-		}
-	})
-	t.Run("leader cannot transfer or release in-flight stale/unowned as non-owner", func(t *testing.T) {
-		for _, state := range []string{OwnerStatusNone, OwnerStatusLeft, OwnerStatusArchived} {
-			for _, action := range []string{OwnerActionTransfer, OwnerActionRelease} {
-				if state == OwnerStatusNone && action == OwnerActionRelease {
-					// Releasing an already-unowned issue is an idempotent no-op.
-					continue
-				}
-				c := ownerBase()
-				c.CurrentOwnerState = state
-				if state == OwnerStatusNone {
-					c.CurrentOwnerID, c.CurrentOwnerName = "", ""
-				}
-				c.InFlight = true
-				c.Action = action
-				c.TargetOwnerID = "leader-c"
-				if action == OwnerActionRelease {
-					c.TargetOwnerID = ""
-				}
-				err := AuthorizeOwnerChange(c)
-				requireOwnerErr(t, err, shared.CodeForbidden, "only the current owner or the cos", "claim")
-			}
-		}
-	})
-	t.Run("cos claims unowned or stale issue for an active leader", func(t *testing.T) {
-		for _, state := range []string{OwnerStatusNone, OwnerStatusLeft, OwnerStatusArchived} {
-			c := ownerBase()
-			c.ActorID, c.ActorRole = "cos-1", shared.RoleCoS
-			c.CurrentOwnerState = state
-			if state == OwnerStatusNone {
-				c.CurrentOwnerID, c.CurrentOwnerName = "", ""
-			}
-			c.TargetOwnerID = "leader-c"
-			if err := AuthorizeOwnerChange(c); err != nil {
-				t.Fatalf("cos claim %s: %v", state, err)
-			}
-		}
-	})
-	t.Run("cos may transfer or release in-flight unowned/stale issue", func(t *testing.T) {
-		for _, state := range []string{OwnerStatusNone, OwnerStatusLeft, OwnerStatusArchived} {
-			for _, action := range []string{OwnerActionTransfer, OwnerActionRelease} {
-				if state == OwnerStatusNone && action == OwnerActionRelease {
-					continue
-				}
-				c := ownerBase()
-				c.ActorID, c.ActorRole = "cos-1", shared.RoleCoS
-				c.CurrentOwnerState = state
-				if state == OwnerStatusNone {
-					c.CurrentOwnerID, c.CurrentOwnerName = "", ""
-				}
-				c.InFlight = true
-				c.Action = action
-				c.TargetOwnerID = "leader-c"
-				if action == OwnerActionRelease {
-					c.TargetOwnerID = ""
-				}
-				if err := AuthorizeOwnerChange(c); err != nil {
-					t.Fatalf("cos %s %s in-flight stale: %v", state, action, err)
-				}
-			}
-		}
-	})
-	t.Run("cos claim requires a target owner", func(t *testing.T) {
-		c := ownerBase()
-		c.ActorID, c.ActorRole = "cos-1", shared.RoleCoS
-		c.CurrentOwnerID, c.CurrentOwnerName, c.CurrentOwnerState = "", "", OwnerStatusNone
-		c.TargetOwnerID = ""
-		requireOwnerErr(t, AuthorizeOwnerChange(c), shared.CodeBadArg, "claim requires an owner", "")
-	})
-}
-
-func TestAuthorizeOwnerChangeNoOpsAndValidation(t *testing.T) {
-	t.Run("idempotent no-ops", func(t *testing.T) {
-		// Releasing an already-unowned issue is a no-op for any actor.
-		c := ownerBase()
-		c.ActorID = "leader-b"
-		c.CurrentOwnerID, c.CurrentOwnerName, c.CurrentOwnerState = "", "", OwnerStatusNone
-		c.Action = OwnerActionRelease
-		c.TargetOwnerID = ""
 		c.InFlight = false
-		if err := AuthorizeOwnerChange(c); err != nil {
-			t.Fatalf("release unowned no-op: %v", err)
+		requireOwnerErr(t, AuthorizeOwnerChange(c), shared.CodeToolForbidden, "only allowed for the cos", "")
+	})
+	t.Run("cos may change ownership in flight, non-in-flight and stale states", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			ownerID    string
+			ownerState string
+			inFlight   bool
+			action     string
+			target     string
+		}{
+			// Old in-flight guard no longer blocks the CoS (PRD 5.3).
+			{"claim active in-flight other", "leader-a", OwnerStatusActive, true, OwnerActionClaim, "leader-b"},
+			{"transfer active in-flight other", "leader-a", OwnerStatusActive, true, OwnerActionTransfer, "leader-c"},
+			{"release active in-flight other", "leader-a", OwnerStatusActive, true, OwnerActionRelease, ""},
+			{"claim active non-in-flight", "leader-a", OwnerStatusActive, false, OwnerActionClaim, "leader-c"},
+			{"transfer active non-in-flight", "leader-a", OwnerStatusActive, false, OwnerActionTransfer, "leader-c"},
+			{"release active non-in-flight", "leader-a", OwnerStatusActive, false, OwnerActionRelease, ""},
+			{"claim unowned", "", OwnerStatusNone, false, OwnerActionClaim, "leader-c"},
+			{"claim stale in-flight", "leader-a", OwnerStatusLeft, true, OwnerActionClaim, "leader-c"},
+			{"transfer stale in-flight", "leader-a", OwnerStatusArchived, true, OwnerActionTransfer, "leader-c"},
+			{"release stale in-flight", "leader-a", OwnerStatusArchived, true, OwnerActionRelease, ""},
+			{"release unowned no-op", "", OwnerStatusNone, true, OwnerActionRelease, ""},
 		}
-		// Claiming with the target already current (cos) is a no-op.
-		c = ownerBase()
-		c.ActorID, c.ActorRole = "cos-1", shared.RoleCoS
-		c.TargetOwnerID = "leader-a"
-		if err := AuthorizeOwnerChange(c); err != nil {
-			t.Fatalf("cos claim current no-op: %v", err)
+		for _, tc := range cases {
+			c := ownerBase()
+			c.ActorID, c.ActorRole = "cos-1", shared.RoleCoS
+			c.CurrentOwnerID, c.CurrentOwnerName, c.CurrentOwnerState = tc.ownerID, "", tc.ownerState
+			c.InFlight = tc.inFlight
+			if !tc.inFlight {
+				c.InFlightTaskIDs, c.InFlightTaskCount = nil, 0
+			}
+			c.Action, c.TargetOwnerID = tc.action, tc.target
+			if err := AuthorizeOwnerChange(c); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
 		}
 	})
-	t.Run("argument validation", func(t *testing.T) {
+	t.Run("cos argument validation", func(t *testing.T) {
 		c := ownerBase()
+		c.ActorID, c.ActorRole = "cos-1", shared.RoleCoS
 		c.Action = "steal"
 		requireOwnerErr(t, AuthorizeOwnerChange(c), shared.CodeBadArg, "action must be claim, transfer, or release", "")
 
 		c = ownerBase()
+		c.ActorID, c.ActorRole = "cos-1", shared.RoleCoS
 		c.Action = OwnerActionRelease
 		c.TargetOwnerID = "leader-b"
 		requireOwnerErr(t, AuthorizeOwnerChange(c), shared.CodeBadArg, "release takes no ownerAgentId", "")
 
 		c = ownerBase()
+		c.ActorID, c.ActorRole = "cos-1", shared.RoleCoS
 		c.Action = OwnerActionTransfer
 		c.TargetOwnerID = ""
 		requireOwnerErr(t, AuthorizeOwnerChange(c), shared.CodeBadArg, "ownerAgentId is required for transfer", "")
-	})
-	t.Run("niuma is not a project actor", func(t *testing.T) {
-		c := ownerBase()
-		c.ActorID, c.ActorRole = "worker-1", shared.RoleNiuma
+
+		c = ownerBase()
+		c.ActorID, c.ActorRole = "cos-1", shared.RoleCoS
 		c.CurrentOwnerID, c.CurrentOwnerName, c.CurrentOwnerState = "", "", OwnerStatusNone
-		c.InFlight = false
-		requireOwnerErr(t, AuthorizeOwnerChange(c), shared.CodeToolForbidden, "leaders and the cos", "")
+		c.Action = OwnerActionClaim
+		c.TargetOwnerID = ""
+		requireOwnerErr(t, AuthorizeOwnerChange(c), shared.CodeBadArg, "claim requires an owner", "")
+	})
+	t.Run("Boss override bypasses actor rules and the old guard", func(t *testing.T) {
+		c := ownerBase()
+		c.ActorID, c.ActorRole = shared.BossMemberID, shared.RoleBoss
+		c.Action = OwnerActionTransfer
+		c.TargetOwnerID = "leader-c"
+		c.Override = true
+		if err := AuthorizeOwnerChange(c); err != nil {
+			t.Fatalf("Boss override: %v", err)
+		}
 	})
 }
 

@@ -72,7 +72,7 @@ func TestKnowledgeIncrementalFTS(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
-	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "kb"})
+	proj, _ := env.createProjectAsBoss(t, map[string]any{"name": "kb"})
 	projectID := proj.(map[string]any)["id"].(string)
 	if _, toolErr := env.callTool(leaderID, "kb_write", map[string]any{
 		"projectId": projectID, "path": "inc.md",

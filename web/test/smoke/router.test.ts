@@ -1,8 +1,9 @@
-import { mount } from '@vue/test-utils'
-import type { RouteLocationNormalized, RouteLocationNormalizedLoaded } from 'vue-router'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter, type RouteLocationNormalized, type RouteLocationNormalizedLoaded } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import RouteContent from '../../src/components/RouteContent.vue'
 import router, { routeMeta, routePath, scrollBehavior, viewRouteFromRouter } from '../../src/router'
+import { useProjectsStore } from '../../src/stores/projects'
 
 function currentView() {
   return viewRouteFromRouter(router.currentRoute.value)
@@ -51,14 +52,44 @@ describe('page frame routes', () => {
     expect(currentView()).toEqual({ name: 'project-playbook', projectId: 'proj-1' })
   })
 
-  it('renders the PageStub placeholder for project-playbook', () => {
+  it('dispatches project-playbook to the project page with the Playbook panel (no PageStub)', async () => {
+    const projects = useProjectsStore()
+    projects.projects = [{ id: 'proj-1', name: '项目一', status: 'active' }]
+    projects.loaded = true
+    projects.details = {
+      'proj-1': { project: projects.projects[0]!, issues: [] },
+    }
+    projects.playbooks = {
+      'proj-1': { projectId: 'proj-1', content: '## Frame\n\n目标说明', updatedAt: '2026-12-26T00:00:00Z' },
+    }
+    const memory = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/projects/:id/playbook', name: 'project-playbook', component: { template: '<div />' } }],
+    })
+    await memory.push('/projects/proj-1/playbook')
+    await memory.isReady()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ok: true, data: { files: [], agents: [] } }),
+      }) as unknown as Response),
+    )
     const wrapper = mount(RouteContent, {
       props: {
         route: { name: 'project-playbook', projectId: 'proj-1' },
         onNavigate: vi.fn(),
       },
+      global: { plugins: [memory] },
     })
-    expect(wrapper.get('[data-testid="page-stub"]').text()).toContain('Playbook')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="page-stub"]').exists()).toBe(false)
+    const page = wrapper.get('[data-testid="project-page"]')
+    expect(page.attributes('data-route')).toBe('project-playbook')
+    expect(wrapper.find('[data-testid="playbook-page"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="playbook-body"]').text()).toContain('目标说明')
+    expect(wrapper.get('[data-testid="project-tab-playbook"]').attributes('aria-selected')).toBe('true')
   })
 
   it('resolves /projects/:id/docs/... and joins the path segments into fileId', async () => {

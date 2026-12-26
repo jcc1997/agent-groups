@@ -1,0 +1,556 @@
+import { nextTick } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
+import { vi } from 'vitest'
+import DesktopProjectPage from '../../src/components/project/DesktopProjectPage.vue'
+import type { ExecutionNode } from '../../src/api/nodes'
+import type { Agent, Issue, IssueChange, Project, Task } from '../../src/api/types'
+import { issueTracksFromPlaybook } from '../../src/lib/issueList'
+import { viewRouteFromRouter } from '../../src/router'
+import type { Route } from '../../src/types'
+
+export function jsonResponse(status: number, payload: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(payload),
+  } as unknown as Response
+}
+
+export function issue(id: string, status: string, title = `issue ${id}`, extra: Partial<Issue> = {}): Issue {
+  return {
+    id,
+    projectId: 'proj-1',
+    title,
+    goal: '目标',
+    acceptance: '验收',
+    constraints: '',
+    status,
+    acceptanceRound: status === 'accepted' ? 1 : 0,
+    ...extra,
+  }
+}
+
+export function project(overrides: Partial<Project> = {}): Project {
+  return {
+    id: 'proj-1',
+    name: '项目一',
+    description: '',
+    status: 'active',
+    ...overrides,
+  }
+}
+
+export function agent(overrides: Partial<Agent> = {}): Agent {
+  return {
+    id: 'leader-1',
+    name: 'Leader 一',
+    role: 'leader',
+    runtime: 'claude',
+    status: 'idle',
+    statusRaw: 'idle',
+    ...overrides,
+  }
+}
+
+export function node(overrides: Partial<ExecutionNode> = {}): ExecutionNode {
+  return {
+    id: 'node-1',
+    name: '构建机',
+    status: 'online',
+    version: '1.0.0',
+    platform: 'darwin',
+    arch: 'arm64',
+    compatible: true,
+    compatRange: '',
+    updateAvailable: false,
+    latestVersion: '',
+    runtimes: [],
+    ...overrides,
+  }
+}
+
+export interface PlaybookRecord {
+  content: string
+  updatedAt?: string
+}
+
+export interface HubOptions {
+  projects: Project[]
+  issues?: Record<string, Issue[]>
+  /** Tasks keyed by issue id (GET /issues/{id} detail). */
+  tasks?: Record<string, Task[]>
+  /** Change log entries keyed by issue id (GET /issues/{id}/changes). */
+  changes?: Record<string, IssueChange[]>
+  playbooks?: Record<string, PlaybookRecord>
+  nodes?: ExecutionNode[]
+  agents?: Agent[]
+  /** Force one write (POST/PATCH/PUT) to fail with this envelope message. */
+  failWrite?: { method?: string; pathMatch?: string; status?: number; message: string }
+}
+
+export interface HubCall {
+  method: string
+  path: string
+  url: string
+  body: unknown
+}
+
+export interface ProjectHub {
+  calls: HubCall[]
+  fetchMock: ReturnType<typeof vi.fn>
+  projects: Project[]
+  issues: Record<string, Issue[]>
+  tasks: Record<string, Task[]>
+  changes: Record<string, IssueChange[]>
+  playbooks: Record<string, PlaybookRecord>
+  agents: Agent[]
+  pushSse: (type: string, data: unknown, id?: string) => void
+  writes: () => HubCall[]
+}
+
+const encoder = new TextEncoder()
+
+/** In-memory Hub fake covering the project/playbook/read APIs used by the page. */
+export function createProjectHub(options: HubOptions): ProjectHub {
+  const projects = options.projects.map((item) => ({ ...item }))
+  const issues = options.issues ?? {}
+  const tasks = options.tasks ?? {}
+  const changes = options.changes ?? {}
+  const playbooks: Record<string, PlaybookRecord> = {}
+  for (const [id, record] of Object.entries(options.playbooks ?? {})) {
+    playbooks[id] = { ...record }
+  }
+  const nodes = options.nodes ?? []
+  const agents = options.agents ?? []
+  const calls: HubCall[] = []
+  let nextProject = 1
+  let nextIssue = 1
+  let clock = 1
+  let eventsController: ReadableStreamDefaultController<Uint8Array> | null = null
+
+  function eventsStream(): ReadableStream<Uint8Array> {
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        eventsController = controller
+      },
+    })
+  }
+
+  function pushSse(type: string, data: unknown, id = String(clock++)): void {
+    eventsController?.enqueue(
+      encoder.encode(`id: ${id}\nevent: ${type}\ndata: ${JSON.stringify({ type, data })}\n\n`),
+    )
+  }
+
+  function writeFailure(method: string, path: string): Response | null {
+    const fail = options.failWrite
+    if (!fail) return null
+    if (fail.method && fail.method.toUpperCase() !== method) return null
+    if (fail.pathMatch && !path.includes(fail.pathMatch)) return null
+    return jsonResponse(fail.status ?? 400, {
+      ok: false,
+      error: { code: 'BAD_ARG', message: fail.message },
+    })
+  }
+
+  function timestamp(): string {
+    const second = String(clock++).padStart(2, '0')
+    return `2026-12-26T01:00:${second}Z`
+  }
+
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const rawUrl = String(input)
+    const url = new URL(rawUrl, 'http://localhost')
+    const path = url.pathname
+    const method = (init?.method ?? 'GET').toUpperCase()
+    let body: unknown
+    if (typeof init?.body === 'string') {
+      try {
+        body = JSON.parse(init.body)
+      } catch {
+        body = init.body
+      }
+    }
+
+    if (path === '/api/v1/events') {
+      return { ok: true, status: 200, body: eventsStream() } as unknown as Response
+    }
+
+    calls.push({ method, path, url: `${path}${url.search}`, body })
+    if (method !== 'GET') {
+      const failure = writeFailure(method, path)
+      if (failure) return failure
+    }
+
+    if (method === 'GET' && path === '/api/v1/projects') {
+      return jsonResponse(200, { ok: true, data: { projects } })
+    }
+    if (method === 'POST' && path === '/api/v1/projects') {
+      const data = (body ?? {}) as Record<string, unknown>
+      const id = `proj-new-${nextProject++}`
+      const created: Project = {
+        id,
+        name: String(data.name ?? ''),
+        description: typeof data.description === 'string' ? data.description : '',
+        status: 'active',
+        ...(typeof data.repoUrl === 'string' ? { repoUrl: data.repoUrl } : {}),
+        ...(typeof data.defaultBranch === 'string' ? { defaultBranch: data.defaultBranch } : {}),
+        ...(typeof data.nodeId === 'string' ? { nodeId: data.nodeId } : {}),
+        ...(typeof data.directory === 'string' ? { directory: data.directory } : {}),
+        createdAt: timestamp(),
+        updatedAt: timestamp(),
+      }
+      projects.unshift(created)
+      return jsonResponse(200, { ok: true, data: { project: created } })
+    }
+
+    const playbookMatch = /^\/api\/v1\/projects\/([^/]+)\/playbook$/.exec(path)
+    if (playbookMatch) {
+      const id = decodeURIComponent(playbookMatch[1]!)
+      if (method === 'GET') {
+        const record = playbooks[id]
+        if (!record) {
+          return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'project not found' } })
+        }
+        return jsonResponse(200, {
+          ok: true,
+          data: { projectId: id, content: record.content, updatedAt: record.updatedAt ?? timestamp() },
+        })
+      }
+      if (method === 'PUT') {
+        const data = (body ?? {}) as Record<string, unknown>
+        if (typeof data.content !== 'string' || !data.content.trim()) {
+          return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'content is required' } })
+        }
+        const updatedAt = timestamp()
+        playbooks[id] = { content: data.content, updatedAt }
+        return jsonResponse(200, {
+          ok: true,
+          data: { projectId: id, content: data.content, updatedAt },
+        })
+      }
+    }
+
+    const knowledgeMatch = /^\/api\/v1\/projects\/([^/]+)\/knowledge\/tree$/.exec(path)
+    if (knowledgeMatch && method === 'GET') {
+      return jsonResponse(200, {
+        ok: true,
+        data: { projectId: decodeURIComponent(knowledgeMatch[1]!), files: [] },
+      })
+    }
+
+    const createIssueMatch = /^\/api\/v1\/projects\/([^/]+)\/issues$/.exec(path)
+    if (createIssueMatch) {
+      const id = decodeURIComponent(createIssueMatch[1]!)
+      const foundProject = projects.find((item) => item.id === id)
+      if (!foundProject) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'project not found' } })
+      }
+      if (method === 'GET') {
+        return jsonResponse(200, { ok: true, data: { issues: issues[id] ?? [] } })
+      }
+      if (method === 'POST') {
+        const data = (body ?? {}) as Record<string, unknown>
+        const list = issues[id] ?? (issues[id] = [])
+        const nextNumber =
+          Math.max(0, ...list.map((item) => Number(item.number ?? 0) || 0)) + 1
+        const created: Issue = {
+          id: `iss-new-${nextIssue++}`,
+          projectId: id,
+          number: nextNumber,
+          title: typeof data.title === 'string' ? data.title : '',
+          goal: typeof data.goal === 'string' ? data.goal : '',
+          frame: typeof data.frame === 'string' ? data.frame : '',
+          acceptance: '',
+          constraints: '',
+          status: typeof data.status === 'string' && data.status ? data.status : 'draft',
+          priority: typeof data.priority === 'string' && data.priority ? data.priority : 'medium',
+          track: typeof data.track === 'string' ? data.track : undefined,
+          ownerAgentId: typeof data.ownerAgentId === 'string' ? data.ownerAgentId : undefined,
+          waitingOnIssueId:
+            typeof data.waitingOnIssueId === 'string' ? data.waitingOnIssueId : undefined,
+          acceptanceRound: 0,
+          taskTotal: 0,
+          taskDone: 0,
+          createdAt: timestamp(),
+          updatedAt: timestamp(),
+        }
+        list.push(created)
+        return jsonResponse(200, { ok: true, data: { issue: created } })
+      }
+    }
+
+    const projectMatch = /^\/api\/v1\/projects\/([^/]+)$/.exec(path)
+    if (projectMatch) {
+      const id = decodeURIComponent(projectMatch[1]!)
+      const found = projects.find((item) => item.id === id)
+      if (method === 'GET') {
+        if (!found) {
+          return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'project not found' } })
+        }
+        return jsonResponse(200, {
+          ok: true,
+          data: { project: found, issues: issues[id] ?? [] },
+        })
+      }
+      if (method === 'PATCH') {
+        if (!found) {
+          return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'project not found' } })
+        }
+        const data = (body ?? {}) as Record<string, unknown>
+        for (const key of [
+          'name',
+          'description',
+          'repoUrl',
+          'defaultBranch',
+          'nodeId',
+          'directory',
+          'status',
+        ] as const) {
+          if (!Object.prototype.hasOwnProperty.call(data, key)) continue
+          const value = data[key]
+          if (typeof value !== 'string') continue
+          if (key === 'name' || key === 'description' || key === 'status' || value !== '') {
+            found[key] = value
+          } else {
+            delete found[key]
+          }
+        }
+        if (found.status === 'archived') found.archivedAt = timestamp()
+        else delete found.archivedAt
+        found.updatedAt = timestamp()
+        return jsonResponse(200, { ok: true, data: { project: found } })
+      }
+    }
+
+    const issueChangesMatch = /^\/api\/v1\/issues\/([^/]+)\/changes$/.exec(path)
+    if (issueChangesMatch && method === 'GET') {
+      const id = decodeURIComponent(issueChangesMatch[1]!)
+      const found = Object.values(issues).flat().find((item) => item.id === id)
+      if (!found) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'issue not found' } })
+      }
+      const rawLimit = Number(url.searchParams.get('limit') ?? '')
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 50
+      return jsonResponse(200, {
+        ok: true,
+        data: { changes: (changes[id] ?? []).slice(0, limit) },
+      })
+    }
+
+    const issueOwnerMatch = /^\/api\/v1\/issues\/([^/]+)\/owner$/.exec(path)
+    if (issueOwnerMatch && method === 'POST') {
+      const id = decodeURIComponent(issueOwnerMatch[1]!)
+      const found = Object.values(issues).flat().find((item) => item.id === id)
+      if (!found) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'issue not found' } })
+      }
+      const data = (body ?? {}) as Record<string, unknown>
+      if (typeof data.ownerAgentId !== 'string') {
+        return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'ownerAgentId is required' } })
+      }
+      const target = data.ownerAgentId.trim()
+      const previous = (found.ownerAgentId ?? '').trim()
+      let targetName: string | undefined
+      if (target) {
+        const targetAgent = agents.find((item) => item.id === target)
+        if (!targetAgent) {
+          return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'owner agent not found' } })
+        }
+        if ((targetAgent.role ?? '').toLowerCase() !== 'leader' || (targetAgent.statusRaw ?? '').toLowerCase() === 'archived') {
+          return jsonResponse(400, {
+            ok: false,
+            error: { code: 'BAD_ARG', message: 'ownerAgentId must be an active (non-archived) leader' },
+          })
+        }
+        targetName = targetAgent.name
+      }
+      const reason = typeof data.reason === 'string' ? data.reason.trim() : ''
+      const scope = typeof data.scope === 'string' ? data.scope.trim() : ''
+      if (!reason || !scope) {
+        return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'reason and scope are required' } })
+      }
+      const changed = target !== previous
+      if (changed) {
+        if (target) {
+          found.ownerAgentId = target
+          found.ownerName = targetName
+          found.ownerStatus = 'active'
+        } else {
+          delete found.ownerAgentId
+          delete found.ownerName
+          found.ownerStatus = 'none'
+        }
+        found.updatedAt = timestamp()
+      }
+      return jsonResponse(200, {
+        ok: true,
+        data: {
+          issue: found,
+          previousOwnerAgentId: previous,
+          changed,
+          action: 'override',
+        },
+      })
+    }
+
+    const issueCancelMatch = /^\/api\/v1\/issues\/([^/]+)\/cancel$/.exec(path)
+    if (issueCancelMatch && method === 'POST') {
+      const id = decodeURIComponent(issueCancelMatch[1]!)
+      const found = Object.values(issues).flat().find((item) => item.id === id)
+      if (!found) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'issue not found' } })
+      }
+      if (found.status !== 'cancelled') {
+        found.status = 'cancelled'
+        found.closedAt = timestamp()
+        found.updatedAt = timestamp()
+      }
+      return jsonResponse(200, { ok: true, data: { issue: found } })
+    }
+
+    const issueReopenMatch = /^\/api\/v1\/issues\/([^/]+)\/reopen$/.exec(path)
+    if (issueReopenMatch && method === 'POST') {
+      const id = decodeURIComponent(issueReopenMatch[1]!)
+      const found = Object.values(issues).flat().find((item) => item.id === id)
+      if (!found) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'issue not found' } })
+      }
+      if (!['accepted', 'closed', 'cancelled'].includes(found.status)) {
+        return jsonResponse(409, {
+          ok: false,
+          error: {
+            code: 'CONFLICT',
+            message: 'only accepted, closed, or cancelled issues can be reopened',
+          },
+        })
+      }
+      found.status = 'open'
+      delete found.closedAt
+      delete found.archivedAt
+      found.updatedAt = timestamp()
+      return jsonResponse(200, { ok: true, data: { issue: found } })
+    }
+
+    const issueMatch = /^\/api\/v1\/issues\/([^/]+)$/.exec(path)
+    if (issueMatch) {
+      const id = decodeURIComponent(issueMatch[1]!)
+      const found = Object.values(issues).flat().find((item) => item.id === id)
+      if (!found) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'issue not found' } })
+      }
+      if (method === 'GET') {
+        const ownerProject = projects.find((item) => item.id === found.projectId)
+        const playbook =
+          playbooks[found.projectId]?.content ?? ownerProject?.playbook ?? ''
+        const tracks = issueTracksFromPlaybook(playbook)
+        return jsonResponse(200, {
+          ok: true,
+          data: {
+            issue: found,
+            tasks: tasks[id] ?? [],
+            ...(ownerProject ? { project: ownerProject } : {}),
+            playbook,
+            tracks,
+          },
+        })
+      }
+      if (method === 'PATCH') {
+        const data = (body ?? {}) as Record<string, unknown>
+        if (data.archived === true && !['accepted', 'closed', 'cancelled'].includes(found.status)) {
+          return jsonResponse(409, {
+            ok: false,
+            error: { code: 'CONFLICT', message: 'only accepted or cancelled issues can be archived' },
+          })
+        }
+        for (const key of [
+          'title',
+          'goal',
+          'frame',
+          'track',
+          'priority',
+          'waitingOnIssueId',
+          'ownerAgentId',
+          'status',
+        ] as const) {
+          if (!Object.prototype.hasOwnProperty.call(data, key)) continue
+          const value = data[key]
+          if (typeof value !== 'string') continue
+          found[key] = value
+        }
+        if (Object.prototype.hasOwnProperty.call(data, 'archived') && typeof data.archived === 'boolean') {
+          if (data.archived) found.archivedAt = timestamp()
+          else delete found.archivedAt
+        }
+        found.updatedAt = timestamp()
+        return jsonResponse(200, { ok: true, data: { issue: found } })
+      }
+    }
+
+    if (method === 'GET' && path === '/api/v1/agents') {
+      return jsonResponse(200, { ok: true, data: { agents } })
+    }
+    if (method === 'GET' && path === '/api/v1/nodes') {
+      return jsonResponse(200, { ok: true, data: { nodes } })
+    }
+
+    return jsonResponse(200, { ok: true, data: {} })
+  })
+
+  vi.stubGlobal('fetch', fetchMock)
+
+  return {
+    calls,
+    fetchMock,
+    projects,
+    issues,
+    tasks,
+    changes,
+    playbooks,
+    agents,
+    pushSse,
+    writes: () => calls.filter((call) => call.method !== 'GET'),
+  }
+}
+
+/** Router-backed mount that keeps route props in sync with onNavigate like App.vue. */
+export async function mountProjectPage(initialPath: string, hub: ProjectHub) {
+  const page = { template: '<div />' }
+  const router: Router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/projects', name: 'projects', component: page },
+      { path: '/projects/:id/issues', name: 'project', component: page },
+      { path: '/projects/:id/issues/:issueId', name: 'project-issue', component: page },
+      { path: '/projects/:id/playbook', name: 'project-playbook', component: page },
+      { path: '/projects/:id/docs/:path*', name: 'project-knowledge', component: page },
+      { path: '/projects/:id/settings', name: 'project-settings', component: page },
+      { path: '/rooms/:room', name: 'leader', component: page },
+    ],
+  })
+  await router.push(initialPath)
+  await router.isReady()
+  const currentRoute = (): Route => viewRouteFromRouter(router.currentRoute.value)
+  let wrapper: ReturnType<typeof mount> | undefined
+  const onNavigate = vi.fn(async (path: string) => {
+    await router.push(path)
+    await nextTick()
+    if (wrapper) await wrapper.setProps({ route: currentRoute() })
+  })
+  wrapper = mount(DesktopProjectPage, {
+    props: { route: currentRoute(), onNavigate },
+    global: { plugins: [router] },
+    attachTo: document.body,
+  })
+  await flushPromises()
+  await nextTick()
+  await flushPromises()
+  return { wrapper, router, onNavigate }
+}
+
+export async function flushSse(times = 30): Promise<void> {
+  for (let index = 0; index < times; index += 1) await Promise.resolve()
+  await nextTick()
+  await flushPromises()
+}

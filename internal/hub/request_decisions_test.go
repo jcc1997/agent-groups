@@ -1,9 +1,11 @@
 package hub
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
+	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 )
 
@@ -14,6 +16,11 @@ import (
 // CONFLICT with error.details.actual.
 func TestBossRequestDecisionHTTPContract(t *testing.T) {
 	env := newTestEnv(t)
+	// This contract test exercises the HTTP decision mechanism, not the
+	// final_rollup work callback; keep the approved request targetless.
+	env.app.RegisterRequestDecisionHandler(shared.RequestKindFinalRollup, func(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+		return shared.RequestResult{}, nil
+	})
 	_, leaderToken, roomID := env.createLeader("Leader", "dsh", "")
 	status, body := env.do(http.MethodPost, "/api/v1/cos", env.boss, map[string]any{"runtime": "dsh"})
 	if status != http.StatusOK {

@@ -1,5 +1,5 @@
-import { onBeforeUnmount, onMounted, ref, toValue, type MaybeRefOrGetter } from 'vue'
-import { useRouter, type RouteLocationNormalized } from 'vue-router'
+import { getCurrentInstance, onBeforeUnmount, onMounted, ref, toValue, type MaybeRefOrGetter } from 'vue'
+import type { RouteLocationNormalized, Router } from 'vue-router'
 import { useUiStore, type ConfirmOptions } from '../stores/ui'
 
 export interface UnsavedChangesOptions {
@@ -24,7 +24,11 @@ export function useUnsavedChanges(
   dirty: MaybeRefOrGetter<boolean>,
   options: UnsavedChangesOptions = {},
 ) {
-  const router = useRouter()
+  // Read the installed router from globalProperties so the guard also works
+  // in standalone component mounts / tests without a router plugin (where
+  // route navigation is impossible and only beforeunload remains).
+  const instance = getCurrentInstance()
+  const router = instance?.appContext.config.globalProperties.$router as Router | undefined
   const ui = useUiStore()
   const allowLeave = ref(false)
   let removeRouteGuard: (() => void) | null = null
@@ -52,10 +56,12 @@ export function useUnsavedChanges(
   onMounted(() => {
     // RouteContent dispatches pages outside RouterView; register the guard on
     // the global router while this editable page is mounted.
-    removeRouteGuard = router.beforeEach((to, from) => {
-      if (options.shouldConfirm && !options.shouldConfirm(to, from)) return true
-      return confirmLeave()
-    })
+    if (router?.beforeEach) {
+      removeRouteGuard = router.beforeEach((to, from) => {
+        if (options.shouldConfirm && !options.shouldConfirm(to, from)) return true
+        return confirmLeave()
+      })
+    }
     window.addEventListener('beforeunload', onBeforeUnload)
   })
 

@@ -51,7 +51,7 @@ func TestBossKnowledgeFileHTTPTreeAndPut(t *testing.T) {
 	}
 	cosID := body["data"].(map[string]any)["agent"].(map[string]any)["id"].(string)
 
-	projData, errPayload := env.toolData(leaderToken, "project_create", map[string]any{"name": "HTTP Knowledge Project"})
+	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "HTTP Knowledge Project"})
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}
@@ -372,7 +372,7 @@ func TestKnowledgeTreeHTTPRejectsSiblingProjectSymlink(t *testing.T) {
 
 	createProject := func(name string) string {
 		t.Helper()
-		data, errPayload := env.toolData(leaderToken, "project_create", map[string]any{"name": name})
+		data, errPayload := env.createProjectAsBoss(map[string]any{"name": name})
 		if errPayload != nil {
 			t.Fatalf("project_create %s: %v", name, errPayload)
 		}

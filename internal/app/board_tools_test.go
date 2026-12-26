@@ -17,11 +17,11 @@ import (
 	"agent-groups/internal/platform/events"
 )
 
-func createBoardProject(t *testing.T, env *appEnv, leaderID, name string) string {
+func createBoardProject(t *testing.T, env *appEnv, _ string, name string) string {
 	t.Helper()
-	data, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": name})
+	data, toolErr := env.createProjectAsBoss(t, map[string]any{"name": name})
 	if toolErr != nil {
-		t.Fatalf("project_create: %v", toolErr)
+		t.Fatalf("project_create via Boss: %v", toolErr)
 	}
 	projectID, _ := data.(map[string]any)["id"].(string)
 	if projectID == "" {
@@ -915,7 +915,8 @@ func TestBoardLegacyToolsAndIssueBoardCreationRemoved(t *testing.T) {
 	}
 
 	projectID := createBoardProject(t, env, leaderID, "旧白板清理项目")
-	issueData, serr := env.callTool(leaderID, "issue_create", map[string]any{
+	cosID := createBoardCoS(t, env)
+	issueData, serr := env.callTool(cosID, "issue_create", map[string]any{
 		"projectId": projectID, "title": "无旧白板 issue",
 	})
 	if serr != nil {

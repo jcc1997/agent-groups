@@ -24,6 +24,9 @@ func taskOwnerMap(ctx context.Context, q ports.Queries) (map[string]shared.Agent
 }
 
 func decorateTaskRecord(reqStatus string, task shared.Task, owners map[string]shared.Agent) shared.Task {
+	if len(task.DependsOnIDs) == 0 {
+		task.DependsOnIDs = work.ParseDependsOnIDs(task.DependsOn)
+	}
 	var (
 		owner shared.Agent
 		found bool
