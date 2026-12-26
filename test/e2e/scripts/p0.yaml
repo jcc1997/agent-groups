@@ -1,79 +1,74 @@
-# p0.yaml —— P0 happy flow（PRD 7.3 的 F1–F4），四幕接着演。
-# 工具名和参数按 PRD 的设计写（issue_create、playbook_update、board_edit、page_router、
-# room_say 的 content 数组和 request / decision 卡片等）；现在有些工具还不存在，这是预期的。
-# 这个文件只保证按剧本格式能完整加载。写法见 README.md。
+# p0.yaml —— PRD 7.3 的 P0 happy flow（F1–F4），一个剧本四幕接着演。
+# 用当前真实工具与参数：
+#   F1 首次设置完成后 CoS 先开口；
+#   F2 Boss 聊需求 → 建项目、写白板（Markdown + mermaid）、发链接并打开白板 → 写 Playbook、建两个 issue；
+#   F3 Boss 说「开工」→ CoS 看机器、建 Leader 小周、派第一个 issue → 小周回理解、建 Niuma 阿牛、写 Frame；
+#   F4 CoS 说「动手吧」→ 小周建 task、写 Brief、@阿牛 → 阿牛 thread 里问一句 → 小周答 →
+#      阿牛发 Handback → 小周批 → 小周发 Final Rollup → CoS 批并派第二个 issue、告诉 Boss。
+# Boss 只在 F1–F3 说话；「开工」之后的串联全靠 room_say / request / decision 的投递与通知。
+# 写法见 README.md。
 
 CoS:
-  # ===================== 第一幕 F1：首次设置 =====================
-  # 第 1 次被叫醒：CoS 刚被创建、启动。先开口。
-  - - wait: 1s
+  # 第 1 段（F1）：首次设置完成，onboarding kickoff 叫醒。CoS 先开口。
+  - - wait: 500ms
     - room_say: 你好，我是 CoS。第一次见面，先说说你想做成什么事？我建议从你最想解决的一个小问题讲起，比如「记账本断网也能用」。
 
-  # ===================== 第二幕 F2：聊 issue，白板、Playbook、issue =====================
-  # 第 2 次：Boss 说了想法。CoS 问一个问题，并给出建议。
-  - - wait: 1.5s
-    - room_say: 明白了，你想让「记账本」在断网时也能记，联网后自动同步。我先确认一件事：断网时是只能查看，还是也要能新增和修改？我建议也要能记，因为记账多半发生在外面，回来再同步就行。
+  # 第 2 段（F2）：Boss 说了想法。CoS 问一个问题，并给出建议。
+  - - wait: 500ms
+    - room_say: 明白了，你想让「记账本」在断网时也能记，联网后自动同步。我先确认一件事：断网时只能查看，还是也要能新增和修改？我建议也要能记，因为记账多半发生在外面，回来再同步就行。
 
-  # 第 3 次：Boss 回答了。建项目，写一份白板 PRD 给 Boss 看。
-  - - wait: 1.5s
-    - project_create:
+  # 第 3 段（F2）：Boss 回答了。建项目、写白板（Markdown + mermaid）、发链接并打开白板；
+  # 留 2s 给 Boss 看白板，然后写 Playbook、建两个 issue，说一声。
+  - - project_create:
         name: 记账本
         description: 断网也能记账、联网后自动同步的记账本
-        location: { kind: repo, repoUrl: "git@example.com:team/jizhangben.git" }
+        repoUrl: git@example.com:team/jizhangben.git
+        defaultBranch: main
       save: 项目
-    - wait: 1s
     - board_edit:
         projectId: $项目.id
         path: prd.board.jsonl
         ops:
           - op: insert
-            block:
-              id: overview
-              type: markdown
-              markdown: |-
-                # 记账本 issue 白板
+            type: markdown
+            text: |-
+              # 记账本 issue 白板
 
-                ## 目标
-                记账本断网时也能新增和修改账目，联网后自动同步到云端，重启后数据不丢、同步不重复。
+              ## 目标
+              记账本断网时也能新增和修改账目，联网后自动同步到云端，重启后数据不丢、同步不重复。
 
-                ## 待定
-                - 同步冲突时以哪边为准？建议以最后修改时间为准，删除也算一次修改。
-                - 报表这次做不做？建议这次不做。
-
-                ## 流程
-                ```mermaid
-                flowchart LR
-                  A[打开记账本] --> B{有网络?}
-                  B -->|有| C[写入本地并同步云端]
-                  B -->|没有| D[写入本地存储]
-                  D --> E[联网后补同步]
-                  C --> F[刷新列表]
-                  E --> F
-                ```
+              ## 待定
+              - 同步冲突时以哪边为准？建议以最后修改时间为准，删除也算一次修改。
+              - 报表这次做不做？建议这次不做。
           - op: insert
-            block:
-              id: sync
-              type: markdown
-              markdown: |-
-                ## 同步规则
-                - 每条账目带唯一 id 和修改时间
-                - 同步按 id 去重，不重复记账
-                - 删除也记成一次修改
-      save: 白板
+            type: mermaid
+            text: |-
+              flowchart LR
+                A[打开记账本] --> B{有网络?}
+                B -->|有| C[写入本地并同步云端]
+                B -->|没有| D[写入本地存储]
+                D --> E[联网后补同步]
+                C --> F[刷新列表]
+                E --> F
+    - room_say:
+        messages:
+          - kind: text
+            content:
+              - 我先写了一版白板，你看看哪里不对。重要的两条在「待定」里，我都有建议。
+              - type: link
+                url: "/projects/$项目.id/docs/prd.board.jsonl"
+    - page_router:
+        action: push
+        to: "/projects/$项目.id/docs/prd.board.jsonl"
     - wait: 2s
-    - page_router: { path: "/projects/$项目.id", query: { view: board } }
-    - room_say: [ 我先写了一版白板，你看看哪里不对。重要的两条在「待定」里，我都有建议。, { type: link, url: $白板.url } ]
-
-  # 第 4 次：Boss 看过了。写 Playbook，建两个 issue，告诉 Boss。
-  - - wait: 1.5s
     - playbook_update:
         projectId: $项目.id
         content: |-
           # 记账本 Playbook
 
           ## Track
-          - 产品与体验：断网记账、同步提示和页面交互。
           - 同步与存储：本地数据格式、同步与去重。
+          - 产品与体验：断网记账、同步提示和页面交互。
 
           ## Frame
           - 每条验收标准都要能回答「是」或「否」，并写明证据（操作步骤、截图或测试）。
@@ -90,88 +85,96 @@ CoS:
 
           ## Proposal
           - 发现值得做但不在当前范围的事，发 Proposal：背景、方案和推荐。
-      save: Playbook
-    - wait: 1s
     - issue_create:
         projectId: $项目.id
         title: 断网也能记账
-        background: 用户在外面记账时经常没有网络，现在断网就无法新增账目。
-        desiredResult: 断网时也能记三笔账，重启后三笔都在；断网时有清楚的离线提示。
+        goal: |-
+          背景：用户在外面记账时经常没有网络，现在断网就无法新增账目。
+          想要的结果：断网时也能记三笔账，重启后三笔都在；断网时有清楚的离线提示。
         track: 同步与存储
-        priority: P0
+        priority: high
       save: 议题1
     - issue_create:
         projectId: $项目.id
         title: 同步不重复
-        background: 断网期间记的账，联网后要自动补同步，不能出现重复条目。
-        desiredResult: 联网后补同步一次，重复打开或重试也不会多记一笔。
+        goal: |-
+          背景：断网期间记的账，联网后要自动补同步，不能出现重复条目。
+          想要的结果：联网后补同步一次，重复打开或重试也不会多记一笔。
         track: 同步与存储
-        priority: P1
+        priority: medium
       save: 议题2
-    - wait: 1.5s
-    - room_say: 白板你看过了，Playbook 我也写了一版，按它先建了两个 issue：「断网也能记账」和「同步不重复」，都在项目里，状态是待处理。你说开工，我就请一位 Leader 来做。
+    - room_say: 白板你看过了，Playbook 我也写了一版。按它先建了两个 issue：「断网也能记账」和「同步不重复」，都在项目里，状态是待处理。你说「开工」，我就请一位 Leader 来做。
 
-  # ===================== 第三幕 F3：建团队 =====================
-  # 第 5 次：Boss 说开工。看机器和模型，建 Leader 小周，在 Leader 房间派第一个 issue。
-  - - wait: 1s
-    - node_list: {}
+  # 第 4 段（F3）：Boss 说「开工」。看机器和模型，建 Leader 小周、启动，派第一个 issue，并告诉 Boss。
+  - - node_list: {}
+      save: 机器
     - agent_create:
         role: leader
         name: 小周
-        runtime: claude
-        model: opus
-        node: Mac
+        runtime: fake
         projectId: $项目.id
+        nodeId: $机器.nodes.0.id
       save: 小周
     - agent_start: { agentId: $小周.agent.id }
-    - issue_update: { issueId: $议题1.id, leader: $小周.agent.id, status: 进行中 }
-    - wait: 1s
+    - issue_update:
+        issueId: $议题1.id
+        ownerAgentId: $小周.agent.id
+        status: open
     - room_say:
-        room: $小周.roomId
-        content:
-          - 小周，先做这个 issue「断网也能记账」（编号 $议题1.id），同步要靠它。先写 Frame，写好了叫我。
-          - { type: link, url: "/projects/$项目.id/issues/$议题1.id" }
-      save: 派活消息
-    - wait: 1s
-    - room_say: 开工了。我请了小周做 Leader，先做「断网也能记账」，同步要靠它。Frame 出来我先看。
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 小周，先做这个 issue「断网也能记账」（编号 $议题1.id）。先写 Frame，写好了叫我。
+              - type: link
+                url: "/projects/$项目.id/issues/$议题1.id"
+    - room_say: 开工了。我请了小周做 Leader，先做「断网也能记账」，Frame 出来我先看。
 
-  # 第 6 次：Leader 发来 Frame。CoS 看完说「动手吧」。
-  - - wait: 2s
+  # 第 5 段（F4）：小周发来 Frame。CoS 看过 Frame，说「动手吧」。
+  - - room_read: { roomId: $小周.roomId }
     - issue_read: { issueId: $议题1.id }
-    - wait: 1s
     - room_say:
-        room: $小周.roomId
-        content:
-          - 清楚了，第 2 条写成重启前后对比和本地文件截图就行。动手吧。
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 清楚了，第 2 条写成重启前后对比和本地文件截图就行。动手吧。
 
-  # ===================== 第四幕 F4：做完一个 issue，接着下一个 =====================
-  # 第 7 次：Leader 发来 Final Rollup。CoS 验收通过，派第二个 issue，并告诉 Boss。
-  - - wait: 2s
+  # 第 6 段（F4）：小周发来 Final Rollup。CoS 批准，派第二个 issue，并告诉 Boss。
+  - - room_read: { roomId: $小周.roomId }
     - issue_read: { issueId: $议题1.id }
-    - wait: 1s
+    - issue_update:
+        issueId: $议题2.id
+        ownerAgentId: $小周.agent.id
+        status: open
     - room_say:
-        room: $小周.roomId
-        content:
-          - type: decision
-            request: $验收请求.messages.0.id
-            approve: true
-          - 通过。断网记账做完了。
-    - wait: 1s
-    - issue_update: { issueId: $议题2.id, leader: $小周.agent.id, status: 进行中 }
-    - room_say:
-        room: $小周.roomId
-        content:
-          - 小周，接着做第二个 issue「同步不重复」（编号 $议题2.id），做完把同步证据放进 Final Rollup。
-          - { type: link, url: "/projects/$项目.id/issues/$议题2.id" }
-      save: 派活消息2
-    - wait: 1s
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 通过。「断网也能记账」对照 Frame 逐条都做到了。
+              - type: decision
+                request: $验收请求.messages.0.id
+                approve: true
+          - kind: text
+            content:
+              - 小周，接着做第二个 issue「同步不重复」（编号 $议题2.id）。先写 Frame，做完把同步证据放进 Final Rollup。
+              - type: link
+                url: "/projects/$项目.id/issues/$议题2.id"
     - room_say: 第一个 issue「断网也能记账」已经验收通过，账本断网也能记、重启后还在。我让小周接着做「同步不重复」了，做完再请你看。
 
+  # 第 7 段（F4）：小周回应第二个 issue 已收到。CoS 无需再回复。
+  - - no_reply: { reason: 小周已回应第二个 issue，不需要再回复 }
+
 小周:
-  # 第 1 次：CoS 派了第一个 issue。回复理解，写 Frame，请 CoS 看。
-  - - wait: 2s
-    - issue_read: { issueId: $议题1.id }
-    - wait: 1.5s
+  # 第 1 段（F3）：CoS 派了第一个 issue。小周回理解、创建 Niuma 阿牛、写 Frame，请 CoS 看。
+  - - issue_read: { issueId: $议题1.id }
+    - worker_spawn:
+        name: 阿牛
+        runtime: fake
+        projectId: $项目.id
+        prompt: 负责记账本的页面和本地存储，按 Brief 做完并交回证据。
+      save: 阿牛
     - issue_update:
         issueId: $议题1.id
         frame: |-
@@ -189,25 +192,21 @@ CoS:
           ## 打算拆成哪些 task
           - 本地存储与断网写入
           - 重启恢复与离线提示
-      save: 议题1
-    - wait: 1.5s
     - room_say:
-        room: $小周.roomId
-        content:
-          - Frame 写好了，你看第 2 条「断网时有明确的离线提示」能不能直接检查。
-          - { type: link, url: "/projects/$项目.id/issues/$议题1.id#frame" }
-      save: Frame消息
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 收到。我理解要做的是：断网时也能记三笔账，联网后同步不重复、重启后账还在。阿牛已经叫来了，他负责记账页和本地存储。
+              - 第 2 条「断网时有明确的离线提示」能不能直接检查？
+              - type: link
+                url: "/projects/$项目.id/issues/$议题1.id#frame"
 
-  # 第 2 次：CoS 看了 Frame，说动手吧。创建 Niuma 阿牛，写 Brief，在团队房间派 task。
-  - - wait: 1.5s
-    - worker_spawn:
-        name: 阿牛
-        prompt: 负责记账页和本地存储，按 Brief 做完交回证据。
-      save: 阿牛
-    - wait: 1s
-    - task_create:
+  # 第 2 段（F4）：CoS 看过 Frame 说「动手吧」。小周建 task、写 Brief，@阿牛。
+  - - task_create:
         issueId: $议题1.id
         title: 实现断网记账和本地存储
+        completionCriteria: 断网记三笔账、重启后三笔都在、离线提示清楚；本地 JSONL 只追加写入。
         brief: |-
           # Brief：实现断网记账和本地存储
 
@@ -228,102 +227,113 @@ CoS:
 
           ## 交回什么
           - 在 thread 里发 Handback：对照每条写明做到没有、在哪里看、哪些没验证，附上提交和测试结果。
-        assignee: $阿牛.agent.id
-        status: 进行中
+        ownerAgentId: $阿牛.agent.id
       save: 任务1
-    - wait: 1s
     - room_say:
-        room: $阿牛.roomId
+        roomId: $阿牛.roomId
         mentions: [$阿牛.agent.id]
-        content:
-          - "@阿牛 做这个 task「实现断网记账和本地存储」，Brief 在任务里，做完在 thread 里交回来。"
-          - { type: link, url: "/projects/$项目.id/tasks/$任务1.id" }
+        messages:
+          - kind: text
+            content:
+              - "@阿牛 做这个 task「实现断网记账和本地存储」，Brief 在任务里，做完在 thread 里交回来。"
+              - type: link
+                url: "/projects/$项目.id/issues/$议题1.id#task-$任务1.number"
       save: 派活消息
 
-  # 第 3 次：阿牛在 thread 里问了存储格式。小周回答。
-  - - wait: 1.5s
-    - room_say:
-        room: $阿牛.roomId
+  # 第 3 段（F4）：阿牛在 thread 里问存储格式，小周回答。
+  - - room_say:
+        roomId: $阿牛.roomId
         reply_to: $阿牛提问.messages.0.id
-        content:
-          - 可以，就用 JSONL；每条带 id 和修改时间，删除也记成一条。这样后面同步好去重。
+        messages:
+          - kind: text
+            content:
+              - 可以，就用 JSONL；每条带 id 和修改时间，删除也记成一条。这样后面同步好去重。
 
-  # 第 4 次：阿牛发来 Handback。小周批准，然后发 Final Rollup 给 CoS。
-  - - wait: 2s
+  # 第 4 段（F4）：阿牛发来 Handback。小周批准，然后向 CoS 发 Final Rollup。
+  - - room_say:
+        roomId: $阿牛.roomId
+        messages:
+          - kind: text
+            content:
+              - 通过。断网记账和重启恢复我都看过了，证据齐全。
+              - type: decision
+                request: $交付消息.messages.0.id
+                approve: true
     - room_say:
-        room: $阿牛.roomId
-        reply_to: $派活消息.messages.0.id
-        content:
-          - type: decision
-            request: $交付消息.messages.0.id
-            approve: true
-          - 通过。断网记账和重启恢复我都看过了，证据齐全。
-      save: 批准交付
-    - wait: 2s
-    - room_say:
-        room: $小周.roomId
-        content:
-          - 记账本第一个 issue「断网也能记账」做完了，对照 Frame 每条的结果和证据在这里，请验收。
-          - type: request
-            kind: final_rollup
-            url: "/projects/$项目.id/issues/$议题1.id"
-            body: |-
-              # Final Rollup：断网也能记账
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 记账本第一个 issue「断网也能记账」做完了，对照 Frame 每条的结果和证据在这里，请验收。
+              - type: request
+                kind: final_rollup
+                url: "/projects/$项目.id/issues/$议题1.id"
+                issueIds: [$议题1.id]
+                body: |-
+                  # Final Rollup：断网也能记账
 
-              ## 对照 Frame
-              1. 飞行模式下记三笔账，重启后三笔都在：做到。截图和重启前后对比已附。
-              2. 断网时有明确的离线提示：做到，截图已附。
-              3. 本地文件只追加写入，已有账目不会丢：做到，文件内容对比已附。
+                  ## 对照 Frame
+                  1. 飞行模式下记三笔账，重启后三笔都在：做到。截图和重启前后对比已附。
+                  2. 断网时有明确的离线提示：做到，截图已附。
+                  3. 本地文件只追加写入，已有账目不会丢：做到，文件内容对比已附。
 
-              ## 证据
-              - 提交：`abc1234 实现 JSONL 本地存储与断网写入`
-              - 测试：`go test ./internal/store/...`（5 passed）
+                  ## 证据
+                  - 提交：`abc1234 实现 JSONL 本地存储与断网写入`
+                  - 测试：`go test ./internal/store/...`（5 passed）
 
-              ## 下一步
-              - 接着做「同步不重复」，Leader 还是小周。
+                  ## 下一步
+                  - 接着做「同步不重复」，Leader 还是小周。
       save: 验收请求
 
-  # 第 5 次：CoS 验收通过并派了第二个 issue。小周回应。
-  - - wait: 1.5s
-    - room_say: 收到，第二个 issue「同步不重复」我先写 Frame，写好了发给你。
+  # 第 5 段（F4）：CoS 批准并派了第二个 issue。小周回应。
+  - - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 收到，第二个 issue「同步不重复」我先写 Frame，写好了发给你。
 
 阿牛:
-  # 第 1 次：Leader 派了 task。读完 Brief，在 thread 里问一句。
-  - - wait: 2s
-    - task_read: { taskId: $任务1.id }
-    - wait: 1.5s
+  # 第 1 段（F4）：小周派了 task。读完 Brief，在 thread 里问一句。
+  - - task_read: { taskId: $任务1.id }
     - room_say:
-        room: $阿牛.roomId
+        roomId: $阿牛.roomId
         reply_to: $派活消息.messages.0.id
-        content:
-          - 确认一下：本地存储用 JSONL 文件按行追加可以吗？我建议用 JSONL，简单、断网也能写，重启恢复只读这个文件。
+        messages:
+          - kind: text
+            content:
+              - 确认一下：本地存储用 JSONL 文件按行追加可以吗？我建议用 JSONL，简单、断网也能写，重启恢复只读这个文件。
       save: 阿牛提问
 
-  # 第 2 次：Leader 确认了 JSONL。阿牛做完，发 Handback 请求。
-  - - wait: 2s
-    - task_note: { taskId: $任务1.id, text: 完成本地存储 JSONL 写入、重启恢复和离线提示，断网记三笔已验证。 }
-    - wait: 1.5s
+  # 第 2 段（F4）：小周确认了 JSONL。阿牛做完，发 Handback 请求。
+  - - task_note: { taskId: $任务1.id, text: 完成本地存储 JSONL 写入、重启恢复和离线提示，断网记三笔已验证。 }
     - room_say:
-        room: $阿牛.roomId
+        roomId: $阿牛.roomId
         reply_to: $派活消息.messages.0.id
-        content:
-          - 对照 Brief，断网记三笔、重启后三笔都在、离线提示都做到了；自动化测试用例通过。
-          - type: request
-            kind: handback
-            url: "/projects/$项目.id/tasks/$任务1.id"
-            body: |-
-              # Handback：实现断网记账和本地存储
+        messages:
+          - kind: text
+            content:
+              - 对照 Brief，断网记三笔、重启后三笔都在、离线提示都做到了；自动化测试用例通过。
+              - type: request
+                kind: handback
+                taskId: $任务1.id
+                url: "/projects/$项目.id/issues/$议题1.id#task-$任务1.number"
+                body: |-
+                  # Handback：实现断网记账和本地存储
 
-              ## 做到没有
-              - 断网记账三笔：做到。操作步骤与截图已附，重启后三笔都在。
-              - 本地存储写入：做到。JSONL 按行追加，每条带 id 和修改时间。
-              - 断网离线提示：做到，截图已附。
-              - 自动化测试：通过。`go test ./internal/store/...` 5 个用例全过。
+                  ## 做到没有
+                  - 断网记账三笔：做到。操作步骤与截图已附，重启后三笔都在。
+                  - 本地存储写入：做到。JSONL 按行追加，每条带 id 和修改时间。
+                  - 断网离线提示：做到，截图已附。
+                  - 自动化测试：通过。`go test ./internal/store/...` 5 个用例全过。
 
-              ## 在哪里看
-              - 提交：`abc1234 实现 JSONL 本地存储与断网写入`
-              - 测试输出：`cmd: go test ./internal/store/...`（5 passed）
+                  ## 在哪里看
+                  - 提交：`abc1234 实现 JSONL 本地存储与断网写入`
+                  - 测试输出：`cmd: go test ./internal/store/...`（5 passed）
 
-              ## 哪些没验证
-              - 联网后自动补同步还没做（属于「同步不重复」）。
+                  ## 哪些没验证
+                  - 联网后自动补同步还没做（属于「同步不重复」）。
       save: 交付消息
+
+  # 第 3 段（F4）：小周批准了 Handback。阿牛确认后没有新任务，不需要回复。
+  - - no_reply: { reason: 收到 Handback 批准，没有新的任务，不需要回复 }
