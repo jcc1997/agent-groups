@@ -71,9 +71,10 @@ const {
   issueError,
   issueActionBusy,
   issueActionError,
+  issueChanges,
+  issueChangesLoading,
+  issueChangesError,
   pendingTaskId,
-  canCancel,
-  canReopen,
   agents,
   knowledgeFiles,
   knowledgeLoading,
@@ -97,6 +98,10 @@ const {
   openLeader,
   openPendingRequest,
   updateSelectedIssue,
+  editSelectedIssue,
+  archiveSelectedIssue,
+  overrideSelectedIssueOwner,
+  retryIssueChanges,
   backToProject,
   refreshIssue,
   retryProject,
@@ -563,17 +568,24 @@ function selectKnowledgeFile(path: string): void {
               :issue="selectedIssue"
               :tasks="issueTasks"
               :agents="agents"
+              :issues="issues"
               :tracks="issueDetailTracks"
               :hash="routeHash"
+              :changes="issueChanges"
+              :changes-loading="issueChangesLoading"
+              :changes-error="issueChangesError"
               :loading="issueTasksLoading"
               :error="issueError"
               :action-busy="issueActionBusy"
               :action-error="issueActionError"
-              :can-cancel="canCancel"
-              :can-reopen="canReopen"
               :initial-task-id="pendingTaskId"
               :on-cancel="cancelSelectedIssue"
               :on-reopen="reopenSelectedIssue"
+              :on-edit-issue="editSelectedIssue"
+              :on-archive-issue="archiveSelectedIssue"
+              :on-override-owner="overrideSelectedIssueOwner"
+              :on-retry-changes="retryIssueChanges"
+              :on-open-change-message="openPendingRequest"
               :on-open-leader="openLeader"
               :on-retry="refreshIssue"
               :on-update-issue="updateSelectedIssue"

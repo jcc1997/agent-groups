@@ -1,7 +1,18 @@
 import { api } from './client'
 import { asRecord, asNumber, asString, listOf, omitEmpty, pick, pickBool, pickString, pickNumber } from './normalize'
-import type { Project, ProjectPatch, ProjectPlaybook, Issue, IssuePatch, IssuePendingRequest, Task } from './types'
-export type { IssuePatch } from './types'
+import type {
+  Issue,
+  IssueChange,
+  IssueOwnerOverrideInput,
+  IssueOwnerOverrideResult,
+  IssuePatch,
+  IssuePendingRequest,
+  Project,
+  ProjectPatch,
+  ProjectPlaybook,
+  Task,
+} from './types'
+export type { IssueChange, IssueOwnerOverrideInput, IssueOwnerOverrideResult, IssuePatch } from './types'
 
 export function normalizeProject(payload: unknown): Project {
   const record = asRecord(payload)
@@ -331,6 +342,69 @@ export async function createIssue(projectId: string, input: CreateIssueInput): P
   })
   const record = asRecord(data)
   return normalizeIssue(pick(record, 'issue') ?? data)
+}
+
+export function normalizeIssueChange(payload: unknown): IssueChange {
+  const record = asRecord(payload)
+  const rawId = pick(record, 'id', 'changeId', 'change_id')
+  const id =
+    typeof rawId === 'number' && Number.isFinite(rawId)
+      ? rawId
+      : pickNumber(record, 'id', 'changeId', 'change_id') ?? pickString(record, 'id', 'changeId', 'change_id') ?? ''
+  const rawDetail = pick(record, 'detail')
+  const roomId = pickString(record, 'roomId', 'room_id')
+  const messageId = pickString(record, 'messageId', 'message_id')
+  return {
+    id,
+    actorId: pickString(record, 'actorId', 'actor_id') ?? '',
+    actorName: pickString(record, 'actorName', 'actor_name') ?? '',
+    actorRole: (pickString(record, 'actorRole', 'actor_role') ?? '').toLowerCase(),
+    isBoss: pickBool(record, 'isBoss', 'is_boss') ?? false,
+    action: pickString(record, 'action') ?? '',
+    summary: pickString(record, 'summary') ?? '',
+    ...(rawDetail !== undefined && rawDetail !== null ? { detail: rawDetail } : {}),
+    createdAt: pickString(record, 'createdAt', 'created_at') ?? '',
+    ...(roomId ? { roomId } : {}),
+    ...(messageId ? { messageId } : {}),
+  }
+}
+
+/** GET /api/v1/issues/{id}/changes?limit=50 → {changes: IssueChange[]} (newest first). */
+export async function getIssueChanges(issueId: string, limit = 50): Promise<IssueChange[]> {
+  if (!issueId) throw new Error('issueId is required')
+  const data = await api.get<unknown>(`/issues/${encodeURIComponent(issueId)}/changes`, {
+    query: { limit },
+  })
+  return listOf(data, 'changes', 'items', 'list')
+    .map(normalizeIssueChange)
+    .filter((item) => item.id !== '' && item.id !== 0)
+}
+
+/**
+ * POST /api/v1/issues/{id}/owner → {issue, previousOwnerAgentId, changed, action}.
+ * `ownerAgentId: ""` releases ownership; reason + scope are required by the Hub.
+ */
+export async function overrideIssueOwner(
+  issueId: string,
+  input: IssueOwnerOverrideInput,
+): Promise<IssueOwnerOverrideResult> {
+  if (!issueId) throw new Error('issueId is required')
+  const data = await api.post<unknown>(`/issues/${encodeURIComponent(issueId)}/owner`, {
+    body: {
+      ownerAgentId: input.ownerAgentId,
+      reason: input.reason,
+      scope: input.scope,
+    },
+    timeoutMs: 20_000,
+  })
+  const record = asRecord(data)
+  return {
+    issue: normalizeIssue(pick(record, 'issue') ?? data),
+    previousOwnerAgentId:
+      pickString(record, 'previousOwnerAgentId', 'previous_owner_agent_id') ?? '',
+    changed: pickBool(record, 'changed') ?? false,
+    action: pickString(record, 'action') ?? '',
+  }
 }
 
 /**

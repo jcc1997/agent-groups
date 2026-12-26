@@ -32,9 +32,14 @@ export function issueCanCancel(issue: Pick<Issue, 'status'> | undefined | null):
   return Boolean(issue) && issue?.status !== 'cancelled'
 }
 
-/** Backend only allows accepted/closed issues to reopen (round + 1). */
+/** Backend allows accepted/closed/cancelled issues to reopen (round + 1). */
 export function issueCanReopen(issue: Pick<Issue, 'status'> | undefined | null): boolean {
-  return issue?.status === 'accepted' || issue?.status === 'closed'
+  return (
+    issue?.status === 'accepted' ||
+    issue?.status === 'closed' ||
+    issue?.status === 'cancelled' ||
+    issue?.status === 'canceled'
+  )
 }
 
 /**

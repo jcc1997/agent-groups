@@ -595,6 +595,36 @@ export interface ProjectPlaybook {
   updatedAt?: string
 }
 
+/** One audit entry in GET /api/v1/issues/{id}/changes (newest first). */
+export interface IssueChange {
+  id: string | number
+  actorId: string
+  actorName: string
+  actorRole: string
+  isBoss: boolean
+  action: string
+  summary: string
+  detail?: unknown
+  createdAt: string
+  /** T5 adds these so Boss/CoS can jump to the decision/request message. */
+  roomId?: string
+  messageId?: string
+}
+
+/** POST /api/v1/issues/{id}/owner body: ownerAgentId="" releases ownership. */
+export interface IssueOwnerOverrideInput {
+  ownerAgentId: string
+  reason: string
+  scope: string
+}
+
+export interface IssueOwnerOverrideResult {
+  issue: Issue
+  previousOwnerAgentId: string
+  changed: boolean
+  action: string
+}
+
 /** PATCH /api/v1/issues/{id}: omitted fields stay unchanged, empty strings clear. */
 export interface IssuePatch {
   title?: string
