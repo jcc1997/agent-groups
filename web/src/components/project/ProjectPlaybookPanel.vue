@@ -3,9 +3,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatDateTime } from '../../lib/format'
 import {
   PLAYBOOK_SECTIONS,
+  emptyPlaybookSections,
+  parsePlaybookSections,
   parseTrackLine,
-  playbookSectionSlug,
   playbookTrackHref,
+  serializePlaybookSections,
+  splitPlaybookPreamble,
+  type PlaybookSectionMap,
   type PlaybookSectionSlug,
 } from '../../lib/playbook'
 import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
@@ -16,9 +20,10 @@ import ErrorBanner from '../ui/ErrorBanner.vue'
 import MarkdownView from '../ui/MarkdownView.vue'
 
 /**
- * Project Playbook tab: six-section TOC (fixed order), full Markdown body
- * rendered through the shared safe renderer/MarkdownView, Track links to the
- * filtered issue list, and Boss inline editing of the whole document.
+ * Project Playbook tab: the six Playbook terms (Track / Frame / Brief /
+ * Handback / Rollup / Proposal) shown and edited as separate Markdown blocks,
+ * merged back into canonical `## Track` ... Markdown on save. Track links open
+ * the issue list filtered by that Track.
  */
 const props = withDefaults(
   defineProps<{
@@ -42,26 +47,32 @@ const props = withDefaults(
 
 const ui = useUiStore()
 const editing = ref(false)
-const draft = ref(props.content)
-const editBase = ref(props.content)
+const draft = ref<PlaybookSectionMap>(emptyPlaybookSections())
+const draftPreamble = ref('')
+const editBase = ref('')
 const saving = ref(false)
 const saveError = ref('')
 const activeSlug = ref<PlaybookSectionSlug | ''>('')
-const missingHint = ref('')
-const editorRef = ref<HTMLTextAreaElement | null>(null)
+const viewRef = ref<HTMLElement | null>(null)
 const bodyRef = ref<HTMLElement | null>(null)
 let handledHashKey = ''
 
-const dirty = computed(() => editing.value && draft.value !== editBase.value)
+const parsed = computed(() => parsePlaybookSections(props.content))
+const sections = computed(() => parsed.value.sections)
+const preambleExtra = computed(() => splitPlaybookPreamble(parsed.value.preamble).extra)
+
+const dirty = computed(
+  () => editing.value && serializePlaybookSections(draft.value, draftPreamble.value) !== editBase.value,
+)
 const { allowLeave } = useUnsavedChanges(dirty)
 
 function scrollTop(): void {
-  const main = bodyRef.value?.closest('.main') as HTMLElement | null
+  const main = viewRef.value?.closest('.main') as HTMLElement | null
   if (main) main.scrollTop = 0
 }
 
 function scrollToSlug(slug: string, behavior: ScrollBehavior = 'smooth'): boolean {
-  const root = bodyRef.value
+  const root = viewRef.value
   if (!root) return false
   const target = root.querySelector<HTMLElement>(`#${slug}`)
   if (!target) return false
@@ -75,78 +86,44 @@ function scrollToSlug(slug: string, behavior: ScrollBehavior = 'smooth'): boolea
 }
 
 function selectSection(slug: PlaybookSectionSlug): void {
-  missingHint.value = ''
-  if (scrollToSlug(slug)) {
-    activeSlug.value = slug
-    return
-  }
-  activeSlug.value = ''
-  scrollTop()
-  missingHint.value = '这一节还没有内容，已回到 Playbook 顶部。'
+  activeSlug.value = slug
+  scrollToSlug(slug)
 }
 
-function addTrackLinks(root: HTMLElement): void {
-  const trackHeading = root.querySelector<HTMLElement>('#track')
-  if (!trackHeading) return
-  const trackLevel = Number(trackHeading.tagName.slice(1)) || 2
-  const listItems: HTMLLIElement[] = []
-  let cursor = trackHeading.nextElementSibling
-  while (cursor) {
-    if (/^H[1-6]$/.test(cursor.tagName)) {
-      const level = Number(cursor.tagName.slice(1)) || 2
-      const slug = playbookSectionSlug(cursor.textContent ?? '')
-      if ((slug && slug !== 'track') || level <= trackLevel) break
-    }
-    cursor.querySelectorAll<HTMLLIElement>('li').forEach((item) => listItems.push(item))
-    cursor = cursor.nextElementSibling
-  }
+function enhanceTrackLinks(): void {
+  const trackSection = bodyRef.value?.querySelector<HTMLElement>('[data-testid="playbook-section-track"]')
+  if (!trackSection) return
   const seen = new Set<string>()
-  for (const li of listItems) {
-    const parsed = parseTrackLine(li.textContent ?? '')
-    if (!parsed) continue
-    const key = parsed.name.toLowerCase()
+  const items = Array.from(trackSection.querySelectorAll<HTMLLIElement>('li'))
+  for (const item of items) {
+    const parsedItem = parseTrackLine(item.textContent ?? '')
+    if (!parsedItem) continue
+    const key = parsedItem.name.toLowerCase()
     if (seen.has(key)) {
-      li.remove()
+      item.remove()
       continue
     }
     seen.add(key)
+    if (item.querySelector('a.playbook-track-link')) continue
     const anchor = document.createElement('a')
     anchor.className = 'playbook-track-link'
     anchor.setAttribute('data-testid', 'playbook-track-link')
-    anchor.dataset.trackName = parsed.name
-    anchor.href = playbookTrackHref(props.projectId, parsed.name)
-    anchor.title = `${parsed.name}：${parsed.responsibility}`
-    anchor.textContent = `${parsed.name}：${parsed.responsibility}`
-    li.textContent = ''
-    li.appendChild(anchor)
+    anchor.dataset.trackName = parsedItem.name
+    anchor.href = playbookTrackHref(props.projectId, parsedItem.name)
+    const hint = `查看该 Track 的 issue：${parsedItem.name}：${parsedItem.responsibility}`
+    anchor.title = hint
+    anchor.setAttribute('aria-label', hint)
+    anchor.textContent = `${parsedItem.name}：${parsedItem.responsibility}`
+    item.textContent = ''
+    item.appendChild(anchor)
   }
 }
 
-function applyAnchors(): void {
-  const root = bodyRef.value
-  if (!root) return
-  const headings = root.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')
-  const seen = new Set<string>()
-  for (const heading of headings) {
-    const slug = playbookSectionSlug(heading.textContent ?? '')
-    if (!slug) continue
-    if (seen.has(slug)) {
-      heading.removeAttribute('id')
-      continue
-    }
-    seen.add(slug)
-    heading.id = slug
-    heading.dataset.playbookSection = slug
-    heading.classList.add('playbook-heading')
-  }
-  addTrackLinks(root)
-}
-
-async function syncAnchorsAndHash(): Promise<void> {
+async function syncViewAndHash(): Promise<void> {
   if (editing.value) return
   await nextTick()
   if (editing.value || !bodyRef.value) return
-  applyAnchors()
+  enhanceTrackLinks()
   await nextTick()
   if (props.loading) return
   const rawHash = (props.routeHash ?? '').replace(/^#/, '').trim()
@@ -158,15 +135,7 @@ async function syncAnchorsAndHash(): Promise<void> {
     return
   }
   const known = PLAYBOOK_SECTIONS.some((section) => section.slug === rawHash)
-  if (!known) {
-    // Unknown hashes fall back to the top of the Playbook.
-    handledHashKey = hashKey
-    activeSlug.value = ''
-    scrollTop()
-    return
-  }
-  const exists = Boolean(bodyRef.value?.querySelector(`#${rawHash}`))
-  if (!exists) {
+  if (!known || !viewRef.value?.querySelector(`#${rawHash}`)) {
     handledHashKey = hashKey
     activeSlug.value = ''
     scrollTop()
@@ -177,22 +146,26 @@ async function syncAnchorsAndHash(): Promise<void> {
   scrollToSlug(rawHash, 'auto')
 }
 
+function resetDraft(content: string): void {
+  const base = parsePlaybookSections(content)
+  draft.value = { ...base.sections }
+  draftPreamble.value = base.preamble
+  editBase.value = serializePlaybookSections(base.sections, base.preamble)
+}
+
 function exitEdit(nextContent = props.content): void {
   editing.value = false
   saveError.value = ''
-  draft.value = nextContent
-  editBase.value = nextContent
+  resetDraft(nextContent)
 }
 
 function startEdit(): void {
   if (props.loading || props.error) return
   allowLeave.value = false
-  draft.value = props.content
-  editBase.value = props.content
   saveError.value = ''
-  missingHint.value = ''
+  resetDraft(props.content)
   editing.value = true
-  void nextTick(() => editorRef.value?.focus())
+  void nextTick(() => viewRef.value?.querySelector<HTMLTextAreaElement>('textarea')?.focus())
 }
 
 async function cancelEdit(): Promise<void> {
@@ -210,28 +183,28 @@ async function cancelEdit(): Promise<void> {
     if (!result.ok) return
   }
   exitEdit(props.content)
-  await syncAnchorsAndHash()
+  await syncViewAndHash()
 }
 
 async function save(): Promise<void> {
   if (saving.value) return
-  if (!draft.value.trim()) {
+  const nextContent = serializePlaybookSections(draft.value, draftPreamble.value)
+  if (!nextContent.trim()) {
     saveError.value = 'Playbook 内容不能为空。'
     return
   }
   saving.value = true
   saveError.value = ''
   try {
-    const failure = await props.onSave(draft.value)
+    const failure = await props.onSave(nextContent)
     if (failure) {
       saveError.value = failure
       return
     }
-    const saved = draft.value
-    editBase.value = saved
+    editBase.value = nextContent
     editing.value = false
     ui.toast('Playbook 已保存')
-    await syncAnchorsAndHash()
+    await syncViewAndHash()
   } catch (cause) {
     saveError.value = cause instanceof Error ? cause.message : '保存 Playbook 失败，请重试。'
   } finally {
@@ -266,31 +239,24 @@ function onWindowKeydown(event: KeyboardEvent): void {
 watch(
   () => props.content,
   (next) => {
-    if (!editing.value) {
-      draft.value = next
-      editBase.value = next
-      return
-    }
+    if (!editing.value) return
     // SSE while editing: never overwrite the user's unsaved text. Cancel
     // drops back to the latest server content once confirmed.
-    if (!dirty.value) {
-      draft.value = next
-      editBase.value = next
-    }
+    if (!dirty.value) resetDraft(next)
   },
 )
 
 watch(
   () => [props.content, props.routeHash, props.loading, props.error, editing.value, props.projectId] as const,
   () => {
-    void syncAnchorsAndHash()
+    void syncViewAndHash()
   },
   { immediate: true, flush: 'post' },
 )
 
 onMounted(() => {
   window.addEventListener('keydown', onWindowKeydown)
-  void syncAnchorsAndHash()
+  void syncViewAndHash()
 })
 
 onBeforeUnmount(() => {
@@ -350,10 +316,9 @@ onBeforeUnmount(() => {
           :data-testid="`playbook-toc-${section.slug}`"
           @click="selectSection(section.slug)"
         >{{ section.label }}</button>
-        <p v-if="missingHint" class="playbook-missing-hint" data-testid="playbook-missing-hint">{{ missingHint }}</p>
       </nav>
 
-      <div class="playbook-main">
+      <div ref="viewRef" class="playbook-main">
         <ErrorBanner
           v-if="props.error"
           message="Playbook 加载失败，请重试。"
@@ -374,16 +339,26 @@ onBeforeUnmount(() => {
           <div class="playbook-skeleton-line medium"></div>
         </div>
         <template v-else-if="editing">
-          <textarea
-            ref="editorRef"
-            v-model="draft"
-            class="textarea ui-control playbook-editor"
-            data-testid="playbook-editor"
-            aria-label="Playbook Markdown"
-            spellcheck="false"
-            :disabled="saving"
-          ></textarea>
-          <p class="playbook-edit-hint">整篇 Markdown 覆盖保存；⌘/Ctrl+Enter 保存，Esc 取消。</p>
+          <div class="playbook-editors" data-testid="playbook-editors">
+            <div v-for="section in PLAYBOOK_SECTIONS" :key="section.slug" class="playbook-edit-field">
+              <label
+                :id="section.slug"
+                :for="`playbook-editor-${section.slug}`"
+                class="playbook-edit-label"
+                :data-playbook-section="section.slug"
+              >{{ section.label }}</label>
+              <textarea
+                :id="`playbook-editor-${section.slug}`"
+                v-model="draft[section.slug]"
+                class="textarea ui-control playbook-editor"
+                :data-testid="`playbook-editor-${section.slug}`"
+                :aria-label="`${section.label} Markdown`"
+                spellcheck="false"
+                :disabled="saving"
+              ></textarea>
+            </div>
+          </div>
+          <p class="playbook-edit-hint">六个区块分别按 Markdown 编辑，保存时按 Track / Frame / Brief / Handback / Rollup / Proposal 顺序合并；⌘/Ctrl+Enter 保存，Esc 取消。</p>
         </template>
         <div
           v-else
@@ -392,7 +367,29 @@ onBeforeUnmount(() => {
           data-testid="playbook-body"
           @click="onBodyClick"
         >
-          <MarkdownView :source="props.content" />
+          <div v-if="preambleExtra" class="playbook-preamble playbook-md" data-testid="playbook-preamble">
+            <MarkdownView :source="preambleExtra" />
+          </div>
+          <section
+            v-for="section in PLAYBOOK_SECTIONS"
+            :key="section.slug"
+            class="playbook-section"
+            :data-testid="`playbook-section-${section.slug}`"
+          >
+            <h2
+              :id="section.slug"
+              class="playbook-section-title"
+              :data-playbook-section="section.slug"
+            >{{ section.label }}</h2>
+            <p
+              v-if="!sections[section.slug]"
+              class="playbook-section-empty"
+              data-testid="playbook-section-empty"
+            >这一节还没有内容。</p>
+            <div v-else class="playbook-section-body playbook-md">
+              <MarkdownView :source="sections[section.slug]" />
+            </div>
+          </section>
         </div>
       </div>
     </div>
@@ -485,13 +482,6 @@ onBeforeUnmount(() => {
   background: var(--sheet-2);
   font-weight: 600;
 }
-.playbook-missing-hint {
-  margin: var(--space-2) 0 0;
-  padding: 0 var(--space-2);
-  font-size: 10px;
-  line-height: 1.5;
-  color: var(--muted);
-}
 .playbook-main {
   min-width: 0;
 }
@@ -501,100 +491,138 @@ onBeforeUnmount(() => {
   line-height: 1.75;
   color: var(--ink-2);
 }
-.playbook-body :deep(h1) {
-  font-family: var(--serif);
-  font-size: 25px;
-  font-weight: 500;
-  line-height: 1.25;
-  color: var(--ink);
+.playbook-section {
+  min-width: 0;
+}
+.playbook-section + .playbook-section {
+  margin-top: var(--space-5);
+}
+.playbook-preamble {
   margin: 0 0 var(--space-4);
 }
-.playbook-body :deep(h2) {
+.playbook-section-title {
   font-family: var(--serif);
   font-size: 19px;
   font-weight: 500;
   line-height: 1.3;
   color: var(--ink);
-  margin: var(--space-6) 0 var(--space-2);
+  margin: 0 0 var(--space-2);
   padding-top: var(--space-1);
   scroll-margin-top: var(--space-3);
 }
-.playbook-body :deep(h3),
-.playbook-body :deep(h4),
-.playbook-body :deep(h5),
-.playbook-body :deep(h6) {
+.playbook-section-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.playbook-md {
+  min-width: 0;
+}
+.playbook-md :deep(h1) {
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--ink);
+  margin: 0 0 var(--space-3);
+}
+.playbook-md :deep(h2) {
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+  margin: var(--space-4) 0 var(--space-2);
+}
+.playbook-md :deep(h3),
+.playbook-md :deep(h4),
+.playbook-md :deep(h5),
+.playbook-md :deep(h6) {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--ink);
   margin: var(--space-4) 0 var(--space-1-5);
 }
-.playbook-body :deep(p) {
+.playbook-md :deep(p) {
   margin: 0 0 var(--space-2-5);
 }
-.playbook-body :deep(ul),
-.playbook-body :deep(ol) {
+.playbook-md :deep(ul),
+.playbook-md :deep(ol) {
   margin: 0 0 var(--space-3);
   padding-left: var(--space-5-5);
 }
-.playbook-body :deep(li) {
+.playbook-md :deep(li) {
   margin: var(--space-0-75) 0;
 }
-.playbook-body :deep(a) {
+.playbook-md :deep(a) {
   color: var(--copper-ink);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.playbook-body :deep(code) {
+.playbook-md :deep(code) {
   font-family: var(--mono);
   font-size: 11.5px;
   padding: 1px 4px;
   border-radius: 4px;
   background: var(--sheet-2);
 }
-.playbook-body :deep(pre) {
+.playbook-md :deep(pre) {
   padding: var(--space-3);
   border: 1px solid var(--hair);
   border-radius: 8px;
   background: var(--sheet);
   overflow: auto;
 }
-.playbook-body :deep(blockquote) {
+.playbook-md :deep(blockquote) {
   margin: 0 0 var(--space-3);
   padding: var(--space-2) var(--space-3);
   border-radius: 6px;
   background: var(--sheet-2);
   color: var(--muted);
 }
-.playbook-body :deep(table) {
+.playbook-md :deep(table) {
   width: 100%;
   border-collapse: collapse;
   font-size: 12px;
   margin: 0 0 var(--space-3);
 }
-.playbook-body :deep(th),
-.playbook-body :deep(td) {
+.playbook-md :deep(th),
+.playbook-md :deep(td) {
   border-bottom: 1px solid var(--hair);
   padding: var(--space-1-5) var(--space-2);
   text-align: left;
 }
-.playbook-body :deep(.playbook-track-link) {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 1px var(--space-1-5);
-  margin: 0 calc(var(--space-1-5) * -1);
-  border-radius: 4px;
-  background: var(--copper-soft);
+.playbook-md :deep(.playbook-track-link) {
   color: var(--copper-ink);
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
   font-weight: 500;
 }
-.playbook-body :deep(.playbook-track-link:hover) {
-  text-decoration: underline;
+.playbook-md :deep(.playbook-track-link:hover) {
+  color: var(--ink);
+}
+.playbook-editors {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.playbook-edit-field {
+  display: grid;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+.playbook-edit-label {
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+  scroll-margin-top: var(--space-3);
 }
 .playbook-editor {
   width: 100%;
-  min-height: 460px;
+  min-height: 120px;
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.7;
@@ -657,10 +685,6 @@ onBeforeUnmount(() => {
   .playbook-toc-item.active {
     border-left-color: transparent;
     border-bottom-color: var(--copper);
-  }
-  .playbook-missing-hint {
-    width: 100%;
-    padding: 0;
   }
 }
 </style>

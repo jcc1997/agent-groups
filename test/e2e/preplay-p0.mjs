@@ -333,7 +333,17 @@ async function inspectState(hub) {
     ]);
     const playbookContent = String(playbook?.content || '');
     facts.playbook = playbookContent;
-    for (const marker of ['# 记账本 Playbook', '## Track', '同步与存储', '## Handback', '## Rollup']) {
+    for (const marker of [
+      '# 记账本 Playbook',
+      '## Track',
+      '同步与存储',
+      '产品与体验',
+      '## Frame',
+      '## Brief',
+      '## Handback',
+      '## Rollup',
+      '## Proposal',
+    ]) {
       if (!playbookContent.includes(marker)) {
         missing.push(`Playbook is missing ${JSON.stringify(marker)}`);
       }
