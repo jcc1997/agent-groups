@@ -219,15 +219,16 @@ async function mountPage(options: { hash?: string; agent?: Agent; node?: Executi
   const path = `/agents/${agent.id}${options.hash ? `#${options.hash}` : ''}`
   await router.push(path)
   await router.isReady()
+  const onBack = vi.fn()
   const wrapper = mount(LeaderConfig, {
-    props: { leaderId: agent.id, onBack: vi.fn() },
+    props: { leaderId: agent.id, onBack },
     attachTo: document.body,
     global: { plugins: [pinia, router] },
   })
   await flushPromises()
   await nextTick()
   await flushPromises()
-  return { wrapper, pinia, router }
+  return { wrapper, pinia, router, onBack }
 }
 
 let scrolledIds: string[] = []
@@ -479,6 +480,142 @@ describe('Agent 页：prompt-v10 固定层与生效提示', () => {
     await flushPromises()
     expect(ui.confirmRequest?.confirmTestId).toBe('config-save-restart-confirm')
     expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('下次启动/重启该 leader 生效')
+  })
+})
+
+describe('Agent 页：头部与布局反馈', () => {
+  it('uses a back icon button at the far left and icon-only restart/save buttons', async () => {
+    const { wrapper, onBack } = await mountPage()
+    expect(wrapper.find('[data-testid="config-cancel"]').exists()).toBe(false)
+
+    const back = wrapper.get('[data-testid="config-back"]')
+    expect(back.attributes('aria-label')).toBeTruthy()
+    expect(back.attributes('title')).toBeTruthy()
+    expect(back.find('svg').exists()).toBe(true)
+    await back.trigger('click')
+    await flushPromises()
+    expect(onBack).toHaveBeenCalledTimes(1)
+
+    const restart = wrapper.get('[data-testid="config-restart"]')
+    expect(restart.attributes('aria-label')).toContain('重启')
+    expect(restart.attributes('title')).toContain('重启')
+    expect(restart.text().trim()).toBe('')
+    expect(restart.find('svg').exists()).toBe(true)
+
+    const save = wrapper.get('[data-testid="config-save"]')
+    expect(save.attributes('aria-label')).toBeTruthy()
+    expect(save.attributes('title')).toBeTruthy()
+    expect(save.text().trim()).toBe('')
+    expect(save.find('svg').exists()).toBe(true)
+  })
+
+  it('shows a readable status summary in the now section and keeps node ids subdued', async () => {
+    const { wrapper } = await mountPage()
+    expect(wrapper.get('[data-testid="config-now-status"]').text()).toContain('空闲')
+    const node = wrapper.get('[data-testid="config-now-node"]')
+    expect(node.text()).toContain('Node A')
+    expect(node.text()).toContain('node-a')
+    expect(node.get('.config-now-node-id').attributes('title')).toContain('node-a')
+  })
+
+  it('keeps every editable basic field while moving helper copy into tooltips', async () => {
+    const { wrapper } = await mountPage()
+    const basic = wrapper.get('[data-testid="config-section-basic"]')
+    for (const testid of [
+      'config-name-input',
+      'config-agent-slug',
+      'config-runtime-select',
+      'config-provider-input',
+      'config-language-select',
+      'config-inherit-toggle',
+      'config-workspace-path',
+      'config-workspace-project',
+      'config-workspace-branch',
+    ]) {
+      expect(basic.find(`[data-testid="${testid}"]`).exists(), testid).toBe(true)
+    }
+    expect(basic.text()).not.toContain('显示名可改')
+    expect(basic.text()).not.toContain('由创建时选择')
+    expect(basic.text()).not.toContain('只列该 leader 所在节点上报的 runtime')
+    expect(basic.text()).not.toContain('DSH 等可指定 provider')
+    expect(basic.text()).not.toContain('继承` 标记来自 GET')
+    expect(basic.get('[data-testid="config-name-input"]').attributes('title')).toContain('显示名可改')
+    expect(basic.get('[data-testid="config-runtime-select"]').attributes('title')).toContain('runtime')
+    expect(basic.get('[data-testid="config-provider-input"]').attributes('title')).toContain('provider')
+  })
+})
+
+describe('Agent 页：权限（去掉工作区/网络开关）', () => {
+  it('hides workspace/network switches and keeps the server values in the save payload', async () => {
+    const agent = baseAgent()
+    agent.effectiveConfig = {
+      ...agent.effectiveConfig,
+      permissions: {
+        allowCreateNiuma: true,
+        workspaceAccess: false,
+        networkAccess: false,
+        maxNiuma: 5,
+      },
+    }
+    const { wrapper } = await mountPage({ agent })
+    const tools = wrapper.get('[data-testid="config-section-tools"]')
+    expect(tools.find('[data-testid="config-workspace-access"]').exists()).toBe(false)
+    expect(tools.find('[data-testid="config-network-access"]').exists()).toBe(false)
+    expect(tools.text()).not.toContain('允许工作区操作')
+    expect(tools.text()).not.toContain('允许网络访问')
+    expect(tools.text()).not.toContain('权限只影响该 leader')
+    expect(tools.find('[data-testid="config-allow-create-niuma"]').exists()).toBe(true)
+    expect(tools.find('[data-testid="config-max-niuma"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
+    const patch = mocks.patchAgentConfigResult.mock.calls.at(-1)?.[1] as Record<string, unknown>
+    expect(patch.permissions).toMatchObject({
+      allowCreateNiuma: true,
+      workspaceAccess: false,
+      networkAccess: false,
+    })
+  })
+})
+
+describe('Agent 页：团队卡片重启', () => {
+  const worker: Agent = {
+    id: 'majestic-jerry',
+    name: '阿牛',
+    role: 'niuma',
+    runtime: 'Fake (dev/E2E)',
+    status: 'idle',
+    statusRaw: 'idle',
+    leaderId: 'leader-1',
+    nodeId: 'node-a',
+  }
+
+  it('confirms then restarts a niuma through the existing restart API', async () => {
+    mocks.team.workersFor.mockReturnValue([worker])
+    const { wrapper, pinia } = await mountPage()
+    const ui = useUiStore(pinia)
+    const row = wrapper.get('[data-testid="niuma-row"]')
+    expect(row.text()).toContain('阿牛')
+
+    await row.get('[data-testid="niuma-restart"]').trigger('click')
+    await flushPromises()
+    expect(ui.confirmRequest?.confirmTestId).toBe('niuma-restart-confirm')
+    expect(mocks.restartAgent).not.toHaveBeenCalled()
+
+    ui.resolveConfirm({ ok: true })
+    await flushPromises()
+    expect(mocks.restartAgent).toHaveBeenCalledWith('majestic-jerry')
+  })
+
+  it('does not restart when the confirmation is cancelled', async () => {
+    mocks.team.workersFor.mockReturnValue([worker])
+    const { wrapper, pinia } = await mountPage()
+    const ui = useUiStore(pinia)
+    await wrapper.get('[data-testid="niuma-restart"]').trigger('click')
+    await flushPromises()
+    ui.resolveConfirm({ ok: false })
+    await flushPromises()
+    expect(mocks.restartAgent).not.toHaveBeenCalled()
   })
 })
 

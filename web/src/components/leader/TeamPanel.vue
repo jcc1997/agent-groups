@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { Agent } from '../../api/types'
+import { restartAgent } from '../../api/agents'
 import { refreshNodeModels } from '../../api/nodes'
 import { errorMessage } from '../../api/client'
 import { agentStatusLabel, displayStatus, TEAM_INHERITANCE_NOTE } from '../../lib/agent'
@@ -126,6 +127,34 @@ async function start(worker: Agent): Promise<void> {
 
 async function stop(worker: Agent): Promise<void> {
   await team.stop(worker.id)
+}
+
+const restartingId = ref('')
+async function restart(worker: Agent): Promise<void> {
+  if (restartingId.value) return
+  const result = await ui.confirm({
+    title: `重启 niuma「${worker.name}」？`,
+    body: '重启会中断正在进行的回复并重启该 niuma 进程；会话、工作区与知识库会保留。',
+    confirmLabel: '重启',
+    cancelLabel: '取消',
+    danger: true,
+    confirmTestId: 'niuma-restart-confirm',
+    cancelTestId: 'niuma-restart-cancel',
+  })
+  if (!result.ok || restartingId.value) return
+  restartingId.value = worker.id
+  team.actionError = ''
+  try {
+    await restartAgent(worker.id)
+    await loadTeam(true)
+    ui.toast(`niuma「${worker.name}」已重启`)
+  } catch (cause) {
+    const message = `重启失败：${errorMessage(cause)}`
+    team.actionError = message
+    ui.toast(message, 'error')
+  } finally {
+    restartingId.value = ''
+  }
 }
 
 let applyingWorkerEdit = false
@@ -330,6 +359,14 @@ async function reload(): Promise<void> {
         <div class="niuma-actions">
           <Button v-if="canStart(worker)" size="sm" data-testid="niuma-start" :loading="team.actingId === worker.id" :on-click="() => start(worker)">启动</Button>
           <Button v-if="canStop(worker)" size="sm" variant="quiet" data-testid="niuma-stop" :loading="team.actingId === worker.id" :on-click="() => stop(worker)">停止</Button>
+          <Button
+            size="sm"
+            variant="quiet"
+            data-testid="niuma-restart"
+            :loading="restartingId === worker.id"
+            :disabled="Boolean(restartingId) || team.actingId === worker.id || team.savingId === worker.id"
+            :on-click="() => restart(worker)"
+          >重启</Button>
           <Button size="sm" variant="quiet" data-testid="niuma-config" :on-click="() => openConfig(worker)">
             {{ editingId === worker.id ? '收起' : '配置' }}
           </Button>

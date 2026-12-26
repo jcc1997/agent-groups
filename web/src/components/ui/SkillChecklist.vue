@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Skill } from '../../api/types'
+import Checkbox from './Checkbox.vue'
 import Tag from '../ui/Tag.vue'
 
 /**
@@ -74,11 +75,10 @@ function ownerLabel(skill: Skill): string {
       :data-created-by-kind="skill.createdByKind || ''"
       :data-default-selected="skill.defaultSelected ? 'true' : 'false'"
     >
-      <input
-        type="checkbox"
-        :checked="selected.has(skill.id)"
+      <Checkbox
+        :model-value="selected.has(skill.id)"
         :disabled="props.disabled || !skill.enabled"
-        @change="toggle(skill.id)"
+        @update:model-value="toggle(skill.id)"
       />
       <span class="skill-copy">
         <span class="skill-name">
@@ -103,7 +103,7 @@ function ownerLabel(skill: Skill): string {
       :data-skill-id="id"
       data-missing="true"
     >
-      <input type="checkbox" :checked="true" :disabled="props.disabled" @change="remove(id)" />
+      <Checkbox :model-value="true" :disabled="props.disabled" @update:model-value="remove(id)" />
       <span class="skill-copy">
         <span class="skill-name">
           <span class="mono">{{ id }}</span>
@@ -127,7 +127,7 @@ function ownerLabel(skill: Skill): string {
   cursor: pointer;
 }
 .skill-row:hover { border-color: var(--hair-strong); }
-.skill-row input { margin-top: 2px; }
+.skill-row :deep(.ui-checkbox) { margin-top: 2px; }
 .skill-row--disabled { opacity: .62; cursor: not-allowed; }
 .skill-row--missing { border-style: dashed; }
 .skill-copy { display: grid; gap: 1px; min-width: 0; }

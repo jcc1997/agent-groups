@@ -12,6 +12,7 @@ import {
   normalizeEffectiveConfig,
   patchAgentConfig,
   patchAgentConfigResult,
+  restartAgent,
 } from '../../api/agents'
 import { errorMessage } from '../../api/client'
 import { refreshNodeModels } from '../../api/nodes'
@@ -79,6 +80,7 @@ const effective = ref<EffectiveAgentConfig>({})
 const inherited = ref<Record<string, boolean>>({})
 const loading = ref(false)
 const saving = ref(false)
+const restarting = ref(false)
 const error = ref('')
 const savedHint = ref('')
 
@@ -299,6 +301,36 @@ async function saveSkillsOnly(): Promise<void> {
   }
 }
 
+async function restartLeader(): Promise<void> {
+  if (restarting.value) return
+  const result = await ui.confirm({
+    title: '重启 Leader？',
+    body: '重启会中断正在进行的回复并重启 Leader 进程；会话、工作区与知识库会保留。',
+    confirmLabel: '重启',
+    cancelLabel: '取消',
+    danger: true,
+    confirmTestId: 'config-restart-confirm',
+    cancelTestId: 'config-restart-cancel',
+  })
+  if (!result.ok || restarting.value) return
+  restarting.value = true
+  error.value = ''
+  savedHint.value = ''
+  try {
+    const updated = await restartAgent(props.leader.id)
+    if (updated) agents.upsert(updated)
+    await load()
+    if (error.value) return
+    savedHint.value = 'Leader 已重启；会话与工作区保留。'
+    ui.toast(savedHint.value)
+  } catch (cause) {
+    error.value = `重启失败：${errorMessage(cause)}`
+    ui.toast(error.value, 'error')
+  } finally {
+    restarting.value = false
+  }
+}
+
 async function save(): Promise<void> {
   saving.value = true
   error.value = ''
@@ -353,7 +385,7 @@ async function save(): Promise<void> {
 <template>
   <section class="config-page" data-testid="leader-config-panel" :data-agent-id="props.leader.id">
     <header class="config-head">
-      <IconButton label="返回直聊" data-testid="config-back" :on-click="props.onBack">
+      <IconButton label="返回" title="返回上一页" data-testid="config-back" :on-click="props.onBack">
         <Icon name="arrow-left" :size="15" />
       </IconButton>
       <div class="config-head-copy">
@@ -367,9 +399,27 @@ async function save(): Promise<void> {
           <span v-if="branch" class="mono">branch：{{ branch }}</span>
         </div>
       </div>
-      <Button size="sm" variant="solid" data-testid="config-save" :loading="saving" :disabled="loading" :on-click="save">
-        保存配置
-      </Button>
+      <div class="config-head-actions">
+        <Button
+          class="config-icon-btn"
+          data-testid="config-restart"
+          aria-label="重启 Leader"
+          title="重启 Leader（会中断进行中的回复）"
+          :loading="restarting"
+          :disabled="loading || restarting || saving"
+          :on-click="restartLeader"
+        ><Icon v-if="!restarting" name="refresh" :size="15" /></Button>
+        <Button
+          class="config-icon-btn"
+          variant="solid"
+          data-testid="config-save"
+          aria-label="保存配置"
+          title="保存配置"
+          :loading="saving"
+          :disabled="loading || restarting"
+          :on-click="save"
+        ><Icon v-if="!saving" name="check" :size="15" /></Button>
+      </div>
     </header>
 
     <div class="config-body">
@@ -401,11 +451,22 @@ async function save(): Promise<void> {
             <div class="kicker">基础</div>
             <h3 class="config-title">运行时与默认值</h3>
             <div class="form-grid">
-              <Field label="显示名" hint="可改；slug id（如 brave-alice）不可改。">
-                <TextInput v-model="nameValue" data-testid="config-name-input" maxlength="120" placeholder="显示名（留空则保留）" />
+              <Field label="显示名">
+                <TextInput
+                  v-model="nameValue"
+                  data-testid="config-name-input"
+                  maxlength="120"
+                  placeholder="显示名（留空则保留）"
+                  title="可改；slug id（如 brave-alice）不可改。"
+                />
               </Field>
-              <Field label="Runtime" hint="只列该 leader 所在节点上报的 runtime；继承字段改后即覆盖继承。">
-                <SelectInput v-model="runtime" data-testid="config-runtime-select" :disabled="!runtimeOptions.length">
+              <Field label="Runtime">
+                <SelectInput
+                  v-model="runtime"
+                  data-testid="config-runtime-select"
+                  :disabled="!runtimeOptions.length"
+                  title="只列该 leader 所在节点上报的 runtime；继承字段改后即覆盖继承。"
+                >
                   <option v-if="!runtimeOptions.length" value="">所选节点没有上报 runtime</option>
                   <option v-for="item in runtimeOptions" :key="item.id" :value="item.id">
                     {{ item.name }}{{ item.state === 'ready' ? ' · 可用' : item.state === 'missing' ? ' · 未安装' : '' }}
@@ -461,13 +522,12 @@ async function save(): Promise<void> {
                 <Switch v-model="inheritLeaderConfig" data-testid="config-inherit-toggle" />
               </Field>
             </div>
-            <div class="config-readonly">
+            <div class="config-readonly" title="`继承` 标记来自 GET /agents/{id} 的 inherited 映射；保存即覆盖对应字段的继承值。">
               <div class="config-readonly-row"><span>workspace</span><b class="mono" data-testid="config-workspace-path">{{ workspace || '未绑定工作区（任务分配/默认项目后生成）' }}</b></div>
               <div class="config-readonly-row"><span>projectId</span><b class="mono" data-testid="config-workspace-project">{{ workspaceProject || '—' }}</b></div>
               <div class="config-readonly-row"><span>worktree</span><b class="mono">{{ worktree || '未绑定工作区' }}</b></div>
               <div class="config-readonly-row"><span>branch</span><b class="mono" data-testid="config-workspace-branch">{{ branch || '—' }}</b></div>
               <div class="config-readonly-row"><span>当前活跃房间（只读）</span><b class="mono">{{ currentRoomId || '—' }}</b></div>
-              <p class="config-note">`继承` 标记来自 GET /agents/{id} 的 inherited 映射；保存即覆盖对应字段的继承值。</p>
             </div>
           </section>
 
@@ -546,19 +606,11 @@ async function save(): Promise<void> {
 
           <section v-else-if="active === 'tools'" class="config-section" data-testid="config-section-tools">
             <div class="kicker">工具与权限</div>
-            <h3 class="config-title">工具与权限（只影响该 leader）</h3>
+            <h3 class="config-title">工具与权限</h3>
             <div class="config-toggles">
               <div class="config-toggle-row">
                 <span>允许创建 niuma<Tag v-if="isInherited('permissions.allowCreateNiuma')">继承</Tag></span>
                 <Switch v-model="permissions.allowCreateNiuma" data-testid="config-allow-create-niuma" />
-              </div>
-              <div class="config-toggle-row">
-                <span>允许工作区操作（git/worktree）<Tag v-if="isInherited('permissions.workspaceAccess')">继承</Tag></span>
-                <Switch v-model="permissions.workspaceAccess" data-testid="config-workspace-access" />
-              </div>
-              <div class="config-toggle-row">
-                <span>允许网络访问<Tag v-if="isInherited('permissions.networkAccess')">继承</Tag></span>
-                <Switch v-model="permissions.networkAccess" data-testid="config-network-access" />
               </div>
               <div class="config-toggle-row">
                 <span>危险操作需审批<Tag v-if="isInherited('permissions.requireApproval')">继承</Tag></span>
@@ -580,8 +632,14 @@ async function save(): Promise<void> {
 
 <style scoped>
 .config-page { display: flex; flex-direction: column; gap: var(--space-3); min-height: 560px; }
+.config-page :deep(.input),
+.config-page :deep(.select),
+.config-page :deep(.textarea) { background: var(--sheet); }
 .config-head { display: flex; align-items: flex-start; gap: var(--space-3); padding-bottom: var(--space-2-5); border-bottom: 1px solid var(--hair); }
 .config-head-copy { flex: 1; min-width: 0; }
+.config-head-actions { display: flex; align-items: center; gap: var(--space-1-75); margin-left: auto; align-self: center; }
+.config-icon-btn { width: 32px; height: 32px; padding: 0; justify-content: center; gap: 0; }
+.config-icon-btn :deep(.btn-spinner) { margin-right: 0; }
 .config-head-title { font-family: var(--serif); font-size: 22px; font-weight: 500; line-height: 1.2; }
 .config-head-meta { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1); flex-wrap: wrap; font-size: 9px; color: var(--muted); }
 .config-body { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: var(--space-6); align-items: start; }
