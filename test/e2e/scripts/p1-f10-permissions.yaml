@@ -1,0 +1,19 @@
+# p1-f10-permissions.yaml —— PRD 7.3 P1 F10「不该动的人来动」。
+#
+# 本流程的权限路径由 spec 用真实 MCP 工具直接触发并断言拒绝原因：
+#   甲改乙的 issue 的 Frame → 甲批准乙发的 Final Rollup → CoS 批准乙的 Proposal
+#   → CoS 又批一次 → 甲把 issue 直接改成完成。
+# 剧本只提供 fake runtime 的安静回合：被叫醒时不额外发消息，避免干扰权限路径。
+# 测试预建：CoS、Leader 甲（slug xiaozhou，显示名「小周」）、Leader 乙（slug xiaoli，显示名「小李」）。
+
+CoS:
+  # 第 1 段：首次设置完成的 kickoff。F10 由测试直接调用工具，CoS 不主动发言。
+  - - no_reply: { reason: F10 由测试直接调用 MCP 工具，CoS 不需要主动发言 }
+
+小周:
+  # 第 1 段：如果甲被叫醒，不额外回复。
+  - - no_reply: { reason: 甲被叫醒时不需要额外回复 }
+
+小李:
+  # 第 1 段：CoS 批准 Proposal 的决定消息送达乙的房间，乙不需要额外回复。
+  - - no_reply: { reason: 收到 CoS 的决定通知，不需要额外回复 }

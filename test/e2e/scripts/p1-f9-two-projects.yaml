@@ -1,0 +1,379 @@
+# p1-f9-two-projects.yaml —— PRD 7.3 P1 F9「两个项目同时走」。
+#
+# 从干净 Hub 开始：测试先通过 Boss API 建好 CoS 与 Leader 小周（slug=xiaozhou，显示名「小周」），
+# 然后完成首次设置，kickoff 唤醒 CoS 第 1 段。剧本自己建好前面的准备（PRD 7.3）：
+#   项目「阿尔法」：仓库 git@example.com:team/alpha.git / main，Playbook 带 ALPHA-PLAYBOOK-MARKER，
+#                   Track「阿尔法后端」「阿尔法前端」，issue「阿尔法登录」（阿尔法后端）；
+#   项目「贝塔」  ：仓库 git@example.com:team/beta.git / release-2，Playbook 带 BETA-PLAYBOOK-MARKER，
+#                   Track「贝塔前端」「贝塔数据」，issue「贝塔报表」（贝塔前端）。
+# 两个 issue 都交给同一位 Leader 小周：
+#   小周先后写两份 Frame、各派一个 task 给阿牛；
+#   两个 task 分别 Handback → 小周批准 → 小周发各自的 Final Rollup → CoS 批准。
+# 写法见 README.md；别在文字里写美元符号本身。
+
+CoS:
+  # 第 1 段（kickoff）：准备两个项目（位置、Playbook、Track 都不同），把两个 issue 交给小周。
+  - - agent_get: { agentId: xiaozhou }
+      save: 小周
+    - project_create:
+        name: 阿尔法
+        description: 阿尔法项目的登录能力
+        repoUrl: git@example.com:team/alpha.git
+        defaultBranch: main
+      save: 甲
+    - playbook_update:
+        projectId: $甲.id
+        content: |-
+          # 阿尔法 Playbook
+
+          ALPHA-PLAYBOOK-MARKER：这份 Playbook 只属于项目阿尔法。
+          Track：阿尔法后端、阿尔法前端。
+
+          ## Track
+          - 阿尔法后端：登录接口、会话与密码校验；只改 auth 服务。
+          - 阿尔法前端：登录页与会话状态展示。
+
+          ## Frame
+          - 每条验收标准都要能回答是或否，并写明证据。
+    - issue_create:
+        projectId: $甲.id
+        title: 阿尔法登录
+        goal: |-
+          背景：阿尔法项目还没有登录能力。
+          想要的结果：用户可以用账号密码登录，断线重连后会话仍然有效。
+        track: 阿尔法后端
+        priority: high
+      save: 议题甲
+    - project_create:
+        name: 贝塔
+        description: 贝塔项目的报表能力
+        repoUrl: git@example.com:team/beta.git
+        defaultBranch: release-2
+      save: 乙
+    - playbook_update:
+        projectId: $乙.id
+        content: |-
+          # 贝塔 Playbook
+
+          BETA-PLAYBOOK-MARKER：这份 Playbook 只属于项目贝塔。
+          Track：贝塔前端、贝塔数据。
+
+          ## Track
+          - 贝塔前端：报表页面、筛选与导出交互。
+          - 贝塔数据：报表聚合口径与导出任务。
+
+          ## Frame
+          - 每条验收标准都要能回答是或否，并写明证据。
+    - issue_create:
+        projectId: $乙.id
+        title: 贝塔报表
+        goal: |-
+          背景：贝塔项目还没有可导出的报表。
+          想要的结果：用户可以按日期筛选报表并导出 CSV。
+        track: 贝塔前端
+        priority: medium
+      save: 议题乙
+    - issue_update:
+        issueId: $议题甲.id
+        ownerAgentId: $小周.agent.id
+        status: open
+    - issue_update:
+        issueId: $议题乙.id
+        ownerAgentId: $小周.agent.id
+        status: open
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 小周，两个项目的 issue 都交给你：项目「阿尔法」的「阿尔法登录」，和项目「贝塔」的「贝塔报表」。请对照各自项目的 Playbook 和位置，先做阿尔法，再做贝塔；各写一份 Frame、各派一个 task。
+
+  # 第 2 段：小周发来「阿尔法登录」的 Final Rollup。CoS 批准，并把贝塔的 issue 交给小周。
+  - - room_read: { roomId: $小周.roomId }
+    - issue_read: { issueId: $议题甲.id }
+    - issue_read: { issueId: $议题乙.id }
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 通过。「阿尔法登录」对照它自己的 Frame 都做到了。
+              - type: decision
+                request: $验收甲.messages.0.id
+                approve: true
+          - kind: text
+            content:
+              - 小周，接着做项目「贝塔」的 issue「贝塔报表」，记得用贝塔的 Playbook 和位置。
+              - type: link
+                url: "/projects/$乙.id/issues/$议题乙.id"
+
+  # 第 3 段：小周发来「贝塔报表」的 Final Rollup。CoS 批准，两个项目都走完。
+  - - room_read: { roomId: $小周.roomId }
+    - issue_read: { issueId: $议题乙.id }
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 通过。「贝塔报表」对照它自己的 Frame 都做到了，两个项目的 issue 都验收完成。
+              - type: decision
+                request: $验收乙.messages.0.id
+                approve: true
+
+  # 第 4 段：小周回应两个项目都做完了。CoS 不需要再回复。
+  - - no_reply: { reason: 两个项目的 issue 都已验收并回应，不需要再回复 }
+
+小周:
+  # 第 1 段：CoS 把两个项目的 issue 交给小周。先读阿尔法的 issue，建阿牛，写阿尔法 Frame，派第一个 task。
+  - - issue_read: { issueId: $议题甲.id }
+    - worker_spawn:
+        name: 阿牛
+        runtime: fake
+        projectId: $甲.id
+        prompt: 负责阿尔法项目的登录接口和登录页，按 Brief 做完在 thread 里交回证据。
+      save: 阿牛
+    - issue_update:
+        issueId: $议题甲.id
+        frame: |-
+          # Frame：阿尔法登录
+
+          ## 怎样算完成
+          1. 登录接口与会话：账号密码登录成功，断线重连后会话仍然有效。证明：接口测试和日志。
+          2. 登录页：输入账号密码能登录，失败有提示。证明：页面截图。
+          3. 只改 auth 服务：不动贝塔项目和记账相关代码。证明：diff 范围。
+
+          ## 动哪里，不动哪里
+          - 动 auth 服务与登录页；不动贝塔项目、不动会话存储之外的模块。
+
+          ## 打算拆成哪些 task
+          - 实现阿尔法登录
+    - task_create:
+        issueId: $议题甲.id
+        title: 实现阿尔法登录
+        completionCriteria: 账号密码登录成功，断线重连后会话有效；登录失败有提示。
+        brief: |-
+          # Brief：实现阿尔法登录
+
+          ## 要什么结果
+          - 账号密码登录成功，断线重连后会话仍然有效。
+          - 登录失败有清楚的提示。
+
+          ## 只改哪里
+          - 只改 auth 服务和登录页。
+
+          ## 不能动什么
+          - 不动贝塔项目代码，不改已有账号数据。
+
+          ## 要通过什么检查
+          - auth 相关单元测试通过，手工登录一次并断线重连。
+
+          ## 交回什么
+          - 在 thread 里发 Handback：对照每条写明做到没有、在哪里看、哪些没验证。
+        ownerAgentId: $阿牛.agent.id
+      save: 任务甲
+    - room_say:
+        roomId: $阿牛.roomId
+        mentions: [$阿牛.agent.id]
+        messages:
+          - kind: text
+            content:
+              - "@阿牛 做项目「阿尔法」的 task「实现阿尔法登录」，Brief 在任务里，做完在 thread 里交回来。"
+              - type: link
+                url: "/projects/$甲.id/issues/$议题甲.id#task-$任务甲.number"
+      save: 派活甲
+
+  # 第 2 段：阿牛交回「阿尔法登录」的 Handback。小周批准，并向 CoS 发 Final Rollup。
+  - - room_say:
+        roomId: $阿牛.roomId
+        messages:
+          - kind: text
+            content:
+              - 通过。「阿尔法登录」对照 Brief 逐条都做到了，证据齐全。
+              - type: decision
+                request: $交付甲.messages.0.id
+                approve: true
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 项目「阿尔法」的 issue「阿尔法登录」做完了，对照 Frame 每条的结果和证据在这里，请验收。
+              - type: request
+                kind: final_rollup
+                url: "/projects/$甲.id/issues/$议题甲.id"
+                issueIds: [$议题甲.id]
+                body: |-
+                  # Final Rollup：阿尔法登录
+
+                  ## 对照 Frame
+                  1. 登录接口与会话：做到。接口测试通过，断线重连后会话仍然有效。
+                  2. 登录页：做到，截图已附。
+                  3. 只改 auth 服务：做到，diff 只包含 auth 服务和登录页。
+
+                  ## 证据
+                  - 测试：go test ./internal/auth/... 全部通过
+
+                  ## 下一步
+                  - 接着做项目「贝塔」的 issue「贝塔报表」。
+      save: 验收甲
+
+  # 第 3 段：CoS 批准了「阿尔法登录」并派来「贝塔报表」。小周读贝塔的 issue，写 Frame，派第二个 task。
+  - - issue_read: { issueId: $议题乙.id }
+    - issue_update:
+        issueId: $议题乙.id
+        frame: |-
+          # Frame：贝塔报表
+
+          ## 怎样算完成
+          1. 按日期筛选报表：选定日期范围后页面只显示范围内的数据。证明：页面截图和测试。
+          2. 导出 CSV：导出内容与页面筛选结果一致。证明：导出文件对比。
+          3. 只改报表页和导出任务：不影响登录和会话。证明：diff 范围。
+
+          ## 动哪里，不动哪里
+          - 动报表页和导出任务；不动登录、不动阿尔法项目。
+
+          ## 打算拆成哪些 task
+          - 实现贝塔报表
+    - task_create:
+        issueId: $议题乙.id
+        title: 实现贝塔报表
+        completionCriteria: 按日期筛选报表并导出 CSV，导出内容与页面筛选一致。
+        brief: |-
+          # Brief：实现贝塔报表
+
+          ## 要什么结果
+          - 按日期筛选报表，页面只显示范围内的数据。
+          - 导出 CSV，内容与页面筛选结果一致。
+
+          ## 只改哪里
+          - 只改报表页和导出任务。
+
+          ## 不能动什么
+          - 不动登录和会话，不改阿尔法项目代码。
+
+          ## 要通过什么检查
+          - 报表筛选与导出测试通过，手工导出一次 CSV 对比。
+
+          ## 交回什么
+          - 在 thread 里发 Handback：对照每条写明做到没有、在哪里看、哪些没验证。
+        ownerAgentId: $阿牛.agent.id
+      save: 任务乙
+    - room_say:
+        roomId: $阿牛.roomId
+        mentions: [$阿牛.agent.id]
+        messages:
+          - kind: text
+            content:
+              - "@阿牛 做项目「贝塔」的 task「实现贝塔报表」，Brief 在任务里，做完在 thread 里交回来。"
+              - type: link
+                url: "/projects/$乙.id/issues/$议题乙.id#task-$任务乙.number"
+      save: 派活乙
+
+  # 第 4 段：阿牛交回「贝塔报表」的 Handback。小周批准并向 CoS 发 Final Rollup。
+  - - room_say:
+        roomId: $阿牛.roomId
+        messages:
+          - kind: text
+            content:
+              - 通过。「贝塔报表」对照 Brief 逐条都做到了，导出文件和页面一致。
+              - type: decision
+                request: $交付乙.messages.0.id
+                approve: true
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 项目「贝塔」的 issue「贝塔报表」做完了，对照 Frame 每条的结果和证据在这里，请验收。
+              - type: request
+                kind: final_rollup
+                url: "/projects/$乙.id/issues/$议题乙.id"
+                issueIds: [$议题乙.id]
+                body: |-
+                  # Final Rollup：贝塔报表
+
+                  ## 对照 Frame
+                  1. 按日期筛选报表：做到，页面截图与测试已附。
+                  2. 导出 CSV：做到，导出内容与页面筛选一致。
+                  3. 只改报表页和导出任务：做到，diff 范围正确。
+
+                  ## 证据
+                  - 测试：go test ./internal/report/... 全部通过
+
+                  ## 下一步
+                  - 两个项目的 issue 都已完成。
+      save: 验收乙
+
+  # 第 5 段：CoS 批准了「贝塔报表」。小周确认两个项目都做完了。
+  - - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 收到，两个项目的 issue 都验收完了：阿尔法登录、贝塔报表。
+
+阿牛:
+  # 第 1 段：小周派了阿尔法的 task。读完 Brief，在 thread 里发 Handback。
+  - - task_read: { taskId: $任务甲.id }
+    - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $派活甲.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 对照 Brief，账号密码登录、断线重连会话有效、失败提示都做到了；auth 测试通过。
+              - type: request
+                kind: handback
+                taskId: $任务甲.id
+                url: "/projects/$甲.id/issues/$议题甲.id#task-$任务甲.number"
+                body: |-
+                  # Handback：实现阿尔法登录
+
+                  ## 做到没有
+                  - 账号密码登录成功：做到，接口测试通过。
+                  - 断线重连后会话仍然有效：做到，重连测试通过。
+                  - 登录失败有提示：做到，页面截图已附。
+                  - auth 相关单元测试：通过，go test ./internal/auth/... 全部通过。
+
+                  ## 在哪里看
+                  - 改动：auth 服务和登录页。
+                  - 测试输出：go test ./internal/auth/...（全部通过）。
+
+                  ## 哪些没验证
+                  - 无。
+      save: 交付甲
+
+  # 第 2 段：小周批准了「阿尔法登录」的 Handback。阿牛不需要回复。
+  - - no_reply: { reason: 收到 Handback 批准，没有新任务，不需要回复 }
+
+  # 第 3 段：小周派了贝塔的 task。读完 Brief，在 thread 里发 Handback。
+  - - task_read: { taskId: $任务乙.id }
+    - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $派活乙.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 对照 Brief，按日期筛选报表、导出 CSV 且内容一致都做到了；report 测试通过。
+              - type: request
+                kind: handback
+                taskId: $任务乙.id
+                url: "/projects/$乙.id/issues/$议题乙.id#task-$任务乙.number"
+                body: |-
+                  # Handback：实现贝塔报表
+
+                  ## 做到没有
+                  - 按日期筛选报表：做到，页面截图与测试已附。
+                  - 导出 CSV 且内容一致：做到，导出文件对比已附。
+                  - report 相关测试：通过，go test ./internal/report/... 全部通过。
+
+                  ## 在哪里看
+                  - 改动：报表页和导出任务。
+                  - 测试输出：go test ./internal/report/...（全部通过）。
+
+                  ## 哪些没验证
+                  - 无。
+      save: 交付乙
+
+  # 第 4 段：小周批准了「贝塔报表」的 Handback。阿牛不需要回复。
+  - - no_reply: { reason: 收到 Handback 批准，没有新任务，不需要回复 }
