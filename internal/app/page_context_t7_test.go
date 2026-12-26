@@ -19,10 +19,30 @@ func t7AssertNoPageContext(t *testing.T, label string, m map[string]any) {
 		}
 	}
 	raw, _ := json.Marshal(m)
-	for _, needle := range []string{"viewUrl", "viewId", "bossAuthored"} {
+	for _, needle := range []string{"viewUrl", "viewId", "bossAuthored", "当时在看"} {
 		if strings.Contains(string(raw), needle) {
 			t.Fatalf("%s leaked %s: %s", label, needle, raw)
 		}
+	}
+}
+
+// t7AssertNoViewContext checks that a CoS message view carries no Boss page
+// context (viewUrl/viewId) while still allowing the bossAuthored marker.
+func t7AssertNoViewContext(t *testing.T, label string, m map[string]any, viewURL string) {
+	t.Helper()
+	for _, key := range []string{"viewUrl", "viewId"} {
+		if _, has := m[key]; has {
+			t.Fatalf("%s leaked %s: %v", label, key, m)
+		}
+	}
+	raw, _ := json.Marshal(m)
+	for _, needle := range []string{"viewUrl", "viewId", "当时在看"} {
+		if strings.Contains(string(raw), needle) {
+			t.Fatalf("%s leaked %s: %s", label, needle, raw)
+		}
+	}
+	if viewURL != "" && strings.Contains(string(raw), viewURL) {
+		t.Fatalf("%s leaked view URL %s: %s", label, viewURL, raw)
 	}
 }
 
@@ -90,14 +110,13 @@ func TestBossPageContextPersistenceVisibilityAndReplay(t *testing.T) {
 		t.Fatalf("boss page JSON leaked/missing context: %s", pageRaw)
 	}
 
-	// CoS room_read retains viewUrl and bossAuthored; Leader room_read strips both.
+	// CoS room_read keeps bossAuthored but strips the Boss page context; the
+	// Leader room_read strips both marker and context.
 	cosView := t6MessageIn(t6ReadMessages(t, e, cosID, map[string]any{"roomId": leaderRoom, "afterSeq": 0}), msg.ID)
-	if cosView == nil || cosView["viewUrl"] != "/projects/p1/issues/i1#task-1" || cosView["bossAuthored"] != true {
+	if cosView == nil || cosView["bossAuthored"] != true {
 		t.Fatalf("CoS room_read view = %v", cosView)
 	}
-	if _, has := cosView["viewId"]; has {
-		t.Fatalf("CoS room_read leaked internal viewId: %v", cosView)
-	}
+	t7AssertNoViewContext(t, "CoS room_read", cosView, "/projects/p1/issues/i1#task-1")
 	leaderView := t6MessageIn(t6ReadMessages(t, e, leader, map[string]any{"roomId": leaderRoom, "afterSeq": 0}), msg.ID)
 	if leaderView == nil || leaderView["authorId"] != cosID {
 		t.Fatalf("leader room_read view = %v", leaderView)
@@ -108,7 +127,8 @@ func TestBossPageContextPersistenceVisibilityAndReplay(t *testing.T) {
 		t.Fatalf("leader room_read leaked view URL: %s", leaderRaw)
 	}
 
-	// Boss room message is delivered to CoS with the "当时在看" annotation.
+	// Boss room message is delivered to CoS without any page context: the
+	// envelope never carries viewUrl or a "当时在看" annotation.
 	bossMsg, err := e.app.BossSendMessage(e.ctx, bossRoom, shared.BossMessageInput{
 		Kind: shared.MessageText, Content: shared.TextContent("CoS 上下文"),
 		ViewID: "view-leader", ViewURL: "/projects/p2#thread-9",
@@ -117,11 +137,19 @@ func TestBossPageContextPersistenceVisibilityAndReplay(t *testing.T) {
 		t.Fatalf("boss room context message: %v", err)
 	}
 	cosEnvelope := t6WaitEnvelope(t, e, cosID, "CoS 上下文")
-	if !strings.Contains(cosEnvelope, "/projects/p2#thread-9") || !strings.Contains(cosEnvelope, "当时在看") {
-		t.Fatalf("CoS envelope missing view URL annotation:\n%s", cosEnvelope)
+	for _, needle := range []string{"/projects/p2#thread-9", "当时在看", "viewUrl", "viewId"} {
+		if strings.Contains(cosEnvelope, needle) {
+			t.Fatalf("CoS envelope leaked page context %q:\n%s", needle, cosEnvelope)
+		}
 	}
 	if got := e.app.PageRouterCurrent(); got.Status != PageStatusOK || got.URL != "/projects/p2#thread-9" {
 		t.Fatalf("PageRouterCurrent after boss room message = %+v", got)
+	}
+	// CoS can still read the current site through page_router action=current.
+	if out, terr := e.callTool(cosID, "page_router", map[string]any{"action": "current"}); terr != nil {
+		t.Fatalf("CoS page_router current: %v", terr)
+	} else if out["status"] != PageStatusOK || out["url"] != "/projects/p2#thread-9" {
+		t.Fatalf("CoS page_router current = %v, want ok /projects/p2#thread-9", out)
 	}
 
 	// Team room (office) message: CoS sees context, Leader/Niuma never do.
@@ -134,9 +162,10 @@ func TestBossPageContextPersistenceVisibilityAndReplay(t *testing.T) {
 		t.Fatalf("office context message: %v", err)
 	}
 	cosOffice := t6MessageIn(t6ReadMessages(t, e, cosID, map[string]any{"roomId": office, "afterSeq": 0}), officeMsg.ID)
-	if cosOffice == nil || cosOffice["viewUrl"] != "/projects/p3#team" || cosOffice["bossAuthored"] != true {
+	if cosOffice == nil || cosOffice["bossAuthored"] != true {
 		t.Fatalf("CoS office room_read view = %v", cosOffice)
 	}
+	t7AssertNoViewContext(t, "CoS office room_read", cosOffice, "/projects/p3#team")
 	for name, agentID := range map[string]string{"leader": leader, "niuma": niuma} {
 		view := t6MessageIn(t6ReadMessages(t, e, agentID, map[string]any{"roomId": office, "afterSeq": 0}), officeMsg.ID)
 		if view == nil || view["authorId"] != cosID {
@@ -177,7 +206,7 @@ func TestBossPageContextPersistenceVisibilityAndReplay(t *testing.T) {
 	if !strings.Contains(replayed, "办公室上下文") || strings.Contains(replayed, "/projects/p3#team") || strings.Contains(replayed, "当时在看") {
 		t.Fatalf("leader replay envelope leaked/missing view context:\n%s", replayed)
 	}
-	// CoS replay retains the view context annotation.
+	// CoS replay carries no view context either (no viewUrl / 当时在看).
 	cosBefore := len(e.rt.sendsFor(cosID))
 	bossIDs, _ := json.Marshal([]string{bossMsg.ID})
 	if _, ierr := e.store.InsertDeliveryWithSeq(e.ctx, shared.Delivery{
@@ -197,8 +226,34 @@ func TestBossPageContextPersistenceVisibilityAndReplay(t *testing.T) {
 		t.Fatalf("cos replay did not send: before=%d now=%d", cosBefore, len(cosSends))
 	}
 	cosReplay := cosSends[len(cosSends)-1].text
-	if !strings.Contains(cosReplay, "CoS 上下文") || !strings.Contains(cosReplay, "/projects/p2#thread-9") || !strings.Contains(cosReplay, "当时在看") {
-		t.Fatalf("cos replay envelope missing view context:\n%s", cosReplay)
+	if !strings.Contains(cosReplay, "CoS 上下文") {
+		t.Fatalf("cos replay envelope missing message text:\n%s", cosReplay)
+	}
+	for _, needle := range []string{"/projects/p2#thread-9", "当时在看", "viewUrl", "viewId"} {
+		if strings.Contains(cosReplay, needle) {
+			t.Fatalf("cos replay envelope leaked page context %q:\n%s", needle, cosReplay)
+		}
+	}
+
+	// DecorateMessageForAgent strips both viewId (internal) and viewUrl for
+	// CoS while keeping the BossAuthored marker; Boss views keep both fields.
+	cosAgent, foundAgent, aerr := e.store.GetAgent(e.ctx, cosID)
+	if aerr != nil || !foundAgent {
+		t.Fatalf("load cos agent: found=%v err=%v", foundAgent, aerr)
+	}
+	storedOffice, foundOffice, serrOffice := e.store.GetMessage(e.ctx, officeMsg.ID)
+	if serrOffice != nil || !foundOffice {
+		t.Fatalf("load office message: found=%v err=%v", foundOffice, serrOffice)
+	}
+	decoratedCos := e.app.DecorateMessageForAgent(e.ctx, cosAgent, storedOffice)
+	if decoratedCos.ViewID != "" || decoratedCos.ViewURL != "" || !decoratedCos.BossAuthored {
+		t.Fatalf("CoS DecorateMessageForAgent = viewId:%q viewUrl:%q bossAuthored:%v, want stripped context + marker",
+			decoratedCos.ViewID, decoratedCos.ViewURL, decoratedCos.BossAuthored)
+	}
+	decoratedBoss := e.app.DecorateMessage(e.ctx, storedOffice)
+	if decoratedBoss.ViewID != "view-office" || decoratedBoss.ViewURL != "/projects/p3#team" {
+		t.Fatalf("Boss DecorateMessage = viewId:%q viewUrl:%q, want retained context",
+			decoratedBoss.ViewID, decoratedBoss.ViewURL)
 	}
 }
 

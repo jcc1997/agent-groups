@@ -616,14 +616,19 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		return replayApplied
 	}
 
+	// Every agent envelope strips the Boss page context (viewId/viewUrl):
+	// the site record stays on the Boss message view only, and CoS reads the
+	// current site through page_router action=current.
+	for i := range msgs {
+		msgs[i].ViewID = ""
+		msgs[i].ViewURL = ""
+	}
 	if agent.Role != shared.RoleCoS {
 		// Leader/Niuma envelopes must carry zero Boss trace: the message is
 		// simply CoS-authored to them. The CoS keeps the marker so the
-		// renderer appends "Boss 说的" and the Boss page context annotation.
+		// renderer appends "Boss 说的".
 		for i := range msgs {
 			msgs[i].BossAuthored = false
-			msgs[i].ViewID = ""
-			msgs[i].ViewURL = ""
 		}
 	}
 	envelope := delivery.RenderEnvelopeWithRoots(msgs, nil, a.threadRootsForMessages(ctx, msgs))

@@ -22,7 +22,9 @@ import {
 // From a pristine Hub (`p1-f12-redirect.yaml`): CoS prepares project/Leader/
 // issue and is "working" (long wait), Leader writes Frame v1 and is working;
 // Boss opens the synced issue page, sends 「这个先别做了」 in CoS Chat (real
-// UI), CoS gets it in the current turn with the Boss URL, tells the busy
+// UI); the Boss message carries the viewed URL in the Boss UI/API site record,
+// while CoS gets the text in the current turn without any page context (CoS
+// reads the current site only through page_router current). CoS tells the busy
 // Leader 「停下」 with interrupt, the Leader changes the Frame, CoS reviews and
 // continues.
 
@@ -175,7 +177,8 @@ test('P1 F12 redirect: Boss redirects on the issue page while CoS/Leader are wor
     await cosChat.locator('[data-testid="chat-send"]').click();
     await expect(cosMessage(cosChat, BOSS_REDIRECT)).toBeVisible({ timeout: 20_000 });
 
-    // Boss's message carries the viewed URL in the UI and the API.
+    // Boss's message shows the site record (first site change) in the UI and
+    // the Boss API view retains viewUrl for that record.
     await expect(
       cosChat.locator(`[data-testid="cos-chat-message-context"][data-view-url="${issuePagePath}"]`),
     ).toBeVisible({ timeout: 10_000 });
@@ -190,8 +193,8 @@ test('P1 F12 redirect: Boss redirects on the issue page while CoS/Leader are wor
     expect(bossMsg.viewUrl).toBe(issuePagePath);
 
     // Boss → CoS was delivered as an interrupt (steer) while CoS was busy;
-    // the fake-script wake for CoS segment 2 received the Boss text with the
-    // "当时在看 <URL>" annotation.
+    // the fake-script wake for CoS segment 2 received the Boss text but never
+    // the Boss page context (no issue URL / "当时在看" in the envelope).
     const cosDelivery = await waitUntilApi(async () => {
       const row = deliveryModeFor(dbPath, cosId, bossMsg.id);
       return row && row.status === 'applied' ? row : null;
@@ -208,9 +211,10 @@ test('P1 F12 redirect: Boss redirects on the issue page while CoS/Leader are wor
             row.segment === 2 &&
             row.ok === true &&
             (row.text || '').includes(BOSS_REDIRECT) &&
-            (row.text || '').includes('当时在看'),
+            !(row.text || '').includes(issuePagePath) &&
+            !(row.text || '').includes('当时在看'),
         ),
-      { timeout: 30_000, message: 'CoS 第 2 段 wake 带 Boss 原文和当时在看的 URL' },
+      { timeout: 30_000, message: 'CoS 第 2 段 wake 带 Boss 原文且不带页面上下文' },
     );
 
     /* ------ CoS sends an interrupt 「停下」 to the busy Leader ------------- */

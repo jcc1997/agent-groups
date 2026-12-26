@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -72,6 +73,81 @@ func TestBossPageContextHTTPMessage(t *testing.T) {
 	var count int
 	if err := env.db.QueryRow(`SELECT count(*) FROM messages WHERE room_id = ?`, roomID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("messages after invalid context = %d err=%v, want 1", count, err)
+	}
+}
+
+func TestPageContextHiddenFromCoSViewsHTTP(t *testing.T) {
+	env := newTestEnv(t)
+	_, cosToken := hubCreateCoS(t, env)
+	_, _, leaderRoom := env.createLeader("Leader", "fake", "")
+	if _, verr := env.app.RegisterPageView("view-hub"); verr != nil {
+		t.Fatalf("register view-hub: %v", verr)
+	}
+	path := "/api/v1/rooms/" + leaderRoom + "/messages"
+	status, body := env.do(http.MethodPost, path, env.boss, map[string]any{
+		"kind": "text", "content": []any{"带上下文"},
+		"viewId": "view-hub", "viewUrl": "/projects/p1/issues/i1#task-1",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("POST message with context = %d %v", status, body)
+	}
+	msg := body["data"].(map[string]any)["message"].(map[string]any)
+	if msg["viewUrl"] != "/projects/p1/issues/i1#task-1" || msg["bossAuthored"] != true {
+		t.Fatalf("Boss POST response = %v, want viewUrl + bossAuthored", msg)
+	}
+	msgID := msg["id"].(string)
+
+	// Boss read route retains viewUrl.
+	status, body = env.do(http.MethodGet, path+"?limit=50", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET messages = %d %v", status, body)
+	}
+	foundView := false
+	for _, item := range body["data"].(map[string]any)["messages"].([]any) {
+		m := item.(map[string]any)
+		if m["id"] == msgID {
+			foundView = m["viewUrl"] == "/projects/p1/issues/i1#task-1"
+		}
+	}
+	if !foundView {
+		t.Fatalf("Boss GET messages missing viewUrl on %s", msgID)
+	}
+
+	// CoS MCP room_read strips viewUrl/viewId but keeps bossAuthored.
+	data, terr := env.toolData(cosToken, "room_read", map[string]any{"roomId": leaderRoom, "afterSeq": 0})
+	if terr != nil {
+		t.Fatalf("cos room_read: %v", terr)
+	}
+	var cosView map[string]any
+	for _, item := range data.(map[string]any)["messages"].([]any) {
+		m := item.(map[string]any)
+		if m["id"] == msgID {
+			cosView = m
+		}
+	}
+	if cosView == nil || cosView["bossAuthored"] != true {
+		t.Fatalf("cos room_read view = %v, want bossAuthored true", cosView)
+	}
+	for _, key := range []string{"viewUrl", "viewId"} {
+		if _, has := cosView[key]; has {
+			t.Fatalf("cos room_read leaked %s: %v", key, cosView)
+		}
+	}
+	rawCos, _ := json.Marshal(cosView)
+	for _, needle := range []string{"/projects/p1/issues/i1#task-1", "viewUrl", "viewId", "当时在看"} {
+		if strings.Contains(string(rawCos), needle) {
+			t.Fatalf("cos room_read leaked %q: %s", needle, rawCos)
+		}
+	}
+
+	// CoS can still read the current site via page_router action=current.
+	data, terr = env.toolData(cosToken, "page_router", map[string]any{"action": "current"})
+	if terr != nil {
+		t.Fatalf("cos page_router current: %v", terr)
+	}
+	out := data.(map[string]any)
+	if out["status"] != "ok" || out["url"] != "/projects/p1/issues/i1#task-1" {
+		t.Fatalf("cos page_router current = %v, want ok /projects/p1/issues/i1#task-1", out)
 	}
 }
 
