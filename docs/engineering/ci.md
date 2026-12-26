@@ -33,7 +33,7 @@
 | `make test-contract` | 两组契约套件（见下）：G2 架构边界、R1 runtime conformance ×3 | Go 1.27+；无浏览器/pnpm/sqlite3/凭据 | 约 43s（runtime ~41s，架构 ~1.2s） |
 | `make test-race` | `go test -race ./internal/node ./internal/runtime/... -count=1`：Node 生命周期与全部 runtime 包/适配器的 race 检测 | Go 1.27+ + C 编译器/cgo；无 Node/pnpm/Chromium/凭据 | 约 35s |
 | `make test-distributed` | 先 `build`（web 构建内嵌 + `bin/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试）跑 M6 F1–F11 | Go + Node 24 + pnpm（build）；Node ≥ 20 运行 harness；`sqlite3` 可选；不得与 `make e2e` 并发 | T2a 前基线：实测 78s（build ~13s + harness 64.9s，11/11 PASSED）；T2a 断言同步后待复跑 |
-| `make e2e` | 先 `build`，再由 `test/e2e/run-shards.mjs` 起 4 个并行 shard（每个 shard 独立 Hub 端口 46401–46404、独立 Vite 端口 5679–5682、独立数据目录与浏览器）：Playwright 64 tests / 49 spec 文件（真实 Hub 二进制 + fake runtime；每 shard 内单 worker；含 P0 F1–F4、P1 F5–F22、隔离用例与 11 旧数据拒绝 F21） | build 依赖 + `test/e2e/node_modules`（`npm ci`）+ Chromium + `sqlite3` CLI；不需要模型凭据 | 2026-12-26 集成基线：64 tests / 64 passed，4 shard 耗时 30.8s / 42.4s / 101.4s / 331.1s，总 331.1s（含 build） |
+| `make e2e` | 先 `build`，再由 `test/e2e/run-shards.mjs` 起 4 个并行 shard（每个 shard 独立 Hub 端口 46401–46404、独立 Vite 端口 5679–5682、独立数据目录与浏览器）：Playwright 64 tests / 49 spec 文件（真实 Hub 二进制 + fake runtime；每 shard 内单 worker；含 P0 F1–F4、P1 F5–F22、隔离用例与 11 旧数据拒绝 F21） | build 依赖 + `test/e2e/node_modules`（`npm ci`）+ Chromium + `sqlite3` CLI；不需要模型凭据 | 2026-12-26 集成基线：64 tests / 64 passed，连续三次全通过（4 shard 分片耗时 29.5–30.8s / 38.0–42.4s / 100.8–101.5s / 330.3–331.8s，总 330.3–331.8s） |
 | `make verify` | 完整本地回归阶梯：`check` → `test-contract` → `test-race` → `test-distributed` → `e2e`，顺序执行、失败即停；同一检出/SHA | 以上全部 | 全绿约 5–7 min（e2e 为 4 个并行 shard，约 1.4–1.9 min；其余步骤耗时见上表；共享机器负载会拉长 Go 测试与 e2e） |
 
 ## 各目标说明
@@ -91,7 +91,7 @@ cd test/e2e
 E2E_HUB_PORT=46400 npx playwright test tests/12-team.spec.mjs
 ```
 
-`run-shards.mjs` 收到 SIGINT/SIGTERM（Ctrl-C）会向每个 shard 的进程组转发信号，等待后对超时 shard `SIGKILL`，再按端口/状态文件/隔离注册表清扫残留的 Hub、本地 Node、隔离实例与 Vite，最后以 130 退出；本机 2026-12-25 在 2 个 shard 运行中断言了无残留进程和状态文件。依赖 `test/e2e/node_modules`（`npm ci`）、Chromium、`sqlite3` CLI（11 旧数据拒绝 F21 用例）；build 依赖同前。失败非零退出；套件无 `test.skip`，Playwright 配置无重试。需与 distributed 串行。隔离 Spec（P1 F5–F22 全部用例，以及 01/09/11/23-working/28/29 与 m7-03 的 legacy 用例）各自起独立 Hub，不读写共享 Hub 状态；共享 Hub 的 Spec 通过 `ensureOnboardingCompleted`/节点在线等待等处理顺序依赖（22 重启在 shard 内任意顺序均能通过）。2026-12-25 清理前基线为 63 tests / 40 spec（e2e 耗时 105.1s / 83.3s / 84.3s）；2026-12-26 集成态（P1 F5–F22 + 旧 E2E 清理后）为 64 tests / 49 spec，全部通过，4 shard 耗时 30.8s / 42.4s / 101.4s / 331.1s（总 331.1s）。
+`run-shards.mjs` 收到 SIGINT/SIGTERM（Ctrl-C）会向每个 shard 的进程组转发信号，等待后对超时 shard `SIGKILL`，再按端口/状态文件/隔离注册表清扫残留的 Hub、本地 Node、隔离实例与 Vite，最后以 130 退出；本机 2026-12-25 在 2 个 shard 运行中断言了无残留进程和状态文件。依赖 `test/e2e/node_modules`（`npm ci`）、Chromium、`sqlite3` CLI（11 旧数据拒绝 F21 用例）；build 依赖同前。失败非零退出；套件无 `test.skip`，Playwright 配置无重试。需与 distributed 串行。隔离 Spec（P1 F5–F22 全部用例，以及 01/09/11/23-working/28/29 与 m7-03 的 legacy 用例）各自起独立 Hub，不读写共享 Hub 状态；共享 Hub 的 Spec 通过 `ensureOnboardingCompleted`/节点在线等待等处理顺序依赖（22 重启在 shard 内任意顺序均能通过）。2026-12-25 清理前基线为 63 tests / 40 spec（e2e 耗时 105.1s / 83.3s / 84.3s）；2026-12-26 集成态（P1 F5–F22 + 旧 E2E 清理后）为 64 tests / 49 spec，连续三次全部通过，4 shard 总耗时 331.1s / 331.8s / 330.3s。
 
 ### make verify
 
