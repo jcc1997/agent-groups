@@ -98,7 +98,7 @@ async function removeTemplate(template: PersonaTemplate): Promise<void> {
 
 function goToLeaderConfig(): void {
   if (!applyLeaderId.value) return
-  props.onNavigate(`/leaders/${encodeURIComponent(applyLeaderId.value)}/config`)
+  props.onNavigate(`/agents/${encodeURIComponent(applyLeaderId.value)}`)
 }
 
 async function retryLoad(): Promise<void> {
