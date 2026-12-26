@@ -8,7 +8,8 @@ import {
   waitUntilApi,
 } from '../helpers.mjs';
 
-const FIXED_KEYS = ['platformIntro', 'collaborationWorkflow', 'hardRules'];
+const FIXED_KEYS = ['commonPrompt', 'rolePrompt', 'hardRules'];
+const expectedFixed = (pd) => ({ commonPrompt: pd.commonPrompt, rolePrompt: pd.leaderPrompt, hardRules: pd.hardRules });
 const layerOf = (preview, key) => (preview?.layers || []).find((layer) => layer.key === key);
 
 async function templates(hub, query = '?role=leader&includeDisabled=1') {
@@ -109,16 +110,17 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   // Prompt preview: fixed layers from meta + edited persona + skills + hard rules.
   const preview0 = await promptPreview(hub, leaderId);
   expect((preview0.layers || []).map((layer) => layer.key)).toEqual([
-    'platformIntro',
-    'collaborationWorkflow',
+    'commonPrompt',
+    'rolePrompt',
     'persona',
     'skills',
     'hardRules',
   ]);
+  const leaderFixed = expectedFixed(pd);
   for (const key of FIXED_KEYS) {
-    expect(layerOf(preview0, key)?.text, `preview ${key}`).toBe(pd[key]);
+    expect(layerOf(preview0, key)?.text, `preview ${key}`).toBe(leaderFixed[key]);
     expect(layerOf(preview0, key)?.source).toBe('fixed');
-    expect(preview0.text).toContain(pd[key]);
+    expect(preview0.text).toContain(leaderFixed[key]);
   }
   expect(layerOf(preview0, 'persona')?.text).toBe(editedPrompt);
   expect(layerOf(preview0, 'persona')?.source).toBe('custom');
@@ -155,7 +157,7 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   expect(savedDetail.config.personaTemplateId).toBe('leader-eng-pragmatic');
   const preview1 = await promptPreview(hub, leaderId);
   expect(layerOf(preview1, 'persona')?.text).toBe(configPrompt);
-  for (const key of FIXED_KEYS) expect(layerOf(preview1, key)?.text).toBe(pd[key]);
+  for (const key of FIXED_KEYS) expect(layerOf(preview1, key)?.text).toBe(leaderFixed[key]);
   await expect(page.getByTestId('config-prompt-input')).toHaveValue(configPrompt, { timeout: 15_000 });
 
   // 另存为我的模板: copies the current persona body into a custom template and
@@ -198,7 +200,7 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   expect(afterDelete.config.personaTemplateId).toBe(customId);
   const preview2 = await promptPreview(hub, leaderId);
   expect(layerOf(preview2, 'persona')?.text).toBe(configPrompt);
-  for (const key of FIXED_KEYS) expect(layerOf(preview2, key)?.text).toBe(pd[key]);
+  for (const key of FIXED_KEYS) expect(layerOf(preview2, key)?.text).toBe(leaderFixed[key]);
   expect(preview2.text).toContain(configPrompt);
 });
 
@@ -245,8 +247,9 @@ test('M9 persona template CRUD is copy-on-create: editing a template never rewri
   expect(layerOf(pv0, 'persona')?.text).toBe(body);
   expect(layerOf(pv0, 'persona')?.templateId).toBe(tpl.id);
   expect(pv0.personaTemplateId).toBe(tpl.id);
+  const leaderFixed = expectedFixed(pd);
   for (const key of FIXED_KEYS) {
-    expect(layerOf(pv0, key)?.text, `preview ${key}`).toBe(pd[key]);
+    expect(layerOf(pv0, key)?.text, `preview ${key}`).toBe(leaderFixed[key]);
   }
 
   // Editing the template (name/description/body, disabling it) must not touch
@@ -302,5 +305,5 @@ test('M9 persona template CRUD is copy-on-create: editing a template never rewri
   const pv2 = await promptPreview(hub, leaderId);
   expect(layerOf(pv2, 'persona')?.text).toBe(body);
   expect(layerOf(pv2, 'persona')?.templateId).toBe(tpl.id);
-  for (const key of FIXED_KEYS) expect(layerOf(pv2, key)?.text).toBe(pd[key]);
+  for (const key of FIXED_KEYS) expect(layerOf(pv2, key)?.text).toBe(leaderFixed[key]);
 });

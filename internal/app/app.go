@@ -497,8 +497,14 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 			CredentialsAvailable: localDSH.CredentialsAvailable,
 		},
 		PromptDefaults: &shared.PromptDefaults{
-			PlatformIntro:           agents.PlatformIntro(),
-			CollaborationWorkflow:   agents.CollaborationWorkflow(),
+			CommonPrompt: agents.CommonPrompt(),
+			CoSPrompt:    agents.CoSPrompt(),
+			LeaderPrompt: agents.LeaderPrompt(),
+			NiumaPrompt:  agents.NiumaPrompt(),
+			// Legacy API aliases: old clients read these two fields for the
+			// fixed product text, now merged into CommonPrompt (prompt-v10).
+			PlatformIntro:           agents.CommonPrompt(),
+			CollaborationWorkflow:   agents.CommonPrompt(),
 			HardRules:               agents.HardRules(),
 			DefaultCoSPersona:       agents.DefaultCoSPersona(),
 			DefaultNiumaPersona:     agents.DefaultNiumaPersona(),

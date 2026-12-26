@@ -408,9 +408,11 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		"AG_AGENT_ROLE_TEMPLATE": eff.RoleTemplate,
 		"AG_AGENT_PROJECT_ID":    eff.DefaultProjectID,
 		"AG_AGENT_SYSTEM_PROMPT": finalPrompt,
-		"AG_AGENT_GUIDANCE":      agents.CollaborationWorkflow(),
-		"AG_AGENT_SKILLS":        string(skillsJSON),
-		"AG_AGENT_LANGUAGE":      eff.Language,
+		// Legacy fixed-guidance env (transition fallback): the shared common
+		// prompt; role/persona/skills are in the final SystemPrompt above.
+		"AG_AGENT_GUIDANCE": agents.CommonPrompt(),
+		"AG_AGENT_SKILLS":   string(skillsJSON),
+		"AG_AGENT_LANGUAGE": eff.Language,
 	}
 	if agent.Role == shared.RoleNiuma {
 		env["AG_AGENT_LEADER_ID"] = agent.LeaderID
@@ -446,7 +448,7 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		SystemPrompt: finalPrompt,
 		Skills:       skills,
 		SkillMode:    string(skillMode),
-		Guidance:     agents.CollaborationWorkflow(),
+		Guidance:     agents.CommonPrompt(),
 	}
 	return spec, nil
 }

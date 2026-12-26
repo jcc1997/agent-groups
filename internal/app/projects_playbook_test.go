@@ -37,8 +37,19 @@ func requireStarterPlaybook(t *testing.T, content string) {
 			t.Fatalf("starter playbook missing %q:\n%s", heading, content)
 		}
 	}
-	if !strings.Contains(content, "- 名称：负责什么") {
-		t.Fatalf("starter playbook missing Track hint: %q", content)
+	for _, want := range []string{
+		"还没有分。做过两三个 issue、看得出分几条线之后再分。",
+		"先问再做：发布、删除、花钱、对外发消息",
+		"没做到和没验证的写在最前",
+		"有变化就说：做完了什么、卡在哪、接下来做什么",
+		"背景、几个方案和代价、推荐哪个",
+	} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("starter playbook missing PRD 8.7 text %q:\n%s", want, content)
+		}
+	}
+	if strings.Contains(content, "- 名称：") || strings.Contains(content, "- 名称：负责什么") {
+		t.Fatalf("starter playbook must not contain a Track placeholder item: %q", content)
 	}
 }
 

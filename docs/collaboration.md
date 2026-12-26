@@ -1,27 +1,29 @@
 # 协作指引：角色层、Skills 与术语
 
-Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的指引里。当前实现以 **PromptVersion `prompt-v9`** 为准。
+Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的指引里。当前实现以 **PromptVersion `prompt-v10`** 为准。
 
-## 1. 固定 L0 → 可编辑 Persona → Skills → hardRules
+## 1. 共同提示词 → 角色提示词 → 可编辑 Persona → Skills → hardRules
 
-组装顺序（`internal/domain/agents`）：
+组装顺序（`internal/domain/agents`，`prompt-v10`）：
 
-1. **PlatformIntro**（平台介绍，固定）
-2. **CollaborationWorkflow**（协作流程，固定；含 `Terms we use` 术语表）
-3. **Persona**（可编辑人格：leader 模板 / cos / niuma prompt）
+1. **CommonPrompt**（共同提示词，固定：平台能力边界、协作约定与六个词术语表；合并了旧 PlatformIntro 与 CollaborationWorkflow）
+2. **RolePrompt**（角色提示词，固定；按 `agent.Role` 注入 CoS / Leader / Niuma 各自职责与停止前检查）
+3. **Persona**（可编辑人格风格：leader 模板 / cos / niuma prompt；只写说话与做事风格，职责已挪到角色提示词）
 4. **Skills**（prompt 模式折入；DSH native skill 不折入 prompt）
-5. **hardRules**（工具/安全边界，固定）
+5. **hardRules**（工具/安全边界，固定，最后注入）
 
-旧的 `RoleCommon`、`[prompts].role_*` 全局覆盖已移除：旧 config 的 role 字段仍可解析但会被忽略并告警；Settings 不再展示这些输入。`prompt-preview` 返回 5 层，便于查看实际拼装。
+固定层（共同、角色、hardRules）始终注入，人格不能删除或覆盖。旧 `RoleCommon`、`[prompts].role_*` 全局覆盖已移除：旧 config 的 role 字段仍可解析但会被忽略并告警；Settings 不再展示这些输入。`prompt-preview` 返回 5 层（`commonPrompt`、`rolePrompt`、`persona`、`skills`、`hardRules`）与完整最终文本。
 
 ## 2. 角色
 
 | 角色 | 定位 | 要点 |
 |---|---|---|
 | **Boss** | 人，定方向、做最终决定 | 审批、验收、裁决；在 UI 或房间中参与 |
-| **CoS** | 全局唯一；**低自主助理 / 文书** | 按 boss 指示传话、做会议纪要、归档知识；不自行决策/定方向/指挥 niuma/冒充 boss；用 `cos-default` 人格 |
-| **Leader** | 项目结果负责人 | Frame → 考虑 Swarm → Brief → 收 Handback 并 review → 向 boss Rollup；带 niuma 团队（默认 max 5）；默认人格 `leader-design-veteran` |
-| **Niuma** | 执行者 | 只接受 leader 的 Brief；在约定范围执行，交 Handback（结果/证据/未决）；**不继承 leader 人格或 skills**；空人格回退 `niuma-default` |
+| **CoS** | 全局唯一；**替 Boss 管所有项目的负责人** | 可看代码、跑检查但不改项目里的东西（再小的改动也建 issue 派下去）；先答 Boss，首次开工等 Boss 说「开工」；停下前看 `notice_list` 和 `work_overview`；用 `cos-default` 风格人格 |
+| **Leader** | 手上的 issue 从 Frame 到验收通过 | 活交给 Niuma 做，自己检查；Frame 等 CoS 说可以再派活；不自己新增 issue，值得做的发 Proposal；停下前说清每个 issue 的下一步/在等谁；默认人格 `leader-design-veteran` |
+| **Niuma** | 把分到的 task 做完整 | 按 Brief 做、不改范围；Brief 不清楚或和看到的不符先问 Leader；停下前必发 Handback、说卡在哪或说在等谁；**不继承 leader 人格或 skills**；空人格回退 `niuma-default` |
+
+Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Boss（团队只认得 CoS）；Boss 只出现在 CoS 角色提示词与 Boss 侧语义中。
 
 ### Office 房间与 Handback 投递（2026-12-18，`req_20261218T113304_f38e3aaa`）
 
@@ -74,7 +76,7 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 - **Decision first**：`When you can infer a reasonable answer, decide, state assumptions, proceed, and let the user veto; ask only when truly blocked.`
 - **In your own words**：`Restate in your own words what you think the user's goals are and what problem they're trying to solve.`（用于 `/in-your-own-words`，以及新请求/纠正后动手前）。
 
-### prompt-v8（2026-12-19，当前）
+### prompt-v8（2026-12-19，历史）
 
 在 prompt-v7 之上，固定 L0 `CollaborationWorkflow` 与相关 skills 对齐 H3（接消息先回执 + 干活中 working/thinking 可见）：
 
@@ -83,6 +85,16 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 - **Rollup 定义对齐**：固定 L0 与 glossary 的 Rollup 改为与 `managing-up` / `team-delivery` / Playbook 一致——**默认按任务逐项状态**（一行一个 task/issue：名称或短 ID — 状态 — 变化或下一步；再列阻塞与需 Boss 决策），**验收 Rollup** 是冻结快照的另一件产物（按 brief 的 ready / not ready / blocked / cancelled + where/what + commit/preview），不用于日常状态。
 - **Skills 同步**：`managing-up`、`task-framing`、`team-delivery`、`platform-model` 补 leader/niuma 的 ack-first + own-words + next-step 提醒、`no_reply` 边界与 working/thinking 说明；`review-practice` 补 review/验收反馈先回执；`task-execution`、`project-playbook` 检查后无需改动。
 
+### prompt-v10（2026-12-26，当前）
+
+把旧 `PlatformIntro`、`CollaborationWorkflow` 与硬规则里的协作约定合并成一份固定的**共同提示词**（`prompts/common.md`），并新增三份按角色注入的**角色提示词**（`prompts/cos.md`、`leader.md`、`niuma.md`）：
+
+- **共同提示词**：平台能力边界（Hub 提供能力、不规定流程；平台对象；自托管、不依赖云端、不泄露密钥）；上下级（Niuma→Leader→CoS 不越级，Leader 之间不直接商量）；只有 `room_say` 说的话别人看得见，接活先用自己话复述再动手，有新内容才说、没有就 `no_reply`；团队房间双方的事进 thread、主对话派 task/说全员的事；Leader 房间同一件事回复原消息、新事另发；合并/发布/删除/花钱先问上一级（Playbook 许可除外）；「做完了」附打得开的证据，没验证直说；六个词（Track/Frame/Brief/Handback/Rollup/Proposal）与 Swarm 是并行打法、验收 Rollup 是冻结快照。
+- **角色提示词**：CoS 替 Boss 管所有项目、只看不改、先答 Boss、等「开工」、停下前看 `notice_list`/`work_overview`、先结论说人话、记 Boss 习惯与各线进展；Leader 对 issue 从 Frame 到验收负责、Frame 等 CoS 批准、不自己新增 issue（发 Proposal）、停下前说清下一步；Niuma 把一个 task 按 Brief 做完整、不清楚先问 Leader、停下前必有 Handback/卡点/在等谁。
+- **人格只写风格**：5 个内置人格（3 leader + `cos-default` + `niuma-default`）去掉职责与协作规则，只保留说话/做事风格；`cos-default` 换成新 CoS 风格，不再是助理/文书；Leader/Niuma 人格不出现 Boss。
+- **API 兼容**：`/meta.promptDefaults` 新增 `commonPrompt`、`cosPrompt`、`leaderPrompt`、`niumaPrompt`，旧 `platformIntro`/`collaborationWorkflow` 保留为共同提示词别名；prompt-preview 顶层新增 `commonPrompt`/`rolePrompt`，分层 key 改为 `commonPrompt`/`rolePrompt`/`persona`/`skills`/`hardRules`。
+- **Skill 列表**：仍为 7 个旧内置与默认选择（8-T2 再收拢成 9 个新 skill 并更新默认选择）。
+
 **房间成员可见性（`room_members` / `whoami.currentRoomMembers`）**：只读、仅房间成员可查；可选 `roomId`，默认调用方当前房间；未知房间 `NOT_FOUND`、非成员 `FORBIDDEN`；不写审计、不移动 site/cursor。成员含 `role`/`displayName`/`joinedAt`，agent 成员另含 `agentId` 与 `status`（如 `idle`/`running`/`stopped`/`error`/`archived`）；归档成员的成员行保留并标 `archived`，缺失 agent 记录的遗留行标 `left`；boss 行无 `agentId`/`status`。排序确定：`joinedAt` → 角色（boss/leader/cos/niuma）→ `agentId` → `displayName` → `status`。两视图共用 **4KB/100 行**内联预算（见 [architecture.md](architecture.md) §4），不暴露 token/session/config。
 
 ## 3. Persona 模板（5 内置）
@@ -90,11 +102,12 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 - leader：`leader-design-veteran`（默认）、`leader-eng-pragmatic`、`leader-product-delivery`
 - cos：`cos-default`
 - niuma：`niuma-default`
+- 人格只写风格，不含职责/协作规则（这些在固定的共同/角色提示词里）；`cos-default` 是新 CoS 风格，不再是助理/文书；Leader/Niuma 人格不出现 Boss。
 - 内置模板只读；boss 可新建/编辑/删除自定义模板；创建 leader 时可选模板并 **copy-on-create**（存 `personaTemplateId` 作为来源，不随模板更新联动；已有 prompt 保留副本）。
 - `"none"` 是无人物基线（仅 API/评测使用；默认创建仍用内置默认模板）。
 - UI：`/leaders` 创建/模板选择与另存、`/leaders/:id/config`（提示词/人格 + Prompt Preview）、`/settings/prompts`（固定层预览）、`/settings/cos`（CoS 人格）。人格修改在下次对话/启动生效（当前无自动热更）。
 
-## 4. Skills（当前 7 内置 / leader 默认 6）
+## 4. Skills（当前 7 内置 / leader 默认 6；8-T2 将更新为 9 个新 skill）
 
 内置 **7**（按 UI 顺序）：
 `platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、`project-playbook`、`review-practice`。
@@ -133,7 +146,7 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 ## 6. Playbook、术语与评测
 
 - **Playbook** = 这个项目怎么运转（workflow）：从想法到完成/验收的路径、阶段、分工、交接与决策、检查、工具与质量线；由 `project-playbook` skill 引导团队从真实工作生长、试用、写进项目知识/skills 并修订。
-- 术语定义与关系见 [glossary.md](glossary.md)（`Terms we use`，prompt-v8 固定 L0；Rollup 默认口径已对齐）。
+- 术语定义与关系见 [glossary.md](glossary.md)（`Terms we use`，`prompt-v10` 共同提示词；Rollup 默认口径已对齐）。
 - **Frame v0** 是内部评测方法（Eval Frame），不进入 agent prompt；它与术语 **Frame**（leader 定框产物）不同名。M10 首轮 SubQ slim pilot 已收尾，裁决 `inconclusive`；boss 已决定暂停 prompt/skill 深度测评，Frame v0 留档为可选方法，后续以真实使用反馈为准。内部评测归档已移出工作树（见 [history.md](history.md)）；后续以真实使用反馈为准。
 
 ## 7. 相关文档

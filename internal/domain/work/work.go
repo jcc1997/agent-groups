@@ -82,29 +82,32 @@ func ValidateProjectLocation(repoURL, defaultBranch, nodeID, directory string) *
 	return nil
 }
 
-// StarterPlaybook is the initial six-section Playbook for every project.
+// StarterPlaybook is the initial six-section Playbook for every project
+// (PRD 8.7). Track starts unpartitioned: no placeholder Track item is emitted.
 func StarterPlaybook() string {
-	return `# Playbook
-
-## Track
-列出项目的工作轨道，每条写「- 名称：负责什么」。
-- 名称：负责什么
+	return `## Track
+还没有分。做过两三个 issue、看得出分几条线之后再分。
 
 ## Frame
-接任务时如何框定：目标结果、验收边界、约束与未知项。
+- 怎样算完成：每条能答「是」或「否」，写明用什么证明
+- 动哪里，不动哪里
+- 拆成哪些 task，谁先谁后
 
 ## Brief
-leader 给 niuma 写 Brief 的默认写法：范围、交付物、验收方式与回报证据。
+- 要什么结果，只改哪里，不能动什么
+- 要过哪些检查，交回什么
+- 先问再做：发布、删除、花钱、对外发消息
 
 ## Handback
-niuma 交回 Handback 的默认写法：结果、验证证据、已知限制与未决问题。
+- 没做到和没验证的写在最前
+- 对着 Brief 逐条写结果，附上打得开的链接
 
 ## Rollup
-向 Boss 汇报 Rollup 的默认写法：按任务逐项列状态与下一步，并列出阻塞和待 Boss 决策项。
+- 有变化就说：做完了什么、卡在哪、接下来做什么
+- 请验收时，对着 Frame 逐条写结果和证据
 
 ## Proposal
-团队写 Proposal 的默认写法：背景、建议方案、取舍与风险、需要 Boss 确认的决定。
-`
+- 背景、几个方案和代价、推荐哪个`
 }
 
 // ApplyStarterPlaybook returns project with the starter Playbook when its

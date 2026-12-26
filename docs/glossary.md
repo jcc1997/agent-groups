@@ -10,9 +10,9 @@
 | [Boss 层术语](#boss-层术语) | 用户的 Boss 和 CoS | Boss 的界面、CoS 的提示词、用户文档 |
 | [开发术语](#开发术语) | 我们 | 代码、架构文档 |
 
-**Hub 发给团队的内容只能用第一类。** 产品里的 Leader 和 Niuma 只知道有 Boss，不知道有 CoS。这条约束管的是提示词、skill、成员列表、消息作者、工具返回和错误提示，不管本仓库的文档。
+**Hub 发给团队的内容按角色分层。** 产品里的 Leader 和 Niuma 的提示词只出现 CoS，不出现 Boss（团队只认得 CoS）；Boss 层语义只出现在 CoS 提示词与 Boss 侧界面/接口。这条分工管的是提示词、skill、成员列表、消息作者、工具返回和错误提示，不管本仓库的文档。
 
-> **实现状态（2026-12-26，后端 as-built）**：当前 PromptVersion = prompt-v9，固定 L0 仍用 Frame / Brief / Swarm / Handback / Rollup / Playbook；CoS Chat / site 行为、Track、Proposal、Request、裁决与 `work_overview` 等后端已实现；提示词/skill 文案与页面同步见 [PRD](project/prd.md)。
+> **实现状态（2026-12-26，后端 as-built）**：当前 PromptVersion = prompt-v10，固定层为共同提示词（六个词与协作约定）+ 角色提示词（CoS / Leader / Niuma）+ hardRules，人格只写风格；CoS Chat / site 行为、Track、Proposal、Request、裁决与 `work_overview` 等后端已实现；skill 列表与默认选择仍待 8-T2 更新，提示词/skill 文案与页面同步见 [PRD](project/prd.md)。
 
 ## 团队术语
 
