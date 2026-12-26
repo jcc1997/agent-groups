@@ -57,8 +57,8 @@ test('M7-05 Settings → CoS reads and saves real config, restart/reset, no dele
   const fixedLayers = section.getByTestId('cos-fixed-layers');
   await expect(fixedLayers).toBeVisible();
   await fixedLayers.locator('summary').click();
-  await expect(section.getByTestId('cos-fixed-platform')).toHaveText(pd.platformIntro);
-  await expect(section.getByTestId('cos-fixed-workflow')).toHaveText(pd.collaborationWorkflow);
+  await expect(section.getByTestId('cos-fixed-common')).toHaveText(pd.commonPrompt);
+  await expect(section.getByTestId('cos-fixed-role')).toHaveText(pd.cosPrompt);
   await expect(section.getByTestId('cos-fixed-hardrules')).toHaveText(pd.hardRules);
   await expect(fixedLayers.locator('textarea, input, select, [contenteditable="true"]')).toHaveCount(0);
 

@@ -87,16 +87,19 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   await expect(section.getByTestId('settings-save')).toHaveCount(0);
   await expect(page.locator('[data-testid^="settings-prompt-role-"]')).toHaveCount(0);
 
-  // Fixed layers: read-only text, version tag, all three product-fixed layers.
+  // Fixed layers: read-only text, version tag, common + per-role prompts +
+  // hard rules (T6 prompt-v10 testids).
   const fixedBlock = page.getByTestId('prompt-fixed-layers');
   await expect(fixedBlock).toBeVisible();
   await expect(page.getByTestId('prompt-layer-version')).toHaveText(pd.promptVersion);
-  // Legacy UI still reads platformIntro/collaborationWorkflow aliases for the
-  // merged common prompt; both render the prompt-v10 common text.
-  await expect(page.getByTestId('prompt-layer-platform')).toContainText(pd.commonPrompt);
-  await expect(page.getByTestId('prompt-layer-workflow')).toContainText(pd.collaborationWorkflow);
-  await expect(page.getByTestId('prompt-layer-workflow')).toContainText('task-by-task status');
-  await expect(page.getByTestId('prompt-layer-platform')).toContainText('Niuma 找 Leader');
+  // prompt-v10: commonPrompt renders once; each role prompt renders in its own
+  // role segment (no legacy platform/workflow duplicate).
+  await expect(page.getByTestId('prompt-layer-common')).toContainText(pd.commonPrompt);
+  await expect(page.getByTestId('prompt-layer-role-cos')).toContainText(pd.cosPrompt);
+  await expect(page.getByTestId('prompt-layer-role-leader')).toContainText(pd.leaderPrompt);
+  await expect(page.getByTestId('prompt-layer-role-niuma')).toContainText(pd.niumaPrompt);
+  await expect(page.getByTestId('prompt-layer-common')).toContainText('task-by-task status');
+  await expect(page.getByTestId('prompt-layer-common')).toContainText('Niuma 找 Leader');
   await expect(page.getByTestId('prompt-layer-hardrules')).toContainText(pd.hardRules);
   await expect(fixedBlock.locator('textarea, input, select, [contenteditable="true"]')).toHaveCount(0);
 

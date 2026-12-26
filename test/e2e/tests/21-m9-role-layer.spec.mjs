@@ -136,10 +136,10 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   await expect(page.getByTestId('leader-config-panel')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('config-prompt-input')).toHaveValue(editedPrompt, { timeout: 15_000 });
   await expect(page.getByTestId('config-template-select')).toHaveValue('leader-eng-pragmatic');
-  for (const key of ['platform', 'workflow', 'hardrules']) {
-    await expect(page.getByTestId(`config-layer-${key}`)).toContainText(pd[key === 'platform' ? 'platformIntro' : key === 'workflow' ? 'collaborationWorkflow' : 'hardRules']);
-  }
-  const fixedLayers = page.locator('[data-testid="config-layer-platform"], [data-testid="config-layer-workflow"], [data-testid="config-layer-hardrules"]');
+  await expect(page.getByTestId('config-layer-common')).toContainText(pd.commonPrompt);
+  await expect(page.getByTestId('config-layer-role')).toContainText(pd.leaderPrompt);
+  await expect(page.getByTestId('config-layer-hardrules')).toContainText(pd.hardRules);
+  const fixedLayers = page.locator('[data-testid="config-layer-common"], [data-testid="config-layer-role"], [data-testid="config-layer-hardrules"]');
   await expect(fixedLayers).toHaveCount(3);
   await expect(fixedLayers.locator('textarea, input, select, [contenteditable="true"]')).toHaveCount(0);
   await expect(page.getByTestId('config-persona-source')).toContainText('leader-eng-pragmatic', { timeout: 15_000 });
