@@ -423,6 +423,134 @@ describe('two-step first-run setup', () => {
     ])
   })
 
+  it('keeps the summary plate to readiness and next step without repeating details', async () => {
+    const { wrapper } = await mountSetup()
+
+    const plate = wrapper.get('[data-testid="setup-summary-plate"]')
+    expect(plate.text()).toContain('本机 / 01')
+    expect(plate.text()).toContain('已就绪')
+    expect(plate.get('[data-testid="setup-summary-check"][data-check="node"]').text()).toContain('已接入')
+    expect(plate.get('[data-testid="setup-summary-check"][data-check="runtime"]').text()).toContain('可用')
+    expect(plate.get('[data-testid="setup-summary-next"]').text()).toContain('下一步')
+    // Node / runtime / model details stay in the main column only.
+    expect(plate.text()).not.toContain('MacBook Pro')
+    expect(plate.text()).not.toContain('darwin')
+    expect(plate.text()).not.toContain('arm64')
+    expect(plate.text()).not.toContain('Claude Code')
+    expect(plate.text()).not.toContain('3 个模型')
+
+    await clickNext(wrapper)
+    const step2Plate = wrapper.get('[data-testid="setup-summary-plate"]')
+    expect(step2Plate.text()).toContain('CoS / 02')
+    expect(step2Plate.text()).toContain('待创建')
+    expect(step2Plate.get('[data-testid="setup-summary-check"][data-check="config"]').text()).toContain('已就绪')
+    expect(step2Plate.get('[data-testid="setup-summary-next"]').text()).toContain('下一步')
+    expect(step2Plate.text()).not.toContain('Old Humpy')
+    expect(step2Plate.text()).not.toContain('MacBook Pro')
+    expect(step2Plate.text()).not.toContain('Claude Code')
+    expect(step2Plate.text()).not.toContain('claude-sonnet')
+  })
+
+  it('shows a loading state on the header refresh button while refreshing', async () => {
+    const { wrapper } = await mountSetup()
+    let resolveNodes!: (nodes: ExecutionNode[]) => void
+    mocks.listNodes.mockImplementationOnce(
+      () =>
+        new Promise<ExecutionNode[]>((resolve) => {
+          resolveNodes = resolve
+        }),
+    )
+
+    const button = wrapper.get('[data-testid="setup-refresh"]')
+    expect(button.attributes('type')).toBe('button')
+    expect(button.attributes('aria-label')).toBeTruthy()
+    expect(button.attributes('title')).toBeTruthy()
+    expect(button.attributes('disabled')).toBeUndefined()
+    expect(button.attributes('aria-busy')).toBeUndefined()
+
+    await button.trigger('click')
+    await nextTick()
+
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(button.attributes('aria-busy')).toBe('true')
+
+    resolveNodes([nodeFixture()])
+    await settle()
+
+    expect(button.attributes('disabled')).toBeUndefined()
+    expect(button.attributes('aria-busy')).toBeUndefined()
+    expect(mocks.getMeta).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes the selected node models from the header button and keeps step 2 input', async () => {
+    const localNode = nodeFixture({ id: 'local-node' })
+    const nodeB = nodeFixture({
+      id: 'node-b',
+      name: 'Node B',
+      local: false,
+      platform: 'linux',
+      modelsRefresh: true,
+      runtimes: [
+        {
+          id: 'opencode',
+          version: '1.0.0',
+          models: [],
+          modelsSource: 'probe',
+          modelsStatus: 'error',
+          modelsError: 'probe timeout',
+        },
+      ],
+    })
+    const fixedNodeB = nodeFixture({
+      id: 'node-b',
+      name: 'Node B',
+      local: false,
+      platform: 'linux',
+      modelsRefresh: true,
+      runtimes: [
+        {
+          id: 'opencode',
+          version: '1.0.0',
+          models: ['fresh-a', 'fresh-b'],
+          modelsSource: 'probe',
+          modelsStatus: 'ok',
+        },
+      ],
+    })
+    mocks.listNodes.mockResolvedValue([localNode, nodeB])
+    mocks.refreshNodeModels.mockImplementation(async () => {
+      mocks.listNodes.mockResolvedValue([localNode, fixedNodeB])
+      return fixedNodeB
+    })
+
+    const { wrapper, router } = await mountSetup()
+    await clickNext(wrapper)
+    await wrapper.get('[data-testid="setup-cos-machine"]').setValue('node-b')
+    await settle()
+    await wrapper.get('[data-testid="setup-cos-name"]').setValue('小老板')
+    await wrapper.get('[data-testid="setup-cos-model"]').setValue('my-model')
+    await settle()
+
+    mocks.getMeta.mockClear()
+    mocks.listNodes.mockClear()
+    mocks.refreshNodeModels.mockClear()
+
+    await wrapper.get('[data-testid="setup-refresh"]').trigger('click')
+    await settle()
+    await settle()
+
+    expect(mocks.getMeta).toHaveBeenCalledTimes(1)
+    expect(mocks.refreshNodeModels).toHaveBeenCalledWith('node-b')
+    expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
+    expect((wrapper.get('[data-testid="setup-cos-name"]').element as HTMLInputElement).value).toBe('小老板')
+    expect(wrapper.findAll('[data-testid="model-option"]').map((item) => item.attributes('data-model-id'))).toEqual([
+      'fresh-a',
+      'fresh-b',
+    ])
+    expect(wrapper.get('[data-testid="model-selected"]').text()).toContain('my-model')
+    expect(router.currentRoute.value.path).toBe('/setup')
+  })
+
   it('creates, starts, completes onboarding, and enters the shell at /rooms', async () => {
     const { wrapper, router } = await mountSetup()
     await clickNext(wrapper)
@@ -710,7 +838,7 @@ describe('two-step first-run setup', () => {
     const { wrapper, router } = await mountSetup()
 
     expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
-    expect(wrapper.text()).toContain('Running CoS')
+    expect((wrapper.get('[data-testid="setup-cos-name"]').element as HTMLInputElement).value).toBe('Running CoS')
     expect(wrapper.get('[data-testid="setup-cos-status"]').text()).toContain('CoS 已启动')
     expect(mocks.createCoS).not.toHaveBeenCalled()
     expect(mocks.startAgent).not.toHaveBeenCalled()
