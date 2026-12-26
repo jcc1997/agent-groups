@@ -47,8 +47,19 @@ func TestProjectPlaybookHTTPBossPatchSSEAndCoSNotice(t *testing.T) {
 			t.Fatalf("created project playbook missing %q: %q", heading, starter)
 		}
 	}
-	if !strings.Contains(starter, "- 名称：负责什么") {
-		t.Fatalf("created project playbook missing Track hint: %q", starter)
+	for _, want := range []string{
+		"还没有分。做过两三个 issue、看得出分几条线之后再分。",
+		"先问再做：发布、删除、花钱、对外发消息",
+		"没做到和没验证的写在最前",
+		"有变化就说：做完了什么、卡在哪、接下来做什么",
+		"背景、几个方案和代价、推荐哪个",
+	} {
+		if !strings.Contains(starter, want) {
+			t.Fatalf("created project playbook missing PRD 8.7 text %q: %q", want, starter)
+		}
+	}
+	if strings.Contains(starter, "- 名称：") {
+		t.Fatalf("created project playbook must not contain a Track placeholder item: %q", starter)
 	}
 	var createActor, createDetail string
 	if err := env.db.QueryRow(

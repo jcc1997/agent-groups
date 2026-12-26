@@ -1,6 +1,7 @@
 package work
 
 import (
+	"strings"
 	"testing"
 
 	"agent-groups/internal/domain/shared"
@@ -28,5 +29,55 @@ func TestProjectActorCanEdit(t *testing.T) {
 	}
 	if CanEdit(shared.RoleNiuma, "worker-1", "worker-2") {
 		t.Fatal("CanEdit(niuma, other's object) = true, want false")
+	}
+}
+
+// TestStarterPlaybookPRDV10 pins the PRD 8.7 six-section starter draft: no
+// Track placeholder item (Track parses as empty), exact Track/Frame/Brief/
+// Handback/Rollup/Proposal guidance, and the empty-content fallback paths.
+func TestStarterPlaybookPRDV10(t *testing.T) {
+	starter := StarterPlaybook()
+	wantSections := []struct {
+		heading string
+		wants   []string
+	}{
+		{"## Track", []string{"还没有分。做过两三个 issue、看得出分几条线之后再分。"}},
+		{"## Frame", []string{"怎样算完成：每条能答「是」或「否」，写明用什么证明", "动哪里，不动哪里", "拆成哪些 task，谁先谁后"}},
+		{"## Brief", []string{"要什么结果，只改哪里，不能动什么", "要过哪些检查，交回什么", "先问再做：发布、删除、花钱、对外发消息"}},
+		{"## Handback", []string{"没做到和没验证的写在最前", "对着 Brief 逐条写结果，附上打得开的链接"}},
+		{"## Rollup", []string{"有变化就说：做完了什么、卡在哪、接下来做什么", "请验收时，对着 Frame 逐条写结果和证据"}},
+		{"## Proposal", []string{"背景、几个方案和代价、推荐哪个"}},
+	}
+	last := -1
+	for _, sec := range wantSections {
+		idx := strings.Index(starter, sec.heading+"\n")
+		if idx < 0 || idx <= last {
+			t.Fatalf("StarterPlaybook missing/out-of-order heading %q:\n%s", sec.heading, starter)
+		}
+		last = idx
+		for _, want := range sec.wants {
+			if !strings.Contains(starter, want) {
+				t.Fatalf("StarterPlaybook missing %q in %s", want, sec.heading)
+			}
+		}
+	}
+	if strings.Contains(starter, "- 名称：") || strings.Contains(starter, "# Playbook") {
+		t.Fatalf("StarterPlaybook must not contain a Track placeholder or extra heading:\n%s", starter)
+	}
+	if tracks := PlaybookTracks(starter); len(tracks) != 0 {
+		t.Fatalf("StarterPlaybook Track parsed to %v, want empty", tracks)
+	}
+	if got := ApplyStarterPlaybookContent(""); got != starter {
+		t.Fatalf("ApplyStarterPlaybookContent(\"\") = %q, want starter", got)
+	}
+	if got := ApplyStarterPlaybookContent("custom"); got != "custom" {
+		t.Fatalf("ApplyStarterPlaybookContent(custom) = %q", got)
+	}
+	proj := ApplyStarterPlaybook(shared.Project{ID: "p1"})
+	if proj.Playbook != starter {
+		t.Fatalf("ApplyStarterPlaybook empty = %q, want starter", proj.Playbook)
+	}
+	if proj2 := ApplyStarterPlaybook(shared.Project{ID: "p1", Playbook: "kept"}); proj2.Playbook != "kept" {
+		t.Fatalf("ApplyStarterPlaybook overwrote existing playbook")
 	}
 }

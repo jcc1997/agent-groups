@@ -10,11 +10,11 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// TestMcpRoomMembersWhoamiAndPromptV9 covers room_members over the real MCP
+// TestMcpRoomMembersWhoamiAndPromptV10 covers room_members over the real MCP
 // HTTP endpoint / tools/list, whoami.currentRoomMembers equality, membership
-// authorization, unknown rooms, read-only behavior, and prompt-v9 previews for
+// authorization, unknown rooms, read-only behavior, and prompt-v10 previews for
 // leader + cos.
-func TestMcpRoomMembersWhoamiAndPromptV9(t *testing.T) {
+func TestMcpRoomMembersWhoamiAndPromptV10(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, token, roomID := env.createLeader("HTTP Room Leader", "fake", "")
 	_, _, otherRoom := env.createLeader("HTTP Other Leader", "fake", "")
@@ -149,20 +149,18 @@ func TestMcpRoomMembersWhoamiAndPromptV9(t *testing.T) {
 		t.Fatalf("leader prompt-preview status=%d body=%v", status, body)
 	}
 	pd := body["data"].(map[string]any)
-	if pd["promptVersion"] != "prompt-v9" {
-		t.Fatalf("leader promptVersion = %v, want prompt-v9", pd["promptVersion"])
+	if pd["promptVersion"] != "prompt-v10" {
+		t.Fatalf("leader promptVersion = %v, want prompt-v10", pd["promptVersion"])
 	}
 	previewText, _ := pd["text"].(string)
 	for _, want := range []string{
-		"Reply first, then work — for leaders and niuma alike.",
-		"working/thinking indicator",
+		"别人只看得到你在 `room_say` 里说的话",
+		"Niuma 找 Leader，Leader 找 CoS，不越级",
 		"task-by-task status",
-		"`room_members`",
-		"`currentRoomMembers`",
+		"你对手上的 issue 负责",
+		"Frame 要等 CoS 说可以再派活",
+		"`room_members`", // pre-8-T2 skill content still folded
 		"`issue_owner`",
-		"`issue_update` cannot change the owner",
-		"When you can infer a reasonable answer, decide, state assumptions, proceed, and let the user veto; ask only when truly blocked.",
-		"Restate in your own words what you think the user's goals are and what problem they're trying to solve.",
 	} {
 		if !strings.Contains(previewText, want) {
 			t.Fatalf("leader prompt-preview missing %q", want)
@@ -198,18 +196,16 @@ func TestMcpRoomMembersWhoamiAndPromptV9(t *testing.T) {
 		t.Fatalf("cos prompt-preview status=%d body=%v", status, body)
 	}
 	spd := body["data"].(map[string]any)
-	if spd["promptVersion"] != "prompt-v9" || spd["role"] != shared.RoleCoS {
+	if spd["promptVersion"] != "prompt-v10" || spd["role"] != shared.RoleCoS {
 		t.Fatalf("cos preview header = %v/%v", spd["promptVersion"], spd["role"])
 	}
 	secText, _ := spd["text"].(string)
 	for _, want := range []string{
-		"Reply first, then work — for leaders and niuma alike.",
-		"working/thinking indicator",
-		"task-by-task status",
-		"`room_members`",
-		"`issue_owner`",
-		"When you can infer a reasonable answer, decide, state assumptions, proceed, and let the user veto; ask only when truly blocked.",
-		"Restate in your own words what you think the user's goals are and what problem they're trying to solve.",
+		"替 Boss 管所有项目",
+		"第一次开工要等 Boss 说「开工」",
+		"看一遍 `notice_list` 和 `work_overview`",
+		"给 Boss 的话先说结论",
+		"别人只看得到你在 `room_say` 里说的话",
 	} {
 		if !strings.Contains(secText, want) {
 			t.Fatalf("cos prompt-preview missing %q", want)

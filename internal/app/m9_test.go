@@ -194,8 +194,8 @@ func TestM9LeaderCreationPersonaCopyAndProvenance(t *testing.T) {
 		if err != nil {
 			t.Fatalf("buildAgentSpec: %v", err)
 		}
-		if !strings.Contains(spec.SystemPrompt, engBody) || !strings.Contains(spec.SystemPrompt, agents.PlatformIntro()) || !strings.HasSuffix(spec.SystemPrompt, agents.HardRules()) {
-			t.Fatalf("SystemPrompt missing copied persona/fixed layers")
+		if !strings.Contains(spec.SystemPrompt, engBody) || !strings.Contains(spec.SystemPrompt, agents.CommonPrompt()) || !strings.Contains(spec.SystemPrompt, agents.LeaderPrompt()) || !strings.HasSuffix(spec.SystemPrompt, agents.HardRules()) {
+			t.Fatalf("SystemPrompt missing copied persona/role/fixed layers")
 		}
 		if strings.Contains(spec.SystemPrompt, m9Seed(t, "leader-design-veteran").Body) {
 			t.Fatalf("non-selected default persona leaked into SystemPrompt")
@@ -244,7 +244,7 @@ func TestM9LeaderCreationPersonaCopyAndProvenance(t *testing.T) {
 		if strings.Contains(spec.SystemPrompt, "角色人格（") {
 			t.Fatalf("none baseline must not inject a persona block:\n%s", spec.SystemPrompt)
 		}
-		if !strings.Contains(spec.SystemPrompt, agents.PlatformIntro()) || !strings.Contains(spec.SystemPrompt, agents.CollaborationWorkflow()) || !strings.HasSuffix(spec.SystemPrompt, agents.HardRules()) {
+		if !strings.Contains(spec.SystemPrompt, agents.CommonPrompt()) || !strings.Contains(spec.SystemPrompt, agents.LeaderPrompt()) || !strings.HasSuffix(spec.SystemPrompt, agents.HardRules()) {
 			t.Fatalf("none baseline missing fixed layers")
 		}
 		preview, perr := env.app.PromptPreview(ctx, res.Agent.ID)
@@ -390,7 +390,7 @@ func TestM9EffectivePersonaFallbackAndNoneBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildAgentSpec(none): %v", err)
 	}
-	if strings.Contains(spec.SystemPrompt, "角色人格（") || !strings.Contains(spec.SystemPrompt, agents.CollaborationWorkflow()) {
+	if strings.Contains(spec.SystemPrompt, "角色人格（") || !strings.Contains(spec.SystemPrompt, agents.CommonPrompt()) || !strings.Contains(spec.SystemPrompt, agents.LeaderPrompt()) {
 		t.Fatalf("none SystemPrompt wrong:\n%s", spec.SystemPrompt)
 	}
 	// A custom prompt wins again even when provenance is "none".
@@ -455,8 +455,8 @@ func TestM9CoSAndNiumaDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildAgentSpec(cos): %v", err)
 	}
-	if !strings.Contains(spec.SystemPrompt, agents.DefaultCoSPersona()) || !strings.Contains(spec.SystemPrompt, agents.CollaborationWorkflow()) {
-		t.Fatalf("cos SystemPrompt missing default persona/workflow")
+	if !strings.Contains(spec.SystemPrompt, agents.DefaultCoSPersona()) || !strings.Contains(spec.SystemPrompt, agents.CommonPrompt()) || !strings.Contains(spec.SystemPrompt, agents.CoSPrompt()) {
+		t.Fatalf("cos SystemPrompt missing default persona/common/role prompt")
 	}
 	if strings.Contains(spec.SystemPrompt, agents.DefaultLeaderPersona()) || strings.Contains(spec.SystemPrompt, agents.DefaultNiumaPersona()) {
 		t.Fatalf("cos SystemPrompt contains leader/niuma persona")
@@ -493,8 +493,8 @@ func TestM9CoSAndNiumaDefaults(t *testing.T) {
 	if strings.Contains(nspec.SystemPrompt, "LEADER-ONLY-PERSONA") || strings.Contains(nspec.SystemPrompt, agents.DefaultLeaderPersona()) {
 		t.Fatalf("niuma prompt leaked leader persona")
 	}
-	if !strings.Contains(nspec.SystemPrompt, agents.DefaultNiumaPersona()) || !strings.Contains(nspec.SystemPrompt, agents.CollaborationWorkflow()) {
-		t.Fatalf("niuma SystemPrompt missing default persona/workflow")
+	if !strings.Contains(nspec.SystemPrompt, agents.DefaultNiumaPersona()) || !strings.Contains(nspec.SystemPrompt, agents.CommonPrompt()) || !strings.Contains(nspec.SystemPrompt, agents.NiumaPrompt()) {
+		t.Fatalf("niuma SystemPrompt missing default persona/common/role prompt")
 	}
 	// Explicit none for niuma.
 	if _, err := env.app.UpdateAgentConfig(ctx, niumaID, []byte(`{"prompt":"","personaTemplateId":"none"}`)); err != nil {
@@ -537,7 +537,7 @@ func TestM9PromptPreviewLayersAndMeta(t *testing.T) {
 	if len(preview.SkillIDs) != 1 || preview.SkillIDs[0] != "platform-model" {
 		t.Fatalf("preview skillIds = %v", preview.SkillIDs)
 	}
-	wantKeys := []string{"platformIntro", "collaborationWorkflow", "persona", "skills", "hardRules"}
+	wantKeys := []string{"commonPrompt", "rolePrompt", "persona", "skills", "hardRules"}
 	if len(preview.Layers) != len(wantKeys) {
 		t.Fatalf("preview layers = %d, want %d", len(preview.Layers), len(wantKeys))
 	}
@@ -546,11 +546,11 @@ func TestM9PromptPreviewLayersAndMeta(t *testing.T) {
 			t.Fatalf("layer[%d].key = %q, want %q", i, preview.Layers[i].Key, k)
 		}
 	}
-	if preview.Layers[0].Text != agents.PlatformIntro() || preview.Layers[0].Source != "fixed" || !preview.Layers[0].Included {
-		t.Fatalf("platformIntro layer = %+v", preview.Layers[0])
+	if preview.Layers[0].Text != agents.CommonPrompt() || preview.Layers[0].Source != "fixed" || !preview.Layers[0].Included {
+		t.Fatalf("commonPrompt layer = %+v", preview.Layers[0])
 	}
-	if preview.Layers[1].Text != agents.CollaborationWorkflow() || preview.Layers[1].Source != "fixed" {
-		t.Fatalf("workflow layer = %+v", preview.Layers[1])
+	if preview.Layers[1].Text != agents.LeaderPrompt() || preview.Layers[1].Source != "fixed" || !preview.Layers[1].Included {
+		t.Fatalf("rolePrompt layer = %+v", preview.Layers[1])
 	}
 	if preview.Layers[2].Text != "PREVIEW-PERSONA" || preview.Layers[2].Source != "custom" || !preview.Layers[2].Included {
 		t.Fatalf("persona layer = %+v", preview.Layers[2])
@@ -563,7 +563,7 @@ func TestM9PromptPreviewLayersAndMeta(t *testing.T) {
 	if preview.Layers[4].Text != agents.HardRules() || preview.Layers[4].Source != "fixed" {
 		t.Fatalf("hardRules layer = %+v", preview.Layers[4])
 	}
-	wantOrder := []string{agents.PlatformIntro(), agents.CollaborationWorkflow(), "角色人格（leader）：\nPREVIEW-PERSONA", "Skills（建议性最佳实践，不是硬规则）：", agents.HardRules()}
+	wantOrder := []string{agents.CommonPrompt(), agents.LeaderPrompt(), "角色人格（leader）：\nPREVIEW-PERSONA", "Skills（建议性最佳实践，不是硬规则）：", agents.HardRules()}
 	last := -1
 	for _, part := range wantOrder {
 		idx := strings.Index(preview.Text, part)
@@ -614,7 +614,8 @@ func TestM9PromptPreviewLayersAndMeta(t *testing.T) {
 		t.Fatalf("Meta.PromptDefaults nil")
 	}
 	pd := meta.PromptDefaults
-	if pd.PlatformIntro != agents.PlatformIntro() || pd.CollaborationWorkflow != agents.CollaborationWorkflow() ||
+	if pd.CommonPrompt != agents.CommonPrompt() || pd.CoSPrompt != agents.CoSPrompt() || pd.LeaderPrompt != agents.LeaderPrompt() || pd.NiumaPrompt != agents.NiumaPrompt() ||
+		pd.PlatformIntro != agents.CommonPrompt() || pd.CollaborationWorkflow != agents.CommonPrompt() ||
 		pd.HardRules != agents.HardRules() || pd.DefaultCoSPersona != agents.DefaultCoSPersona() ||
 		pd.DefaultNiumaPersona != agents.DefaultNiumaPersona() || pd.DefaultLeaderTemplateID != agents.DefaultLeaderTemplateID ||
 		pd.PromptVersion != agents.PromptVersion || pd.PromptVersion == "" {
@@ -628,7 +629,7 @@ func TestM9PromptPreviewLayersAndMeta(t *testing.T) {
 			t.Fatalf("PromptDefaults still exposes retired %q: %s", old, raw)
 		}
 	}
-	for _, key := range []string{"platformIntro", "collaborationWorkflow", "hardRules", "defaultCoSPersona", "defaultNiumaPersona", "defaultLeaderTemplateId", "promptVersion"} {
+	for _, key := range []string{"commonPrompt", "cosPrompt", "leaderPrompt", "niumaPrompt", "platformIntro", "collaborationWorkflow", "hardRules", "defaultCoSPersona", "defaultNiumaPersona", "defaultLeaderTemplateId", "promptVersion"} {
 		if _, has := obj[key]; !has {
 			t.Fatalf("PromptDefaults missing %q: %s", key, raw)
 		}

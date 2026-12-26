@@ -164,7 +164,7 @@ func TestM9CreateAgentWithPersonaTemplateAndPreview(t *testing.T) {
 	if len(layers) != 5 {
 		t.Fatalf("preview layers = %d, want 5", len(layers))
 	}
-	keys := []string{"platformIntro", "collaborationWorkflow", "persona", "skills", "hardRules"}
+	keys := []string{"commonPrompt", "rolePrompt", "persona", "skills", "hardRules"}
 	for i, k := range keys {
 		if layers[i].(map[string]any)["key"] != k {
 			t.Fatalf("layer[%d] key = %v, want %s", i, layers[i].(map[string]any)["key"], k)
@@ -175,7 +175,7 @@ func TestM9CreateAgentWithPersonaTemplateAndPreview(t *testing.T) {
 		t.Fatalf("persona preview layer = %v", personaLayer)
 	}
 	text := preview["text"].(string)
-	for _, want := range []string{agents.PlatformIntro(), agents.CollaborationWorkflow(), engBody, agents.HardRules()} {
+	for _, want := range []string{agents.CommonPrompt(), agents.LeaderPrompt(), engBody, agents.HardRules()} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("preview text missing layer content %q", want[:min(len(want), 40)])
 		}
@@ -215,7 +215,7 @@ func TestM9CreateAgentWithPersonaTemplateAndPreview(t *testing.T) {
 		t.Fatalf("meta status=%d body=%v", status, body)
 	}
 	pd := body["data"].(map[string]any)["promptDefaults"].(map[string]any)
-	for _, key := range []string{"platformIntro", "collaborationWorkflow", "hardRules", "defaultCoSPersona", "defaultNiumaPersona", "defaultLeaderTemplateId", "promptVersion"} {
+	for _, key := range []string{"commonPrompt", "cosPrompt", "leaderPrompt", "niumaPrompt", "platformIntro", "collaborationWorkflow", "hardRules", "defaultCoSPersona", "defaultNiumaPersona", "defaultLeaderTemplateId", "promptVersion"} {
 		if s, ok := pd[key].(string); !ok || s == "" {
 			t.Fatalf("promptDefaults[%q] missing/empty: %v", key, pd[key])
 		}

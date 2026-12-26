@@ -1548,10 +1548,18 @@ type MetaOutput struct {
 	PromptDefaults *PromptDefaults `json:"promptDefaults,omitempty"`
 }
 
-// PromptDefaults is the fixed-layer and default-persona text exposed to
-// Settings / prompt preview (M9 layered prompt model). The old global role_*
-// override fields are gone: role personas are per-agent editable templates.
+// PromptDefaults is the fixed prompt layers and default-persona text exposed
+// to Settings / prompt preview (prompt-v10 layered prompt model). CommonPrompt
+// combines the old platform intro and collaboration workflow; RolePrompt is
+// selected per agent role. PlatformIntro and CollaborationWorkflow are legacy
+// aliases kept for existing clients and are both set to CommonPrompt. The old
+// global role_* override fields are gone: personas are per-agent editable
+// style templates.
 type PromptDefaults struct {
+	CommonPrompt            string `json:"commonPrompt"`
+	CoSPrompt               string `json:"cosPrompt"`
+	LeaderPrompt            string `json:"leaderPrompt"`
+	NiumaPrompt             string `json:"niumaPrompt"`
 	PlatformIntro           string `json:"platformIntro"`
 	CollaborationWorkflow   string `json:"collaborationWorkflow"`
 	HardRules               string `json:"hardRules"`
