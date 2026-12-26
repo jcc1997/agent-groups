@@ -35,6 +35,8 @@ export interface ExecutionNode {
   id: string
   name: string
   status: NodeStatus
+  /** True for the node running on the hub's own machine (additive; old hubs omit it). */
+  local?: boolean
   version: string
   platform: string
   arch: string
@@ -76,6 +78,7 @@ function normalizeStatus(raw: string): NodeStatus {
 
 function normalizeNode(raw: Record<string, unknown>): ExecutionNode {
   const capabilities = asRecord(pick(raw, 'capabilities'))
+  const local = pick(raw, 'local', 'isLocal', 'is_local')
   const runtimes = listOf(pick(capabilities, 'runtimes')).map((item) => {
     const rt = asRecord(item)
     return {
@@ -94,6 +97,7 @@ function normalizeNode(raw: Record<string, unknown>): ExecutionNode {
     id: pickString(raw, 'id', 'nodeId') ?? '',
     name: pickString(raw, 'name', 'displayName') ?? '未命名节点',
     status: normalizeStatus(pickString(raw, 'status') ?? ''),
+    local: typeof local === 'boolean' ? local : undefined,
     version: pickString(raw, 'version') ?? '',
     platform: pickString(raw, 'platform') ?? '',
     arch: pickString(raw, 'arch') ?? '',
