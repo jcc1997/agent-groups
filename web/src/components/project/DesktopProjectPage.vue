@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Issue, Project } from '../../api/types'
 import { formatDateTime } from '../../lib/format'
 import {
@@ -21,15 +21,18 @@ import IconButton from '../ui/IconButton.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import Skeleton from '../ui/Skeleton.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
-import KnowledgeFileView from './KnowledgeFileView.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
+import DocsPanel from '../docs/DocsPanel.vue'
 import CreateIssueDialog from './CreateIssueDialog.vue'
 import IssueDetail from './IssueDetail.vue'
 import IssueFilterBar from './IssueFilterBar.vue'
 import IssueList from './IssueList.vue'
 import ProjectPlaybookPanel from './ProjectPlaybookPanel.vue'
 import { useProjectWorkspace } from './useProjectWorkspace'
+import { useCosChatLayoutStore } from '../../stores/cosChatLayout'
 import { useProjectsStore } from '../../stores/projects'
+import { isBoardDocPath } from '../../lib/projectDocs'
+import { routePath } from '../../router'
 
 /**
  * Desktop projects workspace (`/projects`, `/projects/:id`,
@@ -83,6 +86,10 @@ const {
   fileLoading,
   fileError,
   fileNotFound,
+  board,
+  boardLoading,
+  boardError,
+  boardNotFound,
   createOpen,
   creating,
   createIssueOpen,
@@ -109,6 +116,8 @@ const {
   reopenSelectedIssue,
   reloadKnowledge,
   reloadFile,
+  reloadBoard,
+  applyKnowledgeFileSaved,
   issueDetailOf,
   openCreate,
   closeCreate,
@@ -140,6 +149,8 @@ const menuWrapRef = ref<HTMLElement | null>(null)
 const isProjectsRoot = computed(() => routeName.value === 'projects')
 const isOverviewRoute = computed(() => routeName.value === 'projects' || routeName.value === 'project')
 const isKnowledgeRoute = computed(() => routeName.value === 'project-knowledge')
+const chatLayout = useCosChatLayoutStore()
+watch(isKnowledgeRoute, (active) => chatLayout.setDocumentActive(active), { immediate: true })
 const isSettingsRoute = computed(() => routeName.value === 'project-settings')
 const isIssueRoute = computed(() => routeName.value === 'project-issue')
 const isPlaybookRoute = computed(() => routeName.value === 'project-playbook')
@@ -149,6 +160,19 @@ const rootTestId = computed(() => {
   if (isKnowledgeRoute.value) return 'knowledge-page'
   return 'project-page'
 })
+
+const currentDocIsBoard = computed(() => isBoardDocPath(knowledgeFileId.value))
+const currentDocNotFound = computed(() =>
+  currentDocIsBoard.value ? boardNotFound.value : fileNotFound.value,
+)
+
+function openDocHash(nodeId: string): void {
+  const pid = projectId.value
+  const path = knowledgeFileId.value
+  if (!pid || !path || !nodeId) return
+  const base = routePath({ name: 'project-knowledge', projectId: pid, fileId: path })
+  props.onNavigate(`${base}#${encodeURIComponent(nodeId)}`)
+}
 
 const showListSkeleton = computed(() => projectsLoading.value && !projects.value.length)
 const showSplit = computed(() => !isProjectsRoot.value || projects.value.length > 0 || Boolean(activeProjectId.value))
@@ -213,6 +237,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown)
   window.removeEventListener('keydown', onDocumentKeydown)
+  chatLayout.clearDocumentLayout()
 })
 
 function openEditFromMenu(): void {
@@ -239,9 +264,13 @@ function selectKnowledgeFile(path: string): void {
 <template>
   <section
     class="desktop-project-page"
+    :class="{ 'is-cos-chat-docked': chatLayout.docDocked }"
+    :style="chatLayout.layoutStyle"
     :data-testid="rootTestId"
     :data-route="routeName"
     :data-project-id="activeProjectId || undefined"
+    :data-cos-chat-docked="chatLayout.docDocked ? 'true' : 'false'"
+    :data-cos-chat-inset="chatLayout.docInset"
   >
     <PageHeader title="项目">
       <template #actions>
@@ -283,7 +312,13 @@ function selectKnowledgeFile(path: string): void {
       </EmptyState>
     </template>
 
-    <SplitLayout v-else class="project-page" variant="directory">
+    <SplitLayout
+      v-else
+      class="project-page"
+      :class="{ 'has-cos-chat-dock': chatLayout.docDocked }"
+      :collapsed="chatLayout.railCollapsed"
+      variant="directory"
+    >
       <template #index>
         <nav class="project-list" aria-label="项目列表" data-testid="project-rail">
           <Skeleton
@@ -497,7 +532,7 @@ function selectKnowledgeFile(path: string): void {
                   data-testid="knowledge-reader-empty"
                 />
                 <EmptyState
-                  v-else-if="fileNotFound"
+                  v-else-if="currentDocNotFound"
                   title="文件不存在"
                   description="文件可能已被移动或删除；可以返回知识库或项目重新查找。"
                   data-testid="knowledge-file-missing"
@@ -505,14 +540,25 @@ function selectKnowledgeFile(path: string): void {
                   <Button size="sm" :on-click="() => openKnowledge()">返回知识库</Button>
                   <Button size="sm" :on-click="backToProject">返回项目</Button>
                 </EmptyState>
-                <KnowledgeFileView
+                <DocsPanel
                   v-else
+                  :project-id="project.id"
                   :path="knowledgeFileId"
                   :content="fileContent?.content ?? ''"
                   :bytes="fileContent?.bytes ?? 0"
                   :loading="fileLoading"
                   :error="fileError"
-                  :on-retry="reloadFile"
+                  :board="board"
+                  :board-loading="boardLoading"
+                  :board-error="boardError"
+                  :hash="routeHash"
+                  :on-retry-file="reloadFile"
+                  :on-retry-board="reloadBoard"
+                  :on-reload-file="reloadFile"
+                  :on-reload-board="reloadBoard"
+                  :on-refresh-tree="reloadKnowledge"
+                  :on-file-saved="applyKnowledgeFileSaved"
+                  :on-open-hash="openDocHash"
                 />
               </div>
             </div>
@@ -1124,6 +1170,33 @@ function selectKnowledgeFile(path: string): void {
   .knowledge-browser-index {
     padding-bottom: var(--space-3);
     border-bottom: 1px solid var(--hair);
+  }
+}
+
+/* CoS Chat right dock (issue 7): collapse the project rail and reserve the
+   right inset on the document page only. */
+.project-page.has-cos-chat-dock .ui-split__main {
+  box-sizing: border-box;
+  padding-right: var(--cos-chat-dock-inset, 0px);
+  transition: padding-right .24s var(--ease);
+}
+.project-page.ui-split {
+  transition: grid-template-columns .24s var(--ease), gap .24s var(--ease);
+}
+.project-page.ui-split.collapsed {
+  grid-template-columns: 0 minmax(0, 1fr);
+  gap: 0;
+}
+.project-page.ui-split.collapsed .ui-split__index {
+  width: 0;
+  min-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+@media (max-width: 900px) {
+  .project-page.ui-split.collapsed .ui-split__index {
+    display: none;
   }
 }
 </style>

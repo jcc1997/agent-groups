@@ -393,7 +393,7 @@ var fallbackPlatformTools = []string{
 	"worker_spawn", "worker_list", "worker_stop", "worker_config",
 	"project_list", "issue_read", "task_list",
 	"kb_search", "kb_read", "kb_context", "memory_capture",
-	"board_read", "block_read",
+	"board_read", "board_edit",
 }
 
 // platformToolAllowlist returns Claude Code `--allowedTools` entries for the

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/domain/whiteboard"
 	"agent-groups/internal/infra/files"
 	"agent-groups/internal/platform/id"
 )
@@ -61,10 +62,20 @@ func refSay(roomID string, ref map[string]any) map[string]any {
 	}
 }
 
-// TestReferenceCardsNormalizeThreeTypes covers the happy path for board,
-// knowledge and file references in one room_say batch: the server resolves each
-// target, drops forged/derived fields and stores only the reference.
-func TestReferenceCardsNormalizeThreeTypes(t *testing.T) {
+func seedRefProjectBoard(t *testing.T, e *appEnv, leaderID, projectID, relPath, text string) {
+	t.Helper()
+	if _, err := e.app.EditBoardDocument(context.Background(), leaderID, projectID, relPath, []whiteboard.Op{
+		{Op: "insert", Type: whiteboard.TypeMarkdown, Text: text},
+	}); err != nil {
+		t.Fatalf("seed board %s: %v", relPath, err)
+	}
+}
+
+// TestReferenceCardsNormalizeBoardAndKnowledge covers project documents as
+// reference cards: a .board.jsonl file and a normal Markdown file use the
+// normalized knowledge/project shape, and a file attachment keeps its identity.
+// Forged/derived fields and referenced content never survive normalization.
+func TestReferenceCardsNormalizeBoardAndKnowledge(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 	leaderID, _, roomID := env.createLeader("Leader A")
@@ -73,12 +84,8 @@ func TestReferenceCardsNormalizeThreeTypes(t *testing.T) {
 		issueID   = "req-ref"
 	)
 	seedRefProjectIssue(t, env, leaderID, projectID, issueID)
-	if err := env.app.boards.WritePage(ctx, projectID, issueID, shared.BoardPage{
-		ID: "main", Title: "Main board",
-		Blocks: []shared.BoardBlock{{ID: "b_one", Text: "BOARD SECRET CONTENT", Index: 0}},
-	}); err != nil {
-		t.Fatalf("write board page: %v", err)
-	}
+	seedRefProjectBoard(t, env, leaderID, projectID, "docs/prd.board.jsonl", "BOARD SECRET CONTENT")
+	seedRefProjectBoard(t, env, leaderID, projectID, "docs/new.board.jsonl", "NEW BOARD CONTENT")
 	if _, err := env.app.docsStore().Write(ctx, files.DocRoot{Kind: "project", ProjectID: projectID}, "refs/card.md", "KNOWLEDGE SECRET CONTENT"); err != nil {
 		t.Fatalf("write knowledge file: %v", err)
 	}
@@ -93,8 +100,9 @@ func TestReferenceCardsNormalizeThreeTypes(t *testing.T) {
 		"roomId": roomID,
 		"messages": []map[string]any{
 			{"kind": "text", "content": []any{""}, "data": map[string]any{"ref": map[string]any{
-				"type": "board", "issueId": issueID, "pageId": "main", "blockId": "b_one",
-				"label": "  看板  ", "url": "http://evil.example/board", "text": "forged board text",
+				"type": "knowledge", "root": "project", "projectId": projectID, "path": "docs/prd.board.jsonl",
+				"label": "  白板  ", "url": "http://evil.example/board", "text": "forged board text",
+				"issueId": "req_old", "pageId": "main", "blockId": "b_old",
 			}}},
 			{"kind": "text", "content": []any{""}, "data": map[string]any{"ref": map[string]any{
 				"type": "knowledge", "root": "project", "projectId": projectID, "path": "./refs//card.md",
@@ -115,13 +123,13 @@ func TestReferenceCardsNormalizeThreeTypes(t *testing.T) {
 	sent := msgs[len(msgs)-3:]
 
 	_, ref := messageDataRef(t, sent[0])
-	if want := map[string]any{"type": "board", "issueId": issueID, "pageId": "main", "blockId": "b_one", "label": "看板"}; !reflect.DeepEqual(ref, want) {
-		t.Fatalf("board ref = %#v, want %#v", ref, want)
+	if want := map[string]any{"type": "knowledge", "root": "project", "projectId": projectID, "path": "docs/prd.board.jsonl", "label": "白板"}; !reflect.DeepEqual(ref, want) {
+		t.Fatalf("board document ref = %#v, want %#v", ref, want)
 	}
-	if raw := string(sent[0].Data); strings.Contains(raw, "BOARD SECRET CONTENT") || strings.Contains(raw, "evil.example") || strings.Contains(raw, "forged") {
-		t.Fatalf("board card copied content/forged fields: %s", raw)
+	if raw := string(sent[0].Data); strings.Contains(raw, "BOARD SECRET CONTENT") || strings.Contains(raw, "evil.example") || strings.Contains(raw, "forged") || strings.Contains(raw, "issueId") {
+		t.Fatalf("board document card copied content/forged fields: %s", raw)
 	}
-	for _, forged := range []string{"text", "url"} {
+	for _, forged := range []string{"text", "url", "issueId", "pageId", "blockId"} {
 		if _, ok := ref[forged]; ok {
 			t.Fatalf("forged ref field %q survived normalization: %s", forged, sent[0].Data)
 		}
@@ -142,17 +150,14 @@ func TestReferenceCardsNormalizeThreeTypes(t *testing.T) {
 	if raw := string(sent[2].Data); strings.Contains(raw, "evil.example") || strings.Contains(raw, "999999") {
 		t.Fatalf("file card kept forged fields: %s", raw)
 	}
-	// The referenced attachment is now bound to this room/message (first
-	// reference wins), so room members can open it with the existing rule.
 	stored, found, err := env.store.GetImage(ctx, img.ID)
 	if err != nil || !found || stored.RoomID != roomID {
 		t.Fatalf("attachment binding = %+v found=%v err=%v, want room %s", stored, found, err, roomID)
 	}
 }
 
-// TestReferenceCardRejectionsLeaveNoResidue covers permission and existence
-// failures for all three types: the call fails with a diagnostic code and the
-// message is rolled back (no partial row, no seq bump).
+// TestReferenceCardRejectionsLeaveNoResidue covers permission/existence/path
+// failures for project documents including .board.jsonl and legacy board type.
 func TestReferenceCardRejectionsLeaveNoResidue(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
@@ -160,11 +165,7 @@ func TestReferenceCardRejectionsLeaveNoResidue(t *testing.T) {
 	otherLeaderID, _, _ := env.createLeader("Leader B")
 	seedRefProjectIssue(t, env, leaderID, "proj-a", "req-a")
 	seedRefProjectIssue(t, env, otherLeaderID, "proj-b", "req-b")
-	if err := env.app.boards.WritePage(ctx, "proj-b", "req-b", shared.BoardPage{
-		ID: "main", Title: "Other board", Blocks: []shared.BoardBlock{{ID: "b_b", Text: "other", Index: 0}},
-	}); err != nil {
-		t.Fatalf("write other board: %v", err)
-	}
+	seedRefProjectBoard(t, env, otherLeaderID, "proj-b", "docs/other.board.jsonl", "other board")
 	if _, err := env.app.docsStore().Write(ctx, files.DocRoot{Kind: "boss"}, "secret.md", "BOSS SECRET"); err != nil {
 		t.Fatalf("write boss knowledge: %v", err)
 	}
@@ -187,12 +188,11 @@ func TestReferenceCardRejectionsLeaveNoResidue(t *testing.T) {
 		ref      map[string]any
 		wantCode string
 	}{
-		{"board of another leader", leaderID, roomID, map[string]any{"type": "board", "issueId": "req-b", "pageId": "main"}, shared.CodeForbidden},
-		{"board missing issue", leaderID, roomID, map[string]any{"type": "board", "issueId": "req-nope"}, shared.CodeNotFound},
-		{"board missing page", leaderID, roomID, map[string]any{"type": "board", "issueId": "req-a", "pageId": "nope"}, shared.CodeNotFound},
-		{"board missing block", leaderID, roomID, map[string]any{"type": "board", "issueId": "req-a", "pageId": "main", "blockId": "b_nope"}, shared.CodeNotFound},
+		{"legacy issue board type removed", leaderID, roomID, map[string]any{"type": "board", "issueId": "req-a", "pageId": "main"}, shared.CodeBadArg},
 		{"niuma cannot reference boss knowledge", niumaID, niumaRoom, map[string]any{"type": "knowledge", "root": "boss", "path": "secret.md"}, shared.CodeKnowledgeRootForbidden},
 		{"knowledge missing file", leaderID, roomID, map[string]any{"type": "knowledge", "root": "project", "projectId": "proj-a", "path": "missing.md"}, shared.CodeNotFound},
+		{"board missing file", leaderID, roomID, map[string]any{"type": "knowledge", "root": "project", "projectId": "proj-a", "path": "docs/missing.board.jsonl"}, shared.CodeNotFound},
+		{"knowledge missing project", leaderID, roomID, map[string]any{"type": "knowledge", "root": "project", "projectId": "proj-nope", "path": "docs/other.board.jsonl"}, shared.CodeNotFound},
 		{"knowledge path escape", leaderID, roomID, map[string]any{"type": "knowledge", "root": "project", "projectId": "proj-a", "path": "../secret.md"}, shared.CodeKnowledgePathInvalid},
 		{"file missing", leaderID, roomID, map[string]any{"type": "file", "id": "img_missing"}, shared.CodeNotFound},
 		{"file not readable", leaderID, roomID, map[string]any{"type": "file", "id": otherImg.ID}, shared.CodeForbidden},
@@ -215,21 +215,16 @@ func TestReferenceCardRejectionsLeaveNoResidue(t *testing.T) {
 	}
 }
 
-// TestBossReferenceCardNormalized covers the Boss HTTP path (POST
-// /rooms/{id}/messages): same normalization, boss can reference any board.
+// TestBossReferenceCardNormalized covers Boss messages referencing a project
+// .board.jsonl document: normalized knowledge/project ref, no copied content.
 func TestBossReferenceCardNormalized(t *testing.T) {
 	env := newAppEnv(t)
-	ctx := context.Background()
 	leaderID, _, roomID := env.createLeader("Leader A")
 	seedRefProjectIssue(t, env, leaderID, "proj-boss", "req-boss")
-	if err := env.app.boards.WritePage(ctx, "proj-boss", "req-boss", shared.BoardPage{
-		ID: "main", Title: "Boss board", Blocks: []shared.BoardBlock{{ID: "b_boss", Text: "BOSS BOARD SECRET", Index: 0}},
-	}); err != nil {
-		t.Fatalf("write board: %v", err)
-	}
-	msg, err := env.app.BossSendMessage(ctx, roomID, shared.BossMessageInput{
-		Kind: shared.MessageText, Content: shared.Content{},
-		Data: json.RawMessage(`{"ref":{"type":"board","issueId":"req-boss","pageId":"main","blockId":"b_boss","url":"http://evil.example"}}`),
+	seedRefProjectBoard(t, env, leaderID, "proj-boss", "docs/prd.board.jsonl", "BOSS BOARD SECRET")
+	data := json.RawMessage(`{"ref":{"type":"knowledge","root":"project","projectId":"proj-boss","path":"docs/prd.board.jsonl","url":"http://evil.example","text":"forged"}}`)
+	msg, err := env.app.BossSendMessage(context.Background(), roomID, shared.BossMessageInput{
+		Kind: shared.MessageText, Content: shared.Content{}, Data: data,
 	})
 	if err != nil {
 		t.Fatalf("boss reference card: %v", err)
@@ -238,10 +233,10 @@ func TestBossReferenceCardNormalized(t *testing.T) {
 		t.Fatalf("message kind = %s, want text", msg.Kind)
 	}
 	_, ref := messageDataRef(t, msg)
-	if want := map[string]any{"type": "board", "issueId": "req-boss", "pageId": "main", "blockId": "b_boss"}; !reflect.DeepEqual(ref, want) {
-		t.Fatalf("boss board ref = %#v, want %#v", ref, want)
+	if want := map[string]any{"type": "knowledge", "root": "project", "projectId": "proj-boss", "path": "docs/prd.board.jsonl"}; !reflect.DeepEqual(ref, want) {
+		t.Fatalf("boss board document ref = %#v, want %#v", ref, want)
 	}
-	if raw := string(msg.Data); strings.Contains(raw, "BOSS BOARD SECRET") || strings.Contains(raw, "evil.example") {
+	if raw := string(msg.Data); strings.Contains(raw, "BOSS BOARD SECRET") || strings.Contains(raw, "evil.example") || strings.Contains(raw, "forged") {
 		t.Fatalf("boss card copied content/forged fields: %s", raw)
 	}
 }

@@ -4,7 +4,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { vi } from 'vitest'
 import DesktopProjectPage from '../../src/components/project/DesktopProjectPage.vue'
 import type { ExecutionNode } from '../../src/api/nodes'
-import type { Agent, Issue, IssueChange, Project, Task } from '../../src/api/types'
+import type { Agent, BoardReadResult, Issue, IssueChange, Project, Task } from '../../src/api/types'
 import { issueTracksFromPlaybook } from '../../src/lib/issueList'
 import { viewRouteFromRouter } from '../../src/router'
 import type { Route } from '../../src/types'
@@ -75,6 +75,13 @@ export interface PlaybookRecord {
   updatedAt?: string
 }
 
+export interface KnowledgeRecord {
+  path: string
+  content: string
+  bytes?: number
+  updatedAt?: string
+}
+
 export interface HubOptions {
   projects: Project[]
   issues?: Record<string, Issue[]>
@@ -83,10 +90,21 @@ export interface HubOptions {
   /** Change log entries keyed by issue id (GET /issues/{id}/changes). */
   changes?: Record<string, IssueChange[]>
   playbooks?: Record<string, PlaybookRecord>
+  /** Knowledge files keyed by project id; PUT updates/appends here. */
+  knowledge?: Record<string, KnowledgeRecord[]>
+  /** Board read models keyed by project id then path. */
+  boards?: Record<string, Record<string, BoardReadResult>>
   nodes?: ExecutionNode[]
   agents?: Agent[]
   /** Force one write (POST/PATCH/PUT) to fail with this envelope message. */
-  failWrite?: { method?: string; pathMatch?: string; status?: number; message: string }
+  failWrite?: {
+    method?: string
+    pathMatch?: string
+    status?: number
+    message: string
+    code?: string
+    details?: unknown
+  }
 }
 
 export interface HubCall {
@@ -104,6 +122,8 @@ export interface ProjectHub {
   tasks: Record<string, Task[]>
   changes: Record<string, IssueChange[]>
   playbooks: Record<string, PlaybookRecord>
+  knowledge: Record<string, KnowledgeRecord[]>
+  boards: Record<string, Record<string, BoardReadResult>>
   agents: Agent[]
   pushSse: (type: string, data: unknown, id?: string) => void
   writes: () => HubCall[]
@@ -121,11 +141,20 @@ export function createProjectHub(options: HubOptions): ProjectHub {
   for (const [id, record] of Object.entries(options.playbooks ?? {})) {
     playbooks[id] = { ...record }
   }
+  const knowledge: Record<string, KnowledgeRecord[]> = {}
+  for (const [pid, records] of Object.entries(options.knowledge ?? {})) {
+    knowledge[pid] = records.map((record) => ({ ...record }))
+  }
+  const boards: Record<string, Record<string, BoardReadResult>> = {}
+  for (const [pid, map] of Object.entries(options.boards ?? {})) {
+    boards[pid] = { ...map }
+  }
   const nodes = options.nodes ?? []
   const agents = options.agents ?? []
   const calls: HubCall[] = []
   let nextProject = 1
   let nextIssue = 1
+  let nextBoardId = 1
   let clock = 1
   let eventsController: ReadableStreamDefaultController<Uint8Array> | null = null
 
@@ -150,7 +179,11 @@ export function createProjectHub(options: HubOptions): ProjectHub {
     if (fail.pathMatch && !path.includes(fail.pathMatch)) return null
     return jsonResponse(fail.status ?? 400, {
       ok: false,
-      error: { code: 'BAD_ARG', message: fail.message },
+      error: {
+        code: fail.code ?? 'BAD_ARG',
+        message: fail.message,
+        ...(fail.details !== undefined ? { details: fail.details } : {}),
+      },
     })
   }
 
@@ -234,10 +267,225 @@ export function createProjectHub(options: HubOptions): ProjectHub {
 
     const knowledgeMatch = /^\/api\/v1\/projects\/([^/]+)\/knowledge\/tree$/.exec(path)
     if (knowledgeMatch && method === 'GET') {
+      const pid = decodeURIComponent(knowledgeMatch[1]!)
       return jsonResponse(200, {
         ok: true,
-        data: { projectId: decodeURIComponent(knowledgeMatch[1]!), files: [] },
+        data: {
+          projectId: pid,
+          files: (knowledge[pid] ?? []).map((record) => ({
+            path: record.path,
+            bytes: record.bytes ?? record.content.length,
+            ...(record.updatedAt ? { modifiedAt: record.updatedAt } : {}),
+          })),
+        },
       })
+    }
+
+    const knowledgeFileMatch = /^\/api\/v1\/projects\/([^/]+)\/knowledge\/file$/.exec(path)
+    if (knowledgeFileMatch) {
+      const pid = decodeURIComponent(knowledgeFileMatch[1]!)
+      if (!projects.some((item) => item.id === pid)) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'project not found' } })
+      }
+      const records = knowledge[pid] ?? (knowledge[pid] = [])
+      if (method === 'GET') {
+        const rel = url.searchParams.get('path') ?? ''
+        const found = records.find((record) => record.path === rel)
+        if (!found) {
+          return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'knowledge file not found' } })
+        }
+        return jsonResponse(200, {
+          ok: true,
+          data: {
+            path: found.path,
+            content: found.content,
+            bytes: found.bytes ?? found.content.length,
+            ...(found.updatedAt ? { updatedAt: found.updatedAt } : {}),
+          },
+        })
+      }
+      if (method === 'PUT') {
+        const data = (body ?? {}) as Record<string, unknown>
+        const rel = typeof data.path === 'string' ? data.path.trim() : ''
+        const content = typeof data.content === 'string' ? data.content : ''
+        if (!rel) return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'path is required' } })
+        if (/\.board\.jsonl$/i.test(rel)) {
+          return jsonResponse(400, {
+            ok: false,
+            error: {
+              code: 'BAD_ARG',
+              message: `whiteboard files (*.board.jsonl) can only be modified via board_edit or the /projects/{id}/board/ops ops API: ${rel}`,
+            },
+          })
+        }
+        if (!/\.(md|markdown)$/i.test(rel)) {
+          return jsonResponse(400, {
+            ok: false,
+            error: { code: 'BAD_ARG', message: `only .md or .markdown knowledge files can be written: ${rel}` },
+          })
+        }
+        if (content.length > 256 * 1024) {
+          return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'content is too large (max 256KB)' } })
+        }
+        const updatedAt = timestamp()
+        let found = records.find((record) => record.path === rel)
+        if (found) {
+          found.content = content
+          found.bytes = content.length
+          found.updatedAt = updatedAt
+        } else {
+          found = { path: rel, content, bytes: content.length, updatedAt }
+          records.push(found)
+        }
+        return jsonResponse(200, {
+          ok: true,
+          data: { projectId: pid, path: rel, content, bytes: content.length, updatedAt },
+        })
+      }
+    }
+
+    const boardMatch = /^\/api\/v1\/projects\/([^/]+)\/board$/.exec(path)
+    if (boardMatch && method === 'GET') {
+      const pid = decodeURIComponent(boardMatch[1]!)
+      if (!projects.some((item) => item.id === pid)) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'project not found' } })
+      }
+      const rel = url.searchParams.get('path') ?? ''
+      const known = boards[pid]?.[rel]
+      if (known) return jsonResponse(200, { ok: true, data: known })
+      return jsonResponse(200, {
+        ok: true,
+        data: {
+          projectId: pid,
+          path: rel,
+          nodes: [],
+          badLines: [],
+          href: `/projects/${encodeURIComponent(pid)}/docs/${rel.split('/').map(encodeURIComponent).join('/')}`,
+        },
+      })
+    }
+
+    const boardOpsMatch = /^\/api\/v1\/projects\/([^/]+)\/board\/ops$/.exec(path)
+    if (boardOpsMatch && method === 'POST') {
+      const pid = decodeURIComponent(boardOpsMatch[1]!)
+      const data = (body ?? {}) as Record<string, unknown>
+      const rel = typeof data.path === 'string' ? data.path.trim() : ''
+      if (!rel) return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'path is required' } })
+      const ops = Array.isArray(data.ops) ? (data.ops as Array<Record<string, unknown>>) : []
+      if (!ops.length) return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'ops is required' } })
+      const board: BoardReadResult = boards[pid]?.[rel] ?? {
+        projectId: pid,
+        path: rel,
+        nodes: [],
+        badLines: [],
+        href: `/projects/${encodeURIComponent(pid)}/docs/${rel.split('/').map(encodeURIComponent).join('/')}`,
+      }
+      if (!boards[pid]) boards[pid] = {}
+      boards[pid]![rel] = board
+      const changed: BoardReadResult['nodes'] = []
+      const hrefFor = (id: string): string =>
+        `/projects/${encodeURIComponent(pid)}/docs/${rel.split('/').map(encodeURIComponent).join('/')}#${id}`
+      for (const op of ops) {
+        const kind = typeof op.op === 'string' ? op.op : ''
+        if (kind === 'update') {
+          const id = String(op.id ?? '')
+          const index = board.nodes.findIndex((node) => node.id === id)
+          if (index < 0) {
+            return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${id}` } })
+          }
+          const current = board.nodes[index]!
+          if (Number(op.rev ?? 0) !== current.rev) {
+            return jsonResponse(409, {
+              ok: false,
+              error: { code: 'CONFLICT', message: `node ${id} rev conflict`, details: { actual: { ...current } } },
+            })
+          }
+          const type = typeof op.type === 'string' && op.type ? op.type : current.type
+          const next = {
+            ...current,
+            rev: current.rev + 1,
+            type,
+            text: typeof op.text === 'string' ? op.text : undefined,
+            url: typeof op.url === 'string' ? op.url : undefined,
+            href: hrefFor(id),
+          }
+          if (next.type === 'image' || next.type === 'link') delete next.text
+          else delete next.url
+          board.nodes[index] = next
+          changed.push(next)
+        } else if (kind === 'insert') {
+          const type = typeof op.type === 'string' ? op.type : ''
+          if (!['markdown', 'mermaid', 'image', 'link'].includes(type)) {
+            return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'invalid node type' } })
+          }
+          if (op.after && op.before) {
+            return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'after and before are mutually exclusive' } })
+          }
+          const id = `n${(nextIssue * 37 + nextBoardId++).toString(16).padStart(4, '0')}`
+          const node: BoardReadResult['nodes'][number] = {
+            id,
+            rev: 1,
+            type,
+            href: hrefFor(id),
+            ...(type === 'markdown' || type === 'mermaid'
+              ? { text: typeof op.text === 'string' ? op.text : '' }
+              : { url: typeof op.url === 'string' ? op.url : '' }),
+          }
+          let index = board.nodes.length
+          if (op.after) {
+            const found = board.nodes.findIndex((item) => item.id === String(op.after))
+            if (found < 0) {
+              return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${String(op.after)}` } })
+            }
+            index = found + 1
+          } else if (op.before) {
+            const found = board.nodes.findIndex((item) => item.id === String(op.before))
+            if (found < 0) {
+              return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${String(op.before)}` } })
+            }
+            index = found
+          }
+          board.nodes.splice(index, 0, node)
+          changed.push(node)
+        } else if (kind === 'move') {
+          const id = String(op.id ?? '')
+          const index = board.nodes.findIndex((node) => node.id === id)
+          if (index < 0) {
+            return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${id}` } })
+          }
+          const [node] = board.nodes.splice(index, 1)
+          let target = board.nodes.length
+          if (op.after) {
+            const found = board.nodes.findIndex((item) => item.id === String(op.after))
+            if (found < 0) return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${String(op.after)}` } })
+            target = found + 1
+          } else if (op.before) {
+            const found = board.nodes.findIndex((item) => item.id === String(op.before))
+            if (found < 0) return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${String(op.before)}` } })
+            target = found
+          }
+          board.nodes.splice(target, 0, node!)
+          changed.push({ ...node! })
+        } else if (kind === 'delete') {
+          const id = String(op.id ?? '')
+          const index = board.nodes.findIndex((node) => node.id === id)
+          if (index < 0) {
+            return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${id}` } })
+          }
+          const current = board.nodes[index]!
+          if (Number(op.rev ?? 0) !== current.rev) {
+            return jsonResponse(409, {
+              ok: false,
+              error: { code: 'CONFLICT', message: `node ${id} rev conflict`, details: { actual: { ...current } } },
+            })
+          }
+          board.nodes.splice(index, 1)
+          changed.push({ ...current })
+        } else {
+          return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: `unknown op: ${kind}` } })
+        }
+      }
+      return jsonResponse(200, { ok: true, data: { projectId: pid, path: rel, changed } })
     }
 
     const createIssueMatch = /^\/api\/v1\/projects\/([^/]+)\/issues$/.exec(path)
@@ -508,6 +756,8 @@ export function createProjectHub(options: HubOptions): ProjectHub {
     tasks,
     changes,
     playbooks,
+    knowledge,
+    boards,
     agents,
     pushSse,
     writes: () => calls.filter((call) => call.method !== 'GET'),

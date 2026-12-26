@@ -297,17 +297,6 @@ func (a *App) CreateIssueBy(ctx context.Context, actorID string, in IssueCreateI
 		}
 		return shared.Issue{}, internal(err)
 	}
-	// Preserve the legacy issue board page creation (issue 6 removes it).
-	if a.boards != nil {
-		page := shared.BoardPage{ID: "main", Title: created.Title, Blocks: []shared.BoardBlock{}}
-		if berr := a.boards.WritePage(ctx, created.ProjectID, created.ID, page); berr != nil {
-			if a.log != nil {
-				a.log.Warn("create issue board page failed", "issueId", created.ID, "error", berr)
-			}
-		} else {
-			a.gitTrigger("board-write", created.ID+" main")
-		}
-	}
 	a.gitTrigger("issue-create", created.Title)
 	a.publish("issue.updated", map[string]any{
 		"projectId": created.ProjectID, "issueId": created.ID, "action": "create",

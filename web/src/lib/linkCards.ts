@@ -13,7 +13,7 @@
 export type LinkTarget =
   | { kind: 'issue'; projectId: string; issueId: string; path: string }
   | { kind: 'task'; projectId: string; issueId: string; taskId: string; path: string }
-  | { kind: 'doc'; projectId: string; docPath: string; route: string }
+  | { kind: 'doc'; projectId: string; docPath: string; nodeId?: string; route: string }
   | { kind: 'external'; href: string; label: string }
   | { kind: 'unsafe'; raw: string }
 
@@ -117,11 +117,15 @@ export function parseLinkTarget(rawUrl: string): LinkTarget {
     if (segments[2] === 'docs' && segments.length >= 4) {
       const docPath = segments.slice(3).join('/')
       if (docPath) {
+        const rawHash = hash.replace(/^#/, '')
+        const nodeId = rawHash ? decodePart(rawHash) : ''
+        const fragment = nodeId ? `#${encodeURIComponent(nodeId)}` : ''
         return {
           kind: 'doc',
           projectId,
           docPath,
-          route: `/projects/${encodeURIComponent(projectId)}/docs/${encodePath(docPath)}`,
+          ...(nodeId ? { nodeId } : {}),
+          route: `/projects/${encodeURIComponent(projectId)}/docs/${encodePath(docPath)}${fragment}`,
         }
       }
     }
@@ -140,8 +144,14 @@ export function formatIssueRef(id: string): string {
   return digits ? `#${digits[1]}` : `#${id}`
 }
 
-/** Human label for a doc path: basename without the .md extension. */
+/**
+ * Human label for a doc path: basename without a known document extension
+ * (`.md` / `.markdown` / `.board.jsonl`). `prd.board.jsonl` → `prd`.
+ */
 export function docTitleFromPath(path: string): string {
   const name = path.split('/').filter(Boolean).pop() ?? path
-  return name.replace(/\.(md|markdown)$/i, '') || path
+  const markdown = name.replace(/\.(md|markdown)$/i, '')
+  if (markdown !== name) return markdown || path
+  const board = name.replace(/\.board\.jsonl$/i, '')
+  return board || path
 }

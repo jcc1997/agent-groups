@@ -30,6 +30,8 @@ export interface KnowledgeReference {
   projectId?: string
   agentId?: string
   path: string
+  /** Optional whiteboard node anchor from a `/docs/...board.jsonl#nodeId` link. */
+  nodeId?: string
   label?: string
 }
 
@@ -84,6 +86,7 @@ export function parseReference(value: unknown): ReferenceCard | undefined {
       projectId: optionalString(record, 'projectId', 'project_id'),
       agentId: optionalString(record, 'agentId', 'agent_id'),
       path,
+      nodeId: optionalString(record, 'nodeId', 'node_id'),
       label,
     }
   }
@@ -115,6 +118,7 @@ export function referenceData(card: ReferenceCard): Record<string, unknown> {
       ...(card.projectId ? { projectId: card.projectId } : {}),
       ...(card.agentId ? { agentId: card.agentId } : {}),
       path: card.path,
+      ...(card.nodeId ? { nodeId: card.nodeId } : {}),
       ...(card.label ? { label: card.label } : {}),
     }
   }
@@ -174,8 +178,13 @@ export function boardReferenceTarget(
 /** Knowledge route; only the project root has a reader in this web app. */
 export function knowledgeReferencePath(card: KnowledgeReference): string | undefined {
   if (card.root !== 'project' || !card.projectId) return undefined
-  const filePath = card.path.split('/').filter(Boolean).map(encodeURIComponent).join('/')
-  return `/projects/${encodeURIComponent(card.projectId)}/docs/${filePath}`
+  const filePath = card.path
+    .split('/')
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join('/')
+  const hash = card.nodeId ? `#${encodeURIComponent(card.nodeId)}` : ''
+  return `/projects/${encodeURIComponent(card.projectId)}/docs/${filePath}${hash}`
 }
 
 /** Attachment download URL (fetched with the bearer token, never a bare link). */
@@ -183,22 +192,37 @@ export function fileReferenceUrl(card: FileReference): string {
   return `/api/v1/images/${encodeURIComponent(card.id)}`
 }
 
-function splitLink(value: string): { path: string; query: URLSearchParams } | null {
+function splitLink(
+  value: string,
+): { path: string; query: URLSearchParams; hash: string } | null {
   const text = value.trim()
   if (!text) return null
   if (/^https?:\/\//i.test(text)) {
     try {
       const url = new URL(text)
       if (typeof location === 'undefined' || url.origin !== location.origin) return null
-      return { path: url.pathname, query: url.searchParams }
+      return { path: url.pathname, query: url.searchParams, hash: url.hash }
     } catch {
       return null
     }
   }
   if (!text.startsWith('/') || text.startsWith('//')) return null
-  const index = text.indexOf('?')
-  const path = index >= 0 ? text.slice(0, index) : text
-  return { path, query: new URLSearchParams(index >= 0 ? text.slice(index + 1) : '') }
+  try {
+    const url = new URL(text, 'http://hub.local')
+    return { path: url.pathname, query: url.searchParams, hash: url.hash }
+  } catch {
+    return null
+  }
+}
+
+function decodeLinkHash(hash: string): string {
+  const raw = hash.replace(/^#/, '')
+  if (!raw) return ''
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
 }
 
 /**
@@ -237,7 +261,14 @@ export function parseReferenceLink(value: string): ReferenceCard | undefined {
   const projectId = segments[1]
 
   if ((segments[2] === 'docs' || segments[2] === 'knowledge') && segments.length >= 4) {
-    return { kind: 'knowledge', root: 'project', projectId, path: segments.slice(3).join('/') }
+    const nodeId = segments[2] === 'docs' ? decodeLinkHash(split.hash) : ''
+    return {
+      kind: 'knowledge',
+      root: 'project',
+      projectId,
+      path: segments.slice(3).join('/'),
+      ...(nodeId ? { nodeId } : {}),
+    }
   }
 
   const issueId = segments[2] === 'issues' || segments[2] === 'board' ? segments[3] : ''

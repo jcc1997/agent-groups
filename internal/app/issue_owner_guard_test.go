@@ -139,16 +139,17 @@ func TestIssueInFlightGuardOnWorkTools(t *testing.T) {
 		t.Fatalf("blocked task_note wrote %d audits", got)
 	}
 
-	// Board writes are outside the 7-tool in-flight guard: the cos keeps
-	// existing boss-level board access on the active owner's in-flight
-	// issue and the write is audited under the existing board action.
-	if _, toolErr := f.env.callTool(f.sec, "block_insert", map[string]any{
-		"issueId": req, "text": "cos board note while owner works",
+	// Project whiteboard writes are outside the 7-tool in-flight guard: the
+	// cos keeps boss-level project document access while the leader's issue is
+	// in flight and the write is audited as board.edit.
+	if _, toolErr := f.env.callTool(f.sec, "board_edit", map[string]any{
+		"projectId": f.projectID, "path": "owner/guard.board.jsonl",
+		"ops": []map[string]any{{"op": "insert", "type": "markdown", "text": "cos board note while owner works"}},
 	}); toolErr != nil {
-		t.Fatalf("cos block_insert on in-flight issue: %v", toolErr)
+		t.Fatalf("cos board_edit while owner works: %v", toolErr)
 	}
-	if got := f.countAudit("board.block_insert"); got != 1 {
-		t.Fatalf("board.block_insert audit count = %d, want 1", got)
+	if got := f.countAudit("board.edit"); got != 1 {
+		t.Fatalf("board.edit audit count = %d, want 1", got)
 	}
 	if got := f.stored(req); got.OwnerAgentID != f.leaderA || got.UpdatedAt != old {
 		t.Fatalf("board write changed issue ownership/updated_at: %+v", got)

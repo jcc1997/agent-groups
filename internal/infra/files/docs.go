@@ -59,11 +59,12 @@ func (d *DocsStore) RootDir(root DocRoot) (string, error) {
 	case "boss":
 		return filepath.Join(d.dataDir, "knowledge", "boss"), nil
 	case "project":
-		if strings.TrimSpace(root.ProjectID) == "" || strings.ContainsAny(root.ProjectID, "/\\\x00") {
+		if !validProjectSegment(root.ProjectID) {
 			return "", ErrPathInvalid
 		}
-		// Same root as KnowledgeWriter (project knowledge truth).
-		return filepath.Join(d.dataDir, "projects", safeSegment(root.ProjectID), "knowledge"), nil
+		// Same root as KnowledgeWriter (project knowledge truth); projectID is
+		// already canonical so no normalization can fold it to another project.
+		return filepath.Join(d.dataDir, "projects", root.ProjectID, "knowledge"), nil
 	default:
 		return "", ErrPathInvalid
 	}
@@ -95,6 +96,66 @@ func (d *DocsStore) ensureRootWithinData(rootDir string) error {
 		return ErrPathEscape
 	}
 	return nil
+}
+
+// ensureProjectRootWithinData validates a project knowledge root by identity,
+// not just data-dir containment: <data>/projects/<project>/knowledge must not
+// traverse symlinks at projects/, the project directory, or knowledge, and an
+// existing root must resolve exactly to
+// <evalData>/projects/<segment>/knowledge. Missing roots/empty projects stay
+// valid (empty list), but existing ancestor symlinks (including p1 -> p2
+// inside the same data dir) return ErrPathEscape. Errors never include the
+// absolute data dir path.
+func ensureProjectRootWithinData(dataDir, rootDir, projectID string) error {
+	if !validProjectSegment(projectID) {
+		return ErrPathInvalid
+	}
+	seg := projectID
+	expectedLexical := filepath.Join(filepath.Clean(dataDir), "projects", seg, "knowledge")
+	if filepath.Clean(rootDir) != expectedLexical {
+		return ErrPathEscape
+	}
+	cur := filepath.Clean(dataDir)
+	for _, part := range []string{"projects", seg, "knowledge"} {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil // missing ancestor/root: empty project tree
+			}
+			return ErrPathEscape
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return ErrPathEscape
+		}
+	}
+	evalData, err := filepath.EvalSymlinks(dataDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return ErrPathEscape
+	}
+	evalRoot, err := filepath.EvalSymlinks(rootDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return ErrPathEscape
+	}
+	expected := filepath.Join(evalData, "projects", seg, "knowledge")
+	if filepath.Clean(evalRoot) != filepath.Clean(expected) {
+		return ErrPathEscape
+	}
+	return nil
+}
+
+// validProjectSegment reports whether projectID is already a canonical safe
+// path segment: non-empty and unchanged by safeSegment (so no empty/dot/dotdot,
+// separators, whitespace, control chars, or anything normalization would fold
+// into another project directory).
+func validProjectSegment(projectID string) bool {
+	return projectID != "" && safeSegment(projectID) == projectID
 }
 
 func validSegment(s string) bool {
@@ -186,12 +247,21 @@ func secureJoin(root, rel string) (string, error) {
 	return abs, nil
 }
 
+// ensureRootFor applies the project identity check to project roots and the
+// data-dir containment check to agent/boss roots.
+func (d *DocsStore) ensureRootFor(root DocRoot, rootDir string) error {
+	if root.Kind == "project" {
+		return ensureProjectRootWithinData(d.dataDir, rootDir, root.ProjectID)
+	}
+	return d.ensureRootWithinData(rootDir)
+}
+
 func (d *DocsStore) resolve(root DocRoot, rel string) (string, string, error) {
 	rootDir, err := d.RootDir(root)
 	if err != nil {
 		return "", "", err
 	}
-	if err := d.ensureRootWithinData(rootDir); err != nil {
+	if err := d.ensureRootFor(root, rootDir); err != nil {
 		return "", "", err
 	}
 	abs, err := secureJoin(rootDir, rel)
@@ -201,14 +271,36 @@ func (d *DocsStore) resolve(root DocRoot, rel string) (string, string, error) {
 	return rootDir, abs, nil
 }
 
-// List walks one root (optionally below sub) and returns regular files.
-// Symlinks are skipped. Missing roots/dirs yield an empty list.
-func (d *DocsStore) List(_ context.Context, root DocRoot, sub string, limit int) ([]shared.KnowledgeFile, error) {
+// List walks one root (optionally below sub) and returns at most limit regular
+// files, sorted by path. Symlinks are skipped. Missing roots/dirs yield an
+// empty list.
+func (d *DocsStore) List(ctx context.Context, root DocRoot, sub string, limit int) ([]shared.KnowledgeFile, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	out, err := d.ListAll(ctx, root, sub)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// ListAll walks one root (optionally below sub) and returns every regular
+// file, sorted by path, without a truncation limit. It is intended for
+// operations that must see the complete tree (for example kb_index rebuilds);
+// callers that paginate should keep using List.
+func (d *DocsStore) ListAll(_ context.Context, root DocRoot, sub string) ([]shared.KnowledgeFile, error) {
 	rootDir, err := d.RootDir(root)
 	if err != nil {
 		return nil, err
 	}
-	if err := d.ensureRootWithinData(rootDir); err != nil {
+	if err := d.ensureRootFor(root, rootDir); err != nil {
 		return nil, err
 	}
 	target := rootDir
@@ -217,12 +309,6 @@ func (d *DocsStore) List(_ context.Context, root DocRoot, sub string, limit int)
 		if err != nil {
 			return nil, err
 		}
-	}
-	if limit <= 0 {
-		limit = 200
-	}
-	if limit > 1000 {
-		limit = 1000
 	}
 	out := []shared.KnowledgeFile{}
 	err = filepath.WalkDir(target, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -266,9 +352,6 @@ func (d *DocsStore) List(_ context.Context, root DocRoot, sub string, limit int)
 		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	if len(out) > limit {
-		out = out[:limit]
-	}
 	return out, nil
 }
 
@@ -351,7 +434,7 @@ func (d *DocsStore) Search(_ context.Context, root DocRoot, query string, limit 
 	if err != nil {
 		return nil, err
 	}
-	if err := d.ensureRootWithinData(rootDir); err != nil {
+	if err := d.ensureRootFor(root, rootDir); err != nil {
 		return nil, err
 	}
 	needle := strings.ToLower(strings.TrimSpace(query))
