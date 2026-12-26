@@ -1,0 +1,222 @@
+# p1-f6-proposals.yaml —— PRD 7.3 P1 F6：Leader 提两个 Proposal。
+# 从干净 Hub 起：CoS 首次开口（onboarding kickoff）建好项目、Leader 小周、进行中的
+# issue「断网也能记账」；小周建阿牛、拆 task、写 Frame，把 task 派给阿牛（阿牛手上有活：
+# 开始做并记备注），随后在 Leader 房间一条消息里连发两个 Proposal（新增月度报表导出 /
+# 多设备实时同步）。CoS 在一条消息里批准一个、不通过另一个，并把批准新建的 issue 派出去；
+# 小周收到两个结果，手上的 task 继续做完并 Handback 通过。
+
+CoS:
+  # 第 1 段：onboarding kickoff。建项目、Leader 小周、进行中的 issue，派给小周。
+  - - project_create:
+        name: 断网记账本
+        description: 断网也能记账、联网后自动同步的记账本
+      save: 项目
+    - agent_create:
+        role: leader
+        name: 小周
+        runtime: fake
+        projectId: $项目.id
+      save: 小周
+    - agent_start: { agentId: $小周.agent.id }
+    - issue_create:
+        projectId: $项目.id
+        title: 断网也能记账
+        goal: |-
+          背景：用户在外面记账时经常没有网络，现在断网就无法新增账目。
+          想要的结果：断网时也能记三笔账，重启后三笔都在；断网时有清楚的离线提示。
+        priority: high
+      save: 议题1
+    - issue_update:
+        issueId: $议题1.id
+        ownerAgentId: $小周.agent.id
+        status: open
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 小周，先做这个 issue「断网也能记账」（编号 $议题1.id）。先写 Frame、拆 task 派下去；有想做的额外事情发 Proposal 给我。
+              - type: link
+                url: "/projects/$项目.id/issues/$议题1.id"
+
+  # 第 2 段：小周连发两个 Proposal。CoS 在一条消息里批准一个、不通过另一个，
+  # 然后把批准新建的 issue 派给小周。
+  - - room_read: { roomId: $小周.roomId }
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 两个 Proposal 都看了：「新增月度报表导出」通过，可以做；「多设备实时同步」不通过，范围太大，等手头 issue 做完再提。
+              - type: decision
+                request: $提案消息.messages.0.id
+                approve: true
+              - type: decision
+                request: $提案消息.messages.1.id
+                approve: false
+      save: 决策消息
+    - issue_list: { projectId: $项目.id, status: draft }
+      save: 待处理
+    - issue_update:
+        issueId: $待处理.issues.0.id
+        ownerAgentId: $小周.agent.id
+        status: open
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 批准的新 issue「新增月度报表导出」（编号 #$待处理.issues.0.number）已经建好，我派给你了，等「断网也能记账」做完再排。
+              - type: link
+                url: "/projects/$项目.id/issues/$待处理.issues.0.id"
+
+  # 第 3 段：小周收到了两个结果并回了话。CoS 不需要再回复。
+  - - no_reply: { reason: 小周已收到两个 Proposal 的结果，不需要再回复 }
+
+小周:
+  # 第 1 段：CoS 派了 issue。建阿牛和 task、写 Frame、派活给阿牛；随后连发两个 Proposal。
+  - - issue_read: { issueId: $议题1.id }
+    - worker_spawn:
+        name: 阿牛
+        runtime: fake
+        projectId: $项目.id
+        prompt: 负责记账本的页面和本地存储，按 Brief 做完并交回证据。
+      save: 阿牛
+    - task_create:
+        issueId: $议题1.id
+        title: 实现断网记账和本地存储
+        completionCriteria: 断网时能记三笔账、重启后三笔都在、离线提示清楚；本地 JSONL 只追加写入。
+        brief: |-
+          # Brief：实现断网记账和本地存储
+
+          ## 要什么结果
+          - 记账页在断网时能新增三笔账，写入本地存储。
+          - 重启后三笔账都还在，列表显示一致。
+          - 断网时有清楚的离线提示。
+
+          ## 只改哪里
+          - 只改记账页与本地存储模块。
+
+          ## 交回什么
+          - 在 thread 里发 Handback：对照每条写明做到没有、在哪里看、哪些没验证。
+        ownerAgentId: $阿牛.agent.id
+      save: 任务1
+    - issue_update:
+        issueId: $议题1.id
+        frame: |-
+          # Frame：断网也能记账
+
+          ## 怎样算完成
+          1. 断网时能记三笔账，重启后三笔都在。证明：操作步骤和重启前后对比。
+          2. 断网时能继续记账，并显示明确的离线提示。证明：页面截图。
+          3. 本地文件只追加写入，已有账目不会丢。证明：同步前后文件内容对比。
+    - room_say:
+        roomId: $阿牛.roomId
+        mentions: [$阿牛.agent.id]
+        messages:
+          - kind: text
+            content:
+              - "@阿牛 做这个 task「实现断网记账和本地存储」，Brief 在任务里，做完在 thread 里发 Handback。"
+              - type: link
+                url: "/projects/$项目.id/issues/$议题1.id#task-$任务1.number"
+      save: 派活消息
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - type: request
+                kind: proposal
+                projectId: $项目.id
+                title: 新增月度报表导出
+                background: Boss 需要每月导出账目做对账。
+                desiredResult: 在记账本里支持按月份导出 CSV 和 PDF。
+                body: |-
+                  新增月度报表导出
+
+                  背景：Boss 需要每月导出账目做对账。
+                  方案：增加月度报表导出页，支持 CSV 和 PDF。
+                  影响范围：报表页和导出接口，不动现有记账流程。
+                  推荐结论：建议做，当前 issue 完成后排期。
+          - kind: text
+            content:
+              - type: request
+                kind: proposal
+                projectId: $项目.id
+                title: 多设备实时同步
+                background: 用户想在手机和电脑同时记账，实时看到对方的新账目。
+                desiredResult: 两台设备同时在线时账目实时双向同步。
+                body: |-
+                  多设备实时同步
+
+                  背景：用户想在手机和电脑同时记账，实时看到对方的新账目。
+                  方案：增加设备间实时同步通道和冲突合并。
+                  影响范围：同步协议与本地存储都要改，改动很大。
+                  推荐结论：近期不建议做，等有明确需求再提。
+      save: 提案消息
+
+  # 第 2 段：CoS 在一条消息里批了一个、不通过另一个，并把新 issue 派了过来。
+  # 小周确认两个结果都收到，告诉阿牛手头的 task 接着做。
+  - - room_read: { roomId: $小周.roomId }
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 两个结果都收到了：「新增月度报表导出」通过了，「多设备实时同步」没通过，原因我记下了。新 issue 排在手头这单之后，「断网也能记账」的 task 继续做。
+    - room_say:
+        roomId: $阿牛.roomId
+        messages:
+          - kind: text
+            content:
+              - 手上的「断网也能记账」接着做，做完在 thread 里发 Handback。
+
+  # 第 3 段：阿牛发来 Handback。小周通过。
+  - - room_say:
+        roomId: $阿牛.roomId
+        messages:
+          - kind: text
+            content:
+              - 通过。断网记账和重启恢复我都看过了，证据齐全。
+              - type: decision
+                request: $交付消息.messages.0.id
+                approve: true
+
+阿牛:
+  # 第 1 段：小周派了 task。阿牛读完 Brief、记一条开始干的备注，不打扰别人。
+  - - task_read: { taskId: $任务1.id }
+    - task_note: { taskId: $任务1.id, text: 已开始：本地存储读写完成，正在补断网提示和重启验证。 }
+    - no_reply: { reason: 已开始干活，做完再交回 }
+
+  # 第 2 段：小周说手上的活接着做。阿牛做完，在 thread 里发 Handback。
+  - - task_read: { taskId: $任务1.id }
+    - task_note: { taskId: $任务1.id, text: 完成本地存储 JSONL 写入、重启恢复和离线提示，断网记三笔已验证。 }
+    - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $派活消息.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 对照 Brief，断网记三笔、重启后三笔都在、离线提示都做到了。
+              - type: request
+                kind: handback
+                taskId: $任务1.id
+                url: "/projects/$项目.id/issues/$议题1.id#task-$任务1.number"
+                body: |-
+                  # Handback：实现断网记账和本地存储
+
+                  ## 做到没有
+                  - 断网时记三笔账：做到。
+                  - 重启后三笔账都还在：做到，重启前后对比已附。
+                  - 本地存储按行追加写入：做到。
+                  - 离线提示：做到，截图已附。
+
+                  ## 在哪里看
+                  - 提交：`abc2001 实现本地存储与断网记账`
+
+                  ## 哪些没验证
+                  - 联网后自动补同步（属于「同步不重复」）。
+      save: 交付消息
+
+  # 第 3 段：小周通过了 Handback。没有新任务，不需要回复。
+  - - no_reply: { reason: 收到 Handback 通过，没有新任务，不需要回复 }

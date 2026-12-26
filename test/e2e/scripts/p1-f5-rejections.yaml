@@ -1,0 +1,319 @@
+# p1-f5-rejections.yaml —— PRD 7.3 P1 F5：每一关都先被退回，再通过。
+# 从干净 Hub 起：CoS 首次开口（onboarding kickoff）时直接建好项目、Leader 小周、
+# 进行中的 issue「断网也能记账」；之后全由真实工具与消息投递串联：
+#   Frame：CoS 退回第 2 条 → 小周改好 → CoS 通过「动手吧」；
+#   Handback：阿牛交回 →（测试用阿牛/小周 token 真实调用 MCP 验证：阿牛自批被拒、
+#     不写原因的「不通过」发不出去）→ 小周写明原因不通过 → 阿牛改好再交 → 小周通过；
+#   Final Rollup：小周提交 → CoS 写明原因不通过 → 小周改好再交 → CoS 通过。
+# 几处 wait 用于让 E2E 在两个请求之间核对 task / issue 仍是进行中。
+# 写法见 README.md。
+
+CoS:
+  # 第 1 段：onboarding kickoff。建项目、Leader 小周、进行中的 issue，派给小周写 Frame。
+  - - project_create:
+        name: 断网记账本
+        description: 断网也能记账、联网后自动同步的记账本
+      save: 项目
+    - agent_create:
+        role: leader
+        name: 小周
+        runtime: fake
+        projectId: $项目.id
+      save: 小周
+    - agent_start: { agentId: $小周.agent.id }
+    - issue_create:
+        projectId: $项目.id
+        title: 断网也能记账
+        goal: |-
+          背景：用户在外面记账时经常没有网络，现在断网就无法新增账目。
+          想要的结果：断网时也能记三笔账，重启后三笔都在；断网时有清楚的离线提示。
+        priority: high
+      save: 议题
+    - issue_update:
+        issueId: $议题.id
+        ownerAgentId: $小周.agent.id
+        status: open
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 小周，先做这个 issue「断网也能记账」（编号 $议题.id）。先写 Frame，拆好 task 再叫我。
+              - type: link
+                url: "/projects/$项目.id/issues/$议题.id"
+
+  # 第 2 段：小周发来 Frame。CoS 退回第 2 条并写明怎么改。
+  - - room_read: { roomId: $小周.roomId }
+    - issue_read: { issueId: $议题.id }
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - Frame 第 2 条不行：断网时要能继续记账并给出离线提示，不是弹错阻止。改成「断网时能继续记账，并显示明确的离线提示」，改好再说。
+
+  # 第 3 段：小周改好 Frame。CoS 看过，通过，让动手。
+  - - room_read: { roomId: $小周.roomId }
+    - issue_read: { issueId: $议题.id }
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 通过。Frame 没问题了，动手吧：把 task 派给阿牛，做完让他在 thread 里发 Handback。
+
+  # 第 4 段：小周发来第一个 Final Rollup。CoS 不通过，写明原因。
+  - - room_read: { roomId: $小周.roomId }
+    - issue_read: { issueId: $议题.id }
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 不通过。Final Rollup 没写下一步和建议，重启后的证据也要写清楚，补上再交。
+              - type: decision
+                request: $验收请求1.messages.0.id
+                approve: false
+
+  # 第 5 段：小周改好再交 Final Rollup。CoS 通过，issue 完成。
+  - - room_read: { roomId: $小周.roomId }
+    - issue_read: { issueId: $议题.id }
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 通过。断网也能记账对照 Frame 逐条都做到了，重启后三笔也在。
+              - type: decision
+                request: $验收请求2.messages.0.id
+                approve: true
+
+小周:
+  # 第 1 段：CoS 派了 issue。建阿牛和 task、写 Frame（第 2 条故意不对），请 CoS 看。
+  - - issue_read: { issueId: $议题.id }
+    - worker_spawn:
+        name: 阿牛
+        runtime: fake
+        projectId: $项目.id
+        prompt: 负责记账本的页面和本地存储，按 Brief 做完并交回证据。
+      save: 阿牛
+    - task_create:
+        issueId: $议题.id
+        title: 实现断网记账和本地存储
+        completionCriteria: 断网时能记三笔账、重启后三笔都在、离线提示清楚；本地 JSONL 只追加写入。
+        brief: |-
+          # Brief：实现断网记账和本地存储
+
+          ## 要什么结果
+          - 记账页在断网时能新增三笔账，写入本地存储。
+          - 重启后三笔账都还在，列表显示一致。
+          - 断网时有清楚的离线提示。
+
+          ## 只改哪里
+          - 只改记账页与本地存储模块。
+
+          ## 不能动什么
+          - 不动账号、登录和报表。
+
+          ## 要通过什么检查
+          - 手动操作：飞行模式下记三笔，重启应用后三笔都在。
+          - 自动化测试：本地存储读写与重启恢复用例通过。
+
+          ## 交回什么
+          - 在 thread 里发 Handback：对照每条写明做到没有、在哪里看、哪些没验证，附上提交和测试结果。
+        ownerAgentId: $阿牛.agent.id
+      save: 任务
+    - issue_update:
+        issueId: $议题.id
+        frame: |-
+          # Frame：断网也能记账
+
+          ## 怎样算完成
+          1. 断网时能记三笔账，重启后三笔都在。证明：操作步骤和重启前后对比。
+          2. 断网时弹出报错并阻止继续记账。证明：页面报错截图。
+          3. 本地文件只追加写入，已有账目不会丢。证明：同步前后文件内容对比。
+
+          ## 打算拆成哪些 task
+          - 本地存储、断网记账与离线提示
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - Frame 和 task 计划写好了，请过目。阿牛已经叫来了。
+              - type: link
+                url: "/projects/$项目.id/issues/$议题.id#frame"
+
+  # 第 2 段：CoS 退回 Frame 第 2 条。等 E2E 核对完退回时的状态，再改好 Frame 请 CoS 再看。
+  - - wait: 1200ms
+    - issue_update:
+        issueId: $议题.id
+        frame: |-
+          # Frame：断网也能记账
+
+          ## 怎样算完成
+          1. 断网时能记三笔账，重启后三笔都在。证明：操作步骤和重启前后对比。
+          2. 断网时能继续记账，并显示明确的离线提示（不弹错）。证明：页面截图。
+          3. 本地文件只追加写入，已有账目不会丢。证明：同步前后文件内容对比。
+
+          ## 打算拆成哪些 task
+          - 本地存储、断网记账与离线提示
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 第 2 条改好了：断网时能继续记账，并显示明确的离线提示，不弹错。请再看。
+              - type: link
+                url: "/projects/$项目.id/issues/$议题.id#frame"
+
+  # 第 3 段：CoS 通过说动手。小周把 task 派给阿牛（thread 根消息）。
+  - - room_say:
+        roomId: $阿牛.roomId
+        mentions: [$阿牛.agent.id]
+        messages:
+          - kind: text
+            content:
+              - "@阿牛 做这个 task「实现断网记账和本地存储」，Brief 在任务里，做完在 thread 里发 Handback。"
+              - type: link
+                url: "/projects/$项目.id/issues/$议题.id#task-$任务.number"
+      save: 派活消息
+
+  # 第 4 段：阿牛发来 Handback（缺重启证据）。等 E2E 做完「阿牛自批被拒、不写原因
+  # 不通过发不出去」的真实 MCP 验证后，小周写明原因不通过。
+  - - wait: 2000ms
+    - room_say:
+        roomId: $阿牛.roomId
+        messages:
+          - kind: text
+            content:
+              - 不通过。缺重启后三笔账都还在的证据，补上再交。
+              - type: decision
+                request: $交付消息1.messages.0.id
+                approve: false
+
+  # 第 5 段：阿牛改好再交 Handback。小周通过（task 完成），再向 CoS 发 Final Rollup（缺下一步）。
+  - - wait: 1500ms
+    - room_say:
+        roomId: $阿牛.roomId
+        messages:
+          - kind: text
+            content:
+              - 通过。断网记账和重启后三笔都在的证据都齐了。
+              - type: decision
+                request: $交付消息2.messages.0.id
+                approve: true
+    - wait: 1500ms
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 记账本第一个 issue「断网也能记账」做完了，对照 Frame 每条的结果和证据在这里，请验收。
+              - type: request
+                kind: final_rollup
+                url: "/projects/$项目.id/issues/$议题.id"
+                issueIds: [$议题.id]
+                body: |-
+                  # Final Rollup：断网也能记账
+
+                  ## 对照 Frame
+                  1. 断网时能记三笔账，重启后三笔都在：做到。
+                  2. 断网时能继续记账，并显示明确的离线提示：做到。
+                  3. 本地文件只追加写入，已有账目不会丢：做到。
+
+                  ## 证据
+                  - 提交：`abc1002 补重启验证`
+      save: 验收请求1
+
+  # 第 6 段：CoS 不通过 Final Rollup。等 E2E 核对 issue 仍是进行中，再改好重发。
+  - - wait: 1500ms
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 下一步和重启证据都补好了，请再看。
+              - type: request
+                kind: final_rollup
+                url: "/projects/$项目.id/issues/$议题.id"
+                issueIds: [$议题.id]
+                body: |-
+                  # Final Rollup：断网也能记账
+
+                  ## 对照 Frame
+                  1. 断网时能记三笔账，重启后三笔都在：做到，重启前后三笔对照已附。
+                  2. 断网时能继续记账，并显示明确的离线提示：做到，截图已附。
+                  3. 本地文件只追加写入，已有账目不会丢：做到，文件内容对比已附。
+
+                  ## 证据
+                  - 提交：`abc1002 补重启验证`
+                  - 测试：`go test ./internal/store/...`（5 passed）
+
+                  ## 下一步
+                  - 联网后自动补同步另开 issue「同步不重复」，建议下个迭代做。
+      save: 验收请求2
+
+  # 第 7 段：CoS 通过 Final Rollup。小周确认收到，没有新任务。
+  - - no_reply: { reason: 收到 Final Rollup 通过，issue 已完成，没有新任务 }
+
+阿牛:
+  # 第 1 段：小周派了 task。读完 Brief，在 thread 里交回 Handback 第一版（没写重启证据）。
+  - - task_read: { taskId: $任务.id }
+    - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $派活消息.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 对照 Brief 做完了：断网记三笔、本地存储只追加写入、离线提示都有了。
+              - type: request
+                kind: handback
+                taskId: $任务.id
+                url: "/projects/$项目.id/issues/$议题.id#task-$任务.number"
+                body: |-
+                  # Handback：实现断网记账和本地存储
+
+                  ## 做到没有
+                  - 断网时记三笔账：做到，操作步骤已附。
+                  - 本地存储按行追加写入：做到。
+                  - 离线提示：做到。
+
+                  ## 在哪里看
+                  - 提交：`abc1001 实现本地存储`
+
+                  ## 哪些没验证
+                  - 重启后三笔账是否还在：还没验证。
+      save: 交付消息1
+
+  # 第 2 段：小周写明原因不通过。等 E2E 核对 task 和 issue 仍是进行中，阿牛补上重启证据再交。
+  - - wait: 1500ms
+    - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $派活消息.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 改好了：补上重启验证，重启后三笔账都还在。
+              - type: request
+                kind: handback
+                taskId: $任务.id
+                url: "/projects/$项目.id/issues/$议题.id#task-$任务.number"
+                body: |-
+                  # Handback：实现断网记账和本地存储
+
+                  ## 做到没有
+                  - 断网时记三笔账：做到。
+                  - 重启后三笔账都还在：做到，重启前后对比已附。
+                  - 本地存储按行追加写入：做到。
+                  - 离线提示：做到，截图已附。
+
+                  ## 在哪里看
+                  - 提交：`abc1002 补重启验证`
+
+                  ## 哪些没验证
+                  - 联网后自动补同步（属于「同步不重复」）。
+      save: 交付消息2
+
+  # 第 3 段：小周通过了 Handback。没有新任务，不需要回复。
+  - - no_reply: { reason: 收到 Handback 通过，没有新任务，不需要回复 }
