@@ -1893,6 +1893,22 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
    widening the grid track or spilling over the room pane. */
 .leader-index { min-width: 0; }
 .leader-index-inner { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+/* Room list scrolls inside its own column so many rooms never push the layout. */
+@media (min-width: 721px) {
+  .leader-index {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .leader-index > .leader-index-inner {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    align-content: start;
+  }
+}
 .leader-row { min-width: 0; max-width: 100%; }
 .leader-row .leader-main { min-width: 0; overflow: hidden; }
 .leader-row .room-row-latest,

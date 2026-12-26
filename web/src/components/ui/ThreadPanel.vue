@@ -80,27 +80,27 @@ const rootAt = computed(() => props.root?.at || '')
     aria-label="thread"
   >
     <header class="thread-panel-head">
-      <div class="thread-panel-head-start">
-        <button
-          v-if="isFullscreen"
-          type="button"
-          class="thread-panel-back"
-          data-testid="thread-back"
-          aria-label="返回对话"
-          @click="props.onClose"
-        >
-          <Icon name="arrow-left" :size="15" />
-          <span>返回</span>
-        </button>
-        <h2 class="thread-panel-title">thread</h2>
-      </div>
+      <button
+        v-if="isFullscreen"
+        type="button"
+        class="thread-panel-back"
+        data-testid="thread-back"
+        aria-label="返回对话"
+        @click="props.onClose"
+      >
+        <Icon name="arrow-left" :size="15" />
+        <span>返回</span>
+      </button>
       <button
         type="button"
         class="thread-panel-close"
         data-testid="thread-panel-close"
         aria-label="关闭 thread"
+        title="关闭 thread"
         @click="props.onClose"
-      >×</button>
+      >
+        <Icon name="close" :size="16" />
+      </button>
     </header>
 
     <div class="thread-panel-body">
@@ -176,6 +176,7 @@ const rootAt = computed(() => props.root?.at || '')
       <Composer
         :key="props.root.id"
         allow-images
+        borderless
         :model-value="props.draft.html"
         :initial-images="props.draft.images"
         :initial-reference="props.draft.reference"

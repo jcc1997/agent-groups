@@ -349,7 +349,8 @@ describe('RoomActivityLine: unreplied and ordering', () => {
     mocks.retryAgent.mockResolvedValueOnce(makeAgent({ status: 'idle', statusRaw: 'idle' }))
     const { wrapper } = mountActivity()
     const row = wrapper.get('[data-testid="activity-unreplied"]')
-    expect(row.text()).toContain('小周 没有回复')
+    expect(row.text()).toContain('小周 上一条没有回复')
+    expect(row.attributes('title')).toBe('消息已送达，但这一轮没有产生回复，可点击重试')
     const retry = wrapper.get('[data-testid="unreplied-retry"]')
     expect(retry.text()).toContain('重试')
     await retry.trigger('click')
@@ -385,8 +386,8 @@ describe('RoomActivityLine: unreplied and ordering', () => {
     const { wrapper } = mountActivity('room-team')
     const rows = wrapper.findAll('[data-testid="activity-unreplied"]')
     expect(rows.map((row) => row.text())).toEqual([
-      expect.stringContaining('阿牛 没有回复'),
-      expect.stringContaining('阿土 没有回复'),
+      expect.stringContaining('阿牛 上一条没有回复'),
+      expect.stringContaining('阿土 上一条没有回复'),
     ])
     expect(wrapper.findAll('[data-testid="unreplied-retry"]')).toHaveLength(2)
     expect(wrapper.find('[data-testid="activity-working"]').exists()).toBe(false)
@@ -651,7 +652,7 @@ describe('DesktopLeaderPage activity row wiring', () => {
     expect(wrapper.get('.room-head').text()).not.toContain('未回复')
     expect(wrapper.get('.room-head').find('[data-testid="unreplied-retry"]').exists()).toBe(false)
     const activity = wrapper.get('[data-testid="activity-line"]')
-    expect(activity.text()).toContain('小周 没有回复')
+    expect(activity.text()).toContain('小周 上一条没有回复')
     expect(activity.find('[data-testid="unreplied-retry"]').exists()).toBe(true)
     const timeline = wrapper.get('.timeline').element
     expect(timeline.contains(activity.element)).toBe(true)
@@ -722,7 +723,7 @@ describe('DesktopLeaderPage activity row wiring', () => {
     })
     await waitFor(() => wrapper.find('[data-testid="activity-line"]').exists() && wrapper.find('[data-message-id="team-msg"]').exists())
     const activity = wrapper.get('[data-testid="activity-line"]')
-    expect(activity.text()).toContain('阿牛 没有回复')
+    expect(activity.text()).toContain('阿牛 上一条没有回复')
     expect(activity.find('[data-testid="unreplied-retry"]').exists()).toBe(true)
     expect(wrapper.get('.room-head').text()).not.toContain('未回复')
   })

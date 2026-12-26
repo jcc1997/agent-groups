@@ -71,8 +71,10 @@ describe('leader list loading and empty states', () => {
     await wrapper.setProps({ loading: false, cosLoading: false })
     expect(wrapper.find('[data-testid="leader-index-loading"]').exists()).toBe(false)
     const empty = wrapper.get('[data-testid="leader-empty"]')
-    expect(empty.text()).toContain('还没有 leader')
-    expect(empty.text()).toContain('Leader 负责接住目标')
+    expect(empty.text()).toContain('还没有房间')
+    expect(empty.text()).toContain('创建 leader')
+    expect(empty.text()).toContain('房间会出现在这里')
+    expect(empty.text()).not.toContain('Leader 负责')
 
     await wrapper.get('[data-testid="leader-empty-create"]').trigger('click')
     expect(onCreate).toHaveBeenCalledTimes(1)
@@ -83,7 +85,7 @@ describe('leader list loading and empty states', () => {
       props: leaderIndexProps({ archivedCount: 2 }),
     })
     const empty = wrapper.get('[data-testid="leader-empty"]')
-    expect(empty.text()).toContain('没有活跃的 leader')
+    expect(empty.text()).toContain('没有活跃的房间')
     expect(empty.text()).toContain('显示已归档')
     expect(wrapper.find('[data-testid="leader-empty-create"]').exists()).toBe(false)
   })
