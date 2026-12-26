@@ -44,6 +44,7 @@ import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
 import MarkdownView from '../ui/MarkdownView.vue'
+import Select, { type SelectOption } from '../ui/Select.vue'
 import IssueEditDialog from './IssueEditDialog.vue'
 import IssueOwnerDialog from './IssueOwnerDialog.vue'
 
@@ -164,6 +165,11 @@ watch(
 const priorityValid = computed(() =>
   ISSUE_PRIORITY_OPTIONS.some((option) => option.value === priorityValue.value),
 )
+const priorityOptions = computed<SelectOption[]>(() =>
+  priorityValid.value
+    ? ISSUE_PRIORITY_OPTIONS.map((option) => ({ ...option }))
+    : [{ value: '', label: '未设置', disabled: true }, ...ISSUE_PRIORITY_OPTIONS.map((option) => ({ ...option }))],
+)
 const trackOptions = computed(() => issueTrackSelectOptions(props.tracks, trackValue.value))
 
 async function requestPatch(patch: IssuePatch): Promise<void> {
@@ -171,56 +177,44 @@ async function requestPatch(patch: IssuePatch): Promise<void> {
   await props.onUpdateIssue(patch)
 }
 
-async function changePriority(event: Event): Promise<void> {
-  const select = event.target as HTMLSelectElement
-  const next = select.value
+async function changePriority(next: string | number): Promise<void> {
+  const value = String(next)
   const previous = priorityValue.value
-  if (next === previous) return
-  if (prioritySaving.value) {
-    select.value = previous
-    return
-  }
-  if (!ISSUE_PRIORITY_OPTIONS.some((option) => option.value === next)) {
-    select.value = previous
+  if (value === previous) return
+  if (prioritySaving.value) return
+  if (!ISSUE_PRIORITY_OPTIONS.some((option) => option.value === value)) {
     priorityError.value = '优先级不合法，只能是高、中、低。'
     return
   }
-  priorityValue.value = next
+  priorityValue.value = value
   prioritySaving.value = true
   priorityError.value = ''
   try {
-    await requestPatch({ priority: next })
+    await requestPatch({ priority: value })
   } catch (cause) {
     priorityValue.value = previous
-    select.value = previous
     priorityError.value = errorMessage(cause)
   } finally {
     prioritySaving.value = false
   }
 }
 
-async function changeTrack(event: Event): Promise<void> {
-  const select = event.target as HTMLSelectElement
-  const next = select.value
+async function changeTrack(next: string | number): Promise<void> {
+  const value = String(next)
   const previous = trackValue.value
-  if (next === previous) return
-  if (trackSaving.value) {
-    select.value = previous
-    return
-  }
-  if (next && !trackOptions.value.some((option) => option.value === next)) {
-    select.value = previous
+  if (value === previous) return
+  if (trackSaving.value) return
+  if (value && !trackOptions.value.some((option) => option.value === value)) {
     trackError.value = 'Track 不在当前 Playbook 的 Track 列表里。'
     return
   }
-  trackValue.value = next
+  trackValue.value = value
   trackSaving.value = true
   trackError.value = ''
   try {
-    await requestPatch({ track: next })
+    await requestPatch({ track: value })
   } catch (cause) {
     trackValue.value = previous
-    select.value = previous
     trackError.value = errorMessage(cause)
   } finally {
     trackSaving.value = false
@@ -741,37 +735,32 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="issue-controls" data-testid="issue-controls">
-        <label class="issue-control">
+        <div class="issue-control">
           <span class="issue-control-label">优先级</span>
-          <select
-            class="ui-control issue-control-select"
+          <Select
+            class="issue-control-select"
             data-testid="issue-priority-select"
             aria-label="优先级"
-            :value="priorityValue"
+            :model-value="priorityValue"
+            :options="priorityOptions"
+            placeholder="未设置"
             :disabled="prioritySaving"
-            @change="changePriority"
-          >
-            <option v-if="!priorityValid" value="" disabled>未设置</option>
-            <option v-for="option in ISSUE_PRIORITY_OPTIONS" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option>
-          </select>
-        </label>
-        <label class="issue-control">
+            @update:model-value="changePriority"
+          />
+        </div>
+        <div class="issue-control">
           <span class="issue-control-label">Track</span>
-          <select
-            class="ui-control issue-control-select"
+          <Select
+            class="issue-control-select"
             data-testid="issue-track-select"
             aria-label="Track"
-            :value="trackValue"
+            :model-value="trackValue"
+            :options="trackOptions"
+            placeholder="未设置"
             :disabled="trackSaving"
-            @change="changeTrack"
-          >
-            <option v-for="option in trackOptions" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option>
-          </select>
-        </label>
+            @update:model-value="changeTrack"
+          />
+        </div>
       </div>
       <div v-if="priorityError || trackError" class="issue-patch-errors">
         <p v-if="priorityError" class="issue-edit-error" data-testid="issue-priority-error" role="alert">
@@ -802,12 +791,6 @@ onBeforeUnmount(() => {
     >
       <b class="issue-owner-note-title">{{ ownerView.warning.title }}</b>
       <p>{{ ownerView.warning.detail }}</p>
-      <p v-if="ownerView.claimHint" class="issue-owner-note-hint" data-testid="issue-owner-claim-hint">
-        <code>{{ ownerView.claimHint }}</code>
-      </p>
-      <p v-if="ownerView.overrideHint" class="issue-owner-note-hint" data-testid="issue-owner-override-hint">
-        <code>{{ ownerView.overrideHint }}</code>
-      </p>
     </section>
 
     <section class="issue-block issue-edit-section" data-testid="issue-goal-section">
@@ -1218,7 +1201,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--muted);
 }
-.issue-control-select {
+.issue-control :deep(.issue-control-select) {
   min-width: 110px;
   height: 28px;
   padding: 0 var(--space-2);
@@ -1486,65 +1469,66 @@ onBeforeUnmount(() => {
 }
 .issue-change-item {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2-5) 0;
-  border-top: 1px solid var(--hair);
+  gap: var(--space-2);
+  padding: var(--space-1-5) 0;
+  border-top: 1px solid color-mix(in srgb, var(--hair) 70%, transparent);
 }
 .issue-change-item:first-child {
   border-top: 0;
 }
 .issue-change-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 1px var(--space-2);
   min-width: 0;
   flex: 1 1 auto;
 }
 .issue-change-meta {
-  display: flex;
+  display: inline-flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: var(--space-1-5);
-  margin-bottom: 3px;
+  margin: 0;
 }
 .issue-change-actor {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-2);
 }
 .issue-change-role {
-  font-size: 10.5px;
+  font-size: 9.5px;
   color: var(--muted);
   border: 1px solid var(--hair);
   border-radius: 999px;
-  padding: 0 5px;
+  padding: 0 4px;
   line-height: 1.5;
 }
 .issue-change-time {
-  font-size: 11px;
+  font-family: var(--mono);
+  font-size: 9.5px;
   color: var(--muted);
 }
 .issue-change-summary {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 .issue-change-message {
   flex: 0 0 auto;
-  align-self: center;
-  padding: 3px 8px;
-  border: 1px solid var(--hair-strong);
-  border-radius: 5px;
-  background: var(--paper);
-  color: var(--copper-ink);
-  font-size: 11.5px;
-  text-decoration: none;
+  align-self: baseline;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
   white-space: nowrap;
 }
 .issue-change-message:hover {
-  border-color: var(--copper);
-  background: var(--sheet-2);
+  color: var(--copper-ink);
 }
 @media (max-width: 720px) {
   .issue-detail-title {
