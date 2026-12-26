@@ -14,6 +14,14 @@ import (
 	"agent-groups/internal/runtime"
 )
 
+// systemReminder is one non-room platform message. SnapshotJSON marks a
+// replayable system row (kickoff/notice); empty keeps the legacy ephemeral
+// no_reply reminder behavior.
+type systemReminder struct {
+	text         string
+	snapshotJSON string
+}
+
 // deliveryBatch is the coalescing window buffer for one agent (D1 delivery:
 // one active delivery timeline per agent, window ~1s, batch limit 20).
 type deliveryBatch struct {
@@ -21,7 +29,7 @@ type deliveryBatch struct {
 	roomID     string
 	messages   []shared.Message
 	hasNotices bool
-	system     []string // non-room platform messages (D2 §8.1 reminders)
+	system     []systemReminder // non-room platform messages (D2 §8.1 reminders)
 	// systemRollbacks runs when the corresponding queued system reminder is
 	// dropped or fails before delivery (e.g. manual unreplied retry state).
 	systemRollbacks []func()
@@ -153,7 +161,20 @@ func (d *deliveryDispatcher) enqueueSystem(agentID, text string) {
 // enqueueSystemWithRollback queues a non-room platform message and registers a
 // callback that runs if that reminder is dropped or fails before delivery.
 func (d *deliveryDispatcher) enqueueSystemWithRollback(agentID, text string, onFailure func()) {
-	if text == "" {
+	d.enqueueSystemReminder(agentID, systemReminder{text: text}, onFailure)
+}
+
+// enqueueSystemWithSnapshot queues a replayable snapshot-backed system reminder.
+func (d *deliveryDispatcher) enqueueSystemWithSnapshot(agentID, text, snapshotJSON string) {
+	if snapshotJSON == "" {
+		d.enqueueSystem(agentID, text)
+		return
+	}
+	d.enqueueSystemReminder(agentID, systemReminder{text: text, snapshotJSON: snapshotJSON}, nil)
+}
+
+func (d *deliveryDispatcher) enqueueSystemReminder(agentID string, item systemReminder, onFailure func()) {
+	if item.text == "" {
 		return
 	}
 	d.mu.Lock()
@@ -169,7 +190,7 @@ func (d *deliveryDispatcher) enqueueSystemWithRollback(agentID, text string, onF
 		b = &deliveryBatch{agentID: agentID}
 		d.batches[agentID] = b
 	}
-	b.system = append(b.system, text)
+	b.system = append(b.system, item)
 	b.systemRollbacks = append(b.systemRollbacks, onFailure)
 	d.scheduleLocked(b)
 	d.mu.Unlock()
@@ -430,15 +451,37 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 }
 
 // deliverSystemLocked handles non-room system reminders (no_reply) via their
-// own persistent "system" delivery rows. Reminder rows carry no snapshot: text
-// is not reconstructible from message ids, so replay abandons them as
-// best-effort. Notice pushes use deliverSystemRowLocked with a snapshot and
-// are replayable.
+// own persistent "system" delivery rows. Snapshot-less reminder rows keep the
+// legacy join/rollback behavior (replay abandons them as best-effort);
+// snapshot-backed items (kickoff/notices) are delivered as replayable rows.
 func (a *App) deliverSystemLocked(ctx context.Context, b *deliveryBatch) {
 	if len(b.system) == 0 {
 		return
 	}
-	if !a.deliverSystemRowLocked(ctx, b.agentID, strings.Join(b.system, "\n\n"), "") {
+	plain := make([]string, 0, len(b.system))
+	flushPlain := func() bool {
+		if len(plain) == 0 {
+			return true
+		}
+		text := strings.Join(plain, "\n\n")
+		plain = plain[:0]
+		return a.deliverSystemRowLocked(ctx, b.agentID, text, "")
+	}
+	ok := true
+	for _, item := range b.system {
+		if item.snapshotJSON == "" {
+			plain = append(plain, item.text)
+			continue
+		}
+		if !flushPlain() || !a.deliverSystemRowLocked(ctx, b.agentID, item.text, item.snapshotJSON) {
+			ok = false
+			break
+		}
+	}
+	if ok {
+		ok = flushPlain()
+	}
+	if !ok {
 		a.rollbackSystemReminders(b)
 		return
 	}
@@ -494,6 +537,10 @@ func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapsho
 	if lastErr != nil {
 		if a.deliveryErrorTerminal(ctx, agentID, lastErr) {
 			a.failDeliveryRow(ctx, stored, a.classifyDeliverySendError(ctx, agentID, lastErr), lastErr.Error(), true)
+		} else if snapshotJSON != "" && ctx.Err() == nil {
+			// Replayable system row: leave it pending and let the bounded
+			// auto-drain/hello replay retry the same row/seq.
+			a.notePendingDelivery(agentID)
 		}
 		return false
 	}

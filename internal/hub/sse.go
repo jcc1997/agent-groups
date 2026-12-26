@@ -61,13 +61,37 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h := w.Header()
-	h.Set("Content-Type", "text/event-stream")
-	h.Set("Cache-Control", "no-cache")
-	h.Set("Connection", "keep-alive")
-	h.Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	// Every write on a registered view connection goes through WriteFrame so
+	// a replaced/closed connection can never start writing after close()
+	// returns (and close waits for an in-flight frame to finish).
+	writeFrame := func(write func() error) bool {
+		if viewConn != nil {
+			active, err := viewConn.WriteFrame(func() error {
+				if werr := write(); werr != nil {
+					return werr
+				}
+				flusher.Flush()
+				return nil
+			})
+			return active && err == nil
+		}
+		if err := write(); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	if !writeFrame(func() error {
+		h := w.Header()
+		h.Set("Content-Type", "text/event-stream")
+		h.Set("Cache-Control", "no-cache")
+		h.Set("Connection", "keep-alive")
+		h.Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		return nil
+	}) {
+		return
+	}
 
 	bus := s.app.Bus()
 	lastID, oldestID := bus.LastID(), bus.OldestID()
@@ -82,8 +106,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if after > 0 && lastID > 0 && (after > lastID || after+1 < oldestID) {
 		// Ring no longer covers the client position: ask it to resync via REST
 		// before falling back to the retained tail (D3 §3.3 / H6).
-		_ = writeSSEResync(w, after, oldestID, lastID)
-		flusher.Flush()
+		if !writeFrame(func() error { return writeSSEResync(w, after, oldestID, lastID) }) {
+			return
+		}
 	}
 	replay, ch, cancel := bus.Subscribe(after, 128)
 	s.app.SSEConnected()
@@ -95,11 +120,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		if !s.app.BossEventVisible(ev.Type, ev.Data) {
 			continue
 		}
-		if err := writeSSE(w, ev); err != nil {
+		if !writeFrame(func() error { return writeSSE(w, ev) }) {
 			return
 		}
 	}
-	flusher.Flush()
 
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
@@ -121,26 +145,28 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if !s.app.BossEventVisible(ev.Type, ev.Data) {
 				continue
 			}
-			if err := writeSSE(w, ev); err != nil {
+			if !writeFrame(func() error { return writeSSE(w, ev) }) {
 				return
 			}
-			flusher.Flush()
 		case cmd := <-cmdCh:
 			// A replaced/closed connection must not receive a queued frame.
+			// WriteFrame re-checks closed atomically with the write, covering a
+			// command dequeued just before replacement.
 			select {
 			case <-viewDone:
 				return
 			default:
 			}
-			if err := writeSSEUINavigate(w, cmd); err != nil {
+			if !writeFrame(func() error { return writeSSEUINavigate(w, cmd) }) {
 				return
 			}
-			flusher.Flush()
 		case <-ticker.C:
-			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
+			if !writeFrame(func() error {
+				_, err := io.WriteString(w, ": ping\n\n")
+				return err
+			}) {
 				return
 			}
-			flusher.Flush()
 		}
 	}
 }

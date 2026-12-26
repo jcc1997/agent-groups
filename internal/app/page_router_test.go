@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -77,7 +79,11 @@ func TestPageRouterValidationHelpers(t *testing.T) {
 			t.Fatalf("ValidatePageViewID(%q) = nil, want BAD_ARG", id)
 		}
 	}
-	validURLs := []string{"/", "/agents/xiaozhou#model", "/projects/p1/issues?status=blocked#task-1", "/a/b?x=1"}
+	validURLs := []string{
+		"/", "/agents/xiaozhou#model", "/projects/p1/issues?status=blocked#task-1", "/a/b?x=1",
+		// Query/fragment stay untouched by decoded-path checks.
+		"/x?next=%2F%2Fevil", "/x#%5c", "/x?next=%252f%252f",
+	}
 	for _, raw := range validURLs {
 		if verr := ValidatePageRouterURL(raw, false); verr != nil {
 			t.Fatalf("ValidatePageRouterURL(%q) = %v, want nil", raw, verr)
@@ -92,6 +98,11 @@ func TestPageRouterValidationHelpers(t *testing.T) {
 	invalidURLs := []string{
 		"https://example.com/x", "//evil.example/x", "projects/p1", "/a\\b", "/a b",
 		"/a\tb", "/a\nb", "/a\x00b", "/a//b", "/a?next=http://x", "/" + strings.Repeat("a", 2048),
+		// Percent-encoded decoded-path smuggling (both percent-hex cases).
+		"/%2f%2fevil.com", "/%2F%2Fevil.com",
+		"/%5cevil.com", "/%5Cevil.com",
+		"/x%20y", "/x%0ay", "/x%0Ay",
+		"/x%C2%A0y",
 	}
 	for _, raw := range invalidURLs {
 		if verr := ValidatePageRouterURL(raw, false); verr == nil {
@@ -552,4 +563,297 @@ func TestPageRouterTimeoutDisconnectCancelAndCleanup(t *testing.T) {
 			t.Fatalf("current after closePageRouter = %+v, want no_window", got)
 		}
 	})
+}
+
+func TestPageRouterNavigateResultFinalizationRace(t *testing.T) {
+	t.Run("submit vs timeout keeps accepted result or rejects late", func(t *testing.T) {
+		env := newM7EnvOpts(t, 20*time.Millisecond, func(d *Deps) { d.PageRouterTimeout = time.Millisecond })
+		a := env.app
+		conn := appRegisterPageView(t, a, "race-timeout")
+		a.RecordSpoken("race-timeout")
+		a.RecordViewURL("race-timeout", "/known/timeout")
+		for i := 0; i < 80; i++ {
+			navCh := make(chan PageRouterResult, 1)
+			go func() { navCh <- a.PageRouterNavigate(context.Background(), PageActionPush, fmt.Sprintf("/nav/%d", i)) }()
+			cmd := appNextPageCommand(t, conn, time.Second)
+			wantURL := fmt.Sprintf("/res/%d", i)
+			type submitOut struct {
+				accepted bool
+				err      *shared.Error
+			}
+			subCh := make(chan submitOut, 1)
+			go func() {
+				accepted, verr := a.SubmitPageResult(cmd.CommandID, "race-timeout", PageStatusOK, wantURL)
+				subCh <- submitOut{accepted: accepted, err: verr}
+			}()
+			got := <-navCh
+			sub := <-subCh
+			if sub.err != nil {
+				t.Fatalf("iteration %d SubmitPageResult error: %v", i, sub.err)
+			}
+			if sub.accepted {
+				if got.Status != PageStatusOK || got.URL != wantURL {
+					t.Fatalf("iteration %d accepted true but navigate = %+v, want ok/%s", i, got, wantURL)
+				}
+			} else {
+				if got.Status != PageStatusNoResponse {
+					t.Fatalf("iteration %d accepted false but navigate = %+v, want no_response", i, got)
+				}
+				if accepted, verr := a.SubmitPageResult(cmd.CommandID, "race-timeout", PageStatusOK, wantURL); accepted || verr != nil {
+					t.Fatalf("iteration %d late SubmitPageResult = %v,%v; want false,nil", i, accepted, verr)
+				}
+				if cur := a.PageRouterCurrent(); cur.URL == wantURL {
+					t.Fatalf("iteration %d rejected result updated URL to %s", i, wantURL)
+				}
+			}
+		}
+	})
+
+	t.Run("submit vs context cancel keeps accepted result or rejects late", func(t *testing.T) {
+		env := newM7EnvOpts(t, 20*time.Millisecond, func(d *Deps) { d.PageRouterTimeout = 5 * time.Second })
+		a := env.app
+		conn := appRegisterPageView(t, a, "race-cancel")
+		a.RecordSpoken("race-cancel")
+		a.RecordViewURL("race-cancel", "/known/cancel")
+		for i := 0; i < 60; i++ {
+			ctx, cancel := context.WithCancel(context.Background())
+			navCh := make(chan PageRouterResult, 1)
+			go func() { navCh <- a.PageRouterNavigate(ctx, PageActionPush, fmt.Sprintf("/nav/cancel/%d", i)) }()
+			cmd := appNextPageCommand(t, conn, time.Second)
+			wantURL := fmt.Sprintf("/res/cancel/%d", i)
+			type submitOut struct {
+				accepted bool
+				err      *shared.Error
+			}
+			subCh := make(chan submitOut, 1)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				<-start
+				accepted, verr := a.SubmitPageResult(cmd.CommandID, "race-cancel", PageStatusOK, wantURL)
+				subCh <- submitOut{accepted: accepted, err: verr}
+			}()
+			go func() {
+				defer wg.Done()
+				<-start
+				cancel()
+			}()
+			close(start)
+			got := <-navCh
+			sub := <-subCh
+			wg.Wait()
+			cancel()
+			if sub.err != nil {
+				t.Fatalf("iteration %d SubmitPageResult error: %v", i, sub.err)
+			}
+			if sub.accepted {
+				if got.Status != PageStatusOK || got.URL != wantURL {
+					t.Fatalf("iteration %d accepted true but navigate after cancel = %+v, want ok/%s", i, got, wantURL)
+				}
+			} else {
+				if got.Status != PageStatusNoResponse {
+					t.Fatalf("iteration %d accepted false but navigate after cancel = %+v, want no_response", i, got)
+				}
+				if accepted, verr := a.SubmitPageResult(cmd.CommandID, "race-cancel", PageStatusOK, wantURL); accepted || verr != nil {
+					t.Fatalf("iteration %d late SubmitPageResult after cancel = %v,%v; want false,nil", i, accepted, verr)
+				}
+				if cur := a.PageRouterCurrent(); cur.URL == wantURL {
+					t.Fatalf("iteration %d rejected result after cancel updated URL to %s", i, wantURL)
+				}
+			}
+		}
+	})
+
+	t.Run("submit vs connection close keeps accepted result or returns no_response", func(t *testing.T) {
+		env := newM7EnvOpts(t, 20*time.Millisecond, func(d *Deps) { d.PageRouterTimeout = 5 * time.Second })
+		a := env.app
+		for i := 0; i < 60; i++ {
+			viewID := fmt.Sprintf("race-close-%d", i)
+			conn := appRegisterPageView(t, a, viewID)
+			a.RecordSpoken(viewID)
+			a.RecordViewURL(viewID, "/known/close")
+			navCh := make(chan PageRouterResult, 1)
+			go func() {
+				navCh <- a.PageRouterNavigate(context.Background(), PageActionPush, fmt.Sprintf("/nav/close/%d", i))
+			}()
+			cmd := appNextPageCommand(t, conn, time.Second)
+			wantURL := fmt.Sprintf("/res/close/%d", i)
+			type submitOut struct {
+				accepted bool
+				err      *shared.Error
+			}
+			subCh := make(chan submitOut, 1)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				<-start
+				accepted, verr := a.SubmitPageResult(cmd.CommandID, viewID, PageStatusOK, wantURL)
+				subCh <- submitOut{accepted: accepted, err: verr}
+			}()
+			go func() {
+				defer wg.Done()
+				<-start
+				a.UnregisterPageView(conn)
+			}()
+			close(start)
+			got := <-navCh
+			sub := <-subCh
+			wg.Wait()
+			if sub.err != nil {
+				t.Fatalf("iteration %d SubmitPageResult error: %v", i, sub.err)
+			}
+			if sub.accepted {
+				if got.Status != PageStatusOK || got.URL != wantURL {
+					t.Fatalf("iteration %d accepted true but navigate after close = %+v, want ok/%s", i, got, wantURL)
+				}
+			} else {
+				if got.Status != PageStatusNoResponse {
+					t.Fatalf("iteration %d accepted false but navigate after close = %+v, want no_response", i, got)
+				}
+				if accepted, verr := a.SubmitPageResult(cmd.CommandID, viewID, PageStatusOK, wantURL); accepted || verr != nil {
+					t.Fatalf("iteration %d late SubmitPageResult after close = %v,%v; want false,nil", i, accepted, verr)
+				}
+				if cur := a.PageRouterCurrent(); cur.URL == wantURL {
+					t.Fatalf("iteration %d rejected result after close updated URL to %s", i, wantURL)
+				}
+			}
+		}
+	})
+
+	t.Run("duplicate concurrent submit accepts exactly once and matches return", func(t *testing.T) {
+		env := newM7EnvOpts(t, 20*time.Millisecond, func(d *Deps) { d.PageRouterTimeout = 5 * time.Second })
+		a := env.app
+		conn := appRegisterPageView(t, a, "race-dup")
+		a.RecordSpoken("race-dup")
+		a.RecordViewURL("race-dup", "/known/dup")
+		for i := 0; i < 30; i++ {
+			navCh := make(chan PageRouterResult, 1)
+			go func() {
+				navCh <- a.PageRouterNavigate(context.Background(), PageActionPush, fmt.Sprintf("/nav/dup/%d", i))
+			}()
+			cmd := appNextPageCommand(t, conn, time.Second)
+			const workers = 8
+			type out struct {
+				idx      int
+				accepted bool
+				err      *shared.Error
+			}
+			ch := make(chan out, workers)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for j := 0; j < workers; j++ {
+				wg.Add(1)
+				go func(j int) {
+					defer wg.Done()
+					<-start
+					accepted, verr := a.SubmitPageResult(cmd.CommandID, "race-dup", PageStatusOK, fmt.Sprintf("/dup/%d/%d", i, j))
+					ch <- out{idx: j, accepted: accepted, err: verr}
+				}(j)
+			}
+			close(start)
+			wg.Wait()
+			close(ch)
+			acceptedIdx, wins := -1, 0
+			for res := range ch {
+				if res.err != nil {
+					t.Fatalf("iteration %d worker %d error: %v", i, res.idx, res.err)
+				}
+				if res.accepted {
+					wins++
+					acceptedIdx = res.idx
+				}
+			}
+			if wins != 1 {
+				t.Fatalf("iteration %d accepted submits = %d, want 1", i, wins)
+			}
+			wantURL := fmt.Sprintf("/dup/%d/%d", i, acceptedIdx)
+			got := <-navCh
+			if got.Status != PageStatusOK || got.URL != wantURL {
+				t.Fatalf("iteration %d navigate = %+v, want ok/%s (accepted worker %d)", i, got, wantURL, acceptedIdx)
+			}
+			if cur := a.PageRouterCurrent(); cur.URL != wantURL {
+				t.Fatalf("iteration %d current URL = %q, want %q", i, cur.URL, wantURL)
+			}
+		}
+	})
+}
+
+func TestPageRouterConnectionWriteFrameCloseSerialization(t *testing.T) {
+	env := newM7EnvOpts(t, 20*time.Millisecond, nil)
+	a := env.app
+	conn := appRegisterPageView(t, a, "write-close")
+
+	// Queue a directed command before replacement; it must be drained and the
+	// old connection must never write another frame after close returns.
+	conn.commands <- PageViewCommand{CommandID: "uicmd_queued", Action: PageActionPush, To: "/queued"}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	type writeOut struct {
+		active bool
+		err    error
+	}
+	writeDone := make(chan writeOut, 1)
+	go func() {
+		active, err := conn.WriteFrame(func() error {
+			close(started)
+			<-release
+			return nil
+		})
+		writeDone <- writeOut{active: active, err: err}
+	}()
+	<-started
+
+	replacedCh := make(chan *PageViewConnection, 1)
+	replaceErr := make(chan *shared.Error, 1)
+	go func() {
+		next, verr := a.RegisterPageView("write-close")
+		if verr != nil {
+			replaceErr <- verr
+			return
+		}
+		replacedCh <- next
+	}()
+	select {
+	case <-replacedCh:
+		t.Fatalf("RegisterPageView returned while old connection write was in flight")
+	case verr := <-replaceErr:
+		t.Fatalf("RegisterPageView: %v", verr)
+	case <-time.After(40 * time.Millisecond):
+	}
+	close(release)
+	out := <-writeDone
+	if !out.active || out.err != nil {
+		t.Fatalf("in-flight WriteFrame = active:%v err:%v, want active true nil", out.active, out.err)
+	}
+	var next *PageViewConnection
+	select {
+	case next = <-replacedCh:
+	case <-time.After(time.Second):
+		t.Fatalf("RegisterPageView did not return after old write finished")
+	}
+	select {
+	case <-conn.Done():
+	default:
+		t.Fatalf("old connection Done not closed after replacement")
+	}
+	// After replacement returns, an old write attempt must not invoke its frame
+	// callback; the queued command was drained from the old channel.
+	invoked := false
+	if active, err := conn.WriteFrame(func() error { invoked = true; return nil }); active || err != nil || invoked {
+		t.Fatalf("old connection WriteFrame after close = active:%v err:%v invoked:%v, want false,nil,false", active, err, invoked)
+	}
+	select {
+	case cmd := <-conn.Commands():
+		t.Fatalf("old connection kept queued command after replacement: %+v", cmd)
+	default:
+	}
+	if active, err := next.WriteFrame(func() error { return nil }); !active || err != nil {
+		t.Fatalf("replacement WriteFrame = active:%v err:%v, want active true nil", active, err)
+	}
+	a.UnregisterPageView(next)
 }

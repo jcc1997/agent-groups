@@ -660,13 +660,28 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 	if room.Status == shared.RoomClosed {
 		return shared.Message{}, shared.NewError(shared.CodeRoomClosed, "room is closed")
 	}
-	if actor.Role == shared.RoleBoss {
-		bossMember, err := a.store.IsBossMember(ctx, roomID)
-		if err != nil {
-			return shared.Message{}, internal(err)
+	// T6: Boss speaking in a Leader/office room through the existing CoS
+	// identity (matching bossText). Without a CoS, keep the legacy Boss
+	// identity/membership rules below.
+	effectiveActor := actor
+	bossAsCoS := false
+	if actor.Role == shared.RoleBoss && (room.Kind == shared.RoomLeader || room.Kind == shared.RoomOffice) {
+		if sec, ok, gerr := a.store.GetAgentByRole(ctx, shared.RoleCoS); gerr != nil {
+			return shared.Message{}, internal(gerr)
+		} else if ok {
+			effectiveActor = actorInfo{ID: sec.ID, Role: shared.RoleCoS, AuthorKind: shared.AuthorCoS}
+			bossAsCoS = true
 		}
-		if !bossMember {
-			return shared.Message{}, shared.Forbidden("boss is not a member of this room")
+	}
+	if actor.Role == shared.RoleBoss {
+		if !bossAsCoS {
+			bossMember, err := a.store.IsBossMember(ctx, roomID)
+			if err != nil {
+				return shared.Message{}, internal(err)
+			}
+			if !bossMember {
+				return shared.Message{}, shared.Forbidden("boss is not a member of this room")
+			}
 		}
 	} else if actor.Role == shared.RoleCoS {
 		if merr := a.requireMember(ctx, roomID, actor.ID); merr != nil {
@@ -674,6 +689,22 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		}
 	} else {
 		return shared.Message{}, shared.Forbidden("decision messages can only be sent by boss or cos")
+	}
+
+	// Boss-as-CoS decisions follow bossText mention semantics: validate
+	// explicit mentions and default to the team Leader when none are given.
+	var mentions []string
+	if bossAsCoS {
+		parsed, merr := a.validateBossMentions(ctx, a.store, roomID, in.Mentions)
+		if merr != nil {
+			return shared.Message{}, merr
+		}
+		mentions = parsed
+		if len(mentions) == 0 {
+			if leaderID := a.roomLeaderID(ctx, roomID); leaderID != "" {
+				mentions = append(mentions, leaderID)
+			}
+		}
 	}
 
 	clientMsgID := strings.TrimSpace(in.ClientRequestID)
@@ -796,7 +827,7 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			cardData["decision"] = dd.Decision
 			cardData["note"] = strings.TrimSpace(dd.Note)
 			cardData["decidedAt"] = now
-			cardData["decidedBy"] = actor.ID
+			cardData["decidedBy"] = effectiveActor.ID
 			rawCardData, merr := json.Marshal(cardData)
 			if merr != nil {
 				return merr
@@ -834,21 +865,28 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			if text == "" {
 				text = dd.Decision
 			}
+			mentionsJSON := json.RawMessage("[]")
+			if bossAsCoS && len(mentions) > 0 {
+				if rawMentions, merr := json.Marshal(mentions); merr == nil {
+					mentionsJSON = rawMentions
+				}
+			}
 			msg = shared.Message{
-				ID:          id.New("msg"),
-				RoomID:      roomID,
-				Seq:         seq + 1,
-				AuthorID:    actor.ID,
-				AuthorKind:  actor.AuthorKind,
-				ViewID:      in.ViewID,
-				ViewURL:     in.ViewURL,
-				Content:     shared.TextContent(text),
-				Kind:        shared.MessageDecision,
-				Data:        rooms.NormalizeData(in.Data),
-				Mentions:    json.RawMessage("[]"),
-				Reference:   dd.RefMessageID,
-				ClientMsgID: scopedClientID(actor.ID, clientMsgID, 0),
-				CreatedAt:   now,
+				ID:           id.New("msg"),
+				RoomID:       roomID,
+				Seq:          seq + 1,
+				AuthorID:     effectiveActor.ID,
+				AuthorKind:   effectiveActor.AuthorKind,
+				BossAuthored: bossAsCoS,
+				ViewID:       in.ViewID,
+				ViewURL:      in.ViewURL,
+				Content:      shared.TextContent(text),
+				Kind:         shared.MessageDecision,
+				Data:         rooms.NormalizeData(in.Data),
+				Mentions:     mentionsJSON,
+				Reference:    dd.RefMessageID,
+				ClientMsgID:  scopedClientID(actor.ID, clientMsgID, 0),
+				CreatedAt:    now,
 			}
 			if err := q.InsertMessage(ctx, msg); err != nil {
 				return err
@@ -871,7 +909,7 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			}
 			// Sender-site rules run while the room is still open; acceptance close
 			// then restores boss/leader to the leader room in the same transaction.
-			sendChanges, serr := a.applySendSiteRulesTx(ctx, q, room, actor, msg.ID, nil)
+			sendChanges, serr := a.applySendSiteRulesTx(ctx, q, room, effectiveActor, msg.ID, mentions)
 			if serr != nil {
 				return serr
 			}
@@ -887,6 +925,17 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			auditDetail["issueId"] = acceptance.IssueID
 			auditDetail["round"] = acceptance.Round
 			auditDetail["reason"] = strings.TrimSpace(dd.Note)
+		}
+		if bossAsCoS {
+			// Audit actor stays Boss (the actual operator); the stored decision
+			// identity is CoS. The marker is Boss-only visibility like bossText.
+			auditDetail["bossAuthored"] = true
+			auditDetail["decidedBy"] = effectiveActor.ID
+			auditDetail["messageId"] = msg.ID
+			if !isAcceptance {
+				auditDetail["authorId"] = msg.AuthorID
+				auditDetail["authorKind"] = msg.AuthorKind
+			}
 		}
 		return a.auditWith(ctx, q, actor.ID, "decision", dd.RefMessageID, roomID, dd.RefMessageID, auditDetail)
 	})

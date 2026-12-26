@@ -47,6 +47,11 @@ type PageViewConnection struct {
 	commands  chan PageViewCommand
 	done      chan struct{}
 	closeOnce sync.Once
+	// writeMu/closed serialize frame writes with close(). Once close returns,
+	// no later WriteFrame can invoke its callback; an in-flight write finishes
+	// before close returns.
+	writeMu sync.Mutex
+	closed  bool
 }
 
 // ViewID returns the registered window id.
@@ -58,7 +63,33 @@ func (c *PageViewConnection) Commands() <-chan PageViewCommand { return c.comman
 // Done closes when this connection is no longer registered/active.
 func (c *PageViewConnection) Done() <-chan struct{} { return c.done }
 
-func (c *PageViewConnection) close() { c.closeOnce.Do(func() { close(c.done) }) }
+func (c *PageViewConnection) close() {
+	c.closeOnce.Do(func() {
+		c.writeMu.Lock()
+		c.closed = true
+		close(c.done)
+		c.writeMu.Unlock()
+	})
+}
+
+// WriteFrame runs fn while the connection is still active. It serializes with
+// close and every other frame write: once close returns, WriteFrame reports
+// active=false without invoking fn. If a write is already in flight, close
+// waits for it to finish before returning.
+func (c *PageViewConnection) WriteFrame(fn func() error) (bool, error) {
+	if c == nil {
+		return false, nil
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.closed {
+		return false, nil
+	}
+	if fn == nil {
+		return true, nil
+	}
+	return true, fn()
+}
 
 // PageRouterResult is the result shape of the page_router MCP tool and the
 // shared app use cases: status plus the target window's current/known URL.
@@ -156,6 +187,20 @@ func ValidatePageRouterURL(raw string, allowEmpty bool) *shared.Error {
 	}
 	if u.Path == "" || !strings.HasPrefix(u.Path, "/") {
 		return shared.BadArg("to must be a Hub-internal path starting with /")
+	}
+	// Validate the percent-decoded path too, so encoded separators cannot
+	// smuggle //, a backslash, or whitespace/control characters past the raw
+	// checks. Query/fragment remain untouched.
+	if strings.Contains(u.Path, "//") {
+		return shared.BadArg("to must not contain //")
+	}
+	for _, r := range u.Path {
+		if r == '\\' {
+			return shared.BadArg("to must not contain a backslash")
+		}
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return shared.BadArg("to must not contain whitespace or control characters")
+		}
 	}
 	return nil
 }
@@ -341,7 +386,6 @@ func (a *App) PageRouterNavigate(ctx context.Context, action, to string) PageRou
 
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
-	defer a.removePendingPageCommand(cmdID, pending)
 
 	select {
 	case reply := <-pending.result:
@@ -351,24 +395,42 @@ func (a *App) PageRouterNavigate(ctx context.Context, action, to string) PageRou
 		}
 		return PageRouterResult{Status: reply.Status, URL: outURL}
 	case <-target.Done():
-		return PageRouterResult{Status: PageStatusNoResponse, URL: a.currentKnownViewURL(target.viewID, fallbackURL)}
 	case <-ctx.Done():
-		return PageRouterResult{Status: PageStatusNoResponse, URL: a.currentKnownViewURL(target.viewID, fallbackURL)}
 	case <-timer.C:
-		return PageRouterResult{Status: PageStatusNoResponse, URL: a.currentKnownViewURL(target.viewID, fallbackURL)}
 	}
+	// Atomically decide pending ownership under the same st.mu SubmitPageResult
+	// uses: if Submit accepted before us, consume its buffered reply; otherwise
+	// remove the pending entry so any later Submit is rejected.
+	return a.finishPageRouterWait(target, cmdID, pending, fallbackURL)
 }
 
-func (a *App) removePendingPageCommand(cmdID string, pending *pendingPageCommand) {
+func (a *App) finishPageRouterWait(target *PageViewConnection, cmdID string, pending *pendingPageCommand, fallbackURL string) PageRouterResult {
 	st := a.pageRouter
-	if st == nil || pending == nil {
-		return
+	if st == nil {
+		return PageRouterResult{Status: PageStatusNoResponse, URL: fallbackURL}
 	}
 	st.mu.Lock()
+	defer st.mu.Unlock()
+	var reply pageRouterReply
 	if cur, ok := st.pending[cmdID]; ok && cur == pending {
 		delete(st.pending, cmdID)
+		reply = pageRouterReply{Status: PageStatusNoResponse}
+	} else {
+		select {
+		case reply = <-pending.result:
+		default:
+			reply = pageRouterReply{Status: PageStatusNoResponse}
+		}
 	}
-	st.mu.Unlock()
+	outURL := reply.URL
+	if outURL == "" {
+		if u := st.urls[target.viewID]; u != "" {
+			outURL = u
+		} else {
+			outURL = fallbackURL
+		}
+	}
+	return PageRouterResult{Status: reply.Status, URL: outURL}
 }
 
 func (a *App) currentKnownViewURL(viewID, fallback string) string {
