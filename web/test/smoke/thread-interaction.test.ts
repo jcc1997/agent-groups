@@ -325,6 +325,12 @@ describe('ThreadPanel rendering and reply actions', () => {
     expect(wrapper.get('[data-testid="chat-composer"]').attributes('data-placeholder')).toBe('回复…')
     // Thread reply uses the borderless composer (no double border with the panel).
     expect(wrapper.get('.thread-panel-composer .composer').classes()).toContain('composer--borderless')
+    // Narrow thread column (111): input stacks above a toolbar with +/send, so
+    // long text wraps/scrolls inside the editor and never runs under buttons.
+    const toolbar = wrapper.get('.thread-panel-composer .composer-toolbar')
+    expect(toolbar.find('[data-testid="composer-attach"]').exists()).toBe(true)
+    expect(toolbar.find('[data-testid="chat-send"]').exists()).toBe(true)
+    expect(toolbar.find('[data-testid="chat-composer"]').exists()).toBe(false)
     expect((wrapper.get('[data-testid="chat-composer"]').element as HTMLElement).innerHTML).toBe('thread draft')
 
     await wrapper.get('[data-testid="chat-send"]').trigger('click')

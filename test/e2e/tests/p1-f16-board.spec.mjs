@@ -102,7 +102,21 @@ async function startBossEdit(page, id, text) {
   return node;
 }
 
+// Feedback 128: CoS Chat is a centred floating window on every page (no
+// right-side dock), so collapse it while the Boss works on the whiteboard;
+// clicking a board node or quoting keeps it collapsed until reopened.
+async function collapseCosChat(page) {
+  const chat = page.locator('[data-testid="cos-chat"]');
+  if ((await chat.getAttribute('data-cos-chat-state')) === 'open') {
+    await page.evaluate(() => {
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    });
+    await expect(chat).toHaveAttribute('data-cos-chat-state', 'collapsed', { timeout: 5_000 });
+  }
+}
+
 async function quoteNodeToChat(page, id) {
+  await collapseCosChat(page);
   await hoverNode(page, id);
   await page.locator('[data-testid="board-node-quote"]').click();
   // Clicking a board control outside the floating window collapses the chat
@@ -126,13 +140,6 @@ async function appendToComposer(page, composer, text) {
     selection.addRange(range);
   });
   await page.keyboard.type(text);
-}
-
-function rectsOverlap(a, b) {
-  if (!a || !b) return false;
-  const xOverlap = a.x < b.x + b.width - 1 && b.x < a.x + a.width - 1;
-  const yOverlap = a.y < b.y + b.height - 1 && b.y < a.y + a.height - 1;
-  return xOverlap && yOverlap;
 }
 
 test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, conflict and bad line', async ({ page }) => {
@@ -177,24 +184,19 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     await expect(page.locator('[data-testid="board-node"]')).toHaveCount(5);
     await expect(page.getByTestId('docs-panel')).toContainText('记账本断网时也能记一笔');
 
-    // Chat floats next to the whiteboard without covering it.
+    // Feedback 128: no document dock specialization — the whiteboard keeps its
+    // full width and CoS Chat floats centered in the viewport like on every page.
+    await expect(page.getByTestId('knowledge-page')).not.toHaveClass(/is-cos-chat-docked/);
+    await expect(page.getByTestId('knowledge-page')).not.toHaveAttribute('data-cos-chat-docked', 'true');
+    expect(await page.getByTestId('knowledge-page').getAttribute('data-cos-chat-inset')).toBeNull();
     const chatBox = await cosChat.boundingBox();
-    const panelBox = await page.getByTestId('docs-panel').boundingBox();
+    const viewport = page.viewportSize();
     expect(chatBox, 'chat box').toBeTruthy();
-    expect(panelBox, 'docs panel box').toBeTruthy();
+    expect(viewport, 'viewport').toBeTruthy();
     expect(
-      rectsOverlap(chatBox, panelBox),
-      `CoS Chat must not cover the whiteboard (chat=${JSON.stringify(chatBox)}, panel=${JSON.stringify(panelBox)})`,
-    ).toBe(false);
-    const nodeBoxes = await page.locator('[data-testid="board-node"]').evaluateAll((els) =>
-      els.map((el) => {
-        const r = el.getBoundingClientRect();
-        return { x: r.x, y: r.y, width: r.width, height: r.height };
-      }),
-    );
-    for (const box of nodeBoxes) {
-      expect(rectsOverlap(chatBox, box), `chat overlaps a board node: ${JSON.stringify({ chatBox, box })}`).toBe(false);
-    }
+      Math.abs(chatBox.x + chatBox.width / 2 - viewport.width / 2),
+      `CoS Chat is centered (chat=${JSON.stringify(chatBox)}, viewport=${JSON.stringify(viewport)})`,
+    ).toBeLessThanOrEqual(2);
 
     const initialBoard = await fetchBoard(hub, projectId);
     expect(initialBoard.nodes).toHaveLength(5);
@@ -334,6 +336,7 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     const beforeDifferent = await fetchBoard(hub, projectId);
     const nextNow = nodeByText(beforeDifferent, '## 下一步');
     const edgeNow = nodeByText(beforeDifferent, '## 边界');
+    await collapseCosChat(page);
     const nextLocator = await startBossEdit(page, nextNow.id, BOSS_NEXT_TEXT);
     const nextSave = nextLocator.getByTestId('board-node-save');
     await expect(nextSave).toBeEnabled();
@@ -361,6 +364,7 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     /* ---------------- Concurrent edit: same node conflicts, Boss draft kept ---------------- */
     const beforeSame = await fetchBoard(hub, projectId);
     const bgNow = nodeByText(beforeSame, '## 背景');
+    await collapseCosChat(page);
     const bgLocator = await startBossEdit(page, bgNow.id, BOSS_BG_TEXT);
     const bgEditor = bgLocator.getByTestId('board-node-editor');
     await expect(bgEditor).toHaveValue(BOSS_BG_TEXT);
