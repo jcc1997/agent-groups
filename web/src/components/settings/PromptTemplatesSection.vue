@@ -122,8 +122,8 @@ watch(
 
 <template>
   <div class="prompts-section" data-testid="prompts-section">
-    <!-- 固定层（只读） -->
-    <div class="prompts-block prompts-fixed" data-testid="prompt-fixed-layers">
+    <!-- 固定层（只读，可折叠） -->
+    <div class="prompts-block prompts-fixed ui-card ui-card-padded" data-testid="prompt-fixed-layers">
       <div class="prompts-block-head">
         <div>
           <div class="kicker">FIXED LAYERS</div>
@@ -131,16 +131,16 @@ watch(
         </div>
         <Tag data-testid="prompt-layer-version">{{ promptVersion || 'prompt-v1' }}</Tag>
       </div>
-      <p class="prompt-note">
-        所有角色共享且始终注入：共同提示词 → 角色提示词 → 人格 → Skills → 硬规则。人格/模板不能覆盖或删除固定层；这里不再有可编辑的全局 role prompt。
+      <p class="prompt-note ui-hint">
+        所有角色共享且始终注入：共同提示词 → 角色提示词 → 人格 → Skills → 硬规则。人格/模板不能覆盖或删除固定层；这里不再有可编辑的全局 role prompt。点击各块可展开查看正文。
       </p>
-      <div class="prompt-layer" data-testid="prompt-layer-common">
-        <div class="prompt-layer-head"><span>共同提示词</span><Tag>产品固定</Tag></div>
+      <details class="prompt-layer ui-collapse" data-testid="prompt-layer-common">
+        <summary class="prompt-layer-head"><span>共同提示词</span><Tag>产品固定</Tag></summary>
         <Skeleton v-if="meta.loading && !fixed" variant="text" :lines="2" test-id="prompt-fixed-common-loading" />
-        <p v-else>{{ commonPromptText || '—' }}</p>
-      </div>
-      <div class="prompt-layer" data-testid="prompt-layer-role">
-        <div class="prompt-layer-head"><span>角色提示词</span><Tag>产品固定</Tag></div>
+        <p v-else class="prompt-layer-body">{{ commonPromptText || '—' }}</p>
+      </details>
+      <details class="prompt-layer ui-collapse" data-testid="prompt-layer-role">
+        <summary class="prompt-layer-head"><span>角色提示词</span><Tag>产品固定</Tag></summary>
         <Skeleton v-if="meta.loading && !fixed" variant="text" :lines="2" test-id="prompt-fixed-role-loading" />
         <template v-else>
           <div
@@ -149,28 +149,28 @@ watch(
             class="prompt-role-segment"
             :data-testid="`prompt-layer-role-${segment.key}`"
           >
-            <div class="prompt-layer-head"><span>角色提示词</span><Tag>{{ segment.label }}</Tag></div>
+            <span class="prompt-role-label"><Tag>{{ segment.label }}</Tag></span>
             <p>{{ segment.text }}</p>
           </div>
-          <p v-if="!rolePromptSegments.length">—</p>
+          <p v-if="!rolePromptSegments.length" class="prompt-layer-body">—</p>
         </template>
-      </div>
-      <div class="prompt-layer" data-testid="prompt-layer-hardrules">
-        <div class="prompt-layer-head"><span>硬规则</span><Tag>产品固定</Tag><Tag>最后注入</Tag></div>
+      </details>
+      <details class="prompt-layer ui-collapse" data-testid="prompt-layer-hardrules">
+        <summary class="prompt-layer-head"><span>硬规则</span><Tag>产品固定</Tag><Tag>最后注入</Tag></summary>
         <Skeleton v-if="meta.loading && !fixed" variant="text" :lines="2" test-id="prompt-fixed-hardrules-loading" />
-        <p v-else>{{ fixed?.hardRules || '—' }}</p>
-      </div>
+        <p v-else class="prompt-layer-body">{{ fixed?.hardRules || '—' }}</p>
+      </details>
     </div>
 
     <!-- 默认 CoS / Niuma 人格（只读） -->
-    <div class="prompts-block" data-testid="prompt-default-personas">
+    <div class="prompts-block ui-card ui-card-padded" data-testid="prompt-default-personas">
       <div class="prompts-block-head">
         <div>
           <div class="kicker">DEFAULT PERSONAS</div>
           <h3>默认人格（只读）</h3>
         </div>
       </div>
-      <p class="prompt-note">
+      <p class="prompt-note ui-hint">
         CoS / Niuma 没有模板库：这里是平台默认人格，个人人格在各自配置中单独编辑。
       </p>
       <div class="prompt-layer" data-testid="prompt-default-cos">
@@ -190,7 +190,7 @@ watch(
     </div>
 
     <!-- Leader 人格模板库 -->
-    <div class="prompts-block prompts-templates" data-testid="prompt-template-library">
+    <div class="prompts-block prompts-templates ui-card ui-card-padded" data-testid="prompt-template-library">
       <div class="prompts-block-head">
         <div>
           <div class="kicker">LEADER PERSONA TEMPLATES</div>
@@ -313,13 +313,16 @@ watch(
 </template>
 
 <style scoped>
-.prompts-section { display: grid; gap: var(--space-5); }
-.prompts-block { display: grid; gap: var(--space-2); }
+.prompts-section { display: grid; gap: var(--space-4); }
+.prompts-block { display: grid; gap: var(--space-2-5); align-content: start; }
 .prompts-block-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
-.prompts-block-head h3 { font-family: var(--serif); font-size: 18px; font-weight: 500; margin-top: 2px; }
+.prompts-block-head h3 { font-family: var(--serif); font-size: 16px; font-weight: 500; line-height: 1.3; margin: 0; color: var(--ink); }
+.kicker { font-family: var(--mono); font-size: 8px; letter-spacing: .1em; color: var(--muted); }
 .prompt-note { margin: 0; font-size: 11px; line-height: 1.65; color: var(--muted); }
 .prompt-layer p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt-role-segment { display: grid; gap: var(--space-1); margin-top: var(--space-2); }
+.prompt-role-label { display: flex; }
+.prompt-default-personas { display: grid; gap: var(--space-2); }
 .prompt-link-row { margin-top: var(--space-2) !important; }
 .prompt-link {
   border: 0;

@@ -342,6 +342,34 @@ describe('Settings 数据 + 关于合并节', () => {
   })
 })
 
+describe('Settings 共享设计规范（settings-shell）', () => {
+  it('uses the shared shell with no extra directory title and collapsible prompt layers', async () => {
+    const { wrapper } = await mountSettings('prompts')
+    const root = wrapper.get('[data-testid="settings-panel"]')
+    expect(root.classes()).toContain('settings-shell')
+    expect(root.classes()).toContain('settings-page')
+    const index = wrapper.get('.settings-index')
+    expect(index.attributes('role')).toBe('navigation')
+    // 068: drop the redundant small "设置" label above the directory.
+    expect(index.find('.nav-label').exists()).toBe(false)
+    expect(index.find('.settings-index-title').exists()).toBe(false)
+    // 078: fixed prompt layers are native details, collapsed by default.
+    for (const id of ['prompt-layer-common', 'prompt-layer-role', 'prompt-layer-hardrules']) {
+      const layer = wrapper.get(`[data-testid="${id}"]`)
+      expect(layer.element.tagName).toBe('DETAILS')
+      expect(layer.classes()).toContain('ui-collapse')
+      expect(layer.attributes('open')).toBeUndefined()
+      expect(layer.find('summary').exists()).toBe(true)
+    }
+    const common = wrapper.get('[data-testid="prompt-layer-common"]')
+    expect(common.text()).toContain('共同提示词正文')
+    ;(common.element as HTMLDetailsElement).open = true
+    expect(common.attributes('open')).toBeDefined()
+    const fixed = wrapper.get('[data-testid="prompt-fixed-layers"]')
+    expect(fixed.classes()).toContain('ui-card')
+  })
+})
+
 describe('Settings 提示词节：prompt-v10 固定层', () => {
   it('renders common prompt, the three role prompts and hard rules without duplicating the common prompt', async () => {
     const { wrapper } = await mountSettings('prompts')

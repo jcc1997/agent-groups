@@ -423,13 +423,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="settings-page" data-testid="settings-panel">
+  <section class="settings-page settings-shell" data-testid="settings-panel">
     <PageHeader title="设置" />
 
     <SplitLayout variant="directory">
       <template #index>
         <div class="settings-index" role="navigation" aria-label="设置分区">
-          <div class="nav-label">设置</div>
           <button
             v-for="section in sections"
             :key="section.id"
@@ -451,28 +450,30 @@ onBeforeUnmount(() => {
         <section id="set-access" class="set-section" data-testid="settings-section-access">
           <SectionHeader num="01" title="访问" />
           <div class="set-body">
-            <div class="def-k set-token-label">访问链接</div>
-            <div class="token-box">
-              <span class="token-value" data-testid="settings-token">{{ tokenPreview }}</span>
+            <div class="ui-card ui-card-padded token-panel">
+              <div class="def-k set-token-label">访问链接</div>
+              <div class="token-box">
+                <span class="token-value" data-testid="settings-token">{{ tokenPreview }}</span>
+              </div>
+              <div class="token-actions">
+                <Button size="sm" data-testid="settings-token-copy" :on-click="copyLink">复制链接</Button>
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  class="btn-danger"
+                  data-testid="settings-token-rotate"
+                  :loading="settings.rotating"
+                  :on-click="rotateToken"
+                >刷新 token</Button>
+              </div>
+              <p class="set-hint token-hint">刷新后旧链接立即失效。</p>
+              <p v-if="rotateError" class="set-inline-error" role="alert" data-testid="settings-token-error">
+                刷新失败：{{ rotateError }}
+              </p>
+              <p v-else-if="rotateMessage" class="set-inline-note" role="status" data-testid="settings-token-note">
+                {{ rotateMessage }}
+              </p>
             </div>
-            <div class="token-actions">
-              <Button size="sm" data-testid="settings-token-copy" :on-click="copyLink">复制链接</Button>
-              <Button
-                variant="quiet"
-                size="sm"
-                class="btn-danger"
-                data-testid="settings-token-rotate"
-                :loading="settings.rotating"
-                :on-click="rotateToken"
-              >刷新 token</Button>
-            </div>
-            <p class="set-hint token-hint">刷新后旧链接立即失效。</p>
-            <p v-if="rotateError" class="set-inline-error" role="alert" data-testid="settings-token-error">
-              刷新失败：{{ rotateError }}
-            </p>
-            <p v-else-if="rotateMessage" class="set-inline-note" role="status" data-testid="settings-token-note">
-              {{ rotateMessage }}
-            </p>
           </div>
         </section>
 
@@ -515,19 +516,21 @@ onBeforeUnmount(() => {
         <section id="set-appearance" class="set-section" data-testid="settings-section-appearance">
           <SectionHeader num="06" title="外观 / 语言" />
           <div class="set-body">
-            <ListRow variant="setting">
-              <div class="def-k">暗色模式</div>
-              <template #trailing>
-                <div class="def-v">
-                  <Switch
-                    :model-value="ui.dark"
-                    aria-label="暗色模式"
-                    data-testid="settings-theme-toggle"
-                    @update:model-value="ui.toggleTheme()"
-                  />
-                </div>
-              </template>
-            </ListRow>
+            <div class="ui-card ui-card-padded">
+              <ListRow variant="setting">
+                <div class="ui-row-label">暗色模式</div>
+                <template #trailing>
+                  <div class="def-v">
+                    <Switch
+                      :model-value="ui.dark"
+                      aria-label="暗色模式"
+                      data-testid="settings-theme-toggle"
+                      @update:model-value="ui.toggleTheme()"
+                    />
+                  </div>
+                </template>
+              </ListRow>
+            </div>
           </div>
         </section>
 
@@ -708,7 +711,7 @@ onBeforeUnmount(() => {
   margin: 0 0 var(--space-2);
   padding: var(--space-2-5) var(--space-3);
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--settings-control-radius, 8px);
   background: var(--sheet-2);
 }
 .knowledge-dir {
