@@ -54,10 +54,15 @@ test('Leader settings restart confirms first, warns on unsaved edits, preserves 
   await expect(config).toBeVisible({ timeout: 20_000 });
   const restart = config.getByTestId('config-restart');
   await expect(restart).toBeVisible();
-  await expect(restart).toHaveText('重启');
+  await expect(restart).toHaveText('');
+  await expect(restart).toHaveAttribute('aria-label', '重启 Leader');
+  await expect(restart).toHaveAttribute('title', /重启 Leader/);
+  await expect(restart.locator('svg')).toBeVisible();
   await expect(restart).toBeEnabled({ timeout: 15_000 });
-  await expect(config.getByTestId('config-cancel')).toBeVisible();
+  await expect(config.getByTestId('config-cancel')).toHaveCount(0);
+  await expect(config.getByTestId('config-back')).toBeVisible();
   await expect(config.getByTestId('config-save')).toBeVisible();
+  await expect(config.getByTestId('config-save')).toHaveAttribute('aria-label', '保存配置');
   await expect(config.getByTestId('config-agent-status')).toHaveText('空闲');
 
   // Track the real restart endpoint so cancel can be proven side-effect-free.
@@ -244,8 +249,8 @@ test('Leader settings restart works at phone width without horizontal overflow',
   await expect(restart).toBeVisible();
   await expect(restart).toBeEnabled({ timeout: 15_000 });
 
-  // 取消 / 重启 / 保存 all stay inside the narrow viewport (no clipped action).
-  for (const id of ['config-cancel', 'config-restart', 'config-save']) {
+  // 返回 / 重启 / 保存 all stay inside the narrow viewport (no clipped action).
+  for (const id of ['config-back', 'config-restart', 'config-save']) {
     const box = await config.getByTestId(id).boundingBox();
     expect(box, `${id} has a bounding box`).not.toBeNull();
     expect(box.x, `${id} left edge`).toBeGreaterThanOrEqual(0);
