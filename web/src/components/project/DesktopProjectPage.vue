@@ -1,19 +1,19 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { Project, Issue, Task } from '../../api/types'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import type { Issue, Project } from '../../api/types'
 import { formatDateTime } from '../../lib/format'
-import { issueFilterEmptyText } from '../../lib/projectFilter'
-import { issueOwnerView } from '../../lib/issueOwner'
+import {
+  issueEmptyDescription,
+  issueFilteredEmptyDescription,
+} from '../../lib/issueList'
 import {
   isArchivedProject,
   projectCountsLabel,
   projectLocationSummary,
 } from '../../lib/projectShell'
-import { issueStatusLabel, issueStatusTone, taskStatusLabel, taskStatusTone } from '../../lib/status'
 import type { PageProps } from '../../types'
 import BoardContent from '../room/BoardContent.vue'
 import CreateProjectDialog from '../projects/CreateProjectDialog.vue'
-import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
@@ -24,8 +24,10 @@ import Skeleton from '../ui/Skeleton.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
 import KnowledgeFileView from './KnowledgeFileView.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
+import CreateIssueDialog from './CreateIssueDialog.vue'
 import IssueDetail from './IssueDetail.vue'
 import IssueFilterBar from './IssueFilterBar.vue'
+import IssueList from './IssueList.vue'
 import ProjectPlaybookPanel from './ProjectPlaybookPanel.vue'
 import { useProjectWorkspace } from './useProjectWorkspace'
 import { useProjectsStore } from '../../stores/projects'
@@ -33,11 +35,11 @@ import { useProjectsStore } from '../../stores/projects'
 /**
  * Desktop projects workspace (`/projects`, `/projects/:id`,
  * `/projects/:id/issues/:issueId`, `/projects/:id/playbook`,
- * `/projects/:id/docs`, `/projects/:id/settings`) — F slice.
+ * `/projects/:id/docs`, `/projects/:id/settings`).
  *
  * Left rail lists projects only (counts, archived toggle); the pane holds the
  * project header/actions, per-project tabs (issue / Playbook / 文档), and the
- * existing issue/knowledge views until T6b/T7 replace their contents.
+ * URL-filtered issue list with create dialog (issue detail redesign is T7).
  */
 const props = defineProps<PageProps>()
 const projectsStore = useProjectsStore()
@@ -54,9 +56,13 @@ const {
   projectsError,
   project,
   issues,
-  issueFilter,
-  filteredIssues,
-  setIssueFilter,
+  issueFilters,
+  visibleIssues,
+  issueTracks,
+  activeLeaders,
+  issueLeaderOptions,
+  updateIssueFilter,
+  clearIssueFilters,
   projectLoading,
   projectError,
   selectedIssue,
@@ -81,6 +87,8 @@ const {
   fileNotFound,
   createOpen,
   creating,
+  createIssueOpen,
+  creatingIssue,
   loadProjects,
   openProject,
   openIssue,
@@ -93,8 +101,6 @@ const {
   openBoard,
   backToIssue,
   backToProject,
-  ownerOf,
-  agentById,
   refreshIssue,
   retryProject,
   cancelSelectedIssue,
@@ -102,11 +108,12 @@ const {
   reloadKnowledge,
   reloadFile,
   issueDetailOf,
-  issueLoadingOf,
-  issueErrorOf,
   openCreate,
   closeCreate,
   createProject,
+  openCreateIssue,
+  closeCreateIssue,
+  createIssue,
   editOpen,
   savingEdit,
   openEdit,
@@ -127,7 +134,6 @@ const {
 const showArchived = ref(false)
 const menuOpen = ref(false)
 const menuWrapRef = ref<HTMLElement | null>(null)
-const expandedReqId = ref('')
 
 const isProjectsRoot = computed(() => routeName.value === 'projects')
 const isOverviewRoute = computed(() => routeName.value === 'projects' || routeName.value === 'project')
@@ -146,9 +152,8 @@ const showListSkeleton = computed(() => projectsLoading.value && !projects.value
 const showSplit = computed(() => !isProjectsRoot.value || projects.value.length > 0 || Boolean(activeProjectId.value))
 const issueTasksLoading = computed(() => issueLoading.value && !issueDetailOf(issueId.value))
 const issuePageError = computed(() => [projectError.value, issueError.value].filter(Boolean).join(' · '))
-const issueEmptyText = computed(() =>
-  issueFilterEmptyText(issueFilter.value, issues.value.length > 0),
-)
+const issueEmptyCopy = issueEmptyDescription()
+const issueFilteredEmptyCopy = issueFilteredEmptyDescription()
 
 const visibleProjects = computed(() =>
   showArchived.value
@@ -220,57 +225,8 @@ function onArchiveClick(): void {
   void (isArchivedProject(current) ? unarchiveProject(current) : archiveProject(current))
 }
 
-function ownerName(agentId?: string): string {
-  return agentById(agentId)?.name ?? (agentId || '未指派')
-}
-
-function treeTasks(id: string): Task[] {
-  return issueDetailOf(id)?.tasks ?? []
-}
-
-function ensureExpandedIssue(): void {
-  if (!isOverviewRoute.value) return
-  const list = filteredIssues.value
-  if (!list.length) {
-    expandedReqId.value = ''
-    return
-  }
-  if (!expandedReqId.value || !list.some((item) => item.id === expandedReqId.value)) {
-    expandedReqId.value = list[0].id
-  }
-  const id = expandedReqId.value
-  if (id && !issueDetailOf(id) && !issueLoadingOf(id)) {
-    void ensureIssueDetail(id)
-  }
-}
-
-async function ensureIssueDetail(id: string): Promise<void> {
-  const currentRouteName = routeName.value
-  if (currentRouteName !== 'project' && currentRouteName !== 'projects') return
-  // Lazy-load issue detail through the projects store (used by the inline tree).
-  const store = projectsStore
-  await store.loadIssue(id)
-}
-
-watch(
-  () => [routeName.value, activeProjectId.value, issueFilter.value, filteredIssues.value.map((item) => item.id).join('|')] as const,
-  () => {
-    ensureExpandedIssue()
-  },
-  { immediate: true },
-)
-
-function toggleIssue(issue: Issue): void {
-  if (expandedReqId.value === issue.id) {
-    expandedReqId.value = ''
-    return
-  }
-  expandedReqId.value = issue.id
-  if (!issueDetailOf(issue.id)) void ensureIssueDetail(issue.id)
-}
-
-function openTaskFromTree(issue: Issue, task: Task): void {
-  openIssue(issue.id, activeProjectId.value, task.id)
+function openIssueFromList(issue: Issue): void {
+  openIssue(issue.id)
 }
 
 function selectKnowledgeFile(path: string): void {
@@ -661,114 +617,67 @@ function selectKnowledgeFile(path: string): void {
             </template>
           </template>
 
-          <!-- Issue tab overview (old issue list content kept until T6b). -->
+          <!-- Issue tab: `/projects/:id/issues` (URL filters + fixed sort). -->
           <template v-else-if="isOverviewRoute">
+            <div class="issue-list-toolbar">
+              <div class="issue-list-toolbar-copy">
+                <h3 class="issue-list-heading">issue</h3>
+                <span class="issue-list-count">{{ issues.length }} 个</span>
+              </div>
+              <Button
+                size="sm"
+                variant="solid"
+                data-testid="issue-create"
+                :on-click="openCreateIssue"
+              >＋ 新建 issue</Button>
+            </div>
+
             <div class="project-issue-filter-row" data-testid="project-filter-row">
               <IssueFilterBar
-                :model-value="issueFilter"
-                @update:model-value="setIssueFilter"
+                :filters="issueFilters"
+                :tracks="issueTracks"
+                :leaders="issueLeaderOptions"
+                @change="updateIssueFilter"
+                @clear="clearIssueFilters"
               />
             </div>
-            <template v-if="issues.length">
-              <div v-if="filteredIssues.length" class="issue-tree" data-testid="issue-tree">
-                <article
-                  v-for="req in filteredIssues"
-                  :key="req.id"
-                  class="issue-tree-item"
-                  :class="{ expanded: expandedReqId === req.id }"
-                  :data-issue-id="req.id"
-                >
-                  <div class="issue-tree-row" data-testid="issue-tree-row" :data-issue-id="req.id">
-                    <button
-                      type="button"
-                      class="issue-tree-toggle"
-                      :aria-expanded="expandedReqId === req.id"
-                      aria-label="展开任务"
-                      @click="toggleIssue(req)"
-                    ><Icon name="chevron-right" :size="13" /></button>
-                    <button type="button" class="issue-tree-title" :title="req.title" @click="openIssue(req.id)">
-                      {{ req.title }}
-                    </button>
-                    <span class="issue-status" :class="issueStatusTone(req.status)">{{ issueStatusLabel(req.status) }}</span>
-                    <span
-                      class="issue-tree-owner"
-                      :class="{ 'issue-tree-owner--stale': issueOwnerView(req).status !== 'active' }"
-                    >
-                      <Avatar v-if="ownerOf(req)" :name="ownerOf(req)!.name" :seed="ownerOf(req)!.id" size="sm" />
-                      {{ issueOwnerView(req).ownerLabel }}
-                    </span>
-                    <span
-                      class="owner-state-chip"
-                      :class="`owner-tone-${issueOwnerView(req).statusTone}`"
-                      data-testid="issue-owner-status"
-                    >{{ issueOwnerView(req).statusLabel }}</span>
-                    <span
-                      v-if="issueOwnerView(req).inFlight"
-                      class="issue-inflight-chip"
-                      :class="{ protected: issueOwnerView(req).protectedInFlight }"
-                      data-testid="issue-inflight"
-                    >{{ issueOwnerView(req).inFlightLabel }}</span>
-                    <button type="button" class="issue-tree-detail" @click="openIssue(req.id)">
-                      详情 <Icon name="chevron-right" :size="13" />
-                    </button>
-                  </div>
-                  <div v-if="expandedReqId === req.id" class="issue-tree-body">
-                    <p class="issue-tree-goal">{{ req.goal || '—' }}</p>
-                    <div class="issue-tree-tasks">
-                      <Skeleton
-                        v-if="issueLoadingOf(req.id) && !issueDetailOf(req.id)"
-                        variant="text"
-                        :lines="2"
-                        test-id="issue-tree-tasks-loading"
-                      />
-                      <template v-else-if="issueErrorOf(req.id) && !issueDetailOf(req.id)">
-                        <div class="issue-tree-hint issue-tree-error">{{ issueErrorOf(req.id) }}</div>
-                        <button type="button" class="issue-tree-retry" @click="ensureIssueDetail(req.id)">重试</button>
-                      </template>
-                      <EmptyState
-                        v-else-if="!treeTasks(req.id).length"
-                        title="还没有任务"
-                        description="Leader 会把这个 issue 拆成任务并派给 niuma；可以在任务出现前先确认 issue 的目标。"
-                        data-testid="issue-tree-tasks-empty"
-                      />
-                      <template v-else>
-                        <button
-                          v-for="task in treeTasks(req.id)"
-                          :key="task.id"
-                          type="button"
-                          class="issue-tree-task"
-                          data-testid="task-row"
-                          :data-task-id="task.id"
-                          :title="task.title"
-                          @click="openTaskFromTree(req, task)"
-                        >
-                          <span class="issue-tree-task-title">{{ task.title }}</span>
-                          <span class="issue-tree-task-owner">{{ ownerName(task.ownerAgentId) }}</span>
-                          <span class="task-status" :class="taskStatusTone(task.status)">{{ taskStatusLabel(task.status) }}</span>
-                        </button>
-                      </template>
-                    </div>
-                  </div>
-                </article>
-              </div>
-              <div v-else class="doc-section issue-filter-empty" data-testid="issues-filter-empty">
-                <div class="doc-text muted">{{ issueEmptyText }}</div>
-                <button
-                  v-if="issueFilter !== 'all'"
-                  type="button"
-                  class="issue-filter-show-all"
-                  data-testid="issues-filter-show-all"
-                  @click="setIssueFilter('all')"
-                >查看全部 issue</button>
-              </div>
-            </template>
+
+            <IssueList
+              v-if="visibleIssues.length"
+              :issues="visibleIssues"
+              :agents="agents"
+              @open="openIssueFromList"
+            />
+
+            <EmptyState
+              v-else-if="!issues.length"
+              class="doc-section issue-list-empty"
+              title="还没有 issue"
+              :description="issueEmptyCopy"
+              data-testid="issues-empty"
+            >
+              <Button
+                size="sm"
+                variant="solid"
+                data-testid="issue-create-empty"
+                :on-click="openCreateIssue"
+              >＋ 新建 issue</Button>
+            </EmptyState>
+
             <EmptyState
               v-else
-              class="doc-section"
-              title="还没有 issue"
-              description="issue 是项目的推进单位：Leader 会按目标拆出 issue、派任务并验收。可以先在 Leader 房间说明目标，或跟 CoS 说说你想做什么。"
-              data-testid="issues-empty"
-            />
+              class="doc-section issue-filter-empty"
+              title="当前筛选下没有 issue"
+              :description="issueFilteredEmptyCopy"
+              data-testid="issues-filter-empty"
+            >
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="issues-filter-clear"
+                :on-click="clearIssueFilters"
+              >清除筛选</Button>
+            </EmptyState>
           </template>
         </template>
       </div>
@@ -790,6 +699,15 @@ function selectKnowledgeFile(path: string): void {
       :submitting="savingEdit"
       :on-close="closeEdit"
       :on-submit="updateProject"
+    />
+    <CreateIssueDialog
+      v-if="createIssueOpen && project"
+      :tracks="issueTracks"
+      :leaders="activeLeaders"
+      :issues="issues"
+      :submitting="creatingIssue"
+      :on-close="closeCreateIssue"
+      :on-submit="createIssue"
     />
   </section>
 </template>
@@ -1033,11 +951,39 @@ function selectKnowledgeFile(path: string): void {
   border-bottom-color: var(--copper);
   font-weight: 600;
 }
+.issue-list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.issue-list-toolbar-copy {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.issue-list-heading {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.issue-list-count {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--muted);
+}
 .project-issue-filter-row {
   margin-bottom: var(--space-3);
 }
 .project-issue-filter-empty {
   font-size: 10.5px;
+}
+.issue-list-empty {
+  padding-top: var(--space-5);
 }
 .issue-tree-hint {
   padding: var(--space-1-5) 0;

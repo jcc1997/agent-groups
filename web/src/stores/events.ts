@@ -238,6 +238,16 @@ export const useEventsStore = defineStore('events', () => {
         projects.applyPlaybookUpdated(event.data)
         break
       }
+      case 'issue.updated': {
+        // The active project workspace watches issueActivity and coalesces the
+        // forced reload so rapid updates never stack concurrent fetches.
+        projects.applyIssueActivity(event.data, 'issue')
+        break
+      }
+      case 'task.updated': {
+        projects.applyIssueActivity(event.data, 'task')
+        break
+      }
       case 'site.changed': {
         const data = asRecord(event.data)
         working.applySiteChange(

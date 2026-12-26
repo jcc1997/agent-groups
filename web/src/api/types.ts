@@ -595,6 +595,19 @@ export interface ProjectPlaybook {
   updatedAt?: string
 }
 
+/** T5 pending request projection (additive; may be absent on older Hubs). */
+export interface IssuePendingRequest {
+  messageId?: string
+  roomId?: string
+  authorId?: string
+  authorName?: string
+  kind?: string
+  body?: string
+  createdAt?: string
+  url?: string
+  [key: string]: unknown
+}
+
 export interface Issue {
   id: string
   projectId: string
@@ -602,6 +615,13 @@ export interface Issue {
   goal: string
   acceptance: string
   constraints: string
+  /** 1-based per-project issue number (T6b read model; defaults to 0). */
+  number?: number
+  /** high | medium | low (empty when older payloads omit it). */
+  priority?: string
+  track?: string
+  waitingOnIssueId?: string
+  frame?: string
   ownerAgentId?: string
   /**
    * Ownership + in-flight read projection (derived by the Hub, additive):
@@ -618,11 +638,15 @@ export interface Issue {
   inFlightTaskCount?: number
   status: string
   acceptanceRound: number
+  /** Task rollup projection for the issue list (defaults to 0/0). */
+  taskTotal?: number
+  taskDone?: number
   /** T5 pending request projection (when present, counts as 等批准). */
-  pendingRequest?: unknown
+  pendingRequest?: IssuePendingRequest
   createdAt?: string
   updatedAt?: string
   closedAt?: string
+  archivedAt?: string
 }
 
 export interface Task {

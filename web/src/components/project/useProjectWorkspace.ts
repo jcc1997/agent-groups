@@ -1,15 +1,24 @@
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { errorMessage } from '../../api/client'
 import { getKnowledgeFile, getKnowledgeTree } from '../../api/knowledge'
 import { cancelIssue, reopenIssue, type CreateProjectInput } from '../../api/projects'
 import type { Agent, KnowledgeFile, KnowledgeFileContent, Project, Issue, ProjectPatch, Task } from '../../api/types'
-import { isNotFoundError, issueCanCancel, issueCanReopen } from '../../lib/projectView'
 import {
-  DEFAULT_ISSUE_FILTER,
-  filterIssues,
-  type IssueFilter,
-} from '../../lib/projectFilter'
+  activeLeaderOptions,
+  issueTracksFromPlaybook,
+  leaderFilterOptions,
+  normalizeIssueFilterPatch,
+  parseIssueListFilters,
+  visibleIssuesForList,
+  withIssueListFilters,
+  withoutIssueListFilters,
+  type CreateIssueFormValue,
+  type IssueFilterOption,
+  type IssueListFilters,
+  type IssueQuery,
+} from '../../lib/issueList'
+import { isNotFoundError, issueCanCancel, issueCanReopen } from '../../lib/projectView'
 import { projectCreateInput, projectEditPatch, type ProjectFormValue } from '../../lib/projectForm'
 import {
   readLastProjectId,
@@ -20,7 +29,7 @@ import { routePath } from '../../router'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
 import { useNodesStore } from '../../stores/nodes'
-import { useProjectsStore } from '../../stores/projects'
+import { useProjectsStore, type IssueActivityEvent } from '../../stores/projects'
 import { useUiStore } from '../../stores/ui'
 import type { PageProps } from '../../types'
 
@@ -38,6 +47,7 @@ interface WorkspaceOptions {
  */
 export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions = {}) {
   const routerRoute = useRoute()
+  const router = useRouter()
   const projectsStore = useProjectsStore()
   const agentsStore = useAgentsStore()
   const events = useEventsStore()
@@ -47,6 +57,8 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
 
   const createOpen = ref(false)
   const creating = ref(false)
+  const createIssueOpen = ref(false)
+  const creatingIssue = ref(false)
   const editOpen = ref(false)
   const savingEdit = ref(false)
   const lastViewedId = ref(readLastProjectId())
@@ -104,17 +116,38 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     return projects.value.find((item) => item.id === id) ?? activeProjectDetail.value?.project
   })
   const issues = computed<Issue[]>(() => activeProjectDetail.value?.issues ?? [])
-  /** View-only status filter shared by the desktop rail and desktop list. */
-  const issueFilter = ref<IssueFilter>(DEFAULT_ISSUE_FILTER)
-  const filteredIssues = computed<Issue[]>(() =>
-    filterIssues(issues.value, issueFilter.value),
-  )
-  function setIssueFilter(value: IssueFilter): void {
-    issueFilter.value = value
+  /** URL-backed list filters; changing them only rewrites the query string. */
+  const issueFilters = computed<IssueListFilters>(() => parseIssueListFilters(routerRoute.query))
+  const visibleIssues = computed<Issue[]>(() => visibleIssuesForList(issues.value, issueFilters.value))
+
+  let pendingIssueQuery: LocationQueryRaw | null = null
+  function currentIssueQuery(): IssueQuery {
+    return (pendingIssueQuery ?? routerRoute.query) as IssueQuery
   }
-  function filteredIssuesOf(id: string): Issue[] {
-    return filterIssues(issuesOf(id), issueFilter.value)
+
+  function applyIssueQuery(query: LocationQueryRaw): void {
+    pendingIssueQuery = query
+    // Chain rapid select changes from the pending query so a slow replace
+    // cannot drop the previous filter change.
+    void router
+      .replace({ query })
+      .catch(() => {})
+      .finally(() => {
+        if (pendingIssueQuery === query) pendingIssueQuery = null
+      })
   }
+
+  function updateIssueFilter(key: keyof IssueListFilters, value: string): void {
+    const base = currentIssueQuery()
+    const current = pendingIssueQuery ? parseIssueListFilters(base) : issueFilters.value
+    const next = normalizeIssueFilterPatch(current, key, value)
+    applyIssueQuery(withIssueListFilters(base, next) as LocationQueryRaw)
+  }
+
+  function clearIssueFilters(): void {
+    applyIssueQuery(withoutIssueListFilters(currentIssueQuery()) as LocationQueryRaw)
+  }
+
   const projectLoading = computed(() => Boolean(activeProjectId.value && projectsStore.detailLoading[activeProjectId.value]))
   const projectError = computed(() => (activeProjectId.value ? projectsStore.detailError[activeProjectId.value] ?? '' : ''))
 
@@ -146,6 +179,10 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   const pendingTaskId = ref('')
 
   const agents = computed<Agent[]>(() => agentsStore.agents)
+  const activeLeaders = computed<IssueFilterOption[]>(() => activeLeaderOptions(agents.value))
+  const issueLeaderOptions = computed<IssueFilterOption[]>(() =>
+    leaderFilterOptions(agents.value, issues.value, issueFilters.value.leader),
+  )
   const canCancel = computed(() => issueCanCancel(selectedIssue.value))
   const canReopen = computed(() => issueCanReopen(selectedIssue.value))
 
@@ -244,6 +281,17 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     if (loaded) return loaded.content
     return project.value?.playbook ?? ''
   })
+  /** Issue-list Track options: project.playbook, falling back to GET playbook when empty. */
+  const issuePlaybookContent = computed(() => {
+    const id = activeProjectId.value
+    if (!id) return ''
+    const loaded = projectsStore.playbooks[id]
+    const projectPlaybook = project.value?.playbook ?? activeProjectDetail.value?.project.playbook ?? ''
+    if (loaded && loaded.content.trim()) return loaded.content
+    if (projectPlaybook.trim()) return projectPlaybook
+    return loaded?.content ?? ''
+  })
+  const issueTracks = computed<string[]>(() => issueTracksFromPlaybook(issuePlaybookContent.value))
   const playbookUpdatedAt = computed(() => playbook.value?.updatedAt)
   const playbookLoading = computed(() =>
     Boolean(projectId.value && projectsStore.playbookLoading[projectId.value]),
@@ -297,6 +345,41 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       return errorMessage(cause)
     } finally {
       creating.value = false
+    }
+  }
+
+  function openCreateIssue(): void {
+    if (!activeProjectId.value) return
+    createIssueOpen.value = true
+  }
+
+  function closeCreateIssue(): void {
+    if (creatingIssue.value) return
+    createIssueOpen.value = false
+  }
+
+  async function createIssue(value: CreateIssueFormValue): Promise<string | undefined> {
+    if (creatingIssue.value) return undefined
+    const pid = activeProjectId.value
+    if (!pid) return '项目还没有准备好，请稍后再试。'
+    creatingIssue.value = true
+    try {
+      const created = await projectsStore.createIssue(pid, {
+        title: value.title,
+        goal: value.goal,
+        track: value.track,
+        priority: value.priority,
+        ownerAgentId: value.ownerAgentId,
+        waitingOnIssueId: value.waitingOnIssueId,
+      })
+      createIssueOpen.value = false
+      ui.toast(`issue「${created.title}」已创建`)
+      if (created.id) openIssue(created.id, pid)
+      return undefined
+    } catch (cause) {
+      return errorMessage(cause)
+    } finally {
+      creatingIssue.value = false
     }
   }
 
@@ -605,6 +688,88 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     { immediate: true },
   )
 
+  // Track options source: project.playbook is normally present in the project
+  // detail; only when it is empty (e.g. older payload) fall back to GET playbook.
+  const issuePlaybookFallbackFor = ref('')
+  watch(
+    () =>
+      [
+        activeProjectId.value,
+        routeName.value,
+        issuePlaybookContent.value,
+        Boolean(activeProjectDetail.value),
+      ] as const,
+    ([pid, name, content, detailLoaded]) => {
+      if (!pid) {
+        issuePlaybookFallbackFor.value = ''
+        return
+      }
+      if (!detailLoaded) return
+      if (content.trim()) {
+        issuePlaybookFallbackFor.value = ''
+        return
+      }
+      if (name !== 'project' && !(name === 'projects' && rootOverview)) return
+      if (projectsStore.playbooks[pid] || projectsStore.playbookLoading[pid]) return
+      if (issuePlaybookFallbackFor.value === pid) return
+      issuePlaybookFallbackFor.value = pid
+      void projectsStore.loadPlaybook(pid)
+    },
+    { immediate: true },
+  )
+
+  // SSE issue.updated / task.updated: reload the open project (and any loaded
+  // issue detail) through a coalescing queue so rapid events never stack
+  // concurrent fetches. URL filters and scroll position are untouched.
+  let issueEventQueued = false
+  let issueRefreshRunning = false
+  let queuedIssueProjectId = ''
+  const queuedIssueDetailIds = new Set<string>()
+
+  async function drainIssueEvents(): Promise<void> {
+    if (issueRefreshRunning) return
+    issueRefreshRunning = true
+    try {
+      while (issueEventQueued) {
+        issueEventQueued = false
+        const projectIdValue = queuedIssueProjectId
+        const detailIds = [...queuedIssueDetailIds]
+        queuedIssueDetailIds.clear()
+        if (!projectIdValue) continue
+        const jobs: Promise<unknown>[] = [projectsStore.loadProject(projectIdValue, true)]
+        for (const detailId of detailIds) {
+          if (projectsStore.issueDetails[detailId]) {
+            jobs.push(projectsStore.loadIssue(detailId, true))
+          }
+        }
+        await Promise.all(jobs)
+      }
+    } finally {
+      issueRefreshRunning = false
+    }
+  }
+
+  function queueIssueActivity(event: IssueActivityEvent): void {
+    const pid = activeProjectId.value
+    if (!pid || event.projectId !== pid) return
+    if (!projectsStore.details[pid]) return
+    queuedIssueProjectId = pid
+    const targetIssueId = event.issueId || issueId.value
+    if (targetIssueId && projectsStore.issueDetails[targetIssueId]) {
+      queuedIssueDetailIds.add(targetIssueId)
+    }
+    issueEventQueued = true
+    void drainIssueEvents()
+  }
+
+  watch(
+    () => projectsStore.issueActivity,
+    (event) => {
+      if (event) queueIssueActivity(event)
+    },
+    { flush: 'sync' },
+  )
+
   // SSE reconnect catch-up: reload the open project, issue and knowledge
   // surfaces so a gap while disconnected cannot leave stale detail data.
   watch(
@@ -617,6 +782,9 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       const name = props.route.name
       if (name === 'project' || name === 'project-knowledge' || (name === 'projects' && rootOverview)) {
         void loadKnowledge(pid)
+      }
+      if (name === 'project' || (name === 'projects' && rootOverview)) {
+        if (projectsStore.playbooks[pid]) void projectsStore.loadPlaybook(pid, true)
       }
       if (name === 'project-playbook') {
         void projectsStore.loadPlaybook(pid, true)
@@ -658,10 +826,13 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     project,
     projectDetail: activeProjectDetail,
     issues,
-    issueFilter,
-    filteredIssues,
-    filteredIssuesOf,
-    setIssueFilter,
+    issueFilters,
+    visibleIssues,
+    issueTracks,
+    activeLeaders,
+    issueLeaderOptions,
+    updateIssueFilter,
+    clearIssueFilters,
     projectLoading,
     projectError,
     loadProjects,
@@ -678,6 +849,11 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     openBoard,
     backToIssue,
     backToProject,
+    createIssueOpen,
+    creatingIssue,
+    openCreateIssue,
+    closeCreateIssue,
+    createIssue,
     // agents
     agents,
     agentById,

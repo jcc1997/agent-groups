@@ -4,7 +4,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { vi } from 'vitest'
 import DesktopProjectPage from '../../src/components/project/DesktopProjectPage.vue'
 import type { ExecutionNode } from '../../src/api/nodes'
-import type { Issue, Project } from '../../src/api/types'
+import type { Agent, Issue, Project } from '../../src/api/types'
 import { viewRouteFromRouter } from '../../src/router'
 import type { Route } from '../../src/types'
 
@@ -40,6 +40,18 @@ export function project(overrides: Partial<Project> = {}): Project {
   }
 }
 
+export function agent(overrides: Partial<Agent> = {}): Agent {
+  return {
+    id: 'leader-1',
+    name: 'Leader 一',
+    role: 'leader',
+    runtime: 'claude',
+    status: 'idle',
+    statusRaw: 'idle',
+    ...overrides,
+  }
+}
+
 export function node(overrides: Partial<ExecutionNode> = {}): ExecutionNode {
   return {
     id: 'node-1',
@@ -67,6 +79,7 @@ export interface HubOptions {
   issues?: Record<string, Issue[]>
   playbooks?: Record<string, PlaybookRecord>
   nodes?: ExecutionNode[]
+  agents?: Agent[]
   /** Force one write (POST/PATCH/PUT) to fail with this envelope message. */
   failWrite?: { method?: string; pathMatch?: string; status?: number; message: string }
 }
@@ -82,7 +95,9 @@ export interface ProjectHub {
   calls: HubCall[]
   fetchMock: ReturnType<typeof vi.fn>
   projects: Project[]
+  issues: Record<string, Issue[]>
   playbooks: Record<string, PlaybookRecord>
+  agents: Agent[]
   pushSse: (type: string, data: unknown, id?: string) => void
   writes: () => HubCall[]
 }
@@ -98,8 +113,10 @@ export function createProjectHub(options: HubOptions): ProjectHub {
     playbooks[id] = { ...record }
   }
   const nodes = options.nodes ?? []
+  const agents = options.agents ?? []
   const calls: HubCall[] = []
   let nextProject = 1
+  let nextIssue = 1
   let clock = 1
   let eventsController: ReadableStreamDefaultController<Uint8Array> | null = null
 
@@ -214,6 +231,47 @@ export function createProjectHub(options: HubOptions): ProjectHub {
       })
     }
 
+    const createIssueMatch = /^\/api\/v1\/projects\/([^/]+)\/issues$/.exec(path)
+    if (createIssueMatch) {
+      const id = decodeURIComponent(createIssueMatch[1]!)
+      const foundProject = projects.find((item) => item.id === id)
+      if (!foundProject) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'project not found' } })
+      }
+      if (method === 'GET') {
+        return jsonResponse(200, { ok: true, data: { issues: issues[id] ?? [] } })
+      }
+      if (method === 'POST') {
+        const data = (body ?? {}) as Record<string, unknown>
+        const list = issues[id] ?? (issues[id] = [])
+        const nextNumber =
+          Math.max(0, ...list.map((item) => Number(item.number ?? 0) || 0)) + 1
+        const created: Issue = {
+          id: `iss-new-${nextIssue++}`,
+          projectId: id,
+          number: nextNumber,
+          title: typeof data.title === 'string' ? data.title : '',
+          goal: typeof data.goal === 'string' ? data.goal : '',
+          frame: typeof data.frame === 'string' ? data.frame : '',
+          acceptance: '',
+          constraints: '',
+          status: typeof data.status === 'string' && data.status ? data.status : 'draft',
+          priority: typeof data.priority === 'string' && data.priority ? data.priority : 'medium',
+          track: typeof data.track === 'string' ? data.track : undefined,
+          ownerAgentId: typeof data.ownerAgentId === 'string' ? data.ownerAgentId : undefined,
+          waitingOnIssueId:
+            typeof data.waitingOnIssueId === 'string' ? data.waitingOnIssueId : undefined,
+          acceptanceRound: 0,
+          taskTotal: 0,
+          taskDone: 0,
+          createdAt: timestamp(),
+          updatedAt: timestamp(),
+        }
+        list.push(created)
+        return jsonResponse(200, { ok: true, data: { issue: created } })
+      }
+    }
+
     const projectMatch = /^\/api\/v1\/projects\/([^/]+)$/.exec(path)
     if (projectMatch) {
       const id = decodeURIComponent(projectMatch[1]!)
@@ -268,7 +326,7 @@ export function createProjectHub(options: HubOptions): ProjectHub {
     }
 
     if (method === 'GET' && path === '/api/v1/agents') {
-      return jsonResponse(200, { ok: true, data: { agents: [] } })
+      return jsonResponse(200, { ok: true, data: { agents } })
     }
     if (method === 'GET' && path === '/api/v1/nodes') {
       return jsonResponse(200, { ok: true, data: { nodes } })
@@ -283,7 +341,9 @@ export function createProjectHub(options: HubOptions): ProjectHub {
     calls,
     fetchMock,
     projects,
+    issues,
     playbooks,
+    agents,
     pushSse,
     writes: () => calls.filter((call) => call.method !== 'GET'),
   }
