@@ -232,7 +232,26 @@ func TestBossWriteKnowledgeFileCreateOverwriteSideEffects(t *testing.T) {
 		t.Fatalf("tree missing .markdown file: %+v", tree.Files)
 	}
 	if hits := boardKBSearchPaths(t, env, leaderID, projectID, "MARKDOWNTOKEN"); len(hits) != 1 || hits[0] != markdownRel {
-		t.Fatalf("markdown kb_search = %v, want [%s]", hits, markdownRel)
+		t.Fatalf("markdown kb_search before rebuild = %v, want [%s]", hits, markdownRel)
+	}
+	if _, serr := env.callTool(leaderID, "kb_index", map[string]any{"projectId": projectID}); serr != nil {
+		t.Fatalf("kb_index after .markdown: %v", serr)
+	}
+	if hits := boardKBSearchPaths(t, env, leaderID, projectID, "MARKDOWNTOKEN"); len(hits) != 1 || hits[0] != markdownRel {
+		t.Fatalf("markdown kb_search after rebuild = %v, want [%s]", hits, markdownRel)
+	}
+	tree, err = env.app.KnowledgeTree(ctx, projectID)
+	if err != nil {
+		t.Fatalf("KnowledgeTree after kb_index: %v", err)
+	}
+	foundMarkdown = false
+	for _, file := range tree.Files {
+		if file.Path == markdownRel {
+			foundMarkdown = true
+		}
+	}
+	if !foundMarkdown {
+		t.Fatalf("tree missing .markdown after kb_index: %+v", tree.Files)
 	}
 }
 
@@ -303,26 +322,28 @@ func TestBossWriteKnowledgeFileRejectsInvalidInputsWithoutSideEffects(t *testing
 		content       string
 		code          string
 		wantBoardHint bool
+		hidePath      bool
 	}{
-		{"empty path", projectID, "   ", "x", shared.CodeBadArg, false},
-		{"board file", projectID, "docs/new.board.jsonl", "x", shared.CodeBadArg, true},
-		{"uppercase board file", projectID, "docs/new.BOARD.JSONL", "x", shared.CodeBadArg, true},
-		{"normalized board file", projectID, "docs/./new.board.jsonl", "x", shared.CodeBadArg, true},
-		{"existing board file", projectID, "docs/keep.board.jsonl", "HACK BOARD", shared.CodeBadArg, true},
-		{"non markdown extension", projectID, "docs/new.txt", "x", shared.CodeBadArg, false},
-		{"no extension", projectID, "docs/README", "x", shared.CodeBadArg, false},
-		{"jsonl extension", projectID, "docs/plan.jsonl", "x", shared.CodeBadArg, false},
-		{"traversal", projectID, "../escape.md", "x", shared.CodeBadArg, false},
-		{"nested traversal", projectID, "docs/../../escape.md", "x", shared.CodeBadArg, false},
-		{"absolute path", projectID, filepath.Join(docsDir, "abs.md"), "x", shared.CodeBadArg, false},
-		{"destination directory", projectID, "docs/dir.md", "x", shared.CodeBadArg, false},
-		{"path component file", projectID, "docs/guide.md/child.md", "x", shared.CodeBadArg, false},
-		{"symlink escape", projectID, "docs/escape-link.md", "HACK LINK", shared.CodeBadArg, false},
-		{"dangling symlink escape", projectID, "docs/dangling-link.md", "HACK DANGLING", shared.CodeBadArg, false},
-		{"symlink dir component", projectID, "docs/escape-link.md/child.md", "x", shared.CodeBadArg, false},
-		{"too large", projectID, "docs/too-big.md", strings.Repeat("x", knowledgeMaxBytes+1), shared.CodeBadArg, false},
-		{"missing project", "proj_missing", "docs/ok.md", "x", shared.CodeNotFound, false},
-		{"symlink root escape", symlinkProjectID, "docs/root-escape.md", "HACK ROOT", shared.CodeBadArg, false},
+		{"empty path", projectID, "   ", "x", shared.CodeBadArg, false, false},
+		{"board file", projectID, "docs/new.board.jsonl", "x", shared.CodeBadArg, true, false},
+		{"uppercase board file", projectID, "docs/new.BOARD.JSONL", "x", shared.CodeBadArg, true, false},
+		{"normalized board file", projectID, "docs/./new.board.jsonl", "x", shared.CodeBadArg, true, false},
+		{"existing board file", projectID, "docs/keep.board.jsonl", "HACK BOARD", shared.CodeBadArg, true, false},
+		{"non markdown extension", projectID, "docs/new.txt", "x", shared.CodeBadArg, false, false},
+		{"no extension", projectID, "docs/README", "x", shared.CodeBadArg, false, false},
+		{"jsonl extension", projectID, "docs/plan.jsonl", "x", shared.CodeBadArg, false, false},
+		{"traversal", projectID, "../escape.md", "x", shared.CodeBadArg, false, false},
+		{"nested traversal", projectID, "docs/../../escape.md", "x", shared.CodeBadArg, false, false},
+		{"absolute path", projectID, filepath.Join(docsDir, "abs.md"), "x", shared.CodeBadArg, false, false},
+		{"destination directory", projectID, "docs/dir.md", "x", shared.CodeBadArg, false, false},
+		{"path component file", projectID, "docs/guide.md/child.md", "x", shared.CodeBadArg, false, false},
+		{"symlink escape", projectID, "docs/escape-link.md", "HACK LINK", shared.CodeBadArg, false, false},
+		{"dangling symlink escape", projectID, "docs/dangling-link.md", "HACK DANGLING", shared.CodeBadArg, false, false},
+		{"symlink dir component", projectID, "docs/escape-link.md/child.md", "x", shared.CodeBadArg, false, false},
+		{"too large", projectID, "docs/too-big.md", strings.Repeat("x", knowledgeMaxBytes+1), shared.CodeBadArg, false, false},
+		{"missing project", "proj_missing", "docs/ok.md", "x", shared.CodeNotFound, false, false},
+		{"symlink root escape", symlinkProjectID, "docs/root-escape.md", "HACK ROOT", shared.CodeBadArg, false, false},
+		{"leading backslash", projectID, `\docs\secret.md`, "x", shared.CodeBadArg, false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -339,6 +360,9 @@ func TestBossWriteKnowledgeFileRejectsInvalidInputsWithoutSideEffects(t *testing
 			}
 			if tc.wantBoardHint && (!strings.Contains(se.Message, "board_edit") || !strings.Contains(se.Message, "/board/ops")) {
 				t.Fatalf("board rejection message = %q, want board_edit and /board/ops hint", se.Message)
+			}
+			if tc.hidePath && strings.Contains(se.Message, `\docs`) {
+				t.Fatalf("invalid path label leaked backslash path: %q", se.Message)
 			}
 			if got := bossKnowledgeAuditCount(t, env); got != auditBefore {
 				t.Fatalf("rejected write wrote audit: %d -> %d", auditBefore, got)

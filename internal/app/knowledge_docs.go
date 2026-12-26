@@ -152,10 +152,10 @@ func knowledgePathError(err error, rel string) *shared.Error {
 }
 
 // isKnowledgeMarkdownPath reports whether rel is an ordinary project
-// markdown document (not a whiteboard file).
+// markdown document (not a whiteboard file). Shared by tree-adjacent write
+// validation, kb_index and incremental FTS refresh.
 func isKnowledgeMarkdownPath(rel string) bool {
-	lower := strings.ToLower(rel)
-	return strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".markdown")
+	return files.IsKnowledgeMarkdownPath(rel)
 }
 
 // bossKnowledgeWriteError maps path/write failures to stable app errors

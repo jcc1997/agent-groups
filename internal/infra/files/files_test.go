@@ -2,6 +2,7 @@ package files
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -67,7 +68,6 @@ func TestKnowledgeTreeListsMarkdownAndBoardFilesOnly(t *testing.T) {
 	}
 	want := []string{
 		"decisions/auth.md",
-		"docs/UPPER.BOARD.JSONL",
 		"docs/guide.MD",
 		"docs/notes.markdown",
 		"docs/plan.board.jsonl",
@@ -82,5 +82,69 @@ func TestKnowledgeTreeListsMarkdownAndBoardFilesOnly(t *testing.T) {
 	empty, err := writer.KnowledgeTree(context.Background(), "missing_project")
 	if err != nil || empty == nil || len(empty) != 0 {
 		t.Fatalf("missing project tree = %v err=%v, want empty non-nil", empty, err)
+	}
+}
+
+// TestKnowledgeTreeRejectsSymlinkedProjectAncestors pins that tree lookup
+// reuses the DocsStore root containment check: symlinked project or projects
+// ancestors cannot expose files outside the data directory, while a normal
+// project directory is still listed.
+func TestKnowledgeTreeRejectsSymlinkedProjectAncestors(t *testing.T) {
+	ctx := context.Background()
+
+	dataDir := t.TempDir()
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "knowledge", "secret.md")
+	if err := os.MkdirAll(filepath.Dir(secret), 0o700); err != nil {
+		t.Fatalf("mkdir outside knowledge: %v", err)
+	}
+	if err := os.WriteFile(secret, []byte("SECRET"), 0o600); err != nil {
+		t.Fatalf("write outside secret: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dataDir, "projects"), 0o700); err != nil {
+		t.Fatalf("mkdir projects: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dataDir, "projects", "linked")); err != nil {
+		t.Fatalf("symlink project dir: %v", err)
+	}
+	normalRoot := filepath.Join(dataDir, "projects", "normal", "knowledge")
+	if err := os.MkdirAll(normalRoot, 0o700); err != nil {
+		t.Fatalf("mkdir normal project: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(normalRoot, "guide.md"), []byte("ok"), 0o600); err != nil {
+		t.Fatalf("write normal guide: %v", err)
+	}
+
+	writer := NewKnowledgeWriter(dataDir)
+	tree, err := writer.KnowledgeTree(ctx, "linked")
+	if !errors.Is(err, ErrPathEscape) {
+		t.Fatalf("symlinked project dir tree err = %v, want ErrPathEscape", err)
+	}
+	if len(tree) != 0 {
+		t.Fatalf("symlinked project dir listed files: %v", tree)
+	}
+	tree, err = writer.KnowledgeTree(ctx, "normal")
+	if err != nil || len(tree) != 1 || tree[0].Path != "guide.md" {
+		t.Fatalf("normal project tree = %v err=%v, want guide.md", tree, err)
+	}
+
+	dataDir2 := t.TempDir()
+	outside2 := t.TempDir()
+	secret2 := filepath.Join(outside2, "p", "knowledge", "secret.md")
+	if err := os.MkdirAll(filepath.Dir(secret2), 0o700); err != nil {
+		t.Fatalf("mkdir outside2 knowledge: %v", err)
+	}
+	if err := os.WriteFile(secret2, []byte("SECRET"), 0o600); err != nil {
+		t.Fatalf("write outside2 secret: %v", err)
+	}
+	if err := os.Symlink(outside2, filepath.Join(dataDir2, "projects")); err != nil {
+		t.Fatalf("symlink projects dir: %v", err)
+	}
+	tree, err = NewKnowledgeWriter(dataDir2).KnowledgeTree(ctx, "p")
+	if !errors.Is(err, ErrPathEscape) {
+		t.Fatalf("symlinked projects dir tree err = %v, want ErrPathEscape", err)
+	}
+	if len(tree) != 0 {
+		t.Fatalf("symlinked projects dir listed files: %v", tree)
 	}
 }

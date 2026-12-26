@@ -338,6 +338,15 @@ func TestBossKnowledgeFileHTTPTreeAndPut(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("PUT .markdown = %d %v", status, body)
 	}
+	if hits := hubKBSearchPaths(t, env, leaderToken, projectID, "MARKDOWNHTTPTOKEN"); len(hits) != 1 || hits[0] != markdownRel {
+		t.Fatalf("kb_search .markdown before rebuild = %v, want [%s]", hits, markdownRel)
+	}
+	if _, errPayload := env.toolData(leaderToken, "kb_index", map[string]any{"projectId": projectID}); errPayload != nil {
+		t.Fatalf("kb_index after .markdown: %v", errPayload)
+	}
+	if hits := hubKBSearchPaths(t, env, leaderToken, projectID, "MARKDOWNHTTPTOKEN"); len(hits) != 1 || hits[0] != markdownRel {
+		t.Fatalf("kb_search .markdown after rebuild = %v, want [%s]", hits, markdownRel)
+	}
 	status, body = env.do(http.MethodGet, "/api/v1/projects/"+projectID+"/knowledge/tree", env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("GET tree after .markdown = %d %v", status, body)
@@ -349,6 +358,6 @@ func TestBossKnowledgeFileHTTPTreeAndPut(t *testing.T) {
 		}
 	}
 	if !foundMarkdown {
-		t.Fatalf("tree missing .markdown file: %v", body)
+		t.Fatalf("tree missing .markdown file after kb_index: %v", body)
 	}
 }

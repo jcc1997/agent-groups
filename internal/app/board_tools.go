@@ -153,7 +153,7 @@ func safeBoardRelPath(relPath string) string {
 		return ""
 	}
 	slash := filepath.ToSlash(rel)
-	if strings.HasPrefix(slash, "/") || filepath.IsAbs(rel) || strings.ContainsRune(slash, '\x00') {
+	if strings.HasPrefix(slash, "/") || strings.HasPrefix(slash, "\\") || filepath.IsAbs(rel) || strings.ContainsRune(slash, '\x00') {
 		return ""
 	}
 	for _, segment := range strings.Split(slash, "/") {
@@ -415,10 +415,13 @@ func boardSearchText(raw []byte) (string, bool) {
 
 // knowledgeSearchText extracts indexable text for one project knowledge file:
 // board files contribute only node text (never JSON keys/ids/bad lines);
-// ordinary markdown remains raw content.
+// ordinary markdown remains raw content; other extensions are not indexed.
 func knowledgeSearchText(relPath string, raw []byte) (string, bool) {
 	if isProjectBoardPath(relPath) {
 		return boardSearchText(raw)
+	}
+	if !isKnowledgeMarkdownPath(relPath) {
+		return "", false
 	}
 	return string(raw), true
 }

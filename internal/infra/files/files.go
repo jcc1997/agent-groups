@@ -84,11 +84,18 @@ func (w *KnowledgeWriter) DeleteKnowledge(_ context.Context, projectID, relPath 
 }
 
 // KnowledgeTree lists ordinary markdown documents (.md/.markdown) and
-// whiteboard files (*.board.jsonl, case-insensitive) below the knowledge root
-// with metadata. Other files, temp files and symlinks are omitted.
+// whiteboard files (*.board.jsonl, lowercase per whiteboard storage) below
+// the knowledge root with metadata. Other files, temp files and symlinks are
+// omitted.
 func (w *KnowledgeWriter) KnowledgeTree(_ context.Context, projectID string) ([]shared.KnowledgeFile, error) {
 	root, err := w.knowledgeRoot(projectID)
 	if err != nil {
+		return nil, err
+	}
+	// Same root/ancestor containment as DocsStore.ListAll: a symlinked
+	// projects/<id> or projects directory must not expose files outside the
+	// data directory through the tree.
+	if err := NewDocsStore(w.dataDir).ensureRootWithinData(root); err != nil {
 		return nil, err
 	}
 	out := []shared.KnowledgeFile{}
@@ -127,13 +134,18 @@ func (w *KnowledgeWriter) KnowledgeTree(_ context.Context, projectID string) ([]
 	return out, nil
 }
 
-// isKnowledgeTreeFile reports whether a project knowledge file is shown in
-// the docs tree: ordinary markdown plus whiteboard files (case-insensitive).
-func isKnowledgeTreeFile(name string) bool {
+// IsKnowledgeMarkdownPath reports whether name has an ordinary markdown
+// document extension (.md/.markdown, case-insensitive).
+func IsKnowledgeMarkdownPath(name string) bool {
 	lower := strings.ToLower(name)
-	return strings.HasSuffix(lower, ".md") ||
-		strings.HasSuffix(lower, ".markdown") ||
-		strings.HasSuffix(lower, ".board.jsonl")
+	return strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".markdown")
+}
+
+// isKnowledgeTreeFile reports whether a project knowledge file is shown in
+// the docs tree: ordinary markdown plus whiteboard files. The board suffix is
+// lowercase to match the whiteboard store and isProjectBoardPath.
+func isKnowledgeTreeFile(name string) bool {
+	return IsKnowledgeMarkdownPath(name) || strings.HasSuffix(name, ".board.jsonl")
 }
 
 func safeSegment(s string) string {

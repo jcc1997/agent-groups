@@ -398,8 +398,7 @@ func toolKBIndex(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			totalBytes += len(boardFile.Raw)
 			continue
 		}
-		isMarkdown := strings.HasSuffix(strings.ToLower(file.Path), ".md")
-		if !isMarkdown {
+		if !isKnowledgeMarkdownPath(file.Path) {
 			continue
 		}
 		raw, err := a.knowledge.ReadKnowledge(ctx, args.ProjectID, file.Path)
