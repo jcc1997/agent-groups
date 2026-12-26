@@ -63,11 +63,11 @@ test('M7-04 @cos mention + /skill candidates use real members and real skills', 
     expect(repoIds.has(id), `skill candidate ${id} must exist in the real repo`).toBe(true);
     expect(selectedSkills.includes(id), `skill candidate ${id} must be selected for this leader`).toBe(true);
   }
-  await expect(page.locator('[data-testid="composer-candidate"][data-candidate-token="platform-model"]')).toBeVisible();
+  await expect(page.locator('[data-testid="composer-candidate"][data-candidate-token="write-frame"]')).toBeVisible();
 
   // Picking a candidate inserts a real skill token in the composer.
-  await page.locator('[data-testid="composer-candidate"][data-candidate-token="platform-model"]').click();
-  const skillToken = page.locator('[data-testid="composer-candidate-token"][data-token-type="skill"][data-token-id="platform-model"]');
+  await page.locator('[data-testid="composer-candidate"][data-candidate-token="write-frame"]').click();
+  const skillToken = page.locator('[data-testid="composer-candidate-token"][data-token-type="skill"][data-token-id="write-frame"]');
   await expect(skillToken).toBeVisible({ timeout: 10_000 });
   await expect(candidates).toHaveCount(0);
 

@@ -64,12 +64,12 @@ test('E1 8-step onboarding creates CoS, leader and project and lands on /cos', a
     await expect(page.getByTestId('setup-leader-skip')).toHaveCount(0);
     await expect(page.getByTestId('setup-next')).toHaveCount(0);
     await expect(page.getByTestId('setup-skip-intro')).toHaveCount(0);
-    // M9: 06 defaults to the new CoS persona from meta + managing-up.
+    // prompt-v10: 06 defaults to the new CoS persona from meta + the 5 CoS skills.
     await expect(page.getByTestId('setup-cos-prompt')).toHaveValue(pd.defaultCoSPersona, { timeout: 15_000 });
     await expect(page.getByTestId('setup-cos-fixed-layers')).toBeVisible();
     await expect(page.getByTestId('setup-cos-fixed-layers')).toContainText(pd.collaborationWorkflow);
     await expect(page.getByTestId('setup-cos-fixed-layers')).toContainText(pd.hardRules);
-    await expect(page.getByTestId('setup-cos-skill-managing-up')).toBeChecked({ timeout: 15_000 });
+    await expect(page.getByTestId('setup-cos-skill-chat-requirements')).toBeChecked({ timeout: 15_000 });
     await expect(page.getByTestId('setup-cos-skill-cos-duty')).toHaveCount(0);
 
     await page.getByTestId('setup-cos-name').fill('E2E CoS');
@@ -89,7 +89,13 @@ test('E1 8-step onboarding creates CoS, leader and project and lands on /cos', a
     expect(cos.agent.name).toBe('E2E CoS');
     expect(cos.agent.runtime).toBe('fake');
     expect(cos.agent.status).not.toBe('stopped');
-    expect(cos.skills).toEqual(['managing-up']);
+    expect(cos.skills).toEqual([
+      'chat-requirements',
+      'kickoff-project',
+      'review-frame',
+      'show-boss-page',
+      'talk-to-leaders',
+    ]);
     expect(cos.prompt).toBe(pd.defaultCoSPersona);
 
     await page.getByTestId('setup-cos-create').click();
@@ -122,12 +128,9 @@ test('E1 8-step onboarding creates CoS, leader and project and lands on /cos', a
     expect(leaderDetail.body.data.config.personaTemplateId).toBe('leader-design-veteran');
     expect(leaderDetail.body.data.config.prompt).toBe(defaultLeaderTpl.body);
     expect([...(leaderDetail.body.data.effectiveConfig.skills || [])].sort()).toEqual([
-      'managing-up',
-      'platform-model',
-      'project-playbook',
-      'task-execution',
-      'task-framing',
-      'team-delivery',
+      'advance-issue',
+      'lead-niuma',
+      'write-frame',
     ]);
 
     // 08: first project (optional) → finish.
