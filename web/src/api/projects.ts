@@ -1,6 +1,7 @@
 import { api } from './client'
 import { asRecord, asNumber, asString, listOf, omitEmpty, pick, pickBool, pickString, pickNumber } from './normalize'
-import type { Project, ProjectPatch, ProjectPlaybook, Issue, IssuePendingRequest, Task } from './types'
+import type { Project, ProjectPatch, ProjectPlaybook, Issue, IssuePatch, IssuePendingRequest, Task } from './types'
+export type { IssuePatch } from './types'
 
 export function normalizeProject(payload: unknown): Project {
   const record = asRecord(payload)
@@ -115,16 +116,26 @@ export function normalizeIssue(payload: unknown): Issue {
 
 export function normalizeTask(payload: unknown): Task {
   const record = asRecord(payload)
+  const rawDepends = pick(record, 'dependsOnIds', 'depends_on_ids')
+  const dependsOnIds = Array.isArray(rawDepends)
+    ? rawDepends
+        .map((value) => asString(value)?.trim() ?? '')
+        .filter((value) => Boolean(value))
+    : []
   return {
     id: pickString(record, 'id', 'taskId', 'task_id') ?? '',
     issueId: pickString(record, 'issueId', 'issue_id') ?? '',
+    number: pickNumber(record, 'number', 'taskNumber', 'task_number') ?? 0,
     title: pickString(record, 'title', 'name') ?? '未命名任务',
-    description: pickString(record, 'description', 'detail'),
+    description: pickString(record, 'description', 'detail') ?? '',
+    brief: pickString(record, 'brief') ?? '',
+    completionCriteria: pickString(record, 'completionCriteria', 'completion_criteria') ?? '',
     status: (pickString(record, 'status', 'state') ?? 'backlog').toLowerCase(),
     ownerAgentId: pickString(record, 'ownerAgentId', 'owner_agent_id', 'owner') ?? undefined,
     branch: pickString(record, 'branch'),
     mrUrl: pickString(record, 'mrUrl', 'mr_url', 'mr'),
     dependsOn: pickString(record, 'dependsOn', 'depends_on'),
+    dependsOnIds,
     worktree: pickString(record, 'worktree', 'worktreePath', 'worktree_path'),
     createdAt: pickString(record, 'createdAt', 'created_at'),
     updatedAt: pickString(record, 'updatedAt', 'updated_at'),
@@ -231,14 +242,29 @@ export async function listIssues(projectId: string): Promise<Issue[]> {
 export interface IssueDetail {
   issue: Issue
   tasks: Task[]
+  /** Detail projections returned by GET /issues/{id} (T7a). */
+  project?: Project
+  playbook?: string
+  tracks?: string[]
 }
 
 export async function getIssue(id: string): Promise<IssueDetail> {
   const data = await api.get<unknown>(`/issues/${encodeURIComponent(id)}`)
   const record = asRecord(data)
+  const projectRaw = pick(record, 'project')
+  const playbookRaw = pick(record, 'playbook')
+  const tracksRaw = pick(record, 'tracks')
+  const tracks = Array.isArray(tracksRaw)
+    ? tracksRaw
+        .map((value) => asString(value)?.trim() ?? '')
+        .filter((value) => Boolean(value))
+    : []
   return {
     issue: normalizeIssue(pick(record, 'issue') ?? data),
     tasks: listOf(record, 'tasks').map(normalizeTask).filter((item) => Boolean(item.id)),
+    ...(projectRaw && typeof projectRaw === 'object' ? { project: normalizeProject(projectRaw) } : {}),
+    ...(typeof playbookRaw === 'string' ? { playbook: playbookRaw } : {}),
+    ...(Array.isArray(tracksRaw) ? { tracks } : {}),
   }
 }
 
@@ -302,6 +328,38 @@ export async function createIssue(projectId: string, input: CreateIssueInput): P
       waitingOnIssueId: input.waitingOnIssueId?.trim(),
     }),
     timeoutMs: 30_000,
+  })
+  const record = asRecord(data)
+  return normalizeIssue(pick(record, 'issue') ?? data)
+}
+
+/**
+ * PATCH /api/v1/issues/{id} → {issue}.
+ *
+ * Only keys present on the patch are sent (undefined omitted); explicit empty
+ * strings clear string fields and `archived: false` clears archivedAt. Errors
+ * propagate as the API envelope message.
+ */
+export async function updateIssue(issueId: string, patch: IssuePatch): Promise<Issue> {
+  if (!issueId) throw new Error('issueId is required')
+  const body: Record<string, unknown> = {}
+  for (const key of [
+    'title',
+    'goal',
+    'frame',
+    'track',
+    'priority',
+    'waitingOnIssueId',
+    'ownerAgentId',
+    'status',
+    'archived',
+  ] as const) {
+    const value = patch[key]
+    if (value !== undefined) body[key] = value
+  }
+  const data = await api.patch<unknown>(`/issues/${encodeURIComponent(issueId)}`, {
+    body,
+    timeoutMs: 20_000,
   })
   const record = asRecord(data)
   return normalizeIssue(pick(record, 'issue') ?? data)
