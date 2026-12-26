@@ -154,6 +154,7 @@ export function createProjectHub(options: HubOptions): ProjectHub {
   const calls: HubCall[] = []
   let nextProject = 1
   let nextIssue = 1
+  let nextBoardId = 1
   let clock = 1
   let eventsController: ReadableStreamDefaultController<Uint8Array> | null = null
 
@@ -370,7 +371,121 @@ export function createProjectHub(options: HubOptions): ProjectHub {
       const data = (body ?? {}) as Record<string, unknown>
       const rel = typeof data.path === 'string' ? data.path.trim() : ''
       if (!rel) return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'path is required' } })
-      return jsonResponse(200, { ok: true, data: { projectId: pid, path: rel, changed: [] } })
+      const ops = Array.isArray(data.ops) ? (data.ops as Array<Record<string, unknown>>) : []
+      if (!ops.length) return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'ops is required' } })
+      const board: BoardReadResult = boards[pid]?.[rel] ?? {
+        projectId: pid,
+        path: rel,
+        nodes: [],
+        badLines: [],
+        href: `/projects/${encodeURIComponent(pid)}/docs/${rel.split('/').map(encodeURIComponent).join('/')}`,
+      }
+      if (!boards[pid]) boards[pid] = {}
+      boards[pid]![rel] = board
+      const changed: BoardReadResult['nodes'] = []
+      const hrefFor = (id: string): string =>
+        `/projects/${encodeURIComponent(pid)}/docs/${rel.split('/').map(encodeURIComponent).join('/')}#${id}`
+      for (const op of ops) {
+        const kind = typeof op.op === 'string' ? op.op : ''
+        if (kind === 'update') {
+          const id = String(op.id ?? '')
+          const index = board.nodes.findIndex((node) => node.id === id)
+          if (index < 0) {
+            return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${id}` } })
+          }
+          const current = board.nodes[index]!
+          if (Number(op.rev ?? 0) !== current.rev) {
+            return jsonResponse(409, {
+              ok: false,
+              error: { code: 'CONFLICT', message: `node ${id} rev conflict`, details: { actual: { ...current } } },
+            })
+          }
+          const type = typeof op.type === 'string' && op.type ? op.type : current.type
+          const next = {
+            ...current,
+            rev: current.rev + 1,
+            type,
+            text: typeof op.text === 'string' ? op.text : undefined,
+            url: typeof op.url === 'string' ? op.url : undefined,
+            href: hrefFor(id),
+          }
+          if (next.type === 'image' || next.type === 'link') delete next.text
+          else delete next.url
+          board.nodes[index] = next
+          changed.push(next)
+        } else if (kind === 'insert') {
+          const type = typeof op.type === 'string' ? op.type : ''
+          if (!['markdown', 'mermaid', 'image', 'link'].includes(type)) {
+            return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'invalid node type' } })
+          }
+          if (op.after && op.before) {
+            return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'after and before are mutually exclusive' } })
+          }
+          const id = `n${(nextIssue * 37 + nextBoardId++).toString(16).padStart(4, '0')}`
+          const node: BoardReadResult['nodes'][number] = {
+            id,
+            rev: 1,
+            type,
+            href: hrefFor(id),
+            ...(type === 'markdown' || type === 'mermaid'
+              ? { text: typeof op.text === 'string' ? op.text : '' }
+              : { url: typeof op.url === 'string' ? op.url : '' }),
+          }
+          let index = board.nodes.length
+          if (op.after) {
+            const found = board.nodes.findIndex((item) => item.id === String(op.after))
+            if (found < 0) {
+              return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${String(op.after)}` } })
+            }
+            index = found + 1
+          } else if (op.before) {
+            const found = board.nodes.findIndex((item) => item.id === String(op.before))
+            if (found < 0) {
+              return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${String(op.before)}` } })
+            }
+            index = found
+          }
+          board.nodes.splice(index, 0, node)
+          changed.push(node)
+        } else if (kind === 'move') {
+          const id = String(op.id ?? '')
+          const index = board.nodes.findIndex((node) => node.id === id)
+          if (index < 0) {
+            return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${id}` } })
+          }
+          const [node] = board.nodes.splice(index, 1)
+          let target = board.nodes.length
+          if (op.after) {
+            const found = board.nodes.findIndex((item) => item.id === String(op.after))
+            if (found < 0) return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${String(op.after)}` } })
+            target = found + 1
+          } else if (op.before) {
+            const found = board.nodes.findIndex((item) => item.id === String(op.before))
+            if (found < 0) return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${String(op.before)}` } })
+            target = found
+          }
+          board.nodes.splice(target, 0, node!)
+          changed.push({ ...node! })
+        } else if (kind === 'delete') {
+          const id = String(op.id ?? '')
+          const index = board.nodes.findIndex((node) => node.id === id)
+          if (index < 0) {
+            return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: `board node not found: ${id}` } })
+          }
+          const current = board.nodes[index]!
+          if (Number(op.rev ?? 0) !== current.rev) {
+            return jsonResponse(409, {
+              ok: false,
+              error: { code: 'CONFLICT', message: `node ${id} rev conflict`, details: { actual: { ...current } } },
+            })
+          }
+          board.nodes.splice(index, 1)
+          changed.push({ ...current })
+        } else {
+          return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: `unknown op: ${kind}` } })
+        }
+      }
+      return jsonResponse(200, { ok: true, data: { projectId: pid, path: rel, changed } })
     }
 
     const createIssueMatch = /^\/api\/v1\/projects\/([^/]+)\/issues$/.exec(path)
