@@ -205,9 +205,11 @@ func TestF11HubHasNoWorkspaceRepoOrWorktreeBoundary(t *testing.T) {
 	if raw, err := os.ReadFile(knowledgePath); err != nil || !strings.Contains(string(raw), "边界项目知识文档") {
 		t.Fatalf("project knowledge missing at %s: err=%v content=%q", knowledgePath, err, raw)
 	}
-	// Boss knowledge read API serves the same projects/<pid>/knowledge truth.
+	// Boss knowledge read API serves the same projects/<pid>/knowledge truth,
+	// listing both the markdown doc and the whiteboard file.
 	tree, kerr := env.app.KnowledgeTree(ctx, projectID)
-	if kerr != nil || len(tree.Files) != 1 || tree.Files[0].Path != "design/api.md" {
+	if kerr != nil || len(tree.Files) != 2 ||
+		tree.Files[0].Path != "boards/workspace.board.jsonl" || tree.Files[1].Path != "design/api.md" {
 		t.Fatalf("KnowledgeTree = %+v err=%v", tree, kerr)
 	}
 	doc, kerr := env.app.KnowledgeFile(ctx, projectID, "design/api.md")

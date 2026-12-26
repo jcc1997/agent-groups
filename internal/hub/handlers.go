@@ -307,6 +307,26 @@ func (s *Server) handleKnowledgeFile(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, file)
 }
 
+// handleWriteKnowledgeFile implements PUT /api/v1/projects/{id}/knowledge/file
+// with body {path, content}: Boss whole-file overwrite/create of ordinary
+// project markdown (whiteboard *.board.jsonl must use the board ops route).
+func (s *Server) handleWriteKnowledgeFile(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	result, err := s.app.BossWriteKnowledgeFile(r.Context(), r.PathValue("id"), in.Path, in.Content)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, result)
+}
+
 // ----- settings / token -----
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {

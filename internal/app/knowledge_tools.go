@@ -92,7 +92,7 @@ func registerKnowledgeTools() {
 			"projectId":{"type":"string"},
 			"path":{"type":"string"}
 		},"required":["projectId","path"],"additionalProperties":false}`, toolKBDelete)
-	registerTool("kb_index", "重建项目知识库 FTS5 派生索引（扫描 projects/<id>/knowledge 下全部 .md 与 *.board.jsonl；白板只索引节点文字）。", `{
+	registerTool("kb_index", "重建项目知识库 FTS5 派生索引（扫描 projects/<id>/knowledge 下全部 .md/.markdown 与 *.board.jsonl；白板只索引节点文字）。", `{
 		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolKBIndex)
 	// M7 free knowledge documents (6 tools): knowledge_list/read/write/append/delete/search.
 	registerKnowledgeDocsTools()
@@ -398,8 +398,7 @@ func toolKBIndex(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			totalBytes += len(boardFile.Raw)
 			continue
 		}
-		isMarkdown := strings.HasSuffix(strings.ToLower(file.Path), ".md")
-		if !isMarkdown {
+		if !isKnowledgeMarkdownPath(file.Path) {
 			continue
 		}
 		raw, err := a.knowledge.ReadKnowledge(ctx, args.ProjectID, file.Path)

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/infra/files"
@@ -147,6 +149,139 @@ func knowledgePathError(err error, rel string) *shared.Error {
 	default:
 		return internal(err)
 	}
+}
+
+// isKnowledgeMarkdownPath reports whether rel is an ordinary project
+// markdown document (not a whiteboard file). Shared by tree-adjacent write
+// validation, kb_index and incremental FTS refresh.
+func isKnowledgeMarkdownPath(rel string) bool {
+	return files.IsKnowledgeMarkdownPath(rel)
+}
+
+// bossKnowledgeWriteError maps path/write failures to stable app errors
+// without echoing the absolute data-dir path.
+func bossKnowledgeWriteError(relPath string, err error) *shared.Error {
+	safe := safeBoardRelPath(relPath)
+	label := ""
+	if safe != "" {
+		label = " " + safe
+	}
+	switch {
+	case errors.Is(err, files.ErrPathInvalid):
+		return shared.BadArg("invalid knowledge path" + label + ": path must be relative and must not contain '..' or NUL")
+	case errors.Is(err, files.ErrPathEscape):
+		return shared.BadArg("invalid knowledge path" + label + ": escapes the project knowledge root")
+	case errors.Is(err, files.ErrIsDir):
+		return shared.BadArg("knowledge path" + label + " is a directory")
+	case errors.Is(err, syscall.ENOTDIR):
+		return shared.BadArg("invalid knowledge path" + label + ": path component is not a directory")
+	case errors.Is(err, syscall.ELOOP):
+		return shared.BadArg("invalid knowledge path" + label + ": too many levels of symbolic links")
+	}
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		reason := "filesystem error"
+		if pe.Err != nil {
+			reason = pe.Err.Error()
+		}
+		if safe != "" {
+			return shared.InternalErr("knowledge file write failed for " + safe + ": " + reason)
+		}
+		return shared.InternalErr("knowledge file write failed: " + reason)
+	}
+	return shared.InternalErr("knowledge file write failed")
+}
+
+// checkKnowledgeWriteSymlinks rejects any symlink at the knowledge root or
+// along the relative path, including dangling links whose target does not
+// exist yet (filepath.EvalSymlinks cannot resolve those).
+func checkKnowledgeWriteSymlinks(rootDir, rel string) error {
+	if info, err := os.Lstat(rootDir); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return files.ErrPathEscape
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	cur := rootDir
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		cur = filepath.Join(cur, seg)
+		info, err := os.Lstat(cur)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return files.ErrPathEscape
+		}
+	}
+	return nil
+}
+
+// BossWriteKnowledgeFile overwrites or creates one ordinary project markdown
+// document for Boss HTTP PUT /api/v1/projects/{id}/knowledge/file. Whiteboard
+// *.board.jsonl files are rejected here and must use board_edit / board ops.
+func (a *App) BossWriteKnowledgeFile(ctx context.Context, projectID, relPath, content string) (map[string]any, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil, shared.BadArg("projectId is required")
+	}
+	if _, err := a.requireProject(ctx, projectID); err != nil {
+		if se, ok := shared.AsError(err); ok {
+			return nil, se
+		}
+		return nil, internal(err)
+	}
+	if strings.TrimSpace(relPath) == "" {
+		return nil, shared.BadArg("path is required")
+	}
+	clean, verr := files.ValidateRelPath(relPath)
+	if verr != nil {
+		return nil, bossKnowledgeWriteError(relPath, verr)
+	}
+	rel := filepath.ToSlash(clean)
+	if isKnowledgeBoardPath(rel) {
+		return nil, shared.BadArg("whiteboard files (*.board.jsonl) can only be modified via board_edit or the /projects/{id}/board/ops ops API: " + rel)
+	}
+	if !isKnowledgeMarkdownPath(rel) {
+		return nil, shared.BadArg("only .md or .markdown knowledge files can be written: " + rel)
+	}
+	if len(content) > knowledgeMaxBytes {
+		return nil, shared.BadArg("content is too large (max 256KB)")
+	}
+	if a.knowledge == nil {
+		return nil, shared.InternalErr("knowledge store is not configured")
+	}
+	root := files.DocRoot{Kind: "project", ProjectID: projectID}
+	store := a.docsStore()
+	rootDir, rerr := store.RootDir(root)
+	if rerr != nil {
+		return nil, bossKnowledgeWriteError(rel, rerr)
+	}
+	if serr := checkKnowledgeWriteSymlinks(rootDir, rel); serr != nil {
+		return nil, bossKnowledgeWriteError(rel, serr)
+	}
+	abs, werr := store.Write(ctx, root, clean, content)
+	if werr != nil {
+		return nil, bossKnowledgeWriteError(rel, werr)
+	}
+	updatedAt := time.Now().UTC().Format(time.RFC3339)
+	if info, serr := os.Stat(abs); serr == nil {
+		updatedAt = info.ModTime().UTC().Format(time.RFC3339)
+	}
+	a.audit(ctx, a.store, shared.BossMemberID, "knowledge.write", projectID+":"+rel, map[string]any{
+		"projectId": projectID, "path": rel, "bytes": len(content), "mode": "overwrite",
+	})
+	a.refreshKnowledgeIndex(ctx, projectID, rel)
+	a.gitTrigger("knowledge-write", logicalKnowledgePath(root, shared.BossMemberID, rel))
+	a.publish("knowledge.updated", map[string]any{
+		"projectId": projectID, "path": rel, "action": "write", "updatedAt": updatedAt,
+	})
+	return map[string]any{
+		"projectId": projectID, "path": rel, "content": content, "bytes": len(content), "updatedAt": updatedAt,
+	}, nil
 }
 
 // knowledgeActor loads the calling agent (root=agent uses its id).
