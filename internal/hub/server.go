@@ -172,13 +172,6 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/issues/{id}/tasks/reconcile", s.requireBoss(http.HandlerFunc(s.handleReconcileIssueTasks)))
 	mux.Handle("POST /api/v1/issues/{id}/cancel", s.requireBoss(http.HandlerFunc(s.handleCancelIssue)))
 	mux.Handle("POST /api/v1/issues/{id}/reopen", s.requireBoss(http.HandlerFunc(s.handleReopenIssue)))
-	// H1 acceptance closure: Boss pending-acceptance read model + explicit
-	// reject / supersede outcomes + outcome audit trail (Boss token only).
-	mux.Handle("GET /api/v1/acceptances", s.requireBoss(http.HandlerFunc(s.handleListAcceptances)))
-	mux.Handle("GET /api/v1/acceptances/{id}/audits", s.requireBoss(http.HandlerFunc(s.handleAcceptanceAudits)))
-	mux.Handle("POST /api/v1/acceptances/{id}/approve", s.requireBoss(http.HandlerFunc(s.handleApproveAcceptance)))
-	mux.Handle("POST /api/v1/acceptances/{id}/reject", s.requireBoss(http.HandlerFunc(s.handleRejectAcceptance)))
-	mux.Handle("POST /api/v1/acceptances/{id}/supersede", s.requireBoss(http.HandlerFunc(s.handleSupersedeAcceptance)))
 	mux.Handle("GET /api/v1/projects/{id}/board", s.requireBoss(http.HandlerFunc(s.handleReadProjectBoard)))
 	mux.Handle("POST /api/v1/projects/{id}/board/ops", s.requireBoss(http.HandlerFunc(s.handleEditProjectBoard)))
 	mux.Handle("GET /api/v1/skills", s.requireBoss(http.HandlerFunc(s.handleListSkills)))

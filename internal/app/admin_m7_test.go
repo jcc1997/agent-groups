@@ -24,16 +24,15 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 		t.Fatalf("create meeting: %v", err)
 	}
 	meetingRoom := mtg["roomId"].(string)
+	// Legacy acceptance room kind stays visible to the boss.
 	now := nowString()
-	proj := shared.Project{ID: "proj-vis", Name: "P", Status: shared.ProjectActive, CreatedAt: now, UpdatedAt: now}
-	_ = e.store.CreateProject(e.ctx, proj)
-	req := shared.Issue{ID: "req-vis", ProjectID: proj.ID, Title: "验收", OwnerAgentID: leaderA, Status: shared.IssueOpen, CreatedAt: now, UpdatedAt: now}
-	_ = e.store.CreateIssue(e.ctx, req)
-	accOut, serr := e.callTool(leaderA, "acceptance_submit", map[string]any{"issueId": req.ID, "summary": "done"})
-	if serr != nil {
-		t.Fatalf("acceptance_submit: %v", serr)
+	accRoom := "room_vis_acc"
+	if cerr := e.store.CreateRoom(e.ctx, shared.Room{ID: accRoom, Kind: shared.RoomAcceptance, Title: "验收", Status: shared.RoomOpen, CreatedAt: now}, []shared.RoomMember{
+		{ID: "mbr_vis_acc_boss", RoomID: accRoom, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
+		{ID: "mbr_vis_acc_leader", RoomID: accRoom, AgentID: leaderA, Role: shared.RoleLeader, DisplayName: "Leader A", JoinedAt: now},
+	}); cerr != nil {
+		t.Fatalf("create legacy acceptance room: %v", cerr)
 	}
-	accRoom := accOut["roomId"].(string)
 	bossRoom, ok, _ := e.store.BossRoom(e.ctx)
 	if !ok {
 		t.Fatalf("boss room missing after seedCoS")

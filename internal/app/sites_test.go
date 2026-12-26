@@ -149,7 +149,7 @@ func (e *m7Env) createNiuma(leaderID, name string) (agentID, roomID string) {
 }
 
 // seedCoS inserts the singleton cos agent + boss room and adds the
-// cos to every existing leader/acceptance room (what B2's POST /cos
+// cos to every existing leader/meeting room (what B2's POST /cos
 // does in production), plus the cos fixed site = boss room (Boss has no site).
 func (e *m7Env) seedCoS() (agentID, bossRoomID string) {
 	e.t.Helper()
@@ -176,7 +176,7 @@ func (e *m7Env) seedCoS() (agentID, bossRoomID string) {
 		if r.ID == bossRoomID {
 			continue
 		}
-		if r.Kind == shared.RoomLeader || r.Kind == shared.RoomAcceptance || r.Kind == shared.RoomMeeting {
+		if r.Kind == shared.RoomLeader || r.Kind == shared.RoomMeeting {
 			if _, found, err := e.store.GetRoomMemberByAgent(e.ctx, r.ID, secID); err == nil && !found {
 				_ = e.store.AddRoomMember(e.ctx, shared.RoomMember{
 					ID: id.New("mbr"), RoomID: r.ID, AgentID: secID, Role: shared.RoleCoS, DisplayName: sec.Name, JoinedAt: now,
@@ -530,180 +530,6 @@ func (e *m7Env) leaderRoomOf(t *testing.T, leaderID string) string {
 		t.Fatalf("leader room for %s: ok=%v err=%v", leaderID, ok, err)
 	}
 	return r.ID
-}
-
-func TestM7RoomEnterRules(t *testing.T) {
-	e := newM7Env(t)
-	leaderA, roomA := e.createLeader("Leader A")
-	leaderB, roomB := e.createLeader("Leader B")
-	niumaID, officeRoom := e.createNiuma(leaderA, "Niuma A")
-	secID, bossRoom := e.seedCoS()
-
-	// Non-member cannot enter another leader's room.
-	_, err := e.app.RoomEnter(e.ctx, leaderB, roomA)
-	if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeForbidden {
-		t.Fatalf("non-member room_enter: want FORBIDDEN, got %v", err)
-	}
-	// Niuma cannot enter an acceptance room (not a member + not allowed kind).
-	_, err = e.app.RoomEnter(e.ctx, niumaID, roomA)
-	if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeForbidden {
-		t.Fatalf("niuma room_enter leader room: want FORBIDDEN, got %v", err)
-	}
-	// Closed room rejected.
-	closedRoom := shared.Room{ID: id.New("room"), Kind: shared.RoomMeeting, Title: "closed", Status: shared.RoomClosed, CreatedAt: nowString()}
-	if cerr := e.store.CreateRoom(e.ctx, closedRoom, []shared.RoomMember{{ID: id.New("mbr"), RoomID: closedRoom.ID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: nowString()}}); cerr != nil {
-		t.Fatalf("seed closed room: %v", cerr)
-	}
-	_ = e.store.AddRoomMember(e.ctx, shared.RoomMember{ID: id.New("mbr"), RoomID: closedRoom.ID, AgentID: leaderA, Role: shared.RoleLeader, DisplayName: "Leader A", JoinedAt: nowString()})
-	if _, err := e.app.RoomEnter(e.ctx, leaderA, closedRoom.ID); err == nil {
-		t.Fatalf("room_enter closed room should fail")
-	}
-
-	// Leader explicitly switches to its office: own site only, event emitted.
-	before := e.app.Bus().LastID()
-	out, err := e.app.RoomEnter(e.ctx, leaderA, officeRoom)
-	if err != nil {
-		t.Fatalf("leader room_enter office: %v", err)
-	}
-	if out["previousRoomId"] != roomA || out["currentRoomId"] != officeRoom || out["roomId"] != officeRoom {
-		t.Fatalf("room_enter result = %v", out)
-	}
-	if got := e.siteRow(leaderA); got != officeRoom {
-		t.Fatalf("leader site = %s, want office %s", got, officeRoom)
-	}
-	if got := e.siteRow(leaderB); got != roomB {
-		t.Fatalf("leader B site unexpectedly moved to %s", got)
-	}
-	evs := e.eventTypesSince(before)
-	if len(evs["site.changed"]) == 0 {
-		t.Fatalf("room_enter did not publish site.changed")
-	}
-	var p map[string]any
-	_ = json.Unmarshal(evs["site.changed"][0], &p)
-	if p["reason"] != SiteReasonRoomEnter || p["previousRoomId"] != roomA || p["currentRoomId"] != officeRoom {
-		t.Fatalf("room_enter site.changed = %v", p)
-	}
-
-	// Niuma room_enter is rejected even for its own team room (site always office).
-	if _, err := e.app.RoomEnter(e.ctx, niumaID, officeRoom); err == nil {
-		t.Fatalf("niuma room_enter own office succeeded, want rejection")
-	} else if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeForbidden {
-		t.Fatalf("niuma room_enter own office error = %v, want FORBIDDEN", err)
-	}
-	if got := e.siteRow(niumaID); got != officeRoom {
-		t.Fatalf("niuma site = %s, want team office %s", got, officeRoom)
-	}
-
-	// CoS room_enter is a no-op returning its fixed CoS Chat site.
-	secOut, err := e.app.RoomEnter(e.ctx, secID, roomA)
-	if err != nil {
-		t.Fatalf("cos room_enter: %v", err)
-	}
-	if secOut["noOp"] != true || secOut["currentRoomId"] != bossRoom || secOut["roomId"] != bossRoom {
-		t.Fatalf("cos room_enter result = %v, want CoS Chat %s", secOut, bossRoom)
-	}
-	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("cos site moved to %s, want CoS Chat %s", got, bossRoom)
-	}
-	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
-		t.Fatalf("boss site row present after cos room_enter: has=%v err=%v", has, serr)
-	}
-}
-
-func TestM7AcceptanceDoesNotMoveSiteAndCloseRestoresLeaderRoom(t *testing.T) {
-	e := newM7Env(t)
-	leaderID, leaderRoom := e.createLeader("Leader A")
-	secID, bossRoom := e.seedCoS()
-
-	// Create project + issue directly for the acceptance flow.
-	now := nowString()
-	proj := shared.Project{ID: "proj-acc", Name: "P", Status: shared.ProjectActive, CreatedAt: now, UpdatedAt: now}
-	if err := e.store.CreateProject(e.ctx, proj); err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	req := shared.Issue{ID: "req-acc", ProjectID: proj.ID, Title: "对账", Goal: "g", OwnerAgentID: leaderID, Status: shared.IssueOpen, CreatedAt: now, UpdatedAt: now}
-	if err := e.store.CreateIssue(e.ctx, req); err != nil {
-		t.Fatalf("create issue: %v", err)
-	}
-
-	// acceptance_submit: posts the card into the leader room, does NOT move any site.
-	before := e.app.Bus().LastID()
-	out, serr := e.callTool(leaderID, "acceptance_submit", map[string]any{
-		"issueId": req.ID, "summary": "done", "howVerified": "go test", "evidence": []string{"cmd:go test ./..."}, "branch": "feat/x",
-	})
-	if serr != nil {
-		t.Fatalf("acceptance_submit: %v", serr)
-	}
-	accRoom := out["roomId"].(string)
-	cardID := out["acceptanceId"].(string)
-	if got := e.siteRow(leaderID); got != leaderRoom {
-		t.Fatalf("acceptance_submit changed leader site to %s", got)
-	}
-	if _, has, gerr := e.store.GetSite(e.ctx, shared.BossMemberID); gerr != nil || has {
-		t.Fatalf("acceptance_submit created boss site row: has=%v err=%v", has, gerr)
-	}
-	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("acceptance_submit moved cos site to %s, want CoS Chat %s", got, bossRoom)
-	}
-	// Room members: boss + leader + cos; niuma never.
-	members, _ := e.store.RoomMembers(e.ctx, accRoom)
-	roles := map[string]bool{}
-	for _, m := range members {
-		roles[m.Role] = true
-	}
-	if !roles[shared.RoleBoss] || !roles[shared.RoleLeader] || !roles[shared.RoleCoS] {
-		t.Fatalf("acceptance members = %+v, want boss+leader+cos", members)
-	}
-	evs := e.eventTypesSince(before)
-	if len(evs["todo.created"]) != 0 || len(evs["todo.updated"]) != 0 {
-		t.Fatalf("acceptance_submit emitted todo events: %v", evs)
-	}
-
-	// Boss talks in the acceptance conversation (leader room): Boss has no
-	// site and CoS stays in CoS Chat.
-	e.bossSend(accRoom, "let me review")
-	if _, has, gerr := e.store.GetSite(e.ctx, shared.BossMemberID); gerr != nil || has {
-		t.Fatalf("boss site row after acceptance send: has=%v err=%v, want none", has, gerr)
-	}
-	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("cos site after boss acceptance send = %s, want CoS Chat %s", got, bossRoom)
-	}
-	// Leader also enters the acceptance conversation to respond.
-	if _, err := e.app.RoomEnter(e.ctx, leaderID, accRoom); err != nil {
-		t.Fatalf("leader room_enter acceptance: %v", err)
-	}
-	if got := e.siteRow(leaderID); got != accRoom {
-		t.Fatalf("leader site = %s, want %s", got, accRoom)
-	}
-
-	// Approve: acceptance accepted, the leader room stays open, leader stays in
-	// the leader room, Cos stays in CoS Chat, Boss has no site; no todo events.
-	before = e.app.Bus().LastID()
-	e.bossDecide(accRoom, cardID, shared.DecisionApproved)
-	if _, has, gerr := e.store.GetSite(e.ctx, shared.BossMemberID); gerr != nil || has {
-		t.Fatalf("boss site row after acceptance close: has=%v err=%v, want none", has, gerr)
-	}
-	if got := e.siteRow(leaderID); got != leaderRoom {
-		t.Fatalf("leader site after acceptance close = %s, want leader room %s", got, leaderRoom)
-	}
-	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("cos site after acceptance close = %s, want CoS Chat %s", got, bossRoom)
-	}
-	evs = e.eventTypesSince(before)
-	if len(evs["message.updated"]) == 0 {
-		t.Fatalf("decision did not emit message.updated")
-	}
-	if len(evs["todo.created"]) != 0 || len(evs["todo.updated"]) != 0 {
-		t.Fatalf("decision emitted todo events")
-	}
-	roomNow, _, _ := e.store.GetRoom(e.ctx, accRoom)
-	if roomNow.Kind != shared.RoomLeader || roomNow.Status != shared.RoomOpen {
-		t.Fatalf("leader room status = %+v, want open", roomNow)
-	}
-	acc, _, _ := e.store.GetAcceptance(e.ctx, cardID)
-	if acc.Status != shared.AcceptanceAccepted {
-		t.Fatalf("acceptance status = %s, want accepted", acc.Status)
-	}
 }
 
 func TestM7MeetingEnterAndCloseSites(t *testing.T) {

@@ -591,7 +591,7 @@ func (e *appEnv) pendingCards(agentID string) []shared.Card {
 }
 
 // seedCoS inserts the singleton cos agent + boss room, adds the
-// cos to existing leader/acceptance/meeting rooms and points the cos
+// cos to existing leader/meeting rooms and points the cos
 // site at the boss room (Boss has no site). It mirrors what POST /api/v1/cos
 // does (B2) so legacy app tests can exercise cos-aware behavior.
 // issueCreateLegacy creates an issue for pre-T2 fixtures: leader calls used to
@@ -663,7 +663,7 @@ func (e *appEnv) seedCoS() (agentID, bossRoomID string) {
 		if r.ID == bossRoomID {
 			continue
 		}
-		if r.Kind == shared.RoomLeader || r.Kind == shared.RoomAcceptance || r.Kind == shared.RoomMeeting {
+		if r.Kind == shared.RoomLeader || r.Kind == shared.RoomMeeting {
 			if _, found, err := e.store.GetRoomMemberByAgent(ctx, r.ID, secID); err == nil && !found {
 				_ = e.store.AddRoomMember(ctx, shared.RoomMember{
 					ID: id.New("mbr"), RoomID: r.ID, AgentID: secID, Role: shared.RoleCoS, DisplayName: sec.Name, JoinedAt: now,

@@ -160,24 +160,7 @@ type Queries interface {
 	UpdateTask(ctx context.Context, t shared.Task) error
 	InsertTaskNote(ctx context.Context, note shared.TaskNote) error
 
-	// ----- acceptance / audit -----
-	InsertAcceptance(ctx context.Context, a shared.Acceptance) error
-	GetAcceptance(ctx context.Context, id string) (shared.Acceptance, bool, error)
-	GetAcceptanceByRoom(ctx context.Context, roomID string) (shared.Acceptance, bool, error)
-	ListAcceptances(ctx context.Context) ([]shared.Acceptance, error)
-	ListAcceptancesByIssue(ctx context.Context, issueID string) ([]shared.Acceptance, error)
-	SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error
-	// UpdateAcceptanceSubmission rewrites the mutable submission fields of an
-	// acceptance card reused for a new round (n:1 links, round, summary,
-	// branch, evidence) and reopens it (submitted, resolved_at cleared).
-	UpdateAcceptanceSubmission(ctx context.Context, a shared.Acceptance) error
-	// UpdateMessageContent rewrites one message's content/data in place (the
-	// updatable acceptance card: decision note and re-submitted evidence).
-	UpdateMessageContent(ctx context.Context, id string, content shared.Content, data json.RawMessage) error
-	// ListAcceptanceAudits returns audit rows targeting one acceptance card
-	// (acceptance.submit / decision / acceptance.withdraw /
-	// acceptance.supersede), newest first.
-	ListAcceptanceAudits(ctx context.Context, acceptanceID string, limit int) ([]shared.AcceptanceAudit, error)
+	// ----- audit -----
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
 	InsertAuditEntry(ctx context.Context, e shared.AuditEntry) error
 	// ListAuditEntriesByTargets returns audit_log rows targeting any of the

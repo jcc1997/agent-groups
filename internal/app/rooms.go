@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"strings"
 
-	"agent-groups/internal/domain/knowledge"
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
-	"agent-groups/internal/domain/work"
 	"agent-groups/internal/platform/id"
 )
 
@@ -27,29 +25,6 @@ func (a *App) bossUnreadCount(ctx context.Context, roomID string) int {
 		return 0
 	}
 	return unread
-}
-
-// markAcceptanceRoomReadTx advances the Boss read cursor to the room's latest
-// seq inside an open transaction. Legacy acceptance rooms are never opened
-// from the UI (the queue is the only acceptance surface and the old routes
-// redirect to the direct Leader room), so every path that closes one must mark
-// it read. Otherwise its submitted card message(s) stay after the Boss cursor
-// forever and keep the Leader nav unread dot lit. The old room-decision path
-// advanced the actor cursor via its new decision message; direct approve,
-// reject/supersede/withdraw, cos decisions and the read-only close have
-// no Boss decision message, so they advance the Boss cursor explicitly.
-func (a *App) markAcceptanceRoomReadTx(ctx context.Context, q ports.Queries, roomID, now string) error {
-	if roomID == "" {
-		return nil
-	}
-	latest, err := q.LatestSeq(ctx, roomID, "")
-	if err != nil {
-		return err
-	}
-	if latest <= 0 {
-		return nil
-	}
-	return q.CursorSet(ctx, shared.BossMemberID, rooms.RoomScope(roomID), latest, now)
 }
 
 // messageAuthorNameRole resolves the author display name and role carried by
@@ -316,7 +291,6 @@ func (a *App) ListMessagesPage(ctx context.Context, roomID, threadRootID string,
 
 // CloseRoom implements POST /api/v1/rooms/{id}/close (boss action):
 //   - meeting → global meeting close (M7 semantics; B3 owns the full flow);
-//   - acceptance → reject a submitted card, otherwise close + restore sites;
 //   - boss / leader / office (persistent) rooms → BAD_ARG.
 func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error) {
 	room, found, err := a.store.GetRoom(ctx, roomID)
@@ -341,56 +315,6 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 			return shared.Room{}, internal(err)
 		}
 		return closed, nil
-	case shared.RoomAcceptance:
-		if room.Status == shared.RoomClosed {
-			return room, nil
-		}
-		// Lead ruling Q11: boss manual close of an acceptance room = reject with
-		// note "closed by boss" (keeps acceptance/issue/site consistent).
-		if acceptance, found, err := a.store.GetAcceptanceByRoom(ctx, roomID); err != nil {
-			return shared.Room{}, internal(err)
-		} else if found && acceptance.Status == shared.AcceptanceSubmitted {
-			decisionData, _ := json.Marshal(shared.DecisionData{
-				RefMessageID: acceptance.ID, Decision: shared.DecisionRejected, Note: "closed by boss",
-			})
-			if _, derr := a.decideByActor(ctx, bossActor(), roomID, shared.BossMessageInput{Kind: shared.MessageDecision, Data: decisionData}); derr != nil {
-				return shared.Room{}, derr
-			}
-			closed, _, err := a.store.GetRoom(ctx, roomID)
-			if err != nil {
-				return shared.Room{}, internal(err)
-			}
-			return closed, nil
-		}
-		// No submitted acceptance: close the room read-only and restore sites.
-		now := nowString()
-		var changes []SiteChange
-		err = a.store.WithTx(ctx, func(q ports.Queries) error {
-			if err := q.CloseRoom(ctx, roomID, now); err != nil {
-				return err
-			}
-			leaderID := ""
-			if acc, ok, aerr := q.GetAcceptanceByRoom(ctx, roomID); aerr == nil && ok {
-				leaderID = acc.LeaderID
-			}
-			cs, rerr := a.rollbackAcceptanceSitesTx(ctx, q, roomID, leaderID, shared.BossMemberID, "")
-			if rerr != nil {
-				return rerr
-			}
-			changes = cs
-			if merr := a.markAcceptanceRoomReadTx(ctx, q, roomID, now); merr != nil {
-				return merr
-			}
-			return q.InsertAudit(ctx, shared.BossMemberID, "room.close", roomID, jsonString(map[string]any{"kind": room.Kind}), now)
-		})
-		if err != nil {
-			return shared.Room{}, internal(err)
-		}
-		room.Status = shared.RoomClosed
-		room.ClosedAt = now
-		a.publish("room.closed", map[string]any{"room": room})
-		a.PublishSiteChanges(ctx, changes)
-		return room, nil
 	default:
 		return shared.Room{}, shared.BadArg("room kind " + room.Kind + " cannot be closed")
 	}
@@ -637,11 +561,11 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 	return a.decideByActor(ctx, bossActor(), roomID, in)
 }
 
-// decideByActor applies a decision on an approval/acceptance card (D3 §2.5,
-// M2/M3, M7 cos): actor is boss (HTTP) or the cos (MCP room_say
-// kind=decision; authorKind=cos, audit delegated_by=boss). There is no
-// todo dependency: card state is derived from the decision message and the
-// acceptance row. Multiple unresolved cards in one room are allowed.
+// decideByActor applies a decision on an approval card (D3 §2.5, M2/M7
+// cos): actor is boss (HTTP) or the cos (MCP room_say kind=decision;
+// authorKind=cos, audit delegated_by=boss). There is no todo dependency:
+// card state is derived from the decision message. Multiple unresolved
+// cards in one room are allowed.
 func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string, in shared.BossMessageInput) (shared.Message, error) {
 	if verr := validateBossMessageViewContext(in); verr != nil {
 		return shared.Message{}, verr
@@ -719,18 +643,9 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 
 	now := nowString()
 	var (
-		msg          shared.Message
-		card         shared.Message
-		acceptance   shared.Acceptance
-		issue        shared.Issue
-		linkedReqs   []shared.Issue
-		project      shared.Project
-		isAcceptance bool
-		roomClosed   bool
-		leaderID     string
-		changes      []SiteChange
-		terminalErr  *shared.Error
-		terminalFin  acceptanceFinalize
+		msg     shared.Message
+		card    shared.Message
+		changes []SiteChange
 	)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		var ok bool
@@ -745,186 +660,70 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			return shared.BadArg("card does not belong to this room")
 		}
 		if !rooms.Decisionable(card.Kind) {
-			return shared.BadArg("decision target must be an approval_request or acceptance card")
+			return shared.BadArg("decision target must be an approval_request card")
 		}
 		if _, exists, err := q.DecisionForRef(ctx, dd.RefMessageID); err != nil {
 			return err
 		} else if exists {
 			return shared.Conflict("card has already been decided")
 		}
-		isAcceptance = card.Kind == shared.MessageAcceptance
-		if isAcceptance {
-			acceptance, ok, err = q.GetAcceptance(ctx, card.ID)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return shared.Conflict("acceptance record not found")
-			}
-			if acceptance.Status != shared.AcceptanceSubmitted {
-				return shared.Conflict("acceptance is already " + acceptance.Status)
-			}
-			if dd.Decision == shared.DecisionRejected && strings.TrimSpace(dd.Note) == "" {
-				return shared.BadArg("rejection reason is required")
-			}
-			leaderID = acceptance.LeaderID
-			reqs, rerr := a.acceptanceLinkedIssues(ctx, q, acceptance)
-			if rerr != nil {
-				return rerr
-			}
-			linkedReqs = reqs
-			issue = linkedReqs[0]
-			project, _, err = q.GetProject(ctx, issue.ProjectID)
-			if err != nil {
-				return err
-			}
-			// LEAD-08: the legacy room approve path applies the same terminal
-			// guard as the direct approve: a terminal issue is never
-			// resurrected to accepted and its closedAt is never rewritten. The
-			// leftover card is resolved as superseded in this transaction.
-			// n:1 cards are guarded on every linked issue.
-			if dd.Decision == shared.DecisionApproved {
-				for _, linked := range linkedReqs {
-					if !work.IssueClosed(linked.Status) {
-						continue
-					}
-					finalCard, closedRoom, rb, ferr := a.finalizeAcceptanceTx(ctx, q, acceptance, linked, actor.ID,
-						"issue is already "+linked.Status, "acceptance.room-approve", now)
-					if ferr != nil {
-						return ferr
-					}
-					terminalFin.acceptances = append(terminalFin.acceptances, finalCard)
-					if closedRoom != nil {
-						terminalFin.rooms = append(terminalFin.rooms, *closedRoom)
-					}
-					terminalFin.changes = append(terminalFin.changes, rb...)
-					terminalErr = shared.Conflict("issue is already closed or accepted").
-						WithHint("the acceptance card was superseded; a terminal issue cannot be approved")
-					return nil
-				}
+		seq, serr := q.LatestSeq(ctx, roomID, "")
+		if serr != nil {
+			return serr
+		}
+		text := strings.TrimSpace(dd.Note)
+		if text == "" {
+			text = dd.Decision
+		}
+		mentionsJSON := json.RawMessage("[]")
+		if bossAsCoS && len(mentions) > 0 {
+			if rawMentions, merr := json.Marshal(mentions); merr == nil {
+				mentionsJSON = rawMentions
 			}
 		}
-
-		if isAcceptance {
-			status := shared.AcceptanceRejected
-			if dd.Decision == shared.DecisionApproved {
-				status = shared.AcceptanceAccepted
-			}
-			if err := q.SetAcceptanceStatus(ctx, acceptance.ID, status, now); err != nil {
-				return err
-			}
-			// n:1: every linked issue transitions (approve accepted/closed,
-			// reject per acceptanceNextIssueStatus) and tasks converge for
-			// each issue that becomes terminal.
-			updatedReqs, uerr := a.applyAcceptanceIssuesTx(ctx, q, acceptance, linkedReqs, status, actor.ID, now)
-			if uerr != nil {
-				return uerr
-			}
-			issue = updatedReqs[0]
-			// The acceptance card is the one updatable message: record the
-			// outcome on it instead of posting a decision line.
-			cardData := cardDataMap(card.Data)
-			cardData["decision"] = dd.Decision
-			cardData["note"] = strings.TrimSpace(dd.Note)
-			cardData["decidedAt"] = now
-			cardData["decidedBy"] = effectiveActor.ID
-			rawCardData, merr := json.Marshal(cardData)
-			if merr != nil {
-				return merr
-			}
-			if err := q.UpdateMessageContent(ctx, card.ID, card.Content, rawCardData); err != nil {
-				return err
-			}
-			card.Data = rawCardData
-			msg = card
-			// Legacy acceptance rooms close on decision; a conversation-first
-			// acceptance card lives in the leader room, which must stay open
-			// (no close, no site rollback, no unread reset there).
-			if room.Kind == shared.RoomAcceptance {
-				if err := q.CloseRoom(ctx, roomID, now); err != nil {
-					return err
-				}
-				// Acceptance rooms are legacy-only; closing one must also mark it
-				// read for the Boss (cos decisions included).
-				if err := a.markAcceptanceRoomReadTx(ctx, q, roomID, now); err != nil {
-					return err
-				}
-				roomClosed = true
-				rb, rerr := a.rollbackAcceptanceSitesTx(ctx, q, roomID, leaderID, actor.ID, card.ID)
-				if rerr != nil {
-					return rerr
-				}
-				changes = append(changes, rb...)
-			}
-		} else {
-			seq, serr := q.LatestSeq(ctx, roomID, "")
+		msg = shared.Message{
+			ID:           id.New("msg"),
+			RoomID:       roomID,
+			Seq:          seq + 1,
+			AuthorID:     effectiveActor.ID,
+			AuthorKind:   effectiveActor.AuthorKind,
+			BossAuthored: bossAsCoS,
+			ViewID:       in.ViewID,
+			ViewURL:      in.ViewURL,
+			Content:      shared.TextContent(text),
+			Kind:         shared.MessageDecision,
+			Data:         rooms.NormalizeData(in.Data),
+			Mentions:     mentionsJSON,
+			Reference:    dd.RefMessageID,
+			ClientMsgID:  scopedClientID(actor.ID, clientMsgID, 0),
+			CreatedAt:    now,
+		}
+		if err := q.InsertMessage(ctx, msg); err != nil {
+			return err
+		}
+		// CoS is fixed to CoS Chat and is not directly delivered in a non-site
+		// room; deciding there must not swallow earlier unread by advancing
+		// its room cursor. Boss decisions keep advancing the Boss cursor.
+		skipCursor := false
+		if actor.Role == shared.RoleCoS {
+			siteID, _, siteOK, serr := a.resolveSiteRoomID(ctx, q, actor.ID)
 			if serr != nil {
 				return serr
 			}
-			text := strings.TrimSpace(dd.Note)
-			if text == "" {
-				text = dd.Decision
-			}
-			mentionsJSON := json.RawMessage("[]")
-			if bossAsCoS && len(mentions) > 0 {
-				if rawMentions, merr := json.Marshal(mentions); merr == nil {
-					mentionsJSON = rawMentions
-				}
-			}
-			msg = shared.Message{
-				ID:           id.New("msg"),
-				RoomID:       roomID,
-				Seq:          seq + 1,
-				AuthorID:     effectiveActor.ID,
-				AuthorKind:   effectiveActor.AuthorKind,
-				BossAuthored: bossAsCoS,
-				ViewID:       in.ViewID,
-				ViewURL:      in.ViewURL,
-				Content:      shared.TextContent(text),
-				Kind:         shared.MessageDecision,
-				Data:         rooms.NormalizeData(in.Data),
-				Mentions:     mentionsJSON,
-				Reference:    dd.RefMessageID,
-				ClientMsgID:  scopedClientID(actor.ID, clientMsgID, 0),
-				CreatedAt:    now,
-			}
-			if err := q.InsertMessage(ctx, msg); err != nil {
+			skipCursor = siteOK && siteID != roomID
+		}
+		if !skipCursor {
+			if err := q.CursorSet(ctx, actor.ID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
 				return err
 			}
-			// CoS is fixed to CoS Chat and is not directly delivered in a non-site
-			// room; deciding there must not swallow earlier unread by advancing
-			// its room cursor. Boss decisions keep advancing the Boss cursor.
-			skipCursor := false
-			if actor.Role == shared.RoleCoS {
-				siteID, _, siteOK, serr := a.resolveSiteRoomID(ctx, q, actor.ID)
-				if serr != nil {
-					return serr
-				}
-				skipCursor = siteOK && siteID != roomID
-			}
-			if !skipCursor {
-				if err := q.CursorSet(ctx, actor.ID, rooms.RoomScope(roomID), msg.Seq, now); err != nil {
-					return err
-				}
-			}
-			// Sender-site rules run while the room is still open; acceptance close
-			// then restores boss/leader to the leader room in the same transaction.
-			sendChanges, serr := a.applySendSiteRulesTx(ctx, q, room, effectiveActor, msg.ID, mentions)
-			if serr != nil {
-				return serr
-			}
-			changes = append(changes, sendChanges...)
 		}
+		sendChanges, serr := a.applySendSiteRulesTx(ctx, q, room, effectiveActor, msg.ID, mentions)
+		if serr != nil {
+			return serr
+		}
+		changes = append(changes, sendChanges...)
 		auditDetail := map[string]any{
 			"roomId": roomID, "decision": dd.Decision, "cardKind": card.Kind, "refMessageId": dd.RefMessageID,
-		}
-		// Acceptance decisions carry the issue/round/reason so the audit
-		// trail is queryable and comparable with withdraw/supersede outcomes.
-		if isAcceptance {
-			auditDetail["acceptanceId"] = acceptance.ID
-			auditDetail["issueId"] = acceptance.IssueID
-			auditDetail["round"] = acceptance.Round
-			auditDetail["reason"] = strings.TrimSpace(dd.Note)
 		}
 		if bossAsCoS {
 			// Audit actor stays Boss (the actual operator); the stored decision
@@ -932,10 +731,8 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 			auditDetail["bossAuthored"] = true
 			auditDetail["decidedBy"] = effectiveActor.ID
 			auditDetail["messageId"] = msg.ID
-			if !isAcceptance {
-				auditDetail["authorId"] = msg.AuthorID
-				auditDetail["authorKind"] = msg.AuthorKind
-			}
+			auditDetail["authorId"] = msg.AuthorID
+			auditDetail["authorKind"] = msg.AuthorKind
 		}
 		return a.auditWith(ctx, q, actor.ID, "decision", dd.RefMessageID, roomID, dd.RefMessageID, auditDetail)
 	})
@@ -948,25 +745,18 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		}
 		return shared.Message{}, internal(err)
 	}
-	if terminalErr != nil {
-		a.publishAcceptanceFinalize(ctx, terminalFin)
-		return shared.Message{}, terminalErr
-	}
 	a.recordBossMessageViewContext(in)
 
 	// Post-commit side effects (published/delivered, not part of the DB tx).
 	authorAgentID := ""
-	if !isAcceptance {
-		if clientMsgID != "" {
-			msg.ClientMsgID = clientMsgID
-		}
-		if actor.Role == shared.RoleCoS {
-			authorAgentID = actor.ID
-		}
-		a.publish("message.created", map[string]any{"roomId": roomID, "message": a.DecorateMessage(ctx, msg)})
+	if clientMsgID != "" {
+		msg.ClientMsgID = clientMsgID
 	}
-	// The acceptance card was updated in place; re-derive it and emit
-	// message.updated so clients refresh the card status/note.
+	if actor.Role == shared.RoleCoS {
+		authorAgentID = actor.ID
+	}
+	a.publish("message.created", map[string]any{"roomId": roomID, "message": a.DecorateMessage(ctx, msg)})
+	// Re-derive the card and emit message.updated so clients refresh it.
 	a.PublishCardUpdate(ctx, roomID, dd.RefMessageID)
 
 	// One notice per decision for the leader inbox.
@@ -985,11 +775,6 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		"decision":      dd.Decision,
 		"note":          dd.Note,
 	}
-	if isAcceptance {
-		notice.Kind = "acceptance.resolved"
-		noticePayload["issueId"] = acceptance.IssueID
-		noticePayload["acceptanceId"] = acceptance.ID
-	}
 	notice.Payload = json.RawMessage(jsonString(noticePayload))
 	if err := a.store.InsertNotice(ctx, notice); err != nil {
 		a.log.Warn("insert decision notice failed", "error", err)
@@ -997,47 +782,8 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		a.dispatcher.enqueueNotices(card.AuthorID)
 	}
 	a.PublishSiteChanges(ctx, changes)
-	if !isAcceptance {
-		a.fanoutRoomMessage(ctx, roomID, authorAgentID, msg)
-	}
-
-	if roomClosed {
-		closed := room
-		closed.Status = shared.RoomClosed
-		closed.ClosedAt = now
-		a.publish("room.closed", map[string]any{"room": closed})
-	}
-
-	if isAcceptance {
-		a.gitTrigger("acceptance", issue.ID+" "+dd.Decision)
-	}
-	if isAcceptance {
-		if dd.Decision == shared.DecisionApproved {
-			if acceptance.LeaderID != "" {
-				a.stopNiuma(ctx, acceptance.LeaderID)
-			}
-			a.writeAcceptanceKnowledge(ctx, project, issue, acceptance, dd.Note)
-		}
-		// The decision message itself is the card's result source (status from
-		// the acceptance row, note/reason from the decision), so the card in
-		// the conversation stream updates in place - no second card.
-	}
+	a.fanoutRoomMessage(ctx, roomID, authorAgentID, msg)
 	return msg, nil
-}
-
-// writeAcceptanceKnowledge records a minimal acceptance memory file (M3).
-func (a *App) writeAcceptanceKnowledge(ctx context.Context, project shared.Project, req shared.Issue, acc shared.Acceptance, note string) {
-	if a.knowledge == nil || project.ID == "" || req.ID == "" {
-		return
-	}
-	acc.ResolvedAt = nowString()
-	mem := knowledge.RenderAcceptanceMemory(project, req, acc, note)
-	if _, err := a.knowledge.WriteKnowledge(ctx, req.ProjectID, mem.Path, mem.Content); err != nil {
-		a.log.Warn("write acceptance knowledge failed", "issueId", req.ID, "error", err)
-		return
-	}
-	a.audit(ctx, a.store, shared.BossMemberID, "knowledge.write", mem.Path,
-		map[string]any{"issueId": req.ID, "projectId": req.ProjectID})
 }
 
 // messagesByClientIDs loads previously stored messages for idempotent replay,

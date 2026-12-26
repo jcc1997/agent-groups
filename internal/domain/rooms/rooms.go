@@ -222,7 +222,7 @@ func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shar
 				return err
 			}
 		case shared.MessageAcceptance:
-			return shared.Forbidden("acceptance cards can only be created by acceptance_submit")
+			return shared.Forbidden("acceptance cards are no longer supported")
 		case shared.MessageMeetingRequest:
 			return shared.Forbidden("meeting_request cards can only be created by the meeting_request tool")
 		default:

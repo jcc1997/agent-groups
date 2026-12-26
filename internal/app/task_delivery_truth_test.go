@@ -720,19 +720,17 @@ func TestTaskTruthFlagsExposeStaleUnownedAndDeliveredBacklog(t *testing.T) {
 	}
 }
 
-// TestAcceptanceAndCancelConvergeLinkedTasks covers issue 3 cascade:
-// acceptance approval converges open linked tasks to done; rejection leaves
-// them (rework); issue cancellation (Boss cancel and issue_update)
-// converges them to cancelled. Every transition writes task.status audit rows
-// (detail.auto=true) plus an issue.tasks.converged summary.
-func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
+// TestCancelConvergesLinkedTasks covers issue 3 cascade: issue cancellation
+// (Boss cancel and issue_update) converges open linked tasks to cancelled.
+// Every transition writes task.status audit rows (detail.auto=true) plus an
+// issue.tasks.converged summary.
+func TestCancelConvergesLinkedTasks(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 	leaderID, _, _ := env.createLeader("Leader Converge")
 	if _, err := env.app.StartAgent(ctx, leaderID); err != nil {
 		t.Fatalf("start leader: %v", err)
 	}
-	_, reqID := truthSetupProjectReq(t, env, leaderID, "converge-accept")
 	newTask := func(req, title string) string {
 		out, toolErr := env.callTool(leaderID, "task_create", map[string]any{"issueId": req, "title": title})
 		if toolErr != nil {
@@ -744,95 +742,6 @@ func TestAcceptanceAndCancelConvergeLinkedTasks(t *testing.T) {
 		if _, toolErr := env.callTool(leaderID, "task_update", map[string]any{"taskId": taskID, "status": status}); toolErr != nil {
 			t.Fatalf("task_update %s %s: %v", taskID, status, toolErr)
 		}
-	}
-	backlog := newTask(reqID, "backlog")
-	inProgress := newTask(reqID, "in-progress")
-	blocked := newTask(reqID, "blocked")
-	doneTask := newTask(reqID, "already done")
-	cancelledTask := newTask(reqID, "already cancelled")
-	setTaskStatus(inProgress, shared.TaskInProgress)
-	setTaskStatus(blocked, shared.TaskBlocked)
-	setTaskStatus(doneTask, shared.TaskDone)
-	setTaskStatus(cancelledTask, shared.TaskCancelled)
-
-	accOut, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{"issueId": reqID, "summary": "delivered"})
-	if toolErr != nil {
-		t.Fatalf("acceptance_submit: %v", toolErr)
-	}
-	acc := truthMap(t, accOut)
-	if _, err := env.app.BossSendMessage(ctx, acc["roomId"].(string), shared.BossMessageInput{
-		Kind: shared.MessageDecision,
-		Data: json.RawMessage(`{"refMessageId":"` + acc["messageId"].(string) + `","decision":"approved"}`),
-	}); err != nil {
-		t.Fatalf("approve acceptance: %v", err)
-	}
-	storedReq, _, _ := env.store.GetIssue(ctx, reqID)
-	if storedReq.Status != shared.IssueAccepted {
-		t.Fatalf("issue after approval = %s, want accepted", storedReq.Status)
-	}
-	for _, id := range []string{backlog, inProgress, blocked} {
-		task, _, _ := env.store.GetTask(ctx, id)
-		if task.Status != shared.TaskDone {
-			t.Fatalf("task %s after acceptance = %s, want done", id, task.Status)
-		}
-		audits := truthAuditDetails(t, env, "task.status", id)
-		if len(audits) != 1 {
-			t.Fatalf("task %s task.status audits = %d, want 1: %v", id, len(audits), audits)
-		}
-		a := audits[0]
-		if a["_actor"] != shared.BossMemberID || a["status"] != shared.TaskDone || a["auto"] != true || a["source"] != "acceptance" ||
-			a["issueId"] != reqID || a["issueStatus"] != shared.IssueAccepted || a["fromStatus"] == shared.TaskDone {
-			t.Fatalf("converge audit for %s = %#v", id, a)
-		}
-	}
-	if task, _, _ := env.store.GetTask(ctx, cancelledTask); task.Status != shared.TaskCancelled {
-		t.Fatalf("terminal cancelled task changed: %s", task.Status)
-	}
-	if got := truthAuditDetails(t, env, "task.status", cancelledTask); len(got) != 0 {
-		t.Fatalf("terminal cancelled task got task.status audit: %v", got)
-	}
-	if got := truthAuditDetails(t, env, "task.status", doneTask); len(got) != 0 {
-		t.Fatalf("terminal done task got task.status audit: %v", got)
-	}
-	summary := truthAuditDetails(t, env, "issue.tasks.converged", reqID)
-	if len(summary) != 1 || summary[0]["_actor"] != shared.BossMemberID || summary[0]["source"] != "acceptance" ||
-		summary[0]["auto"] != true || summary[0]["issueStatus"] != shared.IssueAccepted || summary[0]["changedCount"] != float64(3) {
-		t.Fatalf("converged summary audit = %#v", summary)
-	}
-	reqDetail, err := env.app.BossIssueDetail(ctx, reqID)
-	if err != nil {
-		t.Fatalf("BossIssueDetail: %v", err)
-	}
-	if reqDetail.Issue.InFlight || reqDetail.Issue.InFlightTaskCount != 0 {
-		t.Fatalf("accepted issue still inFlight: %+v", reqDetail.Issue)
-	}
-
-	// Rejection reopens for rework and must NOT converge tasks.
-	_, reqReject := truthSetupProjectReq(t, env, leaderID, "converge-reject")
-	rejectTask := newTask(reqReject, "still working")
-	setTaskStatus(rejectTask, shared.TaskInProgress)
-	rejAcc, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{"issueId": reqReject, "summary": "try"})
-	if toolErr != nil {
-		t.Fatalf("acceptance_submit reject: %v", toolErr)
-	}
-	rejMap := truthMap(t, rejAcc)
-	if _, err := env.app.BossSendMessage(ctx, rejMap["roomId"].(string), shared.BossMessageInput{
-		Kind: shared.MessageDecision,
-		Data: json.RawMessage(`{"refMessageId":"` + rejMap["messageId"].(string) + `","decision":"rejected","note":"rework needed"}`),
-	}); err != nil {
-		t.Fatalf("reject acceptance: %v", err)
-	}
-	if got, _, _ := env.store.GetIssue(ctx, reqReject); got.Status != shared.IssueOpen {
-		t.Fatalf("rejected issue status = %s, want open", got.Status)
-	}
-	if got, _, _ := env.store.GetTask(ctx, rejectTask); got.Status != shared.TaskInProgress {
-		t.Fatalf("rejected acceptance changed task: %s, want in_progress", got.Status)
-	}
-	if got := truthAuditDetails(t, env, "task.status", rejectTask); len(got) != 0 {
-		t.Fatalf("rejection wrote task.status audits: %v", got)
-	}
-	if got := truthAuditDetails(t, env, "issue.tasks.converged", reqReject); len(got) != 0 {
-		t.Fatalf("rejection wrote converged summary: %v", got)
 	}
 
 	// Boss cancel converges open tasks to cancelled, inFlight false, audited.

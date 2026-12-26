@@ -46,7 +46,7 @@ func seedHubCoS(t *testing.T, e *testEnv) (secID, bossRoomID string) {
 		if r.ID == bossRoomID {
 			continue
 		}
-		if r.Kind == shared.RoomLeader || r.Kind == shared.RoomAcceptance || r.Kind == shared.RoomMeeting {
+		if r.Kind == shared.RoomLeader || r.Kind == shared.RoomMeeting {
 			if _, found, ferr := e.store.GetRoomMemberByAgent(ctx, r.ID, secID); ferr == nil && !found {
 				_ = e.store.AddRoomMember(ctx, shared.RoomMember{
 					ID: id.New("mbr"), RoomID: r.ID, AgentID: secID, Role: shared.RoleCoS, DisplayName: sec.Name, JoinedAt: now,

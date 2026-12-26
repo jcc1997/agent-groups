@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 
 	"agent-groups/internal/domain/rooms"
@@ -46,7 +45,7 @@ func truncateCardTitle(s string) string {
 
 // cardFor derives the read-only card projection of one message (CR-004).
 // Card state is never stored on the message row: approvals derive from decision
-// messages, acceptances from acceptances rows, meeting_request from meetings.
+// messages, meeting_request from meetings.
 func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 	switch m.Kind {
 	case shared.MessageApprovalRequest:
@@ -74,92 +73,6 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 	case shared.MessageNotice:
 		text := strings.TrimSpace(m.Content.PlainText())
 		return &shared.Card{Kind: shared.CardNotice, ID: m.ID, Text: text, Title: text}
-	case shared.MessageAcceptance:
-		data := cardDataMap(m.Data)
-		c := &shared.Card{
-			Kind:        shared.CardAcceptance,
-			ID:          m.ID,
-			Status:      shared.CardPending,
-			IssueID:     stringOf(data["issueId"]),
-			IssueIDs:    stringSliceOf(data["issueIds"]),
-			Summary:     stringOf(data["summary"]),
-			HowVerified: stringOf(data["howVerified"]),
-			Evidence:    stringSliceOf(data["evidence"]),
-			KnownLimits: stringOf(data["knownLimits"]),
-			Branch:      stringOf(data["branch"]),
-			Note:        stringOf(data["note"]),
-		}
-		if v, ok := data["round"].(float64); ok {
-			c.Round = int(v)
-		}
-		// Result cards carry the acceptance id in data; the original card
-		// message is itself the acceptance (legacy layout).
-		acceptanceID := stringOf(data["acceptanceId"])
-		if acceptanceID == "" {
-			acceptanceID = m.ID
-		}
-		if acc, found, err := a.store.GetAcceptance(ctx, acceptanceID); err == nil && found {
-			if c.IssueID == "" {
-				c.IssueID = acc.IssueID
-			}
-			if len(c.IssueIDs) == 0 {
-				c.IssueIDs = acc.AllIssueIDs()
-			}
-			if c.Summary == "" {
-				c.Summary = acc.Summary
-			}
-			if c.Branch == "" {
-				c.Branch = acc.Branch
-			}
-			if len(c.Evidence) == 0 && acc.Evidence != "" {
-				_ = json.Unmarshal([]byte(acc.Evidence), &c.Evidence)
-			}
-			if c.Round == 0 {
-				c.Round = acc.Round
-			}
-			switch acc.Status {
-			case shared.AcceptanceAccepted:
-				c.Status = shared.CardApproved
-			case shared.AcceptanceRejected:
-				c.Status = shared.CardRejected
-			case shared.AcceptanceWithdrawn:
-				c.Status = shared.CardWithdrawn
-			case shared.AcceptanceSuperseded:
-				c.Status = shared.CardSuperseded
-			default:
-				c.Status = shared.CardPending
-			}
-		}
-		if c.IssueID != "" {
-			if req, found, err := a.store.GetIssue(ctx, c.IssueID); err == nil && found && strings.TrimSpace(req.Title) != "" {
-				c.Title = truncateCardTitle("验收：" + req.Title)
-			}
-		}
-		// The Boss decision lives in the same conversation stream as a decision
-		// message referencing this card: it carries the note / reject reason and
-		// is the fallback status when the acceptance row is gone (legacy).
-		if c.Note == "" {
-			if dec, found, derr := a.store.DecisionForRef(ctx, m.ID); derr == nil && found {
-				if dd, perr := rooms.ParseDecision(dec.Data); perr == nil {
-					c.Note = strings.TrimSpace(dd.Note)
-					if c.Status == shared.CardPending {
-						if dd.Decision == shared.DecisionApproved {
-							c.Status = shared.CardApproved
-						} else {
-							c.Status = shared.CardRejected
-						}
-					}
-				}
-			}
-		}
-		if c.Title == "" {
-			if c.Summary != "" {
-				c.Title = truncateCardTitle("验收：" + c.Summary)
-			} else {
-				c.Title = "验收请求"
-			}
-		}
-		return c
 	case shared.MessageMeetingRequest:
 		data := cardDataMap(m.Data)
 		c := &shared.Card{
@@ -249,11 +162,11 @@ func (a *App) DecorateMessages(ctx context.Context, msgs []shared.Message) []sha
 }
 
 // PendingCards derives the agent's unresolved card summaries from the messages
-// it authored (approval_request / acceptance / meeting_request). Read-only;
+// it authored (approval_request / meeting_request). Read-only;
 // used by the delivery envelope's pending_cards field.
 func (a *App) PendingCards(ctx context.Context, agentID string) ([]shared.Card, error) {
 	msgs, err := a.store.AuthorMessagesByKinds(ctx, agentID, []string{
-		shared.MessageApprovalRequest, shared.MessageAcceptance, shared.MessageMeetingRequest,
+		shared.MessageApprovalRequest, shared.MessageMeetingRequest,
 	}, 50)
 	if err != nil {
 		return nil, internal(err)

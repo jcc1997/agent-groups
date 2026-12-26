@@ -408,7 +408,7 @@ func TestT3bSystemNotices(t *testing.T) {
 	payload, _ := json.Marshal(map[string]any{"message": "Fast Diana 未收到消息：agent is stopped\n第二行"})
 	n1 := shared.Notice{ID: id.New("not"), AgentID: leader, Kind: "delivery.failed", Payload: payload,
 		Status: shared.NoticePending, CreatedAt: "2026-01-01T00:00:01Z"}
-	n2 := shared.Notice{ID: id.New("not"), AgentID: leader, Kind: "acceptance.resolved", Payload: []byte(`{"decision":"approved"}`),
+	n2 := shared.Notice{ID: id.New("not"), AgentID: leader, Kind: "approval.resolved", Payload: []byte(`{"decision":"approved"}`),
 		Status: shared.NoticePending, CreatedAt: "2026-01-01T00:00:02Z"}
 	for _, n := range []shared.Notice{n1, n2} {
 		if err := e.store.InsertNotice(e.ctx, n); err != nil {
@@ -424,8 +424,8 @@ func TestT3bSystemNotices(t *testing.T) {
 	if system[0] != "Fast Diana 未收到消息：agent is stopped 第二行" {
 		t.Fatalf("delivery.failed system line = %q", system[0])
 	}
-	if system[1] != "acceptance.resolved" {
-		t.Fatalf("acceptance.resolved system line = %q", system[1])
+	if system[1] != "approval.resolved" {
+		t.Fatalf("approval.resolved system line = %q", system[1])
 	}
 	if rooms := t3bNoticeRooms(t, out); len(rooms) != 0 {
 		t.Fatalf("system-only notice rooms = %#v, want empty", rooms)

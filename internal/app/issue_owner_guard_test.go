@@ -39,8 +39,7 @@ func (f *ownerFixture) taskCount(reqID string) int {
 // edit, assign, change status or note work on another active leader's
 // in-flight issue (structured guard), nor on unowned/archived-owner issues
 // (plain FORBIDDEN); the CoS is never guard-blocked. Owners and task-owning
-// niuma keep working. A1's acceptance_submit contract is intentionally
-// unchanged (pinned verbatim below).
+// niuma keep working.
 func TestIssueInFlightGuardOnWorkTools(t *testing.T) {
 	f := newOwnerFixture(t)
 
@@ -282,17 +281,9 @@ func TestIssueInFlightGuardOnWorkTools(t *testing.T) {
 	}); toolErr != nil {
 		t.Fatalf("cos issue_update on archived-owner issue: %v", toolErr)
 	}
-	// A1 acceptance contract: before claiming, another leader is still
-	// rejected with the exact baseline message and no hint.
-	_, toolErr = f.env.callTool(f.leaderB, "acceptance_submit", map[string]any{
-		"issueId": reqArch, "summary": "try stale acceptance",
-	})
-	if toolErr == nil || toolErr.Code != shared.CodeForbidden || toolErr.Message != "issue belongs to another leader" || toolErr.Hint != "" {
-		t.Fatalf("acceptance_submit on stale-owner issue = %v, want exact A1 rejection", toolErr)
-	}
-	// Claiming the stale issue makes B the active owner; acceptance
-	// then succeeds and the new owner is protected in flight. issue_owner
-	// is CoS-only, so a leader claim is rejected without changing ownership.
+	// Claiming the stale issue makes B the active owner and the new owner is
+	// protected in flight. issue_owner is CoS-only, so a leader claim is
+	// rejected without changing ownership.
 	if _, toolErr := f.owner(f.leaderB, reqArch, "claim", "", "leader cannot take over archived work"); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
 		t.Fatalf("leader claim archived-owner issue = %v, want TOOL_FORBIDDEN", toolErr)
 	}
@@ -302,27 +293,19 @@ func TestIssueInFlightGuardOnWorkTools(t *testing.T) {
 	if _, toolErr := f.owner(f.sec, reqArch, "claim", f.leaderB, "cos assigns archived work to B"); toolErr != nil {
 		t.Fatalf("cos claim archived-owner issue: %v", toolErr)
 	}
-	if _, toolErr := f.env.callTool(f.leaderB, "acceptance_submit", map[string]any{
-		"issueId": reqArch, "summary": "takeover acceptance after claim",
-	}); toolErr != nil {
-		t.Fatalf("acceptance_submit after stale claim: %v", toolErr)
-	}
 	_, toolErr = f.env.callTool(f.leaderA, "task_create", map[string]any{
 		"issueId": reqArch, "title": "other leader work",
 	})
 	requireOwnerProtectedError(t, toolErr, reqArch, f.leaderB, f.nameB, "task_create", []string{archTask}, false)
 
-	// Issue guard: old owner A is now blocked from req, still owned by
-	// A? No: req is owned by A; B (non-owner) must be rejected by A1's exact
-	// acceptance message too, and that contract is unchanged.
-	_, toolErr = f.env.callTool(f.leaderB, "acceptance_submit", map[string]any{
-		"issueId": req, "summary": "other leader acceptance",
-	})
-	if toolErr == nil || toolErr.Code != shared.CodeForbidden || toolErr.Message != "issue belongs to another leader" || toolErr.Hint != "" {
-		t.Fatalf("acceptance_submit on owned issue = %v, want exact A1 rejection", toolErr)
+	// Issue guard: req is owned by A; a non-owner cannot edit it.
+	if _, toolErr := f.env.callTool(f.leaderB, "issue_update", map[string]any{
+		"issueId": req, "title": "other leader edit",
+	}); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+		t.Fatalf("issue_update on owned issue = %v, want FORBIDDEN", toolErr)
 	}
 	if got := f.stored(req); got.Status != shared.IssueDraft || got.OwnerAgentID != f.leaderA {
-		t.Fatalf("rejected acceptance changed issue: %+v", got)
+		t.Fatalf("rejected update changed issue: %+v", got)
 	}
 }
 

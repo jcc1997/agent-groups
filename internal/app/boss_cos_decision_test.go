@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -161,76 +160,4 @@ func TestT6BossDecisionAsCoSInTeamRooms(t *testing.T) {
 	cosOfficeView := t6MessageIn(t6ReadMessages(t, e, cosID, map[string]any{"roomId": office}), officeDec.ID)
 	t6AssertDecisionView(t, "cos office decision view", cosOfficeView, cosID, true)
 
-}
-
-func TestT6BossAcceptanceDecisionInLeaderRoomUsesCoSIdentity(t *testing.T) {
-	env := newAppEnvWindow(t, 80*time.Millisecond)
-	ctx := context.Background()
-	leaderID, _, leaderRoomID := env.createLeader("Leader")
-	cosID, _ := env.seedCoS()
-	projectID := closureProject(t, env, leaderID, "T6 验收身份项目")
-	reqID := closureIssue(t, env, leaderID, projectID, "T6 验收身份 issue")
-	acc := closureSubmit(t, env, leaderID, reqID, "验收通过", "go test ./...", "feat/t6-decision", []string{"commit:1234567"})
-	if acc.RoomID != leaderRoomID {
-		t.Fatalf("acceptance room = %s, want leader room %s", acc.RoomID, leaderRoomID)
-	}
-	decisionData, _ := json.Marshal(shared.DecisionData{
-		RefMessageID: acc.AcceptanceID, Decision: shared.DecisionApproved, Note: "验收通过，CoS 身份",
-	})
-	msg, err := env.app.BossSendMessage(ctx, leaderRoomID, shared.BossMessageInput{
-		Kind: shared.MessageDecision, Data: decisionData,
-	})
-	if err != nil {
-		t.Fatalf("boss acceptance decision in leader room: %v", err)
-	}
-	if msg.ID != acc.AcceptanceID {
-		t.Fatalf("acceptance decision returned message %s, want updated card %s", msg.ID, acc.AcceptanceID)
-	}
-	card, found, serr := env.store.GetMessage(ctx, acc.AcceptanceID)
-	if serr != nil || !found {
-		t.Fatalf("read updated acceptance card: found=%v err=%v", found, serr)
-	}
-	data := cardDataMap(card.Data)
-	if data["decision"] != shared.DecisionApproved || data["note"] != "验收通过，CoS 身份" || data["decidedBy"] != cosID {
-		t.Fatalf("updated acceptance card data = %#v, want decidedBy CoS %s", data, cosID)
-	}
-	decorated := acceptanceMessageByID(t, env, leaderRoomID, acc.AcceptanceID)
-	if decorated.Card == nil || decorated.Card.Status != shared.CardApproved || decorated.Card.Note != "验收通过，CoS 身份" {
-		t.Fatalf("updated acceptance card projection = %+v", decorated.Card)
-	}
-	// Audit actor remains Boss; detail records the Boss-authored CoS identity.
-	var auditActor, auditDetail string
-	if err := env.db.QueryRow(`SELECT actor_id, detail FROM audit_log WHERE action = 'decision' AND target = ? ORDER BY id DESC LIMIT 1`, acc.AcceptanceID).Scan(&auditActor, &auditDetail); err != nil {
-		t.Fatalf("read acceptance decision audit: %v", err)
-	}
-	if auditActor != shared.BossMemberID || !strings.Contains(auditDetail, `"bossAuthored":true`) || !strings.Contains(auditDetail, cosID) {
-		t.Fatalf("acceptance decision audit actor=%q detail=%s", auditActor, auditDetail)
-	}
-	// Leader room_read sees no Boss marker/trace on the updated card.
-	roomRead, toolErr := env.callToolFull(leaderID, "room_read", map[string]any{"roomId": leaderRoomID, "afterSeq": 0})
-	if toolErr != nil {
-		t.Fatalf("leader room_read updated acceptance card: %v", toolErr)
-	}
-	readMap, _ := roomRead.(map[string]any)
-	readMsgs, _ := readMap["messages"].([]any)
-	var cardView map[string]any
-	for _, item := range readMsgs {
-		m, _ := item.(map[string]any)
-		if m["id"] == acc.AcceptanceID {
-			cardView = m
-			break
-		}
-	}
-	if cardView == nil {
-		t.Fatalf("leader room_read missing acceptance card: %v", roomRead)
-	}
-	rawCard, _ := json.Marshal(cardView)
-	t6NoBossTrace(t, "leader room_read acceptance card", string(rawCard))
-	if strings.Contains(string(rawCard), shared.BossMemberID) {
-		t.Fatalf("leader room_read leaked Boss id decidedBy: %s", rawCard)
-	}
-	cardViewData, _ := cardView["data"].(map[string]any)
-	if cardViewData["decidedBy"] != cosID {
-		t.Fatalf("leader room_read acceptance decidedBy = %v, want CoS %s", cardViewData["decidedBy"], cosID)
-	}
 }

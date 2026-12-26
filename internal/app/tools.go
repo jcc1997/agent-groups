@@ -85,33 +85,6 @@ func init() {
 			"limit":{"type":"integer","minimum":1,"maximum":200,"description":"兼容保留，忽略"}
 		},
 		"additionalProperties":false}`, toolNoticeList)
-	registerTool("acceptance_submit", "提交验收：在 leader 房间对话流发验收卡（leader 专用；cos 不建验收，可用 room_say kind=decision 代 boss 裁决，由负责 leader 提交）。一张卡可关联多个 issue（issueIds，兼容单 issueId）。", `{
-		"type":"object",
-		"properties":{
-			"issueId":{"type":"string","description":"主 issue（兼容单 issue；与 issueIds 二选一）"},
-			"issueIds":{"type":"array","items":{"type":"string"},"description":"关联的多个 issue（n:1；首项为主 issue，须同项目）"},
-			"branch":{"type":"string","description":"任务分支（记录证据）"},
-			"summary":{"type":"string","description":"做了什么（一句话）"},
-			"howVerified":{"type":"string","description":"怎么验证的"},
-			"evidence":{"type":"array","items":{"type":"string"},"description":"证据列表，如 commit:abc123 / cmd:go test ./..."},
-			"knownLimits":{"type":"string","description":"已知限制"}
-		},
-		"required":["summary"],
-		"additionalProperties":false}`, toolAcceptanceSubmit)
-	registerTool("acceptance_withdraw", "撤回自己提交的待验收卡（仅提交该验收的 leader；房间关闭、 issue 回到可继续状态，卡状态 withdrawn；写 acceptance.withdraw 审计）。", `{
-		"type":"object",
-		"properties":{"acceptanceId":{"type":"string","description":"验收卡 / acceptance id（acceptance_submit 返回的 acceptanceId）"}},
-		"required":["acceptanceId"],
-		"additionalProperties":false}`, toolAcceptanceWithdraw)
-	registerTool("acceptance_supersede", "把待验收卡标记为已被替代（仅 cos；boss 走 HTTP POST /api/v1/acceptances/{id}/supersede；必填 reason，可选 supersededBy 新 issue id；写 acceptance.supersede 审计）。", `{
-		"type":"object",
-		"properties":{
-			"acceptanceId":{"type":"string","description":"验收卡 / acceptance id"},
-			"reason":{"type":"string","description":"替代原因（必填）"},
-			"supersededBy":{"type":"string","description":"替代 issue id（可选，须同项目）"}
-		},
-		"required":["acceptanceId","reason"],
-		"additionalProperties":false}`, toolAcceptanceSupersede)
 	registerWorkTools()
 	registerPageRouterTools()
 	registerBoardTools()
@@ -131,7 +104,7 @@ func init() {
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).
 func (a *App) ToolSpecs() []ToolSpec {
-	order := []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "acceptance_submit", "acceptance_withdraw", "acceptance_supersede"}
+	order := []string{"whoami", "room_read", "room_say", "no_reply", "notice_list"}
 	seen := map[string]bool{}
 	out := make([]ToolSpec, 0, len(toolRegistry))
 	for _, name := range order {

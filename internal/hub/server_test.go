@@ -325,7 +325,7 @@ func TestMCPWhoAmIAndRoomSayAndNoReply(t *testing.T) {
 	for _, tool := range tools {
 		names[tool.(map[string]any)["name"].(string)] = true
 	}
-	for _, want := range []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "acceptance_submit"} {
+	for _, want := range []string{"whoami", "room_read", "room_say", "no_reply", "notice_list"} {
 		if !names[want] {
 			t.Fatalf("tool %q missing from %v", want, names)
 		}
@@ -502,119 +502,6 @@ func TestApprovalCardAndBossDecision(t *testing.T) {
 	}
 }
 
-func TestAcceptanceFlowClosesIssueAndRoom(t *testing.T) {
-	env := newTestEnv(t)
-	agentID, mcpToken, _ := env.createLeader("周", "dsh", "")
-	if status, body := env.do(http.MethodPost, "/api/v1/agents/"+agentID+"/start", env.boss, nil); status != http.StatusOK {
-		t.Fatalf("start: %d %v", status, body)
-	}
-
-	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "demo"})
-	if errPayload != nil {
-		t.Fatalf("project_create error: %v", errPayload)
-	}
-	projectID := projData.(map[string]any)["id"].(string)
-
-	reqData, errPayload := env.issueCreateLegacy(mcpToken, map[string]any{
-		"projectId": projectID, "title": "登录改造", "acceptance": "可以登录",
-	})
-	if errPayload != nil {
-		t.Fatalf("issue_create error: %v", errPayload)
-	}
-	issueID := reqData.(map[string]any)["id"].(string)
-
-	taskData, errPayload := env.toolData(mcpToken, "task_create", map[string]any{
-		"issueId": issueID, "title": "实现登录", "branch": "feat/login",
-	})
-	if errPayload != nil {
-		t.Fatalf("task_create error: %v", errPayload)
-	}
-	taskID := taskData.(map[string]any)["id"].(string)
-	updated, errPayload := env.toolData(mcpToken, "task_update", map[string]any{
-		"taskId": taskID, "status": "done", "branch": "feat/login",
-	})
-	if errPayload != nil || updated.(map[string]any)["status"] != shared.TaskDone {
-		t.Fatalf("task_update = %v err=%v", updated, errPayload)
-	}
-
-	accData, errPayload := env.toolData(mcpToken, "acceptance_submit", map[string]any{
-		"issueId":     issueID,
-		"branch":      "feat/login",
-		"summary":     "完成登录改造",
-		"howVerified": "go test ./...",
-		"evidence":    []string{"commit:abc123"},
-	})
-	if errPayload != nil {
-		t.Fatalf("acceptance_submit error: %v", errPayload)
-	}
-	acc := accData.(map[string]any)
-	acceptanceRoomID := acc["roomId"].(string)
-	acceptanceCardID := acc["messageId"].(string)
-	if acceptanceRoomID == "" || acceptanceCardID == "" {
-		t.Fatalf("acceptance = %v", acc)
-	}
-
-	// CR-004: the acceptance card is a message with a derived pending projection;
-	// there is no todo surface (GET /api/v1/todos is 404).
-	if status, _ := env.do(http.MethodGet, "/api/v1/todos", env.boss, nil); status != http.StatusNotFound {
-		t.Fatalf("GET /api/v1/todos status = %d, want 404", status)
-	}
-	status, msgBody := env.do(http.MethodGet, "/api/v1/rooms/"+acceptanceRoomID+"/messages?afterSeq=0", env.boss, nil)
-	if status != http.StatusOK {
-		t.Fatalf("acceptance messages = %d %v", status, msgBody)
-	}
-	accMsgs := msgBody["data"].(map[string]any)["messages"].([]any)
-	if len(accMsgs) != 1 || accMsgs[0].(map[string]any)["card"] == nil {
-		t.Fatalf("acceptance card message = %v", accMsgs)
-	}
-	accCard := accMsgs[0].(map[string]any)["card"].(map[string]any)
-	if accCard["kind"] != shared.CardAcceptance || accCard["status"] != shared.CardPending || accCard["id"] != acceptanceCardID {
-		t.Fatalf("acceptance card projection = %v", accCard)
-	}
-
-	status, decBody := env.do(http.MethodPost, "/api/v1/rooms/"+acceptanceRoomID+"/messages", env.boss, map[string]any{
-		"kind": "decision",
-		"data": map[string]any{"refMessageId": acceptanceCardID, "decision": "approved", "note": "通过"},
-	})
-	if status != http.StatusOK {
-		t.Fatalf("acceptance decision status = %d body=%v", status, decBody)
-	}
-
-	// Leader room stays open, issue accepted, card derived status approved.
-	_, roomBody := env.do(http.MethodGet, "/api/v1/rooms/"+acceptanceRoomID, env.boss, nil)
-	if roomStatus := roomBody["data"].(map[string]any)["room"].(map[string]any)["status"]; roomStatus != shared.RoomOpen {
-		t.Fatalf("leader room status = %v, want open", roomStatus)
-	}
-	reqRead, errPayload := env.toolDataFull(mcpToken, "issue_read", map[string]any{"issueId": issueID})
-	if errPayload != nil {
-		t.Fatalf("issue_read error: %v", errPayload)
-	}
-	reqObj := reqRead.(map[string]any)["issue"].(map[string]any)
-	if reqObj["status"] != shared.IssueAccepted {
-		t.Fatalf("issue status = %v", reqObj["status"])
-	}
-	_, msgBody = env.do(http.MethodGet, "/api/v1/rooms/"+acceptanceRoomID+"/messages?afterSeq=0", env.boss, nil)
-	for _, raw := range msgBody["data"].(map[string]any)["messages"].([]any) {
-		m := raw.(map[string]any)
-		if m["id"] == acceptanceCardID {
-			if st := m["card"].(map[string]any)["status"]; st != shared.CardApproved {
-				t.Fatalf("acceptance card after approve = %v, want approved", st)
-			}
-		}
-	}
-
-	// Knowledge memory file written under projects/<id>/knowledge/acceptance/.
-	knowledgeDir := filepath.Join(env.dir, "projects", projectID, "knowledge", "acceptance")
-	entries, err := os.ReadDir(knowledgeDir)
-	if err != nil || len(entries) == 0 {
-		t.Fatalf("knowledge memory not written: dir=%s err=%v", knowledgeDir, err)
-	}
-	raw, err := os.ReadFile(filepath.Join(knowledgeDir, entries[0].Name()))
-	if err != nil || !strings.Contains(string(raw), "登录改造") {
-		t.Fatalf("knowledge content = %q err=%v", string(raw), err)
-	}
-}
-
 func TestRoomClosedRejectsMessages(t *testing.T) {
 	env := newTestEnv(t)
 	agentID, mcpToken, directRoomID := env.createLeader("周", "dsh", "")
@@ -624,7 +511,7 @@ func TestRoomClosedRejectsMessages(t *testing.T) {
 		t.Fatalf("close direct room status = %d, want 400", status)
 	}
 
-	// Meeting/acceptance rooms can be closed.
+	// Meeting rooms can be closed.
 	now := time.Now().UTC().Format(time.RFC3339)
 	roomID := "room_meeting_test"
 	meeting := shared.Room{ID: roomID, Kind: shared.RoomMeeting, Title: "会议", Status: shared.RoomOpen, CreatedAt: now}
