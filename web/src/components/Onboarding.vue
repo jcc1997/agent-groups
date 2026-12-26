@@ -7,6 +7,7 @@ import {
   issueNodeJoinToken,
   listNodes,
   refreshNodeModels,
+  renameNode,
   type ExecutionNode,
   type NodeJoinToken,
   type NodeRuntimeCapability,
@@ -27,6 +28,7 @@ import { useMetaStore } from '../stores/meta'
 import { useUiStore } from '../stores/ui'
 import Button from './ui/Button.vue'
 import Icon from './Icon.vue'
+import InfoCarousel from './ui/InfoCarousel.vue'
 import ModelPicker from './ui/ModelPicker.vue'
 import SelectInput from './ui/SelectInput.vue'
 import TextInput from './ui/TextInput.vue'
@@ -34,8 +36,11 @@ import TextInput from './ui/TextInput.vue'
 /**
  * Two-step first-run setup (PRD 4.6 ①):
  *
- *   1 / 2  machine / runtime detection (auto local node; optional join command)
- *   2 / 2  choose machine + runtime + model + name, create and start the CoS
+ *   1 / 2  接入 Node: Hub + Node explainer carousel, real Hub info (version,
+ *          data dir), the Node list with inline rename and per-node runtime
+ *          info, plus an optional "+ 接入更多 node" join flow
+ *   2 / 2  创建 Chief of Stuffs: CoS explainer carousel and a 3-column form
+ *          (name + node, runtime, model), create and start the CoS
  *
  * Finishing writes `{onboarding:{completed:true}}` (PATCH /settings; the hub
  * refuses without a cos → 409 COS_REQUIRED), reloads `/meta` and `/cos`, then
@@ -193,8 +198,9 @@ const localNode = computed<ExecutionNode | null>(() => {
   )
 })
 const localNodeOnline = computed(() => Boolean(localNode.value?.status === 'online'))
-const localNodeLabel = computed(() => machineLabel(localNode.value))
-const localNodeInitial = computed(() => (localNode.value?.name || '本').charAt(0))
+const activeNodes = computed(() =>
+  nodes.value.filter((node) => node.status !== 'revoked' && !node.revokedAt),
+)
 
 const selectedNode = computed<ExecutionNode | null>(
   () => nodes.value.find((node) => node.id === nodeId.value) ?? null,
@@ -208,6 +214,69 @@ async function loadNodes(): Promise<void> {
     nodeError.value = ''
   } catch (cause) {
     nodeError.value = `读取执行节点失败：${errorMessage(cause)}`
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Node list cards: display name + inline rename (real PATCH /nodes/{id})      */
+/* -------------------------------------------------------------------------- */
+
+function nodeIsLocal(node: ExecutionNode): boolean {
+  return node.id === localNode.value?.id
+}
+
+function nodeDisplayName(node: ExecutionNode): string {
+  return node.name?.trim() || '未命名节点'
+}
+
+function nodeInitial(node: ExecutionNode): string {
+  return nodeDisplayName(node).charAt(0)
+}
+
+const renamingId = ref('')
+const renameValue = ref('')
+const renameSaving = ref(false)
+const renameError = ref('')
+
+function startNodeRename(node: ExecutionNode): void {
+  renamingId.value = node.id
+  renameValue.value = nodeDisplayName(node)
+  renameError.value = ''
+}
+
+function cancelNodeRename(): void {
+  renamingId.value = ''
+  renameValue.value = ''
+  renameError.value = ''
+}
+
+async function saveNodeRename(node: ExecutionNode): Promise<void> {
+  if (renameSaving.value) return
+  const next = renameValue.value.trim()
+  if (!next) {
+    renameError.value = '名称不能为空。'
+    return
+  }
+  if (next === node.name) {
+    cancelNodeRename()
+    return
+  }
+  renameSaving.value = true
+  renameError.value = ''
+  try {
+    const updated = await renameNode(node.id, next)
+    if (updated) {
+      nodes.value = nodes.value.map((item) => (item.id === updated.id ? updated : item))
+    } else {
+      await loadNodes()
+    }
+    cancelNodeRename()
+    ui.toast('Node 已改名')
+  } catch (cause) {
+    renameError.value = errorMessage(cause)
+    ui.toast(`改名失败：${renameError.value}`, 'error')
+  } finally {
+    renameSaving.value = false
   }
 }
 
@@ -364,19 +433,9 @@ function runtimeOverviewFor(node: ExecutionNode | null): RuntimeOverviewItem[] {
 }
 
 const localRuntimeOverview = computed(() => runtimeOverviewFor(localNode.value))
-const localReadyRuntimes = computed(() =>
-  localRuntimeOverview.value.filter((item) => item.usable && item.state === 'ready'),
+const runtimeOverviewByNode = computed(
+  () => new Map(nodes.value.map((node) => [node.id, runtimeOverviewFor(node)])),
 )
-
-const localSummary = computed(() => {
-  const node = localNode.value
-  if (!node) return '这台 Mac：还没有检测到执行节点。'
-  if (!localNodeOnline.value) return `${localNodeLabel.value}：离线，等待本机节点重新接入。`
-  if (!localReadyRuntimes.value.length) return `${localNodeLabel.value}：已在线，但没有可用 Runtime。`
-  return `${localNodeLabel.value}：${localReadyRuntimes.value
-    .map((item) => `${item.name} 可用，${item.modelCount} 个模型`)
-    .join('；')}`
-})
 
 const noRuntimeMessage = computed(() => {
   if (hasUsableRuntime.value) return ''
@@ -458,6 +517,7 @@ const joinError = ref('')
 const joinToken = ref<NodeJoinToken | null>(null)
 const copyState = ref<'token' | 'command' | ''>('')
 let copyTimer: number | undefined
+let joinPollTimer: number | undefined
 
 const hubURL = computed(() => {
   if (meta.meta?.publicUrl) return meta.meta.publicUrl
@@ -483,9 +543,30 @@ async function generateJoinToken(): Promise<void> {
   }
 }
 
+function stopJoinPoll(): void {
+  if (joinPollTimer !== undefined) {
+    window.clearInterval(joinPollTimer)
+    joinPollTimer = undefined
+  }
+}
+
+/** While the join instructions are open, refresh /nodes so a newly joined
+ * machine appears as a second card in the Node list without a page reload. */
+function startJoinPoll(): void {
+  stopJoinPoll()
+  joinPollTimer = window.setInterval(() => {
+    if (!busy.value) void loadNodes()
+  }, 4000)
+}
+
 async function toggleJoinPanel(): Promise<void> {
   joinOpen.value = !joinOpen.value
-  if (joinOpen.value && !joinToken.value) await generateJoinToken()
+  if (joinOpen.value) {
+    startJoinPoll()
+    if (!joinToken.value) await generateJoinToken()
+  } else {
+    stopJoinPoll()
+  }
 }
 
 async function copyText(text: string, kind: 'token' | 'command'): Promise<void> {
@@ -981,67 +1062,60 @@ async function completeOnboarding(): Promise<void> {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Right-hand summary plate (status only; details stay in the main column)     */
+/* Explainer carousels (step 1: Hub + Node, step 2: CoS + three layers)        */
 /* -------------------------------------------------------------------------- */
 
-const setupSummaryStatus = computed(() => {
-  if (step.value === 1) return localReadyRuntimes.value.length ? '已就绪' : '待检测'
-  if (!cos.info) return '待创建'
-  return cosStarted.value ? '已启动' : cosStatusLabel.value
-})
+const nodeSlides = [
+  {
+    kicker: 'Agent Groups',
+    title: 'Agent Groups = Hub + Node',
+    body: 'Hub 负责团队、房间、知识与设置；Node 是执行机器，负责运行 Runtime 和 Agent。',
+  },
+  {
+    kicker: 'Hub',
+    title: 'Hub 自动接入本机 Node',
+    body: 'Hub 启动时会在这台机器上默认创建一个本机 Node，并检测它可用的 Runtime 和模型。',
+  },
+  {
+    kicker: 'Node',
+    title: '把其他设备接入为 Node',
+    body: '在另一台设备上安装 Agent Groups 并执行加入命令，它就成为一个 Node，由 Hub 统一遥控。',
+  },
+]
 
-interface SetupSummaryCheck {
-  key: 'node' | 'runtime' | 'config'
-  label: string
-  state: 'ok' | 'pending'
-  stateLabel: string
-}
-
-const setupSummaryChecks = computed<SetupSummaryCheck[]>(() => {
-  if (step.value === 1) {
-    const node = localNode.value
-    const nodeReady = Boolean(node && localNodeOnline.value)
-    const runtimeReady = localReadyRuntimes.value.length > 0
-    return [
-      {
-        key: 'node',
-        label: '本机接入',
-        state: nodeReady ? 'ok' : 'pending',
-        stateLabel: nodeReady ? '已接入' : node ? '未在线' : '等待接入',
-      },
-      {
-        key: 'runtime',
-        label: '可用 Runtime',
-        state: runtimeReady ? 'ok' : 'pending',
-        stateLabel: runtimeReady ? '可用' : '暂无',
-      },
-    ]
-  }
-  const configReady = nameError.value
-    ? false
-    : cos.info
-      ? true
-      : selectedNodeUsable.value && activeCosRuntime.value?.state === 'ready'
-  return [
-    {
-      key: 'config',
-      label: '配置',
-      state: configReady ? 'ok' : 'pending',
-      stateLabel: configReady ? '已就绪' : '待完善',
-    },
-  ]
-})
+const cosSlides = [
+  {
+    kicker: 'Chief of Stuffs',
+    title: '什么是 Chief of Stuffs（CoS）',
+    body: 'CoS 是 Chief of Staff，代表 Boss 协调团队：和 Boss 对齐目标、创建 issue 交给 Leader，并先处理团队发来的消息。',
+  },
+  {
+    kicker: '三层结构',
+    title: 'Boss → CoS → Leader / Niuma',
+    body: 'Boss 给方向和验收；CoS 对齐目标并把目标拆成 issue；Leader 框定 issue，拆成 task 交给 Niuma 执行。',
+    points: [
+      'Boss：定方向、验收结果',
+      'CoS：对齐目标、创建 issue、协调 Leader',
+      'Leader / Niuma：框定 issue、拆解并完成任务',
+    ],
+  },
+  {
+    kicker: '创建之后',
+    title: 'Hub 会启动 CoS',
+    body: '创建完成后 Hub 会启动 CoS，并带你进入房间开始第一次对话。',
+  },
+]
 
 const setupNextStep = computed(() => {
   if (step.value === 1) {
-    if (hasUsableRuntime.value) return '下一步：选择 Runtime 与模型，创建你的 CoS。'
-    if (!localNode.value) return '下一步：确认 Hub 正在运行，等待本机节点接入。'
-    if (!localNodeOnline.value) return '下一步：启动本机节点后刷新检测。'
+    if (hasUsableRuntime.value) return '下一步：选择 Runtime 与模型，创建 Chief of Stuffs。'
+    if (!localNode.value) return '下一步：确认 Hub 正在运行，等待本机 Node 接入。'
+    if (!localNodeOnline.value) return '下一步：启动本机 Node 后刷新检测。'
     return '下一步：安装并登录任一 Runtime 后刷新检测。'
   }
   if (!cos.info) {
     if (!hasUsableRuntime.value) return '下一步：先准备可用的 Runtime，再创建 CoS。'
-    if (!selectedNodeUsable.value || !activeCosRuntime.value) return '下一步：选择可用的机器与 Runtime。'
+    if (!selectedNodeUsable.value || !activeCosRuntime.value) return '下一步：选择可用的 Node 与 Runtime。'
     if (nameError.value) return '下一步：修正名字后创建 CoS。'
     return `下一步：点击「${cosPrimaryLabel.value}」，完成后进入房间。`
   }
@@ -1125,6 +1199,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (copyTimer !== undefined) window.clearTimeout(copyTimer)
+  stopJoinPoll()
 })
 </script>
 
@@ -1175,147 +1250,256 @@ onBeforeUnmount(() => {
         </div>
         <section class="ob-shell">
           <main class="ob-main">
-            <!-- Step 1: machine / runtime -->
+            <!-- Step 1: 接入 Node -->
             <template v-if="step === 1">
-              <h1 ref="titleEl" tabindex="-1" class="ob-title compact">接入这台机器<br />开始两步设置</h1>
+              <h1 ref="titleEl" tabindex="-1" class="ob-title compact">接入 Node</h1>
               <p class="ob-body">
-                Hub 会自动接入本机并检测可用的 Runtime 和模型。有可用的 Runtime 后就能创建 CoS、开始聊天。
+                Agent Groups 由 Hub 和 Node 组成：Hub 管团队、房间和设置，Node 是执行机器。
+                Hub 已默认接入本机 Node，也可以把其他设备接入为 Node，由 Hub 遥控。
               </p>
-              <div class="ob-setup" data-testid="setup-node-step">
-                <div class="ob-setup-block">
-                  <div class="ob-node-card" data-testid="setup-local-node">
-                    <div class="ob-node-identity">
-                      <span class="ob-node-mark" aria-hidden="true">{{ localNodeInitial }}</span>
-                      <div>
-                        <span class="kicker">本机 · 自动接入</span>
-                        <b data-testid="setup-local-node-name">{{ localNodeLabel }}</b>
-                        <span class="mono ob-node-sub">
-                          {{
-                            localNode
-                              ? `${localNode.name} · ${localNode.platform || '—'}${localNode.arch ? ` · ${localNode.arch}` : ''}`
-                              : '等待 Hub 自动接入本机节点'
-                          }}
-                        </span>
+              <div class="ob-step-content" data-testid="setup-node-step">
+                <InfoCarousel
+                  test-id="setup-node-carousel"
+                  aria-label="Hub 与 Node 说明"
+                  :slides="nodeSlides"
+                />
+
+                <div class="ob-node-layout">
+                  <aside class="ob-hub-card" data-testid="setup-hub-info">
+                    <span class="kicker">Hub</span>
+                    <h2 class="ob-card-title">Hub</h2>
+                    <p class="ob-setup-meta">团队、房间、知识与设置都在这里。</p>
+                    <dl class="ob-fact-list">
+                      <div class="ob-fact-row">
+                        <dt>版本</dt>
+                        <dd class="mono" data-testid="setup-hub-version">{{ meta.version || '—' }}</dd>
                       </div>
-                    </div>
-                    <span class="tag" :class="{ 'tag-off': !localNodeOnline }">
-                      {{ localNode ? machineStatusLabel(localNode.status) : '未接入' }}
-                    </span>
-                  </div>
-
-                  <p class="ob-summary-line" data-testid="setup-local-summary">{{ localSummary }}</p>
-
-                  <div
-                    v-if="localRuntimeOverview.length"
-                    class="runtime-table"
-                    data-testid="setup-runtime-overview"
-                  >
-                    <div
-                      v-for="runtime in localRuntimeOverview"
-                      :key="runtime.id"
-                      class="runtime-row"
-                      data-testid="setup-runtime-row"
-                      :data-runtime-id="runtime.id"
-                      :data-runtime-state="runtime.state"
-                    >
-                      <div class="ob-runtime-main">
-                        <b>{{ runtime.name }}</b>
-                        <span>{{ runtime.version || runtime.hint || '—' }}</span>
+                      <div class="ob-fact-row">
+                        <dt>数据目录</dt>
+                        <dd class="mono" data-testid="setup-hub-data-dir">{{ meta.dataDir || '—' }}</dd>
                       </div>
-                      <span class="ob-runtime-right">
-                        <span data-testid="setup-runtime-model-count">{{ runtime.modelCount }} 个模型</span>
-                        <span class="tag" :class="{ 'tag-off': runtime.state !== 'ready' }">
-                          {{ runtimeStateLabel(runtime.state) }}
-                        </span>
-                      </span>
+                      <div class="ob-fact-row">
+                        <dt>访问地址</dt>
+                        <dd class="mono" data-testid="setup-hub-url">{{ hubURL }}</dd>
+                      </div>
+                      <div v-if="meta.meta?.apiVersion" class="ob-fact-row">
+                        <dt>API</dt>
+                        <dd class="mono">{{ meta.meta.apiVersion }}</dd>
+                      </div>
+                    </dl>
+                  </aside>
+
+                  <div class="ob-node-column">
+                    <div class="ob-node-list" data-testid="setup-node-list">
+                      <div
+                        v-for="node in activeNodes"
+                        :key="node.id"
+                        class="ob-node-card"
+                        :class="{ 'is-local': nodeIsLocal(node) }"
+                        :data-testid="nodeIsLocal(node) ? 'setup-local-node' : 'setup-node-card'"
+                        :data-node-id="node.id"
+                        :data-node-status="node.status"
+                      >
+                        <div class="ob-node-head">
+                          <div class="ob-node-identity">
+                            <span class="ob-node-mark" aria-hidden="true">{{ nodeInitial(node) }}</span>
+                            <div class="ob-node-text">
+                              <span class="kicker">{{ nodeIsLocal(node) ? '本机 Node' : 'Node' }} · 由 Hub 接入</span>
+                              <div v-if="renamingId === node.id" class="ob-node-rename">
+                                <TextInput
+                                  v-model="renameValue"
+                                  data-testid="setup-node-rename-input"
+                                  :maxlength="NAME_MAX_LEN"
+                                  autocomplete="off"
+                                  aria-label="Node 名称"
+                                  :disabled="renameSaving"
+                                />
+                                <Button
+                                  size="sm"
+                                  variant="solid"
+                                  data-testid="setup-node-rename-save"
+                                  :loading="renameSaving"
+                                  @click="saveNodeRename(node)"
+                                >
+                                  保存
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="quiet"
+                                  data-testid="setup-node-rename-cancel"
+                                  :disabled="renameSaving"
+                                  @click="cancelNodeRename"
+                                >
+                                  取消
+                                </Button>
+                              </div>
+                              <div v-else class="ob-node-name-row">
+                                <b
+                                  :data-testid="nodeIsLocal(node) ? 'setup-local-node-name' : 'setup-node-name'"
+                                >{{ nodeDisplayName(node) }}</b>
+                                <button
+                                  class="ob-link-toggle ob-node-rename-btn"
+                                  type="button"
+                                  data-testid="setup-node-rename"
+                                  @click="startNodeRename(node)"
+                                >
+                                  重命名
+                                </button>
+                              </div>
+                              <span class="mono ob-node-sub">
+                                {{ node.platform || '—' }}{{ node.arch ? ` · ${node.arch}` : '' }} · Node {{ node.version || '—' }}
+                              </span>
+                            </div>
+                          </div>
+                          <span class="tag" :class="{ 'tag-off': node.status !== 'online' }">
+                            {{ machineStatusLabel(node.status) }}
+                          </span>
+                        </div>
+                        <p
+                          v-if="renamingId === node.id && renameError"
+                          class="ob-setup-warn"
+                          role="alert"
+                          data-testid="setup-node-rename-error"
+                        >
+                          {{ renameError }}
+                        </p>
+
+                        <div
+                          v-if="runtimeOverviewByNode.get(node.id)?.length"
+                          class="runtime-table ob-node-runtimes"
+                          data-testid="setup-runtime-overview"
+                        >
+                          <div
+                            v-for="runtime in runtimeOverviewByNode.get(node.id) ?? []"
+                            :key="runtime.id"
+                            class="runtime-row"
+                            data-testid="setup-runtime-row"
+                            :data-runtime-id="runtime.id"
+                            :data-runtime-state="runtime.state"
+                          >
+                            <div class="ob-runtime-main">
+                              <b>{{ runtime.name }}</b>
+                              <span>{{ runtime.version || runtime.hint || '—' }}</span>
+                            </div>
+                            <span class="ob-runtime-right">
+                              <span data-testid="setup-runtime-model-count">{{ runtime.modelCount }} 个模型</span>
+                              <span class="tag" :class="{ 'tag-off': runtime.state !== 'ready' }">
+                                {{ runtimeStateLabel(runtime.state) }}
+                              </span>
+                            </span>
+                          </div>
+                        </div>
+                        <p v-else class="ob-setup-meta">该 Node 暂未上报 Runtime。</p>
+                      </div>
+
+                      <p v-if="!activeNodes.length" class="ob-setup-meta" data-testid="setup-no-node">
+                        还没有检测到 Node，等待 Hub 接入本机。
+                      </p>
                     </div>
-                  </div>
 
-                  <template v-if="!hasUsableRuntime">
-                    <p class="ob-setup-warn" data-testid="setup-no-runtime" role="status">
-                      {{ noRuntimeMessage }}
-                    </p>
-                    <ul v-if="installHints.length" class="ob-install-hints" data-testid="setup-install-hints">
-                      <li v-for="hint in installHints" :key="hint">{{ hint }}</li>
-                    </ul>
-                  </template>
+                    <template v-if="!hasUsableRuntime">
+                      <p class="ob-setup-warn" data-testid="setup-no-runtime" role="status">
+                        {{ noRuntimeMessage }}
+                      </p>
+                      <ul v-if="installHints.length" class="ob-install-hints" data-testid="setup-install-hints">
+                        <li v-for="hint in installHints" :key="hint">{{ hint }}</li>
+                      </ul>
+                    </template>
 
-                  <div class="ob-recheck-row">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      data-testid="setup-recheck"
-                      :disabled="rechecking || busy"
-                      :loading="rechecking"
-                      @click="recheckRuntimes"
+                    <button
+                      class="ob-add-node"
+                      type="button"
+                      data-testid="setup-add-node"
+                      :aria-expanded="joinOpen"
+                      @click="toggleJoinPanel"
                     >
-                      {{ rechecking ? '检测中…' : '重新检测' }}
-                    </Button>
-                    <span class="ob-setup-meta">安装并登录 Runtime 后点这里，不需要重新开始。</span>
-                  </div>
-                  <p v-if="nodeError" class="ob-setup-warn" data-testid="setup-node-error">{{ nodeError }}</p>
-                </div>
+                      {{ joinOpen ? '收起接入说明' : '＋ 接入更多 node' }}
+                    </button>
 
-                <div class="ob-setup-block ob-other-machine">
-                  <button
-                    class="ob-link-toggle"
-                    type="button"
-                    data-testid="setup-other-machine"
-                    :aria-expanded="joinOpen"
-                    @click="toggleJoinPanel"
-                  >
-                    {{ joinOpen ? '收起「用别的机器」' : '用别的机器' }}
-                  </button>
-                  <p class="ob-setup-meta">
-                    可选：在另一台机器上运行一条加入命令，把它接入为执行节点。本机已可用时可以继续。
-                  </p>
-                  <div v-if="joinOpen" class="ob-join" data-testid="setup-join-panel">
-                    <p v-if="joinError" class="ob-setup-warn" role="alert" data-testid="setup-join-error">
-                      {{ joinError }}
-                    </p>
-                    <div class="ob-join-actions">
+                    <div v-if="joinOpen" class="ob-join" data-testid="setup-join-panel">
+                      <ol class="ob-join-steps">
+                        <li>
+                          <b>1. 如何安装</b>
+                          <p class="ob-setup-meta">
+                            在目标设备上安装与 Hub 相同版本的 Agent Groups（<code>ag</code>），并确认设备上已安装可用的 Runtime。
+                          </p>
+                        </li>
+                        <li>
+                          <b>2. 输入接入命令</b>
+                          <p class="ob-setup-meta">
+                            先执行下面的加入命令（<code>&lt;node-name&gt;</code> 换成节点名），再执行
+                            <code>ag node run</code> 启动 Node。
+                          </p>
+                          <p v-if="joinError" class="ob-setup-warn" role="alert" data-testid="setup-join-error">
+                            {{ joinError }}
+                          </p>
+                          <div class="ob-join-actions">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              data-testid="setup-join-generate"
+                              :disabled="joinLoading"
+                              :loading="joinLoading"
+                              @click="generateJoinToken"
+                            >
+                              {{ joinToken ? '重新生成加入 token' : '生成加入 token' }}
+                            </Button>
+                          </div>
+                          <template v-if="joinToken">
+                            <p class="ob-setup-meta" data-testid="setup-join-expiry">
+                              Token 仅显示一次{{ joinToken.expiresAt ? `，有效期至 ${joinToken.expiresAt}` : '' }}。
+                            </p>
+                            <code class="ob-join-code mono" data-testid="setup-join-command">{{ joinCommand }}</code>
+                            <div class="ob-join-actions">
+                              <Button size="sm" data-testid="setup-join-copy-command" @click="copyJoinCommand">
+                                {{ copyState === 'command' ? '已复制' : '复制命令' }}
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                data-testid="setup-join-copy-token"
+                                @click="copyJoinToken"
+                              >
+                                {{ copyState === 'token' ? '已复制' : '复制 token' }}
+                              </Button>
+                            </div>
+                          </template>
+                        </li>
+                      </ol>
+                    </div>
+
+                    <div class="ob-recheck-row">
                       <Button
                         variant="outline"
                         size="sm"
-                        data-testid="setup-join-generate"
-                        :disabled="joinLoading"
-                        :loading="joinLoading"
-                        @click="generateJoinToken"
+                        data-testid="setup-recheck"
+                        :disabled="rechecking || busy"
+                        :loading="rechecking"
+                        @click="recheckRuntimes"
                       >
-                        {{ joinToken ? '重新生成加入 token' : '生成加入 token' }}
+                        {{ rechecking ? '检测中…' : '重新检测' }}
                       </Button>
+                      <span class="ob-setup-meta">安装并登录 Runtime 后点这里，不需要重新开始。</span>
                     </div>
-                    <template v-if="joinToken">
-                      <p class="ob-setup-meta" data-testid="setup-join-expiry">
-                        Token 仅显示一次{{ joinToken.expiresAt ? `，有效期至 ${joinToken.expiresAt}` : '' }}。
-                      </p>
-                      <code class="ob-join-code mono" data-testid="setup-join-command">{{ joinCommand }}</code>
-                      <div class="ob-join-actions">
-                        <Button size="sm" data-testid="setup-join-copy-command" @click="copyJoinCommand">
-                          {{ copyState === 'command' ? '已复制' : '复制命令' }}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          data-testid="setup-join-copy-token"
-                          @click="copyJoinToken"
-                        >
-                          {{ copyState === 'token' ? '已复制' : '复制 token' }}
-                        </Button>
-                      </div>
-                    </template>
+                    <p v-if="nodeError" class="ob-setup-warn" data-testid="setup-node-error">{{ nodeError }}</p>
                   </div>
                 </div>
               </div>
             </template>
 
-            <!-- Step 2: create / repair CoS -->
+            <!-- Step 2: 创建 Chief of Stuffs -->
             <template v-else>
-              <h1 ref="titleEl" tabindex="-1" class="ob-title compact">选择 Runtime，<br />创建你的 CoS</h1>
+              <h1 ref="titleEl" tabindex="-1" class="ob-title compact">创建 Chief of Stuffs</h1>
               <p class="ob-body">
-                选择机器、Runtime、模型和名字。创建后 Hub 会启动 CoS，并带你进入主界面。
+                选择 Node、Runtime、模型和名字。创建后 Hub 会启动 CoS，并带你进入主界面。
               </p>
-              <div class="ob-setup ob-cos-setup" data-testid="setup-cos-step">
+              <div class="ob-step-content" data-testid="setup-cos-step">
+                <InfoCarousel
+                  test-id="setup-cos-carousel"
+                  aria-label="Chief of Stuffs 说明"
+                  :slides="cosSlides"
+                />
+
                 <div
                   v-if="cos.info"
                   class="ob-cos-status"
@@ -1341,40 +1525,42 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="ob-setup-block">
-                  <label class="field ob-cos-name-field">
-                    <span class="field-label">名字</span>
-                    <TextInput
-                      v-model="cosName"
-                      data-testid="setup-cos-name"
-                      :maxlength="NAME_MAX_LEN"
-                      placeholder="Old Humpy"
-                      autocomplete="off"
-                      :disabled="busy"
-                    />
-                    <span v-if="nameError" class="ob-setup-warn" role="alert" data-testid="setup-cos-name-error">
-                      {{ nameError }}
-                    </span>
-                  </label>
-
-                  <div class="form-grid ob-leader-grid">
-                    <label class="field">
-                      <span class="field-label">机器</span>
-                      <SelectInput
-                        v-model="nodeId"
-                        data-testid="setup-cos-machine"
-                        :disabled="busy || !nodes.length"
-                      >
-                        <option v-if="!nodes.length" value="">没有执行节点</option>
-                        <option
-                          v-for="node in nodes"
-                          :key="node.id"
-                          :value="node.id"
-                          :disabled="!isSelectableNode(node)"
+                  <div class="ob-cos-form" data-testid="setup-cos-form" data-columns="3">
+                    <div class="ob-cos-col">
+                      <label class="field ob-cos-name-field">
+                        <span class="field-label">名字</span>
+                        <TextInput
+                          v-model="cosName"
+                          data-testid="setup-cos-name"
+                          :maxlength="NAME_MAX_LEN"
+                          placeholder="Old Humpy"
+                          autocomplete="off"
+                          :disabled="busy"
+                        />
+                        <span v-if="nameError" class="ob-setup-warn" role="alert" data-testid="setup-cos-name-error">
+                          {{ nameError }}
+                        </span>
+                      </label>
+                      <label class="field">
+                        <span class="field-label">Node</span>
+                        <SelectInput
+                          v-model="nodeId"
+                          data-testid="setup-cos-machine"
+                          :disabled="busy || !nodes.length"
                         >
-                          {{ machineOptionLabel(node) }}
-                        </option>
-                      </SelectInput>
-                    </label>
+                          <option v-if="!nodes.length" value="">没有执行节点</option>
+                          <option
+                            v-for="node in nodes"
+                            :key="node.id"
+                            :value="node.id"
+                            :disabled="!isSelectableNode(node)"
+                          >
+                            {{ machineOptionLabel(node) }}
+                          </option>
+                        </SelectInput>
+                      </label>
+                    </div>
+
                     <label class="field">
                       <span class="field-label">Runtime</span>
                       <SelectInput
@@ -1397,66 +1583,67 @@ onBeforeUnmount(() => {
                         class="ob-setup-warn"
                         data-testid="setup-cos-no-runtime"
                       >
-                        所选机器没有上报任何 Runtime，请换一台机器或重新检测。
+                        所选 Node 没有上报任何 Runtime，请换一个 Node 或重新检测。
                       </span>
+                    </label>
+
+                    <label class="field" data-testid="setup-cos-model-field">
+                      <span class="field-label">模型</span>
+                      <ModelPicker
+                        v-if="cosModelOptions.length"
+                        v-model="cosModel"
+                        :options="cosModelOptions"
+                        :source="cosModelSource"
+                        :error="cosModelError"
+                        :hint="cosModelHint"
+                        :loading="busy"
+                        :retrying="modelsRetrying"
+                        :reset-key="`${selectedNode?.id ?? ''}|${activeCosRuntime?.id ?? ''}`"
+                        @update:model-value="cosModelTouched = true"
+                        @retry="retryModels"
+                      />
+                      <template v-else>
+                        <p
+                          v-if="cosModelError"
+                          class="ob-setup-warn"
+                          role="alert"
+                          data-testid="setup-cos-model-error"
+                        >
+                          {{ cosModelError }}
+                        </p>
+                        <button
+                          v-if="cosModelError"
+                          class="btn btn-quiet btn-sm"
+                          type="button"
+                          data-testid="setup-cos-model-retry"
+                          :disabled="modelsRetrying"
+                          @click="retryModels"
+                        >
+                          {{ modelsRetrying ? '重试中…' : '重试获取模型列表' }}
+                        </button>
+                        <TextInput
+                          v-model="cosModel"
+                          data-testid="setup-cos-model"
+                          autocomplete="off"
+                          :placeholder="cosModelPlaceholder"
+                          :disabled="busy"
+                          @input="cosModelTouched = true"
+                        />
+                        <span
+                          v-if="cosModelHint"
+                          class="ob-setup-meta"
+                          data-testid="setup-cos-model-hint"
+                        >
+                          {{ cosModelHint }}
+                        </span>
+                      </template>
                     </label>
                   </div>
 
                   <p v-if="selectedNode && !selectedNodeUsable" class="ob-setup-warn" data-testid="setup-cos-node-warning">
-                    所选机器当前不在线或没有可用 Runtime；可换一台机器，或重新检测后再试。
+                    所选 Node 当前不在线或没有可用 Runtime；可换一个 Node，或重新检测后再试。
                   </p>
 
-                  <label class="field">
-                    <span class="field-label">模型</span>
-                    <ModelPicker
-                      v-if="cosModelOptions.length"
-                      v-model="cosModel"
-                      :options="cosModelOptions"
-                      :source="cosModelSource"
-                      :error="cosModelError"
-                      :hint="cosModelHint"
-                      :loading="busy"
-                      :retrying="modelsRetrying"
-                      :reset-key="`${selectedNode?.id ?? ''}|${activeCosRuntime?.id ?? ''}`"
-                      @update:model-value="cosModelTouched = true"
-                      @retry="retryModels"
-                    />
-                    <template v-else>
-                      <p
-                        v-if="cosModelError"
-                        class="ob-setup-warn"
-                        role="alert"
-                        data-testid="setup-cos-model-error"
-                      >
-                        {{ cosModelError }}
-                      </p>
-                      <button
-                        v-if="cosModelError"
-                        class="btn btn-quiet btn-sm"
-                        type="button"
-                        data-testid="setup-cos-model-retry"
-                        :disabled="modelsRetrying"
-                        @click="retryModels"
-                      >
-                        {{ modelsRetrying ? '重试中…' : '重试获取模型列表' }}
-                      </button>
-                      <TextInput
-                        v-model="cosModel"
-                        data-testid="setup-cos-model"
-                        autocomplete="off"
-                        :placeholder="cosModelPlaceholder"
-                        :disabled="busy"
-                        @input="cosModelTouched = true"
-                      />
-                      <span
-                        v-if="cosModelHint"
-                        class="ob-setup-meta"
-                        data-testid="setup-cos-model-hint"
-                      >
-                        {{ cosModelHint }}
-                      </span>
-                    </template>
-                  </label>
                   <p v-if="cosModelOptions.length && cosModelHint" class="ob-setup-meta">
                     {{ cosModelHint }}
                   </p>
@@ -1481,42 +1668,19 @@ onBeforeUnmount(() => {
                     </button>
                   </p>
                   <p v-if="cos.info && !cosStarted" class="ob-setup-meta">
-                    如果改了模型或机器，会先保存到 CoS 配置再启动；只改名字也会一并保存。
+                    如果改了模型或 Node，会先保存到 CoS 配置再启动；只改名字也会一并保存。
                   </p>
                 </div>
               </div>
             </template>
           </main>
-
-          <aside class="ob-visual" aria-live="polite">
-            <div class="ob-plate" data-testid="setup-summary-plate">
-              <div class="ob-plate-top">
-                <span>{{ step === 1 ? '本机 / 01' : 'CoS / 02' }}</span>
-                <span>{{ setupSummaryStatus }}</span>
-              </div>
-
-              <div
-                v-for="check in setupSummaryChecks"
-                :key="check.key"
-                class="ob-preview-meta"
-                data-testid="setup-summary-check"
-                :data-check="check.key"
-                :data-state="check.state"
-              >
-                <span>{{ check.label }}</span>
-                <b>{{ check.stateLabel }}</b>
-              </div>
-
-              <p class="ob-setup-meta ob-plate-note" data-testid="setup-summary-next">{{ setupNextStep }}</p>
-            </div>
-          </aside>
         </section>
       </div>
     </div>
 
     <footer class="ob-foot">
-      <span class="ob-foot-meta">两步开始 · 自托管 · 多 runtime</span>
-      <div class="ob-actions">
+      <div class="ob-foot-actions">
+        <span class="ob-next-hint" data-testid="setup-next-hint">{{ setupNextStep }}</span>
         <Button
           v-if="step === 2 && !cos.info"
           variant="outline"
@@ -1558,6 +1722,7 @@ onBeforeUnmount(() => {
 
 .ob-main {
   min-width: 0;
+  width: 100%;
 }
 
 .ob-scroll {
@@ -1568,6 +1733,19 @@ onBeforeUnmount(() => {
 .ob-wrap {
   width: 100%;
   margin: auto 0;
+}
+
+/* One-column shell: the old status plate aside is gone; content uses the
+   full width with Hub info + Node list side by side on step 1. */
+.ob-shell {
+  display: block;
+  padding: var(--space-8) var(--space-7) var(--space-10);
+}
+
+.ob-step-content {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-3-5);
 }
 
 .setup-error-bar {
@@ -1612,19 +1790,105 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 
+.ob-setup-meta code,
+.ob-join-steps code {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--sheet-2);
+  color: var(--ink-2);
+}
+
 .ob-dsh-hint {
   margin-top: var(--space-1);
 }
 
-.ob-node-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2-75) var(--space-3);
+/* Step 1 · Hub info column + Node list column */
+.ob-node-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.72fr) minmax(0, 1.9fr);
+  gap: var(--space-4-5);
+  align-items: start;
+}
+
+.ob-hub-card {
+  display: grid;
+  gap: var(--space-1-5);
+  padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--hair);
   border-radius: 8px;
   background: var(--sheet);
+  min-width: 0;
+}
+
+.ob-card-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.ob-fact-list {
+  display: grid;
+  gap: var(--space-1-5);
+  margin: var(--space-1-5) 0 0;
+  padding-top: var(--space-2-5);
+  border-top: 1px solid var(--hair);
+}
+
+.ob-fact-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2-5);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.ob-fact-row dt {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ob-fact-row dd {
+  margin: 0;
+  color: var(--ink-2);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.ob-node-column {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.ob-node-list {
+  display: grid;
+  gap: var(--space-2-5);
+}
+
+.ob-node-card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2-75) var(--space-3-5);
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--sheet);
+  min-width: 0;
+}
+
+.ob-node-card.is-local {
+  border-color: var(--hair-strong);
+}
+
+.ob-node-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
 }
 
 .ob-node-identity {
@@ -1632,25 +1896,54 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--space-2-5);
   min-width: 0;
+  flex: 1;
 }
 
-.ob-node-identity > div {
+.ob-node-text {
   display: grid;
   gap: var(--space-0-5);
   min-width: 0;
+  flex: 1;
 }
 
-.ob-node-identity b {
-  font-family: var(--serif);
-  font-size: 19px;
-  font-weight: 500;
-  line-height: 1.25;
-}
-
-.ob-node-identity .kicker {
+.ob-node-text .kicker {
   font-size: 9px;
   letter-spacing: .08em;
   color: var(--muted);
+}
+
+.ob-node-name-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.ob-node-name-row b {
+  font-family: var(--serif);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.ob-node-rename-btn {
+  font-size: 10.5px;
+}
+
+.ob-node-rename {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex-wrap: wrap;
+}
+
+.ob-node-rename .input {
+  max-width: 240px;
+  height: 30px;
+  padding: 0 var(--space-2);
+  font-size: 12px;
 }
 
 .ob-node-mark {
@@ -1673,12 +1966,39 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 
-.ob-summary-line {
+.ob-node-runtimes {
   margin: 0;
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--ink-2);
-  overflow-wrap: anywhere;
+  border-top: 1px solid var(--hair);
+}
+
+.ob-node-runtimes .runtime-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.ob-add-node {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1-5) var(--space-2-5);
+  border: 1px dashed var(--hair-strong);
+  border-radius: 6px;
+  background: var(--sheet-2);
+  color: var(--copper-ink);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.ob-add-node:hover {
+  border-color: var(--copper);
+  color: var(--copper);
+}
+
+.ob-add-node:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
 }
 
 .ob-runtime-main {
@@ -1712,11 +2032,6 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
 }
 
-.ob-other-machine {
-  border-top: 1px solid var(--hair);
-  padding-top: var(--space-3);
-}
-
 .ob-link-toggle {
   justify-self: start;
   padding: 0;
@@ -1743,10 +2058,30 @@ onBeforeUnmount(() => {
 .ob-join {
   display: grid;
   gap: var(--space-2);
-  padding: var(--space-2-75) var(--space-3);
+  padding: var(--space-3) var(--space-3-5);
   border: 1px solid var(--hair);
   border-radius: 8px;
   background: var(--sheet-2);
+}
+
+.ob-join-steps {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: none;
+}
+
+.ob-join-steps > li {
+  display: grid;
+  gap: var(--space-1-5);
+}
+
+.ob-join-steps > li > b {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
 }
 
 .ob-join-actions {
@@ -1767,6 +2102,24 @@ onBeforeUnmount(() => {
   line-height: 1.65;
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+/* Step 2 · three-column form: [name + Node] [Runtime] [model] */
+.ob-cos-form {
+  display: grid;
+  grid-template-columns: minmax(240px, 1.15fr) minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.ob-cos-col {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.ob-cos-form > .field {
+  min-width: 0;
 }
 
 .ob-cos-status {
@@ -1820,8 +2173,27 @@ onBeforeUnmount(() => {
   margin-top: var(--space-1);
 }
 
-.ob-plate-note {
-  margin-top: var(--space-3);
+/* Footer: next-step hint sits right next to the primary action, never alone. */
+.ob-foot {
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.ob-foot-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2-5);
+  flex: 1;
+  min-width: 0;
+}
+
+.ob-next-hint {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: right;
+  max-width: 560px;
 }
 
 .ob-refresh {
@@ -1843,13 +2215,39 @@ onBeforeUnmount(() => {
   }
 }
 
+@media (max-width: 960px) {
+  .ob-node-layout,
+  .ob-cos-form {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 720px) {
+  .ob-shell {
+    padding: var(--space-5) var(--space-4) var(--space-8);
+  }
+
   .setup-error-bar {
     width: calc(100% - var(--space-8));
     margin-top: var(--space-2);
   }
 
-  .ob-node-card {
+  .ob-foot {
+    height: auto;
+    padding: var(--space-2-5) var(--space-4);
+  }
+
+  .ob-foot-actions {
+    flex-wrap: wrap;
+  }
+
+  .ob-next-hint {
+    flex: 1 1 100%;
+    max-width: none;
+    text-align: left;
+  }
+
+  .ob-node-head {
     align-items: flex-start;
   }
 }
