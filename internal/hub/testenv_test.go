@@ -34,8 +34,9 @@ import (
 // + node_list (machine/runtime model discovery) = 71 (notice_read deleted);
 // 6-T2 replaced the 9 legacy issue-board tools (board_read + block_* + page_*)
 // with board_read + board_edit (-7) = 64; issue 5 adds playbook_read,
-// playbook_update, issue_list and work_overview (+4) = 68.
-const wantToolCount = 68
+// playbook_update, issue_list and work_overview (+4) = 68;
+// issue 7 adds page_router (+1) = 69.
+const wantToolCount = 69
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {
@@ -122,6 +123,11 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newTestEnvOpts(t, nil)
+}
+
+func newTestEnvOpts(t *testing.T, mutate func(*app.Deps)) *testEnv {
+	t.Helper()
 	dir := t.TempDir()
 	if err := config.WriteDefault(filepath.Join(dir, "config.toml")); err != nil {
 		t.Fatalf("write default config: %v", err)
@@ -151,7 +157,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		defer c()
 		_ = tracer.Shutdown(shutdown)
 	})
-	a := app.New(app.Deps{
+	deps := app.Deps{
 		Store:          store,
 		Runtime:        rt,
 		DataDir:        dir,
@@ -163,7 +169,11 @@ func newTestEnv(t *testing.T) *testEnv {
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
 		Tracer:         tracer,
-	})
+	}
+	if mutate != nil {
+		mutate(&deps)
+	}
+	a := app.New(deps)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.Start(ctx)
 	t.Cleanup(func() {

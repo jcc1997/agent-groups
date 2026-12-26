@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-  Boss["Boss 浏览器"] -->|HTTP / SSE / 一次性 token| Hub["Hub（控制面）<br/>HTTP API · MCP 68 工具 · SQLite · 自动 git"]
+  Boss["Boss 浏览器"] -->|HTTP / SSE / 一次性 token| Hub["Hub（控制面）<br/>HTTP API · MCP 69 工具 · SQLite · 自动 git"]
   Hub -->|WSS · join token · NodeBroker| N1["Node A（执行面）"]
   Hub -->|WSS| N2["Node B（远程 Linux/macOS）"]
   N1 --> A1["agent 进程 / 常驻 driver<br/>Claude · Codex · Pi · DSH · OpenCode"]
@@ -15,7 +15,7 @@ flowchart LR
 ```
 
 - **单二进制**：`agent-groups`（`hub` 为默认子命令；`node` 子命令运行执行节点）。同一台机器上 Hub 会自动拉起一个本机 Node；也可以把 Node 部署到别的机器。
-- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（68 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
+- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（69 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
 - **Node = 执行面**：拉起/管理各 agent 的 runtime 进程（或常驻连接）、per-agent workspace、session/状态、MCP/指令注入、取消/超时/重启；通过 WSS 与 Hub 通信，使用一次性 join token 加入并受 ownership fence / 撤销约束。
 - **Runtime 接入标准**：所有 runtime 均为 **per-agent 常驻 driver**；不接受 one-shot CLI，也不保留 one-shot fallback。当前 Claude/Codex/DSH/OpenCode 已符合常驻标准（OpenCode 于 M10 完成整改：`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback；Pi 已接入常驻 driver、真机回合尚未补齐验收）。详见 [runtime-integration-standard.md](runtime-integration-standard.md) 与 [runtime.md](runtime.md)。
 - **无云依赖**：数据、日志、自动 git 留在本机；默认只监听 `127.0.0.1:4517`。
@@ -71,14 +71,20 @@ flowchart LR
 
 ## 4. MCP 与工具
 
-- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**68 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写、成员查询与回复、agent 管理、worker（niuma）管理、project/playbook、issue/task/acceptance、issue ownership（`issue_owner`）、知识库 `knowledge_*`/`kb_*` 与项目白板 `board_read`/`board_edit`、meeting、skill、settings、audit/notice 等。
+- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**69 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写、成员查询与回复、agent 管理、worker（niuma）管理、project/playbook、issue/task/acceptance、issue ownership（`issue_owner`）、知识库 `knowledge_*`/`kb_*` 与项目白板 `board_read`/`board_edit`、meeting、skill、settings、audit/notice 等。
 - Agent token（`agb_...` 风格）由平台在创建 agent 时生成并注入 runtime 环境变量；token 不进日志/config/自动 git。工具调用按 actor 身份鉴权，参数不信任调用方伪造 actor。工作类工具使用严格参数解码（未知字段/别名直接 `BAD_ARG`）。
-- 主要工具族示例：`whoami`、`room_members`、`room_say`/`room_read`/`room_enter`、`agent_*`、`worker_*`、`project_*`、`playbook_*`、`work_overview`、`issue_*`（含 `issue_list`/`issue_owner`）、`task_*`、`acceptance_submit`、`knowledge_*`、`kb_*`、`board_read`/`board_edit`、`meeting_*`、`skill_*`、`settings_*`。
+- 主要工具族示例：`whoami`、`room_members`、`room_say`/`room_read`/`room_enter`、`agent_*`、`worker_*`、`project_*`、`playbook_*`、`work_overview`、`page_router`、`issue_*`（含 `issue_list`/`issue_owner`）、`task_*`、`acceptance_submit`、`knowledge_*`、`kb_*`、`board_read`/`board_edit`、`meeting_*`、`skill_*`、`settings_*`。
 - **Boss HTTP / SSE（项目、知识、白板）**：Boss-only 路由经 `requireBoss`（缺 token 401、非 Boss token 403）。
   - 白板：`GET /api/v1/projects/{id}/board?path=` 读一个 `.board.jsonl`（返回 `{projectId, path, nodes, badLines, href}`），`POST /api/v1/projects/{id}/board/ops` body `{path, ops}` 写（返回 `{projectId, path, changed}`）；参数/路径错误 `BAD_ARG`、项目或文件不存在 `NOT_FOUND`、rev 冲突 409 `CONFLICT` 且 `details.actual` 为当前节点；路径类底层错误映射为 `BAD_ARG` 且不回显绝对数据目录。成功后发 `board.updated`（见 §3 白板载荷）、审计 `board.edit`、刷新 FTS；Boss 写入通知 CoS `work.changed`。
   - 知识：`GET /api/v1/projects/{id}/knowledge/tree` 返回 `{projectId, files}`（仅 `.md`/`.markdown` 与小写 `*.board.jsonl`，元数据 `path`/`bytes`/`modifiedAt`，按 path 排序）；`GET /api/v1/projects/{id}/knowledge/file?path=` 返回 `{path, content, bytes}`；`PUT /api/v1/projects/{id}/knowledge/file` body `{path, content}` 成功返回 `{projectId, path, content, bytes, updatedAt}`，限制与审计/事件见 §3。
   - 项目、Playbook 与 issue：Boss 可 `POST/GET/PATCH /api/v1/projects...`、`GET/PUT /api/v1/projects/{id}/playbook`、`POST /api/v1/projects/{id}/issues`、`GET/PATCH /api/v1/issues...`、`POST /api/v1/issues/{id}/cancel|reopen|owner`、`GET /api/v1/issues/{id}/changes|owner/audits` 及 task 查询/对账路由。Boss 的项目/Playbook 写入通知 CoS；issue 创建/更新/取消/重开/owner 覆盖通知 CoS 与当前负责人（`work.changed`，成功提交后）；被拒绝/无变化的调用不发通知。
   - SSE 事件：`project.updated`、`playbook.updated`、`issue.updated`、`task.updated`、`board.updated`、`knowledge.updated`、`message.updated` 等由 Hub 事件流发布；裁决事件在事务提交后按去重结果发布。
+- **`page_router` 与 Boss 当前窗口（内存，不落库）**：
+  - Boss 页面用 `GET /api/v1/events?viewId=<id>` 登记窗口：`viewId` 必须非空、仅 `A-Za-z0-9-_.:`、长度 1..128 字节，非法在建立 SSE 流前返回 `BAD_ARG`；不带 `viewId` 的连接照常收总线事件但不登记。同一 `viewId` 的新连接顶替旧连接；旧连接收尾只在登记仍指向自己时才清理，旧连接不再收 `ui.navigate`。
+  - App 内存记录每个 `viewId` 的最近已知 Hub URL 与最后说话窗口（`RecordViewURL` / `RecordSpoken`）。目标选择：优先最后说话且当前有连接的窗口，否则取唯一有连接的已登记窗口，否则 `no_window`；窗口断开或命令通道满不排队。
+  - MCP `page_router` 仅 CoS 可调（其他角色 `TOOL_FORBIDDEN`），严格参数解码：`action` 缺省 `push`，仅 `push|replace|current`；`to` 在 `push`/`replace` 必填、`current` 禁止非空 `to`，且只接受 Hub 内部路径（单个 `/` 开头、无 `//`/scheme/host/反斜杠/空白/控制字符，可带 `?query` 与 `#hash`，长度上限 2048 字节），其他 `BAD_ARG`。
+  - `current` 不发 SSE：目标存在返回 `{status:"ok", url}`，否则 `{status:"no_window", url:""}`。`push`/`replace` 生成 `commandId`，仅向目标连接发不带 `id:` 的 `event: message`，`data: {"type":"ui.navigate","data":{"commandId":"…","action":"push|replace","to":"…"}}`；不进事件总线、不发其他连接、不补发。最多等待 10 秒（可配置/可取消）；收到结果返回 `{status, url}`（回执 `url` 为空时回退目标窗口最近已知 URL）；无目标或投递失败 `no_window`，超时或等待期间连接关闭 `no_response`。
+  - Boss-only `POST /api/v1/ui/commands/{commandId}/result` body `{viewId, status, url}`：`status` 仅 `ok|anchor_missing|not_found|unsaved`，`url` 为合法 Hub 路径或空字符串；缺字段/非法值 `BAD_ARG`。只接受仍在等待且目标 view 匹配的回执（接受时更新该 view 最近已知 URL 并唤醒等待方）；未知、超时后迟到、重复或错窗口的回执忽略，返回 200 `{accepted:false}`。窗口登记、URL 与等待中命令都在内存，Hub 重启后作废。
 - **房间成员可见性**：MCP `room_members`（可选 `roomId`，默认调用方当前房间；仅房间成员可查，未知房间 `NOT_FOUND`、非成员 `FORBIDDEN`；只读、不写审计）与 `whoami.currentRoomMembers` 返回同一紧凑成员视图：`role`、`displayName`、`joinedAt`，agent 成员另含 `agentId` 与 `status`（agent 生命周期状态，如 `idle`/`running`/`stopped`/`error`/`archived`；归档成员的 `room_members` 行保留并显示 `archived`，缺失 agent 记录的遗留行显示 `left`；boss 行无 `agentId`/`status`）。顺序固定为 `joinedAt`→角色（boss/leader/cos/niuma）→`agentId`→`displayName`→`status`；不返回 token、session、config 等。两成员视图共用 **4KB/100 行**内联预算（普通房间保持内联、`whoami` 旧字段向后兼容）；其他 MCP 结果仍为 1KB/100 行，超限按既有策略写节点本地 tmp 并返回 envelope。
 - DSH 由 Hub 的 Unix socket + DSH Host 插件连接；其他 runtime 通过 Node driver 启动并注入 MCP 配置。
 
