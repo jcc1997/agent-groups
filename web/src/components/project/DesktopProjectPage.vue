@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Issue, Project } from '../../api/types'
 import { formatDateTime } from '../../lib/format'
 import {
@@ -29,6 +29,7 @@ import IssueFilterBar from './IssueFilterBar.vue'
 import IssueList from './IssueList.vue'
 import ProjectPlaybookPanel from './ProjectPlaybookPanel.vue'
 import { useProjectWorkspace } from './useProjectWorkspace'
+import { useCosChatLayoutStore } from '../../stores/cosChatLayout'
 import { useProjectsStore } from '../../stores/projects'
 import { isBoardDocPath } from '../../lib/projectDocs'
 import { routePath } from '../../router'
@@ -148,6 +149,8 @@ const menuWrapRef = ref<HTMLElement | null>(null)
 const isProjectsRoot = computed(() => routeName.value === 'projects')
 const isOverviewRoute = computed(() => routeName.value === 'projects' || routeName.value === 'project')
 const isKnowledgeRoute = computed(() => routeName.value === 'project-knowledge')
+const chatLayout = useCosChatLayoutStore()
+watch(isKnowledgeRoute, (active) => chatLayout.setDocumentActive(active), { immediate: true })
 const isSettingsRoute = computed(() => routeName.value === 'project-settings')
 const isIssueRoute = computed(() => routeName.value === 'project-issue')
 const isPlaybookRoute = computed(() => routeName.value === 'project-playbook')
@@ -234,6 +237,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown)
   window.removeEventListener('keydown', onDocumentKeydown)
+  chatLayout.clearDocumentLayout()
 })
 
 function openEditFromMenu(): void {
@@ -260,9 +264,13 @@ function selectKnowledgeFile(path: string): void {
 <template>
   <section
     class="desktop-project-page"
+    :class="{ 'is-cos-chat-docked': chatLayout.docDocked }"
+    :style="chatLayout.layoutStyle"
     :data-testid="rootTestId"
     :data-route="routeName"
     :data-project-id="activeProjectId || undefined"
+    :data-cos-chat-docked="chatLayout.docDocked ? 'true' : 'false'"
+    :data-cos-chat-inset="chatLayout.docInset"
   >
     <PageHeader title="项目">
       <template #actions>
@@ -304,7 +312,13 @@ function selectKnowledgeFile(path: string): void {
       </EmptyState>
     </template>
 
-    <SplitLayout v-else class="project-page" variant="directory">
+    <SplitLayout
+      v-else
+      class="project-page"
+      :class="{ 'has-cos-chat-dock': chatLayout.docDocked }"
+      :collapsed="chatLayout.railCollapsed"
+      variant="directory"
+    >
       <template #index>
         <nav class="project-list" aria-label="项目列表" data-testid="project-rail">
           <Skeleton
@@ -1156,6 +1170,33 @@ function selectKnowledgeFile(path: string): void {
   .knowledge-browser-index {
     padding-bottom: var(--space-3);
     border-bottom: 1px solid var(--hair);
+  }
+}
+
+/* CoS Chat right dock (issue 7): collapse the project rail and reserve the
+   right inset on the document page only. */
+.project-page.has-cos-chat-dock .ui-split__main {
+  box-sizing: border-box;
+  padding-right: var(--cos-chat-dock-inset, 0px);
+  transition: padding-right .24s var(--ease);
+}
+.project-page.ui-split {
+  transition: grid-template-columns .24s var(--ease), gap .24s var(--ease);
+}
+.project-page.ui-split.collapsed {
+  grid-template-columns: 0 minmax(0, 1fr);
+  gap: 0;
+}
+.project-page.ui-split.collapsed .ui-split__index {
+  width: 0;
+  min-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+@media (max-width: 900px) {
+  .project-page.ui-split.collapsed .ui-split__index {
+    display: none;
   }
 }
 </style>

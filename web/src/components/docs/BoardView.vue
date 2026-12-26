@@ -14,6 +14,7 @@ import {
   boardTocItems,
   isSafeBoardImageUrl,
 } from '../../lib/projectDocs'
+import { useChatQuoteStore } from '../../stores/chatQuotes'
 import { useUiStore } from '../../stores/ui'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import LinkCard from '../ui/LinkCard.vue'
@@ -26,6 +27,8 @@ import BoardInsertForm, { type BoardInsertValue } from './BoardInsertForm.vue'
  * and live-update highlight/scroll preservation. When `onOps` is provided
  * (Boss document page) nodes can be edited, inserted, moved and deleted via
  * board ops; rev conflicts preserve the local draft for an explicit retry.
+ * Every node (and any selected text inside it) can also be quoted into the
+ * shared chat quote inbox (`useChatQuoteStore`) for issue 7's CoS Chat dock.
  */
 const props = withDefaults(
   defineProps<{
@@ -49,6 +52,7 @@ const props = withDefaults(
 )
 
 const ui = useUiStore()
+const chatQuotes = useChatQuoteStore()
 const rootRef = ref<HTMLElement | null>(null)
 const highlightSet = ref<Set<string>>(new Set())
 const flashNodeId = ref('')
@@ -93,6 +97,14 @@ interface RemoteUpdateState {
   deleted?: boolean
 }
 
+interface SelectedTextQuote {
+  nodeId: string
+  text: string
+  x: number
+  y: number
+}
+
+const selectedQuote = ref<SelectedTextQuote | null>(null)
 const submitting = ref(false)
 const actionError = ref('')
 const editingId = ref('')
@@ -134,6 +146,111 @@ function previewContent(node: BoardNode | undefined): string {
 function nodeById(id: string): BoardNode | undefined {
   return nodes.value.find((node) => node.id === id)
 }
+
+/* ----------------------------- quote to chat ----------------------------- */
+
+function selectionNodeElement(node: Node | null): HTMLElement | null {
+  if (!node) return null
+  const element = node.nodeType === Node.ELEMENT_NODE ? (node as HTMLElement) : node.parentElement
+  if (!element) return null
+  if (
+    element.closest(
+      '[data-testid="board-node-editor"], .docs-board-editor, .docs-board-node-tools, .docs-board-insert-slot, textarea, input, select',
+    )
+  ) {
+    return null
+  }
+  const boardNode = element.closest<HTMLElement>('[data-testid="board-node"]')
+  if (!boardNode || !rootRef.value?.contains(boardNode)) return null
+  return boardNode
+}
+
+/** Read a non-empty text selection contained within one rendered node. */
+function readTextSelection(): SelectedTextQuote | null {
+  if (typeof window === 'undefined') return null
+  const selection = window.getSelection()
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null
+  const text = selection.toString().trim()
+  if (!text) return null
+  const anchorNode = selectionNodeElement(selection.anchorNode)
+  const focusNode = selectionNodeElement(selection.focusNode)
+  if (!anchorNode || !focusNode || anchorNode !== focusNode) return null
+  const nodeId = anchorNode.dataset.nodeId ?? ''
+  if (!nodeId || !hasNode(nodeId)) return null
+  let x = 16
+  let y = 16
+  try {
+    const rect = selection.getRangeAt(0).getBoundingClientRect()
+    if (rect && (rect.width || rect.height)) {
+      const maxX = Math.max(8, (window.innerWidth || 1024) - 140)
+      x = Math.max(8, Math.min(rect.right + 8, maxX))
+      y = Math.max(8, rect.top - 34)
+    }
+  } catch {
+    // Synthetic/offscreen ranges may not expose a rect.
+  }
+  return { nodeId, text, x, y }
+}
+
+function syncSelectionQuote(): void {
+  const next = readTextSelection()
+  if (!next) {
+    selectedQuote.value = null
+    return
+  }
+  const current = selectedQuote.value
+  if (
+    current &&
+    current.nodeId === next.nodeId &&
+    current.text === next.text &&
+    current.x === next.x &&
+    current.y === next.y
+  ) {
+    return
+  }
+  selectedQuote.value = next
+}
+
+function selectedTextForNode(id: string): string {
+  const live = readTextSelection()
+  if (live?.nodeId === id) return live.text
+  if (selectedQuote.value?.nodeId === id) return selectedQuote.value.text
+  return ''
+}
+
+function quoteNode(node: BoardNode, selectedText = ''): void {
+  const board = props.board
+  if (!board) return
+  const selected = selectedText.trim()
+  chatQuotes.queueBoardQuote({
+    projectId: board.projectId,
+    path: board.path,
+    node,
+    selectedText: selected,
+  })
+  ui.toast('已引用到聊天')
+}
+
+function quoteNodeFromButton(node: BoardNode): void {
+  quoteNode(node, selectedTextForNode(node.id))
+}
+
+function quoteSelectedText(): void {
+  const selected = selectedQuote.value
+  if (!selected) return
+  const node = nodeById(selected.nodeId)
+  if (!node) {
+    selectedQuote.value = null
+    return
+  }
+  quoteNode(node, selected.text)
+}
+
+const selectionQuoteStyle = computed(() =>
+  selectedQuote.value
+    ? { left: `${selectedQuote.value.x}px`, top: `${selectedQuote.value.y}px` }
+    : {},
+)
 
 function focusEditor(): void {
   void nextTick(() =>
@@ -674,6 +791,15 @@ watch(
   },
 )
 
+watch(
+  () => nodeIdsKey.value,
+  () => {
+    if (selectedQuote.value && !hasNode(selectedQuote.value.nodeId)) {
+      selectedQuote.value = null
+    }
+  },
+)
+
 // Editing draft safety: incoming board updates (CoS SSE or own save) never
 // clear the draft; a change to the edited node surfaces a remote hint while
 // keeping the original rev for saving so the server can detect the conflict.
@@ -766,6 +892,7 @@ watch(
 
 onMounted(() => {
   window.addEventListener('hashchange', onWindowHashChange)
+  document.addEventListener('selectionchange', syncSelectionQuote)
   void nextTick(() => {
     if (!hashApplied) {
       applyHash(props.hash || window.location.hash)
@@ -775,13 +902,21 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('hashchange', onWindowHashChange)
+  document.removeEventListener('selectionchange', syncSelectionQuote)
+  selectedQuote.value = null
   if (highlightTimer) clearTimeout(highlightTimer)
   if (flashTimer) clearTimeout(flashTimer)
 })
 </script>
 
 <template>
-  <div ref="rootRef" class="board-view" data-testid="board-view">
+  <div
+    ref="rootRef"
+    class="board-view"
+    data-testid="board-view"
+    @mouseup="syncSelectionQuote"
+    @keyup="syncSelectionQuote"
+  >
     <div v-if="props.loading && !props.board" class="board-skeleton" aria-hidden="true" data-testid="board-loading">
       <div class="board-skeleton-line short"></div>
       <div class="board-skeleton-line"></div>
@@ -876,48 +1011,59 @@ onBeforeUnmount(() => {
               @drop="onDrop($event, entry.node)"
               @dragend="onDragEnd"
             >
-              <div v-if="editable" class="docs-board-node-tools">
-                <span
-                  class="docs-board-drag-handle"
-                  data-board-drag-handle
-                  data-testid="board-drag-handle"
-                  aria-hidden="true"
-                  title="拖动排序"
-                >⋮⋮</span>
-                <template v-if="editingId !== entry.node.id">
-                  <button
-                    type="button"
-                    class="docs-board-tool-btn"
-                    data-testid="board-node-edit"
-                    :aria-label="`编辑节点 ${entry.node.id}`"
-                    :disabled="submitting || !isKnownType(entry.node.type)"
-                    @click.stop="startEdit(entry.node)"
-                  >编辑</button>
-                  <button
-                    type="button"
-                    class="docs-board-tool-btn"
-                    data-testid="board-node-move-up"
-                    :aria-label="`上移节点 ${entry.node.id}`"
-                    :disabled="submitting || isFirstNode(entry.node.id)"
-                    @click.stop="moveByButton(entry.node, -1)"
-                  >上移</button>
-                  <button
-                    type="button"
-                    class="docs-board-tool-btn"
-                    data-testid="board-node-move-down"
-                    :aria-label="`下移节点 ${entry.node.id}`"
-                    :disabled="submitting || isLastNode(entry.node.id)"
-                    @click.stop="moveByButton(entry.node, 1)"
-                  >下移</button>
-                  <button
-                    type="button"
-                    class="docs-board-tool-btn docs-board-tool-btn--danger"
-                    data-testid="board-node-delete"
-                    :aria-label="`删除节点 ${entry.node.id}`"
-                    :disabled="submitting"
-                    @click.stop="askDelete(entry.node)"
-                  >删除</button>
+              <div v-if="editable || editingId !== entry.node.id" class="docs-board-node-tools">
+                <template v-if="editable">
+                  <span
+                    class="docs-board-drag-handle"
+                    data-board-drag-handle
+                    data-testid="board-drag-handle"
+                    aria-hidden="true"
+                    title="拖动排序"
+                  >⋮⋮</span>
+                  <template v-if="editingId !== entry.node.id">
+                    <button
+                      type="button"
+                      class="docs-board-tool-btn"
+                      data-testid="board-node-edit"
+                      :aria-label="`编辑节点 ${entry.node.id}`"
+                      :disabled="submitting || !isKnownType(entry.node.type)"
+                      @click.stop="startEdit(entry.node)"
+                    >编辑</button>
+                    <button
+                      type="button"
+                      class="docs-board-tool-btn"
+                      data-testid="board-node-move-up"
+                      :aria-label="`上移节点 ${entry.node.id}`"
+                      :disabled="submitting || isFirstNode(entry.node.id)"
+                      @click.stop="moveByButton(entry.node, -1)"
+                    >上移</button>
+                    <button
+                      type="button"
+                      class="docs-board-tool-btn"
+                      data-testid="board-node-move-down"
+                      :aria-label="`下移节点 ${entry.node.id}`"
+                      :disabled="submitting || isLastNode(entry.node.id)"
+                      @click.stop="moveByButton(entry.node, 1)"
+                    >下移</button>
+                    <button
+                      type="button"
+                      class="docs-board-tool-btn docs-board-tool-btn--danger"
+                      data-testid="board-node-delete"
+                      :aria-label="`删除节点 ${entry.node.id}`"
+                      :disabled="submitting"
+                      @click.stop="askDelete(entry.node)"
+                    >删除</button>
+                  </template>
                 </template>
+                <button
+                  v-if="editingId !== entry.node.id"
+                  type="button"
+                  class="docs-board-tool-btn docs-board-quote-btn"
+                  data-testid="board-node-quote"
+                  :aria-label="`引用节点 ${entry.node.id} 到聊天`"
+                  @mousedown.prevent
+                  @click.stop="quoteNodeFromButton(entry.node)"
+                >引用到聊天</button>
               </div>
 
               <div v-if="editingId === entry.node.id" class="docs-board-editor">
@@ -1157,6 +1303,17 @@ onBeforeUnmount(() => {
         </nav>
       </aside>
     </div>
+
+    <button
+      v-if="selectedQuote"
+      type="button"
+      class="docs-board-selection-quote"
+      data-testid="board-selection-quote"
+      :style="selectionQuoteStyle"
+      :aria-label="`引用选中文字到聊天：${selectedQuote.text}`"
+      @mousedown.prevent
+      @click.stop="quoteSelectedText"
+    >引用到聊天</button>
   </div>
 </template>
 
@@ -1177,6 +1334,7 @@ onBeforeUnmount(() => {
 }
 .docs-board-node {
   min-width: 0;
+  user-select: text;
   scroll-margin-top: 84px;
   padding: var(--space-2);
   margin: calc(var(--space-2) * -1);
@@ -1198,6 +1356,7 @@ onBeforeUnmount(() => {
   outline: none;
 }
 .docs-board-node-tools {
+  user-select: none;
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -1209,6 +1368,31 @@ onBeforeUnmount(() => {
 .docs-board-node:hover .docs-board-node-tools,
 .docs-board-node:focus-within .docs-board-node-tools {
   opacity: 1;
+}
+.docs-board-quote-btn {
+  margin-left: auto;
+}
+.docs-board-selection-quote {
+  position: fixed;
+  z-index: 45;
+  padding: 4px 10px;
+  border: 1px solid var(--copper);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--copper-ink);
+  font-family: var(--sans);
+  font-size: 11px;
+  line-height: 1.35;
+  box-shadow: 0 4px 14px rgba(20, 18, 14, 0.14);
+  cursor: pointer;
+  user-select: none;
+}
+.docs-board-selection-quote:hover {
+  background: var(--copper-soft);
+}
+.docs-board-selection-quote:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
 }
 .docs-board-drag-handle {
   cursor: grab;

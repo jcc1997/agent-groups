@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getKnowledgeTree } from '../../api/knowledge'
 import { getIssue, getProject, type IssueDetail, type ProjectDetail } from '../../api/projects'
@@ -11,15 +11,18 @@ import {
 } from '../../lib/linkCards'
 import { issueStatusLabel, taskStatusLabel } from '../../lib/status'
 import { useAgentsStore } from '../../stores/agents'
+import { useEventsStore } from '../../stores/events'
 import { useProjectsStore } from '../../stores/projects'
 
 /**
  * One-row link card for Hub-internal links in chat (`content: [{type:'link'}]`).
  *
  * Issue/task/doc links show live title + status/owner (or path for docs) read
- * from the projects store when loaded, falling back to a one-time API fetch
- * cached on this component instance. Missing/archived targets render disabled
- * with「已经删除或归档」. Unknown URLs stay an ordinary safe <a>.
+ * from the projects store when loaded, falling back to an API fetch cached on
+ * this component instance. Relevant SSE activity (knowledge/board/issue/task)
+ * coalesces into a single refresh so cards do not stay on stale one-shot data.
+ * Missing/archived targets render disabled with「已经删除或归档」. Unknown
+ * URLs stay an ordinary safe <a>.
  */
 const props = defineProps<{ url: string }>()
 
@@ -39,6 +42,7 @@ interface InternalCard {
 const router = useRouter()
 const projects = useProjectsStore()
 const agents = useAgentsStore()
+const events = useEventsStore()
 
 const target = computed(() => parseLinkTarget(props.url))
 
@@ -60,6 +64,7 @@ async function loadProjectPart(projectId: string, token: number): Promise<void> 
     const detail = await getProject(projectId)
     if (token !== loadToken) return
     localProject.value = detail
+    projects.applyProjectUpdate(detail.project)
     projectState.value = 'ok'
   } catch {
     if (token !== loadToken) return
@@ -113,11 +118,174 @@ function loadTarget(): void {
   void Promise.all(requests)
 }
 
+/* --------------------------- SSE live refresh --------------------------- */
+
+let disposed = false
+let refreshScheduled = false
+let refreshRunning = false
+let refreshPending = false
+
 watch(
   () => props.url,
-  () => loadTarget(),
+  () => {
+    refreshPending = false
+    loadTarget()
+  },
   { immediate: true },
 )
+
+async function refreshStoredProject(projectId: string, token: number): Promise<void> {
+  const detail = await projects.loadProject(projectId, true)
+  if (token !== loadToken) return
+  if (detail) {
+    projectState.value = 'ok'
+    localProject.value = detail
+  } else {
+    projectState.value = 'error'
+  }
+}
+
+async function refreshLocalProject(projectId: string, token: number): Promise<void> {
+  try {
+    const detail = await getProject(projectId)
+    if (token !== loadToken) return
+    localProject.value = detail
+    projects.applyProjectUpdate(detail.project)
+    projectState.value = 'ok'
+  } catch {
+    if (token !== loadToken) return
+    projectState.value = 'error'
+  }
+}
+
+async function refreshStoredIssue(issueId: string, token: number): Promise<void> {
+  const detail = await projects.loadIssue(issueId, true)
+  if (token !== loadToken) return
+  if (detail) {
+    issueState.value = 'ok'
+    localIssue.value = detail
+  } else {
+    issueState.value = 'error'
+  }
+}
+
+async function refreshLocalIssue(issueId: string, token: number): Promise<void> {
+  try {
+    const detail = await getIssue(issueId)
+    if (token !== loadToken) return
+    localIssue.value = detail
+    issueState.value = 'ok'
+  } catch {
+    if (token !== loadToken) return
+    issueState.value = 'error'
+  }
+}
+
+async function refreshTreePart(projectId: string, token: number): Promise<void> {
+  try {
+    const tree = await getKnowledgeTree(projectId)
+    if (token !== loadToken) return
+    localTree.value = tree
+    treeState.value = 'ok'
+  } catch {
+    if (token !== loadToken) return
+    treeState.value = 'error'
+  }
+}
+
+async function refreshTargetData(): Promise<void> {
+  if (disposed) return
+  const t = target.value
+  if (t.kind !== 'issue' && t.kind !== 'task' && t.kind !== 'doc') return
+  const token = ++loadToken
+  const jobs: Promise<void>[] = []
+  if (projects.details[t.projectId]) {
+    jobs.push(refreshStoredProject(t.projectId, token))
+  } else {
+    jobs.push(refreshLocalProject(t.projectId, token))
+  }
+  if (t.kind === 'task') {
+    if (projects.issueDetails[t.issueId]) {
+      jobs.push(refreshStoredIssue(t.issueId, token))
+    } else {
+      jobs.push(refreshLocalIssue(t.issueId, token))
+    }
+  }
+  if (t.kind === 'doc') {
+    jobs.push(refreshTreePart(t.projectId, token))
+  }
+  await Promise.all(jobs)
+}
+
+/** Coalesce rapid SSE events into one refresh; one follow-up while in flight. */
+function scheduleRefresh(): void {
+  if (disposed) return
+  if (refreshRunning) {
+    refreshPending = true
+    return
+  }
+  if (refreshScheduled) return
+  refreshScheduled = true
+  void Promise.resolve().then(async () => {
+    refreshScheduled = false
+    if (disposed) return
+    refreshRunning = true
+    try {
+      await refreshTargetData()
+    } finally {
+      refreshRunning = false
+      if (refreshPending && !disposed) {
+        refreshPending = false
+        scheduleRefresh()
+      }
+    }
+  })
+}
+
+watch(
+  () => events.knowledgeActivity,
+  (event) => {
+    if (!event || disposed) return
+    const t = target.value
+    if (t.kind !== 'doc' || t.projectId !== event.projectId) return
+    scheduleRefresh()
+  },
+)
+
+watch(
+  () => events.boardActivity,
+  (event) => {
+    if (!event || disposed) return
+    const t = target.value
+    if (t.kind !== 'doc' || t.projectId !== event.projectId) return
+    scheduleRefresh()
+  },
+)
+
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (epoch > 0) scheduleRefresh()
+  },
+)
+
+watch(
+  () => projects.issueActivity,
+  (event) => {
+    if (!event || disposed) return
+    const t = target.value
+    if (t.kind !== 'issue' && t.kind !== 'task') return
+    if (t.projectId !== event.projectId) return
+    if (event.issueId && event.issueId !== t.issueId) return
+    scheduleRefresh()
+  },
+)
+
+onBeforeUnmount(() => {
+  disposed = true
+  refreshPending = false
+  loadToken += 1
+})
 
 function normalizeDocPath(path: string): string {
   return path.replace(/^\/+/, '').replace(/\/+$/, '')
@@ -169,12 +337,15 @@ const internalCard = computed<InternalCard | null>(() => {
       : undefined
 
   let unavailable = false
-  if (t.kind === 'issue') {
+  if (projectState.value === 'error') {
+    unavailable = true
+  } else if (t.kind === 'issue') {
     if (issue) unavailable = projectArchived || issue.status === 'archived'
-    else unavailable = projectState.value === 'error' || projectState.value === 'ok'
+    else unavailable = projectState.value === 'ok'
   } else if (t.kind === 'task') {
-    if (task) unavailable = projectArchived
-    else unavailable = issueState.value === 'error' || issueState.value === 'ok'
+    if (issueState.value === 'error') unavailable = true
+    else if (task) unavailable = projectArchived
+    else unavailable = issueState.value === 'ok'
   } else if (treeState.value === 'error') {
     unavailable = true
   } else if (treeState.value === 'ok') {

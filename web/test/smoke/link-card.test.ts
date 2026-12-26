@@ -3,9 +3,10 @@ import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import LinkCard from '../../src/components/ui/LinkCard.vue'
 import type { Issue, Project, Task } from '../../src/api/types'
-import { parseLinkTarget } from '../../src/lib/linkCards'
+import { docTitleFromPath, parseLinkTarget } from '../../src/lib/linkCards'
 import router, { viewRouteFromRouter } from '../../src/router'
 import { useAgentsStore } from '../../src/stores/agents'
+import { useEventsStore } from '../../src/stores/events'
 import { useProjectsStore } from '../../src/stores/projects'
 
 const api = vi.hoisted(() => ({
@@ -96,6 +97,25 @@ describe('parseLinkTarget', () => {
       docPath: 'docs/architecture.md',
       route: '/projects/p1/docs/docs/architecture.md',
     })
+  })
+
+  it('keeps board doc node hash/nodeId with canonical encoding and strips .board.jsonl from titles', () => {
+    const target = parseLinkTarget(
+      '/projects/p1/docs/docs/%E7%99%BD%E6%9D%BF%20%E8%AE%A1%E5%88%92%231.board.jsonl#node%201%23x',
+    )
+    expect(target).toEqual({
+      kind: 'doc',
+      projectId: 'p1',
+      docPath: 'docs/白板 计划#1.board.jsonl',
+      nodeId: 'node 1#x',
+      route:
+        '/projects/p1/docs/docs/%E7%99%BD%E6%9D%BF%20%E8%AE%A1%E5%88%92%231.board.jsonl#node%201%23x',
+    })
+    expect(docTitleFromPath('docs/prd.board.jsonl')).toBe('prd')
+    expect(docTitleFromPath('docs/PRD.BOARD.JSONL')).toBe('PRD')
+    expect(docTitleFromPath('docs/guide.md')).toBe('guide')
+    expect(docTitleFromPath('docs/readme.markdown')).toBe('readme')
+    expect(docTitleFromPath('notes.txt')).toBe('notes.txt')
   })
 
   it('falls back to external for safe unknown URLs and unsafe for the rest', () => {
@@ -204,6 +224,143 @@ describe('LinkCard issue / task / docs', () => {
     expect(wrapper.get('[data-testid="link-card-title"]').text()).toBe('architecture')
     expect(wrapper.get('[data-testid="link-card-meta"]').text()).toContain('docs/architecture.md')
     expect(wrapper.get('[data-testid="link-card"]').attributes('title')).toBe('docs/architecture.md')
+  })
+
+  it('renders a .board.jsonl doc card as available and opens the node hash', async () => {
+    api.getKnowledgeTree.mockResolvedValue({
+      projectId: 'p1',
+      files: [{ path: 'prd.board.jsonl', bytes: 12 }],
+    })
+    const wrapper = mountCard('/projects/p1/docs/prd.board.jsonl#n1a0')
+    await flushPromises()
+    const card = wrapper.get('[data-testid="link-card"]')
+    expect(card.attributes('data-kind')).toBe('doc')
+    expect(card.attributes('disabled')).toBeUndefined()
+    expect(card.attributes('data-unavailable')).toBeUndefined()
+    expect(wrapper.get('[data-testid="link-card-title"]').text()).toBe('prd')
+    expect(wrapper.get('[data-testid="link-card-meta"]').text()).toContain('prd.board.jsonl')
+    await card.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects/p1/docs/prd.board.jsonl')
+    expect(router.currentRoute.value.hash).toBe('#n1a0')
+  })
+
+  it('refreshes documentation availability on knowledge/board SSE activity and coalesces bursts', async () => {
+    api.getKnowledgeTree.mockResolvedValue({ projectId: 'p1', files: [] })
+    const wrapper = mountCard('/projects/p1/docs/prd.board.jsonl#n1a0')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="link-card"]').attributes('data-unavailable')).toBe('true')
+    expect(api.getKnowledgeTree).toHaveBeenCalledTimes(1)
+    expect(api.getProject).toHaveBeenCalledTimes(1)
+
+    api.getKnowledgeTree.mockResolvedValue({
+      projectId: 'p1',
+      files: [{ path: 'prd.board.jsonl', bytes: 12 }],
+    })
+    const events = useEventsStore()
+    events.applyKnowledgeActivity({ projectId: 'p1', path: 'prd.board.jsonl', action: 'updated' })
+    events.applyKnowledgeActivity({ projectId: 'p1', path: 'prd.board.jsonl', action: 'updated' })
+    events.applyBoardActivity({
+      projectId: 'p1',
+      path: 'prd.board.jsonl',
+      changedIds: ['n1a0'],
+      action: 'edit',
+    })
+    await flushPromises()
+    await flushPromises()
+    expect(api.getKnowledgeTree).toHaveBeenCalledTimes(2)
+    expect(api.getProject).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-testid="link-card"]').attributes('data-unavailable')).toBeUndefined()
+
+    api.getKnowledgeTree.mockResolvedValue({ projectId: 'p1', files: [] })
+    events.applyBoardActivity({
+      projectId: 'p1',
+      path: 'prd.board.jsonl',
+      changedIds: ['n1a0'],
+      action: 'delete',
+    })
+    await flushPromises()
+    await flushPromises()
+    expect(api.getKnowledgeTree).toHaveBeenCalledTimes(3)
+    expect(wrapper.get('[data-testid="link-card"]').attributes('data-unavailable')).toBe('true')
+  })
+
+  it('ignores SSE updates after unmount and stale in-flight refresh results', async () => {
+    api.getKnowledgeTree.mockResolvedValueOnce({
+      projectId: 'p1',
+      files: [{ path: 'prd.board.jsonl', bytes: 12 }],
+    })
+    let resolveTree: (tree: { projectId: string; files: { path: string; bytes: number }[] }) => void =
+      () => {}
+    api.getKnowledgeTree.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTree = resolve
+        }),
+    )
+    const wrapper = mountCard('/projects/p1/docs/prd.board.jsonl#n1a0')
+    await flushPromises()
+    expect(api.getKnowledgeTree).toHaveBeenCalledTimes(1)
+
+    const events = useEventsStore()
+    events.applyKnowledgeActivity({ projectId: 'p1', path: 'prd.board.jsonl', action: 'updated' })
+    await flushPromises()
+    expect(api.getKnowledgeTree).toHaveBeenCalledTimes(2)
+
+    wrapper.unmount()
+    resolveTree({ projectId: 'p1', files: [] })
+    await flushPromises()
+    events.applyKnowledgeActivity({ projectId: 'p1', path: 'prd.board.jsonl', action: 'updated' })
+    await flushPromises()
+    expect(api.getKnowledgeTree).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes issue and task cards on issue/task SSE activity', async () => {
+    api.getProject.mockResolvedValueOnce({
+      project: project(),
+      issues: [issue({ title: '旧标题', status: 'open' })],
+    })
+    const issueCard = mountCard('/projects/p1/issues/i1')
+    await flushPromises()
+    expect(issueCard.get('[data-testid="link-card-title"]').text()).toBe('旧标题')
+    expect(issueCard.get('[data-testid="link-card-status"]').text()).toBe('进行中')
+
+    api.getProject.mockResolvedValue({
+      project: project(),
+      issues: [issue({ title: '新标题', status: 'accepted', ownerName: '小周' })],
+    })
+    const projects = useProjectsStore()
+    projects.applyIssueActivity({ projectId: 'p1', issueId: 'i1', action: 'updated' }, 'issue')
+    await flushPromises()
+    await flushPromises()
+    expect(api.getProject).toHaveBeenCalledTimes(2)
+    expect(issueCard.get('[data-testid="link-card-title"]').text()).toBe('新标题')
+    expect(issueCard.get('[data-testid="link-card-status"]').text()).toBe('已验收')
+    expect(issueCard.get('[data-testid="link-card-owner"]').text()).toBe('小周')
+
+    projects.details.p1 = { project: project(), issues: [issue()] }
+    projects.issueDetails.i1 = {
+      issue: issue(),
+      tasks: [task({ title: '旧任务', status: 'in_progress' })],
+    }
+    const taskCard = mountCard('/projects/p1/issues/i1#task-task-32')
+    await flushPromises()
+    expect(taskCard.get('[data-testid="link-card-title"]').text()).toBe('旧任务')
+    expect(taskCard.get('[data-testid="link-card-status"]').text()).toBe('进行中')
+
+    api.getIssue.mockResolvedValueOnce({
+      issue: issue(),
+      tasks: [task({ title: '新任务', status: 'done', ownerAgentId: 'a2' })],
+    })
+    const agents = useAgentsStore()
+    agents.agents = [{ id: 'a2', name: '阿牛', role: 'niuma', runtime: 'fake', status: 'idle', statusRaw: 'idle' }]
+    projects.applyIssueActivity({ projectId: 'p1', issueId: 'i1', action: 'updated' }, 'task')
+    await flushPromises()
+    await flushPromises()
+    expect(api.getIssue).toHaveBeenCalledWith('i1')
+    expect(taskCard.get('[data-testid="link-card-title"]').text()).toBe('新任务')
+    expect(taskCard.get('[data-testid="link-card-status"]').text()).toBe('已完成')
+    expect(taskCard.get('[data-testid="link-card-owner"]').text()).toBe('阿牛')
   })
 
   it('disables missing/deleted targets with 已经删除或归档', async () => {
