@@ -47,15 +47,32 @@ function leaderMessages(): ChatMessage[] {
   ]
 }
 
-function pageFetch(messages: ChatMessage[] = leaderMessages()) {
-  return vi.fn(async (input: string) => {
+function pageFetch(messages: ChatMessage[] = leaderMessages(), kind: 'office' | 'leader' = 'office') {
+  return vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input)
-    if (url.includes('/messages')) return ok({ messages, latestSeq: 3 })
+    if (url.includes('/messages')) {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
+        return ok({
+          message: {
+            id: `sent-${Date.now()}`,
+            seq: 4,
+            author: 'boss',
+            authorKind: 'boss',
+            kind: 'text',
+            content: body.content,
+            threadRootId: body.threadRootId,
+            clientRequestId: body.clientRequestId,
+          },
+        })
+      }
+      return ok({ messages, latestSeq: 3 })
+    }
     if (url.match(/\/rooms\/[^/?]+(\?|$)/)) {
       return ok({
         room: {
           id: 'room-la',
-          kind: 'leader',
+          kind,
           status: 'open',
           latestSeq: 3,
           members: ['boss', 'cos', 'leader-1'],
@@ -67,7 +84,7 @@ function pageFetch(messages: ChatMessage[] = leaderMessages()) {
         rooms: [
           {
             id: 'room-la',
-            kind: 'leader',
+            kind,
             agentId: 'leader-1',
             status: 'open',
             latestSeq: 3,
@@ -123,8 +140,8 @@ async function waitFor(check: () => boolean, timeoutMs = 1000): Promise<void> {
   }
 }
 
-function mountLeaderPage(route: Route, props: Record<string, unknown> = {}) {
-  vi.stubGlobal('fetch', pageFetch())
+function mountLeaderPage(route: Route, props: Record<string, unknown> = {}, kind: 'office' | 'leader' = 'office') {
+  vi.stubGlobal('fetch', pageFetch(leaderMessages(), kind))
   const onNavigate = vi.fn()
   const wrapper = mount(DesktopLeaderPage, {
     attachTo: document.body,
@@ -196,6 +213,38 @@ describe('thread query routing', () => {
 })
 
 describe('thread URL state on DesktopLeaderPage', () => {
+  it('ignores ?thread= on Leader rooms, shows replies as inline quotes and offers 引用 instead', async () => {
+    const { wrapper, onNavigate } = mountLeaderPage(leaderRoute('root-a'), {}, 'leader')
+    await waitFor(() => wrapper.findAll('[data-testid="message-item"]').length >= 3)
+    expect(wrapper.find('[data-testid="thread-panel"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="thread-summary"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="message-reply"]').exists()).toBe(false)
+    expect(wrapper.get('section.room').classes()).not.toContain('thread-open')
+    // The existing thread reply is flattened into the main timeline as a one-line quote.
+    const reply = wrapper.get('[data-message-id="reply-a1"]')
+    expect(reply.get('[data-testid="message-quote-ref"]').text()).toContain('根 A')
+    expect(reply.get('[data-testid="message-quote-text"]').text()).toBe('根 A')
+    // Quoting puts a one-line reference chip above the leader-room composer.
+    await wrapper.get('[data-message-id="root-b"] [data-testid="message-quote"]').trigger('click')
+    await flushPromises()
+    const chip = wrapper.get('[data-testid="composer-quote"]')
+    expect(chip.text()).toContain('引用')
+    expect(chip.text()).toContain('根 B')
+    expect(onNavigate).not.toHaveBeenCalled()
+    // Sending a quote posts a reply referencing the quoted message.
+    const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
+    editor.innerHTML = '引用回复'
+    Object.defineProperty(editor, 'innerText', { configurable: true, get: () => '引用回复' })
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    await wrapper.get('[data-testid="chat-send"]').trigger('click')
+    await flushPromises()
+    const post = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([url, init]) => String(url).includes('/messages') && init?.method === 'POST',
+    )
+    expect(post).toBeTruthy()
+    expect(JSON.parse(String(post![1]!.body))).toMatchObject({ threadRootId: 'root-b' })
+  })
+
   it('writes ?thread= when opening a thread and removes it when closing', async () => {
     const { wrapper, onNavigate } = mountLeaderPage(leaderRoute())
     await waitMessages(wrapper)

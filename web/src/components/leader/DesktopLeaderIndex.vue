@@ -14,9 +14,9 @@ import { useWorkingStore } from '../../stores/working'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
-import Icon from '../Icon.vue'
 import Skeleton from '../ui/Skeleton.vue'
 import Tag from '../ui/Tag.vue'
+import TeamAvatar from '../ui/TeamAvatar.vue'
 
 const props = defineProps<{
   /** Open leader/team rooms with T7 latestMessage + members. */
@@ -41,7 +41,6 @@ const props = defineProps<{
   onToggleArchived?: () => void
   onSelect?: (leader: Leader) => void
   onSelectRoom?: (row: RoomListRow) => void
-  onOpenAgent?: (leaderId: string) => void
   onSelectCoS?: () => void
   onCreateCoS?: () => void
   /** Optional action from the empty list state ("＋ 创建 leader"). */
@@ -83,6 +82,7 @@ function legacyRows(): RoomListRow[] {
       sortTimeMs: 0,
       originalIndex: index,
       memberIds: [leader.id],
+      members: [{ id: leader.id, name: leader.name }],
     }
   })
 }
@@ -150,10 +150,6 @@ function selectRow(row: RoomListRow): void {
   props.onSelect?.({ id: row.leaderId, name: row.leaderName } as Leader)
 }
 
-function openAgent(row: RoomListRow): void {
-  props.onOpenAgent?.(row.leaderId)
-}
-
 function rowAria(row: RoomListRow): string {
   const parts = [row.name]
   if (row.timeLabel) parts.push(row.timeLabel)
@@ -173,15 +169,6 @@ function rowAria(row: RoomListRow): string {
     @pointerdown="props.onPointerDown"
   >
     <div class="index-head">
-      <button
-        type="button"
-        class="room-create-btn"
-        data-testid="room-create"
-        title="创建 leader"
-        aria-label="创建 leader"
-        @click.stop="props.onCreate?.()"
-        @pointerdown.stop
-      >＋</button>
       <span class="index-head-title">房间</span>
       <span class="index-head-right">
         <button
@@ -234,6 +221,7 @@ function rowAria(row: RoomListRow): string {
       :data-leader-id="row.leaderId"
       :data-presence="row.dotState"
       :aria-label="rowAria(row)"
+      :title="row.name"
       :aria-current="isActive(row) ? 'true' : undefined"
       role="button"
       tabindex="0"
@@ -243,7 +231,15 @@ function rowAria(row: RoomListRow): string {
     >
       <span class="ui-row__leading">
         <span class="leader-avatar-wrap">
-          <Avatar :name="row.leaderName" :seed="row.leaderId || row.roomId" size="lg" />
+          <TeamAvatar
+            v-if="row.roomKind === 'office'"
+            :members="row.members"
+            :name="row.leaderName"
+            :seed="row.leaderId || row.roomId"
+            :title="row.name"
+            size="lg"
+          />
+          <Avatar v-else :name="row.name" :seed="row.leaderId || row.roomId" size="lg" />
           <span
             v-if="row.dotState !== 'none'"
             class="room-status-dot"
@@ -262,17 +258,6 @@ function rowAria(row: RoomListRow): string {
         </span>
         <span v-if="row.latestText" class="leader-desc room-row-latest" :title="row.latestText">{{ row.latestText }}</span>
       </span>
-      <button
-        type="button"
-        class="room-info-btn"
-        data-testid="room-info"
-        :aria-label="`查看 ${row.leaderName}`"
-        title="查看 Agent"
-        @click.stop="openAgent(row)"
-        @pointerdown.stop
-      >
-        <Icon name="info" :size="15" />
-      </button>
     </div>
   </div>
 </template>
@@ -281,18 +266,7 @@ function rowAria(row: RoomListRow): string {
 .index-head { display: flex; align-items: center; gap: var(--space-2); }
 .index-head-title { font-family: var(--mono); font-size: 9px; letter-spacing: .08em; color: var(--muted); }
 .index-head-right { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-2); font-family: var(--mono); font-size: 9px; color: var(--muted); }
-.room-create-btn {
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--hair);
-  border-radius: 5px;
-  background: var(--sheet);
-  color: var(--ink-2);
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-}
-.room-create-btn:hover { border-color: var(--hair-strong); color: var(--ink); }
+.leader-index-inner { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .leader-list-skeleton { padding: var(--space-2) 0; }
 .archived-toggle {
   border: 1px solid var(--hair);
@@ -308,12 +282,12 @@ function rowAria(row: RoomListRow): string {
 }
 .archived-toggle:hover { color: var(--ink-2); border-color: var(--muted); }
 .archived-toggle.is-on { color: var(--copper); border-color: currentColor; }
-.room-row { display: flex; align-items: center; gap: var(--space-2-5); cursor: pointer; }
-.room-row-main { display: grid; gap: var(--space-0-75); min-width: 0; flex: 1; }
+.room-row { display: flex; align-items: center; gap: var(--space-2-5); cursor: pointer; min-width: 0; }
+.room-row-main { display: grid; gap: var(--space-0-75); min-width: 0; flex: 1; overflow: hidden; }
 .room-row-top { display: flex; align-items: baseline; gap: var(--space-1-5); min-width: 0; }
-.room-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .room-row-time { margin-left: auto; flex: 0 0 auto; font-family: var(--mono); font-size: 9px; color: var(--muted); }
-.room-row-latest { display: block; }
+.room-row-latest { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-status-dot {
   position: absolute;
   right: -1px;
@@ -326,18 +300,4 @@ function rowAria(row: RoomListRow): string {
 }
 .room-status-dot.is-working { background: var(--copper); }
 .room-status-dot.is-error { background: var(--red); }
-.room-info-btn {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border: 0;
-  border-radius: 5px;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-}
-.room-info-btn:hover { background: var(--sheet-2); color: var(--ink); }
 </style>

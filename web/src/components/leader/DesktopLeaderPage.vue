@@ -17,7 +17,7 @@ import {
 } from '../../lib/leaderView'
 import { errorMessage } from '../../api/client'
 import { listNodes, type ExecutionNode } from '../../api/nodes'
-import { roomMemberId, roomMemberIds, roomMemberRole } from '../../api/rooms'
+import { roomMemberDisplayName, roomMemberId, roomMemberIds, roomMemberRole } from '../../api/rooms'
 import type { Room } from '../../api/types'
 import { roomListKind, type RoomListRow } from '../../lib/roomList'
 import { hashTargetId, routePath } from '../../router'
@@ -39,6 +39,7 @@ import IconButton from '../ui/IconButton.vue'
 import MessageBubble from '../ui/MessageBubble.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
+import TeamAvatar from '../ui/TeamAvatar.vue'
 import ThreadPanel from '../ui/ThreadPanel.vue'
 import RoomActivityLine from '../room/RoomActivityLine.vue'
 import WorkingIndicator from '../room/WorkingIndicator.vue'
@@ -302,10 +303,6 @@ function selectRoom(row: RoomListRow): void {
   markListFocusPending()
   props.onNavigate(routePath({ name: 'leader', leaderId: row.roomId, room: 'direct' }))
 }
-function openAgentInfo(leaderId: string): void {
-  if (!leaderId) return
-  props.onNavigate(routePath({ name: 'leader-config', leaderId }))
-}
 function backToList(): void {
   props.onNavigate(routePath({ name: 'leaders' }))
 }
@@ -316,6 +313,7 @@ const {
   isConfig,
   currentRoomId,
   currentRoom,
+  isTeamRoom,
   currentMessages,
   threadRoot,
   threadReplies,
@@ -328,6 +326,9 @@ const {
   startThread,
   cancelThread,
   repliesFor,
+  leaderQuoteTarget,
+  quoteMessage,
+  cancelQuote,
   updateThreadDraftHtml,
   updateThreadDraft,
   draft,
@@ -362,8 +363,10 @@ const {
   navigate: (path) => props.onNavigate(path),
 })
 
+const roomIsTeam = isTeamRoom
 const threadFullscreen = computed(
   () =>
+    isTeamRoom.value &&
     threadOpen.value &&
     !isConfig.value &&
     (props.forceFull ||
@@ -488,7 +491,7 @@ async function applyMessageHash(): Promise<void> {
   }
   // T11b thread deep links take precedence when both query params are present.
   const currentRoute = props.route
-  if (currentRoute.name === 'leader' && currentRoute.thread) {
+  if (roomIsTeam.value && currentRoute.name === 'leader' && currentRoute.thread) {
     clearMessageFlash()
     return
   }
@@ -616,13 +619,35 @@ function quoteReference(card: ReferenceCard): void {
   composerRef.value?.insertReference?.(card)
 }
 const leaderPresenceValue = computed(() => leaderPresence(leader.value?.status))
-const roomIsTeam = computed(() => {
-  const kind = (currentRoom.value?.kind ?? rooms.roomsById[currentRoomId.value]?.kind ?? '').toLowerCase()
-  return kind === 'office' || kind === 'work'
-})
 const roomTitle = computed(() => {
   if (!leader.value) return ''
-  return roomIsTeam.value ? `${leader.value.name} 的团队` : leader.value.name
+  return roomIsTeam.value ? `${leader.value.name} 的 Office` : leader.value.name
+})
+/** Named team members for the room-header team avatar grid. */
+const roomMembers = computed(() => {
+  const room = currentRoom.value
+  if (!room) return []
+  const out: { id: string; name: string }[] = []
+  for (const member of room.members ?? []) {
+    const id = roomMemberId(member)
+    if (!id || id === 'boss' || id === 'cos') continue
+    const name =
+      roomMemberDisplayName(member) ||
+      agents.byId.get(id)?.name ||
+      (id === leader.value?.id ? leader.value?.name : '') ||
+      ''
+    if (!name || out.some((item) => item.id === id)) continue
+    out.push({ id, name })
+  }
+  if (!out.length && leader.value) out.push({ id: leader.value.id, name: leader.value.name })
+  return out.slice(0, 4)
+})
+/** Single-line quote chip for the Leader-room reply-as-reference composer. */
+const leaderQuoteChip = computed(() => {
+  const quote = roomIsTeam.value ? null : leaderQuoteTarget.value
+  if (!quote) return undefined
+  const excerpt = quote.text.length > 60 ? `${quote.text.slice(0, 59)}…` : quote.text || '…'
+  return { name: quote.name, label: '引用', excerpt, onCancel: cancelQuote }
 })
 const roomStatusText = computed(() => {
   const current = leader.value
@@ -732,7 +757,6 @@ function roleOfMessage(message: LeaderMessage): string {
           :archived-count="archivedLeaderCount"
           :on-toggle-archived="() => (showArchived = !showArchived)"
           :on-select-room="selectRoom"
-          :on-open-agent="openAgentInfo"
           :on-create="() => (showCreate = true)"
           :on-click-index="clickIndex"
           :on-focus-list="focusList"
@@ -760,6 +784,15 @@ function roleOfMessage(message: LeaderMessage): string {
         <header v-show="!threadFullscreen" class="room-head">
           <div class="room-head-inner">
             <div class="room-title-row">
+              <TeamAvatar
+                v-if="roomIsTeam"
+                class="room-head-avatar"
+                :members="roomMembers"
+                :name="leader.name"
+                :seed="leader.id"
+                :title="roomTitle"
+                size="lg"
+              />
               <div>
                 <div class="room-name" data-testid="room-name">{{ roomTitle }}</div>
                 <div class="room-meta">
@@ -846,17 +879,19 @@ function roleOfMessage(message: LeaderMessage): string {
                     :images="message.images"
                     :mentions="message.mentions"
                     :reference="message.reference"
+                    :quote="roomIsTeam ? undefined : message.quote"
                     :on-ref-quote="quoteReference"
-                    :replies="repliesFor(message)"
-                    :thread-enabled="true"
-                    :thread-summary="threadSummaryFor(message)"
+                    :replies="roomIsTeam ? repliesFor(message) : undefined"
+                    :thread-enabled="roomIsTeam"
+                    :thread-summary="roomIsTeam ? threadSummaryFor(message) : undefined"
                     :leader-name="leader.name"
                     :cos-name="cosView?.name || 'CoS'"
                     :at="message.at"
                     :pending="message.pending"
                     :tone="message.from === 'boss' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
-                    :on-reply="() => startThread(message)"
-                    :on-open-thread="() => startThread(message)"
+                    :on-reply="roomIsTeam ? () => startThread(message) : undefined"
+                    :on-open-thread="roomIsTeam ? () => startThread(message) : undefined"
+                    :on-quote="roomIsTeam ? undefined : () => quoteMessage(message)"
                     :on-mention="mention"
                   />
                   <div v-if="message.failed" class="leader-msg-fail" role="alert">
@@ -915,6 +950,7 @@ function roleOfMessage(message: LeaderMessage): string {
           :on-update="updateDraft"
           :on-draft-change="updateDraftState"
           :on-send="send"
+          :reply-to="leaderQuoteChip"
           :token-sources="composerTokenSources"
           :skill-ids="leaderSkillIds"
           :skill-options="skillOptions"
@@ -922,7 +958,7 @@ function roleOfMessage(message: LeaderMessage): string {
         />
 
         <ThreadPanel
-          v-if="threadOpen && !isConfig"
+          v-if="roomIsTeam && threadOpen && !isConfig"
           :root="threadRoot"
           :replies="threadReplies"
           :mentions="threadRoot?.mentions"
@@ -1021,4 +1057,5 @@ function roleOfMessage(message: LeaderMessage): string {
   cursor: pointer;
 }
 .leader-room-missing { display: flex; align-items: center; justify-content: center; min-height: 320px; }
+.room-head-avatar { flex: 0 0 auto; }
 </style>

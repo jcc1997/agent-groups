@@ -343,9 +343,22 @@ describe('room list in DesktopLeaderPage', () => {
     expect(byId('room-leader-1').text()).toContain('小周')
     expect(byId('room-leader-1').text()).toContain('Frame 写好了')
     expect(byId('room-leader-1').text()).toMatch(/\d+ 分|刚刚/)
-    expect(byId('room-office-1').text()).toContain('小周 的团队')
+    expect(byId('room-office-1').text()).toContain('小周 的 Office')
     expect(byId('room-office-1').text()).toContain('阿牛：做完了')
     expect(byId('room-leader-2').text()).toContain('回复：Frame 写好了')
+    // Team rows use the stacked team avatar with the named members (up to 4).
+    expect(byId('room-office-1').get('[data-testid="team-avatar"]').findAll('.team-avatar-cell')).toHaveLength(3)
+    expect(byId('room-office-1').get('[data-testid="team-avatar"]').attributes('title')).toBe('小周 的 Office')
+    // A one-member team falls back to a single avatar inside the team-avatar wrapper.
+    expect(byId('room-office-2').get('[data-testid="team-avatar"]').findAll('.team-avatar-cell')).toHaveLength(0)
+    expect(byId('room-office-2').get('[data-testid="team-avatar"]').attributes('title')).toBe('老王 的 Office')
+    // Leader rows keep the single avatar, titled with the room name.
+    expect(byId('room-leader-1').find('[data-testid="team-avatar"]').exists()).toBe(false)
+    expect(byId('room-leader-1').attributes('title')).toBe('小周')
+    // The ambiguous per-row info button and the ＋ header button are gone.
+    expect(wrapper.findAll('[data-testid="leader-row"] [data-testid="room-info"]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-testid="leader-index"] [data-testid="room-info"]')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="room-create"]').exists()).toBe(false)
 
     // Old rows/filters never leak into the new room list.
     const indexText = wrapper.get('[data-testid="leader-index"]').text()
@@ -364,17 +377,12 @@ describe('room list in DesktopLeaderPage', () => {
     expect(byId('room-leader-2').get('.room-status-dot').attributes('data-state')).toBe('error')
     expect(byId('room-office-2').get('.room-status-dot').attributes('data-state')).toBe('error')
 
-    // ⓘ opens the agent page without entering the room.
-    await byId('room-office-1').get('[data-testid="room-info"]').trigger('click')
-    expect(onNavigate).toHaveBeenLastCalledWith('/agents/leader-1')
-    expect(onNavigate).toHaveBeenCalledTimes(1)
-
     // Row click navigates to that room id.
     await byId('room-office-1').trigger('click')
     expect(onNavigate).toHaveBeenLastCalledWith('/rooms/room-office-1')
 
-    // ＋ opens the existing create-leader dialog.
-    await wrapper.get('[data-testid="room-create"]').trigger('click')
+    // The page-header 「＋ 创建 leader」 opens the create dialog.
+    await wrapper.get('[data-testid="create-leader"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="create-leader-dialog"]').exists()).toBe(true)
   })
@@ -429,7 +437,11 @@ describe('team room route and header', () => {
     await waitFor(() => wrapper.find('[data-message-id="office-root"]').exists())
 
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/rooms/room-office-1/messages'))).toBe(true)
-    expect(wrapper.get('[data-testid="room-name"]').text()).toBe('小周 的团队')
+    expect(wrapper.get('[data-testid="room-name"]').text()).toBe('小周 的 Office')
+    // Team room header and team threads keep the team avatar and thread UI.
+    expect(wrapper.get('.room-head [data-testid="team-avatar"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="thread-summary"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="message-reply"]').exists()).toBe(true)
     const headerText = wrapper.get('.room-head').text()
     expect(headerText).not.toContain('dsh')
     expect(headerText).not.toContain('未回复')
@@ -476,21 +488,27 @@ describe('team room route and header', () => {
     expect(panel.get('[data-testid="thread-reply"]').text()).toContain('收到')
   })
 
-  it('maps legacy /rooms/{leaderId} to that Leader room and keeps thread URLs on the room id', async () => {
-    const { wrapper, onNavigate, fetchMock } = mountPage({
+  it('maps legacy /rooms/{leaderId} to that Leader room and ignores ?thread= there', async () => {
+    const { wrapper, fetchMock } = mountPage({
       name: 'leader',
       leaderId: 'leader-1',
       room: 'direct',
       thread: 'office-reply',
     })
-    await waitFor(() => wrapper.find('[data-testid="thread-panel"]').exists())
+    await waitFor(() => wrapper.find('[data-message-id="office-root"]').exists())
+    await waitFor(() => wrapper.find('[data-message-id="office-reply"]').exists())
     expect(wrapper.get('[data-testid="room-name"]').text()).toBe('小周')
     expect(
       fetchMock.mock.calls.some(([url]) => String(url).includes('/rooms/room-leader-1/messages')),
     ).toBe(true)
-    await wrapper.get('[data-testid="thread-panel-close"]').trigger('click')
-    await flushPromises()
-    expect(onNavigate).toHaveBeenLastCalledWith('/rooms/room-leader-1')
+    // Leader rooms have no thread UI: the deep link degrades to the main room.
+    expect(wrapper.find('[data-testid="thread-panel"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="thread-summary"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="message-reply"]').exists()).toBe(false)
+    // The existing reply is shown inline as a one-line quote (reference form).
+    const reply = wrapper.get('[data-message-id="office-reply"]')
+    expect(reply.get('[data-testid="message-quote-ref"]').text()).toContain('团队开始干活')
+    expect(reply.find('[data-testid="message-quote"]').exists()).toBe(true)
   })
 })
 

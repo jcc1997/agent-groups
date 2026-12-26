@@ -35,6 +35,8 @@ const props = withDefaults(defineProps<{
   images?: ChatImage[]
   /** Quoted-reference card from message data.ref. */
   reference?: ReferenceCard
+  /** Leader-room reply-as-reference: one-line quote of the message being answered. */
+  quote?: { id: string; name: string; text: string }
   role?: string
   /** Boss-authored CoS message (T6; Boss view only): show a small Boss badge beside the name. */
   bossAuthored?: boolean
@@ -52,6 +54,8 @@ const props = withDefaults(defineProps<{
   onReply?: () => void
   /** Click thread summary row: opens this message's thread in the side panel. */
   onOpenThread?: () => void
+  /** Leader room: hover 「引用」 quotes this message as a one-line reference instead of a thread. */
+  onQuote?: () => void
   onMention?: (name: string) => void
   onRefQuote?: (card: ReferenceCard) => void
   /** Optimistic send still in flight: render lighter until confirmed. */
@@ -162,6 +166,10 @@ function replierSeed(name: string): string {
       <div class="msg-meta">
         <span class="msg-author-name">{{ props.name }}</span><span v-if="props.bossAuthored" class="boss-authored-badge" data-testid="boss-authored-badge">Boss</span><span v-if="props.role">{{ props.role }}</span><span v-if="props.at" class="msg-time">{{ props.at }}</span>
       </div>
+      <div v-if="props.quote" class="msg-quote" data-testid="message-quote-ref">
+        <span class="msg-quote-author">{{ props.quote.name }}</span>
+        <span class="msg-quote-text" data-testid="message-quote-text">{{ props.quote.text }}</span>
+      </div>
       <template v-if="props.html">
         <div class="msg-text-rich" v-html="props.html"></div>
         <MessageImages v-if="props.images?.length" :images="props.images" />
@@ -210,14 +218,24 @@ function replierSeed(name: string): string {
         <span class="thread-summary-text" data-testid="thread-summary-text">{{ summaryText }}</span>
         <Icon name="chevron-right" :size="12" class="thread-summary-chevron" />
       </button>
-      <div v-if="props.threadEnabled" class="msg-actions">
+      <div v-if="props.threadEnabled || props.onQuote" class="msg-actions">
         <button
+          v-if="props.threadEnabled"
           type="button"
           class="msg-reply-button"
           data-testid="message-reply"
           aria-label="回复"
           @click.stop="props.onReply?.()"
         >回复</button>
+        <button
+          v-else
+          type="button"
+          class="msg-reply-button msg-quote-button"
+          data-testid="message-quote"
+          aria-label="引用"
+          title="引用这条消息"
+          @click.stop="props.onQuote?.()"
+        >引用</button>
       </div>
     </div>
   </article>

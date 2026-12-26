@@ -405,8 +405,10 @@ function leaderMessages(): ChatMessage[] {
 function roomFetch(options: {
   messages?: ChatMessage[]
   onPost?: (body: Record<string, unknown>) => Response | undefined
+  kind?: 'office' | 'leader'
 } = {}) {
   const messages = options.messages ?? leaderMessages()
+  const kind = options.kind ?? 'office'
   return vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input)
     if (url.includes('/images') && init?.method === 'POST') return fail('disk full')
@@ -433,7 +435,7 @@ function roomFetch(options: {
     }
     if (url.match(/\/rooms\/[^/?]+(\?|$)/)) {
       const id = url.match(/\/rooms\/([^/?]+)/)?.[1] ?? 'room-la'
-      return ok({ room: { id, kind: 'leader', status: 'open', latestSeq: 0, members: [] } })
+      return ok({ room: { id, kind, status: 'open', latestSeq: 0, members: [] } })
     }
     if (url.includes('/rooms')) return ok({ rooms: [] })
     return ok({})
@@ -656,6 +658,69 @@ describe('useLeaderRoom thread drafts, summary, send and failure flow', () => {
   })
 })
 
+describe('Leader rooms: no thread, replies become one-line references', () => {
+  it('flattens replies as quotes, ignores thread actions and sends a quoted reference', async () => {
+    const posts: Record<string, unknown>[] = []
+    const fetchMock = roomFetch({
+      kind: 'leader',
+      onPost: (body) => {
+        posts.push(body)
+        return ok({
+          message: {
+            id: 'msg-quote-1',
+            seq: 10,
+            author: 'boss',
+            authorKind: 'boss',
+            kind: 'text',
+            content: body.content,
+            threadRootId: body.threadRootId,
+            clientRequestId: body.clientRequestId,
+          },
+        })
+      },
+    })
+    const { controller, scope } = await setupLeaderRoom(fetchMock)
+
+    expect(controller.isTeamRoom.value).toBe(false)
+    // Replies are flattened into the main timeline with a one-line quote of the root.
+    const reply = controller.currentMessages.value.find((message) => message.id === 'reply-a1')
+    expect(reply).toBeTruthy()
+    expect(reply?.quote).toMatchObject({ id: 'root-a', text: '根 A' })
+    expect(reply?.replies).toBeUndefined()
+
+    // Thread entry is inert in Leader rooms.
+    const rootA = controller.currentMessages.value.find((message) => message.id === 'root-a')!
+    controller.startThread(rootA)
+    await nextTick()
+    expect(controller.threadOpen.value).toBe(false)
+    await expect(
+      controller.sendThread({ html: 'x', text: 'x', images: [], tokens: [], mentions: [] }),
+    ).resolves.toContain('引用')
+
+    // Quote a message → composer quote target → send carries threadRootId.
+    controller.quoteMessage(rootA)
+    expect(controller.leaderQuoteTarget.value).toMatchObject({ id: 'root-a', name: '小周', text: '根 A' })
+    const result = await controller.send({
+      html: '引用一下',
+      text: '引用一下',
+      images: [],
+      tokens: [],
+      mentions: [],
+    })
+    await flushPromises()
+    expect(result).toBeNull()
+    expect(posts[0]).toMatchObject({ content: ['引用一下'], threadRootId: 'root-a' })
+    expect(controller.leaderQuoteTarget.value).toBeNull()
+
+    // Quoting an existing reply targets its root, not a nested thread.
+    controller.quoteMessage(reply!)
+    expect(controller.leaderQuoteTarget.value?.id).toBe('root-a')
+    controller.cancelQuote()
+    expect(controller.leaderQuoteTarget.value).toBeNull()
+    scope.stop()
+  })
+})
+
 describe('DesktopLeaderPage thread panel wiring', () => {
   it('opens a thread with 380px panel, sends through threadRootId, isolates drafts and keeps main conversation usable', async () => {
     const pageMessages = leaderMessages()
@@ -686,7 +751,7 @@ describe('DesktopLeaderPage thread panel wiring', () => {
         return ok({
           room: {
             id: 'room-la',
-            kind: 'leader',
+            kind: 'office',
             status: 'open',
             latestSeq: 3,
             members: ['boss', 'cos', 'leader-1'],
@@ -698,7 +763,7 @@ describe('DesktopLeaderPage thread panel wiring', () => {
           rooms: [
             {
               id: 'room-la',
-              kind: 'leader',
+              kind: 'office',
               agentId: 'leader-1',
               status: 'open',
               latestSeq: 3,

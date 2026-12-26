@@ -7,7 +7,7 @@ import type { ChatMessage } from '../api/types'
 import { useRoomDraft } from './useRoomDraft'
 import type { ChatImage } from '../lib/chatImages'
 import type { LeaderMessage, LeaderView, MessageViewContext } from '../lib/leaderView'
-import { buildCoSView, messageViews } from '../lib/leaderView'
+import { buildCoSView, messageTimelineWithQuotes, messageViews } from '../lib/leaderView'
 import { buildThreadSummary, type ThreadSummary } from '../lib/threadSummary'
 import { routePath } from '../router'
 import { useAgentsStore } from '../stores/agents'
@@ -93,6 +93,11 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   const roomsTabs = computed<RoomKind[]>(() => ['direct'])
   const currentRoomId = computed(() => routeRoomId.value || directRoomId.value)
   const currentRoom = computed(() => (currentRoomId.value ? rooms.roomsById[currentRoomId.value] : undefined))
+  /** Team rooms (Leader + Niuma) keep threads; Leader rooms answer by reference. */
+  const isTeamRoom = computed(() => {
+    const kind = (currentRoom.value?.kind ?? '').toLowerCase()
+    return kind === 'office' || kind === 'work'
+  })
 
   /* --------------------------- messages / decisions ---------------------- */
 
@@ -113,7 +118,17 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return messageViews(rooms.messagesOf(rid), contextFor())
   })
 
-  const messages = computed<LeaderMessage[]>(() => directMessageViews.value.top)
+  const leaderTimeline = computed<LeaderMessage[]>(() => {
+    const rid = currentRoomId.value
+    if (!rid) return []
+    return messageTimelineWithQuotes(rooms.messagesOf(rid), contextFor())
+  })
+
+  // Leader rooms flatten thread replies into the main timeline as one-line
+  // quotes; team rooms keep root messages with thread replies attached.
+  const messages = computed<LeaderMessage[]>(() =>
+    isTeamRoom.value ? directMessageViews.value.top : leaderTimeline.value,
+  )
   const currentMessages = computed<LeaderMessage[]>(() => messages.value)
 
   // Older history is not silently dropped when the room opens on its newest
@@ -181,7 +196,29 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   const threadMissingId = ref('')
   const threadFocusReplyId = ref('')
-  const threadOpen = computed(() => Boolean(threadRoot.value || threadMissingId.value))
+  // Thread UI exists only in team rooms; Leader rooms ignore ?thread= entirely.
+  const threadOpen = computed(
+    () => Boolean(isTeamRoom.value && (threadRoot.value || threadMissingId.value)),
+  )
+
+  /** Leader-room one-line quote pending in the composer (reply-as-reference). */
+  const leaderQuoteTarget = ref<{ id: string; name: string; text: string } | null>(null)
+  function quoteMessage(message: Message): void {
+    if (isTeamRoom.value) return
+    const quoted = (message as LeaderMessage).quote
+    if (quoted) {
+      leaderQuoteTarget.value = { ...quoted }
+      return
+    }
+    leaderQuoteTarget.value = {
+      id: message.id,
+      name: message.name,
+      text: (message.text ?? '').trim(),
+    }
+  }
+  function cancelQuote(): void {
+    leaderQuoteTarget.value = null
+  }
   // Closing a panel whose route query has not echoed back yet (static-route
   // callers) must not reopen it when room loading settles on the same id.
   let dismissedRouteThreadId = ''
@@ -232,6 +269,10 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
 
   function applyRouteThread(id: string): void {
+    if (!isTeamRoom.value) {
+      clearThreadState()
+      return
+    }
     if (!id) {
       clearThreadState()
       return
@@ -258,6 +299,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
 
   function startThread(message: Message): void {
+    if (!isTeamRoom.value) return
     dismissedRouteThreadId = ''
     threadMissingId.value = ''
     threadFocusReplyId.value = ''
@@ -534,13 +576,15 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
 
   async function send(payload: ComposerPayload): Promise<string | null> {
-    const outcome = await sendTo(currentRoomId.value, payload)
+    const quote = isTeamRoom.value ? null : leaderQuoteTarget.value
+    const outcome = await sendTo(currentRoomId.value, payload, quote?.id)
     if ('error' in outcome) {
       // Pre-send failure: keep the composer/draft content for another try.
       updateDraftHtml(payload.html || payload.text)
       ui.toast(`发送失败：${outcome.error}`, 'error')
       return outcome.error
     }
+    if (quote) leaderQuoteTarget.value = null
     // Confirmed or failed in the room: clear composer + draft either way so
     // the same content is not left duplicated in the input.
     clearDraft()
@@ -548,6 +592,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
 
   async function sendThread(payload: ComposerPayload): Promise<string | null> {
+    if (!isTeamRoom.value) return 'Leader 房间不支持 thread，请改用引用。'
     const rootId = threadRoot.value?.id
     if (!rootId) return 'thread 还没有准备好，稍后再试。'
     const outcome = await sendTo(currentRoomId.value, payload, rootId)
@@ -582,6 +627,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     ([nextLeaderId, nextRoomId], previous) => {
       if (!previous || (previous[0] === nextLeaderId && previous[1] === nextRoomId)) return
       clearThreadState()
+      leaderQuoteTarget.value = null
     },
   )
 
@@ -634,6 +680,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     directRoom: computed(() => (directRoomId.value ? rooms.roomsById[directRoomId.value] : undefined)),
     currentRoomId,
     currentRoom,
+    isTeamRoom,
     messages,
     currentMessages,
     hasEarlierMessages,
@@ -655,6 +702,9 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     startThread,
     cancelThread,
     repliesFor,
+    leaderQuoteTarget,
+    quoteMessage,
+    cancelQuote,
     updateThreadDraftHtml,
     updateThreadDraft,
     updateThreadDraftState: updateThreadDraft,
