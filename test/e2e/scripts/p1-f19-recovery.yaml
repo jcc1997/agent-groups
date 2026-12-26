@@ -1,0 +1,212 @@
+# p1-f19-recovery.yaml —— PRD 7.3 P1 F19：干到一半断线、重启。
+# 剧本按时间顺序演：
+#   第 1 段（CoS 首次设置完成 kickoff）：建项目「记账本」、issue「断网也能记账」、
+#     Leader 小周，并派给 小周；小周叫来 Niuma 阿牛、建 task 并派活；
+#     阿牛开工后停在 wait（测试在这期间杀掉本机 node，模拟机器断线再恢复）。
+#   第 2 段（CoS）：Boss 在 CoS Chat 问进度，CoS 回一句（Boss 和 CoS 聊到一半）。
+#   第 3 段（CoS）：机器恢复后 Boss 在断线期间发的消息，Hub 重启后补投送到；
+#     CoS 让小周安排阿牛接着做。
+#   第 4 段（小周）：阿牛已经把「实现本地存储与断网写入」做完并交回 Handback；
+#     小周批准，给 CoS 发 Final Rollup 验收请求。
+#   第 5 段（CoS）：CoS 批准 Final Rollup，issue 完成，并告诉 Boss。
+# 写法见 README.md。
+
+CoS:
+  # 第 1 段：首次设置完成 kickoff。建项目、issue、Leader 小周并派活。
+  - - wait: 200ms
+    - node_list: {}
+      save: 机器
+    - project_create:
+        name: 记账本
+        description: 断网也能记账、联网后自动同步的记账本
+      save: 项目
+    - issue_create:
+        projectId: $项目.id
+        title: 断网也能记账
+        goal: |-
+          背景：用户在外面记账时经常没有网络。
+          想要的结果：断网时也能记三笔账，重启后三笔都在；联网后自动同步，不重复。
+      save: 议题
+    - agent_create:
+        role: leader
+        name: 小周
+        runtime: fake
+        projectId: $项目.id
+        nodeId: $机器.nodes.0.id
+      save: 小周
+    - agent_start: { agentId: $小周.agent.id }
+    - issue_update:
+        issueId: $议题.id
+        ownerAgentId: $小周.agent.id
+        status: open
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - "小周，先做这个 issue「断网也能记账」（编号 $议题.id）。叫上阿牛，拆成一个 task 开做，做完把 Handback 发给我。"
+              - type: link
+                url: "/projects/$项目.id/issues/$议题.id"
+    - room_say: 我建好了项目「记账本」，第一个 issue「断网也能记账」已经交给小周了。
+
+  # 第 2 段：Boss 在 CoS Chat 问进度。CoS 回一句。
+  - - wait: 300ms
+    - room_say: 阿牛正在做本地存储，小周盯着呢。刚才机器断线了一下，现在已经恢复。
+
+  # 第 3 段：Hub 重启后收到断线期间 Boss 发的消息。让小周安排阿牛接着做完。
+  - - wait: 300ms
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - "小周，机器断线已经恢复。让阿牛接着把「断网也能记账」做完，发 Handback 回来。"
+    - room_say: 好，我让小周安排阿牛接着做，做完就交回来。
+
+  # 第 4 段：小周发来 Final Rollup 验收请求。CoS 读一下 Leader 房间再批准并告诉 Boss。
+  - - wait: 300ms
+    - issue_read: { issueId: $议题.id }
+    - room_read: { roomId: $小周.roomId }
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 通过。对照 Frame，断网也能记账已经做完。
+              - type: decision
+                request: $验收请求.messages.0.id
+                approve: true
+    - room_say: 第一个 issue「断网也能记账」验收通过，做完了。
+
+  # 第 5–6 段：验收后的通知/回应，不再需要说话。
+  - - wait: 100ms
+    - no_reply: { reason: issue 已验收，CoS 不需要再回复 }
+  - - wait: 100ms
+    - no_reply: { reason: 收尾通知，不需要回复 }
+
+小周:
+  # 第 1 段：CoS 派了 issue。叫阿牛、建 task、派活。
+  - - issue_read: { issueId: $议题.id }
+    - worker_spawn:
+        name: 阿牛
+        runtime: fake
+        projectId: $项目.id
+        prompt: 负责记账本的本地存储与断网写入，按 Brief 做完并交回证据。
+      save: 阿牛
+    - task_create:
+        issueId: $议题.id
+        title: 实现本地存储与断网写入
+        completionCriteria: 断网时能记三笔账并写入本地存储，重启后三笔都在。
+        brief: |-
+          # Brief：实现本地存储与断网写入
+
+          ## 要什么结果
+          - 断网时能新增三笔账，写入本地存储；重启后三笔都在。
+
+          ## 只改哪里
+          - 只改记账页与本地存储模块。
+
+          ## 不能动什么
+          - 不动账号、登录和报表。
+
+          ## 交回什么
+          - 在 thread 里发 Handback：对照 Brief 写明做到没有、在哪里看、哪些没验证。
+        ownerAgentId: $阿牛.agent.id
+      save: 任务
+    - room_say:
+        roomId: $阿牛.roomId
+        mentions: [$阿牛.agent.id]
+        messages:
+          - kind: text
+            content:
+              - "@阿牛 做这个 task「实现本地存储与断网写入」，Brief 在任务里，做完在 thread 里交回 Handback。"
+              - type: link
+                url: "/projects/$项目.id/issues/$议题.id#task-$任务.number"
+      save: 派活消息
+
+  # 第 2 段：Hub 重启后 CoS 让安排阿牛接着做（断线前没做完）。
+  - - room_read: { roomId: $阿牛.roomId }
+    - room_say:
+        roomId: $阿牛.roomId
+        mentions: [$阿牛.agent.id]
+        messages:
+          - kind: text
+            content:
+              - "@阿牛 刚才机器断线了，你接着把「实现本地存储与断网写入」做完，把 Handback 发回来。"
+      save: 催办消息
+
+  # 第 3 段：阿牛交回 Handback。小周批准，并向 CoS 发 Final Rollup 验收请求。
+  - - task_list: { issueId: $议题.id }
+    - room_say:
+        roomId: $阿牛.roomId
+        messages:
+          - kind: text
+            content:
+              - 通过。本地存储和断网写入我看过了，证据齐全。
+              - type: decision
+                request: $交付消息.messages.0.id
+                approve: true
+    - room_read: { roomId: $小周.roomId }
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 记账本第一个 issue「断网也能记账」做完了，请验收。
+              - type: request
+                kind: final_rollup
+                url: "/projects/$项目.id/issues/$议题.id"
+                issueIds: [$议题.id]
+                body: |-
+                  # Final Rollup：断网也能记账
+
+                  ## 对照 Frame
+                  1. 断网时也能记三笔账，重启后三笔都在：做到。
+                  2. 本地存储只追加写入，已有账目不会丢：做到。
+
+                  ## 证据
+                  - 提交：`abc1234 实现本地存储与断网写入`
+      save: 验收请求
+
+  # 第 4–5 段：CoS 批准后的通知，不再需要回复。
+  - - wait: 100ms
+    - no_reply: { reason: CoS 已批准，不需要回复 }
+  - - wait: 100ms
+    - no_reply: { reason: 收尾通知，不需要回复 }
+
+阿牛:
+  # 第 1 段：小周派了 task。读完 Brief、记一条开工备注后开始做（长 wait 时测试杀 node；
+  # 这里不在 wait 前向房间说话，免得 office 消息在断线前又唤醒小周）。
+  - - task_read: { taskId: $任务.id }
+    - task_note: { taskId: $任务.id, text: 开始实现本地存储与断网写入。 }
+    - wait: 15s
+    - room_say: 本地存储做完了，稍后交 Handback。
+
+  # 第 2 段：机器恢复后小周让接着做。完成并发 Handback 请求。
+  - - task_note: { taskId: $任务.id, text: 已完成本地存储与断网写入；验证通过。 }
+    - room_say:
+        roomId: $阿牛.roomId
+        reply_to: $派活消息.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - 对照 Brief，本地存储与断网写入都做完了，验证通过。
+              - type: request
+                kind: handback
+                taskId: $任务.id
+                url: "/projects/$项目.id/issues/$议题.id#task-$任务.number"
+                body: |-
+                  # Handback：实现本地存储与断网写入
+
+                  ## 做到没有
+                  - 断网记账三笔：做到。
+                  - 本地存储写入：做到。
+
+                  ## 在哪里看
+                  - 提交：`abc1234 实现本地存储与断网写入`
+      save: 交付消息
+
+  # 第 3–4 段：Handback 被批准后的通知，不需要回复。
+  - - no_reply: { reason: Handback 已批准，没有新任务 }
+  - - wait: 100ms
+    - no_reply: { reason: 收尾通知，不需要回复 }
