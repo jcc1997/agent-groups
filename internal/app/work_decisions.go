@@ -1,0 +1,319 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"agent-groups/internal/domain/ports"
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/domain/work"
+	"agent-groups/internal/platform/id"
+)
+
+// registerWorkDecisionHandlers wires the real approval effects for the three
+// request kinds (handback, final_rollup, proposal). Each handler runs inside
+// the request-decision transaction and only uses the transactional q.
+func (a *App) registerWorkDecisionHandlers() {
+	a.RegisterRequestDecisionHandler(shared.RequestKindHandback, a.decideHandbackRequest)
+	a.RegisterRequestDecisionHandler(shared.RequestKindFinalRollup, a.decideFinalRollupRequest)
+	a.RegisterRequestDecisionHandler(shared.RequestKindProposal, a.decideProposalRequest)
+}
+
+// workDecisionAuditActor attributes the business effect of a decision: a Boss
+// HTTP decision speaks through CoS but is recorded as Boss, while agent
+// decisions are recorded as the deciding agent.
+func workDecisionAuditActor(decMsg shared.Message) string {
+	if decMsg.BossAuthored {
+		return shared.BossMemberID
+	}
+	return strings.TrimSpace(decMsg.AuthorID)
+}
+
+func workDecisionAuthorRole(ctx context.Context, q ports.Queries, reqMsg shared.Message, want string) error {
+	role := strings.TrimSpace(reqMsg.AuthorKind)
+	ag, found, err := q.GetAgent(ctx, strings.TrimSpace(reqMsg.AuthorID))
+	if err != nil {
+		return internal(err)
+	}
+	if found {
+		role = ag.Role
+	}
+	if role != want {
+		return shared.Forbidden(fmt.Sprintf("request author role must be %s", want))
+	}
+	return nil
+}
+
+func workDecisionQueryErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if se, ok := shared.AsError(err); ok {
+		return se
+	}
+	return internal(err)
+}
+
+func (a *App) decideHandbackRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+	if !dec.Approve {
+		return shared.RequestResult{}, nil
+	}
+	if err := workDecisionAuthorRole(ctx, q, reqMsg, shared.RoleNiuma); err != nil {
+		return shared.RequestResult{}, err
+	}
+	taskID := strings.TrimSpace(req.TaskID)
+	if taskID == "" {
+		return shared.RequestResult{}, shared.BadArg("handback request requires taskId")
+	}
+	task, found, err := q.GetTask(ctx, taskID)
+	if err != nil {
+		return shared.RequestResult{}, workDecisionQueryErr(err)
+	}
+	if !found {
+		return shared.RequestResult{}, shared.NotFound("task not found: " + taskID)
+	}
+	if strings.TrimSpace(task.OwnerAgentID) != strings.TrimSpace(reqMsg.AuthorID) {
+		return shared.RequestResult{}, shared.BadArg("handback task must be owned by the request author: " + taskID)
+	}
+	if task.Status != shared.TaskInProgress && task.Status != shared.TaskBlocked {
+		return shared.RequestResult{}, shared.Conflict("task must be in_progress (or legacy blocked) for handback: " + task.Status)
+	}
+	issue, found, err := q.GetIssue(ctx, task.IssueID)
+	if err != nil {
+		return shared.RequestResult{}, workDecisionQueryErr(err)
+	}
+	if !found {
+		return shared.RequestResult{}, shared.NotFound("issue not found for task: " + task.IssueID)
+	}
+	if issue.Status == shared.IssueCancelled || strings.TrimSpace(issue.ArchivedAt) != "" {
+		return shared.RequestResult{}, shared.Conflict("task issue is cancelled or archived: " + issue.ID)
+	}
+
+	now := nowString()
+	task.Status = shared.TaskDone
+	task.UpdatedAt = now
+	if err := q.UpdateTask(ctx, task); err != nil {
+		return shared.RequestResult{}, workDecisionQueryErr(err)
+	}
+	detail := map[string]any{
+		"issueId":           task.IssueID,
+		"requestMessageId":  reqMsg.ID,
+		"decisionMessageId": decMsg.ID,
+	}
+	if err := a.auditWith(ctx, q, workDecisionAuditActor(decMsg), "task.complete", task.ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
+		return shared.RequestResult{}, workDecisionQueryErr(err)
+	}
+	result := shared.RequestResult{Label: "task 已完成", RefID: task.ID}
+	if task.Number > 0 && issue.ProjectID != "" {
+		if link := issueDeepLink(issue.ProjectID, task.IssueID); link != "" {
+			result.URL = link + "#task-" + strconv.Itoa(task.Number)
+		}
+	}
+	return result, nil
+}
+
+func dedupeIssueIDs(raw []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(raw))
+	for _, value := range raw {
+		value = strings.TrimSpace(value)
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	return out
+}
+
+func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+	if !dec.Approve {
+		return shared.RequestResult{}, nil
+	}
+	if err := workDecisionAuthorRole(ctx, q, reqMsg, shared.RoleLeader); err != nil {
+		return shared.RequestResult{}, err
+	}
+	issueIDs := dedupeIssueIDs(req.IssueIDs)
+	if len(issueIDs) == 0 {
+		return shared.RequestResult{}, shared.BadArg("final_rollup request requires issueIds")
+	}
+	issues := make([]shared.Issue, 0, len(issueIDs))
+	projectID := ""
+	for _, issueID := range issueIDs {
+		issue, found, err := q.GetIssue(ctx, issueID)
+		if err != nil {
+			return shared.RequestResult{}, workDecisionQueryErr(err)
+		}
+		if !found {
+			return shared.RequestResult{}, shared.NotFound("issue not found: " + issueID)
+		}
+		if projectID == "" {
+			projectID = issue.ProjectID
+		} else if issue.ProjectID != projectID {
+			return shared.RequestResult{}, shared.BadArg("final_rollup issues must all belong to the same project")
+		}
+		if strings.TrimSpace(issue.OwnerAgentID) != strings.TrimSpace(reqMsg.AuthorID) {
+			return shared.RequestResult{}, shared.BadArg("final_rollup issues must be owned by the request author: " + issueID)
+		}
+		if issue.Status == shared.IssueCancelled || strings.TrimSpace(issue.ArchivedAt) != "" {
+			return shared.RequestResult{}, shared.Conflict("issue is cancelled or archived: " + issueID)
+		}
+		if issue.Status == shared.IssueAccepted || issue.Status == shared.IssueClosed {
+			return shared.RequestResult{}, shared.Conflict("issue is already completed: " + issueID)
+		}
+		issues = append(issues, issue)
+	}
+
+	label := "issue 已完成"
+	if len(issues) > 1 {
+		label = fmt.Sprintf("%d 个 issue 已完成", len(issues))
+	}
+	now := nowString()
+	for i := range issues {
+		issues[i].Status = shared.IssueAccepted
+		issues[i].ClosedAt = now
+		issues[i].UpdatedAt = now
+		if err := q.UpdateIssue(ctx, issues[i]); err != nil {
+			return shared.RequestResult{}, workDecisionQueryErr(err)
+		}
+		detail := map[string]any{
+			"requestMessageId":  reqMsg.ID,
+			"decisionMessageId": decMsg.ID,
+			"result":            label,
+		}
+		if err := a.auditWith(ctx, q, workDecisionAuditActor(decMsg), "issue.complete", issues[i].ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
+			return shared.RequestResult{}, workDecisionQueryErr(err)
+		}
+	}
+	first := issues[0]
+	result := shared.RequestResult{Label: label, RefID: first.ID}
+	if link := issueDeepLink(first.ProjectID, first.ID); link != "" {
+		result.URL = link
+	}
+	return result, nil
+}
+
+func composeProposalGoal(background, desiredResult string) string {
+	return "背景：\n" + background + "\n\n想要的结果：\n" + desiredResult
+}
+
+// proposalProjectID resolves the proposal target project: explicit projectId
+// must exist; otherwise the project of the leader's most recently updated
+// owned issue is used.
+func (a *App) proposalProjectID(ctx context.Context, q ports.Queries, leaderID, requested string) (string, error) {
+	requested = strings.TrimSpace(requested)
+	if requested != "" {
+		if _, found, err := q.GetProject(ctx, requested); err != nil {
+			return "", workDecisionQueryErr(err)
+		} else if !found {
+			return "", shared.NotFound("project not found: " + requested)
+		}
+		return requested, nil
+	}
+	projects, err := q.ListProjects(ctx)
+	if err != nil {
+		return "", workDecisionQueryErr(err)
+	}
+	bestProject := ""
+	bestUpdated := ""
+	bestCreated := ""
+	bestID := ""
+	for _, project := range projects {
+		issues, lerr := q.ListIssues(ctx, project.ID)
+		if lerr != nil {
+			return "", workDecisionQueryErr(lerr)
+		}
+		for _, issue := range issues {
+			if strings.TrimSpace(issue.OwnerAgentID) != strings.TrimSpace(leaderID) {
+				continue
+			}
+			if bestProject == "" || issue.UpdatedAt > bestUpdated ||
+				(issue.UpdatedAt == bestUpdated && issue.CreatedAt > bestCreated) ||
+				(issue.UpdatedAt == bestUpdated && issue.CreatedAt == bestCreated && issue.ID > bestID) {
+				bestProject = project.ID
+				bestUpdated = issue.UpdatedAt
+				bestCreated = issue.CreatedAt
+				bestID = issue.ID
+			}
+		}
+	}
+	if bestProject == "" {
+		return "", shared.BadArg("projectId is required for proposal: leader has no owned issue to infer the project from")
+	}
+	return bestProject, nil
+}
+
+func (a *App) decideProposalRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+	if !dec.Approve {
+		return shared.RequestResult{}, nil
+	}
+	if err := workDecisionAuthorRole(ctx, q, reqMsg, shared.RoleLeader); err != nil {
+		return shared.RequestResult{}, err
+	}
+	title := strings.TrimSpace(req.Title)
+	background := strings.TrimSpace(req.Background)
+	desired := strings.TrimSpace(req.DesiredResult)
+	if title == "" {
+		return shared.RequestResult{}, shared.BadArg("proposal request requires title")
+	}
+	if background == "" {
+		return shared.RequestResult{}, shared.BadArg("proposal request requires background")
+	}
+	if desired == "" {
+		return shared.RequestResult{}, shared.BadArg("proposal request requires desiredResult")
+	}
+	if len(title) > work.TitleMaxLen {
+		return shared.RequestResult{}, shared.BadArg("proposal title is too long")
+	}
+	goal := composeProposalGoal(background, desired)
+	if len(goal) > work.DescriptionMaxLen {
+		return shared.RequestResult{}, shared.BadArg("proposal issue text is too long")
+	}
+	projectID, err := a.proposalProjectID(ctx, q, reqMsg.AuthorID, req.ProjectID)
+	if err != nil {
+		return shared.RequestResult{}, err
+	}
+
+	now := nowString()
+	issue := shared.Issue{
+		ID:           id.New("iss"),
+		ProjectID:    projectID,
+		Title:        title,
+		Goal:         goal,
+		Priority:     shared.IssuePriorityMedium,
+		Status:       shared.IssueDraft,
+		OwnerAgentID: "",
+		Frame:        "",
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	if err := q.CreateIssue(ctx, issue); err != nil {
+		return shared.RequestResult{}, workDecisionQueryErr(err)
+	}
+	created, found, err := q.GetIssue(ctx, issue.ID)
+	if err != nil {
+		return shared.RequestResult{}, workDecisionQueryErr(err)
+	}
+	if !found {
+		return shared.RequestResult{}, shared.InternalErr("issue not found after proposal create")
+	}
+	detail := map[string]any{
+		"source":            "proposal",
+		"requestMessageId":  reqMsg.ID,
+		"decisionMessageId": decMsg.ID,
+		"projectId":         created.ProjectID,
+	}
+	if err := a.auditWith(ctx, q, workDecisionAuditActor(decMsg), "issue.create", created.ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
+		return shared.RequestResult{}, workDecisionQueryErr(err)
+	}
+	result := shared.RequestResult{
+		Label: fmt.Sprintf("已新建 issue #%d", created.Number),
+		RefID: created.ID,
+	}
+	if link := issueDeepLink(created.ProjectID, created.ID); link != "" {
+		result.URL = link
+	}
+	return result, nil
+}

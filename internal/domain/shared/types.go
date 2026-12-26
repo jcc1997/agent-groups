@@ -478,6 +478,16 @@ type RequestContent struct {
 	Kind string `json:"kind"` // handback|final_rollup|proposal
 	URL  string `json:"url,omitempty"`
 	Body string `json:"body"`
+
+	// Targets and payload for the request kinds. They are optional on the
+	// wire for backwards compatibility; approval-time handlers validate that
+	// the kind-specific fields are present and valid.
+	TaskID        string   `json:"taskId,omitempty"`        // handback target task id
+	IssueIDs      []string `json:"issueIds,omitempty"`      // final_rollup target issue ids
+	ProjectID     string   `json:"projectId,omitempty"`     // proposal target project (optional; inferred when empty)
+	Title         string   `json:"title,omitempty"`         // proposal new issue title
+	Background    string   `json:"background,omitempty"`    // proposal new issue background
+	DesiredResult string   `json:"desiredResult,omitempty"` // proposal new issue desired result
 }
 
 // DecisionContent approves or rejects a request message (request = the

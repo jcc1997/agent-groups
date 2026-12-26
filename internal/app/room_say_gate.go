@@ -166,9 +166,15 @@ func (a *App) markSayBlockersRead(ctx context.Context, agentID, roomID string, m
 }
 
 type sayBlockingRequestDetail struct {
-	Kind string `json:"kind"`
-	URL  string `json:"url,omitempty"`
-	Body string `json:"body"`
+	Kind          string   `json:"kind"`
+	URL           string   `json:"url,omitempty"`
+	Body          string   `json:"body"`
+	TaskID        string   `json:"taskId,omitempty"`
+	IssueIDs      []string `json:"issueIds,omitempty"`
+	ProjectID     string   `json:"projectId,omitempty"`
+	Title         string   `json:"title,omitempty"`
+	Background    string   `json:"background,omitempty"`
+	DesiredResult string   `json:"desiredResult,omitempty"`
 }
 
 type sayBlockingDecisionDetail struct {
@@ -221,6 +227,9 @@ func (a *App) sayBlockingDetails(ctx context.Context, msgs []shared.Message) say
 				if part.Request != nil {
 					detail.Requests = append(detail.Requests, sayBlockingRequestDetail{
 						Kind: part.Request.Kind, URL: part.Request.URL, Body: part.Request.Body,
+						TaskID: part.Request.TaskID, IssueIDs: part.Request.IssueIDs,
+						ProjectID: part.Request.ProjectID, Title: part.Request.Title,
+						Background: part.Request.Background, DesiredResult: part.Request.DesiredResult,
 					})
 				}
 			case shared.ContentTypeDecision:
