@@ -132,6 +132,11 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
   function onScroll(): void {
     const node = el.value
     if (!node) return
+    // Auto-scroll is off when a non-chat form renders in this scroller (Leader
+    // config): its hash anchor scroll must not trip the pinned-at-bottom check
+    // and yank the page to the bottom, and scrolling near the top must not
+    // request earlier chat pages. Returning to chat resets to the bottom.
+    if (!autoScrollEnabled()) return
     // Content growing at the bottom (e.g. an image finishing load) can deliver
     // a scroll event whose distance from the bottom now exceeds the threshold
     // even though the reader never scrolled away. Only a smaller scrollTop

@@ -16,6 +16,7 @@ const Harness = defineComponent({
     hasEarlier: Boolean,
     loadingEarlier: Boolean,
     loadEarlier: Function,
+    autoScroll: { type: Boolean, default: true },
   },
   setup(props, { expose }) {
     const scroll = useChatScroll({
@@ -24,6 +25,7 @@ const Harness = defineComponent({
       hasEarlier: () => props.hasEarlier,
       loadingEarlier: () => props.loadingEarlier,
       loadEarlier: () => props.loadEarlier?.(),
+      autoScroll: () => props.autoScroll,
     })
     expose({ scroll })
     return () =>
@@ -101,6 +103,33 @@ describe('useChatScroll', () => {
     await wrapper.setProps({ count: 22, lastId: 'm22' })
     await nextTick()
     expect(scrollTop()).toBe(metrics.scrollHeight - CLIENT_HEIGHT)
+  })
+
+  it('leaves a hash-scrolled form alone while auto-scroll is off', async () => {
+    const loadEarlier = vi.fn()
+    const { wrapper, element, metrics, scrollTop } = setup({
+      count: 6,
+      lastId: 'm6',
+      hasEarlier: true,
+      loadEarlier,
+    })
+    await nextTick()
+    expect(scrollTop()).toBe(100)
+
+    await wrapper.setProps({ autoScroll: false })
+    // Config content replaces the timeline: taller page, anchor scroll to the
+    // model field. This must not look like "content grew while pinned".
+    metrics.scrollHeight = 1000
+    element.scrollTop = 200
+    await wrapper.get('[data-testid="scroller"]').trigger('scroll')
+    await nextTick()
+    expect(scrollTop()).toBe(200)
+
+    // Scrolling near the top of the config form must not pull older chat pages.
+    element.scrollTop = 0
+    await wrapper.get('[data-testid="scroller"]').trigger('scroll')
+    expect(scrollTop()).toBe(0)
+    expect(loadEarlier).not.toHaveBeenCalled()
   })
 
   it('does not jump and shows the hint when a message arrives while reading older history', async () => {
