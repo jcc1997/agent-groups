@@ -58,7 +58,7 @@ function leaderRoomRow(page) {
 }
 
 function teamRoomRow(page) {
-  return page.getByTestId('leader-row').filter({ hasText: '小周 的团队' });
+  return page.getByTestId('leader-row').filter({ hasText: '小周 的 Office' });
 }
 
 function roomMessage(page, text) {
@@ -353,7 +353,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await observer.getByTestId('nav-leaders').click();
     await expect(observer).toHaveURL(/\/rooms$/);
     await teamRoomRow(observer).click();
-    await expect(observer.getByTestId('room-name')).toHaveText('小周 的团队', { timeout: 15_000 });
+    await expect(observer.getByTestId('room-name')).toHaveText('小周 的 Office', { timeout: 15_000 });
     const teamRoot = roomMessage(observer, '@阿牛 做这个 task「实现断网记账和本地存储」');
     await expect(teamRoot).toBeVisible({ timeout: 20_000 });
     await expect(teamRoot).toContainText('Brief 在任务里，做完在 thread 里交回来');
