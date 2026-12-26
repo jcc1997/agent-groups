@@ -820,7 +820,11 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
         knowledgeLoading.value = false
       }
       if (!pid) return
-      void projectsStore.loadProject(pid)
+      // Revalidate on route entry: issue/task events that arrive while another
+      // route is open (e.g. the Boss reading the board or chatting with CoS)
+      // only bump the global activity marker; cached details would otherwise
+      // stay stale until a full reload.
+      void projectsStore.loadProject(pid, true)
       void agentsStore.load()
       if (name === 'project-playbook') void projectsStore.loadPlaybook(pid)
       if (name === 'project' || name === 'project-knowledge' || (name === 'projects' && rootOverview)) {
@@ -847,7 +851,9 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       issueActionError.value = ''
       issueActionBusy.value = false
       if (name === 'project-issue' && id) {
-        void projectsStore.loadIssue(id)
+        // Same revalidation as the project detail: the cached issue may be
+        // from before events that fired while another route was open.
+        void projectsStore.loadIssue(id, true)
         void projectsStore.loadIssueChanges(id, true)
       }
     },

@@ -762,6 +762,38 @@ describe('issue list SSE realtime', () => {
     )
   })
 
+  it('reloads cached issue detail when returning after updates happened on another route', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '详情重进', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss-a', 'open', 'Alpha', {
+            projectId: 'proj-1',
+            number: 1,
+            priority: 'high',
+            updatedAt: '2026-12-26T02:00:00Z',
+          }),
+        ],
+      },
+    })
+    const first = await mountProjectPage('/projects/proj-1/issues/iss-a', hub)
+    await flushPromises()
+    expect(first.wrapper.get('[data-testid="issue-status"]').text()).toBe('进行中')
+    first.wrapper.unmount()
+
+    // The cascade finishes while the Boss is on another route; only the
+    // global SSE activity marker reaches the store.
+    hub.issues['proj-1']![0]!.status = 'accepted'
+    useProjectsStore().applyIssueActivity(
+      { projectId: 'proj-1', issueId: 'iss-a', action: 'accept' },
+      'issue',
+    )
+
+    const second = await mountProjectPage('/projects/proj-1/issues/iss-a', hub)
+    await flushSse()
+    expect(second.wrapper.get('[data-testid="issue-status"]').text()).toBe('完成')
+  })
+
   it('coalesces rapid issue/task events so forced project reloads never overlap', async () => {
     const hub = createProjectHub({
       projects: [project({ id: 'proj-1', name: '并发刷新', playbook: TRACK_PLAYBOOK })],
