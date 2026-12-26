@@ -63,6 +63,9 @@ function runHubOnLegacyDir(dataDir) {
 // directory (and the sibling -node dir) untouched. A new dir then enters
 // first-time setup normally.
 test('F21 old data dir is refused untouched, then a new dir enters first-time setup', async ({ page, isolatedHubs }) => {
+  const pageErrors = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+
   for (const version of [1, 12]) {
     const fixture = createLegacyDatabaseFixture(version);
     try {
@@ -90,7 +93,10 @@ test('F21 old data dir is refused untouched, then a new dir enters first-time se
     await openApp(page, { hub });
     await expect(page.getByTestId('setup-page')).toBeVisible({ timeout: 25_000 });
     await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '1');
-    await expect(page.getByTestId('setup-step-label')).toHaveText('01 / 08');
+    await expect(page.getByTestId('setup-step-label')).toHaveText('1 / 2');
+    await expect(page.getByTestId('setup-step-label')).not.toContainText('/ 8');
+    await expect(page.getByTestId('setup-node-step')).toBeVisible();
+    expect(pageErrors).toEqual([]);
   } finally {
     await iso.stop();
   }
