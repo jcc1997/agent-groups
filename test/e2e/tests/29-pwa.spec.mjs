@@ -66,7 +66,7 @@ test('PWA: manifest/icons served, worker controls the page, offline navigation f
     expect(apiWhileOffline).toBe('failed');
 
     await context.setOffline(false);
-    await page.goto(`${hub.baseURL}/leaders`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${hub.baseURL}/rooms`, { waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
   } finally {
     await iso.stop();

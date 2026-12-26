@@ -18,7 +18,8 @@ import {
 // exist. The step fails, the rest of the segment is skipped, the error names
 // agent/segment/step/tool, lands in fake-script.log.jsonl in the readable
 // `小周 第 2 段第 3 步 task_create：…` form, and reaches the Hub's normal
-// runtime error path (agent.lastError + status `error`, shown as `异常`).
+// runtime error path (agent.lastError + status `error`, shown as the topbar
+// CoS status toggle switching to its error state).
 const errorScript = path.join(here, 'scripts', 'error-unknown-tool.yaml');
 const trigger = '你好，试试这个会报错的剧本。';
 
@@ -38,12 +39,13 @@ test('T2 script error: unknown tool fails step 1, logs readable error and surfac
     expect(roomId).toBeTruthy();
 
     // Open Settings first, so the browser proves the live error path arrives
-    // over SSE: Settings → CoS shows the status tag change to 无响应.
+    // over SSE: the topbar CoS status toggle flips from ok to error.
     await openApp(page, { hub, path: '/settings' });
     await expect(page.getByTestId('settings-panel')).toBeVisible({ timeout: 25_000 });
-    const cosStatus = page.getByTestId('cos-status');
+    const cosStatus = page.getByTestId('cos-status-toggle');
     await expect(cosStatus).toBeVisible({ timeout: 20_000 });
-    await expect(cosStatus).toHaveAttribute('data-status', 'idle', { timeout: 20_000 });
+    await expect(cosStatus).toHaveAttribute('data-state', 'ok', { timeout: 20_000 });
+    await expect(cosStatus).toHaveAttribute('aria-label', /^CoS 状态：.*正常/);
 
     await postBossMessage(hub, roomId, trigger);
 
@@ -80,11 +82,13 @@ test('T2 script error: unknown tool fails step 1, logs readable error and surfac
     expect(detail.agent.lastError).toContain('CoS 第 1 段第 1 步 no_such_tool');
     expect(detail.agent.lastError).toContain('TOOL_NOT_FOUND');
 
-    // Browser: the visible status turns to 无响应 without a reload. (The
-    // current web UI has no agent page and renders no lastError text, so the
-    // readable error itself is asserted in the log and agent.lastError above.)
-    await expect(cosStatus).toHaveAttribute('data-status', 'unresponsive', { timeout: 20_000 });
-    await expect(cosStatus).toContainText('无响应', { timeout: 10_000 });
+    // Browser: the topbar status turns to its error state without a reload,
+    // and its tooltip/aria-label carry the live lastError text. (The current
+    // web UI has no agent page, so the readable error itself is asserted in
+    // the log and agent.lastError above.)
+    await expect(cosStatus).toHaveAttribute('data-state', 'error', { timeout: 20_000 });
+    await expect(cosStatus).toHaveAttribute('aria-label', /CoS 状态：.*TOOL_NOT_FOUND/s, { timeout: 10_000 });
+    await expect(cosStatus).toHaveAttribute('title', /TOOL_NOT_FOUND/, { timeout: 10_000 });
 
     // Still exactly one failed row; no success row was appended for the skipped step.
     expect(readFakeScriptLog(iso.state.nodeDataDir).filter((row) => row.ok === false)).toHaveLength(1);
