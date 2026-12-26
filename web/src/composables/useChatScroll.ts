@@ -85,6 +85,10 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
   // Distance from the top of the viewport to the bottom of the content at the
   // last known position. A prepended page keeps this anchor stable.
   let anchorFromBottom = 0
+  // Last scrollTop we know about, used to tell user scroll-up from content
+  // growth at the bottom (an image loading raises the bottom edge).
+  let lastScrollTop = 0
+  let lastScrollHeight = 0
 
   function notePosition(node: HTMLElement): void {
     anchorFromBottom = node.scrollHeight - node.scrollTop
@@ -104,6 +108,8 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
     const node = el.value
     if (node) {
       node.scrollTop = node.scrollHeight
+      lastScrollTop = node.scrollTop
+      lastScrollHeight = node.scrollHeight
       notePosition(node)
     }
     atBottom.value = true
@@ -116,6 +122,8 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
   }
 
   function updateScrollPosition(node: HTMLElement): void {
+    lastScrollTop = node.scrollTop
+    lastScrollHeight = node.scrollHeight
     notePosition(node)
     atBottom.value = distanceFromBottom() <= bottomThreshold
     if (atBottom.value) pendingNew.value = 0
@@ -124,6 +132,19 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
   function onScroll(): void {
     const node = el.value
     if (!node) return
+    // Content growing at the bottom (e.g. an image finishing load) can deliver
+    // a scroll event whose distance from the bottom now exceeds the threshold
+    // even though the reader never scrolled away. Only a smaller scrollTop
+    // means they left; stay pinned instead of showing a hint on our own growth.
+    if (
+      atBottom.value &&
+      node.scrollTop >= lastScrollTop &&
+      node.scrollHeight > lastScrollHeight &&
+      distanceFromBottom() > bottomThreshold
+    ) {
+      scrollToBottom()
+      return
+    }
     updateScrollPosition(node)
     const trigger = topTriggerPx(node)
     const thresholdKnown = options.topThreshold !== undefined || (node.clientHeight || 0) > 0
@@ -189,6 +210,8 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
       const anchor = anchorFromBottom
       await nextTick()
       node.scrollTop = Math.max(0, node.scrollHeight - anchor)
+      lastScrollTop = node.scrollTop
+      lastScrollHeight = node.scrollHeight
       notePosition(node)
       return
     }
@@ -205,6 +228,11 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
     pendingNew.value = 0
     lastCount = options.count()
     lastId = options.lastId()
+    const node = el.value
+    if (node) {
+      lastScrollTop = node.scrollTop
+      lastScrollHeight = node.scrollHeight
+    }
     if (!autoScrollEnabled()) return
     void nextTick(() => scrollToBottom())
   }
@@ -222,6 +250,11 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
   }
 
   watch(() => options.count(), () => void onCountChanged())
+  // The scroller can appear after mount (room data loading, v-if layouts), so
+  // observe it as soon as the template ref binds as well.
+  watch(el, (node) => {
+    if (node) observeContent()
+  }, { flush: 'post' })
   onMounted(() => {
     resetToBottom()
     // Wait for the template refs to exist before observing the content box.

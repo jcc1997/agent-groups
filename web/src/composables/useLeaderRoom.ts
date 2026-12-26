@@ -115,13 +115,13 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   const directMessageViews = computed(() => {
     const rid = currentRoomId.value
     if (!rid) return { top: [] as LeaderMessage[], repliesByRoot: new Map<string, ThreadReply[]>() }
-    return messageViews(rooms.messagesOf(rid), contextFor())
+    return messageViews(rooms.messagesForView(rid), contextFor())
   })
 
   const leaderTimeline = computed<LeaderMessage[]>(() => {
     const rid = currentRoomId.value
     if (!rid) return []
-    return messageTimelineWithQuotes(rooms.messagesOf(rid), contextFor())
+    return messageTimelineWithQuotes(rooms.messagesForView(rid), contextFor())
   })
 
   // Leader rooms flatten thread replies into the main timeline as one-line
@@ -268,6 +268,17 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return initialised.value || Boolean(error.value)
   }
 
+  // A deep-linked thread (root or reply) may live outside the newest message
+  // window: try loading that thread once, then fall back to the missing hint.
+  let resolvingThreadKey = ''
+  let attemptedThreadKey = ''
+
+  function applyResolvedThread(found: { root: LeaderMessage; replyId: string }): void {
+    threadMissingId.value = ''
+    if (threadTarget.value?.id !== found.root.id) threadTarget.value = found.root
+    threadFocusReplyId.value = found.replyId
+  }
+
   function applyRouteThread(id: string): void {
     if (!isTeamRoom.value) {
       clearThreadState()
@@ -279,18 +290,37 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     }
     const found = resolveThreadInLoaded(id)
     if (found) {
-      threadMissingId.value = ''
-      if (threadTarget.value?.id !== found.root.id) threadTarget.value = found.root
-      threadFocusReplyId.value = found.replyId
+      applyResolvedThread(found)
       return
     }
-    // T12 integration point: a deep-linked id outside the loaded window must
-    // not fail silently. T12's position loading should load around the id and
-    // let this resolve; until then the panel shows an explicit missing hint.
     if (!canReportMissingThread()) return
-    threadTarget.value = null
-    threadFocusReplyId.value = ''
-    threadMissingId.value = id
+    const roomId = currentRoomId.value
+    const key = `${roomId}:${id}`
+    if (attemptedThreadKey === key) {
+      threadTarget.value = null
+      threadFocusReplyId.value = ''
+      threadMissingId.value = id
+      return
+    }
+    if (resolvingThreadKey === key) return
+    resolvingThreadKey = key
+    attemptedThreadKey = key
+    void (async () => {
+      try {
+        if (roomId) await rooms.loadThread(roomId, id)
+        if (routeThreadId.value !== id || currentRoomId.value !== roomId) return
+        const again = resolveThreadInLoaded(id)
+        if (again) {
+          applyResolvedThread(again)
+          return
+        }
+        threadTarget.value = null
+        threadFocusReplyId.value = ''
+        threadMissingId.value = id
+      } finally {
+        if (resolvingThreadKey === key) resolvingThreadKey = ''
+      }
+    })()
   }
 
   function currentRoomPath(): string {
@@ -330,7 +360,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
   function threadSummaryFor(message: Message): ThreadSummary {
     const rid = currentRoomId.value
-    const allMessages = rid ? rooms.messagesOf(rid) : []
+    const allMessages = rid ? rooms.messagesForView(rid) : []
     return buildThreadSummary(message, {
       messages: allMessages,
       leaderName: leader.value?.name,
@@ -492,7 +522,10 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     ([leaderRoute, id], previous) => {
       const previousId = previous?.[1] ?? ''
       const previousLeader = previous?.[0] ?? ''
-      if (id !== previousId || leaderRoute !== previousLeader) dismissedRouteThreadId = ''
+      if (id !== previousId || leaderRoute !== previousLeader) {
+        dismissedRouteThreadId = ''
+        attemptedThreadKey = ''
+      }
       if (!id) {
         if (previousId || !leaderRoute) clearThreadState()
         return

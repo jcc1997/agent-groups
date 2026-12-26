@@ -79,6 +79,30 @@ describe('useChatScroll', () => {
     expect(wrapper.find('[data-testid="new-pill"]').exists()).toBe(false)
   })
 
+  it('stays pinned when the bottom content grows before the scroll event fires', async () => {
+    const { wrapper, element, metrics, scrollTop } = setup({ count: 20, lastId: 'm20' })
+    await nextTick()
+    const pinned = metrics.scrollHeight - CLIENT_HEIGHT
+    expect(scrollTop()).toBe(pinned)
+
+    // New message arrives and is followed; then its image loads and raises the
+    // content height before the browser delivers the scroll event.
+    metrics.scrollHeight += 50
+    await wrapper.setProps({ count: 21, lastId: 'm21' })
+    await nextTick()
+    metrics.scrollHeight += 141
+    await wrapper.get('[data-testid="scroller"]').trigger('scroll')
+    await nextTick()
+
+    expect(scrollTop()).toBe(metrics.scrollHeight - CLIENT_HEIGHT)
+    expect(wrapper.find('[data-testid="new-pill"]').exists()).toBe(false)
+    // The reader still follows later messages afterwards.
+    metrics.scrollHeight += 50
+    await wrapper.setProps({ count: 22, lastId: 'm22' })
+    await nextTick()
+    expect(scrollTop()).toBe(metrics.scrollHeight - CLIENT_HEIGHT)
+  })
+
   it('does not jump and shows the hint when a message arrives while reading older history', async () => {
     const { wrapper, element, metrics, scrollTop } = setup({ count: 20, lastId: 'm20' })
     await nextTick()
@@ -129,6 +153,47 @@ describe('useChatScroll', () => {
     await wrapper.get('[data-testid="scroller"]').trigger('scroll')
     expect(loadEarlier).toHaveBeenCalledTimes(1)
     expect(scrollApi.hasNewMessages.value).toBe(false)
+  })
+
+  it('starts observing a scroller that renders after the composable mounts', async () => {
+    const previous = globalThis.ResizeObserver
+    const observers: { target?: Element }[] = []
+    globalThis.ResizeObserver = class {
+      target?: Element
+      constructor(_cb: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.target = target
+        observers.push(this)
+      }
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    try {
+      const Late = defineComponent({
+        props: { show: Boolean },
+        setup(props) {
+          const scroll = useChatScroll({
+            count: () => 1,
+            lastId: () => 'm1',
+            hasEarlier: () => false,
+            loadingEarlier: () => false,
+            loadEarlier: () => {},
+          })
+          return () => (props.show ? h('div', { ref: scroll.el }) : null)
+        },
+      })
+      const wrapper = mount(Late, { props: { show: false }, attachTo: document.body })
+      await nextTick()
+      expect(observers).toHaveLength(0)
+
+      await wrapper.setProps({ show: true })
+      await nextTick()
+      const element = wrapper.get('div').element
+      expect(observers.some((observer) => observer.target === element)).toBe(true)
+      wrapper.unmount()
+    } finally {
+      globalThis.ResizeObserver = previous
+    }
   })
 
   it('does not ask for earlier pages when history is exhausted', async () => {
