@@ -46,6 +46,20 @@ func workDecisionAuthorRole(ctx context.Context, q ports.Queries, reqMsg shared.
 	return nil
 }
 
+// workDecisionActiveLeader is the shared "effective Leader" rule for
+// final_rollup/proposal requests: the author agent must still exist, still have
+// role=leader, and must not be archived.
+func workDecisionActiveLeader(ctx context.Context, q ports.Queries, reqMsg shared.Message) error {
+	ag, found, err := q.GetAgent(ctx, strings.TrimSpace(reqMsg.AuthorID))
+	if err != nil {
+		return internal(err)
+	}
+	if !found || ag.Role != shared.RoleLeader || ag.Status == shared.AgentArchived {
+		return shared.Forbidden("request author role must be leader")
+	}
+	return nil
+}
+
 func workDecisionQueryErr(err error) error {
 	if err == nil {
 		return nil
@@ -54,6 +68,17 @@ func workDecisionQueryErr(err error) error {
 		return se
 	}
 	return internal(err)
+}
+
+// workDecisionValidationInternal reports whether a validation/query error is
+// INTERNAL (a real backend failure that must abort and roll back a decision
+// or projection) rather than a business rule rejection that can be skipped.
+func workDecisionValidationInternal(err error) bool {
+	if err == nil {
+		return false
+	}
+	se, ok := shared.AsError(err)
+	return !ok || se.Code == shared.CodeInternal
 }
 
 func (a *App) decideHandbackRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
@@ -142,7 +167,7 @@ func dedupeIssueIDs(raw []string) []string {
 // projection so pendingRequest/awaitingCoS never expose a request whose
 // approval would fail for target/author reasons.
 func (a *App) validateFinalRollupRequestTargets(ctx context.Context, q ports.Queries, reqMsg shared.Message, rawIssueIDs []string) ([]shared.Issue, error) {
-	if err := workDecisionAuthorRole(ctx, q, reqMsg, shared.RoleLeader); err != nil {
+	if err := workDecisionActiveLeader(ctx, q, reqMsg); err != nil {
 		return nil, err
 	}
 	issueIDs := dedupeIssueIDs(rawIssueIDs)
@@ -180,15 +205,22 @@ func (a *App) validateFinalRollupRequestTargets(ctx context.Context, q ports.Que
 
 func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
 	if !dec.Approve {
-		// Rejection is always allowed, but only targets that pass the same
-		// validation as approval can have been projected as pending; notify
-		// just those issues and stay silent for invalid/foreign targets.
-		if issues, verr := a.validateFinalRollupRequestTargets(ctx, q, reqMsg, req.IssueIDs); verr == nil {
-			for _, issue := range issues {
-				stageDecisionEvent(ctx, "issue.updated", map[string]any{
-					"projectId": issue.ProjectID, "issueId": issue.ID, "action": "decision-rejected",
-				})
+		// Rejection is allowed for invalid/foreign targets, but only targets
+		// that pass the same validation as approval can have been projected as
+		// pending; notify just those issues. INTERNAL lookup failures must
+		// propagate so the transaction rolls back rather than silently
+		// recording a rejected decision.
+		issues, verr := a.validateFinalRollupRequestTargets(ctx, q, reqMsg, req.IssueIDs)
+		if verr != nil {
+			if workDecisionValidationInternal(verr) {
+				return shared.RequestResult{}, verr
 			}
+			return shared.RequestResult{}, nil
+		}
+		for _, issue := range issues {
+			stageDecisionEvent(ctx, "issue.updated", map[string]any{
+				"projectId": issue.ProjectID, "issueId": issue.ID, "action": "decision-rejected",
+			})
 		}
 		return shared.RequestResult{}, nil
 	}
@@ -279,36 +311,59 @@ func (a *App) proposalProjectID(ctx context.Context, q ports.Queries, leaderID, 
 	return bestProject, nil
 }
 
-func (a *App) decideProposalRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
-	if !dec.Approve {
-		return shared.RequestResult{}, nil
-	}
-	if err := workDecisionAuthorRole(ctx, q, reqMsg, shared.RoleLeader); err != nil {
-		return shared.RequestResult{}, err
+type proposalRequestTarget struct {
+	projectID string
+	title     string
+	goal      string
+}
+
+// validateProposalRequestTargets applies the approval-time proposal rules
+// against current data: the author must be an effective Leader (exists, role
+// leader, not archived), title/background/desiredResult must be non-empty and
+// within limits, and projectId must exist or be inferable from the author's
+// owned issues. It is shared by approval and awaitingCoS projection so an
+// unapprovable proposal is never shown as waiting on the CoS.
+func (a *App) validateProposalRequestTargets(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent) (proposalRequestTarget, error) {
+	if err := workDecisionActiveLeader(ctx, q, reqMsg); err != nil {
+		return proposalRequestTarget{}, err
 	}
 	title := strings.TrimSpace(req.Title)
 	background := strings.TrimSpace(req.Background)
 	desired := strings.TrimSpace(req.DesiredResult)
 	if title == "" {
-		return shared.RequestResult{}, shared.BadArg("proposal request requires title")
+		return proposalRequestTarget{}, shared.BadArg("proposal request requires title")
 	}
 	if background == "" {
-		return shared.RequestResult{}, shared.BadArg("proposal request requires background")
+		return proposalRequestTarget{}, shared.BadArg("proposal request requires background")
 	}
 	if desired == "" {
-		return shared.RequestResult{}, shared.BadArg("proposal request requires desiredResult")
+		return proposalRequestTarget{}, shared.BadArg("proposal request requires desiredResult")
 	}
 	if len(title) > work.TitleMaxLen {
-		return shared.RequestResult{}, shared.BadArg("proposal title is too long")
+		return proposalRequestTarget{}, shared.BadArg("proposal title is too long")
 	}
 	goal := composeProposalGoal(background, desired)
 	if len(goal) > work.DescriptionMaxLen {
-		return shared.RequestResult{}, shared.BadArg("proposal issue text is too long")
+		return proposalRequestTarget{}, shared.BadArg("proposal issue text is too long")
 	}
 	projectID, err := a.proposalProjectID(ctx, q, reqMsg.AuthorID, req.ProjectID)
 	if err != nil {
-		return shared.RequestResult{}, err
+		return proposalRequestTarget{}, err
 	}
+	return proposalRequestTarget{projectID: projectID, title: title, goal: goal}, nil
+}
+
+func (a *App) decideProposalRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+	if !dec.Approve {
+		return shared.RequestResult{}, nil
+	}
+	target, verr := a.validateProposalRequestTargets(ctx, q, reqMsg, req)
+	if verr != nil {
+		return shared.RequestResult{}, verr
+	}
+	title := target.title
+	goal := target.goal
+	projectID := target.projectID
 
 	now := nowString()
 	issue := shared.Issue{

@@ -32,6 +32,12 @@ type pendingRequestEntry struct {
 	createdAt  string
 }
 
+type pendingValidatedRequest struct {
+	req      shared.RequestContent
+	issueIDs []string
+	title    string
+}
+
 type pendingRequestSnapshot struct {
 	byIssue map[string]pendingRequestCandidate
 	entries []pendingRequestEntry
@@ -69,6 +75,10 @@ func pendingEntrySortLess(a, b pendingRequestEntry) bool {
 // pendingRequestSnapshot scans Leader rooms for undecided Final Rollup and
 // Proposal requests. It returns both the per-issue pending Final Rollup
 // projection (newest request wins) and the global awaiting-CoS request list.
+// A request message is projected only if the full decision pre-validation
+// passes (author role/membership, body, recipient/CoS placement) and every
+// request part passes its approval-time target/field validation against
+// current data; otherwise the whole message is skipped.
 func (a *App) pendingRequestSnapshot(ctx context.Context, q ports.Queries) (pendingRequestSnapshot, error) {
 	snap := pendingRequestSnapshot{byIssue: map[string]pendingRequestCandidate{}}
 	rooms, err := q.ListRooms(ctx)
@@ -77,7 +87,7 @@ func (a *App) pendingRequestSnapshot(ctx context.Context, q ports.Queries) (pend
 	}
 	leaderRooms := make([]shared.Room, 0, len(rooms))
 	for _, room := range rooms {
-		if room.Kind == shared.RoomLeader {
+		if room.Kind == shared.RoomLeader && room.Status != shared.RoomClosed {
 			leaderRooms = append(leaderRooms, room)
 		}
 	}
@@ -126,15 +136,77 @@ func (a *App) pendingRequestSnapshot(ctx context.Context, q ports.Queries) (pend
 			} else if found {
 				continue
 			}
-			authorName := names[msg.AuthorID]
-			if authorName == "" {
-				authorName = msg.AuthorID
+			// Full decision pre-validation: request body/kind/role, author
+			// membership, CoS recipient existence/membership and room kind,
+			// and consistent recipient across all request parts. This is the
+			// same validator a decision runs before any handler.
+			if _, _, _, verr := a.resolveDecisionRequest(ctx, q, room.ID, msg.ID, 0, 0); verr != nil {
+				if workDecisionValidationInternal(verr) {
+					return snap, verr
+				}
+				continue
 			}
+			validated := make([]pendingValidatedRequest, 0, 1)
+			seenFinalIssue := map[string]bool{}
+			messageValid := true
 			for _, part := range msg.Content {
+				if !messageValid {
+					break
+				}
 				if part.Type != shared.ContentTypeRequest || part.Request == nil {
 					continue
 				}
 				req := *part.Request
+				switch req.Kind {
+				case shared.RequestKindFinalRollup:
+					issues, verr := a.validateFinalRollupRequestTargets(ctx, q, msg, req.IssueIDs)
+					if verr != nil {
+						if workDecisionValidationInternal(verr) {
+							return snap, verr
+						}
+						messageValid = false
+						continue
+					}
+					issueIDs := make([]string, 0, len(issues))
+					for _, issue := range issues {
+						if seenFinalIssue[issue.ID] {
+							// Two final_rollup parts targeting the same issue
+							// cannot both approve in one transaction (the second
+							// sees the issue completed), so the whole message is
+							// not a valid pending item.
+							messageValid = false
+							break
+						}
+						issueIDs = append(issueIDs, issue.ID)
+					}
+					if !messageValid {
+						continue
+					}
+					for _, issueID := range issueIDs {
+						seenFinalIssue[issueID] = true
+					}
+					validated = append(validated, pendingValidatedRequest{req: req, issueIDs: issueIDs})
+				case shared.RequestKindProposal:
+					target, verr := a.validateProposalRequestTargets(ctx, q, msg, req)
+					if verr != nil {
+						if workDecisionValidationInternal(verr) {
+							return snap, verr
+						}
+						messageValid = false
+						continue
+					}
+					validated = append(validated, pendingValidatedRequest{req: req, title: target.title})
+				}
+			}
+			if !messageValid {
+				continue
+			}
+			authorName := names[msg.AuthorID]
+			if authorName == "" {
+				authorName = msg.AuthorID
+			}
+			for _, v := range validated {
+				req := v.req
 				entry := pendingRequestEntry{
 					kind:       req.Kind,
 					messageID:  msg.ID,
@@ -147,22 +219,7 @@ func (a *App) pendingRequestSnapshot(ctx context.Context, q ports.Queries) (pend
 				}
 				switch req.Kind {
 				case shared.RequestKindFinalRollup:
-					// Only valid targets can ever be approved and projected:
-					// author is a current Leader, issueIds are non-empty and
-					// all exist in one project, are owned by the author and
-					// are not cancelled/archived/completed. Invalid requests
-					// stay out of both byIssue and awaitingCoS.
-					issues, verr := a.validateFinalRollupRequestTargets(ctx, q, msg, req.IssueIDs)
-					if verr != nil {
-						if se, ok := shared.AsError(verr); ok && se.Code != shared.CodeInternal {
-							continue
-						}
-						return snap, verr
-					}
-					entry.issueIDs = make([]string, 0, len(issues))
-					for _, issue := range issues {
-						entry.issueIDs = append(entry.issueIDs, issue.ID)
-					}
+					entry.issueIDs = v.issueIDs
 					snap.entries = append(snap.entries, entry)
 					pending := shared.IssuePendingRequest{
 						MessageID:  msg.ID,
@@ -181,7 +238,7 @@ func (a *App) pendingRequestSnapshot(ctx context.Context, q ports.Queries) (pend
 						}
 					}
 				case shared.RequestKindProposal:
-					entry.title = req.Title
+					entry.title = v.title
 					snap.entries = append(snap.entries, entry)
 				}
 			}

@@ -1,12 +1,15 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
+	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/domain/work"
 	"agent-groups/internal/platform/id"
@@ -1425,6 +1428,417 @@ func TestWorkT5BossSmallCases(t *testing.T) {
 		leaderNotices := workT5NoticePayloads(t, e, leader)
 		if workT5FindNotice(leaderNotices, fmt.Sprintf("你手上的 issue #%d『%s』改了", stored.Number, stored.Title)) == nil {
 			t.Fatalf("owner notice missing without CoS: %v", leaderNotices)
+		}
+	})
+}
+
+type workT5FaultQueries struct {
+	ports.Queries
+	getIssueErr   error
+	getProjectErr error
+	getAgentErr   error
+}
+
+func (q workT5FaultQueries) GetIssue(ctx context.Context, id string) (shared.Issue, bool, error) {
+	if q.getIssueErr != nil {
+		return shared.Issue{}, false, q.getIssueErr
+	}
+	return q.Queries.GetIssue(ctx, id)
+}
+
+func (q workT5FaultQueries) GetProject(ctx context.Context, id string) (shared.Project, bool, error) {
+	if q.getProjectErr != nil {
+		return shared.Project{}, false, q.getProjectErr
+	}
+	return q.Queries.GetProject(ctx, id)
+}
+
+func (q workT5FaultQueries) GetAgent(ctx context.Context, id string) (shared.Agent, bool, error) {
+	if q.getAgentErr != nil {
+		return shared.Agent{}, false, q.getAgentErr
+	}
+	return q.Queries.GetAgent(ctx, id)
+}
+
+func workT5InsertRequestMessage(t *testing.T, e *m7Env, roomID, msgID, authorID, authorKind string, req shared.RequestContent) shared.Message {
+	t.Helper()
+	msg := shared.Message{
+		ID: msgID, RoomID: roomID, Seq: t5Latest(t, e, roomID) + 1,
+		AuthorID: authorID, AuthorKind: authorKind,
+		Content: shared.Content{shared.RequestPart(req)},
+		Kind:    shared.MessageText, Data: json.RawMessage("{}"), Mentions: json.RawMessage("[]"),
+		CreatedAt: nowString(),
+	}
+	if err := e.store.InsertMessage(e.ctx, msg); err != nil {
+		t.Fatalf("insert request message %s: %v", msgID, err)
+	}
+	return msg
+}
+
+func workT5AwaitingByRequestID(ov shared.WorkOverview, requestMessageID string) []shared.WorkOverviewAwaiting {
+	out := make([]shared.WorkOverviewAwaiting, 0)
+	for _, item := range ov.AwaitingCoS {
+		if item.RequestMessageID == requestMessageID {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func TestWorkT5ProposalValidationProjection(t *testing.T) {
+	t.Run("invalid proposals stay out of awaitingCoS", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		cases := []struct {
+			name   string
+			fields map[string]any
+		}{
+			{"missing title", map[string]any{"projectId": f.p1, "background": "b", "desiredResult": "d"}},
+			{"missing background", map[string]any{"projectId": f.p1, "title": "t", "desiredResult": "d"}},
+			{"missing desiredResult", map[string]any{"projectId": f.p1, "title": "t", "background": "b"}},
+			{"blank title", map[string]any{"projectId": f.p1, "title": "  ", "background": "b", "desiredResult": "d"}},
+			{"blank background", map[string]any{"projectId": f.p1, "title": "t", "background": " \n", "desiredResult": "d"}},
+			{"blank desiredResult", map[string]any{"projectId": f.p1, "title": "t", "background": "b", "desiredResult": "\t"}},
+			{"title too long", map[string]any{"projectId": f.p1, "title": strings.Repeat("t", work.TitleMaxLen+1), "background": "b", "desiredResult": "d"}},
+			{"merged text too long", map[string]any{"projectId": f.p1, "title": "t", "background": strings.Repeat("b", work.DescriptionMaxLen), "desiredResult": "d"}},
+			{"project not found", map[string]any{"projectId": "prj_missing_proposal", "title": "t", "background": "b", "desiredResult": "d"}},
+			{"no project and no owned issue to infer", map[string]any{"title": "t", "background": "b", "desiredResult": "d"}},
+		}
+		ids := make([]string, 0, len(cases))
+		for _, tc := range cases {
+			req := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, tc.fields)
+			ids = append(ids, messageID(t, req))
+		}
+		ov, err := f.e.app.WorkOverview(f.ctx)
+		if err != nil {
+			t.Fatalf("WorkOverview: %v", err)
+		}
+		for i, id := range ids {
+			if got := workT5AwaitingByRequestID(ov, id); len(got) != 0 {
+				t.Fatalf("invalid proposal %q leaked into awaitingCoS: %+v", cases[i].name, got)
+			}
+		}
+		if len(ov.AwaitingCoS) != 0 {
+			t.Fatalf("awaitingCoS = %+v, want empty", ov.AwaitingCoS)
+		}
+	})
+
+	t.Run("valid explicit and inferred proposals appear and approval still works", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		explicit := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, map[string]any{
+			"projectId": f.p1, "title": " 明确提案 ", "background": "背景", "desiredResult": "结果",
+		})
+		explicitID := messageID(t, explicit)
+		// Inference requires an owned issue in a project.
+		f.seedIssue(f.p1, f.leader, "owned for inference", nil)
+		inferred := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, map[string]any{
+			"title": "推断提案", "background": "背景", "desiredResult": "结果",
+		})
+		inferredID := messageID(t, inferred)
+
+		ov, err := f.e.app.WorkOverview(f.ctx)
+		if err != nil {
+			t.Fatalf("WorkOverview: %v", err)
+		}
+		gotExplicit := workT5AwaitingByRequestID(ov, explicitID)
+		if len(gotExplicit) != 1 || gotExplicit[0].Kind != shared.RequestKindProposal ||
+			gotExplicit[0].Title != "明确提案" || gotExplicit[0].Body != "proposal body" {
+			t.Fatalf("explicit proposal awaiting = %+v", gotExplicit)
+		}
+		gotInferred := workT5AwaitingByRequestID(ov, inferredID)
+		if len(gotInferred) != 1 || gotInferred[0].Kind != shared.RequestKindProposal ||
+			gotInferred[0].Title != "推断提案" {
+			t.Fatalf("inferred proposal awaiting = %+v", gotInferred)
+		}
+
+		// Approval still creates the issue with the validated title/goal.
+		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+		if _, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, explicitID, true, "", "", "t5-proposal-valid-explicit"); terr != nil {
+			t.Fatalf("approve valid proposal: %v", terr)
+		}
+		issues, err := f.e.store.ListIssues(f.ctx, f.p1)
+		if err != nil || len(issues) != 2 {
+			t.Fatalf("issues after proposal approval = %+v err=%v", issues, err)
+		}
+		foundCreated := false
+		for _, issue := range issues {
+			if issue.Title == "明确提案" {
+				foundCreated = true
+			}
+		}
+		if !foundCreated {
+			t.Fatalf("approved proposal did not create trimmed-title issue: %+v", issues)
+		}
+		ov, err = f.e.app.WorkOverview(f.ctx)
+		if err != nil {
+			t.Fatalf("WorkOverview after approval: %v", err)
+		}
+		if got := workT5AwaitingByRequestID(ov, explicitID); len(got) != 0 {
+			t.Fatalf("approved proposal still in awaitingCoS: %+v", got)
+		}
+		if got := workT5AwaitingByRequestID(ov, inferredID); len(got) != 1 {
+			t.Fatalf("unapproved inferred proposal missing: %+v", got)
+		}
+	})
+}
+
+func TestWorkT5ArchivedLeaderProjectionConsistency(t *testing.T) {
+	f := newWorkDecisionEnv(t)
+	draft := f.seedIssue(f.p1, f.leader, "draft owned by leader", func(i *shared.Issue) {
+		i.Status = shared.IssueDraft
+	})
+	reqFR := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+		"body": "archived leader rollup", "issueIds": []string{draft.ID},
+	})
+	reqFRID := messageID(t, reqFR)
+	reqProp := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, map[string]any{
+		"projectId": f.p1, "title": "archived leader proposal", "background": "b", "desiredResult": "d",
+	})
+	reqPropID := messageID(t, reqProp)
+
+	read, err := f.e.app.ReadIssue(f.ctx, draft.ID)
+	if err != nil {
+		t.Fatalf("ReadIssue before archive: %v", err)
+	}
+	workT5CheckPending(t, read.Issue.PendingRequest, reqFRID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "archived leader rollup", "")
+	ov, err := f.e.app.WorkOverview(f.ctx)
+	if err != nil {
+		t.Fatalf("WorkOverview before archive: %v", err)
+	}
+	if len(workT5AwaitingByRequestID(ov, reqFRID)) != 1 || len(workT5AwaitingByRequestID(ov, reqPropID)) != 1 {
+		t.Fatalf("awaiting before archive = %+v, want final_rollup and proposal", ov.AwaitingCoS)
+	}
+	for _, item := range ov.AwaitingCoS {
+		if item.Kind == "issue_unassigned" && item.IssueID == draft.ID {
+			t.Fatalf("active-owner draft unexpectedly unassigned: %+v", item)
+		}
+	}
+
+	if err := f.e.store.UpdateAgentStatus(f.ctx, f.leader, shared.AgentArchived, "", nowString()); err != nil {
+		t.Fatalf("archive leader: %v", err)
+	}
+	read, err = f.e.app.ReadIssue(f.ctx, draft.ID)
+	if err != nil {
+		t.Fatalf("ReadIssue after archive: %v", err)
+	}
+	if read.Issue.PendingRequest != nil {
+		t.Fatalf("archived leader pendingRequest = %+v, want nil", read.Issue.PendingRequest)
+	}
+	ov, err = f.e.app.WorkOverview(f.ctx)
+	if err != nil {
+		t.Fatalf("WorkOverview after archive: %v", err)
+	}
+	if got := workT5AwaitingByRequestID(ov, reqFRID); len(got) != 0 {
+		t.Fatalf("archived leader final_rollup leaked into awaitingCoS: %+v", got)
+	}
+	if got := workT5AwaitingByRequestID(ov, reqPropID); len(got) != 0 {
+		t.Fatalf("archived leader proposal leaked into awaitingCoS: %+v", got)
+	}
+	unassigned := 0
+	for _, item := range ov.AwaitingCoS {
+		if item.Kind == "issue_unassigned" && item.IssueID == draft.ID {
+			unassigned++
+			if item.ProjectID != f.p1 || item.Number != draft.Number || item.Status != shared.IssueDraft {
+				t.Fatalf("unassigned archived-owner item = %+v", item)
+			}
+		}
+	}
+	if unassigned != 1 || len(ov.AwaitingCoS) != 1 {
+		t.Fatalf("awaiting after archive = %+v, want exactly one issue_unassigned", ov.AwaitingCoS)
+	}
+
+	// Approval revalidates the active Leader rule and rejects archived authors.
+	t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+	_, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqFRID, true, "", "", "t5-archived-fr-approve")
+	if terr == nil || terr.Code != shared.CodeForbidden {
+		t.Fatalf("archived leader final_rollup approval error = %v, want FORBIDDEN", terr)
+	}
+	if _, found, derr := f.e.store.GetRequestDecision(f.ctx, reqFRID); derr != nil || found {
+		t.Fatalf("archived leader approval stored decision found=%v err=%v", found, derr)
+	}
+	t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+	_, terr = t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqPropID, true, "", "", "t5-archived-prop-approve")
+	if terr == nil || terr.Code != shared.CodeForbidden {
+		t.Fatalf("archived leader proposal approval error = %v, want FORBIDDEN", terr)
+	}
+	if _, found, derr := f.e.store.GetRequestDecision(f.ctx, reqPropID); derr != nil || found {
+		t.Fatalf("archived leader proposal approval stored decision found=%v err=%v", found, derr)
+	}
+	issues, err := f.e.store.ListIssues(f.ctx, f.p1)
+	if err != nil || len(issues) != 1 {
+		t.Fatalf("issues after rejected archived proposals = %+v err=%v", issues, err)
+	}
+}
+
+func TestWorkT5ProjectionHardening(t *testing.T) {
+	t.Run("forged empty body and non-member author are skipped", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		issueA := f.seedIssue(f.p1, f.leader, "forged target", nil)
+		empty := workT5InsertRequestMessage(t, f.e, f.leaderRoom, "msg_t5_forged_empty",
+			f.leader, shared.AuthorLeader,
+			shared.RequestContent{Kind: shared.RequestKindFinalRollup, Body: "  ", IssueIDs: []string{issueA.ID}})
+		readA, err := f.e.app.ReadIssue(f.ctx, issueA.ID)
+		if err != nil {
+			t.Fatalf("ReadIssue A: %v", err)
+		}
+		if readA.Issue.PendingRequest != nil {
+			t.Fatalf("empty-body forged request projected: %+v", readA.Issue.PendingRequest)
+		}
+		ov, err := f.e.app.WorkOverview(f.ctx)
+		if err != nil {
+			t.Fatalf("WorkOverview forged empty: %v", err)
+		}
+		if got := workT5AwaitingByRequestID(ov, empty.ID); len(got) != 0 {
+			t.Fatalf("empty-body forged request leaked into awaitingCoS: %+v", got)
+		}
+
+		otherLeader, _ := f.e.createLeader("Other Leader")
+		issueB := f.seedIssue(f.p1, otherLeader, "other leader issue", nil)
+		nonmember := workT5InsertRequestMessage(t, f.e, f.leaderRoom, "msg_t5_forged_nonmember",
+			otherLeader, shared.AuthorLeader,
+			shared.RequestContent{Kind: shared.RequestKindFinalRollup, Body: "nonmember", IssueIDs: []string{issueB.ID}})
+		readB, err := f.e.app.ReadIssue(f.ctx, issueB.ID)
+		if err != nil {
+			t.Fatalf("ReadIssue B: %v", err)
+		}
+		if readB.Issue.PendingRequest != nil {
+			t.Fatalf("non-member author request projected: %+v", readB.Issue.PendingRequest)
+		}
+		ov, err = f.e.app.WorkOverview(f.ctx)
+		if err != nil {
+			t.Fatalf("WorkOverview forged nonmember: %v", err)
+		}
+		if got := workT5AwaitingByRequestID(ov, nonmember.ID); len(got) != 0 {
+			t.Fatalf("non-member author request leaked into awaitingCoS: %+v", got)
+		}
+	})
+
+	t.Run("mixed request parts are all-or-nothing", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		issueA := f.seedIssue(f.p1, f.leader, "mixed target", nil)
+		mixed := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issueA.ID}}),
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{"iss_missing_mixed"}}),
+		})
+		mixedID := messageID(t, mixed)
+		readA, err := f.e.app.ReadIssue(f.ctx, issueA.ID)
+		if err != nil {
+			t.Fatalf("ReadIssue mixed target: %v", err)
+		}
+		if readA.Issue.PendingRequest != nil {
+			t.Fatalf("mixed invalid message projected pendingRequest: %+v", readA.Issue.PendingRequest)
+		}
+		ov, err := f.e.app.WorkOverview(f.ctx)
+		if err != nil {
+			t.Fatalf("WorkOverview mixed: %v", err)
+		}
+		if got := workT5AwaitingByRequestID(ov, mixedID); len(got) != 0 {
+			t.Fatalf("mixed invalid message leaked into awaitingCoS: %+v", got)
+		}
+
+		// Duplicate final_rollup targets in one message would fail approval on
+		// the second part, so they are not projected either.
+		dup := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issueA.ID}}),
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issueA.ID}}),
+		})
+		dupID := messageID(t, dup)
+		readA, err = f.e.app.ReadIssue(f.ctx, issueA.ID)
+		if err != nil {
+			t.Fatalf("ReadIssue duplicate target: %v", err)
+		}
+		if readA.Issue.PendingRequest != nil {
+			t.Fatalf("duplicate-overlap message projected pendingRequest: %+v", readA.Issue.PendingRequest)
+		}
+		ov, err = f.e.app.WorkOverview(f.ctx)
+		if err != nil {
+			t.Fatalf("WorkOverview duplicate overlap: %v", err)
+		}
+		if got := workT5AwaitingByRequestID(ov, dupID); len(got) != 0 {
+			t.Fatalf("duplicate-overlap message leaked into awaitingCoS: %+v", got)
+		}
+
+		// A fully valid multi-part message is still projected.
+		validMixed := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issueA.ID}}),
+			workReqPart(shared.RequestKindProposal, map[string]any{
+				"title": "mixed proposal", "background": "b", "desiredResult": "d", "projectId": f.p1,
+			}),
+		})
+		validMixedID := messageID(t, validMixed)
+		readA, err = f.e.app.ReadIssue(f.ctx, issueA.ID)
+		if err != nil {
+			t.Fatalf("ReadIssue valid mixed target: %v", err)
+		}
+		if readA.Issue.PendingRequest == nil || readA.Issue.PendingRequest.MessageID != validMixedID {
+			t.Fatalf("valid mixed message pendingRequest = %+v", readA.Issue.PendingRequest)
+		}
+		ov, err = f.e.app.WorkOverview(f.ctx)
+		if err != nil {
+			t.Fatalf("WorkOverview valid mixed: %v", err)
+		}
+		items := workT5AwaitingByRequestID(ov, validMixedID)
+		kinds := map[string]int{}
+		for _, item := range items {
+			kinds[item.Kind]++
+		}
+		if kinds[shared.RequestKindFinalRollup] != 1 || kinds[shared.RequestKindProposal] != 1 {
+			t.Fatalf("valid mixed awaiting = %+v, want one final_rollup and one proposal", ov.AwaitingCoS)
+		}
+	})
+}
+
+func TestWorkT5InternalValidationErrorsPropagate(t *testing.T) {
+	t.Run("final_rollup reject and approve propagate INTERNAL", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		issue := f.seedIssue(f.p1, f.leader, "internal target", nil)
+		reqMsg := shared.Message{
+			ID: "msg_t5_internal_req", RoomID: f.leaderRoom,
+			AuthorID: f.leader, AuthorKind: shared.AuthorLeader,
+			Content: shared.Content{shared.RequestPart(shared.RequestContent{
+				Kind: shared.RequestKindFinalRollup, Body: "x", IssueIDs: []string{issue.ID},
+			})},
+			Kind: shared.MessageText, Data: json.RawMessage("{}"), Mentions: json.RawMessage("[]"), CreatedAt: nowString(),
+		}
+		decMsg := shared.Message{
+			ID: "msg_t5_internal_dec", RoomID: f.leaderRoom,
+			AuthorID: f.cosID, AuthorKind: shared.AuthorCoS,
+			Kind: shared.MessageText, Data: json.RawMessage("{}"), Mentions: json.RawMessage("[]"), CreatedAt: nowString(),
+		}
+		fault := workT5FaultQueries{Queries: f.e.store, getIssueErr: errors.New("injected final_rollup issue lookup failure")}
+		for _, approve := range []bool{false, true} {
+			ctx, collector := withDecisionEventCollector(f.ctx)
+			_, err := f.e.app.decideFinalRollupRequest(ctx, fault, reqMsg, *reqMsg.Content[0].Request,
+				shared.DecisionContent{Request: reqMsg.ID, Approve: approve}, decMsg)
+			se, ok := shared.AsError(err)
+			if err == nil || !ok || se.Code != shared.CodeInternal {
+				t.Fatalf("approve=%v error = %v, want INTERNAL", approve, err)
+			}
+			if len(collector.events) != 0 {
+				t.Fatalf("approve=%v staged events despite INTERNAL error: %+v", approve, collector.events)
+			}
+		}
+	})
+
+	t.Run("pending snapshot propagates INTERNAL for final_rollup and proposal", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		issue := f.seedIssue(f.p1, f.leader, "internal pending issue", nil)
+		workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issue.ID}})
+		faultFR := workT5FaultQueries{Queries: f.e.store, getIssueErr: errors.New("injected snapshot issue failure")}
+		if _, err := f.e.app.pendingRequestSnapshot(f.ctx, faultFR); err == nil {
+			t.Fatalf("pending snapshot swallowed injected final_rollup INTERNAL error")
+		} else if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeInternal {
+			t.Fatalf("pending snapshot final_rollup error = %v, want INTERNAL", err)
+		}
+
+		f2 := newWorkDecisionEnv(t)
+		workSendRequest(t, f2.e, f2.leader, f2.leaderRoom, shared.RequestKindProposal, map[string]any{
+			"projectId": f2.p1, "title": "internal proposal", "background": "b", "desiredResult": "d",
+		})
+		faultProp := workT5FaultQueries{Queries: f2.e.store, getProjectErr: errors.New("injected snapshot project failure")}
+		if _, err := f2.e.app.pendingRequestSnapshot(f2.ctx, faultProp); err == nil {
+			t.Fatalf("pending snapshot swallowed injected proposal INTERNAL error")
+		} else if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeInternal {
+			t.Fatalf("pending snapshot proposal error = %v, want INTERNAL", err)
 		}
 	})
 }
