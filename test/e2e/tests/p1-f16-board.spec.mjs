@@ -32,9 +32,9 @@ const COS_EDIT_DONE = '改好了';
 const QUOTE_NODE_PREFIX = '## 待定';
 const BOSS_QUOTE_COMMENT = '冲突以最后修改时间为准';
 const COS_QUOTE_REPLY = '收到你对「待定」那条的意见';
-const BOSS_NEXT_TEXT = '## 下一步\nBoss 写的下一步：先做离线记账，再补同步。\n\n## 范围\n本期只做单机记账与联网补同步，不做多人协作和报表。';
+const BOSS_NEXT_TEXT = '## 下一步\n\nBoss 写的下一步：先做离线记账，再补同步。\n\n## 范围\n\n本期只做单机记账与联网补同步，不做多人协作和报表。';
 const COS_EDGE_TEXT = '## 边界\nCoS 改的边界：离线只追加写入，不覆盖已有账目。';
-const BOSS_BG_TEXT = '## 背景\nBoss 写的背景：外面常常没信号，断网也要能记一笔。\n\n## 用户\n经常在外面消费、需要随手记一笔的普通用户。';
+const BOSS_BG_TEXT = '## 背景\n\nBoss 写的背景：外面常常没信号，断网也要能记一笔。\n\n## 用户\n\n经常在外面消费、需要随手记一笔的普通用户。';
 const COS_BG_TEXT = '## 背景\nCoS 刚改过的背景：断网时能记一笔，联网后补同步。';
 
 function cosMessage(cosChat, text) {
@@ -95,17 +95,47 @@ async function hoverNode(page, id) {
   return locator;
 }
 
-async function startBossEdit(page, id, text) {
+async function openBossEdit(page, id) {
   const node = nodeLocator(page, id);
   await expect(node).toBeVisible({ timeout: 20_000 });
   await node.scrollIntoViewIfNeeded();
-  // Notion-style inline editing (feedback 121/122): clicking the block starts
-  // editing; there is no edit icon in the hover toolbar.
+  // Notion-style inline editing (feedback 121/122/169/170): clicking the block
+  // opens a WYSIWYG rich-text editor directly on the rendered markdown; there
+  // is no edit icon, no raw markdown textarea and no save/cancel chrome.
   await node.click();
   const editor = node.getByTestId('board-node-editor');
   await expect(editor).toBeVisible();
-  await editor.fill(text);
+  await expect(editor).toHaveAttribute('contenteditable', 'true');
+  await expect(node.getByTestId('board-node-save')).toHaveCount(0);
+  await expect(node.getByTestId('board-node-cancel')).toHaveCount(0);
   return node;
+}
+
+// Type markdown blocks through the WYSIWYG editor the way a person does:
+// "## " becomes a real heading via the editor input rule and Enter starts the
+// next block paragraph, so raw markdown source is never shown or edited.
+async function typeBlocks(page, editor, markdown) {
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.press('Backspace');
+  const blocks = markdown.split('\n\n');
+  for (let i = 0; i < blocks.length; i += 1) {
+    if (i > 0) await page.keyboard.press('Enter');
+    await page.keyboard.type(blocks[i]);
+  }
+}
+
+async function startBossEdit(page, id, text) {
+  const node = await openBossEdit(page, id);
+  const editor = node.getByTestId('board-node-editor');
+  await typeBlocks(page, editor, text);
+  return node;
+}
+
+// Notion-style auto-save: leaving the block flushes the pending draft at once
+// (the idle timer is the fallback while the caret stays in the block).
+async function leaveBoardEditor(page) {
+  await page.locator('[data-testid="docs-panel"] .docs-panel-head').click();
 }
 
 // Feedback 137: clicking outside an empty composer hides the whole window;
@@ -194,6 +224,9 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     await expect(page.locator('[data-testid="docs-title"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="board-node"]')).toHaveCount(5);
     await expect(page.getByTestId('docs-panel')).toContainText('记账本断网时也能记一笔');
+    // Feedback 167: new nodes default to markdown — no type dropdown by the append line.
+    await expect(page.getByTestId('board-append-input')).toBeVisible();
+    await expect(page.getByTestId('board-append-type')).toHaveCount(0);
 
     // Feedback 128: no document dock specialization — the whiteboard keeps its
     // full width and CoS Chat floats centered in the viewport like on every page.
@@ -349,11 +382,12 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     const edgeNow = nodeByText(beforeDifferent, '## 边界');
     await collapseCosChat(page);
     const nextLocator = await startBossEdit(page, nextNow.id, BOSS_NEXT_TEXT);
-    const nextSave = nextLocator.getByTestId('board-node-save');
-    await expect(nextSave).toBeEnabled();
+    // The rich editor shows rendered headings, never raw "## 下一步" source.
+    await expect(nextLocator.getByTestId('board-node-editor')).toContainText('Boss 写的下一步');
+    await expect(nextLocator.getByTestId('board-node-editor')).not.toContainText('## 下一步');
 
     const [, cosEditEdge] = await Promise.all([
-      nextSave.click(),
+      leaveBoardEditor(page),
       mcpTool(hub, cos.token, 'board_edit', {
         projectId,
         path: BOARD_PATH,
@@ -363,6 +397,7 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     expect(cosEditEdge.changed[0].id).toBe(edgeNow.id);
 
     await expect(nodeLocator(page, nextNow.id)).toContainText('Boss 写的下一步', { timeout: 20_000 });
+    await expect(nodeLocator(page, nextNow.id).getByTestId('board-node-editor')).toHaveCount(0);
     await expect(nodeLocator(page, edgeNow.id)).toContainText('CoS 改的边界', { timeout: 20_000 });
     await expect(page.getByTestId('board-conflict')).toHaveCount(0);
     const afterDifferent = await fetchBoard(hub, projectId);
@@ -376,11 +411,11 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     const beforeSame = await fetchBoard(hub, projectId);
     const bgNow = nodeByText(beforeSame, '## 背景');
     await collapseCosChat(page);
-    const bgLocator = await startBossEdit(page, bgNow.id, BOSS_BG_TEXT);
+    // Boss opens the block (no draft yet); CoS then saves a newer revision of
+    // the same node before Boss types, so the remote hint appears first.
+    const bgLocator = await openBossEdit(page, bgNow.id);
     const bgEditor = bgLocator.getByTestId('board-node-editor');
-    await expect(bgEditor).toHaveValue(BOSS_BG_TEXT);
 
-    // CoS saves a newer revision of the same node while Boss is still typing.
     const cosEditBg = await mcpTool(hub, cos.token, 'board_edit', {
       projectId,
       path: BOARD_PATH,
@@ -392,15 +427,16 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     await expect(remoteHint).toBeVisible({ timeout: 20_000 });
     await expect(remoteHint).toContainText('CoS 刚改过这里');
     await expect(bgLocator.getByTestId('board-node-remote-actual')).toContainText('CoS 刚改过的背景');
-    await expect(bgEditor).toHaveValue(BOSS_BG_TEXT);
 
-    // Boss saves with the stale revision -> conflict, newer CoS content shown, draft kept.
-    await bgLocator.getByTestId('board-node-save').click();
+    // Boss types the new content: the idle auto-save commits with the stale
+    // original rev -> conflict, newer CoS content shown, Boss draft kept.
+    await typeBlocks(page, bgEditor, BOSS_BG_TEXT);
     const conflict = bgLocator.getByTestId('board-conflict');
     await expect(conflict).toBeVisible({ timeout: 20_000 });
     await expect(conflict).toContainText('CoS 刚改过这里');
     await expect(conflict.getByTestId('board-conflict-actual')).toContainText('CoS 刚改过的背景');
-    await expect(bgEditor).toHaveValue(BOSS_BG_TEXT);
+    await expect(bgEditor).toContainText('Boss 写的背景');
+    await expect(bgEditor).not.toContainText('## 背景');
     const onDiskDuringConflict = parseLines(readBoardLines(file)).find((r) => r.id === bgNow.id);
     expect(onDiskDuringConflict.text).toBe(COS_BG_TEXT);
 
