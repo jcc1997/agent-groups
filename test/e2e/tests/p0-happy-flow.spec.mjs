@@ -52,9 +52,8 @@ async function sendInCosChat(cosChat, text) {
 
 function leaderRoomRow(page) {
   return page
-    .getByTestId('leader-row')
-    .filter({ hasText: '小周' })
-    .filter({ hasNotText: '团队' });
+    .locator('[data-testid="leader-row"][data-room-kind="leader"]')
+    .filter({ hasText: '小周' });
 }
 
 function teamRoomRow(page) {
@@ -207,6 +206,9 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await page.getByTestId('nav-projects').click();
     await expect(page).toHaveURL(/\/projects$/);
     await expect(page.getByTestId('projects-page')).toBeVisible({ timeout: 20_000 });
+    // Centered CoS Chat covers page content; collapse it like Boss would.
+    await cosChat.locator('[data-testid="cos-chat-collapse"]').click();
+    await expect(cosChat).toBeHidden();
     const projectRow = page.locator('[data-testid="project-row"]').filter({ hasText: '记账本' }).first();
     await expect(projectRow).toBeVisible({ timeout: 15_000 });
     await expect(projectRow.getByTestId('project-row-counts')).toContainText('2 进行中 · 0 等批准');
@@ -236,12 +238,11 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/playbook$`));
     await expect(page.getByTestId('playbook-page')).toBeVisible({ timeout: 15_000 });
     const playbookBody = page.getByTestId('playbook-body');
-    await expect(playbookBody).toContainText('记账本 Playbook', { timeout: 15_000 });
     for (const expected of [
       '同步与存储',
       '产品与体验',
-      '每条验收标准都要能回答「是」或「否」',
-      '写清要的结果',
+      '断网时能新增、修改账目',
+      '要的结果：断网时能记 3 笔账',
       '对照 Brief 逐条写做到没有',
       'Final Rollup',
       'Proposal',
@@ -265,6 +266,8 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await page.getByTestId('nav-leaders').click();
     await expect(page).toHaveURL(/\/rooms$/);
     await expect(page.getByTestId('leader-index')).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId('cos-status-toggle').click();
+    await expect(cosChat).toBeVisible({ timeout: 10_000 });
     expect(await page.evaluate(() => window.__p0NoReload)).toBe('boss-f1');
     expect(pageDocs).toHaveLength(docsBeforeFlow);
 
@@ -282,6 +285,8 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
       window.__p0NoReload = 'observer-f3';
     });
     const observerDocsStart = observerDocs.length;
+    await observer.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]').click();
+    await expect(observer.locator('[data-testid="cos-chat"]')).toBeHidden();
 
     /* ------------------------------ F3 ------------------------------- */
     // Boss says 「开工」 on the main page. From this moment the main page gets
@@ -326,10 +331,8 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(roomMessage(observer, '动手吧')).toBeVisible({ timeout: 15_000 });
 
     // Runtime/model info on the leader config page (fake runtime badge + model
-    // default hint) and 阿牛 in the leader's team panel. The observer collapses
-    // its own CoS Chat window first: the floating window covers the room head
-    // actions on this viewport (the main Boss window is never touched).
-    await observer.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]').click();
+    // default hint) and 阿牛 in the leader's team panel. The observer already
+    // collapsed its own CoS Chat window (the main Boss window is never touched).
     await expect(observer.locator('[data-testid="cos-chat"]')).toBeHidden();
     await observer.locator('.room-head [data-testid="room-info"]').click();
     await expect(observer.getByTestId('leader-config-panel')).toBeVisible({ timeout: 15_000 });

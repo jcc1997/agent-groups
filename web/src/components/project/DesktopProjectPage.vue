@@ -250,14 +250,10 @@ const visibleProjects = computed(() =>
 // Project list rows show per-project issue counts from the project detail;
 // on `/projects` itself there is no active project to trigger that load.
 watch(
-  [isProjectsRoot, () => visibleProjects.value.map((p) => p.id).join(',')],
+  [isProjectsRoot, () => visibleProjects.value.map((p) => p.id).join(','), () => projectsStore.issueActivity],
   ([root, ids]) => {
     if (!root || !ids) return
-    for (const id of ids.split(',')) {
-      if (!projectsStore.details[id] && !projectsStore.detailLoading[id]) {
-        void projectsStore.loadProject(id)
-      }
-    }
+    for (const id of ids.split(',')) void projectsStore.refreshProjectCounts(id)
   },
   { immediate: true },
 )
