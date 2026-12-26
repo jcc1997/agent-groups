@@ -315,7 +315,7 @@ describe('board insert operations (T4)', () => {
     const firstInsertedId = hub.boards[PID]![BOARD_PATH]!.nodes[1]!.id
     expect(nodeOrder(wrapper)[1]).toBe(firstInsertedId)
 
-    await wrapper.get('[data-testid="board-insert-before"]').trigger('click')
+    await wrapper.get('#n1a0 [data-testid="board-insert-before"]').trigger('click')
     await nextTick()
     form = wrapper.get('[data-testid="board-insert-form"]')
     await form.get('[data-testid="board-insert-type"]').setValue('markdown')
@@ -367,6 +367,38 @@ describe('board insert operations (T4)', () => {
     expect(wrapper.find('[data-testid="board-empty"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-testid="board-node"]')).toHaveLength(1)
     expect(wrapper.get('[data-testid="board-node"]').attributes('data-node-type')).toBe('image')
+  })
+
+  it('places hover node tools and before/after insert triggers inside each node, keeping only a compact end entry', async () => {
+    const { wrapper, hub } = await openBoard()
+    const ids = ['n1a0', 'n2b4', 'n3c8', 'n4d5']
+    for (const id of ids) {
+      const tools = wrapper.get(`#${id} .docs-board-node-tools`)
+      expect(tools.find('[data-testid="board-drag-handle"]').exists()).toBe(true)
+      expect(tools.find('[data-testid="board-node-edit"]').exists()).toBe(true)
+      expect(tools.find('[data-testid="board-insert-before"]').attributes('data-before')).toBe(id)
+      expect(tools.find('[data-testid="board-insert-after"]').attributes('data-after')).toBe(id)
+    }
+    expect(wrapper.findAll('[data-testid="board-insert-before"]')).toHaveLength(4)
+    expect(wrapper.findAll('[data-testid="board-insert-after"]')).toHaveLength(4)
+    // No permanent full-width insert rows between nodes; only the compact end entry remains.
+    expect(wrapper.findAll('[data-testid="board-nodes"] > .docs-board-insert-slot')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="board-insert-end"]').classes()).toContain('docs-board-insert-btn--end')
+
+    // Insert before a non-first node via its own hover trigger.
+    await wrapper.get('#n2b4 [data-testid="board-insert-before"]').trigger('click')
+    await nextTick()
+    const form = wrapper.get('[data-testid="board-insert-form"]')
+    await form.get('[data-testid="board-insert-text"]').setValue('插在流程前')
+    await form.get('[data-testid="board-insert-save"]').trigger('submit')
+    await flushPromises()
+    await nextTick()
+    expect(lastOps(hub)).toEqual([
+      { op: 'insert', before: 'n2b4', type: 'markdown', text: '插在流程前' },
+    ])
+    expect(nodeOrder(wrapper)).toHaveLength(5)
+    expect(nodeOrder(wrapper)[1]).not.toBe('n2b4')
+    expect(nodeOrder(wrapper)[2]).toBe('n2b4')
   })
 
   it('keeps the insert form and draft with error on failure; cancel closes without posting', async () => {
