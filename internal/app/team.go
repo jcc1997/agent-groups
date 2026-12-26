@@ -137,13 +137,18 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 			return shared.WorkerCreated{}, vErr
 		}
 	}
-	// New niuma default to the single niuma skill; skills never inherit from
-	// the leader (DefaultNiumaConfig keeps the leader's skills out).
-	skillIDs := niumaCfg.Skills
+	// New niuma default to the enabled niuma role defaults from the repo;
+	// skills never inherit from the leader (DefaultNiumaConfig keeps the
+	// leader's skills out). An explicit non-empty selection (including one from
+	// in.Config) is validated strictly; omitted/blank uses the defaults.
+	skillIDs := nonBlankSkillIDs(niumaCfg.Skills)
+	var normalizedSkills []string
+	var serr *shared.Error
 	if len(skillIDs) == 0 {
-		skillIDs = agents.CopyDefaultSkillIDs(agents.DefaultNiumaSkillIDs)
+		normalizedSkills, serr = a.enabledDefaultSkillIDs(ctx, agents.DefaultNiumaSkillIDs)
+	} else {
+		normalizedSkills, serr = a.validateSkillSelection(ctx, skillIDs)
 	}
-	normalizedSkills, serr := a.validateSkillSelection(ctx, skillIDs)
 	if serr != nil {
 		return shared.WorkerCreated{}, serr
 	}
