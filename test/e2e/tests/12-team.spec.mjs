@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
-import { apiFetch, createIssueApi, createLeaderApi, createProjectApi, hubState, listMessagesApi, mcpTool, uid, waitUntilApi } from '../helpers.mjs';
+import { apiFetch, createIssueApi, createLeaderApi, createProjectApi, ensureOnboardingCompleted, hubState, listMessagesApi, mcpTool, uid, waitUntilApi } from '../helpers.mjs';
 
 // MCP tool results over the D3 §2.2 inline cap (1KB / 100 lines) are
 // materialized into the agent tmp dir as {truncated,tmpDir,file,...}. Read the
@@ -13,11 +13,21 @@ function unwrapToolResult(result) {
   return result;
 }
 
+function messageText(message) {
+  return (message.content || [])
+    .map((part) => (typeof part === 'string' ? part : ''))
+    .join('');
+}
+
 // B8/T2 (Stage 4): leader spawns a niuma team over MCP; one shared office
 // room per leader (all niuma co-located, boss/cos never members); office
-// delivery works both ways; the boss cannot read the office; Final Rollup approval accepts the issue.
+// delivery works both ways; the boss can read the office (T6); Final Rollup
+// approval accepts the issue.
 test('T2 niuma shared-office lifecycle, office isolation and Final Rollup accepts the issue', async () => {
   const hub = hubState();
+  // Final Rollup requests are addressed to the CoS (member of the Leader
+  // room); make sure the base instance (with its CoS) exists when run alone.
+  await ensureOnboardingCompleted(hub);
   const leader = await createLeaderApi(hub, { name: uid('T2 团队') });
 
   // Leader creates niuma through the MCP team tool.
@@ -43,7 +53,8 @@ test('T2 niuma shared-office lifecycle, office isolation and Final Rollup accept
   expect(workers.workers.some((w) => w.agent.id === niuma.agentId)).toBe(true);
   expect(workers.workers.some((w) => w.agent.id === niuma2.agentId)).toBe(true);
 
-  // Boss read surface: agents filter works, but the office is invisible.
+  // Boss read surface: agents filter works and the team office room is listed
+  // and readable by the boss (T6 opened office rooms to the boss).
   const filtered = await apiFetch(hub, `/api/v1/agents?leaderId=${leader.agentId}&role=niuma`);
   expect(filtered.status).toBe(200);
   const workerIds = (filtered.body.data.agents || []).map((a) => a.id);
@@ -51,30 +62,34 @@ test('T2 niuma shared-office lifecycle, office isolation and Final Rollup accept
   expect(workerIds).toContain(niuma2.agentId);
   const rooms = await apiFetch(hub, `/api/v1/rooms?agentId=${leader.agentId}`);
   expect(rooms.status).toBe(200);
-  expect((rooms.body.data.rooms || []).some((r) => r.room?.kind === 'office')).toBe(false);
+  const officeSummary = (rooms.body.data.rooms || []).find((r) => r.room?.id === niuma.roomId);
+  expect(officeSummary?.room?.kind).toBe('office');
+  expect(officeSummary?.members?.some((m) => m.agentId === leader.agentId)).toBe(true);
 
-  // Bypassing the list (guessing the office room id) is forbidden for boss.
+  // Boss can open the office room and read its messages (T6).
   const officeRoom = await apiFetch(hub, `/api/v1/rooms/${niuma.roomId}`);
-  expect(officeRoom.status).toBe(403);
+  expect(officeRoom.status).toBe(200);
+  expect(officeRoom.body.data.room?.id).toBe(niuma.roomId);
   const officeRead = await apiFetch(hub, `/api/v1/rooms/${niuma.roomId}/messages?afterSeq=0&limit=10`);
-  expect(officeRead.status).toBe(403);
+  expect(officeRead.status).toBe(200);
+  expect(Array.isArray(officeRead.body.data?.messages)).toBe(true);
 
   // leader -> office delivery: leader enters the office, speaks; fake niuma
   // replies in the same shared room.
   await mcpTool(hub, leader.token, 'room_enter', { roomId: niuma.roomId });
   const said = await mcpTool(hub, leader.token, 'room_say', {
     roomId: niuma.roomId,
-    messages: [{ text: '请开始做任务 T2' }],
+    messages: [{ kind: 'text', content: ['请开始做任务 T2'] }],
   });
   expect(said).toBeTruthy();
 
   await waitUntilApi(async () => {
     const read = unwrapToolResult(
-      await mcpTool(hub, niuma.token, 'room_read', { roomId: niuma.roomId, limit: 50 }),
+      await mcpTool(hub, niuma.token, 'room_read', { roomId: niuma.roomId, afterSeq: 0, limit: 50 }),
     );
     const list = read.messages || [];
     return (
-      list.some((m) => (m.text || '').includes('请开始做任务 T2')) &&
+      list.some((m) => messageText(m).includes('请开始做任务 T2')) &&
       list.some((m) => m.authorKind === 'niuma')
     );
   }, { timeout: 25_000, message: 'leader task + niuma reply in the shared office' });
