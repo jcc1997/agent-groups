@@ -7,6 +7,7 @@ import type { LeaderView } from '../../lib/leaderView'
 import {
   anchorActiveRow,
   buildRoomListRows,
+  formatLeaderMetaLine,
   sortRoomRows,
   type RoomListRow,
 } from '../../lib/roomList'
@@ -80,6 +81,8 @@ function legacyRows(): RoomListRow[] {
       latestMessage: null,
       timeLabel: '',
       latestText: latestText && latestText !== '还没有消息' ? latestText : '',
+      metaLine: formatLeaderMetaLine(leader),
+      subagentCount: 0,
       dotState: leader.status === 'error' ? 'error' : leader.status === 'busy' ? 'working' : 'none',
       archived: leader.archived === true,
       hasLatest: false,
@@ -165,13 +168,43 @@ function clearSearch(): void {
 }
 
 const searchInput = ref<HTMLInputElement | null>(null)
+/** Set while a collapsed-rail search icon click is waiting for the input. */
+let pendingSearchFocus = false
 
-/** Collapsed rail: expand the list, then focus the real search input. */
+function focusSearchInput(): void {
+  if (!pendingSearchFocus) return
+  const input = searchInput.value
+  if (!input) return
+  input.focus()
+  if (document.activeElement === input) pendingSearchFocus = false
+}
+
+/**
+ * Collapsed rail: expand the list, then focus the real search input. The
+ * parent may flip `collapsed` on a later tick, so the watcher below retries
+ * once the input actually mounts.
+ */
 async function expandSearch(): Promise<void> {
+  pendingSearchFocus = true
   props.onSearchExpand?.()
   await nextTick()
-  searchInput.value?.focus()
+  focusSearchInput()
+  if (pendingSearchFocus) {
+    await nextTick()
+    focusSearchInput()
+  }
+  if (pendingSearchFocus && typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => focusSearchInput())
+  }
 }
+
+watch(
+  () => props.collapsed,
+  (collapsed) => {
+    if (collapsed || !pendingSearchFocus) return
+    void nextTick(() => focusSearchInput())
+  },
+)
 
 function selectRow(row: RoomListRow): void {
   if (props.onSelectRoom) {
@@ -224,6 +257,7 @@ function rowAria(row: RoomListRow): string {
         aria-label="搜索房间"
         title="搜索房间"
         @click.stop="expandSearch"
+        @mousedown.prevent.stop
         @pointerdown.stop
       ><Icon name="search" :size="12" /></button>
     </div>
@@ -332,9 +366,17 @@ function rowAria(row: RoomListRow): string {
         <span class="room-row-top">
           <span class="leader-name room-name-text">{{ row.name }}</span>
           <Tag v-if="row.archived" class="leader-archived" data-testid="leader-archived">已归档</Tag>
-          <span v-if="row.timeLabel" class="room-row-time">{{ row.timeLabel }}</span>
         </span>
-        <span v-if="row.latestText" class="leader-desc room-row-latest" :title="row.latestText">{{ row.latestText }}</span>
+        <span v-if="row.metaLine" class="room-row-meta" data-testid="room-row-meta" :title="row.metaLine">{{ row.metaLine }}</span>
+        <span
+          v-if="row.latestText || row.timeLabel"
+          class="room-row-latest"
+          data-testid="room-row-latest"
+          :title="row.latestText"
+        >
+          <span v-if="row.timeLabel" class="room-row-time" data-testid="room-row-time">{{ row.timeLabel }}</span>
+          <span v-if="row.latestText" class="leader-desc room-row-latest-text" data-testid="room-row-latest-text">{{ row.latestText }}</span>
+        </span>
       </span>
       <span class="leader-rail-meta" aria-hidden="true">
         <span class="leader-rail-name" :title="row.name">{{ row.name }}</span>
@@ -422,12 +464,14 @@ function rowAria(row: RoomListRow): string {
 }
 .archived-toggle:hover { color: var(--ink-2); border-color: var(--muted); }
 .archived-toggle.is-on { color: var(--copper); border-color: currentColor; }
-.room-row { display: flex; align-items: center; gap: var(--space-2-5); cursor: pointer; min-width: 0; }
-.room-row-main { display: grid; gap: var(--space-0-75); min-width: 0; flex: 1; overflow: hidden; }
-.room-row-top { display: flex; align-items: baseline; gap: var(--space-1-5); min-width: 0; }
-.room-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.room-row-time { margin-left: auto; flex: 0 0 auto; font-family: var(--mono); font-size: 9px; color: var(--muted); }
-.room-row-latest { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-row { display: flex; align-items: flex-start; gap: var(--space-2-75); cursor: pointer; min-width: 0; }
+.room-row-main { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; overflow: hidden; align-self: flex-start; }
+.room-row-top { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
+.room-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; line-height: 18px; }
+.room-row-meta { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 9px; line-height: 14px; color: var(--muted); }
+.room-row-latest { display: flex; align-items: baseline; gap: var(--space-1-5); min-width: 0; max-width: 100%; overflow: hidden; }
+.room-row-time { flex: 0 0 auto; font-family: var(--mono); font-size: 9px; line-height: 16px; color: var(--muted); }
+.room-row-latest-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; color: var(--muted); }
 .room-status-dot {
   position: absolute;
   right: -1px;

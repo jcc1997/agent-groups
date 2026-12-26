@@ -17,8 +17,16 @@ export interface RoomListRow {
   leaderName: string
   name: string
   latestMessage: RoomLatestMessage | null
+  /** Clock label (HH:MM) for the newest message; empty without one. */
   timeLabel: string
+  /** Latest message preview (Office rows carry `author：`; thread replies `回复：`). */
   latestText: string
+  /**
+   * Second row line: Leader `node - runtime - model`, Office `subagent N`.
+   */
+  metaLine: string
+  /** Office rooms: named subagent (niuma) members excluding the Leader. */
+  subagentCount: number
   dotState: RoomDotState
   /** Soft-archived leaders stay hidden unless the archived filter is on. */
   archived: boolean
@@ -49,20 +57,38 @@ export function isOpenListedRoom(room: Room): boolean {
   return roomListKind(room) !== null && (room.status ?? 'open').toLowerCase() !== 'closed'
 }
 
-/** Relative label for a room summary's newest message. */
-export function formatRoomRelativeTime(iso: string | undefined, now = Date.now()): string {
+/** Clock label (HH:MM, local time) for a room summary's newest message. */
+export function formatRoomClockTime(iso: string | undefined): string {
   if (!iso) return ''
   const ts = Date.parse(iso)
   if (Number.isNaN(ts)) return ''
-  const diff = Math.max(0, now - ts)
-  if (diff < 60_000) return '刚刚'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时`
   const date = new Date(ts)
-  const month = date.getMonth() + 1
-  const day = date.getDate()
-  if (date.getFullYear() === new Date(now).getFullYear()) return `${month}月${day}日`
-  return `${date.getFullYear()}年${month}月${day}日`
+  const hours = String(date.getHours()).padStart(2, '0')
+  const minutes = String(date.getMinutes()).padStart(2, '0')
+  return `${hours}:${minutes}`
+}
+
+/** Leader row second line: execution node - runtime - model (placeholders when missing). */
+export function formatLeaderMetaLine(
+  leader: Pick<LeaderView, 'nodeLabel' | 'nodeId' | 'runtime' | 'model'> | undefined,
+  agent?: Agent,
+): string {
+  const node = (leader?.nodeLabel || agent?.nodeName || leader?.nodeId || '').trim() || '未分配'
+  const runtime = (leader?.runtime || agent?.runtime || '').trim() || '未指定'
+  const model = (leader?.model || agent?.model || '').trim() || 'runtime 默认'
+  return `${node} - ${runtime} - ${model}`
+}
+
+function subagentCountFor(room: Room, leaderId: string): number {
+  const ids = new Set<string>()
+  for (const member of room.members ?? []) {
+    const id = roomMemberId(member)
+    if (!id || id === leaderId || id === 'boss' || id === 'cos') continue
+    const role = roomMemberRole(member)
+    if (role === 'leader' || role === 'boss' || role === 'cos') continue
+    ids.add(id)
+  }
+  return ids.size
 }
 
 function resolveLeaderId(room: Room, leaders: LeaderView[]): string {
@@ -153,7 +179,6 @@ export function buildRoomListRows(
   agents: Agent[],
   options: RoomListRowOptions = {},
 ): RoomListRow[] {
-  const now = options.now ?? Date.now()
   const leaderById = new Map(leaders.map((leader) => [leader.id, leader]))
   const agentById = new Map(agents.map((agent) => [agent.id, agent]))
   const rows: RoomListRow[] = []
@@ -197,6 +222,9 @@ export function buildRoomListRows(
     const hasLatest = latest !== null && latest !== undefined
     const sortSeq = latest?.seq ?? -1
     const sortTimeMs = latest?.createdAt ? Date.parse(latest.createdAt) || 0 : 0
+    const subagentCount = kind === 'office' ? subagentCountFor(room, leaderId) : 0
+    const metaLine =
+      kind === 'office' ? `subagent ${subagentCount}` : formatLeaderMetaLine(leader, leaderAgent)
     rows.push({
       roomId: room.id,
       roomKind: kind,
@@ -204,8 +232,10 @@ export function buildRoomListRows(
       leaderName,
       name: kind === 'office' ? `${leaderName} 的 Office` : leaderName,
       latestMessage: latest,
-      timeLabel: formatRoomRelativeTime(latest?.createdAt, now),
+      timeLabel: formatRoomClockTime(latest?.createdAt),
       latestText: latestTextFor(kind, latest),
+      metaLine,
+      subagentCount,
       dotState: roomDotState(kind, agentByMember, leaderAgent, options.workingIds),
       archived,
       hasLatest,
