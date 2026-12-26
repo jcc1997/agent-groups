@@ -1,7 +1,7 @@
 # p0.yaml —— PRD 7.3 的 P0 happy flow（F1–F4），一个剧本四幕接着演。
 # 用当前真实工具与参数：
 #   F1 首次设置完成后 CoS 先开口；
-#   F2 Boss 聊需求 → 建项目、写白板（Markdown + mermaid）、发链接并打开白板 → 写 Playbook、建两个 issue；
+#   F2 Boss 聊需求 → 建项目、写白板（Markdown + mermaid）、发链接（Boss 点开看白板）→ 写 Playbook、建两个 issue；
 #   F3 Boss 说「开工」→ CoS 看机器、建 Leader 小周、派第一个 issue → 小周回理解、建 Niuma 阿牛、写 Frame；
 #   F4 CoS 说「动手吧」→ 小周建 task、写 Brief、@阿牛 → 阿牛 thread 里问一句 → 小周答 →
 #      阿牛发 Handback → 小周批 → 小周发 Final Rollup → CoS 批并派第二个 issue、告诉 Boss。
@@ -17,7 +17,7 @@ CoS:
   - - wait: 500ms
     - room_say: 明白了，你想让「记账本」在断网时也能记，联网后自动同步。我先确认一件事：断网时只能查看，还是也要能新增和修改？我建议也要能记，因为记账多半发生在外面，回来再同步就行。
 
-  # 第 3 段（F2）：Boss 回答了。建项目、写白板（Markdown + mermaid）、发链接并打开白板；
+  # 第 3 段（F2）：Boss 回答了。建项目、写白板（Markdown + mermaid）、发链接（Boss 点开看白板）；
   # 留 2s 给 Boss 看白板，然后写 Playbook、建两个 issue，说一声。
   - - project_create:
         name: 记账本
@@ -57,9 +57,6 @@ CoS:
               - 我先写了一版白板，你看看哪里不对。重要的两条在「待定」里，我都有建议。
               - type: link
                 url: "/projects/$项目.id/docs/prd.board.jsonl"
-    - page_router:
-        action: push
-        to: "/projects/$项目.id/docs/prd.board.jsonl"
     - wait: 2s
     - playbook_update:
         projectId: $项目.id
