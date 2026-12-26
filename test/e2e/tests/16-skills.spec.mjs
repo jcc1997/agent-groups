@@ -22,7 +22,7 @@ async function detailOf(hub, agentId) {
   return res.body.data;
 }
 
-test('S1 skill repository CRUD, independent leader/niuma selections, hot reload', async () => {
+test('S1 skill repository CRUD, independent leader/niuma selections, next Start refresh', async () => {
   const hub = hubState();
   // Creates the base instance if this spec is run alone (CoS defaults matter below).
   await ensureOnboardingCompleted(hub);
@@ -186,7 +186,8 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   let niuma = await detailOf(hub, niumaId);
   expect(skillsOf(niuma)).toEqual(['advance-issue', 'do-task']);
 
-  // worker_config applies a new skill set and reports/executes the reload.
+  // worker_config applies the new skill set. 8-T3: no in-place hot reload or
+  // Stop→Start; the new selection takes effect on the next delivery / fresh Start.
   const updated = await mcpTool(hub, leaderA.token, 'worker_config', {
     agentId: niumaId,
     skills: ['chat-requirements', 'review-frame'],
@@ -195,10 +196,14 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
     .poll(async () => skillsOf(await detailOf(hub, niumaId)).join(','), { timeout: 15_000 })
     .toBe('chat-requirements,review-frame');
   expect(updated).toBeTruthy();
+  expect(updated.hotReloaded).toBeFalsy();
 
-  // Prompt artifacts are refreshed from the new selection (skills.json + system.md).
-  // M6.3: agents execute on the auto-started local Node, so runtime prompt
-  // artifacts live in the local Node data dir (<hubDataDir>-node/agents/<id>).
+  // Prompt artifacts are rebuilt from the saved selection on the next
+  // Start/Restart (skills.json + system.md). M6.3: agents execute on the
+  // auto-started local Node, so runtime prompt artifacts live in the local
+  // Node data dir (<hubDataDir>-node/agents/<id>).
+  const restarted = await apiFetch(hub, `/api/v1/agents/${niumaId}/restart`, { method: 'POST' });
+  expect(restarted.status).toBe(200);
   const promptDir = path.join(hub.nodeDataDir || `${hub.dataDir}-node`, 'agents', niumaId, 'prompt');
   await expect
     .poll(() => {
@@ -227,7 +232,7 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
     .toBe('chat-requirements');
 });
 
-test('S1-UI skills repo editor on /settings/skills and leader skill selection on /leaders/:id/config', async ({ page }) => {
+test('S1-UI skills repo editor on /settings/skills and leader skill selection on /agents/:id', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E2E Skills UI') });
   const slug = uid('e2e-ui-skill');
@@ -329,10 +334,10 @@ test('S1-UI skills repo editor on /settings/skills and leader skill selection on
   expect(renamed.status).toBe(200);
   expect(renamed.body.data.skill.id).toBe(renamedSlug);
 
-  // Leader config (new route `/leaders/:id/config`): boss toggles this
-  // leader's skill set from the shared repo.
+  // Leader config (route `/agents/:id`): boss toggles this leader's skill set
+  // from the shared repo.
   const before = skillsOf(await detailOf(hub, leader.agentId));
-  await page.goto(`${hub.baseURL}/leaders/${leader.agentId}/config`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${hub.baseURL}/agents/${leader.agentId}`, { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('leader-config-panel')).toBeVisible({ timeout: 20_000 });
   await page.getByTestId('config-tab-skills').click();
 
