@@ -1,0 +1,113 @@
+# p1-f12-redirect.yaml —— PRD 7.3 P1 F12：Boss 在聊天里改方向。
+#
+# 准备（CoS 第 1 段，kickoff）：建项目「记账本」、Leader 小周、issue「断网也能记账」
+# 并派给小周；随后 CoS 长时间 wait 模拟「正在干活」。
+# 小周第 1 段：写第一版 Frame，然后长时间 wait 模拟「正在干活」。
+# Boss（测试）在 issue 页打开 CoS Chat 说「这个先别做了」（带页面 URL）：
+#   Boss 的话在 CoS 当前这一轮就送到（Hub 按 steer 投递，CoS 第 2 段 wake 带原文和
+#   当时在看的 URL）。
+# CoS 第 2 段：对正在干活的小周带 interrupt 说停下（小周当前这一轮收到 steer）。
+# 小周第 2 段：改 Frame（第二版）并回报。
+# CoS 第 3 段：看过改好的 Frame，让小周继续，并告诉 Boss。
+#
+# 写法见 README.md。
+
+CoS:
+  # 第 1 段（kickoff）：把项目、Leader、issue 准备好并派给小周，然后「正在干活」。
+  - - project_create:
+        name: 记账本
+        description: 断网也能记账、联网后自动同步的记账本
+      save: 项目
+    - node_list: {}
+      save: 机器
+    - agent_create:
+        role: leader
+        name: 小周
+        runtime: fake
+        projectId: $项目.id
+        nodeId: $机器.nodes.0.id
+      save: 小周
+    - agent_start: { agentId: $小周.agent.id }
+    - issue_create:
+        projectId: $项目.id
+        title: 断网也能记账
+        goal: |-
+          背景：用户在外面记账时经常没有网络，现在断网就无法新增账目。
+          想要的结果：断网时也能记三笔账，重启后三笔都在；断网时有清楚的离线提示。
+      save: 议题
+    - issue_update:
+        issueId: $议题.id
+        ownerAgentId: $小周.agent.id
+        status: open
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 小周，先做这个 issue「断网也能记账」（编号 $议题.id）。先写 Frame，写好了叫我。
+              - type: link
+                url: "/projects/$项目.id/issues/$议题.id"
+    - wait: 15s
+
+  # 第 2 段：CoS 正在干活时 Boss 在 issue 页说「这个先别做了」。
+  # Boss 的话在当前这一轮送到，wake 文本带 Boss 当时在看的 issue 页 URL。
+  - - room_say:
+        roomId: $小周.roomId
+        interrupt: true
+        messages:
+          - kind: text
+            content:
+              - 停下。Boss 说「这个先别做了」，方向变了：先停下当前手上的事，按新方向改 Frame。
+              - type: link
+                url: "/projects/$项目.id/issues/$议题.id"
+
+  # 第 3 段：小周按「停下」改了 Frame 并回报；CoS 看过，让小周继续并告诉 Boss。
+  - - room_read: { roomId: $小周.roomId }
+    - issue_read: { issueId: $议题.id }
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 看到了，Frame 已经按新方向改好。就按这个继续。
+    - room_say: 收到。我已经让小周停下，他按新方向改了 Frame，我看过没问题，让他继续了。
+
+小周:
+  # 第 1 段：收到派活。写第一版 Frame，然后长时间 wait 模拟正在干活。
+  # 中间的等待结束后用 no_reply 收住，避免 Hub 因没说话发提醒。
+  - - issue_read: { issueId: $议题.id }
+    - issue_update:
+        issueId: $议题.id
+        frame: |-
+          # Frame：断网也能记账
+
+          ## 怎样算完成
+          1. 飞行模式下记三笔账，重启后三笔都在。证明：操作截图和重启前后对比。
+          2. 断网时有明确的离线提示，不弹报错。证明：页面截图。
+
+          ## 动哪里，不动哪里
+          - 动记账页和本地存储；账号与登录不动。
+          - 报表这次不动。
+    - wait: 20s
+    - no_reply: { reason: 正在按第一版 Frame 干活，等 CoS 回复 }
+
+  # 第 2 段：CoS 带 interrupt 说「停下」。小周改 Frame 并回报。
+  - - issue_update:
+        issueId: $议题.id
+        frame: |-
+          # Frame：断网也能记账（已按 Boss 新方向修改）
+
+          ## 怎样算完成
+          1. Boss 说这个先别做了：断网记账暂停，改为先把现有账目导出为 CSV。证明：导出文件内容对比。
+          2. 导出完成后给出导出条数，不丢账、不重复。证明：测试断言。
+
+          ## 动哪里，不动哪里
+          - 动现有账目读取和 CSV 导出；断网同步这次先不动。
+    - room_say:
+        roomId: $小周.roomId
+        messages:
+          - kind: text
+            content:
+              - 收到，停下了。Boss 说这个先别做了，我按新方向改了 Frame：先暂停断网记账，改成导出 CSV。
+              - type: link
+                url: "/projects/$项目.id/issues/$议题.id#frame"
