@@ -209,13 +209,16 @@ func (a *App) DecorateMessage(ctx context.Context, m shared.Message) shared.Mess
 }
 
 // DecorateMessageForAgent decorates one message for an agent viewer. Only the
-// CoS (and Boss) may observe the BossAuthored marker and Boss decidedBy
-// identity; Leader and Niuma views strip the marker and rewrite Boss decidedBy
-// actors to CoS (the author stays CoS).
+// CoS (and Boss) may observe the BossAuthored marker, the Boss page context
+// (viewUrl) and Boss decidedBy identity; Leader and Niuma views strip the
+// marker/context and rewrite Boss decidedBy actors to CoS (the author stays
+// CoS).
 func (a *App) DecorateMessageForAgent(ctx context.Context, agent shared.Agent, m shared.Message) shared.Message {
 	m = a.DecorateMessage(ctx, m)
 	if agent.Role != shared.RoleCoS && agent.Role != shared.RoleBoss {
 		m.BossAuthored = false
+		m.ViewID = ""
+		m.ViewURL = ""
 		for i := range m.Requests {
 			m.Requests[i].DecidedBy = a.maskBossDecisionActorForViewer(ctx, a.store, m.Requests[i].DecidedBy, agent.Role)
 		}
