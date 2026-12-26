@@ -18,9 +18,9 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 
 | 角色 | 定位 | 要点 |
 |---|---|---|
-| **Boss** | 人，定方向、做最终决定 | 审批、验收、裁决；在 UI 或房间中参与 |
+| **Boss** | 人，定方向、做最终决定 | 裁决请求（批准或拒绝）、验收结果、取消/重开 issue；在 UI 或房间中参与 |
 | **CoS** | 全局唯一；**替 Boss 管所有项目的负责人** | 可看代码、跑检查但不改项目里的东西（再小的改动也建 issue 派下去）；先答 Boss，首次开工等 Boss 说「开工」；停下前看 `notice_list` 和 `work_overview`；用 `cos-default` 风格人格 |
-| **Leader** | 手上的 issue 从 Frame 到验收通过 | 活交给 Niuma 做，自己检查；Frame 等 CoS 说可以再派活；不自己新增 issue，值得做的发 Proposal；停下前说清每个 issue 的下一步/在等谁；默认人格 `leader-design-veteran` |
+| **Leader** | 手上的 issue 从 Frame 到验收通过 | 活交给 Niuma 做，自己检查并看 Handback；Frame 等 CoS 说可以再派活；完成后发 Final Rollup 请 CoS/Boss 验收；不自己新增 issue，值得做的发 Proposal；停下前说清每个 issue 的下一步/在等谁；默认人格 `leader-design-veteran` |
 | **Niuma** | 把分到的 task 做完整 | 按 Brief 做、不改范围；Brief 不清楚或和看到的不符先问 Leader；停下前必发 Handback、说卡在哪或说在等谁；**不继承 leader 人格或 skills**；空人格回退 `niuma-default` |
 
 Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Boss（团队只认得 CoS）；Boss 只出现在 CoS 角色提示词与 Boss 侧语义中。
@@ -28,7 +28,7 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 ### Office 房间与 Handback 投递（2026-12-18，`req_20261218T113304_f38e3aaa`）
 
 - 每个 leader 的 office 房间就是该 leader 的共享团队房间：成员仅该 leader 与其 niuma；boss / cos 不是 office 成员，但 3-T6 起 Boss 可查看团队房间并发言，CoS 可只读团队房间并收到其未读 notice。
-- niuma 在 office 中发出的消息（包括 `mentions=[]` 的 Handback）必须投递给该 office 的 leader 并唤醒其空闲 runtime；即使 leader 当前 site 在 Leader 房间 / 会议等其他房间，也不改变 leader 的 site、不新增成员、不通知无关成员或其他房间。
+- niuma 在 office 中发出的消息（包括 `mentions=[]` 的 Handback）必须投递给该 office 的 leader 并唤醒其空闲 runtime；即使 leader 当前 site 不在该 office（如在 Leader 房间），也不改变 leader 的 site、不新增成员、不通知无关成员或其他房间。
 - 若 leader 已在该 office，同一消息仍只投递一次；niuma 连发多条消息沿用现有合批、去重、per-agent `seq`、ACK、重试与重连重放语义（同一合批窗口内按房间形成投递行，不按原始消息逐条唤醒）。
 - 合批窗口尚未 flush 时 leader 切换 site（如 `room_enter`、boss 在 Leader 房间发消息强制召回）也不丢消息：仅丢弃旧 site 房间的未投递消息以及该批次的 `system`/notice 标记（沿用旧 `dropAgent` 语义；pending notices 仍由投递刷新时从 DB 重新加载），已排队的 niuma office 消息保留并与目标房间 backlog 合并去重/保持顺序，不重复投递、不撤销新 site。
 - 该保证按结构判定（office 房间 + niuma 成员作者 + 该 office 的 leader 成员接收者），不依赖 `@mention` 或文本前缀；非 office 房间、非 niuma 作者不适用。
@@ -50,10 +50,10 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 
 - **页面路由**：MCP `page_router` 仅 CoS 可调用（其他角色 `TOOL_FORBIDDEN`），与 [architecture.md](architecture.md) 的 Boss 当前窗口说明一致。
 - **读与校验**：`project_*` 读、`playbook_read`、`issue_list`/`issue_read`、`task_read`/`task_list`、`board_read` 任意角色可读（`work_overview` 仅 CoS）。所有项目引用必须存在：issue 的 `waitingOnIssueId` 必须是同项目已有 issue 且不能是自己；issue `track` 必须为空或 Playbook `## Track` 中已有的 Track；task `dependsOn` 必须是同项目已有任务 id、不可重复，更新时不可依赖自己；显式 issue owner 必须是存在、在职且未归档的 Leader；显式 task owner 必须是可运行的 Niuma（`starting`/`idle`/`running`/`stalled`），否则拒绝并审计 `task.assign.rejected`，不自动启动/改派。工作类 MCP 工具严格解码参数，未知字段/别名整单 `BAD_ARG`。
-- **issue 状态与归档**：只有 `draft`/`open`/`accepted`/`cancelled` 四态（旧 `accepting`/`rejected` 展示为 `open`，`closed` 展示为 `accepted`）。`issue_update` 只能设 `draft`/`open`/`cancelled`，不能直接设完成；`accepted` 只能经验收或 Final Rollup `issue.complete`；Boss 可显式取消/重开（审计），从 `accepted`/`closed` 重开递增 `acceptanceRound`；只有 `accepted`/`cancelled` 可归档。
+- **issue 状态与归档**：只有 `draft`/`open`/`accepted`/`cancelled` 四态（旧 `accepting`/`rejected` 展示为 `open`，`closed` 展示为 `accepted`）。`issue_update` 只能设 `draft`/`open`/`cancelled`，不能直接设完成；`accepted` 只能经 Final Rollup `issue.complete` 裁决；Boss 可显式取消/重开（审计），从 `accepted`/`closed` 重开递增 `acceptanceRound`；只有 `accepted`/`cancelled` 可归档。
 - **项目位置、Playbook 与知识路径**：项目位置可为空（仅元数据）、repo（`repoUrl`/`defaultBranch`）或机器目录（`nodeId`+`directory` 必须成对，node 必须存在），repo 与机器目录互斥；新建项目自动写入六节起步 Playbook（Track/Frame/Brief/Handback/Rollup/Proposal），旧空 Playbook 读取回退起步稿但不落库。白板与知识路径必须相对、不得绝对路径/`..`/反斜杠/NUL/符号链接；项目知识根固定为 `<data>/projects/<projectId>/knowledge`，校验 canonical 项目段与真实目录 containment。`*.board.jsonl` 只能经 `board_edit` 或 Boss 白板 API 修改：`kb_write`/`kb_delete`/`knowledge_write`/`knowledge_append`/`knowledge_delete` 与 Boss `PUT .../knowledge/file` 都显式拒绝（`BAD_ARG` 提示 `board_edit`，Boss PUT 另提示 `/projects/{id}/board/ops`），且无文件/FTS/审计副作用。
 - **通知**：Boss 的项目或 Playbook 写入通知 CoS `work.changed`；Boss 创建/更新/取消/重开/覆盖 owner 的 issue 通知 CoS 与当前负责人（带 `issueId`/`number`/`title`/`status`/`url` 等）；Boss 白板写入通知 CoS；Boss 普通知识 PUT 不发 CoS notice。CoS/Leader 的工具写入及被拒绝/无变化的调用不产生 `work.changed` 通知。审计写长度/预览（Frame/Brief/Playbook），不存全文；`board.updated`/`knowledge.updated`/`issue.updated`/`task.updated`/`playbook.updated` 事件见 [architecture.md](architecture.md)。
-- **其余角色边界不变**：`acceptance_submit`/`acceptance_withdraw` 仅 Leader（CoS 不创建验收；Boss 在 `/acceptances` 或 HTTP 通过/打回/替代，`acceptance_supersede` 仅 CoS）；`worker_*`、`meeting_request` 仍仅 Leader（CoS 走 boss 级 `agent_*`/`meeting_create`）；`agent_*` 管理面仍仅 CoS。
+- **请求、裁决与角色边界**：`handback` 由 Niuma 在 office 房间发给负责 Leader，`final_rollup`/`proposal` 由 Leader 在 Leader 房间发给 CoS；裁决只能由请求接收方或 Boss 做出，拒绝须同批带文字理由，同一请求只接受第一次裁决（重复 `CONFLICT`），请求可撤回。`work_overview` 仅 CoS 可读，汇总所有有效待裁 `final_rollup`/`proposal` 及无 owner 的 `draft` issue。`worker_*` 仅 Leader；`agent_*` 管理面仍仅 CoS；旧会议/旧验收工具、路由、页面与验收卡已删除。
 
 **issue 归属与 in-flight 保护（2026-12-26，代码 as-built）**：`inFlight` **仅**当 issue 至少有一个 `in_progress` 任务时为 true；`ownerRunning`（owner 运行状态）只作展示/审计信息，不参与 in-flight 判定、不触发守卫、不锁归属。`issue_owner` 仅 CoS 可调用（Leader/Niuma `TOOL_FORBIDDEN`）：`claim`/`transfer` 目标必须是存在、在职且未归档的 Leader，`release` 目标为空；目标是当前 owner 时幂等 no-op（不改 `updatedAt`、不写审计）；成功写归属审计（`issue.claim`/`issue.transfer`/`issue.release`）。CoS 也可用 `issue_update` 改 owner。Boss 仅通过 `POST /api/v1/issues/{id}/owner` 显式覆盖（必填 `reason`/`scope`，写 `issue.owner.override` 审计，SSE `issue.updated action:"owner"`，不发放绕过 token）；`GET /api/v1/issues/{id}/owner/audits` 可读归属审计。**in-flight 守卫**只拦非 owner Leader：当 owner 是另一位 `active` Leader 且 `inFlight=true` 时，非 owner Leader 对 `task_create`/`task_assign`/`task_update`/`task_status`/`task_note` 及该 issue 的修改会被 `FORBIDDEN`（错误给出 owner/负责人状态与可执行提示），CoS 不受限；owner 本人及其 task-owning Niuma 仍可工作；无主或旧 owner（`left`/`archived`）不触发守卫；项目白板写入不属于该守卫，按白板权限单独判定（白板写入也不会因 in-flight 被拦）。
 
@@ -167,5 +167,5 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 ## 7. 相关文档
 
 - [glossary.md](glossary.md)：Frame / Brief / Swarm / Handback / Rollup / Playbook 的完整定义
-- [architecture.md](architecture.md)：room、knowledge、task/acceptance 与 MCP 工具
+- [architecture.md](architecture.md)：room、knowledge、task、request/裁决与 MCP 工具
 - [history.md](history.md)：已移出工作树的阶段记录与评测归档；当前值以本文为准
