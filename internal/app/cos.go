@@ -25,8 +25,10 @@ const (
 	DefaultCoSName = "Old Humpy"
 )
 
-// DefaultCoSSkills is the default skill selection for a new cos.
-var DefaultCoSSkills = []string{"managing-up"}
+// DefaultCoSSkills is the default skill selection for a new cos. It mirrors
+// the domain role default list (five CoS skills) for compatibility with
+// callers that referenced this app-level export.
+var DefaultCoSSkills = agents.CopyDefaultSkillIDs(agents.DefaultCoSSkillIDs)
 
 // CreateCoSInput is the POST /api/v1/cos body (M7 W3/W4).
 type CreateCoSInput struct {

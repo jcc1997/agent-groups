@@ -79,8 +79,9 @@ func TestCoSHTTPNotFoundAuthAndCreate(t *testing.T) {
 	if bossRoomID == "" || data["currentRoomId"] != bossRoomID {
 		t.Fatalf("POST /cos roomId/currentRoomId = %v/%v", data["roomId"], data["currentRoomId"])
 	}
-	if skills, ok := data["skills"].([]any); !ok || len(skills) != 1 || skills[0] != "managing-up" {
-		t.Fatalf("POST /cos skills = %v, want [managing-up]", data["skills"])
+	if skills, ok := data["skills"].([]any); !ok || len(skills) != 5 ||
+		strings.Join([]string{skills[0].(string), skills[1].(string), skills[2].(string), skills[3].(string), skills[4].(string)}, ",") != "chat-requirements,kickoff-project,review-frame,show-boss-page,talk-to-leaders" {
+		t.Fatalf("POST /cos skills = %v, want five CoS defaults", data["skills"])
 	}
 	if data["config"] == nil || data["effectiveConfig"] == nil {
 		t.Fatalf("POST /cos missing config projections: %v", data)

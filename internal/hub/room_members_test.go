@@ -143,7 +143,7 @@ func TestMcpRoomMembersWhoamiAndPromptV10(t *testing.T) {
 		t.Fatalf("read calls mutated state: audits %d→%d members %d→%d", auditsBefore, auditsAfter, membersBefore, membersAfter)
 	}
 
-	// Prompt preview v7: fixed workflow + prompt-mode folded skills.
+	// Prompt preview v10: fixed common/role prompt + default Leader skills folded.
 	status, body := env.do(http.MethodGet, "/api/v1/agents/"+leaderID+"/prompt-preview", env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("leader prompt-preview status=%d body=%v", status, body)
@@ -159,15 +159,19 @@ func TestMcpRoomMembersWhoamiAndPromptV10(t *testing.T) {
 		"task-by-task status",
 		"你对手上的 issue 负责",
 		"Frame 要等 CoS 说可以再派活",
-		"`room_members`", // pre-8-T2 skill content still folded
-		"`issue_owner`",
+		"### 写 Frame",
+		"先写怎样算完成",
+		"### 推进 issue",
+		"坏了会影响别人的",
+		"### 带 Niuma",
+		"一个 task 一份 Brief",
 	} {
 		if !strings.Contains(previewText, want) {
 			t.Fatalf("leader prompt-preview missing %q", want)
 		}
 	}
 
-	// Meanwhile the cos gets the same fixed workflow + managing-up.
+	// Meanwhile the cos gets the same fixed common/role prompt + five CoS skills.
 	status, body = env.do(http.MethodPost, "/api/v1/cos", env.boss, map[string]any{
 		"runtime": "fake", "name": "Old Humpy V7",
 	})
@@ -206,6 +210,11 @@ func TestMcpRoomMembersWhoamiAndPromptV10(t *testing.T) {
 		"看一遍 `notice_list` 和 `work_overview`",
 		"给 Boss 的话先说结论",
 		"别人只看得到你在 `room_say` 里说的话",
+		"### 聊需求",
+		"### 立项开工",
+		"### 和 Leader 沟通",
+		"### 看 Frame 和验收",
+		"### 带 Boss 看页面",
 	} {
 		if !strings.Contains(secText, want) {
 			t.Fatalf("cos prompt-preview missing %q", want)

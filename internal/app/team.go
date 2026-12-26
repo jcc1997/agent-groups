@@ -137,7 +137,13 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 			return shared.WorkerCreated{}, vErr
 		}
 	}
-	normalizedSkills, serr := a.validateSkillSelection(ctx, niumaCfg.Skills)
+	// New niuma default to the single niuma skill; skills never inherit from
+	// the leader (DefaultNiumaConfig keeps the leader's skills out).
+	skillIDs := niumaCfg.Skills
+	if len(skillIDs) == 0 {
+		skillIDs = agents.CopyDefaultSkillIDs(agents.DefaultNiumaSkillIDs)
+	}
+	normalizedSkills, serr := a.validateSkillSelection(ctx, skillIDs)
 	if serr != nil {
 		return shared.WorkerCreated{}, serr
 	}

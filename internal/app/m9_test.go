@@ -513,7 +513,7 @@ func TestM9PromptPreviewLayersAndMeta(t *testing.T) {
 
 	// Prompt-mode runtime (non-DSH): skills are folded after persona.
 	leader, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
-		Name: "Preview Prompt Leader", Runtime: shared.RuntimeFake, Prompt: "PREVIEW-PERSONA", Skills: []string{"platform-model"},
+		Name: "Preview Prompt Leader", Runtime: shared.RuntimeFake, Prompt: "PREVIEW-PERSONA", Skills: []string{"chat-requirements"},
 	})
 	if err != nil {
 		t.Fatalf("create leader: %v", err)
@@ -534,7 +534,7 @@ func TestM9PromptPreviewLayersAndMeta(t *testing.T) {
 		preview.PersonaSource != "custom" || preview.PersonaTemplateID != "" || preview.SkillMode != "prompt" {
 		t.Fatalf("preview header = %+v", preview)
 	}
-	if len(preview.SkillIDs) != 1 || preview.SkillIDs[0] != "platform-model" {
+	if len(preview.SkillIDs) != 1 || preview.SkillIDs[0] != "chat-requirements" {
 		t.Fatalf("preview skillIds = %v", preview.SkillIDs)
 	}
 	wantKeys := []string{"commonPrompt", "rolePrompt", "persona", "skills", "hardRules"}
@@ -557,7 +557,7 @@ func TestM9PromptPreviewLayersAndMeta(t *testing.T) {
 	}
 	if !preview.Layers[3].Included || preview.Layers[3].Source != "prompt" ||
 		!strings.Contains(preview.Layers[3].Text, "Skills（建议性最佳实践，不是硬规则）：") ||
-		!strings.Contains(preview.Layers[3].Text, "### 平台模型") {
+		!strings.Contains(preview.Layers[3].Text, "### 聊需求") {
 		t.Fatalf("skills layer = %+v", preview.Layers[3])
 	}
 	if preview.Layers[4].Text != agents.HardRules() || preview.Layers[4].Source != "fixed" {
@@ -575,7 +575,7 @@ func TestM9PromptPreviewLayersAndMeta(t *testing.T) {
 
 	// DSH native-skill runtime: skills are NOT folded; layer included=false.
 	dshLeader, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
-		Name: "Preview Native Leader", Runtime: shared.RuntimeDSH, Prompt: "DSH-PERSONA", Skills: []string{"platform-model"},
+		Name: "Preview Native Leader", Runtime: shared.RuntimeDSH, Prompt: "DSH-PERSONA", Skills: []string{"chat-requirements"},
 	})
 	if err != nil {
 		t.Fatalf("create dsh leader: %v", err)
@@ -587,10 +587,10 @@ func TestM9PromptPreviewLayersAndMeta(t *testing.T) {
 	if npreview.SkillMode != "native" || npreview.Layers[3].Source != "native" || npreview.Layers[3].Included || npreview.Layers[3].Text != "" {
 		t.Fatalf("native skills layer = %+v skillMode=%q", npreview.Layers[3], npreview.SkillMode)
 	}
-	if strings.Contains(npreview.Text, "### 平台模型") || strings.Contains(npreview.Text, "Skills（建议性") {
+	if strings.Contains(npreview.Text, "### 聊需求") || strings.Contains(npreview.Text, "Skills（建议性") {
 		t.Fatalf("native preview text folded skills:\n%s", npreview.Text)
 	}
-	if len(npreview.SkillIDs) != 1 || npreview.SkillIDs[0] != "platform-model" {
+	if len(npreview.SkillIDs) != 1 || npreview.SkillIDs[0] != "chat-requirements" {
 		t.Fatalf("native skillIds = %v", npreview.SkillIDs)
 	}
 	agD, _, _ := env.store.GetAgent(ctx, dshLeader.Agent.ID)

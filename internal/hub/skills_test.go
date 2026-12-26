@@ -16,8 +16,8 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 		t.Fatalf("list skills = %d %v", status, body)
 	}
 	seeded := body["data"].(map[string]any)["skills"].([]any)
-	if len(seeded) != 7 {
-		t.Fatalf("seeded skills = %d, want 7 (M10 builtin list)", len(seeded))
+	if len(seeded) != 9 {
+		t.Fatalf("seeded skills = %d, want 9 (prompt-v10 builtin list)", len(seeded))
 	}
 
 	// Boss CRUD.
@@ -80,8 +80,8 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 	}
 	detail := body["data"].(map[string]any)
 	eff := detail["effectiveConfig"].(map[string]any)
-	if len(eff["skills"].([]any)) != 6 {
-		t.Fatalf("leader default effective skills = %v", eff["skills"])
+	if len(eff["skills"].([]any)) != 3 {
+		t.Fatalf("leader default effective skills = %v, want 3 Leader defaults", eff["skills"])
 	}
 	if status, _ := env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{
 		"name": "坏选择", "runtime": "fake", "skills": []string{"does-not-exist"},
@@ -91,7 +91,7 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 
 	// Niuma skills: worker create + PATCH config hot reload.
 	status, body = env.do(http.MethodPost, "/api/v1/leaders/"+leaderID+"/workers", env.boss, map[string]any{
-		"name": "开发", "runtime": "fake", "skills": []string{"task-execution"},
+		"name": "开发", "runtime": "fake", "skills": []string{"do-task"},
 	})
 	if status != http.StatusOK {
 		t.Fatalf("create worker = %d %v", status, body)
@@ -99,7 +99,7 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 	worker := body["data"].(map[string]any)["agent"].(map[string]any)
 	niumaID := worker["id"].(string)
 	status, body = env.do(http.MethodPatch, "/api/v1/agents/"+niumaID+"/config", env.boss, map[string]any{
-		"skills": []string{"review-practice"},
+		"skills": []string{"advance-issue"},
 	})
 	if status != http.StatusOK {
 		t.Fatalf("patch niuma skills = %d %v", status, body)
@@ -110,7 +110,7 @@ func TestSkillsRepositoryHTTPAndAgentConfig(t *testing.T) {
 	}
 	// Leaders are not hot reloaded.
 	status, body = env.do(http.MethodPatch, "/api/v1/agents/"+leaderID+"/config", env.boss, map[string]any{
-		"skills": []string{"task-framing"},
+		"skills": []string{"write-frame"},
 	})
 	if status != http.StatusOK || body["data"].(map[string]any)["hotReloaded"] == true {
 		t.Fatalf("leader patch hotReloaded = %d %v", status, body)

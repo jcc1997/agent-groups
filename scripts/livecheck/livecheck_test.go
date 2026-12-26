@@ -198,11 +198,11 @@ func TestCheckAgainstFakeHub(t *testing.T) {
 	}
 
 	// Skill body drift → exit 1.
-	h.setSkillBody("platform-model", "stale body")
+	h.setSkillBody("chat-requirements", "stale body")
 	if code := runCheck(args); code != 1 {
 		t.Fatalf("skill drift check code = %d, want 1", code)
 	}
-	h.setSkillBody("platform-model", h.skills["platform-model"].Body) // restore below from repo
+	h.setSkillBody("chat-requirements", h.skills["chat-requirements"].Body) // restore below from repo
 	rs, _ := loadRepoSkills(root)
 	for _, r := range rs {
 		h.setSkillBody(r.ID, r.Body)
@@ -247,8 +247,8 @@ func TestSyncSkillsDryRunApplyAndVerify(t *testing.T) {
 	}
 
 	// Introduce two drifts.
-	h.setSkillBody("platform-model", "stale platform body")
-	h.setSkillBody("task-framing", "stale framing body")
+	h.setSkillBody("chat-requirements", "stale platform body")
+	h.setSkillBody("write-frame", "stale framing body")
 
 	// default is dry-run: exit 0, no write.
 	if code := runSyncSkills(args); code != 0 {

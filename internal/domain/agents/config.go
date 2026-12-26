@@ -12,19 +12,37 @@ import (
 //go:embed skills/*.md
 var skillsFS embed.FS
 
-// BuiltinSkills lists the M10 built-in skill ids (boss-confirmed list, 2026-12-17;
-// M10 adds `project-playbook`; `issue-design` retired in favour of
-// `task-framing`), in the fixed order used by the UI/config. `boss-alignment`,
-// `team-roles`, `cos-duty`, `git-workflow` and `issue-design` are
-// retired (their platform rows are cleaned up by the sqlite seed).
+// BuiltinSkills lists the prompt-v10 built-in skill ids in the fixed UI order:
+// CoS 5 → Leader 3 → Niuma 1. The pre-prompt-v10 builtins and earlier retired
+// ids are no longer embedded; their platform rows are cleaned up by the sqlite
+// seed.
 var BuiltinSkills = []string{
-	"platform-model",
-	"managing-up",
-	"team-delivery",
-	"task-execution",
-	"task-framing",
-	"project-playbook",
-	"review-practice",
+	"chat-requirements",
+	"kickoff-project",
+	"talk-to-leaders",
+	"review-frame",
+	"show-boss-page",
+	"write-frame",
+	"advance-issue",
+	"lead-niuma",
+	"do-task",
+}
+
+// Role default skill selections for newly created agents (prompt-v10). They
+// are the single source for the role defaults: new CoS gets the five CoS
+// skills, new Leader the three Leader skills, new Niuma the one Niuma skill.
+// The persisted skills.defaultSelected flags are seeded from
+// DefaultLeaderSkillIDs and remain the boss-tunable default for new Leaders.
+var (
+	DefaultCoSSkillIDs    = []string{"chat-requirements", "kickoff-project", "talk-to-leaders", "review-frame", "show-boss-page"}
+	DefaultLeaderSkillIDs = []string{"write-frame", "advance-issue", "lead-niuma"}
+	DefaultNiumaSkillIDs  = []string{"do-task"}
+)
+
+// CopyDefaultSkillIDs returns a copy of a role default skill list so callers
+// cannot mutate the shared definition.
+func CopyDefaultSkillIDs(ids []string) []string {
+	return append([]string{}, ids...)
 }
 
 // Skill is one resolved skill (id/title/content).

@@ -214,33 +214,33 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 
-	// leader-live: selected managing-up (explicit config); idle.
+	// leader-live: selected talk-to-leaders (explicit config); idle.
 	leaderLive, _, _ := env.createLeader("平台发布负责人")
-	if _, err := env.app.UpdateAgentConfig(ctx, leaderLive, []byte(`{"skills":["managing-up"]}`)); err != nil {
-		t.Fatalf("assign managing-up to leader: %v", err)
+	if _, err := env.app.UpdateAgentConfig(ctx, leaderLive, []byte(`{"skills":["talk-to-leaders"]}`)); err != nil {
+		t.Fatalf("assign talk-to-leaders to leader: %v", err)
 	}
 	startAgentForTest(t, env, leaderLive)
 
-	// leader-other: does not select managing-up; must stay untouched.
+	// leader-other: does not select talk-to-leaders; must stay untouched.
 	leaderOther, _, _ := env.createLeader("未选技能负责人")
-	if _, err := env.app.UpdateAgentConfig(ctx, leaderOther, []byte(`{"skills":["review-practice"]}`)); err != nil {
-		t.Fatalf("assign review-practice to leader-other: %v", err)
+	if _, err := env.app.UpdateAgentConfig(ctx, leaderOther, []byte(`{"skills":["advance-issue"]}`)); err != nil {
+		t.Fatalf("assign advance-issue to leader-other: %v", err)
 	}
 	startAgentForTest(t, env, leaderOther)
 
-	// cos: seeded config selects managing-up by default; idle.
+	// cos: seeded config selects talk-to-leaders by default; idle.
 	secID, _ := env.seedCoS()
 	startAgentForTest(t, env, secID)
 
-	// niuma-selected: explicit managing-up; idle.
-	niumaSelected, _, _ := env.spawnWorker(leaderLive, map[string]any{"name": "开发一", "skills": []string{"managing-up"}})
-	// niuma-other: does not select managing-up; must stay untouched.
-	niumaOther, _, _ := env.spawnWorker(leaderLive, map[string]any{"name": "开发二", "skills": []string{"review-practice"}})
+	// niuma-selected: explicit talk-to-leaders; idle.
+	niumaSelected, _, _ := env.spawnWorker(leaderLive, map[string]any{"name": "开发一", "skills": []string{"talk-to-leaders"}})
+	// niuma-other: does not select talk-to-leaders; must stay untouched.
+	niumaOther, _, _ := env.spawnWorker(leaderLive, map[string]any{"name": "开发二", "skills": []string{"advance-issue"}})
 
-	// codex leader: prompt-folded skills mode (non-DSH), explicit managing-up.
+	// codex leader: prompt-folded skills mode (non-DSH), explicit talk-to-leaders.
 	codexRes, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{
 		Name: "Codex 负责人", Runtime: shared.RuntimeCodex, Model: "codex-model",
-		Provider: "codex-provider", Skills: []string{"managing-up"},
+		Provider: "codex-provider", Skills: []string{"talk-to-leaders"},
 	})
 	if err != nil {
 		t.Fatalf("create codex leader: %v", err)
@@ -268,21 +268,21 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 		rawBefore[id] = rawAgentConfigForTest(t, env, id)
 		spawnBefore[id] = spawnCountForTest(env, id)
 	}
-	beforeOld, err := env.app.GetSkillRepo(ctx, "managing-up")
+	beforeOld, err := env.app.GetSkillRepo(ctx, "talk-to-leaders")
 	if err != nil {
-		t.Fatalf("read managing-up before update: %v", err)
+		t.Fatalf("read talk-to-leaders before update: %v", err)
 	}
 
-	newName := "与 boss 沟通 v2"
+	newName := "和 Leader 沟通 v2"
 	newDesc := "新版沟通描述"
-	newBody := "# 与 boss 沟通 v2\n\nNEW-MANAGING-UP-BODY-MARKER\n\n- 先复述再开工\n"
-	updated, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "managing-up", SkillPatchInput{
+	newBody := "# 和 Leader 沟通 v2\n\nNEW-MANAGING-UP-BODY-MARKER\n\n- 先复述再开工\n"
+	updated, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "talk-to-leaders", SkillPatchInput{
 		Name: stringPtrTest(newName), Description: stringPtrTest(newDesc), Body: stringPtrTest(newBody),
 	})
 	if err != nil {
 		t.Fatalf("update platform skill: %v", err)
 	}
-	if updated.ID != "managing-up" || updated.Name != newName || updated.Description != newDesc || updated.Body != newBody {
+	if updated.ID != "talk-to-leaders" || updated.Name != newName || updated.Description != newDesc || updated.Body != newBody {
 		t.Fatalf("updated platform skill = %+v", updated)
 	}
 	if updated.CreatedByKind != skillKindPlatform || !updated.Enabled {
@@ -306,16 +306,16 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 			t.Fatalf("agent %s hot reload lost session: spec=%q want %q", tc.id, spec.SessionID, tc.session)
 		}
 		if len(spec.Skills) != 1 {
-			t.Fatalf("agent %s spec skills = %+v, want only managing-up", tc.id, spec.Skills)
+			t.Fatalf("agent %s spec skills = %+v, want only talk-to-leaders", tc.id, spec.Skills)
 		}
-		sk, ok := specSkillForTest(t, spec, "managing-up")
+		sk, ok := specSkillForTest(t, spec, "talk-to-leaders")
 		if !ok {
-			t.Fatalf("agent %s spec missing managing-up: %+v", tc.id, spec.Skills)
+			t.Fatalf("agent %s spec missing talk-to-leaders: %+v", tc.id, spec.Skills)
 		}
 		if sk.Title != newName || sk.Description != newDesc || sk.Content != newBody {
 			t.Fatalf("agent %s hot-reloaded skill = %+v, want title/description/body updated", tc.id, sk)
 		}
-		effSk, ok := effectiveSkillForTest(t, env, tc.id, "managing-up")
+		effSk, ok := effectiveSkillForTest(t, env, tc.id, "talk-to-leaders")
 		if !ok || effSk.Title != newName || effSk.Description != newDesc || effSk.Content != newBody {
 			t.Fatalf("agent %s effective skill = %+v ok=%v, want new content", tc.id, effSk, ok)
 		}
@@ -360,7 +360,7 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 	if perr != nil {
 		t.Fatalf("dsh prompt preview: %v", perr)
 	}
-	if got := strings.Join(dshPreview.SkillIDs, ","); got != "managing-up" {
+	if got := strings.Join(dshPreview.SkillIDs, ","); got != "talk-to-leaders" {
 		t.Fatalf("dsh prompt preview skillIds = %q", got)
 	}
 	if dshPreview.SkillMode != string(agents.SkillModeNative) {
@@ -373,7 +373,7 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 	}
 
 	// Unselected agents are untouched: same spawn count, same raw config, same
-	// status, and their runtime spec never gains managing-up.
+	// status, and their runtime spec never gains talk-to-leaders.
 	for _, id := range []string{leaderOther, niumaOther} {
 		if got := spawnCountForTest(env, id); got != spawnBefore[id] {
 			t.Fatalf("unselected agent %s spawn count = %d, want %d (no reload)", id, got, spawnBefore[id])
@@ -385,8 +385,8 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 			t.Fatalf("unselected agent %s status = %s, want idle", id, got)
 		}
 		spec := latestSpecForTest(t, env, id)
-		if _, ok := specSkillForTest(t, spec, "managing-up"); ok {
-			t.Fatalf("unselected agent %s spec unexpectedly contains managing-up", id)
+		if _, ok := specSkillForTest(t, spec, "talk-to-leaders"); ok {
+			t.Fatalf("unselected agent %s spec unexpectedly contains talk-to-leaders", id)
 		}
 	}
 	if got := spawnCountForTest(env, leaderOther); got != spawnBefore[leaderOther] {
@@ -396,20 +396,20 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 	// Exactly one skill.publish audit row for this update; actor is the update
 	// actor, target is the skill id, and the detail records eligible/reloaded
 	// agents plus the changed fields.
-	if got := auditCountForTest(t, env, "skill.publish", "managing-up"); got != 1 {
-		t.Fatalf("skill.publish rows for managing-up = %d, want 1", got)
+	if got := auditCountForTest(t, env, "skill.publish", "talk-to-leaders"); got != 1 {
+		t.Fatalf("skill.publish rows for talk-to-leaders = %d, want 1", got)
 	}
 	if got := auditCountForTest(t, env, "skill.publish", ""); got != 1 {
 		t.Fatalf("total skill.publish rows = %d, want 1", got)
 	}
-	if got := auditCountForTest(t, env, "skill.update", "managing-up"); got != 1 {
-		t.Fatalf("skill.update rows for managing-up = %d, want 1", got)
+	if got := auditCountForTest(t, env, "skill.update", "talk-to-leaders"); got != 1 {
+		t.Fatalf("skill.update rows for talk-to-leaders = %d, want 1", got)
 	}
-	row := latestPublishAuditForTest(t, env, "managing-up")
+	row := latestPublishAuditForTest(t, env, "talk-to-leaders")
 	if row.actor != "boss" {
 		t.Fatalf("skill.publish actor = %q, want boss", row.actor)
 	}
-	if row.detail["skillId"] != "managing-up" {
+	if row.detail["skillId"] != "talk-to-leaders" {
 		t.Fatalf("skill.publish skillId = %v", row.detail["skillId"])
 	}
 	if _, hasOld := row.detail["oldId"]; hasOld {
@@ -441,11 +441,11 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 	ctx := context.Background()
 
 	leaderID, _, _ := env.createLeader("开关负责人")
-	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"skills":["managing-up"]}`)); err != nil {
-		t.Fatalf("assign managing-up: %v", err)
+	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"skills":["talk-to-leaders"]}`)); err != nil {
+		t.Fatalf("assign talk-to-leaders: %v", err)
 	}
 	startAgentForTest(t, env, leaderID)
-	niumaID, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "开关开发", "skills": []string{"managing-up"}})
+	niumaID, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "开关开发", "skills": []string{"talk-to-leaders"}})
 
 	setAgentStatusSessionForTest(t, env, leaderID, shared.AgentIdle, "sess-leader-toggle")
 	setAgentStatusSessionForTest(t, env, niumaID, shared.AgentIdle, "sess-niuma-toggle")
@@ -453,7 +453,7 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 	leaderRaw, niumaRaw := rawAgentConfigForTest(t, env, leaderID), rawAgentConfigForTest(t, env, niumaID)
 
 	// ----- enabled true → false: idle selected agents reload, skill absent -----
-	disabled, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "managing-up", SkillPatchInput{Enabled: boolPtrTest(false)})
+	disabled, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "talk-to-leaders", SkillPatchInput{Enabled: boolPtrTest(false)})
 	if err != nil {
 		t.Fatalf("disable platform skill: %v", err)
 	}
@@ -481,7 +481,7 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 		if spec.SessionID != tc.session {
 			t.Fatalf("disable reload lost session for %s: %q", tc.id, spec.SessionID)
 		}
-		if _, ok := effectiveSkillForTest(t, env, tc.id, "managing-up"); ok {
+		if _, ok := effectiveSkillForTest(t, env, tc.id, "talk-to-leaders"); ok {
 			t.Fatalf("disabled skill still hydrated for %s", tc.id)
 		}
 		// Raw config still selects the id (only hydration skips disabled rows).
@@ -489,20 +489,20 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 			t.Fatalf("disable publish changed raw config for %s: %s", tc.id, got)
 		}
 	}
-	disableAudit := latestPublishAuditForTest(t, env, "managing-up")
+	disableAudit := latestPublishAuditForTest(t, env, "talk-to-leaders")
 	if disableAudit.actor != "boss" {
 		t.Fatalf("disable publish actor = %q", disableAudit.actor)
 	}
 	assertAuditSetForTest(t, disableAudit.detail, "eligibleAgents", []string{leaderID, niumaID})
 	assertAuditSetForTest(t, disableAudit.detail, "hotReloaded", []string{leaderID, niumaID})
 	assertAuditSetForTest(t, disableAudit.detail, "changed", []string{"enabled"})
-	if got := auditCountForTest(t, env, "skill.publish", "managing-up"); got != 1 {
+	if got := auditCountForTest(t, env, "skill.publish", "talk-to-leaders"); got != 1 {
 		t.Fatalf("skill.publish rows after disable = %d, want 1", got)
 	}
 
 	// ----- while disabled: body edit is stored but publishes nothing -----
-	edited, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "managing-up", SkillPatchInput{
-		Body: stringPtrTest("# 与 boss 沟通\n\nDISABLED-EDIT-BODY-MARKER\n"),
+	edited, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "talk-to-leaders", SkillPatchInput{
+		Body: stringPtrTest("# 和 Leader 沟通\n\nDISABLED-EDIT-BODY-MARKER\n"),
 	})
 	if err != nil {
 		t.Fatalf("edit disabled platform skill body: %v", err)
@@ -516,40 +516,40 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 	if got := spawnCountForTest(env, niumaID); got != niumaSpawns {
 		t.Fatalf("body edit while disabled reloaded niuma: spawn=%d want %d", got, niumaSpawns)
 	}
-	if got := auditCountForTest(t, env, "skill.publish", "managing-up"); got != 1 {
+	if got := auditCountForTest(t, env, "skill.publish", "talk-to-leaders"); got != 1 {
 		t.Fatalf("body edit while disabled wrote skill.publish: rows=%d", got)
 	}
 
 	// ----- while disabled: slug rename rewrites config refs but publishes nothing -----
-	renamed, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "managing-up", SkillPatchInput{Slug: stringPtrTest("managing-up-v2")})
+	renamed, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "talk-to-leaders", SkillPatchInput{Slug: stringPtrTest("talk-to-leaders-v2")})
 	if err != nil {
 		t.Fatalf("rename disabled platform skill: %v", err)
 	}
-	if renamed.ID != "managing-up-v2" || renamed.Enabled {
+	if renamed.ID != "talk-to-leaders-v2" || renamed.Enabled {
 		t.Fatalf("renamed disabled skill = %+v", renamed)
 	}
 	for _, id := range []string{leaderID, niumaID} {
 		if got := spawnCountForTest(env, id); got != map[string]int{leaderID: leaderSpawns, niumaID: niumaSpawns}[id] {
 			t.Fatalf("disabled rename reloaded %s: spawn=%d", id, got)
 		}
-		if got := strings.Join(rawSkillsForTest(t, env, id), ","); got != "managing-up-v2" {
+		if got := strings.Join(rawSkillsForTest(t, env, id), ","); got != "talk-to-leaders-v2" {
 			t.Fatalf("disabled rename did not rewrite %s refs: %q", id, got)
 		}
 	}
 	if got := auditCountForTest(t, env, "skill.publish", ""); got != 1 {
 		t.Fatalf("disabled rename wrote skill.publish: total=%d", got)
 	}
-	if got := auditCountForTest(t, env, "skill.rename", "managing-up-v2"); got != 1 {
+	if got := auditCountForTest(t, env, "skill.rename", "talk-to-leaders-v2"); got != 1 {
 		t.Fatalf("disabled rename skill.rename rows = %d, want 1", got)
 	}
 
 	// ----- enabled false → true (under the new id): selected agents reload and
 	// gain the accumulated (disabled-window) body edit -----
-	enabled, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "managing-up-v2", SkillPatchInput{Enabled: boolPtrTest(true)})
+	enabled, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "talk-to-leaders-v2", SkillPatchInput{Enabled: boolPtrTest(true)})
 	if err != nil {
 		t.Fatalf("re-enable platform skill: %v", err)
 	}
-	if !enabled.Enabled || enabled.ID != "managing-up-v2" {
+	if !enabled.Enabled || enabled.ID != "talk-to-leaders-v2" {
 		t.Fatalf("re-enabled skill = %+v", enabled)
 	}
 	leaderSpawns++
@@ -569,22 +569,22 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 		if spec.SessionID != tc.session {
 			t.Fatalf("enable reload lost session for %s: %q", tc.id, spec.SessionID)
 		}
-		sk, ok := specSkillForTest(t, spec, "managing-up-v2")
+		sk, ok := specSkillForTest(t, spec, "talk-to-leaders-v2")
 		if !ok {
 			t.Fatalf("re-enabled skill missing from %s spec: %+v", tc.id, spec.Skills)
 		}
 		if !strings.Contains(sk.Content, "DISABLED-EDIT-BODY-MARKER") {
 			t.Fatalf("re-enabled skill content for %s = %q, want disabled-window edit", tc.id, sk.Content)
 		}
-		effSk, ok := effectiveSkillForTest(t, env, tc.id, "managing-up-v2")
+		effSk, ok := effectiveSkillForTest(t, env, tc.id, "talk-to-leaders-v2")
 		if !ok || !strings.Contains(effSk.Content, "DISABLED-EDIT-BODY-MARKER") {
 			t.Fatalf("re-enabled effective skill %s = %+v ok=%v", tc.id, effSk, ok)
 		}
 	}
-	if got := auditCountForTest(t, env, "skill.publish", "managing-up-v2"); got != 1 {
-		t.Fatalf("skill.publish rows for managing-up-v2 = %d, want 1", got)
+	if got := auditCountForTest(t, env, "skill.publish", "talk-to-leaders-v2"); got != 1 {
+		t.Fatalf("skill.publish rows for talk-to-leaders-v2 = %d, want 1", got)
 	}
-	enableAudit := latestPublishAuditForTest(t, env, "managing-up-v2")
+	enableAudit := latestPublishAuditForTest(t, env, "talk-to-leaders-v2")
 	if enableAudit.actor != "boss" {
 		t.Fatalf("enable publish actor = %q", enableAudit.actor)
 	}
@@ -624,8 +624,8 @@ func TestPlatformSkillPublishRenameRewritesRefsAndReloads(t *testing.T) {
 
 	// Unselected idle agent: must not reload and its refs must stay as-is.
 	leaderOther, _, _ := env.createLeader("无关负责人")
-	if _, err := env.app.UpdateAgentConfig(ctx, leaderOther, []byte(`{"skills":["review-practice"]}`)); err != nil {
-		t.Fatalf("assign review-practice: %v", err)
+	if _, err := env.app.UpdateAgentConfig(ctx, leaderOther, []byte(`{"skills":["advance-issue"]}`)); err != nil {
+		t.Fatalf("assign advance-issue: %v", err)
 	}
 	startAgentForTest(t, env, leaderOther)
 
@@ -841,8 +841,8 @@ func TestPlatformSkillPublishOnlyReloadsIdleAndDefersBusyNonLiveArchivedAgents(t
 	}
 
 	unaffected, _, _ := env.createLeader("未选负责人")
-	if _, err := env.app.UpdateAgentConfig(ctx, unaffected, []byte(`{"skills":["review-practice"]}`)); err != nil {
-		t.Fatalf("assign review-practice: %v", err)
+	if _, err := env.app.UpdateAgentConfig(ctx, unaffected, []byte(`{"skills":["advance-issue"]}`)); err != nil {
+		t.Fatalf("assign advance-issue: %v", err)
 	}
 	startAgentForTest(t, env, unaffected)
 
@@ -1173,12 +1173,12 @@ func TestPlatformSkillPublishReloadFailureDoesNotFailUpdate(t *testing.T) {
 func TestNiumaConfigHotReloadKeepsExistingLiveSetSemantics(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("配置热更负责人")
-	niumaID, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "运行中开发", "skills": []string{"task-execution"}})
+	niumaID, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "运行中开发", "skills": []string{"do-task"}})
 	markAgentBusyForTest(t, env, niumaID, shared.AgentRunning, "sess-niuma-config")
 	base := spawnCountForTest(env, niumaID)
 
 	updated, toolErr := env.callTool(leaderID, "worker_config", map[string]any{
-		"agentId": niumaID, "skills": []string{"review-practice"},
+		"agentId": niumaID, "skills": []string{"advance-issue"},
 	})
 	if toolErr != nil {
 		t.Fatalf("worker_config on running niuma: %v", toolErr)
@@ -1194,11 +1194,11 @@ func TestNiumaConfigHotReloadKeepsExistingLiveSetSemantics(t *testing.T) {
 	if spec.SessionID != "sess-niuma-config" {
 		t.Fatalf("worker_config hot reload lost session: %q", spec.SessionID)
 	}
-	if sk, ok := specSkillForTest(t, spec, "review-practice"); !ok || sk.Content == "" {
+	if sk, ok := specSkillForTest(t, spec, "advance-issue"); !ok || sk.Content == "" {
 		t.Fatalf("worker_config reloaded skill = %+v ok=%v", sk, ok)
 	}
-	if _, old := specSkillForTest(t, spec, "task-execution"); old {
-		t.Fatalf("worker_config reload still contains old task-execution skill: %+v", spec.Skills)
+	if _, old := specSkillForTest(t, spec, "do-task"); old {
+		t.Fatalf("worker_config reload still contains old do-task skill: %+v", spec.Skills)
 	}
 	if got := env.agent(niumaID).Status; got != shared.AgentIdle {
 		t.Fatalf("niuma status after config hot reload = %s, want idle", got)
@@ -1400,15 +1400,15 @@ func TestPlatformSkillPublishBoundaries(t *testing.T) {
 		startAgentForTest(t, env, leaderID)
 		base := spawnCountForTest(env, leaderID)
 		rawBefore := rawAgentConfigForTest(t, env, leaderID)
-		if !strings.Contains(strings.Join(rawSkillsForTest(t, env, leaderID), ","), "platform-model") {
-			t.Fatalf("seeded leader missing default platform-model: %v", rawSkillsForTest(t, env, leaderID))
+		if !strings.Contains(strings.Join(rawSkillsForTest(t, env, leaderID), ","), "write-frame") {
+			t.Fatalf("seeded leader missing default write-frame: %v", rawSkillsForTest(t, env, leaderID))
 		}
-		updated, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "platform-model", SkillPatchInput{DefaultSelected: boolPtrTest(false)})
+		updated, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "write-frame", SkillPatchInput{DefaultSelected: boolPtrTest(false)})
 		if err != nil {
-			t.Fatalf("clear platform-model defaultSelected: %v", err)
+			t.Fatalf("clear write-frame defaultSelected: %v", err)
 		}
 		if updated.DefaultSelected {
-			t.Fatalf("platform-model defaultSelected still true")
+			t.Fatalf("write-frame defaultSelected still true")
 		}
 		if got := spawnCountForTest(env, leaderID); got != base {
 			t.Fatalf("defaultSelected-only change reloaded existing agent: spawn=%d want %d", got, base)
@@ -1419,17 +1419,17 @@ func TestPlatformSkillPublishBoundaries(t *testing.T) {
 		if got := auditCountForTest(t, env, "skill.publish", ""); got != 0 {
 			t.Fatalf("defaultSelected-only change wrote skill.publish rows: %d", got)
 		}
-		if got := auditCountForTest(t, env, "skill.update", "platform-model"); got != 1 {
+		if got := auditCountForTest(t, env, "skill.update", "write-frame"); got != 1 {
 			t.Fatalf("skill.update rows = %d, want 1", got)
 		}
-		if _, ok := effectiveSkillForTest(t, env, leaderID, "platform-model"); !ok {
-			t.Fatalf("existing leader lost already-selected platform-model")
+		if _, ok := effectiveSkillForTest(t, env, leaderID, "write-frame"); !ok {
+			t.Fatalf("existing leader lost already-selected write-frame")
 		}
-		// New agents no longer get platform-model by default.
+		// New agents no longer get write-frame by default.
 		newLeader, _, _ := env.createLeader("新默认负责人")
 		for _, id := range rawSkillsForTest(t, env, newLeader) {
-			if id == "platform-model" {
-				t.Fatalf("new leader got platform-model after defaultSelected=false: %v", rawSkillsForTest(t, env, newLeader))
+			if id == "write-frame" {
+				t.Fatalf("new leader got write-frame after defaultSelected=false: %v", rawSkillsForTest(t, env, newLeader))
 			}
 		}
 	})
@@ -1506,17 +1506,17 @@ func TestPlatformSkillPublishBoundaries(t *testing.T) {
 	t.Run("no-op platform update publishes nothing", func(t *testing.T) {
 		env := newAppEnv(t)
 		leaderID, _, _ := env.createLeader("无变化负责人")
-		if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"skills":["managing-up"]}`)); err != nil {
-			t.Fatalf("assign managing-up: %v", err)
+		if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"skills":["talk-to-leaders"]}`)); err != nil {
+			t.Fatalf("assign talk-to-leaders: %v", err)
 		}
 		startAgentForTest(t, env, leaderID)
 		base := spawnCountForTest(env, leaderID)
 		rawBefore := rawAgentConfigForTest(t, env, leaderID)
-		cur, err := env.app.GetSkillRepo(ctx, "managing-up")
+		cur, err := env.app.GetSkillRepo(ctx, "talk-to-leaders")
 		if err != nil {
 			t.Fatalf("read skill: %v", err)
 		}
-		updated, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "managing-up", SkillPatchInput{
+		updated, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "talk-to-leaders", SkillPatchInput{
 			Slug: stringPtrTest(cur.ID), Name: stringPtrTest(cur.Name), Description: stringPtrTest(cur.Description),
 			Body: stringPtrTest(cur.Body), DefaultSelected: boolPtrTest(cur.DefaultSelected), Enabled: boolPtrTest(cur.Enabled),
 		})
@@ -1538,7 +1538,7 @@ func TestPlatformSkillPublishBoundaries(t *testing.T) {
 		if got := auditCountForTest(t, env, "skill.rename", ""); got != 0 {
 			t.Fatalf("same-slug update wrote skill.rename rows: %d", got)
 		}
-		if got := auditCountForTest(t, env, "skill.update", "managing-up"); got != 1 {
+		if got := auditCountForTest(t, env, "skill.update", "talk-to-leaders"); got != 1 {
 			t.Fatalf("no-op update skill.update rows = %d, want 1 (existing audit behavior)", got)
 		}
 	})

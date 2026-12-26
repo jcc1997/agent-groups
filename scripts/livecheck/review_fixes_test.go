@@ -37,7 +37,7 @@ func TestSyncRefusesMissingLiveSkill(t *testing.T) {
 	args := []string{"--hub-url", srv.URL, "--repo-root", root}
 
 	h.mu.Lock()
-	delete(h.skills, "review-practice")
+	delete(h.skills, "advance-issue")
 	h.mu.Unlock()
 
 	// check must report the missing live skill as drift (exit 1).
@@ -68,10 +68,10 @@ func TestSyncRefusesNonPlatformLiveSkill(t *testing.T) {
 	args := []string{"--hub-url", srv.URL, "--repo-root", root}
 
 	h.mu.Lock()
-	s := h.skills["review-practice"]
+	s := h.skills["advance-issue"]
 	s.CreatedByKind = "leader"
 	s.Body = "stale non-platform body"
-	h.skills["review-practice"] = s
+	h.skills["advance-issue"] = s
 	h.mu.Unlock()
 
 	if code := runSyncSkills(args); code != 1 {

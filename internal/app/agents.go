@@ -93,7 +93,9 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 	if perr := a.applyLeaderCreationPersona(ctx, in, &cfg); perr != nil {
 		return shared.CreateAgentResult{}, perr
 	}
-	// Skills v2: empty selection means the repo entries marked defaultSelected.
+	// Skills v2: an omitted selection means the repo entries marked
+	// defaultSelected (seeded from agents.DefaultLeaderSkillIDs); an explicit
+	// empty array stays empty (the human deselected all).
 	if len(cfg.Skills) == 0 && !in.SkillsProvided() {
 		defaults, derr := a.defaultSkillSelection(ctx)
 		if derr != nil {

@@ -21,7 +21,7 @@ func TestPlatformSkillUpdateHTTPAutoPublishesToSelectedAgents(t *testing.T) {
 	ctx := context.Background()
 
 	// A leader (runtime fake) is created with the default platform skills, so
-	// its persisted config selects platform-model.
+	// its persisted config selects write-frame.
 	status, body := env.do(http.MethodPost, "/api/v1/agents", env.boss, map[string]any{
 		"name": "平台发布负责人", "runtime": shared.RuntimeFake,
 	})
@@ -45,9 +45,9 @@ func TestPlatformSkillUpdateHTTPAutoPublishesToSelectedAgents(t *testing.T) {
 		t.Fatalf("read raw config: %v", err)
 	}
 
-	newName := "平台模型 v2"
-	newBody := "# 平台模型 v2\n\nNEW-HUB-PLATFORM-BODY\n"
-	status, body = env.do(http.MethodPatch, "/api/v1/skills/platform-model", env.boss, map[string]any{
+	newName := "写 Frame v2"
+	newBody := "# 写 Frame v2\n\nNEW-HUB-PLATFORM-BODY\n"
+	status, body = env.do(http.MethodPatch, "/api/v1/skills/write-frame", env.boss, map[string]any{
 		"name": newName, "body": newBody,
 	})
 	if status != http.StatusOK {
@@ -65,7 +65,7 @@ func TestPlatformSkillUpdateHTTPAutoPublishesToSelectedAgents(t *testing.T) {
 	if !ok {
 		t.Fatalf("response skill = %#v", data["skill"])
 	}
-	if skill["id"] != "platform-model" || skill["name"] != newName || skill["body"] != newBody {
+	if skill["id"] != "write-frame" || skill["name"] != newName || skill["body"] != newBody {
 		t.Fatalf("patched skill = %v", skill)
 	}
 	if skill["createdByKind"] != "platform" || skill["enabled"] != true {
@@ -86,15 +86,15 @@ func TestPlatformSkillUpdateHTTPAutoPublishesToSelectedAgents(t *testing.T) {
 	}
 	foundSkill := false
 	for _, sk := range spec.Skills {
-		if sk.ID == "platform-model" {
+		if sk.ID == "write-frame" {
 			foundSkill = true
 			if sk.Title != newName || !strings.Contains(sk.Content, "NEW-HUB-PLATFORM-BODY") {
-				t.Fatalf("hot-reloaded platform-model spec skill = %+v", sk)
+				t.Fatalf("hot-reloaded write-frame spec skill = %+v", sk)
 			}
 		}
 	}
 	if !foundSkill {
-		t.Fatalf("hot-reloaded spec missing platform-model: %+v", spec.Skills)
+		t.Fatalf("hot-reloaded spec missing write-frame: %+v", spec.Skills)
 	}
 	agent, found, err := env.store.GetAgent(ctx, leaderID)
 	if err != nil || !found {
@@ -114,17 +114,17 @@ func TestPlatformSkillUpdateHTTPAutoPublishesToSelectedAgents(t *testing.T) {
 		t.Fatalf("raw config changed by platform publish:\nbefore=%s\nafter=%s", rawBefore, rawAfter)
 	}
 
-	// skill.publish audit: actor boss, target platform-model, detail lists the
+	// skill.publish audit: actor boss, target write-frame, detail lists the
 	// eligible/hot-reloaded agent and the changed fields.
 	var total int
-	if err := env.db.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'skill.publish' AND target = 'platform-model'`).Scan(&total); err != nil {
+	if err := env.db.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'skill.publish' AND target = 'write-frame'`).Scan(&total); err != nil {
 		t.Fatalf("count skill.publish: %v", err)
 	}
 	if total != 1 {
 		t.Fatalf("skill.publish rows = %d, want 1", total)
 	}
 	var actor, rawDetail string
-	if err := env.db.QueryRow(`SELECT actor_id, detail FROM audit_log WHERE action = 'skill.publish' AND target = 'platform-model' ORDER BY id DESC LIMIT 1`).Scan(&actor, &rawDetail); err != nil {
+	if err := env.db.QueryRow(`SELECT actor_id, detail FROM audit_log WHERE action = 'skill.publish' AND target = 'write-frame' ORDER BY id DESC LIMIT 1`).Scan(&actor, &rawDetail); err != nil {
 		t.Fatalf("query skill.publish: %v", err)
 	}
 	if actor != "boss" {
@@ -134,7 +134,7 @@ func TestPlatformSkillUpdateHTTPAutoPublishesToSelectedAgents(t *testing.T) {
 	if err := json.Unmarshal([]byte(rawDetail), &detail); err != nil {
 		t.Fatalf("decode skill.publish detail %q: %v", rawDetail, err)
 	}
-	if detail["skillId"] != "platform-model" {
+	if detail["skillId"] != "write-frame" {
 		t.Fatalf("skill.publish skillId = %v", detail["skillId"])
 	}
 	for _, key := range []string{"eligibleAgents", "hotReloaded", "deferred"} {

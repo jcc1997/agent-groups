@@ -10,30 +10,30 @@ import (
 func TestSyncNativeSkillsWritesAndCleans(t *testing.T) {
 	home := t.TempDir()
 	skills := []Skill{
-		{ID: "team-delivery", Title: "团队交付", Description: "团队交付与协作", Content: "## 做法\n\n- 先对齐交付"},
-		{ID: "review-practice", Title: "评审实践", Content: "提交前自评与证据"},
+		{ID: "lead-niuma", Title: "带 Niuma", Description: "带 Niuma与协作", Content: "## 做法\n\n- 先对齐交付"},
+		{ID: "advance-issue", Title: "推进 issue", Content: "提交前自评与证据"},
 	}
 	if err := syncNativeSkills(home, skills); err != nil {
 		t.Fatalf("syncNativeSkills: %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(home, "skills", "team-delivery", "SKILL.md"))
+	data, err := os.ReadFile(filepath.Join(home, "skills", "lead-niuma", "SKILL.md"))
 	if err != nil {
 		t.Fatalf("read native skill: %v", err)
 	}
 	text := string(data)
-	for _, want := range []string{"name: team-delivery", `description: "团队交付与协作"`, "先对齐交付"} {
+	for _, want := range []string{"name: lead-niuma", `description: "带 Niuma与协作"`, "先对齐交付"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("native skill missing %q:\n%s", want, text)
 		}
 	}
 	// A later sync must remove skills that are no longer selected.
-	if err := syncNativeSkills(home, []Skill{{ID: "review-practice", Title: "评审实践"}}); err != nil {
+	if err := syncNativeSkills(home, []Skill{{ID: "advance-issue", Title: "推进 issue"}}); err != nil {
 		t.Fatalf("resync: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(home, "skills", "team-delivery")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(home, "skills", "lead-niuma")); !os.IsNotExist(err) {
 		t.Fatalf("stale native skill dir still exists: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(home, "skills", "review-practice", "SKILL.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(home, "skills", "advance-issue", "SKILL.md")); err != nil {
 		t.Fatalf("new native skill missing: %v", err)
 	}
 }

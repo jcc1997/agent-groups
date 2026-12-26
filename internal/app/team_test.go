@@ -53,7 +53,7 @@ func TestTeamLeaderConfigDefaultsAndPatch(t *testing.T) {
 	}
 
 	// PATCH merges the typed team fields and re-resolves the effective config.
-	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"roleTemplate":"dev","prompt":"偏技术","skills":["team-delivery","task-execution"]}`)); err != nil {
+	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"roleTemplate":"dev","prompt":"偏技术","skills":["lead-niuma","do-task"]}`)); err != nil {
 		t.Fatalf("patch leader config: %v", err)
 	}
 	detail, _ = env.app.GetAgentDetail(ctx, leaderID)
@@ -74,12 +74,12 @@ func TestWorkerLifecycleConfigInheritanceAndSpawnSpec(t *testing.T) {
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
 	// Give the leader a distinctive template/prompt/skills to verify inheritance.
-	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"runtime":"fake","roleTemplate":"dev","prompt":"leader 的个人说明","skills":["team-delivery","review-practice"],"permissions":{"maxNiuma":3}}`)); err != nil {
+	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"runtime":"fake","roleTemplate":"dev","prompt":"leader 的个人说明","skills":["lead-niuma","advance-issue"],"permissions":{"maxNiuma":3}}`)); err != nil {
 		t.Fatalf("patch leader: %v", err)
 	}
 
 	niumaID, token, roomID := env.spawnWorker(leaderID, map[string]any{
-		"name": "开发一号", "roleTemplate": "qa", "prompt": "niuma 的个人说明", "skills": []string{"task-execution"},
+		"name": "开发一号", "roleTemplate": "qa", "prompt": "niuma 的个人说明", "skills": []string{"do-task"},
 	})
 	if token == "" {
 		t.Fatalf("worker_spawn did not return a token")
@@ -147,12 +147,12 @@ func TestWorkerLifecycleConfigInheritanceAndSpawnSpec(t *testing.T) {
 	if spec.MaxNiuma != 0 {
 		t.Fatalf("niuma MaxNiuma = %d, want 0", spec.MaxNiuma)
 	}
-	if !strings.Contains(spec.SystemPrompt, "niuma 的个人说明") || !strings.Contains(spec.SystemPrompt, "### 任务执行") {
+	if !strings.Contains(spec.SystemPrompt, "niuma 的个人说明") || !strings.Contains(spec.SystemPrompt, "### 做 task") {
 		t.Fatalf("SystemPrompt not composed: %s", spec.SystemPrompt)
 	}
 	// Skills v2: no leader→niuma inheritance; only the niuma's own selection.
-	if len(spec.Skills) != 1 || spec.Skills[0].ID != "task-execution" || spec.Skills[0].Content == "" {
-		t.Fatalf("spec skills = %+v, want hydrated task-execution only", spec.Skills)
+	if len(spec.Skills) != 1 || spec.Skills[0].ID != "do-task" || spec.Skills[0].Content == "" {
+		t.Fatalf("spec skills = %+v, want hydrated do-task only", spec.Skills)
 	}
 	if spec.Env["AG_AGENT_ROLE"] != shared.RoleNiuma || spec.Env["AG_AGENT_LEADER_ID"] != leaderID {
 		t.Fatalf("spec env = %v", spec.Env)
