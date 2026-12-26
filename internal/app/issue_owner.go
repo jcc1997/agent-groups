@@ -33,12 +33,21 @@ func (a *App) describeIssueOwner(ctx context.Context, q ports.Queries, req share
 // decorateIssue fills the read projection for one issue whose
 // tasks are already loaded.
 func (a *App) decorateIssue(ctx context.Context, q ports.Queries, req shared.Issue, tasks []shared.Task) (shared.Issue, error) {
+	pending, err := a.pendingRequestSnapshot(ctx, q)
+	if err != nil {
+		return shared.Issue{}, err
+	}
+	return a.decorateIssueWithPending(ctx, q, req, tasks, pending)
+}
+
+func (a *App) decorateIssueWithPending(ctx context.Context, q ports.Queries, req shared.Issue, tasks []shared.Task, pending pendingRequestSnapshot) (shared.Issue, error) {
 	snap, err := a.describeIssueOwner(ctx, q, req, tasks)
 	if err != nil {
 		return shared.Issue{}, err
 	}
 	work.ApplyOwnerSnapshot(&req, snap)
 	req.TaskTotal, req.TaskDone = issueTaskCounts(tasks)
+	applyPendingRequest(&req, pending)
 	return req, nil
 }
 
@@ -57,9 +66,20 @@ func issueTaskCounts(tasks []shared.Task) (total, done int) {
 	return total, done
 }
 
-// decorateIssues fills the ownership + in-flight read projection for a
-// list of issues (Boss list/detail, MCP project/issue reads).
+// decorateIssues fills the ownership + in-flight + pending-request read
+// projection for a list of issues (Boss list/detail, MCP project/issue reads).
 func (a *App) decorateIssues(ctx context.Context, q ports.Queries, reqs []shared.Issue) ([]shared.Issue, error) {
+	if len(reqs) == 0 {
+		return reqs, nil
+	}
+	pending, err := a.pendingRequestSnapshot(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return a.decorateIssuesWithPending(ctx, q, reqs, pending)
+}
+
+func (a *App) decorateIssuesWithPending(ctx context.Context, q ports.Queries, reqs []shared.Issue, pending pendingRequestSnapshot) ([]shared.Issue, error) {
 	if len(reqs) == 0 {
 		return reqs, nil
 	}
@@ -83,6 +103,7 @@ func (a *App) decorateIssues(ctx context.Context, q ports.Queries, reqs []shared
 		out[i] = req
 		work.ApplyOwnerSnapshot(&out[i], snap)
 		out[i].TaskTotal, out[i].TaskDone = issueTaskCounts(tasks)
+		applyPendingRequest(&out[i], pending)
 	}
 	return out, nil
 }
@@ -372,6 +393,18 @@ func (a *App) applyIssueOwnerChange(ctx context.Context, issueID string, opt own
 			return shared.IssueOwnerResult{}, e
 		}
 		return shared.IssueOwnerResult{}, internal(err)
+	}
+	if opt.override && result.Changed {
+		projectName := ""
+		if p, _, perr := issueProjectAndPlaybook(ctx, a, result.Issue.ProjectID); perr == nil {
+			projectName = p.Name
+		}
+		a.publish("issue.updated", map[string]any{
+			"projectId": result.Issue.ProjectID, "issueId": result.Issue.ID, "action": "owner",
+		})
+		a.notifyIssueChangedByBoss(ctx, result.Issue, []string{"ownerAgentId"}, projectName, issueUpdateOptions{
+			auditAction: "issue.owner.override",
+		})
 	}
 	return result, nil
 }

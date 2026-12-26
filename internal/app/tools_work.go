@@ -38,6 +38,7 @@ func registerWorkTools() {
 			"status":{"type":"string","enum":["active","archived"]}
 		},"required":["projectId"],"additionalProperties":false}`, toolProjectUpdate)
 	registerTool("project_list", "列出项目。", `{"type":"object","properties":{},"additionalProperties":false}`, toolProjectList)
+	registerTool("work_overview", "全局工作概览（仅 CoS）：进行中项目的 issue 状态计数与当前待处理/进行中 issue 摘要，以及等在 CoS 的 Final Rollup/Proposal 请求和未分配负责人的待处理 issue。只读实时计算。", `{"type":"object","properties":{},"additionalProperties":false}`, toolWorkOverview)
 	registerTool("playbook_read", "读取项目 Playbook（任意角色可读）。", `{
 		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolPlaybookRead)
 	registerTool("playbook_update", "更新项目 Playbook（仅 CoS；Boss 走 HTTP）。覆盖保存整篇 Markdown。", `{

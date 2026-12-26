@@ -1,0 +1,1143 @@
+package app
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/domain/work"
+	"agent-groups/internal/platform/id"
+)
+
+func workT5FindIssue(t *testing.T, list []shared.Issue, id string) shared.Issue {
+	t.Helper()
+	for _, issue := range list {
+		if issue.ID == id {
+			return issue
+		}
+	}
+	t.Fatalf("issue %s not found in %+v", id, list)
+	return shared.Issue{}
+}
+
+func workT5NoticePayloads(t *testing.T, e *m7Env, agentID string) []map[string]any {
+	t.Helper()
+	notices, err := e.store.ListNotices(e.ctx, agentID, "", 500)
+	if err != nil {
+		t.Fatalf("list notices %s: %v", agentID, err)
+	}
+	out := make([]map[string]any, 0, len(notices))
+	for _, n := range notices {
+		if n.Kind != "work.changed" {
+			continue
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(n.Payload, &payload); err != nil {
+			t.Fatalf("decode notice payload: %v", err)
+		}
+		out = append(out, payload)
+	}
+	return out
+}
+
+func workT5FindNotice(payloads []map[string]any, needle string) map[string]any {
+	for _, p := range payloads {
+		if msg, _ := p["message"].(string); strings.Contains(msg, needle) {
+			return p
+		}
+	}
+	return nil
+}
+
+func workT5EventsSince(t *testing.T, e *m7Env, after int64, typ string) []map[string]any {
+	t.Helper()
+	out := make([]map[string]any, 0)
+	for _, ev := range e.eventsSince(after) {
+		if ev.Type != typ {
+			continue
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(ev.Data, &payload); err != nil {
+			t.Fatalf("decode %s event: %v", typ, err)
+		}
+		out = append(out, payload)
+	}
+	return out
+}
+
+func workT5CountEvents(events []map[string]any, issueID, action, taskID string) int {
+	n := 0
+	for _, ev := range events {
+		if issueID != "" && ev["issueId"] != issueID {
+			continue
+		}
+		if action != "" && ev["action"] != action {
+			continue
+		}
+		if taskID != "" && ev["taskId"] != taskID {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+func workT5AuditCount(t *testing.T, e *m7Env, target, action string) int {
+	t.Helper()
+	var n int
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE target = ? AND action = ?`, target, action).Scan(&n); err != nil {
+		t.Fatalf("count audit %s/%s: %v", target, action, err)
+	}
+	return n
+}
+
+func workT5CheckPending(t *testing.T, got *shared.IssuePendingRequest, wantID, wantRoom, wantAuthor, wantName, wantKind, wantBody, wantURL string) {
+	t.Helper()
+	if got == nil {
+		t.Fatalf("pendingRequest = nil, want %s", wantID)
+	}
+	if got.MessageID != wantID || got.RoomID != wantRoom || got.AuthorID != wantAuthor ||
+		got.AuthorName != wantName || got.Kind != wantKind || got.Body != wantBody ||
+		got.URL != wantURL || got.CreatedAt == "" {
+		t.Fatalf("pendingRequest = %+v, want id=%s room=%s author=%s/%s kind=%s body=%q url=%q createdAt nonempty",
+			got, wantID, wantRoom, wantAuthor, wantName, wantKind, wantBody, wantURL)
+	}
+}
+
+func TestWorkT5PendingRequestProjection(t *testing.T) {
+	t.Run("read surfaces, multi-issue, project isolation, other kinds and lifecycle", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		p2 := f.seedProject("Project Two")
+		issueA := f.seedIssue(f.p1, f.leader, "Issue A", nil)
+		issueB := f.seedIssue(f.p1, f.leader, "Issue B", nil)
+		issueD := f.seedIssue(p2.ID, f.leader, "Issue D", nil)
+		taskA := f.seedTask(issueA.ID, f.niuma, "Task A", nil)
+
+		reqMsg := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"body":     "请批 A B",
+			"issueIds": []string{issueA.ID, issueB.ID},
+			"url":      "https://example.com/rollup",
+		})
+		reqID := messageID(t, reqMsg)
+
+		readA, err := f.e.app.ReadIssue(f.ctx, issueA.ID)
+		if err != nil {
+			t.Fatalf("ReadIssue A: %v", err)
+		}
+		workT5CheckPending(t, readA.Issue.PendingRequest, reqID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "请批 A B", "https://example.com/rollup")
+
+		listP1, err := f.e.app.ListIssues(f.ctx, IssueListFilter{ProjectID: f.p1})
+		if err != nil {
+			t.Fatalf("ListIssues p1: %v", err)
+		}
+		workT5CheckPending(t, workT5FindIssue(t, listP1, issueA.ID).PendingRequest, reqID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "请批 A B", "https://example.com/rollup")
+		workT5CheckPending(t, workT5FindIssue(t, listP1, issueB.ID).PendingRequest, reqID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "请批 A B", "https://example.com/rollup")
+
+		bossIssues, err := f.e.app.BossIssues(f.ctx, f.p1)
+		if err != nil {
+			t.Fatalf("BossIssues: %v", err)
+		}
+		workT5CheckPending(t, workT5FindIssue(t, bossIssues, issueA.ID).PendingRequest, reqID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "请批 A B", "https://example.com/rollup")
+		workT5CheckPending(t, workT5FindIssue(t, bossIssues, issueB.ID).PendingRequest, reqID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "请批 A B", "https://example.com/rollup")
+
+		detailA, err := f.e.app.BossIssueDetail(f.ctx, issueA.ID)
+		if err != nil {
+			t.Fatalf("BossIssueDetail: %v", err)
+		}
+		workT5CheckPending(t, detailA.Issue.PendingRequest, reqID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "请批 A B", "https://example.com/rollup")
+
+		projectP1, err := f.e.app.BossProjectDetail(f.ctx, f.p1)
+		if err != nil {
+			t.Fatalf("BossProjectDetail p1: %v", err)
+		}
+		workT5CheckPending(t, workT5FindIssue(t, projectP1.Issues, issueA.ID).PendingRequest, reqID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "请批 A B", "https://example.com/rollup")
+		workT5CheckPending(t, workT5FindIssue(t, projectP1.Issues, issueB.ID).PendingRequest, reqID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "请批 A B", "https://example.com/rollup")
+
+		// Another project's issue is not affected, including its Boss surfaces.
+		projectP2, err := f.e.app.BossProjectDetail(f.ctx, p2.ID)
+		if err != nil {
+			t.Fatalf("BossProjectDetail p2: %v", err)
+		}
+		if got := workT5FindIssue(t, projectP2.Issues, issueD.ID).PendingRequest; got != nil {
+			t.Fatalf("issue D got another project's pendingRequest: %+v", got)
+		}
+		bossP2, err := f.e.app.BossIssues(f.ctx, p2.ID)
+		if err != nil || workT5FindIssue(t, bossP2, issueD.ID).PendingRequest != nil {
+			t.Fatalf("BossIssues p2 issue D pendingRequest = %+v err=%v", bossP2, err)
+		}
+
+		toolRead, terr := workCallToolFull(t, f.e, f.leader, "issue_read", map[string]any{"issueId": issueA.ID})
+		if terr != nil {
+			t.Fatalf("issue_read: %v", terr)
+		}
+		toolIssue := toolRead["issue"].(map[string]any)
+		pendingMap, ok := toolIssue["pendingRequest"].(map[string]any)
+		if !ok {
+			t.Fatalf("issue_read pendingRequest = %#v", toolIssue["pendingRequest"])
+		}
+		if pendingMap["messageId"] != reqID || pendingMap["roomId"] != f.leaderRoom ||
+			pendingMap["authorId"] != f.leader || pendingMap["authorName"] != "Leader" ||
+			pendingMap["kind"] != shared.RequestKindFinalRollup || pendingMap["body"] != "请批 A B" ||
+			pendingMap["url"] != "https://example.com/rollup" || pendingMap["createdAt"] == "" {
+			t.Fatalf("issue_read pendingRequest = %v", pendingMap)
+		}
+		toolList, terr := workCallToolFull(t, f.e, f.niuma, "issue_list", map[string]any{"projectId": f.p1})
+		if terr != nil {
+			t.Fatalf("issue_list: %v", terr)
+		}
+		listItems := toolList["issues"].([]any)
+		foundToolA := false
+		for _, raw := range listItems {
+			item := raw.(map[string]any)
+			if item["id"] == issueA.ID {
+				foundToolA = true
+				pm, ok := item["pendingRequest"].(map[string]any)
+				if !ok || pm["messageId"] != reqID || pm["kind"] != shared.RequestKindFinalRollup {
+					t.Fatalf("issue_list pendingRequest = %#v", item["pendingRequest"])
+				}
+			}
+		}
+		if !foundToolA {
+			t.Fatalf("issue_list missing issue A: %v", toolList)
+		}
+
+		// Other request kinds and a proposal do not create an issue pendingRequest.
+		workSendRequest(t, f.e, f.niuma, f.office, shared.RequestKindHandback, map[string]any{"taskId": taskA.ID})
+		workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, map[string]any{
+			"title": "随手提案", "background": "背景", "desiredResult": "结果", "projectId": f.p1,
+		})
+		readA, err = f.e.app.ReadIssue(f.ctx, issueA.ID)
+		if err != nil {
+			t.Fatalf("ReadIssue A after other kinds: %v", err)
+		}
+		workT5CheckPending(t, readA.Issue.PendingRequest, reqID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "请批 A B", "https://example.com/rollup")
+
+		// Approve: pendingRequest disappears from both issues.
+		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+		if _, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqID, true, "", "", "t5-pending-approve"); terr != nil {
+			t.Fatalf("approve final rollup: %v", terr)
+		}
+		for _, issueID := range []string{issueA.ID, issueB.ID} {
+			read, rerr := f.e.app.ReadIssue(f.ctx, issueID)
+			if rerr != nil {
+				t.Fatalf("ReadIssue %s after approve: %v", issueID, rerr)
+			}
+			if read.Issue.PendingRequest != nil {
+				t.Fatalf("issue %s pendingRequest after approve = %+v", issueID, read.Issue.PendingRequest)
+			}
+		}
+
+		// Reject: pendingRequest disappears from the target issue.
+		issueE := f.seedIssue(f.p1, f.leader, "Issue E", nil)
+		reqE := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"body": "请批 E", "issueIds": []string{issueE.ID},
+		})
+		reqEID := messageID(t, reqE)
+		readE, _ := f.e.app.ReadIssue(f.ctx, issueE.ID)
+		workT5CheckPending(t, readE.Issue.PendingRequest, reqEID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "请批 E", "")
+		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+		if _, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqEID, false, "还差一项", "", "t5-pending-reject"); terr != nil {
+			t.Fatalf("reject final rollup: %v", terr)
+		}
+		readE, _ = f.e.app.ReadIssue(f.ctx, issueE.ID)
+		if readE.Issue.PendingRequest != nil {
+			t.Fatalf("issue E pendingRequest after reject = %+v", readE.Issue.PendingRequest)
+		}
+
+		// Withdraw: pendingRequest disappears without a decision.
+		issueF := f.seedIssue(f.p1, f.leader, "Issue F", nil)
+		reqF := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"body": "请批 F", "issueIds": []string{issueF.ID},
+		})
+		reqFID := messageID(t, reqF)
+		readF, _ := f.e.app.ReadIssue(f.ctx, issueF.ID)
+		workT5CheckPending(t, readF.Issue.PendingRequest, reqFID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "请批 F", "")
+		if err := f.e.app.WithdrawRequest(f.ctx, reqFID, ""); err != nil {
+			t.Fatalf("withdraw request: %v", err)
+		}
+		readF, _ = f.e.app.ReadIssue(f.ctx, issueF.ID)
+		if readF.Issue.PendingRequest != nil {
+			t.Fatalf("issue F pendingRequest after withdraw = %+v", readF.Issue.PendingRequest)
+		}
+
+		// Cancelled and archived issues hide a pending request.
+		issueG := f.seedIssue(f.p1, f.leader, "Issue G", nil)
+		reqG := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"body": "请批 G", "issueIds": []string{issueG.ID},
+		})
+		reqGID := messageID(t, reqG)
+		readG, _ := f.e.app.ReadIssue(f.ctx, issueG.ID)
+		workT5CheckPending(t, readG.Issue.PendingRequest, reqGID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "请批 G", "")
+		now := nowString()
+		storedG := workStoredIssue(t, f.e, issueG.ID)
+		storedG.Status = shared.IssueCancelled
+		storedG.ClosedAt = now
+		if err := f.e.store.UpdateIssue(f.ctx, storedG); err != nil {
+			t.Fatalf("cancel issue G directly: %v", err)
+		}
+		readG, _ = f.e.app.ReadIssue(f.ctx, issueG.ID)
+		if readG.Issue.PendingRequest != nil {
+			t.Fatalf("cancelled issue G pendingRequest = %+v", readG.Issue.PendingRequest)
+		}
+
+		issueH := f.seedIssue(f.p1, f.leader, "Issue H", nil)
+		reqH := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"body": "请批 H", "issueIds": []string{issueH.ID},
+		})
+		reqHID := messageID(t, reqH)
+		readH, _ := f.e.app.ReadIssue(f.ctx, issueH.ID)
+		workT5CheckPending(t, readH.Issue.PendingRequest, reqHID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "请批 H", "")
+		storedH := workStoredIssue(t, f.e, issueH.ID)
+		storedH.ArchivedAt = now
+		if err := f.e.store.UpdateIssue(f.ctx, storedH); err != nil {
+			t.Fatalf("archive issue H directly: %v", err)
+		}
+		readH, _ = f.e.app.ReadIssue(f.ctx, issueH.ID)
+		if readH.Issue.PendingRequest != nil {
+			t.Fatalf("archived issue H pendingRequest = %+v", readH.Issue.PendingRequest)
+		}
+	})
+
+	t.Run("multiple pending requests choose the newest and fall back after rejection", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		issue := f.seedIssue(f.p1, f.leader, "Issue multi", nil)
+		oldReq := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"body": "旧请求", "issueIds": []string{issue.ID},
+		})
+		oldID := messageID(t, oldReq)
+		newReq := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"body": "新请求", "issueIds": []string{issue.ID},
+		})
+		newID := messageID(t, newReq)
+		read, err := f.e.app.ReadIssue(f.ctx, issue.ID)
+		if err != nil {
+			t.Fatalf("ReadIssue: %v", err)
+		}
+		workT5CheckPending(t, read.Issue.PendingRequest, newID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "新请求", "")
+		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+		if _, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, newID, false, "先驳回新请求", "", "t5-pending-newest-reject"); terr != nil {
+			t.Fatalf("reject newest request: %v", terr)
+		}
+		read, err = f.e.app.ReadIssue(f.ctx, issue.ID)
+		if err != nil {
+			t.Fatalf("ReadIssue after rejecting newest: %v", err)
+		}
+		workT5CheckPending(t, read.Issue.PendingRequest, oldID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "旧请求", "")
+		if err := f.e.app.WithdrawRequest(f.ctx, oldID, ""); err != nil {
+			t.Fatalf("withdraw older request: %v", err)
+		}
+		read, _ = f.e.app.ReadIssue(f.ctx, issue.ID)
+		if read.Issue.PendingRequest != nil {
+			t.Fatalf("pendingRequest after approving/withdrawing both = %+v", read.Issue.PendingRequest)
+		}
+	})
+}
+
+func workT5CreateProject(t *testing.T, e *m7Env, name, status, createdAt string) shared.Project {
+	t.Helper()
+	p := shared.Project{
+		ID: id.New("prj"), Name: name, Status: status, Playbook: work.StarterPlaybook(),
+		CreatedAt: createdAt, UpdatedAt: createdAt,
+	}
+	if err := e.store.CreateProject(e.ctx, p); err != nil {
+		t.Fatalf("create project %s: %v", name, err)
+	}
+	return p
+}
+
+func TestWorkT5WorkOverview(t *testing.T) {
+	f := newWorkDecisionEnv(t)
+	// newWorkDecisionEnv seeds p1 with the same fixed timestamp; give the
+	// active projects distinct creation order and put an archived project last.
+	if _, err := f.e.db.Exec(`UPDATE projects SET created_at = ? WHERE id = ?`, "2026-01-01T00:00:00Z", f.p1); err != nil {
+		t.Fatalf("set p1 created_at: %v", err)
+	}
+	p2 := workT5CreateProject(t, f.e, "Project Two", shared.ProjectActive, "2026-01-02T00:00:00Z")
+	pArchived := workT5CreateProject(t, f.e, "Archived Project", shared.ProjectArchived, "2026-01-03T00:00:00Z")
+	_ = pArchived
+
+	issue1 := f.seedIssue(f.p1, "", "issue one", func(i *shared.Issue) {
+		i.Status = shared.IssueDraft
+		i.Priority = shared.IssuePriorityHigh
+	})
+	issue2 := f.seedIssue(f.p1, f.leader, "issue two", func(i *shared.Issue) {
+		i.Status = shared.IssueOpen
+		i.WaitingOnIssueID = issue1.ID
+	})
+	taskDone := f.seedTask(issue2.ID, f.niuma, "done task", func(task *shared.Task) { task.Status = shared.TaskDone })
+	_ = taskDone
+	taskWorking := f.seedTask(issue2.ID, f.niuma, "working task", nil)
+	issue3 := f.seedIssue(f.p1, f.leader, "issue three", func(i *shared.Issue) { i.Status = shared.IssueOpen })
+	issue4 := f.seedIssue(f.p1, f.leader, "issue four", func(i *shared.Issue) {
+		i.Status = shared.IssueAccepted
+		i.ClosedAt = "2026-01-04T00:00:00Z"
+	})
+	issue5 := f.seedIssue(f.p1, f.leader, "issue five", func(i *shared.Issue) {
+		i.Status = shared.IssueCancelled
+		i.ClosedAt = "2026-01-05T00:00:00Z"
+	})
+	issue6 := f.seedIssue(f.p1, f.leader, "issue six archived", func(i *shared.Issue) {
+		i.Status = shared.IssueAccepted
+		i.ClosedAt = "2026-01-06T00:00:00Z"
+		i.ArchivedAt = "2026-01-06T00:00:00Z"
+	})
+	issue7 := f.seedIssue(f.p1, f.leader, "issue seven draft assigned", func(i *shared.Issue) {
+		i.Status = shared.IssueDraft
+	})
+	_ = issue4
+	_ = issue5
+	_ = issue6
+
+	reqFR1 := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+		"body": "pending rollup", "issueIds": []string{issue2.ID, issue3.ID},
+	})
+	reqFR1ID := messageID(t, reqFR1)
+
+	reqWithdrawn := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+		"body": "withdrawn rollup", "issueIds": []string{issue2.ID},
+	})
+	reqWithdrawnID := messageID(t, reqWithdrawn)
+	if err := f.e.app.WithdrawRequest(f.ctx, reqWithdrawnID, ""); err != nil {
+		t.Fatalf("withdraw overview request: %v", err)
+	}
+
+	reqFR2 := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+		"body": "rejected rollup", "issueIds": []string{issue3.ID},
+	})
+	reqFR2ID := messageID(t, reqFR2)
+	t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+	if _, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqFR2ID, false, "先拒绝", "", "t5-overview-reject"); terr != nil {
+		t.Fatalf("reject overview request: %v", terr)
+	}
+
+	reqProposal := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, map[string]any{
+		"body": "pending proposal", "title": "提案一", "background": "背景", "desiredResult": "结果", "projectId": f.p1,
+	})
+	reqProposalID := messageID(t, reqProposal)
+
+	// A handback request in the Niuma office is not waiting on the CoS.
+	workSendRequest(t, f.e, f.niuma, f.office, shared.RequestKindHandback, map[string]any{"taskId": taskWorking.ID})
+
+	ov, err := f.e.app.WorkOverview(f.ctx)
+	if err != nil {
+		t.Fatalf("WorkOverview: %v", err)
+	}
+	if ov.Projects == nil || ov.AwaitingCoS == nil {
+		t.Fatalf("WorkOverview arrays must be non-nil: projects=%v awaiting=%v", ov.Projects, ov.AwaitingCoS)
+	}
+	if len(ov.Projects) != 2 {
+		t.Fatalf("projects = %+v, want 2 active projects (archived excluded)", ov.Projects)
+	}
+	if ov.Projects[0].ProjectID != f.p1 || ov.Projects[1].ProjectID != p2.ID {
+		t.Fatalf("project order = %s,%s, want %s,%s", ov.Projects[0].ProjectID, ov.Projects[1].ProjectID, f.p1, p2.ID)
+	}
+	p1Out := ov.Projects[0]
+	if p1Out.Name != "Project One" || p1Out.Status != shared.ProjectActive {
+		t.Fatalf("p1 metadata = %+v", p1Out)
+	}
+	if p1Out.Todo != 2 || p1Out.InProgress != 2 || p1Out.Done != 1 || p1Out.Cancelled != 1 || p1Out.ArchivedIssues != 1 {
+		t.Fatalf("p1 counts = %+v, want todo=2 inProgress=2 done=1 cancelled=1 archived=1", p1Out)
+	}
+	if p1Out.Issues == nil || len(p1Out.Issues) != 4 {
+		t.Fatalf("p1 issue summaries = %+v, want 4 non-nil", p1Out.Issues)
+	}
+	wantNumbers := []int{1, 2, 3, 7}
+	for i, summary := range p1Out.Issues {
+		if summary.Number != wantNumbers[i] {
+			t.Fatalf("summary[%d].number = %d, want %d (all=%+v)", i, summary.Number, wantNumbers[i], p1Out.Issues)
+		}
+	}
+	if p1Out.Issues[0].ID != issue1.ID || p1Out.Issues[0].Status != shared.IssueDraft ||
+		p1Out.Issues[0].Title != "issue one" || p1Out.Issues[0].Priority != shared.IssuePriorityHigh ||
+		p1Out.Issues[0].OwnerAgentID != "" || p1Out.Issues[0].PendingRequest != nil {
+		t.Fatalf("issue1 summary = %+v", p1Out.Issues[0])
+	}
+	summary2 := p1Out.Issues[1]
+	if summary2.ID != issue2.ID || summary2.Status != shared.IssueOpen || summary2.OwnerAgentID != f.leader ||
+		summary2.OwnerName != "Leader" || summary2.WaitingOnIssueID != issue1.ID ||
+		summary2.TaskDone != 1 || summary2.TaskTotal != 2 {
+		t.Fatalf("issue2 summary = %+v", summary2)
+	}
+	workT5CheckPending(t, summary2.PendingRequest, reqFR1ID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "pending rollup", "")
+	summary3 := p1Out.Issues[2]
+	if summary3.ID != issue3.ID || summary3.Status != shared.IssueOpen {
+		t.Fatalf("issue3 summary = %+v", summary3)
+	}
+	workT5CheckPending(t, summary3.PendingRequest, reqFR1ID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "pending rollup", "")
+	if p1Out.Issues[3].ID != issue7.ID || p1Out.Issues[3].Status != shared.IssueDraft || p1Out.Issues[3].PendingRequest != nil {
+		t.Fatalf("issue7 summary = %+v", p1Out.Issues[3])
+	}
+
+	p2Out := ov.Projects[1]
+	if p2Out.Name != "Project Two" || p2Out.Todo != 0 || p2Out.InProgress != 0 || p2Out.Done != 0 ||
+		p2Out.Cancelled != 0 || p2Out.ArchivedIssues != 0 || p2Out.Issues == nil || len(p2Out.Issues) != 0 {
+		t.Fatalf("empty project summary = %+v", p2Out)
+	}
+
+	if len(ov.AwaitingCoS) != 3 {
+		t.Fatalf("awaitingCoS = %+v, want unassigned issue + final_rollup + proposal", ov.AwaitingCoS)
+	}
+	if ov.AwaitingCoS[0].Kind != "issue_unassigned" || ov.AwaitingCoS[0].ProjectID != f.p1 ||
+		ov.AwaitingCoS[0].IssueID != issue1.ID || ov.AwaitingCoS[0].Number != 1 ||
+		ov.AwaitingCoS[0].Title != "issue one" || ov.AwaitingCoS[0].Status != shared.IssueDraft ||
+		ov.AwaitingCoS[0].CreatedAt == "" {
+		t.Fatalf("unassigned awaiting item = %+v", ov.AwaitingCoS[0])
+	}
+	if ov.AwaitingCoS[1].Kind != shared.RequestKindFinalRollup || ov.AwaitingCoS[1].RequestMessageID != reqFR1ID ||
+		ov.AwaitingCoS[1].RoomID != f.leaderRoom || ov.AwaitingCoS[1].AuthorID != f.leader ||
+		ov.AwaitingCoS[1].AuthorName != "Leader" || ov.AwaitingCoS[1].Body != "pending rollup" ||
+		!reflect.DeepEqual(ov.AwaitingCoS[1].IssueIDs, []string{issue2.ID, issue3.ID}) ||
+		ov.AwaitingCoS[1].CreatedAt == "" {
+		t.Fatalf("final_rollup awaiting item = %+v", ov.AwaitingCoS[1])
+	}
+	if ov.AwaitingCoS[2].Kind != shared.RequestKindProposal || ov.AwaitingCoS[2].RequestMessageID != reqProposalID ||
+		ov.AwaitingCoS[2].RoomID != f.leaderRoom || ov.AwaitingCoS[2].AuthorID != f.leader ||
+		ov.AwaitingCoS[2].AuthorName != "Leader" || ov.AwaitingCoS[2].Body != "pending proposal" ||
+		ov.AwaitingCoS[2].Title != "提案一" || len(ov.AwaitingCoS[2].IssueIDs) != 0 ||
+		ov.AwaitingCoS[2].CreatedAt == "" {
+		t.Fatalf("proposal awaiting item = %+v", ov.AwaitingCoS[2])
+	}
+	for _, item := range ov.AwaitingCoS {
+		if item.RequestMessageID == reqWithdrawnID || item.RequestMessageID == reqFR2ID || item.Kind == shared.RequestKindHandback {
+			t.Fatalf("decided/withdrawn/other request leaked into awaitingCoS: %+v", item)
+		}
+	}
+	for i := 1; i < len(ov.AwaitingCoS); i++ {
+		if ov.AwaitingCoS[i].CreatedAt < ov.AwaitingCoS[i-1].CreatedAt {
+			t.Fatalf("awaitingCoS not sorted by createdAt: %+v", ov.AwaitingCoS)
+		}
+	}
+	ovAgain, err := f.e.app.WorkOverview(f.ctx)
+	if err != nil || !reflect.DeepEqual(ov, ovAgain) {
+		t.Fatalf("WorkOverview not stable:\nfirst=%+v\nsecond=%+v\nerr=%v", ov, ovAgain, err)
+	}
+
+	// Tool output is the compact JSON shape, with [] for empty arrays.
+	toolOut, terr := workCallToolFull(t, f.e, f.cosID, "work_overview", map[string]any{})
+	if terr != nil {
+		t.Fatalf("work_overview tool: %v", terr)
+	}
+	projectsAny, ok := toolOut["projects"].([]any)
+	if !ok || len(projectsAny) != 2 {
+		t.Fatalf("work_overview.projects = %#v", toolOut["projects"])
+	}
+	p1Map := projectsAny[0].(map[string]any)
+	if p1Map["projectId"] != f.p1 || p1Map["todo"].(float64) != 2 || p1Map["inProgress"].(float64) != 2 ||
+		p1Map["done"].(float64) != 1 || p1Map["cancelled"].(float64) != 1 || p1Map["archivedIssues"].(float64) != 1 {
+		t.Fatalf("work_overview p1 = %v", p1Map)
+	}
+	issuesAny, ok := p1Map["issues"].([]any)
+	if !ok || len(issuesAny) != 4 {
+		t.Fatalf("work_overview p1 issues = %#v", p1Map["issues"])
+	}
+	p2Map := projectsAny[1].(map[string]any)
+	emptyIssues, ok := p2Map["issues"].([]any)
+	if !ok || len(emptyIssues) != 0 {
+		t.Fatalf("work_overview empty project issues = %#v, want []", p2Map["issues"])
+	}
+	awaitingAny, ok := toolOut["awaitingCoS"].([]any)
+	if !ok || len(awaitingAny) != 3 {
+		t.Fatalf("work_overview awaitingCoS = %#v", toolOut["awaitingCoS"])
+	}
+	awaitMap := awaitingAny[1].(map[string]any)
+	if awaitMap["kind"] != shared.RequestKindFinalRollup || awaitMap["requestMessageId"] != reqFR1ID ||
+		awaitMap["roomId"] != f.leaderRoom || awaitMap["authorId"] != f.leader || awaitMap["authorName"] != "Leader" {
+		t.Fatalf("work_overview awaiting entry = %v", awaitMap)
+	}
+
+	// Non-CoS is rejected and read-only calls leave data/events untouched.
+	var messagesBefore, auditsBefore int
+	if err := f.e.db.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&messagesBefore); err != nil {
+		t.Fatalf("count messages: %v", err)
+	}
+	if err := f.e.db.QueryRow(`SELECT COUNT(*) FROM audit_log`).Scan(&auditsBefore); err != nil {
+		t.Fatalf("count audits: %v", err)
+	}
+	for _, actor := range []string{f.leader, f.niuma} {
+		_, terr := workCallToolFull(t, f.e, actor, "work_overview", map[string]any{})
+		if terr == nil || terr.Code != shared.CodeToolForbidden {
+			t.Fatalf("work_overview as %s error = %v, want TOOL_FORBIDDEN", actor, terr)
+		}
+	}
+	_, terr = workCallToolFull(t, f.e, f.cosID, "work_overview", map[string]any{"unexpected": true})
+	if terr == nil || terr.Code != shared.CodeBadArg {
+		t.Fatalf("work_overview with arg error = %v, want BAD_ARG", terr)
+	}
+	var messagesAfter, auditsAfter int
+	if err := f.e.db.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&messagesAfter); err != nil {
+		t.Fatalf("count messages after: %v", err)
+	}
+	if err := f.e.db.QueryRow(`SELECT COUNT(*) FROM audit_log`).Scan(&auditsAfter); err != nil {
+		t.Fatalf("count audits after: %v", err)
+	}
+	if messagesAfter != messagesBefore || auditsAfter != auditsBefore {
+		t.Fatalf("work_overview mutation: messages %d->%d audits %d->%d", messagesBefore, messagesAfter, auditsBefore, auditsAfter)
+	}
+
+	// No projects at all still returns non-nil empty arrays.
+	emptyEnv := newM7Env(t)
+	emptyOv, err := emptyEnv.app.WorkOverview(emptyEnv.ctx)
+	if err != nil {
+		t.Fatalf("empty WorkOverview: %v", err)
+	}
+	if emptyOv.Projects == nil || len(emptyOv.Projects) != 0 || emptyOv.AwaitingCoS == nil || len(emptyOv.AwaitingCoS) != 0 {
+		t.Fatalf("empty WorkOverview = %+v, want empty non-nil arrays", emptyOv)
+	}
+}
+
+func TestWorkT5BossWritesAndNotifications(t *testing.T) {
+	f := newWorkDecisionEnv(t)
+	leaderB, _ := f.e.createLeader("Leader B")
+	issue := f.seedIssue(f.p1, f.leader, "Boss 通知", nil)
+	_ = leaderB
+
+	// Cancel: Boss audit, CoS + responsible leader notices, issue.updated SSE.
+	eventBefore := f.e.app.Bus().LastID()
+	cancelled, err := f.e.app.BossCancelIssue(f.ctx, issue.ID, "不需要了")
+	if err != nil {
+		t.Fatalf("BossCancelIssue: %v", err)
+	}
+	if cancelled.Status != shared.IssueCancelled {
+		t.Fatalf("cancelled status = %s", cancelled.Status)
+	}
+	cancelAudits := workDecisionAudits(t, f.e, "issue.cancel", issue.ID)
+	if len(cancelAudits) != 1 || cancelAudits[0].actorID != shared.BossMemberID {
+		t.Fatalf("issue.cancel audits = %+v, want actor Boss", cancelAudits)
+	}
+	cosNotices := workT5NoticePayloads(t, f.e, f.cosID)
+	cancelNotice := workT5FindNotice(cosNotices, fmt.Sprintf("Boss 取消了 issue #%d『%s』", issue.Number, issue.Title))
+	if cancelNotice == nil || cancelNotice["issueId"] != issue.ID || cancelNotice["projectId"] != f.p1 {
+		t.Fatalf("CoS cancel notice = %v (all=%v)", cancelNotice, cosNotices)
+	}
+	leaderNotices := workT5NoticePayloads(t, f.e, f.leader)
+	leaderCancel := workT5FindNotice(leaderNotices, fmt.Sprintf("你手上的 issue #%d『%s』改了", issue.Number, issue.Title))
+	if leaderCancel == nil || leaderCancel["issueId"] != issue.ID {
+		t.Fatalf("leader cancel notice = %v (all=%v)", leaderCancel, leaderNotices)
+	}
+	cancelEvents := workT5EventsSince(t, f.e, eventBefore, "issue.updated")
+	if workT5CountEvents(cancelEvents, issue.ID, "cancel", "") != 1 {
+		t.Fatalf("cancel issue.updated events = %+v", cancelEvents)
+	}
+	for _, ev := range cancelEvents {
+		if ev["issueId"] == issue.ID && (ev["projectId"] != f.p1 || ev["action"] != "cancel") {
+			t.Fatalf("cancel event payload = %+v", ev)
+		}
+	}
+
+	// Reopen: Boss audit, CoS + leader notices, issue.updated SSE.
+	eventBefore = f.e.app.Bus().LastID()
+	reopened, err := f.e.app.BossReopenIssue(f.ctx, issue.ID)
+	if err != nil {
+		t.Fatalf("BossReopenIssue: %v", err)
+	}
+	if reopened.Status != shared.IssueOpen {
+		t.Fatalf("reopened status = %s", reopened.Status)
+	}
+	reopenAudits := workDecisionAudits(t, f.e, "issue.reopen", issue.ID)
+	if len(reopenAudits) != 1 || reopenAudits[0].actorID != shared.BossMemberID {
+		t.Fatalf("issue.reopen audits = %+v, want actor Boss", reopenAudits)
+	}
+	cosNotices = workT5NoticePayloads(t, f.e, f.cosID)
+	if workT5FindNotice(cosNotices, fmt.Sprintf("Boss 重新打开了 issue #%d", issue.Number)) == nil {
+		t.Fatalf("CoS reopen notice missing: %v", cosNotices)
+	}
+	leaderNotices = workT5NoticePayloads(t, f.e, f.leader)
+	if workT5FindNotice(leaderNotices, fmt.Sprintf("你手上的 issue #%d『%s』改了", issue.Number, issue.Title)) == nil {
+		t.Fatalf("leader reopen notice missing: %v", leaderNotices)
+	}
+	reopenEvents := workT5EventsSince(t, f.e, eventBefore, "issue.updated")
+	if workT5CountEvents(reopenEvents, issue.ID, "reopen", "") != 1 {
+		t.Fatalf("reopen issue.updated events = %+v", reopenEvents)
+	}
+
+	// Failed writes do not change state, audit, notices, or SSE.
+	stored := workStoredIssue(t, f.e, issue.ID)
+	cosBefore := len(workT5NoticePayloads(t, f.e, f.cosID))
+	leaderBefore := len(workT5NoticePayloads(t, f.e, f.leader))
+	leaderBBefore := len(workT5NoticePayloads(t, f.e, leaderB))
+	auditBefore := workT5AuditCount(t, f.e, issue.ID, "issue.owner.override") + workT5AuditCount(t, f.e, issue.ID, "issue.reopen")
+	eventBefore = f.e.app.Bus().LastID()
+	if _, err := f.e.app.BossReopenIssue(f.ctx, issue.ID); err == nil {
+		t.Fatalf("reopen open issue succeeded")
+	}
+	if _, err := f.e.app.BossOverrideIssueOwner(f.ctx, issue.ID, shared.IssueOwnerOverrideInput{
+		OwnerAgentID: ownerStrPtr("ghost-leader"), Reason: "bad target", Scope: "owner",
+	}); err == nil {
+		t.Fatalf("override to ghost leader succeeded")
+	}
+	if _, err := f.e.app.BossOverrideIssueOwner(f.ctx, issue.ID, shared.IssueOwnerOverrideInput{
+		OwnerAgentID: ownerStrPtr(leaderB), Reason: "  ", Scope: "owner",
+	}); err == nil {
+		t.Fatalf("override without reason succeeded")
+	}
+	if _, err := f.e.app.BossCancelIssue(f.ctx, "iss_missing", ""); err == nil {
+		t.Fatalf("cancel missing issue succeeded")
+	}
+	if got := workStoredIssue(t, f.e, issue.ID); !reflect.DeepEqual(got, stored) {
+		t.Fatalf("failed Boss writes changed issue:\n got=%+v\nwant=%+v", got, stored)
+	}
+	if len(workT5NoticePayloads(t, f.e, f.cosID)) != cosBefore || len(workT5NoticePayloads(t, f.e, f.leader)) != leaderBefore || len(workT5NoticePayloads(t, f.e, leaderB)) != leaderBBefore {
+		t.Fatalf("failed Boss writes sent notices")
+	}
+	auditAfter := workT5AuditCount(t, f.e, issue.ID, "issue.owner.override") + workT5AuditCount(t, f.e, issue.ID, "issue.reopen")
+	if auditAfter != auditBefore {
+		t.Fatalf("failed Boss writes wrote audits: %d -> %d", auditBefore, auditAfter)
+	}
+	if evs := append(workT5EventsSince(t, f.e, eventBefore, "issue.updated"), workT5EventsSince(t, f.e, eventBefore, "task.updated")...); len(evs) != 0 {
+		t.Fatalf("failed Boss writes emitted events: %+v", evs)
+	}
+
+	// Boss owner override: Boss audit, CoS reassign notice, new leader notice, SSE.
+	eventBefore = f.e.app.Bus().LastID()
+	cosBefore = len(workT5NoticePayloads(t, f.e, f.cosID))
+	leaderBefore = len(workT5NoticePayloads(t, f.e, f.leader))
+	overrideAuditBefore := workT5AuditCount(t, f.e, issue.ID, "issue.owner.override")
+	res, err := f.e.app.BossOverrideIssueOwner(f.ctx, issue.ID, shared.IssueOwnerOverrideInput{
+		OwnerAgentID: ownerStrPtr(leaderB), Reason: "Boss 改派给 Leader B", Scope: "owner",
+	})
+	if err != nil {
+		t.Fatalf("BossOverrideIssueOwner: %v", err)
+	}
+	if !res.Changed || res.Issue.OwnerAgentID != leaderB {
+		t.Fatalf("override result = %+v", res)
+	}
+	overrideAudits := workDecisionAudits(t, f.e, "issue.owner.override", issue.ID)
+	if len(overrideAudits) != overrideAuditBefore+1 || overrideAudits[len(overrideAudits)-1].actorID != shared.BossMemberID {
+		t.Fatalf("issue.owner.override audits = %+v", overrideAudits)
+	}
+	cosNotices = workT5NoticePayloads(t, f.e, f.cosID)
+	if len(cosNotices) != cosBefore+1 {
+		t.Fatalf("CoS notices after override = %d, want %d", len(cosNotices), cosBefore+1)
+	}
+	reassignNotice := workT5FindNotice(cosNotices, fmt.Sprintf("Boss 把 issue #%d 改派给Leader B", issue.Number))
+	if reassignNotice == nil || reassignNotice["issueId"] != issue.ID || reassignNotice["projectId"] != f.p1 {
+		t.Fatalf("CoS reassign notice = %v (all=%v)", reassignNotice, cosNotices)
+	}
+	leaderBNotices := workT5NoticePayloads(t, f.e, leaderB)
+	if workT5FindNotice(leaderBNotices, fmt.Sprintf("你手上的 issue #%d『%s』改了", issue.Number, issue.Title)) == nil {
+		t.Fatalf("new owner leader notice missing: %v", leaderBNotices)
+	}
+	if got := len(workT5NoticePayloads(t, f.e, f.leader)); got != leaderBefore {
+		t.Fatalf("old owner got notice on reassignment: %d -> %d", leaderBefore, got)
+	}
+	ownerEvents := workT5EventsSince(t, f.e, eventBefore, "issue.updated")
+	if workT5CountEvents(ownerEvents, issue.ID, "owner", "") != 1 {
+		t.Fatalf("owner issue.updated events = %+v", ownerEvents)
+	}
+
+	// Release override clears the owner and only notifies CoS.
+	eventBefore = f.e.app.Bus().LastID()
+	leaderBBefore = len(workT5NoticePayloads(t, f.e, leaderB))
+	res, err = f.e.app.BossOverrideIssueOwner(f.ctx, issue.ID, shared.IssueOwnerOverrideInput{
+		OwnerAgentID: ownerStrPtr(""), Reason: "Boss 释放", Scope: "owner",
+	})
+	if err != nil || !res.Changed || res.Issue.OwnerAgentID != "" {
+		t.Fatalf("release override result = %+v err=%v", res, err)
+	}
+	cosNotices = workT5NoticePayloads(t, f.e, f.cosID)
+	if workT5FindNotice(cosNotices, fmt.Sprintf("Boss 把 issue #%d 的负责人置空", issue.Number)) == nil {
+		t.Fatalf("CoS release notice missing: %v", cosNotices)
+	}
+	if len(workT5NoticePayloads(t, f.e, leaderB)) != leaderBBefore {
+		t.Fatalf("released leader got notice")
+	}
+	if evs := workT5EventsSince(t, f.e, eventBefore, "issue.updated"); workT5CountEvents(evs, issue.ID, "owner", "") != 1 {
+		t.Fatalf("release owner events = %+v", evs)
+	}
+
+	// CoS tool ownership write does not send Boss work.changed notices.
+	cosBefore = len(workT5NoticePayloads(t, f.e, f.cosID))
+	leaderBefore = len(workT5NoticePayloads(t, f.e, f.leader))
+	leaderBBefore = len(workT5NoticePayloads(t, f.e, leaderB))
+	if _, terr := workCallToolFull(t, f.e, f.cosID, "issue_owner", map[string]any{
+		"issueId": issue.ID, "action": "claim", "ownerAgentId": f.leader, "reason": "cos claims back",
+	}); terr != nil {
+		t.Fatalf("cos issue_owner claim: %v", terr)
+	}
+	cosAfter := len(workT5NoticePayloads(t, f.e, f.cosID))
+	leaderAfter := len(workT5NoticePayloads(t, f.e, f.leader))
+	leaderBAfter := len(workT5NoticePayloads(t, f.e, leaderB))
+	if cosAfter != cosBefore || leaderAfter != leaderBefore || leaderBAfter != leaderBBefore {
+		t.Fatalf("CoS tool issue_owner sent notices: cos %d->%d leader %d->%d leaderB %d->%d", cosBefore, cosAfter, leaderBefore, leaderAfter, leaderBBefore, leaderBAfter)
+	}
+}
+
+func TestWorkT5IssueChangesAnchorsAndT4Entries(t *testing.T) {
+	f := newWorkDecisionEnv(t)
+
+	issueA := f.seedIssue(f.p1, f.leader, "Issue A changes", nil)
+	taskA := f.seedTask(issueA.ID, f.niuma, "Task A changes", nil)
+	reqHB := workSendRequest(t, f.e, f.niuma, f.office, shared.RequestKindHandback, map[string]any{"taskId": taskA.ID})
+	reqHBID := messageID(t, reqHB)
+	t5CatchUp(t, f.e, f.leader, f.office)
+	decHB, terr := t5SayDecision(t, f.e, f.leader, f.office, reqHBID, true, "", "", "t5-changes-hb")
+	if terr != nil {
+		t.Fatalf("approve handback: %v", terr)
+	}
+	decHBID := messageID(t, decHB)
+
+	issueB := f.seedIssue(f.p1, f.leader, "Issue B changes", nil)
+	reqFR := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+		"body": "rollup B", "issueIds": []string{issueB.ID},
+	})
+	reqFRID := messageID(t, reqFR)
+	t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+	decFR, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqFRID, true, "", "", "t5-changes-fr")
+	if terr != nil {
+		t.Fatalf("approve final rollup: %v", terr)
+	}
+	decFRID := messageID(t, decFR)
+
+	beforeIssues, err := f.e.store.ListIssues(f.ctx, f.p1)
+	if err != nil {
+		t.Fatalf("list issues before proposal: %v", err)
+	}
+	reqProp := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, map[string]any{
+		"body": "proposal body", "title": "提案新建 issue", "background": "背景", "desiredResult": "结果", "projectId": f.p1,
+	})
+	reqPropID := messageID(t, reqProp)
+	t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+	decProp, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqPropID, true, "", "", "t5-changes-prop")
+	if terr != nil {
+		t.Fatalf("approve proposal: %v", terr)
+	}
+	decPropID := messageID(t, decProp)
+	afterIssues, err := f.e.store.ListIssues(f.ctx, f.p1)
+	if err != nil {
+		t.Fatalf("list issues after proposal: %v", err)
+	}
+	if len(afterIssues) != len(beforeIssues)+1 {
+		t.Fatalf("proposal issue count = %d, want %d", len(afterIssues), len(beforeIssues)+1)
+	}
+	newIssue := afterIssues[len(afterIssues)-1]
+	for _, existing := range beforeIssues {
+		if existing.ID == newIssue.ID {
+			t.Fatalf("new issue id coincided with existing %s", newIssue.ID)
+		}
+	}
+	if newIssue.Title != "提案新建 issue" {
+		t.Fatalf("new proposal issue = %+v", newIssue)
+	}
+
+	changesA, err := f.e.app.BossIssueChanges(f.ctx, issueA.ID, 0)
+	if err != nil {
+		t.Fatalf("BossIssueChanges A: %v", err)
+	}
+	findAction := func(changes []shared.IssueChange, action string) *shared.IssueChange {
+		for i := range changes {
+			if changes[i].Action == action {
+				return &changes[i]
+			}
+		}
+		return nil
+	}
+	taskComplete := findAction(changesA, "task.complete")
+	if taskComplete == nil {
+		t.Fatalf("changes A missing task.complete: %+v", changesA)
+	}
+	if taskComplete.ActorID != f.leader || taskComplete.ActorName != "Leader" ||
+		!strings.Contains(taskComplete.Summary, "完成了") || !strings.Contains(taskComplete.Summary, "Task A changes") ||
+		taskComplete.RoomID != f.office || taskComplete.MessageID != decHBID || taskComplete.CreatedAt == "" {
+		t.Fatalf("task.complete change = %+v", *taskComplete)
+	}
+	if findAction(changesA, "issue.complete") != nil || findAction(changesA, "issue.create") != nil {
+		t.Fatalf("changes A contains another issue's entries: %+v", changesA)
+	}
+
+	changesB, err := f.e.app.BossIssueChanges(f.ctx, issueB.ID, 0)
+	if err != nil {
+		t.Fatalf("BossIssueChanges B: %v", err)
+	}
+	issueComplete := findAction(changesB, "issue.complete")
+	if issueComplete == nil {
+		t.Fatalf("changes B missing issue.complete: %+v", changesB)
+	}
+	if issueComplete.ActorID != f.cosID || issueComplete.ActorRole != shared.RoleCoS || issueComplete.ActorName == "" ||
+		!strings.Contains(issueComplete.Summary, "完成了") || !strings.Contains(issueComplete.Summary, "Issue B changes") ||
+		issueComplete.RoomID != f.leaderRoom || issueComplete.MessageID != decFRID {
+		t.Fatalf("issue.complete change = %+v", *issueComplete)
+	}
+	if findAction(changesB, "task.complete") != nil || findAction(changesB, "issue.create") != nil {
+		t.Fatalf("changes B carries cross-issue entries: %+v", changesB)
+	}
+
+	changesNew, err := f.e.app.BossIssueChanges(f.ctx, newIssue.ID, 0)
+	if err != nil {
+		t.Fatalf("BossIssueChanges new issue: %v", err)
+	}
+	createChange := findAction(changesNew, "issue.create")
+	if createChange == nil {
+		t.Fatalf("changes new issue missing issue.create: %+v", changesNew)
+	}
+	if createChange.ActorID != f.cosID || createChange.ActorRole != shared.RoleCoS || createChange.ActorName == "" ||
+		!strings.Contains(createChange.Summary, "创建了") || !strings.Contains(createChange.Summary, "提案新建 issue") ||
+		createChange.RoomID != f.leaderRoom || createChange.MessageID != decPropID {
+		t.Fatalf("issue.create change = %+v", *createChange)
+	}
+	var createDetail map[string]any
+	if err := json.Unmarshal(createChange.Detail, &createDetail); err != nil || createDetail["source"] != "proposal" {
+		t.Fatalf("issue.create detail = %s err=%v", createChange.Detail, err)
+	}
+
+	// Limit is honored and keeps newest-first order.
+	low := shared.IssuePriorityLow
+	if _, err := f.e.app.BossUpdateIssue(f.ctx, issueA.ID, IssuePatchInput{Priority: &low}); err != nil {
+		t.Fatalf("BossUpdateIssue priority: %v", err)
+	}
+	fullA, err := f.e.app.BossIssueChanges(f.ctx, issueA.ID, 0)
+	if err != nil {
+		t.Fatalf("BossIssueChanges full A: %v", err)
+	}
+	limitedA, err := f.e.app.BossIssueChanges(f.ctx, issueA.ID, 2)
+	if err != nil || len(limitedA) != 2 || limitedA[0].ID != fullA[0].ID || limitedA[1].ID != fullA[1].ID {
+		t.Fatalf("limited changes = %+v full=%+v err=%v", limitedA, fullA, err)
+	}
+	if limitedA[0].Action != "issue.update" {
+		t.Fatalf("newest change action = %s, want issue.update", limitedA[0].Action)
+	}
+
+	// Detail fallback anchors: no source columns, only detail message ids.
+	issueC := f.seedIssue(f.p1, f.leader, "Issue C fallback", nil)
+	detail, _ := json.Marshal(map[string]any{
+		"requestMessageId": reqHBID, "decisionMessageId": decHBID,
+	})
+	if err := f.e.store.InsertAuditEntry(f.ctx, shared.AuditEntry{
+		ActorID: f.cosID, Action: "issue.note", Target: issueC.ID, Detail: string(detail), CreatedAt: nowString(),
+	}); err != nil {
+		t.Fatalf("insert fallback audit: %v", err)
+	}
+	changesC, err := f.e.app.BossIssueChanges(f.ctx, issueC.ID, 0)
+	if err != nil || len(changesC) != 1 {
+		t.Fatalf("fallback changes = %+v err=%v", changesC, err)
+	}
+	if changesC[0].RoomID != f.office || changesC[0].MessageID != decHBID {
+		t.Fatalf("fallback anchors = room %q message %q, want office %q decision %q", changesC[0].RoomID, changesC[0].MessageID, f.office, decHBID)
+	}
+}
+
+func TestWorkT5DecisionEvents(t *testing.T) {
+	t.Run("agent handback approval emits task and issue events; failure emits none", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		issue := f.seedIssue(f.p1, f.leader, "handback events", nil)
+		task := f.seedTask(issue.ID, f.niuma, "handback task", nil)
+		req := workSendRequest(t, f.e, f.niuma, f.office, shared.RequestKindHandback, map[string]any{"taskId": task.ID})
+		reqID := messageID(t, req)
+		t5CatchUp(t, f.e, f.leader, f.office)
+		eventBefore := f.e.app.Bus().LastID()
+		if _, terr := t5SayDecision(t, f.e, f.leader, f.office, reqID, true, "", "", "t5-event-hb"); terr != nil {
+			t.Fatalf("handback approve: %v", terr)
+		}
+		taskEvents := workT5EventsSince(t, f.e, eventBefore, "task.updated")
+		if workT5CountEvents(taskEvents, issue.ID, "complete", task.ID) != 1 {
+			t.Fatalf("task.updated events = %+v", taskEvents)
+		}
+		for _, ev := range taskEvents {
+			if ev["taskId"] == task.ID && (ev["projectId"] != f.p1 || ev["issueId"] != issue.ID || ev["action"] != "complete") {
+				t.Fatalf("task.updated payload = %+v", ev)
+			}
+		}
+		issueEvents := workT5EventsSince(t, f.e, eventBefore, "issue.updated")
+		if workT5CountEvents(issueEvents, issue.ID, "task-complete", "") != 1 {
+			t.Fatalf("issue.updated events = %+v", issueEvents)
+		}
+		for _, ev := range issueEvents {
+			if ev["issueId"] == issue.ID && (ev["projectId"] != f.p1 || ev["action"] != "task-complete") {
+				t.Fatalf("issue.updated payload = %+v", ev)
+			}
+		}
+
+		// Repeated approval fails conflict and emits no new events.
+		eventBefore = f.e.app.Bus().LastID()
+		_, terr := t5SayDecision(t, f.e, f.leader, f.office, reqID, true, "", "", "t5-event-hb-repeat")
+		if terr == nil || terr.Code != shared.CodeConflict {
+			t.Fatalf("repeat handback approval error = %v, want CONFLICT", terr)
+		}
+		if evs := append(workT5EventsSince(t, f.e, eventBefore, "task.updated"), workT5EventsSince(t, f.e, eventBefore, "issue.updated")...); len(evs) != 0 {
+			t.Fatalf("failed handback approval emitted events: %+v", evs)
+		}
+	})
+
+	t.Run("agent final_rollup approve and reject emit per-issue events; failure emits none", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		issueA := f.seedIssue(f.p1, f.leader, "rollup event A", nil)
+		issueB := f.seedIssue(f.p1, f.leader, "rollup event B", nil)
+		req := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"issueIds": []string{issueA.ID, issueB.ID},
+		})
+		reqID := messageID(t, req)
+		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+		eventBefore := f.e.app.Bus().LastID()
+		if _, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqID, true, "", "", "t5-event-fr"); terr != nil {
+			t.Fatalf("final_rollup approve: %v", terr)
+		}
+		events := workT5EventsSince(t, f.e, eventBefore, "issue.updated")
+		if workT5CountEvents(events, issueA.ID, "complete", "") != 1 || workT5CountEvents(events, issueB.ID, "complete", "") != 1 {
+			t.Fatalf("final_rollup approve events = %+v", events)
+		}
+		if len(events) != 2 {
+			t.Fatalf("final_rollup approve issue.updated count = %d, want 2: %+v", len(events), events)
+		}
+		for _, ev := range events {
+			if ev["projectId"] != f.p1 || ev["action"] != "complete" {
+				t.Fatalf("final_rollup approve payload = %+v", ev)
+			}
+		}
+
+		issueC := f.seedIssue(f.p1, f.leader, "rollup reject C", nil)
+		rejReq := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"issueIds": []string{issueC.ID},
+		})
+		rejID := messageID(t, rejReq)
+		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+		eventBefore = f.e.app.Bus().LastID()
+		if _, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, rejID, false, "先等等", "", "t5-event-fr-rej"); terr != nil {
+			t.Fatalf("final_rollup reject: %v", terr)
+		}
+		events = workT5EventsSince(t, f.e, eventBefore, "issue.updated")
+		if workT5CountEvents(events, issueC.ID, "decision-rejected", "") != 1 || workT5CountEvents(events, issueC.ID, "complete", "") != 0 {
+			t.Fatalf("final_rollup reject events = %+v", events)
+		}
+		for _, ev := range events {
+			if ev["projectId"] != f.p1 || ev["action"] != "decision-rejected" {
+				t.Fatalf("final_rollup reject payload = %+v", ev)
+			}
+		}
+
+		// Missing-target approval fails inside the transaction and emits none.
+		badReq := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"issueIds": []string{"iss_missing_event"},
+		})
+		badID := messageID(t, badReq)
+		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+		eventBefore = f.e.app.Bus().LastID()
+		_, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, badID, true, "", "", "t5-event-fr-fail")
+		if terr == nil || terr.Code != shared.CodeNotFound {
+			t.Fatalf("bad final_rollup approval error = %v, want NOT_FOUND", terr)
+		}
+		if evs := append(workT5EventsSince(t, f.e, eventBefore, "issue.updated"), workT5EventsSince(t, f.e, eventBefore, "task.updated")...); len(evs) != 0 {
+			t.Fatalf("failed final_rollup approval emitted events: %+v", evs)
+		}
+	})
+
+	t.Run("agent proposal approval emits create event; failure emits none", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		req := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, map[string]any{
+			"title": "事件提案", "background": "背景", "desiredResult": "结果", "projectId": f.p1,
+		})
+		reqID := messageID(t, req)
+		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+		eventBefore := f.e.app.Bus().LastID()
+		if _, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqID, true, "", "", "t5-event-prop"); terr != nil {
+			t.Fatalf("proposal approve: %v", terr)
+		}
+		issues, err := f.e.store.ListIssues(f.ctx, f.p1)
+		if err != nil || len(issues) != 1 {
+			t.Fatalf("proposal issues = %+v err=%v", issues, err)
+		}
+		createdID := issues[0].ID
+		events := workT5EventsSince(t, f.e, eventBefore, "issue.updated")
+		if workT5CountEvents(events, createdID, "create", "") != 1 {
+			t.Fatalf("proposal approve events = %+v", events)
+		}
+		for _, ev := range events {
+			if ev["projectId"] != f.p1 || ev["action"] != "create" {
+				t.Fatalf("proposal approve payload = %+v", ev)
+			}
+		}
+
+		badReq := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, map[string]any{
+			"title": "   ", "background": "背景", "desiredResult": "结果", "projectId": f.p1,
+		})
+		badID := messageID(t, badReq)
+		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+		eventBefore = f.e.app.Bus().LastID()
+		_, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, badID, true, "", "", "t5-event-prop-fail")
+		if terr == nil || terr.Code != shared.CodeBadArg {
+			t.Fatalf("bad proposal approval error = %v, want BAD_ARG", terr)
+		}
+		if evs := workT5EventsSince(t, f.e, eventBefore, "issue.updated"); len(evs) != 0 {
+			t.Fatalf("failed proposal approval emitted events: %+v", evs)
+		}
+	})
+
+	t.Run("boss HTTP decision path emits complete, decision-rejected and create events", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		issueA := f.seedIssue(f.p1, f.leader, "boss event A", nil)
+		issueB := f.seedIssue(f.p1, f.leader, "boss event B", nil)
+		req := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"issueIds": []string{issueA.ID, issueB.ID},
+		})
+		reqID := messageID(t, req)
+		eventBefore := f.e.app.Bus().LastID()
+		if _, err := f.e.app.BossSendMessage(f.ctx, f.leaderRoom, shared.BossMessageInput{
+			Kind:    shared.MessageText,
+			Content: shared.Content{shared.DecisionPart(shared.DecisionContent{Request: reqID, Approve: true}), shared.TextPart("同意")},
+		}); err != nil {
+			t.Fatalf("boss final_rollup approve: %v", err)
+		}
+		events := workT5EventsSince(t, f.e, eventBefore, "issue.updated")
+		if len(events) != 2 || workT5CountEvents(events, issueA.ID, "complete", "") != 1 || workT5CountEvents(events, issueB.ID, "complete", "") != 1 {
+			t.Fatalf("boss approve events = %+v", events)
+		}
+
+		issueC := f.seedIssue(f.p1, f.leader, "boss reject C", nil)
+		rejReq := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"issueIds": []string{issueC.ID},
+		})
+		rejID := messageID(t, rejReq)
+		eventBefore = f.e.app.Bus().LastID()
+		if _, err := f.e.app.BossSendMessage(f.ctx, f.leaderRoom, shared.BossMessageInput{
+			Kind:    shared.MessageText,
+			Content: shared.Content{shared.DecisionPart(shared.DecisionContent{Request: rejID, Approve: false}), shared.TextPart("先补证据")},
+		}); err != nil {
+			t.Fatalf("boss final_rollup reject: %v", err)
+		}
+		events = workT5EventsSince(t, f.e, eventBefore, "issue.updated")
+		if workT5CountEvents(events, issueC.ID, "decision-rejected", "") != 1 || len(events) != 1 {
+			t.Fatalf("boss reject events = %+v", events)
+		}
+
+		propReq := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, map[string]any{
+			"title": "Boss 事件提案", "background": "背景", "desiredResult": "结果", "projectId": f.p1,
+		})
+		propID := messageID(t, propReq)
+		eventBefore = f.e.app.Bus().LastID()
+		if _, err := f.e.app.BossSendMessage(f.ctx, f.leaderRoom, shared.BossMessageInput{
+			Kind:    shared.MessageText,
+			Content: shared.Content{shared.DecisionPart(shared.DecisionContent{Request: propID, Approve: true}), shared.TextPart("同意")},
+		}); err != nil {
+			t.Fatalf("boss proposal approve: %v", err)
+		}
+		issues, err := f.e.store.ListIssues(f.ctx, f.p1)
+		if err != nil || len(issues) != 4 {
+			t.Fatalf("boss proposal issues = %+v err=%v", issues, err)
+		}
+		created := issues[len(issues)-1]
+		if created.Title != "Boss 事件提案" {
+			t.Fatalf("boss proposal created = %+v", created)
+		}
+		events = workT5EventsSince(t, f.e, eventBefore, "issue.updated")
+		if workT5CountEvents(events, created.ID, "create", "") != 1 || len(events) != 1 {
+			t.Fatalf("boss proposal events = %+v", events)
+		}
+
+		// Failing Boss decision emits no events.
+		badReq := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"issueIds": []string{"iss_missing_boss_event"},
+		})
+		badID := messageID(t, badReq)
+		eventBefore = f.e.app.Bus().LastID()
+		if _, err := f.e.app.BossSendMessage(f.ctx, f.leaderRoom, shared.BossMessageInput{
+			Kind:    shared.MessageText,
+			Content: shared.Content{shared.DecisionPart(shared.DecisionContent{Request: badID, Approve: true}), shared.TextPart("同意")},
+		}); err == nil {
+			t.Fatalf("boss bad final_rollup approval succeeded")
+		}
+		if evs := workT5EventsSince(t, f.e, eventBefore, "issue.updated"); len(evs) != 0 {
+			t.Fatalf("failed boss decision emitted events: %+v", evs)
+		}
+	})
+}

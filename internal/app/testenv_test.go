@@ -26,8 +26,9 @@ import (
 // + 7 agent_* + 2 settings_* management tools = 65, plus issue_owner
 // (ownership lifecycle: claim/transfer/release) + room_members
 // + delivery_requeue (F2 dead-letter recovery) + platform_skills_resync (embedded platform-skill resync)
-// + node_list (machine/runtime model discovery) + playbook_read/playbook_update + issue_list = 74 (notice_read deleted).
-const wantToolCount = 74
+// + node_list (machine/runtime model discovery) + playbook_read/playbook_update + issue_list
+// + work_overview = 75 (notice_read deleted).
+const wantToolCount = 75
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {

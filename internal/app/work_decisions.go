@@ -105,6 +105,12 @@ func (a *App) decideHandbackRequest(ctx context.Context, q ports.Queries, reqMsg
 	if err := a.auditWith(ctx, q, workDecisionAuditActor(decMsg), "task.complete", task.ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
 		return shared.RequestResult{}, workDecisionQueryErr(err)
 	}
+	stageDecisionEvent(ctx, "task.updated", map[string]any{
+		"projectId": issue.ProjectID, "issueId": issue.ID, "taskId": task.ID, "action": "complete",
+	})
+	stageDecisionEvent(ctx, "issue.updated", map[string]any{
+		"projectId": issue.ProjectID, "issueId": issue.ID, "action": "task-complete",
+	})
 	result := shared.RequestResult{Label: "task 已完成", RefID: task.ID}
 	if task.Number > 0 && issue.ProjectID != "" {
 		if link := issueDeepLink(issue.ProjectID, task.IssueID); link != "" {
@@ -130,6 +136,15 @@ func dedupeIssueIDs(raw []string) []string {
 
 func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
 	if !dec.Approve {
+		for _, issueID := range dedupeIssueIDs(req.IssueIDs) {
+			issue, found, err := q.GetIssue(ctx, issueID)
+			if err != nil || !found {
+				continue
+			}
+			stageDecisionEvent(ctx, "issue.updated", map[string]any{
+				"projectId": issue.ProjectID, "issueId": issue.ID, "action": "decision-rejected",
+			})
+		}
 		return shared.RequestResult{}, nil
 	}
 	if err := workDecisionAuthorRole(ctx, q, reqMsg, shared.RoleLeader); err != nil {
@@ -186,6 +201,9 @@ func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, req
 		if err := a.auditWith(ctx, q, workDecisionAuditActor(decMsg), "issue.complete", issues[i].ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
 			return shared.RequestResult{}, workDecisionQueryErr(err)
 		}
+		stageDecisionEvent(ctx, "issue.updated", map[string]any{
+			"projectId": issues[i].ProjectID, "issueId": issues[i].ID, "action": "complete",
+		})
 	}
 	first := issues[0]
 	result := shared.RequestResult{Label: label, RefID: first.ID}
@@ -308,6 +326,9 @@ func (a *App) decideProposalRequest(ctx context.Context, q ports.Queries, reqMsg
 	if err := a.auditWith(ctx, q, workDecisionAuditActor(decMsg), "issue.create", created.ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
 		return shared.RequestResult{}, workDecisionQueryErr(err)
 	}
+	stageDecisionEvent(ctx, "issue.updated", map[string]any{
+		"projectId": created.ProjectID, "issueId": created.ID, "action": "create",
+	})
 	result := shared.RequestResult{
 		Label: fmt.Sprintf("已新建 issue #%d", created.Number),
 		RefID: created.ID,

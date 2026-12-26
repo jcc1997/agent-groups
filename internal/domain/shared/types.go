@@ -1035,6 +1035,80 @@ type Issue struct {
 	UpdatedAt         string   `json:"updatedAt"`
 	ClosedAt          string   `json:"closedAt,omitempty"`
 	ArchivedAt        string   `json:"archivedAt,omitempty"`
+
+	// PendingRequest is the derived read-only pending Final Rollup request
+	// waiting on the CoS for this issue (never persisted). Absent when none is
+	// pending, or when the issue is cancelled/archived.
+	PendingRequest *IssuePendingRequest `json:"pendingRequest,omitempty"`
+}
+
+// IssuePendingRequest is the read-only projection of one undecided Final
+// Rollup request targeting an issue (the newest when several are pending).
+type IssuePendingRequest struct {
+	MessageID  string `json:"messageId"`
+	RoomID     string `json:"roomId"`
+	AuthorID   string `json:"authorId"`
+	AuthorName string `json:"authorName"`
+	Kind       string `json:"kind"`
+	Body       string `json:"body"`
+	URL        string `json:"url,omitempty"`
+	CreatedAt  string `json:"createdAt"`
+}
+
+// WorkOverview is the compact global read model returned by the CoS-only
+// work_overview tool. All arrays are non-nil (empty arrays when no data).
+type WorkOverview struct {
+	Projects    []WorkOverviewProject  `json:"projects"`
+	AwaitingCoS []WorkOverviewAwaiting `json:"awaitingCoS"`
+}
+
+// WorkOverviewProject is one active project with issue state counts and its
+// current draft/open issue summaries.
+type WorkOverviewProject struct {
+	ProjectID      string              `json:"projectId"`
+	Name           string              `json:"name"`
+	Status         string              `json:"status"`
+	Todo           int                 `json:"todo"`
+	InProgress     int                 `json:"inProgress"`
+	Done           int                 `json:"done"`
+	Cancelled      int                 `json:"cancelled"`
+	ArchivedIssues int                 `json:"archivedIssues"`
+	Issues         []WorkOverviewIssue `json:"issues"`
+}
+
+// WorkOverviewIssue is one current (draft/open) issue summary in a project.
+type WorkOverviewIssue struct {
+	ID               string               `json:"id"`
+	Number           int                  `json:"number"`
+	Title            string               `json:"title"`
+	Status           string               `json:"status"`
+	Priority         string               `json:"priority"`
+	OwnerAgentID     string               `json:"ownerAgentId"`
+	OwnerName        string               `json:"ownerName"`
+	WaitingOnIssueID string               `json:"waitingOnIssueId"`
+	TaskDone         int                  `json:"taskDone"`
+	TaskTotal        int                  `json:"taskTotal"`
+	PendingRequest   *IssuePendingRequest `json:"pendingRequest,omitempty"`
+}
+
+// WorkOverviewAwaiting is one item waiting on CoS: an undecided Final Rollup
+// or Proposal request sent from a Leader room, or an unassigned draft issue
+// (kind="issue_unassigned").
+type WorkOverviewAwaiting struct {
+	Kind             string   `json:"kind"`
+	RequestMessageID string   `json:"requestMessageId,omitempty"`
+	RoomID           string   `json:"roomId,omitempty"`
+	AuthorID         string   `json:"authorId,omitempty"`
+	AuthorName       string   `json:"authorName,omitempty"`
+	Body             string   `json:"body,omitempty"`
+	IssueIDs         []string `json:"issueIds,omitempty"`
+	Title            string   `json:"title,omitempty"`
+	CreatedAt        string   `json:"createdAt"`
+	// issue_unassigned fields
+	ProjectID string `json:"projectId,omitempty"`
+	IssueID   string `json:"issueId,omitempty"`
+	Number    int    `json:"number,omitempty"`
+	Status    string `json:"status,omitempty"`
 }
 
 // Task is a work task (D4 tasks).
@@ -1536,6 +1610,11 @@ type IssueChange struct {
 	Summary   string          `json:"summary"`
 	Detail    json.RawMessage `json:"detail,omitempty"`
 	CreatedAt string          `json:"createdAt"`
+	// RoomID/MessageID anchor the change to the room message when the audit
+	// row carries source columns (for example T4 issue.complete/task.complete/
+	// issue.create proposal records), for /rooms/{roomId}#msg-{messageId}.
+	RoomID    string `json:"roomId,omitempty"`
+	MessageID string `json:"messageId,omitempty"`
 }
 
 // IssueOwnerOverrideInput is the Boss HTTP body for
