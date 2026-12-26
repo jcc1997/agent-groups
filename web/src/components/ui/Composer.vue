@@ -44,6 +44,12 @@ const props = defineProps<{
   skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
   /** Show the image attach/paste/drop entry (the send path must upload the files). */
   allowImages?: boolean
+  /**
+   * Drop the input box's own border/background so the composer can sit inside
+   * a container that already draws the boundary (e.g. the thread panel).
+   * Default keeps the normal bordered input box.
+   */
+  borderless?: boolean
   tokenRequest?: { token: ComposerToken; nonce: number }
   /** Restored draft images (already-uploaded references) for this room. */
   initialImages?: ChatImage[]
@@ -629,7 +635,7 @@ watch(
 </script>
 
 <template>
-  <div class="ui-composer composer">
+  <div class="ui-composer composer" :class="{ 'composer--borderless': props.borderless }">
     <div
       ref="composerBox"
       class="composer-box"

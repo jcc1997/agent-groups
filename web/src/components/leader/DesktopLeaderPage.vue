@@ -6,7 +6,11 @@ import { consumeListFocusPending, markListFocusPending } from '../../lib/listFoc
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { useChatScroll } from '../../composables/useChatScroll'
 import { useViewport } from '../../composables/useViewport'
-import { leaderPresence } from '../../lib/leader'
+import {
+  LEADER_PRESENCE_ICON,
+  LEADER_PRESENCE_LABEL,
+  leaderPresence,
+} from '../../lib/leader'
 import {
   buildLeaderViews,
   buildCoSView,
@@ -649,17 +653,12 @@ const leaderQuoteChip = computed(() => {
   const excerpt = quote.text.length > 60 ? `${quote.text.slice(0, 59)}…` : quote.text || '…'
   return { name: quote.name, label: '引用', excerpt, onCancel: cancelQuote }
 })
-const roomStatusText = computed(() => {
-  const current = leader.value
-  if (!current) return ''
-  const status = current.status
-  if (status === 'error') return '出错'
-  if (status === 'busy' || status === 'starting' || status === 'unreplied' || current.agent?.working === true) {
-    return '工作中'
-  }
-  if (status === 'stopped' || status === 'stalled' || status === 'offline') return '已停止'
-  return '空闲'
-})
+/** Shared room header: status is an icon (shape + tone), not a text line. */
+const leaderPresenceIcon = computed(() => LEADER_PRESENCE_ICON[leaderPresenceValue.value])
+const leaderPresenceText = computed(() => LEADER_PRESENCE_LABEL[leaderPresenceValue.value])
+const leaderHeaderModel = computed(() => leader.value?.model?.trim() || 'runtime 默认')
+/** Room settings entry belongs to the Leader room only (Office rooms have none). */
+const showRoomInfo = computed(() => !isConfig.value && !roomIsTeam.value)
 
 /* ------------------------------- creating ------------------------------- */
 
@@ -730,7 +729,7 @@ function roleOfMessage(message: LeaderMessage): string {
 
 <template>
   <section class="leader-page">
-    <PageHeader v-if="!compactRoom" title="Leader">
+    <PageHeader v-if="!compactRoom" title="房间">
       <template #actions>
         <Button data-testid="create-leader" :on-click="() => (showCreate = true)">＋ 创建 leader</Button>
       </template>
@@ -765,9 +764,9 @@ function roleOfMessage(message: LeaderMessage): string {
       </template>
 
       <div v-if="compactRoom" class="compact-room-bar">
-        <button type="button" class="compact-room-back" aria-label="返回 Leader 列表" @click="backToList">
+        <button type="button" class="compact-room-back" aria-label="返回房间列表" @click="backToList">
           <Icon name="arrow-left" :size="16" />
-          <span>返回 Leader 列表</span>
+          <span>返回房间列表</span>
         </button>
       </div>
 
@@ -782,8 +781,8 @@ function roleOfMessage(message: LeaderMessage): string {
         @click="focusRoom"
       >
         <header v-show="!threadFullscreen" class="room-head">
-          <div class="room-head-inner">
-            <div class="room-title-row">
+          <div class="room-head-inner" :class="{ 'room-head-inner--with-entry': showRoomInfo }">
+            <div class="room-head-row" data-testid="room-head-row">
               <TeamAvatar
                 v-if="roomIsTeam"
                 class="room-head-avatar"
@@ -793,15 +792,33 @@ function roleOfMessage(message: LeaderMessage): string {
                 :title="roomTitle"
                 size="lg"
               />
-              <div>
-                <div class="room-name" data-testid="room-name">{{ roomTitle }}</div>
-                <div class="room-meta">
-                  <span class="room-presence" :data-presence="leaderPresenceValue">{{ roomStatusText }}</span>
-                </div>
-              </div>
+              <span class="room-name" data-testid="room-name">{{ roomTitle }}</span>
+              <span
+                class="room-head-status"
+                data-testid="room-status"
+                :data-presence="leaderPresenceValue"
+                :data-status-icon="leaderPresenceIcon"
+                :title="`状态：${leaderPresenceText}`"
+                :aria-label="`状态：${leaderPresenceText}`"
+                role="img"
+              ><Icon :name="leaderPresenceIcon" :size="15" /></span>
+              <span class="room-head-sep" aria-hidden="true">·</span>
+              <span
+                class="room-head-node"
+                data-testid="room-head-node"
+                :title="leader.nodeTitle"
+              >{{ leader.nodeLabel }}</span>
+              <span class="room-head-sep" aria-hidden="true">·</span>
+              <span class="room-head-runtime" data-testid="room-head-runtime">{{ leader.runtime }}</span>
+              <span class="room-head-sep" aria-hidden="true">·</span>
+              <span
+                class="room-head-model"
+                data-testid="room-head-model"
+                :title="leader.model ? `模型：${leader.model}` : '未指定模型，使用 runtime 默认'"
+              >{{ leaderHeaderModel }}</span>
             </div>
             <IconButton
-              v-if="!isConfig"
+              v-if="showRoomInfo"
               class="room-config-entry"
               label="查看 Agent"
               title="查看 Agent"
@@ -1058,4 +1075,52 @@ function roleOfMessage(message: LeaderMessage): string {
 }
 .leader-room-missing { display: flex; align-items: center; justify-content: center; min-height: 320px; }
 .room-head-avatar { flex: 0 0 auto; }
+/* Shared Leader / Office room header: one compact row (name, status icon,
+   node, runtime, model) instead of a separate text status line. */
+.room-head { padding-bottom: var(--space-3); }
+.room-head-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-75);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.room-head-inner--with-entry .room-head-row { padding-right: var(--space-8-5); }
+.room-head-row .room-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-head-status {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  line-height: 0;
+}
+.room-head-status[data-presence='idle'] { color: var(--green); }
+.room-head-status[data-presence='working'] { color: var(--copper); }
+.room-head-status[data-presence='stopped'] { color: var(--muted); }
+.room-head-status :deep(svg) { display: block; }
+.room-head-sep {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--hair-strong);
+}
+.room-head-node,
+.room-head-runtime,
+.room-head-model {
+  font-family: var(--mono);
+  font-size: var(--room-meta-size);
+  color: var(--muted);
+  letter-spacing: .03em;
+  line-height: 1.4;
+}
+.room-head-node { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.room-head-runtime,
+.room-head-model { flex: 0 0 auto; }
+.room-head-model { color: var(--ink-2); }
 </style>

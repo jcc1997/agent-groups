@@ -173,20 +173,19 @@ section.room.thread-open.thread-fullscreen > .thread-panel {
   background: var(--sheet);
   overflow: hidden;
 }
+/* Compact close control only: the panel shares the room's top rhythm so the
+   close button lines up with the room header's action slot. */
 .thread-panel-head {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--space-2);
-  padding: var(--space-3-25) var(--space-4);
-  border-bottom: 1px solid var(--hair);
+  padding: var(--space-4-25) var(--space-5-5) 0;
 }
-.thread-panel-head-start {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
+.thread-panel--fullscreen .thread-panel-head {
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-4);
 }
 .thread-panel-back {
   display: inline-flex;
@@ -209,14 +208,6 @@ section.room.thread-open.thread-fullscreen > .thread-panel {
   width: 100%;
   border-left: 0;
 }
-.thread-panel-title {
-  margin: 0;
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: .12em;
-  color: var(--muted);
-}
 .thread-panel-close {
   display: grid;
   place-items: center;
@@ -233,6 +224,10 @@ section.room.thread-open.thread-fullscreen > .thread-panel {
   background: var(--sheet-2);
   color: var(--ink);
 }
+.thread-panel-close:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 1px;
+}
 .thread-panel-body {
   flex: 1;
   min-height: 0;
@@ -240,7 +235,7 @@ section.room.thread-open.thread-fullscreen > .thread-panel {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-4);
+  padding: var(--space-2-5) var(--space-4) var(--space-4);
 }
 .thread-root {
   display: grid;
@@ -363,8 +358,12 @@ section.room.thread-open.thread-fullscreen > .thread-panel {
 }
 .thread-panel-composer {
   flex: 0 0 auto;
-  padding: var(--space-2-5) var(--space-3-5) calc(var(--space-2-5) + var(--safe-bottom));
+  padding: var(--space-2-5) var(--space-3-5) calc(var(--space-3-5) + var(--safe-bottom));
   border-top: 1px solid var(--hair);
+}
+/* Align the thread reply box's bottom edge with the main room composer. */
+@media (min-width: 721px) {
+  .thread-panel-composer { padding-bottom: var(--space-4-5); }
 }
 .thread-panel-composer .composer-box { padding: var(--space-1-5); }
 .thread-panel-composer .composer-attachments { padding-left: var(--space-1); }

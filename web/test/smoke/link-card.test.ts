@@ -516,3 +516,61 @@ describe('LinkCard navigation', () => {
     expect(unsafe.text()).toContain('javascript:alert(1)')
   })
 })
+
+describe('LinkCard first render without loading flicker and kind icons', () => {
+  it('renders a cached title immediately on remount instead of flashing the #id fallback', async () => {
+    api.getProject.mockResolvedValueOnce({
+      project: project(),
+      issues: [issue({ title: '断网记账' })],
+    })
+    const first = mountCard('/projects/p1/issues/i1')
+    await flushPromises()
+    expect(first.get('[data-testid="link-card-title"]').text()).toBe('断网记账')
+    first.unmount()
+
+    // Fresh store (no project details) + a fetch that never resolves: the
+    // remount must still show the known title from cache, not `#1`.
+    const projects = useProjectsStore()
+    projects.projects = []
+    projects.details = {}
+    api.getProject.mockImplementationOnce(() => new Promise(() => {}))
+    const second = mountCard('/projects/p1/issues/i1')
+    const card = second.get('[data-testid="link-card"]')
+    expect(second.get('[data-testid="link-card-title"]').text()).toBe('断网记账')
+    expect(card.attributes('data-unavailable')).toBeUndefined()
+    expect(card.attributes('disabled')).toBeUndefined()
+    await card.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects/p1/issues/i1')
+  })
+
+  it('uses the store title on the very first render without waiting for a fetch', () => {
+    seedIssue({ title: '断网记账', status: 'open' })
+    const wrapper = mountCard('/projects/p1/issues/i1')
+    expect(wrapper.get('[data-testid="link-card-title"]').text()).toBe('断网记账')
+    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('进行中')
+    expect(api.getProject).not.toHaveBeenCalled()
+  })
+
+  it('renders kind icons via Icon svg instead of bare glyphs', async () => {
+    const projects = useProjectsStore()
+    projects.details.p1 = { project: project(), issues: [issue()] }
+    projects.issueDetails.i1 = { issue: issue(), tasks: [task()] }
+
+    const issueCard = mountCard('/projects/p1/issues/i1')
+    const taskCard = mountCard('/projects/p1/issues/i1#task-task-32')
+    const docCard = mountCard('/projects/p1/docs/docs/architecture.md')
+    await flushPromises()
+    for (const card of [issueCard, taskCard, docCard]) {
+      const icon = card.get('.link-card-icon')
+      expect(icon.find('svg').exists()).toBe(true)
+      expect(icon.text().trim()).toBe('')
+      expect(icon.text()).not.toContain('☐')
+      expect(icon.text()).not.toContain('◇')
+      expect(icon.text()).not.toContain('▤')
+    }
+    // Keep the existing testids/title behavior intact.
+    expect(taskCard.get('[data-testid="link-card-title"]').text()).toBe('断网提示')
+    expect(docCard.get('[data-testid="link-card-title"]').text()).toBe('architecture')
+  })
+})

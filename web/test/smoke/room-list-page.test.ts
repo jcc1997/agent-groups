@@ -76,7 +76,7 @@ function room(overrides: Partial<Room> & Pick<Room, 'id' | 'kind'>): Room {
 }
 
 const AGENTS: Agent[] = [
-  leaderAgent('leader-1', '小周', { status: 'busy', statusRaw: 'busy', directRoomId: 'room-leader-1' }),
+  leaderAgent('leader-1', '小周', { status: 'busy', statusRaw: 'busy', directRoomId: 'room-leader-1', nodeId: 'node-1', model: 'model-x' }),
   leaderAgent('leader-2', '老王', { status: 'error', statusRaw: 'error', directRoomId: 'room-leader-2' }),
   niumaAgent('niuma-1', '阿牛', 'leader-1'),
   niumaAgent('niuma-2', '阿花', 'leader-1'),
@@ -248,7 +248,7 @@ function pageFetch(options: { messages?: ChatMessage[]; rooms?: Room[] } = {}) {
       return ok({ sites: [{ agentId: 'boss', role: 'boss', currentRoomId: 'room-boss', room: { id: 'room-boss', kind: 'boss' } }] })
     }
     if (url.includes('/skills')) return ok({ skills: [] })
-    if (url.includes('/nodes')) return ok({ nodes: [] })
+    if (url.includes('/nodes')) return ok({ nodes: [{ id: 'node-1', name: 'NodeA', status: 'online' }] })
     if (url.includes('/cos')) {
       return ok({
         agent: { id: 'cos-1', name: 'CoS', role: 'cos', runtime: 'dsh', status: 'idle' },
@@ -428,7 +428,7 @@ describe('room list in DesktopLeaderPage', () => {
 })
 
 describe('team room route and header', () => {
-  it('opens /rooms/{officeRoomId}, loads its messages, sends to that room id, lists members for @, and shows only name/status/info', async () => {
+  it('opens /rooms/{officeRoomId}, loads its messages, sends to that room id, lists members for @, and shares the room header without a settings entry', async () => {
     const { wrapper, onNavigate, fetchMock, posts } = mountPage({
       name: 'leader',
       leaderId: 'room-office-1',
@@ -443,15 +443,21 @@ describe('team room route and header', () => {
     expect(wrapper.find('[data-testid="thread-summary"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="message-reply"]').exists()).toBe(true)
     const headerText = wrapper.get('.room-head').text()
-    expect(headerText).not.toContain('dsh')
     expect(headerText).not.toContain('未回复')
     expect(wrapper.find('[data-testid="unreplied-retry"]').exists()).toBe(false)
     expect(wrapper.find('.room-site').exists()).toBe(false)
     expect(wrapper.find('[data-testid="leader-config-open"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="room-info"]').exists()).toBe(true)
-
-    await wrapper.get('[data-testid="room-info"]').trigger('click')
-    expect(onNavigate).toHaveBeenLastCalledWith('/agents/leader-1')
+    // Shared header: name + status icon + node + runtime + model on one row,
+    // no separate text status line, and Office rooms have no settings entry.
+    expect(wrapper.find('.room-meta').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="room-head-row"]').text()).toContain('小周 的 Office')
+    expect(wrapper.get('[data-testid="room-head-row"]').text()).toContain('DSH')
+    expect(wrapper.get('[data-testid="room-status"]').attributes('data-presence')).toBe('working')
+    expect(wrapper.get('[data-testid="room-status"]').attributes('title')).toContain('工作中')
+    expect(wrapper.get('[data-testid="room-head-node"]').text()).toBe('NodeA')
+    expect(wrapper.get('[data-testid="room-head-runtime"]').text().toLowerCase()).toBe('dsh')
+    expect(wrapper.get('[data-testid="room-head-model"]').text()).toBe('model-x')
+    expect(wrapper.find('[data-testid="room-info"]').exists()).toBe(false)
 
     // @ candidates include this team room's members (Leader + niumas).
     const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
@@ -564,6 +570,98 @@ describe('room summary contract and direct room-id routing', () => {
     expect(
       fetchMock.mock.calls.some(([url]) => String(url).includes('/rooms/room-leader-1/messages')),
     ).toBe(true)
+    expect(wrapper.find('[data-testid="room-info"]').exists()).toBe(true)
+  })
+})
+
+describe('room list search and shared header', () => {
+  it('filters rooms by room name or Leader name, case-insensitively, with an empty-search state', async () => {
+    const wrapper = mount(DesktopLeaderIndex, {
+      props: {
+        rooms: ROOMS,
+        agents: AGENTS,
+        leaders: buildLeaderViews(AGENTS, []),
+        activeRoomId: 'room-leader-1',
+        onSelectRoom: vi.fn(),
+        onClickIndex: vi.fn(),
+        onFocusList: vi.fn(),
+        onPointerDown: vi.fn(),
+      },
+    })
+    const rows = () => wrapper.findAll('[data-testid="leader-row"]').map((row) => row.attributes('data-room-id'))
+    expect(rows()).toEqual(['room-leader-1', 'room-office-1', 'room-leader-2', 'room-office-2'])
+
+    const search = wrapper.get('[data-testid="leader-search"]')
+    // Room name match (Office).
+    await search.setValue('office')
+    expect(rows()).toEqual(['room-office-1', 'room-office-2'])
+
+    // Leader name match (小周 owns both Office + Leader rooms).
+    await search.setValue('小周')
+    expect(rows()).toEqual(['room-leader-1', 'room-office-1'])
+
+    // Case-insensitive room kind name.
+    await search.setValue('OFFICE')
+    expect(rows()).toEqual(['room-office-1', 'room-office-2'])
+
+    // No match → search empty state (not the "no rooms" empty state).
+    await search.setValue('不存在')
+    expect(rows()).toEqual([])
+    expect(wrapper.find('[data-testid="leader-empty"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="leader-search-empty"]').text()).toContain('没有匹配的房间')
+    expect(wrapper.get('.index-head-right').text()).toContain('00')
+
+    // Clear button restores the full list; Esc clears too.
+    await wrapper.get('[data-testid="leader-search-reset"]').trigger('click')
+    expect(rows()).toHaveLength(4)
+    await search.setValue('老王')
+    expect(rows()).toEqual(['room-leader-2', 'room-office-2'])
+    await search.trigger('keydown', { key: 'Escape' })
+    expect(rows()).toHaveLength(4)
+  })
+
+  it('keeps searching/rows inside the scrollable list column (root list is the scroll container)', () => {
+    const wrapper = mount(DesktopLeaderIndex, {
+      props: {
+        rooms: ROOMS,
+        agents: AGENTS,
+        leaders: buildLeaderViews(AGENTS, []),
+        onClickIndex: vi.fn(),
+        onFocusList: vi.fn(),
+        onPointerDown: vi.fn(),
+      },
+    })
+    const root = wrapper.get('[data-testid="leader-index"]')
+    expect(root.classes()).toContain('leader-index-inner')
+    expect(root.find('[data-testid="leader-search"]').exists()).toBe(true)
+    // Rows stay keyboard operable.
+    expect(root.get('[data-testid="leader-row"]').attributes('tabindex')).toBe('0')
+  })
+
+  it('Leader room header shares the single-row layout: name, status icon, node, runtime, model (no room-meta)', async () => {
+    const { wrapper } = mountPage({ name: 'leader', leaderId: 'room-leader-1', room: 'direct' })
+    await waitFor(() => wrapper.find('[data-testid="room-head-row"]').exists())
+    expect(wrapper.get('.page-title').text()).toBe('房间')
+    expect(wrapper.get('[data-testid="room-name"]').text()).toBe('小周')
+    expect(wrapper.find('.room-meta').exists()).toBe(false)
+    expect(wrapper.find('.room-title-row').exists()).toBe(false)
+    const row = wrapper.get('[data-testid="room-head-row"]')
+    const status = row.get('[data-testid="room-status"]')
+    expect(status.attributes('data-presence')).toBe('working')
+    expect(status.attributes('data-status-icon')).toBe('status-working')
+    expect(status.attributes('title')).toContain('工作中')
+    expect(status.attributes('aria-label')).toContain('工作中')
+    expect(row.get('[data-testid="room-head-node"]').text()).toBe('NodeA')
+    expect(row.get('[data-testid="room-head-runtime"]').text().toLowerCase()).toBe('dsh')
+    expect(row.get('[data-testid="room-head-model"]').text()).toBe('model-x')
+    // Order in the single row: name → status → node → runtime → model.
+    const html = row.html()
+    const positions = ['room-name', 'room-status', 'room-head-node', 'room-head-runtime', 'room-head-model'].map((id) =>
+      html.indexOf(`data-testid="${id}"`),
+    )
+    expect(positions.every((pos) => pos >= 0)).toBe(true)
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions)
+    // Leader room keeps the settings entry.
     expect(wrapper.find('[data-testid="room-info"]').exists()).toBe(true)
   })
 })

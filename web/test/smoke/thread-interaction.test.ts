@@ -290,7 +290,12 @@ describe('ThreadPanel rendering and reply actions', () => {
   it('renders the root and seq-ordered replies without nested reply controls, and closes', async () => {
     const { wrapper, onClose } = mountPanel()
     expect(wrapper.get('[data-testid="thread-panel"]').classes()).toContain('thread-panel')
-    expect(wrapper.get('.thread-panel-title').text()).toBe('thread')
+    // No meaningless "thread" title bar: only the compact close control remains.
+    expect(wrapper.find('.thread-panel-title').exists()).toBe(false)
+    expect(wrapper.find('.thread-panel-head-start').exists()).toBe(false)
+    const close = wrapper.get('[data-testid="thread-panel-close"]')
+    expect(close.attributes('aria-label')).toBe('关闭 thread')
+    expect(wrapper.get('.thread-panel-head').text().trim()).toBe('')
     expect(wrapper.get('[data-testid="thread-root-text"]').text()).toContain('根消息')
     expect(wrapper.get('[data-testid="thread-root"]').text()).toContain('小周')
     expect(wrapper.get('[data-testid="thread-root"]').text()).toContain('15:38')
@@ -318,6 +323,8 @@ describe('ThreadPanel rendering and reply actions', () => {
     expect(wrapper.find('[data-testid="thread-empty"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="thread-reply"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="chat-composer"]').attributes('data-placeholder')).toBe('回复…')
+    // Thread reply uses the borderless composer (no double border with the panel).
+    expect(wrapper.get('.thread-panel-composer .composer').classes()).toContain('composer--borderless')
     expect((wrapper.get('[data-testid="chat-composer"]').element as HTMLElement).innerHTML).toBe('thread draft')
 
     await wrapper.get('[data-testid="chat-send"]').trigger('click')

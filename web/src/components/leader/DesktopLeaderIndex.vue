@@ -17,6 +17,7 @@ import EmptyState from '../ui/EmptyState.vue'
 import Skeleton from '../ui/Skeleton.vue'
 import Tag from '../ui/Tag.vue'
 import TeamAvatar from '../ui/TeamAvatar.vue'
+import Icon from '../Icon.vue'
 
 const props = defineProps<{
   /** Open leader/team rooms with T7 latestMessage + members. */
@@ -142,6 +143,23 @@ function isActive(row: RoomListRow): boolean {
   return Boolean(props.activeId && row.leaderId === props.activeId)
 }
 
+/** Room search: filter by room name or Leader name (case-insensitive). */
+const query = ref('')
+const trimmedQuery = computed(() => query.value.trim())
+const visibleRows = computed<RoomListRow[]>(() => {
+  const needle = trimmedQuery.value.toLowerCase()
+  if (!needle) return displayRows.value
+  return displayRows.value.filter(
+    (row) =>
+      row.name.toLowerCase().includes(needle) ||
+      row.leaderName.toLowerCase().includes(needle),
+  )
+})
+
+function clearSearch(): void {
+  query.value = ''
+}
+
 function selectRow(row: RoomListRow): void {
   if (props.onSelectRoom) {
     props.onSelectRoom(row)
@@ -181,8 +199,33 @@ function rowAria(row: RoomListRow): string {
           @click.stop="props.onToggleArchived?.()"
           @pointerdown.stop
         >{{ props.showArchived ? '隐藏已归档' : `显示已归档 (${props.archivedCount})` }}</button>
-        <span>{{ String(displayRows.length).padStart(2, '0') }}</span>
+        <span>{{ String(visibleRows.length).padStart(2, '0') }}</span>
       </span>
+    </div>
+    <div class="index-search">
+      <Icon name="search" :size="12" class="index-search-icon" />
+      <input
+        v-model="query"
+        type="search"
+        class="index-search-input"
+        data-testid="leader-search"
+        placeholder="搜索房间"
+        aria-label="搜索房间"
+        autocomplete="off"
+        @click.stop
+        @pointerdown.stop
+        @keydown.escape="clearSearch"
+      />
+      <button
+        v-if="query"
+        type="button"
+        class="index-search-clear"
+        data-testid="leader-search-clear"
+        aria-label="清除搜索"
+        title="清除搜索"
+        @click.stop="clearSearch"
+        @pointerdown.stop
+      >×</button>
     </div>
     <Skeleton
       v-if="props.loading && !displayRows.length"
@@ -195,11 +238,11 @@ function rowAria(row: RoomListRow): string {
       v-else-if="!displayRows.length"
       class="leader-empty"
       data-testid="leader-empty"
-      :title="(props.archivedCount ?? 0) > 0 ? '没有活跃的 leader' : '还没有 leader'"
+      :title="(props.archivedCount ?? 0) > 0 ? '没有活跃的房间' : '还没有房间'"
       :description="
         (props.archivedCount ?? 0) > 0
           ? '点上方「显示已归档」查看已归档项。'
-          : 'Leader 负责接住目标、组织 niuma 交付。点右上角「＋ 创建 leader」开始。'
+          : '点击右上角「＋ 创建 leader」，创建后你和它的房间会出现在这里。'
       "
     >
       <Button
@@ -210,8 +253,17 @@ function rowAria(row: RoomListRow): string {
         :on-click="props.onCreate"
       >＋ 创建 leader</Button>
     </EmptyState>
+    <EmptyState
+      v-else-if="!visibleRows.length"
+      class="leader-empty"
+      data-testid="leader-search-empty"
+      title="没有匹配的房间"
+      :description="`没有找到与「${trimmedQuery}」匹配的房间，换个关键词试试。`"
+    >
+      <Button size="sm" variant="quiet" data-testid="leader-search-reset" :on-click="clearSearch">清除搜索</Button>
+    </EmptyState>
     <div
-      v-for="row in displayRows"
+      v-for="row in visibleRows"
       :key="row.roomId"
       class="leader-row room-row"
       :class="{ active: isActive(row) }"
@@ -268,6 +320,44 @@ function rowAria(row: RoomListRow): string {
 .index-head-right { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-2); font-family: var(--mono); font-size: 9px; color: var(--muted); }
 .leader-index-inner { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .leader-list-skeleton { padding: var(--space-2) 0; }
+.index-head, .index-search { flex: 0 0 auto; }
+.index-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-1-5) 0 var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--sheet-2);
+  transition: border-color .15s var(--ease), background .15s var(--ease);
+}
+.index-search:focus-within { border-color: var(--copper); background: var(--sheet); }
+.index-search-icon { flex: 0 0 auto; color: var(--muted); }
+.index-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: var(--space-1-5) 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink);
+  outline: none;
+}
+.index-search-input::placeholder { color: var(--muted); }
+.index-search-input::-webkit-search-cancel-button { display: none; }
+.index-search-clear {
+  flex: 0 0 auto;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.index-search-clear:hover { color: var(--ink); }
 .archived-toggle {
   border: 1px solid var(--hair);
   border-radius: 3px;

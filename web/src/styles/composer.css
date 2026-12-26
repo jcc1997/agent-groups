@@ -133,6 +133,15 @@
 }
 .composer-box.is-dragging { outline: 2px dashed var(--accent, #6b8afd); outline-offset: -4px; }
 
+/* Borderless variant (thread panel): the container already draws the boundary,
+   so the composer box drops its own border/background (single border, no double). */
+.composer--borderless .composer-box,
+.composer--borderless .composer-box:focus-within {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
 /* Narrow rooms: give the send action a real inset from the box edge. */
 @media (max-width: 720px) {
   .room > .composer { padding-left: var(--space-3-5); padding-right: var(--space-3-5); }

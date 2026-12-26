@@ -107,3 +107,20 @@ describe('ui/Composer (plain-text multiline input)', () => {
     expect(onUpdate).toHaveBeenCalledWith('**pasted** &lt;b&gt;rich&lt;/b&gt;')
   })
 })
+
+describe('ui/Composer borderless variant', () => {
+  it('keeps the default bordered composer unless borderless is passed', () => {
+    const onUpdate = vi.fn()
+    const onSend = vi.fn()
+    const normal = mount(UiComposer, { props: { modelValue: '', onUpdate, onSend } })
+    expect(normal.get('.ui-composer').classes()).toContain('composer')
+    expect(normal.get('.ui-composer').classes()).not.toContain('composer--borderless')
+
+    const borderless = mount(UiComposer, { props: { modelValue: '', onUpdate, onSend, borderless: true } })
+    expect(borderless.get('.ui-composer').classes()).toContain('composer--borderless')
+    // The box keeps its layout/padding for height alignment; only its border is dropped.
+    expect(borderless.get('.composer-box').exists()).toBe(true)
+    expect(borderless.get('[data-testid="chat-composer"]').exists()).toBe(true)
+    expect(borderless.get('[data-testid="chat-send"]').exists()).toBe(true)
+  })
+})
