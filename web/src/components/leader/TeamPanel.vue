@@ -203,6 +203,11 @@ async function saveConfig(worker: Agent): Promise<void> {
   if (editName.value.trim() && editName.value.trim() !== worker.name) {
     patch.name = editName.value.trim()
   }
+  const runtimeChanged =
+    Boolean(editRuntime.value) &&
+    editRuntime.value !== runtimeIdOf(worker.effectiveConfig?.runtime ?? worker.runtime)
+  const modelChanged = editModel.value.trim() !== (worker.effectiveConfig?.model ?? worker.model ?? '')
+  const nameChanged = Boolean(editName.value.trim()) && editName.value.trim() !== worker.name
   if (editRuntime.value) patch.runtime = editRuntime.value
   patch.model = editModel.value.trim()
   if (skillsAvailable.value) patch.skills = enabledEditSkills.value
@@ -210,13 +215,14 @@ async function saveConfig(worker: Agent): Promise<void> {
   if (updated?.agent) {
     editingId.value = ''
     if (updated.hotReloaded) ui.toast('已热更：运行中的 niuma 已用新配置重启')
-    else ui.toast('已保存，下一次启动生效')
+    else if (runtimeChanged || modelChanged || nameChanged) ui.toast('已保存，下一次启动生效')
+    else ui.toast('已保存，下一条消息自动生效')
     return
   }
   editError.value = team.actionError || '保存失败，请重试。'
 }
 
-/** Skills-only save (contract §7); surfaces 已热更 / 下一次启动生效. */
+/** Skills-only save (contract §7); prompt/skill changes apply on the next turn. */
 async function saveSkillsOnly(worker: Agent): Promise<void> {
   editError.value = ''
   skillsHint.value = ''
@@ -228,7 +234,7 @@ async function saveSkillsOnly(worker: Agent): Promise<void> {
   if (result.effectiveConfig?.skills) editSkills.value = [...result.effectiveConfig.skills]
   skillsHint.value = result.hotReloaded
     ? '已热更：运行中的 niuma 已用新配置重启，下一条消息即生效。'
-    : '已保存，下一次启动生效。'
+    : '已保存，下一条消息自动生效。'
   if (result.warning) skillsHint.value += `（${result.warning}）`
 }
 
@@ -383,7 +389,7 @@ async function reload(): Promise<void> {
               <Switch v-model="editInherit" data-testid="niuma-config-inherit" />
             </Field>
           </div>
-          <Field label="Niuma 人格（仅此 niuma）" hint="由 leader 为这个 niuma 配置；空时回退平台默认 Niuma 人格，不继承 leader 人格。保存后需停止→再启动该 niuma 生效。" required>
+          <Field label="Niuma 人格（仅此 niuma）" hint="由 leader 为这个 niuma 配置；空时回退平台默认 Niuma 人格，不继承 leader 人格。保存后下一条消息自动生效。" required>
             <Textarea v-model="editPrompt" rows="2" data-testid="niuma-config-prompt" />
           </Field>
           <div class="niuma-skills" data-testid="niuma-skills">

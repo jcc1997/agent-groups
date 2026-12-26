@@ -64,42 +64,95 @@ export function promptSourceLabel(source?: string, templateId?: string): string 
   }
 }
 
-export type PreviewLayerKey = 'platformIntro' | 'collaborationWorkflow' | 'persona' | 'skills' | 'hardRules'
+export type PreviewLayerKey = 'commonPrompt' | 'rolePrompt' | 'persona' | 'skills' | 'hardRules'
 
 const PREVIEW_LAYER_KEYS: PreviewLayerKey[] = [
-  'platformIntro',
-  'collaborationWorkflow',
+  'commonPrompt',
+  'rolePrompt',
   'persona',
   'skills',
   'hardRules',
 ]
 
-/** Find a prompt-preview layer by canonical key. */
+const LEGACY_COMMON_LAYER_KEYS = ['platformIntro', 'collaborationWorkflow']
+
+/** Find a prompt-preview layer by canonical prompt-v10 key. */
 export function previewLayer(preview: PromptPreview | null | undefined, key: PreviewLayerKey): PromptPreviewLayer | undefined {
-  return preview?.layers?.find((layer) => layer.key === key)
+  const direct = preview?.layers?.find((layer) => layer.key === key)
+  if (direct) return direct
+  if (key === 'commonPrompt') {
+    // Legacy payloads split the common prompt into platformIntro/collaborationWorkflow.
+    return preview?.layers?.find((layer) => LEGACY_COMMON_LAYER_KEYS.includes(layer.key))
+  }
+  return undefined
+}
+
+export type FixedLayerKey = 'commonPrompt' | 'rolePrompt' | 'hardRules'
+
+export interface FixedLayerDefaults {
+  commonPrompt?: string
+  cosPrompt?: string
+  leaderPrompt?: string
+  niumaPrompt?: string
+  /** Legacy aliases for commonPrompt (kept for old /meta payloads). */
+  platformIntro?: string
+  collaborationWorkflow?: string
+  hardRules?: string
+}
+
+function nonEmpty(value?: string): string {
+  return (value ?? '').trim()
+}
+
+function legacyCommonText(defaults: FixedLayerDefaults | null | undefined): string {
+  return nonEmpty(defaults?.platformIntro) || nonEmpty(defaults?.collaborationWorkflow)
+}
+
+/** Per-role prompt text from /meta defaults (cosPrompt / leaderPrompt / niumaPrompt). */
+export function rolePromptFromDefaults(
+  defaults: FixedLayerDefaults | null | undefined,
+  role?: string,
+): string {
+  switch ((role ?? '').toLowerCase()) {
+    case 'cos':
+      return nonEmpty(defaults?.cosPrompt)
+    case 'leader':
+      return nonEmpty(defaults?.leaderPrompt)
+    case 'niuma':
+      return nonEmpty(defaults?.niumaPrompt)
+    default:
+      return ''
+  }
 }
 
 /**
- * Fixed L0/L1 layer texts: prefer meta.promptDefaults (always available), fall
- * back to a prompt-preview layer. Returns empty string when neither is loaded.
+ * Fixed L0/L1 layer texts (prompt-v10): prefer meta.promptDefaults (always
+ * available), fall back to a prompt-preview layer. Legacy platformIntro /
+ * collaborationWorkflow fields and preview layers stay readable as the
+ * common-prompt fallback; rolePrompt prefers the preview's effective role
+ * layer, then meta's per-role prompt.
  */
 export function fixedLayerText(
-  key: 'platformIntro' | 'collaborationWorkflow' | 'hardRules',
-  defaults: {
-    platformIntro?: string
-    collaborationWorkflow?: string
-    hardRules?: string
-  } | null | undefined,
+  key: FixedLayerKey,
+  defaults: FixedLayerDefaults | null | undefined,
   preview?: PromptPreview | null,
+  role?: string,
 ): string {
-  const fromMeta = defaults?.[key]
-  if (fromMeta && fromMeta.trim()) return fromMeta
-  return previewLayer(preview, key)?.text ?? ''
+  if (key === 'commonPrompt') {
+    const fromMeta = nonEmpty(defaults?.commonPrompt) || legacyCommonText(defaults)
+    return fromMeta || nonEmpty(previewLayer(preview, 'commonPrompt')?.text)
+  }
+  if (key === 'rolePrompt') {
+    const fromPreview = nonEmpty(previewLayer(preview, 'rolePrompt')?.text)
+    if (fromPreview) return fromPreview
+    return rolePromptFromDefaults(defaults, role) || legacyCommonText(defaults)
+  }
+  return nonEmpty(defaults?.hardRules) || nonEmpty(previewLayer(preview, 'hardRules')?.text)
 }
 
-export const FIXED_LAYER_LABELS: Record<'platformIntro' | 'collaborationWorkflow' | 'hardRules', string> = {
-  platformIntro: '平台介绍',
-  collaborationWorkflow: '协作流程',
+export const FIXED_LAYER_LABELS: Record<FixedLayerKey, string> = {
+  commonPrompt: '共同提示词',
+  rolePrompt: '角色提示词',
   hardRules: '硬规则',
 }
 

@@ -207,3 +207,13 @@ describe('CreateLeaderDialog model selection', () => {
     expect(row?.text()).toContain('HY4 Flash')
   })
 })
+
+describe('CreateLeaderDialog prompt-v10 persona hint', () => {
+  it('says persona changes take effect on the next message, not after a restart', async () => {
+    const { wrapper } = await mountDialog([node()])
+    const text = wrapper.text()
+    expect(text).toContain('共同提示词、角色提示词、硬规则')
+    expect(text).toContain('下一条消息自动生效')
+    expect(text).not.toMatch(/下次启动|重启/)
+  })
+})

@@ -178,9 +178,29 @@ async function mountPage(options: { hash?: string; agent?: Agent; node?: Executi
   mocks.getMeta.mockResolvedValue({
     version: 'test',
     runtimes: [],
-    promptDefaults: { platformIntro: '平台', collaborationWorkflow: '流程', hardRules: '规则' },
+    promptDefaults: {
+      commonPrompt: '共同提示词正文',
+      cosPrompt: 'CoS 角色提示词',
+      leaderPrompt: 'Leader 角色提示词',
+      niumaPrompt: 'Niuma 角色提示词',
+      platformIntro: '共同提示词正文',
+      collaborationWorkflow: '共同提示词正文',
+      hardRules: '硬规则正文',
+      promptVersion: 'prompt-v10',
+    },
   })
-  mocks.getPromptPreview.mockResolvedValue({ personaSource: 'builtin', layers: [], promptVersion: 'v1' })
+  mocks.getPromptPreview.mockResolvedValue({
+    agentId: agent.id,
+    role: 'leader',
+    promptVersion: 'prompt-v10',
+    personaSource: 'builtin',
+    layers: [
+      { key: 'commonPrompt', title: '共同提示词', source: 'fixed', text: '共同提示词正文' },
+      { key: 'rolePrompt', title: '角色提示词', source: 'fixed', text: 'Leader 预览角色提示词' },
+      { key: 'persona', title: '角色人格', source: 'default', text: '默认 Leader 人格回退正文' },
+      { key: 'hardRules', title: '硬规则', source: 'fixed', text: '硬规则正文' },
+    ],
+  })
   mocks.patchAgentConfigResult.mockResolvedValue({
     agent,
     config: {},
@@ -409,6 +429,56 @@ describe('Agent 页：保存后重启询问', () => {
     expect(wrapper.find('[data-testid="config-require-approval"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="config-section-basic"]').text()).not.toContain('默认项目')
     expect(wrapper.get('[data-testid="config-section-tools"]').text()).not.toContain('危险操作需审批')
+  })
+})
+
+describe('Agent 页：prompt-v10 固定层与生效提示', () => {
+  it('renders commonPrompt and the preview rolePrompt instead of the legacy split layers', async () => {
+    const { wrapper } = await mountPage()
+    const common = wrapper.get('[data-testid="config-layer-common"]')
+    expect(common.text()).toContain('共同提示词')
+    expect(common.text()).toContain('共同提示词正文')
+    const role = wrapper.get('[data-testid="config-layer-role"]')
+    expect(role.text()).toContain('角色提示词')
+    expect(role.text()).toContain('Leader 预览角色提示词')
+    expect(wrapper.get('[data-testid="config-layer-hardrules"]').text()).toContain('硬规则正文')
+    expect(wrapper.find('[data-testid="config-layer-platform"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="config-layer-workflow"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="config-section-prompt"]').text()).not.toContain('平台介绍')
+    expect(wrapper.get('[data-testid="config-section-prompt"]').text()).not.toContain('协作流程')
+    expect(wrapper.get('[data-testid="config-prompt-version"]').text()).toBe('prompt-v10')
+  })
+
+  it('shows next-message hints for persona and skills saves instead of restart hints', async () => {
+    const { wrapper } = await mountPage()
+    const promptSection = wrapper.get('[data-testid="config-section-prompt"]')
+    expect(promptSection.text()).toContain('下一条消息自动生效')
+    expect(promptSection.text()).not.toMatch(/下次启动|停止 → 启动|重启该 leader/)
+    expect(promptSection.text()).toContain('共同提示词、角色提示词、硬规则由产品固定')
+
+    await wrapper.get('[data-testid="config-prompt-input"]').setValue('新的 Leader 人格')
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
+    const feedback = wrapper.get('[data-testid="config-feedback"]').text()
+    expect(feedback).toContain('配置已保存')
+    expect(feedback).toContain('下一条消息自动生效')
+    expect(feedback).not.toMatch(/下次启动|重启/)
+
+    await wrapper.get('[data-testid="config-skills-save"]').trigger('click')
+    await flushPromises()
+    const skillsSection = wrapper.get('[data-testid="config-section-skills"]')
+    expect(skillsSection.text()).toContain('下一条消息自动生效')
+    expect(skillsSection.text()).not.toMatch(/下次启动|重启/)
+  })
+
+  it('keeps restart hints when runtime/model/name changes are saved', async () => {
+    const { wrapper, pinia } = await mountPage()
+    const ui = useUiStore(pinia)
+    await wrapper.get('[data-testid="config-name-input"]').setValue('Renamed Leader')
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
+    expect(ui.confirmRequest?.confirmTestId).toBe('config-save-restart-confirm')
+    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('下次启动/重启该 leader 生效')
   })
 })
 

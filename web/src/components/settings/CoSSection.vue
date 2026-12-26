@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { suggestAgentName } from '../../api/agents'
 import { errorMessage } from '../../api/client'
 import { runtimeDisplayName } from '../../api/meta'
+import { fixedLayerText } from '../../lib/personaTemplates'
 import {
   DEFAULT_COS_NAME,
   DEFAULT_COS_SKILLS,
@@ -72,6 +73,12 @@ const defaultCoSPersona = computed(
 )
 
 const fixed = computed(() => meta.meta?.promptDefaults)
+const fixedCommon = computed(() => fixedLayerText('commonPrompt', fixed.value, null))
+const fixedCosRole = computed(() => {
+  const text = fixedLayerText('rolePrompt', fixed.value, null, 'cos')
+  // Old fixtures only have the legacy common aliases; never show them twice.
+  return text && text !== fixedCommon.value ? text : ''
+})
 
 /** Fill the textarea with the platform default persona (does not save by itself). */
 function restoreDefaultPrompt(): void {
@@ -688,18 +695,18 @@ onBeforeUnmount(() => {
           :disabled="busy"
         ></textarea>
         <p class="set-hint cos-save-hint">
-          助理 / 文书定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。固定层（平台介绍、协作流程、硬规则）由平台只读注入，不在此编辑。
+          助理 / 文书定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。固定层（共同提示词、CoS 角色提示词、硬规则）由平台只读注入，不在此编辑。
         </p>
       </div>
       <details class="cos-fixed-layers" data-testid="cos-fixed-layers">
         <summary>查看固定层（只读）</summary>
         <div class="cos-fixed-layer">
-          <b>平台介绍</b>
-          <p data-testid="cos-fixed-platform">{{ fixed?.platformIntro || '—' }}</p>
+          <b>共同提示词</b>
+          <p data-testid="cos-fixed-common">{{ fixedCommon || '—' }}</p>
         </div>
-        <div class="cos-fixed-layer">
-          <b>协作流程</b>
-          <p data-testid="cos-fixed-workflow">{{ fixed?.collaborationWorkflow || '—' }}</p>
+        <div v-if="fixedCosRole" class="cos-fixed-layer">
+          <b>CoS 角色提示词</b>
+          <p data-testid="cos-fixed-role">{{ fixedCosRole }}</p>
         </div>
         <div class="cos-fixed-layer">
           <b>硬规则</b>
@@ -755,7 +762,7 @@ onBeforeUnmount(() => {
           data-testid="cos-skills-empty"
         />
         <p v-if="defaultSkillWarning" class="cos-inline-warn" role="status" data-testid="cos-default-skill-warning">
-          仓库中未全部启用 5 个 CoS 默认 skill：{{ DEFAULT_COS_SKILLS_LABEL }}；缺失或禁用的项下次启动不再注入，可在 skill 仓库启用。
+          仓库中未全部启用 5 个 CoS 默认 skill：{{ DEFAULT_COS_SKILLS_LABEL }}；缺失或禁用的项下一轮不再注入，可在 skill 仓库启用。
         </p>
       </div>
 
@@ -813,7 +820,7 @@ onBeforeUnmount(() => {
       <p v-if="resetArmed" class="cos-inline-warn" role="status" data-testid="cos-reset-warning">
         重置会清空对话上下文；长期知识文档保留。
       </p>
-      <p v-else class="set-hint cos-save-hint">保存后下次启动/重启该 CoS 生效（停止 → 启动）。</p>
+      <p v-else class="set-hint cos-save-hint">保存后下一条消息自动生效。</p>
     </div>
 
     <CoSCreateDialog v-if="createOpen" :on-close="closeCreate" :on-navigate="props.onNavigate" />
