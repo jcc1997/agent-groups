@@ -1793,11 +1793,15 @@ func TestWorkT5InternalValidationErrorsPropagate(t *testing.T) {
 		issue := f.seedIssue(f.p1, f.leader, "internal target", nil)
 		reqMsg := shared.Message{
 			ID: "msg_t5_internal_req", RoomID: f.leaderRoom,
+			Seq:      t5Latest(t, f.e, f.leaderRoom) + 1,
 			AuthorID: f.leader, AuthorKind: shared.AuthorLeader,
 			Content: shared.Content{shared.RequestPart(shared.RequestContent{
 				Kind: shared.RequestKindFinalRollup, Body: "x", IssueIDs: []string{issue.ID},
 			})},
 			Kind: shared.MessageText, Data: json.RawMessage("{}"), Mentions: json.RawMessage("[]"), CreatedAt: nowString(),
+		}
+		if err := f.e.store.InsertMessage(f.ctx, reqMsg); err != nil {
+			t.Fatalf("insert internal reject request: %v", err)
 		}
 		decMsg := shared.Message{
 			ID: "msg_t5_internal_dec", RoomID: f.leaderRoom,
@@ -1839,6 +1843,164 @@ func TestWorkT5InternalValidationErrorsPropagate(t *testing.T) {
 			t.Fatalf("pending snapshot swallowed injected proposal INTERNAL error")
 		} else if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeInternal {
 			t.Fatalf("pending snapshot proposal error = %v, want INTERNAL", err)
+		}
+	})
+
+	t.Run("GetAgent INTERNAL propagates on reject and pending snapshot", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		issue := f.seedIssue(f.p1, f.leader, "get agent internal", nil)
+		req := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+			"body": "get agent fault", "issueIds": []string{issue.ID},
+		})
+		reqID := messageID(t, req)
+		fault := workT5FaultQueries{Queries: f.e.store, getAgentErr: errors.New("injected get agent failure")}
+		if _, err := f.e.app.pendingRequestSnapshot(f.ctx, fault); err == nil {
+			t.Fatalf("pending snapshot swallowed injected GetAgent INTERNAL error")
+		} else if se, ok := shared.AsError(err); !ok || se.Code != shared.CodeInternal {
+			t.Fatalf("pending snapshot GetAgent error = %v, want INTERNAL", err)
+		}
+		storedMsg, found, err := f.e.store.GetMessage(f.ctx, reqID)
+		if err != nil || !found {
+			t.Fatalf("read stored request: found=%v err=%v", found, err)
+		}
+		decMsg := shared.Message{
+			ID: "msg_t5_get_agent_dec", RoomID: f.leaderRoom,
+			AuthorID: f.cosID, AuthorKind: shared.AuthorCoS,
+			Kind: shared.MessageText, Data: json.RawMessage("{}"), Mentions: json.RawMessage("[]"), CreatedAt: nowString(),
+		}
+		ctx, collector := withDecisionEventCollector(f.ctx)
+		_, err = f.e.app.decideFinalRollupRequest(ctx, fault, storedMsg, *storedMsg.Content[0].Request,
+			shared.DecisionContent{Request: reqID, Approve: false}, decMsg)
+		if se, ok := shared.AsError(err); err == nil || !ok || se.Code != shared.CodeInternal {
+			t.Fatalf("reject GetAgent error = %v, want INTERNAL", err)
+		}
+		if len(collector.events) != 0 {
+			t.Fatalf("reject GetAgent INTERNAL staged events: %+v", collector.events)
+		}
+	})
+}
+
+func TestWorkT5RejectEventConsistency(t *testing.T) {
+	rejectEvents := func(t *testing.T, f *workDecisionEnv, reqID, clientID string) ([]map[string]any, *shared.Error) {
+		t.Helper()
+		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
+		eventBefore := f.e.app.Bus().LastID()
+		_, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqID, false, "拒绝请求", "", clientID)
+		if terr != nil {
+			return nil, terr
+		}
+		events := append(workT5EventsSince(t, f.e, eventBefore, "issue.updated"),
+			workT5EventsSince(t, f.e, eventBefore, "task.updated")...)
+		return events, nil
+	}
+
+	t.Run("mixed valid and invalid final parts emit no reject events", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		issue := f.seedIssue(f.p1, f.leader, "mixed reject target", nil)
+		msg := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issue.ID}}),
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{"iss_missing_reject_mixed"}}),
+		})
+		msgID := messageID(t, msg)
+		events, terr := rejectEvents(t, f, msgID, "t5-reject-mixed")
+		if terr != nil {
+			t.Fatalf("reject mixed message: %v", terr)
+		}
+		if len(events) != 0 {
+			t.Fatalf("mixed invalid reject emitted events: %+v", events)
+		}
+		rec, found, err := f.e.store.GetRequestDecision(f.ctx, msgID)
+		if err != nil || !found || rec.Status != shared.RequestStatusRejected {
+			t.Fatalf("mixed reject decision = %+v found=%v err=%v", rec, found, err)
+		}
+	})
+
+	t.Run("valid final plus invalid proposal emits no reject events", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		issue := f.seedIssue(f.p1, f.leader, "mixed proposal reject target", nil)
+		msg := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issue.ID}}),
+			workReqPart(shared.RequestKindProposal, map[string]any{"background": "b", "desiredResult": "d", "projectId": f.p1}),
+		})
+		msgID := messageID(t, msg)
+		events, terr := rejectEvents(t, f, msgID, "t5-reject-mixed-proposal")
+		if terr != nil {
+			t.Fatalf("reject mixed proposal message: %v", terr)
+		}
+		if len(events) != 0 {
+			t.Fatalf("mixed invalid proposal reject emitted events: %+v", events)
+		}
+	})
+
+	t.Run("overlapping final parts emit no reject events", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		issue := f.seedIssue(f.p1, f.leader, "overlap reject target", nil)
+		msg := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issue.ID}}),
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issue.ID}}),
+		})
+		msgID := messageID(t, msg)
+		events, terr := rejectEvents(t, f, msgID, "t5-reject-overlap")
+		if terr != nil {
+			t.Fatalf("reject overlapping message: %v", terr)
+		}
+		if len(events) != 0 {
+			t.Fatalf("overlapping reject emitted events: %+v", events)
+		}
+	})
+
+	t.Run("disjoint valid final parts emit one event per target issue", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		issueA := f.seedIssue(f.p1, f.leader, "disjoint A", nil)
+		issueB := f.seedIssue(f.p1, f.leader, "disjoint B", nil)
+		msg := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issueA.ID}}),
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issueB.ID}}),
+		})
+		msgID := messageID(t, msg)
+		for _, issueID := range []string{issueA.ID, issueB.ID} {
+			read, err := f.e.app.ReadIssue(f.ctx, issueID)
+			if err != nil || read.Issue.PendingRequest == nil || read.Issue.PendingRequest.MessageID != msgID {
+				t.Fatalf("disjoint valid part pending for %s = %+v err=%v", issueID, read.Issue.PendingRequest, err)
+			}
+		}
+		events, terr := rejectEvents(t, f, msgID, "t5-reject-disjoint")
+		if terr != nil {
+			t.Fatalf("reject disjoint message: %v", terr)
+		}
+		if len(events) != 2 {
+			t.Fatalf("disjoint reject events = %+v, want exactly 2", events)
+		}
+		counts := map[string]int{}
+		for _, ev := range events {
+			if ev["action"] != "decision-rejected" || ev["projectId"] != f.p1 {
+				t.Fatalf("disjoint reject payload = %+v", ev)
+			}
+			if id, _ := ev["issueId"].(string); id != "" {
+				counts[id]++
+			}
+		}
+		if counts[issueA.ID] != 1 || counts[issueB.ID] != 1 || len(counts) != 2 {
+			t.Fatalf("disjoint reject issue counts = %+v, want each issue once", counts)
+		}
+	})
+
+	t.Run("proposal reject emits no issue events", func(t *testing.T) {
+		f := newWorkDecisionEnv(t)
+		req := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, map[string]any{
+			"projectId": f.p1, "title": "reject proposal", "background": "b", "desiredResult": "d",
+		})
+		reqID := messageID(t, req)
+		events, terr := rejectEvents(t, f, reqID, "t5-reject-proposal")
+		if terr != nil {
+			t.Fatalf("reject proposal: %v", terr)
+		}
+		if len(events) != 0 {
+			t.Fatalf("proposal reject emitted issue events: %+v", events)
+		}
+		issues, err := f.e.store.ListIssues(f.ctx, f.p1)
+		if err != nil || len(issues) != 0 {
+			t.Fatalf("proposal reject created issues = %+v err=%v", issues, err)
 		}
 	})
 }

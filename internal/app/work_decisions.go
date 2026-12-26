@@ -205,22 +205,29 @@ func (a *App) validateFinalRollupRequestTargets(ctx context.Context, q ports.Que
 
 func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
 	if !dec.Approve {
-		// Rejection is allowed for invalid/foreign targets, but only targets
-		// that pass the same validation as approval can have been projected as
-		// pending; notify just those issues. INTERNAL lookup failures must
-		// propagate so the transaction rolls back rather than silently
-		// recording a rejected decision.
-		issues, verr := a.validateFinalRollupRequestTargets(ctx, q, reqMsg, req.IssueIDs)
+		// Rejection is allowed for invalid/foreign targets, but events are only
+		// emitted when the whole request message passes the same validation as
+		// projection/approval readiness. Invalid/overlapping multi-part
+		// messages emit nothing; INTERNAL lookup failures propagate so the
+		// decision transaction rolls back.
+		parts, verr := a.validateRequestMessageForDecision(ctx, q, reqMsg.RoomID, reqMsg)
 		if verr != nil {
 			if workDecisionValidationInternal(verr) {
 				return shared.RequestResult{}, verr
 			}
 			return shared.RequestResult{}, nil
 		}
-		for _, issue := range issues {
-			stageDecisionEvent(ctx, "issue.updated", map[string]any{
-				"projectId": issue.ProjectID, "issueId": issue.ID, "action": "decision-rejected",
-			})
+		seenTargets := map[string]bool{}
+		for _, part := range parts {
+			for _, issue := range part.issues {
+				if seenTargets[issue.ID] {
+					continue
+				}
+				seenTargets[issue.ID] = true
+				stageDecisionEvent(ctx, "issue.updated", map[string]any{
+					"projectId": issue.ProjectID, "issueId": issue.ID, "action": "decision-rejected",
+				})
+			}
 		}
 		return shared.RequestResult{}, nil
 	}
@@ -351,6 +358,58 @@ func (a *App) validateProposalRequestTargets(ctx context.Context, q ports.Querie
 		return proposalRequestTarget{}, err
 	}
 	return proposalRequestTarget{projectID: projectID, title: title, goal: goal}, nil
+}
+
+type validatedRequestPart struct {
+	req    shared.RequestContent
+	issues []shared.Issue
+	title  string
+}
+
+// validateRequestMessageForDecision validates one whole request message the
+// same way projection needs it to be approvable:
+//   - full decision preconditions (role/body/membership/recipient placement)
+//     via resolveDecisionRequest;
+//   - every request part passes its approval-time target/field validation
+//     against current data;
+//   - no two final_rollup parts overlap on the same issue (which would make
+//     approval fail on the second part).
+//
+// It returns the validated request parts (final_rollup issues and proposal
+// title) for projection entries and reject-event targeting.
+func (a *App) validateRequestMessageForDecision(ctx context.Context, q ports.Queries, roomID string, msg shared.Message) ([]validatedRequestPart, error) {
+	if _, _, _, verr := a.resolveDecisionRequest(ctx, q, roomID, msg.ID, 0, 0); verr != nil {
+		return nil, verr
+	}
+	parts := make([]validatedRequestPart, 0, len(requestPartsWithIndex(msg.Content)))
+	seenFinalIssue := map[string]bool{}
+	for _, part := range msg.Content {
+		if part.Type != shared.ContentTypeRequest || part.Request == nil {
+			continue
+		}
+		req := *part.Request
+		switch req.Kind {
+		case shared.RequestKindFinalRollup:
+			issues, verr := a.validateFinalRollupRequestTargets(ctx, q, msg, req.IssueIDs)
+			if verr != nil {
+				return nil, verr
+			}
+			for _, issue := range issues {
+				if seenFinalIssue[issue.ID] {
+					return nil, shared.BadArg("request message has overlapping final_rollup targets: " + issue.ID)
+				}
+				seenFinalIssue[issue.ID] = true
+			}
+			parts = append(parts, validatedRequestPart{req: req, issues: issues})
+		case shared.RequestKindProposal:
+			target, verr := a.validateProposalRequestTargets(ctx, q, msg, req)
+			if verr != nil {
+				return nil, verr
+			}
+			parts = append(parts, validatedRequestPart{req: req, title: target.title})
+		}
+	}
+	return parts, nil
 }
 
 func (a *App) decideProposalRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {

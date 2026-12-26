@@ -32,12 +32,6 @@ type pendingRequestEntry struct {
 	createdAt  string
 }
 
-type pendingValidatedRequest struct {
-	req      shared.RequestContent
-	issueIDs []string
-	title    string
-}
-
 type pendingRequestSnapshot struct {
 	byIssue map[string]pendingRequestCandidate
 	entries []pendingRequestEntry
@@ -136,69 +130,14 @@ func (a *App) pendingRequestSnapshot(ctx context.Context, q ports.Queries) (pend
 			} else if found {
 				continue
 			}
-			// Full decision pre-validation: request body/kind/role, author
-			// membership, CoS recipient existence/membership and room kind,
-			// and consistent recipient across all request parts. This is the
-			// same validator a decision runs before any handler.
-			if _, _, _, verr := a.resolveDecisionRequest(ctx, q, room.ID, msg.ID, 0, 0); verr != nil {
+			// Whole-message validation shared with reject event targeting:
+			// decision preconditions + every part's approval-time target/field
+			// validation + no overlapping final_rollup targets.
+			validated, verr := a.validateRequestMessageForDecision(ctx, q, room.ID, msg)
+			if verr != nil {
 				if workDecisionValidationInternal(verr) {
 					return snap, verr
 				}
-				continue
-			}
-			validated := make([]pendingValidatedRequest, 0, 1)
-			seenFinalIssue := map[string]bool{}
-			messageValid := true
-			for _, part := range msg.Content {
-				if !messageValid {
-					break
-				}
-				if part.Type != shared.ContentTypeRequest || part.Request == nil {
-					continue
-				}
-				req := *part.Request
-				switch req.Kind {
-				case shared.RequestKindFinalRollup:
-					issues, verr := a.validateFinalRollupRequestTargets(ctx, q, msg, req.IssueIDs)
-					if verr != nil {
-						if workDecisionValidationInternal(verr) {
-							return snap, verr
-						}
-						messageValid = false
-						continue
-					}
-					issueIDs := make([]string, 0, len(issues))
-					for _, issue := range issues {
-						if seenFinalIssue[issue.ID] {
-							// Two final_rollup parts targeting the same issue
-							// cannot both approve in one transaction (the second
-							// sees the issue completed), so the whole message is
-							// not a valid pending item.
-							messageValid = false
-							break
-						}
-						issueIDs = append(issueIDs, issue.ID)
-					}
-					if !messageValid {
-						continue
-					}
-					for _, issueID := range issueIDs {
-						seenFinalIssue[issueID] = true
-					}
-					validated = append(validated, pendingValidatedRequest{req: req, issueIDs: issueIDs})
-				case shared.RequestKindProposal:
-					target, verr := a.validateProposalRequestTargets(ctx, q, msg, req)
-					if verr != nil {
-						if workDecisionValidationInternal(verr) {
-							return snap, verr
-						}
-						messageValid = false
-						continue
-					}
-					validated = append(validated, pendingValidatedRequest{req: req, title: target.title})
-				}
-			}
-			if !messageValid {
 				continue
 			}
 			authorName := names[msg.AuthorID]
@@ -219,7 +158,10 @@ func (a *App) pendingRequestSnapshot(ctx context.Context, q ports.Queries) (pend
 				}
 				switch req.Kind {
 				case shared.RequestKindFinalRollup:
-					entry.issueIDs = v.issueIDs
+					entry.issueIDs = make([]string, 0, len(v.issues))
+					for _, issue := range v.issues {
+						entry.issueIDs = append(entry.issueIDs, issue.ID)
+					}
 					snap.entries = append(snap.entries, entry)
 					pending := shared.IssuePendingRequest{
 						MessageID:  msg.ID,
