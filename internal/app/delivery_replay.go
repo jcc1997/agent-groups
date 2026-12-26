@@ -626,8 +626,7 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 			msgs[i].ViewURL = ""
 		}
 	}
-	pendingCards, _ := a.PendingCards(ctx, row.AgentID)
-	envelope := delivery.RenderEnvelopeWithRoots(msgs, nil, pendingCards, a.threadRootsForMessages(ctx, msgs))
+	envelope := delivery.RenderEnvelopeWithRoots(msgs, nil, a.threadRootsForMessages(ctx, msgs))
 	// 8-T3: append the latest effective instructions/skills when this agent's
 	// delivered version is stale; no-op when already current.
 	text, instructionDigest := a.prepareInstructionDelivery(ctx, row.AgentID, envelope, false)

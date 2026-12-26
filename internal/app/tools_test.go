@@ -23,10 +23,7 @@ func TestRoomSayBatchSeqContiguousAndIdempotent(t *testing.T) {
 		"messages": []map[string]any{
 			{"kind": "text", "content": []any{"我先说结论"}},
 			{"kind": "text", "content": []any{"分支已就绪"}},
-			{"kind": "approval_request", "content": []any{"想改部署配置"}, "data": map[string]any{
-				"action": "修改工作区外文件", "summary": "改部署配置", "risk": "影响线上",
-				"options": []string{"允许", "拒绝"},
-			}},
+			{"kind": "text", "content": []any{"可以合并"}},
 		},
 		"clientRequestId": "batch-1",
 	}
@@ -49,19 +46,6 @@ func TestRoomSayBatchSeqContiguousAndIdempotent(t *testing.T) {
 		}
 		seen[msg["id"].(string)] = true
 	}
-	cardID := msgs[2].(map[string]any)["id"].(string)
-
-	// CR-004: card state is derived from messages; the room_say response itself
-	// carries the card projection.
-	cards := env.pendingCards(agentID)
-	if len(cards) != 1 || cards[0].Kind != shared.CardApproval || cards[0].ID != cardID || cards[0].Status != shared.CardPending {
-		t.Fatalf("pending cards = %+v, want one pending approval card for %s", cards, cardID)
-	}
-	cardProj, ok := msgs[2].(map[string]any)["card"].(map[string]any)
-	if !ok || cardProj["id"] != cardID || cardProj["status"] != shared.CardPending || cardProj["title"] != "修改工作区外文件" {
-		t.Fatalf("room_say card projection = %v", msgs[2])
-	}
-
 	// Replay returns the exact same batch and does not duplicate rows.
 	replay, toolErr := env.callToolFull(agentID, "room_say", args)
 	if toolErr != nil {
@@ -82,64 +66,6 @@ func TestRoomSayBatchSeqContiguousAndIdempotent(t *testing.T) {
 	}
 	if len(page.Messages) != 3 {
 		t.Fatalf("stored messages = %d, want 3", len(page.Messages))
-	}
-}
-
-func TestRoomSayBatchAllowsMultiplePendingCardsAndValidatesAtomically(t *testing.T) {
-	env := newAppEnv(t)
-	agentID, _, roomID := env.createLeader("周")
-
-	// First approval card.
-	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID,
-		"messages": []map[string]any{
-			{"kind": "approval_request", "content": []any{"第一次审批"}, "data": map[string]any{"action": "a1"}},
-		},
-	}); toolErr != nil {
-		t.Fatalf("first approval: %v", toolErr)
-	}
-
-	// CR-004: multiple unresolved cards may coexist (no one-pending rule and no
-	// TODO_EXISTS); a second approval card plus its text message are persisted.
-	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID,
-		"messages": []map[string]any{
-			{"kind": "text", "content": []any{"补充说明"}},
-			{"kind": "approval_request", "content": []any{"第二次审批"}, "data": map[string]any{"action": "a2"}},
-		},
-		"clientRequestId": "batch-two",
-	}); toolErr != nil {
-		t.Fatalf("second pending approval card: %v", toolErr)
-	}
-	page, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 50)
-	if err != nil {
-		t.Fatalf("list messages: %v", err)
-	}
-	if len(page.Messages) != 3 {
-		t.Fatalf("messages after second batch = %d, want 3", len(page.Messages))
-	}
-	if cards := env.pendingCards(agentID); len(cards) != 2 {
-		t.Fatalf("pending cards = %+v, want 2 coexisting cards", cards)
-	}
-
-	// Batch validation still runs before any insert: an invalid card later in
-	// the batch rejects the whole batch and persists nothing.
-	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID,
-		"messages": []map[string]any{
-			{"kind": "text", "content": []any{"这条不应该落库"}},
-			{"kind": "approval_request", "content": []any{"缺少 action"}, "data": map[string]any{"summary": "没有 action"}},
-		},
-		"clientRequestId": "batch-invalid",
-	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
-		t.Fatalf("invalid approval batch: want BAD_ARG, got %v", toolErr)
-	}
-	page, err = env.app.ListMessagesPage(context.Background(), roomID, "", 0, 50)
-	if err != nil {
-		t.Fatalf("list messages after rejected batch: %v", err)
-	}
-	if len(page.Messages) != 3 {
-		t.Fatalf("messages after rolled-back batch = %d, want 3 (nothing new persisted)", len(page.Messages))
 	}
 }
 
@@ -204,84 +130,6 @@ func TestDeliveryCoalescesWindow(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if got := len(env.rt.sendsFor(agentID)); got != 1 {
 		t.Fatalf("deliveries after window = %d, want 1", got)
-	}
-}
-
-func TestDecisionValidationAndDuplicate(t *testing.T) {
-	env := newAppEnv(t)
-	agentID, _, roomID := env.createLeader("周")
-
-	// Agent cannot send decision/acceptance kinds via room_say.
-	for _, kind := range []string{shared.MessageDecision, shared.MessageAcceptance} {
-		_, toolErr := env.callTool(agentID, "room_say", map[string]any{
-			"roomId": roomID,
-			"messages": []map[string]any{{"kind": kind, "content": []any{"x"},
-				"data": map[string]any{"refMessageId": "msg", "decision": "approved"}}},
-		})
-		if toolErr == nil || toolErr.Code != shared.CodeForbidden {
-			t.Fatalf("kind %s: want FORBIDDEN, got %v", kind, toolErr)
-		}
-	}
-
-	// Open an approval card (seq 1) and a boss text message (seq 2).
-	data, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID,
-		"messages": []map[string]any{
-			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "a"}},
-		},
-	})
-	if toolErr != nil {
-		t.Fatalf("approval card: %v", toolErr)
-	}
-	cardID := data.(map[string]any)["messages"].([]any)[0].(map[string]any)["id"].(string)
-	textMsg, err := env.bossText(roomID, "plain text", "")
-	if err != nil {
-		t.Fatalf("boss text: %v", err)
-	}
-
-	decide := func(ref, decision string) (shared.Message, *shared.Error) {
-		msg, err := env.app.BossSendMessage(context.Background(), roomID, shared.BossMessageInput{
-			Kind: shared.MessageDecision,
-			Data: []byte(`{"refMessageId":"` + ref + `","decision":"` + decision + `"}`),
-		})
-		if err != nil {
-			e, _ := shared.AsError(err)
-			return shared.Message{}, e
-		}
-		return msg, nil
-	}
-
-	if _, toolErr := decide(textMsg.ID, "approved"); toolErr == nil || toolErr.Code != shared.CodeBadArg {
-		t.Fatalf("decision on text message: want BAD_ARG, got %v", toolErr)
-	}
-	if _, toolErr := decide("msg_missing", "approved"); toolErr == nil || toolErr.Code != shared.CodeNotFound {
-		t.Fatalf("decision on missing card: want NOT_FOUND, got %v", toolErr)
-	}
-	msg, toolErr := decide(cardID, "approved")
-	if toolErr != nil {
-		t.Fatalf("valid decision: %v", toolErr)
-	}
-	if msg.Kind != shared.MessageDecision || msg.Reference != cardID {
-		t.Fatalf("decision message = %+v", msg)
-	}
-	if cards := env.pendingCards(agentID); len(cards) != 0 {
-		t.Fatalf("pending cards after decision = %+v", cards)
-	}
-	page, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 50)
-	if err != nil {
-		t.Fatalf("list messages: %v", err)
-	}
-	cardStatus := ""
-	for _, m := range page.Messages {
-		if m.ID == cardID && m.Card != nil {
-			cardStatus = m.Card.Status
-		}
-	}
-	if cardStatus != shared.CardApproved {
-		t.Fatalf("derived card status = %q, want approved", cardStatus)
-	}
-	if _, toolErr := decide(cardID, "rejected"); toolErr == nil || toolErr.Code != shared.CodeConflict {
-		t.Fatalf("duplicate decision: want CONFLICT, got %v", toolErr)
 	}
 }
 
@@ -554,42 +402,16 @@ func TestWorkToolsCRUDAndPermissions(t *testing.T) {
 
 func TestNoticeInboxAndDeliveredMerge(t *testing.T) {
 	env := newAppEnvWindow(t, 200*time.Millisecond)
-	agentID, _, roomID := env.createLeader("周")
+	agentID, _, _ := env.createLeader("周")
 
-	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID,
-		"messages": []map[string]any{
-			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "a"}},
-		},
-	}); toolErr != nil {
-		t.Fatalf("approval card: %v", toolErr)
-	}
-	cardMsg, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 50)
-	if err != nil {
-		t.Fatalf("list messages: %v", err)
-	}
-	cardID := cardMsg.Messages[0].ID
-	if _, err := env.app.BossSendMessage(context.Background(), roomID, shared.BossMessageInput{
-		Kind: shared.MessageDecision,
-		Data: []byte(`{"refMessageId":"` + cardID + `","decision":"approved"}`),
+	// A pending system notice is pulled once via notice_list and marked seen.
+	if err := env.store.InsertNotice(context.Background(), shared.Notice{
+		ID: "not_verify_1", AgentID: agentID, Kind: "work.changed",
+		Payload: []byte(`{"label":"项目改名"}`), Priority: 0,
+		Status: shared.NoticePending, CreatedAt: nowString(),
 	}); err != nil {
-		t.Fatalf("decision: %v", err)
+		t.Fatalf("insert notice: %v", err)
 	}
-
-	// The decision is a normal room delivery; the resolution notice is not
-	// merged as pending_notices into the room envelope anymore.
-	sends := env.waitSends(agentID, 1)
-	if len(sends) == 0 || !strings.Contains(sends[len(sends)-1].text, "decision") {
-		t.Fatalf("decision delivery = %+v", sends)
-	}
-	for _, s := range sends {
-		if strings.Contains(s.text, "pending_notices") {
-			t.Fatalf("delivery envelope still has pending_notices: %+v", s)
-		}
-	}
-
-	// The cron agent is not idle yet, so the system notice stays pending until
-	// pulled via notice_list (one-line kind fallback, no message payload).
 	listedRaw, toolErr := env.callTool(agentID, "notice_list", map[string]any{})
 	if toolErr != nil {
 		t.Fatalf("notice_list: %v", toolErr)
@@ -599,8 +421,8 @@ func TestNoticeInboxAndDeliveredMerge(t *testing.T) {
 		t.Fatalf("notice_list rooms = %#v, want array", listed["rooms"])
 	}
 	system, _ := listed["system"].([]any)
-	if len(system) != 1 || system[0] != "approval.resolved" {
-		t.Fatalf("notice_list system = %v, want [approval.resolved]", system)
+	if len(system) != 1 || system[0] != "work.changed" {
+		t.Fatalf("notice_list system = %v, want [work.changed]", system)
 	}
 
 	// Pulling counts as seen: a second pull is empty, even after idling.
@@ -656,7 +478,7 @@ func waitStatus(t *testing.T, env *appEnv, agentID, want string) {
 	t.Fatalf("agent %s status = %s, want %s", agentID, env.agent(agentID).Status, want)
 }
 
-func TestNoticeCardHasNoticeProjectionAndCreatesNoPendingCard(t *testing.T) {
+func TestNoticeCardHasNoticeProjection(t *testing.T) {
 	env := newAppEnv(t)
 	agentID, _, roomID := env.createLeader("周")
 
@@ -676,9 +498,6 @@ func TestNoticeCardHasNoticeProjectionAndCreatesNoPendingCard(t *testing.T) {
 	card, ok := msg["card"].(map[string]any)
 	if !ok || card["kind"] != shared.CardNotice || card["text"] != "知会：我先去跑测试" {
 		t.Fatalf("notice card projection = %v", msg["card"])
-	}
-	if cards := env.pendingCards(agentID); len(cards) != 0 {
-		t.Fatalf("notice must not create a pending card, got %+v", cards)
 	}
 }
 
@@ -805,46 +624,6 @@ func TestMetaExposesFakeRuntimeOnlyWhenEnabled(t *testing.T) {
 	fake, ok := meta.Runtimes[shared.RuntimeFake]
 	if !ok || !fake.Available || fake.State != "ready" {
 		t.Fatalf("fake runtime in meta = %+v ok=%v", fake, ok)
-	}
-}
-
-func TestCardStatusDerivedOnMessageReads(t *testing.T) {
-	env := newAppEnv(t)
-	agentID, _, roomID := env.createLeader("周")
-	if _, toolErr := env.callTool(agentID, "room_say", map[string]any{
-		"roomId": roomID,
-		"messages": []map[string]any{
-			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "a"}},
-		},
-	}); toolErr != nil {
-		t.Fatalf("approval card: %v", toolErr)
-	}
-	pending := env.pendingCards(agentID)
-	if len(pending) != 1 || pending[0].Status != shared.CardPending {
-		t.Fatalf("pending cards = %+v", pending)
-	}
-	msg, err := env.app.ListMessagesPage(context.Background(), roomID, "", 0, 10)
-	if err != nil {
-		t.Fatalf("messages: %v", err)
-	}
-	if len(msg.Messages) != 1 || msg.Messages[0].Card == nil || msg.Messages[0].Card.Status != shared.CardPending {
-		t.Fatalf("card projection while pending = %+v", msg.Messages)
-	}
-	if _, err := env.app.BossSendMessage(context.Background(), roomID, shared.BossMessageInput{
-		Kind: shared.MessageDecision,
-		Data: []byte(`{"refMessageId":"` + msg.Messages[0].ID + `","decision":"approved"}`),
-	}); err != nil {
-		t.Fatalf("decision: %v", err)
-	}
-	if pending := env.pendingCards(agentID); len(pending) != 0 {
-		t.Fatalf("pending after decision = %+v", pending)
-	}
-	msg, err = env.app.ListMessagesPage(context.Background(), roomID, "", 0, 10)
-	if err != nil {
-		t.Fatalf("messages after decision: %v", err)
-	}
-	if len(msg.Messages) != 2 || msg.Messages[0].Card == nil || msg.Messages[0].Card.Status != shared.CardApproved {
-		t.Fatalf("card projection after decision = %+v", msg.Messages)
 	}
 }
 

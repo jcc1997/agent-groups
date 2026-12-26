@@ -748,18 +748,6 @@ func (c *conn) GetMessage(ctx context.Context, id string) (shared.Message, bool,
 	return m, true, nil
 }
 
-func (c *conn) DecisionForRef(ctx context.Context, refID string) (shared.Message, bool, error) {
-	m, err := scanMessage(c.queryRow(ctx,
-		`SELECT `+messageColumns+` FROM messages WHERE kind = ? AND reference = ? LIMIT 1`, shared.MessageDecision, refID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return shared.Message{}, false, nil
-	}
-	if err != nil {
-		return shared.Message{}, false, err
-	}
-	return m, true, nil
-}
-
 func (c *conn) CursorGet(ctx context.Context, memberID, scope string) (int64, error) {
 	var seq int64
 	err := c.queryRow(ctx, `SELECT last_seq FROM cursors WHERE member_id = ? AND scope = ?`, memberID, scope).Scan(&seq)

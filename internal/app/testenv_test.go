@@ -579,17 +579,6 @@ func (e *appEnv) waitSends(agentID string, n int) []fakeSend {
 	return e.rt.sendsFor(agentID)
 }
 
-// pendingCards returns the derived pending card projections authored by
-// agentID (CR-004: card state is never persisted; there is no todo table).
-func (e *appEnv) pendingCards(agentID string) []shared.Card {
-	e.t.Helper()
-	list, err := e.app.PendingCards(context.Background(), agentID)
-	if err != nil {
-		e.t.Fatalf("pending cards: %v", err)
-	}
-	return list
-}
-
 // seedCoS inserts the singleton cos agent + boss room, adds the
 // cos to existing leader/acceptance/meeting rooms and points the cos
 // site at the boss room (Boss has no site). It mirrors what POST /api/v1/cos

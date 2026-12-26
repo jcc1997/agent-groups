@@ -607,34 +607,6 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		return nil, verr
 	}
 
-	// M7: `room_say kind=decision` is allowed for the cos only (single
-	// message): it goes through the same decision path as boss HTTP, authoring
-	// the message as cos (audit actor=cos, delegated_by=boss).
-	if len(batch.Messages) == 1 && batch.Messages[0].Kind == shared.MessageDecision {
-		if agent.Role != shared.RoleCoS {
-			return nil, shared.ForbiddenTool("decision messages can only be sent by boss or cos")
-		}
-		if strings.TrimSpace(firstNonEmpty(batch.Messages[0].ReplyTo, batch.ReplyTo, batch.Messages[0].ThreadRootID, batch.ThreadRootID)) != "" {
-			return nil, shared.BadArg("decision messages must be room-level (no reply_to/threadRootId)")
-		}
-		if batch.Interrupt {
-			return nil, shared.BadArg("interrupt is not supported for decision messages")
-		}
-		msg, derr := a.decideByActor(ctx, agentActor(agent), room.ID, shared.BossMessageInput{
-			Kind: shared.MessageDecision, Content: batch.Messages[0].Content, Data: batch.Messages[0].Data,
-			ClientRequestID: batch.ClientRequestID,
-		})
-		if derr != nil {
-			return nil, derr
-		}
-		return map[string]any{"messages": []shared.Message{a.DecorateMessageForAgent(ctx, agent, msg)}}, nil
-	}
-	for _, in := range batch.Messages {
-		if in.Kind == shared.MessageDecision {
-			return nil, shared.BadArg("decision must be a single room_say message")
-		}
-	}
-
 	// Idempotent batch replay on clientRequestId (D3 §2.5). Replay must run
 	// before the overlap gate: a previously accepted batch stays accepted even
 	// if newer unread messages arrived afterwards.
