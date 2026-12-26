@@ -56,7 +56,7 @@ const chatStore = useCosChatStore()
 const chatLayout = useCosChatLayoutStore()
 const quoteStore = useChatQuoteStore()
 const viewContext = useViewContextStore()
-const { pageLabel, routeFullPath, sources } = useViewContextSync()
+const { pageLabel, sources } = useViewContextSync()
 
 const {
   bossRoomId,
@@ -132,26 +132,14 @@ watch(
   () => {
     if (chatStore.open) drainQuotes()
   },
-  { immediate: true },
+  { immediate: true, flush: 'sync' },
 )
 
 /* -------------------------------------------------------------------------- */
 /* Page context chip / send payload                                           */
 /* -------------------------------------------------------------------------- */
 
-const contextEnabled = ref(true)
-
-function cancelContext(): void {
-  contextEnabled.value = false
-}
-
-function restoreContext(): void {
-  contextEnabled.value = true
-}
-
-watch(routeFullPath, () => {
-  contextEnabled.value = true
-})
+/* Page context is always attached; the chip only shows what the Boss is viewing. */
 
 /* -------------------------------------------------------------------------- */
 /* Message stream + scroll                                                    */
@@ -304,9 +292,7 @@ async function sendMessage(payload: ComposerPayload): Promise<string | null> {
     return '消息不能为空。'
   }
   sendError.value = ''
-  const context = contextEnabled.value
-    ? { viewId: viewContext.viewId, viewUrl: viewContext.viewUrl }
-    : {}
+  const context = { viewId: viewContext.viewId, viewUrl: viewContext.viewUrl }
   const result = await Promise.resolve(send(payload, context))
   if (result) {
     sendError.value = `发送失败：${result}`
@@ -524,7 +510,57 @@ function syncDock(): void {
 watch([() => chatStore.open, isDocsRoute], syncDock, { immediate: true })
 
 /* -------------------------------------------------------------------------- */
-/* Keyboard (⌘J toggle; never steals typing/search)                           */
+/* Window state: outside click, collapsed bar, focus                          */
+/* -------------------------------------------------------------------------- */
+
+const chatRoot = ref<HTMLElement | null>(null)
+
+function focusComposer(): void {
+  void nextTick(() => {
+    const editor = chatRoot.value?.querySelector<HTMLElement>('[data-testid="chat-composer"]')
+    if (!editor) return
+    editor.focus()
+    try {
+      const selection = window.getSelection()
+      if (!selection) return
+      const range = document.createRange()
+      range.selectNodeContents(editor)
+      range.collapse(false)
+      selection.removeAllRanges()
+      selection.addRange(range)
+    } catch {
+      // Selection APIs unavailable (SSR / test env): focus is enough.
+    }
+  })
+}
+
+watch(
+  () => chatStore.focusNonce,
+  () => focusComposer(),
+)
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  if (!chatStore.open) return
+  const target = event.target as Element | null
+  if (!target) return
+  if (chatRoot.value?.contains(target)) return
+  // The topbar CoS toggle owns its own click-to-expand behaviour.
+  if (target.closest?.('[data-testid="cos-status-toggle"]')) return
+  chatStore.collapse()
+}
+
+function onComposerPointerDown(event: PointerEvent): void {
+  const target = event.target as Element | null
+  if (target?.closest?.('[data-testid="cos-chat-close"]')) return
+  if (chatStore.collapsed) chatStore.expand()
+}
+
+function onComposerFocusIn(): void {
+  if (chatStore.collapsed) chatStore.expand()
+}
+
+/* -------------------------------------------------------------------------- */
+/* Keyboard (⌘K opens/focuses CoS Chat; ⌘J toggles; never steals typing)      */
 /* -------------------------------------------------------------------------- */
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -538,11 +574,12 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 function onShortcutKeydown(event: KeyboardEvent): void {
   if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
-  if ((event.key || '').toLowerCase() !== 'j') return
+  const key = (event.key || '').toLowerCase()
+  if (key !== 'k' && key !== 'j') return
   if (isTypingTarget(event.target)) return
-  if (typeof document !== 'undefined' && document.querySelector('[data-testid="search-overlay"]')) return
   event.preventDefault()
-  chatStore.toggle()
+  if (key === 'k') chatStore.openAndFocus()
+  else chatStore.toggle()
 }
 
 /* -------------------------------------------------------------------------- */
@@ -550,8 +587,11 @@ function onShortcutKeydown(event: KeyboardEvent): void {
 /* -------------------------------------------------------------------------- */
 
 onMounted(() => {
+  // P0 F1: first entry after onboarding opens the chat; refreshes stay hidden.
+  chatStore.autoOpenOnFirstEntry()
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', onShortcutKeydown)
+    document.addEventListener('pointerdown', onDocumentPointerDown)
   }
   syncDock()
   if (!initialised.value) void load()
@@ -560,6 +600,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', onShortcutKeydown)
+  }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('pointerdown', onDocumentPointerDown)
   }
   chatLayout.setCosChatDocked(false)
 })
@@ -575,25 +618,19 @@ watch(
 
 <template>
   <aside
-    v-show="chatStore.open"
+    v-show="chatStore.visible"
+    ref="chatRoot"
     class="cos-chat"
-    :class="{ 'is-docked': chatLayout.docDocked }"
+    :class="{
+      'is-docked': chatLayout.docDocked,
+      'is-open': chatStore.open,
+      'is-collapsed': chatStore.collapsed,
+    }"
     data-testid="cos-chat"
-    data-cos-chat-state="open"
+    :data-cos-chat-state="chatStore.state"
     :data-cos-chat-docked="chatLayout.docDocked ? 'true' : 'false'"
     aria-label="CoS Chat：和 CoS 的对话"
   >
-    <button
-      type="button"
-      class="cos-chat-collapse"
-      data-testid="cos-chat-collapse"
-      aria-label="收起 CoS Chat"
-      title="收起（⌘J）"
-      @click.stop="chatStore.setOpen(false)"
-    >
-      <Icon name="close" :size="14" />
-    </button>
-
     <div
       v-if="status.state !== 'ok'"
       class="cos-chat-error"
@@ -658,7 +695,13 @@ watch(
       </div>
     </div>
 
-    <div ref="bodyRef" class="cos-chat-body" @scroll.passive="onScroll">
+    <div
+      ref="bodyRef"
+      class="cos-chat-body"
+      :inert="chatStore.collapsed || undefined"
+      :aria-hidden="chatStore.collapsed ? 'true' : undefined"
+      @scroll.passive="onScroll"
+    >
       <div class="cos-chat-inner">
         <ErrorBanner
           v-if="bossError"
@@ -758,55 +801,47 @@ watch(
       >{{ pendingNew }} 条新消息 ↓</button>
     </div>
 
-    <div class="cos-chat-composer">
+    <div
+      class="cos-chat-composer"
+      @pointerdown="onComposerPointerDown"
+      @focusin="onComposerFocusIn"
+    >
       <div class="cos-chat-inner">
         <p v-if="sendError" class="cos-chat-send-error" role="alert">{{ sendError }}</p>
-        <div
-          v-if="contextEnabled"
-          class="cos-chat-context-chip"
-          data-testid="cos-chat-context-chip"
-        >
+        <div class="cos-chat-context-chip" data-testid="cos-chat-context-chip">
           <Icon name="site" :size="11" />
           <span class="cos-chat-context-label" data-testid="cos-chat-context-label">正在看：{{ pageLabel }}</span>
-          <button
-            type="button"
-            class="cos-chat-context-cancel"
-            data-testid="cos-chat-context-cancel"
-            aria-label="取消页面上下文"
-            title="这次不带页面上下文"
-            @click="cancelContext"
-          >×</button>
         </div>
-        <div
-          v-else
-          class="cos-chat-context-chip is-cancelled"
-          data-testid="cos-chat-context-cancelled"
-        >
-          <span>已取消页面上下文</span>
+        <div class="cos-chat-input-row">
+          <Composer
+            v-if="!stopped"
+            ref="composerRef"
+            placeholder="对 CoS 说点什么…"
+            allow-images
+            :model-value="draft.html"
+            :initial-images="draft.images"
+            :initial-reference="draft.reference"
+            :draft-key="draftKey"
+            :on-update="updateDraftHtml"
+            :on-draft-change="updateDraftState"
+            :on-send="sendMessage"
+            :token-sources="composerTokenSources"
+            :skill-ids="bossSkillIds"
+            :skill-options="skillOptions"
+          />
           <button
+            v-if="chatStore.collapsed"
             type="button"
-            class="cos-chat-context-restore"
-            data-testid="cos-chat-context-restore"
-            @click="restoreContext"
-          >恢复</button>
+            class="cos-chat-close"
+            data-testid="cos-chat-close"
+            aria-label="关闭 CoS Chat"
+            title="关闭 CoS Chat"
+            @click.stop="chatStore.hide()"
+          >
+            <Icon name="close" :size="14" />
+          </button>
         </div>
-        <Composer
-          v-if="!stopped"
-          ref="composerRef"
-          placeholder="对 CoS 说点什么…"
-          allow-images
-          :model-value="draft.html"
-          :initial-images="draft.images"
-          :initial-reference="draft.reference"
-          :draft-key="draftKey"
-          :on-update="updateDraftHtml"
-          :on-draft-change="updateDraftState"
-          :on-send="sendMessage"
-          :token-sources="composerTokenSources"
-          :skill-ids="bossSkillIds"
-          :skill-options="skillOptions"
-        />
-        <div v-else class="cos-chat-stopped" role="status">
+        <div v-if="stopped" class="cos-chat-stopped" role="status">
           CoS 已停止。去
           <a href="/settings/cos" @click.prevent="openSettings">设置 → CoS</a>
           启动后再发消息。
@@ -825,19 +860,28 @@ watch(
   transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
-  width: 380px;
-  max-width: calc(100vw - 24px);
-  height: min(760px, calc(100vh - 24px));
-  height: min(760px, calc(100dvh - 24px));
-  max-height: calc(100dvh - 24px);
+  width: 600px;
+  max-width: calc(100vw - 32px);
+  height: min(720px, calc(100dvh - 32px));
+  max-height: calc(100dvh - 32px);
   min-width: 0;
   min-height: 0;
   border: 1px solid var(--hair-strong);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--sheet);
   box-shadow: var(--shadow);
   overflow: hidden;
   color: var(--ink);
+  transition:
+    transform .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    width .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    max-width .24s var(--ease, cubic-bezier(.22, .61, .36, 1));
+}
+/* Collapsed: a compact input bar resting near the bottom of the viewport. */
+.cos-chat.is-collapsed {
+  width: 440px;
+  height: auto;
+  transform: translate(-50%, calc(50dvh - 50% - 12px));
 }
 /* Document pages reserve the right dock width on the page; dock the chat there
    instead of centering it over the whiteboard / document content. */
@@ -846,21 +890,9 @@ watch(
   right: var(--space-4, 16px);
   transform: translateY(-50%);
 }
-.cos-chat-collapse {
-  flex: 0 0 auto;
-  align-self: flex-end;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  margin: var(--space-2) var(--space-2) 0;
-  border: 1px solid var(--hair);
-  border-radius: 999px;
-  background: var(--sheet);
-  color: var(--muted);
-  cursor: pointer;
+.cos-chat.is-docked.is-collapsed {
+  transform: translateY(calc(50dvh - 50% - 12px));
 }
-.cos-chat-collapse:hover { border-color: var(--ink-2); color: var(--ink); }
 .cos-chat-error {
   position: relative;
   flex: 0 0 auto;
@@ -870,6 +902,7 @@ watch(
   border-bottom: 1px solid var(--red);
   background: var(--red-soft);
 }
+.cos-chat.is-collapsed .cos-chat-error { display: none; }
 .cos-chat-error-main {
   display: flex;
   align-items: flex-start;
@@ -908,13 +941,27 @@ watch(
 .cos-chat-body {
   flex: 1 1 auto;
   min-height: 0;
+  max-height: calc(100dvh - 46px);
   overflow: auto;
-  padding: var(--space-3) var(--space-3-5);
+  padding: var(--space-2-5) var(--space-3);
   position: relative;
+  opacity: 1;
+  transition:
+    max-height .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    opacity .18s ease,
+    padding .24s var(--ease, cubic-bezier(.22, .61, .36, 1));
+}
+.cos-chat.is-collapsed .cos-chat-body {
+  max-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 .cos-chat-inner { width: 100%; min-width: 0; }
 .cos-chat-loading { display: grid; gap: var(--space-2); padding: var(--space-4) 0; }
-.cos-chat-empty { margin: var(--space-5) 0; font-size: 11px; color: var(--muted); }
+.cos-chat-empty { margin: var(--space-3) 0; font-size: 11px; color: var(--muted); }
 .cos-chat-load-more {
   display: block;
   margin: 0 auto var(--space-2);
@@ -934,7 +981,7 @@ watch(
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
   margin-left: 0;
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-2);
 }
 /* CoS and Boss messages carry no avatars in the floating chat. */
 .cos-chat-timeline :deep(.msg-avatar-wrap) { display: none; }
@@ -950,7 +997,7 @@ watch(
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin: -4px 0 var(--space-3) 0;
+  margin: -4px 0 var(--space-2) 0;
   padding: 2px var(--space-2);
   max-width: 100%;
   border: 1px solid var(--hair);
@@ -967,7 +1014,7 @@ watch(
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: -6px 0 var(--space-3) 0;
+  margin: -6px 0 var(--space-2) 0;
   font-size: 10.5px;
   color: var(--red);
 }
@@ -985,15 +1032,16 @@ watch(
   flex: 0 0 auto;
   border-top: 1px solid var(--hair);
   background: var(--sheet);
-  padding: var(--space-2) var(--space-3) var(--space-3);
+  padding: var(--space-1-5) var(--space-2-5) var(--space-2);
 }
+.cos-chat.is-collapsed .cos-chat-composer { border-top: 0; }
 .cos-chat-send-error { margin: 0 0 var(--space-1-5); font-size: 11px; color: var(--red); line-height: 1.5; }
 .cos-chat-context-chip {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  margin-bottom: var(--space-1-5);
-  padding: 2px var(--space-2);
+  margin-bottom: var(--space-1);
+  padding: 1px var(--space-2);
   border: 1px solid var(--hair);
   border-radius: 999px;
   background: var(--sheet-2);
@@ -1010,20 +1058,29 @@ watch(
   white-space: nowrap;
   flex: 1 1 auto;
 }
-.cos-chat-context-cancel,
-.cos-chat-context-restore {
+.cos-chat-input-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+.cos-chat-input-row :deep(.ui-composer) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.cos-chat-close {
   flex: 0 0 auto;
-  border: 0;
-  background: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--sheet);
   color: var(--muted);
-  font-size: 11px;
-  line-height: 1;
-  padding: 0 var(--space-1);
   cursor: pointer;
 }
-.cos-chat-context-cancel:hover,
-.cos-chat-context-restore:hover { color: var(--ink); }
-.cos-chat-context-chip.is-cancelled { justify-content: space-between; color: var(--muted); }
+.cos-chat-close:hover { border-color: var(--ink-2); color: var(--ink); }
 .cos-chat-stopped {
   border: 1px dashed var(--hair-strong);
   border-radius: 8px;
@@ -1034,6 +1091,6 @@ watch(
 }
 .cos-chat-stopped a { color: var(--copper-ink); text-decoration: underline; }
 .cos-chat :deep(.composer) { padding: 0; border: 0; background: none; }
-.cos-chat :deep(.composer-box) { padding: var(--space-2); }
+.cos-chat :deep(.composer-box) { padding: var(--space-1-5) var(--space-2); }
 .cos-chat :deep(.ui-message__body) { min-width: 0; }
 </style>

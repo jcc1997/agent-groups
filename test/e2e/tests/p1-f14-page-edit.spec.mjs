@@ -10,6 +10,7 @@ import {
   createProjectApi,
   getAgentApi,
   getCoSApi,
+  hideCosChat,
   listMessagesApi,
   mcpTool,
   mcpToolError,
@@ -265,8 +266,7 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     await openApp(page, { hub, path: `/projects/${project.id}/issues` });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
     await expect(page.getByTestId('project-title')).toHaveText(PROJECT_NAME, { timeout: 15_000 });
-    const collapse = page.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]');
-    if (await collapse.isVisible().catch(() => false)) await collapse.click();
+    await hideCosChat(page);
 
     // Default (未完成): draft + open issues show; cancelled and archived do not.
     await expect(page.getByTestId('issue-filter-status')).toHaveValue('incomplete');
@@ -563,8 +563,8 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     // Reload: URL/status filter survives and shows the same rows.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
-    const collapseAfterReload = page.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]');
-    if (await collapseAfterReload.isVisible().catch(() => false)) await collapseAfterReload.click();
+    // Refresh keeps CoS Chat hidden (076); nothing to close here.
+    await hideCosChat(page);
     await expect(page.getByTestId('project-title')).toHaveText(PROJECT_NAME, { timeout: 15_000 });
     expect(new URL(page.url()).searchParams.get('status')).toBe('open');
     await expect(page.getByTestId('issue-filter-status')).toHaveValue('open');

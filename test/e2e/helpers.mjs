@@ -169,6 +169,25 @@ export async function go(page, pathName) {
   await page.goto(`${hubState().baseURL}${pathName}`, { waitUntil: 'domcontentloaded' });
 }
 
+/**
+ * Collapse (click outside) and then close the floating CoS Chat from its
+ * compact input bar, so it stops covering page content. No-op when already
+ * hidden. Matches the feedback 039–041 interaction: an outside pointerdown
+ * shrinks the dialog to the bottom bar, whose right-side close button hides it.
+ */
+export async function hideCosChat(page) {
+  const chat = page.locator('[data-testid="cos-chat"]');
+  if (!(await chat.isVisible().catch(() => false))) return;
+  if ((await chat.getAttribute('data-cos-chat-state')) === 'open') {
+    await page.evaluate(() => {
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    });
+    await expect(chat).toHaveAttribute('data-cos-chat-state', 'collapsed', { timeout: 5_000 });
+  }
+  await chat.getByTestId('cos-chat-close').click();
+  await expect(chat).toBeHidden({ timeout: 5_000 });
+}
+
 /* -------------------------------------------------------------------------- */
 /* Boss HTTP API                                                               */
 /* -------------------------------------------------------------------------- */

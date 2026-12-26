@@ -8,6 +8,7 @@ import {
   createIssueApi,
   createLeaderApi,
   createProjectApi,
+  hideCosChat,
   listMessagesApi,
   mcpCall,
   mcpTool,
@@ -291,10 +292,7 @@ test('P1 F10 wrong-people permissions: only CoS approves the first Proposal; ali
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
     // Collapse the floating CoS Chat so it cannot cover project rows.
     const cosChat = page.getByTestId('cos-chat');
-    if (await cosChat.isVisible().catch(() => false)) {
-      await cosChat.locator('[data-testid="cos-chat-collapse"]').click();
-      await expect(cosChat).toBeHidden();
-    }
+    await hideCosChat(page);
     await page.getByTestId('nav-projects').click();
     await expect(page).toHaveURL(/\/projects$/);
     await expect(page.getByTestId('projects-page')).toBeVisible({ timeout: 20_000 });

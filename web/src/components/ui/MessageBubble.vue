@@ -137,6 +137,7 @@ function replierSeed(name: string): string {
     class="msg ui-message"
     data-testid="message-item"
     :data-message-id="props.messageId"
+    :data-tone="props.tone ?? 'leader'"
     :class="{
       boss: props.tone === 'boss',
       cos: props.tone === 'cos',

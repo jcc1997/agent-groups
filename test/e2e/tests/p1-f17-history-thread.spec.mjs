@@ -8,6 +8,7 @@ import {
   createLeaderApi,
   ensureOnboardingCompleted,
   here,
+  hideCosChat,
   listMessagesApi,
   mcpTool,
   openApp,
@@ -128,11 +129,7 @@ async function scrollRoomTo(page, mode) {
 }
 
 async function collapseCosChat(page) {
-  const collapse = page.getByTestId('cos-chat-collapse');
-  if ((await collapse.count()) > 0) {
-    await collapse.first().click().catch(() => {});
-    await sleep(200);
-  }
+  await hideCosChat(page);
 }
 
 async function roomScrollMetrics(page) {

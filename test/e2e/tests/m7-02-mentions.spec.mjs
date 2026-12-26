@@ -4,6 +4,7 @@ import {
   createLeaderApi,
   ensureCoSAlive,
   getCoSApi,
+  hideCosChat,
   hubState,
   listMessagesApi,
   openShell,
@@ -44,10 +45,7 @@ test('M7-04 @cos mention + /skill candidates use real members and real skills', 
   expect(bossRoomId).toBeTruthy();
   // CoS Chat floats open over the page; collapse it so room controls are clickable.
   const cosChat = page.locator('[data-testid="cos-chat"]');
-  if (await cosChat.isVisible().catch(() => false)) {
-    await cosChat.locator('[data-testid="cos-chat-collapse"]').click();
-    await expect(cosChat).toBeHidden({ timeout: 5_000 });
-  }
+  await hideCosChat(page);
   const leaderRow = page.locator(
     `[data-testid="leader-row"][data-room-kind="leader"][data-leader-id="${leader.agentId}"]`,
   );

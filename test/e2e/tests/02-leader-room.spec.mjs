@@ -4,6 +4,7 @@ import {
   createLeaderApi,
   getCoSApi,
   getRoomApi,
+  hideCosChat,
   hubState,
   listMessagesApi,
   openShell,
@@ -35,8 +36,7 @@ test('E2 leader room: Boss message shows as CoS with Boss badge, fake leader ech
   const leader = await createLeaderApi(hub, { name: uid('E2 Leader') });
 
   await openShell(page);
-  const collapse = page.locator('[data-testid="cos-chat"] [data-testid="cos-chat-collapse"]');
-  if (await collapse.isVisible().catch(() => false)) await collapse.click();
+  await hideCosChat(page);
 
   const row = page.locator(`[data-testid="leader-row"][data-room-kind="leader"][data-room-id="${leader.roomId}"]`);
   await expect(row).toBeVisible({ timeout: 25_000 });

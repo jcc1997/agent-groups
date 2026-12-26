@@ -10,7 +10,6 @@ import Avatar from './ui/Avatar.vue'
 const props = defineProps<{
   connected?: boolean
   onTheme: () => void
-  onSearch: () => void
   onNavigate?: (path: string) => void
 }>()
 
@@ -27,6 +26,19 @@ const toggleTitle = computed(() =>
     : status.value.summary || status.value.message,
 )
 const statusDotBusy = computed(() => cos.status === 'busy' || cos.status === 'starting')
+
+function isMacPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const uaData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData
+  const platform = `${uaData?.platform ?? ''} ${navigator.platform ?? ''}`.toLowerCase()
+  if (platform.includes('mac')) return true
+  if (platform.includes('win') || platform.includes('linux')) return false
+  const ua = (navigator.userAgent || '').toLowerCase()
+  return ua.includes('mac') || ua.includes('darwin') || ua.includes('iphone') || ua.includes('ipad')
+}
+
+/** Shortcut shown beside the CoS toggle: ⌘K on macOS, Ctrl K elsewhere. */
+const shortcutLabel = isMacPlatform() ? '⌘K' : 'Ctrl K'
 
 function toggleCosChat(): void {
   chat.toggle()
@@ -83,9 +95,15 @@ function toggleCosChat(): void {
         >{{ chat.unreadCount > 99 ? '99+' : chat.unreadCount }}</span>
       </span>
     </button>
+    <kbd
+      v-if="hasCos"
+      class="cos-toggle-shortcut"
+      data-testid="cos-chat-shortcut"
+      :title="`唤起 CoS 输入框（${shortcutLabel}）`"
+      aria-label="唤起 CoS 输入框快捷键"
+    >{{ shortcutLabel }}</kbd>
     <span class="conn" data-testid="sse-status" :data-state="props.connected === false ? 'disconnected' : 'connected'"><span class="dot" :class="{ off: props.connected === false }"></span>{{ props.connected === false ? '重连中…' : '已连接' }}</span>
     <div class="topbar-tools">
-      <button class="icon-btn" title="搜索" aria-label="搜索" data-testid="search-trigger" @click="props.onSearch"><Icon name="search" /></button>
       <button class="icon-btn" title="切换主题" aria-label="切换主题" data-testid="theme-toggle" @click="props.onTheme"><Icon name="sun" /></button>
     </div>
   </header>
@@ -120,6 +138,24 @@ function toggleCosChat(): void {
   cursor: pointer;
 }
 .cos-toggle:hover { border-color: var(--hair); background: var(--sheet-2); }
+.cos-toggle-shortcut {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  margin: 0 var(--space-1) 0 calc(var(--space-1) * -0.5);
+  padding: 0 var(--space-1-5);
+  border: 1px solid var(--hair);
+  border-radius: 5px;
+  background: var(--sheet-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .cos-toggle.is-bad {
   border-color: var(--red);
   background: var(--red-soft);

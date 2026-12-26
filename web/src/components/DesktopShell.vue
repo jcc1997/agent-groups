@@ -16,7 +16,6 @@ const props = defineProps<{
   section: NavSection
   active: NavSection
   onTheme: () => void
-  onSearch: () => void
   onNavigate: (path: string) => void
   connected?: boolean
   /** Event-stream state driving the non-blocking reconnect strip. */
@@ -73,7 +72,7 @@ useEventListener(window, 'blur', onPointerUp)
     :data-page="props.page"
     data-testid="app-shell"
   >
-    <AppTopbar :connected="props.connected" :on-theme="props.onTheme" :on-search="props.onSearch" :on-navigate="props.onNavigate" />
+    <AppTopbar :connected="props.connected" :on-theme="props.onTheme" :on-navigate="props.onNavigate" />
     <ConnectionBanner :status="props.connectionStatus" />
     <CosAlert />
     <div class="workspace">

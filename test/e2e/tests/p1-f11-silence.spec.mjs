@@ -8,6 +8,7 @@ import {
   assertNoFakeScriptFailures,
   createLeaderApi,
   getCoSApi,
+  hideCosChat,
   listMessagesApi,
   openApp,
   readFakeScriptLog,
@@ -111,6 +112,9 @@ test('P1 F11 silence: one reminder then stop; no_reply pair not reminded and doe
     // created through the API after the page booted.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL(/\/rooms$/, { timeout: 15_000 });
+    // Refresh keeps CoS Chat hidden (076); Boss reopens it from the topbar.
+    await expect(cosChat).toBeHidden({ timeout: 20_000 });
+    await page.getByTestId('cos-status-toggle').click();
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
     await expect(
       cosChat.locator('[data-testid="message-item"]').filter({ hasText: '你好，我是 CoS' }).first(),
@@ -173,8 +177,7 @@ test('P1 F11 silence: one reminder then stop; no_reply pair not reminded and doe
 
     /* ------- Part 2: two agents end with no_reply, neither wakes other ------ */
     // Collapse the floating CoS Chat so it cannot cover the team room composer.
-    await cosChat.locator('[data-testid="cos-chat-collapse"]').click();
-    await expect(cosChat).toBeHidden();
+    await hideCosChat(page);
 
     const teamRow = page.getByTestId('leader-row').filter({ hasText: '小周 的 Office' });
     await expect(teamRow).toBeVisible({ timeout: 15_000 });
