@@ -136,7 +136,7 @@ func inPlaceholders(values []string) (string, []any) {
 }
 
 // messageColumns is shared by every message SELECT for scanMessage.
-const messageColumns = `id, room_id, thread_root_id, seq, author_id, author_kind, boss_authored, content, kind, data, mentions, reference, client_msg_id, created_at`
+const messageColumns = `id, room_id, thread_root_id, seq, author_id, author_kind, boss_authored, view_id, view_url, content, kind, data, mentions, reference, client_msg_id, created_at`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -144,15 +144,17 @@ type scanner interface {
 
 func scanMessage(row scanner) (shared.Message, error) {
 	var m shared.Message
-	var threadRoot, reference, clientMsg sql.NullString
+	var threadRoot, reference, clientMsg, viewID, viewURL sql.NullString
 	var content, data, mentions string
 	var bossAuthored int
 	err := row.Scan(&m.ID, &m.RoomID, &threadRoot, &m.Seq, &m.AuthorID, &m.AuthorKind, &bossAuthored,
-		&content, &m.Kind, &data, &mentions, &reference, &clientMsg, &m.CreatedAt)
+		&viewID, &viewURL, &content, &m.Kind, &data, &mentions, &reference, &clientMsg, &m.CreatedAt)
 	if err != nil {
 		return m, err
 	}
 	m.BossAuthored = bossAuthored != 0
+	m.ViewID = nullString(viewID)
+	m.ViewURL = nullString(viewURL)
 	if content != "" {
 		if cerr := json.Unmarshal([]byte(content), &m.Content); cerr != nil {
 			return m, fmt.Errorf("decode message content: %w", cerr)
@@ -188,3 +190,17 @@ func scanMessages(rows *sql.Rows) ([]shared.Message, error) {
 }
 
 var errNotFound = errors.New("not found")
+
+// ClaimMeta inserts one durable meta marker if key is absent. It is atomic
+// (INSERT OR IGNORE) so only one caller/concurrent PATCH claims it.
+func (c *conn) ClaimMeta(ctx context.Context, key, value string) (bool, error) {
+	res, err := c.exec(ctx, `INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)`, key, value)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
+}

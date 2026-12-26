@@ -405,6 +405,9 @@ func (a *App) BossSendMessage(ctx context.Context, roomID string, in shared.Boss
 	if verr != nil {
 		return shared.Message{}, verr
 	}
+	if verr := validateBossMessageViewContext(in); verr != nil {
+		return shared.Message{}, verr
+	}
 	if kind == shared.MessageDecision {
 		return a.decideByActor(ctx, bossActor(), roomID, in)
 	}
@@ -412,6 +415,38 @@ func (a *App) BossSendMessage(ctx context.Context, roomID string, in shared.Boss
 		return a.bossRequestDecision(ctx, roomID, in)
 	}
 	return a.bossText(ctx, roomID, in)
+}
+
+// validateBossMessageViewContext validates the optional Boss page context on
+// every Boss message kind (text, decision, request-decision) before anything
+// is persisted: viewId must be a valid page view id and non-empty viewUrl must
+// be a Hub-internal path. Empty fields mean the Boss sent no page context.
+func validateBossMessageViewContext(in shared.BossMessageInput) *shared.Error {
+	if in.ViewID != "" {
+		if verr := ValidatePageViewID(in.ViewID); verr != nil {
+			return verr
+		}
+	}
+	if in.ViewURL != "" {
+		if verr := ValidatePageRouterURL(in.ViewURL, false); verr != nil {
+			return verr
+		}
+	}
+	return nil
+}
+
+// recordBossMessageViewContext applies the page-router T2 integration after a
+// new Boss message commits: the message's window becomes the last-spoken
+// target and its URL is the window's latest known Hub URL. Idempotent replays
+// return earlier without calling this.
+func (a *App) recordBossMessageViewContext(in shared.BossMessageInput) {
+	if in.ViewID == "" {
+		return
+	}
+	a.RecordSpoken(in.ViewID)
+	if in.ViewURL != "" {
+		a.RecordViewURL(in.ViewID, in.ViewURL)
+	}
 }
 
 // roomLeaderID returns the first Leader member of a room (for defaulting Boss
@@ -528,6 +563,8 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 			AuthorID:     authorID,
 			AuthorKind:   authKind,
 			BossAuthored: coAuthor != nil,
+			ViewID:       in.ViewID,
+			ViewURL:      in.ViewURL,
 			Content:      in.Content,
 			Kind:         shared.MessageText,
 			Data:         data,
@@ -587,6 +624,7 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 	if clientMsgID != "" {
 		msg.ClientMsgID = clientMsgID
 	}
+	a.recordBossMessageViewContext(in)
 	msg = a.DecorateMessage(ctx, msg)
 	a.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
 	a.PublishSiteChanges(ctx, changes)
@@ -605,6 +643,9 @@ func (a *App) decide(ctx context.Context, roomID string, in shared.BossMessageIn
 // todo dependency: card state is derived from the decision message and the
 // acceptance row. Multiple unresolved cards in one room are allowed.
 func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string, in shared.BossMessageInput) (shared.Message, error) {
+	if verr := validateBossMessageViewContext(in); verr != nil {
+		return shared.Message{}, verr
+	}
 	dd, derr := rooms.ParseDecision(in.Data)
 	if derr != nil {
 		return shared.Message{}, derr
@@ -799,6 +840,8 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 				Seq:         seq + 1,
 				AuthorID:    actor.ID,
 				AuthorKind:  actor.AuthorKind,
+				ViewID:      in.ViewID,
+				ViewURL:     in.ViewURL,
 				Content:     shared.TextContent(text),
 				Kind:        shared.MessageDecision,
 				Data:        rooms.NormalizeData(in.Data),
@@ -860,6 +903,7 @@ func (a *App) decideByActor(ctx context.Context, actor actorInfo, roomID string,
 		a.publishAcceptanceFinalize(ctx, terminalFin)
 		return shared.Message{}, terminalErr
 	}
+	a.recordBossMessageViewContext(in)
 
 	// Post-commit side effects (published/delivered, not part of the DB tx).
 	authorAgentID := ""

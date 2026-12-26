@@ -31,6 +31,8 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 - 合批窗口尚未 flush 时 leader 切换 site（如 `room_enter`、boss 在 Leader 房间发消息强制召回）也不丢消息：仅丢弃旧 site 房间的未投递消息以及该批次的 `system`/notice 标记（沿用旧 `dropAgent` 语义；pending notices 仍由投递刷新时从 DB 重新加载），已排队的 niuma office 消息保留并与目标房间 backlog 合并去重/保持顺序，不重复投递、不撤销新 site。
 - 该保证按结构判定（office 房间 + niuma 成员作者 + 该 office 的 leader 成员接收者），不依赖 `@mention` 或文本前缀；非 office 房间、非 niuma 作者不适用。
 - **Boss 以 CoS 名义在团队房间说话（3-T6）**：Boss 在 `leader` / `office` 房间发言以 CoS 身份落库（`AuthorID`/`AuthorKind` 为 CoS，顶层 durable `bossAuthored` 标记）；无显式 @ 默认 @Leader（只送 Leader，不广播给全部 Niuma），显式 @ 只送被 @ 成员，thread 回复按 T2 参与规则。Boss 与 CoS 的视图/notice/投递可识别「Boss 说的」；Leader 与 Niuma 看到的就是 CoS 说的——其消息视图、请求/裁决投影、冲突错误、notice 和投递信封不出现 `bossAuthored` / `Boss 说的` / Boss 身份（Boss 的 `decidedBy` 改写为实际 CoS 身份）。CoS 未创建时沿用 3-T6 前 legacy Boss 成员校验与路由语义，office 非成员仍被拒，不把 Boss 消息投给 office 里的 Niuma。
+- **Boss 页面上下文（7-T2）**：Boss 消息可带 `viewId`/`viewUrl`（Lead/Team 等所有消息入口先校验，非法上下文 `BAD_ARG` 不落库）。`viewId` 仅内部保存不序列化；`viewUrl` 仅 Boss 与 CoS 可见（CoS 投递信封标注「当时在看 …」），Leader/Niuma 的 `room_read`、投递信封与重放一律剥离 `viewUrl`（连同 `viewId`/`bossAuthored`），团队看不到 Boss 所在页面。
+- **CoS 首次设置 kickoff（7-T2）**：Boss 首次将 `onboarding.completed` 从 false 设为 true 且 CoS 已存在、设置保存成功后，Hub 用持久 `meta` 标记只向 CoS 投递一次 system 提醒，让 CoS 先开口向 Boss 打招呼并问想做什么；不写假 Boss/CoS 消息行；重复/并发/重启不重复，投递失败或 CoS 未启动不影响设置保存。
 
 **项目类权限（2026-12-26，代码 as-built；固定提示词/skill 文案见下文）**：
 

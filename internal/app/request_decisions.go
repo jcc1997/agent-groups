@@ -776,6 +776,9 @@ func (a *App) decorateRequestViews(ctx context.Context, m *shared.Message) {
 // decision parts: the stored message is authored by CoS, while the decision
 // record/audit identify Boss as the operator (decidedBy.isBoss=true).
 func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.BossMessageInput) (shared.Message, error) {
+	if verr := validateBossMessageViewContext(in); verr != nil {
+		return shared.Message{}, verr
+	}
 	room, found, err := a.store.GetRoom(ctx, roomID)
 	if err != nil {
 		return shared.Message{}, internal(err)
@@ -881,6 +884,8 @@ func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.
 			AuthorID:     cos.ID,
 			AuthorKind:   shared.AuthorCoS,
 			BossAuthored: true,
+			ViewID:       in.ViewID,
+			ViewURL:      in.ViewURL,
 			Content:      in.Content,
 			Kind:         shared.MessageText,
 			Data:         data,
@@ -981,6 +986,7 @@ func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.
 	if clientMsgID != "" {
 		msg.ClientMsgID = clientMsgID
 	}
+	a.recordBossMessageViewContext(in)
 	msg = a.DecorateMessage(ctx, msg)
 	a.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
 	a.publishRequestMessageUpdates(ctx, requestDecisionIDs(plans)...)

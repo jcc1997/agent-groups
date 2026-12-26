@@ -26,7 +26,7 @@ flowchart LR
 - 关键文件：`config.toml`（唯一配置源）、`hub.db`（SQLite，WAL）、`.git/`（文件型数据自动 commit，无 remote）、`knowledge/`、`projects/`、`agents/<agentId>.json`（agent token）、`logs/`、`obs/`、`tmp/`。
 - **Schema 当前 v100**（`internal/infra/sqlite/schema.sql` 为单一 schema，空库启动时执行一次；发布后的改动只追加 `db.go` 的迁移；旧格式 v1–99 数据目录启动时直接拒绝且不改动）。主要表/域：
   - agents / agent_configs / agent_config_audits；persona_templates；skills；image_pool；
-  - rooms / room_members / messages / notices / deliveries / outbox / cursors；threads / thread_followers；
+  - rooms / room_members / messages（含 Boss 页面上下文 `view_id`/`view_url`，默认空字符串，旧行零值兼容）/ notices / deliveries / outbox / cursors；threads / thread_followers；
   - projects（含位置字段 `node_id`/`directory` 与 `playbook`）；issues（含项目内 `number`、`priority`、`track`、`waiting_on_issue_id`、`frame`、`archived_at`）；tasks（含项目内 `number` 与 `project_id`、`completion_criteria`、`brief`）/ task_notes / acceptances；request_decisions（request 消息的最终裁决，每 request 一条）；
   - meetings / meeting_participants；agent_sites；
   - nodes / node_join_tokens；access_tokens / audit_log / meta；项目知识 FTS 表（`kb_fts*`，仅派生索引）。
@@ -39,6 +39,8 @@ flowchart LR
 - **角色**：boss（人）；`cos`（全局唯一，低自主助理/文书）；`leader`（项目结果负责人，带 niuma）；`niuma`（执行者）。角色层见 [collaboration.md](collaboration.md)。
 - **房间 kind**（代码常量）：`boss`（boss room/CoS）、`leader`（leader 直聊）、`office`（leader 与 niuma 共享办公室/团队房间；成员仅 leader+niuma，boss/cos 不是成员，但 3-T6 起 Boss 可查看该房间并发言，CoS 可只读该房间并收到其未读 notice）、`meeting`、`acceptance`（仅历史/兼容数据：验收房间不再有 UI 入口或 tab，旧 `/leaders/:id/acceptance` 链接重定向到 `/leaders/:id/direct`）。消息与卡片都落在房间时间线（**cards-as-messages**）；已取消独立 `todos` 域/表。
 - **Boss 以 CoS 名义在团队房间说话（3-T6）**：Boss 在 `leader` / `office` 房间的消息以 CoS 身份写入（`AuthorID`/`AuthorKind` 为 CoS，顶层 durable `bossAuthored` 标记）；无显式 @ 默认 @Leader（只送 Leader，不广播全部 Niuma），显式 @ 只送被 @ 成员，thread 回复按 T2 参与规则投递。Boss 与 CoS 的视图/notice/投递可识别「Boss 说的」；Leader/Niuma 的所有消息视图、请求/裁决投影、冲突错误与投递信封都剥离 `bossAuthored` / Boss 身份（Boss 的 `decidedBy` 改写为实际 CoS 身份），团队看不到任何 Boss 痕迹。CoS 未创建时回到 3-T6 前 legacy Boss 规则（`IsBossMember` 校验与路由语义），不把 Boss 消息投给 office 里的 Niuma。
+- **Boss 消息的页面上下文（7-T2）**：`POST /api/v1/rooms/{id}/messages` 可带 `viewId`/`viewUrl`（文本、decision、request-decision 全入口先校验；非法 `viewId` 或非 Hub 内部路径的 `viewUrl` 返回 `BAD_ARG` 且不落库）。消息落库保留 `viewId`（仅内部，不序列化）与 `viewUrl`；成功新消息把 `viewId` 记入最后说话窗口并记录 `viewUrl`。`viewUrl` 仅 Boss 原始消息视图（列表/POST 响应/SSE）与 CoS（`room_read`、投递信封标注「当时在看 …」）可见；Leader/Niuma 的 `room_read`、投递信封与 `delivery_replay` 重放同时剥离 `viewUrl`/`viewId`/`bossAuthored`。重复 `clientRequestId` 幂等重放不产生第二次记录副作用。
+- **CoS 首次设置 kickoff（7-T2）**：`UpdateSettingsBy` 首次把 `[onboarding].completed` 从 false 变 true（CoS gate 通过且 `config.toml` 保存成功）后，在 `meta` 表原子声明持久标记 `onboarding.kickoff`，只对首次声明成功者给 CoS 排队一次 system 提醒（要求 CoS 主动先向 Boss 打招呼并问想做什么，按 CoS 角色提示词）；不写任何假 Boss/CoS 消息行。重复 PATCH、并发完成、Hub 重启或重开 onboarding 均不重复 kickoff；投递异步，未启动/失败不影响 settings 保存、不阻塞等待 runtime，失败仍走既有 delivery 失败可见性/重试路径。
 - **项目、Playbook 与 Track**：
   - `Project` 字段：`id`、`name`、`description`、`status`（`active|archived`）、`repoUrl`、`defaultBranch`、`nodeId`、`directory`、`playbook`、`createdAt`、`updatedAt`、`archivedAt`。位置有三种模式：空（仅元数据）、repo（`repoUrl`/`defaultBranch`）、机器目录（`nodeId` 与 `directory` 必须同时给出，node 必须存在）；repo 与机器目录互斥；PATCH 指针字段可用空字符串清除位置/描述等，位置变更后重新校验组合与 node；归档写入 `archivedAt`，改回 active 清空，归档状态下改其他元数据保留 `archivedAt`；不自动管理工作树。
   - 项目写入口：CoS 用 MCP `project_create`/`project_update`，Boss 用 HTTP `POST /api/v1/projects`、`PATCH /api/v1/projects/{id}`；Leader/Niuma 调 MCP 返回 `TOOL_FORBIDDEN`。读 `project_list`/`project_read` 任意角色可读。审计 `project.create`/`project.update`，SSE `project.updated`；Boss 写入另发 CoS `work.changed` notice。
@@ -91,7 +93,7 @@ flowchart LR
 ## 5. 投递、节点与恢复
 
 - 所有 agent 只经 Hub；消息入 room 后形成 delivery，经 NodeBroker 下发；支持 SSE 事件、pending/dispatched/failed 状态、重试、离线 pending/replay/ack、`deliveries.seq` 与 `UNIQUE(agent_id, seq)`；Node 维护 `lastAppliedSeq`。回压（`QUEUE_FULL`）或可重试传输失败留下的 pending 由 Hub 有界退避自动重投（runtime turn 结束/idle 事件加速），不依赖节点重连。
-- Node 注册：`node` 子命令 + 一次性 join token；Hello/snapshot 对齐；revoke 后拒绝继续执行；节点与 agent 有 ownership/放置校验。
+- Node 注册：`node` 子命令 + 一次性 join token；Hello/snapshot 对齐；revoke 后拒绝继续执行；节点与 agent 有 ownership/放置校验。节点投影 additive 字段 `local: true` 仅标 Hub 自动接入的本机节点（`SetLocalNodeID`；离线/revoked 仍按 id 标记，其他节点省略）。
 - **构建兼容与节点自更新（M14）**：`internal/version/compat.go` 声明 Hub 兼容的 Node 构建范围（当前 `>=1.0.1 <1.1.0`，同构建标签视为兼容）；不兼容节点仍可连接但禁止创建/启动新 agent（`NODE_VERSION_INCOMPATIBLE`）。Hub 从 `<data>/node-dist/<version>/`（manifest + 各平台二进制）托管 Node 产物，boss 通过 `POST /api/v1/nodes/{id}/update` 下发 `node.update`；Node 用自身 token 从 `GET /api/v1/node-dist/{version}/{platform}` 下载、校验 sha256/size、原子替换并 `syscall.Exec` 原地更新（旧节点需手工升级一次）。
 - 单实例：启动时 `<data>/.lock` flock；同一数据目录不允许两个 Hub 同时运行。
 - 自动 git：覆盖文件型数据（`config.toml`、知识库、白板、issue/验收更新等）；DB/logs/tmp/agents token 文件/obs 不进 git。**没有备份功能**；文件可用 `git checkout` 回退。

@@ -237,6 +237,9 @@ type Queries interface {
 
 	// SchemaVersion returns PRAGMA user_version (D3 /api/v1/meta).
 	SchemaVersion(ctx context.Context) (int, error)
+	// ClaimMeta atomically inserts a meta key if absent; true means this
+	// caller claimed it (durable idempotency marker, e.g. onboarding kickoff).
+	ClaimMeta(ctx context.Context, key, value string) (bool, error)
 
 	// LookupToken resolves a bearer token hash to its identity (D3 §3.1/§1.2).
 	LookupToken(ctx context.Context, tokenHash string) (TokenInfo, bool, error)

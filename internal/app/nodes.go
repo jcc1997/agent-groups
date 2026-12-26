@@ -481,6 +481,11 @@ func (a *App) NodeFromToken(ctx context.Context, rawToken string) (shared.Node, 
 // decorateNode fills the read projections on a node row: liveness status,
 // build compatibility with this hub, and hub-hosted update availability.
 func (a *App) decorateNode(node shared.Node, now time.Time) shared.Node {
+	// Local is the additive projection of the Hub's auto-started local node
+	// id; it stays true for offline/revoked local nodes, and false/omitted
+	// when no local id is set or for every other node.
+	localNodeID := a.localNode()
+	node.Local = localNodeID != "" && node.ID == localNodeID
 	// Build compatibility is derived from the reported node build (stored from
 	// node.hello / join / heartbeat) and this hub's declared node range.
 	node.Compatible = version.CompatibleWithHub(a.version, node.Version)

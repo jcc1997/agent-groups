@@ -96,13 +96,16 @@ func (a *App) UpdateSettingsBy(ctx context.Context, actorID string, patch json.R
 			onboardingRequested = true
 		}
 	}
+	var onboardingCoS shared.Agent
 	if next.Onboarding.Completed && (onboardingRequested || !current.Onboarding.Completed) {
-		if _, has, serr := a.store.GetAgentByRole(ctx, shared.RoleCoS); serr != nil {
+		if cos, has, serr := a.store.GetAgentByRole(ctx, shared.RoleCoS); serr != nil {
 			return config.Config{}, false, internal(serr)
 		} else if !has {
 			return config.Config{}, false, shared.NewError(shared.CodeCoSRequired,
 				"cos must be created before onboarding can be completed").
 				WithHint("POST /api/v1/cos first (onboarding step 06), then complete onboarding")
+		} else {
+			onboardingCoS = cos
 		}
 	}
 	if err := config.Save(a.SettingsPath(), next); err != nil {
@@ -115,6 +118,9 @@ func (a *App) UpdateSettingsBy(ctx context.Context, actorID string, patch json.R
 	restartRequired := reloaded.Server.Host != current.Server.Host || reloaded.Server.Port != current.Server.Port
 	a.auditWith(ctx, a.store, actorID, "settings.update", a.SettingsPath(), "", "", patchObj)
 	a.gitTrigger("config", "config.toml")
+	if !current.Onboarding.Completed && reloaded.Onboarding.Completed && onboardingCoS.ID != "" {
+		a.enqueueOnboardingKickoff(ctx, onboardingCoS.ID)
+	}
 	return reloaded, restartRequired, nil
 }
 
