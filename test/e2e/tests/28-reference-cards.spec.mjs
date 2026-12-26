@@ -270,7 +270,8 @@ test('reference cards E2E: knowledge/whiteboard/file render+route, unknown ref f
     await expect(boardPanel).toBeVisible({ timeout: 20_000 });
     await expect(boardPanel).toHaveAttribute('data-file-path', boardPath);
     await expect(page.getByTestId('docs-kind')).toHaveText('白板');
-    await expect(page.getByTestId('docs-title')).toHaveText(boardPath.replace(/\.board\.jsonl$/, ''));
+    await expect(page.getByTestId('docs-breadcrumbs')).toContainText(boardPath.replace(/\.board\.jsonl$/, ''));
+    await expect(page.locator('[data-testid="docs-title"]')).toHaveCount(0);
     const boardNode = page.locator(`[data-testid="board-node"][data-node-id="${nodeId}"]`);
     await expect(boardNode).toBeVisible({ timeout: 20_000 });
     await expect(boardNode).toContainText(whiteboardMarker);

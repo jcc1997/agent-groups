@@ -94,8 +94,12 @@ async function hoverNode(page, id) {
 }
 
 async function startBossEdit(page, id, text) {
-  const node = await hoverNode(page, id);
-  await page.locator('[data-testid="board-node-edit"]').click();
+  const node = nodeLocator(page, id);
+  await expect(node).toBeVisible({ timeout: 20_000 });
+  await node.scrollIntoViewIfNeeded();
+  // Notion-style inline editing (feedback 121/122): clicking the block starts
+  // editing; there is no edit icon in the hover toolbar.
+  await node.click();
   const editor = node.getByTestId('board-node-editor');
   await expect(editor).toBeVisible();
   await editor.fill(text);
@@ -180,7 +184,9 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
 
     await expect(page.getByTestId('docs-panel')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('docs-kind')).toHaveText('白板');
-    await expect(page.getByTestId('docs-title')).toHaveText('prd');
+    await expect(page.getByTestId('docs-breadcrumbs')).toContainText('根目录');
+    await expect(page.getByTestId('docs-breadcrumbs')).toContainText('prd');
+    await expect(page.locator('[data-testid="docs-title"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="board-node"]')).toHaveCount(5);
     await expect(page.getByTestId('docs-panel')).toContainText('记账本断网时也能记一笔');
 

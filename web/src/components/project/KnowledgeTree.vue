@@ -69,10 +69,33 @@ function isOpen(node: KnowledgeTreeNode): boolean {
   return searching.value || expanded.value[node.id] !== false
 }
 
-const visibleNodes = computed(() => flattenKnowledgeTree(tree.value, isOpen))
+const ROOT_ID = 'dir:'
+const ROOT_NODE: KnowledgeTreeNode = {
+  id: ROOT_ID,
+  kind: 'folder',
+  name: '根目录',
+  path: '',
+  depth: 0,
+  children: [],
+}
+
+/** Every project tree hangs off an explicit expandable 根目录 folder. */
+const visibleNodes = computed<KnowledgeTreeNode[]>(() => {
+  if (!filteredFiles.value.length) return []
+  const root: KnowledgeTreeNode = {
+    ...ROOT_NODE,
+    meta: `${filteredFiles.value.length} 个文件`,
+  }
+  if (!isOpen(root)) return [root]
+  return [root, ...flattenKnowledgeTree(tree.value, isOpen)]
+})
+
+function displayDepth(node: KnowledgeTreeNode): number {
+  return node.id === ROOT_ID ? 0 : node.depth + 1
+}
 
 function nodeStyle(node: KnowledgeTreeNode): Record<string, string> {
-  const indent = 10 + node.depth * 18
+  const indent = 10 + displayDepth(node) * 18
   return {
     paddingLeft: `${indent}px`,
     '--knowledge-guide-left': `${indent - 9}px`,
@@ -169,20 +192,22 @@ watch(
           class="knowledge-node"
           :class="{
             folder: node.kind === 'folder',
-            nested: node.depth > 0,
+            'root-folder': node.id === ROOT_ID,
+            nested: displayDepth(node) > 0,
             selected: node.kind === 'file' && node.path === props.selectedPath,
             'board-file': node.kind === 'file' && fileKind(node.path) === 'board',
           }"
           :data-file-kind="node.kind === 'file' ? fileKind(node.path) : undefined"
-          :data-depth="node.depth"
+          :data-depth="displayDepth(node)"
           :style="nodeStyle(node)"
           role="treeitem"
           :aria-expanded="node.kind === 'folder' ? isOpen(node) : undefined"
           :aria-selected="node.kind === 'file' ? node.path === props.selectedPath : undefined"
-          :data-testid="node.kind === 'folder' ? 'knowledge-folder' : 'knowledge-file-link'"
+          :data-testid="node.id === ROOT_ID ? 'knowledge-root' : node.kind === 'folder' ? 'knowledge-folder' : 'knowledge-file-link'"
           :data-file-path="node.kind === 'file' ? node.path : undefined"
-          :data-folder-path="node.kind === 'folder' ? node.path : undefined"
-          :title="node.kind === 'file' ? node.path : undefined"
+          :data-folder-path="node.kind === 'folder' && node.id !== ROOT_ID ? node.path : undefined"
+          :data-root="node.id === ROOT_ID ? 'true' : undefined"
+          :title="node.kind === 'file' ? node.path : node.id === ROOT_ID ? '根目录' : undefined"
           @click="selectNode(node)"
         >
           <template v-if="node.kind === 'folder'">

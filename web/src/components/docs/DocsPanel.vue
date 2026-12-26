@@ -16,9 +16,6 @@ import {
   projectDocDisplayName,
   projectDocKind,
 } from '../../lib/projectDocs'
-import {
-  knowledgeFileDir,
-} from '../../lib/projectView'
 import { formatBytes } from '../../lib/status'
 import { useEventsStore } from '../../stores/events'
 import { useUiStore } from '../../stores/ui'
@@ -70,8 +67,19 @@ const events = useEventsStore()
 const kind = computed(() => projectDocKind(props.path))
 const isBoard = computed(() => kind.value === 'board')
 const isMarkdown = computed(() => kind.value === 'markdown')
-const baseName = computed(() => projectDocDisplayName(props.path) || '知识文件')
-const dir = computed(() => knowledgeFileDir(props.path))
+const kindLabel = computed(() => (isBoard.value ? '白板' : isMarkdown.value ? 'Markdown' : '文件'))
+
+/** File-URL style breadcrumb segments: 根目录 / folder… / file. */
+const breadcrumbs = computed<Array<{ key: string; label: string }>>(() => {
+  const segments = props.path.split('/').filter(Boolean)
+  const file = segments.pop() ?? ''
+  const items: Array<{ key: string; label: string }> = [{ key: 'root', label: '根目录' }]
+  segments.forEach((segment, index) => {
+    items.push({ key: `dir:${index}:${segment}`, label: segment })
+  })
+  if (file) items.push({ key: 'file', label: projectDocDisplayName(file) || file })
+  return items
+})
 
 const editing = ref(false)
 const draft = ref('')
@@ -342,16 +350,22 @@ onBeforeUnmount(() => {
   >
     <header class="docs-panel-head">
       <div class="docs-panel-meta">
-        <div class="kicker docs-kicker">
-          <span>{{ dir || '根目录' }}</span>
-          <span class="docs-sep">·</span>
-          <span data-testid="docs-kind">{{ isBoard ? '白板' : isMarkdown ? 'Markdown' : '文件' }}</span>
-          <template v-if="!isBoard && !isLoading && !loadError">
-            <span class="docs-sep">·</span>
-            <span data-testid="docs-size">{{ formatBytes(props.bytes) }}</span>
+        <nav class="kicker docs-kicker docs-breadcrumbs" data-testid="docs-breadcrumbs" aria-label="文档路径">
+          <template v-for="(crumb, index) in breadcrumbs" :key="crumb.key">
+            <span v-if="index" class="docs-breadcrumb-sep" aria-hidden="true">/</span>
+            <span
+              class="docs-breadcrumb-segment"
+              :class="{ 'docs-breadcrumb-segment--file': index === breadcrumbs.length - 1 }"
+              :title="crumb.label"
+            >{{ crumb.label }}</span>
           </template>
-        </div>
-        <h2 :title="props.path" data-testid="docs-title">{{ baseName }}</h2>
+          <span class="docs-breadcrumb-sep" aria-hidden="true">/</span>
+          <span class="docs-breadcrumb-kind" data-testid="docs-kind">{{ kindLabel }}</span>
+          <template v-if="!isBoard && !isLoading && !loadError">
+            <span class="docs-breadcrumb-sep" aria-hidden="true">/</span>
+            <span class="docs-breadcrumb-size" data-testid="docs-size">{{ formatBytes(props.bytes) }}</span>
+          </template>
+        </nav>
       </div>
       <div class="docs-panel-actions">
         <Button
@@ -524,20 +538,34 @@ onBeforeUnmount(() => {
 .docs-kicker {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-1);
   flex-wrap: wrap;
   overflow-wrap: anywhere;
 }
-.docs-sep {
+.docs-breadcrumbs {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
   color: var(--muted);
 }
-.docs-panel-head h2 {
-  margin: var(--space-1) 0 0;
-  overflow-wrap: anywhere;
-  font-family: var(--serif);
-  font-size: 21px;
-  font-weight: 500;
+.docs-breadcrumb-sep {
+  color: var(--hair-strong);
+}
+.docs-breadcrumb-segment--file {
   color: var(--ink);
+}
+.docs-breadcrumb-kind {
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--copper) 35%, var(--hair));
+  border-radius: 4px;
+  color: var(--copper-ink);
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.docs-breadcrumb-size {
+  color: var(--muted);
 }
 .docs-panel-actions {
   display: flex;

@@ -153,10 +153,10 @@ function updateToolsPosition(): void {
   if (!id || !layout) return
   const element = nodeElement(id)
   if (!element) return
-  const width = toolsRef.value?.offsetWidth || TOOL_GROUP_FALLBACK_WIDTH
+  const width = element.offsetWidth || toolsRef.value?.offsetWidth || TOOL_GROUP_FALLBACK_WIDTH
   const top = Math.max(0, element.offsetTop)
-  const left = Math.max(0, element.offsetLeft - width)
-  toolsStyle.value = { top: `${top}px`, left: `${left}px` }
+  const left = Math.max(0, element.offsetLeft)
+  toolsStyle.value = { top: `${top}px`, left: `${left}px`, width: `${Math.max(0, width)}px` }
 }
 
 function showTools(id: string): void {
@@ -198,8 +198,6 @@ watch(nodeIdsKey, () => {
 const draftDirty = computed(
   () => Boolean(editingId.value) && draft.value !== editOriginalContent.value,
 )
-// Board edit drafts join the shared unsaved-changes registry/route guard.
-useUnsavedChanges(draftDirty)
 
 const KNOWN_TYPES = new Set(['markdown', 'mermaid', 'image', 'link'])
 
@@ -330,10 +328,31 @@ const selectionQuoteStyle = computed(() =>
     : {},
 )
 
+function autoGrow(el: HTMLTextAreaElement | null): void {
+  if (!el) return
+  el.style.height = 'auto'
+  const next = Math.min(el.scrollHeight || 0, 420)
+  el.style.height = `${Math.max(56, next)}px`
+}
+
 function focusEditor(): void {
-  void nextTick(() =>
-    rootRef.value?.querySelector<HTMLElement>('[data-testid="board-node-editor"]')?.focus(),
-  )
+  void nextTick(() => {
+    const editor = rootRef.value?.querySelector<HTMLElement>('[data-testid="board-node-editor"]')
+    if (!editor) return
+    editor.focus()
+    if (editor instanceof HTMLTextAreaElement) autoGrow(editor)
+  })
+}
+
+/** Clicking a block's content enters in-place editing (Notion-style). */
+function onNodeClick(event: MouseEvent, node: BoardNode): void {
+  if (!editable.value || submitting.value || editingId.value === node.id) return
+  if (!isKnownType(node.type)) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('button, a, input, textarea, select, [data-testid="board-node-editor"], [contenteditable="true"]')) return
+  const selection = typeof window === 'undefined' ? null : window.getSelection()
+  if (selection && !selection.isCollapsed && selection.toString().trim()) return
+  startEdit(node)
 }
 
 function startEdit(node: BoardNode): void {
@@ -641,6 +660,89 @@ async function submitMove(op: BoardOp, movedId: string): Promise<void> {
       ? 'CoS 刚改过这里：白板已变化，已保留原顺序。'
       : errorMessage(cause)
     void props.onReloadBoard?.()
+  } finally {
+    submitting.value = false
+  }
+}
+
+function canMove(node: BoardNode, where: 'up' | 'down' | 'top' | 'bottom'): boolean {
+  if (!editable.value || submitting.value) return false
+  const index = nodeIndexById.value.get(node.id)
+  if (index === undefined) return false
+  const last = nodes.value.length - 1
+  if (where === 'up' || where === 'top') return index > 0
+  return index < last
+}
+
+function moveNode(node: BoardNode, where: 'up' | 'down' | 'top' | 'bottom'): void {
+  if (!canMove(node, where)) return
+  const list = nodes.value
+  const index = nodeIndexById.value.get(node.id)
+  if (index === undefined) return
+  let op: BoardOp
+  if (where === 'up') op = { op: 'move', id: node.id, before: list[index - 1]!.id }
+  else if (where === 'down') op = { op: 'move', id: node.id, after: list[index + 1]!.id }
+  else if (where === 'top') op = { op: 'move', id: node.id, before: list[0]!.id }
+  else op = { op: 'move', id: node.id }
+  void submitMove(op, node.id)
+}
+
+/* --------------------------- append empty line -------------------------- */
+
+const appendDraft = ref('')
+const appendType = ref('markdown')
+const appendError = ref('')
+const appendFocused = ref(false)
+const appendInputRef = ref<HTMLTextAreaElement | null>(null)
+const appendIsUrl = computed(() => isUrlType(appendType.value))
+// Board edit drafts (inline editor + bottom empty line) join the shared
+// unsaved-changes registry/route guard.
+useUnsavedChanges(computed(() => draftDirty.value || appendDraft.value.trim() !== ''))
+const appendPlaceholder = computed(() =>
+  appendIsUrl.value ? '粘贴链接或图片地址，Enter 添加' : '输入内容，Enter 添加节点',
+)
+
+function onAppendKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault()
+    void submitAppend()
+  }
+}
+
+function onAppendInput(): void {
+  if (appendError.value) appendError.value = ''
+  autoGrow(appendInputRef.value)
+}
+
+async function submitAppend(): Promise<void> {
+  if (submitting.value || !editable.value) return
+  const raw = appendDraft.value
+  if (!raw.trim()) return
+  const type = appendType.value
+  const urlType = isUrlType(type)
+  const op: BoardOp = {
+    op: 'insert',
+    type,
+    ...(urlType ? { url: raw.trim() } : { text: raw }),
+  }
+  const knownIds = new Set(nodeIds.value)
+  submitting.value = true
+  actionError.value = ''
+  appendError.value = ''
+  try {
+    const result = await props.onOps?.([op])
+    appendDraft.value = ''
+    await nextTick()
+    if (appendInputRef.value) autoGrow(appendInputRef.value)
+    await nextTick()
+    const newId =
+      result?.changed?.find((node) => !knownIds.has(node.id))?.id ?? result?.changed?.[0]?.id
+    if (newId && hasNode(newId)) scrollToNode(newId)
+  } catch (cause) {
+    const actual = boardConflictActual(cause)
+    appendError.value = actual
+      ? 'CoS 刚改过这里，白板已变化，请重试。'
+      : errorMessage(cause)
   } finally {
     submitting.value = false
   }
@@ -1021,55 +1123,54 @@ onBeforeUnmount(() => {
         @mouseleave="onToolsLeave"
         @focusout="onToolsLeave"
       >
-        <button
-          type="button"
-          class="docs-board-tool-btn docs-board-icon-btn"
-          data-testid="board-node-edit"
-          :aria-label="`编辑节点 ${toolNode.id}`"
-          title="编辑"
-          :disabled="submitting || !isKnownType(toolNode.type)"
-          @mousedown.prevent
-          @click.stop="startEdit(toolNode)"
-        >
-          <Icon name="file" :size="14" />
-        </button>
-        <button
-          type="button"
-          class="docs-board-tool-btn docs-board-icon-btn"
-          data-testid="board-insert-before"
-          :data-before="toolNode.id"
-          :aria-label="`在节点 ${toolNode.id} 之前插入`"
-          title="上方插入"
-          :disabled="submitting"
-          @mousedown.prevent
-          @click.stop="openInsert(undefined, toolNode.id)"
-        >
-          <Icon name="arrow-up" :size="14" />
-        </button>
-        <button
-          type="button"
-          class="docs-board-tool-btn docs-board-icon-btn"
-          data-testid="board-insert-after"
-          :data-after="toolNode.id"
-          :aria-label="`在节点 ${toolNode.id} 之后插入`"
-          title="下方插入"
-          :disabled="submitting"
-          @mousedown.prevent
-          @click.stop="openInsert(toolNode.id)"
-        >
-          <Icon name="arrow-up" :size="14" class="docs-board-icon-flip" />
-        </button>
-        <button
-          type="button"
-          class="docs-board-tool-btn docs-board-icon-btn"
-          data-testid="board-node-quote"
-          :aria-label="`引用节点 ${toolNode.id} 到聊天`"
-          title="引用到聊天"
-          @mousedown.prevent
-          @click.stop="quoteNodeFromButton(toolNode)"
-        >
-          <Icon name="link" :size="14" />
-        </button>
+        <div class="docs-board-tool-group docs-board-tool-group--left" data-testid="board-node-handlers">
+          <button
+            v-for="handler in [
+              { where: 'up', testid: 'board-node-move-up', label: '上移', icon: 'arrow-up', flip: false, turn: '' },
+              { where: 'down', testid: 'board-node-move-down', label: '下移', icon: 'arrow-up', flip: true, turn: '' },
+              { where: 'top', testid: 'board-node-move-top', label: '移到最前', icon: 'chevron-right', flip: false, turn: 'docs-board-icon-turn-up' },
+              { where: 'bottom', testid: 'board-node-move-bottom', label: '移到最后', icon: 'chevron-right', flip: false, turn: 'docs-board-icon-turn-down' },
+            ] as const"
+            :key="handler.testid"
+            type="button"
+            class="docs-board-tool-btn"
+            :class="{ 'docs-board-icon-flip': handler.flip }"
+            :data-testid="handler.testid"
+            :aria-label="`${handler.label}节点 ${toolNode.id}`"
+            :title="handler.label"
+            :disabled="!canMove(toolNode, handler.where)"
+            @mousedown.prevent
+            @click.stop="moveNode(toolNode, handler.where)"
+          >
+            <Icon :name="handler.icon" :size="14" :class="handler.turn || undefined" />
+          </button>
+        </div>
+        <div class="docs-board-tool-group docs-board-tool-group--right" data-testid="board-node-side-actions">
+          <button
+            type="button"
+            class="docs-board-tool-btn"
+            data-testid="board-insert-before"
+            :data-before="toolNode.id"
+            :aria-label="`在节点 ${toolNode.id} 之前插入`"
+            title="向上插入"
+            :disabled="submitting"
+            @mousedown.prevent
+            @click.stop="openInsert(undefined, toolNode.id)"
+          >
+            <Icon name="arrow-up" :size="14" />
+          </button>
+          <button
+            type="button"
+            class="docs-board-tool-btn"
+            data-testid="board-node-quote"
+            :aria-label="`引用节点 ${toolNode.id} 到聊天`"
+            title="引用到聊天"
+            @mousedown.prevent
+            @click.stop="quoteNodeFromButton(toolNode)"
+          >
+            <Icon name="link" :size="14" />
+          </button>
+        </div>
       </div>
 
       <div class="docs-board-main" data-testid="board-nodes">
@@ -1115,29 +1216,32 @@ onBeforeUnmount(() => {
               @mouseleave="hideTools(entry.node.id, $event)"
               @focusin="showTools(entry.node.id)"
               @focusout="hideTools(entry.node.id, $event)"
+              @click="onNodeClick($event, entry.node)"
+              @dblclick="editable && startEdit(entry.node)"
               @dragstart="onDragStart($event, entry.node)"
               @dragover="onDragOver($event, entry.node)"
               @dragleave="onDragLeave($event, entry.node)"
               @drop="onDrop($event, entry.node)"
               @dragend="onDragEnd"
             >
-              <div v-if="editingId === entry.node.id" class="docs-board-editor">
+              <div v-if="editingId === entry.node.id" class="docs-board-inline-edit">
                 <textarea
                   v-if="!isUrlType(editType)"
                   v-model="draft"
-                  class="textarea ui-control docs-board-editor-input"
+                  class="docs-board-inline-editor"
                   :class="{ 'is-mono': editType === 'mermaid' }"
                   data-testid="board-node-editor"
                   :aria-label="`编辑节点 ${entry.node.id}`"
                   :disabled="submitting"
-                  rows="4"
+                  rows="1"
+                  @input="autoGrow($event.target as HTMLTextAreaElement)"
                   @keydown="onNodeEditorKeydown"
                 ></textarea>
                 <input
                   v-else
                   v-model="draft"
                   type="text"
-                  class="input ui-control docs-board-editor-input"
+                  class="docs-board-inline-editor docs-board-inline-editor--url"
                   data-testid="board-node-editor"
                   :aria-label="`编辑节点 ${entry.node.id} URL`"
                   :disabled="submitting"
@@ -1149,18 +1253,26 @@ onBeforeUnmount(() => {
                 <div class="docs-board-edit-actions">
                   <button
                     type="button"
-                    class="docs-board-btn docs-board-btn--primary"
+                    class="docs-board-edit-icon-btn"
                     data-testid="board-node-save"
+                    :aria-label="submitting ? '保存中…' : `保存节点 ${entry.node.id}`"
+                    :title="submitting ? '保存中…' : '保存'"
                     :disabled="submitting"
-                    @click="saveEdit"
-                  >{{ submitting ? '保存中…' : '保存' }}</button>
+                    @click.stop="saveEdit"
+                  >
+                    <Icon name="check" :size="14" />
+                  </button>
                   <button
                     type="button"
-                    class="docs-board-btn"
+                    class="docs-board-edit-icon-btn"
                     data-testid="board-node-cancel"
+                    :aria-label="`取消编辑节点 ${entry.node.id}`"
+                    title="取消"
                     :disabled="submitting"
-                    @click="cancelEdit"
-                  >取消</button>
+                    @click.stop="cancelEdit"
+                  >
+                    <Icon name="close" :size="14" />
+                  </button>
                   <span class="docs-board-edit-hint">⌘/Ctrl + Enter 保存 · Esc 取消</span>
                 </div>
               </div>
@@ -1266,15 +1378,6 @@ onBeforeUnmount(() => {
               </div>
             </section>
 
-            <div
-              v-if="editable && isInsertingAt(entry.node.id)"
-              class="docs-board-insert-slot docs-board-insert-slot--after"
-            >
-              <BoardInsertForm
-                :on-cancel="cancelInsert"
-                :on-submit="submitInsert"
-              />
-            </div>
           </template>
 
           <div
@@ -1294,20 +1397,37 @@ onBeforeUnmount(() => {
           </div>
         </template>
 
-        <div v-if="editable" class="docs-board-insert-slot docs-board-insert-slot--end">
-          <BoardInsertForm
-            v-if="isInsertingAt()"
-            :on-cancel="cancelInsert"
-            :on-submit="submitInsert"
-          />
-          <button
-            v-else
-            type="button"
-            class="docs-board-insert-btn docs-board-insert-btn--end"
-            data-testid="board-insert-end"
+        <div v-if="editable" class="docs-board-append" data-testid="board-append">
+          <textarea
+            ref="appendInputRef"
+            v-model="appendDraft"
+            class="docs-board-append-input"
+            data-testid="board-append-input"
+            aria-label="在末尾添加节点"
+            :placeholder="appendPlaceholder"
+            :disabled="submitting || Boolean(editingId)"
+            rows="1"
+            @keydown="onAppendKeydown"
+            @input="onAppendInput"
+            @focus="appendFocused = true"
+            @blur="appendFocused = false"
+          ></textarea>
+          <select
+            v-if="appendFocused || appendDraft.trim()"
+            v-model="appendType"
+            class="select ui-control docs-board-append-type"
+            data-testid="board-append-type"
+            aria-label="新节点类型"
             :disabled="submitting"
-            @click="openInsert()"
-          >＋ 在末尾插入</button>
+          >
+            <option value="markdown">Markdown</option>
+            <option value="mermaid">Mermaid</option>
+            <option value="link">链接</option>
+            <option value="image">图片</option>
+          </select>
+          <p v-if="appendError" class="docs-board-node-error docs-board-append-error" data-testid="board-append-error" role="alert">
+            {{ appendError }}
+          </p>
         </div>
       </div>
     </div>
@@ -1341,20 +1461,25 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   min-width: 0;
 }
-.docs-board-layout--editable .docs-board-main {
-  padding-left: var(--board-tools-gutter);
-}
+/* Blocks sit flush with the page margins (feedback 126); the hover
+   handlers float in the gutters instead of pushing content right. */
 .docs-board-node {
   position: relative;
   min-width: 0;
   min-height: var(--board-tools-size);
   user-select: text;
   scroll-margin-top: 84px;
-  padding: var(--space-2);
-  margin: calc(var(--space-2) * -1);
-  border-radius: 8px;
-  transition: background 0.35s ease, box-shadow 0.35s ease, border-color 0.15s ease;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
   overflow-wrap: anywhere;
+  cursor: text;
+}
+.docs-board-node:hover {
+  background: color-mix(in srgb, var(--ink) 2.5%, transparent);
 }
 .docs-board-node.is-board-highlight {
   background: color-mix(in srgb, var(--copper) 12%, transparent);
@@ -1369,24 +1494,36 @@ onBeforeUnmount(() => {
 .docs-board-node:focus {
   outline: none;
 }
+/* One shared toolbar, split into a 4-button handler grid on the left and a
+   vertical 2-button column on the right; no background chrome (feedback 122). */
 .docs-board-node-tools {
   position: absolute;
   z-index: 8;
+  height: 0;
   user-select: none;
+  pointer-events: none;
+}
+.docs-board-tool-group {
+  position: absolute;
+  top: 0;
   display: grid;
+  gap: 1px;
+  pointer-events: auto;
+}
+.docs-board-tool-group--left {
+  right: 100%;
+  padding-right: 4px;
   grid-template-columns: repeat(2, 24px);
   grid-auto-rows: 24px;
-  gap: 2px;
-  width: var(--board-tools-size);
-  height: var(--board-tools-size);
-  padding: 2px;
-  box-sizing: border-box;
-  border: 1px solid var(--hair);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--sheet) 96%, transparent);
-  box-shadow: 0 2px 10px rgba(20, 18, 14, 0.12);
+  justify-content: end;
 }
-.docs-board-icon-btn {
+.docs-board-tool-group--right {
+  left: 100%;
+  padding-left: 4px;
+  grid-template-columns: 24px;
+  grid-auto-rows: 24px;
+}
+.docs-board-tool-btn {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -1397,23 +1534,30 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: var(--ink-2);
+  color: var(--muted);
   cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
 }
-.docs-board-icon-btn:hover:not(:disabled) {
-  background: var(--copper-soft);
-  color: var(--copper-ink);
+.docs-board-tool-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
 }
-.docs-board-icon-btn:focus-visible {
+.docs-board-tool-btn:focus-visible {
   outline: 2px solid var(--copper);
   outline-offset: -2px;
 }
-.docs-board-icon-btn:disabled {
-  opacity: 0.35;
+.docs-board-tool-btn:disabled {
+  opacity: 0.3;
   cursor: not-allowed;
 }
 .docs-board-icon-flip {
   transform: rotate(180deg);
+}
+.docs-board-icon-turn-up {
+  transform: rotate(-90deg);
+}
+.docs-board-icon-turn-down {
+  transform: rotate(90deg);
 }
 .docs-board-selection-quote {
   position: fixed;
@@ -1437,7 +1581,6 @@ onBeforeUnmount(() => {
   outline: 2px solid var(--copper);
   outline-offset: 2px;
 }
-.docs-board-insert-btn,
 .docs-board-btn {
   appearance: none;
   border: 1px solid var(--hair);
@@ -1451,13 +1594,11 @@ onBeforeUnmount(() => {
   cursor: pointer;
   white-space: nowrap;
 }
-.docs-board-insert-btn:hover:not(:disabled),
 .docs-board-btn:hover:not(:disabled) {
   background: var(--sheet-2);
   color: var(--ink);
   border-color: var(--hair-strong);
 }
-.docs-board-insert-btn:disabled,
 .docs-board-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -1479,47 +1620,108 @@ onBeforeUnmount(() => {
 .docs-board-insert-slot {
   padding: 1px 0;
 }
-.docs-board-insert-slot--end {
+.docs-board-append {
   display: flex;
-  justify-content: center;
-  padding-top: var(--space-2);
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
 }
-.docs-board-insert-btn {
-  border-style: dashed;
+.docs-board-append-input {
+  flex: 1 1 240px;
+  min-width: 0;
+  min-height: 24px;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  outline: none;
   background: transparent;
-  color: var(--muted);
-  padding: 2px 10px;
-}
-.docs-board-insert-btn--end {
-  opacity: 0.75;
-}
-.docs-board-insert-btn--end:hover:not(:disabled) {
-  opacity: 1;
-}
-.docs-board-editor {
-  display: grid;
-  gap: var(--space-2);
-}
-.docs-board-editor-input {
-  width: 100%;
-  min-height: 72px;
+  color: var(--ink);
   font-family: var(--sans);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.65;
-  resize: vertical;
+  resize: none;
+  overflow: hidden;
 }
-textarea.docs-board-editor-input {
-  min-height: 112px;
+.docs-board-append-input::placeholder {
+  color: var(--muted);
+  opacity: 0.7;
 }
-.docs-board-editor-input.is-mono {
+.docs-board-append-input:disabled {
+  opacity: 0.6;
+}
+.docs-board-append-type {
+  flex: 0 0 auto;
+  width: auto;
+  font-size: 11px;
+}
+.docs-board-append-error {
+  flex: 1 1 100%;
+}
+.docs-board-inline-edit {
+  display: grid;
+  gap: var(--space-1);
+}
+.docs-board-inline-editor {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.65;
+  resize: none;
+  overflow: hidden;
+}
+.docs-board-inline-editor:focus {
+  outline: none;
+}
+.docs-board-inline-editor.is-mono {
   font-family: var(--mono);
   font-size: 12px;
+  line-height: 1.6;
+}
+.docs-board-inline-editor--url {
+  min-height: 24px;
+  overflow: visible;
 }
 .docs-board-edit-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: flex-end;
+  gap: var(--space-1);
   flex-wrap: wrap;
+}
+.docs-board-edit-icon-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.docs-board-edit-icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+.docs-board-edit-icon-btn:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: -2px;
+}
+.docs-board-edit-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 .docs-board-edit-hint {
   font-size: 11px;
@@ -1586,11 +1788,13 @@ textarea.docs-board-editor-input {
   z-index: 30;
   height: 0;
   display: flex;
+  align-items: flex-start;
   justify-content: flex-end;
   pointer-events: none;
 }
 .board-toc {
   pointer-events: auto;
+  flex: 0 0 auto;
   width: 232px;
   max-height: calc(100vh - 140px);
   display: flex;

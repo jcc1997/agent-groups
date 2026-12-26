@@ -128,10 +128,26 @@ async function hoverNode(wrapper: VueWrapper, id: string) {
 }
 
 async function startEdit(wrapper: VueWrapper, id: string) {
-  await hoverNode(wrapper, id)
-  await wrapper.get('[data-testid="board-node-edit"]').trigger('click')
+  await wrapper.get(`#${id}`).trigger('click')
   await nextTick()
   return wrapper.get(`#${id} [data-testid="board-node-editor"]`)
+}
+
+async function appendViaEmptyLine(
+  wrapper: VueWrapper,
+  text: string,
+  type = 'markdown',
+) {
+  const input = wrapper.get('[data-testid="board-append-input"]')
+  await input.trigger('focus')
+  await nextTick()
+  if (type !== 'markdown') {
+    await wrapper.get('[data-testid="board-append-type"]').setValue(type)
+  }
+  await input.setValue(text)
+  await input.trigger('keydown', { key: 'Enter' })
+  await flushPromises()
+  await nextTick()
 }
 
 afterEach(() => {
@@ -267,24 +283,20 @@ describe('board in-place node editing (T4)', () => {
     const { wrapper, hub } = await openBoard()
     const editor = await startEdit(wrapper, 'n1a0')
     await editor.setValue('未保存的草稿')
-    await hoverNode(wrapper, 'n2b4')
-    await wrapper.get('[data-testid="board-node-edit"]').trigger('click')
+    await wrapper.get('#n2b4').trigger('click')
     await nextTick()
     expect(wrapper.get('[data-testid="board-action-error"]').text()).toBe('请先保存或取消当前节点的编辑。')
     expect(wrapper.find('#n2b4 [data-testid="board-node-editor"]').exists()).toBe(false)
     expect((wrapper.get('#n1a0 [data-testid="board-node-editor"]').element as HTMLTextAreaElement).value).toBe(
       '未保存的草稿',
     )
-    await wrapper.get('[data-testid="board-insert-end"]').trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-testid="board-insert-form"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="board-append-input"]').attributes('disabled')).toBeDefined()
     expect(opsWrites(hub)).toHaveLength(0)
 
     await wrapper.get('#n1a0 [data-testid="board-node-cancel"]').trigger('click')
     await nextTick()
     expect(wrapper.find('#n1a0 [data-testid="board-node-editor"]').exists()).toBe(false)
-    await hoverNode(wrapper, 'n2b4')
-    await wrapper.get('[data-testid="board-node-edit"]').trigger('click')
+    await wrapper.get('#n2b4').trigger('click')
     await nextTick()
     expect(wrapper.find('#n2b4 [data-testid="board-node-editor"]').exists()).toBe(true)
   })
@@ -307,27 +319,16 @@ describe('board in-place node editing (T4)', () => {
 })
 
 describe('board insert operations (T4)', () => {
-  it('inserts after a node, before the first node, and at the end with the right payloads', async () => {
+  it('inserts before the first node from the toolbar and at the end via the always-present empty line', async () => {
     const { wrapper, hub } = await openBoard()
-    await hoverNode(wrapper, 'n1a0')
-    await wrapper.get('[data-testid="board-insert-after"]').trigger('click')
-    await nextTick()
-    let form = wrapper.get('[data-testid="board-insert-form"]')
-    await form.get('[data-testid="board-insert-type"]').setValue('mermaid')
-    await form.get('[data-testid="board-insert-text"]').setValue('flowchart LR\n  A --> B')
-    await form.get('[data-testid="board-insert-save"]').trigger('submit')
-    await flushPromises()
-    await nextTick()
-    expect(lastOps(hub)).toEqual([
-      { op: 'insert', after: 'n1a0', type: 'mermaid', text: 'flowchart LR\n  A --> B' },
-    ])
-    const firstInsertedId = hub.boards[PID]![BOARD_PATH]!.nodes[1]!.id
-    expect(nodeOrder(wrapper)[1]).toBe(firstInsertedId)
+    expect(wrapper.find('[data-testid="board-insert-end"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="board-insert-after"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="board-append-input"]').exists()).toBe(true)
 
     await hoverNode(wrapper, 'n1a0')
     await wrapper.get('[data-testid="board-insert-before"]').trigger('click')
     await nextTick()
-    form = wrapper.get('[data-testid="board-insert-form"]')
+    const form = wrapper.get('[data-testid="board-insert-form"]')
     await form.get('[data-testid="board-insert-type"]').setValue('markdown')
     await form.get('[data-testid="board-insert-text"]').setValue('# 最前')
     await form.get('[data-testid="board-insert-save"]').trigger('submit')
@@ -337,18 +338,20 @@ describe('board insert operations (T4)', () => {
     ])
     expect(wrapper.findAll('[data-testid="board-toc-item"]')[0]!.text()).toBe('最前')
 
-    await wrapper.get('[data-testid="board-insert-end"]').trigger('click')
-    await nextTick()
-    form = wrapper.get('[data-testid="board-insert-form"]')
-    await form.get('[data-testid="board-insert-type"]').setValue('link')
-    await form.get('[data-testid="board-insert-url"]').setValue(' https://example.com/end ')
-    await form.get('[data-testid="board-insert-save"]').trigger('submit')
+    // Empty input never creates a node.
+    const beforeEmpty = opsWrites(hub).length
+    const emptyInput = wrapper.get('[data-testid="board-append-input"]')
+    await emptyInput.trigger('keydown', { key: 'Enter' })
     await flushPromises()
+    expect(opsWrites(hub).length).toBe(beforeEmpty)
+
+    await appendViaEmptyLine(wrapper, ' https://example.com/end ', 'link')
     expect(lastOps(hub)).toEqual([
       { op: 'insert', type: 'link', url: 'https://example.com/end' },
     ])
     const order = nodeOrder(wrapper)
     expect(order.at(-1)).toBe(hub.boards[PID]![BOARD_PATH]!.nodes.at(-1)!.id)
+    expect((wrapper.get('[data-testid="board-append-input"]').element as HTMLTextAreaElement).value).toBe('')
   })
 
   it('creates the first node on an empty board and validates empty text/url without posting', async () => {
@@ -379,9 +382,9 @@ describe('board insert operations (T4)', () => {
     expect(wrapper.get('[data-testid="board-node"]').attributes('data-node-type')).toBe('image')
   })
 
-  it('renders one shared 2x2 icon group to the left of the hovered block, hides on leave, and keeps no move/delete buttons', async () => {
+  it('renders one shared split toolbar: 4 move handlers on the left and 2 vertical actions on the right, revealed on hover/focus', async () => {
     const { wrapper, hub } = await openBoard()
-    // No persistent per-node toolbar exists before hovering.
+    // No persistent per-node toolbar or edit icon exists.
     expect(wrapper.findAll('[data-testid="board-node-tools"]')).toHaveLength(0)
     expect(wrapper.find('[data-testid="board-node-edit"]').exists()).toBe(false)
 
@@ -396,21 +399,25 @@ describe('board insert operations (T4)', () => {
     expect(tools.attributes('data-node-id')).toBe('n2b4')
     expect(tools.attributes('role')).toBe('toolbar')
     expect((tools.element as HTMLElement).style.top).toBe('40px')
-    expect((tools.element as HTMLElement).style.left).toBe('64px')
-    expect(tools.findAll('button')).toHaveLength(4)
-    for (const testId of ['board-node-edit', 'board-insert-before', 'board-insert-after', 'board-node-quote']) {
-      const button = tools.get(`[data-testid="${testId}"]`)
+    expect((tools.element as HTMLElement).style.left).toBe('120px')
+
+    const handlers = tools.get('[data-testid="board-node-handlers"]')
+    expect(handlers.findAll('button')).toHaveLength(4)
+    for (const testId of ['board-node-move-up', 'board-node-move-down', 'board-node-move-top', 'board-node-move-bottom']) {
+      const button = handlers.get(`[data-testid="${testId}"]`)
       expect(button.text().trim()).toBe('')
       expect(button.attributes('aria-label')).toBeTruthy()
       expect(button.attributes('title')).toBeTruthy()
       expect(button.find('svg').exists()).toBe(true)
     }
-    expect(tools.get('[data-testid="board-insert-before"]').attributes('data-before')).toBe('n2b4')
-    expect(tools.get('[data-testid="board-insert-after"]').attributes('data-after')).toBe('n2b4')
-    expect(wrapper.find('[data-testid="board-node-move-up"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="board-node-move-down"]').exists()).toBe(false)
+    expect(handlers.find('[data-testid="board-node-edit"]').exists()).toBe(false)
+    expect(tools.find('[data-testid="board-insert-after"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="board-node-delete"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="board-drag-handle"]').exists()).toBe(false)
+
+    const side = tools.get('[data-testid="board-node-side-actions"]')
+    expect(side.findAll('button')).toHaveLength(2)
+    expect(side.get('[data-testid="board-insert-before"]').attributes('data-before')).toBe('n2b4')
+    expect(side.find('[data-testid="board-node-quote"]').exists()).toBe(true)
 
     // Hovering another block moves the same single group (never one DOM copy per block).
     await node.trigger('mouseleave')
@@ -419,7 +426,6 @@ describe('board insert operations (T4)', () => {
     await wrapper.get('#n1a0').trigger('mouseenter')
     await nextTick()
     expect(wrapper.findAll('[data-testid="board-node-tools"]')).toHaveLength(1)
-    expect(wrapper.findAll('[data-testid="board-node-edit"]')).toHaveLength(1)
     expect(wrapper.get('[data-testid="board-node-tools"]').attributes('data-node-id')).toBe('n1a0')
     expect(wrapper.get('[data-testid="board-insert-before"]').attributes('data-before')).toBe('n1a0')
 
@@ -449,29 +455,67 @@ describe('board insert operations (T4)', () => {
     expect(nodeOrder(wrapper)[1]).not.toBe('n2b4')
     expect(nodeOrder(wrapper)[2]).toBe('n2b4')
 
-    // Every editable block reserves at least the icon-group height; only the compact end entry remains.
+    // Every editable block reserves at least the handler height; the bottom empty line always exists.
     for (const id of ['n1a0', 'n2b4', 'n3c8', 'n4d5']) {
       expect((wrapper.get(`#${id}`).element as HTMLElement).style.minHeight).toBe('56px')
     }
-    expect(wrapper.findAll('[data-testid="board-nodes"] > .docs-board-insert-slot')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="board-insert-end"]').classes()).toContain('docs-board-insert-btn--end')
+    expect(wrapper.find('[data-testid="board-append-input"]').exists()).toBe(true)
   })
 
-  it('keeps the insert form and draft with error on failure; cancel closes without posting', async () => {
+  it('moves blocks up/down/to top/to bottom from the left handlers and disables boundary moves', async () => {
+    const { wrapper, hub } = await openBoard()
+    await hoverNode(wrapper, 'n2b4')
+    const up = wrapper.get('[data-testid="board-node-move-up"]')
+    const down = wrapper.get('[data-testid="board-node-move-down"]')
+    expect(up.attributes('disabled')).toBeUndefined()
+    expect(down.attributes('disabled')).toBeUndefined()
+
+    await down.trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(lastOps(hub)).toEqual([{ op: 'move', id: 'n2b4', after: 'n3c8' }])
+
+    await hoverNode(wrapper, 'n3c8')
+    await wrapper.get('[data-testid="board-node-move-top"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(lastOps(hub)).toEqual([{ op: 'move', id: 'n3c8', before: 'n1a0' }])
+
+    // n3c8 is now first: up/top are disabled, moving to the end sends a bare move op.
+    await hoverNode(wrapper, 'n3c8')
+    expect(wrapper.get('[data-testid="board-node-move-up"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="board-node-move-top"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="board-node-move-bottom"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(lastOps(hub)).toEqual([{ op: 'move', id: 'n3c8' }])
+  })
+
+  it('clicking a block enters seamless inline editing with icon save/cancel buttons and keeps the draft with an error on failure', async () => {
     const hub = boardHub()
     failBoardOps(hub, 400, 'BAD_ARG', 'ops rejected')
     const { wrapper } = await openBoard(hub)
-    await wrapper.get('[data-testid="board-insert-end"]').trigger('click')
+    // No edit icon; clicking the block content starts editing.
+    expect(wrapper.find('[data-testid="board-node-edit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="board-node-editor"]').exists()).toBe(false)
+    await wrapper.get('#n1a0').trigger('click')
     await nextTick()
-    await wrapper.get('[data-testid="board-insert-text"]').setValue('草稿节点')
-    await wrapper.get('[data-testid="board-insert-save"]').trigger('submit')
+    const editor = wrapper.get('#n1a0 [data-testid="board-node-editor"]')
+    expect(editor.classes()).toContain('docs-board-inline-editor')
+    expect(editor.classes()).not.toContain('ui-control')
+    const save = wrapper.get('#n1a0 [data-testid="board-node-save"]')
+    const cancel = wrapper.get('#n1a0 [data-testid="board-node-cancel"]')
+    expect(save.text().trim()).toBe('')
+    expect(cancel.text().trim()).toBe('')
+    expect(save.find('svg').exists()).toBe(true)
+    expect(cancel.find('svg').exists()).toBe(true)
+
+    await editor.setValue('草稿节点')
+    await save.trigger('click')
     await flushPromises()
-    expect(attemptedOps(hub)).toEqual([{ op: 'insert', type: 'markdown', text: '草稿节点' }])
-    expect(wrapper.get('[data-testid="board-insert-error"]').text()).toBe('ops rejected')
-    expect((wrapper.get('[data-testid="board-insert-text"]').element as HTMLTextAreaElement).value).toBe('草稿节点')
-    await wrapper.get('[data-testid="board-insert-cancel"]').trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-testid="board-insert-form"]').exists()).toBe(false)
+    expect(attemptedOps(hub)).toEqual([{ op: 'update', id: 'n1a0', rev: 1, type: 'markdown', text: '草稿节点' }])
+    expect(wrapper.get('#n1a0 [data-testid="board-node-error"]').text()).toBe('ops rejected')
+    expect((wrapper.get('#n1a0 [data-testid="board-node-editor"]').element as HTMLTextAreaElement).value).toBe('草稿节点')
   })
 })
 
