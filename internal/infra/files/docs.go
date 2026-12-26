@@ -97,6 +97,55 @@ func (d *DocsStore) ensureRootWithinData(rootDir string) error {
 	return nil
 }
 
+// ensureProjectRootWithinData validates a project knowledge root by identity,
+// not just data-dir containment: <data>/projects/<project>/knowledge must not
+// traverse symlinks at projects/, the project directory, or knowledge, and an
+// existing root must resolve exactly to
+// <evalData>/projects/<segment>/knowledge. Missing roots/empty projects stay
+// valid (empty list), but existing ancestor symlinks (including p1 -> p2
+// inside the same data dir) return ErrPathEscape. Errors never include the
+// absolute data dir path.
+func ensureProjectRootWithinData(dataDir, rootDir, projectID string) error {
+	seg := safeSegment(projectID)
+	expectedLexical := filepath.Join(filepath.Clean(dataDir), "projects", seg, "knowledge")
+	if filepath.Clean(rootDir) != expectedLexical {
+		return ErrPathEscape
+	}
+	cur := filepath.Clean(dataDir)
+	for _, part := range []string{"projects", seg, "knowledge"} {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil // missing ancestor/root: empty project tree
+			}
+			return ErrPathEscape
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return ErrPathEscape
+		}
+	}
+	evalData, err := filepath.EvalSymlinks(dataDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return ErrPathEscape
+	}
+	evalRoot, err := filepath.EvalSymlinks(rootDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return ErrPathEscape
+	}
+	expected := filepath.Join(evalData, "projects", seg, "knowledge")
+	if filepath.Clean(evalRoot) != filepath.Clean(expected) {
+		return ErrPathEscape
+	}
+	return nil
+}
+
 func validSegment(s string) bool {
 	if s == "" || s == "." || s == ".." {
 		return false
@@ -186,12 +235,21 @@ func secureJoin(root, rel string) (string, error) {
 	return abs, nil
 }
 
+// ensureRootFor applies the project identity check to project roots and the
+// data-dir containment check to agent/boss roots.
+func (d *DocsStore) ensureRootFor(root DocRoot, rootDir string) error {
+	if root.Kind == "project" {
+		return ensureProjectRootWithinData(d.dataDir, rootDir, root.ProjectID)
+	}
+	return d.ensureRootWithinData(rootDir)
+}
+
 func (d *DocsStore) resolve(root DocRoot, rel string) (string, string, error) {
 	rootDir, err := d.RootDir(root)
 	if err != nil {
 		return "", "", err
 	}
-	if err := d.ensureRootWithinData(rootDir); err != nil {
+	if err := d.ensureRootFor(root, rootDir); err != nil {
 		return "", "", err
 	}
 	abs, err := secureJoin(rootDir, rel)
@@ -230,7 +288,7 @@ func (d *DocsStore) ListAll(_ context.Context, root DocRoot, sub string) ([]shar
 	if err != nil {
 		return nil, err
 	}
-	if err := d.ensureRootWithinData(rootDir); err != nil {
+	if err := d.ensureRootFor(root, rootDir); err != nil {
 		return nil, err
 	}
 	target := rootDir
@@ -364,7 +422,7 @@ func (d *DocsStore) Search(_ context.Context, root DocRoot, query string, limit 
 	if err != nil {
 		return nil, err
 	}
-	if err := d.ensureRootWithinData(rootDir); err != nil {
+	if err := d.ensureRootFor(root, rootDir); err != nil {
 		return nil, err
 	}
 	needle := strings.ToLower(strings.TrimSpace(query))

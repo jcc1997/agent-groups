@@ -344,6 +344,7 @@ func TestBossWriteKnowledgeFileRejectsInvalidInputsWithoutSideEffects(t *testing
 		{"missing project", "proj_missing", "docs/ok.md", "x", shared.CodeNotFound, false, false},
 		{"symlink root escape", symlinkProjectID, "docs/root-escape.md", "HACK ROOT", shared.CodeBadArg, false, false},
 		{"leading backslash", projectID, `\docs\secret.md`, "x", shared.CodeBadArg, false, true},
+		{"backslash traversal", projectID, `docs\..\secret.md`, "x", shared.CodeBadArg, false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -361,7 +362,7 @@ func TestBossWriteKnowledgeFileRejectsInvalidInputsWithoutSideEffects(t *testing
 			if tc.wantBoardHint && (!strings.Contains(se.Message, "board_edit") || !strings.Contains(se.Message, "/board/ops")) {
 				t.Fatalf("board rejection message = %q, want board_edit and /board/ops hint", se.Message)
 			}
-			if tc.hidePath && strings.Contains(se.Message, `\docs`) {
+			if tc.hidePath && (strings.Contains(se.Message, tc.path) || strings.Contains(se.Message, "secret.md")) {
 				t.Fatalf("invalid path label leaked backslash path: %q", se.Message)
 			}
 			if got := bossKnowledgeAuditCount(t, env); got != auditBefore {

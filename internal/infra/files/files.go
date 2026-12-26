@@ -27,10 +27,10 @@ func NewKnowledgeWriter(dataDir string) *KnowledgeWriter {
 
 // WriteKnowledge writes relPath below <data>/projects/<projectId>/knowledge.
 func (w *KnowledgeWriter) WriteKnowledge(_ context.Context, projectID, relPath, content string) (string, error) {
-	if strings.TrimSpace(projectID) == "" {
-		return "", fmt.Errorf("projectId is required")
+	root, err := w.checkedKnowledgeRoot(projectID)
+	if err != nil {
+		return "", err
 	}
-	root := filepath.Join(w.dataDir, "projects", safeSegment(projectID), "knowledge")
 	abs, err := secureJoin(root, relPath)
 	if err != nil {
 		return "", err
@@ -55,10 +55,23 @@ func (w *KnowledgeWriter) knowledgeRoot(projectID string) (string, error) {
 	return filepath.Join(w.dataDir, "projects", safeSegment(projectID), "knowledge"), nil
 }
 
+// checkedKnowledgeRoot returns the knowledge root after the same project
+// identity/ancestor containment check as DocsStore project roots.
+func (w *KnowledgeWriter) checkedKnowledgeRoot(projectID string) (string, error) {
+	root, err := w.knowledgeRoot(projectID)
+	if err != nil {
+		return "", err
+	}
+	if err := ensureProjectRootWithinData(w.dataDir, root, projectID); err != nil {
+		return "", err
+	}
+	return root, nil
+}
+
 // resolveKnowledgePath joins relPath below the knowledge root, rejecting
 // absolute paths, traversal and symlink escapes.
 func (w *KnowledgeWriter) resolveKnowledgePath(projectID, relPath string) (string, error) {
-	root, err := w.knowledgeRoot(projectID)
+	root, err := w.checkedKnowledgeRoot(projectID)
 	if err != nil {
 		return "", err
 	}
@@ -88,14 +101,8 @@ func (w *KnowledgeWriter) DeleteKnowledge(_ context.Context, projectID, relPath 
 // the knowledge root with metadata. Other files, temp files and symlinks are
 // omitted.
 func (w *KnowledgeWriter) KnowledgeTree(_ context.Context, projectID string) ([]shared.KnowledgeFile, error) {
-	root, err := w.knowledgeRoot(projectID)
+	root, err := w.checkedKnowledgeRoot(projectID)
 	if err != nil {
-		return nil, err
-	}
-	// Same root/ancestor containment as DocsStore.ListAll: a symlinked
-	// projects/<id> or projects directory must not expose files outside the
-	// data directory through the tree.
-	if err := NewDocsStore(w.dataDir).ensureRootWithinData(root); err != nil {
 		return nil, err
 	}
 	out := []shared.KnowledgeFile{}

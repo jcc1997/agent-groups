@@ -361,3 +361,69 @@ func TestBossKnowledgeFileHTTPTreeAndPut(t *testing.T) {
 		t.Fatalf("tree missing .markdown file after kb_index: %v", body)
 	}
 }
+
+// TestKnowledgeTreeHTTPRejectsSiblingProjectSymlink pins the HTTP tree/file
+// endpoints against p1 -> p2 sibling symlinks inside the same data dir: the
+// project identity check rejects them without leaking p2 files, while p2
+// itself still lists normally.
+func TestKnowledgeTreeHTTPRejectsSiblingProjectSymlink(t *testing.T) {
+	env := newTestEnv(t)
+	_, leaderToken, _ := env.createLeader("HTTP Tree Symlink Leader", "dsh", "")
+
+	createProject := func(name string) string {
+		t.Helper()
+		data, errPayload := env.toolData(leaderToken, "project_create", map[string]any{"name": name})
+		if errPayload != nil {
+			t.Fatalf("project_create %s: %v", name, errPayload)
+		}
+		return data.(map[string]any)["id"].(string)
+	}
+	p1 := createProject("Tree Symlink P1")
+	p2 := createProject("Tree Symlink P2")
+
+	status, body := env.do(http.MethodPut, "/api/v1/projects/"+p2+"/knowledge/file", env.boss, map[string]any{
+		"path": "secret.md", "content": "SIBLINGSECRET",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("seed p2 file = %d %v", status, body)
+	}
+	p1Dir := filepath.Join(env.dir, "projects", p1)
+	p2Dir := filepath.Join(env.dir, "projects", p2)
+	if err := os.RemoveAll(p1Dir); err != nil {
+		t.Fatalf("clear p1 dir: %v", err)
+	}
+	if err := os.Symlink(p2Dir, p1Dir); err != nil {
+		t.Fatalf("symlink p1 -> p2: %v", err)
+	}
+
+	status, body = env.do(http.MethodGet, "/api/v1/projects/"+p1+"/knowledge/tree", env.boss, nil)
+	if status == http.StatusOK || errCodeOf(body) != shared.CodeInternal {
+		t.Fatalf("p1->p2 tree = %d %v, want non-200 INTERNAL", status, body)
+	}
+	raw := mustJSON(t, body)
+	if strings.Contains(raw, "secret.md") || strings.Contains(raw, "SIBLINGSECRET") || strings.Contains(raw, env.dir) {
+		t.Fatalf("p1->p2 tree leaked p2 data/data dir: %s", raw)
+	}
+
+	status, body = env.do(http.MethodGet, "/api/v1/projects/"+p1+"/knowledge/file?path=secret.md", env.boss, nil)
+	if status == http.StatusOK || strings.Contains(mustJSON(t, body), "SIBLINGSECRET") {
+		t.Fatalf("p1->p2 file read = %d %v, want rejected without p2 content", status, body)
+	}
+	if _, errPayload := env.toolData(leaderToken, "kb_index", map[string]any{"projectId": p1}); errPayload == nil {
+		t.Fatalf("p1->p2 kb_index succeeded, want error")
+	}
+
+	status, body = env.do(http.MethodGet, "/api/v1/projects/"+p2+"/knowledge/tree", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("p2 tree = %d %v", status, body)
+	}
+	found := false
+	for _, file := range body["data"].(map[string]any)["files"].([]any) {
+		if file.(map[string]any)["path"] == "secret.md" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("p2 tree missing secret.md: %v", body)
+	}
+}

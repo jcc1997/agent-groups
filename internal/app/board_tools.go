@@ -156,7 +156,7 @@ func safeBoardRelPath(relPath string) string {
 	if strings.HasPrefix(slash, "/") || strings.HasPrefix(slash, "\\") || filepath.IsAbs(rel) || strings.ContainsRune(slash, '\x00') {
 		return ""
 	}
-	for _, segment := range strings.Split(slash, "/") {
+	for _, segment := range strings.Split(strings.ReplaceAll(slash, "\\", "/"), "/") {
 		if segment == ".." {
 			return ""
 		}

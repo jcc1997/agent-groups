@@ -78,6 +78,11 @@ func TestKnowledgeTreeListsMarkdownAndBoardFilesOnly(t *testing.T) {
 	if !authFound {
 		t.Fatalf("auth.md missing from tree: %v", tree)
 	}
+	for _, file := range tree {
+		if file.Path == "docs/UPPER.BOARD.JSONL" {
+			t.Fatalf("uppercase board file must not be listed (product decision: lowercase .board.jsonl only): %v", tree)
+		}
+	}
 
 	empty, err := writer.KnowledgeTree(context.Background(), "missing_project")
 	if err != nil || empty == nil || len(empty) != 0 {
@@ -146,5 +151,93 @@ func TestKnowledgeTreeRejectsSymlinkedProjectAncestors(t *testing.T) {
 	}
 	if len(tree) != 0 {
 		t.Fatalf("symlinked projects dir listed files: %v", tree)
+	}
+}
+
+// TestProjectRootIdentityRejectsSiblingSymlink pins project-root identity
+// checks: p1 -> p2 inside the same data dir is rejected by tree, writer and
+// DocsStore ListAll/Read, while p2, missing and empty projects keep their
+// existing behavior.
+func TestProjectRootIdentityRejectsSiblingSymlink(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	projectsDir := filepath.Join(dataDir, "projects")
+	p2Root := filepath.Join(projectsDir, "p2", "knowledge")
+	if err := os.MkdirAll(p2Root, 0o700); err != nil {
+		t.Fatalf("mkdir p2 knowledge: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(p2Root, "secret.md"), []byte("SIBLING SECRET"), 0o600); err != nil {
+		t.Fatalf("write p2 secret: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(projectsDir, "p2"), filepath.Join(projectsDir, "p1")); err != nil {
+		t.Fatalf("symlink p1 -> p2: %v", err)
+	}
+
+	writer := NewKnowledgeWriter(dataDir)
+	docs := NewDocsStore(dataDir)
+	p1Root := DocRoot{Kind: "project", ProjectID: "p1"}
+	p2RootDoc := DocRoot{Kind: "project", ProjectID: "p2"}
+
+	tree, err := writer.KnowledgeTree(ctx, "p1")
+	if !errors.Is(err, ErrPathEscape) || len(tree) != 0 {
+		t.Fatalf("p1->p2 tree = %v err=%v, want ErrPathEscape", tree, err)
+	}
+	if _, err := writer.ReadKnowledge(ctx, "p1", "secret.md"); !errors.Is(err, ErrPathEscape) {
+		t.Fatalf("p1->p2 ReadKnowledge err = %v, want ErrPathEscape", err)
+	}
+	if _, err := writer.WriteKnowledge(ctx, "p1", "new.md", "x"); !errors.Is(err, ErrPathEscape) {
+		t.Fatalf("p1->p2 WriteKnowledge err = %v, want ErrPathEscape", err)
+	}
+	if _, err := os.Stat(filepath.Join(p2Root, "new.md")); !os.IsNotExist(err) {
+		t.Fatalf("p1->p2 WriteKnowledge wrote into p2: %v", err)
+	}
+	for _, call := range []struct {
+		name string
+		fn   func() error
+	}{
+		{"ListAll", func() error {
+			listed, err := docs.ListAll(ctx, p1Root, "")
+			if err == nil && len(listed) != 0 {
+				return errors.New("listed p2 files: " + listed[0].Path)
+			}
+			return err
+		}},
+		{"Read", func() error {
+			_, err := docs.Read(ctx, p1Root, "secret.md")
+			return err
+		}},
+	} {
+		if err := call.fn(); !errors.Is(err, ErrPathEscape) {
+			t.Fatalf("p1->p2 DocsStore %s err = %v, want ErrPathEscape", call.name, err)
+		}
+	}
+
+	tree, err = writer.KnowledgeTree(ctx, "p2")
+	if err != nil || len(tree) != 1 || tree[0].Path != "secret.md" {
+		t.Fatalf("p2 normal tree = %v err=%v, want secret.md", tree, err)
+	}
+	listed, err := docs.ListAll(ctx, p2RootDoc, "")
+	if err != nil || len(listed) != 1 || listed[0].Path != "secret.md" {
+		t.Fatalf("p2 normal ListAll = %v err=%v, want secret.md", listed, err)
+	}
+
+	tree, err = writer.KnowledgeTree(ctx, "missing")
+	if err != nil || len(tree) != 0 {
+		t.Fatalf("missing project tree = %v err=%v, want empty", tree, err)
+	}
+	listed, err = docs.ListAll(ctx, DocRoot{Kind: "project", ProjectID: "missing"}, "")
+	if err != nil || len(listed) != 0 {
+		t.Fatalf("missing project ListAll = %v err=%v, want empty", listed, err)
+	}
+	if err := os.MkdirAll(filepath.Join(projectsDir, "empty", "knowledge"), 0o700); err != nil {
+		t.Fatalf("mkdir empty knowledge: %v", err)
+	}
+	tree, err = writer.KnowledgeTree(ctx, "empty")
+	if err != nil || len(tree) != 0 {
+		t.Fatalf("empty project tree = %v err=%v, want empty", tree, err)
+	}
+	listed, err = docs.ListAll(ctx, DocRoot{Kind: "project", ProjectID: "empty"}, "")
+	if err != nil || len(listed) != 0 {
+		t.Fatalf("empty project ListAll = %v err=%v, want empty", listed, err)
 	}
 }
