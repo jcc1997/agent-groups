@@ -3,10 +3,13 @@ import { flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   PLAYBOOK_SECTIONS,
+  parsePlaybookSections,
   parsePlaybookTracks,
   parseTrackLine,
   playbookSectionSlug,
   playbookTrackHref,
+  serializePlaybookSections,
+  splitPlaybookPreamble,
 } from '../../src/lib/playbook'
 import { useEventsStore } from '../../src/stores/events'
 import { useUiStore } from '../../src/stores/ui'
@@ -41,6 +44,46 @@ Frame 目标说明
 | A | B |
 
 ## brief 中文说明
+
+Brief 内容
+
+## Handback
+
+交付说明
+
+## Rollup
+
+汇总说明
+
+## Proposal
+
+提议说明
+`
+
+const CANONICAL_PLAYBOOK = `# 项目 Playbook
+
+## Track
+
+- 名称：负责什么
+- 前端：负责界面实现
+- Backend: owns the API
+- 前端：重复项应被忽略
+- 产品：负责什么
+
+## Frame
+
+Frame 目标说明
+
+### 子节
+
+- [x] 已完成
+- [ ] 待办
+
+| 列 | 说明 |
+| --- | --- |
+| A | B |
+
+## Brief
 
 Brief 内容
 
@@ -132,10 +175,61 @@ describe('playbook helpers', () => {
     expect(parsePlaybookTracks(alternate, 'p').map((item) => item.name)).toEqual(['一'])
     expect(parsePlaybookTracks(`## Tracker\n\n- 一：负责一`, 'p')).toEqual([])
   })
+
+  it('splits stored Markdown into six term sections and serializes the canonical form back', () => {
+    const parsed = parsePlaybookSections(PLAYBOOK_CONTENT)
+    expect(parsed.preamble).toBe('# 项目 Playbook')
+    expect(parsed.sections).toEqual({
+      track:
+        '- 名称：负责什么\n- 前端：负责界面实现\n- Backend: owns the API\n- 前端：重复项应被忽略\n- 产品：负责什么',
+      frame:
+        'Frame 目标说明\n\n### 子节\n\n- [x] 已完成\n- [ ] 待办\n\n| 列 | 说明 |\n| --- | --- |\n| A | B |',
+      brief: 'Brief 内容',
+      handback: '交付说明',
+      rollup: '汇总说明',
+      proposal: '提议说明',
+    })
+
+    expect(serializePlaybookSections(parsed.sections, parsed.preamble)).toBe(CANONICAL_PLAYBOOK)
+    expect(parsePlaybookSections(CANONICAL_PLAYBOOK)).toEqual(parsed)
+
+    // Canonical order is fixed and empty sections are omitted.
+    const blank = parsePlaybookSections('').sections
+    const reordered = serializePlaybookSections(
+      { ...blank, track: '  ', proposal: '提议', brief: '简报' },
+      '',
+    )
+    expect(reordered).toBe('## Brief\n\n简报\n\n## Proposal\n\n提议\n')
+    expect(serializePlaybookSections(parsePlaybookSections('').sections, '')).toBe('')
+  })
+
+  it('keeps a preamble title/extra content and ignores term-like headings inside code fences', () => {
+    const raw = '# 自定义标题\n\n简介文字\n\n## Brief\n\n简报\n\n## Track\n\n- 一：负责一\n'
+    const parsed = parsePlaybookSections(raw)
+    expect(parsed.preamble).toBe('# 自定义标题\n\n简介文字')
+    expect(parsed.sections.track).toBe('- 一：负责一')
+    expect(parsed.sections.brief).toBe('简报')
+    expect(serializePlaybookSections(parsed.sections, parsed.preamble)).toBe(
+      '# 自定义标题\n\n简介文字\n\n## Track\n\n- 一：负责一\n\n## Brief\n\n简报\n',
+    )
+    expect(splitPlaybookPreamble(parsed.preamble)).toEqual({ title: '自定义标题', extra: '简介文字' })
+    expect(splitPlaybookPreamble('# 记账本 Playbook')).toEqual({ title: '记账本 Playbook', extra: '' })
+    expect(splitPlaybookPreamble('普通说明')).toEqual({ title: '', extra: '普通说明' })
+
+    const fenced = '## Frame\n\n```md\n## Proposal\n不算章节\n```\n\n真实内容\n\n## Rollup\n\n汇总\n'
+    const fencedParsed = parsePlaybookSections(fenced)
+    expect(fencedParsed.sections.frame).toContain('## Proposal\n不算章节')
+    expect(fencedParsed.sections.proposal).toBe('')
+    expect(fencedParsed.sections.rollup).toBe('汇总')
+
+    // Repeated headings merge their content instead of dropping either block.
+    const repeated = parsePlaybookSections('## Frame\n\n第一段\n\n## Frame\n\n第二段\n')
+    expect(repeated.sections.frame).toBe('第一段\n\n第二段')
+  })
 })
 
 describe('playbook page', () => {
-  it('renders six-section TOC, deep-links #frame, anchors Chinese headings, and links Track to issues', async () => {
+  it('renders six term blocks, deep-links #frame, hides the duplicate preamble title and links Track to issues', async () => {
     const hub = createProjectHub({
       projects: [project({ id: 'proj-1', name: '项目一' })],
       playbooks: {
@@ -158,18 +252,28 @@ describe('playbook page', () => {
       wrapper.findAll('[data-testid="playbook-toc"] button').map((button) => button.text()),
     ).toEqual(['Track', 'Frame', 'Brief', 'Handback', 'Rollup', 'Proposal'])
 
-    // Heading anchors use lowercase English slugs across heading variants.
-    expect(wrapper.get('#track').text()).toContain('轨道 / Track')
-    expect(wrapper.get('#frame').text()).toContain('中文 / Frame')
-    expect(wrapper.get('#brief').text()).toContain('brief 中文说明')
+    // Six term blocks in fixed order; canonical labels replace heading variants.
+    const body = wrapper.get('[data-testid="playbook-body"]')
+    expect(
+      wrapper.findAll('[data-testid^="playbook-section-"] h2').map((heading) => heading.text()),
+    ).toEqual(['Track', 'Frame', 'Brief', 'Handback', 'Rollup', 'Proposal'])
+    expect(wrapper.get('#track').text()).toBe('Track')
+    expect(wrapper.get('#frame').text()).toBe('Frame')
+    expect(wrapper.get('#brief').text()).toBe('Brief')
     expect(wrapper.get('#handback').text()).toBe('Handback')
     expect(wrapper.get('#rollup').text()).toBe('Rollup')
     expect(wrapper.get('#proposal').text()).toBe('Proposal')
+    expect(wrapper.get('#handback').attributes('data-playbook-section')).toBe('handback')
 
-    // Markdown is rendered through the shared renderer (table + task checkboxes).
-    const body = wrapper.get('[data-testid="playbook-body"]')
-    expect(body.find('table').exists()).toBe(true)
-    expect(body.findAll('input[type="checkbox"]')).toHaveLength(2)
+    // The `# 项目 Playbook` preamble title is kept in data but not shown twice.
+    expect(body.find('h1').exists()).toBe(false)
+    expect(body.text()).not.toContain('项目 Playbook')
+
+    // Markdown is rendered through the shared renderer inside each section (table + checkboxes).
+    const frame = wrapper.get('[data-testid="playbook-section-frame"]')
+    expect(frame.text()).toContain('Frame 目标说明')
+    expect(frame.find('table').exists()).toBe(true)
+    expect(frame.findAll('input[type="checkbox"]')).toHaveLength(2)
 
     // Deep link #frame scrolls to the section and marks the TOC entry active.
     expect(scrolledIds.at(-1)).toBe('frame')
@@ -186,10 +290,12 @@ describe('playbook page', () => {
     expect(frameToc.classes()).not.toContain('active')
 
     // Track list: placeholder and any line containing 负责什么 are ignored, duplicates removed.
-    const links = body.findAll('[data-testid="playbook-track-link"]')
+    const links = wrapper.findAll('[data-testid="playbook-track-link"]')
     expect(links.map((link) => link.text())).toEqual(['前端：负责界面实现', 'Backend：owns the API'])
     expect(links[0]!.attributes('href')).toBe(`/projects/proj-1/issues?track=${encodeURIComponent('前端')}`)
     expect(links[1]!.attributes('href')).toBe(`/projects/proj-1/issues?track=${encodeURIComponent('Backend')}`)
+    expect(links[0]!.attributes('title')).toContain('查看该 Track 的 issue')
+    expect(links[0]!.attributes('aria-label')).toContain('查看该 Track 的 issue')
     expect(body.text()).toContain('名称：负责什么')
     expect(body.text()).not.toContain('重复项应被忽略')
 
@@ -200,7 +306,7 @@ describe('playbook page', () => {
     expect(router.currentRoute.value.query).toEqual({ track: '前端' })
   })
 
-  it('shows missing-section hint on TOC click and ignores unknown hashes', async () => {
+  it('shows all six blocks, marks empty ones, and ignores unknown hashes', async () => {
     const hub = createProjectHub({
       projects: [project({ id: 'proj-1', name: '项目一' })],
       playbooks: {
@@ -211,12 +317,13 @@ describe('playbook page', () => {
     expect(wrapper.find('[data-testid="playbook-toc"] button.active').exists()).toBe(false)
     expect(scrolledIds).toEqual([])
     expect(wrapper.findAll('[data-testid="playbook-toc"] button')).toHaveLength(6)
+    expect(wrapper.findAll('[data-testid="playbook-section-empty"]')).toHaveLength(5)
+    expect(wrapper.get('[data-testid="playbook-section-rollup"]').text()).toContain('这一节还没有内容')
 
     await wrapper.get('[data-testid="playbook-toc-rollup"]').trigger('click')
     await nextTick()
-    expect(wrapper.get('[data-testid="playbook-missing-hint"]').text()).toContain('还没有内容')
-    expect(scrolledIds).toEqual([])
-    expect(wrapper.get('[data-testid="playbook-toc-rollup"]').classes()).not.toContain('active')
+    expect(scrolledIds.at(-1)).toBe('rollup')
+    expect(wrapper.get('[data-testid="playbook-toc-rollup"]').classes()).toContain('active')
 
     await wrapper.get('[data-testid="playbook-toc-track"]').trigger('click')
     await nextTick()
@@ -224,11 +331,36 @@ describe('playbook page', () => {
     expect(wrapper.get('[data-testid="playbook-toc-track"]').classes()).toContain('active')
   })
 
-  it('saves the whole Markdown via PUT, updates content/updatedAt, exits edit and toasts', async () => {
+  it('shows extra preamble content without the title and preserves the preamble on save', async () => {
+    const content = '# 记账本 Playbook\n\n这是给全组看的说明。\n\n## Track\n\n- 前端：负责界面\n'
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '项目一' })],
+      playbooks: { 'proj-1': { content, updatedAt: '2026-12-26T00:00:00Z' } },
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/playbook', hub)
+    const body = wrapper.get('[data-testid="playbook-body"]')
+    expect(body.text()).toContain('这是给全组看的说明。')
+    expect(body.text()).not.toContain('记账本 Playbook')
+
+    await wrapper.get('[data-testid="playbook-edit"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="playbook-editor-frame"]').setValue('新的目标')
+    await wrapper.get('[data-testid="playbook-save"]').trigger('click')
+    await flushPromises()
+    expect(hub.writes()).toEqual([
+      expect.objectContaining({
+        method: 'PUT',
+        path: '/api/v1/projects/proj-1/playbook',
+        body: { content: '# 记账本 Playbook\n\n这是给全组看的说明。\n\n## Track\n\n- 前端：负责界面\n\n## Frame\n\n新的目标\n' },
+      }),
+    ])
+  })
+
+  it('edits the six blocks separately and saves canonical Markdown via PUT, exits edit and toasts', async () => {
     const hub = createProjectHub({
       projects: [project({ id: 'proj-1', name: '项目一' })],
       playbooks: {
-        'proj-1': { content: '## Track\n\n- 前端：负责界面\n', updatedAt: '2026-12-26T00:00:00Z' },
+        'proj-1': { content: '# 项目 Playbook\n\n## Track\n\n- 前端：负责界面\n', updatedAt: '2026-12-26T00:00:00Z' },
       },
     })
     const { wrapper } = await mountProjectPage('/projects/proj-1/playbook', hub)
@@ -236,28 +368,42 @@ describe('playbook page', () => {
 
     await wrapper.get('[data-testid="playbook-edit"]').trigger('click')
     await nextTick()
-    const editor = wrapper.get('[data-testid="playbook-editor"]')
-    expect(editor.classes()).toContain('playbook-editor')
-    expect((editor.element as HTMLTextAreaElement).value).toBe('## Track\n\n- 前端：负责界面\n')
+    expect(wrapper.findAll('.playbook-editor')).toHaveLength(6)
+    expect(wrapper.findAll('.playbook-editor').map((editor) => editor.attributes('data-testid'))).toEqual(
+      PLAYBOOK_SECTIONS.map((section) => `playbook-editor-${section.slug}`),
+    )
+    expect(wrapper.findAll('.playbook-editor').map((editor) => editor.attributes('aria-label'))).toEqual([
+      'Track Markdown',
+      'Frame Markdown',
+      'Brief Markdown',
+      'Handback Markdown',
+      'Rollup Markdown',
+      'Proposal Markdown',
+    ])
+    expect((wrapper.get('[data-testid="playbook-editor-track"]').element as HTMLTextAreaElement).value).toBe(
+      '- 前端：负责界面',
+    )
+    expect((wrapper.get('[data-testid="playbook-editor-frame"]').element as HTMLTextAreaElement).value).toBe('')
 
-    const nextContent = '## Track\n\n- 后端：负责接口\n\n## Frame\n\n新目标内容\n'
-    await editor.setValue(nextContent)
+    await wrapper.get('[data-testid="playbook-editor-track"]').setValue('- 后端：负责接口')
+    await wrapper.get('[data-testid="playbook-editor-frame"]').setValue('新目标内容')
     await wrapper.get('[data-testid="playbook-save"]').trigger('click')
     await flushPromises()
 
+    const savedContent = '# 项目 Playbook\n\n## Track\n\n- 后端：负责接口\n\n## Frame\n\n新目标内容\n'
     expect(hub.writes()).toEqual([
       expect.objectContaining({
         method: 'PUT',
         path: '/api/v1/projects/proj-1/playbook',
-        body: { content: nextContent },
+        body: { content: savedContent },
       }),
     ])
-    expect(wrapper.find('[data-testid="playbook-editor"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="playbook-editor-track"]').exists()).toBe(false)
     const body = wrapper.get('[data-testid="playbook-body"]')
     expect(body.text()).toContain('新目标内容')
     expect(wrapper.find('#frame').exists()).toBe(true)
     expect(wrapper.get('[data-testid="playbook-updated-at"]').text()).toContain('更新于')
-    expect(hub.playbooks['proj-1']?.content).toBe(nextContent)
+    expect(hub.playbooks['proj-1']?.content).toBe(savedContent)
     expect(ui.toasts.some((toast) => toast.message === 'Playbook 已保存')).toBe(true)
   })
 
@@ -273,18 +419,36 @@ describe('playbook page', () => {
 
     await wrapper.get('[data-testid="playbook-edit"]').trigger('click')
     await nextTick()
-    await wrapper.get('[data-testid="playbook-editor"]').setValue('## Frame\n\n失败草稿\n')
+    await wrapper.get('[data-testid="playbook-editor-frame"]').setValue('失败草稿')
     await wrapper.get('[data-testid="playbook-save"]').trigger('click')
     await flushPromises()
 
     expect(hub.writes()).toHaveLength(1)
-    expect(wrapper.get('[data-testid="playbook-editor"]').element).toBeTruthy()
-    expect((wrapper.get('[data-testid="playbook-editor"]').element as HTMLTextAreaElement).value).toBe(
-      '## Frame\n\n失败草稿\n',
+    expect(wrapper.get('[data-testid="playbook-editor-frame"]').element).toBeTruthy()
+    expect((wrapper.get('[data-testid="playbook-editor-frame"]').element as HTMLTextAreaElement).value).toBe(
+      '失败草稿',
     )
     expect(wrapper.get('[data-testid="playbook-save-error"]').text()).toBe('保存失败了')
     expect(wrapper.find('[data-testid="playbook-body"]').exists()).toBe(false)
     expect(useUiStore().toasts.some((toast) => toast.message === 'Playbook 已保存')).toBe(false)
+  })
+
+  it('rejects saving when all six blocks are empty', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '项目一' })],
+      playbooks: {
+        'proj-1': { content: '## Frame\n\n原内容\n', updatedAt: '2026-12-26T00:00:00Z' },
+      },
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/playbook', hub)
+    await wrapper.get('[data-testid="playbook-edit"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="playbook-editor-frame"]').setValue('   ')
+    await wrapper.get('[data-testid="playbook-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="playbook-save-error"]').text()).toBe('Playbook 内容不能为空。')
+    expect(hub.writes()).toEqual([])
+    expect(wrapper.find('[data-testid="playbook-editor-frame"]').exists()).toBe(true)
   })
 
   it('disables duplicate saves while PUT is in flight', async () => {
@@ -311,7 +475,7 @@ describe('playbook page', () => {
     const { wrapper } = await mountProjectPage('/projects/proj-1/playbook', hub)
     await wrapper.get('[data-testid="playbook-edit"]').trigger('click')
     await nextTick()
-    await wrapper.get('[data-testid="playbook-editor"]').setValue('## Frame\n\n保存中的内容\n')
+    await wrapper.get('[data-testid="playbook-editor-frame"]').setValue('保存中的内容')
     void wrapper.get('[data-testid="playbook-save"]').trigger('click')
     await nextTick()
     await nextTick()
@@ -319,20 +483,20 @@ describe('playbook page', () => {
     const saveButton = wrapper.get('[data-testid="playbook-save"]')
     expect(saveButton.text()).toContain('保存中')
     expect(saveButton.attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-testid="playbook-editor"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="playbook-editor-frame"]').attributes('disabled')).toBeDefined()
 
     // Second attempt while saving neither sends a duplicate PUT nor exits.
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, cancelable: true }))
     void saveButton.trigger('click')
     await nextTick()
     expect(putAttempts).toBe(1)
-    expect(wrapper.find('[data-testid="playbook-editor"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="playbook-editor-frame"]').exists()).toBe(true)
 
     release()
     await flushPromises()
     expect(putAttempts).toBe(1)
     expect(hub.writes()).toHaveLength(1)
-    expect(wrapper.find('[data-testid="playbook-editor"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="playbook-editor-frame"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="playbook-body"]').text()).toContain('保存中的内容')
   })
 
@@ -352,16 +516,16 @@ describe('playbook page', () => {
 
     await wrapper.get('[data-testid="playbook-edit"]').trigger('click')
     await nextTick()
-    await wrapper.get('[data-testid="playbook-editor"]').setValue('## Frame\n\n本地改动\n')
+    await wrapper.get('[data-testid="playbook-editor-frame"]').setValue('本地改动')
 
     // Deny leaving edit: stays in the editor with the draft.
     confirm.mockResolvedValueOnce({ ok: false })
     await wrapper.get('[data-testid="playbook-cancel"]').trigger('click')
     await flushPromises()
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: '有未保存的修改，离开将丢失。' }))
-    expect(wrapper.find('[data-testid="playbook-editor"]').exists()).toBe(true)
-    expect((wrapper.get('[data-testid="playbook-editor"]').element as HTMLTextAreaElement).value).toBe(
-      '## Frame\n\n本地改动\n',
+    expect(wrapper.find('[data-testid="playbook-editor-frame"]').exists()).toBe(true)
+    expect((wrapper.get('[data-testid="playbook-editor-frame"]').element as HTMLTextAreaElement).value).toBe(
+      '本地改动',
     )
 
     // Confirm cancel: discard, no PUT, original content returns.
@@ -369,22 +533,22 @@ describe('playbook page', () => {
     await wrapper.get('[data-testid="playbook-cancel"]').trigger('click')
     await flushPromises()
     expect(hub.writes()).toEqual([])
-    expect(wrapper.find('[data-testid="playbook-editor"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="playbook-editor-frame"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="playbook-body"]').text()).toContain('原内容')
 
     // Esc with dirty confirms; Ctrl+Enter saves.
     await wrapper.get('[data-testid="playbook-edit"]').trigger('click')
     await nextTick()
-    await wrapper.get('[data-testid="playbook-editor"]').setValue('## Frame\n\nEsc 丢弃\n')
+    await wrapper.get('[data-testid="playbook-editor-frame"]').setValue('Esc 丢弃')
     confirm.mockResolvedValueOnce({ ok: true })
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
     await flushPromises()
-    expect(wrapper.find('[data-testid="playbook-editor"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="playbook-editor-frame"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="playbook-body"]').text()).toContain('原内容')
 
     await wrapper.get('[data-testid="playbook-edit"]').trigger('click')
     await nextTick()
-    await wrapper.get('[data-testid="playbook-editor"]').setValue('## Frame\n\n键盘保存\n')
+    await wrapper.get('[data-testid="playbook-editor-frame"]').setValue('键盘保存')
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, cancelable: true }))
     await flushPromises()
     expect(hub.writes()).toEqual([
@@ -394,14 +558,14 @@ describe('playbook page', () => {
         body: { content: '## Frame\n\n键盘保存\n' },
       }),
     ])
-    expect(wrapper.find('[data-testid="playbook-editor"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="playbook-editor-frame"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="playbook-body"]').text()).toContain('键盘保存')
 
     // A confirmed cancel did not consume the route-leave confirmation for a
     // later dirty draft: leaving the project still asks.
     await wrapper.get('[data-testid="playbook-edit"]').trigger('click')
     await nextTick()
-    await wrapper.get('[data-testid="playbook-editor"]').setValue('## Frame\n\n离开前的草稿\n')
+    await wrapper.get('[data-testid="playbook-editor-frame"]').setValue('离开前的草稿')
     confirm.mockResolvedValueOnce({ ok: true })
     await wrapper.get('[data-testid="project-row"][data-project-id="proj-2"]').trigger('click')
     await flushPromises()
@@ -427,7 +591,7 @@ describe('playbook page', () => {
 
     await wrapper.get('[data-testid="playbook-edit"]').trigger('click')
     await nextTick()
-    await wrapper.get('[data-testid="playbook-editor"]').setValue('## Frame\n\n未保存草稿\n')
+    await wrapper.get('[data-testid="playbook-editor-frame"]').setValue('未保存草稿')
 
     // Deny route leave: URL, editor and draft stay.
     confirm.mockResolvedValueOnce({ ok: false })
@@ -435,9 +599,9 @@ describe('playbook page', () => {
     await flushPromises()
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(router.currentRoute.value.path).toBe('/projects/proj-1/playbook')
-    expect(wrapper.find('[data-testid="playbook-editor"]').exists()).toBe(true)
-    expect((wrapper.get('[data-testid="playbook-editor"]').element as HTMLTextAreaElement).value).toBe(
-      '## Frame\n\n未保存草稿\n',
+    expect(wrapper.find('[data-testid="playbook-editor-frame"]').exists()).toBe(true)
+    expect((wrapper.get('[data-testid="playbook-editor-frame"]').element as HTMLTextAreaElement).value).toBe(
+      '未保存草稿',
     )
 
     // Confirm route leave: switches project, no PUT.
@@ -448,7 +612,7 @@ describe('playbook page', () => {
     expect(confirm).toHaveBeenCalledTimes(2)
     expect(router.currentRoute.value.path).toBe('/projects/proj-2/issues')
     expect(wrapper.get('[data-testid="project-title"]').text()).toBe('项目二')
-    expect(wrapper.find('[data-testid="playbook-editor"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="playbook-editor-frame"]').exists()).toBe(false)
     expect(hub.writes()).toEqual([])
   })
 
@@ -466,7 +630,7 @@ describe('playbook page', () => {
 
     await wrapper.get('[data-testid="playbook-edit"]').trigger('click')
     await nextTick()
-    await wrapper.get('[data-testid="playbook-editor"]').setValue('## Frame\n\n本地草稿\n')
+    await wrapper.get('[data-testid="playbook-editor-frame"]').setValue('本地草稿')
 
     hub.pushSse('playbook.updated', {
       projectId: 'proj-1',
@@ -474,16 +638,16 @@ describe('playbook page', () => {
       updatedAt: '2026-12-26T02:00:00Z',
     })
     await flushSse()
-    expect(wrapper.find('[data-testid="playbook-editor"]').exists()).toBe(true)
-    expect((wrapper.get('[data-testid="playbook-editor"]').element as HTMLTextAreaElement).value).toBe(
-      '## Frame\n\n本地草稿\n',
+    expect(wrapper.find('[data-testid="playbook-editor-frame"]').exists()).toBe(true)
+    expect((wrapper.get('[data-testid="playbook-editor-frame"]').element as HTMLTextAreaElement).value).toBe(
+      '本地草稿',
     )
 
     // Cancel after confirming: the editor reveals the latest server content.
     vi.spyOn(useUiStore(), 'confirm').mockResolvedValueOnce({ ok: true })
     await wrapper.get('[data-testid="playbook-cancel"]').trigger('click')
     await flushSse()
-    expect(wrapper.find('[data-testid="playbook-editor"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="playbook-editor-frame"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="playbook-body"]').text()).toContain('SSE 最新内容')
     expect(wrapper.find('#frame').exists()).toBe(true)
 
