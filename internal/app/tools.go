@@ -737,6 +737,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		pendingInvite []pendingThreadInvite
 		changes       []SiteChange
 	)
+	ctx, decisionEvents := withDecisionEventCollector(ctx)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		now := nowString()
 		if len(decisionPlans) > 0 {
@@ -896,6 +897,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		a.publish("message.created", map[string]any{"roomId": room.ID, "message": m})
 	}
 	a.publishRequestMessageUpdates(ctx, requestDecisionIDs(decisionPlans)...)
+	a.publishDecisionEvents(decisionEvents)
 	// Site changes first (their backlog includes these new messages); fanout
 	// then queues for members already sited here (dispatcher dedupes message ids).
 	a.PublishSiteChanges(ctx, changes)

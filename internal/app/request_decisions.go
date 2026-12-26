@@ -846,6 +846,7 @@ func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.
 		pendingInvite []pendingThreadInvite
 		changes       []SiteChange
 	)
+	ctx, decisionEvents := withDecisionEventCollector(ctx)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if len(plans) > 0 {
 			if verr := a.validateSayBatchDecisionPlanTx(ctx, q, room, actor, plans); verr != nil {
@@ -983,6 +984,7 @@ func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.
 	msg = a.DecorateMessage(ctx, msg)
 	a.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
 	a.publishRequestMessageUpdates(ctx, requestDecisionIDs(plans)...)
+	a.publishDecisionEvents(decisionEvents)
 	a.PublishSiteChanges(ctx, changes)
 	// Boss-authored (as CoS): pass no author agent so the CoS remains an unread
 	// notice candidate for this message (it must see Boss spoke; not own).

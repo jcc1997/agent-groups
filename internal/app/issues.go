@@ -581,7 +581,12 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 		if p, _, perr := issueProjectAndPlaybook(ctx, a, r.ProjectID); perr == nil {
 			name = p.Name
 		}
-		a.notifyIssueChangedByBoss(ctx, r, changed, name)
+		notifyOpt := opt
+		if opt.auditAction == "issue.update" && r.Status != oldStatus && r.Status == shared.IssueOpen &&
+			(oldStatus == shared.IssueAccepted || oldStatus == shared.IssueClosed || oldStatus == shared.IssueCancelled) {
+			notifyOpt.auditAction = "issue.reopen"
+		}
+		a.notifyIssueChangedByBoss(ctx, r, changed, name, notifyOpt)
 	}
 	decorated, derr := a.decorateStoredIssue(ctx, r)
 	if derr != nil {
@@ -855,6 +860,8 @@ func issueChangeSummary(actorLabel string, entry shared.AuditEntry, r shared.Iss
 	switch entry.Action {
 	case "issue.create":
 		return fmt.Sprintf("%s 创建了 issue %s%s", actorLabel, prefix, issueTitle)
+	case "issue.complete":
+		return fmt.Sprintf("%s 完成了 issue %s%s", actorLabel, prefix, issueTitle)
 	case "issue.update":
 		fields := detailFields(detail)
 		if len(fields) == 1 {
@@ -938,6 +945,11 @@ func issueChangeSummary(actorLabel string, entry shared.AuditEntry, r shared.Iss
 		return fmt.Sprintf("%s 给 %s 的任务『%s』加了备注", actorLabel, prefix, taskTitle)
 	case "task.update", "task_assign":
 		return fmt.Sprintf("%s 更新了 %s 的任务『%s』", actorLabel, prefix, taskTitle)
+	case "task.complete":
+		if taskTitle != "" {
+			return fmt.Sprintf("%s 完成了 %s 的任务『%s』", actorLabel, prefix, taskTitle)
+		}
+		return fmt.Sprintf("%s 完成了 %s 的一个任务", actorLabel, prefix)
 	default:
 		if taskTitle != "" {
 			return fmt.Sprintf("%s %s 了 %s 的任务『%s』", actorLabel, entry.Action, prefix, taskTitle)
@@ -1021,9 +1033,12 @@ func (a *App) BossIssueChanges(ctx context.Context, issueID string, limit int) (
 			task = t
 		}
 		var detail json.RawMessage
+		var detailObj map[string]any
 		if strings.TrimSpace(entry.Detail) != "" && json.Valid([]byte(entry.Detail)) && strings.TrimSpace(entry.Detail) != "{}" {
 			detail = json.RawMessage(entry.Detail)
+			_ = json.Unmarshal([]byte(entry.Detail), &detailObj)
 		}
+		roomID, messageID := a.issueChangeAnchors(ctx, entry, detailObj)
 		out = append(out, shared.IssueChange{
 			ID:        entry.ID,
 			ActorID:   entry.ActorID,
@@ -1034,9 +1049,43 @@ func (a *App) BossIssueChanges(ctx context.Context, issueID string, limit int) (
 			Summary:   issueChangeSummary(actorLabel, entry, issue, task),
 			Detail:    detail,
 			CreatedAt: entry.CreatedAt,
+			RoomID:    roomID,
+			MessageID: messageID,
 		})
 	}
 	return out, nil
+}
+
+// issueChangeAnchors resolves the room/message anchor for a change entry:
+// audit source columns first, then structured detail fields, and finally the
+// message referenced by detail when only its id is available.
+func (a *App) issueChangeAnchors(ctx context.Context, entry shared.AuditEntry, detail map[string]any) (string, string) {
+	roomID := strings.TrimSpace(entry.SourceRoomID)
+	messageID := strings.TrimSpace(entry.SourceMessageID)
+	if roomID == "" {
+		roomID = detailString(detail, "roomId")
+	}
+	if messageID == "" {
+		messageID = detailString(detail, "messageId")
+		if messageID == "" {
+			messageID = detailString(detail, "decisionMessageId")
+		}
+		if messageID == "" {
+			messageID = detailString(detail, "requestMessageId")
+		}
+	}
+	if roomID == "" {
+		lookupID := messageID
+		if ref := detailString(detail, "requestMessageId"); ref != "" {
+			lookupID = ref
+		}
+		if lookupID != "" {
+			if msg, found, err := a.store.GetMessage(ctx, lookupID); err == nil && found {
+				roomID = msg.RoomID
+			}
+		}
+	}
+	return roomID, messageID
 }
 
 func issueChangeLabels(fields []string) []string {
@@ -1125,18 +1174,33 @@ func notificationFieldOrder(changed []string) []string {
 	return out
 }
 
-func (a *App) notifyIssueChangedByBoss(ctx context.Context, newIssue shared.Issue, changed []string, projectName string) {
+func (a *App) notifyIssueChangedByBoss(ctx context.Context, newIssue shared.Issue, changed []string, projectName string, opt issueUpdateOptions) {
 	if len(changed) == 0 {
 		return
 	}
 	ordered := notificationFieldOrder(changed)
 	labels := issueChangeLabels(ordered)
-	bossMsg := fmt.Sprintf("Boss 改了 issue #%d『%s』的%s", newIssue.Number, newIssue.Title, strings.Join(labels, "、"))
-	if containsString(changed, "ownerAgentId") && newIssue.OwnerAgentID != "" {
-		bossMsg += "（新负责人：" + a.issueOwnerName(ctx, newIssue.OwnerAgentID) + "）"
-	}
-	if containsString(changed, "status") {
-		bossMsg += "（新状态：" + issueStatusLabel(newIssue.Status) + "）"
+	var bossMsg string
+	switch {
+	case opt.auditAction == "issue.cancel" || opt.publishAction == "cancel" ||
+		(containsString(changed, "status") && newIssue.Status == shared.IssueCancelled):
+		bossMsg = fmt.Sprintf("Boss 取消了 issue #%d『%s』", newIssue.Number, newIssue.Title)
+	case opt.auditAction == "issue.reopen" || opt.publishAction == "reopen":
+		bossMsg = fmt.Sprintf("Boss 重新打开了 issue #%d", newIssue.Number)
+	case len(changed) == 1 && changed[0] == "ownerAgentId":
+		if ownerID := strings.TrimSpace(newIssue.OwnerAgentID); ownerID != "" {
+			bossMsg = fmt.Sprintf("Boss 把 issue #%d 改派给%s", newIssue.Number, a.issueOwnerName(ctx, ownerID))
+		} else {
+			bossMsg = fmt.Sprintf("Boss 把 issue #%d 的负责人置空", newIssue.Number)
+		}
+	default:
+		bossMsg = fmt.Sprintf("Boss 改了 issue #%d『%s』的%s", newIssue.Number, newIssue.Title, strings.Join(labels, "、"))
+		if containsString(changed, "ownerAgentId") && newIssue.OwnerAgentID != "" {
+			bossMsg += "（新负责人：" + a.issueOwnerName(ctx, newIssue.OwnerAgentID) + "）"
+		}
+		if containsString(changed, "status") {
+			bossMsg += "（新状态：" + issueStatusLabel(newIssue.Status) + "）"
+		}
 	}
 	if cos, found, err := a.store.GetAgentByRole(ctx, shared.RoleCoS); err == nil && found && cos.ID != "" {
 		a.bumpIssueNotice(ctx, cos.ID, newIssue, projectName, bossMsg, changed)
