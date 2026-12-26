@@ -26,7 +26,7 @@ func seedHubCoS(t *testing.T, e *testEnv) (secID, bossRoomID string) {
 		Status: shared.AgentCreated, Runtime: shared.RuntimeDSH,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := e.store.CreateAgent(ctx, sec, `{"role":"cos","skills":["managing-up"]}`); err != nil {
+	if err := e.store.CreateAgent(ctx, sec, `{"role":"cos","skills":["talk-to-leaders"]}`); err != nil {
 		t.Fatalf("seed cos agent: %v", err)
 	}
 	bossRoomID = id.New("room")

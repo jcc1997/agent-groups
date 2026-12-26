@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"testing"
 
@@ -9,11 +10,17 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
+func sortedSkillIDs(ids []string) string {
+	out := append([]string{}, ids...)
+	sort.Strings(out)
+	return strings.Join(out, ",")
+}
+
 // TestPromptPreviewV10LeaderAndCoS covers prompt-v10 through the real
 // prompt-preview surface (same assembly as buildAgentSpec): fixed common prompt
-// → role prompt → persona → skills → hard rules, with prompt-v10 metadata and
-// layer keys. Old pre-8-T2 skills are still folded here, so the no-Boss
-// assertion is scoped to the common+role+persona core until 8-T2 replaces them.
+// → role prompt → persona → skills → hard rules, with prompt-v10 metadata,
+// new role default skills (CoS 5 / Leader 3 / Niuma 1), and the final default
+// prompt no-Boss boundary for Leader/Niuma.
 func TestPromptPreviewV10LeaderAndCoS(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
@@ -59,26 +66,69 @@ func TestPromptPreviewV10LeaderAndCoS(t *testing.T) {
 		"你对手上的 issue 负责",
 		"Frame 要等 CoS 说可以再派活",
 		"不自己新增 issue，值得做的发 Proposal",
-		"`room_members`", // pre-8-T2 skill content still folded
+		// New Leader default skills folded into the final prompt.
+		"### 写 Frame",
+		"先写怎样算完成",
+		"### 推进 issue",
+		"坏了会影响别人的",
+		"### 带 Niuma",
+		"一个 task 一份 Brief",
 	} {
 		if !strings.Contains(preview.Text, want) {
 			t.Fatalf("leader prompt-preview text missing %q", want)
 		}
 	}
-	// Core (common + role + persona) has no Boss; old skills still mention it
-	// until 8-T2 migrates the 7 skill bodies.
-	core := agents.CommonPrompt() + "\n\n" + agents.LeaderPrompt() + "\n\n" + "V10-PERSONA"
-	if strings.Contains(strings.ToLower(core), "boss") {
-		t.Fatalf("leader core prompt (common+role+persona) contains Boss")
+	if got := sortedSkillIDs(preview.SkillIDs); got != sortedSkillIDs(agents.DefaultLeaderSkillIDs) {
+		t.Fatalf("leader default skills = %v, want %v", preview.SkillIDs, agents.DefaultLeaderSkillIDs)
 	}
-	leaderSkillIDs := strings.Join(preview.SkillIDs, ",")
-	for _, id := range []string{"managing-up", "platform-model", "team-delivery", "task-framing"} {
-		if !strings.Contains(","+leaderSkillIDs+",", ","+id+",") {
-			t.Fatalf("leader default skills %v missing %q", preview.SkillIDs, id)
+	if got := preview.Layers[3].Text; !strings.Contains(got, "### 写 Frame") || !strings.Contains(got, "### 推进 issue") || !strings.Contains(got, "### 带 Niuma") {
+		t.Fatalf("leader skills layer missing new default skill bodies: %q", got)
+	}
+	// Full final Leader prompt (common + role + persona + 3 new skills + hard
+	// rules) must never name Boss/Secretary.
+	lowerLeader := strings.ToLower(preview.Text)
+	for _, banned := range []string{"boss", "secretary"} {
+		if strings.Contains(lowerLeader, banned) {
+			t.Fatalf("full default leader prompt must not contain %q:\n%s", banned, preview.Text)
 		}
 	}
 
-	// CoS defaults to managing-up only and gets the CoS role prompt.
+	// Niuma defaults to its single new skill and also never names Boss.
+	niumaID, _, _ := env.spawnWorker(leader.Agent.ID, map[string]any{"name": "Preview V10 Niuma", "runtime": shared.RuntimeFake})
+	npreview, err := env.app.PromptPreview(ctx, niumaID)
+	if err != nil {
+		t.Fatalf("PromptPreview(niuma): %v", err)
+	}
+	if npreview.PromptVersion != "prompt-v10" || npreview.Role != shared.RoleNiuma || npreview.CommonPrompt != agents.CommonPrompt() || npreview.RolePrompt != agents.NiumaPrompt() {
+		t.Fatalf("niuma preview header = %q/%q/%q/%q", npreview.PromptVersion, npreview.Role, npreview.CommonPrompt, npreview.RolePrompt)
+	}
+	if got := sortedSkillIDs(npreview.SkillIDs); got != sortedSkillIDs(agents.DefaultNiumaSkillIDs) || got != "do-task" {
+		t.Fatalf("niuma default skills = %v, want [do-task]", npreview.SkillIDs)
+	}
+	if npreview.SkillMode != "prompt" || npreview.Layers[1].Text != agents.NiumaPrompt() || npreview.Layers[1].Source != "fixed" {
+		t.Fatalf("niuma preview role/skills mode = %q/%+v", npreview.SkillMode, npreview.Layers[:2])
+	}
+	for _, want := range []string{
+		"你把一个 task 做完整",
+		"按 Brief 做，不改范围",
+		"### 做 task",
+		"先写没做到和没验证的",
+	} {
+		if !strings.Contains(npreview.Text, want) {
+			t.Fatalf("niuma prompt-preview text missing %q", want)
+		}
+	}
+	lowerNiuma := strings.ToLower(npreview.Text)
+	for _, banned := range []string{"boss", "secretary"} {
+		if strings.Contains(lowerNiuma, banned) {
+			t.Fatalf("full default niuma prompt must not contain %q:\n%s", banned, npreview.Text)
+		}
+	}
+	if strings.Contains(npreview.Text, agents.LeaderPrompt()) || strings.Contains(npreview.Text, "你对手上的 issue 负责") {
+		t.Fatalf("niuma prompt must not contain leader role prompt")
+	}
+
+	// CoS defaults to the five new CoS skills and gets the CoS role prompt.
 	sec, err := env.app.CreateCoS(ctx, CreateCoSInput{Name: "Old Humpy V10", Runtime: shared.RuntimeFake})
 	if err != nil {
 		t.Fatalf("create cos: %v", err)
@@ -93,8 +143,11 @@ func TestPromptPreviewV10LeaderAndCoS(t *testing.T) {
 	if secPreview.CommonPrompt != agents.CommonPrompt() || secPreview.RolePrompt != agents.CoSPrompt() {
 		t.Fatalf("cos preview common/role mismatch")
 	}
-	if secPreview.SkillMode != "prompt" || len(secPreview.SkillIDs) != 1 || secPreview.SkillIDs[0] != "managing-up" {
-		t.Fatalf("cos skills = %v mode=%q, want [managing-up] prompt", secPreview.SkillIDs, secPreview.SkillMode)
+	if secPreview.SkillMode != "prompt" {
+		t.Fatalf("cos skillMode = %q, want prompt", secPreview.SkillMode)
+	}
+	if got := sortedSkillIDs(secPreview.SkillIDs); got != sortedSkillIDs(agents.DefaultCoSSkillIDs) || len(secPreview.SkillIDs) != 5 {
+		t.Fatalf("cos default skills = %v, want %v", secPreview.SkillIDs, agents.DefaultCoSSkillIDs)
 	}
 	if secPreview.Layers[0].Text != agents.CommonPrompt() || secPreview.Layers[1].Text != agents.CoSPrompt() ||
 		secPreview.Layers[0].Source != "fixed" || secPreview.Layers[1].Source != "fixed" {
@@ -106,13 +159,25 @@ func TestPromptPreviewV10LeaderAndCoS(t *testing.T) {
 		"第一次开工要等 Boss 说「开工」",
 		"看一遍 `notice_list` 和 `work_overview`",
 		"给 Boss 的话先说结论",
+		"### 聊需求",
+		"能查到的先自己查，不问 Boss",
+		"### 立项开工",
+		"### 和 Leader 沟通",
+		"### 看 Frame 和验收",
+		"### 带 Boss 看页面",
 	} {
 		if !strings.Contains(secPreview.Text, want) {
 			t.Fatalf("cos prompt-preview text missing %q", want)
 		}
 	}
+	if !strings.Contains(secPreview.Text, "Boss") {
+		t.Fatalf("cos prompt should keep Boss-facing language")
+	}
 	if strings.Contains(secPreview.Layers[1].Text, "Niuma 找 Leader") || strings.Contains(secPreview.Layers[1].Text, "你对手上的 issue 负责") {
 		t.Fatalf("cos role prompt leaked leader/niuma role prompt")
+	}
+	if strings.Contains(secPreview.Text, "### 写 Frame") || strings.Contains(secPreview.Text, "### 做 task") {
+		t.Fatalf("cos prompt leaked leader/niuma default skill")
 	}
 
 	// /meta promptDefaults exposes prompt-v10 fixed layers and legacy aliases.

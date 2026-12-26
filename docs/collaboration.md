@@ -93,7 +93,7 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 - **角色提示词**：CoS 替 Boss 管所有项目、只看不改、先答 Boss、等「开工」、停下前看 `notice_list`/`work_overview`、先结论说人话、记 Boss 习惯与各线进展；Leader 对 issue 从 Frame 到验收负责、Frame 等 CoS 批准、不自己新增 issue（发 Proposal）、停下前说清下一步；Niuma 把一个 task 按 Brief 做完整、不清楚先问 Leader、停下前必有 Handback/卡点/在等谁。
 - **人格只写风格**：5 个内置人格（3 leader + `cos-default` + `niuma-default`）去掉职责与协作规则，只保留说话/做事风格；`cos-default` 换成新 CoS 风格，不再是助理/文书；Leader/Niuma 人格不出现 Boss。
 - **API 兼容**：`/meta.promptDefaults` 新增 `commonPrompt`、`cosPrompt`、`leaderPrompt`、`niumaPrompt`，旧 `platformIntro`/`collaborationWorkflow` 保留为共同提示词别名；prompt-preview 顶层新增 `commonPrompt`/`rolePrompt`，分层 key 改为 `commonPrompt`/`rolePrompt`/`persona`/`skills`/`hardRules`。
-- **Skill 列表**：仍为 7 个旧内置与默认选择（8-T2 再收拢成 9 个新 skill 并更新默认选择）。
+- **Skill 列表（8-T2 更新）**：9 个新内置（CoS 5 / Leader 3 / Niuma 1），角色默认选择与旧内置退役见 §4。
 
 **房间成员可见性（`room_members` / `whoami.currentRoomMembers`）**：只读、仅房间成员可查；可选 `roomId`，默认调用方当前房间；未知房间 `NOT_FOUND`、非成员 `FORBIDDEN`；不写审计、不移动 site/cursor。成员含 `role`/`displayName`/`joinedAt`，agent 成员另含 `agentId` 与 `status`（如 `idle`/`running`/`stopped`/`error`/`archived`）；归档成员的成员行保留并标 `archived`，缺失 agent 记录的遗留行标 `left`；boss 行无 `agentId`/`status`。排序确定：`joinedAt` → 角色（boss/leader/cos/niuma）→ `agentId` → `displayName` → `status`。两视图共用 **4KB/100 行**内联预算（见 [architecture.md](architecture.md) §4），不暴露 token/session/config。
 
@@ -107,23 +107,32 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 - `"none"` 是无人物基线（仅 API/评测使用；默认创建仍用内置默认模板）。
 - UI：`/leaders` 创建/模板选择与另存、`/leaders/:id/config`（提示词/人格 + Prompt Preview）、`/settings/prompts`（固定层预览）、`/settings/cos`（CoS 人格）。人格修改在下次对话/启动生效（当前无自动热更）。
 
-## 4. Skills（当前 7 内置 / leader 默认 6；8-T2 将更新为 9 个新 skill）
+## 4. Skills（当前 9 内置 / CoS 默认 5 / Leader 默认 3 / Niuma 默认 1）
 
-内置 **7**（按 UI 顺序）：
-`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、`project-playbook`、`review-practice`。
+内置 **9**（按 UI 顺序：CoS 5 → Leader 3 → Niuma 1；`internal/domain/agents/skills/*.md`，`BuiltinSkills` 固定顺序）：
 
-- **leader 默认 6**：除 `review-practice` 外的全部（`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、`project-playbook`）。
-- **cos 默认仅 `managing-up`**；**niuma 无默认**（由 leader 选）。
-- **已退役 6**：`boss-alignment`、`team-roles`、`cos-duty`、`git-workflow`、`issue-design`、旧别名 `boss-communication`（不再内置；空库只初始写入当前 7 个内置，已有行与用户自建保留）。
-- `task-framing`（接任务先定框）包含原 `issue-design` 的正式 issue 规则；`managing-up` 原名 `boss-communication`。
+| 角色 | id | 中文名 | 内容 |
+|---|---|---|---|
+| CoS | `chat-requirements` | 聊需求 | 聊清目标/范围与白板；能查先查、一轮几个带建议的问题、白板写当前结论、按段落翻页及 `page_router` 的 `unsaved`/`no_window` 规则（PRD 4.6②、4.9） |
+| CoS | `kickoff-project` | 立项开工 | 分 Track、写 Playbook（从起步稿改）、建首批 issue、复述等「开工」；开工后先 `node_list` 看机器和模型，再把 Leader 建在项目所在机器上 |
+| CoS | `talk-to-leaders` | 和 Leader 沟通 | 与 Leader 派活/回答/追问/改方向/协调：先办哪一件、六种来回、要教什么；`interrupt` 仅用于停下/方向变了，没回先看忙/离线/出错 |
+| CoS | `review-frame` | 看 Frame 和验收 | 看 Frame 的四个问题；按 Frame 逐条打开证据验收；请 Boss 验收写清看什么/看不到什么/验收什么；退回一次说全、三次还不行停下重讲 |
+| CoS | `show-boss-page` | 带 Boss 看页面 | 只在 Boss 正聊这件事时翻页；先说「我打开了」再指位置；URL 用工具返回的，不自己拼；`unsaved` 等存完、`no_window` 发链接 |
+| Leader | `write-frame` | 写 Frame | 先看真实材料；先写怎样算完成和证明；从完成标准倒推动哪里/拆 task/先后；不清楚且改变做法去问 CoS；太大建议拆或先小调查 |
+| Leader | `advance-issue` | 推进 issue | 接手先看已有内容并兑现承诺；先做哪个的优先级；Rollup / Final Rollup / Proposal 做法 |
+| Leader | `lead-niuma` | 带 Niuma | 主对话派 task 并开 thread；一份 Brief；并行与同处互斥；不催不替做；Handback 自己看、独立复核、不通过写清哪一条 |
+| Niuma | `do-task` | 做 task | 读 Brief/Playbook 并复述；只动 Brief 写的地方；交回前自检；Handback 先写没做到/没验证的；卡住说清；讨论留在 thread |
 
-主要内置内容：
-- `managing-up`（与 boss 沟通）：先读 `knowledge/boss/` 了解 boss 的知识画像/偏好，再把内部细节翻译成 boss 能懂的话；并含 **decision-first**（能推断就决定、说明假设、继续并让 boss 否决；只有真正卡住才问）与 **in-your-own-words**（用自己的话复述 boss 的目标与要解决的问题；`/in-your-own-words` 以及新请求/纠正后动手前）两段原文。
-- `platform-model`：平台对象、回复渠道与归属入口；新增 `room_members`/`whoami.currentRoomMembers` 用法、同房直接沟通/回复规则、`issue_owner`（`claim|transfer|release`）/Boss 覆盖、`issue_update` 不能改 owner、禁止重复替换 issue 绕行。
-- `task-framing`：接任务先定框（outcome / done / in-out / constraints / unknowns）；新请求/改派/纠正/启动指令到达后先发简短 `room_say` 回执（收到 + 自己的话理解，必要时 Frame/下一步）再开工；协调/交接前先看 `room_members`/`whoami`。正式 issue 时把框写进 goal、constraints、单一 acceptance，task 可独立验证，依赖用 `depends_on`，只能通过验收关闭。
-- `project-playbook`：引导团队从真实工作里长出、试用并迭代项目自己的 playbook（how this project runs），不预置流程。
-- `team-delivery`：leader 组队/派活/Swarm/Handback review 之外，补入 `room_members`/`whoami` 检查成员与角色、`room_say` 点名 `agentId` 直接 handoff，以及先回复再干活/不滥用 `no_reply`。
-- `review-practice`、`task-execution`：评审与执行的基础做法。
+- **角色默认选择（单一来源 `internal/domain/agents` 的 `DefaultCoSSkillIDs` / `DefaultLeaderSkillIDs` / `DefaultNiumaSkillIDs`）**：
+  - 新建 **CoS 默认 5**（`chat-requirements`、`kickoff-project`、`talk-to-leaders`、`review-frame`、`show-boss-page`）；空/未传 skills 时使用（app `DefaultCoSSkills` 同步为这 5 个）。
+  - 新建 **Leader 默认 3**（`write-frame`、`advance-issue`、`lead-niuma`）：未传 skills 时取共享仓库中 `defaultSelected=true` 的启用项；种子按 `DefaultLeaderSkillIDs` 标记这 3 项。
+  - 新建 **Niuma 默认 1**（`do-task`）：未传 skills 时使用；**不继承 Leader 的人格或 skills**（`DefaultNiumaConfig` 既有约束保持）。
+  - 显式传 skills 仍逐个校验存在且启用；Leader 显式传空数组表示不选任何 skill（`SkillsProvided` 语义）；CoS/Niuma 空数组按未传使用角色默认。
+  - **`defaultSelected` API/DB 兼容**：字段保留，boss-only 可设；语义是「新 Leader 默认集合」（不是 CoS/Niuma 默认，也不让 Leader 默认拿到全部 9 个）。boss 改它只影响之后创建的 Leader，不改现有 agent、不触发发布；CoS/Niuma 的角色默认由域常量决定。
+- **旧内置退役**：旧 8 个内置（`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、`project-playbook`、`review-practice`、`run-a-track`）与更早退役的 `boss-alignment`、`team-roles`、`cos-duty`、`git-workflow`、`issue-design`、`boss-communication` 不再嵌入（`SkillContent` 返回空）。旧→新去处：`run-a-track`→「推进 issue」，`task-framing`→「写 Frame」，`team-delivery`+`review-practice`→「带 Niuma」，`task-execution`→「做 task」，`managing-up`→先说结论/说人话并入 CoS 角色提示词、汇报并入「推进 issue」，`project-playbook`→「立项开工」，`platform-model` 去掉（工具说明自己承担），`platform-intro`/`collaboration-workflow`/硬规则合并进共同提示词。
+- **种子/升级与用户自建**：空库种子只写入 9 个新 platform skill（`default_selected` 标 3 个 Leader 默认）；已有 pre-prompt-v10 数据库首次打开时按 `meta.platform_skills_seed_version` 升级：只清理 `created_by_kind='platform'` 的旧内置行，插入缺失的 9 个新内置，保留同 id 的用户/Leader/CoS 自建行；升级后再次打开不重插被删除的内置（旧 platform 行不复活）。`platform_skills_resync` 对 9 个新内置做 body 漂移重同步。
+
+主要内置内容见上表与 PRD 8.4–8.6；新 skill 正文不重复共同/角色提示词里的通用规则。
 
 **权限**：boss 可覆盖一切；**cos 可改/删 platform 固定项之外的一切**（leader/cos/boss 自建项）；**leader 可改/删 leader-created**；niuma 不可读写 skill 仓库；`defaultSelected` 仅 boss 可改；`skill_list/get` 对 leader/cos 可读 enabled 项。UI：`/settings/skills` 与 Leader 配置页 Skills 分区。
 
@@ -141,11 +150,11 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 
 - 旧 `boss_memories` 表与 memory 工具已删除；boss 的长期偏好/知识放自由文档 `knowledge/boss/`。
 - **leader + cos 可读 / 写 / 删**；niuma 不可；boss 可读。
-- `managing-up` 指导 agent 先读 boss 知识再写 boss 会看的内容；新增长期信息用带日期 append，避免把内部术语/过程日志直接抛给 boss。
+- Boss 的长期偏好/知识放 `knowledge/boss/`，CoS/Leader 写 Boss 会看的内容前先查；新增长期信息用带日期 append，避免把内部术语/过程日志直接抛给 Boss。
 
 ## 6. Playbook、术语与评测
 
-- **Playbook** = 这个项目怎么运转（workflow）：从想法到完成/验收的路径、阶段、分工、交接与决策、检查、工具与质量线；由 `project-playbook` skill 引导团队从真实工作生长、试用、写进项目知识/skills 并修订。
+- **Playbook** = 这个项目怎么运转（workflow）：从想法到完成/验收的路径、阶段、分工、交接与决策、检查、工具与质量线；由 `kickoff-project` 从起步稿建立，并在做过几个 issue 后按真实工作生长、试用、写进项目知识/skills 并修订。
 - 术语定义与关系见 [glossary.md](glossary.md)（`Terms we use`，`prompt-v10` 共同提示词；Rollup 默认口径已对齐）。
 - **Frame v0** 是内部评测方法（Eval Frame），不进入 agent prompt；它与术语 **Frame**（leader 定框产物）不同名。M10 首轮 SubQ slim pilot 已收尾，裁决 `inconclusive`；boss 已决定暂停 prompt/skill 深度测评，Frame v0 留档为可选方法，后续以真实使用反馈为准。内部评测归档已移出工作树（见 [history.md](history.md)）；后续以真实使用反馈为准。
 

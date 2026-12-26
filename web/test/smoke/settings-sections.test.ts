@@ -4,7 +4,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SettingsPage from '../../src/components/SettingsPage.vue'
+import CoSCreateDialog from '../../src/components/settings/CoSCreateDialog.vue'
 import {
+  DEFAULT_COS_SKILLS,
+  DEFAULT_COS_SKILL_IDS,
   SETTINGS_SECTIONS,
   normalizeSettingsSection,
   settingsSectionDef,
@@ -24,6 +27,8 @@ const mocks = vi.hoisted(() => ({
   listPersonaTemplates: vi.fn(),
   listNodes: vi.fn(),
   refreshNodeModels: vi.fn(),
+  createCoS: vi.fn(),
+  startAgent: vi.fn(),
 }))
 
 vi.mock('../../src/api/meta', async (importOriginal) => {
@@ -32,7 +37,7 @@ vi.mock('../../src/api/meta', async (importOriginal) => {
 })
 vi.mock('../../src/api/agents', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/agents')>()
-  return { ...actual, listAgents: mocks.listAgents }
+  return { ...actual, listAgents: mocks.listAgents, startAgent: mocks.startAgent }
 })
 vi.mock('../../src/api/sites', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/sites')>()
@@ -40,7 +45,7 @@ vi.mock('../../src/api/sites', async (importOriginal) => {
 })
 vi.mock('../../src/api/cos', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/cos')>()
-  return { ...actual, getCoS: mocks.getCoS }
+  return { ...actual, getCoS: mocks.getCoS, createCoS: mocks.createCoS }
 })
 vi.mock('../../src/api/settings', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/settings')>()
@@ -67,17 +72,27 @@ const RUNTIMES: RuntimeInfo[] = [
   { id: 'opencode', name: 'OpenCode', state: 'ready', stateRaw: 'ready', models: [] },
 ]
 
-const SKILL: Skill = {
-  id: 'managing-up',
-  slug: 'managing-up',
-  name: '与 boss 沟通',
-  description: 'CoS 向上沟通',
-  body: '',
-  createdBy: 'platform',
-  createdByKind: 'platform',
-  defaultSelected: true,
-  enabled: true,
+function skillFixture(id: string, name: string, enabled = true): Skill {
+  return {
+    id,
+    slug: id,
+    name,
+    description: `${name} 的说明`,
+    body: '',
+    createdBy: 'platform',
+    createdByKind: 'platform',
+    defaultSelected: false,
+    enabled,
+  }
 }
+
+const COS_SKILLS: Skill[] = [
+  skillFixture('chat-requirements', '聊需求'),
+  skillFixture('kickoff-project', '立项开工'),
+  skillFixture('talk-to-leaders', '和 Leader 沟通'),
+  skillFixture('review-frame', '看 Frame 和验收'),
+  skillFixture('show-boss-page', '带 Boss 看页面'),
+]
 
 function metaFixture(): MetaInfo {
   return {
@@ -116,7 +131,7 @@ function cosFixture(workspace?: string): CoSInfo {
     config: { runtime: 'opencode', model: 'gpt-x', provider: 'opencode' },
     effectiveConfig: { runtime: 'opencode', model: 'gpt-x' },
     prompt: 'CoS 人格正文',
-    skills: ['managing-up'],
+    skills: ['chat-requirements', 'kickoff-project', 'talk-to-leaders', 'review-frame', 'show-boss-page'],
     currentRoomId: 'room-boss',
     currentRoom: { id: 'room-boss', kind: 'boss', title: 'Boss 房' },
     roomId: 'room-boss',
@@ -126,7 +141,7 @@ function cosFixture(workspace?: string): CoSInfo {
 
 let scrolledIds: string[] = []
 
-async function mountSettings(section?: string, options: { workspace?: string } = {}) {
+async function mountSettings(section?: string, options: { workspace?: string; skills?: Skill[] } = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
   mocks.getMeta.mockResolvedValue(metaFixture())
@@ -146,7 +161,7 @@ async function mountSettings(section?: string, options: { workspace?: string } =
     lastCommitAt: '2026-12-25T10:00:00Z',
     lastCommitMessage: 'init',
   })
-  mocks.listSkills.mockResolvedValue([SKILL])
+  mocks.listSkills.mockResolvedValue(options.skills ?? COS_SKILLS)
   mocks.listPersonaTemplates.mockResolvedValue([])
   mocks.listNodes.mockResolvedValue([])
   mocks.refreshNodeModels.mockResolvedValue(undefined)
@@ -320,7 +335,10 @@ describe('Settings CoS 节：字段与自己的空间', () => {
     expect((cos.get('[data-testid="cos-runtime"]').element as HTMLSelectElement).value).toBe('opencode')
     expect((cos.get('[data-testid="cos-model"]').element as HTMLInputElement).value).toBe('gpt-x')
     expect((cos.get('[data-testid="cos-prompt"]').element as HTMLTextAreaElement).value).toBe('CoS 人格正文')
-    expect((cos.get('[data-testid="cos-skill-managing-up"]').element as HTMLInputElement).checked).toBe(true)
+    for (const id of DEFAULT_COS_SKILL_IDS) {
+      expect((cos.get(`[data-testid="cos-skill-${id}"]`).element as HTMLInputElement).checked).toBe(true)
+    }
+    expect(cos.find('[data-testid="cos-default-skill-warning"]').exists()).toBe(false)
 
     expect(cos.find('[data-testid="cos-space"]').exists()).toBe(true)
     expect(cos.get('[data-testid="cos-workspace"]').text()).toBe('/workspace/cos-1')
@@ -336,6 +354,101 @@ describe('Settings CoS 节：字段与自己的空间', () => {
     expect(cos.get('[data-testid="cos-workspace"]').text()).toBe('—')
     expect(cos.get('[data-testid="cos-workspace-note"]').text()).toContain('没有返回 workspace')
     expect(cos.get('[data-testid="cos-knowledge"]').text()).toBe('knowledge/agents/cos-1/')
+  })
+})
+
+describe('CoS 默认 5 个 skill', () => {
+  it('exposes the five backend-matching default skill ids and names', () => {
+    expect(DEFAULT_COS_SKILLS.map((skill) => skill.id)).toEqual([
+      'chat-requirements',
+      'kickoff-project',
+      'talk-to-leaders',
+      'review-frame',
+      'show-boss-page',
+    ])
+    expect(DEFAULT_COS_SKILLS.map((skill) => skill.name)).toEqual([
+      '聊需求',
+      '立项开工',
+      '和 Leader 沟通',
+      '看 Frame 和验收',
+      '带 Boss 看页面',
+    ])
+    expect([...DEFAULT_COS_SKILL_IDS]).toEqual(DEFAULT_COS_SKILLS.map((skill) => skill.id))
+  })
+
+  it('CoSSection warns when any one of the five default skills is not enabled', async () => {
+    const { wrapper } = await mountSettings('cos', {
+      skills: COS_SKILLS.map((skill) => (skill.id === 'review-frame' ? { ...skill, enabled: false } : skill)),
+    })
+    const cos = wrapper.get('[data-testid="settings-section-cos"]')
+    const warning = cos.get('[data-testid="cos-default-skill-warning"]')
+    for (const skill of DEFAULT_COS_SKILLS) {
+      expect(warning.text()).toContain(skill.name)
+      expect(warning.text()).toContain(skill.id)
+    }
+    expect(warning.text()).toContain('5 个 CoS 默认 skill')
+  })
+
+  async function mountCreateDialog(skillsFixture: Skill[] = COS_SKILLS) {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    mocks.getMeta.mockResolvedValue(metaFixture())
+    mocks.listAgents.mockResolvedValue([])
+    mocks.listSkills.mockResolvedValue(skillsFixture)
+    mocks.getCoS.mockResolvedValue(cosFixture())
+    mocks.createCoS.mockResolvedValue({ agent: cosFixture().agent, token: 'tok', roomId: 'room-boss' })
+    mocks.startAgent.mockResolvedValue(cosFixture().agent)
+    const wrapper = mount(CoSCreateDialog, {
+      props: { onClose: vi.fn(), onNavigate: vi.fn() },
+      global: { plugins: [pinia] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    return wrapper
+  }
+
+  it('CoSCreateDialog selects and submits all five enabled default skills', async () => {
+    const wrapper = await mountCreateDialog()
+    for (const id of DEFAULT_COS_SKILL_IDS) {
+      expect((wrapper.get(`[data-testid="cos-create-skill-${id}"]`).element as HTMLInputElement).checked).toBe(true)
+    }
+    expect(wrapper.find('[data-testid="cos-create-default-skill-warning"]').exists()).toBe(false)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.createCoS).toHaveBeenCalledTimes(1)
+    expect(mocks.createCoS.mock.calls[0][0].skills).toEqual([...DEFAULT_COS_SKILL_IDS])
+    wrapper.unmount()
+  })
+
+  it('CoSCreateDialog warns on missing/disabled default skills and only preselects enabled ones', async () => {
+    const skillsFixture = COS_SKILLS.filter((skill) => skill.id !== 'kickoff-project').map((skill) =>
+      skill.id === 'show-boss-page' ? { ...skill, enabled: false } : skill,
+    )
+    const wrapper = await mountCreateDialog(skillsFixture)
+    const warning = wrapper.get('[data-testid="cos-create-default-skill-warning"]')
+    for (const skill of DEFAULT_COS_SKILLS) {
+      expect(warning.text()).toContain(skill.name)
+      expect(warning.text()).toContain(skill.id)
+    }
+    expect(warning.text()).toContain('5 个 CoS 默认 skill')
+
+    expect((wrapper.get('[data-testid="cos-create-skill-chat-requirements"]').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.find('[data-testid="cos-create-skill-kickoff-project"]').exists()).toBe(false)
+    expect((wrapper.get('[data-testid="cos-create-skill-show-boss-page"]').element as HTMLInputElement).checked).toBe(false)
+    expect((wrapper.get('[data-testid="cos-create-skill-show-boss-page"]').element as HTMLInputElement).disabled).toBe(true)
+    expect((wrapper.get('[data-testid="cos-create-skill-review-frame"]').element as HTMLInputElement).checked).toBe(true)
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.createCoS).toHaveBeenCalledTimes(1)
+    expect(mocks.createCoS.mock.calls[0][0].skills).toEqual([
+      'chat-requirements',
+      'talk-to-leaders',
+      'review-frame',
+    ])
+    wrapper.unmount()
   })
 })
 

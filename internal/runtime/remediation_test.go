@@ -58,7 +58,7 @@ func TestPromptInjectionWorktreeDSH(t *testing.T) {
 	spec.WorktreePath = worktree
 	spec.Branch = "agent/ag-niuma1"
 	spec.SystemPrompt = "SYS-PROMPT-UNIQUE\n## 团队\n只向 leader 汇报。"
-	spec.Skills = []Skill{{ID: "team-delivery", Title: "团队协作"}, {ID: "review-practice", Title: "评审实践", Content: "提交前自评并保留证据。"}}
+	spec.Skills = []Skill{{ID: "lead-niuma", Title: "团队协作"}, {ID: "advance-issue", Title: "推进 issue", Content: "提交前自评并保留证据。"}}
 
 	if err := m.Spawn(ctx, spec); err != nil {
 		t.Fatalf("Spawn: %v", err)
@@ -84,7 +84,7 @@ func TestPromptInjectionWorktreeDSH(t *testing.T) {
 	}
 	var skills []Skill
 	readJSONFile(t, filepath.Join(agentDir, "prompt", "skills.json"), &skills)
-	if len(skills) != 2 || skills[0].ID != "team-delivery" {
+	if len(skills) != 2 || skills[0].ID != "lead-niuma" {
 		t.Fatalf("skills.json = %+v", skills)
 	}
 	// 2) DSH AGENTS.md injection
@@ -264,7 +264,7 @@ func TestEnvFallbackAgentSpec(t *testing.T) {
 	spec.Env["AG_AGENT_ROLE"] = "niuma"
 	spec.Env["AG_AGENT_LEADER_ID"] = "ag-leader-env"
 	spec.Env["AG_AGENT_SYSTEM_PROMPT"] = "SYS-ENV-UNIQUE"
-	spec.Env["AG_AGENT_SKILLS"] = `["team-delivery", {"id":"custom","title":"自定义","content":"正文"}]`
+	spec.Env["AG_AGENT_SKILLS"] = `["lead-niuma", {"id":"custom","title":"自定义","content":"正文"}]`
 	if err := m.Spawn(ctx, spec); err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
