@@ -171,7 +171,9 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     const projectId = decodeURIComponent(boardMatch[1]);
     await expect(page.getByTestId('docs-panel')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('docs-kind')).toHaveText('白板');
-    await expect(page.getByTestId('docs-title')).toHaveText('prd');
+    await expect(page.getByTestId('docs-breadcrumbs')).toContainText('根目录');
+    await expect(page.getByTestId('docs-breadcrumbs')).toContainText('prd');
+    await expect(page.locator('[data-testid="docs-title"]')).toHaveCount(0);
 
     const markdownNode = page.locator('[data-testid="board-node"][data-node-type="markdown"]');
     await expect(markdownNode).toHaveCount(1);
