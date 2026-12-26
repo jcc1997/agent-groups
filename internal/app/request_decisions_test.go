@@ -14,9 +14,22 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
+// registerRequestDecisionStubs installs no-op handlers for the three request
+// kinds so mechanism tests keep their pre-work-handler semantics. Tests for
+// real request effects use newM7Env (or re-register the real handlers).
+func registerRequestDecisionStubs(a *App) {
+	stub := func(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+		return shared.RequestResult{}, nil
+	}
+	for _, kind := range []string{shared.RequestKindHandback, shared.RequestKindFinalRollup, shared.RequestKindProposal} {
+		a.RegisterRequestDecisionHandler(kind, stub)
+	}
+}
+
 func t5Env(t *testing.T) (e *m7Env, leader, leaderRoom, niuma, office, cosID string) {
 	t.Helper()
 	e = newM7Env(t)
+	registerRequestDecisionStubs(e.app)
 	leader, leaderRoom = e.createLeader("Leader")
 	niuma, office = e.createNiuma(leader, "阿牛")
 	cosID, _ = e.seedCoS()
@@ -558,6 +571,7 @@ func TestT5RequestDecisionHandlers(t *testing.T) {
 	}
 
 	// Unregistered kind: no-op success.
+	e.app.RegisterRequestDecisionHandler(shared.RequestKindFinalRollup, nil)
 	finalReq := t5SendRequest(t, e, leader, leaderRoom, shared.RequestKindFinalRollup, "final body", "", "")
 	t5CatchUp(t, e, cosID, leaderRoom)
 	if _, terr := t5SayDecision(t, e, cosID, leaderRoom, messageID(t, finalReq), true, "", "", ""); terr != nil {
@@ -994,6 +1008,7 @@ func TestT5MainHandbackDecisionReachesRequester(t *testing.T) {
 			// enough to assert unread/default room_read before delivery advances
 			// the room cursor.
 			e := newM7EnvWindow(t, 250*time.Millisecond)
+			registerRequestDecisionStubs(e.app)
 			leader, _ := e.createLeader("Leader")
 			niuma, office := e.createNiuma(leader, "阿牛")
 			req := t5SendRequest(t, e, niuma, office, shared.RequestKindHandback, "main handback", "", "")

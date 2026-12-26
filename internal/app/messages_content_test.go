@@ -14,6 +14,7 @@ import (
 // valid T5 request and decision content parts.
 func TestRoomSayContentArrayRoundTrip(t *testing.T) {
 	env := newAppEnv(t)
+	registerRequestDecisionStubs(env.app)
 	leaderID, _, _ := env.createLeader("周")
 	niumaID, _, officeID := env.spawnWorker(leaderID, map[string]any{"name": "阿牛"})
 
