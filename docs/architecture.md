@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-  Boss["Boss 浏览器"] -->|HTTP / SSE / 一次性 token| Hub["Hub（控制面）<br/>HTTP API · MCP 62 工具 · SQLite · 自动 git"]
+  Boss["Boss 浏览器"] -->|HTTP / SSE / 一次性 token| Hub["Hub（控制面）<br/>HTTP API · MCP 63 工具 · SQLite · 自动 git"]
   Hub -->|WSS · join token · NodeBroker| N1["Node A（执行面）"]
   Hub -->|WSS| N2["Node B（远程 Linux/macOS）"]
   N1 --> A1["agent 进程 / 常驻 driver<br/>Claude · Codex · Pi · DSH · OpenCode"]
@@ -15,7 +15,7 @@ flowchart LR
 ```
 
 - **单二进制**：`agent-groups`（`hub` 为默认子命令；`node` 子命令运行执行节点）。同一台机器上 Hub 会自动拉起一个本机 Node；也可以把 Node 部署到别的机器。
-- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（62 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
+- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（63 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
 - **Node = 执行面**：拉起/管理各 agent 的 runtime 进程（或常驻连接）、per-agent workspace、session/状态、MCP/指令注入、取消/超时/重启；通过 WSS 与 Hub 通信，使用一次性 join token 加入并受 ownership fence / 撤销约束。
 - **Runtime 接入标准**：所有 runtime 均为 **per-agent 常驻 driver**；不接受 one-shot CLI，也不保留 one-shot fallback。当前 Claude/Codex/DSH/OpenCode 已符合常驻标准（OpenCode 于 M10 完成整改：`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback；Pi 已接入常驻 driver、真机回合尚未补齐验收）。详见 [runtime-integration-standard.md](runtime-integration-standard.md) 与 [runtime.md](runtime.md)。
 - **无云依赖**：数据、日志、自动 git 留在本机；默认只监听 `127.0.0.1:4517`。
@@ -66,14 +66,17 @@ flowchart LR
   - **项目白板** `.board.jsonl` 按行存 JSON 节点：类型 `markdown`、`mermaid`、`image`、`link`，节点字段 `id`、`rev`、`type`、`text`（markdown/mermaid）、`url`（link/image）；节点 id 稳定且短。读取时坏行/未知类型原样保留并在 `badLines`（行号/原文/错误）返回，`board_read` 与有效编辑都不改写它们；文件不存在时读为空且不创建。有效编辑是 `insert`/`update`/`move`/`delete` 的 ops 批，按文件锁串行原子应用，`update` 必须匹配当前 `rev`（过期返回 `CONFLICT` 且 `details.actual` 给当前节点 `id`/`rev`/`type`/`text`/`url`）；批内任一失败整批回滚、无审计/事件/索引副作用。
   - **白板权限与入口**：MCP `board_read`（可选 `ids` 过滤，按文档顺序返回）任意角色可读，`board_edit` 仅 CoS 与 Leader（Niuma 只读 `FORBIDDEN`）；Boss 走 HTTP `GET /api/v1/projects/{id}/board?path=` 与 `POST /api/v1/projects/{id}/board/ops`（body `{path, ops}`，仅 Boss token）。成功白板写入审计 `board.edit`（target `<projectId>:<path>`，detail 含 projectId/path/action `create|edit`/ops/changedIds，不存全文），刷新该文件 FTS（仅节点文本），触发 git `board-edit`，SSE `board.updated` 载荷 `{projectId, path, changed:[{id,rev,type,text?,url?,href}], changedIds, action, actorId, href}`（`href` 为 `/projects/<projectId>/docs/<relPath>#<nodeId>`）；Boss 写入另向 CoS 发 `work.changed` notice，工具写入不通知。
   - **知识工具与权限**：`kb_search`/`kb_read`/`kb_context`/`kb_write`/`kb_delete`/`kb_index` 面向项目知识；自由文档用 `knowledge_list/read/write/append/delete/search`（root `agent|boss|project`）。读权限任意角色（boss 根对 Leader/CoS 可读，Niuma 拒绝；agent 根仅 owner 可读）；写/删：boss 根 Leader/CoS，project 根 Leader/CoS，agent 根 owner。`kb_write`/`knowledge_write`/`knowledge_append` 单次输入上限 256KB；`knowledge_write`/`knowledge_append` 的 append 还会检查合计后 ≤256KB。**任何知识写/删工具对 `*.board.jsonl`（大小写不敏感、含规范化后的路径）都拒绝**，`BAD_ARG` 并提示用 `board_edit`（Boss 另提示 `/projects/{id}/board/ops`），先于任何写入/索引/审计。Boss `PUT /api/v1/projects/{id}/knowledge/file` 是普通项目 Markdown 写入口：仅 `.md`/`.markdown`、≤256KB、拒绝 `*.board.jsonl`（提示 `board_edit` 与 `/projects/{id}/board/ops`）；成功原子覆盖、审计 `knowledge.write`（target `<projectId>:<rel>`，detail 仅 projectId/path/bytes/mode）、刷新 FTS、触发 git `knowledge-write`、SSE `knowledge.updated` `{projectId, path, action:"write", updatedAt}`、不通知 CoS；失败不留任何写入/审计/索引/事件。`GET /api/v1/projects/{id}/knowledge/tree`、`GET /api/v1/projects/{id}/knowledge/file?path=`、Boss 白板读写均为 Boss-only。
-  - **FTS 与索引**：`kb_fts*` 是项目知识派生索引，只包含 Markdown 原文与白板节点中 `markdown`/`mermaid` 的文本（不索引原始 JSON、节点 id/url、图片/链接 URL、坏行）；`kb_index` 全量重建并审计 `kb.index`；普通知识写入/删除、Boss Markdown PUT 与白板写入增量刷新 FTS，删除文件或白板无节点时移除索引行；`kb_search`/`kb_context` 使用该索引；agent/boss 自由文档不建 FTS（`knowledge_search` 文件遍历）。`knowledge_write`/`append`/`delete` 对 project 根同样刷新 FTS。
+  - **FTS 与索引**：`kb_fts*` 是项目知识派生索引，只包含 Markdown 原文与白板节点中 `markdown`/`mermaid` 的文本（不索引原始 JSON、节点 id/url、图片/链接 URL、坏行）；`kb_index` 全量重建并审计 `kb.index`；普通知识写入/删除、Boss Markdown PUT 与白板写入增量刷新 FTS，删除文件或白板无节点时移除索引行；`kb_search`/`kb_context` 使用该索引；agent/boss 自由文档不建 FTS（`knowledge_search` 文件遍历）；`hub_search` 的项目文档搜索同样复用 `kb_fts`，boss/agent 根走文件遍历，不建聊天 FTS 或额外索引。`knowledge_write`/`append`/`delete` 对 project 根同样刷新 FTS。
   - **路径与根校验**：知识/白板路径必须是相对路径，拒绝绝对路径、`..`、反斜杠、NUL、符号链接（含悬空链接）与目录目标；项目知识根必须严格是 `<data>/projects/<projectId>/knowledge`，校验 project id 段合法、既有 `projects`/项目目录/`knowledge` 均为真实目录（非符号链接）、真实路径位于数据根内且 canonical 一致，防兄弟项目/根替换逃逸；根不存在按空知识处理；错误不泄露绝对 dataDir。
   - **旧 issue 白板已移除**：`projects/<projectId>/issues/<issueId>/board/<pageId>.md`、旧 `page_*`/`block_*` 工具、旧 issue 白板 `board_*` 工具、旧 `/api/v1/boards/{issueId}` 与 `issue_create` 自动建页都不再是当前能力（当前白板工具是项目级 `board_read`/`board_edit`）；旧行/旧路径仅历史兼容。
 - **Skills 与 Persona**：`skills` 表存内置与自建 skill；`persona_templates` 存 5 个内置 + boss 自建模板（内置只读）；agent 配置可存 `personaTemplateId` 来源。详见 [collaboration.md](collaboration.md)。
 
 ## 4. MCP 与工具
 
-- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**62 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写、成员查询与回复、agent 管理、worker（niuma）管理、project/playbook、issue/task、issue ownership（`issue_owner`）、知识库 `knowledge_*`/`kb_*` 与项目白板 `board_read`/`board_edit`、`page_router`、skill、settings、node、notice 等。
+- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**63 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写、成员查询与回复、只读搜索 `hub_search`（聊天记录 + 知识文档）、agent 管理、worker（niuma）管理、project/playbook、issue/task、issue ownership（`issue_owner`）、知识库 `knowledge_*`/`kb_*` 与项目白板 `board_read`/`board_edit`、`page_router`、skill、settings、node、notice 等。
+- **`hub_search`（只读搜索）**：所有角色可调（无角色限制），严格参数 `query`（必填，trim 后非空）、`scope`（`all|messages|docs`，默认 `all`）、`projectId`（只影响文档搜索）、`roomId`（只影响消息搜索）、`limit`（1..100，默认 20，分别限制 `messages` 与 `docs` 数组）；返回 `{query, scope, messages, docs}`（空数组不返回 null），不写已读游标/notice/索引/审计、不发 SSE。
+  - 聊天记录：房间范围同 `room_read`（`ListRoomsByAgent`，CoS 另加所有 `office` 房间并按 room id 去重；显式 `roomId` 未知 `NOT_FOUND`，非成员且非「CoS + office」`FORBIDDEN`）；逐条经 `readVisibleForAgent` 过滤（office 里的 Niuma 只看发给自己的、自己参与的 thread 和自己的消息）。**不建聊天 FTS**：按 `RoomMessagesAfter` 分页扫描可见消息，大小写不敏感子串匹配纯文本与 request 卡片文字（`body`/`title`/`background`/`desiredResult`），不匹配/不返回 image/link URL、`viewId`/`viewUrl` 或 `bossAuthored`。每条结果只含 `roomId`/`roomTitle`/`roomKind`/`messageId`/`seq`/可选 `threadRootId`/`authorId`/`authorName`/`authorRole`/`createdAt`/`snippet`（片段按 rune 截断约 160 字并包含命中词）；结果按 `createdAt` 倒序（同时间按 seq/id 确定性排序）取前 `limit` 条。
+  - 知识文档：`projectId` 非空时校验项目存在并只查该项目 `kb_fts`（`KBSearch`）；为空时全局合并所有项目（`ListProjects` 顺序，各查 `KBSearch`）+ `boss` 根（仅 Leader/CoS 可读，Niuma 跳过不报错）+ 调用者自己的 `agent` 根（不查他人 agent 根），按 `limit` 截断；结果 `source` 为 `project|boss|agent`，project 命中带 `projectId`/`projectName`，boss/agent 命中可带 `line`；全部复用现有只读搜索与权限，不写/重建索引。
 - Agent token（`agb_...` 风格）由平台在创建 agent 时生成并注入 runtime 环境变量；token 不进日志/config/自动 git。工具调用按 actor 身份鉴权，参数不信任调用方伪造 actor。工作类工具使用严格参数解码（未知字段/别名直接 `BAD_ARG`）。
 - 主要工具族示例：`whoami`、`room_members`、`room_say`/`room_read`/`room_enter`、`agent_*`、`worker_*`、`project_*`、`playbook_*`、`work_overview`、`page_router`、`issue_*`（含 `issue_list`/`issue_owner`）、`task_*`、`knowledge_*`、`kb_*`、`board_read`/`board_edit`、`skill_*`、`settings_*`、`node_*`、`platform_skills_resync`、`delivery_requeue`。
 - **Boss HTTP / SSE（项目、知识、白板）**：Boss-only 路由经 `requireBoss`（缺 token 401、非 Boss token 403）。
