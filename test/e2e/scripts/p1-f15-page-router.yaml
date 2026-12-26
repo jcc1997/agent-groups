@@ -1,0 +1,36 @@
+# p1-f15-page-router.yaml —— PRD 7.3 P1 F15「CoS 带 Boss 看页面」。
+#
+# 从干净 Hub 开始：测试先用 Boss API 建好 CoS 和 Leader 小周（slug=xiaozhou），
+# 再完成首次设置，kickoff 唤醒 CoS 第 1 段。
+# 第 1 段：建项目「记账本」，在 CoS Chat 跟 Boss 打招呼。
+# 第 2 段（Boss 在 CoS Chat 发消息后）：
+#   CoS 把 Leader 小周的模型换成 e2e-f15-model，等 Boss 在输入框里打半句话，
+#   用 page_router 打开 /agents/xiaozhou#model，再打开一个不存在的 issue。
+#   两次 page_router 的结果分别存为「跳转1」「跳转2」供 spec 断言状态。
+# 写法见 README.md；别在文字里写美元符号本身。
+
+CoS:
+  # 第 1 段（kickoff）：建好项目并打招呼。
+  - - wait: 300ms
+    - project_create:
+        name: 记账本
+        description: F15 带 Boss 看页面用的项目
+      save: 项目
+    - room_say: 你好，我是 CoS。项目「记账本」已经建好。想看 Leader 小周使用哪个模型，跟我说一声。
+
+  # 第 2 段（Boss 发消息后）：换模型 → 等 Boss 打半句话 → 翻两页。
+  - - wait: 200ms
+    - agent_update:
+        agentId: xiaozhou
+        model: e2e-f15-model
+      save: 换模型
+    - wait: 3s
+    - page_router:
+        action: push
+        to: "/agents/xiaozhou#model"
+      save: 跳转1
+    - wait: 500ms
+    - page_router:
+        action: push
+        to: "/projects/$项目.id/issues/iss_f15_missing"
+      save: 跳转2
