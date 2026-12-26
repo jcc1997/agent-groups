@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
@@ -670,23 +672,76 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     expect(home.router.currentRoute.value.path).toBe('/projects')
     home.wrapper.unmount()
 
-    // Issue page: 项目名 - issue 名, single back to project home, Playbook tag hint.
+    // Issue page: no project crumb or Track hint; the issue title is the
+    // heading, and the single back button lives in the right-side actions.
     const issuePage = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
-    const locator = issuePage.wrapper.get('[data-testid="project-locator"]')
-    expect(locator.text()).toBe('记账本 - 同步不重复')
-    expect(locator.classes()).toContain('issue-crumb')
+    expect(issuePage.wrapper.find('[data-testid="project-locator"]').exists()).toBe(false)
+    expect(issuePage.wrapper.find('.issue-crumb').exists()).toBe(false)
+    expect(issuePage.wrapper.find('[data-testid="issue-track-source-hint"]').exists()).toBe(false)
+    expect(issuePage.wrapper.find('.project-locator-row').exists()).toBe(false)
+    expect(issuePage.wrapper.text()).not.toContain('Track 是来自项目 Playbook 的标签')
+    expect(issuePage.wrapper.get('[data-testid="issue-title"]').text()).toContain('同步不重复')
     expect(issuePage.wrapper.text()).not.toContain('issue：记账本')
     expect(backs(issuePage.wrapper)).toHaveLength(1)
-    expect(issuePage.wrapper.get('[data-testid="project-back"]').exists()).toBe(true)
+    const issueBack = issuePage.wrapper.get('[data-testid="project-back"]')
+    expect(issueBack.exists()).toBe(true)
     expect(issuePage.wrapper.find('[data-testid="project-back-to-list"]').exists()).toBe(false)
     expect(issuePage.wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
-    expect(issuePage.wrapper.get('[data-testid="issue-track-source-hint"]').text()).toContain(
-      'Track 是来自项目 Playbook 的标签',
-    )
-    await issuePage.wrapper.get('[data-testid="project-back"]').trigger('click')
+    const issueActions = issuePage.wrapper.get('[data-testid="project-locator-actions"]')
+    expect(issueActions.find('[data-testid="project-back"]').exists()).toBe(true)
+    expect(issueActions.find('[data-testid="projects-create"]').exists()).toBe(true)
+    expect(issueBack.attributes('title')).toBe('返回项目')
+    expect(issueBack.text()).toBe('返回项目')
+    expect(issueBack.get('svg[data-icon="arrow-left"]').attributes('width')).toBe('18')
+    await issueBack.trigger('click')
     await flushPromises()
     expect(issuePage.router.currentRoute.value.path).toBe('/projects/proj-1/issues')
     issuePage.wrapper.unmount()
+  })
+
+  it('117 renders a large right-aligned back button with the small destination caption on every project page', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '记账本' })],
+      issues: {
+        'proj-1': [issue('iss-1', 'open', '同步不重复', { projectId: 'proj-1', number: 2 })],
+      },
+      playbooks: {
+        'proj-1': { content: '## Track\n\n- 同步与存储：负责同步\n', updatedAt: '2026-12-26T00:00:00Z' },
+      },
+    })
+
+    const home = await mountProjectPage('/projects/proj-1/issues', hub)
+    const homeActions = home.wrapper.get('[data-testid="project-locator-actions"]')
+    const listBack = homeActions.get('[data-testid="project-back-to-list"]')
+    expect(listBack.text()).toBe('项目列表')
+    expect(listBack.attributes('title')).toBe('返回项目列表')
+    expect(listBack.get('svg[data-icon="arrow-left"]').attributes('width')).toBe('18')
+    expect(home.wrapper.get('[data-testid="project-title"]').text()).toBe('记账本')
+
+    const playbook = await mountProjectPage('/projects/proj-1/playbook', hub)
+    const playbookBack = playbook.wrapper
+      .get('[data-testid="project-locator-actions"]')
+      .get('[data-testid="project-back"]')
+    expect(playbookBack.text()).toBe('返回项目')
+    expect(playbook.wrapper.get('[data-testid="project-locator"]').text()).toBe('记账本 - Playbook')
+
+    const source = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'),
+      'utf8',
+    )
+    const css = source.slice(source.indexOf('<style scoped>'))
+    const backRule = css.match(/\.project-back-button\s*\{([^}]*)\}/)
+    expect(backRule, '.project-back-button rule').toBeTruthy()
+    const minHeight = Number(backRule![1]!.match(/min-height:\s*(\d+)px/)?.[1] ?? 0)
+    expect(minHeight).toBeGreaterThanOrEqual(36)
+    expect(backRule![1]).toMatch(/border:\s*1px solid/)
+    expect(backRule![1]).toMatch(/padding:/)
+    const labelRule = css.match(/\.project-back-label\s*\{([^}]*)\}/)
+    expect(labelRule, '.project-back-label rule').toBeTruthy()
+    expect(Number(labelRule![1]!.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 0)).toBeLessThanOrEqual(12)
+    expect(css).toMatch(/\.project-locator-head\s*\{[^}]*align-items:\s*flex-end/s)
+    expect(css).toMatch(/\.project-locator-actions\s*\{[^}]*align-items:\s*flex-end/s)
+    expect(source.indexOf('data-testid="project-back"')).toBeLessThan(source.indexOf('data-testid="projects-create"'))
   })
 
   it('only offers Playbook-defined Tracks on the issue detail Track selector', async () => {

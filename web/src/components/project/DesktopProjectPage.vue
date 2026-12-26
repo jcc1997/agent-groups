@@ -345,33 +345,10 @@ function selectKnowledgeFile(path: string): void {
     :data-cos-chat-inset="chatLayout.docInset"
   >
     <header class="page-head project-locator-head" data-testid="project-locator-head">
-      <div class="project-locator-copy">
-        <button
-          v-if="isOverviewRoute"
-          type="button"
-          class="project-back-link"
-          data-testid="project-back-to-list"
-          title="返回项目列表"
-          @click="openProjects"
-        >
-          <Icon name="arrow-left" :size="13" />
-          <span>项目列表</span>
-        </button>
-        <button
-          v-else-if="!isProjectsRoot"
-          type="button"
-          class="project-back-link"
-          data-testid="project-back"
-          title="返回项目"
-          @click="backToProject"
-        >
-          <Icon name="arrow-left" :size="13" />
-          <span>返回项目</span>
-        </button>
+      <div v-if="!isIssueRoute" class="project-locator-copy">
         <div class="project-locator-row">
           <h1
             class="page-title project-locator-title"
-            :class="{ 'issue-crumb': isIssueRoute }"
             :data-testid="locatorTestId"
             :title="locatorTitle"
           >{{ locatorTitle }}</h1>
@@ -386,13 +363,30 @@ function selectKnowledgeFile(path: string): void {
           class="page-sub project-desc"
           data-testid="project-description"
         >{{ headerDescription }}</p>
-        <p
-          v-if="isIssueRoute"
-          class="project-locator-hint"
-          data-testid="issue-track-source-hint"
-        >Track 是来自项目 Playbook 的标签。</p>
       </div>
-      <div class="page-actions project-locator-actions">
+      <div class="page-actions project-locator-actions" data-testid="project-locator-actions">
+        <button
+          v-if="isOverviewRoute"
+          type="button"
+          class="project-back-button"
+          data-testid="project-back-to-list"
+          title="返回项目列表"
+          @click="openProjects"
+        >
+          <Icon name="arrow-left" :size="18" class="project-back-icon" />
+          <span class="project-back-label">项目列表</span>
+        </button>
+        <button
+          v-else-if="!isProjectsRoot"
+          type="button"
+          class="project-back-button"
+          data-testid="project-back"
+          title="返回项目"
+          @click="backToProject"
+        >
+          <Icon name="arrow-left" :size="18" class="project-back-icon" />
+          <span class="project-back-label">返回项目</span>
+        </button>
         <div v-if="isOverviewRoute && project" ref="menuWrapRef" class="project-menu-wrap">
           <button
             type="button"
@@ -961,7 +955,7 @@ function selectKnowledgeFile(path: string): void {
   white-space: nowrap;
 }
 .project-locator-head {
-  align-items: flex-start;
+  align-items: flex-end;
 }
 .project-locator-copy {
   display: grid;
@@ -969,26 +963,46 @@ function selectKnowledgeFile(path: string): void {
   min-width: 0;
   flex: 1 1 auto;
 }
-.project-back-link {
+/* Large back button: big arrow control with the small destination caption. */
+.project-back-button {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  width: fit-content;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--muted);
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: var(--space-1-5) var(--space-3);
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--sheet);
+  color: var(--ink-2);
+  font: inherit;
+  line-height: 1;
   cursor: pointer;
+  transition:
+    border-color 0.15s var(--ease),
+    background 0.15s var(--ease),
+    color 0.15s var(--ease);
 }
-.project-back-link:hover {
+.project-back-button:hover {
+  border-color: var(--hair-strong);
+  background: var(--sheet-2);
   color: var(--ink);
 }
-.project-back-link .ui-icon,
-.project-back-link svg {
+.project-back-button:focus-visible {
+  outline: none;
+  border-color: var(--copper);
+  box-shadow: 0 0 0 3px rgba(160, 78, 44, 0.16);
+}
+.project-back-icon {
   flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  color: var(--copper-ink);
+}
+.project-back-label {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+  white-space: nowrap;
 }
 .project-locator-row {
   display: flex;
@@ -1010,15 +1024,10 @@ function selectKnowledgeFile(path: string): void {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.project-locator-hint {
-  margin: var(--space-1) 0 0;
-  font-size: 10.5px;
-  line-height: 1.55;
-  color: var(--muted);
-}
 .project-locator-actions {
-  align-items: center;
+  align-items: flex-end;
   flex: 0 0 auto;
+  margin-left: auto;
 }
 .project-menu-wrap {
   position: relative;
@@ -1073,6 +1082,8 @@ function selectKnowledgeFile(path: string): void {
 }
 .project-issue-list-section {
   min-width: 0;
+  /* Stable list area even with zero or a couple of issues. */
+  min-height: 320px;
 }
 .project-entries {
   display: grid;
@@ -1167,9 +1178,6 @@ function selectKnowledgeFile(path: string): void {
 }
 .issue-tree-error {
   color: var(--red);
-}
-.issue-crumb {
-  min-width: 0;
 }
 .project-settings-note {
   margin: var(--space-1) 0 var(--space-4);

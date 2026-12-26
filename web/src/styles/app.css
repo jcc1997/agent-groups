@@ -1295,16 +1295,7 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
   padding-bottom: var(--space-1-5);
 }
 
-/* Issue detail header: one breadcrumb line, then leader/status line. */
-.issue-crumb {
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: .03em;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+/* Issue detail header: leader/status line. */
 .issue-detail-head { padding-bottom: var(--space-4); margin-bottom: var(--space-4); }
 .issue-detail-meta { flex-wrap: wrap; gap: var(--space-2-5); }
 .issue-detail-meta .issue-status-pill { margin-left: auto; }
@@ -1314,7 +1305,6 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
   .issue-detail-meta .issue-status-pill { margin-left: 0; }
   .issue-leader { flex: 1 1 100%; }
   .issue-task-count { display: none; }
-  .issue-crumb { font-size: 9px; }
 }
 
 @media (max-width: 720px) {

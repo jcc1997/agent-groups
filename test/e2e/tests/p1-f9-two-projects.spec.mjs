@@ -219,6 +219,15 @@ test('P1 F9 two projects at once: same Leader, each issue/task read returns its 
       await expect(
         page.locator('[data-testid="project-back"], [data-testid="project-back-to-list"]'),
       ).toHaveCount(1);
+      // Feedback 117: the back button is large and sits on the right side.
+      const listBack = page.getByTestId('project-back-to-list');
+      await expect(listBack).toBeVisible();
+      const listBackBox = await listBack.boundingBox();
+      const projectPageBox = await page.getByTestId('project-page').boundingBox();
+      expect(listBackBox?.height ?? 0).toBeGreaterThanOrEqual(36);
+      expect((listBackBox?.x ?? 0) + (listBackBox?.width ?? 0)).toBeGreaterThan(
+        (projectPageBox?.x ?? 0) + (projectPageBox?.width ?? 0) / 2,
+      );
 
       // Playbook card: this project's markers/tracks only.
       await page.getByTestId('project-tab-playbook').click();
@@ -243,13 +252,54 @@ test('P1 F9 two projects at once: same Leader, each issue/task read returns its 
       await expect(row).toBeVisible({ timeout: 15_000 });
       await expect(row.getByTestId('issue-row-status-label')).toHaveText('完成');
       await expect(row.getByTestId('issue-row-tasks')).toHaveText('1/1');
+      // Feedback 115: columns stay in header order with fixed widths and the
+      // spare width on the title.
+      const columns = await page.evaluate(() => {
+        const head = document.querySelector('[data-testid="issue-list-head"]');
+        const headerCells = head ? [...head.children] : [];
+        const r1 = (value) => Math.round(value * 10) / 10;
+        const rows = [...document.querySelectorAll('[data-testid="issue-row"]')].map((rowEl) => {
+          const cells = [...rowEl.children];
+          return {
+            ids: cells.map((el) => el.getAttribute('data-testid')),
+            lefts: cells.map((el) => r1(el.getBoundingClientRect().left)),
+            statusWidth: cells[2] ? r1(cells[2].getBoundingClientRect().width) : 0,
+            titleWidth: cells[1] ? r1(cells[1].getBoundingClientRect().width) : 0,
+          };
+        });
+        return {
+          labels: headerCells.map((el) => el.textContent.trim()),
+          headerLefts: headerCells.map((el) => r1(el.getBoundingClientRect().left)),
+          rows,
+        };
+      });
+      expect(columns.labels).toEqual(['#', '标题', '状态', '负责 Leader', '任务', '优先级', '最近动静']);
+      expect(columns.rows.length).toBeGreaterThan(0);
+      for (const columnRow of columns.rows) {
+        expect(columnRow.ids).toEqual([
+          'issue-row-number',
+          'issue-row-title',
+          'issue-row-status',
+          'issue-row-leader',
+          'issue-row-tasks',
+          'issue-row-priority',
+          'issue-row-updated',
+        ]);
+        columnRow.lefts.forEach((left, index) => {
+          expect(Math.abs(left - columns.headerLefts[index])).toBeLessThanOrEqual(2);
+        });
+        expect(columnRow.statusWidth).toBeLessThanOrEqual(140);
+        expect(columnRow.titleWidth).toBeGreaterThan(columnRow.statusWidth);
+      }
       await row.click();
       await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/issues/${issue.id}$`));
       await expect(page.getByTestId('issue-detail')).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId('issue-title')).toContainText(expectation.issueTitle);
       await expect(page.getByTestId('issue-status')).toHaveText('完成');
       await expect(page.getByTestId('issue-owner')).toContainText('小周');
-      await expect(page.getByTestId('project-locator')).toHaveText(`${expectation.name} - ${expectation.issueTitle}`);
+      // Feedback 116: no project crumb or Track hint on the issue detail page.
+      await expect(page.getByTestId('project-locator')).toHaveCount(0);
+      await expect(page.getByTestId('issue-track-source-hint')).toHaveCount(0);
       await expect(page.getByTestId('project-location')).toHaveCount(0);
       await expect(page.getByTestId('issue-goal')).not.toContainText(expectation.otherProject);
       await expect(page.getByTestId('issue-frame')).toContainText(expectation.frameText);

@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
@@ -844,6 +846,95 @@ describe('issue list SSE realtime', () => {
     expect(maxActive).toBe(1)
     expect(calls).toBeLessThanOrEqual(2)
     expect(calls).toBeGreaterThanOrEqual(1)
+  })
+})
+
+describe('issue list layout feedback 114-115', () => {
+  const issueListSource = () =>
+    fs.readFileSync(path.join(process.cwd(), 'src/components/project/IssueList.vue'), 'utf8')
+  const desktopProjectSource = () =>
+    fs.readFileSync(path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'), 'utf8')
+  const gridColumns = (source: string): string[] => {
+    const match = source.match(/grid-template-columns:\s*([^;]+);/)
+    if (!match) throw new Error('grid-template-columns missing')
+    return match[1]!.replace(/,\s+/g, ',').split(/\s+/)
+  }
+
+  it('114 gives project-issue-list a stable min-height even with few issues', async () => {
+    const source = desktopProjectSource()
+    const block = source.match(/\.project-issue-list-section\s*\{([^}]*)\}/)
+    expect(block, '.project-issue-list-section rule').toBeTruthy()
+    const minHeight = Number(block![1]!.match(/min-height:\s*(\d+)px/)?.[1] ?? 0)
+    expect(minHeight).toBeGreaterThanOrEqual(240)
+
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '列表高度', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss-a', 'open', '只有一条', { projectId: 'proj-1', number: 1 }),
+        ],
+      },
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+    const section = wrapper.get('[data-testid="project-issue-list"]')
+    expect(section.classes()).toContain('project-issue-list-section')
+    expect(section.find('[data-testid="issue-row"]').exists()).toBe(true)
+
+    const emptyHub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '空列表高度', playbook: TRACK_PLAYBOOK })],
+      issues: { 'proj-1': [] },
+    })
+    const empty = await mountProjectPage('/projects/proj-1/issues', emptyHub)
+    expect(empty.wrapper.get('[data-testid="project-issue-list"]').exists()).toBe(true)
+    expect(empty.wrapper.get('[data-testid="issues-empty"]').exists()).toBe(true)
+  })
+
+  it('115 keeps columns left-to-right in header order and gives spare width only to the title', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '列宽顺序', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss-a', 'open', '同步不重复', {
+            projectId: 'proj-1',
+            number: 2,
+            ownerAgentId: 'leader-a',
+            priority: 'medium',
+            taskTotal: 0,
+            taskDone: 0,
+            updatedAt: '2026-12-26T03:00:00Z',
+          }),
+        ],
+      },
+      agents: [agent({ id: 'leader-a', name: '小周' })],
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+
+    const headers = wrapper.get('[data-testid="issue-list-head"]').findAll('span').map((node) => node.text())
+    expect(headers).toEqual(['#', '标题', '状态', '负责 Leader', '任务', '优先级', '最近动静'])
+    const cells = rowById(wrapper, 'iss-a')
+      .element.children
+    expect(Array.from(cells).map((node) => node.getAttribute('data-testid'))).toEqual([
+      'issue-row-number',
+      'issue-row-title',
+      'issue-row-status',
+      'issue-row-leader',
+      'issue-row-tasks',
+      'issue-row-priority',
+      'issue-row-updated',
+    ])
+
+    const columns = gridColumns(issueListSource())
+    expect(columns).toHaveLength(7)
+    // Title is the only flexible column; every deterministic column is fixed.
+    expect(columns[1]).toBe('minmax(0,1fr)')
+    expect(columns.filter((column) => column.includes('fr'))).toEqual(['minmax(0,1fr)'])
+    expect(columns).toEqual(['40px', 'minmax(0,1fr)', '128px', '112px', '48px', '44px', '132px'])
+
+    const source = issueListSource()
+    expect(source).toMatch(/\.issue-list-head,\s*\.issue-row\s*\{[^}]*grid-template-columns:/s)
+    expect(source).toMatch(/\.issue-list-head,\s*\.issue-row\s*\{[^}]*min-width:\s*760px/s)
+    expect(source).toMatch(/\.issue-list\s*\{[^}]*overflow-x:\s*auto/s)
+    expect(source).toMatch(/\.issue-row-title\s*\{[^}]*min-width:\s*0/s)
   })
 })
 

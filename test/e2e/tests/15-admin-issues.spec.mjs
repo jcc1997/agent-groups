@@ -7,6 +7,54 @@ const issueStatus = async (hub, issueId) => {
   return res.body.data.issue;
 };
 
+// Feedback 115: measured column order/widths of the issue list (header + rows).
+async function issueListColumns(page) {
+  return page.evaluate(() => {
+    const head = document.querySelector('[data-testid="issue-list-head"]');
+    const headerCells = head ? [...head.children] : [];
+    const rows = [...document.querySelectorAll('[data-testid="issue-row"]')];
+    const px = (el) => Math.round(el.getBoundingClientRect().left * 10) / 10;
+    const width = (el) => Math.round(el.getBoundingClientRect().width * 10) / 10;
+    return {
+      labels: headerCells.map((el) => el.textContent.trim()),
+      headerLefts: headerCells.map(px),
+      rows: rows.map((row) => {
+        const cells = [...row.children];
+        return {
+          ids: cells.map((el) => el.getAttribute('data-testid')),
+          lefts: cells.map(px),
+          widths: cells.map(width),
+        };
+      }),
+    };
+  });
+}
+
+const ISSUE_HEADER_LABELS = ['#', '标题', '状态', '负责 Leader', '任务', '优先级', '最近动静'];
+const ISSUE_CELL_IDS = [
+  'issue-row-number',
+  'issue-row-title',
+  'issue-row-status',
+  'issue-row-leader',
+  'issue-row-tasks',
+  'issue-row-priority',
+  'issue-row-updated',
+];
+
+function expectAlignedIssueList(layout) {
+  expect(layout.labels).toEqual(ISSUE_HEADER_LABELS);
+  expect(layout.rows.length).toBeGreaterThan(0);
+  for (const row of layout.rows) {
+    expect(row.ids).toEqual(ISSUE_CELL_IDS);
+    row.lefts.forEach((left, index) => {
+      expect(Math.abs(left - layout.headerLefts[index]), `cell ${index} aligns with header`).toBeLessThanOrEqual(2);
+    });
+    // Status has a fixed width (not stretched); title gets the remaining space.
+    expect(row.widths[2]).toBeLessThanOrEqual(140);
+    expect(row.widths[1]).toBeGreaterThan(row.widths[2]);
+  }
+}
+
 // B8/T4-ADMIN (Stage 4): boss-side issue cancel/reopen through the current
 // issue sub-route `/projects/:id/issues/:issueId` and its ⋯ more menu,
 // config audit + rollback API, and incremental FTS freshness on
@@ -29,12 +77,90 @@ test('T4-ADMIN issue cancel/reopen UI + config rollback + FTS incremental', asyn
   });
 
   await openShell(page);
+
+  // Feedback 114/115/116/117: project home list layout, prominent back button
+  // on the right, and no redundant issue-page crumb/hint.
+  await go(page, `/projects/${project.id}/issues`);
+  await expect(page.getByTestId('project-issue-list')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-testid="issue-row"]')).toHaveCount(2, { timeout: 20_000 });
+  const listSection = await page.getByTestId('project-issue-list').boundingBox();
+  expect(listSection?.height ?? 0).toBeGreaterThanOrEqual(300);
+  expectAlignedIssueList(await issueListColumns(page));
+
+  const listBack = page.getByTestId('project-back-to-list');
+  await expect(listBack).toBeVisible();
+  await expect(listBack).toHaveText('项目列表');
+  const listBackBox = await listBack.boundingBox();
+  const listActionsBox = await page.getByTestId('project-locator-actions').boundingBox();
+  const listPageBox = await page.getByTestId('project-page').boundingBox();
+  expect(listBackBox?.height ?? 0).toBeGreaterThanOrEqual(36);
+  expect((listBackBox?.x ?? 0) + (listBackBox?.width ?? 0)).toBeGreaterThan(
+    (listPageBox?.x ?? 0) + (listPageBox?.width ?? 0) / 2,
+  );
+  expect(
+    Math.abs(
+      (listBackBox?.y ?? 0) + (listBackBox?.height ?? 0) -
+        ((listActionsBox?.y ?? 0) + (listActionsBox?.height ?? 0)),
+    ),
+  ).toBeLessThanOrEqual(2);
+
   await go(page, `/projects/${project.id}/issues/${reqA.id}`);
   const reqADetail = page.locator(`[data-testid="issue-detail"][data-issue-id="${reqA.id}"]`);
   await expect(reqADetail).toBeVisible({ timeout: 25_000 });
-  // Desktop issue detail shows the title in the page crumb (no duplicate
-  // in-article heading on this shell).
-  await expect(page.locator('.issue-crumb')).toContainText('E2E 取消 issue');
+  // Feedback 116: the issue page heading is the issue title only; no crumb or
+  // Track hint above it.
+  await expect(page.getByTestId('issue-title')).toContainText('E2E 取消 issue');
+  await expect(page.locator('.issue-crumb')).toHaveCount(0);
+  await expect(page.getByTestId('project-locator')).toHaveCount(0);
+  await expect(page.getByTestId('issue-track-source-hint')).toHaveCount(0);
+  // Feedback 117: large back button on the right, bottom-aligned with actions.
+  const detailBack = page.getByTestId('project-back');
+  await expect(detailBack).toBeVisible();
+  await expect(detailBack).toHaveText('返回项目');
+  const detailBackBox = await detailBack.boundingBox();
+  const detailActionsBox = await page.getByTestId('project-locator-actions').boundingBox();
+  const detailPageBox = await page.getByTestId('project-page').boundingBox();
+  expect(detailBackBox?.height ?? 0).toBeGreaterThanOrEqual(36);
+  expect((detailBackBox?.x ?? 0) + (detailBackBox?.width ?? 0)).toBeGreaterThan(
+    (detailPageBox?.x ?? 0) + (detailPageBox?.width ?? 0) / 2,
+  );
+  expect(
+    Math.abs(
+      (detailBackBox?.y ?? 0) + (detailBackBox?.height ?? 0) -
+        ((detailActionsBox?.y ?? 0) + (detailActionsBox?.height ?? 0)),
+    ),
+  ).toBeLessThanOrEqual(2);
+
+  // Feedback 118: goal and Frame are editable directly; the check/cancel icon
+  // pair appears only after changes, and the check icon saves.
+  await expect(page.getByTestId('issue-goal-edit')).toHaveCount(0);
+  await expect(page.getByTestId('issue-frame-edit')).toHaveCount(0);
+  await page.getByTestId('issue-goal').click();
+  const goalInput = page.getByTestId('issue-goal-input');
+  await expect(goalInput).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('issue-goal-save')).toHaveCount(0);
+  await expect(page.getByTestId('issue-goal-cancel')).toHaveCount(0);
+  await goalInput.fill('E2E 直接编辑的目标');
+  await expect(page.getByTestId('issue-goal-save')).toBeVisible();
+  await expect(page.getByTestId('issue-goal-save')).toHaveAttribute('aria-label', '保存');
+  await expect(page.getByTestId('issue-goal-cancel')).toHaveAttribute('aria-label', '取消');
+  await page.getByTestId('issue-goal-save').click();
+  await expect(goalInput).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByTestId('issue-goal')).toContainText('E2E 直接编辑的目标');
+  await expect
+    .poll(async () => (await issueStatus(hub, reqA.id)).goal, { timeout: 20_000 })
+    .toBe('E2E 直接编辑的目标');
+
+  await page.getByTestId('issue-frame-empty').click();
+  const frameInput = page.getByTestId('issue-frame-input');
+  await expect(frameInput).toBeVisible({ timeout: 10_000 });
+  await frameInput.fill('E2E 直接编辑的 Frame');
+  await page.getByTestId('issue-frame-save').click();
+  await expect(frameInput).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByTestId('issue-frame')).toContainText('E2E 直接编辑的 Frame');
+  await expect
+    .poll(async () => (await issueStatus(hub, reqA.id)).frame, { timeout: 20_000 })
+    .toBe('E2E 直接编辑的 Frame');
 
   // N14 cancel through the issue ⋯ menu (confirm dialog with optional reason).
   await reqADetail.getByTestId('issue-more-menu').click();

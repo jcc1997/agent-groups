@@ -431,32 +431,58 @@ describe('issue detail page', () => {
     expect(issuePatches(failHub).at(-1)?.body).toEqual({ track: '后端' })
   })
 
-  it('edits goal in place: save, cancel, shortcuts, and staying in edit mode on error', async () => {
+  it('118 edits goal directly: no edit button, icon save/cancel only while dirty, shortcuts, and staying in edit mode on error', async () => {
     const hub = makeHub()
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
 
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    // Direct editing: no 编辑 button, no toolbar until the draft changes.
+    expect(wrapper.find('[data-testid="issue-goal-edit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-goal-input"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-goal-save"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-goal-cancel"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     const input = wrapper.get('[data-testid="issue-goal-input"]')
     expect((input.element as HTMLTextAreaElement).value).toBe('旧目标\n第二行')
+    expect(wrapper.find('[data-testid="issue-goal-save"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-goal-cancel"]').exists()).toBe(false)
+
     await input.setValue('新目标\n- 要点')
-    await wrapper.get('[data-testid="issue-goal-save"]').trigger('click')
+    const saveButton = wrapper.get('[data-testid="issue-goal-save"]')
+    const cancelButton = wrapper.get('[data-testid="issue-goal-cancel"]')
+    expect(saveButton.classes()).toContain('icon-btn')
+    expect(cancelButton.classes()).toContain('icon-btn')
+    expect(saveButton.attributes('aria-label')).toBe('保存')
+    expect(saveButton.attributes('title')).toBe('保存')
+    expect(cancelButton.attributes('aria-label')).toBe('取消')
+    expect(cancelButton.attributes('title')).toBe('取消')
+    expect(saveButton.find('svg[data-icon="check"]').exists()).toBe(true)
+    expect(cancelButton.find('svg[data-icon="close"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="issue-goal-section"]').find('[data-testid="issue-goal-actions"]').exists()).toBe(true)
+
+    await saveButton.trigger('click')
     await flushPromises()
     expect(issuePatches(hub).at(-1)?.body).toEqual({ goal: '新目标\n- 要点' })
     expect(wrapper.find('[data-testid="issue-goal-input"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('新目标')
     expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('要点')
 
-    // Cancel restores and sends no request.
+    // Cancel restores and sends no request; buttons hide when the draft is clean again.
     const writesBeforeCancel = hub.writes().length
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
-    await wrapper.get('[data-testid="issue-goal-input"]').setValue('不会保存')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
+    const cancelInput = wrapper.get('[data-testid="issue-goal-input"]')
+    await cancelInput.setValue('不会保存')
+    expect(wrapper.find('[data-testid="issue-goal-cancel"]').exists()).toBe(true)
+    await cancelInput.setValue('新目标\n- 要点')
+    expect(wrapper.find('[data-testid="issue-goal-cancel"]').exists()).toBe(false)
+    await cancelInput.setValue('不会保存')
     await wrapper.get('[data-testid="issue-goal-cancel"]').trigger('click')
     await flushPromises()
     expect(hub.writes().length).toBe(writesBeforeCancel)
     expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('新目标')
 
     // Ctrl+Enter saves; Esc cancels.
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     const shortcutInput = wrapper.get('[data-testid="issue-goal-input"]')
     await shortcutInput.setValue('快捷键保存')
     await shortcutInput.trigger('keydown', { key: 'Enter', ctrlKey: true })
@@ -465,7 +491,7 @@ describe('issue detail page', () => {
     expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('快捷键保存')
 
     const writesBeforeEsc = hub.writes().length
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     await wrapper.get('[data-testid="issue-goal-input"]').setValue('Esc 放弃')
     await wrapper.get('[data-testid="issue-goal-input"]').trigger('keydown', { key: 'Escape' })
     await flushPromises()
@@ -477,30 +503,70 @@ describe('issue detail page', () => {
       failWrite: { method: 'PATCH', pathMatch: '/issues/iss-1', message: 'goal 保存失败' },
     })
     const failed = await mountProjectPage('/projects/proj-1/issues/iss-1', failHub)
-    await failed.wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await failed.wrapper.get('[data-testid="issue-goal"]').trigger('click')
     await failed.wrapper.get('[data-testid="issue-goal-input"]').setValue('失败草稿')
     await failed.wrapper.get('[data-testid="issue-goal-save"]').trigger('click')
     await flushPromises()
     expect(failed.wrapper.get('[data-testid="issue-goal-error"]').text()).toContain('goal 保存失败')
     const failedInput = failed.wrapper.get('[data-testid="issue-goal-input"]')
     expect((failedInput.element as HTMLTextAreaElement).value).toBe('失败草稿')
+    expect(failed.wrapper.find('[data-testid="issue-goal-save"]').exists()).toBe(true)
   })
 
-  it('shows the minimal empty Frame placeholder and edits/saves Frame in place', async () => {
+  it('118 edits empty Frame directly from its placeholder and saves with the icon button', async () => {
     const hub = makeHub({ issues: [detailIssue({ frame: '   ' })] })
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
     expect(wrapper.get('[data-testid="issue-frame-empty"]').text()).toBe('—')
     expect(wrapper.find('[data-testid="issue-frame"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="issue-frame-edit"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="issue-frame-edit"]').exists()).toBe(false)
 
-    await wrapper.get('[data-testid="issue-frame-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-frame-empty"]').trigger('click')
     const input = wrapper.get('[data-testid="issue-frame-input"]')
+    expect(wrapper.find('[data-testid="issue-frame-save"]').exists()).toBe(false)
     await input.setValue('Frame 第一行\n第二行')
+    const save = wrapper.get('[data-testid="issue-frame-save"]')
+    expect(save.attributes('aria-label')).toBe('保存')
+    expect(save.find('svg[data-icon="check"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="issue-frame-cancel"]').find('svg[data-icon="close"]').exists()).toBe(true)
     await input.trigger('keydown', { key: 'Enter', metaKey: true })
     await flushPromises()
     expect(issuePatches(hub).at(-1)?.body).toEqual({ frame: 'Frame 第一行\n第二行' })
     expect(wrapper.find('[data-testid="issue-frame-empty"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="issue-frame"]').text()).toContain('Frame 第一行')
+
+    // Non-empty Frame is also directly editable by clicking its content.
+    await wrapper.get('[data-testid="issue-frame"]').trigger('click')
+    const again = wrapper.get('[data-testid="issue-frame-input"]')
+    expect((again.element as HTMLTextAreaElement).value).toBe('Frame 第一行\n第二行')
+    await again.setValue('改过的 Frame')
+    await wrapper.get('[data-testid="issue-frame-save"]').trigger('click')
+    await flushPromises()
+    expect(issuePatches(hub).at(-1)?.body).toEqual({ frame: '改过的 Frame' })
+    expect(wrapper.get('[data-testid="issue-frame"]').text()).toContain('改过的 Frame')
+  })
+
+  it('118 places the check/cancel icon pair at the bottom-right of the section and keeps the empty Frame copy', async () => {
+    const source = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/IssueDetail.vue'),
+      'utf8',
+    )
+    const css = source.slice(source.indexOf('<style scoped>'))
+    expect(css).toMatch(/\.issue-edit-actions\s*\{[^}]*justify-content:\s*space-between/s)
+    expect(css).toMatch(/\.issue-edit-icons\s*\{[^}]*margin-left:\s*auto/s)
+    expect(css).toMatch(/\.issue-direct-edit\s*\{[^}]*cursor:\s*text/s)
+    const goalPart = source.slice(
+      source.indexOf('data-testid="issue-goal-section"'),
+      source.indexOf('data-testid="issue-frame-section"'),
+    )
+    expect(goalPart).not.toContain('issue-goal-edit')
+    expect(goalPart.indexOf('issue-goal-input')).toBeLessThan(goalPart.indexOf('issue-goal-actions'))
+    expect(goalPart.indexOf('issue-goal-actions')).toBeLessThan(goalPart.indexOf('issue-goal-view'))
+    const framePart = source.slice(
+      source.indexOf('data-testid="issue-frame-section"'),
+      source.indexOf('data-testid="issue-tasks"'),
+    )
+    expect(framePart).not.toContain('issue-frame-edit')
+    expect(framePart).toContain('issue-frame-empty')
   })
 
   it('guards unsaved drafts on route leave, keeps the draft when blocked, and allows after save/cancel', async () => {
@@ -509,7 +575,7 @@ describe('issue detail page', () => {
     const ui = useUiStore()
     const confirm = vi.spyOn(ui, 'confirm').mockResolvedValue({ ok: false })
 
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     await wrapper.get('[data-testid="issue-goal-input"]').setValue('未保存草稿')
     await wrapper.get('[data-testid="project-back"]').trigger('click')
     await flushPromises()
@@ -521,6 +587,7 @@ describe('issue detail page', () => {
     })
     expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues/iss-1')
     expect((wrapper.get('[data-testid="issue-goal-input"]').element as HTMLTextAreaElement).value).toBe('未保存草稿')
+    expect(wrapper.find('[data-testid="issue-goal-save"]').exists()).toBe(true)
     expect(hub.writes().length).toBe(0)
 
     // Saving clears dirty; leaving no longer prompts.
@@ -537,7 +604,7 @@ describe('issue detail page', () => {
     const hub = makeHub()
     const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
     const confirm = vi.spyOn(useUiStore(), 'confirm').mockResolvedValue({ ok: false })
-    await wrapper.get('[data-testid="issue-frame-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-frame-empty"]').trigger('click')
     await wrapper.get('[data-testid="issue-frame-input"]').setValue('未保存 Frame')
     await wrapper.get('[data-testid="issue-frame-cancel"]').trigger('click')
     await wrapper.get('[data-testid="project-back"]').trigger('click')
@@ -606,7 +673,7 @@ describe('issue detail page', () => {
     events.start()
     await flushSse()
 
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     await wrapper.get('[data-testid="issue-goal-input"]').setValue('本地草稿')
 
     const serverIssue = hub.issues['proj-1']!.find((item) => item.id === 'iss-1')!
