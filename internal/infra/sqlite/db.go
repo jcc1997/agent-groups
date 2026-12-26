@@ -212,24 +212,24 @@ func (db *DB) seedPlatformSkills() error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Retire legacy platform-owned builtins on every open. Rows with the same
-	// ids created by a user/agent are left untouched.
-	for _, id := range retiredPlatformSkillIDs {
-		if _, err := tx.Exec(`DELETE FROM skills WHERE id = ? AND created_by_kind = 'platform'`, id); err != nil {
-			return err
-		}
-	}
-
 	var marker string
 	markerErr := tx.QueryRow(`SELECT value FROM meta WHERE key = ?`, platformSkillsSeedKey).Scan(&marker)
 	if markerErr != nil && markerErr != sql.ErrNoRows {
 		return markerErr
 	}
-	var count int
-	if err := tx.QueryRow(`SELECT count(*) FROM skills`).Scan(&count); err != nil {
-		return err
-	}
-	if marker != platformSkillsSeedVersion || count == 0 {
+	// The marker gates the one-time migration entirely: a fresh database has
+	// no marker (so it seeds), an existing pre-prompt-v10 database has no
+	// marker (so it retires legacy platform rows and fills missing new
+	// builtins once), and once the marker matches we never touch skills again
+	// — including when the boss deleted every builtin.
+	if marker != platformSkillsSeedVersion {
+		// Remove legacy platform-owned builtins. Rows with the same ids created
+		// by a user/agent are left untouched.
+		for _, id := range retiredPlatformSkillIDs {
+			if _, err := tx.Exec(`DELETE FROM skills WHERE id = ? AND created_by_kind = 'platform'`, id); err != nil {
+				return err
+			}
+		}
 		now := time.Now().UTC().Format(time.RFC3339)
 		// defaultSelected keeps its meaning as the new-Leader default set,
 		// seeded from agents.DefaultLeaderSkillIDs (3). CoS and Niuma defaults

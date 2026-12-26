@@ -433,6 +433,108 @@ func TestSkillsSeedDoesNotTouchExistingRows(t *testing.T) {
 	}
 }
 
+// TestSkillsSeedMarkerPreventsResurrectionAfterDeletingAll protects the seed
+// marker contract: once recorded, deleting every skill (including all nine
+// builtins) must not resurrect them on reopen; user-created rows stay intact;
+// a legacy database with no marker and count==0 still seeds the nine builtins.
+func TestSkillsSeedMarkerPreventsResurrectionAfterDeletingAll(t *testing.T) {
+	t.Run("all deleted stays empty after reopen", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "hub.db")
+		first, err := Open(path)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		if _, err := first.Exec(`DELETE FROM skills`); err != nil {
+			t.Fatalf("delete all skills: %v", err)
+		}
+		var marker string
+		if err := first.QueryRow(`SELECT value FROM meta WHERE key = ?`, platformSkillsSeedKey).Scan(&marker); err != nil || marker != platformSkillsSeedVersion {
+			t.Fatalf("seed marker after fresh open = %q err=%v, want %q", marker, err, platformSkillsSeedVersion)
+		}
+		_ = first.Close()
+
+		second, err := Open(path)
+		if err != nil {
+			t.Fatalf("reopen: %v", err)
+		}
+		defer func() { _ = second.Close() }()
+		var total int
+		if err := second.QueryRow(`SELECT count(*) FROM skills`).Scan(&total); err != nil {
+			t.Fatalf("count skills: %v", err)
+		}
+		if total != 0 {
+			t.Fatalf("skills after deleting all and reopening = %d, want 0 (marker must block resurrection)", total)
+		}
+	})
+
+	t.Run("user skill preserved with builtins deleted", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "hub.db")
+		first, err := Open(path)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		if _, err := first.Exec(`DELETE FROM skills`); err != nil {
+			t.Fatalf("delete all skills: %v", err)
+		}
+		if _, err := first.Exec(`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
+			VALUES ('user-only', '用户自建', 'user', 'user body', 'leader-a', 'leader', 0, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+			t.Fatalf("insert user skill: %v", err)
+		}
+		_ = first.Close()
+
+		second, err := Open(path)
+		if err != nil {
+			t.Fatalf("reopen: %v", err)
+		}
+		defer func() { _ = second.Close() }()
+		var total, platform int
+		if err := second.QueryRow(`SELECT count(*) FROM skills`).Scan(&total); err != nil {
+			t.Fatalf("count skills: %v", err)
+		}
+		if err := second.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&platform); err != nil {
+			t.Fatalf("count platform skills: %v", err)
+		}
+		if total != 1 || platform != 0 {
+			t.Fatalf("after reopen total=%d platform=%d, want 1/0 (user skill only)", total, platform)
+		}
+		var kind string
+		if err := second.QueryRow(`SELECT created_by_kind FROM skills WHERE id = 'user-only'`).Scan(&kind); err != nil || kind != "leader" {
+			t.Fatalf("user skill user-only = kind:%q err=%v, want leader", kind, err)
+		}
+	})
+
+	t.Run("legacy no-marker empty table still seeds", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "hub.db")
+		first, err := Open(path)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		if _, err := first.Exec(`DELETE FROM skills`); err != nil {
+			t.Fatalf("delete all skills: %v", err)
+		}
+		if _, err := first.Exec(`DELETE FROM meta WHERE key = ?`, platformSkillsSeedKey); err != nil {
+			t.Fatalf("clear seed marker: %v", err)
+		}
+		_ = first.Close()
+
+		second, err := Open(path)
+		if err != nil {
+			t.Fatalf("reopen legacy empty: %v", err)
+		}
+		defer func() { _ = second.Close() }()
+		var total, platform int
+		if err := second.QueryRow(`SELECT count(*) FROM skills`).Scan(&total); err != nil {
+			t.Fatalf("count skills: %v", err)
+		}
+		if err := second.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&platform); err != nil {
+			t.Fatalf("count platform skills: %v", err)
+		}
+		if total != 9 || platform != 9 {
+			t.Fatalf("legacy no-marker empty table after reopen total=%d platform=%d, want 9/9", total, platform)
+		}
+	})
+}
+
 // TestSkillsSeedUpgradesLegacyPlatformRows simulates a pre-prompt-v10 database:
 // the legacy platform-owned rows are retired, user-created rows are kept, the
 // nine new builtins are seeded once, and old rows never resurrect on reopen.
