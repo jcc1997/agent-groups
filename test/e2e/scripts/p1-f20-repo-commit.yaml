@@ -1,0 +1,59 @@
+# p1-f20-repo-commit.yaml —— PRD 7.3 P1 F20：Niuma 提交代码。
+#
+# 测试通过真实 API/MCP 预置 repo 项目、Leader 小周（fake 剧本）、issue，
+# 以及由真实 claude 适配器驱动的 Niuma 阿牛（测试生成的 claude 替身 CLI 在
+# Niuma 自己的节点 workspace 里用真实 git 拉代码、改、提交、推回仓库）。
+# Boss 在 Leader 房间发消息让派 task；小周照做：建 task、指派给阿牛并在办公室
+# @阿牛。阿牛醒来后干活并交回 Handback（附提交）。CoS 只负责吸收首次设置
+# 和 Boss 房间消息的通知，不参与本流程。
+# 写法见 README.md。
+
+CoS:
+  # 第 1 段：首次设置完成 kickoff，吸收，不主动发言。
+  - - wait: 100ms
+    - no_reply: { reason: 本用例由 Boss 在 Leader 房间说话，CoS 先不发言 }
+
+  # 第 2 段：Boss 在 Leader 房间发消息，CoS 收到通知，本用例不接话。
+  - - wait: 100ms
+    - no_reply: { reason: Boss 在 Leader 房间派 task，交给小周处理 }
+
+小周:
+  # 第 1 段：准备阶段 Boss 建 issue 带来的 work.changed 通知，不回复。
+  - - wait: 100ms
+    - no_reply: { reason: 准备阶段的 issue 通知，不需要回复 }
+
+  # 第 2 段：Boss 在 Leader 房间让把 repo 项目的 task 派给阿牛。
+  # 建 task 并指派给阿牛（自动 in_progress），在办公室 @阿牛 并给出 taskId 和链接。
+  - - wait: 300ms
+    - project_list: {}
+      save: 项目列表
+    - issue_list: { projectId: $项目列表.projects.0.id }
+      save: 议题列表
+    - worker_list: {}
+      save: 工人列表
+    - task_create:
+        issueId: $议题列表.issues.0.id
+        title: 欢迎页文案
+        completionCriteria: README.md 里多了一句欢迎语，并且已经用 Niuma 自己的名字提交到仓库。
+        brief: |-
+          # Brief：欢迎页文案
+
+          ## 要什么结果
+          - 在仓库 README.md 里加一行欢迎语并提交。
+
+          ## 只改哪里
+          - README.md。
+
+          ## 交回什么
+          - 按 Handback 交回：写明提交的 SHA 和作者。
+        ownerAgentId: $工人列表.workers.0.agent.id
+      save: 任务
+    - room_say:
+        roomId: $工人列表.workers.0.roomId
+        mentions: [$工人列表.workers.0.agent.id]
+        messages:
+          - kind: text
+            content:
+              - "@阿牛 做这个 task「欢迎页文案」，taskId: $任务.id。Brief 在任务里，做完交回 Handback。"
+              - type: link
+                url: "/projects/$项目列表.projects.0.id/issues/$议题列表.issues.0.id#task-$任务.number"
