@@ -15,6 +15,7 @@ import { fixedLayerText } from '../../lib/personaTemplates'
 import { useAgentsStore } from '../../stores/agents'
 import { useMetaStore } from '../../stores/meta'
 import { useCoSStore } from '../../stores/cos'
+import { useCosChatStore } from '../../stores/cosChat'
 import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
@@ -288,8 +289,9 @@ async function attemptStart(): Promise<void> {
 }
 
 function enterBossRoom(): void {
+  useCosChatStore().setOpen(true)
   props.onClose()
-  props.onNavigate('/cos')
+  props.onNavigate('/rooms')
 }
 
 onMounted(async () => {

@@ -582,6 +582,39 @@ describe('CoS 默认 5 个 skill', () => {
     ])
     wrapper.unmount()
   })
+
+  it('CoSCreateDialog enters the boss room via /rooms and opens CoS Chat', async () => {
+    const { useCosChatStore } = await import('../../src/stores/cosChat')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    mocks.getMeta.mockResolvedValue(metaFixture(PROMPT_DEFAULTS))
+    mocks.listAgents.mockResolvedValue([])
+    mocks.listSkills.mockResolvedValue(COS_SKILLS)
+    mocks.getCoS.mockResolvedValue(cosFixture())
+    mocks.createCoS.mockResolvedValue({ agent: cosFixture().agent, token: 'tok', roomId: 'room-boss' })
+    mocks.startAgent.mockResolvedValue(cosFixture().agent)
+    const onClose = vi.fn()
+    const onNavigate = vi.fn()
+    const wrapper = mount(CoSCreateDialog, {
+      props: { onClose, onNavigate },
+      global: { plugins: [pinia] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await flushPromises()
+    const enter = wrapper.get('[data-testid="cos-create-enter"]')
+    const chat = useCosChatStore(pinia)
+    chat.setOpen(false)
+    await enter.trigger('click')
+    expect(onClose).toHaveBeenCalled()
+    expect(onNavigate).toHaveBeenCalledWith('/rooms')
+    expect(chat.open).toBe(true)
+    wrapper.unmount()
+  })
 })
 
 describe('Settings 通知节', () => {
