@@ -611,4 +611,33 @@ describe('desktop project issue list URL filters', () => {
       '重连后更新',
     )
   })
+
+  it('reloads cached project detail when returning after issue updates happened on another route', async () => {
+    const hub = createProjectHub({
+      projects: [PROJECT],
+      issues: { 'proj-1': [] },
+      agents: AGENTS,
+    })
+    const first = await mountProjectPage('/projects/proj-1/issues', hub)
+    expect(rowIds(first.wrapper)).toEqual([])
+    first.wrapper.unmount()
+
+    // CoS creates the issues while the Boss is on another route (no project
+    // workspace mounted): only the global SSE activity marker arrives.
+    hub.issues['proj-1']!.push(
+      listIssue('iss-new-1', 'draft', { number: 1, title: '断网也能记账' }),
+      listIssue('iss-new-2', 'draft', { number: 2, title: '同步不重复' }),
+    )
+    useProjectsStore().applyIssueActivity(
+      { projectId: 'proj-1', issueId: 'iss-new-1', action: 'create' },
+      'issue',
+    )
+
+    const second = await mountProjectPage('/projects/proj-1/issues', hub)
+    await flushSse()
+    expect(rowIds(second.wrapper)).toEqual(['iss-new-1', 'iss-new-2'])
+    expect(second.wrapper.findAll('[data-testid="issue-row-title"]').map((node) => node.text())).toEqual(
+      ['断网也能记账', '同步不重复'],
+    )
+  })
 })
