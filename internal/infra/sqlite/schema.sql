@@ -113,6 +113,8 @@ CREATE TABLE messages (
   author_id      TEXT NOT NULL,
   author_kind    TEXT NOT NULL,                 -- boss|leader|niuma|cos|system
   boss_authored  INTEGER NOT NULL DEFAULT 0,    -- 1 = Boss spoke as CoS (visible to Boss/CoS only)
+  view_id        TEXT NOT NULL DEFAULT '',      -- Boss 页面窗口 id（内部，不序列化）
+  view_url       TEXT NOT NULL DEFAULT '',      -- Boss 发消息时所在 Hub 页面 URL（仅 Boss/CoS 可见）
   content        TEXT NOT NULL DEFAULT '[]',    -- JSON 数组：文字字符串或卡片对象（image/link/request/decision）
   kind           TEXT NOT NULL DEFAULT 'text',  -- text|notice|approval_request|acceptance|decision
   data           TEXT NOT NULL DEFAULT '{}',    -- JSON：卡片载荷（审批/裁决/验收证据）

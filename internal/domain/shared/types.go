@@ -779,14 +779,20 @@ type Message struct {
 	AuthorKind   string `json:"authorKind"`
 	// BossAuthored marks a message spoken by Boss through the CoS identity.
 	// Visible to Boss and CoS only; stripped from Leader/Niuma views.
-	BossAuthored bool            `json:"bossAuthored,omitempty"`
-	Content      Content         `json:"content"`
-	Kind         string          `json:"kind"`
-	Data         json.RawMessage `json:"data,omitempty"`
-	Mentions     json.RawMessage `json:"mentions,omitempty"`
-	Reference    string          `json:"reference,omitempty"`
-	ClientMsgID  string          `json:"clientMsgId,omitempty"`
-	CreatedAt    string          `json:"createdAt"`
+	BossAuthored bool `json:"bossAuthored,omitempty"`
+	// ViewID is the Boss page window id that sent the message. Internal only:
+	// persisted for RecordSpoken integration, never serialized to any client.
+	ViewID string `json:"-"`
+	// ViewURL is the Hub page Boss was viewing when the message was sent.
+	// Visible to Boss and CoS only; stripped from Leader/Niuma views.
+	ViewURL     string          `json:"viewUrl,omitempty"`
+	Content     Content         `json:"content"`
+	Kind        string          `json:"kind"`
+	Data        json.RawMessage `json:"data,omitempty"`
+	Mentions    json.RawMessage `json:"mentions,omitempty"`
+	Reference   string          `json:"reference,omitempty"`
+	ClientMsgID string          `json:"clientMsgId,omitempty"`
+	CreatedAt   string          `json:"createdAt"`
 	// Card is the read-only derived card projection (CR-004). Never persisted.
 	Card *Card `json:"card,omitempty"`
 	// Requests is the derived state of each request part in Content order.
@@ -935,6 +941,9 @@ type Node struct {
 	RevokedAt    string          `json:"revokedAt,omitempty"`
 	// Status is a read projection: online|recently_lost|offline|revoked.
 	Status string `json:"status,omitempty"`
+	// Local marks the node auto-registered by this Hub (additive projection;
+	// false is omitted).
+	Local bool `json:"local,omitempty"`
 	// Compatibility projection (hub build ↔ node build, see internal/version):
 	// Compatible is false when the node's reported build is outside this hub's
 	// declared node range (and is not the hub's own build); such nodes still
@@ -1501,6 +1510,9 @@ type BossMessageInput struct {
 	ClientRequestID string          `json:"clientRequestId,omitempty"`
 	// Mentions are agent ids to force-recall into this room (must be members).
 	Mentions []string `json:"mentions,omitempty"`
+	// ViewID/ViewURL are the Boss page context when Boss sends the message.
+	ViewID  string `json:"viewId,omitempty"`
+	ViewURL string `json:"viewUrl,omitempty"`
 }
 
 // DecisionData is the payload of a boss decision message (D3 §2.5).

@@ -50,8 +50,9 @@ export const useCoSStore = defineStore('cos', () => {
   const currentRoom = computed(() => info.value?.currentRoom)
   const unreadCount = computed(() => info.value?.unreadCount ?? 0)
 
-  async function load(force = false): Promise<CoSInfo | null> {
-    if (loaded.value && !force && info.value) return info.value
+  let activeLoad: Promise<CoSInfo | null> | null = null
+
+  async function runLoad(): Promise<CoSInfo | null> {
     loading.value = true
     error.value = ''
     try {
@@ -68,6 +69,16 @@ export const useCoSStore = defineStore('cos', () => {
     } finally {
       loading.value = false
     }
+  }
+
+  async function load(force = false): Promise<CoSInfo | null> {
+    if (loaded.value && !force && info.value) return info.value
+    if (activeLoad) return activeLoad
+    const pending = runLoad().finally(() => {
+      if (activeLoad === pending) activeLoad = null
+    })
+    activeLoad = pending
+    return pending
   }
 
   async function create(input: CreateCoSInput): Promise<{ result?: CreateCoSResult; error?: string }> {
@@ -129,7 +140,8 @@ export const useCoSStore = defineStore('cos', () => {
     if (!id.value) return { error: '尚未创建 CoS。' }
     restarting.value = true
     try {
-      await apiRestartAgent(id.value)
+      const updated = await apiRestartAgent(id.value)
+      if (updated) applyAgentPatch(updated)
       await load(true)
       return {}
     } catch (cause) {

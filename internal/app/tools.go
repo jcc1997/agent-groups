@@ -113,6 +113,7 @@ func init() {
 		"required":["acceptanceId","reason"],
 		"additionalProperties":false}`, toolAcceptanceSupersede)
 	registerWorkTools()
+	registerPageRouterTools()
 	registerBoardTools()
 	registerKnowledgeTools()
 	registerMeetingTools()

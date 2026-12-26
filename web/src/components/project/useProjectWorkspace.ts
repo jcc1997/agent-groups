@@ -165,7 +165,14 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   }
 
   const projectLoading = computed(() => Boolean(activeProjectId.value && projectsStore.detailLoading[activeProjectId.value]))
-  const projectError = computed(() => (activeProjectId.value ? projectsStore.detailError[activeProjectId.value] ?? '' : ''))
+  const projectNotFound = computed(() =>
+    Boolean(activeProjectId.value && projectsStore.detailNotFound[activeProjectId.value]),
+  )
+  const projectError = computed(() => {
+    const id = activeProjectId.value
+    if (!id || projectsStore.detailNotFound[id]) return ''
+    return projectsStore.detailError[id] ?? ''
+  })
 
   const issueDetail = computed(() => (issueId.value ? projectsStore.issueDetails[issueId.value] : undefined))
   const selectedIssue = computed<Issue | undefined>(() => {
@@ -177,7 +184,14 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   })
   const issueTasks = computed<Task[]>(() => issueDetail.value?.tasks ?? [])
   const issueLoading = computed(() => Boolean(issueId.value && projectsStore.issueLoading[issueId.value]))
-  const issueError = computed(() => (issueId.value ? projectsStore.issueError[issueId.value] ?? '' : ''))
+  const issueNotFound = computed(() =>
+    Boolean(issueId.value && projectsStore.issueNotFound[issueId.value]),
+  )
+  const issueError = computed(() => {
+    const id = issueId.value
+    if (!id || projectsStore.issueNotFound[id]) return ''
+    return projectsStore.issueError[id] ?? ''
+  })
   const issueChanges = computed<IssueChange[]>(() =>
     issueId.value ? projectsStore.issueChanges[issueId.value] ?? [] : [],
   )
@@ -1004,6 +1018,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     updateIssueFilter,
     clearIssueFilters,
     projectLoading,
+    projectNotFound,
     projectError,
     loadProjects,
     prefetchProjects,
@@ -1036,6 +1051,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     selectedIssue,
     issueTasks,
     issueLoading,
+    issueNotFound,
     issueError,
     issueActionBusy,
     issueActionError,

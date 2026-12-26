@@ -9,6 +9,7 @@ import {
   type PlaybookSectionSlug,
 } from '../../lib/playbook'
 import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
+import { scrollElementIntoView } from '../../lib/hashScroll'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
@@ -64,9 +65,7 @@ function scrollToSlug(slug: string, behavior: ScrollBehavior = 'smooth'): boolea
   if (!root) return false
   const target = root.querySelector<HTMLElement>(`#${slug}`)
   if (!target) return false
-  if (typeof target.scrollIntoView === 'function') {
-    target.scrollIntoView({ behavior, block: 'start' })
-  }
+  scrollElementIntoView(target, { behavior, block: 'start' })
   const main = root.closest('.main') as HTMLElement | null
   if (main) {
     const top = target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop - 16

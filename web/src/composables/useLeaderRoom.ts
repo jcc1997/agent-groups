@@ -925,7 +925,9 @@ export function useBossRoom() {
     if (roomId) await rooms.loadAfter(roomId)
   }
 
-  async function load(loadOptions: { force?: boolean } = {}): Promise<void> {
+  let activeLoad: Promise<void> | null = null
+
+  async function runLoad(loadOptions: { force?: boolean } = {}): Promise<void> {
     loading.value = true
     error.value = ''
     try {
@@ -962,6 +964,19 @@ export function useBossRoom() {
     } finally {
       loading.value = false
     }
+  }
+
+  /**
+   * Coalesce concurrent load() calls (mount + cos id resolution / resync)
+   * so one boss room open never fires duplicate room/message requests.
+   */
+  function load(loadOptions: { force?: boolean } = {}): Promise<void> {
+    if (activeLoad) return activeLoad
+    const pending = runLoad(loadOptions).finally(() => {
+      if (activeLoad === pending) activeLoad = null
+    })
+    activeLoad = pending
+    return pending
   }
 
   async function reload(): Promise<void> {
@@ -1021,7 +1036,10 @@ export function useBossRoom() {
     return [...ids]
   }
 
-  async function send(payload: ComposerPayload): Promise<string | null> {
+  async function send(
+    payload: ComposerPayload,
+    context: { viewId?: string; viewUrl?: string } = {},
+  ): Promise<string | null> {
     const rid = bossRoomId.value
     if (!rid) return '老板房尚未准备好，稍后再试。'
     if (
@@ -1046,6 +1064,8 @@ export function useBossRoom() {
       mentions: mentions.length ? mentions : undefined,
       images: images.length ? images : undefined,
       reference: payload.reference,
+      ...(context.viewId ? { viewId: context.viewId } : {}),
+      ...(context.viewUrl ? { viewUrl: context.viewUrl } : {}),
     })
     // After sendText, a failure is already an optimistic failed message in the
     // conversation (with reason + retry/delete). Return null so the composer

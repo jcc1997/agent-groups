@@ -372,6 +372,8 @@ export function normalizeMessage(payload: unknown): Message {
   const requests = normalizeRequestStates(pick(record, 'requests'))
   const decisions = normalizeDecisionStates(pick(record, 'decisions'))
   const bossAuthored = pickBool(record, 'bossAuthored', 'boss_authored')
+  const viewId = pickString(record, 'viewId', 'view_id') ?? pickString(data, 'viewId', 'view_id')
+  const viewUrl = pickString(record, 'viewUrl', 'view_url') ?? pickString(data, 'viewUrl', 'view_url')
   return {
     id: pickString(record, 'id', 'messageId', 'message_id', 'msgId', 'msg_id') ?? '',
     seq: pickNumber(record, 'seq', 'sequence', 'order') ?? 0,
@@ -386,6 +388,8 @@ export function normalizeMessage(payload: unknown): Message {
     ...(requests.length ? { requests } : {}),
     ...(decisions.length ? { decisions } : {}),
     ...(bossAuthored !== undefined ? { bossAuthored } : {}),
+    ...(viewId ? { viewId } : {}),
+    ...(viewUrl ? { viewUrl } : {}),
     card: normalizeCardPayload(pick(record, 'card')),
     mentions: normalizeMentions(pick(record, 'mentions')),
     ts: pickString(record, 'ts', 'createdAt', 'created_at', 'time', 'at', 'sentAt', 'sent_at'),
@@ -513,6 +517,8 @@ export async function sendMessage(roomId: string, input: SendMessageInput): Prom
     mentions: input.mentions,
     threadRootId: input.threadRootId,
     clientRequestId: input.clientRequestId,
+    viewId: input.viewId,
+    viewUrl: input.viewUrl,
   })
   const data = await api.post<unknown>(`/rooms/${encodeURIComponent(roomId)}/messages`, {
     body,

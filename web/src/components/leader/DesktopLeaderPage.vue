@@ -26,6 +26,8 @@ import { roomMemberId, roomMemberIds, roomMemberRole } from '../../api/rooms'
 import type { Room } from '../../api/types'
 import { roomListKind, type RoomListRow } from '../../lib/roomList'
 import { hashTargetId, routePath } from '../../router'
+import { usePageSettled } from '../../lib/pageSettled'
+import { scrollElementIntoView } from '../../lib/hashScroll'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
 import { useMeetingsStore } from '../../stores/meetings'
@@ -395,6 +397,27 @@ const threadFullscreen = computed(
 )
 const threadRootCard = computed(() => threadRoot.value?.card)
 
+/* -------------------------- page settled (T5) --------------------------- */
+
+usePageSettled(() => {
+  const routeName = props.route.name
+  if (routeName === 'leaders') return pageLoaded.value ? 'ok' : 'pending'
+  if (routeName === 'leader-config') {
+    if (!pageLoaded.value) return 'pending'
+    // Missing leader → not_found. Existing leader: LeaderConfig owns settle
+    // (it fetches GET /agents/{id} itself) and reports for this same route.
+    return leader.value ? null : 'not_found'
+  }
+  if (routeName === 'leader') {
+    if (!pageLoaded.value) return 'pending'
+    if (!leader.value) return 'not_found'
+    if (!currentRoomId.value) return roomLoading.value ? 'pending' : 'not_found'
+    if (roomLoading.value || messagesLoading.value) return 'pending'
+    return roomInitialised.value ? 'ok' : 'pending'
+  }
+  return 'ok'
+})
+
 // Chat scrolling: open on the newest message, follow only from the bottom,
 // hint otherwise, and pull one earlier page near the top.
 const roomBodyRef = ref<HTMLElement | null>(null)
@@ -460,7 +483,7 @@ async function focusMessage(id: string): Promise<void> {
     (root.querySelector(`#msg-${safeId.replace(/^#/, '')}`) as HTMLElement | null)
   if (!target) return
   if (typeof target.scrollIntoView === 'function') {
-    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    scrollElementIntoView(target, { behavior: 'smooth', block: 'center' })
   } else {
     root.scrollTop = Math.max(0, target.offsetTop - root.clientHeight / 2)
   }

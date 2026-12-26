@@ -531,10 +531,10 @@ func (c *conn) InsertMessage(ctx context.Context, m shared.Message) error {
 		bossAuthored = 1
 	}
 	_, err = c.exec(ctx,
-		`INSERT INTO messages (id, room_id, thread_root_id, seq, author_id, author_kind, boss_authored, content, kind, data, mentions, reference, client_msg_id, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, m.RoomID, nullable(m.ThreadRootID), m.Seq, m.AuthorID, m.AuthorKind, bossAuthored, string(content), m.Kind,
-		jsonOrEmpty(m.Data), jsonOrEmpty(m.Mentions), nullable(m.Reference), nullable(m.ClientMsgID), m.CreatedAt)
+		`INSERT INTO messages (id, room_id, thread_root_id, seq, author_id, author_kind, boss_authored, view_id, view_url, content, kind, data, mentions, reference, client_msg_id, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.RoomID, nullable(m.ThreadRootID), m.Seq, m.AuthorID, m.AuthorKind, bossAuthored, m.ViewID, m.ViewURL,
+		string(content), m.Kind, jsonOrEmpty(m.Data), jsonOrEmpty(m.Mentions), nullable(m.Reference), nullable(m.ClientMsgID), m.CreatedAt)
 	return err
 }
 

@@ -15,6 +15,8 @@ import {
   isSafeBoardImageUrl,
 } from '../../lib/projectDocs'
 import { useChatQuoteStore } from '../../stores/chatQuotes'
+import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
+import { scrollElementIntoView } from '../../lib/hashScroll'
 import { useUiStore } from '../../stores/ui'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import LinkCard from '../ui/LinkCard.vue'
@@ -122,6 +124,8 @@ const dropTarget = ref<{ id: string; position: 'before' | 'after' } | null>(null
 const draftDirty = computed(
   () => Boolean(editingId.value) && draft.value !== editOriginalContent.value,
 )
+// Board edit drafts join the shared unsaved-changes registry/route guard.
+useUnsavedChanges(draftDirty)
 
 const KNOWN_TYPES = new Set(['markdown', 'mermaid', 'image', 'link'])
 
@@ -705,7 +709,7 @@ function scrollToNode(id: string): boolean {
   setFlash(id)
   void nextTick(() => {
     const target = findNodeElement(id)
-    target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    if (target) scrollElementIntoView(target, { behavior: 'smooth', block: 'start' })
   })
   return true
 }
@@ -723,7 +727,7 @@ function applyHash(raw: string): void {
     const target = findNodeElement(id)
     if (!target) return
     setFlash(id)
-    target.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    scrollElementIntoView(target, { behavior: 'smooth', block: 'start' })
   })
 }
 

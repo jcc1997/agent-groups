@@ -303,6 +303,10 @@ export interface Message {
   decisions?: DecisionState[]
   /** True when this CoS-authored message was actually said by the Boss (T6; Boss view only). */
   bossAuthored?: boolean
+  /** Page-context identity recorded when the Boss sent this message (issue 7). */
+  viewId?: string
+  /** Hub-internal URL the Boss was viewing when this message was sent (issue 7). */
+  viewUrl?: string
   /** Agent ids mentioned by this message (`@cos` etc.). */
   mentions?: string[]
   ts?: string
@@ -550,6 +554,9 @@ export interface SendMessageInput {
   mentions?: string[]
   threadRootId?: string
   clientRequestId?: string
+  /** Additive Boss page-context fields (omitted when the Boss cancelled context). */
+  viewId?: string
+  viewUrl?: string
 }
 
 export interface SseEvent {

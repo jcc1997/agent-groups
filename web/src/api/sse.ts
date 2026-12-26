@@ -17,6 +17,8 @@ export type SseState = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'offlin
 
 export interface SseConnectionOptions {
   path?: string
+  /** Per-page-instance memory id sent as ?viewId on initial and every reconnect. */
+  viewId?: string
   onEvent: (event: SseEvent) => void
   onState: (state: SseState, attempt: number) => void
 }
@@ -32,6 +34,7 @@ const STABLE_CONNECTION_MS = 10_000
 
 export class SseConnection {
   private readonly path: string
+  private readonly viewId?: string
   private readonly onEvent: SseConnectionOptions['onEvent']
   private readonly onState: SseConnectionOptions['onState']
 
@@ -47,6 +50,7 @@ export class SseConnection {
 
   constructor(options: SseConnectionOptions) {
     this.path = options.path ?? '/api/v1/events'
+    this.viewId = options.viewId
     this.onEvent = options.onEvent
     this.onState = options.onState
   }
@@ -127,6 +131,7 @@ export class SseConnection {
     // SSE clients that cannot set headers. Send both, plus the header.
     const params = new URLSearchParams()
     params.set('after', this.lastEventId ?? '0')
+    if (this.viewId) params.set('viewId', this.viewId)
     if (authToken.value) params.set('token', authToken.value)
     const query = `?${params.toString()}`
 
@@ -236,7 +241,9 @@ export class SseConnection {
     const type = pickString(payload, 'type') ?? eventName ?? 'message'
     this.deliveredEvent = true
     this.onEvent({
-      id: id ?? this.lastEventId,
+      // No-id directed frames (ui.navigate) must not borrow/advance the cursor:
+      // keep their event id undefined so Last-Event-ID stays untouched.
+      id,
       type,
       ts: pickString(payload, 'ts', 'time', 'createdAt', 'created_at'),
       data: Object.keys(nested).length ? nested : payload,

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"agent-groups/internal/app"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/events"
 )
@@ -15,10 +16,36 @@ import (
 // handleEvents streams the global event stream (D3 §3.3) with Last-Event-ID
 // replay and a 15s heartbeat.
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	// A page window may register this SSE connection by optional ?viewId=.
+	// Invalid ids fail as BAD_ARG before any SSE headers/stream are written;
+	// connections without viewId keep the legacy broadcast-only behavior.
+	viewID := ""
+	if vals, ok := r.URL.Query()["viewId"]; ok {
+		if len(vals) != 1 {
+			writeError(w, shared.BadArg("viewId must be provided once"))
+			return
+		}
+		viewID = vals[0]
+		if verr := app.ValidatePageViewID(viewID); verr != nil {
+			writeError(w, verr)
+			return
+		}
+	}
+
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, shared.InternalErr("streaming is not supported by this connection"))
 		return
+	}
+	var viewConn *app.PageViewConnection
+	if viewID != "" {
+		conn, verr := s.app.RegisterPageView(viewID)
+		if verr != nil {
+			writeError(w, verr)
+			return
+		}
+		viewConn = conn
+		defer s.app.UnregisterPageView(viewConn)
 	}
 	after := int64(0)
 	hasCursor := false
@@ -34,13 +61,37 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h := w.Header()
-	h.Set("Content-Type", "text/event-stream")
-	h.Set("Cache-Control", "no-cache")
-	h.Set("Connection", "keep-alive")
-	h.Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	// Every write on a registered view connection goes through WriteFrame so
+	// a replaced/closed connection can never start writing after close()
+	// returns (and close waits for an in-flight frame to finish).
+	writeFrame := func(write func() error) bool {
+		if viewConn != nil {
+			active, err := viewConn.WriteFrame(func() error {
+				if werr := write(); werr != nil {
+					return werr
+				}
+				flusher.Flush()
+				return nil
+			})
+			return active && err == nil
+		}
+		if err := write(); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	if !writeFrame(func() error {
+		h := w.Header()
+		h.Set("Content-Type", "text/event-stream")
+		h.Set("Cache-Control", "no-cache")
+		h.Set("Connection", "keep-alive")
+		h.Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		return nil
+	}) {
+		return
+	}
 
 	bus := s.app.Bus()
 	lastID, oldestID := bus.LastID(), bus.OldestID()
@@ -55,8 +106,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if after > 0 && lastID > 0 && (after > lastID || after+1 < oldestID) {
 		// Ring no longer covers the client position: ask it to resync via REST
 		// before falling back to the retained tail (D3 §3.3 / H6).
-		_ = writeSSEResync(w, after, oldestID, lastID)
-		flusher.Flush()
+		if !writeFrame(func() error { return writeSSEResync(w, after, oldestID, lastID) }) {
+			return
+		}
 	}
 	replay, ch, cancel := bus.Subscribe(after, 128)
 	s.app.SSEConnected()
@@ -68,33 +120,103 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		if !s.app.BossEventVisible(ev.Type, ev.Data) {
 			continue
 		}
-		if err := writeSSE(w, ev); err != nil {
+		if !writeFrame(func() error { return writeSSE(w, ev) }) {
 			return
 		}
 	}
-	flusher.Flush()
 
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	var (
+		cmdCh    <-chan app.PageViewCommand
+		viewDone <-chan struct{}
+	)
+	if viewConn != nil {
+		cmdCh = viewConn.Commands()
+		viewDone = viewConn.Done()
+	}
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-viewDone:
 			return
 		case ev := <-ch:
 			if !s.app.BossEventVisible(ev.Type, ev.Data) {
 				continue
 			}
-			if err := writeSSE(w, ev); err != nil {
+			if !writeFrame(func() error { return writeSSE(w, ev) }) {
 				return
 			}
-			flusher.Flush()
+		case cmd := <-cmdCh:
+			// A replaced/closed connection must not receive a queued frame.
+			// WriteFrame re-checks closed atomically with the write, covering a
+			// command dequeued just before replacement.
+			select {
+			case <-viewDone:
+				return
+			default:
+			}
+			if !writeFrame(func() error { return writeSSEUINavigate(w, cmd) }) {
+				return
+			}
 		case <-ticker.C:
-			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
+			if !writeFrame(func() error {
+				_, err := io.WriteString(w, ": ping\n\n")
+				return err
+			}) {
 				return
 			}
-			flusher.Flush()
 		}
 	}
+}
+
+// writeSSEUINavigate writes one directed page command frame. It deliberately
+// has no id: line so the client's Last-Event-ID cursor is untouched and the
+// command is never replayed/broadcast like bus events.
+func writeSSEUINavigate(w io.Writer, cmd app.PageViewCommand) error {
+	payload := struct {
+		Type string `json:"type"`
+		Data struct {
+			CommandID string `json:"commandId"`
+			Action    string `json:"action"`
+			To        string `json:"to"`
+		} `json:"data"`
+	}{Type: "ui.navigate"}
+	payload.Data.CommandID = cmd.CommandID
+	payload.Data.Action = cmd.Action
+	payload.Data.To = cmd.To
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "event: message\ndata: %s\n\n", raw)
+	return err
+}
+
+// handlePageCommandResult accepts one Boss-page command result POST:
+// body {viewId, status, url}. Unknown/timed-out/duplicate/wrong-window
+// callbacks are ignored with 200 {accepted:false}; invalid fields are BAD_ARG.
+func (s *Server) handlePageCommandResult(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ViewID *string `json:"viewId"`
+		Status *string `json:"status"`
+		URL    *string `json:"url"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	if in.ViewID == nil || in.Status == nil || in.URL == nil {
+		writeError(w, shared.BadArg("viewId, status and url are required"))
+		return
+	}
+	accepted, verr := s.app.SubmitPageResult(r.PathValue("commandId"), *in.ViewID, *in.Status, *in.URL)
+	if verr != nil {
+		writeError(w, verr)
+		return
+	}
+	writeOK(w, map[string]any{"accepted": accepted})
 }
 
 // writeSSEResync emits a synthetic system.notice (no id, so the client's
