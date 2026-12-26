@@ -1,6 +1,6 @@
 import { api } from './client'
 import { asRecord, asNumber, asString, listOf, omitEmpty, pick, pickBool, pickString, pickNumber } from './normalize'
-import type { Project, ProjectPatch, ProjectPlaybook, Issue, Task } from './types'
+import type { Project, ProjectPatch, ProjectPlaybook, Issue, IssuePendingRequest, Task } from './types'
 
 export function normalizeProject(payload: unknown): Project {
   const record = asRecord(payload)
@@ -41,6 +41,27 @@ export function normalizeProjectPlaybook(
   }
 }
 
+/** Only an object projection counts as a pending request (arrays/null ignored). */
+export function normalizeIssuePendingRequest(raw: unknown): IssuePendingRequest | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  const result: IssuePendingRequest = { ...record }
+  const assign = (key: keyof IssuePendingRequest, ...aliases: string[]): void => {
+    const value = pickString(record, ...aliases)
+    if (value !== undefined) result[key] = value
+    else if (key in result && typeof result[key] !== 'string') delete result[key]
+  }
+  assign('messageId', 'messageId', 'message_id')
+  assign('roomId', 'roomId', 'room_id')
+  assign('authorId', 'authorId', 'author_id')
+  assign('authorName', 'authorName', 'author_name')
+  assign('kind', 'kind')
+  assign('body', 'body', 'text')
+  assign('createdAt', 'createdAt', 'created_at')
+  assign('url', 'url')
+  return result
+}
+
 export function normalizeIssue(payload: unknown): Issue {
   const record = asRecord(payload)
   const ownerAgentId = pickString(record, 'ownerAgentId', 'owner_agent_id', 'leaderId', 'leader_id')
@@ -60,14 +81,19 @@ export function normalizeIssue(payload: unknown): Issue {
   // inFlight is derived from explicitly marked in_progress work only;
   // ownerRunning is informational and never makes an issue in flight.
   const inFlight = pickBool(record, 'inFlight', 'in_flight') ?? inFlightTaskCount > 0
-  const pendingRequest = pick(record, 'pendingRequest', 'pending_request')
+  const pendingRequest = normalizeIssuePendingRequest(pick(record, 'pendingRequest', 'pending_request'))
   return {
     id: pickString(record, 'id', 'issueId', 'issue_id') ?? '',
     projectId: pickString(record, 'projectId', 'project_id') ?? '',
+    number: pickNumber(record, 'number', 'issueNumber', 'issue_number') ?? 0,
     title: pickString(record, 'title', 'name') ?? '未命名 issue',
     goal: pickString(record, 'goal', 'summary') ?? '',
+    frame: pickString(record, 'frame') ?? '',
     acceptance: pickString(record, 'acceptance', 'acceptanceCriteria', 'acceptance_criteria') ?? '',
     constraints: pickString(record, 'constraints', 'constraint') ?? '',
+    priority: (pickString(record, 'priority') ?? '').toLowerCase(),
+    track: pickString(record, 'track'),
+    waitingOnIssueId: pickString(record, 'waitingOnIssueId', 'waiting_on_issue_id'),
     ownerAgentId,
     ownerStatus,
     ownerName: pickString(record, 'ownerName', 'owner_name'),
@@ -77,10 +103,13 @@ export function normalizeIssue(payload: unknown): Issue {
     inFlightTaskCount,
     status: (pickString(record, 'status', 'state') ?? 'draft').toLowerCase(),
     acceptanceRound: pickNumber(record, 'acceptanceRound', 'acceptance_round', 'round') ?? 0,
-    ...(pendingRequest !== undefined && pendingRequest !== null ? { pendingRequest } : {}),
+    taskTotal: pickNumber(record, 'taskTotal', 'task_total') ?? 0,
+    taskDone: pickNumber(record, 'taskDone', 'task_done') ?? 0,
+    ...(pendingRequest !== undefined ? { pendingRequest } : {}),
     createdAt: pickString(record, 'createdAt', 'created_at'),
     updatedAt: pickString(record, 'updatedAt', 'updated_at'),
     closedAt: pickString(record, 'closedAt', 'closed_at'),
+    archivedAt: pickString(record, 'archivedAt', 'archived_at'),
   }
 }
 
@@ -240,6 +269,39 @@ export async function cancelIssue(id: string, reason?: string): Promise<Issue> {
 export async function reopenIssue(id: string): Promise<Issue> {
   const data = await api.post<unknown>(`/issues/${encodeURIComponent(id)}/reopen`, {
     timeoutMs: 20_000,
+  })
+  const record = asRecord(data)
+  return normalizeIssue(pick(record, 'issue') ?? data)
+}
+
+export interface CreateIssueInput {
+  title: string
+  goal?: string
+  frame?: string
+  track?: string
+  priority?: string
+  ownerAgentId?: string
+  waitingOnIssueId?: string
+}
+
+/**
+ * POST /api/v1/projects/{id}/issues → {issue}.
+ *
+ * Optional empty strings are omitted (omitEmpty), so a new issue only carries
+ * the fields the Boss actually chose. Errors propagate as the API envelope.
+ */
+export async function createIssue(projectId: string, input: CreateIssueInput): Promise<Issue> {
+  const data = await api.post<unknown>(`/projects/${encodeURIComponent(projectId)}/issues`, {
+    body: omitEmpty({
+      title: input.title.trim(),
+      goal: input.goal?.trim(),
+      frame: input.frame?.trim(),
+      track: input.track?.trim(),
+      priority: input.priority?.trim(),
+      ownerAgentId: input.ownerAgentId?.trim(),
+      waitingOnIssueId: input.waitingOnIssueId?.trim(),
+    }),
+    timeoutMs: 30_000,
   })
   const record = asRecord(data)
   return normalizeIssue(pick(record, 'issue') ?? data)

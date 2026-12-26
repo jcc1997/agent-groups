@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
+  createIssue as createIssueApi,
   createProject,
   getProject,
   getIssue,
@@ -9,13 +10,24 @@ import {
   normalizeProject,
   updateProject,
   updateProjectPlaybook,
+  type CreateIssueInput,
   type CreateProjectInput,
   type ProjectDetail,
   type IssueDetail,
 } from '../api/projects'
 import { errorMessage } from '../api/client'
 import { asRecord, pick, pickString } from '../api/normalize'
-import type { Project, ProjectPatch, ProjectPlaybook } from '../api/types'
+import type { Project, ProjectPatch, ProjectPlaybook, Issue } from '../api/types'
+
+export type IssueActivityKind = 'issue' | 'task'
+
+export interface IssueActivityEvent {
+  projectId: string
+  issueId: string
+  kind: IssueActivityKind
+  action: string
+  seq: number
+}
 
 export const useProjectsStore = defineStore('projects', () => {
   const projects = ref<Project[]>([])
@@ -36,6 +48,10 @@ export const useProjectsStore = defineStore('projects', () => {
   const playbookLoading = ref<Record<string, boolean>>({})
   const playbookError = ref<Record<string, string>>({})
   const playbookSaving = ref<Record<string, boolean>>({})
+
+  /** Latest SSE issue.updated / task.updated event; the active workspace watches it. */
+  const issueActivity = ref<IssueActivityEvent | null>(null)
+  let issueActivitySeq = 0
 
   const byId = () => new Map(projects.value.map((project) => [project.id, project]))
 
@@ -124,6 +140,42 @@ export const useProjectsStore = defineStore('projects', () => {
     projects.value = [project, ...projects.value.filter((item) => item.id !== project.id)]
     loaded.value = true
     return project
+  }
+
+  /** POST /projects/{id}/issues then insert the normalized issue into the loaded detail. */
+  async function createIssue(projectId: string, input: CreateIssueInput): Promise<Issue> {
+    if (!projectId) throw new Error('projectId is required')
+    const created = await createIssueApi(projectId, input)
+    const detail = details.value[projectId]
+    if (detail) {
+      details.value = {
+        ...details.value,
+        [projectId]: {
+          ...detail,
+          issues: [created, ...detail.issues.filter((item) => item.id !== created.id)],
+        },
+      }
+    }
+    return created
+  }
+
+  /**
+   * Parse an SSE issue.updated / task.updated payload ({projectId, issueId,
+   * action}) and bump the activity so the open workspace refreshes once.
+   */
+  function applyIssueActivity(raw: unknown, kind: IssueActivityKind = 'issue'): IssueActivityEvent | undefined {
+    const data = asRecord(raw)
+    const projectId = pickString(data, 'projectId', 'project_id') ?? ''
+    if (!projectId) return undefined
+    const event: IssueActivityEvent = {
+      projectId,
+      issueId: pickString(data, 'issueId', 'issue_id') ?? '',
+      kind,
+      action: pickString(data, 'action') ?? '',
+      seq: ++issueActivitySeq,
+    }
+    issueActivity.value = event
+    return event
   }
 
   /** PATCH /projects/{id}: updates the list + loaded detail with the server projection. */
@@ -243,6 +295,7 @@ export const useProjectsStore = defineStore('projects', () => {
     playbookLoading.value = {}
     playbookError.value = {}
     playbookSaving.value = {}
+    issueActivity.value = null
   }
 
   return {
@@ -261,9 +314,12 @@ export const useProjectsStore = defineStore('projects', () => {
     playbookLoading,
     playbookError,
     playbookSaving,
+    issueActivity,
     byId,
     loadProjects,
     create,
+    createIssue,
+    applyIssueActivity,
     update,
     applyProjectUpdate,
     applyProjectUpdated,

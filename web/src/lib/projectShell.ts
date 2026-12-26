@@ -1,6 +1,6 @@
 import type { Issue, Project } from '../api/types'
 import type { ExecutionNode } from '../api/nodes'
-import { isActiveIssueStatus } from './projectFilter'
+import { hasPendingRequest, isIncompleteIssue } from './issueList'
 
 export const LAST_PROJECT_STORAGE_KEY = 'ag.projects.lastViewedId'
 
@@ -51,14 +51,18 @@ export interface ProjectIssueCounts {
   pendingApproval: number
 }
 
-/** Rail summary counts; pendingRequest is additive T5 projection (absent → 0). */
+/**
+ * Rail summary counts. 「进行中」 = 未完成 (draft + open, legacy accepting
+ * counts as open, archived excluded) matching the issue list default filter;
+ * pendingRequest is the additive T5 projection (absent → 0).
+ */
 export function projectIssueCounts(issues: readonly Issue[] | undefined): ProjectIssueCounts {
   const list = issues ?? []
   let active = 0
   let pendingApproval = 0
   for (const issue of list) {
-    if (isActiveIssueStatus(issue.status)) active += 1
-    if (issue.pendingRequest !== undefined && issue.pendingRequest !== null) pendingApproval += 1
+    if (isIncompleteIssue(issue)) active += 1
+    if (hasPendingRequest(issue)) pendingApproval += 1
   }
   return { active, pendingApproval }
 }
