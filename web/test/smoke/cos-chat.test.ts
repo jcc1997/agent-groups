@@ -475,8 +475,10 @@ describe('CoSChat page context sending and message navigation', () => {
     expect(hub.state.posts[2]).toMatchObject({ viewId: context.viewId, viewUrl: '/projects/p1/playbook' })
   })
 
-  it('shows 当时在看 for Boss messages with viewUrl, navigates on click without losing draft, and hides it for old messages', async () => {
+  it('shows 当时在看 only when the site changes, navigates on click without losing draft, and hides it for old messages', async () => {
     const onNavigate = vi.fn()
+    const issueUrl = '/projects/p1/issues/issue-11?filter=high#task-1'
+    const playbookUrl = '/projects/p1/playbook'
     const { wrapper, router } = await mountChat({
       withRouter: true,
       path: '/rooms',
@@ -484,38 +486,117 @@ describe('CoSChat page context sending and message navigation', () => {
       seedIssue: true,
       messages: [
         {
-          id: 'b1',
+          id: 'c0',
           seq: 1,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['旧消息没有 site 记录'],
+          ts: '2026-12-26T01:00:00Z',
+        },
+        {
+          id: 'b1',
+          seq: 2,
           author: 'boss',
           authorKind: 'boss',
           kind: 'text',
           content: ['这个先做'],
           ts: '2026-12-26T01:00:01Z',
-          viewUrl: '/projects/p1/issues/issue-11?filter=high#task-1',
+          viewUrl: issueUrl,
+        },
+        {
+          id: 'b2',
+          seq: 3,
+          author: 'boss',
+          authorKind: 'boss',
+          kind: 'text',
+          content: ['同一页再说一句'],
+          ts: '2026-12-26T01:00:02Z',
+          viewUrl: issueUrl,
         },
         {
           id: 'c1',
-          seq: 2,
+          seq: 4,
           author: 'cos',
           authorKind: 'cos',
           kind: 'text',
           content: ['好，已经改成最高优先级。'],
-          ts: '2026-12-26T01:00:02Z',
+          ts: '2026-12-26T01:00:03Z',
+        },
+        {
+          id: 'b3',
+          seq: 5,
+          author: 'boss',
+          authorKind: 'boss',
+          kind: 'text',
+          content: ['看 playbook'],
+          ts: '2026-12-26T01:00:04Z',
+          viewUrl: playbookUrl,
+        },
+        {
+          id: 'b4',
+          seq: 6,
+          author: 'boss',
+          authorKind: 'boss',
+          kind: 'text',
+          content: ['还在 playbook'],
+          ts: '2026-12-26T01:00:05Z',
+          viewUrl: playbookUrl,
+        },
+        {
+          id: 'b5',
+          seq: 7,
+          author: 'boss',
+          authorKind: 'boss',
+          kind: 'text',
+          content: ['回到 issue 页'],
+          ts: '2026-12-26T01:00:06Z',
+          viewUrl: issueUrl,
         },
       ],
     })
     const contexts = wrapper.findAll('[data-testid="cos-chat-message-context"]')
-    expect(contexts).toHaveLength(1)
+    // First viewUrl shows; same-URL repeats hide; page changes show the new site.
+    expect(contexts.map((item) => item.attributes('data-view-url'))).toEqual([issueUrl, playbookUrl, issueUrl])
     expect(contexts[0]!.text()).toContain('当时在看 #11 断网记账')
+    expect(contexts[1]!.text()).toContain('当时在看 Playbook')
 
     setEditor(wrapper, '<p>保留中的草稿</p>', '保留中的草稿')
     await wrapper.get('[data-testid="chat-composer"]').trigger('input')
     await nextTick()
     await contexts[0]!.trigger('click')
-    expect(onNavigate).toHaveBeenCalledWith('/projects/p1/issues/issue-11?filter=high#task-1')
+    expect(onNavigate).toHaveBeenCalledWith(issueUrl)
     expect((wrapper.get('[data-testid="chat-composer"]').element as HTMLElement).innerHTML).toBe('<p>保留中的草稿</p>')
     // Router fallback also pushes the same internal URL when no onNavigate is passed.
     expect(router!.currentRoute.value.fullPath).toBe('/rooms')
+  })
+
+  it('records the latest site between messages, including CoS-driven page changes, and skips repeated pages', async () => {
+    const { wrapper, router } = await mountChat({
+      withRouter: true,
+      path: '/projects/p1/playbook',
+      seedIssue: true,
+    })
+    const contexts = () => wrapper.findAll('[data-testid="cos-chat-message-context"]')
+    await typeAndSend(wrapper, '<p>同一页第一条</p>', '同一页第一条')
+    expect(contexts().map((item) => item.attributes('data-view-url'))).toEqual(['/projects/p1/playbook'])
+    expect(contexts()[0]!.text()).toContain('当时在看 Playbook')
+
+    await typeAndSend(wrapper, '<p>同一页第二条</p>', '同一页第二条')
+    expect(contexts()).toHaveLength(1)
+
+    // CoS drives the page through page_router (client-side route changes) more
+    // than once between messages: only the last site is recorded on the next send.
+    await router!.push('/projects/p1/issues/issue-11?filter=high#task-1')
+    await flushPromises()
+    await router!.push('/projects/p1/docs/prd.board.jsonl#n1')
+    await flushPromises()
+    await typeAndSend(wrapper, '<p>换页后</p>', '换页后')
+    expect(contexts().map((item) => item.attributes('data-view-url'))).toEqual([
+      '/projects/p1/playbook',
+      '/projects/p1/docs/prd.board.jsonl#n1',
+    ])
+    expect(contexts()[1]!.text()).toContain('当时在看 文档')
   })
 })
 

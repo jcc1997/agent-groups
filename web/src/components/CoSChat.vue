@@ -149,6 +149,22 @@ const visibleMessages = computed<LeaderMessage[]>(() =>
   messages.value.filter((message) => (message as LeaderMessage).kind !== 'decision'),
 )
 
+// Site records ("当时在看") show only when the recorded viewUrl differs from
+// the previously displayed record: repeated sends from the same page stay
+// hidden, only the latest site between messages is shown, and old messages
+// without viewUrl never show a record.
+const contextMessageIds = computed<Set<string>>(() => {
+  const ids = new Set<string>()
+  let lastShown = ''
+  for (const message of visibleMessages.value) {
+    const url = message.viewUrl
+    if (!url || url === lastShown) continue
+    ids.add(message.id)
+    lastShown = url
+  }
+  return ids
+})
+
 const bossSkillIds = computed(() => {
   const skills = cosView.value?.skills ?? cosStore.skills ?? []
   return skills.length ? skills : ['__none__']
@@ -752,7 +768,7 @@ watch(
               :pending="message.pending"
             />
             <button
-              v-if="message.viewUrl"
+              v-if="message.viewUrl && contextMessageIds.has(message.id)"
               type="button"
               class="cos-chat-msg-context"
               data-testid="cos-chat-message-context"
