@@ -2,10 +2,12 @@ package sqlite
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -641,6 +643,21 @@ func TestSeedPlatformPersonasIdempotentAndNonDestructive(t *testing.T) {
 	if len(seeds) != 5 {
 		t.Fatalf("agents.PersonaSeeds() = %d seeds, want 5", len(seeds))
 	}
+	// Simulate a pre-prompt-v10 database (no persona marker, legacy platform
+	// rows): the first seed call performs the one-time upgrade, the second is
+	// the repeat seed and must be a no-op.
+	if _, err := db.Exec(`DELETE FROM meta WHERE key = 'platform_personas_seed_version'`); err != nil {
+		t.Fatalf("clear persona seed marker: %v", err)
+	}
+	for _, s := range seeds {
+		if _, err := db.Exec(`UPDATE persona_templates SET name = ?, description = ?, body = ?, role = ?, builtin = 0, enabled = 0, sort_order = 99 WHERE id = ?`,
+			"LEGACY "+s.ID, "legacy desc", "legacy body", "leader", s.ID); err != nil {
+			t.Fatalf("rewrite builtin %q to legacy: %v", s.ID, err)
+		}
+	}
+	if err := db.seedPlatformPersonas(); err != nil {
+		t.Fatalf("upgrade seed: %v", err)
+	}
 	if err := db.seedPlatformPersonas(); err != nil {
 		t.Fatalf("repeat seed: %v", err)
 	}
@@ -688,6 +705,331 @@ func TestSeedPlatformPersonasIdempotentAndNonDestructive(t *testing.T) {
 	if err := reopened.QueryRow(`SELECT count(*) FROM persona_templates`).Scan(&count); err != nil || count != 5 {
 		t.Fatalf("count after reopen = %d err=%v, want 5", count, err)
 	}
+}
+
+// TestSeedPlatformPersonasUpgradesLegacyPlatformRows simulates a pre-prompt-v10
+// database: platform-owned builtin rows are updated once to the new seeds,
+// user-created rows reusing a builtin id are untouched, missing builtins are
+// re-added, and after the marker is written local edits are kept across opens.
+func TestSeedPlatformPersonasUpgradesLegacyPlatformRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	first, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	seeds := agents.PersonaSeeds()
+	if len(seeds) != 5 {
+		t.Fatalf("agents.PersonaSeeds() = %d seeds, want 5", len(seeds))
+	}
+	missingAtUpgrade := seeds[len(seeds)-1]
+	userOwned := seeds[2]
+
+	// Build a legacy database: no persona marker, legacy platform rows, one
+	// builtin id taken over by a user-created row, one builtin absent.
+	if _, err := first.Exec(`DELETE FROM meta WHERE key = 'platform_personas_seed_version'`); err != nil {
+		t.Fatalf("clear persona seed marker: %v", err)
+	}
+	for _, s := range seeds {
+		switch s.ID {
+		case userOwned.ID:
+			if _, err := first.Exec(`DELETE FROM persona_templates WHERE id = ?`, s.ID); err != nil {
+				t.Fatalf("delete builtin %q: %v", s.ID, err)
+			}
+		case missingAtUpgrade.ID:
+			if _, err := first.Exec(`DELETE FROM persona_templates WHERE id = ?`, s.ID); err != nil {
+				t.Fatalf("delete builtin %q: %v", s.ID, err)
+			}
+		default:
+			if _, err := first.Exec(`UPDATE persona_templates SET name = ?, description = ?, body = ?, role = ?, builtin = 0, enabled = 0, sort_order = 99, updated_at = '2026-01-01T00:00:00Z' WHERE id = ?`,
+				"OLD "+s.ID, "old desc", "old body with boss and old duties", "leader", s.ID); err != nil {
+				t.Fatalf("rewrite builtin %q to legacy: %v", s.ID, err)
+			}
+		}
+	}
+	if _, err := first.Exec(`INSERT INTO persona_templates (id, name, description, body, role, builtin, enabled, sort_order, created_by, created_by_kind, created_at, updated_at)
+		VALUES (?, 'USER NAME', 'user desc', 'USER BODY', 'leader', 0, 1, 7, 'leader-a', 'leader', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		userOwned.ID); err != nil {
+		t.Fatalf("insert user-created same-id row: %v", err)
+	}
+	_ = first.Close()
+
+	second, err := Open(path)
+	if err != nil {
+		t.Fatalf("upgrade open: %v", err)
+	}
+	var marker string
+	if err := second.QueryRow(`SELECT value FROM meta WHERE key = 'platform_personas_seed_version'`).Scan(&marker); err != nil || marker != "prompt-v10" {
+		t.Fatalf("persona seed marker = %q err=%v, want prompt-v10", marker, err)
+	}
+	for _, s := range seeds {
+		if s.ID == userOwned.ID {
+			var name, body, kind string
+			var builtin int
+			if err := second.QueryRow(`SELECT name, body, created_by_kind, builtin FROM persona_templates WHERE id = ?`, s.ID).Scan(&name, &body, &kind, &builtin); err != nil {
+				t.Fatalf("read user-created row %q: %v", s.ID, err)
+			}
+			if name != "USER NAME" || body != "USER BODY" || kind != "leader" || builtin != 0 {
+				t.Fatalf("user-created row %q overwritten: name=%q body=%q kind=%q builtin=%d", s.ID, name, body, kind, builtin)
+			}
+			continue
+		}
+		var name, desc, body, role string
+		var builtin, enabled, sortOrder int
+		if err := second.QueryRow(`SELECT name, description, body, role, builtin, enabled, sort_order FROM persona_templates WHERE id = ?`, s.ID).Scan(&name, &desc, &body, &role, &builtin, &enabled, &sortOrder); err != nil {
+			t.Fatalf("read upgraded builtin %q: %v", s.ID, err)
+		}
+		if name != s.Name || desc != s.Description || body != s.Body || role != s.Role || builtin != 1 || enabled != 1 || sortOrder != s.SortOrder {
+			t.Fatalf("builtin %q not upgraded to seed: name=%q desc=%q role=%q builtin=%d enabled=%d sort=%d", s.ID, name, desc, role, builtin, enabled, sortOrder)
+		}
+		if strings.Contains(strings.ToLower(body), "boss") {
+			t.Fatalf("upgraded builtin %q body still mentions boss", s.ID)
+		}
+	}
+	var count int
+	if err := second.QueryRow(`SELECT count(*) FROM persona_templates`).Scan(&count); err != nil || count != 5 {
+		t.Fatalf("count after upgrade = %d err=%v, want 5 (4 platform + 1 user row)", count, err)
+	}
+
+	// After the marker is written, local edits to a builtin survive reopen and
+	// a missing builtin is still re-added.
+	locallyEdited := seeds[0]
+	if _, err := second.Exec(`UPDATE persona_templates SET name = 'LOCAL NAME', body = 'LOCAL BODY', enabled = 0 WHERE id = ?`, locallyEdited.ID); err != nil {
+		t.Fatalf("local edit builtin: %v", err)
+	}
+	missingLater := seeds[1]
+	if _, err := second.Exec(`DELETE FROM persona_templates WHERE id = ?`, missingLater.ID); err != nil {
+		t.Fatalf("delete builtin %q: %v", missingLater.ID, err)
+	}
+	_ = second.Close()
+
+	third, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() { _ = third.Close() }()
+	var name, body string
+	var enabled int
+	if err := third.QueryRow(`SELECT name, body, enabled FROM persona_templates WHERE id = ?`, locallyEdited.ID).Scan(&name, &body, &enabled); err != nil {
+		t.Fatalf("read locally edited builtin: %v", err)
+	}
+	if name != "LOCAL NAME" || body != "LOCAL BODY" || enabled != 0 {
+		t.Fatalf("reopen overwrote local builtin edit: name=%q body=%q enabled=%d", name, body, enabled)
+	}
+	if err := third.QueryRow(`SELECT body FROM persona_templates WHERE id = ?`, missingLater.ID).Scan(&body); err != nil || body != missingLater.Body {
+		t.Fatalf("missing builtin %q not re-seeded on reopen: err=%v", missingLater.ID, err)
+	}
+	var userKind string
+	if err := third.QueryRow(`SELECT created_by_kind FROM persona_templates WHERE id = ?`, userOwned.ID).Scan(&userKind); err != nil || userKind != "leader" {
+		t.Fatalf("user-created row %q = %q err=%v after reopen, want leader", userOwned.ID, userKind, err)
+	}
+}
+
+// TestSkillsSeedMigratesLegacyAgentConfigSkills simulates a pre-prompt-v10
+// database whose agent_configs still reference retired platform skill ids:
+// the first skills seed migrates the skills arrays once (role defaults when
+// all entries are retired, filtered/deduped otherwise), preserves every other
+// config field, bumps version/updated_at only for changed rows, and never
+// migrates again after the marker is written.
+func TestSkillsSeedMigratesLegacyAgentConfigSkills(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	first, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := first.Exec(`DELETE FROM meta WHERE key = ?`, platformSkillsSeedKey); err != nil {
+		t.Fatalf("clear skills seed marker: %v", err)
+	}
+	type cfgCase struct {
+		id         string
+		agentRole  string
+		config     string
+		wantSkills []string // nil = config untouched
+	}
+	cases := []cfgCase{
+		{
+			id: "cos-old", agentRole: "cos",
+			config:     `{"role":"cos","skills":["managing-up"],"model":"m1","permissions":{"allowNetwork":true}}`,
+			wantSkills: agents.DefaultCoSSkillIDs,
+		},
+		{
+			id: "leader-old6", agentRole: "leader",
+			config:     `{"role":"leader","skills":["task-framing","task-execution","project-playbook","review-practice","boss-alignment","team-roles"],"runtime":"claude","defaultProjectId":"p1"}`,
+			wantSkills: agents.DefaultLeaderSkillIDs,
+		},
+		{
+			id: "leader-mixed", agentRole: "leader",
+			config:     `{"role":"leader","skills":["task-framing","my-skill"],"customSkills":[{"id":"x","body":"b"}],"language":"zh"}`,
+			wantSkills: []string{"my-skill"},
+		},
+		{
+			id: "leader-mixed-dedupe", agentRole: "leader",
+			config:     `{"role":"leader","skills":["task-framing","my-skill","managing-up","my-skill","write-frame","my-skill"]}`,
+			wantSkills: []string{"my-skill", "write-frame"},
+		},
+		{
+			id: "leader-role-default", agentRole: "leader",
+			config:     `{"skills":["managing-up"]}`,
+			wantSkills: agents.DefaultLeaderSkillIDs,
+		},
+		{
+			id: "leader-unknown-role", agentRole: "leader",
+			config:     `{"role":"boss","skills":["managing-up"]}`,
+			wantSkills: agents.DefaultLeaderSkillIDs,
+		},
+		{
+			id: "niuma-old", agentRole: "niuma",
+			config:     `{"role":"niuma","skills":["task-execution","review-practice"],"runtime":"codex"}`,
+			wantSkills: agents.DefaultNiumaSkillIDs,
+		},
+		{
+			id: "leader-empty", agentRole: "leader",
+			config: `{"role":"leader","skills":[],"model":"keep"}`,
+		},
+		{
+			id: "leader-no-retired", agentRole: "leader",
+			config: `{"skills":["write-frame","advance-issue"]}`,
+		},
+		{
+			id: "leader-null", agentRole: "leader",
+			config: `{"role":"leader","skills":null,"model":"keep"}`,
+		},
+		{
+			id: "leader-nonarray", agentRole: "leader",
+			config: `{"role":"leader","skills":"managing-up","model":"keep"}`,
+		},
+	}
+	for _, tc := range cases {
+		if _, err := first.Exec(`INSERT INTO agents (id, role, name, status, runtime, created_at, updated_at) VALUES (?, ?, ?, 'idle', 'claude', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+			tc.id, tc.agentRole, tc.id); err != nil {
+			t.Fatalf("insert agent %q: %v", tc.id, err)
+		}
+		if _, err := first.Exec(`INSERT INTO agent_configs (agent_id, config, version, updated_at) VALUES (?, ?, 1, '2026-01-01T00:00:00Z')`,
+			tc.id, tc.config); err != nil {
+			t.Fatalf("insert agent_config %q: %v", tc.id, err)
+		}
+	}
+	_ = first.Close()
+
+	second, err := Open(path)
+	if err != nil {
+		t.Fatalf("upgrade open: %v", err)
+	}
+	var marker string
+	if err := second.QueryRow(`SELECT value FROM meta WHERE key = ?`, platformSkillsSeedKey).Scan(&marker); err != nil || marker != platformSkillsSeedVersion {
+		t.Fatalf("skills seed marker = %q err=%v, want %q", marker, err, platformSkillsSeedVersion)
+	}
+	for _, tc := range cases {
+		var gotConfig, gotUpdatedAt string
+		var version int
+		if err := second.QueryRow(`SELECT config, version, updated_at FROM agent_configs WHERE agent_id = ?`, tc.id).Scan(&gotConfig, &version, &gotUpdatedAt); err != nil {
+			t.Fatalf("read agent_config %q: %v", tc.id, err)
+		}
+		if tc.wantSkills == nil {
+			if gotConfig != tc.config {
+				t.Fatalf("agent_config %q should be untouched:\n got: %s\nwant: %s", tc.id, gotConfig, tc.config)
+			}
+			if version != 1 || gotUpdatedAt != "2026-01-01T00:00:00Z" {
+				t.Fatalf("agent_config %q version=%d updated_at=%q, want untouched 1/old", tc.id, version, gotUpdatedAt)
+			}
+			continue
+		}
+		if version != 2 {
+			t.Fatalf("agent_config %q version = %d, want 2 after migration", tc.id, version)
+		}
+		if gotUpdatedAt == "2026-01-01T00:00:00Z" {
+			t.Fatalf("agent_config %q updated_at not bumped: %q", tc.id, gotUpdatedAt)
+		}
+		var gotSkills []string
+		if err := json.Unmarshal(rawJSONField(t, gotConfig, "skills"), &gotSkills); err != nil {
+			t.Fatalf("agent_config %q skills not a string array: %v (%s)", tc.id, err, gotConfig)
+		}
+		if !slices.Equal(gotSkills, tc.wantSkills) {
+			t.Fatalf("agent_config %q skills = %v, want %v", tc.id, gotSkills, tc.wantSkills)
+		}
+		// Every other config field must be preserved.
+		before := decodeConfigMap(t, tc.config)
+		after := decodeConfigMap(t, gotConfig)
+		if len(before) != len(after) {
+			t.Fatalf("agent_config %q key set changed: before=%v after=%v", tc.id, before, after)
+		}
+		for k, v := range before {
+			if k == "skills" {
+				continue
+			}
+			if !reflectJSONEqual(t, v, after[k]) {
+				t.Fatalf("agent_config %q field %q not preserved: before=%v after=%v", tc.id, k, v, after[k])
+			}
+		}
+	}
+
+	// A manual skills change after the marker is written must survive reopen
+	// and the migration must not run again.
+	if _, err := second.Exec(`UPDATE agent_configs SET config = ?, version = version + 1, updated_at = '2026-03-01T00:00:00Z' WHERE agent_id = 'leader-old6'`,
+		`{"role":"leader","skills":["my-custom"],"runtime":"claude"}`); err != nil {
+		t.Fatalf("manual skills edit: %v", err)
+	}
+	_ = second.Close()
+
+	third, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() { _ = third.Close() }()
+	var gotConfig, gotUpdatedAt string
+	var version int
+	if err := third.QueryRow(`SELECT config, version, updated_at FROM agent_configs WHERE agent_id = 'leader-old6'`).Scan(&gotConfig, &version, &gotUpdatedAt); err != nil {
+		t.Fatalf("read manually edited agent_config: %v", err)
+	}
+	var skills []string
+	if err := json.Unmarshal(rawJSONField(t, gotConfig, "skills"), &skills); err != nil || !slices.Equal(skills, []string{"my-custom"}) {
+		t.Fatalf("manual skills edit reverted on reopen: skills=%v err=%v config=%s", skills, err, gotConfig)
+	}
+	if version != 3 || gotUpdatedAt != "2026-03-01T00:00:00Z" {
+		t.Fatalf("manual edit metadata after reopen = version:%d updated_at:%q, want 3/2026-03-01T00:00:00Z", version, gotUpdatedAt)
+	}
+	if err := third.QueryRow(`SELECT config, version FROM agent_configs WHERE agent_id = 'cos-old'`).Scan(&gotConfig, &version); err != nil {
+		t.Fatalf("read cos-old: %v", err)
+	}
+	if err := json.Unmarshal(rawJSONField(t, gotConfig, "skills"), &skills); err != nil || !slices.Equal(skills, agents.DefaultCoSSkillIDs) || version != 2 {
+		t.Fatalf("cos-old after reopen = version:%d skills:%v err=%v", version, skills, err)
+	}
+}
+
+func rawJSONField(t *testing.T, config, field string) json.RawMessage {
+	t.Helper()
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(config), &m); err != nil {
+		t.Fatalf("decode config JSON %q: %v", config, err)
+	}
+	raw, ok := m[field]
+	if !ok {
+		t.Fatalf("config %q missing field %q", config, field)
+	}
+	return raw
+}
+
+func decodeConfigMap(t *testing.T, config string) map[string]any {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(config))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		t.Fatalf("decode config map %q: %v", config, err)
+	}
+	return m
+}
+
+func reflectJSONEqual(t *testing.T, a, b any) bool {
+	t.Helper()
+	ra, err := json.Marshal(a)
+	if err != nil {
+		t.Fatalf("marshal comparison value: %v", err)
+	}
+	rb, err := json.Marshal(b)
+	if err != nil {
+		t.Fatalf("marshal comparison value: %v", err)
+	}
+	return string(ra) == string(rb)
 }
 
 func TestMigrationListValidation(t *testing.T) {
