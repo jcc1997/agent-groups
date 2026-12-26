@@ -888,8 +888,7 @@ func TestWorkDecisionProposal(t *testing.T) {
 		if created.ProjectID != f.p1 || created.Number != existing.Number+1 || created.Title != "新增报表导出" ||
 			created.Status != shared.IssueDraft || created.Priority != shared.IssuePriorityMedium ||
 			created.OwnerAgentID != "" || created.Frame != "" || created.Track != "" ||
-			created.WaitingOnIssueID != "" || created.Acceptance != "" || created.Constraints != "" ||
-			created.AcceptanceRound != 0 || created.ClosedAt != "" || created.ArchivedAt != "" ||
+			created.WaitingOnIssueID != "" || created.AcceptanceRound != 0 || created.ClosedAt != "" || created.ArchivedAt != "" ||
 			created.CreatedAt == "" || created.UpdatedAt == "" {
 			t.Fatalf("created proposal issue = %+v", created)
 		}

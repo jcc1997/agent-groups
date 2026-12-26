@@ -559,8 +559,6 @@ export interface Issue {
   projectId: string
   title: string
   goal: string
-  acceptance: string
-  constraints: string
   /** 1-based per-project issue number (T6b read model; defaults to 0). */
   number?: number
   /** high | medium | low (empty when older payloads omit it). */

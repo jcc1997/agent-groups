@@ -34,8 +34,6 @@ function issue(overrides: Partial<Issue> = {}): Issue {
     projectId: 'p1',
     title: '断网记账',
     goal: '',
-    acceptance: '',
-    constraints: '',
     status: 'open',
     acceptanceRound: 0,
     ...overrides,

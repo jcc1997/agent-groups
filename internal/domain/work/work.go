@@ -130,12 +130,10 @@ func ApplyStarterPlaybookContent(content string) string {
 
 // IssueInput is the shared create/update payload for issues.
 type IssueInput struct {
-	ProjectID   string
-	Title       string
-	Goal        string
-	Acceptance  string
-	Constraints string
-	Status      string
+	ProjectID string
+	Title     string
+	Goal      string
+	Status    string
 }
 
 // ValidIssuePriority reports whether priority is one of high|medium|low.
@@ -266,8 +264,7 @@ func ValidateIssueCreate(in IssueInput) *shared.Error {
 	if len(in.Title) > TitleMaxLen {
 		return shared.BadArg("title is too long")
 	}
-	total := len(in.Goal) + len(in.Acceptance) + len(in.Constraints)
-	if total > DescriptionMaxLen {
+	if len(in.Goal) > DescriptionMaxLen {
 		return shared.BadArg("issue text is too long")
 	}
 	return nil

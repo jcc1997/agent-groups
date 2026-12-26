@@ -27,8 +27,6 @@ function issue(id = 'iss-1', projectId = 'proj-1'): Issue {
     projectId,
     title: 'Issue',
     goal: '',
-    acceptance: '',
-    constraints: '',
     status: 'open',
     acceptanceRound: 0,
   }

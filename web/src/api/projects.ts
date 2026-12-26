@@ -101,8 +101,6 @@ export function normalizeIssue(payload: unknown): Issue {
     title: pickString(record, 'title', 'name') ?? '未命名 issue',
     goal: pickString(record, 'goal', 'summary') ?? '',
     frame: pickString(record, 'frame') ?? '',
-    acceptance: pickString(record, 'acceptance', 'acceptanceCriteria', 'acceptance_criteria') ?? '',
-    constraints: pickString(record, 'constraints', 'constraint') ?? '',
     priority: (pickString(record, 'priority') ?? '').toLowerCase(),
     track: pickString(record, 'track'),
     waitingOnIssueId: pickString(record, 'waitingOnIssueId', 'waiting_on_issue_id'),

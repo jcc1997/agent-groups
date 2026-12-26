@@ -269,16 +269,6 @@ func (e *m7Env) bossSend(roomID, text string, mentions ...string) shared.Message
 	return msg
 }
 
-func (e *m7Env) bossDecide(roomID, refID, decision string) shared.Message {
-	e.t.Helper()
-	data, _ := json.Marshal(shared.DecisionData{RefMessageID: refID, Decision: decision})
-	msg, err := e.app.BossSendMessage(e.ctx, roomID, shared.BossMessageInput{Kind: shared.MessageDecision, Data: data})
-	if err != nil {
-		e.t.Fatalf("boss decide: %v", err)
-	}
-	return msg
-}
-
 func (e *m7Env) callTool(agentID, tool string, args any) (map[string]any, *shared.Error) {
 	e.t.Helper()
 	raw, _ := json.Marshal(args)

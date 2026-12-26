@@ -179,11 +179,6 @@ func validateWaitingOnIssue(ctx context.Context, q ports.Queries, projectID, sel
 
 func displayIssueCopy(r shared.Issue) shared.Issue {
 	r.Status = work.DisplayIssueStatus(r.Status)
-	// New tools/pages use goal/frame and no longer display the legacy
-	// acceptance/constraints text; the stored columns stay for legacy
-	// acceptance code and old tests.
-	r.Acceptance = ""
-	r.Constraints = ""
 	return r
 }
 
