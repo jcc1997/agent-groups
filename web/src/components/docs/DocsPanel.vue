@@ -2,7 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { errorMessage } from '../../api/client'
 import { updateKnowledgeFile } from '../../api/knowledge'
+import { boardConflictActual, editBoard } from '../../api/boards'
 import type {
+  BoardEditResult,
+  BoardOp,
   BoardReadResult,
   KnowledgeFileWriteResult,
 } from '../../api/types'
@@ -79,6 +82,7 @@ const moreOpen = ref(false)
 const moreWrapRef = ref<HTMLElement | null>(null)
 const editorRef = ref<HTMLTextAreaElement | null>(null)
 const boardHighlightIds = ref<string[]>([])
+let lastSelfEcho: { ids: string[]; revs: Record<string, number>; expires: number } | null = null
 
 const dirty = computed(() => editing.value && draft.value !== props.content)
 const { allowLeave } = useUnsavedChanges(dirty)
@@ -240,11 +244,60 @@ function retryCurrent(): void {
   else props.onRetryFile?.()
 }
 
+/**
+ * T4: Boss board ops. Reloads the board before resolving so the editor sees
+ * the server projection; CONFLICT reloads the list too (draft stays in
+ * BoardView). Own SSE echoes that match the returned changed nodes are skipped
+ * so a save neither reloads twice nor re-triggers highlight/edit state.
+ */
+async function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
+  try {
+    const result = await editBoard(props.projectId, props.path, ops)
+    lastSelfEcho = {
+      ids: result.changed.map((node) => node.id).sort(),
+      revs: Object.fromEntries(result.changed.map((node) => [node.id, node.rev])),
+      expires: Date.now() + 2000,
+    }
+    try {
+      await props.onReloadBoard?.()
+    } catch {
+      // Reload errors are shown by the board's own error state.
+    }
+    return result
+  } catch (cause) {
+    if (boardConflictActual(cause)) {
+      try {
+        await props.onReloadBoard?.()
+      } catch {
+        // Keep the original CONFLICT error (details.actual) for BoardView.
+      }
+    }
+    throw cause
+  }
+}
+
+function isSelfEcho(event: NonNullable<typeof events.boardActivity>): boolean {
+  const guard = lastSelfEcho
+  if (!guard || Date.now() > guard.expires) return false
+  const ids = [...event.changedIds].sort()
+  if (ids.length !== guard.ids.length || ids.some((id, index) => id !== guard.ids[index])) {
+    return false
+  }
+  if (event.changed.length) {
+    return event.changed.every((node) => guard.revs[node.id] === node.rev)
+  }
+  return true
+}
+
 watch(
   () => events.boardActivity,
   (event) => {
     if (!alive || !event || !isBoard.value) return
     if (event.projectId !== props.projectId || event.path !== props.path) return
+    if (isSelfEcho(event)) {
+      lastSelfEcho = null
+      return
+    }
     boardHighlightIds.value = [...event.changedIds]
     scheduleBoardReload.trigger()
   },
@@ -347,7 +400,9 @@ onBeforeUnmount(() => {
       :highlight-ids="boardHighlightIds"
       :hash="props.hash"
       :on-retry="props.onRetryBoard"
+      :on-reload-board="props.onReloadBoard"
       :on-hash-change="props.onOpenHash"
+      :on-ops="runBoardOps"
     />
 
     <!-- Ordinary markdown -->

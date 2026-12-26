@@ -1,19 +1,31 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { BoardNode, BoardReadResult } from '../../api/types'
+import { boardConflictActual } from '../../api/boards'
+import { errorMessage } from '../../api/client'
+import type {
+  BoardEditResult,
+  BoardNode,
+  BoardOp,
+  BoardReadResult,
+} from '../../api/types'
 import {
   boardEntries,
+  boardExcerpt,
   boardTocItems,
   isSafeBoardImageUrl,
 } from '../../lib/projectDocs'
+import { useUiStore } from '../../stores/ui'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import LinkCard from '../ui/LinkCard.vue'
 import MarkdownView from '../ui/MarkdownView.vue'
+import BoardInsertForm, { type BoardInsertValue } from './BoardInsertForm.vue'
 
 /**
- * Project whiteboard reader (.board.jsonl): ordered markdown/mermaid/image/link
+ * Project whiteboard (.board.jsonl): ordered markdown/mermaid/image/link
  * nodes + preserved bad lines, auto TOC (anchors are node ids), hash deep links
- * and live-update highlight/scroll preservation.
+ * and live-update highlight/scroll preservation. When `onOps` is provided
+ * (Boss document page) nodes can be edited, inserted, moved and deleted via
+ * board ops; rev conflicts preserve the local draft for an explicit retry.
  */
 const props = withDefaults(
   defineProps<{
@@ -23,7 +35,9 @@ const props = withDefaults(
     highlightIds?: string[]
     hash?: string
     onRetry?: () => void
+    onReloadBoard?: () => void | Promise<void>
     onHashChange?: (id: string) => void
+    onOps?: (ops: BoardOp[]) => Promise<BoardEditResult | void>
   }>(),
   {
     board: null,
@@ -34,6 +48,7 @@ const props = withDefaults(
   },
 )
 
+const ui = useUiStore()
 const rootRef = ref<HTMLElement | null>(null)
 const highlightSet = ref<Set<string>>(new Set())
 const flashNodeId = ref('')
@@ -42,15 +57,478 @@ let highlightTimer: ReturnType<typeof setTimeout> | null = null
 let flashTimer: ReturnType<typeof setTimeout> | null = null
 let hashApplied = false
 
+const editable = computed(() => Boolean(props.onOps))
 const entries = computed(() => boardEntries(props.board))
-const nodeIds = computed(() =>
+const nodes = computed(() =>
   entries.value
-    .filter((entry): entry is { kind: 'node'; key: string; node: BoardNode } => entry.kind === 'node')
-    .map((entry) => entry.node.id),
+    .filter(
+      (entry): entry is { kind: 'node'; key: string; node: BoardNode } =>
+        entry.kind === 'node',
+    )
+    .map((entry) => entry.node),
 )
+const nodeIds = computed(() => nodes.value.map((node) => node.id))
 const nodeIdsKey = computed(() => nodeIds.value.join('|'))
+const nodeIndexById = computed(
+  () => new Map(nodeIds.value.map((id, index) => [id, index])),
+)
 const toc = computed(() => boardTocItems(props.board))
-const isEmpty = computed(() => !props.loading && !props.error && entries.value.length === 0)
+const isEmpty = computed(
+  () => !props.loading && !props.error && entries.value.length === 0,
+)
+
+/* ------------------------------ edit state ------------------------------- */
+
+interface ConflictState {
+  id: string
+  mode: 'update' | 'delete'
+  actual: BoardNode
+}
+
+interface RemoteUpdateState {
+  id: string
+  rev: number
+  content: string
+  type: string
+  deleted?: boolean
+}
+
+const submitting = ref(false)
+const actionError = ref('')
+const editingId = ref('')
+const editType = ref('')
+const editRev = ref(0)
+const editOriginalContent = ref('')
+const draft = ref('')
+const nodeError = ref('')
+const conflict = ref<ConflictState | null>(null)
+const remoteUpdate = ref<RemoteUpdateState | null>(null)
+const insertTarget = ref<{ after?: string; before?: string } | null>(null)
+const draggingId = ref('')
+const dropTarget = ref<{ id: string; position: 'before' | 'after' } | null>(null)
+
+const draftDirty = computed(
+  () => Boolean(editingId.value) && draft.value !== editOriginalContent.value,
+)
+
+const KNOWN_TYPES = new Set(['markdown', 'mermaid', 'image', 'link'])
+
+function isKnownType(type: string): boolean {
+  return KNOWN_TYPES.has((type ?? '').toLowerCase())
+}
+
+function isUrlType(type: string): boolean {
+  return type === 'link' || type === 'image'
+}
+
+function nodeContent(node: BoardNode): string {
+  return isUrlType(node.type) ? (node.url ?? '') : (node.text ?? '')
+}
+
+function previewContent(node: BoardNode | undefined): string {
+  if (!node) return '（无）'
+  const content = nodeContent(node)
+  return content || '（空）'
+}
+
+function nodeById(id: string): BoardNode | undefined {
+  return nodes.value.find((node) => node.id === id)
+}
+
+function focusEditor(): void {
+  void nextTick(() =>
+    rootRef.value?.querySelector<HTMLElement>('[data-testid="board-node-editor"]')?.focus(),
+  )
+}
+
+function startEdit(node: BoardNode): void {
+  if (!editable.value || submitting.value || !isKnownType(node.type)) return
+  if (editingId.value === node.id) return
+  if (editingId.value) {
+    if (draftDirty.value) {
+      actionError.value = '请先保存或取消当前节点的编辑。'
+      return
+    }
+    cancelEdit()
+  }
+  actionError.value = ''
+  nodeError.value = ''
+  conflict.value = null
+  remoteUpdate.value = null
+  editingId.value = node.id
+  editType.value = node.type
+  editRev.value = node.rev
+  editOriginalContent.value = nodeContent(node)
+  draft.value = nodeContent(node)
+  focusEditor()
+}
+
+function cancelEdit(): void {
+  if (submitting.value) return
+  actionError.value = ''
+  editingId.value = ''
+  editType.value = ''
+  editRev.value = 0
+  editOriginalContent.value = ''
+  draft.value = ''
+  nodeError.value = ''
+  conflict.value = null
+  remoteUpdate.value = null
+}
+
+/** Discard the local draft and show the latest server version. */
+function adoptLatest(): void {
+  if (submitting.value) return
+  const id = editingId.value
+  nodeError.value = ''
+  actionError.value = ''
+  cancelEdit()
+  if (id && !hasNode(id)) void props.onReloadBoard?.()
+}
+
+function onNodeEditorKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    cancelEdit()
+    return
+  }
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    event.preventDefault()
+    void saveEdit()
+  }
+}
+
+async function submitUpdate(rev: number): Promise<void> {
+  if (!editingId.value || submitting.value || !editable.value) return
+  const id = editingId.value
+  const type = editType.value
+  const value = draft.value
+  if (!isKnownType(type)) {
+    nodeError.value = '暂不支持编辑这种节点类型。'
+    return
+  }
+  if (isUrlType(type)) {
+    if (!value.trim()) {
+      nodeError.value = '请填写 URL'
+      return
+    }
+  } else if (!value.trim()) {
+    nodeError.value = '请填写节点内容'
+    return
+  }
+  const op: BoardOp = {
+    op: 'update',
+    id,
+    rev,
+    type,
+    ...(isUrlType(type) ? { url: value.trim() } : { text: value }),
+  }
+  submitting.value = true
+  nodeError.value = ''
+  actionError.value = ''
+  try {
+    const result = await props.onOps?.([op])
+    submitting.value = false
+    cancelEdit()
+    await nextTick()
+    await nextTick()
+    const changedId = result?.changed?.find((node) => node.id === id)?.id ?? id
+    if (hasNode(changedId)) scrollToNode(changedId)
+  } catch (cause) {
+    const actual = boardConflictActual(cause)
+    if (actual) {
+      conflict.value = { id, mode: 'update', actual }
+      remoteUpdate.value = null
+      nodeError.value = ''
+    } else {
+      nodeError.value = errorMessage(cause)
+    }
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function saveEdit(): Promise<void> {
+  await submitUpdate(editRev.value)
+}
+
+async function retryUpdateConflict(): Promise<void> {
+  const current = conflict.value
+  if (!current || current.mode !== 'update' || submitting.value) return
+  const rev = current.actual.rev
+  conflict.value = null
+  editRev.value = rev
+  await submitUpdate(rev)
+}
+
+/* ------------------------------- insert --------------------------------- */
+
+function clearEditForInsert(): boolean {
+  if (!editingId.value) return true
+  if (draftDirty.value) {
+    actionError.value = '请先保存或取消当前节点的编辑。'
+    return false
+  }
+  cancelEdit()
+  return true
+}
+
+function openInsert(after?: string, before?: string): void {
+  if (!editable.value || submitting.value) return
+  if (!clearEditForInsert()) return
+  actionError.value = ''
+  nodeError.value = ''
+  if (after) insertTarget.value = { after }
+  else if (before) insertTarget.value = { before }
+  else insertTarget.value = {}
+}
+
+function cancelInsert(): void {
+  insertTarget.value = null
+}
+
+function isInsertingAt(after?: string, before?: string): boolean {
+  const target = insertTarget.value
+  if (!target) return false
+  if (before !== undefined) return target.before === before && !target.after
+  if (after !== undefined) return target.after === after && !target.before
+  return !target.before && !target.after
+}
+
+async function submitInsert(value: BoardInsertValue): Promise<void> {
+  if (submitting.value || !editable.value) return
+  const type = value.type
+  const urlType = isUrlType(type)
+  const raw = urlType ? (value.url ?? '') : (value.text ?? '')
+  if (!raw.trim()) {
+    throw new Error(urlType ? '请填写 URL' : '请填写节点内容')
+  }
+  const op: BoardOp = {
+    op: 'insert',
+    type,
+    ...(insertTarget.value?.after ? { after: insertTarget.value.after } : {}),
+    ...(insertTarget.value?.before ? { before: insertTarget.value.before } : {}),
+    ...(urlType ? { url: raw.trim() } : { text: raw }),
+  }
+  const knownIds = new Set(nodeIds.value)
+  submitting.value = true
+  actionError.value = ''
+  try {
+    const result = await props.onOps?.([op])
+    insertTarget.value = null
+    await nextTick()
+    await nextTick()
+    const newId =
+      result?.changed?.find((node) => !knownIds.has(node.id))?.id ?? result?.changed?.[0]?.id
+    if (newId && hasNode(newId)) scrollToNode(newId)
+  } catch (cause) {
+    const actual = boardConflictActual(cause)
+    if (actual) throw new Error('CoS 刚改过这里，白板已变化，请刷新后重试。')
+    throw cause
+  } finally {
+    submitting.value = false
+  }
+}
+
+/* -------------------------------- move ---------------------------------- */
+
+function isFirstNode(id: string): boolean {
+  return nodeIndexById.value.get(id) === 0
+}
+
+function isLastNode(id: string): boolean {
+  const index = nodeIndexById.value.get(id)
+  return index === undefined ? false : index === nodes.value.length - 1
+}
+
+function clearDrag(): void {
+  draggingId.value = ''
+  dropTarget.value = null
+}
+
+function canDrag(): boolean {
+  return editable.value && !submitting.value && !editingId.value && !insertTarget.value
+}
+
+function dragHandleAllowed(target: EventTarget | null): boolean {
+  if (!target || !(target instanceof Element)) return true
+  if (target.closest('[data-board-drag-handle]')) return true
+  return !target.closest('button, a, input, textarea, select, [role="button"]')
+}
+
+function onDragStart(event: DragEvent, node: BoardNode): void {
+  if (!canDrag() || !dragHandleAllowed(event.target)) {
+    event.preventDefault()
+    return
+  }
+  draggingId.value = node.id
+  dropTarget.value = null
+  actionError.value = ''
+  try {
+    event.dataTransfer?.setData?.('text/plain', node.id)
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+  } catch {
+    // Synthetic test events may not implement dataTransfer.
+  }
+}
+
+function resolveDropPosition(event: DragEvent, target: BoardNode): 'before' | 'after' {
+  const current = event.currentTarget as HTMLElement | null
+  const rect = current?.getBoundingClientRect?.()
+  const y = typeof event.clientY === 'number' && Number.isFinite(event.clientY) ? event.clientY : NaN
+  if (rect && rect.height > 0 && Number.isFinite(y)) {
+    return y < rect.top + rect.height / 2 ? 'before' : 'after'
+  }
+  const source = nodeIndexById.value.get(draggingId.value)
+  const targetIndex = nodeIndexById.value.get(target.id)
+  if (source === undefined || targetIndex === undefined || source === targetIndex) return 'after'
+  return source < targetIndex ? 'after' : 'before'
+}
+
+function onDragOver(event: DragEvent, node: BoardNode): void {
+  if (!canDrag() || !draggingId.value) return
+  if (draggingId.value === node.id) {
+    dropTarget.value = null
+    return
+  }
+  event.preventDefault()
+  try {
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  } catch {
+    // ignore synthetic events
+  }
+  dropTarget.value = { id: node.id, position: resolveDropPosition(event, node) }
+}
+
+function onDragLeave(event: DragEvent, node: BoardNode): void {
+  if (dropTarget.value?.id !== node.id) return
+  const current = event.currentTarget as HTMLElement | null
+  const related = event.relatedTarget as Node | null
+  if (current && related && current.contains(related)) return
+  dropTarget.value = null
+}
+
+function onDrop(event: DragEvent, node: BoardNode): void {
+  event.preventDefault()
+  const sourceId = draggingId.value
+  if (!sourceId || !canDrag()) {
+    clearDrag()
+    return
+  }
+  const position =
+    dropTarget.value?.id === node.id
+      ? dropTarget.value.position
+      : resolveDropPosition(event, node)
+  clearDrag()
+  if (sourceId === node.id) return
+  const sourceIndex = nodeIndexById.value.get(sourceId)
+  const targetIndex = nodeIndexById.value.get(node.id)
+  if (sourceIndex === undefined || targetIndex === undefined) return
+  if (position === 'before' && sourceIndex === targetIndex - 1) return
+  if (position === 'after' && sourceIndex === targetIndex + 1) return
+  const op: BoardOp =
+    position === 'before'
+      ? { op: 'move', id: sourceId, before: node.id }
+      : { op: 'move', id: sourceId, after: node.id }
+  void submitMove(op, sourceId)
+}
+
+function onDragEnd(): void {
+  clearDrag()
+}
+
+function moveByButton(node: BoardNode, direction: -1 | 1): void {
+  if (!editable.value || submitting.value) return
+  const index = nodeIndexById.value.get(node.id)
+  if (index === undefined) return
+  const targetId = nodeIds.value[index + direction]
+  if (!targetId) return
+  const op: BoardOp =
+    direction < 0
+      ? { op: 'move', id: node.id, before: targetId }
+      : { op: 'move', id: node.id, after: targetId }
+  void submitMove(op, node.id)
+}
+
+async function submitMove(op: BoardOp, movedId: string): Promise<void> {
+  if (submitting.value || !editable.value) return
+  submitting.value = true
+  actionError.value = ''
+  nodeError.value = ''
+  try {
+    await props.onOps?.([op])
+    await nextTick()
+    await nextTick()
+    if (hasNode(movedId)) scrollToNode(movedId)
+  } catch (cause) {
+    const actual = boardConflictActual(cause)
+    actionError.value = actual
+      ? 'CoS 刚改过这里：白板已变化，已保留原顺序。'
+      : errorMessage(cause)
+    void props.onReloadBoard?.()
+  } finally {
+    submitting.value = false
+  }
+}
+
+/* -------------------------------- delete -------------------------------- */
+
+async function askDelete(node: BoardNode): Promise<void> {
+  if (!editable.value || submitting.value) return
+  if (editingId.value === node.id && draftDirty.value) {
+    actionError.value = '请先保存或取消当前节点的编辑。'
+    return
+  }
+  const preview = boardExcerpt(nodeContent(node), 40) || node.id
+  const result = await ui.confirm({
+    title: '删除节点？',
+    body: `将删除节点「${preview}」。CoS 会收到白板变更通知。`,
+    confirmLabel: '删除',
+    cancelLabel: '取消',
+    danger: true,
+    confirmTestId: 'board-delete-confirm',
+    cancelTestId: 'board-delete-cancel',
+  })
+  if (!result.ok) return
+  await submitDelete(node.id, node.rev)
+}
+
+async function submitDelete(id: string, rev: number): Promise<void> {
+  if (submitting.value || !editable.value) return
+  submitting.value = true
+  actionError.value = ''
+  nodeError.value = ''
+  try {
+    await props.onOps?.([{ op: 'delete', id, rev }])
+    if (conflict.value?.id === id) conflict.value = null
+    if (remoteUpdate.value?.id === id) remoteUpdate.value = null
+  } catch (cause) {
+    const actual = boardConflictActual(cause)
+    if (actual) {
+      conflict.value = { id, mode: 'delete', actual }
+    } else {
+      actionError.value = errorMessage(cause)
+    }
+  } finally {
+    submitting.value = false
+  }
+}
+
+function dismissConflict(): void {
+  conflict.value = null
+}
+
+async function retryDeleteConflict(): Promise<void> {
+  const current = conflict.value
+  if (!current || current.mode !== 'delete' || submitting.value) return
+  const rev = current.actual.rev
+  const id = current.id
+  conflict.value = null
+  await submitDelete(id, rev)
+}
+
+/* ------------------------------ rendering ------------------------------- */
 
 function mermaidSource(text: string): string {
   const source = text ?? ''
@@ -179,7 +657,9 @@ watch(
   () => props.hash,
   (hash) => {
     hashApplied = false
-    void nextTick(() => applyHash(hash || (typeof window !== 'undefined' ? window.location.hash : '')))
+    void nextTick(() =>
+      applyHash(hash || (typeof window !== 'undefined' ? window.location.hash : '')),
+    )
   },
 )
 
@@ -192,6 +672,56 @@ watch(
       )
     }
   },
+)
+
+// Editing draft safety: incoming board updates (CoS SSE or own save) never
+// clear the draft; a change to the edited node surfaces a remote hint while
+// keeping the original rev for saving so the server can detect the conflict.
+watch(
+  () => props.board,
+  () => {
+    if (!editingId.value) return
+    if (submitting.value) return
+    const current = nodeById(editingId.value)
+    if (!current) {
+      if (
+        !remoteUpdate.value ||
+        remoteUpdate.value.id !== editingId.value ||
+        !remoteUpdate.value.deleted
+      ) {
+        remoteUpdate.value = {
+          id: editingId.value,
+          rev: 0,
+          content: '',
+          type: editType.value,
+          deleted: true,
+        }
+      }
+      return
+    }
+    const content = nodeContent(current)
+    if (current.rev !== editRev.value || content !== editOriginalContent.value) {
+      if (
+        remoteUpdate.value &&
+        remoteUpdate.value.id === current.id &&
+        !remoteUpdate.value.deleted &&
+        remoteUpdate.value.rev === current.rev &&
+        remoteUpdate.value.content === content &&
+        remoteUpdate.value.type === current.type
+      ) {
+        return
+      }
+      remoteUpdate.value = {
+        id: current.id,
+        rev: current.rev,
+        content,
+        type: current.type,
+      }
+    } else if (remoteUpdate.value?.id === current.id) {
+      remoteUpdate.value = null
+    }
+  },
+  { flush: 'pre' },
 )
 
 /** Preserve page/container scroll position across SSE board reloads. */
@@ -276,70 +806,301 @@ onBeforeUnmount(() => {
     >
       <b>还没有内容</b>
       <p>CoS 可以用 board_edit 写入节点，或新建白板。</p>
+      <div v-if="editable" class="docs-board-empty-action">
+        <BoardInsertForm
+          v-if="isInsertingAt()"
+          :on-cancel="cancelInsert"
+          :on-submit="submitInsert"
+        />
+        <button
+          v-else
+          type="button"
+          class="docs-board-btn docs-board-btn--primary"
+          data-testid="board-insert-empty"
+          :disabled="submitting"
+          @click="openInsert()"
+        >新建节点</button>
+      </div>
     </div>
 
     <div v-else class="docs-board-layout">
       <div class="docs-board-main" data-testid="board-nodes">
+        <div v-if="actionError" class="docs-board-action-error" data-testid="board-action-error" role="alert">
+          {{ actionError }}
+        </div>
+
+        <div v-if="editable && nodes.length" class="docs-board-insert-slot">
+          <BoardInsertForm
+            v-if="isInsertingAt(undefined, nodes[0]!.id)"
+            :on-cancel="cancelInsert"
+            :on-submit="submitInsert"
+          />
+          <button
+            v-else
+            type="button"
+            class="docs-board-insert-btn"
+            data-testid="board-insert-before"
+            :data-before="nodes[0]!.id"
+            :disabled="submitting"
+            @click="openInsert(undefined, nodes[0]!.id)"
+          >＋ 在最前插入</button>
+        </div>
+
         <template v-for="entry in entries" :key="entry.kind === 'node' ? entry.node.id : entry.key">
-          <section
-            v-if="entry.kind === 'node'"
-            :id="entry.node.id"
-            class="docs-board-node"
-            :class="[
-              `docs-board-node--${entry.node.type}`,
-              {
-                'is-board-highlight': highlightSet.has(entry.node.id) || flashNodeId === entry.node.id,
-              },
-            ]"
-            :data-testid="'board-node'"
-            :data-node-id="entry.node.id"
-            :data-node-type="entry.node.type"
-            :tabindex="-1"
-          >
-            <template v-if="entry.node.type === 'markdown'">
-              <MarkdownView class="board-markdown" :source="entry.node.text ?? ''" />
-            </template>
+          <template v-if="entry.kind === 'node'">
+            <section
+              :id="entry.node.id"
+              class="docs-board-node"
+              :class="[
+                `docs-board-node--${entry.node.type}`,
+                {
+                  'is-board-highlight':
+                    highlightSet.has(entry.node.id) || flashNodeId === entry.node.id,
+                  'is-drop-before':
+                    dropTarget?.id === entry.node.id && dropTarget.position === 'before',
+                  'is-drop-after':
+                    dropTarget?.id === entry.node.id && dropTarget.position === 'after',
+                },
+              ]"
+              :data-testid="'board-node'"
+              :data-node-id="entry.node.id"
+              :data-node-type="entry.node.type"
+              :data-drop-position="
+                dropTarget?.id === entry.node.id ? dropTarget.position : undefined
+              "
+              :draggable="canDrag()"
+              :tabindex="-1"
+              @dragstart="onDragStart($event, entry.node)"
+              @dragover="onDragOver($event, entry.node)"
+              @dragleave="onDragLeave($event, entry.node)"
+              @drop="onDrop($event, entry.node)"
+              @dragend="onDragEnd"
+            >
+              <div v-if="editable" class="docs-board-node-tools">
+                <span
+                  class="docs-board-drag-handle"
+                  data-board-drag-handle
+                  data-testid="board-drag-handle"
+                  aria-hidden="true"
+                  title="拖动排序"
+                >⋮⋮</span>
+                <template v-if="editingId !== entry.node.id">
+                  <button
+                    type="button"
+                    class="docs-board-tool-btn"
+                    data-testid="board-node-edit"
+                    :aria-label="`编辑节点 ${entry.node.id}`"
+                    :disabled="submitting || !isKnownType(entry.node.type)"
+                    @click.stop="startEdit(entry.node)"
+                  >编辑</button>
+                  <button
+                    type="button"
+                    class="docs-board-tool-btn"
+                    data-testid="board-node-move-up"
+                    :aria-label="`上移节点 ${entry.node.id}`"
+                    :disabled="submitting || isFirstNode(entry.node.id)"
+                    @click.stop="moveByButton(entry.node, -1)"
+                  >上移</button>
+                  <button
+                    type="button"
+                    class="docs-board-tool-btn"
+                    data-testid="board-node-move-down"
+                    :aria-label="`下移节点 ${entry.node.id}`"
+                    :disabled="submitting || isLastNode(entry.node.id)"
+                    @click.stop="moveByButton(entry.node, 1)"
+                  >下移</button>
+                  <button
+                    type="button"
+                    class="docs-board-tool-btn docs-board-tool-btn--danger"
+                    data-testid="board-node-delete"
+                    :aria-label="`删除节点 ${entry.node.id}`"
+                    :disabled="submitting"
+                    @click.stop="askDelete(entry.node)"
+                  >删除</button>
+                </template>
+              </div>
 
-            <template v-else-if="entry.node.type === 'mermaid'">
-              <MarkdownView class="board-mermaid" :source="mermaidSource(entry.node.text ?? '')" />
-            </template>
-
-            <template v-else-if="entry.node.type === 'image'">
-              <template v-if="isSafeBoardImageUrl(entry.node.url ?? '')">
-                <div v-if="imageFailed(entry.node)" class="board-image-fallback" data-testid="board-image-fallback">
-                  <b>图片加载失败</b>
-                  <code>{{ entry.node.url }}</code>
-                </div>
-                <img
+              <div v-if="editingId === entry.node.id" class="docs-board-editor">
+                <textarea
+                  v-if="!isUrlType(editType)"
+                  v-model="draft"
+                  class="textarea ui-control docs-board-editor-input"
+                  :class="{ 'is-mono': editType === 'mermaid' }"
+                  data-testid="board-node-editor"
+                  :aria-label="`编辑节点 ${entry.node.id}`"
+                  :disabled="submitting"
+                  rows="4"
+                  @keydown="onNodeEditorKeydown"
+                ></textarea>
+                <input
                   v-else
-                  class="board-image"
-                  data-testid="board-image"
-                  :src="(entry.node.url ?? '').trim()"
-                  :alt="imageAlt(entry.node)"
-                  loading="lazy"
-                  @error="onImageError(entry.node)"
+                  v-model="draft"
+                  type="text"
+                  class="input ui-control docs-board-editor-input"
+                  data-testid="board-node-editor"
+                  :aria-label="`编辑节点 ${entry.node.id} URL`"
+                  :disabled="submitting"
+                  @keydown="onNodeEditorKeydown"
                 />
+                <p v-if="nodeError" class="docs-board-node-error" data-testid="board-node-error" role="alert">
+                  {{ nodeError }}
+                </p>
+                <div class="docs-board-edit-actions">
+                  <button
+                    type="button"
+                    class="docs-board-btn docs-board-btn--primary"
+                    data-testid="board-node-save"
+                    :disabled="submitting"
+                    @click="saveEdit"
+                  >{{ submitting ? '保存中…' : '保存' }}</button>
+                  <button
+                    type="button"
+                    class="docs-board-btn"
+                    data-testid="board-node-cancel"
+                    :disabled="submitting"
+                    @click="cancelEdit"
+                  >取消</button>
+                  <span class="docs-board-edit-hint">⌘/Ctrl + Enter 保存 · Esc 取消</span>
+                </div>
+              </div>
+
+              <template v-else>
+                <template v-if="entry.node.type === 'markdown'">
+                  <MarkdownView class="board-markdown" :source="entry.node.text ?? ''" />
+                </template>
+
+                <template v-else-if="entry.node.type === 'mermaid'">
+                  <MarkdownView class="board-mermaid" :source="mermaidSource(entry.node.text ?? '')" />
+                </template>
+
+                <template v-else-if="entry.node.type === 'image'">
+                  <template v-if="isSafeBoardImageUrl(entry.node.url ?? '')">
+                    <div v-if="imageFailed(entry.node)" class="board-image-fallback" data-testid="board-image-fallback">
+                      <b>图片加载失败</b>
+                      <code>{{ entry.node.url }}</code>
+                    </div>
+                    <img
+                      v-else
+                      class="board-image"
+                      data-testid="board-image"
+                      :src="(entry.node.url ?? '').trim()"
+                      :alt="imageAlt(entry.node)"
+                      loading="lazy"
+                      @error="onImageError(entry.node)"
+                    />
+                  </template>
+                  <div v-else class="board-image-unsafe" data-testid="board-image-unsafe">
+                    <b>不安全的图片地址，未加载</b>
+                    <code>{{ entry.node.url ?? '' }}</code>
+                  </div>
+                </template>
+
+                <template v-else-if="entry.node.type === 'link'">
+                  <LinkCard v-if="(entry.node.url ?? '').trim()" :url="(entry.node.url ?? '').trim()" />
+                  <div v-else class="board-unknown" data-testid="board-unknown-node">
+                    链接节点缺少地址
+                  </div>
+                </template>
+
+                <template v-else>
+                  <div class="board-unknown" data-testid="board-unknown-node">
+                    未知节点类型：{{ entry.node.type || 'unknown' }}
+                    <code v-if="entry.node.text || entry.node.url">{{ entry.node.text || entry.node.url }}</code>
+                  </div>
+                </template>
               </template>
-              <div v-else class="board-image-unsafe" data-testid="board-image-unsafe">
-                <b>不安全的图片地址，未加载</b>
-                <code>{{ entry.node.url ?? '' }}</code>
-              </div>
-            </template>
 
-            <template v-else-if="entry.node.type === 'link'">
-              <LinkCard v-if="(entry.node.url ?? '').trim()" :url="(entry.node.url ?? '').trim()" />
-              <div v-else class="board-unknown" data-testid="board-unknown-node">
-                链接节点缺少地址
+              <div
+                v-if="
+                  editingId === entry.node.id &&
+                  remoteUpdate?.id === entry.node.id &&
+                  conflict?.id !== entry.node.id
+                "
+                class="docs-board-remote-hint"
+                data-testid="board-node-remote-hint"
+                role="status"
+              >
+                <b>CoS 刚改过这里</b>
+                <p v-if="remoteUpdate.deleted">远端节点已被删除；你的本地草稿仍保留在编辑框中。</p>
+                <template v-else>
+                  <p>远端已有新版本（rev {{ remoteUpdate.rev }}）：</p>
+                  <pre data-testid="board-node-remote-actual">{{ remoteUpdate.content }}</pre>
+                </template>
+                <button
+                  type="button"
+                  class="docs-board-btn"
+                  data-testid="board-node-adopt"
+                  :disabled="submitting"
+                  @click="adoptLatest"
+                >采用最新内容</button>
               </div>
-            </template>
 
-            <template v-else>
-              <div class="board-unknown" data-testid="board-unknown-node">
-                未知节点类型：{{ entry.node.type || 'unknown' }}
-                <code v-if="entry.node.text || entry.node.url">{{ entry.node.text || entry.node.url }}</code>
+              <div
+                v-if="conflict?.id === entry.node.id"
+                class="docs-board-conflict"
+                data-testid="board-conflict"
+                :data-conflict-mode="conflict.mode"
+                role="alert"
+              >
+                <b>CoS 刚改过这里</b>
+                <p>
+                  最新版本（rev {{ conflict.actual.rev }} · {{ conflict.actual.type || '节点' }}）：
+                </p>
+                <pre data-testid="board-conflict-actual">{{ previewContent(conflict.actual) }}</pre>
+                <div class="docs-board-edit-actions">
+                  <template v-if="conflict.mode === 'update'">
+                    <button
+                      type="button"
+                      class="docs-board-btn docs-board-btn--primary"
+                      data-testid="board-conflict-retry"
+                      :disabled="submitting"
+                      @click="retryUpdateConflict"
+                    >用最新版本再保存</button>
+                    <button
+                      type="button"
+                      class="docs-board-btn"
+                      data-testid="board-conflict-cancel"
+                      :disabled="submitting"
+                      @click="adoptLatest"
+                    >放弃草稿，采用最新内容</button>
+                  </template>
+                  <template v-else>
+                    <button
+                      type="button"
+                      class="docs-board-btn docs-board-btn--danger"
+                      data-testid="board-conflict-retry"
+                      :disabled="submitting"
+                      @click="retryDeleteConflict"
+                    >确认重试删除（使用最新 rev）</button>
+                    <button
+                      type="button"
+                      class="docs-board-btn"
+                      data-testid="board-conflict-cancel"
+                      :disabled="submitting"
+                      @click="dismissConflict"
+                    >取消</button>
+                  </template>
+                </div>
               </div>
-            </template>
-          </section>
+            </section>
+
+            <div v-if="editable" class="docs-board-insert-slot">
+              <BoardInsertForm
+                v-if="isInsertingAt(entry.node.id)"
+                :on-cancel="cancelInsert"
+                :on-submit="submitInsert"
+              />
+              <button
+                v-else
+                type="button"
+                class="docs-board-insert-btn"
+                data-testid="board-insert-after"
+                :data-after="entry.node.id"
+                :disabled="submitting"
+                @click="openInsert(entry.node.id)"
+              >＋ 在此后插入</button>
+            </div>
+          </template>
 
           <div
             v-else
@@ -357,6 +1118,22 @@ onBeforeUnmount(() => {
             </details>
           </div>
         </template>
+
+        <div v-if="editable" class="docs-board-insert-slot docs-board-insert-slot--end">
+          <BoardInsertForm
+            v-if="isInsertingAt()"
+            :on-cancel="cancelInsert"
+            :on-submit="submitInsert"
+          />
+          <button
+            v-else
+            type="button"
+            class="docs-board-insert-btn"
+            data-testid="board-insert-end"
+            :disabled="submitting"
+            @click="openInsert()"
+          >＋ 在末尾插入</button>
+        </div>
       </div>
 
       <aside v-if="toc.length" class="board-toc" data-testid="board-toc" aria-label="白板目录">
@@ -395,7 +1172,7 @@ onBeforeUnmount(() => {
 }
 .docs-board-main {
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-2);
   min-width: 0;
 }
 .docs-board-node {
@@ -404,17 +1181,188 @@ onBeforeUnmount(() => {
   padding: var(--space-2);
   margin: calc(var(--space-2) * -1);
   border-radius: 8px;
-  transition: background 0.35s ease, box-shadow 0.35s ease;
+  transition: background 0.35s ease, box-shadow 0.35s ease, border-color 0.15s ease;
   overflow-wrap: anywhere;
 }
 .docs-board-node.is-board-highlight {
   background: color-mix(in srgb, var(--copper) 12%, transparent);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--copper) 45%, transparent);
 }
+.docs-board-node.is-drop-before {
+  box-shadow: 0 -2px 0 0 var(--copper);
+}
+.docs-board-node.is-drop-after {
+  box-shadow: 0 2px 0 0 var(--copper);
+}
 .docs-board-node:focus {
   outline: none;
 }
-.board-toc {
+.docs-board-node-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 22px;
+  margin-bottom: var(--space-1);
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+.docs-board-node:hover .docs-board-node-tools,
+.docs-board-node:focus-within .docs-board-node-tools {
+  opacity: 1;
+}
+.docs-board-drag-handle {
+  cursor: grab;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  padding: 2px 3px;
+  user-select: none;
+}
+.docs-board-drag-handle:active {
+  cursor: grabbing;
+}
+.docs-board-tool-btn,
+.docs-board-insert-btn,
+.docs-board-btn {
+  appearance: none;
+  border: 1px solid var(--hair);
+  border-radius: 5px;
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 11px;
+  line-height: 1.35;
+  padding: 2px 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.docs-board-tool-btn:hover:not(:disabled),
+.docs-board-insert-btn:hover:not(:disabled),
+.docs-board-btn:hover:not(:disabled) {
+  background: var(--sheet-2);
+  color: var(--ink);
+  border-color: var(--hair-strong);
+}
+.docs-board-tool-btn:disabled,
+.docs-board-insert-btn:disabled,
+.docs-board-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.docs-board-tool-btn--danger:hover:not(:disabled),
+.docs-board-btn--danger {
+  color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 40%, var(--hair));
+}
+.docs-board-btn--primary {
+  background: var(--copper);
+  border-color: var(--copper);
+  color: #fff;
+}
+.docs-board-btn--primary:hover:not(:disabled) {
+  background: var(--copper-ink);
+  border-color: var(--copper-ink);
+  color: #fff;
+}
+.docs-board-insert-slot {
+  padding: 1px 0;
+}
+.docs-board-insert-slot--end {
+  padding-top: var(--space-2);
+}
+.docs-board-insert-btn {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+  width: 100%;
+  text-align: left;
+  padding: 2px 8px;
+}
+.docs-board-editor {
+  display: grid;
+  gap: var(--space-2);
+}
+.docs-board-editor-input {
+  width: 100%;
+  min-height: 72px;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  line-height: 1.65;
+  resize: vertical;
+}
+textarea.docs-board-editor-input {
+  min-height: 112px;
+}
+.docs-board-editor-input.is-mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.docs-board-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.docs-board-edit-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+.docs-board-node-error,
+.docs-board-action-error,
+.docs-board-remote-hint,
+.docs-board-conflict {
+  font-size: 12px;
+  line-height: 1.55;
+  border-radius: 6px;
+  padding: var(--space-2) var(--space-2-5);
+  overflow-wrap: anywhere;
+}
+.docs-board-node-error,
+.docs-board-action-error {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--red) 35%, var(--hair));
+}
+.docs-board-node-error {
+  margin: 0;
+}
+.docs-board-remote-hint,
+.docs-board-conflict {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--copper) 9%, var(--sheet));
+  border: 1px solid color-mix(in srgb, var(--copper) 45%, var(--hair));
+  display: grid;
+  gap: var(--space-1-5);
+}
+.docs-board-remote-hint p,
+.docs-board-conflict p {
+  margin: 0;
+  color: var(--muted);
+}
+.docs-board-remote-hint pre,
+.docs-board-conflict pre {
+  margin: 0;
+  padding: var(--space-2);
+  border-radius: 5px;
+  background: var(--sheet);
+  border: 1px solid var(--hair);
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 160px;
+  overflow: auto;
+}
+.docs-board-empty-action {
+  margin-top: var(--space-3);
+  display: grid;
+  gap: var(--space-2);
+  max-width: 520px;
+  margin-left: auto;
+  margin-right: auto;
+  text-align: left;
+}
+.docs-board-toc {
   position: sticky;
   top: var(--space-5);
   min-width: 0;
@@ -588,7 +1536,7 @@ onBeforeUnmount(() => {
   .docs-board-layout {
     grid-template-columns: minmax(0, 1fr);
   }
-  .board-toc {
+  .docs-board-toc {
     position: static;
     order: -1;
     max-height: none;
