@@ -426,7 +426,8 @@ function leaderPageFetch(all: HubRow[], options: { unreadFromSeq?: number } = {}
     if (path === '/api/v1/rooms/room-1/messages') return messagePage(all, url.searchParams, options.unreadFromSeq)
     if (path === '/api/v1/rooms/room-1') {
       return ok({
-        room: { id: 'room-1', kind: 'leader', status: 'open', latestSeq: all.at(-1)?.seq ?? 0, agentId: 'leader-1' },
+        // Team room: ?thread= wins over #msg- there (Leader rooms ignore thread).
+        room: { id: 'room-1', kind: 'office', status: 'open', latestSeq: all.at(-1)?.seq ?? 0, agentId: 'leader-1' },
         latestSeq: all.at(-1)?.seq ?? 0,
         members: ['boss', 'cos', 'leader-1'],
       })
@@ -436,7 +437,7 @@ function leaderPageFetch(all: HubRow[], options: { unreadFromSeq?: number } = {}
         rooms: [
           {
             id: 'room-1',
-            kind: 'leader',
+            kind: 'office',
             agentId: 'leader-1',
             status: 'open',
             latestSeq: all.at(-1)?.seq ?? 0,

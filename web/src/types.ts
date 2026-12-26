@@ -85,6 +85,8 @@ export interface Message {
   images?: ChatImage[]
   /** Quoted-reference card (message data.ref): board / knowledge / file. */
   reference?: ReferenceCard
+  /** Leader-room reply-as-reference: one-line quote of the message being replied to. */
+  quote?: { id: string; name: string; text: string }
   /** Agent ids mentioned by this message (`@name` mention chips). */
   mentions?: string[]
   replies?: ThreadReply[]

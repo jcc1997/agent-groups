@@ -5,6 +5,11 @@ import { isArchivedAgent, type LeaderView } from './leaderView'
 export type RoomListKind = 'leader' | 'office'
 export type RoomDotState = 'working' | 'error' | 'none'
 
+export interface RoomListMember {
+  id: string
+  name: string
+}
+
 export interface RoomListRow {
   roomId: string
   roomKind: RoomListKind
@@ -22,6 +27,8 @@ export interface RoomListRow {
   sortTimeMs: number
   originalIndex: number
   memberIds: string[]
+  /** Named members (up to 4) for the team avatar grid. */
+  members: RoomListMember[]
 }
 
 export interface RoomListRowOptions {
@@ -166,6 +173,25 @@ export function buildRoomListRows(
       if (id && !memberIds.includes(id)) memberIds.push(id)
     }
     if (leaderId && !memberIds.includes(leaderId)) memberIds.push(leaderId)
+    const memberNames = new Map<string, string>()
+    for (const member of room.members ?? []) {
+      const id = roomMemberId(member)
+      if (!id) continue
+      const name =
+        roomMemberDisplayName(member) ||
+        agentById.get(id)?.name ||
+        leaderById.get(id)?.name ||
+        (id === leaderId ? leaderName : '')
+      if (name) memberNames.set(id, name)
+    }
+    const members: RoomListMember[] = []
+    for (const id of memberIds) {
+      if (id === 'boss' || id === 'cos') continue
+      const name = memberNames.get(id) || agentById.get(id)?.name || leaderById.get(id)?.name || ''
+      if (!name) continue
+      if (!members.some((item) => item.id === id)) members.push({ id, name })
+    }
+    if (!members.length && leaderId) members.push({ id: leaderId, name: leaderName })
     const agentByMember = memberIds.map((id) => agentById.get(id) ?? leaderById.get(id)?.agent)
     const latest = room.latestMessage ?? null
     const hasLatest = latest !== null && latest !== undefined
@@ -176,7 +202,7 @@ export function buildRoomListRows(
       roomKind: kind,
       leaderId,
       leaderName,
-      name: kind === 'office' ? `${leaderName} 的团队` : leaderName,
+      name: kind === 'office' ? `${leaderName} 的 Office` : leaderName,
       latestMessage: latest,
       timeLabel: formatRoomRelativeTime(latest?.createdAt, now),
       latestText: latestTextFor(kind, latest),
@@ -187,6 +213,7 @@ export function buildRoomListRows(
       sortTimeMs,
       originalIndex: index,
       memberIds,
+      members: members.slice(0, 4),
     })
   })
   return rows

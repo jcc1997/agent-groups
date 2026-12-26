@@ -224,6 +224,12 @@ export interface MessageViews {
   repliesByRoot: Map<string, ThreadReply[]>
 }
 
+export interface MessageQuoteRef {
+  id: string
+  name: string
+  text: string
+}
+
 function nameOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: Message['from']): string {
   if (from === 'boss') return '你'
   if (from === 'system') return '系统'
@@ -332,6 +338,34 @@ export function messageViews(raw: ChatMessage[], ctx: MessageViewContext): Messa
     return view
   })
   return { top, repliesByRoot }
+}
+
+/**
+ * Leader rooms have no thread UI: a reply (a message carrying `threadRootId`)
+ * is shown inline in the main timeline as a one-line quote/reference of the
+ * message it answers. Order follows the room sequence so replies stay where
+ * they happened.
+ */
+export function messageTimelineWithQuotes(raw: ChatMessage[], ctx: MessageViewContext): LeaderMessage[] {
+  const all = raw ?? []
+  const byId = new Map<string, LeaderMessage>()
+  for (const chat of all) byId.set(chat.id, baseMessageFields(chat, ctx))
+  const timeline: LeaderMessage[] = []
+  for (const chat of all) {
+    const view = byId.get(chat.id)!
+    if (chat.threadRootId) {
+      const rootId = chat.threadRootId
+      const rootView = byId.get(rootId)
+      const rootChat = all.find((item) => item.id === rootId)
+      const rootName = rootView?.name ?? rootChat?.authorName ?? ''
+      const rootText = rootView?.text ?? (rootChat ? messageText(rootChat) : '')
+      // If the root itself is outside the loaded window, still show the id as
+      // a readable quote instead of dropping the reply.
+      view.quote = { id: rootId, name: rootName || '消息', text: rootText }
+    }
+    timeline.push(view)
+  }
+  return timeline
 }
 
 /** Extra fields attached by baseMessageFields; keep the accessor typed for templates. */

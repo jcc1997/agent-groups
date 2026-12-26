@@ -727,13 +727,12 @@ describe('DesktopLeaderPage activity row wiring', () => {
     expect(wrapper.get('.room-head').text()).not.toContain('未回复')
   })
 
-  it('shows the Boss badge for bossAuthored thread root and replies on the room route', async () => {
+  it('shows the Boss badge for bossAuthored thread root and replies on a team room route', async () => {
     seedAgents([makeAgent()])
-    seedLeaderRoom('room-leader-1')
     const rooms = [
       makeRoom({
         id: 'room-leader-1',
-        kind: 'leader',
+        kind: 'office',
         agentId: 'leader-1',
         members: ['boss', 'leader-1'],
       }),

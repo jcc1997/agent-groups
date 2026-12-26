@@ -1927,3 +1927,19 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
   color: var(--red);
 }
 .msg-failure-text { line-height: 1.5; }
+
+/* Room list rows stay inside the list column: long previews truncate instead of
+   widening the grid track or spilling over the room pane. */
+.leader-index { min-width: 0; }
+.leader-index-inner { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.leader-row { min-width: 0; max-width: 100%; }
+.leader-row .leader-main { min-width: 0; overflow: hidden; }
+.leader-row .room-row-latest,
+.leader-row .leader-desc { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+@media (min-width: 721px) {
+  .leader-layout.is-open .leader-row {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+}

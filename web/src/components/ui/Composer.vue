@@ -36,7 +36,7 @@ const props = defineProps<{
   onSend: (payload: ComposerPayload) => void | string | null | boolean | Promise<void | string | null | boolean>
   placeholder?: string
   sendLabel?: string
-  replyTo?: { name: string; excerpt: string; onCancel: () => void }
+  replyTo?: { name: string; excerpt: string; onCancel: () => void; label?: string }
   tokenSources?: ComposerTokenSource[]
   /** Selected skill ids for the room's agent(s); omitted = every enabled repo skill. */
   skillIds?: string[]
@@ -638,8 +638,12 @@ watch(
       @dragleave="onDragLeave"
       @drop="onDrop"
     >
-      <div v-if="props.replyTo" class="composer-reply-chip">
-        <span class="composer-reply-label">回复 Thread</span>
+      <div
+        v-if="props.replyTo"
+        class="composer-reply-chip"
+        :data-testid="props.replyTo.label === '引用' ? 'composer-quote' : undefined"
+      >
+        <span class="composer-reply-label">{{ props.replyTo.label ? `${props.replyTo.label} ${props.replyTo.name}` : '回复 Thread' }}</span>
         <span class="composer-reply-quote">“{{ props.replyTo.excerpt }}”</span>
         <button type="button" aria-label="取消线程回复" @click="props.replyTo.onCancel">×</button>
       </div>
