@@ -44,7 +44,7 @@ func registerSkillTools() {
 		},"additionalProperties":false}`, toolSkillList)
 	registerTool("skill_get", "读取共享技能仓库中一个条目的完整内容（leader/cos 可用；编辑前先读 body；niuma 不可用）。", `{
 		"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`, toolSkillGet)
-	registerTool("skill_create", "在共享技能仓库创建一个技能（leader/cos 自建；defaultSelected 仅 boss 可设；niuma 不可用）。", `{
+	registerTool("skill_create", "在共享技能仓库创建一个技能（leader/cos 自建；defaultSelected 仅管理面可设；niuma 不可用）。", `{
 		"type":"object","properties":{
 			"slug":{"type":"string"},
 			"name":{"type":"string"},
@@ -53,7 +53,7 @@ func registerSkillTools() {
 			"defaultSelected":{"type":"boolean"},
 			"enabled":{"type":"boolean"}
 		},"required":["slug","name","body"],"additionalProperties":false}`, toolSkillCreate)
-	registerTool("skill_update", "更新一个技能（leader/cos 可用：leader 可改任何 leader 创建的技能；cos 可改除 platform（平台固定）外的任何技能；defaultSelected 仅 boss 可设；niuma 不可用）。", `{
+	registerTool("skill_update", "更新一个技能（leader/cos 可用：leader 可改任何 leader 创建的技能；cos 可改除 platform（平台固定）外的任何技能；defaultSelected 仅管理面可设；niuma 不可用）。", `{
 		"type":"object","properties":{
 			"id":{"type":"string"},
 			"slug":{"type":"string","description":"可选：重命名技能 id（slug），仅能改自己创建的技能"},
@@ -101,7 +101,7 @@ func skillMutationAllowed(actorKind string, current shared.Skill) bool {
 func skillMutationDeniedMessage(actorKind string) string {
 	switch actorKind {
 	case shared.RoleLeader:
-		return "leader can only update/delete skills created by a leader (not platform, cos or boss-created skills)"
+		return "leader can only update/delete skills created by a leader (not platform, cos or management-created skills)"
 	case shared.RoleCoS:
 		return "cos cannot update/delete platform-fixed skills"
 	default:
@@ -114,7 +114,7 @@ func skillMutationDeniedMessage(actorKind string) string {
 // Explicit false stays allowed (an owner may clear the flag on its own skill).
 func ensureBossOnlyDefaultSelected(actorKind string, value *bool) *shared.Error {
 	if actorKind != shared.RoleBoss && value != nil && *value {
-		return shared.ForbiddenTool("only boss can set defaultSelected")
+		return shared.ForbiddenTool("defaultSelected can only be set by management")
 	}
 	return nil
 }
@@ -395,6 +395,44 @@ func (a *App) DeleteRepoSkill(ctx context.Context, actorID, actorKind, id string
 }
 
 // ----- selection / hydration / next-turn refresh -----
+
+// nonBlankSkillIDs trims ids and drops blank entries. An empty result means
+// the caller omitted the selection (explicit [] / whitespace counts as omitted
+// for CoS and Niuma, so they fall back to their role defaults).
+func nonBlankSkillIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// enabledDefaultSkillIDs returns the role default ids that still exist and are
+// enabled in the repository, preserving the role-default order. Missing or
+// disabled defaults are skipped; all disabled/missing yields an empty slice
+// (same tolerance as Leader default selection).
+func (a *App) enabledDefaultSkillIDs(ctx context.Context, ids []string) ([]string, *shared.Error) {
+	out := make([]string, 0, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := a.store.SkillsByIDs(ctx, ids)
+	if err != nil {
+		return nil, internal(err)
+	}
+	byID := map[string]shared.Skill{}
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	for _, id := range ids {
+		if row, ok := byID[id]; ok && row.Enabled {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
 
 // validateSkillSelection verifies requested ids exist and are enabled.
 func (a *App) validateSkillSelection(ctx context.Context, ids []string) ([]string, *shared.Error) {

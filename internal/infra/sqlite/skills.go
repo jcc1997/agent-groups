@@ -2,8 +2,10 @@ package sqlite
 
 import (
 	"context"
+	"sort"
 	"strings"
 
+	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/shared"
 )
 
@@ -23,6 +25,9 @@ func scanSkill(scanner interface{ Scan(...any) error }) (shared.Skill, error) {
 }
 
 // ListSkills lists the shared repository (q matches id/name/description).
+// Prompt-v10 built-in rows come first in agents.BuiltinSkills order (CoS 5 ->
+// Leader 3 -> Niuma 1); every other row (custom/user-created) follows in the
+// original created_at,id order. q filtering keeps that relative order.
 func (c *conn) ListSkills(ctx context.Context, q string, includeDisabled bool) ([]shared.Skill, error) {
 	q = strings.TrimSpace(q)
 	args := []any{}
@@ -53,7 +58,28 @@ func (c *conn) ListSkills(ctx context.Context, q string, includeDisabled bool) (
 		}
 		out = append(out, sk)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return builtinSkillRank(out[i]) < builtinSkillRank(out[j])
+	})
+	return out, nil
+}
+
+// builtinSkillRank returns the fixed agents.BuiltinSkills position for a
+// platform built-in row; custom/user-created rows (and platform rows outside
+// that list) sort after all built-ins.
+func builtinSkillRank(sk shared.Skill) int {
+	if sk.CreatedByKind != "platform" {
+		return len(agents.BuiltinSkills)
+	}
+	for i, id := range agents.BuiltinSkills {
+		if sk.ID == id {
+			return i
+		}
+	}
+	return len(agents.BuiltinSkills)
 }
 
 // GetSkill returns one repository entry.

@@ -176,16 +176,20 @@ func (a *App) CreateCoS(ctx context.Context, in CreateCoSInput) (CreateCoSResult
 		// can edit it later (fixed layers are always injected separately).
 		prompt = agents.DefaultCoSPersona()
 	}
-	skillIDs := append([]string{}, in.Skills...)
+	// Skills v2: omitted/blank selection takes the enabled subset of the role
+	// defaults from the repository (disabled/deleted defaults are skipped, all
+	// disabled yields 0 skills); an explicit non-empty selection is validated
+	// strictly and never silently ignores unknown/disabled ids.
+	skillIDs := nonBlankSkillIDs(in.Skills)
+	var normalizedSkills []string
+	var serr *shared.Error
 	if len(skillIDs) == 0 {
-		skillIDs = append([]string{}, DefaultCoSSkills...)
+		normalizedSkills, serr = a.enabledDefaultSkillIDs(ctx, agents.DefaultCoSSkillIDs)
+	} else {
+		normalizedSkills, serr = a.validateSkillSelection(ctx, skillIDs)
 	}
-	normalizedSkills, serr := a.validateSkillSelection(ctx, skillIDs)
 	if serr != nil {
 		return CreateCoSResult{}, serr
-	}
-	if len(normalizedSkills) == 0 {
-		normalizedSkills = append([]string{}, DefaultCoSSkills...)
 	}
 
 	nodeID := strings.TrimSpace(in.NodeID)
