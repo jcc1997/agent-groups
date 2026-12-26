@@ -1,8 +1,10 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { getIssue, normalizeTask, updateIssue } from '../../src/api/projects'
-import type { Agent, Issue, Task } from '../../src/api/types'
+import type { Agent, Issue, IssueChange, Task } from '../../src/api/types'
 import {
   emptyIssueFrameCopy,
   issuePendingRequestBanner,
@@ -100,6 +102,7 @@ function makeHub(overrides: {
   issues?: Issue[]
   tasks?: Record<string, Task[]>
   agents?: Agent[]
+  changes?: IssueChange[]
   failWrite?: { method?: string; pathMatch?: string; message: string }
 } = {}) {
   return createProjectHub({
@@ -107,9 +110,23 @@ function makeHub(overrides: {
     issues: { 'proj-1': overrides.issues ?? [detailIssue()] },
     tasks: overrides.tasks ?? {},
     agents: overrides.agents ?? [leader, niumaA, niumaB],
+    changes: { 'iss-1': overrides.changes ?? [] },
     playbooks: { 'proj-1': { content: TRACK_PLAYBOOK } },
     ...(overrides.failWrite ? { failWrite: overrides.failWrite } : {}),
   })
+}
+
+function change(overrides: Partial<IssueChange> & Pick<IssueChange, 'id'>): IssueChange {
+  return {
+    actorId: 'leader-1',
+    actorName: '前端 Leader',
+    actorRole: 'leader',
+    isBoss: false,
+    action: 'issue.update',
+    summary: '前端 Leader 更新了 issue',
+    createdAt: '2026-12-26T01:00:00Z',
+    ...overrides,
+  }
 }
 
 function issuePatches(hub: ReturnType<typeof createProjectHub>) {
@@ -284,13 +301,9 @@ describe('issue detail API and view helpers', () => {
       { value: '未知', label: '未知' },
     ])
 
-    expect(emptyIssueFrameCopy({ ownerAgentId: 'leader-1', ownerName: '' }, [leader])).toBe(
-      '前端 Leader还没写 Frame',
-    )
-    expect(emptyIssueFrameCopy({ ownerAgentId: '', ownerName: '' }, [leader])).toBe('Leader还没写 Frame')
-    expect(emptyIssueFrameCopy({ ownerAgentId: 'gone', ownerName: '旧 Leader' }, [leader])).toBe(
-      '旧 Leader还没写 Frame',
-    )
+    expect(emptyIssueFrameCopy({ ownerAgentId: 'leader-1', ownerName: '' }, [leader])).toBe('—')
+    expect(emptyIssueFrameCopy({ ownerAgentId: '', ownerName: '' }, [leader])).toBe('—')
+    expect(emptyIssueFrameCopy({ ownerAgentId: 'gone', ownerName: '旧 Leader' }, [leader])).toBe('—')
 
     expect(issueTaskStatusLabel('backlog')).toBe('待处理')
     expect(issueTaskStatusLabel('in_progress')).toBe('进行中')
@@ -473,10 +486,10 @@ describe('issue detail page', () => {
     expect((failedInput.element as HTMLTextAreaElement).value).toBe('失败草稿')
   })
 
-  it('shows empty Frame copy with the owner name and edits/saves Frame in place', async () => {
+  it('shows the minimal empty Frame placeholder and edits/saves Frame in place', async () => {
     const hub = makeHub({ issues: [detailIssue({ frame: '   ' })] })
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
-    expect(wrapper.get('[data-testid="issue-frame-empty"]').text()).toBe('前端 Leader还没写 Frame')
+    expect(wrapper.get('[data-testid="issue-frame-empty"]').text()).toBe('—')
     expect(wrapper.find('[data-testid="issue-frame"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="issue-frame-edit"]').exists()).toBe(true)
 
@@ -688,5 +701,122 @@ describe('issue detail page', () => {
       if (descriptor) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', descriptor)
       else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollIntoView
     }
+  })
+})
+
+describe('issue detail feedback 061-065', () => {
+  const issueDetailSource = () =>
+    fs.readFileSync(path.join(process.cwd(), 'src/components/project/IssueDetail.vue'), 'utf8')
+  const scopedCss = (source: string) => source.slice(source.indexOf('<style scoped>'))
+
+  it('061 renders empty Frame as a minimal placeholder instead of a verbose sentence', async () => {
+    const hub = makeHub({ issues: [detailIssue({ frame: '' })] })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const empty = wrapper.get('[data-testid="issue-frame-empty"]')
+    expect(empty.text()).toBe('—')
+    expect(wrapper.get('[data-testid="issue-frame-section"]').text()).not.toContain('还没写 Frame')
+  })
+
+  it('062 renders changes inside a bounded card, newest first', async () => {
+    const hub = makeHub({
+      changes: [
+        change({ id: '1', summary: '旧改动', createdAt: '2026-12-26T01:00:00Z' }),
+        change({ id: '3', summary: '最新改动', createdAt: '2026-12-26T03:00:00Z' }),
+        change({ id: '2', summary: '中间改动', createdAt: '2026-12-26T02:00:00Z' }),
+      ],
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const card = wrapper.get('[data-testid="issue-change-card"]')
+    const list = card.get('[data-testid="issue-change-list"]')
+    expect(list.findAll('[data-testid="issue-change-row"]')).toHaveLength(3)
+    expect(list.findAll('[data-testid="issue-change-summary"]').map((row) => row.text())).toEqual([
+      '最新改动',
+      '中间改动',
+      '旧改动',
+    ])
+    const css = scopedCss(issueDetailSource())
+    expect(css).toMatch(/\.issue-change-card\s*\{[^}]*max-height\s*:/s)
+    expect(css).toMatch(/\.issue-change-card\s*\{[^}]*overflow-y\s*:\s*auto/s)
+  })
+
+  it('063 drops the redundant owner status chip without losing owner state info', async () => {
+    const leftHub = makeHub({
+      issues: [
+        detailIssue({
+          ownerAgentId: 'gone',
+          ownerStatus: 'left',
+          ownerName: '旧 Leader',
+        }),
+      ],
+    })
+    const left = await mountProjectPage('/projects/proj-1/issues/iss-1', leftHub)
+    expect(left.wrapper.find('[data-testid="issue-owner-status"]').exists()).toBe(false)
+    const owner = left.wrapper.get('[data-testid="issue-owner"]')
+    expect(owner.text()).toContain('旧 Leader')
+    expect(owner.text()).toContain('已离开')
+    expect(owner.attributes('title')).toContain('旧 Leader')
+    expect(left.wrapper.get('[data-testid="issue-owner-warning"]').text()).toContain('原负责人已离开')
+
+    const healthy = await mountProjectPage('/projects/proj-1/issues/iss-1', makeHub())
+    expect(healthy.wrapper.find('[data-testid="issue-owner-status"]').exists()).toBe(false)
+    expect(healthy.wrapper.text()).not.toContain('在职')
+  })
+
+  it('064 keeps a single divider between the header and the first section', async () => {
+    const hub = makeHub()
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const header = wrapper.get('header.issue-detail-head')
+    expect(header.exists()).toBe(true)
+    expect(wrapper.get('[data-testid="issue-goal-section"]').classes()).toContain('issue-block')
+    // The shared .issue-detail-head rule draws a bottom border; the component
+    // must remove it so the next section's top border is the only divider.
+    const css = scopedCss(issueDetailSource())
+    expect(css).toMatch(/\.issue-detail-head\s*\{[^}]*border-bottom\s*:\s*(0|none)/s)
+  })
+
+  it('065 renders the header as a wrapping tag list with clickable leader/status/priority/track tags', async () => {
+    const hub = makeHub()
+    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const tags = wrapper.get('[data-testid="issue-tags"]')
+
+    const owner = tags.get('[data-testid="issue-owner"]')
+    expect(owner.text()).toContain('前端 Leader')
+    expect(owner.find('.issue-tag-chevron').exists()).toBe(true)
+    expect(owner.text()).not.toContain('负责')
+    expect(owner.text()).not.toContain('Claude')
+    expect(owner.attributes('title')).toContain('Claude Code')
+
+    const status = tags.get('[data-testid="issue-status"]')
+    expect(status.text()).toBe('进行中')
+
+    const priorityTag = tags.get('[data-testid="issue-priority-tag"]')
+    expect(priorityTag.text()).toContain('优先级')
+    expect(priorityTag.get('[data-testid="issue-priority-select"]').text()).toContain('中')
+    await priorityTag.get('.issue-tag-key').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[role="option"]').map((option) => option.text())).toEqual(['高', '中', '低'])
+    await wrapper.get('[role="option"][data-value="high"]').trigger('click')
+    await flushPromises()
+    expect(issuePatches(hub).at(-1)?.body).toEqual({ priority: 'high' })
+    expect(priorityTag.get('[data-testid="issue-priority-select"]').text()).toContain('高')
+
+    const trackTag = tags.get('[data-testid="issue-track-tag"]')
+    expect(trackTag.text()).toContain('Track')
+    expect(trackTag.get('[data-testid="issue-track-select"]').text()).toContain('前端')
+    await trackTag.get('.issue-tag-key').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[role="option"]').map((option) => option.text())).toEqual([
+      '未设置',
+      '前端',
+      '后端',
+    ])
+    await wrapper.get('[role="option"][data-value="后端"]').trigger('click')
+    await flushPromises()
+    expect(issuePatches(hub).at(-1)?.body).toEqual({ track: '后端' })
+    expect(trackTag.get('[data-testid="issue-track-select"]').text()).toContain('后端')
+
+    await owner.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/rooms/leader-1')
   })
 })

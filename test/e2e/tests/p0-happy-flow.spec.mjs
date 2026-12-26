@@ -261,7 +261,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(page.getByTestId('issue-owner')).toContainText('未指派');
     await expect(page.getByTestId('issue-goal')).toContainText('背景：用户在外面记账时经常没有网络');
     await expect(page.getByTestId('issue-goal')).toContainText('想要的结果：断网时也能记三笔账');
-    await expect(page.getByTestId('issue-frame-empty')).toContainText('Leader还没写 Frame');
+    await expect(page.getByTestId('issue-frame-empty')).toHaveText('—');
 
     await page.getByTestId('nav-leaders').click();
     await expect(page).toHaveURL(/\/rooms$/);
@@ -312,7 +312,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(observer.getByTestId('issue-title')).toHaveText('#1 断网也能记账');
     await expect(observer.getByTestId('issue-status')).toHaveText('进行中');
     await expect(observer.getByTestId('issue-owner')).toContainText('小周');
-    await expect(observer.getByTestId('issue-owner')).toContainText('Fake (dev/E2E)');
+    await expect(observer.getByTestId('issue-owner')).toHaveAttribute('title', /Fake \(dev\/E2E\)/);
     await expect(observer.getByTestId('issue-goal')).toContainText('背景：');
     await expect(observer.getByTestId('issue-goal')).toContainText('想要的结果：');
     await expect(observer.getByTestId('project-location')).toContainText('git@example.com:team/jizhangben.git');
@@ -500,7 +500,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(observer.getByTestId('issue-title')).toHaveText('#1 断网也能记账');
     await expect(observer.getByTestId('issue-status')).toHaveText('完成');
     await expect(observer.getByTestId('issue-owner')).toContainText('小周');
-    await expect(observer.getByTestId('issue-owner')).toContainText('Fake (dev/E2E)');
+    await expect(observer.getByTestId('issue-owner')).toHaveAttribute('title', /Fake \(dev\/E2E\)/);
     await expect(observer.getByTestId('issue-goal')).toContainText('背景：用户在外面记账时经常没有网络');
     await expect(observer.getByTestId('issue-goal')).toContainText('想要的结果：断网时也能记三笔账');
     await expect(observer.getByTestId('issue-frame')).toContainText('Frame：断网也能记账');
@@ -532,7 +532,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(observer.getByTestId('issue-status')).toHaveText('进行中');
     await expect(observer.getByTestId('issue-owner')).toContainText('小周');
     await expect(observer.getByTestId('issue-goal')).toContainText('背景：断网期间记的账');
-    await expect(observer.getByTestId('issue-frame-empty')).toContainText('还没写 Frame');
+    await expect(observer.getByTestId('issue-frame-empty')).toHaveText('—');
     await expect(observer.getByTestId('issue-tasks-empty')).toBeVisible();
 
     expect(await observer.evaluate(() => window.__p0NoReload)).toBe('observer-f3');
