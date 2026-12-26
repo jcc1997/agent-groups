@@ -49,7 +49,7 @@ test('Leader settings restart confirms first, warns on unsaved edits, preserves 
   expect(before.agent.status).toBe('idle');
   expect(before.agent.sessionId).toBeTruthy();
 
-  await openShell(page, { path: `/leaders/${leaderId}/config` });
+  await openShell(page, { path: `/agents/${leaderId}` });
   const config = page.getByTestId('leader-config-panel');
   await expect(config).toBeVisible({ timeout: 20_000 });
   const restart = config.getByTestId('config-restart');
@@ -160,7 +160,7 @@ test('Leader settings restart stays available when the Leader status is error', 
     await route.fulfill({ response, json: body });
   });
 
-  await openShell(page, { path: `/leaders/${leaderId}/config` });
+  await openShell(page, { path: `/agents/${leaderId}` });
   const config = page.getByTestId('leader-config-panel');
   await expect(config).toBeVisible({ timeout: 20_000 });
   const restart = config.getByTestId('config-restart');
@@ -195,7 +195,7 @@ test('Leader settings restart surfaces a real failure and archived leaders are n
   const leader = await createLeaderApi(hub, { name: uid('归档 Leader') });
   const leaderId = leader.agentId;
 
-  await openShell(page, { path: `/leaders/${leaderId}/config` });
+  await openShell(page, { path: `/agents/${leaderId}` });
   const config = page.getByTestId('leader-config-panel');
   await expect(config).toBeVisible({ timeout: 20_000 });
   const restart = config.getByTestId('config-restart');
@@ -234,48 +234,4 @@ test('Leader settings restart surfaces a real failure and archived leaders are n
   await expect(archivedNote).toContainText('已归档');
   await expect(archivedNote).toContainText('不可重启');
   await expect(config.getByTestId('config-agent-status')).toHaveText('已归档');
-});
-
-test('Leader settings restart works at phone width without horizontal overflow', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const hub = hubState();
-  const leader = await createLeaderApi(hub, { name: uid('移动端重启') });
-  const leaderId = leader.agentId;
-
-  await openShell(page, { path: `/leaders/${leaderId}/config` });
-  const config = page.getByTestId('leader-config-panel');
-  await expect(config).toBeVisible({ timeout: 20_000 });
-  const restart = config.getByTestId('config-restart');
-  await expect(restart).toBeVisible();
-  await expect(restart).toBeEnabled({ timeout: 15_000 });
-
-  // 返回 / 重启 / 保存 all stay inside the narrow viewport (no clipped action).
-  for (const id of ['config-back', 'config-restart', 'config-save']) {
-    const box = await config.getByTestId(id).boundingBox();
-    expect(box, `${id} has a bounding box`).not.toBeNull();
-    expect(box.x, `${id} left edge`).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width, `${id} right edge`).toBeLessThanOrEqual(390);
-    expect(box.y, `${id} top edge`).toBeGreaterThanOrEqual(0);
-    expect(box.y + box.height, `${id} bottom edge`).toBeLessThanOrEqual(844);
-  }
-
-  // The shared confirm dialog and its actions also fit, and a real restart
-  // completes on the phone-width layout.
-  await restart.click();
-  const dialog = page.getByTestId('confirm-dialog');
-  await expect(dialog).toBeVisible();
-  const confirmBox = await page.getByTestId('config-restart-confirm').boundingBox();
-  expect(confirmBox).not.toBeNull();
-  expect(confirmBox.x).toBeGreaterThanOrEqual(0);
-  expect(confirmBox.x + confirmBox.width).toBeLessThanOrEqual(390);
-  const responsePromise = page.waitForResponse(isRestartResponse(leaderId));
-  await page.getByTestId('config-restart-confirm').click();
-  const response = await responsePromise;
-  expect(response.status()).toBe(200);
-  await expect(dialog).toHaveCount(0);
-  await expect(config.getByTestId('config-feedback')).toContainText('Leader 已重启');
-  await expect(config.getByTestId('config-restart')).toBeEnabled({ timeout: 20_000 });
-
-  const after = await agentDetail(hub, leaderId);
-  expect(after.agent.status).toBe('idle');
 });

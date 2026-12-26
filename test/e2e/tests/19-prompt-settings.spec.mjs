@@ -28,12 +28,12 @@ async function previewOf(hub, agentId) {
   return res.body.data;
 }
 
-// T8 (M9 rewrite): Settings → 05 提示词 is no longer an editable global role
+// T8 (M9 rewrite): Settings 04 提示词 is no longer an editable global role
 // prompt form. The three fixed layers and the default CoS / Niuma
 // personas are read-only previews; /meta exposes the 7 M9 promptDefaults and
 // no legacy role_* fields; legacy [prompts] role_* overrides are ignored by the
 // runtime prompt assembly (CoS old-role bug fixed).
-test('T8 Settings 06 fixed layers + default personas are read-only; meta promptDefaults are M9 and legacy role_* overrides are ignored', async ({ page }) => {
+test('T8 Settings 04 fixed layers + default personas are read-only; meta promptDefaults are M9 and legacy role_* overrides are ignored', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('T8 固定层') });
   const pd = await metaPromptDefaults(hub);
@@ -78,7 +78,7 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(pd.niumaPrompt).toContain('你把一个 task 做完整');
   expect(pd.niumaPrompt).not.toMatch(/boss/i);
 
-  // No editable global role prompt fields anywhere in Settings 06.
+  // No editable global role prompt fields anywhere in Settings 04.
   await openShell(page, { path: '/settings/prompts' });
   await expect(page.getByTestId('settings-panel')).toBeVisible({ timeout: 20_000 });
   const section = page.getByTestId('settings-section-prompts');
@@ -232,8 +232,8 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
 
 // T8 (M9 leader template library): 3 builtin leader templates read-only;
 // custom template create → edit → apply/open → delete through the real Settings
-// 06 UI; builtin PATCH/DELETE are refused by the API.
-test('T8 Leader template library: 3 builtin read-only, custom create/edit/apply/delete via Settings 06', async ({ page }) => {
+// 04 UI; builtin PATCH/DELETE are refused by the API.
+test('T8 Leader template library: 3 builtin read-only, custom create/edit/apply/delete via Settings 04', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('T8 模板 Leader') });
   const templateName = `E2E 人格模板 ${uid('tpl')}`;
@@ -358,7 +358,7 @@ test('T8 Leader template library: 3 builtin read-only, custom create/edit/apply/
   await applySelect.selectOption(leader.agentId);
   await expect(page.getByTestId('prompt-template-apply-open')).toBeEnabled();
   await page.getByTestId('prompt-template-apply-open').click();
-  await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/config$`), { timeout: 15_000 });
+  await expect(page).toHaveURL(new RegExp(`/agents/${leader.agentId}$`), { timeout: 15_000 });
   await expect(page.getByTestId('leader-config-panel')).toBeVisible({ timeout: 20_000 });
   // Opening the config does not auto-apply our custom template.
   const detailBeforeApply = await apiFetch(hub, `/api/v1/agents/${leader.agentId}`);

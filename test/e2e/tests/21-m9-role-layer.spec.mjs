@@ -91,7 +91,8 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
     return list.find((agent) => agent.name === leaderName) || null;
   }, { timeout: 20_000, message: 'leader created from CreateLeaderDialog' });
   const leaderId = created.id;
-  await expect(page).toHaveURL(new RegExp(`/leaders/${leaderId}/direct`), { timeout: 20_000 });
+  await expect(page).toHaveURL(new RegExp(`/rooms/[^/]+$`), { timeout: 20_000 });
+  await expect(page.getByTestId('room-name')).toHaveText(leaderName, { timeout: 20_000 });
 
   // Persisted config: edited persona is stored verbatim, provenance points to
   // the selected template, and the 3 prompt-v10 Leader default skills are
@@ -130,9 +131,9 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   expect(preview0.text).toContain(editedPrompt);
 
   // LeaderConfig: fixed layers read-only preview + provenance + editable persona.
-  await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
-  await page.getByTestId('leader-config-open').click();
-  await expect(page).toHaveURL(new RegExp(`/leaders/${leaderId}/config$`), { timeout: 15_000 });
+  await expect(page.locator('.room [data-testid="chat-composer"]')).toBeVisible({ timeout: 20_000 });
+  await page.locator('.room-head [data-testid="room-info"]').click();
+  await expect(page).toHaveURL(new RegExp(`/agents/${leaderId}$`), { timeout: 15_000 });
   await expect(page.getByTestId('leader-config-panel')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('config-prompt-input')).toHaveValue(editedPrompt, { timeout: 15_000 });
   await expect(page.getByTestId('config-template-select')).toHaveValue('leader-eng-pragmatic');
