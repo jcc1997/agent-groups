@@ -87,6 +87,12 @@ function selectNode(node: KnowledgeTreeNode): void {
   else props.onSelect(node.path)
 }
 
+function fileKind(path: string): 'board' | 'markdown' | 'other' {
+  if (/\.board\.jsonl$/i.test(path)) return 'board'
+  if (/\.(md|markdown)$/i.test(path)) return 'markdown'
+  return 'other'
+}
+
 function openAncestors(path: string): void {
   if (!path) return
   const next = { ...expanded.value }
@@ -168,7 +174,12 @@ watch(
         :key="node.id"
         type="button"
         class="knowledge-node"
-        :class="{ folder: node.kind === 'folder', selected: node.kind === 'file' && node.path === props.selectedPath }"
+        :class="{
+          folder: node.kind === 'folder',
+          selected: node.kind === 'file' && node.path === props.selectedPath,
+          'board-file': node.kind === 'file' && fileKind(node.path) === 'board',
+        }"
+        :data-file-kind="node.kind === 'file' ? fileKind(node.path) : undefined"
         :style="nodeStyle(node)"
         role="treeitem"
         :aria-expanded="node.kind === 'folder' ? isOpen(node) : undefined"
@@ -185,9 +196,11 @@ watch(
         </template>
         <template v-else>
           <span class="knowledge-chevron-placeholder"></span>
-          <Icon name="file" :size="15" class="knowledge-icon" />
+          <span v-if="fileKind(node.path) === 'board'" class="knowledge-board-glyph" aria-hidden="true">▦</span>
+          <Icon v-else name="file" :size="15" class="knowledge-icon" />
         </template>
         <span class="knowledge-name">{{ node.name }}</span>
+        <span v-if="node.kind === 'file' && fileKind(node.path) === 'board'" class="knowledge-kind">白板</span>
         <span v-if="node.meta" class="knowledge-meta">{{ node.meta }}</span>
       </button>
     </div>
@@ -239,6 +252,26 @@ watch(
   50% {
     opacity: 1;
   }
+}
+.knowledge-board-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--copper-ink);
+  flex: 0 0 auto;
+}
+.knowledge-kind {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--copper) 35%, var(--hair));
+  border-radius: 4px;
+  font-size: 9px;
+  line-height: 1.5;
+  color: var(--copper-ink);
 }
 @media (prefers-reduced-motion: reduce) {
   .knowledge-skeleton-row {

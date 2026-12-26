@@ -106,9 +106,19 @@ function loadMermaid(): Promise<Mermaid | null> {
   return mermaidPromise
 }
 
-function markMermaidFallback(block: HTMLElement): void {
+function markMermaidFallback(block: HTMLElement, reason = ''): void {
   block.dataset.mermaidState = 'failed'
   block.classList.add('md-mermaid-fallback')
+  const message = reason.trim() || 'Mermaid 库不可用（加载失败）'
+  let note = block.querySelector<HTMLElement>('.md-mermaid-error')
+  if (!note) {
+    note = block.ownerDocument.createElement('div')
+    note.className = 'md-mermaid-error'
+    note.setAttribute('role', 'alert')
+    block.appendChild(note)
+  }
+  // textContent only: errors/source are never interpreted as HTML.
+  note.textContent = `Mermaid 渲染失败：${message}`
 }
 
 function cleanupMermaidError(id: string): void {
@@ -128,7 +138,7 @@ async function renderMermaidBlocks(root: HTMLElement): Promise<void> {
   if (!blocks.length) return
   const mermaid = await loadMermaid()
   if (!mermaid) {
-    blocks.forEach(markMermaidFallback)
+    blocks.forEach((block) => markMermaidFallback(block, 'Mermaid 库不可用（加载失败）'))
     return
   }
   for (const block of blocks) {
@@ -144,9 +154,10 @@ async function renderMermaidBlocks(root: HTMLElement): Promise<void> {
       diagram.dataset.mermaidState = 'done'
       diagram.innerHTML = svg
       block.replaceWith(diagram)
-    } catch {
+    } catch (error) {
       cleanupMermaidError(id)
-      markMermaidFallback(block)
+      const message = error instanceof Error ? error.message : String(error ?? '')
+      markMermaidFallback(block, message)
     }
   }
 }

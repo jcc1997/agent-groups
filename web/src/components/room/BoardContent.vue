@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { getBoard } from '../../api/boards'
+import { getLegacyBoard } from '../../api/boards'
 import { errorMessage } from '../../api/client'
 import type { Board, BoardBlock, BoardPage, BoardWarning } from '../../api/types'
 import { blockWarningsFor, boardWarningText, renderBoardBlock, resolveBoardPage } from '../../lib/boardView'
@@ -104,7 +104,7 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const result = await getBoard(issueId)
+    const result = await getLegacyBoard(issueId)
     if (seq !== loadSeq) return
     loadedBoard.value = result
     props.onLoaded?.(result)

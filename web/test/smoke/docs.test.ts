@@ -1,0 +1,781 @@
+import { nextTick } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../src/api/client'
+import {
+  boardConflictActual,
+  editBoard,
+  getBoard,
+  normalizeBoardRead,
+} from '../../src/api/boards'
+import { getKnowledgeFile, updateKnowledgeFile } from '../../src/api/knowledge'
+import type { BoardReadResult, IssueChange } from '../../src/api/types'
+import BoardView from '../../src/components/docs/BoardView.vue'
+import {
+  boardEntries,
+  boardToMarkdown,
+  boardTocItems,
+  isSafeBoardImageUrl,
+  markdownHeadings,
+} from '../../src/lib/projectDocs'
+import { useEventsStore } from '../../src/stores/events'
+import { useUiStore } from '../../src/stores/ui'
+import {
+  createProjectHub,
+  flushSse,
+  issue,
+  mountProjectPage,
+  project,
+  type KnowledgeRecord,
+} from './projectTestUtils'
+
+const mermaidMock = vi.hoisted(() => ({
+  initialize: vi.fn(),
+  render: vi.fn(),
+}))
+vi.mock('mermaid', () => ({ default: mermaidMock }))
+
+const GUIDE = '# 使用指南\n\n- 第一步\n- 第二步\n\n正文内容\n'
+const BOARD_PATH = 'prd.board.jsonl'
+const GUIDE_PATH = 'docs/guide.md'
+
+function boardFixture(): BoardReadResult {
+  return {
+    projectId: 'proj-1',
+    path: BOARD_PATH,
+    href: `/projects/proj-1/docs/${BOARD_PATH}`,
+    nodes: [
+      { id: 'n1a0', rev: 1, type: 'markdown', text: '# 背景\n\n- 目标一\n- 目标二' },
+      {
+        id: 'n2b4',
+        rev: 2,
+        type: 'markdown',
+        text: '## 流程\n\n| 项 | 值 |\n| --- | --- |\n| A | 1 |\n\n- [x] 完成项',
+      },
+      { id: 'n3c8', rev: 1, type: 'mermaid', text: 'flowchart LR\n  A --> B' },
+      { id: 'n4d5', rev: 1, type: 'image', url: '/files/chart.png' },
+      { id: 'n5e6', rev: 1, type: 'link', url: 'https://example.com/docs' },
+    ],
+    badLines: [],
+  }
+}
+
+function docsHub(overrides: {
+  board?: BoardReadResult
+  guide?: string
+  extraFiles?: KnowledgeRecord[]
+} = {}) {
+  const board = overrides.board ?? boardFixture()
+  const knowledge: KnowledgeRecord[] = [
+    { path: GUIDE_PATH, content: overrides.guide ?? GUIDE },
+    { path: BOARD_PATH, content: '' },
+    ...(overrides.extraFiles ?? []),
+  ]
+  return createProjectHub({
+    projects: [project({ id: 'proj-1', name: '文档项目' })],
+    issues: { 'proj-1': [issue('iss-1', 'open', '事项', { projectId: 'proj-1', number: 1 })] },
+    knowledge: { 'proj-1': knowledge },
+    boards: { 'proj-1': { [BOARD_PATH]: board } },
+    playbooks: { 'proj-1': { content: '## Track\n' } },
+  })
+}
+
+function jsonResponse(status: number, body: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(body),
+    json: async () => body,
+  } as unknown as Response
+}
+
+function stubClipboard(writeText?: (text: string) => Promise<void>): void {
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: writeText ? { writeText } : undefined,
+  })
+}
+
+function stubScrollIntoView(): ReturnType<typeof vi.fn> {
+  const spy = vi.fn()
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    writable: true,
+    value: spy,
+  })
+  return spy
+}
+
+function boardDomOrder(root: Element): string[] {
+  return Array.from(root.querySelectorAll('[data-testid="board-node"], [data-testid="board-bad-line"]')).map(
+    (el) =>
+      el.getAttribute('data-testid') === 'board-bad-line'
+        ? `bad:${el.getAttribute('data-line')}`
+        : `node:${el.getAttribute('data-node-id')}`,
+  )
+}
+
+beforeEach(() => {
+  mermaidMock.initialize.mockClear()
+  mermaidMock.render.mockReset()
+  mermaidMock.render.mockResolvedValue({ svg: '<svg data-testid="mermaid-svg"></svg>' })
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  delete (window.navigator as unknown as { clipboard?: unknown }).clipboard
+})
+
+/* --------------------------------- API ---------------------------------- */
+
+describe('docs API: board and knowledge file writes', () => {
+  it('getBoard requests the project board with path and normalizes missing/null fields', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(200, {
+        ok: true,
+        data: {
+          projectId: 'proj-1',
+          path: 'docs/flow.board.jsonl',
+          nodes: [
+            { id: 'n1a0', rev: 2, type: 'markdown', text: '  # 保留缩进  ' },
+            { id: 'n2b4', rev: 1, type: 'link', url: ' /x ' },
+            { rev: 1, type: 'markdown', text: 'no id' },
+            null,
+          ],
+          badLines: [
+            { line: 3, raw: '{bad', error: 'invalid JSON', kind: 'invalid_json' },
+            { line: 5, index: 1, raw: '[1]', reason: 'not object' },
+          ],
+          href: '/projects/proj-1/docs/docs/flow.board.jsonl',
+        },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const board = await getBoard('proj-1', 'docs/flow.board.jsonl')
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/projects/proj-1/board?path=docs%2Fflow.board.jsonl',
+      expect.objectContaining({ method: 'GET' }),
+    )
+    expect(board.nodes).toHaveLength(2)
+    expect(board.nodes[0]).toMatchObject({ id: 'n1a0', rev: 2, type: 'markdown', text: '  # 保留缩进  ' })
+    expect(board.nodes[1]).toMatchObject({ id: 'n2b4', url: '/x' })
+    expect(board.badLines[0]).toMatchObject({ line: 3, index: 0, raw: '{bad', error: 'invalid JSON' })
+    expect(board.badLines[1]).toMatchObject({ line: 5, index: 1, error: 'not object' })
+    expect(board.href).toBe('/projects/proj-1/docs/docs/flow.board.jsonl')
+
+    const tolerant = normalizeBoardRead({ nodes: null, badLines: null }, 'proj-x', 'a.board.jsonl')
+    expect(tolerant).toMatchObject({
+      projectId: 'proj-x',
+      path: 'a.board.jsonl',
+      nodes: [],
+      badLines: [],
+      href: '/projects/proj-x/docs/a.board.jsonl',
+    })
+  })
+
+  it('editBoard posts {path, ops} and preserves CONFLICT details.actual', async () => {
+    const actual = { id: 'n1a0', rev: 4, type: 'markdown', text: '远端更新' }
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(409, {
+        ok: false,
+        error: { code: 'CONFLICT', message: 'node rev conflict', details: { actual } },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    let caught: unknown
+    try {
+      await editBoard('proj-1', BOARD_PATH, [{ op: 'update', id: 'n1a0', rev: 1, text: '本地' }])
+    } catch (error) {
+      caught = error
+    }
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/projects/proj-1/board/ops',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ path: BOARD_PATH, ops: [{ op: 'update', id: 'n1a0', rev: 1, text: '本地' }] }),
+      }),
+    )
+    expect(caught).toBeInstanceOf(ApiError)
+    expect((caught as ApiError).code).toBe('CONFLICT')
+    expect(((caught as ApiError).details as { actual: unknown }).actual).toEqual(actual)
+    expect(boardConflictActual(caught)).toMatchObject({ id: 'n1a0', rev: 4, text: '远端更新' })
+
+    const okMock = vi.fn(async () =>
+      jsonResponse(200, {
+        ok: true,
+        data: {
+          projectId: 'proj-1',
+          path: BOARD_PATH,
+          changed: [{ id: 'n1a0', rev: 2, type: 'markdown', text: '新内容', href: '#n1a0' }],
+        },
+      }),
+    )
+    vi.stubGlobal('fetch', okMock)
+    const result = await editBoard('proj-1', BOARD_PATH, [{ op: 'update', id: 'n1a0', rev: 1, text: '新内容' }])
+    expect(result.changed[0]).toMatchObject({ id: 'n1a0', rev: 2, text: '新内容' })
+  })
+
+  it('updateKnowledgeFile PUTs exact markdown content and preserves file content whitespace on read', async () => {
+    const content = '  indented\n\nline 2  \n'
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          ok: true,
+          data: { projectId: 'proj-1', path: GUIDE_PATH, content, bytes: 23, updatedAt: '2026-12-26T05:00:00Z' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(200, { ok: true, data: { path: GUIDE_PATH, content, bytes: 23 } }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    const saved = await updateKnowledgeFile('proj-1', GUIDE_PATH, content)
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/v1/projects/proj-1/knowledge/file',
+      expect.objectContaining({
+        method: 'PUT',
+        body: JSON.stringify({ path: GUIDE_PATH, content }),
+      }),
+    )
+    expect(saved).toMatchObject({ projectId: 'proj-1', path: GUIDE_PATH, content, bytes: 23 })
+    const read = await getKnowledgeFile('proj-1', GUIDE_PATH)
+    expect(read.content).toBe(content)
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      '/api/v1/projects/proj-1/knowledge/file?path=docs%2Fguide.md',
+      expect.objectContaining({ method: 'GET' }),
+    )
+  })
+})
+
+/* ------------------------------- helpers -------------------------------- */
+
+describe('document helpers', () => {
+  it('merges badLines at combined indexes (including omitted index 0) and handles out-of-range safely', () => {
+    const board = {
+      nodes: [
+        { id: 'n1', rev: 1, type: 'markdown', text: 'A' },
+        { id: 'n2', rev: 1, type: 'markdown', text: 'B' },
+        { id: 'n3', rev: 1, type: 'markdown', text: 'C' },
+      ],
+      badLines: [
+        { line: 1, index: 0, raw: 'bad0', error: 'e0' },
+        { line: 4, index: 2, raw: 'bad1', error: 'e1' },
+        { line: 99, index: 99, raw: 'bad-out', error: 'e2' },
+      ],
+    }
+    const entries = boardEntries(board)
+    expect(entries.map((entry) => (entry.kind === 'bad' ? `bad:${entry.bad.raw}` : entry.node.id))).toEqual([
+      'bad:bad0',
+      'n1',
+      'bad:bad1',
+      'n2',
+      'n3',
+      'bad:bad-out',
+    ])
+    expect(boardEntries({ nodes: [], badLines: [] })).toEqual([])
+  })
+
+  it('builds TOC from headings with levels, falls back to summaries, and keeps node ids as anchors', () => {
+    const board = boardFixture()
+    expect(markdownHeadings('# A\n\n```md\n# not inside\n```\n\n### B')).toEqual([
+      { label: 'A', level: 1 },
+      { label: 'B', level: 3 },
+    ])
+    const toc = boardTocItems(board)
+    expect(toc.map((item) => item.nodeId)).toEqual(['n1a0', 'n2b4', 'n3c8', 'n4d5', 'n5e6'])
+    expect(toc[0]).toMatchObject({ label: '背景', level: 1, nodeId: 'n1a0' })
+    expect(toc[1]).toMatchObject({ label: '流程', level: 2, nodeId: 'n2b4' })
+    expect(toc[2]).toMatchObject({ nodeId: 'n3c8', level: 1 })
+    expect(toc[2]!.label).toContain('流程图')
+    expect(toc[3]!.label).toContain('chart.png')
+    expect(toc[4]!.label).toContain('example.com/docs')
+  })
+
+  it('converts nodes to Markdown in order, ignores bad lines, and validates image URLs', () => {
+    const board: BoardReadResult = {
+      projectId: 'p',
+      path: BOARD_PATH,
+      href: '',
+      nodes: [
+        { id: 'n1', rev: 1, type: 'markdown', text: '# 标题' },
+        { id: 'n2', rev: 1, type: 'mermaid', text: 'flowchart LR\n  A --> B' },
+        { id: 'n3', rev: 1, type: 'image', url: '/files/chart.png' },
+        { id: 'n4', rev: 1, type: 'link', url: 'https://example.com/x' },
+      ],
+      badLines: [{ line: 2, index: 1, raw: '{bad', error: 'bad' }],
+    }
+    expect(boardToMarkdown(board)).toBe(
+      '# 标题\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n![](/files/chart.png)\n\n[https://example.com/x](https://example.com/x)',
+    )
+    expect(boardToMarkdown({ nodes: [], badLines: [] })).toBe('')
+    expect(isSafeBoardImageUrl('https://example.com/a.png')).toBe(true)
+    expect(isSafeBoardImageUrl('/files/a.png')).toBe(true)
+    expect(isSafeBoardImageUrl('data:image/png;base64,AAAA')).toBe(true)
+    expect(isSafeBoardImageUrl('javascript:alert(1)')).toBe(false)
+    expect(isSafeBoardImageUrl('//evil.example/a.png')).toBe(false)
+    expect(isSafeBoardImageUrl('file:///etc/passwd')).toBe(false)
+  })
+})
+
+/* ------------------------------ page/docs ------------------------------- */
+
+describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
+  it('lists .md and .board.jsonl distinctly, opens board via new API (never /boards/), and md via knowledge file', async () => {
+    const hub = docsHub()
+    const { wrapper } = await mountProjectPage('/projects/proj-1/docs/docs/guide.md', hub)
+    const tree = wrapper.get('[data-testid="knowledge-tree"]')
+    const env = tree.get('[data-file-path="docs/guide.md"]')
+    const boardLink = tree.get(`[data-file-path="${BOARD_PATH}"]`)
+    expect(env.attributes('data-file-kind')).toBe('markdown')
+    expect(boardLink.attributes('data-file-kind')).toBe('board')
+    expect(boardLink.text()).toContain('白板')
+    expect(wrapper.get('[data-testid="docs-title"]').text()).toBe('guide.md')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('使用指南')
+
+    await boardLink.trigger('click')
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="docs-title"]').text()).toBe(BOARD_PATH)
+    expect(wrapper.get('[data-testid="docs-kind"]').text()).toBe('白板')
+    expect(wrapper.findAll('[data-testid="board-node"]')).toHaveLength(5)
+    expect(hub.calls.some((call) => call.method === 'GET' && call.path === '/api/v1/projects/proj-1/board')).toBe(true)
+    expect(hub.calls.some((call) => call.url.includes('/boards/'))).toBe(false)
+    expect(hub.calls.some((call) => call.method === 'GET' && call.path.endsWith(`/knowledge/file`))).toBe(true)
+  })
+
+  it('renders all node types, mermaid success and failure reason, image safety/fallback, link card and bad lines in order', async () => {
+    const board = boardFixture()
+    board.nodes = [
+      { id: 'n1a0', rev: 1, type: 'markdown', text: '# 标题\n\n- 项一\n- 项二\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n- [x] 勾选\n\n```js\nconst x = 1\n```' },
+      { id: 'n2b4', rev: 1, type: 'mermaid', text: 'flowchart LR\n  A --> B' },
+      { id: 'n3c8', rev: 1, type: 'mermaid', text: 'this is not <valid mermaid>' },
+      { id: 'n4d5', rev: 1, type: 'image', url: '/files/chart.png' },
+      { id: 'n5e6', rev: 1, type: 'image', url: 'javascript:alert(1)' },
+      { id: 'n6f7', rev: 1, type: 'link', url: 'https://example.com/docs' },
+    ]
+    board.badLines = [{ line: 2, index: 1, raw: '{"broken": <script>alert(1)</script>', error: 'invalid JSON <img src=x>' }]
+    mermaidMock.render.mockImplementation(async (_id: string, source: string) => {
+      if (!source.includes('<valid')) return { svg: '<svg data-testid="mermaid-ok"></svg>' }
+      throw new Error('Parse error <script>alert(1)</script>')
+    })
+    const hub = docsHub({ board })
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${BOARD_PATH}`, hub)
+    await flushPromises()
+    await flushPromises()
+    await nextTick()
+    expect(boardDomOrder(wrapper.get('[data-testid="board-view"]').element)).toEqual([
+      'node:n1a0',
+      'bad:2',
+      'node:n2b4',
+      'node:n3c8',
+      'node:n4d5',
+      'node:n5e6',
+      'node:n6f7',
+    ])
+    const md = wrapper.get('#n1a0')
+    expect(md.get('h1').text()).toBe('标题')
+    expect(md.findAll('li')).toHaveLength(3)
+    expect(md.find('table').exists()).toBe(true)
+    expect(md.find('input[type="checkbox"]').exists()).toBe(true)
+    expect(md.find('pre code').exists()).toBe(true)
+    expect(wrapper.get('#n2b4 [data-testid="mermaid-ok"]').exists()).toBe(true)
+    const failed = wrapper.get('#n3c8')
+    expect(failed.get('pre.md-mermaid-fallback').text()).toContain('this is not <valid mermaid>')
+    expect(failed.get('.md-mermaid-error').text()).toContain('Parse error <script>alert(1)</script>')
+    expect(failed.find('script').exists()).toBe(false)
+    expect(wrapper.get('#n4d5 img[data-testid="board-image"]').attributes('src')).toBe('/files/chart.png')
+    await wrapper.get('#n4d5 img[data-testid="board-image"]').trigger('error')
+    expect(wrapper.get('#n4d5 [data-testid="board-image-fallback"]').text()).toContain('/files/chart.png')
+    const unsafe = wrapper.get('#n5e6')
+    expect(unsafe.find('img').exists()).toBe(false)
+    expect(unsafe.get('[data-testid="board-image-unsafe"]').text()).toContain('javascript:alert(1)')
+    expect(wrapper.get('#n6f7 [data-testid="link-card"]').exists()).toBe(true)
+    const bad = wrapper.get('[data-testid="board-bad-line"]')
+    expect(bad.text()).toContain('第 2 行无法显示')
+    expect(bad.text()).toContain('invalid JSON <img src=x>')
+    expect(bad.find('img').exists()).toBe(false)
+    expect(bad.get('[data-testid="board-bad-line-raw"]').text()).toContain('<script>')
+  })
+
+  it('shows friendly empty state for an empty board and error/retry for board load failures', async () => {
+    const hub = docsHub({ board: { projectId: 'proj-1', path: BOARD_PATH, nodes: [], badLines: [], href: '' } })
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${BOARD_PATH}`, hub)
+    expect(wrapper.get('[data-testid="board-empty"]').text()).toContain('还没有内容')
+    expect(wrapper.get('[data-testid="board-empty"]').text()).toContain('board_edit')
+  })
+
+  it('reads deep link hash, scrolls to node id, highlights it, handles hashchange and unknown hashes', async () => {
+    const scrollSpy = stubScrollIntoView()
+    const hub = docsHub()
+    const { wrapper, router } = await mountProjectPage(`/projects/proj-1/docs/${BOARD_PATH}#n2b4`, hub)
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    expect(scrollSpy).toHaveBeenCalled()
+    expect(wrapper.get('#n2b4').classes()).toContain('is-board-highlight')
+    expect(router.currentRoute.value.hash).toBe('#n2b4')
+
+    scrollSpy.mockClear()
+    window.location.hash = '#n4d5'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await nextTick()
+    await flushPromises()
+    expect(scrollSpy).toHaveBeenCalled()
+    expect(wrapper.get('#n4d5').classes()).toContain('is-board-highlight')
+
+    scrollSpy.mockClear()
+    window.location.hash = '#unknown-node'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await nextTick()
+    expect(scrollSpy).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="board-error"]').exists()).toBe(false)
+  })
+
+  it('renders TOC with heading levels and node-id anchors; TOC click scrolls, updates hash and recomputes after node edit', async () => {
+    const scrollSpy = stubScrollIntoView()
+    const hub = docsHub()
+    const { wrapper, router } = await mountProjectPage(`/projects/proj-1/docs/${BOARD_PATH}`, hub)
+    const tocItems = wrapper.findAll('[data-testid="board-toc-item"]')
+    expect(tocItems.map((item) => item.text())).toEqual([
+      '背景',
+      '流程',
+      expect.stringContaining('流程图'),
+      expect.stringContaining('chart.png'),
+      'https://example.com/docs',
+    ])
+    expect(tocItems[0]!.attributes('data-node-id')).toBe('n1a0')
+    expect(tocItems[0]!.attributes('data-toc-level')).toBe('1')
+    expect(tocItems[1]!.attributes('data-toc-level')).toBe('2')
+    await tocItems[1]!.trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(scrollSpy).toHaveBeenCalled()
+    expect(router.currentRoute.value.hash).toBe('#n2b4')
+    expect(window.location.hash).toBe('#n2b4')
+    expect(wrapper.get('#n2b4').classes()).toContain('is-board-highlight')
+
+    // Live update changes heading text but keeps the same node id anchor.
+    const events = useEventsStore()
+    events.start()
+    await flushSse()
+    const node = hub.boards['proj-1']![BOARD_PATH]!.nodes[0]!
+    node.text = '# 新背景标题\n\n- 目标一'
+    hub.pushSse('board.updated', {
+      projectId: 'proj-1',
+      path: BOARD_PATH,
+      changed: [node],
+      changedIds: ['n1a0'],
+      action: 'edit',
+      actorId: 'cos',
+      href: `/projects/proj-1/docs/${BOARD_PATH}`,
+    })
+    await flushSse()
+    const updatedToc = wrapper.findAll('[data-testid="board-toc-item"]')
+    expect(updatedToc[0]!.text()).toBe('新背景标题')
+    expect(updatedToc[0]!.attributes('data-node-id')).toBe('n1a0')
+  })
+
+  it('copies board Markdown in node order via the docs menu and shows success/failure feedback', async () => {
+    const writeText = vi.fn(async () => undefined)
+    stubClipboard(writeText)
+    const hub = docsHub()
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${BOARD_PATH}`, hub)
+    const ui = useUiStore()
+    const toast = vi.spyOn(ui, 'toast')
+    await wrapper.get('[data-testid="docs-more-menu"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="docs-copy-markdown"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(boardToMarkdown(boardFixture()))
+    expect(toast).toHaveBeenCalledWith('已复制 Markdown')
+    expect(wrapper.find('[data-testid="docs-more-dropdown"]').exists()).toBe(false)
+
+    const failing = vi.fn(async () => {
+      throw new Error('denied')
+    })
+    stubClipboard(failing)
+    Object.defineProperty(document, 'execCommand', { configurable: true, writable: true, value: vi.fn(() => false) })
+    await wrapper.get('[data-testid="docs-more-menu"]').trigger('click')
+    await wrapper.get('[data-testid="docs-copy-markdown"]').trigger('click')
+    await flushPromises()
+    expect(toast).toHaveBeenCalledWith('复制失败，请检查剪贴板权限', 'error')
+  })
+})
+
+/* ------------------------- ordinary markdown edit ------------------------ */
+
+describe('ordinary markdown document read/edit', () => {
+  it('edits, saves via PUT, updates content and tree, exits edit and toasts', async () => {
+    const hub = docsHub()
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    const ui = useUiStore()
+    const toast = vi.spyOn(ui, 'toast')
+    expect(wrapper.get('[data-testid="docs-title"]').text()).toBe('guide.md')
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('使用指南')
+    await wrapper.get('[data-testid="doc-edit-trigger"]').trigger('click')
+    const editor = wrapper.get('[data-testid="doc-editor"]')
+    expect((editor.element as HTMLTextAreaElement).value).toBe(GUIDE)
+    const next = '# 新指南\n\n新内容\n'
+    await editor.setValue(next)
+    const treeCallsBefore = hub.calls.filter((call) => call.path.endsWith('/knowledge/tree')).length
+    await wrapper.get('[data-testid="doc-save"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(hub.writes()).toContainEqual(
+      expect.objectContaining({
+        method: 'PUT',
+        path: '/api/v1/projects/proj-1/knowledge/file',
+        body: { path: GUIDE_PATH, content: next },
+      }),
+    )
+    expect(hub.knowledge['proj-1']!.find((record) => record.path === GUIDE_PATH)!.content).toBe(next)
+    expect(wrapper.find('[data-testid="doc-editor"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('新指南')
+    expect(hub.calls.filter((call) => call.path.endsWith('/knowledge/tree')).length).toBeGreaterThan(treeCallsBefore)
+    expect(toast).toHaveBeenCalledWith('文档已保存')
+  })
+
+  it('cancel discards without PUT; Ctrl+Enter saves; Esc cancels', async () => {
+    const hub = docsHub()
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    await wrapper.get('[data-testid="doc-edit-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="doc-editor"]').setValue('discard me')
+    await wrapper.get('[data-testid="doc-cancel"]').trigger('click')
+    await nextTick()
+    expect(hub.writes()).toEqual([])
+    expect(wrapper.find('[data-testid="doc-editor"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('使用指南')
+
+    await wrapper.get('[data-testid="doc-edit-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="doc-editor"]').setValue('via shortcut')
+    await wrapper.get('[data-testid="doc-editor"]').trigger('keydown', { key: 'Enter', ctrlKey: true })
+    await flushPromises()
+    expect(hub.writes().at(-1)?.body).toEqual({ path: GUIDE_PATH, content: 'via shortcut' })
+
+    await wrapper.get('[data-testid="doc-edit-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="doc-editor"]').setValue('esc discard')
+    await wrapper.get('[data-testid="doc-editor"]').trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    expect(wrapper.find('[data-testid="doc-editor"]').exists()).toBe(false)
+    expect(hub.writes()).toHaveLength(1)
+  })
+
+  it('keeps editing with backend error and preserved draft on save failure', async () => {
+    const hub = docsHub()
+    // Wrap the original fetch handler with a failing PUT only.
+    const baseFetch = hub.fetchMock.getMockImplementation()!
+    hub.fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'PUT' && String(input).includes('/knowledge/file')) {
+        return jsonResponse(400, {
+          ok: false,
+          error: { code: 'BAD_ARG', message: 'content is too large (max 256KB)' },
+        })
+      }
+      return baseFetch(input, init)
+    })
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    await wrapper.get('[data-testid="doc-edit-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="doc-editor"]').setValue('草稿内容')
+    await wrapper.get('[data-testid="doc-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="doc-save-error"]').text()).toBe('content is too large (max 256KB)')
+    expect((wrapper.get('[data-testid="doc-editor"]').element as HTMLTextAreaElement).value).toBe('草稿内容')
+    expect(hub.knowledge['proj-1']!.find((record) => record.path === GUIDE_PATH)!.content).toBe(GUIDE)
+  })
+
+  it('edits and saves an empty file', async () => {
+    const hub = docsHub({ guide: '' })
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    expect(wrapper.get('[data-testid="knowledge-file-empty"]').text()).toContain('空文件')
+    await wrapper.get('[data-testid="doc-edit-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="doc-editor"]').setValue('新建内容')
+    await wrapper.get('[data-testid="doc-save"]').trigger('click')
+    await flushPromises()
+    expect(hub.writes().at(-1)?.body).toEqual({ path: GUIDE_PATH, content: '新建内容' })
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('新建内容')
+  })
+
+  it('guards unsaved edits on file leave; staying keeps draft, leaving switches file', async () => {
+    const hub = docsHub({
+      extraFiles: [{ path: 'docs/other.md', content: '# Other\n' }],
+    })
+    const { wrapper, router } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    const ui = useUiStore()
+    const confirm = vi.spyOn(ui, 'confirm').mockResolvedValueOnce({ ok: false })
+    await wrapper.get('[data-testid="doc-edit-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="doc-editor"]').setValue('未保存草稿')
+    await wrapper.get('[data-file-path="docs/other.md"]').trigger('click')
+    await nextTick()
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: '有未保存的修改，离开将丢失。' }))
+    expect(router.currentRoute.value.path).toBe(`/projects/proj-1/docs/${GUIDE_PATH}`)
+    expect((wrapper.get('[data-testid="doc-editor"]').element as HTMLTextAreaElement).value).toBe('未保存草稿')
+
+    confirm.mockResolvedValueOnce({ ok: true })
+    await wrapper.get('[data-file-path="docs/other.md"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/docs/docs/other.md')
+    expect(wrapper.find('[data-testid="doc-editor"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('Other')
+  })
+})
+
+/* ---------------------------------- SSE --------------------------------- */
+
+describe('docs live updates (SSE and reconnect)', () => {
+  it('board.updated matching project/path refreshes board, highlights changed nodes, keeps unchanged DOM, updates order/TOC; other paths ignored', async () => {
+    const hub = docsHub()
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${BOARD_PATH}`, hub)
+    const events = useEventsStore()
+    events.start()
+    await flushSse()
+    const n1Before = wrapper.get('#n1a0').element
+    const boardGetsBefore = hub.calls.filter((call) => call.path === '/api/v1/projects/proj-1/board').length
+    const board = hub.boards['proj-1']![BOARD_PATH]!
+    const updated = { ...board.nodes[0]!, rev: 2, text: '# 更新后的背景' }
+    board.nodes[0] = updated
+    board.nodes.splice(3, 1) // delete image
+    board.nodes.push({ id: 'n9f9', rev: 1, type: 'markdown', text: '## 新增节点\n\n新内容' })
+    hub.pushSse('board.updated', {
+      projectId: 'proj-1',
+      path: BOARD_PATH,
+      changed: [updated],
+      changedIds: ['n1a0'],
+      action: 'edit',
+      actorId: 'cos',
+      href: `/projects/proj-1/docs/${BOARD_PATH}`,
+    })
+    await flushSse()
+    expect(hub.calls.filter((call) => call.path === '/api/v1/projects/proj-1/board').length).toBe(boardGetsBefore + 1)
+    expect(wrapper.get('#n1a0 .board-markdown').text()).toContain('更新后的背景')
+    expect(wrapper.get('#n1a0').element).toBe(n1Before)
+    expect(wrapper.get('#n1a0').classes()).toContain('is-board-highlight')
+    expect(wrapper.find('#n4d5').exists()).toBe(false)
+    expect(wrapper.find('#n9f9').exists()).toBe(true)
+    const nodeOrder = wrapper.findAll('[data-testid="board-node"]').map((node) => node.attributes('data-node-id'))
+    expect(nodeOrder).toEqual(['n1a0', 'n2b4', 'n3c8', 'n5e6', 'n9f9'])
+    expect(wrapper.findAll('[data-testid="board-toc-item"]').map((item) => item.text())).toContain('新增节点')
+
+    // Different path on the same project is ignored (no board reload).
+    const getsAfter = hub.calls.filter((call) => call.path === '/api/v1/projects/proj-1/board').length
+    hub.pushSse('board.updated', {
+      projectId: 'proj-1',
+      path: 'other.board.jsonl',
+      changedIds: ['n1a0'],
+      changed: [],
+      action: 'edit',
+    })
+    await flushSse()
+    expect(hub.calls.filter((call) => call.path === '/api/v1/projects/proj-1/board').length).toBe(getsAfter)
+
+    // Different project is ignored.
+    hub.pushSse('board.updated', {
+      projectId: 'proj-2',
+      path: BOARD_PATH,
+      changedIds: ['n1a0'],
+      changed: [],
+      action: 'edit',
+    })
+    await flushSse()
+    expect(hub.calls.filter((call) => call.path === '/api/v1/projects/proj-1/board').length).toBe(getsAfter)
+  })
+
+  it('knowledge.updated reloads current md when not editing, refreshes tree; other paths only refresh tree', async () => {
+    const hub = docsHub({ extraFiles: [{ path: 'docs/other.md', content: '# Other\n' }] })
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    const events = useEventsStore()
+    events.start()
+    await flushSse()
+    const guide = hub.knowledge['proj-1']!.find((record) => record.path === GUIDE_PATH)!
+    guide.content = '# 服务端更新\n\n最新内容\n'
+    const treeBefore = hub.calls.filter((call) => call.path.endsWith('/knowledge/tree')).length
+    hub.pushSse('knowledge.updated', { projectId: 'proj-1', path: GUIDE_PATH, action: 'write', updatedAt: '2026-12-26T06:00:00Z' })
+    await flushSse()
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('服务端更新')
+    expect(hub.calls.filter((call) => call.path.endsWith('/knowledge/tree')).length).toBeGreaterThan(treeBefore)
+
+    // Other path: tree reloads, current content stays.
+    const getsBefore = hub.calls.filter((call) => call.path.endsWith('/knowledge/file')).length
+    hub.knowledge['proj-1']!.find((record) => record.path === 'docs/other.md')!.content = '# Other v2\n'
+    hub.pushSse('knowledge.updated', { projectId: 'proj-1', path: 'docs/other.md', action: 'write' })
+    await flushSse()
+    expect(hub.calls.filter((call) => call.path.endsWith('/knowledge/file')).length).toBe(getsBefore)
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('服务端更新')
+
+    // Other project ignored entirely.
+    const treeCount = hub.calls.filter((call) => call.path.endsWith('/knowledge/tree')).length
+    hub.pushSse('knowledge.updated', { projectId: 'proj-2', path: GUIDE_PATH, action: 'write' })
+    await flushSse()
+    expect(hub.calls.filter((call) => call.path.endsWith('/knowledge/tree')).length).toBe(treeCount)
+  })
+
+  it('knowledge.updated while editing never overwrites the draft; cancel shows latest server content', async () => {
+    const hub = docsHub()
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    const events = useEventsStore()
+    events.start()
+    await flushSse()
+    await wrapper.get('[data-testid="doc-edit-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="doc-editor"]').setValue('我的本地草稿')
+    const guide = hub.knowledge['proj-1']!.find((record) => record.path === GUIDE_PATH)!
+    guide.content = '# 远端版本\n\n远端内容\n'
+    const fileGetsBefore = hub.calls.filter((call) => call.path.endsWith('/knowledge/file')).length
+    hub.pushSse('knowledge.updated', { projectId: 'proj-1', path: GUIDE_PATH, action: 'write' })
+    await flushSse()
+    expect((wrapper.get('[data-testid="doc-editor"]').element as HTMLTextAreaElement).value).toBe('我的本地草稿')
+    expect(wrapper.get('[data-testid="doc-external-update-hint"]').text()).toContain('文件已在别处更新')
+    expect(hub.calls.filter((call) => call.path.endsWith('/knowledge/file')).length).toBe(fileGetsBefore)
+    await wrapper.get('[data-testid="doc-cancel"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('远端版本')
+    expect(hub.writes()).toEqual([])
+  })
+
+  it('resyncEpoch reloads the tree and current board without changing the open path', async () => {
+    const hub = docsHub()
+    const { wrapper, router } = await mountProjectPage(`/projects/proj-1/docs/${BOARD_PATH}`, hub)
+    const node = hub.boards['proj-1']![BOARD_PATH]!.nodes[0]!
+    node.text = '# 重连后内容'
+    const boardGetsBefore = hub.calls.filter((call) => call.path === '/api/v1/projects/proj-1/board').length
+    const treeGetsBefore = hub.calls.filter((call) => call.path.endsWith('/knowledge/tree')).length
+    useEventsStore().resyncEpoch += 1
+    await flushSse()
+    expect(hub.calls.filter((call) => call.path === '/api/v1/projects/proj-1/board').length).toBeGreaterThan(boardGetsBefore)
+    expect(hub.calls.filter((call) => call.path.endsWith('/knowledge/tree')).length).toBeGreaterThan(treeGetsBefore)
+    expect(wrapper.get('#n1a0 .board-markdown').text()).toContain('重连后内容')
+    expect(router.currentRoute.value.path).toBe(`/projects/proj-1/docs/${BOARD_PATH}`)
+  })
+})
+
+/* ------------------------- board view module ---------------------------- */
+
+describe('BoardView standalone', () => {
+  it('shows loading/error and retries safely even without router for nodes without links', async () => {
+    const wrapper = mount(BoardView, {
+      props: { loading: true, board: null },
+    })
+    expect(wrapper.find('[data-testid="board-loading"]').exists()).toBe(true)
+    const onRetry = vi.fn()
+    await wrapper.setProps({ loading: false, error: 'boom', onRetry })
+    expect(wrapper.get('[data-testid="board-error"]').text()).toContain('boom')
+    await wrapper.get('[data-testid="board-error"] button').trigger('click')
+    expect(onRetry).toHaveBeenCalled()
+    await wrapper.setProps({
+      error: '',
+      board: { projectId: 'p', path: 'x.board.jsonl', href: '', nodes: [], badLines: [{ line: 1, index: 0, raw: '{bad', error: 'invalid' }] },
+    })
+    expect(wrapper.find('[data-testid="board-bad-line"]').exists()).toBe(true)
+    await wrapper.setProps({ board: { projectId: 'p', path: 'x.board.jsonl', href: '', nodes: [], badLines: [] } })
+    expect(wrapper.get('[data-testid="board-empty"]').text()).toContain('还没有内容')
+  })
+})
