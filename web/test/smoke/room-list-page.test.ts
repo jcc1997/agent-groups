@@ -5,6 +5,7 @@ import type { Agent, Room, RoomMember } from '../../src/api/types'
 import { listRooms } from '../../src/api/rooms'
 import type { ChatMessage } from '../../src/api/types'
 import type { Route } from '../../src/types'
+import TeamAvatar from '../../src/components/ui/TeamAvatar.vue'
 import DesktopLeaderIndex from '../../src/components/leader/DesktopLeaderIndex.vue'
 import DesktopLeaderPage from '../../src/components/leader/DesktopLeaderPage.vue'
 import { buildLeaderViews } from '../../src/lib/leaderView'
@@ -346,11 +347,17 @@ describe('room list in DesktopLeaderPage', () => {
     expect(byId('room-office-1').text()).toContain('小周 的 Office')
     expect(byId('room-office-1').text()).toContain('阿牛：做完了')
     expect(byId('room-leader-2').text()).toContain('回复：Frame 写好了')
-    // Team rows use the stacked team avatar with the named members (up to 4).
-    expect(byId('room-office-1').get('[data-testid="team-avatar"]').findAll('.team-avatar-cell')).toHaveLength(3)
+    // Team rows use the fixed 2×2 team avatar grid with the named members
+    // (up to 4); missing members leave empty cells.
+    const teamCells = (id: string) => byId(id).get('[data-testid="team-avatar"]').findAll('.team-avatar-cell')
+    const filledCells = (id: string) =>
+      byId(id).get('[data-testid="team-avatar"]').findAll('.team-avatar-cell:not(.is-empty)')
+    expect(teamCells('room-office-1')).toHaveLength(4)
+    expect(filledCells('room-office-1')).toHaveLength(3)
     expect(byId('room-office-1').get('[data-testid="team-avatar"]').attributes('title')).toBe('小周 的 Office')
-    // A one-member team falls back to a single avatar inside the team-avatar wrapper.
-    expect(byId('room-office-2').get('[data-testid="team-avatar"]').findAll('.team-avatar-cell')).toHaveLength(0)
+    // A one-member team also keeps the 4-cell grid (1 filled, 3 empty).
+    expect(teamCells('room-office-2')).toHaveLength(4)
+    expect(filledCells('room-office-2')).toHaveLength(1)
     expect(byId('room-office-2').get('[data-testid="team-avatar"]').attributes('title')).toBe('老王 的 Office')
     // Leader rows keep the single avatar, titled with the room name.
     expect(byId('room-leader-1').find('[data-testid="team-avatar"]').exists()).toBe(false)
@@ -438,8 +445,9 @@ describe('team room route and header', () => {
 
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/rooms/room-office-1/messages'))).toBe(true)
     expect(wrapper.get('[data-testid="room-name"]').text()).toBe('小周 的 Office')
-    // Team room header and team threads keep the team avatar and thread UI.
+    // Team room header and team threads keep the fixed 2×2 team avatar and thread UI.
     expect(wrapper.get('.room-head [data-testid="team-avatar"]').exists()).toBe(true)
+    expect(wrapper.get('.room-head [data-testid="team-avatar"]').findAll('.team-avatar-cell')).toHaveLength(4)
     expect(wrapper.find('[data-testid="thread-summary"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="message-reply"]').exists()).toBe(true)
     const headerText = wrapper.get('.room-head').text()
@@ -447,13 +455,13 @@ describe('team room route and header', () => {
     expect(wrapper.find('[data-testid="unreplied-retry"]').exists()).toBe(false)
     expect(wrapper.find('.room-site').exists()).toBe(false)
     expect(wrapper.find('[data-testid="leader-config-open"]').exists()).toBe(false)
-    // Shared header: name + status icon + node + runtime + model on one row,
-    // no separate text status line, and Office rooms have no settings entry.
+    // Shared header: name + node + runtime + model on one row, no separate
+    // text status line. Office rooms are not agents with a status (107) and
+    // have no settings entry.
     expect(wrapper.find('.room-meta').exists()).toBe(false)
     expect(wrapper.get('[data-testid="room-head-row"]').text()).toContain('小周 的 Office')
     expect(wrapper.get('[data-testid="room-head-row"]').text()).toContain('DSH')
-    expect(wrapper.get('[data-testid="room-status"]').attributes('data-presence')).toBe('working')
-    expect(wrapper.get('[data-testid="room-status"]').attributes('title')).toContain('工作中')
+    expect(wrapper.find('[data-testid="room-status"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="room-head-node"]').text()).toBe('NodeA')
     expect(wrapper.get('[data-testid="room-head-runtime"]').text().toLowerCase()).toBe('dsh')
     expect(wrapper.get('[data-testid="room-head-model"]').text()).toBe('model-x')
@@ -676,7 +684,101 @@ describe('room list search and shared header', () => {
     )
     expect(positions.every((pos) => pos >= 0)).toBe(true)
     expect([...positions].sort((a, b) => a - b)).toEqual(positions)
-    // Leader room keeps the settings entry.
-    expect(wrapper.find('[data-testid="room-info"]').exists()).toBe(true)
+    // Leader room keeps the settings entry (gear icon, 设置 semantics).
+    const info = wrapper.get('[data-testid="room-info"]')
+    expect(info.exists()).toBe(true)
+    expect(info.attributes('title')).toBe('设置')
+    expect(info.attributes('aria-label')).toBe('设置')
+    expect(info.find('svg circle').exists()).toBe(true)
+  })
+
+  it('collapsed rail rows keep the room name under the avatar', () => {
+    const wrapper = mount(DesktopLeaderIndex, {
+      props: {
+        rooms: ROOMS,
+        agents: AGENTS,
+        leaders: buildLeaderViews(AGENTS, []),
+        activeRoomId: 'room-leader-1',
+        collapsed: true,
+        onSelectRoom: vi.fn(),
+        onClickIndex: vi.fn(),
+        onFocusList: vi.fn(),
+        onPointerDown: vi.fn(),
+      },
+    })
+    expect(wrapper.findAll('[data-testid="leader-row"] .leader-rail-meta')).toHaveLength(4)
+    expect(
+      wrapper.findAll('[data-testid="leader-row"] .leader-rail-name').map((name) => name.text()),
+    ).toEqual(['小周', '小周 的 Office', '老王', '老王 的 Office'])
+    // The first row's presence dot stays on the avatar; the rail name is hidden
+    // from assistive tech because the row aria-label already carries the name.
+    expect(wrapper.get('[data-testid="leader-row"] .leader-rail-meta').attributes('aria-hidden')).toBe('true')
+  })
+
+  it('collapsed rail shows only a search icon; activating it expands and focuses the search input', async () => {
+    const onSearchExpand = vi.fn()
+    const wrapper = mount(DesktopLeaderIndex, {
+      attachTo: document.body,
+      props: {
+        rooms: ROOMS,
+        agents: AGENTS,
+        leaders: buildLeaderViews(AGENTS, []),
+        activeRoomId: 'room-leader-1',
+        collapsed: true,
+        onSelectRoom: vi.fn(),
+        onSearchExpand,
+        onClickIndex: vi.fn(),
+        onFocusList: vi.fn(),
+        onPointerDown: vi.fn(),
+      },
+    })
+    expect(wrapper.find('[data-testid="leader-search"]').exists()).toBe(false)
+    const icon = wrapper.get('[data-testid="leader-search-expand"]')
+    expect(icon.attributes('aria-label')).toBe('搜索房间')
+    expect(icon.attributes('title')).toBe('搜索房间')
+    expect(icon.find('svg').exists()).toBe(true)
+    await icon.trigger('click')
+    expect(onSearchExpand).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('expands the collapsed rail and focuses the search input from the room page', async () => {
+    const { wrapper } = mountPage({ name: 'leader', leaderId: 'room-leader-1', room: 'direct' })
+    await waitFor(() => wrapper.find('[data-testid="room-head-row"]').exists())
+    expect(wrapper.find('[data-testid="leader-search"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="leader-search-expand"]').trigger('click')
+    await waitFor(() => wrapper.find('[data-testid="leader-search"]').exists())
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="leader-search"]').element)
+  })
+})
+
+describe('TeamAvatar fixed grid', () => {
+  it('always renders four cells in a 2×2 grid, filling only the known members', () => {
+    const one = mount(TeamAvatar, {
+      props: { members: [{ id: 'l1', name: '小周' }], name: '小周', title: '小周 的 Office' },
+    })
+    expect(one.findAll('.team-avatar-cell')).toHaveLength(4)
+    expect(one.findAll('.team-avatar-cell:not(.is-empty)')).toHaveLength(1)
+    expect(one.findAll('.team-avatar-cell.is-empty')).toHaveLength(3)
+    expect(one.classes()).not.toContain('team-avatar--single')
+
+    const four = mount(TeamAvatar, {
+      props: {
+        members: [
+          { id: 'l1', name: 'A' },
+          { id: 'n1', name: 'B' },
+          { id: 'n2', name: 'C' },
+          { id: 'n3', name: 'D' },
+          { id: 'n4', name: 'E' },
+        ],
+      },
+    })
+    expect(four.findAll('.team-avatar-cell')).toHaveLength(4)
+    expect(four.findAll('.team-avatar-cell:not(.is-empty)')).toHaveLength(4)
+
+    const empty = mount(TeamAvatar, { props: { members: [], name: '小周' } })
+    expect(empty.findAll('.team-avatar-cell')).toHaveLength(4)
+    expect(empty.findAll('.team-avatar-cell:not(.is-empty)')).toHaveLength(1)
   })
 })

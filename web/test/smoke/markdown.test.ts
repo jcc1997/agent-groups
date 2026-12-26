@@ -256,6 +256,24 @@ describe('renderMarkdown (chat message body)', () => {
   it('flattens markdown for one-line excerpts', () => {
     expect(markdownExcerpt('## 标题\n**粗** `代码`')).toBe('标题 粗 代码')
   })
+
+  it('marks non-navigable mention targets inert while keeping their @ text', () => {
+    const html = renderMarkdown('找 @阿牛 和 @小周', {
+      mentions: [
+        { name: '阿牛', agentId: 'niuma-1', navigable: false },
+        { name: '小周', agentId: 'leader-1', navigable: true },
+      ],
+    })
+    const doc = parse(html)
+    const chips = [...doc.querySelectorAll<HTMLButtonElement>('[data-testid="mention-chip"]')]
+    expect(chips.map((chip) => chip.textContent)).toEqual(['@阿牛', '@小周'])
+    expect(chips[0]?.getAttribute('data-agent-id')).toBe('niuma-1')
+    expect(chips[0]?.getAttribute('data-navigable')).toBe('false')
+    expect(chips[0]?.getAttribute('aria-disabled')).toBe('true')
+    expect(chips[1]?.getAttribute('data-agent-id')).toBe('leader-1')
+    expect(chips[1]?.getAttribute('data-navigable')).toBe('true')
+    expect(chips[1]?.getAttribute('aria-disabled')).toBeNull()
+  })
 })
 
 describe('enhanceMarkdown', () => {

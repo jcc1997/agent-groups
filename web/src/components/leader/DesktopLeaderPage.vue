@@ -752,6 +752,7 @@ function roleOfMessage(message: LeaderMessage): string {
           :loading="!pageLoaded"
           :active-room-id="activeRoomId"
           :active-id="selectedId"
+          :collapsed="paneState === 'open' && !isCompact"
           :show-archived="showArchived"
           :archived-count="archivedLeaderCount"
           :on-toggle-archived="() => (showArchived = !showArchived)"
@@ -759,6 +760,7 @@ function roleOfMessage(message: LeaderMessage): string {
           :on-create="() => (showCreate = true)"
           :on-click-index="clickIndex"
           :on-focus-list="focusList"
+          :on-search-expand="focusList"
           :on-pointer-down="onListPointerDown"
         />
       </template>
@@ -793,7 +795,10 @@ function roleOfMessage(message: LeaderMessage): string {
                 size="lg"
               />
               <span class="room-name" data-testid="room-name">{{ roomTitle }}</span>
+              <!-- Office rooms are not agents with a running status: only the
+                   Leader room shows the status icon. -->
               <span
+                v-if="!roomIsTeam"
                 class="room-head-status"
                 data-testid="room-status"
                 :data-presence="leaderPresenceValue"
@@ -802,7 +807,7 @@ function roleOfMessage(message: LeaderMessage): string {
                 :aria-label="`状态：${leaderPresenceText}`"
                 role="img"
               ><Icon :name="leaderPresenceIcon" :size="15" /></span>
-              <span class="room-head-sep" aria-hidden="true">·</span>
+              <span v-if="!roomIsTeam" class="room-head-sep" aria-hidden="true">·</span>
               <span
                 class="room-head-node"
                 data-testid="room-head-node"
@@ -820,12 +825,12 @@ function roleOfMessage(message: LeaderMessage): string {
             <IconButton
               v-if="showRoomInfo"
               class="room-config-entry"
-              label="查看 Agent"
-              title="查看 Agent"
+              label="设置"
+              title="设置"
               data-testid="room-info"
               :on-click="openConfig"
             >
-              <Icon name="info" :size="15" />
+              <Icon name="gear" :size="15" />
             </IconButton>
           </div>
         </header>

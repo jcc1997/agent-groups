@@ -224,7 +224,7 @@ function mentionChipsRule(state: StateCore): void {
         }
         const token = new state.Token('mention_chip', '', 0)
         token.content = piece.label
-        token.meta = { agentId: piece.agentId }
+        token.meta = { agentId: piece.agentId, navigable: piece.navigable !== false }
         children.push(token)
       }
     }
@@ -288,8 +288,11 @@ function createMarkdown(breaks: boolean): MarkdownItInstance {
   md.renderer.rules.mention_chip = (tokens, idx) => {
     const token = tokens[idx]
     const agentId = typeof token.meta?.agentId === 'string' ? token.meta.agentId : ''
+    const navigable = token.meta?.navigable !== false
+    const state = navigable ? 'true' : 'false'
+    const extra = navigable ? '' : ' aria-disabled="true"'
     const label = token.content ?? ''
-    return `<button type="button" class="mention-chip" data-testid="mention-chip" data-agent-id="${escapeHtml(agentId)}">${escapeHtml(label)}</button>`
+    return `<button type="button" class="mention-chip" data-testid="mention-chip" data-agent-id="${escapeHtml(agentId)}" data-navigable="${state}"${extra}>${escapeHtml(label)}</button>`
   }
 
   return md

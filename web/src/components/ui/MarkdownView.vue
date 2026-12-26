@@ -28,6 +28,18 @@ const mentionTargets = computed(() =>
 )
 const html = computed(() => renderMarkdown(props.source ?? '', { mentions: mentionTargets.value }))
 
+/** Only agents with a real page are routable from a mention chip. */
+function mentionPath(agentId: string): string | null {
+  const agent = agents.agents.find((item) => item.id === agentId)
+  if (agent?.role === 'leader') {
+    return routePath({ name: 'leader-config', leaderId: agentId })
+  }
+  if (agent?.role === 'cos' || (cosStore.agent?.id && cosStore.agent.id === agentId)) {
+    return routePath({ name: 'cos' })
+  }
+  return null
+}
+
 function onMarkdownClick(event: MouseEvent): void {
   const target = event.target as HTMLElement | null
   const chip = target?.closest?.<HTMLElement>('[data-testid="mention-chip"]')
@@ -37,8 +49,10 @@ function onMarkdownClick(event: MouseEvent): void {
   event.preventDefault()
   event.stopPropagation()
   const agentId = chip.dataset.agentId ?? ''
-  if (!agentId) return
-  void router.push(routePath({ name: 'leader-config', leaderId: agentId }))
+  if (!agentId || chip.dataset.navigable === 'false') return
+  const path = mentionPath(agentId)
+  if (!path) return
+  void router.push(path)
 }
 
 function enhance(): void {
