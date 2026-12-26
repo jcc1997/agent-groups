@@ -437,7 +437,7 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(wrapper.find('[data-testid="board-error"]').exists()).toBe(false)
   })
 
-  it('renders TOC with heading levels and node-id anchors; TOC click scrolls, updates hash and recomputes after node edit', async () => {
+  it('renders a floating collapsible TOC; TOC click smooth-scrolls without route reload, updates hash and recomputes after node edit', async () => {
     const scrollSpy = stubScrollIntoView()
     const hub = docsHub()
     const { wrapper, router } = await mountProjectPage(`/projects/proj-1/docs/${BOARD_PATH}`, hub)
@@ -452,12 +452,33 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(tocItems[0]!.attributes('data-node-id')).toBe('n1a0')
     expect(tocItems[0]!.attributes('data-toc-level')).toBe('1')
     expect(tocItems[1]!.attributes('data-toc-level')).toBe('2')
+
+    const toggle = wrapper.get('[data-testid="board-toc-toggle"]')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.get('[data-testid="board-toc"]').classes()).toContain('is-collapsed')
+    expect(wrapper.get('#board-toc-nav').attributes('style')).toContain('display: none')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('#board-toc-nav').attributes('style') ?? '').not.toContain('display: none')
+
+    const boardGetsBefore = hub.calls.filter(
+      (call) => call.method === 'GET' && call.path === '/api/v1/projects/proj-1/board',
+    ).length
+    scrollSpy.mockClear()
     await tocItems[1]!.trigger('click')
     await flushPromises()
     await nextTick()
     expect(scrollSpy).toHaveBeenCalled()
-    expect(router.currentRoute.value.hash).toBe('#n2b4')
+    expect(scrollSpy.mock.calls.at(-1)?.[0]).toMatchObject({ behavior: 'smooth', block: 'start' })
     expect(window.location.hash).toBe('#n2b4')
+    // Same-document hash update only: no router navigation that would reload the page.
+    expect(router.currentRoute.value.hash).toBe('')
+    expect(
+      hub.calls.filter((call) => call.method === 'GET' && call.path === '/api/v1/projects/proj-1/board')
+        .length,
+    ).toBe(boardGetsBefore)
     expect(wrapper.get('#n2b4').classes()).toContain('is-board-highlight')
 
     // Live update changes heading text but keeps the same node id anchor.

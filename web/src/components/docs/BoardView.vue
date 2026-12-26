@@ -79,6 +79,7 @@ const nodeIndexById = computed(
   () => new Map(nodeIds.value.map((id, index) => [id, index])),
 )
 const toc = computed(() => boardTocItems(props.board))
+const tocOpen = ref(true)
 const isEmpty = computed(
   () => !props.loading && !props.error && entries.value.length === 0,
 )
@@ -738,7 +739,9 @@ function writeHash(id: string): void {
   } catch {
     // URL update is best-effort in non-browser mounts.
   }
-  props.onHashChange?.(id)
+  // Deliberately do NOT call `props.onHashChange`: in the project page that
+  // callback performs a router navigation, which reloads the doc and makes a
+  // TOC jump feel like a hard refresh. A same-document hash update is enough.
 }
 
 function focusNode(id: string, updateHash = false): void {
@@ -963,30 +966,61 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else class="docs-board-layout">
+      <div v-if="toc.length" class="board-toc-dock">
+        <aside
+          class="board-toc"
+          :class="{ 'is-collapsed': !tocOpen }"
+          data-testid="board-toc"
+          aria-label="白板目录"
+        >
+          <button
+            type="button"
+            class="board-toc-toggle"
+            data-testid="board-toc-toggle"
+            :aria-expanded="tocOpen"
+            aria-controls="board-toc-nav"
+            :title="tocOpen ? '收起目录' : '展开目录'"
+            @click="tocOpen = !tocOpen"
+          >
+            <span class="board-toc-toggle-label">目录</span>
+            <span class="board-toc-toggle-icon" aria-hidden="true">{{ tocOpen ? '›' : '‹' }}</span>
+          </button>
+          <nav v-show="tocOpen" id="board-toc-nav" class="board-toc-nav">
+            <button
+              v-for="item in toc"
+              :key="item.key"
+              type="button"
+              class="board-toc-item"
+              :class="{ 'is-current': flashNodeId === item.nodeId }"
+              :style="{ paddingLeft: `calc(var(--space-1) + ${(item.level - 1) * 10}px)` }"
+              data-testid="board-toc-item"
+              :data-node-id="item.nodeId"
+              :data-toc-level="item.level"
+              :title="item.label"
+              @click="onTocClick(item.nodeId)"
+            >
+              {{ item.label }}
+            </button>
+          </nav>
+        </aside>
+      </div>
+
       <div class="docs-board-main" data-testid="board-nodes">
         <div v-if="actionError" class="docs-board-action-error" data-testid="board-action-error" role="alert">
           {{ actionError }}
         </div>
 
-        <div v-if="editable && nodes.length" class="docs-board-insert-slot">
-          <BoardInsertForm
-            v-if="isInsertingAt(undefined, nodes[0]!.id)"
-            :on-cancel="cancelInsert"
-            :on-submit="submitInsert"
-          />
-          <button
-            v-else
-            type="button"
-            class="docs-board-insert-btn"
-            data-testid="board-insert-before"
-            :data-before="nodes[0]!.id"
-            :disabled="submitting"
-            @click="openInsert(undefined, nodes[0]!.id)"
-          >＋ 在最前插入</button>
-        </div>
-
         <template v-for="entry in entries" :key="entry.kind === 'node' ? entry.node.id : entry.key">
           <template v-if="entry.kind === 'node'">
+            <div
+              v-if="editable && isInsertingAt(undefined, entry.node.id)"
+              class="docs-board-insert-slot docs-board-insert-slot--before"
+            >
+              <BoardInsertForm
+                :on-cancel="cancelInsert"
+                :on-submit="submitInsert"
+              />
+            </div>
             <section
               :id="entry.node.id"
               class="docs-board-node"
@@ -1015,7 +1049,7 @@ onBeforeUnmount(() => {
               @drop="onDrop($event, entry.node)"
               @dragend="onDragEnd"
             >
-              <div v-if="editable || editingId !== entry.node.id" class="docs-board-node-tools">
+              <div v-if="editingId !== entry.node.id" class="docs-board-node-tools">
                 <template v-if="editable">
                   <span
                     class="docs-board-drag-handle"
@@ -1025,6 +1059,17 @@ onBeforeUnmount(() => {
                     title="拖动排序"
                   >⋮⋮</span>
                   <template v-if="editingId !== entry.node.id">
+                    <button
+                      type="button"
+                      class="docs-board-tool-btn docs-board-insert-inline"
+                      data-testid="board-insert-before"
+                      :data-before="entry.node.id"
+                      :aria-label="`在节点 ${entry.node.id} 之前插入`"
+                      title="在此节点前插入"
+                      :disabled="submitting"
+                      @mousedown.prevent
+                      @click.stop="openInsert(undefined, entry.node.id)"
+                    >＋ 上方插入</button>
                     <button
                       type="button"
                       class="docs-board-tool-btn"
@@ -1057,6 +1102,17 @@ onBeforeUnmount(() => {
                       :disabled="submitting"
                       @click.stop="askDelete(entry.node)"
                     >删除</button>
+                    <button
+                      type="button"
+                      class="docs-board-tool-btn docs-board-insert-inline"
+                      data-testid="board-insert-after"
+                      :data-after="entry.node.id"
+                      :aria-label="`在节点 ${entry.node.id} 之后插入`"
+                      title="在此节点后插入"
+                      :disabled="submitting"
+                      @mousedown.prevent
+                      @click.stop="openInsert(entry.node.id)"
+                    >＋ 下方插入</button>
                   </template>
                 </template>
                 <button
@@ -1234,21 +1290,14 @@ onBeforeUnmount(() => {
               </div>
             </section>
 
-            <div v-if="editable" class="docs-board-insert-slot">
+            <div
+              v-if="editable && isInsertingAt(entry.node.id)"
+              class="docs-board-insert-slot docs-board-insert-slot--after"
+            >
               <BoardInsertForm
-                v-if="isInsertingAt(entry.node.id)"
                 :on-cancel="cancelInsert"
                 :on-submit="submitInsert"
               />
-              <button
-                v-else
-                type="button"
-                class="docs-board-insert-btn"
-                data-testid="board-insert-after"
-                :data-after="entry.node.id"
-                :disabled="submitting"
-                @click="openInsert(entry.node.id)"
-              >＋ 在此后插入</button>
             </div>
           </template>
 
@@ -1278,34 +1327,13 @@ onBeforeUnmount(() => {
           <button
             v-else
             type="button"
-            class="docs-board-insert-btn"
+            class="docs-board-insert-btn docs-board-insert-btn--end"
             data-testid="board-insert-end"
             :disabled="submitting"
             @click="openInsert()"
           >＋ 在末尾插入</button>
         </div>
       </div>
-
-      <aside v-if="toc.length" class="board-toc" data-testid="board-toc" aria-label="白板目录">
-        <div class="board-toc-heading">目录</div>
-        <nav class="board-toc-nav">
-          <button
-            v-for="item in toc"
-            :key="item.key"
-            type="button"
-            class="board-toc-item"
-            :class="{ 'is-current': flashNodeId === item.nodeId }"
-            :style="{ paddingLeft: `calc(var(--space-1) + ${(item.level - 1) * 10}px)` }"
-            data-testid="board-toc-item"
-            :data-node-id="item.nodeId"
-            :data-toc-level="item.level"
-            :title="item.label"
-            @click="onTocClick(item.nodeId)"
-          >
-            {{ item.label }}
-          </button>
-        </nav>
-      </aside>
     </div>
 
     <button
@@ -1326,10 +1354,9 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .docs-board-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 208px;
-  gap: var(--space-6);
-  align-items: start;
+  position: relative;
+  display: block;
+  min-width: 0;
 }
 .docs-board-main {
   display: grid;
@@ -1337,6 +1364,7 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .docs-board-node {
+  position: relative;
   min-width: 0;
   user-select: text;
   scroll-margin-top: 84px;
@@ -1360,18 +1388,37 @@ onBeforeUnmount(() => {
   outline: none;
 }
 .docs-board-node-tools {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 6;
   user-select: none;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--space-1);
   min-height: 22px;
-  margin-bottom: var(--space-1);
-  opacity: 0.55;
+  max-width: calc(100% - 4px);
+  padding: 2px 4px;
+  border: 1px solid var(--hair);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--sheet) 94%, transparent);
+  box-shadow: 0 2px 10px rgba(20, 18, 14, 0.12);
+  opacity: 0;
+  pointer-events: none;
   transition: opacity 0.15s ease;
 }
-.docs-board-node:hover .docs-board-node-tools,
-.docs-board-node:focus-within .docs-board-node-tools {
+.docs-board-node:focus-within .docs-board-node-tools,
+.docs-board-node-tools:focus-within {
   opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: hover) {
+  .docs-board-node:hover .docs-board-node-tools {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .docs-board-quote-btn {
   margin-left: auto;
@@ -1456,15 +1503,21 @@ onBeforeUnmount(() => {
   padding: 1px 0;
 }
 .docs-board-insert-slot--end {
+  display: flex;
+  justify-content: center;
   padding-top: var(--space-2);
 }
 .docs-board-insert-btn {
   border-style: dashed;
   background: transparent;
   color: var(--muted);
-  width: 100%;
-  text-align: left;
-  padding: 2px 8px;
+  padding: 2px 10px;
+}
+.docs-board-insert-btn--end {
+  opacity: 0.75;
+}
+.docs-board-insert-btn--end:hover:not(:disabled) {
+  opacity: 1;
 }
 .docs-board-editor {
   display: grid;
@@ -1550,25 +1603,80 @@ textarea.docs-board-editor-input {
   margin-right: auto;
   text-align: left;
 }
-.docs-board-toc {
+.board-toc-dock {
   position: sticky;
   top: var(--space-5);
-  min-width: 0;
-  padding-left: var(--space-4);
-  border-left: 1px solid var(--hair);
-  max-height: calc(100vh - 160px);
-  overflow-y: auto;
+  z-index: 30;
+  height: 0;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
 }
-.board-toc-heading {
+.board-toc {
+  pointer-events: auto;
+  width: 232px;
+  max-height: calc(100vh - 140px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--sheet) 96%, transparent);
+  box-shadow: 0 8px 24px rgba(20, 18, 14, 0.12);
+  overflow: hidden;
+}
+.board-toc.is-collapsed {
+  width: auto;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.board-toc-toggle {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--sans);
   font-size: 10px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: var(--space-2);
+  cursor: pointer;
+}
+.board-toc-toggle:hover {
+  color: var(--ink);
+}
+.board-toc-toggle-icon {
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: 0;
+}
+.board-toc.is-collapsed .board-toc-toggle {
+  width: auto;
+  padding: 5px 10px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--sheet);
+  box-shadow: 0 2px 10px rgba(20, 18, 14, 0.12);
+  color: var(--ink-2);
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
 }
 .board-toc-nav {
   display: grid;
   gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
 }
 .board-toc-item {
   appearance: none;
@@ -1715,22 +1823,16 @@ textarea.docs-board-editor-input {
   white-space: normal;
 }
 @media (max-width: 1100px) {
-  .docs-board-layout {
-    grid-template-columns: minmax(0, 1fr) 172px;
-    gap: var(--space-4);
+  .board-toc {
+    width: 204px;
   }
 }
 @media (max-width: 900px) {
-  .docs-board-layout {
-    grid-template-columns: minmax(0, 1fr);
+  .board-toc-dock {
+    top: var(--space-3);
   }
-  .docs-board-toc {
-    position: static;
-    order: -1;
-    max-height: none;
-    padding: 0 0 var(--space-3);
-    border-left: 0;
-    border-bottom: 1px solid var(--hair);
+  .board-toc {
+    max-height: calc(100vh - 120px);
   }
 }
 </style>
