@@ -264,6 +264,84 @@ function syncMultiline(): void {
   if (next !== multiline.value) multiline.value = next
 }
 
+/* -------------------------------------------------------------------------- */
+/* Feedback 139: keep the caret visible inside the scrolling editor           */
+/* -------------------------------------------------------------------------- */
+
+interface CaretRect {
+  top: number
+  bottom: number
+}
+
+function hasCaretGeometry(rect: { top?: number; bottom?: number; height?: number } | null | undefined): rect is CaretRect {
+  if (!rect) return false
+  const height = Number(rect.height)
+  const top = Number(rect.top)
+  const bottom = Number(rect.bottom)
+  if (!Number.isFinite(top) || !Number.isFinite(bottom)) return false
+  return (Number.isFinite(height) && height > 0) || top !== 0 || bottom !== 0 || Math.abs(bottom - top) > 0
+}
+
+/** Collapsed ranges in some engines report no rects: probe with a zero-width marker. */
+function probeCaretRect(range: Range, selection: Selection): CaretRect | null {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null
+  const probe = document.createElement('span')
+  probe.textContent = '\u200b'
+  const anchor = range.cloneRange()
+  try {
+    anchor.insertNode(probe)
+  } catch {
+    return null
+  }
+  const measured = typeof probe.getBoundingClientRect === 'function' ? probe.getBoundingClientRect() : null
+  const parent = probe.parentNode
+  if (parent) {
+    const restore = document.createRange()
+    restore.setStartBefore(probe)
+    restore.collapse(true)
+    parent.removeChild(probe)
+    parent.normalize?.()
+    selection.removeAllRanges()
+    selection.addRange(restore)
+  }
+  return hasCaretGeometry(measured) ? measured : null
+}
+
+function caretRectInEditor(el: HTMLElement): CaretRect | null {
+  if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return null
+  const selection = window.getSelection()
+  if (!selection || !selection.rangeCount) return null
+  const range = selection.getRangeAt(0)
+  if (!range.collapsed || !el.contains(range.startContainer)) return null
+  if (typeof range.getBoundingClientRect === 'function') {
+    const direct = range.getBoundingClientRect()
+    if (hasCaretGeometry(direct)) return direct
+  }
+  if (typeof range.getClientRects === 'function') {
+    const rects = range.getClientRects()
+    for (let index = rects.length - 1; index >= 0; index -= 1) {
+      const rect = rects[index]
+      if (hasCaretGeometry(rect)) return rect
+    }
+  }
+  return probeCaretRect(range, selection)
+}
+
+/** Paste / input scroll: bring the caret (e.g. the end of a long paste) back into view. */
+function revealCaret(): void {
+  const el = editor.value
+  if (!el || typeof el.getBoundingClientRect !== 'function') return
+  const caret = caretRectInEditor(el)
+  if (!caret) return
+  const box = el.getBoundingClientRect()
+  if (!box || (box.height === 0 && box.width === 0)) return
+  let delta = 0
+  if (caret.bottom > box.bottom) delta = caret.bottom - box.bottom
+  else if (caret.top < box.top) delta = caret.top - box.top
+  if (!delta) return
+  el.scrollTop = Math.max(0, el.scrollTop + delta)
+}
+
 function onWindowResize(): void {
   syncMultiline()
 }
@@ -310,6 +388,7 @@ function sync() {
   updateTrigger()
   if (props.onDraftChange) emitDraft()
   syncMultiline()
+  revealCaret()
 }
 async function send(): Promise<void> {
   if (!canSend.value) return
