@@ -1,0 +1,29 @@
+# p1-f14-page-edit.yaml —— PRD 7.3 P1 F14：Boss 在页面上直接改和批。
+# 测试通过 Boss API / agent MCP 先建好项目、Leader 小周、Niuma 阿牛、各个状态的
+# issue、一个团队房间 thread 里的 Handback 请求和一个 Leader 房间的 Final Rollup
+# 请求，然后在页面上操作：筛状态、调高优先级（CoS 收到通知后改同一个 issue 的
+# 标题）、Boss 与 CoS 同时批 Final Rollup、Boss 不通过另一个请求并写原因。
+# 写法见 README.md。
+
+CoS:
+  # 第 1 段：首次设置完成 kickoff（准备阶段），本用例由 Boss 在页面上操作。
+  - - wait: 200ms
+    - no_reply: { reason: 本用例由 Boss 在页面上改和批，CoS 先不主动说 }
+
+  # 第 2 段：小周在 Leader 房间发 Final Rollup 请求带来的 notice（准备阶段），
+  # 该请求稍后由 Boss 与 CoS 同时批，这里先不回复。
+  - - wait: 200ms
+    - no_reply: { reason: 验收请求等 Boss 在同一页批，CoS 不先回复 }
+
+  # 第 3 段：Boss 在 issue 页把目标 issue 的优先级调高，CoS 收到通知，
+  # 改同一个 issue 的标题（#1 是状态 open 的第一个 issue）。
+  - - wait: 300ms
+    - project_list: {}
+      save: 项目列表
+    - issue_list:
+        projectId: $项目列表.projects.0.id
+        status: open
+      save: 议题列表
+    - issue_update:
+        issueId: $议题列表.issues.0.id
+        title: 按钮改版（已按优先级调整）
