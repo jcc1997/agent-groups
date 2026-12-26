@@ -450,7 +450,7 @@ onBeforeUnmount(() => {
             @input="promptTouched = true"
           ></textarea>
           <p class="cos-create-note">
-            助理 / 文书定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。固定层（共同提示词、CoS 角色提示词、硬规则）由平台只读注入，不在此编辑。
+            Chief of Staff 定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。固定层（共同提示词、CoS 角色提示词、硬规则）由平台只读注入，不在此编辑。
           </p>
         </div>
         <details class="cos-fixed-layers ui-collapse" data-testid="cos-create-fixed-layers">

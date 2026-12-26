@@ -122,15 +122,14 @@ const skillCandidates = computed<ComposerCandidate[]>(() => {
     }))
 })
 
-const mentionCandidates = computed<ComposerCandidate[]>(() => {
-  if (trigger.value?.kind !== 'mention') return []
-  const query = trigger.value.query.toLowerCase()
+function candidatesFromSources(query: string, sources: ComposerTokenSource[]): ComposerCandidate[] {
+  const lowered = query.toLowerCase()
   const seen = new Set<string>()
   const rows: ComposerCandidate[] = []
-  for (const source of props.tokenSources || []) {
+  for (const source of sources) {
     for (const item of source.items) {
       const haystack = `${item.label}\n${item.description || ''}\n${source.label || ''}`.toLowerCase()
-      if (query && !haystack.includes(query)) continue
+      if (lowered && !haystack.includes(lowered)) continue
       const key = `${item.type}:${item.id}`
       if (seen.has(key)) continue
       seen.add(key)
@@ -143,14 +142,42 @@ const mentionCandidates = computed<ComposerCandidate[]>(() => {
     }
   }
   return rows
+}
+
+// `@` opens mention sources (sources without a trigger or with '@'); `#` opens
+// person-reference sources that declare trigger '#'. The two never mix.
+const mentionCandidates = computed<ComposerCandidate[]>(() => {
+  if (trigger.value?.kind !== 'mention') return []
+  return candidatesFromSources(
+    trigger.value.query,
+    (props.tokenSources || []).filter((source) => source.trigger !== '#'),
+  )
 })
 
-const candidates = computed<ComposerCandidate[]>(() =>
-  trigger.value?.kind === 'skill' ? skillCandidates.value : trigger.value?.kind === 'mention' ? mentionCandidates.value : [],
-)
+const personRefCandidates = computed<ComposerCandidate[]>(() => {
+  if (trigger.value?.kind !== 'person-ref') return []
+  return candidatesFromSources(
+    trigger.value.query,
+    (props.tokenSources || []).filter((source) => source.trigger === '#'),
+  )
+})
+
+const candidates = computed<ComposerCandidate[]>(() => {
+  const kind = trigger.value?.kind
+  if (kind === 'skill') return skillCandidates.value
+  if (kind === 'mention') return mentionCandidates.value
+  if (kind === 'person-ref') return personRefCandidates.value
+  return []
+})
 const popoverOpen = computed(() => trigger.value !== null && !dismissed.value && candidates.value.length > 0)
 const activeOptionId = computed(() => (popoverOpen.value ? `${listboxId}-option-${activeIndex.value}` : undefined))
-const candidatesLabel = computed(() => (trigger.value?.kind === 'skill' ? 'Skill 候选' : '提及候选'))
+const candidatesLabel = computed(() =>
+  trigger.value?.kind === 'skill'
+    ? 'Skill 候选'
+    : trigger.value?.kind === 'person-ref'
+      ? '引用成员候选'
+      : '提及候选',
+)
 
 watch(
   () => candidates.value.length,

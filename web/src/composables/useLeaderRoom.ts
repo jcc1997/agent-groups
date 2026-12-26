@@ -375,10 +375,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     if (!current) return []
     const out: ComposerToken[] = []
     const seen = new Set<string>()
-    const cosId = cosStore.id
     const room = currentRoom.value
-    const roomKind = (room?.kind ?? '').toLowerCase()
-    const isTeamRoom = roomKind === 'office' || roomKind === 'work'
     const memberIds = roomMemberIds(room)
     const memberInfo = new Map<string, { role: string; displayName: string }>()
     for (const member of room?.members ?? []) {
@@ -389,12 +386,8 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
         displayName: roomMemberDisplayName(member),
       })
     }
-    // Leader rooms always contain the cos (M7); team rooms only when the
-    // room summary lists cos as a member.
-    if (cosId && (!isTeamRoom || memberIds.includes(cosId))) {
-      out.push({ type: 'mention', id: cosId, label: 'CoS', description: '助理 / 文书' })
-      seen.add(cosId)
-    }
+    // Boss/CoS are never @ mention candidates: room mentions list real team
+    // members only (Leader and Niumas), and CoS is referenced with `#` instead.
     const ids = new Set<string>(memberIds)
     ids.add(current.id)
     for (const id of ids) {
@@ -421,13 +414,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   const tokenRequest = ref<{ token: ComposerToken; nonce: number } | null>(null)
   function mention(name: string): void {
-    const cosId = cosStore.id
-    let token: ComposerToken | undefined
-    if (cosId && (name === cosStore.name || name === 'CoS' || name === '幕僚长' || name === '助理')) {
-      token = { type: 'mention', id: cosId, label: 'CoS', description: '助理 / 文书' }
-    } else {
-      token = mentionCandidates.value.find((item) => item.label === name || item.id === name)
-    }
+    const token = mentionCandidates.value.find((item) => item.label === name || item.id === name)
     if (token) tokenRequest.value = { token, nonce: Date.now() }
   }
 

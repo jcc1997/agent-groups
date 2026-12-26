@@ -668,7 +668,7 @@ onBeforeUnmount(() => {
             <label class="ui-form-label" for="cos-prompt">CoS 人格（Persona）</label>
             <div class="ui-form-control">
               <div class="cos-prompt-head">
-                <span class="ui-hint">助理 / 文书定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。</span>
+                <span class="ui-hint">Chief of Staff 定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。</span>
                 <button
                   type="button"
                   class="settings-text-btn"

@@ -446,6 +446,9 @@ describe('Settings CoS 节：字段与自己的空间', () => {
     const saveHints = cos.findAll('.cos-save-hint').map((node) => node.text())
     expect(saveHints.some((text) => text.includes('下一条消息自动生效'))).toBe(true)
     for (const text of saveHints) expect(text).not.toMatch(/下次启动|停止 → 启动/)
+    // 072: the role note calls the CoS Chief of Staff, never 助理 / 文书.
+    expect(cos.text()).toContain('Chief of Staff 定位')
+    expect(cos.text()).not.toContain('助理 / 文书')
 
     expect(cos.find('[data-testid="cos-space"]').exists()).toBe(true)
     expect(cos.get('[data-testid="cos-workspace"]').text()).toBe('/workspace/cos-1')
@@ -552,6 +555,8 @@ describe('CoS 默认 5 个 skill', () => {
 
   it('CoSCreateDialog selects and submits all five enabled default skills', async () => {
     const wrapper = await mountCreateDialog()
+    expect(wrapper.text()).toContain('Chief of Staff 定位')
+    expect(wrapper.text()).not.toContain('助理 / 文书')
     for (const id of DEFAULT_COS_SKILL_IDS) {
       expect((wrapper.get(`[data-testid="cos-create-skill-${id}"]`).element as HTMLInputElement).checked).toBe(true)
     }

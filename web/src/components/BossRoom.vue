@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import type { ComposerPayload, ComposerToken, CoS } from '../types'
+import type { ComposerPayload, CoS } from '../types'
 import type { LeaderMessage } from '../lib/leaderView'
 import type { ReferenceCard } from '../lib/referenceCards'
+import { buildPersonRefSource } from '../lib/composerTokens'
 import { useChatScroll } from '../composables/useChatScroll'
 import { useRoomDraft } from '../composables/useRoomDraft'
+import { useAgentsStore } from '../stores/agents'
 import Avatar from './ui/Avatar.vue'
 import Composer from './ui/Composer.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
@@ -37,6 +39,7 @@ const props = defineProps<{
   onOpenSettings?: () => void
 }>()
 
+const agentsStore = useAgentsStore()
 const draftKey = computed(() => props.roomId || `boss-room:${props.cos.id || 'cos'}`)
 const {
   draft,
@@ -140,12 +143,9 @@ onMounted(() => {
   void scrollToFirstUnread()
 })
 
+// Boss room has no @CoS mention: `#` references a team member as plain text.
 const composerTokenSources = computed(() => [
-  {
-    type: 'mention',
-    label: '成员',
-    items: [{ type: 'mention', id: props.cos.id, label: 'CoS', description: '助理 / 文书' }] as ComposerToken[],
-  },
+  buildPersonRefSource(agentsStore.agents, { excludeIds: [props.cos.id, 'boss'] }),
 ])
 
 async function send(payload: ComposerPayload): Promise<string | null> {
