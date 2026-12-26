@@ -1,22 +1,7 @@
-import type {
-  Agent,
-  AgentSite,
-  ChatMessage,
-  Message as ApiMessage,
-  MessageCardPayload,
-  CoSInfo,
-} from '../api/types'
+import type { Agent, ChatMessage, CoSInfo } from '../api/types'
 import type { ExecutionNode } from '../api/nodes'
-import type {
-  Leader,
-  Message,
-  MessageCard as ViewMessageCard,
-  CoS,
-  CoSStatus,
-  ThreadReply,
-} from '../types'
-import type { CardDecision } from './cards'
-import { isDecisionRejected, messageCardView, messageFromOf } from './cards'
+import type { Leader, Message, CoS, CoSStatus, ThreadReply } from '../types'
+import { messageFromOf } from './cards'
 import { formatClock } from './format'
 import { messageText } from './messageContent'
 import { orderThreadReplies } from './threadSummary'
@@ -25,8 +10,8 @@ import { orderThreadReplies } from './threadSummary'
  * Store/API → prototype view-model adapter for the Leader workspace.
  *
  * Leaf components consume prototype-shaped `Leader` / `Message` / `CoS`
- * objects; this module is the only place that knows about `Agent`,
- * `ChatMessage`, `AgentSite` and card payloads.
+ * objects; this module is the only place that knows about `Agent` and
+ * `ChatMessage`.
  */
 
 /* -------------------------------------------------------------------------- */
@@ -77,23 +62,6 @@ export interface LeaderView extends Leader {
 
 export interface CoSView extends CoS {
   lastMessage?: string
-  lastMessageKind?: string
-  lastCard?: ViewMessageCard | null
-}
-
-function cardPayloadToView(payload: MessageCardPayload | null | undefined): ViewMessageCard | undefined {
-  if (!payload) return undefined
-  const pseudoText = payload.text || payload.title || ''
-  const pseudo: ApiMessage = {
-    id: payload.id || 'card',
-    seq: 0,
-    author: '',
-    kind: payload.kind,
-    content: pseudoText ? [pseudoText] : [],
-    data: {},
-    card: payload,
-  }
-  return messageCardView(pseudo, [])
 }
 
 /**
@@ -112,7 +80,6 @@ export function leaderToView(
 ): LeaderView {
   const node = nodeMetaFor(nodes, agent.nodeId)
   const unreadCount = agent.unreadCount ?? 0
-  const card = cardPayloadToView(agent.lastCard)
   const directRoomId = agent.directRoomId ?? agent.roomId ?? fallbackDirectRoomId
   return {
     id: agent.id,
@@ -123,16 +90,10 @@ export function leaderToView(
     model: agent.model,
     prompt: agent.effectiveConfig?.prompt,
     status: agent.status,
-    acceptance:
-      card?.kind === 'acceptance'
-        ? { title: card.title, summary: card.summary ?? '' }
-        : undefined,
     messages: [],
     unread: unreadCount > 0,
     unreadCount,
     lastMessage: agent.lastMessage ?? '',
-    lastMessageKind: agent.lastMessageKind,
-    lastCard: card ?? null,
     currentRoomId: agent.currentRoomId,
     directRoomId,
     nodeLabel: node.label,
@@ -204,7 +165,6 @@ export function buildCoSView(
   if (!info) return null
   const agent = info.agent
   const effective = (info.effectiveConfig ?? {}) as Record<string, unknown>
-  const card = cardPayloadToView(agent.lastCard)
   return {
     id: agent.id,
     name: agent.name,
@@ -220,13 +180,10 @@ export function buildCoSView(
     currentRoomId: info.currentRoomId,
     roomId: info.roomId,
     lastMessage: agent.lastMessage ?? '',
-    lastMessageKind: agent.lastMessageKind,
-    lastCard: card ?? null,
   }
 }
 
-export function cosPresence(status: CoSStatus | undefined, siteKind?: string): 'idle' | 'working' | 'meeting' | 'stopped' {
-  if (siteKind?.startsWith('meeting:')) return 'meeting'
+export function cosPresence(status: CoSStatus | undefined): 'idle' | 'working' | 'stopped' {
   if (status === 'busy' || status === 'starting') return 'working'
   if (status === 'stopped' || status === 'stalled' || status === 'sleeping' || status === 'error') return 'stopped'
   return 'idle'
@@ -235,43 +192,13 @@ export function cosPresence(status: CoSStatus | undefined, siteKind?: string): '
 /** Latest preview line for the cos pin (boss room last message). */
 export function cosLatestText(cos: CoSView | null): string {
   if (!cos) return ''
-  if (cos.lastCard) {
-    if (cos.lastCard.kind === 'notice') return cos.lastCard.text || cos.lastMessage || ''
-    return cos.lastCard.title || cos.lastMessage || ''
-  }
   if (cos.lastMessage) return cos.lastMessage
   const list = cos.messages ?? []
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const message = list[i]
     if (message.text?.trim()) return message.text.trim()
-    if (message.card?.kind === 'notice') return message.card.text
-    if (message.card) return message.card.title || ''
   }
   return '还没有消息'
-}
-
-/* -------------------------------------------------------------------------- */
-/* Sites                                                                       */
-/* -------------------------------------------------------------------------- */
-
-/**
- * `leaderSites` map for leader presence: the only value `leaderPresence` needs
- * is whether the leader is currently in a meeting (`meeting:` prefix).
- */
-export function leaderSiteKinds(sites: AgentSite[]): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const site of sites) {
-    const kind = (site.room?.kind ?? '').toLowerCase()
-    out[site.agentId] = kind === 'meeting' ? `meeting:${site.currentRoomId || site.room?.id || ''}` : kind
-  }
-  return out
-}
-
-export function bossSiteKind(sites: AgentSite[]): string {
-  const boss = sites.find((site) => (site.role ?? '').toLowerCase() === 'boss')
-  if (!boss) return ''
-  const kind = (boss.room?.kind ?? '').toLowerCase()
-  return kind === 'meeting' ? `meeting:${boss.currentRoomId || boss.room?.id || ''}` : kind
 }
 
 /* -------------------------------------------------------------------------- */
@@ -282,20 +209,14 @@ export interface MessageViewContext {
   leaderId: string
   leaderName: string
   cosName?: string
-  decisions?: Map<string, CardDecision>
-  /** Resolve a meeting request card's status from the real meetings store. */
-  meetingStatus?: (meetingId?: string) => 'pending' | 'confirmed' | 'declined' | undefined
   /** Fallback display names for author ids (niuma/leader/cos). */
   nameOf?: (agentId: string) => string | undefined
 }
 
 export interface LeaderMessage extends Message {
-  /** Canonical API message kind (text/decision/acceptance/...). */
   kind?: string
   authorId?: string
   threadRootId?: string
-  decision?: string
-  decisionNote?: string
 }
 
 export interface MessageViews {
@@ -326,41 +247,20 @@ function roleOfMessage(from: Message['from']): string | undefined {
   return undefined
 }
 
-function cardOfMessage(chat: ChatMessage, ctx: MessageViewContext): ViewMessageCard | undefined {
-  const all = (ctx as MessageViewContext & { allMessages?: ChatMessage[] }).allMessages ?? []
-  const card = messageCardView(chat, all)
-  if (!card) return undefined
-  const decision = ctx.decisions?.get(chat.id) ?? (chat.card?.id ? ctx.decisions?.get(chat.card.id) : undefined)
-  if (decision?.status === 'decided' && (card.kind === 'approval' || card.kind === 'acceptance')) {
-    card.status = isDecisionRejected(decision.decision) ? 'rejected' : 'approved'
-  }
-  if (card.kind === 'meeting_request' && card.meetingId) {
-    const status = ctx.meetingStatus?.(card.meetingId)
-    if (status) card.status = status
-  }
-  return card
-}
-
-function baseMessageFields(chat: ChatMessage, ctx: MessageViewContext, all: ChatMessage[]): LeaderMessage {
+function baseMessageFields(chat: ChatMessage, ctx: MessageViewContext): LeaderMessage {
   const from = messageFromOf(chat)
   const name = nameOfMessage(chat, ctx, from)
-  const context = { ...ctx, allMessages: all } as MessageViewContext & { allMessages?: ChatMessage[] }
-  const data = (chat.data ?? {}) as Record<string, unknown>
-  const decision = typeof data.decision === 'string' ? data.decision : undefined
   const text = messageText(chat)
-  const note = typeof data.note === 'string' ? data.note : text
   return {
     id: chat.id,
     from,
     name,
-    text: chat.kind === 'decision' ? '' : text,
-    content: chat.kind === 'decision' ? [] : chat.content,
-    html: chat.kind === 'decision' ? undefined : undefined,
+    text,
+    content: chat.content,
     images: chat.images,
     reference: chat.reference,
     mentions: chat.mentions,
     at: formatClock(chat.ts),
-    card: cardOfMessage(chat, context),
     tokens: undefined,
     pending: chat.pending,
     failed: chat.failed,
@@ -374,8 +274,6 @@ function baseMessageFields(chat: ChatMessage, ctx: MessageViewContext, all: Chat
     bossAuthored: chat.bossAuthored,
     viewId: chat.viewId,
     viewUrl: chat.viewUrl,
-    decision,
-    decisionNote: note,
     seed: seedOfMessage(chat, ctx, from, name),
     role: roleOfMessage(from),
   } as LeaderMessage & { seed?: string; role?: string }
@@ -413,26 +311,11 @@ function threadReplyOf(chat: ChatMessage, ctx: MessageViewContext): ThreadReply 
 /**
  * Build the prototype message views for one room.
  * - top-level messages exclude thread replies; `replies` are attached per root;
- * - decision messages stay available for the compact `decision-card` line;
- * - card status derives from payload + the room timeline decisions.
+ * - request/decision content parts keep their server projections.
  */
 export function messageViews(raw: ChatMessage[], ctx: MessageViewContext): MessageViews {
   const all = raw ?? []
-  // A decision that resolves an acceptance card is absorbed by that card (its
-  // status/note come from the card projection), so it is not rendered as a
-  // second, standalone decision line in the same stream.
-  const acceptanceCardIDs = new Set(
-    all
-      .filter((chat) => chat.kind === 'acceptance' || chat.card?.kind === 'acceptance')
-      .map((chat) => chat.id),
-  )
-  const absorbedDecision = (chat: ChatMessage): boolean => {
-    if (chat.kind !== 'decision' || chat.pending || chat.failed) return false
-    const data = (chat.data ?? {}) as Record<string, unknown>
-    const ref = typeof data.refMessageId === 'string' ? data.refMessageId : ''
-    return ref !== '' && acceptanceCardIDs.has(ref)
-  }
-  const topRaw = all.filter((chat) => !chat.threadRootId && !absorbedDecision(chat))
+  const topRaw = all.filter((chat) => !chat.threadRootId)
   const repliesByRoot = new Map<string, ThreadReply[]>()
   for (const chat of all) {
     if (!chat.threadRootId) continue
@@ -444,7 +327,7 @@ export function messageViews(raw: ChatMessage[], ctx: MessageViewContext): Messa
     repliesByRoot.set(rootId, orderThreadReplies(list))
   }
   const top = topRaw.map((chat) => {
-    const view = baseMessageFields(chat, ctx, all)
+    const view = baseMessageFields(chat, ctx)
     view.replies = repliesByRoot.get(chat.id) ?? []
     return view
   })

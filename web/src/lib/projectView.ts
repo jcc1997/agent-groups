@@ -11,20 +11,6 @@ import { formatBytes } from './status'
  */
 
 /* -------------------------------------------------------------------------- */
-/* Shared paths / links                                                        */
-/* -------------------------------------------------------------------------- */
-
-/** Backend `knowledge/acceptance/<safe-id>.md` (domain/knowledge.RenderAcceptanceMemory). */
-export function safeIssueFileId(issueId: string): string {
-  const cleaned = issueId.replace(/[^a-zA-Z0-9_-]/g, '-').replace(/^-+|-+$/g, '')
-  return `${cleaned || 'issue'}.md`
-}
-
-export function issueAcceptancePath(issueId: string): string {
-  return `acceptance/${safeIssueFileId(issueId)}`
-}
-
-/* -------------------------------------------------------------------------- */
 /* Issue lifecycle flags (N14)                                           */
 /* -------------------------------------------------------------------------- */
 
@@ -39,20 +25,6 @@ export function issueCanReopen(issue: Pick<Issue, 'status'> | undefined | null):
     issue?.status === 'closed' ||
     issue?.status === 'cancelled' ||
     issue?.status === 'canceled'
-  )
-}
-
-/**
- * Whether an acceptance memory may exist for this issue. Cancelled or
- * still-open issues without a round never wrote `acceptance/<id>.md`.
- */
-export function issueHasAcceptanceHistory(
-  issue: Pick<Issue, 'status' | 'acceptanceRound'>,
-): boolean {
-  return (
-    issue.acceptanceRound > 0 ||
-    issue.status === 'accepted' ||
-    issue.status === 'closed'
   )
 }
 

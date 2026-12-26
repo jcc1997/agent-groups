@@ -102,9 +102,8 @@ const canSend = computed(
 const skillCandidates = computed<ComposerCandidate[]>(() => {
   if (trigger.value?.kind !== 'skill') return []
   const query = trigger.value.query.trim().toLowerCase()
-  // Prefer the room agent's selected skills when the room provides a set;
-  // meetings pass the union of their participants' selections. An absent or
-  // empty selection falls back to every enabled skill in the shared repo.
+  // Prefer the room agent's selected skills when the room provides a set; an
+  // absent or empty selection falls back to every enabled skill in the shared repo.
   const wanted = props.skillIds?.length ? new Set(props.skillIds) : null
   return (props.skillOptions || [])
     .filter((skill) => skill.enabled !== false && (!wanted || wanted.has(skill.id)))

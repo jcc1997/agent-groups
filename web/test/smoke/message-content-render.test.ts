@@ -1,7 +1,6 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
-import type { Agent, ChatMessage } from '../../src/api/types'
-import MessageItem from '../../src/components/room/MessageItem.vue'
+import type { ChatMessage } from '../../src/api/types'
 import MessageBubble from '../../src/components/ui/MessageBubble.vue'
 import MessageThread from '../../src/components/ui/MessageThread.vue'
 import { messageViews } from '../../src/lib/leaderView'
@@ -10,15 +9,6 @@ import { parseReference } from '../../src/lib/referenceCards'
 const IMG_A = 'data:image/png;base64,AAAA'
 const IMG_B = 'data:image/png;base64,BBBB'
 const IMG_C = 'data:image/png;base64,CCCC'
-
-const agent: Agent = {
-  id: 'leader-1',
-  name: 'Leader',
-  role: 'leader',
-  runtime: 'fake',
-  status: 'idle',
-  statusRaw: 'idle',
-}
 
 function chat(overrides: Partial<ChatMessage> = {}): ChatMessage {
   return {
@@ -193,16 +183,12 @@ describe('MessageContent ordered rendering', () => {
     expect(wrapper.text()).not.toContain('[object Object]')
   })
 
-  it('renders content arrays in MessageItem (room messages)', async () => {
-    const wrapper = mount(MessageItem, {
+  it('renders content arrays in room messages', async () => {
+    const wrapper = mount(MessageBubble, {
       props: {
-        message: chat({
-          content: ['房间', { type: 'image', url: IMG_A }, { type: 'link', url: 'https://example.com/room' }],
-        }),
-        agent,
-        decisions: new Map(),
-        onDecide: () => {},
-        onRetrySend: () => {},
+        name: 'Leader',
+        text: '',
+        content: ['房间', { type: 'image', url: IMG_A }, { type: 'link', url: 'https://example.com/room' }],
       },
     })
     await flushPromises()

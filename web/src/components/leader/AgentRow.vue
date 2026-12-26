@@ -116,8 +116,6 @@ const nodeTitle = computed(() => props.nodeTitle || `执行节点：${nodeLabel.
 .leader-rail-presence[data-presence='idle'] { color: var(--green); }
 .leader-presence[data-presence='working'],
 .leader-rail-presence[data-presence='working'] { color: var(--copper); }
-.leader-presence[data-presence='meeting'],
-.leader-rail-presence[data-presence='meeting'] { color: var(--amber); }
 .leader-presence[data-presence='stopped'],
 .leader-rail-presence[data-presence='stopped'] { color: var(--muted); }
 .leader-presence :deep(svg),

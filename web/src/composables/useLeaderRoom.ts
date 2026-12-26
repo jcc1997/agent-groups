@@ -1,6 +1,5 @@
 import { computed, ref, watch } from 'vue'
 import { retryAgent } from '../api/agents'
-import { approveAcceptance, rejectAcceptance } from '../api/acceptances'
 import { errorMessage } from '../api/client'
 import { uploadImages } from '../api/images'
 import { listRooms, roomMemberDisplayName, roomMemberIds, roomMemberRole } from '../api/rooms'
@@ -13,7 +12,6 @@ import { buildThreadSummary, type ThreadSummary } from '../lib/threadSummary'
 import { routePath } from '../router'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
-import { useMeetingsStore } from '../stores/meetings'
 import { useRoomsStore } from '../stores/rooms'
 import { useCoSStore } from '../stores/cos'
 import { useSkillsStore } from '../stores/skills'
@@ -21,7 +19,6 @@ import { useUiStore } from '../stores/ui'
 import type {
   ComposerPayload,
   ComposerToken,
-  MeetingRequestCard,
   Message,
   RoomKind,
   Route,
@@ -31,18 +28,6 @@ import type {
 /* -------------------------------------------------------------------------- */
 /* Small shared helpers                                                        */
 /* -------------------------------------------------------------------------- */
-
-function meetingStatusFromStore(
-  meetings: ReturnType<typeof useMeetingsStore>,
-  meetingId?: string,
-): 'pending' | 'confirmed' | 'declined' | undefined {
-  if (!meetingId) return undefined
-  const meeting = meetings.byId.get(meetingId)
-  if (!meeting) return undefined
-  if (meeting.status === 'requested') return 'pending'
-  if (meeting.status === 'cancelled') return 'declined'
-  return 'confirmed'
-}
 
 function mentionIdsFromPayload(payload: ComposerPayload, extra: ComposerToken[] = []): string[] {
   const ids = new Set<string>()
@@ -57,7 +42,7 @@ function mentionIdsFromPayload(payload: ComposerPayload, extra: ComposerToken[] 
 }
 
 /* -------------------------------------------------------------------------- */
-/* Leader workspace (single direct room; acceptance rooms are legacy-only)    */
+/* Leader workspace (single direct room)                                      */
 /* -------------------------------------------------------------------------- */
 
 export interface LeaderRoomOptions {
@@ -73,7 +58,6 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   const agents = useAgentsStore()
   const rooms = useRoomsStore()
   const cosStore = useCoSStore()
-  const meetings = useMeetingsStore()
   const skillsStore = useSkillsStore()
   const ui = useUiStore()
   const events = useEventsStore()
@@ -114,13 +98,11 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   const nameOf = (agentId: string): string | undefined => agents.byId.get(agentId)?.name
 
-  function contextFor(roomId: string): MessageViewContext {
+  function contextFor(): MessageViewContext {
     return {
       leaderId: leaderId.value,
       leaderName: leader.value?.name ?? 'leader',
       cosName: cosStore.name || 'CoS',
-      decisions: roomId ? rooms.decisionsOf(roomId) : new Map(),
-      meetingStatus: (meetingId) => meetingStatusFromStore(meetings, meetingId),
       nameOf,
     }
   }
@@ -128,7 +110,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   const directMessageViews = computed(() => {
     const rid = currentRoomId.value
     if (!rid) return { top: [] as LeaderMessage[], repliesByRoot: new Map<string, ThreadReply[]>() }
-    return messageViews(rooms.messagesOf(rid), contextFor(rid))
+    return messageViews(rooms.messagesOf(rid), contextFor())
   })
 
   const messages = computed<LeaderMessage[]>(() => directMessageViews.value.top)
@@ -595,149 +577,13 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     if (rid) rooms.deleteLocal(rid, localId)
   }
 
-  /* ------------------------------- decision ------------------------------- */
-
-  const decidingId = ref('')
-  const decisionError = ref('')
-  const actionError = ref('')
-  const confirmingMeetingId = ref('')
-
   watch(
     [() => leader.value?.id ?? '', () => currentRoomId.value],
     ([nextLeaderId, nextRoomId], previous) => {
       if (!previous || (previous[0] === nextLeaderId && previous[1] === nextRoomId)) return
-      decisionError.value = ''
-      actionError.value = ''
       clearThreadState()
     },
   )
-
-  function messageForCard(cardId: string): LeaderMessage | undefined {
-    return messages.value.find(
-      (message) => message.id === cardId || message.card?.id === cardId,
-    )
-  }
-
-  async function decide(message: LeaderMessage, decision: 'approved' | 'rejected'): Promise<void> {
-    const card = message.card
-    if (!card || decidingId.value) return
-    const isAcceptance = card.kind === 'acceptance'
-    const approved = decision === 'approved'
-    const result = await ui.confirm(
-      isAcceptance
-        ? {
-            title: approved ? '验收通过？' : '打回这次验收？',
-            body: approved
-              ? '验收通过后 issue 将关闭，leader 的团队会停止。'
-              : '请说明需要修改什么，leader 会收到。',
-            confirmLabel: approved ? '通过' : '打回',
-            danger: !approved,
-            note: approved
-              ? { label: '说明（可选）', placeholder: '可以补充一句给 leader 的说明', required: false }
-              : { label: '需要修改什么', placeholder: '例如：登录页在移动端仍然溢出', required: true },
-            confirmTestId: approved ? 'acceptance-confirm-accept' : 'acceptance-confirm-reject',
-            noteTestId: 'decision-note',
-          }
-        : {
-            title: approved ? '同意这次审批？' : '拒绝这次审批？',
-            body: approved ? '同意后 leader 会继续执行。' : '拒绝会立即回传给 leader，请说明原因。',
-            confirmLabel: approved ? '同意' : '拒绝',
-            danger: !approved,
-            note: approved
-              ? { label: '说明（可选）', placeholder: '可以补充一句给 leader 的说明', required: false }
-              : { label: '拒绝原因', placeholder: '例如：先不要改工作区外的文件', required: true },
-            confirmTestId: approved ? 'decision-confirm-approve' : 'decision-confirm-reject',
-            noteTestId: 'decision-note',
-          },
-    )
-    if (!result.ok) return
-    decidingId.value = message.id
-    decisionError.value = ''
-    // Acceptance decisions update the card itself through the acceptance
-    // outcome API (no standalone decision message); approval cards keep the
-    // room decision message.
-    let error: string | null = null
-    if (isAcceptance) {
-      try {
-        const acceptanceId = card.id || message.id
-        if (approved) await approveAcceptance(acceptanceId, result.note)
-        else await rejectAcceptance(acceptanceId, result.note ?? '')
-      } catch (cause) {
-        error = errorMessage(cause)
-      }
-    } else {
-      const rid = currentRoomId.value
-      if (!rid) return
-      error = await rooms.sendDecision(rid, {
-        refMessageId: card.id || message.id,
-        decision,
-        note: result.note,
-      })
-    }
-    if (error) {
-      decisionError.value = '裁决失败，请重试。'
-      ui.toast(`裁决失败：${error}`, 'error')
-      decidingId.value = ''
-      return
-    }
-    ui.toast(
-      isAcceptance
-        ? approved
-          ? '验收已通过'
-          : '已打回，leader 会收到原因'
-        : approved
-          ? '已同意，leader 会继续执行'
-          : '已拒绝，leader 会收到原因',
-    )
-    try {
-      await load({ force: true })
-    } finally {
-      decidingId.value = ''
-    }
-  }
-
-  async function decideById(id: string, status: 'approved' | 'rejected'): Promise<void> {
-    const message = messageForCard(id)
-    if (message) await decide(message, status)
-  }
-
-  /* --------------------------- meeting request card ---------------------- */
-
-  async function confirmMeeting(card: MeetingRequestCard): Promise<void> {
-    actionError.value = ''
-    if (!card.meetingId) {
-      actionError.value = '会议请求缺少会议 ID，无法确认。'
-      ui.toast(actionError.value, 'error')
-      return
-    }
-    confirmingMeetingId.value = card.meetingId
-    const { result, error } = await meetings.confirm(card.meetingId)
-    confirmingMeetingId.value = ''
-    if (error || !result?.roomId || !result.meetingId) {
-      actionError.value = error ? `确认会议失败：${error}` : '确认会议失败，请重试。'
-      ui.toast(actionError.value, 'error')
-      return
-    }
-    navigate(`/meetings/${encodeURIComponent(result.meetingId)}`)
-  }
-
-  async function deferMeeting(card: MeetingRequestCard): Promise<void> {
-    actionError.value = ''
-    if (!card.meetingId) {
-      actionError.value = '会议请求缺少会议 ID，无法暂缓。'
-      ui.toast(actionError.value, 'error')
-      return
-    }
-    const { error } = await meetings.close(card.meetingId)
-    if (error) {
-      actionError.value = `暂缓会议请求失败：${error}`
-      ui.toast(actionError.value, 'error')
-      return
-    }
-    ui.toast('已暂缓会议请求', 'info')
-    const rid = currentRoomId.value
-    if (rid) await rooms.loadMessages(rid)
-  }
 
   /* ------------------------------ unreplied ------------------------------ */
 
@@ -820,15 +666,6 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     sendThread,
     retrySend,
     deleteMessage,
-    decidingId,
-    decisionError,
-    actionError,
-    confirmMeeting,
-    deferMeeting,
-    confirmingMeetingId,
-    decide,
-    decideById,
-    messageForCard,
     leaderSkillIds,
     skillOptions,
     composerTokenSources,
@@ -856,7 +693,6 @@ export function useBossRoom() {
   const agents = useAgentsStore()
   const rooms = useRoomsStore()
   const cosStore = useCoSStore()
-  const meetings = useMeetingsStore()
   const skillsStore = useSkillsStore()
   const ui = useUiStore()
   const events = useEventsStore()
@@ -895,8 +731,6 @@ export function useBossRoom() {
       leaderId: '',
       leaderName: '',
       cosName: cosStore.name || 'CoS',
-      decisions: rooms.decisionsOf(rid),
-      meetingStatus: (meetingId) => meetingStatusFromStore(meetings, meetingId),
       nameOf: (agentId) => agents.byId.get(agentId)?.name,
     }
     return messageViews(rawMessages.value, ctx)

@@ -15,7 +15,6 @@ import { useViewContextSync } from './composables/useViewContextSync'
 import { nodeOverview } from './lib/teamSummary'
 import { useAgentsStore } from './stores/agents'
 import { useEventsStore } from './stores/events'
-import { useMeetingsStore } from './stores/meetings'
 import { useMetaStore } from './stores/meta'
 import { useNodesStore } from './stores/nodes'
 import { useProjectsStore } from './stores/projects'
@@ -37,7 +36,6 @@ const agents = useAgentsStore()
 const rooms = useRoomsStore()
 const events = useEventsStore()
 const sites = useSitesStore()
-const meetings = useMeetingsStore()
 const cos = useCoSStore()
 const projects = useProjectsStore()
 const nodes = useNodesStore()
@@ -86,7 +84,6 @@ function resetAppState(): void {
   agents.reset()
   rooms.reset()
   sites.reset()
-  meetings.reset()
   cos.reset()
   projects.reset()
   nodes.reset()
@@ -100,7 +97,6 @@ async function ensureShellData(): Promise<void> {
     metaStore.load(),
     agents.load(),
     sites.load(),
-    meetings.load(),
     cos.load(),
     projects.loadProjects(),
     nodes.load(),

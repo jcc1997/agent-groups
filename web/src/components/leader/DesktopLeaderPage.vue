@@ -8,15 +8,10 @@ import { useChatScroll } from '../../composables/useChatScroll'
 import { useViewport } from '../../composables/useViewport'
 import { leaderPresence } from '../../lib/leader'
 import {
-  bossSiteKind,
   buildLeaderViews,
   buildCoSView,
   isArchivedAgent,
-  leaderSiteKinds,
-  nodeMetaFor,
   resolveActiveLeaderId,
-  cosLatestText,
-  cosPresence,
   type LeaderMessage,
   type LeaderView,
 } from '../../lib/leaderView'
@@ -30,11 +25,9 @@ import { usePageSettled } from '../../lib/pageSettled'
 import { scrollElementIntoView } from '../../lib/hashScroll'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
-import { useMeetingsStore } from '../../stores/meetings'
 import { useMetaStore } from '../../stores/meta'
 import { useRoomsStore } from '../../stores/rooms'
 import { useCoSStore } from '../../stores/cos'
-import { useSitesStore } from '../../stores/sites'
 import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
@@ -44,11 +37,9 @@ import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import MessageBubble from '../ui/MessageBubble.vue'
-import MessageCard from '../MessageCard.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
 import ThreadPanel from '../ui/ThreadPanel.vue'
-import AcceptanceCard from '../room/AcceptanceCard.vue'
 import RoomActivityLine from '../room/RoomActivityLine.vue'
 import LeaderConfig from '../LeaderConfig.vue'
 import CreateLeaderDialog from './CreateLeaderDialog.vue'
@@ -62,10 +53,8 @@ const props = withDefaults(defineProps<PageProps & { forceFull?: boolean }>(), {
 
 const agents = useAgentsStore()
 const rooms = useRoomsStore()
-const sites = useSitesStore()
 const cosStore = useCoSStore()
 const skills = useSkillsStore()
-const meetings = useMeetingsStore()
 const metaStore = useMetaStore()
 const events = useEventsStore()
 const ui = useUiStore()
@@ -123,13 +112,6 @@ const leaders = computed<LeaderView[]>(() =>
 )
 
 const cosView = computed(() => buildCoSView(cosStore.info, []))
-const cosNode = computed(() => nodeMetaFor(nodes.value, cosView.value?.nodeId))
-const leaderSites = computed(() => leaderSiteKinds(sites.sites))
-const cosUnread = computed(() => (cosView.value?.unreadCount ?? 0) > 0)
-const cosPresenceValue = computed(() =>
-  cosPresence(cosView.value?.status, bossSiteKind(sites.sites)),
-)
-const cosLatest = computed(() => cosLatestText(cosView.value))
 
 async function loadNodes(): Promise<void> {
   try {
@@ -145,10 +127,8 @@ async function loadData(force = false): Promise<void> {
     await Promise.allSettled([
       agents.load(force),
       metaStore.load(),
-      sites.load(),
       cosStore.load(),
       skills.load(true),
-      meetings.load(),
     ])
     if (agents.error) pageError.value = agents.error
     // Preload all room summaries (T7: leader + team rooms with latestMessage
@@ -356,12 +336,6 @@ const {
   sendThread,
   retrySend,
   deleteMessage,
-  decidingId,
-  decisionError,
-  actionError,
-  confirmMeeting,
-  deferMeeting,
-  decideById,
   leaderSkillIds,
   skillOptions,
   composerTokenSources,
@@ -395,7 +369,6 @@ const threadFullscreen = computed(
       viewportSize.value === 'small' ||
       width.value <= THREAD_FULLSCREEN_MAX_WIDTH),
 )
-const threadRootCard = computed(() => threadRoot.value?.card)
 
 /* -------------------------- page settled (T5) --------------------------- */
 
@@ -641,9 +614,7 @@ const composerRef = ref<{ insertReference?: (card: ReferenceCard) => void } | nu
 function quoteReference(card: ReferenceCard): void {
   composerRef.value?.insertReference?.(card)
 }
-const leaderPresenceValue = computed(() =>
-  leaderPresence(leader.value?.status, leaderSites.value[leader.value?.id ?? '']),
-)
+const leaderPresenceValue = computed(() => leaderPresence(leader.value?.status))
 const roomIsTeam = computed(() => {
   const kind = (currentRoom.value?.kind ?? rooms.roomsById[currentRoomId.value]?.kind ?? '').toLowerCase()
   return kind === 'office' || kind === 'work'
@@ -709,15 +680,6 @@ async function createLeader(value: CreateValue): Promise<void> {
 
 /* ------------------------------- timeline -------------------------------- */
 
-function onCardDecide(id: string, status: 'approved' | 'rejected'): void {
-  void decideById(id, status)
-}
-function onCardConfirm(card: Parameters<typeof confirmMeeting>[0]): void {
-  void confirmMeeting(card)
-}
-function onCardDefer(card: Parameters<typeof deferMeeting>[0]): void {
-  void deferMeeting(card)
-}
 function onRetry(localId: string): void {
   void retrySend(localId)
 }
@@ -762,13 +724,6 @@ function roleOfMessage(message: LeaderMessage): string {
           :rooms="roomList"
           :agents="agents.agents"
           :leaders="allLeaders"
-          :leader-sites="leaderSites"
-          :cos="cosView"
-          :cos-unread="cosUnread"
-          :cos-presence="cosPresenceValue"
-          :cos-latest-text="cosLatest"
-          :cos-node="cosNode"
-          :cos-loading="cosStore.loading && !cosStore.loaded"
           :loading="!pageLoaded"
           :active-room-id="activeRoomId"
           :active-id="selectedId"
@@ -829,9 +784,6 @@ function roleOfMessage(message: LeaderMessage): string {
             <LeaderConfig v-if="isConfig" :leader-id="leader.id" :on-back="backToDirect" />
 
             <template v-else>
-              <p v-if="decisionError" class="room-action-error" role="alert">{{ decisionError }}</p>
-              <p v-if="actionError" class="room-action-error" role="alert">{{ actionError }}</p>
-
               <ErrorBanner
                 v-if="roomError"
                 :message="roomError"
@@ -876,20 +828,7 @@ function roleOfMessage(message: LeaderMessage): string {
 
               <div class="timeline">
                 <template v-for="message in currentMessages" :key="message.id">
-                  <div
-                    v-if="message.kind === 'decision'"
-                    class="decision-line"
-                    :class="{ 'is-msg-target': flashMessageId === message.id }"
-                    :id="'msg-' + message.id"
-                    :data-message-id="message.id"
-                    data-testid="decision-card"
-                    :data-decision="message.decision"
-                  >
-                    <span class="decision-label">{{ message.decision === 'approved' || message.decision === 'accepted' ? '已同意' : '已拒绝' }}</span>
-                    <span v-if="message.decisionNote" class="decision-note">{{ message.decisionNote }}</span>
-                  </div>
                   <MessageBubble
-                    v-else
                     :id="'msg-' + message.id"
                     :class="{ 'is-msg-target': flashMessageId === message.id }"
                     :message-id="message.id"
@@ -918,27 +857,7 @@ function roleOfMessage(message: LeaderMessage): string {
                     :on-reply="() => startThread(message)"
                     :on-open-thread="() => startThread(message)"
                     :on-mention="mention"
-                  >
-                    <MessageCard
-                      v-if="message.card"
-                      :card="message.card"
-                      :leaders="leaders"
-                      :cos-name="cosView?.name"
-                      :on-decide="onCardDecide"
-                      :on-confirm-meeting="onCardConfirm"
-                      :on-defer-meeting="onCardDefer"
-                    >
-                      <template v-if="message.card.kind === 'acceptance'" #acceptance>
-                        <AcceptanceCard
-                          :card="message.card"
-                          :deciding="decidingId === message.id"
-                          :error-text="decisionError"
-                          :on-accept="() => decideById(message.id, 'approved')"
-                          :on-reject="() => decideById(message.id, 'rejected')"
-                        />
-                      </template>
-                    </MessageCard>
-                  </MessageBubble>
+                  />
                   <div v-if="message.failed" class="leader-msg-fail" role="alert">
                     <span>发送失败{{ message.errorText ? `：${message.errorText}` : '' }}</span>
                     <button
@@ -1022,27 +941,7 @@ function roleOfMessage(message: LeaderMessage): string {
           :skill-ids="leaderSkillIds"
           :skill-options="skillOptions"
           :token-request="tokenRequest || undefined"
-        >
-          <MessageCard
-            v-if="threadRoot && threadRootCard"
-            :card="threadRootCard"
-            :leaders="leaders"
-            :cos-name="cosView?.name"
-            :on-decide="onCardDecide"
-            :on-confirm-meeting="onCardConfirm"
-            :on-defer-meeting="onCardDefer"
-          >
-            <template v-if="threadRootCard.kind === 'acceptance'" #acceptance>
-              <AcceptanceCard
-                :card="threadRootCard"
-                :deciding="decidingId === threadRoot.id"
-                :error-text="decisionError"
-                :on-accept="() => threadRoot && decideById(threadRoot.id, 'approved')"
-                :on-reject="() => threadRoot && decideById(threadRoot.id, 'rejected')"
-              />
-            </template>
-          </MessageCard>
-        </ThreadPanel>
+        />
       </section>
 
       <div v-else-if="!leader && roomRoute && pageLoaded" class="leader-room-missing">
@@ -1119,15 +1018,5 @@ function roleOfMessage(message: LeaderMessage): string {
   padding: 0 var(--space-1-5);
   cursor: pointer;
 }
-.decision-line {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  margin: var(--space-1) 0 var(--space-3) var(--space-4);
-  font-size: 10.5px;
-  color: var(--muted);
-}
-.decision-label { font-family: var(--mono); font-size: 8.5px; letter-spacing: .06em; color: var(--copper); }
-.decision-note { color: var(--ink-2); }
 .leader-room-missing { display: flex; align-items: center; justify-content: center; min-height: 320px; }
 </style>

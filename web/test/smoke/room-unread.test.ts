@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { normalizeRoom } from '../../src/api/rooms'
 import type { Room } from '../../src/api/types'
 import GlobalNav from '../../src/components/GlobalNav.vue'
-import RoomTabs from '../../src/components/room/RoomTabs.vue'
 import Tabs from '../../src/components/ui/Tabs.vue'
 import UnreadPill from '../../src/components/ui/UnreadPill.vue'
 import { useRoomsStore } from '../../src/stores/rooms'
@@ -21,20 +20,20 @@ function okResponse(data: unknown): Response {
 }
 
 function room(over: Partial<Room> = {}): Room {
-  return { id: 'room-1', kind: 'meeting', status: 'open', latestSeq: 1, members: [], ...over }
+  return { id: 'room-1', kind: 'leader', status: 'open', latestSeq: 1, members: [], ...over }
 }
 
 describe('room unread projection (real Pinia store, fetch stub)', () => {
   it('reads the unread count from the room summary payload', () => {
-    expect(normalizeRoom({ id: 'r1', kind: 'meeting', unreadCount: 7 }).unreadCount).toBe(7)
-    expect(normalizeRoom({ id: 'r1', kind: 'meeting', unread_count: 2 }).unreadCount).toBe(2)
-    expect(normalizeRoom({ id: 'r1', kind: 'meeting' }).unreadCount).toBeUndefined()
+    expect(normalizeRoom({ id: 'r1', kind: 'leader', unreadCount: 7 }).unreadCount).toBe(7)
+    expect(normalizeRoom({ id: 'r1', kind: 'leader', unread_count: 2 }).unreadCount).toBe(2)
+    expect(normalizeRoom({ id: 'r1', kind: 'leader' }).unreadCount).toBeUndefined()
   })
 
   it('seeds unread from GET /rooms and keeps it live from SSE', () => {
     const fetchMock = vi.fn().mockResolvedValue(
       okResponse({
-        rooms: [{ room: { id: 'room-1', kind: 'meeting', status: 'open' }, latestSeq: 5, unreadCount: 2 }],
+        rooms: [{ room: { id: 'room-1', kind: 'leader', status: 'open' }, latestSeq: 5, unreadCount: 2 }],
       }),
     )
     vi.stubGlobal('fetch', fetchMock)
@@ -79,41 +78,28 @@ describe('room unread projection (real Pinia store, fetch stub)', () => {
     expect(rooms.unreadOf('room-1')).toBe(0)
   })
 
-  it('clears a closed legacy acceptance room unread entry (never opened from the UI)', () => {
+  it('keeps unread when a room closes', () => {
     const rooms = useRoomsStore()
-    rooms.upsertRoom(room({ id: 'acc-closed-1', kind: 'acceptance', unreadCount: 1 }))
-    rooms.setUnread('acc-closed-1', 1)
-    expect(rooms.unreadOf('acc-closed-1')).toBe(1)
+    rooms.upsertRoom(room({ id: 'room-closed-1', kind: 'office', unreadCount: 2 }))
+    rooms.setUnread('room-closed-1', 2)
 
-    rooms.applyRoomClosed({ room: { id: 'acc-closed-1', kind: 'acceptance', status: 'open' } })
+    rooms.applyRoomClosed({ room: { id: 'room-closed-1', kind: 'office', status: 'open' } })
 
-    expect(rooms.unreadOf('acc-closed-1')).toBe(0)
-    expect(rooms.roomsById['acc-closed-1']?.status).toBe('closed')
-  })
-
-  it('keeps unread for non-acceptance rooms when a room closes', () => {
-    const rooms = useRoomsStore()
-    rooms.upsertRoom(room({ id: 'meeting-closed-1', kind: 'meeting', unreadCount: 2 }))
-    rooms.setUnread('meeting-closed-1', 2)
-
-    rooms.applyRoomClosed({ room: { id: 'meeting-closed-1', kind: 'meeting', status: 'open' } })
-
-    expect(rooms.unreadOf('meeting-closed-1')).toBe(2)
+    expect(rooms.unreadOf('room-closed-1')).toBe(2)
   })
 
   it('does not raise unread for a late message update in a closed room', () => {
     const rooms = useRoomsStore()
-    rooms.upsertRoom(room({ id: 'acc-closed-2', kind: 'acceptance', status: 'closed', unreadCount: 0 }))
-    rooms.setUnread('acc-closed-2', 0)
+    rooms.upsertRoom(room({ id: 'room-closed-2', kind: 'office', status: 'closed', unreadCount: 0 }))
+    rooms.setUnread('room-closed-2', 0)
 
-    // The approve response publishes room.closed and then message.updated for
-    // the card; the card was never loaded locally, so it looks "new".
+    // A late message.updated for a message not loaded locally looks "new".
     rooms.applyIncomingMessage({
-      roomId: 'acc-closed-2',
-      message: { id: 'msg-card', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'acceptance', content: ['card'] },
+      roomId: 'room-closed-2',
+      message: { id: 'msg-update', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'text', content: ['edited'] },
     })
 
-    expect(rooms.unreadOf('acc-closed-2')).toBe(0)
+    expect(rooms.unreadOf('room-closed-2')).toBe(0)
   })
 })
 
@@ -138,27 +124,12 @@ describe('unread indicators', () => {
     expect(globalNav.find('.unread-pill').exists()).toBe(false)
   })
 
-  it('RoomTabs shows unread on non-active rooms only', () => {
-    const wrapper = mount(RoomTabs, {
-      props: {
-        rooms: [
-          room({ id: 'direct-1', kind: 'direct', unreadCount: 0 }),
-          room({ id: 'meeting-1', kind: 'meeting', unreadCount: 2 }),
-        ],
-        activeRoomId: 'direct',
-        onSelect: vi.fn(),
-      },
-    })
-    expect(wrapper.find('[data-testid="room-option-unread-meeting-1"]').text()).toBe('2')
-    expect(wrapper.find('[data-testid="room-option-unread-direct"]').exists()).toBe(false)
-  })
-
   it('Tabs exposes the unread count and its accessible label', () => {
     const wrapper = mount(Tabs, {
       props: {
         items: [
           { id: 'direct', label: 'Leader 房间' },
-          { id: 'acceptance', label: '验收', badge: '3', alert: true, ariaLabel: '验收，3 条未读消息' },
+          { id: 'projects', label: '项目', badge: '3', alert: true, ariaLabel: '项目，3 条未读消息' },
         ],
         modelValue: 'direct',
         onSelect: vi.fn(),
@@ -166,7 +137,7 @@ describe('unread indicators', () => {
     })
     const tabs = wrapper.findAll('[role="tab"]')
     expect(tabs[0]?.attributes('aria-label')).toBeUndefined()
-    expect(tabs[1]?.attributes('aria-label')).toBe('验收，3 条未读消息')
+    expect(tabs[1]?.attributes('aria-label')).toBe('项目，3 条未读消息')
     expect(tabs[1]?.text()).toContain('3')
     expect(tabs[1]?.find('.tab-badge.alert').exists()).toBe(true)
   })

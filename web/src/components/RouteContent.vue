@@ -3,9 +3,6 @@ import { computed } from 'vue'
 import type { PageProps, Route } from '../types'
 import DesktopLeaderPage from './leader/DesktopLeaderPage.vue'
 import DesktopCoSPage from './leader/DesktopCoSPage.vue'
-import MeetingsPage from './MeetingsPage.vue'
-import MeetingRoomPage from './MeetingRoomPage.vue'
-import AcceptancesPage from './AcceptancesPage.vue'
 import DesktopProjectPage from './project/DesktopProjectPage.vue'
 import NotFoundPage from './NotFoundPage.vue'
 import SettingsPage from './SettingsPage.vue'
@@ -33,9 +30,6 @@ const isLeaders = computed(
     props.route.name === 'leader' ||
     props.route.name === 'leader-config',
 )
-const isMeetings = computed(() => props.route.name === 'meetings')
-const isMeeting = computed(() => props.route.name === 'meeting')
-const isAcceptances = computed(() => props.route.name === 'acceptances')
 const isProjects = computed(
   () =>
     props.route.name === 'projects' ||
@@ -54,9 +48,6 @@ const isProjects = computed(
   <template v-else-if="isLeaders">
     <DesktopLeaderPage v-bind="pageProps" />
   </template>
-  <MeetingsPage v-else-if="isMeetings" v-bind="pageProps" />
-  <MeetingRoomPage v-else-if="isMeeting" v-bind="pageProps" />
-  <AcceptancesPage v-else-if="isAcceptances" v-bind="pageProps" />
   <template v-else-if="isProjects">
     <DesktopProjectPage v-bind="pageProps" />
   </template>
