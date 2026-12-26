@@ -29,23 +29,16 @@ func AuthorLabel(m shared.Message) string {
 }
 
 // RenderEnvelope builds the system/context text delivered to an agent. It
-// always ends with the reply-contract reminder (D3 §2.6). pending_cards are
-// derived from the agent's authored card messages (CR-004; no todo storage).
-func RenderEnvelope(messages []shared.Message, notices []shared.Notice, pendingCards []shared.Card) string {
-	return RenderEnvelopeWithRoots(messages, notices, pendingCards, nil)
+// always ends with the reply-contract reminder (D3 §2.6).
+func RenderEnvelope(messages []shared.Message, notices []shared.Notice) string {
+	return RenderEnvelopeWithRoots(messages, notices, nil)
 }
 
 // RenderEnvelopeWithRoots is RenderEnvelope plus the root messages needed to
 // render each threaded message line with its thread/root context (PRD 4.4).
-func RenderEnvelopeWithRoots(messages []shared.Message, notices []shared.Notice, pendingCards []shared.Card, roots map[string]shared.Message) string {
+func RenderEnvelopeWithRoots(messages []shared.Message, notices []shared.Notice, roots map[string]shared.Message) string {
 	var b strings.Builder
 	b.WriteString("[agent-groups delivery]\n")
-	if len(pendingCards) > 0 {
-		b.WriteString(fmt.Sprintf("pending_cards: %d\n", len(pendingCards)))
-		for _, c := range pendingCards {
-			fmt.Fprintf(&b, "- card kind=%s id=%s status=%s title=%s\n", c.Kind, c.ID, c.Status, c.Title)
-		}
-	}
 
 	if len(messages) > 0 {
 		byRoom := map[string][]shared.Message{}

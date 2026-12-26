@@ -599,9 +599,9 @@ func TestT3bNoticeLatestTextOnly(t *testing.T) {
 		t.Fatalf("text+image latest = %#v", rooms)
 	}
 
-	// seq 3: request-only approval message -> empty latest.
+	// seq 3: request-only message -> empty latest.
 	reqContent := shared.Content{shared.RequestPart(shared.RequestContent{Kind: "handback", Body: "请求正文"})}
-	t3bInsertMessage(t, e, leaderRoom, 3, "", leader, shared.AuthorLeader, reqContent, shared.MessageApprovalRequest, nil, "")
+	t3bInsertMessage(t, e, leaderRoom, 3, "", leader, shared.AuthorLeader, reqContent, shared.MessageText, nil, "")
 	rooms = t3bNoticeRooms(t, t3bListNotice(t, e, secID))
 	if rooms[0]["latest"] != "" || rooms[0]["unread"].(float64) != 3 {
 		t.Fatalf("request-only latest = %#v", rooms)
@@ -609,7 +609,7 @@ func TestT3bNoticeLatestTextOnly(t *testing.T) {
 
 	// seq 4: decision object only -> empty; seq 5 image only -> empty.
 	t3bInsertMessage(t, e, leaderRoom, 4, "", leader, shared.AuthorLeader,
-		shared.Content{shared.DecisionPart(shared.DecisionContent{Request: "msg_x", Approve: true})}, shared.MessageDecision, nil, "")
+		shared.Content{shared.DecisionPart(shared.DecisionContent{Request: "msg_x", Approve: true})}, shared.MessageText, nil, "")
 	t3bInsertMessage(t, e, leaderRoom, 5, "", leader, shared.AuthorLeader,
 		shared.Content{shared.ImagePart(shared.ImageContent{URL: "https://example.invalid/b.png"})}, shared.MessageText, nil, "")
 	rooms = t3bNoticeRooms(t, t3bListNotice(t, e, secID))

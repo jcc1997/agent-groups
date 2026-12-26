@@ -4,36 +4,12 @@ import (
 	"context"
 	"strings"
 
-	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
 )
 
 // cardTitleMaxLen bounds derived card titles (same 300-rune rule as the old
 // todo title).
 const cardTitleMaxLen = 300
-
-// stringSliceOf converts a decoded JSON array ([]any) or []string to []string.
-func stringSliceOf(v any) []string {
-	switch raw := v.(type) {
-	case []string:
-		out := make([]string, 0, len(raw))
-		for _, s := range raw {
-			if s = strings.TrimSpace(s); s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	case []any:
-		out := make([]string, 0, len(raw))
-		for _, item := range raw {
-			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
-				out = append(out, strings.TrimSpace(s))
-			}
-		}
-		return out
-	}
-	return nil
-}
 
 func truncateCardTitle(s string) string {
 	s = strings.TrimSpace(s)
@@ -44,32 +20,9 @@ func truncateCardTitle(s string) string {
 }
 
 // cardFor derives the read-only card projection of one message (CR-004).
-// Card state is never stored on the message row: approvals derive from decision
-// messages.
+// Card state is never stored on the message row.
 func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 	switch m.Kind {
-	case shared.MessageApprovalRequest:
-		data := cardDataMap(m.Data)
-		text := strings.TrimSpace(m.Content.PlainText())
-		c := &shared.Card{
-			Kind:    shared.CardApproval,
-			ID:      m.ID,
-			Status:  shared.CardPending,
-			Title:   truncateCardTitle(firstNonEmpty(stringOf(data["action"]), stringOf(data["summary"]), text)),
-			Why:     firstNonEmpty(stringOf(data["summary"]), text),
-			Risk:    stringOf(data["risk"]),
-			Options: stringSliceOf(data["options"]),
-		}
-		if dec, found, err := a.store.DecisionForRef(ctx, m.ID); err == nil && found {
-			if dd, derr := rooms.ParseDecision(dec.Data); derr == nil {
-				if dd.Decision == shared.DecisionApproved {
-					c.Status = shared.CardApproved
-				} else {
-					c.Status = shared.CardRejected
-				}
-			}
-		}
-		return c
 	case shared.MessageNotice:
 		text := strings.TrimSpace(m.Content.PlainText())
 		return &shared.Card{Kind: shared.CardNotice, ID: m.ID, Text: text, Title: text}
@@ -124,39 +77,4 @@ func (a *App) DecorateMessages(ctx context.Context, msgs []shared.Message) []sha
 		out[i] = a.DecorateMessage(ctx, m)
 	}
 	return out
-}
-
-// PendingCards derives the agent's unresolved card summaries from the messages
-// it authored (approval_request). Read-only;
-// used by the delivery envelope's pending_cards field.
-func (a *App) PendingCards(ctx context.Context, agentID string) ([]shared.Card, error) {
-	msgs, err := a.store.AuthorMessagesByKinds(ctx, agentID, []string{
-		shared.MessageApprovalRequest,
-	}, 50)
-	if err != nil {
-		return nil, internal(err)
-	}
-	out := make([]shared.Card, 0, len(msgs))
-	for _, m := range msgs {
-		decorated := a.DecorateMessage(ctx, m)
-		if decorated.Card != nil && decorated.Card.Status == shared.CardPending {
-			out = append(out, *decorated.Card)
-		}
-	}
-	return out, nil
-}
-
-// PublishCardUpdate emits message.updated for a card message after its derived
-// status changed (decision close). The messages row itself
-// is never mutated in place.
-func (a *App) PublishCardUpdate(ctx context.Context, roomID, messageID string) {
-	msg, found, err := a.store.GetMessage(ctx, messageID)
-	if err != nil || !found {
-		return
-	}
-	decorated := a.DecorateMessage(ctx, msg)
-	if roomID == "" {
-		roomID = msg.RoomID
-	}
-	a.publish("message.updated", map[string]any{"roomId": roomID, "message": decorated})
 }

@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -258,7 +257,6 @@ func TestBossPageContextValidationAndIdempotentReplay(t *testing.T) {
 		{Kind: shared.MessageText, Content: shared.TextContent("x"), ViewID: "view-1", ViewURL: `/a\b`},
 		{Kind: shared.MessageText, Content: shared.TextContent("x"), ViewID: "view-1", ViewURL: "/a b"},
 		{Kind: shared.MessageText, Content: shared.TextContent("x"), ViewID: "view-1", ViewURL: "/a//b"},
-		{Kind: shared.MessageDecision, Data: json.RawMessage(`{"refMessageId":"msg_missing","decision":"approved"}`), ViewID: "bad/id", ViewURL: "/ok"},
 		{Kind: shared.MessageText, Content: shared.Content{shared.DecisionPart(shared.DecisionContent{Request: "msg_missing", Approve: true})}, ViewID: "view-1", ViewURL: "https://example.com/x"},
 	}
 	for i, in := range badInputs {
@@ -276,13 +274,10 @@ func TestBossPageContextValidationAndIdempotentReplay(t *testing.T) {
 	}
 }
 
-func TestBossPageContextDecisionKindsPersistAndRecord(t *testing.T) {
+func TestBossPageContextRequestDecisionPersistsAndRecords(t *testing.T) {
 	e, leader, leaderRoom, _, _, _ := t5Env(t)
 	if _, verr := e.app.RegisterPageView("view-req"); verr != nil {
 		t.Fatalf("register view-req: %v", verr)
-	}
-	if _, verr := e.app.RegisterPageView("view-dec"); verr != nil {
-		t.Fatalf("register view-dec: %v", verr)
 	}
 	req := t5SendRequest(t, e, leader, leaderRoom, shared.RequestKindProposal, "请确认", "", "")
 	reqID := messageID(t, req)
@@ -308,38 +303,5 @@ func TestBossPageContextDecisionKindsPersistAndRecord(t *testing.T) {
 	}
 	if got := e.app.PageRouterCurrent(); got.Status != PageStatusOK || got.URL != "/projects/req#decision" {
 		t.Fatalf("current after request-decision = %+v", got)
-	}
-
-	// Decision-kind entry: insert an approval_request card and let Boss decide.
-	latest, lerr := e.store.LatestSeq(e.ctx, leaderRoom, "")
-	if lerr != nil {
-		t.Fatalf("latest seq: %v", lerr)
-	}
-	card := shared.Message{
-		ID: "msg_ctx_card", RoomID: leaderRoom, Seq: latest + 1,
-		AuthorID: leader, AuthorKind: shared.AuthorLeader,
-		Content: shared.TextContent("审批卡"), Kind: shared.MessageApprovalRequest,
-		Data: json.RawMessage(`{}`), Mentions: json.RawMessage("[]"), CreatedAt: nowString(),
-	}
-	if err := e.store.InsertMessage(e.ctx, card); err != nil {
-		t.Fatalf("insert approval card: %v", err)
-	}
-	decisionData := json.RawMessage(fmt.Sprintf(`{"refMessageId":%q,"decision":"approved"}`, card.ID))
-	decMsg, err := e.app.BossSendMessage(e.ctx, leaderRoom, shared.BossMessageInput{
-		Kind: shared.MessageDecision, Data: decisionData,
-		ViewID: "view-dec", ViewURL: "/projects/dec#card",
-	})
-	if err != nil {
-		t.Fatalf("boss decision-kind with context: %v", err)
-	}
-	if decMsg.ViewURL != "/projects/dec#card" || decMsg.ViewID != "view-dec" {
-		t.Fatalf("decision-kind returned context = %+v", decMsg)
-	}
-	storedDec, found, serr := e.store.GetMessage(e.ctx, decMsg.ID)
-	if serr != nil || !found || storedDec.ViewURL != "/projects/dec#card" || storedDec.ViewID != "view-dec" {
-		t.Fatalf("stored decision-kind context = %+v found=%v err=%v", storedDec, found, serr)
-	}
-	if got := e.app.PageRouterCurrent(); got.Status != PageStatusOK || got.URL != "/projects/dec#card" {
-		t.Fatalf("current after decision-kind = %+v", got)
 	}
 }

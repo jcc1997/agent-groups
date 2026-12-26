@@ -14,11 +14,10 @@ import (
 
 // Limits from D3 §5.
 const (
-	SayBatchLimit  = 10
-	MaxTextBytes   = 16384
-	DefaultPage    = 50
-	MaxPageLimit   = 200
-	DecisionRefKey = "refMessageId"
+	SayBatchLimit = 10
+	MaxTextBytes  = 16384
+	DefaultPage   = 50
+	MaxPageLimit  = 200
 )
 
 // SayInput is one message in a room_say batch. Content is the message's
@@ -204,27 +203,6 @@ func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shar
 			if room.Kind != shared.RoomLeader {
 				return shared.Forbidden("notice cards are only allowed in the leader room")
 			}
-		case shared.MessageApprovalRequest:
-			if authorRole != shared.RoleLeader {
-				return shared.Forbidden("only a leader can post approval_request cards")
-			}
-			if room.Kind != shared.RoomLeader {
-				return shared.Forbidden("approval_request cards are only allowed in the leader room")
-			}
-			if err := ValidateApprovalData(m.Data); err != nil {
-				return err
-			}
-		case shared.MessageDecision:
-			if authorRole != shared.RoleCoS {
-				return shared.Forbidden("decision messages can only be sent by boss or cos")
-			}
-			if _, err := ParseDecision(m.Data); err != nil {
-				return err
-			}
-		case shared.MessageAcceptance:
-			return shared.Forbidden("acceptance cards are no longer supported")
-		case shared.MessageMeetingRequest:
-			return shared.Forbidden("meeting_request cards can only be created by the meeting_request tool")
 		default:
 			return shared.Errorf(shared.CodeBadArg, "messages[%d].kind %q is not allowed", i, kind)
 		}
@@ -288,21 +266,6 @@ func ValidateSayBatch(room shared.Room, authorRole string, batch SayBatch) *shar
 	return nil
 }
 
-// ValidateApprovalData validates an approval_request card payload (D3 §2.4).
-func ValidateApprovalData(raw json.RawMessage) *shared.Error {
-	if len(raw) == 0 {
-		return shared.BadArg("approval_request requires data.action (and data.summary)")
-	}
-	var data map[string]any
-	if err := json.Unmarshal(raw, &data); err != nil || data == nil {
-		return shared.BadArg("approval_request data must be a JSON object")
-	}
-	if s, _ := data["action"].(string); strings.TrimSpace(s) == "" {
-		return shared.BadArg("approval_request data.action is required")
-	}
-	return nil
-}
-
 // ValidateBossMessage validates a boss POST /api/v1/rooms/{id}/messages body.
 // It returns the normalized kind.
 func ValidateBossMessage(in shared.BossMessageInput) (string, *shared.Error) {
@@ -337,18 +300,8 @@ func ValidateBossMessage(in shared.BossMessageInput) (string, *shared.Error) {
 				return "", err
 			}
 		}
-	case shared.MessageDecision:
-		for j, part := range in.Content {
-			if part.Type == shared.ContentTypeRequest || part.Type == shared.ContentTypeDecision {
-				return "", shared.Errorf(shared.CodeBadArg,
-					"content[%d]: kind=decision uses data; send content decision parts with kind=text", j)
-			}
-		}
-		if _, err := ParseDecision(in.Data); err != nil {
-			return "", err
-		}
 	default:
-		return "", shared.BadArg("boss messages must be kind=text or kind=decision")
+		return "", shared.BadArg("boss messages must be kind=text")
 	}
 	return kind, nil
 }
@@ -382,29 +335,6 @@ func hasImageReferences(raw json.RawMessage) bool {
 		return false
 	}
 	return len(data.Images) > 0
-}
-
-// ParseDecision parses and validates `decision` message data.
-func ParseDecision(raw json.RawMessage) (shared.DecisionData, *shared.Error) {
-	var d shared.DecisionData
-	if len(raw) == 0 {
-		return d, shared.BadArg("decision requires data.refMessageId and data.decision")
-	}
-	if err := json.Unmarshal(raw, &d); err != nil {
-		return d, shared.BadArg("decision data must be a JSON object")
-	}
-	if d.RefMessageID == "" {
-		return d, shared.BadArg("data.refMessageId is required")
-	}
-	if d.Decision != shared.DecisionApproved && d.Decision != shared.DecisionRejected {
-		return d, shared.BadArg("data.decision must be approved or rejected")
-	}
-	return d, nil
-}
-
-// Decisionable reports whether a card message kind can be decided by boss.
-func Decisionable(messageKind string) bool {
-	return messageKind == shared.MessageApprovalRequest || messageKind == shared.MessageAcceptance
 }
 
 // PageBounds clamps message pagination inputs.

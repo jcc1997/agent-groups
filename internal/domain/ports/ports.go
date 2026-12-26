@@ -81,7 +81,6 @@ type Queries interface {
 	CountMessagesAfter(ctx context.Context, roomID string, afterSeq int64) (int, error)
 	MessagesByIDs(ctx context.Context, ids []string) ([]shared.Message, error)
 	GetMessage(ctx context.Context, id string) (shared.Message, bool, error)
-	DecisionForRef(ctx context.Context, refID string) (shared.Message, bool, error)
 	// PRD 4.4 request decision records: one row per request message; the PK is
 	// the atomic "only decided once" constraint.
 	InsertRequestDecision(ctx context.Context, d shared.RequestDecisionRecord) error
