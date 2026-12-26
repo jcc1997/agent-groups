@@ -409,36 +409,6 @@ func TestT3aCoSSiteFixedAcrossBossAcceptanceAndRooms(t *testing.T) {
 	assertFixed("after shared room leave")
 	t3aAssertNoSiteEventsFor(t, "shared room leave", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
-	// Acceptance submit + Boss decision keep CoS fixed and Boss without a site.
-	now = nowString()
-	proj := shared.Project{ID: "proj-t3a", Name: "T3a", Status: shared.ProjectActive, CreatedAt: now, UpdatedAt: now}
-	if perr := e.store.CreateProject(e.ctx, proj); perr != nil {
-		t.Fatalf("create project: %v", perr)
-	}
-	req := shared.Issue{ID: "req-t3a", ProjectID: proj.ID, Title: "T3a acceptance", Goal: "g", OwnerAgentID: leaderA, Status: shared.IssueOpen, CreatedAt: now, UpdatedAt: now}
-	if ierr := e.store.CreateIssue(e.ctx, req); ierr != nil {
-		t.Fatalf("create issue: %v", ierr)
-	}
-	before = e.app.Bus().LastID()
-	accOut, terr := e.callTool(leaderA, "acceptance_submit", map[string]any{
-		"issueId": req.ID, "summary": "done", "howVerified": "go test", "evidence": []string{"cmd:go test"}, "branch": "feat/x",
-	})
-	if terr != nil {
-		t.Fatalf("acceptance_submit: %v", terr)
-	}
-	accRoom, _ := accOut["roomId"].(string)
-	cardID, _ := accOut["acceptanceId"].(string)
-	if accRoom == "" || cardID == "" {
-		t.Fatalf("acceptance_submit response = %v", accOut)
-	}
-	assertFixed("after acceptance_submit")
-	t3aAssertNoSiteEventsFor(t, "acceptance_submit", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
-
-	before = e.app.Bus().LastID()
-	e.bossSend(accRoom, "reviewing acceptance")
-	e.bossDecide(accRoom, cardID, shared.DecisionApproved)
-	assertFixed("after acceptance decision")
-	t3aAssertNoSiteEventsFor(t, "acceptance open/close", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 }
 
 func TestT3aCoSLeaderRoomOverlapReplyToAndInterrupt(t *testing.T) {
@@ -1028,44 +998,6 @@ func TestT3aCoSDecisionsOffSitePreserveUnread(t *testing.T) {
 	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, roomA, prior.Seq, cursorBeforeDecision)
 	t3aAssertNoSiteEventsFor(t, "cos approval decision", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 
-	// Acceptance decision branch updates the card in place (no decision message
-	// and no actor cursor set); verify it also leaves CoS cursor/unread intact.
-	now := nowString()
-	proj := shared.Project{ID: "proj-t3a-dec", Name: "T3a decisions", Status: shared.ProjectActive, CreatedAt: now, UpdatedAt: now}
-	if perr := e.store.CreateProject(e.ctx, proj); perr != nil {
-		t.Fatalf("create project: %v", perr)
-	}
-	req := shared.Issue{ID: "req-t3a-dec", ProjectID: proj.ID, Title: "T3a decision", Goal: "g", OwnerAgentID: leaderA, Status: shared.IssueOpen, CreatedAt: now, UpdatedAt: now}
-	if ierr := e.store.CreateIssue(e.ctx, req); ierr != nil {
-		t.Fatalf("create issue: %v", ierr)
-	}
-	accOut, terr := e.callTool(leaderA, "acceptance_submit", map[string]any{
-		"issueId": req.ID, "summary": "done", "howVerified": "go test", "evidence": []string{"cmd:go test"}, "branch": "feat/x",
-	})
-	if terr != nil {
-		t.Fatalf("acceptance_submit: %v", terr)
-	}
-	accCardID, _ := accOut["acceptanceId"].(string)
-	if accCardID == "" {
-		t.Fatalf("acceptance card id missing in %v", accOut)
-	}
-	// The approval branch's room_read above advanced CoS's read position in
-	// roomA; add a fresh unread message so the acceptance branch can prove the
-	// decision itself does not advance the cursor and room_read still reads it.
-	accPrior := e.bossSend(roomA, "boss before acceptance decision")
-	before = e.app.Bus().LastID()
-	cursorBeforeAccept := t3aCoSCursor(t, e, secID, roomA)
-	if _, terr := e.callTool(secID, "room_say", map[string]any{
-		"roomId":   roomA,
-		"messages": []map[string]any{{"kind": "decision", "data": map[string]any{"refMessageId": accCardID, "decision": "approved"}}},
-	}); terr != nil {
-		t.Fatalf("cos acceptance decision room_say: %v", terr)
-	}
-	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("cos site after acceptance decision = %s, want CoS Chat %s", got, bossRoom)
-	}
-	t3aAssertOffSiteCoSSendKeepsUnread(t, e, secID, roomA, accPrior.Seq, cursorBeforeAccept)
-	t3aAssertNoSiteEventsFor(t, "cos acceptance decision", t3aSiteChangedEvents(t, e, before), shared.BossMemberID, secID)
 }
 
 func TestT3aStaleFixedSiteRowsRepaired(t *testing.T) {

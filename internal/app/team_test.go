@@ -366,44 +366,6 @@ func TestTeamDeliveryAndRoomEnter(t *testing.T) {
 	}
 }
 
-func TestAcceptanceApprovedStopsRealTeam(t *testing.T) {
-	env := newAppEnv(t)
-	leaderID, _, _ := env.createLeader("周")
-	ctx := context.Background()
-	niumaID, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "开发"})
-
-	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "teamproj"})
-	if toolErr != nil {
-		t.Fatalf("project_create: %v", toolErr)
-	}
-	req, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
-		"projectId": proj.(map[string]any)["id"], "title": "团队验收 issue",
-	})
-	if toolErr != nil {
-		t.Fatalf("issue_create: %v", toolErr)
-	}
-	acc, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"issueId": req.(map[string]any)["id"], "summary": "完成",
-	})
-	if toolErr != nil {
-		t.Fatalf("acceptance_submit: %v", toolErr)
-	}
-	accMap := acc.(map[string]any)
-	if _, err := env.app.BossSendMessage(ctx, accMap["roomId"].(string), shared.BossMessageInput{
-		Kind: shared.MessageDecision,
-		Data: []byte(`{"refMessageId":"` + accMap["messageId"].(string) + `","decision":"approved"}`),
-	}); err != nil {
-		t.Fatalf("approved decision: %v", err)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if got := env.agent(niumaID).Status; got != shared.AgentStopped {
-		t.Fatalf("niuma after approved = %v, want stopped", got)
-	}
-	if env.rt.stopsFor(niumaID) == 0 {
-		t.Fatalf("runtime.Stop not called for niuma")
-	}
-}
-
 func TestTaskAssignStatusNote(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("周")

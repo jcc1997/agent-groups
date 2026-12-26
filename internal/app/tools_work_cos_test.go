@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"testing"
 
 	"agent-groups/internal/domain/shared"
@@ -15,7 +14,6 @@ func TestCoSProjectClassTools(t *testing.T) {
 	leaderID, _, _ := env.createLeader("周")
 	secID, _ := env.seedCoS()
 	workerID, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "开发"})
-	ctx := context.Background()
 
 	// project_create / project_update: cos has project-class access.
 	proj, toolErr := env.callTool(secID, "project_create", map[string]any{"name": "sec-proj", "description": "d"})
@@ -31,7 +29,7 @@ func TestCoSProjectClassTools(t *testing.T) {
 	}
 
 	// issue_create by the cos defaults to no leader owner, so any
-	// leader can pick it up (verified by acceptance_submit below).
+	// leader can pick it up.
 	req, toolErr := env.issueCreateLegacy(secID, map[string]any{
 		"projectId": projectID, "title": "CoS issue", "goal": "g",
 	})
@@ -74,7 +72,6 @@ func TestCoSProjectClassTools(t *testing.T) {
 	if toolErr != nil {
 		t.Fatalf("cos issue_create ownerAgentId: %v", toolErr)
 	}
-	ownedID := owned.(map[string]any)["id"].(string)
 	if got := owned.(map[string]any)["ownerAgentId"]; got != leaderID {
 		t.Fatalf("ownerAgentId issue owner = %v, want %s", got, leaderID)
 	}
@@ -115,30 +112,6 @@ func TestCoSProjectClassTools(t *testing.T) {
 		t.Fatalf("cos task_note: %v", toolErr)
 	}
 
-	// The cos does not submit leader acceptance (D3 §13.5), but a leader
-	// can pick up a cos-created issue (no leader owner) and submit
-	// it. The submitting leader becomes the acceptance leader/team owner.
-	acc, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"issueId": issueID, "summary": "leader 接手验收",
-	})
-	if toolErr != nil {
-		t.Fatalf("leader acceptance_submit for cos-created issue: %v", toolErr)
-	}
-	accID := acc.(map[string]any)["acceptanceId"].(string)
-	acceptance, found, err := env.store.GetAcceptance(ctx, accID)
-	if err != nil || !found || acceptance.LeaderID != leaderID || acceptance.IssueID != issueID {
-		t.Fatalf("acceptance = %+v found=%v err=%v", acceptance, found, err)
-	}
-	if roomID, _ := acc.(map[string]any)["roomId"].(string); roomID == "" {
-		t.Fatalf("acceptance room missing: %v", acc)
-	}
-
-	// A leader-named owner takes the normal path: that leader submits its acceptance.
-	if _, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{
-		"issueId": ownedID, "summary": "指定 leader 验收",
-	}); toolErr != nil {
-		t.Fatalf("leader acceptance_submit for owned issue: %v", toolErr)
-	}
 }
 
 // TestProjectClassRoleBoundaries pins the negative side of D3 §13.5: niuma
@@ -227,21 +200,8 @@ func TestProjectClassRoleBoundaries(t *testing.T) {
 		t.Fatalf("leader foreign task_assign: want FORBIDDEN, got %v", toolErr)
 	}
 
-	// D3 §13.5: acceptance_submit stays leader-only (the cos relays the
-	// boss's decision via room_say kind=decision); worker_* stays leader-only.
-	_, toolErr := env.callTool(secID, "acceptance_submit", map[string]any{"issueId": reqID, "summary": "x"})
-	if toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
-		t.Fatalf("cos acceptance_submit: want TOOL_FORBIDDEN, got %v", toolErr)
-	}
-	if toolErr.Hint == "" {
-		t.Fatalf("cos acceptance_submit denial missing actionable hint")
-	}
+	// D3 §13.5: worker_* stays leader-only.
 	if _, toolErr := env.callTool(secID, "worker_spawn", map[string]any{"name": "x"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
 		t.Fatalf("cos worker_spawn: want TOOL_FORBIDDEN, got %v", toolErr)
-	}
-
-	// Leader acceptance submit still works on the leader's own issue.
-	if _, toolErr := env.callTool(leaderID, "acceptance_submit", map[string]any{"issueId": reqID, "summary": "done"}); toolErr != nil {
-		t.Fatalf("leader acceptance_submit: %v", toolErr)
 	}
 }

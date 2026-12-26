@@ -11,10 +11,9 @@ import (
 
 // Site change reasons carried by the site.changed SSE event (M7 D3 §13.3).
 const (
-	SiteReasonSend            = "send"
-	SiteReasonForceRecall     = "force_recall"
-	SiteReasonRoomEnter       = "room_enter"
-	SiteReasonAcceptanceClose = "acceptance_close"
+	SiteReasonSend        = "send"
+	SiteReasonForceRecall = "force_recall"
+	SiteReasonRoomEnter   = "room_enter"
 )
 
 // SiteChange describes one principal's site move. Callers collect these inside
@@ -111,7 +110,7 @@ func (a *App) homeRoom(ctx context.Context, q ports.Queries, principalID string)
 		return shared.Room{}, false, err
 	}
 	for _, r := range list {
-		if r.Kind != shared.RoomAcceptance {
+		if r.Kind == shared.RoomBoss || r.Kind == shared.RoomLeader || r.Kind == shared.RoomOffice {
 			return r, true, nil
 		}
 	}
@@ -332,7 +331,7 @@ func (a *App) ApplySiteChangeTx(ctx context.Context, q ports.Queries, principalI
 	}
 	switch role {
 	case shared.RoleLeader:
-		if room.Kind != shared.RoomLeader && room.Kind != shared.RoomOffice && room.Kind != shared.RoomAcceptance {
+		if room.Kind != shared.RoomLeader && room.Kind != shared.RoomOffice {
 			return nil, shared.BadArg("leader cannot be sited in a " + room.Kind + " room")
 		}
 		if _, member, merr := q.GetRoomMemberByAgent(ctx, room.ID, principalID); merr != nil {
@@ -350,7 +349,7 @@ func (a *App) ApplySiteChangeTx(ctx context.Context, q ports.Queries, principalI
 	}
 	if raw := a.rawSiteRoom(ctx, q, principalID); raw != "" && raw != prevID {
 		// A raw site row pointing at a room that is no longer a valid site (e.g.
-		// an acceptance room closed earlier in this transaction): report/undo
+		// a room made unavailable earlier in this transaction): report/undo
 		// from that raw room instead of the home fallback.
 		prevID = raw
 	}
@@ -737,44 +736,6 @@ func (a *App) applyInterruptSiteRulesTx(ctx context.Context, q ports.Queries, ro
 			return changes, cerr
 		}
 		changes = append(changes, cs...)
-	}
-	return changes, nil
-}
-
-// rollbackAcceptanceSitesTx returns a Leader still sited in a legacy
-// acceptance room to that leader's leader room when the acceptance closes.
-// Boss has no site, CoS is fixed to CoS Chat and Niuma stays in its office.
-func (a *App) rollbackAcceptanceSitesTx(ctx context.Context, q ports.Queries, acceptanceRoomID, leaderID, actor, sourceMessageID string) ([]SiteChange, error) {
-	var changes []SiteChange
-	if acceptanceRoomID == "" {
-		return changes, nil
-	}
-	leaderRoomID := ""
-	if leaderID != "" {
-		if room, ok, err := q.LeaderRoomForAgent(ctx, leaderID); err == nil && ok {
-			leaderRoomID = room.ID
-		}
-	}
-	if leaderRoomID == "" && leaderID != "" {
-		// fall back to whichever home room the leader resolves to
-		if room, ok, err := a.homeRoom(ctx, q, leaderID); err == nil && ok {
-			leaderRoomID = room.ID
-		}
-	}
-	if leaderRoomID == "" {
-		return changes, nil
-	}
-	// The acceptance room is already closed when this runs: the raw agent_sites
-	// row (not resolveSiteRoomID, which would fall back to home) tells whether
-	// the leader is still sited in the acceptance room.
-	if leaderID != "" && leaderID != shared.BossMemberID {
-		if a.rawSiteRoom(ctx, q, leaderID) == acceptanceRoomID {
-			cs, cerr := a.ApplySiteChangeTx(ctx, q, leaderID, leaderRoomID, SiteReasonAcceptanceClose, actor, sourceMessageID)
-			if cerr != nil {
-				return changes, cerr
-			}
-			changes = append(changes, cs...)
-		}
 	}
 	return changes, nil
 }

@@ -1040,7 +1040,6 @@ func TestIssueT2StrictArgsNoSideEffects(t *testing.T) {
 		{"issue_read unknown", "issue_read", f.worker, map[string]any{"issueId": issueID, "extra": true}, "extra"},
 		{"project_read unknown", "project_read", f.leaderA, map[string]any{"projectId": f.p1, "bogus": true}, "bogus"},
 		{"task_create alias", "task_create", f.leaderA, map[string]any{"issueId": issueID, "title": "bad-task", "owner_agent_id": f.worker}, "owner_agent_id"},
-		{"acceptance_submit unknown", "acceptance_submit", f.leaderA, map[string]any{"issueId": issueID, "summary": "bad", "unknownKey": true}, "unknownKey"},
 	} {
 		_, toolErr := env.callTool(tc.actor, tc.tool, tc.args)
 		if toolErr == nil || toolErr.Code != shared.CodeBadArg || !strings.Contains(toolErr.Message, "unknown argument(s)") || !strings.Contains(toolErr.Message, tc.key) {

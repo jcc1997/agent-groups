@@ -388,7 +388,7 @@ func (a *Adapter) emitMCPConfig() bool {
 // reachable at spawn time (the hub is normally up, so this is a safety net).
 var fallbackPlatformTools = []string{
 	"whoami", "room_read", "room_say", "room_enter", "no_reply",
-	"notice_list", "acceptance_submit",
+	"notice_list",
 	"worker_spawn", "worker_list", "worker_stop", "worker_config",
 	"project_list", "issue_read", "task_list",
 	"kb_search", "kb_read", "kb_context", "memory_capture",

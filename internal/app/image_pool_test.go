@@ -98,8 +98,9 @@ func TestImagePoolMessageReferencesAndPermission(t *testing.T) {
 	ctx := context.Background()
 	leaderID, _, leaderRoom := env.createLeader("图片引用 leader")
 	otherID, _, _ := env.createLeader("图片引用 other")
-	projectID := closureProject(t, env, leaderID, "图片引用项目")
-	_ = projectID
+	if _, ioErr := env.createProjectAsBoss(t, map[string]any{"name": "图片引用项目"}); ioErr != nil {
+		t.Fatalf("project_create: %v", ioErr)
+	}
 
 	upload, err := env.app.UploadImage(ctx, leaderID, pngBytes(32, 'x'))
 	if err != nil {

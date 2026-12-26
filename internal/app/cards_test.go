@@ -150,7 +150,7 @@ func TestM7ApprovalCardsMultiplePendingDerivedState(t *testing.T) {
 	}
 }
 
-func TestM7NoticeAndAcceptanceCardProjection(t *testing.T) {
+func TestM7NoticeCardProjection(t *testing.T) {
 	e := newM7Env(t)
 	leaderID, roomID := e.createLeader("Leader A")
 
@@ -168,81 +168,6 @@ func TestM7NoticeAndAcceptanceCardProjection(t *testing.T) {
 	_ = json.Unmarshal(noticeJSON, &noticeMsg)
 	if noticeMsg.Card == nil || noticeMsg.Card.Kind != shared.CardNotice || noticeMsg.Card.Status != "" || noticeMsg.Card.Text != "本周五封版" || noticeMsg.Card.ID != noticeMsg.ID {
 		t.Fatalf("notice card = %+v", noticeMsg.Card)
-	}
-
-	// acceptance card: pending -> approved, fields from acceptance + issue title.
-	now := nowString()
-	proj := shared.Project{ID: "proj-c", Name: "P", Status: shared.ProjectActive, CreatedAt: now, UpdatedAt: now}
-	_ = e.store.CreateProject(e.ctx, proj)
-	req := shared.Issue{ID: "req-c", ProjectID: proj.ID, Title: "支付对账", OwnerAgentID: leaderID, Status: shared.IssueOpen, CreatedAt: now, UpdatedAt: now}
-	_ = e.store.CreateIssue(e.ctx, req)
-	accOut, serr := e.callTool(leaderID, "acceptance_submit", map[string]any{
-		"issueId": req.ID, "summary": "已完成", "howVerified": "单测", "evidence": []string{"cmd:go test"},
-		"knownLimits": "仅内网", "branch": "feat/acc",
-	})
-	if serr != nil {
-		t.Fatalf("acceptance_submit: %v", serr)
-	}
-	accRoom := accOut["roomId"].(string)
-	cardID := accOut["acceptanceId"].(string)
-
-	page := e.messagePage(accRoom)
-	var c *shared.Card
-	for _, m := range page.Messages {
-		if m.ID == cardID && m.Card != nil {
-			c = m.Card
-		}
-	}
-	if c == nil {
-		t.Fatalf("acceptance card %s not projected in leader room messages = %+v", cardID, page.Messages)
-	}
-	if c.Kind != shared.CardAcceptance || c.Status != shared.CardPending || c.ID != cardID {
-		t.Fatalf("acceptance card = %+v", c)
-	}
-	if c.IssueID != req.ID || c.Summary != "已完成" || c.HowVerified != "单测" || c.KnownLimits != "仅内网" || c.Branch != "feat/acc" || c.Round != 1 {
-		t.Fatalf("acceptance card fields = %+v", c)
-	}
-	if c.Title != "验收：支付对账" {
-		t.Fatalf("acceptance card title = %q", c.Title)
-	}
-	if len(c.Evidence) != 1 || c.Evidence[0] != "cmd:go test" {
-		t.Fatalf("acceptance evidence = %+v", c.Evidence)
-	}
-
-	// PendingCards includes the submitted acceptance card.
-	pending, _ := e.app.PendingCards(e.ctx, leaderID)
-	hasAcc := false
-	for _, p := range pending {
-		if p.Kind == shared.CardAcceptance && p.ID == cardID && p.Status == shared.CardPending {
-			hasAcc = true
-		}
-	}
-	if !hasAcc {
-		t.Fatalf("acceptance card missing from pending cards: %+v", pending)
-	}
-
-	before := e.app.Bus().LastID()
-	rejectData, _ := json.Marshal(shared.DecisionData{
-		RefMessageID: cardID, Decision: shared.DecisionRejected, Note: "请补充边界用例",
-	})
-	if _, err := e.app.BossSendMessage(e.ctx, accRoom, shared.BossMessageInput{
-		Kind: shared.MessageDecision, Data: rejectData,
-	}); err != nil {
-		t.Fatalf("boss decide reject acceptance: %v", err)
-	}
-	page = e.messagePage(accRoom)
-	var rejected *shared.Card
-	for _, m := range page.Messages {
-		if m.ID == cardID && m.Card != nil {
-			rejected = m.Card
-		}
-	}
-	if rejected == nil || rejected.Status != shared.CardRejected || rejected.Note != "请补充边界用例" {
-		t.Fatalf("acceptance card after reject = %+v", rejected)
-	}
-	evs := e.eventTypesSince(before)
-	if len(evs["message.updated"]) != 1 {
-		t.Fatalf("acceptance reject message.updated = %d", len(evs["message.updated"]))
 	}
 }
 
