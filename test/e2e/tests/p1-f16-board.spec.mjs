@@ -89,7 +89,9 @@ async function hoverNode(page, id) {
   await locator.hover();
   const tools = page.locator('[data-testid="board-node-tools"]');
   await expect(tools).toHaveAttribute('data-node-id', id);
-  await expect(tools).toBeVisible();
+  // The shared toolbar wrapper is a zero-height positioning box; its buttons
+  // carry the visible hit area, so assert on the quote button (right column).
+  await expect(tools.locator('[data-testid="board-node-quote"]')).toBeVisible();
   return locator;
 }
 
