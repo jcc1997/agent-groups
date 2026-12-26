@@ -639,3 +639,35 @@ func TestPageRouterMCPTimeoutDisconnectAndResultRoute(t *testing.T) {
 		}
 	})
 }
+
+func TestPageRouterSSEReplaceOldConnectionWritesNoFrameAfterReplacement(t *testing.T) {
+	env := newTestEnv(t)
+	oldResp, oldBR, oldCancel := t7OpenSSE(t, env, "/api/v1/events?viewId=replace-write", nil)
+	defer func() { _ = oldResp.Body.Close(); oldCancel() }()
+	// Wait until the old view is actually registered before replacing it.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if env.app.PageRouterCurrent().Status == app.PageStatusOK {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	newResp, newBR, newCancel := t7OpenSSE(t, env, "/api/v1/events?viewId=replace-write", nil)
+	defer func() { _ = newResp.Body.Close(); newCancel() }()
+	if got := env.app.PageRouterCurrent(); got.Status != app.PageStatusOK {
+		t.Fatalf("current after replacement = %+v, want ok", got)
+	}
+
+	// Any bus/heartbeat frame written after replacement returns would violate
+	// the old connection's close guarantee.
+	env.app.Bus().Publish("system.notice", map[string]any{"marker": "after-replace-write"})
+	f := hubMustReadRawFrame(t, newBR, 2*time.Second)
+	data := hubFrameDataMap(t, f)
+	if data["type"] != "system.notice" || data["data"].(map[string]any)["marker"] != "after-replace-write" {
+		t.Fatalf("replacement bus frame = %v", data)
+	}
+	frame, err := hubReadRawFrame(oldBR, 2*time.Second)
+	if err == nil {
+		t.Fatalf("old SSE connection wrote a frame after replacement: %+v", frame)
+	}
+}

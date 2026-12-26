@@ -33,5 +33,6 @@ func (a *App) enqueueOnboardingKickoff(ctx context.Context, cosID string) {
 	if !claimed {
 		return
 	}
-	a.dispatcher.enqueueSystem(cosID, onboardingKickoffText)
+	snapshot := encodeNoticeSnapshot(noticeSnapshot{Text: onboardingKickoffText})
+	a.dispatcher.enqueueSystemWithSnapshot(cosID, onboardingKickoffText, snapshot)
 }
