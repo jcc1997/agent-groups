@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { Agent, Room } from '../../api/types'
 import type { Leader } from '../../types'
 import { leaderLastMessage } from '../../lib/leader'
@@ -37,6 +37,8 @@ const props = defineProps<{
   /** Current active room row id (room id, not leader id). */
   activeRoomId?: string
   activeId?: string
+  /** Collapsed desktop rail: only a search icon, names under the avatars. */
+  collapsed?: boolean
   showArchived?: boolean
   archivedCount?: number
   onToggleArchived?: () => void
@@ -49,6 +51,8 @@ const props = defineProps<{
   onClickIndex: (event: MouseEvent) => void
   onFocusList: (event: FocusEvent) => void
   onPointerDown: () => void
+  /** Collapsed rail: expand the list (and focus the search input). */
+  onSearchExpand?: () => void
 }>()
 
 defineOptions({ inheritAttrs: false })
@@ -160,6 +164,15 @@ function clearSearch(): void {
   query.value = ''
 }
 
+const searchInput = ref<HTMLInputElement | null>(null)
+
+/** Collapsed rail: expand the list, then focus the real search input. */
+async function expandSearch(): Promise<void> {
+  props.onSearchExpand?.()
+  await nextTick()
+  searchInput.value?.focus()
+}
+
 function selectRow(row: RoomListRow): void {
   if (props.onSelectRoom) {
     props.onSelectRoom(row)
@@ -180,6 +193,7 @@ function rowAria(row: RoomListRow): string {
 <template>
   <div
     class="leader-index-inner"
+    :class="{ 'is-collapsed': props.collapsed }"
     data-testid="leader-index"
     tabindex="0"
     @focusin="props.onFocusList"
@@ -202,9 +216,21 @@ function rowAria(row: RoomListRow): string {
         <span>{{ String(visibleRows.length).padStart(2, '0') }}</span>
       </span>
     </div>
-    <div class="index-search">
+    <div v-if="props.collapsed" class="index-search-rail">
+      <button
+        type="button"
+        class="index-search-expand"
+        data-testid="leader-search-expand"
+        aria-label="搜索房间"
+        title="搜索房间"
+        @click.stop="expandSearch"
+        @pointerdown.stop
+      ><Icon name="search" :size="12" /></button>
+    </div>
+    <div v-else class="index-search">
       <Icon name="search" :size="12" class="index-search-icon" />
       <input
+        ref="searchInput"
         v-model="query"
         type="search"
         class="index-search-input"
@@ -310,6 +336,9 @@ function rowAria(row: RoomListRow): string {
         </span>
         <span v-if="row.latestText" class="leader-desc room-row-latest" :title="row.latestText">{{ row.latestText }}</span>
       </span>
+      <span class="leader-rail-meta" aria-hidden="true">
+        <span class="leader-rail-name" :title="row.name">{{ row.name }}</span>
+      </span>
     </div>
   </div>
 </template>
@@ -333,6 +362,27 @@ function rowAria(row: RoomListRow): string {
   transition: border-color .15s var(--ease), background .15s var(--ease);
 }
 .index-search:focus-within { border-color: var(--copper); background: var(--sheet); }
+/* Collapsed rail: only the search icon stays; clicking it expands the list. */
+.index-search-rail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: var(--space-1-5) 0 var(--space-2);
+}
+.index-search-expand {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.index-search-expand:hover { color: var(--ink); background: var(--sheet-2); }
+.index-search-expand:focus-visible { outline: 2px solid var(--copper); outline-offset: 1px; }
 .index-search-icon { flex: 0 0 auto; color: var(--muted); }
 .index-search-input {
   flex: 1 1 auto;

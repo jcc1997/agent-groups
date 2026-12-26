@@ -3,14 +3,14 @@ import { computed } from 'vue'
 import Avatar from './Avatar.vue'
 
 /**
- * Team avatar: a rounded square made of up to four member avatars (Slack /
- * Feishu style). Falls back to a single avatar for one member and to a generic
- * placeholder when a room has no named members yet.
+ * Team avatar: a fixed 2×2 grid of member avatars (Slack / Feishu style).
+ * Rooms with fewer than four members leave the remaining cells empty, so the
+ * room keeps a stable, recognizable shape everywhere it appears.
  */
 const props = defineProps<{
   /** Team members in display order; only the first four are drawn. */
   members: readonly { id: string; name: string }[]
-  /** Fallback display name for zero/one-member rooms (usually the leader). */
+  /** Fallback display name when a room has no named members yet. */
   name?: string
   seed?: string | number
   /** Accessible/tooltip label; usually the room name ("小周 的 Office"). */
@@ -19,23 +19,40 @@ const props = defineProps<{
   size?: 'sm' | 'md' | 'lg'
 }>()
 
-const shown = computed(() =>
-  (props.members ?? []).filter((member) => member.id || member.name).slice(0, 4),
+interface AvatarCell {
+  id: string
+  name: string
+  seed: string
+}
+
+const shown = computed<AvatarCell[]>(() =>
+  (props.members ?? [])
+    .filter((member) => member.id || member.name)
+    .slice(0, 4)
+    .map((member) => ({ id: member.id, name: member.name, seed: member.id || member.name })),
 )
-const layout = computed(() => {
-  const count = shown.value.length
-  if (count === 2) return 'two'
-  if (count === 3) return 'three'
-  if (count === 4) return 'four'
-  return 'single'
+
+/** Always four slots: members first, then a single-name fallback, then blanks. */
+const cells = computed<(AvatarCell | null)[]>(() => {
+  const list: AvatarCell[] = shown.value.map((member) => ({ ...member }))
+  if (!list.length && props.name) {
+    list.push({ id: '', name: props.name, seed: String(props.seed ?? props.name) })
+  }
+  const out: (AvatarCell | null)[] = []
+  for (let index = 0; index < 4; index += 1) out.push(list[index] ?? null)
+  return out
 })
+const placeholder = computed(() => shown.value.length === 0 && !props.name)
 const classes = computed(() => [
   'team-avatar',
   'ui-team-avatar',
   props.size === 'sm' ? 'ui-team-avatar--sm' : props.size === 'lg' ? 'ui-team-avatar--lg' : 'ui-team-avatar--md',
-  `team-avatar--${layout.value}`,
 ])
 const label = computed(() => props.title || props.name || '团队')
+
+function cellKey(cell: AvatarCell | null, index: number): string {
+  return cell ? cell.id || cell.name || String(index) : `empty-${index}`
+}
 </script>
 
 <template>
@@ -46,26 +63,22 @@ const label = computed(() => props.title || props.name || '团队')
     :title="label"
     :aria-label="label"
   >
-    <span v-if="shown.length > 1" class="team-avatar-grid" aria-hidden="true">
-      <span v-for="member in shown" :key="member.id || member.name" class="team-avatar-cell">
-        <Avatar :name="member.name" :seed="member.id || member.name" size="sm" />
+    <span class="team-avatar-grid" aria-hidden="true">
+      <span
+        v-for="(cell, index) in cells"
+        :key="cellKey(cell, index)"
+        class="team-avatar-cell"
+        :class="{ 'is-empty': !cell }"
+      >
+        <Avatar
+          v-if="cell"
+          :name="cell.name"
+          :seed="cell.seed"
+          size="sm"
+        />
+        <span v-else-if="index === 0 && placeholder" class="team-avatar-empty">团</span>
       </span>
     </span>
-    <Avatar
-      v-else-if="shown.length === 1"
-      :name="shown[0]!.name"
-      :seed="shown[0]!.id || shown[0]!.name"
-      size="lg"
-      class="team-avatar-single"
-    />
-    <Avatar
-      v-else-if="props.name"
-      :name="props.name"
-      :seed="props.seed ?? props.name"
-      size="lg"
-      class="team-avatar-single"
-    />
-    <span v-else class="team-avatar-empty" aria-hidden="true">团</span>
   </span>
 </template>
 
@@ -86,14 +99,13 @@ const label = computed(() => props.title || props.name || '团队')
 
 .team-avatar-grid {
   display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
   width: 100%;
   height: 100%;
   gap: 1px;
   background: var(--hair);
 }
-.team-avatar--two .team-avatar-grid { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; }
-.team-avatar--three .team-avatar-grid,
-.team-avatar--four .team-avatar-grid { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
 
 .team-avatar-cell {
   min-width: 0;
@@ -102,6 +114,7 @@ const label = computed(() => props.title || props.name || '团队')
   overflow: hidden;
   background: var(--paper);
 }
+.team-avatar-cell.is-empty { background: var(--paper); }
 .team-avatar-cell :deep(.avatar) {
   width: 100%;
   height: 100%;
@@ -115,7 +128,6 @@ const label = computed(() => props.title || props.name || '团队')
   border-radius: 0;
   image-rendering: pixelated;
 }
-.team-avatar-single { width: 100%; height: 100%; border: 0; border-radius: 0; }
 .team-avatar-empty {
   display: grid;
   place-items: center;

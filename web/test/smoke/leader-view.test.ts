@@ -117,3 +117,41 @@ describe('leader index archived toggle', () => {
     expect(wrapper.find('[data-testid="leader-toggle-archived"]').exists()).toBe(false)
   })
 })
+
+describe('leader index collapsed rail', () => {
+  function mountCollapsed(overrides: Record<string, unknown> = {}) {
+    const onSearchExpand = vi.fn()
+    const wrapper = mount(DesktopLeaderIndex, {
+      props: {
+        leaders: buildLeaderViews([active, stopped]),
+        activeId: '',
+        collapsed: true,
+        onSearchExpand,
+        onClickIndex: vi.fn(),
+        onFocusList: vi.fn(),
+        onPointerDown: vi.fn(),
+        ...overrides,
+      },
+    })
+    return { wrapper, onSearchExpand }
+  }
+
+  it('shows the room name under each avatar and only the search icon', async () => {
+    const { wrapper, onSearchExpand } = mountCollapsed()
+    expect(wrapper.findAll('[data-testid="leader-row"] .leader-rail-name').map((n) => n.text())).toEqual([
+      'ACTIVE-LEADER',
+      'STOPPED-LEADER',
+    ])
+    expect(wrapper.find('[data-testid="leader-search"]').exists()).toBe(false)
+    const icon = wrapper.get('[data-testid="leader-search-expand"]')
+    expect(icon.attributes('aria-label')).toBe('搜索房间')
+    await icon.trigger('click')
+    expect(onSearchExpand).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the full search input when the list is expanded', () => {
+    const { wrapper } = mountCollapsed({ collapsed: false })
+    expect(wrapper.find('[data-testid="leader-search"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="leader-search-expand"]').exists()).toBe(false)
+  })
+})
