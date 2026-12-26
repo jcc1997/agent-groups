@@ -9,8 +9,8 @@
 | Track | 长期要做好什么 | 主要代码 |
 |---|---|---|
 | **CoS** | 用户聊着就能把项目建起来、管起来 | `internal/app/{setup,cos}.go`、`web/src/pages/SetupPage.vue` |
-| **项目管理** | issue 和 task 走到哪一步、在谁手上，一眼看清 | `internal/domain/work`、`internal/app/{tools_work,acceptance_closure}.go` |
-| **沟通** | 消息送得到，不丢，不乱 | `internal/domain/{rooms,delivery}`、`internal/app/{rooms,delivery,meetings}*.go` |
+| **项目管理** | issue 和 task 走到哪一步、在谁手上，一眼看清 | `internal/domain/work`、`internal/app/{issues,tools_work,work_decisions,request_decisions,work_overview}.go` |
+| **沟通** | 消息送得到，不丢，不乱 | `internal/domain/{rooms,delivery}`、`internal/app/{rooms,delivery,office_delivery,notices,page_router}*.go` |
 | **文档和知识** | 写下的东西找得到、用得上 | `internal/domain/{knowledge,whiteboard}`、`internal/infra/{boards,files,autogit}` |
 | **Runtime** | 各种 Agent 在各台机器上稳定干活 | `internal/{runtime,node,nodewire,nodedist}` |
 | **方法论** | Leader 和 Niuma 拿到共同/角色提示词、人格和 skill，就会这样做事 | `internal/domain/agents`、`docs/concepts.md` |
