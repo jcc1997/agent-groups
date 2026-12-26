@@ -1,4 +1,4 @@
-import { computed, defineComponent, h, onMounted, ref } from 'vue'
+import { computed, defineComponent, h, onMounted, ref, watch } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import {
   createMemoryHistory,
@@ -14,7 +14,12 @@ import {
   validatePageRouterTarget,
   type PageRouterDeps,
 } from '../../src/lib/pageRouter'
-import { usePageSettled, clearPageSettled, waitForPageSettled } from '../../src/lib/pageSettled'
+import {
+  pageSettledStatus,
+  usePageSettled,
+  clearPageSettled,
+  waitForPageSettled,
+} from '../../src/lib/pageSettled'
 import { viewRouteFromRouter } from '../../src/router'
 import { resetUnsavedRegistry, hasUnsaved } from '../../src/stores/unsaved'
 import { useUnsavedChanges } from '../../src/composables/useUnsavedChanges'
@@ -67,12 +72,44 @@ const UnknownRoutePage = defineComponent({
   },
 })
 
+const slowStatus = ref<'pending' | 'ok' | 'not_found'>('pending')
+
+const SlowPage = defineComponent({
+  name: 'SlowPage',
+  setup() {
+    usePageSettled(() => (slowStatus.value === 'pending' ? 'pending' : slowStatus.value))
+    return () => h('div', { 'data-testid': 'slow-page' }, slowStatus.value)
+  },
+})
+
+const persistentLoaded = ref(false)
+const PersistentPage = defineComponent({
+  name: 'PersistentPage',
+  setup() {
+    const route = useRoute()
+    watch(
+      () => route.params.id,
+      () => {
+        persistentLoaded.value = false
+      },
+      { immediate: true, flush: 'pre' },
+    )
+    usePageSettled(() => {
+      if (route.params.id === 'missing') return 'not_found'
+      return persistentLoaded.value ? 'ok' : 'pending'
+    })
+    return () => h('div', { 'data-testid': 'persistent-page' }, String(route.params.id))
+  },
+})
+
 const coreRoutes: RouteRecordRaw[] = [
   { path: '/start', name: 'start', component: OkPage },
   { path: '/target', name: 'target', component: AnchorPage },
   { path: '/anchor', name: 'anchor', component: AnchorPage },
   { path: '/missing-anchor', name: 'missing-anchor', component: OkPage },
   { path: '/missing', name: 'missing', component: NotFoundSettledPage },
+  { path: '/slow', name: 'slow', component: SlowPage },
+  { path: '/persist/:id', name: 'persist', component: PersistentPage },
   { path: '/old', redirect: '/start' },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: UnknownRoutePage },
 ]
@@ -83,6 +120,8 @@ const originalScrollIntoView = HTMLElement.prototype.scrollIntoView
 beforeEach(() => {
   clearPageSettled()
   resetUnsavedRegistry()
+  slowStatus.value = 'pending'
+  persistentLoaded.value = false
   scrollCalls = []
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
     configurable: true,
@@ -339,6 +378,124 @@ describe('page_router executor queue and receipts', () => {
       url: '/anchor#not-there',
     })
     expect(scrollCalls).toHaveLength(0)
+  })
+})
+
+describe('page settled route ownership regression', () => {
+  it('does not let a leaving ok page report ok for the next slow route', async () => {
+    const { router } = await setupRouter('/start')
+    expect(await waitForPageSettled('/start', { timeoutMs: 500, intervalMs: 5 })).toBe('ok')
+    await router.push('/slow')
+    const pending = waitForPageSettled('/slow', { timeoutMs: 400, intervalMs: 5 })
+    let resolved = false
+    void pending.then(() => {
+      resolved = true
+    })
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(router.currentRoute.value.path).toBe('/slow')
+    expect(resolved).toBe(false)
+    expect(pageSettledStatus('/slow')).toBeUndefined()
+    slowStatus.value = 'ok'
+    await expect(pending).resolves.toBe('ok')
+  })
+
+  it('does not let a leaving not_found page report not_found for the next slow route', async () => {
+    const { router } = await setupRouter('/missing')
+    expect(await waitForPageSettled('/missing', { timeoutMs: 500, intervalMs: 5 })).toBe('not_found')
+    await router.push('/slow')
+    const pending = waitForPageSettled('/slow', { timeoutMs: 400, intervalMs: 5 })
+    let resolved = false
+    void pending.then(() => {
+      resolved = true
+    })
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(resolved).toBe(false)
+    expect(pageSettledStatus('/slow')).toBeUndefined()
+    slowStatus.value = 'ok'
+    await expect(pending).resolves.toBe('ok')
+  })
+
+  it('does not let the page_router executor resolve with the old page status before the slow page settles', async () => {
+    const { router } = await setupRouter('/start')
+    const { executor, results, post } = createExecutor(router, {
+      settleTimeoutMs: 500,
+      anchorTimeoutMs: 100,
+    })
+    executor.enqueue({ commandId: 'slow', action: 'push', to: '/slow' })
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/slow'))
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(post).not.toHaveBeenCalled()
+    slowStatus.value = 'ok'
+    await executor.waitForIdle()
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(results[0]).toEqual({
+      commandId: 'slow',
+      body: { viewId: 'view-test', status: 'ok', url: '/slow' },
+    })
+  })
+
+  it('reports the executor slow-page result after a leaving not_found page on the previous route', async () => {
+    const { router } = await setupRouter('/missing')
+    expect(await waitForPageSettled('/missing', { timeoutMs: 500, intervalMs: 5 })).toBe('not_found')
+    const { executor, results, post } = createExecutor(router, {
+      settleTimeoutMs: 500,
+      anchorTimeoutMs: 100,
+    })
+    executor.enqueue({ commandId: 'slow-after-missing', action: 'push', to: '/slow' })
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/slow'))
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(post).not.toHaveBeenCalled()
+    slowStatus.value = 'ok'
+    await executor.waitForIdle()
+    expect(results[0]).toEqual({
+      commandId: 'slow-after-missing',
+      body: { viewId: 'view-test', status: 'ok', url: '/slow' },
+    })
+  })
+
+  it('reports pending then ok/not_found for the same persistent component across route params', async () => {
+    const { router } = await setupRouter('/persist/a')
+    await flushPromises()
+    persistentLoaded.value = true
+    await flushPromises()
+    expect(await waitForPageSettled('/persist/a', { timeoutMs: 300, intervalMs: 5 })).toBe('ok')
+
+    await router.push('/persist/b')
+    const pending = waitForPageSettled('/persist/b', { timeoutMs: 300, intervalMs: 5 })
+    let resolved = false
+    void pending.then(() => {
+      resolved = true
+    })
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(resolved).toBe(false)
+    expect(pageSettledStatus('/persist/b')).toBeUndefined()
+    persistentLoaded.value = true
+    await expect(pending).resolves.toBe('ok')
+
+    await router.push('/persist/missing')
+    expect(await waitForPageSettled('/persist/missing', { timeoutMs: 300, intervalMs: 5 })).toBe('not_found')
+  })
+})
+
+describe('page settled direct mount compatibility', () => {
+  it('reports the current route on direct mount and clearPageSettled resets it', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: coreRoutes })
+    await router.push('/start')
+    await router.isReady()
+    clearPageSettled('/start')
+    expect(pageSettledStatus('/start')).toBeUndefined()
+    const wrapper = mount(OkPage, { global: { plugins: [router] } })
+    expect(pageSettledStatus('/start')).toBe('ok')
+    expect(await waitForPageSettled('/start', { timeoutMs: 100, intervalMs: 5 })).toBe('ok')
+    clearPageSettled('/start')
+    expect(pageSettledStatus('/start')).toBeUndefined()
+    await clearPageSettled()
+    wrapper.unmount()
   })
 })
 

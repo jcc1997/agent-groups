@@ -157,6 +157,9 @@ export function usePageSettled(status: () => PageSettledReport): void {
         reportPageSettled(fullPath, next)
       }
     },
-    { immediate: true, flush: 'sync' },
+    // Post-flush: when the route changes, a leaving page instance is unmounted
+    // (or its own route watchers settle its new state) before this callback
+    // runs, so an old page can never write its status under the new fullPath.
+    { immediate: true, flush: 'post' },
   )
 }
