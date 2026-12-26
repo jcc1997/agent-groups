@@ -26,6 +26,8 @@ type PromptPreview struct {
 	AgentID           string               `json:"agentId"`
 	Role              string               `json:"role"`
 	PromptVersion     string               `json:"promptVersion"`
+	CommonPrompt      string               `json:"commonPrompt"`
+	RolePrompt        string               `json:"rolePrompt"`
 	PersonaSource     string               `json:"personaSource"`
 	PersonaTemplateID string               `json:"personaTemplateId"`
 	SkillMode         string               `json:"skillMode"`
@@ -62,8 +64,8 @@ func (a *App) PromptPreview(ctx context.Context, agentID string) (PromptPreview,
 	}
 
 	layers := []PromptPreviewLayer{
-		{Key: "platformIntro", Title: "平台介绍", Source: "fixed", Included: true, Text: sections.PlatformIntro},
-		{Key: "collaborationWorkflow", Title: "协作流程", Source: "fixed", Included: true, Text: sections.CollaborationWorkflow},
+		{Key: "commonPrompt", Title: "共同提示词", Source: "fixed", Included: true, Text: sections.CommonPrompt},
+		{Key: "rolePrompt", Title: "角色提示词", Source: "fixed", Included: sections.RolePrompt != "", Text: sections.RolePrompt},
 		{Key: "persona", Title: "角色人格", Source: personaSource, TemplateID: templateID, Included: sections.Persona != "", Text: sections.Persona},
 		{Key: "skills", Title: "Skills", Source: string(mode), Included: sections.Skills != "", Text: sections.Skills},
 		{Key: "hardRules", Title: "硬规则", Source: "fixed", Included: true, Text: sections.HardRules},
@@ -72,6 +74,8 @@ func (a *App) PromptPreview(ctx context.Context, agentID string) (PromptPreview,
 		AgentID:           agent.ID,
 		Role:              agent.Role,
 		PromptVersion:     agents.PromptVersion,
+		CommonPrompt:      sections.CommonPrompt,
+		RolePrompt:        sections.RolePrompt,
 		PersonaSource:     personaSource,
 		PersonaTemplateID: templateID,
 		SkillMode:         string(mode),

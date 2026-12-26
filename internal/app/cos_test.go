@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -219,7 +220,7 @@ func TestCoSCreateDefaultsBossRoomSitesAndToken(t *testing.T) {
 	e := newSecEnv(t)
 	res := e.mustCreateCoS(CreateCoSInput{Model: "sec-model", Provider: "sec-provider"})
 
-	// Defaults: fixed id/role, Old Humpy, managing-up, created (NOT started).
+	// Defaults: fixed id/role, Old Humpy, five CoS skills, created (NOT started).
 	if res.Agent.ID != "cos" || res.Agent.Role != shared.RoleCoS {
 		t.Fatalf("agent identity = %+v", res.Agent)
 	}
@@ -232,8 +233,10 @@ func TestCoSCreateDefaultsBossRoomSitesAndToken(t *testing.T) {
 	if res.Agent.Runtime != shared.RuntimeDSH || res.Agent.Model != "sec-model" {
 		t.Fatalf("runtime/model = %s/%s", res.Agent.Runtime, res.Agent.Model)
 	}
-	if len(res.Skills) != 1 || res.Skills[0] != "managing-up" {
-		t.Fatalf("default skills = %v, want [managing-up]", res.Skills)
+	// Effective.SkillIDs is sorted; the five CoS role defaults are selected.
+	wantDefaultSkills := "chat-requirements,kickoff-project,review-frame,show-boss-page,talk-to-leaders"
+	if len(res.Skills) != 5 || strings.Join(res.Skills, ",") != wantDefaultSkills {
+		t.Fatalf("default skills = %v, want [%s]", res.Skills, wantDefaultSkills)
 	}
 	if res.Token == "" {
 		t.Fatalf("one-time token missing")
@@ -303,8 +306,8 @@ func TestCoSCreateDefaultsBossRoomSitesAndToken(t *testing.T) {
 	if info.CurrentRoom == nil || info.CurrentRoom.Kind != shared.RoomBoss {
 		t.Fatalf("GetCoS currentRoom = %+v", info.CurrentRoom)
 	}
-	if len(info.Skills) != 1 || info.Skills[0] != "managing-up" {
-		t.Fatalf("GetCoS skills = %v", info.Skills)
+	if len(info.Skills) != 5 || strings.Join(info.Skills, ",") != "chat-requirements,kickoff-project,review-frame,show-boss-page,talk-to-leaders" {
+		t.Fatalf("GetCoS skills = %v, want five CoS defaults", info.Skills)
 	}
 	if len(info.Config) == 0 || len(info.EffectiveConfig) == 0 {
 		t.Fatalf("GetCoS config projections missing")
@@ -370,14 +373,14 @@ func TestCoSCreateRejectsBadInput(t *testing.T) {
 	// Custom name/prompt/skills are honored.
 	res := e.mustCreateCoS(CreateCoSInput{
 		Runtime: shared.RuntimeDSH, Name: "Ada Lovelace", Prompt: "be brief",
-		Skills: []string{"managing-up", "review-practice"},
+		Skills: []string{"talk-to-leaders", "advance-issue"},
 	})
 	if res.Agent.Name != "Ada Lovelace" || res.Prompt != "be brief" {
 		t.Fatalf("custom name/prompt = %q / %q", res.Agent.Name, res.Prompt)
 	}
 	// Effective skill ids are sorted (Effective.SkillIDs contract).
-	if len(res.Skills) != 2 || res.Skills[0] != "managing-up" || res.Skills[1] != "review-practice" {
-		t.Fatalf("custom skills = %v", res.Skills)
+	if len(res.Skills) != 2 || res.Skills[0] != "advance-issue" || res.Skills[1] != "talk-to-leaders" {
+		t.Fatalf("custom skills = %v, want [advance-issue talk-to-leaders]", res.Skills)
 	}
 	// systemPrompt is accepted as an alias when prompt is absent.
 	e2 := newSecEnv(t)

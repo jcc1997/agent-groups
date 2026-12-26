@@ -4,13 +4,16 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SettingsPage from '../../src/components/SettingsPage.vue'
+import CoSCreateDialog from '../../src/components/settings/CoSCreateDialog.vue'
 import {
+  DEFAULT_COS_SKILLS,
+  DEFAULT_COS_SKILL_IDS,
   SETTINGS_SECTIONS,
   normalizeSettingsSection,
   settingsSectionDef,
 } from '../../src/lib/settingsView'
 import { normalizeCoSInfo } from '../../src/api/cos'
-import type { CoSInfo, MetaInfo, RuntimeInfo, Skill } from '../../src/api/types'
+import type { Agent, CoSInfo, MetaInfo, RuntimeInfo, Skill } from '../../src/api/types'
 
 const mocks = vi.hoisted(() => ({
   getMeta: vi.fn(),
@@ -24,6 +27,8 @@ const mocks = vi.hoisted(() => ({
   listPersonaTemplates: vi.fn(),
   listNodes: vi.fn(),
   refreshNodeModels: vi.fn(),
+  createCoS: vi.fn(),
+  startAgent: vi.fn(),
 }))
 
 vi.mock('../../src/api/meta', async (importOriginal) => {
@@ -32,7 +37,7 @@ vi.mock('../../src/api/meta', async (importOriginal) => {
 })
 vi.mock('../../src/api/agents', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/agents')>()
-  return { ...actual, listAgents: mocks.listAgents }
+  return { ...actual, listAgents: mocks.listAgents, startAgent: mocks.startAgent }
 })
 vi.mock('../../src/api/sites', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/sites')>()
@@ -40,7 +45,7 @@ vi.mock('../../src/api/sites', async (importOriginal) => {
 })
 vi.mock('../../src/api/cos', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/cos')>()
-  return { ...actual, getCoS: mocks.getCoS }
+  return { ...actual, getCoS: mocks.getCoS, createCoS: mocks.createCoS }
 })
 vi.mock('../../src/api/settings', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/settings')>()
@@ -67,19 +72,45 @@ const RUNTIMES: RuntimeInfo[] = [
   { id: 'opencode', name: 'OpenCode', state: 'ready', stateRaw: 'ready', models: [] },
 ]
 
-const SKILL: Skill = {
-  id: 'managing-up',
-  slug: 'managing-up',
-  name: '与 boss 沟通',
-  description: 'CoS 向上沟通',
-  body: '',
-  createdBy: 'platform',
-  createdByKind: 'platform',
-  defaultSelected: true,
-  enabled: true,
+function skillFixture(id: string, name: string, enabled = true): Skill {
+  return {
+    id,
+    slug: id,
+    name,
+    description: `${name} 的说明`,
+    body: '',
+    createdBy: 'platform',
+    createdByKind: 'platform',
+    defaultSelected: false,
+    enabled,
+  }
 }
 
-function metaFixture(): MetaInfo {
+const COS_SKILLS: Skill[] = [
+  skillFixture('chat-requirements', '聊需求'),
+  skillFixture('kickoff-project', '立项开工'),
+  skillFixture('talk-to-leaders', '和 Leader 沟通'),
+  skillFixture('review-frame', '看 Frame 和验收'),
+  skillFixture('show-boss-page', '带 Boss 看页面'),
+]
+
+const PROMPT_DEFAULTS: NonNullable<MetaInfo['promptDefaults']> = {
+  commonPrompt: '共同提示词正文',
+  cosPrompt: 'CoS 角色提示词正文',
+  leaderPrompt: 'Leader 角色提示词正文',
+  niumaPrompt: 'Niuma 角色提示词正文',
+  platformIntro: '共同提示词正文',
+  collaborationWorkflow: '共同提示词正文',
+  hardRules: '硬规则正文',
+  defaultCoSPersona: '默认 CoS 人格',
+  defaultNiumaPersona: '默认 Niuma 人格',
+  defaultLeaderTemplateId: 'leader-design-veteran',
+  promptVersion: 'prompt-v10',
+}
+
+function metaFixture(
+  promptDefaults: MetaInfo['promptDefaults'] = PROMPT_DEFAULTS,
+): MetaInfo {
   return {
     version: '1.2.3',
     apiVersion: 'v1',
@@ -89,13 +120,7 @@ function metaFixture(): MetaInfo {
     logs: { hub: '/data/logs/hub.log' },
     publicUrl: 'http://hub.test',
     runtimes: RUNTIMES,
-    promptDefaults: {
-      platformIntro: '平台介绍',
-      collaborationWorkflow: '协作流程',
-      hardRules: '硬规则',
-      defaultCoSPersona: '默认 CoS 人格',
-      promptVersion: 'pv1',
-    },
+    promptDefaults,
   }
 }
 
@@ -116,7 +141,7 @@ function cosFixture(workspace?: string): CoSInfo {
     config: { runtime: 'opencode', model: 'gpt-x', provider: 'opencode' },
     effectiveConfig: { runtime: 'opencode', model: 'gpt-x' },
     prompt: 'CoS 人格正文',
-    skills: ['managing-up'],
+    skills: ['chat-requirements', 'kickoff-project', 'talk-to-leaders', 'review-frame', 'show-boss-page'],
     currentRoomId: 'room-boss',
     currentRoom: { id: 'room-boss', kind: 'boss', title: 'Boss 房' },
     roomId: 'room-boss',
@@ -126,11 +151,21 @@ function cosFixture(workspace?: string): CoSInfo {
 
 let scrolledIds: string[] = []
 
-async function mountSettings(section?: string, options: { workspace?: string } = {}) {
+async function mountSettings(
+  section?: string,
+  options: {
+    workspace?: string
+    skills?: Skill[]
+    promptDefaults?: MetaInfo['promptDefaults']
+    agents?: Agent[]
+  } = {},
+) {
   const pinia = createPinia()
   setActivePinia(pinia)
-  mocks.getMeta.mockResolvedValue(metaFixture())
-  mocks.listAgents.mockResolvedValue([])
+  mocks.getMeta.mockResolvedValue(
+    options.promptDefaults === undefined ? metaFixture() : metaFixture(options.promptDefaults),
+  )
+  mocks.listAgents.mockResolvedValue(options.agents ?? [])
   mocks.listSites.mockResolvedValue([])
   mocks.getCoS.mockResolvedValue(cosFixture(options.workspace))
   mocks.getSettings.mockResolvedValue({
@@ -146,7 +181,7 @@ async function mountSettings(section?: string, options: { workspace?: string } =
     lastCommitAt: '2026-12-25T10:00:00Z',
     lastCommitMessage: 'init',
   })
-  mocks.listSkills.mockResolvedValue([SKILL])
+  mocks.listSkills.mockResolvedValue(options.skills ?? COS_SKILLS)
   mocks.listPersonaTemplates.mockResolvedValue([])
   mocks.listNodes.mockResolvedValue([])
   mocks.refreshNodeModels.mockResolvedValue(undefined)
@@ -307,6 +342,62 @@ describe('Settings 数据 + 关于合并节', () => {
   })
 })
 
+describe('Settings 提示词节：prompt-v10 固定层', () => {
+  it('renders common prompt, the three role prompts and hard rules without duplicating the common prompt', async () => {
+    const { wrapper } = await mountSettings('prompts')
+    const fixed = wrapper.get('[data-testid="prompt-fixed-layers"]')
+    expect(fixed.get('[data-testid="prompt-layer-version"]').text()).toBe('prompt-v10')
+    expect(fixed.get('[data-testid="prompt-layer-common"]').text()).toContain('共同提示词')
+    expect(fixed.get('[data-testid="prompt-layer-common"]').text()).toContain('共同提示词正文')
+    expect(fixed.get('[data-testid="prompt-layer-role"]').text()).toContain('角色提示词')
+    expect(fixed.get('[data-testid="prompt-layer-role-cos"]').text()).toContain('CoS 角色提示词正文')
+    expect(fixed.get('[data-testid="prompt-layer-role-leader"]').text()).toContain('Leader 角色提示词正文')
+    expect(fixed.get('[data-testid="prompt-layer-role-niuma"]').text()).toContain('Niuma 角色提示词正文')
+    expect(fixed.get('[data-testid="prompt-layer-hardrules"]').text()).toContain('硬规则正文')
+    expect(fixed.text().split('共同提示词正文').length - 1).toBe(1)
+    expect(fixed.text()).not.toContain('平台介绍')
+    expect(fixed.text()).not.toContain('协作流程')
+    expect(fixed.text()).toContain('共同提示词 → 角色提示词 → 人格 → Skills → 硬规则')
+    expect(fixed.find('textarea, input, select, [contenteditable="true"]').exists()).toBe(false)
+  })
+
+  it('keeps rendering legacy promptDefaults fixtures without repeating the old common aliases', async () => {
+    const { wrapper } = await mountSettings('prompts', {
+      promptDefaults: {
+        platformIntro: '旧平台介绍',
+        collaborationWorkflow: '旧协作流程',
+        hardRules: '旧硬规则',
+        promptVersion: 'prompt-v9',
+      },
+    })
+    const fixed = wrapper.get('[data-testid="prompt-fixed-layers"]')
+    expect(fixed.get('[data-testid="prompt-layer-version"]').text()).toBe('prompt-v9')
+    expect(fixed.get('[data-testid="prompt-layer-common"]').text()).toContain('旧平台介绍')
+    expect(fixed.find('[data-testid="prompt-layer-role-cos"]').exists()).toBe(false)
+    expect(fixed.text().split('旧平台介绍').length - 1).toBe(1)
+    expect(fixed.text()).not.toContain('旧协作流程')
+    expect(fixed.get('[data-testid="prompt-layer-hardrules"]').text()).toContain('旧硬规则')
+  })
+
+  it('opens a leader config at the /agents/{agent} route from the apply-template picker', async () => {
+    const leader: Agent = {
+      id: 'leader 1',
+      name: 'Leader One',
+      role: 'leader',
+      runtime: 'OpenCode',
+      status: 'idle',
+      statusRaw: 'idle',
+    }
+    const { wrapper, onNavigate } = await mountSettings('prompts', { agents: [leader] })
+    expect(onNavigate).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="prompt-template-apply-leader-select"]').setValue('leader 1')
+    await nextTick()
+    await wrapper.get('[data-testid="prompt-template-apply-open"]').trigger('click')
+    expect(onNavigate).toHaveBeenCalledWith('/agents/leader%201')
+    expect(onNavigate).not.toHaveBeenCalledWith(expect.stringContaining('/leaders/'))
+  })
+})
+
 describe('Settings CoS 节：字段与自己的空间', () => {
   it('normalizes top-level workspace/workspaceDir from the CoS API', () => {
     expect(normalizeCoSInfo({ agent: { id: 'cos-1', role: 'cos' }, workspaceDir: '/w/cos' }).agent.workspace).toBe('/w/cos')
@@ -320,7 +411,13 @@ describe('Settings CoS 节：字段与自己的空间', () => {
     expect((cos.get('[data-testid="cos-runtime"]').element as HTMLSelectElement).value).toBe('opencode')
     expect((cos.get('[data-testid="cos-model"]').element as HTMLInputElement).value).toBe('gpt-x')
     expect((cos.get('[data-testid="cos-prompt"]').element as HTMLTextAreaElement).value).toBe('CoS 人格正文')
-    expect((cos.get('[data-testid="cos-skill-managing-up"]').element as HTMLInputElement).checked).toBe(true)
+    for (const id of DEFAULT_COS_SKILL_IDS) {
+      expect((cos.get(`[data-testid="cos-skill-${id}"]`).element as HTMLInputElement).checked).toBe(true)
+    }
+    expect(cos.find('[data-testid="cos-default-skill-warning"]').exists()).toBe(false)
+    const saveHints = cos.findAll('.cos-save-hint').map((node) => node.text())
+    expect(saveHints.some((text) => text.includes('下一条消息自动生效'))).toBe(true)
+    for (const text of saveHints) expect(text).not.toMatch(/下次启动|停止 → 启动/)
 
     expect(cos.find('[data-testid="cos-space"]').exists()).toBe(true)
     expect(cos.get('[data-testid="cos-workspace"]').text()).toBe('/workspace/cos-1')
@@ -330,12 +427,154 @@ describe('Settings CoS 节：字段与自己的空间', () => {
     expect(cos.find('[data-testid="cos-workspace-note"]').exists()).toBe(false)
   })
 
+  it('shows common + CoS role prompts once, falling back to legacy aliases without duplication', async () => {
+    const { wrapper } = await mountSettings('cos')
+    const cos = wrapper.get('[data-testid="settings-section-cos"]')
+    expect(cos.get('[data-testid="cos-fixed-common"]').text()).toBe('共同提示词正文')
+    expect(cos.get('[data-testid="cos-fixed-role"]').text()).toBe('CoS 角色提示词正文')
+    expect(cos.get('[data-testid="cos-fixed-hardrules"]').text()).toBe('硬规则正文')
+    expect(cos.text().split('共同提示词正文').length - 1).toBe(1)
+    expect(cos.text()).not.toContain('平台介绍、协作流程')
+
+    const legacy = await mountSettings('cos', {
+      promptDefaults: {
+        platformIntro: '旧平台介绍',
+        collaborationWorkflow: '旧协作流程',
+        hardRules: '旧硬规则',
+      },
+    })
+    const legacyCos = legacy.wrapper.get('[data-testid="settings-section-cos"]')
+    expect(legacyCos.get('[data-testid="cos-fixed-common"]').text()).toBe('旧平台介绍')
+    expect(legacyCos.find('[data-testid="cos-fixed-role"]').exists()).toBe(false)
+    expect(legacyCos.text().split('旧平台介绍').length - 1).toBe(1)
+    expect(legacyCos.text()).not.toContain('旧协作流程')
+  })
+
   it('shows — plus an honest note when workspace is not reported', async () => {
     const { wrapper } = await mountSettings('cos')
     const cos = wrapper.get('[data-testid="settings-section-cos"]')
     expect(cos.get('[data-testid="cos-workspace"]').text()).toBe('—')
     expect(cos.get('[data-testid="cos-workspace-note"]').text()).toContain('没有返回 workspace')
     expect(cos.get('[data-testid="cos-knowledge"]').text()).toBe('knowledge/agents/cos-1/')
+  })
+})
+
+describe('CoS 默认 5 个 skill', () => {
+  it('exposes the five backend-matching default skill ids and names', () => {
+    expect(DEFAULT_COS_SKILLS.map((skill) => skill.id)).toEqual([
+      'chat-requirements',
+      'kickoff-project',
+      'talk-to-leaders',
+      'review-frame',
+      'show-boss-page',
+    ])
+    expect(DEFAULT_COS_SKILLS.map((skill) => skill.name)).toEqual([
+      '聊需求',
+      '立项开工',
+      '和 Leader 沟通',
+      '看 Frame 和验收',
+      '带 Boss 看页面',
+    ])
+    expect([...DEFAULT_COS_SKILL_IDS]).toEqual(DEFAULT_COS_SKILLS.map((skill) => skill.id))
+  })
+
+  it('CoSSection warns when any one of the five default skills is not enabled', async () => {
+    const { wrapper } = await mountSettings('cos', {
+      skills: COS_SKILLS.map((skill) => (skill.id === 'review-frame' ? { ...skill, enabled: false } : skill)),
+    })
+    const cos = wrapper.get('[data-testid="settings-section-cos"]')
+    const warning = cos.get('[data-testid="cos-default-skill-warning"]')
+    for (const skill of DEFAULT_COS_SKILLS) {
+      expect(warning.text()).toContain(skill.name)
+      expect(warning.text()).toContain(skill.id)
+    }
+    expect(warning.text()).toContain('5 个 CoS 默认 skill')
+    expect(warning.text()).toContain('下一轮不再注入')
+    expect(warning.text()).not.toContain('下次启动')
+  })
+
+  async function mountCreateDialog(
+    skillsFixture: Skill[] = COS_SKILLS,
+    promptDefaults: MetaInfo['promptDefaults'] = PROMPT_DEFAULTS,
+  ) {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    mocks.getMeta.mockResolvedValue(metaFixture(promptDefaults))
+    mocks.listAgents.mockResolvedValue([])
+    mocks.listSkills.mockResolvedValue(skillsFixture)
+    mocks.getCoS.mockResolvedValue(cosFixture())
+    mocks.createCoS.mockResolvedValue({ agent: cosFixture().agent, token: 'tok', roomId: 'room-boss' })
+    mocks.startAgent.mockResolvedValue(cosFixture().agent)
+    const wrapper = mount(CoSCreateDialog, {
+      props: { onClose: vi.fn(), onNavigate: vi.fn() },
+      global: { plugins: [pinia] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    return wrapper
+  }
+
+  it('CoSCreateDialog selects and submits all five enabled default skills', async () => {
+    const wrapper = await mountCreateDialog()
+    for (const id of DEFAULT_COS_SKILL_IDS) {
+      expect((wrapper.get(`[data-testid="cos-create-skill-${id}"]`).element as HTMLInputElement).checked).toBe(true)
+    }
+    expect(wrapper.find('[data-testid="cos-create-default-skill-warning"]').exists()).toBe(false)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.createCoS).toHaveBeenCalledTimes(1)
+    expect(mocks.createCoS.mock.calls[0][0].skills).toEqual([...DEFAULT_COS_SKILL_IDS])
+    wrapper.unmount()
+  })
+
+  it('CoSCreateDialog shows common + CoS role prompts once and warns on missing/disabled default skills', async () => {
+    const ok = await mountCreateDialog()
+    expect(ok.get('[data-testid="cos-create-fixed-common"]').text()).toBe('共同提示词正文')
+    expect(ok.get('[data-testid="cos-create-fixed-role"]').text()).toBe('CoS 角色提示词正文')
+    expect(ok.get('[data-testid="cos-create-fixed-hardrules"]').text()).toBe('硬规则正文')
+    expect(ok.text().split('共同提示词正文').length - 1).toBe(1)
+    ok.unmount()
+
+    const legacy = await mountCreateDialog(COS_SKILLS, {
+      platformIntro: '旧平台介绍',
+      collaborationWorkflow: '旧协作流程',
+      hardRules: '旧硬规则',
+    })
+    expect(legacy.get('[data-testid="cos-create-fixed-common"]').text()).toBe('旧平台介绍')
+    expect(legacy.find('[data-testid="cos-create-fixed-role"]').exists()).toBe(false)
+    expect(legacy.text().split('旧平台介绍').length - 1).toBe(1)
+    legacy.unmount()
+  })
+
+  it('CoSCreateDialog warns on missing/disabled default skills and only preselects enabled ones', async () => {
+    const skillsFixture = COS_SKILLS.filter((skill) => skill.id !== 'kickoff-project').map((skill) =>
+      skill.id === 'show-boss-page' ? { ...skill, enabled: false } : skill,
+    )
+    const wrapper = await mountCreateDialog(skillsFixture)
+    const warning = wrapper.get('[data-testid="cos-create-default-skill-warning"]')
+    for (const skill of DEFAULT_COS_SKILLS) {
+      expect(warning.text()).toContain(skill.name)
+      expect(warning.text()).toContain(skill.id)
+    }
+    expect(warning.text()).toContain('5 个 CoS 默认 skill')
+
+    expect((wrapper.get('[data-testid="cos-create-skill-chat-requirements"]').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.find('[data-testid="cos-create-skill-kickoff-project"]').exists()).toBe(false)
+    expect((wrapper.get('[data-testid="cos-create-skill-show-boss-page"]').element as HTMLInputElement).checked).toBe(false)
+    expect((wrapper.get('[data-testid="cos-create-skill-show-boss-page"]').element as HTMLInputElement).disabled).toBe(true)
+    expect((wrapper.get('[data-testid="cos-create-skill-review-frame"]').element as HTMLInputElement).checked).toBe(true)
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.createCoS).toHaveBeenCalledTimes(1)
+    expect(mocks.createCoS.mock.calls[0][0].skills).toEqual([
+      'chat-requirements',
+      'talk-to-leaders',
+      'review-frame',
+    ])
+    wrapper.unmount()
   })
 })
 

@@ -57,15 +57,20 @@ test('M7-05 Settings → CoS reads and saves real config, restart/reset, no dele
   const fixedLayers = section.getByTestId('cos-fixed-layers');
   await expect(fixedLayers).toBeVisible();
   await fixedLayers.locator('summary').click();
-  await expect(section.getByTestId('cos-fixed-platform')).toHaveText(pd.platformIntro);
-  await expect(section.getByTestId('cos-fixed-workflow')).toHaveText(pd.collaborationWorkflow);
+  await expect(section.getByTestId('cos-fixed-common')).toHaveText(pd.commonPrompt);
+  await expect(section.getByTestId('cos-fixed-role')).toHaveText(pd.cosPrompt);
   await expect(section.getByTestId('cos-fixed-hardrules')).toHaveText(pd.hardRules);
   await expect(fixedLayers.locator('textarea, input, select, [contenteditable="true"]')).toHaveCount(0);
 
-  // M9 skills: managing-up is the CoS default; retired ids are gone.
-  await expect(section.getByTestId('cos-skill-managing-up')).toBeChecked({ timeout: 15_000 });
+  // prompt-v10 skills: the 5 CoS skills are checked by default; retired ids
+  // are gone and a Leader-only skill is not part of the CoS defaults.
+  await expect(section.getByTestId('cos-skill-chat-requirements')).toBeChecked({ timeout: 15_000 });
+  await expect(section.getByTestId('cos-skill-kickoff-project')).toBeChecked();
+  await expect(section.getByTestId('cos-skill-talk-to-leaders')).toBeChecked();
+  await expect(section.getByTestId('cos-skill-review-frame')).toBeChecked();
+  await expect(section.getByTestId('cos-skill-show-boss-page')).toBeChecked();
   await expect(section.getByTestId('cos-skill-cos-duty')).toHaveCount(0);
-  await expect(section.getByTestId('cos-skill-platform-model')).not.toBeChecked();
+  await expect(section.getByTestId('cos-skill-write-frame')).not.toBeChecked();
   await expect(section.getByTestId('cos-default-skill-warning')).toHaveCount(0);
   for (const skillId of sec.skills || []) {
     const box = section.getByTestId(`cos-skill-${skillId}`);
@@ -100,18 +105,18 @@ test('M7-05 Settings → CoS reads and saves real config, restart/reset, no dele
   const promptValue = `E2E CoS 专属 prompt ${uid('p')}`;
   await section.getByTestId('cos-model').fill(modelValue);
   await section.getByTestId('cos-prompt').fill(promptValue);
-  await section.getByTestId('cos-skill-platform-model').check();
+  await section.getByTestId('cos-skill-write-frame').check();
   await expect(section.getByTestId('cos-dirty')).toBeVisible({ timeout: 10_000 });
   await section.getByTestId('cos-save').click();
   await expect(section.getByTestId('cos-feedback')).toContainText('已保存', { timeout: 20_000 });
   const saved = await waitUntilApi(async () => {
     const info = await getCoSApi(hub);
-    return info.agent.model === modelValue && info.prompt === promptValue && info.skills.includes('platform-model')
+    return info.agent.model === modelValue && info.prompt === promptValue && info.skills.includes('write-frame')
       ? info
       : null;
   }, { timeout: 15_000, message: 'cos model/prompt/skills saved' });
-  expect(saved.skills).toContain('managing-up');
-  expect(saved.skills).toContain('platform-model');
+  expect(saved.skills).toContain('chat-requirements');
+  expect(saved.skills).toContain('write-frame');
   await expect(section.getByTestId('cos-save-error')).toHaveCount(0);
 
   // Runtime save: switch fake → codex, verify persisted, then switch back to fake.
@@ -154,7 +159,7 @@ test('M7-05 Settings → CoS reads and saves real config, restart/reset, no dele
   // A session reset only clears conversation context: saved config survives.
   expect(reset.agent.model).toBe(modelValue);
   expect(reset.prompt).toBe(promptValue);
-  expect(reset.skills).toEqual(expect.arrayContaining(['managing-up', 'platform-model']));
+  expect(reset.skills).toEqual(expect.arrayContaining(['chat-requirements', 'write-frame']));
 
   // M9 恢复默认人格: restores the meta default CoS persona and saves it.
   await expect(restoreDefaultBtn).toBeEnabled();
@@ -167,7 +172,7 @@ test('M7-05 Settings → CoS reads and saves real config, restart/reset, no dele
     const info = await getCoSApi(hub);
     return info.prompt === pd.defaultCoSPersona ? info : null;
   }, { timeout: 15_000, message: 'cos persona restored to meta default' });
-  expect(restored.skills).toEqual(expect.arrayContaining(['managing-up', 'platform-model']));
+  expect(restored.skills).toEqual(expect.arrayContaining(['chat-requirements', 'write-frame']));
   await expect(section.getByTestId('cos-save-error')).toHaveCount(0);
 
   // Stop → status stopped and start button appears; start → running again.
@@ -271,7 +276,13 @@ test('M7-05 legacy instance without CoS gets the one-time create entry and compl
         : null;
     }, { timeout: 15_000, message: 'cos created + started' });
     expect(created.agent.runtime).toBe('fake');
-    expect(created.skills).toEqual(['managing-up']);
+    expect(created.skills).toEqual([
+      'chat-requirements',
+      'kickoff-project',
+      'review-frame',
+      'show-boss-page',
+      'talk-to-leaders',
+    ]);
     const after = await apiFetch(hub, '/api/v1/meta');
     expect(after.body.data.onboardingCompleted).toBe(true);
     expect(after.body.data.needsCoS).not.toBe(true);

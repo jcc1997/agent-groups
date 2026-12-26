@@ -159,6 +159,12 @@ type App struct {
 	deliveryCancelMu  sync.Mutex
 	deliveryCancelled map[string]bool
 
+	// 8-T3 in-memory delivered instruction/skill version per agent (digest).
+	// Empty/absent = unknown (fresh Hub process or restart → at most one safe
+	// refresh resend on the next real delivery).
+	instructionVersionMu sync.Mutex
+	instructionVersions  map[string]string
+
 	nodeConnsMu sync.RWMutex
 	nodeConns   map[string]NodeConnection
 
@@ -503,8 +509,14 @@ func (a *App) Meta(ctx context.Context) (shared.MetaOutput, error) {
 			CredentialsAvailable: localDSH.CredentialsAvailable,
 		},
 		PromptDefaults: &shared.PromptDefaults{
-			PlatformIntro:           agents.PlatformIntro(),
-			CollaborationWorkflow:   agents.CollaborationWorkflow(),
+			CommonPrompt: agents.CommonPrompt(),
+			CoSPrompt:    agents.CoSPrompt(),
+			LeaderPrompt: agents.LeaderPrompt(),
+			NiumaPrompt:  agents.NiumaPrompt(),
+			// Legacy API aliases: old clients read these two fields for the
+			// fixed product text, now merged into CommonPrompt (prompt-v10).
+			PlatformIntro:           agents.CommonPrompt(),
+			CollaborationWorkflow:   agents.CommonPrompt(),
 			HardRules:               agents.HardRules(),
 			DefaultCoSPersona:       agents.DefaultCoSPersona(),
 			DefaultNiumaPersona:     agents.DefaultNiumaPersona(),

@@ -395,6 +395,9 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	skillsJSON, _ := json.Marshal(skillIDs)
 	skillMode := effectiveSkillMode(eff, agent)
 	finalPrompt := agents.FinalInstructionsFor(eff, skillMode)
+	// 8-T3: digest of the effective instructions/skills injected by this
+	// Spawn, seeded as delivered after a successful Start.
+	instructionDigest := instructionRefreshOf(eff).Digest
 	gitName, gitEmail := agentGitIdentity(agent)
 	env := map[string]string{
 		"GIT_AUTHOR_NAME":        gitName,
@@ -408,9 +411,11 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		"AG_AGENT_ROLE_TEMPLATE": eff.RoleTemplate,
 		"AG_AGENT_PROJECT_ID":    eff.DefaultProjectID,
 		"AG_AGENT_SYSTEM_PROMPT": finalPrompt,
-		"AG_AGENT_GUIDANCE":      agents.CollaborationWorkflow(),
-		"AG_AGENT_SKILLS":        string(skillsJSON),
-		"AG_AGENT_LANGUAGE":      eff.Language,
+		// Legacy fixed-guidance env (transition fallback): the shared common
+		// prompt; role/persona/skills are in the final SystemPrompt above.
+		"AG_AGENT_GUIDANCE": agents.CommonPrompt(),
+		"AG_AGENT_SKILLS":   string(skillsJSON),
+		"AG_AGENT_LANGUAGE": eff.Language,
 	}
 	if agent.Role == shared.RoleNiuma {
 		env["AG_AGENT_LEADER_ID"] = agent.LeaderID
@@ -438,15 +443,16 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		WorktreePath: "",
 		Branch:       "",
 		// B1 identity/team + resolved prompt (runtime injects; A+B contract).
-		Role:         agent.Role,
-		LeaderID:     agent.LeaderID,
-		RoleTemplate: eff.RoleTemplate,
-		ProjectID:    eff.DefaultProjectID,
-		MaxNiuma:     maxNiumaOrZero(agent.Role, eff.MaxNiuma),
-		SystemPrompt: finalPrompt,
-		Skills:       skills,
-		SkillMode:    string(skillMode),
-		Guidance:     agents.CollaborationWorkflow(),
+		Role:              agent.Role,
+		LeaderID:          agent.LeaderID,
+		RoleTemplate:      eff.RoleTemplate,
+		ProjectID:         eff.DefaultProjectID,
+		MaxNiuma:          maxNiumaOrZero(agent.Role, eff.MaxNiuma),
+		SystemPrompt:      finalPrompt,
+		Skills:            skills,
+		SkillMode:         string(skillMode),
+		Guidance:          agents.CommonPrompt(),
+		InstructionDigest: instructionDigest,
 	}
 	return spec, nil
 }

@@ -53,7 +53,7 @@ func TestEffectiveConfigRoleLayersCoSAndLeader(t *testing.T) {
 			t.Fatalf("cos persona = %q source=%q", eff.Prompt, eff.PersonaSource)
 		}
 		text := agents.FinalInstructionsFor(eff, agents.SkillModeNative)
-		if !strings.Contains(text, "COS-PERSONA") || !strings.Contains(text, agents.CollaborationWorkflow()) || !strings.HasSuffix(text, agents.HardRules()) {
+		if !strings.Contains(text, "COS-PERSONA") || !strings.Contains(text, agents.CommonPrompt()) || !strings.HasSuffix(text, agents.HardRules()) {
 			t.Fatalf("cos prompt missing persona/fixed layers:\n%s", text)
 		}
 		spec, specErr := e.app.buildAgentSpec(ctx, ag)
@@ -63,7 +63,7 @@ func TestEffectiveConfigRoleLayersCoSAndLeader(t *testing.T) {
 		if spec.Role != shared.RoleCoS || spec.SystemPrompt != text {
 			t.Fatalf("cos spec role=%q or SystemPrompt differs from FinalInstructionsFor", spec.Role)
 		}
-		if spec.Env["AG_AGENT_GUIDANCE"] != agents.CollaborationWorkflow() {
+		if spec.Env["AG_AGENT_GUIDANCE"] != agents.CommonPrompt() {
 			t.Fatalf("cos AG_AGENT_GUIDANCE is not the fixed collaboration workflow")
 		}
 		for _, legacy := range []string{"LEGACY-COS-ROLE", "LEGACY-LEADER-ROLE", "LEGACY-NIUMA-ROLE"} {
@@ -89,14 +89,14 @@ func TestEffectiveConfigRoleLayersCoSAndLeader(t *testing.T) {
 			t.Fatalf("leader eff role/prompt/source = %q/%q/%q", eff.Role, eff.Prompt, eff.PersonaSource)
 		}
 		text := agents.FinalInstructionsFor(eff, agents.SkillModeNative)
-		if !strings.Contains(text, "LEADER-PERSONA") || !strings.Contains(text, agents.CollaborationWorkflow()) || !strings.HasSuffix(text, agents.HardRules()) {
+		if !strings.Contains(text, "LEADER-PERSONA") || !strings.Contains(text, agents.CommonPrompt()) || !strings.HasSuffix(text, agents.HardRules()) {
 			t.Fatalf("leader prompt missing persona/fixed layers:\n%s", text)
 		}
 		spec, specErr := e.app.buildAgentSpec(ctx, ag)
 		if specErr != nil {
 			t.Fatalf("buildAgentSpec(leader): %v", specErr)
 		}
-		if spec.SystemPrompt != text || spec.Env["AG_AGENT_GUIDANCE"] != agents.CollaborationWorkflow() {
+		if spec.SystemPrompt != text || spec.Env["AG_AGENT_GUIDANCE"] != agents.CommonPrompt() {
 			t.Fatalf("leader spec prompt/guidance mismatch")
 		}
 		for _, legacy := range []string{"LEGACY-COS-ROLE", "LEGACY-LEADER-ROLE", "LEGACY-NIUMA-ROLE"} {
@@ -149,10 +149,10 @@ func TestEffectiveConfigNiumaDefaultPersona(t *testing.T) {
 	if strings.Contains(spec.SystemPrompt, "LEADER-PERSONA") || strings.Contains(spec.SystemPrompt, agents.DefaultLeaderPersona()) {
 		t.Fatalf("niuma SystemPrompt leaked leader persona:\n%s", spec.SystemPrompt)
 	}
-	if !strings.Contains(spec.SystemPrompt, agents.DefaultNiumaPersona()) || !strings.Contains(spec.SystemPrompt, agents.CollaborationWorkflow()) {
+	if !strings.Contains(spec.SystemPrompt, agents.DefaultNiumaPersona()) || !strings.Contains(spec.SystemPrompt, agents.CommonPrompt()) {
 		t.Fatalf("niuma SystemPrompt missing default persona/workflow:\n%s", spec.SystemPrompt)
 	}
-	if spec.Env["AG_AGENT_GUIDANCE"] != agents.CollaborationWorkflow() {
+	if spec.Env["AG_AGENT_GUIDANCE"] != agents.CommonPrompt() {
 		t.Fatalf("niuma AG_AGENT_GUIDANCE mismatch")
 	}
 

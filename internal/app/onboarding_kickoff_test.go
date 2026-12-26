@@ -36,7 +36,7 @@ func TestKickoffOnboardingOnceNoFakeBossMessageAndRestartMarker(t *testing.T) {
 		t.Fatalf("complete onboarding = %+v err=%v", cfg.Onboarding, err)
 	}
 	sends := env.waitSends(cosID, 1)
-	if len(sends) != 1 || sends[0].text != onboardingKickoffText {
+	if len(sends) != 1 || stripInstructionRefresh(sends[0].text) != onboardingKickoffText {
 		t.Fatalf("kickoff sends = %+v, want exactly %q", sends, onboardingKickoffText)
 	}
 	for _, needle := range []string{"首次设置", "先开口", "Boss", "想做什么"} {
@@ -112,7 +112,7 @@ func TestKickoffOnboardingConcurrentSingleSend(t *testing.T) {
 	_ = env.waitSends(cosID, 1)
 	time.Sleep(100 * time.Millisecond)
 	sends := env.rt.sendsFor(cosID)
-	if len(sends) != 1 || sends[0].text != onboardingKickoffText {
+	if len(sends) != 1 || stripInstructionRefresh(sends[0].text) != onboardingKickoffText {
 		t.Fatalf("concurrent kickoff sends = %+v, want one", sends)
 	}
 	var count int
@@ -155,7 +155,7 @@ func t7AssertKickoffRow(t *testing.T, env *appEnv, cosID, wantStatus string) sha
 		t.Fatalf("kickoff row has no noticeSnapshot: %+v", row)
 	}
 	snap, ok := parseNoticeSnapshot(row.NoticeSnapshot)
-	if !ok || snap.Text != onboardingKickoffText {
+	if !ok || stripInstructionRefresh(snap.Text) != onboardingKickoffText {
 		t.Fatalf("kickoff snapshot = %+v ok=%v, want text %q", snap, ok, onboardingKickoffText)
 	}
 	return row
@@ -180,7 +180,7 @@ func TestKickoffOnboardingFailureDoesNotBlockSettingsOrRepeat(t *testing.T) {
 			t.Fatalf("settings save blocked on delivery for %v", elapsed)
 		}
 		calls := t7WaitSendCalls(t, env, cosID, 1)
-		if len(calls) != 1 || calls[0].text != onboardingKickoffText {
+		if len(calls) != 1 || stripInstructionRefresh(calls[0].text) != onboardingKickoffText {
 			t.Fatalf("kickoff send calls = %+v, want one attempt", calls)
 		}
 		row := t7AssertKickoffRow(t, env, cosID, shared.DeliveryPending)
@@ -223,7 +223,7 @@ func TestKickoffOnboardingFailureDoesNotBlockSettingsOrRepeat(t *testing.T) {
 			t.Fatalf("kickoff send attempts after replay = %d, want 2 (fail+success)", len(calls))
 		}
 		sends := env.rt.sendsFor(cosID)
-		if len(sends) != 1 || sends[0].text != onboardingKickoffText {
+		if len(sends) != 1 || stripInstructionRefresh(sends[0].text) != onboardingKickoffText {
 			t.Fatalf("kickoff successful sends = %+v, want exactly one", sends)
 		}
 		var count int
@@ -270,7 +270,7 @@ func TestKickoffOnboardingFailureDoesNotBlockSettingsOrRepeat(t *testing.T) {
 		env.rt.setSendErr(nil)
 		waitUntil(t, "auto-drain kickoff success", func() bool {
 			sends := env.rt.sendsFor(cosID)
-			return len(sends) == 1 && sends[0].text == onboardingKickoffText
+			return len(sends) == 1 && stripInstructionRefresh(sends[0].text) == onboardingKickoffText
 		})
 		waitUntil(t, "kickoff row applied after auto-drain", func() bool {
 			got, found, err := env.store.GetDelivery(ctx, row.ID)

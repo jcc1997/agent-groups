@@ -53,8 +53,8 @@ func TestSkillRepositoryOwnershipAndAudit(t *testing.T) {
 	if gotSkill["body"] != "# 团队编码风格\n\n- 小步提交\n" || gotSkill["createdByKind"] != "leader" {
 		t.Fatalf("skill_get = %v", gotSkill)
 	}
-	seeded, toolErr := env.callToolFull(leader1, "skill_get", map[string]any{"id": "platform-model"})
-	if toolErr != nil || seeded.(map[string]any)["skill"].(map[string]any)["name"] != "平台模型" {
+	seeded, toolErr := env.callToolFull(leader1, "skill_get", map[string]any{"id": "chat-requirements"})
+	if toolErr != nil || seeded.(map[string]any)["skill"].(map[string]any)["name"] != "聊需求" {
 		t.Fatalf("skill_get seeded = %v err=%v", seeded, toolErr)
 	}
 	if _, toolErr := env.callTool(leader1, "skill_get", map[string]any{"id": "missing-skill"}); toolErr == nil || toolErr.Code != shared.CodeNotFound {
@@ -69,10 +69,10 @@ func TestSkillRepositoryOwnershipAndAudit(t *testing.T) {
 	if got, gerr := env.app.GetSkillRepo(ctx, "team-coding-style"); gerr != nil || got.Description != "由其他 leader 更新" || got.CreatedBy != leader1 || got.CreatedByKind != "leader" {
 		t.Fatalf("leader2 update of leader-created skill = %+v err=%v", got, gerr)
 	}
-	if _, toolErr := env.callTool(leader2, "skill_update", map[string]any{"id": "platform-model", "name": "x"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+	if _, toolErr := env.callTool(leader2, "skill_update", map[string]any{"id": "chat-requirements", "name": "x"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
 		t.Fatalf("leader update platform-fixed skill: want TOOL_FORBIDDEN, got %v", toolErr)
 	}
-	if _, toolErr := env.callTool(leader2, "skill_delete", map[string]any{"id": "platform-model"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+	if _, toolErr := env.callTool(leader2, "skill_delete", map[string]any{"id": "chat-requirements"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
 		t.Fatalf("leader delete platform-fixed skill: want TOOL_FORBIDDEN, got %v", toolErr)
 	}
 	if _, toolErr := env.callTool(niumaID, "skill_list", map[string]any{}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
@@ -81,7 +81,7 @@ func TestSkillRepositoryOwnershipAndAudit(t *testing.T) {
 	if _, toolErr := env.callTool(niumaID, "skill_create", map[string]any{"slug": "n", "name": "n", "body": "b"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
 		t.Fatalf("niuma skill_create: want TOOL_FORBIDDEN, got %v", toolErr)
 	}
-	if _, toolErr := env.callTool(niumaID, "skill_get", map[string]any{"id": "platform-model"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+	if _, toolErr := env.callTool(niumaID, "skill_get", map[string]any{"id": "chat-requirements"}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
 		t.Fatalf("niuma skill_get: want TOOL_FORBIDDEN, got %v", toolErr)
 	}
 
@@ -165,7 +165,7 @@ func TestLeaderSkillDefaultsNoInheritanceAndSkipsMissing(t *testing.T) {
 		t.Fatalf("decode leader config: %v", err)
 	}
 	sort.Strings(cfg.Skills)
-	wantDefaults := []string{"managing-up", "platform-model", "project-playbook", "task-execution", "task-framing", "team-delivery"}
+	wantDefaults := []string{"write-frame", "advance-issue", "lead-niuma"}
 	sort.Strings(wantDefaults)
 	if strings.Join(cfg.Skills, ",") != strings.Join(wantDefaults, ",") {
 		t.Fatalf("leader default skills = %v, want %v", cfg.Skills, wantDefaults)
@@ -196,15 +196,15 @@ func TestLeaderSkillDefaultsNoInheritanceAndSkipsMissing(t *testing.T) {
 	}
 
 	// Explicit selection replaces defaults; niuma inherits none of them.
-	if _, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"runtime":"fake","skills":["team-delivery"]}`)); err != nil {
+	if _, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"runtime":"fake","skills":["lead-niuma"]}`)); err != nil {
 		t.Fatalf("patch leader skills: %v", err)
 	}
-	niumaID, _, _ := env.spawnWorker(leader1, map[string]any{"name": "开发", "skills": []string{"task-execution"}})
+	niumaID, _, _ := env.spawnWorker(leader1, map[string]any{"name": "开发", "skills": []string{"do-task"}})
 	if _, err := env.app.StartAgent(ctx, leader1); err != nil {
 		t.Fatalf("start leader: %v", err)
 	}
 	// Prompt injection renders the repo name (Chinese title) as the heading.
-	if _, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"skills":["platform-model","review-practice"]}`)); err != nil {
+	if _, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"skills":["chat-requirements","advance-issue"]}`)); err != nil {
 		t.Fatalf("patch leader skills for prompt: %v", err)
 	}
 	if _, err := env.app.StopAgent(ctx, leader1); err != nil {
@@ -215,13 +215,13 @@ func TestLeaderSkillDefaultsNoInheritanceAndSkipsMissing(t *testing.T) {
 	}
 	leaderSpec := env.rt.spawns[leader1]
 	promptText := leaderSpec.SystemPrompt
-	for _, want := range []string{"### 平台模型", "### 评审实践"} {
+	for _, want := range []string{"### 聊需求", "### 推进 issue"} {
 		if !strings.Contains(promptText, want) {
 			t.Fatalf("agent SystemPrompt missing %q:\n%s", want, promptText)
 		}
 	}
 	niumaSpec := env.rt.spawns[niumaID]
-	if len(niumaSpec.Skills) != 1 || niumaSpec.Skills[0].ID != "task-execution" || niumaSpec.Skills[0].Content == "" {
+	if len(niumaSpec.Skills) != 1 || niumaSpec.Skills[0].ID != "do-task" || niumaSpec.Skills[0].Content == "" {
 		t.Fatalf("niuma spec skills = %+v (must not inherit leader)", niumaSpec.Skills)
 	}
 
@@ -254,7 +254,7 @@ func TestLeaderSkillDefaultsNoInheritanceAndSkipsMissing(t *testing.T) {
 	}
 
 	// Deleting a referenced skill is allowed; resolution skips the stale id.
-	if err := env.app.DeleteRepoSkill(ctx, "boss", "boss", "team-delivery"); err != nil {
+	if err := env.app.DeleteRepoSkill(ctx, "boss", "boss", "lead-niuma"); err != nil {
 		t.Fatalf("delete referenced skill: %v", err)
 	}
 	detail, err = env.app.GetAgentDetail(ctx, leader1)
@@ -263,48 +263,56 @@ func TestLeaderSkillDefaultsNoInheritanceAndSkipsMissing(t *testing.T) {
 	}
 	got := appSkillIDs(t, detail.EffectiveConfig)
 	sort.Strings(got)
-	if strings.Join(got, ",") != "platform-model,review-practice" {
-		t.Fatalf("deleted skill resolution = %v, want remaining platform-model/review-practice", got)
+	if strings.Join(got, ",") != "advance-issue,chat-requirements" {
+		t.Fatalf("deleted skill resolution = %v, want remaining advance-issue/chat-requirements", got)
 	}
 }
 
 func boolPtrTest(v bool) *bool { return &v }
 
-func TestNiumaSkillsHotReloadKeepsSession(t *testing.T) {
+func TestNiumaSkillsConfigPatchNoHotReloadKeepsSession(t *testing.T) {
 	env := newAppEnv(t)
 	leader1, _, _ := env.createLeader("leader-1")
 	ctx := context.Background()
-	niumaID, _, _ := env.spawnWorker(leader1, map[string]any{"name": "开发", "skills": []string{"task-execution"}})
-	if got := env.rt.spawnCountFor(niumaID); got != 1 {
-		t.Fatalf("initial spawn count = %d", got)
-	}
-	// Simulate an existing runtime session that the reload must preserve.
+	niumaID, _, _ := env.spawnWorker(leader1, map[string]any{"name": "开发", "skills": []string{"do-task"}})
+	baseSpawns := env.rt.spawnCountFor(niumaID)
+	baseStops := env.rt.stopsFor(niumaID)
+	oldSpec := env.rt.spawns[niumaID]
+	// Simulate an existing runtime session/status that the config patch must
+	// preserve without restarting.
 	if err := env.store.UpdateAgentStatus(ctx, niumaID, shared.AgentIdle, "sess-hot", nowString()); err != nil {
 		t.Fatalf("set session: %v", err)
 	}
 
 	updated, toolErr := env.callTool(leader1, "worker_config", map[string]any{
-		"agentId": niumaID, "skills": []string{"review-practice"},
+		"agentId": niumaID, "skills": []string{"advance-issue"},
 	})
 	if toolErr != nil {
 		t.Fatalf("worker_config skills: %v", toolErr)
 	}
 	result := updated.(map[string]any)
-	if result["hotReloaded"] != true {
-		t.Fatalf("worker_config hotReloaded = %v (want true); warning=%v", result["hotReloaded"], result["warning"])
+	if result["hotReloaded"] == true {
+		t.Fatalf("worker_config hotReloaded = true; no Stop→Start should run")
 	}
-	if got := env.rt.spawnCountFor(niumaID); got != 2 {
-		t.Fatalf("spawn count after hot reload = %d, want 2 (stop+start)", got)
+	if got := env.rt.spawnCountFor(niumaID); got != baseSpawns {
+		t.Fatalf("spawn count after config patch = %d, want %d (no hot reload)", got, baseSpawns)
+	}
+	if got := env.rt.stopsFor(niumaID); got != baseStops {
+		t.Fatalf("runtime stops after config patch = %d, want %d", got, baseStops)
 	}
 	spec := env.rt.spawns[niumaID]
-	if len(spec.Skills) != 1 || spec.Skills[0].ID != "review-practice" || spec.Skills[0].Content == "" {
-		t.Fatalf("hot-reloaded spec skills = %+v", spec.Skills)
-	}
-	if spec.SessionID != "sess-hot" {
-		t.Fatalf("hot reload lost session: %q", spec.SessionID)
+	if spec.SkillMode != oldSpec.SkillMode || len(spec.Skills) != len(oldSpec.Skills) ||
+		spec.Skills[0].ID != "do-task" || spec.Skills[0].Content != oldSpec.Skills[0].Content {
+		t.Fatalf("running spec skills changed without restart: %+v", spec.Skills)
 	}
 	if got := env.agent(niumaID).Status; got != shared.AgentIdle {
-		t.Fatalf("niuma status after hot reload = %v", got)
+		t.Fatalf("niuma status after config patch = %v", got)
+	}
+	if got := env.agent(niumaID).SessionID; got != "sess-hot" {
+		t.Fatalf("config patch changed session: %q", got)
+	}
+	if effSk, ok := effectiveSkillForTest(t, env, niumaID, "advance-issue"); !ok || effSk.Content == "" {
+		t.Fatalf("effective niuma skill after config patch = %+v ok=%v", effSk, ok)
 	}
 
 	// Disabled selection via worker_config is rejected and does not reload.
@@ -316,12 +324,12 @@ func TestNiumaSkillsHotReloadKeepsSession(t *testing.T) {
 	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
 		t.Fatalf("disabled worker skill: want BAD_ARG, got %v", toolErr)
 	}
-	if got := env.rt.spawnCountFor(niumaID); got != 2 {
-		t.Fatalf("rejected config must not reload (spawns=%d)", got)
+	if got := env.rt.spawnCountFor(niumaID); got != baseSpawns {
+		t.Fatalf("rejected config reloaded niuma (spawns=%d)", got)
 	}
 
-	// Leaders are not hot reloaded (next start only), even though the API accepts skills.
-	detail, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"skills":["task-framing"]}`))
+	// Leaders accept skills config without any hot reload either.
+	detail, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"skills":["write-frame"]}`))
 	if err != nil {
 		t.Fatalf("leader skills patch: %v", err)
 	}
@@ -652,7 +660,7 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 
 	// ----- read: leader + cos can read everything enabled -----
 	list := skillIDsFromList(t, env, secID, map[string]any{})
-	for _, want := range []string{"platform-model", "leader-style", "leader-other", "sec-style", "boss-created", "other-sec-created"} {
+	for _, want := range []string{"chat-requirements", "leader-style", "leader-other", "sec-style", "boss-created", "other-sec-created"} {
 		if _, ok := list[want]; !ok {
 			t.Fatalf("cos enabled skill_list missing %q: %v", want, list)
 		}
@@ -664,12 +672,12 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 		t.Fatalf("disabled skill missing from cos includeDisabled list")
 	}
 	listLeader := skillIDsFromList(t, env, leader2, map[string]any{})
-	for _, want := range []string{"platform-model", "leader-style", "sec-style", "boss-created"} {
+	for _, want := range []string{"chat-requirements", "leader-style", "sec-style", "boss-created"} {
 		if _, ok := listLeader[want]; !ok {
 			t.Fatalf("leader enabled skill_list missing %q: %v", want, listLeader)
 		}
 	}
-	for _, id := range []string{"platform-model", "leader-style", "leader-other", "sec-style", "boss-created"} {
+	for _, id := range []string{"chat-requirements", "leader-style", "leader-other", "sec-style", "boss-created"} {
 		raw, toolErr := env.callToolFull(secID, "skill_get", map[string]any{"id": id})
 		if toolErr != nil {
 			t.Fatalf("cos skill_get %s: %v", id, toolErr)
@@ -681,7 +689,7 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 
 	// ----- niuma: all five skill tools stay TOOL_FORBIDDEN -----
 	wantSkillForbidden(t, env, niumaID, "skill_list", map[string]any{}, "niuma skill_list")
-	wantSkillForbidden(t, env, niumaID, "skill_get", map[string]any{"id": "platform-model"}, "niuma skill_get")
+	wantSkillForbidden(t, env, niumaID, "skill_get", map[string]any{"id": "chat-requirements"}, "niuma skill_get")
 	wantSkillForbidden(t, env, niumaID, "skill_create", map[string]any{"slug": "niuma-skill", "name": "n", "body": "b"}, "niuma skill_create")
 	wantSkillForbidden(t, env, niumaID, "skill_update", map[string]any{"id": "leader-style", "name": "hacked"}, "niuma skill_update")
 	wantSkillForbidden(t, env, niumaID, "skill_delete", map[string]any{"id": "leader-style"}, "niuma skill_delete")
@@ -802,15 +810,15 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 	}
 
 	// ----- leader: denied on platform, cos-created and boss-created -----
-	wantSkillForbidden(t, env, leader1, "skill_update", map[string]any{"id": "platform-model", "name": "hacked"}, "leader update platform-fixed skill")
-	wantSkillForbidden(t, env, leader1, "skill_delete", map[string]any{"id": "platform-model"}, "leader delete platform-fixed skill")
-	wantSkillForbidden(t, env, leader2, "skill_update", map[string]any{"id": "platform-model", "name": "hacked"}, "leader2 update platform-fixed skill")
+	wantSkillForbidden(t, env, leader1, "skill_update", map[string]any{"id": "chat-requirements", "name": "hacked"}, "leader update platform-fixed skill")
+	wantSkillForbidden(t, env, leader1, "skill_delete", map[string]any{"id": "chat-requirements"}, "leader delete platform-fixed skill")
+	wantSkillForbidden(t, env, leader2, "skill_update", map[string]any{"id": "chat-requirements", "name": "hacked"}, "leader2 update platform-fixed skill")
 	wantSkillForbidden(t, env, leader1, "skill_update", map[string]any{"id": "sec-style", "name": "hacked"}, "leader update cos-created skill")
 	wantSkillForbidden(t, env, leader1, "skill_delete", map[string]any{"id": "sec-style"}, "leader delete cos-created skill")
 	wantSkillForbidden(t, env, leader1, "skill_update", map[string]any{"id": "boss-created", "name": "hacked"}, "leader update boss-created skill")
 	wantSkillForbidden(t, env, leader1, "skill_delete", map[string]any{"id": "boss-created"}, "leader delete boss-created skill")
 	// Rejected mutations left the rows untouched.
-	if got, err := env.app.GetSkillRepo(ctx, "platform-model"); err != nil || got.CreatedByKind != "platform" || got.Name == "hacked" {
+	if got, err := env.app.GetSkillRepo(ctx, "chat-requirements"); err != nil || got.CreatedByKind != "platform" || got.Name == "hacked" {
 		t.Fatalf("platform skill changed by forbidden leader mutation: %+v err=%v", got, err)
 	}
 	if got, err := env.app.GetSkillRepo(ctx, "sec-style"); err != nil || got.Name != "CoS 自建 v2" || got.CreatedBy != secID {
@@ -921,9 +929,9 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 		t.Fatalf("cos skill.delete audit actor = %q, want %q", got, secID)
 	}
 	// platform stays fixed for the cos.
-	wantSkillForbidden(t, env, secID, "skill_update", map[string]any{"id": "platform-model", "name": "hacked"}, "cos update platform-fixed skill")
-	wantSkillForbidden(t, env, secID, "skill_delete", map[string]any{"id": "platform-model"}, "cos delete platform-fixed skill")
-	if got, err := env.app.GetSkillRepo(ctx, "platform-model"); err != nil || got.CreatedByKind != "platform" || got.Name == "hacked" {
+	wantSkillForbidden(t, env, secID, "skill_update", map[string]any{"id": "chat-requirements", "name": "hacked"}, "cos update platform-fixed skill")
+	wantSkillForbidden(t, env, secID, "skill_delete", map[string]any{"id": "chat-requirements"}, "cos delete platform-fixed skill")
+	if got, err := env.app.GetSkillRepo(ctx, "chat-requirements"); err != nil || got.CreatedByKind != "platform" || got.Name == "hacked" {
 		t.Fatalf("platform skill changed by forbidden cos mutation: %+v err=%v", got, err)
 	}
 
@@ -942,10 +950,10 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 		t.Fatalf("boss re-set defaultSelected=true: %v", err)
 	}
 	// Boss overrides all: can mutate a platform-fixed skill and delete a leader-created one.
-	if _, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "platform-model", SkillPatchInput{Description: stringPtrTest("boss 可改 platform")}); err != nil {
+	if _, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "chat-requirements", SkillPatchInput{Description: stringPtrTest("boss 可改 platform")}); err != nil {
 		t.Fatalf("boss update platform-fixed skill: %v", err)
 	}
-	if got, err := env.app.GetSkillRepo(ctx, "platform-model"); err != nil || got.Description != "boss 可改 platform" {
+	if got, err := env.app.GetSkillRepo(ctx, "chat-requirements"); err != nil || got.Description != "boss 可改 platform" {
 		t.Fatalf("boss platform update = %+v err=%v", got, err)
 	}
 	if err := env.app.DeleteRepoSkill(ctx, "boss", "boss", "leader-style-v2"); err != nil {

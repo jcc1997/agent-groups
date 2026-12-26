@@ -72,7 +72,7 @@ func driftPlatformSkill(t *testing.T, e *m7Env, id, body string) {
 func TestPlatformSkillsResyncUpdatesDriftAndAudits(t *testing.T) {
 	e := newM7Env(t)
 	secID, _ := e.seedCoS()
-	driftPlatformSkill(t, e, "managing-up", "drifted body")
+	driftPlatformSkill(t, e, "talk-to-leaders", "drifted body")
 
 	out, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{})
 	if toolErr != nil {
@@ -81,15 +81,15 @@ func TestPlatformSkillsResyncUpdatesDriftAndAudits(t *testing.T) {
 	if got := out["checked"].(float64); got != float64(len(agents.BuiltinSkills)) {
 		t.Fatalf("checked = %v, want %d", got, len(agents.BuiltinSkills))
 	}
-	if updated := resyncIDs(t, out, "updated"); len(updated) != 1 || updated[0] != "managing-up" {
-		t.Fatalf("updated = %v, want [managing-up]", updated)
+	if updated := resyncIDs(t, out, "updated"); len(updated) != 1 || updated[0] != "talk-to-leaders" {
+		t.Fatalf("updated = %v, want [talk-to-leaders]", updated)
 	}
 	if unchanged := resyncIDs(t, out, "unchanged"); len(unchanged) != len(agents.BuiltinSkills)-1 {
 		t.Fatalf("unchanged = %v, want the other %d skills", unchanged, len(agents.BuiltinSkills)-1)
 	}
 
-	_, canonical := agents.SkillContent("managing-up")
-	live, _, _ := e.store.GetSkill(e.ctx, "managing-up")
+	_, canonical := agents.SkillContent("talk-to-leaders")
+	live, _, _ := e.store.GetSkill(e.ctx, "talk-to-leaders")
 	if live.Body != canonical {
 		t.Fatalf("live body not resynced: %d bytes, want canonical %d", len(live.Body), len(canonical))
 	}
@@ -145,17 +145,17 @@ func TestPlatformSkillsResyncNoDriftWritesNothing(t *testing.T) {
 func TestPlatformSkillsResyncDryRunWritesNothing(t *testing.T) {
 	e := newM7Env(t)
 	secID, _ := e.seedCoS()
-	driftPlatformSkill(t, e, "team-delivery", "dry-run drift")
+	driftPlatformSkill(t, e, "lead-niuma", "dry-run drift")
 	auditBefore := resyncAuditCounts(t, e)
 
 	out, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{"dryRun": true})
 	if toolErr != nil {
 		t.Fatalf("dry-run resync: %v", toolErr)
 	}
-	if updated := resyncIDs(t, out, "updated"); len(updated) != 1 || updated[0] != "team-delivery" {
-		t.Fatalf("dry-run updated = %v, want [team-delivery]", updated)
+	if updated := resyncIDs(t, out, "updated"); len(updated) != 1 || updated[0] != "lead-niuma" {
+		t.Fatalf("dry-run updated = %v, want [lead-niuma]", updated)
 	}
-	live, _, _ := e.store.GetSkill(e.ctx, "team-delivery")
+	live, _, _ := e.store.GetSkill(e.ctx, "lead-niuma")
 	if live.Body != "dry-run drift" {
 		t.Fatalf("dry run wrote the body: %q", live.Body)
 	}
@@ -167,14 +167,14 @@ func TestPlatformSkillsResyncDryRunWritesNothing(t *testing.T) {
 func TestPlatformSkillsResyncPermission(t *testing.T) {
 	e := newM7Env(t)
 	leaderID, _ := e.createLeader("Resync Leader")
-	driftPlatformSkill(t, e, "platform-model", "leader must not resync")
+	driftPlatformSkill(t, e, "chat-requirements", "leader must not resync")
 	auditBefore := resyncAuditCounts(t, e)
 
 	_, toolErr := e.callTool(leaderID, "platform_skills_resync", map[string]any{})
 	if toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
 		t.Fatalf("leader resync = %v, want TOOL_FORBIDDEN", toolErr)
 	}
-	if live, _, _ := e.store.GetSkill(e.ctx, "platform-model"); live.Body != "leader must not resync" {
+	if live, _, _ := e.store.GetSkill(e.ctx, "chat-requirements"); live.Body != "leader must not resync" {
 		t.Fatalf("forbidden call changed the skill body")
 	}
 	if after := resyncAuditCounts(t, e); len(after) != len(auditBefore) {
@@ -182,21 +182,42 @@ func TestPlatformSkillsResyncPermission(t *testing.T) {
 	}
 }
 
-func TestPlatformSkillsResyncDefersRunningAgent(t *testing.T) {
+func TestPlatformSkillsResyncMarksRunningAgentForNextTurnRefresh(t *testing.T) {
 	e := newM7Env(t)
 	secID, _ := e.seedCoS()
 	leaderID, _ := e.createLeader("Busy Leader")
 	if err := e.store.UpdateAgentStatus(e.ctx, leaderID, shared.AgentRunning, "", nowString()); err != nil {
 		t.Fatalf("set running: %v", err)
 	}
-	driftPlatformSkill(t, e, "managing-up", "drift while running")
+	driftPlatformSkill(t, e, "write-frame", "drift while running")
 
 	out, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{})
 	if toolErr != nil {
 		t.Fatalf("resync: %v", toolErr)
 	}
-	if deferred := resyncIDs(t, out, "deferred"); !hasID(deferred, leaderID) {
-		t.Fatalf("deferred = %v, want running leader %s", deferred, leaderID)
+	// 8-T3: no Stop/Start/deferred-restart wait; live selected agents are
+	// listed for next-turn delivery refresh. Compatibility keys stay present.
+	if deferred := resyncIDs(t, out, "deferred"); len(deferred) != 0 {
+		t.Fatalf("deferred = %v, want [] (no restart wait)", deferred)
+	}
+	refresh := resyncIDs(t, out, "nextTurnRefresh")
+	if !hasID(refresh, leaderID) {
+		t.Fatalf("nextTurnRefresh = %v, want running leader %s", refresh, leaderID)
+	}
+	if _, ok := out["checked"]; !ok {
+		t.Fatalf("resync result missing checked: %v", out)
+	}
+	if _, ok := out["updated"]; !ok {
+		t.Fatalf("resync result missing updated: %v", out)
+	}
+	if _, ok := out["unchanged"]; !ok {
+		t.Fatalf("resync result missing unchanged: %v", out)
+	}
+	if _, ok := out["failed"]; !ok {
+		t.Fatalf("resync result missing failed: %v", out)
+	}
+	if _, ok := out["warnings"]; !ok {
+		t.Fatalf("resync result missing warnings: %v", out)
 	}
 	if ag, _, _ := e.store.GetAgent(e.ctx, leaderID); ag.Status != shared.AgentRunning {
 		t.Fatalf("running agent status changed to %q", ag.Status)
@@ -206,14 +227,14 @@ func TestPlatformSkillsResyncDefersRunningAgent(t *testing.T) {
 func TestPlatformSkillsResyncReportsMissingEmbeddedSkill(t *testing.T) {
 	e := newM7Env(t)
 	secID, _ := e.seedCoS()
-	if err := e.store.DeleteSkill(e.ctx, "review-practice"); err != nil {
+	if err := e.store.DeleteSkill(e.ctx, "advance-issue"); err != nil {
 		t.Fatalf("delete builtin: %v", err)
 	}
 	out, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{})
 	if toolErr != nil {
 		t.Fatalf("resync: %v", toolErr)
 	}
-	if failed := resyncIDs(t, out, "failed"); !hasID(failed, "review-practice") {
-		t.Fatalf("failed = %v, want review-practice", failed)
+	if failed := resyncIDs(t, out, "failed"); !hasID(failed, "advance-issue") {
+		t.Fatalf("failed = %v, want advance-issue", failed)
 	}
 }

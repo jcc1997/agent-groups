@@ -4,6 +4,7 @@ package sqlite
 import (
 	"database/sql"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"agent-groups/internal/domain/agents"
+	"agent-groups/internal/domain/shared"
 
 	_ "modernc.org/sqlite"
 )
@@ -199,71 +201,134 @@ func splitStatements(script string) []string {
 	return out
 }
 
-// seedPlatformSkills seeds the platform skills from the embedded markdown
-// bodies into a fresh database (empty skills table). Existing rows are never
-// changed or removed.
+// seedPlatformSkills seeds the prompt-v10 platform skills from the embedded
+// markdown bodies. A fresh (empty) database gets the nine builtins; an
+// existing pre-prompt-v10 database is upgraded once (legacy platform-owned
+// builtin rows are retired, missing new builtins are inserted, user-created
+// rows are kept). After the seed marker is present, reopening never deletes,
+// repairs or re-adds rows the boss removed.
 func (db *DB) seedPlatformSkills() error {
-	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM skills`).Scan(&count); err != nil {
+	tx, err := db.Begin()
+	if err != nil {
 		return err
 	}
-	if count > 0 {
-		return nil
+	defer func() { _ = tx.Rollback() }()
+
+	var marker string
+	markerErr := tx.QueryRow(`SELECT value FROM meta WHERE key = ?`, platformSkillsSeedKey).Scan(&marker)
+	if markerErr != nil && markerErr != sql.ErrNoRows {
+		return markerErr
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	// Boss-confirmed M10 defaults: 6 (the leader default set = every builtin
-	// except `review-practice`, which stays selectable but is not default-selected).
-	defaultSelected := map[string]bool{
-		"platform-model": true, "managing-up": true, "team-delivery": true,
-		"task-execution": true, "task-framing": true, "project-playbook": true,
-	}
-	for _, id := range agents.BuiltinSkills {
-		title, body := agents.SkillContent(id)
-		name := platformSkillNames[id]
-		if name == "" {
-			name = title
+	// The marker gates the one-time migration entirely: a fresh database has
+	// no marker (so it seeds), an existing pre-prompt-v10 database has no
+	// marker (so it retires legacy platform rows and fills missing new
+	// builtins once), and once the marker matches we never touch skills again
+	// — including when the boss deleted every builtin.
+	if marker != platformSkillsSeedVersion {
+		// Remove legacy platform-owned builtins. Rows with the same ids created
+		// by a user/agent are left untouched.
+		for _, id := range retiredPlatformSkillIDs {
+			if _, err := tx.Exec(`DELETE FROM skills WHERE id = ? AND created_by_kind = 'platform'`, id); err != nil {
+				return err
+			}
 		}
-		if name == "" {
-			name = id
+		now := time.Now().UTC().Format(time.RFC3339)
+		// defaultSelected keeps its meaning as the new-Leader default set,
+		// seeded from agents.DefaultLeaderSkillIDs (3). CoS and Niuma defaults
+		// come from their own role lists.
+		defaultSelected := make(map[string]bool, len(agents.DefaultLeaderSkillIDs))
+		for _, id := range agents.DefaultLeaderSkillIDs {
+			defaultSelected[id] = true
 		}
-		description := platformSkillDescriptions[id]
-		if description == "" {
-			description = seedSkillDescription(body)
+		for _, id := range agents.BuiltinSkills {
+			var exists int
+			if err := tx.QueryRow(`SELECT count(*) FROM skills WHERE id = ?`, id).Scan(&exists); err != nil {
+				return err
+			}
+			if exists > 0 {
+				continue
+			}
+			title, body := agents.SkillContent(id)
+			name := platformSkillNames[id]
+			if name == "" {
+				name = title
+			}
+			if name == "" {
+				name = id
+			}
+			description := platformSkillDescriptions[id]
+			if description == "" {
+				description = seedSkillDescription(body)
+			}
+			sel := 0
+			if defaultSelected[id] {
+				sel = 1
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, 'platform', 'platform', ?, 1, ?, ?)`,
+				id, name, description, body, sel, now, now); err != nil {
+				return err
+			}
 		}
-		sel := 0
-		if defaultSelected[id] {
-			sel = 1
+		// Still in the same one-time upgrade transaction: agent configs that
+		// still point at retired platform skill ids move to the new defaults
+		// so CoS/Leader/Niuma do not end up with empty effective skills.
+		if err := migrateLegacyAgentConfigSkills(tx, now); err != nil {
+			return err
 		}
-		if _, err := db.Exec(
-			`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, 'platform', 'platform', ?, 1, ?, ?)`,
-			id, name, description, body, sel, now, now); err != nil {
+		if _, err := tx.Exec(
+			`INSERT INTO meta (key, value) VALUES (?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			platformSkillsSeedKey, platformSkillsSeedVersion); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
+}
+
+const (
+	platformSkillsSeedKey     = "platform_skills_seed_version"
+	platformSkillsSeedVersion = "prompt-v10"
+)
+
+// retiredPlatformSkillIDs are the pre-prompt-v10 builtin skill ids (including
+// run-a-track, which was embedded but not listed in the old BuiltinSkills)
+// and the earlier retired ids. Only platform-owned rows with these ids are
+// cleaned up; user-created rows are preserved.
+var retiredPlatformSkillIDs = []string{
+	"platform-model", "managing-up", "team-delivery", "task-execution",
+	"task-framing", "project-playbook", "review-practice", "run-a-track",
+	"boss-alignment", "team-roles", "cos-duty", "git-workflow",
+	"issue-design", "boss-communication",
 }
 
 // platformSkillNames are the human-readable (Chinese) titles for the embedded
 // platform skills; prompt artifacts render `### <name>`.
 var platformSkillNames = map[string]string{
-	"platform-model":   "平台模型",
-	"managing-up":      "与 boss 沟通",
-	"team-delivery":    "团队交付",
-	"task-execution":   "任务执行",
-	"task-framing":     "接任务先定框",
-	"project-playbook": "项目 playbook 的生长",
-	"review-practice":  "评审实践",
+	"chat-requirements": "聊需求",
+	"kickoff-project":   "立项开工",
+	"talk-to-leaders":   "和 Leader 沟通",
+	"review-frame":      "看 Frame 和验收",
+	"show-boss-page":    "带 Boss 看页面",
+	"write-frame":       "写 Frame",
+	"advance-issue":     "推进 issue",
+	"lead-niuma":        "带 Niuma",
+	"do-task":           "做 task",
 }
 
-// platformSkillDescriptions holds explicit short descriptions where deriving
-// one from the body's first line would be wrong (managing-up opens with
-// its Goal line + a long first paragraph). Others keep the first-line fallback,
-// which skips the leading Goal line.
+// platformSkillDescriptions holds explicit short descriptions for the nine
+// builtins (so the Settings/UI list never shows a raw body line).
 var platformSkillDescriptions = map[string]string{
-	"managing-up":      "Before writing anything the boss will read, read the boss's knowledge profile and preferences, then translate internal details into the boss's language.",
-	"task-framing":     "Help the leader turn a raw request into a clear, agreed frame before planning or delegating.",
-	"project-playbook": "Guide a team to build and keep its own project playbook — how this project runs — from real work, instead of adopting a preset process.",
+	"chat-requirements": "Boss 带来新想法或想改方向时，一问一答聊清目标、范围和白板。",
+	"kickoff-project":   "需求聊清后，分 Track、写 Playbook、建首批 issue 并复述等 Boss 说开工。",
+	"talk-to-leaders":   "派活、回答、追问、改方向、协调 Leader：先办哪一件、六种来回、怎么说到位。",
+	"review-frame":      "看 Leader 的 Frame 是否过关，按 Frame 逐条验收并向 Boss 说明要看什么。",
+	"show-boss-page":    "在 Boss 正聊这件事时，用 page_router 把页面带到对应位置。",
+	"write-frame":       "接到 issue 先看真实材料，先写怎样算完成，再倒推动哪里和拆哪些 task。",
+	"advance-issue":     "接手 issue、决定先做哪个，发出 Rollup、Final Rollup 和 Proposal。",
+	"lead-niuma":        "派 task、写 Brief、按 Handback 看结果并安排独立复核。",
+	"do-task":           "按 Brief 做 task，自检后交回先写没做到和没验证的 Handback。",
 }
 
 // isGoalLine reports whether line is a skill's leading Goal sentence
@@ -294,4 +359,130 @@ func seedSkillDescription(body string) string {
 		return line
 	}
 	return ""
+}
+
+// migrateLegacyAgentConfigSkills rewrites the skills array of every existing
+// agent_configs row during the one-time prompt-v10 platform skills upgrade.
+// Only rows whose skills array references a retired platform skill id change:
+// an array consisting solely of retired ids moves to the role default set
+// (cos/leader/niuma; missing or unknown role defaults to leader), while a
+// mixed array drops the retired ids, dedupes and keeps the remaining order
+// (falling back to the role default set if nothing remains). Other config
+// fields are preserved. Changed rows bump version and updated_at.
+func migrateLegacyAgentConfigSkills(tx *sql.Tx, now string) error {
+	rows, err := tx.Query(`SELECT agent_id, config FROM agent_configs`)
+	if err != nil {
+		return fmt.Errorf("query agent_configs: %w", err)
+	}
+	type configRow struct{ agentID, config string }
+	var items []configRow
+	for rows.Next() {
+		var it configRow
+		if err := rows.Scan(&it.agentID, &it.config); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan agent_configs: %w", err)
+		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("iterate agent_configs: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close agent_configs: %w", err)
+	}
+
+	retired := make(map[string]bool, len(retiredPlatformSkillIDs))
+	for _, id := range retiredPlatformSkillIDs {
+		retired[id] = true
+	}
+	for _, it := range items {
+		migrated, changed := migrateAgentConfigSkillsJSON(it.config, retired)
+		if !changed {
+			continue
+		}
+		if _, err := tx.Exec(
+			`UPDATE agent_configs SET config = ?, updated_at = ?, version = version + 1 WHERE agent_id = ?`,
+			migrated, now, it.agentID); err != nil {
+			return fmt.Errorf("migrate agent_configs %q: %w", it.agentID, err)
+		}
+	}
+	return nil
+}
+
+// migrateAgentConfigSkillsJSON returns the migrated config JSON and whether it
+// changed. Configs that are not JSON objects, have no skills array, have an
+// empty/nil/non-array skills value, or reference no retired id are untouched.
+func migrateAgentConfigSkillsJSON(config string, retired map[string]bool) (string, bool) {
+	var cfg map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(config), &cfg); err != nil || cfg == nil {
+		return config, false
+	}
+	rawSkills, ok := cfg["skills"]
+	if !ok {
+		return config, false
+	}
+	var skills []string
+	if err := json.Unmarshal(rawSkills, &skills); err != nil || len(skills) == 0 {
+		return config, false
+	}
+	hasRetired := false
+	for _, id := range skills {
+		if retired[id] {
+			hasRetired = true
+			break
+		}
+	}
+	if !hasRetired {
+		return config, false
+	}
+
+	allRetired := true
+	kept := make([]string, 0, len(skills))
+	seen := make(map[string]bool, len(skills))
+	for _, id := range skills {
+		if retired[id] {
+			continue
+		}
+		allRetired = false
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		kept = append(kept, id)
+	}
+	next := kept
+	if allRetired || len(kept) == 0 {
+		next = defaultSkillsForConfigRole(cfg)
+	}
+	encoded, err := json.Marshal(next)
+	if err != nil {
+		return config, false
+	}
+	cfg["skills"] = encoded
+	out, err := json.Marshal(cfg)
+	if err != nil {
+		return config, false
+	}
+	return string(out), true
+}
+
+// defaultSkillsForConfigRole resolves the prompt-v10 default skill set for the
+// role stored in the config JSON (missing or unknown role defaults to leader).
+func defaultSkillsForConfigRole(cfg map[string]json.RawMessage) []string {
+	role := shared.RoleLeader
+	if rawRole, ok := cfg["role"]; ok {
+		var r string
+		if err := json.Unmarshal(rawRole, &r); err == nil && r != "" {
+			role = r
+		}
+	}
+	switch role {
+	case shared.RoleCoS:
+		return agents.CopyDefaultSkillIDs(agents.DefaultCoSSkillIDs)
+	case shared.RoleNiuma:
+		return agents.CopyDefaultSkillIDs(agents.DefaultNiumaSkillIDs)
+	default:
+		return agents.CopyDefaultSkillIDs(agents.DefaultLeaderSkillIDs)
+	}
 }

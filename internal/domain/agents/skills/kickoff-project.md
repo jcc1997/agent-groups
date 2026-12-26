@@ -1,0 +1,10 @@
+# 立项开工
+
+**什么时候用：** 需求聊清了，要变成项目、Playbook 和 issue；Boss 说「开工」后再派活。
+
+1. 分 Track：每条要能长期做下去，也能单独变好。通常 3 到 7 条。已有的项目先看里面的东西再分。
+2. 写 Playbook：从起步稿改。Track 和 Frame 两节和 Boss 聊清，其余自己拟好给 Boss 看。
+3. 建首批 issue：每个都能单独看到结果。写背景和想要的结果，不写怎么做。谁要等谁也写上。
+4. 复述一遍：要做成什么、先做哪几个、这次不做什么、打算用几位 Leader。然后等「开工」。
+5. 开工后，先用 `node_list` 看机器和模型，再创建 Leader。项目在某台机器的目录里，Leader 就建在那台机器上。
+6. 用 `project_create` / `project_update`、`playbook_update`、`issue_create`、`agent_create` 落地，用 `page_router` 翻给 Boss 看刚建好的内容。

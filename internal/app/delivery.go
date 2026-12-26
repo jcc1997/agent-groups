@@ -524,6 +524,21 @@ func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapsho
 		a.log.Info("system message dropped: older pending delivery exists", "agentId", agentID)
 		return false
 	}
+	// 8-T3: append the latest effective-instructions refresh when this agent
+	// has not received the current version, and persist the final text in a
+	// snapshot-backed row so replay can strip/recompute the same refresh block.
+	deliveryText, instructionDigest := a.prepareInstructionDelivery(ctx, agentID, text, false)
+	if strings.TrimSpace(deliveryText) == "" {
+		return false
+	}
+	if snapshotJSON != "" {
+		if snap, ok := parseNoticeSnapshot(snapshotJSON); ok {
+			snap.Text = deliveryText
+			if encoded := encodeNoticeSnapshot(snap); encoded != "" {
+				snapshotJSON = encoded
+			}
+		}
+	}
 	now := nowString()
 	row := shared.Delivery{ID: id.New("dlv"), AgentID: agentID, RoomID: "system",
 		MessageIDs: "[]", RequestedMode: string(runtime.ModeFollowup), Status: shared.DeliveryPending,
@@ -533,7 +548,7 @@ func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapsho
 		a.log.Warn("insert system delivery failed", "agentId", agentID, "error", ierr)
 		return false
 	}
-	applied, lastErr := a.sendWithRetry(ctx, agentID, text, stored.ID, stored.Seq)
+	applied, lastErr := a.sendWithRetry(ctx, agentID, deliveryText, stored.ID, stored.Seq)
 	if lastErr != nil {
 		if a.deliveryErrorTerminal(ctx, agentID, lastErr) {
 			a.failDeliveryRow(ctx, stored, a.classifyDeliverySendError(ctx, agentID, lastErr), lastErr.Error(), true)
@@ -544,6 +559,9 @@ func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapsho
 		}
 		return false
 	}
+	// Record immediately after the runtime accepted the send, before the
+	// snapshot/finalize DB writes that may fail and leave the row replayable.
+	a.recordDeliveredInstructionVersion(agentID, instructionDigest)
 	// Apply snapshot side effects BEFORE finalizing applied: a crash between
 	// them leaves the row replayable, and replay settlement reapplies the
 	// idempotent snapshot instead of re-pushing a duplicate notice.

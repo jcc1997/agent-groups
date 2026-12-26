@@ -140,11 +140,33 @@ export function runtimeNeedsProvider(runtimeId: string): boolean {
 export const DEFAULT_COS_NAME = 'Old Humpy'
 
 /**
- * Default skill assigned to a new CoS (M9 roster): the builtin
- * `managing-up` ("与 boss 沟通"). The legacy duty skill id is retired.
+ * Default skills assigned to a new CoS (prompt-v10): the five CoS role
+ * defaults, matching backend `agents.DefaultCoSSkillIDs`. New CoS creation
+ * selects every enabled one; missing/disabled defaults are warned about.
  */
-export const DEFAULT_COS_SKILL_ID = 'managing-up'
-export const DEFAULT_COS_SKILL_NAME = '与 boss 沟通'
+export interface DefaultCosSkill {
+  id: string
+  name: string
+}
+
+export const DEFAULT_COS_SKILLS: readonly DefaultCosSkill[] = [
+  { id: 'chat-requirements', name: '聊需求' },
+  { id: 'kickoff-project', name: '立项开工' },
+  { id: 'talk-to-leaders', name: '和 Leader 沟通' },
+  { id: 'review-frame', name: '看 Frame 和验收' },
+  { id: 'show-boss-page', name: '带 Boss 看页面' },
+]
+export const DEFAULT_COS_SKILL_IDS: readonly string[] = DEFAULT_COS_SKILLS.map((skill) => skill.id)
+export const DEFAULT_COS_SKILLS_LABEL = DEFAULT_COS_SKILLS.map(
+  (skill) => `${skill.name}（${skill.id}）`,
+).join('、')
+
+/**
+ * Compatibility aliases for the pre-8 branch Onboarding.vue import:
+ * the first default CoS skill. New code should use DEFAULT_COS_SKILLS/IDS.
+ */
+export const DEFAULT_COS_SKILL_ID = DEFAULT_COS_SKILL_IDS[0]
+export const DEFAULT_COS_SKILL_NAME = DEFAULT_COS_SKILLS[0].name
 
 export type CoSStatusKey = 'working' | 'idle' | 'stopped' | 'unresponsive' | 'unknown'
 

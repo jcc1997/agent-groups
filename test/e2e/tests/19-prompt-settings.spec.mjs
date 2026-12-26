@@ -10,7 +10,7 @@ import {
   waitUntilApi,
 } from '../helpers.mjs';
 
-const FIXED_KEYS = ['platformIntro', 'collaborationWorkflow', 'hardRules'];
+const FIXED_KEYS = ['commonPrompt', 'rolePrompt', 'hardRules'];
 
 function layerOf(preview, key) {
   return (preview?.layers || []).find((layer) => layer.key === key);
@@ -41,10 +41,14 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   // /meta promptDefaults: exactly the 7 M9 fields, no legacy role_*.
   expect(Object.keys(pd).sort()).toEqual([
     'collaborationWorkflow',
+    'commonPrompt',
+    'cosPrompt',
     'defaultCoSPersona',
     'defaultLeaderTemplateId',
     'defaultNiumaPersona',
     'hardRules',
+    'leaderPrompt',
+    'niumaPrompt',
     'platformIntro',
     'promptVersion',
   ]);
@@ -52,35 +56,27 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
     expect(pd).not.toHaveProperty(retired);
   }
   expect(pd.defaultLeaderTemplateId).toBe('leader-design-veteran');
-  expect(pd.promptVersion).toBe('prompt-v9');
-  for (const key of ['platformIntro', 'collaborationWorkflow', 'hardRules', 'defaultCoSPersona', 'defaultNiumaPersona']) {
+  expect(pd.promptVersion).toBe('prompt-v10');
+  for (const key of ['commonPrompt', 'cosPrompt', 'leaderPrompt', 'niumaPrompt', 'platformIntro', 'collaborationWorkflow', 'hardRules', 'defaultCoSPersona', 'defaultNiumaPersona']) {
     expect(typeof pd[key], `promptDefaults.${key}`).toBe('string');
     expect(pd[key].length, `promptDefaults.${key} length`).toBeGreaterThan(40);
   }
-  expect(pd.collaborationWorkflow).toContain('The CoS helps the boss');
-  // prompt-v6 fixed L0 additions (kept in v7): let the niuma own the Brief
-  // (no repeated check-ins) and use a reviewer from a different model family
-  // when possible.
-  expect(pd.collaborationWorkflow).toContain('After you give a Brief, let the niuma own it');
-  expect(pd.collaborationWorkflow).toContain("don't check in repeatedly");
-  expect(pd.collaborationWorkflow).toContain('different model family');
-  // prompt-v7 fixed L0 additions: reply first then work, room member
-  // awareness, and issue_owner-only ownership changes.
-  expect(pd.collaborationWorkflow).toContain('Reply first, then work');
-  expect(pd.collaborationWorkflow).toContain('room_members');
-  expect(pd.collaborationWorkflow).toContain('currentRoomMembers');
-  expect(pd.collaborationWorkflow).toContain('issue_owner');
-  expect(pd.collaborationWorkflow).toContain('issue_update');
-  expect(pd.collaborationWorkflow).toContain('in-flight');
-  // prompt-v8 fixed L0 additions: ack-first for leaders and niuma alike with
-  // own-words restatement + next step, no_reply boundary, working/thinking
-  // indicator is status only, and Rollup default = task-by-task status.
-  expect(pd.collaborationWorkflow).toContain('for leaders and niuma alike');
-  expect(pd.collaborationWorkflow).toContain('own-words restatement');
-  expect(pd.collaborationWorkflow).toContain('purely informational or unrelated messages');
-  expect(pd.collaborationWorkflow).toContain('working/thinking indicator');
-  expect(pd.collaborationWorkflow).toContain('task-by-task status');
-  expect(pd.collaborationWorkflow).toContain('acceptance Rollup');
+  // prompt-v10: PlatformIntro + CollaborationWorkflow merged into commonPrompt;
+  // legacy meta aliases still point at the merged text.
+  expect(pd.platformIntro).toBe(pd.commonPrompt);
+  expect(pd.collaborationWorkflow).toBe(pd.commonPrompt);
+  expect(pd.commonPrompt).toContain('Niuma 找 Leader，Leader 找 CoS');
+  expect(pd.commonPrompt).toContain('别人只看得到你在 `room_say` 里说的话');
+  expect(pd.commonPrompt).toContain('合并、发布、删除、花钱之前，先问上一级');
+  expect(pd.commonPrompt).toContain('task-by-task status');
+  expect(pd.commonPrompt).toContain('acceptance Rollup');
+  expect(pd.commonPrompt).toContain('Swarm 是 Leader 的一种并行打法');
+  expect(pd.commonPrompt).not.toMatch(/boss|Secretary/i);
+  expect(pd.cosPrompt).toContain('替 Boss 管所有项目');
+  expect(pd.leaderPrompt).toContain('你对手上的 issue 负责');
+  expect(pd.leaderPrompt).not.toMatch(/boss/i);
+  expect(pd.niumaPrompt).toContain('你把一个 task 做完整');
+  expect(pd.niumaPrompt).not.toMatch(/boss/i);
 
   // No editable global role prompt fields anywhere in Settings 06.
   await openShell(page, { path: '/settings/prompts' });
@@ -91,14 +87,19 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   await expect(section.getByTestId('settings-save')).toHaveCount(0);
   await expect(page.locator('[data-testid^="settings-prompt-role-"]')).toHaveCount(0);
 
-  // Fixed layers: read-only text, version tag, all three product-fixed layers.
+  // Fixed layers: read-only text, version tag, common + per-role prompts +
+  // hard rules (T6 prompt-v10 testids).
   const fixedBlock = page.getByTestId('prompt-fixed-layers');
   await expect(fixedBlock).toBeVisible();
   await expect(page.getByTestId('prompt-layer-version')).toHaveText(pd.promptVersion);
-  await expect(page.getByTestId('prompt-layer-platform')).toContainText(pd.platformIntro);
-  await expect(page.getByTestId('prompt-layer-workflow')).toContainText(pd.collaborationWorkflow);
-  await expect(page.getByTestId('prompt-layer-workflow')).toContainText('After you give a Brief, let the niuma own it');
-  await expect(page.getByTestId('prompt-layer-workflow')).toContainText('different model family');
+  // prompt-v10: commonPrompt renders once; each role prompt renders in its own
+  // role segment (no legacy platform/workflow duplicate).
+  await expect(page.getByTestId('prompt-layer-common')).toContainText(pd.commonPrompt);
+  await expect(page.getByTestId('prompt-layer-role-cos')).toContainText(pd.cosPrompt);
+  await expect(page.getByTestId('prompt-layer-role-leader')).toContainText(pd.leaderPrompt);
+  await expect(page.getByTestId('prompt-layer-role-niuma')).toContainText(pd.niumaPrompt);
+  await expect(page.getByTestId('prompt-layer-common')).toContainText('task-by-task status');
+  await expect(page.getByTestId('prompt-layer-common')).toContainText('Niuma 找 Leader');
   await expect(page.getByTestId('prompt-layer-hardrules')).toContainText(pd.hardRules);
   await expect(fixedBlock.locator('textarea, input, select, [contenteditable="true"]')).toHaveCount(0);
 
@@ -128,39 +129,32 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(leaderPreview.role).toBe('leader');
   expect(leaderPreview.promptVersion).toBe(pd.promptVersion);
   expect((leaderPreview.layers || []).map((layer) => layer.key)).toEqual([
-    'platformIntro',
-    'collaborationWorkflow',
+    'commonPrompt',
+    'rolePrompt',
     'persona',
     'skills',
     'hardRules',
   ]);
+  const leaderFixed = { commonPrompt: pd.commonPrompt, rolePrompt: pd.leaderPrompt, hardRules: pd.hardRules };
   for (const key of FIXED_KEYS) {
-    expect(layerOf(leaderPreview, key)?.text, `leader preview ${key}`).toBe(pd[key]);
+    expect(layerOf(leaderPreview, key)?.text, `leader preview ${key}`).toBe(leaderFixed[key]);
     expect(layerOf(leaderPreview, key)?.source).toBe('fixed');
     expect(layerOf(leaderPreview, key)?.included).toBe(true);
-    expect(leaderPreview.text).toContain(pd[key]);
+    expect(leaderPreview.text).toContain(leaderFixed[key]);
   }
   expect(layerOf(leaderPreview, 'persona')?.text).toBe(defaultLeaderTemplate.body);
   expect(layerOf(leaderPreview, 'persona')?.included).toBe(true);
-  // prompt-v6 + prompt-v7 + prompt-v8 additions are present in the real
-  // assembled prompt text too.
-  expect(leaderPreview.text).toContain('After you give a Brief, let the niuma own it');
-  expect(leaderPreview.text).toContain("don't check in repeatedly");
-  expect(leaderPreview.text).toContain('different model family');
-  expect(leaderPreview.text).toContain('Reply first, then work');
-  expect(leaderPreview.text).toContain('for leaders and niuma alike');
-  expect(leaderPreview.text).toContain('working/thinking indicator');
+  // prompt-v10 common + leader role prompt are present in the assembled text.
+  expect(leaderPreview.text).toContain('Niuma 找 Leader，Leader 找 CoS');
   expect(leaderPreview.text).toContain('task-by-task status');
-  expect(leaderPreview.text).toContain('room_members');
-  expect(leaderPreview.text).toContain('issue_owner');
+  expect(leaderPreview.text).toContain('你对手上的 issue 负责');
+  expect(leaderPreview.text).toContain('Frame 要等 CoS 说可以再派活');
   expect(layerOf(leaderPreview, 'skills')?.source).toBe('prompt');
+  // prompt-v10: new leaders default to the 3 Leader skills (sorted skillIds).
   expect([...(leaderPreview.skillIds || [])].sort()).toEqual([
-    'managing-up',
-    'platform-model',
-    'project-playbook',
-    'task-execution',
-    'task-framing',
-    'team-delivery',
+    'advance-issue',
+    'lead-niuma',
+    'write-frame',
   ]);
 
   const cos = await getCoSApi(hub);
@@ -168,21 +162,29 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(cosPreview.role).toBe('cos');
   expect(cosPreview.promptVersion).toBe(pd.promptVersion);
   expect((cosPreview.layers || []).map((layer) => layer.key)).toEqual([
-    'platformIntro',
-    'collaborationWorkflow',
+    'commonPrompt',
+    'rolePrompt',
     'persona',
     'skills',
     'hardRules',
   ]);
+  const cosFixed = { commonPrompt: pd.commonPrompt, rolePrompt: pd.cosPrompt, hardRules: pd.hardRules };
   for (const key of FIXED_KEYS) {
-    expect(layerOf(cosPreview, key)?.text, `cos preview ${key}`).toBe(pd[key]);
+    expect(layerOf(cosPreview, key)?.text, `cos preview ${key}`).toBe(cosFixed[key]);
   }
   expect(layerOf(cosPreview, 'persona')?.text).toBe(cos.prompt || pd.defaultCoSPersona);
   expect(layerOf(cosPreview, 'persona')?.text).not.toBe(defaultLeaderTemplate.body);
-  expect(cosPreview.text).toContain('The CoS helps the boss');
-  expect(cosPreview.text).toContain('After you give a Brief, let the niuma own it');
-  expect(cosPreview.text).toContain('different model family');
-  expect([...(cosPreview.skillIds || [])]).toEqual(['managing-up']);
+  expect(cosPreview.text).toContain('替 Boss 管所有项目');
+  expect(cosPreview.text).toContain('第一次开工要等 Boss 说「开工」');
+  expect(cosPreview.text).toContain('task-by-task status');
+  // prompt-v10: the CoS singleton defaults to the 5 CoS skills (sorted skillIds).
+  expect([...(cosPreview.skillIds || [])]).toEqual([
+    'chat-requirements',
+    'kickoff-project',
+    'review-frame',
+    'show-boss-page',
+    'talk-to-leaders',
+  ]);
 
   // Fixed layers are always present even for the explicit no-persona baseline.
   const noneRes = await apiFetch(hub, '/api/v1/agents', {
@@ -197,7 +199,9 @@ test('T8 Settings 06 fixed layers + default personas are read-only; meta promptD
   expect(layerOf(nonePreview, 'persona')?.text).toBe('');
   expect(layerOf(nonePreview, 'persona')?.included).toBe(false);
   for (const key of FIXED_KEYS) {
-    expect(layerOf(nonePreview, key)?.text, `none preview ${key}`).toBe(pd[key]);
+    expect(layerOf(nonePreview, key)?.text, `none preview ${key}`).toBe(
+      key === 'commonPrompt' ? pd.commonPrompt : key === 'rolePrompt' ? pd.leaderPrompt : pd.hardRules,
+    );
     expect(layerOf(nonePreview, key)?.included).toBe(true);
   }
   expect(layerOf(nonePreview, 'skills')?.included).toBe(true);

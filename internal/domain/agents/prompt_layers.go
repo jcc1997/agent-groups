@@ -9,22 +9,23 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-// M9 layered prompt model (docs/stage5/prompt-layers-design.md):
+// M9/prompt-v10 layered prompt model (docs/collaboration.md):
 //
-//	L0 fixed   PlatformIntro → CollaborationWorkflow (product-owned, code/embed)
-//	L2 persona Role persona (editable per agent; Template/default/custom/none)
+//	L0 fixed   CommonPrompt → RolePrompt (product-owned, code/embed)
+//	L2 persona Role persona style (editable per agent; template/default/custom/none)
 //	L3 skills  selected shared skills (folded in prompt mode; native runtimes materialize)
 //	L1 rules   HardRules (execution boundary; injected last)
 //
-// FinalInstructionsFor composes exactly this order. Fixed layers are always
-// injected and cannot be overridden or removed by a persona/template.
+// FinalInstructionsFor composes exactly this order. CommonPrompt, RolePrompt
+// and HardRules are fixed layers: always injected and never removable or
+// overridable by a persona/template. A persona only contributes style.
 
-//go:embed prompts/platform-intro.md prompts/collaboration-workflow.md personas/*.md personas/manifest.json
+//go:embed prompts/common.md prompts/cos.md prompts/leader.md prompts/niuma.md personas/*.md personas/manifest.json
 var promptFS embed.FS
 
 // PromptVersion identifies the fixed-layer wording/assembly contract (bump when
-// PlatformIntro / CollaborationWorkflow / HardRules / assembly changes).
-const PromptVersion = "prompt-v9"
+// CommonPrompt / RolePrompt / HardRules / assembly changes).
+const PromptVersion = "prompt-v10"
 
 // DefaultLeaderTemplateID is the builtin leader persona template used when a
 // new leader has neither an explicit prompt nor a chosen persona template.
@@ -150,17 +151,38 @@ func DefaultNiumaPersona() string {
 	return defaultPersonaForRole(shared.RoleNiuma, DefaultNiumaTemplateID)
 }
 
-// PlatformIntro is the fixed L0 product explanation (embedded markdown).
-func PlatformIntro() string { return promptBody("prompts/platform-intro.md") }
+// CommonPrompt is the fixed shared prompt (platform boundaries, collaboration
+// contract, six-term glossary) injected for every role.
+func CommonPrompt() string { return promptBody("prompts/common.md") }
 
-// CollaborationWorkflow is the fixed L0 collaboration contract shared by every
-// role (brief / leader through niuma / cos duties / leader rollup).
-func CollaborationWorkflow() string { return promptBody("prompts/collaboration-workflow.md") }
+// CoSPrompt is the fixed CoS role prompt.
+func CoSPrompt() string { return promptBody("prompts/cos.md") }
+
+// LeaderPrompt is the fixed Leader role prompt.
+func LeaderPrompt() string { return promptBody("prompts/leader.md") }
+
+// NiumaPrompt is the fixed Niuma role prompt.
+func NiumaPrompt() string { return promptBody("prompts/niuma.md") }
+
+// RolePrompt returns the fixed role prompt injected for role. Unknown or empty
+// roles have no role prompt (CommonPrompt/HardRules still apply).
+func RolePrompt(role string) string {
+	switch strings.TrimSpace(role) {
+	case shared.RoleCoS:
+		return CoSPrompt()
+	case shared.RoleLeader:
+		return LeaderPrompt()
+	case shared.RoleNiuma:
+		return NiumaPrompt()
+	default:
+		return ""
+	}
+}
 
 // HardRules is the fixed L1 execution boundary (tool truth/identity/no_reply).
 // It is not persona and is always injected last.
 func HardRules() string {
-	return "硬规则（安全边界）：assistant text 不会送达 boss/leader；对外可见回复只能用 room_say；本回合无需回复时必须调用 no_reply(reason)。"
+	return "硬规则（安全边界）：assistant text 不会送达其他成员；对外可见回复只能用 room_say；本回合无需回复时必须调用 no_reply(reason)。"
 }
 
 // SkillMode decides how resolved skills reach the runtime. Native runtimes
@@ -177,12 +199,12 @@ const (
 // the exact final instruction string passed to the runtime as
 // AgentSpec.SystemPrompt.
 type PromptSections struct {
-	PlatformIntro         string
-	CollaborationWorkflow string
-	Persona               string
-	Skills                string // rendered skills block; empty in native mode or with no skills
-	HardRules             string
-	Text                  string
+	CommonPrompt string
+	RolePrompt   string
+	Persona      string
+	Skills       string // rendered skills block; empty in native mode or with no skills
+	HardRules    string
+	Text         string
 }
 
 func renderSkillsBlock(skills []Skill) string {
@@ -201,11 +223,12 @@ func renderSkillsBlock(skills []Skill) string {
 }
 
 // ComposePrompt builds the layered prompt sections in the fixed order:
-// PlatformIntro → CollaborationWorkflow → Persona → Skills (prompt mode) →
-// HardRules. Fixed layers are always present; a persona can never remove them.
+// CommonPrompt → RolePrompt → Persona → Skills (prompt mode) → HardRules.
+// CommonPrompt, RolePrompt and HardRules are always present; a persona can
+// never remove or override them.
 func ComposePrompt(eff Effective, mode SkillMode) PromptSections {
-	intro := PlatformIntro()
-	workflow := CollaborationWorkflow()
+	common := CommonPrompt()
+	rolePrompt := RolePrompt(eff.Role)
 	persona := strings.TrimSpace(eff.Prompt)
 	skillsBlock := ""
 	if mode != SkillModeNative && len(eff.Skills) > 0 {
@@ -213,8 +236,11 @@ func ComposePrompt(eff Effective, mode SkillMode) PromptSections {
 	}
 	rules := HardRules()
 
-	parts := make([]string, 0, 5)
-	parts = append(parts, intro, workflow)
+	parts := make([]string, 0, 6)
+	parts = append(parts, common)
+	if rolePrompt != "" {
+		parts = append(parts, rolePrompt)
+	}
 	if persona != "" {
 		role := strings.TrimSpace(eff.Role)
 		if role == "" {
@@ -228,12 +254,12 @@ func ComposePrompt(eff Effective, mode SkillMode) PromptSections {
 	parts = append(parts, rules)
 
 	return PromptSections{
-		PlatformIntro:         intro,
-		CollaborationWorkflow: workflow,
-		Persona:               persona,
-		Skills:                skillsBlock,
-		HardRules:             rules,
-		Text:                  strings.Join(parts, "\n\n"),
+		CommonPrompt: common,
+		RolePrompt:   rolePrompt,
+		Persona:      persona,
+		Skills:       skillsBlock,
+		HardRules:    rules,
+		Text:         strings.Join(parts, "\n\n"),
 	}
 }
 

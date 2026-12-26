@@ -474,6 +474,7 @@ func (a *App) replaySystemRowLocked(ctx context.Context, row shared.Delivery) re
 	// while this transport-failed row was waiting to replay: settle it without
 	// re-pushing the same notice.
 	if a.noticeSnapshotSatisfied(ctx, row.AgentID, snap) {
+		// Skipped send: never record a delivered instruction version here.
 		mode := row.AppliedMode
 		if mode == "" {
 			mode = row.RequestedMode
@@ -482,7 +483,17 @@ func (a *App) replaySystemRowLocked(ctx context.Context, row shared.Delivery) re
 		a.scheduleNoticeCheck(ctx, row.AgentID)
 		return replayApplied
 	}
-	applied, lastErr := a.sendWithRetry(ctx, row.AgentID, snap.Text, row.ID, row.Seq)
+	// 8-T3: the persisted snapshot text may carry an older refresh block.
+	// Strip it, then recompute from the current delivered version (no block if
+	// already delivered/refreshed, latest block if changed, same block if still
+	// pending) so a replay never sends a stale or duplicate refresh block.
+	baseText := stripInstructionRefresh(snap.Text)
+	deliveryText, instructionDigest := a.prepareInstructionDelivery(ctx, row.AgentID, baseText, false)
+	if strings.TrimSpace(deliveryText) == "" {
+		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "notice text is empty after instruction refresh", false)
+		return replayFailed
+	}
+	applied, lastErr := a.sendWithRetry(ctx, row.AgentID, deliveryText, row.ID, row.Seq)
 	if lastErr != nil {
 		if errors.Is(lastErr, errDeliveryCancelled) {
 			return replayFailed
@@ -494,6 +505,9 @@ func (a *App) replaySystemRowLocked(ctx context.Context, row shared.Delivery) re
 		// Transport-class: row stays pending; auto-drain/hello replay retries.
 		return replayDeferred
 	}
+	// Record immediately after the runtime accepted the send, before the
+	// snapshot/finalize DB writes that may fail and leave the row replayable.
+	a.recordDeliveredInstructionVersion(row.AgentID, instructionDigest)
 	if err := a.applyNoticeSnapshot(ctx, row.AgentID, snap); err != nil {
 		a.log.Warn("replay notice: apply snapshot failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", err)
 		a.notePendingDelivery(row.AgentID)
@@ -613,7 +627,10 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		}
 	}
 	pendingCards, _ := a.PendingCards(ctx, row.AgentID)
-	text := delivery.RenderEnvelopeWithRoots(msgs, nil, pendingCards, a.threadRootsForMessages(ctx, msgs))
+	envelope := delivery.RenderEnvelopeWithRoots(msgs, nil, pendingCards, a.threadRootsForMessages(ctx, msgs))
+	// 8-T3: append the latest effective instructions/skills when this agent's
+	// delivered version is stale; no-op when already current.
+	text, instructionDigest := a.prepareInstructionDelivery(ctx, row.AgentID, envelope, false)
 
 	inflightRooms := []string{row.RoomID}
 	for _, m := range msgs {
@@ -636,6 +653,10 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		// Transport-class: row stays pending (sendWithRetry recorded last_error).
 		return replayDeferred
 	}
+	// Record the delivered instruction version after the runtime accepted the
+	// send, before cursor/finalize DB writes that may fail and leave the row
+	// replayable (a retry must not repeat the refresh block).
+	a.recordDeliveredInstructionVersion(row.AgentID, instructionDigest)
 	a.completeDeliverySuccess(ctx, row, applied, msgs)
 	return replayApplied
 }

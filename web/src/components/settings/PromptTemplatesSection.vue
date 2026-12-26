@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { errorMessage } from '../../api/client'
 import type { PersonaTemplate } from '../../api/types'
-import { isBuiltinTemplate } from '../../lib/personaTemplates'
+import { fixedLayerText, isBuiltinTemplate } from '../../lib/personaTemplates'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
 import { useMetaStore } from '../../stores/meta'
@@ -17,9 +17,9 @@ import Tag from '../ui/Tag.vue'
 import PersonaTemplateEditorDialog from './PersonaTemplateEditorDialog.vue'
 
 /**
- * M9 Settings → 05 提示词.
- *  - Fixed L0/L1 layers (platform intro / collaboration workflow / hard rules)
- *    are read-only and always injected; no editable global role prompts remain.
+ * M9/prompt-v10 Settings → 04 提示词.
+ *  - Fixed layers (commonPrompt / rolePrompt per role / hard rules) are
+ *    read-only and always injected; no editable global role prompts remain.
  *  - Default CoS / Niuma personas are read-only fallbacks from /meta.
  *  - Leader persona template library: builtin read-only, custom create/edit/delete.
  */
@@ -33,6 +33,16 @@ const ui = useUiStore()
 
 const fixed = computed(() => meta.meta?.promptDefaults)
 const promptVersion = computed(() => fixed.value?.promptVersion || '')
+const commonPromptText = computed(() => fixedLayerText('commonPrompt', fixed.value, null))
+const rolePromptSegments = computed(() => {
+  const defaults = fixed.value
+  if (!defaults) return []
+  return [
+    { key: 'cos', label: 'CoS', text: (defaults.cosPrompt ?? '').trim() },
+    { key: 'leader', label: 'Leader', text: (defaults.leaderPrompt ?? '').trim() },
+    { key: 'niuma', label: 'Niuma', text: (defaults.niumaPrompt ?? '').trim() },
+  ].filter((segment) => segment.text)
+})
 
 const templates = computed(() => store.leaderTemplates)
 const leaders = computed(() => agents.agents.filter((agent) => agent.role === 'leader'))
@@ -88,7 +98,7 @@ async function removeTemplate(template: PersonaTemplate): Promise<void> {
 
 function goToLeaderConfig(): void {
   if (!applyLeaderId.value) return
-  props.onNavigate(`/leaders/${encodeURIComponent(applyLeaderId.value)}/config`)
+  props.onNavigate(`/agents/${encodeURIComponent(applyLeaderId.value)}`)
 }
 
 async function retryLoad(): Promise<void> {
@@ -112,7 +122,7 @@ watch(
 
 <template>
   <div class="prompts-section" data-testid="prompts-section">
-    <!-- 固定层 L0 / L1（只读） -->
+    <!-- 固定层（只读） -->
     <div class="prompts-block prompts-fixed" data-testid="prompt-fixed-layers">
       <div class="prompts-block-head">
         <div>
@@ -122,17 +132,28 @@ watch(
         <Tag data-testid="prompt-layer-version">{{ promptVersion || 'prompt-v1' }}</Tag>
       </div>
       <p class="prompt-note">
-        所有角色共享且始终注入：平台介绍 → 协作流程 → 人格 → Skills → 硬规则。人格/模板不能覆盖或删除固定层；这里不再有可编辑的全局 role prompt。
+        所有角色共享且始终注入：共同提示词 → 角色提示词 → 人格 → Skills → 硬规则。人格/模板不能覆盖或删除固定层；这里不再有可编辑的全局 role prompt。
       </p>
-      <div class="prompt-layer" data-testid="prompt-layer-platform">
-        <div class="prompt-layer-head"><span>平台介绍</span><Tag>产品固定</Tag></div>
-        <Skeleton v-if="meta.loading && !fixed" variant="text" :lines="2" test-id="prompt-fixed-platform-loading" />
-        <p v-else>{{ fixed?.platformIntro || '—' }}</p>
+      <div class="prompt-layer" data-testid="prompt-layer-common">
+        <div class="prompt-layer-head"><span>共同提示词</span><Tag>产品固定</Tag></div>
+        <Skeleton v-if="meta.loading && !fixed" variant="text" :lines="2" test-id="prompt-fixed-common-loading" />
+        <p v-else>{{ commonPromptText || '—' }}</p>
       </div>
-      <div class="prompt-layer" data-testid="prompt-layer-workflow">
-        <div class="prompt-layer-head"><span>协作流程</span><Tag>产品固定</Tag></div>
-        <Skeleton v-if="meta.loading && !fixed" variant="text" :lines="2" test-id="prompt-fixed-workflow-loading" />
-        <p v-else>{{ fixed?.collaborationWorkflow || '—' }}</p>
+      <div class="prompt-layer" data-testid="prompt-layer-role">
+        <div class="prompt-layer-head"><span>角色提示词</span><Tag>产品固定</Tag></div>
+        <Skeleton v-if="meta.loading && !fixed" variant="text" :lines="2" test-id="prompt-fixed-role-loading" />
+        <template v-else>
+          <div
+            v-for="segment in rolePromptSegments"
+            :key="segment.key"
+            class="prompt-role-segment"
+            :data-testid="`prompt-layer-role-${segment.key}`"
+          >
+            <div class="prompt-layer-head"><span>角色提示词</span><Tag>{{ segment.label }}</Tag></div>
+            <p>{{ segment.text }}</p>
+          </div>
+          <p v-if="!rolePromptSegments.length">—</p>
+        </template>
       </div>
       <div class="prompt-layer" data-testid="prompt-layer-hardrules">
         <div class="prompt-layer-head"><span>硬规则</span><Tag>产品固定</Tag><Tag>最后注入</Tag></div>
@@ -298,6 +319,7 @@ watch(
 .prompts-block-head h3 { font-family: var(--serif); font-size: 18px; font-weight: 500; margin-top: 2px; }
 .prompt-note { margin: 0; font-size: 11px; line-height: 1.65; color: var(--muted); }
 .prompt-layer p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.prompt-role-segment { display: grid; gap: var(--space-1); margin-top: var(--space-2); }
 .prompt-link-row { margin-top: var(--space-2) !important; }
 .prompt-link {
   border: 0;

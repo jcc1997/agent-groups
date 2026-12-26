@@ -2,10 +2,12 @@ package sqlite
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -201,8 +203,8 @@ func TestOpenIsIdempotent(t *testing.T) {
 	var skills, personas int
 	_ = second.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&skills)
 	_ = second.QueryRow(`SELECT count(*) FROM persona_templates`).Scan(&personas)
-	if skills != 7 || personas != 5 {
-		t.Fatalf("after reopen skills=%d personas=%d, want 7/5", skills, personas)
+	if skills != len(agents.BuiltinSkills) || personas != 5 {
+		t.Fatalf("after reopen skills=%d personas=%d, want %d/5", skills, personas, len(agents.BuiltinSkills))
 	}
 }
 
@@ -300,30 +302,35 @@ func TestSkillsSeedFresh(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&count); err != nil {
 		t.Fatalf("count skills: %v", err)
 	}
-	if count != 7 {
-		t.Fatalf("platform skills = %d, want 7 (M10 builtin list)", count)
+	if count != len(agents.BuiltinSkills) || count != 9 {
+		t.Fatalf("platform skills = %d, want 9 prompt-v10 builtins", count)
 	}
 	var total int
 	if err := db.QueryRow(`SELECT count(*) FROM skills`).Scan(&total); err != nil {
 		t.Fatalf("count all skills: %v", err)
 	}
-	if total != 7 {
-		t.Fatalf("fresh DB skills = %d, want only the 7 platform builtins", total)
+	if total != 9 {
+		t.Fatalf("fresh DB skills = %d, want only the 9 platform builtins", total)
 	}
 	var defaults int
 	if err := db.QueryRow(`SELECT count(*) FROM skills WHERE default_selected = 1 AND enabled = 1`).Scan(&defaults); err != nil {
 		t.Fatalf("count defaults: %v", err)
 	}
-	if defaults != 6 {
-		t.Fatalf("default selected skills = %d, want 6", defaults)
+	if defaults != len(agents.DefaultLeaderSkillIDs) || defaults != 3 {
+		t.Fatalf("default selected skills = %d, want 3 (leader defaults)", defaults)
 	}
-	for _, id := range []string{"platform-model", "managing-up", "team-delivery", "task-execution", "task-framing", "project-playbook"} {
+	leaderDefault := map[string]bool{}
+	for _, id := range agents.DefaultLeaderSkillIDs {
+		leaderDefault[id] = true
 		var found string
 		if err := db.QueryRow(`SELECT id FROM skills WHERE id = ? AND default_selected = 1 AND enabled = 1`, id).Scan(&found); err != nil {
-			t.Fatalf("default skill %q missing: %v", id, err)
+			t.Fatalf("default leader skill %q missing: %v", id, err)
 		}
 	}
-	for _, id := range []string{"review-practice"} {
+	for _, id := range agents.BuiltinSkills {
+		if leaderDefault[id] {
+			continue
+		}
 		var def, enabled int
 		if err := db.QueryRow(`SELECT default_selected, enabled FROM skills WHERE id = ?`, id).Scan(&def, &enabled); err != nil {
 			t.Fatalf("skill %q missing: %v", id, err)
@@ -332,27 +339,42 @@ func TestSkillsSeedFresh(t *testing.T) {
 			t.Fatalf("skill %q = default:%d enabled:%d, want 0/1", id, def, enabled)
 		}
 	}
-	for _, id := range []string{"boss-alignment", "team-roles", "cos-duty", "git-workflow", "issue-design", "boss-communication"} {
+	// All old builtins (including run-a-track) and earlier retired ids stay absent.
+	retired := []string{
+		"platform-model", "managing-up", "team-delivery", "task-execution", "task-framing",
+		"project-playbook", "review-practice", "run-a-track",
+		"boss-alignment", "team-roles", "cos-duty", "git-workflow", "issue-design", "boss-communication",
+	}
+	for _, id := range retired {
 		var n int
 		if err := db.QueryRow(`SELECT count(*) FROM skills WHERE id = ?`, id).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("retired skill %q seeded (n=%d err=%v)", id, n, err)
 		}
 	}
-	for id, wantName := range map[string]string{
-		"platform-model":   "平台模型",
-		"managing-up":      "与 boss 沟通",
-		"team-delivery":    "团队交付",
-		"task-execution":   "任务执行",
-		"task-framing":     "接任务先定框",
-		"project-playbook": "项目 playbook 的生长",
-		"review-practice":  "评审实践",
-	} {
-		var name string
-		if err := db.QueryRow(`SELECT name FROM skills WHERE id = ?`, id).Scan(&name); err != nil {
+	wantNames := map[string]string{
+		"chat-requirements": "聊需求",
+		"kickoff-project":   "立项开工",
+		"talk-to-leaders":   "和 Leader 沟通",
+		"review-frame":      "看 Frame 和验收",
+		"show-boss-page":    "带 Boss 看页面",
+		"write-frame":       "写 Frame",
+		"advance-issue":     "推进 issue",
+		"lead-niuma":        "带 Niuma",
+		"do-task":           "做 task",
+	}
+	for id, wantName := range wantNames {
+		var name, desc, body string
+		if err := db.QueryRow(`SELECT name, description, body FROM skills WHERE id = ?`, id).Scan(&name, &desc, &body); err != nil {
 			t.Fatalf("skill %q missing: %v", id, err)
 		}
 		if name != wantName {
 			t.Fatalf("skill %q name = %q, want %q", id, name, wantName)
+		}
+		if desc == "" || strings.HasPrefix(desc, "**") || strings.Contains(desc, "**目标") || strings.Contains(desc, "**Goal") {
+			t.Fatalf("skill %q description = %q", id, desc)
+		}
+		if body == "" || strings.HasPrefix(body, "# ") {
+			t.Fatalf("skill %q body missing or kept H1: %q", id, body)
 		}
 	}
 	for _, id := range agents.BuiltinSkills {
@@ -360,83 +382,29 @@ func TestSkillsSeedFresh(t *testing.T) {
 		if err := db.QueryRow(`SELECT body FROM skills WHERE id = ?`, id).Scan(&body); err != nil {
 			t.Fatalf("seeded body %q missing: %v", id, err)
 		}
-		first := strings.SplitN(body, "\n", 2)[0]
-		if !strings.HasPrefix(first, "**Goal:**") && !strings.HasPrefix(first, "**目标：**") {
-			t.Fatalf("seeded body %q does not start with a Goal sentence: %q", id, first)
-		}
-	}
-	var bcName, bcDesc, bcBody string
-	var bcDefault, bcEnabled int
-	if err := db.QueryRow(`SELECT name, description, body, default_selected, enabled FROM skills WHERE id = 'managing-up'`).
-		Scan(&bcName, &bcDesc, &bcBody, &bcDefault, &bcEnabled); err != nil {
-		t.Fatalf("managing-up row: %v", err)
-	}
-	const wantDesc = "Before writing anything the boss will read, read the boss's knowledge profile and preferences, then translate internal details into the boss's language."
-	if bcName != "与 boss 沟通" || bcDesc != wantDesc || bcDefault != 1 || bcEnabled != 1 {
-		t.Fatalf("managing-up = name:%q desc:%q default:%d enabled:%d", bcName, bcDesc, bcDefault, bcEnabled)
-	}
-	for _, want := range []string{"**Goal:** Help the boss understand and decide quickly", "knowledge/boss/", "knowledge_search"} {
-		if !strings.Contains(bcBody, want) {
-			t.Fatalf("managing-up body missing %q", want)
-		}
-	}
-	var tfName, tfDesc, tfBody string
-	var tfDefault, tfEnabled int
-	if err := db.QueryRow(`SELECT name, description, body, default_selected, enabled FROM skills WHERE id = 'task-framing'`).
-		Scan(&tfName, &tfDesc, &tfBody, &tfDefault, &tfEnabled); err != nil {
-		t.Fatalf("task-framing row: %v", err)
-	}
-	const wantTFDesc = "Help the leader turn a raw request into a clear, agreed frame before planning or delegating."
-	if tfName != "接任务先定框" || tfDesc != wantTFDesc || tfDefault != 1 || tfEnabled != 1 {
-		t.Fatalf("task-framing = name:%q desc:%q default:%d enabled:%d", tfName, tfDesc, tfDefault, tfEnabled)
-	}
-	for _, want := range []string{"**Goal:** Turn a raw request into a clear, agreed frame", "depends_on", "single acceptance check", "terminal state"} {
-		if !strings.Contains(tfBody, want) {
-			t.Fatalf("task-framing body missing %q", want)
-		}
-	}
-	var ppName, ppDesc, ppBody string
-	var ppDefault, ppEnabled int
-	if err := db.QueryRow(`SELECT name, description, body, default_selected, enabled FROM skills WHERE id = 'project-playbook'`).
-		Scan(&ppName, &ppDesc, &ppBody, &ppDefault, &ppEnabled); err != nil {
-		t.Fatalf("project-playbook row: %v", err)
-	}
-	const wantPPDesc = "Guide a team to build and keep its own project playbook — how this project runs — from real work, instead of adopting a preset process."
-	if ppName != "项目 playbook 的生长" || ppDesc != wantPPDesc || ppDefault != 1 || ppEnabled != 1 {
-		t.Fatalf("project-playbook = name:%q desc:%q default:%d enabled:%d", ppName, ppDesc, ppDefault, ppEnabled)
-	}
-	for _, want := range []string{"**Goal:** Build a small, living playbook", "A playbook is how this project runs: its workflow.", "The leader owns the playbook"} {
-		if !strings.Contains(ppBody, want) {
-			t.Fatalf("project-playbook body missing %q", want)
-		}
-	}
-	for _, id := range []string{"platform-model", "team-delivery", "task-execution", "review-practice"} {
-		var desc string
-		if err := db.QueryRow(`SELECT description FROM skills WHERE id = ?`, id).Scan(&desc); err != nil || desc == "" {
-			t.Fatalf("description for %q = %q err=%v", id, desc, err)
-		}
-		if strings.Contains(desc, "**目标") || strings.HasPrefix(desc, "**Goal") {
-			t.Fatalf("description for %q took the Goal line: %q", id, desc)
+		_, canonical := agents.SkillContent(id)
+		if body != canonical {
+			t.Fatalf("seeded body %q differs from embedded canonical", id)
 		}
 	}
 }
 
-// Skills are seeded only into an empty skills table: reopening never deletes,
-// repairs or re-adds rows.
+// Skills are seeded once (marker recorded): reopening never deletes, repairs
+// or re-adds rows, including rows the boss removed.
 func TestSkillsSeedDoesNotTouchExistingRows(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
 	first, err := Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if _, err := first.Exec(`UPDATE skills SET name = 'platform-model' WHERE id = 'platform-model'`); err != nil {
-		t.Fatalf("simulate old name: %v", err)
+	if _, err := first.Exec(`UPDATE skills SET name = 'WRITE-FRAME-RENAMED' WHERE id = 'write-frame'`); err != nil {
+		t.Fatalf("simulate boss rename: %v", err)
 	}
-	if _, err := first.Exec(`DELETE FROM skills WHERE id = 'review-practice'`); err != nil {
+	if _, err := first.Exec(`DELETE FROM skills WHERE id = 'do-task'`); err != nil {
 		t.Fatalf("delete builtin: %v", err)
 	}
 	if _, err := first.Exec(`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
-		VALUES ('git-workflow', 'Leader 自建 Git', 'leader 自建', 'leader body', 'leader-a', 'leader', 0, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+		VALUES ('managing-up', 'Leader 自建旧名', 'leader 自建', 'leader body', 'leader-a', 'leader', 0, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatalf("insert user skill: %v", err)
 	}
 	_ = first.Close()
@@ -450,21 +418,216 @@ func TestSkillsSeedDoesNotTouchExistingRows(t *testing.T) {
 	if err := second.QueryRow(`SELECT count(*) FROM skills`).Scan(&total); err != nil {
 		t.Fatalf("count skills: %v", err)
 	}
-	if total != 7 {
-		t.Fatalf("skills after reopen = %d, want 7 (untouched)", total)
+	if total != 9 {
+		t.Fatalf("skills after reopen = %d, want 9 (8 remaining builtins + 1 user skill)", total)
 	}
 	var name string
-	if err := second.QueryRow(`SELECT name FROM skills WHERE id = 'platform-model'`).Scan(&name); err != nil || name != "platform-model" {
-		t.Fatalf("platform-model name = %q err=%v, want untouched 'platform-model'", name, err)
+	if err := second.QueryRow(`SELECT name FROM skills WHERE id = 'write-frame'`).Scan(&name); err != nil || name != "WRITE-FRAME-RENAMED" {
+		t.Fatalf("write-frame name = %q err=%v, want untouched renamed value", name, err)
 	}
-	var review int
-	if err := second.QueryRow(`SELECT count(*) FROM skills WHERE id = 'review-practice'`).Scan(&review); err != nil || review != 0 {
-		t.Fatalf("deleted builtin review-practice came back: %d err=%v", review, err)
+	var deleted int
+	if err := second.QueryRow(`SELECT count(*) FROM skills WHERE id = 'do-task'`).Scan(&deleted); err != nil || deleted != 0 {
+		t.Fatalf("deleted builtin do-task came back: %d err=%v", deleted, err)
 	}
 	var kind string
-	if err := second.QueryRow(`SELECT created_by_kind FROM skills WHERE id = 'git-workflow'`).Scan(&kind); err != nil || kind != "leader" {
-		t.Fatalf("user skill git-workflow = %q err=%v, want leader", kind, err)
+	if err := second.QueryRow(`SELECT created_by_kind FROM skills WHERE id = 'managing-up'`).Scan(&kind); err != nil || kind != "leader" {
+		t.Fatalf("user skill managing-up = %q err=%v, want leader", kind, err)
 	}
+}
+
+// TestSkillsSeedMarkerPreventsResurrectionAfterDeletingAll protects the seed
+// marker contract: once recorded, deleting every skill (including all nine
+// builtins) must not resurrect them on reopen; user-created rows stay intact;
+// a legacy database with no marker and count==0 still seeds the nine builtins.
+func TestSkillsSeedMarkerPreventsResurrectionAfterDeletingAll(t *testing.T) {
+	t.Run("all deleted stays empty after reopen", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "hub.db")
+		first, err := Open(path)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		if _, err := first.Exec(`DELETE FROM skills`); err != nil {
+			t.Fatalf("delete all skills: %v", err)
+		}
+		var marker string
+		if err := first.QueryRow(`SELECT value FROM meta WHERE key = ?`, platformSkillsSeedKey).Scan(&marker); err != nil || marker != platformSkillsSeedVersion {
+			t.Fatalf("seed marker after fresh open = %q err=%v, want %q", marker, err, platformSkillsSeedVersion)
+		}
+		_ = first.Close()
+
+		second, err := Open(path)
+		if err != nil {
+			t.Fatalf("reopen: %v", err)
+		}
+		defer func() { _ = second.Close() }()
+		var total int
+		if err := second.QueryRow(`SELECT count(*) FROM skills`).Scan(&total); err != nil {
+			t.Fatalf("count skills: %v", err)
+		}
+		if total != 0 {
+			t.Fatalf("skills after deleting all and reopening = %d, want 0 (marker must block resurrection)", total)
+		}
+	})
+
+	t.Run("user skill preserved with builtins deleted", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "hub.db")
+		first, err := Open(path)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		if _, err := first.Exec(`DELETE FROM skills`); err != nil {
+			t.Fatalf("delete all skills: %v", err)
+		}
+		if _, err := first.Exec(`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
+			VALUES ('user-only', '用户自建', 'user', 'user body', 'leader-a', 'leader', 0, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+			t.Fatalf("insert user skill: %v", err)
+		}
+		_ = first.Close()
+
+		second, err := Open(path)
+		if err != nil {
+			t.Fatalf("reopen: %v", err)
+		}
+		defer func() { _ = second.Close() }()
+		var total, platform int
+		if err := second.QueryRow(`SELECT count(*) FROM skills`).Scan(&total); err != nil {
+			t.Fatalf("count skills: %v", err)
+		}
+		if err := second.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&platform); err != nil {
+			t.Fatalf("count platform skills: %v", err)
+		}
+		if total != 1 || platform != 0 {
+			t.Fatalf("after reopen total=%d platform=%d, want 1/0 (user skill only)", total, platform)
+		}
+		var kind string
+		if err := second.QueryRow(`SELECT created_by_kind FROM skills WHERE id = 'user-only'`).Scan(&kind); err != nil || kind != "leader" {
+			t.Fatalf("user skill user-only = kind:%q err=%v, want leader", kind, err)
+		}
+	})
+
+	t.Run("legacy no-marker empty table still seeds", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "hub.db")
+		first, err := Open(path)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		if _, err := first.Exec(`DELETE FROM skills`); err != nil {
+			t.Fatalf("delete all skills: %v", err)
+		}
+		if _, err := first.Exec(`DELETE FROM meta WHERE key = ?`, platformSkillsSeedKey); err != nil {
+			t.Fatalf("clear seed marker: %v", err)
+		}
+		_ = first.Close()
+
+		second, err := Open(path)
+		if err != nil {
+			t.Fatalf("reopen legacy empty: %v", err)
+		}
+		defer func() { _ = second.Close() }()
+		var total, platform int
+		if err := second.QueryRow(`SELECT count(*) FROM skills`).Scan(&total); err != nil {
+			t.Fatalf("count skills: %v", err)
+		}
+		if err := second.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&platform); err != nil {
+			t.Fatalf("count platform skills: %v", err)
+		}
+		if total != 9 || platform != 9 {
+			t.Fatalf("legacy no-marker empty table after reopen total=%d platform=%d, want 9/9", total, platform)
+		}
+	})
+}
+
+// TestSkillsSeedUpgradesLegacyPlatformRows simulates a pre-prompt-v10 database:
+// the legacy platform-owned rows are retired, user-created rows are kept, the
+// nine new builtins are seeded once, and old rows never resurrect on reopen.
+func TestSkillsSeedUpgradesLegacyPlatformRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	first, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := first.Exec(`DELETE FROM skills`); err != nil {
+		t.Fatalf("clear skills: %v", err)
+	}
+	oldPlatform := []string{"platform-model", "managing-up", "team-delivery", "task-execution", "task-framing", "project-playbook", "review-practice", "run-a-track"}
+	for i, id := range oldPlatform {
+		if _, err := first.Exec(`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
+			VALUES (?, ?, 'legacy', 'legacy body', 'platform', 'platform', ?, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+			id, "旧技能 "+id, boolIntLegacy(i == 0)); err != nil {
+			t.Fatalf("insert legacy platform skill %q: %v", id, err)
+		}
+	}
+	// A user-created row with a legacy id and a custom row must both survive.
+	if _, err := first.Exec(`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
+		VALUES ('git-workflow', 'Leader 自建 Git', 'leader 自建', 'leader body', 'leader-a', 'leader', 0, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("insert user legacy-id skill: %v", err)
+	}
+	if _, err := first.Exec(`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
+		VALUES ('my-skill', 'CoS 自建', 'cos 自建', 'cos body', 'cos', 'cos', 0, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("insert user custom skill: %v", err)
+	}
+	if _, err := first.Exec(`DELETE FROM meta WHERE key = ?`, platformSkillsSeedKey); err != nil {
+		t.Fatalf("clear seed marker: %v", err)
+	}
+	_ = first.Close()
+
+	second, err := Open(path)
+	if err != nil {
+		t.Fatalf("upgrade open: %v", err)
+	}
+	var total, platform int
+	if err := second.QueryRow(`SELECT count(*) FROM skills`).Scan(&total); err != nil {
+		t.Fatalf("count skills: %v", err)
+	}
+	if err := second.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform'`).Scan(&platform); err != nil {
+		t.Fatalf("count platform skills: %v", err)
+	}
+	if total != 11 || platform != 9 {
+		t.Fatalf("after upgrade total=%d platform=%d, want 11/9 (9 new + 2 user)", total, platform)
+	}
+	for _, id := range oldPlatform {
+		var n int
+		if err := second.QueryRow(`SELECT count(*) FROM skills WHERE id = ? AND created_by_kind = 'platform'`, id).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("legacy platform skill %q survived upgrade (n=%d err=%v)", id, n, err)
+		}
+	}
+	for _, id := range agents.BuiltinSkills {
+		var kind string
+		if err := second.QueryRow(`SELECT created_by_kind FROM skills WHERE id = ?`, id).Scan(&kind); err != nil || kind != "platform" {
+			t.Fatalf("new builtin %q after upgrade = kind:%q err=%v, want platform", id, kind, err)
+		}
+	}
+	for _, tc := range []struct{ id, kind string }{{"git-workflow", "leader"}, {"my-skill", "cos"}} {
+		var got string
+		if err := second.QueryRow(`SELECT created_by_kind FROM skills WHERE id = ?`, tc.id).Scan(&got); err != nil || got != tc.kind {
+			t.Fatalf("user skill %q after upgrade = %q err=%v, want %q", tc.id, got, err, tc.kind)
+		}
+	}
+	_ = second.Close()
+
+	// Reopen: old platform rows never resurrect and the upgrade is idempotent.
+	third, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen after upgrade: %v", err)
+	}
+	defer func() { _ = third.Close() }()
+	var totalAgain, oldCount int
+	if err := third.QueryRow(`SELECT count(*) FROM skills`).Scan(&totalAgain); err != nil {
+		t.Fatalf("count skills after reopen: %v", err)
+	}
+	if err := third.QueryRow(`SELECT count(*) FROM skills WHERE created_by_kind = 'platform' AND id IN ('platform-model','managing-up','team-delivery','task-execution','task-framing','project-playbook','review-practice','run-a-track')`).Scan(&oldCount); err != nil {
+		t.Fatalf("count legacy platform rows after reopen: %v", err)
+	}
+	if totalAgain != 11 || oldCount != 0 {
+		t.Fatalf("after reopen total=%d legacyPlatform=%d, want 11/0", totalAgain, oldCount)
+	}
+}
+
+func boolIntLegacy(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 // TestSeedPlatformPersonasIdempotentAndNonDestructive verifies re-seeding is
@@ -479,6 +642,21 @@ func TestSeedPlatformPersonasIdempotentAndNonDestructive(t *testing.T) {
 	seeds := agents.PersonaSeeds()
 	if len(seeds) != 5 {
 		t.Fatalf("agents.PersonaSeeds() = %d seeds, want 5", len(seeds))
+	}
+	// Simulate a pre-prompt-v10 database (no persona marker, legacy platform
+	// rows): the first seed call performs the one-time upgrade, the second is
+	// the repeat seed and must be a no-op.
+	if _, err := db.Exec(`DELETE FROM meta WHERE key = 'platform_personas_seed_version'`); err != nil {
+		t.Fatalf("clear persona seed marker: %v", err)
+	}
+	for _, s := range seeds {
+		if _, err := db.Exec(`UPDATE persona_templates SET name = ?, description = ?, body = ?, role = ?, builtin = 0, enabled = 0, sort_order = 99 WHERE id = ?`,
+			"LEGACY "+s.ID, "legacy desc", "legacy body", "leader", s.ID); err != nil {
+			t.Fatalf("rewrite builtin %q to legacy: %v", s.ID, err)
+		}
+	}
+	if err := db.seedPlatformPersonas(); err != nil {
+		t.Fatalf("upgrade seed: %v", err)
 	}
 	if err := db.seedPlatformPersonas(); err != nil {
 		t.Fatalf("repeat seed: %v", err)
@@ -527,6 +705,331 @@ func TestSeedPlatformPersonasIdempotentAndNonDestructive(t *testing.T) {
 	if err := reopened.QueryRow(`SELECT count(*) FROM persona_templates`).Scan(&count); err != nil || count != 5 {
 		t.Fatalf("count after reopen = %d err=%v, want 5", count, err)
 	}
+}
+
+// TestSeedPlatformPersonasUpgradesLegacyPlatformRows simulates a pre-prompt-v10
+// database: platform-owned builtin rows are updated once to the new seeds,
+// user-created rows reusing a builtin id are untouched, missing builtins are
+// re-added, and after the marker is written local edits are kept across opens.
+func TestSeedPlatformPersonasUpgradesLegacyPlatformRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	first, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	seeds := agents.PersonaSeeds()
+	if len(seeds) != 5 {
+		t.Fatalf("agents.PersonaSeeds() = %d seeds, want 5", len(seeds))
+	}
+	missingAtUpgrade := seeds[len(seeds)-1]
+	userOwned := seeds[2]
+
+	// Build a legacy database: no persona marker, legacy platform rows, one
+	// builtin id taken over by a user-created row, one builtin absent.
+	if _, err := first.Exec(`DELETE FROM meta WHERE key = 'platform_personas_seed_version'`); err != nil {
+		t.Fatalf("clear persona seed marker: %v", err)
+	}
+	for _, s := range seeds {
+		switch s.ID {
+		case userOwned.ID:
+			if _, err := first.Exec(`DELETE FROM persona_templates WHERE id = ?`, s.ID); err != nil {
+				t.Fatalf("delete builtin %q: %v", s.ID, err)
+			}
+		case missingAtUpgrade.ID:
+			if _, err := first.Exec(`DELETE FROM persona_templates WHERE id = ?`, s.ID); err != nil {
+				t.Fatalf("delete builtin %q: %v", s.ID, err)
+			}
+		default:
+			if _, err := first.Exec(`UPDATE persona_templates SET name = ?, description = ?, body = ?, role = ?, builtin = 0, enabled = 0, sort_order = 99, updated_at = '2026-01-01T00:00:00Z' WHERE id = ?`,
+				"OLD "+s.ID, "old desc", "old body with boss and old duties", "leader", s.ID); err != nil {
+				t.Fatalf("rewrite builtin %q to legacy: %v", s.ID, err)
+			}
+		}
+	}
+	if _, err := first.Exec(`INSERT INTO persona_templates (id, name, description, body, role, builtin, enabled, sort_order, created_by, created_by_kind, created_at, updated_at)
+		VALUES (?, 'USER NAME', 'user desc', 'USER BODY', 'leader', 0, 1, 7, 'leader-a', 'leader', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		userOwned.ID); err != nil {
+		t.Fatalf("insert user-created same-id row: %v", err)
+	}
+	_ = first.Close()
+
+	second, err := Open(path)
+	if err != nil {
+		t.Fatalf("upgrade open: %v", err)
+	}
+	var marker string
+	if err := second.QueryRow(`SELECT value FROM meta WHERE key = 'platform_personas_seed_version'`).Scan(&marker); err != nil || marker != "prompt-v10" {
+		t.Fatalf("persona seed marker = %q err=%v, want prompt-v10", marker, err)
+	}
+	for _, s := range seeds {
+		if s.ID == userOwned.ID {
+			var name, body, kind string
+			var builtin int
+			if err := second.QueryRow(`SELECT name, body, created_by_kind, builtin FROM persona_templates WHERE id = ?`, s.ID).Scan(&name, &body, &kind, &builtin); err != nil {
+				t.Fatalf("read user-created row %q: %v", s.ID, err)
+			}
+			if name != "USER NAME" || body != "USER BODY" || kind != "leader" || builtin != 0 {
+				t.Fatalf("user-created row %q overwritten: name=%q body=%q kind=%q builtin=%d", s.ID, name, body, kind, builtin)
+			}
+			continue
+		}
+		var name, desc, body, role string
+		var builtin, enabled, sortOrder int
+		if err := second.QueryRow(`SELECT name, description, body, role, builtin, enabled, sort_order FROM persona_templates WHERE id = ?`, s.ID).Scan(&name, &desc, &body, &role, &builtin, &enabled, &sortOrder); err != nil {
+			t.Fatalf("read upgraded builtin %q: %v", s.ID, err)
+		}
+		if name != s.Name || desc != s.Description || body != s.Body || role != s.Role || builtin != 1 || enabled != 1 || sortOrder != s.SortOrder {
+			t.Fatalf("builtin %q not upgraded to seed: name=%q desc=%q role=%q builtin=%d enabled=%d sort=%d", s.ID, name, desc, role, builtin, enabled, sortOrder)
+		}
+		if strings.Contains(strings.ToLower(body), "boss") {
+			t.Fatalf("upgraded builtin %q body still mentions boss", s.ID)
+		}
+	}
+	var count int
+	if err := second.QueryRow(`SELECT count(*) FROM persona_templates`).Scan(&count); err != nil || count != 5 {
+		t.Fatalf("count after upgrade = %d err=%v, want 5 (4 platform + 1 user row)", count, err)
+	}
+
+	// After the marker is written, local edits to a builtin survive reopen and
+	// a missing builtin is still re-added.
+	locallyEdited := seeds[0]
+	if _, err := second.Exec(`UPDATE persona_templates SET name = 'LOCAL NAME', body = 'LOCAL BODY', enabled = 0 WHERE id = ?`, locallyEdited.ID); err != nil {
+		t.Fatalf("local edit builtin: %v", err)
+	}
+	missingLater := seeds[1]
+	if _, err := second.Exec(`DELETE FROM persona_templates WHERE id = ?`, missingLater.ID); err != nil {
+		t.Fatalf("delete builtin %q: %v", missingLater.ID, err)
+	}
+	_ = second.Close()
+
+	third, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() { _ = third.Close() }()
+	var name, body string
+	var enabled int
+	if err := third.QueryRow(`SELECT name, body, enabled FROM persona_templates WHERE id = ?`, locallyEdited.ID).Scan(&name, &body, &enabled); err != nil {
+		t.Fatalf("read locally edited builtin: %v", err)
+	}
+	if name != "LOCAL NAME" || body != "LOCAL BODY" || enabled != 0 {
+		t.Fatalf("reopen overwrote local builtin edit: name=%q body=%q enabled=%d", name, body, enabled)
+	}
+	if err := third.QueryRow(`SELECT body FROM persona_templates WHERE id = ?`, missingLater.ID).Scan(&body); err != nil || body != missingLater.Body {
+		t.Fatalf("missing builtin %q not re-seeded on reopen: err=%v", missingLater.ID, err)
+	}
+	var userKind string
+	if err := third.QueryRow(`SELECT created_by_kind FROM persona_templates WHERE id = ?`, userOwned.ID).Scan(&userKind); err != nil || userKind != "leader" {
+		t.Fatalf("user-created row %q = %q err=%v after reopen, want leader", userOwned.ID, userKind, err)
+	}
+}
+
+// TestSkillsSeedMigratesLegacyAgentConfigSkills simulates a pre-prompt-v10
+// database whose agent_configs still reference retired platform skill ids:
+// the first skills seed migrates the skills arrays once (role defaults when
+// all entries are retired, filtered/deduped otherwise), preserves every other
+// config field, bumps version/updated_at only for changed rows, and never
+// migrates again after the marker is written.
+func TestSkillsSeedMigratesLegacyAgentConfigSkills(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	first, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := first.Exec(`DELETE FROM meta WHERE key = ?`, platformSkillsSeedKey); err != nil {
+		t.Fatalf("clear skills seed marker: %v", err)
+	}
+	type cfgCase struct {
+		id         string
+		agentRole  string
+		config     string
+		wantSkills []string // nil = config untouched
+	}
+	cases := []cfgCase{
+		{
+			id: "cos-old", agentRole: "cos",
+			config:     `{"role":"cos","skills":["managing-up"],"model":"m1","permissions":{"allowNetwork":true}}`,
+			wantSkills: agents.DefaultCoSSkillIDs,
+		},
+		{
+			id: "leader-old6", agentRole: "leader",
+			config:     `{"role":"leader","skills":["task-framing","task-execution","project-playbook","review-practice","boss-alignment","team-roles"],"runtime":"claude","defaultProjectId":"p1"}`,
+			wantSkills: agents.DefaultLeaderSkillIDs,
+		},
+		{
+			id: "leader-mixed", agentRole: "leader",
+			config:     `{"role":"leader","skills":["task-framing","my-skill"],"customSkills":[{"id":"x","body":"b"}],"language":"zh"}`,
+			wantSkills: []string{"my-skill"},
+		},
+		{
+			id: "leader-mixed-dedupe", agentRole: "leader",
+			config:     `{"role":"leader","skills":["task-framing","my-skill","managing-up","my-skill","write-frame","my-skill"]}`,
+			wantSkills: []string{"my-skill", "write-frame"},
+		},
+		{
+			id: "leader-role-default", agentRole: "leader",
+			config:     `{"skills":["managing-up"]}`,
+			wantSkills: agents.DefaultLeaderSkillIDs,
+		},
+		{
+			id: "leader-unknown-role", agentRole: "leader",
+			config:     `{"role":"boss","skills":["managing-up"]}`,
+			wantSkills: agents.DefaultLeaderSkillIDs,
+		},
+		{
+			id: "niuma-old", agentRole: "niuma",
+			config:     `{"role":"niuma","skills":["task-execution","review-practice"],"runtime":"codex"}`,
+			wantSkills: agents.DefaultNiumaSkillIDs,
+		},
+		{
+			id: "leader-empty", agentRole: "leader",
+			config: `{"role":"leader","skills":[],"model":"keep"}`,
+		},
+		{
+			id: "leader-no-retired", agentRole: "leader",
+			config: `{"skills":["write-frame","advance-issue"]}`,
+		},
+		{
+			id: "leader-null", agentRole: "leader",
+			config: `{"role":"leader","skills":null,"model":"keep"}`,
+		},
+		{
+			id: "leader-nonarray", agentRole: "leader",
+			config: `{"role":"leader","skills":"managing-up","model":"keep"}`,
+		},
+	}
+	for _, tc := range cases {
+		if _, err := first.Exec(`INSERT INTO agents (id, role, name, status, runtime, created_at, updated_at) VALUES (?, ?, ?, 'idle', 'claude', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+			tc.id, tc.agentRole, tc.id); err != nil {
+			t.Fatalf("insert agent %q: %v", tc.id, err)
+		}
+		if _, err := first.Exec(`INSERT INTO agent_configs (agent_id, config, version, updated_at) VALUES (?, ?, 1, '2026-01-01T00:00:00Z')`,
+			tc.id, tc.config); err != nil {
+			t.Fatalf("insert agent_config %q: %v", tc.id, err)
+		}
+	}
+	_ = first.Close()
+
+	second, err := Open(path)
+	if err != nil {
+		t.Fatalf("upgrade open: %v", err)
+	}
+	var marker string
+	if err := second.QueryRow(`SELECT value FROM meta WHERE key = ?`, platformSkillsSeedKey).Scan(&marker); err != nil || marker != platformSkillsSeedVersion {
+		t.Fatalf("skills seed marker = %q err=%v, want %q", marker, err, platformSkillsSeedVersion)
+	}
+	for _, tc := range cases {
+		var gotConfig, gotUpdatedAt string
+		var version int
+		if err := second.QueryRow(`SELECT config, version, updated_at FROM agent_configs WHERE agent_id = ?`, tc.id).Scan(&gotConfig, &version, &gotUpdatedAt); err != nil {
+			t.Fatalf("read agent_config %q: %v", tc.id, err)
+		}
+		if tc.wantSkills == nil {
+			if gotConfig != tc.config {
+				t.Fatalf("agent_config %q should be untouched:\n got: %s\nwant: %s", tc.id, gotConfig, tc.config)
+			}
+			if version != 1 || gotUpdatedAt != "2026-01-01T00:00:00Z" {
+				t.Fatalf("agent_config %q version=%d updated_at=%q, want untouched 1/old", tc.id, version, gotUpdatedAt)
+			}
+			continue
+		}
+		if version != 2 {
+			t.Fatalf("agent_config %q version = %d, want 2 after migration", tc.id, version)
+		}
+		if gotUpdatedAt == "2026-01-01T00:00:00Z" {
+			t.Fatalf("agent_config %q updated_at not bumped: %q", tc.id, gotUpdatedAt)
+		}
+		var gotSkills []string
+		if err := json.Unmarshal(rawJSONField(t, gotConfig, "skills"), &gotSkills); err != nil {
+			t.Fatalf("agent_config %q skills not a string array: %v (%s)", tc.id, err, gotConfig)
+		}
+		if !slices.Equal(gotSkills, tc.wantSkills) {
+			t.Fatalf("agent_config %q skills = %v, want %v", tc.id, gotSkills, tc.wantSkills)
+		}
+		// Every other config field must be preserved.
+		before := decodeConfigMap(t, tc.config)
+		after := decodeConfigMap(t, gotConfig)
+		if len(before) != len(after) {
+			t.Fatalf("agent_config %q key set changed: before=%v after=%v", tc.id, before, after)
+		}
+		for k, v := range before {
+			if k == "skills" {
+				continue
+			}
+			if !reflectJSONEqual(t, v, after[k]) {
+				t.Fatalf("agent_config %q field %q not preserved: before=%v after=%v", tc.id, k, v, after[k])
+			}
+		}
+	}
+
+	// A manual skills change after the marker is written must survive reopen
+	// and the migration must not run again.
+	if _, err := second.Exec(`UPDATE agent_configs SET config = ?, version = version + 1, updated_at = '2026-03-01T00:00:00Z' WHERE agent_id = 'leader-old6'`,
+		`{"role":"leader","skills":["my-custom"],"runtime":"claude"}`); err != nil {
+		t.Fatalf("manual skills edit: %v", err)
+	}
+	_ = second.Close()
+
+	third, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() { _ = third.Close() }()
+	var gotConfig, gotUpdatedAt string
+	var version int
+	if err := third.QueryRow(`SELECT config, version, updated_at FROM agent_configs WHERE agent_id = 'leader-old6'`).Scan(&gotConfig, &version, &gotUpdatedAt); err != nil {
+		t.Fatalf("read manually edited agent_config: %v", err)
+	}
+	var skills []string
+	if err := json.Unmarshal(rawJSONField(t, gotConfig, "skills"), &skills); err != nil || !slices.Equal(skills, []string{"my-custom"}) {
+		t.Fatalf("manual skills edit reverted on reopen: skills=%v err=%v config=%s", skills, err, gotConfig)
+	}
+	if version != 3 || gotUpdatedAt != "2026-03-01T00:00:00Z" {
+		t.Fatalf("manual edit metadata after reopen = version:%d updated_at:%q, want 3/2026-03-01T00:00:00Z", version, gotUpdatedAt)
+	}
+	if err := third.QueryRow(`SELECT config, version FROM agent_configs WHERE agent_id = 'cos-old'`).Scan(&gotConfig, &version); err != nil {
+		t.Fatalf("read cos-old: %v", err)
+	}
+	if err := json.Unmarshal(rawJSONField(t, gotConfig, "skills"), &skills); err != nil || !slices.Equal(skills, agents.DefaultCoSSkillIDs) || version != 2 {
+		t.Fatalf("cos-old after reopen = version:%d skills:%v err=%v", version, skills, err)
+	}
+}
+
+func rawJSONField(t *testing.T, config, field string) json.RawMessage {
+	t.Helper()
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(config), &m); err != nil {
+		t.Fatalf("decode config JSON %q: %v", config, err)
+	}
+	raw, ok := m[field]
+	if !ok {
+		t.Fatalf("config %q missing field %q", config, field)
+	}
+	return raw
+}
+
+func decodeConfigMap(t *testing.T, config string) map[string]any {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(config))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		t.Fatalf("decode config map %q: %v", config, err)
+	}
+	return m
+}
+
+func reflectJSONEqual(t *testing.T, a, b any) bool {
+	t.Helper()
+	ra, err := json.Marshal(a)
+	if err != nil {
+		t.Fatalf("marshal comparison value: %v", err)
+	}
+	rb, err := json.Marshal(b)
+	if err != nil {
+		t.Fatalf("marshal comparison value: %v", err)
+	}
+	return string(ra) == string(rb)
 }
 
 func TestMigrationListValidation(t *testing.T) {

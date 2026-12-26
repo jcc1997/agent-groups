@@ -156,7 +156,7 @@ func (e *m7Env) seedCoS() (agentID, bossRoomID string) {
 	now := nowString()
 	secID := "sec-" + id.New("a")[2:]
 	sec := shared.Agent{ID: secID, Role: shared.RoleCoS, Name: "Old Humpy", Status: shared.AgentCreated, Runtime: shared.RuntimeDSH, NodeID: "", CreatedAt: now, UpdatedAt: now}
-	if err := e.store.CreateAgent(e.ctx, sec, `{"role":"cos","skills":["managing-up"]}`); err != nil {
+	if err := e.store.CreateAgent(e.ctx, sec, `{"role":"cos","skills":["talk-to-leaders"]}`); err != nil {
 		e.t.Fatalf("seed cos agent: %v", err)
 	}
 	bossRoomID = id.New("room")

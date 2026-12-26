@@ -137,7 +137,18 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 			return shared.WorkerCreated{}, vErr
 		}
 	}
-	normalizedSkills, serr := a.validateSkillSelection(ctx, niumaCfg.Skills)
+	// New niuma default to the enabled niuma role defaults from the repo;
+	// skills never inherit from the leader (DefaultNiumaConfig keeps the
+	// leader's skills out). An explicit non-empty selection (including one from
+	// in.Config) is validated strictly; omitted/blank uses the defaults.
+	skillIDs := nonBlankSkillIDs(niumaCfg.Skills)
+	var normalizedSkills []string
+	var serr *shared.Error
+	if len(skillIDs) == 0 {
+		normalizedSkills, serr = a.enabledDefaultSkillIDs(ctx, agents.DefaultNiumaSkillIDs)
+	} else {
+		normalizedSkills, serr = a.validateSkillSelection(ctx, skillIDs)
+	}
 	if serr != nil {
 		return shared.WorkerCreated{}, serr
 	}
@@ -434,12 +445,9 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 	if detailErr != nil {
 		return shared.AgentDetail{}, detailErr
 	}
-	if _, ok := patchObj["skills"]; ok {
-		if fresh, found, gerr := a.store.GetAgent(ctx, niumaID); gerr == nil && found {
-			hot, warning := a.reloadAgentSkills(ctx, fresh)
-			detail.HotReloaded, detail.Warning = hot, warning
-		}
-	}
+	// 8-T3: skill/instruction changes are saved only here; running niuma pick
+	// them up on the next delivery refresh, without Stop→Start or interrupting
+	// the current turn.
 	return detail, nil
 }
 

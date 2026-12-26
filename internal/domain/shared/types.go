@@ -1450,8 +1450,10 @@ type AgentDetail struct {
 	Workspace *WorkspaceBinding `json:"workspace,omitempty"`
 	Worktree  string            `json:"worktree,omitempty"`
 	Branch    string            `json:"branch,omitempty"`
-	// HotReloaded reports a niuma skills change that was applied by
-	// stop+start (skills v2 hot reload); Warning explains a failed reload.
+	// HotReloaded is kept for API compatibility and is no longer set: skill/
+	// instruction changes are not Stop→Started/reloaded; they take effect on
+	// the next real delivery refresh (8-T3). Warning is likewise retained for
+	// compatibility.
 	HotReloaded bool   `json:"hotReloaded,omitempty"`
 	Warning     string `json:"warning,omitempty"`
 }
@@ -1560,10 +1562,18 @@ type MetaOutput struct {
 	PromptDefaults *PromptDefaults `json:"promptDefaults,omitempty"`
 }
 
-// PromptDefaults is the fixed-layer and default-persona text exposed to
-// Settings / prompt preview (M9 layered prompt model). The old global role_*
-// override fields are gone: role personas are per-agent editable templates.
+// PromptDefaults is the fixed prompt layers and default-persona text exposed
+// to Settings / prompt preview (prompt-v10 layered prompt model). CommonPrompt
+// combines the old platform intro and collaboration workflow; RolePrompt is
+// selected per agent role. PlatformIntro and CollaborationWorkflow are legacy
+// aliases kept for existing clients and are both set to CommonPrompt. The old
+// global role_* override fields are gone: personas are per-agent editable
+// style templates.
 type PromptDefaults struct {
+	CommonPrompt            string `json:"commonPrompt"`
+	CoSPrompt               string `json:"cosPrompt"`
+	LeaderPrompt            string `json:"leaderPrompt"`
+	NiumaPrompt             string `json:"niumaPrompt"`
 	PlatformIntro           string `json:"platformIntro"`
 	CollaborationWorkflow   string `json:"collaborationWorkflow"`
 	HardRules               string `json:"hardRules"`

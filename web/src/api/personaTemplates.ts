@@ -147,19 +147,32 @@ export function normalizePromptPreview(payload: unknown): PromptPreview {
   let layers = rawLayers.map((item, index) => normalizePreviewLayer(item, index))
   if (!layers.length) {
     const flat: Array<[string, string]> = [
-      ['platformIntro', '平台介绍'],
-      ['collaborationWorkflow', '协作流程'],
+      ['commonPrompt', '共同提示词'],
+      ['rolePrompt', '角色提示词'],
       ['persona', '角色人格'],
       ['skills', 'Skills'],
       ['hardRules', '硬规则'],
     ]
+    const flatText = (key: string): string | undefined => {
+      if (key === 'commonPrompt') {
+        return (
+          pickString(record, 'commonPrompt', 'common_prompt') ??
+          pickString(record, 'platformIntro', 'platform_intro') ??
+          pickString(record, 'collaborationWorkflow', 'collaboration_workflow')
+        )
+      }
+      if (key === 'rolePrompt') return pickString(record, 'rolePrompt', 'role_prompt')
+      if (key === 'hardRules') return pickString(record, 'hardRules', 'hard_rules')
+      return pickString(record, key)
+    }
     layers = flat
-      .filter(([key]) => typeof pick(record, key) === 'string')
-      .map(([key, title]) => ({
+      .map(([key, title]) => ({ key, title, text: flatText(key) }))
+      .filter((item): item is { key: string; title: string; text: string } => item.text !== undefined)
+      .map(({ key, title, text }) => ({
         key,
         title,
         source: undefined,
-        text: pickString(record, key) ?? '',
+        text,
       }))
   }
   const skillIds = listOf(record, 'skillIds', 'skill_ids')
@@ -169,6 +182,8 @@ export function normalizePromptPreview(payload: unknown): PromptPreview {
     agentId: pickString(record, 'agentId', 'agent_id') ?? '',
     role: pickString(record, 'role'),
     promptVersion: pickString(record, 'promptVersion', 'prompt_version'),
+    commonPrompt: pickString(record, 'commonPrompt', 'common_prompt'),
+    rolePrompt: pickString(record, 'rolePrompt', 'role_prompt'),
     personaSource: pickString(record, 'personaSource', 'persona_source'),
     personaTemplateId: pickString(record, 'personaTemplateId', 'persona_template_id'),
     skillMode: pickString(record, 'skillMode', 'skill_mode'),

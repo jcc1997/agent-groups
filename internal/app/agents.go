@@ -93,7 +93,9 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 	if perr := a.applyLeaderCreationPersona(ctx, in, &cfg); perr != nil {
 		return shared.CreateAgentResult{}, perr
 	}
-	// Skills v2: empty selection means the repo entries marked defaultSelected.
+	// Skills v2: an omitted selection means the repo entries marked
+	// defaultSelected (seeded from agents.DefaultLeaderSkillIDs); an explicit
+	// empty array stays empty (the human deselected all).
 	if len(cfg.Skills) == 0 && !in.SkillsProvided() {
 		defaults, derr := a.defaultSkillSelection(ctx)
 		if derr != nil {
@@ -398,6 +400,9 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 	if err := a.store.UpdateAgentStatus(ctx, agentID, shared.AgentIdle, "", agent.UpdatedAt); err != nil {
 		return shared.Agent{}, internal(err)
 	}
+	// 8-T3: the Spawn injected the current effective instructions/skills;
+	// seed the delivered version after successful Start (never on failure).
+	a.recordDeliveredInstructionVersion(agentID, spec.InstructionDigest)
 	a.clearLastError(agentID)
 	agent.LastError, agent.LastErrorKind, agent.LastErrorCode, agent.LastErrorAt = "", "", "", ""
 	if recoveryAction != "" {
@@ -651,13 +656,9 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 	if detailErr != nil {
 		return shared.AgentDetail{}, detailErr
 	}
-	// Skills v2 hot reload: running niuma apply skill changes immediately.
-	if _, ok := p["skills"]; ok && agent.Role == shared.RoleNiuma {
-		if fresh, found, gerr := a.store.GetAgent(ctx, agentID); gerr == nil && found {
-			hot, warning := a.reloadAgentSkills(ctx, fresh)
-			detail.HotReloaded, detail.Warning = hot, warning
-		}
-	}
+	// 8-T3: skill/instruction changes are saved only here; running agents pick
+	// them up on the next delivery refresh, without Stop→Start or interrupting
+	// the current turn.
 	return detail, nil
 }
 
