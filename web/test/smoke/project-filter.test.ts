@@ -399,8 +399,9 @@ describe('desktop project issue list URL filters', () => {
   it('defaults to incomplete and keeps every filter in the URL (replace, preserve other query)', async () => {
     const hub = hubFor()
     const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues?keep=1', hub)
-    expect(wrapper.find('[data-testid="project-rail"] [data-testid="issue-row"]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-testid="project-rail"] [data-testid="project-row"]')).toHaveLength(1)
+    // The project page has no middle project rail; the list lives at /projects.
+    expect(wrapper.find('[data-testid="project-rail"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="project-back-to-list"]').exists()).toBe(true)
     expect(rowIds(wrapper)).toEqual(['iss-open', 'iss-draft', 'iss-accepting'])
     const statusSelect = wrapper.get('[data-testid="issue-filter-status"]')
     expect((statusSelect.element as HTMLSelectElement).value).toBe('incomplete')

@@ -19,8 +19,6 @@ import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import PageHeader from '../ui/PageHeader.vue'
-import Skeleton from '../ui/Skeleton.vue'
-import SplitLayout from '../ui/SplitLayout.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
 import DocsPanel from '../docs/DocsPanel.vue'
 import CreateIssueDialog from './CreateIssueDialog.vue'
@@ -40,13 +38,14 @@ import { routePath } from '../../router'
  * `/projects/:id/issues/:issueId`, `/projects/:id/playbook`,
  * `/projects/:id/docs`, `/projects/:id/settings`).
  *
- * Left rail lists projects only (counts, archived toggle); the pane holds the
- * project header/actions, per-project tabs (issue / Playbook / 文档), and the
- * URL-filtered issue list with create dialog (issue detail redesign is T7).
+ * `/projects` is the project list (`项目` nav entry). Inside a project the pane
+ * takes the full width (no middle project column) with a link back to the
+ * project list; the docs tab keeps its knowledge tree collapsible so the doc
+ * content gets the primary width.
  */
 const props = defineProps<PageProps>()
 const projectsStore = useProjectsStore()
-const ws = useProjectWorkspace(props, { rootOverview: true })
+const ws = useProjectWorkspace(props)
 
 const {
   routeName,
@@ -150,9 +149,18 @@ const {
 const showArchived = ref(false)
 const menuOpen = ref(false)
 const menuWrapRef = ref<HTMLElement | null>(null)
+/** Docs file list starts open when no file is selected and folds away once a doc opens. */
+const treeOpen = ref(true)
+watch(
+  knowledgeFileId,
+  (path) => {
+    if (path) treeOpen.value = false
+  },
+  { immediate: true },
+)
 
 const isProjectsRoot = computed(() => routeName.value === 'projects')
-const isOverviewRoute = computed(() => routeName.value === 'projects' || routeName.value === 'project')
+const isOverviewRoute = computed(() => routeName.value === 'project')
 const isKnowledgeRoute = computed(() => routeName.value === 'project-knowledge')
 const chatLayout = useCosChatLayoutStore()
 watch(isKnowledgeRoute, (active) => chatLayout.setDocumentActive(active), { immediate: true })
@@ -229,7 +237,6 @@ usePageSettled(() => {
 })
 
 const showListSkeleton = computed(() => projectsLoading.value && !projects.value.length)
-const showSplit = computed(() => !isProjectsRoot.value || projects.value.length > 0 || Boolean(activeProjectId.value))
 const issueTasksLoading = computed(() => issueLoading.value && !issueDetailOf(issueId.value))
 const issuePageError = computed(() => [projectError.value, issueError.value].filter(Boolean).join(' · '))
 const issueEmptyCopy = issueEmptyDescription()
@@ -242,11 +249,7 @@ const visibleProjects = computed(() =>
 )
 
 const activeTab = computed<'issues' | 'playbook' | 'docs' | ''>(() => {
-  if (
-    routeName.value === 'projects' ||
-    routeName.value === 'project' ||
-    routeName.value === 'project-issue'
-  ) {
+  if (routeName.value === 'project' || routeName.value === 'project-issue') {
     return 'issues'
   }
   if (routeName.value === 'project-playbook') return 'playbook'
@@ -342,9 +345,9 @@ function selectKnowledgeFile(path: string): void {
       test-id="projects-error"
     />
 
-    <template v-if="!showSplit">
+    <template v-if="isProjectsRoot">
       <ErrorBanner
-        v-if="projectsError"
+        v-if="projectsError && !projects.length"
         message="项目列表加载失败，请重试。"
         :hint="projectsError"
         :retrying="projectsLoading"
@@ -357,88 +360,65 @@ function selectKnowledgeFile(path: string): void {
         <div class="project-skeleton-row"></div>
       </div>
       <EmptyState
-        v-else
+        v-else-if="!projects.length"
         title="还没有项目"
         description="项目用来组织一个目标的 issue、Playbook 与知识库。点「＋ 新建项目」开始，或跟 CoS 说说你想做什么。"
         data-testid="projects-empty"
       >
         <Button size="sm" variant="solid" data-testid="projects-create-empty" :on-click="openCreate">＋ 新建项目</Button>
       </EmptyState>
+
+      <nav v-else class="project-list project-list-page" aria-label="项目列表" data-testid="project-rail">
+        <div class="project-rail-head">
+          <span class="project-rail-label">项目</span>
+          <label class="project-archived-toggle">
+            <input
+              v-model="showArchived"
+              type="checkbox"
+              data-testid="project-show-archived"
+            />
+            <span>显示已归档</span>
+          </label>
+        </div>
+
+        <p
+          v-if="!visibleProjects.length"
+          class="project-rail-empty"
+          data-testid="project-rail-empty"
+        >没有显示的项目；勾选「显示已归档」可查看已归档项目。</p>
+
+        <div
+          v-for="item in visibleProjects"
+          :key="item.id"
+          class="project-group"
+          :data-project-id="item.id"
+        >
+          <button
+            type="button"
+            class="project-row-item"
+            :class="{ active: item.id === activeProjectId }"
+            data-testid="project-row"
+            :data-project-id="item.id"
+            :data-archived="isArchivedProject(item) ? 'true' : undefined"
+            :aria-current="item.id === activeProjectId ? 'page' : undefined"
+            :title="item.name"
+            @click="openProject(item.id)"
+          >
+            <span class="project-row-main">
+              <span class="project-row-name" :title="item.name">{{ item.name }}</span>
+              <span class="project-row-counts" data-testid="project-row-counts">{{ countsLabel(item) }}</span>
+            </span>
+            <span
+              v-if="isArchivedProject(item)"
+              class="project-archived-tag"
+              data-testid="project-row-archived-tag"
+            >已归档</span>
+          </button>
+        </div>
+      </nav>
     </template>
 
-    <SplitLayout
-      v-else
-      class="project-page"
-      :class="{ 'has-cos-chat-dock': chatLayout.docDocked }"
-      :collapsed="chatLayout.railCollapsed"
-      variant="directory"
-    >
-      <template #index>
-        <nav class="project-list" aria-label="项目列表" data-testid="project-rail">
-          <Skeleton
-            v-if="!projects.length && projectsLoading"
-            variant="text"
-            :lines="3"
-            test-id="project-rail-loading"
-          />
-          <template v-else>
-            <div class="project-rail-head">
-              <span class="project-rail-label">项目</span>
-              <label class="project-archived-toggle">
-                <input
-                  v-model="showArchived"
-                  type="checkbox"
-                  data-testid="project-show-archived"
-                />
-                <span>显示已归档</span>
-              </label>
-            </div>
-
-            <EmptyState
-              v-if="!projects.length"
-              title="还没有项目"
-              description="点右上角「＋ 新建项目」开始，或跟 CoS 说说你想做什么。"
-              data-testid="projects-rail-empty"
-            />
-            <p
-              v-else-if="!visibleProjects.length"
-              class="project-rail-empty"
-              data-testid="project-rail-empty"
-            >没有显示的项目；勾选「显示已归档」可查看已归档项目。</p>
-
-            <div
-              v-for="item in visibleProjects"
-              :key="item.id"
-              class="project-group"
-              :data-project-id="item.id"
-            >
-              <button
-                type="button"
-                class="project-row-item"
-                :class="{ active: item.id === activeProjectId }"
-                data-testid="project-row"
-                :data-project-id="item.id"
-                :data-archived="isArchivedProject(item) ? 'true' : undefined"
-                :aria-current="item.id === activeProjectId ? 'page' : undefined"
-                :title="item.name"
-                @click="openProject(item.id)"
-              >
-                <span class="project-row-main">
-                  <span class="project-row-name" :title="item.name">{{ item.name }}</span>
-                  <span class="project-row-counts" data-testid="project-row-counts">{{ countsLabel(item) }}</span>
-                </span>
-                <span
-                  v-if="isArchivedProject(item)"
-                  class="project-archived-tag"
-                  data-testid="project-row-archived-tag"
-                >已归档</span>
-              </button>
-            </div>
-          </template>
-        </nav>
-      </template>
-
-      <div class="project-pane">
+    <div v-else class="project-pane">
         <ErrorBanner
           v-if="projectError"
           message="项目加载失败，请重试。"
@@ -472,6 +452,16 @@ function selectKnowledgeFile(path: string): void {
         <template v-else-if="project">
           <header class="project-panel-head">
             <div class="project-panel-copy">
+              <button
+                type="button"
+                class="project-back-list"
+                data-testid="project-back-to-list"
+                title="返回项目列表并切换项目"
+                @click="openProjects"
+              >
+                <Icon name="arrow-left" :size="13" />
+                <span>项目列表</span>
+              </button>
               <div class="project-title-row">
                 <h2 class="project-title" data-testid="project-title" :title="project.name">{{ project.name }}</h2>
                 <span
@@ -566,8 +556,28 @@ function selectKnowledgeFile(path: string): void {
 
           <!-- Docs tab: `/projects/:id/docs/:fileId?` (existing knowledge browser kept). -->
           <template v-else-if="isKnowledgeRoute">
-            <div class="knowledge-browser">
-              <aside class="knowledge-browser-index" aria-label="知识库文件">
+            <div class="knowledge-browser" :class="{ 'tree-open': treeOpen }">
+              <div class="knowledge-browser-bar">
+                <button
+                  type="button"
+                  class="knowledge-tree-toggle"
+                  data-testid="knowledge-tree-toggle"
+                  :aria-expanded="treeOpen"
+                  aria-controls="knowledge-tree-panel"
+                  :title="treeOpen ? '收起知识文件' : '展开知识文件'"
+                  @click="treeOpen = !treeOpen"
+                >
+                  <Icon name="chevron-right" :size="12" class="knowledge-tree-chevron" :class="{ open: treeOpen }" />
+                  <span>知识文件</span>
+                  <span class="knowledge-tree-count">{{ knowledgeFiles.length }}</span>
+                </button>
+              </div>
+              <aside
+                v-show="treeOpen"
+                id="knowledge-tree-panel"
+                class="knowledge-browser-index"
+                aria-label="知识库文件"
+              >
                 <KnowledgeTree
                   searchable
                   :files="knowledgeFiles"
@@ -582,7 +592,7 @@ function selectKnowledgeFile(path: string): void {
                 <EmptyState
                   v-if="!knowledgeFileId"
                   title="选择一个知识文件"
-                  description="从左侧文件树选择文件查看；如果还没有文件，可以先在项目里保存文档，或让 Leader 整理知识库。"
+                  description="展开「知识文件」选择文件查看；如果还没有文件，可以先在项目里保存文档，或让 Leader 整理知识库。"
                   data-testid="knowledge-reader-empty"
                 />
                 <EmptyState
@@ -782,7 +792,6 @@ function selectKnowledgeFile(path: string): void {
           </template>
         </template>
       </div>
-    </SplitLayout>
 
     <CreateProjectDialog
       v-if="createOpen"
@@ -816,16 +825,26 @@ function selectKnowledgeFile(path: string): void {
 <style scoped>
 .desktop-project-page {
   min-width: 0;
+  position: relative;
+}
+/* CoS Chat right dock: reserve the dock width so the page never sits under it. */
+.desktop-project-page.is-cos-chat-docked {
+  box-sizing: border-box;
+  padding-right: var(--cos-chat-dock-inset, 0px);
+  transition: padding-right .24s var(--ease);
 }
 .project-list-error {
   margin-bottom: var(--space-4);
 }
-.project-page.ui-split {
-  grid-template-columns: 220px minmax(0, 1fr);
-  gap: var(--space-9);
+.project-pane {
+  min-width: 0;
 }
 .project-list {
   min-width: 0;
+}
+.project-list-page {
+  border-right: 0;
+  padding-right: 0;
 }
 .project-rail-head {
   display: flex;
@@ -930,6 +949,25 @@ function selectKnowledgeFile(path: string): void {
 }
 .project-panel-copy {
   min-width: 0;
+}
+.project-back-list {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-1-5);
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.project-back-list:hover {
+  color: var(--ink);
+}
+.project-back-list .ui-icon,
+.project-back-list svg {
+  flex: 0 0 auto;
 }
 .project-title-row {
   display: flex;
@@ -1154,16 +1192,61 @@ function selectKnowledgeFile(path: string): void {
 }
 .knowledge-browser {
   display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
-  gap: var(--space-7);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3) var(--space-5);
   align-items: start;
+}
+.knowledge-browser.tree-open {
+  grid-template-columns: 208px minmax(0, 1fr);
+}
+.knowledge-browser-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.knowledge-tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--sheet);
+  padding: var(--space-1) var(--space-2);
+  font-size: 11px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.knowledge-tree-toggle:hover {
+  border-color: var(--hair-strong);
+  color: var(--ink);
+}
+.knowledge-tree-chevron {
+  transition: transform .18s var(--ease);
+}
+.knowledge-tree-chevron.open {
+  transform: rotate(90deg);
+}
+.knowledge-tree-count {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--muted);
 }
 .knowledge-browser-index,
 .knowledge-browser-main {
   min-width: 0;
 }
+.knowledge-browser-index {
+  grid-column: 1;
+}
+.knowledge-browser-main {
+  grid-column: 1;
+}
+.knowledge-browser.tree-open .knowledge-browser-main {
+  grid-column: 2;
+}
 .knowledge-browser-index .knowledge-widget :deep(.knowledge-tree) {
-  margin-top: var(--space-2-5);
+  margin-top: var(--space-1-5);
 }
 .project-skeleton {
   display: grid;
@@ -1203,54 +1286,22 @@ function selectKnowledgeFile(path: string): void {
   }
 }
 @media (max-width: 1100px) {
-  .project-page.ui-split {
-    grid-template-columns: 176px minmax(0, 1fr);
-    gap: var(--space-5);
-  }
-  .knowledge-browser {
-    grid-template-columns: 170px minmax(0, 1fr);
+  .knowledge-browser.tree-open {
+    grid-template-columns: 180px minmax(0, 1fr);
     gap: var(--space-4);
   }
 }
 @media (max-width: 900px) {
-  .project-page.ui-split {
-    grid-template-columns: 168px minmax(0, 1fr);
-    gap: var(--space-3-5);
-  }
-  .knowledge-browser {
+  .knowledge-browser.tree-open {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
+  }
+  .knowledge-browser.tree-open .knowledge-browser-main {
+    grid-column: 1;
   }
   .knowledge-browser-index {
     padding-bottom: var(--space-3);
     border-bottom: 1px solid var(--hair);
-  }
-}
-
-/* CoS Chat right dock (issue 7): collapse the project rail and reserve the
-   right inset on the document page only. */
-.project-page.has-cos-chat-dock .ui-split__main {
-  box-sizing: border-box;
-  padding-right: var(--cos-chat-dock-inset, 0px);
-  transition: padding-right .24s var(--ease);
-}
-.project-page.ui-split {
-  transition: grid-template-columns .24s var(--ease), gap .24s var(--ease);
-}
-.project-page.ui-split.collapsed {
-  grid-template-columns: 0 minmax(0, 1fr);
-  gap: 0;
-}
-.project-page.ui-split.collapsed .ui-split__index {
-  width: 0;
-  min-width: 0;
-  overflow: hidden;
-  opacity: 0;
-  pointer-events: none;
-}
-@media (max-width: 900px) {
-  .project-page.ui-split.collapsed .ui-split__index {
-    display: none;
   }
 }
 </style>

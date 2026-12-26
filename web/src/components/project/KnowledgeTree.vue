@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { KnowledgeFile } from '../../api/types'
+import { projectDocDisplayName } from '../../lib/projectDocs'
 import {
   buildKnowledgeTree,
   filterKnowledgeFiles,
@@ -85,6 +86,10 @@ function toggleFolder(node: KnowledgeTreeNode): void {
 function selectNode(node: KnowledgeTreeNode): void {
   if (node.kind === 'folder') toggleFolder(node)
   else props.onSelect(node.path)
+}
+
+function nodeLabel(node: KnowledgeTreeNode): string {
+  return node.kind === 'file' ? projectDocDisplayName(node.path) : node.name
 }
 
 function fileKind(path: string): 'board' | 'markdown' | 'other' {
@@ -199,9 +204,9 @@ watch(
           <span v-if="fileKind(node.path) === 'board'" class="knowledge-board-glyph" aria-hidden="true">▦</span>
           <Icon v-else name="file" :size="15" class="knowledge-icon" />
         </template>
-        <span class="knowledge-name">{{ node.name }}</span>
+        <span class="knowledge-name">{{ nodeLabel(node) }}</span>
         <span v-if="node.kind === 'file' && fileKind(node.path) === 'board'" class="knowledge-kind">白板</span>
-        <span v-if="node.meta" class="knowledge-meta">{{ node.meta }}</span>
+        <span v-if="node.kind === 'folder' && node.meta" class="knowledge-meta">{{ node.meta }}</span>
       </button>
     </div>
   </div>

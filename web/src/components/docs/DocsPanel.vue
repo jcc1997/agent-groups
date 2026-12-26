@@ -13,11 +13,11 @@ import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
 import {
   boardToMarkdown,
   copyPlainText,
+  projectDocDisplayName,
   projectDocKind,
 } from '../../lib/projectDocs'
 import {
   knowledgeFileDir,
-  knowledgeFileName,
 } from '../../lib/projectView'
 import { formatBytes } from '../../lib/status'
 import { useEventsStore } from '../../stores/events'
@@ -70,7 +70,7 @@ const events = useEventsStore()
 const kind = computed(() => projectDocKind(props.path))
 const isBoard = computed(() => kind.value === 'board')
 const isMarkdown = computed(() => kind.value === 'markdown')
-const baseName = computed(() => knowledgeFileName(props.path) || '知识文件')
+const baseName = computed(() => projectDocDisplayName(props.path) || '知识文件')
 const dir = computed(() => knowledgeFileDir(props.path))
 
 const editing = ref(false)

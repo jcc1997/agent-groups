@@ -18,6 +18,7 @@ import {
   boardTocItems,
   isSafeBoardImageUrl,
   markdownHeadings,
+  projectDocDisplayName,
 } from '../../src/lib/projectDocs'
 import { useEventsStore } from '../../src/stores/events'
 import { useUiStore } from '../../src/stores/ui'
@@ -253,6 +254,13 @@ describe('docs API: board and knowledge file writes', () => {
 /* ------------------------------- helpers -------------------------------- */
 
 describe('document helpers', () => {
+  it('derives display names: boards drop .board.jsonl, ordinary docs keep their name', () => {
+    expect(projectDocDisplayName('prd.board.jsonl')).toBe('prd')
+    expect(projectDocDisplayName('plans/roadmap.board.jsonl')).toBe('roadmap')
+    expect(projectDocDisplayName('docs/guide.md')).toBe('guide.md')
+    expect(projectDocDisplayName('README')).toBe('README')
+  })
+
   it('merges badLines at combined indexes (including omitted index 0) and handles out-of-range safely', () => {
     const board = {
       nodes: [
@@ -326,12 +334,28 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
   it('lists .md and .board.jsonl distinctly, opens board via new API (never /boards/), and md via knowledge file', async () => {
     const hub = docsHub()
     const { wrapper } = await mountProjectPage('/projects/proj-1/docs/docs/guide.md', hub)
+    // The file list is folded into a collapsible area once a document is open.
+    const browse = wrapper.get('.knowledge-browser-index').element as HTMLElement
+    expect(browse.style.display).toBe('none')
+    expect(wrapper.get('[data-testid="knowledge-tree-toggle"]').attributes('aria-expanded')).toBe('false')
+    await wrapper.get('[data-testid="knowledge-tree-toggle"]').trigger('click')
+    expect(browse.style.display).toBe('')
+    expect(wrapper.get('[data-testid="knowledge-tree-toggle"]').attributes('aria-expanded')).toBe('true')
+
     const tree = wrapper.get('[data-testid="knowledge-tree"]')
     const env = tree.get('[data-file-path="docs/guide.md"]')
     const boardLink = tree.get(`[data-file-path="${BOARD_PATH}"]`)
     expect(env.attributes('data-file-kind')).toBe('markdown')
+    expect(env.get('.knowledge-name').text()).toBe('guide.md')
     expect(boardLink.attributes('data-file-kind')).toBe('board')
-    expect(boardLink.text()).toContain('白板')
+    // 036: boards show `prd` + 白板 badge, never the `.board.jsonl` suffix on screen.
+    expect(boardLink.get('.knowledge-name').text()).toBe('prd')
+    expect(boardLink.get('.knowledge-kind').text()).toBe('白板')
+    expect(boardLink.text()).not.toContain('.board.jsonl')
+    // 030: file sizes are not shown in the knowledge tree.
+    expect(env.find('.knowledge-meta').exists()).toBe(false)
+    expect(boardLink.find('.knowledge-meta').exists()).toBe(false)
+    expect(env.text()).not.toMatch(/\d+(\.\d+)?\s*B\b/)
     expect(wrapper.get('[data-testid="docs-title"]').text()).toBe('guide.md')
     await flushPromises()
     await nextTick()
@@ -341,12 +365,31 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     await flushPromises()
     await nextTick()
     await flushPromises()
-    expect(wrapper.get('[data-testid="docs-title"]').text()).toBe(BOARD_PATH)
+    expect(wrapper.get('[data-testid="docs-title"]').text()).toBe('prd')
     expect(wrapper.get('[data-testid="docs-kind"]').text()).toBe('白板')
+    expect(wrapper.get('[data-testid="docs-panel"]').text()).not.toContain('.board.jsonl')
     expect(wrapper.findAll('[data-testid="board-node"]')).toHaveLength(5)
     expect(hub.calls.some((call) => call.method === 'GET' && call.path === '/api/v1/projects/proj-1/board')).toBe(true)
     expect(hub.calls.some((call) => call.url.includes('/boards/'))).toBe(false)
     expect(hub.calls.some((call) => call.method === 'GET' && call.path.endsWith(`/knowledge/file`))).toBe(true)
+  })
+
+  it('keeps the knowledge tree open on the docs tab without a file and folds it after selecting a file', async () => {
+    const hub = docsHub({ extraFiles: [{ path: 'docs/other.md', content: '# Other\n' }] })
+    const empty = await mountProjectPage('/projects/proj-1/docs', hub)
+    expect(empty.wrapper.find('[data-testid="knowledge-reader-empty"]').exists()).toBe(true)
+    expect((empty.wrapper.get('.knowledge-browser-index').element as HTMLElement).style.display).not.toBe('none')
+
+    const { wrapper, router } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    const browse = () => wrapper.get('.knowledge-browser-index').element as HTMLElement
+    await wrapper.get('[data-testid="knowledge-tree-toggle"]').trigger('click')
+    expect(browse().style.display).toBe('')
+    await wrapper.get('[data-file-path="docs/other.md"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/docs/docs/other.md')
+    expect(browse().style.display).toBe('none')
   })
 
   it('renders all node types, mermaid success and failure reason, image safety/fallback, link card and bad lines in order', async () => {
@@ -611,6 +654,7 @@ describe('ordinary markdown document read/edit', () => {
     const confirm = vi.spyOn(ui, 'confirm').mockResolvedValueOnce({ ok: false })
     await wrapper.get('[data-testid="doc-edit-trigger"]').trigger('click')
     await wrapper.get('[data-testid="doc-editor"]').setValue('未保存草稿')
+    await wrapper.get('[data-testid="knowledge-tree-toggle"]').trigger('click')
     await wrapper.get('[data-file-path="docs/other.md"]').trigger('click')
     await nextTick()
     await flushPromises()

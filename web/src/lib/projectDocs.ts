@@ -1,8 +1,19 @@
 import type { BoardBadLine, BoardNode, BoardReadResult } from '../api/types'
+import { knowledgeFileName } from './projectView'
 
 /** Document-page pure helpers: path kinds, board entry merge, TOC, copy. */
 
 export type ProjectDocKind = 'board' | 'markdown' | 'other'
+
+/** Display name for a document: boards drop the `.board.jsonl` suffix (e.g. `prd`), other files keep their name. */
+export function projectDocDisplayName(path: string): string {
+  const base = knowledgeFileName(path) || path || ''
+  if (/\.board\.jsonl$/i.test((path ?? '').trim())) {
+    const stripped = base.replace(/\.board\.jsonl$/i, '')
+    return stripped || base
+  }
+  return base
+}
 
 export function isBoardDocPath(path: string): boolean {
   return /\.board\.jsonl$/i.test((path ?? '').trim())
