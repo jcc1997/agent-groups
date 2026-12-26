@@ -1,0 +1,95 @@
+# p1-f16-board.yaml —— PRD 7.3 P1 F16「用白板聊需求」的 fake 剧本。
+# CoS 在首次设置完成后建项目、写白板，并用 page_router 自动把 Boss 带到白板；
+# Boss 在聊天里让 CoS 改一个节点、插入一张流程图；之后 Boss 引用节点提意见，
+# CoS 收到后回应。并发编辑与坏行由 spec 在真实页面/隔离数据目录里驱动。
+# 写法见 README.md。
+
+CoS:
+  # 第 1 段：onboarding kickoff。建项目、写初始白板（纯 Markdown），再用
+  # page_router 打开给 Boss 看；最后在 CoS Chat 里说一声。
+  - - wait: 1500ms
+    - project_create:
+        name: 记账本
+        description: 断网也能记账、联网后自动同步的记账本
+      save: 项目
+    - board_edit:
+        projectId: $项目.id
+        path: prd.board.jsonl
+        ops:
+          - op: insert
+            type: markdown
+            text: |-
+              # 记账本需求
+
+              ## 目标
+              记账本断网时也能记一笔，联网后自动同步，重启后不丢。
+
+              ## 不做的
+              报表、多设备实时同步这次不做。
+          - op: insert
+            type: markdown
+            text: |-
+              ## 背景
+              用户在外面记账时经常没有网络，现在断网就打不开记账页，也只能等到回家再补记。
+
+              ## 用户
+              经常在外面消费、需要随手记一笔的普通用户。
+          - op: insert
+            type: markdown
+            text: |-
+              ## 待定
+              - 同步冲突时以哪边为准？
+          - op: insert
+            type: markdown
+            text: |-
+              ## 下一步
+              先做出离线记账和联网补同步，再把同步冲突规则写清楚。
+
+              ## 范围
+              本期只做单机记账与联网补同步，不做多人协作和报表。
+          - op: insert
+            type: markdown
+            text: |-
+              ## 边界
+              - 不改变已有账目的字段含义
+              - 不引入新的第三方存储依赖
+              - 离线记录只追加写入，不覆盖已有账目
+
+              ## 验收
+              断网时记三笔，重启后三笔都在；联网后自动补同步，且不会重复。
+      save: 白板
+    - page_router:
+        to: /projects/$项目.id/docs/prd.board.jsonl
+    - room_say: 白板写好了，你看哪里要改，直接说或者引用节点给我提意见。
+
+  # 第 2 段：Boss 让改一个节点并加流程图。改「目标」节点，在末尾插入一张 mermaid 流程图。
+  - - board_edit:
+        projectId: $项目.id
+        path: prd.board.jsonl
+        ops:
+          - op: update
+            id: $白板.changed.0.id
+            rev: 1
+            text: |-
+              # 记账本需求
+
+              ## 目标
+              记账本断网时也能记一笔、改一笔，联网后自动同步，重启后还在。
+
+              ## 不做的
+              报表、多设备实时同步这次不做。
+          - op: insert
+            after: $白板.changed.4.id
+            type: mermaid
+            text: |-
+              flowchart LR
+                A[打开记账本] --> B{有网络?}
+                B -->|有| C[写入并同步]
+                B -->|没有| D[存到本地]
+                D --> E[联网后补同步]
+                C --> F[刷新列表]
+                E --> F
+    - room_say: 改好了：「目标」那节更具体了，也在最后加了一张流程图。
+
+  # 第 3 段：Boss 引用「待定」节点到聊天提意见。CoS 回应收到。
+  - - room_say: 收到你对「待定」那条的意见，我按以最后修改时间为准来改。
