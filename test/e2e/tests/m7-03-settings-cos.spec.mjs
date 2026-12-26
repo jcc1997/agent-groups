@@ -35,7 +35,7 @@ test('M7-05 Settings → CoS reads and saves real config, restart/reset, no dele
   // Reads the real singleton values.
   await expect(section.getByTestId('cos-name')).toHaveValue(cosName);
   await expect(section.getByTestId('cos-runtime')).toHaveValue(sec.agent.runtime);
-  await expect(section).toContainText('CoS 人格（Persona）');
+  await expect(section).toContainText('Persona');
   const promptBox = section.getByTestId('cos-prompt');
   const restoreDefaultBtn = section.getByTestId('cos-prompt-restore-default');
   await expect(promptBox).toHaveValue(sec.prompt || pd.defaultCoSPersona);

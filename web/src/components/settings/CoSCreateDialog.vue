@@ -430,7 +430,7 @@ onBeforeUnmount(() => {
 
         <div class="field">
           <div class="cos-prompt-head">
-            <label class="field-label" for="cos-create-prompt">CoS 人格（Persona）</label>
+            <label class="field-label" for="cos-create-prompt">Persona</label>
             <button
               type="button"
               class="settings-text-btn"
@@ -445,7 +445,7 @@ onBeforeUnmount(() => {
             class="textarea"
             rows="6"
             data-testid="cos-create-prompt"
-            aria-label="CoS 人格（Persona）"
+            aria-label="Persona"
             placeholder="默认填入平台 CoS 人格；可继续修改。"
             @input="promptTouched = true"
           ></textarea>

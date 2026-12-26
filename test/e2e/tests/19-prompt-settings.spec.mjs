@@ -114,7 +114,7 @@ test('T8 Settings 04 fixed layers + default personas are read-only; meta promptD
   await page.getByTestId('prompt-open-cos').click();
   await expect(page).toHaveURL(/\/settings\/cos$/, { timeout: 15_000 });
   await expect(page.getByTestId('settings-section-cos')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('settings-section-cos')).toContainText('CoS 人格（Persona）');
+  await expect(page.getByTestId('settings-section-cos')).toContainText('Persona');
   await go(page, '/settings/prompts');
   await expect(page.getByTestId('prompts-section')).toBeVisible({ timeout: 20_000 });
 

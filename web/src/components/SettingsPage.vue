@@ -287,8 +287,13 @@ interface SettingsDraft {
   autoGit: boolean
 }
 
-const pendingLogLevel = ref('info')
-const pendingAutoGit = ref(true)
+// Seed the draft from the store's current values (when a previous visit left
+// the shared store loaded) so a revisit never flashes a false dirty state.
+const pendingLogLevel = ref(savedSettingsDraft().logLevel)
+const pendingAutoGit = ref(savedSettingsDraft().autoGit)
+// Only compare against saved values once this page has adopted a snapshot of
+// the hub settings; before that the pending refs are not user edits (145).
+const settingsAdopted = ref(false)
 
 function savedSettingsDraft(): SettingsDraft {
   const current = settings.settings
@@ -322,9 +327,16 @@ function syncSettingsDraft(force = false): void {
   const next = savedSettingsDraft()
   const previous = baselineSettings
   baselineSettings = next
-  if (force || forceSettingsSync || !previous || sameSettingsDraft(pendingSettingsDraft(), previous)) {
+  if (
+    !settingsAdopted.value ||
+    force ||
+    forceSettingsSync ||
+    !previous ||
+    sameSettingsDraft(pendingSettingsDraft(), previous)
+  ) {
     applySettingsDraft(next)
   }
+  settingsAdopted.value = true
 }
 
 watch(
@@ -332,7 +344,11 @@ watch(
   () => syncSettingsDraft(),
 )
 
-const settingsDirty = computed(() => !sameSettingsDraft(pendingSettingsDraft(), savedSettingsDraft()))
+const settingsDirty = computed(
+  () =>
+    settingsAdopted.value &&
+    !sameSettingsDraft(pendingSettingsDraft(), savedSettingsDraft()),
+)
 
 // Child sections report their own unsaved drafts (CoS persona/skills, node
 // rename) so the whole page shares one leave guard.
@@ -488,9 +504,9 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <!-- 03 机器 -->
+        <!-- 03 节点 -->
         <section id="set-nodes" class="set-section" data-testid="settings-section-nodes">
-          <SectionHeader num="03" title="机器" />
+          <SectionHeader num="03" title="节点" />
           <div class="set-body">
             <NodesSection :on-dirty-change="(value) => setSectionDirty('nodes', value)" />
           </div>

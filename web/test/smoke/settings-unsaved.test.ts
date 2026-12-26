@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import SettingsPage from '../../src/components/SettingsPage.vue'
+import { useSettingsStore } from '../../src/stores/settings'
 import { useUiStore } from '../../src/stores/ui'
 import { hasUnsaved, resetUnsavedRegistry } from '../../src/stores/unsaved'
 import { clearPageSettled, waitForPageSettled } from '../../src/lib/pageSettled'
@@ -15,16 +16,43 @@ function jsonResponse(status: number, payload: unknown): Response {
   } as unknown as Response
 }
 
-async function mountSettings() {
+function settingsPayload(autogitEnabled = true) {
+  return {
+    server: { host: '127.0.0.1', port: 4517 },
+    obs: { enabled: true, logLevel: 'info', retentionDays: 7, maxTotalMB: 500 },
+    mcp: { toolTimeoutMs: 30000 },
+    autogit: { enabled: autogitEnabled, debounceMs: 5000 },
+    onboarding: { completed: true },
+  }
+}
+
+async function mountSettings(
+  options: {
+    autogitEnabled?: boolean
+    cachedSettings?: boolean
+    /** Keep /agents pending so the page's initial load does not settle yet. */
+    holdAgents?: Promise<void>
+  } = {},
+) {
   clearPageSettled()
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (url.includes('/settings') && init?.method === 'PATCH') {
       return jsonResponse(503, { ok: false, error: { code: 'INTERNAL', message: '磁盘只读' } })
     }
+    if (url.includes('/settings')) {
+      return jsonResponse(200, { ok: true, data: settingsPayload(options.autogitEnabled ?? true) })
+    }
+    if (url.includes('/agents') && options.holdAgents) {
+      await options.holdAgents
+    }
     return jsonResponse(200, { ok: true, data: {} })
   })
   vi.stubGlobal('fetch', fetchMock)
+  if (options.cachedSettings) {
+    // A previous visit to Settings already loaded the shared settings store.
+    await useSettingsStore().load()
+  }
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -41,7 +69,9 @@ async function mountSettings() {
   })
   await flushPromises()
   await nextTick()
-  expect(await waitForPageSettled('/settings', { timeoutMs: 1000 })).toBe('ok')
+  if (!options.holdAgents) {
+    expect(await waitForPageSettled('/settings', { timeoutMs: 1000 })).toBe('ok')
+  }
   return { wrapper, router, fetchMock }
 }
 
@@ -83,6 +113,60 @@ describe('SettingsPage unsaved changes', () => {
     await router.push('/rooms')
     expect(ui.confirm).toHaveBeenCalled()
     expect(router.currentRoute.value.path).toBe('/settings')
+  })
+
+  it('does not prompt on leave after loading when saved settings differ from the defaults', async () => {
+    // Feedback 145: autogit was saved off, so a clean page must not look dirty.
+    const { wrapper, router } = await mountSettings({ autogitEnabled: false })
+    expect(wrapper.get('[data-testid="settings-dirty-state"]').text()).toContain('已与 config.toml 同步')
+    expect(hasUnsaved()).toBe(false)
+
+    const ui = useUiStore()
+    const confirm = vi.spyOn(ui, 'confirm').mockResolvedValue({ ok: true })
+    await router.push('/rooms')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.path).toBe('/rooms')
+  })
+
+  it('does not prompt on leave while a revisit reloads cached settings that differ from defaults', async () => {
+    // Feedback 145: the store keeps the last visit's settings (autogit off);
+    // mounting /settings must not flag the synthetic pending defaults as edits
+    // while the page reloads.
+    let releaseAgents: () => void = () => {}
+    const holdAgents = new Promise<void>((resolve) => {
+      releaseAgents = resolve
+    })
+    const { wrapper, router } = await mountSettings({
+      autogitEnabled: false,
+      cachedSettings: true,
+      holdAgents,
+    })
+    expect(wrapper.get('[data-testid="settings-dirty-state"]').text()).toContain('已与 config.toml 同步')
+    expect(hasUnsaved()).toBe(false)
+
+    const ui = useUiStore()
+    const confirm = vi.spyOn(ui, 'confirm').mockResolvedValue({ ok: true })
+    await router.push('/rooms')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.path).toBe('/rooms')
+    releaseAgents()
+    await flushPromises()
+  })
+
+  it('does not prompt on leave while the first load is still pending', async () => {
+    let releaseAgents: () => void = () => {}
+    const holdAgents = new Promise<void>((resolve) => {
+      releaseAgents = resolve
+    })
+    const { router } = await mountSettings({ autogitEnabled: false, holdAgents })
+    expect(hasUnsaved()).toBe(false)
+    const ui = useUiStore()
+    const confirm = vi.spyOn(ui, 'confirm').mockResolvedValue({ ok: true })
+    await router.push('/rooms')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.path).toBe('/rooms')
+    releaseAgents()
+    await flushPromises()
   })
 
   it('keeps the draft and shows a retryable error when saving fails', async () => {

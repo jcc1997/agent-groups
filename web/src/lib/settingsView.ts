@@ -28,7 +28,7 @@ export interface SettingsSectionDef {
 export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   { id: 'access', anchor: 'set-access', num: '01', label: '访问', title: '访问' },
   { id: 'cos', anchor: 'set-cos', num: '02', label: 'CoS', title: 'CoS' },
-  { id: 'nodes', anchor: 'set-nodes', num: '03', label: '机器', title: '机器' },
+  { id: 'nodes', anchor: 'set-nodes', num: '03', label: '节点', title: '节点' },
   { id: 'prompts', anchor: 'set-prompts', num: '04', label: '提示词', title: '提示词' },
   { id: 'skills', anchor: 'set-skills', num: '05', label: 'Skills 仓库', title: 'Skills 仓库' },
   { id: 'appearance', anchor: 'set-appearance', num: '06', label: '外观', title: '外观 / 语言' },
