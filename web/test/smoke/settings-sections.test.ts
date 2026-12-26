@@ -13,7 +13,7 @@ import {
   settingsSectionDef,
 } from '../../src/lib/settingsView'
 import { normalizeCoSInfo } from '../../src/api/cos'
-import type { CoSInfo, MetaInfo, RuntimeInfo, Skill } from '../../src/api/types'
+import type { Agent, CoSInfo, MetaInfo, RuntimeInfo, Skill } from '../../src/api/types'
 
 const mocks = vi.hoisted(() => ({
   getMeta: vi.fn(),
@@ -153,14 +153,19 @@ let scrolledIds: string[] = []
 
 async function mountSettings(
   section?: string,
-  options: { workspace?: string; skills?: Skill[]; promptDefaults?: MetaInfo['promptDefaults'] } = {},
+  options: {
+    workspace?: string
+    skills?: Skill[]
+    promptDefaults?: MetaInfo['promptDefaults']
+    agents?: Agent[]
+  } = {},
 ) {
   const pinia = createPinia()
   setActivePinia(pinia)
   mocks.getMeta.mockResolvedValue(
     options.promptDefaults === undefined ? metaFixture() : metaFixture(options.promptDefaults),
   )
-  mocks.listAgents.mockResolvedValue([])
+  mocks.listAgents.mockResolvedValue(options.agents ?? [])
   mocks.listSites.mockResolvedValue([])
   mocks.getCoS.mockResolvedValue(cosFixture(options.workspace))
   mocks.getSettings.mockResolvedValue({
@@ -372,6 +377,24 @@ describe('Settings 提示词节：prompt-v10 固定层', () => {
     expect(fixed.text().split('旧平台介绍').length - 1).toBe(1)
     expect(fixed.text()).not.toContain('旧协作流程')
     expect(fixed.get('[data-testid="prompt-layer-hardrules"]').text()).toContain('旧硬规则')
+  })
+
+  it('opens a leader config at the /agents/{agent} route from the apply-template picker', async () => {
+    const leader: Agent = {
+      id: 'leader 1',
+      name: 'Leader One',
+      role: 'leader',
+      runtime: 'OpenCode',
+      status: 'idle',
+      statusRaw: 'idle',
+    }
+    const { wrapper, onNavigate } = await mountSettings('prompts', { agents: [leader] })
+    expect(onNavigate).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="prompt-template-apply-leader-select"]').setValue('leader 1')
+    await nextTick()
+    await wrapper.get('[data-testid="prompt-template-apply-open"]').trigger('click')
+    expect(onNavigate).toHaveBeenCalledWith('/agents/leader%201')
+    expect(onNavigate).not.toHaveBeenCalledWith(expect.stringContaining('/leaders/'))
   })
 })
 
