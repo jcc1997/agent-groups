@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/shared"
@@ -205,11 +207,12 @@ func requireAuditArrayKeysForTest(t *testing.T, detail map[string]any, keys ...s
 
 // TestPlatformSkillPublishHotReloadsSelectedIdleAgents covers the happy path:
 // a boss update to a seeded platform skill (name/description/body) publishes
-// to every idle selected agent across leader/cos/niuma without touching
-// raw configs or sessions. DSH (native skill) and codex (prompt-folded skill)
-// agents both receive the new content; selected idle agents are Stop→Start
-// reloaded once each, while unselected agents are untouched. Busy (running/
-// starting/stalled) agents are covered by the idle-only status matrix test.
+// to every idle selected agent across leader/cos/niuma without touching raw
+// configs, sessions, running specs, or spawn/stop counts. DSH (native skill)
+// and codex (prompt-folded skill) agents both see the new content in their
+// effective instructions; the next delivery carries the refresh block. Unselected
+// agents are untouched. Busy (running/starting/stalled) agents are covered by
+// the no-restart status matrix test.
 func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
@@ -264,9 +267,11 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 	allAgents := []string{leaderLive, leaderOther, secID, niumaSelected, niumaOther, codexLeader}
 	rawBefore := map[string]string{}
 	spawnBefore := map[string]int{}
+	specBefore := map[string]runtime.AgentSpec{}
 	for _, id := range allAgents {
 		rawBefore[id] = rawAgentConfigForTest(t, env, id)
 		spawnBefore[id] = spawnCountForTest(env, id)
+		specBefore[id] = latestSpecForTest(t, env, id)
 	}
 	beforeOld, err := env.app.GetSkillRepo(ctx, "talk-to-leaders")
 	if err != nil {
@@ -289,21 +294,22 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 		t.Fatalf("updated platform skill metadata = %+v", updated)
 	}
 
-	// Every idle selected agent was Stop→Start reloaded exactly once; the new
-	// spec carries the new title/description/body and keeps the session id.
+	// 8-T3: no idle selected agent is Stop→Started/reloaded. Running specs,
+	// sessions, statuses and spawn/stop counts stay untouched; the next real
+	// delivery carries the new effective instructions/skills.
 	for _, tc := range live {
-		if got, want := spawnCountForTest(env, tc.id), spawnBefore[tc.id]+1; got != want {
-			t.Fatalf("agent %s spawn count = %d, want %d (hot reload)", tc.id, got, want)
+		if got, want := spawnCountForTest(env, tc.id), spawnBefore[tc.id]; got != want {
+			t.Fatalf("agent %s spawn count = %d, want %d (no restart)", tc.id, got, want)
 		}
 		if got := env.agent(tc.id).Status; got != shared.AgentIdle {
-			t.Fatalf("agent %s status after hot reload = %s, want idle", tc.id, got)
+			t.Fatalf("agent %s status after publish = %s, want idle", tc.id, got)
 		}
 		if got := env.agent(tc.id).SessionID; got != tc.session {
 			t.Fatalf("agent %s persisted session = %q, want %q", tc.id, got, tc.session)
 		}
 		spec := latestSpecForTest(t, env, tc.id)
-		if spec.SessionID != tc.session {
-			t.Fatalf("agent %s hot reload lost session: spec=%q want %q", tc.id, spec.SessionID, tc.session)
+		if !reflect.DeepEqual(spec, specBefore[tc.id]) {
+			t.Fatalf("agent %s running spawn spec changed without restart", tc.id)
 		}
 		if len(spec.Skills) != 1 {
 			t.Fatalf("agent %s spec skills = %+v, want only talk-to-leaders", tc.id, spec.Skills)
@@ -312,9 +318,11 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 		if !ok {
 			t.Fatalf("agent %s spec missing talk-to-leaders: %+v", tc.id, spec.Skills)
 		}
-		if sk.Title != newName || sk.Description != newDesc || sk.Content != newBody {
-			t.Fatalf("agent %s hot-reloaded skill = %+v, want title/description/body updated", tc.id, sk)
+		if sk.Title != beforeOld.Name || sk.Description != beforeOld.Description || sk.Content != beforeOld.Body {
+			t.Fatalf("agent %s running spec changed without restart: %+v, want old content", tc.id, sk)
 		}
+		// Effective config resolution reads the saved repository immediately,
+		// so the next-delivery refresh carries the new content.
 		effSk, ok := effectiveSkillForTest(t, env, tc.id, "talk-to-leaders")
 		if !ok || effSk.Title != newName || effSk.Description != newDesc || effSk.Content != newBody {
 			t.Fatalf("agent %s effective skill = %+v ok=%v, want new content", tc.id, effSk, ok)
@@ -324,8 +332,7 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 			t.Fatalf("agent %s raw config changed by publish:\nbefore=%s\nafter=%s", tc.id, rawBefore[tc.id], got)
 		}
 		// DSH native mode: skills are materialized as files, never folded into
-		// the prompt text; the spawn spec metadata is what the runtime persists
-		// into prompt/skills.json + <dshHome>/skills/<id>/SKILL.md.
+		// the prompt text; the running spec is unchanged.
 		if tc.id != codexLeader {
 			if spec.SkillMode != string(agents.SkillModeNative) {
 				t.Fatalf("agent %s SkillMode = %q, want native", tc.id, spec.SkillMode)
@@ -336,17 +343,17 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 		}
 	}
 
-	// Prompt-folded runtime (codex) receives the new title as the skill heading
-	// and the new body inline; the old body is gone.
+	// Prompt-folded runtime (codex) running spec still has the old title/body;
+	// prompt preview (live effective config) already shows the new content.
 	codexSpec := latestSpecForTest(t, env, codexLeader)
 	if codexSpec.SkillMode != string(agents.SkillModePrompt) {
 		t.Fatalf("codex SkillMode = %q, want prompt", codexSpec.SkillMode)
 	}
-	if !strings.Contains(codexSpec.SystemPrompt, "### "+newName) || !strings.Contains(codexSpec.SystemPrompt, newBody) {
-		t.Fatalf("codex hot reload prompt missing new skill content:\n%s", codexSpec.SystemPrompt)
+	if strings.Contains(codexSpec.SystemPrompt, newBody) {
+		t.Fatalf("codex running spec changed without restart:\n%s", codexSpec.SystemPrompt)
 	}
-	if strings.Contains(codexSpec.SystemPrompt, beforeOld.Body) {
-		t.Fatalf("codex hot reload prompt still contains old body:\n%s", codexSpec.SystemPrompt)
+	if !strings.Contains(codexSpec.SystemPrompt, beforeOld.Body) {
+		t.Fatalf("codex running spec missing old skill body:\n%s", codexSpec.SystemPrompt)
 	}
 	preview, perr := env.app.PromptPreview(ctx, codexLeader)
 	if perr != nil {
@@ -415,10 +422,11 @@ func TestPlatformSkillPublishHotReloadsSelectedIdleAgents(t *testing.T) {
 	if _, hasOld := row.detail["oldId"]; hasOld {
 		t.Fatalf("non-rename publish must not set oldId: %v", row.detail)
 	}
-	requireAuditArrayKeysForTest(t, row.detail, "eligibleAgents", "hotReloaded", "deferred")
+	requireAuditArrayKeysForTest(t, row.detail, "eligibleAgents", "hotReloaded", "deferred", "nextTurnRefresh")
 	assertAuditSetForTest(t, row.detail, "eligibleAgents", []string{leaderLive, secID, niumaSelected, codexLeader})
-	assertAuditSetForTest(t, row.detail, "hotReloaded", []string{leaderLive, secID, niumaSelected, codexLeader})
+	assertAuditSetForTest(t, row.detail, "hotReloaded", nil)
 	assertAuditSetForTest(t, row.detail, "deferred", nil)
+	assertAuditSetForTest(t, row.detail, "nextTurnRefresh", []string{leaderLive, secID, niumaSelected, codexLeader})
 	assertAuditSetForTest(t, row.detail, "changed", []string{"name", "description", "body"})
 	if got := auditListForTest(t, row.detail, "failed"); len(got) != 0 {
 		t.Fatalf("failed = %v, want none", got)
@@ -452,7 +460,8 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 	leaderSpawns, niumaSpawns := spawnCountForTest(env, leaderID), spawnCountForTest(env, niumaID)
 	leaderRaw, niumaRaw := rawAgentConfigForTest(t, env, leaderID), rawAgentConfigForTest(t, env, niumaID)
 
-	// ----- enabled true → false: idle selected agents reload, skill absent -----
+	// ----- enabled true → false: no Stop/Start; disabled skill absent from
+	// live effective config, next delivery refresh gets the new version -----
 	disabled, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "talk-to-leaders", SkillPatchInput{Enabled: boolPtrTest(false)})
 	if err != nil {
 		t.Fatalf("disable platform skill: %v", err)
@@ -460,8 +469,6 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 	if disabled.Enabled {
 		t.Fatalf("skill still enabled after disable update")
 	}
-	leaderSpawns++
-	niumaSpawns++
 	for _, tc := range []struct {
 		id      string
 		spawns  int
@@ -472,14 +479,13 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 		{niumaID, niumaSpawns, "sess-niuma-toggle", niumaRaw},
 	} {
 		if got := spawnCountForTest(env, tc.id); got != tc.spawns {
-			t.Fatalf("disable reload spawn count %s = %d, want %d", tc.id, got, tc.spawns)
+			t.Fatalf("disable publish respawned %s: spawn count = %d, want %d", tc.id, got, tc.spawns)
 		}
-		spec := latestSpecForTest(t, env, tc.id)
-		if len(spec.Skills) != 0 {
-			t.Fatalf("disabled skill still in %s spec: %+v", tc.id, spec.Skills)
+		if got := env.agent(tc.id).Status; got != shared.AgentIdle {
+			t.Fatalf("disable publish changed %s status to %s", tc.id, got)
 		}
-		if spec.SessionID != tc.session {
-			t.Fatalf("disable reload lost session for %s: %q", tc.id, spec.SessionID)
+		if got := env.agent(tc.id).SessionID; got != tc.session {
+			t.Fatalf("disable publish changed %s session to %q", tc.id, got)
 		}
 		if _, ok := effectiveSkillForTest(t, env, tc.id, "talk-to-leaders"); ok {
 			t.Fatalf("disabled skill still hydrated for %s", tc.id)
@@ -494,7 +500,9 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 		t.Fatalf("disable publish actor = %q", disableAudit.actor)
 	}
 	assertAuditSetForTest(t, disableAudit.detail, "eligibleAgents", []string{leaderID, niumaID})
-	assertAuditSetForTest(t, disableAudit.detail, "hotReloaded", []string{leaderID, niumaID})
+	assertAuditSetForTest(t, disableAudit.detail, "hotReloaded", nil)
+	assertAuditSetForTest(t, disableAudit.detail, "deferred", nil)
+	assertAuditSetForTest(t, disableAudit.detail, "nextTurnRefresh", []string{leaderID, niumaID})
 	assertAuditSetForTest(t, disableAudit.detail, "changed", []string{"enabled"})
 	if got := auditCountForTest(t, env, "skill.publish", "talk-to-leaders"); got != 1 {
 		t.Fatalf("skill.publish rows after disable = %d, want 1", got)
@@ -543,8 +551,9 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 		t.Fatalf("disabled rename skill.rename rows = %d, want 1", got)
 	}
 
-	// ----- enabled false → true (under the new id): selected agents reload and
-	// gain the accumulated (disabled-window) body edit -----
+	// ----- enabled false → true (under the new id): no Stop/Start; live
+	// effective config gains the accumulated (disabled-window) body edit for
+	// the next delivery refresh -----
 	enabled, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "talk-to-leaders-v2", SkillPatchInput{Enabled: boolPtrTest(true)})
 	if err != nil {
 		t.Fatalf("re-enable platform skill: %v", err)
@@ -552,8 +561,6 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 	if !enabled.Enabled || enabled.ID != "talk-to-leaders-v2" {
 		t.Fatalf("re-enabled skill = %+v", enabled)
 	}
-	leaderSpawns++
-	niumaSpawns++
 	for _, tc := range []struct {
 		id      string
 		spawns  int
@@ -563,18 +570,13 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 		{niumaID, niumaSpawns, "sess-niuma-toggle"},
 	} {
 		if got := spawnCountForTest(env, tc.id); got != tc.spawns {
-			t.Fatalf("enable reload spawn count %s = %d, want %d", tc.id, got, tc.spawns)
+			t.Fatalf("enable publish respawned %s: spawn count = %d, want %d", tc.id, got, tc.spawns)
 		}
-		spec := latestSpecForTest(t, env, tc.id)
-		if spec.SessionID != tc.session {
-			t.Fatalf("enable reload lost session for %s: %q", tc.id, spec.SessionID)
+		if got := env.agent(tc.id).Status; got != shared.AgentIdle {
+			t.Fatalf("enable publish changed %s status to %s", tc.id, got)
 		}
-		sk, ok := specSkillForTest(t, spec, "talk-to-leaders-v2")
-		if !ok {
-			t.Fatalf("re-enabled skill missing from %s spec: %+v", tc.id, spec.Skills)
-		}
-		if !strings.Contains(sk.Content, "DISABLED-EDIT-BODY-MARKER") {
-			t.Fatalf("re-enabled skill content for %s = %q, want disabled-window edit", tc.id, sk.Content)
+		if got := env.agent(tc.id).SessionID; got != tc.session {
+			t.Fatalf("enable publish changed %s session to %q", tc.id, got)
 		}
 		effSk, ok := effectiveSkillForTest(t, env, tc.id, "talk-to-leaders-v2")
 		if !ok || !strings.Contains(effSk.Content, "DISABLED-EDIT-BODY-MARKER") {
@@ -592,15 +594,18 @@ func TestPlatformSkillPublishDisableEnableAndDisabledEdits(t *testing.T) {
 		t.Fatalf("enable publish must not set oldId: %v", enableAudit.detail)
 	}
 	assertAuditSetForTest(t, enableAudit.detail, "eligibleAgents", []string{leaderID, niumaID})
-	assertAuditSetForTest(t, enableAudit.detail, "hotReloaded", []string{leaderID, niumaID})
+	assertAuditSetForTest(t, enableAudit.detail, "hotReloaded", nil)
+	assertAuditSetForTest(t, enableAudit.detail, "deferred", nil)
+	assertAuditSetForTest(t, enableAudit.detail, "nextTurnRefresh", []string{leaderID, niumaID})
 	assertAuditSetForTest(t, enableAudit.detail, "changed", []string{"enabled"})
 }
 
 // TestPlatformSkillPublishRenameRewritesRefsAndReloads covers a slug rename of
 // an enabled platform skill: existing config refs old→new are rewritten by the
-// existing rename logic, idle selected agents are hot reloaded and carry the
-// new id/content, while stopped/archived selected agents are deferred/skipped
-// (their refs still rewritten) and unrelated agents stay untouched.
+// existing rename logic, live selected agents get the new id/content on their
+// next delivery (no Stop→Start), while stopped/error/created selected agents
+// are not auto-started and archived selected agents stay skipped; unrelated
+// agents stay untouched.
 func TestPlatformSkillPublishRenameRewritesRefsAndReloads(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
@@ -675,7 +680,9 @@ func TestPlatformSkillPublishRenameRewritesRefsAndReloads(t *testing.T) {
 		t.Fatalf("unrelated agent raw config changed by rename: %s", got)
 	}
 
-	// Idle selected agents: one Stop→Start reload, new id/content, session kept.
+	// Live selected agents (idle): no Stop→Start/reload; session, status,
+	// spawn count and running spec stay untouched. Effective resolution picks
+	// up the renamed id/new content for the next delivery refresh.
 	for _, tc := range []struct {
 		id      string
 		session string
@@ -683,25 +690,14 @@ func TestPlatformSkillPublishRenameRewritesRefsAndReloads(t *testing.T) {
 		{leaderLive, "sess-leader-rename"},
 		{niumaLive, "sess-niuma-rename"},
 	} {
-		if got, want := spawnCountForTest(env, tc.id), spawnBefore[tc.id]+1; got != want {
-			t.Fatalf("live rename reload spawn %s = %d, want %d", tc.id, got, want)
+		if got := spawnCountForTest(env, tc.id); got != spawnBefore[tc.id] {
+			t.Fatalf("live rename respawned %s: spawn=%d want %d", tc.id, got, spawnBefore[tc.id])
 		}
 		if got := env.agent(tc.id).Status; got != shared.AgentIdle {
-			t.Fatalf("agent %s status after rename reload = %s, want idle", tc.id, got)
+			t.Fatalf("agent %s status after rename = %s, want idle", tc.id, got)
 		}
-		spec := latestSpecForTest(t, env, tc.id)
-		if spec.SessionID != tc.session {
-			t.Fatalf("rename reload lost session for %s: %q", tc.id, spec.SessionID)
-		}
-		sk, ok := specSkillForTest(t, spec, "platform-ops-v2")
-		if !ok {
-			t.Fatalf("renamed skill missing from %s spec: %+v", tc.id, spec.Skills)
-		}
-		if sk.Title != "平台运维" || !strings.Contains(sk.Content, "NEW-OPS-BODY") {
-			t.Fatalf("renamed hot-reloaded skill %s = %+v", tc.id, sk)
-		}
-		if _, stale := specSkillForTest(t, spec, "platform-ops"); stale {
-			t.Fatalf("agent %s spec still contains old skill id", tc.id)
+		if got := env.agent(tc.id).SessionID; got != tc.session {
+			t.Fatalf("rename changed %s session = %q, want %q", tc.id, got, tc.session)
 		}
 		if effSk, ok := effectiveSkillForTest(t, env, tc.id, "platform-ops-v2"); !ok || !strings.Contains(effSk.Content, "NEW-OPS-BODY") {
 			t.Fatalf("agent %s effective renamed skill = %+v ok=%v", tc.id, effSk, ok)
@@ -767,10 +763,11 @@ func TestPlatformSkillPublishRenameRewritesRefsAndReloads(t *testing.T) {
 	if row.detail["skillId"] != "platform-ops-v2" || row.detail["oldId"] != "platform-ops" {
 		t.Fatalf("rename publish skillId/oldId = %v/%v", row.detail["skillId"], row.detail["oldId"])
 	}
-	requireAuditArrayKeysForTest(t, row.detail, "eligibleAgents", "hotReloaded", "deferred")
+	requireAuditArrayKeysForTest(t, row.detail, "eligibleAgents", "hotReloaded", "deferred", "nextTurnRefresh")
 	assertAuditSetForTest(t, row.detail, "eligibleAgents", []string{leaderLive, niumaLive, niumaStopped})
-	assertAuditSetForTest(t, row.detail, "hotReloaded", []string{leaderLive, niumaLive})
-	assertAuditSetForTest(t, row.detail, "deferred", []string{niumaStopped})
+	assertAuditSetForTest(t, row.detail, "hotReloaded", nil)
+	assertAuditSetForTest(t, row.detail, "deferred", nil)
+	assertAuditSetForTest(t, row.detail, "nextTurnRefresh", []string{leaderLive, niumaLive})
 	assertAuditSetForTest(t, row.detail, "skippedArchived", []string{niumaArchived})
 	assertAuditSetForTest(t, row.detail, "changed", []string{"id", "body"})
 	if got := auditListForTest(t, row.detail, "failed"); len(got) != 0 {
@@ -782,12 +779,12 @@ func TestPlatformSkillPublishRenameRewritesRefsAndReloads(t *testing.T) {
 }
 
 // TestPlatformSkillPublishOnlyReloadsIdleAndDefersBusyNonLiveArchivedAgents
-// pins the HARD SAFETY RULE status matrix: only idle selected agents are
-// Stop→Start hot reloaded. running/starting/stalled selected agents are NEVER
-// stopped/reloaded or interrupted (same status/spawn count/session/running
-// spec), and together with stopped/error/created are recorded as deferred;
-// they get the new content on their next explicit restart (busy) or Start
-// (stopped/error/created). Archived selected agents are skipped.
+// pins the 8-T3 status matrix: publish NEVER Stop→Starts any agent. Idle and
+// busy (running/starting/stalled) selected agents keep the same status/spawn
+// count/session/running spec and are listed in nextTurnRefresh; they get the
+// new instructions on their next delivery. stopped/error/created selected
+// agents are not auto-started (next explicit Start picks up the new content).
+// Archived selected agents are skipped.
 func TestPlatformSkillPublishOnlyReloadsIdleAndDefersBusyNonLiveArchivedAgents(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
@@ -865,29 +862,30 @@ func TestPlatformSkillPublishOnlyReloadsIdleAndDefersBusyNonLiveArchivedAgents(t
 		t.Fatalf("update platform skill: %v", err)
 	}
 
-	// ONLY the idle selected agent is Stop→Start reloaded (once, session kept,
-	// new content). It is the single hot-reloaded agent.
-	if got := spawnCountForTest(env, liveIdle); got != spawnBefore[liveIdle]+1 {
-		t.Fatalf("idle agent spawn = %d, want %d (hot reload)", got, spawnBefore[liveIdle]+1)
+	// 8-T3: publish never Stop→Starts any agent, idle included. The idle
+	// selected agent keeps its process/session/status and running spec; the
+	// next delivery refresh will carry the new content.
+	if got := spawnCountForTest(env, liveIdle); got != spawnBefore[liveIdle] {
+		t.Fatalf("idle agent respawned by publish: %d -> %d", spawnBefore[liveIdle], got)
 	}
-	if got := env.rt.stopsFor(liveIdle); got != stopBefore[liveIdle]+1 {
-		t.Fatalf("idle agent runtime stops = %d, want %d (Stop→Start reload)", got, stopBefore[liveIdle]+1)
+	if got := env.rt.stopsFor(liveIdle); got != stopBefore[liveIdle] {
+		t.Fatalf("idle agent stopped by publish: %d -> %d", stopBefore[liveIdle], got)
 	}
 	if got := env.agent(liveIdle).Status; got != shared.AgentIdle {
-		t.Fatalf("idle agent status after reload = %s, want idle", got)
+		t.Fatalf("idle agent status after publish = %s, want idle", got)
+	}
+	if got := env.agent(liveIdle).SessionID; got != "sess-idle" {
+		t.Fatalf("idle agent session after publish = %q, want sess-idle", got)
 	}
 	idleSpec := latestSpecForTest(t, env, liveIdle)
-	if idleSpec.SessionID != "sess-idle" {
-		t.Fatalf("idle agent session after reload = %q, want sess-idle", idleSpec.SessionID)
-	}
-	if sk, ok := specSkillForTest(t, idleSpec, "platform-deploy"); !ok || !strings.Contains(sk.Content, "NEW-DEPLOY-BODY") {
-		t.Fatalf("idle agent reloaded spec skill = %+v ok=%v", sk, ok)
+	if sk, ok := specSkillForTest(t, idleSpec, "platform-deploy"); !ok || !strings.Contains(sk.Content, "OLD-DEPLOY-BODY") {
+		t.Fatalf("idle agent running spec skill changed without restart: %+v ok=%v", sk, ok)
 	}
 
-	// Busy agents (running/starting/stalled) are NEVER stopped/reloaded or
-	// interrupted: no Stop call, no spawn, same status/session, old running
-	// spec. They are deferred to an explicit restart, like stopped/error/
-	// created (never auto-started) and archived (skipped).
+	// Busy agents (running/starting/stalled) are likewise never stopped,
+	// reloaded, interrupted or auto-started: no Stop call, no spawn, same
+	// status/session/running spec; stopped/error/created are not auto-started
+	// and archived is skipped.
 	nonIdle := []struct {
 		id      string
 		status  string
@@ -944,10 +942,11 @@ func TestPlatformSkillPublishOnlyReloadsIdleAndDefersBusyNonLiveArchivedAgents(t
 	}
 
 	row := latestPublishAuditForTest(t, env, "platform-deploy")
-	requireAuditArrayKeysForTest(t, row.detail, "eligibleAgents", "hotReloaded", "deferred")
+	requireAuditArrayKeysForTest(t, row.detail, "eligibleAgents", "hotReloaded", "deferred", "nextTurnRefresh")
 	assertAuditSetForTest(t, row.detail, "eligibleAgents", []string{liveIdle, liveRunning, busyStarting, busyStalled, stopped, errored, created})
-	assertAuditSetForTest(t, row.detail, "hotReloaded", []string{liveIdle})
-	assertAuditSetForTest(t, row.detail, "deferred", []string{liveRunning, busyStarting, busyStalled, stopped, errored, created})
+	assertAuditSetForTest(t, row.detail, "hotReloaded", nil)
+	assertAuditSetForTest(t, row.detail, "deferred", nil)
+	assertAuditSetForTest(t, row.detail, "nextTurnRefresh", []string{liveIdle, liveRunning, busyStarting, busyStalled})
 	assertAuditSetForTest(t, row.detail, "skippedArchived", []string{archived})
 	assertAuditSetForTest(t, row.detail, "changed", []string{"body"})
 	if got := auditListForTest(t, row.detail, "failed"); len(got) != 0 {
@@ -957,9 +956,8 @@ func TestPlatformSkillPublishOnlyReloadsIdleAndDefersBusyNonLiveArchivedAgents(t
 		t.Fatalf("total skill.publish rows = %d, want 1", got)
 	}
 
-	// Busy agents were not auto-reloaded or interrupted; they pick up the new
-	// content only on an explicit restart (Stop→Start) — never automatically
-	// when they later become idle.
+	// Busy agents were not restarted or interrupted; an explicit restart still
+	// builds a fresh spec with the new content and keeps the session.
 	for _, tc := range []struct {
 		id      string
 		session string
@@ -1033,12 +1031,11 @@ func TestPlatformSkillPublishOnlyReloadsIdleAndDefersBusyNonLiveArchivedAgents(t
 	}
 }
 
-// TestPlatformSkillPublishReloadFailureDoesNotFailUpdate injects a spawn
-// failure for one selected idle agent: the skill update still succeeds and is
-// persisted, the other selected agent still reloads, the failing agent is
-// recorded as failed with a warning in the skill.publish audit, and its next
-// explicit Start picks up the new content.
-func TestPlatformSkillPublishReloadFailureDoesNotFailUpdate(t *testing.T) {
+// TestPlatformSkillPublishNeverReloadsAndNextStartUsesSavedContent verifies
+// an update with a failing Spawn hook still succeeds and never stops/starts
+// any selected agent; both live agents are listed for next-turn refresh, and
+// an explicit later restart builds a fresh spec with the saved content.
+func TestPlatformSkillPublishNeverReloadsAndNextStartUsesSavedContent(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 	if _, err := env.app.CreateRepoSkill(ctx, "boss", "platform", SkillWriteInput{
@@ -1059,17 +1056,20 @@ func TestPlatformSkillPublishReloadFailureDoesNotFailUpdate(t *testing.T) {
 	}
 	startAgentForTest(t, env, broken)
 	setAgentStatusSessionForTest(t, env, broken, shared.AgentIdle, "sess-broken")
-	brokenRaw := rawAgentConfigForTest(t, env, broken)
+	healthyRaw, brokenRaw := rawAgentConfigForTest(t, env, healthy), rawAgentConfigForTest(t, env, broken)
+	healthySpec, brokenSpec := latestSpecForTest(t, env, healthy), latestSpecForTest(t, env, broken)
 	healthySpawns, brokenSpawns := spawnCountForTest(env, healthy), spawnCountForTest(env, broken)
+	healthyStops, brokenStops := env.rt.stopsFor(healthy), env.rt.stopsFor(broken)
 
-	// The next Spawn for the broken agent fails once (hot reload Start fails).
+	// Spawns would fail if publish mistakenly tried to reload/start anyone.
+	env.rt.setSpawnErr(healthy, errors.New("spawn boom"))
 	env.rt.setSpawnErr(broken, errors.New("spawn boom"))
 
 	updated, err := env.app.UpdateRepoSkill(ctx, "boss", "boss", "platform-resilient", SkillPatchInput{
 		Body: stringPtrTest("# 平台韧性\n\nNEW-RESILIENT-BODY\n"),
 	})
 	if err != nil {
-		t.Fatalf("platform skill update must succeed despite one agent reload failure: %v", err)
+		t.Fatalf("platform skill update must succeed: %v", err)
 	}
 	if !strings.Contains(updated.Body, "NEW-RESILIENT-BODY") {
 		t.Fatalf("updated skill body = %q", updated.Body)
@@ -1079,103 +1079,92 @@ func TestPlatformSkillPublishReloadFailureDoesNotFailUpdate(t *testing.T) {
 		t.Fatalf("skill save not persisted: %+v err=%v", stored, err)
 	}
 
-	// Healthy agent reloaded normally.
-	if got := spawnCountForTest(env, healthy); got != healthySpawns+1 {
-		t.Fatalf("healthy agent spawn = %d, want %d", got, healthySpawns+1)
-	}
-	healthySpec := latestSpecForTest(t, env, healthy)
-	if healthySpec.SessionID != "sess-healthy" {
-		t.Fatalf("healthy agent lost session: %q", healthySpec.SessionID)
-	}
-	if sk, ok := specSkillForTest(t, healthySpec, "platform-resilient"); !ok || !strings.Contains(sk.Content, "NEW-RESILIENT-BODY") {
-		t.Fatalf("healthy agent skill = %+v ok=%v", sk, ok)
-	}
-	if got := env.agent(healthy).Status; got != shared.AgentIdle {
-		t.Fatalf("healthy agent status = %s", got)
-	}
-
-	// Failing agent: Stop succeeded, Start failed → error status, no new spawn,
-	// raw config untouched, and DB hydration already reflects the saved body.
-	if got := spawnCountForTest(env, broken); got != brokenSpawns {
-		t.Fatalf("broken agent spawn = %d, want %d (failed spawn must not count)", got, brokenSpawns)
-	}
-	if got := env.agent(broken).Status; got != shared.AgentError {
-		t.Fatalf("broken agent status = %s, want error", got)
-	}
-	if got := rawAgentConfigForTest(t, env, broken); got != brokenRaw {
-		t.Fatalf("broken agent raw config changed: %s", got)
-	}
-	if effSk, ok := effectiveSkillForTest(t, env, broken, "platform-resilient"); !ok || !strings.Contains(effSk.Content, "NEW-RESILIENT-BODY") {
-		t.Fatalf("broken agent effective skill = %+v ok=%v", effSk, ok)
+	for _, tc := range []struct {
+		id, session, raw string
+		spawns, stops    int
+		spec             runtime.AgentSpec
+	}{
+		{healthy, "sess-healthy", healthyRaw, healthySpawns, healthyStops, healthySpec},
+		{broken, "sess-broken", brokenRaw, brokenSpawns, brokenStops, brokenSpec},
+	} {
+		if got := spawnCountForTest(env, tc.id); got != tc.spawns {
+			t.Fatalf("publish respawned %s despite failing Spawn hook: %d -> %d", tc.id, tc.spawns, got)
+		}
+		if got := env.rt.stopsFor(tc.id); got != tc.stops {
+			t.Fatalf("publish stopped %s: %d -> %d", tc.id, tc.stops, got)
+		}
+		if got := env.agent(tc.id).Status; got != shared.AgentIdle {
+			t.Fatalf("agent %s status after publish = %s, want idle", tc.id, got)
+		}
+		if got := env.agent(tc.id).SessionID; got != tc.session {
+			t.Fatalf("agent %s session after publish = %q, want %q", tc.id, got, tc.session)
+		}
+		if got := rawAgentConfigForTest(t, env, tc.id); got != tc.raw {
+			t.Fatalf("agent %s raw config changed by publish: %s", tc.id, got)
+		}
+		if got := latestSpecForTest(t, env, tc.id); !reflect.DeepEqual(got, tc.spec) {
+			t.Fatalf("agent %s running spec changed by publish", tc.id)
+		}
+		if effSk, ok := effectiveSkillForTest(t, env, tc.id, "platform-resilient"); !ok || !strings.Contains(effSk.Content, "NEW-RESILIENT-BODY") {
+			t.Fatalf("agent %s effective skill = %+v ok=%v, want saved new body", tc.id, effSk, ok)
+		}
 	}
 
 	row := latestPublishAuditForTest(t, env, "platform-resilient")
-	if row.actor != "boss" {
-		t.Fatalf("skill.publish actor = %q", row.actor)
+	if row.actor != "boss" || row.detail["skillId"] != "platform-resilient" {
+		t.Fatalf("skill.publish actor/skillId = %q/%v", row.actor, row.detail["skillId"])
 	}
-	if row.detail["skillId"] != "platform-resilient" {
-		t.Fatalf("skill.publish skillId = %v", row.detail["skillId"])
-	}
-	requireAuditArrayKeysForTest(t, row.detail, "eligibleAgents", "hotReloaded", "deferred")
+	requireAuditArrayKeysForTest(t, row.detail, "eligibleAgents", "hotReloaded", "deferred", "nextTurnRefresh")
 	assertAuditSetForTest(t, row.detail, "eligibleAgents", []string{healthy, broken})
-	assertAuditSetForTest(t, row.detail, "hotReloaded", []string{healthy})
+	assertAuditSetForTest(t, row.detail, "hotReloaded", nil)
 	assertAuditSetForTest(t, row.detail, "deferred", nil)
+	assertAuditSetForTest(t, row.detail, "nextTurnRefresh", []string{healthy, broken})
 	assertAuditSetForTest(t, row.detail, "changed", []string{"body"})
-
-	failedRaw, ok := row.detail["failed"].([]any)
-	if !ok || len(failedRaw) != 1 {
-		t.Fatalf("audit failed = %#v, want one entry", row.detail["failed"])
+	if got := auditListForTest(t, row.detail, "failed"); len(got) != 0 {
+		t.Fatalf("failed = %v, want none (no reload attempted)", got)
 	}
-	failedEntry, ok := failedRaw[0].(map[string]any)
-	if !ok {
-		t.Fatalf("failed entry = %#v", failedRaw[0])
-	}
-	if failedEntry["agentId"] != broken {
-		t.Fatalf("failed agentId = %v, want %s", failedEntry["agentId"], broken)
-	}
-	warning, _ := failedEntry["warning"].(string)
-	if !strings.Contains(warning, "热更启动失败") || !strings.Contains(warning, "spawn boom") || !strings.Contains(warning, "下一次启动生效") {
-		t.Fatalf("failed warning = %q", warning)
-	}
-	warnings := auditListForTest(t, row.detail, "warnings")
-	if len(warnings) != 1 || !strings.Contains(warnings[0], broken) || !strings.Contains(warnings[0], "spawn boom") {
-		t.Fatalf("audit warnings = %v", warnings)
+	if got := auditListForTest(t, row.detail, "warnings"); len(got) != 0 {
+		t.Fatalf("warnings = %v, want none", got)
 	}
 	if got := auditCountForTest(t, env, "skill.publish", ""); got != 1 {
 		t.Fatalf("total skill.publish rows = %d, want 1", got)
 	}
 
-	// Once the runtime can spawn again, the next explicit Start gets the new
-	// content: the save was never lost/rolled back.
+	// Once the runtime can spawn again, an explicit restart builds a fresh
+	// spec with the saved content and keeps the session: the save was never
+	// lost/rolled back and no publish-time failure was involved.
 	env.rt.setSpawnErr(broken, nil)
-	startAgentForTest(t, env, broken)
+	if _, err := env.app.RestartAgent(ctx, "boss", broken); err != nil {
+		t.Fatalf("explicit restart of broken agent: %v", err)
+	}
 	if got := spawnCountForTest(env, broken); got != brokenSpawns+1 {
-		t.Fatalf("broken agent recovery Start spawn = %d, want %d", got, brokenSpawns+1)
+		t.Fatalf("broken agent explicit restart spawn = %d, want %d", got, brokenSpawns+1)
 	}
 	recovered := latestSpecForTest(t, env, broken)
 	if recovered.SessionID != "sess-broken" {
-		t.Fatalf("broken agent recovery Start session = %q, want sess-broken", recovered.SessionID)
+		t.Fatalf("broken agent explicit restart session = %q, want sess-broken", recovered.SessionID)
 	}
 	if sk, ok := specSkillForTest(t, recovered, "platform-resilient"); !ok || !strings.Contains(sk.Content, "NEW-RESILIENT-BODY") {
-		t.Fatalf("broken agent recovery skill = %+v ok=%v", sk, ok)
+		t.Fatalf("broken agent explicit restart skill = %+v ok=%v", sk, ok)
 	}
 	if got := env.agent(broken).Status; got != shared.AgentIdle {
-		t.Fatalf("broken agent status after recovery = %s, want idle", got)
+		t.Fatalf("broken agent status after restart = %s, want idle", got)
 	}
 }
 
-// TestNiumaConfigHotReloadKeepsExistingLiveSetSemantics guards the scope
-// boundary of the platform-publish safety rule: the existing niuma
-// skills-config hot reload (worker_config / UpdateAgentConfig) is unchanged
-// and still Stop→Starts a running niuma with its session kept. Only platform
-// skill auto-publish is restricted to idle agents and never interrupts busy
-// work.
-func TestNiumaConfigHotReloadKeepsExistingLiveSetSemantics(t *testing.T) {
-	env := newAppEnv(t)
+// TestNiumaConfigPatchNoRestartNextDeliveryRefreshes pins the 8-T3 niuma
+// worker_config semantics: saving a skills change never Stop→Starts the niuma
+// (nor returns hotReloaded), and the next real delivery refresh carries the
+// latest effective instructions/skills.
+func TestNiumaConfigPatchNoRestartNextDeliveryRefreshes(t *testing.T) {
+	env := newAppEnvOpts(t, func(d *Deps) { d.DeliveryWindow = 20 * time.Millisecond })
 	leaderID, _, _ := env.createLeader("配置热更负责人")
 	niumaID, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "运行中开发", "skills": []string{"do-task"}})
+	startAgentForTest(t, env, niumaID)
 	markAgentBusyForTest(t, env, niumaID, shared.AgentRunning, "sess-niuma-config")
 	base := spawnCountForTest(env, niumaID)
+	stops := env.rt.stopsFor(niumaID)
+	oldSpec := latestSpecForTest(t, env, niumaID)
 
 	updated, toolErr := env.callTool(leaderID, "worker_config", map[string]any{
 		"agentId": niumaID, "skills": []string{"advance-issue"},
@@ -1184,27 +1173,54 @@ func TestNiumaConfigHotReloadKeepsExistingLiveSetSemantics(t *testing.T) {
 		t.Fatalf("worker_config on running niuma: %v", toolErr)
 	}
 	result := updated.(map[string]any)
-	if result["hotReloaded"] != true {
-		t.Fatalf("worker_config hotReloaded = %v (want true, existing config semantics); warning=%v", result["hotReloaded"], result["warning"])
+	if result["hotReloaded"] == true {
+		t.Fatalf("worker_config hotReloaded = true; no Stop→Start should run")
 	}
-	if got := spawnCountForTest(env, niumaID); got != base+1 {
-		t.Fatalf("worker_config reload spawn = %d, want %d", got, base+1)
+	if warn, _ := result["warning"].(string); warn != "" {
+		t.Fatalf("worker_config warning = %q, want none", warn)
 	}
-	spec := latestSpecForTest(t, env, niumaID)
-	if spec.SessionID != "sess-niuma-config" {
-		t.Fatalf("worker_config hot reload lost session: %q", spec.SessionID)
+	if got := spawnCountForTest(env, niumaID); got != base {
+		t.Fatalf("worker_config respawned niuma: spawn=%d want %d", got, base)
 	}
-	if sk, ok := specSkillForTest(t, spec, "advance-issue"); !ok || sk.Content == "" {
-		t.Fatalf("worker_config reloaded skill = %+v ok=%v", sk, ok)
+	if got := env.rt.stopsFor(niumaID); got != stops {
+		t.Fatalf("worker_config stopped niuma: stops=%d want %d", got, stops)
 	}
-	if _, old := specSkillForTest(t, spec, "do-task"); old {
-		t.Fatalf("worker_config reload still contains old do-task skill: %+v", spec.Skills)
+	if got := env.agent(niumaID).Status; got != shared.AgentRunning {
+		t.Fatalf("niuma status after worker_config = %s, want running", got)
 	}
-	if got := env.agent(niumaID).Status; got != shared.AgentIdle {
-		t.Fatalf("niuma status after config hot reload = %s, want idle", got)
+	if got := env.agent(niumaID).SessionID; got != "sess-niuma-config" {
+		t.Fatalf("worker_config changed session = %q", got)
+	}
+	if got := latestSpecForTest(t, env, niumaID); !reflect.DeepEqual(got, oldSpec) {
+		t.Fatalf("worker_config changed running spec without restart")
+	}
+	if sk, ok := specSkillForTest(t, oldSpec, "do-task"); !ok || sk.Content == "" {
+		t.Fatalf("running spec lost original do-task skill: %+v ok=%v", sk, ok)
+	}
+	if effSk, ok := effectiveSkillForTest(t, env, niumaID, "advance-issue"); !ok || effSk.Content == "" {
+		t.Fatalf("effective niuma skill after config = %+v ok=%v", effSk, ok)
+	}
+	if _, old := effectiveSkillForTest(t, env, niumaID, "do-task"); old {
+		t.Fatalf("old do-task skill still effective after selection change")
 	}
 	if got := auditCountForTest(t, env, "skill.publish", ""); got != 0 {
-		t.Fatalf("config hot reload wrote skill.publish rows: %d", got)
+		t.Fatalf("worker_config wrote skill.publish rows: %d", got)
+	}
+
+	// The next real delivery carries the updated selection/instructions.
+	if ok := deliverSystemDirectForTest(t, env.app, niumaID, "niuma next turn"); !ok {
+		t.Fatalf("niuma system delivery failed")
+	}
+	sends := env.rt.sendsFor(niumaID)
+	if len(sends) != 1 || instructionRefreshMarkerCount(sends[0].text) != 1 {
+		t.Fatalf("niuma next delivery missing one refresh: %+v", sends)
+	}
+	block := instructionRefreshBlockOf(sends[0].text)
+	if !strings.Contains(block, "- id: advance-issue") || strings.Contains(block, "- id: do-task") {
+		t.Fatalf("niuma refresh did not reflect new skill selection:\n%s", block)
+	}
+	if got := spawnCountForTest(env, niumaID); got != base {
+		t.Fatalf("delivery refresh respawned niuma: spawn=%d want %d", got, base)
 	}
 }
 
@@ -1249,8 +1265,9 @@ func TestPlatformSkillPublishAuditWithNoSelectedAgents(t *testing.T) {
 
 // TestPlatformSkillPublishDescriptionOnlyReloads pins the choice that a
 // description-only edit is treated as prompt/effective relevant (the
-// description is part of the resolved AgentSpec skills metadata and the DSH
-// native SKILL.md frontmatter): selected idle agents reload and receive it.
+// description is part of the resolved refresh metadata and the DSH native
+// SKILL.md frontmatter): live selected agents get it on the next delivery
+// refresh without Stop→Start.
 func TestPlatformSkillPublishDescriptionOnlyReloads(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
@@ -1276,16 +1293,18 @@ func TestPlatformSkillPublishDescriptionOnlyReloads(t *testing.T) {
 	if updated.Name != "描述技能" || updated.Description != "新描述" || !strings.Contains(updated.Body, "DESC-UNCHANGED-BODY") {
 		t.Fatalf("description-only updated skill = %+v", updated)
 	}
-	if got := spawnCountForTest(env, leaderID); got != base+1 {
-		t.Fatalf("description-only update spawn = %d, want %d (hot reload)", got, base+1)
+	if got := spawnCountForTest(env, leaderID); got != base {
+		t.Fatalf("description-only update respawned agent: spawn=%d want %d", got, base)
+	}
+	if got := env.agent(leaderID).Status; got != shared.AgentIdle {
+		t.Fatalf("status after description-only update = %s, want idle", got)
+	}
+	if got := env.agent(leaderID).SessionID; got != "sess-desc" {
+		t.Fatalf("description-only update changed session = %q", got)
 	}
 	spec := latestSpecForTest(t, env, leaderID)
-	if spec.SessionID != "sess-desc" {
-		t.Fatalf("description-only reload lost session: %q", spec.SessionID)
-	}
-	sk, ok := specSkillForTest(t, spec, "platform-desc")
-	if !ok || sk.Description != "新描述" || sk.Title != "描述技能" || !strings.Contains(sk.Content, "DESC-UNCHANGED-BODY") {
-		t.Fatalf("description-only spec skill = %+v ok=%v", sk, ok)
+	if sk, ok := specSkillForTest(t, spec, "platform-desc"); !ok || sk.Description != "旧描述" {
+		t.Fatalf("description-only running spec changed without restart: %+v ok=%v", sk, ok)
 	}
 	if effSk, ok := effectiveSkillForTest(t, env, leaderID, "platform-desc"); !ok || effSk.Description != "新描述" {
 		t.Fatalf("description-only effective skill = %+v ok=%v", effSk, ok)
@@ -1297,8 +1316,11 @@ func TestPlatformSkillPublishDescriptionOnlyReloads(t *testing.T) {
 	if row.actor != "boss" || row.detail["skillId"] != "platform-desc" {
 		t.Fatalf("description-only publish actor/skillId = %q/%v", row.actor, row.detail["skillId"])
 	}
+	requireAuditArrayKeysForTest(t, row.detail, "eligibleAgents", "hotReloaded", "deferred", "nextTurnRefresh")
 	assertAuditSetForTest(t, row.detail, "eligibleAgents", []string{leaderID})
-	assertAuditSetForTest(t, row.detail, "hotReloaded", []string{leaderID})
+	assertAuditSetForTest(t, row.detail, "hotReloaded", nil)
+	assertAuditSetForTest(t, row.detail, "deferred", nil)
+	assertAuditSetForTest(t, row.detail, "nextTurnRefresh", []string{leaderID})
 	assertAuditSetForTest(t, row.detail, "changed", []string{"description"})
 }
 
@@ -1367,22 +1389,28 @@ func TestPlatformSkillPublishFailedDBUpdateTriggersNothing(t *testing.T) {
 	if !strings.Contains(updated.Body, "NEW-FAILTX-BODY") {
 		t.Fatalf("retry updated skill = %+v", updated)
 	}
-	if got := spawnCountForTest(env, leaderID); got != base+1 {
-		t.Fatalf("retry publish spawn = %d, want %d", got, base+1)
+	if got := spawnCountForTest(env, leaderID); got != base {
+		t.Fatalf("retry publish respawned agent: spawn=%d want %d", got, base)
 	}
 	spec := latestSpecForTest(t, env, leaderID)
-	if spec.SessionID != "sess-failtx" {
-		t.Fatalf("retry publish lost session: %q", spec.SessionID)
+	if got := env.agent(leaderID).SessionID; got != "sess-failtx" {
+		t.Fatalf("retry publish changed session = %q", got)
 	}
-	if sk, ok := specSkillForTest(t, spec, "platform-failtx"); !ok || !strings.Contains(sk.Content, "NEW-FAILTX-BODY") {
-		t.Fatalf("retry publish spec skill = %+v ok=%v", sk, ok)
+	if sk, ok := specSkillForTest(t, spec, "platform-failtx"); !ok || !strings.Contains(sk.Content, "OLD-FAILTX-BODY") {
+		t.Fatalf("retry publish changed running spec without restart: %+v ok=%v", sk, ok)
+	}
+	if effSk, ok := effectiveSkillForTest(t, env, leaderID, "platform-failtx"); !ok || !strings.Contains(effSk.Content, "NEW-FAILTX-BODY") {
+		t.Fatalf("retry publish effective skill = %+v ok=%v", effSk, ok)
 	}
 	if got := auditCountForTest(t, env, "skill.publish", "platform-failtx"); got != 1 {
 		t.Fatalf("retry skill.publish rows = %d, want 1", got)
 	}
 	row := latestPublishAuditForTest(t, env, "platform-failtx")
+	requireAuditArrayKeysForTest(t, row.detail, "eligibleAgents", "hotReloaded", "deferred", "nextTurnRefresh")
 	assertAuditSetForTest(t, row.detail, "eligibleAgents", []string{leaderID})
-	assertAuditSetForTest(t, row.detail, "hotReloaded", []string{leaderID})
+	assertAuditSetForTest(t, row.detail, "hotReloaded", nil)
+	assertAuditSetForTest(t, row.detail, "deferred", nil)
+	assertAuditSetForTest(t, row.detail, "nextTurnRefresh", []string{leaderID})
 	assertAuditSetForTest(t, row.detail, "changed", []string{"body"})
 }
 

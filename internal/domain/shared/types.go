@@ -1441,8 +1441,10 @@ type AgentDetail struct {
 	Workspace *WorkspaceBinding `json:"workspace,omitempty"`
 	Worktree  string            `json:"worktree,omitempty"`
 	Branch    string            `json:"branch,omitempty"`
-	// HotReloaded reports a niuma skills change that was applied by
-	// stop+start (skills v2 hot reload); Warning explains a failed reload.
+	// HotReloaded is kept for API compatibility and is no longer set: skill/
+	// instruction changes are not Stop→Started/reloaded; they take effect on
+	// the next real delivery refresh (8-T3). Warning is likewise retained for
+	// compatibility.
 	HotReloaded bool   `json:"hotReloaded,omitempty"`
 	Warning     string `json:"warning,omitempty"`
 }

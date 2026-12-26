@@ -13,9 +13,10 @@ import (
 
 // TestPlatformSkillUpdateHTTPAutoPublishesToSelectedAgents exercises the boss
 // HTTP path end to end: PATCH /api/v1/skills/{platform id} keeps the existing
-// {skill} response shape (no breaking API change), hot reloads a live selected
-// agent with the new content (session kept, raw config untouched), and writes
-// the skill.publish audit row attributed to boss.
+// {skill} response shape (no breaking API change), does not Stop/Start the
+// live selected agent (session/status/raw config/running spec untouched),
+// lists it for next-turn refresh, and writes the skill.publish audit row
+// attributed to boss.
 func TestPlatformSkillUpdateHTTPAutoPublishesToSelectedAgents(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
@@ -72,39 +73,36 @@ func TestPlatformSkillUpdateHTTPAutoPublishesToSelectedAgents(t *testing.T) {
 		t.Fatalf("patched skill metadata = %v", skill)
 	}
 
-	// The live selected leader was Stop→Start hot reloaded once; the runtime
-	// spec carries the new content and the preserved session id.
-	if got := env.rt.spawnCountFor(leaderID); got != 2 {
-		t.Fatalf("spawn count after platform skill PATCH = %d, want 2 (initial + hot reload)", got)
+	// 8-T3: the live selected leader is NOT Stop→Started/hot reloaded; its
+	// running spec still has the old content and the session is untouched.
+	if got := env.rt.spawnCountFor(leaderID); got != 1 {
+		t.Fatalf("spawn count after platform skill PATCH = %d, want 1 (no hot reload)", got)
 	}
 	spec, ok := env.rt.spawnSpecFor(leaderID)
 	if !ok {
 		t.Fatalf("no spawn spec recorded for leader")
 	}
-	if spec.SessionID != "sess-hub-publish" {
-		t.Fatalf("hot reload lost session: spec=%q want sess-hub-publish", spec.SessionID)
-	}
 	foundSkill := false
 	for _, sk := range spec.Skills {
 		if sk.ID == "write-frame" {
 			foundSkill = true
-			if sk.Title != newName || !strings.Contains(sk.Content, "NEW-HUB-PLATFORM-BODY") {
-				t.Fatalf("hot-reloaded write-frame spec skill = %+v", sk)
+			if sk.Title == newName || strings.Contains(sk.Content, "NEW-HUB-PLATFORM-BODY") {
+				t.Fatalf("running write-frame spec changed without restart: %+v", sk)
 			}
 		}
 	}
 	if !foundSkill {
-		t.Fatalf("hot-reloaded spec missing write-frame: %+v", spec.Skills)
+		t.Fatalf("running spec missing write-frame: %+v", spec.Skills)
 	}
 	agent, found, err := env.store.GetAgent(ctx, leaderID)
 	if err != nil || !found {
 		t.Fatalf("get leader after PATCH: found=%v err=%v", found, err)
 	}
 	if agent.Status != shared.AgentIdle {
-		t.Fatalf("leader status after hot reload = %s, want idle", agent.Status)
+		t.Fatalf("leader status after PATCH = %s, want idle", agent.Status)
 	}
 	if agent.SessionID != "sess-hub-publish" {
-		t.Fatalf("persisted session after hot reload = %q", agent.SessionID)
+		t.Fatalf("persisted session after PATCH = %q", agent.SessionID)
 	}
 	rawAfter, err := env.store.GetAgentConfig(ctx, leaderID)
 	if err != nil {
@@ -137,17 +135,17 @@ func TestPlatformSkillUpdateHTTPAutoPublishesToSelectedAgents(t *testing.T) {
 	if detail["skillId"] != "write-frame" {
 		t.Fatalf("skill.publish skillId = %v", detail["skillId"])
 	}
-	for _, key := range []string{"eligibleAgents", "hotReloaded", "deferred"} {
+	for _, key := range []string{"eligibleAgents", "hotReloaded", "deferred", "nextTurnRefresh"} {
 		arr, ok := detail[key].([]any)
 		if !ok {
 			t.Fatalf("skill.publish %s = %#v, want array", key, detail[key])
 		}
-		if key != "deferred" {
+		if key == "eligibleAgents" || key == "nextTurnRefresh" {
 			if len(arr) != 1 || arr[0] != leaderID {
 				t.Fatalf("skill.publish %s = %v, want [%s]", key, arr, leaderID)
 			}
 		} else if len(arr) != 0 {
-			t.Fatalf("skill.publish deferred = %v, want []", arr)
+			t.Fatalf("skill.publish %s = %v, want []", key, arr)
 		}
 	}
 	changed, ok := detail["changed"].([]any)

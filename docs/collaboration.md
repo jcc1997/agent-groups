@@ -105,7 +105,7 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 - 人格只写风格，不含职责/协作规则（这些在固定的共同/角色提示词里）；`cos-default` 是新 CoS 风格，不再是助理/文书；Leader/Niuma 人格不出现 Boss。
 - 内置模板只读；boss 可新建/编辑/删除自定义模板；创建 leader 时可选模板并 **copy-on-create**（存 `personaTemplateId` 作为来源，不随模板更新联动；已有 prompt 保留副本）。
 - `"none"` 是无人物基线（仅 API/评测使用；默认创建仍用内置默认模板）。
-- UI：`/leaders` 创建/模板选择与另存、`/leaders/:id/config`（提示词/人格 + Prompt Preview）、`/settings/prompts`（固定层预览）、`/settings/cos`（CoS 人格）。人格修改在下次对话/启动生效（当前无自动热更）。
+- UI：`/leaders` 创建/模板选择与另存、`/leaders/:id/config`（提示词/人格 + Prompt Preview）、`/settings/prompts`（固定层预览）、`/settings/cos`（CoS 人格）。人格修改在下一轮对话（下一次真实投递）附带最新有效指令时生效，不 Stop/Start、不打断当前回合（见 §4 下一轮刷新）。
 
 ## 4. Skills（当前 9 内置 / CoS 默认 5 / Leader 默认 3 / Niuma 默认 1）
 
@@ -138,13 +138,16 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 
 **平台技能更新自动发布（发布到现有选中 agent）**：boss 更新 `createdByKind=platform` 的技能成功后，若对现有选中 agent 有**生效变化**（`body`、`name`、`description`、`enabled` 或 slug rename；仅 `defaultSelected` 变化不算），Hub 自动发布给现有**非 archived** 且原始 `config.skills` 选中该 id（rename 时旧/新 id）的 agent（leader / cos / niuma 均适用），**不逐个改写 agent config**：
 
-- **硬性安全规则：自动发布绝不打断进行中的回合。** 只对 `idle`（没有在途 turn）的选中 agent 立即 Stop→Start 热更（保留 session id，新内容写入新 spec）；`running` / `starting` / `stalled` 的选中 agent **一律不 Stop/Start、不重载、不改状态/会话/运行中 spec**，记为 `deferred`；`stopped` / `error` / `created` 也不自动启动，记为 `deferred`；`archived` 跳过；未选中该技能的 agent 不受影响。
-- `deferred` 的 agent 在下一次显式 **restart / Start** 时用新内容（`running` / `starting` / `stalled`：显式 restart 或 Stop→Start；`stopped` / `error` / `created`：显式 Start）。发布不会在其后自动补热更或后台重试（例如 busy agent 完成回合变 `idle` 不会自动再触发）；需要立即生效请显式 restart。
-- `enabled true→false` 热更后 prompt/技能注入移除该项，`false→true` 热更后加回；rename 先按既有逻辑把已有 config 引用 old→new 再热更。技能禁用期间的 `body`/`name`/`description` 修改只入库、不触发热更（对现有 agent 无生效变化），重新启用时一起发布。
-- **不追溯**：`defaultSelected` 变化、新建与删除平台技能都不改现有 agent 的 `config.skills`、不热更（只影响之后创建的 agent 或显式选择；删除按既有行为由解析跳过，下一次 Start 生效）。非平台技能（leader/cos/boss 创建）保持原行为：无自动发布/热更；niuma skills 配置热更（其既有语义不变）、rename 引用改写与权限矩阵不变。
-- **可观测**：每次有效发布写一条 `skill.publish` 审计（actor=更新者，target=新 id；detail 含 `skillId`、rename 时的 `oldId`、`changed`、`eligibleAgents`、`hotReloaded`（仅 idle 热更成功者）、`deferred`（busy + stopped/error/created）、`skippedArchived`、`failed`、`warnings`）。单个 idle agent 热更失败只记 warning/failed 并写日志，**不使技能保存失败**；下一次 Start 使用已保存的新内容。
+- **下一轮生效（8-T3）：不再 Stop/Start 或重载常驻 runtime，不打断当前回合。** 影响有效指令的变更（platform 或自建 skill 的 `body`/`name`/`description`/`enabled`/rename/删除、`config.skills` 选择、prompt/人格，以及 platform resync）都不 Stop→Start 任何 agent，也不改运行中状态/会话/spec；正在运行的 agent 在**下一次真实投递**（普通房间消息 envelope，或 system/notice 文本）收到最新有效指令与 skill，当前回合保持不变。
+  - 每个 agent 的「有效指令刷新文本」= 固定 CommonPrompt + RolePrompt + 人格 + 全部已解析 skill 的完整正文（native skill 模式也包含正文与说明）+ 稳定格式 skill 元数据（id/name/description）+ HardRules；版本指纹是这段文本的 sha256（纯 runtime/model 变化不改变指纹）。
+  - 真实投递时若该 agent 已送达版本落后（或 Hub 重启后本进程尚无记录），在投递文本末尾追加带版本标记的刷新块（说明本轮起以最新有效指令/skill 为准；不要因此单独回复或额外发消息）；已是当前版本则不追加，不重复灌注。发送成功后立即记录版本；传输/终态失败、未发送、或按 `NoticeSnapshot` 跳过发送都不记录。Start 成功时以本次 Spawn 实际注入的指令版本作为初始已送达版本（Start 失败不记录），刚启动后的第一条消息不重复附带。
+  - **重试/重放/重启幂等**：普通消息重试或 hello replay 按当前版本重建 envelope；system/notice 的 `NoticeSnapshot` 持久化含刷新块的文本，重放时剥离旧刷新块并按当前版本重算（期间已送达则不重复，版本再变则带最新），`NotifiedSeq`/`NoticeIDs` 与 `noticeSnapshotSatisfied` 跳过语义不变且跳过时不记录版本。ack 丢失结算（`settleAppliedDelivery`）不凭空记录当前版本，下一次投递至多安全重发一次；Hub 重启后内存版本表为空，同样至多安全重发一次。
+  - **范围与隔离**：live 选中 agent（`idle`/`running`/`starting`/`stalled`）列入 `nextTurnRefresh`；`stopped`/`error`/`created` 不自动启动、不列入（下一次显式 Start 自然用新内容）；`archived` 仍跳过。未选中该技能的 agent 不受影响。刷新块只发给该 agent 本人，不写 messages 表、不发 room 消息、不影响未读/游标/needsReply；按角色解析的有效配置生成，Leader/Niuma 刷新文本不出现 Boss（CoS 正常）。除 `skill.publish` 审计外不新增 DB 表/列。
+- `enabled true→false` 后下一轮刷新移除该项，`false→true` 后加回；rename 先按既有逻辑把已有 config 引用 old→new，再按新 id/内容刷新。技能禁用期间的 `body`/`name`/`description` 修改只入库（对现有 agent 无生效变化），重新启用后随下一次投递生效。
+- **不追溯**：`defaultSelected` 变化、新建与删除平台技能都不改现有 agent 的 `config.skills`（只影响之后创建的 agent 或显式选择）；删除按既有行为由解析跳过，下一次投递刷新即移除。非平台技能（leader/cos/boss 创建）不写自动 `skill.publish` 审计，但其正文/选择/人格修改同样由下一轮投递刷新覆盖；rename 引用改写与权限矩阵不变。
+- **可观测**：每次有效 platform 发布写一条 `skill.publish` 审计（actor=更新者，target=新 id；detail 保留 `skillId`、rename 时的 `oldId`、`changed`、`eligibleAgents`、`hotReloaded`、`deferred`、`skippedArchived`、`failed`、`warnings` 键，并新增 `nextTurnRefresh`）：`hotReloaded` 恒为空数组（不再热更重启），`deferred` 恒为空数组（不再等 restart），`nextTurnRefresh` 按 id 排序列出将被下一轮刷新覆盖的 live 选中非归档 agent；配置读取/解码/刷新扫描错误仍记入 `warnings`/`failed`，**不使技能保存失败**。`UpdateAgentConfig` / `worker_config` 保存 skill 选择后不再 Stop→Start，`hotReloaded` 不再为 true、不再有热更失败 warning；下一轮投递生效。
 
-**平台内重同步（2026-12-21）**：platform skills 的 canonical body 内嵌在二进制（`internal/domain/agents/skills/*.md`）。CoS 可调用 MCP `platform_skills_resync`（可选 `dryRun`）把 live body 与内嵌版本比较，只对漂移项走上面的发布路径；返回 `{checked,updated,unchanged,deferred,failed,warnings}`，幂等，无漂移时零写入。审计保留每项 `skill.update`/`skill.publish`，并写汇总 `skill.resync`。这取代了原先需要 boss token 的外部 PATCH 步骤。
+**平台内重同步（2026-12-21；8-T3 更新）**：platform skills 的 canonical body 内嵌在二进制（`internal/domain/agents/skills/*.md`）。CoS 可调用 MCP `platform_skills_resync`（可选 `dryRun`）把 live body 与内嵌版本比较，只对漂移项走上面的发布路径（不再 Stop/Start）；返回 `{checked,updated,unchanged,deferred,nextTurnRefresh,failed,warnings}`（`deferred` 保留恒为空数组，`nextTurnRefresh` 汇总 live 选中 agent），幂等，无漂移时零写入。审计保留每项 `skill.update`/`skill.publish`，并写汇总 `skill.resync`（含 `nextTurnRefresh`）。这取代了原先需要 boss token 的外部 PATCH 步骤。
 
 ## 5. Boss memory（`knowledge/boss/`）
 

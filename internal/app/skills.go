@@ -320,8 +320,8 @@ func (a *App) UpdateRepoSkill(ctx context.Context, actorID, actorKind, id string
 		return shared.Skill{}, gerr
 	}
 	// Skills v2 platform publish: after a platform-fixed skill update commits,
-	// push the new effective content to existing agents that selected it. The
-	// save stays successful even if an individual hot reload or audit fails
+	// list existing selected agents for next-turn delivery refresh. No
+	// Stop/Start/reload runs; the save stays successful even if an audit fails
 	// (captured in the skill.publish audit row and logs).
 	a.publishPlatformSkillUpdate(ctx, actorID, current, updated)
 	return updated, nil
@@ -394,7 +394,7 @@ func (a *App) DeleteRepoSkill(ctx context.Context, actorID, actorKind, id string
 	return nil
 }
 
-// ----- selection / hydration / hot reload -----
+// ----- selection / hydration / next-turn refresh -----
 
 // validateSkillSelection verifies requested ids exist and are enabled.
 func (a *App) validateSkillSelection(ctx context.Context, ids []string) ([]string, *shared.Error) {
