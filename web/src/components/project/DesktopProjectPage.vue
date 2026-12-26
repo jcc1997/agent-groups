@@ -12,7 +12,6 @@ import {
   projectLocationSummary,
 } from '../../lib/projectShell'
 import type { PageProps } from '../../types'
-import BoardContent from '../room/BoardContent.vue'
 import CreateProjectDialog from '../projects/CreateProjectDialog.vue'
 import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
@@ -59,6 +58,7 @@ const {
   issueFilters,
   visibleIssues,
   issueTracks,
+  issueDetailTracks,
   activeLeaders,
   issueLeaderOptions,
   updateIssueFilter,
@@ -71,9 +71,6 @@ const {
   issueError,
   issueActionBusy,
   issueActionError,
-  boardView,
-  boardPageId,
-  boardBlockId,
   pendingTaskId,
   canCancel,
   canReopen,
@@ -98,8 +95,8 @@ const {
   openDocsTab,
   openKnowledge,
   openLeader,
-  openBoard,
-  backToIssue,
+  openPendingRequest,
+  updateSelectedIssue,
   backToProject,
   refreshIssue,
   retryProject,
@@ -537,18 +534,17 @@ function selectKnowledgeFile(path: string): void {
             </dl>
           </template>
 
-          <!-- Issue detail + read-only board: `/projects/:id/issues/:issueId`. -->
+          <!-- Issue detail: `/projects/:id/issues/:issueId`. -->
           <template v-else-if="isIssueRoute">
             <div class="detail-bar project-detail-bar issue-detail-bar">
               <IconButton
-                :label="boardView && selectedIssue ? '返回 issue' : '返回项目'"
-                :data-testid="boardView && selectedIssue ? 'board-back' : 'project-back'"
-                :on-click="boardView && selectedIssue ? backToIssue : backToProject"
+                label="返回项目"
+                data-testid="project-back"
+                :on-click="backToProject"
               >
                 <Icon name="arrow-left" :size="15" />
               </IconButton>
-              <span v-if="boardView && selectedIssue" class="kicker">{{ selectedIssue.title }}</span>
-              <span v-else class="issue-crumb">issue：{{ project.name || '项目' }} / {{ selectedIssue?.title || '…' }}</span>
+              <span class="issue-crumb">issue：{{ project.name || '项目' }} / {{ selectedIssue?.title || '…' }}</span>
             </div>
 
             <ErrorBanner
@@ -561,22 +557,14 @@ function selectKnowledgeFile(path: string): void {
               test-id="project-error"
             />
 
-            <template v-if="boardView && selectedIssue">
-              <BoardContent
-                :issue-id="selectedIssue.id"
-                :title="`${selectedIssue.title} · 决议白板`"
-                :page-id="boardPageId || undefined"
-                :focus-block-id="boardBlockId || undefined"
-                test-id="board-page"
-              />
-            </template>
-
             <IssueDetail
-              v-else-if="selectedIssue"
+              v-if="selectedIssue"
               :project-id="projectId"
               :issue="selectedIssue"
               :tasks="issueTasks"
               :agents="agents"
+              :tracks="issueDetailTracks"
+              :hash="routeHash"
               :loading="issueTasksLoading"
               :error="issueError"
               :action-busy="issueActionBusy"
@@ -586,9 +574,10 @@ function selectKnowledgeFile(path: string): void {
               :initial-task-id="pendingTaskId"
               :on-cancel="cancelSelectedIssue"
               :on-reopen="reopenSelectedIssue"
-              :on-open-board="openBoard"
               :on-open-leader="openLeader"
               :on-retry="refreshIssue"
+              :on-update-issue="updateSelectedIssue"
+              :on-open-pending-request="openPendingRequest"
             />
 
             <template v-else>

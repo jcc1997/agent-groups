@@ -8,6 +8,7 @@ import {
   getProjectPlaybook,
   listProjects,
   normalizeProject,
+  updateIssue as updateIssueApi,
   updateProject,
   updateProjectPlaybook,
   type CreateIssueInput,
@@ -17,7 +18,7 @@ import {
 } from '../api/projects'
 import { errorMessage } from '../api/client'
 import { asRecord, pick, pickString } from '../api/normalize'
-import type { Project, ProjectPatch, ProjectPlaybook, Issue } from '../api/types'
+import type { Issue, IssuePatch, Project, ProjectPatch, ProjectPlaybook } from '../api/types'
 
 export type IssueActivityKind = 'issue' | 'task'
 
@@ -157,6 +158,34 @@ export const useProjectsStore = defineStore('projects', () => {
       }
     }
     return created
+  }
+
+  /**
+   * PATCH /issues/{id}: replace the loaded issue detail and every loaded
+   * project-detail list entry with the server projection.
+   */
+  async function updateIssue(issueId: string, patch: IssuePatch): Promise<Issue> {
+    if (!issueId) throw new Error('issueId is required')
+    const updated = await updateIssueApi(issueId, patch)
+    const detail = issueDetails.value[issueId]
+    if (detail) {
+      issueDetails.value = {
+        ...issueDetails.value,
+        [issueId]: { ...detail, issue: updated },
+      }
+    }
+    let detailsChanged = false
+    const nextDetails: Record<string, ProjectDetail> = { ...details.value }
+    for (const [projectId, projectDetail] of Object.entries(details.value)) {
+      const index = projectDetail.issues.findIndex((item) => item.id === issueId)
+      if (index < 0) continue
+      const nextIssues = [...projectDetail.issues]
+      nextIssues[index] = updated
+      nextDetails[projectId] = { ...projectDetail, issues: nextIssues }
+      detailsChanged = true
+    }
+    if (detailsChanged) details.value = nextDetails
+    return updated
   }
 
   /**
@@ -319,6 +348,7 @@ export const useProjectsStore = defineStore('projects', () => {
     loadProjects,
     create,
     createIssue,
+    updateIssue,
     applyIssueActivity,
     update,
     applyProjectUpdate,

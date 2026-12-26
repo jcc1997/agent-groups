@@ -4,7 +4,8 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { vi } from 'vitest'
 import DesktopProjectPage from '../../src/components/project/DesktopProjectPage.vue'
 import type { ExecutionNode } from '../../src/api/nodes'
-import type { Agent, Issue, Project } from '../../src/api/types'
+import type { Agent, Issue, Project, Task } from '../../src/api/types'
+import { issueTracksFromPlaybook } from '../../src/lib/issueList'
 import { viewRouteFromRouter } from '../../src/router'
 import type { Route } from '../../src/types'
 
@@ -77,6 +78,8 @@ export interface PlaybookRecord {
 export interface HubOptions {
   projects: Project[]
   issues?: Record<string, Issue[]>
+  /** Tasks keyed by issue id (GET /issues/{id} detail). */
+  tasks?: Record<string, Task[]>
   playbooks?: Record<string, PlaybookRecord>
   nodes?: ExecutionNode[]
   agents?: Agent[]
@@ -96,6 +99,7 @@ export interface ProjectHub {
   fetchMock: ReturnType<typeof vi.fn>
   projects: Project[]
   issues: Record<string, Issue[]>
+  tasks: Record<string, Task[]>
   playbooks: Record<string, PlaybookRecord>
   agents: Agent[]
   pushSse: (type: string, data: unknown, id?: string) => void
@@ -108,6 +112,7 @@ const encoder = new TextEncoder()
 export function createProjectHub(options: HubOptions): ProjectHub {
   const projects = options.projects.map((item) => ({ ...item }))
   const issues = options.issues ?? {}
+  const tasks = options.tasks ?? {}
   const playbooks: Record<string, PlaybookRecord> = {}
   for (const [id, record] of Object.entries(options.playbooks ?? {})) {
     playbooks[id] = { ...record }
@@ -316,13 +321,52 @@ export function createProjectHub(options: HubOptions): ProjectHub {
     }
 
     const issueMatch = /^\/api\/v1\/issues\/([^/]+)$/.exec(path)
-    if (issueMatch && method === 'GET') {
+    if (issueMatch) {
       const id = decodeURIComponent(issueMatch[1]!)
       const found = Object.values(issues).flat().find((item) => item.id === id)
       if (!found) {
         return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'issue not found' } })
       }
-      return jsonResponse(200, { ok: true, data: { issue: found, tasks: [] } })
+      if (method === 'GET') {
+        const ownerProject = projects.find((item) => item.id === found.projectId)
+        const playbook =
+          playbooks[found.projectId]?.content ?? ownerProject?.playbook ?? ''
+        const tracks = issueTracksFromPlaybook(playbook)
+        return jsonResponse(200, {
+          ok: true,
+          data: {
+            issue: found,
+            tasks: tasks[id] ?? [],
+            ...(ownerProject ? { project: ownerProject } : {}),
+            playbook,
+            tracks,
+          },
+        })
+      }
+      if (method === 'PATCH') {
+        const data = (body ?? {}) as Record<string, unknown>
+        for (const key of [
+          'title',
+          'goal',
+          'frame',
+          'track',
+          'priority',
+          'waitingOnIssueId',
+          'ownerAgentId',
+          'status',
+        ] as const) {
+          if (!Object.prototype.hasOwnProperty.call(data, key)) continue
+          const value = data[key]
+          if (typeof value !== 'string') continue
+          found[key] = value
+        }
+        if (Object.prototype.hasOwnProperty.call(data, 'archived') && typeof data.archived === 'boolean') {
+          if (data.archived) found.archivedAt = timestamp()
+          else delete found.archivedAt
+        }
+        found.updatedAt = timestamp()
+        return jsonResponse(200, { ok: true, data: { issue: found } })
+      }
     }
 
     if (method === 'GET' && path === '/api/v1/agents') {
@@ -342,6 +386,7 @@ export function createProjectHub(options: HubOptions): ProjectHub {
     fetchMock,
     projects,
     issues,
+    tasks,
     playbooks,
     agents,
     pushSse,
@@ -361,6 +406,7 @@ export async function mountProjectPage(initialPath: string, hub: ProjectHub) {
       { path: '/projects/:id/playbook', name: 'project-playbook', component: page },
       { path: '/projects/:id/docs/:path*', name: 'project-knowledge', component: page },
       { path: '/projects/:id/settings', name: 'project-settings', component: page },
+      { path: '/rooms/:room', name: 'leader', component: page },
     ],
   })
   await router.push(initialPath)

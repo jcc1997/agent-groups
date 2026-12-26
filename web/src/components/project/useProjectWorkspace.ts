@@ -3,7 +3,7 @@ import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { errorMessage } from '../../api/client'
 import { getKnowledgeFile, getKnowledgeTree } from '../../api/knowledge'
 import { cancelIssue, reopenIssue, type CreateProjectInput } from '../../api/projects'
-import type { Agent, KnowledgeFile, KnowledgeFileContent, Project, Issue, ProjectPatch, Task } from '../../api/types'
+import type { Agent, Issue, IssuePatch, KnowledgeFile, KnowledgeFileContent, Project, ProjectPatch, Task } from '../../api/types'
 import {
   activeLeaderOptions,
   issueTracksFromPlaybook,
@@ -164,18 +164,6 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   const issueError = computed(() => (issueId.value ? projectsStore.issueError[issueId.value] ?? '' : ''))
   const issueActionBusy = ref(false)
   const issueActionError = ref('')
-  const boardView = ref(false)
-  /** Reference-card deep link: `?view=board&page=..&block=..` opens that board target. */
-  const boardPageId = computed(() => {
-    if (props.route.name !== 'project-issue') return ''
-    const value = routerRoute.query.page
-    return (Array.isArray(value) ? value[0] : value) ?? ''
-  })
-  const boardBlockId = computed(() => {
-    if (props.route.name !== 'project-issue') return ''
-    const value = routerRoute.query.block
-    return (Array.isArray(value) ? value[0] : value) ?? ''
-  })
   const pendingTaskId = ref('')
 
   const agents = computed<Agent[]>(() => agentsStore.agents)
@@ -223,14 +211,6 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     )
   }
 
-  function openBoard(): void {
-    boardView.value = true
-  }
-
-  function backToIssue(): void {
-    boardView.value = false
-  }
-
   function backToProject(): void {
     const id = projectId.value || activeProjectId.value
     if (id) props.onNavigate(routePath({ name: 'project', projectId: id }))
@@ -267,6 +247,16 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     if (agentId) props.onNavigate(routePath({ name: 'leader', leaderId: agentId, room: 'direct' }))
   }
 
+  function openPendingRequest(url: string): void {
+    if (url) props.onNavigate(url)
+  }
+
+  async function updateSelectedIssue(patch: IssuePatch): Promise<Issue> {
+    const issue = selectedIssue.value
+    if (!issue) throw new Error('issue 不存在或已关闭')
+    return projectsStore.updateIssue(issue.id, patch)
+  }
+
   /* ------------------------------- playbook ------------------------------- */
 
   const formNodes = computed(() => nodesStore.activeNodes)
@@ -292,6 +282,24 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     return loaded?.content ?? ''
   })
   const issueTracks = computed<string[]>(() => issueTracksFromPlaybook(issuePlaybookContent.value))
+  /** Issue detail Track options: detail `tracks`, else its playbook, else project tracks. */
+  const issueDetailTracks = computed<string[]>(() => {
+    const detail = issueDetail.value
+    if (detail?.tracks?.length) {
+      const seen = new Set<string>()
+      const names: string[] = []
+      for (const raw of detail.tracks) {
+        const name = (raw ?? '').trim()
+        if (!name || seen.has(name)) continue
+        seen.add(name)
+        names.push(name)
+      }
+      if (names.length) return names
+    }
+    const detailPlaybook = detail?.playbook ?? ''
+    if (detailPlaybook.trim()) return issueTracksFromPlaybook(detailPlaybook)
+    return issueTracks.value
+  })
   const playbookUpdatedAt = computed(() => playbook.value?.updatedAt)
   const playbookLoading = computed(() =>
     Boolean(projectId.value && projectsStore.playbookLoading[projectId.value]),
@@ -680,9 +688,6 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     ([name, id]) => {
       issueActionError.value = ''
       issueActionBusy.value = false
-      const viewQuery = routerRoute.query.view
-      const wantsBoard = Array.isArray(viewQuery) ? viewQuery.includes('board') : viewQuery === 'board'
-      boardView.value = name === 'project-issue' && Boolean(id) && wantsBoard
       if (name === 'project-issue' && id) void projectsStore.loadIssue(id)
     },
     { immediate: true },
@@ -758,6 +763,12 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     if (targetIssueId && projectsStore.issueDetails[targetIssueId]) {
       queuedIssueDetailIds.add(targetIssueId)
     }
+    // Any issue/task event in the open project also refreshes the open issue
+    // detail so its tasks, Brief and pendingRequest banner stay current.
+    const openIssueId = issueId.value
+    if (openIssueId && projectsStore.issueDetails[openIssueId]) {
+      queuedIssueDetailIds.add(openIssueId)
+    }
     issueEventQueued = true
     void drainIssueEvents()
   }
@@ -829,6 +840,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     issueFilters,
     visibleIssues,
     issueTracks,
+    issueDetailTracks,
     activeLeaders,
     issueLeaderOptions,
     updateIssueFilter,
@@ -846,8 +858,8 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     openPlaybookTab,
     openDocsTab,
     openLeader,
-    openBoard,
-    backToIssue,
+    openPendingRequest,
+    updateSelectedIssue,
     backToProject,
     createIssueOpen,
     creatingIssue,
@@ -865,9 +877,6 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     issueError,
     issueActionBusy,
     issueActionError,
-    boardView,
-    boardPageId,
-    boardBlockId,
     pendingTaskId,
     canCancel,
     canReopen,

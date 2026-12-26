@@ -595,6 +595,19 @@ export interface ProjectPlaybook {
   updatedAt?: string
 }
 
+/** PATCH /api/v1/issues/{id}: omitted fields stay unchanged, empty strings clear. */
+export interface IssuePatch {
+  title?: string
+  goal?: string
+  frame?: string
+  track?: string
+  priority?: string
+  waitingOnIssueId?: string
+  ownerAgentId?: string
+  status?: string
+  archived?: boolean
+}
+
 /** T5 pending request projection (additive; may be absent on older Hubs). */
 export interface IssuePendingRequest {
   messageId?: string
@@ -652,13 +665,21 @@ export interface Issue {
 export interface Task {
   id: string
   issueId: string
+  /** 1-based task number inside the issue (defaults to 0; >0 gives `#number`). */
+  number?: number
   title: string
   description?: string
+  /** Markdown Brief (T3); empty falls back to the legacy description. */
+  brief?: string
+  /** Markdown completion criteria; empty renders `—`. */
+  completionCriteria?: string
   status: string
   ownerAgentId?: string
   branch?: string
   mrUrl?: string
   dependsOn?: string
+  /** T3 dependency task ids; defaults to an empty array. */
+  dependsOnIds?: string[]
   worktree?: string
   createdAt?: string
   updatedAt?: string

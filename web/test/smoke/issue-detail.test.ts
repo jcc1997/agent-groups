@@ -1,0 +1,684 @@
+import { nextTick } from 'vue'
+import { flushPromises } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+import { getIssue, normalizeTask, updateIssue } from '../../src/api/projects'
+import type { Agent, Issue, Task } from '../../src/api/types'
+import {
+  emptyIssueFrameCopy,
+  issuePendingRequestBanner,
+  issueTaskStatusLabel,
+  issueTaskStatusTone,
+  issueTrackSelectOptions,
+  pendingRequestTarget,
+  taskAnchorFromHash,
+  taskAnchorId,
+  taskDependencyDisplays,
+} from '../../src/lib/issueDetail'
+import { useEventsStore } from '../../src/stores/events'
+import { useUiStore } from '../../src/stores/ui'
+import {
+  agent,
+  createProjectHub,
+  flushSse,
+  issue,
+  jsonResponse,
+  mountProjectPage,
+  project,
+} from './projectTestUtils'
+
+const TRACK_PLAYBOOK = `# Playbook
+
+## Track
+- 前端：负责页面
+- 后端：负责服务
+`
+
+const leader = agent({ id: 'leader-1', name: '前端 Leader', runtime: 'claude' })
+const niumaA = agent({ id: 'niuma-1', name: '牛马甲', role: 'niuma', runtime: 'claude' })
+const niumaB = agent({ id: 'niuma-2', name: '牛马乙', role: 'niuma', runtime: 'claude' })
+
+function detailIssue(overrides: Partial<Issue> = {}): Issue {
+  return issue('iss-1', 'open', '实现 issue 详情页', {
+    projectId: 'proj-1',
+    number: 3,
+    goal: '旧目标\n第二行',
+    frame: '',
+    priority: 'medium',
+    track: '前端',
+    ownerAgentId: 'leader-1',
+    ownerStatus: 'active',
+    ownerName: '前端 Leader',
+    ...overrides,
+  })
+}
+
+function tasksFixture(): Task[] {
+  return [
+    {
+      id: 'task-1',
+      issueId: 'iss-1',
+      number: 1,
+      title: '调研需求',
+      description: '旧版描述作为 Brief',
+      brief: '',
+      completionCriteria: '完成 3 场访谈',
+      status: 'done',
+      ownerAgentId: 'niuma-1',
+      branch: 'feat/task-1',
+      mrUrl: 'https://git.example.com/mr/1',
+      dependsOnIds: [],
+      updatedAt: '2026-12-26T01:00:00Z',
+    },
+    {
+      id: 'task-2',
+      issueId: 'iss-1',
+      number: 2,
+      title: '实现页面',
+      description: 'ignored when brief exists',
+      brief: '## 实现 Brief\n\n- 支持原地编辑',
+      completionCriteria: '',
+      status: 'in_progress',
+      ownerAgentId: 'niuma-2',
+      dependsOnIds: ['task-1'],
+      updatedAt: '2026-12-26T02:00:00Z',
+    },
+    {
+      id: 'task-3',
+      issueId: 'iss-1',
+      number: 3,
+      title: '收尾',
+      description: '',
+      brief: '',
+      completionCriteria: '',
+      status: 'backlog',
+      dependsOnIds: [],
+    },
+  ]
+}
+
+function makeHub(overrides: {
+  issues?: Issue[]
+  tasks?: Record<string, Task[]>
+  agents?: Agent[]
+  failWrite?: { method?: string; pathMatch?: string; message: string }
+} = {}) {
+  return createProjectHub({
+    projects: [project()],
+    issues: { 'proj-1': overrides.issues ?? [detailIssue()] },
+    tasks: overrides.tasks ?? {},
+    agents: overrides.agents ?? [leader, niumaA, niumaB],
+    playbooks: { 'proj-1': { content: TRACK_PLAYBOOK } },
+    ...(overrides.failWrite ? { failWrite: overrides.failWrite } : {}),
+  })
+}
+
+function issuePatches(hub: ReturnType<typeof createProjectHub>) {
+  return hub.writes().filter((call) => call.method === 'PATCH' && call.path === '/api/v1/issues/iss-1')
+}
+
+/* ------------------------------ API / helpers ---------------------------- */
+
+describe('issue detail API and view helpers', () => {
+  it('normalizes task T3 fields with safe defaults and legacy support', () => {
+    const full = normalizeTask({
+      id: 'task-9',
+      issue_id: 'iss-1',
+      number: '9',
+      title: '全字段任务',
+      description: '旧描述',
+      brief: '## Brief',
+      completion_criteria: '测试通过',
+      status: 'IN_PROGRESS',
+      owner_agent_id: 'niuma-1',
+      depends_on_ids: ['task-1', '', 'task-2'],
+    })
+    expect(full).toMatchObject({
+      id: 'task-9',
+      issueId: 'iss-1',
+      number: 9,
+      title: '全字段任务',
+      description: '旧描述',
+      brief: '## Brief',
+      completionCriteria: '测试通过',
+      status: 'in_progress',
+      ownerAgentId: 'niuma-1',
+      dependsOnIds: ['task-1', 'task-2'],
+    })
+
+    const minimal = normalizeTask({ id: 'task-min', title: '最小任务' })
+    expect(minimal).toMatchObject({
+      number: 0,
+      description: '',
+      brief: '',
+      completionCriteria: '',
+      dependsOnIds: [],
+      status: 'backlog',
+    })
+  })
+
+  it('reads project, playbook and tracks from GET /issues/{id}', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(200, {
+        ok: true,
+        data: {
+          issue: {
+            id: 'iss-1',
+            project_id: 'proj-1',
+            number: 2,
+            title: '详情',
+            goal: 'G',
+            frame: 'F',
+            status: 'open',
+          },
+          tasks: [
+            {
+              id: 'task-1',
+              issue_id: 'iss-1',
+              number: 1,
+              title: '任务一',
+              brief: 'Brief',
+              completion_criteria: 'DoD',
+              depends_on_ids: [],
+              status: 'done',
+            },
+          ],
+          project: { id: 'proj-1', name: '项目一', status: 'active' },
+          playbook: '## Track\n- 前端：负责页面\n',
+          tracks: ['前端'],
+        },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const detail = await getIssue('iss-1')
+    expect(detail.issue.number).toBe(2)
+    expect(detail.project?.name).toBe('项目一')
+    expect(detail.playbook).toContain('前端')
+    expect(detail.tracks).toEqual(['前端'])
+    expect(detail.tasks[0]).toMatchObject({
+      id: 'task-1',
+      number: 1,
+      brief: 'Brief',
+      completionCriteria: 'DoD',
+      dependsOnIds: [],
+    })
+  })
+
+  it('updateIssue PATCHes only provided fields, keeps empty strings/false, and uses envelope messages', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(200, {
+        ok: true,
+        data: { issue: { id: 'iss-1', projectId: 'proj-1', title: '新标题', priority: 'high', status: 'open' } },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const updated = await updateIssue('iss-1', {
+      title: '新标题',
+      track: '',
+      priority: 'high',
+      archived: false,
+    })
+    expect(updated.title).toBe('新标题')
+    expect(updated.priority).toBe('high')
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/v1/issues/iss-1')
+    expect(init.method).toBe('PATCH')
+    expect(JSON.parse(String(init.body))).toEqual({
+      title: '新标题',
+      track: '',
+      priority: 'high',
+      archived: false,
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'track 不在 Playbook 中' } }),
+      ),
+    )
+    await expect(updateIssue('iss-1', { track: '不存在' })).rejects.toThrow('track 不在 Playbook 中')
+  })
+
+  it('builds pending-approval copy/targets, track options, empty Frame copy and task helpers', () => {
+    const finalRollup = issuePendingRequestBanner({
+      messageId: 'msg-1',
+      roomId: 'room-1',
+      authorName: '后端 Leader',
+      kind: 'final_rollup',
+    })
+    expect(finalRollup?.copy).toBe('「后端 Leader请你批 Final Rollup」')
+    expect(finalRollup?.path).toBe('/rooms/room-1#msg-msg-1')
+
+    const proposal = issuePendingRequestBanner({
+      messageId: 'msg-2',
+      roomId: 'room-2',
+      authorName: 'CoS',
+      kind: 'proposal',
+      url: '/rooms/room-2?from=issue#msg-msg-2',
+    })
+    expect(proposal?.copy).toBe('「CoS请你批 Proposal」')
+    expect(proposal?.path).toBe('/rooms/room-2?from=issue#msg-msg-2')
+    expect(issuePendingRequestBanner(undefined)).toBeNull()
+
+    expect(issuePendingRequestBanner({ authorName: 'X', kind: 'handback' })?.copy).toBe('「X请你批 Handback」')
+    expect(issuePendingRequestBanner({ authorName: 'X', kind: 'meeting_request' })?.copy).toBe(
+      '「X请你批 Meeting Request」',
+    )
+    // external URLs fall back to the canonical room message anchor.
+    expect(
+      pendingRequestTarget({ url: 'https://example.com/x', roomId: 'room-3', messageId: 'm3' }),
+    ).toBe('/rooms/room-3#msg-m3')
+    // in-site url without an anchor still gains #msg-.
+    expect(pendingRequestTarget({ url: '/rooms/room-4', messageId: 'm4' })).toBe('/rooms/room-4#msg-m4')
+
+    expect(issueTrackSelectOptions(['前端', '后端', '前端'], '未知')).toEqual([
+      { value: '', label: '未设置' },
+      { value: '前端', label: '前端' },
+      { value: '后端', label: '后端' },
+      { value: '未知', label: '未知' },
+    ])
+
+    expect(emptyIssueFrameCopy({ ownerAgentId: 'leader-1', ownerName: '' }, [leader])).toBe(
+      '前端 Leader还没写 Frame',
+    )
+    expect(emptyIssueFrameCopy({ ownerAgentId: '', ownerName: '' }, [leader])).toBe('Leader还没写 Frame')
+    expect(emptyIssueFrameCopy({ ownerAgentId: 'gone', ownerName: '旧 Leader' }, [leader])).toBe(
+      '旧 Leader还没写 Frame',
+    )
+
+    expect(issueTaskStatusLabel('backlog')).toBe('待处理')
+    expect(issueTaskStatusLabel('in_progress')).toBe('进行中')
+    expect(issueTaskStatusLabel('blocked')).toBe('阻塞')
+    expect(issueTaskStatusLabel('done')).toBe('完成')
+    expect(issueTaskStatusLabel('cancelled')).toBe('取消')
+    expect(issueTaskStatusTone('done')).toBe('done')
+    expect(issueTaskStatusTone('in_progress')).toBe('active')
+    expect(taskAnchorId({ number: 2 })).toBe('task-2')
+    expect(taskAnchorId({ number: 0 })).toBe('')
+    expect(taskAnchorFromHash('#task-2')).toBe('task-2')
+    expect(taskAnchorFromHash('#other')).toBe('')
+
+    const taskList = tasksFixture()
+    expect(taskDependencyDisplays(taskList[1]!, taskList)[0]).toMatchObject({
+      id: 'task-1',
+      label: '#1 · task-1',
+    })
+    expect(taskDependencyDisplays({ dependsOn: '[]' }, taskList)).toEqual([])
+    expect(taskDependencyDisplays({ dependsOn: 'task-9' }, taskList)[0]?.id).toBe('task-9')
+  })
+})
+
+/* ------------------------------- issue page ------------------------------ */
+
+describe('issue detail page', () => {
+  it('renders #number title/status, opens the leader room from the owner, and drops old facts/acceptance/board', async () => {
+    const hub = makeHub({ issues: [detailIssue({ status: 'accepting' })] })
+    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+
+    const title = wrapper.get('[data-testid="issue-title"]').text()
+    expect(title).toContain('#3')
+    expect(title).toContain('实现 issue 详情页')
+    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('进行中')
+    expect(wrapper.find('[data-testid="issue-pending-request"]').exists()).toBe(false)
+
+    expect(wrapper.find('.issue-facts').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-acceptance"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-board-card"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-open-board"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('验收标准')
+    expect(wrapper.text()).not.toContain('硬约束')
+    expect(
+      hub.calls.some(
+        (call) =>
+          call.path.includes('/boards/') ||
+          call.path.includes('acceptance') ||
+          call.path.includes('/knowledge/'),
+      ),
+    ).toBe(false)
+
+    expect(wrapper.get('[data-testid="issue-owner"]').text()).toContain('前端 Leader')
+    await wrapper.get('[data-testid="issue-owner"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/rooms/leader-1')
+  })
+
+  it('maps legacy closed to 完成 and unowned issues to 未指派', async () => {
+    const hub = makeHub({
+      issues: [
+        detailIssue({
+          status: 'closed',
+          ownerAgentId: undefined,
+          ownerStatus: 'none',
+          ownerName: undefined,
+          frame: '已有 Frame',
+        }),
+      ],
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('完成')
+    const owner = wrapper.get('[data-testid="issue-owner"]')
+    expect(owner.text()).toContain('未指派')
+    expect(owner.text()).toContain('未分配负责人')
+    expect(wrapper.get('[data-testid="issue-frame"]').text()).toContain('已有 Frame')
+  })
+
+  it('PATCHes priority/Track immediately and rolls back with backend errors on failure', async () => {
+    const hub = makeHub()
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const priority = wrapper.get('[data-testid="issue-priority-select"]')
+    const track = wrapper.get('[data-testid="issue-track-select"]')
+    expect(Array.from((track.element as HTMLSelectElement).options).map((option) => option.textContent?.trim())).toEqual([
+      '未设置',
+      '前端',
+      '后端',
+    ])
+
+    await priority.setValue('high')
+    await flushPromises()
+    expect(issuePatches(hub).at(-1)?.body).toEqual({ priority: 'high' })
+    expect((priority.element as HTMLSelectElement).value).toBe('high')
+
+    await track.setValue('后端')
+    await flushPromises()
+    expect(issuePatches(hub).at(-1)?.body).toEqual({ track: '后端' })
+    expect((track.element as HTMLSelectElement).value).toBe('后端')
+
+    // Clearing Track sends an explicit empty string.
+    await track.setValue('')
+    await flushPromises()
+    expect(issuePatches(hub).at(-1)?.body).toEqual({ track: '' })
+    expect((track.element as HTMLSelectElement).value).toBe('')
+
+  })
+
+  it('rolls back priority/Track and shows backend errors when the PATCH fails', async () => {
+    const failHub = makeHub({
+      failWrite: { method: 'PATCH', pathMatch: '/issues/iss-1', message: 'Track 已失效' },
+    })
+    const failed = await mountProjectPage('/projects/proj-1/issues/iss-1', failHub)
+    const failPriority = failed.wrapper.get('[data-testid="issue-priority-select"]')
+    const failTrack = failed.wrapper.get('[data-testid="issue-track-select"]')
+    await failPriority.setValue('high')
+    await flushPromises()
+    expect((failPriority.element as HTMLSelectElement).value).toBe('medium')
+    expect(failed.wrapper.get('[data-testid="issue-priority-error"]').text()).toContain('Track 已失效')
+    expect(issuePatches(failHub).at(-1)?.body).toEqual({ priority: 'high' })
+
+    await failTrack.setValue('后端')
+    await flushPromises()
+    expect((failTrack.element as HTMLSelectElement).value).toBe('前端')
+    expect(failed.wrapper.get('[data-testid="issue-track-error"]').text()).toContain('Track 已失效')
+    expect(issuePatches(failHub).at(-1)?.body).toEqual({ track: '后端' })
+  })
+
+  it('edits goal in place: save, cancel, shortcuts, and staying in edit mode on error', async () => {
+    const hub = makeHub()
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+
+    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    const input = wrapper.get('[data-testid="issue-goal-input"]')
+    expect((input.element as HTMLTextAreaElement).value).toBe('旧目标\n第二行')
+    await input.setValue('新目标\n- 要点')
+    await wrapper.get('[data-testid="issue-goal-save"]').trigger('click')
+    await flushPromises()
+    expect(issuePatches(hub).at(-1)?.body).toEqual({ goal: '新目标\n- 要点' })
+    expect(wrapper.find('[data-testid="issue-goal-input"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('新目标')
+    expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('要点')
+
+    // Cancel restores and sends no request.
+    const writesBeforeCancel = hub.writes().length
+    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal-input"]').setValue('不会保存')
+    await wrapper.get('[data-testid="issue-goal-cancel"]').trigger('click')
+    await flushPromises()
+    expect(hub.writes().length).toBe(writesBeforeCancel)
+    expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('新目标')
+
+    // Ctrl+Enter saves; Esc cancels.
+    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    const shortcutInput = wrapper.get('[data-testid="issue-goal-input"]')
+    await shortcutInput.setValue('快捷键保存')
+    await shortcutInput.trigger('keydown', { key: 'Enter', ctrlKey: true })
+    await flushPromises()
+    expect(issuePatches(hub).at(-1)?.body).toEqual({ goal: '快捷键保存' })
+    expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('快捷键保存')
+
+    const writesBeforeEsc = hub.writes().length
+    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal-input"]').setValue('Esc 放弃')
+    await wrapper.get('[data-testid="issue-goal-input"]').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(hub.writes().length).toBe(writesBeforeEsc)
+    expect(wrapper.find('[data-testid="issue-goal-input"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('快捷键保存')
+
+    const failHub = makeHub({
+      failWrite: { method: 'PATCH', pathMatch: '/issues/iss-1', message: 'goal 保存失败' },
+    })
+    const failed = await mountProjectPage('/projects/proj-1/issues/iss-1', failHub)
+    await failed.wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await failed.wrapper.get('[data-testid="issue-goal-input"]').setValue('失败草稿')
+    await failed.wrapper.get('[data-testid="issue-goal-save"]').trigger('click')
+    await flushPromises()
+    expect(failed.wrapper.get('[data-testid="issue-goal-error"]').text()).toContain('goal 保存失败')
+    const failedInput = failed.wrapper.get('[data-testid="issue-goal-input"]')
+    expect((failedInput.element as HTMLTextAreaElement).value).toBe('失败草稿')
+  })
+
+  it('shows empty Frame copy with the owner name and edits/saves Frame in place', async () => {
+    const hub = makeHub({ issues: [detailIssue({ frame: '   ' })] })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    expect(wrapper.get('[data-testid="issue-frame-empty"]').text()).toBe('前端 Leader还没写 Frame')
+    expect(wrapper.find('[data-testid="issue-frame"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-frame-edit"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="issue-frame-edit"]').trigger('click')
+    const input = wrapper.get('[data-testid="issue-frame-input"]')
+    await input.setValue('Frame 第一行\n第二行')
+    await input.trigger('keydown', { key: 'Enter', metaKey: true })
+    await flushPromises()
+    expect(issuePatches(hub).at(-1)?.body).toEqual({ frame: 'Frame 第一行\n第二行' })
+    expect(wrapper.find('[data-testid="issue-frame-empty"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="issue-frame"]').text()).toContain('Frame 第一行')
+  })
+
+  it('guards unsaved drafts on route leave, keeps the draft when blocked, and allows after save/cancel', async () => {
+    const hub = makeHub()
+    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const ui = useUiStore()
+    const confirm = vi.spyOn(ui, 'confirm').mockResolvedValue({ ok: false })
+
+    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal-input"]').setValue('未保存草稿')
+    await wrapper.get('[data-testid="project-back"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm.mock.calls[0]?.[0]).toMatchObject({
+      title: '有未保存的修改，离开将丢失。',
+      confirmLabel: '离开',
+      cancelLabel: '留下',
+    })
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues/iss-1')
+    expect((wrapper.get('[data-testid="issue-goal-input"]').element as HTMLTextAreaElement).value).toBe('未保存草稿')
+    expect(hub.writes().length).toBe(0)
+
+    // Saving clears dirty; leaving no longer prompts.
+    await wrapper.get('[data-testid="issue-goal-save"]').trigger('click')
+    await flushPromises()
+    confirm.mockClear()
+    await wrapper.get('[data-testid="project-back"]').trigger('click')
+    await flushPromises()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues')
+  })
+
+  it('clears dirty after cancel so leaving no longer prompts', async () => {
+    const hub = makeHub()
+    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const confirm = vi.spyOn(useUiStore(), 'confirm').mockResolvedValue({ ok: false })
+    await wrapper.get('[data-testid="issue-frame-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-frame-input"]').setValue('未保存 Frame')
+    await wrapper.get('[data-testid="issue-frame-cancel"]').trigger('click')
+    await wrapper.get('[data-testid="project-back"]').trigger('click')
+    await flushPromises()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues')
+  })
+
+  it('banner shows pending request copy, opens the room message anchor, and has no approve button', async () => {
+    const hub = makeHub({
+      issues: [
+        detailIssue({
+          pendingRequest: {
+            messageId: 'msg-1',
+            roomId: 'room-1',
+            authorId: 'cos-1',
+            authorName: 'CoS',
+            kind: 'proposal',
+            body: '请批 Proposal',
+            createdAt: '2026-12-26T01:00:00Z',
+          },
+        }),
+      ],
+    })
+    const { wrapper, router, onNavigate } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const banner = wrapper.get('[data-testid="issue-pending-request"]')
+    expect(banner.text()).toContain('「CoS请你批 Proposal」')
+    expect(banner.attributes('href')).toBe('/rooms/room-1#msg-msg-1')
+    expect(
+      wrapper
+        .get('[data-testid="issue-detail"]')
+        .findAll('button')
+        .some((button) => button.text().includes('批准')),
+    ).toBe(false)
+
+    await banner.trigger('click')
+    await flushPromises()
+    expect(onNavigate).toHaveBeenCalledWith('/rooms/room-1#msg-msg-1')
+    expect(router.currentRoute.value.fullPath).toBe('/rooms/room-1#msg-msg-1')
+    expect(router.currentRoute.value.hash).toBe('#msg-msg-1')
+  })
+
+  it('keeps the active draft during SSE refresh, updates tasks/fields, and removes the pending banner', async () => {
+    const hub = makeHub({
+      issues: [
+        detailIssue({
+          frame: '旧 Frame',
+          pendingRequest: {
+            messageId: 'msg-1',
+            roomId: 'room-1',
+            authorName: '后端 Leader',
+            kind: 'final_rollup',
+            body: '请批',
+          },
+        }),
+      ],
+      tasks: { 'iss-1': [tasksFixture()[0]!] },
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    expect(wrapper.get('[data-testid="issue-pending-request"]').text()).toContain(
+      '「后端 Leader请你批 Final Rollup」',
+    )
+    expect(wrapper.get('[data-testid="task-row"]').text()).toContain('调研需求')
+
+    const events = useEventsStore()
+    events.start()
+    await flushSse()
+
+    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal-input"]').setValue('本地草稿')
+
+    const serverIssue = hub.issues['proj-1']!.find((item) => item.id === 'iss-1')!
+    serverIssue.goal = '服务端新目标'
+    serverIssue.frame = '服务端新 Frame'
+    delete serverIssue.pendingRequest
+    hub.tasks['iss-1'] = [tasksFixture()[1]!]
+    hub.pushSse('issue.updated', { projectId: 'proj-1', issueId: 'iss-1', action: 'update' })
+    await flushSse()
+
+    expect((wrapper.get('[data-testid="issue-goal-input"]').element as HTMLTextAreaElement).value).toBe('本地草稿')
+    expect(wrapper.find('[data-testid="issue-pending-request"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="task-row"]').text()).toContain('实现页面')
+    expect(wrapper.get('[data-testid="issue-frame"]').text()).toContain('服务端新 Frame')
+
+    await wrapper.get('[data-testid="issue-goal-cancel"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('服务端新目标')
+  })
+
+  it('lists tasks with number/status/owner and expands Brief, completion criteria, dependencies, branch and MR', async () => {
+    const hub = makeHub({ tasks: { 'iss-1': tasksFixture() } })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+
+    const rows = wrapper.findAll('[data-testid="task-row"]')
+    expect(rows).toHaveLength(3)
+    const row1 = wrapper.get('[data-testid="task-row"][data-task-id="task-1"]')
+    expect(row1.get('[data-testid="task-number"]').text()).toBe('#1')
+    expect(row1.text()).toContain('调研需求')
+    expect(row1.get('[data-testid="task-owner"]').text()).toBe('牛马甲')
+    expect(row1.get('[data-testid="task-status"]').text()).toBe('完成')
+    const row2 = wrapper.get('[data-testid="task-row"][data-task-id="task-2"]')
+    expect(row2.get('[data-testid="task-number"]').text()).toBe('#2')
+    expect(row2.get('[data-testid="task-owner"]').text()).toBe('牛马乙')
+    expect(row2.get('[data-testid="task-status"]').text()).toBe('进行中')
+    const row3 = wrapper.get('[data-testid="task-row"][data-task-id="task-3"]')
+    expect(row3.get('[data-testid="task-status"]').text()).toBe('待处理')
+    expect(row3.get('[data-testid="task-owner"]').text()).toBe('未指派')
+
+    await row1.get('[data-testid="task-toggle"]').trigger('click')
+    const detail1 = row1.get('[data-testid="task-detail"]')
+    expect(detail1.get('[data-testid="task-brief"]').text()).toContain('旧版描述作为 Brief')
+    expect(detail1.get('[data-testid="task-completion-criteria"]').text()).toContain('完成 3 场访谈')
+    expect(detail1.get('[data-testid="task-dependencies"]').text()).toContain('无')
+    expect(detail1.get('[data-testid="task-branch"]').text()).toContain('feat/task-1')
+    const mrLink = detail1.get('[data-testid="task-mr"] a')
+    expect(mrLink.attributes('href')).toBe('https://git.example.com/mr/1')
+    expect(mrLink.attributes('target')).toBe('_blank')
+
+    await row2.get('[data-testid="task-toggle"]').trigger('click')
+    const detail2 = row2.get('[data-testid="task-detail"]')
+    expect(detail2.get('[data-testid="task-brief"]').text()).toContain('实现 Brief')
+    expect(detail2.get('[data-testid="task-brief"]').text()).toContain('支持原地编辑')
+    expect(detail2.get('[data-testid="task-completion-criteria"]').text()).toContain('—')
+    expect(detail2.get('[data-testid="task-dependencies"]').text()).toContain('#1')
+    expect(detail2.get('[data-testid="task-dependencies"]').text()).toContain('task-1')
+
+    await row3.get('[data-testid="task-toggle"]').trigger('click')
+    const detail3 = row3.get('[data-testid="task-detail"]')
+    expect(detail3.get('[data-testid="task-brief-empty"]').text()).toBe('还没有 Brief')
+    expect(detail3.get('[data-testid="task-dependencies-empty"]').text()).toBe('无')
+  })
+
+  it('shows 还没有任务 when an issue has no tasks', async () => {
+    const hub = makeHub()
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const empty = wrapper.get('[data-testid="issue-tasks-empty"]')
+    expect(empty.text()).toContain('还没有任务')
+  })
+
+  it('scrolls to and highlights #task-N after async tasks load from a deep link', async () => {
+    const scroll = vi.fn()
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: scroll,
+    })
+    try {
+      const hub = makeHub({ tasks: { 'iss-1': tasksFixture() } })
+      const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1#task-2', hub)
+      await flushPromises()
+      await nextTick()
+      expect(wrapper.get('[data-testid="task-row"][data-task-id="task-1"]').attributes('id')).toBe('task-1')
+      const row2 = wrapper.get('[data-testid="task-row"][data-task-id="task-2"]')
+      expect(row2.attributes('id')).toBe('task-2')
+      expect(row2.classes()).toContain('task-highlight')
+      expect(row2.attributes('data-highlighted')).toBe('true')
+      expect(scroll).toHaveBeenCalled()
+      expect(row2.find('[data-testid="task-detail"]').exists()).toBe(true)
+    } finally {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', descriptor)
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollIntoView
+    }
+  })
+})
