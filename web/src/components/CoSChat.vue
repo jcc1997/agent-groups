@@ -57,7 +57,7 @@ const nodesStore = useNodesStore()
 const chatStore = useCosChatStore()
 const quoteStore = useChatQuoteStore()
 const viewContext = useViewContextStore()
-const { pageLabel, sources } = useViewContextSync()
+const { sources } = useViewContextSync()
 
 const {
   bossRoomId,
@@ -97,7 +97,26 @@ const {
 } = useRoomDraft(() => draftKey.value)
 
 const sendError = ref('')
-const composerRef = ref<{ insertReference?: (card: ReferenceCard) => void } | null>(null)
+const composerRef = ref<{
+  insertReference?: (card: ReferenceCard) => void
+  hasContent?: () => boolean
+} | null>(null)
+
+/* -------------------------------------------------------------------------- */
+/* Data readiness gate (feedback 133)                                         */
+/* -------------------------------------------------------------------------- */
+
+// The first open of the dialog must already have the boss-room messages,
+// draft and page context prepared; otherwise keep the previous (hidden or
+// collapsed) state until the load settles and let the store apply the open.
+const dataReady = computed(() => !loading.value && (initialised.value || Boolean(bossError.value)))
+watch(
+  dataReady,
+  (value) => {
+    chatStore.setReady(value)
+  },
+  { immediate: true, flush: 'sync' },
+)
 
 function quoteReference(card: ReferenceCard): void {
   composerRef.value?.insertReference?.(card)
@@ -529,6 +548,21 @@ watch(
   () => focusComposer(),
 )
 
+/**
+ * Feedback 137: outside click with draft content (text, images or a quoted
+ * reference) keeps the compact bar; an empty composer hides the whole window.
+ */
+function draftHasContent(): boolean {
+  if (composerRef.value?.hasContent) return composerRef.value.hasContent()
+  const current = draft.value
+  const text = String(current.html ?? '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\u200b/g, '')
+    .trim()
+  return Boolean(text) || (current.images?.length ?? 0) > 0 || current.reference != null
+}
+
 function onDocumentPointerDown(event: PointerEvent): void {
   if (!chatStore.open) return
   const target = event.target as Element | null
@@ -536,20 +570,14 @@ function onDocumentPointerDown(event: PointerEvent): void {
   if (chatRoot.value?.contains(target)) return
   // The topbar CoS toggle owns its own click-to-expand behaviour.
   if (target.closest?.('[data-testid="cos-status-toggle"]')) return
-  chatStore.collapse()
+  chatStore.collapse(draftHasContent())
 }
 
-function onComposerPointerDown(event: PointerEvent): void {
-  const target = event.target as Element | null
-  if (target?.closest?.('[data-testid="cos-chat-close"]')) return
+function onComposerPointerDown(): void {
   if (chatStore.collapsed) chatStore.expand()
 }
 
-function onComposerFocusIn(event?: FocusEvent): void {
-  const target = event?.target as Element | null
-  // Focusing the collapsed bar's close button must not re-expand the dialog
-  // before its click handler can hide the whole window.
-  if (target?.closest?.('[data-testid="cos-chat-close"]')) return
+function onComposerFocusIn(): void {
   if (chatStore.collapsed) chatStore.expand()
 }
 
@@ -622,6 +650,7 @@ watch(
     }"
     data-testid="cos-chat"
     :data-cos-chat-state="chatStore.state"
+    :data-cos-chat-pending="chatStore.pending ? 'true' : undefined"
     aria-label="CoS Chat：和 CoS 的对话"
   >
     <div
@@ -819,23 +848,6 @@ watch(
             :skill-ids="bossSkillIds"
             :skill-options="skillOptions"
           />
-          <button
-            v-if="chatStore.collapsed"
-            type="button"
-            class="cos-chat-close"
-            data-testid="cos-chat-close"
-            aria-label="关闭 CoS Chat"
-            title="关闭 CoS Chat"
-            @click.stop="chatStore.hide()"
-          >
-            <Icon name="close" :size="14" />
-          </button>
-        </div>
-        <div v-if="chatStore.open" class="cos-chat-context-row">
-          <div class="cos-chat-context-chip" data-testid="cos-chat-context-chip">
-            <Icon name="site" :size="11" />
-            <span class="cos-chat-context-label" data-testid="cos-chat-context-label">正在看：{{ pageLabel }}</span>
-          </div>
         </div>
         <div v-if="stopped" class="cos-chat-stopped" role="status">
           CoS 已停止。去
@@ -940,12 +952,8 @@ watch(
   padding: var(--space-2-5) var(--space-3);
   position: relative;
   opacity: 1;
-  transition:
-    max-height .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
-    opacity .18s ease,
-    padding .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
-  /* Expanding: widen first, then bring the history back. */
-  transition-delay: .24s;
+  /* Feedback 133: expanding paints the prepared history on the first frame
+     (no delayed height/opacity transition); only collapsing folds below. */
 }
 .cos-chat.is-collapsed .cos-chat-body {
   max-height: 0;
@@ -955,6 +963,10 @@ watch(
   opacity: 0;
   pointer-events: none;
   /* Collapsing: fold the history first (no delay), then narrow the window. */
+  transition:
+    max-height .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    opacity .18s ease,
+    padding .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
   transition-delay: 0s;
 }
 .cos-chat-inner { width: 100%; min-width: 0; }
@@ -1037,36 +1049,6 @@ watch(
 }
 .cos-chat.is-collapsed .cos-chat-composer { border-top: 0; }
 .cos-chat-send-error { margin: 0 0 var(--space-1-5); font-size: 11px; color: var(--red); line-height: 1.5; }
-/* Feedback 129: the site context is a compact tag below the composer's + row,
-   not a full-width row above the input. */
-.cos-chat-context-row {
-  display: flex;
-  justify-content: flex-start;
-  margin-top: var(--space-1-5);
-  min-width: 0;
-}
-.cos-chat-context-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  width: fit-content;
-  max-width: 100%;
-  padding: 1px var(--space-2);
-  border: 1px solid var(--hair);
-  border-radius: 999px;
-  background: var(--sheet-2);
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 9.5px;
-  line-height: 1.6;
-  min-width: 0;
-}
-.cos-chat-context-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .cos-chat-input-row {
   display: flex;
   align-items: center;
@@ -1077,19 +1059,6 @@ watch(
   flex: 1 1 auto;
   min-width: 0;
 }
-.cos-chat-close {
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--hair);
-  border-radius: 999px;
-  background: var(--sheet);
-  color: var(--muted);
-  cursor: pointer;
-}
-.cos-chat-close:hover { border-color: var(--ink-2); color: var(--ink); }
 .cos-chat-stopped {
   border: 1px dashed var(--hair-strong);
   border-radius: 8px;

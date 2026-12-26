@@ -78,6 +78,12 @@ const DRAFT_DATA_URL_MAX_BYTES = 512 * 1024
 
 const editor = ref<HTMLElement | null>(null)
 const composerBox = ref<HTMLElement | null>(null)
+const inputRow = ref<HTMLElement | null>(null)
+const attachButton = ref<HTMLButtonElement | null>(null)
+const sendButton = ref<HTMLButtonElement | null>(null)
+/** Feedback 133: true once the editor content needs more than one line. */
+const multiline = ref(false)
+let editorResizeObserver: ResizeObserver | null = null
 const attachments = ref<ComposerAttachment[]>([])
 /** Quoted reference attached to the next message (sent as data.ref). */
 const reference = ref<ReferenceCard | null>(null)
@@ -186,9 +192,91 @@ watch(
   },
 )
 
+/* -------------------------------------------------------------------------- */
+/* Adaptive layout: single-line compact vs two-row multiline (feedback 133)   */
+/* -------------------------------------------------------------------------- */
+
+function numericStyle(style: CSSStyleDeclaration | null | undefined, property: string, fallback: number): number {
+  const raw = style?.getPropertyValue?.(property) ?? ''
+  const parsed = Number.parseFloat(raw)
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
+/** Height of one editor line: line box + vertical padding, never below min-height. */
+function oneLineEditorHeight(el: HTMLElement): number {
+  const style =
+    typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle(el)
+      : null
+  const lineHeight = numericStyle(style, 'line-height', 19.5)
+  const padding = numericStyle(style, 'padding-top', 4) + numericStyle(style, 'padding-bottom', 4)
+  const minHeight = numericStyle(style, 'min-height', 30)
+  return Math.max(lineHeight + padding, minHeight)
+}
+
+function editorHasExplicitLines(el: HTMLElement): boolean {
+  const text = typeof el.innerText === 'string' ? el.innerText : el.textContent ?? ''
+  return /[\r\n]/.test(text) || /<br\b/i.test(el.innerHTML)
+}
+
+function editorOverflowsOneLine(el: HTMLElement): boolean {
+  const scrollHeight = Number(el.scrollHeight) || 0
+  if (scrollHeight > 0) return scrollHeight > oneLineEditorHeight(el) + 1
+  // No layout engine (jsdom/SSR): explicit line breaks still mean multiple lines.
+  return editorHasExplicitLines(el)
+}
+
+/** Editor width in single-line mode: the row minus the + and send buttons. */
+function singleLineEditorWidth(): number {
+  const row = inputRow.value
+  if (!row) return 0
+  const rowWidth = Number(row.clientWidth) || 0
+  if (rowWidth <= 0) return 0
+  const style =
+    typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle(row)
+      : null
+  const gap = numericStyle(style, 'column-gap', 4)
+  const attachWidth = attachButton.value ? Number(attachButton.value.offsetWidth) || 30 : 0
+  const sendWidth = Number(sendButton.value?.offsetWidth) || 30
+  return Math.max(0, rowWidth - attachWidth - sendWidth - gap * 2)
+}
+
+function needsMultilineLayout(): boolean {
+  const el = editor.value
+  if (!el) return false
+  if (editorOverflowsOneLine(el)) return true
+  if (!multiline.value) return false
+  // The two-row editor spans the full row; re-measure at the narrower
+  // single-line width so text that only fits because of that extra width does
+  // not bounce between the two layouts.
+  const singleWidth = singleLineEditorWidth()
+  if (singleWidth <= 0) return false
+  const previous = el.style.width
+  el.style.width = `${singleWidth}px`
+  const overflows = editorOverflowsOneLine(el)
+  el.style.width = previous
+  return overflows
+}
+
+function syncMultiline(): void {
+  const next = needsMultilineLayout()
+  if (next !== multiline.value) multiline.value = next
+}
+
+function onWindowResize(): void {
+  syncMultiline()
+}
+
 onMounted(() => {
   if (editor.value) editor.value.innerHTML = props.modelValue
+  syncMultiline()
   document.addEventListener('pointerdown', onDocumentPointerDown)
+  if (typeof window !== 'undefined') window.addEventListener('resize', onWindowResize)
+  if (typeof ResizeObserver !== 'undefined' && inputRow.value) {
+    editorResizeObserver = new ResizeObserver(() => syncMultiline())
+    editorResizeObserver.observe(inputRow.value)
+  }
 })
 watch(
   () => props.modelValue,
@@ -196,6 +284,7 @@ watch(
     if (editor.value && editor.value.innerHTML !== value) {
       editor.value.innerHTML = value
       updateTrigger()
+      syncMultiline()
     }
   },
 )
@@ -220,6 +309,7 @@ function sync() {
   props.onUpdate(editor.value?.innerHTML ?? '')
   updateTrigger()
   if (props.onDraftChange) emitDraft()
+  syncMultiline()
 }
 async function send(): Promise<void> {
   if (!canSend.value) return
@@ -262,6 +352,7 @@ async function send(): Promise<void> {
   activeIndex.value = 0
   props.onUpdate('')
   emitDraft()
+  syncMultiline()
 }
 function moveActive(delta: number) {
   const length = candidates.value.length
@@ -514,6 +605,7 @@ watch(
     const card = props.initialReference ?? null
     lastReferenceSig = referenceSignature(card)
     reference.value = card
+    syncMultiline()
   },
 )
 function draftSnapshot(): RoomDraft {
@@ -605,9 +697,17 @@ function onDocumentPointerDown(event: PointerEvent) {
 onBeforeUnmount(() => {
   clearAttachments()
   document.removeEventListener('pointerdown', onDocumentPointerDown)
+  if (typeof window !== 'undefined') window.removeEventListener('resize', onWindowResize)
+  editorResizeObserver?.disconnect()
+  editorResizeObserver = null
 })
 
-defineExpose({ addFiles, insertReference, getDraft: draftSnapshot })
+/** Feedback 137: does the composer hold anything the outside click must keep? */
+function hasContent(): boolean {
+  return Boolean(editorText().trim() || hasText.value) || attachments.value.length > 0 || reference.value !== null
+}
+
+defineExpose({ addFiles, insertReference, getDraft: draftSnapshot, hasContent })
 
 function focusEditorAtEnd() {
   if (!editor.value) return
@@ -662,7 +762,10 @@ watch(
 </script>
 
 <template>
-  <div class="ui-composer composer" :class="{ 'composer--borderless': props.borderless }">
+  <div
+    class="ui-composer composer"
+    :class="{ 'composer--borderless': props.borderless, 'composer--multiline': multiline }"
+  >
     <div
       ref="composerBox"
       class="composer-box"
@@ -720,7 +823,7 @@ watch(
       <p v-if="attachmentError" class="composer-attachment-error" role="alert" data-testid="composer-error">
         {{ attachmentError }}
       </p>
-      <div class="composer-input-row">
+      <div ref="inputRow" class="composer-input-row">
         <div
           ref="editor"
           class="composer-editor"
@@ -741,6 +844,7 @@ watch(
         <div class="composer-toolbar">
           <button
             v-if="props.allowImages"
+            ref="attachButton"
             class="composer-attach"
             type="button"
             aria-label="添加图片"
@@ -750,6 +854,7 @@ watch(
             <Icon name="plus" :size="17" />
           </button>
           <button
+            ref="sendButton"
             class="composer-send"
             type="button"
             data-testid="chat-send"

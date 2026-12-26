@@ -78,7 +78,9 @@ interface HubMessage {
   [key: string]: unknown
 }
 
-function createChatHub(options: { messages?: HubMessage[]; agent?: Partial<Agent> } = {}) {
+function createChatHub(
+  options: { messages?: HubMessage[]; agent?: Partial<Agent>; holdMessages?: boolean } = {},
+) {
   const initial = options.messages ?? []
   const state = {
     agent: testAgent(options.agent),
@@ -89,6 +91,12 @@ function createChatHub(options: { messages?: HubMessage[]; agent?: Partial<Agent
     restartCalls: 0,
     messageGetCount: 0,
   }
+  let releaseMessages: (() => void) | null = null
+  const messagesGate = options.holdMessages
+    ? new Promise<void>((resolve) => {
+        releaseMessages = resolve
+      })
+    : null
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost')
     const method = (init?.method ?? 'GET').toUpperCase()
@@ -112,6 +120,7 @@ function createChatHub(options: { messages?: HubMessage[]; agent?: Partial<Agent
     }
     if (url.pathname === '/api/v1/rooms/room-boss/messages' && method === 'GET') {
       state.messageGetCount += 1
+      if (messagesGate) await messagesGate
       const after = Number(url.searchParams.get('afterSeq') ?? '0')
       const messages = after
         ? state.messages.filter((message) => Number(message.seq) > after)
@@ -161,7 +170,13 @@ function createChatHub(options: { messages?: HubMessage[]; agent?: Partial<Agent
     return ok({})
   })
   vi.stubGlobal('fetch', fetchMock)
-  return { state, fetchMock }
+  return {
+    state,
+    fetchMock,
+    releaseMessages: () => {
+      releaseMessages?.()
+    },
+  }
 }
 
 const Empty = { template: '<div />' }
@@ -191,8 +206,13 @@ async function mountChat(options: {
   withRouter?: boolean
   seedIssue?: boolean
   attachTo?: HTMLElement
+  holdMessages?: boolean
 } = {}) {
-  const hub = createChatHub({ messages: options.messages, agent: options.agent })
+  const hub = createChatHub({
+    messages: options.messages,
+    agent: options.agent,
+    holdMessages: options.holdMessages,
+  })
   const nodes = useNodesStore()
   nodes.nodes = options.nodes ?? [testNode()]
   nodes.loaded = true
@@ -270,6 +290,76 @@ describe('CoSChat floating window structure and routing', () => {
     expect(second.wrapper.find('[data-testid="cos-chat-context-chip"]').exists()).toBe(false)
   })
 
+  it('prepares the boss room data before opening on first entry (133)', async () => {
+    const { wrapper, hub } = await mountChat({
+      holdMessages: true,
+      messages: [
+        {
+          id: 'm1',
+          seq: 1,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['准备好了再展开'],
+          ts: '2026-12-26T01:00:00Z',
+        },
+      ],
+    })
+    const chat = useCosChatStore()
+    // While the boss-room messages are still loading, the first-entry auto-open
+    // waits: the dialog stays hidden instead of flashing an empty body.
+    expect(chat.state).toBe('hidden')
+    expect(chat.open).toBe(false)
+    expect(wrapper.text()).not.toContain('准备好了再展开')
+
+    hub.releaseMessages()
+    await flushPromises()
+    await nextTick()
+    expect(chat.state).toBe('open')
+    expect(chat.open).toBe(true)
+    expect(wrapper.get('[data-testid="cos-chat"]').attributes('data-cos-chat-state')).toBe('open')
+    // The first open frame already carries the prepared messages.
+    expect(wrapper.findAll('[data-testid="message-item"]').length).toBeGreaterThan(0)
+    expect(wrapper.text()).toContain('准备好了再展开')
+  })
+
+  it('defers an explicit expand until the data is ready, then opens and focuses once (133)', async () => {
+    const { wrapper, hub } = await mountChat({
+      holdMessages: true,
+      messages: [
+        {
+          id: 'm1',
+          seq: 1,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['延迟展开的消息'],
+          ts: '2026-12-26T01:00:00Z',
+        },
+      ],
+    })
+    const chat = useCosChatStore()
+    expect(chat.state).toBe('hidden')
+
+    // Toggle / ⌘K before the data arrives never switches to a blank open frame.
+    chat.toggle()
+    await nextTick()
+    expect(chat.state).toBe('hidden')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }))
+    await nextTick()
+    expect(chat.state).toBe('hidden')
+    expect(chat.focusNonce).toBe(0)
+
+    hub.releaseMessages()
+    await flushPromises()
+    await nextTick()
+    await nextTick()
+    expect(chat.state).toBe('open')
+    expect(chat.focusNonce).toBe(1)
+    expect(wrapper.text()).toContain('延迟展开的消息')
+    expect(wrapper.findAll('[data-testid="message-item"]').length).toBeGreaterThan(0)
+  })
+
   it('toggles hidden with ⌘J, never steals keys from typing targets, and keeps draft/scroll', async () => {
     const { wrapper, hub } = await mountChat()
     const chat = useCosChatStore()
@@ -309,13 +399,14 @@ describe('CoSChat floating window structure and routing', () => {
     expect(hub.state.messageGetCount).toBeLessThanOrEqual(1)
   })
 
-  it('collapses on outside click, hides via the collapsed close button, and re-expands on composer focus/click', async () => {
+  it('hides an empty composer on outside click, collapses only with a draft, and has no close button (137)', async () => {
     const { wrapper } = await mountChat()
     const chat = useCosChatStore()
     const root = () => wrapper.get('[data-testid="cos-chat"]')
     expect(chat.open).toBe(true)
-    // The old in-header collapse (074) is gone.
+    // The old in-header collapse (074) and collapsed close button (137) are gone.
     expect(wrapper.find('[data-testid="cos-chat-collapse"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cos-chat-close"]').exists()).toBe(false)
     expect(wrapper.find('.cos-chat-head, .cos-chat-title').exists()).toBe(false)
 
     // Clicking inside the window does not collapse it.
@@ -323,7 +414,22 @@ describe('CoSChat floating window structure and routing', () => {
     await nextTick()
     expect(chat.open).toBe(true)
 
-    // Clicking anywhere outside collapses to the compact bottom input bar.
+    // Empty composer: clicking outside hides the whole window, not a bar.
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(chat.state).toBe('hidden')
+    expect(chat.collapsed).toBe(false)
+    expect(chat.visible).toBe(false)
+    expect(root().attributes('data-cos-chat-state')).toBe('hidden')
+    expect((root().element as HTMLElement).style.display).toBe('none')
+    expect(wrapper.find('[data-testid="cos-chat-close"]').exists()).toBe(false)
+
+    // With a draft: the outside click keeps the compact bottom input bar.
+    chat.setOpen(true)
+    await nextTick()
+    setEditor(wrapper, '<p>还没发的草稿</p>', '还没发的草稿')
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    await nextTick()
     document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
     await nextTick()
     expect(chat.state).toBe('collapsed')
@@ -332,9 +438,9 @@ describe('CoSChat floating window structure and routing', () => {
     expect(root().classes()).toContain('is-collapsed')
     expect(root().attributes('data-cos-chat-state')).toBe('collapsed')
     expect(wrapper.get('.cos-chat-body').attributes('aria-hidden')).toBe('true')
-    // 132: a collapsed bar never shows the site context tag.
-    expect(wrapper.find('[data-testid="cos-chat-context-chip"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="chat-composer"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="cos-chat-close"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cos-chat-context-chip"]').exists()).toBe(false)
 
     // Focus or click on the compact input bar expands back to the full dialog.
     await wrapper.get('[data-testid="chat-composer"]').trigger('focusin')
@@ -349,18 +455,50 @@ describe('CoSChat floating window structure and routing', () => {
     await nextTick()
     expect(chat.open).toBe(true)
 
-    // Collapsed close button is only shown while collapsed and hides the whole window.
-    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    // Clearing the draft returns to the empty behaviour: outside click hides.
+    setEditor(wrapper, '', '')
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
     await nextTick()
-    const close = wrapper.get('[data-testid="cos-chat-close"]')
-    expect(close.attributes('aria-label')).toBe('关闭 CoS Chat')
-    await close.trigger('click')
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
     await nextTick()
     expect(chat.state).toBe('hidden')
     expect(chat.visible).toBe(false)
-    expect(root().attributes('data-cos-chat-state')).toBe('hidden')
-    expect((root().element as HTMLElement).style.display).toBe('none')
     expect(wrapper.find('[data-testid="cos-chat-close"]').exists()).toBe(false)
+  })
+
+  it('keeps the collapsed bar for image drafts (137)', async () => {
+    const { wrapper } = await mountChat()
+    const chat = useCosChatStore()
+    await wrapper.get('[data-testid="chat-composer"]').trigger('paste', {
+      clipboardData: {
+        files: [new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' })],
+        getData: () => '',
+      },
+    })
+    await nextTick()
+    expect(wrapper.findAll('[data-testid="composer-attachment"]')).toHaveLength(1)
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(chat.state).toBe('collapsed')
+  })
+
+  it('keeps the collapsed bar for a quoted-reference draft (137)', async () => {
+    const { wrapper } = await mountChat()
+    const chat = useCosChatStore()
+    const quotes = useChatQuoteStore()
+    quotes.queueQuote({
+      projectId: 'p1',
+      path: 'prd.board.jsonl',
+      nodeId: 'n1',
+      text: '引用原文',
+      url: '/projects/p1/docs/prd.board.jsonl#n1',
+    })
+    await nextTick()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="composer-reference"]').exists()).toBe(true)
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(chat.state).toBe('collapsed')
   })
 
   it('opens and focuses the composer with ⌘K / Ctrl+K even while typing, never stealing other typing keys (109)', async () => {
@@ -450,28 +588,21 @@ describe('CoSChat floating window structure and routing', () => {
 })
 
 describe('CoSChat page context sending and message navigation', () => {
-  it('shows the current page context as a compact tag below the composer toolbar (129)', async () => {
+  it('has no 「正在看」 composer page-context UI (134) while keeping its data', async () => {
     const { wrapper } = await mountChat({ withRouter: true, path: '/projects/p1/playbook' })
-    expect(wrapper.findAll('[data-testid="cos-chat-context-label"]')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="cos-chat-context-label"]').text()).toBe('正在看：Playbook')
+    // 134: the page-context row/chip/label is gone from the composer.
+    expect(wrapper.find('[data-testid="cos-chat-context-chip"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cos-chat-context-label"]').exists()).toBe(false)
+    expect(wrapper.find('.cos-chat-context-row').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('正在看：')
     expect(wrapper.findAll('.cos-chat-viewing')).toHaveLength(0)
-    expect(wrapper.find('[data-testid="cos-chat"] .cos-chat-composer [data-testid="cos-chat-context-chip"]').exists()).toBe(true)
-    // 129: the site tag sits below the composer input row (under the + toolbar),
-    // not above the input and not inside the bordered composer box.
-    const chip = wrapper.get('[data-testid="cos-chat-context-chip"]')
-    const inputRow = wrapper.get('.cos-chat-composer .cos-chat-input-row')
-    expect(inputRow.element.contains(chip.element)).toBe(false)
-    expect(wrapper.get('.cos-chat-composer .composer-box').element.contains(chip.element)).toBe(false)
-    expect(
-      inputRow.element.compareDocumentPosition(chip.element) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
     // The CoS composer drops the inner input border (092): only the outer
     // window draws a rounded boundary.
     expect(wrapper.get('.cos-chat-composer .composer').classes()).toContain('composer--borderless')
-    // 073: the chip is display-only; no cancel/restore controls.
-    expect(wrapper.find('[data-testid="cos-chat-context-cancel"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="cos-chat-context-cancelled"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="cos-chat-context-restore"]').exists()).toBe(false)
+    // 134: only the display is gone; the view context still tracks the page.
+    const context = useViewContextStore()
+    expect(context.pageLabel).toBe('Playbook')
+    expect(context.viewUrl).toBe('/projects/p1/playbook')
     // The page label is not repeated in the message stream.
     expect(wrapper.findAll('[data-testid="message-item"]')).toHaveLength(0)
   })
@@ -484,7 +615,7 @@ describe('CoSChat page context sending and message navigation', () => {
     })
     const context = useViewContextStore()
     expect(context.pageLabel).toBe('#11 断网记账')
-    expect(wrapper.get('[data-testid="cos-chat-context-chip"]').text()).toContain('正在看：#11 断网记账')
+    expect(wrapper.find('[data-testid="cos-chat-context-chip"]').exists()).toBe(false)
     expect(context.viewUrl).toBe('/projects/p1/issues/issue-11?filter=high#task-1')
 
     await typeAndSend(wrapper, '<p>这个先做</p>', '这个先做')
@@ -505,7 +636,8 @@ describe('CoSChat page context sending and message navigation', () => {
 
     await router!.push('/projects/p1/playbook')
     await flushPromises()
-    expect(wrapper.get('[data-testid="cos-chat-context-chip"]').text()).toContain('正在看：Playbook')
+    expect(wrapper.find('[data-testid="cos-chat-context-chip"]').exists()).toBe(false)
+    expect(context.pageLabel).toBe('Playbook')
     expect(context.viewUrl).toBe('/projects/p1/playbook')
     await typeAndSend(wrapper, '<p>看 playbook</p>', '看 playbook')
     expect(hub.state.posts).toHaveLength(3)
@@ -805,7 +937,7 @@ describe('CoSChat has no document dock specialization (128)', () => {
     expect(chatEl().attributes('data-cos-chat-state')).toBe('open')
   })
 
-  it('keeps the collapse geometry/animation, reduced message gap and context visibility rules in its styles (092/130/132)', async () => {
+  it('keeps the collapse geometry, instant expand, message gap and removed context/close UI in its styles (092/130/133/134/137)', async () => {
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
     const sfc = readFileSync(resolve(process.cwd(), 'src/components/CoSChat.vue'), 'utf8')
@@ -814,19 +946,22 @@ describe('CoSChat has no document dock specialization (128)', () => {
     // 092: two-stage collapse — width waits for the body to collapse.
     expect(sfc).toMatch(/\.cos-chat\.is-collapsed\s*\{[^}]*\bwidth\s+\.22s[^}]*\.24s/)
     expect(sfc).toMatch(/\.cos-chat\.is-collapsed \.cos-chat-body\s*\{[^}]*transition-delay:\s*0s/)
-    expect(sfc).toMatch(/\.cos-chat-body\s*\{[^}]*transition-delay:\s*\.24s/)
+    // 133: expanding has no delayed body transition — the prepared history is
+    // painted immediately; only the collapse fold animates.
+    const bodyRule = /(?:^|\n)\.cos-chat-body \{([^}]*)\}/.exec(sfc)?.[1] ?? ''
+    expect(bodyRule).toMatch(/opacity:\s*1/)
+    expect(bodyRule).not.toContain('transition-delay')
+    expect(sfc).not.toContain('transition-delay: .24s')
     // 130: message gap reduced ~1/3 (18px -> 12px between messages + 6px margin).
     expect(sfc).toMatch(/\.cos-chat-timeline\s*\{\s*gap:\s*var\(--space-3\)/)
     expect(sfc).toMatch(/\.cos-chat-timeline :deep\(\.msg\)[^{]*\{[^}]*margin-bottom:\s*var\(--space-1-5\)/)
-    // 129: the site context is an inline tag, not a full-width row.
-    expect(sfc).toMatch(/\.cos-chat-context-chip\s*\{[^}]*display:\s*inline-flex/)
-    expect(sfc).toMatch(/\.cos-chat-context-chip\s*\{[^}]*width:\s*fit-content/)
     // 092: the CoS composer is borderless (outer window owns the single border).
     expect(sfc).toMatch(/<Composer[^>]*\bborderless\b/s)
-    // 132: the site tag is only rendered while the window is expanded.
-    expect(sfc).toMatch(
-      /<div v-if="chatStore\.open" class="cos-chat-context-row">\s*<div class="cos-chat-context-chip" data-testid="cos-chat-context-chip">/,
-    )
+    // 134: the composer 「正在看」 context UI and 137: the collapsed close button
+    // are removed from template and styles.
+    expect(sfc).not.toContain('cos-chat-context')
+    expect(sfc).not.toContain('正在看')
+    expect(sfc).not.toContain('cos-chat-close')
   })
 })
 

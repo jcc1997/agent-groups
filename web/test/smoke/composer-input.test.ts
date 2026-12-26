@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { nextTick } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import UiComposer from '../../src/components/ui/Composer.vue'
 import {
@@ -151,11 +152,15 @@ describe('ui/Composer borderless variant', () => {
   })
 })
 
-describe('ui/Composer input-above-toolbar layout and long-text scrolling (110/111)', () => {
-  it('stacks the input above a bottom toolbar with + on the left and send on the right', () => {
+describe('ui/Composer adaptive single-line / multiline layout (110/111/133)', () => {
+  it('uses a compact single-line layout (+ | text | send) by default while keeping the editor before the toolbar in the DOM', () => {
     const wrapper = mount(UiComposer, {
       props: { modelValue: '', allowImages: true, onUpdate: vi.fn(), onSend: vi.fn() },
     })
+    const root = wrapper.get('.ui-composer')
+    expect(root.classes()).toContain('composer')
+    expect(root.classes()).not.toContain('composer--multiline')
+
     const row = wrapper.get('.composer-input-row')
     const children = row.findAll(':scope > *')
     expect(children.map((child) => child.classes()).flat()).toEqual(
@@ -172,19 +177,97 @@ describe('ui/Composer input-above-toolbar layout and long-text scrolling (110/11
     expect(buttons.map((button) => button.attributes('data-testid'))).toEqual(['composer-attach', 'chat-send'])
     expect(buttons[0]!.classes()).toContain('composer-attach')
     expect(buttons[1]!.classes()).toContain('composer-send')
+
+    // 133: one row with + on the left, the editor in the middle, send on the right.
+    const css = readFileSync(resolve(process.cwd(), 'src/styles/composer.css'), 'utf8')
+    expect(css).toMatch(/\.composer-input-row \{[^}]*display:\s*grid/)
+    expect(css).toMatch(/\.composer-input-row \{[^}]*grid-template-areas:\s*"attach editor send"/)
+    expect(css).toMatch(/\.composer-toolbar \{[^}]*display:\s*contents/)
+    expect(css).toMatch(/\.composer-attach \{[^}]*grid-area:\s*attach/)
+    expect(css).toMatch(/\.composer-editor \{[^}]*grid-area:\s*editor/)
+    expect(css).toMatch(/\.composer-send \{[^}]*grid-area:\s*send/)
   })
 
-  it('keeps the toolbar/editor separated so long text scrolls inside the editor up to a capped height', () => {
+  it('switches to the two-row layout when the text needs more than one line and back to single-line when cleared', async () => {
+    const wrapper = mount(UiComposer, {
+      props: { modelValue: '', allowImages: true, onUpdate: vi.fn(), onSend: vi.fn() },
+    })
+    const root = () => wrapper.get('.ui-composer')
+    const editor = wrapper.get('[data-testid="chat-composer"]')
+    expect(root().classes()).not.toContain('composer--multiline')
+
+    // Explicit line break: text above; + on the left / send on the right below.
+    setEditorValue(editor.element as HTMLElement, '第一行<br>第二行', '第一行\n第二行')
+    await editor.trigger('input')
+    expect(root().classes()).toContain('composer--multiline')
+
     const css = readFileSync(resolve(process.cwd(), 'src/styles/composer.css'), 'utf8')
-    // Input stacks above the toolbar row, so the editor is never beside (+/send).
-    expect(css).toMatch(/\.composer-input-row \{[^}]*flex-direction:\s*column/)
-    expect(css).toMatch(/\.composer-toolbar \{[^}]*display:\s*flex/)
-    expect(css).toMatch(/\.composer-toolbar \{[^}]*justify-content:\s*space-between/)
-    // Auto-grow to a max height, then scroll inside the editor itself.
+    expect(css).toMatch(/\.composer--multiline \.composer-input-row \{[^}]*display:\s*flex/)
+    expect(css).toMatch(/\.composer--multiline \.composer-input-row \{[^}]*flex-direction:\s*column/)
+    expect(css).toMatch(/\.composer--multiline \.composer-toolbar \{[^}]*display:\s*flex/)
+    expect(css).toMatch(/\.composer--multiline \.composer-toolbar \{[^}]*justify-content:\s*space-between/)
+    expect(css).toMatch(/\.composer--multiline \.composer-send \{[^}]*margin-left:\s*auto/)
+    // Auto-grow to a max height, then scroll inside the editor; send stays in the toolbar.
     expect(css).toMatch(/\.composer-editor \{[^}]*max-height:\s*160px/)
     expect(css).toMatch(/\.composer-editor \{[^}]*overflow-y:\s*auto/)
-    // The send button belongs to the toolbar row, not an absolute overlay.
     expect(css).toMatch(/\.composer-send \{[^}]*position:\s*static/)
+
+    // Empty input returns to the compact single-line layout.
+    setEditorValue(editor.element as HTMLElement, '', '')
+    await editor.trigger('input')
+    expect(root().classes()).not.toContain('composer--multiline')
+  })
+
+  it('measures wrapped content by editor height, re-measures on resize, and restores multi-line drafts', async () => {
+    const wrapper = mount(UiComposer, {
+      props: { modelValue: '', onUpdate: vi.fn(), onSend: vi.fn() },
+    })
+    const root = () => wrapper.get('.ui-composer')
+    const editor = wrapper.get('[data-testid="chat-composer"]')
+    const editorEl = editor.element as HTMLElement
+    let wrapped = false
+    Object.defineProperty(editorEl, 'scrollHeight', {
+      configurable: true,
+      get: () => (wrapped ? 60 : 30),
+    })
+    setEditorValue(editorEl, '一段没有换行但会折行的长文字', '一段没有换行但会折行的长文字')
+    await editor.trigger('input')
+    expect(root().classes()).not.toContain('composer--multiline')
+
+    // The same text wraps past one line once the measured editor height grows.
+    wrapped = true
+    await editor.trigger('input')
+    expect(root().classes()).toContain('composer--multiline')
+
+    // A resize re-measures: one line again collapses back to the compact layout.
+    wrapped = false
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    expect(root().classes()).not.toContain('composer--multiline')
+
+    // A restored multi-line draft mounts in the two-row layout and collapses
+    // back when the restored content fits on one line.
+    const restored = mount(UiComposer, {
+      props: { modelValue: '第一行<br>第二行', onUpdate: vi.fn(), onSend: vi.fn() },
+    })
+    await nextTick()
+    expect(restored.get('.ui-composer').classes()).toContain('composer--multiline')
+    await restored.setProps({ modelValue: '现在只有一行' })
+    await nextTick()
+    expect(restored.get('.ui-composer').classes()).not.toContain('composer--multiline')
+  })
+
+  it('returns to single-line after sending a multi-line draft', async () => {
+    const onSend = vi.fn(() => null)
+    const wrapper = mount(UiComposer, {
+      props: { modelValue: '第一行<br>第二行', onUpdate: vi.fn(), onSend },
+    })
+    await nextTick()
+    expect(wrapper.get('.ui-composer').classes()).toContain('composer--multiline')
+    await wrapper.get('[data-testid="chat-send"]').trigger('click')
+    await flushPromises()
+    expect(onSend).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.ui-composer').classes()).not.toContain('composer--multiline')
   })
 
   it('places the thread panel composer above the collapsed CoS Chat bar so both stay usable', () => {
