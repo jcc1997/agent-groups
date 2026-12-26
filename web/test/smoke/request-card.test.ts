@@ -1,3 +1,4 @@
+import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage as ViewChatMessage } from '../../src/types'
@@ -5,10 +6,10 @@ import { normalizeMessage, sendRequestDecision } from '../../src/api/rooms'
 import type { DecisionState, MessageContentObject, RequestState } from '../../src/api/types'
 import DecisionCard from '../../src/components/room/DecisionCard.vue'
 import RequestCard from '../../src/components/room/RequestCard.vue'
-import MessageList from '../../src/components/room/MessageList.vue'
 import DesktopLeaderPage from '../../src/components/leader/DesktopLeaderPage.vue'
 import { resetDraftCacheForTests } from '../../src/lib/drafts'
 import { resetOutboxCacheForTests } from '../../src/lib/outbox'
+import MessageBubble from '../../src/components/ui/MessageBubble.vue'
 import MessageContent from '../../src/components/ui/MessageContent.vue'
 import { useRoomsStore } from '../../src/stores/rooms'
 
@@ -674,7 +675,28 @@ describe('DecisionCard small approval card', () => {
       content: [{ type: 'decision', request: 'req-1', approve: false }],
       decisions: [decision],
     }
-    const wrapper = mount(MessageList, {
+    const MessageStack = defineComponent({
+      props: { roomId: String, messages: Array },
+      setup(props) {
+        return () =>
+          h(
+            'div',
+            (props.messages as ViewChatMessage[]).map((message) =>
+              h(MessageBubble, {
+                key: message.id,
+                messageId: message.id,
+                roomId: props.roomId,
+                requests: message.requests,
+                decisions: message.decisions,
+                name: message.name,
+                text: message.text,
+                content: message.content,
+              }),
+            ),
+          )
+      },
+    })
+    const wrapper = mount(MessageStack, {
       attachTo: document.body,
       props: { roomId: 'room-1', messages: [viewRequest, viewDecision] },
     })

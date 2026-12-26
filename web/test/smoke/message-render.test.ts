@@ -1,8 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import MessageBubble from '../../src/components/ui/MessageBubble.vue'
-import MessageItem from '../../src/components/room/MessageItem.vue'
-import type { Agent, ChatMessage } from '../../src/api/types'
 import { parseReference } from '../../src/lib/referenceCards'
 
 /** A realistic long report: every block the boss reads in one message. */
@@ -36,27 +34,6 @@ const LONG_REPORT = [
   '',
   `裸链接 https://example.com/${'b'.repeat(120)}`,
 ].join('\n')
-
-const agent: Agent = {
-  id: 'leader-1',
-  name: 'Leader',
-  role: 'leader',
-  runtime: 'fake',
-  status: 'idle',
-  statusRaw: 'idle',
-}
-
-function chat(overrides: Partial<ChatMessage> = {}): ChatMessage {
-  return {
-    id: 'm1',
-    seq: 1,
-    author: 'leader-1',
-    kind: 'text',
-    content: [],
-    data: {},
-    ...overrides,
-  }
-}
 
 describe('MessageBubble markdown rendering', () => {
   it('renders line breaks, emphasis, lists, code and safe links from raw text', () => {
@@ -172,51 +149,5 @@ describe('MessageBubble markdown rendering', () => {
     })
     expect(wrapper.get('[data-testid="message-text"] strong').text()).toBe('加粗')
     expect(wrapper.get('[data-testid="msg-image"] img').attributes('src')).toBe('data:image/png;base64,AAAA')
-  })
-})
-
-describe('MessageItem markdown rendering', () => {
-  it('renders text-kind messages through the shared renderer', () => {
-    const wrapper = mount(MessageItem, {
-      props: {
-        message: chat({ content: ['第一行\n第二行\n\n**粗**\n\n- 一'] }),
-        agent,
-        decisions: new Map(),
-        onDecide: () => {},
-        onRetrySend: () => {},
-      },
-    })
-    const body = wrapper.get('[data-testid="message-text"]')
-    expect(body.find('br').exists()).toBe(true)
-    expect(body.get('strong').text()).toBe('粗')
-    expect(body.findAll('ul li')).toHaveLength(1)
-  })
-
-  it('renders tables in direct-room messages through the shared renderer', () => {
-    const wrapper = mount(MessageItem, {
-      props: {
-        message: chat({ content: ['| a | b |\n| - | - |\n| 1 | 2 |'] }),
-        agent,
-        decisions: new Map(),
-        onDecide: () => {},
-        onRetrySend: () => {},
-      },
-    })
-    const body = wrapper.get('[data-testid="message-text"]')
-    expect(body.get('.md-table table').exists()).toBe(true)
-    expect(body.findAll('tbody td').map((cell) => cell.text())).toEqual(['1', '2'])
-  })
-
-  it('leaves card-kind messages to their card components', () => {
-    const wrapper = mount(MessageItem, {
-      props: {
-        message: chat({ kind: 'notice', content: ['通知正文'] }),
-        agent,
-        decisions: new Map(),
-        onDecide: () => {},
-        onRetrySend: () => {},
-      },
-    })
-    expect(wrapper.find('[data-testid="message-text"]').exists()).toBe(false)
   })
 })

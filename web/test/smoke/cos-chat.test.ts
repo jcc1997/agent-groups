@@ -204,8 +204,6 @@ async function mountChat(options: {
         projectId: 'p1',
         title: '断网记账',
         goal: '',
-        acceptance: '',
-        constraints: '',
         status: 'open',
         acceptanceRound: 0,
       },

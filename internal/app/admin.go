@@ -347,8 +347,8 @@ func (a *App) BossRooms(ctx context.Context, agentID string) ([]shared.RoomSumma
 }
 
 // RoomVisibleToBoss reports whether the boss may read the room. T6 opens
-// office (team) rooms to the boss; leader/boss/meeting/acceptance keep their
-// prior visibility and unknown rooms stay invisible.
+// office (team) rooms to the boss; leader/boss keep their prior visibility
+// and unknown rooms stay invisible.
 func (a *App) RoomVisibleToBoss(ctx context.Context, roomID string) (bool, error) {
 	_, found, err := a.store.GetRoom(ctx, roomID)
 	if err != nil {
@@ -454,7 +454,7 @@ func (a *App) BossTasksFiltered(ctx context.Context, issueID, assigneeAgentID st
 
 // BossCancelIssue implements POST /api/v1/issues/{id}/cancel: Boss cancel
 // goes through the shared issue update path (audit, task convergence,
-// acceptance finalization, SSE and CoS/leader notice).
+// SSE and CoS/leader notice).
 func (a *App) BossCancelIssue(ctx context.Context, issueID, reason string) (shared.Issue, error) {
 	req, found, err := a.store.GetIssue(ctx, issueID)
 	if err != nil {

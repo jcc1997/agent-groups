@@ -6,8 +6,6 @@ const props = defineProps<{ name: string; size?: number }>()
   <svg :width="props.size || 16" :height="props.size || 16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <template v-if="props.name === 'leader'"><circle cx="9" cy="8" r="3"/><path d="M3.8 19c.5-3.1 2.6-4.8 5.2-4.8s4.7 1.7 5.2 4.8"/><path d="M15.5 6.6a2.6 2.6 0 0 1 0 5"/><path d="M17.2 14.7c1.7.5 2.7 2 3 4.3"/></template>
     <template v-else-if="props.name === 'projects'"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l1.8 2H19a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 19 18H5a1.5 1.5 0 0 1-1.5-1.5v-9Z"/></template>
-    <template v-else-if="props.name === 'acceptance'"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12.3 2.7 2.7 5.3-5.6"/></template>
-    <template v-else-if="props.name === 'meetings'"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M8 3.5V6M16 3.5V6M3.5 9.5h17"/><path d="M8 13h2M14 13h2M8 16.5h5"/></template>
     <template v-else-if="props.name === 'close'"><path d="m6 6 12 12M18 6 6 18"/></template>
     <template v-else-if="props.name === 'site'"><path d="M12 21s6-5.1 6-10a6 6 0 1 0-12 0c0 4.9 6 10 6 10Z"/><circle cx="12" cy="11" r="2.2"/></template>
     <template v-else-if="props.name === 'send'"><path d="m21 3-9.5 18-2.2-7.3L3 11.5 21 3Z"/><path d="m9.3 13.7 5.2-5.2"/></template>
@@ -28,7 +26,6 @@ const props = defineProps<{ name: string; size?: number }>()
     <template v-else-if="props.name === 'refresh'"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></template>
     <template v-else-if="props.name === 'status-idle'"><path d="M4.5 10h11v5.4a2.6 2.6 0 0 1-2.6 2.6H7.1a2.6 2.6 0 0 1-2.6-2.6V10Z"/><path d="M15.5 11.2h1.1a2.4 2.4 0 0 1 0 4.8h-1.1"/><path d="M8.3 3.2v3.2M12.2 2.3v4.1"/><path d="M3.5 20.6h13"/></template>
     <template v-else-if="props.name === 'status-working'"><path d="M13.4 2.4 5.2 13.4h5l-.9 8.2 8.2-10.9h-5l.9-8.3Z" fill="currentColor" stroke="none"/></template>
-    <template v-else-if="props.name === 'status-meeting'"><circle cx="8.5" cy="8.1" r="2.6"/><path d="M3.9 19.1c.4-3.2 2.1-5 4.6-5s4.2 1.8 4.6 5"/><circle cx="16.1" cy="9.2" r="2.2"/><path d="M15.4 14.5c2.6.1 4.2 1.7 4.7 4.6"/></template>
     <template v-else-if="props.name === 'status-stopped'"><circle cx="12" cy="12" r="8.5"/><rect x="8.6" y="8.6" width="6.8" height="6.8" rx="1.2" fill="currentColor" stroke="none"/></template>
     <template v-else><circle cx="12" cy="12" r="8"/></template>
   </svg>

@@ -56,9 +56,10 @@ deploy/preview/preview.sh down --name <name>          # stop + remove URL
 deploy/preview/preview.sh down --name <name> --purge  # also data + image
 ```
 
-`up` prints the ready URL. Put it in the acceptance card/room
-(`acceptance_submit` evidence, or `room_say`) so the boss can click it; the
-`?token=` link logs the boss in automatically.
+`up` prints the ready URL. Put it in the Leader room via `room_say`, or in
+the `url` of the request part (for example a Final Rollup, Proposal or
+Handback request) so the boss can click it; the `?token=` link logs the boss
+in automatically.
 
 Options: `--name NAME` (default: slugified branch name + short SHA), `--port N`
 (9000-9100, default: first free port), `--script NAME` (default `start`).

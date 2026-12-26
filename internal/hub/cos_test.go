@@ -370,7 +370,7 @@ func TestCoSHTTPRestartResetDelete(t *testing.T) {
 
 func TestCoSHTTPSitesAndSSEEvents(t *testing.T) {
 	env := newTestEnv(t)
-	leaderID, leaderToken, leaderRoom := env.createLeader("Leader A", "dsh", "model-a")
+	leaderID, _, _ := env.createLeader("Leader A", "dsh", "model-a")
 
 	// Open the boss SSE stream before triggering events.
 	req, err := http.NewRequest(http.MethodGet, env.server.URL+"/api/v1/events", nil)
@@ -426,81 +426,7 @@ func TestCoSHTTPSitesAndSSEEvents(t *testing.T) {
 		t.Fatalf("SSE site.changed (cos create) not delivered")
 	}
 
-	// 2) Approval card in the leader room + boss decision → message.updated.
-	if _, toolErr := env.toolData(leaderToken, "room_say", map[string]any{
-		"roomId": "",
-		"messages": []map[string]any{
-			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "deploy"}},
-		},
-	}); toolErr != nil {
-		t.Fatalf("room_say approval_request: %v", toolErr)
-	}
-	_, msgsBody := env.do(http.MethodGet, "/api/v1/rooms/"+leaderRoom+"/messages?afterSeq=0", env.boss, nil)
-	var cardID string
-	for _, raw := range msgsBody["data"].(map[string]any)["messages"].([]any) {
-		m := raw.(map[string]any)
-		if m["kind"] == shared.MessageApprovalRequest {
-			cardID = m["id"].(string)
-		}
-	}
-	if cardID == "" {
-		t.Fatalf("approval card message not found in leader room: %v", msgsBody)
-	}
-	if status, decBody := env.do(http.MethodPost, "/api/v1/rooms/"+leaderRoom+"/messages", env.boss, map[string]any{
-		"kind": "decision", "data": map[string]any{"refMessageId": cardID, "decision": "approved"},
-	}); status != http.StatusOK {
-		t.Fatalf("decision POST = %d %v", status, decBody)
-	}
-	seenUpdated := false
-	deadline = time.Now().Add(3 * time.Second)
-	for !seenUpdated && time.Now().Before(deadline) {
-		ev, ok := readSSEFrame(t, br, time.Until(deadline))
-		if !ok {
-			break
-		}
-		if ev["type"] != "message.updated" {
-			continue
-		}
-		data, _ := ev["data"].(map[string]any)
-		msg, _ := data["message"].(map[string]any)
-		card, _ := msg["card"].(map[string]any)
-		if msg["id"] == cardID && card["kind"] == shared.CardApproval && card["status"] == shared.CardApproved {
-			seenUpdated = true
-		}
-	}
-	if !seenUpdated {
-		t.Fatalf("SSE message.updated (approval approved) not delivered")
-	}
-
-	// 3) Meeting created via boss HTTP → meeting.updated over SSE.
-	status, meetBody := env.do(http.MethodPost, "/api/v1/meetings", env.boss, map[string]any{
-		"title": "Sync", "participantIds": []string{leaderID},
-	})
-	if status != http.StatusOK {
-		t.Fatalf("POST /meetings = %d %v", status, meetBody)
-	}
-	meetingID := dataOf(t, meetBody)["meetingId"].(string)
-	seenMeeting := false
-	deadline = time.Now().Add(3 * time.Second)
-	for !seenMeeting && time.Now().Before(deadline) {
-		ev, ok := readSSEFrame(t, br, time.Until(deadline))
-		if !ok {
-			break
-		}
-		if ev["type"] != "meeting.updated" {
-			continue
-		}
-		data, _ := ev["data"].(map[string]any)
-		m, _ := data["meeting"].(map[string]any)
-		if m["id"] == meetingID && m["status"] == shared.MeetingOpen {
-			seenMeeting = true
-		}
-	}
-	if !seenMeeting {
-		t.Fatalf("SSE meeting.updated (created) not delivered")
-	}
-
-	// 4) SSE must not leak office-room events: a niuma's office message stays
+	// SSE must not leak office-room events: a niuma's office message stays
 	// hidden from the boss stream, while the same stream remains usable.
 	niumaRes, nerr := env.app.CreateNiuma(t.Context(), leaderID, shared.WorkerCreateInput{
 		Name: "Niuma A", Runtime: "dsh", Prompt: "work",

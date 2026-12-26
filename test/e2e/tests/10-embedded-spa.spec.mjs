@@ -31,7 +31,7 @@ test('T1 embedded SPA served by the hub binary: assets, deep routes and 4 nav en
   expect(css.headers()['content-type']).toContain('text/css');
 
   // SPA fallback for client-side routes; unknown API paths stay JSON 404.
-  for (const deepPath of ['/projects', '/leaders', '/meetings', '/settings/nodes']) {
+  for (const deepPath of ['/projects', '/rooms', '/settings/nodes']) {
     const deep = await request.get(`${hub.baseURL}${deepPath}`);
     expect(deep.status(), `${deepPath} SPA fallback`).toBe(200);
     const body = await deep.text();
@@ -46,14 +46,15 @@ test('T1 embedded SPA served by the hub binary: assets, deep routes and 4 nav en
   // four nav routes through the SPA.
   await openShell(page);
   expect(page.url().startsWith(hub.baseURL), 'browser must be on the hub origin, not Vite').toBe(true);
-  for (const id of ['leaders', 'meetings', 'projects', 'settings']) {
+  for (const id of ['leaders', 'projects', 'settings']) {
     await expect(page.getByTestId(`nav-${id}`)).toBeVisible();
   }
 
-  await go(page, '/leaders');
+  await go(page, '/rooms');
   await expect(page.getByTestId('leader-index')).toBeVisible({ timeout: 20_000 });
+  // Removed old address: shows the not-found page inside the shell.
   await go(page, '/meetings');
-  await expect(page.getByTestId('meetings-page')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('not-found-page')).toBeVisible({ timeout: 20_000 });
   await go(page, '/projects');
   await expect(page.getByTestId('projects-page')).toBeVisible({ timeout: 20_000 });
   await go(page, '/settings/nodes');
@@ -75,7 +76,7 @@ test('T1b boss login survives a new tab without re-entering the token', async ({
   const hub = hubState();
   await openShell(page);
   const second = await context.newPage();
-  await second.goto(`${hub.baseURL}/leaders`, { waitUntil: 'domcontentloaded' });
+  await second.goto(`${hub.baseURL}/rooms`, { waitUntil: 'domcontentloaded' });
   await expect(second.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
   await expect(second.getByTestId('access-gate')).toHaveCount(0);
   expect(second.url()).not.toMatch(/[?&]token=/);

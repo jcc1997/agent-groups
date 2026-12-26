@@ -17,45 +17,46 @@ func TestM7RealtimeOnlyAtSiteBacklogOnReturn(t *testing.T) {
 	leaderA, _ := e.createLeader("Leader A")
 	leaderB, leaderBRoom := e.createLeader("Leader B")
 
-	// Both leaders enter a meeting room; B then explicitly returns to its leader room.
-	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{Title: "Sync", ParticipantIDs: []string{leaderA, leaderB}})
-	if err != nil {
-		t.Fatalf("create meeting: %v", err)
+	// Both leaders enter a shared room; B then explicitly returns to its leader room.
+	sharedRoom := e.createSharedRoomKind(t, shared.RoomOffice, "Sync", leaderA, leaderB)
+	for _, lid := range []string{leaderA, leaderB} {
+		if _, err := e.app.RoomEnter(e.ctx, lid, sharedRoom); err != nil {
+			t.Fatalf("leader %s room_enter shared room: %v", lid, err)
+		}
 	}
-	meetingRoom := res["roomId"].(string)
 	if _, err := e.app.RoomEnter(e.ctx, leaderB, leaderBRoom); err != nil {
 		t.Fatalf("leader B room_enter leader room: %v", err)
 	}
-	// No meeting-room messages exist yet, so no backlog was queued on enter.
+	// No shared-room messages exist yet, so no backlog was queued on enter.
 	baseA := len(e.rt.sendsFor(leaderA))
 	baseB := len(e.rt.sendsFor(leaderB))
 
-	// Boss posts in the meeting room: A (sited there) gets it live; B (sited in
-	// its leader room) is not recalled by a meeting message and stays backlog.
-	msg := e.bossSend(meetingRoom, "meeting-only message")
+	// Boss posts in the shared room: A (sited there) gets it live; B (sited in
+	// its leader room) is not recalled by the message and stays backlog.
+	msg := e.bossSend(sharedRoom, "room-only message")
 	waitSendsA := e.waitSends(leaderA, baseA+1)
-	if len(waitSendsA) < baseA+1 || !strings.Contains(waitSendsA[len(waitSendsA)-1].text, "meeting-only message") {
-		t.Fatalf("leader A did not receive live meeting message: %+v", waitSendsA)
+	if len(waitSendsA) < baseA+1 || !strings.Contains(waitSendsA[len(waitSendsA)-1].text, "room-only message") {
+		t.Fatalf("leader A did not receive live room message: %+v", waitSendsA)
 	}
 	time.Sleep(90 * time.Millisecond) // > delivery window
 	if got := len(e.rt.sendsFor(leaderB)); got != baseB {
 		t.Fatalf("leader B received %d live sends while sited elsewhere, want %d", got, baseB)
 	}
-	cursor, _ := e.store.CursorGet(e.ctx, leaderB, rooms.RoomScope(meetingRoom))
+	cursor, _ := e.store.CursorGet(e.ctx, leaderB, rooms.RoomScope(sharedRoom))
 	if cursor >= msg.Seq {
-		t.Fatalf("leader B cursor in meeting room advanced to %d while not sited there", cursor)
+		t.Fatalf("leader B cursor in shared room advanced to %d while not sited there", cursor)
 	}
 
 	// Explicit room_enter re-queues the backlog (seq > cursor) and delivers it.
 	before := e.app.Bus().LastID()
-	if _, err := e.app.RoomEnter(e.ctx, leaderB, meetingRoom); err != nil {
-		t.Fatalf("leader B re-enter meeting room: %v", err)
+	if _, err := e.app.RoomEnter(e.ctx, leaderB, sharedRoom); err != nil {
+		t.Fatalf("leader B re-enter shared room: %v", err)
 	}
 	sends := e.waitSends(leaderB, baseB+1)
-	if len(sends) < baseB+1 || !strings.Contains(sends[len(sends)-1].text, "meeting-only message") {
+	if len(sends) < baseB+1 || !strings.Contains(sends[len(sends)-1].text, "room-only message") {
 		t.Fatalf("leader B backlog not delivered:\n%+v", sends)
 	}
-	e.waitCaughtUp(leaderB, meetingRoom)
+	e.waitCaughtUp(leaderB, sharedRoom)
 	// site.changed emitted for the room_enter.
 	if evs := e.eventTypesSince(before); len(evs["site.changed"]) == 0 {
 		t.Fatalf("room_enter did not publish site.changed")
@@ -111,32 +112,33 @@ func TestM7FlushSiteGateRechecksBeforeSend(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, _ := e.createLeader("Leader A")
 	leaderB, leaderBRoom := e.createLeader("Leader B")
-	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{Title: "Gate", ParticipantIDs: []string{leaderA, leaderB}})
-	if err != nil {
-		t.Fatalf("create meeting: %v", err)
+	sharedRoom := e.createSharedRoomKind(t, shared.RoomOffice, "Gate", leaderA, leaderB)
+	for _, lid := range []string{leaderA, leaderB} {
+		if _, err := e.app.RoomEnter(e.ctx, lid, sharedRoom); err != nil {
+			t.Fatalf("leader %s room_enter shared room: %v", lid, err)
+		}
 	}
-	meetingRoom := res["roomId"].(string)
-	// B leaves the meeting before the message is sent.
+	// B leaves the shared room before the message is sent.
 	if _, err := e.app.RoomEnter(e.ctx, leaderB, leaderBRoom); err != nil {
 		t.Fatalf("leader B leave: %v", err)
 	}
-	msg := e.bossSend(meetingRoom, "stale batch message")
+	msg := e.bossSend(sharedRoom, "stale batch message")
 	e.waitSends(leaderA, 2)
 	baseB := len(e.rt.sendsFor(leaderB))
 
-	// Force a stale batch (queued as if site were still the meeting room) through
+	// Force a stale batch (queued as if site were still the shared room) through
 	// the flush gate: it must be dropped without Send/cursor advance.
-	e.app.deliverChunk(e.ctx, &deliveryBatch{agentID: leaderB, roomID: meetingRoom, messages: []shared.Message{msg}})
+	e.app.deliverChunk(e.ctx, &deliveryBatch{agentID: leaderB, roomID: sharedRoom, messages: []shared.Message{msg}})
 	if got := len(e.rt.sendsFor(leaderB)); got != baseB {
 		t.Fatalf("stale batch was sent despite site mismatch: %+v", e.rt.sendsFor(leaderB))
 	}
-	if cursor, _ := e.store.CursorGet(e.ctx, leaderB, rooms.RoomScope(meetingRoom)); cursor >= msg.Seq {
+	if cursor, _ := e.store.CursorGet(e.ctx, leaderB, rooms.RoomScope(sharedRoom)); cursor >= msg.Seq {
 		t.Fatalf("stale flush advanced cursor to %d", cursor)
 	}
-	// No applied delivery row for B pointing at the meeting room.
+	// No applied delivery row for B pointing at the shared room.
 	rows, _ := e.store.ListDeliveriesByStatus(e.ctx, "applied", 100)
 	for _, row := range rows {
-		if row.AgentID == leaderB && row.RoomID == meetingRoom {
+		if row.AgentID == leaderB && row.RoomID == sharedRoom {
 			t.Fatalf("stale batch recorded as applied delivery: %+v", row)
 		}
 	}

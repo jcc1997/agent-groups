@@ -4,9 +4,7 @@ import { parseChatImages } from '../lib/chatImages'
 import { parseReference } from '../lib/referenceCards'
 import type {
   DecisionState,
-  MeetingInfo,
   Message,
-  MessageCardPayload,
   MessageContent,
   MessageContentObject,
   RequestActor,
@@ -24,8 +22,6 @@ export const BOSS_AUTHOR = 'boss'
 
 function normalizeRoomKind(raw: string): RoomKind {
   const kind = raw.toLowerCase()
-  if (kind === 'acceptance' || kind.includes('accept')) return 'acceptance'
-  if (kind === 'meeting' || kind.includes('meet')) return 'meeting'
   if (kind === 'boss' || kind === 'dm') return 'boss'
   // Stage 4 v7 renamed direct→leader and work→office; tolerate both.
   if (kind.includes('direct') || kind === 'leader') return 'leader'
@@ -112,22 +108,6 @@ function normalizeRoomLatestMessage(raw: unknown): RoomLatestMessage | undefined
   }
 }
 
-function normalizeMeeting(raw: unknown): MeetingInfo | undefined {
-  const record = asRecord(raw)
-  const id = pickString(record, 'id', 'meetingId', 'meeting_id')
-  if (!id) return undefined
-  return {
-    id,
-    roomId: pickString(record, 'roomId', 'room_id') ?? '',
-    leaderId: pickString(record, 'leaderId', 'leader_id'),
-    issueId: pickString(record, 'issueId', 'issue_id'),
-    title: pickString(record, 'title', 'name') ?? '',
-    status: (pickString(record, 'status', 'state') ?? 'open').toLowerCase(),
-    createdAt: pickString(record, 'createdAt', 'created_at'),
-    closedAt: pickString(record, 'closedAt', 'closed_at'),
-  }
-}
-
 export function normalizeRoom(payload: unknown): Room {
   const record = asRecord(payload)
   const kind = normalizeRoomKind(pickString(record, 'kind', 'type', 'roomKind', 'room_kind') ?? 'direct')
@@ -143,7 +123,6 @@ export function normalizeRoom(payload: unknown): Room {
     unreadCount: pickNumber(record, 'unreadCount', 'unread_count') ?? undefined,
     members: normalizeMembers(record),
     latestMessage: normalizeRoomLatestMessage(pick(record, 'latestMessage', 'latest_message')) ?? null,
-    meeting: normalizeMeeting(pick(record, 'meeting')),
     issueId: pickString(record, 'issueId', 'issue_id'),
     bossRoomId: pickString(record, 'bossRoomId', 'boss_room_id'),
   }
@@ -186,45 +165,6 @@ function normalizeAuthor(record: Record<string, unknown>): NormalizedAuthor {
           ? 'cos'
           : author
   return { author: resolved, authorName, authorKind: effectiveKind || undefined }
-}
-
-/** Normalize the read-only card projection; returns undefined when absent. */
-export function normalizeCardPayload(payload: unknown): MessageCardPayload | undefined {
-  let record: Record<string, unknown>
-  if (typeof payload === 'string') {
-    try {
-      record = asRecord(JSON.parse(payload))
-    } catch {
-      return undefined
-    }
-  } else {
-    record = asRecord(payload)
-  }
-  const kind = (pickString(record, 'kind', 'type', 'cardKind', 'card_kind') ?? '').toLowerCase()
-  if (!kind) return undefined
-  const participants = listOf(record, 'participantIds', 'participant_ids', 'participants')
-    .map((item) => {
-      if (typeof item === 'string') return item
-      const row = asRecord(item)
-      return pickString(row, 'agentId', 'agent_id', 'id')
-    })
-    .filter((item): item is string => Boolean(item))
-  return {
-    ...record,
-    kind,
-    id: pickString(record, 'id', 'messageId', 'message_id', 'cardId') ?? '',
-    status: pickString(record, 'status', 'state') ?? undefined,
-    title: pickString(record, 'title', 'action', 'name') ?? undefined,
-    text: pickString(record, 'text', 'body') ?? undefined,
-    why: pickString(record, 'why', 'summary', 'reason') ?? undefined,
-    risk: pickString(record, 'risk', 'impact') ?? undefined,
-    summary: pickString(record, 'summary', 'why') ?? undefined,
-    agenda: pickString(record, 'agenda') ?? undefined,
-    meetingId: pickString(record, 'meetingId', 'meeting_id') ?? undefined,
-    projectId: pickString(record, 'projectId', 'project_id') ?? undefined,
-    issueId: pickString(record, 'issueId', 'issue_id') ?? undefined,
-    ...(participants.length ? { participantIds: participants } : {}),
-  }
 }
 
 function normalizeMentions(value: unknown): string[] {
@@ -390,7 +330,6 @@ export function normalizeMessage(payload: unknown): Message {
     ...(bossAuthored !== undefined ? { bossAuthored } : {}),
     ...(viewId ? { viewId } : {}),
     ...(viewUrl ? { viewUrl } : {}),
-    card: normalizeCardPayload(pick(record, 'card')),
     mentions: normalizeMentions(pick(record, 'mentions')),
     ts: pickString(record, 'ts', 'createdAt', 'created_at', 'time', 'at', 'sentAt', 'sent_at'),
     threadRootId: pickString(record, 'threadRootId', 'thread_root_id', 'rootId', 'root_id'),
@@ -431,7 +370,7 @@ export async function getRoom(id: string): Promise<Room> {
   const nested = asRecord(pick(record, 'room'))
   const base = normalizeRoom(Object.keys(nested).length ? nested : data)
   const members = listOf(record, 'members')
-  // For leader/acceptance rooms the owner is the member with role=leader.
+  // For leader rooms the owner is the member with role=leader.
   // Boss has no agentId and cos is also a member, so never "first agentId".
   const leaderMember = members
     .map((member) => asRecord(member))
@@ -552,27 +491,6 @@ export function sendRequestDecision(
   return sendMessage(roomId, {
     kind: 'text',
     content,
-    clientRequestId: input.clientRequestId,
-  })
-}
-
-export interface DecisionInput {
-  refMessageId: string
-  decision: 'approved' | 'rejected'
-  note?: string
-  clientRequestId?: string
-}
-
-export function sendDecision(roomId: string, input: DecisionInput): Promise<Message | undefined> {
-  const data = omitEmpty({
-    refMessageId: input.refMessageId,
-    decision: input.decision,
-    note: input.note,
-  })
-  return sendMessage(roomId, {
-    kind: 'decision',
-    content: input.note ? [input.note] : undefined,
-    data,
     clientRequestId: input.clientRequestId,
   })
 }

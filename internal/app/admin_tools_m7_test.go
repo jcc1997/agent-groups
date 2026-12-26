@@ -12,6 +12,25 @@ import (
 	"agent-groups/internal/platform/token"
 )
 
+// testAudit reads the newest audit_log row for action from the test DB
+// (delegated_by is derived server-side from the actor's role).
+func testAudit(t *testing.T, e *m7Env, action string) (actor, delegatedBy, detail string) {
+	t.Helper()
+	db, err := sqlite.Open(filepath.Join(e.dir, "hub.db"))
+	if err != nil {
+		t.Fatalf("open test db for audit: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	err = db.QueryRow(
+		`SELECT actor_id, COALESCE(delegated_by, ''), COALESCE(detail, '') FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1`,
+		action,
+	).Scan(&actor, &delegatedBy, &detail)
+	if err != nil {
+		t.Fatalf("read audit %q: %v", action, err)
+	}
+	return actor, delegatedBy, detail
+}
+
 // ----- helpers for the B3 admin-tools tests -----
 
 // adminToolCall executes one tool as actor and transparently reads the spilled
@@ -317,7 +336,7 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 		t.Fatalf("new leader room members = %+v, want cos included", members)
 	}
 	// Audit: actor=cos, delegated_by=boss, target=new agent.
-	actor, delegated, detailJSON := meetingTestAudit(t, e, "agent.create")
+	actor, delegated, detailJSON := testAudit(t, e, "agent.create")
 	if actor != secID || delegated != shared.BossMemberID || !strings.Contains(detailJSON, `"leader"`) {
 		t.Fatalf("agent.create audit actor=%q delegated=%q detail=%s", actor, delegated, detailJSON)
 	}
@@ -343,7 +362,7 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 	if got := adminConfigAuditChangedBy(t, e, newID); got != secID {
 		t.Fatalf("config audit changedBy = %q, want cos %q", got, secID)
 	}
-	actor, delegated, detailJSON = meetingTestAudit(t, e, "agent.update")
+	actor, delegated, detailJSON = testAudit(t, e, "agent.update")
 	if actor != secID || delegated != shared.BossMemberID || !strings.Contains(detailJSON, "name") || !strings.Contains(detailJSON, "prompt") {
 		t.Fatalf("agent.update audit actor=%q delegated=%q detail=%s", actor, delegated, detailJSON)
 	}
@@ -379,7 +398,7 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 	if adminStr(started, "status") != shared.AgentIdle || adminAgent(t, e, newID).Status != shared.AgentIdle {
 		t.Fatalf("agent_start status = %v, want idle", started)
 	}
-	actor, delegated, _ = meetingTestAudit(t, e, "agent.start")
+	actor, delegated, _ = testAudit(t, e, "agent.start")
 	if actor != secID || delegated != shared.BossMemberID {
 		t.Fatalf("agent.start audit actor=%q delegated=%q, want cos/boss", actor, delegated)
 	}
@@ -393,7 +412,7 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 	if adminStr(stopped, "status") != shared.AgentStopped || adminAgent(t, e, newID).Status != shared.AgentStopped {
 		t.Fatalf("agent_stop status = %v, want stopped", stopped)
 	}
-	actor, delegated, _ = meetingTestAudit(t, e, "agent.stop")
+	actor, delegated, _ = testAudit(t, e, "agent.stop")
 	if actor != secID || delegated != shared.BossMemberID {
 		t.Fatalf("agent.stop audit actor=%q delegated=%q, want cos/boss", actor, delegated)
 	}
@@ -419,7 +438,7 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 	if _, revoked, found, err := e.store.LookupTokenAny(e.ctx, token.Hash(newToken)); err != nil || !found || !revoked {
 		t.Fatalf("deleted agent token: revoked=%v found=%v err=%v", revoked, found, err)
 	}
-	actor, delegated, _ = meetingTestAudit(t, e, "agent.delete")
+	actor, delegated, _ = testAudit(t, e, "agent.delete")
 	if actor != secID || delegated != shared.BossMemberID {
 		t.Fatalf("agent.delete audit actor=%q delegated=%q, want cos/boss", actor, delegated)
 	}
@@ -463,11 +482,11 @@ func TestAdminToolsAgentCreateUpdateLifecycle(t *testing.T) {
 	if terr != nil || !found || revoked || info.AgentID != nID {
 		t.Fatalf("niuma token lookup = %+v revoked=%v found=%v err=%v", info, revoked, found, terr)
 	}
-	actor, delegated, detailJSON = meetingTestAudit(t, e, "worker.spawn")
+	actor, delegated, detailJSON = testAudit(t, e, "worker.spawn")
 	if actor != secID || delegated != shared.BossMemberID || !strings.Contains(detailJSON, leaderA) {
 		t.Fatalf("worker.spawn audit actor=%q delegated=%q detail=%s", actor, delegated, detailJSON)
 	}
-	actor, delegated, detailJSON = meetingTestAudit(t, e, "agent.create")
+	actor, delegated, detailJSON = testAudit(t, e, "agent.create")
 	if actor != secID || delegated != shared.BossMemberID || !strings.Contains(detailJSON, `"niuma"`) {
 		t.Fatalf("niuma agent.create audit actor=%q delegated=%q detail=%s", actor, delegated, detailJSON)
 	}
@@ -565,7 +584,7 @@ func TestAdminToolsSettings(t *testing.T) {
 	if err != nil || cfg.Prompts.RoleCoS != "你是 CoS，按 BLUF 汇报。" {
 		t.Fatalf("persisted roleCoS = %q err=%v", cfg.Prompts.RoleCoS, err)
 	}
-	actor, delegated, detailJSON := meetingTestAudit(t, e, "settings.update")
+	actor, delegated, detailJSON := testAudit(t, e, "settings.update")
 	if actor != secID || delegated != shared.BossMemberID || !strings.Contains(detailJSON, "roleCoS") {
 		t.Fatalf("settings.update audit actor=%q delegated=%q detail=%s", actor, delegated, detailJSON)
 	}

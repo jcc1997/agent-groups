@@ -81,7 +81,6 @@ type Queries interface {
 	CountMessagesAfter(ctx context.Context, roomID string, afterSeq int64) (int, error)
 	MessagesByIDs(ctx context.Context, ids []string) ([]shared.Message, error)
 	GetMessage(ctx context.Context, id string) (shared.Message, bool, error)
-	DecisionForRef(ctx context.Context, refID string) (shared.Message, bool, error)
 	// PRD 4.4 request decision records: one row per request message; the PK is
 	// the atomic "only decided once" constraint.
 	InsertRequestDecision(ctx context.Context, d shared.RequestDecisionRecord) error
@@ -98,10 +97,7 @@ type Queries interface {
 	DeleteSite(ctx context.Context, agentID string) error
 	ListSites(ctx context.Context) ([]shared.Site, error)
 
-	// ----- cards (derived) / notices / deliveries -----
-	// AuthorMessagesByKinds returns card-kind messages authored by agentID
-	// (newest first) for pending_cards derivation.
-	AuthorMessagesByKinds(ctx context.Context, authorID string, kinds []string, limit int) ([]shared.Message, error)
+	// ----- notices / deliveries -----
 	InsertNotice(ctx context.Context, n shared.Notice) error
 	ListNotices(ctx context.Context, agentID, status string, limit int) ([]shared.Notice, error)
 	PendingNotices(ctx context.Context, agentID string) ([]shared.Notice, error)
@@ -160,24 +156,7 @@ type Queries interface {
 	UpdateTask(ctx context.Context, t shared.Task) error
 	InsertTaskNote(ctx context.Context, note shared.TaskNote) error
 
-	// ----- acceptance / audit -----
-	InsertAcceptance(ctx context.Context, a shared.Acceptance) error
-	GetAcceptance(ctx context.Context, id string) (shared.Acceptance, bool, error)
-	GetAcceptanceByRoom(ctx context.Context, roomID string) (shared.Acceptance, bool, error)
-	ListAcceptances(ctx context.Context) ([]shared.Acceptance, error)
-	ListAcceptancesByIssue(ctx context.Context, issueID string) ([]shared.Acceptance, error)
-	SetAcceptanceStatus(ctx context.Context, id, status, resolvedAt string) error
-	// UpdateAcceptanceSubmission rewrites the mutable submission fields of an
-	// acceptance card reused for a new round (n:1 links, round, summary,
-	// branch, evidence) and reopens it (submitted, resolved_at cleared).
-	UpdateAcceptanceSubmission(ctx context.Context, a shared.Acceptance) error
-	// UpdateMessageContent rewrites one message's content/data in place (the
-	// updatable acceptance card: decision note and re-submitted evidence).
-	UpdateMessageContent(ctx context.Context, id string, content shared.Content, data json.RawMessage) error
-	// ListAcceptanceAudits returns audit rows targeting one acceptance card
-	// (acceptance.submit / decision / acceptance.withdraw /
-	// acceptance.supersede), newest first.
-	ListAcceptanceAudits(ctx context.Context, acceptanceID string, limit int) ([]shared.AcceptanceAudit, error)
+	// ----- audit -----
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
 	InsertAuditEntry(ctx context.Context, e shared.AuditEntry) error
 	// ListAuditEntriesByTargets returns audit_log rows targeting any of the
@@ -225,15 +204,6 @@ type Queries interface {
 	KBIndexUpsert(ctx context.Context, projectID, path, text string) error
 	KBIndexDelete(ctx context.Context, projectID, path string) error
 	KBSearch(ctx context.Context, projectID, query string, limit int) ([]shared.KBSearchHit, error)
-	// ----- meetings (M5) -----
-	CreateMeeting(ctx context.Context, m shared.Meeting) error
-	GetMeeting(ctx context.Context, id string) (shared.Meeting, bool, error)
-	GetMeetingByRoom(ctx context.Context, roomID string) (shared.Meeting, bool, error)
-	ListMeetings(ctx context.Context, statuses []string, projectID string) ([]shared.Meeting, error)
-	UpdateMeeting(ctx context.Context, m shared.Meeting) error
-	ListMeetingParticipants(ctx context.Context, meetingID string) ([]shared.MeetingParticipant, error)
-	AddMeetingParticipants(ctx context.Context, meetingID string, participants []shared.MeetingParticipant) error
-	SetMeetingParticipantPreSite(ctx context.Context, meetingID, memberID, preSiteID string) error
 
 	// SchemaVersion returns PRAGMA user_version (D3 /api/v1/meta).
 	SchemaVersion(ctx context.Context) (int, error)

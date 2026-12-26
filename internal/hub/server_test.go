@@ -325,7 +325,7 @@ func TestMCPWhoAmIAndRoomSayAndNoReply(t *testing.T) {
 	for _, tool := range tools {
 		names[tool.(map[string]any)["name"].(string)] = true
 	}
-	for _, want := range []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "acceptance_submit"} {
+	for _, want := range []string{"whoami", "room_read", "room_say", "no_reply", "notice_list"} {
 		if !names[want] {
 			t.Fatalf("tool %q missing from %v", want, names)
 		}
@@ -384,237 +384,6 @@ func TestMCPWhoAmIAndRoomSayAndNoReply(t *testing.T) {
 	}
 }
 
-func TestApprovalCardAndBossDecision(t *testing.T) {
-	env := newTestEnv(t)
-	agentID, mcpToken, roomID := env.createLeader("周", "dsh", "")
-	if status, body := env.do(http.MethodPost, "/api/v1/agents/"+agentID+"/start", env.boss, nil); status != http.StatusOK {
-		t.Fatalf("start: %d %v", status, body)
-	}
-
-	data, errPayload := env.toolData(mcpToken, "room_say", map[string]any{
-		"roomId": roomID,
-		"messages": []map[string]any{{
-			"kind":    "approval_request",
-			"content": []any{"想改工作区外的部署配置"},
-			"data":    map[string]any{"action": "修改工作区外文件", "summary": "改部署配置", "risk": "影响线上"},
-		}},
-	})
-	if errPayload != nil {
-		t.Fatalf("room_say approval error: %v", errPayload)
-	}
-	card := data.(map[string]any)["messages"].([]any)[0].(map[string]any)
-	cardID := card["id"].(string)
-	cardProj, ok := card["card"].(map[string]any)
-	if !ok || cardProj["kind"] != shared.CardApproval || cardProj["id"] != cardID || cardProj["status"] != shared.CardPending {
-		t.Fatalf("room_say card projection = %v", card["card"])
-	}
-
-	// CR-004: GET /api/v1/todos is gone (no todo table / route / SSE events).
-	if status, _ := env.do(http.MethodGet, "/api/v1/todos", env.boss, nil); status != http.StatusNotFound {
-		t.Fatalf("GET /api/v1/todos status = %d, want 404 (removed)", status)
-	}
-	// The approval card is readable from the room timeline with derived state.
-	status, pageBody := env.do(http.MethodGet, "/api/v1/rooms/"+roomID+"/messages?afterSeq=0", env.boss, nil)
-	if status != http.StatusOK {
-		t.Fatalf("messages status = %d body=%v", status, pageBody)
-	}
-	msgs := pageBody["data"].(map[string]any)["messages"].([]any)
-	if len(msgs) != 1 || msgs[0].(map[string]any)["card"] == nil {
-		t.Fatalf("approval card message = %v", msgs)
-	}
-	if p := msgs[0].(map[string]any)["card"].(map[string]any); p["status"] != shared.CardPending || p["kind"] != shared.CardApproval || p["id"] != cardID {
-		t.Fatalf("approval card projection = %v", p)
-	}
-
-	// Duplicate decision target validation errors.
-	status, _ = env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
-		"kind": "decision", "data": map[string]any{"refMessageId": "msg_missing", "decision": "approved"},
-	})
-	if status != http.StatusNotFound {
-		t.Fatalf("decision on missing card status = %d, want 404", status)
-	}
-
-	status, decBody := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
-		"kind": "decision",
-		"data": map[string]any{"refMessageId": cardID, "decision": "approved", "note": "可以"},
-	})
-	if status != http.StatusOK {
-		t.Fatalf("decision status = %d body=%v", status, decBody)
-	}
-	decision := decBody["data"].(map[string]any)["message"].(map[string]any)
-	if decision["kind"] != shared.MessageDecision || decision["reference"] != cardID {
-		t.Fatalf("decision message = %v", decision)
-	}
-
-	// Derived card state flips to approved on the message read path.
-	_, pageBody = env.do(http.MethodGet, "/api/v1/rooms/"+roomID+"/messages?afterSeq=0", env.boss, nil)
-	for _, raw := range pageBody["data"].(map[string]any)["messages"].([]any) {
-		m := raw.(map[string]any)
-		if m["id"] == cardID {
-			p := m["card"].(map[string]any)
-			if p["status"] != shared.CardApproved {
-				t.Fatalf("card after decision = %v, want approved", p)
-			}
-		}
-	}
-
-	// Duplicate decision is a conflict.
-	status, _ = env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
-		"kind": "decision",
-		"data": map[string]any{"refMessageId": cardID, "decision": "rejected"},
-	})
-	if status != http.StatusConflict {
-		t.Fatalf("duplicate decision status = %d, want 409", status)
-	}
-
-	// Decision is delivered to the agent as a normal room envelope, followed by
-	// the unified notice push containing the resolution as a system line.
-	sends := env.waitSends(agentID, 2)
-	seenDecision := false
-	seenNotice := false
-	for _, s := range sends {
-		if strings.Contains(s.text, "[decision]") {
-			seenDecision = true
-		}
-		if strings.Contains(s.text, "system - 1") && strings.Contains(s.text, "- approval.resolved") {
-			seenNotice = true
-			if strings.Contains(s.text, "pending_notices") {
-				t.Fatalf("notice push used legacy pending_notices: %+v", s)
-			}
-		}
-	}
-	if !seenDecision || !seenNotice {
-		t.Fatalf("leader sends = %+v, want decision + unified notice", sends)
-	}
-
-	// The push already marked the system notice delivered; pulling returns the
-	// unified {rooms, system} shape with no pending system line left.
-	notices, errPayload := env.toolData(mcpToken, "notice_list", map[string]any{})
-	if errPayload != nil {
-		t.Fatalf("notice_list error: %v", errPayload)
-	}
-	noticeShape := notices.(map[string]any)
-	if _, ok := noticeShape["rooms"].([]any); !ok {
-		t.Fatalf("notice_list rooms = %#v", noticeShape["rooms"])
-	}
-	if got := noticeShape["system"].([]any); len(got) != 0 {
-		t.Fatalf("notice_list system = %v, want empty after push delivered it", got)
-	}
-}
-
-func TestAcceptanceFlowClosesIssueAndRoom(t *testing.T) {
-	env := newTestEnv(t)
-	agentID, mcpToken, _ := env.createLeader("周", "dsh", "")
-	if status, body := env.do(http.MethodPost, "/api/v1/agents/"+agentID+"/start", env.boss, nil); status != http.StatusOK {
-		t.Fatalf("start: %d %v", status, body)
-	}
-
-	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "demo"})
-	if errPayload != nil {
-		t.Fatalf("project_create error: %v", errPayload)
-	}
-	projectID := projData.(map[string]any)["id"].(string)
-
-	reqData, errPayload := env.issueCreateLegacy(mcpToken, map[string]any{
-		"projectId": projectID, "title": "登录改造", "acceptance": "可以登录",
-	})
-	if errPayload != nil {
-		t.Fatalf("issue_create error: %v", errPayload)
-	}
-	issueID := reqData.(map[string]any)["id"].(string)
-
-	taskData, errPayload := env.toolData(mcpToken, "task_create", map[string]any{
-		"issueId": issueID, "title": "实现登录", "branch": "feat/login",
-	})
-	if errPayload != nil {
-		t.Fatalf("task_create error: %v", errPayload)
-	}
-	taskID := taskData.(map[string]any)["id"].(string)
-	updated, errPayload := env.toolData(mcpToken, "task_update", map[string]any{
-		"taskId": taskID, "status": "done", "branch": "feat/login",
-	})
-	if errPayload != nil || updated.(map[string]any)["status"] != shared.TaskDone {
-		t.Fatalf("task_update = %v err=%v", updated, errPayload)
-	}
-
-	accData, errPayload := env.toolData(mcpToken, "acceptance_submit", map[string]any{
-		"issueId":     issueID,
-		"branch":      "feat/login",
-		"summary":     "完成登录改造",
-		"howVerified": "go test ./...",
-		"evidence":    []string{"commit:abc123"},
-	})
-	if errPayload != nil {
-		t.Fatalf("acceptance_submit error: %v", errPayload)
-	}
-	acc := accData.(map[string]any)
-	acceptanceRoomID := acc["roomId"].(string)
-	acceptanceCardID := acc["messageId"].(string)
-	if acceptanceRoomID == "" || acceptanceCardID == "" {
-		t.Fatalf("acceptance = %v", acc)
-	}
-
-	// CR-004: the acceptance card is a message with a derived pending projection;
-	// there is no todo surface (GET /api/v1/todos is 404).
-	if status, _ := env.do(http.MethodGet, "/api/v1/todos", env.boss, nil); status != http.StatusNotFound {
-		t.Fatalf("GET /api/v1/todos status = %d, want 404", status)
-	}
-	status, msgBody := env.do(http.MethodGet, "/api/v1/rooms/"+acceptanceRoomID+"/messages?afterSeq=0", env.boss, nil)
-	if status != http.StatusOK {
-		t.Fatalf("acceptance messages = %d %v", status, msgBody)
-	}
-	accMsgs := msgBody["data"].(map[string]any)["messages"].([]any)
-	if len(accMsgs) != 1 || accMsgs[0].(map[string]any)["card"] == nil {
-		t.Fatalf("acceptance card message = %v", accMsgs)
-	}
-	accCard := accMsgs[0].(map[string]any)["card"].(map[string]any)
-	if accCard["kind"] != shared.CardAcceptance || accCard["status"] != shared.CardPending || accCard["id"] != acceptanceCardID {
-		t.Fatalf("acceptance card projection = %v", accCard)
-	}
-
-	status, decBody := env.do(http.MethodPost, "/api/v1/rooms/"+acceptanceRoomID+"/messages", env.boss, map[string]any{
-		"kind": "decision",
-		"data": map[string]any{"refMessageId": acceptanceCardID, "decision": "approved", "note": "通过"},
-	})
-	if status != http.StatusOK {
-		t.Fatalf("acceptance decision status = %d body=%v", status, decBody)
-	}
-
-	// Leader room stays open, issue accepted, card derived status approved.
-	_, roomBody := env.do(http.MethodGet, "/api/v1/rooms/"+acceptanceRoomID, env.boss, nil)
-	if roomStatus := roomBody["data"].(map[string]any)["room"].(map[string]any)["status"]; roomStatus != shared.RoomOpen {
-		t.Fatalf("leader room status = %v, want open", roomStatus)
-	}
-	reqRead, errPayload := env.toolDataFull(mcpToken, "issue_read", map[string]any{"issueId": issueID})
-	if errPayload != nil {
-		t.Fatalf("issue_read error: %v", errPayload)
-	}
-	reqObj := reqRead.(map[string]any)["issue"].(map[string]any)
-	if reqObj["status"] != shared.IssueAccepted {
-		t.Fatalf("issue status = %v", reqObj["status"])
-	}
-	_, msgBody = env.do(http.MethodGet, "/api/v1/rooms/"+acceptanceRoomID+"/messages?afterSeq=0", env.boss, nil)
-	for _, raw := range msgBody["data"].(map[string]any)["messages"].([]any) {
-		m := raw.(map[string]any)
-		if m["id"] == acceptanceCardID {
-			if st := m["card"].(map[string]any)["status"]; st != shared.CardApproved {
-				t.Fatalf("acceptance card after approve = %v, want approved", st)
-			}
-		}
-	}
-
-	// Knowledge memory file written under projects/<id>/knowledge/acceptance/.
-	knowledgeDir := filepath.Join(env.dir, "projects", projectID, "knowledge", "acceptance")
-	entries, err := os.ReadDir(knowledgeDir)
-	if err != nil || len(entries) == 0 {
-		t.Fatalf("knowledge memory not written: dir=%s err=%v", knowledgeDir, err)
-	}
-	raw, err := os.ReadFile(filepath.Join(knowledgeDir, entries[0].Name()))
-	if err != nil || !strings.Contains(string(raw), "登录改造") {
-		t.Fatalf("knowledge content = %q err=%v", string(raw), err)
-	}
-}
-
 func TestRoomClosedRejectsMessages(t *testing.T) {
 	env := newTestEnv(t)
 	agentID, mcpToken, directRoomID := env.createLeader("周", "dsh", "")
@@ -624,19 +393,16 @@ func TestRoomClosedRejectsMessages(t *testing.T) {
 		t.Fatalf("close direct room status = %d, want 400", status)
 	}
 
-	// Meeting/acceptance rooms can be closed.
+	// A room row that is already closed still rejects new messages/tools.
 	now := time.Now().UTC().Format(time.RFC3339)
-	roomID := "room_meeting_test"
-	meeting := shared.Room{ID: roomID, Kind: shared.RoomMeeting, Title: "会议", Status: shared.RoomOpen, CreatedAt: now}
+	roomID := "room_closed_test"
+	closedRoom := shared.Room{ID: roomID, Kind: shared.RoomLeader, Title: "closed", Status: shared.RoomClosed, CreatedAt: now}
 	members := []shared.RoomMember{
-		{ID: "mbr_boss_1", RoomID: roomID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
-		{ID: "mbr_leader_1", RoomID: roomID, AgentID: agentID, Role: shared.RoleLeader, DisplayName: "周", JoinedAt: now},
+		{ID: "mbr_boss_closed", RoomID: roomID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
+		{ID: "mbr_leader_closed", RoomID: roomID, AgentID: agentID, Role: shared.RoleLeader, DisplayName: "周", JoinedAt: now},
 	}
-	if err := env.store.CreateRoom(context.Background(), meeting, members); err != nil {
-		t.Fatalf("create meeting room: %v", err)
-	}
-	if status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/close", env.boss, nil); status != http.StatusOK {
-		t.Fatalf("close status = %d body=%v", status, body)
+	if err := env.store.CreateRoom(context.Background(), closedRoom, members); err != nil {
+		t.Fatalf("create closed room: %v", err)
 	}
 	status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{"kind": "text", "content": []any{"hi"}})
 	if status != http.StatusConflict {
@@ -688,7 +454,7 @@ func TestMetaIncludesFakeRuntimeInE2EMode(t *testing.T) {
 
 func TestM4BossReadAPIsSettingsAndTokenRotate(t *testing.T) {
 	env := newTestEnv(t)
-	agentID, mcpToken, _ := env.createLeader("周", "dsh", "")
+	_, mcpToken, _ := env.createLeader("周", "dsh", "")
 
 	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "demo"})
 	if errPayload != nil {
@@ -788,50 +554,6 @@ func TestM4BossReadAPIsSettingsAndTokenRotate(t *testing.T) {
 	}
 	if status, _ := env.do(http.MethodPatch, "/api/v1/settings", env.boss, map[string]any{"server": map[string]any{"port": 0}}); status != http.StatusBadRequest {
 		t.Fatalf("invalid settings status = %d, want 400", status)
-	}
-
-	// CR-004: no /todos endpoint; approval cards live in the leader room as
-	// messages with a derived card projection (pending -> approved).
-	status, body = env.do(http.MethodGet, "/api/v1/todos?status=all", env.boss, nil)
-	if status != http.StatusNotFound {
-		t.Fatalf("GET /api/v1/todos = %d %v, want 404 (removed)", status, body)
-	}
-	if _, toolErr := env.toolData(mcpToken, "room_say", map[string]any{
-		"roomId": "",
-		"messages": []map[string]any{
-			{"kind": "approval_request", "content": []any{"审批"}, "data": map[string]any{"action": "a"}},
-		},
-	}); toolErr != nil {
-		t.Fatalf("approval card: %v", toolErr)
-	}
-	// The card lives in the leader's leader room.
-	_, roomsBody := env.do(http.MethodGet, "/api/v1/rooms?agentId="+agentID, env.boss, nil)
-	roomID := roomsBody["data"].(map[string]any)["rooms"].([]any)[0].(map[string]any)["room"].(map[string]any)["id"].(string)
-	_, msgsBody := env.do(http.MethodGet, "/api/v1/rooms/"+roomID+"/messages?afterSeq=0", env.boss, nil)
-	firstMsg := msgsBody["data"].(map[string]any)["messages"].([]any)[0].(map[string]any)
-	cardID := firstMsg["id"].(string)
-	if p := firstMsg["card"].(map[string]any); p["status"] != shared.CardPending {
-		t.Fatalf("approval card projection = %v", p)
-	}
-	if status, decBody := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/messages", env.boss, map[string]any{
-		"kind": "decision", "data": map[string]any{"refMessageId": cardID, "decision": "approved"},
-	}); status != http.StatusOK {
-		t.Fatalf("decision = %d %v", status, decBody)
-	}
-	_, msgsBody = env.do(http.MethodGet, "/api/v1/rooms/"+roomID+"/messages?afterSeq=0", env.boss, nil)
-	approved := false
-	for _, raw := range msgsBody["data"].(map[string]any)["messages"].([]any) {
-		m := raw.(map[string]any)
-		if m["id"] == cardID {
-			p := m["card"].(map[string]any)
-			if p["status"] != shared.CardApproved {
-				t.Fatalf("card after decision = %v, want approved", p)
-			}
-			approved = true
-		}
-	}
-	if !approved {
-		t.Fatalf("approval card %s missing from timeline", cardID)
 	}
 
 	// Token rotate: old token dies immediately, new raw token works once returned.

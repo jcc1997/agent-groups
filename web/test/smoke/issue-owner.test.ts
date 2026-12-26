@@ -11,8 +11,6 @@ function makeIssue(overrides: Partial<Issue> = {}): Issue {
     projectId: 'proj_1',
     title: 'issue 标题',
     goal: '目标',
-    acceptance: '验收',
-    constraints: '约束',
     status: 'open',
     acceptanceRound: 0,
     ownerAgentId: 'sunny-hana',

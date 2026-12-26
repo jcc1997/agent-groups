@@ -468,7 +468,6 @@ function leaderPageFetch(all: HubRow[], options: { unreadFromSeq?: number } = {}
       })
     }
     if (path === '/api/v1/sites') return ok({ sites: [] })
-    if (path === '/api/v1/meetings') return ok({ meetings: [] })
     if (path === '/api/v1/skills') return ok({ skills: [] })
     if (path === '/api/v1/nodes') return ok({ nodes: [] })
     if (path === '/api/v1/meta') return ok({ runtimes: [] })

@@ -43,15 +43,13 @@ const (
 	// a bounded command (e.g. hub.node.models.refresh) in time.
 	CodeNodeAckTimeout = "NODE_ACK_TIMEOUT"
 	CodeInternal       = "INTERNAL"
-	// M7 cos / meeting / knowledge codes (D3 §13.7).
-	CodeCoSExists                 = "COS_EXISTS"
-	CodeCoSNotCreated             = "COS_NOT_CREATED"
-	CodeCoSUndeletable            = "COS_UNDELETABLE"
-	CodeCoSRequired               = "COS_REQUIRED"
-	CodeMeetingStateConflict      = "MEETING_STATE_CONFLICT"
-	CodeMeetingParticipantInvalid = "MEETING_PARTICIPANT_INVALID"
-	CodeKnowledgePathInvalid      = "KNOWLEDGE_PATH_INVALID"
-	CodeKnowledgeRootForbidden    = "KNOWLEDGE_ROOT_FORBIDDEN"
+	// M7 cos / knowledge codes (D3 §13.7).
+	CodeCoSExists              = "COS_EXISTS"
+	CodeCoSNotCreated          = "COS_NOT_CREATED"
+	CodeCoSUndeletable         = "COS_UNDELETABLE"
+	CodeCoSRequired            = "COS_REQUIRED"
+	CodeKnowledgePathInvalid   = "KNOWLEDGE_PATH_INVALID"
+	CodeKnowledgeRootForbidden = "KNOWLEDGE_ROOT_FORBIDDEN"
 )
 
 // Error is the structured error payload of the envelope (D3 §3.1).
@@ -124,7 +122,7 @@ func HTTPStatus(code string) int {
 	switch code {
 	case CodeBadArg, CodeProtocolMismatch:
 		return http.StatusBadRequest
-	case CodeMeetingParticipantInvalid, CodeKnowledgePathInvalid:
+	case CodeKnowledgePathInvalid:
 		return http.StatusBadRequest
 	case CodeUnauthorized, CodeTokenRevoked:
 		return http.StatusUnauthorized
@@ -133,7 +131,7 @@ func HTTPStatus(code string) int {
 	case CodeNotFound, CodeCoSNotCreated:
 		return http.StatusNotFound
 	case CodeConflict, CodeRoomClosed, CodeNotCaughtUp, CodeNodeImmutable, CodeAgentNotRunning,
-		CodeCoSExists, CodeCoSRequired, CodeMeetingStateConflict,
+		CodeCoSExists, CodeCoSRequired,
 		CodeNodeVersionIncompatible, CodeNodeUpdateUnavailable, CodeModelsRefreshUnsupported:
 		return http.StatusConflict
 	case CodeAsyncBusy, CodeRateLimited:

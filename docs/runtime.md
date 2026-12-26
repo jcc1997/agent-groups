@@ -15,7 +15,7 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 
 - **per-agent 常驻 driver**：一个长驻 agent 进程/连接跨多轮复用；同一 agent 同时只跑一个 turn；支持 cancel/followup/steer、超时、崩溃恢复、stop→start 续同一 session（不支持时在能力里明确标注）。
 - **隔离**：每 agent 独立 workspace、HOME/XDG、runtime home 与凭据；token/provider key 只走 env 或 0600 文件，不写 config/日志/仓库。
-- **指令与 MCP**：平台组装的 system prompt/instructions（固定 L0 + persona + prompt-mode skills + hardRules）必须注入；平台 MCP endpoint 以 remote/MCP 配置接入（69 个工具），模型不靠 shell/curl 绕过。
+- **指令与 MCP**：平台组装的 system prompt/instructions（固定 L0 + persona + prompt-mode skills + hardRules）必须注入；平台 MCP endpoint 以 remote/MCP 配置接入（62 个工具），模型不靠 shell/curl 绕过。
 - **指令/skill 变更下一轮生效（8-T3）**：skill/prompt/人格/选择变更不再 Stop→Start 重载常驻 runtime，也不打断当前回合；下一次真实投递（普通消息 envelope 或 system/notice 文本）会按需在末尾附加带版本标记的最新有效指令/skill 刷新块（固定共同/角色提示词 + persona + 全部已解析 skill 完整正文与 id/name/description 元数据 + hardRules；原生 skill 模式也包含正文与说明；纯 runtime/model 不改变指纹）。发送成功后记录版本，已是当前版本不重复附加；Start 成功以本次 Spawn 实际注入的 `AgentSpec.InstructionDigest` 作为初始已送达版本（Start 失败不记录），刚启动后的第一条消息不重复附带。失败/hello replay 按当前版本重试；snapshot-backed notice 重放剥离旧刷新块并按当前版本重算；ack 丢失结算不凭空记录版本；Hub 重启后内存表为空，下一轮至多安全重发一次。刷新块只发给该 agent 本人，不写 messages、不发 room 消息、不影响未读/游标/needsReply，Leader/Niuma 刷新文本不出现 Boss。
 - **Node 放置**：Node 通过 `node` 子命令运行并上报 runtime 能力；只有装了对应 CLI 的 Node 才出现在可放置列表。单机模式 Hub 自动拉起本机 Node。
 - **模型/provider**：创建或配置 agent 时填写；空 model 使用 runtime 默认（OpenCode 默认免费模型 `opencode/deepseek-v4.1-flash-free`，可用性随 OpenCode 上架变化；可通过 `opencode models` 查看可用项）。
@@ -118,7 +118,7 @@ issue `req_20261217T140447_29e2b3b9`：Leader / niuma 开始干活时，其**当
 - **开始**：runtime 归一化事件 `turn.started`（或 `status: running|active`）到达 Hub 后，发布 SSE `agent.working`，`roomId` 取该 agent 的当前 site（`resolveSiteRoomID`）。同一 `(agentId, roomId)` 的重复 start/status 去重，不重复发事件。
 - **清理**：`turn.finished`、非 running 的 `status`（`idle`/`error`/`stalled`/`offline`/`disconnected`/`restarting`/`ready` 等）、`fatal`、`ready`、`stop`/`archive`/`delete`、节点 WebSocket 断连（`UnregisterNodeConnection` 仅清 live 状态，DB 状态仍由既有 node hello/reconcile 负责）。清理事件仍带原 `agentId`/`roomId`/`since`，`working:false`。
 - **只对 boss 可见房间发布**：`BossEventVisible` 对 `agent.working` 沿用消息的 `RoomVisibleToBoss` 规则（3-T6 起 `office` 团队房间对 boss 可见，office 内 agent 的 working 同样发布到 boss SSE 并进入 `GET /agents` 投影）；未知/不可见房间不发布。
-- **当前 site 变更**：回合进行中 agent 移动 site（`room_enter` / 被召回 / 会议确认等）时发布一条 `working:true` + 新 `roomId`（`reason:"site.changed"`，保留 `since`），旧房间不残留；移到不可见房间或不再 running 时发 `working:false`。office 不再是例外：移入/移出 office 按可见房间正常发布迁移事件。
+- **当前 site 变更**：回合进行中 agent 移动 site（`room_enter` / 被召回等）时发布一条 `working:true` + 新 `roomId`（`reason:"site.changed"`，保留 `since`），旧房间不残留；移到不可见房间或不再 running 时发 `working:false`。office 不再是例外：移入/移出 office 按可见房间正常发布迁移事件。
 - **终态/迟到事件与站点竞态**：`agentWorkingStarted` 在 `workingMu` 内重读持久行，只有 `status=running` 才可开始/移动指示；`stop`/`archive`/`delete`/`error` 之后的迟到 `turn.started` / `status:running` 一律拒绝并清理 stale（不产生 `agent.working`），`applyWorkingSiteChanges` 也走同一校验，不会因旧 tracked 状态跳过检查而重启终态 agent 的指示。`turn.finished`/stop/archive/delete 的清理路径保持不变。
 - **中途回执不隐藏（active-turn 语义，2026-12-19 确认）**：回合内 Agent 的 `room_say`（先回执/ack）不清除指示；回合结束（通常紧接最终回复）、出错、stop/archive/delete、断连才清。因此“先回复再长干活”（prompt-v8 ack-first）期间仍显示“干活中…”，回执本身不会让指示消失；不做 token 级流式。
 - **只读投影（重载/API）**：`GET /api/v1/agents`、`GET /api/v1/agents/{id}`（以及 `/api/v1/cos` 的 `agent`）带 `working: true`、`workingRoomId`、`workingSince`；只在 live boss-visible 回合出现（无新表/列/迁移）。前端重载与 SSE 重连时从该投影 + `currentRoomId` 恢复：**当前 site（`currentRoomId`）优先于 `workingRoomId`**（后者仅在快照缺当前 site 时作回退，避免 site 变更瞬态把指示放回旧房间）；**不**根据持久 `status=running` 推断——清理/断连/终态后即使旧状态行仍为 running，也不会复活旧指示；真实运行中的 live 回合会恢复，已清空/终态/无 live 回合不显示。
@@ -148,7 +148,7 @@ SSE 事件（`event: message` 内的 JSON 形状）：
 
 ### 前端 UI
 
-- **位置**：Leader 房间（`DesktopLeaderPage`/`MobileLeaderPage`，直聊 + 验收 timeline 末尾）与会议讨论（`MeetingDesktop`/`MeetingMedium`/`MeetingMobile`/讨论-only `BoardWorkspace`）；`MeetingRoomPage` 把 `roomId` 传入。Boss 房保留既有“正在整理…”（`cos-typing`，由 cos busy/starting 驱动）不改；新指示在 Leader/验收/会议房间对 leader、niuma、cos 生效（同房多 agent 各自一行、按 `roomId` 精确匹配）。
+- **位置**：`WorkingIndicator.vue` 挂在 `ThreadPanel.vue` 的 thread 视图内；`RoomActivityLine.vue` 在 `DesktopLeaderPage.vue` 的房间时间线末尾显示「在工作」状态行（`data-testid="activity-working"`）。Boss 房保留既有“正在整理…”（`cos-typing`，由 cos busy/starting 驱动）不改；指示对 leader、niuma、cos 生效（同房多 agent 各自一行、按 `roomId` 精确匹配），窄屏复用同一套组件。
 - **样式/稳定性**：头像 + 姓名 + “干活中…”，虚线 pill（`WorkingIndicator.vue`，非 `.message-item` / `.msg`，无时间戳，不进入消息列表/DB）。
 - **DOM 钩子**：`[data-testid="working-indicator"][data-room-id][data-count][role="status"]`；每个 agent 为 `[data-testid="working-agent"][data-agent-id][data-agent-role]`。样式在 `WorkingIndicator.vue` scoped，`prefers-reduced-motion` 下关闭动画。
 - **状态仓库**：`web/src/stores/working.ts`（只存 id/name/role/room；SSE `agent.working` 驱动；`agent.status` 非 running 作为兜底清理；`site.changed` 移动；SSE `reconnecting`/`offline`/`stop`/`reset` 清空，`live` 重连后用 `refreshGlobalState`（含 `/cos`）对账）。竞态保护：REST 快照只对“请求发出后没有更新 live 信号”的 agent 生效，旧快照不会覆盖新 start/clear。

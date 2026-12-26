@@ -226,7 +226,7 @@ describe('route helpers use the new URLs', () => {
   it('maps not-found metadata to a valid section and title', () => {
     const meta = routeMeta({ name: 'not-found' })
     expect(meta.title).toBe('没有这一页')
-    expect(['leaders', 'acceptances', 'meetings', 'projects', 'settings']).toContain(meta.section)
+    expect(['leaders', 'projects', 'settings']).toContain(meta.section)
     expect(meta.view).toBe('root')
   })
 

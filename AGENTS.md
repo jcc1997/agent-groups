@@ -70,7 +70,7 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 
 - `make dev`：启动 Vite + hub，固定使用 `.dev/data`（test only）。
 - `make e2e`：构建后用一次性临时数据目录跑 Playwright（默认 4 个并行 shard）。
-- `make check`：gofmt / vet / Go 单元测试 / 前端 typecheck / Web 单测（266 tests）/ preview 脚本回归。
+- `make check`：gofmt / vet / Go 单元测试 / 前端 typecheck / Web 单测（`cd web && pnpm test:unit`）/ preview 脚本回归。
 - 正式使用：构建出的 binary 默认读 `~/.agent-groups`；不要用 `make dev` 对着正式目录跑。
 
 ## 仓库工作习惯

@@ -19,36 +19,16 @@ func TestValidateSayBatchKindsAndLimits(t *testing.T) {
 	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Content: shared.TextContent("hi")}}}); err != nil {
 		t.Fatalf("text niuma: %v", err)
 	}
-	// Approval cards are leader + leader room only.
-	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Content: shared.TextContent("x"), Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
-		t.Fatalf("approval niuma: want FORBIDDEN, got %v", err)
+	// notice cards stay leader + leader room only.
+	office := shared.Room{ID: "room_2", Kind: shared.RoomOffice, Status: shared.RoomOpen}
+	if err := ValidateSayBatch(office, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageNotice, Content: shared.TextContent("x")}}}); err == nil || err.Code != shared.CodeForbidden {
+		t.Fatalf("notice outside leader room: want FORBIDDEN, got %v", err)
 	}
-	meeting := shared.Room{ID: "room_2", Kind: shared.RoomMeeting, Status: shared.RoomOpen}
-	if err := ValidateSayBatch(meeting, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Content: shared.TextContent("x"), Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
-		t.Fatalf("approval outside leader room: want FORBIDDEN, got %v", err)
-	}
-	// leader/niuma cannot send decision or acceptance cards.
-	for _, role := range []string{shared.RoleLeader, shared.RoleNiuma} {
-		for _, kind := range []string{shared.MessageDecision, shared.MessageAcceptance} {
-			if err := ValidateSayBatch(room, role, SayBatch{Messages: []SayInput{{Kind: kind, Content: shared.TextContent("x")}}}); err == nil || err.Code != shared.CodeForbidden {
-				t.Fatalf("%s %s: want FORBIDDEN, got %v", role, kind, err)
-			}
+	// Removed legacy card/decision kinds are rejected as not allowed.
+	for _, kind := range []string{"approval_request", "decision", "acceptance", "meeting_request"} {
+		if err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: kind, Content: shared.TextContent("x"), Data: json.RawMessage(`{"action":"a","refMessageId":"m","decision":"approved"}`)}}}); err == nil || err.Code != shared.CodeBadArg {
+			t.Fatalf("legacy kind %s: want BAD_ARG, got %v", kind, err)
 		}
-	}
-	// cos may send a decision card (authorKind=cos); approval cards stay leader-only.
-	validDecision := SayBatch{Messages: []SayInput{{Kind: shared.MessageDecision, Content: shared.TextContent("ok"), Data: json.RawMessage(`{"refMessageId":"msg_1","decision":"approved"}`)}}}
-	if err := ValidateSayBatch(room, shared.RoleCoS, validDecision); err != nil {
-		t.Fatalf("cos decision: %v", err)
-	}
-	if err := ValidateSayBatch(room, shared.RoleCoS, SayBatch{Messages: []SayInput{{Kind: shared.MessageDecision, Content: shared.TextContent("x"), Data: json.RawMessage(`{"refMessageId":"m","decision":"maybe"}`)}}}); err == nil || err.Code != shared.CodeBadArg {
-		t.Fatalf("cos bad decision data: want BAD_ARG, got %v", err)
-	}
-	if err := ValidateSayBatch(room, shared.RoleCoS, SayBatch{Messages: []SayInput{{Kind: shared.MessageApprovalRequest, Content: shared.TextContent("x"), Data: json.RawMessage(`{"action":"a"}`)}}}); err == nil || err.Code != shared.CodeForbidden {
-		t.Fatalf("cos approval card: want FORBIDDEN, got %v", err)
-	}
-	// meeting_request cards only come from the meeting_request tool.
-	if err := ValidateSayBatch(room, shared.RoleLeader, SayBatch{Messages: []SayInput{{Kind: shared.MessageMeetingRequest, Content: shared.TextContent("x")}}}); err == nil || err.Code != shared.CodeForbidden {
-		t.Fatalf("meeting_request via room_say: want FORBIDDEN, got %v", err)
 	}
 	// Batch limit.
 	batch := SayBatch{}
@@ -138,54 +118,6 @@ func TestReferenceDataAllowsEmptyText(t *testing.T) {
 	// Text stays required when there is no reference payload.
 	if err := ValidateSayBatch(room, shared.RoleNiuma, SayBatch{Messages: []SayInput{{Kind: shared.MessageText, Content: shared.TextContent("  ")}}}); err == nil || err.Code != shared.CodeBadArg {
 		t.Fatalf("empty text without ref: want BAD_ARG, got %v", err)
-	}
-}
-
-func TestValidateApprovalData(t *testing.T) {
-	cases := []struct {
-		name string
-		raw  json.RawMessage
-		ok   bool
-	}{
-		{"valid", json.RawMessage(`{"action":"修改文件","summary":"s"}`), true},
-		{"missing action", json.RawMessage(`{"summary":"s"}`), false},
-		{"blank action", json.RawMessage(`{"action":"  "}`), false},
-		{"not json", json.RawMessage(`not-json`), false},
-		{"nil", nil, false},
-	}
-	for _, tc := range cases {
-		err := ValidateApprovalData(tc.raw)
-		if tc.ok && err != nil {
-			t.Fatalf("%s: unexpected error %v", tc.name, err)
-		}
-		if !tc.ok && (err == nil || err.Code != shared.CodeBadArg) {
-			t.Fatalf("%s: want BAD_ARG, got %v", tc.name, err)
-		}
-	}
-}
-
-func TestParseDecision(t *testing.T) {
-	if _, err := ParseDecision(json.RawMessage(`{"refMessageId":"msg_1","decision":"approved"}`)); err != nil {
-		t.Fatalf("valid decision: %v", err)
-	}
-	for _, raw := range []string{
-		`{"decision":"approved"}`,
-		`{"refMessageId":"m"}`,
-		`{"refMessageId":"m","decision":"maybe"}`,
-		`not-json`,
-	} {
-		if _, err := ParseDecision(json.RawMessage(raw)); err == nil || err.Code != shared.CodeBadArg {
-			t.Fatalf("raw %s: want BAD_ARG, got %v", raw, err)
-		}
-	}
-}
-
-func TestDecisionable(t *testing.T) {
-	if Decisionable(shared.MessageText) || !Decisionable(shared.MessageApprovalRequest) || !Decisionable(shared.MessageAcceptance) {
-		t.Fatalf("Decisionable mapping wrong")
-	}
-	if Decisionable(shared.MessageMeetingRequest) {
-		t.Fatalf("meeting_request is not decisionable via decision message")
 	}
 }
 

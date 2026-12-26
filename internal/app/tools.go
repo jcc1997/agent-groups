@@ -51,7 +51,7 @@ func init() {
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小，默认 10"}
 		},
 		"additionalProperties":false}`, toolRoomRead)
-	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice|approval_request，cos 可单条 kind=decision）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。text 消息的 data.ref 可带知识库文档/文件引用卡片（项目白板 .board.jsonl 走 knowledge 引用；服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 仅由 boss/cos 触发强制召回 Leader。reply_to 回复消息并进入其 thread（兼容 threadRootId）；interrupt 仅 CoS 在 Leader 房或 Leader 在团队房可用，整批消息打标并强制召回对方。", `{
+	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。text 消息的 data.ref 可带知识库文档/文件引用卡片（项目白板 .board.jsonl 走 knowledge 引用；服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 仅由 boss/cos 触发强制召回 Leader。reply_to 回复消息并进入其 thread（兼容 threadRootId）；interrupt 仅 CoS 在 Leader 房或 Leader 在团队房可用，整批消息打标并强制召回对方。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前 site 房间"},
@@ -62,9 +62,9 @@ func init() {
 			"messages":{"type":"array","minItems":1,"maxItems":10,"items":{
 				"type":"object",
 				"properties":{
-					"kind":{"type":"string","enum":["text","notice","approval_request","decision"]},
+					"kind":{"type":"string","enum":["text","notice"]},
 					"content":{"type":"array","description":"消息内容数组：文字为字符串；卡片为对象 {type:image|link|request|decision,...}","items":{"type":["string","object"]}},
-					"data":{"type":"object","description":"卡片载荷；approval_request 需要 action（可选 summary/risk/options）；decision 需要 refMessageId/decision；text 可带 ref={type:knowledge|file,...} 引用知识库文档（含项目 .board.jsonl 白板）或附件（服务端校验存在与权限并规范化）"},
+					"data":{"type":"object","description":"卡片载荷；text 可带 ref={type:knowledge|file,...} 引用知识库文档（含项目 .board.jsonl 白板）或附件（服务端校验存在与权限并规范化）"},
 					"reply_to":{"type":"string","description":"兼容逐条 reply_to（reply_to 优先于 threadRootId）"},
 					"threadRootId":{"type":"string","description":"兼容旧逐条参数名"}
 				},
@@ -85,45 +85,17 @@ func init() {
 			"limit":{"type":"integer","minimum":1,"maximum":200,"description":"兼容保留，忽略"}
 		},
 		"additionalProperties":false}`, toolNoticeList)
-	registerTool("acceptance_submit", "提交验收：在 leader 房间对话流发验收卡（leader 专用；cos 不建验收，可用 room_say kind=decision 代 boss 裁决，由负责 leader 提交）。一张卡可关联多个 issue（issueIds，兼容单 issueId）。", `{
-		"type":"object",
-		"properties":{
-			"issueId":{"type":"string","description":"主 issue（兼容单 issue；与 issueIds 二选一）"},
-			"issueIds":{"type":"array","items":{"type":"string"},"description":"关联的多个 issue（n:1；首项为主 issue，须同项目）"},
-			"branch":{"type":"string","description":"任务分支（记录证据）"},
-			"summary":{"type":"string","description":"做了什么（一句话）"},
-			"howVerified":{"type":"string","description":"怎么验证的"},
-			"evidence":{"type":"array","items":{"type":"string"},"description":"证据列表，如 commit:abc123 / cmd:go test ./..."},
-			"knownLimits":{"type":"string","description":"已知限制"}
-		},
-		"required":["summary"],
-		"additionalProperties":false}`, toolAcceptanceSubmit)
-	registerTool("acceptance_withdraw", "撤回自己提交的待验收卡（仅提交该验收的 leader；房间关闭、 issue 回到可继续状态，卡状态 withdrawn；写 acceptance.withdraw 审计）。", `{
-		"type":"object",
-		"properties":{"acceptanceId":{"type":"string","description":"验收卡 / acceptance id（acceptance_submit 返回的 acceptanceId）"}},
-		"required":["acceptanceId"],
-		"additionalProperties":false}`, toolAcceptanceWithdraw)
-	registerTool("acceptance_supersede", "把待验收卡标记为已被替代（仅 cos；boss 走 HTTP POST /api/v1/acceptances/{id}/supersede；必填 reason，可选 supersededBy 新 issue id；写 acceptance.supersede 审计）。", `{
-		"type":"object",
-		"properties":{
-			"acceptanceId":{"type":"string","description":"验收卡 / acceptance id"},
-			"reason":{"type":"string","description":"替代原因（必填）"},
-			"supersededBy":{"type":"string","description":"替代 issue id（可选，须同项目）"}
-		},
-		"required":["acceptanceId","reason"],
-		"additionalProperties":false}`, toolAcceptanceSupersede)
 	registerWorkTools()
 	registerPageRouterTools()
 	registerBoardTools()
 	registerKnowledgeTools()
-	registerMeetingTools()
 	registerWorkerTools()
 	registerSkillTools()
 	registerRoomEnterTool()
 	registerRoomMembersTool()
 	// B3 implements these in agent_tools_m7.go / settings_tools_m7.go and
 	// removes app/m7_tools_stub.go. Reserved here so the final tool surface is
-	// 65 (52 - 4 memory + 6 knowledge + 2 meeting + 7 agent_* + 2 settings_*).
+	// 63 (52 - 4 memory + 6 knowledge + 7 agent_* + 2 settings_*).
 	registerAgentAdminTools()
 	registerSettingsTools()
 	registerNodeTools()
@@ -131,7 +103,7 @@ func init() {
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).
 func (a *App) ToolSpecs() []ToolSpec {
-	order := []string{"whoami", "room_read", "room_say", "no_reply", "notice_list", "acceptance_submit", "acceptance_withdraw", "acceptance_supersede"}
+	order := []string{"whoami", "room_read", "room_say", "no_reply", "notice_list"}
 	seen := map[string]bool{}
 	out := make([]ToolSpec, 0, len(toolRegistry))
 	for _, name := range order {
@@ -605,34 +577,6 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	}
 	if verr := rooms.ValidateSayBatch(room, agent.Role, batch); verr != nil {
 		return nil, verr
-	}
-
-	// M7: `room_say kind=decision` is allowed for the cos only (single
-	// message): it goes through the same decision path as boss HTTP, authoring
-	// the message as cos (audit actor=cos, delegated_by=boss).
-	if len(batch.Messages) == 1 && batch.Messages[0].Kind == shared.MessageDecision {
-		if agent.Role != shared.RoleCoS {
-			return nil, shared.ForbiddenTool("decision messages can only be sent by boss or cos")
-		}
-		if strings.TrimSpace(firstNonEmpty(batch.Messages[0].ReplyTo, batch.ReplyTo, batch.Messages[0].ThreadRootID, batch.ThreadRootID)) != "" {
-			return nil, shared.BadArg("decision messages must be room-level (no reply_to/threadRootId)")
-		}
-		if batch.Interrupt {
-			return nil, shared.BadArg("interrupt is not supported for decision messages")
-		}
-		msg, derr := a.decideByActor(ctx, agentActor(agent), room.ID, shared.BossMessageInput{
-			Kind: shared.MessageDecision, Content: batch.Messages[0].Content, Data: batch.Messages[0].Data,
-			ClientRequestID: batch.ClientRequestID,
-		})
-		if derr != nil {
-			return nil, derr
-		}
-		return map[string]any{"messages": []shared.Message{a.DecorateMessageForAgent(ctx, agent, msg)}}, nil
-	}
-	for _, in := range batch.Messages {
-		if in.Kind == shared.MessageDecision {
-			return nil, shared.BadArg("decision must be a single room_say message")
-		}
 	}
 
 	// Idempotent batch replay on clientRequestId (D3 §2.5). Replay must run

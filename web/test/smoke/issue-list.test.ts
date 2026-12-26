@@ -60,7 +60,7 @@ describe('issue data model and create API', () => {
         room_id: 'r1',
         author_id: 'cos-agent',
         author_name: 'CoS',
-        kind: 'acceptance',
+        kind: 'handback',
         body: '请批准',
         created_at: '2026-12-26T01:00:00Z',
         url: '/rooms/r1/m1',
@@ -86,7 +86,7 @@ describe('issue data model and create API', () => {
       roomId: 'r1',
       authorId: 'cos-agent',
       authorName: 'CoS',
-      kind: 'acceptance',
+      kind: 'handback',
       body: '请批准',
       createdAt: '2026-12-26T01:00:00Z',
       url: '/rooms/r1/m1',
@@ -111,7 +111,7 @@ describe('issue data model and create API', () => {
     }
     expect(normalizeIssue({ id: 'iss_4', pendingRequest: {} }).pendingRequest).toEqual({})
 
-    // Legacy fields kept compatible.
+    // Legacy alias fields kept compatible; removed acceptance/constraints drop.
     const legacy = normalizeIssue({
       id: 'iss_5',
       status: 'open',
@@ -121,12 +121,13 @@ describe('issue data model and create API', () => {
       in_flight_task_ids: ['task_1'],
     })
     expect(legacy).toMatchObject({
-      acceptance: '旧验收',
-      constraints: '旧约束',
       ownerName: '旧负责人',
       inFlightTaskIds: ['task_1'],
       inFlightTaskCount: 1,
     })
+    if ('acceptance' in legacy || 'constraints' in legacy) {
+      throw new Error('normalizeIssue must not keep legacy acceptance/constraints fields')
+    }
   })
 
   it('createIssue POSTs only the chosen fields (omitEmpty), normalizes {issue}, and surfaces envelope errors', async () => {
@@ -239,7 +240,7 @@ describe('issue list rendering', () => {
           roomId: 'r1',
           authorId: 'cos',
           authorName: 'CoS',
-          kind: 'acceptance',
+          kind: 'handback',
           body: '请批准',
           createdAt: '2026-12-25T00:30:00Z',
         },
@@ -694,7 +695,7 @@ describe('issue list SSE realtime', () => {
       roomId: 'r1',
       authorId: 'cos',
       authorName: 'CoS',
-      kind: 'acceptance',
+      kind: 'handback',
       body: '请批准',
       createdAt: '2026-12-26T05:00:00Z',
     }

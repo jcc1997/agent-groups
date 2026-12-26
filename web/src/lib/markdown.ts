@@ -1,6 +1,6 @@
 /**
- * Shared Markdown renderer for chat message bodies, knowledge files, skill
- * previews and issue acceptance records.
+ * Shared Markdown renderer for chat message bodies, knowledge files and skill
+ * previews.
  *
  * Built on markdown-it with raw HTML disabled: HTML in the source is escaped
  * as text, never parsed as elements. Link targets keep the existing whitelist

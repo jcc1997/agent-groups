@@ -27,13 +27,13 @@
 
 | 目标 | 覆盖 | 主要依赖/工具 | 参考耗时（本机 2026-12-20 实测） |
 |---|---|---|---|
-| `make check` | PR 门禁：`lint`（`gofmt -l cmd internal` 检查 + `go vet ./...`）、`test`（`go test ./...` 全 Go 包）、`web-check`（`cd web && pnpm typecheck`）、`test-web`（Web Vitest 33 文件 266 tests）、`test-preview`（preview 脚本回归）。G3 起包含 Web 单测；LEAD-20261220-07 起包含 preview 脚本回归 | Go 1.27+、Node 24 + pnpm、`web/node_modules`、bash/git；不需要 sqlite3 CLI/Chromium/凭据 | 2026-12-25 最终一次 24s（负载低时；共享机器高负载时 Go 测试曾约 2m）；`test-web` 2–7s；preview ~6s |
-| `make test-web` | 仅 `cd web && pnpm test:unit`：Vitest + jsdom + Pinia，33 文件 266 tests；无 Hub、浏览器、网络、凭据。**需要 Node 24**（Node 20 在 undici 下失败） | Node 24 + pnpm、`web/node_modules` | 约 2–7s（2026-12-25 实测 2.2s / 5.5s / 7.1s，随机器负载变化） |
+| `make check` | PR 门禁：`lint`（`gofmt -l cmd internal` 检查 + `go vet ./...`）、`test`（`go test ./...` 全 Go 包）、`web-check`（`cd web && pnpm typecheck`）、`test-web`（Web Vitest 全套 `web/test/**/*.test.ts`）、`test-preview`（preview 脚本回归）。G3 起包含 Web 单测；LEAD-20261220-07 起包含 preview 脚本回归 | Go 1.27+、Node 24 + pnpm、`web/node_modules`、bash/git；不需要 sqlite3 CLI/Chromium/凭据 | 参考耗时以本机实测为准（共享机器高负载时 Go 测试曾约 2m）；preview ~6s |
+| `make test-web` | 仅 `cd web && pnpm test:unit`：Vitest + jsdom + Pinia，全部 `web/test/**/*.test.ts` 用例；无 Hub、浏览器、网络、凭据。**需要 Node 24**（Node 20 在 undici 下失败） | Node 24 + pnpm、`web/node_modules` | 随机器负载与用例数变化，以本机实测为准 |
 | `make test-preview` | `bash test/preview/preview_test.sh`：`deploy/preview/preview.sh` 的 11 个回归用例（`--pr` 注入不执行且不落 `REF`；`--script`/`--name` 非法值与换行在远端调用前拒绝；`up` 清空数据目录、只读挂载剧本、`--script none` 启动空 Hub；两次 `up` 得到不同随机 token；`list` 不 source state 且 Docker 调用前校验 `CONTAINER`/`IMAGE`；token 形状校验；正常 `up`/`list`/`url`/`logs`/`down`）。全部本地 stub，不连 Hub 主机、不读写 `~/.agent-groups` | bash、git、tar、sed、mktemp；无需 Go/Node/网络/凭据 | 约 6s |
-| `make test-contract` | 三组契约套件（见下）：G2 架构边界、R1 runtime conformance ×3、A1 验收行为契约 | Go 1.27+；无浏览器/pnpm/sqlite3/凭据 | 约 44s（runtime ~41s，架构 ~1.2s，app 契约 ~0.6s） |
+| `make test-contract` | 两组契约套件（见下）：G2 架构边界、R1 runtime conformance ×3 | Go 1.27+；无浏览器/pnpm/sqlite3/凭据 | 约 43s（runtime ~41s，架构 ~1.2s） |
 | `make test-race` | `go test -race ./internal/node ./internal/runtime/... -count=1`：Node 生命周期与全部 runtime 包/适配器的 race 检测 | Go 1.27+ + C 编译器/cgo；无 Node/pnpm/Chromium/凭据 | 约 35s |
 | `make test-distributed` | 先 `build`（web 构建内嵌 + `bin/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试）跑 M6 F1–F11 | Go + Node 24 + pnpm（build）；Node ≥ 20 运行 harness；`sqlite3` 可选；不得与 `make e2e` 并发 | T2a 前基线：实测 78s（build ~13s + harness 64.9s，11/11 PASSED）；T2a 断言同步后待复跑 |
-| `make e2e` | 先 `build`，再由 `test/e2e/run-shards.mjs` 起 4 个并行 shard（每个 shard 独立 Hub 端口 46401–46404、独立 Vite 端口 5679–5682、独立数据目录与浏览器）：Playwright 63 tests / 40 spec 文件（真实 Hub 二进制 + fake runtime；每 shard 内单 worker；含隔离用例与 11 旧数据拒绝 F21） | build 依赖 + `test/e2e/node_modules`（`npm ci`）+ Chromium + `sqlite3` CLI；不需要模型凭据 | 2026-12-25：e2e 105.1s / 83.3s / 84.3s（含 build 的 `make e2e` 实际 113.7s / 88.6s / 89.6s）；rename 后全量 63 passed / 0 failed（约 86s，4 shards） |
+| `make e2e` | 先 `build`，再由 `test/e2e/run-shards.mjs` 起 4 个并行 shard（每个 shard 独立 Hub 端口 46401–46404、独立 Vite 端口 5679–5682、独立数据目录与浏览器）：Playwright 54 tests / 35 spec 文件（真实 Hub 二进制 + fake runtime；每 shard 内单 worker；含隔离用例与 11 旧数据拒绝 F21） | build 依赖 + `test/e2e/node_modules`（`npm ci`）+ Chromium + `sqlite3` CLI；不需要模型凭据 | 清理前 2026-12-25 基线：e2e 105.1s / 83.3s / 84.3s（含 build 的 `make e2e` 实际 113.7s / 88.6s / 89.6s，63 tests / 40 spec）；删减旧 spec 后当前 54 tests / 35 spec，尚未重跑完整 e2e |
 | `make verify` | 完整本地回归阶梯：`check` → `test-contract` → `test-race` → `test-distributed` → `e2e`，顺序执行、失败即停；同一检出/SHA | 以上全部 | 全绿约 5–7 min（e2e 为 4 个并行 shard，约 1.4–1.9 min；其余步骤耗时见上表；共享机器负载会拉长 Go 测试与 e2e） |
 
 ## 各目标说明
@@ -44,7 +44,7 @@
 
 ### make test-web
 
-`cd web && pnpm test:unit` → `vitest run`（`web/vitest.config.ts`：jsdom、`test/**/*.test.ts`）。当前 33 个文件 266 tests（`web/test/rooms/` 与 `web/test/smoke/`）。**必须使用 Node 24**（Node 20 的 undici 与测试 fetch 行为不兼容）。纯进程内，无 Hub、浏览器、网络、凭据；`test/setup.ts` 的 fetch guard 会拦未 stub 的网络。耗时约 2–7s（2026-12-25 实测 2.2s / 5.5s / 7.1s，随共享机器负载变化）。`vitest run` 遇失败或无用例（未设 `--passWithNoTests`）非零退出；无 skip 开关。
+`cd web && pnpm test:unit` → `vitest run`（`web/vitest.config.ts`：jsdom、`test/**/*.test.ts`）。当前用例位于 `web/test/rooms/` 与 `web/test/smoke/`（全部 `*.test.ts`；具体数量以 `make test-web` 输出为准）。**必须使用 Node 24**（Node 20 的 undici 与测试 fetch 行为不兼容）。纯进程内，无 Hub、浏览器、网络、凭据；`test/setup.ts` 的 fetch guard 会拦未 stub 的网络。耗时随共享机器负载变化。`vitest run` 遇失败或无用例（未设 `--passWithNoTests`）非零退出；无 skip 开关。
 
 ### make test-preview
 
@@ -63,14 +63,12 @@
 ```bash
 go test ./test/architecture -count=1
 go test ./internal/runtime -run TestRuntimeConformance -count=3
-go test ./internal/app -run 'TestAcceptanceContract' -count=1
 ```
 
 - `./test/architecture`：G2 依赖边界规则、允许项与负向 fixtures（[README](../../test/architecture/README.md)），~1.2s。
 - `./internal/runtime -run TestRuntimeConformance -count=3`：R1 五 runtime × 8 阶段契约矩阵重复 3 轮。`-run` 是前缀正则，同时选中 `TestRuntimeConformance`、`TestRuntimeConformanceNegativeControls`、`TestRuntimeConformanceProductionCapabilityList`（[README](../../internal/runtime/testdata/conformance/README.md)），~41s。
-- `./internal/app -run 'TestAcceptanceContract' -count=1`：A1 `acceptance_submit` 验收行为契约（成功/拒绝/校验/回滚等），~0.6s。
 
-只依赖 Go；不用浏览器/pnpm/sqlite3 CLI/凭据。整目标约 44s。`-count` 禁用测试缓存；任一行失败 make 即停止。R1 套件有已登记的定时窗口 flake（见下）。
+只依赖 Go；不用浏览器/pnpm/sqlite3 CLI/凭据。整目标约 43s。`-count` 禁用测试缓存；任一行失败 make 即停止。R1 套件有已登记的定时窗口 flake（见下）。
 
 ### make test-race
 
@@ -82,7 +80,7 @@ go test ./internal/app -run 'TestAcceptanceContract' -count=1
 
 ### make e2e
 
-先 `build`，再执行 `node test/e2e/run-shards.mjs --shards ${E2E_SHARDS:-4} --base-port ${E2E_PORT_BASE:-46400}`：真实 Hub 二进制 + fake runtime；每个 shard 使用自己的 Hub 端口（`base+1..base+N`）和推导的 Vite 端口（`5273 + (hubPort - 45995)`），自己的临时数据目录、浏览器与 `global-setup` 共享 Hub；shard 内保持 `workers: 1` 串行；每 spec 超时 120s、action 15s。当前 **63 tests / 40 spec 文件**，Playwright `--shard=i/N` 按 spec 文件切分；每个 shard 独立日志与 JSON 报告（`test/e2e/.tmp/shards-<stamp>-<pid>/shard-<i>.log|json`），结束时汇总每个 shard 的退出码/耗时，列出全部失败用例，并打印 `E2E result: 63 tests, ...`（任一 shard 失败/缺报告即非零退出）。
+先 `build`，再执行 `node test/e2e/run-shards.mjs --shards ${E2E_SHARDS:-4} --base-port ${E2E_PORT_BASE:-46400}`：真实 Hub 二进制 + fake runtime；每个 shard 使用自己的 Hub 端口（`base+1..base+N`）和推导的 Vite 端口（`5273 + (hubPort - 45995)`），自己的临时数据目录、浏览器与 `global-setup` 共享 Hub；shard 内保持 `workers: 1` 串行；每 spec 超时 120s、action 15s。当前 **54 tests / 35 spec 文件**，Playwright `--shard=i/N` 按 spec 文件切分；每个 shard 独立日志与 JSON 报告（`test/e2e/.tmp/shards-<stamp>-<pid>/shard-<i>.log|json`），结束时汇总每个 shard 的退出码/耗时，列出全部失败用例，并打印 `E2E result: 54 tests, ...`（任一 shard 失败/缺报告即非零退出）。
 
 `11 旧数据拒绝`（`11-migration-upgrade.spec.mjs`，F21）：`test/e2e/fixtures/v1-database.mjs` 用真实 `sqlite3` 建旧格式 v1/v12 库，断言新版非零退出、给出中文拒绝提示、目录内容不被改动且没有兄弟 `-node`，再用新目录验证进入首次设置（`/meta` 的 `db_schema_version=100`）。
 
@@ -90,10 +88,10 @@ go test ./internal/app -run 'TestAcceptanceContract' -count=1
 
 ```bash
 cd test/e2e
-E2E_HUB_PORT=46400 npx playwright test tests/05-acceptance.spec.mjs
+E2E_HUB_PORT=46400 npx playwright test tests/12-team.spec.mjs
 ```
 
-`run-shards.mjs` 收到 SIGINT/SIGTERM（Ctrl-C）会向每个 shard 的进程组转发信号，等待后对超时 shard `SIGKILL`，再按端口/状态文件/隔离注册表清扫残留的 Hub、本地 Node、隔离实例与 Vite，最后以 130 退出；本机 2026-12-25 在 2 个 shard 运行中断言了无残留进程和状态文件。依赖 `test/e2e/node_modules`（`npm ci`）、Chromium、`sqlite3` CLI（11 旧数据拒绝 F21 用例）；build 依赖同前。失败非零退出；套件无 `test.skip`，Playwright 配置无重试。需与 distributed 串行。隔离 Spec（01/09/11/23-working/24/28/29 与 m7-03 的 legacy 用例）各自起独立 Hub，不读写共享 Hub 状态；共享 Hub 的 Spec 通过 `ensureOnboardingCompleted`/节点在线等待等处理顺序依赖（07 会议与 22 重启在 shard 内任意顺序均通过）。2026-12-25 4-shard 实测：e2e 耗时 105.1s / 83.3s / 84.3s（`real` 113.7s / 88.6s / 89.6s，含 build）；rename 后全量 63 tests / 63 passed / 0 failed（约 86s，4 shards）；单 shard 最大耗时为 shard 4 的 105.1s / 83.3s / 84.3s。
+`run-shards.mjs` 收到 SIGINT/SIGTERM（Ctrl-C）会向每个 shard 的进程组转发信号，等待后对超时 shard `SIGKILL`，再按端口/状态文件/隔离注册表清扫残留的 Hub、本地 Node、隔离实例与 Vite，最后以 130 退出；本机 2026-12-25 在 2 个 shard 运行中断言了无残留进程和状态文件。依赖 `test/e2e/node_modules`（`npm ci`）、Chromium、`sqlite3` CLI（11 旧数据拒绝 F21 用例）；build 依赖同前。失败非零退出；套件无 `test.skip`，Playwright 配置无重试。需与 distributed 串行。隔离 Spec（01/09/11/23-working/28/29 与 m7-03 的 legacy 用例）各自起独立 Hub，不读写共享 Hub 状态；共享 Hub 的 Spec 通过 `ensureOnboardingCompleted`/节点在线等待等处理顺序依赖（22 重启在 shard 内任意顺序均能通过）。清理前 2026-12-25 4-shard 基线（63 tests / 40 spec）e2e 耗时 105.1s / 83.3s / 84.3s（`real` 113.7s / 88.6s / 89.6s，含 build）；删减旧 spec 后当前为 54 tests / 35 spec，尚未在本次文档改动中重跑完整 `make e2e`（留待集成测试执行）。
 
 ### make verify
 

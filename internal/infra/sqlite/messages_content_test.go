@@ -42,6 +42,9 @@ func TestMessageContentRoundTrip(t *testing.T) {
 	if cols["text"] {
 		t.Fatalf("messages.text column should be gone: %v", cols)
 	}
+	if cols["reference"] {
+		t.Fatalf("messages.reference column should be gone: %v", cols)
+	}
 
 	now := "2026-01-01T00:00:00Z"
 	if err := s.CreateRoom(ctx, shared.Room{
@@ -132,5 +135,66 @@ func TestMessageContentRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(gotUpdated.Content, updated) || string(gotUpdated.Data) != `{"note":"ok"}` {
 		t.Fatalf("updated message = content:%#v data:%s", gotUpdated.Content, gotUpdated.Data)
+	}
+}
+
+// TestRequestDecisionRoundTrip proves the request_decisions table stores and
+// reads the new request/decision state on a fresh schema.
+func TestRequestDecisionRoundTrip(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	s := db.NewStore()
+	ctx := context.Background()
+	now := "2026-01-01T00:00:00Z"
+	if err := s.CreateRoom(ctx, shared.Room{
+		ID: "room_rd", Kind: shared.RoomLeader, Title: "L", Status: shared.RoomOpen, CreatedAt: now,
+	}, nil); err != nil {
+		t.Fatalf("CreateRoom: %v", err)
+	}
+	for _, m := range []shared.Message{
+		{ID: "msg_req", RoomID: "room_rd", Seq: 1, AuthorID: "leader-1", AuthorKind: shared.AuthorLeader,
+			Kind: shared.MessageText, Content: shared.Content{shared.TextPart("请批"), shared.RequestPart(shared.RequestContent{Kind: shared.RequestKindFinalRollup, Body: "b"})},
+			Mentions: json.RawMessage("[]"), CreatedAt: now},
+		{ID: "msg_dec", RoomID: "room_rd", Seq: 2, AuthorID: "boss", AuthorKind: shared.AuthorBoss,
+			Kind: shared.MessageText, Content: shared.Content{shared.TextPart("同意"), shared.DecisionPart(shared.DecisionContent{Request: "msg_req", Approve: true})},
+			Mentions: json.RawMessage("[]"), CreatedAt: now},
+	} {
+		if err := s.InsertMessage(ctx, m); err != nil {
+			t.Fatalf("InsertMessage %s: %v", m.ID, err)
+		}
+	}
+	rec := shared.RequestDecisionRecord{
+		RequestMessageID: "msg_req", DecisionMessageID: "msg_dec", Status: shared.RequestStatusApproved,
+		Approve: true, DecidedBy: shared.RequestActor{ID: "boss", Name: "Boss", Role: shared.RoleBoss, IsBoss: true},
+		DecidedAt: now, Reason: "ok", Result: shared.RequestResult{Label: "done", RefID: "iss_1", URL: "/issues/iss_1"},
+		UpdatedAt: now,
+	}
+	if err := s.InsertRequestDecision(ctx, rec); err != nil {
+		t.Fatalf("InsertRequestDecision: %v", err)
+	}
+	got, found, err := s.GetRequestDecision(ctx, "msg_req")
+	if err != nil || !found {
+		t.Fatalf("GetRequestDecision: found=%v err=%v", found, err)
+	}
+	if got.RequestMessageID != rec.RequestMessageID || got.DecisionMessageID != rec.DecisionMessageID ||
+		got.Status != rec.Status || !got.Approve || got.DecidedBy.ID != "boss" || !got.DecidedBy.IsBoss ||
+		got.Reason != "ok" || got.Result.Label != "done" || got.Result.RefID != "iss_1" || got.Result.URL != "/issues/iss_1" ||
+		got.UpdatedAt != now {
+		t.Fatalf("GetRequestDecision = %+v", got)
+	}
+	updated := shared.RequestResult{Label: "verified"}
+	changed, err := s.UpdateRequestDecisionResult(ctx, "msg_req", updated, "2026-01-02T00:00:00Z")
+	if err != nil || !changed {
+		t.Fatalf("UpdateRequestDecisionResult changed=%v err=%v", changed, err)
+	}
+	got, _, _ = s.GetRequestDecision(ctx, "msg_req")
+	if got.Result.Label != "verified" || got.Result.RefID != "" || got.UpdatedAt != "2026-01-02T00:00:00Z" {
+		t.Fatalf("request decision after result update = %+v", got)
+	}
+	if _, found, err := s.GetRequestDecision(ctx, "msg_dec"); err != nil || found {
+		t.Fatalf("decision message unexpectedly has a decision row: found=%v err=%v", found, err)
 	}
 }

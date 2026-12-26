@@ -10,6 +10,7 @@ import (
 	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/platform/id"
 )
 
 type deliveryRowLister interface {
@@ -100,9 +101,42 @@ func officeNodeSetup(t *testing.T, env *appEnv, nodeName string) (leaderID, lead
 	return leaderID, leaderRoom, niumaID, officeRoom, node, conn
 }
 
+// createSharedRoom seeds a generic shared non-leader room (acceptance kind,
+// no acceptance row) with Boss, the CoS (when present) and the given agents.
+func (e *appEnv) createSharedRoom(t *testing.T, title string, agentIDs ...string) string {
+	t.Helper()
+	ctx := context.Background()
+	now := nowString()
+	roomID := id.New("room")
+	members := []shared.RoomMember{{ID: id.New("mbr"), RoomID: roomID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now}}
+	seen := map[string]bool{}
+	add := func(ag shared.Agent) {
+		if ag.ID == "" || seen[ag.ID] {
+			return
+		}
+		seen[ag.ID] = true
+		members = append(members, shared.RoomMember{ID: id.New("mbr"), RoomID: roomID, AgentID: ag.ID, Role: ag.Role, DisplayName: ag.Name, JoinedAt: now})
+	}
+	for _, aid := range agentIDs {
+		ag, found, err := e.store.GetAgent(ctx, aid)
+		if err != nil || !found {
+			t.Fatalf("createSharedRoom get agent %s: found=%v err=%v", aid, found, err)
+		}
+		add(ag)
+	}
+	if sec, found, err := e.store.GetAgentByRole(ctx, shared.RoleCoS); err == nil && found {
+		add(sec)
+	}
+	room := shared.Room{ID: roomID, Kind: shared.RoomLeader, Title: title, Status: shared.RoomOpen, CreatedAt: now}
+	if err := e.store.CreateRoom(ctx, room, members); err != nil {
+		t.Fatalf("create shared room: %v", err)
+	}
+	return roomID
+}
+
 // TestOfficeNiumaHandbackNotifiesLeaderSitedElsewhere reproduces the observed
-// 2026-12-18 Handback silence: the leader is sited in its leader room (then a
-// meeting), the niuma posts a Handback in its office with mentions=[].
+// 2026-12-18 Handback silence: the leader is sited in its leader room (then
+// another room), the niuma posts a Handback in its office with mentions=[].
 func TestOfficeNiumaHandbackNotifiesLeaderSitedElsewhere(t *testing.T) {
 	e := newM7EnvWindow(t, 80*time.Millisecond)
 	leaderA, roomA := e.createLeader("Smart Peter")
@@ -191,17 +225,14 @@ func TestOfficeNiumaHandbackNotifiesLeaderSitedElsewhere(t *testing.T) {
 		t.Fatalf("leader office cursor = %d, want >= message seq/row seq %d", cursor, rows[0].Seq)
 	}
 
-	// Leader moves to a meeting; another niuma office message must still wake /
-	// deliver without moving the leader's site.
-	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
-		Title: "Handback review", ParticipantIDs: []string{leaderA},
-	})
-	if err != nil {
-		t.Fatalf("create meeting: %v", err)
+	// Leader moves to another room; another niuma office message must still wake
+	// / deliver without moving the leader's site.
+	sharedRoom := e.createSharedRoom(t, "Handback review", leaderA)
+	if _, err := e.app.RoomEnter(e.ctx, leaderA, sharedRoom); err != nil {
+		t.Fatalf("leader room_enter shared room: %v", err)
 	}
-	meetingRoom := res["roomId"].(string)
-	if e.siteRow(leaderA) != meetingRoom {
-		t.Fatalf("leader site after meeting = %s, want %s", e.siteRow(leaderA), meetingRoom)
+	if e.siteRow(leaderA) != sharedRoom {
+		t.Fatalf("leader site after room enter = %s, want %s", e.siteRow(leaderA), sharedRoom)
 	}
 	secondHandback := "Second handback: review comments addressed at 38152a3"
 	if _, toolErr := e.callTool(niumaA, "room_say", map[string]any{
@@ -213,21 +244,21 @@ func TestOfficeNiumaHandbackNotifiesLeaderSitedElsewhere(t *testing.T) {
 	}
 	sends = e.waitSends(leaderA, 2)
 	if len(sends) != 2 || !strings.Contains(sends[1].text, secondHandback) || !strings.Contains(sends[1].text, officeA) {
-		t.Fatalf("leader meeting-site delivery missing:\n%+v", sends)
+		t.Fatalf("leader off-site delivery missing:\n%+v", sends)
 	}
 	time.Sleep(200 * time.Millisecond)
 	if got := len(e.rt.sendsFor(leaderA)); got != 2 {
-		t.Fatalf("leader sends after meeting delivery = %d, want 2", got)
+		t.Fatalf("leader sends after off-site delivery = %d, want 2", got)
 	}
-	if e.siteRow(leaderA) != meetingRoom {
-		t.Fatalf("leader site after second delivery = %s, want %s", e.siteRow(leaderA), meetingRoom)
+	if e.siteRow(leaderA) != sharedRoom {
+		t.Fatalf("leader site after second delivery = %s, want %s", e.siteRow(leaderA), sharedRoom)
 	}
 	rows = officeRowsFor(t, e.store, leaderA, "applied")
 	if len(rows) != 2 || rows[0].Seq != 1 || rows[1].Seq != 2 || rows[1].RoomID != officeA {
-		t.Fatalf("applied deliveries after meeting handback = %+v", rows)
+		t.Fatalf("applied deliveries after off-site handback = %+v", rows)
 	}
 	if failed := officeRowsFor(t, e.store, leaderA, "failed"); len(failed) != 0 {
-		t.Fatalf("failed deliveries after meeting handback = %+v", failed)
+		t.Fatalf("failed deliveries after off-site handback = %+v", failed)
 	}
 }
 
@@ -491,7 +522,7 @@ func TestOfficeLeaderDeliveryWakesIdleLeaderOnNode(t *testing.T) {
 
 // TestOfficeLeaderPendingDeliveryReplaysAfterSiteChangeAndReconnect: an
 // office Handback persisted pending while the node is offline must survive the
-// leader's site moving to a meeting, then wake/replay on node.hello without
+// leader's site moving to another room, then wake/replay on node.hello without
 // moving the leader's site.
 func TestOfficeLeaderPendingDeliveryReplaysAfterSiteChangeAndReconnect(t *testing.T) {
 	env := newNodeModeEnv(t)
@@ -536,17 +567,14 @@ func TestOfficeLeaderPendingDeliveryReplaysAfterSiteChangeAndReconnect(t *testin
 		t.Fatalf("leader site = %s, want %s", got, leaderRoom)
 	}
 
-	// Move the leader to a meeting while the delivery is still pending: the
+	// Move the leader to another room while the delivery is still pending: the
 	// site change must preserve this office-leader row (not cancel it stale).
-	res, err := env.app.CreateMeetingDirect(ctx, shared.BossMemberID, MeetingCreateInput{
-		Title: "Handback sync", ParticipantIDs: []string{leaderID},
-	})
-	if err != nil {
-		t.Fatalf("create meeting: %v", err)
+	sharedRoom := env.createSharedRoom(t, "Handback sync", leaderID)
+	if _, err := env.app.RoomEnter(ctx, leaderID, sharedRoom); err != nil {
+		t.Fatalf("leader room_enter shared room: %v", err)
 	}
-	meetingRoom := res["roomId"].(string)
-	if got := officeCurrentSite(t, ctx, env.app, leaderID); got != meetingRoom {
-		t.Fatalf("leader site after meeting = %s, want %s", got, meetingRoom)
+	if got := officeCurrentSite(t, ctx, env.app, leaderID); got != sharedRoom {
+		t.Fatalf("leader site after room enter = %s, want %s", got, sharedRoom)
 	}
 	time.Sleep(100 * time.Millisecond)
 	if failed := m65RowsOf(env, leaderID, "failed"); len(failed) != 0 {
@@ -556,8 +584,8 @@ func TestOfficeLeaderPendingDeliveryReplaysAfterSiteChangeAndReconnect(t *testin
 	if len(stillPending) != 1 || stillPending[0].ID != pendingID || stillPending[0].Seq != pendingSeq {
 		t.Fatalf("pending rows after site change = %+v, want original %s seq %d", stillPending, pendingID, pendingSeq)
 	}
-	if got := officeCurrentSite(t, ctx, env.app, leaderID); got != meetingRoom {
-		t.Fatalf("leader site before reconnect = %s, want %s", got, meetingRoom)
+	if got := officeCurrentSite(t, ctx, env.app, leaderID); got != sharedRoom {
+		t.Fatalf("leader site before reconnect = %s, want %s", got, sharedRoom)
 	}
 
 	// Reconnect: node.hello reports the runtime stopped with the DB session;
@@ -604,8 +632,8 @@ func TestOfficeLeaderPendingDeliveryReplaysAfterSiteChangeAndReconnect(t *testin
 		cursor, _ := env.store.CursorGet(ctx, leaderID, rooms.RoomScope(officeRoom))
 		return cursor >= stored.Seq
 	})
-	if got := officeCurrentSite(t, ctx, env.app, leaderID); got != meetingRoom {
-		t.Fatalf("leader site after replay = %s, want unchanged %s", got, meetingRoom)
+	if got := officeCurrentSite(t, ctx, env.app, leaderID); got != sharedRoom {
+		t.Fatalf("leader site after replay = %s, want unchanged %s", got, sharedRoom)
 	}
 }
 
@@ -616,33 +644,30 @@ func TestOfficeLeaderGuaranteeNotBroadened(t *testing.T) {
 	e := newM7EnvWindow(t, 80*time.Millisecond)
 	leaderID, leaderRoom := e.createLeader("Leader A")
 	niumaID, officeRoom := e.createNiuma(leaderID, "Niuma A")
-	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
-		Title: "Non-office", ParticipantIDs: []string{leaderID, niumaID},
-	})
-	if err != nil {
-		t.Fatalf("create meeting: %v", err)
+	sharedRoom := e.createSharedRoom(t, "Non-office", leaderID, niumaID)
+	if _, err := e.app.RoomEnter(e.ctx, leaderID, sharedRoom); err != nil {
+		t.Fatalf("leader room_enter shared room: %v", err)
 	}
-	meetingRoom := res["roomId"].(string)
-	if e.siteRow(leaderID) != meetingRoom {
-		t.Fatalf("leader meeting site = %s, want %s", e.siteRow(leaderID), meetingRoom)
+	if e.siteRow(leaderID) != sharedRoom {
+		t.Fatalf("leader shared room site = %s, want %s", e.siteRow(leaderID), sharedRoom)
 	}
 	if e.siteRow(niumaID) != officeRoom {
-		t.Fatalf("niuma meeting site = %s, want fixed office %s", e.siteRow(niumaID), officeRoom)
+		t.Fatalf("niuma shared room site = %s, want fixed office %s", e.siteRow(niumaID), officeRoom)
 	}
 	if _, err := e.app.RoomEnter(e.ctx, leaderID, leaderRoom); err != nil {
-		t.Fatalf("leader leave meeting to leader room: %v", err)
+		t.Fatalf("leader leave shared room to leader room: %v", err)
 	}
 	if e.siteRow(leaderID) != leaderRoom {
 		t.Fatalf("leader site = %s, want %s", e.siteRow(leaderID), leaderRoom)
 	}
 
-	// niuma posts in the meeting room (non-office) with mentions=[]: the leader
+	// niuma posts in the shared room (non-office) with mentions=[]: the leader
 	// is sited elsewhere, so no delivery/wakeup is generated.
 	if _, toolErr := e.callTool(niumaID, "room_say", map[string]any{
-		"roomId": meetingRoom, "mentions": []string{},
-		"messages": []map[string]any{{"kind": "text", "content": []any{"meeting note, not an office handback"}}},
+		"roomId": sharedRoom, "mentions": []string{},
+		"messages": []map[string]any{{"kind": "text", "content": []any{"shared-room note, not an office handback"}}},
 	}); toolErr != nil {
-		t.Fatalf("niuma meeting room_say: %v", toolErr)
+		t.Fatalf("niuma shared room room_say: %v", toolErr)
 	}
 	time.Sleep(180 * time.Millisecond)
 	if got := len(e.rt.sendsFor(leaderID)); got != 0 {
@@ -657,8 +682,8 @@ func TestOfficeLeaderGuaranteeNotBroadened(t *testing.T) {
 	if lid, ok, err := e.app.officeLeaderForNiumaMessage(e.ctx, e.store, leaderAuthored); err != nil || ok || lid != "" {
 		t.Fatalf("leader-authored office message routed: leader=%q ok=%v err=%v", lid, ok, err)
 	}
-	meetingNiuma := shared.Message{ID: "msg_meeting_niuma_author", RoomID: meetingRoom, AuthorID: niumaID, AuthorKind: shared.RoleNiuma, Content: shared.TextContent("meeting note")}
-	if lid, ok, err := e.app.officeLeaderForNiumaMessage(e.ctx, e.store, meetingNiuma); err != nil || ok || lid != "" {
+	sharedNiuma := shared.Message{ID: "msg_shared_niuma_author", RoomID: sharedRoom, AuthorID: niumaID, AuthorKind: shared.RoleNiuma, Content: shared.TextContent("shared-room note")}
+	if lid, ok, err := e.app.officeLeaderForNiumaMessage(e.ctx, e.store, sharedNiuma); err != nil || ok || lid != "" {
 		t.Fatalf("non-office niuma message routed: leader=%q ok=%v err=%v", lid, ok, err)
 	}
 	officeNiuma := shared.Message{ID: "msg_office_niuma_author", RoomID: officeRoom, AuthorID: niumaID, AuthorKind: shared.RoleNiuma, Content: shared.TextContent("office note")}
@@ -677,18 +702,15 @@ func TestOfficeLeaderQueuedHandbackSurvivesRoomEnterBeforeFlush(t *testing.T) {
 	e := newM7EnvWindow(t, 400*time.Millisecond)
 	leaderID, leaderRoom := e.createLeader("Leader A")
 	niumaID, officeRoom := e.createNiuma(leaderID, "Niuma A")
-	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
-		Title: "Sync", ParticipantIDs: []string{leaderID},
-	})
-	if err != nil {
-		t.Fatalf("create meeting: %v", err)
+	sharedRoom := e.createSharedRoom(t, "Sync", leaderID)
+	if _, err := e.app.RoomEnter(e.ctx, leaderID, sharedRoom); err != nil {
+		t.Fatalf("leader room_enter shared room: %v", err)
 	}
-	meetingRoom := res["roomId"].(string)
-	if e.siteRow(leaderID) != meetingRoom {
-		t.Fatalf("leader site = %s, want meeting %s", e.siteRow(leaderID), meetingRoom)
+	if e.siteRow(leaderID) != sharedRoom {
+		t.Fatalf("leader site = %s, want shared room %s", e.siteRow(leaderID), sharedRoom)
 	}
 	// Old-site message queued in the same unflushed window as the handback.
-	staleMsg := e.bossSend(meetingRoom, "stale old-site meeting message")
+	staleMsg := e.bossSend(sharedRoom, "stale old-site message")
 
 	handback := "Handback: queued before room_enter flush"
 	out, toolErr := e.callTool(niumaID, "room_say", map[string]any{
@@ -708,7 +730,7 @@ func TestOfficeLeaderQueuedHandbackSurvivesRoomEnterBeforeFlush(t *testing.T) {
 	}
 
 	// Site changes before the window fires: old-site queue must drop the stale
-	// meeting message but retain the niuma-authored office handback.
+	// message but retain the niuma-authored office handback.
 	if _, err := e.app.RoomEnter(e.ctx, leaderID, leaderRoom); err != nil {
 		t.Fatalf("leader room_enter leader room: %v", err)
 	}
@@ -729,7 +751,7 @@ func TestOfficeLeaderQueuedHandbackSurvivesRoomEnterBeforeFlush(t *testing.T) {
 			t.Fatalf("retained handback delivery missing %q:\n%s", want, sends[0].text)
 		}
 	}
-	if strings.Contains(sends[0].text, "stale old-site meeting message") {
+	if strings.Contains(sends[0].text, "stale old-site message") {
 		t.Fatalf("stale old-site message leaked into retained delivery:\n%s", sends[0].text)
 	}
 	if got := e.siteRow(leaderID); got != leaderRoom {
@@ -751,8 +773,8 @@ func TestOfficeLeaderQueuedHandbackSurvivesRoomEnterBeforeFlush(t *testing.T) {
 	if cursor, _ := e.store.CursorGet(e.ctx, leaderID, rooms.RoomScope(officeRoom)); cursor < stored.Seq {
 		t.Fatalf("office cursor = %d, want >= %d", cursor, stored.Seq)
 	}
-	if cursor, _ := e.store.CursorGet(e.ctx, leaderID, rooms.RoomScope(meetingRoom)); cursor >= staleMsg.Seq {
-		t.Fatalf("dropped old-site meeting cursor advanced to %d (message seq %d)", cursor, staleMsg.Seq)
+	if cursor, _ := e.store.CursorGet(e.ctx, leaderID, rooms.RoomScope(sharedRoom)); cursor >= staleMsg.Seq {
+		t.Fatalf("dropped old-site cursor advanced to %d (message seq %d)", cursor, staleMsg.Seq)
 	}
 }
 
@@ -767,14 +789,12 @@ func TestOfficeLeaderQueuedHandbackSurvivesBossForceRecallBeforeFlush(t *testing
 	e := newM7EnvWindow(t, 400*time.Millisecond)
 	leaderID, leaderRoom := e.createLeader("Leader A")
 	niumaID, officeRoom := e.createNiuma(leaderID, "Niuma A")
-	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
-		Title: "Sync", ParticipantIDs: []string{leaderID},
-	})
-	if err != nil {
-		t.Fatalf("create meeting: %v", err)
+	sharedRoom := e.createSharedRoom(t, "Sync", leaderID)
+	if _, err := e.app.RoomEnter(e.ctx, leaderID, sharedRoom); err != nil {
+		t.Fatalf("leader room_enter shared room: %v", err)
 	}
-	if e.siteRow(leaderID) != res["roomId"].(string) {
-		t.Fatalf("leader site = %s, want meeting %s", e.siteRow(leaderID), res["roomId"])
+	if e.siteRow(leaderID) != sharedRoom {
+		t.Fatalf("leader site = %s, want shared room %s", e.siteRow(leaderID), sharedRoom)
 	}
 	handback := "Handback: queued before boss force recall"
 	out, toolErr := e.callTool(niumaID, "room_say", map[string]any{
@@ -873,14 +893,12 @@ func TestOfficeLeaderQueuedHandbacksDedupeWhenReturningToOfficeBeforeFlush(t *te
 	e := newM7EnvWindow(t, 400*time.Millisecond)
 	leaderID, _ := e.createLeader("Leader A")
 	niumaID, officeRoom := e.createNiuma(leaderID, "Niuma A")
-	res, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
-		Title: "Sync", ParticipantIDs: []string{leaderID},
-	})
-	if err != nil {
-		t.Fatalf("create meeting: %v", err)
+	sharedRoom := e.createSharedRoom(t, "Sync", leaderID)
+	if _, err := e.app.RoomEnter(e.ctx, leaderID, sharedRoom); err != nil {
+		t.Fatalf("leader room_enter shared room: %v", err)
 	}
-	if e.siteRow(leaderID) != res["roomId"].(string) {
-		t.Fatalf("leader site = %s, want meeting %s", e.siteRow(leaderID), res["roomId"])
+	if e.siteRow(leaderID) != sharedRoom {
+		t.Fatalf("leader site = %s, want shared room %s", e.siteRow(leaderID), sharedRoom)
 	}
 	texts := []string{"handback one queued before return", "handback two queued before return"}
 	payload := make([]map[string]any, 0, len(texts))

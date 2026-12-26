@@ -408,7 +408,7 @@ func TestT3bSystemNotices(t *testing.T) {
 	payload, _ := json.Marshal(map[string]any{"message": "Fast Diana 未收到消息：agent is stopped\n第二行"})
 	n1 := shared.Notice{ID: id.New("not"), AgentID: leader, Kind: "delivery.failed", Payload: payload,
 		Status: shared.NoticePending, CreatedAt: "2026-01-01T00:00:01Z"}
-	n2 := shared.Notice{ID: id.New("not"), AgentID: leader, Kind: "acceptance.resolved", Payload: []byte(`{"decision":"approved"}`),
+	n2 := shared.Notice{ID: id.New("not"), AgentID: leader, Kind: "agent.error", Payload: []byte(`{"code":"E1"}`),
 		Status: shared.NoticePending, CreatedAt: "2026-01-01T00:00:02Z"}
 	for _, n := range []shared.Notice{n1, n2} {
 		if err := e.store.InsertNotice(e.ctx, n); err != nil {
@@ -424,8 +424,8 @@ func TestT3bSystemNotices(t *testing.T) {
 	if system[0] != "Fast Diana 未收到消息：agent is stopped 第二行" {
 		t.Fatalf("delivery.failed system line = %q", system[0])
 	}
-	if system[1] != "acceptance.resolved" {
-		t.Fatalf("acceptance.resolved system line = %q", system[1])
+	if system[1] != "agent.error" {
+		t.Fatalf("agent.error system line = %q", system[1])
 	}
 	if rooms := t3bNoticeRooms(t, out); len(rooms) != 0 {
 		t.Fatalf("system-only notice rooms = %#v, want empty", rooms)
@@ -599,9 +599,9 @@ func TestT3bNoticeLatestTextOnly(t *testing.T) {
 		t.Fatalf("text+image latest = %#v", rooms)
 	}
 
-	// seq 3: request-only approval message -> empty latest.
+	// seq 3: request-only message -> empty latest.
 	reqContent := shared.Content{shared.RequestPart(shared.RequestContent{Kind: "handback", Body: "请求正文"})}
-	t3bInsertMessage(t, e, leaderRoom, 3, "", leader, shared.AuthorLeader, reqContent, shared.MessageApprovalRequest, nil, "")
+	t3bInsertMessage(t, e, leaderRoom, 3, "", leader, shared.AuthorLeader, reqContent, shared.MessageText, nil, "")
 	rooms = t3bNoticeRooms(t, t3bListNotice(t, e, secID))
 	if rooms[0]["latest"] != "" || rooms[0]["unread"].(float64) != 3 {
 		t.Fatalf("request-only latest = %#v", rooms)
@@ -609,7 +609,7 @@ func TestT3bNoticeLatestTextOnly(t *testing.T) {
 
 	// seq 4: decision object only -> empty; seq 5 image only -> empty.
 	t3bInsertMessage(t, e, leaderRoom, 4, "", leader, shared.AuthorLeader,
-		shared.Content{shared.DecisionPart(shared.DecisionContent{Request: "msg_x", Approve: true})}, shared.MessageDecision, nil, "")
+		shared.Content{shared.DecisionPart(shared.DecisionContent{Request: "msg_x", Approve: true})}, shared.MessageText, nil, "")
 	t3bInsertMessage(t, e, leaderRoom, 5, "", leader, shared.AuthorLeader,
 		shared.Content{shared.ImagePart(shared.ImageContent{URL: "https://example.invalid/b.png"})}, shared.MessageText, nil, "")
 	rooms = t3bNoticeRooms(t, t3bListNotice(t, e, secID))

@@ -1,10 +1,8 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import BoardWorkspace from '../../src/components/BoardWorkspace.vue'
 import BossRoom from '../../src/components/BossRoom.vue'
-import MessageItem from '../../src/components/room/MessageItem.vue'
 import Composer from '../../src/components/ui/Composer.vue'
-import type { ChatMessage, CoS } from '../../src/types'
+import type { CoS } from '../../src/types'
 import type { LeaderMessage } from '../../src/lib/leaderView'
 import type { ReferenceCard } from '../../src/lib/referenceCards'
 import { readRoomDraft, resetDraftCacheForTests, roomDraftStorageKey, writeRoomDraft } from '../../src/lib/drafts'
@@ -198,29 +196,6 @@ describe('BossRoom per-room draft persistence (text + images + reference)', () =
   })
 })
 
-describe('meeting room composer draft restore', () => {
-  it('hands restored draft text/images/reference to the meeting Composer', async () => {
-    const wrapper = mount(BoardWorkspace, {
-      props: {
-        discussionOnly: true,
-        messages: [],
-        draft: 'meeting draft',
-        draftKey: 'room-meeting',
-        initialImages: [{ id: 'img-2', url: '/api/v1/images/img-2' }],
-        initialReference: BOARD,
-        onUpdateDraft: vi.fn(),
-        onDraftChange: vi.fn(),
-        onSend: vi.fn(),
-      },
-    })
-    await flushPromises()
-
-    expect((wrapper.get('[data-testid="chat-composer"]').element as HTMLElement).innerHTML).toBe('meeting draft')
-    expect(wrapper.get('[data-testid="composer-reference-label"]').text()).toBe('决议')
-    expect(wrapper.findAll('[data-testid="composer-attachment"]')).toHaveLength(1)
-  })
-})
-
 describe('failed message actions in conversation', () => {
   const failedMessage: LeaderMessage = {
     id: 'local_cid-1',
@@ -248,40 +223,6 @@ describe('failed message actions in conversation', () => {
     expect(onRetryMessage).not.toHaveBeenCalled()
     await wrapper.get('[data-testid="message-retry"]').trigger('click')
     expect(onRetryMessage).toHaveBeenCalledWith('local_cid-1')
-  })
-
-  it('MessageItem shows the failure reason and exposes retry/delete callbacks', async () => {
-    const onRetrySend = vi.fn()
-    const onDeleteSend = vi.fn()
-    const chat: ChatMessage = {
-      id: 'local_cid-2',
-      name: '你',
-      author: 'boss',
-      authorKind: 'boss',
-      text: 'oops',
-      content: ['oops'],
-      data: {},
-      seq: 0,
-      kind: 'text',
-      failed: true,
-      errorText: 'boom',
-    }
-    const wrapper = mount(MessageItem, {
-      props: {
-        message: chat,
-        agent: { id: 'leader-1', name: 'Leader', role: 'leader', runtime: 'dsh', status: 'idle', statusRaw: 'idle' },
-        decisions: new Map(),
-        onDecide: vi.fn(),
-        onRetrySend,
-        onDeleteSend,
-      },
-    })
-
-    expect(wrapper.get('.msg-failure').text()).toContain('boom')
-    await wrapper.get('[data-testid="message-delete"]').trigger('click')
-    expect(onDeleteSend).toHaveBeenCalledWith('local_cid-2')
-    await wrapper.get('[data-testid="message-retry"]').trigger('click')
-    expect(onRetrySend).toHaveBeenCalledWith('local_cid-2')
   })
 
   it('marks pending messages with the light pending style class', async () => {

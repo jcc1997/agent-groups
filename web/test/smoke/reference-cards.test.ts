@@ -1,9 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import MessageBubble from '../../src/components/ui/MessageBubble.vue'
-import BoardContent from '../../src/components/room/BoardContent.vue'
 import { normalizeMessage } from '../../src/api/rooms'
-import type { Board, Issue, Project } from '../../src/api/types'
+import type { Issue, Project } from '../../src/api/types'
 import { messageViews } from '../../src/lib/leaderView'
 import {
   knowledgeReferencePath,
@@ -11,7 +10,6 @@ import {
   parseReferenceLink,
   referenceData,
 } from '../../src/lib/referenceCards'
-import { toViewMessage } from '../../src/lib/meetingView'
 import router, { viewRouteFromRouter } from '../../src/router'
 import { useProjectsStore } from '../../src/stores/projects'
 
@@ -29,8 +27,6 @@ function issue(id = 'iss-1', projectId = 'proj-1'): Issue {
     projectId,
     title: 'Issue',
     goal: '',
-    acceptance: '',
-    constraints: '',
     status: 'open',
     acceptanceRound: 0,
   }
@@ -130,7 +126,7 @@ describe('reference card parsing', () => {
 })
 
 describe('message reference mapping', () => {
-  it('maps data.ref into the leader and meeting view models', () => {
+  it('maps data.ref into the leader view model', () => {
     const api = normalizeMessage({
       id: 'm1',
       seq: 1,
@@ -143,9 +139,6 @@ describe('message reference mapping', () => {
 
     const { top } = messageViews([api], { leaderId: 'leader-1', leaderName: 'Leader' })
     expect(top[0]?.reference).toMatchObject({ kind: 'board', issueId: 'iss-1' })
-
-    const meetingView = toViewMessage(api)
-    expect(meetingView.reference).toMatchObject({ kind: 'board', issueId: 'iss-1' })
   })
 
   it('leaves old messages without data.ref untouched', () => {
@@ -277,27 +270,5 @@ describe('MessageBubble reference rendering', () => {
     expect(popup.opener).toBeNull()
 
     delete (URL as unknown as Record<string, unknown>).createObjectURL
-  })
-})
-
-describe('board deep links from reference cards', () => {
-  it('opens the referenced page and flashes the referenced block', async () => {
-    const board: Board = {
-      issueId: 'iss-1',
-      readOnly: true,
-      warnings: [],
-      pages: [
-        { pageId: 'main', title: '主页', path: '', blocks: [{ id: 'b_1', text: 'one', index: 0 }] },
-        { pageId: 'details', title: '细节', path: '', blocks: [{ id: 'd_1', text: 'two', index: 0 }] },
-      ],
-    }
-    const wrapper = mount(BoardContent, {
-      props: { board, pageId: 'details', focusBlockId: 'd_1' },
-    })
-    await flushPromises()
-
-    const block = wrapper.get('#board-block-d_1')
-    expect(block.classes()).toContain('is-ref-target')
-    expect(wrapper.find('#board-block-b_1').exists()).toBe(false)
   })
 })

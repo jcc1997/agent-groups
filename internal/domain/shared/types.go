@@ -74,13 +74,11 @@ const (
 	AgentArchived = "archived"
 )
 
-// Room kinds (M7 D4 §9.3: five kinds; direct→leader, work→office).
+// Room kinds (M7 D4 §9.3: three kinds; direct→leader, work→office).
 const (
-	RoomBoss       = "boss"
-	RoomLeader     = "leader"
-	RoomOffice     = "office"
-	RoomMeeting    = "meeting"
-	RoomAcceptance = "acceptance"
+	RoomBoss   = "boss"
+	RoomLeader = "leader"
+	RoomOffice = "office"
 )
 
 // Room statuses (D4 rooms.status).
@@ -90,14 +88,11 @@ const (
 	RoomClosed  = "closed"
 )
 
-// Message kinds (D3 §2.5 + CR-004).
+// Message kinds (PRD 4.4): plain text (including request/decision content
+// parts) and leader notice cards.
 const (
-	MessageText            = "text"
-	MessageNotice          = "notice"
-	MessageApprovalRequest = "approval_request"
-	MessageAcceptance      = "acceptance"
-	MessageMeetingRequest  = "meeting_request"
-	MessageDecision        = "decision"
+	MessageText   = "text"
+	MessageNotice = "notice"
 )
 
 // Reference card types carried by message data.ref (quote cards: whiteboard,
@@ -139,21 +134,10 @@ const (
 	AuthorSystem = "system"
 )
 
-// Card projection kinds / statuses (CR-004: cards are derived from messages,
-// acceptances and meetings; there is no card/todo table).
+// Card projection kind (CR-004: the only derived card is the notice card;
+// there is no card/todo table).
 const (
-	CardApproval       = "approval"
-	CardNotice         = "notice"
-	CardAcceptance     = "acceptance"
-	CardMeetingRequest = "meeting_request"
-
-	CardPending    = "pending"
-	CardApproved   = "approved"
-	CardRejected   = "rejected"
-	CardWithdrawn  = "withdrawn"
-	CardSuperseded = "superseded"
-	CardConfirmed  = "confirmed"
-	CardDeclined   = "declined"
+	CardNotice = "notice"
 )
 
 // Notice statuses (D4 notices).
@@ -200,41 +184,6 @@ const (
 	ProjectActive   = "active"
 	ProjectArchived = "archived"
 )
-
-// Acceptance statuses (D4 acceptances.status).
-const (
-	AcceptanceSubmitted  = "submitted"
-	AcceptanceAccepted   = "accepted"
-	AcceptanceRejected   = "rejected"
-	AcceptanceWithdrawn  = "withdrawn"
-	AcceptanceSuperseded = "superseded"
-)
-
-// ValidAcceptanceStatus reports whether status is a valid acceptance state.
-func ValidAcceptanceStatus(status string) bool {
-	switch status {
-	case AcceptanceSubmitted, AcceptanceAccepted, AcceptanceRejected,
-		AcceptanceWithdrawn, AcceptanceSuperseded:
-		return true
-	}
-	return false
-}
-
-// Acceptance list flags (GET /api/v1/acceptances). Flags are derived from
-// current rows at read time; they never mutate historical acceptances.
-const (
-	AcceptanceFlagLeaderArchived      = "leader_archived"
-	AcceptanceFlagLeaderMissing       = "leader_missing"
-	AcceptanceFlagDuplicate           = "duplicate"
-	AcceptanceFlagSupersededCandidate = "superseded_candidate"
-	AcceptanceFlagStale               = "stale"
-	AcceptanceFlagEvidenceMissing     = "evidence_missing"
-	AcceptanceFlagEvidenceMismatch    = "evidence_mismatch"
-)
-
-// AcceptanceStaleAfterHours is the age threshold used by the derived stale
-// flag (24h). Older submitted cards are marked stale in the Boss queue.
-const AcceptanceStaleAfterHours = 24
 
 // BossMemberID is the stable member_id used for boss cursors (the per-room
 // room_members row has its own id; cursors only need a stable actor key).
@@ -768,8 +717,8 @@ func (c Content) TextBytes() int {
 	return n
 }
 
-// Message is one room message, including card payloads (D4 messages). Content
-// is the ordered content array; legacy card kinds keep Kind/Data.
+// Message is one room message (D4 messages). Content is the ordered content
+// array; Kind is text|notice and Data carries the optional payload.
 type Message struct {
 	ID           string `json:"id"`
 	RoomID       string `json:"roomId"`
@@ -790,7 +739,6 @@ type Message struct {
 	Kind        string          `json:"kind"`
 	Data        json.RawMessage `json:"data,omitempty"`
 	Mentions    json.RawMessage `json:"mentions,omitempty"`
-	Reference   string          `json:"reference,omitempty"`
 	ClientMsgID string          `json:"clientMsgId,omitempty"`
 	CreatedAt   string          `json:"createdAt"`
 	// Card is the read-only derived card projection (CR-004). Never persisted.
@@ -801,38 +749,15 @@ type Message struct {
 	Decisions []MessageDecisionSummary `json:"decisions,omitempty"`
 }
 
-// Card is the read-only derived projection attached to card messages (CR-004).
-// Storage stays in messages + decision messages + acceptances + meetings; a
-// card is never persisted and messages rows are never mutated in place.
+// Card is the read-only derived projection attached to a notice message
+// (CR-004). A card is never persisted and messages rows are never mutated in
+// place.
 type Card struct {
-	Kind   string `json:"kind"`             // approval|notice|acceptance|meeting_request
-	ID     string `json:"id"`               // = card message id (decision refMessageId)
-	Status string `json:"status,omitempty"` // pending|approved|rejected|confirmed|declined
-	Title  string `json:"title,omitempty"`
-	Why    string `json:"why,omitempty"`
-	Risk   string `json:"risk,omitempty"`
-	// Options are the approval options (optional).
-	Options []string `json:"options,omitempty"`
+	Kind  string `json:"kind"` // notice
+	ID    string `json:"id"`   // = card message id
+	Title string `json:"title,omitempty"`
 	// Text is the notice card body.
 	Text string `json:"text,omitempty"`
-
-	// meeting_request fields
-	MeetingID      string   `json:"meetingId,omitempty"`
-	Agenda         string   `json:"agenda,omitempty"`
-	ParticipantIDs []string `json:"participantIds,omitempty"`
-	ProjectID      string   `json:"projectId,omitempty"`
-
-	// acceptance fields
-	IssueID     string   `json:"issueId,omitempty"`
-	IssueIDs    []string `json:"issueIds,omitempty"`
-	Summary     string   `json:"summary,omitempty"`
-	HowVerified string   `json:"howVerified,omitempty"`
-	Evidence    []string `json:"evidence,omitempty"`
-	KnownLimits string   `json:"knownLimits,omitempty"`
-	Branch      string   `json:"branch,omitempty"`
-	Round       int      `json:"round,omitempty"`
-	// Note carries the Boss note / reject reason of an acceptance result card.
-	Note string `json:"note,omitempty"`
 }
 
 // RoomRef is the compact room projection used by site / currentRoom fields.
@@ -1017,8 +942,6 @@ type Issue struct {
 	Number           int    `json:"number"`
 	Title            string `json:"title"`
 	Goal             string `json:"goal"`
-	Acceptance       string `json:"acceptance,omitempty"`
-	Constraints      string `json:"constraints,omitempty"`
 	OwnerAgentID     string `json:"ownerAgentId"`
 	Priority         string `json:"priority"`
 	Track            string `json:"track"`
@@ -1153,135 +1076,6 @@ type Task struct {
 	AwaitingAcceptance bool     `json:"awaitingAcceptance"`
 	Stale              bool     `json:"stale"`
 	StaleReasons       []string `json:"staleReasons,omitempty"`
-}
-
-// Acceptance is one acceptance round (D4 acceptances; id = card message id).
-type Acceptance struct {
-	ID      string `json:"id"`
-	IssueID string `json:"issueId"`
-	// IssueIDs is the full n:1 link list (primary first); legacy rows
-	// leave it empty and AllIssueIDs falls back to IssueID.
-	IssueIDs   []string `json:"issueIds,omitempty"`
-	LeaderID   string   `json:"leaderId"`
-	RoomID     string   `json:"roomId"`
-	Summary    string   `json:"summary"`
-	Branch     string   `json:"branch"`
-	Evidence   string   `json:"evidence"`
-	Round      int      `json:"round"`
-	Status     string   `json:"status"`
-	CreatedAt  string   `json:"createdAt"`
-	ResolvedAt string   `json:"resolvedAt,omitempty"`
-}
-
-// AllIssueIDs returns the deduped n:1 link list, falling back to the
-// primary IssueID for legacy rows.
-func (a Acceptance) AllIssueIDs() []string {
-	out := make([]string, 0, len(a.IssueIDs)+1)
-	seen := map[string]bool{}
-	for _, raw := range append([]string{a.IssueID}, a.IssueIDs...) {
-		id := strings.TrimSpace(raw)
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, id)
-	}
-	return out
-}
-
-// AcceptanceList is GET /api/v1/acceptances (Boss pending-acceptance queue).
-// Acceptances is always a non-nil slice. Total is the filtered row count.
-type AcceptanceList struct {
-	Acceptances []AcceptanceListItem `json:"acceptances"`
-	Total       int                  `json:"total"`
-	GeneratedAt string               `json:"generatedAt"`
-}
-
-// AcceptanceListItem is one Boss-facing acceptance queue row. It joins the
-// acceptance row with its issue, project, leader/room state and parsed
-// evidence; Flags are derived heuristics.
-type AcceptanceListItem struct {
-	ID                  string   `json:"id"`
-	IssueID             string   `json:"issueId"`
-	IssueIDs            []string `json:"issueIds,omitempty"`
-	IssueTitle          string   `json:"issueTitle"`
-	IssueTitles         []string `json:"issueTitles,omitempty"`
-	IssueStatus         string   `json:"issueStatus"`
-	ProjectID           string   `json:"projectId"`
-	ProjectName         string   `json:"projectName"`
-	Round               int      `json:"round"`
-	LeaderID            string   `json:"leaderId"`
-	LeaderName          string   `json:"leaderName"`
-	LeaderStatus        string   `json:"leaderStatus"`
-	RoomID              string   `json:"roomId"`
-	RoomStatus          string   `json:"roomStatus"`
-	Status              string   `json:"status"`
-	Summary             string   `json:"summary"`
-	HowVerified         string   `json:"howVerified"`
-	KnownLimits         string   `json:"knownLimits"`
-	Branch              string   `json:"branch"`
-	Evidence            []string `json:"evidence"`
-	URLs                []string `json:"urls"`
-	Images              []string `json:"images"`
-	PRs                 []string `json:"prs"`
-	SHAs                []string `json:"shas"`
-	Checks              []string `json:"checks"`
-	SubmittedAt         string   `json:"submittedAt"`
-	ResolvedAt          string   `json:"resolvedAt,omitempty"`
-	AgeHours            int      `json:"ageHours"`
-	Flags               []string `json:"flags"`
-	SupersedeCandidates []string `json:"supersedeCandidates"`
-}
-
-// AcceptanceRejectInput is POST /api/v1/acceptances/{id}/reject.
-type AcceptanceRejectInput struct {
-	Reason          string `json:"reason"`
-	ClientRequestID string `json:"clientRequestId,omitempty"`
-}
-
-// AcceptanceSupersedeInput is POST /api/v1/acceptances/{id}/supersede.
-type AcceptanceSupersedeInput struct {
-	Reason          string `json:"reason"`
-	SupersededBy    string `json:"supersededBy,omitempty"`
-	ClientRequestID string `json:"clientRequestId,omitempty"`
-}
-
-// AcceptanceApproveInput is POST /api/v1/acceptances/{id}/approve. Note is an
-// optional Boss note recorded on the decision audit and the leader notice; the
-// only required precondition is a submitted acceptance.
-type AcceptanceApproveInput struct {
-	Note string `json:"note,omitempty"`
-}
-
-// AcceptanceOutcomeResult is returned by reject/withdraw/supersede. Changed is
-// false on an idempotent replay (already in the requested state); Message is
-// present when this outcome wrote a decision message (reject).
-type AcceptanceOutcomeResult struct {
-	Acceptance Acceptance `json:"acceptance"`
-	Issue      Issue      `json:"issue"`
-	Room       *Room      `json:"room,omitempty"`
-	Message    *Message   `json:"message,omitempty"`
-	Changed    bool       `json:"changed"`
-}
-
-// AcceptanceAudit is one audit_log row exposed for an acceptance
-// (GET /api/v1/acceptances/{id}/audits): submit/decision/withdraw/supersede.
-type AcceptanceAudit struct {
-	ID              int64           `json:"id"`
-	ActorID         string          `json:"actorId"`
-	Action          string          `json:"action"`
-	Target          string          `json:"target,omitempty"`
-	Detail          json.RawMessage `json:"detail"`
-	CreatedAt       string          `json:"createdAt"`
-	DelegatedBy     string          `json:"delegatedBy,omitempty"`
-	RoomID          string          `json:"roomId,omitempty"`
-	SourceMessageID string          `json:"sourceMessageId,omitempty"`
-}
-
-// AcceptanceAuditList is GET /api/v1/acceptances/{id}/audits.
-type AcceptanceAuditList struct {
-	AcceptanceID string            `json:"acceptanceId"`
-	Audits       []AcceptanceAudit `json:"audits"`
 }
 
 // RuntimeInfo is the detection result for one runtime (G3 /api/v1/meta).
@@ -1489,8 +1283,6 @@ type RoomSummary struct {
 type RoomDetail struct {
 	RoomSummary
 	Members []RoomMember `json:"members"`
-	// Meeting is set for kind=meeting rooms (M5 meeting page).
-	Meeting *Meeting `json:"meeting,omitempty"`
 }
 
 // MessagePage is a page of room messages plus the current latest room seq.
@@ -1515,13 +1307,6 @@ type BossMessageInput struct {
 	// ViewID/ViewURL are the Boss page context when Boss sends the message.
 	ViewID  string `json:"viewId,omitempty"`
 	ViewURL string `json:"viewUrl,omitempty"`
-}
-
-// DecisionData is the payload of a boss decision message (D3 §2.5).
-type DecisionData struct {
-	RefMessageID string `json:"refMessageId"`
-	Decision     string `json:"decision"`
-	Note         string `json:"note,omitempty"`
 }
 
 // ObsMeta is the /meta observability block (D5 / obs-shape §1).
@@ -1592,17 +1377,6 @@ type DshDefaults struct {
 	Profile              string `json:"profile,omitempty"`
 	Source               string `json:"source,omitempty"`
 	CredentialsAvailable bool   `json:"credentialsAvailable"`
-}
-
-// AcceptanceSubmitInput is the acceptance_submit tool arguments (D3 §2.4).
-type AcceptanceSubmitInput struct {
-	IssueID     string   `json:"issueId"`
-	IssueIDs    []string `json:"issueIds,omitempty"`
-	Branch      string   `json:"branch,omitempty"`
-	Summary     string   `json:"summary"`
-	HowVerified string   `json:"howVerified,omitempty"`
-	Evidence    []string `json:"evidence,omitempty"`
-	KnownLimits string   `json:"knownLimits,omitempty"`
 }
 
 // ProjectDetail is GET /api/v1/projects/{id}.
@@ -1745,47 +1519,6 @@ type Board struct {
 	Warnings []BoardWarning `json:"warnings"`
 }
 
-// Meeting is one global meeting lifecycle record (M7 D4 §9.4).
-type Meeting struct {
-	ID          string `json:"id"`
-	RoomID      string `json:"roomId,omitempty"`
-	Title       string `json:"title"`
-	Agenda      string `json:"agenda,omitempty"`
-	CreatedBy   string `json:"createdBy"`
-	ProjectID   string `json:"projectId,omitempty"`
-	IssueID     string `json:"issueId,omitempty"`
-	Status      string `json:"status"`
-	CreatedAt   string `json:"createdAt"`
-	ConfirmedAt string `json:"confirmedAt,omitempty"`
-	ConfirmedBy string `json:"confirmedBy,omitempty"`
-	ClosedAt    string `json:"closedAt,omitempty"`
-	ClosedBy    string `json:"closedBy,omitempty"`
-	Minutes     string `json:"minutes,omitempty"`
-	Decisions   string `json:"decisions,omitempty"`
-	Unresolved  string `json:"unresolved,omitempty"`
-	// Participants is a read projection (meeting_participants rows).
-	Participants []MeetingParticipant `json:"participants,omitempty"`
-}
-
-// MeetingParticipant is one meeting participant row (member_id is "boss" or
-// an agent id). PreMeetingSiteID is internal restore state and never exposed.
-type MeetingParticipant struct {
-	MeetingID        string `json:"-"`
-	AgentID          string `json:"agentId"`
-	Role             string `json:"role"`
-	Name             string `json:"name,omitempty"`
-	PreMeetingSiteID string `json:"-"`
-	JoinedAt         string `json:"joinedAt,omitempty"`
-}
-
-// Meeting statuses (M7 D3 §13.4).
-const (
-	MeetingRequested = "requested"
-	MeetingOpen      = "open"
-	MeetingClosed    = "closed"
-	MeetingCancelled = "cancelled"
-)
-
 // GitStatus is the auto-git committer status (D4 §3, /settings + E2E E8).
 type GitStatus struct {
 	Enabled           bool   `json:"enabled"`
@@ -1803,5 +1536,4 @@ type Envelope struct {
 	LatestSeq    int64    `json:"latestSeq"`
 	Unread       int      `json:"unread"`
 	PendingNotes []Notice `json:"pendingNotices,omitempty"`
-	PendingCards []Card   `json:"pending_cards,omitempty"`
 }

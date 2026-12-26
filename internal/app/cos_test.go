@@ -526,30 +526,13 @@ func TestCoSCreateBackfillsRoomsAndNewLeaderIncludesCoS(t *testing.T) {
 		t.Fatalf("office for leader A: ok=%v err=%v", ok, err)
 	}
 
-	mkRoom := func(id, kind, status string) {
-		t.Helper()
-		now := nowString()
-		if err := e.store.CreateRoom(e.ctx, shared.Room{ID: id, Kind: kind, Title: id, Status: status, CreatedAt: now}, []shared.RoomMember{
-			{ID: newSecMemberID(), RoomID: id, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
-			{ID: newSecMemberID(), RoomID: id, AgentID: leaderA, Role: shared.RoleLeader, DisplayName: "Leader A", JoinedAt: now},
-		}); err != nil {
-			t.Fatalf("create %s room: %v", kind, err)
-		}
-	}
-	mkRoom("room_acc", shared.RoomAcceptance, shared.RoomOpen)
-	mkRoom("room_meet_open", shared.RoomMeeting, shared.RoomOpen)
-	mkRoom("room_meet_closed", shared.RoomMeeting, shared.RoomClosed)
-
 	before := e.app.Bus().LastID()
 	res := e.mustCreateCoS(CreateCoSInput{})
 
-	for _, roomID := range []string{roomA, roomB, "room_acc", "room_meet_open"} {
+	for _, roomID := range []string{roomA, roomB} {
 		if !e.memberOf(roomID, "cos") {
 			t.Fatalf("cos not backfilled into %s", roomID)
 		}
-	}
-	if e.memberOf("room_meet_closed", "cos") {
-		t.Fatalf("cos was added to a closed meeting room")
 	}
 	if e.memberOf(officeA.ID, "cos") {
 		t.Fatalf("cos must not be a member of an office room")

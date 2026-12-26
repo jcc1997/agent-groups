@@ -179,11 +179,6 @@ func validateWaitingOnIssue(ctx context.Context, q ports.Queries, projectID, sel
 
 func displayIssueCopy(r shared.Issue) shared.Issue {
 	r.Status = work.DisplayIssueStatus(r.Status)
-	// New tools/pages use goal/frame and no longer display the legacy
-	// acceptance/constraints text; the stored columns stay for legacy
-	// acceptance code and old tests.
-	r.Acceptance = ""
-	r.Constraints = ""
 	return r
 }
 
@@ -535,20 +530,12 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 	if opt.cancelReason != "" {
 		detail["reason"] = opt.cancelReason
 	}
-	var finalized acceptanceFinalize
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if uerr := q.UpdateIssue(ctx, r); uerr != nil {
 			return uerr
 		}
 		if _, cerr := a.convergeIssueTasksTx(ctx, q, r, actorID, opt.convergeSource, now); cerr != nil {
 			return cerr
-		}
-		if r.Status == shared.IssueCancelled && oldStatus != shared.IssueCancelled {
-			fin, ferr := a.finalizeAcceptancesTx(ctx, q, r, actorID, "issue cancelled", "issue.cancel", now)
-			if ferr != nil {
-				return ferr
-			}
-			finalized = fin
 		}
 		return a.auditWith(ctx, q, actorID, opt.auditAction, r.ID, "", "", detail)
 	})
@@ -557,9 +544,6 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 			return shared.Issue{}, e
 		}
 		return shared.Issue{}, internal(err)
-	}
-	if len(finalized.acceptances) > 0 || len(finalized.rooms) > 0 || len(finalized.changes) > 0 {
-		a.publishAcceptanceFinalize(ctx, finalized)
 	}
 	a.gitTrigger("issue-update", r.ID)
 	a.publish("issue.updated", map[string]any{

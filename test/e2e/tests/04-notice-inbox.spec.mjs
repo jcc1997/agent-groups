@@ -1,7 +1,9 @@
 import { test, expect } from '@playwright/test';
 import {
   apiFetch,
+  createIssueApi,
   createLeaderApi,
+  createProjectApi,
   hubState,
   listMessagesApi,
   mcpTool,
@@ -11,38 +13,58 @@ import {
   waitUntilApi,
 } from '../helpers.mjs';
 
-// E3 (rewritten): platform → agent inbox. A resolved approval creates a
-// unified notice system line readable through notice_list (notice_read is
-// deleted); notices do not occupy room seq (only the decision message is
-// appended); notice cards are messages.
-test('E3 notice inbox: decision creates a readable notice without consuming room seq; notice cards render as messages', async ({ page }) => {
+// E3 (rewritten for request/decision): notice cards render as timeline
+// messages; a Boss decision on a Final Rollup request appends only the
+// decision message; notice_list keeps the unified {rooms, system} shape
+// (notice_read is deleted, no todo surface).
+test('E3 notice inbox: request decision appends only the decision message; notice cards render as messages', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E3 通知') });
 
   const banner = `知会：今晚维护 ${uid('notice')}`;
-  const approval = await mcpTool(hub, leader.token, 'room_say', {
-    messages: [
-      {
-        kind: 'approval_request',
-        text: '需要审批',
-        data: { action: '修改工作区外文件', summary: '改部署配置', risk: '影响线上', options: ['允许', '拒绝'] },
-      },
-      { kind: 'notice', text: banner },
-    ],
+  const sent = await mcpTool(hub, leader.token, 'room_say', {
+    roomId: leader.roomId,
+    messages: [{ kind: 'notice', text: banner }],
   });
-  const cardId = approval.messages.find((m) => m.kind === 'approval_request').id;
-  const noticeMsg = approval.messages.find((m) => m.kind === 'notice');
+  expect(sent).toBeTruthy();
+  const sentMessages = await listMessagesApi(hub, leader.roomId);
+  const noticeMsg = sentMessages.find((m) => m.kind === 'notice');
+  expect(noticeMsg).toBeTruthy();
   expect(noticeMsg.card).toMatchObject({ kind: 'notice' });
   expect(noticeMsg.card.text || noticeMsg.text).toContain(banner);
 
   // Notice cards render in the leader room timeline.
-  await openShell(page);
-  await page.locator(`[data-testid="leader-row"][data-agent-id="${leader.agentId}"]`).click();
+  await openShell(page, { path: `/rooms/${leader.roomId}` });
   await expect(page.getByTestId('notice-card').filter({ hasText: banner })).toBeVisible({ timeout: 25_000 });
-  await expect(page.locator(`[data-testid="approval-card"][data-card-id="${cardId}"]`)).toBeVisible();
+
+  // A Final Rollup request from the leader (new request content part).
+  const project = await createProjectApi(hub, uid('E3 通知项目'));
+  const issue = await createIssueApi(hub, project.id, {
+    title: uid('E3 通知 issue'),
+    goal: 'g',
+    frame: 'f',
+    ownerAgentId: leader.agentId,
+  });
+  await mcpTool(hub, leader.token, 'room_say', {
+    roomId: leader.roomId,
+    messages: [
+      {
+        kind: 'text',
+        content: [
+          { type: 'request', kind: 'final_rollup', body: '需要验收', issueIds: [issue.id] },
+        ],
+      },
+    ],
+  });
+  const requestMsg = await waitUntilApi(async () => {
+    const list = await listMessagesApi(hub, leader.roomId);
+    return list.find((m) => m.requests?.some((r) => r.status === 'pending')) || null;
+  }, { timeout: 10_000, message: 'pending final_rollup request message' });
+  const requestId = requestMsg.id;
+  expect(requestMsg.requests[0].status).toBe('pending');
 
   // Stop the fake leader so the decision delivery cannot auto-reply; this
-  // makes the "notice adds no room seq" assertion deterministic.
+  // makes the "no extra room seq" assertion deterministic.
   const stop = await apiFetch(hub, `/api/v1/agents/${leader.agentId}/stop`, { method: 'POST', body: '{}' });
   expect(stop.status).toBe(200);
   await waitUntilApi(async () => {
@@ -56,35 +78,29 @@ test('E3 notice inbox: decision creates a readable notice without consuming room
   const decision = await apiFetch(hub, `/api/v1/rooms/${leader.roomId}/messages`, {
     method: 'POST',
     body: JSON.stringify({
-      kind: 'decision',
-      data: { refMessageId: cardId, decision: 'approved', note: '可以' },
+      kind: 'text',
+      content: [{ type: 'decision', request: requestId, approve: true }, '可以'],
     }),
   });
   expect(decision.status).toBe(200);
 
-  // Unified notice: approval.resolved is a pending system line while the
-  // stopped leader has not pulled it yet.
-  const notice = await waitUntilApi(async () => {
-    const list = await mcpTool(hub, leader.token, 'notice_list', { limit: 20 });
-    const line = (list.system || []).find((entry) => entry.includes('approval.resolved'));
-    return line ? { list, line } : null;
-  }, { timeout: 10_000, message: 'approval.resolved system notice' });
-  expect(notice.line).toContain('approval.resolved');
-  expect(Array.isArray(notice.list.rooms)).toBe(true);
-  expect(notice.list.notices).toBeUndefined();
-
-  // Notice does not occupy room seq: only the decision message was appended.
-  const afterMsg = await apiFetch(hub, `/api/v1/rooms/${leader.roomId}/messages?afterSeq=0&limit=100`);
-  expect(afterMsg.body.data.latestSeq).toBe(beforeSeq + 1);
-  const decisionMsg = afterMsg.body.data.messages.find((m) => m.kind === 'decision');
-  expect(decisionMsg.data.refMessageId).toBe(cardId);
-  const cardAfter = afterMsg.body.data.messages.find((m) => m.id === cardId);
-  expect(cardAfter.card.status).toBe('approved');
-
-  // Pulling counts as seen: the system line is delivered and disappears.
+  // Unified notice shape remains {rooms, system}; the legacy notices array is gone.
+  const list = await mcpTool(hub, leader.token, 'notice_list', { limit: 20 });
+  expect(Array.isArray(list.rooms)).toBe(true);
+  expect(Array.isArray(list.system)).toBe(true);
+  for (const line of list.system) expect(typeof line).toBe('string');
+  expect(list.notices).toBeUndefined();
   const listAfter = await mcpTool(hub, leader.token, 'notice_list', { limit: 20 });
   expect(listAfter.notices).toBeUndefined();
-  expect(listAfter.system || []).not.toContain(notice.line);
+
+  // Only the decision message was appended (no card update message, no notice row).
+  const afterMsg = await apiFetch(hub, `/api/v1/rooms/${leader.roomId}/messages?afterSeq=0&limit=100`);
+  expect(afterMsg.body.data.latestSeq).toBe(beforeSeq + 1);
+  const decisionMsg = afterMsg.body.data.messages.find((m) => m.kind === 'text' && m.content?.some((p) => p?.type === 'decision'));
+  expect(decisionMsg).toBeTruthy();
+  expect(decisionMsg.decisions[0]).toMatchObject({ request: requestId, approve: true, kind: 'final_rollup' });
+  const requestAfter = afterMsg.body.data.messages.find((m) => m.id === requestId);
+  expect(requestAfter.requests[0].status).toBe('approved');
 
   // notice_read is deleted: calls fail as unknown tool.
   const deleted = await mcpToolError(hub, leader.token, 'notice_read', { noticeId: 'notice_gone' });
@@ -94,10 +110,10 @@ test('E3 notice inbox: decision creates a readable notice without consuming room
   const todos = await apiFetch(hub, '/api/v1/todos?status=all');
   expect(todos.status).toBe(404);
 
-  // Timeline still readable and the decision is rendered in the UI after reload.
+  // Timeline still readable and the new request/decision cards render after reload.
   const messages = await listMessagesApi(hub, leader.roomId);
-  expect(messages.some((m) => m.kind === 'decision')).toBe(true);
+  expect(messages.some((m) => m.decisions?.some((d) => d.request === requestId && d.approve === true))).toBe(true);
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.locator(`[data-testid="approval-card"][data-card-id="${cardId}"]`)).toHaveAttribute('data-status', 'approved', { timeout: 25_000 });
-  await expect(page.getByTestId('decision-card').filter({ hasText: '已同意' }).first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(`[data-testid="request-card"][data-request-message-id="${requestId}"]`)).toHaveAttribute('data-request-status', 'approved', { timeout: 25_000 });
+  await expect(page.getByTestId('decision-card').filter({ hasText: '通过' }).first()).toBeVisible({ timeout: 15_000 });
 });

@@ -121,7 +121,7 @@ export function pendingRequestKindLabel(kind: string | undefined): string {
   if (known) return known
   const pretty = raw.replace(/[_-]+/g, ' ').trim()
   if (!pretty) return raw
-  // Keep non-Latin labels readable; title-case Latin words (e.g. Meeting Request).
+  // Keep non-Latin labels readable; title-case Latin words (e.g. Final Rollup).
   return pretty.replace(/[A-Za-z][A-Za-z0-9]*/g, (word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
 }
 

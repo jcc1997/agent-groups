@@ -11,18 +11,14 @@ import type { ChatImage } from './lib/chatImages'
 import type { ReferenceCard } from './lib/referenceCards'
 import type { DecisionState, MessageContent, RequestState } from './api/types'
 
-/** Room segment on the old leader route view models (new URLs always map to `direct`). */
-export type RoomKind = 'direct' | 'acceptance'
-export type BoardViewKind = 'board' | 'chat'
+/** Room segment on the leader route view model (new URLs always map to `direct`). */
+export type RoomKind = 'direct'
 
 export type Route =
   | { name: 'leaders' }
-  | { name: 'leader'; leaderId: string; room: RoomKind; acceptanceRoomId?: string; thread?: string; hash?: string }
+  | { name: 'leader'; leaderId: string; room: RoomKind; thread?: string; hash?: string }
   | { name: 'leader-config'; leaderId: string }
-  | { name: 'acceptances' }
   | { name: 'cos' }
-  | { name: 'meetings' }
-  | { name: 'meeting'; meetingId: string; boardView?: BoardViewKind }
   | { name: 'projects' }
   | { name: 'project'; projectId: string }
   | { name: 'project-settings'; projectId: string }
@@ -37,60 +33,6 @@ export interface PageProps {
   route: Route
   onNavigate: (path: string) => void
 }
-
-/* -------------------------------------------------------------------------- */
-/* Cards (message-attached projections, CR-004)                                */
-/* -------------------------------------------------------------------------- */
-
-export interface ApprovalCard {
-  kind: 'approval'
-  id: string
-  title: string
-  why: string
-  risk: string
-  status: 'pending' | 'approved' | 'rejected'
-}
-
-export interface NoticeCard {
-  kind: 'notice'
-  id: string
-  text: string
-  /** Optional card title (backend card may include one). */
-  title?: string
-}
-
-export interface MeetingRequestCard {
-  kind: 'meeting_request'
-  id: string
-  title: string
-  agenda?: string
-  participantIds: string[]
-  /** Backend `card.meetingId`; needed by confirm/defer (`POST /meetings/{id}/...`). */
-  meetingId?: string
-  projectId?: string
-  issueId?: string
-  status: 'pending' | 'confirmed' | 'declined'
-}
-
-export interface AcceptanceCard {
-  kind: 'acceptance'
-  id: string
-  title: string
-  summary?: string
-  howVerified?: string[] | string
-  evidence?: string[] | Array<{ label?: string; href?: string }>
-  knownLimits?: string
-  branch?: string
-  round?: number
-  issueId?: string
-  /** All issues covered by the n:1 acceptance card (primary first). */
-  issueIds?: string[]
-  status: 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'superseded'
-  /** Boss note (approved) or reject reason (rejected) of an acceptance result card. */
-  note?: string
-}
-
-export type MessageCard = ApprovalCard | NoticeCard | MeetingRequestCard | AcceptanceCard
 
 /* -------------------------------------------------------------------------- */
 /* Messages                                                                    */
@@ -148,7 +90,6 @@ export interface Message {
   replies?: ThreadReply[]
   at?: string
   tokens?: ComposerToken[]
-  card?: MessageCard
   unread?: boolean
   /* Real-data extensions (optional; prototype components ignore them). */
   authorId?: string
@@ -185,7 +126,6 @@ export interface ChatMessage {
   replies?: ThreadReply[]
   at?: string
   tokens?: ComposerToken[]
-  card?: MessageCard
   authorId?: string
   authorKind?: string
   seq?: number
@@ -219,45 +159,6 @@ export interface ComposerPayload {
   mentions?: string[]
   /** Quoted-reference card sent as message `data.ref`. */
   reference?: ReferenceCard
-}
-
-/** Meeting room state: whiteboard page, discussion, draft. */
-export interface MeetingState {
-  pageId: string
-  messages: ChatMessage[]
-  draft: string
-  chatOpen: boolean
-}
-
-export type MeetingStatus = 'requested' | 'open' | 'closed' | 'cancelled'
-
-export interface MeetingParticipant {
-  agentId: string
-  role?: string
-  name?: string
-}
-
-/** A multi-leader meeting pulled out of leader rooms into the global 会议 space. */
-export interface Meeting {
-  id: string
-  title: string
-  status: MeetingStatus
-  participantIds: string[]
-  /** Backend detail shape (role/name); optional so prototype pages still work. */
-  participants?: MeetingParticipant[]
-  agenda?: string
-  roomId?: string
-  projectId?: string
-  issueId?: string
-  createdBy?: string
-  createdAt: string
-  confirmedAt?: string
-  closedAt?: string
-  /** Internal to the server now; kept optional for prototype-shaped views. */
-  preMeetingSites?: Record<string, string>
-  state?: MeetingState
-  minutes?: string
-  sourceRequestId?: string
 }
 
 export type CoSStatus =
@@ -311,13 +212,10 @@ export interface Leader {
   /** Per-agent system prompt (专属 prompt). */
   prompt?: string
   status: 'busy' | 'idle' | 'stalled' | 'stopped' | 'starting' | 'error' | 'unknown' | string
-  acceptance?: { title: string; summary: string }
   messages: Message[]
   unread?: boolean
   unreadCount?: number
   lastMessage?: string
-  lastMessageKind?: string
-  lastCard?: MessageCard | null
   currentRoomId?: string
 }
 
@@ -339,7 +237,6 @@ export interface Issue {
   leaderId?: string
   goal: string
   criteria: string
-  constraints: string
   tasks: Task[]
 }
 
@@ -348,16 +245,4 @@ export interface Project {
   name: string
   description?: string
   issues: Issue[]
-}
-
-export interface BoardBlock {
-  id: string
-  type: 'heading' | 'paragraph' | 'list' | 'table' | 'diagram' | string
-  text: string
-}
-
-export interface BoardPage {
-  id: string
-  title: string
-  blocks: BoardBlock[]
 }

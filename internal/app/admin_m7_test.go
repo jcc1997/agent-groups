@@ -13,27 +13,20 @@ import (
 func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	e := newM7Env(t)
 	leaderA, roomA := e.createLeader("Leader A")
-	leaderB, roomB := e.createLeader("Leader B")
+	_, roomB := e.createLeader("Leader B")
 	_, _ = e.seedCoS()
 	niumaID, officeRoom := e.createNiuma(leaderA, "Niuma A")
 	_ = niumaID
 
-	// Meeting room + acceptance room.
-	mtg, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{Title: "Sync", ParticipantIDs: []string{leaderA, leaderB}})
-	if err != nil {
-		t.Fatalf("create meeting: %v", err)
-	}
-	meetingRoom := mtg["roomId"].(string)
+	// Legacy acceptance room kind stays visible to the boss.
 	now := nowString()
-	proj := shared.Project{ID: "proj-vis", Name: "P", Status: shared.ProjectActive, CreatedAt: now, UpdatedAt: now}
-	_ = e.store.CreateProject(e.ctx, proj)
-	req := shared.Issue{ID: "req-vis", ProjectID: proj.ID, Title: "验收", OwnerAgentID: leaderA, Status: shared.IssueOpen, CreatedAt: now, UpdatedAt: now}
-	_ = e.store.CreateIssue(e.ctx, req)
-	accOut, serr := e.callTool(leaderA, "acceptance_submit", map[string]any{"issueId": req.ID, "summary": "done"})
-	if serr != nil {
-		t.Fatalf("acceptance_submit: %v", serr)
+	accRoom := "room_vis_acc"
+	if cerr := e.store.CreateRoom(e.ctx, shared.Room{ID: accRoom, Kind: shared.RoomLeader, Title: "验收", Status: shared.RoomOpen, CreatedAt: now}, []shared.RoomMember{
+		{ID: "mbr_vis_acc_boss", RoomID: accRoom, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
+		{ID: "mbr_vis_acc_leader", RoomID: accRoom, AgentID: leaderA, Role: shared.RoleLeader, DisplayName: "Leader A", JoinedAt: now},
+	}); cerr != nil {
+		t.Fatalf("create legacy acceptance room: %v", cerr)
 	}
-	accRoom := accOut["roomId"].(string)
 	bossRoom, ok, _ := e.store.BossRoom(e.ctx)
 	if !ok {
 		t.Fatalf("boss room missing after seedCoS")
@@ -47,7 +40,7 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	for _, r := range rooms {
 		seen[r.Room.ID] = true
 	}
-	for _, id := range []string{bossRoom.ID, roomA, roomB, meetingRoom, accRoom, officeRoom} {
+	for _, id := range []string{bossRoom.ID, roomA, roomB, accRoom, officeRoom} {
 		if !seen[id] {
 			t.Fatalf("BossRooms missing visible room %s", id)
 		}
@@ -62,7 +55,6 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 		{bossRoom.ID, true},
 		{roomA, true},
 		{roomB, true},
-		{meetingRoom, true},
 		{accRoom, true},
 		{"room-missing", false},
 	}
@@ -77,8 +69,8 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	}
 
 	// SSE visibility: message.created / message.updated in office rooms are
-	// visible to the boss (T6); leader-room events pass; site.changed/
-	// meeting.updated are not room-scoped and pass through.
+	// visible to the boss (T6); leader-room events pass; site.changed is not
+	// room-scoped and passes through.
 	officeCreated, _ := json.Marshal(map[string]any{
 		"roomId":  officeRoom,
 		"message": map[string]any{"id": "m1", "roomId": officeRoom, "kind": "text", "content": []any{"team chatter"}},
@@ -102,7 +94,7 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	}
 	leaderUpdated, _ := json.Marshal(map[string]any{
 		"roomId":  roomA,
-		"message": map[string]any{"id": "m3", "roomId": roomA, "kind": "approval_request"},
+		"message": map[string]any{"id": "m3", "roomId": roomA, "kind": "notice"},
 	})
 	if !e.app.BossEventVisible("message.updated", leaderUpdated) {
 		t.Fatalf("leader room message.updated hidden from boss SSE")
@@ -112,10 +104,6 @@ func TestM7AdminVisibilityHidesOfficeRooms(t *testing.T) {
 	})
 	if !e.app.BossEventVisible("site.changed", siteChanged) {
 		t.Fatalf("site.changed filtered out")
-	}
-	meetingUpdated, _ := json.Marshal(map[string]any{"meeting": map[string]any{"id": "mtg_1", "status": "open"}})
-	if !e.app.BossEventVisible("meeting.updated", meetingUpdated) {
-		t.Fatalf("meeting.updated filtered out")
 	}
 }
 

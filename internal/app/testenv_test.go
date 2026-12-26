@@ -30,8 +30,8 @@ import (
 // 6-T2 replaced the 9 legacy issue-board tools (board_read + block_* + page_*)
 // with board_read + board_edit (-7) = 64; issue 5 adds playbook_read,
 // playbook_update, issue_list and work_overview (+4) = 68;
-// issue 7 adds page_router (+1) = 69.
-const wantToolCount = 69
+// issue 7 adds page_router (+1) = 69; issue 9 removes 7 legacy meeting/acceptance tools (-7) = 62.
+const wantToolCount = 62
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {
@@ -579,19 +579,8 @@ func (e *appEnv) waitSends(agentID string, n int) []fakeSend {
 	return e.rt.sendsFor(agentID)
 }
 
-// pendingCards returns the derived pending card projections authored by
-// agentID (CR-004: card state is never persisted; there is no todo table).
-func (e *appEnv) pendingCards(agentID string) []shared.Card {
-	e.t.Helper()
-	list, err := e.app.PendingCards(context.Background(), agentID)
-	if err != nil {
-		e.t.Fatalf("pending cards: %v", err)
-	}
-	return list
-}
-
 // seedCoS inserts the singleton cos agent + boss room, adds the
-// cos to existing leader/acceptance/meeting rooms and points the cos
+// cos to existing leader/meeting rooms and points the cos
 // site at the boss room (Boss has no site). It mirrors what POST /api/v1/cos
 // does (B2) so legacy app tests can exercise cos-aware behavior.
 // issueCreateLegacy creates an issue for pre-T2 fixtures: leader calls used to
@@ -663,7 +652,7 @@ func (e *appEnv) seedCoS() (agentID, bossRoomID string) {
 		if r.ID == bossRoomID {
 			continue
 		}
-		if r.Kind == shared.RoomLeader || r.Kind == shared.RoomAcceptance || r.Kind == shared.RoomMeeting {
+		if r.Kind == shared.RoomLeader {
 			if _, found, err := e.store.GetRoomMemberByAgent(ctx, r.ID, secID); err == nil && !found {
 				_ = e.store.AddRoomMember(ctx, shared.RoomMember{
 					ID: id.New("mbr"), RoomID: r.ID, AgentID: secID, Role: shared.RoleCoS, DisplayName: sec.Name, JoinedAt: now,

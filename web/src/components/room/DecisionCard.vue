@@ -6,7 +6,6 @@ import type {
   MessageContent,
   MessageContentObject,
 } from '../../api/types'
-import { isDecisionApproved } from '../../lib/cards'
 import { useRoomsStore } from '../../stores/rooms'
 
 /**
@@ -15,8 +14,7 @@ import { useRoomsStore } from '../../stores/rooms'
  * Shows `✓ 通过` / `✕ 没通过` with the request kind and title; clicking scrolls
  * to the referenced request card and flashes it. The kind/title/url come from
  * the server `decisions[i]` summary, falling back to the referenced request
- * message content when absent. The legacy `kind='decision'` card API is kept
- * for old MessageItem callers.
+ * message content when absent.
  */
 const props = defineProps<{
   /** Server decision summary for this decision part. */
@@ -39,8 +37,6 @@ const props = defineProps<{
   messageId?: string
   /** Optional host handler; defaults to local DOM scroll+flash / focus event. */
   onFocusRequest?: (requestId: string) => void
-  /** Legacy MessageItem input (`kind='decision'` with data.refMessageId). */
-  message?: ChatMessage
 }>()
 
 const rooms = useRoomsStore()
@@ -48,7 +44,7 @@ const rootRef = ref<HTMLElement | null>(null)
 let flashTimer: ReturnType<typeof setTimeout> | null = null
 
 const contentParts = computed<readonly MessageContent[]>(() =>
-  props.messageContent ?? props.content ?? props.message?.content ?? [],
+  props.messageContent ?? props.content ?? [],
 )
 const inlineDecisionPart = computed<MessageContentObject | undefined>(() => {
   if (props.decisionPart ?? props.part) return props.decisionPart ?? props.part
@@ -62,24 +58,7 @@ const indexedDecision = computed<DecisionState | undefined>(() => {
     return props.decision ?? props.state ?? props.decisionState
   }
   if (props.decisions?.length) return props.decisions[props.decisionIndex ?? 0] ?? props.decisions[0]
-  if (props.message?.decisions?.length) return props.message.decisions[props.decisionIndex ?? 0] ?? props.message.decisions[0]
   return undefined
-})
-const isNewCard = computed(() => {
-  if (
-    indexedDecision.value ||
-    props.decisions ||
-    props.messageContent !== undefined ||
-    props.content !== undefined ||
-    props.part ||
-    props.decisionPart
-  ) {
-    return true
-  }
-  const legacy = props.message
-  if (!legacy) return false
-  if (legacy.kind === 'decision' && legacy.data && (legacy.data as Record<string, unknown>).refMessageId) return false
-  return Boolean(inlineDecisionPart.value)
 })
 
 const requestId = computed(() => {
@@ -219,64 +198,27 @@ function focusRequest(event?: Event): void {
 
 onBeforeUnmount(clearFlash)
 
-/* ------------------------------ legacy path ----------------------------- */
-
-const legacyDecision = computed(() => {
-  const legacy = props.message
-  if (!legacy) return { approved: false, rejected: false, note: '' }
-  const raw = legacy.data.decision
-  const value = typeof raw === 'string' ? raw : ''
-  const note = legacy.data.note
-  return {
-    approved: isDecisionApproved(value),
-    rejected: Boolean(value) && !isDecisionApproved(value),
-    note: typeof note === 'string' ? note : '',
-  }
-})
-const legacyStateLabel = computed(() => {
-  if (props.message?.pending) return '发送中…'
-  if (props.message?.failed) return '发送失败'
-  return 'boss 裁决'
-})
 </script>
 
 <template>
-  <template v-if="isNewCard">
-    <button
-      ref="rootRef"
-      type="button"
-      class="decision-card approval-decision-card"
-      :class="{ approved: approve, rejected: !approve }"
-      data-testid="decision-card"
-      data-part="decision"
-      :data-message-id="props.messageId"
-      :data-request-id="requestId"
-      :data-approve="approve ? 'true' : 'false'"
-      @click="focusRequest"
-    >
-      <span class="decision-verdict">{{ approve ? '✓ 通过' : '✕ 没通过' }}</span>
-      <span class="decision-kind">{{ kindLabel }}</span>
-      {{ ' ' }}
-      <span class="decision-title">{{ title }}</span>
-      <span class="decision-chevron" aria-hidden="true">›</span>
-    </button>
-  </template>
-  <div
-    v-else
-    class="msg-card decision-card"
-    :class="{ approved: legacyDecision.approved, rejected: legacyDecision.rejected }"
+  <button
+    ref="rootRef"
+    type="button"
+    class="decision-card approval-decision-card"
+    :class="{ approved: approve, rejected: !approve }"
     data-testid="decision-card"
-    :data-message-id="props.message?.id"
+    data-part="decision"
+    :data-message-id="props.messageId"
+    :data-request-id="requestId"
+    :data-approve="approve ? 'true' : 'false'"
+    @click="focusRequest"
   >
-    <div class="msg-card-head">
-      <span>裁决</span>
-      <span class="msg-card-status">{{ legacyStateLabel }}</span>
-    </div>
-    <div class="decision-line">
-      <span class="decision-verdict">{{ legacyDecision.approved ? '已同意' : legacyDecision.rejected ? '已打回' : '裁决' }}</span>
-      <span v-if="legacyDecision.note" class="decision-note">{{ legacyDecision.note }}</span>
-    </div>
-  </div>
+    <span class="decision-verdict">{{ approve ? '✓ 通过' : '✕ 没通过' }}</span>
+    <span class="decision-kind">{{ kindLabel }}</span>
+    {{ ' ' }}
+    <span class="decision-title">{{ title }}</span>
+    <span class="decision-chevron" aria-hidden="true">›</span>
+  </button>
 </template>
 
 <style scoped>

@@ -621,7 +621,7 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 				return err
 			}
 			// Keep every room membership row in sync (the cos is a member
-			// of many rooms: boss room, leader rooms, acceptance/meeting rooms).
+			// of many rooms: boss room, leader rooms, team office rooms).
 			if memberRooms, rerr := q.ListRoomsByAgent(ctx, agentID); rerr == nil {
 				for _, room := range memberRooms {
 					if err := q.UpdateRoomMemberDisplayName(ctx, room.ID, agentID, newName); err != nil {
@@ -673,34 +673,6 @@ func (a *App) publishAgentStatus(ctx context.Context, agentID, reason string) {
 		a.agentWorkingStopped(agentID, reason)
 	}
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": reason})
-}
-
-// stopNiuma stops all niuma agents owned by leaderID (acceptance accepted).
-// Errors are logged, not propagated: the decision stands.
-func (a *App) stopNiuma(ctx context.Context, leaderID string) {
-	children, err := a.store.AgentsByLeader(ctx, leaderID)
-	if err != nil {
-		a.log.Warn("list niuma failed", "leaderId", leaderID, "error", err)
-		return
-	}
-	for _, child := range children {
-		if child.Role != shared.RoleNiuma {
-			continue
-		}
-		switch child.Status {
-		case shared.AgentIdle, shared.AgentRunning, shared.AgentStarting, shared.AgentStalled:
-		default:
-			continue
-		}
-		if err := a.runtime.Stop(ctx, child.ID); err != nil {
-			a.log.Warn("stop niuma runtime failed", "agentId", child.ID, "error", err)
-		}
-		if err := a.store.UpdateAgentStatus(ctx, child.ID, shared.AgentStopped, "", nowString()); err != nil {
-			a.log.Warn("mark niuma stopped failed", "agentId", child.ID, "error", err)
-			continue
-		}
-		a.publishAgentStatus(ctx, child.ID, "acceptance accepted")
-	}
 }
 
 func stringField(raw json.RawMessage, key string) string {
