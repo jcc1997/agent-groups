@@ -54,12 +54,11 @@ test-preview:
 check: lint test web-check test-web test-preview
 	@echo "PR gate OK"
 
-# Contract suites (G2 architecture boundaries, R1 runtime conformance ×3,
-# A1 acceptance behavior contract). No browser or built binary needed.
+# Contract suites (G2 architecture boundaries, R1 runtime conformance ×3).
+# No browser or built binary needed.
 test-contract:
 	go test ./test/architecture -count=1
 	go test ./internal/runtime -run TestRuntimeConformance -count=3
-	go test ./internal/app -run 'TestAcceptanceContract' -count=1
 
 # Distributed harness against the real binary: F1–F11 in strict mode (a SKIP
 # fails too). Single runner; do not run alongside `make e2e`.

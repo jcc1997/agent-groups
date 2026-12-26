@@ -3,7 +3,7 @@
 // spec files evenly; each shard runs them serially). Every shard gets its own
 // hub port (base+1..base+N) and derived Vite port, so separate hubs, data
 // dirs and browsers never share state. Single spec:
-//   cd test/e2e && E2E_HUB_PORT=46400 npx playwright test tests/05-acceptance.spec.mjs
+//   cd test/e2e && E2E_HUB_PORT=46400 npx playwright test tests/04-notice-inbox.spec.mjs
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

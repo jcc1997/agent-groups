@@ -19,7 +19,7 @@ CoS:
         projectId: $项目.id
         title: 断网也能记账
         goal: 断网时也能记三笔账，重启后三笔都在；联网后自动同步，不重复。
-        acceptance: 飞行模式下记三笔，重启后三笔都在。
+        frame: 飞行模式下记三笔，重启后三笔都在。
         ownerAgentId: $小周.agent.id
       save: issue
     - wait: 500ms
