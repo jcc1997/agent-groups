@@ -566,9 +566,89 @@ export interface Project {
   name: string
   description?: string
   status: string
+  /** Location: either a repo (repoUrl/defaultBranch) or a machine directory (nodeId/directory). */
+  repoUrl?: string
+  defaultBranch?: string
+  nodeId?: string
+  directory?: string
+  /** Project Playbook Markdown projection (GET project/playbook also served separately). */
+  playbook?: string
   createdAt?: string
   updatedAt?: string
   archivedAt?: string
+}
+
+/** PATCH /api/v1/projects/{id}: omitted fields stay unchanged, empty strings clear. */
+export interface ProjectPatch {
+  name?: string
+  description?: string
+  repoUrl?: string
+  defaultBranch?: string
+  nodeId?: string
+  directory?: string
+  status?: string
+}
+
+export interface ProjectPlaybook {
+  projectId: string
+  content: string
+  updatedAt?: string
+}
+
+/** One audit entry in GET /api/v1/issues/{id}/changes (newest first). */
+export interface IssueChange {
+  id: string | number
+  actorId: string
+  actorName: string
+  actorRole: string
+  isBoss: boolean
+  action: string
+  summary: string
+  detail?: unknown
+  createdAt: string
+  /** T5 adds these so Boss/CoS can jump to the decision/request message. */
+  roomId?: string
+  messageId?: string
+}
+
+/** POST /api/v1/issues/{id}/owner body: ownerAgentId="" releases ownership. */
+export interface IssueOwnerOverrideInput {
+  ownerAgentId: string
+  reason: string
+  scope: string
+}
+
+export interface IssueOwnerOverrideResult {
+  issue: Issue
+  previousOwnerAgentId: string
+  changed: boolean
+  action: string
+}
+
+/** PATCH /api/v1/issues/{id}: omitted fields stay unchanged, empty strings clear. */
+export interface IssuePatch {
+  title?: string
+  goal?: string
+  frame?: string
+  track?: string
+  priority?: string
+  waitingOnIssueId?: string
+  ownerAgentId?: string
+  status?: string
+  archived?: boolean
+}
+
+/** T5 pending request projection (additive; may be absent on older Hubs). */
+export interface IssuePendingRequest {
+  messageId?: string
+  roomId?: string
+  authorId?: string
+  authorName?: string
+  kind?: string
+  body?: string
+  createdAt?: string
+  url?: string
+  [key: string]: unknown
 }
 
 export interface Issue {
@@ -578,6 +658,13 @@ export interface Issue {
   goal: string
   acceptance: string
   constraints: string
+  /** 1-based per-project issue number (T6b read model; defaults to 0). */
+  number?: number
+  /** high | medium | low (empty when older payloads omit it). */
+  priority?: string
+  track?: string
+  waitingOnIssueId?: string
+  frame?: string
   ownerAgentId?: string
   /**
    * Ownership + in-flight read projection (derived by the Hub, additive):
@@ -594,21 +681,35 @@ export interface Issue {
   inFlightTaskCount?: number
   status: string
   acceptanceRound: number
+  /** Task rollup projection for the issue list (defaults to 0/0). */
+  taskTotal?: number
+  taskDone?: number
+  /** T5 pending request projection (when present, counts as 等批准). */
+  pendingRequest?: IssuePendingRequest
   createdAt?: string
   updatedAt?: string
   closedAt?: string
+  archivedAt?: string
 }
 
 export interface Task {
   id: string
   issueId: string
+  /** 1-based task number inside the issue (defaults to 0; >0 gives `#number`). */
+  number?: number
   title: string
   description?: string
+  /** Markdown Brief (T3); empty falls back to the legacy description. */
+  brief?: string
+  /** Markdown completion criteria; empty renders `—`. */
+  completionCriteria?: string
   status: string
   ownerAgentId?: string
   branch?: string
   mrUrl?: string
   dependsOn?: string
+  /** T3 dependency task ids; defaults to an empty array. */
+  dependsOnIds?: string[]
   worktree?: string
   createdAt?: string
   updatedAt?: string

@@ -179,6 +179,13 @@ const (
 	IssueCancelled = "cancelled"
 )
 
+// Issue priorities (D4 issues.priority).
+const (
+	IssuePriorityHigh   = "high"
+	IssuePriorityMedium = "medium"
+	IssuePriorityLow    = "low"
+)
+
 // Task statuses (D4 tasks.status).
 const (
 	TaskBacklog    = "backlog"
@@ -471,6 +478,16 @@ type RequestContent struct {
 	Kind string `json:"kind"` // handback|final_rollup|proposal
 	URL  string `json:"url,omitempty"`
 	Body string `json:"body"`
+
+	// Targets and payload for the request kinds. They are optional on the
+	// wire for backwards compatibility; approval-time handlers validate that
+	// the kind-specific fields are present and valid.
+	TaskID        string   `json:"taskId,omitempty"`        // handback target task id
+	IssueIDs      []string `json:"issueIds,omitempty"`      // final_rollup target issue ids
+	ProjectID     string   `json:"projectId,omitempty"`     // proposal target project (optional; inferred when empty)
+	Title         string   `json:"title,omitempty"`         // proposal new issue title
+	Background    string   `json:"background,omitempty"`    // proposal new issue background
+	DesiredResult string   `json:"desiredResult,omitempty"` // proposal new issue desired result
 }
 
 // DecisionContent approves or rejects a request message (request = the
@@ -837,6 +854,7 @@ type Site struct {
 
 // AuditEntry is one audit_log row including the M7 delegation/source columns.
 type AuditEntry struct {
+	ID              int64
 	ActorID         string
 	Action          string
 	Target          string
@@ -975,6 +993,9 @@ type Project struct {
 	Status        string `json:"status"`
 	RepoURL       string `json:"repoUrl,omitempty"`
 	DefaultBranch string `json:"defaultBranch,omitempty"`
+	NodeID        string `json:"nodeId,omitempty"`
+	Directory     string `json:"directory,omitempty"`
+	Playbook      string `json:"playbook,omitempty"`
 	CreatedAt     string `json:"createdAt"`
 	UpdatedAt     string `json:"updatedAt"`
 	ArchivedAt    string `json:"archivedAt,omitempty"`
@@ -982,13 +1003,18 @@ type Project struct {
 
 // Issue is a work issue (D4 issues).
 type Issue struct {
-	ID           string `json:"id"`
-	ProjectID    string `json:"projectId"`
-	Title        string `json:"title"`
-	Goal         string `json:"goal"`
-	Acceptance   string `json:"acceptance"`
-	Constraints  string `json:"constraints"`
-	OwnerAgentID string `json:"ownerAgentId"`
+	ID               string `json:"id"`
+	ProjectID        string `json:"projectId"`
+	Number           int    `json:"number"`
+	Title            string `json:"title"`
+	Goal             string `json:"goal"`
+	Acceptance       string `json:"acceptance,omitempty"`
+	Constraints      string `json:"constraints,omitempty"`
+	OwnerAgentID     string `json:"ownerAgentId"`
+	Priority         string `json:"priority"`
+	Track            string `json:"track"`
+	WaitingOnIssueID string `json:"waitingOnIssueId,omitempty"`
+	Frame            string `json:"frame"`
 	// Ownership + in-flight projection (derived on read, never persisted):
 	// ownerStatus is active|left|archived|none, ownerName resolves the owner
 	// agent, inFlight is true only when an in_progress task exists, and
@@ -1003,24 +1029,105 @@ type Issue struct {
 	InFlightTaskCount int      `json:"inFlightTaskCount"`
 	Status            string   `json:"status"`
 	AcceptanceRound   int      `json:"acceptanceRound"`
+	TaskTotal         int      `json:"taskTotal"`
+	TaskDone          int      `json:"taskDone"`
 	CreatedAt         string   `json:"createdAt"`
 	UpdatedAt         string   `json:"updatedAt"`
 	ClosedAt          string   `json:"closedAt,omitempty"`
+	ArchivedAt        string   `json:"archivedAt,omitempty"`
+
+	// PendingRequest is the derived read-only pending Final Rollup request
+	// waiting on the CoS for this issue (never persisted). Absent when none is
+	// pending, or when the issue is cancelled/archived.
+	PendingRequest *IssuePendingRequest `json:"pendingRequest,omitempty"`
+}
+
+// IssuePendingRequest is the read-only projection of one undecided Final
+// Rollup request targeting an issue (the newest when several are pending).
+type IssuePendingRequest struct {
+	MessageID  string `json:"messageId"`
+	RoomID     string `json:"roomId"`
+	AuthorID   string `json:"authorId"`
+	AuthorName string `json:"authorName"`
+	Kind       string `json:"kind"`
+	Body       string `json:"body"`
+	URL        string `json:"url,omitempty"`
+	CreatedAt  string `json:"createdAt"`
+}
+
+// WorkOverview is the compact global read model returned by the CoS-only
+// work_overview tool. All arrays are non-nil (empty arrays when no data).
+type WorkOverview struct {
+	Projects    []WorkOverviewProject  `json:"projects"`
+	AwaitingCoS []WorkOverviewAwaiting `json:"awaitingCoS"`
+}
+
+// WorkOverviewProject is one active project with issue state counts and its
+// current draft/open issue summaries.
+type WorkOverviewProject struct {
+	ProjectID      string              `json:"projectId"`
+	Name           string              `json:"name"`
+	Status         string              `json:"status"`
+	Todo           int                 `json:"todo"`
+	InProgress     int                 `json:"inProgress"`
+	Done           int                 `json:"done"`
+	Cancelled      int                 `json:"cancelled"`
+	ArchivedIssues int                 `json:"archivedIssues"`
+	Issues         []WorkOverviewIssue `json:"issues"`
+}
+
+// WorkOverviewIssue is one current (draft/open) issue summary in a project.
+type WorkOverviewIssue struct {
+	ID               string               `json:"id"`
+	Number           int                  `json:"number"`
+	Title            string               `json:"title"`
+	Status           string               `json:"status"`
+	Priority         string               `json:"priority"`
+	OwnerAgentID     string               `json:"ownerAgentId"`
+	OwnerName        string               `json:"ownerName"`
+	WaitingOnIssueID string               `json:"waitingOnIssueId"`
+	TaskDone         int                  `json:"taskDone"`
+	TaskTotal        int                  `json:"taskTotal"`
+	PendingRequest   *IssuePendingRequest `json:"pendingRequest,omitempty"`
+}
+
+// WorkOverviewAwaiting is one item waiting on CoS: an undecided Final Rollup
+// or Proposal request sent from a Leader room, or an unassigned draft issue
+// (kind="issue_unassigned").
+type WorkOverviewAwaiting struct {
+	Kind             string   `json:"kind"`
+	RequestMessageID string   `json:"requestMessageId,omitempty"`
+	RoomID           string   `json:"roomId,omitempty"`
+	AuthorID         string   `json:"authorId,omitempty"`
+	AuthorName       string   `json:"authorName,omitempty"`
+	Body             string   `json:"body,omitempty"`
+	IssueIDs         []string `json:"issueIds,omitempty"`
+	Title            string   `json:"title,omitempty"`
+	CreatedAt        string   `json:"createdAt"`
+	// issue_unassigned fields
+	ProjectID string `json:"projectId,omitempty"`
+	IssueID   string `json:"issueId,omitempty"`
+	Number    int    `json:"number,omitempty"`
+	Status    string `json:"status,omitempty"`
 }
 
 // Task is a work task (D4 tasks).
 type Task struct {
-	ID           string `json:"id"`
-	IssueID      string `json:"issueId"`
-	Title        string `json:"title"`
-	Description  string `json:"description"`
-	Status       string `json:"status"`
-	OwnerAgentID string `json:"ownerAgentId,omitempty"`
-	Branch       string `json:"branch"`
-	MRURL        string `json:"mrUrl"`
-	DependsOn    string `json:"dependsOn"`
-	CreatedAt    string `json:"createdAt"`
-	UpdatedAt    string `json:"updatedAt"`
+	ID                 string   `json:"id"`
+	IssueID            string   `json:"issueId"`
+	Number             int      `json:"number"`
+	Title              string   `json:"title"`
+	Description        string   `json:"description"`
+	CompletionCriteria string   `json:"completionCriteria"`
+	Brief              string   `json:"brief"`
+	Status             string   `json:"status"`
+	OwnerAgentID       string   `json:"ownerAgentId,omitempty"`
+	Branch             string   `json:"branch"`
+	MRURL              string   `json:"mrUrl"`
+	DependsOn          string   `json:"dependsOn"`
+	DependsOnIDs       []string `json:"dependsOnIds,omitempty"`
+	CreatedAt          string   `json:"createdAt"`
+	UpdatedAt          string   `json:"updatedAt"`
 
 	// Derived task-truth projection (read model; never persisted). Filled by
 	// the application layer on task reads; raw store rows carry zero values.
@@ -1484,8 +1591,30 @@ type ProjectDetail struct {
 
 // IssueDetail is GET /api/v1/issues/{id}.
 type IssueDetail struct {
-	Issue Issue  `json:"issue"`
-	Tasks []Task `json:"tasks"`
+	Issue    Issue    `json:"issue"`
+	Tasks    []Task   `json:"tasks"`
+	Project  Project  `json:"project"`
+	Playbook string   `json:"playbook"`
+	Tracks   []string `json:"tracks"`
+}
+
+// IssueChange is one entry in GET /api/v1/issues/{id}/changes (newest first):
+// an audit_log row targeting the issue or one of its tasks.
+type IssueChange struct {
+	ID        int64           `json:"id"`
+	ActorID   string          `json:"actorId"`
+	ActorName string          `json:"actorName"`
+	ActorRole string          `json:"actorRole"`
+	IsBoss    bool            `json:"isBoss"`
+	Action    string          `json:"action"`
+	Summary   string          `json:"summary"`
+	Detail    json.RawMessage `json:"detail,omitempty"`
+	CreatedAt string          `json:"createdAt"`
+	// RoomID/MessageID anchor the change to the room message when the audit
+	// row carries source columns (for example T4 issue.complete/task.complete/
+	// issue.create proposal records), for /rooms/{roomId}#msg-{messageId}.
+	RoomID    string `json:"roomId,omitempty"`
+	MessageID string `json:"messageId,omitempty"`
 }
 
 // IssueOwnerOverrideInput is the Boss HTTP body for

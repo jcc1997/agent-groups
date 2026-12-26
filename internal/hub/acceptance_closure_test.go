@@ -90,13 +90,13 @@ func TestAcceptanceClosureHTTPListSignalsPermissionsAndOutcomes(t *testing.T) {
 	}
 
 	// Project + issues via MCP.
-	projData, errPayload := env.toolData(mcpToken, "project_create", map[string]any{"name": "H1 验收项目"})
+	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "H1 验收项目"})
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}
 	projectID := projData.(map[string]any)["id"].(string)
 	newReq := func(title string) string {
-		data, ep := env.toolData(mcpToken, "issue_create", map[string]any{
+		data, ep := env.issueCreateLegacy(mcpToken, map[string]any{
 			"projectId": projectID, "title": title, "goal": "g", "acceptance": "a",
 		})
 		if ep != nil {

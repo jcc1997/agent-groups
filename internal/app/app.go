@@ -298,6 +298,7 @@ func New(d Deps) *App {
 		a.broker = newNodeBroker(a)
 		a.runtime = a.broker
 	}
+	a.registerWorkDecisionHandlers()
 	return a
 }
 

@@ -372,11 +372,11 @@ func TestAcceptanceApprovedStopsRealTeam(t *testing.T) {
 	ctx := context.Background()
 	niumaID, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "开发"})
 
-	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "teamproj"})
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "teamproj"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
-	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+	req, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": proj.(map[string]any)["id"], "title": "团队验收 issue",
 	})
 	if toolErr != nil {
@@ -412,8 +412,8 @@ func TestTaskAssignStatusNote(t *testing.T) {
 	otherID, _, _ := env.createLeader("别人")
 	otherNiuma, _, _ := env.spawnWorker(otherID, map[string]any{"name": "别人的开发"})
 
-	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "p"})
-	req, _ := env.callTool(leaderID, "issue_create", map[string]any{
+	proj, _ := env.createProjectAsBoss(t, map[string]any{"name": "p"})
+	req, _ := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": proj.(map[string]any)["id"], "title": "r",
 	})
 	task, toolErr := env.callTool(leaderID, "task_create", map[string]any{
@@ -471,25 +471,27 @@ func TestIssueLifecycleBossEndpointsApp(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
-	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "p"})
-	req, _ := env.callTool(leaderID, "issue_create", map[string]any{
+	proj, _ := env.createProjectAsBoss(t, map[string]any{"name": "p"})
+	req, _ := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": proj.(map[string]any)["id"], "title": "r",
 	})
 	reqID := req.(map[string]any)["id"].(string)
 
-	// issue_update cannot set accepted/closed (B6 X1).
-	if _, toolErr := env.callTool(leaderID, "issue_update", map[string]any{
+	// issue_update cannot set accepted/closed directly (B6 X1).
+	secID, _ := env.seedCoS()
+	if _, toolErr := env.callTool(secID, "issue_update", map[string]any{
 		"issueId": reqID, "status": shared.IssueAccepted,
 	}); toolErr == nil || toolErr.Code != shared.CodeConflict {
 		t.Fatalf("issue_update accepted: want CONFLICT, got %v", toolErr)
 	}
-	// Boss cancel then reopen.
+	// Boss cancel then reopen: cancelled issues now reopen to open.
 	cancelled, err := env.app.BossCancelIssue(ctx, reqID, "not needed")
 	if err != nil || cancelled.Status != shared.IssueCancelled {
 		t.Fatalf("cancel = %+v err=%v", cancelled, err)
 	}
-	if _, err := env.app.BossReopenIssue(ctx, reqID); err == nil {
-		t.Fatalf("reopen cancelled issue must fail")
+	reopenedCancelled, err := env.app.BossReopenIssue(ctx, reqID)
+	if err != nil || reopenedCancelled.Status != shared.IssueOpen || reopenedCancelled.ClosedAt != "" {
+		t.Fatalf("reopen cancelled = %+v err=%v", reopenedCancelled, err)
 	}
 	// accepted->reopen path.
 	if err := env.store.SetIssueStatus(ctx, reqID, shared.IssueAccepted, nowString(), nowString()); err != nil {
@@ -508,8 +510,8 @@ func TestIssueLifecycleBossEndpointsApp(t *testing.T) {
 func TestPageIDInvalidIsBadArg(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("周")
-	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "p"})
-	req, _ := env.callTool(leaderID, "issue_create", map[string]any{
+	proj, _ := env.createProjectAsBoss(t, map[string]any{"name": "p"})
+	req, _ := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": proj.(map[string]any)["id"], "title": "r",
 	})
 	reqID := req.(map[string]any)["id"].(string)

@@ -28,40 +28,54 @@ CREATE TABLE projects (
   updated_at      TEXT NOT NULL,
   archived_at     TEXT,
   repo_url        TEXT NOT NULL DEFAULT '',
-  default_branch  TEXT NOT NULL DEFAULT ''
+  default_branch  TEXT NOT NULL DEFAULT '',
+  node_id         TEXT NOT NULL DEFAULT '',
+  directory       TEXT NOT NULL DEFAULT '',
+  playbook        TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE issues (
   id              TEXT PRIMARY KEY,
   project_id      TEXT NOT NULL REFERENCES projects(id),
+  number          INTEGER NOT NULL DEFAULT 0,
   title           TEXT NOT NULL,
   goal            TEXT NOT NULL DEFAULT '',
   acceptance      TEXT NOT NULL DEFAULT '',
   constraints     TEXT NOT NULL DEFAULT '',
   owner_agent_id  TEXT NOT NULL,
-  status          TEXT NOT NULL DEFAULT 'open',  -- draft|open|accepting|accepted|rejected|closed|cancelled
+  status          TEXT NOT NULL DEFAULT 'draft',  -- draft|open|accepted|cancelled (legacy accepting|rejected|closed)
   acceptance_round INTEGER NOT NULL DEFAULT 0,
+  priority        TEXT NOT NULL DEFAULT 'medium', -- high|medium|low
+  track           TEXT NOT NULL DEFAULT '',
+  waiting_on_issue_id TEXT NOT NULL DEFAULT '',
+  frame           TEXT NOT NULL DEFAULT '',
   created_at      TEXT NOT NULL,
   updated_at      TEXT NOT NULL,
-  closed_at       TEXT
+  closed_at       TEXT,
+  archived_at     TEXT
 );
 CREATE INDEX idx_issues_project ON issues(project_id, status);
+CREATE UNIQUE INDEX idx_issues_project_number ON issues(project_id, number);
 
 CREATE TABLE tasks (
-  id              TEXT PRIMARY KEY,
-  issue_id        TEXT NOT NULL REFERENCES issues(id),
-  title           TEXT NOT NULL,
-  description     TEXT NOT NULL DEFAULT '',
-  status          TEXT NOT NULL DEFAULT 'backlog', -- backlog|in_progress|blocked|done|cancelled
-  owner_agent_id  TEXT,
-  branch          TEXT NOT NULL DEFAULT '',       -- 任务分支（Stage 1 展示；agent 填）
-  mr_url          TEXT NOT NULL DEFAULT '',       -- MR 链接（Stage 1 展示；agent 填）
-  depends_on      TEXT NOT NULL DEFAULT '[]',     -- JSON array of task ids
-  created_at      TEXT NOT NULL,
-  updated_at      TEXT NOT NULL
+  id                  TEXT PRIMARY KEY,
+  issue_id            TEXT NOT NULL REFERENCES issues(id),
+  project_id          TEXT NOT NULL DEFAULT '',    -- owning project (from the issue)
+  number              INTEGER NOT NULL DEFAULT 0, -- per-project number starting at 1
+  title               TEXT NOT NULL,
+  description         TEXT NOT NULL DEFAULT '',    -- legacy description (kept for compatibility)
+  completion_criteria TEXT NOT NULL DEFAULT '',    -- 怎样算完成
+  brief               TEXT NOT NULL DEFAULT '',    -- Brief (Markdown)
+  status              TEXT NOT NULL DEFAULT 'backlog', -- backlog|in_progress|blocked|done|cancelled (blocked legacy)
+  owner_agent_id      TEXT,
+  branch              TEXT NOT NULL DEFAULT '',       -- 任务分支（Stage 1 展示；agent 填）
+  mr_url              TEXT NOT NULL DEFAULT '',       -- MR 链接（Stage 1 展示；agent 填）
+  depends_on          TEXT NOT NULL DEFAULT '[]',     -- JSON array of task ids
+  created_at          TEXT NOT NULL,
+  updated_at          TEXT NOT NULL
 );
 CREATE INDEX idx_tasks_issue ON tasks(issue_id, status);
-
+CREATE UNIQUE INDEX idx_tasks_project_number ON tasks(project_id, number) WHERE number > 0;
 CREATE TABLE task_notes (
   id         TEXT PRIMARY KEY,
   task_id    TEXT NOT NULL REFERENCES tasks(id),

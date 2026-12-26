@@ -16,12 +16,12 @@ func TestBossReadAPIsAndKnowledgeFiles(t *testing.T) {
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
 
-	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "demo", "description": "d"})
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "demo", "description": "d"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
 	projectID := proj.(map[string]any)["id"].(string)
-	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+	req, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": projectID, "title": "issue A",
 	})
 	if toolErr != nil {
@@ -160,9 +160,9 @@ func TestRotateBossTokenRevokesOldToken(t *testing.T) {
 
 func TestKnowledgeReadWriteDelete(t *testing.T) {
 	env := newAppEnv(t)
-	leaderID, _, _ := env.createLeader("周")
+	_, _, _ = env.createLeader("周")
 	ctx := context.Background()
-	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "kb"})
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "kb"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}

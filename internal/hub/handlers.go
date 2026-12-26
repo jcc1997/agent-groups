@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"agent-groups/internal/app"
@@ -234,6 +235,52 @@ func (s *Server) handleGetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, detail)
+}
+
+func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
+	var in app.IssueCreateInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	issue, err := s.app.BossCreateIssue(r.Context(), r.PathValue("id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"issue": issue})
+}
+
+func (s *Server) handlePatchIssue(w http.ResponseWriter, r *http.Request) {
+	var in app.IssuePatchInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	issue, err := s.app.BossUpdateIssue(r.Context(), r.PathValue("id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"issue": issue})
+}
+
+func (s *Server) handleIssueChanges(w http.ResponseWriter, r *http.Request) {
+	limit := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			writeError(w, shared.BadArg("limit must be an integer"))
+			return
+		}
+		limit = n
+	}
+	changes, err := s.app.BossIssueChanges(r.Context(), r.PathValue("id"), limit)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"changes": changes})
 }
 
 func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
@@ -523,21 +570,66 @@ func (s *Server) handleNameSuggestion(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, suggestion)
 }
 
-// handleCreateProject creates the first project via the boss API (onboarding
-// step 06): repo init/clone + row + boss audit.
+// handleCreateProject creates a project via the Boss API (onboarding step 06
+// / projects page): shared create path, starter Playbook, boss audit + SSE.
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-	}
+	var in app.ProjectCreateInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
 		return
 	}
-	project, cerr := s.app.CreateBossProject(r.Context(), in.Name, in.Description)
+	project, cerr := s.app.CreateProjectBy(r.Context(), shared.BossMemberID, in)
 	if cerr != nil {
 		writeError(w, cerr)
 		return
 	}
 	writeOK(w, map[string]any{"project": project})
+}
+
+// handleUpdateProject is PATCH /api/v1/projects/{id}: the Boss edit path
+// sharing UpdateProjectBy with the cos project_update tool.
+func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
+	var in app.ProjectPatchInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	project, uerr := s.app.UpdateProjectBy(r.Context(), shared.BossMemberID, r.PathValue("id"), in)
+	if uerr != nil {
+		writeError(w, uerr)
+		return
+	}
+	writeOK(w, map[string]any{"project": project})
+}
+
+// handleGetProjectPlaybook is GET /api/v1/projects/{id}/playbook.
+func (s *Server) handleGetProjectPlaybook(w http.ResponseWriter, r *http.Request) {
+	projectID, content, updatedAt, perr := s.app.ReadProjectPlaybook(r.Context(), r.PathValue("id"))
+	if perr != nil {
+		writeError(w, perr)
+		return
+	}
+	writeOK(w, map[string]any{"projectId": projectID, "content": content, "updatedAt": updatedAt})
+}
+
+// handleUpdateProjectPlaybook is PUT /api/v1/projects/{id}/playbook (body
+// {"content": ...}): Boss overwrite, audit as boss, notify cos + SSE.
+func (s *Server) handleUpdateProjectPlaybook(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Content *string `json:"content"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	if in.Content == nil {
+		writeError(w, shared.BadArg("content is required"))
+		return
+	}
+	projectID, content, updatedAt, uerr := s.app.UpdateProjectPlaybook(r.Context(), shared.BossMemberID, r.PathValue("id"), *in.Content)
+	if uerr != nil {
+		writeError(w, uerr)
+		return
+	}
+	writeOK(w, map[string]any{"projectId": projectID, "content": content, "updatedAt": updatedAt})
 }

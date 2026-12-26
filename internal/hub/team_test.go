@@ -172,11 +172,11 @@ func TestBossIssueCancelReopenEndpoints(t *testing.T) {
 	env := newTestEnv(t)
 	leaderID, leaderToken, _ := env.createLeader("周", "fake", "")
 	_ = leaderID
-	proj, errPayload := env.toolData(leaderToken, "project_create", map[string]any{"name": "p"})
+	proj, errPayload := env.createProjectAsBoss(map[string]any{"name": "p"})
 	if errPayload != nil {
 		t.Fatalf("project_create: %v", errPayload)
 	}
-	req, errPayload := env.toolData(leaderToken, "issue_create", map[string]any{
+	req, errPayload := env.issueCreateLegacy(leaderToken, map[string]any{
 		"projectId": proj.(map[string]any)["id"], "title": "r",
 	})
 	if errPayload != nil {
@@ -188,8 +188,9 @@ func TestBossIssueCancelReopenEndpoints(t *testing.T) {
 	if status != http.StatusOK || body["data"].(map[string]any)["issue"].(map[string]any)["status"] != shared.IssueCancelled {
 		t.Fatalf("cancel = %d %v", status, body)
 	}
-	if status, body := env.do(http.MethodPost, "/api/v1/issues/"+reqID+"/reopen", env.boss, nil); status != http.StatusConflict {
-		t.Fatalf("reopen cancelled = %d %v, want 409", status, body)
+	if status, body := env.do(http.MethodPost, "/api/v1/issues/"+reqID+"/reopen", env.boss, nil); status != http.StatusOK ||
+		body["data"].(map[string]any)["issue"].(map[string]any)["status"] != shared.IssueOpen {
+		t.Fatalf("reopen cancelled = %d %v, want 200 open", status, body)
 	}
 	// Force accepted via store, then reopen increments the acceptance round.
 	ctx := context.Background()

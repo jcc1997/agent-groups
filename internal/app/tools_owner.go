@@ -6,8 +6,8 @@ import (
 )
 
 // toolIssueOwner is the MCP issue_owner tool: claim / transfer /
-// release issue ownership for leaders and the cos. The in-flight
-// guard and Boss-override hint live in work.AuthorizeOwnerChange.
+// release issue ownership for the CoS only (Boss uses HTTP override).
+// Leaders and Niuma are denied by IssueOwnerBy/work.AuthorizeOwnerChange.
 func toolIssueOwner(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
 		IssueID      string  `json:"issueId"`
@@ -15,7 +15,7 @@ func toolIssueOwner(ctx context.Context, a *App, agentID string, raw json.RawMes
 		OwnerAgentID *string `json:"ownerAgentId"`
 		Reason       string  `json:"reason"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	ownerAgentID := ""

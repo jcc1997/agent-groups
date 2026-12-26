@@ -257,6 +257,24 @@ func (e *m7Env) callTool(agentID, tool string, args any) (map[string]any, *share
 	return out, nil
 }
 
+func (e *m7Env) createProjectAsBoss(t testing.TB, args map[string]any) (map[string]any, *shared.Error) {
+	e.t.Helper()
+	out, err := projectCreateAsBoss(t, e.app, args)
+	if err != nil {
+		return nil, err
+	}
+	return out.(map[string]any), nil
+}
+
+func (e *m7Env) updateProjectAsBoss(t testing.TB, args map[string]any) (map[string]any, *shared.Error) {
+	e.t.Helper()
+	out, err := projectUpdateAsBoss(t, e.app, args)
+	if err != nil {
+		return nil, err
+	}
+	return out.(map[string]any), nil
+}
+
 func (e *m7Env) waitCaughtUp(agentID, roomID string) {
 	e.t.Helper()
 	deadline := time.Now().Add(3 * time.Second)

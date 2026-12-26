@@ -32,7 +32,7 @@ func TestCoSProjectClassTools(t *testing.T) {
 
 	// issue_create by the cos defaults to no leader owner, so any
 	// leader can pick it up (verified by acceptance_submit below).
-	req, toolErr := env.callTool(secID, "issue_create", map[string]any{
+	req, toolErr := env.issueCreateLegacy(secID, map[string]any{
 		"projectId": projectID, "title": "CoS issue", "goal": "g",
 	})
 	if toolErr != nil {
@@ -51,7 +51,7 @@ func TestCoSProjectClassTools(t *testing.T) {
 	if toolErr != nil || updated.(map[string]any)["title"] != "CoS issue 改" {
 		t.Fatalf("cos issue_update (own): %v err=%v", updated, toolErr)
 	}
-	leaderReq, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+	leaderReq, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": projectID, "title": "leader issue",
 	})
 	if toolErr != nil {
@@ -68,7 +68,7 @@ func TestCoSProjectClassTools(t *testing.T) {
 	}
 
 	// issue_create may name the responsible leader explicitly (cos only).
-	owned, toolErr := env.callTool(secID, "issue_create", map[string]any{
+	owned, toolErr := env.issueCreateLegacy(secID, map[string]any{
 		"projectId": projectID, "title": "指定 leader 的 issue", "ownerAgentId": leaderID,
 	})
 	if toolErr != nil {
@@ -78,7 +78,7 @@ func TestCoSProjectClassTools(t *testing.T) {
 	if got := owned.(map[string]any)["ownerAgentId"]; got != leaderID {
 		t.Fatalf("ownerAgentId issue owner = %v, want %s", got, leaderID)
 	}
-	if _, toolErr := env.callTool(secID, "issue_create", map[string]any{
+	if _, toolErr := env.issueCreateLegacy(secID, map[string]any{
 		"projectId": projectID, "title": "bad-owner", "ownerAgentId": workerID,
 	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
 		t.Fatalf("cos issue_create ownerAgentId=niuma: want BAD_ARG, got %v", toolErr)
@@ -153,26 +153,29 @@ func TestProjectClassRoleBoundaries(t *testing.T) {
 	otherLeader, _, _ := env.createLeader("别人")
 	otherWorker, _, _ := env.spawnWorker(otherLeader, map[string]any{"name": "别人开发"})
 
-	proj, _ := env.callTool(leaderID, "project_create", map[string]any{"name": "p"})
+	proj, _ := env.createProjectAsBoss(t, map[string]any{"name": "p"})
 	projectID := proj.(map[string]any)["id"].(string)
-	req, _ := env.callTool(leaderID, "issue_create", map[string]any{"projectId": projectID, "title": "r"})
+	req, _ := env.issueCreateLegacy(leaderID, map[string]any{"projectId": projectID, "title": "r"})
 	reqID := req.(map[string]any)["id"].(string)
 	task, _ := env.callTool(leaderID, "task_create", map[string]any{"issueId": reqID, "title": "t"})
 	taskID := task.(map[string]any)["id"].(string)
 
-	// niuma is still not a project actor: role-gated tools stay TOOL_FORBIDDEN.
+	// niuma is still not a project actor: project writes are FORBIDDEN since
+	// project_create/project_update are CoS-only; issue/task role gates stay
+	// TOOL_FORBIDDEN.
 	for _, tc := range []struct {
 		tool string
 		args map[string]any
+		code string
 	}{
-		{"project_create", map[string]any{"name": "x"}},
-		{"project_update", map[string]any{"projectId": projectID, "description": "x"}},
-		{"issue_create", map[string]any{"projectId": projectID, "title": "x"}},
-		{"task_create", map[string]any{"issueId": reqID, "title": "x"}},
-		{"task_assign", map[string]any{"taskId": taskID, "ownerAgentId": workerID}},
+		{"project_create", map[string]any{"name": "x"}, shared.CodeToolForbidden},
+		{"project_update", map[string]any{"projectId": projectID, "description": "x"}, shared.CodeToolForbidden},
+		{"issue_create", map[string]any{"projectId": projectID, "title": "x"}, shared.CodeToolForbidden},
+		{"task_create", map[string]any{"issueId": reqID, "title": "x"}, shared.CodeToolForbidden},
+		{"task_assign", map[string]any{"taskId": taskID, "ownerAgentId": workerID}, shared.CodeToolForbidden},
 	} {
-		if _, toolErr := env.callTool(workerID, tc.tool, tc.args); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
-			t.Fatalf("niuma %s: want TOOL_FORBIDDEN, got %v", tc.tool, toolErr)
+		if _, toolErr := env.callTool(workerID, tc.tool, tc.args); toolErr == nil || toolErr.Code != tc.code {
+			t.Fatalf("niuma %s: want %s, got %v", tc.tool, tc.code, toolErr)
 		}
 	}
 	// ... and owner-scoped edits stay FORBIDDEN for a non-owner niuma.
@@ -190,12 +193,33 @@ func TestProjectClassRoleBoundaries(t *testing.T) {
 		}
 	}
 
-	// A niuma that owns a task keeps its existing edit range.
+	// A niuma that owns a task may only update progress fields (status,
+	// branch, mrUrl); title/brief/completionCriteria/dependsOn/description/
+	// ownerAgentId are rejected without writes.
 	if _, toolErr := env.callTool(leaderID, "task_assign", map[string]any{"taskId": taskID, "ownerAgentId": workerID}); toolErr != nil {
 		t.Fatalf("leader task_assign: %v", toolErr)
 	}
-	if _, toolErr := env.callTool(workerID, "task_update", map[string]any{"taskId": taskID, "description": "own"}); toolErr != nil {
-		t.Fatalf("niuma owner task_update: %v", toolErr)
+	for _, forbidden := range []map[string]any{
+		{"taskId": taskID, "description": "own"},
+		{"taskId": taskID, "title": "own"},
+		{"taskId": taskID, "brief": "own"},
+		{"taskId": taskID, "completionCriteria": "own"},
+		{"taskId": taskID, "dependsOn": []string{}},
+		{"taskId": taskID, "ownerAgentId": ""},
+		{"taskId": taskID, "ownerAgentId": nil},
+	} {
+		if _, toolErr := env.callTool(workerID, "task_update", forbidden); toolErr == nil || toolErr.Code != shared.CodeForbidden {
+			t.Fatalf("niuma owner task_update %v: want FORBIDDEN, got %v", forbidden, toolErr)
+		}
+	}
+	ownedUpdate, ownErr := env.callTool(workerID, "task_update", map[string]any{
+		"taskId": taskID, "status": shared.TaskInProgress, "branch": "feat/own", "mrUrl": "http://mr/own",
+	})
+	if ownErr != nil {
+		t.Fatalf("niuma owner task_update progress fields: %v", ownErr)
+	}
+	if m := ownedUpdate.(map[string]any); m["status"] != shared.TaskInProgress || m["branch"] != "feat/own" || m["mrUrl"] != "http://mr/own" || m["description"] != "" {
+		t.Fatalf("niuma owner task_update result = %v", m)
 	}
 
 	// Leader scope is unchanged: own niuma ok, another leader's niuma denied,

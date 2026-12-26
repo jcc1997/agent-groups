@@ -33,17 +33,53 @@ func (a *App) describeIssueOwner(ctx context.Context, q ports.Queries, req share
 // decorateIssue fills the read projection for one issue whose
 // tasks are already loaded.
 func (a *App) decorateIssue(ctx context.Context, q ports.Queries, req shared.Issue, tasks []shared.Task) (shared.Issue, error) {
+	pending, err := a.pendingRequestSnapshot(ctx, q)
+	if err != nil {
+		return shared.Issue{}, err
+	}
+	return a.decorateIssueWithPending(ctx, q, req, tasks, pending)
+}
+
+func (a *App) decorateIssueWithPending(ctx context.Context, q ports.Queries, req shared.Issue, tasks []shared.Task, pending pendingRequestSnapshot) (shared.Issue, error) {
 	snap, err := a.describeIssueOwner(ctx, q, req, tasks)
 	if err != nil {
 		return shared.Issue{}, err
 	}
 	work.ApplyOwnerSnapshot(&req, snap)
+	req.TaskTotal, req.TaskDone = issueTaskCounts(tasks)
+	applyPendingRequest(&req, pending)
 	return req, nil
 }
 
-// decorateIssues fills the ownership + in-flight read projection for a
-// list of issues (Boss list/detail, MCP project/issue reads).
+// issueTaskCounts returns taskTotal/taskDone for an issue read model:
+// taskTotal counts non-cancelled tasks; taskDone counts tasks with status done.
+func issueTaskCounts(tasks []shared.Task) (total, done int) {
+	for _, task := range tasks {
+		if task.Status == shared.TaskCancelled {
+			continue
+		}
+		total++
+		if task.Status == shared.TaskDone {
+			done++
+		}
+	}
+	return total, done
+}
+
+// decorateIssues fills the ownership + in-flight + pending-request read
+// projection for a list of issues (Boss list/detail, MCP project/issue reads).
 func (a *App) decorateIssues(ctx context.Context, q ports.Queries, reqs []shared.Issue) ([]shared.Issue, error) {
+	if len(reqs) == 0 {
+		return reqs, nil
+	}
+	pending, err := a.pendingRequestSnapshot(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return a.decorateIssuesWithPending(ctx, q, reqs, pending)
+}
+
+func (a *App) decorateIssuesWithPending(ctx context.Context, q ports.Queries, reqs []shared.Issue, pending pendingRequestSnapshot) ([]shared.Issue, error) {
 	if len(reqs) == 0 {
 		return reqs, nil
 	}
@@ -66,6 +102,8 @@ func (a *App) decorateIssues(ctx context.Context, q ports.Queries, reqs []shared
 		snap := work.DescribeOwner(ownerID, owner, found && ownerID != "", tasks)
 		out[i] = req
 		work.ApplyOwnerSnapshot(&out[i], snap)
+		out[i].TaskTotal, out[i].TaskDone = issueTaskCounts(tasks)
+		applyPendingRequest(&out[i], pending)
 	}
 	return out, nil
 }
@@ -82,17 +120,23 @@ func (a *App) decorateStoredIssue(ctx context.Context, req shared.Issue) (shared
 
 // ----- in-flight work guard (task/issue edits) -----
 
-// checkIssueWorkGuard enforces the in-flight protection for project
-// actors (leaders and the cos) other than the owner: while another
-// active leader owns the issue and it is in flight (at least one
-// in_progress task exists), non-owner actors must not change the issue,
-// create/update its tasks or start new work on it. ownerRunning is
-// informational only and never triggers this guard. The owner acting on their
-// own issue is always allowed; unowned and stale (left/archived owner)
-// issues are not blocked here; Boss override goes through the Boss HTTP
-// owner endpoint instead of these tools.
+// checkIssueWorkGuard enforces the in-flight protection for non-owner
+// leaders: while another active leader owns the issue and it is in flight
+// (at least one in_progress task exists), non-owner leaders must not change
+// the issue, create/update its tasks or start new work on it. The CoS is
+// exempt under the 5.3 permission matrix (it may edit any issue regardless
+// of in-flight work), as is the owner acting on their own issue; ownerRunning
+// is informational only and never triggers this guard. Unowned and stale
+// (left/archived owner) issues are not blocked here; Boss override goes
+// through the Boss HTTP owner endpoint instead of these tools.
 func (a *App) checkIssueWorkGuard(ctx context.Context, q ports.Queries, actor shared.Agent, req shared.Issue, action string) *shared.Error {
 	if !work.IsProjectActor(actor.Role) {
+		return nil
+	}
+	// 5.3 permission matrix: the CoS may edit any issue (content, priority,
+	// owner, status) regardless of in-flight owner protection; that guard
+	// only restricts non-owner leaders now.
+	if actor.Role == shared.RoleCoS {
 		return nil
 	}
 	ownerID := strings.TrimSpace(req.OwnerAgentID)
@@ -138,22 +182,27 @@ type ownerChangeOptions struct {
 }
 
 // IssueOwnerBy performs an ownership claim/transfer/release for an
-// authenticated agent (MCP issue_owner).
+// authenticated agent (MCP issue_owner). PRD 5.3: assigning who an issue is
+// given to is CoS-only (Boss uses HTTP override); leaders may only edit their
+// own issue's Frame via issue_update.
 func (a *App) IssueOwnerBy(ctx context.Context, actorID, issueID, action, ownerAgentID, reason string) (shared.IssueOwnerResult, error) {
 	actor, err := loadAgent(ctx, a, actorID)
 	if err != nil {
 		return shared.IssueOwnerResult{}, err
 	}
-	if !work.IsProjectActor(actor.Role) {
-		return shared.IssueOwnerResult{}, shared.ForbiddenTool("issue_owner is only allowed for leaders and the cos")
+	if actor.Role != shared.RoleCoS {
+		return shared.IssueOwnerResult{}, shared.ForbiddenTool("issue_owner is only allowed for the cos")
 	}
 	return a.IssueOwner(ctx, actor, issueID, action, ownerAgentID, reason)
 }
 
-// IssueOwner is the agent-facing ownership operation shared by the MCP
-// tool and tests. It normalizes claim/transfer/release arguments; permission
-// and in-flight protection live in work.AuthorizeOwnerChange.
+// IssueOwner is the CoS ownership operation shared by the MCP tool and
+// tests. It normalizes claim/transfer/release arguments; the CoS may change
+// ownership regardless of in-flight work.
 func (a *App) IssueOwner(ctx context.Context, actor shared.Agent, issueID, action, ownerAgentID, reason string) (shared.IssueOwnerResult, error) {
+	if actor.Role != shared.RoleCoS {
+		return shared.IssueOwnerResult{}, shared.ForbiddenTool("issue_owner is only allowed for the cos")
+	}
 	if strings.TrimSpace(issueID) == "" {
 		return shared.IssueOwnerResult{}, shared.BadArg("issueId is required")
 	}
@@ -170,13 +219,7 @@ func (a *App) IssueOwner(ctx context.Context, actor shared.Agent, issueID, actio
 	target := strings.TrimSpace(ownerAgentID)
 	switch action {
 	case work.OwnerActionClaim:
-		if actor.Role == shared.RoleLeader {
-			if target == "" {
-				target = actor.ID
-			}
-			// A leader claiming for another leader is rejected by
-			// AuthorizeOwnerChange with an actionable message.
-		} else if target == "" {
+		if target == "" {
 			return shared.IssueOwnerResult{}, shared.BadArg("ownerAgentId is required when the cos claims an issue (target active leader)")
 		}
 	case work.OwnerActionTransfer:
@@ -350,6 +393,18 @@ func (a *App) applyIssueOwnerChange(ctx context.Context, issueID string, opt own
 			return shared.IssueOwnerResult{}, e
 		}
 		return shared.IssueOwnerResult{}, internal(err)
+	}
+	if opt.override && result.Changed {
+		projectName := ""
+		if p, _, perr := issueProjectAndPlaybook(ctx, a, result.Issue.ProjectID); perr == nil {
+			projectName = p.Name
+		}
+		a.publish("issue.updated", map[string]any{
+			"projectId": result.Issue.ProjectID, "issueId": result.Issue.ID, "action": "owner",
+		})
+		a.notifyIssueChangedByBoss(ctx, result.Issue, []string{"ownerAgentId"}, projectName, issueUpdateOptions{
+			auditAction: "issue.owner.override",
+		})
 	}
 	return result, nil
 }

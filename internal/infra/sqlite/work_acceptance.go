@@ -8,16 +8,18 @@ import (
 	"strings"
 
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/domain/work"
 )
 
 // ----- projects -----
 
-const projectColumns = `id, name, description, status, repo_url, default_branch, created_at, updated_at, archived_at`
+const projectColumns = `id, name, description, status, repo_url, default_branch, node_id, directory, playbook, created_at, updated_at, archived_at`
 
 func scanProject(row scanner) (shared.Project, error) {
 	var p shared.Project
 	var archivedAt sql.NullString
-	err := row.Scan(&p.ID, &p.Name, &p.Description, &p.Status, &p.RepoURL, &p.DefaultBranch, &p.CreatedAt, &p.UpdatedAt, &archivedAt)
+	err := row.Scan(&p.ID, &p.Name, &p.Description, &p.Status, &p.RepoURL, &p.DefaultBranch,
+		&p.NodeID, &p.Directory, &p.Playbook, &p.CreatedAt, &p.UpdatedAt, &archivedAt)
 	if err != nil {
 		return p, err
 	}
@@ -27,10 +29,10 @@ func scanProject(row scanner) (shared.Project, error) {
 
 func (c *conn) CreateProject(ctx context.Context, p shared.Project) error {
 	_, err := c.exec(ctx,
-		`INSERT INTO projects (id, name, description, status, repo_url, default_branch, created_at, updated_at, archived_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO projects (id, name, description, status, repo_url, default_branch, node_id, directory, playbook, created_at, updated_at, archived_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.Name, p.Description, p.Status, p.RepoURL, p.DefaultBranch,
-		p.CreatedAt, p.UpdatedAt, nullable(p.ArchivedAt))
+		p.NodeID, p.Directory, p.Playbook, p.CreatedAt, p.UpdatedAt, nullable(p.ArchivedAt))
 	return err
 }
 
@@ -64,34 +66,82 @@ func (c *conn) ListProjects(ctx context.Context) ([]shared.Project, error) {
 
 func (c *conn) UpdateProject(ctx context.Context, p shared.Project) error {
 	_, err := c.exec(ctx,
-		`UPDATE projects SET name = ?, description = ?, status = ?, repo_url = ?, default_branch = ?, updated_at = ?, archived_at = ? WHERE id = ?`,
-		p.Name, p.Description, p.Status, p.RepoURL, p.DefaultBranch,
+		`UPDATE projects SET name = ?, description = ?, status = ?, repo_url = ?, default_branch = ?, node_id = ?, directory = ?, playbook = ?, updated_at = ?, archived_at = ? WHERE id = ?`,
+		p.Name, p.Description, p.Status, p.RepoURL, p.DefaultBranch, p.NodeID, p.Directory, p.Playbook,
 		p.UpdatedAt, nullable(p.ArchivedAt), p.ID)
 	return err
 }
 
+func (c *conn) GetProjectPlaybook(ctx context.Context, projectID string) (content, updatedAt string, found bool, err error) {
+	row := c.queryRow(ctx, `SELECT playbook, updated_at FROM projects WHERE id = ?`, projectID)
+	err = row.Scan(&content, &updatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	return content, updatedAt, true, nil
+}
+
+func (c *conn) UpdateProjectPlaybook(ctx context.Context, projectID, content, updatedAt string) (bool, error) {
+	res, err := c.exec(ctx,
+		`UPDATE projects SET playbook = ?, updated_at = ? WHERE id = ?`,
+		content, updatedAt, projectID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // ----- issues -----
 
-const issueColumns = `id, project_id, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, created_at, updated_at, closed_at`
+const issueColumns = `id, project_id, number, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, priority, track, waiting_on_issue_id, frame, created_at, updated_at, closed_at, archived_at`
 
 func scanIssue(row scanner) (shared.Issue, error) {
 	var r shared.Issue
-	var closedAt sql.NullString
-	err := row.Scan(&r.ID, &r.ProjectID, &r.Title, &r.Goal, &r.Acceptance, &r.Constraints, &r.OwnerAgentID,
-		&r.Status, &r.AcceptanceRound, &r.CreatedAt, &r.UpdatedAt, &closedAt)
+	var closedAt, archivedAt sql.NullString
+	err := row.Scan(&r.ID, &r.ProjectID, &r.Number, &r.Title, &r.Goal, &r.Acceptance, &r.Constraints, &r.OwnerAgentID,
+		&r.Status, &r.AcceptanceRound, &r.Priority, &r.Track, &r.WaitingOnIssueID, &r.Frame,
+		&r.CreatedAt, &r.UpdatedAt, &closedAt, &archivedAt)
 	if err != nil {
 		return r, err
 	}
 	r.ClosedAt = nullString(closedAt)
+	r.ArchivedAt = nullString(archivedAt)
 	return r, nil
 }
 
 func (c *conn) CreateIssue(ctx context.Context, r shared.Issue) error {
+	if r.Priority == "" {
+		r.Priority = shared.IssuePriorityMedium
+	}
+	if r.Status == "" {
+		r.Status = shared.IssueDraft
+	}
+	if r.Number > 0 {
+		_, err := c.exec(ctx,
+			`INSERT INTO issues (id, project_id, number, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, priority, track, waiting_on_issue_id, frame, created_at, updated_at, closed_at, archived_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.ID, r.ProjectID, r.Number, r.Title, r.Goal, r.Acceptance, r.Constraints, r.OwnerAgentID,
+			r.Status, r.AcceptanceRound, r.Priority, r.Track, r.WaitingOnIssueID, r.Frame,
+			r.CreatedAt, r.UpdatedAt, nullable(r.ClosedAt), nullable(r.ArchivedAt))
+		return err
+	}
+	// Per-project number starts at 1; the INSERT..SELECT computes max+1 in
+	// the same write statement (paired with the UNIQUE(project_id, number)
+	// index) so concurrent creates never share a number.
 	_, err := c.exec(ctx,
-		`INSERT INTO issues (id, project_id, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, created_at, updated_at, closed_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO issues (id, project_id, number, title, goal, acceptance, constraints, owner_agent_id, status, acceptance_round, priority, track, waiting_on_issue_id, frame, created_at, updated_at, closed_at, archived_at)
+		 SELECT ?, ?, COALESCE(MAX(number), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		   FROM issues WHERE project_id = ?`,
 		r.ID, r.ProjectID, r.Title, r.Goal, r.Acceptance, r.Constraints, r.OwnerAgentID,
-		r.Status, r.AcceptanceRound, r.CreatedAt, r.UpdatedAt, nullable(r.ClosedAt))
+		r.Status, r.AcceptanceRound, r.Priority, r.Track, r.WaitingOnIssueID, r.Frame,
+		r.CreatedAt, r.UpdatedAt, nullable(r.ClosedAt), nullable(r.ArchivedAt), r.ProjectID)
 	return err
 }
 
@@ -107,7 +157,7 @@ func (c *conn) GetIssue(ctx context.Context, id string) (shared.Issue, bool, err
 }
 
 func (c *conn) ListIssues(ctx context.Context, projectID string) ([]shared.Issue, error) {
-	rows, err := c.query(ctx, `SELECT `+issueColumns+` FROM issues WHERE project_id = ? ORDER BY created_at`, projectID)
+	rows, err := c.query(ctx, `SELECT `+issueColumns+` FROM issues WHERE project_id = ? ORDER BY number, created_at`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -125,8 +175,9 @@ func (c *conn) ListIssues(ctx context.Context, projectID string) ([]shared.Issue
 
 func (c *conn) UpdateIssue(ctx context.Context, r shared.Issue) error {
 	_, err := c.exec(ctx,
-		`UPDATE issues SET title = ?, goal = ?, acceptance = ?, constraints = ?, status = ?, acceptance_round = ?, updated_at = ?, closed_at = ? WHERE id = ?`,
-		r.Title, r.Goal, r.Acceptance, r.Constraints, r.Status, r.AcceptanceRound, r.UpdatedAt, nullable(r.ClosedAt), r.ID)
+		`UPDATE issues SET title = ?, goal = ?, acceptance = ?, constraints = ?, owner_agent_id = ?, status = ?, acceptance_round = ?, priority = ?, track = ?, waiting_on_issue_id = ?, frame = ?, updated_at = ?, closed_at = ?, archived_at = ? WHERE id = ?`,
+		r.Title, r.Goal, r.Acceptance, r.Constraints, r.OwnerAgentID, r.Status, r.AcceptanceRound,
+		r.Priority, r.Track, r.WaitingOnIssueID, r.Frame, r.UpdatedAt, nullable(r.ClosedAt), nullable(r.ArchivedAt), r.ID)
 	return err
 }
 
@@ -148,30 +199,82 @@ func (c *conn) SetIssueOwner(ctx context.Context, id, ownerAgentID, updatedAt st
 
 // ----- tasks -----
 
-const taskColumns = `id, issue_id, title, description, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at`
+const taskColumns = `id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at`
 
 func scanTask(row scanner) (shared.Task, error) {
 	var t shared.Task
 	var owner sql.NullString
-	err := row.Scan(&t.ID, &t.IssueID, &t.Title, &t.Description, &t.Status, &owner,
-		&t.Branch, &t.MRURL, &t.DependsOn, &t.CreatedAt, &t.UpdatedAt)
+	err := row.Scan(&t.ID, &t.IssueID, &t.Number, &t.Title, &t.Description, &t.CompletionCriteria, &t.Brief,
+		&t.Status, &owner, &t.Branch, &t.MRURL, &t.DependsOn, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return t, err
 	}
 	t.OwnerAgentID = nullString(owner)
+	t.DependsOnIDs = work.ParseDependsOnIDs(t.DependsOn)
 	return t, nil
 }
 
-func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
-	if t.DependsOn == "" {
-		t.DependsOn = "[]"
+func taskNumberConflictError(err error) error {
+	if err == nil {
+		return nil
 	}
-	_, err := c.exec(ctx,
-		`INSERT INTO tasks (id, issue_id, title, description, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, t.IssueID, t.Title, t.Description, t.Status, nullable(t.OwnerAgentID),
-		t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt)
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "unique constraint failed") &&
+		(strings.Contains(lower, "tasks.project_id") || strings.Contains(lower, "idx_tasks_project_number")) {
+		return shared.Conflict("task number already exists in this project").
+			WithHint("task numbers are unique per project; omit number to auto-assign the next available number")
+	}
 	return err
+}
+
+func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
+	if t.Status == "" {
+		t.Status = shared.TaskBacklog
+	}
+	if t.DependsOn == "" {
+		if len(t.DependsOnIDs) > 0 {
+			t.DependsOn = work.EncodeDependsOnIDs(t.DependsOnIDs)
+		} else {
+			t.DependsOn = "[]"
+		}
+	}
+	if t.Number > 0 {
+		res, err := c.exec(ctx,
+			`INSERT INTO tasks (id, issue_id, project_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
+			 SELECT ?, i.id, i.project_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			   FROM issues i WHERE i.id = ?`,
+			t.ID, t.Number, t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status,
+			nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt, t.IssueID)
+		if err != nil {
+			return taskNumberConflictError(err)
+		}
+		if n, rerr := res.RowsAffected(); rerr == nil && n == 0 {
+			return shared.NotFound("issue not found")
+		}
+		return nil
+	}
+	// Per-project task numbers start at 1. The INSERT..SELECT computes max+1
+	// atomically in one write statement while SQLite serializes writes, so
+	// concurrent creates never share a project number; explicit numbers
+	// continue from max. project_id comes from the owning issue.
+	res, err := c.exec(ctx,
+		`INSERT INTO tasks (id, issue_id, project_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
+		 SELECT ?, i.id, i.project_id,
+		        COALESCE((SELECT MAX(t.number)
+		                    FROM tasks t
+		                    JOIN issues ti ON ti.id = t.issue_id
+		                   WHERE ti.project_id = i.project_id), 0) + 1,
+		        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		   FROM issues i WHERE i.id = ?`,
+		t.ID, t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status,
+		nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt, t.IssueID)
+	if err != nil {
+		return taskNumberConflictError(err)
+	}
+	if n, rerr := res.RowsAffected(); rerr == nil && n == 0 {
+		return shared.NotFound("issue not found")
+	}
+	return nil
 }
 
 func (c *conn) GetTask(ctx context.Context, id string) (shared.Task, bool, error) {
@@ -186,7 +289,7 @@ func (c *conn) GetTask(ctx context.Context, id string) (shared.Task, bool, error
 }
 
 func (c *conn) ListTasks(ctx context.Context, issueID string) ([]shared.Task, error) {
-	rows, err := c.query(ctx, `SELECT `+taskColumns+` FROM tasks WHERE issue_id = ? ORDER BY created_at`, issueID)
+	rows, err := c.query(ctx, `SELECT `+taskColumns+` FROM tasks WHERE issue_id = ? ORDER BY number, created_at`, issueID)
 	if err != nil {
 		return nil, err
 	}
@@ -230,9 +333,19 @@ func (c *conn) InsertTaskNote(ctx context.Context, note shared.TaskNote) error {
 }
 
 func (c *conn) UpdateTask(ctx context.Context, t shared.Task) error {
+	// issue_id/project_id are immutable here: a task stays under its issue
+	// (and therefore project) even if the caller mutates a stale struct.
+	if t.DependsOn == "" {
+		if len(t.DependsOnIDs) > 0 {
+			t.DependsOn = work.EncodeDependsOnIDs(t.DependsOnIDs)
+		} else {
+			t.DependsOn = "[]"
+		}
+	}
 	_, err := c.exec(ctx,
-		`UPDATE tasks SET title = ?, description = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, updated_at = ? WHERE id = ?`,
-		t.Title, t.Description, t.Status, nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn, t.UpdatedAt, t.ID)
+		`UPDATE tasks SET title = ?, description = ?, completion_criteria = ?, brief = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, updated_at = ? WHERE id = ?`,
+		t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status, nullable(t.OwnerAgentID),
+		t.Branch, t.MRURL, t.DependsOn, t.UpdatedAt, t.ID)
 	return err
 }
 

@@ -290,12 +290,12 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
 
-	projectData, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "demo"})
+	projectData, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "demo"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
 	projectID := projectData.(map[string]any)["id"].(string)
-	reqData, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+	reqData, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": projectID, "title": "登录改造", "acceptance": "能登录",
 	})
 	if toolErr != nil {
@@ -440,7 +440,7 @@ func TestAcceptanceSubmitFlowAndLeaderOnly(t *testing.T) {
 		t.Fatalf("peer issue after rejecting the shared card = %+v, want open", peer)
 	}
 	// Rejected path: resubmission reopens the issue.
-	req2, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+	req2, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": projectID, "title": "第二个 issue",
 	})
 	if toolErr != nil {
@@ -474,13 +474,14 @@ func TestWorkToolsCRUDAndPermissions(t *testing.T) {
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
 
-	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "demo", "description": "d"})
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "demo", "description": "d"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
 	projectID := proj.(map[string]any)["id"].(string)
 
-	read, toolErr := env.callTool(leaderID, "project_read", map[string]any{"projectId": projectID})
+	secID, _ := env.seedCoS()
+	read, toolErr := env.callToolFull(leaderID, "project_read", map[string]any{"projectId": projectID})
 	if toolErr != nil {
 		t.Fatalf("project_read: %v", toolErr)
 	}
@@ -488,21 +489,21 @@ func TestWorkToolsCRUDAndPermissions(t *testing.T) {
 		t.Fatalf("project_read = %v", read)
 	}
 
-	updated, toolErr := env.callTool(leaderID, "project_update", map[string]any{
+	updated, toolErr := env.updateProjectAsBoss(t, map[string]any{
 		"projectId": projectID, "description": "updated",
 	})
 	if toolErr != nil || updated.(map[string]any)["description"] != "updated" {
 		t.Fatalf("project_update = %v err=%v", updated, toolErr)
 	}
 
-	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+	req, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": projectID, "title": "issue 1", "goal": "g",
 	})
 	if toolErr != nil {
 		t.Fatalf("issue_create: %v", toolErr)
 	}
 	issueID := req.(map[string]any)["id"].(string)
-	reqUpdated, toolErr := env.callTool(leaderID, "issue_update", map[string]any{
+	reqUpdated, toolErr := env.callTool(secID, "issue_update", map[string]any{
 		"issueId": issueID, "title": "issue 1改", "status": shared.IssueDraft,
 	})
 	if toolErr != nil {
@@ -762,11 +763,11 @@ func TestAcceptanceApprovedStopsNiuma(t *testing.T) {
 		t.Fatalf("create niuma: %v", err)
 	}
 
-	project, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "demo"})
+	project, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "demo"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
-	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+	req, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": project.(map[string]any)["id"], "title": "issue",
 	})
 	if toolErr != nil {
@@ -892,12 +893,12 @@ func TestWhiteboardToolsAndCrossPageRefs(t *testing.T) {
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
 
-	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "wb"})
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "wb"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
 	projectID := proj.(map[string]any)["id"].(string)
-	req, toolErr := env.callTool(leaderID, "issue_create", map[string]any{
+	req, toolErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": projectID, "title": "白板 issue",
 	})
 	if toolErr != nil {
@@ -1050,7 +1051,7 @@ func TestKnowledgeToolsAndMemoryRemoved(t *testing.T) {
 	env := newAppEnv(t)
 	leaderID, _, _ := env.createLeader("周")
 	ctx := context.Background()
-	proj, toolErr := env.callTool(leaderID, "project_create", map[string]any{"name": "kbproj"})
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "kbproj"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}

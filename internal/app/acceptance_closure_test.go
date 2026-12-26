@@ -14,7 +14,7 @@ import (
 
 func closureProject(t *testing.T, env *appEnv, leaderID, name string) string {
 	t.Helper()
-	data, ioErr := env.callTool(leaderID, "project_create", map[string]any{"name": name})
+	data, ioErr := env.createProjectAsBoss(t, map[string]any{"name": name})
 	if ioErr != nil {
 		t.Fatalf("project_create: %v", ioErr)
 	}
@@ -23,7 +23,7 @@ func closureProject(t *testing.T, env *appEnv, leaderID, name string) string {
 
 func closureIssue(t *testing.T, env *appEnv, leaderID, projectID, title string) string {
 	t.Helper()
-	data, ioErr := env.callTool(leaderID, "issue_create", map[string]any{
+	data, ioErr := env.issueCreateLegacy(leaderID, map[string]any{
 		"projectId": projectID, "title": title, "goal": "goal", "acceptance": "acceptance",
 	})
 	if ioErr != nil {

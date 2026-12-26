@@ -930,6 +930,7 @@ func TestAcceptanceResubmitReuseGuards(t *testing.T) {
 	ctx := context.Background()
 	leaderA, _, roomA := env.createLeader("H5 复用边界 A")
 	leaderB, _, roomB := env.createLeader("H5 复用边界 B")
+	cosID, _ := env.seedCoS()
 	projectID := closureProject(t, env, leaderA, "H5 复用边界项目")
 
 	// Withdrawn is not reused.
@@ -999,8 +1000,13 @@ func TestAcceptanceResubmitReuseGuards(t *testing.T) {
 	if _, err := env.app.BossRejectAcceptance(ctx, cardRoomA.AcceptanceID, shared.AcceptanceRejectInput{Reason: "换人重提"}); err != nil {
 		t.Fatalf("reject room card: %v", err)
 	}
-	if _, err := env.callTool(leaderA, "issue_owner", map[string]any{"issueId": reqRoom, "action": "release"}); err != nil {
-		t.Fatalf("release owner: %v", err)
+	// PRD 5.3: leaders cannot change ownership via issue_owner; the CoS
+	// releases the issue so another leader can submit from their room.
+	if _, err := env.callTool(leaderA, "issue_owner", map[string]any{"issueId": reqRoom, "action": "release"}); err == nil {
+		t.Fatalf("leader issue_owner release succeeded, want TOOL_FORBIDDEN")
+	}
+	if _, err := env.callTool(cosID, "issue_owner", map[string]any{"issueId": reqRoom, "action": "release"}); err != nil {
+		t.Fatalf("cos release owner: %v", err)
 	}
 	cardRoomB := closureSubmit(t, env, leaderB, reqRoom, "B 的卡", "go test ./...", "feat/guard", []string{"PR #65"})
 	if cardRoomB.AcceptanceID == cardRoomA.AcceptanceID || cardRoomB.RoomID == roomA || cardRoomB.RoomID != roomB {
