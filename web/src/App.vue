@@ -152,6 +152,9 @@ watch(
   () => routerRoute.fullPath,
   () => {
     searchOpen.value = false
+    // With a #hash the shared scrollBehavior / page anchor helper owns the
+    // scroll; resetting `.main` here would fight a delayed anchor target.
+    if (routerRoute.hash) return
     const main = document.querySelector<HTMLElement>('.main')
     if (main) main.scrollTop = 0
   },

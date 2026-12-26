@@ -1,9 +1,15 @@
 import { defineComponent, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useUnsavedChanges } from '../../src/composables/useUnsavedChanges'
 import { useUiStore } from '../../src/stores/ui'
+import {
+  hasUnsaved,
+  anyDirty,
+  resetUnsavedRegistry,
+  unsavedRegistrationCount,
+} from '../../src/stores/unsaved'
 
 const CONFIRM_TITLE = '有未保存的修改，离开将丢失。'
 
@@ -111,5 +117,42 @@ describe('useUnsavedChanges', () => {
 
     expect(confirm).not.toHaveBeenCalled()
     expect(router.currentRoute.value.path).toBe('/next')
+  })
+})
+
+
+describe('global unsaved registry', () => {
+  afterEach(() => {
+    resetUnsavedRegistry()
+  })
+
+  it('registers a mounted dirty getter and unregisters it on unmount', async () => {
+    const { dirty, wrapper } = await mountHost(true)
+    expect(hasUnsaved()).toBe(true)
+    expect(anyDirty()).toBe(true)
+    expect(unsavedRegistrationCount()).toBe(1)
+
+    dirty.value = false
+    expect(hasUnsaved()).toBe(false)
+    dirty.value = true
+    expect(hasUnsaved()).toBe(true)
+
+    wrapper.unmount()
+    expect(hasUnsaved()).toBe(false)
+    expect(unsavedRegistrationCount()).toBe(0)
+  })
+
+  it('reports clean when allowLeave was granted, so confirmed navigation proceeds without a second prompt', async () => {
+    const { dirty, wrapper, ui, router } = await mountHost(true)
+    const vm = wrapper.vm as unknown as HostVm
+    const confirm = vi.spyOn(ui, 'confirm').mockResolvedValue({ ok: true })
+    expect(hasUnsaved()).toBe(true)
+    expect(dirty.value).toBe(true)
+
+    await expect(vm.confirmLeave()).resolves.toBe(true)
+    expect(hasUnsaved()).toBe(false)
+    await router.push('/next')
+    expect(router.currentRoute.value.path).toBe('/next')
+    expect(confirm).toHaveBeenCalledTimes(1)
   })
 })

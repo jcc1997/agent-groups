@@ -46,7 +46,7 @@ async function flush(times = 25): Promise<void> {
   for (let i = 0; i < times; i += 1) await Promise.resolve()
 }
 
-function connect(): {
+function connect(viewId?: string): {
   conn: SseConnection
   events: SseEvent[]
   states: Array<[SseState, number]>
@@ -54,6 +54,7 @@ function connect(): {
   const events: SseEvent[] = []
   const states: Array<[SseState, number]> = []
   const conn = new SseConnection({
+    ...(viewId ? { viewId } : {}),
     onEvent: (event) => events.push(event),
     onState: (state, attempt) => states.push([state, attempt]),
   })
@@ -419,5 +420,97 @@ describe('SseConnection frame cursor', () => {
     feed(conn, ': ping\n\n')
     expect(conn.getLastEventId()).toBeUndefined()
     expect(onEvent).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('SseConnection viewId and id-less ui.navigate frames', () => {
+  it('sends the same viewId on the initial request and every reconnect, preserving after/token', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    setAuthToken('tok-view')
+    const first = pendingResponse()
+    const second = pendingResponse()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(first.response)
+      .mockResolvedValueOnce(second.response)
+    vi.stubGlobal('fetch', fetchMock)
+    const { conn } = connect('view-abc:1')
+    await flush()
+
+    const initial = new URL(String(fetchMock.mock.calls[0]![0]), 'http://localhost')
+    expect(initial.searchParams.get('viewId')).toBe('view-abc:1')
+    expect(initial.searchParams.get('after')).toBe('0')
+    expect(initial.searchParams.get('token')).toBe('tok-view')
+
+    first.push('id: 21\nevent: message.created\ndata: {"type":"message.created","data":{"x":1}}\n\n')
+    await flush()
+    first.close()
+    await flush()
+    vi.advanceTimersByTime(500)
+    await flush()
+
+    const reconnected = new URL(String(fetchMock.mock.calls[1]![0]), 'http://localhost')
+    expect(reconnected.searchParams.get('viewId')).toBe('view-abc:1')
+    expect(reconnected.searchParams.get('after')).toBe('21')
+    expect(reconnected.searchParams.get('token')).toBe('tok-view')
+    expect((fetchMock.mock.calls[1]![1] as RequestInit).headers).toMatchObject({
+      'Last-Event-ID': '21',
+    })
+    conn.stop()
+    clearAuthToken()
+  })
+
+  it('parses an id-less event:message ui.navigate frame without changing the cursor', () => {
+    const { conn, onEvent } = newConnection()
+    feed(conn, 'id: 7\ndata: {"type":"message.created","data":{"x":1}}\n\n')
+    expect(conn.getLastEventId()).toBe('7')
+
+    feed(
+      conn,
+      'event: message\ndata: {"type":"ui.navigate","data":{"commandId":"c1","action":"push","to":"/agents/x#model"}}\n\n',
+    )
+    expect(conn.getLastEventId()).toBe('7')
+    expect(onEvent).toHaveBeenCalledTimes(2)
+    expect(onEvent).toHaveBeenLastCalledWith({
+      id: undefined,
+      type: 'ui.navigate',
+      ts: undefined,
+      data: { commandId: 'c1', action: 'push', to: '/agents/x#model' },
+    })
+  })
+
+  it('does not replay an id-less navigate frame after disconnect/reconnect', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const first = pendingResponse()
+    const second = pendingResponse()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(first.response)
+      .mockResolvedValueOnce(second.response)
+    vi.stubGlobal('fetch', fetchMock)
+    const { conn, events } = connect('view-replay')
+    await flush()
+
+    first.push('id: 9\nevent: message.created\ndata: {"type":"message.created","data":{"x":1}}\n\n')
+    first.push(
+      'event: message\ndata: {"type":"ui.navigate","data":{"commandId":"c9","action":"push","to":"/target"}}\n\n',
+    )
+    await flush()
+    expect(events.map((event) => event.type)).toEqual(['message.created', 'ui.navigate'])
+    expect(conn.getLastEventId()).toBe('9')
+    first.close()
+    await flush()
+    vi.advanceTimersByTime(500)
+    await flush()
+    // Reconnect resumes after the last ordinary event id; the no-id command is
+    // not part of Last-Event-ID / after and is not replayed by the client.
+    const reconnected = new URL(String(fetchMock.mock.calls[1]![0]), 'http://localhost')
+    expect(reconnected.searchParams.get('after')).toBe('9')
+    expect(reconnected.searchParams.get('viewId')).toBe('view-replay')
+    expect(events).toHaveLength(2)
+    conn.stop()
   })
 })

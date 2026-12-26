@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, type RouteLocationNormalized, type RouteLocationNormalizedLoaded } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import RouteContent from '../../src/components/RouteContent.vue'
-import router, { routeMeta, routePath, scrollBehavior, viewRouteFromRouter } from '../../src/router'
+import router, { createScrollBehavior, routeMeta, routePath, scrollBehavior, viewRouteFromRouter } from '../../src/router'
 import { useProjectsStore } from '../../src/stores/projects'
 
 function currentView() {
@@ -244,17 +244,65 @@ describe('route helpers use the new URLs', () => {
     }
   })
 
-  it('scrolls to an existing hash target and falls back to the top otherwise', () => {
+  it('waits for hash targets, scrolls once and falls back to the top otherwise', async () => {
     const to = (hash: string) => ({ hash }) as unknown as RouteLocationNormalized
     const from = {} as unknown as RouteLocationNormalizedLoaded
+    const fast = createScrollBehavior({ timeoutMs: 20, intervalMs: 4 })
+    const scrolled: string[] = []
+    const original = HTMLElement.prototype.scrollIntoView
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: function scrollIntoViewStub(this: HTMLElement) {
+        if (this.id) scrolled.push(this.id)
+      },
+    })
+    try {
+      expect(await scrollBehavior(to(''), from, null)).toEqual({ top: 0 })
+      expect(await fast(to('#frame'), from, null)).toEqual({ top: 0 })
 
-    expect(scrollBehavior(to(''), from, null)).toEqual({ top: 0 })
-    expect(scrollBehavior(to('#frame'), from, null)).toEqual({ top: 0 })
+      const target = document.createElement('div')
+      target.id = 'frame'
+      document.body.appendChild(target)
+      expect(await fast(to('#frame'), from, null)).toBe(false)
+      expect(scrolled).toContain('frame')
+      expect(await fast(to('#task-31'), from, null)).toEqual({ top: 0 })
+    } finally {
+      if (original) HTMLElement.prototype.scrollIntoView = original
+      else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView
+    }
+  })
 
-    const target = document.createElement('div')
-    target.id = 'frame'
-    document.body.appendChild(target)
-    expect(scrollBehavior(to('#frame'), from, null)).toEqual({ el: '#frame' })
-    expect(scrollBehavior(to('#task-31'), from, null)).toEqual({ top: 0 })
+  it('waits for a dynamically rendered anchor before scrolling and times out missing ones', async () => {
+    vi.useFakeTimers()
+    const to = (hash: string) => ({ hash }) as unknown as RouteLocationNormalized
+    const from = {} as unknown as RouteLocationNormalizedLoaded
+    const fast = createScrollBehavior({ timeoutMs: 50, intervalMs: 5 })
+    const scrolled: string[] = []
+    const original = HTMLElement.prototype.scrollIntoView
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: function scrollIntoViewStub(this: HTMLElement) {
+        if (this.id) scrolled.push(this.id)
+      },
+    })
+    try {
+      const pending = fast(to('#task-31'), from, null)
+      await Promise.resolve()
+      const target = document.createElement('div')
+      target.id = 'task-31'
+      document.body.appendChild(target)
+      await vi.advanceTimersByTimeAsync(5)
+      await expect(pending).resolves.toBe(false)
+      expect(scrolled).toEqual(['task-31'])
+
+      const missing = fast(to('#never-there'), from, null)
+      await vi.advanceTimersByTimeAsync(50)
+      await expect(missing).resolves.toEqual({ top: 0 })
+    } finally {
+      if (original) HTMLElement.prototype.scrollIntoView = original
+      else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView
+    }
   })
 })

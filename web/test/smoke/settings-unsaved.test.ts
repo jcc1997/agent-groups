@@ -1,9 +1,11 @@
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import SettingsPage from '../../src/components/SettingsPage.vue'
 import { useUiStore } from '../../src/stores/ui'
+import { hasUnsaved, resetUnsavedRegistry } from '../../src/stores/unsaved'
+import { clearPageSettled, waitForPageSettled } from '../../src/lib/pageSettled'
 
 function jsonResponse(status: number, payload: unknown): Response {
   return {
@@ -14,6 +16,7 @@ function jsonResponse(status: number, payload: unknown): Response {
 }
 
 async function mountSettings() {
+  clearPageSettled()
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (url.includes('/settings') && init?.method === 'PATCH') {
@@ -38,14 +41,20 @@ async function mountSettings() {
   })
   await flushPromises()
   await nextTick()
+  expect(await waitForPageSettled('/settings', { timeoutMs: 1000 })).toBe('ok')
   return { wrapper, router, fetchMock }
 }
+
+afterEach(() => {
+  resetUnsavedRegistry()
+})
 
 describe('SettingsPage unsaved changes', () => {
   it('asks before leaving when settings are dirty, blocks on stay and leaves on confirm', async () => {
     const { wrapper, router } = await mountSettings()
     await wrapper.get('[data-testid="settings-loglevel"]').setValue('debug')
     expect(wrapper.get('[data-testid="settings-dirty-state"]').text()).toContain('有未保存的修改')
+    expect(hasUnsaved()).toBe(true)
 
     const ui = useUiStore()
     vi.spyOn(ui, 'confirm').mockResolvedValue({ ok: false })

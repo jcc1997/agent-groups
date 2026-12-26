@@ -32,6 +32,7 @@ import { useProjectWorkspace } from './useProjectWorkspace'
 import { useCosChatLayoutStore } from '../../stores/cosChatLayout'
 import { useProjectsStore } from '../../stores/projects'
 import { isBoardDocPath } from '../../lib/projectDocs'
+import { usePageSettled } from '../../lib/pageSettled'
 import { routePath } from '../../router'
 
 /**
@@ -55,6 +56,7 @@ const {
   knowledgeFileId,
   projects,
   projectsLoading,
+  projectsLoaded,
   projectsError,
   project,
   issues,
@@ -67,10 +69,13 @@ const {
   updateIssueFilter,
   clearIssueFilters,
   projectLoading,
+  projectNotFound,
   projectError,
+  projectDetailLoaded,
   selectedIssue,
   issueTasks,
   issueLoading,
+  issueNotFound,
   issueError,
   issueActionBusy,
   issueActionError,
@@ -173,6 +178,55 @@ function openDocHash(nodeId: string): void {
   const base = routePath({ name: 'project-knowledge', projectId: pid, fileId: path })
   props.onNavigate(`${base}#${encodeURIComponent(nodeId)}`)
 }
+
+
+/* -------------------------- page settled (T5) --------------------------- */
+
+usePageSettled(() => {
+  const name = routeName.value
+  if (name === 'projects') {
+    if (projectsLoaded.value) return 'ok'
+    if (projectsLoading.value) return 'pending'
+    return projectsError.value ? 'ok' : 'pending'
+  }
+  const pid = projectId.value
+  if (!pid) return 'pending'
+  if (projectNotFound.value) return projectLoading.value ? 'pending' : 'not_found'
+  if (projectLoading.value) return 'pending'
+  const detailLoaded = projectDetailLoaded(pid)
+  if (!detailLoaded) {
+    if (projectError.value) return 'ok'
+    return 'pending'
+  }
+  switch (name) {
+    case 'project':
+    case 'project-settings':
+      return 'ok'
+    case 'project-playbook':
+      return playbookLoading.value ? 'pending' : 'ok'
+    case 'project-issue': {
+      if (issueNotFound.value) return 'not_found'
+      if (issueLoading.value) return 'pending'
+      if (issueError.value) return 'ok'
+      if (!issueId.value) return 'ok'
+      return issueDetailOf(issueId.value) ? 'ok' : 'pending'
+    }
+    case 'project-knowledge': {
+      const path = knowledgeFileId.value
+      if (!path) return knowledgeLoading.value ? 'pending' : 'ok'
+      if (isBoardDocPath(path)) {
+        if (boardLoading.value) return 'pending'
+        if (boardNotFound.value) return 'not_found'
+        return board.value || boardError.value ? 'ok' : 'pending'
+      }
+      if (fileLoading.value) return 'pending'
+      if (fileNotFound.value) return 'not_found'
+      return fileContent.value || fileError.value ? 'ok' : 'pending'
+    }
+    default:
+      return 'ok'
+  }
+})
 
 const showListSkeleton = computed(() => projectsLoading.value && !projects.value.length)
 const showSplit = computed(() => !isProjectsRoot.value || projects.value.length > 0 || Boolean(activeProjectId.value))

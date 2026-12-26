@@ -5,6 +5,8 @@ import { accessUrl, authToken, maskedToken } from '../api/auth'
 import { errorMessage } from '../api/client'
 import type { AutoGitStatus } from '../api/types'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges'
+import { usePageSettled } from '../lib/pageSettled'
+import { scrollElementIntoView } from '../lib/hashScroll'
 import {
   KNOWLEDGE_DIRS,
   SETTINGS_SECTIONS,
@@ -77,7 +79,8 @@ function sectionElement(id: SettingsSectionId): HTMLElement | null {
 
 function scrollToSection(id: SettingsSectionId, behavior: ScrollBehavior = 'smooth'): void {
   suppressUntil = performance.now() + 900
-  sectionElement(id)?.scrollIntoView({ behavior, block: 'start' })
+  const target = sectionElement(id)
+  if (target) scrollElementIntoView(target, { behavior, block: 'start' })
 }
 
 /** App.vue resets `.main` scroll in a rAF after every route change; wait it out. */
@@ -162,25 +165,37 @@ async function refreshAutoGit(): Promise<void> {
   }
 }
 
+const pageLoaded = ref(false)
+
 async function loadPage(resync = false): Promise<void> {
   if (resync) {
     // Global projections (agents/sites/cos) are refreshed by the events store;
     // only reload this page's own data and keep unsaved drafts intact.
-    await Promise.allSettled([meta.load(true), settings.load(), refreshAutoGit()])
-    syncSettingsDraft()
+    try {
+      await Promise.allSettled([meta.load(true), settings.load(), refreshAutoGit()])
+      syncSettingsDraft()
+    } finally {
+      pageLoaded.value = true
+    }
     return
   }
-  await Promise.allSettled([
-    meta.load(),
-    agents.load(),
-    sites.load(),
-    cos.load(true),
-    settings.load(),
-    refreshAutoGit(),
-  ])
-  // The saved-key watcher alone would not fire when settings were cached first.
-  syncSettingsDraft(true)
+  try {
+    await Promise.allSettled([
+      meta.load(),
+      agents.load(),
+      sites.load(),
+      cos.load(true),
+      settings.load(),
+      refreshAutoGit(),
+    ])
+    // The saved-key watcher alone would not fire when settings were cached first.
+    syncSettingsDraft(true)
+  } finally {
+    pageLoaded.value = true
+  }
 }
+
+usePageSettled(() => (pageLoaded.value ? 'ok' : 'pending'))
 
 // SSE reconnect catch-up for the settings page's own data.
 watch(
