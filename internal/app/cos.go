@@ -148,8 +148,7 @@ func (a *App) cosInfo(ctx context.Context, ag shared.Agent) (CoSInfo, error) {
 //   - insert the cos agent + config + agent token (partial unique index on
 //     agents(role) is the concurrency backstop → 409 COS_EXISTS);
 //   - create the singleton boss room (boss + cos; unique index backstop);
-//   - add the cos to every existing leader room, acceptance room and open
-//     meeting room;
+//   - add the cos to every existing leader room and acceptance room;
 //   - set cos site = boss room (CoS Chat; Boss has no site);
 //   - write the audit row `cos.create` (actor boss).
 func (a *App) CreateCoS(ctx context.Context, in CreateCoSInput) (CreateCoSResult, error) {
@@ -287,8 +286,8 @@ func (a *App) CreateCoS(ctx context.Context, in CreateCoSInput) (CreateCoSResult
 			return err
 		}
 
-		// Backfill: every existing leader room, acceptance room, and still-open
-		// meeting room gets the cos as a member (M7 D4 §9.7).
+		// Backfill: every existing leader room and acceptance room gets the
+		// cos as a member (M7 D4 §9.7).
 		allRooms, lerr := q.ListRooms(ctx)
 		if lerr != nil {
 			return lerr
@@ -301,8 +300,6 @@ func (a *App) CreateCoS(ctx context.Context, in CreateCoSInput) (CreateCoSResult
 			switch room.Kind {
 			case shared.RoomLeader, shared.RoomAcceptance:
 				add = true
-			case shared.RoomMeeting:
-				add = room.Status == shared.RoomOpen
 			}
 			if !add {
 				continue

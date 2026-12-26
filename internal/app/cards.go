@@ -46,7 +46,7 @@ func truncateCardTitle(s string) string {
 
 // cardFor derives the read-only card projection of one message (CR-004).
 // Card state is never stored on the message row: approvals derive from decision
-// messages, acceptances from acceptances rows, meeting_request from meetings.
+// messages, acceptances from acceptances rows.
 func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 	switch m.Kind {
 	case shared.MessageApprovalRequest:
@@ -160,41 +160,6 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 			}
 		}
 		return c
-	case shared.MessageMeetingRequest:
-		data := cardDataMap(m.Data)
-		c := &shared.Card{
-			Kind:           shared.CardMeetingRequest,
-			ID:             m.ID,
-			Status:         shared.CardPending,
-			MeetingID:      stringOf(data["meetingId"]),
-			Title:          truncateCardTitle(stringOf(data["title"])),
-			Agenda:         stringOf(data["agenda"]),
-			ParticipantIDs: stringSliceOf(data["participantIds"]),
-			ProjectID:      stringOf(data["projectId"]),
-			IssueID:        stringOf(data["issueId"]),
-		}
-		if c.MeetingID != "" {
-			if mtg, found, err := a.store.GetMeeting(ctx, c.MeetingID); err == nil && found {
-				if c.Title == "" {
-					c.Title = truncateCardTitle(mtg.Title)
-				}
-				if c.Agenda == "" {
-					c.Agenda = mtg.Agenda
-				}
-				switch mtg.Status {
-				case shared.MeetingOpen, shared.MeetingClosed:
-					c.Status = shared.CardConfirmed
-				case shared.MeetingCancelled:
-					c.Status = shared.CardDeclined
-				default:
-					c.Status = shared.CardPending
-				}
-			}
-		}
-		if c.Title == "" {
-			c.Title = truncateCardTitle(strings.TrimSpace(m.Content.PlainText()))
-		}
-		return c
 	}
 	return nil
 }
@@ -249,11 +214,11 @@ func (a *App) DecorateMessages(ctx context.Context, msgs []shared.Message) []sha
 }
 
 // PendingCards derives the agent's unresolved card summaries from the messages
-// it authored (approval_request / acceptance / meeting_request). Read-only;
+// it authored (approval_request / acceptance). Read-only;
 // used by the delivery envelope's pending_cards field.
 func (a *App) PendingCards(ctx context.Context, agentID string) ([]shared.Card, error) {
 	msgs, err := a.store.AuthorMessagesByKinds(ctx, agentID, []string{
-		shared.MessageApprovalRequest, shared.MessageAcceptance, shared.MessageMeetingRequest,
+		shared.MessageApprovalRequest, shared.MessageAcceptance,
 	}, 50)
 	if err != nil {
 		return nil, internal(err)
@@ -269,7 +234,7 @@ func (a *App) PendingCards(ctx context.Context, agentID string) ([]shared.Card, 
 }
 
 // PublishCardUpdate emits message.updated for a card message after its derived
-// status changed (decision / meeting confirm / close). The messages row itself
+// status changed (decision / acceptance close). The messages row itself
 // is never mutated in place.
 func (a *App) PublishCardUpdate(ctx context.Context, roomID, messageID string) {
 	msg, found, err := a.store.GetMessage(ctx, messageID)
@@ -281,46 +246,4 @@ func (a *App) PublishCardUpdate(ctx context.Context, roomID, messageID string) {
 		roomID = msg.RoomID
 	}
 	a.publish("message.updated", map[string]any{"roomId": roomID, "message": decorated})
-}
-
-// MeetingRequestCardMessage finds the leader-room meeting_request card message
-// belonging to a meeting (meeting_request cards exist only for leader-created
-// requests; meeting_create has none).
-func (a *App) MeetingRequestCardMessage(ctx context.Context, meeting shared.Meeting) (shared.Message, bool, error) {
-	if meeting.CreatedBy == "" {
-		return shared.Message{}, false, nil
-	}
-	creator, found, err := a.store.GetAgent(ctx, meeting.CreatedBy)
-	if err != nil {
-		return shared.Message{}, false, internal(err)
-	}
-	if !found || creator.Role != shared.RoleLeader {
-		return shared.Message{}, false, nil
-	}
-	room, ok, err := a.store.LeaderRoomForAgent(ctx, creator.ID)
-	if err != nil {
-		return shared.Message{}, false, internal(err)
-	}
-	if !ok {
-		return shared.Message{}, false, nil
-	}
-	msgs, err := a.store.MessagesAfter(ctx, room.ID, "", 0, 1000)
-	if err != nil {
-		return shared.Message{}, false, internal(err)
-	}
-	var hit shared.Message
-	var foundHit bool
-	for _, m := range msgs {
-		if m.Kind != shared.MessageMeetingRequest {
-			continue
-		}
-		if stringOf(cardDataMap(m.Data)["meetingId"]) == meeting.ID {
-			hit = m
-			foundHit = true
-		}
-	}
-	if !foundHit {
-		return shared.Message{}, false, nil
-	}
-	return hit, true, nil
 }

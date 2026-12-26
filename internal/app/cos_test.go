@@ -537,19 +537,14 @@ func TestCoSCreateBackfillsRoomsAndNewLeaderIncludesCoS(t *testing.T) {
 		}
 	}
 	mkRoom("room_acc", shared.RoomAcceptance, shared.RoomOpen)
-	mkRoom("room_meet_open", shared.RoomMeeting, shared.RoomOpen)
-	mkRoom("room_meet_closed", shared.RoomMeeting, shared.RoomClosed)
 
 	before := e.app.Bus().LastID()
 	res := e.mustCreateCoS(CreateCoSInput{})
 
-	for _, roomID := range []string{roomA, roomB, "room_acc", "room_meet_open"} {
+	for _, roomID := range []string{roomA, roomB, "room_acc"} {
 		if !e.memberOf(roomID, "cos") {
 			t.Fatalf("cos not backfilled into %s", roomID)
 		}
-	}
-	if e.memberOf("room_meet_closed", "cos") {
-		t.Fatalf("cos was added to a closed meeting room")
 	}
 	if e.memberOf(officeA.ID, "cos") {
 		t.Fatalf("cos must not be a member of an office room")

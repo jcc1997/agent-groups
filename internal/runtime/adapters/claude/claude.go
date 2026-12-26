@@ -389,7 +389,6 @@ func (a *Adapter) emitMCPConfig() bool {
 var fallbackPlatformTools = []string{
 	"whoami", "room_read", "room_say", "room_enter", "no_reply",
 	"notice_list", "acceptance_submit",
-	"meeting_request", "meeting_close",
 	"worker_spawn", "worker_list", "worker_stop", "worker_config",
 	"project_list", "issue_read", "task_list",
 	"kb_search", "kb_read", "kb_context", "memory_capture",

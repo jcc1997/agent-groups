@@ -171,14 +171,6 @@ func (a *App) GetRoom(ctx context.Context, roomID string) (shared.RoomDetail, er
 		},
 		Members: members,
 	}
-	if room.Kind == shared.RoomMeeting {
-		if meeting, ok, err := a.store.GetMeetingByRoom(ctx, roomID); err != nil {
-			return shared.RoomDetail{}, internal(err)
-		} else if ok {
-			mp := a.meetingWithParticipants(ctx, meeting)
-			detail.Meeting = &mp
-		}
-	}
 	return detail, nil
 }
 
@@ -315,7 +307,6 @@ func (a *App) ListMessagesPage(ctx context.Context, roomID, threadRootID string,
 }
 
 // CloseRoom implements POST /api/v1/rooms/{id}/close (boss action):
-//   - meeting → global meeting close (M7 semantics; B3 owns the full flow);
 //   - acceptance → reject a submitted card, otherwise close + restore sites;
 //   - boss / leader / office (persistent) rooms → BAD_ARG.
 func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error) {
@@ -329,18 +320,6 @@ func (a *App) CloseRoom(ctx context.Context, roomID string) (shared.Room, error)
 	switch room.Kind {
 	case shared.RoomBoss, shared.RoomLeader, shared.RoomOffice:
 		return shared.Room{}, shared.BadArg(room.Kind + " rooms cannot be closed")
-	case shared.RoomMeeting:
-		if room.Status == shared.RoomClosed {
-			return room, nil
-		}
-		if _, err := a.closeMeetingByRoom(ctx, roomID, bossActor()); err != nil {
-			return shared.Room{}, err
-		}
-		closed, _, err := a.store.GetRoom(ctx, roomID)
-		if err != nil {
-			return shared.Room{}, internal(err)
-		}
-		return closed, nil
 	case shared.RoomAcceptance:
 		if room.Status == shared.RoomClosed {
 			return room, nil

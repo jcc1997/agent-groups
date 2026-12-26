@@ -133,14 +133,6 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/agents/{id}/reset-session", s.requireBoss(http.HandlerFunc(s.handleResetAgentSession)))
 	mux.Handle("DELETE /api/v1/agents/{id}", s.requireBoss(http.HandlerFunc(s.handleDeleteAgent)))
 
-	// M7 global meetings HTTP API (B3; boss token only). The cos drives
-	// confirm/create/close through the MCP tools instead.
-	mux.Handle("GET /api/v1/meetings", s.requireBoss(http.HandlerFunc(s.handleListMeetings)))
-	mux.Handle("POST /api/v1/meetings", s.requireBoss(http.HandlerFunc(s.handleCreateMeeting)))
-	mux.Handle("GET /api/v1/meetings/{id}", s.requireBoss(http.HandlerFunc(s.handleGetMeeting)))
-	mux.Handle("POST /api/v1/meetings/{id}/confirm", s.requireBoss(http.HandlerFunc(s.handleConfirmMeeting)))
-	mux.Handle("POST /api/v1/meetings/{id}/close", s.requireBoss(http.HandlerFunc(s.handleCloseMeeting)))
-
 	// Boss read APIs + settings/token (M4).
 	mux.Handle("POST /api/v1/projects", s.requireBoss(http.HandlerFunc(s.handleCreateProject)))
 	mux.Handle("GET /api/v1/projects", s.requireBoss(http.HandlerFunc(s.handleListProjects)))

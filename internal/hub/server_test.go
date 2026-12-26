@@ -624,16 +624,16 @@ func TestRoomClosedRejectsMessages(t *testing.T) {
 		t.Fatalf("close direct room status = %d, want 400", status)
 	}
 
-	// Meeting/acceptance rooms can be closed.
+	// Acceptance rooms can be closed.
 	now := time.Now().UTC().Format(time.RFC3339)
-	roomID := "room_meeting_test"
-	meeting := shared.Room{ID: roomID, Kind: shared.RoomMeeting, Title: "会议", Status: shared.RoomOpen, CreatedAt: now}
+	roomID := "room_acceptance_test"
+	accRoom := shared.Room{ID: roomID, Kind: shared.RoomAcceptance, Title: "验收", Status: shared.RoomOpen, CreatedAt: now}
 	members := []shared.RoomMember{
 		{ID: "mbr_boss_1", RoomID: roomID, Role: shared.RoleBoss, DisplayName: "Boss", JoinedAt: now},
 		{ID: "mbr_leader_1", RoomID: roomID, AgentID: agentID, Role: shared.RoleLeader, DisplayName: "周", JoinedAt: now},
 	}
-	if err := env.store.CreateRoom(context.Background(), meeting, members); err != nil {
-		t.Fatalf("create meeting room: %v", err)
+	if err := env.store.CreateRoom(context.Background(), accRoom, members); err != nil {
+		t.Fatalf("create acceptance room: %v", err)
 	}
 	if status, body := env.do(http.MethodPost, "/api/v1/rooms/"+roomID+"/close", env.boss, nil); status != http.StatusOK {
 		t.Fatalf("close status = %d body=%v", status, body)

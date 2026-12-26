@@ -225,15 +225,6 @@ type Queries interface {
 	KBIndexUpsert(ctx context.Context, projectID, path, text string) error
 	KBIndexDelete(ctx context.Context, projectID, path string) error
 	KBSearch(ctx context.Context, projectID, query string, limit int) ([]shared.KBSearchHit, error)
-	// ----- meetings (M5) -----
-	CreateMeeting(ctx context.Context, m shared.Meeting) error
-	GetMeeting(ctx context.Context, id string) (shared.Meeting, bool, error)
-	GetMeetingByRoom(ctx context.Context, roomID string) (shared.Meeting, bool, error)
-	ListMeetings(ctx context.Context, statuses []string, projectID string) ([]shared.Meeting, error)
-	UpdateMeeting(ctx context.Context, m shared.Meeting) error
-	ListMeetingParticipants(ctx context.Context, meetingID string) ([]shared.MeetingParticipant, error)
-	AddMeetingParticipants(ctx context.Context, meetingID string, participants []shared.MeetingParticipant) error
-	SetMeetingParticipantPreSite(ctx context.Context, meetingID, memberID, preSiteID string) error
 
 	// SchemaVersion returns PRAGMA user_version (D3 /api/v1/meta).
 	SchemaVersion(ctx context.Context) (int, error)

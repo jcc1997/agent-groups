@@ -91,31 +91,20 @@ func TestCoSNodePlacementDefaultAndExplicit(t *testing.T) {
 }
 
 // TestBossSiteChangeDoesNotQueueBossDelivery pins Boss having no site: boss
-// moves (send/meeting) must never create an agent_sites row, a site.changed
-// event, or any deliveries/runtime sends for principal "boss"; the CoS stays
-// fixed in CoS Chat and receives Boss messages directly there.
+// moves (send) must never create an agent_sites row, a site.changed event, or
+// any deliveries/runtime sends for principal "boss"; the CoS stays fixed in
+// CoS Chat and receives Boss messages directly there.
 func TestBossSiteChangeDoesNotQueueBossDelivery(t *testing.T) {
 	e := newSecEnv(t)
 	res := e.mustCreateCoS(CreateCoSInput{Model: "m", Provider: "p"})
 	bossRoom := res.RoomID
 	secID := "cos"
 
-	leaderID, _, _ := e.createLeader("Leader A")
-	created, err := e.app.CreateMeetingDirect(e.ctx, shared.BossMemberID, MeetingCreateInput{
-		Title: "Sync", ParticipantIDs: []string{leaderID},
-	})
-	if err != nil {
-		t.Fatalf("CreateMeetingDirect: %v", err)
-	}
-	meetingID, _ := created["meetingId"].(string)
-	if meetingID == "" {
-		t.Fatalf("meeting create response = %v", created)
-	}
 	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
-		t.Fatalf("boss site row after meeting create: has=%v err=%v, want none", has, serr)
+		t.Fatalf("boss site row after CoS create: has=%v err=%v, want none", has, serr)
 	}
 	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("cos site after meeting create = %s, want CoS Chat %s", got, bossRoom)
+		t.Fatalf("cos site after CoS create = %s, want CoS Chat %s", got, bossRoom)
 	}
 
 	// Boss speaks in CoS Chat: the CoS receives it directly; no boss delivery.
@@ -143,14 +132,11 @@ func TestBossSiteChangeDoesNotQueueBossDelivery(t *testing.T) {
 		t.Fatalf("cos did not receive the Boss message in CoS Chat")
 	}
 
-	if _, err := e.app.CloseMeeting(e.ctx, shared.BossMemberID, meetingID); err != nil {
-		t.Fatalf("CloseMeeting: %v", err)
-	}
 	if _, has, serr := e.store.GetSite(e.ctx, shared.BossMemberID); serr != nil || has {
-		t.Fatalf("boss site row after close: has=%v err=%v, want none", has, serr)
+		t.Fatalf("boss site row after send: has=%v err=%v, want none", has, serr)
 	}
 	if got := e.siteRow(secID); got != bossRoom {
-		t.Fatalf("cos site after close = %s, want CoS Chat %s", got, bossRoom)
+		t.Fatalf("cos site after send = %s, want CoS Chat %s", got, bossRoom)
 	}
 	time.Sleep(80 * time.Millisecond)
 	var bossRows int
