@@ -6,7 +6,6 @@ import type { Agent, IssueDetail } from '../../src/api/types'
 import type { ExecutionNode } from '../../src/api/nodes'
 import CoSChat from '../../src/components/CoSChat.vue'
 import { resetDraftCacheForTests, readRoomDraft } from '../../src/lib/drafts'
-import { COS_CHAT_WINDOW_STORAGE_KEY } from '../../src/lib/cosChatWindow'
 import { useChatQuoteStore } from '../../src/stores/chatQuotes'
 import { useCoSStore } from '../../src/stores/cos'
 import { useCosChatStore } from '../../src/stores/cosChat'
@@ -291,51 +290,47 @@ describe('CoSChat floating window structure and routing', () => {
     expect(wrapper.find('[data-testid="cos-chat-close"]').exists()).toBe(false)
   })
 
-  it('persists drag/resize geometry and clamps on window resize', async () => {
+  it('centers without inline geometry and has no drag/resize handles, title bar or header viewing label', async () => {
     const { wrapper } = await mountChat()
     const chat = wrapper.get('[data-testid="cos-chat"]')
-    const style = (chat.element as HTMLElement).style
-    expect(style.width).toBe('380px')
-    expect(parseInt(style.left, 10) + 380).toBeLessThanOrEqual(window.innerWidth)
+    const element = chat.element as HTMLElement
+    // Geometry is stylesheet-driven (fixed, centered): no inline position/size.
+    expect(element.style.left).toBe('')
+    expect(element.style.top).toBe('')
+    expect(element.style.width).toBe('')
+    expect(element.style.height).toBe('')
+    expect(wrapper.find('[data-testid="cos-chat-drag-handle"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cos-chat-resize"]').exists()).toBe(false)
+    expect(wrapper.find('.cos-chat-head').exists()).toBe(false)
+    expect(wrapper.find('.cos-chat-title').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cos-chat-viewing"]').exists()).toBe(false)
 
-    const header = wrapper.get('[data-testid="cos-chat-drag-handle"]')
-    await header.trigger('pointerdown', { button: 0, clientX: 500, clientY: 100 })
+    // Pointer gestures neither move nor persist a window position.
+    await chat.trigger('pointerdown', { button: 0, clientX: 500, clientY: 100 })
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 400, clientY: 140 }))
     window.dispatchEvent(new MouseEvent('pointerup'))
     await nextTick()
-    expect(parseInt((chat.element as HTMLElement).style.left, 10)).toBeLessThan(parseInt(style.left, 10) + 1)
-    expect(localStorage.getItem(COS_CHAT_WINDOW_STORAGE_KEY)).toContain('"y":104')
+    expect(element.getAttribute('style') ?? '').not.toContain('left')
+    expect(localStorage.getItem('ag.cosChat.window.v1')).toBeNull()
 
-    const handle = wrapper.get('[data-testid="cos-chat-resize"]')
-    await handle.trigger('pointerdown', { button: 0, clientX: 900, clientY: 700 })
-    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 940, clientY: 730 }))
-    window.dispatchEvent(new MouseEvent('pointerup'))
-    await nextTick()
-    expect((chat.element as HTMLElement).style.width).toBe('420px')
-    const saved = JSON.parse(localStorage.getItem(COS_CHAT_WINDOW_STORAGE_KEY) ?? '{}') as {
-      x: number
-      y: number
-      width: number
-      height: number
-    }
-    expect(saved.width).toBe(420)
-
-    // Shrink the viewport: the window is clamped back inside the screen.
-    window.innerWidth = 700
-    window.innerHeight = 560
-    window.dispatchEvent(new Event('resize'))
-    await nextTick()
-    const compact = JSON.parse(localStorage.getItem(COS_CHAT_WINDOW_STORAGE_KEY) ?? '{}') as {
-      x: number
-      width: number
-    }
-    expect(compact.x + compact.width).toBeLessThanOrEqual(700)
-    window.innerWidth = 1024
-    window.innerHeight = 768
+    // The minimal close/collapse icon button stays available in the top-right.
+    const collapse = wrapper.get('[data-testid="cos-chat-collapse"]')
+    expect(collapse.attributes('aria-label')).toBe('收起 CoS Chat')
+    expect(collapse.find('svg').exists()).toBe(true)
   })
 })
 
 describe('CoSChat page context sending and message navigation', () => {
+  it('shows the current page context once above the composer', async () => {
+    const { wrapper } = await mountChat({ withRouter: true, path: '/projects/p1/playbook' })
+    expect(wrapper.findAll('[data-testid="cos-chat-context-label"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="cos-chat-context-label"]').text()).toBe('正在看：Playbook')
+    expect(wrapper.findAll('.cos-chat-viewing')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="cos-chat"] .cos-chat-composer [data-testid="cos-chat-context-chip"]').exists()).toBe(true)
+    // The page label is not repeated in the message stream.
+    expect(wrapper.findAll('[data-testid="message-item"]')).toHaveLength(0)
+  })
+
   it('sends viewId/viewUrl with the current route, omits them after cancel, and updates on page change', async () => {
     const { wrapper, router, hub } = await mountChat({
       withRouter: true,
