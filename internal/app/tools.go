@@ -488,7 +488,8 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		// explicit afterSeq beyond the current read position is a skip read: it
 		// must not mark the skipped (current, afterSeq] range read.
 		if args.AfterSeq == nil || *args.AfterSeq <= current {
-			if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+			// History paging must never move the read position backwards.
+			if maxSeq := maxMessageSeq(msgs); maxSeq > current {
 				if cerr := a.store.CursorSet(ctx, agentID, rooms.ThreadScope(root.ID), maxSeq, now); cerr != nil {
 					return nil, internal(cerr)
 				}
@@ -509,7 +510,8 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 				return nil, internal(err)
 			}
 			if *args.AfterSeq <= current {
-				if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+				// History paging must never move the read position backwards.
+				if maxSeq := maxMessageSeq(msgs); maxSeq > current {
 					if cerr := a.store.CursorSet(ctx, agentID, rooms.RoomScope(room.ID), maxSeq, now); cerr != nil {
 						return nil, internal(cerr)
 					}

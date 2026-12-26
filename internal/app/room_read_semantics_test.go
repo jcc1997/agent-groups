@@ -124,6 +124,16 @@ func TestT3cRoomReadUnreadPaginationAndHistory(t *testing.T) {
 	}
 	got = roomReadSeqs(t, e, leader, map[string]any{"roomId": room, "afterSeq": 3})
 	t3cAssertSeqs(t, "history afterSeq 3", got, []int64{4, 5})
+	// Paging the start of history with a small limit returns old messages but
+	// still never moves the cursor backwards.
+	got = roomReadSeqs(t, e, leader, map[string]any{"roomId": room, "afterSeq": 0, "limit": 2})
+	t3cAssertSeqs(t, "history page from seq 0", got, []int64{1, 2})
+	if cur := t3cCursor(t, e, leader, rooms.RoomScope(room)); cur != 5 {
+		t.Fatalf("cursor after history page from seq 0 = %d, want 5 (no regression)", cur)
+	}
+	if unread := e.app.unreadCountForAgent(ctx, e.store, leader, room); unread != 0 {
+		t.Fatalf("unread after history page from seq 0 = %d, want 0", unread)
+	}
 
 	// Explicit afterSeq history that includes a visible message newer than the
 	// cursor advances the cursor to that max returned seq.
@@ -261,6 +271,12 @@ func TestT3cThreadReadCursorIsolationAndOfficeNiuma(t *testing.T) {
 	t3cAssertSeqs(t, "A thread A history read", got, []int64{1, 3})
 	if cur := t3cCursor(t, e, a, rooms.ThreadScope(rootA.ID)); cur != 3 {
 		t.Fatalf("A thread A cursor after history = %d, want 3", cur)
+	}
+	// A paged history read inside the thread must not move the thread cursor backwards.
+	got = roomReadSeqs(t, e, a, map[string]any{"roomId": office, "threadRootId": rootA.ID, "afterSeq": 0, "limit": 1})
+	t3cAssertSeqs(t, "A thread A history page", got, []int64{1})
+	if cur := t3cCursor(t, e, a, rooms.ThreadScope(rootA.ID)); cur != 3 {
+		t.Fatalf("A thread A cursor after history page = %d, want 3", cur)
 	}
 	if cur := t3cCursor(t, e, a, rooms.RoomScope(office)); cur != 0 {
 		t.Fatalf("A room cursor after thread A read = %d, want 0", cur)

@@ -665,6 +665,48 @@ describe('message hash deep links (#msg-{id})', () => {
     }
   })
 
+  it('loads an off-window thread deep link around its root and focuses the linked reply', async () => {
+    const all = rows(1, 100)
+    all.push(row(101, { id: 'reply-old', threadRootId: 'msg-40', content: ['旧回复'] }))
+    all.push(row(102, { id: 'reply-new', threadRootId: 'msg-40', content: ['新回复'] }))
+    const fetchMock = leaderPageFetch(all)
+    vi.stubGlobal('fetch', fetchMock)
+    const original = Element.prototype.scrollIntoView
+    const scrollSpy = vi.fn()
+    Element.prototype.scrollIntoView = scrollSpy
+    const wrapper = mount(DesktopLeaderPage, {
+      attachTo: document.body,
+      props: { route: leaderRouteWithHash(undefined, 'reply-old'), onNavigate: vi.fn() },
+    })
+    try {
+      await waitFor(() => wrapper.find('[data-testid="thread-panel"]').exists(), 2000)
+      expect(wrapper.find('[data-testid="thread-missing"]').exists()).toBe(false)
+      expect(
+        wrapper.get('[data-testid="thread-panel"] [data-testid="thread-root-text"]').text(),
+      ).toContain('message 40')
+      await waitFor(
+        () =>
+          wrapper
+            .find('[data-testid="thread-reply"][data-reply-id="reply-old"]')
+            .classes()
+            .includes('is-thread-target'),
+        2000,
+      )
+      expect(wrapper.find('[data-testid="thread-reply"][data-reply-id="reply-new"]').exists()).toBe(true)
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })
+      const urls = messageUrls(fetchMock)
+      expect(urls.some((url) => url.searchParams.get('threadRootId') === 'reply-old')).toBe(true)
+      expect(urls.some((url) => url.searchParams.get('aroundMessageId') === 'msg-40')).toBe(true)
+      // The reply sits after the newest room page and the root far before it:
+      // the window is re-centred on the root instead of showing a missing hint.
+      expect(wrapper.find('[data-message-id="msg-40"]').exists()).toBe(true)
+      expect(wrapper.find('[data-message-id="msg-100"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      Element.prototype.scrollIntoView = original
+    }
+  })
+
   it('shows a non-blocking hint for a missing target and returns to the newest window', async () => {
     const all = rows(1, 100)
     const fetchMock = leaderPageFetch(all)
