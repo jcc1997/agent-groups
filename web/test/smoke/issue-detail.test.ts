@@ -1,5 +1,5 @@
 import { nextTick } from 'vue'
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { getIssue, normalizeTask, updateIssue } from '../../src/api/projects'
 import type { Agent, Issue, Task } from '../../src/api/types'
@@ -114,6 +114,13 @@ function makeHub(overrides: {
 
 function issuePatches(hub: ReturnType<typeof createProjectHub>) {
   return hub.writes().filter((call) => call.method === 'PATCH' && call.path === '/api/v1/issues/iss-1')
+}
+
+async function chooseSelect(wrapper: VueWrapper, testId: string, value: string): Promise<void> {
+  await wrapper.get(`[data-testid="${testId}"]`).trigger('click')
+  await flushPromises()
+  await wrapper.get(`[role="option"][data-value="${value}"]`).trigger('click')
+  await flushPromises()
 }
 
 /* ------------------------------ API / helpers ---------------------------- */
@@ -366,28 +373,31 @@ describe('issue detail page', () => {
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
     const priority = wrapper.get('[data-testid="issue-priority-select"]')
     const track = wrapper.get('[data-testid="issue-track-select"]')
-    expect(Array.from((track.element as HTMLSelectElement).options).map((option) => option.textContent?.trim())).toEqual([
+    expect(priority.text()).toContain('中')
+    expect(track.text()).toContain('前端')
+
+    await track.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[role="option"]').map((option) => option.text())).toEqual([
       '未设置',
       '前端',
       '后端',
     ])
-
-    await priority.setValue('high')
+    await track.trigger('click')
     await flushPromises()
+
+    await chooseSelect(wrapper, 'issue-priority-select', 'high')
     expect(issuePatches(hub).at(-1)?.body).toEqual({ priority: 'high' })
-    expect((priority.element as HTMLSelectElement).value).toBe('high')
+    expect(priority.text()).toContain('高')
 
-    await track.setValue('后端')
-    await flushPromises()
+    await chooseSelect(wrapper, 'issue-track-select', '后端')
     expect(issuePatches(hub).at(-1)?.body).toEqual({ track: '后端' })
-    expect((track.element as HTMLSelectElement).value).toBe('后端')
+    expect(track.text()).toContain('后端')
 
     // Clearing Track sends an explicit empty string.
-    await track.setValue('')
-    await flushPromises()
+    await chooseSelect(wrapper, 'issue-track-select', '')
     expect(issuePatches(hub).at(-1)?.body).toEqual({ track: '' })
-    expect((track.element as HTMLSelectElement).value).toBe('')
-
+    expect(track.text()).toContain('未设置')
   })
 
   it('rolls back priority/Track and shows backend errors when the PATCH fails', async () => {
@@ -397,15 +407,13 @@ describe('issue detail page', () => {
     const failed = await mountProjectPage('/projects/proj-1/issues/iss-1', failHub)
     const failPriority = failed.wrapper.get('[data-testid="issue-priority-select"]')
     const failTrack = failed.wrapper.get('[data-testid="issue-track-select"]')
-    await failPriority.setValue('high')
-    await flushPromises()
-    expect((failPriority.element as HTMLSelectElement).value).toBe('medium')
+    await chooseSelect(failed.wrapper, 'issue-priority-select', 'high')
+    expect(failPriority.text()).toContain('中')
     expect(failed.wrapper.get('[data-testid="issue-priority-error"]').text()).toContain('Track 已失效')
     expect(issuePatches(failHub).at(-1)?.body).toEqual({ priority: 'high' })
 
-    await failTrack.setValue('后端')
-    await flushPromises()
-    expect((failTrack.element as HTMLSelectElement).value).toBe('前端')
+    await chooseSelect(failed.wrapper, 'issue-track-select', '后端')
+    expect(failTrack.text()).toContain('前端')
     expect(failed.wrapper.get('[data-testid="issue-track-error"]').text()).toContain('Track 已失效')
     expect(issuePatches(failHub).at(-1)?.body).toEqual({ track: '后端' })
   })
