@@ -1,0 +1,55 @@
+# p1-f13-boss-interject.yaml —— PRD 7.3 P1 F13：Boss 在房间里插话。
+# 测试通过 API/MCP 先建好项目、Leader 小周、Niuma 阿牛、issue 和团队房间里的几组
+# thread 对话，然后 Boss 打开团队房间看 thread，再在 Leader 房间说「按钮放底部」。
+# 小周收到的是 CoS 身份的消息（没有任何 Boss 痕迹），照做（改 Frame）并回复；
+# CoS 收到写明「Boss 说的」的 notice 后醒来，读房间并接着跟。
+# 写法见 README.md。
+
+CoS:
+  # 第 1 段：首次设置完成 kickoff（准备阶段），本用例由 Boss 在页面上操作，先不主动发言。
+  - - wait: 200ms
+    - no_reply: { reason: 本用例由 Boss 在房间里插话，CoS 先不主动说 }
+
+  # 第 2 段：Boss 以 CoS 身份在 Leader 房间说「按钮放底部」，CoS 收到 notice 醒来。
+  # 先留时间让小周回复（也让测试读到 notice），再读房间并接着跟。
+  - - wait: 2500ms
+    - agent_list: { role: leader }
+      save: 领导列表
+    - room_read: { roomId: $领导列表.agents.0.roomId }
+    - room_say:
+        roomId: $领导列表.agents.0.roomId
+        messages:
+          - kind: text
+            content:
+              - 收到，按钮放底部这条我也看到了。小周，按这个改，改完发我看下。
+
+小周:
+  # 第 1 段：准备阶段 Boss 建 issue 带来的 work.changed notice，不回复。
+  - - wait: 100ms
+    - no_reply: { reason: 准备阶段的 issue 通知，不需要回复 }
+
+  # 第 2 段：准备阶段团队房间里阿牛的种子回复，不回复。
+  - - wait: 100ms
+    - no_reply: { reason: 准备阶段的团队消息，不需要回复 }
+
+  # 第 3 段：Boss 在 Leader 房间说「按钮放底部」。收到的是 CoS 的消息，照做并回复。
+  - - wait: 300ms
+    - whoami: {}
+      save: 我
+    - project_list: {}
+      save: 项目列表
+    - issue_list: { projectId: $项目列表.projects.0.id }
+      save: 议题列表
+    - issue_update:
+        issueId: $议题列表.issues.0.id
+        frame: |-
+          # Frame：前端按钮改版
+
+          1. 主按钮移到页面底部。
+          2. 提交后保持原有反馈，不改动接口。
+    - room_say:
+        roomId: $我.currentRoomId
+        messages:
+          - kind: text
+            content:
+              - 收到，按钮放底部。我把 Frame 改了：主按钮移到页面底部，提交后保持原有反馈。
