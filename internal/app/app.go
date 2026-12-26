@@ -48,6 +48,9 @@ type Deps struct {
 	ObsEnabled bool
 	// MCPToolTimeout bounds sync MCP tool calls (D3: 30s default).
 	MCPToolTimeout time.Duration
+	// PageRouterTimeout bounds page_router push/replace waiting for the Boss
+	// page result POST (default 10s, shorter than MCPToolTimeout).
+	PageRouterTimeout time.Duration
 	// MCPQPS is the per-agent tool-call rate limit (D3: 10 QPS default).
 	MCPQPS int
 	// DeliveryBatchLimit / DeliveryRetryMax / DeliveryRetryBackoff implement
@@ -106,6 +109,7 @@ type App struct {
 	obsEnabled           bool
 	mcpToolTimeout       time.Duration
 	mcpQPS               int
+	pageRouter           *pageRouterState
 	batchLimit           int
 	deliveryRetryMax     int
 	deliveryRetryBackoff time.Duration
@@ -260,6 +264,7 @@ func New(d Deps) *App {
 		obsEnabled:              d.ObsEnabled,
 		mcpToolTimeout:          d.MCPToolTimeout,
 		mcpQPS:                  d.MCPQPS,
+		pageRouter:              newPageRouterState(d.PageRouterTimeout),
 		batchLimit:              clampBatchLimit(d.DeliveryBatchLimit),
 		deliveryRetryMax:        d.DeliveryRetryMax,
 		deliveryRetryBackoff:    d.DeliveryRetryBackoff,
@@ -428,6 +433,7 @@ func (a *App) Shutdown(ctx context.Context) {
 	if cancel != nil {
 		cancel()
 	}
+	a.closePageRouter()
 	a.dispatcher.stop()
 	done := make(chan struct{})
 	go func() {

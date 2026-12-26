@@ -89,6 +89,9 @@ func RenderEnvelopeWithRoots(messages []shared.Message, notices []shared.Notice,
 				} else {
 					line = fmt.Sprintf("#%d [%s] %s: %s", m.Seq, m.Kind, author, RenderContent(m.Content))
 				}
+				if m.ViewURL != "" {
+					line += "（当时在看 " + m.ViewURL + "）"
+				}
 				if len(m.Data) > 0 && string(m.Data) != "{}" && string(m.Data) != "null" {
 					line += " data=" + string(m.Data)
 				}

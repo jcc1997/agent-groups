@@ -120,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/images", s.requireBoss(http.HandlerFunc(s.handleUploadImage)))
 	mux.Handle("GET /api/v1/images/{id}", http.HandlerFunc(s.handleGetImage))
 	mux.Handle("GET /api/v1/events", s.requireBoss(http.HandlerFunc(s.handleEvents)))
+	mux.Handle("POST /api/v1/ui/commands/{commandId}/result", s.requireBoss(http.HandlerFunc(s.handlePageCommandResult)))
 
 	// M7 (B2) cos + sites + agent lifecycle control plane (boss token only).
 	// Handlers live in cos_handlers.go / m7_agent_handlers.go.

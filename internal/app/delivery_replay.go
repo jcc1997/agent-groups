@@ -454,13 +454,13 @@ func (a *App) replaySystemRowLocked(ctx context.Context, row shared.Delivery) re
 	}
 	agent, found, gerr := a.store.GetAgent(ctx, row.AgentID)
 	if gerr != nil || !found {
-		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "agent not found", false)
+		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, "agent not found", true)
 		return replayFailed
 	}
 	switch agent.Status {
 	case shared.AgentStopped, shared.AgentError, shared.AgentArchived, shared.AgentCreated:
 		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned,
-			"notice not pushed while agent is "+agent.Status, false)
+			"notice not pushed while agent is "+agent.Status, true)
 		return replayFailed
 	case shared.AgentIdle:
 		if a.hasInflight(row.AgentID) {
@@ -499,7 +499,7 @@ func (a *App) replaySystemRowLocked(ctx context.Context, row shared.Delivery) re
 			return replayFailed
 		}
 		if a.deliveryErrorTerminal(ctx, row.AgentID, lastErr) {
-			a.failDeliveryRow(ctx, row, a.classifyDeliverySendError(ctx, row.AgentID, lastErr), lastErr.Error(), false)
+			a.failDeliveryRow(ctx, row, a.classifyDeliverySendError(ctx, row.AgentID, lastErr), lastErr.Error(), true)
 			return replayFailed
 		}
 		// Transport-class: row stays pending; auto-drain/hello replay retries.
@@ -619,9 +619,11 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	if agent.Role != shared.RoleCoS {
 		// Leader/Niuma envelopes must carry zero Boss trace: the message is
 		// simply CoS-authored to them. The CoS keeps the marker so the
-		// renderer appends "Boss 说的".
+		// renderer appends "Boss 说的" and the Boss page context annotation.
 		for i := range msgs {
 			msgs[i].BossAuthored = false
+			msgs[i].ViewID = ""
+			msgs[i].ViewURL = ""
 		}
 	}
 	pendingCards, _ := a.PendingCards(ctx, row.AgentID)

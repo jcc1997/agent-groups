@@ -124,6 +124,9 @@ export interface ThreadReply {
   decisions?: DecisionState[]
   /** Boss-authored CoS message (T6; Boss view only). */
   bossAuthored?: boolean
+  /** Boss page context recorded with the original message (issue 7). */
+  viewId?: string
+  viewUrl?: string
 }
 
 export type MessageFrom = 'leader' | 'boss' | 'cos' | 'system'
@@ -161,6 +164,9 @@ export interface Message {
   decisions?: DecisionState[]
   /** Boss-authored CoS message (T6; Boss view only). */
   bossAuthored?: boolean
+  /** Boss page context recorded with the original message (issue 7). */
+  viewId?: string
+  viewUrl?: string
 }
 
 export interface ChatMessage {

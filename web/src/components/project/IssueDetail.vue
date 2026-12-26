@@ -12,6 +12,7 @@ import type {
   Task,
 } from '../../api/types'
 import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
+import { scrollElementIntoView } from '../../lib/hashScroll'
 import { formatDateTime } from '../../lib/format'
 import {
   issueActionCanArchive,
@@ -543,9 +544,7 @@ async function applyTaskAnchor(hash: string): Promise<void> {
     if (highlightedAnchor.value === anchor) highlightedAnchor.value = ''
     highlightTimer = null
   }, 1800)
-  if (typeof target.scrollIntoView === 'function') {
-    target.scrollIntoView({ block: 'center', behavior: 'auto' })
-  }
+  scrollElementIntoView(target, { block: 'center', behavior: 'auto' })
 }
 
 watch(

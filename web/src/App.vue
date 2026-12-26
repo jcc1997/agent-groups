@@ -10,6 +10,8 @@ import ConfirmHost from './components/ui/ConfirmHost.vue'
 import ToastHost from './components/ui/ToastHost.vue'
 import { onUnauthorized } from './api/client'
 import { routeMeta, viewRouteFromRouter } from './router'
+import { setupRedirect, shouldShowSetup } from './lib/setupGate'
+import { useViewContextSync } from './composables/useViewContextSync'
 import { nodeOverview } from './lib/teamSummary'
 import { useAgentsStore } from './stores/agents'
 import { useEventsStore } from './stores/events'
@@ -26,6 +28,7 @@ import type { Route } from './types'
 
 const router = useRouter()
 const routerRoute = useRoute()
+useViewContextSync()
 
 const session = useSessionStore()
 const ui = useUiStore()
@@ -62,10 +65,10 @@ const needsCoS = computed(() => metaStore.needsCoS)
 /**
  * `/setup` only renders for a true first-run instance. A `needsCoS`
  * instance (onboarding finished earlier, cos missing) or a completed
- * instance must never see the 8-step setup again.
+ * instance must never see setup again.
  */
-const showSetup = computed(
-  () => isSetupRoute.value && !needsCoS.value && onboardingCompleted.value !== true,
+const showSetup = computed(() =>
+  shouldShowSetup(isSetupRoute.value, needsCoS.value, onboardingCompleted.value),
 )
 
 /** Non-revoked nodes that are not online; shown in the bottom-left footer when > 0. */
@@ -107,23 +110,8 @@ async function ensureShellData(): Promise<void> {
 }
 
 function applyRouteGate(): void {
-  const completed = onboardingCompleted.value
-  const needs = needsCoS.value
-  // Existing instance without a cos: never re-run onboarding. Land on
-  // /rooms (one-time CoS entry) even when opened directly on /setup.
-  if (needs) {
-    if (routerRoute.name === 'setup') void router.replace('/rooms')
-    return
-  }
-  // Only a genuinely un-onboarded instance goes to /setup. `undefined` (old
-  // hub without the field) keeps the legacy behaviour: no forced redirect.
-  if (completed === false && routerRoute.name !== 'setup') {
-    void router.replace('/setup')
-    return
-  }
-  if (completed === true && routerRoute.name === 'setup') {
-    void router.replace('/rooms')
-  }
+  const target = setupRedirect(routerRoute.name, needsCoS.value, onboardingCompleted.value)
+  if (target) void router.replace(target)
 }
 
 watch(
@@ -164,6 +152,9 @@ watch(
   () => routerRoute.fullPath,
   () => {
     searchOpen.value = false
+    // With a #hash the shared scrollBehavior / page anchor helper owns the
+    // scroll; resetting `.main` here would fight a delayed anchor target.
+    if (routerRoute.hash) return
     const main = document.querySelector<HTMLElement>('.main')
     if (main) main.scrollTop = 0
   },
