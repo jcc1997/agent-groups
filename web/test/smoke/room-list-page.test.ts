@@ -781,4 +781,22 @@ describe('TeamAvatar fixed grid', () => {
     expect(empty.findAll('.team-avatar-cell')).toHaveLength(4)
     expect(empty.findAll('.team-avatar-cell:not(.is-empty)')).toHaveLength(1)
   })
+
+  it('constrains its 2×2 tracks so cells cannot outgrow the fixed box (feedback 135)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(resolve(process.cwd(), 'src/components/ui/TeamAvatar.vue'), 'utf8')
+    const style = sfc.slice(sfc.indexOf('<style'))
+    // The fixed-size root must pin both of its own tracks, otherwise its auto
+    // row grows to the grid's content height and the rows overflow the box.
+    expect(style).toMatch(/\.team-avatar\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+    expect(style).toMatch(/\.team-avatar\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/)
+    // The 2×2 rows and columns share the inner box equally, with min 0.
+    expect(style).toMatch(/\.team-avatar-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
+    expect(style).toMatch(/\.team-avatar-grid\s*\{[^}]*grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
+    // Cells lay out as blocks without the inherited line-box strut, and the
+    // avatar child is a block filling the cell.
+    expect(style).toMatch(/\.team-avatar-cell\s*\{[^}]*line-height:\s*0/)
+    expect(style).toMatch(/\.team-avatar-cell :deep\(\.avatar\)\s*\{[^}]*display:\s*block/)
+  })
 })
