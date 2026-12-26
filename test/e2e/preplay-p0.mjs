@@ -631,7 +631,7 @@ async function ensureCosAndOnboarding(hub, meta, deadline, log) {
   await waitForNodeOnline(hub, deadline);
   if (!cos || !cos.agent) {
     log('creating CoS (runtime=fake)');
-    const created = await hub.post('/api/v1/cos', { runtime: 'fake' });
+    const created = await hub.post('/api/v1/cos', { runtime: 'fake', name: '小智' });
     if (!created?.agent?.id) {
       throw new Error(`POST /api/v1/cos returned no agent: ${JSON.stringify(created)}`);
     }
