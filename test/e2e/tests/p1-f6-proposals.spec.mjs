@@ -369,7 +369,7 @@ test('P1 F6: Leader sends two Proposals; CoS approves one and rejects the other 
     await expect(newGoal).toContainText('Boss 需要每月导出账目做对账。');
     await expect(newGoal).toContainText('想要的结果：');
     await expect(newGoal).toContainText('在记账本里支持按月份导出 CSV 和 PDF。');
-    await expect(page.getByTestId('issue-frame-empty')).toContainText('还没写 Frame');
+    await expect(page.getByTestId('issue-frame-empty')).toHaveText('—');
     await expect(page.getByTestId('issue-tasks-empty')).toBeVisible();
 
     // Original issue: still open and in flight, Frame intact, task done.

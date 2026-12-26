@@ -172,20 +172,10 @@ export function issuePendingRequestBanner(request: IssuePendingRequest | undefin
 
 /* --------------------------------- frame -------------------------------- */
 
-/** Owner display name for the empty Frame copy (ownerName/agents owner; 无 owner 用 Leader). */
-export function issueFrameOwnerName(
-  issue: Pick<Issue, 'ownerAgentId' | 'ownerName'>,
-  agents: readonly Agent[],
-): string {
-  const ownerId = (issue.ownerAgentId ?? '').trim()
-  const agent = ownerId ? agents.find((item) => item.id === ownerId) : undefined
-  const name = (agent?.name ?? '').trim() || (issue.ownerName ?? '').trim()
-  return name || 'Leader'
-}
-
+/** Minimal placeholder shown for an issue without a Frame yet. */
 export function emptyIssueFrameCopy(
-  issue: Pick<Issue, 'ownerAgentId' | 'ownerName'>,
-  agents: readonly Agent[],
+  _issue: Pick<Issue, 'ownerAgentId' | 'ownerName'>,
+  _agents: readonly Agent[],
 ): string {
-  return `${issueFrameOwnerName(issue, agents)}还没写 Frame`
+  return '—'
 }
