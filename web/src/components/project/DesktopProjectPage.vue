@@ -247,6 +247,20 @@ const visibleProjects = computed(() =>
     ? projects.value
     : projects.value.filter((item) => !isArchivedProject(item)),
 )
+// Project list rows show per-project issue counts from the project detail;
+// on `/projects` itself there is no active project to trigger that load.
+watch(
+  [isProjectsRoot, () => visibleProjects.value.map((p) => p.id).join(',')],
+  ([root, ids]) => {
+    if (!root || !ids) return
+    for (const id of ids.split(',')) {
+      if (!projectsStore.details[id] && !projectsStore.detailLoading[id]) {
+        void projectsStore.loadProject(id)
+      }
+    }
+  },
+  { immediate: true },
+)
 
 const activeTab = computed<'issues' | 'playbook' | 'docs' | ''>(() => {
   if (routeName.value === 'project' || routeName.value === 'project-issue') {
