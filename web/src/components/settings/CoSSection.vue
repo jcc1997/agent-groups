@@ -5,8 +5,8 @@ import { errorMessage } from '../../api/client'
 import { runtimeDisplayName } from '../../api/meta'
 import {
   DEFAULT_COS_NAME,
-  DEFAULT_COS_SKILL_ID,
-  DEFAULT_COS_SKILL_NAME,
+  DEFAULT_COS_SKILLS,
+  DEFAULT_COS_SKILLS_LABEL,
   runtimeNeedsProvider,
   sameStringSet,
   cosIsRunning,
@@ -279,9 +279,11 @@ const skillOptions = computed(() => {
   return list
 })
 const skillsError = computed(() => skills.available === false || Boolean(skills.error))
-/** M9 default CoS skill: managing-up (the legacy duty skill is retired). */
+/** Prompt-v10 CoS default skills: warn unless all five are enabled in the repo. */
 const defaultSkillEnabled = computed(() =>
-  skills.skills.some((skill) => skill.id === DEFAULT_COS_SKILL_ID && skill.enabled),
+  DEFAULT_COS_SKILLS.every((defaultSkill) =>
+    skills.skills.some((skill) => skill.id === defaultSkill.id && skill.enabled),
+  ),
 )
 const defaultSkillWarning = computed(() => skills.loaded && !defaultSkillEnabled.value)
 
@@ -753,7 +755,7 @@ onBeforeUnmount(() => {
           data-testid="cos-skills-empty"
         />
         <p v-if="defaultSkillWarning" class="cos-inline-warn" role="status" data-testid="cos-default-skill-warning">
-          仓库中未启用 {{ DEFAULT_COS_SKILL_ID }}（{{ DEFAULT_COS_SKILL_NAME }}）；下次启动不再注入。
+          仓库中未全部启用 5 个 CoS 默认 skill：{{ DEFAULT_COS_SKILLS_LABEL }}；缺失或禁用的项下次启动不再注入，可在 skill 仓库启用。
         </p>
       </div>
 

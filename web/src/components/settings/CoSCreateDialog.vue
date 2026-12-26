@@ -5,8 +5,9 @@ import { errorMessage } from '../../api/client'
 import { runtimeDisplayName } from '../../api/meta'
 import {
   DEFAULT_COS_NAME,
-  DEFAULT_COS_SKILL_ID,
-  DEFAULT_COS_SKILL_NAME,
+  DEFAULT_COS_SKILL_IDS,
+  DEFAULT_COS_SKILLS,
+  DEFAULT_COS_SKILLS_LABEL,
   runtimeNeedsProvider,
   settingsRuntimeLabel,
 } from '../../lib/settingsView'
@@ -43,7 +44,7 @@ const defaultCoSPersona = computed(
   () => meta.meta?.promptDefaults?.defaultCoSPersona?.trim() || '',
 )
 const fixed = computed(() => meta.meta?.promptDefaults)
-const selectedSkills = ref<string[]>([DEFAULT_COS_SKILL_ID])
+const selectedSkills = ref<string[]>([...DEFAULT_COS_SKILL_IDS])
 const skillsTouched = ref(false)
 
 const nameRefreshing = ref(false)
@@ -137,11 +138,18 @@ watch(runtimeId, (next, previous) => {
   if (next === previous) return
   applyRuntimeDefaults(next)
 })
-/** Default CoS skill (M9): managing-up, only when enabled in the repo. */
+/** Default CoS skills (prompt-v10): select every enabled default from the repo. */
 function selectDefaultCoSSkill(): void {
-  const skill = skills.skills.find((item) => item.id === DEFAULT_COS_SKILL_ID)
-  selectedSkills.value = skill && skill.enabled ? [DEFAULT_COS_SKILL_ID] : []
+  selectedSkills.value = DEFAULT_COS_SKILL_IDS.filter((id) =>
+    skills.skills.some((item) => item.id === id && item.enabled),
+  )
 }
+const missingDefaultCosSkills = computed(() => {
+  if (!skills.loaded) return []
+  return DEFAULT_COS_SKILLS.filter(
+    (defaultSkill) => !skills.skills.some((item) => item.id === defaultSkill.id && item.enabled),
+  )
+})
 watch(
   () => skills.loaded,
   (loaded) => {
@@ -472,8 +480,8 @@ onBeforeUnmount(() => {
             </label>
           </div>
           <p v-else-if="skills.loaded" class="cos-create-note">仓库里还没有 skill。</p>
-          <p v-if="skills.loaded && !skills.skills.some((skill) => skill.id === DEFAULT_COS_SKILL_ID && skill.enabled)" class="cos-inline-warn" role="status" data-testid="cos-create-default-skill-warning">
-            仓库中未启用 {{ DEFAULT_COS_SKILL_ID }}（{{ DEFAULT_COS_SKILL_NAME }}）；可勾选其它 skill 或稍后启用。
+          <p v-if="skills.loaded && missingDefaultCosSkills.length" class="cos-inline-warn" role="status" data-testid="cos-create-default-skill-warning">
+            仓库中未全部启用 5 个 CoS 默认 skill：{{ DEFAULT_COS_SKILLS_LABEL }}；缺失或禁用的项不会预先勾选，可勾选其它 skill 或稍后启用。
           </p>
         </div>
 
