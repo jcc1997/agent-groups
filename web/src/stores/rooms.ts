@@ -9,10 +9,8 @@ import {
   normalizeMessage,
   normalizeRoom,
   normalizeRequestState,
-  sendDecision as apiSendDecision,
   sendMessage as apiSendMessage,
   sendRequestDecision as apiSendRequestDecision,
-  type DecisionInput,
   type MessagePage,
 } from '../api/rooms'
 import { errorMessage, newClientRequestId } from '../api/client'
@@ -20,7 +18,6 @@ import { asRecord, pick, pickString } from '../api/normalize'
 import type { ChatMessage, Message, RequestActor, RequestState, Room } from '../api/types'
 import type { ChatImage } from '../lib/chatImages'
 import { referenceData, type ReferenceCard } from '../lib/referenceCards'
-import { decisionsForRoom } from '../lib/cards'
 import {
   outboxMessageToChat,
   putOutboxMessage,
@@ -49,7 +46,7 @@ export interface DecideRequestOutcome {
   status?: number
   /** 409 details.actual projected as a request state (others just decided it). */
   actual?: RequestState
-  /** Server-derived state returned on success for immediate card rendering. */
+  /** Server-derived state returned on success for immediate request rendering. */
   state?: RequestState
   /** Returned decision message merged into the room timeline. */
   message?: Message
@@ -480,13 +477,12 @@ export const useRoomsStore = defineStore('rooms', () => {
     const message = normalizeMessage(rawMessage)
     const isNew = mergeMessage(roomId, message)
     // message.updated is never a new message, even when the row was not loaded
-    // locally yet: a card outcome must not raise the room unread counter.
+    // locally yet: an outcome update must not raise the room unread counter.
     if (options.countUnread === false) return
     // The boss's own messages advance the boss cursor server-side; everything
     // else raises the room entry counter until the room is read.
     if (!isNew || message.author === 'boss' || message.authorKind === 'boss') return
-    // Closed rooms are historical: a late card/message update (e.g. the
-    // acceptance card `message.updated` after `room.closed`) must not light an
+    // Closed rooms are historical: a late message update must not light an
     // unread dot for a room the Boss can no longer open from the UI.
     if (roomsById.value[roomId]?.status === 'closed') return
     setUnread(roomId, unreadOf(roomId) + 1)
@@ -498,24 +494,12 @@ export const useRoomsStore = defineStore('rooms', () => {
     if (room.id) upsertRoom(room)
   }
 
-  /**
-   * Legacy acceptance rooms are never opened from the UI any more (Boss works
-   * from `/acceptances`, old room routes redirect to direct). Closing one must
-   * therefore clear its local unread entry too — otherwise the unread dot in
-   * the Leader nav would stay lit until a reload even after the server cursor
-   * advanced. Other room kinds keep their existing unread semantics.
-   */
-  function clearClosedAcceptanceUnread(roomId: string): void {
-    if (roomsById.value[roomId]?.kind === 'acceptance') setUnread(roomId, 0)
-  }
-
   function applyRoomClosed(data: Record<string, unknown>): void {
     const rawRoom = pick(data, 'room')
     if (rawRoom && typeof rawRoom === 'object') {
       const room = normalizeRoom(rawRoom)
       if (room.id) {
         upsertRoom({ ...room, status: 'closed' })
-        clearClosedAcceptanceUnread(room.id)
         return
       }
     }
@@ -524,7 +508,6 @@ export const useRoomsStore = defineStore('rooms', () => {
     const existing = roomsById.value[roomId]
     if (existing) {
       roomsById.value[roomId] = { ...existing, status: 'closed' }
-      clearClosedAcceptanceUnread(roomId)
     }
   }
 
@@ -685,36 +668,6 @@ export const useRoomsStore = defineStore('rooms', () => {
     }
   }
 
-  async function sendDecision(roomId: string, input: Omit<DecisionInput, 'clientRequestId'>): Promise<string | null> {
-    const clientRequestId = newClientRequestId()
-    const optimistic: ChatMessage = {
-      id: `local_${clientRequestId}`,
-      seq: 0,
-      author: BOSS_AUTHOR,
-      authorName: '你',
-      kind: 'decision',
-      content: input.note ? [input.note] : [],
-      data: {
-        refMessageId: input.refMessageId,
-        decision: input.decision,
-        ...(input.note ? { note: input.note } : {}),
-      },
-      ts: new Date().toISOString(),
-      clientRequestId,
-      pending: true,
-    }
-    messagesByRoom.value[roomId] = [...messagesOf(roomId), optimistic]
-    putOutboxMessage(roomId, optimistic)
-    try {
-      const message = await apiSendDecision(roomId, { ...input, clientRequestId })
-      confirmLocal(roomId, clientRequestId, message)
-      return null
-    } catch (cause) {
-      failLocal(roomId, clientRequestId, errorMessage(cause))
-      return errorMessage(cause)
-    }
-  }
-
   /** Retry a failed optimistic message with the SAME clientRequestId. */
   async function retry(roomId: string, localId: string): Promise<string | null> {
     const list = messagesOf(roomId)
@@ -726,7 +679,7 @@ export const useRoomsStore = defineStore('rooms', () => {
     updateOutboxMessage(roomId, target.clientRequestId, { pending: true, failed: false, errorText: undefined })
     try {
       const message = await apiSendMessage(roomId, {
-        kind: target.kind === 'decision' ? 'decision' : 'text',
+        kind: 'text',
         content: target.content,
         data: asRecord(target.data),
         mentions: target.mentions,
@@ -803,10 +756,6 @@ export const useRoomsStore = defineStore('rooms', () => {
     return true
   }
 
-  function decisionsOf(roomId: string): ReturnType<typeof decisionsForRoom> {
-    return decisionsForRoom(messagesOf(roomId))
-  }
-
   async function closeRoom(roomId: string): Promise<string | null> {
     try {
       await apiCloseRoom(roomId)
@@ -878,11 +827,9 @@ export const useRoomsStore = defineStore('rooms', () => {
     applyRoomClosed,
     restoreOutbox,
     sendText,
-    sendDecision,
     decideRequest,
     retry,
     deleteLocal,
-    decisionsOf,
     closeRoom,
     reset,
   }

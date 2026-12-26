@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { normalizeMessage, sendDecision, sendMessage } from '../../src/api/rooms'
+import { normalizeMessage, sendMessage, sendRequestDecision } from '../../src/api/rooms'
 import { contentText, messageText } from '../../src/lib/messageContent'
 import { useRoomsStore } from '../../src/stores/rooms'
 
@@ -63,7 +63,7 @@ describe('normalizeMessage content array', () => {
   })
 })
 
-describe('sendMessage and sendDecision send content arrays', () => {
+describe('sendMessage and sendRequestDecision send content arrays', () => {
   it('posts content without a text field', async () => {
     const content = ['你好', { type: 'link', url: 'https://example.com' }]
     const fetchMock = vi.fn().mockResolvedValue(
@@ -80,25 +80,36 @@ describe('sendMessage and sendDecision send content arrays', () => {
     expect(sent?.content).toEqual(content)
   })
 
-  it('sendDecision puts the note in content and leaves no text field', async () => {
+  it('sendRequestDecision sends a decision content part and appends a rejection reason', async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValue(ok({ message: { id: 'm2', seq: 2, kind: 'decision', content: ['可以了'] } }))
+      .mockResolvedValue(ok({ message: { id: 'm2', seq: 2, kind: 'text', content: [{ type: 'decision', request: 'msg_31', approve: true }] } }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await sendDecision('room-1', {
-      refMessageId: 'msg_31',
-      decision: 'approved',
-      note: '可以了',
+    await sendRequestDecision('room-1', {
+      request: 'msg_31',
+      approve: true,
       clientRequestId: 'c2',
     })
-
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    const body = JSON.parse(String(init.body)) as Record<string, unknown>
-    expect(body.kind).toBe('decision')
-    expect(body.content).toEqual(['可以了'])
+    let [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    let body = JSON.parse(String(init.body)) as Record<string, unknown>
+    expect(body.kind).toBe('text')
+    expect(body.content).toEqual([{ type: 'decision', request: 'msg_31', approve: true }])
     expect(body.text).toBeUndefined()
-    expect(body.data).toMatchObject({ refMessageId: 'msg_31', decision: 'approved', note: '可以了' })
+    expect(body.data).toBeUndefined()
+
+    await sendRequestDecision('room-1', {
+      request: 'msg_31',
+      approve: false,
+      reason: '需要补充测试',
+      clientRequestId: 'c3',
+    })
+    ;[, init] = fetchMock.mock.calls[1] as [string, RequestInit]
+    body = JSON.parse(String(init.body)) as Record<string, unknown>
+    expect(body.content).toEqual([
+      { type: 'decision', request: 'msg_31', approve: false },
+      '需要补充测试',
+    ])
   })
 
   it('rooms.sendText posts content: [text] and stores content optimistically', async () => {

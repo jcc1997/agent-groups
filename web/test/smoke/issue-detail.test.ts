@@ -260,8 +260,8 @@ describe('issue detail API and view helpers', () => {
     expect(issuePendingRequestBanner(undefined)).toBeNull()
 
     expect(issuePendingRequestBanner({ authorName: 'X', kind: 'handback' })?.copy).toBe('「X请你批 Handback」')
-    expect(issuePendingRequestBanner({ authorName: 'X', kind: 'meeting_request' })?.copy).toBe(
-      '「X请你批 Meeting Request」',
+    expect(issuePendingRequestBanner({ authorName: 'X', kind: 'request' })?.copy).toBe(
+      '「X请你批 Request」',
     )
     // external URLs fall back to the canonical room message anchor.
     expect(

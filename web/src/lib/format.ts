@@ -25,3 +25,29 @@ export function excerpt(text: string, max = 60): string {
 export function plural(count: number, noun: string): string {
   return `${count} ${noun}`
 }
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+function startOfDay(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+}
+
+/**
+ * Conversation time label: same-day → `HH:mm`, yesterday → `昨天 HH:mm`,
+ * earlier → `MM-DD HH:mm` (local time). Invalid or empty timestamps are
+ * returned untouched so a server label is never lost.
+ */
+export function formatMeetingTime(ts?: string, now: Date = new Date()): string {
+  if (!ts) return ''
+  const value = ts.trim()
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const clock = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+  const diffDays = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000)
+  if (diffDays === 0) return clock
+  if (diffDays === 1) return `昨天 ${clock}`
+  return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${clock}`
+}

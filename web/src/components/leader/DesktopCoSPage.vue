@@ -5,13 +5,8 @@ import { consumeListFocusPending, markListFocusPending } from '../../lib/listFoc
 import { useBossRoom } from '../../composables/useLeaderRoom'
 import { useViewport } from '../../composables/useViewport'
 import {
-  bossSiteKind,
   buildLeaderViews,
   isArchivedAgent,
-  leaderSiteKinds,
-  nodeMetaFor,
-  cosLatestText,
-  cosPresence,
   type LeaderView,
 } from '../../lib/leaderView'
 import { errorMessage } from '../../api/client'
@@ -19,7 +14,6 @@ import { listNodes, type ExecutionNode } from '../../api/nodes'
 import { routePath } from '../../router'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
-import { useMeetingsStore } from '../../stores/meetings'
 import { useMetaStore } from '../../stores/meta'
 import { useRoomsStore } from '../../stores/rooms'
 import { useCoSStore } from '../../stores/cos'
@@ -43,7 +37,6 @@ const rooms = useRoomsStore()
 const sites = useSitesStore()
 const cosStore = useCoSStore()
 const skills = useSkillsStore()
-const meetings = useMeetingsStore()
 const metaStore = useMetaStore()
 const events = useEventsStore()
 const ui = useUiStore()
@@ -103,13 +96,6 @@ const {
   unreadFromSeq: bossUnreadFromSeq,
 } = useBossRoom()
 
-const leaderSites = computed(() => leaderSiteKinds(sites.sites))
-const cosNode = computed(() => nodeMetaFor(nodes.value, cosView.value?.nodeId))
-const cosUnread = computed(() => (cosView.value?.unreadCount ?? 0) > 0)
-const cosPresenceValue = computed(() =>
-  cosPresence(cosView.value?.status, bossSiteKind(sites.sites)),
-)
-const cosLatest = computed(() => cosLatestText(cosView.value))
 const bossSiteText = computed(() => sites.bossSiteText)
 const missingCoS = computed(() => cosStore.loaded && cosStore.notCreated)
 
@@ -129,7 +115,6 @@ async function loadData(force = false): Promise<void> {
       metaStore.load(),
       sites.load(),
       skills.load(true),
-      meetings.load(),
     ])
     if (agents.error) pageError.value = agents.error
     // Preload rooms for every leader (archived included) so toggling the
@@ -266,13 +251,6 @@ function openCoSSettings(): void {
       <template #index>
         <DesktopLeaderIndex
           :leaders="leaders"
-          :leader-sites="leaderSites"
-          :cos="cosView"
-          :cos-unread="cosUnread"
-          :cos-presence="cosPresenceValue"
-          :cos-latest-text="cosLatest"
-          :cos-node="cosNode"
-          :cos-loading="cosStore.loading && !cosStore.loaded"
           active-id="cos"
           :show-archived="showArchived"
           :archived-count="archivedLeaderCount"

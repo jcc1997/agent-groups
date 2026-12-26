@@ -5,7 +5,6 @@ import type { Agent, ChatMessage as ApiChatMessage, Room, RoomMember } from '../
 import type { ExecutionNode } from '../../src/api/nodes'
 import { normalizeMessage } from '../../src/api/rooms'
 import RoomActivityLine from '../../src/components/room/RoomActivityLine.vue'
-import MessageItem from '../../src/components/room/MessageItem.vue'
 import DesktopLeaderPage from '../../src/components/leader/DesktopLeaderPage.vue'
 import MessageBubble from '../../src/components/ui/MessageBubble.vue'
 import ThreadPanel from '../../src/components/ui/ThreadPanel.vue'
@@ -492,7 +491,7 @@ describe('Boss badge (bossAuthored)', () => {
     expect(withoutBadge.find('[data-testid="boss-authored-badge"]').exists()).toBe(false)
   })
 
-  it('renders the Boss badge for thread root and replies, and in MessageItem', () => {
+  it('renders the Boss badge for thread root and replies', () => {
     const wrapper = mount(ThreadPanel, {
       props: {
         root: {
@@ -540,27 +539,6 @@ describe('Boss badge (bossAuthored)', () => {
     expect(replies[0]!.find('[data-testid="boss-authored-badge"]').exists()).toBe(true)
     expect(replies[1]!.find('[data-testid="boss-authored-badge"]').exists()).toBe(false)
 
-    const item = mount(MessageItem, {
-      props: {
-        message: {
-          id: 'api-msg',
-          seq: 1,
-          author: 'cos-1',
-          authorName: 'CoS',
-          authorKind: 'cos',
-          kind: 'text',
-          content: ['消息'],
-          data: {},
-          bossAuthored: true,
-        },
-        agent: makeAgent(),
-        decisions: new Map(),
-        onDecide: vi.fn(),
-        onRetrySend: vi.fn(),
-      },
-    })
-    expect(item.get('.msg-author').text()).toBe('CoS')
-    expect(item.get('[data-testid="boss-authored-badge"]').text()).toBe('Boss')
   })
 })
 
@@ -596,7 +574,6 @@ describe('DesktopLeaderPage activity row wiring', () => {
       if (url.includes('/rooms')) return ok({ rooms: options.rooms })
       if (url.includes('/agents')) return ok({ agents: options.agents })
       if (url.includes('/sites')) return ok({ sites: [] })
-      if (url.includes('/meetings')) return ok({ meetings: [] })
       if (url.includes('/skills')) return ok({ skills: [] })
       if (url.includes('/nodes')) return ok({ nodes: [] })
       if (url.includes('/cos')) {

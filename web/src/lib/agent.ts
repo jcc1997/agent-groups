@@ -6,15 +6,13 @@ export const ROOM_LABELS: Record<string, string> = {
   leader: 'Leader 房间',
   direct: 'Leader 房间',
   office: 'office 房间',
-  meeting: '会议',
-  acceptance: '验收',
 }
 
 export function roomKindLabel(kind: string): string {
   return ROOM_LABELS[kind] ?? kind
 }
 
-/** Presence is actual agent activity; meeting is an attention tag, not a status. */
+/** Presence is actual agent activity. */
 export type AgentPresence = 'idle' | 'working'
 
 export function agentPresence(agent: Agent): AgentPresence {
@@ -122,7 +120,7 @@ export function findDirectRoom(rooms: Room[], agent: Agent): Room | undefined {
   return rooms.find((room) => room.kind === 'leader' || room.kind === 'direct')
 }
 
-/** First open room of a kind (acceptance / meeting tabs). */
+/** First open room of a kind. */
 export function findOpenRoom(rooms: Room[], kind: string): Room | undefined {
   return rooms.find((room) => room.kind === kind && room.status !== 'closed')
 }

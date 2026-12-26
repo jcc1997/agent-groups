@@ -42,7 +42,7 @@ const props = withDefaults(defineProps<{
   at?: string
   variant?: 'timeline' | 'compact'
   replies?: ThreadReply[]
-  /** Room pages opt into thread UI; CoS Chat and meetings leave this off. */
+  /** Room pages opt into thread UI; CoS Chat leaves this off. */
   threadEnabled?: boolean
   /** Room-wide summary projection (unresolved requests); falls back to local replies. */
   threadSummary?: ThreadSummary

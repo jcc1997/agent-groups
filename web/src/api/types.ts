@@ -136,10 +136,6 @@ export interface Agent {
   lastTurn?: AgentLastTurn
   /** Latest boss-visible room message (leader list preview). */
   lastMessage?: string
-  /** Card preview kind for the leader list (`approval|notice|acceptance|meeting_request`). */
-  lastMessageKind?: string
-  /** Card projection of the newest message when it is a card (CR-004). */
-  lastCard?: MessageCardPayload | null
   /** Unread boss-visible messages after the boss read cursor. */
   unreadCount?: number
   roleTemplate?: string
@@ -154,18 +150,7 @@ export interface Agent {
   createdAt?: string
 }
 
-export type RoomKind = 'boss' | 'leader' | 'office' | 'meeting' | 'acceptance' | string
-
-export interface MeetingInfo {
-  id: string
-  roomId: string
-  leaderId?: string
-  issueId?: string
-  title: string
-  status: string
-  createdAt?: string
-  closedAt?: string
-}
+export type RoomKind = 'boss' | 'leader' | 'office' | string
 
 export interface RoomMember {
   id?: string
@@ -203,37 +188,12 @@ export interface Room {
   members: RoomMemberLike[]
   /** Newest message projection from GET /rooms summaries (T7). */
   latestMessage?: RoomLatestMessage | null
-  meeting?: MeetingInfo
-  /** Issue bound to a meeting/acceptance room (M7). */
   issueId?: string
   /** Boss room id when the hub exposes it on a room payload (M7). */
   bossRoomId?: string
 }
 
-export type MessageKind = 'text' | 'notice' | 'approval_request' | 'acceptance' | 'decision' | 'meeting_request' | string
-
-/** Read-only card projection attached to card messages (CR-004, §3). */
-export interface MessageCardPayload {
-  kind: 'approval' | 'notice' | 'acceptance' | 'meeting_request' | string
-  id: string
-  status?: string
-  title?: string
-  text?: string
-  why?: string
-  risk?: string
-  summary?: string
-  agenda?: string
-  participantIds?: string[]
-  meetingId?: string
-  projectId?: string
-  issueId?: string
-  howVerified?: unknown
-  evidence?: unknown
-  knownLimits?: string
-  branch?: string
-  round?: number
-  [key: string]: unknown
-}
+export type MessageKind = 'text' | string
 
 /** Who a request waits on or who decided it (T5 request projection). */
 export interface RequestActor {
@@ -295,8 +255,6 @@ export interface Message {
   images?: ChatImage[]
   /** Quoted-reference card normalized from `data.ref` (board / knowledge / file). */
   reference?: ReferenceCard
-  /** Card projection for approval/notice/acceptance/meeting_request messages. */
-  card?: MessageCardPayload
   /** Derived request states (aligned with request content parts, T5). */
   requests?: RequestState[]
   /** Derived decision summaries (aligned with decision content parts, T5). */
@@ -322,77 +280,6 @@ export interface Message {
 /** Client-side message wrapper: optimistic send + failure/retry state (D6 §7.5). */
 export interface ChatMessage extends Message {
   clientRequestId?: string
-}
-
-export interface DecisionInfo {
-  refMessageId: string
-  decision: 'approved' | 'rejected' | string
-  note?: string
-  messageId: string
-}
-
-/** H1 Boss pending-acceptance queue row (GET /api/v1/acceptances). */
-export interface AcceptanceListItem {
-  id: string
-  issueId: string
-  issueIds?: string[]
-  issueTitle: string
-  issueTitles?: string[]
-  issueStatus: string
-  projectId: string
-  projectName: string
-  round: number
-  leaderId: string
-  leaderName: string
-  leaderStatus: string
-  roomId: string
-  roomStatus: string
-  status: string
-  summary: string
-  howVerified: string
-  knownLimits: string
-  branch: string
-  evidence: string[]
-  urls: string[]
-  images: string[]
-  prs: string[]
-  shas: string[]
-  checks: string[]
-  submittedAt: string
-  resolvedAt?: string
-  ageHours: number
-  flags: string[]
-  supersedeCandidates: string[]
-}
-
-/** Outcome response for reject / supersede (and MCP withdraw). */
-export interface AcceptanceOutcomeResult {
-  acceptance: {
-    id: string
-    issueId: string
-    leaderId: string
-    roomId: string
-    round: number
-    status: string
-    resolvedAt?: string
-  }
-  issue: { id: string; status: string; closedAt?: string }
-  room?: { id: string; status: string }
-  changed: boolean
-  message?: unknown
-}
-
-/** One audit_log row exposed by GET /api/v1/acceptances/{id}/audits. */
-export interface AcceptanceAuditRow {
-  id: number
-  actorId: string
-  action: string
-  target?: string
-  detail?: unknown
-  createdAt: string
-  delegatedBy?: string
-  roomId?: string
-  sourceMessageId?: string
 }
 
 export type RuntimeState = 'ready' | 'missing' | 'unsupported' | 'error' | 'unknown'
@@ -556,7 +443,7 @@ export interface CreateAgentInput extends CreateLeaderInput {
 }
 
 export interface SendMessageInput {
-  kind: 'text' | 'decision'
+  kind: 'text'
   content?: MessageContent[]
   data?: Record<string, unknown>
   /** Mentioned agent ids (must be current room members). */
@@ -818,38 +705,6 @@ export interface InstanceSettings {
   onboarding?: { completed: boolean }
 }
 
-/** M4 whiteboard read model (GET /api/v1/boards/{issueId}). */
-
-export interface BoardBlock {
-  id: string
-  text: string
-  index: number
-}
-
-export interface BoardPage {
-  pageId: string
-  title: string
-  path: string
-  updatedAt?: string
-  blocks: BoardBlock[]
-}
-
-export interface BoardWarning {
-  kind: string
-  pageId?: string
-  blockId?: string
-  targetPageId?: string
-  targetBlockId?: string
-  message?: string
-}
-
-export interface Board {
-  issueId: string
-  readOnly: boolean
-  pages: BoardPage[]
-  warnings: BoardWarning[]
-}
-
 export interface AutoGitStatus {
   enabled: boolean
   initialized: boolean
@@ -861,7 +716,7 @@ export interface AutoGitStatus {
 
 
 /* -------------------------------------------------------------------------- */
-/* M7: CoS / sites / global meetings (backend plan §3)                        */
+/* M7: CoS / sites (backend plan §3)                                          */
 /* -------------------------------------------------------------------------- */
 
 export interface CoSInfo {
@@ -911,59 +766,4 @@ export interface AgentSite {
   currentRoomId: string
   room: AgentSiteRoom
   updatedAt?: string
-}
-
-export interface MeetingParticipant {
-  agentId: string
-  role?: string
-  name?: string
-}
-
-/** GET /api/v1/meetings row / detail. */
-export interface MeetingSummary {
-  id: string
-  roomId?: string
-  title: string
-  agenda?: string
-  status: string
-  createdBy?: string
-  projectId?: string
-  issueId?: string
-  createdAt?: string
-  confirmedAt?: string
-  closedAt?: string
-  /** Optional stored summary fields (never a close gate). */
-  minutes?: string
-  decisions?: string
-  unresolved?: string
-  participants: MeetingParticipant[]
-}
-
-export type MeetingDetail = MeetingSummary
-
-/** POST /api/v1/meetings/{id}/close response: minimal state, not a full meeting. */
-export interface CloseMeetingResult {
-  meetingId: string
-  roomId?: string
-  status: string
-  restored?: string[]
-  stayed?: string[]
-  /** Present only if the hub echoes a full meeting object. */
-  meeting?: MeetingSummary
-}
-
-export interface ConfirmMeetingResult {
-  meetingId: string
-  roomId: string
-  status: string
-  participants?: MeetingParticipant[]
-  entered?: boolean
-}
-
-export interface CreateMeetingInput {
-  title: string
-  agenda?: string
-  participantIds?: string[]
-  projectId?: string
-  issueId?: string
 }

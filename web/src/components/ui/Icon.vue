@@ -33,7 +33,6 @@ const props = defineProps<{ name: string; size?: number }>()
     <template v-else-if="props.name === 'refresh'"><path d="M20 12a8 8 0 1 1-2.4-5.7" /><path d="M20 4.5V10h-5.5" /></template>
     <template v-else-if="props.name === 'copy'"><rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" /></template>
     <template v-else-if="props.name === 'warning'"><path d="M12 3.5 21 19H3z" /><path d="M12 9.5v4.5M12 17h.01" /></template>
-    <template v-else-if="props.name === 'meeting'"><path d="M4 6.5h16v9H4z" /><path d="M8 19h8M12 15.5V19" /><path d="M7.5 10h3M7.5 12.5h6" /></template>
     <template v-else-if="props.name === 'board'"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><path d="M3.5 9h17M9 9v10.5" /></template>
     <template v-else-if="props.name === 'book'"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z" /><path d="M4 18.5V5.5M8 7.5h8M8 11h6" /></template>
     <template v-else-if="props.name === 'external'"><path d="M14 4h6v6" /><path d="M20 4 10 14" /><path d="M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10" /></template>

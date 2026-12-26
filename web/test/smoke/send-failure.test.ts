@@ -3,7 +3,6 @@ import { defineComponent, effectScope, h, nextTick, ref } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import BossRoom from '../../src/components/BossRoom.vue'
-import MeetingRoomPage from '../../src/components/MeetingRoomPage.vue'
 import Composer from '../../src/components/ui/Composer.vue'
 import { useLeaderRoom, useBossRoom } from '../../src/composables/useLeaderRoom'
 import type { ChatImage } from '../../src/lib/chatImages'
@@ -18,7 +17,6 @@ import type { LeaderView } from '../../src/lib/leaderView'
 import { readOutbox, resetOutboxCacheForTests } from '../../src/lib/outbox'
 import type { ReferenceCard } from '../../src/lib/referenceCards'
 import { useCoSStore } from '../../src/stores/cos'
-import { useMeetingsStore } from '../../src/stores/meetings'
 import { useRoomsStore } from '../../src/stores/rooms'
 import { useUiStore } from '../../src/stores/ui'
 import type { Agent, CoSInfo, ComposerPayload, Route } from '../../src/types'
@@ -384,103 +382,5 @@ describe('CoS Chat (BossRoom / useBossRoom) send failure semantics', () => {
     expect(roomPostCalled).toBe(false)
     expect(useRoomsStore().messagesOf('room-boss')).toEqual([])
     expect(readOutbox('room-boss')).toEqual([])
-  })
-})
-
-
-describe('meeting room send failure semantics', () => {
-  function seedMeeting(issueId?: string): void {
-    const meetings = useMeetingsStore()
-    meetings.details['m-1'] = {
-      id: 'm-1',
-      roomId: 'room-meet',
-      title: 'Sync',
-      status: 'open',
-      issueId,
-      participants: [{ agentId: 'leader-1', role: 'leader', name: 'Leader' }],
-    }
-  }
-
-  function mountMeeting() {
-    return mount(MeetingRoomPage, {
-      props: {
-        route: { name: 'meeting', meetingId: 'm-1', boardView: 'chat' } as Route,
-        mobile: false,
-        onNavigate: vi.fn(),
-      },
-      attachTo: document.body,
-    })
-  }
-
-  it('clears composer and draft on sendText failure and keeps the failed message in the meeting conversation', async () => {
-    seedMeeting()
-    writeRoomDraft('room-meet', { html: 'meeting hi', images: [REF_IMAGE], reference: BOARD })
-    let roomPostCalled = 0
-    const fetchMock = genericFetch((url, init) => {
-      if (url.includes('/rooms/room-meet/messages') && init?.method === 'POST') {
-        roomPostCalled += 1
-        return fail('boom')
-      }
-      return undefined
-    })
-    vi.stubGlobal('fetch', fetchMock)
-
-    const wrapper = mountMeeting()
-    await waitFor(() => wrapper.find('[data-testid="composer-reference-label"]').exists())
-    setEditor(wrapper, 'meeting hi', 'meeting hi')
-    expect(wrapper.findAll('[data-testid="composer-attachment"]')).toHaveLength(1)
-
-    await buttonClick(wrapper, '[data-testid="chat-send"]')
-    await waitFor(() => wrapper.find('.meeting-send-failed').exists())
-
-    expect(roomPostCalled).toBe(1)
-    const failedBlock = wrapper.get('.meeting-send-failed')
-    expect(failedBlock.text()).toContain('boom')
-    expect(failedBlock.find('[data-testid="message-retry"]').exists()).toBe(true)
-    expect(failedBlock.find('[data-testid="message-delete"]').exists()).toBe(true)
-    expect(wrapper.find('.meeting-send-error').exists()).toBe(false)
-    expect((wrapper.get('[data-testid="chat-composer"]').element as HTMLElement).innerHTML).toBe('')
-    expect(wrapper.find('[data-testid="composer-reference"]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-testid="composer-attachment"]')).toHaveLength(0)
-    expect(readRoomDraft('room-meet')).toEqual(emptyRoomDraft())
-    expect(useRoomsStore().messagesOf('room-meet').some((message) => message.failed)).toBe(true)
-    expect(readOutbox('room-meet')).toHaveLength(1)
-    wrapper.unmount()
-  })
-
-  it('keeps composer content and adds no message when uploadImages fails in a meeting', async () => {
-    seedMeeting('iss-1')
-    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 })
-    writeRoomDraft('room-meet', { html: 'upload meeting', images: [], reference: BOARD })
-    let roomPostCalled = false
-    const fetchMock = genericFetch((url, init) => {
-      if (url.includes('/rooms/room-meet/messages') && init?.method === 'POST') {
-        roomPostCalled = true
-        return ok({ message: { id: 'msg-1', seq: 1, author: 'boss', kind: 'text', content: ['upload meeting'] } })
-      }
-      return undefined
-    })
-    vi.stubGlobal('fetch', fetchMock)
-
-    const wrapper = mountMeeting()
-    await waitFor(() => wrapper.find('[data-testid="composer-reference-label"]').exists())
-    setEditor(wrapper, 'upload meeting', 'upload meeting')
-    const file = new File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' })
-    ;(wrapper.findComponent(Composer).vm as unknown as ComposerVm).addFiles([file])
-    await waitFor(() => wrapper.findAll('[data-testid="composer-attachment"]').length === 1)
-
-    await buttonClick(wrapper, '[data-testid="chat-send"]')
-    await waitFor(() => wrapper.find('.meeting-send-error').exists())
-
-    expect(wrapper.get('.meeting-send-error').text()).toContain('图片上传失败')
-    expect((wrapper.get('[data-testid="chat-composer"]').element as HTMLElement).innerHTML).toBe('upload meeting')
-    expect(wrapper.findAll('[data-testid="composer-attachment"]')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="composer-reference-label"]').text()).toBe('决议')
-    expect(readRoomDraft('room-meet').html).toBe('upload meeting')
-    expect(readRoomDraft('room-meet').reference).toEqual(BOARD)
-    expect(roomPostCalled).toBe(false)
-    expect(useRoomsStore().messagesOf('room-meet')).toEqual([])
-    expect(readOutbox('room-meet')).toEqual([])
-    wrapper.unmount()
   })
 })

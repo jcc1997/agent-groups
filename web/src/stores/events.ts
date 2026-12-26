@@ -6,7 +6,6 @@ import { normalizeBoardNode } from '../api/boards'
 import { normalizeAgent } from '../api/agents'
 import type { Agent, BoardNode, SseEvent } from '../api/types'
 import { useAgentsStore } from './agents'
-import { useMeetingsStore } from './meetings'
 import { useNodesStore } from './nodes'
 import { useRoomsStore } from './rooms'
 import { useCoSStore } from './cos'
@@ -39,8 +38,8 @@ export interface KnowledgeActivityEvent {
 /**
  * Global event stream state (D3 §3.3, D6 §7.5).
  *
- * M7/CR-004: `todo.*` is gone; `site.changed` / `meeting.created` /
- * `meeting.updated` / `message.updated` are handled here. Every page still does
+ * `site.changed` / `message.updated` and project events are handled here.
+ * Every page still does
  * its own REST load + catch-up, so an SSE gap can never lose data permanently.
  */
 export const useEventsStore = defineStore('events', () => {
@@ -121,14 +120,12 @@ export const useEventsStore = defineStore('events', () => {
   async function refreshGlobalState(): Promise<void> {
     const agents = useAgentsStore()
     const sites = useSitesStore()
-    const meetings = useMeetingsStore()
     const cos = useCoSStore()
     const rooms = useRoomsStore()
     const projects = useProjectsStore()
     await Promise.allSettled([
       agents.load(true),
       sites.load(true),
-      meetings.load(true),
       cos.load(true),
       rooms.loadAllRooms(true),
       projects.loadProjects(true),
@@ -200,7 +197,6 @@ export const useEventsStore = defineStore('events', () => {
     const agents = useAgentsStore()
     const rooms = useRoomsStore()
     const sites = useSitesStore()
-    const meetings = useMeetingsStore()
     const cos = useCoSStore()
     const nodes = useNodesStore()
     const projects = useProjectsStore()
@@ -219,7 +215,7 @@ export const useEventsStore = defineStore('events', () => {
     switch (event.type) {
       case 'message.created': {
         rooms.applyIncomingMessage(event.data)
-        // Refresh list previews / unread counts / lastCard (leader list derives from agents).
+        // Refresh list previews / unread counts (leader list derives from agents).
         void agents.load(true)
         // The CoS row derives from GET /cos; mirror the room unread
         // projection so the boss-room entry updates live without a refetch.
@@ -227,9 +223,6 @@ export const useEventsStore = defineStore('events', () => {
           pickString(event.data, 'roomId', 'room_id') ??
           pickString(asRecord(pick(event.data, 'message')), 'roomId', 'room_id')
         if (roomId && roomId === cos.roomId) cos.setUnreadCount(rooms.unreadOf(roomId))
-        // A meeting_request card may arrive before/after meeting.created; refresh list quietly.
-        const message = asRecord(pick(event.data, 'message'))
-        if (pickString(message, 'kind', 'kindRaw') === 'meeting_request') void meetings.load(true)
         break
       }
       case 'message.updated':
@@ -241,7 +234,6 @@ export const useEventsStore = defineStore('events', () => {
       case 'room.closed': {
         rooms.applyRoomClosed(event.data)
         rooms.applyRoomUpdate(event.data)
-        void meetings.load(true)
         void sites.load(true)
         break
       }
@@ -343,10 +335,6 @@ export const useEventsStore = defineStore('events', () => {
         void sites.applySiteChanged()
         break
       }
-      case 'meeting.created':
-      case 'meeting.updated':
-        meetings.applyEvent(event.data)
-        break
       case 'delivery.failed': {
         const reason = pickString(event.data, 'message', 'reason', 'error') ?? '消息投递失败。'
         ui.toast(`投递失败：${reason}`, 'error')

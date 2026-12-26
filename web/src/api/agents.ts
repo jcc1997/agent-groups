@@ -12,7 +12,6 @@ import type {
   WorkspaceBinding,
 } from './types'
 import { runtimeDisplayName } from './meta'
-import { normalizeCardPayload } from './rooms'
 
 const STATUS_MAP: Record<string, AgentStatus> = {
   idle: 'idle',
@@ -245,8 +244,6 @@ function normalizeAgentBase(payload: unknown): Agent {
     inherited: normalizeInherited(pick(record, 'inherited')),
     lastTurn: normalizeLastTurn(pick(record, 'lastTurn', 'last_turn')),
     lastMessage: pickString(record, 'lastMessage', 'last_message') ?? undefined,
-    lastMessageKind: pickString(record, 'lastMessageKind', 'last_message_kind') ?? undefined,
-    lastCard: normalizeCardPayload(pick(record, 'lastCard', 'last_card')) ?? null,
     unreadCount: pickNumber(record, 'unreadCount', 'unread_count') ?? undefined,
     roleTemplate:
       pickString(record, 'roleTemplate', 'role_template') ??

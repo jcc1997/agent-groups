@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { useAgentsStore } from '../../src/stores/agents'
 import { useEventsStore } from '../../src/stores/events'
-import { useMeetingsStore } from '../../src/stores/meetings'
 import { useProjectsStore } from '../../src/stores/projects'
 import { useRoomsStore } from '../../src/stores/rooms'
 import { useCoSStore } from '../../src/stores/cos'
@@ -42,7 +41,6 @@ async function flush(times = 25): Promise<void> {
 
 function stubGlobalLoaders() {
   vi.spyOn(useAgentsStore(), 'load').mockResolvedValue([])
-  vi.spyOn(useMeetingsStore(), 'load').mockResolvedValue([])
   vi.spyOn(useSitesStore(), 'load').mockResolvedValue([])
   vi.spyOn(useCoSStore(), 'load').mockResolvedValue(null)
   vi.spyOn(useRoomsStore(), 'loadAllRooms').mockResolvedValue([])
@@ -93,9 +91,8 @@ describe('events store SSE handling', () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(stream.response)))
     const events = useEventsStore()
     const rooms = useRoomsStore()
-    // An open leader room the boss has read; its card message is not loaded
-    // locally (e.g. after a reload on /acceptances). A queue outcome publishes
-    // message.updated for that card from the leader's author row.
+    // An open leader room the boss has read; a message is not loaded locally.
+    // A later update publishes message.updated from the leader's author row.
     rooms.upsertRoom({ id: 'room-update', kind: 'leader', status: 'open', latestSeq: 1, members: [], unreadCount: 0 })
     expect(rooms.unreadOf('room-update')).toBe(0)
     events.start()
@@ -104,13 +101,13 @@ describe('events store SSE handling', () => {
     stream.push(
       frame('1', 'message.updated', {
         roomId: 'room-update',
-        message: { id: 'm-card', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'acceptance', content: ['card'] },
+        message: { id: 'm-update', seq: 1, author: 'leader-a', authorKind: 'leader', kind: 'text', content: ['edited'] },
       }),
     )
     await flush()
 
     expect(rooms.messagesOf('room-update')).toHaveLength(1)
-    expect(rooms.messagesOf('room-update')[0]).toMatchObject({ id: 'm-card', kind: 'acceptance' })
+    expect(rooms.messagesOf('room-update')[0]).toMatchObject({ id: 'm-update', content: ['edited'] })
     expect(rooms.unreadOf('room-update')).toBe(0)
     events.stop()
   })

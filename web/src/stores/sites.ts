@@ -6,7 +6,6 @@ import { buildSiteEntriesFromApi, siteLabelForSite } from '../lib/sites'
 import type { AgentSite } from '../api/types'
 import type { SiteEntry } from '../types'
 import { useAgentsStore } from './agents'
-import { useMeetingsStore } from './meetings'
 
 /**
  * M7 site projection: `site = currentRoomId`, owned by the server.
@@ -38,21 +37,11 @@ export const useSitesStore = defineStore('sites', () => {
     }))
   }
 
-  function meetingLikes(): { id: string; title?: string; roomId?: string }[] {
-    const meetings = useMeetingsStore()
-    return meetings.meetings.map((meeting) => ({
-      id: meeting.id,
-      title: meeting.title,
-      roomId: meeting.roomId,
-    }))
-  }
-
   const byAgentId = computed(() => new Map(sites.value.map((site) => [site.agentId, site])))
 
   const entries = computed<SiteEntry[]>(() =>
     buildSiteEntriesFromApi(sites.value, {
       leaders: leaderLikes(),
-      meetings: meetingLikes(),
     }),
   )
 
@@ -60,14 +49,14 @@ export const useSitesStore = defineStore('sites', () => {
   const bossSiteId = computed(() => bossSite.value?.currentRoomId ?? '')
   const bossSiteLabel = computed(() => {
     if (!bossSite.value) return 'boss room'
-    return siteLabelForSite(bossSite.value, leaderLikes(), meetingLikes())
+    return siteLabelForSite(bossSite.value, leaderLikes())
   })
   const bossSiteText = computed(() => `site: ${bossSiteLabel.value}`)
 
   function siteLabelOf(agentId: string): string {
     const site = byAgentId.value.get(agentId)
     if (!site) return ''
-    return siteLabelForSite(site, leaderLikes(), meetingLikes())
+    return siteLabelForSite(site, leaderLikes())
   }
 
   function entryFor(agentId: string): SiteEntry | undefined {

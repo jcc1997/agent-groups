@@ -247,7 +247,6 @@ function pageFetch(options: { messages?: ChatMessage[]; rooms?: Room[] } = {}) {
     if (url.includes('/sites')) {
       return ok({ sites: [{ agentId: 'boss', role: 'boss', currentRoomId: 'room-boss', room: { id: 'room-boss', kind: 'boss' } }] })
     }
-    if (url.includes('/meetings')) return ok({ meetings: [] })
     if (url.includes('/skills')) return ok({ skills: [] })
     if (url.includes('/nodes')) return ok({ nodes: [] })
     if (url.includes('/cos')) {

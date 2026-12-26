@@ -15,7 +15,7 @@ import {
 
 export { hashTargetId, scrollToHash } from './lib/hashScroll'
 
-export type NavSection = 'leaders' | 'acceptances' | 'meetings' | 'projects' | 'settings'
+export type NavSection = 'leaders' | 'projects' | 'settings'
 export type RouteView = 'root' | 'detail'
 
 /**
@@ -160,11 +160,8 @@ export function routePath(route: Route): string {
     }
     case 'leader-config':
       return `/agents/${encodeURIComponent(route.leaderId)}`
-    // The legacy pages are no longer routed; their old links land on rooms.
-    case 'acceptances':
+    // CoS opens inside the rooms workspace.
     case 'cos':
-    case 'meetings':
-    case 'meeting':
       return '/rooms'
     case 'projects':
       return '/projects'
@@ -212,25 +209,12 @@ export function routeMeta(route: Route): RouteMeta {
         backPath: `/rooms/${encodeURIComponent(route.leaderId)}`,
         backLabel: '房间',
       }
-    case 'acceptances':
-      return { section: 'acceptances', view: 'root', depth: 0, title: '待验收' }
     case 'cos':
       return {
         section: 'leaders',
         view: 'detail',
         depth: 1,
         title: 'CoS',
-        backPath: '/rooms',
-        backLabel: '房间',
-      }
-    case 'meetings':
-      return { section: 'meetings', view: 'root', depth: 0, title: '会议' }
-    case 'meeting':
-      return {
-        section: 'meetings',
-        view: 'detail',
-        depth: 1,
-        title: '会议',
         backPath: '/rooms',
         backLabel: '房间',
       }
