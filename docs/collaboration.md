@@ -108,7 +108,7 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 - 人格只写风格，不含职责/协作规则（这些在固定的共同/角色提示词里）；`cos-default` 是新 CoS 风格，不再是助理/文书；Leader/Niuma 人格不出现 Boss。
 - 内置模板只读；boss 可新建/编辑/删除自定义模板；创建 leader 时可选模板并 **copy-on-create**（存 `personaTemplateId` 作为来源，不随模板更新联动；已有 prompt 保留副本）。
 - `"none"` 是无人物基线（仅 API/评测使用；默认创建仍用内置默认模板）。
-- UI：`/leaders` 创建/模板选择与另存、`/leaders/:id/config`（提示词/人格 + Prompt Preview）、`/settings/prompts`（固定层预览）、`/settings/cos`（CoS 人格）。人格修改在下一轮对话（下一次真实投递）附带最新有效指令时生效，不 Stop/Start、不打断当前回合（见 §4 下一轮刷新）。
+- UI：`/rooms` 创建/模板选择与另存、`/agents/:agent`（提示词/人格 + Prompt Preview）、`/settings/prompts`（固定层预览：共同提示词、CoS/Leader/Niuma 角色提示词、硬规则）、`/settings/cos`（CoS 人格）。人格修改在下一轮对话（下一次真实投递）附带最新有效指令时生效，不 Stop/Start、不打断当前回合（见 §4 下一轮刷新）。
 
 ## 4. Skills（当前 9 内置 / CoS 默认 5 / Leader 默认 3 / Niuma 默认 1）
 
@@ -127,13 +127,13 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 | Niuma | `do-task` | 做 task | 读 Brief/Playbook 并复述；只动 Brief 写的地方；交回前自检；Handback 先写没做到/没验证的；卡住说清；讨论留在 thread |
 
 - **角色默认选择（单一来源 `internal/domain/agents` 的 `DefaultCoSSkillIDs` / `DefaultLeaderSkillIDs` / `DefaultNiumaSkillIDs`）**：
-  - 新建 **CoS 默认 5**（`chat-requirements`、`kickoff-project`、`talk-to-leaders`、`review-frame`、`show-boss-page`）；空/未传 skills 时使用（app `DefaultCoSSkills` 同步为这 5 个）。
+  - 新建 **CoS 默认 5**（`chat-requirements`、`kickoff-project`、`talk-to-leaders`、`review-frame`、`show-boss-page`）；空/未传 skills 时从仓库中仍存在且启用的项里取（被禁用/删除的默认项跳过，全部不可用时得到 0 个 skill；app `DefaultCoSSkills` 同步为这 5 个）。
   - 新建 **Leader 默认 3**（`write-frame`、`advance-issue`、`lead-niuma`）：未传 skills 时取共享仓库中 `defaultSelected=true` 的启用项；种子按 `DefaultLeaderSkillIDs` 标记这 3 项。
-  - 新建 **Niuma 默认 1**（`do-task`）：未传 skills 时使用；**不继承 Leader 的人格或 skills**（`DefaultNiumaConfig` 既有约束保持）。
-  - 显式传 skills 仍逐个校验存在且启用；Leader 显式传空数组表示不选任何 skill（`SkillsProvided` 语义）；CoS/Niuma 空数组按未传使用角色默认。
+  - 新建 **Niuma 默认 1**（`do-task`）：未传 skills 时从仓库中仍存在且启用的项里取（禁用/删除时 0 个）；**不继承 Leader 的人格或 skills**（`DefaultNiumaConfig` 既有约束保持）。
+  - 显式传 skills 仍逐个校验存在且启用；Leader 显式传空数组表示不选任何 skill（`SkillsProvided` 语义）；CoS/Niuma 空数组或仅空白按未传使用角色默认。
   - **`defaultSelected` API/DB 兼容**：字段保留，boss-only 可设；语义是「新 Leader 默认集合」（不是 CoS/Niuma 默认，也不让 Leader 默认拿到全部 9 个）。boss 改它只影响之后创建的 Leader，不改现有 agent、不触发发布；CoS/Niuma 的角色默认由域常量决定。
 - **旧内置退役**：旧 8 个内置（`platform-model`、`managing-up`、`team-delivery`、`task-execution`、`task-framing`、`project-playbook`、`review-practice`、`run-a-track`）与更早退役的 `boss-alignment`、`team-roles`、`cos-duty`、`git-workflow`、`issue-design`、`boss-communication` 不再嵌入（`SkillContent` 返回空）。旧→新去处：`run-a-track`→「推进 issue」，`task-framing`→「写 Frame」，`team-delivery`+`review-practice`→「带 Niuma」，`task-execution`→「做 task」，`managing-up`→先说结论/说人话并入 CoS 角色提示词、汇报并入「推进 issue」，`project-playbook`→「立项开工」，`platform-model` 去掉（工具说明自己承担），`platform-intro`/`collaboration-workflow`/硬规则合并进共同提示词。
-- **种子/升级与用户自建**：空库种子只写入 9 个新 platform skill（`default_selected` 标 3 个 Leader 默认）；已有 pre-prompt-v10 数据库首次打开时按 `meta.platform_skills_seed_version` 升级：只清理 `created_by_kind='platform'` 的旧内置行，插入缺失的 9 个新内置，保留同 id 的用户/Leader/CoS 自建行；升级后再次打开不重插被删除的内置（旧 platform 行不复活）。`platform_skills_resync` 对 9 个新内置做 body 漂移重同步。
+- **种子/升级与用户自建**：空库种子只写入 9 个新 platform skill（`default_selected` 标 3 个 Leader 默认）；已有 pre-prompt-v10 数据库首次打开时按 `meta.platform_skills_seed_version` 升级：只清理 `created_by_kind='platform'` 的旧内置行，插入缺失的 9 个新内置，保留同 id 的用户/Leader/CoS 自建行；并把现有 `agent_configs.config.skills` 里仍引用退役平台 id 的配置一次性迁移——全是旧默认的按角色换成新默认（CoS 5 / Leader 3 / Niuma 1），混合自定义项的只去掉旧 id、保留其余，其他字段不变并 `version+1`。升级后再次打开不重插被删除的内置（旧 platform 行不复活），也不重复迁移配置。内置 persona 同理按 `meta.platform_personas_seed_version` 一次性更新旧平台内置行正文，用户自建同 id 行与标记后的行不动。`platform_skills_resync` 对 9 个新内置做 body 漂移重同步。
 
 主要内置内容见上表与 PRD 8.4–8.6；新 skill 正文不重复共同/角色提示词里的通用规则。
 
