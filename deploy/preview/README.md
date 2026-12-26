@@ -84,12 +84,68 @@ the fake runtime or any script. Available scripts (see
 [test/e2e/scripts/README.md](../../test/e2e/scripts/README.md)):
 
 - `start.yaml`: happy start using today's tools.
-- `p0.yaml`: full PRD P0 flow sketch (the format loads today; some tools are
-  not implemented yet).
+- `p0.yaml`: full PRD P0 flow (F1–F4) using today's real tools and parameters;
+  drives the first-round P0 acceptance links below.
 - `error-unknown-tool.yaml`: E2E error case (first step calls an unknown tool).
 
 The entrypoint writes the preview's `config.toml`: binds `0.0.0.0:4517`,
 advertises the public port URL, and disables autogit/obs.
+
+## First-round P0 acceptance links
+
+First-round acceptance (PRD 7.6) needs two links backed by the same scripted
+P0 flow (`test/e2e/scripts/p0.yaml`). Both start a fresh empty Hub with
+`--script p0`; the fake runtime script and all Hub data live only in that
+preview's isolated `/opt/agent-groups-preview/data/<name>` directory, never in
+production data.
+
+**1. Walk through from scratch** (empty Hub, Boss clicks and types):
+
+```sh
+deploy/preview/preview.sh up --pr issue/10-integration --script p0 --name issue10-p0-walk
+```
+
+Open the printed URL. Complete first-run setup with the fake runtime for CoS;
+then in CoS Chat send an idea (for example `我想做一个记账本，断网的时候也能记账`),
+answer CoS's question (for example `断网时也要能新增和修改`), optionally open
+the whiteboard link CoS sends, and send `开工`. Before `开工` Boss speaks; after
+`开工` the Leader/Niuma handoffs, Handback, Final Rollup and second issue
+assignment happen with no further Boss actions. CoS replies from the script
+regardless of the exact wording Boss uses.
+
+**2. Completed state** (the same P0 script already played to the end):
+
+```sh
+deploy/preview/preview.sh up --pr issue/10-integration --script p0 --name issue10-p0-done
+```
+
+`up` prints the ready URL. Pass that URL to the preplay helper *before*
+sharing the link:
+
+```sh
+node test/e2e/preplay-p0.mjs 'https://43-153-79-19.sslip.io:<port>/?token=<token>'
+```
+
+`test/e2e/preplay-p0.mjs` only calls the preview Hub's boss HTTP API (it reads
+the boss token from the URL, or accepts `--token` / `--timeout <sec>`, default
+90s). It creates and starts the fake CoS, completes onboarding (so the Hub's
+onboarding kickoff makes CoS speak first), sends the three Boss messages in
+order (idea, answer, `开工`), then waits for the automatic cascade and verifies
+the final state: project `记账本` with Playbook and `prd.board.jsonl`
+(markdown + mermaid), Leader `小周` and Niuma `阿牛`, the first issue accepted
+and the second issue open with `小周` as owner, the task done, and the
+Handback / Final Rollup requests and decisions in the rooms plus CoS's final
+message. On timeout or missing state it exits non-zero listing what is missing.
+
+It never deletes or resets data and never reads/writes Hub files. Rerunning on
+an already-completed preview prints the verified summary and exits 0 without
+changes; a preview with a different Boss conversation is refused before
+anything is written. Once it exits 0, the completed link is ready to share.
+
+```sh
+deploy/preview/preview.sh down --name issue10-p0-walk --purge
+deploy/preview/preview.sh down --name issue10-p0-done --purge
+```
 
 ## Access control
 

@@ -45,5 +45,5 @@ CoS:
 ## 当前文件
 
 - `start.yaml`：happy start，只用今天已有的工具，演一遍现在的产品能走到的流程。
-- `p0.yaml`：PRD 7.3 的 P0 happy flow（F1–F4），用当前真实工具和参数演完四幕：F1 CoS 先开口；F2 聊需求、写白板（Markdown + mermaid）、发链接（Boss 点开看白板）、写 Playbook、建两个 issue；F3 Boss 说「开工」后 CoS 建 Leader 小周、小周建 Niuma 阿牛并写 Frame；F4 小周拆 task、阿牛 Handback、小周批准并 Final Rollup、CoS 批准并派第二个 issue、告诉 Boss。Boss 只在 F3「开工」前说话，之后全靠 `room_say` / request / decision 的投递和通知串联；末尾用 `no_reply` 收住批准和回应的空闲唤醒。`AG_FAKE_SCRIPT_SPEED=1` 时留 2s 给 Boss 看白板。
+- `p0.yaml`：PRD 7.3 的 P0 happy flow（F1–F4），用当前真实工具和参数演完四幕：F1 CoS 先开口；F2 聊需求、写白板（Markdown + mermaid）、发链接（Boss 点开看白板）、写 Playbook、建两个 issue；F3 Boss 说「开工」后 CoS 建 Leader 小周、小周建 Niuma 阿牛并写 Frame；F4 小周拆 task、阿牛 Handback、小周批准并 Final Rollup、CoS 批准并派第二个 issue、告诉 Boss。Boss 只在 F3「开工」前说话，之后全靠 `room_say` / request / decision 的投递和通知串联；末尾用 `no_reply` 收住批准和回应的空闲唤醒。`AG_FAKE_SCRIPT_SPEED=1` 时留 2s 给 Boss 看白板。预览里可用 `test/e2e/preplay-p0.mjs` 通过 Boss HTTP API 把全新空 Hub 驱动到这一完成态并校验最终状态（见 [deploy/preview/README.md](../../../deploy/preview/README.md)）。
 - `error-unknown-tool.yaml`：E2E 错误用例，第一步调不存在的工具。
