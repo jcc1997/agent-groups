@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { apiFetch, createIssueApi, createLeaderApi, createProjectApi, go, hubState, listMessagesApi, mcpTool, openShell, uid, waitUntilApi } from '../helpers.mjs';
+import { apiFetch, createIssueApi, createLeaderApi, createProjectApi, go, hubState, listMessagesApi, mcpTool, openShell, postBossDecision, uid, waitUntilApi } from '../helpers.mjs';
 
 const issueStatus = async (hub, issueId) => {
   const res = await apiFetch(hub, `/api/v1/issues/${issueId}`);
@@ -7,11 +7,12 @@ const issueStatus = async (hub, issueId) => {
   return res.body.data.issue;
 };
 
-// B8/T4-ADMIN (Stage 4): boss-side issue cancel/reopen through the new
-// issue sub-route `/projects/:id/issues/:issueId`, the read-
-// only board view backed by the new board path, config audit + rollback API,
-// and incremental FTS freshness on kb_write/kb_delete.
-test('T4-ADMIN issue cancel/reopen UI + board view + config rollback + FTS incremental', async ({ page }) => {
+// B8/T4-ADMIN (Stage 4): boss-side issue cancel/reopen through the current
+// issue sub-route `/projects/:id/issues/:issueId` and its ⋯ more menu,
+// config audit + rollback API, and incremental FTS freshness on
+// kb_write/kb_delete. (The issue detail board entry was removed; boards live
+// on the project docs route.)
+test('T4-ADMIN issue cancel/reopen UI + config rollback + FTS incremental', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('T4 管理') });
   const project = await createProjectApi(hub, uid('T4 管理项目'));
@@ -27,14 +28,6 @@ test('T4-ADMIN issue cancel/reopen UI + board view + config rollback + FTS incre
     ownerAgentId: leader.agentId,
   });
 
-  // A board block lives in the new path and is visible in the read-only board
-  // view linked from the issue detail.
-  const blockMarker = `board-block-${Date.now()}`;
-  await mcpTool(hub, leader.token, 'block_insert', {
-    issueId: reqA.id,
-    text: blockMarker,
-  });
-
   await openShell(page);
   await go(page, `/projects/${project.id}/issues/${reqA.id}`);
   const reqADetail = page.locator(`[data-testid="issue-detail"][data-issue-id="${reqA.id}"]`);
@@ -43,15 +36,10 @@ test('T4-ADMIN issue cancel/reopen UI + board view + config rollback + FTS incre
   // in-article heading on this shell).
   await expect(page.locator('.issue-crumb')).toContainText('E2E 取消 issue');
 
-  // Board view via the new sub-route (local view toggle; no old ?req= / board URL).
-  await reqADetail.getByTestId('issue-open-board').click();
-  await expect(page.getByTestId('board-page')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId('board-page')).toContainText(blockMarker);
-  await page.getByTestId('board-back').click();
-  await expect(reqADetail).toBeVisible({ timeout: 20_000 });
-
-  // N14 cancel through the UI (confirm dialog with optional reason).
-  await reqADetail.getByTestId('issue-cancel').click();
+  // N14 cancel through the issue ⋯ menu (confirm dialog with optional reason).
+  await reqADetail.getByTestId('issue-more-menu').click();
+  await expect(page.getByTestId('issue-more-dropdown')).toBeVisible();
+  await page.getByTestId('issue-menu-cancel').click();
   await expect(page.getByTestId('confirm-dialog')).toBeVisible();
   await page.getByTestId('issue-reason-input').fill('E2E 取消原因');
   await page.getByTestId('issue-cancel-confirm').click();
@@ -73,21 +61,15 @@ test('T4-ADMIN issue cancel/reopen UI + board view + config rollback + FTS incre
     const list = await listMessagesApi(hub, leader.roomId);
     return list.find((m) => m.requests?.some((r) => r.status === 'pending')) || null;
   }, { timeout: 15_000, message: 'final_rollup request pending' });
-  const decision = await apiFetch(hub, `/api/v1/rooms/${leader.roomId}/messages`, {
-    method: 'POST',
-    body: JSON.stringify({
-      kind: 'text',
-      content: [{ type: 'decision', request: pending.id, approve: true }],
-    }),
-  });
-  expect(decision.status).toBe(200);
+  await postBossDecision(hub, leader.roomId, pending.id, true);
   await expect.poll(async () => (await issueStatus(hub, reqB.id)).status, { timeout: 20_000 }).toBe('accepted');
 
   await go(page, `/projects/${project.id}/issues/${reqB.id}`);
   const reqBDetail = page.locator(`[data-testid="issue-detail"][data-issue-id="${reqB.id}"]`);
   await expect(reqBDetail).toBeVisible({ timeout: 25_000 });
-  await expect(reqBDetail.getByTestId('issue-reopen')).toBeVisible({ timeout: 15_000 });
-  await reqBDetail.getByTestId('issue-reopen').click();
+  await reqBDetail.getByTestId('issue-more-menu').click();
+  await expect(page.getByTestId('issue-menu-reopen')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('issue-menu-reopen').click();
   await expect(page.getByTestId('confirm-dialog')).toBeVisible();
   await page.getByTestId('issue-reopen-confirm').click();
   await expect
