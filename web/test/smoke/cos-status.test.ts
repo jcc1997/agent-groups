@@ -336,7 +336,12 @@ describe('CoS status toggle in the topbar', () => {
     let toggle = wrapper.get('[data-testid="cos-status-toggle"]')
     expect(toggle.attributes('data-state')).toBe('ok')
     expect(toggle.classes()).not.toContain('is-bad')
-    expect(toggle.text()).toContain('CoS')
+    // 012: the trigger is an avatar button with a status dot, not a name pill.
+    expect(toggle.find('.ui-avatar img').exists()).toBe(true)
+    expect(toggle.find('.cos-toggle-status-dot').exists()).toBe(true)
+    expect(toggle.get('.cos-toggle-status-dot').classes()).not.toContain('off')
+    expect(toggle.attributes('aria-label')).toContain('CoS')
+    expect(toggle.text()).not.toContain('CoS')
     expect(chat.open).toBe(true)
     await toggle.trigger('click')
     expect(chat.open).toBe(false)
@@ -357,6 +362,7 @@ describe('CoS status toggle in the topbar', () => {
     toggle = wrapper.get('[data-testid="cos-status-toggle"]')
     expect(toggle.attributes('data-state')).toBe('error')
     expect(toggle.classes()).toContain('is-bad')
+    expect(toggle.get('.cos-toggle-status-dot').classes()).toContain('off')
     expect(toggle.attributes('title')).toContain('CoS 这一轮超时了')
     expect(toggle.attributes('title')).toContain('turn timeout raw')
 

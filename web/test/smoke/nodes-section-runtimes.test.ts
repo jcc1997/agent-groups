@@ -117,6 +117,34 @@ describe('Settings 机器节：Runtime 与模型', () => {
     expect(wrapper.text()).not.toContain('m1')
   })
 
+  it('uses icon-only node actions with accessible labels and omits the status legend', async () => {
+    const wrapper = await mountSection([node()])
+    const add = wrapper.get('[data-testid="nodes-add"]')
+    expect(add.text().trim()).toBe('')
+    expect(add.attributes('title')).toBe('添加节点')
+    expect(add.attributes('aria-label')).toBe('添加节点')
+    expect(add.find('svg').exists()).toBe(true)
+
+    const refresh = wrapper.get('[data-testid="nodes-refresh"]')
+    expect(refresh.text().trim()).toBe('')
+    expect(refresh.attributes('title')).toBe('刷新')
+    expect(refresh.attributes('aria-label')).toBe('刷新')
+    expect(refresh.find('svg').exists()).toBe(true)
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(listNodesMock).toHaveBeenCalledTimes(2)
+
+    const models = wrapper.get('[data-testid="node-models-refresh"]')
+    expect(models.text().trim()).toBe('')
+    expect(models.attributes('title')).toBe('刷新模型')
+    expect(models.attributes('aria-label')).toBe('刷新模型')
+    expect(models.find('svg').exists()).toBe(true)
+
+    // 024: the online/recently-lost/offline/revoked legend is gone.
+    expect(wrapper.find('.node-legend').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('最近失联')
+  })
+
   it('shows no refresh button on old nodes without modelsRefresh and supports empty state', async () => {
     const wrapper = await mountSection([
       node({ id: 'old', modelsRefresh: undefined, runtimes: [{ id: 'pi' }] }),

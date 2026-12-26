@@ -422,8 +422,14 @@ describe('Settings CoS 节：字段与自己的空间', () => {
     expect(cos.find('[data-testid="cos-space"]').exists()).toBe(true)
     expect(cos.get('[data-testid="cos-workspace"]').text()).toBe('/workspace/cos-1')
     expect(cos.get('[data-testid="cos-knowledge"]').text()).toBe('knowledge/agents/cos-1/')
-    expect(cos.get('[data-testid="cos-space-room"]').text()).toBe('Boss 房')
     expect(cos.get('[data-testid="cos-space-node"]').text()).toBe('node-a')
+    // 021: each fact once — no status tag, site chip or "current room" row.
+    expect(cos.find('[data-testid="cos-status"]').exists()).toBe(false)
+    expect(cos.find('[data-testid="cos-site"]').exists()).toBe(false)
+    expect(cos.find('[data-testid="cos-space-room"]').exists()).toBe(false)
+    expect(cos.get('[data-testid="cos-space"]').text()).not.toContain('当前房间')
+    expect(cos.get('[data-testid="cos-space"]').text()).not.toContain('Boss 房')
+    expect(cos.get('[data-testid="cos-space"]').text()).not.toContain('Boss 与 CoS')
     expect(cos.find('[data-testid="cos-workspace-note"]').exists()).toBe(false)
   })
 
