@@ -730,6 +730,68 @@ export interface KnowledgeFileContent {
   path: string
   content: string
   bytes: number
+  updatedAt?: string
+}
+
+/** PUT /api/v1/projects/{id}/knowledge/file → updated ordinary markdown file. */
+export interface KnowledgeFileWriteResult {
+  projectId: string
+  path: string
+  content: string
+  bytes: number
+  updatedAt?: string
+}
+
+/** Board read model (GET /api/v1/projects/{id}/board?path=...). */
+export type BoardNodeType = 'markdown' | 'mermaid' | 'image' | 'link' | string
+
+export interface BoardNode {
+  id: string
+  rev: number
+  type: BoardNodeType
+  text?: string
+  url?: string
+  href?: string
+}
+
+export interface BoardBadLine {
+  line: number
+  /** 0-based combined-entry position; 0 may be omitted by the Hub JSON. */
+  index: number
+  raw: string
+  error: string
+  kind?: string
+}
+
+export interface BoardReadResult {
+  projectId: string
+  path: string
+  nodes: BoardNode[]
+  badLines: BoardBadLine[]
+  href: string
+}
+
+/** POST /api/v1/projects/{id}/board/ops body op (T4 uses update/insert/move/delete). */
+export interface BoardOp {
+  op: 'update' | 'insert' | 'move' | 'delete' | string
+  id?: string
+  rev?: number
+  after?: string
+  before?: string
+  type?: BoardNodeType
+  text?: string
+  url?: string
+}
+
+export interface BoardEditResult {
+  projectId: string
+  path: string
+  changed: BoardNode[]
+}
+
+/** CONFLICT details for board ops: ApiError.details.actual. */
+export interface BoardConflict {
+  actual: BoardNode
 }
 
 export interface InstanceSettings {

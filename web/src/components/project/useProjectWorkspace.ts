@@ -2,6 +2,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { errorMessage } from '../../api/client'
 import { getKnowledgeFile, getKnowledgeTree } from '../../api/knowledge'
+import { getBoard as getBoardApi } from '../../api/boards'
 import { cancelIssue, reopenIssue, type CreateProjectInput } from '../../api/projects'
 import type {
   Agent,
@@ -10,8 +11,10 @@ import type {
   IssueOwnerOverrideInput,
   IssueOwnerOverrideResult,
   IssuePatch,
+  BoardReadResult,
   KnowledgeFile,
   KnowledgeFileContent,
+  KnowledgeFileWriteResult,
   Project,
   ProjectPatch,
   Task,
@@ -38,6 +41,7 @@ import {
   selectInitialProjectId,
 } from '../../lib/projectShell'
 import { routePath } from '../../router'
+import { isBoardDocPath } from '../../lib/projectDocs'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
 import { useNodesStore } from '../../stores/nodes'
@@ -204,8 +208,13 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   const fileLoading = ref(false)
   const fileError = ref('')
   const fileNotFound = ref(false)
+  const board = ref<BoardReadResult | null>(null)
+  const boardLoading = ref(false)
+  const boardError = ref('')
+  const boardNotFound = ref(false)
   let knowledgeSeq = 0
   let fileSeq = 0
+  let boardSeq = 0
 
   /* ------------------------------- actions -------------------------------- */
 
@@ -654,12 +663,21 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
 
   /* ------------------------------ knowledge ------------------------------- */
 
+  function resetBoard(): void {
+    boardSeq += 1
+    board.value = null
+    boardError.value = ''
+    boardNotFound.value = false
+    boardLoading.value = false
+  }
+
   function resetFile(): void {
     fileSeq += 1
     fileContent.value = null
     fileError.value = ''
     fileNotFound.value = false
     fileLoading.value = false
+    resetBoard()
   }
 
   function resetKnowledge(): void {
@@ -715,12 +733,54 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     }
   }
 
-  function reloadKnowledge(): void {
-    void loadKnowledge()
+  async function loadBoard(pid = projectId.value, path = knowledgeFileId.value): Promise<void> {
+    if (!pid || !path || !isBoardDocPath(path)) {
+      resetBoard()
+      return
+    }
+    const seq = ++boardSeq
+    boardLoading.value = true
+    boardError.value = ''
+    boardNotFound.value = false
+    try {
+      const result = await getBoardApi(pid, path)
+      if (seq !== boardSeq) return
+      board.value = result
+    } catch (cause) {
+      if (seq !== boardSeq) return
+      if (isNotFoundError(cause)) {
+        boardNotFound.value = true
+        board.value = null
+      } else {
+        boardError.value = errorMessage(cause)
+      }
+    } finally {
+      if (seq === boardSeq) boardLoading.value = false
+    }
   }
 
-  function reloadFile(): void {
-    void loadFile()
+  function reloadKnowledge(): Promise<void> {
+    return loadKnowledge()
+  }
+
+  function reloadFile(): Promise<void> {
+    return loadFile()
+  }
+
+  function reloadBoard(): Promise<void> {
+    return loadBoard()
+  }
+
+  /** PUT knowledge/file success: apply the projection and refresh tree metadata. */
+  function applyKnowledgeFileSaved(result: KnowledgeFileWriteResult): void {
+    fileContent.value = {
+      path: result.path,
+      content: result.content,
+      bytes: result.bytes,
+      ...(result.updatedAt ? { updatedAt: result.updatedAt } : {}),
+    }
+    fileError.value = ''
+    fileNotFound.value = false
   }
 
   /* ------------------------------- watchers ------------------------------- */
@@ -892,7 +952,8 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
         void projectsStore.loadPlaybook(pid, true)
       }
       if (name === 'project-knowledge' && knowledgeFileId.value) {
-        void loadFile(pid, knowledgeFileId.value)
+        if (isBoardDocPath(knowledgeFileId.value)) void loadBoard(pid, knowledgeFileId.value)
+        else void loadFile(pid, knowledgeFileId.value)
       }
       if (name === 'project-issue' && issueId.value) {
         void projectsStore.loadIssue(issueId.value, true)
@@ -907,6 +968,11 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     ([name, pid, path]) => {
       if (name !== 'project-knowledge' || !pid || !path) {
         resetFile()
+        return
+      }
+      resetFile()
+      if (isBoardDocPath(path)) {
+        void loadBoard(pid, path)
         return
       }
       void loadFile(pid, path)
@@ -991,8 +1057,14 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     fileLoading,
     fileError,
     fileNotFound,
+    board,
+    boardLoading,
+    boardError,
+    boardNotFound,
     reloadKnowledge,
     reloadFile,
+    reloadBoard,
+    applyKnowledgeFileSaved,
     // project detail helpers (rail / expandable tree)
     issuesOf,
     projectDetailLoaded,

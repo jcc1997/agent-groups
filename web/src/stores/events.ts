@@ -1,9 +1,10 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { SseConnection, type SseState } from '../api/sse'
-import { asRecord, pick, pickString } from '../api/normalize'
+import { asRecord, asString, listOf, pick, pickString } from '../api/normalize'
+import { normalizeBoardNode } from '../api/boards'
 import { normalizeAgent } from '../api/agents'
-import type { Agent, SseEvent } from '../api/types'
+import type { Agent, BoardNode, SseEvent } from '../api/types'
 import { useAgentsStore } from './agents'
 import { useMeetingsStore } from './meetings'
 import { useNodesStore } from './nodes'
@@ -13,6 +14,25 @@ import { useProjectsStore } from './projects'
 import { useSitesStore } from './sites'
 import { useUiStore } from './ui'
 import { useWorkingStore } from './working'
+
+export interface BoardActivityEvent {
+  projectId: string
+  path: string
+  changed: BoardNode[]
+  changedIds: string[]
+  action: string
+  actorId: string
+  href: string
+  seq: number
+}
+
+export interface KnowledgeActivityEvent {
+  projectId: string
+  path: string
+  action: string
+  updatedAt: string
+  seq: number
+}
 
 /**
  * Global event stream state (D3 §3.3, D6 §7.5).
@@ -27,7 +47,11 @@ export const useEventsStore = defineStore('events', () => {
   const lastEventId = ref<string | undefined>(undefined)
   const liveCount = ref(0)
   const resyncEpoch = ref(0)
+  const boardActivity = ref<BoardActivityEvent | null>(null)
+  const knowledgeActivity = ref<KnowledgeActivityEvent | null>(null)
   const lastError = ref('')
+  let boardActivitySeq = 0
+  let knowledgeActivitySeq = 0
   let wasDisconnected = false
 
   let connection: SseConnection | null = null
@@ -123,6 +147,50 @@ export const useEventsStore = defineStore('events', () => {
   function restart(): void {
     if (connection) connection.restart()
     else start()
+  }
+
+  /** Parse SSE `board.updated` (does not reload the page/tree globally). */
+  function applyBoardActivity(raw: unknown): BoardActivityEvent | undefined {
+    const data = asRecord(raw)
+    const projectId = pickString(data, 'projectId', 'project_id') ?? ''
+    const path = pickString(data, 'path') ?? ''
+    if (!projectId || !path) return undefined
+    const changed = listOf(data, 'changed', 'nodes')
+      .map(normalizeBoardNode)
+      .filter((node): node is BoardNode => Boolean(node))
+    const ids = listOf(data, 'changedIds', 'changed_ids')
+      .map((value) => asString(value))
+      .filter((value): value is string => Boolean(value))
+    const changedIds = Array.from(new Set([...ids, ...changed.map((node) => node.id)]))
+    const event: BoardActivityEvent = {
+      projectId,
+      path,
+      changed,
+      changedIds,
+      action: pickString(data, 'action') ?? 'edit',
+      actorId: pickString(data, 'actorId', 'actor_id') ?? '',
+      href: pickString(data, 'href') ?? '',
+      seq: ++boardActivitySeq,
+    }
+    boardActivity.value = event
+    return event
+  }
+
+  /** Parse SSE `knowledge.updated` (tree/current document decide what to reload). */
+  function applyKnowledgeActivity(raw: unknown): KnowledgeActivityEvent | undefined {
+    const data = asRecord(raw)
+    const projectId = pickString(data, 'projectId', 'project_id') ?? ''
+    const path = pickString(data, 'path') ?? ''
+    if (!projectId) return undefined
+    const event: KnowledgeActivityEvent = {
+      projectId,
+      path,
+      action: pickString(data, 'action') ?? 'write',
+      updatedAt: pickString(data, 'updatedAt', 'updated_at') ?? '',
+      seq: ++knowledgeActivitySeq,
+    }
+    knowledgeActivity.value = event
+    return event
   }
 
   function handleEvent(event: SseEvent): void {
@@ -248,6 +316,14 @@ export const useEventsStore = defineStore('events', () => {
         projects.applyIssueActivity(event.data, 'task')
         break
       }
+      case 'board.updated': {
+        applyBoardActivity(event.data)
+        break
+      }
+      case 'knowledge.updated': {
+        applyKnowledgeActivity(event.data)
+        break
+      }
       case 'site.changed': {
         const data = asRecord(event.data)
         working.applySiteChange(
@@ -281,9 +357,26 @@ export const useEventsStore = defineStore('events', () => {
     useWorkingStore().reset()
     liveCount.value = 0
     resyncEpoch.value = 0
+    boardActivity.value = null
+    knowledgeActivity.value = null
     lastError.value = ''
     wasDisconnected = false
   }
 
-  return { status, attempt, lastEventId, liveCount, resyncEpoch, lastError, start, stop, restart, reset }
+  return {
+    status,
+    attempt,
+    lastEventId,
+    liveCount,
+    resyncEpoch,
+    boardActivity,
+    knowledgeActivity,
+    lastError,
+    start,
+    stop,
+    restart,
+    reset,
+    applyBoardActivity,
+    applyKnowledgeActivity,
+  }
 })

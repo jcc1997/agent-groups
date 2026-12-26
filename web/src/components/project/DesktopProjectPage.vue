@@ -21,8 +21,8 @@ import IconButton from '../ui/IconButton.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import Skeleton from '../ui/Skeleton.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
-import KnowledgeFileView from './KnowledgeFileView.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
+import DocsPanel from '../docs/DocsPanel.vue'
 import CreateIssueDialog from './CreateIssueDialog.vue'
 import IssueDetail from './IssueDetail.vue'
 import IssueFilterBar from './IssueFilterBar.vue'
@@ -30,6 +30,8 @@ import IssueList from './IssueList.vue'
 import ProjectPlaybookPanel from './ProjectPlaybookPanel.vue'
 import { useProjectWorkspace } from './useProjectWorkspace'
 import { useProjectsStore } from '../../stores/projects'
+import { isBoardDocPath } from '../../lib/projectDocs'
+import { routePath } from '../../router'
 
 /**
  * Desktop projects workspace (`/projects`, `/projects/:id`,
@@ -83,6 +85,10 @@ const {
   fileLoading,
   fileError,
   fileNotFound,
+  board,
+  boardLoading,
+  boardError,
+  boardNotFound,
   createOpen,
   creating,
   createIssueOpen,
@@ -109,6 +115,8 @@ const {
   reopenSelectedIssue,
   reloadKnowledge,
   reloadFile,
+  reloadBoard,
+  applyKnowledgeFileSaved,
   issueDetailOf,
   openCreate,
   closeCreate,
@@ -149,6 +157,19 @@ const rootTestId = computed(() => {
   if (isKnowledgeRoute.value) return 'knowledge-page'
   return 'project-page'
 })
+
+const currentDocIsBoard = computed(() => isBoardDocPath(knowledgeFileId.value))
+const currentDocNotFound = computed(() =>
+  currentDocIsBoard.value ? boardNotFound.value : fileNotFound.value,
+)
+
+function openDocHash(nodeId: string): void {
+  const pid = projectId.value
+  const path = knowledgeFileId.value
+  if (!pid || !path || !nodeId) return
+  const base = routePath({ name: 'project-knowledge', projectId: pid, fileId: path })
+  props.onNavigate(`${base}#${encodeURIComponent(nodeId)}`)
+}
 
 const showListSkeleton = computed(() => projectsLoading.value && !projects.value.length)
 const showSplit = computed(() => !isProjectsRoot.value || projects.value.length > 0 || Boolean(activeProjectId.value))
@@ -497,7 +518,7 @@ function selectKnowledgeFile(path: string): void {
                   data-testid="knowledge-reader-empty"
                 />
                 <EmptyState
-                  v-else-if="fileNotFound"
+                  v-else-if="currentDocNotFound"
                   title="文件不存在"
                   description="文件可能已被移动或删除；可以返回知识库或项目重新查找。"
                   data-testid="knowledge-file-missing"
@@ -505,14 +526,25 @@ function selectKnowledgeFile(path: string): void {
                   <Button size="sm" :on-click="() => openKnowledge()">返回知识库</Button>
                   <Button size="sm" :on-click="backToProject">返回项目</Button>
                 </EmptyState>
-                <KnowledgeFileView
+                <DocsPanel
                   v-else
+                  :project-id="project.id"
                   :path="knowledgeFileId"
                   :content="fileContent?.content ?? ''"
                   :bytes="fileContent?.bytes ?? 0"
                   :loading="fileLoading"
                   :error="fileError"
-                  :on-retry="reloadFile"
+                  :board="board"
+                  :board-loading="boardLoading"
+                  :board-error="boardError"
+                  :hash="routeHash"
+                  :on-retry-file="reloadFile"
+                  :on-retry-board="reloadBoard"
+                  :on-reload-file="reloadFile"
+                  :on-reload-board="reloadBoard"
+                  :on-refresh-tree="reloadKnowledge"
+                  :on-file-saved="applyKnowledgeFileSaved"
+                  :on-open-hash="openDocHash"
                 />
               </div>
             </div>

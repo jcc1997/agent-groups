@@ -4,7 +4,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { vi } from 'vitest'
 import DesktopProjectPage from '../../src/components/project/DesktopProjectPage.vue'
 import type { ExecutionNode } from '../../src/api/nodes'
-import type { Agent, Issue, IssueChange, Project, Task } from '../../src/api/types'
+import type { Agent, BoardReadResult, Issue, IssueChange, Project, Task } from '../../src/api/types'
 import { issueTracksFromPlaybook } from '../../src/lib/issueList'
 import { viewRouteFromRouter } from '../../src/router'
 import type { Route } from '../../src/types'
@@ -75,6 +75,13 @@ export interface PlaybookRecord {
   updatedAt?: string
 }
 
+export interface KnowledgeRecord {
+  path: string
+  content: string
+  bytes?: number
+  updatedAt?: string
+}
+
 export interface HubOptions {
   projects: Project[]
   issues?: Record<string, Issue[]>
@@ -83,10 +90,21 @@ export interface HubOptions {
   /** Change log entries keyed by issue id (GET /issues/{id}/changes). */
   changes?: Record<string, IssueChange[]>
   playbooks?: Record<string, PlaybookRecord>
+  /** Knowledge files keyed by project id; PUT updates/appends here. */
+  knowledge?: Record<string, KnowledgeRecord[]>
+  /** Board read models keyed by project id then path. */
+  boards?: Record<string, Record<string, BoardReadResult>>
   nodes?: ExecutionNode[]
   agents?: Agent[]
   /** Force one write (POST/PATCH/PUT) to fail with this envelope message. */
-  failWrite?: { method?: string; pathMatch?: string; status?: number; message: string }
+  failWrite?: {
+    method?: string
+    pathMatch?: string
+    status?: number
+    message: string
+    code?: string
+    details?: unknown
+  }
 }
 
 export interface HubCall {
@@ -104,6 +122,8 @@ export interface ProjectHub {
   tasks: Record<string, Task[]>
   changes: Record<string, IssueChange[]>
   playbooks: Record<string, PlaybookRecord>
+  knowledge: Record<string, KnowledgeRecord[]>
+  boards: Record<string, Record<string, BoardReadResult>>
   agents: Agent[]
   pushSse: (type: string, data: unknown, id?: string) => void
   writes: () => HubCall[]
@@ -120,6 +140,14 @@ export function createProjectHub(options: HubOptions): ProjectHub {
   const playbooks: Record<string, PlaybookRecord> = {}
   for (const [id, record] of Object.entries(options.playbooks ?? {})) {
     playbooks[id] = { ...record }
+  }
+  const knowledge: Record<string, KnowledgeRecord[]> = {}
+  for (const [pid, records] of Object.entries(options.knowledge ?? {})) {
+    knowledge[pid] = records.map((record) => ({ ...record }))
+  }
+  const boards: Record<string, Record<string, BoardReadResult>> = {}
+  for (const [pid, map] of Object.entries(options.boards ?? {})) {
+    boards[pid] = { ...map }
   }
   const nodes = options.nodes ?? []
   const agents = options.agents ?? []
@@ -150,7 +178,11 @@ export function createProjectHub(options: HubOptions): ProjectHub {
     if (fail.pathMatch && !path.includes(fail.pathMatch)) return null
     return jsonResponse(fail.status ?? 400, {
       ok: false,
-      error: { code: 'BAD_ARG', message: fail.message },
+      error: {
+        code: fail.code ?? 'BAD_ARG',
+        message: fail.message,
+        ...(fail.details !== undefined ? { details: fail.details } : {}),
+      },
     })
   }
 
@@ -234,10 +266,111 @@ export function createProjectHub(options: HubOptions): ProjectHub {
 
     const knowledgeMatch = /^\/api\/v1\/projects\/([^/]+)\/knowledge\/tree$/.exec(path)
     if (knowledgeMatch && method === 'GET') {
+      const pid = decodeURIComponent(knowledgeMatch[1]!)
       return jsonResponse(200, {
         ok: true,
-        data: { projectId: decodeURIComponent(knowledgeMatch[1]!), files: [] },
+        data: {
+          projectId: pid,
+          files: (knowledge[pid] ?? []).map((record) => ({
+            path: record.path,
+            bytes: record.bytes ?? record.content.length,
+            ...(record.updatedAt ? { modifiedAt: record.updatedAt } : {}),
+          })),
+        },
       })
+    }
+
+    const knowledgeFileMatch = /^\/api\/v1\/projects\/([^/]+)\/knowledge\/file$/.exec(path)
+    if (knowledgeFileMatch) {
+      const pid = decodeURIComponent(knowledgeFileMatch[1]!)
+      if (!projects.some((item) => item.id === pid)) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'project not found' } })
+      }
+      const records = knowledge[pid] ?? (knowledge[pid] = [])
+      if (method === 'GET') {
+        const rel = url.searchParams.get('path') ?? ''
+        const found = records.find((record) => record.path === rel)
+        if (!found) {
+          return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'knowledge file not found' } })
+        }
+        return jsonResponse(200, {
+          ok: true,
+          data: {
+            path: found.path,
+            content: found.content,
+            bytes: found.bytes ?? found.content.length,
+            ...(found.updatedAt ? { updatedAt: found.updatedAt } : {}),
+          },
+        })
+      }
+      if (method === 'PUT') {
+        const data = (body ?? {}) as Record<string, unknown>
+        const rel = typeof data.path === 'string' ? data.path.trim() : ''
+        const content = typeof data.content === 'string' ? data.content : ''
+        if (!rel) return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'path is required' } })
+        if (/\.board\.jsonl$/i.test(rel)) {
+          return jsonResponse(400, {
+            ok: false,
+            error: {
+              code: 'BAD_ARG',
+              message: `whiteboard files (*.board.jsonl) can only be modified via board_edit or the /projects/{id}/board/ops ops API: ${rel}`,
+            },
+          })
+        }
+        if (!/\.(md|markdown)$/i.test(rel)) {
+          return jsonResponse(400, {
+            ok: false,
+            error: { code: 'BAD_ARG', message: `only .md or .markdown knowledge files can be written: ${rel}` },
+          })
+        }
+        if (content.length > 256 * 1024) {
+          return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'content is too large (max 256KB)' } })
+        }
+        const updatedAt = timestamp()
+        let found = records.find((record) => record.path === rel)
+        if (found) {
+          found.content = content
+          found.bytes = content.length
+          found.updatedAt = updatedAt
+        } else {
+          found = { path: rel, content, bytes: content.length, updatedAt }
+          records.push(found)
+        }
+        return jsonResponse(200, {
+          ok: true,
+          data: { projectId: pid, path: rel, content, bytes: content.length, updatedAt },
+        })
+      }
+    }
+
+    const boardMatch = /^\/api\/v1\/projects\/([^/]+)\/board$/.exec(path)
+    if (boardMatch && method === 'GET') {
+      const pid = decodeURIComponent(boardMatch[1]!)
+      if (!projects.some((item) => item.id === pid)) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'project not found' } })
+      }
+      const rel = url.searchParams.get('path') ?? ''
+      const known = boards[pid]?.[rel]
+      if (known) return jsonResponse(200, { ok: true, data: known })
+      return jsonResponse(200, {
+        ok: true,
+        data: {
+          projectId: pid,
+          path: rel,
+          nodes: [],
+          badLines: [],
+          href: `/projects/${encodeURIComponent(pid)}/docs/${rel.split('/').map(encodeURIComponent).join('/')}`,
+        },
+      })
+    }
+
+    const boardOpsMatch = /^\/api\/v1\/projects\/([^/]+)\/board\/ops$/.exec(path)
+    if (boardOpsMatch && method === 'POST') {
+      const pid = decodeURIComponent(boardOpsMatch[1]!)
+      const data = (body ?? {}) as Record<string, unknown>
+      const rel = typeof data.path === 'string' ? data.path.trim() : ''
+      if (!rel) return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'path is required' } })
+      return jsonResponse(200, { ok: true, data: { projectId: pid, path: rel, changed: [] } })
     }
 
     const createIssueMatch = /^\/api\/v1\/projects\/([^/]+)\/issues$/.exec(path)
@@ -508,6 +641,8 @@ export function createProjectHub(options: HubOptions): ProjectHub {
     tasks,
     changes,
     playbooks,
+    knowledge,
+    boards,
     agents,
     pushSse,
     writes: () => calls.filter((call) => call.method !== 'GET'),
