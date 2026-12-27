@@ -1422,3 +1422,76 @@ func TestStartAgentDoesNotOverwriteConcurrentArchiveStatus(t *testing.T) {
 		}
 	})
 }
+
+func TestStartAgentSpawnFailureAfterFatalEventCountsAttempt(t *testing.T) {
+	f := newManagerFixture(t)
+	if err := f.env.store.UpdateAgentStatus(f.ctx, f.niumaA, shared.AgentStopped, "", nowString()); err != nil {
+		t.Fatalf("set stopped: %v", err)
+	}
+	f.env.rt.setSpawnHook(func(spec runtime.AgentSpec) error {
+		if spec.AgentID != f.niumaA {
+			return nil
+		}
+		// Simulate a runtime fatal event winning the status race while Spawn
+		// is still in flight, before Spawn returns its own error.
+		f.env.rt.events <- runtime.Event{
+			Type: runtime.EventFatal, AgentID: f.niumaA,
+			Error: "fatal during spawn", ErrorCode: runtime.CodeModelUnavailable,
+		}
+		waitStatus(t, f.env, f.niumaA, shared.AgentError)
+		waitErrorEventCount(t, f.env, f.niumaA, 1)
+		return shared.NewError(runtime.CodeModelUnavailable, "spawn failed after fatal")
+	})
+	if _, serr := managerCall(t, f.env, f.leaderA, "worker_start", map[string]any{"agentId": f.niumaA}); serr == nil {
+		t.Fatalf("worker_start with failing spawn succeeded")
+	}
+	waitStatus(t, f.env, f.niumaA, shared.AgentError)
+	evs := errorEventsFor(t, f.env, f.niumaA)
+	if len(evs) != 1 || evs[0].Attempts != 2 || evs[0].RecoveryAction != recoveryActionRetry ||
+		evs[0].RecoveryResult != recoveryResultFailed || evs[0].RecoveredAt != "" {
+		t.Fatalf("spawn-failure-after-fatal episode = %+v, want one episode attempts=2 retry/failed", evs)
+	}
+	ag := f.env.agent(f.niumaA)
+	if ag.Status != shared.AgentError || ag.LastError != "fatal during spawn" {
+		t.Fatalf("agent after spawn-failure-after-fatal = %+v, want error with event lastError", ag)
+	}
+	if notices := agentErrorNotices(t, f.env, f.leaderA); len(notices) != 1 {
+		t.Fatalf("leader agent.error notices = %d, want 1 (no duplicate episode notice)", len(notices))
+	}
+}
+
+func TestStartAgentIdempotentWhenStatusBecameIdleBeforeStarting(t *testing.T) {
+	for _, initial := range []string{shared.AgentStalled, shared.AgentStarting} {
+		t.Run(initial, func(t *testing.T) {
+			f := newManagerFixture(t)
+			if err := f.env.store.UpdateAgentStatus(f.ctx, f.niumaA, initial, "sess-before", nowString()); err != nil {
+				t.Fatalf("set %s: %v", initial, err)
+			}
+			oldHook := startBeforeStatusHook
+			t.Cleanup(func() { startBeforeStatusHook = oldHook })
+			startBeforeStatusHook = func(agentID string) {
+				if agentID != f.niumaA {
+					return
+				}
+				if err := f.env.store.UpdateAgentStatus(context.Background(), f.niumaA, shared.AgentIdle, "", nowString()); err != nil {
+					t.Fatalf("flip to idle in pre-start hook: %v", err)
+				}
+			}
+			before := f.env.rt.spawnCountFor(f.niumaA)
+			out, serr := managerCall(t, f.env, f.leaderA, "worker_start", map[string]any{"agentId": f.niumaA})
+			if serr != nil {
+				t.Fatalf("worker_start when %s became idle pre-start: %v", initial, serr)
+			}
+			if out["status"] != shared.AgentIdle {
+				t.Fatalf("worker_start result = %v, want idle", out)
+			}
+			if f.env.rt.spawnCountFor(f.niumaA) != before {
+				t.Fatalf("pre-start idempotent start spawned unexpectedly")
+			}
+			ag := f.env.agent(f.niumaA)
+			if ag.Status != shared.AgentIdle || ag.SessionID != "sess-before" {
+				t.Fatalf("agent after pre-start idempotent start = %+v", ag)
+			}
+		})
+	}
+}

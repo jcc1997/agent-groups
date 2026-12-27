@@ -268,6 +268,10 @@ func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, err
 	return a.startAgent(ctx, agentID, recoveryActionRetry, false)
 }
 
+// startBeforeStatusHook is a test-only seam invoked right before startAgent
+// writes status=starting; nil in production.
+var startBeforeStatusHook func(agentID string)
+
 // startAgent is the shared start path for /start, retry, restart and
 // reset-session. attemptFromStopped forces the caller's recovery action to be
 // recorded even when the intermediate status is stopped (restart/retry after
@@ -371,7 +375,23 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 	if serr != nil {
 		return failPreStart(serr)
 	}
+	// 8-T3: the Spawn injected the current effective instructions/skills;
+	// seed the delivered version after successful Start (never on failure).
+	finishStarted := func(started shared.Agent) (shared.Agent, error) {
+		a.recordDeliveredInstructionVersion(agentID, spec.InstructionDigest)
+		a.clearLastError(agentID)
+		started.LastError, started.LastErrorKind, started.LastErrorCode, started.LastErrorAt = "", "", "", ""
+		if recoveryAction != "" {
+			a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultOK, true)
+		}
+		a.publishAgentStatus(ctx, agentID, "started")
+		a.scheduleNoticeCheck(ctx, agentID)
+		return started, nil
+	}
 	now := nowString()
+	if startBeforeStatusHook != nil {
+		startBeforeStatusHook(agentID)
+	}
 	moved, uerr := a.store.UpdateAgentStatusFrom(ctx, agentID, shared.AgentStarting, "", now, []string{agent.Status})
 	if uerr != nil {
 		return failPreStart(internal(uerr))
@@ -383,6 +403,12 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 		}
 		if !found {
 			return failPreStart(mapNotFound("agent not found"))
+		}
+		if current.Status == shared.AgentIdle || current.Status == shared.AgentRunning {
+			// A ready event / another start already brought the agent up while
+			// this start was in pre-flight: treat it as the same idempotent
+			// success as the post-Spawn ready-already-arrived branch.
+			return finishStarted(current)
 		}
 		if current.Status == shared.AgentArchived {
 			return failPreStart(shared.Conflict("agent is archived").
@@ -414,6 +440,12 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 			a.publishAgentStatus(ctx, agentID, "spawn failed")
 		} else {
 			a.log.Warn("spawn failure not applied: agent status changed concurrently", "agentId", agentID)
+			// A runtime EventFatal may already have moved starting->error and
+			// opened the episode before this failure returned; count this
+			// recovery attempt without duplicating lastError/episode/notice.
+			if current, found, gerr := a.store.GetAgent(ctx, agentID); gerr == nil && found && current.Status == shared.AgentError {
+				a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultFailed, false)
+			}
 		}
 		if e, ok := shared.AsError(err); ok {
 			return shared.Agent{}, e
@@ -451,17 +483,7 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 		agent.Status = shared.AgentIdle
 		agent.UpdatedAt = startedAt
 	}
-	// 8-T3: the Spawn injected the current effective instructions/skills;
-	// seed the delivered version after successful Start (never on failure).
-	a.recordDeliveredInstructionVersion(agentID, spec.InstructionDigest)
-	a.clearLastError(agentID)
-	agent.LastError, agent.LastErrorKind, agent.LastErrorCode, agent.LastErrorAt = "", "", "", ""
-	if recoveryAction != "" {
-		a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultOK, true)
-	}
-	a.publishAgentStatus(ctx, agentID, "started")
-	a.scheduleNoticeCheck(ctx, agentID)
-	return agent, nil
+	return finishStarted(agent)
 }
 
 // StopAgent stops the agent runtime and marks the agent stopped (M1).
