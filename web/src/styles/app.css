@@ -1932,6 +1932,63 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
   .leader-layout.is-open .leader-row .ui-row__leading { transform: none; }
 }
 
+/* Three-line room rows + stable collapse/expand (141–144, 165–166).
+   Expanded rows top-align the avatar with the room name (same 12px top inset,
+   text column never centered). The collapsed rail keeps that exact same
+   avatar left/top anchor, so the width transition never moves it: the list
+   text fades out in the first half, the rail name fades in during the second
+   half, and both directions use the same 0.32s width curve. */
+@media (min-width: 721px) {
+  .leader-layout:not(.is-open) .leader-row {
+    align-items: flex-start;
+    gap: var(--space-2-75);
+    padding: var(--space-3) var(--space-5) var(--space-2-5);
+  }
+  .leader-layout:not(.is-open) .leader-row .ui-row__leading {
+    position: static;
+    display: flex;
+    align-items: flex-start;
+    flex: 0 0 32px;
+    margin: 0;
+    transform: none;
+    transition: none;
+  }
+  .leader-layout:not(.is-open) .leader-row .leader-main {
+    display: grid;
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+    align-self: flex-start;
+    transition: opacity .32s linear(0 0%, 0 50%, 1 100%);
+  }
+  .leader-layout.is-open .leader-row {
+    justify-content: flex-start;
+    align-items: flex-start;
+    gap: 0;
+    width: 100%;
+    padding: var(--space-3) 0 var(--space-2-5) var(--space-5);
+  }
+  .leader-layout.is-open .leader-row .ui-row__leading {
+    position: static;
+    display: flex;
+    align-items: flex-start;
+    flex: 0 0 32px;
+    margin: 0;
+    transform: none;
+    transition: none;
+  }
+  .leader-layout.is-open .leader-row .leader-main {
+    display: grid;
+    opacity: 0;
+    transform: none;
+    pointer-events: none;
+    align-self: flex-start;
+    transition: opacity .32s linear(0 0%, 1 50%, 1 100%);
+  }
+  .leader-rail-meta { transition: opacity .32s linear(0 0%, 0 50%, 1 100%); }
+  .leader-rail-name { top: calc(var(--space-3) + 32px + var(--space-1-5)); }
+}
+
 /* Inert mention targets (niuma etc.): keep the chip look, no click affordance. */
 .mention-chip[data-navigable="false"] { cursor: default; }
 .mention-chip[data-navigable="false"]:hover { text-decoration: none; }
