@@ -231,7 +231,7 @@ node test/distributed/run.mjs --build --strict
 | F9 | 19322ms | |
 | F10 | 1292ms | room_say messages[] |
 | F11 | 67ms | CoS 建项目/issue + leader board_edit + project board API |
-| 总计 | **73.2s**（harness） | 11/11 PASS，exit 0 |
+| 总计 | **73.2s**（RESULT，含 `--build` 构建与 setup） | 11/11 PASS，exit 0 |
 
 - 2026-12-27 同步的漂移：Boss 消息 `content` 数组；消息正文从 `content` 解析（无顶层 `text`）；Boss
   可读 office（3-T6）；MCP `room_say` 的 `messages[]` 形状与返回值；F11 `project_create`/`issue_create`
