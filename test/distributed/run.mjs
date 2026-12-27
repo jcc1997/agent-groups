@@ -526,9 +526,25 @@ function createLeader(api, { name, runtime = 'fake', nodeId } = {}) {
 }
 
 async function sendBossText(api, roomId, text) {
-  const r = await api.post(`/api/v1/rooms/${roomId}/messages`, { kind: 'text', text });
+  // Boss message content is an ordered parts array (PRD 4.4; shared.Content /
+  // ContentPart in internal/domain/shared/types.go): a text part is a bare
+  // JSON string. ValidateBossMessage rejects a missing/empty content array
+  // with BAD_ARG "content is required".
+  const r = await api.post(`/api/v1/rooms/${roomId}/messages`, { kind: 'text', content: [text] });
   const data = expectOk(r, 'POST /rooms/{id}/messages');
   return data.message || data;
+}
+
+// Messages carry content as an ordered array of parts (shared.Message.Content):
+// a plain text part is a bare JSON string, a card part is an object with a
+// .type (and .text for some cards). There is no top-level .text on a message.
+function messageText(msg) {
+  const parts = Array.isArray(msg && msg.content) ? msg.content : [];
+  return parts.map((part) => {
+    if (typeof part === 'string') return part;
+    if (part && typeof part === 'object' && typeof part.text === 'string') return part.text;
+    return '';
+  }).filter(Boolean).join('\n');
 }
 
 async function getMessages(api, roomId) {
@@ -543,8 +559,8 @@ async function waitForReply(api, roomId, { marker, authorKind, timeoutMs }) {
   return waitFor(`reply mentioning "${marker}" (authorKind=${authorKind})`, async () => {
     const messages = await getMessages(api, roomId);
     return messages.find((m) => m.authorKind === authorKind
-      && String(m.text || '').includes(marker)
-      && String(m.text || '').includes('收到:')) || null;
+      && messageText(m).includes(marker)
+      && messageText(m).includes('收到:')) || null;
   }, { timeoutMs, intervalMs: 300 });
 }
 
@@ -706,7 +722,7 @@ function isTerminalDelivery(status) {
 
 function replyCountForMarker(messages, marker, authorKind = 'leader') {
   return messages.filter((m) => m.authorKind === authorKind
-    && String(m.text || '').includes(marker) && String(m.text || '').includes('收到:')).length;
+    && messageText(m).includes(marker) && messageText(m).includes('收到:')).length;
 }
 
 function agentSessionState(view) {
@@ -856,7 +872,7 @@ const flowDefs = {
       await sendBossText(api, data.roomId, marker);
       ev(`boss text posted to direct room ${data.roomId}: "${marker}"`);
       const reply = await waitForReply(api, data.roomId, { marker, authorKind: 'leader', timeoutMs: opts.timeoutMs });
-      ev(`leader reply persisted: seq=${reply.seq} authorKind=${reply.authorKind} text="${short(reply.text)}"`);
+      ev(`leader reply persisted: seq=${reply.seq} authorKind=${reply.authorKind} text="${short(messageText(reply))}"`);
 
       const messages = await getMessages(api, data.roomId);
       const seqs = messages.map((m) => m.seq);
@@ -954,10 +970,17 @@ const flowDefs = {
       checkEqual(otherDetail.agent.roomId, officeRoomId, 'override niuma detail roomId = shared office');
       ev(`shared office: both niumas roomId=${officeRoomId} (detail roomId agrees; leader direct room=${data.roomId})`);
 
+      // 3-T6: Boss may view the shared office (docs/architecture.md "房间 kind"
+      // / "Boss 以 CoS 名义在团队房间说话"; docs/collaboration.md "Office 房间与
+      // Handback 投递"; pinned by internal/hub/team_test.go "Boss GET office
+      // messages = ... want 200" and internal/app/cos_test.go
+      // RoomVisibleToBoss(office) = true). The fresh office page is readable.
       const bossOfficeRead = await api.get(`/api/v1/rooms/${officeRoomId}/messages?afterSeq=0&limit=10`);
-      checkEqual(bossOfficeRead.status, 403, 'boss must not read shared office messages');
-      checkEqual(bossOfficeRead.error && bossOfficeRead.error.code, 'FORBIDDEN', 'boss office read error code');
-      ev(`boss cannot read shared office: GET /rooms/${officeRoomId}/messages → HTTP 403 FORBIDDEN`);
+      const bossOfficePage = expectOk(bossOfficeRead, 'boss GET shared office messages');
+      check(Array.isArray(bossOfficePage.messages), 'boss office messages page missing messages array');
+      checkEqual(bossOfficePage.messages.length, 0, 'fresh shared office should have no messages yet in boss view');
+      checkEqual(Number(bossOfficePage.latestSeq || 0), 0, 'fresh shared office latestSeq in boss view');
+      ev(`boss can read shared office (3-T6): GET /rooms/${officeRoomId}/messages → HTTP 200 (messages=0, latestSeq=0)`);
 
       const dbPath = path.join(dirs.hubData, 'hub.db');
       const officeRows = sqliteRows(dbPath,
@@ -1004,13 +1027,14 @@ const flowDefs = {
 
       // -- shared-office delivery: leader room_say reaches BOTH niumas through
       // the hub (they share the office); each runs on its own node and replies
-      // in the same office. The room_say catch-up gate compares the leader's
-      // room cursor with the room's latest seq. `room_read` never moves the
-      // cursor — the delivery envelope does — so before each say we read the
-      // room and, if any message exists, wait for the leader's delivery-driven
-      // cursor to reach the observed latestSeq. The fresh office starts at
-      // latestSeq=0 / cursor=0, so the broadcast is already caught up; the
-      // retry path keeps the harness robust if a message slips in.
+      // in the same office. The room_say caught-up gate (internal/app/tools.go
+      // toolRoomSay / room_say_gate.go) rejects a send while the target scope
+      // has unread visible messages the sender has not read (NOT_CAUGHT_UP).
+      // Current room_read semantics: the default (no afterSeq) returns UNREAD
+      // visible messages and advances the caller's read cursor ("看过就算已读");
+      // an explicit afterSeq is a history view. Delivery application also
+      // advances the room cursor. Reading the room is the documented recovery
+      // path before retrying room_say. The fresh office starts at latestSeq=0.
       const marker = `F3-${RUN_ID}-office`;
       const leaderCursor = () => {
         const rows = sqliteRows(dbPath,
@@ -1022,24 +1046,21 @@ const flowDefs = {
         for (let attempt = 1; attempt <= 6; attempt += 1) {
           const read = await mcpTool(ctx.base, data.token, 'room_read', { roomId: officeRoomId, limit: 100 });
           const latest = Number(read.latestSeq || 0);
-          let cursor = leaderCursor();
-          if (latest > 0 && cursor < latest) {
-            await waitFor(`leader cursor catch-up to seq ${latest} in shared office`, async () => {
-              cursor = leaderCursor();
-              return cursor >= latest ? cursor : null;
-            }, { timeoutMs: Math.min(opts.timeoutMs, 15_000), intervalMs: 150 });
-            await mcpTool(ctx.base, data.token, 'room_read', { roomId: officeRoomId, limit: 100 });
-          }
-          ev(`leader room_read shared office before room_say (attempt ${attempt}): latestSeq=${latest}, leader cursor=${cursor} → caught up`);
+          const unreadReturned = (read.messages || []).length;
+          const cursor = leaderCursor();
+          ev(`leader room_read shared office before room_say (attempt ${attempt}): latestSeq=${latest}, unread returned=${unreadReturned}, leader cursor=${cursor}`);
           const entered = await mcpTool(ctx.base, data.token, 'room_enter', { roomId: officeRoomId });
           checkEqual(entered.roomId, officeRoomId, 'leader room_enter shared office');
           try {
-            const said = await mcpTool(ctx.base, data.token, 'room_say', { roomId: officeRoomId, text });
+            const said = await mcpTool(ctx.base, data.token, 'room_say', {
+              roomId: officeRoomId,
+              messages: [{ kind: 'text', content: [text] }],
+            });
             return said;
           } catch (err) {
             lastErr = err;
             if (!String(err && err.message).includes('NOT_CAUGHT_UP')) throw err;
-            ev(`room_say hit NOT_CAUGHT_UP on attempt ${attempt}; re-reading office / awaiting cursor, then retrying`);
+            ev(`room_say hit NOT_CAUGHT_UP on attempt ${attempt}; re-reading office (room_read marks read), then retrying`);
             await sleep(300);
           }
         }
@@ -1051,20 +1072,28 @@ const flowDefs = {
 
       // Both niumas are members of the shared office: both receive the hub
       // delivery envelope and the fake runtime replies. Wait for a reply from
-      // EACH niuma (distinct agent ids, not just any niuma message).
+      // EACH niuma (distinct agent ids, not just any niuma message), observed
+      // through the Boss HTTP room view (3-T6: Boss can read the office). An
+      // observer must not use a niuma's default room_read: it returns only
+      // UNREAD visible messages and excludes the caller's own messages, so a
+      // niuma polling its own reply would never see it.
       const findNiumaReply = (msgs, agentId) => msgs.find((m) => m.authorId === agentId
         && m.authorKind === 'niuma'
-        && String(m.text || '').includes(marker)
-        && String(m.text || '').includes('收到:'));
+        && messageText(m).includes(marker)
+        && messageText(m).includes('收到:'));
       const replies = await waitFor('default + override niuma replies in the shared office', async () => {
-        const read = await mcpTool(ctx.base, spawnedDefault.token, 'room_read', { roomId: officeRoomId, limit: 100 });
-        const msgs = read.messages || [];
+        const page = expectOk(
+          await api.get(`/api/v1/rooms/${officeRoomId}/messages?afterSeq=0&limit=100`),
+          'boss GET shared office messages',
+        );
+        const msgs = page.messages || [];
         const defReply = findNiumaReply(msgs, defAgent.id);
         const otherReply = findNiumaReply(msgs, other.id);
-        return defReply && otherReply ? { defReply, otherReply } : null;
+        return defReply && otherReply ? { defReply, otherReply, page } : null;
       }, { timeoutMs: opts.timeoutMs, intervalMs: 400 });
-      ev(`default niuma (node2) replied via hub in shared office: seq=${replies.defReply.seq} text="${short(replies.defReply.text)}"`);
-      ev(`override niuma (local) replied via hub in shared office: seq=${replies.otherReply.seq} text="${short(replies.otherReply.text)}"`);
+      ev(`default niuma (node2) replied via hub in shared office: seq=${replies.defReply.seq} text="${short(messageText(replies.defReply))}"`);
+      ev(`override niuma (local) replied via hub in shared office: seq=${replies.otherReply.seq} text="${short(messageText(replies.otherReply))}"`);
+      ev(`boss office view (3-T6): GET /rooms/${officeRoomId}/messages → 200, ${(replies.page.messages || []).length} message(s), both niuma replies visible`);
 
       // Delivery ack evidence: both niumas have an applied delivery in the
       // office, and the leader has an applied delivery for the replies.
@@ -1095,14 +1124,15 @@ const flowDefs = {
       ev('both niumas stopped right after their office replies (fake shared-office echo loop ended)');
 
       // Regression for the shared-office catch-up gate: once the office has
-      // unread replies, the leader may only speak again after its cursor has
-      // caught up. `leaderSayWhenCaughtUp` reads the room and waits for the
-      // delivery-driven cursor before saying; this second say must succeed
-      // without NOT_CAUGHT_UP (previously the harness' second workReply hit it).
+      // unread replies from the niumas, the leader may only speak again after
+      // reading them (room_read marks unread messages read and advances the
+      // cursor). `leaderSayWhenCaughtUp` reads the room before saying and
+      // retries on NOT_CAUGHT_UP; this second say must succeed without
+      // NOT_CAUGHT_UP (previously the harness' second workReply hit it).
       const markerAfter = `F3-${RUN_ID}-office-again`;
       const saidAgain = await leaderSayWhenCaughtUp(markerAfter);
       check((saidAgain.messages || []).length === 1, 'second leader room_say did not post exactly one message');
-      checkEqual(saidAgain.messages[0].text, markerAfter, 'second leader room_say message text');
+      checkEqual(messageText(saidAgain.messages[0]), markerAfter, 'second leader room_say message text');
       ev(`leader second room_say in shared office after catch-up → posted marker="${markerAfter}" (no NOT_CAUGHT_UP)`);
 
       expectOk(await api.post(`/api/v1/agents/${leader.id}/stop`, {}), 'stop node2 leader after office verification');
@@ -1139,7 +1169,7 @@ const flowDefs = {
       // deliver: boss message → hub delivery → node fake turn → reply → turn.finished event
       await sendBossText(api, data.roomId, marker);
       const reply = await waitForReply(api, data.roomId, { marker, authorKind: 'leader', timeoutMs: opts.timeoutMs });
-      ev(`deliver: boss text → leader fake reply seq=${reply.seq} "${short(reply.text)}"`);
+      ev(`deliver: boss text → leader fake reply seq=${reply.seq} "${short(messageText(reply))}"`);
       const replied = await waitTurnReplied(api, agent.id, 15_000);
       ev(`turn roundtrip: node.agent.event turn.finished projected lastTurn.status=${replied.agent.lastTurn.status} (room=${replied.agent.lastTurn.roomId || '?'})`);
       const dlv = deliveryRow(agent.id);
@@ -1175,7 +1205,7 @@ const flowDefs = {
       await sendBossText(api, data.roomId, marker2);
       const reply2 = await waitForReply(api, data.roomId, { marker: marker2, authorKind: 'leader', timeoutMs: opts.timeoutMs });
       await waitTurnReplied(api, agent.id, 15_000);
-      ev(`restart after stop → idle; new delivery replied seq=${reply2.seq} "${short(reply2.text)}"; lastTurn=replied`);
+      ev(`restart after stop → idle; new delivery replied seq=${reply2.seq} "${short(messageText(reply2))}"; lastTurn=replied`);
       await api.post(`/api/v1/agents/${agent.id}/stop`, {});
 
       // -- offline node create → NODE_OFFLINE ------------------------------
@@ -1303,7 +1333,7 @@ const flowDefs = {
         return null;
       }, { timeoutMs: 8000, intervalMs: 150 });
       ev(`wake evidence: ${wakeEvidence.path} — node "agent started" count=${wakeEvidence.started} (same sessionId=${sessionId}), node internal wake logs=${wakeEvidence.internal}, hub auto-wake logs=${wakeEvidence.hubWake}`);
-      ev(`boss message while sleeping → Node auto-woke same session (${sessionId}) → reply seq=${reply.seq} "${short(reply.text)}"; lastTurn=${agentViewOf(replied).lastTurn && agentViewOf(replied).lastTurn.status}`);
+      ev(`boss message while sleeping → Node auto-woke same session (${sessionId}) → reply seq=${reply.seq} "${short(messageText(reply))}"; lastTurn=${agentViewOf(replied).lastTurn && agentViewOf(replied).lastTurn.status}`);
       if (activeDetail) {
         checkEqual(agentSessionState(agentViewOf(activeDetail)), 'live', 'sessionState while awake with session');
         ev(`wake projection observed: processState=active, sessionState=${agentSessionState(agentViewOf(activeDetail))}, status=${agentViewOf(activeDetail).status}`);
@@ -1416,10 +1446,10 @@ const flowDefs = {
       const finalMsgs = await getMessages(api, data.roomId);
       checkEqual(replyCountForMarker(finalMsgs, markerA), 1, 'marker A replied exactly once after replay');
       checkEqual(replyCountForMarker(finalMsgs, markerB), 1, 'marker B replied exactly once after replay');
-      const repA = finalMsgs.filter((m) => m.authorKind === 'leader' && String(m.text || '').includes(markerA) && String(m.text || '').includes('收到:'));
-      const repB = finalMsgs.filter((m) => m.authorKind === 'leader' && String(m.text || '').includes(markerB) && String(m.text || '').includes('收到:'));
+      const repA = finalMsgs.filter((m) => m.authorKind === 'leader' && messageText(m).includes(markerA) && messageText(m).includes('收到:'));
+      const repB = finalMsgs.filter((m) => m.authorKind === 'leader' && messageText(m).includes(markerB) && messageText(m).includes('收到:'));
       if (repA[0].id === repB[0].id) {
-        check(repA[0].text.indexOf(markerA) < repA[0].text.indexOf(markerB), 'coalesced replay reply must quote messages in seq order (A before B)');
+        check(messageText(repA[0]).indexOf(markerA) < messageText(repA[0]).indexOf(markerB), 'coalesced replay reply must quote messages in seq order (A before B)');
         ev(`replay: one coalesced reply seq=${repA[0].seq} quoting markerA before markerB (message seq ${msgA.seq} < ${msgB.seq})`);
       } else {
         check(repA[0].seq < repB[0].seq, `replayed replies out of order: A seq=${repA[0].seq}, B seq=${repB[0].seq}`);
@@ -1561,12 +1591,24 @@ const flowDefs = {
       await startNode2();
       ev('node2 reconnected after hub restart with persisted node.json + state.json');
       const reply = await waitForReply(api, data.roomId, { marker, authorKind: 'leader', timeoutMs: opts.timeoutMs });
-      await sleep(1800);
+      // Wait for every pre-crash pending row to reach applied (the replay
+      // wakes the old agent, runs the turn and acks the delivery
+      // asynchronously). Then let the state settle and prove exactly-once:
+      // note the fake runtime echoes the delivery envelope, and after a Hub
+      // restart the first delivery carries the instruction-refresh block
+      // (8-T3), so its room_say result exceeds the 1KB inline cap and the
+      // node-local tool-output relay bounds the turn completion.
+      const afterRows = await waitFor('pre-crash pending deliveries applied after replay', async () => {
+        const rows = pendingIDs.map((id) => deliveryById(id)).filter(Boolean);
+        if (rows.length !== pendingIDs.length) return null;
+        return rows.every((r) => r.status === 'applied') ? rows : null;
+      }, { timeoutMs: opts.timeoutMs, intervalMs: 200 });
+      await sleep(1500);
       msgs = await getMessages(api, data.roomId);
       checkEqual(replyCountForMarker(msgs, marker), 1, 'pending delivery not replayed exactly once after hub restart');
-      const afterRows = pendingIDs.map((id) => deliveryById(id)).filter(Boolean);
-      checkEqual(afterRows.length, pendingIDs.length, 'pending delivery rows disappeared across hub restart');
-      for (const row of afterRows) checkEqual(row.status, 'applied', `pre-crash pending delivery ${row.id} not applied after replay (status=${row.status})`);
+      const afterRowsFinal = pendingIDs.map((id) => deliveryById(id)).filter(Boolean);
+      checkEqual(afterRowsFinal.length, pendingIDs.length, 'pending delivery rows disappeared across hub restart');
+      for (const row of afterRowsFinal) checkEqual(row.status, 'applied', `pre-crash pending delivery ${row.id} not applied after replay (status=${row.status})`);
       await waitTurnReplied(api, agent.id, 15_000);
       const finalDetail = await getAgent(api, agent.id);
       const fv = agentViewOf(finalDetail);
@@ -1575,7 +1617,7 @@ const flowDefs = {
       check(fv.processState === 'active' || fv.processState === 'sleeping', `old idle agent not woken (processState=${fv.processState || '(empty)'}) after pending replay`);
       const stFinal = readJsonFile(statePath);
       check(stFinal && Number(stFinal.lastAppliedSeq || 0) >= 1, `node state.json lastAppliedSeq not persisted after replay: ${JSON.stringify(stFinal)}`);
-      ev(`post-restart replay: reply once seq=${reply.seq} "${short(reply.text)}"; pre-crash pending all applied (${afterRows.map((r) => `${r.id}:${r.status}`).join(', ')}); idle agent woken with same session ${sessionId}; processState=${fv.processState}; lastAppliedSeq=${stFinal.lastAppliedSeq}`);
+      ev(`post-restart replay: reply once seq=${reply.seq} "${short(messageText(reply))}"; pre-crash pending all applied (${afterRows.map((r) => `${r.id}:${r.status}`).join(', ')}); idle agent woken with same session ${sessionId}; processState=${fv.processState}; lastAppliedSeq=${stFinal.lastAppliedSeq}`);
 
       await waitFor('local node WS reconnected to restarted hub', () => {
         const out = procs.hub.output || '';
@@ -1730,12 +1772,15 @@ const flowDefs = {
       await mcpTool(ctx.base, created.token, 'room_enter', { roomId: officeRoomId });
       const readBefore = await mcpTool(ctx.base, created.token, 'room_read', { roomId: officeRoomId, limit: 100 });
       checkEqual(Number(readBefore.latestSeq || 0), 0, 'F10 shared office should start fresh');
-      await mcpTool(ctx.base, created.token, 'room_say', { roomId: officeRoomId, text: marker });
+      await mcpTool(ctx.base, created.token, 'room_say', {
+        roomId: officeRoomId,
+        messages: [{ kind: 'text', content: [marker] }],
+      });
       const reply = await waitFor('F10 niuma reply in shared office via hub', async () => {
         const read = await mcpTool(ctx.base, created.token, 'room_read', { roomId: officeRoomId, limit: 100 });
         const msgs = read.messages || [];
         return msgs.find((m) => m.authorId === niuma.id && m.authorKind === 'niuma'
-          && String(m.text || '').includes(marker) && String(m.text || '').includes('收到:')) || null;
+          && messageText(m).includes(marker) && messageText(m).includes('收到:')) || null;
       }, { timeoutMs: opts.timeoutMs, intervalMs: 400 });
       ev(`leader(local)→office(room ${officeRoomId})→hub→niuma(node5)→fake reply seq=${reply.seq}→hub room; no node↔node hop needed`);
 
@@ -1755,12 +1800,25 @@ const flowDefs = {
       const leader = data.agent;
       recordAgentToken(leader.id, data.token);
       checkEqual(leader.nodeId, ctx.ids.local, 'F11 leader default node');
+
+      // Current project/issue write contract (docs/collaboration.md 项目类权限;
+      // internal/app/tools_work.go): project_create / issue_create are CoS-only
+      // MCP tools (Leader/Niuma get TOOL_FORBIDDEN; Boss writes via HTTP).
+      // Create the singleton CoS on the local node with the fake runtime,
+      // without starting it: POST /api/v1/cos returns the one-time agent token
+      // that authenticates the MCP calls.
+      const cosResp = await api.post('/api/v1/cos', { runtime: 'fake', name: `verify-f11-cos-${RUN_ID}` });
+      const cos = expectOk(cosResp, 'POST /api/v1/cos (F11 CoS for CoS-only project_create/issue_create)');
+      check(cos.agent && cos.agent.id, 'POST /cos response missing cos agent');
+      check(typeof cos.token === 'string' && cos.token.length > 0, 'POST /cos response missing one-time agent token');
+      checkEqual(cos.agent.role, 'cos', 'F11 created singleton role');
+      ev(`CoS ${cos.agent.id} created on ${cos.agent.nodeId || '(default)'} (not started); leader ${leader.id} on local node`);
       const projName = `F11 边界项目 ${RUN_ID}`;
-      const project = await mcpTool(ctx.base, data.token, 'project_create', { name: projName, description: 'metadata only; no repo clone/worktree' });
+      const project = await mcpTool(ctx.base, cos.token, 'project_create', { name: projName, description: 'metadata only; no repo clone/worktree' });
       check(project && project.id, 'project_create did not return project id');
-      ev(`leader ${leader.id} on local node; project ${project.id} created via MCP (metadata-only)`);
-      const issue = await mcpTool(ctx.base, data.token, 'issue_create', {
-        projectId: project.id, title: `F11 边界issue ${RUN_ID}`, goal: '验证 Hub 不持有 repo/worktree', acceptance: 'Hub 数据目录无 repo/worktree/agent runtime',
+      ev(`project ${project.id} created via CoS MCP project_create (metadata-only)`);
+      const issue = await mcpTool(ctx.base, cos.token, 'issue_create', {
+        projectId: project.id, title: `F11 边界issue ${RUN_ID}`, goal: '验证 Hub 不持有 repo/worktree', frame: 'Hub 数据目录无 repo/worktree/agent runtime',
       });
       check(issue && issue.id, 'issue_create did not return issue id');
       expectOk(await api.patch(`/api/v1/agents/${leader.id}/config`, { defaultProjectId: project.id }), 'PATCH defaultProjectId');
@@ -1774,12 +1832,23 @@ const flowDefs = {
       check(!dirExists(dirsEv.hubRuntime), `hub created a per-agent runtime dir: ${dirsEv.hubRuntime}`);
       ev(`node local workspace ${dirsEv.workspace} + node runtime dir ${dirsEv.nodeRuntime} exist; hub agents/${leader.id} dir absent`);
 
-      // write knowledge + whiteboard through the leader's real MCP tools
+      // write knowledge (project root: Leader/CoS writable) + a project board
+      // (whiteboards are project-level .board.jsonl docs under the project
+      // knowledge root; board_edit is CoS/Leader writable; the retired
+      // block_insert/issue-board tools and /boards/{issueId} route are gone
+      // per docs/architecture.md "旧 issue 白板已移除").
       const kbMarker = `F11-kb-${RUN_ID}`;
       await mcpTool(ctx.base, data.token, 'knowledge_write', { root: 'project', projectId: project.id, path: 'design/api.md', content: `# API\n\n${kbMarker}\n` });
       const blockMarker = `F11-board-${RUN_ID}`;
-      await mcpTool(ctx.base, data.token, 'block_insert', { issueId: issue.id, text: blockMarker });
-      ev(`leader MCP writes: knowledge project:${project.id}:design/api.md, whiteboard block on issue ${issue.id}`);
+      const boardRel = `boards/f11-${RUN_ID}.board.jsonl`;
+      const boardEdit = await mcpTool(ctx.base, data.token, 'board_edit', {
+        projectId: project.id, path: boardRel,
+        ops: [{ op: 'insert', type: 'markdown', text: blockMarker }],
+      });
+      check(Array.isArray(boardEdit.changed) && boardEdit.changed.length === 1,
+        `board_edit did not create exactly one board node: ${short(JSON.stringify(boardEdit))}`);
+      checkEqual(boardEdit.changed[0].text, blockMarker, 'board_edit inserted node text');
+      ev(`leader MCP writes: knowledge project:${project.id}:design/api.md, whiteboard ${boardRel} (1 node)`);
 
       // hub data dir boundary: only control-plane files + metadata/knowledge/board
       const tree = walkRel(dirs.hubData);
@@ -1801,7 +1870,7 @@ const flowDefs = {
       ev(`hub boundary walk (${tree.length} entries): no nested .git/repo/worktree/workspaces/wt/legacy boards/; hub agents/=[${agentEntries.map((e) => e.name).join(', ')}] (token files only); root .git is hub's own auto-git`);
 
       const kbPath = path.join(dirs.hubData, 'projects', project.id, 'knowledge', 'design', 'api.md');
-      const boardPath = path.join(dirs.hubData, 'projects', project.id, 'issues', issue.id, 'board', 'main.md');
+      const boardPath = path.join(dirs.hubData, 'projects', project.id, 'knowledge', ...boardRel.split('/'));
       check(fs.existsSync(kbPath) && fs.readFileSync(kbPath, 'utf8').includes(kbMarker), `project knowledge file missing/marker absent: ${kbPath}`);
       check(fs.existsSync(boardPath) && fs.readFileSync(boardPath, 'utf8').includes(blockMarker), `project board file missing/marker absent: ${boardPath}`);
       ev(`metadata files under hub projects/: knowledge=${path.relative(dirs.hubData, kbPath)}, board=${path.relative(dirs.hubData, boardPath)}`);
@@ -1813,12 +1882,13 @@ const flowDefs = {
       ev(`GET /projects/${project.id} → 200 project "${proj.project.name}" with issue ${issue.id}`);
       const ktree = expectOk(await api.get(`/api/v1/projects/${project.id}/knowledge/tree`), 'GET knowledge/tree');
       check((ktree.files || []).some((f) => String(f.path).endsWith('design/api.md')), 'knowledge tree missing design/api.md');
+      check((ktree.files || []).some((f) => String(f.path) === boardRel), `knowledge tree missing project board ${boardRel}`);
       const kfile = expectOk(await api.get(`/api/v1/projects/${project.id}/knowledge/file?path=${encodeURIComponent('design/api.md')}`), 'GET knowledge/file');
       check(String(kfile.content || '').includes(kbMarker), 'knowledge file API content missing marker');
       ev(`GET knowledge tree/file → 200 (${(ktree.files || []).length} file(s), content has marker)`);
-      const board = expectOk(await api.get(`/api/v1/boards/${issue.id}`), 'GET /boards/{issueId}');
-      check(JSON.stringify(board).includes(blockMarker), 'board API payload missing block marker');
-      ev(`GET /boards/${issue.id} → 200, board payload contains block marker (readOnly=${board.readOnly})`);
+      const board = expectOk(await api.get(`/api/v1/projects/${project.id}/board?path=${encodeURIComponent(boardRel)}`), 'GET /projects/{id}/board');
+      check((board.nodes || []).some((n) => String(n.text || '').includes(blockMarker)), 'board API payload missing block marker');
+      ev(`GET /projects/${project.id}/board?path=${boardRel} → 200, ${(board.nodes || []).length} node(s), payload contains block marker`);
 
       const detailRaw = JSON.stringify(await getAgent(api, leader.id));
       check(!/"workspace"\s*:/.test(detailRaw) && !/"worktree"\s*:/.test(detailRaw) && !/"branch"\s*:/.test(detailRaw),
