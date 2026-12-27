@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import { EditorContent, useEditor, type Editor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
-import { TextSelection } from '@tiptap/pm/state'
+import { Selection, TextSelection } from '@tiptap/pm/state'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 
 /**
@@ -167,6 +168,18 @@ const seedContent =
       ? '<ol><li><p></p></li></ol>'
       : (props.content ?? '')
 
+/**
+ * Focus the block without scrolling the page (feedback 202). ProseMirror's
+ * `view.focus()` uses `preventScroll`, unlike Tiptap's focus command which
+ * also runs `scrollIntoView` on the selection and jumps the reading position.
+ */
+function focusViewWithoutScroll(instance: Editor): void {
+  if (typeof requestAnimationFrame !== 'function') return
+  requestAnimationFrame(() => {
+    if (!instance.isDestroyed && !instance.view.hasFocus()) instance.view.focus()
+  })
+}
+
 const editor = useEditor({
   content: seedContent,
   contentType: props.seedKind === 'paragraph' ? 'markdown' : 'html',
@@ -175,6 +188,9 @@ const editor = useEditor({
     StarterKit.configure({
       heading: { levels: [1, 2, 3, 4, 5, 6] },
       link: { openOnClick: false, autolink: true },
+      // No trailing empty paragraph: it would add a line to the edit view that
+      // the read view does not have, making the block jump on entry (feedback 202).
+      trailingNode: false,
     }),
     Markdown.configure({
       markedOptions: { gfm: true, breaks: false },
@@ -241,6 +257,18 @@ const editor = useEditor({
   },
 })
 
+// The autofocus option above already placed the initial selection. Tiptap's
+// delayed autofocus command would re-focus and scroll the selection into view;
+// turn it off before that timer fires and focus the view ourselves.
+if (props.autofocus !== false) {
+  onMounted(() => {
+    const instance = editor.value
+    if (!instance || instance.isDestroyed) return
+    instance.setOptions({ autofocus: false })
+    focusViewWithoutScroll(instance)
+  })
+}
+
 function currentMarkdown(): string {
   const instance = editor.value
   if (!instance || instance.isDestroyed) return ''
@@ -254,7 +282,10 @@ function setMarkdown(markdown: string): void {
 }
 
 function focusEnd(): void {
-  editor.value?.commands?.focus('end')
+  const instance = editor.value
+  if (!instance || instance.isDestroyed) return
+  instance.commands.setTextSelection(Selection.atEnd(instance.state.doc).from)
+  focusViewWithoutScroll(instance)
 }
 
 defineExpose({

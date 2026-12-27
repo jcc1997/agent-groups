@@ -685,7 +685,8 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(tocItems[0]!.attributes('data-node-id')).toBe('n1a0')
     expect(tocItems[0]!.attributes('data-toc-level')).toBe('1')
     expect(tocItems[1]!.attributes('data-toc-level')).toBe('2')
-    // The toggle is a square icon button (chevron SVG), never tiny text.
+    // Expanded: a header title plus a round ghost chevron icon button (feedback 200).
+    expect(wrapper.get('[data-testid="board-toc-title"]').text()).toBe('目录')
     const toggle = wrapper.get('[data-testid="board-toc-toggle"]')
     expect(toggle.find('svg').exists()).toBe(true)
     expect(toggle.text().trim()).toBe('')
@@ -693,10 +694,13 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(toggle.attributes('aria-expanded')).toBe('true')
     await toggle.trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.text().trim()).toBe('目录')
+    expect(toggle.find('svg').exists()).toBe(true)
     expect(wrapper.get('[data-testid="board-toc"]').classes()).toContain('is-collapsed')
     expect(wrapper.get('#board-toc-nav').attributes('style')).toContain('display: none')
     await toggle.trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(toggle.text().trim()).toBe('')
     expect(wrapper.get('#board-toc-nav').attributes('style') ?? '').not.toContain('display: none')
 
     const boardGetsBefore = hub.calls.filter(

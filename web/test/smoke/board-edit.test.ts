@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -20,6 +22,21 @@ import {
 const PID = 'proj-1'
 const BOARD_PATH = 'prd.board.jsonl'
 const AUTOSAVE_MS = 450
+
+/** Scoped CSS source of BoardView (jsdom has no layout engine to measure). */
+function boardViewStyle(): string {
+  const source = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/docs/BoardView.vue'),
+    'utf8',
+  )
+  return source.slice(source.indexOf('<style scoped>'))
+}
+
+function cssRule(style: string, selector: RegExp): string {
+  const found = style.match(selector)
+  expect(found, `CSS rule ${selector}`).toBeTruthy()
+  return found![1] ?? ''
+}
 
 // jsdom has no layout engine; ProseMirror (Tiptap) asks ranges for client
 // rects when it scrolls the selection into view during tests.
@@ -765,20 +782,37 @@ describe('board single-block model: Enter, Backspace and paste (feedback 179-183
     expect(endBoard.nodes.filter((node) => node.type === 'markdown').every((node) => !node.text?.includes('\n'))).toBe(true)
   })
 
-  it('only single-line heading nodes are collected into the board TOC, which floats fixed with a square icon toggle', async () => {
+  it('only single-line heading nodes are collected into the board TOC, which floats fixed with a round ghost toggle and a collapsed pill (feedback 200)', async () => {
     const { wrapper } = await openBoard(boardHub(singleLineBoard()))
     const items = wrapper.findAll('[data-testid="board-toc-item"]')
     expect(items.map((item) => item.text())).toEqual(['记账本 issue 白板', '目标'])
     expect(items.map((item) => item.attributes('data-node-id'))).toEqual(['h1', 'h2'])
     expect(items.map((item) => item.attributes('data-toc-level'))).toEqual(['1', '2'])
+    const aside = wrapper.get('[data-testid="board-toc"]')
+    // Expanded: header row with the 目录 title + a plain round ghost chevron button.
+    expect(aside.find('.board-toc-head').exists()).toBe(true)
+    expect(aside.get('[data-testid="board-toc-title"]').text()).toBe('目录')
     const toggle = wrapper.get('[data-testid="board-toc-toggle"]')
+    expect(toggle.classes()).toContain('board-toc-toggle')
     expect(toggle.find('svg').exists()).toBe(true)
     expect(toggle.text().trim()).toBe('')
     expect(toggle.attributes('aria-label')).toBe('收起目录')
-    expect(wrapper.get('[data-testid="board-toc"]').classes()).not.toContain('is-collapsed')
+    expect(toggle.attributes('title')).toBe('收起目录')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(aside.classes()).not.toContain('is-collapsed')
     await toggle.trigger('click')
-    expect(wrapper.get('[data-testid="board-toc"]').classes()).toContain('is-collapsed')
+    // Collapsed: a clear pill reading 目录 + chevron, never a lone square arrow.
+    expect(aside.classes()).toContain('is-collapsed')
     expect(toggle.attributes('aria-label')).toBe('展开目录')
+    expect(toggle.attributes('title')).toBe('展开目录')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.text().trim()).toBe('目录')
+    expect(toggle.find('svg').exists()).toBe(true)
+    expect(aside.find('[data-testid="board-toc-title"]').exists()).toBe(false)
+    await toggle.trigger('click')
+    expect(aside.classes()).not.toContain('is-collapsed')
+    expect(toggle.text().trim()).toBe('')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
   })
 })
 
@@ -858,7 +892,7 @@ describe('board insert operations (T4)', () => {
     expect(wrapper.get('[data-testid="board-node"]').attributes('data-node-type')).toBe('image')
   })
 
-  it('renders one left toolbar with exactly handler, insert-above and link buttons, vertically centered in the gutter, revealed on hover/focus', async () => {
+  it('renders one left toolbar with a handler column and a stacked insert-above (+) / link column, vertically centered in the gutter, revealed on hover/focus (feedback 201)', async () => {
     const { wrapper, hub } = await openBoard()
     // No persistent per-node toolbar or edit icon exists.
     expect(wrapper.findAll('[data-testid="board-node-tools"]')).toHaveLength(0)
@@ -904,6 +938,34 @@ describe('board insert operations (T4)', () => {
     expect(node.attributes('draggable')).toBeUndefined()
     expect(handlers.get('[data-testid="board-insert-before"]').attributes('data-before')).toBe('n2b4')
     expect(handlers.get('[data-testid="board-node-quote"]').attributes('title')).toBe('引用到聊天')
+    // Feedback 201: handler is the first column; (+) and link stack in the
+    // second column (plus on top, link below), vertically centered in the row.
+    const style = boardViewStyle()
+    const groupRule = cssRule(style, /\.docs-board-tool-group--left\s*\{([^}]*)\}/)
+    expect(groupRule).toMatch(/display:\s*grid/)
+    expect(groupRule).toMatch(/grid-template-columns:\s*24px 24px/)
+    expect(groupRule).toMatch(/grid-template-rows:\s*24px 24px/)
+    expect(groupRule).toMatch(/align-content:\s*center/)
+    expect(groupRule).toMatch(/width:\s*var\(--board-tools-gutter\)/)
+    expect(cssRule(style, /\.docs-board-tool-group\s*\{([^}]*)\}/)).toMatch(/pointer-events:\s*auto/)
+    const handlerRule = cssRule(
+      style,
+      /\[data-testid='board-node-handler'\]\s*\{([^}]*)\}/,
+    )
+    expect(handlerRule).toMatch(/grid-column:\s*1/)
+    expect(handlerRule).toMatch(/grid-row:\s*1 \/ span 2/)
+    const plusRule = cssRule(
+      style,
+      /\[data-testid='board-insert-before'\]\s*\{([^}]*)\}/,
+    )
+    expect(plusRule).toMatch(/grid-column:\s*2/)
+    expect(plusRule).toMatch(/grid-row:\s*1/)
+    const quoteRule = cssRule(
+      style,
+      /\[data-testid='board-node-quote'\]\s*\{([^}]*)\}/,
+    )
+    expect(quoteRule).toMatch(/grid-column:\s*2/)
+    expect(quoteRule).toMatch(/grid-row:\s*2/)
     for (const testId of [
       'board-node-move-up',
       'board-node-move-down',
@@ -952,9 +1014,14 @@ describe('board insert operations (T4)', () => {
     expect(nodeOrder(wrapper)[1]).not.toBe('n2b4')
     expect(nodeOrder(wrapper)[2]).toBe('n2b4')
 
-    // Every editable block reserves at least the row height; the bottom empty line always exists.
+    // Every editable block keeps its anchor/data hooks and has no forced min-height.
     for (const id of ['n1a0', 'n2b4', 'n3c8', 'n4d5']) {
-      expect((wrapper.get(`#${id}`).element as HTMLElement).style.minHeight).toBe('56px')
+      const element = wrapper.get(`#${id}`).element as HTMLElement
+      expect(element.style.minHeight).toBe('')
+      expect(element.id).toBe(id)
+      expect(element.getAttribute('data-testid')).toBe('board-node')
+      expect(element.getAttribute('data-node-id')).toBe(id)
+      expect(element.getAttribute('tabindex')).toBe('-1')
     }
     expect(wrapper.find('[data-testid="board-append-input"]').exists()).toBe(true)
   })
@@ -1412,5 +1479,187 @@ describe('board editing + SSE collaboration (T4)', () => {
     await flushPromises()
     expect(wrapper.find('#n1a0 [data-testid="board-node-editor"]').exists()).toBe(false)
     expect(wrapper.get('#n1a0').text()).toContain('保存的新内容')
+  })
+})
+
+describe('board polish: toolbar hover, TOC, edit parity, compact rows, width and mermaid (feedback 200-206)', () => {
+  it('keeps the toolbar open while the pointer moves from a block into the toolbar and hides only after leaving both (feedback 206)', async () => {
+    const { wrapper } = await openBoard()
+    const node = wrapper.get('#n2b4')
+    await node.trigger('mouseenter')
+    await nextTick()
+    const visible = () => wrapper.find('[data-testid="board-node-tools"]').exists()
+    const layout = wrapper.get('.docs-board-layout')
+    const handler = wrapper.get('[data-testid="board-node-handler"]')
+
+    // Moving straight into the toolbar (relatedTarget inside tools) keeps it open.
+    await node.trigger('mouseleave', { relatedTarget: handler.element })
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+    expect(visible()).toBe(true)
+    expect(wrapper.get('[data-testid="board-node-tools"]').attributes('data-node-id')).toBe('n2b4')
+
+    // Crossing the gutter gap reports the layout as relatedTarget: hiding is
+    // delayed, and entering the toolbar cancels it before the pointer arrives.
+    await node.trigger('mouseleave', { relatedTarget: layout.element })
+    await vi.advanceTimersByTimeAsync(40)
+    await nextTick()
+    expect(visible()).toBe(true)
+    await wrapper.get('[data-testid="board-node-tools"]').trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+    expect(visible()).toBe(true)
+
+    // Leaving the toolbar into the block keeps it; leaving both hides it after the delay.
+    await wrapper.get('[data-testid="board-node-tools"]').trigger('mouseleave', { relatedTarget: node.element })
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+    expect(visible()).toBe(true)
+    await wrapper.get('[data-testid="board-node-tools"]').trigger('mouseleave', { relatedTarget: layout.element })
+    await vi.advanceTimersByTimeAsync(40)
+    await nextTick()
+    expect(visible()).toBe(true)
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+    expect(visible()).toBe(false)
+
+    // The toolbar buttons stay clickable after the hover path reached them.
+    await node.trigger('mouseenter')
+    await nextTick()
+    await wrapper.get('[data-testid="board-insert-before"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.find('[data-testid="board-insert-form"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="board-insert-cancel"]').trigger('click')
+    await nextTick()
+
+    // Keyboard focus still reveals the toolbar.
+    await wrapper.get('#n4d5').trigger('focusin')
+    await nextTick()
+    expect(visible()).toBe(true)
+    expect(wrapper.get('[data-testid="board-node-tools"]').attributes('data-node-id')).toBe('n4d5')
+  })
+
+  it('keeps read and edit layout identical and focuses the editor without scroll-into-view (feedback 202)', async () => {
+    const { wrapper } = await openBoard()
+    const style = boardViewStyle()
+    const editingRule = cssRule(style, /\.docs-board-node\.is-editing\s*\{([^}]*)\}/)
+    for (const prop of [/padding/, /margin/, /border/, /min-height/, /font-size/, /line-height/, /\bheight\s*:/]) {
+      expect(editingRule).not.toMatch(prop)
+    }
+    expect(editingRule).toMatch(/background:/)
+    const inlineEditRule = cssRule(style, /\.docs-board-inline-edit\s*\{([^}]*)\}/)
+    expect(inlineEditRule).not.toMatch(/padding|margin|border|min-height/)
+    const richEditorRule = cssRule(
+      style,
+      /\.docs-board-rich-editor :deep\(\.docs-board-prosemirror\)\s*\{([^}]*)\}/,
+    )
+    expect(richEditorRule).not.toMatch(/padding|margin|border/)
+    expect(richEditorRule).not.toMatch(/min-height:\s*[1-9]/)
+    // The WYSIWYG editor shares the read render's exact typography.
+    expect(style).toMatch(
+      /\.board-markdown :deep\(h1\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror h1\)\s*\{[^}]*font-size:\s*28px[^}]*line-height:\s*1\.55/s,
+    )
+    expect(style).toMatch(
+      /\.board-markdown :deep\(h2\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror h2\)\s*\{[^}]*font-size:\s*21px[^}]*line-height:\s*1\.55/s,
+    )
+    expect(style).toMatch(
+      /\.board-markdown :deep\(p\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror p\)\s*\{[^}]*font-size:\s*14px[^}]*line-height:\s*1\.55/s,
+    )
+
+    // Entering edit only toggles the state class; the block keeps no inline box styles.
+    const before = wrapper.get('#n1a0').element as HTMLElement
+    expect(before.style.minHeight).toBe('')
+    expect(before.style.height).toBe('')
+    await startEdit(wrapper, 'n1a0')
+    const editing = wrapper.get('#n1a0').element as HTMLElement
+    expect(editing.classList.contains('is-editing')).toBe(true)
+    expect(editing.style.minHeight).toBe('')
+    expect(editing.style.height).toBe('')
+    expect(editing.style.padding).toBe('')
+    expect(editing.style.border).toBe('')
+
+    // Autofocus places the caret at the block end without a scrollIntoView transaction.
+    const editor = tiptap(wrapper, 'n1a0')
+    expect(editor.state.selection.from).toBeGreaterThan(1)
+    // No trailing empty paragraph is injected into the edit view (layout parity).
+    const lastChild = editor.state.doc.lastChild
+    expect(lastChild && lastChild.type.name === 'paragraph' && lastChild.content.size === 0).toBe(false)
+    const scrolled: boolean[] = []
+    editor.on('transaction', ({ transaction }) => scrolled.push(transaction.scrolledIntoView))
+    richEditor(wrapper, 'n1a0').vm.focusEnd()
+    expect(scrolled).not.toContain(true)
+    expect(editor.state.selection.from).toBeGreaterThan(1)
+  })
+
+  it('drops the 56px row min-height and uses compact vertical padding (feedback 203)', async () => {
+    const style = boardViewStyle()
+    const nodeRule = cssRule(style, /\.docs-board-node\s*\{([^}]*)\}/)
+    expect(nodeRule).not.toMatch(/min-height/)
+    expect(nodeRule).toMatch(/padding:\s*var\(--space-0-5\) 0/)
+    expect(style).not.toMatch(/--board-tools-size/)
+    const { wrapper } = await openBoard()
+    for (const node of wrapper.findAll('[data-testid="board-node"]')) {
+      const element = node.element as HTMLElement
+      expect(element.style.minHeight).toBe('')
+      expect(element.getAttribute('data-testid')).toBe('board-node')
+      expect(element.getAttribute('data-node-id')).toBeTruthy()
+      expect(element.id).toBe(element.getAttribute('data-node-id'))
+    }
+  })
+
+  it('scales mermaid SVGs to the full content width (feedback 204)', () => {
+    const style = boardViewStyle()
+    const svgRule = cssRule(
+      style,
+      /\.docs-board-node \.board-mermaid :deep\(\.md-mermaid-diagram svg\)\s*\{([^}]*)\}/,
+    )
+    expect(svgRule).toMatch(/width:\s*100%\s*!important/)
+    expect(svgRule).toMatch(/max-width:\s*none\s*!important/)
+    expect(svgRule).toMatch(/height:\s*auto/)
+  })
+
+  it('lets the board content grow full width without reserving a TOC column (feedback 205)', () => {
+    const style = boardViewStyle()
+    expect(style).not.toMatch(/docs-board-layout--with-toc\s+\.docs-board-main/)
+    expect(style).not.toMatch(/padding-right:\s*calc\(var\(--board-toc-width\)/)
+    const mainRule = cssRule(style, /\.docs-board-main\s*\{([^}]*)\}/)
+    expect(mainRule).toMatch(/padding-right:\s*var\(--space-5\)/)
+  })
+
+  it('styles the TOC as a card with a round ghost toggle and a collapsed 目录 pill (feedback 200)', async () => {
+    const style = boardViewStyle()
+    const tocRule = cssRule(style, /\.board-toc\s*\{([^}]*)\}/)
+    expect(tocRule).toMatch(/border-radius:\s*12px/)
+    expect(tocRule).toMatch(/padding:\s*8px 8px 10px/)
+    expect(tocRule).toMatch(/box-shadow:/)
+    const toggleRule = cssRule(style, /\.board-toc-toggle\s*\{([^}]*)\}/)
+    expect(toggleRule).toMatch(/width:\s*36px/)
+    expect(toggleRule).toMatch(/height:\s*36px/)
+    expect(toggleRule).toMatch(/border-radius:\s*999px/)
+    expect(toggleRule).toMatch(/border:\s*1px solid transparent/)
+    expect(toggleRule).toMatch(/background:\s*transparent/)
+    expect(style).toMatch(/\.board-toc-toggle:hover\s*\{[^}]*background:\s*var\(--sheet-2\)/s)
+    expect(style).toMatch(/\.board-toc-toggle:focus-visible\s*\{[^}]*outline:/s)
+    const collapsedToggle = cssRule(
+      style,
+      /\.board-toc\.is-collapsed \.board-toc-toggle\s*\{([^}]*)\}/,
+    )
+    expect(collapsedToggle).toMatch(/width:\s*auto/)
+    expect(collapsedToggle).toMatch(/border-color:\s*var\(--hair\)/)
+    const headerRule = cssRule(style, /\.board-toc-head\s*\{([^}]*)\}/)
+    expect(headerRule).toMatch(/border-bottom:\s*1px solid var\(--hair\)/)
+    const currentRule = cssRule(style, /\.board-toc-item\.is-current\s*\{([^}]*)\}/)
+    expect(currentRule).not.toMatch(/border-left/)
+    expect(currentRule).toMatch(/background:/)
+
+    const { wrapper } = await openBoard(boardHub(singleLineBoard()))
+    expect(wrapper.get('[data-testid="board-toc-title"]').text()).toBe('目录')
+    const toggle = wrapper.get('[data-testid="board-toc-toggle"]')
+    expect(toggle.text().trim()).toBe('')
+    await toggle.trigger('click')
+    expect(toggle.text().trim()).toBe('目录')
+    expect(toggle.find('svg').exists()).toBe(true)
+    expect(toggle.attributes('title')).toBe('展开目录')
   })
 })

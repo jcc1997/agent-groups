@@ -198,7 +198,25 @@ const toolsRef = ref<HTMLElement | null>(null)
 const activeToolId = ref('')
 const toolsStyle = ref<Record<string, string>>({})
 const TOOL_GUTTER = 84
-const NODE_MIN_HEIGHT = '56px'
+/* The pointer briefly leaves the block while crossing the gutter gap towards
+   the toolbar (feedback 206); delay the hide so entering the toolbar cancels it. */
+const TOOLS_HIDE_DELAY = 160
+let toolsHideTimer: ReturnType<typeof setTimeout> | null = null
+
+function cancelToolsHide(): void {
+  if (toolsHideTimer) {
+    clearTimeout(toolsHideTimer)
+    toolsHideTimer = null
+  }
+}
+
+function scheduleToolsHide(id: string): void {
+  cancelToolsHide()
+  toolsHideTimer = setTimeout(() => {
+    toolsHideTimer = null
+    if (activeToolId.value === id && !draggingId.value) activeToolId.value = ''
+  }, TOOLS_HIDE_DELAY)
+}
 
 const toolNode = computed(() => {
   if (!editable.value) return null
@@ -224,7 +242,7 @@ function updateToolsPosition(): void {
   const element = nodeElement(id)
   if (!element) return
   const width = element.offsetWidth || toolsRef.value?.offsetWidth || 0
-  const height = element.offsetHeight || parseInt(NODE_MIN_HEIGHT, 10)
+  const height = element.offsetHeight
   const top = Math.max(0, element.offsetTop)
   // Sit in the left gutter: the row starts after `TOOL_GUTTER`, so the three
   // buttons stay inside the board container instead of overflowing left.
@@ -240,6 +258,7 @@ function updateToolsPosition(): void {
 
 function showTools(id: string): void {
   if (!editable.value) return
+  cancelToolsHide()
   if (editingId.value === id || editingId.value || pendingAfterId.value) {
     activeToolId.value = ''
     return
@@ -251,8 +270,23 @@ function showTools(id: string): void {
 function hideTools(id: string, event?: MouseEvent | FocusEvent): void {
   if (activeToolId.value !== id || draggingId.value) return
   const related = (event?.relatedTarget as Node | null) ?? null
+  // Moving into the toolbar (or its gutter bridge) keeps the toolbar open.
   if (related && toolsRef.value?.contains(related)) return
+  // Pointer movement may cross the gap between the block and the toolbar:
+  // give it a moment to reach the toolbar before hiding (feedback 206).
+  if (event instanceof MouseEvent && related) {
+    scheduleToolsHide(id)
+    return
+  }
+  cancelToolsHide()
   activeToolId.value = ''
+}
+
+function onToolsEnter(): void {
+  cancelToolsHide()
+  if (activeToolId.value) return
+  const id = toolsRef.value?.dataset.nodeId ?? ''
+  if (id) showTools(id)
 }
 
 function onToolsLeave(event: MouseEvent | FocusEvent): void {
@@ -260,7 +294,13 @@ function onToolsLeave(event: MouseEvent | FocusEvent): void {
   const id = activeToolId.value
   if (!id) return
   const related = (event.relatedTarget as Node | null) ?? null
+  if (related && toolsRef.value?.contains(related)) return
   if (related && nodeElement(id)?.contains(related)) return
+  if (event instanceof MouseEvent && related) {
+    scheduleToolsHide(id)
+    return
+  }
+  cancelToolsHide()
   activeToolId.value = ''
 }
 
@@ -497,6 +537,7 @@ function beginEdit(
 ): void {
   clearAutoSave()
   editFocus.value = focus
+  cancelToolsHide()
   activeToolId.value = ''
   closeContextMenu()
   actionError.value = ''
@@ -1884,6 +1925,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('mousedown', onDocumentPointerDown, true)
   document.removeEventListener('keydown', onDocumentKeydown, true)
   clearAutoSave()
+  cancelToolsHide()
   selectedQuote.value = null
   activeToolId.value = ''
   contextMenu.value = null
@@ -1959,6 +2001,7 @@ onBeforeUnmount(() => {
         data-testid="board-node-tools"
         role="toolbar"
         :aria-label="`节点 ${toolNode.id} 工具条`"
+        @mouseenter="onToolsEnter"
         @mouseleave="onToolsLeave"
         @focusout="onToolsLeave"
       >
@@ -2044,7 +2087,6 @@ onBeforeUnmount(() => {
                 dropTarget?.id === entry.node.id ? dropTarget.position : undefined
               "
               :tabindex="-1"
-              :style="editable ? { minHeight: NODE_MIN_HEIGHT } : undefined"
               @mouseenter="showTools(entry.node.id)"
               @mouseleave="hideTools(entry.node.id, $event)"
               @focusin="showTools(entry.node.id)"
@@ -2301,18 +2343,22 @@ onBeforeUnmount(() => {
         data-testid="board-toc"
         aria-label="白板目录"
       >
-        <button
-          type="button"
-          class="board-toc-toggle"
-          data-testid="board-toc-toggle"
-          :aria-label="tocOpen ? '收起目录' : '展开目录'"
-          :aria-expanded="tocOpen"
-          aria-controls="board-toc-nav"
-          :title="tocOpen ? '收起目录' : '展开目录'"
-          @click="tocOpen = !tocOpen"
-        >
-          <Icon :name="tocOpen ? 'chevron-left' : 'chevron-right'" :size="16" />
-        </button>
+        <div class="board-toc-head" :class="{ 'board-toc-head--collapsed': !tocOpen }">
+          <span v-if="tocOpen" class="board-toc-title" data-testid="board-toc-title">目录</span>
+          <button
+            type="button"
+            class="board-toc-toggle"
+            data-testid="board-toc-toggle"
+            :aria-label="tocOpen ? '收起目录' : '展开目录'"
+            :aria-expanded="tocOpen"
+            aria-controls="board-toc-nav"
+            :title="tocOpen ? '收起目录' : '展开目录'"
+            @click="tocOpen = !tocOpen"
+          >
+            <span v-if="!tocOpen" class="board-toc-toggle-label">目录</span>
+            <Icon :name="tocOpen ? 'chevron-left' : 'chevron-right'" :size="16" />
+          </button>
+        </div>
         <nav v-show="tocOpen" id="board-toc-nav" class="board-toc-nav">
           <button
             v-for="item in toc"
@@ -2320,7 +2366,7 @@ onBeforeUnmount(() => {
             type="button"
             class="board-toc-item"
             :class="{ 'is-current': flashNodeId === item.nodeId }"
-            :style="{ paddingLeft: `calc(var(--space-1) + ${(item.level - 1) * 10}px)` }"
+            :style="{ paddingLeft: `calc(var(--space-2) + ${(item.level - 1) * 10}px)` }"
             data-testid="board-toc-item"
             :data-node-id="item.nodeId"
             :data-toc-level="item.level"
@@ -2421,21 +2467,20 @@ onBeforeUnmount(() => {
   align-items: start;
   min-width: 0;
   padding-left: var(--board-tools-gutter);
-  --board-tools-size: 56px;
   --board-tools-gutter: 84px;
   --board-toc-width: 184px;
 }
-.docs-board-layout--with-toc .docs-board-main {
-  padding-right: calc(var(--board-toc-width) + 36px);
-}
+/* The TOC floats over the right side; it never reserves a column, so the
+   board content grows into the available width (feedback 205). */
 .docs-board-main {
   grid-column: 1;
   grid-row: 1;
   display: grid;
   gap: var(--space-2);
   min-width: 0;
+  padding-right: var(--space-5);
 }
-/* Fixed floating outline on the right (feedback 189/190). */
+/* Fixed floating outline on the right (feedback 189/190/200). */
 .board-toc {
   position: fixed;
   top: 132px;
@@ -2445,12 +2490,12 @@ onBeforeUnmount(() => {
   max-height: calc(100vh - 156px);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px;
+  gap: 2px;
+  padding: 8px 8px 10px;
   border: 1px solid var(--hair);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--sheet);
-  box-shadow: 0 10px 28px -18px rgba(20, 18, 14, 0.35);
+  box-shadow: 0 14px 34px -20px rgba(20, 18, 14, 0.42), 0 1px 2px rgba(20, 18, 14, 0.04);
   overflow: hidden;
 }
 .board-toc.is-collapsed {
@@ -2461,16 +2506,34 @@ onBeforeUnmount(() => {
   box-shadow: none;
   overflow: visible;
 }
-/* Every block is one row; blocks sit after the toolbar gutter (feedback 180). */
+.board-toc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding: 2px 0 6px var(--space-2);
+  border-bottom: 1px solid var(--hair);
+}
+.board-toc-head--collapsed {
+  padding: 0;
+  border-bottom: 0;
+}
+.board-toc-title {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+/* Every block is one compact row; blocks sit after the toolbar gutter
+   (feedback 180/203). No min-height and no box change while editing (202). */
 .docs-board-node {
   position: relative;
   display: flex;
   align-items: center;
   min-width: 0;
-  min-height: var(--board-tools-size);
   user-select: text;
   scroll-margin-top: 84px;
-  padding: var(--space-1) 0;
+  padding: var(--space-0-5) 0;
   margin: 0;
   border: 0;
   border-radius: 6px;
@@ -2484,6 +2547,10 @@ onBeforeUnmount(() => {
 }
 .docs-board-node > .board-markdown {
   flex: 1 1 auto;
+}
+.docs-board-node > .board-mermaid {
+  flex: 1 1 auto;
+  width: 100%;
 }
 .docs-board-node > .docs-board-inline-edit {
   flex: 1 1 auto;
@@ -2507,13 +2574,13 @@ onBeforeUnmount(() => {
 .docs-board-node:focus {
   outline: none;
 }
-/* One horizontal left toolbar: handler, insert-above (+), link/quote. The row
-   content starts after the gutter, so the buttons never overflow the board. */
+/* Left toolbar: a handler column plus a stacked column with insert-above (+)
+   on top and quote/link below (feedback 201). The group fills the gutter so
+   the pointer stays inside the hover chain when moving from the block to the
+   buttons; the block layout itself is not affected (feedback 206). */
 .docs-board-node-tools {
   position: absolute;
   z-index: 8;
-  display: flex;
-  align-items: center;
   user-select: none;
   pointer-events: none;
 }
@@ -2522,6 +2589,34 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 2px;
   pointer-events: auto;
+}
+.docs-board-tool-group--left {
+  position: absolute;
+  inset: 0 auto 0 0;
+  box-sizing: border-box;
+  width: var(--board-tools-gutter);
+  display: grid;
+  grid-template-columns: 24px 24px;
+  grid-template-rows: 24px 24px;
+  column-gap: 2px;
+  row-gap: 2px;
+  align-content: center;
+  justify-content: end;
+  align-items: center;
+  justify-items: center;
+  padding-right: var(--space-2);
+}
+.docs-board-tool-group--left [data-testid='board-node-handler'] {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+.docs-board-tool-group--left [data-testid='board-insert-before'] {
+  grid-column: 2;
+  grid-row: 1;
+}
+.docs-board-tool-group--left [data-testid='board-node-quote'] {
+  grid-column: 2;
+  grid-row: 2;
 }
 .docs-board-tool-btn {
   appearance: none;
@@ -3024,20 +3119,26 @@ onBeforeUnmount(() => {
   color: var(--red);
   background: color-mix(in srgb, var(--red) 10%, transparent);
 }
+/* Round ghost icon button, matching the project header controls. */
 .board-toc-toggle {
   appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: var(--space-1);
   flex: 0 0 auto;
   width: 36px;
   height: 36px;
   padding: 0;
-  border: 1px solid var(--hair);
-  border-radius: 8px;
-  background: var(--sheet);
-  color: var(--ink-2);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1;
   cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 .board-toc-toggle:hover {
   background: var(--sheet-2);
@@ -3047,14 +3148,27 @@ onBeforeUnmount(() => {
   outline: 2px solid var(--copper);
   outline-offset: 1px;
 }
+/* Collapsed: a clear pill with "目录" + chevron instead of a lone square. */
 .board-toc.is-collapsed .board-toc-toggle {
-  box-shadow: 0 4px 14px rgba(20, 18, 14, 0.16);
+  width: auto;
+  height: 36px;
+  padding: 0 12px 0 14px;
+  border-color: var(--hair);
+  background: var(--sheet);
+  color: var(--ink-2);
+  box-shadow: 0 8px 22px -14px rgba(20, 18, 14, 0.45), 0 1px 2px rgba(20, 18, 14, 0.04);
+}
+.board-toc.is-collapsed .board-toc-toggle:hover {
+  border-color: var(--hair-strong);
+  background: var(--sheet-2);
+  color: var(--ink);
 }
 .board-toc-nav {
   display: grid;
-  gap: 2px;
+  gap: 1px;
   min-height: 0;
   overflow-y: auto;
+  padding-top: 6px;
 }
 .board-toc-item {
   appearance: none;
@@ -3065,7 +3179,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.45;
   text-align: left;
-  padding: 5px 8px;
+  padding: 6px 8px;
   border-radius: 6px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3077,7 +3191,7 @@ onBeforeUnmount(() => {
   color: var(--ink);
 }
 .board-toc-item.is-current {
-  background: color-mix(in srgb, var(--copper) 14%, transparent);
+  background: color-mix(in srgb, var(--copper) 12%, var(--sheet));
   color: var(--copper-ink);
   font-weight: 500;
 }
@@ -3201,10 +3315,17 @@ onBeforeUnmount(() => {
   color: var(--red);
   white-space: normal;
 }
+/* Mermaid diagrams scale to the full content width (feedback 204). */
+.docs-board-node .board-mermaid :deep(.md-mermaid-diagram) {
+  margin: 0;
+}
+.docs-board-node .board-mermaid :deep(.md-mermaid-diagram svg) {
+  display: block;
+  width: 100% !important;
+  max-width: none !important;
+  height: auto;
+}
 @media (max-width: 1000px) {
-  .docs-board-layout--with-toc .docs-board-main {
-    padding-right: 0;
-  }
   .board-toc {
     position: static;
     width: auto;
