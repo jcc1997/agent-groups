@@ -136,14 +136,25 @@
   position: absolute;
   top: 2px;
   right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 18px;
   height: 18px;
+  padding: 0;
   border: 0;
   border-radius: 50%;
   background: rgba(27, 26, 23, .68);
-  color: var(--sheet);
-  font-size: 12px;
+  color: #fffdf9;
+  font-size: 0;
   line-height: 1;
+  cursor: pointer;
+}
+.composer-attachment button svg { display: block; width: 10px; height: 10px; }
+.composer-attachment button:hover { background: rgba(27, 26, 23, .9); }
+.composer-attachment button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--sheet), 0 0 0 3px var(--ink-2);
 }
 .composer-attachment.has-error { border-color: var(--red); }
 .composer-attachment-name {

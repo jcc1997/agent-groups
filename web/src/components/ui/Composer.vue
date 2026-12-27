@@ -891,7 +891,7 @@ watch(
             aria-label="移除图片"
             data-testid="composer-attachment-remove"
             @click="removeAttachment(index)"
-          >×</button>
+          ><svg viewBox="0 0 12 12" width="10" height="10" fill="none" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg></button>
           <span
             v-if="attachment.error"
             class="composer-attachment-error"

@@ -127,9 +127,7 @@ function toggleCosChat(): void {
         :class="{ 'is-bad': status.state !== 'ok' }"
         @click.stop="toggleCosChat"
       >
-        <span class="cos-status-text" data-testid="cos-status-text">
-          <span class="cos-status-tag cos-status-shortcut" data-testid="cos-shortcut-tag">{{ shortcutLabel }}</span>{{ ' ' }}<span class="cos-status-name">CoS</span>{{ ' ' }}<span class="cos-status-tag cos-status-site" data-testid="cos-site-tag">site: {{ siteLabel }}</span>{{ ' ' }}<span class="cos-status-phase" data-testid="cos-phase">: {{ phaseText }}</span>
-        </span>
+        <span class="cos-status-text" data-testid="cos-status-text"><span class="cos-status-tag cos-status-shortcut" data-testid="cos-shortcut-tag">{{ shortcutLabel }}</span>{{ ' ' }}<span class="cos-status-name">CoS</span>{{ ' ' }}<span class="cos-status-tag cos-status-site" data-testid="cos-site-tag">site: {{ siteLabel }}</span>{{ ' ' }}<span class="cos-status-sep" aria-hidden="true">·</span>{{ ' ' }}<span class="cos-status-phase" data-testid="cos-phase"><span class="cos-status-dot" aria-hidden="true"></span>{{ phaseText }}</span></span>
         <span
           v-if="chat.unreadCount > 0"
           class="cos-status-unread"
@@ -158,9 +156,10 @@ function toggleCosChat(): void {
 .topbar-tools .icon-btn {
   flex: 0 0 auto;
 }
-/* Feedback 164/192: the CoS status is readable text centered at the top of the
-   bar (no avatar), with the shortcut and current site as tag/chips; brand
-   stays left and connection/theme stay right. */
+/* Feedback 164/192/197: one refined pill centered at the top of the bar.
+   Keycap shortcut, medium-weight CoS name, muted site chip, dot separator,
+   then a colored status dot + phase. Brand stays left and connection/theme
+   stay right, so the pill is constrained to never overlap them. */
 .app-topbar {
   position: relative;
 }
@@ -174,10 +173,10 @@ function toggleCosChat(): void {
   justify-content: center;
   max-width: calc(100% - 380px);
   height: 32px;
-  padding: 0 var(--space-2);
-  border: 1px solid transparent;
+  padding: 0 var(--space-2) 0 var(--space-1-75);
+  border: 1px solid var(--hair);
   border-radius: 999px;
-  background: none;
+  background: var(--sheet);
   color: var(--ink);
   font-family: var(--sans);
   font-size: 13px;
@@ -185,11 +184,16 @@ function toggleCosChat(): void {
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease;
 }
 .cos-status:hover {
-  border-color: var(--hair);
+  border-color: var(--hair-strong);
   background: var(--sheet-2);
   color: var(--ink);
+}
+.cos-status:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
 }
 .cos-status-inner {
   display: inline-flex;
@@ -198,46 +202,100 @@ function toggleCosChat(): void {
   min-width: 0;
 }
 .cos-status-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1;
   white-space: nowrap;
 }
-/* 192: keyboard shortcut and site label are small key/chip tags. */
+/* Keycap / site chip base. */
 .cos-status-tag {
   display: inline-flex;
   align-items: center;
-  height: 22px;
+  justify-content: center;
+  flex: 0 0 auto;
+  height: 20px;
   padding: 0 var(--space-1-75);
   border: 1px solid var(--hair-strong);
-  border-radius: 6px;
+  border-radius: 5px;
   background: var(--sheet-2);
-  color: var(--ink-2);
+  color: var(--muted);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 10.5px;
   font-weight: 500;
   line-height: 1;
-  vertical-align: middle;
   white-space: nowrap;
 }
 .cos-status-shortcut {
   font-family: var(--mono);
   letter-spacing: .02em;
+  box-shadow: inset 0 -1px 0 var(--hair-strong);
+}
+.cos-status-name {
+  flex: 0 0 auto;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .01em;
 }
 .cos-status-site {
   display: inline-block;
-  max-width: 220px;
-  line-height: 20px;
+  max-width: 200px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--sheet-2);
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: middle;
 }
-.cos-status-phase { font-weight: 600; color: var(--ink); }
+.cos-status-sep {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+}
+.cos-status-phase {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-25);
+  flex: 0 0 auto;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+.cos-status-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+}
 .cos-status.is-thinking .cos-status-phase,
 .cos-status.is-working .cos-status-phase { color: var(--copper-ink); }
-.cos-status.has-unread .cos-status-text { color: var(--ink); }
-.cos-status.is-bad { color: var(--red); }
+.cos-status.is-thinking .cos-status-dot,
+.cos-status.is-working .cos-status-dot {
+  background: var(--copper);
+  animation: cos-status-pulse 1.4s ease-in-out infinite;
+}
+@keyframes cos-status-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cos-status-dot { animation: none !important; }
+}
+.cos-status.is-bad { border-color: var(--red); }
 .cos-status.is-bad .cos-status-phase { color: var(--red); }
+.cos-status.is-bad .cos-status-dot { background: var(--red); }
 .cos-status-unread {
   display: inline-flex;
   align-items: center;
