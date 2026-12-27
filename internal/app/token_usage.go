@@ -49,36 +49,94 @@ func tokenUsageInt(v any) (int64, bool) {
 
 // tokenUsageFromMap decodes a runtime usage object (OpenCode tokens shape:
 // input/output/reasoning + nested cache.read/cache.write, with top-level
-// cacheRead/cacheWrite accepted as well). ok is false when no recognized
-// counter is present.
+// cacheRead/cacheWrite accepted when the nested value is absent). Negative
+// counters are clamped to 0. ok is false when no recognized counter is present.
 func tokenUsageFromMap(m map[string]any) (shared.TokenUsage, bool) {
 	if len(m) == 0 {
 		return shared.TokenUsage{}, false
 	}
 	var out shared.TokenUsage
 	found := false
-	take := func(dst *int64, v any) {
+	take := func(dst *int64, v any) bool {
 		if n, ok := tokenUsageInt(v); ok {
 			*dst = n
 			found = true
+			return true
 		}
+		return false
 	}
 	take(&out.Input, m["input"])
 	take(&out.Output, m["output"])
 	take(&out.Reasoning, m["reasoning"])
+	readParsed, writeParsed := false, false
 	if cache, ok := m["cache"].(map[string]any); ok {
-		take(&out.CacheRead, cache["read"])
-		take(&out.CacheWrite, cache["write"])
+		readParsed = take(&out.CacheRead, cache["read"])
+		writeParsed = take(&out.CacheWrite, cache["write"])
 	}
-	if !found || out.CacheRead == 0 {
-		take(&out.CacheRead, m["cacheRead"])
-		take(&out.CacheRead, m["cache_read"])
+	takeFallback := func(dst *int64, parsed bool, keys ...string) {
+		if parsed {
+			return
+		}
+		for _, key := range keys {
+			if n, ok := tokenUsageInt(m[key]); ok {
+				*dst = n
+				found = true
+				return
+			}
+		}
 	}
-	if !found || out.CacheWrite == 0 {
-		take(&out.CacheWrite, m["cacheWrite"])
-		take(&out.CacheWrite, m["cache_write"])
+	takeFallback(&out.CacheRead, readParsed, "cacheRead", "cache_read", "cache.read")
+	takeFallback(&out.CacheWrite, writeParsed, "cacheWrite", "cache_write", "cache.write")
+	clamp := func(v int64) int64 {
+		if v < 0 {
+			return 0
+		}
+		return v
 	}
+	out.Input = clamp(out.Input)
+	out.Output = clamp(out.Output)
+	out.Reasoning = clamp(out.Reasoning)
+	out.CacheRead = clamp(out.CacheRead)
+	out.CacheWrite = clamp(out.CacheWrite)
 	return out, found
+}
+
+// clampUsageCounters returns a copy of a runtime usage object with negative
+// recognized token counters clamped to 0 (used for turn records and DB
+// accumulation).
+func clampUsageCounters(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	clampedKey := func(k string) bool {
+		switch k {
+		case "input", "output", "reasoning", "cacheRead", "cache_read", "cacheWrite", "cache_write", "cache.read", "cache.write":
+			return true
+		}
+		return false
+	}
+	for k, v := range m {
+		if k == "cache" {
+			if cache, ok := v.(map[string]any); ok {
+				cc := make(map[string]any, len(cache))
+				for ck, cv := range cache {
+					if n, ok := tokenUsageInt(cv); ok && n < 0 && (ck == "read" || ck == "write") {
+						cc[ck] = int64(0)
+						continue
+					}
+					cc[ck] = cv
+				}
+				out[k] = cc
+				continue
+			}
+		}
+		if clampedKey(k) {
+			if n, ok := tokenUsageInt(v); ok && n < 0 {
+				out[k] = int64(0)
+				continue
+			}
+		}
+		out[k] = v
+	}
+	return out
 }
 
 func toolTokenUsage(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {

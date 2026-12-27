@@ -284,6 +284,60 @@ func TestUsageAbsentNoTurnEndUsage(t *testing.T) {
 	}
 }
 
+// TestUsageDeltaResumesFromPersistedBaseline proves a resumed session after
+// adapter restart reports only the new per-turn delta: turn 1 emits cumulative
+// 12, then after restart turn 2 emits cumulative 24 and turn.end reports 12
+// (not 24).
+func TestUsageDeltaResumesFromPersistedBaseline(t *testing.T) {
+	agentDir := t.TempDir()
+	h1 := startAdapter(t, agentDir, nil)
+	ready1 := waitReady(t, h1, "", false)
+	sid := ready1.SessionID
+
+	h1.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r1", Text: "first", Mode: "followup"})
+	if res := h1.WaitResult(t, "r1", 10*time.Second); !res.OKValue() {
+		t.Fatalf("r1 send_result = %+v", res)
+	}
+	waitData(t, h1, 10*time.Second, "usage", func(d map[string]any) bool { return d["tokens"] != nil })
+	assertTurnUsage(t, "turn1", waitTurnEnd(t, h1, "r1", "end_turn")["usage"], 12, 6, 0, 0, 0)
+	h1.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := h1.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter1 exit: %v", err)
+	}
+
+	statePath := filepath.Join(agentDir, "opencode", "usage.json")
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("read persisted usage baseline: %v", err)
+	}
+	var persisted map[string]any
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatalf("decode persisted usage baseline: %v", err)
+	}
+	if persisted["sessionId"] != sid || num(persisted["input"]) != 12 || num(persisted["output"]) != 6 {
+		t.Fatalf("persisted usage baseline = %#v, want session %s input 12 output 6", persisted, sid)
+	}
+	if info, err := os.Stat(statePath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("usage baseline file mode = %v err=%v, want 0600", info, err)
+	}
+
+	h2 := startAdapter(t, agentDir, func(cfg *opencode.Config) { cfg.SessionID = sid })
+	waitReady(t, h2, sid, true)
+	h2.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r2", Text: "second", Mode: "followup"})
+	if res := h2.WaitResult(t, "r2", 10*time.Second); !res.OKValue() {
+		t.Fatalf("r2 send_result = %+v", res)
+	}
+	raw2 := waitData(t, h2, 10*time.Second, "usage", func(d map[string]any) bool { return d["tokens"] != nil })
+	if tokens, ok := raw2["tokens"].(map[string]any); !ok || num(tokens["input"]) != 24 {
+		t.Fatalf("turn2 raw usage event = %#v, want cumulative input 24", raw2)
+	}
+	assertTurnUsage(t, "turn2 resumed", waitTurnEnd(t, h2, "r2", "end_turn")["usage"], 12, 6, 0, 0, 0)
+	h2.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := h2.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter2 exit: %v", err)
+	}
+}
+
 func assertTurnUsage(t *testing.T, label string, raw any, input, output, reasoning, cacheRead, cacheWrite float64) {
 	t.Helper()
 	m, ok := raw.(map[string]any)

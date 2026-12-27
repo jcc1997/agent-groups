@@ -326,6 +326,68 @@ func TestTokenUsageToolPermissionsAndShape(t *testing.T) {
 	}
 }
 
+// TestTokenUsageFromMapClampsNegativeAndCachePrecedence covers hub-side
+// validation: negative counters clamp to 0, nested cache values win over
+// top-level fallbacks, and fallbacks still work when nested cache is absent.
+func TestTokenUsageFromMapClampsNegativeAndCachePrecedence(t *testing.T) {
+	got, ok := tokenUsageFromMap(map[string]any{
+		"input": float64(-5), "output": float64(3), "reasoning": float64(-1),
+		"cache":      map[string]any{"read": float64(-2), "write": float64(4)},
+		"cacheRead":  float64(99),
+		"cache_read": float64(98),
+		"cacheWrite": float64(97),
+	})
+	if !ok {
+		t.Fatalf("tokenUsageFromMap ok = false")
+	}
+	want := shared.TokenUsage{Input: 0, Output: 3, Reasoning: 0, CacheRead: 0, CacheWrite: 4}
+	if got != want {
+		t.Fatalf("tokenUsageFromMap = %+v, want %+v", got, want)
+	}
+
+	fallback, ok := tokenUsageFromMap(map[string]any{
+		"input": float64(-7), "cacheRead": float64(5), "cache_read": float64(-6),
+		"cacheWrite": float64(6),
+	})
+	if !ok {
+		t.Fatalf("fallback tokenUsageFromMap ok = false")
+	}
+	want = shared.TokenUsage{Input: 0, CacheRead: 5, CacheWrite: 6}
+	if fallback != want {
+		t.Fatalf("fallback tokenUsageFromMap = %+v, want %+v", fallback, want)
+	}
+
+	clamped := clampUsageCounters(map[string]any{
+		"input": float64(-5), "output": float64(3),
+		"cache": map[string]any{"read": float64(-2), "write": float64(4)},
+	})
+	cache := clamped["cache"].(map[string]any)
+	if numValue(clamped["input"]) != 0 || numValue(clamped["output"]) != 3 ||
+		numValue(cache["read"]) != 0 || numValue(cache["write"]) != 4 {
+		t.Fatalf("clampUsageCounters = %#v", clamped)
+	}
+}
+
+// TestTokenUsageClampsNegativeTurnFinishedCounters verifies negative counters
+// from turn.finished never reach the DB or the turn end record.
+func TestTokenUsageClampsNegativeTurnFinishedCounters(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("Negative Usage")
+	env.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: leaderID}
+	env.rt.events <- runtime.Event{
+		Type: runtime.EventTurnFinished, AgentID: leaderID, Status: "completed",
+		Usage: map[string]any{
+			"input": -10, "output": -5, "reasoning": -2,
+			"cache": map[string]any{"read": -1, "write": -3},
+		},
+	}
+	waitTokenUsage(t, env, leaderID, shared.TokenUsage{})
+	ends := waitTurnRecordEnds(t, env.dir, leaderID, 1)
+	assertRecordUsage(t, "negative turn", ends[0], map[string]float64{
+		"input": 0, "output": 0, "reasoning": 0, "cache.read": 0, "cache.write": 0,
+	})
+}
+
 // TestTokenUsageFromNodeEventTurnRecordAndDB covers the node WebSocket path:
 // nodewire.AgentEvent.Usage -> runtime.Event.Usage -> turn end record + DB
 // cumulative upsert; legacy node events without usage are tolerated.

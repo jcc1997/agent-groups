@@ -10,9 +10,22 @@ import (
 
 const agentTokenUsageColumns = `agent_id, input, output, reasoning, cache_read, cache_write, updated_at`
 
+func nonNegative(v int64) int64 {
+	if v < 0 {
+		return 0
+	}
+	return v
+}
+
 // AddAgentTokenUsage accumulates one turn's token usage into the agent's
-// persisted cumulative row (upsert: insert or add each counter).
+// persisted cumulative row (upsert: insert or add each counter). Negative
+// counters are clamped to 0.
 func (c *conn) AddAgentTokenUsage(ctx context.Context, agentID string, usage shared.TokenUsage, updatedAt string) error {
+	usage.Input = nonNegative(usage.Input)
+	usage.Output = nonNegative(usage.Output)
+	usage.Reasoning = nonNegative(usage.Reasoning)
+	usage.CacheRead = nonNegative(usage.CacheRead)
+	usage.CacheWrite = nonNegative(usage.CacheWrite)
 	_, err := c.exec(ctx,
 		`INSERT INTO agent_token_usage (agent_id, input, output, reasoning, cache_read, cache_write, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)

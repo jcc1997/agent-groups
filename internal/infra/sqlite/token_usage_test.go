@@ -38,6 +38,14 @@ func TestAgentTokenUsageUpsertGetListAndPersist(t *testing.T) {
 	if got, ok, err := store.GetAgentTokenUsage(ctx, "ag_b"); err != nil || !ok || got != wantB {
 		t.Fatalf("get ag_b = %+v found=%v err=%v, want %+v", got, ok, err, wantB)
 	}
+	// Negative counters are clamped to 0 and never reduce cumulative totals.
+	if err := store.AddAgentTokenUsage(ctx, "ag_b", shared.TokenUsage{Input: -100, Output: -1, Reasoning: -2, CacheRead: -3, CacheWrite: -4}, "2026-12-27T00:00:04Z"); err != nil {
+		t.Fatalf("add negative: %v", err)
+	}
+	wantB.UpdatedAt = "2026-12-27T00:00:04Z"
+	if got, ok, err := store.GetAgentTokenUsage(ctx, "ag_b"); err != nil || !ok || got != wantB {
+		t.Fatalf("get ag_b after negative = %+v found=%v err=%v, want %+v", got, ok, err, wantB)
+	}
 	list, err := store.ListAgentTokenUsage(ctx)
 	if err != nil {
 		t.Fatalf("list: %v", err)

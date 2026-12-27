@@ -43,8 +43,9 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 		// turnFinished writes the turn end record, then accumulate it into the
 		// agent's persisted cumulative row.
 		if len(ev.Usage) > 0 {
-			a.noteTurnUsage(ev.AgentID, ev.Usage)
-			if counts, ok := tokenUsageFromMap(ev.Usage); ok {
+			usage := clampUsageCounters(ev.Usage)
+			a.noteTurnUsage(ev.AgentID, usage)
+			if counts, ok := tokenUsageFromMap(usage); ok {
 				dbCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				if err := a.store.AddAgentTokenUsage(dbCtx, ev.AgentID, counts, nowString()); err != nil {
 					a.log.Warn("record agent token usage failed", "agentId", ev.AgentID, "error", err)
