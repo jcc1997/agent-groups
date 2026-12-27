@@ -298,8 +298,6 @@ describe('board Notion-style WYSIWYG editing + auto-save (feedback 167-170)', ()
       configurable: true,
       value: { writeText },
     })
-    await wrapper.get('[data-testid="docs-more-menu"]').trigger('click')
-    await nextTick()
     await wrapper.get('[data-testid="docs-copy-markdown"]').trigger('click')
     await flushPromises()
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('新背景'))

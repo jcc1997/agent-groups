@@ -267,7 +267,7 @@ watch(
   font-size: 12px;
   line-height: 1.35;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 .knowledge-node::after {
   display: none;
@@ -284,11 +284,11 @@ watch(
   color: var(--ink);
   font-weight: 500;
 }
+/* 184: selected rows use a rounded tinted fill, never a left highlight bar. */
 .knowledge-node.selected {
   background: color-mix(in srgb, var(--copper) 12%, var(--sheet));
   color: var(--ink);
   font-weight: 500;
-  box-shadow: inset 2px 0 0 var(--copper);
 }
 .knowledge-node.nested::before {
   content: "";

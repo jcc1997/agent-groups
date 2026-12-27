@@ -246,8 +246,8 @@ test('P1 F9 two projects at once: same Leader, each issue/task read returns its 
       await expect(playbookBody).not.toContainText(expectation.otherTrack);
 
       // Back to project home, then open the issue detail: completed issue with
-      // the right Frame and task.
-      await page.getByTestId('project-back').click();
+      // the right Frame and task. 186: clicking the caption text goes back too.
+      await page.getByTestId('project-back-caption').click();
       await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/issues$`));
       // Accepted issues are hidden by the default 未完成 filter.
       await page.getByTestId('issue-filter-status').selectOption('all');

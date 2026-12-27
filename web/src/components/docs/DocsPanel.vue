@@ -22,6 +22,7 @@ import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
+import Icon from '../ui/Icon.vue'
 import MarkdownView from '../ui/MarkdownView.vue'
 import BoardView from './BoardView.vue'
 
@@ -86,8 +87,6 @@ const draft = ref('')
 const saving = ref(false)
 const saveError = ref('')
 const externalUpdatePending = ref(false)
-const moreOpen = ref(false)
-const moreWrapRef = ref<HTMLElement | null>(null)
 const editorRef = ref<HTMLTextAreaElement | null>(null)
 const boardHighlightIds = ref<string[]>([])
 let lastSelfEcho: { ids: string[]; revs: Record<string, number>; expires: number } | null = null
@@ -150,7 +149,6 @@ function resetEditorState(): void {
   saving.value = false
   saveError.value = ''
   externalUpdatePending.value = false
-  moreOpen.value = false
   allowLeave.value = false
 }
 
@@ -193,7 +191,6 @@ async function saveDoc(): Promise<void> {
     draft.value = result.content
     editing.value = false
     externalUpdatePending.value = false
-    moreOpen.value = false
     ui.toast('文档已保存')
     void props.onRefreshTree?.()
   } catch (cause) {
@@ -217,23 +214,7 @@ function onEditorKeydown(event: KeyboardEvent): void {
   }
 }
 
-function toggleMore(): void {
-  moreOpen.value = !moreOpen.value
-}
-
-function onDocumentPointerDown(event: PointerEvent): void {
-  if (!moreOpen.value) return
-  const target = event.target as Node | null
-  if (target && moreWrapRef.value?.contains(target)) return
-  moreOpen.value = false
-}
-
-function onDocumentKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && moreOpen.value) moreOpen.value = false
-}
-
 async function copyMarkdown(): Promise<void> {
-  moreOpen.value = false
   const text =
     isBoard.value
       ? boardToMarkdown(props.board)
@@ -329,14 +310,10 @@ watch(
 
 onMounted(() => {
   alive = true
-  document.addEventListener('pointerdown', onDocumentPointerDown)
-  window.addEventListener('keydown', onDocumentKeydown)
 })
 
 onBeforeUnmount(() => {
   alive = false
-  document.removeEventListener('pointerdown', onDocumentPointerDown)
-  window.removeEventListener('keydown', onDocumentKeydown)
 })
 </script>
 
@@ -376,32 +353,18 @@ onBeforeUnmount(() => {
           :disabled="saving"
           :on-click="startEdit"
         >编辑</Button>
-        <div ref="moreWrapRef" class="docs-more">
-          <button
-            type="button"
-            class="docs-more-button"
-            aria-label="文档操作"
-            aria-haspopup="menu"
-            :aria-expanded="moreOpen"
-            data-testid="docs-more-menu"
-            @click="toggleMore"
-          >⋯</button>
-          <div
-            v-if="moreOpen"
-            class="docs-more-dropdown"
-            role="menu"
-            data-testid="docs-more-dropdown"
-          >
-            <button
-              type="button"
-              role="menuitem"
-              class="docs-more-item"
-              data-testid="docs-copy-markdown"
-              :disabled="isBoard && !props.board"
-              @click="copyMarkdown"
-            >复制成 Markdown</button>
-          </div>
-        </div>
+        <!-- 188: only one action exists, so it is a direct copy icon button. -->
+        <button
+          type="button"
+          class="docs-copy-button"
+          aria-label="复制成 Markdown"
+          title="复制成 Markdown"
+          data-testid="docs-copy-markdown"
+          :disabled="isBoard && !props.board"
+          @click="copyMarkdown"
+        >
+          <Icon name="copy" :size="16" />
+        </button>
       </div>
     </header>
 
@@ -573,58 +536,32 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   flex: 0 0 auto;
 }
-.docs-more {
-  position: relative;
-}
-.docs-more-button {
+/* 188: circular ghost copy button (hover shows the fill). */
+.docs-copy-button {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  font-size: 17px;
-  line-height: 1;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 999px;
   cursor: pointer;
+  transition: background 0.15s var(--ease), color 0.15s var(--ease);
 }
-.docs-more-button:hover,
-.docs-more-button[aria-expanded="true"] {
+.docs-copy-button:hover:not(:disabled) {
   background: var(--sheet-2);
   color: var(--ink);
 }
-.docs-more-dropdown {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 40;
-  min-width: 156px;
-  padding: var(--space-1);
-  border: 1px solid var(--hair-strong);
-  border-radius: 8px;
-  background: var(--sheet);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 10%);
+.docs-copy-button:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
 }
-.docs-more-item {
-  appearance: none;
-  display: block;
-  width: 100%;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--ink);
-  padding: 6px 8px;
-  font-family: var(--sans);
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.docs-more-item:hover:not(:disabled) {
-  background: var(--sheet-2);
-}
-.docs-more-item:disabled {
-  color: var(--muted);
+.docs-copy-button:disabled {
+  color: var(--hair-strong);
   cursor: not-allowed;
 }
 .docs-editor {

@@ -27,6 +27,7 @@ const props = defineProps<{
   <header class="page-head project-page-head" data-testid="project-locator-head">
     <div class="project-page-head-main">
       <div v-if="props.backLabel" class="project-page-head-back">
+        <!-- 186: arrow and caption are one button, so the whole block goes back. -->
         <button
           type="button"
           class="project-back-button"
@@ -36,8 +37,8 @@ const props = defineProps<{
           @click="props.onBack?.()"
         >
           <Icon name="arrow-left" :size="20" class="project-back-icon" />
+          <span class="project-back-caption" data-testid="project-back-caption">{{ props.backLabel }}</span>
         </button>
-        <span class="project-back-caption" data-testid="project-back-caption">{{ props.backLabel }}</span>
       </div>
       <div class="project-page-head-copy">
         <div class="project-locator-row">
@@ -66,62 +67,65 @@ const props = defineProps<{
 </template>
 
 <style scoped>
+/* 193: top-aligned header so back/title/actions stay put across routes with
+   and without a description line. */
 .project-page-head {
-  align-items: flex-end;
+  align-items: flex-start;
   gap: var(--space-4);
   margin-bottom: var(--space-5-5);
 }
 .project-page-head-main {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: var(--space-2);
   min-width: 0;
+  min-height: 44px;
   flex: 1 1 auto;
 }
 .project-page-head-back {
   display: flex;
-  align-items: flex-end;
-  gap: var(--space-2);
+  align-items: flex-start;
   flex: 0 0 auto;
 }
-/* Large back arrow with the small bottom-aligned destination caption. */
+/* 185/186: circular 40px ghost control wrapping the arrow and its caption. */
 .project-back-button {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 40px;
+  gap: var(--space-2);
+  width: auto;
+  min-width: 40px;
   height: 40px;
   min-height: 40px;
-  padding: 0;
-  border: 1px solid var(--hair);
-  border-radius: 8px;
-  background: var(--sheet);
+  padding: 0 var(--space-2-5) 0 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
   color: var(--ink-2);
   font: inherit;
   line-height: 1;
   cursor: pointer;
   transition:
-    border-color 0.15s var(--ease),
     background 0.15s var(--ease),
     color 0.15s var(--ease);
 }
 .project-back-button:hover {
-  border-color: var(--hair-strong);
   background: var(--sheet-2);
   color: var(--ink);
 }
 .project-back-button:focus-visible {
-  outline: none;
-  border-color: var(--copper);
-  box-shadow: 0 0 0 3px rgba(160, 78, 44, 0.16);
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
 }
 .project-back-icon {
   flex: 0 0 auto;
   width: 20px;
   height: 20px;
+  margin: 0 10px;
   color: var(--copper-ink);
 }
+/* Caption stays bottom-aligned against the 40px back control (172/193). */
 .project-back-caption {
+  align-self: flex-end;
   padding-bottom: 4px;
   font-size: 11px;
   line-height: 1.4;
@@ -156,7 +160,7 @@ const props = defineProps<{
 }
 .project-locator-actions {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: var(--space-2);
   flex: 0 0 auto;
   margin-left: auto;

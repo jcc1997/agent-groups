@@ -468,8 +468,7 @@ onBeforeUnmount(() => {
 .playbook-toc-item {
   width: 100%;
   border: 0;
-  border-left: 2px solid transparent;
-  border-radius: 0 5px 5px 0;
+  border-radius: 5px;
   background: none;
   padding: var(--space-1-5) var(--space-2);
   text-align: left;
@@ -482,10 +481,10 @@ onBeforeUnmount(() => {
   color: var(--ink);
   background: var(--sheet-2);
 }
+/* 184: active TOC item uses a tinted fill, no left border bar. */
 .playbook-toc-item.active {
   color: var(--ink);
-  border-left-color: var(--copper);
-  background: var(--sheet-2);
+  background: color-mix(in srgb, var(--copper) 12%, var(--sheet));
   font-weight: 600;
 }
 .playbook-main {
@@ -706,13 +705,7 @@ onBeforeUnmount(() => {
   }
   .playbook-toc-item {
     width: auto;
-    border-left: 0;
-    border-bottom: 2px solid transparent;
     border-radius: 4px;
-  }
-  .playbook-toc-item.active {
-    border-left-color: transparent;
-    border-bottom-color: var(--copper);
   }
 }
 </style>

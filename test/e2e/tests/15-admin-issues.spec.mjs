@@ -100,8 +100,12 @@ test('T4-ADMIN issue cancel/reopen UI + config rollback + FTS incremental', asyn
   const listPageBox = await page.getByTestId('project-page').boundingBox();
   expect(listBackBox?.height ?? 0).toBeGreaterThanOrEqual(36);
   expect(listBackBox?.x ?? 0).toBeLessThan((listPageBox?.x ?? 0) + (listPageBox?.width ?? 0) / 2);
-  expect(listCaptionBox?.x ?? 0).toBeGreaterThanOrEqual((listBackBox?.x ?? 0) + (listBackBox?.width ?? 0));
-  expect(listCaptionBox?.x ?? 0).toBeLessThan(listTitleBox?.x ?? 0);
+  // 186: arrow + caption are one clickable button, so the caption sits inside it.
+  expect(listCaptionBox?.x ?? 0).toBeGreaterThanOrEqual(listBackBox?.x ?? 0);
+  expect((listCaptionBox?.x ?? 0) + (listCaptionBox?.width ?? 0)).toBeLessThanOrEqual(
+    (listBackBox?.x ?? 0) + (listBackBox?.width ?? 0) + 1,
+  );
+  expect((listCaptionBox?.x ?? 0) + (listCaptionBox?.width ?? 0)).toBeLessThan(listTitleBox?.x ?? 0);
   expect(
     Math.abs(
       (listCaptionBox?.y ?? 0) + (listCaptionBox?.height ?? 0) -
@@ -130,8 +134,11 @@ test('T4-ADMIN issue cancel/reopen UI + config rollback + FTS incremental', asyn
   const detailPageBox = await page.getByTestId('project-page').boundingBox();
   expect(detailBackBox?.height ?? 0).toBeGreaterThanOrEqual(36);
   expect(detailBackBox?.x ?? 0).toBeLessThan((detailPageBox?.x ?? 0) + (detailPageBox?.width ?? 0) / 2);
-  expect(detailCaptionBox?.x ?? 0).toBeGreaterThanOrEqual((detailBackBox?.x ?? 0) + (detailBackBox?.width ?? 0));
-  expect(detailCaptionBox?.x ?? 0).toBeLessThan(detailTitleBox?.x ?? 0);
+  expect(detailCaptionBox?.x ?? 0).toBeGreaterThanOrEqual(detailBackBox?.x ?? 0);
+  expect((detailCaptionBox?.x ?? 0) + (detailCaptionBox?.width ?? 0)).toBeLessThanOrEqual(
+    (detailBackBox?.x ?? 0) + (detailBackBox?.width ?? 0) + 1,
+  );
+  expect((detailCaptionBox?.x ?? 0) + (detailCaptionBox?.width ?? 0)).toBeLessThan(detailTitleBox?.x ?? 0);
   expect(
     Math.abs(
       (detailCaptionBox?.y ?? 0) + (detailCaptionBox?.height ?? 0) -

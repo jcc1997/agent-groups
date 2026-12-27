@@ -819,13 +819,38 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
       'utf8',
     )
     const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
-    expect(css).toMatch(/\.project-page-head\s*\{[^}]*align-items:\s*flex-end/s)
-    expect(css).toMatch(/\.project-back-button\s*\{[^}]*min-height:\s*40px/s)
-    expect(css).toMatch(/\.project-back-button\s*\{[^}]*border:\s*1px solid/s)
+    // 193: the whole header is top-aligned so title/back do not jump between pages
+    // with and without a description line.
+    expect(css).toMatch(/\.project-page-head\s*\{[^}]*align-items:\s*flex-start/s)
+    expect(css).toMatch(/\.project-page-head-main\s*\{[^}]*align-items:\s*flex-start/s)
+    expect(css).toMatch(/\.project-locator-actions\s*\{[^}]*align-items:\s*flex-start/s)
+    expect(css).not.toMatch(/align-items:\s*flex-end/)
+    // 185: circular 40px ghost back control: no border/background until hover.
+    const backRule = css.match(/\.project-back-button\s*\{([^}]*)\}/)
+    expect(backRule, '.project-back-button rule').toBeTruthy()
+    expect(backRule![1]).toMatch(/min-height:\s*40px/)
+    expect(backRule![1]).toMatch(/height:\s*40px/)
+    expect(backRule![1]).toMatch(/border-radius:\s*999px/)
+    expect(backRule![1]).toMatch(/border:\s*1px solid transparent/)
+    expect(backRule![1]).toMatch(/background:\s*transparent/)
+    expect(css).toMatch(/\.project-back-button:hover\s*\{[^}]*background:/s)
+    expect(css).toMatch(/\.project-back-button:focus-visible\s*\{[^}]*outline:/s)
     const captionRule = css.match(/\.project-back-caption\s*\{([^}]*)\}/)
     expect(captionRule, '.project-back-caption rule').toBeTruthy()
     expect(Number(captionRule![1]!.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 0)).toBeLessThanOrEqual(12)
-    expect(css).toMatch(/\.project-locator-actions\s*\{[^}]*align-items:\s*flex-end/s)
+    // 193: the caption stays bottom-aligned to the 40px back button.
+    expect(captionRule![1]).toMatch(/align-self:\s*flex-end/)
+    // 185: the project settings gear shares the same 40px circular ghost look.
+    const menuRule = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'),
+      'utf8',
+    ).match(/\.project-menu-button\s*\{([^}]*)\}/)
+    expect(menuRule, '.project-menu-button rule').toBeTruthy()
+    expect(menuRule![1]).toMatch(/width:\s*40px/)
+    expect(menuRule![1]).toMatch(/height:\s*40px/)
+    expect(menuRule![1]).toMatch(/border-radius:\s*999px/)
+    expect(menuRule![1]).toMatch(/border:\s*1px solid transparent/)
+    expect(menuRule![1]).toMatch(/background:\s*transparent/)
     const pageSource = fs.readFileSync(
       path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'),
       'utf8',
@@ -834,6 +859,110 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     expect(pageSource).toMatch(/<Button\s+v-if="isProjectsRoot"[\s\S]*?projects-create/s)
   })
 
+
+  it('186 makes the back arrow and caption one clickable button: clicking the caption goes back', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '记账本' })],
+      issues: {
+        'proj-1': [issue('iss-1', 'open', '同步不重复', { projectId: 'proj-1', number: 2 })],
+      },
+    })
+    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues/iss-1')
+    const back = wrapper.get('[data-testid="project-back"]')
+    const caption = wrapper.get('[data-testid="project-back-caption"]')
+    // One button wraps both the arrow and the text: the whole block is clickable.
+    expect(back.element.tagName).toBe('BUTTON')
+    expect(back.element.contains(caption.element)).toBe(true)
+    expect(back.element.contains(back.get('svg[data-icon="arrow-left"]').element)).toBe(true)
+    expect(back.attributes('aria-label')).toBe('返回项目')
+    await caption.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues')
+    // The back-to-list variant works the same way from the project home.
+    const listBack = wrapper.get('[data-testid="project-back-to-list"]')
+    const listCaption = wrapper.get('[data-testid="project-back-caption"]')
+    expect(listBack.element.contains(listCaption.element)).toBe(true)
+    await listCaption.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/projects')
+    wrapper.unmount()
+  })
+
+  it('193 top-aligns back/title/actions across routes with and without a description so the header does not jump', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '记账本', description: '断网也能记账' })],
+      issues: {
+        'proj-1': [issue('iss-1', 'open', '同步不重复', { projectId: 'proj-1', number: 2 })],
+      },
+    })
+    // Overview carries a description; issue detail does not. The same header
+    // component/structure renders the back row and actions identically on both.
+    const overview = await mountProjectPage('/projects/proj-1/issues', hub)
+    expect(overview.wrapper.get('[data-testid="project-description"]').text()).toBe('断网也能记账')
+    const detail = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    expect(detail.wrapper.find('[data-testid="project-description"]').exists()).toBe(false)
+    for (const page of [overview, detail]) {
+      const header = page.wrapper.get('[data-testid="project-locator-head"]')
+      const mainEl = header.get('.project-page-head-main').element
+      const actionsEl = header.get('[data-testid="project-locator-actions"]').element
+      const backEl = header.get('[data-testid="project-back"], [data-testid="project-back-to-list"]').element
+      const titleEl = header.get('.project-page-title').element
+      const copyEl = header.get('.project-page-head-copy').element
+      // Top-aligned flex rows: back, title copy and actions all start at the top
+      // edge of the header, so adding/removing a description line cannot shift them.
+      expect(mainEl.contains(backEl)).toBe(true)
+      expect(mainEl.contains(titleEl)).toBe(true)
+      expect(copyEl.contains(titleEl)).toBe(true)
+      expect(actionsEl.parentElement).toBe(header.element)
+    }
+    overview.wrapper.unmount()
+    detail.wrapper.unmount()
+
+    // Fixed min-height on the header row reserves the description line so the
+    // content below also keeps its place across routes.
+    const headerSource = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/ProjectPageHeader.vue'),
+      'utf8',
+    )
+    const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
+    expect(css).toMatch(/\.project-page-head\s*\{[^}]*align-items:\s*flex-start/s)
+    expect(css).toMatch(/\.project-page-head-main\s*\{[^}]*align-items:\s*flex-start/s)
+    expect(css).toMatch(/\.project-page-head-main\s*\{[^}]*min-height:/s)
+  })
+
+  it('184 adds a project UI skill banning left-border selected states and removes the remaining left bars', () => {
+    const root = path.resolve(process.cwd(), '..')
+    const skill = fs.readFileSync(path.join(root, '.agents/skills/ui/SKILL.md'), 'utf8')
+    expect(skill).toMatch(/^---\nname: ui\n/)
+    expect(skill).toContain('左侧')
+    expect(skill).toContain('border')
+    expect(skill).toContain('圆角填充')
+    expect(skill).toContain('ghost')
+    expect(skill).toContain('nav-item.active')
+    const agents = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8')
+    expect(agents).toMatch(/\|\s*改 UI[^|]*\|\s*`ui`\s*\|/)
+    const readme = fs.readFileSync(path.join(root, 'docs/README.md'), 'utf8')
+    expect(readme).toContain('`ui`')
+
+    const playbookSource = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/ProjectPlaybookPanel.vue'),
+      'utf8',
+    )
+    const playbookStyle = playbookSource.slice(playbookSource.indexOf('<style scoped>'))
+    expect(playbookStyle).not.toMatch(/\.playbook-toc-item\s*\{[^}]*border-left:/s)
+    expect(playbookStyle).not.toMatch(/\.playbook-toc-item\.active\s*\{[^}]*border-left-color/s)
+    const activeToc = playbookStyle.match(/\.playbook-toc-item\.active\s*\{([^}]*)\}/)
+    expect(activeToc, '.playbook-toc-item.active rule').toBeTruthy()
+    expect(activeToc![1]).toMatch(/background:/)
+
+    const issueDetail = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/IssueDetail.vue'),
+      'utf8',
+    )
+    expect(issueDetail).not.toContain('box-shadow: inset 2px 0 0')
+  })
 
   it('only offers Playbook-defined Tracks on the issue detail Track selector', async () => {
     const hub = createProjectHub({

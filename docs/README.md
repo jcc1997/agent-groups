@@ -4,7 +4,7 @@
 
 ## 从这里开始
 
-人和 Agent 都从 [AGENTS.md](../AGENTS.md) 开始，照里面列出的 skill 做。当前阶段的目标见 [当前目标](project/strategy.md)，产品设计见 [restart 设计](project/prd.md)，本仓库自己的协作约定见 [Playbook](project/playbook.md)。本仓库的 skill 在 [.agents/skills/](../.agents/skills/)（`bootstrap`、`ship-change`、`feature-acceptance`）。
+人和 Agent 都从 [AGENTS.md](../AGENTS.md) 开始，照里面列出的 skill 做。当前阶段的目标见 [当前目标](project/strategy.md)，产品设计见 [restart 设计](project/prd.md)，本仓库自己的协作约定见 [Playbook](project/playbook.md)。本仓库的 skill 在 [.agents/skills/](../.agents/skills/)（`bootstrap`、`ship-change`、`feature-acceptance`、`ui`）。
 
 ## 我们这个项目
 
