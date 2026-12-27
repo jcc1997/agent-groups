@@ -499,8 +499,8 @@
     margin-bottom: var(--space-4-5);
   }
   .settings-page .set-head {
-    grid-template-columns: 28px minmax(0, 1fr);
-    gap: var(--space-2);
+    grid-template-columns: var(--settings-head-num) minmax(0, 1fr);
+    gap: var(--settings-head-gap);
     padding-top: var(--space-4);
   }
   .settings-page .set-title {
@@ -791,7 +791,9 @@
   --settings-index: 176px;
   --settings-gap: 48px;
   --settings-content: 720px;
-  --settings-label-col: 128px;
+  --settings-label-col: 88px;
+  --settings-head-num: 18px;
+  --settings-head-gap: 6px;
   --settings-radius: 10px;
   --settings-control-radius: 8px;
 }
@@ -933,41 +935,46 @@
 }
 .settings-shell .ui-card-padded { padding: var(--space-3) var(--space-3-5); }
 
-/* --- controls: input / select / textarea --- */
+/* --- controls: input / select / textarea ---
+   155: settings controls are underline-only fields — no top/left/right
+   border, no box or fill, a 1px hairline below that turns copper on focus. */
 .settings-shell .input,
 .settings-shell .select,
 .settings-shell .textarea {
   width: 100%;
   min-height: 36px;
-  padding: var(--space-2) var(--space-2-5);
-  border: 1px solid var(--hair-strong);
-  border-radius: var(--settings-control-radius);
-  background: var(--sheet);
+  padding: var(--space-2) 0;
+  border: 0;
+  border-bottom: 1px solid var(--hair-strong);
+  border-radius: 0;
+  background-color: transparent;
   color: var(--ink);
   font-size: 12.5px;
   line-height: 1.5;
-  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease), background-color 140ms var(--ease);
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
 }
 .settings-shell .select {
-  padding-right: var(--space-8);
+  padding-right: var(--space-7);
+  background-position: right 0 center;
   cursor: pointer;
 }
 .settings-shell .textarea { min-height: 96px; resize: vertical; }
 .settings-shell .input:hover:not(:disabled),
 .settings-shell .select:hover:not(:disabled),
-.settings-shell .textarea:hover:not(:disabled) { border-color: var(--ink-2); }
+.settings-shell .textarea:hover:not(:disabled) { border-bottom-color: var(--ink-2); }
 .settings-shell .input:focus,
 .settings-shell .select:focus,
 .settings-shell .textarea:focus {
   outline: none;
-  border-color: var(--copper);
-  box-shadow: 0 0 0 3px rgba(160, 78, 44, .14);
+  border-bottom-color: var(--copper);
+  box-shadow: none;
 }
 .settings-shell .input:disabled,
 .settings-shell .select:disabled,
 .settings-shell .textarea:disabled {
-  opacity: .6;
-  background: var(--sheet-2);
+  opacity: .55;
+  background-color: transparent;
+  border-bottom-color: var(--hair-strong);
   color: var(--muted);
   cursor: not-allowed;
 }
@@ -977,9 +984,29 @@
 .settings-shell .input.is-error,
 .settings-shell .select.is-error,
 .settings-shell .textarea.is-error {
-  border-color: var(--red);
-  box-shadow: 0 0 0 3px rgba(160, 59, 48, .14);
+  border-bottom-color: var(--red);
+  box-shadow: none;
 }
+
+/* --- inline text actions (restore default, retry, manage…) --- */
+.settings-shell .settings-text-btn {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--copper-ink);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.settings-shell .settings-text-btn:hover:not(:disabled) { text-decoration: underline; }
+.settings-shell .settings-text-btn:disabled { opacity: .5; cursor: not-allowed; }
 
 /* --- buttons + icon buttons --- */
 .settings-shell .btn {
@@ -1095,9 +1122,9 @@
 .settings-shell .ui-form-row {
   display: grid;
   grid-template-columns: var(--settings-label-col) minmax(0, 1fr);
-  gap: var(--space-2) var(--space-4);
+  gap: var(--space-2) var(--space-2-5);
   align-items: start;
-  padding: var(--space-3) 0;
+  padding: var(--space-2) 0;
   border-bottom: 0;
 }
 .settings-shell .ui-field--row:first-child,

@@ -28,6 +28,9 @@ test('N1 settings execution nodes: navigation, join dialog, node list, rename an
   await expect(section.getByTestId('nodes-refresh')).toBeVisible();
   await expect(section.getByTestId('nodes-refresh')).toHaveAttribute('title', '刷新');
   await expect(section.getByTestId('nodes-count')).toBeVisible();
+  await expect(section.getByTestId('nodes-count')).toContainText('在线');
+  await expect(section.getByTestId('nodes-count')).not.toContainText('个 agent');
+  await expect(page.getByTestId('settings-link-nodes')).toContainText('节点');
   // The auto-started local node is online on a fresh hub.
   await expect(section.getByTestId('node-row').first()).toBeVisible({ timeout: 15_000 });
 

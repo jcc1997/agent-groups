@@ -25,8 +25,8 @@ import Icon from '../ui/Icon.vue'
 import Skeleton from '../ui/Skeleton.vue'
 
 /**
- * Settings → 03 机器. Real node registry backed by /nodes:
- * list/poll, one-time join token + `ag node join` command + copy, inline
+ * Settings → 03 节点. Real node registry backed by /nodes:
+ * list/manual refresh, one-time join token + `ag node join` command + copy, inline
  * rename, revoke with confirm, revoked history, and each node's reported
  * runtimes + model lists. No fake "default node" or simulated join; missing
  * hub fields (including old nodes without model metadata) degrade to what the
@@ -81,16 +81,12 @@ const updatingId = ref('')
 const refreshingModelsId = ref('')
 
 let copyTimer = 0
-let pollTimer = 0
 let updateReloadTimer = 0
 
 const hubURL = computed(() => meta.meta?.publicUrl || `${window.location.protocol}//${window.location.host}`)
 const activeNodes = computed(() => nodes.value.filter((node) => node.status !== 'revoked'))
 const revokedNodes = computed(() => nodes.value.filter((node) => node.status === 'revoked'))
 const onlineCount = computed(() => activeNodes.value.filter((node) => node.status === 'online').length)
-const totalNodeAgents = computed(() =>
-  activeNodes.value.reduce((sum, node) => sum + nodeAgentCount(node.id), 0),
-)
 const joinCommand = computed(() => {
   const token = joinToken.value?.token || '<token>'
   return `ag node join --hub ${hubURL.value} --token ${token} --name <node-name>`
@@ -353,9 +349,6 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   void agents.load()
   await load()
-  pollTimer = window.setInterval(() => {
-    if (!joinOpen.value && !renamingId.value) void load()
-  }, 15_000)
 })
 
 // SSE reconnect catch-up: refresh the node registry right away.
@@ -369,7 +362,6 @@ watch(
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   window.clearTimeout(copyTimer)
-  window.clearInterval(pollTimer)
   window.clearTimeout(updateReloadTimer)
 })
 </script>
@@ -380,7 +372,7 @@ onBeforeUnmount(() => {
       <div class="node-toolbar-meta">
         <span class="node-hub mono">hub {{ hubURL }}</span>
         <span class="node-toolbar-count" data-testid="nodes-count">
-          {{ onlineCount }} / {{ activeNodes.length }} 在线 · {{ totalNodeAgents }} 个 agent
+          {{ onlineCount }} / {{ activeNodes.length }} 在线
         </span>
       </div>
       <div class="nodes-actions">

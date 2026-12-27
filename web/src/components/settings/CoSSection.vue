@@ -23,6 +23,8 @@ import { useUiStore } from '../../stores/ui'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
 import Checkbox from '../ui/Checkbox.vue'
+import Icon from '../ui/Icon.vue'
+import IconButton from '../ui/IconButton.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import Skeleton from '../ui/Skeleton.vue'
 import CoSCreateDialog from './CoSCreateDialog.vue'
@@ -560,13 +562,12 @@ onBeforeUnmount(() => {
                   placeholder="Old Humpy"
                   autocomplete="off"
                 />
-                <Button
-                  size="sm"
-                  variant="quiet"
+                <IconButton
+                  label="重新生成"
                   data-testid="cos-name-refresh"
-                  :loading="nameRefreshing"
+                  :disabled="nameRefreshing"
                   :on-click="regenerateName"
-                >重新生成</Button>
+                ><Icon name="refresh" :size="16" :class="{ 'cos-icon-spin': nameRefreshing }" /></IconButton>
               </div>
             </div>
           </div>
@@ -657,7 +658,7 @@ onBeforeUnmount(() => {
         <h3 class="cos-card-title">提示词</h3>
         <div class="ui-form-rows">
           <div class="ui-form-row cos-prompt-field">
-            <label class="ui-form-label" for="cos-prompt">CoS 人格（Persona）</label>
+            <label class="ui-form-label" for="cos-prompt">Persona</label>
             <div class="ui-form-control">
               <div class="cos-prompt-head">
                 <span class="ui-hint">Chief of Staff 定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。</span>
@@ -675,7 +676,7 @@ onBeforeUnmount(() => {
                 class="textarea"
                 rows="6"
                 data-testid="cos-prompt"
-                aria-label="CoS 人格（Persona）"
+                aria-label="Persona"
                 placeholder="默认填入平台 CoS 人格；可继续修改。"
                 :disabled="busy"
               ></textarea>
@@ -855,17 +856,6 @@ onBeforeUnmount(() => {
   line-height: 1.6;
   color: var(--red);
 }
-.settings-text-btn {
-  border: 0;
-  background: none;
-  padding: 0;
-  margin-left: var(--space-1);
-  font-size: inherit;
-  color: var(--copper-ink);
-  text-decoration: underline;
-  cursor: pointer;
-}
-.settings-text-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .cos-dirty-hint { font-size: 10px; color: var(--muted); }
 .cos-prompt-head {
   display: flex;
@@ -905,6 +895,8 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .cos-skill-manage:hover { text-decoration: underline; }
+.cos-icon-spin { animation: cos-icon-spin 0.8s linear infinite; }
+@keyframes cos-icon-spin { to { transform: rotate(360deg); } }
 .cos-skill-list { max-height: 240px; overflow: auto; }
 .cos-skill-list :deep(.ui-checkbox) { align-self: flex-start; margin-top: 2px; }
 .cos-actions { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }

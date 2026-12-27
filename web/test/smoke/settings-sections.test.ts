@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -29,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   refreshNodeModels: vi.fn(),
   createCoS: vi.fn(),
   startAgent: vi.fn(),
+  suggestAgentName: vi.fn(),
 }))
 
 vi.mock('../../src/api/meta', async (importOriginal) => {
@@ -37,7 +40,7 @@ vi.mock('../../src/api/meta', async (importOriginal) => {
 })
 vi.mock('../../src/api/agents', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/agents')>()
-  return { ...actual, listAgents: mocks.listAgents, startAgent: mocks.startAgent }
+  return { ...actual, listAgents: mocks.listAgents, startAgent: mocks.startAgent, suggestAgentName: mocks.suggestAgentName }
 })
 vi.mock('../../src/api/sites', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/sites')>()
@@ -252,7 +255,7 @@ describe('Settings 八节定义与旧 slug 兼容', () => {
       'set-notifications',
       'set-data',
     ])
-    expect(settingsSectionDef('nodes')).toMatchObject({ num: '03', label: '机器', title: '机器' })
+    expect(settingsSectionDef('nodes')).toMatchObject({ num: '03', label: '节点', title: '节点' })
     expect(settingsSectionDef('data')).toMatchObject({ num: '08', label: '数据与关于', title: '数据与关于' })
     expect(SETTINGS_SECTIONS.some((section) => (section.id as string) === 'agents')).toBe(false)
     expect(SETTINGS_SECTIONS.some((section) => (section.id as string) === 'about')).toBe(false)
@@ -303,7 +306,7 @@ describe('SettingsPage 八节目录与直达', () => {
     expect(navLabels).toEqual([
       '01访问',
       '02CoS',
-      '03机器',
+      '03节点',
       '04提示词',
       '05Skills 仓库',
       '06外观',
@@ -563,6 +566,8 @@ describe('CoS 默认 5 个 skill', () => {
 
   it('CoSCreateDialog selects and submits all five enabled default skills', async () => {
     const wrapper = await mountCreateDialog()
+    expect(wrapper.get('label[for="cos-create-prompt"]').text()).toBe('Persona')
+    expect(wrapper.get('[data-testid="cos-create-prompt"]').attributes('aria-label')).toBe('Persona')
     expect(wrapper.text()).toContain('Chief of Staff 定位')
     expect(wrapper.text()).not.toContain('助理 / 文书')
     for (const id of DEFAULT_COS_SKILL_IDS) {
@@ -667,5 +672,80 @@ describe('Settings 通知节', () => {
     expect(section.text()).not.toContain('新消息通知')
     expect(section.find('[data-testid="settings-notifications-permission"]').exists()).toBe(true)
     expect(section.find('[data-testid="settings-notifications-toggle"]').exists()).toBe(true)
+  })
+})
+
+
+describe('Settings 反馈 154–163：CoS 控件与分区细节', () => {
+  it('154/161: settings shell uses compact section heads and a narrow label column', async () => {
+    const { wrapper } = await mountSettings('cos')
+    const head = wrapper.get('[data-testid="settings-section-cos"] .ui-section-head')
+    expect(head.find('.set-head .set-num').text()).toBe('02')
+    expect(head.find('.set-head .set-title').text()).toBe('CoS')
+    // CSS contract: tight number→title gap and a 72–88px label column.
+    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
+    expect(css).toMatch(/--settings-head-num:\s*18px;/)
+    expect(css).toMatch(/--settings-head-gap:\s*6px;/)
+    expect(css).toMatch(/--settings-label-col:\s*\d+px;/)
+    const labelCol = Number(css.match(/--settings-label-col:\s*(\d+)px;/)?.[1])
+    expect(labelCol).toBeGreaterThanOrEqual(72)
+    expect(labelCol).toBeLessThanOrEqual(88)
+  })
+
+  it('155: settings inputs are underline-only and turn copper on focus', () => {
+    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
+    const rule = css.slice(css.indexOf('/* --- controls: input / select / textarea ---'), css.indexOf('/* --- inline text actions'))
+    expect(rule).toContain('border: 0;')
+    expect(rule).toContain('border-bottom: 1px solid var(--hair-strong);')
+    expect(rule).toContain('border-radius: 0;')
+    expect(rule).toContain('background-color: transparent;')
+    expect(rule).toMatch(/\.settings-shell \.input:focus,[\s\S]*border-bottom-color: var\(--copper\);/)
+    expect(rule).toMatch(/:disabled[\s\S]*border-bottom-color: var\(--hair-strong\);/)
+    expect(rule).toMatch(/:disabled[\s\S]*opacity/);
+    expect(rule).toMatch(/is-error[\s\S]*border-bottom-color: var\(--red\);/)
+    expect(rule).not.toContain('border: 1px solid var(--hair-strong);')
+  })
+
+  it('156: CoS prompt label is Persona', async () => {
+    const { wrapper } = await mountSettings('cos')
+    const cos = wrapper.get('[data-testid="settings-section-cos"]')
+    expect(cos.get('label[for="cos-prompt"]').text()).toBe('Persona')
+    expect(cos.text()).not.toContain('CoS 人格（Persona）')
+    expect(cos.get('[data-testid="cos-prompt"]').attributes('aria-label')).toBe('Persona')
+  })
+
+  it('157: restore-default persona is a small text action and restores the meta default', async () => {
+    const { wrapper } = await mountSettings('cos')
+    const cos = wrapper.get('[data-testid="settings-section-cos"]')
+    const restore = cos.get('[data-testid="cos-prompt-restore-default"]')
+    expect(restore.classes()).toContain('settings-text-btn')
+    expect(restore.text()).toBe('恢复默认人格')
+    expect(restore.attributes('disabled')).toBeUndefined()
+    await restore.trigger('click')
+    await nextTick()
+    expect((cos.get('[data-testid="cos-prompt"]').element as HTMLTextAreaElement).value).toBe(PROMPT_DEFAULTS.defaultCoSPersona)
+    expect(cos.find('[data-testid="cos-dirty"]').exists()).toBe(true)
+
+    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
+    const rule = css.slice(css.indexOf('.settings-shell .settings-text-btn {'), css.indexOf('/* --- buttons + icon buttons'))
+    expect(rule).toContain('font-size: 11px;')
+    expect(rule).toContain('line-height: 1.5;')
+    expect(rule).toContain('padding: 0;')
+  })
+
+  it('162: regenerate CoS name is a refresh icon button', async () => {
+    mocks.suggestAgentName.mockResolvedValue({ slug: 'noble-kayla', name: 'Noble Kayla' })
+    const { wrapper } = await mountSettings('cos')
+    const refresh = wrapper.get('[data-testid="cos-name-refresh"]')
+    expect(refresh.element.tagName).toBe('BUTTON')
+    expect(refresh.text().trim()).toBe('')
+    expect(refresh.attributes('title')).toBe('重新生成')
+    expect(refresh.attributes('aria-label')).toBe('重新生成')
+    expect(refresh.classes()).toEqual(expect.arrayContaining(['icon-btn', 'ui-icon-btn']))
+    expect(refresh.find('svg').exists()).toBe(true)
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(mocks.suggestAgentName).toHaveBeenCalledTimes(1)
+    expect((wrapper.get('[data-testid="cos-name"]').element as HTMLInputElement).value).toBe('Noble Kayla')
   })
 })
