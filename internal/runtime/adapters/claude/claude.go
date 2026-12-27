@@ -359,13 +359,21 @@ func (a *Adapter) emitMCPConfig() bool {
 		agentDir = a.cwd
 	}
 	path := filepath.Join(agentDir, "mcp.json")
+	names := a.platformTokenEnvNames()
+	tokenVar := names[0]
+	for _, name := range names {
+		if strings.TrimSpace(a.cfg.Env[name]) != "" {
+			tokenVar = name
+			break
+		}
+	}
 	payload := map[string]any{
 		"mcpServers": map[string]any{
 			"platform": map[string]any{
 				"type": "http",
 				"url":  a.cfg.MCP.URL,
 				"headers": map[string]any{
-					"Authorization": "Bearer ${" + tokenEnv(a.cfg.MCP.TokenEnv, a.cfg.TokenEnv) + "}",
+					"Authorization": "Bearer ${" + tokenVar + "}",
 				},
 			},
 		},
@@ -384,15 +392,39 @@ func (a *Adapter) emitMCPConfig() bool {
 	return true
 }
 
-// fallbackPlatformTools covers the core tool surface if tools/list is not
-// reachable at spawn time (the hub is normally up, so this is a safety net).
+// fallbackPlatformTools is a safety net for when tools/list is unreachable at
+// spawn time (the hub is normally up). It mirrors the current platform tool
+// registry (internal/app) so a fallback never hides a real tool from the
+// model; TestFallbackPlatformToolsMatchesRegistry keeps it in sync and guards
+// against re-adding deleted tools such as memory_capture.
 var fallbackPlatformTools = []string{
-	"whoami", "room_read", "room_say", "room_enter", "no_reply",
-	"notice_list",
-	"worker_spawn", "worker_list", "worker_stop", "worker_config",
-	"project_list", "issue_read", "task_list",
-	"kb_search", "kb_read", "kb_context", "memory_capture",
-	"board_read", "board_edit",
+	"agent_create", "agent_delete", "agent_get", "agent_list",
+	"agent_start", "agent_stop", "agent_update",
+	"board_edit", "board_read",
+	"delivery_requeue",
+	"hub_search",
+	"issue_create", "issue_list", "issue_owner", "issue_read", "issue_update",
+	"kb_context", "kb_delete", "kb_index", "kb_read", "kb_search", "kb_write",
+	"knowledge_append", "knowledge_delete", "knowledge_list",
+	"knowledge_read", "knowledge_search", "knowledge_write",
+	"no_reply", "node_list", "notice_list", "page_router",
+	"platform_skills_resync", "playbook_read", "playbook_update",
+	"project_create", "project_list", "project_read", "project_update",
+	"room_enter", "room_members", "room_read", "room_say",
+	"settings_get", "settings_update",
+	"skill_create", "skill_delete", "skill_get", "skill_list", "skill_update",
+	"task_assign", "task_create", "task_list", "task_note", "task_read",
+	"task_status", "task_update",
+	"whoami", "work_overview",
+	"worker_config", "worker_list", "worker_spawn", "worker_stop",
+}
+
+// FallbackPlatformTools returns a copy of the built-in platform tool
+// allowlist used when tools/list is unreachable at spawn time.
+func FallbackPlatformTools() []string {
+	out := make([]string, len(fallbackPlatformTools))
+	copy(out, fallbackPlatformTools)
+	return out
 }
 
 // platformToolAllowlist returns Claude Code `--allowedTools` entries for the
@@ -412,12 +444,42 @@ func (a *Adapter) platformToolAllowlist() []string {
 	return out
 }
 
+// platformTokenEnvNames returns the env var names that may hold the agent
+// token, in precedence order: the configured token env and the AG_AGENT_TOKEN
+// fallback that supervisor token resolution also applies.
+func (a *Adapter) platformTokenEnvNames() []string {
+	primary := tokenEnv(a.cfg.MCP.TokenEnv, a.cfg.TokenEnv)
+	if primary == "AG_AGENT_TOKEN" {
+		return []string{primary}
+	}
+	return []string{primary, "AG_AGENT_TOKEN"}
+}
+
+// platformToken resolves the agent bearer token for the platform MCP endpoint.
+// In-process drivers receive the per-agent environment in cfg.Env (see
+// runtime driverConfig/supervisor); os.Getenv remains a fallback for standalone
+// adapter runs.
+func (a *Adapter) platformToken() string {
+	names := a.platformTokenEnvNames()
+	for _, name := range names {
+		if token := strings.TrimSpace(a.cfg.Env[name]); token != "" {
+			return token
+		}
+	}
+	for _, name := range names {
+		if token := strings.TrimSpace(os.Getenv(name)); token != "" {
+			return token
+		}
+	}
+	return ""
+}
+
 // fetchPlatformToolNames calls MCP tools/list with the agent token.
 func (a *Adapter) fetchPlatformToolNames() []string {
 	if a.cfg.MCP.URL == "" {
 		return nil
 	}
-	token := os.Getenv(tokenEnv(a.cfg.MCP.TokenEnv, a.cfg.TokenEnv))
+	token := a.platformToken()
 	if token == "" {
 		return nil
 	}

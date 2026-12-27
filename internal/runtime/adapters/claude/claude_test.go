@@ -7,10 +7,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"agent-groups/internal/app"
 	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/claude"
 	"agent-groups/internal/runtime/adapters/testutil"
@@ -407,6 +410,212 @@ func TestClaudeAllowlistsPlatformMCPTools(t *testing.T) {
 	}
 	if !allowed || !foundRoomSay {
 		t.Fatalf("claude args missing MCP allowlist: %v", args)
+	}
+}
+
+// decodeDumpedArgs waits for the fake CLI argv dump and decodes it.
+func decodeDumpedArgs(t *testing.T, path string) []string {
+	t.Helper()
+	data := waitFile(t, path, 5*time.Second)
+	var args []string
+	if err := json.Unmarshal(bytes.TrimSpace(data), &args); err != nil {
+		t.Fatalf("decode claude args: %v", err)
+	}
+	return args
+}
+
+// allowedPlatformTools returns the --allowedTools values from claude argv.
+func allowedPlatformTools(args []string) []string {
+	var out []string
+	for i, arg := range args {
+		if arg != "--allowedTools" {
+			continue
+		}
+		for _, next := range args[i+1:] {
+			if strings.HasPrefix(next, "--") {
+				break
+			}
+			out = append(out, next)
+		}
+	}
+	return out
+}
+
+// In-process drivers receive the agent token in cfg.Env (runtime driverConfig),
+// not in the hub process environment; tools/list must authenticate with that
+// token (and fall back to AG_AGENT_TOKEN like the supervisor does), otherwise
+// the adapter silently uses the stub allowlist and Claude denies platform tool
+// calls.
+func TestClaudeAllowlistUsesTokenFromConfigEnv(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+
+	cases := []struct {
+		name        string
+		mcpTokenEnv string
+		tokenEnv    string
+		cfgEnv      map[string]string
+		wantToken   string
+	}{
+		{
+			name:        "configured token env",
+			mcpTokenEnv: "AG_AGENT_TOKEN",
+			tokenEnv:    "AG_AGENT_TOKEN",
+			cfgEnv:      map[string]string{"AG_AGENT_TOKEN": "cfg-env-token"},
+			wantToken:   "cfg-env-token",
+		},
+		{
+			name:        "custom token env",
+			mcpTokenEnv: "CUSTOM_AGENT_TOKEN",
+			tokenEnv:    "CUSTOM_AGENT_TOKEN",
+			cfgEnv:      map[string]string{"CUSTOM_AGENT_TOKEN": "custom-env-token"},
+			wantToken:   "custom-env-token",
+		},
+		{
+			name:        "AG_AGENT_TOKEN fallback in cfg.Env",
+			mcpTokenEnv: "CUSTOM_AGENT_TOKEN",
+			tokenEnv:    "CUSTOM_AGENT_TOKEN",
+			cfgEnv:      map[string]string{"AG_AGENT_TOKEN": "fallback-env-token"},
+			wantToken:   "fallback-env-token",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dumpPath := filepath.Join(t.TempDir(), "claude-args.json")
+			t.Setenv("FAKE_CLAUDE_DUMP_ARGS", dumpPath)
+			// A stale process-env token must not win over cfg.Env.
+			t.Setenv("AG_AGENT_TOKEN", "wrong-process-token")
+
+			var mu sync.Mutex
+			var gotAuth []string
+			mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				auth := r.Header.Get("Authorization")
+				mu.Lock()
+				gotAuth = append(gotAuth, auth)
+				mu.Unlock()
+				if auth != "Bearer "+tc.wantToken {
+					http.Error(w, `{"jsonrpc":"2.0","error":{"code":-32000,"message":"unauthorized"}}`, http.StatusUnauthorized)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"issue_update"},{"name":"task_assign"},{"name":"knowledge_read"}]}}`))
+			}))
+			defer mcp.Close()
+
+			harness, _ := startClaude(t, func(cfg *claude.Config) {
+				cfg.MCP.URL = mcp.URL
+				cfg.MCP.TokenEnv = tc.mcpTokenEnv
+				cfg.TokenEnv = tc.tokenEnv
+				cfg.Env = tc.cfgEnv
+			})
+			waitReady(t, harness, "sess-claude-1")
+
+			args := decodeDumpedArgs(t, dumpPath)
+			allowed := map[string]bool{}
+			for _, tool := range allowedPlatformTools(args) {
+				allowed[tool] = true
+			}
+			for _, want := range []string{
+				"mcp__platform__issue_update",
+				"mcp__platform__task_assign",
+				"mcp__platform__knowledge_read",
+			} {
+				if !allowed[want] {
+					t.Fatalf("--allowedTools missing %q: %v", want, args)
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(gotAuth) == 0 || gotAuth[0] != "Bearer "+tc.wantToken {
+				t.Fatalf("tools/list Authorization = %v, want Bearer %s", gotAuth, tc.wantToken)
+			}
+		})
+	}
+}
+
+// Without any token the adapter must fall back to the full platform tool list,
+// never the deleted memory_capture tool, and prefix every entry with
+// mcp__platform__.
+func TestClaudeAllowlistFallbackCoversPlatformTools(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+	dumpPath := filepath.Join(t.TempDir(), "claude-args.json")
+	t.Setenv("FAKE_CLAUDE_DUMP_ARGS", dumpPath)
+	t.Setenv("AG_AGENT_TOKEN", "")
+
+	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("tools/list should not be called without a token")
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}))
+	defer mcp.Close()
+
+	harness, _ := startClaude(t, func(cfg *claude.Config) {
+		cfg.MCP.URL = mcp.URL
+		cfg.MCP.TokenEnv = "AG_AGENT_TOKEN"
+	})
+	waitReady(t, harness, "sess-claude-1")
+
+	allowed := allowedPlatformTools(decodeDumpedArgs(t, dumpPath))
+	if len(allowed) == 0 {
+		t.Fatalf("fallback --allowedTools is empty")
+	}
+	seen := map[string]bool{}
+	for _, tool := range allowed {
+		if !strings.HasPrefix(tool, "mcp__platform__") {
+			t.Fatalf("fallback allowlist entry %q missing mcp__platform__ prefix: %v", tool, allowed)
+		}
+		seen[strings.TrimPrefix(tool, "mcp__platform__")] = true
+	}
+	if seen["memory_capture"] {
+		t.Fatalf("fallback allowlist still lists removed tool memory_capture")
+	}
+	for _, core := range []string{
+		"whoami", "room_read", "room_say", "issue_update", "task_assign",
+		"knowledge_read", "worker_spawn", "board_edit", "skill_list",
+	} {
+		if !seen[core] {
+			t.Fatalf("fallback allowlist missing core tool %q: %v", core, allowed)
+		}
+	}
+}
+
+// The fallback is a safety net: it must stay in sync with the platform tool
+// registry so a fallback never hides a registered tool, and must not reference
+// deleted tools such as memory_capture.
+func TestFallbackPlatformToolsMatchesRegistry(t *testing.T) {
+	fallback := claude.FallbackPlatformTools()
+	seen := map[string]bool{}
+	for _, name := range fallback {
+		if seen[name] {
+			t.Fatalf("fallback lists duplicate tool %q", name)
+		}
+		seen[name] = true
+	}
+	for _, removed := range []string{"memory_capture", "boss_memory_read", "boss_memory_add", "boss_memory_update"} {
+		if seen[removed] {
+			t.Fatalf("fallback lists removed tool %q", removed)
+		}
+	}
+	var a app.App
+	registered := map[string]bool{}
+	for _, spec := range a.ToolSpecs() {
+		registered[spec.Name] = true
+	}
+	var missing, extra []string
+	for name := range registered {
+		if !seen[name] {
+			missing = append(missing, name)
+		}
+	}
+	for name := range seen {
+		if !registered[name] {
+			extra = append(extra, name)
+		}
+	}
+	sort.Strings(missing)
+	sort.Strings(extra)
+	if len(missing) > 0 || len(extra) > 0 {
+		t.Fatalf("fallbackPlatformTools out of sync with app tool registry: missing=%v extra=%v", missing, extra)
 	}
 }
 
