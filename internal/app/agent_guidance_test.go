@@ -416,14 +416,14 @@ func TestAgentFacingToolDescriptionsAndHints(t *testing.T) {
 	guidanceContainsAll(t, "worker_list status schema", guidanceToolProps(t, "worker_list")["status"].Description,
 		[]string{"created|starting|idle|running|stalled|stopped|error|archived"}, nil)
 	spawnProps := guidanceToolProps(t, "worker_spawn")
-	for _, field := range []string{"provider", "roleTemplate", "customSkills"} {
+	for _, field := range []string{"provider", "roleTemplate"} {
 		if spawnProps[field].Description == "" {
 			t.Fatalf("worker_spawn schema missing %s description", field)
 		}
 	}
-	for _, tool := range []string{"agent_create", "agent_update"} {
-		if guidanceToolProps(t, tool)["customSkills"].Description == "" {
-			t.Fatalf("%s schema missing customSkills description", tool)
+	for _, tool := range []string{"agent_create", "agent_update", "worker_spawn"} {
+		if _, ok := guidanceToolProps(t, tool)["customSkills"]; ok {
+			t.Fatalf("%s schema still advertises legacy customSkills (not rendered)", tool)
 		}
 	}
 
@@ -464,8 +464,8 @@ func TestAgentFacingToolDescriptionsAndHints(t *testing.T) {
 				t.Fatalf("issue %s %s: want CONFLICT, got %v", name, status, serr)
 			}
 			guidanceContainsAll(t, "issue "+name+" status hint", serr.Hint,
-				[]string{"final_rollup", "room_say", "decision", "CoS", "Boss"},
-				[]string{"submit acceptance", "acceptance"})
+				[]string{"final_rollup", "room_say", "decision", "CoS"},
+				[]string{"submit acceptance", "acceptance", "Boss"})
 		}
 	}
 
@@ -475,13 +475,13 @@ func TestAgentFacingToolDescriptionsAndHints(t *testing.T) {
 		[]string{"room_enter", "agent_retry", "switch_model", "memory_capture"},
 	)
 	guidanceContainsAll(t, "delivery.failed hint", deliveryFailureHint,
-		[]string{"agent_start", "delivery_requeue", "Boss"},
-		[]string{"agent_retry", "switch_model", "memory_capture"},
+		[]string{"agent_start", "delivery_requeue", "CoS"},
+		[]string{"agent_retry", "switch_model", "memory_capture", "Boss"},
 	)
 	for _, kind := range []string{"model_unavailable", "runtime_error"} {
 		guidanceContainsAll(t, "agent.error hint "+kind, agentErrorNoticeHint(kind),
-			[]string{"agent_update", "agent_start", "Boss"},
-			[]string{"switch_model", "agent_retry", "memory_capture"},
+			[]string{"agent_update", "agent_start", "CoS"},
+			[]string{"switch_model", "agent_retry", "memory_capture", "Boss"},
 		)
 	}
 }

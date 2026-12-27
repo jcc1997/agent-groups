@@ -24,7 +24,6 @@ func registerWorkerTools() {
 			"nodeId":{"type":"string","description":"执行节点 id；缺省使用 leader 所在 Node"},
 			"prompt":{"type":"string","description":"该 niuma 的专属 prompt（必填）"},
 			"skills":{"type":"array","items":{"type":"string"}},
-			"customSkills":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"description":{"type":"string"}},"required":["name"],"additionalProperties":false},"description":"可选：自定义 skill（name + description）列表"},
 			"inherit":{"type":"boolean","description":"是否继承 leader 配置（默认 true）"},
 			"config":{"type":"object"}
 		},"required":["prompt"],"additionalProperties":false}`, toolWorkerSpawn)

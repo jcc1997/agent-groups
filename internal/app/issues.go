@@ -129,7 +129,7 @@ func validateIssueCreateStatus(status string) *shared.Error {
 		return nil
 	case shared.IssueAccepted, shared.IssueClosed:
 		return shared.Conflict("issue cannot be created as accepted; accepted only comes from an approved Final Rollup request").
-			WithHint("create it as draft/open/cancelled; to complete an issue the Leader sends a final_rollup request card via room_say and the CoS or Boss approves it with a decision")
+			WithHint("create it as draft/open/cancelled; to complete an issue the Leader sends a final_rollup request card via room_say and the CoS approves it with a decision")
 	default:
 		return shared.BadArg("status must be draft, open, or cancelled")
 	}
@@ -141,7 +141,7 @@ func validateIssueUpdateStatus(status string) *shared.Error {
 		return nil
 	case shared.IssueAccepted, shared.IssueClosed:
 		return shared.Conflict("issue cannot be completed directly; accepted only comes from an approved Final Rollup request").
-			WithHint("to complete an issue the Leader sends a final_rollup request card via room_say and the CoS or Boss approves it with a decision; or use status open/draft/cancelled")
+			WithHint("to complete an issue the Leader sends a final_rollup request card via room_say and the CoS approves it with a decision; or use status open/draft/cancelled")
 	default:
 		return shared.BadArg("status must be draft, open, or cancelled")
 	}

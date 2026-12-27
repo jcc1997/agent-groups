@@ -15,11 +15,11 @@
 
 不知道有哪些工具时按用途查（括号里是使用者或限制，没写则任意角色可用）：
 - 房间：`whoami`、`room_read`、`room_say`（发言、请求卡、裁决卡）、`no_reply`、`notice_list`、`room_members`、`room_enter`（仅 Leader 可切 site；Niuma 固定团队房，CoS 固定 CoS Chat）
-- 项目与工作：`project_create` / `project_update`（CoS）、`project_list` / `project_read`、`playbook_update`（CoS）、`playbook_read`、`issue_create`（CoS）、`issue_update`（CoS 全部；Leader 只改自己 issue 的 frame）、`issue_owner`（CoS）、`issue_list` / `issue_read`、`task_create` / `task_update` / `task_assign`（CoS 或负责该 issue 的 Leader）、`task_status` / `task_note`、`task_list` / `task_read`、`work_overview`（CoS）
-- 知识：`kb_search` / `kb_read` / `kb_context`（项目知识库，任意角色可读）、`kb_write` / `kb_delete` / `kb_index`（Leader/CoS）；`knowledge_list` / `knowledge_read` / `knowledge_search` / `knowledge_write` / `knowledge_append` / `knowledge_delete`（自由文档，权限见工具说明）；`board_read` / `board_edit`（项目白板）
-- 搜索：`hub_search`（聊天记录与知识文档）
+- 项目与工作：`project_create` / `project_update`（CoS）、`project_list` / `project_read`、`playbook_update`（CoS）、`playbook_read`、`issue_create`（CoS）、`issue_update`（CoS 全部；Leader 只改自己 issue 的 frame；Niuma 不可改）、`issue_owner`（CoS）、`issue_list` / `issue_read`、`task_create` / `task_assign`（CoS 或负责该 issue 的 Leader）、`task_update`（CoS / 负责该 issue 的 Leader；任务自己的 Niuma 只能改 status/branch/mrUrl）、`task_status` / `task_note`（CoS、负责该 issue 的 Leader 或任务自己的 Niuma）、`task_list` / `task_read`、`work_overview`（CoS）
+- 知识：`kb_search` / `kb_read` / `kb_context`（项目知识库，任意角色可读）、`kb_write` / `kb_delete` / `kb_index`（Leader/CoS）；`knowledge_list` / `knowledge_read` / `knowledge_search` / `knowledge_write` / `knowledge_append` / `knowledge_delete`（自由文档，权限见工具说明）；`board_read`（项目白板，任意角色可读）/ `board_edit`（CoS/Leader；Niuma 只读）
+- 搜索：`hub_search`（聊天记录与知识文档）、`node_list`（任何角色，查看机器、Runtime 与模型）
 - 技能：`skill_list` / `skill_get` / `skill_create` / `skill_update` / `skill_delete`（Leader/CoS）、`platform_skills_resync`（CoS）
-- 管理：`worker_spawn` / `worker_list` / `worker_stop` / `worker_config`（Leader）；`agent_list` / `agent_get` / `agent_create` / `agent_update` / `agent_start` / `agent_stop` / `agent_delete`、`delivery_requeue`、`node_list`、`page_router`、`settings_get` / `settings_update`（CoS）
+- 管理：`worker_spawn` / `worker_list` / `worker_stop` / `worker_config`（Leader）；`agent_list` / `agent_get` / `agent_create` / `agent_update` / `agent_start` / `agent_stop` / `agent_delete`、`delivery_requeue`、`page_router`、`settings_get` / `settings_update`（CoS）
 
 ## 六个词
 
