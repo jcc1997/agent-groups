@@ -188,6 +188,36 @@ describe('ui/Composer adaptive single-line / multiline layout (110/111/133)', ()
     expect(css).toMatch(/\.composer-send \{[^}]*grid-area:\s*send/)
   })
 
+  it('vertically centers the + button, single-line text and send button on the same row (173)', () => {
+    const wrapper = mount(UiComposer, {
+      props: { modelValue: '', allowImages: true, onUpdate: vi.fn(), onSend: vi.fn() },
+    })
+    // Both buttons are 30px tall grid items in the single-line row; the editor
+    // line box must match that height so the text centers with them.
+    const row = wrapper.get('.composer-input-row')
+    expect(row.classes()).not.toContain('composer--multiline')
+    expect(wrapper.find('[data-testid="composer-attach"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="chat-send"]').exists()).toBe(true)
+
+    const css = readFileSync(resolve(process.cwd(), 'src/styles/composer.css'), 'utf8')
+    const rowRule = cssRule(css, '.composer-input-row')
+    const editorRule = cssRule(css, '.composer-editor')
+    const attachRule = cssRule(css, '.composer-attach')
+    const sendRule = cssRule(css, '.composer-send')
+    const multilineEditorRule = cssRule(css, '.composer--multiline .composer-editor')
+
+    // The grid row centers every item; the toolbar buttons are 30px square and
+    // the single-line editor's 30px line-height centers its text inside 30px.
+    expect(rowRule).toMatch(/align-items:\s*center/)
+    expect(attachRule).toMatch(/height:\s*30px/)
+    expect(sendRule).toMatch(/height:\s*30px/)
+    expect(editorRule).toMatch(/min-height:\s*30px/)
+    expect(editorRule).toMatch(/line-height:\s*30px/)
+    expect(editorRule).toMatch(/padding:\s*0\b/)
+    // Multi-line text keeps normal 1.5 line-height once it wraps.
+    expect(multilineEditorRule).toMatch(/line-height:\s*1\.5/)
+  })
+
   it('switches to the two-row layout when the text needs more than one line and back to single-line when cleared', async () => {
     const wrapper = mount(UiComposer, {
       props: { modelValue: '', allowImages: true, onUpdate: vi.fn(), onSend: vi.fn() },

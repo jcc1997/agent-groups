@@ -330,8 +330,11 @@ describe('global CoS alert in the desktop shell', () => {
 describe('CoS status toggle in the topbar (164)', () => {
   const handlers = { connected: true, onTheme: vi.fn() }
   const shortcutLabel = () => {
+    const platform = `${(navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? ''} ${navigator.platform ?? ''}`.toLowerCase()
+    if (platform.includes('mac')) return '⌘ + K'
+    if (platform.includes('win') || platform.includes('linux')) return 'Ctrl + K'
     const ua = navigator.userAgent.toLowerCase()
-    return /mac|darwin|iphone|ipad/.test(ua) ? '⌘K' : 'Ctrl K'
+    return /mac|darwin|iphone|ipad/.test(ua) ? '⌘ + K' : 'Ctrl + K'
   }
 
   function resetChat(): void {
@@ -346,7 +349,7 @@ describe('CoS status toggle in the topbar (164)', () => {
     seedNodes()
   }
 
-  it('renders centered pure text "⌘K CoS <site: label> : Idle" with no avatar or shortcut element', () => {
+  it('renders centered "⌘ + K CoS site: label : Idle" with shortcut/site tag chips and no avatar or kbd', () => {
     resetChat()
     seedIdleCos()
     useViewContextStore().setPageLabel('房间')
@@ -357,8 +360,23 @@ describe('CoS status toggle in the topbar (164)', () => {
     expect(toggle.attributes('data-state')).toBe('ok')
     expect(toggle.attributes('data-phase')).toBe('idle')
     expect(toggle.classes()).not.toContain('is-bad')
-    // Pure text: shortcut + CoS + site label + phase; no avatar/kbd/dot.
-    expect(toggle.text()).toBe(`${shortcutLabel()} CoS <site: 房间> : Idle`)
+    // 192: shortcut keeps the + and site drops the old <> pseudo-brackets.
+    expect(toggle.text()).toBe(`${shortcutLabel()} CoS site: 房间 : Idle`)
+    expect(toggle.text()).not.toContain('<')
+    expect(toggle.text()).not.toContain('>')
+    expect(shortcutLabel()).toMatch(/^(⌘ \+ K|Ctrl \+ K)$/)
+
+    // Shortcut and site are tag/chip elements (spans, not an independent kbd).
+    const shortcutTag = toggle.get('[data-testid="cos-shortcut-tag"]')
+    expect(shortcutTag.element.tagName).toBe('SPAN')
+    expect(shortcutTag.text()).toBe(shortcutLabel())
+    expect(shortcutTag.classes()).toContain('cos-status-tag')
+    expect(shortcutTag.classes()).toContain('cos-status-shortcut')
+    const siteTag = toggle.get('[data-testid="cos-site-tag"]')
+    expect(siteTag.element.tagName).toBe('SPAN')
+    expect(siteTag.text()).toBe('site: 房间')
+    expect(siteTag.classes()).toContain('cos-status-tag')
+    expect(siteTag.classes()).toContain('cos-status-site')
     expect(toggle.find('.ui-avatar').exists()).toBe(false)
     expect(toggle.find('img').exists()).toBe(false)
     expect(toggle.find('.cos-toggle-status-dot').exists()).toBe(false)
@@ -373,6 +391,19 @@ describe('CoS status toggle in the topbar (164)', () => {
     expect(statusRule).toMatch(/left:\s*50%/)
     expect(statusRule).toMatch(/top:\s*50%/)
     expect(statusRule).toMatch(/transform:\s*translate\(-50%,\s*-50%\)/)
+    // 192: readable 13-14px ink text, constrained so it never overlaps brand/right.
+    expect(statusRule).toMatch(/font-size:\s*1[34]px/)
+    expect(statusRule).toMatch(/color:\s*var\(--ink\)/)
+    expect(statusRule).toMatch(/max-width:\s*calc\(100% - \d+px\)/)
+    const tagRule = /\.cos-status-tag\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(tagRule).toMatch(/border:\s*1px solid var\(--hair/)
+    expect(tagRule).toMatch(/border-radius:/)
+    expect(tagRule).toMatch(/background:\s*var\(--sheet-2\)/)
+    const shortcutRule = /\.cos-status-shortcut\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(shortcutRule).toMatch(/font-family:\s*var\(--mono\)/)
+    const siteRule = /\.cos-status-site\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(siteRule).toMatch(/max-width:/)
+    expect(siteRule).toMatch(/text-overflow:\s*ellipsis/)
     expect(source).not.toContain("import Avatar from './ui/Avatar.vue'")
   })
 
@@ -381,12 +412,12 @@ describe('CoS status toggle in the topbar (164)', () => {
     seedIdleCos()
     const viewContext = useViewContextStore()
     const wrapper = mount(AppTopbar, { props: { ...handlers, onNavigate: vi.fn() } })
-    expect(wrapper.get('[data-testid="cos-status-toggle"]').text()).toContain('<site: 页面>')
+    expect(wrapper.get('[data-testid="cos-status-toggle"]').text()).toContain('site: 页面')
 
     viewContext.setPageLabel('小周 直聊')
     await nextTick()
     expect(wrapper.get('[data-testid="cos-status-toggle"]').text()).toBe(
-      `${shortcutLabel()} CoS <site: 小周 直聊> : Idle`,
+      `${shortcutLabel()} CoS site: 小周 直聊 : Idle`,
     )
     // Brand stays left, connection status + theme stay on the right.
     const brand = wrapper.get('.brand')
@@ -407,19 +438,19 @@ describe('CoS status toggle in the topbar (164)', () => {
 
     // Idle: CoS is ok and neither busy nor in the working projection.
     expect(phase()).toBe('idle')
-    expect(statusText()).toBe(`${shortcutLabel()} CoS <site: 页面> : Idle`)
+    expect(statusText()).toBe(`${shortcutLabel()} CoS site: 页面 : Idle`)
 
     // Busy with the chat closed: Working.
     seedIdleCos({ status: 'busy', statusRaw: 'busy' })
     await nextTick()
     expect(phase()).toBe('working')
-    expect(statusText()).toBe(`${shortcutLabel()} CoS <site: 页面> : Working`)
+    expect(statusText()).toBe(`${shortcutLabel()} CoS site: 页面 : Working`)
 
     // Busy with the chat open in front of the boss: Thinking ... (the chat shows 正在整理…).
     chat.setOpen(true)
     await nextTick()
     expect(phase()).toBe('thinking')
-    expect(statusText()).toBe(`${shortcutLabel()} CoS <site: 页面> : Thinking ...`)
+    expect(statusText()).toBe(`${shortcutLabel()} CoS site: 页面 : Thinking ...`)
 
     // Starting is also thinking while the chat is open.
     seedIdleCos({ status: 'starting', statusRaw: 'starting' })
@@ -434,12 +465,12 @@ describe('CoS status toggle in the topbar (164)', () => {
     working.applyEvent({ agentId: 'cos-1', working: true, roomId: 'room-boss', agentName: '小智', role: 'cos' })
     await nextTick()
     expect(phase()).toBe('working')
-    expect(statusText()).toBe(`${shortcutLabel()} CoS <site: 页面> : Working`)
+    expect(statusText()).toBe(`${shortcutLabel()} CoS site: 页面 : Working`)
 
     working.clearAgent('cos-1')
     await nextTick()
     expect(phase()).toBe('idle')
-    expect(statusText()).toBe(`${shortcutLabel()} CoS <site: 页面> : Idle`)
+    expect(statusText()).toBe(`${shortcutLabel()} CoS site: 页面 : Idle`)
   })
 
   it('toggles CoS Chat from the outer status button and the inner cos-chat-toggle, keeps unread inline', async () => {
@@ -450,7 +481,7 @@ describe('CoS status toggle in the topbar (164)', () => {
     const wrapper = mount(AppTopbar, { props: { ...handlers, onNavigate } })
     let toggle = wrapper.get('[data-testid="cos-status-toggle"]')
     const inner = wrapper.get('[data-testid="cos-chat-toggle"]')
-    expect(inner.text()).toContain('CoS <site: 页面>')
+    expect(inner.text()).toContain('CoS site: 页面')
 
     // Default state is hidden (refreshing never pops the window open).
     expect(chat.open).toBe(false)
@@ -468,7 +499,7 @@ describe('CoS status toggle in the topbar (164)', () => {
     await nextTick()
     toggle = wrapper.get('[data-testid="cos-status-toggle"]')
     expect(wrapper.get('[data-testid="cos-chat-unread"]').text()).toBe('2')
-    expect(toggle.text()).toContain('CoS <site: 页面> : Idle')
+    expect(toggle.text()).toContain('CoS site: 页面 : Idle')
     await toggle.trigger('click')
     expect(chat.open).toBe(true)
     expect(chat.unreadCount).toBe(0)
@@ -488,7 +519,7 @@ describe('CoS status toggle in the topbar (164)', () => {
     expect(toggle.attributes('data-state')).toBe('error')
     expect(toggle.classes()).toContain('is-bad')
     expect(toggle.attributes('data-phase')).toBe('idle')
-    expect(toggle.text()).toBe(`${shortcutLabel()} CoS <site: 页面> : Idle`)
+    expect(toggle.text()).toBe(`${shortcutLabel()} CoS site: 页面 : Idle`)
     expect(toggle.attributes('title')).toContain('CoS 这一轮超时了')
     expect(toggle.attributes('title')).toContain('turn timeout raw')
 
@@ -498,7 +529,7 @@ describe('CoS status toggle in the topbar (164)', () => {
     toggle = wrapper.get('[data-testid="cos-status-toggle"]')
     expect(toggle.attributes('data-state')).toBe('offline')
     expect(toggle.classes()).toContain('is-bad')
-    expect(toggle.text()).toBe(`${shortcutLabel()} CoS <site: 页面> : Idle`)
+    expect(toggle.text()).toBe(`${shortcutLabel()} CoS site: 页面 : Idle`)
     expect(toggle.attributes('title')).toContain('CoS 离线')
     expect(toggle.attributes('title')).toContain('Node A')
   })

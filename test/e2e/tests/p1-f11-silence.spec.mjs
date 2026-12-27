@@ -12,6 +12,7 @@ import {
   listMessagesApi,
   openApp,
   readFakeScriptLog,
+  showCosChat,
   sleep,
   startIsolatedHub,
   waitForFakeScriptLog,
@@ -84,6 +85,9 @@ test('P1 F11 silence: one reminder then stop; no_reply pair not reminded and doe
     await expect(page).toHaveURL(/\/rooms$/, { timeout: 30_000 });
 
     const cosChat = page.locator('[data-testid="cos-chat"]');
+    // Feedback 174: CoS Chat starts hidden on page entry; Boss opens it explicitly.
+    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'hidden', { timeout: 20_000 });
+    await showCosChat(page);
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
     await expect(
       cosChat.locator('[data-testid="message-item"]').filter({ hasText: '你好，我是 CoS' }).first(),

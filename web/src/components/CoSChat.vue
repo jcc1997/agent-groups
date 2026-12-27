@@ -612,8 +612,8 @@ function onShortcutKeydown(event: KeyboardEvent): void {
 /* -------------------------------------------------------------------------- */
 
 onMounted(() => {
-  // P0 F1: first entry after onboarding opens the chat; refreshes stay hidden.
-  chatStore.autoOpenOnFirstEntry()
+  // Feedback 174: entering any page (including the first visit) never
+  // auto-opens CoS Chat; the Boss opens it from the topbar toggle or ⌘K.
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', onShortcutKeydown)
     document.addEventListener('pointerdown', onDocumentPointerDown)
@@ -880,10 +880,8 @@ watch(
   box-shadow: var(--shadow);
   overflow: hidden;
   color: var(--ink);
-  transition:
-    transform .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
-    width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
-    max-width .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
+  /* Feedback 133/175: opening paints the prepared window on the first frame
+     (no expand animation); the collapse transition lives on .is-collapsed. */
 }
 /* Collapsed: a compact input bar resting near the bottom of the viewport,
    leaving a real gap to the bottom edge (feedback 092 — never half cut off). */
@@ -892,12 +890,12 @@ watch(
   width: 440px;
   height: auto;
   transform: translate(-50%, calc(50dvh - 100% - 24px));
-  /* Two-stage collapse: ① the chat history folds (body, 0s), ② then the
-     window narrows after the delay below. */
+  /* Feedback 175: only the input bar shrinks + drops; width and transform run
+     together with no delay (the chat body disappears immediately). */
   transition:
     transform .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
-    width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)) .24s,
-    max-width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)) .24s;
+    width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    max-width .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
 }
 .cos-chat-error {
   position: relative;
@@ -952,22 +950,11 @@ watch(
   padding: var(--space-2-5) var(--space-3);
   position: relative;
   opacity: 1;
-  /* Feedback 133: expanding paints the prepared history on the first frame
-     (no delayed height/opacity transition); only collapsing folds below. */
+  /* Feedback 133/175: the prepared history paints immediately on open and is
+     hidden outright on collapse — the body has no transition of its own. */
 }
 .cos-chat.is-collapsed .cos-chat-body {
-  max-height: 0;
-  padding-top: 0;
-  padding-bottom: 0;
-  overflow: hidden;
-  opacity: 0;
-  pointer-events: none;
-  /* Collapsing: fold the history first (no delay), then narrow the window. */
-  transition:
-    max-height .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
-    opacity .18s ease,
-    padding .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
-  transition-delay: 0s;
+  display: none;
 }
 .cos-chat-inner { width: 100%; min-width: 0; }
 .cos-chat-loading { display: grid; gap: var(--space-2); padding: var(--space-4) 0; }

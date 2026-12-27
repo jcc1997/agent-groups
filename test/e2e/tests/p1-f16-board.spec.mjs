@@ -9,6 +9,7 @@ import {
   listMessagesApi,
   mcpTool,
   openApp,
+  showCosChat,
   sleep,
   startIsolatedHub,
   waitForFakeScriptLog,
@@ -206,6 +207,8 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     await expect(page).toHaveURL(/\/rooms$/, { timeout: 30_000 });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
     const cosChat = page.locator('[data-testid="cos-chat"]');
+    // Feedback 174: page entry starts hidden; Boss opens CoS Chat explicitly.
+    await showCosChat(page);
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
     await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'open');
 

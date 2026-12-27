@@ -9,9 +9,9 @@ import { defineStore } from 'pinia'
  *   expands it (feedback 137: no close button).
  * - `open`: the full floating dialog.
  *
- * Every page load starts hidden (feedback 076: refreshing must not pop the
- * window open). Only the first entry of a browser session auto-expands so the
- * first-run onboarding flow (P0 F1) still lands in the open chat.
+ * Every page entry starts hidden (feedback 076/174: refreshing and the first
+ * entry of a session must not pop the window open; the Boss opens it from the
+ * topbar toggle, ⌘K, or the collapsed bar).
  *
  * Feedback 133: opening waits for the boss-room data (`setReady`). Requests
  * made while the data is still loading are remembered and applied once it is
@@ -19,8 +19,6 @@ import { defineStore } from 'pinia'
  * so standalone store/topbar usage keeps its immediate behaviour.
  */
 export type CosChatState = 'hidden' | 'collapsed' | 'open'
-
-const FIRST_ENTRY_KEY = 'ag.cosChat.firstEntry.v1'
 
 export const useCosChatStore = defineStore('cosChat', () => {
   const state = ref<CosChatState>('hidden')
@@ -121,23 +119,6 @@ export const useCosChatStore = defineStore('cosChat', () => {
     expand()
   }
 
-  /**
-   * First entry of a browser session expands the chat (P0 F1 after setup);
-   * refreshes and later visits in the same session stay hidden.
-   */
-  function autoOpenOnFirstEntry(): boolean {
-    try {
-      if (typeof sessionStorage !== 'undefined') {
-        if (sessionStorage.getItem(FIRST_ENTRY_KEY)) return false
-        sessionStorage.setItem(FIRST_ENTRY_KEY, '1')
-      }
-    } catch {
-      return false
-    }
-    openWhenReady(false)
-    return true
-  }
-
   function addUnread(count = 1): void {
     if (state.value === 'open') return
     unreadCount.value = Math.max(0, unreadCount.value + Math.max(1, count))
@@ -167,7 +148,6 @@ export const useCosChatStore = defineStore('cosChat', () => {
     hide,
     toggle,
     openAndFocus,
-    autoOpenOnFirstEntry,
     addUnread,
     clearUnread,
   }
