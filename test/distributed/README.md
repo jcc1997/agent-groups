@@ -23,7 +23,7 @@
 
 - 当前 **没有任何 flow 标记 `pending`**：默认 `node test/distributed/run.mjs` 跑 F1–F11 全量，
   `--strict --bin <bin>` 应 `RESULT: ALL PASS`（exit 0）。本机 2026-12-27 按现行 API/权限契约同步后验证：
-  `node test/distributed/run.mjs --build --strict` → **F1–F11 ALL PASS（harness 73.2s，11/11）**。
+  `node test/distributed/run.mjs --build --strict` → **F1–F11 ALL PASS（harness 62.5s，11/11）**。
   历史基线：2026-12-16 本地 64.7s / 远程 Linux 49.7s（契约同步前）；2026-12-17 跨机 C1–C5 112.2s。
 - `pending` 机制保留给未来新增 flow：带 `pending` 的 flow 默认 `SKIP` 且不计 PASS
   （summary 单列 `PENDING (not counted as PASS)`，`--strict` 使 exit 1）；`--run-pending`
@@ -111,7 +111,7 @@ $TMPDIR/ag-dist-<随机>/                 # 每次运行 mkdtemp，成功即删�
 | **F5** sleep/wake/同 session；显式 stop 不唤醒（S1/M6.4） | 在短 TTL node5 建 leader：start→idle `processState=active/sessionState=live` → 200ms TTL 后 Hub 投影 `processState=sleeping`、`status` 仍 `idle`（不是 stopped）、`sessionState=resumable`、`sessionId` 不变；Node `<node5Data>/agents/<id>/state.json` 为 `sleeping` + 同 sessionId、mode 0600、**不含 token**；node5 日志有 `agent idle sleeping`（idle timer 执行 Manager.Stop）。boss 消息唤醒（兼容 Hub pre-wake `agent auto-woke`+`hub.agent.start` 与 Node 内部 `agent woken from idle sleep` 两路径）→ 回复落库、`lastTurn=replied`、active 投影 `sessionState=live`、sessionId 全程不变；turn 完成后 TTL 重新计时再次 sleeping。显式 stop → `status=stopped`/`processState=stopped`/`sessionState=resumable`/sessionId 保留；再发 boss 消息 2.5s 内无回复、回复数不变、状态仍 stopped、Node state.json 仍 stopped（delivery 行若落库为 failed，不 applied、不唤醒）。 |
 | **F6** Node 离线排队 → 重连按序 replay（S2/M6.5） | 停 node2（保留注册）→ 连发两条 boss 消息：delivery 行保持 pending/dispatched（不 failed/applied）、`seq>0` 递增、无回复、agent DB `status=idle`（不 error）。重启 node2 同 dataDir → 重连后按 seq replay：A/B 各恰好一次回复（合并成一条则 A 在 B 前引用；分两条则 A.seq < B.seq）、deliveries 全 applied、sessionId 不变、`lastTurn=replied`。实测离线期间两条消息合并为 1 条 `pending(seq=1)`，重连后一条合并回复 `seq=3` 且 A 在 B 前。 |
 | **F7** Node 重启 + lastAppliedSeq（S2/M6.5） | 在线回复 A → delivery applied、Node state.json `lastAppliedSeq>=seq`。无 pending 重启 node2：A 不重复回复、idle agent 不被 hello 自动拉起（`agent started` 日志计数不变）、sessionId 保留、状态不变 stopped/error。再停 node2 发 B（pending）→ 重启 node2：state.json 为 stopped+session，Hub 先 ensureAwake 再 replay → B 恰好一次、A 仍一次、deliveries 全 applied、`lastAppliedSeq` 前进到最大 seq、sessionId 不变。实测 seq 1→3。ack 丢失短路（seq≤lastAppliedSeq）留给 Go fake-WS 测试。 |
-| **F8** Hub 硬杀重启 + replay（S2/M6.5） | 停 node2 → 发消息 → delivery pending → `SIGKILL` hub 进程组（含 local node）→ 同 dataDir/端口重启 hub（复用已有 boss token，不打印新 token）→ 重启 node2（同 dataDir，持久 state.json=stopped+session）→ 崩溃前 pending delivery 行 id 全部 applied、回复恰好一次、旧 idle agent 被唤醒且同 session、`lastTurn=replied`、`processState` active/sleeping、`lastAppliedSeq` 前进；auto-started local node 重连。8-T3 后重启首条 delivery 带指令刷新块，fake 回声使 `room_say` 结果 >1KB 触发节点本地 tmp relay，pending 行约 10s relay 超时后才 applied（F8 用 `waitFor` 等全部 applied 再断言恰好一次，约 16.4s）。 |
+| **F8** Hub 硬杀重启 + replay（S2/M6.5） | 停 node2 → 发消息 → delivery pending → `SIGKILL` hub 进程组（含 local node）→ 同 dataDir/端口重启 hub（复用已有 boss token，不打印新 token）→ 重启 node2（同 dataDir，持久 state.json=stopped+session）→ 崩溃前 pending delivery 行 id 全部 applied、回复恰好一次、旧 idle agent 被唤醒且同 session、`lastTurn=replied`、`processState` active/sleeping、`lastAppliedSeq` 前进；auto-started local node 重连。8-T3 后重启首条 delivery 带指令刷新块，fake 回声使 `room_say` 结果 >1KB 触发节点本地 tmp relay；i20 修复后 tool output 落盘不再排 per-agent 队列（不再等满 10s `NODE_ACK_TIMEOUT`），F8 仍用 `waitFor` 等全部 applied 再断言恰好一次（约 6.5s）。 |
 | **F9** Node revoke（S3/M6.6） | ① live revoke node4：`DELETE /nodes/{id}` → Node 收到 `hub.node.revoked` 进程退出（code=0）、status revoked、token WS 握手 401。② node2 上两个已启动 leader、停 node2 制造 pending → revoke node2：status revoked、两个 agent → stopped（sessionId 保留、processState=stopped、sessionState=resumable）、pending 全部置 `failed`（无残留 pending/dispatched、无 applied、无回复）；用 revoked token 重新 `node run` 以 exit 1 失败（401 UNAUTHORIZED / invalid node token）；WS 握手 401。 |
 | **F10** Hub-only 协作 | 静态：nodewire 所有帧类型仅 `node.*`（Node→Hub）或 `hub.*`（Hub→Node）、无 peer/p2p/relay 类帧；`AgentSpec` 无 node/peer 地址字段；`internal/node` 非测试代码只有 1 处 `websocket.Dial` 且来自 `nodeWSURL(cfg.HubURL)`。动态：local leader + node5 niuma（不同节点）经共享 office 广播，niuma 经 hub 回复 → 跨 node 协作只经 Hub，无 node↔node 通道。 |
 | **F11** 代码边界（S0/M6.3b；2026-12-27 同步现行权限/白板契约） | 建 leader（local）→ `POST /api/v1/cos` 建 singleton CoS（fake 运行时、不启动，用一次性 token；`project_create`/`issue_create` 仅 CoS 可调，`docs/collaboration.md` 项目类权限）→ CoS MCP `project_create`（metadata-only）+ `issue_create`（draft；`goal`/`frame`）→ PATCH leader `defaultProjectId` → start leader；leader MCP `knowledge_write(project)` + `board_edit`（项目级 `boards/f11-<run>.board.jsonl`；当前白板是项目知识根下 `.board.jsonl`，旧 `block_insert`/issue board 已移除）。Node 本地 workspace/runtime 目录存在；**hub `<hubData>/agents/<id>` 目录不存在**、`agents/` 只有 `<id>.json` token 文件；walk hubData 无嵌套 `.git`、无 `workspaces/`/`wt`/`repo`、无 legacy `boards/`（根 `.git` 是 hub 自身 auto-git）。`projects/<pid>/knowledge/design/api.md` 与 `projects/<pid>/knowledge/boards/f11-<run>.board.jsonl` 落盘且含 marker；boss 读 API：项目详情（含 issue）、knowledge tree（含白板）/file、`GET /projects/{id}/board?path=...` 均 200 且含 marker；agent detail 不再暴露 `workspace/worktree/branch` 绑定。 |
@@ -141,9 +141,10 @@ $TMPDIR/ag-dist-<随机>/                 # 每次运行 mkdtemp，成功即删�
   `lib.mjs:mcpTool` 跟随 `tmpDir/file` 读回完整 JSON，不断言截断壳。
 - **F8 指令刷新与节点本地 tmp relay**：Hub 重启后首个 delivery 带 8-T3 指令刷新块（约 4KB），fake
   runtime 回声使 `room_say` 结果 >1KB 内联上限 → hub 用 `hub.tool.output.write` 把完整结果写到节点本地
-  tmp；fake runtime 的同步 turn 占住该 agent 的节点队列，relay ack 等满 10s 超时（`NODE_ACK_TIMEOUT`）
-  后 turn 才完成、delivery 变 applied。F8 因此把固定 1.8s sleep 换成 `waitFor` pending 行全部 applied
-  后再断言恰好一次（实测约 16.4s）；断言未放宽，仍是全部 applied + 回复恰好一次 + sessionId 不变。
+  tmp。此前该回写排在 per-agent 串行队列里，与同步 turn 互相等待，等满 10s `NODE_ACK_TIMEOUT` 才
+  applied；i20（`7a9f82b3`，合并 `398222d2`）把 tool output 落盘移出队列后恢复即时 ack（F8 约 6.5s）。
+  F8 仍用 `waitFor` 等 pending 行全部 applied 后再断言恰好一次（断言仍是全部 applied + 回复恰好一次 +
+  sessionId 不变）。
 - **Node 重连判定**：`/nodes` 的 `online` 有 45s lastSeen 窗口，停进程后 status 可能仍显示
   online；F6–F8 用进程级 `node websocket connected` 日志（新进程）或 hub 新日志作为真实重连
   信号，并在 stop 后留 800ms 让 hub 感知 WS 关闭。
@@ -215,23 +216,23 @@ node test/distributed/cross-machine.mjs --port 46321 --keep --timeout 40 --verbo
 ```bash
 node --check test/distributed/run.mjs
 node test/distributed/run.mjs --build --strict
-# → RESULT: ALL PASS (73.2s); leftover processes: none; run dir removed
+# → RESULT: ALL PASS (62.5s); leftover processes: none; run dir removed
 ```
 
-| Flow | 耗时（2026-12-27） | 备注 |
+| Flow | 耗时（2026-12-27，i20 后） | 备注 |
 |---|---|---|
-| F1 | 1133ms | |
-| F2 | 1336ms | boss message content array |
-| F3 | 2361ms | boss office read 200 (3-T6)；room_say messages[]；room_read 未读即已读 |
-| F4 | 2622ms | boss message content array |
-| F5 | 4162ms | |
-| F6 | 6988ms | |
-| F7 | 11761ms | |
-| F8 | 16361ms | 含重启后指令刷新触发的 10s tool-output relay 超时等待 |
-| F9 | 19322ms | |
-| F10 | 1292ms | room_say messages[] |
-| F11 | 67ms | CoS 建项目/issue + leader board_edit + project board API |
-| 总计 | **73.2s**（RESULT，含 `--build` 构建与 setup） | 11/11 PASS，exit 0 |
+| F1 | 1124ms | |
+| F2 | 1286ms | boss message content array |
+| F3 | 2169ms | boss office read 200 (3-T6)；room_say messages[]；room_read 未读即已读 |
+| F4 | 2543ms | boss message content array |
+| F5 | 4103ms | |
+| F6 | 6859ms | |
+| F7 | 11541ms | |
+| F8 | 6535ms | i20 修复 tool output 落盘不再等 10s relay 超时 |
+| F9 | 19347ms | |
+| F10 | 1293ms | room_say messages[] |
+| F11 | 53ms | CoS 建项目/issue + leader board_edit + project board API |
+| 总计 | **62.5s**（RESULT，含 setup） | 11/11 PASS，exit 0 |
 
 - 2026-12-27 同步的漂移：Boss 消息 `content` 数组；消息正文从 `content` 解析（无顶层 `text`）；Boss
   可读 office（3-T6）；MCP `room_say` 的 `messages[]` 形状与返回值；F11 `project_create`/`issue_create`
