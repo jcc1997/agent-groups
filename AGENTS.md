@@ -25,6 +25,7 @@
 | 第一次接手这个项目的工作 | `bootstrap` |
 | 改代码或文档，直到合并 | `ship-change` |
 | 完整的结果交给 Boss 验收 | `feature-acceptance` |
+| 改 UI / 写页面 | `ui` |
 
 当前计划见 [PRD](docs/project/prd.md) 第 9 部分，当前目标见 [strategy.md](docs/project/strategy.md)，术语见 [glossary.md](docs/glossary.md)，其他文档见 [docs/README.md](docs/README.md)。
 

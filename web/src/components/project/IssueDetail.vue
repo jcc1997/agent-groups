@@ -1451,9 +1451,10 @@ onBeforeUnmount(() => {
   scroll-margin-top: 24px;
   transition: background-color 0.2s var(--ease);
 }
+/* 184: highlight uses a rounded tinted fill, no inset left bar. */
 .task-highlight {
+  border-radius: 6px;
   background: color-mix(in srgb, var(--amber) 14%, transparent);
-  box-shadow: inset 2px 0 0 var(--amber);
 }
 .task-summary {
   color: var(--ink);

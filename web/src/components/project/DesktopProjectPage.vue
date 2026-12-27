@@ -522,10 +522,11 @@ function selectKnowledgeFile(path: string): void {
           <template v-else-if="isKnowledgeRoute">
             <div class="knowledge-browser" :class="{ 'tree-open': treeOpen, 'tree-closed': !treeOpen }">
               <aside
-                v-show="treeOpen"
                 id="knowledge-tree-panel"
                 class="knowledge-browser-index"
                 aria-label="知识库文件"
+                :aria-hidden="treeOpen ? 'false' : 'true'"
+                :inert="treeOpen ? undefined : true"
               >
                 <div class="knowledge-index-head">
                   <div class="knowledge-search-row">
@@ -946,7 +947,7 @@ function selectKnowledgeFile(path: string): void {
   position: relative;
   flex: 0 0 auto;
 }
-/* Project settings menu: same 40px control size as the back button. */
+/* Project settings menu: same 40px circular ghost control as the back button. */
 .project-menu-button {
   display: inline-flex;
   align-items: center;
@@ -954,27 +955,24 @@ function selectKnowledgeFile(path: string): void {
   width: 40px;
   height: 40px;
   padding: 0;
-  border: 1px solid var(--hair);
-  border-radius: 8px;
-  background: var(--sheet);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
   color: var(--ink-2);
   line-height: 1;
   cursor: pointer;
   transition:
-    border-color 0.15s var(--ease),
     background 0.15s var(--ease),
     color 0.15s var(--ease);
 }
 .project-menu-button:hover,
 .project-menu-button[aria-expanded='true'] {
-  border-color: var(--hair-strong);
   background: var(--sheet-2);
   color: var(--ink);
 }
 .project-menu-button:focus-visible {
-  outline: none;
-  border-color: var(--copper);
-  box-shadow: 0 0 0 3px rgba(160, 78, 44, 0.16);
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
 }
 .project-menu {
   position: absolute;
@@ -1141,12 +1139,17 @@ function selectKnowledgeFile(path: string): void {
 }
 .knowledge-browser {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3) var(--space-5);
+  grid-template-columns: 0 minmax(0, 1fr);
+  column-gap: 0;
+  row-gap: var(--space-3);
   align-items: start;
+  transition:
+    grid-template-columns 0.22s var(--ease),
+    column-gap 0.22s var(--ease);
 }
 .knowledge-browser.tree-open {
-  grid-template-columns: 208px minmax(0, 1fr);
+  grid-template-columns: 224px minmax(0, 1fr);
+  column-gap: var(--space-5);
 }
 /* Search lives at the top of the left tree panel; no standalone page-width bar. */
 .knowledge-index-head {
@@ -1173,46 +1176,59 @@ function selectKnowledgeFile(path: string): void {
   width: 100%;
   padding-left: calc(var(--space-2) + 19px);
 }
+/* 187: same 40px circular ghost look as the project back button. */
 .knowledge-tree-toggle {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 40px;
+  height: 40px;
   padding: 0;
-  border: 1px solid var(--hair);
-  border-radius: 6px;
-  background: var(--sheet);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
   color: var(--ink-2);
   cursor: pointer;
+  transition:
+    background 0.15s var(--ease),
+    color 0.15s var(--ease);
 }
 .knowledge-tree-toggle:hover {
-  border-color: var(--hair-strong);
   background: var(--sheet-2);
   color: var(--ink);
 }
 .knowledge-tree-toggle:focus-visible {
   outline: 2px solid var(--copper);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 .knowledge-browser-index,
 .knowledge-browser-main {
   min-width: 0;
 }
+/* Collapsed tree stays mounted so width + opacity animate instead of jumping. */
 .knowledge-browser-index {
   grid-column: 1;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s var(--ease);
 }
 .knowledge-browser-main {
   position: relative;
-  grid-column: 1;
-}
-.knowledge-browser.tree-open .knowledge-browser-main {
   grid-column: 2;
+  padding-left: 0;
+  transition: padding-left 0.22s var(--ease);
 }
-/* Collapsed tree: a small icon at the top-left of the content restores it. */
+/* 187: a 1px hair divider separates the open tree from the document. */
+.knowledge-browser.tree-open .knowledge-browser-index {
+  opacity: 1;
+  pointer-events: auto;
+  border-right: 1px solid var(--hair);
+}
+/* Collapsed tree: the 40px restore icon sits at the content top-left. */
 .knowledge-browser.tree-closed .knowledge-browser-main {
-  padding-left: 36px;
+  padding-left: 52px;
 }
 .knowledge-tree-restore {
   position: absolute;
@@ -1256,26 +1272,52 @@ function selectKnowledgeFile(path: string): void {
     animation: none;
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .knowledge-browser,
+  .knowledge-browser-index,
+  .knowledge-browser-main,
+  .knowledge-tree-toggle {
+    transition: none;
+  }
+}
 @media (max-width: 1100px) {
   .knowledge-browser.tree-open {
-    grid-template-columns: 180px minmax(0, 1fr);
-    gap: var(--space-4);
+    grid-template-columns: 190px minmax(0, 1fr);
+    column-gap: var(--space-4);
   }
 }
 @media (max-width: 900px) {
   .project-entries {
     grid-template-columns: minmax(0, 1fr);
   }
+  .knowledge-browser,
   .knowledge-browser.tree-open {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4);
+    column-gap: 0;
+    row-gap: 0;
   }
-  .knowledge-browser.tree-open .knowledge-browser-main {
+  .knowledge-browser-index,
+  .knowledge-browser.tree-open .knowledge-browser-index {
     grid-column: 1;
+    grid-row: 1;
+    max-height: 0;
+    border-right: 0;
+    opacity: 0;
+    transition:
+      max-height 0.22s var(--ease),
+      opacity 0.18s var(--ease);
   }
-  .knowledge-browser-index {
+  .knowledge-browser.tree-open .knowledge-browser-index {
+    max-height: 420px;
+    margin-bottom: var(--space-3);
     padding-bottom: var(--space-3);
     border-bottom: 1px solid var(--hair);
+    opacity: 1;
+  }
+  .knowledge-browser-main,
+  .knowledge-browser.tree-open .knowledge-browser-main {
+    grid-column: 1;
+    grid-row: 2;
   }
 }
 </style>

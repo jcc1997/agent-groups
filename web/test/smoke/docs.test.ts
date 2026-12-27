@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -391,35 +393,86 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     const hub = docsHub({ extraFiles: [{ path: 'docs/other.md', content: '# Other\n' }] })
     const empty = await mountProjectPage('/projects/proj-1/docs', hub)
     expect(empty.wrapper.find('[data-testid="knowledge-reader-empty"]').exists()).toBe(true)
-    expect((empty.wrapper.get('.knowledge-browser-index').element as HTMLElement).style.display).not.toBe('none')
+    expect(empty.wrapper.get('.knowledge-browser').classes()).toContain('tree-open')
     expect(empty.wrapper.find('.knowledge-browser-bar').exists()).toBe(false)
 
     const { wrapper, router } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
     await flushPromises()
     await nextTick()
-    const browse = () => wrapper.get('.knowledge-browser-index').element as HTMLElement
-    expect(browse().style.display).not.toBe('none')
+    const browser = () => wrapper.get('.knowledge-browser')
+    const index = () => wrapper.get('.knowledge-browser-index')
+    expect(browser().classes()).toContain('tree-open')
+    expect(index().attributes('aria-hidden')).toBe('false')
     // Selecting another file keeps the tree in the left column (no auto-fold).
     await wrapper.get('[data-file-path="docs/other.md"]').trigger('click')
     await flushPromises()
     await nextTick()
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/projects/proj-1/docs/docs/other.md')
-    expect(browse().style.display).not.toBe('none')
+    expect(browser().classes()).toContain('tree-open')
 
-    // Collapse: tree hides; a small restore icon sits at the content top-left, not a page-wide bar.
+    // 187: collapse keeps the aside mounted (animated width/opacity) and marks it
+    // hidden; a 40px restore icon sits at the content top-left, not a page-wide bar.
     const toggle = wrapper.get('.knowledge-browser-index [data-testid="knowledge-tree-toggle"]')
     await toggle.trigger('click')
     await nextTick()
-    expect(browse().style.display).toBe('none')
+    expect(browser().classes()).toContain('tree-closed')
+    expect(browser().classes()).not.toContain('tree-open')
+    expect(index().attributes('aria-hidden')).toBe('true')
+    expect(index().attributes('inert')).toBeTruthy()
     expect(wrapper.find('.knowledge-browser-bar').exists()).toBe(false)
     const restore = wrapper.get('.knowledge-browser-main [data-testid="knowledge-tree-toggle"]')
+    expect(restore.classes()).toContain('knowledge-tree-restore')
     expect(restore.attributes('aria-expanded')).toBe('false')
     expect(restore.attributes('aria-label')).toBe('展开知识树')
     await restore.trigger('click')
     await nextTick()
-    expect(browse().style.display).toBe('')
+    expect(browser().classes()).toContain('tree-open')
+    expect(index().attributes('aria-hidden')).toBe('false')
+    expect(index().attributes('inert')).toBeUndefined()
     expect(wrapper.get('.knowledge-browser-index [data-testid="knowledge-tree-toggle"]').attributes('aria-expanded')).toBe('true')
+  })
+
+  it('187 makes the tree restore toggle a 40px circular ghost like the back button, animates the tree and draws a hair divider', () => {
+    const pageSource = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'),
+      'utf8',
+    )
+    const style = pageSource.slice(pageSource.indexOf('<style scoped>'))
+    const toggleRule = style.match(/\.knowledge-tree-toggle\s*\{([^}]*)\}/)
+    expect(toggleRule, '.knowledge-tree-toggle rule').toBeTruthy()
+    expect(toggleRule![1]).toMatch(/width:\s*40px/)
+    expect(toggleRule![1]).toMatch(/height:\s*40px/)
+    expect(toggleRule![1]).toMatch(/border-radius:\s*999px/)
+    expect(toggleRule![1]).toMatch(/border:\s*1px solid transparent/)
+    expect(toggleRule![1]).toMatch(/background:\s*transparent/)
+    expect(style).toMatch(/\.knowledge-tree-toggle:hover\s*\{[^}]*background:\s*var\(--sheet-2\)/s)
+    expect(style).toMatch(/\.knowledge-tree-toggle:focus-visible\s*\{[^}]*outline:/s)
+    // Animated collapse/expand: grid track + opacity transitions, not display: none.
+    expect(style).toMatch(/\.knowledge-browser\s*\{[^}]*transition:[^}]*grid-template-columns/s)
+    expect(style).toMatch(/\.knowledge-browser-index\s*\{[^}]*transition:[^}]*opacity/s)
+    expect(pageSource).not.toMatch(/class="knowledge-browser-index"[\s\S]{0,120}v-show=/)
+    // Open tree panel has a 1px hair divider on its right edge.
+    expect(style).toMatch(/\.knowledge-browser\.tree-open \.knowledge-browser-index\s*\{[^}]*border-right:\s*1px solid var\(--hair\)/s)
+  })
+
+  it('184 selected tree rows use a rounded tinted fill, never an inset left highlight bar', async () => {
+    const tree = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/KnowledgeTree.vue'),
+      'utf8',
+    )
+    const style = tree.slice(tree.indexOf('<style scoped>'))
+    const selectedRule = style.match(/\.knowledge-node\.selected\s*\{([^}]*)\}/)
+    expect(selectedRule, '.knowledge-node.selected rule').toBeTruthy()
+    expect(selectedRule![1]).not.toMatch(/box-shadow/)
+    expect(selectedRule![1]).not.toMatch(/border-left/)
+    expect(selectedRule![1]).toMatch(/background:\s*color-mix\(in srgb, var\(--copper\) 12%, var\(--sheet\)\)/)
+    const hub = docsHub()
+    const { wrapper } = await mountProjectPage('/projects/proj-1/docs/docs/guide.md', hub)
+    await flushPromises()
+    await nextTick()
+    const selected = wrapper.get('[data-testid="knowledge-file-link"][data-file-path="docs/guide.md"]')
+    expect(selected.classes()).toContain('selected')
   })
 
   it('keeps an icon-only tree toggle beside a small search input, filters the tree, and shows hierarchy in a tinted container', async () => {
@@ -449,12 +502,14 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
 
     await toggle.trigger('click')
     await nextTick()
-    expect((index.element as HTMLElement).style.display).toBe('none')
+    expect(wrapper.get('.knowledge-browser').classes()).toContain('tree-closed')
+    expect(index.attributes('aria-hidden')).toBe('true')
     const restore = wrapper.get('.knowledge-browser-main [data-testid="knowledge-tree-toggle"]')
     expect(restore.attributes('aria-expanded')).toBe('false')
     await restore.trigger('click')
     await nextTick()
-    expect((index.element as HTMLElement).style.display).toBe('')
+    expect(wrapper.get('.knowledge-browser').classes()).toContain('tree-open')
+    expect(index.attributes('aria-hidden')).toBe('false')
 
     const container = wrapper.get('[data-testid="knowledge-tree-container"]')
     expect(container.find('[data-testid="knowledge-tree"]').exists()).toBe(true)
@@ -658,27 +713,32 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(updatedToc[0]!.attributes('data-node-id')).toBe('n1a0')
   })
 
-  it('copies board Markdown in node order via the docs menu and shows success/failure feedback', async () => {
+  it('188 copies board Markdown in node order straight from a single copy icon button (no dropdown) and shows success/failure feedback', async () => {
     const writeText = vi.fn(async () => undefined)
     stubClipboard(writeText)
     const hub = docsHub()
     const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${BOARD_PATH}`, hub)
     const ui = useUiStore()
     const toast = vi.spyOn(ui, 'toast')
-    await wrapper.get('[data-testid="docs-more-menu"]').trigger('click')
-    await nextTick()
-    await wrapper.get('[data-testid="docs-copy-markdown"]').trigger('click')
+    // 188: only one action exists (copy as Markdown), so it's a direct icon button.
+    expect(wrapper.find('[data-testid="docs-more-menu"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="docs-more-dropdown"]').exists()).toBe(false)
+    const copy = wrapper.get('[data-testid="docs-copy-markdown"]')
+    expect(copy.element.tagName).toBe('BUTTON')
+    expect(copy.attributes('aria-label')).toBe('复制成 Markdown')
+    expect(copy.attributes('title')).toBe('复制成 Markdown')
+    expect(copy.text().trim()).toBe('')
+    expect(copy.find('svg[data-icon="copy"]').exists()).toBe(true)
+    await copy.trigger('click')
     await flushPromises()
     expect(writeText).toHaveBeenCalledWith(boardToMarkdown(boardFixture()))
     expect(toast).toHaveBeenCalledWith('已复制 Markdown')
-    expect(wrapper.find('[data-testid="docs-more-dropdown"]').exists()).toBe(false)
 
     const failing = vi.fn(async () => {
       throw new Error('denied')
     })
     stubClipboard(failing)
     Object.defineProperty(document, 'execCommand', { configurable: true, writable: true, value: vi.fn(() => false) })
-    await wrapper.get('[data-testid="docs-more-menu"]').trigger('click')
     await wrapper.get('[data-testid="docs-copy-markdown"]').trigger('click')
     await flushPromises()
     expect(toast).toHaveBeenCalledWith('复制失败，请检查剪贴板权限', 'error')
