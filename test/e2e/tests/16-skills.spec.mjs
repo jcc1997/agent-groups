@@ -347,22 +347,37 @@ test('S1-UI skills repo editor on /settings/skills and leader skill selection on
   // state (name value + checked state == before) before toggling; a late
   // applyDetail would otherwise overwrite the click and save would post the
   // default 3-skill set (full-suite flake).
+  // Feedback 195: Skills is a two-column enable picker (left = unselected,
+  // right = selected) with no detail pane.
+  const unselectedCol = page.getByTestId('leader-skill-unselected');
+  const selectedCol = page.getByTestId('leader-skill-selected');
+  await expect(unselectedCol).toContainText('未启用');
+  await expect(selectedCol).toContainText('已启用');
+  await expect(page.getByTestId('leader-skill-detail')).toHaveCount(0);
+  const wasSelected = before.includes('write-frame');
   const modelBox = page.getByTestId('leader-skill-write-frame');
   await expect(modelBox).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('config-name-input')).toHaveValue(leader.agent.name, { timeout: 15_000 });
   const modelCheckbox = modelBox.locator('input[type="checkbox"]');
-  if (before.includes('write-frame')) {
+  if (wasSelected) {
     await expect(modelCheckbox).toBeChecked({ timeout: 15_000 });
+    await expect(selectedCol.getByTestId('leader-skill-write-frame')).toBeVisible();
   } else {
     await expect(modelCheckbox).not.toBeChecked({ timeout: 15_000 });
+    await expect(unselectedCol.getByTestId('leader-skill-write-frame')).toBeVisible();
   }
   await expect(page.getByTestId('config-skills-save')).toBeEnabled({ timeout: 15_000 });
-  await modelBox.click();
-  // The click sticks: the checkbox now reflects the inverted selection.
-  await expect(modelCheckbox).toBeChecked({ checked: !before.includes('write-frame'), timeout: 10_000 });
+  // Feedback 196: clicking the row text does not toggle; only the checkbox does.
+  await modelBox.locator('.skill-name').click();
+  await expect(modelCheckbox).toBeChecked({ checked: wasSelected, timeout: 5_000 });
+  await expect(page.getByTestId('config-skills-save')).toBeEnabled({ timeout: 5_000 });
+  await modelCheckbox.click();
+  // The click sticks and the row moves to the opposite column (195/196).
+  await expect(modelCheckbox).toBeChecked({ checked: !wasSelected, timeout: 10_000 });
+  await expect((wasSelected ? unselectedCol : selectedCol).getByTestId('leader-skill-write-frame')).toBeVisible();
   await page.getByTestId('config-skills-save').click();
   await expect(page.getByTestId('config-section-skills')).toContainText('已保存', { timeout: 15_000 });
-  const expected = before.includes('write-frame')
+  const expected = wasSelected
     ? before.filter((id) => id !== 'write-frame')
     : [...before, 'write-frame'];
   await expect
