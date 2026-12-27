@@ -334,13 +334,14 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
   it('lists .md and .board.jsonl distinctly, opens board via new API (never /boards/), and md via knowledge file', async () => {
     const hub = docsHub()
     const { wrapper } = await mountProjectPage('/projects/proj-1/docs/docs/guide.md', hub)
-    // The file list is folded into a collapsible area once a document is open.
+    // 172: fixed left tree + right content; no standalone knowledge-browser-bar.
+    expect(wrapper.find('.knowledge-browser-bar').exists()).toBe(false)
     const browse = wrapper.get('.knowledge-browser-index').element as HTMLElement
-    expect(browse.style.display).toBe('none')
-    expect(wrapper.get('[data-testid="knowledge-tree-toggle"]').attributes('aria-expanded')).toBe('false')
-    await wrapper.get('[data-testid="knowledge-tree-toggle"]').trigger('click')
     expect(browse.style.display).toBe('')
-    expect(wrapper.get('[data-testid="knowledge-tree-toggle"]').attributes('aria-expanded')).toBe('true')
+    const indexToggle = wrapper.get('.knowledge-browser-index [data-testid="knowledge-tree-toggle"]')
+    expect(indexToggle.attributes('aria-expanded')).toBe('true')
+    // Search lives at the top of the left tree panel.
+    expect(wrapper.get('.knowledge-browser-index [data-testid="knowledge-search"]').exists()).toBe(true)
 
     const tree = wrapper.get('[data-testid="knowledge-tree"]')
     const env = tree.get('[data-file-path="docs/guide.md"]')
@@ -386,22 +387,39 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(hub.calls.some((call) => call.method === 'GET' && call.path.endsWith(`/knowledge/file`))).toBe(true)
   })
 
-  it('keeps the knowledge tree open on the docs tab without a file and folds it after selecting a file', async () => {
+  it('keeps the knowledge tree persistent on the left and collapses/expands it manually (172)', async () => {
     const hub = docsHub({ extraFiles: [{ path: 'docs/other.md', content: '# Other\n' }] })
     const empty = await mountProjectPage('/projects/proj-1/docs', hub)
     expect(empty.wrapper.find('[data-testid="knowledge-reader-empty"]').exists()).toBe(true)
     expect((empty.wrapper.get('.knowledge-browser-index').element as HTMLElement).style.display).not.toBe('none')
+    expect(empty.wrapper.find('.knowledge-browser-bar').exists()).toBe(false)
 
     const { wrapper, router } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    await flushPromises()
+    await nextTick()
     const browse = () => wrapper.get('.knowledge-browser-index').element as HTMLElement
-    await wrapper.get('[data-testid="knowledge-tree-toggle"]').trigger('click')
-    expect(browse().style.display).toBe('')
+    expect(browse().style.display).not.toBe('none')
+    // Selecting another file keeps the tree in the left column (no auto-fold).
     await wrapper.get('[data-file-path="docs/other.md"]').trigger('click')
     await flushPromises()
     await nextTick()
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/projects/proj-1/docs/docs/other.md')
+    expect(browse().style.display).not.toBe('none')
+
+    // Collapse: tree hides; a small restore icon sits at the content top-left, not a page-wide bar.
+    const toggle = wrapper.get('.knowledge-browser-index [data-testid="knowledge-tree-toggle"]')
+    await toggle.trigger('click')
+    await nextTick()
     expect(browse().style.display).toBe('none')
+    expect(wrapper.find('.knowledge-browser-bar').exists()).toBe(false)
+    const restore = wrapper.get('.knowledge-browser-main [data-testid="knowledge-tree-toggle"]')
+    expect(restore.attributes('aria-expanded')).toBe('false')
+    expect(restore.attributes('aria-label')).toBe('展开知识树')
+    await restore.trigger('click')
+    await nextTick()
+    expect(browse().style.display).toBe('')
+    expect(wrapper.get('.knowledge-browser-index [data-testid="knowledge-tree-toggle"]').attributes('aria-expanded')).toBe('true')
   })
 
   it('keeps an icon-only tree toggle beside a small search input, filters the tree, and shows hierarchy in a tinted container', async () => {
@@ -415,23 +433,28 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     await flushPromises()
     await nextTick()
 
-    const toggle = wrapper.get('[data-testid="knowledge-tree-toggle"]')
+    // 172: no standalone bar; the tree panel starts with search + collapse icon.
+    expect(wrapper.find('.knowledge-browser-bar').exists()).toBe(false)
+    const index = wrapper.get('.knowledge-browser-index')
+    const toggle = index.get('[data-testid="knowledge-tree-toggle"]')
     expect(toggle.text().trim()).toBe('')
     expect(toggle.find('svg').exists()).toBe(true)
-    expect(toggle.attributes('aria-label')).toBe('展开知识树')
-    expect(toggle.attributes('aria-expanded')).toBe('false')
-    expect(wrapper.find('[data-testid="knowledge-search"]').exists()).toBe(false)
+    expect(toggle.attributes('aria-label')).toBe('收起知识树')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+
+    const searchInput = index.get('[data-testid="knowledge-search"]')
+    expect(searchInput.classes()).toContain('ui-input--sm')
+    // The collapse icon button sits immediately to the right of the search box inside the tree panel.
+    expect(searchInput.element.parentElement?.nextElementSibling).toBe(toggle.element)
 
     await toggle.trigger('click')
     await nextTick()
-    expect(toggle.attributes('aria-expanded')).toBe('true')
-    expect(toggle.attributes('aria-label')).toBe('收起知识树')
-
-    const bar = wrapper.get('.knowledge-browser-bar')
-    const searchInput = bar.get('[data-testid="knowledge-search"]')
-    expect(searchInput.classes()).toContain('ui-input--sm')
-    // The collapse/expand icon button sits immediately to the right of the search box.
-    expect(searchInput.element.parentElement?.nextElementSibling).toBe(toggle.element)
+    expect((index.element as HTMLElement).style.display).toBe('none')
+    const restore = wrapper.get('.knowledge-browser-main [data-testid="knowledge-tree-toggle"]')
+    expect(restore.attributes('aria-expanded')).toBe('false')
+    await restore.trigger('click')
+    await nextTick()
+    expect((index.element as HTMLElement).style.display).toBe('')
 
     const container = wrapper.get('[data-testid="knowledge-tree-container"]')
     expect(container.find('[data-testid="knowledge-tree"]').exists()).toBe(true)
@@ -766,7 +789,6 @@ describe('ordinary markdown document read/edit', () => {
     const confirm = vi.spyOn(ui, 'confirm').mockResolvedValueOnce({ ok: false })
     await wrapper.get('[data-testid="doc-edit-trigger"]').trigger('click')
     await wrapper.get('[data-testid="doc-editor"]').setValue('未保存草稿')
-    await wrapper.get('[data-testid="knowledge-tree-toggle"]').trigger('click')
     await wrapper.get('[data-file-path="docs/other.md"]').trigger('click')
     await nextTick()
     await flushPromises()

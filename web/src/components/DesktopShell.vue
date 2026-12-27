@@ -1,3 +1,8 @@
+<script lang="ts">
+/** Below this width the nav labels no longer fit, so switch to icon-only. */
+export const COMPACT_NAV_WIDTH = 140
+</script>
+
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
@@ -24,10 +29,13 @@ const props = defineProps<{
   offline?: number
   /** Hub/app version shown in the footer. */
   version?: string
+  /** Execution nodes shown in the sidebar footer (name + state). */
+  nodes?: readonly { id: string; name?: string; status: string }[]
 }>()
 
 const navWidth = ref(208)
-const compact = computed(() => navWidth.value < 104)
+// Feedback 152: icon-only as soon as the text would not fit instead of truncating.
+const compact = computed(() => navWidth.value < COMPACT_NAV_WIDTH)
 
 let startX = 0
 let startWidth = 0
@@ -76,7 +84,7 @@ useEventListener(window, 'blur', onPointerUp)
     <ConnectionBanner :status="props.connectionStatus" />
     <CosAlert />
     <div class="workspace">
-      <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" :version="props.version" :offline="props.offline" />
+      <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" :version="props.version" :offline="props.offline" :nodes="props.nodes" />
       <button
         type="button"
         class="nav-resizer"

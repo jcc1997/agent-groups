@@ -87,49 +87,59 @@ test('T4-ADMIN issue cancel/reopen UI + config rollback + FTS incremental', asyn
   expect(listSection?.height ?? 0).toBeGreaterThanOrEqual(300);
   expectAlignedIssueList(await issueListColumns(page));
 
+  // Feedback 172: back arrow + bottom-aligned caption + title on the left;
+  // project pages never offer the create-project button, settings sits right.
   const listBack = page.getByTestId('project-back-to-list');
   await expect(listBack).toBeVisible();
-  await expect(listBack).toHaveText('项目列表');
+  await expect(listBack).toHaveAttribute('title', '返回项目列表');
+  const listCaption = page.getByTestId('project-back-caption');
+  await expect(listCaption).toHaveText('项目列表');
   const listBackBox = await listBack.boundingBox();
-  const listActionsBox = await page.getByTestId('project-locator-actions').boundingBox();
+  const listCaptionBox = await listCaption.boundingBox();
+  const listTitleBox = await page.getByTestId('project-title').boundingBox();
   const listPageBox = await page.getByTestId('project-page').boundingBox();
   expect(listBackBox?.height ?? 0).toBeGreaterThanOrEqual(36);
-  expect((listBackBox?.x ?? 0) + (listBackBox?.width ?? 0)).toBeGreaterThan(
-    (listPageBox?.x ?? 0) + (listPageBox?.width ?? 0) / 2,
-  );
+  expect(listBackBox?.x ?? 0).toBeLessThan((listPageBox?.x ?? 0) + (listPageBox?.width ?? 0) / 2);
+  expect(listCaptionBox?.x ?? 0).toBeGreaterThanOrEqual((listBackBox?.x ?? 0) + (listBackBox?.width ?? 0));
+  expect(listCaptionBox?.x ?? 0).toBeLessThan(listTitleBox?.x ?? 0);
   expect(
     Math.abs(
-      (listBackBox?.y ?? 0) + (listBackBox?.height ?? 0) -
-        ((listActionsBox?.y ?? 0) + (listActionsBox?.height ?? 0)),
+      (listCaptionBox?.y ?? 0) + (listCaptionBox?.height ?? 0) -
+        ((listBackBox?.y ?? 0) + (listBackBox?.height ?? 0)),
     ),
-  ).toBeLessThanOrEqual(2);
+  ).toBeLessThanOrEqual(4);
+  await expect(page.getByTestId('projects-create')).toHaveCount(0);
+  await expect(page.getByTestId('project-menu')).toBeVisible();
 
   await go(page, `/projects/${project.id}/issues/${reqA.id}`);
   const reqADetail = page.locator(`[data-testid="issue-detail"][data-issue-id="${reqA.id}"]`);
   await expect(reqADetail).toBeVisible({ timeout: 25_000 });
-  // Feedback 116: the issue page heading is the issue title only; no crumb or
-  // Track hint above it.
+  // Feedback 172: issue detail uses the same unified project header.
   await expect(page.getByTestId('issue-title')).toContainText('E2E 取消 issue');
   await expect(page.locator('.issue-crumb')).toHaveCount(0);
-  await expect(page.getByTestId('project-locator')).toHaveCount(0);
+  await expect(page.getByTestId('project-locator')).toContainText('E2E 取消 issue');
   await expect(page.getByTestId('issue-track-source-hint')).toHaveCount(0);
-  // Feedback 117: large back button on the right, bottom-aligned with actions.
   const detailBack = page.getByTestId('project-back');
   await expect(detailBack).toBeVisible();
-  await expect(detailBack).toHaveText('返回项目');
+  await expect(detailBack).toHaveAttribute('title', '返回项目');
+  const detailCaption = page.getByTestId('project-back-caption');
+  await expect(detailCaption).toHaveText('返回项目');
   const detailBackBox = await detailBack.boundingBox();
-  const detailActionsBox = await page.getByTestId('project-locator-actions').boundingBox();
+  const detailCaptionBox = await detailCaption.boundingBox();
+  const detailTitleBox = await page.getByTestId('project-locator').boundingBox();
   const detailPageBox = await page.getByTestId('project-page').boundingBox();
   expect(detailBackBox?.height ?? 0).toBeGreaterThanOrEqual(36);
-  expect((detailBackBox?.x ?? 0) + (detailBackBox?.width ?? 0)).toBeGreaterThan(
-    (detailPageBox?.x ?? 0) + (detailPageBox?.width ?? 0) / 2,
-  );
+  expect(detailBackBox?.x ?? 0).toBeLessThan((detailPageBox?.x ?? 0) + (detailPageBox?.width ?? 0) / 2);
+  expect(detailCaptionBox?.x ?? 0).toBeGreaterThanOrEqual((detailBackBox?.x ?? 0) + (detailBackBox?.width ?? 0));
+  expect(detailCaptionBox?.x ?? 0).toBeLessThan(detailTitleBox?.x ?? 0);
   expect(
     Math.abs(
-      (detailBackBox?.y ?? 0) + (detailBackBox?.height ?? 0) -
-        ((detailActionsBox?.y ?? 0) + (detailActionsBox?.height ?? 0)),
+      (detailCaptionBox?.y ?? 0) + (detailCaptionBox?.height ?? 0) -
+        ((detailBackBox?.y ?? 0) + (detailBackBox?.height ?? 0)),
     ),
-  ).toBeLessThanOrEqual(2);
+  ).toBeLessThanOrEqual(4);
+  await expect(page.getByTestId('projects-create')).toHaveCount(0);
+  await expect(page.getByTestId('project-menu')).toBeVisible();
 
   // Feedback 118: goal and Frame are editable directly; the check/cancel icon
   // pair appears only after changes, and the check icon saves.

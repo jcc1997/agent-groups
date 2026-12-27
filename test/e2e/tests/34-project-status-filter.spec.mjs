@@ -272,14 +272,14 @@ test('T34 project status filter: default incomplete, status switch, history deep
   await expect(acceptedDetail).toBeVisible({ timeout: 25_000 });
   await expect(page.getByTestId('issue-title')).toContainText(ACCEPTED_TITLE);
   await expect(page.locator('.issue-crumb')).toHaveCount(0);
-  await expect(page.getByTestId('project-locator')).toHaveCount(0);
+  await expect(page.getByTestId('project-locator')).toContainText(ACCEPTED_TITLE);
 
   await go(page, `/projects/${project.id}/issues/${cancelledReq.id}`);
   const cancelledDetail = page.locator(`[data-testid="issue-detail"][data-issue-id="${cancelledReq.id}"]`);
   await expect(cancelledDetail).toBeVisible({ timeout: 25_000 });
   await expect(page.getByTestId('issue-title')).toContainText(CANCELLED_TITLE);
   await expect(page.locator('.issue-crumb')).toHaveCount(0);
-  await expect(page.getByTestId('project-locator')).toHaveCount(0);
+  await expect(page.getByTestId('project-locator')).toContainText(CANCELLED_TITLE);
 
   // Narrow viewport: the list still filters without horizontal page scroll.
   await page.setViewportSize({ width: 390, height: 844 });

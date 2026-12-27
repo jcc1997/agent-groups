@@ -724,7 +724,7 @@ describe('issue list SSE realtime', () => {
     await onNavigate('/projects')
     await flushPromises()
     expect(wrapper.get('[data-testid="project-row"][data-project-id="proj-1"] [data-testid="project-row-counts"]').text()).toBe(
-      '3 进行中 · 1 等批准',
+      '4 个 issue · 2 进行中 · 1 未处理 · 1 位 Leader · 1 等批准',
     )
   })
 
@@ -935,6 +935,38 @@ describe('issue list layout feedback 114-115', () => {
     expect(source).toMatch(/\.issue-list-head,\s*\.issue-row\s*\{[^}]*min-width:\s*760px/s)
     expect(source).toMatch(/\.issue-list\s*\{[^}]*overflow-x:\s*auto/s)
     expect(source).toMatch(/\.issue-row-title\s*\{[^}]*min-width:\s*0/s)
+  })
+
+  it('147 gives issue-list its own bounded scroll container with a sticky header', async () => {
+    const source = issueListSource()
+    const listRule = source.match(/\.issue-list\s*\{([^}]*)\}/)
+    expect(listRule, '.issue-list rule').toBeTruthy()
+    const body = listRule![1]!
+    expect(body).toMatch(/max-height:\s*(min\([^)]*\)|\d+px)/)
+    expect(body).toMatch(/overflow-y:\s*auto/)
+    expect(body).toMatch(/border:\s*1px solid var\(--hair\)/)
+    expect(body).toMatch(/border-radius:/)
+    expect(body).toMatch(/background:/)
+    const headRule = source.match(/\.issue-list-head\s*\{([^}]*)\}/)
+    expect(headRule, '.issue-list-head rule').toBeTruthy()
+    expect(headRule![1]).toMatch(/position:\s*sticky/)
+    expect(headRule![1]).toMatch(/top:\s*0/)
+    expect(headRule![1]).toMatch(/background:/)
+
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '列表容器', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss-a', 'open', '容器内 issue', { projectId: 'proj-1', number: 1 }),
+        ],
+      },
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+    const list = wrapper.get('[data-testid="issue-list"]')
+    expect(list.classes()).toContain('issue-list')
+    expect(list.find('[data-testid="issue-list-head"]').exists()).toBe(true)
+    // Filter bar stays outside the scrolling list container.
+    expect(wrapper.get('[data-testid="project-filter-row"]').element.contains(list.element)).toBe(false)
   })
 })
 

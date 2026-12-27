@@ -887,3 +887,44 @@ describe('issue detail feedback 061-065', () => {
     expect(router.currentRoute.value.fullPath).toBe('/rooms/leader-1')
   })
 })
+
+describe('issue tags feedback 148', () => {
+  it('uses one font-size/line-height/height/padding treatment for every tag in issue-tags', async () => {
+    const hub = makeHub()
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const tags = wrapper.get('[data-testid="issue-tags"]')
+    // Owner / status / priority / Track plus the task count all render together.
+    for (const testId of ['issue-owner', 'issue-status', 'issue-priority-tag', 'issue-track-tag']) {
+      expect(tags.find(`[data-testid="${testId}"]`).exists()).toBe(true)
+    }
+    expect(tags.find('.issue-task-count').exists()).toBe(true)
+
+    const source = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/IssueDetail.vue'),
+      'utf8',
+    )
+    const css = source.slice(source.indexOf('<style scoped>'))
+    const rule = (selector: string) => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))
+      expect(match, `${selector} rule`).toBeTruthy()
+      return match![1]!
+    }
+    const sizeOf = (body: string) => Number(body.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 0)
+    const base = rule('.issue-tag')
+    expect(sizeOf(base)).toBe(11.5)
+    expect(base).toMatch(/line-height:\s*1\.4/)
+    expect(base).toMatch(/min-height:\s*28px/)
+    expect(base).toMatch(/padding:\s*2px 10px/)
+    // Status / key / note / select trigger / task count / inflight chip all match.
+    expect(sizeOf(rule('.issue-tag--status'))).toBe(sizeOf(base))
+    expect(sizeOf(rule('.issue-tag-key'))).toBe(sizeOf(base))
+    expect(sizeOf(rule('.issue-tag-note'))).toBe(sizeOf(base))
+    expect(sizeOf(rule('.issue-task-count'))).toBe(sizeOf(base))
+    expect(sizeOf(rule('.issue-tag-list .issue-inflight-chip'))).toBe(sizeOf(base))
+    const trigger = css.match(/\.issue-tag--select :deep\(\.ui-select-trigger\)\s*\{([^}]*)\}/)
+    expect(trigger, '.issue-tag--select trigger rule').toBeTruthy()
+    expect(sizeOf(trigger![1]!)).toBe(sizeOf(base))
+    expect(rule('.issue-tag--select')).toMatch(/padding:\s*2px 10px/)
+  })
+})

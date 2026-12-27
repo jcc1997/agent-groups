@@ -69,6 +69,9 @@ const showSetup = computed(() =>
 
 /** Non-revoked nodes that are not online; shown in the bottom-left footer when > 0. */
 const offlineNodes = computed(() => nodeOverview(nodes.nodes).offline)
+const footerNodes = computed(() =>
+  nodes.nodes.map((node) => ({ id: node.id, name: node.name, status: node.status })),
+)
 const appVersion = computed(() => metaStore.version)
 const connected = computed(() => events.status === 'live' || events.status === 'connecting' || events.status === 'idle')
 
@@ -212,6 +215,7 @@ function toggleTheme(): void {
         :connection-status="events.status"
         :offline="offlineNodes"
         :version="appVersion"
+        :nodes="footerNodes"
         :on-theme="toggleTheme"
         :on-navigate="go"
       >

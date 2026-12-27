@@ -260,16 +260,22 @@ describe('issueList pure helpers (URL filters, sort, labels)', () => {
     ])
   })
 
-  it('rail counts use incomplete draft+open and the pendingRequest projection', () => {
+  it('rail counts split total/in-progress/unhandled/leaders and keep the pendingRequest projection (153)', () => {
     const counts = projectIssueCounts([
-      listIssue('a', 'draft', { pendingRequest: { messageId: 'm1' } }),
-      listIssue('b', 'open'),
-      listIssue('c', 'accepting'),
+      listIssue('a', 'draft', { pendingRequest: { messageId: 'm1' }, ownerAgentId: 'leader-a' }),
+      listIssue('b', 'open', { ownerAgentId: 'leader-a' }),
+      listIssue('c', 'accepting', { ownerAgentId: 'leader-b' }),
       listIssue('d', 'accepted', { pendingRequest: { messageId: 'm2' } }),
-      listIssue('e', 'cancelled'),
-      listIssue('f', 'open', { archivedAt: '2026-12-25T00:00:00Z' }),
+      listIssue('e', 'cancelled', { ownerAgentId: 'leader-c' }),
+      listIssue('f', 'open', { archivedAt: '2026-12-25T00:00:00Z', ownerAgentId: 'leader-d' }),
     ])
-    expect(counts).toEqual({ active: 3, pendingApproval: 2 })
+    expect(counts).toEqual({
+      total: 5,
+      active: 2,
+      unhandled: 1,
+      pendingApproval: 2,
+      leaders: 3,
+    })
   })
 })
 

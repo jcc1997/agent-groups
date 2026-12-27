@@ -219,15 +219,18 @@ test('P1 F9 two projects at once: same Leader, each issue/task read returns its 
       await expect(
         page.locator('[data-testid="project-back"], [data-testid="project-back-to-list"]'),
       ).toHaveCount(1);
-      // Feedback 117: the back button is large and sits on the right side.
+      // Feedback 172: large back arrow + caption + title sit on the left; no create button.
       const listBack = page.getByTestId('project-back-to-list');
       await expect(listBack).toBeVisible();
+      await expect(page.getByTestId('project-back-caption')).toHaveText('项目列表');
       const listBackBox = await listBack.boundingBox();
       const projectPageBox = await page.getByTestId('project-page').boundingBox();
       expect(listBackBox?.height ?? 0).toBeGreaterThanOrEqual(36);
-      expect((listBackBox?.x ?? 0) + (listBackBox?.width ?? 0)).toBeGreaterThan(
+      expect(listBackBox?.x ?? 0).toBeLessThan(
         (projectPageBox?.x ?? 0) + (projectPageBox?.width ?? 0) / 2,
       );
+      await expect(page.getByTestId('projects-create')).toHaveCount(0);
+      await expect(page.getByTestId('project-menu')).toBeVisible();
 
       // Playbook card: this project's markers/tracks only.
       await page.getByTestId('project-tab-playbook').click();
@@ -297,8 +300,8 @@ test('P1 F9 two projects at once: same Leader, each issue/task read returns its 
       await expect(page.getByTestId('issue-title')).toContainText(expectation.issueTitle);
       await expect(page.getByTestId('issue-status')).toHaveText('完成');
       await expect(page.getByTestId('issue-owner')).toContainText('小周');
-      // Feedback 116: no project crumb or Track hint on the issue detail page.
-      await expect(page.getByTestId('project-locator')).toHaveCount(0);
+      // Feedback 172: issue detail uses the same unified project header; no Track hint.
+      await expect(page.getByTestId('project-locator')).toHaveText(`${expectation.name} - ${expectation.issueTitle}`);
       await expect(page.getByTestId('issue-track-source-hint')).toHaveCount(0);
       await expect(page.getByTestId('project-location')).toHaveCount(0);
       await expect(page.getByTestId('issue-goal')).not.toContainText(expectation.otherProject);
