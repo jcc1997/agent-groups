@@ -129,6 +129,11 @@ type Executor struct {
 	eventSeqs   map[string]int64
 	lastEventAt map[string]string
 
+	// toolOutputMu serializes node-local tool-output writes (write + prune) so
+	// concurrent writes cannot prune each other's in-flight run dirs. It is
+	// never held while acquiring mu.
+	toolOutputMu sync.Mutex
+
 	// outEvents is the fan-out of runtime events: the Executor's own observer
 	// reads backend.Events() for turn/lifecycle accounting and re-emits every
 	// event here for the connection pump and tests.
@@ -573,9 +578,10 @@ func (e *Executor) knownAgentIDs() []string {
 	return ids
 }
 
-// Dispatch routes one Hub command frame to the per-agent serial worker. It
-// never blocks on Spawn/Send: parsing/enqueue only. Malformed payloads are
-// acknowledged immediately with BAD_ARG.
+// Dispatch routes one Hub command frame to the per-agent serial worker (except
+// hub.tool.output.write, which runs asynchronously off the per-agent queue and
+// only touches node-local tmp). It never blocks on Spawn/Send: parsing/enqueue
+// only. Malformed payloads are acknowledged immediately with BAD_ARG.
 func (e *Executor) Dispatch(frame nodewire.Frame, reply ReplyFunc) {
 	switch frame.Type {
 	case nodewire.TypeAgentStart:
@@ -643,9 +649,7 @@ func (e *Executor) Dispatch(frame nodewire.Frame, reply ReplyFunc) {
 			e.reply(reply, nodewire.Ack{CommandID: commandID, ErrorCode: shared.CodeToolForbidden, Error: "agent is not owned by this node"})
 			return
 		}
-		e.enqueue(agentID, commandID, reply, func(ctx context.Context) nodewire.Ack {
-			return e.handleToolOutput(commandID, p)
-		})
+		e.dispatchToolOutput(agentID, commandID, reply, p)
 
 	default:
 		e.log.Debug("node executor ignoring unknown frame", "type", frame.Type)
@@ -762,6 +766,46 @@ func (e *Executor) enqueue(agentID, commandID string, reply ReplyFunc, run func(
 	if !q.push(executorJob{commandID: commandID, reply: reply, run: run}) {
 		e.reply(reply, nodewire.Ack{CommandID: commandID, ErrorCode: runtime.CodeStopped, Error: "node executor is shutting down"})
 	}
+}
+
+// dispatchToolOutput handles hub.tool.output.write independently of the
+// per-agent serial FIFO worker. A tool-output write only touches the agent's
+// node-local tmp (never the runtime), so it does not need to wait behind a
+// running deliver/spawn. This matters for synchronous runtimes (e.g. a turn
+// that calls an MCP tool returning a large result and blocks until the Hub
+// acks the node-local write): queueing the write behind that turn deadlocked
+// until the Hub's node ack timeout. It still rejects after Close and resets
+// the idle timer like any other command for the agent.
+func (e *Executor) dispatchToolOutput(agentID, commandID string, reply ReplyFunc, p nodewire.ToolOutputWrite) {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		e.reply(reply, nodewire.Ack{CommandID: commandID, ErrorCode: runtime.CodeStopped, Error: "node executor is shutting down"})
+		return
+	}
+	// Register with e.wg under e.mu before Close can flip closed and call Wait.
+	e.stopIdleTimerLocked(agentID)
+	e.wg.Add(1)
+	e.mu.Unlock()
+
+	go func() {
+		defer e.wg.Done()
+		// A retried command may have been acknowledged already; keep the same
+		// successful-ack idempotency the per-agent worker gave tool outputs.
+		if ack, cached := e.done.get(commandID); cached && ack.Seq <= 0 && ack.ErrorCode == "" && ack.Error == "" {
+			e.reply(reply, ack)
+			e.maybeArmIdle(agentID)
+			return
+		}
+		e.toolOutputMu.Lock()
+		ack := e.handleToolOutput(commandID, p)
+		e.toolOutputMu.Unlock()
+		if commandID != "" && ack.ErrorCode == "" && ack.Error == "" {
+			e.done.put(commandID, ack)
+		}
+		e.reply(reply, ack)
+		e.maybeArmIdle(agentID)
+	}()
 }
 
 func (e *Executor) worker(agentID string, q *agentQueue) {
