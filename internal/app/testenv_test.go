@@ -49,6 +49,7 @@ type fakeRuntime struct {
 	attempts       map[string]int
 	spawnCounts    map[string]int
 	spawnErrs      map[string]error
+	spawnHook      func(spec runtime.AgentSpec) error
 	sendErr        error
 	cancelErr      error
 	sendHook       func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error, bool)
@@ -197,6 +198,14 @@ func (f *fakeRuntime) setSpawnErr(agentID string, err error) {
 	f.spawnErrs[agentID] = err
 }
 
+// setSpawnHook installs an optional hook invoked at the start of every Spawn
+// (outside the fake's lock) so tests can block or mutate state mid-spawn.
+func (f *fakeRuntime) setSpawnHook(hook func(spec runtime.AgentSpec) error) {
+	f.mu.Lock()
+	f.spawnHook = hook
+	f.mu.Unlock()
+}
+
 // spawnSpecFor returns the most recent AgentSpec recorded for agentID.
 func (f *fakeRuntime) spawnSpecFor(agentID string) (runtime.AgentSpec, bool) {
 	f.mu.Lock()
@@ -212,6 +221,14 @@ func (f *fakeRuntime) attemptsFor(agentID string) int {
 }
 
 func (f *fakeRuntime) Spawn(_ context.Context, spec runtime.AgentSpec) error {
+	f.mu.Lock()
+	hook := f.spawnHook
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(spec); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	if err := f.spawnErrs[spec.AgentID]; err != nil {
 		f.mu.Unlock()

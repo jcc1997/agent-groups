@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/shared"
@@ -176,9 +178,13 @@ func TestManagerContinueRecoversErrorAndStopped(t *testing.T) {
 		}
 		waitStatus(t, f.env, f.niumaA, shared.AgentIdle)
 		evs := errorEventsFor(t, f.env, f.niumaA)
-		if len(evs) != 1 || evs[0].Attempts != 2 || evs[0].RecoveryAction != recoveryActionContinue ||
+		// attempts: 1 initial error + 1 worker_config switch_model + 1 continue.
+		if len(evs) != 1 || evs[0].Attempts != 3 || evs[0].RecoveryAction != recoveryActionContinue ||
 			evs[0].RecoveryResult != recoveryResultOK || evs[0].RecoveredAt == "" {
 			t.Fatalf("continue error recovery event = %+v", evs)
+		}
+		if got := managerAuditCount(t, f.env, "agent.switch_model"); got != 1 {
+			t.Fatalf("agent.switch_model audit count = %d, want 1", got)
 		}
 		sends := f.env.waitSends(f.niumaA, 1)
 		if len(sends) != 1 || !strings.Contains(sends[0].text, "模型已修好") {
@@ -509,7 +515,7 @@ func TestManagerArchiveWorker(t *testing.T) {
 		t.Fatalf("worker_archive audit actor=%q target=%q", actor, target)
 	}
 	// Archived is terminal for lifecycle actions.
-	for _, tool := range []string{"worker_start", "worker_restart", "worker_continue", "worker_reset_session"} {
+	for _, tool := range []string{"worker_start", "worker_restart", "worker_continue", "worker_reset_session", "worker_stop"} {
 		if _, serr := managerCall(t, f.env, f.leaderA, tool, map[string]any{"agentId": f.niumaA}); serr == nil || serr.Code != shared.CodeConflict {
 			t.Fatalf("%s on archived: want CONFLICT, got %v", tool, serr)
 		}
@@ -955,4 +961,464 @@ func TestManagerToolsRegisteredAndSchemas(t *testing.T) {
 	if _, ok := cfgSchema.Properties["provider"]; !ok {
 		t.Fatalf("worker_config schema missing provider: %s", cfgSpec.InputSchema)
 	}
+}
+
+func TestManagerNewToolsRejectUnknownArgs(t *testing.T) {
+	f := newManagerFixture(t)
+	cases := []struct {
+		actor string
+		tool  string
+		args  map[string]any
+	}{
+		{f.leaderA, "worker_start", map[string]any{"agentId": f.niumaA, "bogus": true}},
+		{f.leaderA, "worker_restart", map[string]any{"agentId": f.niumaA, "bogus": true}},
+		{f.leaderA, "worker_continue", map[string]any{"agentId": f.niumaA, "notes": "typo field"}},
+		{f.leaderA, "worker_reset_session", map[string]any{"agentId": f.niumaA, "bogus": true}},
+		{f.leaderA, "worker_archive", map[string]any{"agentId": f.niumaA, "bogus": true}},
+		{f.cosID, "agent_restart", map[string]any{"agentId": f.niumaA, "bogus": true}},
+		{f.cosID, "agent_continue", map[string]any{"agentId": f.niumaA, "notes": "typo field"}},
+		{f.cosID, "agent_reset_session", map[string]any{"agentId": f.niumaA, "bogus": true}},
+	}
+	beforeSpawns := f.env.rt.spawnCountFor(f.niumaA)
+	beforeSends := len(f.env.rt.sendsFor(f.niumaA))
+	actions := []string{"agent.start", "agent.restart", "agent.continue", "agent.reset_session", "agent.delete"}
+	beforeAudits := map[string]int{}
+	for _, action := range actions {
+		beforeAudits[action] = managerAuditCount(t, f.env, action)
+	}
+	for _, tc := range cases {
+		if _, serr := managerCall(t, f.env, tc.actor, tc.tool, tc.args); serr == nil || serr.Code != shared.CodeBadArg {
+			t.Fatalf("%s unknown arg: want BAD_ARG, got %v", tc.tool, serr)
+		}
+	}
+	if f.env.rt.spawnCountFor(f.niumaA) != beforeSpawns || len(f.env.rt.sendsFor(f.niumaA)) != beforeSends {
+		t.Fatalf("rejected unknown-arg calls had runtime side effects")
+	}
+	for _, action := range actions {
+		if got := managerAuditCount(t, f.env, action); got != beforeAudits[action] {
+			t.Fatalf("rejected unknown-arg calls wrote %s audit: %d -> %d", action, beforeAudits[action], got)
+		}
+	}
+}
+
+func TestManagerWorkerConfigRuntimeSession(t *testing.T) {
+	setSession := func(t *testing.T, f *managerFixture, id, sess string) {
+		t.Helper()
+		if err := f.env.store.SetAgentSession(f.ctx, id, sess, nowString()); err != nil {
+			t.Fatalf("set session: %v", err)
+		}
+	}
+
+	t.Run("runtime unchanged keeps session on restart", func(t *testing.T) {
+		f := newManagerFixture(t)
+		setSession(t, f, f.niumaA, "sess-keep")
+		if _, serr := managerCall(t, f.env, f.leaderA, "worker_config", map[string]any{
+			"agentId": f.niumaA, "model": "new-model", "provider": "new-provider",
+		}); serr != nil {
+			t.Fatalf("worker_config model/provider: %v", serr)
+		}
+		if got := f.env.agent(f.niumaA).SessionID; got != "sess-keep" {
+			t.Fatalf("session after model/provider change = %q, want kept", got)
+		}
+		before := f.env.rt.spawnCountFor(f.niumaA)
+		if _, serr := managerCall(t, f.env, f.leaderA, "worker_restart", map[string]any{"agentId": f.niumaA}); serr != nil {
+			t.Fatalf("worker_restart: %v", serr)
+		}
+		waitStatus(t, f.env, f.niumaA, shared.AgentIdle)
+		if f.env.rt.spawnCountFor(f.niumaA) != before+1 {
+			t.Fatalf("worker_restart did not spawn")
+		}
+		spec, ok := f.env.rt.spawnSpecFor(f.niumaA)
+		if !ok || spec.SessionID != "sess-keep" || spec.Model != "new-model" || spec.Provider != "new-provider" {
+			t.Fatalf("runtime-unchanged restart spec = %+v ok=%v", spec, ok)
+		}
+		// A later continue also keeps the same session.
+		if _, serr := managerCall(t, f.env, f.leaderA, "worker_continue", map[string]any{"agentId": f.niumaA}); serr != nil {
+			t.Fatalf("worker_continue: %v", serr)
+		}
+		if got := f.env.agent(f.niumaA).SessionID; got != "sess-keep" {
+			t.Fatalf("session after continue = %q, want kept", got)
+		}
+	})
+
+	t.Run("runtime change clears session for restart and continue", func(t *testing.T) {
+		f := newManagerFixture(t)
+		setSession(t, f, f.niumaA, "sess-old")
+		if _, serr := managerCall(t, f.env, f.leaderA, "worker_config", map[string]any{
+			"agentId": f.niumaA, "runtime": shared.RuntimeDSH,
+		}); serr != nil {
+			t.Fatalf("worker_config runtime: %v", serr)
+		}
+		if got := f.env.agent(f.niumaA).SessionID; got != "" {
+			t.Fatalf("session after runtime change = %q, want cleared", got)
+		}
+		before := f.env.rt.spawnCountFor(f.niumaA)
+		if _, serr := managerCall(t, f.env, f.leaderA, "worker_restart", map[string]any{"agentId": f.niumaA}); serr != nil {
+			t.Fatalf("worker_restart after runtime change: %v", serr)
+		}
+		waitStatus(t, f.env, f.niumaA, shared.AgentIdle)
+		if f.env.rt.spawnCountFor(f.niumaA) != before+1 {
+			t.Fatalf("worker_restart after runtime change did not spawn")
+		}
+		spec, ok := f.env.rt.spawnSpecFor(f.niumaA)
+		if !ok || spec.SessionID != "" || spec.Runtime != shared.RuntimeDSH {
+			t.Fatalf("restart after runtime change spec = %+v ok=%v, want empty session on dsh", spec, ok)
+		}
+		if got := f.env.agent(f.niumaA).SessionID; got != "" {
+			t.Fatalf("session after runtime-change restart = %q, want empty", got)
+		}
+
+		// Continue after a runtime change starts on a fresh session too.
+		if _, serr := managerCall(t, f.env, f.leaderA, "worker_stop", map[string]any{"agentId": f.niumaA}); serr != nil {
+			t.Fatalf("worker_stop: %v", serr)
+		}
+		waitStatus(t, f.env, f.niumaA, shared.AgentStopped)
+		setSession(t, f, f.niumaA, "sess-cont-old")
+		if _, serr := managerCall(t, f.env, f.leaderA, "worker_config", map[string]any{
+			"agentId": f.niumaA, "runtime": shared.RuntimeClaude,
+		}); serr != nil {
+			t.Fatalf("worker_config runtime claude: %v", serr)
+		}
+		if got := f.env.agent(f.niumaA).SessionID; got != "" {
+			t.Fatalf("session after second runtime change = %q, want cleared", got)
+		}
+		before = f.env.rt.spawnCountFor(f.niumaA)
+		if _, serr := managerCall(t, f.env, f.leaderA, "worker_continue", map[string]any{"agentId": f.niumaA}); serr != nil {
+			t.Fatalf("worker_continue after runtime change: %v", serr)
+		}
+		waitStatus(t, f.env, f.niumaA, shared.AgentIdle)
+		if f.env.rt.spawnCountFor(f.niumaA) != before+1 {
+			t.Fatalf("worker_continue after runtime change did not spawn")
+		}
+		spec, ok = f.env.rt.spawnSpecFor(f.niumaA)
+		if !ok || spec.SessionID != "" || spec.Runtime != shared.RuntimeClaude {
+			t.Fatalf("continue after runtime change spec = %+v ok=%v, want empty session on claude", spec, ok)
+		}
+	})
+
+	t.Run("runtime or model change records switch_model", func(t *testing.T) {
+		f := newManagerFixture(t)
+		managerInjectError(t, f.env, f.niumaA)
+		if _, serr := managerCall(t, f.env, f.leaderA, "worker_config", map[string]any{
+			"agentId": f.niumaA, "runtime": shared.RuntimeDSH, "model": "new-model",
+		}); serr != nil {
+			t.Fatalf("worker_config during error: %v", serr)
+		}
+		evs := errorEventsFor(t, f.env, f.niumaA)
+		if len(evs) != 1 || evs[0].Attempts != 2 || evs[0].RecoveryAction != recoveryActionSwitchModel ||
+			evs[0].RecoveryResult != recoveryResultOK || evs[0].RecoveredAt != "" {
+			t.Fatalf("switch_model recovery event = %+v", evs)
+		}
+		if actor, target, _ := managerAudit(t, f.env, "agent.switch_model"); actor != f.leaderA || target != f.niumaA {
+			t.Fatalf("agent.switch_model audit actor=%q target=%q", actor, target)
+		}
+	})
+}
+
+func TestManagerLongLastErrorCompactInline(t *testing.T) {
+	f := newManagerFixture(t)
+	long := strings.Repeat("错", 1000) // 3000 UTF-8 bytes; compact view must truncate
+	f.env.app.setLastErrorWithCode(f.niumaA, long, runtime.CodeModelUnavailable)
+
+	out, serr := managerCall(t, f.env, f.leaderA, "worker_list", map[string]any{})
+	if serr != nil {
+		t.Fatalf("worker_list: %v", serr)
+	}
+	if truncated, _ := out["truncated"].(bool); truncated {
+		t.Fatalf("worker_list with long lastError spilled instead of staying inline: %v", out)
+	}
+	workers, _ := out["workers"].([]any)
+	if len(workers) != 1 {
+		t.Fatalf("worker_list workers = %v", out)
+	}
+	w0, _ := workers[0].(map[string]any)
+	wa, _ := w0["agent"].(map[string]any)
+	lastErr, _ := wa["lastError"].(string)
+	if utf8.RuneCountInString(lastErr) != compactLastErrorMaxRunes+1 || !strings.HasSuffix(lastErr, "…") ||
+		!strings.HasPrefix(lastErr, strings.Repeat("错", compactLastErrorMaxRunes)) {
+		t.Fatalf("worker_list compact lastError runes=%d suffix=%q", utf8.RuneCountInString(lastErr), lastErr)
+	}
+	if wa["lastErrorKind"] != "model_unavailable" || wa["lastErrorCode"] != runtime.CodeModelUnavailable || wa["lastErrorAt"] == "" {
+		t.Fatalf("worker_list lost lastError diagnostics: %v", wa)
+	}
+
+	// agent_get carries detailed config/effectiveConfig and may legitimately
+	// spill its envelope, but its compact agent view must still truncate
+	// lastError and keep kind/code/at.
+	gotRaw, serr := f.env.callToolFull(f.cosID, "agent_get", map[string]any{"agentId": f.niumaA})
+	if serr != nil {
+		t.Fatalf("agent_get: %v", serr)
+	}
+	got, _ := gotRaw.(map[string]any)
+	ga, _ := got["agent"].(map[string]any)
+	gotErr, _ := ga["lastError"].(string)
+	if utf8.RuneCountInString(gotErr) != compactLastErrorMaxRunes+1 || !strings.HasSuffix(gotErr, "…") {
+		t.Fatalf("agent_get compact lastError runes=%d suffix=%q", utf8.RuneCountInString(gotErr), gotErr)
+	}
+	if ga["lastErrorKind"] != "model_unavailable" || ga["lastErrorCode"] != runtime.CodeModelUnavailable || ga["lastErrorAt"] == "" {
+		t.Fatalf("agent_get lost lastError diagnostics: %v", ga)
+	}
+}
+
+func TestManagerContinueDuplicateCallsAreExplicit(t *testing.T) {
+	f := newManagerFixture(t)
+	beforeSpawns := f.env.rt.spawnCountFor(f.niumaA)
+	beforeAudits := managerAuditCount(t, f.env, "agent.continue")
+
+	// Each explicit call sends one new reminder and writes one audit row; there
+	// is no implicit idempotency key / dedupe for continue.
+	if _, serr := managerCall(t, f.env, f.leaderA, "worker_continue", map[string]any{
+		"agentId": f.niumaA, "note": "first",
+	}); serr != nil {
+		t.Fatalf("first worker_continue: %v", serr)
+	}
+	if sends := f.env.waitSends(f.niumaA, 1); len(sends) != 1 || !strings.Contains(sends[0].text, "first") {
+		t.Fatalf("first continue sends = %+v", sends)
+	}
+	if _, serr := managerCall(t, f.env, f.leaderA, "worker_continue", map[string]any{
+		"agentId": f.niumaA, "note": "second",
+	}); serr != nil {
+		t.Fatalf("second worker_continue: %v", serr)
+	}
+	sends := f.env.waitSends(f.niumaA, 2)
+	if len(sends) != 2 || !strings.Contains(sends[1].text, "second") {
+		t.Fatalf("duplicate continue sends = %+v", sends)
+	}
+	if f.env.rt.spawnCountFor(f.niumaA) != beforeSpawns {
+		t.Fatalf("duplicate continue respawned an idle agent")
+	}
+	if got := managerAuditCount(t, f.env, "agent.continue"); got != beforeAudits+2 {
+		t.Fatalf("duplicate continue audits = %d, want %d", got, beforeAudits+2)
+	}
+}
+
+func TestManagerLifecycleSerializedWithSlowSpawn(t *testing.T) {
+	type asyncErr = *shared.Error
+	callAsync := func(t *testing.T, f *managerFixture, actor, tool string, args map[string]any) <-chan asyncErr {
+		t.Helper()
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatalf("marshal %s args: %v", tool, err)
+		}
+		ch := make(chan asyncErr, 1)
+		go func() {
+			_, cerr := f.env.app.CallTool(context.Background(), actor, tool, raw)
+			if cerr == nil {
+				ch <- nil
+				return
+			}
+			se, _ := shared.AsError(cerr)
+			ch <- se
+		}()
+		return ch
+	}
+	waitAsync := func(t *testing.T, ch <-chan asyncErr) asyncErr {
+		t.Helper()
+		select {
+		case err := <-ch:
+			return err
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for concurrent lifecycle action")
+			return nil
+		}
+	}
+	slowSpawn := func(t *testing.T, f *managerFixture, agentID string) (entered chan struct{}, release chan struct{}) {
+		t.Helper()
+		entered = make(chan struct{})
+		release = make(chan struct{})
+		var once sync.Once
+		f.env.rt.setSpawnHook(func(spec runtime.AgentSpec) error {
+			if spec.AgentID == agentID {
+				once.Do(func() { close(entered) })
+				<-release
+			}
+			return nil
+		})
+		return entered, release
+	}
+	waitEntered := func(t *testing.T, ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(3 * time.Second):
+			t.Fatal("spawn hook was not entered")
+		}
+	}
+	assertBlocked := func(t *testing.T, ch <-chan asyncErr, what string) {
+		t.Helper()
+		select {
+		case err := <-ch:
+			t.Fatalf("%s completed while spawn was blocked (err=%v)", what, err)
+		case <-time.After(60 * time.Millisecond):
+		}
+	}
+	setStopped := func(t *testing.T, f *managerFixture) {
+		t.Helper()
+		if err := f.env.store.UpdateAgentStatus(f.ctx, f.niumaA, shared.AgentStopped, "", nowString()); err != nil {
+			t.Fatalf("set stopped: %v", err)
+		}
+	}
+
+	t.Run("archive during slow start ends archived", func(t *testing.T) {
+		f := newManagerFixture(t)
+		setStopped(t, f)
+		entered, release := slowSpawn(t, f, f.niumaA)
+		before := f.env.rt.spawnCountFor(f.niumaA)
+		startCh := callAsync(t, f, f.leaderA, "worker_start", map[string]any{"agentId": f.niumaA})
+		waitEntered(t, entered)
+		archiveCh := callAsync(t, f, f.leaderA, "worker_archive", map[string]any{"agentId": f.niumaA})
+		assertBlocked(t, archiveCh, "worker_archive")
+		close(release)
+		if err := waitAsync(t, startCh); err != nil {
+			t.Fatalf("worker_start: %v", err)
+		}
+		if err := waitAsync(t, archiveCh); err != nil {
+			t.Fatalf("worker_archive: %v", err)
+		}
+		if got := f.env.agent(f.niumaA).Status; got != shared.AgentArchived {
+			t.Fatalf("final status = %q, want archived", got)
+		}
+		if got := f.env.rt.spawnCountFor(f.niumaA); got != before+1 {
+			t.Fatalf("spawns = %d, want %d", got, before+1)
+		}
+		time.Sleep(80 * time.Millisecond)
+		if got := f.env.agent(f.niumaA).Status; got != shared.AgentArchived {
+			t.Fatalf("late event revived archived agent to %q", got)
+		}
+	})
+
+	t.Run("stop during slow start ends stopped", func(t *testing.T) {
+		f := newManagerFixture(t)
+		setStopped(t, f)
+		entered, release := slowSpawn(t, f, f.niumaA)
+		before := f.env.rt.spawnCountFor(f.niumaA)
+		startCh := callAsync(t, f, f.leaderA, "worker_start", map[string]any{"agentId": f.niumaA})
+		waitEntered(t, entered)
+		stopCh := callAsync(t, f, f.leaderA, "worker_stop", map[string]any{"agentId": f.niumaA})
+		assertBlocked(t, stopCh, "worker_stop")
+		close(release)
+		if err := waitAsync(t, startCh); err != nil {
+			t.Fatalf("worker_start: %v", err)
+		}
+		if err := waitAsync(t, stopCh); err != nil {
+			t.Fatalf("worker_stop: %v", err)
+		}
+		if got := f.env.agent(f.niumaA).Status; got != shared.AgentStopped {
+			t.Fatalf("final status = %q, want stopped", got)
+		}
+		if got := f.env.rt.spawnCountFor(f.niumaA); got != before+1 {
+			t.Fatalf("spawns = %d, want %d", got, before+1)
+		}
+		time.Sleep(80 * time.Millisecond)
+		if got := f.env.agent(f.niumaA).Status; got != shared.AgentStopped {
+			t.Fatalf("late event changed stopped agent to %q", got)
+		}
+	})
+
+	t.Run("concurrent starts do not duplicate spawn", func(t *testing.T) {
+		f := newManagerFixture(t)
+		setStopped(t, f)
+		entered, release := slowSpawn(t, f, f.niumaA)
+		before := f.env.rt.spawnCountFor(f.niumaA)
+		start1 := callAsync(t, f, f.leaderA, "worker_start", map[string]any{"agentId": f.niumaA})
+		waitEntered(t, entered)
+		start2 := callAsync(t, f, f.leaderA, "worker_start", map[string]any{"agentId": f.niumaA})
+		assertBlocked(t, start2, "second worker_start")
+		close(release)
+		if err := waitAsync(t, start1); err != nil {
+			t.Fatalf("first worker_start: %v", err)
+		}
+		if err := waitAsync(t, start2); err != nil {
+			t.Fatalf("second worker_start: %v", err)
+		}
+		if got := f.env.rt.spawnCountFor(f.niumaA); got != before+1 {
+			t.Fatalf("spawns = %d, want %d (no duplicate spawn)", got, before+1)
+		}
+		if got := f.env.agent(f.niumaA).Status; got != shared.AgentIdle {
+			t.Fatalf("final status = %q, want idle", got)
+		}
+	})
+
+	t.Run("continue during slow start waits then reminds", func(t *testing.T) {
+		f := newManagerFixture(t)
+		setStopped(t, f)
+		entered, release := slowSpawn(t, f, f.niumaA)
+		before := f.env.rt.spawnCountFor(f.niumaA)
+		startCh := callAsync(t, f, f.leaderA, "worker_start", map[string]any{"agentId": f.niumaA})
+		waitEntered(t, entered)
+		continueCh := callAsync(t, f, f.leaderA, "worker_continue", map[string]any{
+			"agentId": f.niumaA, "note": "after start",
+		})
+		assertBlocked(t, continueCh, "worker_continue")
+		close(release)
+		if err := waitAsync(t, startCh); err != nil {
+			t.Fatalf("worker_start: %v", err)
+		}
+		if err := waitAsync(t, continueCh); err != nil {
+			t.Fatalf("worker_continue: %v", err)
+		}
+		if got := f.env.rt.spawnCountFor(f.niumaA); got != before+1 {
+			t.Fatalf("spawns = %d, want %d", got, before+1)
+		}
+		sends := f.env.waitSends(f.niumaA, 1)
+		if len(sends) != 1 || !strings.Contains(sends[0].text, "after start") {
+			t.Fatalf("continue sends = %+v", sends)
+		}
+		if got := f.env.agent(f.niumaA).Status; got != shared.AgentIdle {
+			t.Fatalf("final status = %q, want idle", got)
+		}
+	})
+}
+
+func TestStartAgentDoesNotOverwriteConcurrentArchiveStatus(t *testing.T) {
+	t.Run("spawn success", func(t *testing.T) {
+		f := newManagerFixture(t)
+		if err := f.env.store.UpdateAgentStatus(f.ctx, f.niumaA, shared.AgentStopped, "", nowString()); err != nil {
+			t.Fatalf("set stopped: %v", err)
+		}
+		f.env.rt.setSpawnHook(func(spec runtime.AgentSpec) error {
+			if spec.AgentID == f.niumaA {
+				if err := f.env.store.UpdateAgentStatus(context.Background(), f.niumaA, shared.AgentArchived, "", nowString()); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		before := f.env.rt.spawnCountFor(f.niumaA)
+		if _, serr := managerCall(t, f.env, f.leaderA, "worker_start", map[string]any{"agentId": f.niumaA}); serr == nil || serr.Code != shared.CodeConflict {
+			t.Fatalf("worker_start with concurrent archive: want CONFLICT, got %v", serr)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if got := f.env.agent(f.niumaA).Status; got != shared.AgentArchived {
+			t.Fatalf("status after late start completion = %q, want archived", got)
+		}
+		if f.env.rt.spawnCountFor(f.niumaA) != before+1 {
+			t.Fatalf("spawn count = %d, want %d", f.env.rt.spawnCountFor(f.niumaA), before+1)
+		}
+	})
+
+	t.Run("spawn failure", func(t *testing.T) {
+		f := newManagerFixture(t)
+		if err := f.env.store.UpdateAgentStatus(f.ctx, f.niumaA, shared.AgentStopped, "", nowString()); err != nil {
+			t.Fatalf("set stopped: %v", err)
+		}
+		f.env.rt.setSpawnHook(func(spec runtime.AgentSpec) error {
+			if spec.AgentID == f.niumaA {
+				if err := f.env.store.UpdateAgentStatus(context.Background(), f.niumaA, shared.AgentArchived, "", nowString()); err != nil {
+					return err
+				}
+				return shared.NewError(runtime.CodeModelUnavailable, "boom")
+			}
+			return nil
+		})
+		if _, serr := managerCall(t, f.env, f.leaderA, "worker_start", map[string]any{"agentId": f.niumaA}); serr == nil {
+			t.Fatalf("worker_start with failing spawn succeeded")
+		}
+		if got := f.env.agent(f.niumaA).Status; got != shared.AgentArchived {
+			t.Fatalf("status after failed spawn = %q, want archived", got)
+		}
+		if evs := errorEventsFor(t, f.env, f.niumaA); len(evs) != 0 {
+			t.Fatalf("failed spawn over archived opened error events: %+v", evs)
+		}
+	})
 }

@@ -159,6 +159,12 @@ type App struct {
 	deliveryCancelMu  sync.Mutex
 	deliveryCancelled map[string]bool
 
+	// Per-agent explicit lifecycle serialization (start/stop/restart/continue/
+	// reset_session/archive/config runtime changes): a slow runtime Spawn/Stop
+	// or a concurrent manager action must not race into archived->idle.
+	lifecycleLocksMu sync.Mutex
+	lifecycleLocks   map[string]*sync.Mutex
+
 	// 8-T3 in-memory delivered instruction/skill version per agent (digest).
 	// Empty/absent = unknown (fresh Hub process or restart → at most one safe
 	// refresh resend on the next real delivery).

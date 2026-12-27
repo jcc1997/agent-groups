@@ -25,6 +25,8 @@ func (a *App) loadAgentForAdmin(ctx context.Context, agentID string) (shared.Age
 // regardless of the previous lifecycle state. The actor is only used for audit
 // attribution (boss over HTTP, the cos via the agent_* MCP tools).
 func (a *App) RestartAgent(ctx context.Context, actorID, agentID string) (shared.AgentDetail, error) {
+	unlock := a.lockAgentLifecycle(agentID)
+	defer unlock()
 	agent, err := a.loadAgentForAdmin(ctx, agentID)
 	if err != nil {
 		return shared.AgentDetail{}, err
@@ -35,7 +37,7 @@ func (a *App) RestartAgent(ctx context.Context, actorID, agentID string) (shared
 	}
 	previousStatus := agent.Status
 	unresolved := a.hasUnresolvedErrorEpisode(ctx, agentID)
-	if _, serr := a.StopAgent(ctx, agentID); serr != nil {
+	if _, serr := a.stopAgentLocked(ctx, agentID); serr != nil {
 		return shared.AgentDetail{}, serr
 	}
 	if _, serr := a.startAgent(ctx, agentID, recoveryActionRestart, previousStatus == shared.AgentError || unresolved); serr != nil {
@@ -61,6 +63,8 @@ func (a *App) RestartAgent(ctx context.Context, actorID, agentID string) (shared
 //     cleared (it stays not-running);
 //   - knowledge files are never touched.
 func (a *App) ResetAgentSession(ctx context.Context, actorID, agentID string) (shared.AgentDetail, error) {
+	unlock := a.lockAgentLifecycle(agentID)
+	defer unlock()
 	agent, err := a.loadAgentForAdmin(ctx, agentID)
 	if err != nil {
 		return shared.AgentDetail{}, err
@@ -77,7 +81,7 @@ func (a *App) ResetAgentSession(ctx context.Context, actorID, agentID string) (s
 	previousStatus := agent.Status
 	unresolved := a.hasUnresolvedErrorEpisode(ctx, agentID)
 	if wasRunning {
-		if _, serr := a.StopAgent(ctx, agentID); serr != nil {
+		if _, serr := a.stopAgentLocked(ctx, agentID); serr != nil {
 			return shared.AgentDetail{}, serr
 		}
 	}
@@ -120,6 +124,8 @@ func (a *App) ResetAgentSession(ctx context.Context, actorID, agentID string) (s
 //     system reminder telling the agent to answer via room_say;
 //   - running/starting (or any other non-retryable status): explicit conflict.
 func (a *App) RetryAgent(ctx context.Context, actorID, agentID string) (shared.AgentDetail, error) {
+	unlock := a.lockAgentLifecycle(agentID)
+	defer unlock()
 	agent, err := a.loadAgentForAdmin(ctx, agentID)
 	if err != nil {
 		return shared.AgentDetail{}, err
@@ -131,7 +137,7 @@ func (a *App) RetryAgent(ctx context.Context, actorID, agentID string) (shared.A
 	previousStatus := agent.Status
 	switch agent.Status {
 	case shared.AgentError:
-		if _, serr := a.StopAgent(ctx, agentID); serr != nil {
+		if _, serr := a.stopAgentLocked(ctx, agentID); serr != nil {
 			a.audit(ctx, a.store, actorID, "agent.retry", agentID, map[string]any{
 				"previousStatus": previousStatus, "result": recoveryResultFailed,
 			})
@@ -229,6 +235,8 @@ func (a *App) RetryAgent(ctx context.Context, actorID, agentID string) (shared.A
 // (stop runtime, revoke its agent token, status=archived, audit agent.delete).
 // The row (and its rooms/messages) is retained for history.
 func (a *App) DeleteAgent(ctx context.Context, actorID, agentID string) (shared.Agent, error) {
+	unlock := a.lockAgentLifecycle(agentID)
+	defer unlock()
 	agent, err := a.loadAgentForAdmin(ctx, agentID)
 	if err != nil {
 		return shared.Agent{}, err

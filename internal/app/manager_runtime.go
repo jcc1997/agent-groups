@@ -25,6 +25,8 @@ const continueNoteMaxRunes = 1000
 // recovered. An error agent is stopped and started through the normal
 // recovery path.
 func (a *App) managerStartAgent(ctx context.Context, agentID string) (shared.Agent, error) {
+	unlock := a.lockAgentLifecycle(agentID)
+	defer unlock()
 	agent, err := a.loadAgentForAdmin(ctx, agentID)
 	if err != nil {
 		return shared.Agent{}, err
@@ -36,7 +38,7 @@ func (a *App) managerStartAgent(ctx context.Context, agentID string) (shared.Age
 	case shared.AgentIdle, shared.AgentRunning:
 		return agent, nil
 	case shared.AgentError:
-		if _, serr := a.StopAgent(ctx, agentID); serr != nil {
+		if _, serr := a.stopAgentLocked(ctx, agentID); serr != nil {
 			return shared.Agent{}, serr
 		}
 		return a.startAgent(ctx, agentID, recoveryActionRetry, true)
@@ -111,6 +113,15 @@ func loadCoSManagedTarget(ctx context.Context, a *App, targetID string) (shared.
 // fallback). Callers must already have enforced the tool-family boundary; the
 // management-chain check is repeated here as defense in depth.
 func (a *App) continueManagedAgent(ctx context.Context, actor, target shared.Agent, note string) (shared.AgentDetail, error) {
+	unlock := a.lockAgentLifecycle(target.ID)
+	defer unlock()
+	// Re-read under the lifecycle lock: callers loaded the target while another
+	// start/stop/archive may have been in flight.
+	fresh, lerr := a.loadAgentForAdmin(ctx, target.ID)
+	if lerr != nil {
+		return shared.AgentDetail{}, lerr
+	}
+	target = fresh
 	if actor.Role == shared.RoleCoS {
 		if target.Role == shared.RoleCoS {
 			return shared.AgentDetail{}, shared.Forbidden("the cos is managed by the boss").
@@ -151,7 +162,7 @@ func (a *App) continueManagedAgent(ctx context.Context, actor, target shared.Age
 		return shared.AgentDetail{}, shared.Conflict("agent is " + target.Status + "; cannot continue while a turn is active").
 			WithHint("wait for the current turn to finish, or stop/restart the agent explicitly")
 	case shared.AgentError:
-		if _, serr := a.StopAgent(ctx, target.ID); serr != nil {
+		if _, serr := a.stopAgentLocked(ctx, target.ID); serr != nil {
 			return failed(serr)
 		}
 		if _, serr := a.startAgent(ctx, target.ID, recoveryActionContinue, true); serr != nil {
@@ -187,7 +198,7 @@ func decodeAgentIDArg(raw json.RawMessage) (string, *shared.Error) {
 	var args struct {
 		AgentID string `json:"agentId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return "", derr
 	}
 	target := strings.TrimSpace(args.AgentID)
@@ -240,7 +251,7 @@ func toolWorkerContinue(ctx context.Context, a *App, agentID string, raw json.Ra
 		AgentID string `json:"agentId"`
 		Note    string `json:"note"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	target := strings.TrimSpace(args.AgentID)
@@ -326,7 +337,7 @@ func toolAgentContinue(ctx context.Context, a *App, agentID string, raw json.Raw
 		AgentID string `json:"agentId"`
 		Note    string `json:"note"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	targetID := strings.TrimSpace(args.AgentID)
