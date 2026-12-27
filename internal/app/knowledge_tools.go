@@ -61,38 +61,38 @@ func toolInlineByteBudget(tool string) int {
 }
 
 func registerKnowledgeTools() {
-	registerTool("kb_search", "检索项目知识库（FTS5 派生索引；2 字查询走 LIKE 兜底）。", `{
+	registerTool("kb_search", "检索项目知识库（FTS5 派生索引；2 字查询走 LIKE 兜底）。任意角色可读；与 knowledge_* 的 root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"query":{"type":"string"},
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"默认 20"}
 		},"required":["projectId","query"],"additionalProperties":false}`, toolKBSearch)
-	registerTool("kb_read", "读取知识库文件；默认返回完整内容（超过内联上限时写入执行节点本地 tmp，返回 tmpDir/file/preview/hint）；显式传 offsetLines/maxLines 时返回内联窗口与 nextOffset 分页。", `{
+	registerTool("kb_read", "读取知识库文件；默认返回完整内容（超过内联上限时写入执行节点本地 tmp，返回 tmpDir/file/preview/hint）；显式传 offsetLines/maxLines 时返回内联窗口与 nextOffset 分页。任意角色可读；与 knowledge_read root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"path":{"type":"string","description":"相对 projects/<id>/knowledge 的路径"},
 			"offsetLines":{"type":"integer","minimum":0},
 			"maxLines":{"type":"integer","minimum":1,"maximum":1000}
 		},"required":["projectId","path"],"additionalProperties":false}`, toolKBRead)
-	registerTool("kb_context", "按问题装配知识库上下文（search + 文件片段，带字符预算）。", `{
+	registerTool("kb_context", "按问题装配知识库上下文（search + 文件片段，带字符预算）。任意角色可读；与 knowledge_* 的 root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"query":{"type":"string"},
 			"maxChars":{"type":"integer","minimum":500,"maximum":50000,"description":"默认 8000"}
 		},"required":["projectId","query"],"additionalProperties":false}`, toolKBContext)
-	registerTool("kb_write", "写入项目知识库文件（leader / cos；触发自动 git 语义）。", `{
+	registerTool("kb_write", "写入项目知识库文件（仅 Leader/CoS；触发自动 git 语义）。与 knowledge_write root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"path":{"type":"string"},
 			"content":{"type":"string"},
 			"mode":{"type":"string","enum":["overwrite","append"],"description":"默认 overwrite"}
 		},"required":["projectId","path","content"],"additionalProperties":false}`, toolKBWrite)
-	registerTool("kb_delete", "删除项目知识库文件（leader / cos）。", `{
+	registerTool("kb_delete", "删除项目知识库文件（仅 Leader/CoS）。与 knowledge_delete root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"path":{"type":"string"}
 		},"required":["projectId","path"],"additionalProperties":false}`, toolKBDelete)
-	registerTool("kb_index", "重建项目知识库 FTS5 派生索引（扫描 projects/<id>/knowledge 下全部 .md/.markdown 与 *.board.jsonl；白板只索引节点文字）。", `{
+	registerTool("kb_index", "重建项目知识库 FTS5 派生索引（仅 Leader/CoS；扫描 projects/<id>/knowledge 下全部 .md/.markdown 与 *.board.jsonl；白板只索引节点文字）。与 knowledge_* 的 root=project 是同一项目知识库。", `{
 		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolKBIndex)
 	// M7 free knowledge documents (6 tools): knowledge_list/read/write/append/delete/search.
 	registerKnowledgeDocsTools()
@@ -365,7 +365,9 @@ func toolKBIndex(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
-	if _, err := requireKnowledge(ctx, a, agentID, false); err != nil {
+	// Index rebuild is a write-side project knowledge operation: Leader and
+	// CoS only, matching kb_write/kb_delete (Niuma remains read-only).
+	if _, err := requireKnowledge(ctx, a, agentID, true); err != nil {
 		return nil, err
 	}
 	if _, err := a.requireProject(ctx, args.ProjectID); err != nil {

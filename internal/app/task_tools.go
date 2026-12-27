@@ -213,7 +213,10 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		if aerr != nil {
 			return nil, internal(aerr)
 		}
-		if !tfound || target.Role != shared.RoleNiuma || !agents.Runnable(target.Status) {
+		if tfound && target.Role != shared.RoleNiuma {
+			return nil, taskOwnerRoleError(explicitOwner, target, taskCreateOwnerRoleHint)
+		}
+		if !tfound || !agents.Runnable(target.Status) {
 			return nil, a.rejectTaskOwner(ctx, agentID, issueID, "", issueID, explicitOwner, target, tfound, "task_create")
 		}
 	}
@@ -263,7 +266,10 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 			if aerr != nil {
 				return aerr
 			}
-			if !tfound || target.Role != shared.RoleNiuma || !agents.Runnable(target.Status) {
+			if tfound && target.Role != shared.RoleNiuma {
+				return taskOwnerRoleError(explicitOwner, target, taskCreateOwnerRoleHint)
+			}
+			if !tfound || !agents.Runnable(target.Status) {
 				return taskOwnerRunnableError(explicitOwner, target.Name, target, tfound)
 			}
 		}
@@ -481,6 +487,9 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 				target, tfound, gerr := q.GetAgent(ctx, newOwner)
 				if gerr != nil {
 					return gerr
+				}
+				if tfound && newOwner != agent.ID && target.Role != shared.RoleNiuma {
+					return taskOwnerRoleError(newOwner, target, taskAssignOwnerRoleHint)
 				}
 				if !tfound || !agents.Runnable(target.Status) {
 					rejection = &taskOwnerRejection{
@@ -702,8 +711,10 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 			if gerr != nil {
 				return gerr
 			}
-			if tfound && owner != agentID && actor.Role != shared.RoleCoS &&
-				(target.Role != shared.RoleNiuma || target.LeaderID != actor.ID) {
+			if tfound && owner != agentID && target.Role != shared.RoleNiuma {
+				return taskOwnerRoleError(owner, target, taskAssignOwnerRoleHint)
+			}
+			if tfound && owner != agentID && actor.Role != shared.RoleCoS && target.LeaderID != actor.ID {
 				return shared.Forbidden("task owner must be one of this leader's niuma (or the leader themself)")
 			}
 			if !tfound || !agents.Runnable(target.Status) {

@@ -56,7 +56,7 @@ func registerSkillTools() {
 	registerTool("skill_update", "更新一个技能（leader/cos 可用：leader 可改任何 leader 创建的技能；cos 可改除 platform（平台固定）外的任何技能；defaultSelected 仅管理面可设；niuma 不可用）。", `{
 		"type":"object","properties":{
 			"id":{"type":"string"},
-			"slug":{"type":"string","description":"可选：重命名技能 id（slug），仅能改自己创建的技能"},
+			"slug":{"type":"string","description":"可选：重命名技能 id（slug）；权限同 skill_update：leader 可改任何 leader 创建的技能，cos 可改除 platform 外任何技能"},
 			"name":{"type":"string"},
 			"description":{"type":"string"},
 			"body":{"type":"string"},

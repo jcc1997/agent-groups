@@ -41,6 +41,7 @@ func registerAgentAdminTools() {
 			"leaderId":{"type":"string","description":"role=niuma 时必填：所属 leader 的 agentId"},
 			"prompt":{"type":"string","description":"角色 system prompt / niuma 专属 prompt"},
 			"skills":{"type":"array","items":{"type":"string"},"description":"技能仓库 id 列表"},
+			"customSkills":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"description":{"type":"string"}},"required":["name"],"additionalProperties":false},"description":"可选：自定义 skill（name + description）列表"},
 			"projectId":{"type":"string","description":"默认项目（leader）/ 所属项目（niuma）"},
 			"defaultProjectId":{"type":"string","description":"projectId 的别名"},
 			"roleTemplate":{"type":"string","enum":["general","dev","qa"]},
@@ -58,6 +59,7 @@ func registerAgentAdminTools() {
 			"agentId":{"type":"string","description":"要修改的 agentId"},
 			"name":{"type":"string"},"runtime":{"type":"string"},"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
 			"prompt":{"type":"string"},"skills":{"type":"array","items":{"type":"string"}},
+			"customSkills":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"description":{"type":"string"}},"required":["name"],"additionalProperties":false},"description":"可选：自定义 skill（name + description）列表"},
 			"roleTemplate":{"type":"string"},"language":{"type":"string"},
 			"permissions":{"type":"object"},"nodeId":{"type":"string"},
 			"patch":{"type":"object","description":"可选：显式包裹的 config merge-patch（也可直接把字段平铺在参数里）"}

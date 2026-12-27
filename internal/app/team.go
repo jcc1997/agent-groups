@@ -18,15 +18,18 @@ func registerWorkerTools() {
 			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Alice）"},
 			"runtime":{"type":"string"},
 			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},
+			"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
+			"roleTemplate":{"type":"string","enum":["general","dev","qa"],"description":"可选；角色模板，缺省继承 leader"},
 			"projectId":{"type":"string"},
 			"nodeId":{"type":"string","description":"执行节点 id；缺省使用 leader 所在 Node"},
 			"prompt":{"type":"string","description":"该 niuma 的专属 prompt（必填）"},
 			"skills":{"type":"array","items":{"type":"string"}},
+			"customSkills":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"description":{"type":"string"}},"required":["name"],"additionalProperties":false},"description":"可选：自定义 skill（name + description）列表"},
 			"inherit":{"type":"boolean","description":"是否继承 leader 配置（默认 true）"},
 			"config":{"type":"object"}
 		},"required":["prompt"],"additionalProperties":false}`, toolWorkerSpawn)
-	registerTool("worker_list", "列出该 leader 的 niuma（状态/配置/当前任务/房间）。", `{
-		"type":"object","properties":{"status":{"type":"string"}},"additionalProperties":false}`, toolWorkerList)
+	registerTool("worker_list", "列出该 leader 的 niuma（leader 专用；返回状态/配置/当前任务/房间）。", `{
+		"type":"object","properties":{"status":{"type":"string","description":"可选：按生命周期状态过滤（created|starting|idle|running|stalled|stopped|error|archived）；省略列出全部"}},"additionalProperties":false}`, toolWorkerList)
 	registerTool("worker_stop", "停止一个 niuma（leader 专用）。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolWorkerStop)
 	registerTool("worker_config", "修改一个 niuma 的配置（leader 专用；下一次对话生效）。", `{
