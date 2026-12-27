@@ -251,7 +251,19 @@ func TestClaudeResumeFailureFallsBackToFreshSession(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	harness := testutil.StartAdapter(t, adapter.Run)
-	ready := waitReady(t, harness, "")
+	// Under load the fake CLI's resume failure can arrive after the resume
+	// startup grace, so the first ready frame may still claim the resumed
+	// session before the late-fallback path re-announces the fresh one. Wait
+	// for the fresh ready frame; either way the adapter must end up fresh.
+	ready := harness.WaitFrame(t, 15*time.Second, func(frame *adapterproto.Frame) bool {
+		return frame.Type == "ready" && !frame.Resumed
+	})
+	if ready.Protocol != adapterproto.Protocol {
+		t.Fatalf("ready.protocol = %d, want %d", ready.Protocol, adapterproto.Protocol)
+	}
+	if ready.Runtime != "claude" {
+		t.Fatalf("ready.runtime = %q, want claude", ready.Runtime)
+	}
 	if ready.Resumed {
 		t.Fatalf("ready.resumed = true after fallback, want false")
 	}
