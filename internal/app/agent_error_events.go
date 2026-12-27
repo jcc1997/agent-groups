@@ -136,6 +136,17 @@ func (a *App) recordRecoveryAttempt(ctx context.Context, agentID, action, result
 	}
 }
 
+// agentErrorNoticeHint is the recipient-facing recovery hint on agent.error
+// notices. It names only tools that exist (CoS agent_update + agent_start) and
+// never removed tools such as switch_model; team-facing recipients only see
+// the CoS role, not Boss-level semantics.
+func agentErrorNoticeHint(kind string) string {
+	if kind == "model_unavailable" {
+		return "当前模型不可用：请 CoS 用 agent_update 换成该机器/运行时下可用的 model，再用 agent_start 启动或重启该 Agent。"
+	}
+	return "请 CoS 用 agent_update 修改 model（必要时再改 runtime/provider）后再用 agent_start 启动，或由 CoS 重启该 Agent。"
+}
+
 // sendAgentErrorNotices sends one durable agent.error Notice per recipient:
 //   - niuma error -> its leader + CoS;
 //   - leader error -> CoS only;
@@ -179,10 +190,7 @@ func (a *App) sendAgentErrorNotices(ctx context.Context, agent shared.Agent, ev 
 	if ev.Message != "" {
 		readable += "（" + ev.Message + "）"
 	}
-	hint := "可在 Agent 页重试（POST /api/v1/agents/{id}/retry）、换模型（PATCH config 后重启）或重启（POST /restart）恢复。"
-	if ev.Kind == "model_unavailable" {
-		hint = "当前模型不可用：请换用该机器/运行时下可用的模型（switch_model），再重试或重启 Agent。"
-	}
+	hint := agentErrorNoticeHint(ev.Kind)
 	payload := map[string]any{
 		"agentId":   ev.AgentID,
 		"agentName": agent.Name,

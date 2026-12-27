@@ -25,14 +25,14 @@ import (
 const knowledgeMaxBytes = 256 * 1024
 
 func registerKnowledgeDocsTools() {
-	registerTool("knowledge_list", "列出自由知识文档（root=agent 自己的目录 / boss / project）。", `{
+	registerTool("knowledge_list", "列出自由知识文档（root=agent 本人目录 / boss / project）。权限：agent 根任意角色可读写本人目录；boss 根 Niuma 不可读（仅 Leader/CoS），写/删仅 Leader/CoS；project 根任意角色可读，写/删仅 Leader/CoS。root=project 与 kb_* 是同一项目知识库，kb_* 是项目知识快捷入口。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
 			"path":{"type":"string","description":"相对子目录（可选）"},
 			"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"默认 200"}
 		},"required":["root"],"additionalProperties":false}`, toolKnowledgeList)
-	registerTool("knowledge_read", "读取自由知识文档（相对路径；默认返回完整内容，超过内联上限时写入执行节点本地 tmp 并返回 tmpDir/file/preview/hint；显式传 offsetLines/maxLines 时返回内联窗口与 nextOffset 分页）。", `{
+	registerTool("knowledge_read", "读取自由知识文档（相对路径；默认返回完整内容，超过内联上限时写入执行节点本地 tmp 并返回 tmpDir/file/preview/hint；显式传 offsetLines/maxLines 时返回内联窗口与 nextOffset 分页）。权限：agent 根读本人目录（任意角色）；boss 根 Niuma 不可读（仅 Leader/CoS）；project 根任意角色可读。root=project 与 kb_read 是同一项目知识库，kb_* 是项目知识快捷入口。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
@@ -40,7 +40,7 @@ func registerKnowledgeDocsTools() {
 			"offsetLines":{"type":"integer","minimum":0},
 			"maxLines":{"type":"integer","minimum":1,"maximum":1000}
 		},"required":["root","path"],"additionalProperties":false}`, toolKnowledgeRead)
-	registerTool("knowledge_write", "写入自由知识文档（≤256KB；相对路径；触发自动 git）。boss 根 leader/cos 可写；project 根 leader/cos 可写。", `{
+	registerTool("knowledge_write", "写入自由知识文档（≤256KB；相对路径；触发自动 git）。权限：agent 根任意角色可写本人目录；boss/project 根仅 Leader/CoS 可写。root=project 与 kb_write 是同一项目知识库，kb_* 是项目知识快捷入口。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
@@ -48,20 +48,20 @@ func registerKnowledgeDocsTools() {
 			"content":{"type":"string"},
 			"mode":{"type":"string","enum":["overwrite","append"],"description":"默认 overwrite"}
 		},"required":["root","path","content"],"additionalProperties":false}`, toolKnowledgeWrite)
-	registerTool("knowledge_append", "向自由知识文档追加内容（文件不存在时创建；≤256KB；触发自动 git）。", `{
+	registerTool("knowledge_append", "向自由知识文档追加内容（文件不存在时创建；≤256KB；触发自动 git）。权限：agent 根任意角色可写本人目录；boss/project 根仅 Leader/CoS 可写。root=project 与 kb_write 是同一项目知识库，kb_* 是项目知识快捷入口。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
 			"path":{"type":"string","description":"相对 root 的路径"},
 			"content":{"type":"string"}
 		},"required":["root","path","content"],"additionalProperties":false}`, toolKnowledgeAppend)
-	registerTool("knowledge_delete", "删除自由知识文档（boss 根 leader/cos 可删；project 根 leader/cos）。", `{
+	registerTool("knowledge_delete", "删除自由知识文档。权限：agent 根任意角色可删本人目录；boss/project 根仅 Leader/CoS 可删。root=project 与 kb_delete 是同一项目知识库，kb_* 是项目知识快捷入口。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
 			"path":{"type":"string","description":"相对 root 的路径"}
 		},"required":["root","path"],"additionalProperties":false}`, toolKnowledgeDelete)
-	registerTool("knowledge_search", "搜索自由知识文档（agent/boss 根为文件遍历匹配，不建 FTS；project 根走项目知识 FTS5）。", `{
+	registerTool("knowledge_search", "搜索自由知识文档（agent/boss 根为文件遍历匹配，不建 FTS；project 根走项目知识 FTS5）。权限：agent 根搜索本人目录（任意角色）；boss 根 Niuma 不可读（仅 Leader/CoS）；project 根任意角色可读。root=project 与 kb_search 是同一项目知识库，kb_* 是项目知识快捷入口。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},

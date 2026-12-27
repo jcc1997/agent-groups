@@ -84,10 +84,13 @@ func TestRoomSayGateRequiresCaughtUp(t *testing.T) {
 	if toolErr == nil || toolErr.Code != shared.CodeNotCaughtUp {
 		t.Fatalf("want NOT_CAUGHT_UP before delivery, got %v", toolErr)
 	}
-	for _, want := range []string{"room_read", "read cursor", "wait for a new delivery", "room_enter", "CoS", "restart"} {
+	for _, want := range []string{"room_read", "read cursor", "wait for a new delivery", "CoS", "restart"} {
 		if !strings.Contains(toolErr.Hint, want) {
 			t.Fatalf("NOT_CAUGHT_UP hint must give an actionable recovery path (missing %q): %q", want, toolErr.Hint)
 		}
+	}
+	if strings.Contains(toolErr.Hint, "room_enter") {
+		t.Fatalf("NOT_CAUGHT_UP hint must not suggest room_enter (niuma cannot use it): %q", toolErr.Hint)
 	}
 
 	sends := env.waitSends(agentID, 1)

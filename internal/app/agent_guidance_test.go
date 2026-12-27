@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -151,5 +152,336 @@ func TestAgentRuntimeValidationNamesOpenCode(t *testing.T) {
 		if !strings.Contains(err.Error(), "opencode") {
 			t.Fatalf("ValidateCreate(%+v) error = %q, want opencode listed", in, err.Error())
 		}
+	}
+}
+
+// TestAgentFacingPromptAndSkillGuidance pins the built-in guidance fixes from
+// the static Agent-as-user review: a tool overview in the common prompt,
+// interrupt as a room_say top-level parameter, task_create/task_assign and
+// mentions-based routing for new tasks, task_read/playbook_read, agent_start
+// after creating a leader, board tools for the whiteboard draft, duplicate
+// checks for Proposals, Final Rollup evidence consistency, and issue_update
+// Frame write-back.
+func TestAgentFacingPromptAndSkillGuidance(t *testing.T) {
+	common := agents.CommonPrompt()
+	for _, want := range []string{
+		"## 工具一览", "`room_say`", "`room_read`", "`task_create`", "`work_overview`",
+		"`kb_search`", "`knowledge_list`", "`board_edit`", "`hub_search`",
+		"`worker_spawn`", "`agent_start`", "`skill_update`", "`node_list`",
+		"`page_router`", "`settings_update`",
+	} {
+		if !strings.Contains(common, want) {
+			t.Fatalf("CommonPrompt missing tool overview entry %q", want)
+		}
+	}
+	skillWants := map[string][]string{
+		"talk-to-leaders":   {"`room_say` 的顶层参数 `interrupt: true`", "CoS 在 Leader 房", "Leader 在团队房"},
+		"lead-niuma":        {"`task_create`", "`task_assign`", "ownerAgentId 填该 Niuma 的 agentId", "`mentions: [niumaAgentId]`", "空 = 全体 Niuma", "文本里的「@名字」不路由"},
+		"do-task":           {"`task_read`", "`playbook_read`", "taskId 填自己的任务"},
+		"kickoff-project":   {"`agent_start`", "Niuma 创建即启动"},
+		"advance-issue":     {"`issue_list`", "`hub_search`", "自检表", "交付范围", "字节数/sha"},
+		"write-frame":       {"`issue_update`", "只改 frame"},
+		"chat-requirements": {"`board_edit`", "`board_read`"},
+	}
+	for id, wants := range skillWants {
+		_, content := agents.SkillContent(id)
+		for _, want := range wants {
+			if !strings.Contains(content, want) {
+				t.Fatalf("skill %q missing %q", id, want)
+			}
+		}
+	}
+	_, talk := agents.SkillContent("talk-to-leaders")
+	if strings.Contains(talk, "用 `interrupt` 告诉") {
+		t.Fatalf("talk-to-leaders still frames interrupt as a tool")
+	}
+	_, lead := agents.SkillContent("lead-niuma")
+	for _, stale := range []string{"派 task 在主对话 @ 那位 Niuma", "主对话里不 @ 人"} {
+		if strings.Contains(lead, stale) {
+			t.Fatalf("lead-niuma still claims text @ routes assignment: %q", stale)
+		}
+	}
+}
+
+// TestTaskOwnerRoleGuards covers the task owner role guard: task_assign and
+// task_update reject a runnable owner that is neither the caller itself nor a
+// niuma (so Leaders/CoS are never assignees); task_create rejects a non-niuma
+// explicit owner with a role error instead of the "not runnable" wording; self,
+// empty and niuma assignments keep working.
+func TestTaskOwnerRoleGuards(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderA, _, _ := env.createLeader("Role Leader A")
+	leaderB, _, _ := env.createLeader("Role Leader B")
+	cosID, _ := env.seedCoS()
+	for _, id := range []string{leaderA, leaderB, cosID} {
+		if err := env.store.UpdateAgentStatus(ctx, id, shared.AgentIdle, "sess-role", nowString()); err != nil {
+			t.Fatalf("make %s idle: %v", id, err)
+		}
+	}
+	worker, _, _ := env.spawnWorker(leaderA, map[string]any{"name": "Role Worker"})
+	if err := env.store.UpdateAgentStatus(ctx, worker, shared.AgentIdle, "sess-role-w", nowString()); err != nil {
+		t.Fatalf("make worker idle: %v", err)
+	}
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "role-guard"})
+	if toolErr != nil {
+		t.Fatalf("project create: %v", toolErr)
+	}
+	projectID := truthMap(t, proj)["id"].(string)
+	issueOut, toolErr := env.issueCreateLegacy(leaderA, map[string]any{"projectId": projectID, "title": "role guard issue"})
+	if toolErr != nil {
+		t.Fatalf("issue create: %v", toolErr)
+	}
+	issueID := truthMap(t, issueOut)["id"].(string)
+	taskOut, toolErr := env.callTool(leaderA, "task_create", map[string]any{"issueId": issueID, "title": "role guard task"})
+	if toolErr != nil {
+		t.Fatalf("task_create: %v", toolErr)
+	}
+	taskID := truthMap(t, taskOut)["id"].(string)
+
+	requireRoleRejection := func(tag string, toolErr *shared.Error, checkTask bool) {
+		t.Helper()
+		if toolErr == nil || toolErr.Code != shared.CodeForbidden {
+			t.Fatalf("%s: want FORBIDDEN, got %v", tag, toolErr)
+		}
+		if !strings.Contains(toolErr.Message, "task owner must be a niuma") {
+			t.Fatalf("%s: message = %q, want role guidance", tag, toolErr.Message)
+		}
+		if strings.Contains(toolErr.Message, "not runnable") || strings.Contains(toolErr.Hint, "not runnable") {
+			t.Fatalf("%s: role error still uses runnable wording: message=%q hint=%q", tag, toolErr.Message, toolErr.Hint)
+		}
+		if checkTask {
+			task, found, err := env.store.GetTask(ctx, taskID)
+			if err != nil || !found {
+				t.Fatalf("%s: get task found=%v err=%v", tag, found, err)
+			}
+			if task.OwnerAgentID != leaderA || task.Status != shared.TaskBacklog {
+				t.Fatalf("%s changed task: %+v", tag, task)
+			}
+			if got := truthAuditDetails(t, env, "task.assign", taskID); len(got) != 0 {
+				t.Fatalf("%s wrote task.assign audit: %v", tag, got)
+			}
+			if got := truthAuditDetails(t, env, "task.assign.rejected", taskID); len(got) != 0 {
+				t.Fatalf("%s wrote task.assign.rejected audit: %v", tag, got)
+			}
+		}
+	}
+
+	for _, tc := range []struct{ name, actor, owner string }{
+		{"leader task_assign to runnable leader", leaderA, leaderB},
+		{"leader task_assign to runnable cos", leaderA, cosID},
+		{"cos task_assign to runnable leader", cosID, leaderB},
+	} {
+		_, toolErr := env.callTool(tc.actor, "task_assign", map[string]any{"taskId": taskID, "ownerAgentId": tc.owner})
+		requireRoleRejection(tc.name, toolErr, true)
+	}
+	for _, tc := range []struct{ name, actor, owner string }{
+		{"leader task_update to runnable leader", leaderA, leaderB},
+		{"leader task_update to runnable cos", leaderA, cosID},
+		{"cos task_update to runnable leader", cosID, leaderB},
+	} {
+		_, toolErr := env.callTool(tc.actor, "task_update", map[string]any{"taskId": taskID, "ownerAgentId": tc.owner})
+		requireRoleRejection(tc.name, toolErr, true)
+	}
+
+	beforeTasks, _ := env.store.ListTasks(ctx, issueID)
+	for _, tc := range []struct{ name, actor, owner string }{
+		{"leader task_create owner=leader", leaderA, leaderB},
+		{"leader task_create owner=cos", leaderA, cosID},
+		{"cos task_create owner=leader", cosID, leaderB},
+		{"cos task_create owner=cos", cosID, cosID},
+	} {
+		_, toolErr := env.callTool(tc.actor, "task_create", map[string]any{
+			"issueId": issueID, "title": tc.name, "ownerAgentId": tc.owner,
+		})
+		requireRoleRejection(tc.name, toolErr, false)
+	}
+	afterTasks, _ := env.store.ListTasks(ctx, issueID)
+	if len(afterTasks) != len(beforeTasks) {
+		t.Fatalf("rejected task_create created tasks: %d -> %d", len(beforeTasks), len(afterTasks))
+	}
+
+	// Self / empty / niuma semantics remain intact.
+	taskOwner := func(tag string, out any, toolErr *shared.Error, wantOwner, wantStatus string) {
+		t.Helper()
+		if toolErr != nil {
+			t.Fatalf("%s: %v", tag, toolErr)
+		}
+		m := truthMap(t, out)
+		gotOwner, _ := m["ownerAgentId"].(string)
+		if gotOwner != wantOwner || m["status"] != wantStatus {
+			t.Fatalf("%s: owner=%q status=%v, want owner=%q status=%s (out=%v)", tag, gotOwner, m["status"], wantOwner, wantStatus, m)
+		}
+	}
+	assignedSelf, toolErr := env.callTool(leaderA, "task_assign", map[string]any{"taskId": taskID, "ownerAgentId": leaderA})
+	taskOwner("task_assign self", assignedSelf, toolErr, leaderA, shared.TaskInProgress)
+	cleared, toolErr := env.callTool(leaderA, "task_assign", map[string]any{"taskId": taskID, "ownerAgentId": ""})
+	taskOwner("task_assign clear", cleared, toolErr, "", shared.TaskBacklog)
+	assignedNiuma, toolErr := env.callTool(leaderA, "task_assign", map[string]any{"taskId": taskID, "ownerAgentId": worker})
+	taskOwner("task_assign niuma", assignedNiuma, toolErr, worker, shared.TaskInProgress)
+	updatedSelf, toolErr := env.callTool(leaderA, "task_update", map[string]any{"taskId": taskID, "ownerAgentId": leaderA})
+	taskOwner("task_update self", updatedSelf, toolErr, leaderA, shared.TaskInProgress)
+	updatedClear, toolErr := env.callTool(leaderA, "task_update", map[string]any{"taskId": taskID, "ownerAgentId": ""})
+	taskOwner("task_update clear", updatedClear, toolErr, "", shared.TaskBacklog)
+	updatedNiuma, toolErr := env.callTool(leaderA, "task_update", map[string]any{"taskId": taskID, "ownerAgentId": worker})
+	taskOwner("task_update niuma", updatedNiuma, toolErr, worker, shared.TaskInProgress)
+}
+
+// TestKBIndexRequiresLeaderOrCos pins kb_index as a write-side project
+// knowledge operation: niuma is rejected, Leader and CoS can rebuild the index.
+func TestKBIndexRequiresLeaderOrCos(t *testing.T) {
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("KB Leader")
+	workerID, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "KB Worker"})
+	cosID, _ := env.seedCoS()
+	proj, toolErr := env.createProjectAsBoss(t, map[string]any{"name": "kb-index"})
+	if toolErr != nil {
+		t.Fatalf("project create: %v", toolErr)
+	}
+	projectID := truthMap(t, proj)["id"].(string)
+	if _, toolErr := env.callTool(workerID, "kb_index", map[string]any{"projectId": projectID}); toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("niuma kb_index: want TOOL_FORBIDDEN, got %v", toolErr)
+	}
+	for _, actor := range []string{leaderID, cosID} {
+		if _, toolErr := env.callTool(actor, "kb_index", map[string]any{"projectId": projectID}); toolErr != nil {
+			t.Fatalf("kb_index as %s: %v", actor, toolErr)
+		}
+	}
+}
+
+type guidanceSchemaProp struct {
+	Description string `json:"description"`
+	Type        string `json:"type"`
+}
+
+func guidanceToolProps(t *testing.T, name string) map[string]guidanceSchemaProp {
+	t.Helper()
+	def, ok := toolRegistry[name]
+	if !ok {
+		t.Fatalf("tool %s not registered", name)
+	}
+	var schema struct {
+		Properties map[string]guidanceSchemaProp `json:"properties"`
+	}
+	if err := json.Unmarshal(def.spec.InputSchema, &schema); err != nil {
+		t.Fatalf("%s schema is not valid JSON: %v", name, err)
+	}
+	return schema.Properties
+}
+
+func guidanceContainsAll(t *testing.T, label, text string, wants, banned []string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(text, want) {
+			t.Fatalf("%s missing %q: %q", label, want, text)
+		}
+	}
+	for _, bad := range banned {
+		if strings.Contains(text, bad) {
+			t.Fatalf("%s must not contain %q: %q", label, bad, text)
+		}
+	}
+}
+
+// TestAgentFacingToolDescriptionsAndHints pins the tool descriptions, schema
+// descriptions, role hints and error hints fixed by the static review.
+func TestAgentFacingToolDescriptionsAndHints(t *testing.T) {
+	say := toolRegistry["room_say"].spec.Description
+	guidanceContainsAll(t, "room_say description", say,
+		[]string{
+			"空 = 全体 Niuma", "文本「@名字」不参与路由", "强制召回房间里的 Leader",
+			"notice 仅 Leader 在 Leader 房", "handback 仅 Niuma", "final_rollup、proposal 仅 Leader",
+			"decision 由请求接收方或 Boss", "顶层参数 interrupt",
+		},
+		[]string{"mentions 仅由 boss/cos 触发强制召回 Leader"},
+	)
+	sayProps := guidanceToolProps(t, "room_say")
+	guidanceContainsAll(t, "room_say mentions schema", sayProps["mentions"].Description,
+		[]string{"空 = 全体 Niuma", "文本「@名字」不路由", "强制召回房间里的 Leader"},
+		[]string{"仅 boss/cos 的 mention 生效"},
+	)
+	rawSaySchema := string(toolRegistry["room_say"].spec.InputSchema)
+	guidanceContainsAll(t, "room_say kind schema", rawSaySchema,
+		[]string{`"kind":{"type":"string","enum":["text","notice"]`, "notice（仅 Leader 在 Leader 房，且仅 Leader 可发）"}, nil)
+	guidanceContainsAll(t, "room_say interrupt schema", sayProps["interrupt"].Description,
+		[]string{"顶层参数", "CoS 在 Leader 房", "Leader 在团队房"}, nil)
+
+	guidanceContainsAll(t, "room_read description", toolRegistry["room_read"].spec.Description,
+		[]string{"当前 site 房间"}, []string{"直聊"})
+	guidanceContainsAll(t, "room_read room schema", guidanceToolProps(t, "room_read")["room"].Description,
+		[]string{"当前 site 房间"}, []string{"直聊"})
+
+	guidanceContainsAll(t, "worker_list description", toolRegistry["worker_list"].spec.Description,
+		[]string{"leader 专用"}, nil)
+	guidanceContainsAll(t, "worker_list status schema", guidanceToolProps(t, "worker_list")["status"].Description,
+		[]string{"created|starting|idle|running|stalled|stopped|error|archived"}, nil)
+	spawnProps := guidanceToolProps(t, "worker_spawn")
+	for _, field := range []string{"provider", "roleTemplate"} {
+		if spawnProps[field].Description == "" {
+			t.Fatalf("worker_spawn schema missing %s description", field)
+		}
+	}
+	for _, tool := range []string{"agent_create", "agent_update", "worker_spawn"} {
+		if _, ok := guidanceToolProps(t, tool)["customSkills"]; ok {
+			t.Fatalf("%s schema still advertises legacy customSkills (not rendered)", tool)
+		}
+	}
+
+	for _, tool := range []string{"knowledge_list", "knowledge_read", "knowledge_search"} {
+		guidanceContainsAll(t, tool+" description", toolRegistry[tool].spec.Description,
+			[]string{"Niuma 不可读", "root=project 与 kb_", "kb_* 是项目知识快捷入口"}, nil)
+	}
+	guidanceContainsAll(t, "knowledge_write description", toolRegistry["knowledge_write"].spec.Description,
+		[]string{"agent 根任意角色可写本人目录", "boss/project 根仅 Leader/CoS 可写", "root=project 与 kb_write", "kb_* 是项目知识快捷入口"}, nil)
+	guidanceContainsAll(t, "knowledge_append description", toolRegistry["knowledge_append"].spec.Description,
+		[]string{"agent 根任意角色可写本人目录", "boss/project 根仅 Leader/CoS 可写", "root=project 与 kb_write"}, nil)
+	guidanceContainsAll(t, "knowledge_delete description", toolRegistry["knowledge_delete"].spec.Description,
+		[]string{"agent 根任意角色可删本人目录", "boss/project 根仅 Leader/CoS 可删", "root=project 与 kb_delete"}, nil)
+	for _, tool := range []string{"kb_search", "kb_read", "kb_context"} {
+		guidanceContainsAll(t, tool+" description", toolRegistry[tool].spec.Description,
+			[]string{"任意角色可读", "同一项目知识库", "kb_* 是项目知识快捷入口"}, nil)
+	}
+	for _, tool := range []string{"kb_write", "kb_delete", "kb_index"} {
+		guidanceContainsAll(t, tool+" description", toolRegistry[tool].spec.Description,
+			[]string{"Leader/CoS", "同一项目知识库"}, nil)
+	}
+	if !strings.Contains(toolRegistry["kb_index"].spec.Description, "仅 Leader/CoS") {
+		t.Fatalf("kb_index description missing role restriction: %s", toolRegistry["kb_index"].spec.Description)
+	}
+
+	slug := guidanceToolProps(t, "skill_update")["slug"].Description
+	guidanceContainsAll(t, "skill_update slug schema", slug,
+		[]string{"leader 可改任何 leader 创建的技能", "cos 可改除 platform 外任何技能"},
+		[]string{"仅能改自己创建的技能"},
+	)
+
+	for _, status := range []string{shared.IssueAccepted, shared.IssueClosed} {
+		for name, serr := range map[string]*shared.Error{
+			"create": validateIssueCreateStatus(status),
+			"update": validateIssueUpdateStatus(status),
+		} {
+			if serr == nil || serr.Code != shared.CodeConflict {
+				t.Fatalf("issue %s %s: want CONFLICT, got %v", name, status, serr)
+			}
+			guidanceContainsAll(t, "issue "+name+" status hint", serr.Hint,
+				[]string{"final_rollup", "room_say", "decision", "CoS"},
+				[]string{"submit acceptance", "acceptance", "Boss"})
+		}
+	}
+
+	env := newAppEnv(t)
+	guidanceContainsAll(t, "NOT_CAUGHT_UP hint", env.app.sayNotCaughtUpError(context.Background(), nil).Hint,
+		[]string{"wait for a new delivery", "CoS", "restart"},
+		[]string{"room_enter", "agent_retry", "switch_model", "memory_capture"},
+	)
+	guidanceContainsAll(t, "delivery.failed hint", deliveryFailureHint,
+		[]string{"agent_start", "delivery_requeue", "CoS"},
+		[]string{"agent_retry", "switch_model", "memory_capture", "Boss"},
+	)
+	for _, kind := range []string{"model_unavailable", "runtime_error"} {
+		guidanceContainsAll(t, "agent.error hint "+kind, agentErrorNoticeHint(kind),
+			[]string{"agent_update", "agent_start", "CoS"},
+			[]string{"switch_model", "agent_retry", "memory_capture", "Boss"},
+		)
 	}
 }

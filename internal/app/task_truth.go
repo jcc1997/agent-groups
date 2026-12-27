@@ -344,6 +344,27 @@ func (a *App) convergeIssueTasksTx(ctx context.Context, q ports.Queries, req sha
 
 // ----- runnable task-owner rejection -----
 
+const (
+	taskCreateOwnerRoleHint = "task was not assigned: task_create ownerAgentId must be a runnable niuma (starting/idle/running/stalled); omit ownerAgentId to create a backlog task owned by the creator; no auto-restart or auto-reassign was attempted"
+	taskAssignOwnerRoleHint = "task was not assigned: task owner must be a niuma or the caller themself; pick a runnable niuma agentId, pass your own agentId, or clear ownerAgentId with an empty string; no auto-restart or auto-reassign was attempted"
+)
+
+// taskOwnerRoleError is the explicit error for naming a leader or cos as task
+// owner. Tasks can only be owned by a niuma (or the caller itself via
+// task_assign/task_update, which is checked before calling this helper), or
+// stay unassigned.
+func taskOwnerRoleError(ownerID string, owner shared.Agent, hint string) *shared.Error {
+	return &shared.Error{
+		Code:    shared.CodeForbidden,
+		Message: "task owner must be a niuma: " + owner.Name + " (" + ownerID + ") is " + owner.Role,
+		Hint:    hint,
+		Details: map[string]any{
+			"ownerAgentId": ownerID, "ownerName": owner.Name, "ownerRole": owner.Role,
+			"assigned": false, "autoRestart": false, "autoReassign": false,
+		},
+	}
+}
+
 // taskOwnerRunnableError is the explicit error for assigning a task to a
 // missing or non-runnable agent. No assignment is stored and no agent is
 // started when it is returned.
@@ -352,7 +373,7 @@ func taskOwnerRunnableError(ownerID, ownerName string, owner shared.Agent, found
 		return &shared.Error{
 			Code:    shared.CodeNotFound,
 			Message: "task owner agent not found: " + ownerID,
-			Hint:    "task was not assigned: start/wake the agent first or assign it to another runnable niuma (idle/running/starting/stalled); no auto-restart or auto-reassign was attempted",
+			Hint:    "task was not assigned: no agent exists with this id; use a real runnable niuma agentId (starting/idle/running/stalled) or assign it to another runnable niuma; no auto-restart or auto-reassign was attempted",
 			Details: map[string]any{
 				"ownerAgentId": ownerID, "ownerStatus": "missing", "runnable": false,
 				"assigned": false, "autoRestart": false, "autoReassign": false,
