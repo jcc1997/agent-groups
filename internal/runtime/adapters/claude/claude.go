@@ -414,7 +414,7 @@ var fallbackPlatformTools = []string{
 	"settings_get", "settings_update",
 	"skill_create", "skill_delete", "skill_get", "skill_list", "skill_update",
 	"task_assign", "task_create", "task_list", "task_note", "task_read",
-	"task_status", "task_update",
+	"task_status", "task_update", "token_usage",
 	"whoami", "work_overview",
 	"worker_config", "worker_list", "worker_spawn", "worker_stop",
 }

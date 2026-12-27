@@ -1004,7 +1004,8 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		if reason != "timeout" {
 			s.retryableTimeoutStreak = 0
 		}
-		s.emit(Event{Type: EventTurnFinished, AgentID: s.spec.AgentID, TurnID: turnID, Status: reason})
+		usage, _ := data["usage"].(map[string]any)
+		s.emit(Event{Type: EventTurnFinished, AgentID: s.spec.AgentID, TurnID: turnID, Status: reason, Usage: usage})
 	case "status":
 		status := dataString(data, "status")
 		if status == "" {

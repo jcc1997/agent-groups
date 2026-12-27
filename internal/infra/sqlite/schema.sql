@@ -249,6 +249,17 @@ CREATE TABLE agent_error_events (
 );
 CREATE INDEX idx_agent_error_events_agent ON agent_error_events(agent_id, at DESC);
 
+-- Cumulative per-agent token usage (tokens only, no cost/money).
+CREATE TABLE agent_token_usage (
+  agent_id    TEXT PRIMARY KEY,
+  input       INTEGER NOT NULL DEFAULT 0,
+  output      INTEGER NOT NULL DEFAULT 0,
+  reasoning   INTEGER NOT NULL DEFAULT 0,
+  cache_read  INTEGER NOT NULL DEFAULT 0,
+  cache_write INTEGER NOT NULL DEFAULT 0,
+  updated_at  TEXT NOT NULL
+);
+
 CREATE TABLE agent_config_audits (
   id         TEXT PRIMARY KEY,
   agent_id   TEXT NOT NULL,

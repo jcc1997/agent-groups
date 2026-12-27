@@ -36,8 +36,9 @@ import (
 // with board_read + board_edit (-7) = 64; issue 5 adds playbook_read,
 // playbook_update, issue_list and work_overview (+4) = 68;
 // issue 7 adds page_router (+1) = 69; issue 9 removes 7 legacy meeting/acceptance tools (-7) = 62;
-// hub_search adds read-only chat/doc search (+1) = 63.
-const wantToolCount = 63
+// hub_search adds read-only chat/doc search (+1) = 63;
+// token_usage adds cumulative token usage query (+1) = 64.
+const wantToolCount = 64
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {

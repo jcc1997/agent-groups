@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-  Boss["Boss 浏览器"] -->|HTTP / SSE / 一次性 token| Hub["Hub（控制面）<br/>HTTP API · MCP 63 工具 · SQLite · 自动 git"]
+  Boss["Boss 浏览器"] -->|HTTP / SSE / 一次性 token| Hub["Hub（控制面）<br/>HTTP API · MCP 64 工具 · SQLite · 自动 git"]
   Hub -->|WSS · join token · NodeBroker| N1["Node A（执行面）"]
   Hub -->|WSS| N2["Node B（远程 Linux/macOS）"]
   N1 --> A1["agent 进程 / 常驻 driver<br/>Claude · Codex · Pi · DSH · OpenCode"]
@@ -15,7 +15,7 @@ flowchart LR
 ```
 
 - **单二进制**：`agent-groups`（`hub` 为默认子命令；`node` 子命令运行执行节点）。同一台机器上 Hub 会自动拉起一个本机 Node；也可以把 Node 部署到别的机器。
-- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（63 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
+- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（64 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
 - **Node = 执行面**：拉起/管理各 agent 的 runtime 进程（或常驻连接）、per-agent workspace、session/状态、MCP/指令注入、取消/超时/重启；通过 WSS 与 Hub 通信，使用一次性 join token 加入并受 ownership fence / 撤销约束。
 - **Runtime 接入标准**：所有 runtime 均为 **per-agent 常驻 driver**；不接受 one-shot CLI，也不保留 one-shot fallback。当前 Claude/Codex/DSH/OpenCode 已符合常驻标准（OpenCode 于 M10 完成整改：`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback；Pi 已接入常驻 driver、真机回合尚未补齐验收）。详见 [runtime-integration-standard.md](runtime-integration-standard.md) 与 [runtime.md](runtime.md)。
 - **无云依赖**：数据、日志、自动 git 留在本机；默认只监听 `127.0.0.1:4517`。
@@ -24,8 +24,8 @@ flowchart LR
 
 - 数据根：`--data-dir` > `$AG_HOME` > `~/.agent-groups`；目录 0700、配置/DB/凭据 0600。**不要把测试数据写入 `~/.agent-groups`**。
 - 关键文件：`config.toml`（唯一配置源）、`hub.db`（SQLite，WAL）、`.git/`（文件型数据自动 commit，无 remote）、`knowledge/`、`projects/`、`agents/<agentId>.json`（agent token）、`logs/`、`obs/`、`tmp/`。
-- **Schema 当前 v100**（`internal/infra/sqlite/schema.sql` 为单一 schema，空库启动时执行一次；发布后的改动只追加 `db.go` 的迁移；旧格式 v1–99 数据目录启动时直接拒绝且不改动）。主要表/域（新库共 28 张表 = 27 张常规表 + `kb_fts` 派生索引）：
-  - agents / agent_configs / agent_config_audits；persona_templates；skills；image_pool；
+- **Schema 当前 v100**（`internal/infra/sqlite/schema.sql` 为单一 schema，空库启动时执行一次；发布后的改动只追加 `db.go` 的迁移；旧格式 v1–99 数据目录启动时直接拒绝且不改动）。主要表/域（新库共 29 张表 = 28 张常规表 + `kb_fts` 派生索引）：
+  - agents / agent_configs / agent_config_audits / agent_token_usage（按 agent 累计 token 用量：input/output/reasoning/cache_read/cache_write/updated_at，只统计 token，不统计金额）；persona_templates；skills；image_pool；
   - rooms / room_members / messages（含 Boss 页面上下文 `view_id`/`view_url`，默认空字符串，旧行零值兼容）/ notices / deliveries / outbox / cursors；threads / thread_followers；
   - projects（含位置字段 `node_id`/`directory` 与 `playbook`）；issues（含项目内 `number`、`priority`、`track`、`waiting_on_issue_id`、`frame`、`archived_at`）；tasks（含项目内 `number` 与 `project_id`、`completion_criteria`、`brief`）/ task_notes；request_decisions（request 消息的最终裁决，每 request 一条）；
   - agent_sites；
@@ -73,12 +73,13 @@ flowchart LR
 
 ## 4. MCP 与工具
 
-- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**63 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写、成员查询与回复、只读搜索 `hub_search`（聊天记录 + 知识文档）、agent 管理、worker（niuma）管理、project/playbook、issue/task、issue ownership（`issue_owner`）、知识库 `knowledge_*`/`kb_*` 与项目白板 `board_read`/`board_edit`、`page_router`、skill、settings、node、notice 等。
+- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**64 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写、成员查询与回复、只读搜索 `hub_search`（聊天记录 + 知识文档）、agent 管理、worker（niuma）管理、project/playbook、issue/task、issue ownership（`issue_owner`）、知识库 `knowledge_*`/`kb_*` 与项目白板 `board_read`/`board_edit`、`page_router`、skill、settings、node、notice、`token_usage`（累计 token 用量）等。
 - **`hub_search`（只读搜索）**：所有角色可调（无角色限制），严格参数 `query`（必填，trim 后非空）、`scope`（`all|messages|docs`，默认 `all`）、`projectId`（只影响文档搜索）、`roomId`（只影响消息搜索）、`limit`（1..100，默认 20，分别限制 `messages` 与 `docs` 数组）；返回 `{query, scope, messages, docs}`（空数组不返回 null），不写已读游标/notice/索引/审计、不发 SSE。
   - 聊天记录：房间范围同 `room_read`（`ListRoomsByAgent`，CoS 另加所有 `office` 房间并按 room id 去重；显式 `roomId` 未知 `NOT_FOUND`，非成员且非「CoS + office」`FORBIDDEN`）；逐条经 `readVisibleForAgent` 过滤（office 里的 Niuma 只看发给自己的、自己参与的 thread 和自己的消息）。**不建聊天 FTS**：按 `RoomMessagesAfter` 分页扫描可见消息，大小写不敏感子串匹配纯文本与 request 卡片文字（`body`/`title`/`background`/`desiredResult`），不匹配/不返回 image/link URL、`viewId`/`viewUrl` 或 `bossAuthored`。每条结果只含 `roomId`/`roomTitle`/`roomKind`/`messageId`/`seq`/可选 `threadRootId`/`authorId`/`authorName`/`authorRole`/`createdAt`/`snippet`（片段按 rune 截断约 160 字并包含命中词）；结果按 `createdAt` 倒序（同时间按 seq/id 确定性排序）取前 `limit` 条。
   - 知识文档：`projectId` 非空时校验项目存在并只查该项目 `kb_fts`（`KBSearch`）；为空时全局合并所有项目（`ListProjects` 顺序，各查 `KBSearch`）+ `boss` 根（仅 Leader/CoS 可读，Niuma 跳过不报错）+ 调用者自己的 `agent` 根（不查他人 agent 根），按 `limit` 截断；结果 `source` 为 `project|boss|agent`，project 命中带 `projectId`/`projectName`，boss/agent 命中可带 `line`；全部复用现有只读搜索与权限，不写/重建索引。
 - Agent token（`agb_...` 风格）由平台在创建 agent 时生成并注入 runtime 环境变量；token 不进日志/config/自动 git。工具调用按 actor 身份鉴权，参数不信任调用方伪造 actor。工作类工具使用严格参数解码（未知字段/别名直接 `BAD_ARG`）。
-- 主要工具族示例：`whoami`、`room_members`、`room_say`/`room_read`/`room_enter`、`agent_*`、`worker_*`、`project_*`、`playbook_*`、`work_overview`、`page_router`、`issue_*`（含 `issue_list`/`issue_owner`）、`task_*`、`knowledge_*`、`kb_*`、`board_read`/`board_edit`、`skill_*`、`settings_*`、`node_*`、`platform_skills_resync`、`delivery_requeue`。
+- 主要工具族示例：`whoami`、`room_members`、`room_say`/`room_read`/`room_enter`、`agent_*`、`worker_*`、`project_*`、`playbook_*`、`work_overview`、`page_router`、`issue_*`（含 `issue_list`/`issue_owner`）、`task_*`、`knowledge_*`、`kb_*`、`board_read`/`board_edit`、`skill_*`、`settings_*`、`node_*`、`platform_skills_resync`、`delivery_requeue`、`token_usage`。
+- **`token_usage`（只统计 token，不统计金额/cost）**：可选参数 `agentId`（严格解码）；返回 `{agents:[{agentId,name,input,output,reasoning,cacheRead,cacheWrite,updatedAt}]}`（无记录返回 0 值、`updatedAt` 为空）。CoS 省略 `agentId` 返回所有有记录的 agent（含名称），传任意存在的 `agentId` 可查；Leader 省略或传自己/名下 Niuma 可查，其他 agent 返回 `FORBIDDEN`；Niuma 只能查自己（省略=自己），别人 `FORBIDDEN`。数据来源见 §6 的 token 用量观测；只读，不写审计。
 - **Boss HTTP / SSE（项目、知识、白板）**：Boss-only 路由经 `requireBoss`（缺 token 401、非 Boss token 403）。
   - 白板：`GET /api/v1/projects/{id}/board?path=` 读一个 `.board.jsonl`（返回 `{projectId, path, nodes, badLines, href}`），`POST /api/v1/projects/{id}/board/ops` body `{path, ops}` 写（返回 `{projectId, path, changed}`）；参数/路径错误 `BAD_ARG`、项目或文件不存在 `NOT_FOUND`、rev 冲突 409 `CONFLICT` 且 `details.actual` 为当前节点；路径类底层错误映射为 `BAD_ARG` 且不回显绝对数据目录。成功后发 `board.updated`（见 §3 白板载荷）、审计 `board.edit`、刷新 FTS；Boss 写入通知 CoS `work.changed`。
   - 知识：`GET /api/v1/projects/{id}/knowledge/tree` 返回 `{projectId, files}`（仅 `.md`/`.markdown` 与小写 `*.board.jsonl`，元数据 `path`/`bytes`/`modifiedAt`，按 path 排序）；`GET /api/v1/projects/{id}/knowledge/file?path=` 返回 `{path, content, bytes}`；`PUT /api/v1/projects/{id}/knowledge/file` body `{path, content}` 成功返回 `{projectId, path, content, bytes, updatedAt}`，限制与审计/事件见 §3。
@@ -108,6 +109,7 @@ flowchart LR
 - Boss 登录使用一次性显示 token（浏览器 localStorage，跨标签页/重启保留）；设置页可轮换。**当前没有 CLI 找回/重置 token**。
 - 人工权限通过 boss 身份/agent 角色校验；cos / leader / niuma 的权限与知识边界见 [collaboration.md](collaboration.md)。运行时隔离（per-agent HOME/XDG、workspace、凭据只走 env/0600）见 [runtime-integration-standard.md](runtime-integration-standard.md)。
 - **日志/观测**：`<data>/logs/hub.log`（JSON、轮转、脱敏）、turn records、`<data>/obs/traces.jsonl` / `metrics.jsonl`、`/api/v1/meta`（schema、数据路径、runtime 检测）；完整 OTel 后端尚未落地（以结构化日志 + DB 状态为准）。
+- **Token 用量观测（只看 token，不统计金额/cost）**：OpenCode adapter 消费 `session.usage.updated` 的 session 累计 tokens（input/output/reasoning/cache.read/cache.write），按 session 记录上次累计值并换算成本回合 delta（累计值回退时按当前值），每回合 `turn.end` 的 `usage` 写本回合 tokens（`session.usage.updated` 对应的 `usage` 事件保持原样）；没有 usage 的回合不出现 `usage`。`runtime.Event.Usage` 与 `nodewire.AgentEvent.usage`（additive/omitempty，旧节点/旧 Hub 缺省即无 usage）把 `turn.finished` 的 usage 从本地路径和 Node 路径透传到 Hub。Hub 把 usage 写入 turn end record 的 `usage` 字段，并累计 upsert 到 SQLite `agent_token_usage`（重启保留），通过 MCP `token_usage` 查询。其他尚无 usage 上报的 runtime 不计数、不伪造。
 
 ## 7. 与旧文档的关系
 

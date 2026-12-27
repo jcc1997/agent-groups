@@ -19,6 +19,9 @@
 //	FAKE_OPENCODE_ERROR_ONCE=1      only the first turn returns the error
 //	FAKE_OPENCODE_TOOL=1            emit tool events (also: prompt contains USE_TOOL)
 //	FAKE_OPENCODE_TOOL_FAIL=1       emit session.tool.failed instead of success
+//	FAKE_OPENCODE_USAGE_TURNS=<json> per-turn session-cumulative tokens JSON object array (index turnNo-1;
+//	                               null skips usage for that turn)
+//	FAKE_OPENCODE_NO_USAGE=1        emit no session.usage.updated events
 //	FAKE_OPENCODE_ASK_PERMISSION=1  emit permission.asked and wait for the reply
 //	FAKE_OPENCODE_PERM_ACTION=<a>   action for the asked permission
 //	FAKE_OPENCODE_PERM_RESOURCE=<r> resource for the asked permission
@@ -550,8 +553,34 @@ func (s *fakeServer) runTurn(sid, text string, turnNo int, rt *runningTurn) {
 	}
 	s.emit(sid, "session.text.delta", map[string]any{"sessionID": sid, "assistantMessageID": "msg_fake_asst", "ordinal": 0, "delta": reply[:cut]})
 	s.emit(sid, "session.text.delta", map[string]any{"sessionID": sid, "assistantMessageID": "msg_fake_asst", "ordinal": 1, "delta": reply[cut:]})
-	s.emit(sid, "session.usage.updated", map[string]any{"sessionID": sid, "cost": 0, "tokens": map[string]any{"input": 12, "output": 6, "reasoning": 0, "cache": map[string]any{"read": 0, "write": 0}}})
+	if tokens, ok := usageTokens(sid, turnNo); ok {
+		s.emit(sid, "session.usage.updated", map[string]any{"sessionID": sid, "cost": 0, "tokens": tokens})
+	}
 	s.emit(sid, "session.execution.succeeded", map[string]any{"sessionID": sid})
+}
+
+// usageTokens returns the session-cumulative tokens reported at the end of
+// turnNo, matching OpenCode v2.6.0 (tokens are cumulative per session).
+func usageTokens(sid string, turnNo int) (map[string]any, bool) {
+	if os.Getenv("FAKE_OPENCODE_NO_USAGE") == "1" {
+		return nil, false
+	}
+	if raw := os.Getenv("FAKE_OPENCODE_USAGE_TURNS"); raw != "" {
+		var turns []json.RawMessage
+		if json.Unmarshal([]byte(raw), &turns) == nil && turnNo >= 1 && turnNo <= len(turns) {
+			if string(turns[turnNo-1]) == "null" {
+				return nil, false
+			}
+			var tokens map[string]any
+			if json.Unmarshal(turns[turnNo-1], &tokens) == nil && tokens != nil {
+				return tokens, true
+			}
+		}
+	}
+	return map[string]any{
+		"input": 12 * turnNo, "output": 6 * turnNo, "reasoning": 0,
+		"cache": map[string]any{"read": 0, "write": 0},
+	}, true
 }
 
 // hangTurn simulates a stalled turn that never completes on its own and

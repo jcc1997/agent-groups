@@ -37,6 +37,7 @@ type turnState struct {
 	span           obs.Span
 	deliveryIDs    []string
 	toolCalls      []toolCallSummary
+	usage          map[string]any // per-turn token usage from turn.finished (nil = none)
 }
 
 // obsSpanHandle is an optional turn span handle (B5 agent.turn span).
@@ -57,6 +58,7 @@ func (a *App) turnStarted(agentID string) {
 	st.noReply = false
 	st.roomID = ""
 	st.startedAt = time.Now().UTC()
+	st.usage = nil
 }
 
 // markTurnVisible records a visible outbound message in the current turn.
@@ -106,6 +108,8 @@ func (a *App) turnFinished(ctx context.Context, agentID string) *shared.LastTurn
 	deliveryIDs := append([]string{}, st.deliveryIDs...)
 	span := st.span
 	st.span = obs.Span{}
+	usage := st.usage
+	st.usage = nil
 	sendReminder := false
 	if !st.visible && !st.noReply {
 		if !st.reminded && (st.lastRemind.IsZero() || now.Sub(st.lastRemind) > reminderCooldown) {
@@ -120,7 +124,7 @@ func (a *App) turnFinished(ctx context.Context, agentID string) *shared.LastTurn
 
 	duration := time.Since(startedAt)
 	if !startedAt.IsZero() {
-		a.turnRecordEnd(ctx, agentID, last, deliveryIDs, duration)
+		a.turnRecordEnd(ctx, agentID, last, deliveryIDs, duration, usage)
 	}
 	if span.Valid() {
 		endSpan(span, map[string]any{
@@ -185,6 +189,21 @@ func (a *App) noteDelivery(agentID, deliveryID, roomID string) {
 	if st.roomID == "" {
 		st.roomID = roomID
 	}
+}
+
+// noteTurnUsage records the per-turn token usage carried by turn.finished.
+func (a *App) noteTurnUsage(agentID string, usage map[string]any) {
+	if len(usage) == 0 {
+		return
+	}
+	a.turnsMu.Lock()
+	defer a.turnsMu.Unlock()
+	st := a.turns[agentID]
+	if st == nil {
+		st = &turnState{}
+		a.turns[agentID] = st
+	}
+	st.usage = usage
 }
 
 // noteToolCall records one tool-call summary for turn records (obs-shape §4).

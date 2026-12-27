@@ -429,4 +429,7 @@ type AgentEvent struct {
 	TurnToken string `json:"turnToken,omitempty"`
 	BootID    string `json:"bootId,omitempty"`
 	TurnRev   int64  `json:"turnRev,omitempty"`
+	// Usage is the per-turn token usage on turn.finished (additive/omitempty;
+	// old nodes omit it and the Hub treats it as no usage). Tokens only, no cost.
+	Usage map[string]any `json:"usage,omitempty"`
 }

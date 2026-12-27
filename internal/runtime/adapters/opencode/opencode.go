@@ -199,7 +199,110 @@ type turnState struct {
 	toolCalls         int
 	toolNames         map[string]string
 	toolStarted       map[string]bool
-	usage             map[string]any
+	// tokens accumulates this turn's token deltas derived from the session's
+	// cumulative session.usage.updated counters; usageSeen marks that at least
+	// one readable usage update arrived for this turn.
+	tokens    tokenCounts
+	usageSeen bool
+}
+
+// tokenCounts is the per-turn or cumulative OpenCode token counter shape
+// (tokens only; cost is never used by Hub accounting).
+type tokenCounts struct {
+	Input      int64
+	Output     int64
+	Reasoning  int64
+	CacheRead  int64
+	CacheWrite int64
+}
+
+func (t *tokenCounts) add(other tokenCounts) {
+	t.Input += other.Input
+	t.Output += other.Output
+	t.Reasoning += other.Reasoning
+	t.CacheRead += other.CacheRead
+	t.CacheWrite += other.CacheWrite
+}
+
+// asMap renders the OpenCode tokens object shape (cache nested).
+func (t tokenCounts) asMap() map[string]any {
+	return map[string]any{
+		"input":     t.Input,
+		"output":    t.Output,
+		"reasoning": t.Reasoning,
+		"cache": map[string]any{
+			"read":  t.CacheRead,
+			"write": t.CacheWrite,
+		},
+	}
+}
+
+func usageInt(v any) (int64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int64(n), true
+	case float32:
+		return int64(n), true
+	case int:
+		return int64(n), true
+	case int64:
+		return n, true
+	case json.Number:
+		i, err := n.Int64()
+		return i, err == nil
+	default:
+		return 0, false
+	}
+}
+
+// parseTokenCounts converts a decoded tokens object into tokenCounts. Missing
+// fields count as zero; ok is false when tokens is not an object with any
+// recognized counter.
+func parseTokenCounts(tokens any) (tokenCounts, bool) {
+	m, ok := tokens.(map[string]any)
+	if !ok {
+		return tokenCounts{}, false
+	}
+	var out tokenCounts
+	found := false
+	take := func(dst *int64, v any) {
+		if n, ok := usageInt(v); ok {
+			*dst = n
+			found = true
+		}
+	}
+	take(&out.Input, m["input"])
+	take(&out.Output, m["output"])
+	take(&out.Reasoning, m["reasoning"])
+	if cache, ok := m["cache"].(map[string]any); ok {
+		take(&out.CacheRead, cache["read"])
+		take(&out.CacheWrite, cache["write"])
+	} else {
+		take(&out.CacheRead, m["cacheRead"])
+		take(&out.CacheRead, m["cache_read"])
+		take(&out.CacheWrite, m["cacheWrite"])
+		take(&out.CacheWrite, m["cache_write"])
+	}
+	return out, found
+}
+
+// deltaTokenCounts subtracts the previous cumulative session counters from the
+// current ones. When a cumulative counter goes backwards (session reset /
+// rollback), the current value is used as the delta for that counter.
+func deltaTokenCounts(prev, cur tokenCounts) tokenCounts {
+	sub := func(c, p int64) int64 {
+		if c >= p {
+			return c - p
+		}
+		return c
+	}
+	return tokenCounts{
+		Input:      sub(cur.Input, prev.Input),
+		Output:     sub(cur.Output, prev.Output),
+		Reasoning:  sub(cur.Reasoning, prev.Reasoning),
+		CacheRead:  sub(cur.CacheRead, prev.CacheRead),
+		CacheWrite: sub(cur.CacheWrite, prev.CacheWrite),
+	}
 }
 
 type queuedSend struct {
@@ -241,6 +344,9 @@ type Adapter struct {
 	sessionID      string
 	resumed        bool
 	runtimeVersion string
+	// sessionUsage stores the last cumulative token counters observed per
+	// session so each turn can report its own delta.
+	sessionUsage map[string]tokenCounts
 
 	// Local server connection details. Never logged or persisted.
 	baseURL    string
@@ -1374,8 +1480,8 @@ func (a *Adapter) finishTurn() {
 	if t.toolCalls > 0 {
 		data["toolCalls"] = t.toolCalls
 	}
-	if t.usage != nil {
-		data["usage"] = t.usage
+	if t.usageSeen {
+		data["usage"] = t.tokens.asMap()
 	}
 	a.logf("turn finished requestId=%s reason=%s", t.requestID, reason)
 	a.emit.Event("turn.end", data)
@@ -1711,10 +1817,20 @@ func (a *Adapter) handleEvent(ev opencodeEvent) {
 			_ = json.Unmarshal(d.Tokens, &tokens)
 		}
 		usage := map[string]any{"tokens": tokens, "cost": cost}
-		if a.turn != nil {
-			a.turn.usage = usage
-		}
+		// Emit the raw session usage event unchanged for compatibility, then
+		// derive this turn's delta from the session-cumulative counters.
 		a.emit.Event("usage", usage)
+		if counts, ok := parseTokenCounts(tokens); ok {
+			if a.sessionUsage == nil {
+				a.sessionUsage = map[string]tokenCounts{}
+			}
+			delta := deltaTokenCounts(a.sessionUsage[a.sessionID], counts)
+			a.sessionUsage[a.sessionID] = counts
+			if a.turn != nil {
+				a.turn.tokens.add(delta)
+				a.turn.usageSeen = true
+			}
+		}
 
 	case "session.execution.started":
 		// turn.start is emitted by startTurn once the prompt was accepted.

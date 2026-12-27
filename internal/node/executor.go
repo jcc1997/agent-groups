@@ -1929,6 +1929,7 @@ func agentEventFromRuntime(ev runtime.Event) nodewire.AgentEvent {
 		TurnToken:        ev.TurnToken,
 		BootID:           ev.BootID,
 		TurnRev:          ev.TurnRev,
+		Usage:            ev.Usage,
 	}
 }
 

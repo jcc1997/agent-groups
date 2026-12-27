@@ -119,6 +119,9 @@ type Event struct {
 	// BootID/TurnRev are additive node-mode ordering metadata.
 	BootID  string
 	TurnRev int64
+	// Usage is the per-turn token usage carried by turn.finished (additive,
+	// nil = runtime reported none). It counts tokens only; no cost/money.
+	Usage map[string]any
 }
 
 // AgentSpec is everything a runtime needs to spawn one agent (mapped from the
