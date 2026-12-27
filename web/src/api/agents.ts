@@ -31,7 +31,6 @@ const STATUS_MAP: Record<string, AgentStatus> = {
   unreplied: 'unreplied',
   delivered_no_reply: 'unreplied',
   deliverednoreply: 'unreplied',
-  no_reply: 'unreplied',
   offline: 'offline',
   disconnected: 'offline',
   stalled: 'stalled',
