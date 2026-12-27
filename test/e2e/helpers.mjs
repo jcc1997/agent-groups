@@ -171,8 +171,8 @@ export async function go(page, pathName) {
 
 /**
  * Ensure the floating CoS Chat is expanded (hidden / collapsed → topbar toggle).
- * Refresh and full navigations keep it hidden (feedback 076), so specs that
- * need the dialog open after a reload call this instead of assuming auto-open.
+ * Every page entry starts hidden (feedback 076/174), so specs that need the
+ * dialog open call this instead of assuming auto-open.
  */
 export async function showCosChat(page) {
   const chat = page.locator('[data-testid="cos-chat"]');
@@ -191,9 +191,9 @@ export async function showCosChat(page) {
  */
 export async function hideCosChat(page) {
   const chat = page.locator('[data-testid="cos-chat"]');
-  // Feedback 133: the first-entry auto-open waits for the boss-room data to be
-  // prepared; while that is pending the window is still hidden. Wait for the
-  // pending open to settle so the helper can hide the freshly opened chat.
+  // Feedback 133: an explicit open requested while the boss-room data is still
+  // loading stays pending (window hidden). Wait for it to settle so the helper
+  // can hide the freshly opened chat.
   if (!(await chat.isVisible().catch(() => false))) {
     const pending = await chat.getAttribute('data-cos-chat-pending').catch(() => null);
     if (pending === 'true') {

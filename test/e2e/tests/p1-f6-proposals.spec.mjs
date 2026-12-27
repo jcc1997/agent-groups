@@ -88,7 +88,8 @@ test('P1 F6: Leader sends two Proposals; CoS approves one and rejects the other 
     await expect(page).toHaveURL(/\/rooms$/, { timeout: 30_000 });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
     const cosChat = page.locator('[data-testid="cos-chat"]');
-    await expect(cosChat).toBeVisible({ timeout: 20_000 });
+    // Feedback 174: CoS Chat starts hidden on page entry; nothing to close.
+    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'hidden', { timeout: 20_000 });
     await hideCosChat(page);
 
     /* ------------------- prep built by scripted CoS --------------------- */

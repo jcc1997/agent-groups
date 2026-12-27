@@ -265,19 +265,22 @@ beforeEach(() => {
 })
 
 describe('CoSChat floating window structure and routing', () => {
-  it('starts open on first entry of a session and stays hidden on refresh/remount (076)', async () => {
+  it('starts hidden on entry, including the first entry of a session, and stays hidden on remount (076/174)', async () => {
     const { wrapper } = await mountChat()
     const chat = useCosChatStore()
     const root = () => wrapper.get('[data-testid="cos-chat"]')
-    expect(chat.state).toBe('open')
-    expect(chat.open).toBe(true)
-    expect(root().attributes('data-cos-chat-state')).toBe('open')
-    expect(root().classes()).toContain('is-open')
-    expect((root().element as HTMLElement).style.display).toBe('')
+    // Feedback 174: entering the page never auto-opens CoS Chat.
+    expect(chat.state).toBe('hidden')
+    expect(chat.open).toBe(false)
+    expect(chat.visible).toBe(false)
+    expect('autoOpenOnFirstEntry' in chat).toBe(false)
+    expect(root().attributes('data-cos-chat-state')).toBe('hidden')
+    expect(root().classes()).not.toContain('is-open')
+    expect((root().element as HTMLElement).style.display).toBe('none')
+    expect(sessionStorage.getItem('ag.cosChat.firstEntry.v1')).toBeNull()
     wrapper.unmount()
 
-    // Refresh / second load in the same browser session: a fresh store defaults
-    // to hidden and the seen sessionStorage marker keeps it from auto-opening.
+    // Refresh / remount also stays hidden; manual open still works.
     chat.setState('hidden')
     const second = await mountChat({ withRouter: false })
     const chatAfterRefresh = useCosChatStore()
@@ -288,9 +291,14 @@ describe('CoSChat floating window structure and routing', () => {
     expect((refreshed.element as HTMLElement).style.display).toBe('none')
     expect(second.wrapper.find('[data-testid="cos-chat-close"]').exists()).toBe(false)
     expect(second.wrapper.find('[data-testid="cos-chat-context-chip"]').exists()).toBe(false)
+
+    chatAfterRefresh.expand()
+    await nextTick()
+    expect(chatAfterRefresh.state).toBe('open')
+    expect(refreshed.attributes('data-cos-chat-state')).toBe('open')
   })
 
-  it('prepares the boss room data before opening on first entry (133)', async () => {
+  it('stays hidden on first entry even after the boss room data is ready and opens prepared on explicit expand (133/174)', async () => {
     const { wrapper, hub } = await mountChat({
       holdMessages: true,
       messages: [
@@ -306,8 +314,7 @@ describe('CoSChat floating window structure and routing', () => {
       ],
     })
     const chat = useCosChatStore()
-    // While the boss-room messages are still loading, the first-entry auto-open
-    // waits: the dialog stays hidden instead of flashing an empty body.
+    // No auto-open on first entry: data finishing does not pop the dialog open.
     expect(chat.state).toBe('hidden')
     expect(chat.open).toBe(false)
     expect(wrapper.text()).not.toContain('准备好了再展开')
@@ -315,10 +322,17 @@ describe('CoSChat floating window structure and routing', () => {
     hub.releaseMessages()
     await flushPromises()
     await nextTick()
+    expect(chat.state).toBe('hidden')
+    expect(chat.open).toBe(false)
+    expect(chat.visible).toBe(false)
+    expect(wrapper.get('[data-testid="cos-chat"]').attributes('data-cos-chat-state')).toBe('hidden')
+
+    // An explicit expand still opens with the prepared messages on the first frame.
+    chat.expand()
+    await nextTick()
     expect(chat.state).toBe('open')
     expect(chat.open).toBe(true)
     expect(wrapper.get('[data-testid="cos-chat"]').attributes('data-cos-chat-state')).toBe('open')
-    // The first open frame already carries the prepared messages.
     expect(wrapper.findAll('[data-testid="message-item"]').length).toBeGreaterThan(0)
     expect(wrapper.text()).toContain('准备好了再展开')
   })
@@ -364,6 +378,9 @@ describe('CoSChat floating window structure and routing', () => {
     const { wrapper, hub } = await mountChat()
     const chat = useCosChatStore()
     const root = () => wrapper.get('[data-testid="cos-chat"]')
+    expect(chat.open).toBe(false)
+    chat.setOpen(true)
+    await nextTick()
     expect(chat.open).toBe(true)
 
     // Typing targets are never hijacked by ⌘J.
@@ -403,6 +420,8 @@ describe('CoSChat floating window structure and routing', () => {
     const { wrapper } = await mountChat()
     const chat = useCosChatStore()
     const root = () => wrapper.get('[data-testid="cos-chat"]')
+    chat.setOpen(true)
+    await nextTick()
     expect(chat.open).toBe(true)
     // The old in-header collapse (074) and collapsed close button (137) are gone.
     expect(wrapper.find('[data-testid="cos-chat-collapse"]').exists()).toBe(false)
@@ -469,6 +488,8 @@ describe('CoSChat floating window structure and routing', () => {
   it('keeps the collapsed bar for image drafts (137)', async () => {
     const { wrapper } = await mountChat()
     const chat = useCosChatStore()
+    chat.setOpen(true)
+    await nextTick()
     await wrapper.get('[data-testid="chat-composer"]').trigger('paste', {
       clipboardData: {
         files: [new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' })],
@@ -485,6 +506,8 @@ describe('CoSChat floating window structure and routing', () => {
   it('keeps the collapsed bar for a quoted-reference draft (137)', async () => {
     const { wrapper } = await mountChat()
     const chat = useCosChatStore()
+    chat.setOpen(true)
+    await nextTick()
     const quotes = useChatQuoteStore()
     quotes.queueQuote({
       projectId: 'p1',
@@ -899,6 +922,8 @@ describe('CoSChat has no document dock specialization (128)', () => {
       path: '/projects/p1/docs/prd.board.jsonl',
     })
     const chat = useCosChatStore()
+    chat.setOpen(true)
+    await nextTick()
     const chatEl = () => wrapper.get('[data-testid="cos-chat"]')
     const expectCentered = () => {
       expect(chatEl().classes()).not.toContain('is-docked')
@@ -937,21 +962,32 @@ describe('CoSChat has no document dock specialization (128)', () => {
     expect(chatEl().attributes('data-cos-chat-state')).toBe('open')
   })
 
-  it('keeps the collapse geometry, instant expand, message gap and removed context/close UI in its styles (092/130/133/134/137)', async () => {
+  it('keeps the collapse geometry, instant hide/expand, message gap and removed context/close UI in its styles (092/130/133/134/137/175)', async () => {
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
     const sfc = readFileSync(resolve(process.cwd(), 'src/components/CoSChat.vue'), 'utf8')
     // 092: collapsed bar leaves a gap above the viewport bottom (no half-cut).
     expect(sfc).toMatch(/\.cos-chat\.is-collapsed\s*\{[^}]*calc\(50dvh - 100% - 24px\)/)
-    // 092: two-stage collapse — width waits for the body to collapse.
-    expect(sfc).toMatch(/\.cos-chat\.is-collapsed\s*\{[^}]*\bwidth\s+\.22s[^}]*\.24s/)
-    expect(sfc).toMatch(/\.cos-chat\.is-collapsed \.cos-chat-body\s*\{[^}]*transition-delay:\s*0s/)
-    // 133: expanding has no delayed body transition — the prepared history is
-    // painted immediately; only the collapse fold animates.
+    // 175: collapse animates only the input bar shrink + drop — width/max-width/
+    // transform run together with no delay, and the body is hidden outright.
+    const collapsedRule = /(?:^|\n)\.cos-chat\.is-collapsed \{([^}]*)\}/.exec(sfc)?.[1] ?? ''
+    const collapsedTransition = /transition:\s*([^;]*);/.exec(collapsedRule)?.[1] ?? ''
+    expect(collapsedTransition).toMatch(/transform\s+\.24s/)
+    expect(collapsedTransition).toMatch(/width\s+\.22s/)
+    expect(collapsedTransition).toMatch(/max-width\s+\.22s/)
+    expect(collapsedTransition).not.toMatch(/\d+(?:\.\d+)?s\s+\.\d+s/)
+    expect(sfc).not.toContain('transition-delay')
+    const collapsedBodyRule = /(?:^|\n)\.cos-chat\.is-collapsed \.cos-chat-body \{([^}]*)\}/.exec(sfc)?.[1] ?? ''
+    expect(collapsedBodyRule).toMatch(/display:\s*none/)
+    expect(collapsedBodyRule).not.toMatch(/\btransition\s*:/)
+    expect(collapsedBodyRule).not.toContain('max-height')
+    // 133: opening paints the prepared history on the first frame; the base
+    // window has no expand transition (the animation only lives on .is-collapsed).
+    const baseRule = /(?:^|\n)\.cos-chat \{([^}]*)\}/.exec(sfc)?.[1] ?? ''
     const bodyRule = /(?:^|\n)\.cos-chat-body \{([^}]*)\}/.exec(sfc)?.[1] ?? ''
+    expect(baseRule).not.toMatch(/\btransition\s*:/)
     expect(bodyRule).toMatch(/opacity:\s*1/)
-    expect(bodyRule).not.toContain('transition-delay')
-    expect(sfc).not.toContain('transition-delay: .24s')
+    expect(bodyRule).not.toMatch(/\btransition\s*:/)
     // 130: message gap reduced ~1/3 (18px -> 12px between messages + 6px margin).
     expect(sfc).toMatch(/\.cos-chat-timeline\s*\{\s*gap:\s*var\(--space-3\)/)
     expect(sfc).toMatch(/\.cos-chat-timeline :deep\(\.msg\)[^{]*\{[^}]*margin-bottom:\s*var\(--space-1-5\)/)

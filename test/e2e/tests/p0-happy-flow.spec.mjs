@@ -7,6 +7,7 @@ import {
   hideCosChat,
   listAgentsApi,
   openApp,
+  showCosChat,
   sleep,
   startIsolatedHub,
   waitForFakeScriptLog,
@@ -138,6 +139,10 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(page).toHaveURL(/\/rooms$/, { timeout: 30_000 });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
     const cosChat = page.locator('[data-testid="cos-chat"]');
+    // Feedback 174: entering the page never auto-opens CoS Chat; Boss opens it
+    // explicitly from the topbar toggle (showCosChat clicks cos-status-toggle).
+    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'hidden', { timeout: 20_000 });
+    await showCosChat(page);
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
     await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'open');
     await expect(cosChat).toContainText(BOSS_NAME);

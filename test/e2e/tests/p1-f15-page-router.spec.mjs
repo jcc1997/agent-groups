@@ -9,6 +9,7 @@ import {
   createLeaderApi,
   getAgentApi,
   openApp,
+  showCosChat,
   startIsolatedHub,
   waitForFakeScriptLog,
   waitUntilApi,
@@ -102,6 +103,8 @@ test('P1 F15 CoS brings Boss to a page: model config jumps into view with ok, mi
     await openApp(page, { hub, path: '/rooms' });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
     const cosChat = page.locator('[data-testid="cos-chat"]');
+    // Feedback 174: CoS Chat starts hidden on page entry; open it explicitly.
+    await showCosChat(page);
     await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: 20_000 });
     const composer = cosChat.locator('[data-testid="chat-composer"]');
     const greeting = cosChat

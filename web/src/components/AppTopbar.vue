@@ -66,7 +66,6 @@ const phaseText = computed(() =>
 )
 /** Current site label from the page context (e.g. 房间 / 小周 直聊). */
 const siteLabel = computed(() => viewContext.label || '页面')
-const statusText = computed(() => `${shortcutLabel} CoS <site: ${siteLabel.value}> : ${phaseText.value}`)
 
 function isMacPlatform(): boolean {
   if (typeof navigator === 'undefined') return false
@@ -78,8 +77,8 @@ function isMacPlatform(): boolean {
   return ua.includes('mac') || ua.includes('darwin') || ua.includes('iphone') || ua.includes('ipad')
 }
 
-/** Shortcut shown beside the CoS toggle: ⌘K on macOS, Ctrl K elsewhere. */
-const shortcutLabel = isMacPlatform() ? '⌘K' : 'Ctrl K'
+/** Shortcut tag text beside the CoS toggle (192): ⌘ + K on macOS, Ctrl + K elsewhere. */
+const shortcutLabel = isMacPlatform() ? '⌘ + K' : 'Ctrl + K'
 
 function toggleCosChat(): void {
   chat.toggle()
@@ -128,7 +127,9 @@ function toggleCosChat(): void {
         :class="{ 'is-bad': status.state !== 'ok' }"
         @click.stop="toggleCosChat"
       >
-        <span class="cos-status-text">{{ statusText }}</span>
+        <span class="cos-status-text" data-testid="cos-status-text">
+          <span class="cos-status-tag cos-status-shortcut" data-testid="cos-shortcut-tag">{{ shortcutLabel }}</span>{{ ' ' }}<span class="cos-status-name">CoS</span>{{ ' ' }}<span class="cos-status-tag cos-status-site" data-testid="cos-site-tag">site: {{ siteLabel }}</span>{{ ' ' }}<span class="cos-status-phase" data-testid="cos-phase">: {{ phaseText }}</span>
+        </span>
         <span
           v-if="chat.unreadCount > 0"
           class="cos-status-unread"
@@ -157,8 +158,9 @@ function toggleCosChat(): void {
 .topbar-tools .icon-btn {
   flex: 0 0 auto;
 }
-/* Feedback 164: the CoS status is plain text centered at the top of the bar
-   (no avatar), while brand stays left and connection/theme stay right. */
+/* Feedback 164/192: the CoS status is readable text centered at the top of the
+   bar (no avatar), with the shortcut and current site as tag/chips; brand
+   stays left and connection/theme stay right. */
 .app-topbar {
   position: relative;
 }
@@ -170,15 +172,16 @@ function toggleCosChat(): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  max-width: calc(100% - 340px);
-  height: 26px;
+  max-width: calc(100% - 380px);
+  height: 32px;
   padding: 0 var(--space-2);
   border: 1px solid transparent;
   border-radius: 999px;
   background: none;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 10px;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -186,36 +189,68 @@ function toggleCosChat(): void {
 .cos-status:hover {
   border-color: var(--hair);
   background: var(--sheet-2);
-  color: var(--ink-2);
+  color: var(--ink);
 }
 .cos-status-inner {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   min-width: 0;
 }
 .cos-status-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cos-status.is-thinking,
-.cos-status.is-working { color: var(--ink-2); }
+/* 192: keyboard shortcut and site label are small key/chip tags. */
+.cos-status-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 var(--space-1-75);
+  border: 1px solid var(--hair-strong);
+  border-radius: 6px;
+  background: var(--sheet-2);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.cos-status-shortcut {
+  font-family: var(--mono);
+  letter-spacing: .02em;
+}
+.cos-status-site {
+  display: inline-block;
+  max-width: 220px;
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.cos-status-phase { font-weight: 600; color: var(--ink); }
+.cos-status.is-thinking .cos-status-phase,
+.cos-status.is-working .cos-status-phase { color: var(--copper-ink); }
 .cos-status.has-unread .cos-status-text { color: var(--ink); }
 .cos-status.is-bad { color: var(--red); }
+.cos-status.is-bad .cos-status-phase { color: var(--red); }
 .cos-status-unread {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  min-width: 15px;
-  height: 15px;
+  min-width: 16px;
+  height: 16px;
   padding: 0 4px;
   border-radius: 999px;
   background: var(--red);
   color: var(--sheet);
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 9.5px;
   font-weight: 600;
   line-height: 1;
   pointer-events: none;
