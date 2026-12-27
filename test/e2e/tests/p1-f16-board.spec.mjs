@@ -92,27 +92,81 @@ async function hoverNode(page, id) {
   await locator.hover();
   const tools = page.locator('[data-testid="board-node-tools"]');
   await expect(tools).toHaveAttribute('data-node-id', id);
-  // Feedback 180–182: one left toolbar with handler + add + link only, in
-  // the reserved left gutter, vertically centered with the block text.
+  // Feedback 180–182/201: one left toolbar with handler in the first column
+  // and a stacked column (insert-above + on top, link/quote below) in the
+  // gutter, vertically centered with the block text.
   await expect(tools.locator('[data-testid="board-node-handlers"] button')).toHaveCount(3);
   await expect(tools.locator('[data-testid="board-node-side-actions"]')).toHaveCount(0);
   await expect(tools.locator('[data-testid="board-node-move-up"]')).toHaveCount(0);
   await expect(tools.locator('[data-testid="board-node-handler"]')).toHaveAttribute('draggable', 'true');
   await expect(locator).not.toHaveAttribute('draggable', 'true');
   const quoteButton = tools.locator('[data-testid="board-node-quote"]');
+  const plusButton = tools.locator('[data-testid="board-insert-before"]');
   await expect(quoteButton).toBeVisible();
+  await expect(plusButton).toBeVisible();
   const handlerBox = await tools.locator('[data-testid="board-node-handler"]').boundingBox();
+  const plusBox = await plusButton.boundingBox();
+  const quoteBox = await quoteButton.boundingBox();
   const nodeBox = await locator.boundingBox();
   const boardBox = await page.getByTestId('board-view').boundingBox();
   expect(handlerBox, 'handler box').toBeTruthy();
+  expect(plusBox, 'insert-above box').toBeTruthy();
+  expect(quoteBox, 'quote box').toBeTruthy();
   expect(nodeBox, 'node box').toBeTruthy();
   expect(boardBox, 'board box').toBeTruthy();
   expect(handlerBox.x).toBeGreaterThanOrEqual(boardBox.x - 0.5);
+  // Handler sits left of the stack; (+) and link share one column with (+) above.
+  expect(handlerBox.x + handlerBox.width).toBeLessThanOrEqual(plusBox.x + 0.5);
+  expect(Math.abs(plusBox.x - quoteBox.x), 'plus and link stacked in one column').toBeLessThanOrEqual(1);
+  expect(plusBox.y + plusBox.height).toBeLessThanOrEqual(quoteBox.y + 0.5);
+  expect(quoteBox.x + quoteBox.width).toBeLessThanOrEqual(nodeBox.x + 0.5);
   expect(
-    Math.abs(handlerBox.y + handlerBox.height / 2 - (nodeBox.y + nodeBox.height / 2)),
+    Math.abs(handlerBox.y + handlerBox.height / 2 - (plusBox.y + quoteBox.y + quoteBox.height) / 2),
+    'handler vertically centered with the stacked buttons',
+  ).toBeLessThanOrEqual(4);
+  expect(
+    Math.abs((plusBox.y + quoteBox.y + quoteBox.height) / 2 - (nodeBox.y + nodeBox.height / 2)),
     'toolbar vertically centered with the row text',
   ).toBeLessThanOrEqual(4);
   return locator;
+}
+
+// Feedback 206 (P0): move the real mouse out of the block and across the
+// gutter gap onto the toolbar; the toolbar must stay visible the whole way and
+// the button must be clickable along the real pointer path.
+async function verifyHoverToolbarReachable(page, id) {
+  const node = nodeLocator(page, id);
+  await expect(node).toBeVisible({ timeout: 20_000 });
+  await node.scrollIntoViewIfNeeded();
+  const tools = page.locator('[data-testid="board-node-tools"]');
+  const plusButton = tools.locator('[data-testid="board-insert-before"]');
+  const nodeBox = await node.boundingBox();
+  expect(nodeBox, 'node box').toBeTruthy();
+  const startX = nodeBox.x + Math.min(160, nodeBox.width * 0.4);
+  const startY = nodeBox.y + nodeBox.height / 2;
+  await page.mouse.move(startX, startY);
+  await expect(tools).toHaveAttribute('data-node-id', id);
+  const plusBox = await plusButton.boundingBox();
+  expect(plusBox, 'insert-above box').toBeTruthy();
+  const targetX = plusBox.x + plusBox.width / 2;
+  const targetY = plusBox.y + plusBox.height / 2;
+  const steps = 16;
+  for (let i = 1; i <= steps; i += 1) {
+    await page.mouse.move(
+      startX + ((targetX - startX) * i) / steps,
+      startY + ((targetY - startY) * i) / steps,
+    );
+    await expect(tools, `toolbar stays visible at step ${i}`).toHaveAttribute('data-node-id', id);
+  }
+  await expect(plusButton).toBeVisible();
+  await plusButton.click();
+  const form = page.getByTestId('board-insert-form');
+  await expect(form).toBeVisible();
+  await form.getByTestId('board-insert-cancel').click();
+  await expect(form).toHaveCount(0);
+  // Leaving both the block and the toolbar finally hides it.
+  await page.mouse.move(12, 12);
+  await expect(tools).toHaveCount(0, { timeout: 5_000 });
 }
 
 async function openBossEdit(page, id) {
@@ -246,6 +300,7 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     await expect(page.locator('[data-testid="docs-title"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="board-node"]')).toHaveCount(5);
     await expect(page.getByTestId('docs-panel')).toContainText('记账本断网时也能记一笔');
+
     // Feedback 167: new nodes default to markdown — no type dropdown by the append line.
     await expect(page.getByTestId('board-append-input')).toBeVisible();
     await expect(page.getByTestId('board-append-type')).toHaveCount(0);
@@ -275,7 +330,29 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     const edgeNode = nodeByText(initialBoard, '## 边界');
     expect(fs.existsSync(file), `board file ${file}`).toBe(true);
 
+    // Feedback 205: no TOC column is reserved; the board content grows to the
+    // available width (left gutter + a small right safety padding only).
+    const boardLayoutBox = await page.locator('.docs-board-layout').boundingBox();
+    const boardMainBox = await page.getByTestId('board-nodes').boundingBox();
+    const mainPaddingRight = await page
+      .getByTestId('board-nodes')
+      .evaluate((el) => getComputedStyle(el).paddingRight);
+    expect(boardLayoutBox, 'board layout box').toBeTruthy();
+    expect(boardMainBox, 'board main box').toBeTruthy();
+    expect(mainPaddingRight).toBe('20px');
+    expect(Math.abs(boardMainBox.x - (boardLayoutBox.x + 84))).toBeLessThanOrEqual(2);
+    expect(Math.abs(boardMainBox.width - (boardLayoutBox.width - 84))).toBeLessThanOrEqual(2);
+    const initialNodeBox = await nodeLocator(page, targetNode.id).boundingBox();
+    expect(initialNodeBox, 'initial node box').toBeTruthy();
+    expect(initialNodeBox.width).toBeGreaterThan(540);
+    expect(Math.abs(initialNodeBox.width - (boardMainBox.width - 20))).toBeLessThanOrEqual(2);
+
     /* ---------------- Boss asks: edit one node + insert a flowchart ---------------- */
+    // Compact rows (203) and the wider column (205) let this board fit a 900px
+    // viewport; use a shorter one so reading-position preservation during the
+    // live update below is actually exercised.
+    await page.setViewportSize({ width: 1440, height: 600 });
+    await sleep(100);
     // Boss is reading around the 「待定」 node; remember the scroll and its position.
     const pendingLocator = nodeLocator(page, pendingNode.id);
     await pendingLocator.scrollIntoViewIfNeeded();
@@ -298,6 +375,16 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     await expect(mermaidNode.locator('.md-mermaid-fallback, .md-mermaid-error')).toHaveCount(0);
     await expect(mermaidNode).toContainText('打开记账本');
     await expect(mermaidNode).toContainText('有网络');
+
+    // Feedback 204: the mermaid SVG fills the content width instead of
+    // rendering tiny at the old fixed column width.
+    const mermaidNodeBox = await mermaidNode.boundingBox();
+    const mermaidSvgBox = await mermaidNode.locator('.md-mermaid-diagram svg').boundingBox();
+    expect(mermaidNodeBox, 'mermaid node box').toBeTruthy();
+    expect(mermaidSvgBox, 'mermaid svg box').toBeTruthy();
+    expect(mermaidSvgBox.width).toBeGreaterThan(500);
+    expect(mermaidSvgBox.width).toBeGreaterThanOrEqual(mermaidNodeBox.width - 2);
+    expect(mermaidSvgBox.height).toBeGreaterThan(90);
 
     const updatedTarget = nodeLocator(page, targetNode.id);
     await expect(updatedTarget).toContainText('断网时也能记一笔、改一笔', { timeout: 20_000 });
@@ -403,6 +490,9 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     const nextNow = nodeByText(beforeDifferent, '## 下一步');
     const edgeNow = nodeByText(beforeDifferent, '## 边界');
     await collapseCosChat(page);
+    // Feedback 206: with the chat panel out of the way, the real pointer path
+    // from the block text to the left toolbar keeps the toolbar open and clickable.
+    await verifyHoverToolbarReachable(page, nextNow.id);
     const nextLocator = await startBossEdit(page, nextNow.id, BOSS_NEXT_TEXT);
     // The rich editor shows rendered headings, never raw "## 下一步" source.
     await expect(nextLocator.getByTestId('board-node-editor')).toContainText('Boss 写的下一步');
@@ -519,7 +609,22 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     const todoNow = nodeByText(badBoard, '## 待定');
     const todoLocator = nodeLocator(page, todoNow.id);
     await todoLocator.scrollIntoViewIfNeeded();
+    await sleep(150);
+    // Feedback 202: entering edit must not jump the page scroll or the block box.
+    const editScrollBefore = await page.locator('.main').evaluate((el) => el.scrollTop);
+    const editWindowBefore = await page.evaluate(() => window.scrollY);
+    const editBoxBefore = await todoLocator.boundingBox();
     await openBossEdit(page, todoNow.id);
+    await sleep(150);
+    const editScrollAfter = await page.locator('.main').evaluate((el) => el.scrollTop);
+    const editWindowAfter = await page.evaluate(() => window.scrollY);
+    const editBoxAfter = await todoLocator.boundingBox();
+    expect(editBoxBefore, 'node box before edit').toBeTruthy();
+    expect(editBoxAfter, 'node box after edit').toBeTruthy();
+    expect(Math.abs(editScrollAfter - editScrollBefore), 'entering edit keeps scrollTop').toBeLessThanOrEqual(1);
+    expect(Math.abs(editWindowAfter - editWindowBefore), 'entering edit keeps window scroll').toBeLessThanOrEqual(1);
+    expect(Math.abs(editBoxAfter.y - editBoxBefore.y), 'entering edit keeps node y').toBeLessThanOrEqual(1);
+    expect(Math.abs(editBoxAfter.height - editBoxBefore.height), 'entering edit keeps node height').toBeLessThanOrEqual(1);
     const todoEditor = todoLocator.getByTestId('board-node-editor');
     await expect(todoEditor).toContainText('同步冲突时以哪边为准');
     await typeBlocks(page, todoEditor, '## 待定：Boss 新加');
@@ -559,7 +664,7 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     expect(String(afterBlocks.nodes.find((node) => node.id === edgeNow.id).text)).not.toContain('\n');
     expect(readBoardLines(file).some((line) => line.includes('"记录一条新的验收项"'))).toBe(true);
 
-    /* ---------------- TOC: single-line headings only, fixed floating, square toggle ---------------- */
+    /* ---------------- TOC: single-line headings only, fixed floating card + pill toggle (200) ---------------- */
     const toc = page.getByTestId('board-toc');
     await expect(toc).toBeVisible();
     await expect(toc).toHaveCSS('position', 'fixed');
@@ -569,13 +674,34 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
       '待定：Boss 新加',
       '边界：CoS 改的边界，离线只追加写入，不覆盖已有账目。',
     ]);
+    // Expanded: header 「目录」 + round ghost chevron button on a floating card.
+    await expect(toc.getByTestId('board-toc-title')).toHaveText('目录');
+    await expect(toc.getByTestId('board-toc-title')).toHaveCSS('font-size', '10px');
+    await expect(toc.locator('.board-toc-head')).toHaveCSS('border-bottom-style', 'solid');
     const tocToggle = page.getByTestId('board-toc-toggle');
     await expect(tocToggle.locator('svg')).toHaveCount(1);
     await expect(tocToggle).toHaveText('');
     const toggleBox = await tocToggle.boundingBox();
     expect(toggleBox, 'toc toggle box').toBeTruthy();
     expect(Math.abs(toggleBox.width - toggleBox.height)).toBeLessThanOrEqual(1);
-    expect(toggleBox.width).toBeGreaterThanOrEqual(32);
+    expect(toggleBox.width).toBeGreaterThanOrEqual(34);
+    await expect(tocToggle).toHaveCSS('border-radius', '999px');
+    // Collapsed: a 「目录」 pill with chevron, never a lone square arrow.
+    await tocToggle.click();
+    await expect(toc).toHaveClass(/is-collapsed/);
+    await expect(tocToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(tocToggle).toHaveAttribute('aria-label', '展开目录');
+    await expect(tocToggle).toContainText('目录');
+    await expect(tocToggle.locator('svg')).toHaveCount(1);
+    const pillBox = await tocToggle.boundingBox();
+    expect(pillBox, 'collapsed toc pill box').toBeTruthy();
+    expect(pillBox.width).toBeGreaterThan(pillBox.height + 10);
+    expect(pillBox.height).toBeGreaterThanOrEqual(32);
+    await tocToggle.click();
+    await expect(toc).not.toHaveClass(/is-collapsed/);
+    await expect(tocToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(tocToggle).toHaveText('');
+    await expect(toc.getByTestId('board-toc-title')).toHaveText('目录');
     const tocBox = await toc.boundingBox();
     const tocViewport = page.viewportSize();
     expect(tocBox.x + tocBox.width).toBeLessThanOrEqual(tocViewport.width);
