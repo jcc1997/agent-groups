@@ -31,15 +31,40 @@ CoS:
         ops:
           - op: insert
             type: markdown
-            text: |-
-              # 记账本 issue 白板
-
-              ## 目标
-              记账本断网时也能新增和修改账目，联网后自动同步到云端，重启后数据不丢、同步不重复。
-
-              ## 待定
-              - 同步冲突时以哪边为准？建议以最后修改时间为准，删除也算一次修改。
-              - 报表这次做不做？建议这次不做。
+            text: '# 记账本 issue 白板'
+          - op: insert
+            type: markdown
+            text: '## 目标'
+          - op: insert
+            type: markdown
+            text: '记账本断网时也能新增和修改账目，联网后自动同步到云端，重启后数据不丢、同步不重复。'
+          - op: insert
+            type: markdown
+            text: '## 待定'
+          - op: insert
+            type: markdown
+            text: '- 同步冲突时以哪边为准？建议以最后修改时间为准，删除也算一次修改。'
+          - op: insert
+            type: markdown
+            text: '- 报表这次做不做？建议这次不做。'
+          - op: insert
+            type: markdown
+            text: '## 不做的'
+          - op: insert
+            type: markdown
+            text: '多人协作、实时同步、复杂报表和跨设备账号体系，这一版都不做。'
+          - op: insert
+            type: markdown
+            text: '## 关键流程'
+          - op: insert
+            type: markdown
+            text: '1. 打开记账本，先判断当前有没有网络。'
+          - op: insert
+            type: markdown
+            text: '2. 有网络时写入本地并同步云端，没有网络时先写入本地存储。'
+          - op: insert
+            type: markdown
+            text: '3. 恢复网络后自动补同步，刷新列表并检查同一笔账不会重复。'
           - op: insert
             type: mermaid
             text: |-
@@ -50,6 +75,30 @@ CoS:
                 D --> E[联网后补同步]
                 C --> F[刷新列表]
                 E --> F
+          - op: insert
+            type: markdown
+            text: '## 验收'
+          - op: insert
+            type: markdown
+            text: '- 断网时连续记三笔账，重启后三笔账目和金额都还在。'
+          - op: insert
+            type: markdown
+            text: '- 联网后十秒内自动补同步，反复刷新和重试都不会出现重复账目。'
+          - op: insert
+            type: markdown
+            text: '- 断网和同步状态在页面上有清楚提示，同步完成后提示消失。'
+          - op: insert
+            type: markdown
+            text: '## 风险'
+          - op: insert
+            type: markdown
+            text: '本地存储空间不足时要提醒用户清理旧账；同步失败要保留待同步队列，下次启动继续重试。'
+          - op: insert
+            type: markdown
+            text: '## 进度'
+          - op: insert
+            type: markdown
+            text: '第一版先完成单机记账与联网补同步，多人协作和报表放到后续版本再评估。'
     - room_say:
         messages:
           - kind: text
