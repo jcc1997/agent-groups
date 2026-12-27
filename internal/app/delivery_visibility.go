@@ -9,8 +9,11 @@ import (
 )
 
 // deliveryFailureHint is the sender-facing recovery hint on delivery.failed
-// notices. Only tools that actually exist for the sender are named.
-const deliveryFailureHint = "消息未丢弃，仍在房间记录中；请先启动/唤醒接收方（请 CoS 调用 agent_start，或由操作者在界面启动）后重发，或把工作改派给其他可运行的 niuma；接收方恢复后 CoS 也可用 delivery_requeue 手动重投；平台不会自动重启或自动改派。"
+// notices. Recovery follows the management chain: the recipient's manager
+// restores/wakes it, or the operator starts it and the sender resends. Only
+// tools that actually exist are named; the platform never auto-restarts,
+// auto-reassigns, or replays old messages.
+const deliveryFailureHint = "消息未丢弃，仍在房间记录中；接收方未送达时由它的管理者恢复/唤醒（Leader 对名下 Niuma 用 worker_start/worker_continue，CoS 对 Leader 用 agent_start/agent_continue），或由操作者在界面启动接收方后由发送方重发（也可把工作改派给其他可运行的 niuma）；接收方恢复后 CoS 可用 delivery_requeue 手动重投；平台不会自动重启或自动改派，也不会自动重放旧消息。"
 
 // Delivery failure visibility (H2 req_20261219T103151_eb8491ec).
 //

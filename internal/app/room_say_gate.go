@@ -253,7 +253,7 @@ func (a *App) sayBlockingDetails(ctx context.Context, msgs []shared.Message) say
 // (HTTP 409) with details.messages carrying the blocking new sentence(s).
 func (a *App) sayNotCaughtUpError(ctx context.Context, msgs []shared.Message) *shared.Error {
 	e := shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
-		WithHint("review the new message(s) in details.messages (already marked read): decide how to respond, then call room_say again to send, or call room_read first to read remaining unread messages and advance the read cursor; wait for a new delivery, ask the CoS to restart this agent, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
+		WithHint("review the new message(s) in details.messages (already marked read): decide how to respond, then call room_say again to send, or call room_read first to read remaining unread messages and advance the read cursor; wait for a new delivery, or if this agent stays stopped ask its manager (Niuma -> Leader, Leader -> CoS) to restart or continue it, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
 	e.Details = a.sayBlockingDetails(ctx, msgs)
 	return e
 }

@@ -349,12 +349,12 @@ func TestPromptV10BuiltinSkills(t *testing.T) {
 	wantPhrases := map[string][]string{
 		"chat-requirements": {"能查到的先自己查，不问 Boss", "白板写当前结论", "board_edit", "board_read", "page_router", "unsaved", "no_window"},
 		"kickoff-project":   {"分 Track", "写 Playbook", "建首批 issue", "复述一遍", "等「开工」", "node_list", "agent_create", "agent_start", "Niuma 创建即启动", "项目在某台机器的目录里，Leader 就建在那台机器上"},
-		"talk-to-leaders":   {"先办哪一件", "六种来回", "要教什么", "`room_say` 的顶层参数 `interrupt: true`", "CoS 在 Leader 房", "Leader 在团队房", "`interrupt: true` 只在「停下」和「方向变了」时用", "Leader 没回", "先看它是在忙、离线还是出错", "不越过它去指挥 Niuma", "type\":\"decision", "approve:false", "work_overview"},
+		"talk-to-leaders":   {"先办哪一件", "六种来回", "要教什么", "`room_say` 的顶层参数 `interrupt: true`", "CoS 在 Leader 房", "Leader 在团队房", "`interrupt: true` 只在「停下」和「方向变了」时用", "Leader 没回", "先看它是在忙、离线还是出错", "不越过它去指挥 Niuma", "type\":\"decision", "approve:false", "work_overview", "`agent_get`", "`agent_list`", "`lastError`", "`agent_update`", "`agent_restart`", "`agent_continue`", "running/starting/stalled", "`worker_*`"},
 		"review-frame":      {"四个问题都答得上才放行", "做到了这些，Boss 要的结果就有了吗", "每条完成标准", "还要猜改哪里", "动到同一处", "亲自打开证据、跑检查", "请 Boss 验收时", "来回三次", "马上派下一个", "type\":\"decision", "accepted"},
 		"show-boss-page":    {"只在 Boss 正和你聊、聊的就是这件事时翻", "说一句「我打开了」", "定位到那一节、那一项", "URL 用 `page_router` 等工具返回的，不自己拼", "unsaved", "no_window"},
 		"write-frame":       {"先看真实的代码或资料", "先写怎样算完成", "能写成测试的先写成测试", "从完成标准倒推", "去问 CoS", "写明假设", "先做一个小的调查", "issue_update", "只改 frame"},
 		"advance-issue":     {"先看已经有什么", "答应过的先兑现", "坏了会影响别人的", "答应了没做完的", "对目标帮助最大的", "Final Rollup", "没做到、没验证的写在最前面", "自检表", "交付范围", "字节数/sha", "Proposal", "先查有没有重复的", "issue_list", "hub_search", "kind\":\"final_rollup", "issueIds"},
-		"lead-niuma":        {"`task_create`", "ownerAgentId 填该 Niuma 的 agentId", "`task_assign`", "告知 taskId", "一个 task 一个 thread", "`mentions: [niumaAgentId]`", "空 = 全体 Niuma", "文本里的「@名字」不路由", "一个 task 一份 Brief", "要什么结果、只改哪里、不能动什么、要过哪些检查、交回什么", "互不影响的同时派", "同一处同一时间只有一位在改", "不反复催", "做的人不能给自己通过", "不通过就写清哪一条、差在哪", "kind\":\"handback", "type\":\"decision"},
+		"lead-niuma":        {"`task_create`", "ownerAgentId 填该 Niuma 的 agentId", "`task_assign`", "告知 taskId", "一个 task 一个 thread", "`mentions: [niumaAgentId]`", "空 = 全体 Niuma", "文本里的「@名字」不路由", "一个 task 一份 Brief", "要什么结果、只改哪里、不能动什么、要过哪些检查、交回什么", "互不影响的同时派", "同一处同一时间只有一位在改", "不反复催", "做的人不能给自己通过", "不通过就写清哪一条、差在哪", "kind\":\"handback", "type\":\"decision", "Niuma 出错/打断/停下", "`worker_list`", "`lastError`", "`worker_config`", "`worker_restart`", "`worker_continue`", "`worker_reset_session`", "`worker_archive`", "running/starting/stalled 不能 continue", "只能操作自己名下 Niuma", "换节点/权限找 CoS"},
 		"do-task":           {"读 Brief（`task_read`）和 Playbook（`playbook_read`）", "只动 Brief 里写的地方", "看到别的问题，告诉 Leader", "交回之前", "先写没做到和没验证的", "别的机器上也打得开", "卡住了", "thread 里，不发到主对话", "kind\":\"handback", "taskId 填自己的任务"},
 	}
 	for _, id := range want {
@@ -478,6 +478,14 @@ func TestPromptV10CommonAndRolePrompts(t *testing.T) {
 		"Playbook 里另外写了可以直接做的除外",
 		"说「做完了」就要附上别人打得开的证据",
 		"没验证的直接说没验证",
+		"管理链负责 runtime 恢复",
+		"Niuma 的 runtime 由它的 Leader 管",
+		"Leader 的 runtime 由 CoS 管",
+		"runtime 只重试瞬时错误",
+		"continue 不重放旧消息",
+		"`worker_config`（含 provider）", "`worker_start`", "`worker_restart`", "`worker_continue`", "`worker_reset_session`", "`worker_archive`",
+		"`agent_restart`", "`agent_continue`", "`agent_reset_session`",
+		"`worker_*` 仅 Leader", "`agent_*` 仅 CoS", "不能操作 cos",
 		"Track：", "Frame：", "Brief：", "Handback：", "Rollup：", "Proposal：",
 		"Handback：Niuma 对照 Brief 交回成果，是给 Leader 的交付回复",
 		"默认按任务逐项状态（task-by-task status）",
@@ -512,6 +520,12 @@ func TestPromptV10CommonAndRolePrompts(t *testing.T) {
 		"Boss 定过的事不改回去，觉得不对就说出来，由 Boss 定",
 		"第一次开工要等 Boss 说「开工」",
 		"聊定范围里的事自己决定，不等 Boss",
+		"管好 Leader 的 runtime",
+		"`agent_get` 看 `lastError`",
+		"`agent_update` 修 model/runtime/provider",
+		"`agent_restart` 重启或 `agent_continue` 让它继续",
+		"Niuma 归它的 Leader 管",
+		"不越级",
 		"`notice_list` 和 `work_overview`",
 		"有在等你的、有能派的，就接着做",
 		"给 Boss 的话先说结论",
@@ -531,6 +545,11 @@ func TestPromptV10CommonAndRolePrompts(t *testing.T) {
 		"Frame 要等 CoS 说可以再派活",
 		"等的时候可以先框下一个 issue",
 		"不自己新增 issue，值得做的发 Proposal",
+		"管好 Niuma 的 runtime",
+		"`worker_list` 看它的 `lastError`",
+		"`worker_config` 修 model/runtime/provider",
+		"`worker_restart` 重启或 `worker_continue` 让它继续",
+		"换节点、权限或凭据找 CoS",
 		"停下之前",
 		"下一步是谁、在等什么",
 		"说不清就现在去问",
@@ -585,6 +604,22 @@ func TestPromptV10CommonAndRolePrompts(t *testing.T) {
 		lower := strings.ToLower(tc.persona)
 		if strings.Contains(lower, "boss") || strings.Contains(lower, "secretary") {
 			t.Fatalf("%s default persona contains Boss/Secretary", tc.role)
+		}
+	}
+	// No fixed prompt or built-in skill names removed/legacy tools that the
+	// platform no longer exposes.
+	for _, bad := range []string{"switch_model", "agent_retry", "memory_capture"} {
+		for name, text := range map[string]string{
+			"common": common, "leader": leader, "niuma": niuma, "cos": cos,
+		} {
+			if strings.Contains(text, bad) {
+				t.Fatalf("%s prompt must not name legacy tool %q", name, bad)
+			}
+		}
+		for _, id := range BuiltinSkills {
+			if _, content := SkillContent(id); strings.Contains(content, bad) {
+				t.Fatalf("skill %s must not name legacy tool %q", id, bad)
+			}
 		}
 	}
 	// Leader/Niuma core prompt (common + role + persona) never names Boss.

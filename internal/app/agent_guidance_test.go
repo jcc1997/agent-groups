@@ -175,8 +175,8 @@ func TestAgentFacingPromptAndSkillGuidance(t *testing.T) {
 		}
 	}
 	skillWants := map[string][]string{
-		"talk-to-leaders":   {"`room_say` 的顶层参数 `interrupt: true`", "CoS 在 Leader 房", "Leader 在团队房"},
-		"lead-niuma":        {"`task_create`", "`task_assign`", "ownerAgentId 填该 Niuma 的 agentId", "`mentions: [niumaAgentId]`", "空 = 全体 Niuma", "文本里的「@名字」不路由"},
+		"talk-to-leaders":   {"`room_say` 的顶层参数 `interrupt: true`", "CoS 在 Leader 房", "Leader 在团队房", "`agent_get`", "`agent_list`", "`lastError`", "`agent_update`", "`agent_restart`", "`agent_continue`", "running/starting/stalled", "`worker_*`"},
+		"lead-niuma":        {"`task_create`", "`task_assign`", "ownerAgentId 填该 Niuma 的 agentId", "`mentions: [niumaAgentId]`", "空 = 全体 Niuma", "文本里的「@名字」不路由", "`worker_list`", "`lastError`", "`worker_config`", "`worker_restart`", "`worker_continue`", "`worker_reset_session`", "`worker_archive`", "换节点/权限找 CoS"},
 		"do-task":           {"`task_read`", "`playbook_read`", "taskId 填自己的任务"},
 		"kickoff-project":   {"`agent_start`", "Niuma 创建即启动"},
 		"advance-issue":     {"`issue_list`", "`hub_search`", "自检表", "交付范围", "字节数/sha"},
@@ -475,13 +475,112 @@ func TestAgentFacingToolDescriptionsAndHints(t *testing.T) {
 		[]string{"room_enter", "agent_retry", "switch_model", "memory_capture"},
 	)
 	guidanceContainsAll(t, "delivery.failed hint", deliveryFailureHint,
-		[]string{"agent_start", "delivery_requeue", "CoS"},
+		[]string{"worker_start", "worker_continue", "agent_start", "agent_continue", "delivery_requeue", "CoS", "改派", "不会自动"},
 		[]string{"agent_retry", "switch_model", "memory_capture", "Boss"},
 	)
+}
+
+// TestAgentErrorNoticeHintsByRecipientRole pins the manager-runtime chain in
+// agent.error hints: Niuma errors tell its Leader to use worker_* tools, CoS
+// only assists/handles a Leader error with agent_*, and no hint names removed
+// tools or Boss. Each role gets only commands it can actually call.
+func TestAgentErrorNoticeHintsByRecipientRole(t *testing.T) {
+	banned := []string{"switch_model", "agent_retry", "memory_capture", "Boss"}
 	for _, kind := range []string{"model_unavailable", "runtime_error"} {
-		guidanceContainsAll(t, "agent.error hint "+kind, agentErrorNoticeHint(kind),
-			[]string{"agent_update", "agent_start", "CoS"},
-			[]string{"switch_model", "agent_retry", "memory_capture", "Boss"},
-		)
+		leaderHint := agentErrorNoticeHint(kind, shared.RoleNiuma, shared.RoleLeader)
+		wants := []string{"worker_list", "lastError", "worker_config", "worker_continue", "worker_restart", "CoS"}
+		if kind == "model_unavailable" {
+			wants = append(wants, "node_list")
+		}
+		guidanceContainsAll(t, "niuma->leader hint "+kind, leaderHint, wants, append(banned, "agent_update", "agent_start", "agent_continue"))
+		guidanceContainsAll(t, "niuma->leader hint "+kind, leaderHint,
+			[]string{"model", "runtime", "provider"}, nil)
+
+		cosNiumaHint := agentErrorNoticeHint(kind, shared.RoleNiuma, shared.RoleCoS)
+		cosWants := []string{"已通知它的 Leader", "agent_get", "agent_update", "agent_continue", "agent_restart", "worker_continue"}
+		if kind == "model_unavailable" {
+			cosWants = append(cosWants, "node_list")
+		}
+		guidanceContainsAll(t, "niuma->cos hint "+kind, cosNiumaHint, cosWants,
+			append(banned, "请 CoS 用 worker", "CoS 用 worker_config", "CoS 用 worker_start", "CoS 用 worker_restart", "CoS 用 worker_continue"))
+
+		cosLeaderHint := agentErrorNoticeHint(kind, shared.RoleLeader, shared.RoleCoS)
+		cosLeaderWants := []string{"agent_get", "lastError", "agent_update", "model", "runtime", "provider", "agent_continue", "agent_restart"}
+		if kind == "model_unavailable" {
+			cosLeaderWants = append(cosLeaderWants, "node_list")
+		}
+		guidanceContainsAll(t, "leader->cos hint "+kind, cosLeaderHint, cosLeaderWants,
+			append(banned, "worker_"))
+	}
+}
+
+// TestAgentErrorNoticePayloadHintPerRecipient pins that one Niuma error
+// episode writes distinct per-recipient hints: the Leader notice names its
+// worker_* tools while the CoS notice describes the Leader-owned chain and
+// CoS's agent_* fallback.
+func TestAgentErrorNoticePayloadHintPerRecipient(t *testing.T) {
+	f := newManagerFixture(t)
+	managerInjectError(t, f.env, f.niumaA)
+
+	payloadHint := func(agentID string) string {
+		t.Helper()
+		waitUntil(t, "agent.error notice for "+agentID, func() bool {
+			return len(agentErrorNotices(t, f.env, agentID)) == 1
+		})
+		var payload map[string]any
+		if err := json.Unmarshal(agentErrorNotices(t, f.env, agentID)[0].Payload, &payload); err != nil {
+			t.Fatalf("notice payload: %v", err)
+		}
+		hint, _ := payload["hint"].(string)
+		if hint == "" {
+			t.Fatalf("notice payload missing hint: %v", payload)
+		}
+		return hint
+	}
+	leaderHint := payloadHint(f.leaderA)
+	cosHint := payloadHint(f.cosID)
+	guidanceContainsAll(t, "niuma error leader notice hint", leaderHint,
+		[]string{"worker_list", "lastError", "worker_config", "worker_continue", "worker_restart", "node_list", "CoS"},
+		[]string{"switch_model", "agent_retry", "memory_capture", "Boss", "agent_update", "agent_start"})
+	guidanceContainsAll(t, "niuma error cos notice hint", cosHint,
+		[]string{"已通知它的 Leader", "agent_get", "agent_update", "agent_continue", "agent_restart", "worker_continue", "node_list"},
+		[]string{"switch_model", "agent_retry", "memory_capture", "Boss", "请 CoS 用 worker", "CoS 用 worker_config", "CoS 用 worker_start", "CoS 用 worker_restart"})
+	if leaderHint == cosHint {
+		t.Fatalf("leader and cos notices share one hint, want role-specific hints")
+	}
+}
+
+// TestCommonPromptToolOverviewRegistered pins that every tool named in the
+// common prompt's tool overview is registered and that the manager tools are
+// all listed with the right role wording.
+func TestCommonPromptToolOverviewRegistered(t *testing.T) {
+	common := agents.CommonPrompt()
+	idx := strings.Index(common, "## 工具一览")
+	if idx < 0 {
+		t.Fatalf("CommonPrompt missing 工具一览")
+	}
+	section := common[idx:]
+	if end := strings.Index(section, "\n## "); end > 0 {
+		section = section[:end]
+	}
+	seen := map[string]bool{}
+	parts := strings.Split(section, "`")
+	for i := 1; i < len(parts); i += 2 {
+		name := strings.TrimSpace(parts[i])
+		if name == "" || strings.HasSuffix(name, "*") {
+			continue
+		}
+		seen[name] = true
+		if _, ok := toolRegistry[name]; !ok {
+			t.Fatalf("CommonPrompt tool overview names unregistered tool %q", name)
+		}
+	}
+	for _, tool := range []string{
+		"worker_config", "worker_start", "worker_restart", "worker_continue", "worker_reset_session", "worker_archive",
+		"agent_restart", "agent_continue", "agent_reset_session", "agent_delete",
+	} {
+		if !seen[tool] {
+			t.Fatalf("CommonPrompt tool overview missing manager tool %q", tool)
+		}
 	}
 }
