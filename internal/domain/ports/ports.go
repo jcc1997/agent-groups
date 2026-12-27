@@ -34,6 +34,11 @@ type Queries interface {
 	GetAgentConfig(ctx context.Context, agentID string) (json.RawMessage, error)
 	RevokeAgentTokens(ctx context.Context, agentID, revokedAt string) error
 
+	// ----- agent token usage (tokens only; no cost) -----
+	AddAgentTokenUsage(ctx context.Context, agentID string, usage shared.TokenUsage, updatedAt string) error
+	GetAgentTokenUsage(ctx context.Context, agentID string) (shared.AgentTokenUsage, bool, error)
+	ListAgentTokenUsage(ctx context.Context) ([]shared.AgentTokenUsage, error)
+
 	// Execution nodes (D8/M6).
 	CreateNodeJoinToken(ctx context.Context, tokenHash, expiresAt, createdAt string) error
 	ConsumeNodeJoinToken(ctx context.Context, tokenHash, now string) (bool, error)

@@ -2,6 +2,7 @@ package nodewire
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -161,8 +162,46 @@ func TestAgentEventErrorClassificationOptional(t *testing.T) {
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatalf("unmarshal classified event: %v", err)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("classified event roundtrip = %+v, want %+v", got, want)
+	}
+}
+
+// TestAgentEventUsageOptional verifies the additive turn-usage field is
+// omitempty on legacy events and round-trips new usage payloads.
+func TestAgentEventUsageOptional(t *testing.T) {
+	legacyRaw, err := json.Marshal(AgentEvent{AgentID: "a1", Type: EventTurnFinished, Status: "completed"})
+	if err != nil {
+		t.Fatalf("marshal legacy event: %v", err)
+	}
+	if strings.Contains(string(legacyRaw), `"usage"`) {
+		t.Fatalf("legacy event emitted usage: %s", legacyRaw)
+	}
+	var legacy AgentEvent
+	if err := json.Unmarshal(legacyRaw, &legacy); err != nil {
+		t.Fatalf("unmarshal legacy event: %v", err)
+	}
+	if legacy.Usage != nil {
+		t.Fatalf("legacy event usage = %#v, want nil", legacy.Usage)
+	}
+
+	usage := map[string]any{
+		"input": 10.0, "output": 5.0, "reasoning": 2.0,
+		"cache": map[string]any{"read": 1.0, "write": 1.0},
+	}
+	raw, err := json.Marshal(AgentEvent{AgentID: "a1", Type: EventTurnFinished, Usage: usage})
+	if err != nil {
+		t.Fatalf("marshal usage event: %v", err)
+	}
+	if !strings.Contains(string(raw), `"usage":{`) {
+		t.Fatalf("usage event missing usage: %s", raw)
+	}
+	var got AgentEvent
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal usage event: %v", err)
+	}
+	if !reflect.DeepEqual(got.Usage, usage) {
+		t.Fatalf("usage roundtrip = %#v, want %#v", got.Usage, usage)
 	}
 }
 

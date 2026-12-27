@@ -168,7 +168,7 @@ func TestAgentFacingPromptAndSkillGuidance(t *testing.T) {
 		"## 工具一览", "`room_say`", "`room_read`", "`task_create`", "`work_overview`",
 		"`kb_search`", "`knowledge_list`", "`board_edit`", "`hub_search`",
 		"`worker_spawn`", "`agent_start`", "`skill_update`", "`node_list`",
-		"`page_router`", "`settings_update`",
+		"`page_router`", "`settings_update`", "`token_usage`",
 	} {
 		if !strings.Contains(common, want) {
 			t.Fatalf("CommonPrompt missing tool overview entry %q", want)

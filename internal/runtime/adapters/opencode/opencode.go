@@ -199,7 +199,183 @@ type turnState struct {
 	toolCalls         int
 	toolNames         map[string]string
 	toolStarted       map[string]bool
-	usage             map[string]any
+	// tokens accumulates this turn's token deltas derived from the session's
+	// cumulative session.usage.updated counters; usageSeen marks that at least
+	// one readable usage update arrived for this turn.
+	tokens    tokenCounts
+	usageSeen bool
+}
+
+// tokenCounts is the per-turn or cumulative OpenCode token counter shape
+// (tokens only; cost is never used by Hub accounting).
+type tokenCounts struct {
+	Input      int64
+	Output     int64
+	Reasoning  int64
+	CacheRead  int64
+	CacheWrite int64
+}
+
+func (t *tokenCounts) add(other tokenCounts) {
+	t.Input += other.Input
+	t.Output += other.Output
+	t.Reasoning += other.Reasoning
+	t.CacheRead += other.CacheRead
+	t.CacheWrite += other.CacheWrite
+}
+
+// asMap renders the OpenCode tokens object shape (cache nested).
+func (t tokenCounts) asMap() map[string]any {
+	return map[string]any{
+		"input":     t.Input,
+		"output":    t.Output,
+		"reasoning": t.Reasoning,
+		"cache": map[string]any{
+			"read":  t.CacheRead,
+			"write": t.CacheWrite,
+		},
+	}
+}
+
+// persistedSessionUsage is the last observed session-cumulative token counter
+// written next to session.txt so a resumed session after adapter restart
+// continues from the prior baseline instead of re-counting the whole session.
+type persistedSessionUsage struct {
+	SessionID  string `json:"sessionId"`
+	Input      int64  `json:"input"`
+	Output     int64  `json:"output"`
+	Reasoning  int64  `json:"reasoning"`
+	CacheRead  int64  `json:"cacheRead"`
+	CacheWrite int64  `json:"cacheWrite"`
+}
+
+const sessionUsageFile = "usage.json"
+
+func (a *Adapter) sessionUsagePath() string {
+	return filepath.Join(a.configDir, sessionUsageFile)
+}
+
+// loadSessionUsage restores the persisted cumulative baseline only when it
+// belongs to the current session; a fresh session always starts from zero.
+func (a *Adapter) loadSessionUsage() {
+	if a.configDir == "" || a.sessionID == "" {
+		return
+	}
+	data, err := os.ReadFile(a.sessionUsagePath())
+	if err != nil {
+		return
+	}
+	var p persistedSessionUsage
+	if err := json.Unmarshal(data, &p); err != nil || p.SessionID != a.sessionID {
+		return
+	}
+	if a.sessionUsage == nil {
+		a.sessionUsage = map[string]tokenCounts{}
+	}
+	a.sessionUsage[a.sessionID] = tokenCounts{
+		Input: p.Input, Output: p.Output, Reasoning: p.Reasoning,
+		CacheRead: p.CacheRead, CacheWrite: p.CacheWrite,
+	}
+}
+
+// persistSessionUsage atomically records the latest cumulative counters for
+// the current session (0600 alongside session.txt).
+func (a *Adapter) persistSessionUsage(counts tokenCounts) {
+	if a.configDir == "" || a.sessionID == "" {
+		return
+	}
+	data, err := json.Marshal(persistedSessionUsage{
+		SessionID: a.sessionID, Input: counts.Input, Output: counts.Output,
+		Reasoning: counts.Reasoning, CacheRead: counts.CacheRead, CacheWrite: counts.CacheWrite,
+	})
+	if err != nil {
+		return
+	}
+	data = append(data, '\n')
+	if err := writeFileAtomic(a.sessionUsagePath(), data, 0o600); err != nil {
+		a.logf("persist session usage failed: %v", err)
+	}
+}
+
+func usageInt(v any) (int64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int64(n), true
+	case float32:
+		return int64(n), true
+	case int:
+		return int64(n), true
+	case int64:
+		return n, true
+	case json.Number:
+		i, err := n.Int64()
+		return i, err == nil
+	default:
+		return 0, false
+	}
+}
+
+// parseTokenCounts converts a decoded tokens object into tokenCounts. Missing
+// fields count as zero; ok is false when tokens is not an object with any
+// recognized counter. Nested cache.read/cache.write win over top-level
+// cacheRead/cache_read fallbacks when both are present.
+func parseTokenCounts(tokens any) (tokenCounts, bool) {
+	m, ok := tokens.(map[string]any)
+	if !ok {
+		return tokenCounts{}, false
+	}
+	var out tokenCounts
+	found := false
+	readParsed, writeParsed := false, false
+	take := func(dst *int64, v any) bool {
+		if n, ok := usageInt(v); ok {
+			*dst = n
+			found = true
+			return true
+		}
+		return false
+	}
+	take(&out.Input, m["input"])
+	take(&out.Output, m["output"])
+	take(&out.Reasoning, m["reasoning"])
+	if cache, ok := m["cache"].(map[string]any); ok {
+		readParsed = take(&out.CacheRead, cache["read"])
+		writeParsed = take(&out.CacheWrite, cache["write"])
+	}
+	takeFallback := func(dst *int64, parsed bool, keys ...string) {
+		if parsed {
+			return
+		}
+		for _, key := range keys {
+			if n, ok := usageInt(m[key]); ok {
+				*dst = n
+				found = true
+				return
+			}
+		}
+	}
+	takeFallback(&out.CacheRead, readParsed, "cacheRead", "cache_read", "cache.read")
+	takeFallback(&out.CacheWrite, writeParsed, "cacheWrite", "cache_write", "cache.write")
+	return out, found
+}
+
+// deltaTokenCounts subtracts the previous cumulative session counters from the
+// current ones. When a cumulative counter goes backwards (session reset /
+// rollback), the current value is used as the delta for that counter.
+func deltaTokenCounts(prev, cur tokenCounts) tokenCounts {
+	sub := func(c, p int64) int64 {
+		if c >= p {
+			return c - p
+		}
+		return c
+	}
+	return tokenCounts{
+		Input:      sub(cur.Input, prev.Input),
+		Output:     sub(cur.Output, prev.Output),
+		Reasoning:  sub(cur.Reasoning, prev.Reasoning),
+		CacheRead:  sub(cur.CacheRead, prev.CacheRead),
+		CacheWrite: sub(cur.CacheWrite, prev.CacheWrite),
+	}
 }
 
 type queuedSend struct {
@@ -241,6 +417,9 @@ type Adapter struct {
 	sessionID      string
 	resumed        bool
 	runtimeVersion string
+	// sessionUsage stores the last cumulative token counters observed per
+	// session so each turn can report its own delta.
+	sessionUsage map[string]tokenCounts
 
 	// Local server connection details. Never logged or persisted.
 	baseURL    string
@@ -396,6 +575,7 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 		a.fatal("SPAWN_FAILED", a.sanitize("create opencode session: "+err.Error()))
 		return a.exitErr()
 	}
+	a.loadSessionUsage()
 	if a.resumed {
 		// OpenCode keeps the model on the session itself (session_v2.model).
 		// Re-posting /api/session with an existing id returns the session
@@ -1374,8 +1554,8 @@ func (a *Adapter) finishTurn() {
 	if t.toolCalls > 0 {
 		data["toolCalls"] = t.toolCalls
 	}
-	if t.usage != nil {
-		data["usage"] = t.usage
+	if t.usageSeen {
+		data["usage"] = t.tokens.asMap()
 	}
 	a.logf("turn finished requestId=%s reason=%s", t.requestID, reason)
 	a.emit.Event("turn.end", data)
@@ -1702,7 +1882,7 @@ func (a *Adapter) handleEvent(ev opencodeEvent) {
 		if json.Unmarshal(ev.Data, &d) != nil {
 			return
 		}
-		a.noteTurnProgress(ev)
+		progressOK := a.noteTurnProgress(ev)
 		var cost, tokens any
 		if len(d.Cost) > 0 {
 			_ = json.Unmarshal(d.Cost, &cost)
@@ -1711,10 +1891,26 @@ func (a *Adapter) handleEvent(ev opencodeEvent) {
 			_ = json.Unmarshal(d.Tokens, &tokens)
 		}
 		usage := map[string]any{"tokens": tokens, "cost": cost}
-		if a.turn != nil {
-			a.turn.usage = usage
-		}
+		// Emit the raw session usage event unchanged for compatibility, then
+		// derive this turn's delta from the session-cumulative counters.
 		a.emit.Event("usage", usage)
+		if counts, ok := parseTokenCounts(tokens); ok {
+			if a.sessionUsage == nil {
+				a.sessionUsage = map[string]tokenCounts{}
+			}
+			delta := deltaTokenCounts(a.sessionUsage[a.sessionID], counts)
+			a.sessionUsage[a.sessionID] = counts
+			a.persistSessionUsage(counts)
+			// Only credit the active turn when the same stale/cancel barrier
+			// used by other turn-scoped events allows progress (a late usage
+			// update from a cancelled/timed-out execution must not land on the
+			// next turn). The baseline above still advances so the next delta
+			// does not re-count this event either.
+			if a.turn != nil && progressOK {
+				a.turn.tokens.add(delta)
+				a.turn.usageSeen = true
+			}
+		}
 
 	case "session.execution.started":
 		// turn.start is emitted by startTurn once the prompt was accepted.

@@ -736,6 +736,7 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			TurnToken:        we.TurnToken,
 			BootID:           we.BootID,
 			TurnRev:          we.TurnRev,
+			Usage:            we.Usage,
 		}
 		select {
 		case b.events <- ev:

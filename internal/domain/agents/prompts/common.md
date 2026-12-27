@@ -20,6 +20,7 @@
 - 搜索：`hub_search`（聊天记录与知识文档）、`node_list`（任何角色，查看机器、Runtime 与模型）
 - 技能：`skill_list` / `skill_get` / `skill_create` / `skill_update` / `skill_delete`（Leader/CoS）、`platform_skills_resync`（CoS）
 - 管理：`worker_spawn` / `worker_list` / `worker_stop` / `worker_config`（Leader）；`agent_list` / `agent_get` / `agent_create` / `agent_update` / `agent_start` / `agent_stop` / `agent_delete`、`delivery_requeue`、`page_router`、`settings_get` / `settings_update`（CoS）
+- 用量：`token_usage`（累计 token 用量：只看 token，不统计金额；CoS 可查任意或全部，Leader 只能查自己与名下 Niuma，Niuma 只能查自己）
 
 ## 六个词
 

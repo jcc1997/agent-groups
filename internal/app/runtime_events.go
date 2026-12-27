@@ -39,6 +39,20 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 	case runtime.EventTurnStarted:
 		a.turnStarted(ev.AgentID)
 	case runtime.EventTurnFinished:
+		// Record this turn's token usage (tokens only, never cost) before
+		// turnFinished writes the turn end record, then accumulate it into the
+		// agent's persisted cumulative row.
+		if len(ev.Usage) > 0 {
+			usage := clampUsageCounters(ev.Usage)
+			a.noteTurnUsage(ev.AgentID, usage)
+			if counts, ok := tokenUsageFromMap(usage); ok {
+				dbCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				if err := a.store.AddAgentTokenUsage(dbCtx, ev.AgentID, counts, nowString()); err != nil {
+					a.log.Warn("record agent token usage failed", "agentId", ev.AgentID, "error", err)
+				}
+				cancel()
+			}
+		}
 		// A finished turn frees runtime queue capacity: after recording the
 		// turn, retry any deliveries left pending by QUEUE_FULL/backpressure.
 		defer func() {
