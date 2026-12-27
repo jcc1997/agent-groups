@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-  Boss["Boss 浏览器"] -->|HTTP / SSE / 一次性 token| Hub["Hub（控制面）<br/>HTTP API · MCP 64 工具 · SQLite · 自动 git"]
+  Boss["Boss 浏览器"] -->|HTTP / SSE / 一次性 token| Hub["Hub（控制面）<br/>HTTP API · MCP 72 工具 · SQLite · 自动 git"]
   Hub -->|WSS · join token · NodeBroker| N1["Node A（执行面）"]
   Hub -->|WSS| N2["Node B（远程 Linux/macOS）"]
   N1 --> A1["agent 进程 / 常驻 driver<br/>Claude · Codex · Pi · DSH · OpenCode"]
@@ -15,7 +15,7 @@ flowchart LR
 ```
 
 - **单二进制**：`agent-groups`（`hub` 为默认子命令；`node` 子命令运行执行节点）。同一台机器上 Hub 会自动拉起一个本机 Node；也可以把 Node 部署到别的机器。
-- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（64 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
+- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（72 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
 - **Node = 执行面**：拉起/管理各 agent 的 runtime 进程（或常驻连接）、per-agent workspace、session/状态、MCP/指令注入、取消/超时/重启；通过 WSS 与 Hub 通信，使用一次性 join token 加入并受 ownership fence / 撤销约束。
 - **Runtime 接入标准**：所有 runtime 均为 **per-agent 常驻 driver**；不接受 one-shot CLI，也不保留 one-shot fallback。当前 Claude/Codex/DSH/OpenCode 已符合常驻标准（OpenCode 于 M10 完成整改：`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback；Pi 已接入常驻 driver、真机回合尚未补齐验收）。详见 [runtime-integration-standard.md](runtime-integration-standard.md) 与 [runtime.md](runtime.md)。
 - **无云依赖**：数据、日志、自动 git 留在本机；默认只监听 `127.0.0.1:4517`。
@@ -73,12 +73,13 @@ flowchart LR
 
 ## 4. MCP 与工具
 
-- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**64 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写、成员查询与回复、只读搜索 `hub_search`（聊天记录 + 知识文档）、agent 管理、worker（niuma）管理、project/playbook、issue/task、issue ownership（`issue_owner`）、知识库 `knowledge_*`/`kb_*` 与项目白板 `board_read`/`board_edit`、`page_router`、skill、settings、node、notice、`token_usage`（累计 token 用量）等。
+- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**72 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写、成员查询与回复、只读搜索 `hub_search`（聊天记录 + 知识文档）、agent 管理、worker（niuma）管理、agent runtime 管理、project/playbook、issue/task、issue ownership（`issue_owner`）、知识库 `knowledge_*`/`kb_*` 与项目白板 `board_read`/`board_edit`、`page_router`、skill、settings、node、notice、`token_usage`（累计 token 用量）等。
 - **`hub_search`（只读搜索）**：所有角色可调（无角色限制），严格参数 `query`（必填，trim 后非空）、`scope`（`all|messages|docs`，默认 `all`）、`projectId`（只影响文档搜索）、`roomId`（只影响消息搜索）、`limit`（1..100，默认 20，分别限制 `messages` 与 `docs` 数组）；返回 `{query, scope, messages, docs}`（空数组不返回 null），不写已读游标/notice/索引/审计、不发 SSE。
   - 聊天记录：房间范围同 `room_read`（`ListRoomsByAgent`，CoS 另加所有 `office` 房间并按 room id 去重；显式 `roomId` 未知 `NOT_FOUND`，非成员且非「CoS + office」`FORBIDDEN`）；逐条经 `readVisibleForAgent` 过滤（office 里的 Niuma 只看发给自己的、自己参与的 thread 和自己的消息）。**不建聊天 FTS**：按 `RoomMessagesAfter` 分页扫描可见消息，大小写不敏感子串匹配纯文本与 request 卡片文字（`body`/`title`/`background`/`desiredResult`），不匹配/不返回 image/link URL、`viewId`/`viewUrl` 或 `bossAuthored`。每条结果只含 `roomId`/`roomTitle`/`roomKind`/`messageId`/`seq`/可选 `threadRootId`/`authorId`/`authorName`/`authorRole`/`createdAt`/`snippet`（片段按 rune 截断约 160 字并包含命中词）；结果按 `createdAt` 倒序（同时间按 seq/id 确定性排序）取前 `limit` 条。
   - 知识文档：`projectId` 非空时校验项目存在并只查该项目 `kb_fts`（`KBSearch`）；为空时全局合并所有项目（`ListProjects` 顺序，各查 `KBSearch`）+ `boss` 根（仅 Leader/CoS 可读，Niuma 跳过不报错）+ 调用者自己的 `agent` 根（不查他人 agent 根），按 `limit` 截断；结果 `source` 为 `project|boss|agent`，project 命中带 `projectId`/`projectName`，boss/agent 命中可带 `line`；全部复用现有只读搜索与权限，不写/重建索引。
 - Agent token（`agb_...` 风格）由平台在创建 agent 时生成并注入 runtime 环境变量；token 不进日志/config/自动 git。工具调用按 actor 身份鉴权，参数不信任调用方伪造 actor。工作类工具使用严格参数解码（未知字段/别名直接 `BAD_ARG`）。
 - 主要工具族示例：`whoami`、`room_members`、`room_say`/`room_read`/`room_enter`、`agent_*`、`worker_*`、`project_*`、`playbook_*`、`work_overview`、`page_router`、`issue_*`（含 `issue_list`/`issue_owner`）、`task_*`、`knowledge_*`、`kb_*`、`board_read`/`board_edit`、`skill_*`、`settings_*`、`node_*`、`platform_skills_resync`、`delivery_requeue`、`token_usage`。
+- **Agent runtime 管理（manager runtime，2026-12-27）**：管理链 Niuma→Leader→CoS→Boss；runtime 只负责瞬时重试，管理者动作显式、可审计、不自动重放旧消息。CoS 的 `agent_*` 保留全局管理兜底（可管理 Leader / Niuma），新增 `agent_restart`/`agent_continue`/`agent_reset_session` 仅 CoS 可调且不能操作 cos；Leader 的 `worker_*` 新增 `worker_start`/`worker_restart`/`worker_continue`/`worker_reset_session`/`worker_archive`，严格只能操作自己名下 Niuma，`worker_config` 支持 `provider`。`worker_list`/`agent_get` 的 agent 视图带 `lastError`/`lastErrorKind`/`lastErrorCode`/`lastErrorAt` 便于查看报错（compact 视图 `lastError` 截断到前 100 rune + `…`，不截断 kind/code/at，保证 1KB 内联）。新工具严格解码参数（未知字段 `BAD_ARG`）；同一 agent 的显式生命周期动作按 agent 串行，状态写回条件化（archived/stopped 不被迟到的 start 完成或失败覆盖）。`start` 对 idle/running 幂等返回，created/stopped/starting/stalled 启动（stalled 按同一 session 重新拉起），error 先 stop 再按最新配置恢复；`restart` 停止后按最新配置/模型重启，runtime 不变时保留同一 session、runtime 改变后用新 session（`worker_config` / `agent_update` 切 runtime 时事务内清空 session 并 ForgetSession；open error episode 下 runtime/model 改动记录 `switch_model` attempt）；`reset_session` 运行中 stop→清 session→start、未运行只清 session；`continue` 对 error/stopped/created 先按最新配置恢复运行、对 idle 直接发送系统继续提示（可带 `note` ≤1000 字），running/starting/stalled 返回 `CONFLICT`，恢复失败不发提示；每次显式 continue 都会发送一条新的继续提示并写一条审计（不做隐式去重），且始终不重放旧消息。`start`/`restart`/`continue`/`reset_session` 对 archived 拒绝（`CONFLICT`）。审计 action：`agent.start`、`agent.restart`、`agent.continue`（含 `result`）、`agent.reset_session`、`agent.delete`（`worker_archive`/`agent_delete` 归档）；CoS 调用自动带 `delegated_by=boss`。错误 episode 的恢复动作新增 `continue`（`recovery_action`/`recovery_result`，成功写 `recovered_at`）。权限表与语义摘要见 [collaboration.md](collaboration.md)。
 - **`token_usage`（只统计 token，不统计金额/cost）**：可选参数 `agentId`（严格解码）；返回 `{agents:[{agentId,name,input,output,reasoning,cacheRead,cacheWrite,updatedAt}]}`（无记录返回 0 值、`updatedAt` 为空）。CoS 省略 `agentId` 返回所有有记录的 agent（含名称），传任意存在的 `agentId` 可查；Leader 省略或传自己/名下 Niuma 可查，其他 agent 返回 `FORBIDDEN`；Niuma 只能查自己（省略=自己），别人 `FORBIDDEN`。数据来源见 §6 的 token 用量观测；只读，不写审计。
 - **Boss HTTP / SSE（项目、知识、白板）**：Boss-only 路由经 `requireBoss`（缺 token 401、非 Boss token 403）。
   - 白板：`GET /api/v1/projects/{id}/board?path=` 读一个 `.board.jsonl`（返回 `{projectId, path, nodes, badLines, href}`），`POST /api/v1/projects/{id}/board/ops` body `{path, ops}` 写（返回 `{projectId, path, changed}`）；参数/路径错误 `BAD_ARG`、项目或文件不存在 `NOT_FOUND`、rev 冲突 409 `CONFLICT` 且 `details.actual` 为当前节点；路径类底层错误映射为 `BAD_ARG` 且不回显绝对数据目录。成功后发 `board.updated`（见 §3 白板载荷）、审计 `board.edit`、刷新 FTS；Boss 写入通知 CoS `work.changed`。

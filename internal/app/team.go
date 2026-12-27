@@ -31,18 +31,32 @@ func registerWorkerTools() {
 		"type":"object","properties":{"status":{"type":"string","description":"可选：按生命周期状态过滤（created|starting|idle|running|stalled|stopped|error|archived）；省略列出全部"}},"additionalProperties":false}`, toolWorkerList)
 	registerTool("worker_stop", "停止一个 niuma（leader 专用）。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolWorkerStop)
-	registerTool("worker_config", "修改一个 niuma 的配置（leader 专用；下一次对话生效）。", `{
+	registerTool("worker_config", "修改一个 niuma 的配置（leader 专用；下一次对话生效；model/runtime/provider 改动后用 worker_restart 重启生效；runtime 改变会清空已有 session）。", `{
 		"type":"object","properties":{
 			"agentId":{"type":"string"},
 			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Alice）"},
 			"runtime":{"type":"string"},
 			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},
+			"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
 			"projectId":{"type":"string"},
 			"prompt":{"type":"string"},
 			"skills":{"type":"array","items":{"type":"string"}},
 			"inherit":{"type":"boolean"},
 			"config":{"type":"object"}
 		},"required":["agentId"],"additionalProperties":false}`, toolWorkerConfig)
+	registerTool("worker_start", "启动一个 niuma（leader 专用；只能操作自己名下 Niuma；created/stopped/starting/stalled 走启动，idle/running 幂等返回，error 会重启恢复；archived 拒绝）。", `{
+		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolWorkerStart)
+	registerTool("worker_restart", "重启一个 niuma（leader 专用；只能操作自己名下 Niuma；停止后用最新配置/模型重新启动；runtime 不变时保留同一 session，runtime 改变后用新 session；改 model/runtime/provider 后或 error 恢复时用）。", `{
+		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolWorkerRestart)
+	registerTool("worker_continue", "让一个 niuma 继续被打断/未完成的工作（leader 专用；只能操作自己名下 Niuma；error/stopped/created 先按最新配置恢复运行，idle 直接发系统继续提示；可带 note 说明修了什么；每次调用都会发送一条新的继续提示；running/starting/stalled 需等待或先 stop/restart；不重放旧消息）。", `{
+		"type":"object","properties":{
+			"agentId":{"type":"string"},
+			"note":{"type":"string","description":"可选：给 Niuma 的说明（如已修改的 model/配置；最多 1000 字）"}
+		},"required":["agentId"],"additionalProperties":false}`, toolWorkerContinue)
+	registerTool("worker_reset_session", "清空一个 niuma 的持久会话（运行中则 stop→清 session→start；未运行只清 session；leader 专用；只能操作自己名下 Niuma；不删知识/历史）。", `{
+		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolWorkerResetSession)
+	registerTool("worker_archive", "归档一个 niuma（leader 专用；只能操作自己名下 Niuma）：停止运行、吊销 token、status=archived、保留历史；归档后不可启动/重启/继续/重置会话；释放 max_niuma 名额。", `{
+		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolWorkerArchive)
 }
 
 // loadLeaderForActor loads the caller and enforces the leader role.
@@ -346,6 +360,8 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 	if actor.Role != shared.RoleLeader {
 		return shared.AgentDetail{}, shared.ForbiddenTool("worker_config is leader-only")
 	}
+	unlock := a.lockAgentLifecycle(niumaID)
+	defer unlock()
 	niuma, found, err := a.store.GetAgent(ctx, niumaID)
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
@@ -396,6 +412,7 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 	if !shared.IsRuntime(newRuntime) {
 		return shared.AgentDetail{}, shared.BadArg("unsupported runtime " + newRuntime)
 	}
+	runtimeChanged := newRuntime != niuma.Runtime
 	if a.nodeExecution {
 		beforeCfg, berr := agents.Decode(before)
 		if berr != nil {
@@ -433,6 +450,13 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 				}
 			}
 		}
+		// M7: switching runtime invalidates the old runtime session (same rule as
+		// UpdateAgentConfigBy / agent_update).
+		if runtimeChanged {
+			if err := q.SetAgentSession(ctx, niumaID, "", now); err != nil {
+				return err
+			}
+		}
 		if room, ok, err := a.teamRoomForAgent(ctx, niumaID); err == nil && ok {
 			if err := q.UpdateRoomMemberDisplayName(ctx, room.ID, niumaID, newName); err != nil {
 				return err
@@ -442,6 +466,14 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 	})
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
+	}
+	// The in-memory broker cache is not covered by the DB transaction: drop it
+	// too so a later auto-wake cannot resurrect the old runtime's session.
+	if runtimeChanged && a.broker != nil {
+		a.broker.ForgetSession(niumaID)
+	}
+	if newRuntime != niuma.Runtime || newModel != niuma.Model {
+		a.recordSwitchModelAttempt(ctx, actorID, niuma, niuma.Runtime, niuma.Model, newRuntime, newModel)
 	}
 	detail, detailErr := a.GetAgentDetail(ctx, niumaID)
 	if detailErr != nil {
@@ -502,6 +534,21 @@ func toolWorkerSpawn(ctx context.Context, a *App, agentID string, raw json.RawMe
 	}, nil
 }
 
+// compactLastErrorMaxRunes caps the lastError text in compact MCP projections
+// so a long spawn/runtime message never pushes the agent view past the 1KB
+// inline budget and hides lastErrorKind/Code/At. 100 runes (at most 300 UTF-8
+// bytes for CJK text) keeps a one-worker worker_list payload under 1KB even
+// with ellipsis. lastErrorKind/Code/At are never truncated.
+const compactLastErrorMaxRunes = 100
+
+func compactLastErrorMessage(msg string) string {
+	runes := []rune(msg)
+	if len(runes) <= compactLastErrorMaxRunes {
+		return msg
+	}
+	return string(runes[:compactLastErrorMaxRunes]) + "…"
+}
+
 // compactAgent strips projection-heavy fields for MCP payloads under 1KB.
 func compactAgent(agent shared.Agent) map[string]any {
 	out := map[string]any{
@@ -520,6 +567,18 @@ func compactAgent(agent shared.Agent) map[string]any {
 	if agent.CurrentTaskID != "" {
 		out["currentTaskId"] = agent.CurrentTaskID
 		out["currentTaskTitle"] = agent.CurrentTaskTitle
+	}
+	if agent.LastError != "" {
+		out["lastError"] = compactLastErrorMessage(agent.LastError)
+	}
+	if agent.LastErrorKind != "" {
+		out["lastErrorKind"] = agent.LastErrorKind
+	}
+	if agent.LastErrorCode != "" {
+		out["lastErrorCode"] = agent.LastErrorCode
+	}
+	if agent.LastErrorAt != "" {
+		out["lastErrorAt"] = agent.LastErrorAt
 	}
 	return out
 }

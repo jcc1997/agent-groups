@@ -263,13 +263,19 @@ func (a *App) GetAgentDetail(ctx context.Context, agentID string) (shared.AgentD
 
 // StartAgent spawns the runtime for an agent (M1) and updates its status.
 func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, error) {
+	unlock := a.lockAgentLifecycle(agentID)
+	defer unlock()
 	return a.startAgent(ctx, agentID, recoveryActionRetry, false)
 }
+
+// startBeforeStatusHook is a test-only seam invoked right before startAgent
+// writes status=starting; nil in production.
+var startBeforeStatusHook func(agentID string)
 
 // startAgent is the shared start path for /start, retry, restart and
 // reset-session. attemptFromStopped forces the caller's recovery action to be
 // recorded even when the intermediate status is stopped (restart/retry after
-// stopping an errored agent).
+// stopping an errored agent). Callers must hold the per-agent lifecycle lock.
 func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, attemptFromStopped bool) (shared.Agent, error) {
 	agent, found, err := a.store.GetAgent(ctx, agentID)
 	if err != nil {
@@ -369,9 +375,46 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 	if serr != nil {
 		return failPreStart(serr)
 	}
+	// 8-T3: the Spawn injected the current effective instructions/skills;
+	// seed the delivered version after successful Start (never on failure).
+	finishStarted := func(started shared.Agent) (shared.Agent, error) {
+		a.recordDeliveredInstructionVersion(agentID, spec.InstructionDigest)
+		a.clearLastError(agentID)
+		started.LastError, started.LastErrorKind, started.LastErrorCode, started.LastErrorAt = "", "", "", ""
+		if recoveryAction != "" {
+			a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultOK, true)
+		}
+		a.publishAgentStatus(ctx, agentID, "started")
+		a.scheduleNoticeCheck(ctx, agentID)
+		return started, nil
+	}
 	now := nowString()
-	if err := a.store.UpdateAgentStatus(ctx, agentID, shared.AgentStarting, "", now); err != nil {
-		return failPreStart(internal(err))
+	if startBeforeStatusHook != nil {
+		startBeforeStatusHook(agentID)
+	}
+	moved, uerr := a.store.UpdateAgentStatusFrom(ctx, agentID, shared.AgentStarting, "", now, []string{agent.Status})
+	if uerr != nil {
+		return failPreStart(internal(uerr))
+	}
+	if !moved {
+		current, found, gerr := a.store.GetAgent(ctx, agentID)
+		if gerr != nil {
+			return failPreStart(internal(gerr))
+		}
+		if !found {
+			return failPreStart(mapNotFound("agent not found"))
+		}
+		if current.Status == shared.AgentIdle || current.Status == shared.AgentRunning {
+			// A ready event / another start already brought the agent up while
+			// this start was in pre-flight: treat it as the same idempotent
+			// success as the post-Spawn ready-already-arrived branch.
+			return finishStarted(current)
+		}
+		if current.Status == shared.AgentArchived {
+			return failPreStart(shared.Conflict("agent is archived").
+				WithHint("archived agents cannot be started; create a new agent instead"))
+		}
+		return failPreStart(shared.Conflict("agent is " + current.Status + "; start did not apply"))
 	}
 	if err := a.runtime.Spawn(ctx, spec); err != nil {
 		code := errorCodeOf(err)
@@ -379,42 +422,79 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 		if msg == "" {
 			msg = "runtime spawn failed"
 		}
-		a.setLastErrorWithCode(agentID, msg, code)
 		a.log.Warn("agent spawn failed", "agentId", agentID, "error", err, "errorCode", code)
-		_ = a.store.UpdateAgentStatus(ctx, agentID, shared.AgentError, "", nowString())
-		if recovering {
-			a.recordRecoveryFailure(ctx, agentID, msg, code)
-			a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultFailed, false)
-		} else {
-			a.recordErrorEpisode(ctx, agentID, msg, code)
+		// Only a still-starting row may move to error: never overwrite a
+		// concurrent stop/archive or an error already recorded by a runtime event.
+		failed, ferr := a.store.UpdateAgentStatusFrom(ctx, agentID, shared.AgentError, "", nowString(), []string{shared.AgentStarting})
+		if ferr != nil {
+			a.log.Warn("update agent status error failed", "agentId", agentID, "error", ferr)
 		}
-		a.publishAgentStatus(ctx, agentID, "spawn failed")
+		if failed {
+			a.setLastErrorWithCode(agentID, msg, code)
+			if recovering {
+				a.recordRecoveryFailure(ctx, agentID, msg, code)
+				a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultFailed, false)
+			} else {
+				a.recordErrorEpisode(ctx, agentID, msg, code)
+			}
+			a.publishAgentStatus(ctx, agentID, "spawn failed")
+		} else {
+			a.log.Warn("spawn failure not applied: agent status changed concurrently", "agentId", agentID)
+			// A runtime EventFatal may already have moved starting->error and
+			// opened the episode before this failure returned; count this
+			// recovery attempt without duplicating lastError/episode/notice.
+			if current, found, gerr := a.store.GetAgent(ctx, agentID); gerr == nil && found && current.Status == shared.AgentError {
+				a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultFailed, false)
+			}
+		}
 		if e, ok := shared.AsError(err); ok {
 			return shared.Agent{}, e
 		}
 		return shared.Agent{}, shared.NewError(shared.CodeRuntimeUnavailable, "spawn runtime: "+err.Error())
 	}
 
-	agent.Status = shared.AgentIdle
-	agent.UpdatedAt = nowString()
-	if err := a.store.UpdateAgentStatus(ctx, agentID, shared.AgentIdle, "", agent.UpdatedAt); err != nil {
-		return shared.Agent{}, internal(err)
+	startedAt := nowString()
+	moved, uerr = a.store.UpdateAgentStatusFrom(ctx, agentID, shared.AgentIdle, "", startedAt, []string{shared.AgentStarting})
+	if uerr != nil {
+		return shared.Agent{}, internal(uerr)
 	}
-	// 8-T3: the Spawn injected the current effective instructions/skills;
-	// seed the delivered version after successful Start (never on failure).
-	a.recordDeliveredInstructionVersion(agentID, spec.InstructionDigest)
-	a.clearLastError(agentID)
-	agent.LastError, agent.LastErrorKind, agent.LastErrorCode, agent.LastErrorAt = "", "", "", ""
-	if recoveryAction != "" {
-		a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultOK, true)
+	if !moved {
+		// The ready event may have already moved starting->idle/running; accept
+		// that. Any other state (notably archived/stopped/error) must never be
+		// overwritten by a late start completion.
+		current, found, gerr := a.store.GetAgent(ctx, agentID)
+		if gerr != nil {
+			return shared.Agent{}, internal(gerr)
+		}
+		if !found {
+			return shared.Agent{}, mapNotFound("agent not found")
+		}
+		switch current.Status {
+		case shared.AgentIdle, shared.AgentRunning:
+			agent = current
+		case shared.AgentArchived:
+			return shared.Agent{}, shared.Conflict("agent is archived").
+				WithHint("archived agents cannot be started; create a new agent instead")
+		default:
+			return shared.Agent{}, shared.Conflict("agent is " + current.Status + "; start did not complete").
+				WithHint("check the agent status and start/restart it explicitly")
+		}
+	} else {
+		agent.Status = shared.AgentIdle
+		agent.UpdatedAt = startedAt
 	}
-	a.publishAgentStatus(ctx, agentID, "started")
-	a.scheduleNoticeCheck(ctx, agentID)
-	return agent, nil
+	return finishStarted(agent)
 }
 
 // StopAgent stops the agent runtime and marks the agent stopped (M1).
 func (a *App) StopAgent(ctx context.Context, agentID string) (shared.Agent, error) {
+	unlock := a.lockAgentLifecycle(agentID)
+	defer unlock()
+	return a.stopAgentLocked(ctx, agentID)
+}
+
+// stopAgentLocked is StopAgent under the caller-held per-agent lifecycle lock.
+func (a *App) stopAgentLocked(ctx context.Context, agentID string) (shared.Agent, error) {
 	agent, found, err := a.store.GetAgent(ctx, agentID)
 	if err != nil {
 		return shared.Agent{}, internal(err)
@@ -422,14 +502,33 @@ func (a *App) StopAgent(ctx context.Context, agentID string) (shared.Agent, erro
 	if !found {
 		return shared.Agent{}, mapNotFound("agent not found")
 	}
+	if agent.Status == shared.AgentArchived {
+		return shared.Agent{}, shared.Conflict("agent is archived").
+			WithHint("archived agents cannot be stopped; create a new agent instead")
+	}
 	if err := a.runtime.Stop(ctx, agentID); err != nil {
 		if _, ok := shared.AsError(err); !ok {
 			a.log.Warn("runtime stop failed", "agentId", agentID, "error", err)
 		}
 	}
 	now := nowString()
-	if err := a.store.UpdateAgentStatus(ctx, agentID, shared.AgentStopped, "", now); err != nil {
-		return shared.Agent{}, internal(err)
+	moved, uerr := a.store.UpdateAgentStatusFrom(ctx, agentID, shared.AgentStopped, "", now, agents.AllowedFrom(shared.AgentStopped))
+	if uerr != nil {
+		return shared.Agent{}, internal(uerr)
+	}
+	if !moved {
+		current, found, gerr := a.store.GetAgent(ctx, agentID)
+		if gerr != nil {
+			return shared.Agent{}, internal(gerr)
+		}
+		if !found {
+			return shared.Agent{}, mapNotFound("agent not found")
+		}
+		if current.Status == shared.AgentArchived {
+			return shared.Agent{}, shared.Conflict("agent is archived").
+				WithHint("archived agents cannot be stopped; create a new agent instead")
+		}
+		return shared.Agent{}, shared.Conflict("agent is " + current.Status + "; stop did not apply")
 	}
 	agent.Status = shared.AgentStopped
 	agent.UpdatedAt = now
@@ -469,6 +568,8 @@ func (a *App) UpdateAgentConfig(ctx context.Context, agentID string, patch json.
 // session (M7: 切 runtime 清 session).
 func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, patch json.RawMessage) (shared.AgentDetail, error) {
 	actorID = firstNonEmpty(strings.TrimSpace(actorID), shared.BossMemberID)
+	unlock := a.lockAgentLifecycle(agentID)
+	defer unlock()
 	agent, found, err := a.store.GetAgent(ctx, agentID)
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)

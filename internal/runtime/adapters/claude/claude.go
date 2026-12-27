@@ -399,6 +399,7 @@ func (a *Adapter) emitMCPConfig() bool {
 // against re-adding deleted tools such as memory_capture.
 var fallbackPlatformTools = []string{
 	"agent_create", "agent_delete", "agent_get", "agent_list",
+	"agent_continue", "agent_restart", "agent_reset_session",
 	"agent_start", "agent_stop", "agent_update",
 	"board_edit", "board_read",
 	"delivery_requeue",
@@ -416,7 +417,8 @@ var fallbackPlatformTools = []string{
 	"task_assign", "task_create", "task_list", "task_note", "task_read",
 	"task_status", "task_update", "token_usage",
 	"whoami", "work_overview",
-	"worker_config", "worker_list", "worker_spawn", "worker_stop",
+	"worker_archive", "worker_config", "worker_continue", "worker_list",
+	"worker_reset_session", "worker_restart", "worker_spawn", "worker_start", "worker_stop",
 }
 
 // FallbackPlatformTools returns a copy of the built-in platform tool

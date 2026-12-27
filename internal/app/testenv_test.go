@@ -32,8 +32,10 @@ import (
 // playbook_update, issue_list and work_overview (+4) = 68;
 // issue 7 adds page_router (+1) = 69; issue 9 removes 7 legacy meeting/acceptance tools (-7) = 62;
 // hub_search adds read-only chat/doc search (+1) = 63;
-// token_usage adds cumulative token usage query (+1) = 64.
-const wantToolCount = 64
+// token_usage adds cumulative token usage query (+1) = 64;
+// manager runtime controls add agent_restart/continue/reset_session (+3) and
+// worker_start/restart/continue/reset_session/archive (+5) = 72.
+const wantToolCount = 72
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {
@@ -47,6 +49,7 @@ type fakeRuntime struct {
 	attempts       map[string]int
 	spawnCounts    map[string]int
 	spawnErrs      map[string]error
+	spawnHook      func(spec runtime.AgentSpec) error
 	sendErr        error
 	cancelErr      error
 	sendHook       func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error, bool)
@@ -195,6 +198,14 @@ func (f *fakeRuntime) setSpawnErr(agentID string, err error) {
 	f.spawnErrs[agentID] = err
 }
 
+// setSpawnHook installs an optional hook invoked at the start of every Spawn
+// (outside the fake's lock) so tests can block or mutate state mid-spawn.
+func (f *fakeRuntime) setSpawnHook(hook func(spec runtime.AgentSpec) error) {
+	f.mu.Lock()
+	f.spawnHook = hook
+	f.mu.Unlock()
+}
+
 // spawnSpecFor returns the most recent AgentSpec recorded for agentID.
 func (f *fakeRuntime) spawnSpecFor(agentID string) (runtime.AgentSpec, bool) {
 	f.mu.Lock()
@@ -210,6 +221,14 @@ func (f *fakeRuntime) attemptsFor(agentID string) int {
 }
 
 func (f *fakeRuntime) Spawn(_ context.Context, spec runtime.AgentSpec) error {
+	f.mu.Lock()
+	hook := f.spawnHook
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(spec); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	if err := f.spawnErrs[spec.AgentID]; err != nil {
 		f.mu.Unlock()

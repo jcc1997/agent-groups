@@ -72,6 +72,18 @@ func registerAgentAdminTools() {
 	registerTool("agent_delete", "软归档一个 agent（停止运行时 + 吊销 token + status=archived，保留历史）。不能删除 cos。仅 cos 可调用。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentDelete)
 
+	registerTool("agent_restart", "重启一个 agent（停止后用最新配置/模型重新启动；runtime 不变时保留同一 session，runtime 改变后用新 session；改 model/runtime/provider 后或 error 恢复时用）。仅 cos 可调用；不能操作 cos；正常管理 Leader 的 runtime，对 Niuma 仅作全局兜底。", `{
+		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentRestart)
+
+	registerTool("agent_continue", "让一个 agent 继续被打断/未完成的工作（error/stopped/created 先按最新配置恢复运行，idle 直接发系统继续提示；可带 note 说明管理者修了什么；每次调用都会发送一条新的继续提示；running/starting/stalled 需等待或先 stop/restart；不重放旧消息）。仅 cos 可调用；不能操作 cos；正常优先让 Leader 用 worker_continue 处理 Niuma。", `{
+		"type":"object","properties":{
+			"agentId":{"type":"string"},
+			"note":{"type":"string","description":"可选：给 Agent 的说明（如已修改的 model/配置；最多 1000 字）"}
+		},"required":["agentId"],"additionalProperties":false}`, toolAgentContinue)
+
+	registerTool("agent_reset_session", "清空一个 agent 的持久会话（运行中则 stop→清 session→start；未运行只清 session）；不删知识/历史。仅 cos 可调用；不能操作 cos。", `{
+		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentResetSession)
+
 	registerTool("delivery_requeue", "手动重投一条 failed 投递行（保留原 id/seq/message_ids，重置重试预算）并交由自动排水发送。仅 cos 可调用；目标 agent 必须可运行、消息存在、房间是当前 site。", `{
 		"type":"object","properties":{
 			"deliveryId":{"type":"string","description":"要重投的 delivery id"},
@@ -392,7 +404,7 @@ func toolAgentStart(ctx context.Context, a *App, agentID string, raw json.RawMes
 	if target == "" {
 		return nil, shared.BadArg("agentId is required")
 	}
-	agent, serr := a.StartAgent(ctx, target)
+	agent, serr := a.managerStartAgent(ctx, target)
 	if serr != nil {
 		return nil, serr
 	}

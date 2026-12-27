@@ -18,7 +18,7 @@ import (
 //     not resend alerts;
 //   - a different kind or explicit code opens a new row;
 //   - attempts starts at 1 for the initial failure and increments by one for
-//     every recovery attempt (retry/restart/start/switch_model/reset_session/
+//     every recovery attempt (retry/restart/continue/start/switch_model/reset_session/
 //     auto_reconcile);
 //   - recovery_action/recovery_result record the latest attempt; a successful
 //     recovery fills recovered_at.
@@ -26,6 +26,7 @@ import (
 const (
 	recoveryActionRetry         = "retry"
 	recoveryActionRestart       = "restart"
+	recoveryActionContinue      = "continue"
 	recoveryActionSwitchModel   = "switch_model"
 	recoveryActionResetSession  = "reset_session"
 	recoveryActionAutoReconcile = "auto_reconcile"
