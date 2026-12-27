@@ -393,6 +393,76 @@ describe('RoomActivityLine: unreplied and ordering', () => {
     expect(wrapper.find('[data-testid="activity-working"]').exists()).toBe(false)
   })
 
+  it('treats an explicit no_reply turn as silent, not unreplied', async () => {
+    seedAgents([
+      makeAgent(),
+      makeAgent({
+        id: 'niuma-1',
+        name: '阿牛',
+        role: 'niuma',
+        leaderId: 'leader-1',
+        status: 'idle',
+        statusRaw: 'idle',
+        lastTurn: { status: 'no_reply' },
+      }),
+      makeAgent({
+        id: 'niuma-2',
+        name: '阿土',
+        role: 'niuma',
+        leaderId: 'leader-1',
+        status: 'idle',
+        statusRaw: 'idle',
+        lastTurn: { status: 'deliveredNoReply' },
+      }),
+      makeAgent({
+        id: 'niuma-3',
+        name: '阿花',
+        role: 'niuma',
+        leaderId: 'leader-1',
+        status: 'unreplied',
+        statusRaw: 'unreplied',
+      }),
+    ])
+    seedTeamRoom()
+    const { wrapper } = mountActivity('room-team')
+    const rows = wrapper.findAll('[data-testid="activity-unreplied"]')
+    expect(rows.map((row) => row.text())).toEqual([
+      expect.stringContaining('阿土 上一条没有回复'),
+      expect.stringContaining('阿花 上一条没有回复'),
+    ])
+    expect(wrapper.text()).not.toContain('阿牛 上一条没有回复')
+
+    seedAgents([
+      makeAgent({
+        id: 'niuma-1',
+        name: '阿牛',
+        role: 'niuma',
+        leaderId: 'leader-1',
+        status: 'idle',
+        statusRaw: 'idle',
+        lastTurn: { status: 'no_reply' },
+      }),
+    ])
+    await nextTick()
+    expect(
+      wrapper
+        .findAll('[data-testid="activity-unreplied"]')
+        .filter((row) => row.text().includes('阿牛')),
+    ).toHaveLength(0)
+  })
+
+  it('does not treat no_reply spellings or reasons as unreplied', async () => {
+    seedAgents([
+      makeAgent({ id: 'leader-1', name: '小周', lastTurn: { status: 'no_reply' } }),
+      makeAgent({ id: 'niuma-1', name: '阿牛', role: 'niuma', leaderId: 'leader-1', lastTurn: { status: 'no-reply' } }),
+      makeAgent({ id: 'niuma-2', name: '阿土', role: 'niuma', leaderId: 'leader-1', lastTurn: { status: 'no reply' } }),
+    ])
+    seedLeaderRoom()
+    const { wrapper } = mountActivity()
+    expect(wrapper.find('[data-testid="activity-unreplied"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="unreplied-retry"]').exists()).toBe(false)
+  })
+
   it('orders offline/error alerts first, working merged next, unreplied last', () => {
     useNodesStore().nodes = [makeNode({ id: 'node-2', name: 'NodeB', status: 'offline' })]
     seedAgents([

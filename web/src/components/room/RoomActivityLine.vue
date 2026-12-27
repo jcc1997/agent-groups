@@ -199,8 +199,11 @@ function nameOf(id: string): string {
 function isUnreplied(agent: Agent): boolean {
   if (agent.status === 'unreplied') return true
   if ((agent.statusRaw ?? '').toLowerCase() === 'unreplied') return true
+  // deliveredNoReply means the turn ended without a visible reply or an
+  // explicit no_reply; an explicit no_reply is a deliberate silence, not
+  // something to retry.
   const turn = (agent.lastTurn?.status ?? '').toLowerCase().replace(/[_\-\s]/g, '')
-  return turn === 'deliverednoreply' || turn === 'noreply'
+  return turn === 'deliverednoreply'
 }
 
 function offlineReasonText(info: AgentOfflineInfo): string {
