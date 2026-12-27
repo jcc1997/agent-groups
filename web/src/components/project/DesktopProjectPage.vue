@@ -1220,11 +1220,10 @@ function selectKnowledgeFile(path: string): void {
   padding-left: 0;
   transition: padding-left 0.22s var(--ease);
 }
-/* 187: a 1px hair divider separates the open tree from the document. */
+/* 207: no right-side divider; spacing separates the tree from the document. */
 .knowledge-browser.tree-open .knowledge-browser-index {
   opacity: 1;
   pointer-events: auto;
-  border-right: 1px solid var(--hair);
 }
 /* Collapsed tree: the 40px restore icon sits at the content top-left. */
 .knowledge-browser.tree-closed .knowledge-browser-main {
@@ -1301,7 +1300,6 @@ function selectKnowledgeFile(path: string): void {
     grid-column: 1;
     grid-row: 1;
     max-height: 0;
-    border-right: 0;
     opacity: 0;
     transition:
       max-height 0.22s var(--ease),
@@ -1311,7 +1309,6 @@ function selectKnowledgeFile(path: string): void {
     max-height: 420px;
     margin-bottom: var(--space-3);
     padding-bottom: var(--space-3);
-    border-bottom: 1px solid var(--hair);
     opacity: 1;
   }
   .knowledge-browser-main,

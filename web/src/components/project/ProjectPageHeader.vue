@@ -67,19 +67,21 @@ const props = defineProps<{
 </template>
 
 <style scoped>
-/* 193: top-aligned header so back/title/actions stay put across routes with
-   and without a description line. */
+/* 208: far-right actions (settings gear) centre vertically against the whole
+   header; back and title copy stay top-aligned inside the main column, whose
+   fixed min-height reserves the optional description line so heights stay
+   stable across routes (193). */
 .project-page-head {
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-4);
   margin-bottom: var(--space-5-5);
 }
 .project-page-head-main {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-2);
+  gap: var(--space-4);
   min-width: 0;
-  min-height: 44px;
+  min-height: 66px;
   flex: 1 1 auto;
 }
 .project-page-head-back {
@@ -87,18 +89,21 @@ const props = defineProps<{
   align-items: flex-start;
   flex: 0 0 auto;
 }
-/* 185/186: circular 40px ghost control wrapping the arrow and its caption. */
+/* 208: vertical ghost back column — large arrow on top, destination caption
+   centred below it; one button wraps both so the whole block goes back (186). */
 .project-back-button {
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: center;
+  gap: 1px;
   width: auto;
-  min-width: 40px;
-  height: 40px;
-  min-height: 40px;
-  padding: 0 var(--space-2-5) 0 0;
+  min-width: 44px;
+  height: 48px;
+  min-height: 48px;
+  padding: 2px 6px 4px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 10px;
   background: transparent;
   color: var(--ink-2);
   font: inherit;
@@ -120,15 +125,13 @@ const props = defineProps<{
   flex: 0 0 auto;
   width: 20px;
   height: 20px;
-  margin: 0 10px;
+  margin: 0;
   color: var(--copper-ink);
 }
-/* Caption stays bottom-aligned against the 40px back control (172/193). */
 .project-back-caption {
-  align-self: flex-end;
-  padding-bottom: 4px;
   font-size: 11px;
-  line-height: 1.4;
+  line-height: 1.3;
+  text-align: center;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -151,7 +154,7 @@ const props = defineProps<{
   white-space: nowrap;
 }
 .project-desc {
-  margin: var(--space-1) 0 0;
+  margin: 0;
   font-size: 12px;
   line-height: 1.6;
   color: var(--ink-2);
@@ -160,7 +163,7 @@ const props = defineProps<{
 }
 .project-locator-actions {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-2);
   flex: 0 0 auto;
   margin-left: auto;

@@ -819,18 +819,19 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
       'utf8',
     )
     const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
-    // 193: the whole header is top-aligned so title/back do not jump between pages
-    // with and without a description line.
-    expect(css).toMatch(/\.project-page-head\s*\{[^}]*align-items:\s*flex-start/s)
+    // 208: the far-right actions (gear) centre vertically against the whole
+    // header; back and title copy stay top-aligned inside the main column.
+    expect(css).toMatch(/\.project-page-head\s*\{[^}]*align-items:\s*center/s)
     expect(css).toMatch(/\.project-page-head-main\s*\{[^}]*align-items:\s*flex-start/s)
-    expect(css).toMatch(/\.project-locator-actions\s*\{[^}]*align-items:\s*flex-start/s)
+    expect(css).toMatch(/\.project-locator-actions\s*\{[^}]*align-items:\s*center/s)
     expect(css).not.toMatch(/align-items:\s*flex-end/)
-    // 185: circular 40px ghost back control: no border/background until hover.
+    // 208: rounded ghost back column: arrow on top, caption below; no border/background until hover.
     const backRule = css.match(/\.project-back-button\s*\{([^}]*)\}/)
     expect(backRule, '.project-back-button rule').toBeTruthy()
-    expect(backRule![1]).toMatch(/min-height:\s*40px/)
-    expect(backRule![1]).toMatch(/height:\s*40px/)
-    expect(backRule![1]).toMatch(/border-radius:\s*999px/)
+    expect(backRule![1]).toMatch(/flex-direction:\s*column/)
+    expect(backRule![1]).toMatch(/align-items:\s*center/)
+    expect(Number(backRule![1]!.match(/min-height:\s*([\d.]+)px/)?.[1] ?? 0)).toBeGreaterThanOrEqual(40)
+    expect(backRule![1]).toMatch(/border-radius:\s*10px/)
     expect(backRule![1]).toMatch(/border:\s*1px solid transparent/)
     expect(backRule![1]).toMatch(/background:\s*transparent/)
     expect(css).toMatch(/\.project-back-button:hover\s*\{[^}]*background:/s)
@@ -838,8 +839,9 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     const captionRule = css.match(/\.project-back-caption\s*\{([^}]*)\}/)
     expect(captionRule, '.project-back-caption rule').toBeTruthy()
     expect(Number(captionRule![1]!.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 0)).toBeLessThanOrEqual(12)
-    // 193: the caption stays bottom-aligned to the 40px back button.
-    expect(captionRule![1]).toMatch(/align-self:\s*flex-end/)
+    // 208: the caption is centred under the arrow inside the vertical back column.
+    expect(captionRule![1]).toMatch(/text-align:\s*center/)
+    expect(captionRule![1]).not.toMatch(/align-self:\s*flex-end/)
     // 185: the project settings gear shares the same 40px circular ghost look.
     const menuRule = fs.readFileSync(
       path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'),
@@ -910,26 +912,95 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
       const backEl = header.get('[data-testid="project-back"], [data-testid="project-back-to-list"]').element
       const titleEl = header.get('.project-page-title').element
       const copyEl = header.get('.project-page-head-copy').element
-      // Top-aligned flex rows: back, title copy and actions all start at the top
-      // edge of the header, so adding/removing a description line cannot shift them.
+      // 208: back and title copy start at the top edge of the main column, so
+      // adding/removing a description line cannot shift them; the actions stay
+      // a direct header child so they can centre against the whole header.
       expect(mainEl.contains(backEl)).toBe(true)
       expect(mainEl.contains(titleEl)).toBe(true)
       expect(copyEl.contains(titleEl)).toBe(true)
       expect(actionsEl.parentElement).toBe(header.element)
+      const iconEl = header.get('svg[data-icon="arrow-left"]').element
+      const captionEl = header.get('[data-testid="project-back-caption"]').element
+      const backControl = header.get('[data-testid="project-back"], [data-testid="project-back-to-list"]').element
+      expect(backControl.contains(iconEl)).toBe(true)
+      expect(backControl.contains(captionEl)).toBe(true)
+      expect(iconEl.compareDocumentPosition(captionEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     }
     overview.wrapper.unmount()
     detail.wrapper.unmount()
 
-    // Fixed min-height on the header row reserves the description line so the
+    // Fixed min-height on the main column reserves the description line so the
     // content below also keeps its place across routes.
     const headerSource = fs.readFileSync(
       path.join(process.cwd(), 'src/components/project/ProjectPageHeader.vue'),
       'utf8',
     )
     const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
-    expect(css).toMatch(/\.project-page-head\s*\{[^}]*align-items:\s*flex-start/s)
+    expect(css).toMatch(/\.project-page-head\s*\{[^}]*align-items:\s*center/s)
     expect(css).toMatch(/\.project-page-head-main\s*\{[^}]*align-items:\s*flex-start/s)
     expect(css).toMatch(/\.project-page-head-main\s*\{[^}]*min-height:/s)
+    expect(css).toMatch(/\.project-locator-actions\s*\{[^}]*align-items:\s*center/s)
+  })
+
+  it('208 puts the caption under the back arrow, title/description in the right column and centres the settings gear', async () => {
+    const hub = createProjectHub({
+      projects: [
+        project({ id: 'proj-1', name: '记账本', description: '断网也能记账、联网后自动同步的记账本' }),
+      ],
+      issues: {
+        'proj-1': [issue('iss-1', 'open', '同步不重复', { projectId: 'proj-1', number: 2 })],
+      },
+    })
+    const overview = await mountProjectPage('/projects/proj-1/issues', hub)
+    const header = overview.wrapper.get('[data-testid="project-locator-head"]')
+    const main = header.get('.project-page-head-main')
+    const backCol = header.get('.project-page-head-back')
+    const back = backCol.get('[data-testid="project-back-to-list"]')
+    const icon = back.get('svg[data-icon="arrow-left"]')
+    const caption = back.get('[data-testid="project-back-caption"]')
+    const copy = header.get('.project-page-head-copy')
+    const title = copy.get('[data-testid="project-title"]')
+    const desc = copy.get('[data-testid="project-description"]')
+    // Left column: arrow first, destination caption below it, both inside the
+    // one clickable back button.
+    expect(back.element.tagName).toBe('BUTTON')
+    expect(back.element.contains(icon.element)).toBe(true)
+    expect(back.element.contains(caption.element)).toBe(true)
+    expect(icon.element.compareDocumentPosition(caption.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Second column: title + optional description, left-aligned with each other.
+    expect(main.element.children[0]).toBe(backCol.element)
+    expect(main.element.children[1]).toBe(copy.element)
+    expect(copy.element.contains(title.element)).toBe(true)
+    expect(copy.element.contains(desc.element)).toBe(true)
+    expect(title.element.compareDocumentPosition(desc.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Far right: settings actions stay a direct child of the header so they can
+    // centre vertically against the whole header.
+    const actions = header.get('[data-testid="project-locator-actions"]')
+    expect(actions.element.parentElement).toBe(header.element)
+    expect(actions.get('[data-testid="project-menu"]').exists()).toBe(true)
+    expect(actions.get('svg[data-icon="settings"]').exists()).toBe(true)
+    overview.wrapper.unmount()
+
+    // `/projects` has no back column; the title still renders in the main column.
+    const root = await mountProjectPage('/projects', hub)
+    const rootHeader = root.wrapper.get('[data-testid="project-locator-head"]')
+    expect(rootHeader.find('.project-page-head-back').exists()).toBe(false)
+    expect(rootHeader.find('[data-testid="project-back-caption"]').exists()).toBe(false)
+    expect(rootHeader.get('.project-page-head-copy [data-testid="projects-title"]').exists()).toBe(true)
+    root.wrapper.unmount()
+
+    const headerSource = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/ProjectPageHeader.vue'),
+      'utf8',
+    )
+    const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
+    const headRule = css.match(/\.project-page-head\s*\{([^}]*)\}/)
+    expect(headRule?.[1]).toMatch(/align-items:\s*center/)
+    const mainRule = css.match(/\.project-page-head-main\s*\{([^}]*)\}/)
+    expect(mainRule?.[1]).toMatch(/align-items:\s*flex-start/)
+    expect(Number(mainRule?.[1]!.match(/min-height:\s*([\d.]+)px/)?.[1] ?? 0)).toBeGreaterThanOrEqual(60)
+    const actionsRule = css.match(/\.project-locator-actions\s*\{([^}]*)\}/)
+    expect(actionsRule?.[1]).toMatch(/align-items:\s*center/)
   })
 
   it('184 adds a project UI skill banning left-border selected states and removes the remaining left bars', () => {
