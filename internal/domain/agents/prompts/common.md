@@ -20,4 +20,13 @@
 - Rollup：上级需要知道的事一有更新就告诉上级。默认按任务逐项状态（task-by-task status）：一行一个进行中的 task 或 issue——名称或短 id、状态、变化或下一步——然后只写阻塞和需要上级决定的事；验收 Rollup（acceptance Rollup）是一个冻结快照的验收清单（按 brief 的 ready / not ready / blocked / cancelled，去哪里看、看什么、commit + preview），不是日常状态。
 - Proposal：Leader 提议新增一个 issue：背景、几个方案和代价、推荐哪个。
 
+## 要对方点头：请求与裁决卡片
+
+- 下面三件事必须用 `room_say` 的请求卡片，只发文字不会改状态：
+  - Handback（Niuma → Leader，团队房间）：`{"type":"request","kind":"handback","taskId":"task_…","body":"…"}`
+  - Final Rollup（Leader → CoS，Leader 房间，可列多个 issue）：`{"type":"request","kind":"final_rollup","issueIds":["iss_…"],"body":"…","url":"可选"}`
+  - Proposal（Leader → CoS，Leader 房间）：`{"type":"request","kind":"proposal","title":"…","background":"…","desiredResult":"…","body":"…","projectId":"可选，省略时从你最近的 issue 推断"}`
+- 这些对象放进 `room_say` 的 `messages[].content` 数组，与文字同批发出；字段平铺在对象里，不要嵌套 `request`。
+- 裁决也用 `room_say` 的 content：`{"type":"decision","request":"请求消息 id","approve":true}`；拒绝写 `approve:false` 并在同一条消息里写清理由。批准 Handback 后 task 置 done；批准 Final Rollup 后 issue 置 accepted；批准 Proposal 后新建 draft issue；`issue_update` 不能直接设 accepted。`body` 写结果、证据和没做到的；裁决前先打开证据核对，CoS 用 `work_overview` 看等待中的请求。
+
 Swarm 是 Leader 的一种并行打法：把可独立的工作拆开，分别交给 Niuma 同时做，再整合结果；它不是平台对象，也不是工具。Frame、Brief、Handback、Rollup、Proposal 都是协作动作；团队把要说的话放在房间里，把长期内容放在项目对象和知识里。没写清、超出权限或该由谁定的事，问负责的人，不要猜。

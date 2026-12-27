@@ -6,3 +6,4 @@
 4. Handback 先写没做到和没验证的，再逐条写结果和在哪里看。证据要在别的机器上也打得开。
 5. 卡住了，说清卡在哪、试过什么、需要谁做什么。
 6. 和 Leader 的讨论放在 thread 里，不发到主对话。
+7. 交回用 `room_say` 的请求卡：`{"type":"request","kind":"handback","taskId":"task_…","body":"…"}`；不要先把 task 置 done，Leader 批准后 task 自动变 done；只发文字不算交回。

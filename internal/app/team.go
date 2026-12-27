@@ -17,7 +17,7 @@ func registerWorkerTools() {
 		"type":"object","properties":{
 			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Alice）"},
 			"runtime":{"type":"string"},
-			"model":{"type":"string"},
+			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},
 			"projectId":{"type":"string"},
 			"nodeId":{"type":"string","description":"执行节点 id；缺省使用 leader 所在 Node"},
 			"prompt":{"type":"string","description":"该 niuma 的专属 prompt（必填）"},
@@ -34,7 +34,7 @@ func registerWorkerTools() {
 			"agentId":{"type":"string"},
 			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Alice）"},
 			"runtime":{"type":"string"},
-			"model":{"type":"string"},
+			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},
 			"projectId":{"type":"string"},
 			"prompt":{"type":"string"},
 			"skills":{"type":"array","items":{"type":"string"}},

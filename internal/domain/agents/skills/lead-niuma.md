@@ -8,4 +8,5 @@
 - 互不影响的同时派。同一处同一时间只有一位在改。
 - 派出去就让 Niuma 自己做，不反复催，也不替它做。
 - Handback 自己打开看。重要的在 thread 里 @ 另一位没参与的 Niuma 复核，最好换一家的模型。做的人不能给自己通过。
+- Handback 由 Niuma 用 `{"type":"request","kind":"handback","taskId":"…","body":"…"}` 请求卡交来；同意就发 decision 卡批准（`{"type":"decision","request":"请求消息 id","approve":true}`），task 才会置 done。
 - 不通过就写清哪一条、差在哪。
