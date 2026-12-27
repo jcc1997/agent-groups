@@ -35,8 +35,9 @@ func registerAgentAdminTools() {
 			"role":{"type":"string","enum":["leader","niuma"],"description":"leader（默认）或 niuma"},
 			"name":{"type":"string","description":"显示名（可选；缺省按生成的 slug 展示）"},
 			"slug":{"type":"string","description":"可选：指定 agent id（仅 leader；^[a-z0-9]+(-[a-z0-9]+)*$）"},
-			"runtime":{"type":"string","description":"dsh|codex|claude|pi|fake（leader 必填；niuma 缺省继承 leader）"},
-			"model":{"type":"string"},"provider":{"type":"string"},
+			"runtime":{"type":"string","description":"dsh|codex|claude|pi|opencode|fake（leader 必填；niuma 缺省继承 leader）"},
+			"model":{"type":"string","description":"provider/model 完整串；照 node_list 返回的 models 原样填（如 opencode-go/deepseek-v4.1-flash）"},
+			"provider":{"type":"string","description":"provider（可选；model 已含 provider/ 前缀时以 model 为准）"},
 			"leaderId":{"type":"string","description":"role=niuma 时必填：所属 leader 的 agentId"},
 			"prompt":{"type":"string","description":"角色 system prompt / niuma 专属 prompt"},
 			"skills":{"type":"array","items":{"type":"string"},"description":"技能仓库 id 列表"},
@@ -55,7 +56,7 @@ func registerAgentAdminTools() {
 	registerTool("agent_update", "修改 agent 配置（name/runtime/model/provider/prompt/skills/roleTemplate/language/permissions/nodeId 等 merge patch；不能改 role）。仅 cos 可调用。", `{
 		"type":"object","properties":{
 			"agentId":{"type":"string","description":"要修改的 agentId"},
-			"name":{"type":"string"},"runtime":{"type":"string"},"model":{"type":"string"},"provider":{"type":"string"},
+			"name":{"type":"string"},"runtime":{"type":"string"},"model":{"type":"string","description":"provider/model 完整串；照 node_list 返回的 models 原样填"},"provider":{"type":"string","description":"provider（可选；model 已含 provider/ 前缀时以 model 为准）"},
 			"prompt":{"type":"string"},"skills":{"type":"array","items":{"type":"string"}},
 			"roleTemplate":{"type":"string"},"language":{"type":"string"},
 			"permissions":{"type":"object"},"nodeId":{"type":"string"},

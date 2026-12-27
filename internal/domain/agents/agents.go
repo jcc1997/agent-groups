@@ -24,10 +24,10 @@ func ValidateCreate(in shared.CreateAgentInput) *shared.Error {
 		return shared.BadArg("name is too long")
 	}
 	if in.Runtime == "" {
-		return shared.BadArg("runtime is required (dsh|codex|claude|pi)")
+		return shared.BadArg("runtime is required (dsh|codex|claude|pi|opencode)")
 	}
 	if !shared.IsRuntime(in.Runtime) {
-		return shared.BadArg("unsupported runtime " + in.Runtime + " (want dsh|codex|claude|pi; fake for dev/E2E)")
+		return shared.BadArg("unsupported runtime " + in.Runtime + " (want dsh|codex|claude|pi|opencode; fake for dev/E2E)")
 	}
 	if in.Config != nil && len(in.Config) > 0 && !json.Valid(in.Config) {
 		return shared.BadArg("config must be a JSON object")

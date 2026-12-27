@@ -349,13 +349,13 @@ func TestPromptV10BuiltinSkills(t *testing.T) {
 	wantPhrases := map[string][]string{
 		"chat-requirements": {"能查到的先自己查，不问 Boss", "白板写当前结论", "page_router", "unsaved", "no_window"},
 		"kickoff-project":   {"分 Track", "写 Playbook", "建首批 issue", "复述一遍", "等「开工」", "node_list", "项目在某台机器的目录里，Leader 就建在那台机器上"},
-		"talk-to-leaders":   {"先办哪一件", "六种来回", "要教什么", "`interrupt` 只在「停下」和「方向变了」时用", "Leader 没回", "先看它是在忙、离线还是出错", "不越过它去指挥 Niuma"},
-		"review-frame":      {"四个问题都答得上才放行", "做到了这些，Boss 要的结果就有了吗", "每条完成标准", "还要猜改哪里", "动到同一处", "亲自打开证据、跑检查", "请 Boss 验收时", "来回三次", "马上派下一个"},
+		"talk-to-leaders":   {"先办哪一件", "六种来回", "要教什么", "`interrupt` 只在「停下」和「方向变了」时用", "Leader 没回", "先看它是在忙、离线还是出错", "不越过它去指挥 Niuma", "type\":\"decision", "approve:false", "work_overview"},
+		"review-frame":      {"四个问题都答得上才放行", "做到了这些，Boss 要的结果就有了吗", "每条完成标准", "还要猜改哪里", "动到同一处", "亲自打开证据、跑检查", "请 Boss 验收时", "来回三次", "马上派下一个", "type\":\"decision", "accepted"},
 		"show-boss-page":    {"只在 Boss 正和你聊、聊的就是这件事时翻", "说一句「我打开了」", "定位到那一节、那一项", "URL 用 `page_router` 等工具返回的，不自己拼", "unsaved", "no_window"},
 		"write-frame":       {"先看真实的代码或资料", "先写怎样算完成", "能写成测试的先写成测试", "从完成标准倒推", "去问 CoS", "写明假设", "先做一个小的调查"},
-		"advance-issue":     {"先看已经有什么", "答应过的先兑现", "坏了会影响别人的", "答应了没做完的", "对目标帮助最大的", "Final Rollup", "没做到、没验证的写在最前面", "Proposal", "先查有没有重复的"},
-		"lead-niuma":        {"派 task 在主对话 @ 那位 Niuma", "一个 task 一个 thread", "主对话里不 @ 人", "一个 task 一份 Brief", "要什么结果、只改哪里、不能动什么、要过哪些检查、交回什么", "互不影响的同时派", "同一处同一时间只有一位在改", "不反复催", "做的人不能给自己通过", "不通过就写清哪一条、差在哪"},
-		"do-task":           {"读 Brief 和 Playbook", "只动 Brief 里写的地方", "看到别的问题，告诉 Leader", "交回之前", "先写没做到和没验证的", "别的机器上也打得开", "卡住了", "thread 里，不发到主对话"},
+		"advance-issue":     {"先看已经有什么", "答应过的先兑现", "坏了会影响别人的", "答应了没做完的", "对目标帮助最大的", "Final Rollup", "没做到、没验证的写在最前面", "Proposal", "先查有没有重复的", "kind\":\"final_rollup", "issueIds"},
+		"lead-niuma":        {"派 task 在主对话 @ 那位 Niuma", "一个 task 一个 thread", "主对话里不 @ 人", "一个 task 一份 Brief", "要什么结果、只改哪里、不能动什么、要过哪些检查、交回什么", "互不影响的同时派", "同一处同一时间只有一位在改", "不反复催", "做的人不能给自己通过", "不通过就写清哪一条、差在哪", "kind\":\"handback", "type\":\"decision"},
+		"do-task":           {"读 Brief 和 Playbook", "只动 Brief 里写的地方", "看到别的问题，告诉 Leader", "交回之前", "先写没做到和没验证的", "别的机器上也打得开", "卡住了", "thread 里，不发到主对话", "kind\":\"handback", "taskId"},
 	}
 	for _, id := range want {
 		title, content := SkillContent(id)
@@ -482,6 +482,9 @@ func TestPromptV10CommonAndRolePrompts(t *testing.T) {
 		"Handback：Niuma 对照 Brief 交回成果，是给 Leader 的交付回复",
 		"默认按任务逐项状态（task-by-task status）",
 		"验收 Rollup（acceptance Rollup）是一个冻结快照的验收清单",
+		"要对方点头：请求与裁决卡片",
+		"\"kind\":\"handback\"", "\"kind\":\"final_rollup\"", "\"kind\":\"proposal\"", "issueIds", "\"type\":\"decision\"", "approve:false",
+		"issue_update` 不能直接设 accepted",
 		"Swarm 是 Leader 的一种并行打法",
 		"不是平台对象，也不是工具",
 	} {

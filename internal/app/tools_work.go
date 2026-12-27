@@ -65,7 +65,7 @@ func registerWorkTools() {
 		},"additionalProperties":false}`, toolIssueList)
 	registerTool("issue_read", "读取 issue 详情（含任务、项目摘要、完整 Playbook 与 Tracks）。任意角色可读。", `{
 		"type":"object","properties":{"issueId":{"type":"string"}},"required":["issueId"],"additionalProperties":false}`, toolIssueRead)
-	registerTool("issue_update", "更新 issue。CoS 可改全部字段（含 owner、状态、归档）；Leader 只能改自己负责 issue 的 frame 且不能带其它字段；Niuma 不可改。状态只能是 draft/open/cancelled（不能直接设完成，归档仅完成/取消可设 archived=true）。", `{
+	registerTool("issue_update", "更新 issue。CoS 可改全部字段（含 owner、状态、归档）；Leader 只能改自己负责 issue 的 frame 且不能带其它字段；Niuma 不可改。状态只能是 draft/open/cancelled（不能直接设 accepted；完成走 Leader 的 final_rollup 请求卡 + CoS/Boss 的 decision 批准，归档仅完成/取消可设 archived=true）。", `{
 		"type":"object","properties":{
 			"issueId":{"type":"string"},
 			"title":{"type":"string"},
