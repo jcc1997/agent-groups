@@ -62,11 +62,13 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   const templateSelect = page.getByTestId('leader-template-select');
   await expect(templateSelect).toHaveValue('leader-design-veteran', { timeout: 15_000 });
   await expect(page.getByTestId('dialog-prompt-input')).toHaveValue(defaultTpl.body);
-  await expect(page.getByTestId('dialog-skill-write-frame')).toBeChecked({ timeout: 15_000 });
-  await expect(page.getByTestId('dialog-skill-advance-issue')).toBeChecked();
-  await expect(page.getByTestId('dialog-skill-lead-niuma')).toBeChecked();
-  await expect(page.getByTestId('dialog-skill-chat-requirements')).not.toBeChecked();
-  await expect(page.getByTestId('dialog-skill-do-task')).not.toBeChecked();
+  const dialogSkillBox = (id) =>
+    page.getByTestId(`dialog-skill-${id}`).locator('input[type="checkbox"]');
+  await expect(dialogSkillBox('write-frame')).toBeChecked({ timeout: 15_000 });
+  await expect(dialogSkillBox('advance-issue')).toBeChecked();
+  await expect(dialogSkillBox('lead-niuma')).toBeChecked();
+  await expect(dialogSkillBox('chat-requirements')).not.toBeChecked();
+  await expect(dialogSkillBox('do-task')).not.toBeChecked();
   for (const retired of ['managing-up', 'platform-model', 'project-playbook', 'task-execution', 'task-framing', 'team-delivery', 'review-practice']) {
     await expect(page.getByTestId(`dialog-skill-${retired}`)).toHaveCount(0);
   }
