@@ -807,20 +807,24 @@ function roleOfMessage(message: LeaderMessage): string {
                 :aria-label="`状态：${leaderPresenceText}`"
                 role="img"
               ><Icon :name="leaderPresenceIcon" :size="15" /></span>
-              <span v-if="!roomIsTeam" class="room-head-sep" aria-hidden="true">·</span>
-              <span
-                class="room-head-node"
-                data-testid="room-head-node"
-                :title="leader.nodeTitle"
-              >{{ leader.nodeLabel }}</span>
-              <span class="room-head-sep" aria-hidden="true">·</span>
-              <span class="room-head-runtime" data-testid="room-head-runtime">{{ leader.runtime }}</span>
-              <span class="room-head-sep" aria-hidden="true">·</span>
-              <span
-                class="room-head-model"
-                data-testid="room-head-model"
-                :title="leader.model ? `模型：${leader.model}` : '未指定模型，使用 runtime 默认'"
-              >{{ leaderHeaderModel }}</span>
+              <!-- Office rooms are teams, not agents: name only, no node /
+                   runtime / model metadata (177). -->
+              <template v-if="!roomIsTeam">
+                <span class="room-head-sep" aria-hidden="true">·</span>
+                <span
+                  class="room-head-node"
+                  data-testid="room-head-node"
+                  :title="leader.nodeTitle"
+                >{{ leader.nodeLabel }}</span>
+                <span class="room-head-sep" aria-hidden="true">·</span>
+                <span class="room-head-runtime" data-testid="room-head-runtime">{{ leader.runtime }}</span>
+                <span class="room-head-sep" aria-hidden="true">·</span>
+                <span
+                  class="room-head-model"
+                  data-testid="room-head-model"
+                  :title="leader.model ? `模型：${leader.model}` : '未指定模型，使用 runtime 默认'"
+                >{{ leaderHeaderModel }}</span>
+              </template>
             </div>
             <IconButton
               v-if="showRoomInfo"
@@ -1080,9 +1084,14 @@ function roleOfMessage(message: LeaderMessage): string {
 }
 .leader-room-missing { display: flex; align-items: center; justify-content: center; min-height: 320px; }
 .room-head-avatar { flex: 0 0 auto; }
-/* Shared Leader / Office room header: one compact row (name, status icon,
-   node, runtime, model) instead of a separate text status line. */
-.room-head { padding-bottom: var(--space-3); }
+/* Shared Leader / Office room header: one compact row (Leader: name, status
+   icon, node, runtime, model; Office: avatar + name only). The row keeps the
+   same card inset as the message area (176): 14px/20px on desktop, 12px/16px
+   on mobile, so the header row aligns with .room-body on every side. */
+.room-head { padding: var(--space-3) var(--space-4); }
+@media (min-width: 721px) {
+  .room-head { padding: var(--space-3-5) var(--space-5); }
+}
 .room-head-row {
   display: flex;
   align-items: center;

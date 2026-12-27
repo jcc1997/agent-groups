@@ -307,7 +307,7 @@ describe('room list view model', () => {
     expect(rows[0]!.dotState).toBe('none')
   })
 
-  it('builds the second line: Leader node - runtime - model, Office subagent count', () => {
+  it('builds the second line: Leader node - runtime - model, Office Niuma count (178)', () => {
     const agents = [
       leaderAgent('leader-1', '小周', { directRoomId: 'room-leader-1', nodeId: 'node-1', model: 'model-x' }),
       leaderAgent('leader-2', '老王', { directRoomId: 'room-leader-2' }),
@@ -333,9 +333,9 @@ describe('room list view model', () => {
     expect(byId('room-leader-1').metaLine).toBe('NodeA - dsh - model-x')
     expect(byId('room-leader-1').subagentCount).toBe(0)
     expect(byId('room-leader-2').metaLine).toBe('未分配 - dsh - runtime 默认')
-    expect(byId('room-office-1').metaLine).toBe('subagent 2')
+    expect(byId('room-office-1').metaLine).toBe('Niuma 2')
     expect(byId('room-office-1').subagentCount).toBe(2)
-    expect(byId('room-office-2').metaLine).toBe('subagent 0')
+    expect(byId('room-office-2').metaLine).toBe('Niuma 0')
     expect(byId('room-office-2').subagentCount).toBe(0)
   })
 
@@ -381,15 +381,15 @@ describe('room list in DesktopLeaderPage', () => {
     expect(leaderLatest.get('[data-testid="room-row-time"]').text()).toMatch(/^\d{2}:\d{2}$/)
     expect(leaderLatest.get('[data-testid="room-row-latest-text"]').text()).toBe('Frame 写好了')
     expect(byId('room-leader-1').find('.room-row-top [data-testid="room-row-time"]').exists()).toBe(false)
-    // 166: Office rows are three lines: 小周 的 Office / subagent N / 12:12 author：preview.
+    // 166/178: Office rows are three lines: 小周 的 Office / Niuma N / 12:12 author：preview.
     expect(byId('room-office-1').get('.room-row-top .leader-name').text()).toBe('小周 的 Office')
-    expect(byId('room-office-1').get('[data-testid="room-row-meta"]').text()).toBe('subagent 2')
+    expect(byId('room-office-1').get('[data-testid="room-row-meta"]').text()).toBe('Niuma 2')
     const officeLatest = byId('room-office-1').get('[data-testid="room-row-latest"]')
     expect(officeLatest.get('[data-testid="room-row-time"]').text()).toMatch(/^\d{2}:\d{2}$/)
     expect(officeLatest.get('[data-testid="room-row-latest-text"]').text()).toBe('阿牛：做完了')
     expect(byId('room-leader-2').get('[data-testid="room-row-meta"]').text()).toBe('未分配 - DSH - runtime 默认')
     expect(byId('room-leader-2').get('[data-testid="room-row-latest-text"]').text()).toBe('回复：Frame 写好了')
-    expect(byId('room-office-2').get('[data-testid="room-row-meta"]').text()).toBe('subagent 0')
+    expect(byId('room-office-2').get('[data-testid="room-row-meta"]').text()).toBe('Niuma 0')
     expect(byId('room-office-2').find('[data-testid="room-row-latest"]').exists()).toBe(false)
     // Line order inside the row: name → meta → time + latest preview.
     const rowHtml = byId('room-leader-1').html()
@@ -503,16 +503,17 @@ describe('team room route and header', () => {
     expect(wrapper.find('[data-testid="unreplied-retry"]').exists()).toBe(false)
     expect(wrapper.find('.room-site').exists()).toBe(false)
     expect(wrapper.find('[data-testid="leader-config-open"]').exists()).toBe(false)
-    // Shared header: name + node + runtime + model on one row, no separate
-    // text status line. Office rooms are not agents with a status (107) and
-    // have no settings entry.
+    // Shared header: Office rooms are teams, not agents with a status, node,
+    // runtime or model (107/177) and have no settings entry.
     expect(wrapper.find('.room-meta').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="room-head-row"]').text()).toContain('小周 的 Office')
-    expect(wrapper.get('[data-testid="room-head-row"]').text()).toContain('DSH')
+    expect(wrapper.get('[data-testid="room-head-row"]').text()).toBe('小周 的 Office')
+    expect(wrapper.get('.room-head').text()).not.toContain('NodeA')
+    expect(wrapper.get('.room-head').text()).not.toContain('DSH')
+    expect(wrapper.get('.room-head').text()).not.toContain('model-x')
     expect(wrapper.find('[data-testid="room-status"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="room-head-node"]').text()).toBe('NodeA')
-    expect(wrapper.get('[data-testid="room-head-runtime"]').text().toLowerCase()).toBe('dsh')
-    expect(wrapper.get('[data-testid="room-head-model"]').text()).toBe('model-x')
+    expect(wrapper.find('[data-testid="room-head-node"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="room-head-runtime"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="room-head-model"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="room-info"]').exists()).toBe(false)
 
     // @ candidates include this team room's members (Leader + niumas).
@@ -738,6 +739,73 @@ describe('room list search and shared header', () => {
     expect(info.attributes('title')).toBe('设置')
     expect(info.attributes('aria-label')).toBe('设置')
     expect(info.find('svg circle').exists()).toBe(true)
+  })
+
+  it('aligns the room header row with the room body padding and centers the settings gear (176)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const pageSource = readFileSync(resolve(process.cwd(), 'src/components/leader/DesktopLeaderPage.vue'), 'utf8')
+    const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
+    // Header inset mirrors the message area: 14px top/bottom, 20px sides on
+    // desktop (the same values as .room-body), 12px/16px on mobile.
+    expect(pageSource).toMatch(/\.room-head \{ padding: var\(--space-3-5\) var\(--space-5\); \}/)
+    expect(pageSource).toMatch(/\.room-head \{ padding: var\(--space-3\) var\(--space-4\); \}/)
+    expect(appCss).toMatch(/\.room-body \{ padding: var\(--space-3-5\) var\(--space-5\) var\(--space-5\); \}/)
+    // The gear is positioned inside the measured header column (not the card
+    // edge) and vertically centered on the 24px header row.
+    expect(appCss).toMatch(/\.room-head-inner \{ position: relative; \}/)
+    expect(appCss).toMatch(/\.room-config-entry \{ position: absolute; right: 0; top: 50%; transform: translateY\(-50%\); \}/)
+    expect(appCss).not.toMatch(/\.room-config-entry \{[^}]*top:\s*15px/)
+
+    const { wrapper } = mountPage({ name: 'leader', leaderId: 'room-leader-1', room: 'direct' })
+    await waitFor(() => wrapper.find('[data-testid="room-head-row"]').exists())
+    const inner = wrapper.get('.room-head-inner')
+    expect(inner.classes()).toContain('room-head-inner--with-entry')
+    expect(inner.get('[data-testid="room-head-row"]').exists()).toBe(true)
+    expect(inner.get('.room-config-entry[data-testid="room-info"]').exists()).toBe(true)
+  })
+
+  it('shows the nav-style left highlight bar on the active room row in list and rail (194)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
+    // Same copper rounded bar as .nav-item.active::before.
+    expect(appCss).toMatch(/\.nav-item\.active::before \{[^}]*width:\s*2px;[^}]*border-radius:\s*2px;[^}]*background:\s*var\(--copper\)/)
+    expect(appCss).toMatch(
+      /\.leader-row\.active::before \{[^}]*content:\s*"";[^}]*position:\s*absolute;[^}]*width:\s*2px;[^}]*border-radius:\s*2px;[^}]*background:\s*var\(--copper\)/,
+    )
+    expect(appCss).toMatch(/\.leader-row\.active::before \{\s*left:\s*calc\(var\(--space-2-5\) \* -1\);\s*\}/)
+    // The list column must not clip the bar outside the row: the scroll
+    // container starts 12px left of the rows and rows keep their padding, so
+    // the bar sits in the gutter and never overlaps the avatar.
+    expect(appCss).toMatch(
+      /\.leader-index \{\s*display:\s*flex;\s*flex-direction:\s*column;\s*min-height:\s*0;\s*overflow:\s*visible;\s*\}/,
+    )
+    expect(appCss).toMatch(
+      /\.leader-index > \.leader-index-inner \{[^}]*margin-left: calc\(var\(--space-3\) \* -1\);[^}]*padding-left: var\(--space-3\);/,
+    )
+
+    const baseProps = {
+      rooms: ROOMS,
+      agents: AGENTS,
+      leaders: buildLeaderViews(AGENTS, []),
+      onSelectRoom: vi.fn(),
+      onClickIndex: vi.fn(),
+      onFocusList: vi.fn(),
+      onPointerDown: vi.fn(),
+    }
+    for (const activeRoomId of ['room-leader-1', 'room-office-1']) {
+      for (const collapsed of [false, true]) {
+        const wrapper = mount(DesktopLeaderIndex, { props: { ...baseProps, activeRoomId, collapsed } })
+        const active = wrapper.findAll('[data-testid="leader-row"].active')
+        expect(active).toHaveLength(1)
+        expect(active[0]!.attributes('aria-current')).toBe('true')
+        expect(active[0]!.attributes('data-room-id')).toBe(activeRoomId)
+        expect(active[0]!.classes()).toEqual(expect.arrayContaining(['leader-row', 'room-row', 'active']))
+        expect(wrapper.findAll('[data-testid="leader-row"][aria-current="true"]')).toHaveLength(1)
+        wrapper.unmount()
+      }
+    }
   })
 
   it('collapsed rail rows keep the room name under the avatar', () => {

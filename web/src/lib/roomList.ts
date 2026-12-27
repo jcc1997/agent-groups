@@ -22,7 +22,7 @@ export interface RoomListRow {
   /** Latest message preview (Office rows carry `author：`; thread replies `回复：`). */
   latestText: string
   /**
-   * Second row line: Leader `node - runtime - model`, Office `subagent N`.
+   * Second row line: Leader `node - runtime - model`, Office `Niuma N` (178).
    */
   metaLine: string
   /** Office rooms: named subagent (niuma) members excluding the Leader. */
@@ -224,7 +224,7 @@ export function buildRoomListRows(
     const sortTimeMs = latest?.createdAt ? Date.parse(latest.createdAt) || 0 : 0
     const subagentCount = kind === 'office' ? subagentCountFor(room, leaderId) : 0
     const metaLine =
-      kind === 'office' ? `subagent ${subagentCount}` : formatLeaderMetaLine(leader, leaderAgent)
+      kind === 'office' ? `Niuma ${subagentCount}` : formatLeaderMetaLine(leader, leaderAgent)
     rows.push({
       roomId: room.id,
       roomKind: kind,

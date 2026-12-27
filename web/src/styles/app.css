@@ -441,12 +441,11 @@ html[data-theme="dark"] {
 }
 html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 
-/* Leader settings entry: replaces chat content in the right workspace */
-.room-head { position: relative; }
-.room-config-entry { position: absolute; right: 22px; top: 15px; }
-@media (max-width: 720px) {
-  .room-config-entry { right: 14px; top: 12px; }
-}
+/* Leader settings entry: replaces chat content in the right workspace.
+   Anchored to the measured header column and vertically centered on the
+   header row, aligned with the row's right edge (176). */
+.room-head-inner { position: relative; }
+.room-config-entry { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
 
 /* Room inner measure — matches the original room-inner width */
 .room-head { padding: var(--space-4-25) var(--space-7) 0; }
@@ -1278,7 +1277,6 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
     padding-left: 0;
     padding-right: 0;
   }
-  .room-head { padding-top: var(--space-5); }
 }
 
 @media (min-width: 721px) {
@@ -1889,11 +1887,16 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
     display: flex;
     flex-direction: column;
     min-height: 0;
-    overflow: hidden;
+    overflow: visible;
   }
+  /* 194: the scroll container starts 12px left of the rows so the active
+     row's negative-offset ::before highlight bar sits in the gutter inside
+     the scrollport instead of being clipped; row content keeps its x. */
   .leader-index > .leader-index-inner {
     flex: 1 1 auto;
     min-height: 0;
+    margin-left: calc(var(--space-3) * -1);
+    padding-left: var(--space-3);
     overflow-y: auto;
     overscroll-behavior: contain;
     align-content: start;
