@@ -219,16 +219,25 @@ test('P1 F9 two projects at once: same Leader, each issue/task read returns its 
       await expect(
         page.locator('[data-testid="project-back"], [data-testid="project-back-to-list"]'),
       ).toHaveCount(1);
-      // Feedback 172: large back arrow + caption + title sit on the left; no create button.
+      // Feedback 172/208: back arrow with the destination caption underneath
+      // (one clickable column) + title to its right; no create button.
       const listBack = page.getByTestId('project-back-to-list');
       await expect(listBack).toBeVisible();
-      await expect(page.getByTestId('project-back-caption')).toHaveText('项目列表');
+      const listCaption = page.getByTestId('project-back-caption');
+      await expect(listCaption).toHaveText('项目列表');
       const listBackBox = await listBack.boundingBox();
+      const listCaptionBox = await listCaption.boundingBox();
       const projectPageBox = await page.getByTestId('project-page').boundingBox();
-      expect(listBackBox?.height ?? 0).toBeGreaterThanOrEqual(36);
+      expect(listBackBox?.height ?? 0).toBeGreaterThanOrEqual(40);
       expect(listBackBox?.x ?? 0).toBeLessThan(
         (projectPageBox?.x ?? 0) + (projectPageBox?.width ?? 0) / 2,
       );
+      // 208: caption sits inside the back button below the arrow.
+      expect(listCaptionBox?.x ?? 0).toBeGreaterThanOrEqual(listBackBox?.x ?? 0);
+      expect((listCaptionBox?.x ?? 0) + (listCaptionBox?.width ?? 0)).toBeLessThanOrEqual(
+        (listBackBox?.x ?? 0) + (listBackBox?.width ?? 0) + 1,
+      );
+      expect(listCaptionBox?.y ?? 0).toBeGreaterThanOrEqual((listBackBox?.y ?? 0) + 10);
       await expect(page.getByTestId('projects-create')).toHaveCount(0);
       await expect(page.getByTestId('project-menu')).toBeVisible();
 

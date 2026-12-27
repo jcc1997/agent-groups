@@ -90,16 +90,37 @@ const visibleNodes = computed<KnowledgeTreeNode[]>(() => {
   return [root, ...flattenKnowledgeTree(tree.value, isOpen)]
 })
 
+const TREE_INDENT = 10
+const TREE_DEPTH_STEP = 18
+const TREE_ICON_SIZE = 15
+
 function displayDepth(node: KnowledgeTreeNode): number {
   return node.id === ROOT_ID ? 0 : node.depth + 1
 }
 
+function indentForDepth(depth: number): number {
+  return TREE_INDENT + depth * TREE_DEPTH_STEP
+}
+
+/** 199: guide x for a folder at `level` (display depth), at its icon centre. */
+function guideLeftForLevel(level: number): number {
+  return indentForDepth(level) + TREE_ICON_SIZE / 2
+}
+
+/** One guide per ancestor level so nested trees keep continuous aligned rails. */
+function ancestorLevels(node: KnowledgeTreeNode): number[] {
+  return Array.from({ length: displayDepth(node) }, (_, level) => level)
+}
+
 function nodeStyle(node: KnowledgeTreeNode): Record<string, string> {
-  const indent = 10 + displayDepth(node) * 18
-  return {
-    paddingLeft: `${indent}px`,
-    '--knowledge-guide-left': `${indent - 9}px`,
+  const depth = displayDepth(node)
+  const style: Record<string, string> = {
+    paddingLeft: `${indentForDepth(depth)}px`,
   }
+  if (depth > 0) {
+    style['--knowledge-guide-left'] = `${guideLeftForLevel(depth - 1)}px`
+  }
+  return style
 }
 
 function toggleFolder(node: KnowledgeTreeNode): void {
@@ -210,12 +231,21 @@ watch(
           :title="node.kind === 'file' ? node.path : node.id === ROOT_ID ? '根目录' : undefined"
           @click="selectNode(node)"
         >
+          <span
+            v-for="level in ancestorLevels(node)"
+            :key="level"
+            class="knowledge-guide"
+            :style="{ left: `${guideLeftForLevel(level)}px` }"
+            aria-hidden="true"
+          ></span>
           <template v-if="node.kind === 'folder'">
-            <Icon name="chevron-right" :size="12" class="knowledge-chevron" :class="{ open: isOpen(node) }" />
-            <Icon name="projects" :size="15" class="knowledge-icon" />
+            <Icon
+              :name="isOpen(node) ? 'folder-open' : 'folder'"
+              :size="15"
+              class="knowledge-icon knowledge-folder-icon"
+            />
           </template>
           <template v-else>
-            <span class="knowledge-chevron-placeholder"></span>
             <span v-if="fileKind(node.path) === 'board'" class="knowledge-board-glyph" aria-hidden="true">▦</span>
             <Icon v-else name="file" :size="15" class="knowledge-icon" />
           </template>
@@ -290,28 +320,17 @@ watch(
   color: var(--ink);
   font-weight: 500;
 }
-.knowledge-node.nested::before {
-  content: "";
+/* 199: guides start under the parent folder's icon centre and run through
+   every row so nested levels stay continuous; folder-open/folder icons carry
+   the open/collapsed state instead of a chevron. */
+.knowledge-guide {
   position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: var(--knowledge-guide-left, 0);
+  top: -1px;
+  bottom: -1px;
   width: 1px;
   border-radius: 1px;
   background: var(--hair-strong);
   pointer-events: none;
-}
-.knowledge-chevron {
-  flex: 0 0 auto;
-  color: var(--muted);
-  transition: transform 0.16s var(--ease);
-}
-.knowledge-chevron.open {
-  transform: rotate(90deg);
-}
-.knowledge-chevron-placeholder {
-  width: 12px;
-  flex: 0 0 auto;
 }
 .knowledge-icon {
   flex: 0 0 auto;

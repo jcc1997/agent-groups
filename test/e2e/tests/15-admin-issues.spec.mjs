@@ -87,31 +87,52 @@ test('T4-ADMIN issue cancel/reopen UI + config rollback + FTS incremental', asyn
   expect(listSection?.height ?? 0).toBeGreaterThanOrEqual(300);
   expectAlignedIssueList(await issueListColumns(page));
 
-  // Feedback 172: back arrow + bottom-aligned caption + title on the left;
-  // project pages never offer the create-project button, settings sits right.
+  // Feedback 172/208: back is a vertical column (arrow on top, destination
+  // caption centred below it, one clickable button); title sits in the next
+  // column top-aligned with the back button; the settings gear centres against
+  // the whole header. Project pages never offer the create-project button.
   const listBack = page.getByTestId('project-back-to-list');
   await expect(listBack).toBeVisible();
   await expect(listBack).toHaveAttribute('title', '返回项目列表');
   const listCaption = page.getByTestId('project-back-caption');
   await expect(listCaption).toHaveText('项目列表');
   const listBackBox = await listBack.boundingBox();
+  const listArrowBox = await listBack.locator('svg[data-icon="arrow-left"]').boundingBox();
   const listCaptionBox = await listCaption.boundingBox();
   const listTitleBox = await page.getByTestId('project-title').boundingBox();
   const listPageBox = await page.getByTestId('project-page').boundingBox();
-  expect(listBackBox?.height ?? 0).toBeGreaterThanOrEqual(36);
+  const listHeadBox = await page.getByTestId('project-locator-head').boundingBox();
+  const listMenuBox = await page.getByTestId('project-menu').boundingBox();
+  expect(listBackBox?.height ?? 0).toBeGreaterThanOrEqual(40);
   expect(listBackBox?.x ?? 0).toBeLessThan((listPageBox?.x ?? 0) + (listPageBox?.width ?? 0) / 2);
-  // 186: arrow + caption are one clickable button, so the caption sits inside it.
+  // 186/208: arrow + caption are one clickable button; caption is below the
+  // arrow, centred under it and inside the button.
   expect(listCaptionBox?.x ?? 0).toBeGreaterThanOrEqual(listBackBox?.x ?? 0);
   expect((listCaptionBox?.x ?? 0) + (listCaptionBox?.width ?? 0)).toBeLessThanOrEqual(
     (listBackBox?.x ?? 0) + (listBackBox?.width ?? 0) + 1,
   );
-  expect((listCaptionBox?.x ?? 0) + (listCaptionBox?.width ?? 0)).toBeLessThan(listTitleBox?.x ?? 0);
+  expect(listCaptionBox?.y ?? 0).toBeGreaterThanOrEqual(
+    (listArrowBox?.y ?? 0) + (listArrowBox?.height ?? 0) - 1,
+  );
+  expect((listCaptionBox?.y ?? 0) + (listCaptionBox?.height ?? 0)).toBeLessThanOrEqual(
+    (listBackBox?.y ?? 0) + (listBackBox?.height ?? 0) + 1,
+  );
   expect(
     Math.abs(
-      (listCaptionBox?.y ?? 0) + (listCaptionBox?.height ?? 0) -
-        ((listBackBox?.y ?? 0) + (listBackBox?.height ?? 0)),
+      (listCaptionBox?.x ?? 0) + (listCaptionBox?.width ?? 0) / 2 -
+        ((listArrowBox?.x ?? 0) + (listArrowBox?.width ?? 0) / 2),
     ),
   ).toBeLessThanOrEqual(4);
+  // Title column starts right of the back column and top-aligns with the button.
+  expect(listTitleBox?.x ?? 0).toBeGreaterThanOrEqual((listBackBox?.x ?? 0) + (listBackBox?.width ?? 0));
+  expect(Math.abs((listTitleBox?.y ?? 0) - (listBackBox?.y ?? 0))).toBeLessThanOrEqual(4);
+  // 208: the settings gear is vertically centred in the header.
+  expect(
+    Math.abs(
+      (listMenuBox?.y ?? 0) + (listMenuBox?.height ?? 0) / 2 -
+        ((listHeadBox?.y ?? 0) + (listHeadBox?.height ?? 0) / 2),
+    ),
+  ).toBeLessThanOrEqual(3);
   await expect(page.getByTestId('projects-create')).toHaveCount(0);
   await expect(page.getByTestId('project-menu')).toBeVisible();
 
@@ -129,22 +150,38 @@ test('T4-ADMIN issue cancel/reopen UI + config rollback + FTS incremental', asyn
   const detailCaption = page.getByTestId('project-back-caption');
   await expect(detailCaption).toHaveText('返回项目');
   const detailBackBox = await detailBack.boundingBox();
+  const detailArrowBox = await detailBack.locator('svg[data-icon="arrow-left"]').boundingBox();
   const detailCaptionBox = await detailCaption.boundingBox();
   const detailTitleBox = await page.getByTestId('project-locator').boundingBox();
   const detailPageBox = await page.getByTestId('project-page').boundingBox();
-  expect(detailBackBox?.height ?? 0).toBeGreaterThanOrEqual(36);
+  const detailHeadBox = await page.getByTestId('project-locator-head').boundingBox();
+  const detailMenuBox = await page.getByTestId('project-menu').boundingBox();
+  expect(detailBackBox?.height ?? 0).toBeGreaterThanOrEqual(40);
   expect(detailBackBox?.x ?? 0).toBeLessThan((detailPageBox?.x ?? 0) + (detailPageBox?.width ?? 0) / 2);
   expect(detailCaptionBox?.x ?? 0).toBeGreaterThanOrEqual(detailBackBox?.x ?? 0);
   expect((detailCaptionBox?.x ?? 0) + (detailCaptionBox?.width ?? 0)).toBeLessThanOrEqual(
     (detailBackBox?.x ?? 0) + (detailBackBox?.width ?? 0) + 1,
   );
-  expect((detailCaptionBox?.x ?? 0) + (detailCaptionBox?.width ?? 0)).toBeLessThan(detailTitleBox?.x ?? 0);
+  expect(detailCaptionBox?.y ?? 0).toBeGreaterThanOrEqual(
+    (detailArrowBox?.y ?? 0) + (detailArrowBox?.height ?? 0) - 1,
+  );
+  expect((detailCaptionBox?.y ?? 0) + (detailCaptionBox?.height ?? 0)).toBeLessThanOrEqual(
+    (detailBackBox?.y ?? 0) + (detailBackBox?.height ?? 0) + 1,
+  );
   expect(
     Math.abs(
-      (detailCaptionBox?.y ?? 0) + (detailCaptionBox?.height ?? 0) -
-        ((detailBackBox?.y ?? 0) + (detailBackBox?.height ?? 0)),
+      (detailCaptionBox?.x ?? 0) + (detailCaptionBox?.width ?? 0) / 2 -
+        ((detailArrowBox?.x ?? 0) + (detailArrowBox?.width ?? 0) / 2),
     ),
   ).toBeLessThanOrEqual(4);
+  expect(detailTitleBox?.x ?? 0).toBeGreaterThanOrEqual((detailBackBox?.x ?? 0) + (detailBackBox?.width ?? 0));
+  expect(Math.abs((detailTitleBox?.y ?? 0) - (detailBackBox?.y ?? 0))).toBeLessThanOrEqual(4);
+  expect(
+    Math.abs(
+      (detailMenuBox?.y ?? 0) + (detailMenuBox?.height ?? 0) / 2 -
+        ((detailHeadBox?.y ?? 0) + (detailHeadBox?.height ?? 0) / 2),
+    ),
+  ).toBeLessThanOrEqual(3);
   await expect(page.getByTestId('projects-create')).toHaveCount(0);
   await expect(page.getByTestId('project-menu')).toBeVisible();
 

@@ -446,7 +446,7 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(wrapper.get('.knowledge-browser-index [data-testid="knowledge-tree-toggle"]').attributes('aria-expanded')).toBe('true')
   })
 
-  it('187 makes the tree restore toggle a 40px circular ghost like the back button, animates the tree and draws a hair divider', () => {
+  it('187 makes the tree restore toggle a 40px circular ghost like the back button, animates the tree and has no right divider (207)', () => {
     const pageSource = fs.readFileSync(
       path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'),
       'utf8',
@@ -465,8 +465,12 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(style).toMatch(/\.knowledge-browser\s*\{[^}]*transition:[^}]*grid-template-columns/s)
     expect(style).toMatch(/\.knowledge-browser-index\s*\{[^}]*transition:[^}]*opacity/s)
     expect(pageSource).not.toMatch(/class="knowledge-browser-index"[\s\S]{0,120}v-show=/)
-    // Open tree panel has a 1px hair divider on its right edge.
-    expect(style).toMatch(/\.knowledge-browser\.tree-open \.knowledge-browser-index\s*\{[^}]*border-right:\s*1px solid var\(--hair\)/s)
+    // 207: the open tree panel has no right-side vertical divider; spacing separates
+    // the tree from the document.
+    const openIndexRule = style.match(/\.knowledge-browser\.tree-open \.knowledge-browser-index\s*\{([^}]*)\}/)
+    expect(openIndexRule, '.knowledge-browser.tree-open .knowledge-browser-index rule').toBeTruthy()
+    expect(openIndexRule![1]).not.toMatch(/border-right/)
+    expect(style).not.toMatch(/\.knowledge-browser-index\s*\{[^}]*border-right/s)
   })
 
   it('184 selected tree rows use a rounded tinted fill, never an inset left highlight bar', async () => {
@@ -571,6 +575,83 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     await searchInput.setValue('')
     await nextTick()
     expect(wrapper.find('[data-testid="knowledge-file-link"][data-file-path="docs/guide.md"]').exists()).toBe(true)
+  })
+
+  it('199 aligns tree guides under parent folder icons and toggles folders with open/closed folder icons (no chevron)', async () => {
+    const hub = docsHub({
+      extraFiles: [{ path: 'docs/nested/deep.md', content: '# Deep\n' }],
+    })
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    await flushPromises()
+    await nextTick()
+
+    const root = wrapper.get('[data-testid="knowledge-root"]')
+    const docsFolder = wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs"]')
+    const nestedFolder = wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs/nested"]')
+    const deep = wrapper.get('[data-testid="knowledge-file-link"][data-file-path="docs/nested/deep.md"]')
+    const guide = wrapper.get('[data-testid="knowledge-file-link"][data-file-path="docs/guide.md"]')
+
+    // 199: expand/collapse is expressed by the folder's own open/closed icon;
+    // there is no extra chevron before the icon.
+    expect(wrapper.find('.knowledge-chevron').exists()).toBe(false)
+    expect(wrapper.find('.knowledge-chevron-placeholder').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="knowledge-tree"] svg[data-icon="chevron-right"]').exists()).toBe(false)
+    expect(root.get('svg[data-icon="folder-open"]').exists()).toBe(true)
+    expect(docsFolder.get('svg[data-icon="folder-open"]').exists()).toBe(true)
+    expect(nestedFolder.get('svg[data-icon="folder-open"]').exists()).toBe(true)
+
+    const iconWidth = (node: typeof root) => parseFloat(node.get('svg').attributes('width') ?? '0')
+    const indent = (node: typeof root) => parseFloat((node.element as HTMLElement).style.paddingLeft)
+    const iconCenter = (node: typeof root) => indent(node) + iconWidth(node) / 2
+    const guideLefts = (node: typeof root) =>
+      node.findAll('.knowledge-guide').map((item) => parseFloat((item.element as HTMLElement).style.left ?? ''))
+    const directGuide = (node: typeof root) =>
+      parseFloat((node.element as HTMLElement).style.getPropertyValue('--knowledge-guide-left'))
+
+    // Root has no guide. Each nested row draws one continuous guide per ancestor
+    // level, starting from the parent folder's icon centre x (not left of it).
+    expect(root.findAll('.knowledge-guide')).toHaveLength(0)
+    expect(guideLefts(docsFolder)).toEqual([iconCenter(root)])
+    expect(guideLefts(guide)).toEqual([iconCenter(root), iconCenter(docsFolder)])
+    expect(guideLefts(nestedFolder)).toEqual([iconCenter(root), iconCenter(docsFolder)])
+    expect(guideLefts(deep)).toEqual([iconCenter(root), iconCenter(docsFolder), iconCenter(nestedFolder)])
+    expect(iconCenter(root)).toBeGreaterThan(indent(root))
+    expect(directGuide(docsFolder)).toBe(iconCenter(root))
+    expect(directGuide(deep)).toBe(iconCenter(nestedFolder))
+
+    const tree = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/KnowledgeTree.vue'),
+      'utf8',
+    )
+    const treeCss = tree.slice(tree.indexOf('<style scoped>'))
+    expect(treeCss).toMatch(/\.knowledge-guide\s*\{[^}]*position:\s*absolute/s)
+    expect(treeCss).toMatch(/\.knowledge-guide\s*\{[^}]*top:\s*-1px/s)
+    expect(treeCss).not.toMatch(/\.knowledge-chevron/)
+
+    // Clicking the folder toggles aria-expanded and swaps folder-open <-> folder.
+    await docsFolder.trigger('click')
+    await nextTick()
+    const collapsedDocs = wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs"]')
+    expect(collapsedDocs.attributes('aria-expanded')).toBe('false')
+    expect(collapsedDocs.get('svg[data-icon="folder"]').exists()).toBe(true)
+    expect(collapsedDocs.find('svg[data-icon="folder-open"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="knowledge-folder"][data-folder-path="docs/nested"]').exists()).toBe(false)
+    await collapsedDocs.trigger('click')
+    await nextTick()
+    const expandedDocs = wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs"]')
+    expect(expandedDocs.attributes('aria-expanded')).toBe('true')
+    expect(expandedDocs.get('svg[data-icon="folder-open"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="knowledge-folder"][data-folder-path="docs/nested"] svg[data-icon="folder-open"]').exists()).toBe(true)
+
+    await root.trigger('click')
+    await nextTick()
+    const collapsedRoot = wrapper.get('[data-testid="knowledge-root"]')
+    expect(collapsedRoot.attributes('aria-expanded')).toBe('false')
+    expect(collapsedRoot.get('svg[data-icon="folder"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="knowledge-file-link"]').exists()).toBe(false)
+    await collapsedRoot.trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="knowledge-root"] svg[data-icon="folder-open"]').exists()).toBe(true)
   })
 
   it('renders all node types, mermaid success and failure reason, image safety/fallback, link card and bad lines in order', async () => {
