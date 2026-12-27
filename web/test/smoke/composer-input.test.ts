@@ -448,3 +448,185 @@ describe('composer # person reference trigger (072)', () => {
     expect(options[0]!.getAttribute('data-candidate-type')).toBe('mention')
   })
 })
+
+/* -------------------------------------------------------------------------- */
+/* Feedback 138/139/140: compact single padding layer + paste caret visibility */
+/* -------------------------------------------------------------------------- */
+
+const SPACING_TOKENS = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
+
+function cssPx(value: string): number {
+  const trimmed = value.trim()
+  const token = /^var\((--space-[a-z0-9-]+)\)$/.exec(trimmed)
+  if (token) {
+    const found = new RegExp(`${token[1]}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(SPACING_TOKENS)
+    return found ? Number(found[1]) : 0
+  }
+  const direct = /^(\d+(?:\.\d+)?)px$/.exec(trimmed)
+  return direct ? Number(direct[1]) : 0
+}
+
+/** First rule block whose selector starts a line (never a nested/combined match). */
+function cssRule(source: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`).exec(source)
+  return match?.[1] ?? ''
+}
+
+function paddingVerticalPx(block: string): [number, number] {
+  const match = /(?:^|[;\s])padding:\s*([^;]+);/.exec(block)
+  if (!match) return [0, 0]
+  const parts = match[1]!.trim().split(/\s+/)
+  if (parts.length === 1) return [cssPx(parts[0]!), cssPx(parts[0]!)]
+  if (parts.length === 2) return [cssPx(parts[0]!), cssPx(parts[0]!)] // vertical | horizontal
+  if (parts.length === 3) return [cssPx(parts[0]!), cssPx(parts[2]!)] // top | horizontal | bottom
+  return [cssPx(parts[0]!), cssPx(parts[2]!)]
+}
+
+describe('ui/Composer single padding layer and compact single-line height (138/140)', () => {
+  it('keeps padding on one container only and shrinks the empty/single-line composer height', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/styles/composer.css'), 'utf8')
+    const box = cssRule(css, '.composer-box')
+    const editor = cssRule(css, '.composer-editor')
+    const multilineBox = cssRule(css, '.composer--multiline .composer-box')
+
+    // One padding layer: the box owns it; the editor never adds its own.
+    expect(box).toMatch(/padding:\s*var\(--space-/)
+    expect(editor).toMatch(/padding:\s*0\b/)
+    expect(editor).not.toMatch(/padding:\s*var\(--space-/)
+
+    // Single line: 30px row + box vertical padding + 1px border top/bottom.
+    const [boxTop, boxBottom] = paddingVerticalPx(box)
+    const singleLineBoxHeight = 30 + boxTop + boxBottom + 2
+    expect(singleLineBoxHeight).toBeLessThanOrEqual(40)
+    // The old double layer (box 6px + editor 4px + box 6px padding) is gone.
+    expect(boxTop + boxBottom).toBeLessThan(12)
+
+    // Multiline stays readable with slightly more box padding, still one layer.
+    const [multiTop, multiBottom] = paddingVerticalPx(multilineBox)
+    expect(multiTop + multiBottom).toBeGreaterThan(boxTop + boxBottom)
+    expect(multiTop + multiBottom).toBeLessThanOrEqual(16)
+
+    // The outer rounded container and the auto-growing scroll area are kept.
+    expect(box).toMatch(/border-radius:\s*12px/)
+    expect(css).toMatch(/\.composer-editor \{[^}]*max-height:\s*160px/)
+    expect(css).toMatch(/\.composer-editor \{[^}]*overflow-y:\s*auto/)
+  })
+
+  it('gives CoS Chat a single outer padding layer (no box/editor/row double padding)', () => {
+    const chat = readFileSync(resolve(process.cwd(), 'src/components/CoSChat.vue'), 'utf8')
+    const composer = cssRule(chat, '.cos-chat-composer')
+    const inputRow = cssRule(chat, '.cos-chat-input-row')
+    const inner = cssRule(chat, '.cos-chat-inner')
+    const box = cssRule(chat, '.cos-chat :deep(.composer-box)')
+
+    expect(composer).toMatch(/padding:\s*var\(--space-/)
+    // The box drops its own padding inside CoS Chat; the outer composer is the layer.
+    expect(box).toMatch(/padding:\s*0\b/)
+    expect(inputRow).not.toMatch(/(?:^|[;\s])padding:/)
+    expect(inner).not.toMatch(/(?:^|[;\s])padding:/)
+
+    const [top, bottom] = paddingVerticalPx(composer)
+    const singleLineHeight = 30 + top + bottom + 1 // border-top separates the composer
+    expect(singleLineHeight).toBeLessThanOrEqual(42)
+  })
+})
+
+describe('ui/Composer paste/input caret visibility (139)', () => {
+  function rect(top: number, bottom: number, width = 0, height = bottom - top) {
+    return { top, bottom, height, width, left: 0, right: width, x: 0, y: top, toJSON: () => ({}) }
+  }
+
+  function mockEditorBox(el: HTMLElement, top: number, bottom: number): void {
+    Object.defineProperty(el, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => rect(top, bottom, 560),
+    })
+  }
+
+  function mockCaretGeometry(range: Range, top: number, bottom: number): void {
+    Object.defineProperty(range, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => rect(top, bottom),
+    })
+    Object.defineProperty(range, 'getClientRects', {
+      configurable: true,
+      value: () => [],
+    })
+  }
+
+  function selectedRangeIn(el: HTMLElement): Range {
+    selectEnd(el)
+    const selection = window.getSelection()
+    expect(selection?.rangeCount).toBe(1)
+    return selection!.getRangeAt(0)
+  }
+
+  it('scrolls the editor to the paste insertion point so the caret after long pasted text is visible', () => {
+    const onUpdate = vi.fn()
+    const wrapper = mount(UiComposer, {
+      props: { modelValue: '', onUpdate, onSend: vi.fn() },
+      attachTo: document.body,
+    })
+    const el = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
+    el.innerHTML = ''
+    mockEditorBox(el, 100, 260)
+    el.scrollTop = 0
+    const range = selectedRangeIn(el)
+    mockCaretGeometry(range, 520, 538)
+
+    const longText = '第一个 issue「断网也能记账」已经验收通过，账本断网也能记、重启后还在。'.repeat(40)
+    el.dispatchEvent(pasteEvent(longText))
+
+    expect(el.textContent).toBe(longText)
+    const selection = window.getSelection()!
+    expect(selection.getRangeAt(0).collapsed).toBe(true)
+    // Caret sits at the end of the pasted text (bottom 538) below the visible box (bottom 260).
+    expect(el.scrollTop).toBe(538 - 260)
+    expect(onUpdate).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('keeps the caret visible on input when it is below or above the editor viewport', async () => {
+    const wrapper = mount(UiComposer, {
+      props: { modelValue: '', onUpdate: vi.fn(), onSend: vi.fn() },
+      attachTo: document.body,
+    })
+    const el = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
+    mockEditorBox(el, 160, 320)
+    setEditorValue(el, '第一行<br>第二行', '第一行\n第二行')
+    el.scrollTop = 0
+    mockCaretGeometry(selectedRangeIn(el), 400, 418)
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    expect(el.scrollTop).toBe(418 - 320)
+
+    // Caret above the viewport after scrolling down: bring it back to the top edge.
+    el.scrollTop = 300
+    mockCaretGeometry(selectedRangeIn(el), 120, 138)
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    expect(el.scrollTop).toBe(300 + (120 - 160))
+    wrapper.unmount()
+  })
+
+  it('leaves the editor scroll alone when the caret selection is outside it', () => {
+    const wrapper = mount(UiComposer, {
+      props: { modelValue: '', onUpdate: vi.fn(), onSend: vi.fn() },
+      attachTo: document.body,
+    })
+    const el = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
+    mockEditorBox(el, 160, 320)
+    el.scrollTop = 75
+    const outside = document.createElement('p')
+    outside.textContent = 'outside'
+    document.body.appendChild(outside)
+    const range = document.createRange()
+    range.selectNodeContents(outside)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    mockCaretGeometry(range, 900, 920)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(el.scrollTop).toBe(75)
+    wrapper.unmount()
+  })
+})

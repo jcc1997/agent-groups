@@ -1045,7 +1045,9 @@ watch(
   flex: 0 0 auto;
   border-top: 1px solid var(--hair);
   background: var(--sheet);
-  padding: var(--space-1-5) var(--space-2-5) var(--space-2);
+  /* Feedback 138/140: the outer composer is the single padding layer;
+     .composer-box/.composer-editor add none inside CoS Chat. */
+  padding: var(--space-1) var(--space-2-5);
 }
 .cos-chat.is-collapsed .cos-chat-composer { border-top: 0; }
 .cos-chat-send-error { margin: 0 0 var(--space-1-5); font-size: 11px; color: var(--red); line-height: 1.5; }
@@ -1069,6 +1071,6 @@ watch(
 }
 .cos-chat-stopped a { color: var(--copper-ink); text-decoration: underline; }
 .cos-chat :deep(.composer) { padding: 0; border: 0; background: none; }
-.cos-chat :deep(.composer-box) { padding: var(--space-1-5) var(--space-2); }
+.cos-chat :deep(.composer-box) { padding: 0; }
 .cos-chat :deep(.ui-message__body) { min-width: 0; }
 </style>
