@@ -13,7 +13,7 @@ Boss 免掉某一项时，记下原因和范围。
 
 ## 验收请求写什么
 
-当前流程用 `room_say` 发 `final_rollup` 请求（`messages[].content` 里放 `{type:"request", kind:"final_rollup", issueIds, body, url?}`，字段平铺、不嵌套 `request`）请 CoS/Boss 验收并关闭 issue；单个 task 的 Handback 是 Niuma→Leader 的 `handback` 请求，新增 issue 用 `proposal` 请求。CoS 用 `work_overview` 看等待裁决的请求；裁决（`{type:"decision", request:"请求消息 id", approve:true|false}` content part）批准或拒绝，拒绝必须在同批附文字理由；同一请求只接受第一次裁决，重复会返回 `CONFLICT`。请求状态和通知会随消息投影更新。
+当前流程用 `room_say` 发 `final_rollup` 请求（`messages[].content` 里放 `{type:"request", kind:"final_rollup", issueIds, body, url?}`，字段平铺、不嵌套 `request`）请 CoS/Boss 验收并关闭 issue；单个 task 的 Handback 是 Niuma→Leader 的 `handback` 请求，新增 issue 用 `proposal` 请求。CoS 用 `work_overview` 看等待裁决的请求；裁决（`{type:"decision", request:"请求消息 id", approve:true|false}` content part）批准或拒绝，拒绝必须在同一条消息附文字理由；同一请求只接受第一次裁决，重复会返回 `CONFLICT`。请求状态和通知会随消息投影更新。
 
 写清以下内容：
 

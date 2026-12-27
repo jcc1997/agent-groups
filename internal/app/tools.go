@@ -51,7 +51,7 @@ func init() {
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小，默认 10"}
 		},
 		"additionalProperties":false}`, toolRoomRead)
-	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。请求/裁决卡片字段平铺在对象里（不要嵌套 request）：请求 {\"type\":\"request\",\"kind\":\"handback\",\"taskId\":\"task_…\",\"body\":\"…\"}、{\"type\":\"request\",\"kind\":\"final_rollup\",\"issueIds\":[\"iss_…\"],\"body\":\"…\",\"url\":\"可选\"}、{\"type\":\"request\",\"kind\":\"proposal\",\"title\":\"…\",\"background\":\"…\",\"desiredResult\":\"…\",\"body\":\"…\"}；裁决 {\"type\":\"decision\",\"request\":\"请求消息 id\",\"approve\":true|false}（拒绝须同批附文字理由）。批准 final_rollup 后对应 issue 置 accepted（issue_update 不能直接设 accepted）；批准 handback 后 task 置 done。text 消息的 data.ref 可带知识库文档/文件引用卡片（项目白板 .board.jsonl 走 knowledge 引用；服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 仅由 boss/cos 触发强制召回 Leader。reply_to 回复消息并进入其 thread（兼容 threadRootId）；interrupt 仅 CoS 在 Leader 房或 Leader 在团队房可用，整批消息打标并强制召回对方。", `{
+	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。请求/裁决卡片字段平铺在对象里（不要嵌套 request）：请求 {\"type\":\"request\",\"kind\":\"handback\",\"taskId\":\"task_…\",\"body\":\"…\"}、{\"type\":\"request\",\"kind\":\"final_rollup\",\"issueIds\":[\"iss_…\"],\"body\":\"…\",\"url\":\"可选\"}、{\"type\":\"request\",\"kind\":\"proposal\",\"title\":\"…\",\"background\":\"…\",\"desiredResult\":\"…\",\"body\":\"…\"}；裁决 {\"type\":\"decision\",\"request\":\"请求消息 id\",\"approve\":true|false}（拒绝须同一条消息附文字理由）。批准 final_rollup 后对应 issue 置 accepted（issue_update 不能直接设 accepted）；批准 handback 后 task 置 done。text 消息的 data.ref 可带知识库文档/文件引用卡片（项目白板 .board.jsonl 走 knowledge 引用；服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 仅由 boss/cos 触发强制召回 Leader。reply_to 回复消息并进入其 thread（兼容 threadRootId）；interrupt 仅 CoS 在 Leader 房或 Leader 在团队房可用，整批消息打标并强制召回对方。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前 site 房间"},
@@ -63,7 +63,7 @@ func init() {
 				"type":"object",
 				"properties":{
 					"kind":{"type":"string","enum":["text","notice"]},
-					"content":{"type":"array","description":"消息内容数组：文字为字符串；卡片为对象（字段平铺在对象里，不要嵌套 request）。request: {type:\"request\", kind:\"handback\", taskId, body} | {type:\"request\", kind:\"final_rollup\", issueIds:[...], body, url?} | {type:\"request\", kind:\"proposal\", title, background, desiredResult, body}；decision: {type:\"decision\", request:\"请求消息 id\", approve:true|false}（拒绝须同批附文字理由）","items":{"type":["string","object"]}},
+					"content":{"type":"array","description":"消息内容数组：文字为字符串；卡片为对象（字段平铺在对象里，不要嵌套 request）。request: {type:\"request\", kind:\"handback\", taskId, body} | {type:\"request\", kind:\"final_rollup\", issueIds:[...], body, url?} | {type:\"request\", kind:\"proposal\", title, background, desiredResult, body}；decision: {type:\"decision\", request:\"请求消息 id\", approve:true|false}（拒绝须同一条消息附文字理由）","items":{"type":["string","object"]}},
 					"data":{"type":"object","description":"卡片载荷；text 可带 ref={type:knowledge|file,...} 引用知识库文档（含项目 .board.jsonl 白板）或附件（服务端校验存在与权限并规范化）"},
 					"reply_to":{"type":"string","description":"兼容逐条 reply_to（reply_to 优先于 threadRootId）"},
 					"threadRootId":{"type":"string","description":"兼容旧逐条参数名"}

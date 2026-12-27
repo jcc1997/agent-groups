@@ -25,7 +25,7 @@
 - 下面三件事必须用 `room_say` 的请求卡片，只发文字不会改状态：
   - Handback（Niuma → Leader，团队房间）：`{"type":"request","kind":"handback","taskId":"task_…","body":"…"}`
   - Final Rollup（Leader → CoS，Leader 房间，可列多个 issue）：`{"type":"request","kind":"final_rollup","issueIds":["iss_…"],"body":"…","url":"可选"}`
-  - Proposal（Leader → CoS，Leader 房间）：`{"type":"request","kind":"proposal","title":"…","background":"…","desiredResult":"…","body":"…"}`
+  - Proposal（Leader → CoS，Leader 房间）：`{"type":"request","kind":"proposal","title":"…","background":"…","desiredResult":"…","body":"…","projectId":"可选，省略时从你最近的 issue 推断"}`
 - 这些对象放进 `room_say` 的 `messages[].content` 数组，与文字同批发出；字段平铺在对象里，不要嵌套 `request`。
 - 裁决也用 `room_say` 的 content：`{"type":"decision","request":"请求消息 id","approve":true}`；拒绝写 `approve:false` 并在同一条消息里写清理由。批准 Handback 后 task 置 done；批准 Final Rollup 后 issue 置 accepted；批准 Proposal 后新建 draft issue；`issue_update` 不能直接设 accepted。`body` 写结果、证据和没做到的；裁决前先打开证据核对，CoS 用 `work_overview` 看等待中的请求。
 
