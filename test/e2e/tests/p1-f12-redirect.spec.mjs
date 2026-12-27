@@ -110,7 +110,9 @@ test('P1 F12 redirect: Boss redirects on the issue page while CoS/Leader are wor
     await page.getByTestId('setup-cos-create').click();
     await expect(page).toHaveURL(/\/rooms$/, { timeout: 30_000 });
     const cosChat = page.locator('[data-testid="cos-chat"]');
-    await expect(cosChat).toBeVisible({ timeout: 20_000 });
+    // Feedback 174: entering a page no longer auto-expands CoS Chat.
+    await expect(cosChat).not.toBeVisible({ timeout: 20_000 });
+    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'hidden');
 
     /* ----------- script prep: project / Leader / issue + Frame v1 ----------- */
     const prep = await waitUntilApi(async () => {

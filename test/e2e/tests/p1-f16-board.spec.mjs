@@ -465,7 +465,12 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     // Boss explicitly retries with the latest revision; Boss text is saved.
     await conflict.getByTestId('board-conflict-retry').click();
     await expect(bgLocator.getByTestId('board-conflict')).toHaveCount(0, { timeout: 20_000 });
+    // Wait for the retry save to finish and close the editor before reading disk.
+    await expect(bgLocator.getByTestId('board-node-editor')).toHaveCount(0, { timeout: 20_000 });
     await expect(nodeLocator(page, bgNow.id)).toContainText('Boss 写的背景', { timeout: 20_000 });
+    await expect
+      .poll(() => parseLines(readBoardLines(file)).find((r) => r.id === bgNow.id)?.text, { timeout: 20_000 })
+      .toBe(BOSS_BG_TEXT);
     const afterResolve = parseLines(readBoardLines(file)).find((r) => r.id === bgNow.id);
     expect(afterResolve.text).toBe(BOSS_BG_TEXT);
     expect(afterResolve.rev).toBe(bgNow.rev + 2);
