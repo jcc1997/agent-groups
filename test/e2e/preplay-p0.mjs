@@ -350,12 +350,19 @@ async function inspectState(hub) {
     }
     facts.board = board;
     const boardNodes = Array.isArray(board?.nodes) ? board.nodes : [];
-    const hasMarkdown = boardNodes.some(
-      (n) => n?.type === 'markdown'
-        && String(n.text || '').includes('记账本 issue 白板')
-        && String(n.text || '').includes('待定'),
-    );
-    if (!hasMarkdown) missing.push('whiteboard prd.board.jsonl is missing the expected markdown node');
+    const markdownTexts = boardNodes
+      .filter((n) => n?.type === 'markdown')
+      .map((n) => String(n.text || ''));
+    const hasMarkdown = markdownTexts.some((text) => text.trim() === '# 记账本 issue 白板')
+      && markdownTexts.some((text) => text.includes('待定'))
+      && markdownTexts.some((text) => text.includes('同步冲突时以哪边为准'));
+    if (!hasMarkdown) missing.push('whiteboard prd.board.jsonl is missing the expected single-line markdown blocks');
+    if (markdownTexts.some((text) => /[\r\n]/.test(text))) {
+      missing.push('whiteboard prd.board.jsonl must store one block per line (found multi-line markdown node)');
+    }
+    if (markdownTexts.length < 10) {
+      missing.push(`whiteboard prd.board.jsonl needs enough blocks to scroll (found ${markdownTexts.length})`);
+    }
     const hasMermaid = boardNodes.some(
       (n) => n?.type === 'mermaid' && String(n.text || '').includes('flowchart LR'),
     );

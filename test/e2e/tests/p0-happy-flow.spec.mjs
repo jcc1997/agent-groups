@@ -180,14 +180,19 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(page.getByTestId('docs-breadcrumbs')).toContainText('prd');
     await expect(page.locator('[data-testid="docs-title"]')).toHaveCount(0);
 
+    // Feedback 179/191: one line is one node — the whiteboard is a long list
+    // of single-line blocks (plus the flowchart), enough to scroll the page.
     const markdownNode = page.locator('[data-testid="board-node"][data-node-type="markdown"]');
-    await expect(markdownNode).toHaveCount(1);
-    await expect(markdownNode).toContainText('记账本 issue 白板');
-    await expect(markdownNode).toContainText('目标');
-    await expect(markdownNode).toContainText('记账本断网时也能新增和修改账目');
-    await expect(markdownNode).toContainText('待定');
-    await expect(markdownNode).toContainText('同步冲突时以哪边为准');
-    await expect(markdownNode).toContainText('报表这次做不做');
+    await expect(markdownNode).toHaveCount(20);
+    const boardNodes = page.getByTestId('board-nodes');
+    await expect(boardNodes).toContainText('记账本 issue 白板');
+    await expect(boardNodes).toContainText('目标');
+    await expect(boardNodes).toContainText('记账本断网时也能新增和修改账目');
+    await expect(boardNodes).toContainText('待定');
+    await expect(boardNodes).toContainText('同步冲突时以哪边为准');
+    await expect(boardNodes).toContainText('报表这次做不做');
+    await expect(boardNodes).toContainText('关键流程');
+    await expect(boardNodes).toContainText('验收');
 
     const mermaidNode = page.locator('[data-testid="board-node"][data-node-type="mermaid"]');
     await expect(mermaidNode).toHaveCount(1);

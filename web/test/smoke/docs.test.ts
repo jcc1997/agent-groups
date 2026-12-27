@@ -288,20 +288,33 @@ describe('document helpers', () => {
     expect(boardEntries({ nodes: [], badLines: [] })).toEqual([])
   })
 
-  it('builds TOC from headings with levels, falls back to summaries, and keeps node ids as anchors', () => {
-    const board = boardFixture()
+  it('builds the TOC from single-line heading nodes only, ignoring paragraphs/lists/mermaid/links and legacy multi-line nodes', () => {
     expect(markdownHeadings('# A\n\n```md\n# not inside\n```\n\n### B')).toEqual([
       { label: 'A', level: 1 },
       { label: 'B', level: 3 },
     ])
+    const board: BoardReadResult = {
+      projectId: 'proj-1',
+      path: BOARD_PATH,
+      href: '',
+      badLines: [],
+      nodes: [
+        { id: 'h1', rev: 1, type: 'markdown', text: '# 记账本 issue 白板' },
+        { id: 'p1', rev: 1, type: 'markdown', text: '目标正文段落' },
+        { id: 'h2', rev: 1, type: 'markdown', text: '## 目标' },
+        { id: 'l1', rev: 1, type: 'markdown', text: '- 待定列表项' },
+        { id: 'h3', rev: 1, type: 'markdown', text: '### 待定' },
+        { id: 'legacy', rev: 1, type: 'markdown', text: '# 旧标题\n\n旧段落' },
+        { id: 'm1', rev: 1, type: 'mermaid', text: 'flowchart LR\n  A --> B' },
+        { id: 'img', rev: 1, type: 'image', url: '/files/chart.png' },
+        { id: 'link', rev: 1, type: 'link', url: 'https://example.com/docs' },
+      ],
+    }
     const toc = boardTocItems(board)
-    expect(toc.map((item) => item.nodeId)).toEqual(['n1a0', 'n2b4', 'n3c8', 'n4d5', 'n5e6'])
-    expect(toc[0]).toMatchObject({ label: '背景', level: 1, nodeId: 'n1a0' })
-    expect(toc[1]).toMatchObject({ label: '流程', level: 2, nodeId: 'n2b4' })
-    expect(toc[2]).toMatchObject({ nodeId: 'n3c8', level: 1 })
-    expect(toc[2]!.label).toContain('流程图')
-    expect(toc[3]!.label).toContain('chart.png')
-    expect(toc[4]!.label).toContain('example.com/docs')
+    expect(toc.map((item) => item.nodeId)).toEqual(['h1', 'h2', 'h3'])
+    expect(toc[0]).toMatchObject({ label: '记账本 issue 白板', level: 1, nodeId: 'h1', kind: 'heading' })
+    expect(toc[1]).toMatchObject({ label: '目标', level: 2, nodeId: 'h2' })
+    expect(toc[2]).toMatchObject({ label: '待定', level: 3, nodeId: 'h3' })
   })
 
   it('converts nodes to Markdown in order, ignores bad lines, and validates image URLs', () => {
@@ -648,23 +661,35 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(wrapper.find('[data-testid="board-error"]').exists()).toBe(false)
   })
 
-  it('renders a floating collapsible TOC; TOC click smooth-scrolls without route reload, updates hash and recomputes after node edit', async () => {
+  it('renders a fixed floating collapsible TOC from single-line headings; TOC click smooth-scrolls without route reload, updates hash and recomputes after node edit', async () => {
     const scrollSpy = stubScrollIntoView()
-    const hub = docsHub()
+    const tocBoard: BoardReadResult = {
+      projectId: 'proj-1',
+      path: BOARD_PATH,
+      href: '',
+      badLines: [],
+      nodes: [
+        { id: 'n1a0', rev: 1, type: 'markdown', text: '# 背景' },
+        { id: 'n2b4', rev: 2, type: 'markdown', text: '## 流程' },
+        { id: 'n3c8', rev: 1, type: 'markdown', text: '一段正文，不是标题' },
+        { id: 'n4d5', rev: 1, type: 'markdown', text: '- 列表项不进目录' },
+        { id: 'n5e6', rev: 1, type: 'markdown', text: '## 待定' },
+        { id: 'n6f7', rev: 1, type: 'mermaid', text: 'flowchart LR\n  A --> B' },
+        { id: 'n7a8', rev: 1, type: 'link', url: 'https://example.com/docs' },
+      ],
+    }
+    const hub = docsHub({ board: tocBoard })
     const { wrapper, router } = await mountProjectPage(`/projects/proj-1/docs/${BOARD_PATH}`, hub)
     const tocItems = wrapper.findAll('[data-testid="board-toc-item"]')
-    expect(tocItems.map((item) => item.text())).toEqual([
-      '背景',
-      '流程',
-      expect.stringContaining('流程图'),
-      expect.stringContaining('chart.png'),
-      'https://example.com/docs',
-    ])
+    expect(tocItems.map((item) => item.text())).toEqual(['背景', '流程', '待定'])
     expect(tocItems[0]!.attributes('data-node-id')).toBe('n1a0')
     expect(tocItems[0]!.attributes('data-toc-level')).toBe('1')
     expect(tocItems[1]!.attributes('data-toc-level')).toBe('2')
-
+    // The toggle is a square icon button (chevron SVG), never tiny text.
     const toggle = wrapper.get('[data-testid="board-toc-toggle"]')
+    expect(toggle.find('svg').exists()).toBe(true)
+    expect(toggle.text().trim()).toBe('')
+
     expect(toggle.attributes('aria-expanded')).toBe('true')
     await toggle.trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('false')
@@ -697,7 +722,7 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     events.start()
     await flushSse()
     const node = hub.boards['proj-1']![BOARD_PATH]!.nodes[0]!
-    node.text = '# 新背景标题\n\n- 目标一'
+    node.text = '# 新背景标题'
     hub.pushSse('board.updated', {
       projectId: 'proj-1',
       path: BOARD_PATH,
@@ -882,7 +907,7 @@ describe('docs live updates (SSE and reconnect)', () => {
     const updated = { ...board.nodes[0]!, rev: 2, text: '# 更新后的背景' }
     board.nodes[0] = updated
     board.nodes.splice(3, 1) // delete image
-    board.nodes.push({ id: 'n9f9', rev: 1, type: 'markdown', text: '## 新增节点\n\n新内容' })
+    board.nodes.push({ id: 'n9f9', rev: 1, type: 'markdown', text: '## 新增节点' })
     hub.pushSse('board.updated', {
       projectId: 'proj-1',
       path: BOARD_PATH,

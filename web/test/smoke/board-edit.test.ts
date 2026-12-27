@@ -2,6 +2,7 @@ import { nextTick } from 'vue'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Editor } from '@tiptap/vue-3'
+import { Selection } from '@tiptap/pm/state'
 import type { BoardReadResult } from '../../src/api/types'
 import BoardBlockEditor from '../../src/components/docs/BoardBlockEditor.vue'
 import { useEventsStore } from '../../src/stores/events'
@@ -217,6 +218,90 @@ async function appendViaEmptyLine(wrapper: VueWrapper, text: string) {
   await nextTick()
 }
 
+
+function singleLineBoard(): BoardReadResult {
+  return {
+    projectId: PID,
+    path: BOARD_PATH,
+    href: `/projects/${PID}/docs/${BOARD_PATH}`,
+    nodes: [
+      { id: 'h1', rev: 1, type: 'markdown', text: '# 记账本 issue 白板' },
+      { id: 'h2', rev: 1, type: 'markdown', text: '## 目标' },
+      { id: 'p1', rev: 1, type: 'markdown', text: 'hello world' },
+      { id: 'l1', rev: 1, type: 'markdown', text: '- 同步冲突时以哪边为准？' },
+      { id: 'q1', rev: 1, type: 'markdown', text: '> 引用一句' },
+      { id: 'o1', rev: 1, type: 'markdown', text: '1. 第一步' },
+      { id: 'z1', rev: 1, type: 'markdown', text: '结尾段落' },
+      { id: 'm1', rev: 1, type: 'mermaid', text: 'flowchart LR\n  A --> B' },
+    ],
+    badLines: [],
+  }
+}
+
+function placeCursor(editor: Editor, where: 'start' | 'end' | number): void {
+  if (where === 'start') {
+    editor.commands.setTextSelection(Selection.atStart(editor.state.doc).from)
+    return
+  }
+  if (where === 'end') {
+    editor.commands.setTextSelection(Selection.atEnd(editor.state.doc).from)
+    return
+  }
+  let start = 1
+  editor.state.doc.descendants((node, pos) => {
+    if (node.isText) {
+      start = pos
+      return false
+    }
+    return true
+  })
+  editor.commands.setTextSelection(start + where)
+}
+
+function keydownOn(element: Element, key: string, extra: Record<string, unknown> = {}): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', {
+    key,
+    bubbles: true,
+    cancelable: true,
+    ...extra,
+  })
+  element.dispatchEvent(event)
+  return event
+}
+
+function editorElement(wrapper: VueWrapper, id: string): HTMLElement {
+  return wrapper.get(`#${id} [data-testid="board-node-editor"]`).element as HTMLElement
+}
+
+function pendingEditorElement(wrapper: VueWrapper): HTMLElement {
+  return wrapper.get('[data-testid="board-node-pending"] [data-testid="board-node-editor"]').element as HTMLElement
+}
+
+function pendingEditor(wrapper: VueWrapper): Editor {
+  const found = wrapper
+    .findAllComponents(BoardBlockEditor)
+    .find((component) => component.props('nodeId') === 'pending-block')
+  expect(found, 'pending editor').toBeTruthy()
+  return found!.vm.getEditor() as Editor
+}
+
+async function blurPending(wrapper: VueWrapper): Promise<void> {
+  pendingEditorElement(wrapper).dispatchEvent(
+    new FocusEvent('blur', { bubbles: false, relatedTarget: document.body }),
+  )
+  await vi.advanceTimersByTimeAsync(0)
+  await flushPromises()
+  await nextTick()
+}
+
+function pasteText(editor: Editor, text: string): void {
+  const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent
+  Object.defineProperty(event, 'clipboardData', {
+    value: { getData: (type: string) => (type === 'text/plain' ? text : '') },
+  })
+  editor.view.dom.dispatchEvent(event)
+}
+
 async function openContextMenu(wrapper: VueWrapper, id: string, x = 120, y = 80) {
   await wrapper.get(`#${id}`).trigger('contextmenu', { clientX: x, clientY: y, button: 2 })
   await nextTick()
@@ -291,7 +376,8 @@ describe('board Notion-style WYSIWYG editing + auto-save (feedback 167-170)', ()
     expect(wrapper.get('#n1a0').text()).toContain('新背景')
     expect(wrapper.get('#n1a0').classes()).toContain('is-board-highlight')
     expect(scrollSpy).toHaveBeenCalled()
-    expect(wrapper.findAll('[data-testid="board-toc-item"]')[0]!.text()).toBe('新背景')
+    // Legacy multi-line nodes are not single-line headings, so they stay out of the TOC.
+    expect(wrapper.findAll('[data-testid="board-toc-item"]')).toHaveLength(0)
 
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(window.navigator, 'clipboard', {
@@ -498,6 +584,204 @@ describe('board Notion-style WYSIWYG editing + auto-save (feedback 167-170)', ()
   })
 })
 
+describe('board single-block model: Enter, Backspace and paste (feedback 179-183)', () => {
+  it('Enter at the end opens a fresh single-line block after the current one (heading -> paragraph, list -> same list)', async () => {
+    const { wrapper, hub } = await openBoard(boardHub(singleLineBoard()))
+    await startEdit(wrapper, 'h2')
+    const heading = tiptap(wrapper, 'h2')
+    placeCursor(heading, 'end')
+    const event = keydownOn(editorElement(wrapper, 'h2'), 'Enter', { shiftKey: true })
+    expect(event.defaultPrevented).toBe(true)
+    await flushPromises()
+    await nextTick()
+    await nextTick()
+
+    // Shift+Enter never inserts a hard line break inside the node.
+    expect(wrapper.find('[data-testid="board-node-pending"]').exists()).toBe(true)
+    const pending = pendingEditor(wrapper)
+    expect(pending.state.doc.firstChild?.type.name).toBe('paragraph')
+    expect(pending.getMarkdown().trim()).toBe('')
+
+    pending.commands.insertContent('新段落')
+    await nextTick()
+    await blurPending(wrapper)
+    expect(lastOps(hub)).toEqual([
+      { op: 'insert', after: 'h2', type: 'markdown', text: '新段落' },
+    ])
+    const board = hub.boards[PID]![BOARD_PATH]!
+    const inserted = board.nodes.find((node) => node.text === '新段落')!
+    expect(inserted).toBeTruthy()
+    expect(board.nodes[board.nodes.findIndex((node) => node.id === 'h2') + 1]!.id).toBe(inserted.id)
+    expect(wrapper.find('[data-testid="board-node-pending"]').exists()).toBe(false)
+    expect(wrapper.get(`#${inserted.id}`).text()).toContain('新段落')
+    expect(wrapper.findAll('[data-testid="board-node"]')).toHaveLength(singleLineBoard().nodes.length + 1)
+
+    // A bulleted list item continues as a bulleted list item.
+    await startEdit(wrapper, 'l1')
+    const bullet = tiptap(wrapper, 'l1')
+    placeCursor(bullet, 'end')
+    keydownOn(editorElement(wrapper, 'l1'), 'Enter')
+    await flushPromises()
+    await nextTick()
+    await nextTick()
+    const pendingBullet = pendingEditor(wrapper)
+    expect(pendingBullet.state.doc.firstChild?.type.name).toBe('bulletList')
+    pendingBullet.commands.insertContent('第二条')
+    await nextTick()
+    await blurPending(wrapper)
+    expect(lastOps(hub)).toEqual([
+      { op: 'insert', after: 'l1', type: 'markdown', text: '- 第二条' },
+    ])
+    const afterBullet = hub.boards[PID]![BOARD_PATH]!.nodes.find((node) => node.text === '- 第二条')
+    expect(afterBullet).toBeTruthy()
+  })
+
+  it('Enter in the middle splits the block: saves the first half on the current node and inserts the rest after it', async () => {
+    const { wrapper, hub } = await openBoard(boardHub(singleLineBoard()))
+    await startEdit(wrapper, 'p1')
+    const editor = tiptap(wrapper, 'p1')
+    placeCursor(editor, 5)
+    const event = keydownOn(editorElement(wrapper, 'p1'), 'Enter')
+    expect(event.defaultPrevented).toBe(true)
+    await flushPromises()
+    await nextTick()
+    await nextTick()
+    await flushPromises()
+
+    expect(lastOps(hub)).toEqual([
+      { op: 'update', id: 'p1', rev: 1, type: 'markdown', text: 'hello' },
+      { op: 'insert', after: 'p1', type: 'markdown', text: 'world' },
+    ])
+    const board = hub.boards[PID]![BOARD_PATH]!
+    expect(board.nodes.find((node) => node.id === 'p1')!.text).toBe('hello')
+    const inserted = board.nodes.find((node) => node.text === 'world')!
+    expect(inserted).toBeTruthy()
+    expect(board.nodes[board.nodes.findIndex((node) => node.id === 'p1') + 1]!.id).toBe(inserted.id)
+    expect(board.nodes.filter((node) => node.type === 'markdown').every((node) => !node.text?.includes('\n'))).toBe(true)
+    // Editing continues in the new block with the second half.
+    const nextEditor = wrapper.find(`#${inserted.id} [data-testid="board-node-editor"]`)
+    expect(nextEditor.exists()).toBe(true)
+    expect(nextEditor.text()).toContain('world')
+  })
+
+  it('Backspace at the block start downgrades headings/lists/quotes to a paragraph, then merges with the previous block or deletes an empty paragraph', async () => {
+    const { wrapper, hub } = await openBoard(boardHub(singleLineBoard()))
+    await startEdit(wrapper, 'h2')
+    const heading = tiptap(wrapper, 'h2')
+    placeCursor(heading, 'start')
+    let event = keydownOn(editorElement(wrapper, 'h2'), 'Backspace')
+    expect(event.defaultPrevented).toBe(true)
+    await nextTick()
+    expect(heading.getMarkdown().trim()).toBe('目标')
+    expect(opsWrites(hub)).toHaveLength(0)
+
+    placeCursor(heading, 'start')
+    keydownOn(editorElement(wrapper, 'h2'), 'Backspace')
+    await flushPromises()
+    await nextTick()
+    expect(lastOps(hub)).toEqual([
+      { op: 'update', id: 'h1', rev: 1, type: 'markdown', text: '# 记账本 issue 白板目标' },
+      { op: 'delete', id: 'h2', rev: 1 },
+    ])
+    const merged = hub.boards[PID]![BOARD_PATH]!
+    expect(merged.nodes.find((node) => node.id === 'h1')!.text).toBe('# 记账本 issue 白板目标')
+    expect(merged.nodes.find((node) => node.id === 'h2')).toBeUndefined()
+    expect(wrapper.find('#h2').exists()).toBe(false)
+
+    // List items and quotes downgrade to a paragraph without writing anything.
+    await startEdit(wrapper, 'l1')
+    const list = tiptap(wrapper, 'l1')
+    placeCursor(list, 'start')
+    keydownOn(editorElement(wrapper, 'l1'), 'Backspace')
+    await nextTick()
+    expect(list.getMarkdown().trim()).toBe('同步冲突时以哪边为准？')
+    expect(opsWrites(hub)).toHaveLength(1)
+
+    await startEdit(wrapper, 'q1')
+    // Switching blocks flushed the downgraded list paragraph as a normal update.
+    const writesBeforeQuote = opsWrites(hub).length
+    const quote = tiptap(wrapper, 'q1')
+    placeCursor(quote, 'start')
+    keydownOn(editorElement(wrapper, 'q1'), 'Backspace')
+    await nextTick()
+    expect(quote.getMarkdown().trim()).toBe('引用一句')
+    expect(opsWrites(hub)).toHaveLength(writesBeforeQuote)
+
+    // Clearing a paragraph and pressing Backspace at the start merges the
+    // empty block into the previous block (update previous + delete current).
+    const emptyMounted = await openBoard(boardHub(singleLineBoard()))
+    const emptyWrapper = emptyMounted.wrapper
+    const emptyHub = emptyMounted.hub
+    await startEdit(emptyWrapper, 'p1')
+    const emptyEditor = tiptap(emptyWrapper, 'p1')
+    emptyEditor.commands.clearContent(true)
+    await nextTick()
+    placeCursor(emptyEditor, 'start')
+    keydownOn(editorElement(emptyWrapper, 'p1'), 'Backspace')
+    await flushPromises()
+    await nextTick()
+    expect(lastOps(emptyHub)).toEqual([
+      { op: 'update', id: 'h2', rev: 1, type: 'markdown', text: '## 目标' },
+      { op: 'delete', id: 'p1', rev: 1 },
+    ])
+    const afterEmpty = emptyHub.boards[PID]![BOARD_PATH]!
+    expect(afterEmpty.nodes.find((node) => node.id === 'p1')).toBeUndefined()
+    expect(emptyWrapper.find('#p1').exists()).toBe(false)
+  })
+
+  it('pasting multiple lines splits into one update plus one insert per line and never one multi-line node', async () => {
+    const { wrapper, hub } = await openBoard(boardHub(singleLineBoard()))
+    await startEdit(wrapper, 'p1')
+    const editor = tiptap(wrapper, 'p1')
+    pasteText(editor, '# 标题\n段落一\n- 列表')
+    await flushPromises()
+    await nextTick()
+    await nextTick()
+
+    expect(lastOps(hub)).toEqual([
+      { op: 'update', id: 'p1', rev: 1, type: 'markdown', text: '# 标题' },
+      { op: 'insert', before: 'l1', type: 'markdown', text: '段落一' },
+      { op: 'insert', before: 'l1', type: 'markdown', text: '- 列表' },
+    ])
+    const board = hub.boards[PID]![BOARD_PATH]!
+    const p1Index = board.nodes.findIndex((node) => node.id === 'p1')
+    expect(board.nodes[p1Index + 1]!.text).toBe('段落一')
+    expect(board.nodes[p1Index + 2]!.text).toBe('- 列表')
+    expect(board.nodes[p1Index + 3]!.id).toBe('l1')
+    expect(board.nodes.filter((node) => node.type === 'markdown').every((node) => !node.text?.includes('\n'))).toBe(true)
+    expect(wrapper.find('#p1 [data-testid="board-node-editor"]').exists()).toBe(false)
+
+    // Pasting at the last markdown node still keeps line order.
+    const endMounted = await openBoard(boardHub(singleLineBoard()))
+    await startEdit(endMounted.wrapper, 'z1')
+    pasteText(tiptap(endMounted.wrapper, 'z1'), '一\n二\n三')
+    await flushPromises()
+    await nextTick()
+    await nextTick()
+    const endBoard = endMounted.hub.boards[PID]![BOARD_PATH]!
+    const texts = endBoard.nodes.map((node) => node.text)
+    const start = texts.indexOf('一')
+    expect(texts.slice(start, start + 3)).toEqual(['一', '二', '三'])
+    expect(endBoard.nodes.filter((node) => node.type === 'markdown').every((node) => !node.text?.includes('\n'))).toBe(true)
+  })
+
+  it('only single-line heading nodes are collected into the board TOC, which floats fixed with a square icon toggle', async () => {
+    const { wrapper } = await openBoard(boardHub(singleLineBoard()))
+    const items = wrapper.findAll('[data-testid="board-toc-item"]')
+    expect(items.map((item) => item.text())).toEqual(['记账本 issue 白板', '目标'])
+    expect(items.map((item) => item.attributes('data-node-id'))).toEqual(['h1', 'h2'])
+    expect(items.map((item) => item.attributes('data-toc-level'))).toEqual(['1', '2'])
+    const toggle = wrapper.get('[data-testid="board-toc-toggle"]')
+    expect(toggle.find('svg').exists()).toBe(true)
+    expect(toggle.text().trim()).toBe('')
+    expect(toggle.attributes('aria-label')).toBe('收起目录')
+    expect(wrapper.get('[data-testid="board-toc"]').classes()).not.toContain('is-collapsed')
+    await toggle.trigger('click')
+    expect(wrapper.get('[data-testid="board-toc"]').classes()).toContain('is-collapsed')
+    expect(toggle.attributes('aria-label')).toBe('展开目录')
+  })
+})
+
 describe('board insert operations (T4)', () => {
   it('inserts before the first node from the toolbar and appends markdown from the always-present empty line (no type dropdown)', async () => {
     const { wrapper, hub } = await openBoard()
@@ -574,7 +858,7 @@ describe('board insert operations (T4)', () => {
     expect(wrapper.get('[data-testid="board-node"]').attributes('data-node-type')).toBe('image')
   })
 
-  it('renders one shared split toolbar: 4 move handlers on the left and 2 vertical actions on the right, revealed on hover/focus', async () => {
+  it('renders one left toolbar with exactly handler, insert-above and link buttons, vertically centered in the gutter, revealed on hover/focus', async () => {
     const { wrapper, hub } = await openBoard()
     // No persistent per-node toolbar or edit icon exists.
     expect(wrapper.findAll('[data-testid="board-node-tools"]')).toHaveLength(0)
@@ -583,6 +867,7 @@ describe('board insert operations (T4)', () => {
     const node = wrapper.get('#n2b4')
     Object.defineProperty(node.element, 'offsetLeft', { configurable: true, value: 120 })
     Object.defineProperty(node.element, 'offsetTop', { configurable: true, value: 40 })
+    Object.defineProperty(node.element, 'offsetHeight', { configurable: true, value: 48 })
     await node.trigger('mouseenter')
     await nextTick()
 
@@ -590,26 +875,46 @@ describe('board insert operations (T4)', () => {
     const tools = wrapper.get('[data-testid="board-node-tools"]')
     expect(tools.attributes('data-node-id')).toBe('n2b4')
     expect(tools.attributes('role')).toBe('toolbar')
+    // The row starts after an 84px gutter, so the toolbar never overflows left;
+    // its height matches the row so the flex toolbar vertically centers.
     expect((tools.element as HTMLElement).style.top).toBe('40px')
-    expect((tools.element as HTMLElement).style.left).toBe('120px')
+    expect((tools.element as HTMLElement).style.left).toBe('36px')
+    expect((tools.element as HTMLElement).style.height).toBe('48px')
 
+    // Only the left group exists, with exactly three buttons in order.
+    expect(tools.findAll('.docs-board-tool-group')).toHaveLength(1)
+    expect(tools.find('[data-testid="board-node-side-actions"]').exists()).toBe(false)
     const handlers = tools.get('[data-testid="board-node-handlers"]')
-    expect(handlers.findAll('button')).toHaveLength(4)
-    for (const testId of ['board-node-move-up', 'board-node-move-down', 'board-node-move-top', 'board-node-move-bottom']) {
-      const button = handlers.get(`[data-testid="${testId}"]`)
+    const buttons = handlers.findAll('button')
+    expect(buttons.map((button) => button.attributes('data-testid'))).toEqual([
+      'board-node-handler',
+      'board-insert-before',
+      'board-node-quote',
+    ])
+    for (const button of buttons) {
       expect(button.text().trim()).toBe('')
       expect(button.attributes('aria-label')).toBeTruthy()
       expect(button.attributes('title')).toBeTruthy()
       expect(button.find('svg').exists()).toBe(true)
     }
-    expect(handlers.find('[data-testid="board-node-edit"]').exists()).toBe(false)
-    expect(tools.find('[data-testid="board-insert-after"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="board-node-delete"]').exists()).toBe(false)
-
-    const side = tools.get('[data-testid="board-node-side-actions"]')
-    expect(side.findAll('button')).toHaveLength(2)
-    expect(side.get('[data-testid="board-insert-before"]').attributes('data-before')).toBe('n2b4')
-    expect(side.find('[data-testid="board-node-quote"]').exists()).toBe(true)
+    // Only the handler is draggable; the row itself is never draggable.
+    const handler = handlers.get('[data-testid="board-node-handler"]')
+    expect(handler.attributes('draggable')).toBe('true')
+    expect(handler.attributes('data-board-drag-handle')).toBeDefined()
+    expect(node.attributes('draggable')).toBeUndefined()
+    expect(handlers.get('[data-testid="board-insert-before"]').attributes('data-before')).toBe('n2b4')
+    expect(handlers.get('[data-testid="board-node-quote"]').attributes('title')).toBe('引用到聊天')
+    for (const testId of [
+      'board-node-move-up',
+      'board-node-move-down',
+      'board-node-move-top',
+      'board-node-move-bottom',
+      'board-insert-after',
+      'board-node-delete',
+      'board-node-edit',
+    ]) {
+      expect(tools.find(`[data-testid="${testId}"]`).exists(), testId).toBe(false)
+    }
 
     // Hovering another block moves the same single group (never one DOM copy per block).
     await node.trigger('mouseleave')
@@ -630,7 +935,7 @@ describe('board insert operations (T4)', () => {
     await nextTick()
     expect(wrapper.findAll('[data-testid="board-node-tools"]')).toHaveLength(0)
 
-    // The insert-before button opens the insert form before the hovered node.
+    // The plus button opens the insert form before the hovered node.
     await wrapper.get('#n2b4').trigger('mouseenter')
     await nextTick()
     await wrapper.get('[data-testid="board-insert-before"]').trigger('click')
@@ -647,40 +952,11 @@ describe('board insert operations (T4)', () => {
     expect(nodeOrder(wrapper)[1]).not.toBe('n2b4')
     expect(nodeOrder(wrapper)[2]).toBe('n2b4')
 
-    // Every editable block reserves at least the handler height; the bottom empty line always exists.
+    // Every editable block reserves at least the row height; the bottom empty line always exists.
     for (const id of ['n1a0', 'n2b4', 'n3c8', 'n4d5']) {
       expect((wrapper.get(`#${id}`).element as HTMLElement).style.minHeight).toBe('56px')
     }
     expect(wrapper.find('[data-testid="board-append-input"]').exists()).toBe(true)
-  })
-
-  it('moves blocks up/down/to top/to bottom from the left handlers and disables boundary moves', async () => {
-    const { wrapper, hub } = await openBoard()
-    await hoverNode(wrapper, 'n2b4')
-    const up = wrapper.get('[data-testid="board-node-move-up"]')
-    const down = wrapper.get('[data-testid="board-node-move-down"]')
-    expect(up.attributes('disabled')).toBeUndefined()
-    expect(down.attributes('disabled')).toBeUndefined()
-
-    await down.trigger('click')
-    await flushPromises()
-    await nextTick()
-    expect(lastOps(hub)).toEqual([{ op: 'move', id: 'n2b4', after: 'n3c8' }])
-
-    await hoverNode(wrapper, 'n3c8')
-    await wrapper.get('[data-testid="board-node-move-top"]').trigger('click')
-    await flushPromises()
-    await nextTick()
-    expect(lastOps(hub)).toEqual([{ op: 'move', id: 'n3c8', before: 'n1a0' }])
-
-    // n3c8 is now first: up/top are disabled, moving to the end sends a bare move op.
-    await hoverNode(wrapper, 'n3c8')
-    expect(wrapper.get('[data-testid="board-node-move-up"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-testid="board-node-move-top"]').attributes('disabled')).toBeDefined()
-    await wrapper.get('[data-testid="board-node-move-bottom"]').trigger('click')
-    await flushPromises()
-    await nextTick()
-    expect(lastOps(hub)).toEqual([{ op: 'move', id: 'n3c8' }])
   })
 })
 
@@ -863,16 +1139,34 @@ describe('board node context menu (feedback 167)', () => {
 })
 
 describe('board move and reorder (T4)', () => {
-  it('drags nodes before/after by pointer position, skips self and no-op drops, and restores order on failure', async () => {
+  it('starts drags only from the handler, drops before/after by pointer position, skips self/no-op drops and restores order on failure', async () => {
     const { wrapper, hub } = await openBoard()
     const n1 = wrapper.get('#n1a0').element
     const n2 = wrapper.get('#n2b4').element
     mockRect(n1, 100, 100)
     mockRect(n2, 200, 100)
 
-    // Self drop: no write.
+    // Dragging the row itself is not allowed (only the handler starts a drag).
     fireDrag(n2, 'dragstart')
     await nextTick()
+    fireDrag(n1, 'dragover', { clientY: 110 })
+    await nextTick()
+    expect(wrapper.get('#n1a0').attributes('data-drop-position')).toBeUndefined()
+    fireDrag(n1, 'drop', { clientY: 110 })
+    await nextTick()
+    expect(opsWrites(hub)).toHaveLength(0)
+
+    await wrapper.get('#n2b4').trigger('mouseenter')
+    await nextTick()
+    const dragStartFromHandler = async () => {
+      const handler = wrapper.get('[data-testid="board-node-handler"]')
+      expect(handler.attributes('draggable')).toBe('true')
+      fireDrag(handler.element, 'dragstart')
+      await nextTick()
+    }
+
+    // Self drop: no write.
+    await dragStartFromHandler()
     fireDrag(n2, 'dragover', { clientY: 220 })
     await nextTick()
     fireDrag(n2, 'drop', { clientY: 220 })
@@ -880,13 +1174,15 @@ describe('board move and reorder (T4)', () => {
     expect(opsWrites(hub)).toHaveLength(0)
 
     // Drag n2 onto the top half of n1 => before n1.
-    fireDrag(n2, 'dragstart')
+    await wrapper.get('#n2b4').trigger('mouseenter')
     await nextTick()
+    await dragStartFromHandler()
     fireDrag(n1, 'dragover', { clientY: 110 })
     await nextTick()
     expect(wrapper.get('#n1a0').attributes('data-drop-position')).toBe('before')
     fireDrag(n1, 'drop', { clientY: 110 })
     await flushPromises()
+    await nextTick()
     expect(lastOps(hub)).toEqual([{ op: 'move', id: 'n2b4', before: 'n1a0' }])
     expect(nodeOrder(wrapper)).toEqual(['n2b4', 'n1a0', 'n3c8', 'n4d5'])
 
@@ -895,8 +1191,9 @@ describe('board move and reorder (T4)', () => {
     const n1After = wrapper.get('#n1a0').element
     mockRect(n2After, 100, 100)
     mockRect(n1After, 200, 100)
-    fireDrag(n2After, 'dragstart')
+    await wrapper.get('#n2b4').trigger('mouseenter')
     await nextTick()
+    await dragStartFromHandler()
     fireDrag(n1After, 'dragover', { clientY: 210 })
     await nextTick()
     fireDrag(n1After, 'drop', { clientY: 210 })
@@ -912,7 +1209,10 @@ describe('board move and reorder (T4)', () => {
     const failN2 = failingWrapper.get('#n2b4').element
     mockRect(failN1, 100, 100)
     mockRect(failN2, 200, 100)
-    fireDrag(failN2, 'dragstart')
+    await failingWrapper.get('#n2b4').trigger('mouseenter')
+    await nextTick()
+    const failHandler = failingWrapper.get('[data-testid="board-node-handler"]')
+    fireDrag(failHandler.element, 'dragstart')
     await nextTick()
     fireDrag(failN1, 'dragover', { clientY: 110 })
     await nextTick()

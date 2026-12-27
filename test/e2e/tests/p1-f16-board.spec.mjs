@@ -33,10 +33,12 @@ const COS_EDIT_DONE = '改好了';
 const QUOTE_NODE_PREFIX = '## 待定';
 const BOSS_QUOTE_COMMENT = '冲突以最后修改时间为准';
 const COS_QUOTE_REPLY = '收到你对「待定」那条的意见';
-const BOSS_NEXT_TEXT = '## 下一步\n\nBoss 写的下一步：先做离线记账，再补同步。\n\n## 范围\n\n本期只做单机记账与联网补同步，不做多人协作和报表。';
-const COS_EDGE_TEXT = '## 边界\nCoS 改的边界：离线只追加写入，不覆盖已有账目。';
-const BOSS_BG_TEXT = '## 背景\n\nBoss 写的背景：外面常常没信号，断网也要能记一笔。\n\n## 用户\n\n经常在外面消费、需要随手记一笔的普通用户。';
-const COS_BG_TEXT = '## 背景\nCoS 刚改过的背景：断网时能记一笔，联网后补同步。';
+// Feedback 179–183: one block per line; Boss edits a single-line markdown
+// block so the heading shortcut round-trips to one JSONL node.
+const BOSS_NEXT_TEXT = '## 下一步：Boss 写的下一步，先做离线记账。';
+const COS_EDGE_TEXT = '## 边界：CoS 改的边界，离线只追加写入，不覆盖已有账目。';
+const BOSS_BG_TEXT = '## 背景：Boss 写的背景，外面常常没信号，断网也要能记一笔。';
+const COS_BG_TEXT = '## 背景：CoS 刚改过的背景，断网时能记一笔，联网后补同步。';
 
 function cosMessage(cosChat, text) {
   return cosChat.locator('[data-testid="message-item"]').filter({ hasText: text }).first();
@@ -90,9 +92,26 @@ async function hoverNode(page, id) {
   await locator.hover();
   const tools = page.locator('[data-testid="board-node-tools"]');
   await expect(tools).toHaveAttribute('data-node-id', id);
-  // The shared toolbar wrapper is a zero-height positioning box; its buttons
-  // carry the visible hit area, so assert on the quote button (right column).
-  await expect(tools.locator('[data-testid="board-node-quote"]')).toBeVisible();
+  // Feedback 180–182: one left toolbar with handler + add + link only, in
+  // the reserved left gutter, vertically centered with the block text.
+  await expect(tools.locator('[data-testid="board-node-handlers"] button')).toHaveCount(3);
+  await expect(tools.locator('[data-testid="board-node-side-actions"]')).toHaveCount(0);
+  await expect(tools.locator('[data-testid="board-node-move-up"]')).toHaveCount(0);
+  await expect(tools.locator('[data-testid="board-node-handler"]')).toHaveAttribute('draggable', 'true');
+  await expect(locator).not.toHaveAttribute('draggable', 'true');
+  const quoteButton = tools.locator('[data-testid="board-node-quote"]');
+  await expect(quoteButton).toBeVisible();
+  const handlerBox = await tools.locator('[data-testid="board-node-handler"]').boundingBox();
+  const nodeBox = await locator.boundingBox();
+  const boardBox = await page.getByTestId('board-view').boundingBox();
+  expect(handlerBox, 'handler box').toBeTruthy();
+  expect(nodeBox, 'node box').toBeTruthy();
+  expect(boardBox, 'board box').toBeTruthy();
+  expect(handlerBox.x).toBeGreaterThanOrEqual(boardBox.x - 0.5);
+  expect(
+    Math.abs(handlerBox.y + handlerBox.height / 2 - (nodeBox.y + nodeBox.height / 2)),
+    'toolbar vertically centered with the row text',
+  ).toBeLessThanOrEqual(4);
   return locator;
 }
 
@@ -489,6 +508,73 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     expect(badBoard.badLines).toHaveLength(1);
     expect(badBoard.badLines[0].line).toBe(corruptLineNo);
     expect(badBoard.nodes).toHaveLength(goodBoard.nodes.length - 1);
+
+    /* ---------------- Single-block editing: markdown shortcut + Enter ---------------- */
+    await collapseCosChat(page);
+    const todoNow = nodeByText(badBoard, '## 待定');
+    const todoLocator = nodeLocator(page, todoNow.id);
+    await todoLocator.scrollIntoViewIfNeeded();
+    await openBossEdit(page, todoNow.id);
+    const todoEditor = todoLocator.getByTestId('board-node-editor');
+    await expect(todoEditor).toContainText('同步冲突时以哪边为准');
+    await typeBlocks(page, todoEditor, '## 待定：Boss 新加');
+    await expect(todoEditor).toContainText('待定：Boss 新加');
+    await expect(todoEditor).not.toContainText('## 待定');
+
+    // Enter at the end opens a fresh block after this node; it becomes a new
+    // single-line node once Boss types into it and leaves the block.
+    await page.keyboard.press('Enter');
+    const pending = page.getByTestId('board-node-pending');
+    await expect(pending).toBeVisible();
+    const pendingEditor = pending.getByTestId('board-node-editor');
+    await pendingEditor.click();
+    await page.keyboard.type('记录一条新的验收项');
+    await leaveBoardEditor(page);
+    await expect(pending).toHaveCount(0, { timeout: 20_000 });
+
+    await expect
+      .poll(async () => {
+        const board = await fetchBoard(hub, projectId);
+        return board.nodes.some((node) => node.text === '记录一条新的验收项');
+      }, { timeout: 20_000 })
+      .toBe(true);
+    const afterBlocks = await fetchBoard(hub, projectId);
+    const todoSaved = afterBlocks.nodes.find((node) => node.id === todoNow.id);
+    expect(todoSaved.text).toBe('## 待定：Boss 新加');
+    const newBlock = afterBlocks.nodes.find((node) => node.text === '记录一条新的验收项');
+    expect(newBlock, 'new single-line block inserted after the edited node').toBeTruthy();
+    expect(
+      afterBlocks.nodes[afterBlocks.nodes.findIndex((node) => node.id === todoNow.id) + 1].id,
+    ).toBe(newBlock.id);
+    // New and edited blocks are stored as one line each (the fixture's older
+    // legacy multi-line nodes stay untouched).
+    expect(String(todoSaved.text)).not.toContain('\n');
+    expect(String(newBlock.text)).not.toContain('\n');
+    expect(String(afterBlocks.nodes.find((node) => node.id === bgNow.id).text)).not.toContain('\n');
+    expect(String(afterBlocks.nodes.find((node) => node.id === edgeNow.id).text)).not.toContain('\n');
+    expect(readBoardLines(file).some((line) => line.includes('"记录一条新的验收项"'))).toBe(true);
+
+    /* ---------------- TOC: single-line headings only, fixed floating, square toggle ---------------- */
+    const toc = page.getByTestId('board-toc');
+    await expect(toc).toBeVisible();
+    await expect(toc).toHaveCSS('position', 'fixed');
+    const tocItems = page.locator('[data-testid="board-toc-item"]');
+    await expect(tocItems).toHaveText([
+      '背景：Boss 写的背景，外面常常没信号，断网也要能记一笔。',
+      '待定：Boss 新加',
+      '边界：CoS 改的边界，离线只追加写入，不覆盖已有账目。',
+    ]);
+    const tocToggle = page.getByTestId('board-toc-toggle');
+    await expect(tocToggle.locator('svg')).toHaveCount(1);
+    await expect(tocToggle).toHaveText('');
+    const toggleBox = await tocToggle.boundingBox();
+    expect(toggleBox, 'toc toggle box').toBeTruthy();
+    expect(Math.abs(toggleBox.width - toggleBox.height)).toBeLessThanOrEqual(1);
+    expect(toggleBox.width).toBeGreaterThanOrEqual(32);
+    const tocBox = await toc.boundingBox();
+    const tocViewport = page.viewportSize();
+    expect(tocBox.x + tocBox.width).toBeLessThanOrEqual(tocViewport.width);
+    expect(tocBox.x).toBeGreaterThanOrEqual((await page.getByTestId('board-view').boundingBox()).x);
 
     assertNoFakeScriptFailures(nodeDataDir);
     expect(pageErrors, `page errors: ${pageErrors.join(' | ')}`).toEqual([]);
