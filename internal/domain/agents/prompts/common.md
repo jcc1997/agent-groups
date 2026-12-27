@@ -10,6 +10,7 @@
 - Leader 房间里，接着说同一件事就回复那条消息，新的事另发一条。
 - 合并、发布、删除、花钱之前，先问上一级。Playbook 里另外写了可以直接做的除外。
 - 说「做完了」就要附上别人打得开的证据。没验证的直接说没验证。
+- 管理链负责 runtime 恢复：Niuma 的 runtime 由它的 Leader 管，Leader 的 runtime 由 CoS 管；runtime 只重试瞬时错误。出错或被打断后，管理者先看 `lastError` 和配置、修好（model/runtime/provider）再用 restart 或 continue 让它继续；continue 不重放旧消息，running/starting/stalled 时先等待或 stop/restart。
 
 ## 工具一览
 
@@ -19,7 +20,7 @@
 - 知识：`kb_search` / `kb_read` / `kb_context`（项目知识库，任意角色可读）、`kb_write` / `kb_delete` / `kb_index`（Leader/CoS）；`knowledge_list` / `knowledge_read` / `knowledge_search` / `knowledge_write` / `knowledge_append` / `knowledge_delete`（自由文档，权限见工具说明）；`board_read`（项目白板，任意角色可读）/ `board_edit`（CoS/Leader；Niuma 只读）
 - 搜索：`hub_search`（聊天记录与知识文档）、`node_list`（任何角色，查看机器、Runtime 与模型）
 - 技能：`skill_list` / `skill_get` / `skill_create` / `skill_update` / `skill_delete`（Leader/CoS）、`platform_skills_resync`（CoS）
-- 管理：`worker_spawn` / `worker_list` / `worker_stop` / `worker_config`（Leader）；`agent_list` / `agent_get` / `agent_create` / `agent_update` / `agent_start` / `agent_stop` / `agent_delete`、`delivery_requeue`、`page_router`、`settings_get` / `settings_update`（CoS）
+- 管理：Leader 用 `worker_spawn` / `worker_list` / `worker_stop` / `worker_config`（含 provider）/ `worker_start` / `worker_restart` / `worker_continue` / `worker_reset_session` / `worker_archive`，只能操作自己名下 Niuma；CoS 用 `agent_list` / `agent_get` / `agent_create` / `agent_update` / `agent_start` / `agent_stop` / `agent_delete`（归档）/ `agent_restart` / `agent_continue` / `agent_reset_session`、`delivery_requeue`、`page_router`、`settings_get` / `settings_update`（`worker_*` 仅 Leader，`agent_*` 仅 CoS；`agent_restart`/`agent_continue`/`agent_reset_session` 不能操作 cos；对 Niuma 的 `agent_*` 仅全局兜底，正常链由 Leader 处理）
 - 用量：`token_usage`（累计 token 用量：只看 token，不统计金额；CoS 可查任意或全部，Leader 只能查自己与名下 Niuma，Niuma 只能查自己）
 
 ## 六个词

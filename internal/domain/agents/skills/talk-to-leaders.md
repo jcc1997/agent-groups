@@ -1,19 +1,19 @@
 # 和 Leader 沟通
 
-**什么时候用：** 派活、回答、追问、改方向、协调两位 Leader。
+**什么时候用：** 派活、回答、追问、改方向、协调 Leader。
 
-**先办哪一件：** Boss 的话最先；有人在等你的先办，其中先办能让最多人动起来的；平常汇报最后看，没有新内容就不回。
+**先办哪一件：** Boss 的话最先；先办能让最多人动起来；汇报最后看，无新内容不回。
 
 **六种来回：**
-- 派活：说一句话加 issue 链接 → Leader 用自己的话复述 → 理解错了当场纠正，Leader 开始 Frame。
-- 提问：Leader 问 → 查、想、回答；答不了就先回「我去问 Boss」，再去 CoS Chat 问，得到明确答案才说完。
-- 看 Frame、验收：Leader 说 Frame 写好了或发来 Final Rollup → 说可以，或写清哪里不行 → Leader 改了再交；来回三次还不行，停下来重新讲一遍想要什么。
-- 追问进展：先看 `work_overview`，Hub 里有的不去打扰；看不出来才问。
-- 改方向：用 `room_say` 的顶层参数 `interrupt: true`（CoS 在 Leader 房、Leader 在团队房可用）告诉受影响的每一位：哪里变了、手上的怎么处理 → 每位复述 → 该改的 Frame 改了重交，每位都确认了才完。
-- 协调：传的是结论和链接，不是转述；具体内容由懂的那位写成文档。两边说法不一样，按 Boss 的目标定，写在 issue 上。
+- 派活：一句 issue 链接 → Leader 复述 → 错了当场纠正。
+- 提问：Leader 问 → 查、想、答；答不了先回「我去问 Boss」，再去 CoS Chat 问。
+- 看 Frame、验收：Leader 说 Frame 好了或发来 Final Rollup → 说可以，或写清不行在哪 → 改了再交；三次不行停下重讲。
+- 追问进展：先看 `work_overview`，Hub 有的不打扰；看不出才问。
+- 改方向：用 `room_say` 的顶层参数 `interrupt: true`（CoS 在 Leader 房、Leader 在团队房可用）告诉每位：哪里变了、怎么办 → 各自复述 → Frame 改了重交，确认才完。
+- 协调：传结论和链接，不是转述；懂的人写文档。说法不同按 Boss 定，写到 issue。
 
-**要教什么：** 说清要什么结果、为什么、什么时候要回复，不教 Leader 怎么做。一次说完，要改的几条一起列出来；退回时说清哪一条、差在哪、改成什么样算行。重要的决定写到 issue 上，不只留在聊天里。有事找 Leader，不越过它去指挥 Niuma。没有新内容就不回，不发「收到」「辛苦了」。
+**要教什么：** 说清要什么结果、为什么、何时回复，不教怎么做。要改的一次说完；退回说清哪条差在哪、怎样算行。决定写到 issue。有事找 Leader，不越过它去指挥 Niuma。
 
-**两条补充：** `interrupt: true` 只在「停下」和「方向变了」时用，其余等对方忙完。Leader 没回，先看它是在忙、离线还是出错，再决定等、再问一次，还是改派。
+**补充：** `interrupt: true` 只在「停下」和「方向变了」时用，其余等忙完。Leader 没回，先看它是在忙、离线还是出错；出错用 `agent_get`/`agent_list` 看 `lastError`，用 `agent_update` 修 model/runtime/provider，然后 `agent_restart`/`agent_continue` 恢复（running/starting/stalled 不能 continue，先等或 stop/restart）；Niuma 由 Leader 用 `worker_*` 处理。
 
-**裁决请求：** 同意就发 `room_say` 的 `{"type":"decision","request":"请求消息 id","approve":true}`；不同意写 `approve:false` 并在同一条消息写清理由。只回「可以」不改状态；`work_overview` 看等在 CoS 的请求。
+**裁决请求：** 同意发 `room_say` 的 `{"type":"decision","request":"请求 id","approve":true}`；不同意写 `approve:false` 并同条写清理由；`work_overview` 看等在 CoS 的请求。

@@ -32,7 +32,7 @@
 | H-15 | 低 | `issues.go` 状态错误 hint 提「submit acceptance / Final Rollup」，没有 acceptance 工具；应指向 `room_say` final_rollup 请求卡 + decision | `internal/app/issues.go:131-132,143-144` | 修 |
 | H-16 | 低 | `kb_index` 未限制角色（Niuma 也能重建索引），与写工具角色约定不一致 | `internal/app/knowledge_tools.go:368` | 修：Leader/CoS |
 | H-17 | 低 | `board_edit` 只返回 `{projectId,path,changed}` 不返回 `href`，而 skill 说 URL 用工具返回的（只有 `board_read` 返回 Href） | `internal/app/board_tools.go:59-64` | 记录，后续 |
-| H-18 | 待修 | 被打断/出错的回合在模型切换、restart 后不会自动续跑（T3 尝试 1），Agent 停在 idle/error，需要新消息 | T3 记录；`internal/app/delivery*`、runtime error 恢复路径 | 后续 issue：回合恢复 |
+| H-18 | 已修 | 被打断/出错的回合在模型切换、restart 后不会自动续跑（T3 尝试 1），Agent 停在 idle/error，需要新消息 | T3 记录；`internal/app/delivery*`、runtime error 恢复路径 | 已解决：设计改为管理链负责 runtime 恢复，不再自动重放；Task 1 `feat/manager-continue` 合并 `42e41348`，Task 2 指引/通知 `fix/manager-guidance`；见下文「H-18 结果」 |
 | H-19 | 待修 | Token 用量没有进入 Hub：OpenCode adapter 发出 usage / turn.end `usage`，但 `runtime.Event`/nodewire/Hub 没带、没有查询入口；试跑只能读每 agent 的 OpenCode DB | `internal/runtime/port.go:90`、`internal/app/turns.go`、`metrics.go` | 后续 issue：token 用量观测（只看 token，不算钱） |
 | H-20 | 待修 | 请求/裁决卡片仍是自由 JSON parts（`content` 松散数组），无 schema oneOf 约束，只能靠提示词/skill/描述纠正 | `internal/app/tools.go:54`、`internal/domain/shared/types.go` | 后续 issue |
 | H-21 | 待评估 | 无真实浏览器验收能力，Niuma 只能静态审阅 + HTTP 实测 | T3 两次项目的 Handback | 后续 Proposal |
@@ -55,7 +55,7 @@
 
 - Hub 产品层：`fix/agent-guidance-review`（H-2~H-16 的提示词/skill/描述/提示/校验 + 测试）、`fix/claude-tool-allowlist`（H-1）。
 - AG 项目自身层：本次文档提交（A-1~A-4、A-6）。
-- 后续 issue（同一份共识，不绕过）：H-18 回合恢复、H-19 token 用量观测、H-20 卡片 schema 约束、H-21 浏览器验收、A-5 harness 归档、H-22 按角色过滤工具。
+- 后续 issue（同一份共识，不绕过）：H-20 卡片 schema 约束、H-21 浏览器验收、A-5 harness 归档、H-22 按角色过滤工具；H-18 已由 `feat/manager-continue` + `fix/manager-guidance` 解决（见下文）。
 
 ## 相关
 
@@ -68,6 +68,10 @@
 - **Hub 产品层 H-2~H-16**：`fix/agent-guidance-review`（`f76e7e5c` + review 跟进 `b6d8112a`，合并 `c0114f32`）——提示词/内置 skill 修正与「工具一览」、`mentions`/`interrupt`/`task_create`/`task_read`/`agent_start`/`board_*` 等，工具描述与 schema 对齐（role 限制、`kb_*`/`knowledge_*` 互指、`worker_list`、`skill_update.slug`），task owner 角色校验（`task_assign`/`task_update` 拒绝非 Niuma 且非自己；`task_create` 角色错误明确；不发 `task.assign.rejected` 审计），`kb_index` 限制 Leader/CoS，死工具 hint（`agent_retry`/`switch_model`）与非法的 `room_enter` 建议移除；同步更新 `docs/architecture.md`、`docs/collaboration.md`。独立 reviewer 意见已处理：`customSkills` schema 撤回（legacy 不生效）、`common.md` 工具一览权限补全、team-facing hint 只提 CoS、文档权限描述同步。`make check` 通过。
 - **AG 项目自身层 A-1~A-4、A-6**：本次文档提交修正 `feature-acceptance/SKILL.md`（同一条消息）、`docs/project/agent-as-user.md`（token-only 口径 + 静态 review 两层流程）、`docs/project/playbook.md`（只记 token 消耗与耗时）、`docs/README.md`、`docs/project/trials/2026-12-27-t3.md`（去掉金额表述）；`docs/architecture.md`/`docs/collaboration.md` 同步（拒绝理由同一条消息、task owner 角色、`kb_index` 权限）。
 - **Hub 产品层 H-19（token 用量观测，只看 token）**：`feat/token-usage`（`86e7f684` + review 修复 `b9d3f6ba`，合并 `4e1295ba`）——OpenCode adapter 从 `session.usage.updated` 的 session 累计值计算每回合 token 增量（跨 adapter 重启用持久化基线 `usage.json` 防重复计数；回退/取消屏障处理；取负保护）；`runtime.Event`/nodewire/hub 透传 additive `usage`；回合 end 记录写 `usage`；SQLite 新表 `agent_token_usage` 按 agent 累计（重启保留）；新 MCP 工具 `token_usage`（CoS 可查全部/任意，Leader 查自己/自己 Niuma，Niuma 只查自己）；只统计 input/output/reasoning/cacheRead/cacheWrite，不统计金额。reviewer 发现并修复了 session 恢复时重复计数问题。`make check` 通过（首跑 app 包 `TestT3bNotifiedSeqAntiLoop` 偶发失败，单跑与整轮重跑均通过）。
+- **Hub 产品层 H-18（manager runtime controls + 指引/通知适配）**：
+  - 设计（Boss 确认）：管理链负责 runtime 恢复——Niuma 归 Leader、Leader 归 CoS；runtime 只重试瞬时错误；管理者动作显式、可审计；恢复后不自动重放旧消息，用显式 `continue` 发送新的继续提示。
+  - Task 1：`feat/manager-continue`（合并 `42e41348`）——Leader 新增 `worker_start`/`worker_restart`/`worker_continue`/`worker_reset_session`/`worker_archive`（严格只能操作自己名下 Niuma），`worker_config` 支持 `provider`；CoS 新增 `agent_restart`/`agent_continue`/`agent_reset_session`（不能操作 cos，对 Niuma 仅全局兜底）；`worker_list`/`agent_get` 带 `lastError*`；continue 语义、并发与审计见 `docs/architecture.md` 与 `docs/collaboration.md`。
+  - Task 2：`fix/manager-guidance`——`agent.error` hint 按收件人和目标角色区分并保留 per-notice payload（收件人集合/去重不变）：Niuma→Leader 用 `worker_list` 看 `lastError`、`worker_config` 修 model/runtime/provider（`model_unavailable` 先 `node_list`）后 `worker_continue`/`worker_restart`，换节点/权限/凭据找 CoS；Niuma→CoS 说明已通知其 Leader 处理、仅在 Leader 需要换节点/权限/凭据或无法处理时协助（`agent_*` 兜底，并让 Leader 用 `worker_continue`）；Leader→CoS 用 `agent_get`/`agent_update`/`agent_continue`/`agent_restart`（`model_unavailable` 先 `node_list`）。`delivery.failed` hint 改为接收方管理者恢复/唤醒（Leader 对 Niuma 用 `worker_start`/`worker_continue`，CoS 对 Leader 用 `agent_start`/`agent_continue`）、操作者界面启动后重发或 CoS `delivery_requeue`；平台不自动重启/改派/重放。`NOT_CAUGHT_UP` hint 改为找各自管理者 restart/continue。`common.md`/`leader.md`/`cos.md` 与 `lead-niuma`/`talk-to-leaders` 补管理链职责、新工具与处理流程；测试覆盖三种角色 hint 的关键词/禁用词/权限、工具一览与 72 工具注册表一致、提示词/skill 预算与无 Boss 泄漏。`go test ./internal/app ./internal/domain/agents ./internal/hub -count=1` 通过。
 - **仍待跟进（不绕过，按顺序排）**：
-  1. H-18 被打断/出错回合的恢复（尝试 1）：涉及消息重放/恢复语义，需按仓库规则先写「需要决定」给 Boss 定方案（选项：模型修复/重启后重投最后失败 delivery，或只发系统提醒让 Agent 继续，或加 explicit retry 工具）。
-  2. H-20 卡片 schema 约束、H-21 浏览器验收、H-22 工具按角色过滤、H-17 `board_edit` 返回 `href`、H-7「我的任务」工具、H-24（pre-existing）Leader 用 `task_create`/`task_update` 指派的 Niuma 未限制必须属于自己、A-5 trial harness 收进仓库。
+  1. H-20 卡片 schema 约束、H-21 浏览器验收、H-22 工具按角色过滤、H-17 `board_edit` 返回 `href`、H-7「我的任务」工具、H-24（pre-existing）Leader 用 `task_create`/`task_update` 指派的 Niuma 未限制必须属于自己、A-5 trial harness 收进仓库。
+  - H-18 已移入上方修复结果；合并后对 PRD-03 / AG-07 等全局 review 后续项的复核见 [2026-12-27-global-review.md](2026-12-27-global-review.md)（本次不改该基线报告，也不把其中的新发现算作 H-18 修复）。

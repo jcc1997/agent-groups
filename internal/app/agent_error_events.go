@@ -138,14 +138,32 @@ func (a *App) recordRecoveryAttempt(ctx context.Context, agentID, action, result
 }
 
 // agentErrorNoticeHint is the recipient-facing recovery hint on agent.error
-// notices. It names only tools that exist (CoS agent_update + agent_start) and
-// never removed tools such as switch_model; team-facing recipients only see
-// the CoS role, not Boss-level semantics.
-func agentErrorNoticeHint(kind string) string {
-	if kind == "model_unavailable" {
-		return "当前模型不可用：请 CoS 用 agent_update 换成该机器/运行时下可用的 model，再用 agent_start 启动或重启该 Agent。"
+// notices. Recovery is owned by the management chain (Niuma -> Leader ->
+// CoS): the hint names only tools the recipient can actually call and the
+// correct owner for that role. team-facing recipients only see the CoS role,
+// not Boss-level semantics; removed tools such as switch_model/agent_retry are
+// never named.
+func agentErrorNoticeHint(kind, targetRole, recipientRole string) string {
+	modelUnavailable := kind == "model_unavailable"
+	switch {
+	case targetRole == shared.RoleNiuma && recipientRole == shared.RoleLeader:
+		if modelUnavailable {
+			return "你名下 Niuma 出错：先用 worker_list 看它的 lastError 和配置；模型不可用时先用 node_list 查看该机器/运行时可用模型，再用 worker_config 修 model（必要时改 runtime/provider）；修好后用 worker_continue 让它继续，或用 worker_restart 重启。要换节点、权限或凭据时找 CoS。"
+		}
+		return "你名下 Niuma 出错：先用 worker_list 看它的 lastError 和配置，用 worker_config 修 model/runtime/provider（模型不可用时先用 node_list 查看该机器/运行时可用模型）；修好后用 worker_continue 让它继续，或用 worker_restart 重启。要换节点、权限或凭据时找 CoS。"
+	case targetRole == shared.RoleNiuma && recipientRole == shared.RoleCoS:
+		if modelUnavailable {
+			return "已通知它的 Leader 处理（查 lastError、用 node_list 看该机器可用模型、修配置后让 Niuma 继续）。仅在 Leader 需要换节点/权限/凭据或无法处理时协助：请 CoS 用 agent_get/agent_update 修 model/runtime/provider（必要时用 agent_restart/agent_continue 兜底），并让 Leader 用 worker_continue 发起继续；正常链由 Leader 处理 Niuma，worker_* 仅 Leader 可调用。"
+		}
+		return "已通知它的 Leader 处理（查 lastError、修配置后用 worker_continue 让 Niuma 继续或 worker_restart 重启）。仅在 Leader 需要换节点/权限/凭据或无法处理时协助：请 CoS 用 agent_get/agent_update 修 model/runtime/provider（必要时先用 node_list 看可用模型，并用 agent_restart/agent_continue 兜底），并让 Leader 用 worker_continue 发起继续；正常链由 Leader 处理 Niuma，worker_* 仅 Leader 可调用。"
+	case targetRole == shared.RoleLeader && recipientRole == shared.RoleCoS:
+		if modelUnavailable {
+			return "请 CoS 用 agent_get 看该 Leader 的 lastError 和配置；模型不可用时先用 node_list 查看该机器/运行时可用模型，再用 agent_update 修 model（必要时改 runtime/provider）；修好后用 agent_continue 让它继续，或用 agent_restart 重启。"
+		}
+		return "请 CoS 用 agent_get 看该 Leader 的 lastError 和配置，用 agent_update 修 model/runtime/provider（模型不可用时先用 node_list 查看该机器/运行时可用模型）；修好后用 agent_continue 让它继续，或用 agent_restart 重启。"
+	default:
+		return "请按管理链处理（Niuma 找 Leader，Leader 找 CoS）：先看 lastError 和配置并修复，再用 restart/continue 恢复。"
 	}
-	return "请 CoS 用 agent_update 修改 model（必要时再改 runtime/provider）后再用 agent_start 启动，或由 CoS 重启该 Agent。"
 }
 
 // sendAgentErrorNotices sends one durable agent.error Notice per recipient:
@@ -191,28 +209,34 @@ func (a *App) sendAgentErrorNotices(ctx context.Context, agent shared.Agent, ev 
 	if ev.Message != "" {
 		readable += "（" + ev.Message + "）"
 	}
-	hint := agentErrorNoticeHint(ev.Kind)
-	payload := map[string]any{
-		"agentId":   ev.AgentID,
-		"agentName": agent.Name,
-		"role":      ev.Role,
-		"kind":      ev.Kind,
-		"code":      ev.Code,
-		"model":     ev.Model,
-		"runtime":   ev.Runtime,
-		"nodeId":    ev.NodeID,
-		"nodeName":  nodeName,
-		"at":        ev.At,
-		"message":   readable,
-		"hint":      hint,
-	}
-	raw, _ := json.Marshal(payload)
 	seen := map[string]bool{}
 	for _, recipientID := range recipients {
 		if recipientID == "" || seen[recipientID] || recipientID == agent.ID {
 			continue
 		}
 		seen[recipientID] = true
+		role := shared.RoleCoS
+		if agent.Role == shared.RoleNiuma && recipientID == agent.LeaderID {
+			role = shared.RoleLeader
+		}
+		// Hint is per-notice (per-recipient): the same episode tells a Leader
+		// to use worker_* on its Niuma and tells CoS to use agent_* for a
+		// Leader (or to assist the Leader for a Niuma).
+		payload := map[string]any{
+			"agentId":   ev.AgentID,
+			"agentName": agent.Name,
+			"role":      ev.Role,
+			"kind":      ev.Kind,
+			"code":      ev.Code,
+			"model":     ev.Model,
+			"runtime":   ev.Runtime,
+			"nodeId":    ev.NodeID,
+			"nodeName":  nodeName,
+			"at":        ev.At,
+			"message":   readable,
+			"hint":      agentErrorNoticeHint(ev.Kind, agent.Role, role),
+		}
+		raw, _ := json.Marshal(payload)
 		notice := shared.Notice{
 			ID:        id.New("not"),
 			AgentID:   recipientID,
