@@ -135,6 +135,7 @@ const initialNodeId = ref('')
 const promptPreview = ref<PromptPreview | null>(null)
 const promptPreviewError = ref('')
 const skills = ref<string[]>([])
+// No UI entry (feedback 209): kept only to round-trip the stored flag on save.
 const inheritLeaderConfig = ref(true)
 const permissions = ref<
   Required<Pick<EffectiveAgentPermissions, 'allowCreateNiuma' | 'workspaceAccess' | 'networkAccess'>> & {
@@ -927,7 +928,7 @@ onBeforeUnmount(() => {
   <div ref="root" class="leader-config settings-shell" data-testid="leader-config-panel" :data-agent-id="props.leaderId">
     <div class="config-head">
       <IconButton data-testid="config-back" label="返回" title="返回上一页" :on-click="handleBack">
-        <Icon name="arrow-left" :size="16" />
+        <Icon name="arrow-left" :size="18" />
       </IconButton>
       <div class="config-head-copy">
         <div class="config-title">Leader 配置</div>
@@ -941,7 +942,7 @@ onBeforeUnmount(() => {
           :loading="restarting"
           :disabled="loading || restarting || saving || savingSkills || isArchived"
           :on-click="restartLeader"
-        ><Icon v-if="!restarting" name="power" :size="15" /></Button>
+        ><Icon v-if="!restarting" name="power" :size="18" /></Button>
         <Button
           class="config-icon-btn"
           variant="solid"
@@ -951,7 +952,7 @@ onBeforeUnmount(() => {
           :loading="saving"
           :disabled="loading || restarting"
           :on-click="save"
-        ><Icon v-if="!saving" name="check" :size="15" /></Button>
+        ><Icon v-if="!saving" name="check" :size="18" /></Button>
       </div>
     </div>
 
@@ -1162,13 +1163,6 @@ onBeforeUnmount(() => {
                   <option value="zh">中文</option>
                   <option value="en">English</option>
                 </SelectInput>
-              </Field>
-              <Field layout="row" label="继承上级配置">
-                <Switch
-                  v-model="inheritLeaderConfig"
-                  data-testid="config-inherit-toggle"
-                  title="开启后继承上级/平台默认配置；在此修改即覆盖继承值。"
-                />
               </Field>
             </div>
 
@@ -1432,7 +1426,16 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .config-head-copy { flex: 1; min-width: 0; }
-.config-icon-btn { width: 32px; height: 32px; padding: 0; justify-content: center; gap: 0; }
+.config-icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+}
+.config-icon-btn :deep(svg) { display: block; flex: 0 0 auto; }
 .config-icon-btn :deep(.btn-spinner) { margin-right: 0; }
 .config-actions { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--space-1); }
 .config-archived-note { margin: 0 0 var(--space-2); }

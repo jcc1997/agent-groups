@@ -1150,6 +1150,9 @@
   grid-column: 2;
   margin: 0;
 }
+/* Switch rows keep the left label centered on the switch (feedback 209). */
+.settings-shell .ui-field--row:has(> .ui-field__control > .switch) { align-items: center; }
+.settings-shell .ui-field--row:has(> .ui-field__control > .switch) > .field-label { padding-top: 0; }
 .settings-shell .ui-form-row > .ui-form-hint {
   grid-column: 2;
   margin: 0;

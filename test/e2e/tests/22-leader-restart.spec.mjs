@@ -58,6 +58,15 @@ test('Leader settings restart confirms first, warns on unsaved edits, preserves 
   await expect(restart).toHaveAttribute('aria-label', '重启 Leader');
   await expect(restart).toHaveAttribute('title', /重启 Leader/);
   await expect(restart.locator('svg')).toBeVisible();
+  // Feedback 211: header icon buttons render a ~18px icon.
+  const restartIcon = await restart.locator('svg').boundingBox();
+  expect(restartIcon?.width).toBe(18);
+  expect(restartIcon?.height).toBe(18);
+  await expect(config.getByTestId('config-save').locator('svg')).toHaveAttribute('width', '18');
+  await expect(config.getByTestId('config-back').locator('svg')).toHaveAttribute('width', '18');
+  // Feedback 209: the inherited-config switch row is gone from the basic section.
+  await expect(config.getByTestId('config-inherit-toggle')).toHaveCount(0);
+  await expect(config.getByTestId('config-section-basic')).not.toContainText('继承上级配置');
   await expect(restart).toBeEnabled({ timeout: 15_000 });
   await expect(config.getByTestId('config-cancel')).toHaveCount(0);
   await expect(config.getByTestId('config-back')).toBeVisible();

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -527,6 +529,38 @@ describe('Agent 页：头部与布局反馈', () => {
     expect(save.attributes('title')).toBeTruthy()
     expect(save.text().trim()).toBe('')
     expect(save.find('svg').exists()).toBe(true)
+
+    // Feedback 211: header icons render at ~18px inside square icon buttons.
+    for (const testid of ['config-back', 'config-restart', 'config-save']) {
+      const icon = wrapper.get(`[data-testid="${testid}"] svg`)
+      expect(icon.attributes('width'), testid).toBe('18')
+      expect(icon.attributes('height'), testid).toBe('18')
+    }
+    expect(restart.classes()).toContain('config-icon-btn')
+    expect(save.classes()).toContain('config-icon-btn')
+  })
+
+  it('styles config header icon buttons square and centered with ~18px icons (feedback 211)', () => {
+    const files = [
+      'src/components/LeaderConfig.vue',
+      'src/components/leader/LeaderConfigPanel.vue',
+    ]
+    for (const file of files) {
+      const source = readFileSync(resolve(process.cwd(), file), 'utf8')
+      const match = source.match(/\.config-icon-btn\s*\{([^}]*)\}/)
+      expect(match, file).not.toBeNull()
+      const rule = match?.[1] ?? ''
+      expect(rule, file).toContain('width: 32px')
+      expect(rule, file).toContain('height: 32px')
+      expect(rule, file).toContain('padding: 0')
+      expect(rule, file).toContain('display: inline-flex')
+      expect(rule, file).toContain('align-items: center')
+      expect(rule, file).toContain('justify-content: center')
+    }
+    // Feedback 209: switch rows keep the left label and the switch aligned on
+    // the same center line.
+    const settingsCss = readFileSync(resolve(process.cwd(), 'src/styles/settings.css'), 'utf8')
+    expect(settingsCss).toMatch(/\.ui-field--row[^{]*\.switch[^{]*\{[^}]*align-items:\s*center/)
   })
 
   it('shows the now summary without repeating machine info, and keeps node info in basic', async () => {
@@ -546,7 +580,8 @@ describe('Agent 页：头部与布局反馈', () => {
     const basic = wrapper.get('[data-testid="config-section-basic"]')
     expect(basic.find('.form-grid').exists()).toBe(false)
     const rows = basic.findAll('.ui-field--row')
-    expect(rows.length).toBeGreaterThanOrEqual(8)
+    // Feedback 209: the 继承上级配置 row was removed, leaving 7 editable rows.
+    expect(rows).toHaveLength(7)
     expect(basic.get('[data-testid="config-agent-slug"]').text()).toBe('leader-1')
     expect(basic.text()).toContain('Node A')
     expect(basic.text()).toContain('node-a')
@@ -614,7 +649,6 @@ describe('Agent 页：头部与布局反馈', () => {
       'config-runtime-select',
       'config-provider-input',
       'config-language-select',
-      'config-inherit-toggle',
       'config-workspace-path',
       'config-workspace-project',
       'config-workspace-branch',
@@ -629,6 +663,9 @@ describe('Agent 页：头部与布局反馈', () => {
     expect(basic.get('[data-testid="config-name-input"]').attributes('title')).toContain('显示名可改')
     expect(basic.get('[data-testid="config-runtime-select"]').attributes('title')).toContain('runtime')
     expect(basic.get('[data-testid="config-provider-input"]').attributes('title')).toContain('provider')
+    // Feedback 209: the confusing 继承上级配置 switch row is gone from the UI.
+    expect(basic.find('[data-testid="config-inherit-toggle"]').exists()).toBe(false)
+    expect(basic.text()).not.toContain('继承上级配置')
   })
 })
 
@@ -866,15 +903,26 @@ describe('Agent 页：视觉清理（反馈 098–106、131）', () => {
     wrapper.unmount()
   })
 
-  it('explains the switch state via aria-checked and toggles through the shared Switch', async () => {
-    const { wrapper } = await mountPage()
-    const toggle = wrapper.get('[data-testid="config-inherit-toggle"]')
-    expect(toggle.classes()).toContain('switch')
-    expect(toggle.classes()).toContain('ui-switch')
-    expect(toggle.attributes('role')).toBe('switch')
-    expect(toggle.attributes('aria-checked')).toBe('true')
-    await toggle.trigger('click')
-    expect(wrapper.get('[data-testid="config-inherit-toggle"]').attributes('aria-checked')).toBe('false')
+  it('inherits effective config without the removed toggle and saves edits as overrides (feedback 209)', async () => {
+    const base = baseAgent()
+    const agent = baseAgent({
+      effectiveConfig: { ...base.effectiveConfig, language: 'en', inheritLeaderConfig: true },
+    })
+    const { wrapper } = await mountPage({ agent })
+    const basic = wrapper.get('[data-testid="config-section-basic"]')
+    expect(basic.find('[data-testid="config-inherit-toggle"]').exists()).toBe(false)
+    expect(basic.text()).not.toContain('继承上级配置')
+    // Unset stored language still shows the inherited effective value.
+    const language = basic.get('[data-testid="config-language-select"]')
+    expect((language.element as HTMLSelectElement).value).toBe('en')
+
+    await language.setValue('zh')
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
+    const patch = mocks.patchAgentConfigResult.mock.calls.at(-1)?.[1] as Record<string, unknown>
+    expect(patch.language).toBe('zh')
+    // Internal round-trip keeps the stored inherit flag without exposing a switch.
+    expect(patch.inheritLeaderConfig).toBe(true)
   })
 
   it('renders niuma stop as an icon-only button with stop label/title and keeps it clickable', async () => {

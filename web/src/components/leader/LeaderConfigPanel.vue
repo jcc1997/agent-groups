@@ -97,6 +97,7 @@ const initialRuntime = ref('')
 const initialModel = ref('')
 const initialName = ref('')
 const skills = ref<string[]>([])
+// No UI entry (feedback 209): kept only to round-trip the stored flag on save.
 const inheritLeaderConfig = ref(true)
 const savingSkills = ref(false)
 const skillsHint = ref('')
@@ -386,7 +387,7 @@ async function save(): Promise<void> {
   <section class="config-page" data-testid="leader-config-panel" :data-agent-id="props.leader.id">
     <header class="config-head">
       <IconButton label="返回" title="返回上一页" data-testid="config-back" :on-click="props.onBack">
-        <Icon name="arrow-left" :size="15" />
+        <Icon name="arrow-left" :size="18" />
       </IconButton>
       <div class="config-head-copy">
         <div class="kicker">LEADER 配置</div>
@@ -408,7 +409,7 @@ async function save(): Promise<void> {
           :loading="restarting"
           :disabled="loading || restarting || saving"
           :on-click="restartLeader"
-        ><Icon v-if="!restarting" name="refresh" :size="15" /></Button>
+        ><Icon v-if="!restarting" name="refresh" :size="18" /></Button>
         <Button
           class="config-icon-btn"
           variant="solid"
@@ -418,7 +419,7 @@ async function save(): Promise<void> {
           :loading="saving"
           :disabled="loading || restarting"
           :on-click="save"
-        ><Icon v-if="!saving" name="check" :size="15" /></Button>
+        ><Icon v-if="!saving" name="check" :size="18" /></Button>
       </div>
     </header>
 
@@ -517,9 +518,6 @@ async function save(): Promise<void> {
                   <option value="zh">中文</option>
                   <option value="en">English</option>
                 </SelectInput>
-              </Field>
-              <Field label="继承上级配置">
-                <Switch v-model="inheritLeaderConfig" data-testid="config-inherit-toggle" />
               </Field>
             </div>
             <div class="config-readonly" title="`继承` 标记来自 GET /agents/{id} 的 inherited 映射；保存即覆盖对应字段的继承值。">
@@ -638,7 +636,16 @@ async function save(): Promise<void> {
 .config-head { display: flex; align-items: flex-start; gap: var(--space-3); padding-bottom: var(--space-2-5); border-bottom: 1px solid var(--hair); }
 .config-head-copy { flex: 1; min-width: 0; }
 .config-head-actions { display: flex; align-items: center; gap: var(--space-1-75); margin-left: auto; align-self: center; }
-.config-icon-btn { width: 32px; height: 32px; padding: 0; justify-content: center; gap: 0; }
+.config-icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+}
+.config-icon-btn :deep(svg) { display: block; flex: 0 0 auto; }
 .config-icon-btn :deep(.btn-spinner) { margin-right: 0; }
 .config-head-title { font-family: var(--serif); font-size: 22px; font-weight: 500; line-height: 1.2; }
 .config-head-meta { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1); flex-wrap: wrap; font-size: 9px; color: var(--muted); }
