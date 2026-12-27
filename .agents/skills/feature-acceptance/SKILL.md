@@ -9,6 +9,8 @@ description: Hand a complete result to Boss for acceptance, and report progress.
 
 **Boss 只验收完整的结果。** 基础模块（地基、页面框架、沟通、Runtime、项目管理等单个模块）不送 Boss 验收，合并后在进度里报一声。fake runtime 是我们自己跑自动用例和演示用的工具，不是给 Boss 验收的东西。
 
+按 [Agent 也是用户](../../../docs/project/agent-as-user.md) 的共识，验收和报进度同时看两条：平台作为普通软件的质量（自动检查的真实结果）+ Agent 作为用户的合理性（静态检查与真实试跑观察到的摩擦点：误解、报错、重试、绕路、空转、token/耗时等）；真实试跑是首批用户测试，不把平台缺陷算成模型问题，也不写没验证过的结论。
+
 两轮验收（[PRD](../../../docs/project/prd.md) 7.6）：
 
 - **第一轮**：集成测试跑通 P0（F1–F4）之后。

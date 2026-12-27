@@ -45,6 +45,13 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 - 改动权限或知识目录时，同时更新 `docs/architecture.md` 和 `docs/collaboration.md`。
 - **Hub 提供给团队的内容不能出现 CoS**：提示词、内置 skill、成员列表、消息作者、工具返回和错误提示都只有 Boss。见 `docs/glossary.md`。
 
+## 产品共识：Agent 也是平台的用户（2026-12-27，Boss 确认）
+
+- 平台本身跟寻常软件无异；平台的用户不只是 Boss，**Agent 本身也是平台的用户**，二者同一层级、同等重要，不是「Agent 是平台的一部分」。
+- 两条验证路径都要做：① 程序化保证普通软件质量（`make check` / `test-contract` / `test-race` / `test-distributed` / `make e2e` / `make verify`）；② 静态分析 + 真实 Agent 试跑观察「平台功能合理性」（把 Agent 当用户：工具说明/schema/返回/错误 hint/默认值/skill/通知与流程是否清楚、可发现、可行动）。
+- 真实试跑 T1–T5 是首批用户测试：除通过标准外，同时记录 Agent 遇到的摩擦点（误解、报错、重试、绕路、空转、只能靠 Boss 介入等），工具报错率/重试/token/耗时也是体验指标；试跑脚本不悄悄绕过平台缺陷，试跑期间不改版本。
+- 详见 [docs/project/agent-as-user.md](docs/project/agent-as-user.md)。
+
 ## Runtime 接入标准（2026-12-17，boss 确认）
 
 - **所有 runtime 都是 per-agent 常驻 driver**（一个长驻 agent 进程/连接跨多轮复用）：Claude、Codex、Pi、DSH、OpenCode 均已接入常驻 driver；**OpenCode 已于 M10 完成常驻整改**（per-agent `opencode serve --stdio`；`opencode run` one-shot 路径已删除、不保留 fallback；当前实现见 `docs/runtime.md`，历史 M10 记录见 `docs/history.md`）。

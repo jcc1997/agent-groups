@@ -11,6 +11,7 @@
 | 文档 | 看什么 |
 |---|---|
 | [当前目标](project/strategy.md) | 这个阶段要交出什么，先做什么 |
+| [Agent 也是用户](project/agent-as-user.md) | 产品共识：Boss 和 Agent 都是平台用户；程序化正确性 + Agent 用户合理性两条验证路径，真实试跑是首批用户测试 |
 | [restart 设计](project/prd.md) | 产品 restart 的需求和设计，设计已定，正在按 issue 实施 |
 | [Playbook](project/playbook.md) | 我们的六个词具体是什么 |
 | [验证入口](engineering/ci.md) | 各项检查覆盖什么、不同改动要加跑什么 |
