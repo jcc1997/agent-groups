@@ -121,17 +121,26 @@ func StatusFromRuntimeEvent(typ, status string) string {
 }
 
 // MergeConfig shallow-merges patch over base; nil values in patch delete keys
-// (JSON merge-patch semantics). A nil/empty base starts from "{}".
+// (JSON merge-patch semantics). The patch is validated strictly and its
+// tool-facing aliases (projectId/inherit) are canonicalized by
+// NormalizeConfigPatch; legacy alias keys in base are migrated to canonical
+// names while unknown fields already stored in base are preserved. A nil/empty
+// base starts from "{}".
 func MergeConfig(base, patch json.RawMessage) (json.RawMessage, *shared.Error) {
 	merged := map[string]json.RawMessage{}
 	if len(base) > 0 {
 		if err := json.Unmarshal(base, &merged); err != nil {
 			return nil, shared.InternalErr("stored agent config is not a JSON object")
 		}
+		migrateLegacyConfigAliases(merged)
 	}
 	if len(patch) > 0 {
+		normalized, derr := NormalizeConfigPatch(patch)
+		if derr != nil {
+			return nil, derr
+		}
 		var p map[string]json.RawMessage
-		if err := json.Unmarshal(patch, &p); err != nil {
+		if err := json.Unmarshal(normalized, &p); err != nil {
 			return nil, shared.BadArg("config must be a JSON object")
 		}
 		for k, v := range p {

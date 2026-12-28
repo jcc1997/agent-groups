@@ -53,15 +53,21 @@ func registerAgentAdminTools() {
 			"config":{"type":"object","description":"额外 agent 配置 merge patch（permissions/prompts 等）"}
 		},"additionalProperties":false}`, toolAgentCreate)
 
-	registerTool("agent_update", "修改 agent 配置（name/runtime/model/provider/prompt/skills/roleTemplate/language/permissions/nodeId 等 merge patch；不能改 role）。仅 cos 可调用。", `{
+	registerTool("agent_update", "修改 agent 配置（name/runtime/model/provider/prompt/skills/roleTemplate/language/permissions/projectId/inherit/nodeId 等 merge patch；不能改 role；未知配置键返回 BAD_ARG）。仅 cos 可调用。", `{
 		"type":"object","properties":{
 			"agentId":{"type":"string","description":"要修改的 agentId"},
 			"name":{"type":"string"},"runtime":{"type":"string"},"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
 			"prompt":{"type":"string"},"skills":{"type":"array","items":{"type":"string"}},
-			"roleTemplate":{"type":"string"},"language":{"type":"string"},
+			"roleTemplate":{"type":"string"},"language":{"type":"string"},"permissionMode":{"type":"string","enum":["workspace-write","danger-full-access","read-only"]},
+			"personaTemplateId":{"type":"string"},
+			"projectId":{"type":"string","description":"默认/所属项目 id；写入 config.defaultProjectId"},
+			"inherit":{"type":"boolean","description":"是否继承 leader 配置；写入 config.inheritLeaderConfig"},
+			"defaultProjectId":{"type":"string","description":"projectId 的兼容别名"},
+			"inheritLeaderConfig":{"type":"boolean","description":"inherit 的兼容别名"},
 			"permissions":{"type":"object"},"nodeId":{"type":"string"},
-			"patch":{"type":"object","description":"可选：显式包裹的 config merge-patch（也可直接把字段平铺在参数里）"}
-		},"required":["agentId"],"additionalProperties":true}`, toolAgentUpdate)
+			"patch":{"type":"object","description":"可选：显式包裹的 config merge-patch（也可直接把字段平铺在参数里）"},
+			"config":{"type":"object","description":"可选：显式包裹的 config merge-patch（同 patch）"}
+		},"required":["agentId"],"additionalProperties":false}`, toolAgentUpdate)
 
 	registerTool("agent_start", "启动一个 agent（幂等；已运行则直接返回）。仅 cos 可调用。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentStart)
@@ -178,7 +184,7 @@ func toolAgentList(ctx context.Context, a *App, agentID string, raw json.RawMess
 		LeaderID string `json:"leaderId"`
 		Status   string `json:"status"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	role := strings.TrimSpace(args.Role)
@@ -297,13 +303,17 @@ func toolAgentCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		if leaderID == "" {
 			return nil, shared.BadArg("leaderId is required when role=niuma")
 		}
+		inherit := args.Inherit
+		if inherit == nil {
+			inherit = args.InheritLeaderConfig
+		}
 		in := shared.WorkerCreateInput{
 			Name: strings.TrimSpace(args.Name), Runtime: strings.TrimSpace(args.Runtime),
 			Model: strings.TrimSpace(args.Model), Provider: strings.TrimSpace(args.Provider),
 			RoleTemplate: strings.TrimSpace(args.RoleTemplate), ProjectID: projectID,
 			NodeID: strings.TrimSpace(args.NodeID), Prompt: args.Prompt,
 			Skills: args.Skills, CustomSkills: args.CustomSkills,
-			Inherit: args.Inherit, Config: args.Config,
+			Inherit: inherit, Config: args.Config,
 		}
 		created, cerr := a.CreateNiuma(ctx, leaderID, in, actor.ID)
 		if cerr != nil {

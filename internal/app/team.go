@@ -38,11 +38,11 @@ func registerWorkerTools() {
 			"runtime":{"type":"string"},
 			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},
 			"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
-			"projectId":{"type":"string"},
+			"projectId":{"type":"string","description":"所属/默认项目 id；写入 config.defaultProjectId（空字符串/null 清除）"},
 			"prompt":{"type":"string"},
 			"skills":{"type":"array","items":{"type":"string"}},
-			"inherit":{"type":"boolean"},
-			"config":{"type":"object"}
+			"inherit":{"type":"boolean","description":"是否继承 leader 配置（默认 true）；写入 config.inheritLeaderConfig"},
+			"config":{"type":"object","description":"可选：额外 config merge-patch（如 permissions 等，键名同 Agent 配置；未知键 BAD_ARG；与扁平字段同用时扁平字段优先）"}
 		},"required":["agentId"],"additionalProperties":false}`, toolWorkerConfig)
 	registerTool("worker_start", "启动一个 niuma（leader 专用；只能操作自己名下 Niuma；created/stopped/starting/stalled 走启动，idle/running 幂等返回，error 会重启恢复；archived 拒绝）。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolWorkerStart)
@@ -137,7 +137,10 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	// M9: an empty niuma prompt is stored empty; effective persona resolution
 	// falls back to the built-in default niuma persona (never the leader's).
 	roleTemplate := firstNonEmpty(in.RoleTemplate, in.Role, leaderEff.RoleTemplate, shared.RoleTemplateGeneral)
-	niumaCfg := agents.DefaultNiumaConfig(leaderCfg, in)
+	niumaCfg, cfgErr := agents.DefaultNiumaConfig(leaderCfg, in)
+	if cfgErr != nil {
+		return shared.WorkerCreated{}, cfgErr
+	}
 	niumaCfg.Prompt = prompt
 	niumaCfg.LeaderID = leaderID
 	niumaCfg.Runtime = rt
@@ -376,11 +379,19 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 	if err := json.Unmarshal(patch, &patchObj); err != nil {
 		return shared.AgentDetail{}, shared.BadArg("config patch must be a JSON object")
 	}
+	// name is an agents-row field, not agent config. Extract it and strip it
+	// from the config merge patch so it is never persisted as an unknown key.
+	rawName, hasName := patchObj["name"]
+	delete(patchObj, "name")
+	configPatch, merr := json.Marshal(patchObj)
+	if merr != nil {
+		return shared.AgentDetail{}, internal(merr)
+	}
 	before, err := a.store.GetAgentConfig(ctx, niumaID)
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
 	}
-	after, cerr := agents.MergeConfig(before, patch)
+	after, cerr := agents.MergeConfig(before, configPatch)
 	if cerr != nil {
 		return shared.AgentDetail{}, cerr
 	}
@@ -394,16 +405,25 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 			return shared.AgentDetail{}, serr
 		}
 		merged.Skills = normalized
-		after = agents.Encode(merged)
+		skillsPatch, merr := json.Marshal(map[string]any{"skills": merged.Skills})
+		if merr != nil {
+			return shared.AgentDetail{}, internal(merr)
+		}
+		// Merge only the normalized skills selection so unknown legacy fields
+		// already stored in the config are not dropped.
+		after, cerr = agents.MergeConfig(after, skillsPatch)
+		if cerr != nil {
+			return shared.AgentDetail{}, cerr
+		}
 	}
 	if verr := agents.Validate(merged); verr != nil {
 		return shared.AgentDetail{}, verr
 	}
 	now := nowString()
 	newName := niuma.Name
-	if raw, ok := patchObj["name"]; ok {
+	if hasName {
 		var n string
-		if json.Unmarshal(raw, &n) == nil && strings.TrimSpace(n) != "" {
+		if json.Unmarshal(rawName, &n) == nil && strings.TrimSpace(n) != "" {
 			newName = strings.TrimSpace(n)
 		}
 	}
@@ -514,7 +534,7 @@ func (a *App) WorkerStop(ctx context.Context, actorID, niumaID string) (shared.A
 
 func toolWorkerSpawn(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var in shared.WorkerCreateInput
-	if derr := decodeArgs(raw, &in); derr != nil {
+	if derr := decodeArgsStrict(raw, &in); derr != nil {
 		return nil, derr
 	}
 	actor, _, err := a.loadLeaderForActor(ctx, agentID)
@@ -636,20 +656,63 @@ func toolWorkerStop(ctx context.Context, a *App, agentID string, raw json.RawMes
 }
 
 func toolWorkerConfig(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
-	var args map[string]json.RawMessage
-	if derr := decodeArgs(raw, &args); derr != nil {
+	// Strict decode against the worker_config schema: unknown top-level keys
+	// return BAD_ARG instead of being silently stored/ignored.
+	var args struct {
+		AgentID   string          `json:"agentId"`
+		Name      json.RawMessage `json:"name"`
+		Runtime   json.RawMessage `json:"runtime"`
+		Model     json.RawMessage `json:"model"`
+		Provider  json.RawMessage `json:"provider"`
+		ProjectID json.RawMessage `json:"projectId"`
+		Prompt    json.RawMessage `json:"prompt"`
+		Skills    json.RawMessage `json:"skills"`
+		Inherit   json.RawMessage `json:"inherit"`
+		Config    json.RawMessage `json:"config"`
+	}
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
-	niumaID := strings.TrimSpace(stringField(raw, "agentId"))
+	niumaID := strings.TrimSpace(args.AgentID)
 	if niumaID == "" {
 		return nil, shared.BadArg("agentId is required")
 	}
-	delete(args, "agentId")
-	patch, err := json.Marshal(args)
+	patch := map[string]json.RawMessage{}
+	// The optional nested config object is a strict config merge-patch; its
+	// keys are normalized (including aliases) before flat fields overlay it.
+	if len(args.Config) > 0 && strings.TrimSpace(string(args.Config)) != "null" {
+		normalized, derr := agents.NormalizeConfigPatch(args.Config)
+		if derr != nil {
+			return nil, derr
+		}
+		var nested map[string]json.RawMessage
+		if err := json.Unmarshal(normalized, &nested); err != nil {
+			return nil, shared.BadArg("config must be a JSON object")
+		}
+		for k, v := range nested {
+			patch[k] = v
+		}
+	}
+	setRaw := func(key string, value json.RawMessage) {
+		if len(value) > 0 {
+			patch[key] = value
+		}
+	}
+	setRaw("name", args.Name)
+	setRaw("runtime", args.Runtime)
+	setRaw("model", args.Model)
+	setRaw("provider", args.Provider)
+	// Schema field names projectId/inherit map onto the stored Config fields
+	// defaultProjectId/inheritLeaderConfig (same semantics as worker_spawn).
+	setRaw("defaultProjectId", args.ProjectID)
+	setRaw("prompt", args.Prompt)
+	setRaw("skills", args.Skills)
+	setRaw("inheritLeaderConfig", args.Inherit)
+	patchRaw, err := json.Marshal(patch)
 	if err != nil {
 		return nil, shared.InternalErr("encode config patch")
 	}
-	detail, cerr := a.WorkerConfigPatch(ctx, agentID, niumaID, patch)
+	detail, cerr := a.WorkerConfigPatch(ctx, agentID, niumaID, patchRaw)
 	if cerr != nil {
 		return nil, cerr
 	}

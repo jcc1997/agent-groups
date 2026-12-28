@@ -75,6 +75,63 @@ type Permissions struct {
 	DangerousNeedsApproval *bool `json:"dangerousNeedsApproval,omitempty"`
 }
 
+// configFieldAliases maps the tool-facing parameter names (worker_spawn /
+// worker_config / agent_create / agent_update schemas) to the stored Config
+// JSON field names. Keeping the alias table here is the single place the two
+// naming layers meet.
+var configFieldAliases = map[string]string{
+	"projectId": "defaultProjectId",
+	"inherit":   "inheritLeaderConfig",
+}
+
+// patchableConfigFields is the closed set of Config JSON keys accepted in a
+// config merge patch on write/input paths. role and leaderId are identity
+// fields owned by the lifecycle and are never patchable.
+var patchableConfigFields = []string{
+	"defaultProjectId",
+	"inheritLeaderConfig",
+	"language",
+	"model",
+	"permissionMode",
+	"permissions",
+	"personaTemplateId",
+	"prompt",
+	"provider",
+	"roleTemplate",
+	"runtime",
+	"skills",
+}
+
+var patchableConfigFieldSet = func() map[string]bool {
+	set := make(map[string]bool, len(patchableConfigFields))
+	for _, f := range patchableConfigFields {
+		set[f] = true
+	}
+	return set
+}()
+
+// permissionPatchFields is the closed set of permission switches accepted in
+// a config patch. The UI aliases (allowWorkspaceOps, allowNetwork,
+// dangerousNeedsApproval) stay accepted and are normalized on decode.
+var permissionPatchFields = []string{
+	"allowCreateNiuma",
+	"allowNetwork",
+	"allowWorkspaceOps",
+	"dangerousNeedsApproval",
+	"maxNiuma",
+	"networkAccess",
+	"requireApproval",
+	"workspaceAccess",
+}
+
+var permissionPatchFieldSet = func() map[string]bool {
+	set := make(map[string]bool, len(permissionPatchFields))
+	for _, f := range permissionPatchFields {
+		set[f] = true
+	}
+	return set
+}()
+
 // Config is the stored per-agent config JSON (agent_configs.config), the single
 // config source for leaders and niuma (lead ruling Q9; agent.json keeps token only).
 type Config struct {
@@ -135,8 +192,114 @@ func Decode(raw json.RawMessage) (Config, *shared.Error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return cfg, shared.BadArg("agent config must be a JSON object: " + err.Error())
 	}
+	// Legacy compatibility on read: older worker_config/agent_update calls
+	// stored the tool-facing aliases projectId/inherit as unknown keys. Apply
+	// them when the canonical field is absent so old persisted rows keep
+	// working without rewriting the database.
+	var legacy struct {
+		ProjectID json.RawMessage `json:"projectId"`
+		Inherit   json.RawMessage `json:"inherit"`
+	}
+	if json.Unmarshal(raw, &legacy) == nil {
+		if cfg.DefaultProjectID == "" && len(legacy.ProjectID) > 0 {
+			var v string
+			if json.Unmarshal(legacy.ProjectID, &v) == nil {
+				cfg.DefaultProjectID = v
+			}
+		}
+		if cfg.InheritLeaderConfig == nil && len(legacy.Inherit) > 0 {
+			var v bool
+			if json.Unmarshal(legacy.Inherit, &v) == nil {
+				cfg.InheritLeaderConfig = &v
+			}
+		}
+	}
 	normalizePermissionAliases(&cfg)
 	return cfg, nil
+}
+
+// NormalizeConfigPatch validates a config merge-patch strictly (unknown fields
+// and unknown permission switches return BAD_ARG), maps the tool-facing
+// aliases projectId/inherit onto the stored Config field names, and returns the
+// canonical patch JSON. Write/input paths use this; Decode stays tolerant of
+// legacy persisted config JSON.
+func NormalizeConfigPatch(patch json.RawMessage) (json.RawMessage, *shared.Error) {
+	if len(patch) == 0 || strings.TrimSpace(string(patch)) == "null" {
+		return json.RawMessage("{}"), nil
+	}
+	var in map[string]json.RawMessage
+	if err := json.Unmarshal(patch, &in); err != nil {
+		return nil, shared.BadArg("config patch must be a JSON object")
+	}
+	out := make(map[string]json.RawMessage, len(in))
+	var unknown []string
+	for k, v := range in {
+		target := k
+		if canonical, ok := configFieldAliases[k]; ok {
+			if _, both := in[canonical]; both {
+				return nil, shared.BadArg("config patch sets both " + k + " and " + canonical + "; use one")
+			}
+			target = canonical
+		}
+		if !patchableConfigFieldSet[target] {
+			unknown = append(unknown, k)
+			continue
+		}
+		if target == "permissions" {
+			if derr := validatePermissionsPatch(v); derr != nil {
+				return nil, derr
+			}
+		}
+		out[target] = v
+	}
+	if len(unknown) > 0 {
+		sort.Strings(unknown)
+		return nil, shared.BadArg("unknown config field(s): " + strings.Join(unknown, ", ") +
+			" (allowed: " + strings.Join(patchableConfigFields, ", ") + ")")
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return nil, shared.InternalErr("encode agent config")
+	}
+	return raw, nil
+}
+
+func validatePermissionsPatch(raw json.RawMessage) *shared.Error {
+	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+		return nil
+	}
+	var perms map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &perms); err != nil {
+		return shared.BadArg("permissions must be a JSON object")
+	}
+	var unknown []string
+	for k := range perms {
+		if !permissionPatchFieldSet[k] {
+			unknown = append(unknown, k)
+		}
+	}
+	if len(unknown) > 0 {
+		sort.Strings(unknown)
+		return shared.BadArg("unknown permissions field(s): " + strings.Join(unknown, ", ") +
+			" (allowed: " + strings.Join(permissionPatchFields, ", ") + ")")
+	}
+	return nil
+}
+
+// migrateLegacyConfigAliases rewrites persisted legacy alias keys projectId /
+// inherit to the canonical Config fields while preserving every other key
+// (including unknown fields from older versions).
+func migrateLegacyConfigAliases(obj map[string]json.RawMessage) {
+	for alias, canonical := range configFieldAliases {
+		raw, ok := obj[alias]
+		if !ok {
+			continue
+		}
+		if _, has := obj[canonical]; !has && len(raw) > 0 && strings.TrimSpace(string(raw)) != "null" {
+			obj[canonical] = raw
+		}
+		delete(obj, alias)
+	}
 }
 
 // normalizePermissionAliases maps the UI permission keys to canonical fields.
@@ -201,7 +364,7 @@ func NormalizeRoleTemplate(t string) string {
 }
 
 // DefaultLeaderConfig builds the default leader config from creation input.
-func DefaultLeaderConfig(in shared.CreateAgentInput) Config {
+func DefaultLeaderConfig(in shared.CreateAgentInput) (Config, *shared.Error) {
 	cfg := Config{
 		Role:              shared.RoleLeader,
 		Runtime:           in.Runtime,
@@ -231,21 +394,24 @@ func DefaultLeaderConfig(in shared.CreateAgentInput) Config {
 	if in.InheritLeaderConfig != nil {
 		cfg.InheritLeaderConfig = in.InheritLeaderConfig
 	}
-	// Raw config JSON (if supplied) is the last, explicit override layer.
+	// Raw config JSON (if supplied) is the last, explicit override layer and
+	// is validated strictly (unknown fields return BAD_ARG).
 	if len(in.Config) > 0 {
-		var over map[string]any
-		if json.Unmarshal(in.Config, &over) == nil {
-			merged, _ := MergeConfig(Encode(cfg), in.Config)
-			if parsed, derr := Decode(merged); derr == nil {
-				cfg = parsed
-			}
+		merged, derr := MergeConfig(Encode(cfg), in.Config)
+		if derr != nil {
+			return Config{}, derr
 		}
+		parsed, perr := Decode(merged)
+		if perr != nil {
+			return Config{}, perr
+		}
+		cfg = parsed
 	}
-	return cfg
+	return cfg, nil
 }
 
 // DefaultNiumaConfig builds a niuma config inheriting the leader config.
-func DefaultNiumaConfig(leader Config, in shared.WorkerCreateInput) Config {
+func DefaultNiumaConfig(leader Config, in shared.WorkerCreateInput) (Config, *shared.Error) {
 	inherit := true
 	if in.Inherit != nil {
 		inherit = *in.Inherit
@@ -264,12 +430,17 @@ func DefaultNiumaConfig(leader Config, in shared.WorkerCreateInput) Config {
 		InheritLeaderConfig: &inherit,
 	}
 	if len(in.Config) > 0 {
-		merged, _ := MergeConfig(Encode(cfg), in.Config)
-		if parsed, derr := Decode(merged); derr == nil {
-			cfg = parsed
+		merged, derr := MergeConfig(Encode(cfg), in.Config)
+		if derr != nil {
+			return Config{}, derr
 		}
+		parsed, perr := Decode(merged)
+		if perr != nil {
+			return Config{}, perr
+		}
+		cfg = parsed
 	}
-	return cfg
+	return cfg, nil
 }
 
 // toDomainCustomSkills maps shared DTOs to the domain skill type.

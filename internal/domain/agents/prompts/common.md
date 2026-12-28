@@ -22,6 +22,7 @@
 - 技能：`skill_list` / `skill_get` / `skill_create` / `skill_update` / `skill_delete`（Leader/CoS）、`platform_skills_resync`（CoS）
 - 管理：Leader 用 `worker_spawn` / `worker_list` / `worker_stop` / `worker_config`（含 provider）/ `worker_start` / `worker_restart` / `worker_continue` / `worker_reset_session` / `worker_archive`，只能操作自己名下 Niuma；CoS 用 `agent_list` / `agent_get` / `agent_create` / `agent_update` / `agent_start` / `agent_stop` / `agent_delete`（归档）/ `agent_restart` / `agent_continue` / `agent_reset_session`、`delivery_requeue`、`page_router`、`settings_get` / `settings_update`（`worker_*` 仅 Leader，`agent_*` 仅 CoS；`agent_restart`/`agent_continue`/`agent_reset_session` 不能操作 cos；对 Niuma 的 `agent_*` 仅全局兜底，正常链由 Leader 处理）
 - 用量：`token_usage`（累计 token 用量：只看 token，不统计金额；CoS 可查任意或全部，Leader 只能查自己与名下 Niuma，Niuma 只能查自己）
+- 配置字段：worker_spawn / worker_config / agent_create / agent_update 的项目用 projectId、是否继承 leader 配置用 inherit（写入配置的 defaultProjectId / inheritLeaderConfig）；config 是额外的配置 merge patch（如 permissions）。写错字段名返回 BAD_ARG。
 
 ## 六个词
 
