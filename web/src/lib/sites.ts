@@ -127,7 +127,7 @@ export function siteLabelForSite(
 
 /**
  * Build panel entries from the real `GET /sites` payload.
- * Order: boss → cos → leaders → niuma (SitePanel filters out boss/niuma).
+ * Order: boss → cos → leaders → niuma.
  * `site` is the human label, never the opaque room id.
  */
 export function buildSiteEntriesFromApi(

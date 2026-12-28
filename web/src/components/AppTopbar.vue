@@ -8,7 +8,7 @@ import { useCosChatStore } from '../stores/cosChat'
 import { useNodesStore } from '../stores/nodes'
 import { useViewContextStore } from '../stores/viewContext'
 import { useWorkingStore } from '../stores/working'
-import Icon from './Icon.vue'
+import Icon from './ui/Icon.vue'
 
 const props = defineProps<{
   connected?: boolean

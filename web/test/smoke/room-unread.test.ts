@@ -3,8 +3,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { normalizeRoom } from '../../src/api/rooms'
 import type { Room } from '../../src/api/types'
 import GlobalNav from '../../src/components/GlobalNav.vue'
-import Tabs from '../../src/components/ui/Tabs.vue'
-import UnreadPill from '../../src/components/ui/UnreadPill.vue'
 import { useRoomsStore } from '../../src/stores/rooms'
 
 function envelope(payload: unknown, status = 200): Response {
@@ -104,41 +102,10 @@ describe('room unread projection (real Pinia store, fetch stub)', () => {
 })
 
 describe('unread indicators', () => {
-  it('UnreadPill renders a dot by default and a capped count with an accessible name', () => {
-    const dot = mount(UnreadPill)
-    expect(dot.text()).toBe('')
-    expect(dot.classes()).not.toContain('is-count')
-    expect(dot.attributes('aria-label')).toBe('有未读消息')
-
-    const count = mount(UnreadPill, { props: { count: 120 } })
-    expect(count.text()).toBe('99+')
-    expect(count.classes()).toContain('is-count')
-    expect(count.attributes('aria-label')).toBe('99+ 条未读消息')
-  })
-
   it('GlobalNav shows no unread red dots', () => {
     const globalNav = mount(GlobalNav, {
       props: { active: 'leaders', onNavigate: vi.fn(), version: '1.2.3' },
     })
     expect(globalNav.find('[data-testid="nav-leaders-unread"]').exists()).toBe(false)
-    expect(globalNav.find('.unread-pill').exists()).toBe(false)
-  })
-
-  it('Tabs exposes the unread count and its accessible label', () => {
-    const wrapper = mount(Tabs, {
-      props: {
-        items: [
-          { id: 'direct', label: 'Leader 房间' },
-          { id: 'projects', label: '项目', badge: '3', alert: true, ariaLabel: '项目，3 条未读消息' },
-        ],
-        modelValue: 'direct',
-        onSelect: vi.fn(),
-      },
-    })
-    const tabs = wrapper.findAll('[role="tab"]')
-    expect(tabs[0]?.attributes('aria-label')).toBeUndefined()
-    expect(tabs[1]?.attributes('aria-label')).toBe('项目，3 条未读消息')
-    expect(tabs[1]?.text()).toContain('3')
-    expect(tabs[1]?.find('.tab-badge.alert').exists()).toBe(true)
   })
 })

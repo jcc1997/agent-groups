@@ -43,6 +43,14 @@ const props = defineProps<{ name: string; size?: number }>()
     <template v-else-if="props.name === 'spinner'"><circle cx="12" cy="12" r="8" opacity=".25" /><path d="M20 12a8 8 0 0 0-8-8" /></template>
     <template v-else-if="props.name === 'logout'"><path d="M14 5.5H6.5A1.5 1.5 0 0 0 5 7v10a1.5 1.5 0 0 0 1.5 1.5H14" /><path d="M17 8.5l3.5 3.5L17 15.5M20 12H10" /></template>
 
+    <template v-else-if="props.name === 'site'"><path d="M12 21s6-5.1 6-10a6 6 0 1 0-12 0c0 4.9 6 10 6 10Z" /><circle cx="12" cy="11" r="2.2" /></template>
+    <template v-else-if="props.name === 'send'"><path d="m21 3-9.5 18-2.2-7.3L3 11.5 21 3Z" /><path d="m9.3 13.7 5.2-5.2" /></template>
+    <template v-else-if="props.name === 'gear'"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></template>
+    <template v-else-if="props.name === 'task'"><rect x="4" y="4" width="16" height="16" rx="3" /><path d="m8.2 12.2 2.6 2.6 5-5.4" /></template>
+    <template v-else-if="props.name === 'info'"><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5" /><circle cx="12" cy="7.6" r=".9" fill="currentColor" stroke="none" /></template>
+    <template v-else-if="props.name === 'status-idle'"><path d="M4.5 10h11v5.4a2.6 2.6 0 0 1-2.6 2.6H7.1a2.6 2.6 0 0 1-2.6-2.6V10Z" /><path d="M15.5 11.2h1.1a2.4 2.4 0 0 1 0 4.8h-1.1" /><path d="M8.3 3.2v3.2M12.2 2.3v4.1" /><path d="M3.5 20.6h13" /></template>
+    <template v-else-if="props.name === 'status-working'"><path d="M13.4 2.4 5.2 13.4h5l-.9 8.2 8.2-10.9h-5l.9-8.3Z" fill="currentColor" stroke="none" /></template>
+    <template v-else-if="props.name === 'status-stopped'"><circle cx="12" cy="12" r="8.5" /><rect x="8.6" y="8.6" width="6.8" height="6.8" rx="1.2" fill="currentColor" stroke="none" /></template>
     <template v-else><circle cx="12" cy="12" r="8" /></template>
   </svg>
 </template>

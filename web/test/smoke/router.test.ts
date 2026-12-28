@@ -52,7 +52,7 @@ describe('page frame routes', () => {
     expect(currentView()).toEqual({ name: 'project-playbook', projectId: 'proj-1' })
   })
 
-  it('dispatches project-playbook to the project page with the Playbook panel (no PageStub)', async () => {
+  it('dispatches project-playbook to the project page with the Playbook panel (no placeholder stub)', async () => {
     const projects = useProjectsStore()
     projects.projects = [{ id: 'proj-1', name: '项目一', status: 'active' }]
     projects.loaded = true

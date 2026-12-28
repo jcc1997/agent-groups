@@ -2267,7 +2267,7 @@ Leader 配置的 Skills 选择器为左右两列：左侧「未启用」、右�
 
 | 处理 | 组件 |
 |---|---|
-| **直接用** | `Avatar`、`Tabs`、`SplitLayout`、`KnowledgeTree`、`KnowledgeFileView`、`SkillEditorDialog`、颜色和间距 |
+| **直接用** | `Avatar`、`SplitLayout`、`KnowledgeTree`、`SkillEditorDialog`、颜色和间距 |
 | **改** | `MessageBubble`、`MessageThread`、`Composer`、`WorkingIndicator`、`useChatScroll`、`DesktopShell`、`GlobalNav`、`ReferenceCard`（链接卡片）、`MessageCard`（里面的审批卡片改成请求卡片，其余删掉）、`LeaderConfig`（Agent 页）、`DesktopLeaderPage`（房间页）、`DesktopProjectPage`（拆成项目框架、issue 列表、Playbook、文档四个）、`RequirementDetail`（issue 页）、`SettingsPage` |
 | **新做** | CoS Chat 窗口、白板的显示和编辑、文档目录、thread 右侧面板、Markdown 显示（换库）、issue 列表和筛选、Playbook 页、原地编辑 Markdown 的框、首次设置的两步 |
 | **删掉** | `AcceptancesPage`、`MeetingsPage`、`MeetingRoomPage` 和其他会议组件、`DesktopSecretaryPage`、`SecretaryRow`、`SitePanel`、`AcceptanceCard`、`BoardContent`、`BoardWorkspace`、`Onboarding`，以及所有手机组件（`MobileShell`、`MobileLeaderPage`、`MobileProjectPage` 等）和 `mobile.css` |
