@@ -325,6 +325,7 @@ function submit(): void {
       <Field label="模型">
         <ModelPicker
           v-if="modelOptions.length"
+          input-label="搜索 Leader 模型"
           v-model="model"
           :options="modelOptions"
           :source="modelSource"

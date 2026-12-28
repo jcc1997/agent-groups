@@ -1197,6 +1197,7 @@ onBeforeUnmount(() => {
                 正在应用新模型并重启…
               </p>
               <ModelPicker
+                input-label="搜索 Leader 当前模型"
                 :options="modelOptions"
                 :model-value="nowModelValue"
                 :source="modelSource"
@@ -1263,6 +1264,7 @@ onBeforeUnmount(() => {
                 <ModelPicker
                   v-if="modelOptions.length"
                   v-model="modelValue"
+                  input-label="搜索 Leader 模型"
                   :options="modelOptions"
                   :source="modelSource"
                   :error="modelError"

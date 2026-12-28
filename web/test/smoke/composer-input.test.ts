@@ -660,3 +660,38 @@ describe('ui/Composer paste/input caret visibility (139)', () => {
     wrapper.unmount()
   })
 })
+
+describe('ui/Composer accessible name and textbox semantics (UI-18)', () => {
+  it('names the editor by default and keeps multiline textbox semantics', () => {
+    const wrapper = mount(UiComposer, {
+      props: { modelValue: '', onUpdate: vi.fn(), onSend: vi.fn() },
+    })
+    const editor = wrapper.get('[data-testid="chat-composer"]')
+    expect(editor.attributes('role')).toBe('textbox')
+    expect(editor.attributes('contenteditable')).toBe('true')
+    expect(editor.attributes('aria-multiline')).toBe('true')
+    expect(editor.attributes('aria-label')).toBe('输入消息')
+  })
+
+  it('uses a caller-provided inputLabel for the conversation context', () => {
+    const wrapper = mount(UiComposer, {
+      props: {
+        modelValue: '',
+        inputLabel: '给 CoS 发消息',
+        placeholder: '对 CoS 说点什么…',
+        onUpdate: vi.fn(),
+        onSend: vi.fn(),
+      },
+    })
+    expect(wrapper.get('[data-testid="chat-composer"]').attributes('aria-label')).toBe('给 CoS 发消息')
+  })
+
+  it('keeps keyboard send working on the labelled editor', async () => {
+    const onSend = vi.fn()
+    const wrapper = mount(UiComposer, {
+      props: { modelValue: '你好', inputLabel: '回复线程', onUpdate: vi.fn(), onSend },
+    })
+    await wrapper.get('[data-testid="chat-composer"]').trigger('keydown', { key: 'Enter' })
+    expect(onSend).toHaveBeenCalledTimes(1)
+  })
+})

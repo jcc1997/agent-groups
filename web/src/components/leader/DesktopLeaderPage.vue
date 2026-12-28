@@ -995,6 +995,7 @@ function roleOfMessage(message: LeaderMessage): string {
           v-if="!isConfig"
           v-show="!threadFullscreen"
           ref="composerRef"
+          :input-label="roomIsTeam ? '给团队房间发消息' : `给 ${leader.name} 发消息`"
           allow-images
           :model-value="draft.html"
           :initial-images="draft.images"

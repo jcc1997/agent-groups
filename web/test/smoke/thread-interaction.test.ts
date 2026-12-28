@@ -323,6 +323,7 @@ describe('ThreadPanel rendering and reply actions', () => {
     expect(wrapper.find('[data-testid="thread-empty"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="thread-reply"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="chat-composer"]').attributes('data-placeholder')).toBe('回复…')
+    expect(wrapper.get('[data-testid="chat-composer"]').attributes('aria-label')).toBe('回复线程')
     // Thread reply uses the borderless composer (no double border with the panel).
     expect(wrapper.get('.thread-panel-composer .composer').classes()).toContain('composer--borderless')
     // Narrow thread column (111): input stacks above a toolbar with +/send, so

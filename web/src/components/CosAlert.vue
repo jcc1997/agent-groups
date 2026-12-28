@@ -247,6 +247,7 @@ async function chooseModel(value: string): Promise<void> {
       </div>
       <p v-if="modelBusy" class="cos-alert-model-busy" data-testid="cos-model-saving">正在应用新模型并重启…</p>
       <ModelPicker
+        input-label="搜索 CoS 模型"
         :options="modelOptions"
         :model-value="selectedModel"
         :source="modelSource"

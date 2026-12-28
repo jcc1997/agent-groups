@@ -318,6 +318,7 @@ watch(
         <Composer
           v-if="!stopped"
           ref="composerRef"
+          input-label="给 CoS 发消息"
           placeholder="对 CoS 说点什么…"
           allow-images
           :model-value="draft.html"
