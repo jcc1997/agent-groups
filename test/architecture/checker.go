@@ -49,8 +49,8 @@ const (
 	// documented runtime.Port edge and local Node startup entrypoint.
 	RuleControlPlaneNoExecution = "control-plane-no-execution"
 	// RuleControlPlanePortSymbols: the allowed internal/app -> internal/runtime
-	// edge is limited to the runtime.Port contract symbols declared in
-	// internal/runtime/port.go.
+	// edge is limited to the runtime.Port / AgentRuntime contract symbols
+	// declared in internal/runtime/port.go.
 	RuleControlPlanePortSymbols = "control-plane-port-symbols"
 	// RuleExecutionPlaneIsolation: internal/node/** and internal/runtime/**
 	// must not import Hub/control-plane state or domain logic (F10/F11).
@@ -145,7 +145,7 @@ var allowances = []Allowance{
 		Rule:   RuleControlPlaneNoExecution,
 		From:   "internal/app",
 		Import: "internal/runtime",
-		Reason: "runtime.Port contract (runtime/port.go): app uses only Port and its contract types; symbol use is checked by control-plane-port-symbols",
+		Reason: "runtime.Port/AgentRuntime contract (runtime/port.go): app uses only port.go contract symbols; symbol use is checked by control-plane-port-symbols",
 		Owner:  "app/runtime",
 	},
 	{
@@ -239,11 +239,14 @@ func ValidateAllowances(list []Allowance) error {
 }
 
 // allowedRuntimePortSymbols is the closed set of internal/runtime symbols the
-// control plane may reference through the G2-EX-01 runtime.Port edge. They are
-// the exported contract in internal/runtime/port.go. New runtime symbols
-// require an explicit review of this list.
+// control plane may reference through the G2-EX-01 runtime contract edge. They
+// are the exported contract in internal/runtime/port.go (Port + AgentRuntime
+// and its unknown/unsupported semantics). New runtime symbols require an
+// explicit review of this list.
 var allowedRuntimePortSymbols = map[string]bool{
+	"AgentRuntime":                  true,
 	"AgentSpec":                     true,
+	"AsAgentRuntime":                true,
 	"CodeAuthRequired":              true,
 	"CodeModelUnavailable":          true,
 	"CodeOf":                        true,
@@ -252,6 +255,7 @@ var allowedRuntimePortSymbols = map[string]bool{
 	"CodeRuntimeVersionUnsupported": true,
 	"CodeSpawnFailed":               true,
 	"DeliveryResult":                true,
+	"ErrUnsupported":                true,
 	"Event":                         true,
 	"EventFatal":                    true,
 	"EventReady":                    true,
@@ -267,6 +271,7 @@ var allowedRuntimePortSymbols = map[string]bool{
 	"Skill":                         true,
 	"State":                         true,
 	"StateRunning":                  true,
+	"ToolOutput":                    true,
 }
 
 var (
@@ -692,11 +697,12 @@ func (c *checker) checkControlPlane(pkg *Package, files []*sourceFile) {
 }
 
 // checkPortSymbols limits the allowed internal/app -> internal/runtime edge to
-// the exported runtime.Port contract symbols from internal/runtime/port.go.
+// the exported runtime.Port / AgentRuntime contract symbols from
+// internal/runtime/port.go.
 func (c *checker) checkPortSymbols(f *sourceFile, local string) {
 	if local == "" || local == "_" || local == "." {
 		c.violate(RuleControlPlanePortSymbols, f.rel, 0, c.g.module+"/internal/runtime",
-			"internal/runtime may not be blank- or dot-imported by the control plane; use the named runtime.Port contract")
+			"internal/runtime may not be blank- or dot-imported by the control plane; use the named runtime.Port/AgentRuntime contract")
 		return
 	}
 	ast.Inspect(f.ast, func(n ast.Node) bool {
@@ -712,7 +718,7 @@ func (c *checker) checkPortSymbols(f *sourceFile, local string) {
 			return true
 		}
 		c.violate(RuleControlPlanePortSymbols, f.rel, lineOf(f.fset, sel.Pos()), c.g.module+"/internal/runtime",
-			fmt.Sprintf("control plane may only use runtime.Port contract symbols from internal/runtime/port.go; runtime.%s is execution implementation", sel.Sel.Name))
+			fmt.Sprintf("control plane may only use runtime.Port/AgentRuntime contract symbols from internal/runtime/port.go; runtime.%s is execution implementation", sel.Sel.Name))
 		return true
 	})
 }
@@ -802,8 +808,15 @@ func (c *checker) checkF10() error {
 	if err != nil {
 		return err
 	}
+	var protocolFiles []*sourceFile
+	if protoPkg, ok := c.g.byRel["internal/protocol"]; ok {
+		protocolFiles, err = c.g.files(protoPkg)
+		if err != nil {
+			return err
+		}
+	}
 	c.checkF10FrameTypes(wireFiles)
-	c.checkF10AgentSpec(wireFiles)
+	c.checkF10AgentSpec(wireFiles, protocolFiles)
 	c.checkF10NodeDial(nodeFiles)
 	return nil
 }
@@ -866,20 +879,110 @@ func (c *checker) checkF10FrameTypes(files []*sourceFile) {
 	}
 }
 
-func embeddedFieldName(expr ast.Expr) string {
+// embeddedTypeRef resolves an embedded field's type reference to a package
+// name and type name (unwrapping a pointer). Unqualified types belong to the
+// declaring package.
+func embeddedTypeRef(currentPkg string, expr ast.Expr) (pkg, name string) {
 	switch e := expr.(type) {
-	case *ast.Ident:
-		return e.Name
-	case *ast.SelectorExpr:
-		return e.Sel.Name
 	case *ast.StarExpr:
-		return embeddedFieldName(e.X)
+		return embeddedTypeRef(currentPkg, e.X)
+	case *ast.Ident:
+		return currentPkg, e.Name
+	case *ast.SelectorExpr:
+		if id, ok := e.X.(*ast.Ident); ok {
+			return id.Name, e.Sel.Name
+		}
 	}
-	return ""
+	return "", ""
 }
 
-func (c *checker) checkF10AgentSpec(files []*sourceFile) {
+type f10SpecStructDecl struct {
+	file *sourceFile
+	pkg  string
+	st   *ast.StructType
+}
+
+func (c *checker) checkF10AgentSpec(files []*sourceFile, embeddedFiles []*sourceFile) {
+	// Resolve embedded neutral DTO structs too (for example
+	// internal/protocol.AgentSpec embedded by nodewire.AgentSpec), so the F10
+	// "no node/peer address field" rule cannot be bypassed by embedding.
+	decls := map[string]map[string]f10SpecStructDecl{}
+	for _, f := range append(append([]*sourceFile{}, files...), embeddedFiles...) {
+		pkg := f.ast.Name.Name
+		if decls[pkg] == nil {
+			decls[pkg] = map[string]f10SpecStructDecl{}
+		}
+		for _, d := range f.ast.Decls {
+			gd, ok := d.(*ast.GenDecl)
+			if !ok || gd.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				st, ok := ts.Type.(*ast.StructType)
+				if !ok || st.Fields == nil {
+					continue
+				}
+				decls[pkg][ts.Name.Name] = f10SpecStructDecl{file: f, pkg: pkg, st: st}
+			}
+		}
+	}
+
 	found := false
+	visited := map[*ast.StructType]bool{}
+	var inspect func(d f10SpecStructDecl)
+	inspect = func(d f10SpecStructDecl) {
+		if visited[d.st] {
+			return
+		}
+		visited[d.st] = true
+		for _, field := range d.st.Fields.List {
+			names := make([]string, 0, len(field.Names))
+			for _, name := range field.Names {
+				names = append(names, name.Name)
+			}
+			if len(names) == 0 {
+				_, embedded := embeddedTypeRef(d.pkg, field.Type)
+				if embedded != "" {
+					names = append(names, embedded)
+				}
+			}
+			jsonName := ""
+			if field.Tag != nil {
+				if raw, err := strconv.Unquote(field.Tag.Value); err == nil {
+					if tag := reflect.StructTag(raw).Get("json"); tag != "" {
+						jsonName = strings.Split(tag, ",")[0]
+					}
+				}
+			}
+			bad := false
+			for _, name := range names {
+				if addressFieldPattern.MatchString(name) {
+					bad = true
+				}
+			}
+			if jsonName != "" && addressFieldPattern.MatchString(jsonName) {
+				bad = true
+			}
+			if bad {
+				label := strings.Join(names, ",")
+				c.violate(RuleF10HubOnlyProtocol, d.file.rel, lineOf(d.file.fset, field.Pos()), "",
+					fmt.Sprintf("nodewire.AgentSpec field %q (json %q) carries a node/peer address; F10 allows Hub-only routing", label, jsonName))
+			}
+			if len(field.Names) == 0 {
+				pkg, typName := embeddedTypeRef(d.pkg, field.Type)
+				if typName != "" {
+					if pd, ok := decls[pkg][typName]; ok {
+						inspect(pd)
+					}
+				}
+			}
+		}
+	}
+
 	for _, f := range files {
 		ast.Inspect(f.ast, func(n ast.Node) bool {
 			ts, ok := n.(*ast.TypeSpec)
@@ -891,39 +994,7 @@ func (c *checker) checkF10AgentSpec(files []*sourceFile) {
 			if !ok || st.Fields == nil {
 				return true
 			}
-			for _, field := range st.Fields.List {
-				names := make([]string, 0, len(field.Names))
-				for _, name := range field.Names {
-					names = append(names, name.Name)
-				}
-				if len(names) == 0 {
-					if embedded := embeddedFieldName(field.Type); embedded != "" {
-						names = append(names, embedded)
-					}
-				}
-				jsonName := ""
-				if field.Tag != nil {
-					if raw, err := strconv.Unquote(field.Tag.Value); err == nil {
-						if tag := reflect.StructTag(raw).Get("json"); tag != "" {
-							jsonName = strings.Split(tag, ",")[0]
-						}
-					}
-				}
-				bad := false
-				for _, name := range names {
-					if addressFieldPattern.MatchString(name) {
-						bad = true
-					}
-				}
-				if jsonName != "" && addressFieldPattern.MatchString(jsonName) {
-					bad = true
-				}
-				if bad {
-					label := strings.Join(names, ",")
-					c.violate(RuleF10HubOnlyProtocol, f.rel, lineOf(f.fset, field.Pos()), "",
-						fmt.Sprintf("nodewire.AgentSpec field %q (json %q) carries a node/peer address; F10 allows Hub-only routing", label, jsonName))
-				}
-			}
+			inspect(f10SpecStructDecl{file: f, pkg: f.ast.Name.Name, st: st})
 			return true
 		})
 	}

@@ -6,7 +6,6 @@ import { sortPersonaTemplates, templateOriginLabel } from '../../lib/personaTemp
 import { usePersonaTemplatesStore } from '../../stores/personaTemplates'
 import Button from '../ui/Button.vue'
 import SelectInput from '../ui/SelectInput.vue'
-import Textarea from '../ui/Textarea.vue'
 import TextInput from '../ui/TextInput.vue'
 
 /**
@@ -89,7 +88,6 @@ function reapply(): void {
 
 const saveOpen = ref(false)
 const saveName = ref('')
-const saveDesc = ref('')
 const saveError = ref('')
 const saveHint = ref('')
 
@@ -97,7 +95,6 @@ function openSave(): void {
   if (props.disabled) return
   saveError.value = ''
   saveName.value = current.value ? `${current.value.name}（我的版本）` : '我的 Leader 人格'
-  saveDesc.value = current.value?.description ?? ''
   saveOpen.value = true
 }
 
@@ -123,7 +120,6 @@ async function submitSave(): Promise<void> {
   try {
     const created = await store.create({
       name,
-      description: saveDesc.value.trim(),
       body,
       role: props.role || 'leader',
     })
@@ -179,13 +175,8 @@ onMounted(() => {
       >另存为我的模板</Button>
     </div>
 
-    <p
-      v-if="current?.description"
-      class="persona-picker-desc"
-      :data-testid="`${props.testId}-template-desc`"
-    >{{ current.description }}</p>
-    <p v-else-if="showEmptyTemplates" class="persona-picker-meta" :data-testid="`${props.testId}-template-empty`">
-      暂无可用人物模板；不选模板时由后端默认人格回退。可先填写人格后另存为我的模板。
+    <p v-if="showEmptyTemplates" class="persona-picker-meta" :data-testid="`${props.testId}-template-empty`">
+      暂无可用人物模板
     </p>
     <p v-else-if="current" class="persona-picker-meta">
       {{ templateOriginLabel(current) }}模板 · <span class="mono">{{ current.id }}</span>{{ current.builtin ? ' · 只读' : '' }}
@@ -215,9 +206,6 @@ onMounted(() => {
             </div>
             <button type="button" class="persona-save-close" aria-label="关闭" :disabled="store.saving" @click="closeSave">×</button>
           </div>
-          <p class="persona-save-note">
-            把当前人格正文复制成一个自定义模板，后续创建或配置 Leader 时可再选用；模板以后修改不会联动已有 Leader。
-          </p>
           <label class="field">
             <span class="field-label">模板名称</span>
             <TextInput
@@ -226,17 +214,6 @@ onMounted(() => {
               maxlength="120"
               placeholder="例如：我的设计型 Leader"
               autocomplete="off"
-              :disabled="store.saving"
-            />
-          </label>
-          <label class="field">
-            <span class="field-label">说明（可选）</span>
-            <Textarea
-              v-model="saveDesc"
-              :data-testid="`${props.testId}-template-desc-input`"
-              rows="2"
-              maxlength="500"
-              placeholder="一句话说明这套人格适合什么场景"
               :disabled="store.saving"
             />
           </label>
@@ -272,7 +249,6 @@ onMounted(() => {
 .persona-picker { display: grid; gap: var(--space-1-5); min-width: 0; }
 .persona-picker-row { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
 .persona-picker-row .select { flex: 1 1 200px; min-width: 0; }
-.persona-picker-desc { margin: 0; font-size: 11px; line-height: 1.6; color: var(--ink-2); }
 .persona-picker-meta { margin: 0; font-size: 10px; line-height: 1.6; color: var(--muted); }
 .persona-picker-error { margin: 0; font-size: 11px; line-height: 1.6; color: var(--red); }
 .persona-picker-hint { margin: 0; font-size: 11px; line-height: 1.6; color: var(--green); }
@@ -310,11 +286,10 @@ onMounted(() => {
 .persona-save-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
 .persona-save-head h3 { font-family: var(--serif); font-size: 22px; font-weight: 500; margin-top: var(--space-1); }
 .persona-save-close { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: 1; }
-.persona-save-note { margin: 0; font-size: 11px; line-height: 1.6; color: var(--muted); }
 .persona-save-error { margin: 0; font-size: 11px; line-height: 1.6; color: var(--red); }
 .persona-save-actions { display: flex; justify-content: flex-end; gap: var(--space-1-5); }
 @media (max-width: 720px) {
   .persona-save-backdrop { align-items: end; padding: 0; }
-  .persona-save-dialog { width: 100%; border-radius: 14px 14px 0 0; padding: var(--space-5) var(--space-4) calc(var(--space-5) + var(--safe-bottom)); }
+  .persona-save-dialog { width: 100%; border-radius: 14px 14px 0 0; padding: var(--space-5) var(--space-4) calc(var(--space-5) + var(--safe-bottom, 0px)); }
 }
 </style>

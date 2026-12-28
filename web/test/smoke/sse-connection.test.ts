@@ -136,7 +136,7 @@ describe('SseConnection', () => {
     conn.stop()
   })
 
-  it('resumes with Last-Event-ID, ?after= and the bearer token', async () => {
+  it('resumes with Last-Event-ID and ?after=, and sends the bearer token only in Authorization', async () => {
     vi.useFakeTimers()
     vi.spyOn(Math, 'random').mockReturnValue(0)
     setAuthToken('tok-1')
@@ -161,11 +161,16 @@ describe('SseConnection', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit]
     expect(url).toContain('after=42')
-    expect(url).toContain('token=tok-1')
+    // SEC-2: the long-lived boss token never goes into the URL query string.
+    expect(new URL(url, 'http://localhost').searchParams.has('token')).toBe(false)
+    expect(url).not.toContain('token=')
     expect(init.headers).toMatchObject({
       'Last-Event-ID': '42',
       Authorization: 'Bearer tok-1',
     })
+    const [firstUrl, firstInit] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(new URL(firstUrl, 'http://localhost').searchParams.has('token')).toBe(false)
+    expect(firstInit.headers).toMatchObject({ Authorization: 'Bearer tok-1' })
     conn.stop()
     clearAuthToken()
   })
@@ -224,7 +229,7 @@ describe('SseConnection', () => {
     conn.stop()
   })
 
-  it('goes offline on 401 instead of reconnecting, and notifies the auth listener', async () => {
+  it('goes to unauthorized on 401 instead of reconnecting, and notifies the auth listener', async () => {
     vi.useFakeTimers()
     const listener = vi.fn()
     const off = onUnauthorized(listener)
@@ -233,11 +238,59 @@ describe('SseConnection', () => {
     const { conn, states } = connect()
     await flush()
 
-    expect(states.at(-1)).toEqual(['offline', 0])
+    expect(states.at(-1)).toEqual(['unauthorized', 0])
     expect(listener).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(60_000)
     await flush()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+    conn.stop()
+    off()
+  })
+
+  it('goes to unauthorized on 403 without reconnecting and without clearing the token', async () => {
+    vi.useFakeTimers()
+    const listener = vi.fn()
+    const off = onUnauthorized(listener)
+    const fetchMock = vi.fn(() => Promise.resolve(httpResponse(403)))
+    vi.stubGlobal('fetch', fetchMock)
+    const { conn, states } = connect()
+    await flush()
+
+    expect(states.at(-1)).toEqual(['unauthorized', 0])
+    expect(listener).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(60_000)
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    conn.stop()
+    off()
+  })
+
+  it('restart() after an auth failure starts a new connection', async () => {
+    vi.useFakeTimers()
+    const pending = pendingResponse()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(httpResponse(401))
+      .mockResolvedValueOnce(pending.response)
+      .mockResolvedValue(responseFrom([]))
+    vi.stubGlobal('fetch', fetchMock)
+    const off = onUnauthorized(vi.fn())
+    const { conn, states } = connect()
+    await flush()
+    expect(states.at(-1)).toEqual(['unauthorized', 0])
+
+    const before = states.length
+    conn.restart()
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(states.at(-1)).toEqual(['live', 0])
+    expect(states.slice(before)).toEqual(
+      expect.arrayContaining([
+        ['idle', 0],
+        ['connecting', 0],
+        ['live', 0],
+      ]),
+    )
     conn.stop()
     off()
   })
@@ -425,7 +478,7 @@ describe('SseConnection frame cursor', () => {
 
 
 describe('SseConnection viewId and id-less ui.navigate frames', () => {
-  it('sends the same viewId on the initial request and every reconnect, preserving after/token', async () => {
+  it('sends the same viewId on the initial request and every reconnect, preserving after and Authorization only', async () => {
     vi.useFakeTimers()
     vi.spyOn(Math, 'random').mockReturnValue(0)
     setAuthToken('tok-view')
@@ -442,7 +495,10 @@ describe('SseConnection viewId and id-less ui.navigate frames', () => {
     const initial = new URL(String(fetchMock.mock.calls[0]![0]), 'http://localhost')
     expect(initial.searchParams.get('viewId')).toBe('view-abc:1')
     expect(initial.searchParams.get('after')).toBe('0')
-    expect(initial.searchParams.get('token')).toBe('tok-view')
+    expect(initial.searchParams.has('token')).toBe(false)
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).headers).toMatchObject({
+      Authorization: 'Bearer tok-view',
+    })
 
     first.push('id: 21\nevent: message.created\ndata: {"type":"message.created","data":{"x":1}}\n\n')
     await flush()
@@ -454,9 +510,10 @@ describe('SseConnection viewId and id-less ui.navigate frames', () => {
     const reconnected = new URL(String(fetchMock.mock.calls[1]![0]), 'http://localhost')
     expect(reconnected.searchParams.get('viewId')).toBe('view-abc:1')
     expect(reconnected.searchParams.get('after')).toBe('21')
-    expect(reconnected.searchParams.get('token')).toBe('tok-view')
+    expect(reconnected.searchParams.has('token')).toBe(false)
     expect((fetchMock.mock.calls[1]![1] as RequestInit).headers).toMatchObject({
       'Last-Event-ID': '21',
+      Authorization: 'Bearer tok-view',
     })
     conn.stop()
     clearAuthToken()

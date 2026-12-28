@@ -1,16 +1,9 @@
 import { flushPromises } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { BoardReadResult } from '../../src/api/types'
-import {
-  COS_CHAT_DOCK_WIDTH,
-  useCosChatLayoutStore,
-} from '../../src/stores/cosChatLayout'
-import {
-  createProjectHub,
-  mountProjectPage,
-  project,
-} from './projectTestUtils'
+import { createProjectHub, mountProjectPage, project } from './projectTestUtils'
 
 function board(projectId: string, text: string): BoardReadResult {
   return {
@@ -49,135 +42,70 @@ function layoutHub() {
   })
 }
 
-describe('CoS Chat document dock layout state', () => {
-  it('defaults to undocked; docks only while the docs route is active, collapsing the rail and exposing inset CSS variables', async () => {
-    const store = useCosChatLayoutStore()
-    expect(store.docked).toBe(false)
-    expect(store.documentActive).toBe(false)
-    expect(store.docDocked).toBe(false)
-    expect(store.railCollapsed).toBe(false)
-    expect(store.docInset).toBe(0)
-    expect(store.dockWidth).toBe(COS_CHAT_DOCK_WIDTH)
-    expect(COS_CHAT_DOCK_WIDTH).toBe(380)
-
+// Feedback 128: the document page no longer reserves a right-side dock or
+// collapses anything for CoS Chat — the chat is a centred floating window on
+// every page, so the project page keeps its full width and exposes no dock
+// class/attributes/inline CSS variables.
+describe('CoS Chat has no document-page dock layout (128)', () => {
+  it('keeps the docs page full width with no dock class, attributes, inset or CSS variables', async () => {
     const { wrapper } = await mountProjectPage('/projects/proj-1/docs/prd.board.jsonl', layoutHub())
     const root = () => wrapper.get('.desktop-project-page')
-    const split = () => wrapper.get('.project-page')
 
-    expect(store.documentActive).toBe(true)
-    expect(store.docDocked).toBe(false)
-    expect(store.railCollapsed).toBe(false)
-    expect(store.docInset).toBe(0)
+    expect(root().attributes('data-testid')).toBe('knowledge-page')
+    expect(root().attributes('data-route')).toBe('project-knowledge')
     expect(root().classes()).not.toContain('is-cos-chat-docked')
-    expect(root().attributes('data-cos-chat-docked')).toBe('false')
-    expect(root().attributes('data-cos-chat-inset')).toBe('0')
-    expect(root().element.style.getPropertyValue('--cos-chat-dock-width')).toBe('380px')
-    expect(root().element.style.getPropertyValue('--cos-chat-dock-inset')).toBe('0px')
-    expect(split().classes()).not.toContain('collapsed')
-    expect(split().classes()).not.toContain('has-cos-chat-dock')
-
-    store.setCosChatDocked(true)
-    await nextTick()
-
-    expect(store.docked).toBe(true)
-    expect(store.docDocked).toBe(true)
-    expect(store.railCollapsed).toBe(true)
-    expect(store.docInset).toBe(380)
-    expect(root().classes()).toContain('is-cos-chat-docked')
-    expect(root().attributes('data-cos-chat-docked')).toBe('true')
-    expect(root().attributes('data-cos-chat-inset')).toBe('380')
-    expect(root().element.style.getPropertyValue('--cos-chat-dock-width')).toBe('380px')
-    expect(root().element.style.getPropertyValue('--cos-chat-dock-inset')).toBe('380px')
-    expect(split().classes()).toContain('collapsed')
-    expect(split().classes()).toContain('has-cos-chat-dock')
-
-    store.setCosChatDockWidth(420)
-    await nextTick()
-    expect(store.docInset).toBe(420)
-    expect(root().element.style.getPropertyValue('--cos-chat-dock-width')).toBe('420px')
-    expect(root().element.style.getPropertyValue('--cos-chat-dock-inset')).toBe('420px')
-
-    store.setCosChatDocked(false)
-    await nextTick()
-    expect(store.docDocked).toBe(false)
-    expect(store.railCollapsed).toBe(false)
-    expect(store.docInset).toBe(0)
-    expect(root().classes()).not.toContain('is-cos-chat-docked')
-    expect(root().attributes('data-cos-chat-docked')).toBe('false')
-    expect(root().attributes('data-cos-chat-inset')).toBe('0')
-    expect(root().element.style.getPropertyValue('--cos-chat-dock-inset')).toBe('0px')
-    expect(split().classes()).not.toContain('collapsed')
-    expect(split().classes()).not.toContain('has-cos-chat-dock')
+    expect(root().attributes('data-cos-chat-docked')).toBeUndefined()
+    expect(root().attributes('data-cos-chat-inset')).toBeUndefined()
+    expect(root().element.getAttribute('style') ?? '').not.toContain('--cos-chat-dock')
+    // No middle project-list column on project pages (031).
+    expect(wrapper.find('[data-testid="project-rail"]').exists()).toBe(false)
   })
 
-  it('restores the rail when leaving docs and restores the docked layout across docs/project switches', async () => {
-    const store = useCosChatLayoutStore()
-    store.setCosChatDocked(true)
+  it('stays undocked across docs/project switches and unmount', async () => {
     const { wrapper, onNavigate } = await mountProjectPage(
       '/projects/proj-1/docs/prd.board.jsonl',
       layoutHub(),
     )
-    const split = () => wrapper.get('.project-page')
-    expect(store.documentActive).toBe(true)
-    expect(store.docDocked).toBe(true)
-    expect(split().classes()).toContain('collapsed')
+    const root = () => wrapper.get('.desktop-project-page')
+    expect(root().classes()).not.toContain('is-cos-chat-docked')
 
     await onNavigate('/projects/proj-1/issues')
     await flushPromises()
-    expect(store.documentActive).toBe(false)
-    expect(store.docDocked).toBe(false)
-    expect(store.railCollapsed).toBe(false)
-    expect(store.docInset).toBe(0)
-    expect(split().classes()).not.toContain('collapsed')
-    expect(wrapper.get('.desktop-project-page').attributes('data-cos-chat-docked')).toBe('false')
+    expect(root().classes()).not.toContain('is-cos-chat-docked')
+    expect(root().attributes('data-cos-chat-docked')).toBeUndefined()
+    expect(wrapper.find('[data-testid="project-rail"]').exists()).toBe(false)
 
     await onNavigate('/projects/proj-1/docs/docs/guide.md')
     await flushPromises()
-    expect(store.documentActive).toBe(true)
-    expect(store.docDocked).toBe(true)
-    expect(store.docInset).toBe(380)
-    expect(split().classes()).toContain('collapsed')
-
-    await onNavigate('/projects/proj-1/docs/prd.board.jsonl')
-    await flushPromises()
-    expect(store.docDocked).toBe(true)
-    expect(split().classes()).toContain('collapsed')
+    expect(root().classes()).not.toContain('is-cos-chat-docked')
+    expect(root().attributes('data-cos-chat-docked')).toBeUndefined()
+    expect(root().element.getAttribute('style') ?? '').not.toContain('--cos-chat-dock')
 
     await onNavigate('/projects/proj-2/docs/prd.board.jsonl')
     await flushPromises()
     expect(wrapper.get('.desktop-project-page').attributes('data-project-id')).toBe('proj-2')
-    expect(store.documentActive).toBe(true)
-    expect(store.docDocked).toBe(true)
-    expect(store.docInset).toBe(380)
-    expect(split().classes()).toContain('collapsed')
-    expect(wrapper.get('.desktop-project-page').attributes('data-cos-chat-docked')).toBe('true')
+    expect(wrapper.get('.desktop-project-page').classes()).not.toContain('is-cos-chat-docked')
+    expect(wrapper.get('.desktop-project-page').attributes('data-cos-chat-inset')).toBeUndefined()
+
+    wrapper.unmount()
   })
 
-  it('cleans document-active state on unmount and can mount again while the dock preference stays set', async () => {
-    const store = useCosChatLayoutStore()
-    store.setCosChatDocked(true)
-    const hub = layoutHub()
-
-    const first = await mountProjectPage('/projects/proj-1/docs/prd.board.jsonl', hub)
-    expect(store.documentActive).toBe(true)
-    expect(store.docDocked).toBe(true)
-    expect(first.wrapper.get('.project-page').classes()).toContain('collapsed')
-
-    first.wrapper.unmount()
-    expect(store.documentActive).toBe(false)
-    expect(store.docked).toBe(true)
-    expect(store.docDocked).toBe(false)
-    expect(store.railCollapsed).toBe(false)
-    expect(store.docInset).toBe(0)
-
-    const second = await mountProjectPage('/projects/proj-1/docs/prd.board.jsonl', hub)
-    expect(store.documentActive).toBe(true)
-    expect(store.docDocked).toBe(true)
-    expect(second.wrapper.get('.project-page').classes()).toContain('collapsed')
-    expect(second.wrapper.get('.desktop-project-page').attributes('data-cos-chat-docked')).toBe('true')
-
-    second.wrapper.unmount()
-    expect(store.documentActive).toBe(false)
-    expect(store.docDocked).toBe(false)
+  it('removes the cosChatLayout store and every dock hook from the project page', () => {
+    expect(existsSync(resolve(process.cwd(), 'src/stores/cosChatLayout.ts'))).toBe(false)
+    const page = readFileSync(
+      resolve(process.cwd(), 'src/components/project/DesktopProjectPage.vue'),
+      'utf8',
+    )
+    expect(page).not.toContain('cosChatLayout')
+    expect(page).not.toContain('is-cos-chat-docked')
+    expect(page).not.toContain('data-cos-chat-docked')
+    expect(page).not.toContain('data-cos-chat-inset')
+    expect(page).not.toContain('--cos-chat-dock')
+    const chat = readFileSync(resolve(process.cwd(), 'src/components/CoSChat.vue'), 'utf8')
+    expect(chat).not.toContain('cosChatLayout')
+    expect(chat).not.toContain('syncDock')
+    expect(chat).not.toContain('isDocsRoute')
+    expect(chat).not.toContain('is-docked')
+    expect(chat).not.toContain('data-cos-chat-docked')
   })
 })

@@ -192,14 +192,9 @@ func (a *App) CreateCoS(ctx context.Context, in CreateCoSInput) (CreateCoSResult
 	}
 
 	nodeID := strings.TrimSpace(in.NodeID)
-	var placementNode shared.Node
-	if a.nodeExecution {
-		node, nerr := a.resolveNodeForCreate(ctx, nodeID)
-		if nerr != nil {
-			return CreateCoSResult{}, nerr
-		}
-		nodeID = node.ID
-		placementNode = node
+	nodeID, placementNode, nerr := a.broker.resolveCreatePlacement(ctx, nodeID)
+	if nerr != nil {
+		return CreateCoSResult{}, nerr
 	}
 
 	// Fast-path existence check for a clean 409 before doing any work.
@@ -227,16 +222,17 @@ func (a *App) CreateCoS(ctx context.Context, in CreateCoSInput) (CreateCoSResult
 		Skills:   normalizedSkills,
 		Language: "zh",
 	}
-	if a.nodeExecution {
-		if vErr := validateNodeRuntimeModel(placementNode, cfg.Runtime, cfg.Model); vErr != nil {
-			return CreateCoSResult{}, vErr
-		}
+	if vErr := a.broker.validateCreateRuntimeModel(placementNode, cfg.Runtime, cfg.Model); vErr != nil {
+		return CreateCoSResult{}, vErr
 	}
 	if verr := agents.Validate(cfg); verr != nil {
 		return CreateCoSResult{}, verr
 	}
 	cfgRaw := agents.Encode(cfg)
-	rawToken, hash := token.Generate(token.KindAgent)
+	rawToken, hash, gerr := token.Generate(token.KindAgent)
+	if gerr != nil {
+		return CreateCoSResult{}, internal(gerr)
+	}
 
 	agent := shared.Agent{
 		ID:        CoSAgentID,

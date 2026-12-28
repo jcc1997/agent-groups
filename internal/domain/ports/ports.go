@@ -16,6 +16,14 @@ import (
 type Queries interface {
 	// ----- agents -----
 	CreateAgent(ctx context.Context, a shared.Agent, configJSON string) error
+	// DeleteUnstartedNiuma hard-deletes a niuma row only while it is still in
+	// status=created, together with the rows owned by that just-created agent
+	// (config, access tokens, site, room membership). When deleteOfficeRoom is
+	// true the office room created alongside the niuma is removed too. Returns
+	// false without deleting when the agent is missing or has moved past
+	// created. Callers run it inside Store.WithTx so the status check and
+	// deletes share one immediate transaction.
+	DeleteUnstartedNiuma(ctx context.Context, agentID, officeRoomID string, deleteOfficeRoom bool) (bool, error)
 	GetAgent(ctx context.Context, id string) (shared.Agent, bool, error)
 	GetAgentByRole(ctx context.Context, role string) (shared.Agent, bool, error)
 	ListAgents(ctx context.Context) ([]shared.Agent, error)
@@ -23,6 +31,13 @@ type Queries interface {
 	UpdateAgentStatus(ctx context.Context, id, status, sessionID, updatedAt string) error
 	UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID, updatedAt string, from []string) (bool, error)
 	SetAgentSession(ctx context.Context, id, sessionID, updatedAt string) error
+	// SetAgentRestartPendingIfActive atomically marks a deferred "restart when
+	// idle" intent only while the agent is active (starting/running/stalled)
+	// and not already pending; returns whether this call set it (idempotent).
+	SetAgentRestartPendingIfActive(ctx context.Context, id, updatedAt string) (bool, error)
+	// ClearAgentRestartPending atomically clears a pending restart intent;
+	// returns whether it had been set (the single consumer of an intent).
+	ClearAgentRestartPending(ctx context.Context, id, updatedAt string) (bool, error)
 	UpdateAgentRuntimeModel(ctx context.Context, id, runtime, model, updatedAt string) error
 	UpdateAgentNode(ctx context.Context, id, nodeID, updatedAt string) error
 	SetAgentLastError(ctx context.Context, id, message, kind, code, at string) error
@@ -33,6 +48,11 @@ type Queries interface {
 	ListAgentErrorEvents(ctx context.Context, agentID string, limit int) ([]shared.AgentErrorEvent, error)
 	GetAgentConfig(ctx context.Context, agentID string) (json.RawMessage, error)
 	RevokeAgentTokens(ctx context.Context, agentID, revokedAt string) error
+
+	// ----- agent token usage (tokens only; no cost) -----
+	AddAgentTokenUsage(ctx context.Context, agentID string, usage shared.TokenUsage, updatedAt string) error
+	GetAgentTokenUsage(ctx context.Context, agentID string) (shared.AgentTokenUsage, bool, error)
+	ListAgentTokenUsage(ctx context.Context) ([]shared.AgentTokenUsage, error)
 
 	// Execution nodes (D8/M6).
 	CreateNodeJoinToken(ctx context.Context, tokenHash, expiresAt, createdAt string) error
@@ -87,6 +107,11 @@ type Queries interface {
 	GetRequestDecision(ctx context.Context, requestMessageID string) (shared.RequestDecisionRecord, bool, error)
 	UpdateRequestDecisionResult(ctx context.Context, requestMessageID string, result shared.RequestResult, updatedAt string) (bool, error)
 	WithdrawRequestDecision(ctx context.Context, requestMessageID, updatedAt string) (bool, error)
+	// UndecidedRequestMessages returns every message that carries at least one
+	// request content part and has no request_decisions row yet, ordered by
+	// (room_id, seq). Used by cancel/archive convergence to withdraw requests
+	// tied to a cancelled issue or task without scanning unrelated rooms.
+	UndecidedRequestMessages(ctx context.Context) ([]shared.Message, error)
 	CursorGet(ctx context.Context, memberID, scope string) (int64, error)
 	CursorSet(ctx context.Context, memberID, scope string, seq int64, updatedAt string) error
 	UpdateRoomMemberDisplayName(ctx context.Context, roomID, agentID, displayName string) error
@@ -108,6 +133,9 @@ type Queries interface {
 	// Seq set. Empty Status defaults to pending; legacy queued/sent are
 	// normalized to pending/dispatched.
 	InsertDeliveryWithSeq(ctx context.Context, d shared.Delivery) (shared.Delivery, error)
+	// UpdateDelivery updates a non-terminal row (pending/dispatched); it is a
+	// no-op once the row is terminal (applied/failed) so a late result can
+	// never revive or overwrite a cancelled delivery.
 	UpdateDelivery(ctx context.Context, id, status, appliedMode string, degraded bool, lastError string) error
 	ListDeliveriesByStatus(ctx context.Context, status string, limit int) ([]shared.Delivery, error)
 	// ListDeliveriesForReplay returns one agent's deliveries ordered by seq
@@ -120,10 +148,24 @@ type Queries interface {
 	// ListPendingDeliveryAgents returns distinct agents with pending/dispatched
 	// deliveries for hub-startup replay enumeration.
 	ListPendingDeliveryAgents(ctx context.Context) ([]string, error)
+	// FinalizeDelivery sets a terminal/non-terminal status on a still-active
+	// row (no attempts increment). It never overwrites a terminal row
+	// (applied/failed).
 	FinalizeDelivery(ctx context.Context, id, status, appliedMode, lastError string) error
+	// FinalizeDeliveryCAS is FinalizeDelivery that reports whether the row was
+	// actually updated: false means the row was already terminal (applied or
+	// failed) and was left untouched. Used to fence late applied results
+	// against a concurrent site-change / node-revoke cancellation.
+	FinalizeDeliveryCAS(ctx context.Context, id, status, appliedMode, lastError string) (bool, error)
 	// FinalizeDeliveryFailure finalises a row as failed with its I1 class
-	// (abandoned = dead-letter, deferred = re-offered later).
+	// (abandoned = dead-letter, deferred = re-offered later). An applied row
+	// is terminal and is never overwritten; a failed row may be re-classified
+	// (deferred → abandoned).
 	FinalizeDeliveryFailure(ctx context.Context, id, failureClass, lastError string) error
+	// FinalizeDeliveryFailureCAS transitions an active (non-terminal) row to
+	// failed and reports whether it won; false means the row was already
+	// applied/failed and was left untouched.
+	FinalizeDeliveryFailureCAS(ctx context.Context, id, failureClass, lastError string) (bool, error)
 	// GetDelivery returns one delivery row by id.
 	GetDelivery(ctx context.Context, id string) (shared.Delivery, bool, error)
 	// RequeueDelivery moves a failed row back to pending (same id/seq),
@@ -145,6 +187,13 @@ type Queries interface {
 	GetIssue(ctx context.Context, id string) (shared.Issue, bool, error)
 	ListIssues(ctx context.Context, projectID string) ([]shared.Issue, error)
 	UpdateIssue(ctx context.Context, r shared.Issue) error
+	// UpdateIssueCAS conditionally updates only the columns that differ
+	// between expected and next, but only when the stored row still matches
+	// every mutable column of expected (id + title/goal/owner/status/
+	// acceptance_round/priority/track/waiting_on_issue_id/frame/updated_at/
+	// closed_at/archived_at). It returns false, without writing, when another
+	// writer changed the row since expected was read.
+	UpdateIssueCAS(ctx context.Context, expected, next shared.Issue) (bool, error)
 	SetIssueStatus(ctx context.Context, id, status, closedAt, updatedAt string) error
 	// SetIssueOwner changes only owner_agent_id + updated_at (ownership
 	// lifecycle: claim/transfer/release/override); tasks/evidence are preserved.
@@ -260,6 +309,7 @@ type BoardStore interface {
 // <data>/projects/<projectId>/knowledge (D4 §1/§4).
 type Knowledge interface {
 	WriteKnowledge(ctx context.Context, projectID, relPath, content string) (absPath string, err error)
+	UpdateKnowledge(ctx context.Context, projectID, relPath string, fn func(existing []byte) ([]byte, error)) (absPath string, err error)
 	ReadKnowledge(ctx context.Context, projectID, relPath string) ([]byte, error)
 	DeleteKnowledge(ctx context.Context, projectID, relPath string) error
 	KnowledgeTree(ctx context.Context, projectID string) ([]shared.KnowledgeFile, error)

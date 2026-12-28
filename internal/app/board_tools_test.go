@@ -604,8 +604,8 @@ func TestBoardEditSideEffectsAndBossNotice(t *testing.T) {
 	if payload["message"] != wantMsg || payload["projectId"] != projectID || payload["path"] != rel || payload["nodeId"] != nodeID {
 		t.Fatalf("work.changed payload = %v, want message %q", payload, wantMsg)
 	}
-	if line := noticeSystemLine(workChanged[0]); line != wantMsg {
-		t.Fatalf("noticeSystemLine = %q, want %q", line, wantMsg)
+	if line := noticeSystemLine(workChanged[0]); !strings.HasPrefix(line, wantMsg) || !strings.Contains(line, "projectId="+projectID) {
+		t.Fatalf("noticeSystemLine = %q, want prefix %q with projectId", line, wantMsg)
 	}
 
 	// Failed write: no audit, no SSE, no notice, unchanged file.

@@ -24,6 +24,7 @@ import {
   jsonResponse,
   mountProjectPage,
   project,
+  type HubOptions,
 } from './projectTestUtils'
 
 const leaderA = agent({ id: 'leader-1', name: '前端 Leader', runtime: 'claude' })
@@ -678,6 +679,179 @@ describe('issue actions: edit, cancel, reopen, owner, archive', () => {
     await openMenu(wrapper)
     expect(wrapper.find('[data-testid="issue-menu-archive"]').exists()).toBe(true)
   })
+
+  it('UI-12: retries the failed cancel action with its original payload (fail again, then succeed) without re-confirming', async () => {
+    const options: HubOptions = {
+      projects: [project()],
+      issues: { 'proj-1': [pageIssue('open')] },
+      agents: [leaderA, leaderB, leaderArchived, niuma],
+      changes: { 'iss-1': [ch({ id: 1, summary: '旧改动' })] },
+      playbooks: { 'proj-1': { content: '## Track\n- 前端：负责页面\n' } },
+      failWrite: { method: 'POST', pathMatch: '/cancel', status: 400, message: 'cancel rejected by hub' },
+    }
+    const hub = createProjectHub(options)
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const ui = useUiStore()
+    const confirm = vi.spyOn(ui, 'confirm').mockResolvedValue({ ok: true, note: '原因' })
+    const toast = vi.spyOn(ui, 'toast')
+    const cancelWrites = () =>
+      hub.calls.filter((call) => call.method === 'POST' && call.path === '/api/v1/issues/iss-1/cancel')
+
+    await openMenu(wrapper)
+    await wrapper.get('[data-testid="issue-menu-cancel"]').trigger('click')
+    await flushPromises()
+    expect(cancelWrites()).toHaveLength(1)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    let banner = wrapper.get('[data-testid="issue-action-error"]')
+    expect(banner.text()).toContain('操作失败，请重试。')
+    expect(banner.text()).toContain('cancel rejected by hub')
+    expect(banner.get('button').text()).toBe('重试操作')
+    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('进行中')
+    expect(cancelWrites()).toHaveLength(1)
+
+    // Retry while the server still rejects: re-sends the same request, keeps the error, does not refresh.
+    const getsBeforeRetry = hub.calls.filter((call) => call.method === 'GET').length
+    await banner.get('button').trigger('click')
+    await flushPromises()
+    expect(cancelWrites()).toHaveLength(2)
+    expect(cancelWrites()[1]?.body).toEqual({ reason: '原因' })
+    expect(hub.calls.filter((call) => call.method === 'GET').length).toBe(getsBeforeRetry)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    banner = wrapper.get('[data-testid="issue-action-error"]')
+    expect(banner.text()).toContain('cancel rejected by hub')
+    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('进行中')
+    expect(cancelWrites()).toHaveLength(2)
+
+    // Server recovers: retrying succeeds, clears the error and applies the original action.
+    options.failWrite = undefined
+    await banner.get('button').trigger('click')
+    await flushPromises()
+    expect(cancelWrites()).toHaveLength(3)
+    expect(cancelWrites()[2]?.body).toEqual({ reason: '原因' })
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="issue-action-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('取消')
+    expect(toast).toHaveBeenCalledWith('issue 已取消')
+    expect(
+      hub.calls.some((call) => call.method === 'GET' && call.path === '/api/v1/issues/iss-1/changes'),
+    ).toBe(true)
+  })
+
+  it('UI-12: disables retry while a retry is in flight and ignores duplicate clicks', async () => {
+    const options: HubOptions = {
+      projects: [project()],
+      issues: { 'proj-1': [pageIssue('open')] },
+      agents: [leaderA, leaderB, leaderArchived, niuma],
+      changes: { 'iss-1': [] },
+      playbooks: { 'proj-1': { content: '## Track\n- 前端：负责页面\n' } },
+      failWrite: { method: 'POST', pathMatch: '/cancel', status: 400, message: 'cancel rejected by hub' },
+    }
+    const hub = createProjectHub(options)
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    vi.spyOn(useUiStore(), 'confirm').mockResolvedValue({ ok: true })
+    await openMenu(wrapper)
+    await wrapper.get('[data-testid="issue-menu-cancel"]').trigger('click')
+    await flushPromises()
+
+    const baseFetch = hub.fetchMock.getMockImplementation()!
+    let attempts = 0
+    let release: (() => void) | null = null
+    hub.fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if ((init?.method ?? 'GET').toUpperCase() === 'POST' && url.includes('/cancel')) {
+        attempts += 1
+        await new Promise<void>((resolve) => {
+          release = resolve
+        })
+      }
+      return baseFetch(input, init)
+    })
+
+    const retry = wrapper.get('[data-testid="issue-action-error"] button')
+    // Two clicks before Vue re-renders the disabled state: the concurrency guard allows one request.
+    const first = retry.trigger('click')
+    const second = retry.trigger('click')
+    await Promise.all([first, second])
+    expect(attempts).toBe(1)
+    expect(retry.attributes('disabled')).toBeDefined()
+    expect(retry.text()).toBe('重试中…')
+
+    release!()
+    await flushPromises()
+    expect(attempts).toBe(1)
+    const settled = wrapper.get('[data-testid="issue-action-error"] button')
+    expect(settled.attributes('disabled')).toBeUndefined()
+    expect(settled.text()).toBe('重试操作')
+    expect(wrapper.get('[data-testid="issue-action-error"]').text()).toContain('cancel rejected by hub')
+  })
+
+  it('UI-12: retries a failed archive PATCH with the same payload without reopening the confirm', async () => {
+    const options: HubOptions = {
+      projects: [project()],
+      issues: { 'proj-1': [pageIssue('accepted')] },
+      agents: [leaderA, leaderB, leaderArchived, niuma],
+      changes: { 'iss-1': [] },
+      playbooks: { 'proj-1': { content: '## Track\n- 前端：负责页面\n' } },
+      failWrite: {
+        method: 'PATCH',
+        pathMatch: '/issues/iss-1',
+        status: 409,
+        message: 'only accepted or cancelled issues can be archived',
+      },
+    }
+    const hub = createProjectHub(options)
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const confirm = vi.spyOn(useUiStore(), 'confirm').mockResolvedValue({ ok: true })
+    await openMenu(wrapper)
+    await wrapper.get('[data-testid="issue-menu-archive"]').trigger('click')
+    await flushPromises()
+    expect(patchIssueCalls(hub)).toHaveLength(1)
+    expect(wrapper.get('[data-testid="issue-action-error"]').text()).toContain(
+      'only accepted or cancelled issues can be archived',
+    )
+
+    options.failWrite = undefined
+    await wrapper.get('[data-testid="issue-action-error"] button').trigger('click')
+    await flushPromises()
+    expect(patchIssueCalls(hub)).toHaveLength(2)
+    expect(patchIssueCalls(hub)[1]?.body).toEqual({ archived: true })
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="issue-action-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="issue-archived-badge"]').text()).toBe('已归档')
+  })
+
+  it('UI-12: issue loading failures refresh data from the banner button instead of showing an action retry', async () => {
+    const hub = makeHub()
+    const baseFetch = hub.fetchMock.getMockImplementation()!
+    let failIssue = true
+    hub.fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (
+        failIssue &&
+        (init?.method ?? 'GET').toUpperCase() === 'GET' &&
+        url.endsWith('/api/v1/issues/iss-1')
+      ) {
+        return jsonResponse(503, { ok: false, error: { code: 'INTERNAL', message: 'issue 暂时不可用' } })
+      }
+      return baseFetch(input, init)
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const banner = wrapper.get('[data-testid="issue-error"]')
+    expect(banner.text()).toContain('issue 加载失败')
+    expect(banner.text()).toContain('issue 暂时不可用')
+    expect(banner.get('button').text()).toBe('刷新')
+    expect(wrapper.find('[data-testid="issue-action-error"]').exists()).toBe(false)
+    const issueGets = () =>
+      hub.calls.filter((call) => call.method === 'GET' && call.path === '/api/v1/issues/iss-1')
+    const before = issueGets().length
+
+    failIssue = false
+    await banner.get('button').trigger('click')
+    await flushPromises()
+    expect(issueGets().length).toBe(before + 1)
+    expect(wrapper.find('[data-testid="issue-error"]').exists()).toBe(false)
+    expect(hub.writes()).toEqual([])
+  })
 })
 
 /* -------------------------------- changes -------------------------------- */
@@ -808,7 +982,7 @@ describe('issue changes log', () => {
     const hub = makeHub({ changes: [ch({ id: 1, summary: '旧改动' })] })
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
     expect(wrapper.get('[data-testid="issue-change-list"]').text()).toContain('旧改动')
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     await wrapper.get('[data-testid="issue-goal-input"]').setValue('新目标草稿')
     hub.changes['iss-1'] = [ch({ id: 2, summary: 'goal 更新后的改动' }), ch({ id: 1, summary: '旧改动' })]
     await wrapper.get('[data-testid="issue-goal-save"]').trigger('click')
@@ -822,7 +996,7 @@ describe('issue changes log', () => {
     const events = useEventsStore()
     events.start()
     await flushSse()
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     await wrapper.get('[data-testid="issue-goal-input"]').setValue('正在写的草稿')
 
     hub.changes['iss-1'] = [ch({ id: 2, summary: 'SSE 后的改动' }), ch({ id: 1, summary: '旧改动' })]

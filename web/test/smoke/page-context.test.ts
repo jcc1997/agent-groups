@@ -1,25 +1,15 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { firstQuoteReference, appendQuoteHtml } from '../../src/lib/chatQuoteDraft'
 import type { ChatQuote } from '../../src/lib/chatQuotes'
-import {
-  COS_CHAT_BOTTOM_RESERVE,
-  COS_CHAT_MIN_HEIGHT,
-  COS_CHAT_MIN_WIDTH,
-  COS_CHAT_WINDOW_STORAGE_KEY,
-  clampChatWindowRect,
-  defaultChatWindowRect,
-  readChatWindowRect,
-  writeChatWindowRect,
-} from '../../src/lib/cosChatWindow'
 import {
   createViewId,
   isValidViewId,
   normalizeViewUrl,
   pageLabelForRoute,
   pageLabelForUrl,
+  pageLabelWithAnchor,
 } from '../../src/lib/pageContext'
-import { COS_CHAT_DOCK_WIDTH } from '../../src/stores/cosChatLayout'
 import { useViewContextStore } from '../../src/stores/viewContext'
 
 beforeEach(() => {
@@ -110,59 +100,16 @@ describe('page label resolution', () => {
     expect(pageLabelForUrl('/projects/p1/docs/prd.board.jsonl#n1', sources)).toBe('文档')
     expect(pageLabelForUrl('/rooms/room-9?thread=x', sources)).toBe('小周')
   })
-})
 
-describe('floating window geometry helpers', () => {
-  it('defaults to the right edge, 380 wide, leaving space for the bottom composer', () => {
-    const rect = defaultChatWindowRect({ width: 1440, height: 900 })
-    expect(rect.width).toBe(COS_CHAT_DOCK_WIDTH)
-    expect(rect.x + rect.width).toBe(1440)
-    expect(rect.y).toBeGreaterThan(0)
-    expect(rect.y + rect.height).toBeLessThanOrEqual(900 - COS_CHAT_BOTTOM_RESERVE)
-    expect(rect.x).toBeGreaterThanOrEqual(0)
-  })
-
-  it('clamps oversized/off-screen rects and respects min size inside the viewport', () => {
-    const viewport = { width: 1024, height: 768 }
-    const offscreen = clampChatWindowRect({ x: 1200, y: -80, width: 380, height: 500 }, viewport)
-    expect(offscreen.x + offscreen.width).toBeLessThanOrEqual(1024)
-    expect(offscreen.y).toBeGreaterThanOrEqual(0)
-    const huge = clampChatWindowRect({ x: -100, y: -100, width: 2000, height: 2000 }, viewport)
-    expect(huge).toEqual({ x: 0, y: 0, width: 1024, height: 768 })
-    const tiny = clampChatWindowRect({ x: 10, y: 10, width: 50, height: 50 }, viewport)
-    expect(tiny.width).toBe(COS_CHAT_MIN_WIDTH)
-    expect(tiny.height).toBe(COS_CHAT_MIN_HEIGHT)
-    const smallViewport = clampChatWindowRect({ x: 0, y: 0, width: 900, height: 900 }, { width: 280, height: 260 })
-    expect(smallViewport).toEqual({ x: 0, y: 0, width: 280, height: 260 })
-  })
-
-  it('persists to localStorage under an explicit key and tolerates corrupt/unavailable storage', () => {
-    const viewport = { width: 1200, height: 800 }
-    const rect = { x: 100, y: 80, width: 420, height: 500 }
-    expect(writeChatWindowRect(rect, viewport as unknown as Storage)).toBe(false)
-    expect(writeChatWindowRect(rect)).toBe(true)
-    expect(localStorage.getItem(COS_CHAT_WINDOW_STORAGE_KEY)).toContain('"width":420')
-    expect(readChatWindowRect(viewport)).toEqual(rect)
-
-    localStorage.setItem(COS_CHAT_WINDOW_STORAGE_KEY, '{bad json')
-    expect(readChatWindowRect(viewport)).toEqual(defaultChatWindowRect(viewport))
-
-    localStorage.setItem(COS_CHAT_WINDOW_STORAGE_KEY, JSON.stringify({ x: 9999, y: 9999, width: 420, height: 500 }))
-    const clamped = readChatWindowRect(viewport)
-    expect(clamped.x + clamped.width).toBeLessThanOrEqual(1200)
-    expect(clamped.y + clamped.height).toBeLessThanOrEqual(800)
-
-    const unavailable = {
-      getItem: vi.fn(() => {
-        throw new Error('blocked')
-      }),
-      setItem: vi.fn(() => {
-        throw new Error('blocked')
-      }),
-    } as unknown as Storage
-    expect(() => writeChatWindowRect(rect, unavailable)).not.toThrow()
-    expect(writeChatWindowRect(rect, unavailable)).toBe(false)
-    expect(readChatWindowRect(viewport, unavailable)).toEqual(defaultChatWindowRect(viewport))
+  it('adds known section/object labels for page flip records (打开了 小周 · 模型)', () => {
+    const withAgent = { ...sources, agentName: (id: string) => (id === 'xiaozhou' ? '小周' : undefined) }
+    expect(pageLabelWithAnchor('/agents/xiaozhou#model', withAgent)).toBe('小周 · 模型')
+    expect(pageLabelWithAnchor('/projects/p1/issues/issue-11#frame', sources)).toBe('#11 断网记账 · Frame')
+    expect(pageLabelWithAnchor('/projects/p1/issues/issue-11#task-3', sources)).toBe('#11 断网记账 · 任务 #3')
+    expect(pageLabelWithAnchor('/projects/p1/playbook#frame', sources)).toBe('Playbook · Frame')
+    // Unknown anchors / message anchors do not add noise; base label stays.
+    expect(pageLabelWithAnchor('/rooms/room-9#msg-5', sources)).toBe('小周')
+    expect(pageLabelWithAnchor('/projects/p1/playbook#unknown', sources)).toBe('Playbook')
   })
 })
 

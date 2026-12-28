@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -18,6 +20,7 @@ import (
 	"agent-groups/internal/infra/boards"
 	fileinfra "agent-groups/internal/infra/files"
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/runtime"
 )
 
 // Tool inline-output limits (D3 §2.2): larger results go to the agent cwd tmp
@@ -45,14 +48,31 @@ const (
 	// ~20 OpenCode models already exceeds 1KB) and has no pagination params,
 	// so it must stay complete inline; it is also exempt from maxInlineLines.
 	nodeListInlineBytes = 1 << 20
+	// noticeListInlineBytes is the inline budget for notice_list. System
+	// notices carry their per-recipient hint plus structured fields; the
+	// 1KB default would truncate the very hint/fields AG-02 requires the
+	// agent to see. notice_list has no pagination params.
+	noticeListInlineBytes = 16 * 1024
+	// taskReadInlineBytes is the inline budget for task_read. The default
+	// payload carries the Brief, completion criteria, project and issue
+	// summary; the 1KB generic cap would otherwise spill a representative
+	// Brief to node-local tmp. The full Playbook is not inlined by default
+	// (playbookInfo + playbook_read instead), so this budget is spent on the
+	// task's own content.
+	taskReadInlineBytes = 8 * 1024
 )
 
 // toolInlineByteBudget returns the inline byte cap for one tool. Every tool
-// keeps the D3 §2.2 1KB default except the bounded member views and node_list.
+// keeps the D3 §2.2 1KB default except the bounded member views, notice_list,
+// task_read and node_list.
 func toolInlineByteBudget(tool string) int {
 	switch tool {
 	case "whoami", "room_members":
 		return memberViewInlineBytes
+	case "notice_list":
+		return noticeListInlineBytes
+	case "task_read":
+		return taskReadInlineBytes
 	case "node_list":
 		return nodeListInlineBytes
 	default:
@@ -61,38 +81,38 @@ func toolInlineByteBudget(tool string) int {
 }
 
 func registerKnowledgeTools() {
-	registerTool("kb_search", "检索项目知识库（FTS5 派生索引；2 字查询走 LIKE 兜底）。", `{
+	registerTool("kb_search", "检索项目知识库（FTS5 派生索引；2 字查询走 LIKE 兜底）。任意角色可读；与 knowledge_* 的 root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"query":{"type":"string"},
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"默认 20"}
 		},"required":["projectId","query"],"additionalProperties":false}`, toolKBSearch)
-	registerTool("kb_read", "读取知识库文件；默认返回完整内容（超过内联上限时写入执行节点本地 tmp，返回 tmpDir/file/preview/hint）；显式传 offsetLines/maxLines 时返回内联窗口与 nextOffset 分页。", `{
+	registerTool("kb_read", "读取知识库文件；默认返回完整内容（超过内联上限时写入执行节点本地 tmp，返回 tmpDir/file/preview/hint）；显式传 offsetLines/maxLines 时返回内联窗口与 nextOffset 分页。任意角色可读；与 knowledge_read root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"path":{"type":"string","description":"相对 projects/<id>/knowledge 的路径"},
 			"offsetLines":{"type":"integer","minimum":0},
 			"maxLines":{"type":"integer","minimum":1,"maximum":1000}
 		},"required":["projectId","path"],"additionalProperties":false}`, toolKBRead)
-	registerTool("kb_context", "按问题装配知识库上下文（search + 文件片段，带字符预算）。", `{
+	registerTool("kb_context", "按问题装配知识库上下文（search + 文件片段，带字符预算）。任意角色可读；与 knowledge_* 的 root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"query":{"type":"string"},
 			"maxChars":{"type":"integer","minimum":500,"maximum":50000,"description":"默认 8000"}
 		},"required":["projectId","query"],"additionalProperties":false}`, toolKBContext)
-	registerTool("kb_write", "写入项目知识库文件（leader / cos；触发自动 git 语义）。", `{
+	registerTool("kb_write", "写入项目知识库 Markdown 文件（仅 Leader/CoS，路径规范化后相对 projects/<id>/knowledge，仅允许 .md/.markdown；append 原子追加；触发自动 git 语义）。与 knowledge_write root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"path":{"type":"string"},
 			"content":{"type":"string"},
 			"mode":{"type":"string","enum":["overwrite","append"],"description":"默认 overwrite"}
 		},"required":["projectId","path","content"],"additionalProperties":false}`, toolKBWrite)
-	registerTool("kb_delete", "删除项目知识库文件（leader / cos）。", `{
+	registerTool("kb_delete", "删除项目知识库文件（仅 Leader/CoS；路径规范化后使用）。与 knowledge_delete root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"path":{"type":"string"}
 		},"required":["projectId","path"],"additionalProperties":false}`, toolKBDelete)
-	registerTool("kb_index", "重建项目知识库 FTS5 派生索引（扫描 projects/<id>/knowledge 下全部 .md/.markdown 与 *.board.jsonl；白板只索引节点文字）。", `{
+	registerTool("kb_index", "重建项目知识库 FTS5 派生索引（仅 Leader/CoS；扫描 projects/<id>/knowledge 下全部 .md/.markdown 与 *.board.jsonl；白板只索引节点文字）。与 knowledge_* 的 root=project 是同一项目知识库。", `{
 		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolKBIndex)
 	// M7 free knowledge documents (6 tools): knowledge_list/read/write/append/delete/search.
 	registerKnowledgeDocsTools()
@@ -106,6 +126,45 @@ func normalizedKnowledgePath(relPath string) string {
 		return filepath.ToSlash(clean)
 	}
 	return filepath.ToSlash(filepath.Clean(rel))
+}
+
+// canonicalKnowledgeRelPath validates one root-relative knowledge path with
+// the shared files rule and returns the canonical slash-separated path used as
+// the single key for disk, audit, FTS and tool responses.
+func canonicalKnowledgeRelPath(relPath string) (string, *shared.Error) {
+	clean, err := fileinfra.ValidateRelPath(relPath)
+	if err != nil {
+		return "", knowledgePathError(err, relPath)
+	}
+	return filepath.ToSlash(clean), nil
+}
+
+// knowledgeToolError maps a storage-layer error to a stable tool error,
+// preserving structured errors (for example an append size BAD_ARG).
+func knowledgeToolError(err error, rel string) *shared.Error {
+	if se, ok := shared.AsError(err); ok {
+		return se
+	}
+	return knowledgePathError(err, rel)
+}
+
+// lockKnowledgeMutation serializes mutations of one canonical knowledge file
+// (write/append/delete plus their audit and FTS side effects) across kb_*,
+// knowledge_* and the Boss PUT entry.
+func (a *App) lockKnowledgeMutation(root fileinfra.DocRoot, rel string) func() {
+	key := root.Kind + "\x00" + root.AgentID + "\x00" + root.ProjectID + "\x00" + rel
+	a.knowledgeLocksMu.Lock()
+	if a.knowledgeLocks == nil {
+		a.knowledgeLocks = map[string]*sync.Mutex{}
+	}
+	mu := a.knowledgeLocks[key]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		a.knowledgeLocks[key] = mu
+	}
+	a.knowledgeLocksMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
 }
 
 // isKnowledgeBoardPath reports whether relPath normalizes to a whiteboard file
@@ -200,23 +259,27 @@ func toolKBRead(ctx context.Context, a *App, agentID string, raw json.RawMessage
 	if _, err := a.requireProject(ctx, args.ProjectID); err != nil {
 		return nil, err
 	}
-	data, err := a.knowledge.ReadKnowledge(ctx, args.ProjectID, args.Path)
+	rel, perr := canonicalKnowledgeRelPath(args.Path)
+	if perr != nil {
+		return nil, perr
+	}
+	data, err := a.knowledge.ReadKnowledge(ctx, args.ProjectID, rel)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, shared.NotFound("knowledge file not found: " + args.Path)
+			return nil, shared.NotFound("knowledge file not found: " + rel)
 		}
-		return nil, internal(err)
+		return nil, knowledgeToolError(err, rel)
 	}
 	if args.OffsetLines != nil || args.MaxLines != nil {
 		// Explicit pagination: return a bounded inline window + nextOffset
 		// even when the file is large, so a window that fits stays inline.
-		return a.renderToolText(agentID, "kb_read", args.Path, string(data),
+		return a.renderToolText(agentID, "kb_read", rel, string(data),
 			intOrZero(args.OffsetLines), intOrZero(args.MaxLines), maxInlineBytes), nil
 	}
 	// Default read (no explicit window): return the full content so a small
 	// document stays inline and a large one spills at limitToolResult to the
 	// executing Node's local tmp (full JSON preserved).
-	return renderFullToolText(args.Path, string(data)), nil
+	return renderFullToolText(rel, string(data)), nil
 }
 
 func toolKBContext(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -246,25 +309,36 @@ func toolKBContext(ctx context.Context, a *App, agentID string, raw json.RawMess
 		return nil, internal(err)
 	}
 	var (
-		builder strings.Builder
-		files   []string
+		builder   strings.Builder
+		files     []string
+		usedRunes int
 	)
 	for _, hit := range hits {
+		remaining := budget - usedRunes
+		if remaining <= 0 {
+			break
+		}
 		raw, err := a.knowledge.ReadKnowledge(ctx, args.ProjectID, hit.Path)
 		if err != nil {
 			continue
 		}
 		text, _ := knowledgeSearchText(hit.Path, raw)
 		section := "## " + hit.Path + "\n\n" + strings.TrimSpace(text) + "\n\n"
-		if builder.Len()+len(section) > budget {
-			remaining := budget - builder.Len()
+		sectionRunes := utf8.RuneCountInString(section)
+		if sectionRunes > remaining {
+			// Keep only a rune-safe prefix of the section; a tiny remainder
+			// is skipped so files never lists a file absent from context.
 			if remaining > 100 {
-				builder.WriteString(section[:remaining])
+				partial := truncateRunes(section, remaining)
+				builder.WriteString(partial)
+				if strings.HasPrefix(partial, "## "+hit.Path+"\n") {
+					files = append(files, hit.Path)
+				}
 			}
-			files = append(files, hit.Path)
 			break
 		}
 		builder.WriteString(section)
+		usedRunes += sectionRunes
 		files = append(files, hit.Path)
 	}
 	return map[string]any{
@@ -300,28 +374,47 @@ func toolKBWrite(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	if _, err := a.requireProject(ctx, args.ProjectID); err != nil {
 		return nil, err
 	}
-	content := args.Content
 	mode := args.Mode
 	if mode == "" {
 		mode = "overwrite"
 	}
 	switch mode {
-	case "overwrite":
-	case "append":
-		if existing, err := a.knowledge.ReadKnowledge(ctx, args.ProjectID, args.Path); err == nil {
-			content = string(existing) + content
-		}
+	case "overwrite", "append":
 	default:
 		return nil, shared.BadArg("mode must be overwrite|append")
 	}
-	abs, err := a.knowledge.WriteKnowledge(ctx, args.ProjectID, args.Path, content)
-	if err != nil {
-		return nil, internal(err)
+	rel, perr := canonicalKnowledgeRelPath(args.Path)
+	if perr != nil {
+		return nil, perr
 	}
-	a.audit(ctx, a.store, agentID, "kb.write", args.Path, map[string]any{"projectId": args.ProjectID, "bytes": len(content)})
-	a.refreshKnowledgeIndex(ctx, args.ProjectID, args.Path)
-	a.gitTrigger("kb-write", args.Path)
-	return map[string]any{"path": args.Path, "bytes": len(content), "absPath": abs}, nil
+	if !isKnowledgeMarkdownPath(rel) {
+		return nil, shared.BadArg("only .md or .markdown knowledge files can be written: " + rel)
+	}
+	root := fileinfra.DocRoot{Kind: "project", ProjectID: args.ProjectID}
+	unlock := a.lockKnowledgeMutation(root, rel)
+	defer unlock()
+	bytes := len(args.Content)
+	switch mode {
+	case "overwrite":
+		if _, err := a.knowledge.WriteKnowledge(ctx, args.ProjectID, rel, args.Content); err != nil {
+			return nil, knowledgeToolError(err, rel)
+		}
+	case "append":
+		_, err := a.knowledge.UpdateKnowledge(ctx, args.ProjectID, rel, func(existing []byte) ([]byte, error) {
+			merged := make([]byte, 0, len(existing)+len(args.Content))
+			merged = append(merged, existing...)
+			merged = append(merged, args.Content...)
+			bytes = len(merged)
+			return merged, nil
+		})
+		if err != nil {
+			return nil, knowledgeToolError(err, rel)
+		}
+	}
+	a.audit(ctx, a.store, agentID, "kb.write", rel, map[string]any{"projectId": args.ProjectID, "bytes": bytes})
+	a.refreshKnowledgeIndex(ctx, args.ProjectID, rel)
+	a.gitTrigger("kb-write", rel)
+	return map[string]any{"path": rel, "bytes": bytes}, nil
 }
 
 func toolKBDelete(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -344,18 +437,25 @@ func toolKBDelete(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if _, err := a.requireProject(ctx, args.ProjectID); err != nil {
 		return nil, err
 	}
-	if err := a.knowledge.DeleteKnowledge(ctx, args.ProjectID, args.Path); err != nil {
+	rel, perr := canonicalKnowledgeRelPath(args.Path)
+	if perr != nil {
+		return nil, perr
+	}
+	root := fileinfra.DocRoot{Kind: "project", ProjectID: args.ProjectID}
+	unlock := a.lockKnowledgeMutation(root, rel)
+	defer unlock()
+	if err := a.knowledge.DeleteKnowledge(ctx, args.ProjectID, rel); err != nil {
 		if os.IsNotExist(err) {
-			return nil, shared.NotFound("knowledge file not found: " + args.Path)
+			return nil, shared.NotFound("knowledge file not found: " + rel)
 		}
-		return nil, internal(err)
+		return nil, knowledgeToolError(err, rel)
 	}
-	a.audit(ctx, a.store, agentID, "kb.delete", args.Path, map[string]any{"projectId": args.ProjectID})
-	if err := a.store.KBIndexDelete(ctx, args.ProjectID, args.Path); err != nil {
-		a.log.Warn("kb fts incremental delete failed", "path", args.Path, "error", err)
+	a.audit(ctx, a.store, agentID, "kb.delete", rel, map[string]any{"projectId": args.ProjectID})
+	if err := a.store.KBIndexDelete(ctx, args.ProjectID, rel); err != nil {
+		a.log.Warn("kb fts incremental delete failed", "path", rel, "error", err)
 	}
-	a.gitTrigger("kb-delete", args.Path)
-	return map[string]any{"deleted": args.Path}, nil
+	a.gitTrigger("kb-delete", rel)
+	return map[string]any{"deleted": rel}, nil
 }
 
 func toolKBIndex(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -365,7 +465,9 @@ func toolKBIndex(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	if derr := decodeArgs(raw, &args); derr != nil {
 		return nil, derr
 	}
-	if _, err := requireKnowledge(ctx, a, agentID, false); err != nil {
+	// Index rebuild is a write-side project knowledge operation: Leader and
+	// CoS only, matching kb_write/kb_delete (Niuma remains read-only).
+	if _, err := requireKnowledge(ctx, a, agentID, true); err != nil {
 		return nil, err
 	}
 	if _, err := a.requireProject(ctx, args.ProjectID); err != nil {
@@ -575,6 +677,26 @@ func truncateUTF8(s string, max int) string {
 	return s[:cut]
 }
 
+// truncateRunes returns s cut to at most max runes, never splitting a UTF-8
+// sequence. A non-positive max returns "".
+func truncateRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	count := 0
+	for i := range s {
+		if count == max {
+			return s[:i]
+		}
+		count++
+	}
+	return s
+}
+
+// maxMessageRunes caps persisted error diagnostics and error-episode messages
+// (counted in runes so multi-byte text is never cut mid-character).
+const maxMessageRunes = 4000
+
 // materializeOutput is the in-process/unit-test fallback for an oversized tool
 // result: it writes <data>/tmp/<agentID>/.agent-groups/tmp/... on the Hub.
 // Production node execution never calls it (limitToolResult relays the result
@@ -612,8 +734,11 @@ func (a *App) materializeOutput(agentID, tool, content string) (map[string]any, 
 // is offline/old/silent the envelope carries preview + error + hint and NO
 // Hub-local tmpDir.
 //
-// The only Hub-local fallback below is the in-process runtime test path
-// (nodeExecution=false): production always installs the node broker.
+// The execution-side persistence is the explicit runtime.AgentRuntime
+// PersistToolOutput capability: nodeBroker relays it to the owning Node, while
+// runtimes without an execution-side tmp (in-process Manager, legacy Port)
+// return ErrUnsupported and keep the historical Hub-local tmp fallback. Any
+// other relay error is surfaced as a failure envelope without a Hub-local path.
 func (a *App) limitToolResult(ctx context.Context, agentID, tool string, data any) any {
 	if data == nil {
 		return data
@@ -635,29 +760,31 @@ func (a *App) limitToolResult(ctx context.Context, agentID, tool string, data an
 		budgetLabel = fmt.Sprintf("%dKB", budget/1024)
 	}
 	preview := truncateUTF8(string(raw), maxPreviewBytes)
-	if a.nodeExecution {
-		res, perr := a.persistToolOutputToNode(ctx, agentID, tool, string(raw))
-		if perr != nil {
+	if a.runtime != nil {
+		res, perr := a.runtime.PersistToolOutput(ctx, agentID, tool, string(raw))
+		if perr == nil {
+			a.log.Debug("tool output relayed to node-local tmp", "agentId", agentID, "tool", tool,
+				"bytes", len(raw), "lines", lines)
+			return map[string]any{
+				"truncated": true,
+				"tmpDir":    res.TmpDir,
+				"file":      res.File,
+				"bytes":     len(raw),
+				"lines":     lines,
+				"tool":      tool,
+				"preview":   preview,
+				"hint": "结果超过内联上限（" + budgetLabel + "/100 行），preview 为开头片段；完整 JSON 已写入执行该 agent 的节点本地 tmpDir/" +
+					res.File + "，可在该节点用 read/bash 直接读取：" + filepath.Join(res.TmpDir, res.File),
+			}
+		}
+		if !errors.Is(perr, runtime.ErrUnsupported) {
 			a.log.Warn("tool output relay failed", "agentId", agentID, "tool", tool,
 				"bytes", len(raw), "error", toolOutputErrorCode(perr), "detail", perr.Error())
 			return toolOutputFailureEnvelope(tool, raw, lines, preview, perr)
 		}
-		a.log.Debug("tool output relayed to node-local tmp", "agentId", agentID, "tool", tool,
-			"bytes", len(raw), "lines", lines)
-		return map[string]any{
-			"truncated": true,
-			"tmpDir":    res.TmpDir,
-			"file":      res.File,
-			"bytes":     len(raw),
-			"lines":     lines,
-			"tool":      tool,
-			"preview":   preview,
-			"hint": "结果超过内联上限（" + budgetLabel + "/100 行），preview 为开头片段；完整 JSON 已写入执行该 agent 的节点本地 tmpDir/" +
-				res.File + "，可在该节点用 read/bash 直接读取：" + filepath.Join(res.TmpDir, res.File),
-		}
 	}
-	// In-process runtime tests only (no Node broker): keep the old Hub-local
-	// tmp fallback. Production never reaches this branch.
+	// In-process/legacy runtimes without an execution-side tmp: keep the old
+	// Hub-local tmp fallback. Production node mode never reaches this branch.
 	out, merr := a.materializeOutput(agentID, tool, string(raw))
 	if merr != nil {
 		return toolOutputFailureEnvelope(tool, raw, lines, preview, merr)
@@ -668,15 +795,6 @@ func (a *App) limitToolResult(ctx context.Context, agentID, tool string, data an
 	file, _ := out["file"].(string)
 	out["hint"] = "结果超过内联上限（" + budgetLabel + "/100 行），preview 为开头片段；完整 JSON 已保存到 tmpDir/" + file + "，可用 read/bash 读取"
 	return out
-}
-
-// persistToolOutputToNode relays the full serialized result to the Node that
-// owns agentID (bounded wait) and returns the confirmed node-local tmp path.
-func (a *App) persistToolOutputToNode(ctx context.Context, agentID, tool, raw string) (nodeToolOutput, error) {
-	if a.broker == nil {
-		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed, "node broker is not configured")
-	}
-	return a.broker.WriteToolOutput(ctx, agentID, tool, raw)
 }
 
 // toolResultLines returns the effective line count used by the D3 §2.2 inline
@@ -735,19 +853,24 @@ func (a *App) refreshKnowledgeIndex(ctx context.Context, projectID, relPath stri
 	if a.knowledge == nil {
 		return
 	}
-	raw, err := a.knowledge.ReadKnowledge(ctx, projectID, relPath)
-	if err != nil {
-		a.log.Warn("kb fts incremental read failed", "path", relPath, "error", err)
+	rel, perr := canonicalKnowledgeRelPath(relPath)
+	if perr != nil {
+		a.log.Warn("kb fts incremental refresh rejected path", "path", relPath, "error", perr)
 		return
 	}
-	text, ok := knowledgeSearchText(relPath, raw)
+	raw, err := a.knowledge.ReadKnowledge(ctx, projectID, rel)
+	if err != nil {
+		a.log.Warn("kb fts incremental read failed", "path", rel, "error", err)
+		return
+	}
+	text, ok := knowledgeSearchText(rel, raw)
 	if !ok {
-		if err := a.store.KBIndexDelete(ctx, projectID, relPath); err != nil {
-			a.log.Warn("kb fts incremental delete failed", "path", relPath, "error", err)
+		if err := a.store.KBIndexDelete(ctx, projectID, rel); err != nil {
+			a.log.Warn("kb fts incremental delete failed", "path", rel, "error", err)
 		}
 		return
 	}
-	if err := a.store.KBIndexUpsert(ctx, projectID, relPath, text); err != nil {
-		a.log.Warn("kb fts incremental upsert failed", "path", relPath, "error", err)
+	if err := a.store.KBIndexUpsert(ctx, projectID, rel, text); err != nil {
+		a.log.Warn("kb fts incremental upsert failed", "path", rel, "error", err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters"
 	"agent-groups/internal/runtime/adapters/opencode"
@@ -50,33 +51,16 @@ func (s *agentSupervisor) driverConfig() adapterproto.Config {
 	if s.spec.FollowupQueueMax > 0 {
 		limits.FollowupQueueMax = s.spec.FollowupQueueMax
 	}
-	skills := make([]adapterproto.Skill, 0, len(s.spec.Skills))
-	for _, skill := range s.spec.Skills {
-		skills = append(skills, adapterproto.Skill{ID: skill.ID, Title: skill.Title, Content: skill.Content})
-	}
+	agentSpec := s.spec.AgentSpec
+	agentSpec.SessionID = s.currentSessionID()
+	agentSpec.SystemPrompt = effectiveInstructions(s.spec)
 	return adapterproto.Config{
-		AgentID:        s.spec.AgentID,
-		Runtime:        s.spec.Runtime,
-		Model:          s.spec.Model,
-		Provider:       s.spec.Provider,
-		Cwd:            s.runtimeCwd(),
-		SessionID:      s.currentSessionID(),
-		PermissionMode: s.spec.PermissionMode,
-		MCP:            adapterproto.MCP{URL: s.spec.MCPURL, TokenEnv: s.spec.TokenEnv},
-		Limits:         limits,
-		TokenEnv:       s.spec.TokenEnv,
-		Env:            env,
-		// remediation B1/B2
-		Role:         s.spec.Role,
-		LeaderID:     s.spec.LeaderID,
-		RoleTemplate: s.spec.RoleTemplate,
-		ProjectID:    s.spec.ProjectID,
+		AgentSpec:    agentSpec,
+		Cwd:          s.runtimeCwd(),
+		MCP:          adapterproto.MCP{URL: s.spec.MCPURL, TokenEnv: s.spec.TokenEnv},
+		Limits:       limits,
+		Env:          env,
 		WorktreePath: s.spec.WorktreePath,
-		Branch:       s.spec.Branch,
-		MaxNiuma:     s.spec.MaxNiuma,
-		SystemPrompt: effectiveInstructions(s.spec),
-		Guidance:     s.spec.Guidance,
-		Skills:       skills,
 	}
 }
 
@@ -114,7 +98,7 @@ func (s *agentSupervisor) runOnceDriver() error {
 	outR, outW := io.Pipe() // driver → manager
 
 	logPath := s.m.adapterLogPath(s.spec.AgentID)
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	logWriter, err := obs.NewRotatingWriterWithRotation(logPath, obs.LogRotation{})
 	if err != nil {
 		_ = inW.Close()
 		_ = outW.Close()
@@ -137,16 +121,19 @@ func (s *agentSupervisor) runOnceDriver() error {
 			if recovered := recover(); recovered != nil {
 				runErr = fmt.Errorf("%s driver panic: %v", s.spec.Runtime, recovered)
 			}
-			_ = outW.Close()
+			// Publish the result before closing stdout so that when the frame
+			// reader observes EOF it can still see the normal driver result.
 			done <- runErr
+			_ = outW.Close()
 		}()
-		runErr = driver.Run(driverCtx, inR, outW, logFile)
+		runErr = driver.Run(driverCtx, inR, outW, logWriter)
 	}()
 
+	readerResult := make(chan error, 1)
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
-		s.readDriverFrames(outR)
+		readerResult <- s.readDriverFrames(outR)
 	}()
 
 	s.log.Info("in-process runtime driver started", "runtime", s.spec.Runtime)
@@ -164,26 +151,66 @@ func (s *agentSupervisor) runOnceDriver() error {
 		case <-readerDone:
 		case <-time.After(2 * time.Second):
 		}
-		_ = logFile.Close()
+		_ = logWriter.Close()
+	}
+
+	// stopDriver cancels the driver, closes the read side of the stdout pipe so
+	// a driver blocked writing a frame fails immediately instead of hanging,
+	// waits for the driver goroutine (bounded, D2 v0.3 §1.1.1) and tears down
+	// the per-run resources.
+	stopDriver := func() {
+		s.cancelDriverRuntime()
+		_ = outR.Close()
+		s.shutdownDriver(done)
+		finish()
 	}
 
 	select {
-	case err := <-done:
+	case runErr := <-done:
 		finish()
+		return s.driverExitError(runErr, logPath)
+	case rerr := <-readerResult:
 		if s.isStopping() || s.m.isClosed() {
+			stopDriver()
 			return errStopped
 		}
-		s.killAgentProcessFromPIDFile()
-		return newError(CodeSpawnFailed, true, "%s driver for agent %s exited: %v%s", s.spec.Runtime, s.spec.AgentID, err, driverLogTail(logPath))
+		if rerr == nil {
+			// The frame stream ended (EOF/closed pipe) while the supervisor
+			// still expected the driver to run. A normal driver exit has
+			// already published `done` before closing stdout; prefer it.
+			select {
+			case runErr := <-done:
+				finish()
+				return s.driverExitError(runErr, logPath)
+			default:
+			}
+			rerr = newError(CodeSpawnFailed, true, "%s driver for agent %s closed its stdout while still running", s.spec.Runtime, s.spec.AgentID)
+		}
+		// Unexpected reader exit (oversized frame, read failure or premature
+		// EOF). The driver may still be running or blocked writing to the
+		// abandoned pipe: cancel it, unblock its writes and wait it out so the
+		// supervision loop fails pending requests and restarts it (RT-07).
+		s.log.Warn("driver frame reader failed", "error", rerr)
+		stopDriver()
+		return rerr
 	case <-s.stopCh:
-		s.shutdownDriver(done)
-		finish()
+		stopDriver()
 		return errStopped
 	case <-s.m.rootCtx.Done():
-		s.shutdownDriver(done)
-		finish()
+		stopDriver()
 		return errStopped
 	}
+}
+
+// driverExitError maps a finished driver goroutine result onto the supervision
+// loop error (errStopped during normal shutdown, retryable SPAWN_FAILED
+// otherwise).
+func (s *agentSupervisor) driverExitError(runErr error, logPath string) error {
+	if s.isStopping() || s.m.isClosed() {
+		return errStopped
+	}
+	s.killAgentProcessFromPIDFile()
+	return newError(CodeSpawnFailed, true, "%s driver for agent %s exited: %v%s", s.spec.Runtime, s.spec.AgentID, runErr, driverLogTail(logPath))
 }
 
 // shutdownDriver cancels the driver context (the adapters kill their vendor
@@ -232,27 +259,34 @@ func (s *agentSupervisor) killAgentProcessFromPIDFile() {
 	if parseErr != nil || pid <= 0 || pid == os.Getpid() {
 		return
 	}
-	if processAlive(pid) {
+	if processTreeAlive(pid) {
 		s.log.Warn("killing external agent process", "agent", s.spec.AgentID, "pid", pid)
 		terminateProcess(pid, 2*time.Second)
 	}
 }
 
 // readDriverFrames decodes driver → manager frames from the in-process pipe.
-func (s *agentSupervisor) readDriverFrames(r io.Reader) {
+// A nil result means the stream reached EOF or the manager closed the pipe
+// during shutdown; any other error (oversized line or read failure) is a
+// driver failure the supervision loop must handle.
+func (s *agentSupervisor) readDriverFrames(r io.Reader) error {
 	reader := adapterproto.NewReader(r)
 	reader.SetOnBadLine(func(line string, err error) {
-		s.log.Debug("discarding non-frame driver output line", "error", err)
+		s.log.Debug("discarding non-frame driver output line", "error", err, "bytes", len(line))
 	})
 	for {
 		frame, err := reader.Next()
-		if err != nil {
-			if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) {
-				s.log.Debug("driver frame stream closed", "error", err)
-			}
-			return
+		if err == nil {
+			s.handleDriverFrame(frame)
+			continue
 		}
-		s.handleDriverFrame(frame)
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) {
+			return nil
+		}
+		if errors.Is(err, adapterproto.ErrLineTooLong) {
+			return newError(CodeDriverFrameTooLarge, true, "%s driver for agent %s frame exceeds %d bytes", s.spec.Runtime, s.spec.AgentID, adapterproto.MaxLineBytes)
+		}
+		return newError(CodeSpawnFailed, true, "%s driver for agent %s frame reader failed: %v", s.spec.Runtime, s.spec.AgentID, err)
 	}
 }
 
@@ -292,11 +326,12 @@ func (s *agentSupervisor) handleDriverFrame(frame *adapterproto.Frame) {
 	case "fatal":
 		err := errorFromProto(frame.Error)
 		s.log.Error("driver reported a fatal error", "error", err)
-		ev := Event{
-			Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: err.Error(),
-			ErrorCode: err.Code, ErrorRetryable: err.Retryable, ErrorRecoverable: false,
-		}
-		s.emit(ev)
+		// Route through the shared runtime-error classification: a restartable
+		// process-exit fatal becomes a recoverable stall, while a truly
+		// non-recoverable adapter fatal still surfaces as terminal error.
+		s.handleRuntimeEvent("error", map[string]any{
+			"code": err.Code, "message": err.Message, "retryable": err.Retryable,
+		}, nil, "")
 		s.recordFatal(err)
 		// The contract says the driver exits after a fatal frame; cancel its
 		// context as well so a misbehaving driver still terminates cleanly.
@@ -327,7 +362,7 @@ func (s *agentSupervisor) writeDriverFrame(frame *adapterproto.Inbound) error {
 	return nil
 }
 
-func (s *agentSupervisor) sendDriver(ctx context.Context, text string, mode Mode) (DeliveryResult, error) {
+func (s *agentSupervisor) sendDriver(ctx context.Context, text string, mode Mode, idempotencyKey string) (DeliveryResult, error) {
 	state := s.currentState()
 	if state == StateSpawning || state == StateStopping || state == StateStopped || state == StateCrashed {
 		return DeliveryResult{}, newError(CodeNotReady, true, "agent %s driver is %s", s.spec.AgentID, state)
@@ -335,7 +370,14 @@ func (s *agentSupervisor) sendDriver(ctx context.Context, text string, mode Mode
 	rid, ch := s.addPending()
 	defer s.removePending(rid)
 	traceparent := traceparentFromContextValue(ctx)
-	if err := s.writeDriverFrame(&adapterproto.Inbound{Type: "send", RequestID: rid, Text: text, Mode: string(mode), Traceparent: traceparent}); err != nil {
+	if err := s.writeDriverFrame(&adapterproto.Inbound{
+		Type:           "send",
+		RequestID:      rid,
+		Text:           text,
+		Mode:           string(mode),
+		Traceparent:    traceparent,
+		IdempotencyKey: idempotencyKey,
+	}); err != nil {
 		return DeliveryResult{}, err
 	}
 	rep, err := s.waitReply(ctx, ch)

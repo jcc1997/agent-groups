@@ -2,16 +2,17 @@
 
 2026-12-20 · 对应 LEAD-20261220-03（G3 本地验证入口切片）与 LEAD-20261220-07（preview 脚本回归）· 发布见 [release.md](release.md) · 改动步骤见 [ship-change](../../.agents/skills/ship-change/SKILL.md)
 
-本页说明当前 [Makefile](../../Makefile) 的本地验证目标：各自覆盖什么、依赖哪些工具、参考耗时、失败/跳过语义，以及 **G1 自动回归 CI 仍未落地**。所有目标只看命令退出码：失败即非零退出，`make verify` 立即停在失败步骤；没有 `|| true`、吞日志或自动跳过整个目标的旁路开关。
+本页说明当前 [Makefile](../../Makefile) 的本地验证目标：各自覆盖什么、依赖哪些工具、参考耗时、失败/跳过语义，以及 CI/发布门禁现状（`.github/workflows/ci.yml` 与加固后的 `release.yml` 已在仓库中落地；GitHub 远端 required checks / environment 审批等管理员配置见「G1 自动回归 CI 与发布门禁」一节，**未配置时文件本身不提供审批/保护**）。所有目标只看命令退出码：失败即非零退出，`make verify` 立即停在失败步骤；没有 `|| true`、吞日志或自动跳过整个目标的旁路开关。
 
 ## 环境与一次性准备
 
 - **Go 1.27+**（`go.mod`）；`go test -race` 另需 C 编译器/cgo（macOS 为 Xcode Command Line Tools；Linux 为 gcc/clang）。
-- **Node 24 + pnpm 10**：`web` 单测/typecheck/build 与 E2E；`test/distributed` harness 需 Node ≥ 20（Node 24 已测）。**Web 单测必须用 Node 24**：Node 20 的 `undici` 与测试中的 fetch 行为不兼容，`make test-web` 会失败。
-- **sqlite3 CLI**：`make e2e` 的 `11 旧数据拒绝` 用例（`11-migration-upgrade.spec.mjs`，F21）通过 `test/e2e/fixtures/v1-database.mjs` 用真实 `sqlite3` 建旧格式 v1/v12 库，完整 E2E 需要它；`test/distributed` 中可选（只用于白盒 DB 证据，缺失时相关断言退化为说明）。
+- **Node 24 + pnpm 10**（版本来源：根 `.nvmrc` = 24、`web/package.json` 的 `packageManager` = `pnpm@10.18.3`；`scripts/dev/task-new.sh` 生成的 `.dev/env.sh` / `.dev/bin/pnpm` 按它们选择并校验，版本不符明确报错，可用 `AG_NODE_BIN` / `AG_PNPM` 指定本机路径）：`web` 单测/typecheck/build 与 E2E；`test/distributed` harness 需 Node ≥ 20（Node 24 已测）。**Web 单测必须用 Node 24**：Node 20 的 `undici` 与测试中的 fetch 行为不兼容，`make test-web` 会失败。`make check` 的 `test-helpers` 还会读取 `.nvmrc` 校验当前 `node` 主版本（当前 24）；`test/trials/run-tests.sh` 的 frame-v0 用例依赖 Node 24 的 `node:sqlite`（Node 20 下失败），`node` 缺失或主版本不符时 Makefile 在跑任何 helper 前清晰报错并非零退出（不静默 skip）。CI/release workflow 与本地同源：`actions/setup-node` 用 `node-version-file: .nvmrc`，`pnpm/action-setup` 用 `package_json_file: web/package.json` 读取 `packageManager`（不硬编码版本）；所有 workflow action 固定到 40 位 commit SHA（ENG-07）。
+- **sqlite3 CLI**：`make check` 的 helper 自测（`scripts/test-bootstrap-watch.sh`、`scripts/test-deploy-backup.sh`）与 `make e2e` 的 `11 旧数据拒绝` 用例（`11-migration-upgrade.spec.mjs`，F21，通过 `test/e2e/fixtures/v1-database.mjs` 用真实 `sqlite3` 建旧格式 v1/v12 库）都需要它；`test/distributed` 中可选（只用于白盒 DB 证据，缺失时相关断言退化为说明）。
+- **python3 + git + bash**：`make check` 的 `test-helpers` 运行 `python3 scripts/test-check-job.py` 与 shell 自测（`scripts/test-dev-watch.sh`、`scripts/test-dev-task-scripts.sh`、`test/trials/run-tests.sh`）；`scripts/test-dev-task-scripts.sh` 在临时目录建 git 仓库/worktree 并生成 node/pnpm stub，需要 git 与 node；`fmt-check`/`fmt` 通过 `git ls-files`（含未跟踪但未忽略的新文件）检查全仓 Go 文件，因此需要 git。
 - **DB schema**：当前只有单一 `internal/infra/sqlite/schema.sql`（`user_version = 100`），空库启动时一次建好；发布前的 schema 改动直接改这份文件，发布后只追加 `db.go` 的迁移。旧格式（v1–99）数据目录启动时直接拒绝且不改动任何文件（F21 覆盖）。
 - **Chromium**：仅 `make e2e` 需要，由 Playwright 安装/缓存。
-- **bash + git/tar/sed/mktemp**：`make test-preview` 的 `deploy/preview/preview.sh` 回归（本地 stub，无需真实 ssh/Docker）。
+- **bash + git/tar/sed/mktemp/find**：`make test-preview` 的 `deploy/preview/preview.sh` 回归（本地 stub，无需真实 ssh/Docker）。
 - **umask 022**：部分 Hub 节点默认 `umask 0077`；此时 `make check` 会在 `internal/node` 的 `TestInstallNodeUpdateFailureKeepsOldBinary` 报 `old exe mode changed to 700, want 755`——这是环境误报，不是产品回归。执行 `make check` / `make verify` 时用 `umask 022`（如 `umask 022 && make check`）。
 - 不需要模型凭据或 Hub token（E2E/distributed 用 fake runtime）；测试只使用一次性临时目录（`.dev/`、`./data` 仅开发用），不得触碰 `~/.agent-groups`。
 
@@ -23,24 +24,47 @@
 
 `make build` 的 `web` 目标会再执行 `pnpm install --frozen-lockfile && pnpm build` 并把产物复制进 `internal/hub/webdist/files/`（`web/dist`、`internal/hub/webdist/files/*` 均被忽略，不入库）。
 
+**发布构建（ENG-07）**：所有 Go 构建共用 `scripts/lib/gobuild.sh`（`CGO_ENABLED=0`、`-trimpath`、`-buildvcs=false`、`-ldflags "-s -w -X main.version=<version>"`），不再各写一套 flags。`make build` 只做本机目标架构本地构建；`make build-linux` 显式 `GOOS=linux GOARCH=amd64` 产出 `bin/agent-groups-linux-amd64`；`make release VERSION=<version>` 是唯一发布入口，产出 `bin/agent-groups`（linux/amd64 + 内嵌 web）、`bin/agent-groups.sha256`、`dist/node/<version>/`（manifest + 4 平台）与确定性元数据 `dist/build-info.json`（version/commit/go version/target/flags/sha256，无时间戳）。同一 version/commit/toolchain 重复构建产物逐字节一致（实测两次 `make release` 与不同检出目录构建的 `bin/agent-groups` sha256 相同）。`scripts/deploy.sh` 使用 `scripts/lib/sha256.sh`（`sha256sum`/`shasum -a 256`/`openssl dgst -sha256` 自动回退），不依赖 macOS 缺失的 `sha256sum`。
+
 ## 目标一览
 
 | 目标 | 覆盖 | 主要依赖/工具 | 参考耗时（本机 2026-12-20 实测） |
 |---|---|---|---|
-| `make check` | PR 门禁：`lint`（`gofmt -l cmd internal` 检查 + `go vet ./...`）、`test`（`go test ./...` 全 Go 包）、`web-check`（`cd web && pnpm typecheck`）、`test-web`（Web Vitest 全套 `web/test/**/*.test.ts`）、`test-preview`（preview 脚本回归）。G3 起包含 Web 单测；LEAD-20261220-07 起包含 preview 脚本回归 | Go 1.27+、Node 24 + pnpm、`web/node_modules`、bash/git；不需要 sqlite3 CLI/Chromium/凭据 | 参考耗时以本机实测为准（共享机器高负载时 Go 测试曾约 2m）；preview ~6s |
+| `make check` | PR 门禁：`lint`（`fmt-check`：对 `git ls-files` 全仓 Go 文件跑 `gofmt -l`；+ `go vet ./...`）、`test`（`go test ./...` 全 Go 包，已含 `./test/architecture`）、`test-architecture`（显式 `go test ./test/architecture -count=1`，不吃缓存）、`test-helpers`（先校验 Node 与 `.nvmrc` 一致，再跑 `scripts/test-bootstrap-watch.sh`、`scripts/test-check-job.py`、`scripts/test-dev-watch.sh`、`test/trials/run-tests.sh`、`scripts/test-dev-task-scripts.sh`、`scripts/test-deploy-backup.sh`）、`web-check`（`cd web && pnpm typecheck`）、`test-web`（Web Vitest 全套 `web/test/**/*.test.ts`）、`test-preview`（preview 脚本回归）。ENG-12 起包含架构契约与 helper 自测，gofmt 覆盖全仓；ENG-08/09/10 自测已接入 `test-helpers` | Go 1.27+、Node 24 + pnpm、`web/node_modules`、bash/git、python3、sqlite3 CLI；不需要 Chromium/凭据 | 参考耗时以本机实测为准（共享机器高负载时 Go 测试曾约 2m）；arch ~2s；helper 自测（2026-12-28 实测）：bootstrap-watch <0.1s、check-job ~0.4s、dev-watch ~3s、trials ~2s、dev-task-scripts ~10s、deploy-backup ~21s（`make test-helpers` 合计约 42s，取决于机器负载）；preview ~25s（25 个用例，高负载可到 ~40s） |
 | `make test-web` | 仅 `cd web && pnpm test:unit`：Vitest + jsdom + Pinia，全部 `web/test/**/*.test.ts` 用例；无 Hub、浏览器、网络、凭据。**需要 Node 24**（Node 20 在 undici 下失败） | Node 24 + pnpm、`web/node_modules` | 随机器负载与用例数变化，以本机实测为准 |
-| `make test-preview` | `bash test/preview/preview_test.sh`：`deploy/preview/preview.sh` 的 11 个回归用例（`--pr` 注入不执行且不落 `REF`；`--script`/`--name` 非法值与换行在远端调用前拒绝；`up` 清空数据目录、只读挂载剧本、`--script none` 启动空 Hub；两次 `up` 得到不同随机 token；`list` 不 source state 且 Docker 调用前校验 `CONTAINER`/`IMAGE`；token 形状校验；正常 `up`/`list`/`url`/`logs`/`down`）。全部本地 stub，不连 Hub 主机、不读写 `~/.agent-groups` | bash、git、tar、sed、mktemp；无需 Go/Node/网络/凭据 | 约 6s |
-| `make test-contract` | 两组契约套件（见下）：G2 架构边界、R1 runtime conformance ×3 | Go 1.27+；无浏览器/pnpm/sqlite3/凭据 | 约 43s（runtime ~41s，架构 ~1.2s） |
-| `make test-race` | `go test -race ./internal/node ./internal/runtime/... -count=1`：Node 生命周期与全部 runtime 包/适配器的 race 检测 | Go 1.27+ + C 编译器/cgo；无 Node/pnpm/Chromium/凭据 | 约 35s |
-| `make test-distributed` | 先 `build`（web 构建内嵌 + `bin/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试）跑 M6 F1–F11 | Go + Node 24 + pnpm（build）；Node ≥ 20 运行 harness；`sqlite3` 可选；不得与 `make e2e` 并发 | T2a 前基线：实测 78s（build ~13s + harness 64.9s，11/11 PASSED）；T2a 断言同步后待复跑 |
-| `make e2e` | 先 `build`，再由 `test/e2e/run-shards.mjs` 起 4 个并行 shard（每个 shard 独立 Hub 端口 46401–46404、独立 Vite 端口 5679–5682、独立数据目录与浏览器）：Playwright 54 tests / 35 spec 文件（真实 Hub 二进制 + fake runtime；每 shard 内单 worker；含隔离用例与 11 旧数据拒绝 F21） | build 依赖 + `test/e2e/node_modules`（`npm ci`）+ Chromium + `sqlite3` CLI；不需要模型凭据 | 清理前 2026-12-25 基线：e2e 105.1s / 83.3s / 84.3s（含 build 的 `make e2e` 实际 113.7s / 88.6s / 89.6s，63 tests / 40 spec）；删减旧 spec 后当前 54 tests / 35 spec，尚未重跑完整 e2e |
-| `make verify` | 完整本地回归阶梯：`check` → `test-contract` → `test-race` → `test-distributed` → `e2e`，顺序执行、失败即停；同一检出/SHA | 以上全部 | 全绿约 5–7 min（e2e 为 4 个并行 shard，约 1.4–1.9 min；其余步骤耗时见上表；共享机器负载会拉长 Go 测试与 e2e） |
+| `make test-preview` | `bash test/preview/preview_test.sh`：`deploy/preview/preview.sh` 的 25 个回归用例（`--pr` 注入不执行且不落 `REF`；`--script`/`--name` 非法值与换行在远端调用前拒绝；`up` 清空数据目录、只读挂载剧本、`--script none` 启动空 Hub；两次 `up` 得到不同随机 token；`list` 不 source state 且 Docker 调用前校验 `CONTAINER`/`IMAGE`；token 形状校验；token 失败清理孤儿容器；显式 `--port` 冲突拒绝（含其他 preview state 占用）、自动分配跳过占用端口、端口锁忙/过期、并发 `up` 分配不同端口；`up` 在 Caddy 失败/构建失败/toolchain 不匹配时清理容器/状态/Caddy/预留/context/data；`down` 在无其他引用时删除 script 并保留共享 script；`gc` 回收过期 preview；SSH 默认 `StrictHostKeyChecking=yes` + known_hosts；Dockerfile 基础镜像 digest；正常 `up`/`list`/`url`/`logs`/`down`）。全部本地 stub，不连 Hub 主机、不读写 `~/.agent-groups` | bash、git、tar、sed、mktemp、find；无需 Go/Node/网络/凭据 | 约 25s（高负载时可到 ~40s） |
+| `make test-architecture` | `go test ./test/architecture -count=1`：G2 依赖边界规则、workflow/CI 门禁结构断言、Makefile 门禁覆盖断言（ENG-12）；`make check` 与 `make test-contract` 都会运行 | Go 1.27+ | 约 2s |
+| `make test-helpers` | 先做 Node 主版本预检（读 `.nvmrc`，当前要求 24），再依次执行 `bash scripts/test-bootstrap-watch.sh`、`python3 scripts/test-check-job.py`、`bash scripts/test-dev-watch.sh`、`bash test/trials/run-tests.sh`、`bash scripts/test-dev-task-scripts.sh`、`bash scripts/test-deploy-backup.sh`：仓库 helper 自测（ENG-08/09/10/12），全部使用一次性临时目录/stub，不触碰正式数据目录 | bash、git、Node 24（`test/trials/run-tests.sh` 的 `node:sqlite`；`test-dev-task-scripts.sh` 的 node stub）、python3、sqlite3 CLI、tar/sed/mktemp/find | 本机 2026-12-28 实测：`make test-helpers` 约 42s（bootstrap-watch <0.1s、check-job ~0.4s、dev-watch ~3s、trials ~2s、dev-task-scripts ~10s、deploy-backup ~21s）；deploy-backup 覆盖备份/恢复/回滚、权限与无 `sha256sum` 的便携回退（24 checks） |
+| `make test-contract` | 两组契约套件（见下）：`test-architecture`（G2 架构边界、workflow `run:` 插值静态检查与 CI/发布门禁结构、Makefile 门禁结构）、R1 runtime conformance ×3 | Go 1.27+；无浏览器/pnpm/sqlite3/凭据 | 约 43s（runtime ~41s，架构 ~1.7s） |
+| `make test-race` | `go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1`：Node 生命周期、全部 runtime 包/适配器，以及投递/并发/SQLite 存储控制面包的 race 检测（ENG-12 起） | Go 1.27+ + C 编译器/cgo；无 Node/pnpm/Chromium/凭据 | 历史 node+runtime 约 35s；本机高负载（load ~17）实测 app 174s / hub 28s / sqlite 9s，三包合计约 3:06（CPU 169s，包级并行）；CI hosted runner 预期更慢但受 verify 90 分钟超时保护 |
+| `make test-distributed` | 先 `build`（web 构建内嵌 + `bin/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试）跑 M6 F1–F11 | Go + Node 24 + pnpm（build）；Node ≥ 20 运行 harness；`sqlite3` 可选；不得与 `make e2e` 并发 | 2026-12-27 契约同步 + i20 修复后基线：`make test-distributed` → F1–F11 ALL PASS（11/11，harness 62.5s，exit 0）；历史 2026-12-16 基线 78s（build ~13s + harness 64.9s） |
+| `make e2e` | 先 `build`，再由 `test/e2e/run-shards.mjs` 起 4 个并行 shard（每个 shard 独立 Hub 端口 46401–46404、独立 Vite 端口 5679–5682、独立数据目录与浏览器）：Playwright 64 tests / 49 spec 文件（真实 Hub 二进制 + fake runtime；每 shard 内单 worker；含 P0 F1–F4、P1 F5–F22、隔离用例与 11 旧数据拒绝 F21） | build 依赖 + `test/e2e/node_modules`（`npm ci`）+ Chromium + `sqlite3` CLI；不需要模型凭据 | 2026-12-27 反馈 197–211 后基线（`fad94ebd`）：全量 **64 tests / 64 passed**（0 failed，总 338.1s；`make check` 78 files / 919 tests + preview 11 + PR gate OK；无新依赖）。此前 173–196 基线（`2d6ef3ed`）：64 tests / 64 passed，333.5s（`make check` 77 files / 902 tests）。2026-12-28 发布候选（`78dfd407`）：`make verify` 内 e2e 与两次单独 `make e2e` 连续三次 **64 tests / 64 passed**（0 failed，255.8s / 252.4s / 256.0s），连续跑期间无失败 |
+| `make verify` | 完整本地回归阶梯：`check` → `test-contract` → `test-race` → `test-distributed` → `e2e`，顺序执行、失败即停；同一检出/SHA | 以上全部 | 全绿约 5–7 min（e2e 为 4 个并行 shard，约 1.4–1.9 min；其余步骤耗时见上表；共享机器负载会拉长 Go 测试与 e2e）。2026-12-27 集成态（`398222d2`）完整 `make verify` 全绿：**VERIFY OK，9:07**（`check` PR gate OK、`test-contract` 1.3s+42.9s、`test-race` 全通过、`test-distributed` F1–F11 ALL PASS 62.5s / F8 6.5s、`e2e` 64 tests / 64 passed 336.3s）。**2026-12-28 候选 `78dfd40731d343fc80083ab0482a3cee4315d1c7`**：完整 `make verify` 复跑全绿 **VERIFY OK，10:57**（`check` PR gate OK：web 95 files / 1146 tests、preview 25 项；`test-contract` 架构 1.45s + runtime conformance 55.2s；`test-race` 全通过；`test-distributed` F1–F11 ALL PASS 63.3s；`e2e` 64 tests / 64 passed 255.8s）；首跑仅因已知 `TestRunWSSnapshotFramesAndHello` 超时失败（孤立 `-race` 0.67s 通过，完整复跑通过；详见 flake 列表） |
 
 ## 各目标说明
 
 ### make check
 
-`check: lint test web-check test-web test-preview`：`lint` = `fmt-check`（`gofmt -l cmd internal`）+ `go vet ./...`；`test` = `go test ./...`；`web-check` = `cd web && pnpm typecheck`（vue-tsc）；`test-web` = `cd web && pnpm test:unit`；`test-preview` = `bash test/preview/preview_test.sh`。G3 起 `check` 已包含 `cd web && pnpm test:unit`（此前只跑 typecheck，Web 单测失败会被门禁漏过）；LEAD-20261220-07 起还包含 preview 工具链回归（见下）。需要 `web/node_modules`、bash/git；不需要 sqlite3 CLI、Chromium 或凭据。
+`check: lint test test-architecture test-helpers web-check test-web test-preview`：`lint` = `fmt-check`（对 `git ls-files --cached --others --exclude-standard '*.go'` 列出的全仓 Go 文件跑 `gofmt -l`，含 `cmd`/`internal`/`test`/`scripts/livecheck`/fixtures，不含被忽略目录；文件列表为空会失败）+ `go vet ./...`；`test` = `go test ./...`（已包含 `./test/architecture`，可命中缓存）；`test-architecture` = `go test ./test/architecture -count=1`（显式、不吃缓存；与 `test` 有 ~2s 重复，换取门禁可见且不受缓存影响）；`test-helpers` = 六个 helper 自测（见下；先按 `.nvmrc` 校验 Node 24）；`web-check` = `cd web && pnpm typecheck`（vue-tsc）；`test-web` = `cd web && pnpm test:unit`；`test-preview` = `bash test/preview/preview_test.sh`。G3 起 `check` 已包含 `cd web && pnpm test:unit`（此前只跑 typecheck，Web 单测失败会被门禁漏过）；LEAD-20261220-07 起还包含 preview 工具链回归；ENG-12 起加入架构契约、helper 自测与全仓 gofmt；ENG-08/09/10 新增自测已接入 `test-helpers`。需要 `web/node_modules`、bash/git、python3、sqlite3 CLI；不需要 Chromium 或凭据。CI `pr-gate` job 在跑 `make check` 前安装 `sqlite3` CLI、并用 `actions/setup-node` 按 `.nvmrc` 提供 Node 24。2026-12-28 本机（load ~10–18，Node 24.22.3）完整 `make check` 首跑通过（`PR gate OK`，146s；其中 `make test-helpers` 单独约 42s）。
+
+### make test-architecture
+
+`go test ./test/architecture -count=1`：G2 依赖边界、workflow `run:` 插值静态检查、CI/发布门禁结构，以及 Makefile 门禁覆盖断言（`makefile_gates_test.go` 确认 `check` 依赖 `test-architecture`/`test-helpers`/`test-preview`、`test-helpers` 覆盖 bootstrap-watch/check-job/deploy-backup/dev-watch/dev-task-scripts/trials 及 Node 版本预检、`fmt-check` 用 `git ls-files` 覆盖全仓、`test-race` 包含 app/hub/sqlite），以及 ENG-07 发布构建静态断言（`release_build_test.go`：actions 固定 40 位 commit SHA、workflow 读写 `.nvmrc`/`package_json_file`、`make release` 单一入口与共享 `scripts/lib/gobuild.sh` flags、release 产物含 checksum/build-info、deploy/preview 不绕过 `scripts/lib/sha256.sh`）。约 2s；只依赖 Go。
+
+### make test-helpers
+
+仓库 helper 脚本的离线自测，全部在一次性临时目录/stub 运行，不读取/写入 `~/.agent-groups`（也不需要模型/网络/真实 Hub）。`make test-helpers` 先按 `.nvmrc` 校验当前 `node` 主版本（当前 24）；缺失或版本不符时立即报错退出，不静默 skip。随后按以下顺序执行：
+
+```bash
+bash scripts/test-bootstrap-watch.sh     # sqlite3 内存库验证 bootstrap-watch SQL 输出（<0.1s）
+python3 scripts/test-check-job.py        # 临时 Makefile + 后台 runner，验证启动非阻塞与结果落盘（~0.4s）
+bash scripts/test-dev-watch.sh           # source scripts/dev.sh 的 watch helper，在临时树验证 go:embed/新增/删除文件触发与 .dev/.git/node_modules 等忽略规则（~3s）
+bash test/trials/run-tests.sh            # ENG-10 试跑 harness 自测：node --check + 9 个用例（0700、manifest、归档脱敏、成功/失败/中断清理、保留临时根脱敏、拒绝正式目录/非临时路径、frame-v0 必填路径；~2s；需 Node 24 的 node:sqlite）
+bash scripts/test-dev-task-scripts.sh    # ENG-09 task-new/task-done 回归：base 选择、生成的 env.sh/pnpm wrapper 版本解析、合并判断（临时 git 仓库/worktree + node stub；~10s）
+bash scripts/test-deploy-backup.sh       # stub ssh/scp/systemctl/curl，验证 deploy/backup/restore 一致性、权限、回滚与失败路径，以及 PATH 无 sha256sum 的 shasum/openssl 回退（24 checks；~21s；sqlite3 CLI 必需，缺失时脚本会打印 SKIP 并 exit 0，但前面的 bootstrap-watch 会先因缺 sqlite3 失败）
+```
+
+`make check` 的 `test-helpers` 会按上述顺序依次执行；任一失败即非零退出，没有 skip 开关。本机 2026-12-28 实测 `make test-helpers` 约 42s（各脚本耗时见上；deploy-backup 占大头，受机器负载影响）。`scripts/test-deploy-backup.sh` 使用 sqlite3 真实备份/恢复（含 `PRAGMA user_version`、`integrity_check`、sha256 侧车校验），只操作 `mktemp -d` 临时目录；`test/trials/run-tests.sh` 只使用 `/tmp` 下的临时根并在结束时清理。
 
 ### make test-web
 
@@ -48,39 +72,42 @@
 
 ### make test-preview
 
-`bash test/preview/preview_test.sh`：针对 `deploy/preview/preview.sh`（验收预览工具链）的 11 个 shell 回归用例。脚本把 `ssh`/`docker`/`caddy`/`curl`/`ss`/`go` 替换为本地 stub，在一次性临时目录里搭建临时 git 仓库、`PREVIEW_ROOT` 与 `CADDYFILE`；**不发起真实 ssh、不调用 Hub 主机上的 Docker/Caddy、不读写 `~/.agent-groups` 或生产数据**。覆盖：
+`bash test/preview/preview_test.sh`：针对 `deploy/preview/preview.sh`（验收预览工具链）的 25 个 shell 回归用例。脚本把 `ssh`/`docker`/`caddy`/`curl`/`ss`/`go`/`node`/`pnpm` 替换为本地 stub，在一次性临时目录里搭建临时 git 仓库、`PREVIEW_ROOT` 与 `CADDYFILE`；**不发起真实 ssh、不调用 Hub 主机上的 Docker/Caddy、不读写 `~/.agent-groups` 或生产数据**。覆盖：
 
 - `up` 清空数据目录，脚本从 `test/e2e/scripts/<name>.yaml` 发布并只读挂载到 `/scripts/<name>.yaml`，容器带 `AG_E2E_FAKE_RUNTIME=1`/`AG_FAKE_SCRIPT`/`AG_FAKE_SCRIPT_SPEED=1`（默认 `start`，也测具名剧本）；`--script none` 不挂剧本、不启用 fake runtime；
 - 两次 `up` 从 Hub 首启日志的 `open: …?token=…` 行读到不同随机 token，并输出对应 URL；
 - `--pr` 的 git ref 含命令替换时不执行、state 不写 `REF`；`--script` 非法值（含路径穿越）与 `--name`/`--script` 换行多行值在远端副作用前拒绝；
 - `list` 逐行解析 state 字段、从不 source；state 里伪造的命令替换不执行；非法 `CONTAINER` 不送 `docker inspect`，输出 `status=invalid`；`CONTAINER`/`IMAGE` 在 `down`/`logs` 前校验；
-- 容器输出的 boss token 形状校验；正常 `up` → `list` → `url` → `logs` → `down` 流程仍可用。
+- 容器输出的 boss token 形状校验；token 失败（含 shell 元字符）时清理已启动的孤儿容器且不写 state/caddy；显式 `--port` 对应后端端口被占用或已被其他 preview state/预留占用时在构建前拒绝；自动分配端口跳过已占用后端；端口锁忙时拒绝并保留他人锁，过期锁会被回收；两个并发 `up` 通过锁+预留分到不同端口；
+- `up` 的统一 `EXIT` cleanup：Caddy validate 失败时清理新容器、state、预留、Caddy block 与 context/data，并把新 block 从 `preview.caddy` 撤回；本地构建失败时清理端口预留；toolchain 与发布不一致（Node 非 24、pnpm 非 10、go 非 `go.mod` 版本）时拒绝构建且不留预留/state；
+- `down` 删除无其他 preview 引用的 script、保留仍被引用的共享 script；`gc --max-age-hours` 回收过期 preview（容器/状态/Caddy/data/context）并保留新 preview；`PREVIEW_ROOT` 0700、`state` 0700、state 文件 0600；
+- SSH 默认参数为 `StrictHostKeyChecking=yes`、`BatchMode=yes`、`UserKnownHostsFile=<PREVIEW_KNOWN_HOSTS>`（无 `accept-new`，无个人日期密钥默认）；`Dockerfile` 的 `FROM` 锁定 `alpine:3.20@sha256:<64 hex>`；正常 `up` → `list` → `url` → `logs` → `down` 流程仍可用。
 
-`set -euo pipefail`，无 skip 开关，任一断言失败非零退出。耗时约 6s。
+`set -euo pipefail`，无 skip 开关，任一断言失败非零退出。耗时约 25s（共享机器高负载时曾到 ~36–40s）；ENG-12 新增的 token 失败清理、显式端口冲突、自动分配跳过占用端口 3 个用例保留。
 
 ### make test-contract
 
 ```bash
-go test ./test/architecture -count=1
+go test ./test/architecture -count=1      # 通过 test-architecture 前置目标执行
 go test ./internal/runtime -run TestRuntimeConformance -count=3
 ```
 
-- `./test/architecture`：G2 依赖边界规则、允许项与负向 fixtures（[README](../../test/architecture/README.md)），~1.2s。
+- `./test/architecture`：G2 依赖边界规则、允许项与负向 fixtures；`.github/workflows/*.yml` 的 `run:` 插值静态检查（禁止在 `run:` 中直接写 `${{ ... }}`，防止 `github.*` / `inputs.*` 等不可信值注入 shell）；`ci.yml` / `release.yml` 的门禁结构断言（PR/main job、release 的 ancestry/verify/build/deploy 依赖与 `production` environment）；以及 `makefile_gates_test.go` 对 `make check` 覆盖项、全仓 gofmt 与 race 包范围的静态断言（ENG-12；[README](../../test/architecture/README.md)），~1.7s。
 - `./internal/runtime -run TestRuntimeConformance -count=3`：R1 五 runtime × 8 阶段契约矩阵重复 3 轮。`-run` 是前缀正则，同时选中 `TestRuntimeConformance`、`TestRuntimeConformanceNegativeControls`、`TestRuntimeConformanceProductionCapabilityList`（[README](../../internal/runtime/testdata/conformance/README.md)），~41s。
 
 只依赖 Go；不用浏览器/pnpm/sqlite3 CLI/凭据。整目标约 43s。`-count` 禁用测试缓存；任一行失败 make 即停止。R1 套件有已登记的定时窗口 flake（见下）。
 
 ### make test-race
 
-`go test -race ./internal/node ./internal/runtime/... -count=1`：Node 生命周期与全部 runtime 包/适配器的 race 检测。依赖 Go + C 编译器/cgo；其余不需要。约 35s。`-count=1` 禁用测试缓存。需要真实 vendor CLI 的 smoke 默认 `t.Skip`（如 `AG_RUN_REAL_DRIVER_INTEGRATION=1`、`AG_RUN_DSH_INTEGRATION=1`、`OPENCODE_REAL_TEST=1`），不属于确定性门禁、不计为通过；确定性测试没有跳过开关。
+`go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1`：Node 生命周期、全部 runtime 包/适配器，以及承载投递/并发/恢复逻辑的 `internal/app`、`internal/hub` 与 SQLite 存储层 `internal/infra/sqlite` 的 race 检测（ENG-12 起）。依赖 Go + C 编译器/cgo；其余不需要。`-count=1` 禁用测试缓存。2026-12-28 本机高负载（load ~17）实测三包：`internal/app` 174.1s、`internal/hub` 28.4s、`internal/infra/sqlite` 9.5s，合计约 3:06（CPU 169s，Go 按包并行）；CI 在 verify（main/restart push 与 release）跑整个目标，受 90 分钟 job 超时保护。需要真实 vendor CLI 的 smoke 默认 `t.Skip`（如 `AG_RUN_REAL_DRIVER_INTEGRATION=1`、`AG_RUN_DSH_INTEGRATION=1`、`OPENCODE_REAL_TEST=1`），不属于确定性门禁、不计为通过；确定性测试没有跳过开关。真实 runtime 矩阵（`internal/runtime/real_runtime_matrix_test.go`，含 Claude cancel、Codex/Pi/DSH/OpenCode 忙时 steer/cancel、Pi/DSH/OpenCode 真实两轮）同样由这些环境变量门控；Pi 需 Node 22+（用 Node 24），DSH 插件安装需 PATH 中有可用 `pnpm`，Pi/OpenCode 用 `OPENCODE_API_KEY`，DSH 用 `OPENCODE_GO_API_KEY`，详见 [runtime.md](../runtime.md)「真实 runtime 矩阵验证」。
 
 ### make test-distributed
 
-先跑 `build`（`web` + `go build -ldflags ... -o bin/agent-groups ./cmd/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试用）跑 M6 F1–F11，全部用一次性临时目录。当前 F1–F11 均已实现、无 pending flow；`--strict` 下任何 SKIP 也非零退出（默认全选 11 个 flow）。harness 自身失败 exit 1 并保留 run 目录与日志尾部；setup/build 失败 exit 2；经 `make test-distributed` 调用时 make 对任何失败报 exit 2。依赖 Go + Node 24 + pnpm（build 的 web 目标）；Node ≥ 20 运行 harness；`sqlite3` 可选；不需要 Chromium/凭据。实测 78s（build ~13s + harness 64.9s，F1–F11 ALL PASS）为 T2a 前基线，T2a 改动后尚未重跑。F4 已按创建时校验契约断言：离线 node3 上 `POST /agents` 创建即 503 `NODE_OFFLINE`（无 agent 残留、node3 保持 offline），online 无 fake runtime 的 node4 上 `POST /agents` 创建即 503 `RUNTIME_UNAVAILABLE`（无 agent 残留、node4 保持 online）（LEAD-20261220-10 修复）；T2a 离线段断言已同步，待分布式环境执行（本轮未运行 `make test-distributed`，仅 `node --check test/distributed/run.mjs` 通过）。**不要与 `make e2e` 并发**（同一 checkout 的端口/SQLite 单 runner 约定）。
+先跑 `build`（`web` + `go build -ldflags ... -o bin/agent-groups ./cmd/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试用）跑 M6 F1–F11，全部用一次性临时目录。当前 F1–F11 均已实现、无 pending flow；`--strict` 下任何 SKIP 也非零退出（默认全选 11 个 flow）。harness 自身失败 exit 1 并保留 run 目录与日志尾部；setup/build 失败 exit 2；经 `make test-distributed` 调用时 make 对任何失败报 exit 2。依赖 Go + Node 24 + pnpm（build 的 web 目标）；Node ≥ 20 运行 harness；`sqlite3` 可选；不需要 Chromium/凭据。2026-12-27 按现行 API/权限契约同步后实测：`node --check test/distributed/run.mjs` 通过；`make test-distributed` → **F1–F11 ALL PASS（11/11，harness 62.5s，exit 0）**；`node test/distributed/run.mjs --build --strict`（含本次临时构建约 10s）同样 ALL PASS（i20 修复后 F8 6.5s）（逐 flow 耗时见 [test/distributed/README.md](../../test/distributed/README.md)）。同步内容：Boss 消息 `content` 数组；Boss 可读 office（3-T6，200）；MCP `room_say` 的 `messages[]` 形状；F11 `project_create`/`issue_create` 改由 singleton CoS 调用、白板改项目级 `board_edit` + `GET /projects/{id}/board`。F4 仍按创建时校验契约断言：离线 node3 上 `POST /agents` 创建即 503 `NODE_OFFLINE`（无 agent 残留、node3 保持 offline），online 无 fake runtime 的 node4 上 `POST /agents` 创建即 503 `RUNTIME_UNAVAILABLE`（无 agent 残留、node4 保持 online）（LEAD-20261220-10 修复）。**不要与 `make e2e` 并发**（同一 checkout 的端口/SQLite 单 runner 约定）。
 
 ### make e2e
 
-先 `build`，再执行 `node test/e2e/run-shards.mjs --shards ${E2E_SHARDS:-4} --base-port ${E2E_PORT_BASE:-46400}`：真实 Hub 二进制 + fake runtime；每个 shard 使用自己的 Hub 端口（`base+1..base+N`）和推导的 Vite 端口（`5273 + (hubPort - 45995)`），自己的临时数据目录、浏览器与 `global-setup` 共享 Hub；shard 内保持 `workers: 1` 串行；每 spec 超时 120s、action 15s。当前 **54 tests / 35 spec 文件**，Playwright `--shard=i/N` 按 spec 文件切分；每个 shard 独立日志与 JSON 报告（`test/e2e/.tmp/shards-<stamp>-<pid>/shard-<i>.log|json`），结束时汇总每个 shard 的退出码/耗时，列出全部失败用例，并打印 `E2E result: 54 tests, ...`（任一 shard 失败/缺报告即非零退出）。
+先 `build`，再执行 `node test/e2e/run-shards.mjs --shards ${E2E_SHARDS:-4} --base-port ${E2E_PORT_BASE:-46400}`：真实 Hub 二进制 + fake runtime；每个 shard 使用自己的 Hub 端口（`base+1..base+N`）和推导的 Vite 端口（`5273 + (hubPort - 45995)`），自己的临时数据目录、浏览器与 `global-setup` 共享 Hub；shard 内保持 `workers: 1` 串行；每 spec 超时 120s、action 15s。当前 **64 tests / 49 spec 文件**（P0 F1–F4 + P1 F5–F22 + 收敛后的旧用例），Playwright `--shard=i/N` 按 spec 文件切分；每个 shard 独立日志与 JSON 报告（`test/e2e/.tmp/shards-<stamp>-<pid>/shard-<i>.log|json`），结束时汇总每个 shard 的退出码/耗时，列出全部失败用例，并打印 `E2E result: 64 tests, ...`（任一 shard 失败/缺报告即非零退出）。
 
 `11 旧数据拒绝`（`11-migration-upgrade.spec.mjs`，F21）：`test/e2e/fixtures/v1-database.mjs` 用真实 `sqlite3` 建旧格式 v1/v12 库，断言新版非零退出、给出中文拒绝提示、目录内容不被改动且没有兄弟 `-node`，再用新目录验证进入首次设置（`/meta` 的 `db_schema_version=100`）。
 
@@ -91,24 +118,24 @@ cd test/e2e
 E2E_HUB_PORT=46400 npx playwright test tests/12-team.spec.mjs
 ```
 
-`run-shards.mjs` 收到 SIGINT/SIGTERM（Ctrl-C）会向每个 shard 的进程组转发信号，等待后对超时 shard `SIGKILL`，再按端口/状态文件/隔离注册表清扫残留的 Hub、本地 Node、隔离实例与 Vite，最后以 130 退出；本机 2026-12-25 在 2 个 shard 运行中断言了无残留进程和状态文件。依赖 `test/e2e/node_modules`（`npm ci`）、Chromium、`sqlite3` CLI（11 旧数据拒绝 F21 用例）；build 依赖同前。失败非零退出；套件无 `test.skip`，Playwright 配置无重试。需与 distributed 串行。隔离 Spec（01/09/11/23-working/28/29 与 m7-03 的 legacy 用例）各自起独立 Hub，不读写共享 Hub 状态；共享 Hub 的 Spec 通过 `ensureOnboardingCompleted`/节点在线等待等处理顺序依赖（22 重启在 shard 内任意顺序均能通过）。清理前 2026-12-25 4-shard 基线（63 tests / 40 spec）e2e 耗时 105.1s / 83.3s / 84.3s（`real` 113.7s / 88.6s / 89.6s，含 build）；删减旧 spec 后当前为 54 tests / 35 spec，尚未在本次文档改动中重跑完整 `make e2e`（留待集成测试执行）。
+`run-shards.mjs` 收到 SIGINT/SIGTERM（Ctrl-C）会向每个 shard 的进程组转发信号，等待后对超时 shard `SIGKILL`，再按端口/状态文件/隔离注册表清扫残留的 Hub、本地 Node、隔离实例与 Vite，最后以 130 退出；本机 2026-12-25 在 2 个 shard 运行中断言了无残留进程和状态文件。依赖 `test/e2e/node_modules`（`npm ci`）、Chromium、`sqlite3` CLI（11 旧数据拒绝 F21 用例）；build 依赖同前。失败非零退出；套件无 `test.skip`，Playwright 配置无重试。需与 distributed 串行。隔离 Spec（P1 F5–F22 全部用例，以及 01/09/11/23-working/28/29 与 m7-03 的 legacy 用例）各自起独立 Hub，不读写共享 Hub 状态；共享 Hub 的 Spec 通过 `ensureOnboardingCompleted`/节点在线等待等处理顺序依赖（22 重启在 shard 内任意顺序均能通过）。2026-12-25 清理前基线为 63 tests / 40 spec（e2e 耗时 105.1s / 83.3s / 84.3s）；2026-12-26 集成态（P1 F5–F22 + 旧 E2E 清理后）为 64 tests / 49 spec，连续三次全部通过，4 shard 总耗时 331.1s / 331.8s / 330.3s。2026-12-28 候选 `78dfd407`：`make verify` 内 e2e（255.8s）与两次独立 `make e2e`（252.4s / 256.0s，日志 `.dev/evidence/e2e-78dfd407...-run1/2.txt`）连续三次 64 tests / 64 passed / 0 failed。
 
 ### make verify
 
-顺序递归 make：`check` → `test-contract` → `test-race` → `test-distributed` → `e2e`（用 `$(MAKE)` 逐行执行，任一步失败立即停止；不是并列 prerequisites，避免 `-j` 时并发导致端口/数据冲突）。同一检出 SHA、同一本地构建。依赖以上全部（Go + C 编译器/cgo、Node 24 + pnpm、`web/node_modules`、`test/e2e/node_modules`、Chromium、sqlite3 CLI）。全绿约 5–7 min（e2e 为 4 个并行 shard，约 1.4–1.9 min；其余步骤耗时见上表；共享机器负载会拉长 Go 测试与 e2e）。无跳过开关。
+顺序递归 make：`check` → `test-contract` → `test-race` → `test-distributed` → `e2e`（用 `$(MAKE)` 逐行执行，任一步失败立即停止；不是并列 prerequisites，避免 `-j` 时并发导致端口/数据冲突）。同一检出 SHA、同一本地构建。依赖以上全部（Go + C 编译器/cgo、Node 24 + pnpm、`web/node_modules`、`test/e2e/node_modules`、Chromium、sqlite3 CLI）。全绿约 5–7 min（e2e 为 4 个并行 shard，约 1.4–1.9 min；其余步骤耗时见上表；共享机器负载会拉长 Go 测试与 e2e）。无跳过开关。2026-12-27 集成态（`398222d2`）完整 `make verify` 全绿：**VERIFY OK**，总耗时 9:07（`check` 通过；`test-contract` 架构 1.318s + conformance 42.916s；`test-race` node 17.9s / runtime 35.6s / 各 adapter 通过；`test-distributed` F1–F11 ALL PASS，harness 62.5s；`e2e` 64 tests / 64 passed / 0 failed，4 shard 总 336.3s）。此前 `7e65b316` 为 8:57（harness 72.9s）。**2026-12-28 候选 `78dfd407`**：首跑 6:14 在 `test-race` 报已知 flake `TestRunWSSnapshotFramesAndHello`（孤立 `-race` 复跑 0.67s 通过）；同 SHA 完整复跑 `VERIFY OK`（09:56:24Z→10:07:21Z，约 10:57；`check` / `test-contract` / `test-race` / `test-distributed` 通过，`e2e` 64/64 255.8s）。证据：本机 `.dev/evidence/verify-78dfd407...txt`（首跑失败，sha256 `5e583c1d...`）与 `verify-78dfd407...-run2.txt`（全绿，sha256 `b4d86e02...`），按「持久证据约定」另在 PR #95 / 发布记录中引用。ENG-12 起 `test-race` 额外覆盖 `internal/app` / `internal/hub` / `internal/infra/sqlite`（见上表实测），`check` 增加架构契约（~2s）与 helper 自测（含 `test-deploy-backup.sh`）；verify 总耗时相应增加，以同 SHA 实测为准。
 
 **平时不用跑**：只在发布候选或整体验收前跑一次；平时是 task 自己的单元测试和合并时的 `make check`，完整 `make e2e` 在集成测试里跑。
 
 ### 跳过/失败语义汇总
 
-- 各目标没有“跳过整个 target”的环境开关；缺工具（go/C 编译器、node/pnpm、sqlite3、Chromium）会让对应命令直接失败。
+- 各目标没有“跳过整个 target”的环境开关；缺工具（go/C 编译器、node/pnpm、python3、sqlite3、Chromium）会让对应命令直接失败（`scripts/test-deploy-backup.sh` 单独运行缺 sqlite3 时会打印 SKIP 并 exit 0，但 `make check` 的 `test-bootstrap-watch.sh` 会先失败，因此 `test-helpers` 整体仍要求 sqlite3）。`make test-helpers` 在跑任何脚本前读取 `.nvmrc` 校验 `node` 主版本：`node` 缺失或不是 Node 24 时立即打印清晰错误并非零退出（`test/trials/run-tests.sh` 的 frame-v0 用例依赖 Node 24 的 `node:sqlite`），不会静默跳过。
 - `make verify` 顺序执行且 fail-fast，前一步失败不会继续跑下游。
 - `make test-distributed` 用 `--strict`：任何 SKIP/PENDING 按失败处理；当前无 pending flow。
 - `make test-race` 中包含的 env-gated 真实 vendor smoke 默认 `t.Skip`，不属确定性门禁、不计为通过。
 - `make e2e` 无 `test.skip`、无重试配置；`run-shards.mjs` 在任一 shard 失败、缺 JSON 报告或子进程信号退出时非零退出；Ctrl-C 清理后以 130 退出。
 - `make test-web` 用 `vitest run`、未开 `--passWithNoTests`：失败或用例缺失都非零退出。
 - `make test-preview` 无 skip 开关；stub 缺失或任一回归断言失败即非零退出。
-- Go 命令带 `-count=1`/`-count=3`，不依赖测试缓存；`make check` 的 `go test ./...` 可命中缓存（耗时更短）。
+- Go 命令带 `-count=1`/`-count=3`，不依赖测试缓存；`make check` 的 `lint`/`test-architecture`/`test-helpers`/`test-preview` 均非缓存，`go test ./...` 可命中缓存（耗时更短）。
 - 失败时保留同 SHA 记录并如实报告；不通过删断言、加 skip 或改门禁换绿。
 
 ## 按改动范围追加检查
@@ -132,16 +159,52 @@ E2E_HUB_PORT=46400 npx playwright test tests/12-team.spec.mjs
 - 至少把以下内容写进对应 issue/task（或仓库内的 evidence 摘要）：确切 SHA、执行命令、通过/失败/跳过数、日志 sha256 与保存位置。
 - **重跑与 flake 分开记录**：首跑失败、同 SHA 重跑、最终结果与原因分别注明；不得用「重跑至绿」覆盖首次失败，也不得把未验证项算作通过。
 
-## G1 自动回归 CI 仍待落地
+### 试跑 harness 与归档（ENG-10 / A-5）
 
-- 目前仓库只有 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)（`v*` tag 或手动触发发布/部署）。它的 PR gate 步骤仍是 `make check`（G3 后自动包含 `pnpm test:unit`；LEAD-20261220-07 起包含 preview 脚本回归），**不跑** `make verify`/`test-contract`/`test-race`/`test-distributed`/`make e2e`，也不是 PR/main 自动触发。
-- **G1（`.github/workflows/ci.yml`）尚未实现**：计划 PR 跑 `make check` + 核心浏览器冒烟，main 跑完整 E2E 与分布式严格模式；当前无 PR/main 自动 CI、无远端 required checks/分支保护（私有仓）。
-- 发布候选/合并仍按 [ship-change](../../.agents/skills/ship-change/SKILL.md) 和 [release.md](release.md) 由作者/复核人/集成人在准确 SHA 本地执行并记录命令、通过与耗时；发布候选跑 `make verify`（F4 漂移已修复；T2a 前基线为全绿，T2a 离线段断言同步后待分布式环境复跑）。
-- 剩余 G3/发布链工作（不属本切片）：`.github/workflows/ci.yml`（G1）、`release.yml` 接入 `make verify`/同 SHA 门禁与失败阻断下游发布、远端 required checks 配置与演练。
+- 仓库内入口 `test/trials/run-trial.mjs`（说明见 [`test/trials/README.md`](../../test/trials/README.md)）：用 `--out` 必填归档目录、`--input` 参数化输入、`--tmp-root`/`--scratch-root` 指定临时根；在 0700 隔离临时根（Hub DB / Node 数据 / workspace / agent home）内运行试跑命令，写 `manifest.json`（commit SHA、binary sha256、模型/runtime、起止时间、耗时、结果/token 摘要、清理记录）与 `archive-manifest.json`，只归档脱敏小日志与结果摘要；成功、失败、超时和 SIGINT/SIGTERM/SIGHUP 均自动清理（子进程组一并终止），`--keep-temp` 显式保留前仍删除凭据/DB 并脱敏文本。DB、workspace、agent home 及 `.credentials.yaml`/auth/credential/token 文件不入档。
+- 安全约束：临时根与输出目录拒绝 `~/.agent-groups`、`~/.agent-groups-node`（含任何同名路径段/祖先/子路径）、home、根目录和 `/tmp` 本身；临时根必须是 `/tmp` 或显式 `--scratch-root` 的严格子目录，权限 0700。凭据只经环境变量（如 `OPENCODE_API_KEY`）注入，不接受 CLI 参数，不打印、不写 manifest/归档。
+- 历史 `test/eval/frame-v0/` 已同步路径约定：`AG_FRAME_EVAL_DIR`/`AG_FRAME_TMP`（或 `--eval-dir`/`--tmp-root`）必填，移除 `docs/stage5/evals/frame-v0` 与 `/tmp/ag-frame-v0` 隐式默认；临时根做同样安全校验并创建 0700（该历史工具仍保留 `$AG_FRAME_TMP/run-*` 供 `reprocess-artifacts.mjs` 使用，不自动清理）。
+- 自测：`bash test/trials/run-tests.sh`（fake 本地命令，不调用模型、不触碰正式数据目录；覆盖 0700、manifest、归档脱敏、成功/失败/中断清理、保留临时根脱敏、拒绝正式目录/非临时路径、路径必填与 frame-v0 必填路径）。该测试已接入 `make check` 的 `test-helpers`（`make test-helpers` 会先校验 Node 与 `.nvmrc` 一致；测试含 `node --check` 与 9 个用例，约 2s）。
+- 差距：T1–T3 的实际驱动脚本（原 `/tmp/ag-trials/t3.mjs`、`trial_lib.mjs`）与历史临时证据仍未入库，后续需迁入 `test/trials/` 并在重跑后用 `run-trial.mjs` 归档；不伪造历史结果。
+
+## G1 自动回归 CI 与发布门禁（ENG-02）
+
+### 仓库文件已实现
+
+- **`.github/workflows/ci.yml`（G1，已新增）**：触发 `pull_request` 与 `push` 到 `main`、`restart`（`restart` 是发布祖先校验要求的分支，也是当前集成分支）；`permissions: contents: read`，不引用任何 secret。
+  - PR job（`pr-gate`，`if: github.event_name == 'pull_request'`）：安装 Go、Node 24、pnpm 10、`sqlite3` CLI（`make check` 的 helper 自测需要）与 `web` 依赖后跑 `umask 022 && make check`，再跑 `make test-contract`（`go test ./test/architecture -count=1` 架构/workflow/Makefile 门禁契约 + R1 runtime conformance ×3）。注意架构契约现在已在 `make check` 内执行，PR 的 `make test-contract` 会再以 `-count=1` 跑一遍（约 2s 重复，换取契约目标独立可见）。PR 不跑 distributed/e2e/test-race（成本与浏览器环境见下）；合并到主干后的 `main-verify` 才跑完整阶梯。
+  - main/restart push job（`main-verify`，`if: github.event_name == 'push'`）：安装 Go、Node 24、pnpm 10、`sqlite3` CLI、`web` 依赖、`test/e2e` 的 `npm ci` 与 Playwright Chromium（`npx playwright install --with-deps chromium`），然后 `umask 022 && make verify`（check → test-contract → test-race → test-distributed → e2e，失败即停），并把输出 tee 到 `verify.log` 作为 artifact（`ci-verify-log`）留存。为适配 hosted runner 核心数，job 设 `E2E_SHARDS: "2"`（本地默认 4）。
+  - 两个 job 都设 `timeout-minutes`（PR 30、main 90）与按 ref 的 `concurrency`（`cancel-in-progress: true`）；checkout 固定 `ref: ${{ github.sha }}`；`run:` 内无 `${{ }}`，上下文只走 `env:`。
+- **`.github/workflows/release.yml`（ENG-02 加固）**：仍由 `v*` tag push 或 `workflow_dispatch` 触发，`permissions: contents: read`，`concurrency: agent-groups-deploy`（`cancel-in-progress: false`，发布串行）。job 图：
+  1. `ancestry`：`fetch-depth: 0` 检出目标 SHA 后，`git fetch --no-tags --force origin +refs/heads/main:refs/remotes/origin/main +refs/heads/restart:refs/remotes/origin/restart`，用 `git merge-base --is-ancestor "$TARGET_SHA"` 断言发布提交**同时**是 `origin/main` 与 `origin/restart` 的祖先；`TARGET_SHA` 经 `env: ${{ github.sha }}` 传入（tag push 与 `workflow_dispatch` 走同一门禁），未合并分支/任意提交在此失败。
+  2. `verify`（`needs: ancestry`）：在与 build/deploy 相同的 `github.sha` 上安装完整环境（Go、Node 24、pnpm 10、sqlite3、web 依赖、e2e `npm ci`、Playwright Chromium `--with-deps`），`umask 022` 跑完整 `make verify`（不是只跑 `make check`），输出存档为 artifact `release-verify-log`。失败则下游 build/deploy 不执行。
+  3. `build`（`needs: ancestry`）：在相同 `github.sha` 上经 `env:` 传入版本标签（白名单 `[A-Za-z0-9._-]+`，拒绝空、`.`、`..`）与 `AG_BUILD_COMMIT`，只调用唯一发布入口 `make release VERSION=...`（`scripts/build-release.sh`）：显式 linux/amd64、统一可复现 flags，产出 `bin/agent-groups`（内嵌 web）、`dist/node/<version>/`、`bin/agent-groups.sha256`、`dist/build-info.json`；校验 `agent-groups version`，写 `dist/release-sha.txt`，上传 artifact `release-bundle`（含 build-info）。
+  4. `deploy`（`needs: [verify, build]`，`environment: production`）：**仅此 job** 引用 `DEPLOY_SSH_KEY` / `DEPLOY_KNOWN_HOSTS` secrets。只下载 `release-bundle`（不重新 build），校验 `sha256sum -c`、`dist/build-info.json`、`dist/release-sha.txt == github.sha`、版本标签与产物目录，再配置 SSH 并执行 `scripts/deploy.sh "$VERSION_LABEL"`（artifact 下载可能不带可执行位，deploy job 在部署前 `chmod 755`）。
+- **静态约束（`test/architecture`）**：
+  - `workflows_test.go` 对所有 `.github/workflows/*.yml` 的 `run:` 禁止任何 `${{ }}` 插值（ENG-01 规则，自动覆盖 `ci.yml`）。
+  - `release_build_test.go`（ENG-07）：全部 workflow `uses:` 必须固定到 40 位 commit SHA；`.nvmrc` 与 `web/package.json` 的 `packageManager` 存在且 workflow 经 `node-version-file` / `package_json_file` 读取；`make release` 是 release build job 的唯一构建入口（产物含 `bin/agent-groups.sha256` 与 `dist/build-info.json`）；`make build`/`build-linux`/`release`/`node-dist` 共享 `scripts/lib/gobuild.sh` 且不各自写 `go build`；`deploy.sh`/`preview.sh` 不直接调用 `sha256sum`/`shasum`，复用 `scripts/lib/sha256.sh`。
+  - `ci_gates_test.go` 用 YAML 结构断言：`ci.yml` 的 `pull_request` + `push`（main/restart）触发、PR job 安装 sqlite3 并跑 `make check` + 契约、main job 跑 `make verify` 且具备完整 E2E 环境（npm ci / Playwright Chromium / sqlite3）与 `umask 022`、权限只读、无 secrets；`release.yml` 的 deploy 依赖闭包必须包含 `ancestry` / `verify` / `build`，`ancestry` 同时检查 `origin/main` 与 `origin/restart`，`verify` 跑 `make verify`，deploy 使用 `environment: production`、下载与 build 同名 artifact、校验同 SHA 与 checksum、不在 deploy 内重新 build、secrets 仅出现在 deploy job，所有 job 固定 `ref: ${{ github.sha }}` 并设 `timeout-minutes`。`makefile_gates_test.go` 另行断言 `make check` 依赖架构契约与 helper 自测（bootstrap-watch/check-job/dev-watch/dev-task-scripts/trials/deploy-backup 与 Node 版本预检）、`fmt-check` 用 `git ls-files` 覆盖全仓 Go、`test-race` 包含 `internal/app`/`internal/hub`/`internal/infra/sqlite`。移除这些门禁会让 `go test ./test/architecture -count=1`（`make check` / `make test-contract` 均会执行）失败。
+
+### 仍需 GitHub 管理员在远端人工配置（仓库文件无法强制）
+
+以下设置**尚未在本任务中验证已配置**，未配置时 workflow 会退化（例如没有 required checks 时 PR 仍可合并；没有 `production` environment 审批时 deploy 自动执行）。**当前仓库是 private GitHub 仓库，Boss 已确认（2026-12-28）本轮不做 `production` required reviewers、分支保护与 required checks 的远端配置**（private 仓库当前无法完成这些设置）；因此发布前必须以本地固定 SHA 的 `make verify` 日志、实测记录与 Boss 授权记录为准，不能依赖 GitHub 远端审批/保护：
+
+1. **Environment 审批**：仓库 Settings → Environments 新建 `production`，添加 Required reviewers（及需要时的 deployment branches/tags 限制：仅允许 `v*` tag 与受保护分支）。`release.yml` 的 `deploy` 只声明了 `environment: production`，required reviewers 只能在远端配置；若 environment 不存在，GitHub 会按无审批环境处理。
+2. **分支保护 / Required checks**：Settings → Branches 保护 `main` 与 `restart`；将 `ci` workflow 的 PR job（状态检查名，默认 job id `pr-gate`）设为 required status check，并配置必须经 PR/评审。`main-verify` 可作为主干/集成分支 push 后的必需检查。注意 required check 只有在 workflow 至少成功运行一次后才能在列表中被选中。
+3. **Secrets**：确认 `DEPLOY_SSH_KEY`、`DEPLOY_KNOWN_HOSTS` 存在于仓库（或更严格地只挂在 `production` environment）且仅 deploy job 可读。
+4. **首次运行核对**：workflow 文件尚未在 GitHub Actions 上实际运行验证（本任务只做本地静态/YAML 校验，未 push tag、未 dispatch、未触发部署）。首次真实运行需核对 runner 上 `sudo apt-get install sqlite3`、`npx playwright install --with-deps chromium`、`E2E_SHARDS=2` 下 e2e 耗时（90 分钟超时是否足够）以及 `production` 审批停留点。
+5. **隔离演练（待做）**：按「按改动范围追加检查」的 CI/发布要求，在非生产环境或关闭部署副作用的情况下演练「verify/ancestry 失败阻断 deploy」与「修好后放行」；当前仅由本地静态测试与 YAML 解析覆盖，尚无远端演练记录。
+
+发布候选/合并仍按 [ship-change](../../.agents/skills/ship-change/SKILL.md) 和 [release.md](release.md) 由作者/复核人/集成人在准确 SHA 本地执行并记录命令、通过与耗时；发布候选跑 `make verify`（2026-12-27 起 `test-distributed` F1–F11 已按现行契约同步并 ALL PASS；集成态 `398222d2` 完整 `make verify` 已 VERIFY OK（9:07））。
 
 ## 已解决红项与已知 flake（不弱化测试）
 
-- **`make test-distributed` F4 契约同步（LEAD-20261220-10，2026-12-20；T2a 离线创建同步 2026-12-25，待分布式环境复跑）**：`70e5b22` 起创建 agent 时会校验节点是否声明运行时，无 fake runtime 的 node4 上 `POST /agents` 直接 503 `RUNTIME_UNAVAILABLE`（`internal/app/placement_test.go` 钉住该行为）；T2a 起离线 node3 上 `POST /agents` 也创建即 503 `NODE_OFFLINE`（无 agent 残留、node3 保持 offline）。`test/distributed/run.mjs` F4 已改为断言两处创建即 503、无 agent 残留、node3 保持 offline / node4 保持 online；T2a 断言已同步（`node --check` 通过），尚未重跑 `make test-distributed`，待分布式环境执行验证。
+- **`internal/app` 并发裁决在 race 下的窗口（ENG-12 扩展 race 覆盖后，2026-12-28）**：`TestT5BossRequestDecisionAndConcurrency/concurrent_boss_and_cos_decision_only_one_wins` 在 `-race` 下偶发 loser CoS 返回 `NOT_CAUGHT_UP`（Boss 在 CoS 决策规划之后、posting gate 之前提交了裁决消息），而测试要求 loser 得到带 actual 的 `CONFLICT`。已在 `toolRoomSay` 的 blocker 分支重新检查已规划决策是否已被并发裁决（`recheckSayBatchDecisionConflicts`），匹配后返回 `CONFLICT`；`go test -race ./internal/app -run TestT5BossRequestDecisionAndConcurrency -count=5` 连续 3 次通过，未改测试断言。
+- **`TestDeferredRestartQueuedWhileRunningRunsOnceOnTurnFinished` 在 race 下的等待窗口（2026-12-28）**：原 `waitUntil` 条件只看 `spawnCount == before+1`，而 `agent.restart` audit 在 `restartAgentLocked` 返回前才写入，`-race` 下测试随即查询 audit 偶发 `no rows`（后台 goroutine 的 audit 被测试清理取消）。等待条件补上 `agent.restart` audit 行后 `-race -count=5` 连续 3 次通过；断言未变。
+- **高负载下 `internal/app` / `internal/node` 偶发时序失败（2026-12-28 实测，未改断言）**：本机 load average 20–60 期间，`make check` 首跑/重跑分别观察到 `TestT3bSystemNotices`、`TestT3bNotifiedSeqAntiLoop`、`TestKickoffOnboardingFailureDoesNotBlockSettingsOrRepeat/transport_failure_auto-drain_retries_same_row_once`、`TestTaskAssignRejectsNonRunnableTargetsAndMarksRunnableInProgress/runnable-running` 与 `TestRoomMembersStatusesArchivedDanglingAndOrder`；`make test-race` 重跑观察到 `TestT7RoomSayReplyToAndRoomReadAliases`、`TestRunWSDoesNotBlockReadLoopOnSlowSpawn` 与上述 `TestKickoff...`。所有用例孤立复跑（含 `-race`）均通过，未发现 `DATA RACE` 报告；同 SHA 完整重跑记录见任务结果。
+- **fake runtime save 竞态导致 F5 偶发 `unknown reference`（2026-12-28 修复）**：`9d32bc36` 上 `make verify` 的 e2e 首跑中 `p1-f5-rejections.spec.mjs` 失败，页面报 `FAKE_SCRIPT_FAILED: CoS 第 4 段第 3 步 room_say：unknown reference $验收请求1.messages.0.id`（单跑通过）。根因：`internal/runtime/fakescript.go` 的 `save:` 在 `caller.call` 之后才落盘，被 `room_say` 唤醒的另一 agent 可能提前解析 `$变量`；已在 `fix/fakescript-save-race`（`c7d79c1f`，合并 `78dfd407`）用 `stepMu` 让 save 步骤与参数解析串行，并补 `TestFakeScriptSaveCompletesBeforeWokenAgentResolves`（`-race` 通过）；F5 单测 `--repeat-each=5` 5/5 通过，F6–F9 组合通过。
+- **`TestRunWSSnapshotFramesAndHello` 偶发超时（2026-12-28 `78dfd407` 首跑）**：`make test-race` 报 `lifecycle_test.go:668: timed out waiting for ack cmd_snap_start (saw 0 frames)`（10.40s）；孤立 `go test -race ./internal/node -run '^TestRunWSSnapshotFramesAndHello$' -count=1` 0.67s 通过，同 SHA 完整 `make verify` 复跑通过；未改断言。
+- **`make test-distributed` 契约同步（F4：LEAD-20261220-10，2026-12-20；F1–F11 全量同步 2026-12-27）**：`70e5b22` 起创建 agent 时会校验节点是否声明运行时，无 fake runtime 的 node4 上 `POST /agents` 直接 503 `RUNTIME_UNAVAILABLE`（`internal/app/placement_test.go` 钉住该行为）；T2a 起离线 node3 上 `POST /agents` 也创建即 503 `NODE_OFFLINE`（无 agent 残留、node3 保持 offline）。F4 断言两处创建即 503、无 agent 残留、node3 保持 offline / node4 保持 online。2026-12-27 进一步按现行 API/权限契约同步其余漂移：Boss 消息 `content` 数组（`{kind:'text', content:[text]}`）；消息正文改为从 `content` 数组读取；Boss 可读 office 房间（3-T6，`GET /rooms/{id}/messages` 200 且可见 niuma 回复）；MCP `room_say` 改为 `{roomId, messages:[{kind:'text', content:[text]}]}`；`room_read` 默认返回未读并推进已读位置（F3 追平与观察方式同步）；F11 `project_create`/`issue_create` 改由 `POST /api/v1/cos` 建的 singleton CoS 调用（仅 CoS 可用）、白板改为项目级 `board_edit` + `GET /projects/{id}/board`；F8 改为等待 pre-crash pending 行全部 applied 再断言恰好一次。2026-12-27 修复节点 `hub.tool.output.write` 被 per-agent 串行队列阻塞的问题（`i20`，`7a9f82b3`，合并 `398222d2`：tool output 落盘不再排在 `deliver` 后，独立异步并串行化写盘/prune；回归 `TestExecutorToolOutputNotBlockedByAgentQueue`），8-T3 指令刷新块导致 >1KB `room_say` 回写时不再等满 10s `NODE_ACK_TIMEOUT`，F8 回到 6.5s。最终实测：`node test/distributed/run.mjs --build --strict` → **F1–F11 ALL PASS（11/11，harness 62.5s，exit 0）**，`leftover processes: none`；集成态 `make verify` 全绿 9:07。
 - **R1 runtime conformance 偶发时序失败**：2026-12-20 多次 `go test ./internal/runtime -run TestRuntimeConformance -count=3` 观察到三种失败签名——`TestRuntimeConformance/dsh/cancel_then_send: state after cancel+send = "running", <nil>; want idle`（author 4 次中 1 次；随后 3 次通过）、`TestRuntimeConformance/dsh/two_consecutive_turns: state after two turns = "running"; want idle`（reviewer-g3 首跑 6413c1c 即中，复跑通过）与 `TestRuntimeConformance/dsh/timeout_and_recovery: state after timeout recovery="running"; want idle`（reviewer-su 首跑 PR #33 即中，孤立复跑与第二次 `make check` 通过），均伴随打印 `CONFORMANCE STAGE ... result=PASS`，与 R1 已登记的 stage PASS 日志门控/定时窗口 follow-up 一致。**状态类签名已定位并修复（`01d298f`）**：`sendDSH`/`sendDriver` 在 deliver ack 后调用 `setState(Running)`，快回合的 `turn.finished`→`idle` 可能先到达并被其覆盖；`01d298f` 移除 ack 后回写（状态由 turn 事件维护），回归测试 `TestSendKeepsIdleStateAfterFastTurn`（`internal/runtime/send_state_test.go`）。若再遇其他 R1 签名，重跑请记录同 SHA 结果，不要修改断言。
 - **R1 `dsh/followup` 偶发时序失败（已定位并修复，`01d298f`）**：2026-12-20 在 main `11fe341` 首次 `make check` 观察到 `TestRuntimeConformance/dsh/followup: state after followup = "running"; want idle`（来源：[001-cp1.md](../history.md)「CP1 逐条判定」第 7 项）；同 SHA 重跑约 40s 后 `PR gate OK`。与上一条状态类签名同根因，已随 `01d298f` 修复（回归 `TestSendKeepsIdleStateAfterFastTurn`）；保留同 SHA 重跑记录约定，不要修改断言。
 - **`internal/app` task delivery 偶发时序失败**：2026-12-20 本轮提交前首次 `make check` 观察到 `TestTaskAssignRejectsNonRunnableTargetsAndMarksRunnableInProgress/runnable-running`（`ownerAgentStatus=idle`，期望 `running`）；孤立复跑与同 SHA 完整重跑均通过，未修改断言；待单独 follow-up 定位。

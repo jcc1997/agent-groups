@@ -5,13 +5,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, IssueDetail } from '../../src/api/types'
 import type { ExecutionNode } from '../../src/api/nodes'
 import CoSChat from '../../src/components/CoSChat.vue'
+import { createTokenElement } from '../../src/lib/composerTokens'
 import { resetDraftCacheForTests, readRoomDraft } from '../../src/lib/drafts'
-import { COS_CHAT_WINDOW_STORAGE_KEY } from '../../src/lib/cosChatWindow'
+import { clearPageSettled, reportPageSettled } from '../../src/lib/pageSettled'
+import appRouter from '../../src/router'
+import { useAgentsStore } from '../../src/stores/agents'
 import { useChatQuoteStore } from '../../src/stores/chatQuotes'
 import { useCoSStore } from '../../src/stores/cos'
 import { useCosChatStore } from '../../src/stores/cosChat'
-import { useCosChatLayoutStore } from '../../src/stores/cosChatLayout'
 import { useNodesStore } from '../../src/stores/nodes'
+import { usePageRouterStore } from '../../src/stores/pageRouter'
 import { useProjectsStore } from '../../src/stores/projects'
 import { useRoomsStore } from '../../src/stores/rooms'
 import { useViewContextStore } from '../../src/stores/viewContext'
@@ -78,7 +81,14 @@ interface HubMessage {
   [key: string]: unknown
 }
 
-function createChatHub(options: { messages?: HubMessage[]; agent?: Partial<Agent> } = {}) {
+function createChatHub(
+  options: {
+    messages?: HubMessage[]
+    agent?: Partial<Agent>
+    agents?: Agent[]
+    holdMessages?: boolean
+  } = {},
+) {
   const initial = options.messages ?? []
   const state = {
     agent: testAgent(options.agent),
@@ -89,6 +99,12 @@ function createChatHub(options: { messages?: HubMessage[]; agent?: Partial<Agent
     restartCalls: 0,
     messageGetCount: 0,
   }
+  let releaseMessages: (() => void) | null = null
+  const messagesGate = options.holdMessages
+    ? new Promise<void>((resolve) => {
+        releaseMessages = resolve
+      })
+    : null
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost')
     const method = (init?.method ?? 'GET').toUpperCase()
@@ -105,13 +121,14 @@ function createChatHub(options: { messages?: HubMessage[]; agent?: Partial<Agent
         unreadCount: 0,
       })
     }
-    if (url.pathname === '/api/v1/agents' && method === 'GET') return ok({ agents: [] })
+    if (url.pathname === '/api/v1/agents' && method === 'GET') return ok({ agents: options.agents ?? [] })
     if (url.pathname === '/api/v1/rooms' && method === 'GET') return ok({ rooms: [] })
     if (url.pathname === '/api/v1/rooms/room-boss' && method === 'GET') {
       return ok({ id: 'room-boss', kind: 'boss', status: 'open', latestSeq: state.nextSeq, members: [] })
     }
     if (url.pathname === '/api/v1/rooms/room-boss/messages' && method === 'GET') {
       state.messageGetCount += 1
+      if (messagesGate) await messagesGate
       const after = Number(url.searchParams.get('afterSeq') ?? '0')
       const messages = after
         ? state.messages.filter((message) => Number(message.seq) > after)
@@ -161,7 +178,13 @@ function createChatHub(options: { messages?: HubMessage[]; agent?: Partial<Agent
     return ok({})
   })
   vi.stubGlobal('fetch', fetchMock)
-  return { state, fetchMock }
+  return {
+    state,
+    fetchMock,
+    releaseMessages: () => {
+      releaseMessages?.()
+    },
+  }
 }
 
 const Empty = { template: '<div />' }
@@ -186,12 +209,20 @@ async function mountChat(options: {
   path?: string
   messages?: HubMessage[]
   agent?: Partial<Agent>
+  agents?: Agent[]
   nodes?: ExecutionNode[]
   props?: Record<string, unknown>
   withRouter?: boolean
   seedIssue?: boolean
+  attachTo?: HTMLElement
+  holdMessages?: boolean
 } = {}) {
-  const hub = createChatHub({ messages: options.messages, agent: options.agent })
+  const hub = createChatHub({
+    messages: options.messages,
+    agent: options.agent,
+    agents: options.agents,
+    holdMessages: options.holdMessages,
+  })
   const nodes = useNodesStore()
   nodes.nodes = options.nodes ?? [testNode()]
   nodes.loaded = true
@@ -217,6 +248,7 @@ async function mountChat(options: {
   }
   const wrapper = mount(CoSChat, {
     props: options.props ?? {},
+    attachTo: options.attachTo,
     global: router ? { plugins: [router] } : undefined,
   })
   await flushPromises()
@@ -243,11 +275,123 @@ beforeEach(() => {
 })
 
 describe('CoSChat floating window structure and routing', () => {
-  it('starts expanded, toggles with ⌘J, ignores typing targets, and collapses/reopens without losing draft or scroll', async () => {
+  it('starts hidden on entry, including the first entry of a session, and stays hidden on remount (076/174)', async () => {
+    const { wrapper } = await mountChat()
+    const chat = useCosChatStore()
+    const root = () => wrapper.get('[data-testid="cos-chat"]')
+    // Feedback 174: entering the page never auto-opens CoS Chat.
+    expect(chat.state).toBe('hidden')
+    expect(chat.open).toBe(false)
+    expect(chat.visible).toBe(false)
+    expect('autoOpenOnFirstEntry' in chat).toBe(false)
+    expect(root().attributes('data-cos-chat-state')).toBe('hidden')
+    expect(root().classes()).not.toContain('is-open')
+    expect((root().element as HTMLElement).style.display).toBe('none')
+    expect(sessionStorage.getItem('ag.cosChat.firstEntry.v1')).toBeNull()
+    wrapper.unmount()
+
+    // Refresh / remount also stays hidden; manual open still works.
+    chat.setState('hidden')
+    const second = await mountChat({ withRouter: false })
+    const chatAfterRefresh = useCosChatStore()
+    expect(chatAfterRefresh.state).toBe('hidden')
+    expect(chatAfterRefresh.visible).toBe(false)
+    const refreshed = second.wrapper.get('[data-testid="cos-chat"]')
+    expect(refreshed.attributes('data-cos-chat-state')).toBe('hidden')
+    expect((refreshed.element as HTMLElement).style.display).toBe('none')
+    expect(second.wrapper.find('[data-testid="cos-chat-close"]').exists()).toBe(false)
+    expect(second.wrapper.find('[data-testid="cos-chat-context-chip"]').exists()).toBe(false)
+
+    chatAfterRefresh.expand()
+    await nextTick()
+    expect(chatAfterRefresh.state).toBe('open')
+    expect(refreshed.attributes('data-cos-chat-state')).toBe('open')
+  })
+
+  it('stays hidden on first entry even after the boss room data is ready and opens prepared on explicit expand (133/174)', async () => {
+    const { wrapper, hub } = await mountChat({
+      holdMessages: true,
+      messages: [
+        {
+          id: 'm1',
+          seq: 1,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['准备好了再展开'],
+          ts: '2026-12-26T01:00:00Z',
+        },
+      ],
+    })
+    const chat = useCosChatStore()
+    // No auto-open on first entry: data finishing does not pop the dialog open.
+    expect(chat.state).toBe('hidden')
+    expect(chat.open).toBe(false)
+    expect(wrapper.text()).not.toContain('准备好了再展开')
+
+    hub.releaseMessages()
+    await flushPromises()
+    await nextTick()
+    expect(chat.state).toBe('hidden')
+    expect(chat.open).toBe(false)
+    expect(chat.visible).toBe(false)
+    expect(wrapper.get('[data-testid="cos-chat"]').attributes('data-cos-chat-state')).toBe('hidden')
+
+    // An explicit expand still opens with the prepared messages on the first frame.
+    chat.expand()
+    await nextTick()
+    expect(chat.state).toBe('open')
+    expect(chat.open).toBe(true)
+    expect(wrapper.get('[data-testid="cos-chat"]').attributes('data-cos-chat-state')).toBe('open')
+    expect(wrapper.findAll('[data-testid="message-item"]').length).toBeGreaterThan(0)
+    expect(wrapper.text()).toContain('准备好了再展开')
+  })
+
+  it('defers an explicit expand until the data is ready, then opens and focuses once (133)', async () => {
+    const { wrapper, hub } = await mountChat({
+      holdMessages: true,
+      messages: [
+        {
+          id: 'm1',
+          seq: 1,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['延迟展开的消息'],
+          ts: '2026-12-26T01:00:00Z',
+        },
+      ],
+    })
+    const chat = useCosChatStore()
+    expect(chat.state).toBe('hidden')
+
+    // Toggle / ⌘K before the data arrives never switches to a blank open frame.
+    chat.toggle()
+    await nextTick()
+    expect(chat.state).toBe('hidden')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }))
+    await nextTick()
+    expect(chat.state).toBe('hidden')
+    expect(chat.focusNonce).toBe(0)
+
+    hub.releaseMessages()
+    await flushPromises()
+    await nextTick()
+    await nextTick()
+    expect(chat.state).toBe('open')
+    expect(chat.focusNonce).toBe(1)
+    expect(wrapper.text()).toContain('延迟展开的消息')
+    expect(wrapper.findAll('[data-testid="message-item"]').length).toBeGreaterThan(0)
+  })
+
+  it('toggles hidden with ⌘J, never steals keys from typing targets, and keeps draft/scroll', async () => {
     const { wrapper, hub } = await mountChat()
     const chat = useCosChatStore()
+    const root = () => wrapper.get('[data-testid="cos-chat"]')
+    expect(chat.open).toBe(false)
+    chat.setOpen(true)
+    await nextTick()
     expect(chat.open).toBe(true)
-    expect((wrapper.get('[data-testid="cos-chat"]').element as HTMLElement).style.display).toBe('')
 
     // Typing targets are never hijacked by ⌘J.
     const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
@@ -258,9 +402,11 @@ describe('CoSChat floating window structure and routing', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', metaKey: true }))
     await nextTick()
     expect(chat.open).toBe(false)
-    expect((wrapper.get('[data-testid="cos-chat"]').element as HTMLElement).style.display).toBe('none')
+    expect(chat.state).toBe('hidden')
+    expect(root().attributes('data-cos-chat-state')).toBe('hidden')
+    expect((root().element as HTMLElement).style.display).toBe('none')
 
-    // Draft stays while collapsed.
+    // Draft stays while hidden.
     chat.setOpen(true)
     await nextTick()
     setEditor(wrapper, '<p>还没发的草稿</p>', '还没发的草稿')
@@ -268,16 +414,174 @@ describe('CoSChat floating window structure and routing', () => {
     await nextTick()
     expect(readRoomDraft('room-boss').html).toBe('<p>还没发的草稿</p>')
 
-    await wrapper.get('[data-testid="cos-chat-collapse"]').trigger('click')
+    chat.hide()
     await nextTick()
     expect(chat.open).toBe(false)
     chat.setOpen(true)
     await flushPromises()
     expect((wrapper.get('[data-testid="chat-composer"]').element as HTMLElement).innerHTML).toBe('<p>还没发的草稿</p>')
-    expect((wrapper.get('[data-testid="cos-chat"]').element as HTMLElement).style.display).toBe('')
+    expect((root().element as HTMLElement).style.display).toBe('')
     expect(useRoomsStore().messagesOf('room-boss').length).toBeGreaterThanOrEqual(0)
     // One boss-room open should fetch messages once (mount + cos-id watcher coalesced).
     expect(hub.state.messageGetCount).toBeLessThanOrEqual(1)
+  })
+
+  it('hides an empty composer on outside click, collapses only with a draft, and has no close button (137)', async () => {
+    const { wrapper } = await mountChat()
+    const chat = useCosChatStore()
+    const root = () => wrapper.get('[data-testid="cos-chat"]')
+    chat.setOpen(true)
+    await nextTick()
+    expect(chat.open).toBe(true)
+    // The old in-header collapse (074) and collapsed close button (137) are gone.
+    expect(wrapper.find('[data-testid="cos-chat-collapse"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cos-chat-close"]').exists()).toBe(false)
+    expect(wrapper.find('.cos-chat-head, .cos-chat-title').exists()).toBe(false)
+
+    // Clicking inside the window does not collapse it.
+    await wrapper.get('.cos-chat-composer').trigger('pointerdown')
+    await nextTick()
+    expect(chat.open).toBe(true)
+
+    // Empty composer: clicking outside hides the whole window, not a bar.
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(chat.state).toBe('hidden')
+    expect(chat.collapsed).toBe(false)
+    expect(chat.visible).toBe(false)
+    expect(root().attributes('data-cos-chat-state')).toBe('hidden')
+    expect((root().element as HTMLElement).style.display).toBe('none')
+    expect(wrapper.find('[data-testid="cos-chat-close"]').exists()).toBe(false)
+
+    // With a draft: the outside click keeps the compact bottom input bar.
+    chat.setOpen(true)
+    await nextTick()
+    setEditor(wrapper, '<p>还没发的草稿</p>', '还没发的草稿')
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    await nextTick()
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(chat.state).toBe('collapsed')
+    expect(chat.collapsed).toBe(true)
+    expect(chat.visible).toBe(true)
+    expect(root().classes()).toContain('is-collapsed')
+    expect(root().attributes('data-cos-chat-state')).toBe('collapsed')
+    expect(wrapper.get('.cos-chat-body').attributes('aria-hidden')).toBe('true')
+    expect(wrapper.find('[data-testid="chat-composer"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="cos-chat-close"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cos-chat-context-chip"]').exists()).toBe(false)
+
+    // Focus or click on the compact input bar expands back to the full dialog.
+    await wrapper.get('[data-testid="chat-composer"]').trigger('focusin')
+    await nextTick()
+    expect(chat.open).toBe(true)
+    expect(chat.focusNonce).toBeGreaterThan(0)
+
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(chat.collapsed).toBe(true)
+    await wrapper.get('.cos-chat-composer').trigger('pointerdown')
+    await nextTick()
+    expect(chat.open).toBe(true)
+
+    // Clearing the draft returns to the empty behaviour: outside click hides.
+    setEditor(wrapper, '', '')
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    await nextTick()
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(chat.state).toBe('hidden')
+    expect(chat.visible).toBe(false)
+    expect(wrapper.find('[data-testid="cos-chat-close"]').exists()).toBe(false)
+  })
+
+  it('keeps the collapsed bar for image drafts (137)', async () => {
+    const { wrapper } = await mountChat()
+    const chat = useCosChatStore()
+    chat.setOpen(true)
+    await nextTick()
+    await wrapper.get('[data-testid="chat-composer"]').trigger('paste', {
+      clipboardData: {
+        files: [new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' })],
+        getData: () => '',
+      },
+    })
+    await nextTick()
+    expect(wrapper.findAll('[data-testid="composer-attachment"]')).toHaveLength(1)
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(chat.state).toBe('collapsed')
+  })
+
+  it('keeps the collapsed bar for a quoted-reference draft (137)', async () => {
+    const { wrapper } = await mountChat()
+    const chat = useCosChatStore()
+    chat.setOpen(true)
+    await nextTick()
+    const quotes = useChatQuoteStore()
+    quotes.queueQuote({
+      projectId: 'p1',
+      path: 'prd.board.jsonl',
+      nodeId: 'n1',
+      text: '引用原文',
+      url: '/projects/p1/docs/prd.board.jsonl#n1',
+    })
+    await nextTick()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="composer-reference"]').exists()).toBe(true)
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(chat.state).toBe('collapsed')
+  })
+
+  it('opens and focuses the composer with ⌘K / Ctrl+K even while typing, never stealing other typing keys (109)', async () => {
+    const { wrapper } = await mountChat({ attachTo: document.body })
+    const chat = useCosChatStore()
+    chat.hide()
+    await nextTick()
+    expect(chat.open).toBe(false)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }))
+    await nextTick()
+    await nextTick()
+    expect(chat.open).toBe(true)
+    expect(chat.focusNonce).toBe(1)
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="chat-composer"]').element)
+
+    // ⌘K from a focused typing target (thread reply input) still opens CoS Chat
+    // and moves focus into its composer.
+    chat.collapse()
+    await nextTick()
+    expect(chat.collapsed).toBe(true)
+    const threadInput = document.createElement('div')
+    threadInput.setAttribute('data-testid', 'thread-panel')
+    const replyEditor = document.createElement('div')
+    replyEditor.setAttribute('contenteditable', 'true')
+    replyEditor.setAttribute('data-testid', 'thread-composer')
+    threadInput.appendChild(replyEditor)
+    document.body.appendChild(threadInput)
+    replyEditor.focus()
+    replyEditor.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }),
+    )
+    await nextTick()
+    await nextTick()
+    expect(chat.open).toBe(true)
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="chat-composer"]').element)
+    threadInput.remove()
+
+    // ⌘J while typing must still leave the typing target alone.
+    chat.collapse()
+    await nextTick()
+    const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', metaKey: true, bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(chat.collapsed).toBe(true)
+
+    // Ctrl+K works the same way (non-Mac) and always expands, never closes.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true }))
+    await nextTick()
+    expect(chat.open).toBe(true)
   })
 
   it('does not remount or reload the boss room on route changes and has no member list / thread / close button', async () => {
@@ -291,52 +595,52 @@ describe('CoSChat floating window structure and routing', () => {
     expect(wrapper.find('[data-testid="cos-chat-close"]').exists()).toBe(false)
   })
 
-  it('persists drag/resize geometry and clamps on window resize', async () => {
+  it('centers without inline geometry and has no drag/resize handles, title bar or header viewing label', async () => {
     const { wrapper } = await mountChat()
     const chat = wrapper.get('[data-testid="cos-chat"]')
-    const style = (chat.element as HTMLElement).style
-    expect(style.width).toBe('380px')
-    expect(parseInt(style.left, 10) + 380).toBeLessThanOrEqual(window.innerWidth)
+    const element = chat.element as HTMLElement
+    // Geometry is stylesheet-driven (fixed, centered): no inline position/size.
+    expect(element.style.left).toBe('')
+    expect(element.style.top).toBe('')
+    expect(element.style.width).toBe('')
+    expect(element.style.height).toBe('')
+    expect(wrapper.find('[data-testid="cos-chat-drag-handle"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cos-chat-resize"]').exists()).toBe(false)
+    expect(wrapper.find('.cos-chat-head').exists()).toBe(false)
+    expect(wrapper.find('.cos-chat-title').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cos-chat-viewing"]').exists()).toBe(false)
 
-    const header = wrapper.get('[data-testid="cos-chat-drag-handle"]')
-    await header.trigger('pointerdown', { button: 0, clientX: 500, clientY: 100 })
+    // Pointer gestures neither move nor persist a window position.
+    await chat.trigger('pointerdown', { button: 0, clientX: 500, clientY: 100 })
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 400, clientY: 140 }))
     window.dispatchEvent(new MouseEvent('pointerup'))
     await nextTick()
-    expect(parseInt((chat.element as HTMLElement).style.left, 10)).toBeLessThan(parseInt(style.left, 10) + 1)
-    expect(localStorage.getItem(COS_CHAT_WINDOW_STORAGE_KEY)).toContain('"y":104')
-
-    const handle = wrapper.get('[data-testid="cos-chat-resize"]')
-    await handle.trigger('pointerdown', { button: 0, clientX: 900, clientY: 700 })
-    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 940, clientY: 730 }))
-    window.dispatchEvent(new MouseEvent('pointerup'))
-    await nextTick()
-    expect((chat.element as HTMLElement).style.width).toBe('420px')
-    const saved = JSON.parse(localStorage.getItem(COS_CHAT_WINDOW_STORAGE_KEY) ?? '{}') as {
-      x: number
-      y: number
-      width: number
-      height: number
-    }
-    expect(saved.width).toBe(420)
-
-    // Shrink the viewport: the window is clamped back inside the screen.
-    window.innerWidth = 700
-    window.innerHeight = 560
-    window.dispatchEvent(new Event('resize'))
-    await nextTick()
-    const compact = JSON.parse(localStorage.getItem(COS_CHAT_WINDOW_STORAGE_KEY) ?? '{}') as {
-      x: number
-      width: number
-    }
-    expect(compact.x + compact.width).toBeLessThanOrEqual(700)
-    window.innerWidth = 1024
-    window.innerHeight = 768
+    expect(element.getAttribute('style') ?? '').not.toContain('left')
+    expect(localStorage.getItem('ag.cosChat.window.v1')).toBeNull()
   })
 })
 
 describe('CoSChat page context sending and message navigation', () => {
-  it('sends viewId/viewUrl with the current route, omits them after cancel, and updates on page change', async () => {
+  it('has no 「正在看」 composer page-context UI (134) while keeping its data', async () => {
+    const { wrapper } = await mountChat({ withRouter: true, path: '/projects/p1/playbook' })
+    // 134: the page-context row/chip/label is gone from the composer.
+    expect(wrapper.find('[data-testid="cos-chat-context-chip"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cos-chat-context-label"]').exists()).toBe(false)
+    expect(wrapper.find('.cos-chat-context-row').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('正在看：')
+    expect(wrapper.findAll('.cos-chat-viewing')).toHaveLength(0)
+    // The CoS composer drops the inner input border (092): only the outer
+    // window draws a rounded boundary.
+    expect(wrapper.get('.cos-chat-composer .composer').classes()).toContain('composer--borderless')
+    // 134: only the display is gone; the view context still tracks the page.
+    const context = useViewContextStore()
+    expect(context.pageLabel).toBe('Playbook')
+    expect(context.viewUrl).toBe('/projects/p1/playbook')
+    // The page label is not repeated in the message stream.
+    expect(wrapper.findAll('[data-testid="message-item"]')).toHaveLength(0)
+  })
+
+  it('always sends viewId/viewUrl with the current route (no cancel) and updates on page change', async () => {
     const { wrapper, router, hub } = await mountChat({
       withRouter: true,
       path: '/projects/p1/issues/issue-11?filter=high#task-1',
@@ -344,7 +648,7 @@ describe('CoSChat page context sending and message navigation', () => {
     })
     const context = useViewContextStore()
     expect(context.pageLabel).toBe('#11 断网记账')
-    expect(wrapper.get('[data-testid="cos-chat-context-chip"]').text()).toContain('正在看：#11 断网记账')
+    expect(wrapper.find('[data-testid="cos-chat-context-chip"]').exists()).toBe(false)
     expect(context.viewUrl).toBe('/projects/p1/issues/issue-11?filter=high#task-1')
 
     await typeAndSend(wrapper, '<p>这个先做</p>', '这个先做')
@@ -355,25 +659,28 @@ describe('CoSChat page context sending and message navigation', () => {
       viewUrl: '/projects/p1/issues/issue-11?filter=high#task-1',
     })
 
-    await wrapper.get('[data-testid="cos-chat-context-cancel"]').trigger('click')
-    expect(wrapper.find('[data-testid="cos-chat-context-chip"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="cos-chat-context-cancelled"]').exists()).toBe(true)
-    await typeAndSend(wrapper, '<p>不带上下文</p>', '不带上下文')
+    // 073: no way to drop the context; the next send still carries it.
+    await typeAndSend(wrapper, '<p>还是带上下文</p>', '还是带上下文')
     expect(hub.state.posts).toHaveLength(2)
-    expect(hub.state.posts[1]).not.toHaveProperty('viewId')
-    expect(hub.state.posts[1]).not.toHaveProperty('viewUrl')
+    expect(hub.state.posts[1]).toMatchObject({
+      viewId: context.viewId,
+      viewUrl: '/projects/p1/issues/issue-11?filter=high#task-1',
+    })
 
     await router!.push('/projects/p1/playbook')
     await flushPromises()
-    expect(wrapper.get('[data-testid="cos-chat-context-chip"]').text()).toContain('正在看：Playbook')
+    expect(wrapper.find('[data-testid="cos-chat-context-chip"]').exists()).toBe(false)
+    expect(context.pageLabel).toBe('Playbook')
     expect(context.viewUrl).toBe('/projects/p1/playbook')
     await typeAndSend(wrapper, '<p>看 playbook</p>', '看 playbook')
     expect(hub.state.posts).toHaveLength(3)
     expect(hub.state.posts[2]).toMatchObject({ viewId: context.viewId, viewUrl: '/projects/p1/playbook' })
   })
 
-  it('shows 当时在看 for Boss messages with viewUrl, navigates on click without losing draft, and hides it for old messages', async () => {
+  it('shows 当时在看 only when the site changes, navigates on click without losing draft, and hides it for old messages', async () => {
     const onNavigate = vi.fn()
+    const issueUrl = '/projects/p1/issues/issue-11?filter=high#task-1'
+    const playbookUrl = '/projects/p1/playbook'
     const { wrapper, router } = await mountChat({
       withRouter: true,
       path: '/rooms',
@@ -381,38 +688,117 @@ describe('CoSChat page context sending and message navigation', () => {
       seedIssue: true,
       messages: [
         {
-          id: 'b1',
+          id: 'c0',
           seq: 1,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['旧消息没有 site 记录'],
+          ts: '2026-12-26T01:00:00Z',
+        },
+        {
+          id: 'b1',
+          seq: 2,
           author: 'boss',
           authorKind: 'boss',
           kind: 'text',
           content: ['这个先做'],
           ts: '2026-12-26T01:00:01Z',
-          viewUrl: '/projects/p1/issues/issue-11?filter=high#task-1',
+          viewUrl: issueUrl,
+        },
+        {
+          id: 'b2',
+          seq: 3,
+          author: 'boss',
+          authorKind: 'boss',
+          kind: 'text',
+          content: ['同一页再说一句'],
+          ts: '2026-12-26T01:00:02Z',
+          viewUrl: issueUrl,
         },
         {
           id: 'c1',
-          seq: 2,
+          seq: 4,
           author: 'cos',
           authorKind: 'cos',
           kind: 'text',
           content: ['好，已经改成最高优先级。'],
-          ts: '2026-12-26T01:00:02Z',
+          ts: '2026-12-26T01:00:03Z',
+        },
+        {
+          id: 'b3',
+          seq: 5,
+          author: 'boss',
+          authorKind: 'boss',
+          kind: 'text',
+          content: ['看 playbook'],
+          ts: '2026-12-26T01:00:04Z',
+          viewUrl: playbookUrl,
+        },
+        {
+          id: 'b4',
+          seq: 6,
+          author: 'boss',
+          authorKind: 'boss',
+          kind: 'text',
+          content: ['还在 playbook'],
+          ts: '2026-12-26T01:00:05Z',
+          viewUrl: playbookUrl,
+        },
+        {
+          id: 'b5',
+          seq: 7,
+          author: 'boss',
+          authorKind: 'boss',
+          kind: 'text',
+          content: ['回到 issue 页'],
+          ts: '2026-12-26T01:00:06Z',
+          viewUrl: issueUrl,
         },
       ],
     })
     const contexts = wrapper.findAll('[data-testid="cos-chat-message-context"]')
-    expect(contexts).toHaveLength(1)
+    // First viewUrl shows; same-URL repeats hide; page changes show the new site.
+    expect(contexts.map((item) => item.attributes('data-view-url'))).toEqual([issueUrl, playbookUrl, issueUrl])
     expect(contexts[0]!.text()).toContain('当时在看 #11 断网记账')
+    expect(contexts[1]!.text()).toContain('当时在看 Playbook')
 
     setEditor(wrapper, '<p>保留中的草稿</p>', '保留中的草稿')
     await wrapper.get('[data-testid="chat-composer"]').trigger('input')
     await nextTick()
     await contexts[0]!.trigger('click')
-    expect(onNavigate).toHaveBeenCalledWith('/projects/p1/issues/issue-11?filter=high#task-1')
+    expect(onNavigate).toHaveBeenCalledWith(issueUrl)
     expect((wrapper.get('[data-testid="chat-composer"]').element as HTMLElement).innerHTML).toBe('<p>保留中的草稿</p>')
     // Router fallback also pushes the same internal URL when no onNavigate is passed.
     expect(router!.currentRoute.value.fullPath).toBe('/rooms')
+  })
+
+  it('records the latest site between messages, including CoS-driven page changes, and skips repeated pages', async () => {
+    const { wrapper, router } = await mountChat({
+      withRouter: true,
+      path: '/projects/p1/playbook',
+      seedIssue: true,
+    })
+    const contexts = () => wrapper.findAll('[data-testid="cos-chat-message-context"]')
+    await typeAndSend(wrapper, '<p>同一页第一条</p>', '同一页第一条')
+    expect(contexts().map((item) => item.attributes('data-view-url'))).toEqual(['/projects/p1/playbook'])
+    expect(contexts()[0]!.text()).toContain('当时在看 Playbook')
+
+    await typeAndSend(wrapper, '<p>同一页第二条</p>', '同一页第二条')
+    expect(contexts()).toHaveLength(1)
+
+    // CoS drives the page through page_router (client-side route changes) more
+    // than once between messages: only the last site is recorded on the next send.
+    await router!.push('/projects/p1/issues/issue-11?filter=high#task-1')
+    await flushPromises()
+    await router!.push('/projects/p1/docs/prd.board.jsonl#n1')
+    await flushPromises()
+    await typeAndSend(wrapper, '<p>换页后</p>', '换页后')
+    expect(contexts().map((item) => item.attributes('data-view-url'))).toEqual([
+      '/projects/p1/playbook',
+      '/projects/p1/docs/prd.board.jsonl#n1',
+    ])
+    expect(contexts()[1]!.text()).toContain('当时在看 文档')
   })
 })
 
@@ -531,6 +917,7 @@ describe('CoSChat quotes, busy send, unread and errors', () => {
     expect(wrapper.get('[data-testid="cos-chat-error"]').text()).toContain('模型 model-a 不可用')
     await wrapper.get('[data-testid="cos-chat-change-model"]').trigger('click')
     expect(wrapper.find('[data-testid="cos-chat-model-panel"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="cos-chat-model-panel"] [data-testid="model-search-input"]').attributes('aria-label')).toBe('搜索 CoS 模型')
     await wrapper.get('[data-testid="cos-chat-model-panel"] [data-testid="model-option"][data-model-id="model-b"]').trigger('click')
     await flushPromises()
     expect(hub.state.patchBodies).toContainEqual({ model: 'model-b' })
@@ -539,39 +926,373 @@ describe('CoSChat quotes, busy send, unread and errors', () => {
   })
 })
 
-describe('CoSChat document dock linkage', () => {
-  it('docks on project docs routes while expanded, undocks on collapse or route leave', async () => {
+describe('CoSChat has no document dock specialization (128)', () => {
+  it('stays a centered floating window on docs routes across collapse/expand/hide and route changes', async () => {
     const { wrapper, router } = await mountChat({
       withRouter: true,
       path: '/projects/p1/docs/prd.board.jsonl',
     })
-    const layout = useCosChatLayoutStore()
     const chat = useCosChatStore()
-    layout.setDocumentActive(true)
-    await nextTick()
-    expect(layout.docked).toBe(true)
-    expect(layout.docDocked).toBe(true)
-    expect(layout.docInset).toBe(380)
-
-    await wrapper.get('[data-testid="cos-chat-collapse"]').trigger('click')
-    await nextTick()
-    expect(chat.open).toBe(false)
-    expect(layout.docked).toBe(false)
-    expect(layout.docDocked).toBe(false)
-
     chat.setOpen(true)
     await nextTick()
-    expect(layout.docked).toBe(true)
+    const chatEl = () => wrapper.get('[data-testid="cos-chat"]')
+    const expectCentered = () => {
+      expect(chatEl().classes()).not.toContain('is-docked')
+      expect(chatEl().attributes('data-cos-chat-docked')).toBeUndefined()
+      const style = (chatEl().element as HTMLElement).style
+      expect(style.left).toBe('')
+      expect(style.right).toBe('')
+      expect(style.position).toBe('')
+    }
+    expectCentered()
+    expect(chatEl().attributes('data-cos-chat-state')).toBe('open')
+
+    chat.collapse()
+    await nextTick()
+    expect(chatEl().attributes('data-cos-chat-state')).toBe('collapsed')
+    expectCentered()
+
+    chat.expand()
+    await nextTick()
+    expect(chatEl().attributes('data-cos-chat-state')).toBe('open')
+    expectCentered()
+
+    chat.hide()
+    await nextTick()
+    expect(chatEl().attributes('data-cos-chat-state')).toBe('hidden')
+    expectCentered()
+    chat.setOpen(true)
+    await nextTick()
 
     await router!.push('/projects/p1/issues/issue-11')
     await flushPromises()
-    expect(layout.docked).toBe(false)
-    expect(layout.docInset).toBe(0)
-
+    expectCentered()
     await router!.push('/projects/p1/docs/prd.board.jsonl')
     await flushPromises()
-    expect(layout.docked).toBe(true)
-    wrapper.unmount()
-    expect(layout.docked).toBe(false)
+    expectCentered()
+    expect(chatEl().attributes('data-cos-chat-state')).toBe('open')
+  })
+
+  it('keeps the collapse geometry, instant hide/expand, message gap and removed context/close UI in its styles (092/130/133/134/137/175)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(resolve(process.cwd(), 'src/components/CoSChat.vue'), 'utf8')
+    // The conversation DOM/styles live in the single content component that
+    // CoSChat composes; check both sources as one SoC stylesheet.
+    const conversationSfc = readFileSync(resolve(process.cwd(), 'src/components/BossConversation.vue'), 'utf8')
+    const styles = `${sfc}\n${conversationSfc}`
+    // 092: collapsed bar leaves a gap above the viewport bottom (no half-cut).
+    expect(sfc).toMatch(/\.cos-chat\.is-collapsed\s*\{[^}]*calc\(50dvh - 100% - 24px\)/)
+    // 175: collapse animates only the input bar shrink + drop — width/max-width/
+    // transform run together with no delay, and the body is hidden outright.
+    const collapsedRule = /(?:^|\n)\.cos-chat\.is-collapsed \{([^}]*)\}/.exec(sfc)?.[1] ?? ''
+    const collapsedTransition = /transition:\s*([^;]*);/.exec(collapsedRule)?.[1] ?? ''
+    expect(collapsedTransition).toMatch(/transform\s+\.24s/)
+    expect(collapsedTransition).toMatch(/width\s+\.22s/)
+    expect(collapsedTransition).toMatch(/max-width\s+\.22s/)
+    expect(collapsedTransition).not.toMatch(/\d+(?:\.\d+)?s\s+\.\d+s/)
+    expect(styles).not.toContain('transition-delay')
+    const collapsedBodyRule = /(?:^|\n)\.cos-chat-body\.is-collapsed \{([^}]*)\}/.exec(conversationSfc)?.[1] ?? ''
+    expect(collapsedBodyRule).toMatch(/display:\s*none/)
+    expect(collapsedBodyRule).not.toMatch(/\btransition\s*:/)
+    expect(collapsedBodyRule).not.toContain('max-height')
+    // 133: opening paints the prepared history on the first frame; the base
+    // window has no expand transition (the animation only lives on .is-collapsed).
+    const baseRule = /(?:^|\n)\.cos-chat \{([^}]*)\}/.exec(sfc)?.[1] ?? ''
+    const bodyRule = /(?:^|\n)\.cos-chat-body \{([^}]*)\}/.exec(conversationSfc)?.[1] ?? ''
+    expect(baseRule).not.toMatch(/\btransition\s*:/)
+    expect(bodyRule).toMatch(/opacity:\s*1/)
+    expect(bodyRule).not.toMatch(/\btransition\s*:/)
+    // 130: message gap reduced ~1/3 (18px -> 12px between messages + 6px margin).
+    expect(conversationSfc).toMatch(/\.cos-chat-timeline\s*\{\s*gap:\s*var\(--space-3\)/)
+    expect(conversationSfc).toMatch(/\.cos-chat-timeline :deep\(\.msg\)[^{]*\{[^}]*margin-bottom:\s*var\(--space-1-5\)/)
+    // 092: the CoS composer is borderless (outer window owns the single border).
+    expect(conversationSfc).toMatch(/<Composer[^>]*\bborderless\b/s)
+    // 134: the composer 「正在看」 context UI and 137: the collapsed close button
+    // are removed from template and styles.
+    expect(styles).not.toContain('cos-chat-context')
+    expect(styles).not.toContain('正在看')
+    expect(styles).not.toContain('cos-chat-close')
+  })
+})
+
+describe('Message bubble corner radii (075) and skill tag label (071)', () => {
+  it('sharpens the top-left of other-side bubbles and the top-right of Boss bubbles in shared CSS', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
+    const cosCss = readFileSync(resolve(process.cwd(), 'src/styles/cos.css'), 'utf8')
+    expect(appCss).toMatch(/\.msg\.boss \.msg-text \{[^}]*border-radius:\s*8px 2px 8px 8px;/)
+    expect(cosCss).toMatch(/\.msg\.cos \.msg-text \{[^}]*border-radius:\s*2px 7px 7px 7px;/)
+    expect(cosCss).toMatch(/\.boss-timeline \.msg\.cos \.msg-text \{[^}]*border-radius:\s*2px 8px 8px 8px;/)
+  })
+})
+
+
+describe('CoSChat # person reference and role wording (072)', () => {
+  function seedPeople(): void {
+    useAgentsStore().agents = [
+      testAgent({ id: 'cos-1', name: 'CoS', role: 'cos' }),
+      { id: 'leader-1', name: '小周', role: 'leader', runtime: 'fake', status: 'idle', statusRaw: 'idle' },
+      { id: 'niuma-1', name: '阿牛', role: 'niuma', runtime: 'fake', status: 'idle', statusRaw: 'idle', roleTemplate: '财务' },
+      { id: 'leader-old', name: '旧周', role: 'leader', runtime: 'fake', status: 'stopped', statusRaw: 'archived' },
+    ]
+  }
+
+  it('opens # member candidates (Leader/Niuma, excluding CoS and archived) and no longer opens @', async () => {
+    const { wrapper } = await mountChat()
+    seedPeople()
+    expect(wrapper.text()).not.toContain('助理 / 文书')
+    const composer = wrapper.get('[data-testid="chat-composer"]')
+
+    // @ no longer opens a CoS mention picker.
+    setEditor(wrapper, '@', '@')
+    await composer.trigger('input')
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="composer-candidates"]')).toBeNull()
+
+    // # lists real team members only.
+    setEditor(wrapper, '#', '#')
+    await composer.trigger('input')
+    await flushPromises()
+    const listbox = document.body.querySelector('[data-testid="composer-candidates"]') as HTMLElement | null
+    expect(listbox).toBeTruthy()
+    const options = [...listbox!.querySelectorAll<HTMLElement>('[data-testid="composer-candidate"]')]
+    expect(options.map((el) => el.getAttribute('data-candidate-token'))).toEqual(['niuma-1', 'leader-1'])
+    for (const option of options) {
+      expect(option.getAttribute('data-candidate-type')).toBe('person-ref')
+    }
+    const text = listbox!.textContent ?? ''
+    expect(text).toContain('小周')
+    expect(text).toContain('Leader')
+    expect(text).toContain('阿牛')
+    expect(text).toContain('niuma · 财务')
+    expect(text).not.toContain('CoS')
+    expect(text).not.toContain('旧周')
+  })
+
+  it('sends "#小周 的模型要改为 xxx" as plain text without any mention notification', async () => {
+    const { wrapper, hub } = await mountChat()
+    seedPeople()
+    const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
+    editor.innerHTML = ''
+    editor.appendChild(createTokenElement({ type: 'person-ref', id: 'leader-1', label: '小周' }))
+    editor.appendChild(document.createTextNode('的模型要改为 xxx'))
+    Object.defineProperty(editor, 'innerText', {
+      configurable: true,
+      get: () => editor.textContent ?? '',
+    })
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    await flushPromises()
+    await wrapper.get('[data-testid="chat-send"]').trigger('click')
+    await flushPromises()
+
+    expect(hub.state.posts).toHaveLength(1)
+    expect(hub.state.posts[0]!.content).toEqual(['#小周 的模型要改为 xxx'])
+    expect(hub.state.posts[0]!.mentions).toBeUndefined()
+    expect(JSON.stringify(hub.state.posts[0])).not.toContain('leader-1')
+  })
+})
+
+describe('CoSChat issue references and page-flip records (PRD-04)', () => {
+  function seedProjectIssue(
+    projectId: string,
+    id: string,
+    number: number,
+    title: string,
+    status = 'open',
+  ): void {
+    const projects = useProjectsStore()
+    projects.details = {
+      ...projects.details,
+      [projectId]: {
+        project: { id: projectId, name: '记账本', description: '', status: 'active' },
+        issues: [{ id, projectId, number, title, goal: '', status, acceptanceRound: 0 }],
+      },
+    }
+  }
+
+  it('resolves #11 against the current project route in CoS Chat', async () => {
+    seedProjectIssue('p1', 'issue-11', 11, '断网记账')
+    const { wrapper } = await mountChat({
+      withRouter: true,
+      path: '/projects/p1/issues/issue-11',
+      messages: [
+        {
+          id: 'c1',
+          seq: 1,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['看 #11'],
+          ts: '2026-12-26T01:00:00Z',
+        },
+      ],
+    })
+    await flushPromises()
+    const link = wrapper.get('[data-testid="issue-ref"]')
+    expect(link.text()).toBe('#11')
+    expect(link.attributes('href')).toBe('/projects/p1/issues/issue-11')
+    expect(link.attributes('title')).toBe('断网记账 · 进行中')
+  })
+
+  it('uses a Boss message viewUrl as its project context but keeps CoS messages without context plain', async () => {
+    seedProjectIssue('p1', 'issue-11', 11, '断网记账')
+    const { wrapper } = await mountChat({
+      withRouter: true,
+      path: '/rooms',
+      messages: [
+        {
+          id: 'b1',
+          seq: 1,
+          author: 'boss',
+          authorKind: 'boss',
+          kind: 'text',
+          content: ['这个先做 #11'],
+          ts: '2026-12-26T01:00:00Z',
+          viewUrl: '/projects/p1/issues/issue-11',
+        },
+        {
+          id: 'c1',
+          seq: 2,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['看 #11'],
+          ts: '2026-12-26T01:00:01Z',
+        },
+      ],
+    })
+    await flushPromises()
+    const items = wrapper.findAll('[data-testid="message-item"]')
+    expect(items).toHaveLength(2)
+    expect(items[0]!.find('[data-testid="issue-ref"]').attributes('href')).toBe(
+      '/projects/p1/issues/issue-11',
+    )
+    expect(items[1]!.find('[data-testid="issue-ref"]').exists()).toBe(false)
+    expect(items[1]!.text()).toContain('看 #11')
+  })
+
+  it('shows 打开了 <page> after a page_router push in the chat stream and returns to the previous URL on click', async () => {
+    await appRouter.replace('/rooms')
+    clearPageSettled()
+    const stopSettle = appRouter.afterEach((to) => {
+      if (to.fullPath === '/projects/p1/playbook') reportPageSettled(to.fullPath, 'ok')
+    })
+    const onNavigate = vi.fn()
+    const { wrapper } = await mountChat({
+      withRouter: true,
+      path: '/rooms',
+      props: { onNavigate },
+      messages: [
+        {
+          id: 'c1',
+          seq: 1,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['带你看看 playbook'],
+          ts: '2026-12-26T01:00:00Z',
+        },
+      ],
+    })
+    const pageRouter = usePageRouterStore()
+    expect(
+      pageRouter.enqueueCommand({ commandId: 'flip-1', action: 'push', to: '/projects/p1/playbook' }),
+    ).toBe(true)
+    await pageRouter.waitForIdle()
+    await flushPromises()
+    await nextTick()
+    expect(pageRouter.flips).toHaveLength(1)
+    const flip = wrapper.get('[data-testid="cos-chat-page-flip"]')
+    expect(flip.text()).toContain('打开了 Playbook')
+    expect(flip.attributes('data-before-url')).toBe('/rooms')
+    expect(flip.attributes('data-after-url')).toBe('/projects/p1/playbook')
+    expect(flip.attributes('title')).toContain('/rooms')
+    await flip.trigger('click')
+    expect(onNavigate).toHaveBeenCalledWith('/rooms')
+    stopSettle()
+  })
+
+  it('labels agent page flips with the agent name and anchor section (小周 · 模型)', async () => {
+    await appRouter.replace('/rooms')
+    clearPageSettled()
+    const stopSettle = appRouter.afterEach((to) => {
+      if (to.fullPath === '/agents/xiaozhou#model') reportPageSettled(to.fullPath, 'ok')
+    })
+    const anchor = document.createElement('div')
+    anchor.id = 'model'
+    document.body.appendChild(anchor)
+    const { wrapper } = await mountChat({
+      withRouter: true,
+      path: '/rooms',
+      messages: [],
+      agents: [
+        {
+          id: 'xiaozhou',
+          name: '小周',
+          role: 'leader',
+          runtime: 'fake',
+          status: 'idle',
+          statusRaw: 'idle',
+        },
+      ],
+    })
+    const pageRouter = usePageRouterStore()
+    pageRouter.enqueueCommand({ commandId: 'flip-agent', action: 'push', to: '/agents/xiaozhou#model' })
+    await pageRouter.waitForIdle()
+    await flushPromises()
+    await nextTick()
+    const flip = wrapper.get('[data-testid="cos-chat-page-flip"]')
+    expect(flip.text()).toContain('打开了 小周 · 模型')
+    stopSettle()
+  })
+
+  it('orders a flip between messages by time and ignores current/no-op page_router calls', async () => {
+    await appRouter.replace('/rooms')
+    clearPageSettled()
+    const stopSettle = appRouter.afterEach((to) => {
+      if (to.fullPath === '/projects/p1/playbook') reportPageSettled(to.fullPath, 'ok')
+    })
+    const { wrapper } = await mountChat({
+      withRouter: true,
+      path: '/rooms',
+      messages: [
+        {
+          id: 'm1',
+          seq: 1,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['之前'],
+          ts: '2026-12-26T01:00:00Z',
+        },
+        {
+          id: 'm2',
+          seq: 2,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['之后'],
+          ts: '2099-01-01T00:00:00Z',
+        },
+      ],
+    })
+    const pageRouter = usePageRouterStore()
+    pageRouter.enqueueCommand({ commandId: 'cur', action: 'current', to: '' })
+    pageRouter.enqueueCommand({ commandId: 'flip-1', action: 'push', to: '/projects/p1/playbook' })
+    pageRouter.enqueueCommand({ commandId: 'flip-same', action: 'push', to: '/projects/p1/playbook' })
+    await pageRouter.waitForIdle()
+    await flushPromises()
+    await nextTick()
+    expect(pageRouter.flips).toHaveLength(1)
+    const nodes = wrapper.findAll('[data-testid="message-item"], [data-testid="cos-chat-page-flip"]')
+    const kinds = nodes.map((node) =>
+      node.attributes('data-testid') === 'cos-chat-page-flip'
+        ? 'flip'
+        : node.attributes('data-message-id'),
+    )
+    expect(kinds).toEqual(['m1', 'flip', 'm2'])
+    stopSettle()
   })
 })

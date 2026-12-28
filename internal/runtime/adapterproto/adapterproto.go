@@ -23,13 +23,47 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
+
+	"agent-groups/internal/protocol"
 )
 
 // Protocol is the driver protocol version carried by ready.protocol.
 const Protocol = 1
+
+const (
+	// MaxLineBytes bounds one hub↔driver JSONL frame line. Larger lines fail
+	// with ErrLineTooLong instead of being dropped silently.
+	MaxLineBytes = 8 << 20
+	// MaxNativeLineBytes bounds one raw vendor-CLI stdout line read by an
+	// in-process adapter. Native events may carry a large text field that the
+	// adapter clamps before it becomes a driver frame.
+	MaxNativeLineBytes = 32 << 20
+	// MaxEventTextBytes bounds one event text field emitted by an in-process
+	// adapter so oversized model output cannot produce an oversized frame.
+	MaxEventTextBytes = 1 << 20
+	// MaxEventMessageBytes bounds message-like fields in normalized events
+	// (errors, warnings, turn error details).
+	MaxEventMessageBytes = 4000
+)
+
+// ErrLineTooLong reports a protocol line over the configured scanner limit.
+var ErrLineTooLong = errors.New("protocol line exceeds maximum length")
+
+// LineError converts bufio.ErrTooLong from a bounded line scanner into
+// ErrLineTooLong carrying the byte limit; other errors are returned unchanged.
+func LineError(err error, limit int) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, bufio.ErrTooLong) {
+		return fmt.Errorf("%w: exceeds %d bytes", ErrLineTooLong, limit)
+	}
+	return err
+}
 
 // Driver is one in-process runtime driver (D2 v0.3 §1.1). The manager creates
 // it per agent, runs Run in a goroutine, and exchanges the normalized JSONL
@@ -42,16 +76,40 @@ type Driver interface {
 }
 
 // Skill is one resolved skill (metadata for audit; the composed prompt already
-// contains the skill text, so it is not injected separately).
-type Skill struct {
-	ID      string `json:"id"`
-	Title   string `json:"title,omitempty"`
-	Content string `json:"content,omitempty"`
-}
+// contains the skill text, so it is not injected separately). It is the
+// neutral protocol.Skill shared with runtime and nodewire.
+type Skill = protocol.Skill
 
 // Config is <data>/agents/<id>/adapter-config.json (D2 §4). Adapters may embed
 // it and add runtime-specific optional fields.
+//
+// It embeds the neutral protocol.AgentSpec (shared with runtime.AgentSpec and
+// nodewire.AgentSpec) and adds only the adapter-config-local shape: Cwd, the
+// nested MCP/Limits blocks, RuntimeBin/RuntimeArgs, the in-memory-only Env and
+// WorktreePath. The on-disk JSON shape is preserved verbatim by MarshalJSON
+// (agentId/runtime/model/... plus mcp/limits), excluding prompt fields, Skills
+// and Env so prompts and secrets never reach adapter-config.json.
 type Config struct {
+	protocol.AgentSpec
+
+	Cwd          string   `json:"cwd,omitempty"`
+	MCP          MCP      `json:"mcp,omitempty"`
+	Limits       Limits   `json:"limits,omitempty"`
+	RuntimeBin   string   `json:"runtimeBin,omitempty"`
+	RuntimeArgs  []string `json:"runtimeArgs,omitempty"`
+	WorktreePath string   `json:"worktreePath,omitempty"`
+
+	// Env carries per-agent environment overrides (agent token, provider
+	// credentials) from the manager to the in-process driver (D2 v0.3 §1.2).
+	// It is deliberately never serialized so secrets never reach the on-disk
+	// adapter-config.json (D2 §6: secrets only through the process environment).
+	Env map[string]string `json:"-"`
+}
+
+// configDoc is the on-disk adapter-config.json shape (D2 §4). It is kept
+// separate from Config so the embedded protocol.AgentSpec's wire tags (which
+// include systemPrompt/guidance/skills) never reach the file.
+type configDoc struct {
 	AgentID        string   `json:"agentId"`
 	Runtime        string   `json:"runtime"`
 	Model          string   `json:"model,omitempty"`
@@ -64,30 +122,39 @@ type Config struct {
 	TokenEnv       string   `json:"tokenEnv,omitempty"`
 	RuntimeBin     string   `json:"runtimeBin,omitempty"`
 	RuntimeArgs    []string `json:"runtimeArgs,omitempty"`
+	Role           string   `json:"role,omitempty"`
+	LeaderID       string   `json:"leaderId,omitempty"`
+	RoleTemplate   string   `json:"roleTemplate,omitempty"`
+	ProjectID      string   `json:"projectId,omitempty"`
+	WorktreePath   string   `json:"worktreePath,omitempty"`
+	Branch         string   `json:"branch,omitempty"`
+	MaxNiuma       int      `json:"maxNiuma,omitempty"`
+}
 
-	// Env carries per-agent environment overrides (agent token, provider
-	// credentials) from the manager to the in-process driver (D2 v0.3 §1.2).
-	// It is deliberately json:"-" so secrets never reach the on-disk
-	// adapter-config.json (D2 §6: secrets only through the process environment).
-	Env map[string]string `json:"-"`
-
-	// ----- Stage 4 remediation (B1/B2): identity / workspace metadata -----
-	Role         string `json:"role,omitempty"`
-	LeaderID     string `json:"leaderId,omitempty"`
-	RoleTemplate string `json:"roleTemplate,omitempty"`
-	ProjectID    string `json:"projectId,omitempty"`
-	WorktreePath string `json:"worktreePath,omitempty"`
-	Branch       string `json:"branch,omitempty"`
-	MaxNiuma     int    `json:"maxNiuma,omitempty"`
-
-	// ----- prompt injection (lead ruling Q1/Q3): app-composed final text -----
-	// SystemPrompt is the FINAL composed instruction text (six layers + skill
-	// texts + guidance + envelope/hard rules). Drivers inject it verbatim:
-	// Claude/Pi --append-system-prompt, Codex developerInstructions. Same-shaped
-	// Cwd/WorktreePath is applied by the driver as the vendor CLI working dir.
-	SystemPrompt string  `json:"-"`
-	Guidance     string  `json:"-"`
-	Skills       []Skill `json:"-"`
+// MarshalJSON writes the D2 §4 adapter-config.json shape without Env, Skills,
+// SystemPrompt or Guidance.
+func (c Config) MarshalJSON() ([]byte, error) {
+	return json.Marshal(configDoc{
+		AgentID:        c.AgentID,
+		Runtime:        c.Runtime,
+		Model:          c.Model,
+		Provider:       c.Provider,
+		Cwd:            c.Cwd,
+		SessionID:      c.SessionID,
+		PermissionMode: c.PermissionMode,
+		MCP:            c.MCP,
+		Limits:         c.Limits,
+		TokenEnv:       c.TokenEnv,
+		RuntimeBin:     c.RuntimeBin,
+		RuntimeArgs:    c.RuntimeArgs,
+		Role:           c.Role,
+		LeaderID:       c.LeaderID,
+		RoleTemplate:   c.RoleTemplate,
+		ProjectID:      c.ProjectID,
+		WorktreePath:   c.WorktreePath,
+		Branch:         c.Branch,
+		MaxNiuma:       c.MaxNiuma,
+	})
 }
 
 // MCP describes the shared HTTP MCP endpoint the runtime should mount (D2 §4).
@@ -129,6 +196,13 @@ type Inbound struct {
 	// Adapters compare it against their own active turn in the same serial
 	// handler; a mismatch is a no-op cancel_result(cancelled=false).
 	ExpectedTurnID string `json:"expectedTurnId,omitempty"`
+	// IdempotencyKey is the caller's stable delivery idempotency key (the
+	// manager's SendWithRequestID requestID) for a send frame. RequestID is
+	// only the per-attempt wire correlation id, so adapters that can forward a
+	// stable key to their vendor API (e.g. OpenCode's prompt `id`) use this
+	// field to dedupe retries of the same delivery across attempts/restarts.
+	// Absent/empty on legacy/untracked sends: adapters fall back to RequestID.
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
 }
 
 // Frame is an adapter → hub frame. Fields are a superset of the per-type
@@ -212,15 +286,26 @@ func DecodeEventData(raw json.RawMessage) EventData {
 // malformed lines are reported through OnBadLine (and then skipped), so a stray
 // diagnostic line can never corrupt the channel.
 type LineDecoder struct {
-	scanner   *bufio.Scanner
-	OnBadLine func(line string, err error)
+	scanner      *bufio.Scanner
+	maxLineBytes int
+	OnBadLine    func(line string, err error)
 }
 
-// NewLineDecoder returns a decoder over r. Lines up to 8 MiB are accepted.
+// NewLineDecoder returns a decoder over r. Lines up to MaxLineBytes (8 MiB)
+// are accepted.
 func NewLineDecoder(r io.Reader) *LineDecoder {
+	return NewLineDecoderLimit(r, MaxLineBytes)
+}
+
+// NewLineDecoderLimit returns a decoder over r accepting lines up to limit
+// bytes. Exceeding limit returns an error wrapping ErrLineTooLong.
+func NewLineDecoderLimit(r io.Reader, limit int) *LineDecoder {
+	if limit <= 0 {
+		limit = MaxLineBytes
+	}
 	s := bufio.NewScanner(r)
-	s.Buffer(make([]byte, 64*1024), 8*1024*1024)
-	return &LineDecoder{scanner: s}
+	s.Buffer(make([]byte, 64*1024), limit)
+	return &LineDecoder{scanner: s, maxLineBytes: limit}
 }
 
 // NextRaw returns the raw bytes of the next non-empty line. It returns io.EOF
@@ -236,7 +321,7 @@ func (d *LineDecoder) NextRaw() (json.RawMessage, error) {
 		return out, nil
 	}
 	if err := d.scanner.Err(); err != nil {
-		return nil, err
+		return nil, LineError(err, d.maxLineBytes)
 	}
 	return nil, io.EOF
 }

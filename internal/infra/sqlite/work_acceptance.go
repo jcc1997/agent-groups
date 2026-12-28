@@ -181,6 +181,69 @@ func (c *conn) UpdateIssue(ctx context.Context, r shared.Issue) error {
 	return err
 }
 
+// UpdateIssueCAS applies only the mutable columns that differ between
+// expected and next, guarded by a compare-and-swap against every mutable
+// column of expected. Comparing the old values (rather than only updated_at,
+// which is second-granularity RFC3339) detects two writes in the same second.
+// It returns (false, nil) when the stored row no longer matches expected.
+func (c *conn) UpdateIssueCAS(ctx context.Context, expected, next shared.Issue) (bool, error) {
+	if next.ID != expected.ID {
+		return false, shared.BadArg("issue id mismatch in conditional update")
+	}
+	sets := make([]string, 0, 12)
+	args := make([]any, 0, 32)
+	set := func(column string, changed bool, value any) {
+		if !changed {
+			return
+		}
+		sets = append(sets, column+" = ?")
+		args = append(args, value)
+	}
+	set("title", next.Title != expected.Title, next.Title)
+	set("goal", next.Goal != expected.Goal, next.Goal)
+	set("owner_agent_id", next.OwnerAgentID != expected.OwnerAgentID, next.OwnerAgentID)
+	set("status", next.Status != expected.Status, next.Status)
+	set("acceptance_round", next.AcceptanceRound != expected.AcceptanceRound, next.AcceptanceRound)
+	set("priority", next.Priority != expected.Priority, next.Priority)
+	set("track", next.Track != expected.Track, next.Track)
+	set("waiting_on_issue_id", next.WaitingOnIssueID != expected.WaitingOnIssueID, next.WaitingOnIssueID)
+	set("frame", next.Frame != expected.Frame, next.Frame)
+	set("updated_at", next.UpdatedAt != expected.UpdatedAt, next.UpdatedAt)
+	set("closed_at", next.ClosedAt != expected.ClosedAt, nullable(next.ClosedAt))
+	set("archived_at", next.ArchivedAt != expected.ArchivedAt, nullable(next.ArchivedAt))
+	const casWhere = `id = ? AND title = ? AND goal = ? AND owner_agent_id = ? AND status = ?
+		    AND acceptance_round = ? AND priority = ? AND track = ? AND waiting_on_issue_id = ?
+		    AND frame = ? AND updated_at = ? AND closed_at IS ? AND archived_at IS ?`
+	whereArgs := []any{
+		expected.ID, expected.Title, expected.Goal, expected.OwnerAgentID, expected.Status,
+		expected.AcceptanceRound, expected.Priority, expected.Track, expected.WaitingOnIssueID,
+		expected.Frame, expected.UpdatedAt, nullable(expected.ClosedAt), nullable(expected.ArchivedAt),
+	}
+	if len(sets) == 0 {
+		// No-op CAS: verify the stored row still matches expected.
+		var one int
+		err := c.queryRow(ctx, `SELECT 1 FROM issues WHERE `+casWhere+` LIMIT 1`, whereArgs...).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	args = append(args, whereArgs...)
+	res, err := c.exec(ctx,
+		`UPDATE issues SET `+strings.Join(sets, ", ")+` WHERE `+casWhere, args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
+}
+
 func (c *conn) SetIssueStatus(ctx context.Context, id, status, closedAt, updatedAt string) error {
 	_, err := c.exec(ctx,
 		`UPDATE issues SET status = ?, closed_at = ?, updated_at = ? WHERE id = ?`,

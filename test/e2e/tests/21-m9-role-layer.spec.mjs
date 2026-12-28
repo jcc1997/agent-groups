@@ -62,11 +62,13 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   const templateSelect = page.getByTestId('leader-template-select');
   await expect(templateSelect).toHaveValue('leader-design-veteran', { timeout: 15_000 });
   await expect(page.getByTestId('dialog-prompt-input')).toHaveValue(defaultTpl.body);
-  await expect(page.getByTestId('dialog-skill-write-frame')).toBeChecked({ timeout: 15_000 });
-  await expect(page.getByTestId('dialog-skill-advance-issue')).toBeChecked();
-  await expect(page.getByTestId('dialog-skill-lead-niuma')).toBeChecked();
-  await expect(page.getByTestId('dialog-skill-chat-requirements')).not.toBeChecked();
-  await expect(page.getByTestId('dialog-skill-do-task')).not.toBeChecked();
+  const dialogSkillBox = (id) =>
+    page.getByTestId(`dialog-skill-${id}`).locator('input[type="checkbox"]');
+  await expect(dialogSkillBox('write-frame')).toBeChecked({ timeout: 15_000 });
+  await expect(dialogSkillBox('advance-issue')).toBeChecked();
+  await expect(dialogSkillBox('lead-niuma')).toBeChecked();
+  await expect(dialogSkillBox('chat-requirements')).not.toBeChecked();
+  await expect(dialogSkillBox('do-task')).not.toBeChecked();
   for (const retired of ['managing-up', 'platform-model', 'project-playbook', 'task-execution', 'task-framing', 'team-delivery', 'review-practice']) {
     await expect(page.getByTestId(`dialog-skill-${retired}`)).toHaveCount(0);
   }
@@ -91,7 +93,8 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
     return list.find((agent) => agent.name === leaderName) || null;
   }, { timeout: 20_000, message: 'leader created from CreateLeaderDialog' });
   const leaderId = created.id;
-  await expect(page).toHaveURL(new RegExp(`/leaders/${leaderId}/direct`), { timeout: 20_000 });
+  await expect(page).toHaveURL(new RegExp(`/rooms/[^/]+$`), { timeout: 20_000 });
+  await expect(page.getByTestId('room-name')).toHaveText(leaderName, { timeout: 20_000 });
 
   // Persisted config: edited persona is stored verbatim, provenance points to
   // the selected template, and the 3 prompt-v10 Leader default skills are
@@ -130,9 +133,9 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   expect(preview0.text).toContain(editedPrompt);
 
   // LeaderConfig: fixed layers read-only preview + provenance + editable persona.
-  await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
-  await page.getByTestId('leader-config-open').click();
-  await expect(page).toHaveURL(new RegExp(`/leaders/${leaderId}/config$`), { timeout: 15_000 });
+  await expect(page.locator('.room [data-testid="chat-composer"]')).toBeVisible({ timeout: 20_000 });
+  await page.locator('.room-head [data-testid="room-info"]').click();
+  await expect(page).toHaveURL(new RegExp(`/agents/${leaderId}$`), { timeout: 15_000 });
   await expect(page.getByTestId('leader-config-panel')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('config-prompt-input')).toHaveValue(editedPrompt, { timeout: 15_000 });
   await expect(page.getByTestId('config-template-select')).toHaveValue('leader-eng-pragmatic');
@@ -166,7 +169,10 @@ test('M9 leader persona template: dialog select/prefill/edit → provenance; con
   const saveDialog = page.getByTestId('config-template-save-dialog');
   await expect(saveDialog).toBeVisible({ timeout: 10_000 });
   await page.getByTestId('config-template-name').fill(savedTemplateName);
-  await page.getByTestId('config-template-desc-input').fill('E2E 从 Leader 配置另存');
+  // Feedback 103: the save-as dialog only asks for the template name + body;
+  // the old optional description field (and its prefilled value) is gone.
+  await expect(saveDialog).not.toContainText('说明（可选）');
+  await expect(page.getByTestId('config-template-desc-input')).toHaveCount(0);
   await page.getByTestId('config-template-save-confirm').click();
   await expect(saveDialog).toHaveCount(0, { timeout: 15_000 });
   await expect(page.getByTestId('config-template-saved')).toContainText('已保存为我的模板', { timeout: 15_000 });

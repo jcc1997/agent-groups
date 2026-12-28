@@ -24,6 +24,8 @@ esac
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# shellcheck source=lib/gobuild.sh
+. "$ROOT/scripts/lib/gobuild.sh"
 
 if [ "$#" -gt 0 ]; then
   PLATFORMS=("$@")
@@ -45,9 +47,7 @@ for platform in "${PLATFORMS[@]}"; do
     *) echo "unsupported platform: $platform (want linux-amd64|linux-arm64|darwin-amd64|darwin-arm64)" >&2; exit 2 ;;
   esac
   echo "building node binary: $platform"
-  GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 go build \
-    -ldflags "-s -w -X main.version=$VERSION" \
-    -o "$OUT/agent-groups-$platform" ./cmd/agent-groups
+  ag_go_build "$goos" "$goarch" "$VERSION" "$OUT/agent-groups-$platform"
 done
 
 go run ./internal/nodedist/cmd/node-dist-manifest -dir "$OUT" -version "$VERSION"

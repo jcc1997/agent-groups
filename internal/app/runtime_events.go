@@ -39,6 +39,20 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 	case runtime.EventTurnStarted:
 		a.turnStarted(ev.AgentID)
 	case runtime.EventTurnFinished:
+		// Record this turn's token usage (tokens only, never cost) before
+		// turnFinished writes the turn end record, then accumulate it into the
+		// agent's persisted cumulative row.
+		if len(ev.Usage) > 0 {
+			usage := clampUsageCounters(ev.Usage)
+			a.noteTurnUsage(ev.AgentID, usage)
+			if counts, ok := tokenUsageFromMap(usage); ok {
+				dbCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				if err := a.store.AddAgentTokenUsage(dbCtx, ev.AgentID, counts, nowString()); err != nil {
+					a.log.Warn("record agent token usage failed", "agentId", ev.AgentID, "error", err)
+				}
+				cancel()
+			}
+		}
 		// A finished turn frees runtime queue capacity: after recording the
 		// turn, retry any deliveries left pending by QUEUE_FULL/backpressure.
 		defer func() {
@@ -94,8 +108,8 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 		a.runtimeFatalMu.Unlock()
 	}
 	sessionID := ""
-	if provider, ok := a.runtime.(interface{ SessionID(string) string }); ok {
-		sessionID = provider.SessionID(ev.AgentID)
+	if a.runtime != nil {
+		sessionID = a.runtime.SessionID(ev.AgentID)
 	}
 	updated, err := a.store.UpdateAgentStatusFrom(dbCtx, ev.AgentID, status, sessionID, nowString(), agents.AllowedFrom(status))
 	if err != nil {
@@ -115,6 +129,10 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": string(ev.Type)})
 	if status == shared.AgentIdle {
 		a.scheduleNoticeCheck(ctx, ev.AgentID)
+		// A queued "restart when idle" intent runs now that no turn is active
+		// (turn.finished/ready/status=idle all converge here). Async, so the
+		// runtime event loop never blocks on the restart's stop -> start.
+		a.triggerPendingRestart(ctx, ev.AgentID)
 	}
 }
 

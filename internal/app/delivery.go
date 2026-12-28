@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -37,18 +38,22 @@ type deliveryBatch struct {
 }
 
 // deliveryDispatcher coalesces room messages and pushes one envelope per
-// window through runtime.Port.Send (D1 §6.1, D3 §2.6).
+// window through the runtime.AgentRuntime send contract (D1 §6.1, D3 §2.6).
 type deliveryDispatcher struct {
 	app *App
 
-	mu      sync.Mutex
-	batches map[string]*deliveryBatch
-	ctx     context.Context
-	stopped bool
+	mu            sync.Mutex
+	cond          *sync.Cond
+	batches       map[string]*deliveryBatch
+	activeFlushes int
+	ctx           context.Context
+	stopped       bool
 }
 
 func newDeliveryDispatcher(a *App) *deliveryDispatcher {
-	return &deliveryDispatcher{app: a, batches: map[string]*deliveryBatch{}}
+	d := &deliveryDispatcher{app: a, batches: map[string]*deliveryBatch{}}
+	d.cond = sync.NewCond(&d.mu)
+	return d
 }
 
 func (d *deliveryDispatcher) start(ctx context.Context) {
@@ -58,16 +63,94 @@ func (d *deliveryDispatcher) start(ctx context.Context) {
 	d.mu.Unlock()
 }
 
+// stop shuts the dispatcher down without losing queued messages. Any batch
+// still inside its coalescing window (or popped by a flush racing shutdown) is
+// synchronously persisted as a pending delivery row under the per-agent
+// delivery lock, so the normal node.hello replay / auto-drain path delivers it
+// after restart instead of the batch disappearing with the in-memory map.
+// stop waits for in-flight flushes first (they see stopped and persist their
+// own batch) and is idempotent: a second stop has no batches left to persist.
 func (d *deliveryDispatcher) stop() {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	d.stopped = true
+	pending := make([]*deliveryBatch, 0, len(d.batches))
 	for _, b := range d.batches {
 		if b.timer != nil {
 			b.timer.Stop()
 		}
+		pending = append(pending, b)
 	}
 	d.batches = map[string]*deliveryBatch{}
+	for d.activeFlushes > 0 {
+		d.cond.Wait()
+	}
+	d.mu.Unlock()
+	for _, b := range pending {
+		d.app.persistStoppedBatch(b)
+	}
+}
+
+// persistStoppedBatch persists an unflushed batch as a pending delivery row
+// during shutdown. Shutdown cancels the App lifecycle context before stopping
+// the dispatcher while the store is still open, so persistence uses a detached
+// context.
+func (a *App) persistStoppedBatch(b *deliveryBatch) {
+	if b == nil || len(b.messages) == 0 {
+		return
+	}
+	base := context.Background()
+	a.mu.Lock()
+	if a.ctx != nil {
+		base = context.WithoutCancel(a.ctx)
+	}
+	a.mu.Unlock()
+	unlock := a.lockAgentDelivery(b.agentID)
+	defer unlock()
+	a.persistPendingBatchLocked(base, b, "shutdown")
+}
+
+// requeue puts a batch back into the agent's coalescing buffer after a
+// transient persistence failure. It is a no-op after stop; retry uses the
+// normal coalescing window so buffered memory stays bounded by queued messages.
+func (d *deliveryDispatcher) requeue(b *deliveryBatch) {
+	if b == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stopped {
+		return
+	}
+	cur := d.batches[b.agentID]
+	if cur == nil {
+		cur = &deliveryBatch{agentID: b.agentID}
+		d.batches[b.agentID] = cur
+	}
+	if cur.roomID == "" {
+		cur.roomID = b.roomID
+	}
+	seen := make(map[string]bool, len(cur.messages)+len(b.messages))
+	for _, m := range cur.messages {
+		seen[m.ID] = true
+	}
+	for _, m := range b.messages {
+		if m.ID != "" && seen[m.ID] {
+			continue
+		}
+		if m.ID != "" {
+			seen[m.ID] = true
+		}
+		cur.messages = append(cur.messages, m)
+	}
+	cur.messages = sortDeliveryBatchMessages(cur.messages)
+	if len(b.system) > 0 {
+		cur.system = append(cur.system, b.system...)
+		cur.systemRollbacks = append(cur.systemRollbacks, b.systemRollbacks...)
+	}
+	if b.hasNotices {
+		cur.hasNotices = true
+	}
+	d.scheduleLocked(cur)
 }
 
 // enqueue appends messages to the agent's window buffer (resetting the window).
@@ -236,10 +319,22 @@ func (d *deliveryDispatcher) flush(agentID string) {
 	if b.timer != nil {
 		b.timer.Stop()
 	}
+	d.activeFlushes++
 	ctx := d.ctx
 	stopped := d.stopped
 	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.activeFlushes--
+		if d.activeFlushes == 0 {
+			d.cond.Broadcast()
+		}
+		d.mu.Unlock()
+	}()
 	if stopped {
+		// Shutdown raced the window timer: persist the popped batch instead of
+		// dropping it; stop() waits for activeFlushes before closing the store.
+		d.app.persistStoppedBatch(b)
 		return
 	}
 	if ctx == nil {
@@ -358,18 +453,28 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 	if len(b.messages) > 0 {
 		siteRoomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, b.agentID)
 		if serr != nil {
-			a.log.Warn("delivery dropped: no current site", "agentId", b.agentID, "batchRoom", b.roomID)
-			a.rollbackSystemReminders(b)
+			// Transient store/context error, not a permanent "no site": never
+			// drop the batch. Persist it pending so auto-drain/hello replay
+			// retries once the error clears.
+			a.log.Warn("delivery deferred: resolve site failed", "agentId", b.agentID,
+				"batchRoom", b.roomID, "error", serr)
+			a.deferBatchLocked(ctx, b, "resolve site failed")
 			return
 		}
 		kept := make([]shared.Message, 0, len(b.messages))
+		viewer := Viewer{Agent: shared.Agent{ID: b.agentID}, SiteRoomID: siteRoomID, SiteOK: ok}
 		for _, m := range b.messages {
-			deliverable, derr := a.messageDeliverableTo(ctx, a.store, b.agentID, m, siteRoomID, ok)
+			decision, derr := a.inbox.Delivery(ctx, a.store, viewer, m)
 			if derr != nil {
-				a.log.Warn("delivery routing check failed", "agentId", b.agentID, "messageId", m.ID, "error", derr)
-				continue
+				// Transient routing-check error: keep the whole batch together
+				// (partially filtering it could silently drop this message) and
+				// let replay re-evaluate deliverability.
+				a.log.Warn("delivery deferred: routing check failed", "agentId", b.agentID,
+					"messageId", m.ID, "error", derr)
+				a.deferBatchLocked(ctx, b, "routing check failed")
+				return
 			}
-			if deliverable {
+			if decision == DeliveryAllowed {
 				kept = append(kept, m)
 			}
 		}
@@ -432,8 +537,16 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 		CreatedAt:     now,
 	}
 	stored, ierr := a.store.InsertDeliveryWithSeq(ctx, row)
+	if ierr != nil && ctx.Err() != nil {
+		// Shutdown cancelled the context before the insert: the store is still
+		// open, so persist the same row with a detached context.
+		stored, ierr = a.store.InsertDeliveryWithSeq(context.WithoutCancel(ctx), row)
+	}
 	if ierr != nil {
 		a.log.Warn("insert delivery failed", "agentId", b.agentID, "error", ierr)
+		// Transient persistence error: keep the batch buffered for retry
+		// rather than dropping the messages.
+		a.dispatcher.requeue(b)
 		return
 	}
 	if remaining {
@@ -447,7 +560,94 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 			"seq", stored.Seq, "agentId", b.agentID)
 		return
 	}
-	a.processReplayRowLocked(ctx, stored, a.lastAppliedSeqFor(b.agentID))
+	if ctx.Err() != nil {
+		// Row is persisted pending; a restarted hub replays it (the cancelled
+		// context must not turn a shutdown into a dropped batch).
+		return
+	}
+	if outcome := a.processReplayRowLocked(ctx, stored, a.lastAppliedSeqFor(b.agentID)); outcome == replayDeferred {
+		a.notePendingDelivery(b.agentID)
+	}
+}
+
+// deferBatchLocked persists a batch after a transient site/routing error and
+// asks the pending auto-drain to retry it, instead of dropping queued messages.
+// System reminders are rolled back because the batch did not deliver.
+func (a *App) deferBatchLocked(ctx context.Context, b *deliveryBatch, reason string) {
+	if a.persistPendingBatchLocked(ctx, b, reason) && ctx.Err() == nil {
+		a.notePendingDelivery(b.agentID)
+	}
+	a.rollbackSystemReminders(b)
+}
+
+// persistPendingBatchLocked writes b.messages as pending delivery row(s)
+// without attempting a wire send. It is the safety net for transient routing
+// errors and for unflushed batches at dispatcher shutdown: messages already
+// stored in the messages table must never disappear without a delivery row.
+// Messages already covered by a pending/dispatched row are skipped so retries
+// and repeated stop calls cannot create duplicate rows. Caller holds the
+// per-agent delivery lock.
+func (a *App) persistPendingBatchLocked(ctx context.Context, b *deliveryBatch, reason string) bool {
+	if b == nil || len(b.messages) == 0 {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		ctx = context.WithoutCancel(ctx)
+	}
+	covered := a.pendingDeliveryMessageIDs(ctx, b.agentID)
+	msgs := make([]shared.Message, 0, len(b.messages))
+	for _, m := range b.messages {
+		if m.ID != "" && covered[m.ID] {
+			continue
+		}
+		msgs = append(msgs, m)
+	}
+	if len(msgs) == 0 {
+		return false
+	}
+	parts := [][]shared.Message{msgs}
+	if len(msgs) > 1 {
+		if split := splitDeliveryMessagesByRoom(msgs); len(split) > 1 {
+			parts = split
+		}
+	}
+	requestedMode := runtime.ModeFollowup
+	if agent, found, aerr := a.store.GetAgent(ctx, b.agentID); aerr == nil && found {
+		if a.deliveryIsInterrupt(ctx, agent, msgs) && a.deliveryAgentBusy(ctx, b.agentID) {
+			requestedMode = runtime.ModeSteer
+		}
+	}
+	inserted := false
+	for _, part := range parts {
+		ids := delivery.CoalesceMessageIDs(part)
+		idsJSON, _ := json.Marshal(ids)
+		roomID := b.roomID
+		if len(part) > 0 && part[0].RoomID != "" {
+			roomID = part[0].RoomID
+		}
+		row := shared.Delivery{
+			ID:            id.New("dlv"),
+			AgentID:       b.agentID,
+			RoomID:        roomID,
+			MessageIDs:    string(idsJSON),
+			RequestedMode: string(requestedMode),
+			Status:        shared.DeliveryPending,
+			CreatedAt:     nowString(),
+		}
+		stored, ierr := a.store.InsertDeliveryWithSeq(ctx, row)
+		if ierr != nil {
+			a.log.Warn("persist pending delivery failed", "agentId", b.agentID, "roomId", roomID,
+				"reason", reason, "error", ierr)
+			continue
+		}
+		inserted = true
+		a.log.Info("delivery persisted pending", "deliveryId", stored.ID, "seq", stored.Seq,
+			"agentId", b.agentID, "roomId", roomID, "messages", len(part), "reason", reason)
+	}
+	return inserted
 }
 
 // deliverSystemLocked handles non-room system reminders (no_reply) via their
@@ -550,6 +750,9 @@ func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapsho
 	}
 	applied, lastErr := a.sendWithRetry(ctx, agentID, deliveryText, stored.ID, stored.Seq)
 	if lastErr != nil {
+		if errors.Is(lastErr, errDeliveryCancelled) {
+			return false
+		}
 		if a.deliveryErrorTerminal(ctx, agentID, lastErr) {
 			a.failDeliveryRow(ctx, stored, a.classifyDeliverySendError(ctx, agentID, lastErr), lastErr.Error(), true)
 		} else if snapshotJSON != "" && ctx.Err() == nil {
@@ -578,7 +781,17 @@ func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapsho
 			return false
 		}
 	}
-	_ = a.store.FinalizeDelivery(ctx, stored.ID, shared.DeliveryApplied, string(applied), "")
+	changed, ferr := a.store.FinalizeDeliveryCAS(ctx, stored.ID, shared.DeliveryApplied, string(applied), "")
+	if ferr != nil {
+		a.log.Warn("finalize system delivery failed", "agentId", agentID, "deliveryId", stored.ID, "error", ferr)
+		a.notePendingDelivery(agentID)
+		return false
+	}
+	if !changed {
+		// A concurrent node revoke cancelled the row: keep it failed.
+		a.clearDeliveryCancelled(stored.ID)
+		return false
+	}
 	return true
 }
 
@@ -640,15 +853,14 @@ func (a *App) sendWithRetryInterrupt(ctx context.Context, agentID, text, request
 	)
 	interruptState := &interruptSendState{replaySteer: requestedSteer}
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		if a.isDeliveryCancelled(requestID) {
+		if a.consumeDeliveryCancelled(ctx, requestID) {
 			return "", errDeliveryCancelled
 		}
 		// Mark dispatched BEFORE the wire attempt so a crash mid-send is
 		// visible as `dispatched` for replay. Attempts are counted on failures.
+		// The store refuses terminal rows, so a cancelled row stays failed.
 		_ = a.store.FinalizeDelivery(ctx, requestID, shared.DeliveryDispatched, "", "")
-		if a.isDeliveryCancelled(requestID) {
-			_ = a.store.FinalizeDeliveryFailure(ctx, requestID, deliveryFailureDeferred.String(),
-				"site changed: delivery room is no longer the agent's current site")
+		if a.consumeDeliveryCancelled(ctx, requestID) {
 			return "", errDeliveryCancelled
 		}
 		if interrupt {
@@ -657,12 +869,17 @@ func (a *App) sendWithRetryInterrupt(ctx context.Context, agentID, text, request
 			applied, lastErr = a.sendDeliverySeqMode(ctx, agentID, text, requestID, seq, runtime.ModeFollowup)
 		}
 		if lastErr == nil {
+			// A cancellation that landed while we waited for the node wins:
+			// consume it so the caller does not finalise this row applied.
+			if a.consumeDeliveryCancelled(ctx, requestID) {
+				return "", errDeliveryCancelled
+			}
 			return applied, nil
 		}
 		a.log.Warn("delivery attempt failed", "agentId", agentID, "attempt", attempt, "max", maxAttempts, "error", lastErr)
-		if a.isDeliveryCancelled(requestID) {
-			// A site change cancelled this row while we were waiting for the
-			// node: keep it failed (do not overwrite with pending).
+		if a.consumeDeliveryCancelled(ctx, requestID) {
+			// A site change / node revoke cancelled this row while we were
+			// waiting for the node: keep it failed (do not overwrite with pending).
 			return "", errDeliveryCancelled
 		}
 		// Transport-class errors keep the row pending with last_error (never
@@ -707,16 +924,11 @@ func (a *App) sendDeliverySeq(ctx context.Context, agentID, text, requestID stri
 	return a.sendDeliverySeqMode(ctx, agentID, text, requestID, seq, runtime.ModeFollowup)
 }
 
-// sendDeliverySeq sends one delivery attempt and, in node mode, wires the M6.4
-// implicit wake in front of it:
-//   - snapshot says the node process is sleeping/stopped while the DB status is
-//     still idle/running → hub.agent.start (DB spec + session) first, without
-//     touching agents.status;
-//   - snapshot unknown/stale but the deliver ack is AGENT_NOT_RUNNING and the DB
-//     status is still idle/running → wake once and retry the deliver exactly
-//     once (same delivery id + seq, so node-side dedupe stays safe).
-//
-// Explicit stopped/created/error/archived DB states are never auto-woken.
+// sendDeliverySeq sends one delivery attempt through the runtime.AgentRuntime
+// contract. Node-specific implicit wake semantics (pre-wake a sleeping/stopped
+// node process, retry once after an AGENT_NOT_RUNNING ack) are owned by the
+// nodeBroker's SendWithSeqResult implementation; in-process runtimes and
+// legacy Port fakes keep their existing send behavior unchanged.
 func (a *App) sendDeliverySeqMode(ctx context.Context, agentID, text, requestID string, seq int64, mode runtime.Mode) (runtime.Mode, error) {
 	res, err := a.sendDeliverySeqModeResult(ctx, agentID, text, requestID, seq, mode)
 	return normalizeInterruptApplied(res.Applied, mode), err
@@ -726,26 +938,12 @@ func (a *App) sendDeliverySeqModeResult(ctx context.Context, agentID, text, requ
 	if mode != runtime.ModeSteer {
 		mode = runtime.ModeFollowup
 	}
-	if a.nodeExecution {
-		if err := a.preWakeForDelivery(ctx, agentID); err != nil {
-			return runtime.DeliveryResult{}, err
-		}
-	}
-	res, lastErr := a.sendDeliveryOnceModeResult(ctx, agentID, text, requestID, seq, mode)
-	if lastErr == nil || !a.nodeExecution {
-		return res, lastErr
-	}
-	if woke, werr := a.wakeAfterAgentNotRunning(ctx, agentID, lastErr); werr != nil {
-		return runtime.DeliveryResult{}, werr
-	} else if woke {
-		return a.sendDeliveryOnceModeResult(ctx, agentID, text, requestID, seq, mode)
-	}
-	return res, lastErr
+	return a.sendDeliveryOnceModeResult(ctx, agentID, text, requestID, seq, mode)
 }
 
-// sendDeliveryOnce prefers the M6.5 seq-carrying broker method, then the M6.3
-// SendWithRequestID interface, then the plain runtime.Port Send. In-process
-// fake runtimes keep working through the fallbacks.
+// sendDeliveryOnce delegates to the explicit runtime.AgentRuntime contract.
+// In-process fake runtimes keep working through runtime.AsAgentRuntime's
+// legacy-Port fallback chain.
 func (a *App) sendDeliveryOnce(ctx context.Context, agentID, text, requestID string, seq int64) (runtime.Mode, error) {
 	return a.sendDeliveryOnceMode(ctx, agentID, text, requestID, seq, runtime.ModeFollowup)
 }
@@ -755,51 +953,16 @@ func (a *App) sendDeliveryOnceMode(ctx context.Context, agentID, text, requestID
 	return normalizeInterruptApplied(res.Applied, mode), err
 }
 
+// sendDeliveryOnceModeResult sends one delivery attempt through the explicit
+// runtime.AgentRuntime contract. The contract's SendWithSeqResult carries the
+// Hub requestID and per-agent seq for every implementation; the legacy-Port
+// adapter preserves the historical fallback chain (SendWithSeq ->
+// SendWithRequestIDResult -> SendWithRequestID -> Send) for old test fakes.
 func (a *App) sendDeliveryOnceModeResult(ctx context.Context, agentID, text, requestID string, seq int64, mode runtime.Mode) (runtime.DeliveryResult, error) {
 	if mode != runtime.ModeSteer {
 		mode = runtime.ModeFollowup
 	}
-	if sender, ok := a.runtime.(interface {
-		SendWithSeqResult(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error)
-	}); ok {
-		res, err := sender.SendWithSeqResult(ctx, agentID, text, mode, requestID, seq)
-		if err == nil && res.Applied == "" {
-			res.Applied = mode
-		}
-		return res, err
-	}
-	if sender, ok := a.runtime.(interface {
-		SendWithSeq(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error)
-	}); ok {
-		applied, err := sender.SendWithSeq(ctx, agentID, text, mode, requestID, seq)
-		if err == nil && applied == "" {
-			applied = mode
-		}
-		return runtime.DeliveryResult{Applied: applied}, err
-	}
-	if sender, ok := a.runtime.(interface {
-		SendWithRequestIDResult(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.DeliveryResult, error)
-	}); ok {
-		res, err := sender.SendWithRequestIDResult(ctx, agentID, text, mode, requestID)
-		if err == nil && res.Applied == "" {
-			res.Applied = mode
-		}
-		return res, err
-	}
-	if sender, ok := a.runtime.(interface {
-		SendWithRequestID(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.Mode, error)
-	}); ok {
-		applied, err := sender.SendWithRequestID(ctx, agentID, text, mode, requestID)
-		if err == nil && applied == "" {
-			applied = mode
-		}
-		return runtime.DeliveryResult{Applied: applied}, err
-	}
-	applied, err := a.runtime.Send(ctx, agentID, text, mode)
-	if err == nil && applied == "" {
-		applied = mode
-	}
-	return runtime.DeliveryResult{Applied: applied}, err
+	return a.runtime.SendWithSeqResult(ctx, agentID, text, mode, requestID, seq)
 }
 
 // recoverQueuedDeliveries is the M6.5 hub-startup hook. It no longer fails or

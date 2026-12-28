@@ -1,15 +1,17 @@
 /**
  * View-model types shared by the prototype-derived components.
  *
- * These are deliberately decoupled from `api/types.ts`: API responses are
- * normalized once in `web/src/api/**` and adapted by each slice's container /
- * view-model layer (`lib/*View.ts`) into the shapes below. Leaf components only
- * ever consume these props + callbacks.
+ * API responses are normalized once in `web/src/api/**` into the API
+ * `ChatMessage`; the message view model below is derived from that single
+ * source (see `messageViewOf` in `lib/leaderView.ts`) and only adds display
+ * fields. Other view models are adapted by each slice's container /
+ * view-model layer (`lib/*View.ts`). Leaf components only ever consume these
+ * props + callbacks.
  */
 
 import type { ChatImage } from './lib/chatImages'
 import type { ReferenceCard } from './lib/referenceCards'
-import type { DecisionState, MessageContent, RequestState } from './api/types'
+import type { ChatMessage as ApiChatMessage } from './api/types'
 
 /** Room segment on the leader route view model (new URLs always map to `direct`). */
 export type RoomKind = 'direct'
@@ -18,7 +20,6 @@ export type Route =
   | { name: 'leaders' }
   | { name: 'leader'; leaderId: string; room: RoomKind; thread?: string; hash?: string }
   | { name: 'leader-config'; leaderId: string }
-  | { name: 'cos' }
   | { name: 'projects' }
   | { name: 'project'; projectId: string }
   | { name: 'project-settings'; projectId: string }
@@ -38,107 +39,48 @@ export interface PageProps {
 /* Messages                                                                    */
 /* -------------------------------------------------------------------------- */
 
-export interface ThreadReply {
-  id: string
-  name: string
-  role?: string
-  seed?: string
-  text: string
-  /** Ordered message content array (text strings + typed card objects). */
-  content?: MessageContent[]
-  html?: string
-  images?: ChatImage[]
-  reference?: ReferenceCard
-  tokens?: ComposerToken[]
-  at?: string
-  /** Room-wide message seq; thread replies render in this order. */
-  seq?: number
-  ts?: string
-  threadRootId?: string
-  authorId?: string
-  mentions?: string[]
-  pending?: boolean
-  failed?: boolean
-  errorText?: string
-  clientRequestId?: string
-  /** Derived request/decision projections when this reply is a request/decision. */
-  requests?: RequestState[]
-  decisions?: DecisionState[]
-  /** Boss-authored CoS message (T6; Boss view only). */
-  bossAuthored?: boolean
-  /** Boss page context recorded with the original message (issue 7). */
-  viewId?: string
-  viewUrl?: string
-}
-
 export type MessageFrom = 'leader' | 'boss' | 'cos' | 'system'
 
-export interface Message {
+/**
+ * Display-only fields derived on top of a normalized API message by
+ * `messageViewOf`. API fields (content, images, reference, mentions, ts,
+ * requests, decisions, bossAuthored, viewId/viewUrl, pending/failed, ...) are
+ * inherited from `ApiChatMessage` below so a new API field needs no second
+ * declaration here.
+ */
+interface MessageViewFields {
   id: string
   from: MessageFrom
   /** Display name (agent name / 你 / 系统). */
   name: string
   text: string
-  /** Ordered message content array (text strings + typed card objects). */
-  content?: MessageContent[]
-  html?: string
-  images?: ChatImage[]
-  /** Quoted-reference card (message data.ref): board / knowledge / file. */
-  reference?: ReferenceCard
-  /** Agent ids mentioned by this message (`@name` mention chips). */
-  mentions?: string[]
-  replies?: ThreadReply[]
+  /** Formatted clock display derived from `ts`. */
   at?: string
-  tokens?: ComposerToken[]
+  /** Avatar seed derived from the author role/id. */
+  seed?: string
+  /** Role label (Boss / CoS). */
+  role?: string
+  html?: string
+  /** Leader-room reply-as-reference: one-line quote of the message being replied to. */
+  quote?: { id: string; name: string; text: string }
+  /** Team-room thread replies attached to this root message. */
+  replies?: ThreadReplyView[]
+  /** Prototype unread marker (leader-row fallback). */
   unread?: boolean
-  /* Real-data extensions (optional; prototype components ignore them). */
+  tokens?: ComposerToken[]
+  /** Normalized API `author` exposed under the prototype view name. */
   authorId?: string
-  authorKind?: string
-  seq?: number
-  threadRootId?: string
-  pending?: boolean
-  failed?: boolean
-  errorText?: string
-  clientRequestId?: string
-  /** Derived request/decision projections (T5). */
-  requests?: RequestState[]
-  decisions?: DecisionState[]
-  /** Boss-authored CoS message (T6; Boss view only). */
-  bossAuthored?: boolean
-  /** Boss page context recorded with the original message (issue 7). */
-  viewId?: string
-  viewUrl?: string
 }
 
-export interface ChatMessage {
-  id: string
-  name: string
-  from?: MessageFrom
-  role?: string
-  seed?: string
-  text: string
-  /** Ordered message content array (text strings + typed card objects). */
-  content?: MessageContent[]
-  html?: string
-  images?: ChatImage[]
-  reference?: ReferenceCard
-  mentions?: string[]
-  replies?: ThreadReply[]
-  at?: string
-  tokens?: ComposerToken[]
-  authorId?: string
-  authorKind?: string
-  seq?: number
-  pending?: boolean
-  failed?: boolean
-  errorText?: string
-  clientRequestId?: string
-  /** Derived request/decision projections (T5). */
-  requests?: RequestState[]
-  decisions?: DecisionState[]
-  /** Boss-authored CoS message (T6; Boss view only). */
-  bossAuthored?: boolean
-}
+/**
+ * Single message view model for roots and thread replies: every normalized
+ * API `ChatMessage` field (optional so hand-built view fixtures stay small)
+ * plus the derived display fields.
+ */
+export type MessageView = Partial<Omit<ApiChatMessage, 'id'>> & MessageViewFields
+
+/** Thread replies render from the same derived message model. */
+export type ThreadReplyView = MessageView
 
 export interface ComposerToken {
   type: string
@@ -182,7 +124,7 @@ export interface CoS {
   prompt?: string
   skills: string[]
   status: CoSStatus
-  messages: Message[]
+  messages: MessageView[]
   unreadCount?: number
   currentRoomId?: string
   roomId?: string
@@ -212,7 +154,7 @@ export interface Leader {
   /** Per-agent system prompt (专属 prompt). */
   prompt?: string
   status: 'busy' | 'idle' | 'stalled' | 'stopped' | 'starting' | 'error' | 'unknown' | string
-  messages: Message[]
+  messages: MessageView[]
   unread?: boolean
   unreadCount?: number
   lastMessage?: string

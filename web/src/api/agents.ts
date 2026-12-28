@@ -31,7 +31,6 @@ const STATUS_MAP: Record<string, AgentStatus> = {
   unreplied: 'unreplied',
   delivered_no_reply: 'unreplied',
   deliverednoreply: 'unreplied',
-  no_reply: 'unreplied',
   offline: 'offline',
   disconnected: 'offline',
   stalled: 'stalled',
@@ -236,6 +235,7 @@ function normalizeAgentBase(payload: unknown): Agent {
     working: pickBool(record, 'working') === true ? true : undefined,
     workingRoomId: pickString(record, 'workingRoomId', 'working_room_id') ?? undefined,
     workingSince: pickString(record, 'workingSince', 'working_since') ?? undefined,
+    restartPending: pickBool(record, 'restartPending', 'restart_pending') === true ? true : undefined,
     nodeId: pickString(record, 'nodeId', 'node_id'),
     nodeStatus: pickString(record, 'nodeStatus', 'node_status') ?? undefined,
     nodeName: pickString(record, 'nodeName', 'node_name') ?? undefined,
@@ -443,9 +443,33 @@ export async function stopAgent(id: string): Promise<Agent | undefined> {
   return extractAgent(await api.post<unknown>(`/agents/${encodeURIComponent(id)}/stop`, { timeoutMs: 60_000 }))
 }
 
-/** POST /agents/{id}/restart (M7): stop→start; generic for cos + leaders. */
-export async function restartAgent(id: string): Promise<Agent | undefined> {
-  const data = asRecord(await api.post<unknown>(`/agents/${encodeURIComponent(id)}/restart`, { timeoutMs: 60_000 }))
+export type RestartWhen = 'now' | 'idle'
+
+export interface RestartAgentOptions {
+  /**
+   * PRD-03: `now` (or omitted) restarts immediately (stop → start);
+   * `idle` queues a deferred restart while the agent is active and restarts
+   * immediately when nothing is in flight.
+   */
+  when?: RestartWhen
+}
+
+/**
+ * POST /agents/{id}/restart (M7 + PRD-03): stop→start; generic for cos + leaders.
+ * `when: 'idle'` → `{"when":"idle"}` (deferred restart when idle); omitted/`now`
+ * keeps the immediate restart with no body for existing callers.
+ */
+export async function restartAgent(
+  id: string,
+  options: RestartAgentOptions = {},
+): Promise<Agent | undefined> {
+  const body = options.when && options.when !== 'now' ? { when: options.when } : undefined
+  const data = asRecord(
+    await api.post<unknown>(`/agents/${encodeURIComponent(id)}/restart`, {
+      ...(body ? { body } : {}),
+      timeoutMs: 60_000,
+    }),
+  )
   return extractAgent(data) ?? extractAgent(pick(data, 'agent') ?? data)
 }
 

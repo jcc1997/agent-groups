@@ -28,21 +28,11 @@ func (a *App) bossUnreadCount(ctx context.Context, roomID string) int {
 }
 
 // messageAuthorNameRole resolves the author display name and role carried by
-// message projections (room summaries and room_say overlap error details).
+// message projections (room summaries and room_say overlap error details)
+// through the message-metadata projection.
 func (a *App) messageAuthorNameRole(ctx context.Context, msg shared.Message) (string, string) {
-	authorName := msg.AuthorID
-	authorRole := msg.AuthorKind
-	switch {
-	case msg.AuthorKind == shared.AuthorBoss || msg.AuthorID == shared.BossMemberID:
-		return "Boss", shared.RoleBoss
-	case msg.AuthorKind == shared.AuthorSystem || msg.AuthorID == shared.AuthorSystem:
-		return "System", shared.AuthorSystem
-	default:
-		if ag, ok, gerr := a.store.GetAgent(ctx, msg.AuthorID); gerr == nil && ok {
-			authorName, authorRole = ag.Name, ag.Role
-		}
-	}
-	return authorName, authorRole
+	author := a.viewerProjection(AudienceTeam, nil).AuthorIdentity(ctx, msg)
+	return author.Name, author.Role
 }
 
 // roomLatestMessageView projects the newest room message (including thread
@@ -56,14 +46,14 @@ func (a *App) roomLatestMessageView(ctx context.Context, roomID string) (*shared
 	if !found {
 		return nil, nil
 	}
-	authorName, authorRole := a.messageAuthorNameRole(ctx, msg)
+	author := a.viewerProjection(AudienceBoss, nil).AuthorIdentity(ctx, msg)
 	return &shared.RoomLatestMessage{
 		ID:           msg.ID,
 		Seq:          msg.Seq,
 		CreatedAt:    msg.CreatedAt,
-		AuthorID:     msg.AuthorID,
-		AuthorName:   authorName,
-		AuthorRole:   authorRole,
+		AuthorID:     author.ID,
+		AuthorName:   author.Name,
+		AuthorRole:   author.Role,
 		BossAuthored: msg.BossAuthored,
 		Kind:         msg.Kind,
 		Text:         msg.Content.PlainText(),
@@ -311,7 +301,7 @@ func (a *App) BossSendMessage(ctx context.Context, roomID string, in shared.Boss
 		return shared.Message{}, verr
 	}
 	if contentHasDecisionParts(in.Content) {
-		return a.bossRequestDecision(ctx, roomID, in)
+		return a.requests.BossDecision(ctx, roomID, in)
 	}
 	return a.bossText(ctx, roomID, in)
 }
@@ -450,7 +440,7 @@ func (a *App) bossText(ctx context.Context, roomID string, in shared.BossMessage
 		}
 		now := nowString()
 		mentionsJSON, _ := json.Marshal(mentions)
-		data, imageIDs, derr := a.normalizeMessageData(ctx, q, bossActor(), nil, rooms.NormalizeData(in.Data))
+		data, imageIDs, derr := a.normalizeMessageData(ctx, q, bossActor(), nil, roomID, rooms.NormalizeData(in.Data))
 		if derr != nil {
 			return derr
 		}

@@ -5,7 +5,7 @@ import { go, hubState, openShell } from '../helpers.mjs';
 // Vite dev server involved. Checks index shell, hashed assets, client-side
 // deep routes, JSON 404 for unknown API paths, and a real browser session on
 // the hub origin (localStorage token survives a hard reload and new tabs).
-test('T1 embedded SPA served by the hub binary: assets, deep routes and 4 nav entries', async ({ page, request }) => {
+test('T1 embedded SPA served by the hub binary: assets, deep routes and 3 nav entries', async ({ page, request }) => {
   const hub = hubState();
 
   const home = await request.get(`${hub.baseURL}/`);
@@ -43,7 +43,7 @@ test('T1 embedded SPA served by the hub binary: assets, deep routes and 4 nav en
   expect(missingApi.headers()['content-type']).toContain('application/json');
 
   // Real browser on the hub origin: token via URL → shell, then navigate all
-  // four nav routes through the SPA.
+  // three current nav routes through the SPA.
   await openShell(page);
   expect(page.url().startsWith(hub.baseURL), 'browser must be on the hub origin, not Vite').toBe(true);
   for (const id of ['leaders', 'projects', 'settings']) {

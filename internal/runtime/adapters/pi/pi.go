@@ -10,6 +10,7 @@ package pi
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,6 +66,7 @@ type rpcRecord struct {
 
 	AssistantMessageEvent *assistantMessageEvent `json:"assistantMessageEvent"`
 	Message               json.RawMessage        `json:"message"`
+	ToolResults           json.RawMessage        `json:"toolResults"`
 	ToolCallID            string                 `json:"toolCallId"`
 	ToolName              string                 `json:"toolName"`
 	IsError               *bool                  `json:"isError"`
@@ -72,6 +74,102 @@ type rpcRecord struct {
 
 	Method string `json:"method"`
 	Title  string `json:"title"`
+}
+
+// piTokenCounts is the per-turn token usage collected from Pi assistant
+// message/toolResult usage objects. It renders the same shape as the shared
+// runtime.Event Usage (input/output/reasoning + nested cache.read/write).
+type piTokenCounts struct {
+	Input      int64
+	Output     int64
+	Reasoning  int64
+	CacheRead  int64
+	CacheWrite int64
+}
+
+func (t *piTokenCounts) add(other piTokenCounts) {
+	t.Input += other.Input
+	t.Output += other.Output
+	t.Reasoning += other.Reasoning
+	t.CacheRead += other.CacheRead
+	t.CacheWrite += other.CacheWrite
+}
+
+func (t piTokenCounts) asMap() map[string]any {
+	return map[string]any{
+		"input":     t.Input,
+		"output":    t.Output,
+		"reasoning": t.Reasoning,
+		"cache": map[string]any{
+			"read":  t.CacheRead,
+			"write": t.CacheWrite,
+		},
+	}
+}
+
+// piUsageFields is the Pi Usage object (message-types.md): camelCase counters
+// reported per assistant message/toolResult. cost/totalTokens/cacheWrite1h are
+// deliberately ignored (tokens are accounted per counter; cacheWrite1h is a
+// subset of cacheWrite and totalTokens would double count).
+type piUsageFields struct {
+	Input      *float64 `json:"input"`
+	Output     *float64 `json:"output"`
+	Reasoning  *float64 `json:"reasoning"`
+	CacheRead  *float64 `json:"cacheRead"`
+	CacheWrite *float64 `json:"cacheWrite"`
+}
+
+func (u *piUsageFields) counts() (piTokenCounts, bool) {
+	if u == nil {
+		return piTokenCounts{}, false
+	}
+	var c piTokenCounts
+	found := false
+	take := func(dst *int64, v *float64) {
+		if v == nil {
+			return
+		}
+		*dst += int64(*v)
+		found = true
+	}
+	take(&c.Input, u.Input)
+	take(&c.Output, u.Output)
+	take(&c.Reasoning, u.Reasoning)
+	take(&c.CacheRead, u.CacheRead)
+	take(&c.CacheWrite, u.CacheWrite)
+	return c, found
+}
+
+// parsePiTurnUsage reads the assistant message usage plus any toolResults
+// usage (nested model work) carried by one Pi turn_end record.
+func parsePiTurnUsage(rec *rpcRecord) (piTokenCounts, bool) {
+	var total piTokenCounts
+	found := false
+	if len(rec.Message) > 0 {
+		var msg struct {
+			Usage *piUsageFields `json:"usage"`
+		}
+		if err := json.Unmarshal(rec.Message, &msg); err == nil {
+			if c, ok := msg.Usage.counts(); ok {
+				total.add(c)
+				found = true
+			}
+		}
+	}
+	if len(rec.ToolResults) > 0 {
+		var results []struct {
+			Usage *piUsageFields `json:"usage"`
+		}
+		if err := json.Unmarshal(rec.ToolResults, &results); err == nil {
+			for _, r := range results {
+				if c, ok := r.Usage.counts(); ok {
+					total.add(c)
+					found = true
+				}
+			}
+		}
+	}
+	return total, found
 }
 
 type getStateData struct {
@@ -140,10 +238,10 @@ type Adapter struct {
 	records  chan *rpcRecord
 	cmds     chan adapterproto.Inbound
 	timeouts chan timeoutMsg
+	readErrs chan error
 
-	pending   map[string]*pendingCall
-	turnWatch map[string]*time.Timer
-	seq       int
+	pending map[string]*pendingCall
+	seq     int
 
 	initID          string
 	ready           bool
@@ -158,9 +256,15 @@ type Adapter struct {
 	modelID     string
 	providerID  string
 
-	streaming bool
-	current   string
-	awaitRun  []string
+	streaming   bool
+	turnStarted bool
+	turns       *adapterutil.TurnEngine
+
+	// turnUsage accumulates this hub turn's token usage across Pi's inner
+	// assistant turns (tool loop, retries); usageSeen marks at least one
+	// usage object arrived. Reported on turn.end and reset per hub turn.
+	turnUsage piTokenCounts
+	usageSeen bool
 
 	stderrTail *tailBuffer
 	startedAt  time.Time
@@ -183,19 +287,75 @@ func New(cfg Config) (*Adapter, error) {
 		records:    make(chan *rpcRecord, 512),
 		cmds:       make(chan adapterproto.Inbound, 32),
 		timeouts:   make(chan timeoutMsg, 32),
+		readErrs:   make(chan error, 2),
+		closed:     make(chan struct{}),
 		pending:    make(map[string]*pendingCall),
-		turnWatch:  make(map[string]*time.Timer),
 		childExit:  make(chan error, 1),
 		stderrTail: &tailBuffer{max: 16 * 1024},
 		startedAt:  time.Now(),
 	}
 	a.debug = cfg.Debug != nil && *cfg.Debug || os.Getenv("PI_ADAPTER_DEBUG") == "1"
+	a.turns = newTurnEngine(a)
 	return a, nil
+}
+
+// newTurnEngine builds the shared delivery/turn engine for a. The adapter
+// owns the Pi RPC/protocol, session and usage logic; the engine owns the
+// followup queue, active turn, steer/cancel decisions, turn timer and
+// dispatch of queued sends.
+func newTurnEngine(a *Adapter) *adapterutil.TurnEngine {
+	engine := adapterutil.NewTurnEngine(adapterutil.TurnEngineConfig{
+		QueueLimit:       a.queueLimit(),
+		QueueFullMessage: "too many queued sends",
+		// Pi emits send_result when its prompt RPC responds and turn.start on
+		// agent_start, so the engine defers both to the host.
+		DeferTurnStart: true,
+		TurnTimeout:    a.turnTimeout(),
+		CancelHandler:  a.handleCancel,
+	})
+	engine.SetHost(turnHost{a: a})
+	if a.emit != nil {
+		engine.SetEmitter(a.emit)
+	}
+	return engine
+}
+
+// turnHost is the Pi-specific surface of adapterutil.TurnEngine.
+type turnHost struct{ a *Adapter }
+
+func (h turnHost) BeginTurn(cmd adapterproto.Inbound) bool {
+	return h.a.beginTurn(cmd)
+}
+
+func (h turnHost) InjectSteer(turn *adapterutil.Turn, cmd adapterproto.Inbound) adapterutil.SteerResult {
+	return h.a.injectSteer(cmd)
+}
+
+func (h turnHost) AbandonActiveTurn(*adapterutil.Turn) {
+	// Pi cancels through CancelHandler/sendAbort; the turn ends on
+	// agent_settled, so the built-in abandon path is never used.
+}
+
+func (h turnHost) TurnFinished(*adapterutil.Turn) {
+	h.a.turnFinished()
+}
+
+func (h turnHost) Logf(format string, args ...any) {
+	h.a.logf(format, args...)
+}
+
+func (a *Adapter) turnFinished() {
+	a.turnStarted = false
+	a.resetTurnUsage()
 }
 
 // Run executes the adapter until the runtime stops.
 func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	a.emit = adapterutil.NewEmitter(stdout)
+	if a.turns == nil {
+		a.turns = newTurnEngine(a)
+	}
+	a.turns.SetEmitter(a.emit)
 	defer func() {
 		if r := recover(); r != nil {
 			// Contain a driver panic inside the hub process (D2 v0.3 §1.1.1):
@@ -283,24 +443,17 @@ func SetMinTurnTimeoutForTest(limit time.Duration) time.Duration {
 // setup / child process
 // ---------------------------------------------------------------------------
 
-func sanitizeName(s string) string {
-	if s == "" {
-		return "agent"
-	}
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
-	}
-	out := strings.Trim(b.String(), ".")
-	if out == "" {
-		out = "agent"
-	}
-	return out
+const (
+	sessionHintFile       = "pi-session-hint.json"
+	legacySessionHintFile = "pi-session-file.txt"
+)
+
+// sessionHint binds a Pi session file to the Hub session id that produced it.
+// A hint is trusted only when its SessionID matches the Hub-requested resume
+// session (RT-17).
+type sessionHint struct {
+	SessionID   string `json:"sessionId"`
+	SessionFile string `json:"sessionFile"`
 }
 
 func (a *Adapter) setupPaths() error {
@@ -360,25 +513,128 @@ func (a *Adapter) writeMCPConfig() {
 }
 
 func (a *Adapter) sessionHintPath() string {
-	return filepath.Join(a.agentDir, "pi-session-file.txt")
+	return filepath.Join(a.agentDir, sessionHintFile)
 }
 
-func (a *Adapter) readSessionHint() string {
+func (a *Adapter) legacySessionHintPath() string {
+	return filepath.Join(a.agentDir, legacySessionHintFile)
+}
+
+// clearSessionHint removes the validated hint and the legacy unvalidated
+// plain-path hint written by earlier versions.
+func (a *Adapter) clearSessionHint() {
+	_ = os.Remove(a.sessionHintPath())
+	_ = os.Remove(a.legacySessionHintPath())
+}
+
+// readSessionHint returns the persisted hint only when it belongs to requested
+// and still points at an existing regular session file. Malformed, expired or
+// mismatched hints are deleted so they can never resume an old session; legacy
+// plain-path hints are never trusted because they carry no SessionID.
+func (a *Adapter) readSessionHint(requested string) (sessionHint, bool) {
+	_ = os.Remove(a.legacySessionHintPath())
 	data, err := os.ReadFile(a.sessionHintPath())
 	if err != nil {
-		return ""
+		if !errors.Is(err, os.ErrNotExist) {
+			a.clearSessionHint()
+		}
+		return sessionHint{}, false
 	}
-	return strings.TrimSpace(string(data))
+	var hint sessionHint
+	if err := json.Unmarshal(data, &hint); err != nil {
+		a.clearSessionHint()
+		return sessionHint{}, false
+	}
+	hint.SessionID = strings.TrimSpace(hint.SessionID)
+	hint.SessionFile = strings.TrimSpace(hint.SessionFile)
+	if hint.SessionID == "" || hint.SessionID != requested || hint.SessionFile == "" {
+		a.clearSessionHint()
+		return sessionHint{}, false
+	}
+	stat, err := os.Stat(hint.SessionFile)
+	if err != nil || !stat.Mode().IsRegular() {
+		a.clearSessionHint()
+		return sessionHint{}, false
+	}
+	return hint, true
 }
 
+// persistSessionHint records the live Pi session for a later resume by the same
+// Hub SessionID. It is written atomically with 0600 permissions (the file
+// contains a local path) and removes any legacy unvalidated hint.
 func (a *Adapter) persistSessionHint() {
-	if a.sessionFile == "" {
+	if a.sessionID == "" || a.sessionFile == "" {
+		a.clearSessionHint()
 		return
 	}
-	_ = os.WriteFile(a.sessionHintPath(), []byte(a.sessionFile+"\n"), 0o600)
+	data, err := json.Marshal(sessionHint{SessionID: a.sessionID, SessionFile: a.sessionFile})
+	if err != nil {
+		return
+	}
+	data = append(data, '\n')
+	tmp, err := os.CreateTemp(filepath.Dir(a.sessionHintPath()), ".pi-session-hint-*.tmp")
+	if err != nil {
+		a.logf("write session hint: %v", err)
+		return
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		a.logf("write session hint: %v", err)
+		return
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		a.logf("write session hint: %v", err)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		a.logf("write session hint: %v", err)
+		return
+	}
+	if err := os.Rename(tmpName, a.sessionHintPath()); err != nil {
+		a.logf("write session hint: %v", err)
+		return
+	}
+	_ = os.Remove(a.legacySessionHintPath())
 }
 
-func (a *Adapter) piArgs() []string {
+// newSessionID returns a random UUID v4 for a fresh Pi session. Session ids
+// must not be derived from the agent id: reset-session must not reopen a
+// session file left behind by an earlier run (RT-17).
+func newSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
+// sessionLaunchArgs decides how Pi opens its session. With a Hub SessionID it
+// resumes the validated hint for that exact session, otherwise falling back to
+// --session-id <SessionID>. Without one (first start or reset-session) it
+// clears any old hint and starts a fresh random session instead of a fixed
+// agentId-derived id.
+func (a *Adapter) sessionLaunchArgs() ([]string, error) {
+	requested := strings.TrimSpace(a.cfg.SessionID)
+	if requested == "" {
+		a.clearSessionHint()
+		fresh, err := newSessionID()
+		if err != nil {
+			return nil, fmt.Errorf("generate pi session id: %w", err)
+		}
+		return []string{"--session-id", fresh}, nil
+	}
+	if hint, ok := a.readSessionHint(requested); ok {
+		return []string{"--session", hint.SessionFile}, nil
+	}
+	return []string{"--session-id", requested}, nil
+}
+
+func (a *Adapter) piArgs(sessionArgs []string) []string {
 	args := []string{
 		"--mode", "rpc",
 		"--provider", a.cfg.Provider,
@@ -389,20 +645,15 @@ func (a *Adapter) piArgs() []string {
 	if prompt := strings.TrimSpace(a.cfg.SystemPrompt); prompt != "" {
 		args = append(args, "--append-system-prompt", prompt)
 	}
-	requested := strings.TrimSpace(a.cfg.SessionID)
-	if requested != "" {
-		if hint := a.readSessionHint(); hint != "" {
-			if stat, err := os.Stat(hint); err == nil && !stat.IsDir() {
-				return append(args, "--session", hint)
-			}
-		}
-		return append(args, "--session-id", requested)
-	}
-	return append(args, "--session-id", sanitizeName(a.cfg.AgentID))
+	return append(args, sessionArgs...)
 }
 
 func (a *Adapter) resolvePiCommand() (name string, args []string, err error) {
-	piArgs := append(a.piArgs(), a.cfg.PiArgs...)
+	sessionArgs, err := a.sessionLaunchArgs()
+	if err != nil {
+		return "", nil, err
+	}
+	piArgs := append(a.piArgs(sessionArgs), a.cfg.PiArgs...)
 	candidates := []string{}
 	if a.cfg.PiBin != "" {
 		candidates = append(candidates, a.cfg.PiBin)
@@ -457,7 +708,7 @@ func (a *Adapter) spawnPi() error {
 	if err != nil {
 		return fmt.Errorf("stderr pipe: %w", err)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	adapterutil.ConfigureAgentProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start pi: %w", err)
 	}
@@ -477,22 +728,32 @@ func (a *Adapter) spawnPi() error {
 }
 
 func (a *Adapter) readStdout(r io.Reader) {
-	br := bufio.NewReaderSize(r, 256*1024)
-	for {
-		line, err := br.ReadString('\n')
-		if len(line) > 0 {
-			line = strings.TrimRight(line, "\r\n")
-			if strings.TrimSpace(line) != "" {
-				var rec rpcRecord
-				if jsonErr := json.Unmarshal([]byte(line), &rec); jsonErr != nil {
-					a.logf("unparsed pi stdout line: %v", jsonErr)
-				} else {
-					a.records <- &rec
-				}
-			}
+	scanner := adapterutil.NewNativeScanner(r)
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r\n")
+		if strings.TrimSpace(line) == "" {
+			continue
 		}
-		if err != nil {
+		var rec rpcRecord
+		if jsonErr := json.Unmarshal([]byte(line), &rec); jsonErr != nil {
+			a.logf("unparsed pi stdout line: %v", jsonErr)
+			continue
+		}
+		select {
+		case a.records <- &rec:
+		case <-a.closed:
 			return
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		// Pipe closure from child exit is reported by childExit; only real
+		// reader failures belong on readErrs.
+		if errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+			return
+		}
+		select {
+		case a.readErrs <- adapterutil.LineReadError("pi stdout", adapterproto.MaxNativeLineBytes, err):
+		case <-a.closed:
 		}
 	}
 }
@@ -512,13 +773,20 @@ func (a *Adapter) readStderr(r io.Reader) {
 }
 
 func (a *Adapter) readStdin(r io.Reader) {
-	commands := adapterutil.StreamInput(r)
+	commands, errs := adapterutil.StreamInputWithError(r)
 	for in := range commands {
 		select {
 		case a.cmds <- in:
 		case <-a.closed:
 			return
 		}
+	}
+	if err := <-errs; err != nil {
+		select {
+		case a.readErrs <- err:
+		case <-a.closed:
+		}
+		return
 	}
 	select {
 	case a.cmds <- adapterproto.Inbound{Type: "__eof"}:
@@ -584,22 +852,6 @@ func (a *Adapter) notifyTimeout(msg timeoutMsg) {
 	}
 }
 
-func (a *Adapter) startTurnTimer(requestID string) {
-	if _, ok := a.turnWatch[requestID]; ok {
-		return
-	}
-	a.turnWatch[requestID] = time.AfterFunc(a.turnTimeout(), func() {
-		a.notifyTimeout(timeoutMsg{kind: "turn", id: requestID})
-	})
-}
-
-func (a *Adapter) stopTurnTimer(requestID string) {
-	if timer, ok := a.turnWatch[requestID]; ok {
-		timer.Stop()
-		delete(a.turnWatch, requestID)
-	}
-}
-
 // ---------------------------------------------------------------------------
 // event handling
 // ---------------------------------------------------------------------------
@@ -611,6 +863,7 @@ func (a *Adapter) handleRecord(rec *rpcRecord) {
 	case "agent_start":
 		a.handleAgentStart()
 	case "turn_end":
+		a.noteTurnUsage(rec)
 		if text := assistantText(rec.Message); text != "" {
 			a.emit.Event("text", map[string]any{"text": text})
 		}
@@ -656,36 +909,80 @@ func (a *Adapter) handleResponse(rec *rpcRecord) {
 	}
 }
 
+func (a *Adapter) activeTurnID() string {
+	if a.turns == nil {
+		return ""
+	}
+	if turn := a.turns.ActiveTurn(); turn != nil {
+		return turn.RequestID
+	}
+	return ""
+}
+
 func (a *Adapter) handleAgentStart() {
 	a.streaming = true
-	if a.current == "" {
-		if len(a.awaitRun) > 0 {
-			a.current = a.awaitRun[0]
-			a.awaitRun = a.awaitRun[1:]
-		}
-		a.emit.Event("turn.start", map[string]any{"requestId": a.current})
+	requestID := a.activeTurnID()
+	if !a.turnStarted {
+		a.turnStarted = requestID != ""
+		a.resetTurnUsage()
+		a.emit.Event("turn.start", map[string]any{"requestId": requestID})
 		return
 	}
-	a.emit.Event("status", map[string]any{"phase": "agent_restart", "requestId": a.current})
+	// A retried/restarted low-level run continues the same hub turn, so the
+	// usage accumulator is intentionally kept.
+	a.emit.Event("status", map[string]any{"phase": "agent_restart", "requestId": requestID})
+}
+
+// noteTurnUsage adds one Pi turn_end record's usage to the active hub turn.
+// Records arriving while no hub turn is active are ignored so late usage from
+// a cancelled/timed-out run cannot leak into the next turn.
+func (a *Adapter) noteTurnUsage(rec *rpcRecord) {
+	if !a.turnStarted {
+		return
+	}
+	counts, ok := parsePiTurnUsage(rec)
+	if !ok {
+		return
+	}
+	a.turnUsage.add(counts)
+	a.usageSeen = true
+}
+
+// takeTurnUsage returns this turn's usage in the shared runtime.Event shape
+// (nil when the runtime reported none) and resets the accumulator.
+func (a *Adapter) takeTurnUsage() map[string]any {
+	if !a.usageSeen {
+		a.resetTurnUsage()
+		return nil
+	}
+	usage := a.turnUsage.asMap()
+	a.resetTurnUsage()
+	return usage
+}
+
+func (a *Adapter) resetTurnUsage() {
+	a.turnUsage = piTokenCounts{}
+	a.usageSeen = false
 }
 
 func (a *Adapter) handleAgentSettled(rec *rpcRecord) {
 	aborted := rec.Aborted != nil && *rec.Aborted
 	a.streaming = false
-	requestID := a.current
-	if requestID == "" && len(a.awaitRun) > 0 {
-		requestID = a.awaitRun[0]
-		a.awaitRun = a.awaitRun[1:]
+	turn := a.turns.ActiveTurn()
+	if turn == nil {
+		a.turnStarted = false
+		a.resetTurnUsage()
+		return
 	}
-	if requestID != "" {
-		a.stopTurnTimer(requestID)
-		reason := "end_turn"
-		if aborted {
-			reason = "aborted"
-		}
-		a.emit.Event("turn.end", map[string]any{"reason": reason, "requestId": requestID, "aborted": aborted})
+	reason := "end_turn"
+	if aborted {
+		reason = "aborted"
 	}
-	a.current = ""
+	data := map[string]any{"reason": reason, "requestId": turn.RequestID, "aborted": aborted}
+	if usage := a.takeTurnUsage(); usage != nil {
+		data["usage"] = usage
+	}
+	a.turns.FinishTurnData(data)
 }
 
 func (a *Adapter) onResponseTimeout(id string) {
@@ -702,20 +999,26 @@ func (a *Adapter) onResponseTimeout(id string) {
 	}
 }
 
-func (a *Adapter) onTurnTimeout(requestID string) {
-	delete(a.turnWatch, requestID)
-	a.awaitRun = removeString(a.awaitRun, requestID)
-	running := a.current == requestID
+func (a *Adapter) onTurnTimeout() {
+	turn := a.turns.ActiveTurn()
+	if turn == nil {
+		return
+	}
+	running := a.streaming
 	if running {
 		a.sendAbort()
 	}
 	a.emit.RetryableErrorEvent("TURN_TIMEOUT", fmt.Sprintf("pi turn did not settle within %s", a.turnTimeout()))
-	a.emit.Event("turn.end", map[string]any{"reason": "timeout", "requestId": requestID})
+	timeoutData := map[string]any{"reason": "timeout", "requestId": turn.RequestID}
+	if usage := a.takeTurnUsage(); usage != nil {
+		timeoutData["usage"] = usage
+	}
+	hadQueued := a.turns.QueueLen() > 0
 	if running {
-		a.current = ""
 		a.streaming = false
 	}
-	if len(a.awaitRun) > 0 {
+	a.turns.FinishTurnData(timeoutData)
+	if hadQueued {
 		a.emit.Event("status", map[string]any{"phase": "queue_dropped", "aborted": true})
 	}
 }
@@ -759,12 +1062,11 @@ func (a *Adapter) queueLimit() int {
 }
 
 func (a *Adapter) handleSend(in adapterproto.Inbound) {
-	requestID := in.RequestID
-	if requestID == "" {
-		requestID = a.nextID("send")
+	if in.RequestID == "" {
+		in.RequestID = a.nextID("send")
 	}
 	if strings.TrimSpace(in.Text) == "" {
-		a.emit.SendResult(requestID, false, "", false, "INVALID_ARGUMENT", "send.text is empty")
+		a.emit.SendResult(in.RequestID, false, "", false, "INVALID_ARGUMENT", "send.text is empty")
 		return
 	}
 	mode := in.Mode
@@ -772,94 +1074,126 @@ func (a *Adapter) handleSend(in adapterproto.Inbound) {
 		mode = "followup"
 	}
 	switch mode {
-	case "followup":
-		a.sendPrompt(requestID, in.Text, false)
-	case "steer":
-		// Steer targets a running turn. With no active/pending run a steer
-		// would be accepted but never start a turn (the message would stall),
-		// so apply it as an explicit idle degradation to a new followup turn.
-		if a.streaming || a.current != "" || len(a.awaitRun) > 0 {
-			a.sendSteer(requestID, in.Text)
-		} else {
-			a.sendPrompt(requestID, in.Text, true)
-		}
+	case "followup", "steer":
+		// The engine handles busy steer injection, explicit idle-steer
+		// degradation, the followup queue and dispatch.
+		a.turns.HandleSend(in, mode)
 	default:
-		a.emit.SendResult(requestID, false, "", false, "UNSUPPORTED_MODE", "pi adapter does not support mode "+mode)
+		a.emit.SendResult(in.RequestID, false, "", false, "UNSUPPORTED_MODE", "pi adapter does not support mode "+mode)
 	}
 }
 
-func (a *Adapter) sendPrompt(requestID, text string, degraded bool) {
-	a.awaitRun = append(a.awaitRun, requestID)
-	a.startTurnTimer(requestID)
-	payload := map[string]any{"type": "prompt", "message": text}
+// beginTurn sends the Pi prompt RPC for a turn started by TurnEngine. It is
+// the host half of the deferred turn start: send_result is emitted from the
+// RPC response and turn.start from agent_start.
+func (a *Adapter) beginTurn(cmd adapterproto.Inbound) bool {
+	requestID := cmd.RequestID
+	degraded := strings.EqualFold(strings.TrimSpace(cmd.Mode), "steer")
+	payload := map[string]any{"type": "prompt", "message": cmd.Text}
 	if a.streaming {
 		payload["streamingBehavior"] = "followUp"
 	}
 	_, err := a.request("prompt", sendAckTimeout, payload, func(rec *rpcRecord) {
 		if rec.Success == nil || !*rec.Success {
-			a.awaitRun = removeString(a.awaitRun, requestID)
-			if a.current == requestID {
-				a.current = ""
-				a.stopTurnTimer(requestID)
-				a.emit.Event("turn.end", map[string]any{"reason": "send_failed", "requestId": requestID})
-			}
-			a.emit.SendResult(requestID, false, "", false, "SEND_REJECTED", a.sanitize(responseError(rec)))
+			a.handlePromptFailure(requestID, rec)
 			return
 		}
-		switch disposition(rec) {
-		case "handled":
-			a.awaitRun = removeString(a.awaitRun, requestID)
-			a.stopTurnTimer(requestID)
-			if a.current == requestID {
-				a.current = ""
-			}
-			if degraded {
-				a.emit.SendResultWithDegrade(requestID, true, "followup", true, "agent-idle", "", "")
-			} else {
-				a.emit.SendResult(requestID, true, "", false, "", "")
-			}
-			a.emit.Event("turn.end", map[string]any{"reason": "handled", "requestId": requestID})
-		default:
-			if degraded {
-				a.emit.SendResultWithDegrade(requestID, true, "followup", true, "agent-idle", "", "")
-			} else {
-				a.emit.SendResult(requestID, true, "followup", false, "", "")
-			}
+		if disposition(rec) == "handled" {
+			a.handlePromptHandled(requestID, degraded)
+			return
 		}
+		// Emits the ok send_result once: a queued send was already
+		// acknowledged when queued, and a direct turn is acknowledged here.
+		a.turns.AckTurnStart(requestID)
 	}, func() {
-		a.awaitRun = removeString(a.awaitRun, requestID)
-		a.stopTurnTimer(requestID)
-		a.emit.SendResult(requestID, false, "", false, "SEND_TIMEOUT", "pi did not acknowledge prompt")
+		a.handlePromptAckTimeout(requestID)
 	})
 	if err != nil {
-		a.awaitRun = removeString(a.awaitRun, requestID)
-		a.stopTurnTimer(requestID)
 		a.emit.SendResult(requestID, false, "", false, "RUNTIME_EXITED", err.Error())
+		return false
 	}
+	return true
 }
 
-func (a *Adapter) sendSteer(requestID, text string) {
-	_, err := a.request("steer", sendAckTimeout, map[string]any{"type": "steer", "message": text}, func(rec *rpcRecord) {
-		if rec.Success == nil || !*rec.Success {
-			a.emit.SendResult(requestID, false, "", false, "SEND_REJECTED", a.sanitize(responseError(rec)))
+func (a *Adapter) handlePromptFailure(requestID string, rec *rpcRecord) {
+	message := a.sanitize(responseError(rec))
+	turn := a.turns.ActiveTurn()
+	if turn != nil && turn.RequestID == requestID && a.turnStarted {
+		data := map[string]any{"reason": "send_failed", "requestId": requestID}
+		if usage := a.takeTurnUsage(); usage != nil {
+			data["usage"] = usage
+		}
+		a.turns.FinishTurnData(data)
+		a.emit.SendResult(requestID, false, "", false, "SEND_REJECTED", message)
+		return
+	}
+	if turn != nil && turn.RequestID == requestID {
+		a.turns.FailTurnStart(requestID, "SEND_REJECTED", message)
+		return
+	}
+	a.emit.SendResult(requestID, false, "", false, "SEND_REJECTED", message)
+}
+
+func (a *Adapter) handlePromptHandled(requestID string, degraded bool) {
+	turn := a.turns.ActiveTurn()
+	matches := turn != nil && turn.RequestID == requestID
+	// A queued send was already acknowledged when it entered the queue.
+	if !matches || !turn.StartReported {
+		if degraded {
+			a.emit.SendResultWithDegrade(requestID, true, "followup", true, "agent-idle", "", "")
+		} else {
+			a.emit.SendResult(requestID, true, "", false, "", "")
+		}
+	}
+	if matches {
+		// A handled prompt starts no run and consumes no modeled tokens.
+		a.turns.FinishTurnData(map[string]any{"reason": "handled", "requestId": requestID})
+		return
+	}
+	a.emit.Event("turn.end", map[string]any{"reason": "handled", "requestId": requestID})
+}
+
+func (a *Adapter) handlePromptAckTimeout(requestID string) {
+	turn := a.turns.ActiveTurn()
+	if turn != nil && turn.RequestID == requestID {
+		if !a.turnStarted {
+			a.turns.FailTurnStart(requestID, "SEND_TIMEOUT", "pi did not acknowledge prompt")
 			return
 		}
-		a.emit.SendResult(requestID, true, "steer", false, "", "")
+		a.turns.StopTurnTimer()
+	}
+	a.emit.SendResult(requestID, false, "", false, "SEND_TIMEOUT", "pi did not acknowledge prompt")
+}
+
+// injectSteer sends the Pi steer RPC for the active turn. The acknowledgment
+// is asynchronous (SteerDeferred), so the RPC callback emits the send_result.
+func (a *Adapter) injectSteer(cmd adapterproto.Inbound) adapterutil.SteerResult {
+	_, err := a.request("steer", sendAckTimeout, map[string]any{"type": "steer", "message": cmd.Text}, func(rec *rpcRecord) {
+		if rec.Success == nil || !*rec.Success {
+			a.emit.SendResult(cmd.RequestID, false, "", false, "SEND_REJECTED", a.sanitize(responseError(rec)))
+			return
+		}
+		a.emit.SendResult(cmd.RequestID, true, "steer", false, "", "")
 		a.emit.Event("status", map[string]any{"phase": "steer_queued", "disposition": disposition(rec)})
 	}, func() {
-		a.emit.SendResult(requestID, false, "", false, "SEND_TIMEOUT", "pi did not acknowledge steer")
+		a.emit.SendResult(cmd.RequestID, false, "", false, "SEND_TIMEOUT", "pi did not acknowledge steer")
 	})
 	if err != nil {
-		a.emit.SendResult(requestID, false, "", false, "RUNTIME_EXITED", err.Error())
+		a.emit.SendResult(cmd.RequestID, false, "", false, "RUNTIME_EXITED", err.Error())
 	}
+	return adapterutil.SteerDeferred
 }
 
 func (a *Adapter) handleCancel(in adapterproto.Inbound) {
-	if expected := strings.TrimSpace(in.ExpectedTurnID); expected != "" && a.current != expected {
-		a.emit.CancelResult(in.RequestID, true, false, "", "")
-		return
+	turn := a.turns.ActiveTurn()
+	cancelled := a.streaming
+	if expected := strings.TrimSpace(in.ExpectedTurnID); expected != "" {
+		if turn == nil || !a.streaming || turn.RequestID != expected {
+			a.emit.CancelResult(in.RequestID, true, false, "", "")
+			return
+		}
+		cancelled = true
 	}
-	cancelled := a.current != "" || a.streaming
 	a.emit.CancelResult(in.RequestID, true, cancelled, "", "")
 	if cancelled {
 		a.sendAbort()
@@ -995,9 +1329,9 @@ func (a *Adapter) finish(code int, fatalMessage string) {
 	a.fatalMsg = fatalMessage
 	a.shutdownStarted = true
 	close(a.ensureClosedCh())
-	for id, timer := range a.turnWatch {
-		timer.Stop()
-		delete(a.turnWatch, id)
+	if a.turns != nil {
+		a.turns.StopDispatching()
+		a.turns.StopTurnTimer()
 	}
 	for id, call := range a.pending {
 		if call.timer != nil {
@@ -1021,19 +1355,21 @@ func (a *Adapter) loop(ctx context.Context, initTimer *time.Timer) {
 		select {
 		case rec := <-a.records:
 			a.handleRecord(rec)
+		case err := <-a.readErrs:
+			a.fatal("RUNTIME_READ_FAILED", err.Error())
 		case in := <-a.cmds:
 			a.handleInbound(in)
 		case err := <-a.childExit:
 			a.childDown = true
 			a.onChildExit(err)
+		case <-a.turns.TimeoutChan():
+			a.onTurnTimeout()
 		case msg := <-a.timeouts:
 			switch msg.kind {
 			case "init":
 				a.fatal("PI_INIT_TIMEOUT", fmt.Sprintf("pi did not answer get_state within %s", initTimeout))
 			case "response":
 				a.onResponseTimeout(msg.id)
-			case "turn":
-				a.onTurnTimeout(msg.id)
 			}
 		case <-ctx.Done():
 			a.shutdown(0)
@@ -1075,15 +1411,6 @@ func responseError(rec *rpcRecord) string {
 		return rec.Error
 	}
 	return "pi rejected the command"
-}
-
-func removeString(list []string, target string) []string {
-	for i, value := range list {
-		if value == target {
-			return append(list[:i:i], list[i+1:]...)
-		}
-	}
-	return list
 }
 
 func assistantText(raw json.RawMessage) string {

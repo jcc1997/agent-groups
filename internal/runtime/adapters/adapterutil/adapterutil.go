@@ -142,12 +142,59 @@ func (e *Emitter) CancelResult(requestID string, ok, cancelled bool, errCode, er
 	e.Encode(frame)
 }
 
-// Event emits one normalized event frame.
+// Event emits one normalized event frame. Oversized text/message fields are
+// bounded by the shared limits (adapterproto.MaxEventTextBytes /
+// MaxEventMessageBytes) so huge model output can never produce a frame over
+// the driver protocol line limit; ordinary event payloads pass through
+// unchanged.
 func (e *Emitter) Event(name string, data map[string]any) {
 	if data == nil {
 		data = map[string]any{}
 	}
-	e.Encode(EventFrame{Type: "event", Event: name, Data: data, Traceparent: e.currentTraceparent()})
+	e.Encode(EventFrame{Type: "event", Event: name, Data: boundEventData(data), Traceparent: e.currentTraceparent()})
+}
+
+func eventFieldLimit(key string) int {
+	switch key {
+	case "text":
+		return adapterproto.MaxEventTextBytes
+	case "message", "errorMessage":
+		return adapterproto.MaxEventMessageBytes
+	default:
+		return 0
+	}
+}
+
+// boundEventData returns data unchanged when no bounded string field exceeds
+// its limit; otherwise it returns a shallow copy with those fields truncated
+// (the caller's map is never mutated).
+func boundEventData(data map[string]any) map[string]any {
+	oversized := false
+	for key, value := range data {
+		limit := eventFieldLimit(key)
+		if limit <= 0 {
+			continue
+		}
+		if text, ok := value.(string); ok && len(text) > limit {
+			oversized = true
+			break
+		}
+	}
+	if !oversized {
+		return data
+	}
+	out := make(map[string]any, len(data))
+	for key, value := range data {
+		limit := eventFieldLimit(key)
+		if limit > 0 {
+			if text, ok := value.(string); ok && len(text) > limit {
+				out[key] = Truncate(text, limit)
+				continue
+			}
+		}
+		out[key] = value
+	}
+	return out
 }
 
 // ErrorEvent emits an event:error frame.
@@ -345,11 +392,21 @@ func NormalizeError(code, message string, retryable bool) (string, bool) {
 // StreamInput reads hub → adapter commands from r until EOF, delivering them on
 // the returned channel. The channel is closed on EOF/read error.
 func StreamInput(r io.Reader) <-chan adapterproto.Inbound {
+	out, _ := StreamInputWithError(r)
+	return out
+}
+
+// StreamInputWithError is StreamInput with a read-error report. The error
+// channel receives the scanner error (never io.EOF) when the stream stopped
+// because of an oversized or failed line; it is then closed. EOF leaves it
+// empty and closed.
+func StreamInputWithError(r io.Reader) (<-chan adapterproto.Inbound, <-chan error) {
 	out := make(chan adapterproto.Inbound, 64)
+	errs := make(chan error, 1)
 	go func() {
 		defer close(out)
-		scanner := bufio.NewScanner(r)
-		scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+		defer close(errs)
+		scanner := NewProtocolScanner(r)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
 			if line == "" {
@@ -364,8 +421,39 @@ func StreamInput(r io.Reader) <-chan adapterproto.Inbound {
 			}
 			out <- in
 		}
+		if err := scanner.Err(); err != nil {
+			errs <- LineReadError("hub stdin", adapterproto.MaxLineBytes, err)
+		}
 	}()
-	return out
+	return out, errs
+}
+
+// NewProtocolScanner returns a line scanner bounded to the hub↔driver protocol
+// frame limit (adapterproto.MaxLineBytes).
+func NewProtocolScanner(r io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), adapterproto.MaxLineBytes)
+	return scanner
+}
+
+// NewNativeScanner returns a line scanner bounded to the raw vendor-CLI stdout
+// line limit (adapterproto.MaxNativeLineBytes).
+func NewNativeScanner(r io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), adapterproto.MaxNativeLineBytes)
+	return scanner
+}
+
+// LineReadError reports a bounded line reader failure with its source and the
+// applicable byte limit. A too-long line maps to adapterproto.ErrLineTooLong.
+func LineReadError(source string, limit int, err error) error {
+	if err == nil {
+		return nil
+	}
+	if limit <= 0 {
+		limit = adapterproto.MaxLineBytes
+	}
+	return fmt.Errorf("%s: %w", source, adapterproto.LineError(err, limit))
 }
 
 // Truncate bounds a diagnostic string.

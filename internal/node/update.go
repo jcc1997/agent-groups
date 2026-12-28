@@ -1,6 +1,6 @@
 package node
 
-// M14 node self-update (hub-hosted artifacts).
+// M14 node self-update (hub-hosted artifacts) + REL-4 backup/health/rollback.
 //
 // The hub serves per-platform node binaries from its own data directory
 // (<dataDir>/node-dist/<version>/manifest.json). When the boss requests an
@@ -15,12 +15,29 @@ package node
 //  3. verifies the downloaded byte count and sha256 against the frame, chmods
 //     0755 and fsyncs; ANY failure removes the temp file and leaves the running
 //     binary untouched, reporting UPDATE_FAILED via node.ack;
-//  4. atomically renames over the executable and syscall.Exec's the new image
-//     in place. The PID stays the same, so systemd/launchd need no change; the
-//     node reconnects and sends node.hello with the new version.
+//  4. runs a bounded preflight (`<artifact> version`) to prove the new build
+//     executes and reports the expected version;
+//  5. atomically preserves the current executable as `<exe>.prev` and writes a
+//     pending health-check state file (`<exe>.update.json`), then atomically
+//     renames the new artifact over the executable and syscall.Exec's it in
+//     place (same PID, so systemd/launchd need no change; the node reconnects
+//     and sends node.hello with the new version).
+//
+// Startup health (REL-4): the freshly updated binary must complete the hub
+// handshake (`node.welcome`) within the health timeout. If startup returns an
+// error, the timeout elapses, or the binary crashes and is restarted (the
+// attempt counter catches it), the node atomically restores `<exe>.prev`,
+// clears the pending state, queues an UPDATE_FAILED ack for the original
+// update command, and re-execs the previous binary. A successful handshake
+// marks the update healthy while keeping `.prev` for explicit rollback.
+//
+// Explicit rollback: `ag node update --rollback` (local CLI) or a hub
+// node.update frame with `action:"rollback"` restores `.prev` atomically.
 //
 // Old nodes that predate the node.update handler ignore the unknown frame
 // type and must be upgraded manually once before hub-driven updates can work.
+// Once a node runs this implementation, every later update is backed up and
+// health-checked.
 
 import (
 	"context"
@@ -34,8 +51,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -50,14 +69,76 @@ const (
 	// release binaries over a slow uplink).
 	updateDownloadTimeout = 10 * time.Minute
 	// updateTempPattern keeps in-progress downloads hidden and recognizable next
-	// to the executable; they are removed on failure and overwritten on success.
+	// to the executable; they are removed on failure and renamed on success.
 	updateTempPattern = ".agent-groups-update-*"
+	// updatePrevSuffix holds the last installed executable before an update.
+	// It is kept after a healthy update for explicit/manual rollback.
+	updatePrevSuffix = ".prev"
+	// updateStateSuffix stores pending/healthy update metadata next to the exe.
+	updateStateSuffix = ".update.json"
+	// updateReportSuffix holds an UPDATE_FAILED ack to send after a rollback
+	// reconnects to the hub.
+	updateReportSuffix = ".update-report.json"
+
+	updatePrevTempPattern   = ".agent-groups-prev-*"
+	updateStateTempPattern  = ".agent-groups-state-*"
+	updateReportTempPattern = ".agent-groups-report-*"
+
+	// updateHealthMaxAttempts is the number of starts granted to a freshly
+	// installed build before its pending health state forces a rollback. One
+	// attempt means a crash on first start rolls back on the supervisor's next
+	// restart instead of looping forever on a bad version.
+	updateHealthMaxAttempts = 1
+	// defaultUpdateHealthTimeout bounds how long a freshly updated binary may
+	// take to start and complete node.hello/node.welcome before rollback.
+	defaultUpdateHealthTimeout = 30 * time.Second
 )
 
-// execSelf replaces the current process image. It only returns on error; tests
-// can override it to observe a successful update without replacing the test
-// binary.
-var execSelf = syscall.Exec
+var (
+	// updatePreflightTimeout bounds the `<artifact> version` probe run before
+	// the executable is replaced.
+	updatePreflightTimeout = 10 * time.Second
+	// execSelf replaces the current process image. It only returns on error;
+	// tests can override it to observe a successful update/rollback without
+	// replacing the test binary.
+	execSelf = syscall.Exec
+	// nodeExecutable resolves the real executable path. Tests override it to
+	// point update/rollback state at a temp directory instead of the test
+	// binary.
+	nodeExecutable = executablePath
+)
+
+// updateState is persisted next to the executable across the re-exec and any
+// supervisor restarts so a bad build can be recognized and rolled back.
+type updateState struct {
+	TargetVersion   string `json:"targetVersion"`
+	PreviousVersion string `json:"previousVersion,omitempty"`
+	CommandID       string `json:"commandId,omitempty"`
+	Attempts        int    `json:"attempts,omitempty"`
+	Healthy         bool   `json:"healthy,omitempty"`
+	UpdatedAt       string `json:"updatedAt,omitempty"`
+}
+
+// updateFailureReport is queued before an automatic rollback and flushed as a
+// node.ack (UPDATE_FAILED) on the next successful hub handshake.
+type updateFailureReport struct {
+	CommandID       string `json:"commandId"`
+	TargetVersion   string `json:"targetVersion,omitempty"`
+	PreviousVersion string `json:"previousVersion,omitempty"`
+	Error           string `json:"error"`
+	At              string `json:"at,omitempty"`
+}
+
+// RollbackResult reports a completed local rollback of the node executable.
+type RollbackResult struct {
+	Executable      string
+	RestoredVersion string
+	ReplacedVersion string
+}
+
+func prevExecutablePath(exePath string) string { return exePath + updatePrevSuffix }
+func updateStatePath(exePath string) string    { return exePath + updateStateSuffix }
+func updateReportPath(exePath string) string   { return exePath + updateReportSuffix }
 
 // beginNodeUpdate reserves the single update slot; false when one is running.
 func (c *Client) beginNodeUpdate() bool {
@@ -76,9 +157,10 @@ func (c *Client) endNodeUpdate() {
 	c.updateMu.Unlock()
 }
 
-// handleNodeUpdate processes one node.update frame. On failure it reports
-// UPDATE_FAILED via node.ack and keeps serving on the existing connection; on
-// success it never returns (the process image is replaced).
+// handleNodeUpdate processes one node.update frame (update or rollback). On
+// failure it reports UPDATE_FAILED via node.ack and keeps serving on the
+// existing connection; on success it never returns (the process image is
+// replaced).
 func (c *Client) handleNodeUpdate(ctx context.Context, cfg Config, frame nodewire.Frame, writer *wsWriter) {
 	ackFailure := func(reason string) {
 		slog.Warn("node update failed", "commandId", frame.ID, "error", reason)
@@ -99,28 +181,56 @@ func (c *Client) handleNodeUpdate(ctx context.Context, cfg Config, frame nodewir
 	if target.CommandID == "" {
 		target.CommandID = frame.ID
 	}
-	if _, ok := version.Parse(target.Version); !ok {
-		ackFailure(fmt.Sprintf("invalid update target version %q", target.Version))
-		return
-	}
-	if version.SameLabel(target.Version, Version) {
-		ackFailure(fmt.Sprintf("node is already running version %s", Version))
-		return
-	}
-	exe, err := executablePath()
-	if err != nil {
-		ackFailure("resolve executable: " + err.Error())
-		return
-	}
-	httpClient := &http.Client{Timeout: updateDownloadTimeout}
-	if err := installNodeUpdate(ctx, httpClient, cfg.HubURL, cfg.Token, target, exe); err != nil {
-		ackFailure(err.Error())
-		return
-	}
-	slog.Info("node update installed; re-executing", "version", target.Version,
-		"platform", target.Platform, "executable", exe)
-	if err := execSelf(exe, os.Args, os.Environ()); err != nil {
-		ackFailure("re-exec updated binary: " + err.Error())
+	switch strings.TrimSpace(target.Action) {
+	case "", nodewire.NodeUpdateActionUpdate:
+		if _, ok := version.Parse(target.Version); !ok {
+			ackFailure(fmt.Sprintf("invalid update target version %q", target.Version))
+			return
+		}
+		if version.SameLabel(target.Version, Version) {
+			ackFailure(fmt.Sprintf("node is already running version %s", Version))
+			return
+		}
+		exe, err := nodeExecutable()
+		if err != nil {
+			ackFailure("resolve executable: " + err.Error())
+			return
+		}
+		httpClient := &http.Client{Timeout: updateDownloadTimeout}
+		if err := installNodeUpdate(ctx, httpClient, cfg.HubURL, cfg.Token, target, exe, Version); err != nil {
+			ackFailure(err.Error())
+			return
+		}
+		slog.Info("node update installed; re-executing", "version", target.Version,
+			"platform", target.Platform, "executable", exe, "previous", Version)
+		if err := execSelf(exe, os.Args, os.Environ()); err != nil {
+			// The replacement never started; restore the previous binary so a
+			// later service restart does not keep launching the new image.
+			if _, rbErr := rollbackInstalledUpdate(exe); rbErr != nil {
+				slog.Error("node update rollback after failed re-exec failed", "error", rbErr)
+			}
+			ackFailure("re-exec updated binary: " + err.Error())
+			return
+		}
+	case nodewire.NodeUpdateActionRollback:
+		exe, err := nodeExecutable()
+		if err != nil {
+			ackFailure("resolve executable: " + err.Error())
+			return
+		}
+		res, err := rollbackInstalledUpdate(exe)
+		if err != nil {
+			ackFailure(err.Error())
+			return
+		}
+		slog.Info("node rollback installed; re-executing", "from", res.ReplacedVersion,
+			"to", res.RestoredVersion, "executable", exe, "commandId", target.CommandID)
+		if err := execSelf(exe, os.Args, os.Environ()); err != nil {
+			ackFailure("re-exec rolled back binary: " + err.Error())
+			return
+		}
+	default:
+		ackFailure(fmt.Sprintf("unsupported node.update action %q", target.Action))
 		return
 	}
 }
@@ -147,10 +257,11 @@ func resolveExecutable(exe string) (string, error) {
 	return filepath.Abs(resolved)
 }
 
-// installNodeUpdate downloads the target artifact from the hub, verifies it
-// and atomically renames it over exePath. On any error exePath is untouched
-// and no temp file is left behind.
-func installNodeUpdate(ctx context.Context, httpClient *http.Client, hubURL, token string, target nodewire.NodeUpdate, exePath string) error {
+// installNodeUpdate downloads the target artifact from the hub, verifies it,
+// preflights it, preserves the current executable as `.prev`, persists pending
+// health state, and atomically renames the new artifact over exePath. On any
+// error exePath is untouched and no temp file is left behind.
+func installNodeUpdate(ctx context.Context, httpClient *http.Client, hubURL, token string, target nodewire.NodeUpdate, exePath, currentVersion string) error {
 	if err := validateUpdateTarget(target, exePath); err != nil {
 		return err
 	}
@@ -158,11 +269,522 @@ func installNodeUpdate(ctx context.Context, httpClient *http.Client, hubURL, tok
 	if err != nil {
 		return err
 	}
+	tmpCommitted := false
+	defer func() {
+		if !tmpCommitted {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := preflightUpdateBinary(ctx, tmp, target.Version); err != nil {
+		return fmt.Errorf("update preflight: %w", err)
+	}
+	prevTmp, err := stagePreviousExecutable(exePath)
+	if err != nil {
+		return fmt.Errorf("backup current executable: %w", err)
+	}
+	prevCommitted := false
+	defer func() {
+		if !prevCommitted {
+			_ = os.Remove(prevTmp)
+		}
+	}()
+	state := updateState{
+		TargetVersion:   target.Version,
+		PreviousVersion: currentVersion,
+		CommandID:       target.CommandID,
+		UpdatedAt:       time.Now().UTC().Format(time.RFC3339),
+	}
+	stateTmp, err := writeUpdateStateTemp(exePath, state)
+	if err != nil {
+		return fmt.Errorf("write update state: %w", err)
+	}
+	stateCommitted := false
+	defer func() {
+		if !stateCommitted {
+			_ = os.Remove(stateTmp)
+		}
+	}()
+	if err := os.Rename(prevTmp, prevExecutablePath(exePath)); err != nil {
+		return fmt.Errorf("save previous executable: %w", err)
+	}
+	prevCommitted = true
+	if err := os.Rename(stateTmp, updateStatePath(exePath)); err != nil {
+		return fmt.Errorf("commit update state: %w", err)
+	}
+	stateCommitted = true
 	if err := os.Rename(tmp, exePath); err != nil {
-		_ = os.Remove(tmp)
+		_ = clearUpdateState(exePath)
 		return fmt.Errorf("install node update: %w", err)
 	}
+	tmpCommitted = true
 	return nil
+}
+
+// preflightUpdateBinary runs the downloaded artifact's local `version`
+// subcommand with a bounded timeout. It proves the new build can execute and
+// reports the version promised by the hub manifest before replacing the
+// currently working executable.
+func preflightUpdateBinary(ctx context.Context, path, wantVersion string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	pctx, cancel := context.WithTimeout(ctx, updatePreflightTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(pctx, path, "version").Output()
+	if err != nil {
+		if errors.Is(pctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("version probe timed out after %s", updatePreflightTimeout)
+		}
+		return fmt.Errorf("version probe failed: %w", err)
+	}
+	got := strings.TrimSpace(string(out))
+	if !version.SameLabel(got, wantVersion) {
+		return fmt.Errorf("version probe reported %q, want %s", got, wantVersion)
+	}
+	return nil
+}
+
+// stagePreviousExecutable writes a private copy (hardlink when possible, copy
+// fallback) of the current executable to a temp file in the same directory. It
+// is renamed to `.prev` only once the update is ready to commit.
+func stagePreviousExecutable(exePath string) (string, error) {
+	info, err := os.Lstat(exePath)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", exePath)
+	}
+	if info.Size() == 0 {
+		return "", fmt.Errorf("%s is empty", exePath)
+	}
+	dir := filepath.Dir(exePath)
+	f, err := os.CreateTemp(dir, updatePrevTempPattern)
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	if err := os.Remove(tmp); err != nil {
+		return "", err
+	}
+	if err := os.Link(exePath, tmp); err == nil {
+		return tmp, nil
+	}
+	// Fallback (filesystems without hardlinks): copy the bytes and mode.
+	src, err := os.Open(exePath)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = src.Close() }()
+	dst, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
+	if err != nil {
+		return "", err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = dst.Close()
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := io.Copy(dst, src); err != nil {
+		return "", err
+	}
+	if err := dst.Chmod(info.Mode().Perm()); err != nil {
+		return "", err
+	}
+	if err := dst.Sync(); err != nil {
+		return "", err
+	}
+	if err := dst.Close(); err != nil {
+		return "", err
+	}
+	cleanup = false
+	return tmp, nil
+}
+
+// rollbackInstalledUpdate atomically restores `<exe>.prev` over exePath and
+// clears pending/healthy update state. The previous binary is consumed (moved
+// into place), so a second rollback without a new update reports no previous
+// version.
+func rollbackInstalledUpdate(exePath string) (RollbackResult, error) {
+	if strings.TrimSpace(exePath) == "" {
+		return RollbackResult{}, errors.New("rollback: executable path is required")
+	}
+	prevPath := prevExecutablePath(exePath)
+	info, err := os.Lstat(prevPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return RollbackResult{}, fmt.Errorf("no previous node version to roll back to (%s not found)", prevPath)
+	}
+	if err != nil {
+		return RollbackResult{}, fmt.Errorf("inspect previous node binary: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return RollbackResult{}, fmt.Errorf("previous node binary %s is not a regular file", prevPath)
+	}
+	if info.Size() == 0 {
+		return RollbackResult{}, fmt.Errorf("previous node binary %s is empty", prevPath)
+	}
+	if info.Mode().Perm()&0o111 == 0 {
+		return RollbackResult{}, fmt.Errorf("previous node binary %s is not executable", prevPath)
+	}
+	res := RollbackResult{Executable: exePath}
+	if st, ok, _ := loadUpdateState(exePath); ok {
+		res.RestoredVersion = st.PreviousVersion
+		res.ReplacedVersion = st.TargetVersion
+	}
+	if err := os.Rename(prevPath, exePath); err != nil {
+		return RollbackResult{}, fmt.Errorf("restore previous node binary: %w", err)
+	}
+	if err := clearUpdateState(exePath); err != nil {
+		slog.Warn("clear node update state after rollback failed", "error", err)
+	}
+	return res, nil
+}
+
+// RollbackNodeUpdate restores the previous node executable (`.prev`) for the
+// currently running binary. It backs `ag node update --rollback`.
+func RollbackNodeUpdate() (RollbackResult, error) {
+	exe, err := nodeExecutable()
+	if err != nil {
+		return RollbackResult{}, fmt.Errorf("resolve node executable: %w", err)
+	}
+	return rollbackInstalledUpdate(exe)
+}
+
+// UpdateHealthCheck is active for a freshly installed build until it completes
+// the hub handshake (Healthy) or fails/times out (automatic rollback).
+type UpdateHealthCheck struct {
+	exePath         string
+	targetVersion   string
+	previousVersion string
+	commandID       string
+
+	mu    sync.Mutex
+	done  bool
+	timer *time.Timer
+}
+
+// BeginUpdateHealthCheck is called at `node run` startup. When the running
+// binary is a freshly installed update (pending state matches Version), it
+// starts the health timer (or rolls back immediately if a previous attempt
+// already failed). Other starts are a no-op returning (nil, nil).
+func BeginUpdateHealthCheck() (*UpdateHealthCheck, error) {
+	exe, err := nodeExecutable()
+	if err != nil {
+		slog.Warn("node update health check skipped: resolve executable", "error", err)
+		return nil, nil
+	}
+	return beginUpdateHealthCheck(exe, Version, defaultUpdateHealthTimeout)
+}
+
+func beginUpdateHealthCheck(exePath, runningVersion string, timeout time.Duration) (*UpdateHealthCheck, error) {
+	if timeout <= 0 {
+		timeout = defaultUpdateHealthTimeout
+	}
+	st, ok, err := loadUpdateState(exePath)
+	if err != nil {
+		slog.Warn("node update state unreadable; discarding", "error", err)
+		_ = clearUpdateState(exePath)
+		return nil, nil
+	}
+	if !ok {
+		return nil, nil
+	}
+	if !version.SameLabel(runningVersion, st.TargetVersion) {
+		// Stale state: the update never committed (exe still old) or this is
+		// already the previous/older binary.
+		slog.Warn("discarding stale node update state", "runningVersion", runningVersion, "targetVersion", st.TargetVersion)
+		_ = clearUpdateState(exePath)
+		return nil, nil
+	}
+	if st.Healthy {
+		return nil, nil
+	}
+	if st.Attempts >= updateHealthMaxAttempts {
+		reason := fmt.Sprintf("node update to %s did not become healthy after %d attempt(s)", st.TargetVersion, st.Attempts)
+		return rollbackAfterFailedStart(exePath, st, reason)
+	}
+	st.Attempts++
+	st.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if err := saveUpdateState(exePath, st); err != nil {
+		slog.Warn("persist node update health attempt failed", "error", err)
+	}
+	h := &UpdateHealthCheck{
+		exePath:         exePath,
+		targetVersion:   st.TargetVersion,
+		previousVersion: st.PreviousVersion,
+		commandID:       st.CommandID,
+	}
+	h.mu.Lock()
+	h.timer = time.AfterFunc(timeout, func() {
+		h.Failed(fmt.Sprintf("node update to %s did not connect to the hub within %s", st.TargetVersion, timeout))
+	})
+	h.mu.Unlock()
+	return h, nil
+}
+
+// Healthy marks the pending update healthy after node.welcome succeeded. It
+// stops the rollback timer and persists Healthy state (keeping `.prev` available
+// for explicit rollback).
+func (h *UpdateHealthCheck) Healthy() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.done {
+		h.mu.Unlock()
+		return
+	}
+	h.done = true
+	if h.timer != nil {
+		h.timer.Stop()
+	}
+	h.mu.Unlock()
+	st, ok, err := loadUpdateState(h.exePath)
+	if err != nil {
+		slog.Warn("mark node update healthy: read state failed", "error", err)
+		return
+	}
+	if !ok || !version.SameLabel(st.TargetVersion, h.targetVersion) {
+		return
+	}
+	st.Healthy = true
+	st.Attempts = 0
+	st.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if err := saveUpdateState(h.exePath, st); err != nil {
+		slog.Warn("mark node update healthy: save state failed", "error", err)
+		return
+	}
+	slog.Info("node update healthy", "version", h.targetVersion, "previousVersion", h.previousVersion)
+}
+
+// Failed rolls back immediately when node startup fails before the handshake
+// (including runNodeRun returning an error). Idempotent with Healthy/timer.
+func (h *UpdateHealthCheck) Failed(reason string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.done {
+		h.mu.Unlock()
+		return
+	}
+	h.done = true
+	if h.timer != nil {
+		h.timer.Stop()
+	}
+	h.mu.Unlock()
+	st, ok, err := loadUpdateState(h.exePath)
+	if err != nil || !ok || !version.SameLabel(st.TargetVersion, h.targetVersion) {
+		return
+	}
+	if _, err := rollbackAfterFailedStart(h.exePath, st, reason); err != nil {
+		slog.Error("node update rollback/re-exec failed", "error", err)
+	}
+}
+
+// rollbackAfterFailedStart queues an UPDATE_FAILED report for the hub, restores
+// `.prev` and re-execs the previous binary. On rollback failure it clears
+// pending state so a later restart cannot loop on the same broken update.
+func rollbackAfterFailedStart(exePath string, st updateState, reason string) (*UpdateHealthCheck, error) {
+	slog.Error("node update failed health check; rolling back",
+		"targetVersion", st.TargetVersion, "previousVersion", st.PreviousVersion, "reason", reason)
+	queueUpdateFailureReport(exePath, updateFailureReport{
+		CommandID:       st.CommandID,
+		TargetVersion:   st.TargetVersion,
+		PreviousVersion: st.PreviousVersion,
+		Error:           reason,
+		At:              time.Now().UTC().Format(time.RFC3339),
+	})
+	res, err := rollbackInstalledUpdate(exePath)
+	if err != nil {
+		slog.Error("node update rollback failed",
+			"targetVersion", st.TargetVersion, "previousVersion", st.PreviousVersion, "error", err)
+		_ = clearUpdateState(exePath)
+		return nil, fmt.Errorf("node update rollback: %w", err)
+	}
+	slog.Info("node update rolled back; re-executing previous binary",
+		"from", res.ReplacedVersion, "to", res.RestoredVersion, "executable", exePath)
+	if err := execSelf(exePath, os.Args, os.Environ()); err != nil {
+		return nil, fmt.Errorf("re-exec rolled-back node binary: %w", err)
+	}
+	return &UpdateHealthCheck{
+		exePath:         exePath,
+		targetVersion:   st.TargetVersion,
+		previousVersion: st.PreviousVersion,
+		commandID:       st.CommandID,
+		done:            true,
+	}, nil
+}
+
+// flushUpdateFailureReport sends a queued UPDATE_FAILED ack for the last update
+// command after a rollback reconnects to the hub. On write failure the report
+// stays on disk for the next reconnect.
+func (c *Client) flushUpdateFailureReport(writer *wsWriter) {
+	exe, err := nodeExecutable()
+	if err != nil {
+		return
+	}
+	report, ok, err := loadUpdateFailureReport(exe)
+	if err != nil || !ok {
+		return
+	}
+	if strings.TrimSpace(report.CommandID) == "" {
+		clearUpdateFailureReport(exe)
+		return
+	}
+	if strings.TrimSpace(report.Error) == "" {
+		report.Error = "node update failed"
+	}
+	payload, err := json.Marshal(nodewire.Ack{
+		CommandID: report.CommandID,
+		ErrorCode: shared.CodeUpdateFailed,
+		Error:     report.Error,
+	})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wsWriteTimeout)
+	defer cancel()
+	if err := writer.write(ctx, nodewire.Frame{ID: report.CommandID, Type: nodewire.TypeNodeAck, Payload: payload}); err != nil {
+		return
+	}
+	clearUpdateFailureReport(exe)
+}
+
+func loadUpdateState(exePath string) (updateState, bool, error) {
+	raw, err := os.ReadFile(updateStatePath(exePath))
+	if errors.Is(err, os.ErrNotExist) {
+		return updateState{}, false, nil
+	}
+	if err != nil {
+		return updateState{}, false, err
+	}
+	var st updateState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return updateState{}, false, fmt.Errorf("decode node update state: %w", err)
+	}
+	return st, true, nil
+}
+
+func saveUpdateState(exePath string, st updateState) error {
+	tmp, err := writeUpdateStateTemp(exePath, st)
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, updateStatePath(exePath)); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func writeUpdateStateTemp(exePath string, st updateState) (string, error) {
+	raw, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	raw = append(raw, '\n')
+	f, err := os.CreateTemp(filepath.Dir(exePath), updateStateTempPattern)
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = f.Close()
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		return "", err
+	}
+	if _, err := f.Write(raw); err != nil {
+		return "", err
+	}
+	if err := f.Sync(); err != nil {
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	cleanup = false
+	return tmp, nil
+}
+
+func clearUpdateState(exePath string) error {
+	if err := os.Remove(updateStatePath(exePath)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func queueUpdateFailureReport(exePath string, report updateFailureReport) {
+	if strings.TrimSpace(report.CommandID) == "" {
+		return
+	}
+	raw, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return
+	}
+	raw = append(raw, '\n')
+	f, err := os.CreateTemp(filepath.Dir(exePath), updateReportTempPattern)
+	if err != nil {
+		slog.Warn("queue node update failure report failed", "error", err)
+		return
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = f.Close()
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		return
+	}
+	if _, err := f.Write(raw); err != nil {
+		return
+	}
+	if err := f.Sync(); err != nil {
+		return
+	}
+	if err := f.Close(); err != nil {
+		return
+	}
+	cleanup = false
+	if err := os.Rename(tmp, updateReportPath(exePath)); err != nil {
+		_ = os.Remove(tmp)
+		slog.Warn("queue node update failure report failed", "error", err)
+	}
+}
+
+func loadUpdateFailureReport(exePath string) (updateFailureReport, bool, error) {
+	raw, err := os.ReadFile(updateReportPath(exePath))
+	if errors.Is(err, os.ErrNotExist) {
+		return updateFailureReport{}, false, nil
+	}
+	if err != nil {
+		return updateFailureReport{}, false, err
+	}
+	var report updateFailureReport
+	if err := json.Unmarshal(raw, &report); err != nil {
+		return updateFailureReport{}, false, err
+	}
+	return report, true, nil
+}
+
+func clearUpdateFailureReport(exePath string) {
+	if err := os.Remove(updateReportPath(exePath)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("clear node update failure report failed", "error", err)
+	}
 }
 
 // validateUpdateTarget enforces the frame contract before any network or disk

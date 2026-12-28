@@ -395,6 +395,14 @@ type fakeScriptEngine struct {
 	loadErr  error
 	script   *fakeScript
 
+	// stepMu gates step argument resolution against in-flight save steps: a
+	// step with save: holds the write lock from argument resolution through
+	// persisting the result, so an agent woken by its tool call cannot resolve
+	// $references until the saved value exists. Other steps take the read lock
+	// only while resolving arguments (never across wait steps or tool calls).
+	// Lock order: stepMu before mu.
+	stepMu sync.RWMutex
+
 	mu        sync.Mutex
 	positions map[string]int
 	saved     map[string]any
@@ -516,6 +524,35 @@ func (e *fakeScriptEngine) saveValue(name string, result map[string]any) error {
 		return fmt.Errorf("save %s: %w", name, err)
 	}
 	return nil
+}
+
+// runFakeScriptStep resolves one step's arguments, calls its tool, and saves
+// its result. A save step holds stepMu exclusively from argument resolution
+// until the result is persisted, so a wake triggered by its tool call cannot
+// resolve references before the save is visible. Steps without save only take
+// the read lock while resolving arguments and hold no lock during the call.
+func (e *fakeScriptEngine) runFakeScriptStep(ctx context.Context, caller *fakeScriptCaller, step fakeScriptStep) (args map[string]any, aerr, cerr, serr error) {
+	if step.save == "" {
+		e.stepMu.RLock()
+		args, aerr = e.resolveStepArgs(step)
+		e.stepMu.RUnlock()
+		if aerr != nil {
+			return args, aerr, nil, nil
+		}
+		_, cerr = caller.call(ctx, step.tool, args)
+		return args, nil, cerr, nil
+	}
+	e.stepMu.Lock()
+	defer e.stepMu.Unlock()
+	args, aerr = e.resolveStepArgs(step)
+	if aerr != nil {
+		return args, aerr, nil, nil
+	}
+	result, cerr := caller.call(ctx, step.tool, args)
+	if cerr != nil {
+		return args, nil, cerr, nil
+	}
+	return args, nil, nil, e.saveValue(step.save, result)
 }
 
 func (e *fakeScriptEngine) scriptKeyFor(ctx context.Context, s *agentSupervisor) (string, error) {
@@ -1251,14 +1288,13 @@ func (s *agentSupervisor) playFakeScriptWake(eng *fakeScriptEngine, w *fakeScrip
 			}
 			continue
 		}
-		args, aerr := eng.resolveStepArgs(step)
+		args, aerr, cerr, serr := eng.runFakeScriptStep(ctx, caller, step)
 		if aerr != nil {
 			raw := aerr.Error()
 			eng.logStep(key, s.spec.AgentID, seg.number, step, step.args, raw)
 			s.emitFakeScriptError(w, fakeScriptStepMessage(key, seg.number, step, raw))
 			return "error"
 		}
-		result, cerr := caller.call(ctx, step.tool, args)
 		if cerr != nil {
 			if s.fakeStopping() {
 				return "stopped"
@@ -1275,13 +1311,11 @@ func (s *agentSupervisor) playFakeScriptWake(eng *fakeScriptEngine, w *fakeScrip
 			s.emitFakeScriptError(w, fakeScriptStepMessage(key, seg.number, step, raw))
 			return "error"
 		}
-		if step.save != "" {
-			if serr := eng.saveValue(step.save, result); serr != nil {
-				raw := serr.Error()
-				eng.logStep(key, s.spec.AgentID, seg.number, step, args, raw)
-				s.emitFakeScriptError(w, fakeScriptStepMessage(key, seg.number, step, raw))
-				return "error"
-			}
+		if serr != nil {
+			raw := serr.Error()
+			eng.logStep(key, s.spec.AgentID, seg.number, step, args, raw)
+			s.emitFakeScriptError(w, fakeScriptStepMessage(key, seg.number, step, raw))
+			return "error"
 		}
 		eng.logStep(key, s.spec.AgentID, seg.number, step, args, "")
 	}

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import {
   createLeaderApi,
+  hideCosChat,
   hubState,
   listMessagesApi,
   openShell,
@@ -15,6 +16,20 @@ import {
 // the bubble renders a thumbnail (fetched with the bearer token) -> it
 // survives a reload -> room_read stays small -> the agent delivery envelope
 // carries the image URL and a node-local image_files path.
+function plainText(message) {
+  if (!message) return '';
+  if (typeof message.text === 'string' && message.text.trim()) return message.text;
+  const parts = Array.isArray(message.content) ? message.content : [];
+  return parts
+    .map((part) => {
+      if (typeof part === 'string') return part;
+      if (part && typeof part === 'object' && typeof part.text === 'string') return part.text;
+      return '';
+    })
+    .join(' ')
+    .trim();
+}
+
 const PNG_1PX = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
   'base64',
@@ -25,22 +40,24 @@ test('E11 chat images: upload, reference-only message, reload and agent-visible 
   const leader = await createLeaderApi(hub, { name: uid('E11 Image Leader') });
 
   await openShell(page);
-  const row = page.locator(`[data-testid="leader-row"][data-agent-id="${leader.agentId}"]`);
+  await hideCosChat(page);
+  const row = page.locator(`[data-testid="leader-row"][data-room-kind="leader"][data-room-id="${leader.roomId}"]`);
   await expect(row).toBeVisible({ timeout: 25_000 });
   await row.click();
-  await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/direct`), { timeout: 15_000 });
-  await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
+  await expect(page).toHaveURL(new RegExp(`/rooms/${leader.roomId}`), { timeout: 15_000 });
+  const room = page.locator('section.room');
+  await expect(room.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
 
   // Attach through the composer's real file picker entry.
   const chooserPromise = page.waitForEvent('filechooser');
-  await page.getByTestId('composer-attach').click();
+  await room.getByTestId('composer-attach').click();
   const chooser = await chooserPromise;
   await chooser.setFiles({ name: 'e2e-chat.png', mimeType: 'image/png', buffer: PNG_1PX });
-  await expect(page.getByTestId('composer-attachment')).toHaveCount(1);
+  await expect(room.getByTestId('composer-attachment')).toHaveCount(1);
 
   const caption = `图片联调 ${uid('img')}`;
-  await page.getByTestId('chat-composer').fill(caption);
-  await page.getByTestId('chat-send').click();
+  await room.getByTestId('chat-composer').fill(caption);
+  await room.getByTestId('chat-send').click();
 
   // Thumbnail appears and its src is a blob: URL (fetched with the bearer token).
   const thumb = page.getByTestId('msg-image').first();
@@ -49,7 +66,7 @@ test('E11 chat images: upload, reference-only message, reload and agent-visible 
 
   // The persisted message stores references only, never image bytes.
   const messages = await listMessagesApi(hub, leader.roomId);
-  const mine = messages.find((m) => m.authorKind === 'boss' && (m.text || '').includes(caption));
+  const mine = messages.find((m) => m.bossAuthored === true && plainText(m).includes(caption));
   expect(mine).toBeTruthy();
   const refs = mine.data?.images;
   expect(Array.isArray(refs)).toBe(true);
@@ -77,16 +94,17 @@ test('E11 chat images: upload, reference-only message, reload and agent-visible 
   await waitUntilApi(
     async () => {
       const list = await listMessagesApi(hub, leader.roomId);
-      return list.find((m) => m.authorKind === 'leader' && (m.text || '').includes('image_files'));
+      return list.find((m) => m.authorKind === 'leader' && plainText(m).includes('image_files'));
     },
     { timeout: 25_000, message: 'fake leader echo with image_files' },
   );
   const reply = (await listMessagesApi(hub, leader.roomId)).find(
-    (m) => m.authorKind === 'leader' && (m.text || '').includes('image_files'),
+    (m) => m.authorKind === 'leader' && plainText(m).includes('image_files'),
   );
-  expect(reply.text).toContain(`/api/v1/images/${imageId}`);
-  expect(reply.text).toContain('image_files (read them with the read tool)');
-  const localPath = reply.text.match(/(\/[^\s()]+\.agent-groups\/images\/img_[A-Za-z0-9_]+\.png)/)?.[1];
+  const replyText = plainText(reply);
+  expect(replyText).toContain(`/api/v1/images/${imageId}`);
+  expect(replyText).toContain('image_files (read them with the read tool)');
+  const localPath = replyText.match(/(\/[^\s()]+\.agent-groups\/images\/img_[A-Za-z0-9_]+\.png)/)?.[1];
   expect(localPath).toBeTruthy();
   expect(fs.existsSync(localPath)).toBe(true);
   expect(fs.statSync(localPath).size).toBe(PNG_1PX.length);

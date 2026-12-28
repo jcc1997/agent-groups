@@ -13,7 +13,6 @@
 package codex
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,16 +41,15 @@ const (
 	defaultSandbox = "workspace-write"
 	defaultPolicy  = "never"
 
-	initTimeout       = 30 * time.Second
-	threadTimeout     = 90 * time.Second
-	turnStartTimeout  = 45 * time.Second
-	steerTimeout      = 30 * time.Second
-	interruptTimeout  = 10 * time.Second
-	defaultTurnLimit  = 170 * time.Second
-	maxTurnLimit      = 175 * time.Second
-	shutdownGrace     = 4 * time.Second
-	processKillGrace  = 3 * time.Second
-	maxCodexLineBytes = 32 << 20
+	initTimeout      = 30 * time.Second
+	threadTimeout    = 90 * time.Second
+	turnStartTimeout = 45 * time.Second
+	steerTimeout     = 30 * time.Second
+	interruptTimeout = 10 * time.Second
+	defaultTurnLimit = 170 * time.Second
+	maxTurnLimit     = 175 * time.Second
+	shutdownGrace    = 4 * time.Second
+	processKillGrace = 3 * time.Second
 )
 
 // minTurnLimit is the adapter-enforced minimum hard turn limit (30s). It is a
@@ -212,16 +210,10 @@ type timerEvent struct {
 
 type stdinLine []byte
 type stdinEOF struct{}
+type stdinReadFailed struct{ err error }
+type stdoutReadFailed struct{ err error }
 type procExited struct{ err error }
 type rpcReceived struct{ msg *rpcMessage }
-
-type pendingSend struct {
-	requestID  string
-	text       string
-	mode       string
-	queued     bool
-	resultSent bool
-}
 
 // Adapter is one codex adapter instance.
 type Adapter struct {
@@ -248,13 +240,20 @@ type Adapter struct {
 	agentDir      string
 	version       string
 
-	activeTurn   string
-	turnStarting bool
+	turns *adapterutil.TurnEngine
+
 	turnSeq      int64
 	turnTimedOut bool
-	current      *pendingSend
-	queuedSends  []*pendingSend
-	hasText      bool
+
+	// Token usage: thread-level cumulative counters from app-server
+	// `thread/tokenUsage/updated` notifications, converted to per-turn deltas
+	// against usageBaseline (persisted per thread so a resumed thread after an
+	// adapter restart does not re-count earlier turns). turnUsage accumulates
+	// the current turn's deltas; usageSeen marks a non-zero delta was credited.
+	usageBaseline       tokenCounts
+	usageBaselineThread string
+	turnUsage           tokenCounts
+	usageSeen           bool
 
 	stopping bool
 	finished bool
@@ -285,7 +284,51 @@ func New(cfg Config) (*Adapter, error) {
 		startedAt:  time.Now(),
 		sessionArg: strings.TrimSpace(cfg.SessionID),
 	}
+	a.turns = newTurnEngine(a)
 	return a, nil
+}
+
+// newTurnEngine builds the shared delivery/turn engine for a. The adapter owns
+// only vendor I/O and Codex-specific bookkeeping; the engine owns the queue,
+// active turn, steer/cancel decisions and dispatch of queued sends.
+func newTurnEngine(a *Adapter) *adapterutil.TurnEngine {
+	engine := adapterutil.NewTurnEngine(adapterutil.TurnEngineConfig{
+		QueueLimit:             a.queueLimit(),
+		QueueFullMessage:       "follow-up queue is full",
+		DeferTurnStart:         true,
+		IdleSteerPolicy:        adapterutil.IdleSteerReject,
+		IdleSteerRejectCode:    "UNSUPPORTED_MODE",
+		IdleSteerRejectMessage: "turn/steer requires an active turn; send mode=followup to start one",
+		CancelHandler:          a.handleCancel,
+	})
+	engine.SetHost(turnHost{a: a})
+	if a.emit != nil {
+		engine.SetEmitter(a.emit)
+	}
+	return engine
+}
+
+// turnHost is the Codex-specific surface of adapterutil.TurnEngine.
+type turnHost struct{ a *Adapter }
+
+func (h turnHost) BeginTurn(cmd adapterproto.Inbound) bool {
+	return h.a.beginTurn(cmd)
+}
+
+func (h turnHost) InjectSteer(turn *adapterutil.Turn, cmd adapterproto.Inbound) adapterutil.SteerResult {
+	return h.a.injectSteer(turn, cmd)
+}
+
+func (h turnHost) AbandonActiveTurn(turn *adapterutil.Turn) {
+	h.a.abandonActiveTurn(turn)
+}
+
+func (h turnHost) TurnFinished(turn *adapterutil.Turn) {
+	h.a.turnFinished(turn)
+}
+
+func (h turnHost) Logf(format string, args ...any) {
+	h.a.debugf(format, args...)
 }
 
 func (a *Adapter) debugf(format string, args ...any) {
@@ -368,6 +411,10 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 	if stdout != nil {
 		a.emit = adapterutil.NewEmitter(stdout)
 	}
+	if a.turns == nil {
+		a.turns = newTurnEngine(a)
+	}
+	a.turns.SetEmitter(a.emit)
 	if stdin == nil {
 		stdin = os.Stdin
 	}
@@ -531,6 +578,10 @@ func (a *Adapter) spawnCodex(stdin io.Reader) error {
 	if err != nil {
 		return fmt.Errorf("stderr pipe: %w", err)
 	}
+	// Run codex app-server in its own process group so finish/killAgentProcess
+	// can signal the whole agent tree (app-server plus any shell/tool children)
+	// with kill(-pid), and so orphan cleanup can find it by pgid == pid.
+	adapterutil.ConfigureAgentProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start codex app-server: %w", err)
 	}
@@ -558,8 +609,7 @@ func (a *Adapter) spawnCodex(stdin io.Reader) error {
 }
 
 func (a *Adapter) readCodexStdout() {
-	scanner := bufio.NewScanner(a.stdout)
-	scanner.Buffer(make([]byte, 64*1024), maxCodexLineBytes)
+	scanner := adapterutil.NewNativeScanner(a.stdout)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -577,16 +627,35 @@ func (a *Adapter) readCodexStdout() {
 			return
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		// A child process exit closes the stdout pipe (cmd.Wait) before the
+		// procExited event is dispatched; that is a process exit, not a
+		// stdout reader failure.
+		if errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+			return
+		}
+		select {
+		case a.events <- stdoutReadFailed{err: err}:
+		case <-a.done:
+		}
+	}
 }
 
 func (a *Adapter) readHubStdin(stdin io.Reader) {
-	commands := adapterutil.StreamInput(stdin)
+	commands, errs := adapterutil.StreamInputWithError(stdin)
 	for in := range commands {
 		select {
 		case a.events <- stdinLineFromFrame(in):
 		case <-a.done:
 			return
 		}
+	}
+	if err := <-errs; err != nil {
+		select {
+		case a.events <- stdinReadFailed{err: err}:
+		case <-a.done:
+		}
+		return
 	}
 	select {
 	case a.events <- stdinEOF{}:
@@ -627,35 +696,34 @@ func (a *Adapter) onTimer(t timerEvent) {
 		a.debugf("rpc timeout method=%s id=%d", call.method, t.token)
 		call.cb(callResult{errCode: "RPC_TIMEOUT", errMsg: fmt.Sprintf("codex app-server request %q timed out", call.method)})
 	case timerTurnLimit:
-		if a.activeTurn == "" || t.token != a.turnSeq || a.turnTimedOut {
+		if a.activeTurnID() == "" || t.token != a.turnSeq || a.turnTimedOut {
 			return
 		}
 		a.turnTimedOut = true
-		turnID := a.activeTurn
+		turnID := a.activeTurnID()
 		a.emit.RetryableErrorEvent("TURN_TIMEOUT", fmt.Sprintf("turn %s exceeded the %dms adapter turn limit; interrupting", turnID, a.cfg.TurnTimeoutMs))
 		a.request("turn/interrupt", map[string]any{"threadId": a.threadID, "turnId": turnID}, interruptTimeout, func(callResult) {})
 		a.schedule(timerForceEnd, 0, 5*time.Second)
 	case timerForceEnd:
-		if a.activeTurn == "" {
+		turnID := a.activeTurnID()
+		if turnID == "" {
 			return
 		}
-		a.emit.Event("turn.end", map[string]any{"turnId": a.activeTurn, "reason": "timeout"})
-		a.activeTurn = ""
-		a.current = nil
-		a.turnStarting = false
-		a.turnTimedOut = false
+		endData := map[string]any{"turnId": turnID, "reason": "timeout", "timedOut": true}
+		a.attachTurnUsage(endData)
+		a.turns.FinishTurnData(endData)
 		if a.stopping {
 			a.finish(0, "")
 			return
 		}
-		a.maybeStartNext()
 	case timerShutdown:
 		if !a.stopping {
 			return
 		}
-		if a.activeTurn != "" {
-			a.emit.Event("turn.end", map[string]any{"turnId": a.activeTurn, "reason": "interrupted"})
-			a.activeTurn = ""
+		if turnID := a.activeTurnID(); turnID != "" {
+			endData := map[string]any{"turnId": turnID, "reason": "interrupted"}
+			a.attachTurnUsage(endData)
+			a.turns.FinishTurnData(endData)
 		}
 		a.finish(0, "")
 	}
@@ -832,6 +900,7 @@ func (a *Adapter) onThreadReady(raw json.RawMessage) {
 		a.modelProvider = a.cfg.Provider
 	}
 	a.debugf("thread ready id=%s model=%s provider=%s", a.threadID, a.model, a.modelProvider)
+	a.loadUsageBaseline()
 	a.emit.Ready(adapterutil.ReadyFrame{
 		Runtime:        Name,
 		SessionID:      a.threadID,
@@ -852,6 +921,10 @@ func (a *Adapter) dispatch(ev any) {
 	case stdinEOF:
 		a.debugf("hub stdin closed")
 		a.beginShutdown("stdin-eof")
+	case stdinReadFailed:
+		a.onStdinReadFailed(e.err)
+	case stdoutReadFailed:
+		a.onStdoutReadFailed(e.err)
 	case rpcReceived:
 		a.onCodexMessage(e.msg)
 	case procExited:
@@ -866,13 +939,16 @@ func (a *Adapter) beginShutdown(reason string) {
 		return
 	}
 	a.stopping = true
+	if a.turns != nil {
+		a.turns.StopDispatching()
+	}
 	a.debugf("shutdown requested reason=%s", reason)
-	if a.activeTurn == "" && !a.turnStarting {
+	if a.turns == nil || a.turns.ActiveTurn() == nil {
 		a.finish(0, "")
 		return
 	}
-	if a.activeTurn != "" {
-		a.request("turn/interrupt", map[string]any{"threadId": a.threadID, "turnId": a.activeTurn}, interruptTimeout, func(callResult) {})
+	if turnID := a.activeTurnID(); turnID != "" {
+		a.request("turn/interrupt", map[string]any{"threadId": a.threadID, "turnId": turnID}, interruptTimeout, func(callResult) {})
 	}
 	a.schedule(timerShutdown, 0, shutdownGrace)
 }
@@ -894,7 +970,7 @@ func (a *Adapter) onHubLine(line []byte) {
 		}
 		a.onSend(msg)
 	case "cancel":
-		a.onCancel(msg)
+		a.turns.HandleCancel(msg)
 	case "stop":
 		a.debugf("hub stop command")
 		a.beginShutdown("stop")
@@ -923,22 +999,10 @@ func (a *Adapter) onFollowup(msg adapterproto.Inbound) {
 		a.emit.SendResult(msg.RequestID, false, "", false, "NO_SESSION", "codex thread is not ready yet")
 		return
 	}
-	if a.current != nil && a.current.requestID == msg.RequestID {
+	if turn := a.turns.ActiveTurn(); turn != nil && turn.RequestID == msg.RequestID {
 		return // idempotent replay of an accepted send
 	}
-	ps := &pendingSend{requestID: msg.RequestID, text: msg.Text, mode: "followup"}
-	if a.activeTurn != "" || a.turnStarting {
-		if len(a.queuedSends) >= a.queueLimit() {
-			a.emit.SendResult(msg.RequestID, false, "", false, "QUEUE_FULL", "follow-up queue is full")
-			return
-		}
-		ps.queued = true
-		a.queuedSends = append(a.queuedSends, ps)
-		a.debugf("followup requestId=%s queued (%d waiting)", msg.RequestID, len(a.queuedSends))
-		a.sendResultOnce(ps, true, "followup")
-		return
-	}
-	a.startTurn(ps)
+	a.turns.HandleSend(msg, "followup")
 }
 
 func (a *Adapter) onSteer(msg adapterproto.Inbound) {
@@ -946,38 +1010,22 @@ func (a *Adapter) onSteer(msg adapterproto.Inbound) {
 		a.emit.SendResult(msg.RequestID, false, "", false, "NO_SESSION", "codex thread is not ready yet")
 		return
 	}
-	if a.activeTurn == "" {
-		// Codex can only inject into an active turn; never silently degrade.
-		a.emit.SendResult(msg.RequestID, false, "", false, "UNSUPPORTED_MODE",
-			"turn/steer requires an active turn; send mode=followup to start one")
-		return
-	}
-	params := map[string]any{
-		"threadId":       a.threadID,
-		"expectedTurnId": a.activeTurn,
-		"input":          []any{map[string]any{"type": "text", "text": msg.Text, "text_elements": []any{}}},
-	}
-	a.request("turn/steer", params, steerTimeout, func(cr callResult) {
-		if cr.failed() {
-			a.emit.SendResult(msg.RequestID, false, "", false, "STEER_REJECTED", "codex turn/steer rejected: "+cr.describe())
-			return
-		}
-		a.emit.SendResult(msg.RequestID, true, "steer", false, "", "")
-	})
+	// Idle steer is rejected by the engine policy; never silently degraded.
+	a.turns.HandleSend(msg, "steer")
 }
 
-// onCancel interrupts the active turn; the runtime's turn/completed
-// (status=interrupted) produces the turn.end event.
-func (a *Adapter) onCancel(msg adapterproto.Inbound) {
-	if a.activeTurn == "" {
+// handleCancel interrupts the active turn asynchronously; the runtime's
+// turn/completed (status=interrupted) produces the turn.end event.
+func (a *Adapter) handleCancel(msg adapterproto.Inbound) {
+	turnID := a.activeTurnID()
+	if turnID == "" {
 		a.emit.CancelResult(msg.RequestID, true, false, "", "")
 		return
 	}
-	if expected := strings.TrimSpace(msg.ExpectedTurnID); expected != "" && a.activeTurn != expected {
+	if expected := strings.TrimSpace(msg.ExpectedTurnID); expected != "" && turnID != expected {
 		a.emit.CancelResult(msg.RequestID, true, false, "", "")
 		return
 	}
-	turnID := a.activeTurn
 	a.request("turn/interrupt", map[string]any{"threadId": a.threadID, "turnId": turnID}, interruptTimeout, func(cr callResult) {
 		if cr.failed() {
 			a.emit.CancelResult(msg.RequestID, false, false, "CANCEL_FAILED", "codex turn/interrupt failed: "+cr.describe())
@@ -991,29 +1039,33 @@ func (a *Adapter) onCancel(msg adapterproto.Inbound) {
 // turns
 // ---------------------------------------------------------------------------
 
-func (a *Adapter) startTurn(ps *pendingSend) {
+// beginTurn is the adapter-side half of TurnEngine's deferred turn start: it
+// resets per-turn bookkeeping and sends turn/start; the engine records the
+// active turn after this returns true and the RPC callback acknowledges it.
+func (a *Adapter) beginTurn(cmd adapterproto.Inbound) bool {
 	a.turnSeq++
 	a.turnTimedOut = false
-	a.current = ps
-	a.turnStarting = true
-	a.hasText = false
+	a.turnUsage = tokenCounts{}
+	a.usageSeen = false
 	params := map[string]any{
 		"threadId": a.threadID,
-		"input":    []any{map[string]any{"type": "text", "text": ps.text, "text_elements": []any{}}},
+		"input":    []any{map[string]any{"type": "text", "text": cmd.Text, "text_elements": []any{}}},
 	}
 	if a.cfg.Effort != "" {
 		params["effort"] = a.cfg.Effort
 	}
+	requestID := cmd.RequestID
 	a.request("turn/start", params, turnStartTimeout, func(cr callResult) {
-		a.turnStarting = false
 		if cr.failed() {
-			a.current = nil
-			a.emit.SendResult(ps.requestID, false, "", false, "TURN_START_FAILED", "codex turn/start failed: "+cr.describe())
+			a.turns.FailTurnStart(requestID, "TURN_START_FAILED", "codex turn/start failed: "+cr.describe())
 			if a.stopping {
 				a.finish(0, "")
-				return
 			}
-			a.maybeStartNext()
+			return
+		}
+		turn := a.turns.ActiveTurn()
+		if turn == nil || turn.RequestID != requestID {
+			a.debugf("ignoring stale turn/start response for %s", requestID)
 			return
 		}
 		var res struct {
@@ -1022,33 +1074,69 @@ func (a *Adapter) startTurn(ps *pendingSend) {
 			} `json:"turn"`
 		}
 		_ = json.Unmarshal(cr.result, &res)
-		if a.current != ps {
-			a.sendResultOnce(ps, true, "followup")
-			return
-		}
 		if res.Turn.ID != "" {
-			a.activeTurn = res.Turn.ID
+			turn.TurnID = res.Turn.ID
 		}
 		a.schedule(timerTurnLimit, a.turnSeq, time.Duration(a.cfg.TurnTimeoutMs)*time.Millisecond)
-		a.sendResultOnce(ps, true, "followup")
+		a.turns.AckTurnStart(requestID)
 	})
+	return true
 }
 
-func (a *Adapter) sendResultOnce(ps *pendingSend, ok bool, appliedMode string) {
-	if ps.resultSent {
-		return
+// injectSteer sends turn/steer for the active vendor turn. The acknowledgment
+// is asynchronous (TurnEngine SteerDeferred), so the RPC callback emits the
+// send_result once the vendor responds.
+func (a *Adapter) injectSteer(turn *adapterutil.Turn, msg adapterproto.Inbound) adapterutil.SteerResult {
+	if a.threadID == "" {
+		a.emit.SendResult(msg.RequestID, false, "", false, "NO_SESSION", "codex thread is not ready yet")
+		return adapterutil.SteerRejected
 	}
-	ps.resultSent = true
-	a.emit.SendResult(ps.requestID, ok, appliedMode, false, "", "")
+	if turn == nil || turn.TurnID == "" {
+		// Codex can only inject into an active turn; never silently degrade.
+		a.emit.SendResult(msg.RequestID, false, "", false, "UNSUPPORTED_MODE",
+			"turn/steer requires an active turn; send mode=followup to start one")
+		return adapterutil.SteerRejected
+	}
+	params := map[string]any{
+		"threadId":       a.threadID,
+		"expectedTurnId": turn.TurnID,
+		"input":          []any{map[string]any{"type": "text", "text": msg.Text, "text_elements": []any{}}},
+	}
+	a.request("turn/steer", params, steerTimeout, func(cr callResult) {
+		if cr.failed() {
+			a.emit.SendResult(msg.RequestID, false, "", false, "STEER_REJECTED", "codex turn/steer rejected: "+cr.describe())
+			return
+		}
+		a.emit.SendResult(msg.RequestID, true, "steer", false, "", "")
+	})
+	return adapterutil.SteerDeferred
 }
 
-func (a *Adapter) maybeStartNext() {
-	if a.stopping || a.activeTurn != "" || a.turnStarting || len(a.queuedSends) == 0 {
+func (a *Adapter) abandonActiveTurn(turn *adapterutil.Turn) {
+	if a.stopping || turn == nil || turn.TurnID == "" {
 		return
 	}
-	ps := a.queuedSends[0]
-	a.queuedSends = a.queuedSends[1:]
-	a.startTurn(ps)
+	a.request("turn/interrupt", map[string]any{"threadId": a.threadID, "turnId": turn.TurnID}, interruptTimeout, func(callResult) {})
+}
+
+// turnFinished resets per-turn Codex bookkeeping once TurnEngine clears the
+// active turn.
+func (a *Adapter) turnFinished(turn *adapterutil.Turn) {
+	a.turnTimedOut = false
+	a.turnUsage = tokenCounts{}
+	a.usageSeen = false
+}
+
+// activeTurnID returns the vendor turn id of the active turn, or "" when idle
+// or while turn/start has not been acknowledged yet.
+func (a *Adapter) activeTurnID() string {
+	if a.turns == nil {
+		return ""
+	}
+	if turn := a.turns.ActiveTurn(); turn != nil {
+		return turn.TurnID
+	}
+	return ""
 }
 
 func (a *Adapter) onTurnStarted(params json.RawMessage) {
@@ -1059,8 +1147,13 @@ func (a *Adapter) onTurnStarted(params json.RawMessage) {
 		} `json:"turn"`
 	}
 	_ = json.Unmarshal(params, &p)
+	turn := a.turns.ActiveTurn()
+	if turn == nil {
+		a.debugf("ignoring turn/started for inactive turn %s", p.Turn.ID)
+		return
+	}
 	if p.Turn.ID != "" {
-		a.activeTurn = p.Turn.ID
+		turn.TurnID = p.Turn.ID
 	}
 	a.schedule(timerTurnLimit, a.turnSeq, time.Duration(a.cfg.TurnTimeoutMs)*time.Millisecond)
 	a.emit.Event("turn.start", map[string]any{"turnId": p.Turn.ID, "threadId": p.ThreadID})
@@ -1083,6 +1176,14 @@ func (a *Adapter) onTurnCompleted(params json.RawMessage) {
 		a.debugf("bad turn/completed params: %v", err)
 		return
 	}
+	// Ignore a completion for a turn this adapter no longer tracks: timerForceEnd
+	// already emitted the terminal turn.end for a hung timed-out turn, so a
+	// late turn/completed from codex must not produce a duplicate terminal event.
+	activeTurn := a.activeTurnID()
+	if activeTurn == "" || (p.Turn.ID != "" && p.Turn.ID != activeTurn) {
+		a.debugf("ignoring turn/completed for inactive turn %s (active=%s)", p.Turn.ID, activeTurn)
+		return
+	}
 	status := p.Turn.Status
 	if status == "" {
 		status = "completed"
@@ -1095,16 +1196,19 @@ func (a *Adapter) onTurnCompleted(params json.RawMessage) {
 		data["errorMessage"] = adapterutil.Truncate(p.Turn.Error.Message, 1500)
 		data["errorCode"] = rpcErrorCode(p.Turn.Error.CodexErrorInfo)
 	}
-	a.emit.Event("turn.end", data)
-	a.current = nil
-	a.activeTurn = ""
-	a.turnStarting = false
-	a.turnTimedOut = false
+	if a.turnTimedOut {
+		// The adapter's own turn timer interrupted this turn. Codex answers
+		// turn/interrupt with status=interrupted; carry an explicit marker so
+		// the supervisor keeps counting consecutive timeout turns instead of
+		// resetting the streak on the literal reason (RT-14).
+		data["timedOut"] = true
+	}
+	a.attachTurnUsage(data)
+	a.turns.FinishTurnData(data)
 	if a.stopping {
 		a.finish(0, "")
 		return
 	}
-	a.maybeStartNext()
 }
 
 func rpcErrorCode(raw json.RawMessage) string {
@@ -1123,6 +1227,253 @@ func rpcErrorCode(raw json.RawMessage) string {
 		return str
 	}
 	return ""
+}
+
+// ---------------------------------------------------------------------------
+// token usage (thread/tokenUsage/updated)
+// ---------------------------------------------------------------------------
+
+// tokenCounts is the per-turn/thread-cumulative token counter shape shared
+// with the other runtimes (tokens only; cost is never tracked).
+type tokenCounts struct {
+	Input      int64
+	Output     int64
+	Reasoning  int64
+	CacheRead  int64
+	CacheWrite int64
+}
+
+func (t *tokenCounts) add(other tokenCounts) {
+	t.Input += other.Input
+	t.Output += other.Output
+	t.Reasoning += other.Reasoning
+	t.CacheRead += other.CacheRead
+	t.CacheWrite += other.CacheWrite
+}
+
+func (t tokenCounts) isZero() bool {
+	return t.Input == 0 && t.Output == 0 && t.Reasoning == 0 && t.CacheRead == 0 && t.CacheWrite == 0
+}
+
+// asMap renders the shared usage shape (cache nested), matching OpenCode.
+func (t tokenCounts) asMap() map[string]any {
+	return map[string]any{
+		"input":     t.Input,
+		"output":    t.Output,
+		"reasoning": t.Reasoning,
+		"cache": map[string]any{
+			"read":  t.CacheRead,
+			"write": t.CacheWrite,
+		},
+	}
+}
+
+// deltaTokenCounts subtracts previous thread-cumulative counters from the
+// current ones. A counter that goes backwards (thread reset/rollback) uses the
+// current value as the delta, matching the OpenCode adapter.
+func deltaTokenCounts(prev, cur tokenCounts) tokenCounts {
+	sub := func(c, p int64) int64 {
+		if c >= p {
+			return c - p
+		}
+		return c
+	}
+	return tokenCounts{
+		Input:      sub(cur.Input, prev.Input),
+		Output:     sub(cur.Output, prev.Output),
+		Reasoning:  sub(cur.Reasoning, prev.Reasoning),
+		CacheRead:  sub(cur.CacheRead, prev.CacheRead),
+		CacheWrite: sub(cur.CacheWrite, prev.CacheWrite),
+	}
+}
+
+// codexTokenUsageBreakdown is the app-server TokenUsageBreakdown shape carried
+// by `thread/tokenUsage/updated` (params.tokenUsage.total / .last).
+type codexTokenUsageBreakdown struct {
+	TotalTokens           int64 `json:"totalTokens"`
+	InputTokens           int64 `json:"inputTokens"`
+	CachedInputTokens     int64 `json:"cachedInputTokens"`
+	OutputTokens          int64 `json:"outputTokens"`
+	ReasoningOutputTokens int64 `json:"reasoningOutputTokens"`
+}
+
+// counts maps a Codex breakdown into the shared shape. Codex/OpenAI
+// inputTokens INCLUDES cachedInputTokens, while the shared shape (OpenCode /
+// Anthropic) reports input exclusive of cache.read, so cached tokens are
+// subtracted from input. Codex reports no cache-write counter.
+func (b codexTokenUsageBreakdown) counts() tokenCounts {
+	clamp := func(v int64) int64 {
+		if v < 0 {
+			return 0
+		}
+		return v
+	}
+	input := clamp(b.InputTokens) - clamp(b.CachedInputTokens)
+	if input < 0 {
+		input = 0
+	}
+	return tokenCounts{
+		Input:      input,
+		Output:     clamp(b.OutputTokens),
+		Reasoning:  clamp(b.ReasoningOutputTokens),
+		CacheRead:  clamp(b.CachedInputTokens),
+		CacheWrite: 0,
+	}
+}
+
+const codexUsageBaselineFile = "codex-usage.json"
+
+type persistedCodexUsage struct {
+	ThreadID   string `json:"threadId"`
+	Input      int64  `json:"input"`
+	Output     int64  `json:"output"`
+	Reasoning  int64  `json:"reasoning"`
+	CacheRead  int64  `json:"cacheRead"`
+	CacheWrite int64  `json:"cacheWrite"`
+}
+
+func (a *Adapter) usageBaselinePath() string {
+	if a.agentDir == "" {
+		return ""
+	}
+	return filepath.Join(a.agentDir, codexUsageBaselineFile)
+}
+
+// loadUsageBaseline restores the persisted cumulative baseline only when it
+// belongs to the current thread; a fresh thread starts from zero.
+func (a *Adapter) loadUsageBaseline() {
+	a.usageBaseline = tokenCounts{}
+	a.usageBaselineThread = a.threadID
+	path := a.usageBaselinePath()
+	if path == "" || a.threadID == "" {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var p persistedCodexUsage
+	if err := json.Unmarshal(data, &p); err != nil || p.ThreadID != a.threadID {
+		return
+	}
+	a.usageBaseline = tokenCounts{
+		Input: p.Input, Output: p.Output, Reasoning: p.Reasoning,
+		CacheRead: p.CacheRead, CacheWrite: p.CacheWrite,
+	}
+}
+
+// persistUsageBaseline atomically records the latest thread-cumulative
+// counters (0600) so a resumed thread after an adapter restart keeps counting
+// from this baseline instead of re-counting old turns.
+func (a *Adapter) persistUsageBaseline() {
+	path := a.usageBaselinePath()
+	if path == "" || a.threadID == "" {
+		return
+	}
+	data, err := json.Marshal(persistedCodexUsage{
+		ThreadID: a.threadID,
+		Input:    a.usageBaseline.Input, Output: a.usageBaseline.Output,
+		Reasoning: a.usageBaseline.Reasoning,
+		CacheRead: a.usageBaseline.CacheRead, CacheWrite: a.usageBaseline.CacheWrite,
+	})
+	if err != nil {
+		return
+	}
+	if err := writeCodexFileAtomic(path, data, 0o600); err != nil {
+		a.debugf("persist usage baseline failed: %v", err)
+	}
+}
+
+func writeCodexFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
+}
+
+// onTokenUsageUpdated consumes Codex app-server's
+// `thread/tokenUsage/updated` notification:
+//
+//	{"threadId","turnId","tokenUsage":{"total":{TokenUsageBreakdown},
+//	 "last":{TokenUsageBreakdown},"modelContextWindow":N}}
+//
+// `total` is thread-cumulative across turns, so each turn's usage is the delta
+// against the previous baseline (persisted per thread). `last` is not used
+// because it reflects only the most recent model call. A notification whose
+// turnId is not the active turn still advances the baseline but is not
+// credited, so late events from a cancelled/completed turn cannot land on the
+// next turn or be re-counted later.
+func (a *Adapter) onTokenUsageUpdated(params json.RawMessage) {
+	var p struct {
+		ThreadID   string `json:"threadId"`
+		TurnID     string `json:"turnId"`
+		TokenUsage *struct {
+			Total *codexTokenUsageBreakdown `json:"total"`
+			Last  *codexTokenUsageBreakdown `json:"last"`
+		} `json:"tokenUsage"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		a.debugf("bad thread/tokenUsage/updated params: %v", err)
+		return
+	}
+	if p.TokenUsage == nil || p.TokenUsage.Total == nil {
+		return
+	}
+	if p.ThreadID != "" && a.threadID != "" && p.ThreadID != a.threadID {
+		return
+	}
+	if a.usageBaselineThread != a.threadID {
+		a.usageBaseline = tokenCounts{}
+		a.usageBaselineThread = a.threadID
+	}
+	cur := p.TokenUsage.Total.counts()
+	delta := deltaTokenCounts(a.usageBaseline, cur)
+	a.usageBaseline = cur
+	a.persistUsageBaseline()
+	activeTurn := a.activeTurnID()
+	if delta.isZero() || activeTurn == "" {
+		return
+	}
+	if p.TurnID != "" && p.TurnID != activeTurn {
+		return
+	}
+	a.turnUsage.add(delta)
+	a.usageSeen = true
+}
+
+// attachTurnUsage adds this turn's accumulated usage map to a turn.end
+// payload when any non-zero usage was credited.
+func (a *Adapter) attachTurnUsage(data map[string]any) {
+	if !a.usageSeen {
+		return
+	}
+	data["usage"] = a.turnUsage.asMap()
 }
 
 // ---------------------------------------------------------------------------
@@ -1163,6 +1514,8 @@ func (a *Adapter) onNotification(msg *rpcMessage) {
 		a.onTurnStarted(msg.Params)
 	case "turn/completed":
 		a.onTurnCompleted(msg.Params)
+	case "thread/tokenUsage/updated":
+		a.onTokenUsageUpdated(msg.Params)
 	case "item/agentMessage/delta":
 		if a.extraEvents() {
 			var p struct {
@@ -1171,7 +1524,9 @@ func (a *Adapter) onNotification(msg *rpcMessage) {
 				Delta    string `json:"delta"`
 			}
 			_ = json.Unmarshal(msg.Params, &p)
-			a.hasText = true
+			if a.turns != nil {
+				a.turns.MarkTextSeen()
+			}
 			a.emit.Event("text.delta", map[string]any{"text": p.Delta, "turnId": p.TurnID, "threadId": p.ThreadID})
 		}
 	case "item/completed":
@@ -1201,9 +1556,24 @@ func (a *Adapter) onNotification(msg *rpcMessage) {
 			code = "RUNTIME_ERROR"
 		}
 		code, _ = adapterutil.NormalizeError(code, p.Error.Message, false)
+		if p.WillRetry {
+			// Codex app-server retries transient stream failures itself within
+			// the active turn (willRetry:true). Emitting an `error` event here
+			// would make the supervisor classify it as a terminal error and pin
+			// the Hub agent in `error`, where the retried turn's later
+			// running/idle transitions are rejected. Emit a non-terminal retry
+			// progress signal (same shape as Pi's agent_retry) that keeps the
+			// diagnostic code/message instead.
+			a.emitStatus(map[string]any{
+				"phase": "agent_retry", "code": code,
+				"message":  adapterutil.Truncate(p.Error.Message, 2000),
+				"threadId": p.ThreadID, "turnId": p.TurnID, "willRetry": true,
+			})
+			return
+		}
 		a.emit.Event("error", map[string]any{
 			"code": code, "message": adapterutil.Truncate(p.Error.Message, 2000),
-			"threadId": p.ThreadID, "turnId": p.TurnID, "willRetry": p.WillRetry,
+			"threadId": p.ThreadID, "turnId": p.TurnID, "willRetry": false,
 		})
 	case "warning", "configWarning":
 		var p struct {
@@ -1240,7 +1610,9 @@ func (a *Adapter) onItemCompleted(params json.RawMessage) {
 	item := p.Item
 	switch item.Type {
 	case "agentMessage":
-		a.hasText = true
+		if a.turns != nil {
+			a.turns.MarkTextSeen()
+		}
 		data := map[string]any{"text": item.Text, "itemId": item.ID, "turnId": p.TurnID, "threadId": p.ThreadID}
 		if item.Phase != "" {
 			data["phase"] = item.Phase
@@ -1292,6 +1664,36 @@ func (a *Adapter) onServerRequest(msg *rpcMessage) {
 	}
 }
 
+// onStdoutReadFailed reports a bounded-stdout reader failure to the adapter
+// loop as a fatal runtime error instead of leaving the agent silently stuck.
+func (a *Adapter) onStdoutReadFailed(err error) {
+	if a.stopping || a.finished {
+		return
+	}
+	msg := adapterutil.Truncate(adapterutil.LineReadError("codex stdout", adapterproto.MaxNativeLineBytes, err).Error(), 3000)
+	if turnID := a.activeTurnID(); turnID != "" {
+		endData := map[string]any{"turnId": turnID, "reason": "error", "errorMessage": msg}
+		a.attachTurnUsage(endData)
+		if a.turns != nil {
+			a.turns.StopDispatching()
+			a.turns.FinishTurnData(endData)
+		}
+	}
+	a.emit.ErrorEvent("RUNTIME_READ_FAILED", msg)
+	a.fatal("RUNTIME_READ_FAILED", msg)
+}
+
+// onStdinReadFailed reports a hub-stdin reader failure as a fatal runtime error
+// so the supervisor can restart the driver and fail pending requests.
+func (a *Adapter) onStdinReadFailed(err error) {
+	if a.stopping || a.finished {
+		return
+	}
+	msg := adapterutil.Truncate(adapterutil.LineReadError("hub stdin", adapterproto.MaxLineBytes, err).Error(), 3000)
+	a.emit.ErrorEvent("RUNTIME_READ_FAILED", msg)
+	a.fatal("RUNTIME_READ_FAILED", msg)
+}
+
 func (a *Adapter) onProcExited() {
 	a.exited = true
 	if a.stopping {
@@ -1306,9 +1708,13 @@ func (a *Adapter) onProcExited() {
 		msg += "; stderr tail: " + tail
 	}
 	msg = adapterutil.Truncate(msg, 3000)
-	if a.activeTurn != "" {
-		a.emit.Event("turn.end", map[string]any{"turnId": a.activeTurn, "reason": "error", "errorMessage": msg})
-		a.activeTurn = ""
+	if turnID := a.activeTurnID(); turnID != "" {
+		endData := map[string]any{"turnId": turnID, "reason": "error", "errorMessage": msg}
+		a.attachTurnUsage(endData)
+		if a.turns != nil {
+			a.turns.StopDispatching()
+			a.turns.FinishTurnData(endData)
+		}
 	}
 	a.emit.ErrorEvent("RUNTIME_EXITED", msg)
 	a.fatal("RUNTIME_EXITED", msg)

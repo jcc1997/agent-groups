@@ -119,7 +119,7 @@ func TestIssueT2HTTPCreatePatchChangesAndNotices(t *testing.T) {
 	if n := hubIssueWorkNotice(t, env, cosID, "Boss 创建了 issue #1『HTTP issue』"); n == nil || n["projectId"] != projectID || n["issueId"] != issue1ID {
 		t.Fatalf("CoS create notice = %v", n)
 	}
-	if n := hubIssueWorkNotice(t, env, leaderA, "Boss 把 issue #1『HTTP issue』交给你负责"); n == nil || n["issueId"] != issue1ID {
+	if n := hubIssueWorkNotice(t, env, leaderA, "CoS 把 issue #1『HTTP issue』交给你负责"); n == nil || n["issueId"] != issue1ID {
 		t.Fatalf("leader create notice = %v", n)
 	}
 	replay, _, cancel := env.app.Bus().Subscribe(beforeEvent, 64)

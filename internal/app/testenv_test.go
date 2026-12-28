@@ -30,8 +30,12 @@ import (
 // 6-T2 replaced the 9 legacy issue-board tools (board_read + block_* + page_*)
 // with board_read + board_edit (-7) = 64; issue 5 adds playbook_read,
 // playbook_update, issue_list and work_overview (+4) = 68;
-// issue 7 adds page_router (+1) = 69; issue 9 removes 7 legacy meeting/acceptance tools (-7) = 62.
-const wantToolCount = 62
+// issue 7 adds page_router (+1) = 69; issue 9 removes 7 legacy meeting/acceptance tools (-7) = 62;
+// hub_search adds read-only chat/doc search (+1) = 63;
+// token_usage adds cumulative token usage query (+1) = 64;
+// manager runtime controls add agent_restart/continue/reset_session (+3) and
+// worker_start/restart/continue/reset_session/archive (+5) = 72.
+const wantToolCount = 72
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {
@@ -45,8 +49,11 @@ type fakeRuntime struct {
 	attempts       map[string]int
 	spawnCounts    map[string]int
 	spawnErrs      map[string]error
+	spawnHook      func(spec runtime.AgentSpec) error
 	sendErr        error
 	cancelErr      error
+	stopErr        error
+	stopHook       func(agentID string) error
 	sendHook       func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error, bool)
 	sendResultHook func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error, bool)
 	cancelHook     func(agentID string) error
@@ -77,6 +84,21 @@ func (f *fakeRuntime) setSendErr(err error) {
 func (f *fakeRuntime) setCancelErr(err error) {
 	f.mu.Lock()
 	f.cancelErr = err
+	f.mu.Unlock()
+}
+
+// setStopErr makes Stop return err (nil clears it) so tests can exercise
+// stop-failure semantics.
+func (f *fakeRuntime) setStopErr(err error) {
+	f.mu.Lock()
+	f.stopErr = err
+	f.mu.Unlock()
+}
+
+// setStopHook installs an optional hook invoked by Stop outside the fake lock.
+func (f *fakeRuntime) setStopHook(hook func(agentID string) error) {
+	f.mu.Lock()
+	f.stopHook = hook
 	f.mu.Unlock()
 }
 
@@ -193,6 +215,14 @@ func (f *fakeRuntime) setSpawnErr(agentID string, err error) {
 	f.spawnErrs[agentID] = err
 }
 
+// setSpawnHook installs an optional hook invoked at the start of every Spawn
+// (outside the fake's lock) so tests can block or mutate state mid-spawn.
+func (f *fakeRuntime) setSpawnHook(hook func(spec runtime.AgentSpec) error) {
+	f.mu.Lock()
+	f.spawnHook = hook
+	f.mu.Unlock()
+}
+
 // spawnSpecFor returns the most recent AgentSpec recorded for agentID.
 func (f *fakeRuntime) spawnSpecFor(agentID string) (runtime.AgentSpec, bool) {
 	f.mu.Lock()
@@ -208,6 +238,14 @@ func (f *fakeRuntime) attemptsFor(agentID string) int {
 }
 
 func (f *fakeRuntime) Spawn(_ context.Context, spec runtime.AgentSpec) error {
+	f.mu.Lock()
+	hook := f.spawnHook
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(spec); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	if err := f.spawnErrs[spec.AgentID]; err != nil {
 		f.mu.Unlock()
@@ -315,8 +353,13 @@ func (f *fakeRuntime) Cancel(_ context.Context, agentID string) error {
 func (f *fakeRuntime) Stop(_ context.Context, agentID string) error {
 	f.mu.Lock()
 	f.stops = append(f.stops, agentID)
+	hook := f.stopHook
+	err := f.stopErr
 	f.mu.Unlock()
-	return nil
+	if hook != nil {
+		return hook(agentID)
+	}
+	return err
 }
 
 func (f *fakeRuntime) Events() <-chan runtime.Event { return f.events }
@@ -388,11 +431,14 @@ func newAppEnvOpts(t *testing.T, mutate func(*Deps)) *appEnv {
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
 		MCPQPS:         10000, // keep unit tests above the production 10 QPS limit
+		ObsEnabled:     true,
+		TurnRecords:    true,
+		Metrics:        true,
 	}
 	if mutate != nil {
 		mutate(&deps)
 	}
-	if deps.Tracer == nil {
+	if deps.Tracer == nil && deps.ObsEnabled {
 		if tracer, terr := obs.NewTracer(dir); terr == nil {
 			deps.Tracer = tracer
 		}

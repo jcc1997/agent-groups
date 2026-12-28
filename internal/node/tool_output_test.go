@@ -6,12 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 )
 
 // newToolOutputExecutor builds a bare Executor (no runtime manager needed for
@@ -477,6 +480,123 @@ func TestToolTmpRetentionEnvParsing(t *testing.T) {
 	}
 }
 
+// TestExecutorToolOutputNotBlockedByAgentQueue reproduces the deadlock where a
+// synchronous agent turn (a blocking deliver job on the per-agent FIFO worker)
+// triggers a tool-output write and waits for its ack: the write must be
+// acknowledged promptly (well under the Hub's 10s node timeout) while the
+// blocking job is still running, and only then can the job finish.
+func TestExecutorToolOutputNotBlockedByAgentQueue(t *testing.T) {
+	exec, root := newToolOutputExecutor(t, "agent-busy")
+	agentDir := filepath.Join(root, "agent-busy")
+	if err := os.MkdirAll(agentDir, 0o700); err != nil {
+		t.Fatalf("mkdir agent workspace: %v", err)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+
+	blockedAck := make(chan nodewire.Ack, 1)
+	exec.enqueue("agent-busy", "cmd_blocking_turn", replyTo(blockedAck), func(ctx context.Context) nodewire.Ack {
+		close(started)
+		<-release
+		return nodewire.Ack{CommandID: "cmd_blocking_turn"}
+	})
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocking agent job did not start")
+	}
+
+	data := `{"path":"big.md","content":"` + strings.Repeat("y", 3000) + `","truncated":false}`
+	ch := make(chan nodewire.Ack, 1)
+	begin := time.Now()
+	exec.Dispatch(toolOutputFrame("agent-busy", "kb_read", data, len(data)), replyTo(ch))
+	var ack nodewire.Ack
+	select {
+	case ack = <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal("tool.output.write ack blocked behind the agent queue job (waited 2s)")
+	}
+	elapsed := time.Since(begin)
+	if ack.ErrorCode != "" || ack.Error != "" {
+		t.Fatalf("tool output ack error: %+v", ack)
+	}
+	if ack.Bytes != len(data) || ack.File != "output.txt" ||
+		!strings.HasPrefix(ack.TmpDir, filepath.Join(agentDir, ".agent-groups", "tmp")+string(filepath.Separator)) {
+		t.Fatalf("tool output ack = %+v, want tmpDir under agent tmp with output.txt/%d bytes", ack, len(data))
+	}
+	raw, err := os.ReadFile(filepath.Join(ack.TmpDir, ack.File))
+	if err != nil || string(raw) != data {
+		t.Fatalf("persisted output mismatch: %d bytes err=%v, want %d bytes", len(raw), err, len(data))
+	}
+	// The blocking job must still be running when the tool output completed.
+	select {
+	case early := <-blockedAck:
+		t.Fatalf("blocking agent job finished before the tool output was acknowledged: %+v", early)
+	default:
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("tool output ack took %s, want prompt ack while the agent job is blocked", elapsed)
+	}
+
+	unblock()
+	select {
+	case ack := <-blockedAck:
+		if ack.ErrorCode != "" || ack.Error != "" {
+			t.Fatalf("blocking job ack error: %+v", ack)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocking agent job did not finish after release")
+	}
+}
+
+// TestExecutorToolOutputConcurrentWrites checks that parallel tool-output
+// writes (each with its own prune pass) serialize cleanly: every ack succeeds
+// and every persisted file is intact and still present after pruning.
+func TestExecutorToolOutputConcurrentWrites(t *testing.T) {
+	exec, root := newToolOutputExecutor(t, "agent-parallel")
+	agentDir := filepath.Join(root, "agent-parallel")
+	if err := os.MkdirAll(agentDir, 0o700); err != nil {
+		t.Fatalf("mkdir agent workspace: %v", err)
+	}
+	const n = 8
+	acks := make([]nodewire.Ack, n)
+	chans := make([]chan nodewire.Ack, n)
+	for i := 0; i < n; i++ {
+		i := i
+		chans[i] = make(chan nodewire.Ack, 1)
+		data := `{"idx":` + strconv.Itoa(i) + `,"content":"` + strings.Repeat("z", 1024+i) + `"}`
+		frame := toolOutputFrameID("cmd_parallel_"+strconv.Itoa(i), "agent-parallel", "kb_read", data, len(data))
+		go func() {
+			exec.Dispatch(frame, replyTo(chans[i]))
+		}()
+	}
+	for i := 0; i < n; i++ {
+		select {
+		case acks[i] = <-chans[i]:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("concurrent tool output ack %d timed out", i)
+		}
+	}
+	for i, ack := range acks {
+		if ack.ErrorCode != "" || ack.Error != "" {
+			t.Fatalf("concurrent ack %d error: %+v", i, ack)
+		}
+		want := `{"idx":` + strconv.Itoa(i) + `,"content":"` + strings.Repeat("z", 1024+i) + `"}`
+		raw, err := os.ReadFile(filepath.Join(ack.TmpDir, ack.File))
+		if err != nil || string(raw) != want {
+			t.Fatalf("concurrent file %d mismatch: %d bytes err=%v, want %d bytes", i, len(raw), err, len(want))
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(agentDir, ".agent-groups", "tmp"))
+	if err != nil || len(entries) < n {
+		t.Fatalf("tmp run dirs = %d err=%v, want at least %d", len(entries), err, n)
+	}
+}
+
 // TestRunWSToolOutputWriteReachesExecutor routes a tool-output frame through
 // the real RunWS read loop (nodewire.TypeToolOutputWrite must be dispatched,
 // not ignored) and checks the node-local ack/file. A foreign agent frame over
@@ -493,7 +613,12 @@ func TestRunWSToolOutputWriteReachesExecutor(t *testing.T) {
 	go func() { runErr <- NewClient(hub.srv.URL).RunWS(ctx, cfg, exec) }()
 	hub.waitHello(t)
 
-	hub.send(t, startFrame("cmd_start_out", "agent-out", nodewire.AgentSpec{AgentID: "agent-out", Runtime: "fake"}))
+	hub.send(t, startFrame("cmd_start_out", "agent-out", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "agent-out",
+			Runtime: "fake",
+		},
+	}))
 	if ack := hub.waitAck(t, "cmd_start_out"); ack.ErrorCode != "" || ack.Error != "" {
 		t.Fatalf("start over ws failed: %+v", ack)
 	}

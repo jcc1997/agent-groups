@@ -7,6 +7,7 @@ import {
   ensureOnboardingCompleted,
   hubState,
   listMessagesApi,
+  postBossMessage,
   uid,
   waitUntilApi,
 } from '../helpers.mjs';
@@ -28,10 +29,7 @@ test('T4-OBS turn records + traces + metrics are written for a real turn', async
 
   // one boss message -> delivery -> fake turn -> room_say replies (leader +
   // CoS are both sited in the leader room)
-  await apiFetch(hub, `/api/v1/rooms/${leader.roomId}/messages`, {
-    method: 'POST',
-    body: JSON.stringify({ text: marker }),
-  });
+  await postBossMessage(hub, leader.roomId, marker);
 
   await waitUntilApi(async () => {
     // Use the boss HTTP read here: a chatty room_read can exceed the 1KB MCP

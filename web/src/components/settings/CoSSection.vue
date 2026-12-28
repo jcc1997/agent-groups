@@ -18,15 +18,15 @@ import {
 import { useAgentsStore } from '../../stores/agents'
 import { useMetaStore } from '../../stores/meta'
 import { useCoSStore } from '../../stores/cos'
-import { useSitesStore } from '../../stores/sites'
 import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
-import EmptyState from '../ui/EmptyState.vue'
+import Checkbox from '../ui/Checkbox.vue'
 import Icon from '../ui/Icon.vue'
+import IconButton from '../ui/IconButton.vue'
+import EmptyState from '../ui/EmptyState.vue'
 import Skeleton from '../ui/Skeleton.vue'
-import Tag from '../ui/Tag.vue'
 import CoSCreateDialog from './CoSCreateDialog.vue'
 
 /**
@@ -44,7 +44,6 @@ const props = defineProps<{
 
 const meta = useMetaStore()
 const cos = useCoSStore()
-const sites = useSitesStore()
 const skills = useSkillsStore()
 const agents = useAgentsStore()
 const ui = useUiStore()
@@ -137,17 +136,7 @@ const cosKnowledgePath = computed(() => {
   const id = cos.info?.agent?.id
   return id ? `knowledge/agents/${id}/` : ''
 })
-const cosSpaceRoom = computed(() => {
-  const info = cos.info
-  if (!info) return ''
-  return info.currentRoom?.title || info.currentRoom?.id || info.currentRoomId || info.roomId || ''
-})
 const cosSpaceNode = computed(() => cos.info?.agent?.nodeId || '')
-const cosWorkspaceMissingNote = computed(() =>
-  cos.info && !cosWorkspace.value
-    ? '接口没有返回 workspace / workspaceDir 路径；工作目录由执行节点本地管理。'
-    : '',
-)
 
 /** Snapshot of what the hub reports as saved (defaults folded in for stable diffs). */
 function savedSnapshot(): CoSDraft | null {
@@ -303,9 +292,12 @@ function onRuntimeChange(event: Event): void {
   }
 }
 
-function toggleSkill(id: string): void {
-  if (draft.skills.includes(id)) draft.skills = draft.skills.filter((item) => item !== id)
-  else draft.skills = [...draft.skills, id]
+function setSkill(id: string, checked: boolean): void {
+  if (checked) {
+    if (!draft.skills.includes(id)) draft.skills = [...draft.skills, id]
+  } else {
+    draft.skills = draft.skills.filter((item) => item !== id)
+  }
 }
 
 function openSkillsRepo(): void {
@@ -514,7 +506,6 @@ function onResetClick(): void {
 
 onMounted(() => {
   void skills.load()
-  void sites.load()
   syncDraft()
 })
 
@@ -548,175 +539,172 @@ onBeforeUnmount(() => {
     </EmptyState>
 
     <div v-else class="set-body cos-settings">
-      <div class="cos-identity" data-testid="cos-identity">
-        <span class="cos-identity-avatar"><Avatar :name="displayName" seed="cos" /></span>
-        <div class="cos-identity-meta">
-          <span class="cos-identity-name">{{ displayName }}</span>
-          <Tag
-            class="cos-status-tag"
-            :class="`tone-${statusMeta.tone}`"
-            data-testid="cos-status"
-            :data-status="statusMeta.key"
-          ><span class="dot" aria-hidden="true"></span>{{ statusMeta.label }}</Tag>
-          <span class="cos-site-chip mono" data-testid="cos-site" :title="sites.bossSiteText">
-            <Icon name="site" :size="12" /> {{ sites.bossSiteText }}
-          </span>
+      <p v-if="cos.error" class="cos-inline-error" role="alert" data-testid="cos-refresh-error">
+        刷新状态失败：{{ cos.error }}
+        <button type="button" class="settings-text-btn" @click="retryLoad">重试</button>
+      </p>
+
+      <!-- 基本设置 -->
+      <div class="ui-card ui-card-padded cos-card">
+        <h3 class="cos-card-title">基本信息</h3>
+        <div class="ui-form-rows">
+          <div class="ui-form-row cos-name-field" data-testid="cos-identity">
+            <span class="ui-form-label">名称</span>
+            <div class="ui-form-control">
+              <div class="cos-name-row">
+                <Avatar :name="displayName" seed="cos" />
+                <input
+                  id="cos-name"
+                  v-model="draft.name"
+                  class="input"
+                  data-testid="cos-name"
+                  maxlength="120"
+                  placeholder="Old Humpy"
+                  autocomplete="off"
+                />
+                <IconButton
+                  label="重新生成"
+                  data-testid="cos-name-refresh"
+                  :disabled="nameRefreshing"
+                  :on-click="regenerateName"
+                ><Icon name="refresh" :size="16" :class="{ 'cos-icon-spin': nameRefreshing }" /></IconButton>
+              </div>
+            </div>
+          </div>
+          <div class="ui-form-row">
+            <label class="ui-form-label" for="cos-runtime">Runtime</label>
+            <div class="ui-form-control">
+              <select
+                id="cos-runtime"
+                class="select"
+                data-testid="cos-runtime"
+                :value="draft.runtimeId"
+                :disabled="busy"
+                @change="onRuntimeChange"
+              >
+                <option v-for="runtime in runtimeOptions" :key="runtime.id" :value="runtime.id">
+                  {{ settingsRuntimeLabel(runtime) }}
+                </option>
+              </select>
+            </div>
+          </div>
+          <div class="ui-form-row">
+            <label class="ui-form-label" for="cos-model">Model</label>
+            <div class="ui-form-control">
+              <select
+                v-if="hasModelOptions"
+                id="cos-model"
+                v-model="draft.model"
+                class="select"
+                data-testid="cos-model"
+                :disabled="busy"
+              >
+                <option value="">runtime 默认</option>
+                <option v-for="choice in modelChoices" :key="choice" :value="choice">{{ choice }}</option>
+              </select>
+              <input
+                v-else
+                id="cos-model"
+                v-model="draft.model"
+                class="input"
+                data-testid="cos-model"
+                :placeholder="draft.runtimeId === 'opencode' ? '留空 = 免费 opencode/deepseek-v4.1-flash-free' : 'runtime 默认'"
+                autocomplete="off"
+                :disabled="busy"
+              />
+            </div>
+          </div>
+          <div v-if="needsProvider" class="ui-form-row">
+            <label class="ui-form-label" for="cos-provider">Provider</label>
+            <div class="ui-form-control">
+              <input
+                id="cos-provider"
+                v-model="draft.provider"
+                class="input"
+                data-testid="cos-provider"
+                placeholder="runtime 默认"
+                autocomplete="off"
+                :disabled="busy"
+              />
+            </div>
+          </div>
         </div>
+        <p v-if="switchingRuntime" class="cos-inline-warn" role="status" data-testid="cos-runtime-warning">
+          切换 runtime 会重启并开启新 session；旧 session 不能跨 runtime 恢复。
+        </p>
       </div>
 
-      <div class="cos-space-block" data-testid="cos-space">
-        <div class="cos-space-head">
-          <span class="field-label">它自己的空间</span>
-          <span class="cos-space-hint">Boss 与 CoS 的空间位置</span>
-        </div>
+      <!-- CoS 的空间 -->
+      <div class="ui-card ui-card-padded cos-card cos-space-block" data-testid="cos-space">
+        <h3 class="cos-card-title">知识空间与执行节点</h3>
         <div class="cos-space-grid">
-          <div class="cos-space-item">
-            <span class="cos-space-k">工作空间（workspace）</span>
-            <span class="cos-space-v mono" data-testid="cos-workspace">{{ cosWorkspace || '—' }}</span>
+          <div v-if="cosWorkspace" class="cos-space-item">
+            <span class="cos-space-k">工作空间</span>
+            <span class="cos-space-v mono" data-testid="cos-workspace">{{ cosWorkspace }}</span>
           </div>
           <div class="cos-space-item">
             <span class="cos-space-k">知识空间</span>
             <span class="cos-space-v mono" data-testid="cos-knowledge">{{ cosKnowledgePath || '—' }}</span>
           </div>
           <div class="cos-space-item">
-            <span class="cos-space-k">当前房间</span>
-            <span class="cos-space-v mono" data-testid="cos-space-room">{{ cosSpaceRoom || '—' }}</span>
-          </div>
-          <div class="cos-space-item">
             <span class="cos-space-k">执行节点</span>
             <span class="cos-space-v mono" data-testid="cos-space-node">{{ cosSpaceNode || '—' }}</span>
           </div>
         </div>
-        <p v-if="cosWorkspaceMissingNote" class="set-hint" data-testid="cos-workspace-note">
-          {{ cosWorkspaceMissingNote }}
-        </p>
       </div>
 
-      <p v-if="cos.error" class="cos-inline-error" role="alert" data-testid="cos-refresh-error">
-        刷新状态失败：{{ cos.error }}
-        <button type="button" class="settings-text-btn" @click="retryLoad">重试</button>
-      </p>
-
-      <div class="field cos-name-field">
-        <label class="field-label" for="cos-name">名称</label>
-        <span class="cos-name-row">
-          <input
-            id="cos-name"
-            v-model="draft.name"
-            class="input"
-            data-testid="cos-name"
-            maxlength="120"
-            placeholder="Old Humpy"
-            autocomplete="off"
-          />
-          <Button
-            size="sm"
-            variant="quiet"
-            data-testid="cos-name-refresh"
-            :loading="nameRefreshing"
-            :on-click="regenerateName"
-          >重新生成</Button>
-        </span>
+      <!-- 提示词 -->
+      <div class="ui-card ui-card-padded cos-card">
+        <h3 class="cos-card-title">提示词</h3>
+        <div class="ui-form-rows">
+          <div class="ui-form-row cos-prompt-field">
+            <label class="ui-form-label" for="cos-prompt">Persona</label>
+            <div class="ui-form-control">
+              <div class="cos-prompt-head">
+                <span class="ui-hint">Chief of Staff 定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。</span>
+                <button
+                  type="button"
+                  class="settings-text-btn"
+                  data-testid="cos-prompt-restore-default"
+                  :disabled="busy || !defaultCoSPersona || draft.prompt === defaultCoSPersona"
+                  @click="restoreDefaultPrompt"
+                >恢复默认人格</button>
+              </div>
+              <textarea
+                id="cos-prompt"
+                v-model="draft.prompt"
+                class="textarea"
+                rows="6"
+                data-testid="cos-prompt"
+                aria-label="Persona"
+                placeholder="默认填入平台 CoS 人格；可继续修改。"
+                :disabled="busy"
+              ></textarea>
+            </div>
+          </div>
+        </div>
+        <details class="cos-fixed-layers ui-collapse" data-testid="cos-fixed-layers">
+          <summary>查看固定层（只读）</summary>
+          <p class="cos-fixed-note">固定层（共同提示词、CoS 角色提示词、硬规则）由平台只读注入，不在此编辑。</p>
+          <div class="cos-fixed-layer">
+            <b>共同提示词</b>
+            <p data-testid="cos-fixed-common">{{ fixedCommon || '—' }}</p>
+          </div>
+          <div v-if="fixedCosRole" class="cos-fixed-layer">
+            <b>CoS 角色提示词</b>
+            <p data-testid="cos-fixed-role">{{ fixedCosRole }}</p>
+          </div>
+          <div class="cos-fixed-layer">
+            <b>硬规则</b>
+            <p data-testid="cos-fixed-hardrules">{{ fixed?.hardRules || '—' }}</p>
+          </div>
+        </details>
       </div>
 
-      <div class="form-grid cos-form-grid" :class="{ 'cos-form-grid--three': needsProvider }">
-        <label class="field">
-          <span class="field-label">Runtime</span>
-          <select
-            class="select"
-            data-testid="cos-runtime"
-            :value="draft.runtimeId"
-            :disabled="busy"
-            @change="onRuntimeChange"
-          >
-            <option v-for="runtime in runtimeOptions" :key="runtime.id" :value="runtime.id">
-              {{ settingsRuntimeLabel(runtime) }}
-            </option>
-          </select>
-        </label>
-        <label class="field">
-          <span class="field-label">Model</span>
-          <select
-            v-if="hasModelOptions"
-            v-model="draft.model"
-            class="select"
-            data-testid="cos-model"
-            :disabled="busy"
-          >
-            <option value="">runtime 默认</option>
-            <option v-for="choice in modelChoices" :key="choice" :value="choice">{{ choice }}</option>
-          </select>
-          <input
-            v-else
-            v-model="draft.model"
-            class="input"
-            data-testid="cos-model"
-            :placeholder="draft.runtimeId === 'opencode' ? '留空 = 免费 opencode/deepseek-v4.1-flash-free' : 'runtime 默认'"
-            autocomplete="off"
-            :disabled="busy"
-          />
-        </label>
-        <label v-if="needsProvider" class="field">
-          <span class="field-label">Provider</span>
-          <input
-            v-model="draft.provider"
-            class="input"
-            data-testid="cos-provider"
-            placeholder="runtime 默认"
-            autocomplete="off"
-            :disabled="busy"
-          />
-        </label>
-      </div>
-
-      <p v-if="switchingRuntime" class="cos-inline-warn" role="status" data-testid="cos-runtime-warning">
-        切换 runtime 会重启并开启新 session；旧 session 不能跨 runtime 恢复。
-      </p>
-
-      <div class="cos-prompt-field">
-        <div class="cos-prompt-head">
-          <label class="field-label" for="cos-prompt">CoS 人格（Persona）</label>
-          <button
-            type="button"
-            class="settings-text-btn"
-            data-testid="cos-prompt-restore-default"
-            :disabled="busy || !defaultCoSPersona || draft.prompt === defaultCoSPersona"
-            @click="restoreDefaultPrompt"
-          >恢复默认人格</button>
-        </div>
-        <textarea
-          id="cos-prompt"
-          v-model="draft.prompt"
-          class="textarea"
-          rows="6"
-          data-testid="cos-prompt"
-          aria-label="CoS 人格（Persona）"
-          placeholder="默认填入平台 CoS 人格；可继续修改。"
-          :disabled="busy"
-        ></textarea>
-        <p class="set-hint cos-save-hint">
-          助理 / 文书定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。固定层（共同提示词、CoS 角色提示词、硬规则）由平台只读注入，不在此编辑。
-        </p>
-      </div>
-      <details class="cos-fixed-layers" data-testid="cos-fixed-layers">
-        <summary>查看固定层（只读）</summary>
-        <div class="cos-fixed-layer">
-          <b>共同提示词</b>
-          <p data-testid="cos-fixed-common">{{ fixedCommon || '—' }}</p>
-        </div>
-        <div v-if="fixedCosRole" class="cos-fixed-layer">
-          <b>CoS 角色提示词</b>
-          <p data-testid="cos-fixed-role">{{ fixedCosRole }}</p>
-        </div>
-        <div class="cos-fixed-layer">
-          <b>硬规则</b>
-          <p data-testid="cos-fixed-hardrules">{{ fixed?.hardRules || '—' }}</p>
-        </div>
-      </details>
-
-      <div class="cos-skill-block">
+      <!-- Skills -->
+      <div class="ui-card ui-card-padded cos-card cos-skill-block">
         <div class="cos-skill-head">
-          <span class="field-label">Skills</span>
+          <h3 class="cos-card-title">Skills</h3>
           <button
             type="button"
             class="cos-skill-manage"
@@ -742,12 +730,12 @@ onBeforeUnmount(() => {
             :class="{ disabled: !skill.enabled }"
             :data-skill-id="skill.id"
           >
-            <input
-              type="checkbox"
-              :checked="draft.skills.includes(skill.id)"
+            <Checkbox
+              :model-value="draft.skills.includes(skill.id)"
               :disabled="!skill.enabled || busy"
               :data-testid="`cos-skill-${skill.id}`"
-              @change="toggleSkill(skill.id)"
+              :aria-label="skill.name"
+              @update:model-value="(checked: boolean) => setSkill(skill.id, checked)"
             />
             <span class="skill-picker-copy">
               <span class="skill-picker-name">{{ skill.name }}<span class="skill-picker-tag">{{ skill.id }}</span></span>
@@ -828,152 +816,95 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.cos-settings-wrap {
-  display: block;
+.cos-settings-wrap { display: block; }
+.cos-settings { display: grid; gap: var(--space-4); }
+.cos-card { min-width: 0; }
+.cos-card-title {
+  margin: 0 0 var(--space-2-5);
+  font-family: var(--serif);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
 }
-.cos-space-block {
-  margin: var(--space-2-5) 0;
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--hair);
-  border-radius: 6px;
-  background: var(--sheet-2);
-}
-.cos-space-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  margin-bottom: var(--space-1-5);
-}
-.cos-space-hint {
-  font-size: 10px;
-  color: var(--muted);
-}
+.cos-form-grid { margin-bottom: var(--space-3); }
+.cos-name-row { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+.cos-name-row .input { flex: 1 1 180px; min-width: 0; }
+.cos-space-block { display: block; }
 .cos-space-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: var(--space-1-5) var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-2) var(--space-4);
 }
-.cos-space-item {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-.cos-space-k {
-  font-size: 10px;
-  color: var(--muted);
-}
-.cos-space-v {
-  font-size: 10.5px;
-  color: var(--ink-2);
-  overflow-wrap: anywhere;
-}
-.settings-empty {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  padding: var(--space-2) 0;
-}
-.settings-empty-text {
+.cos-space-item { display: grid; gap: 2px; min-width: 0; }
+.cos-space-k { font-size: 10px; color: var(--muted); }
+.cos-space-v { font-size: 11px; color: var(--ink-2); overflow-wrap: anywhere; }
+.cos-inline-error {
   margin: 0;
-  font-size: 12.5px;
-  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--red);
+}
+.cos-inline-warn {
+  margin: var(--space-2) 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--amber);
 }
 .settings-error {
   font-size: 11.5px;
   line-height: 1.6;
   color: var(--red);
 }
-.settings-text-btn {
-  border: 0;
-  background: none;
-  padding: 0;
-  margin-left: var(--space-1);
-  font-size: inherit;
-  color: var(--copper-ink);
-  text-decoration: underline;
-  cursor: pointer;
-}
-.settings-text-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.cos-form-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.cos-form-grid--three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.cos-inline-error {
-  margin: 0 0 var(--space-2-5);
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--red);
-}
-.cos-skill-note {
+.cos-dirty-hint { font-size: 10px; color: var(--muted); }
+.cos-prompt-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
   margin: 0;
+}
+.cos-prompt-head .ui-hint { margin: 0; }
+.cos-fixed-layers { margin-top: var(--space-3); }
+.cos-fixed-note {
+  margin: var(--space-1-5) 0 0;
   font-size: 11px;
   line-height: 1.6;
   color: var(--muted);
 }
+.cos-fixed-layer { margin-top: var(--space-2); }
+.cos-fixed-layer b { display: block; font-size: 11.5px; font-weight: 600; color: var(--ink); }
+.cos-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cos-skill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
+}
+.cos-skill-head .cos-card-title { margin: 0; }
 .cos-skill-manage {
-  margin-left: auto;
   border: 0;
   background: none;
   padding: 0;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.5;
   color: var(--copper-ink);
   cursor: pointer;
 }
-.cos-skill-manage:hover {
-  text-decoration: underline;
-}
-.cos-status-tag {
-  gap: var(--space-1);
-}
-.cos-status-tag .dot {
-  width: 5px;
-  height: 5px;
-  background: currentColor;
-}
-.cos-status-tag.tone-ok {
-  color: var(--green);
-  border-color: var(--green);
-}
-.cos-status-tag.tone-idle {
-  color: var(--copper-ink);
-  border-color: var(--hair-strong);
-}
-.cos-status-tag.tone-bad {
-  color: var(--red);
-  border-color: var(--red);
-}
-.cos-status-tag.tone-muted {
-  color: var(--muted);
-}
-.cos-dirty-hint {
-  font-size: 10px;
-  color: var(--muted);
-}
-.cos-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-1); }
-.cos-fixed-layers { border: 1px solid var(--hair); border-radius: 6px; background: var(--sheet-2); padding: var(--space-2-5) var(--space-3); font-size: 11px; line-height: 1.6; color: var(--ink-2); }
-.cos-fixed-layers > summary { cursor: pointer; font-weight: 500; color: var(--ink); }
-.cos-fixed-layer { margin-top: var(--space-2); }
-.cos-fixed-layer b { display: block; font-size: 11.5px; }
-.cos-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cos-skill-manage:hover { text-decoration: underline; }
+.cos-icon-spin { animation: cos-icon-spin 0.8s linear infinite; }
+@keyframes cos-icon-spin { to { transform: rotate(360deg); } }
+.cos-skill-list { max-height: 240px; overflow: auto; }
+.cos-skill-list :deep(.ui-checkbox) { align-self: flex-start; margin-top: 2px; }
+.cos-actions { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
+.cos-save-hint { margin-top: var(--space-2); }
+.cos-save-hint:empty { display: none; }
 @media (max-width: 720px) {
-  .cos-form-grid,
-  .cos-form-grid--three {
-    grid-template-columns: 1fr;
-  }
-  .cos-actions {
-    row-gap: var(--space-2);
-  }
-  .config-toast-inline {
-    margin-left: 0;
-    flex-basis: 100%;
-  }
+  .cos-space-grid { grid-template-columns: 1fr; }
+  .cos-actions { row-gap: var(--space-2); }
+  .config-toast-inline { margin-left: 0; flex-basis: 100%; }
 }
 </style>

@@ -303,3 +303,81 @@
 .acceptance-title a:hover {
   color: var(--copper-ink);
 }
+
+/* Long words, issue ids and links must wrap inside the bubble instead of
+   widening the message grid or overflowing the page. */
+.msg > .ui-message__body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.msg .msg-text,
+.msg .msg-text-rich,
+.msg .thread-root-text,
+.msg .thread-reply-text {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.msg-meta { flex-wrap: wrap; min-width: 0; }
+.msg-meta > * { min-width: 0; overflow-wrap: anywhere; }
+
+/* One-line quote strip (Leader room reply-as-reference): muted single line with
+   the quoted author and an ellipsized excerpt. */
+.msg-quote {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-width: 0;
+  max-width: min(var(--message-max), 440px);
+  margin-bottom: var(--space-1);
+  padding: 2px var(--space-2);
+  border-left: 2px solid var(--hair-strong);
+  border-radius: 3px;
+  background: var(--sheet-2);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+  overflow: hidden;
+}
+.msg-quote-author { flex: 0 0 auto; color: var(--ink-2); font-family: var(--mono); font-size: 9px; }
+.msg-quote-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+.msg.boss .msg-quote { margin-left: auto; }
+
+/* Collapsible long-message wrapper keeps the same measure as direct children. */
+.msg > .ui-message__body > .msg-collapse {
+  min-width: 0;
+  max-width: var(--message-max);
+}
+.msg.boss > .ui-message__body > .msg-collapse {
+  max-width: var(--message-max);
+}
+.msg > .ui-message__body > .msg-collapse > .msg-text,
+.msg > .ui-message__body > .msg-collapse > .msg-text-rich,
+.msg > .ui-message__body > .msg-collapse > .msg-images {
+  max-width: 100%;
+}
+.msg > .ui-message__body > .msg-collapse > .msg-link-group {
+  max-width: min(100%, 440px);
+}
+.msg.boss > .ui-message__body > .msg-collapse > .msg-link-group {
+  margin-left: auto;
+}
+.msg > .ui-message__body > .msg-collapse > .msg-card {
+  max-width: min(100%, var(--msg-card-max, 440px));
+}
+.msg > .ui-message__body > .msg-collapse > .msg-card.acceptance-card {
+  max-width: min(100%, 560px);
+}
+.msg > .ui-message__body > .msg-collapse > .reference-card {
+  max-width: min(100%, var(--msg-card-max, 440px));
+}

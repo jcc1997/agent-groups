@@ -2,6 +2,7 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agent-groups/internal/domain/agents"
@@ -23,6 +25,15 @@ var schemaSQL string
 // DB wraps *sql.DB with the app's migration rules.
 type DB struct {
 	*sql.DB
+
+	// dataVersionConn is a dedicated read-only connection used to observe
+	// PRAGMA data_version. SQLite advances data_version on a connection
+	// whenever any other connection commits a write; keeping this connection
+	// free of writes gives the app a cheap process-local change token for
+	// caches that derive read models from committed rows (no schema/table
+	// change, nothing persisted).
+	dataVersionMu   sync.Mutex
+	dataVersionConn *sql.Conn
 }
 
 // Open opens (creating if needed) the database at path and migrates it to the
@@ -66,6 +77,41 @@ func openWithMigrations(path string, migs []migration) (*DB, error) {
 		return nil, fmt.Errorf("seed platform personas: %w", err)
 	}
 	return db, nil
+}
+
+// DataVersion returns the current SQLite PRAGMA data_version seen by a
+// dedicated read-only connection. Any committed write by another connection
+// (store methods, raw pool writes or another process) changes it; reads never
+// do. The connection is opened lazily and closed by Close.
+func (db *DB) DataVersion(ctx context.Context) (int64, error) {
+	db.dataVersionMu.Lock()
+	defer db.dataVersionMu.Unlock()
+	if db.dataVersionConn == nil {
+		conn, err := db.DB.Conn(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("open data_version connection: %w", err)
+		}
+		db.dataVersionConn = conn
+	}
+	var v int64
+	if err := db.dataVersionConn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v); err != nil {
+		_ = db.dataVersionConn.Close()
+		db.dataVersionConn = nil
+		return 0, fmt.Errorf("read data_version: %w", err)
+	}
+	return v, nil
+}
+
+// Close closes the dedicated data_version connection (if opened) and the
+// underlying pool.
+func (db *DB) Close() error {
+	db.dataVersionMu.Lock()
+	if db.dataVersionConn != nil {
+		_ = db.dataVersionConn.Close()
+		db.dataVersionConn = nil
+	}
+	db.dataVersionMu.Unlock()
+	return db.DB.Close()
 }
 
 // SchemaVersion returns PRAGMA user_version.
@@ -324,7 +370,7 @@ var platformSkillDescriptions = map[string]string{
 	"kickoff-project":   "需求聊清后，分 Track、写 Playbook、建首批 issue 并复述等 Boss 说开工。",
 	"talk-to-leaders":   "派活、回答、追问、改方向、协调 Leader：先办哪一件、六种来回、怎么说到位。",
 	"review-frame":      "看 Leader 的 Frame 是否过关，按 Frame 逐条验收并向 Boss 说明要看什么。",
-	"show-boss-page":    "在 Boss 正聊这件事时，用 page_router 把页面带到对应位置。",
+	"show-boss-page":    "在 Boss 正聊这件事时，用 page_router 把页面带到对应位置；页面上下文不随消息送达，需要时先 action=current 确认 Boss 当前页。",
 	"write-frame":       "接到 issue 先看真实材料，先写怎样算完成，再倒推动哪里和拆哪些 task。",
 	"advance-issue":     "接手 issue、决定先做哪个，发出 Rollup、Final Rollup 和 Proposal。",
 	"lead-niuma":        "派 task、写 Brief、按 Handback 看结果并安排独立复核。",

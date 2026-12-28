@@ -103,7 +103,7 @@
 .boss-room-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-5) var(--space-7); }
 .boss-room-inner { width: 100%; max-width: 900px; margin: 0 auto; }
 .boss-timeline { max-width: none; }
-.boss-timeline .msg.cos .msg-text { background: var(--sheet-2); border: 1px solid var(--hair); padding: var(--space-1-75) var(--space-2-5); border-radius: 8px 8px 8px 2px; }
+.boss-timeline .msg.cos .msg-text { background: var(--sheet-2); border: 1px solid var(--hair); padding: var(--space-1-75) var(--space-2-5); border-radius: 2px 8px 8px 8px; }
 .boss-timeline .msg.cos .msg-meta { color: var(--copper-ink); }
 .cos-typing { display: flex; align-items: center; gap: var(--space-2-5); font-size: 11px; color: var(--muted); }
 .cos-typing b { color: var(--ink-2); font-weight: 500; }
@@ -112,7 +112,8 @@
 
 /* cos message tone (leader rooms / meetings) */
 .msg.cos .msg-meta { color: var(--copper-ink); }
-.msg.cos .msg-text { background: var(--sheet-2); border-radius: 7px; padding: var(--space-1-75) var(--space-2-5); }
+/* Other-side bubbles sharpen the top-left corner (feedback 075). */
+.msg.cos .msg-text { background: var(--sheet-2); border-radius: 2px 7px 7px 7px; padding: var(--space-1-75) var(--space-2-5); }
 
 /* onboarding cos */
 .ob-cos-name-field { margin-bottom: var(--space-2-5); }

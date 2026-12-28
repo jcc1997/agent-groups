@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
-import { apiFetch, createIssueApi, createLeaderApi, createProjectApi, hubState, mcpTool, uid } from '../helpers.mjs';
+import { apiFetch, createLeaderApi, createProjectApi, hubState, mcpTool, uid } from '../helpers.mjs';
 
 const gitOut = (dataDir, args) => {
   try {
@@ -16,21 +16,15 @@ const gitOut = (dataDir, args) => {
 };
 
 // E8 (Stage 4): file writes are auto-committed by the data-dir git repo.
-// Knowledge lives under `projects/<pid>/knowledge/` and
-// `knowledge/agents/<agentId>/`; issue boards moved to
-// `projects/<pid>/issues/<rid>/board/`. Runtime state (`/agents/`,
-// tmp/, DBs) must stay untracked: /agents/ is anchored in .gitignore while
-// nested knowledge/agents/** remains tracked.
+// Knowledge lives under `projects/<pid>/knowledge/` (including whiteboard
+// `.board.jsonl` documents written through `board_edit`) and
+// `knowledge/agents/<agentId>/`. Runtime state (`/agents/`, tmp/, DBs) must
+// stay untracked: /agents/ is anchored in .gitignore while nested
+// knowledge/agents/** remains tracked.
 test('E8 auto-git commits knowledge + board writes and ignores runtime agents dir and DB', async () => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E8 自动git') });
   const project = await createProjectApi(hub, uid('E8 GIT'));
-  const issue = await createIssueApi(hub, project.id, {
-    title: uid('E8 自动git issue'),
-    goal: '验证自动提交',
-    frame: '文件入 git',
-    ownerAgentId: leader.agentId,
-  });
 
   const marker = `auto-git-${Date.now()}`;
   await mcpTool(hub, leader.token, 'kb_write', {
@@ -45,14 +39,15 @@ test('E8 auto-git commits knowledge + board writes and ignores runtime agents di
     content: `# agent knowledge\n${marker}\n`,
     mode: 'overwrite',
   });
-  await mcpTool(hub, leader.token, 'block_insert', {
-    issueId: issue.id,
-    text: `白板自动提交 ${marker}`,
+  await mcpTool(hub, leader.token, 'board_edit', {
+    projectId: project.id,
+    path: 'e2e/autogit.board.jsonl',
+    ops: [{ op: 'insert', type: 'markdown', text: `白板自动提交 ${marker}` }],
   });
 
   const kbRel = `projects/${project.id}/knowledge/e2e/autogit.md`;
   const agentKbRel = `knowledge/agents/${leader.agentId}/e2e/autogit-agent.md`;
-  const boardRel = `projects/${project.id}/issues/${issue.id}/board/main.md`;
+  const boardRel = `projects/${project.id}/knowledge/e2e/autogit.board.jsonl`;
 
   // Debounced auto-git (default 5s): wait for the commit that includes all
   // three file kinds. Polling `ls-files` avoids depending on exact timings.

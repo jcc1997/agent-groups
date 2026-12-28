@@ -2,11 +2,6 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { retryAgent } from '../../api/agents'
 import { errorMessage } from '../../api/client'
-import {
-  roomMemberDisplayName,
-  roomMemberId,
-  roomMemberRole,
-} from '../../api/rooms'
 import type { Agent } from '../../api/types'
 import {
   agentErrorReason,
@@ -14,6 +9,14 @@ import {
   isAgentError,
   type AgentOfflineInfo,
 } from '../../lib/cosStatus'
+import {
+  isBossRoomKind,
+  isLeaderRoomKind,
+  isTeamRoomKind,
+  roomMemberDisplayName,
+  roomMemberId,
+  roomMemberRole,
+} from '../../lib/roomIdentity'
 import router, { routePath } from '../../router'
 import { useAgentsStore } from '../../stores/agents'
 import { useNodesStore } from '../../stores/nodes'
@@ -121,10 +124,7 @@ const participantIds = computed<string[]>(() => {
   }
 
   const current = room.value
-  const teamRoom = (() => {
-    const kind = (current?.kind ?? '').toLowerCase()
-    return kind === 'office' || kind === 'work' || kind === 'team'
-  })()
+  const teamRoom = isTeamRoomKind(current, { includeLegacyTeam: true })
 
   if (props.participantIds?.length) {
     for (const id of props.participantIds) add(id)
@@ -138,8 +138,7 @@ const participantIds = computed<string[]>(() => {
         if (!leader || agent.leaderId === leader) add(agent.id)
       }
     } else {
-      const kind = (current.kind ?? '').toLowerCase()
-      if (kind === 'leader' || kind === 'direct' || kind === 'boss') {
+      if (isLeaderRoomKind(current) || isBossRoomKind(current)) {
         add(current.agentId)
         add(props.leaderId)
         for (const agent of agents.agents) {
@@ -199,8 +198,11 @@ function nameOf(id: string): string {
 function isUnreplied(agent: Agent): boolean {
   if (agent.status === 'unreplied') return true
   if ((agent.statusRaw ?? '').toLowerCase() === 'unreplied') return true
+  // deliveredNoReply means the turn ended without a visible reply or an
+  // explicit no_reply; an explicit no_reply is a deliberate silence, not
+  // something to retry.
   const turn = (agent.lastTurn?.status ?? '').toLowerCase().replace(/[_\-\s]/g, '')
-  return turn === 'deliverednoreply' || turn === 'noreply'
+  return turn === 'deliverednoreply'
 }
 
 function offlineReasonText(info: AgentOfflineInfo): string {
@@ -297,6 +299,8 @@ const workingDuration = computed(() => {
   if (workingItems.value.length !== 1) return ''
   return formatDuration(workingItems.value[0]?.since, nowTick.value)
 })
+
+const UNREPLIED_HINT = '消息已送达，但这一轮没有产生回复，可点击重试'
 
 const retryingIds = ref<Record<string, boolean>>({})
 function isRetrying(id: string): boolean {
@@ -415,13 +419,15 @@ function changeModel(id: string): void {
       class="activity-row activity-row--unreplied"
       data-testid="activity-unreplied"
       :data-agent-id="item.id"
+      :title="UNREPLIED_HINT"
     >
       <Avatar :name="item.name" :seed="item.id" size="sm" class="activity-avatar" />
-      <span class="activity-copy"><b class="activity-name">{{ item.name }}</b> 没有回复</span>
+      <span class="activity-copy"><b class="activity-name">{{ item.name }}</b> 上一条没有回复</span>
       <button
         type="button"
         class="activity-action"
         data-testid="unreplied-retry"
+        :title="UNREPLIED_HINT"
         :disabled="isRetrying(item.id)"
         @click="retryFor(item.id)"
       >{{ isRetrying(item.id) ? '重试中…' : '重试' }}</button>
@@ -491,6 +497,24 @@ function changeModel(id: string): void {
   cursor: pointer;
 }
 .activity-action:hover:not(:disabled) {
+  border-color: var(--copper);
+  color: var(--copper-ink);
+}
+.activity-row--unreplied {
+  color: var(--muted);
+}
+.activity-row--unreplied .activity-name {
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.activity-row--unreplied .activity-action {
+  border-style: dashed;
+  border-color: var(--hair-strong);
+  background: transparent;
+  color: var(--muted);
+}
+.activity-row--unreplied .activity-action:hover:not(:disabled) {
+  border-style: solid;
   border-color: var(--copper);
   color: var(--copper-ink);
 }

@@ -13,6 +13,7 @@ import (
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/domain/work"
+	"agent-groups/internal/infra/files"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
@@ -144,7 +145,10 @@ func deepMerge(dst, src map[string]any) {
 // RotateBossToken revokes the current boss token(s) and issues a new one. The
 // raw token is returned once (D3 §3.2 token rotate).
 func (a *App) RotateBossToken(ctx context.Context) (shared.BossTokenRotated, error) {
-	raw, hash := token.Generate(token.KindBoss)
+	raw, hash, gerr := token.Generate(token.KindBoss)
+	if gerr != nil {
+		return shared.BossTokenRotated{}, internal(gerr)
+	}
 	now := nowString()
 	err := a.store.WithTx(ctx, func(tx ports.Queries) error {
 		if err := tx.RevokeBossTokens(ctx, now); err != nil {
@@ -191,14 +195,19 @@ func (a *App) KnowledgeFile(ctx context.Context, projectID, relPath string) (map
 	if a.knowledge == nil {
 		return nil, shared.InternalErr("knowledge store is not configured")
 	}
-	raw, err := a.knowledge.ReadKnowledge(ctx, projectID, relPath)
+	clean, verr := files.ValidateRelPath(relPath)
+	if verr != nil {
+		return nil, knowledgePathError(verr, relPath)
+	}
+	rel := filepath.ToSlash(clean)
+	raw, err := a.knowledge.ReadKnowledge(ctx, projectID, rel)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, mapNotFound("knowledge file not found")
 		}
 		return nil, internal(err)
 	}
-	return map[string]any{"path": relPath, "content": string(raw), "bytes": len(raw)}, nil
+	return map[string]any{"path": rel, "content": string(raw), "bytes": len(raw)}, nil
 }
 
 // ----- work read APIs (boss UI, M4) -----
@@ -533,6 +542,11 @@ func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, c
 	if verr := agents.Validate(cfg); verr != nil {
 		return shared.AgentDetail{}, verr
 	}
+	// Serialize with explicit lifecycle actions (start/stop/restart/reset)
+	// before reading the agent row and session so a concurrent start cannot
+	// spawn the old runtime/session while this rollback switches them.
+	unlock := a.lockAgentLifecycle(agentID)
+	defer unlock()
 	agent, found, err := a.store.GetAgent(ctx, agentID)
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
@@ -544,30 +558,33 @@ func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, c
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
 	}
+	beforeCfg, berr := agents.Decode(before)
+	if berr != nil {
+		return shared.AgentDetail{}, berr
+	}
 	newRuntime := firstNonEmpty(cfg.Runtime, agent.Runtime)
-	newModel := cfg.Model
-	if a.nodeExecution {
-		beforeCfg, berr := agents.Decode(before)
-		if berr != nil {
-			return shared.AgentDetail{}, berr
-		}
-		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, beforeCfg, agent.Runtime, agent.Model)
-		if effErr != nil {
-			return shared.AgentDetail{}, effErr
-		}
-		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, cfg, newRuntime, newModel)
-		if effErr != nil {
-			return shared.AgentDetail{}, effErr
-		}
-		if oldEffRuntime != effRuntime || oldEffModel != effModel {
-			node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
-			if nerr != nil {
-				return shared.AgentDetail{}, nerr
-			}
-			if vErr := validateNodeRuntimeModel(node, effRuntime, effModel); vErr != nil {
-				return shared.AgentDetail{}, vErr
-			}
-		}
+	// Same rule as UpdateAgentConfigBy: an empty snapshot model keeps the
+	// current agents.model instead of clearing the row.
+	newModel := agent.Model
+	if cfg.Model != "" {
+		newModel = cfg.Model
+	}
+	// Compare the effective (inherited/default-resolved) runtime and model, not
+	// just the config or row fields: leader/CoS resolve through their own config
+	// and niuma through the leader config when inheritance is enabled.
+	oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, beforeCfg, agent.Runtime, agent.Model)
+	if effErr != nil {
+		return shared.AgentDetail{}, effErr
+	}
+	effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, cfg, newRuntime, newModel)
+	if effErr != nil {
+		return shared.AgentDetail{}, effErr
+	}
+	runtimeChanged := oldEffRuntime != effRuntime
+	effectiveChanged := runtimeChanged || oldEffModel != effModel
+	if err := a.broker.validateConfigPlacement(ctx, agent, before, cfg, agent.Runtime, agent.Model,
+		newRuntime, newModel, "", shared.Node{}, false); err != nil {
+		return shared.AgentDetail{}, err
 	}
 	now := nowString()
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
@@ -579,10 +596,26 @@ func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, c
 				return err
 			}
 		}
+		// M7: switching runtime invalidates the old runtime session (same rule
+		// as UpdateAgentConfigBy / worker_config).
+		if runtimeChanged {
+			if err := q.SetAgentSession(ctx, agentID, "", now); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
+	}
+	// The in-memory session cache is not covered by the DB transaction: drop it
+	// too so a later auto-wake cannot resurrect the old runtime's session id.
+	if runtimeChanged && a.runtime != nil {
+		a.runtime.ForgetSession(agentID)
+	}
+	if effectiveChanged {
+		a.recordSwitchModelAttempt(ctx, shared.BossMemberID, agent,
+			oldEffRuntime, oldEffModel, effRuntime, effModel)
 	}
 	return a.GetAgentDetail(ctx, agentID)
 }

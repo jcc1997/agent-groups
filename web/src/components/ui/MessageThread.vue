@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import type { ThreadReply } from '../../types'
+import type { ThreadReplyView } from '../../types'
 import { orderThreadReplies } from '../../lib/threadSummary'
 import Avatar from './Avatar.vue'
 import MessageContent from './MessageContent.vue'
 import ReferenceCard from './ReferenceCard.vue'
 
 const props = defineProps<{
-  replies: ThreadReply[]
+  replies: ThreadReplyView[]
   /** Room id for request decisions inside thread replies. */
   roomId?: string
+  /** Explicit project context for `#11` issue references (omitted = plain text). */
+  issueProjectId?: string
   /** Deep-link target reply id: scroll to it and flash briefly. */
   focusReplyId?: string
   onRetry?: (localId: string) => void
@@ -97,6 +99,7 @@ onBeforeUnmount(() => {
           :text="reply.text"
           :images="reply.images"
           :mentions="reply.mentions"
+          :issue-project-id="props.issueProjectId"
           :message-id="reply.id"
           :room-id="props.roomId"
           :requests="reply.requests"

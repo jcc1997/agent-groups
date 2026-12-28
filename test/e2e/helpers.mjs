@@ -169,6 +169,74 @@ export async function go(page, pathName) {
   await page.goto(`${hubState().baseURL}${pathName}`, { waitUntil: 'domcontentloaded' });
 }
 
+/**
+ * Ensure the floating CoS Chat is expanded (hidden / collapsed → topbar toggle).
+ * Every page entry starts hidden (feedback 076/174), so specs that need the
+ * dialog open call this instead of assuming auto-open.
+ */
+export async function showCosChat(page) {
+  const chat = page.locator('[data-testid="cos-chat"]');
+  const state = await chat.getAttribute('data-cos-chat-state', { timeout: 10_000 });
+  if (state !== 'open') {
+    await page.getByTestId('cos-status-toggle').click();
+  }
+  await expect(chat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: 5_000 });
+}
+
+/**
+ * Hide the floating CoS Chat so it stops covering page content (feedback
+ * 076/137). An outside pointerdown hides the whole window when the composer is
+ * empty; with a draft it collapses to the compact bottom bar, so the helper
+ * clears any leftover draft before closing. There is no close button anymore.
+ */
+export async function hideCosChat(page) {
+  const chat = page.locator('[data-testid="cos-chat"]');
+  // Feedback 133: an explicit open requested while the boss-room data is still
+  // loading stays pending (window hidden). Wait for it to settle so the helper
+  // can hide the freshly opened chat.
+  if (!(await chat.isVisible().catch(() => false))) {
+    const pending = await chat.getAttribute('data-cos-chat-pending').catch(() => null);
+    if (pending === 'true') {
+      await expect(chat).not.toHaveAttribute('data-cos-chat-pending', 'true', { timeout: 10_000 });
+    }
+    if (!(await chat.isVisible().catch(() => false))) return;
+  }
+  const outsideClick = () =>
+    page.evaluate(() => {
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    });
+
+  let state = await chat.getAttribute('data-cos-chat-state');
+  if (state === 'collapsed') {
+    // A collapsed bar only remains for a non-empty draft: reopen it first.
+    await chat.locator('[data-testid="chat-composer"]').click();
+    await expect(chat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: 5_000 });
+    state = 'open';
+  }
+  if (state === 'open') {
+    const empty = await chat.evaluate((root) => {
+      const editor = root.querySelector('[data-testid="chat-composer"]');
+      const text = (editor?.innerText || editor?.textContent || '').replace(/\u200b/g, '').trim();
+      return (
+        !text &&
+        !root.querySelector('[data-testid="composer-attachment"]') &&
+        !root.querySelector('[data-testid="composer-reference"]')
+      );
+    });
+    if (!empty) {
+      // Clear the draft so the outside click hides the window (137).
+      const removals = chat.locator('[data-testid="composer-attachment-remove"]');
+      while ((await removals.count()) > 0) await removals.first().click();
+      const removeRef = chat.locator('[data-testid="composer-reference-remove"]');
+      if ((await removeRef.count()) > 0) await removeRef.first().click();
+      await chat.locator('[data-testid="chat-composer"]').fill('');
+    }
+    await outsideClick();
+  }
+  await expect(chat).toHaveAttribute('data-cos-chat-state', 'hidden', { timeout: 5_000 });
+  await expect(chat).toBeHidden({ timeout: 5_000 });
+}
+
 /* -------------------------------------------------------------------------- */
 /* Boss HTTP API                                                               */
 /* -------------------------------------------------------------------------- */

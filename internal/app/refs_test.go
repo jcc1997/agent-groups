@@ -288,3 +288,79 @@ func TestLegacyMessagesReadableWithReferenceSupport(t *testing.T) {
 		t.Fatalf("room_read with legacy/future messages: %v", serr)
 	}
 }
+
+// TestReferenceCardKnowledgeNodeID covers quote cards from a whiteboard node:
+// the optional nodeId anchor survives normalization only when it names an
+// existing node of a .board.jsonl document.
+func TestReferenceCardKnowledgeNodeID(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderID, _, roomID := env.createLeader("Leader A")
+	const projectID = "proj-anchor"
+	seedRefProjectIssue(t, env, leaderID, projectID, "req-anchor")
+	seeded, err := env.app.EditBoardDocument(ctx, leaderID, projectID, "docs/prd.board.jsonl", []whiteboard.Op{
+		{Op: "insert", Type: whiteboard.TypeMarkdown, Text: "## 待定\n- 冲突以哪边为准？"},
+	})
+	if err != nil {
+		t.Fatalf("seed board: %v", err)
+	}
+	nodeID := seeded.Changed[0].ID
+	if _, err := env.app.docsStore().Write(ctx, files.DocRoot{Kind: "project", ProjectID: projectID}, "notes.md", "# notes"); err != nil {
+		t.Fatalf("write markdown: %v", err)
+	}
+	before := len(roomMessages(t, env, roomID))
+	if _, serr := env.callTool(leaderID, "room_say", refSay(roomID, map[string]any{
+		"type": "knowledge", "root": "project", "projectId": projectID,
+		"path": "docs/prd.board.jsonl", "nodeId": nodeID, "label": "prd · 待定",
+	})); serr != nil {
+		t.Fatalf("room_say node ref: %v", serr)
+	}
+	msgs := roomMessages(t, env, roomID)
+	if len(msgs) != before+1 {
+		t.Fatalf("messages = %d, want %d", len(msgs), before+1)
+	}
+	_, ref := messageDataRef(t, msgs[len(msgs)-1])
+	if want := map[string]any{
+		"type": "knowledge", "root": "project", "projectId": projectID,
+		"path": "docs/prd.board.jsonl", "nodeId": nodeID, "label": "prd · 待定",
+	}; !reflect.DeepEqual(ref, want) {
+		t.Fatalf("node ref = %#v, want %#v", ref, want)
+	}
+
+	// Non-board knowledge documents keep accepting links with an ignored anchor.
+	before = len(roomMessages(t, env, roomID))
+	if _, serr := env.callTool(leaderID, "room_say", refSay(roomID, map[string]any{
+		"type": "knowledge", "root": "project", "projectId": projectID,
+		"path": "notes.md", "nodeId": nodeID,
+	})); serr != nil {
+		t.Fatalf("room_say markdown anchor ref: %v", serr)
+	}
+	msgs = roomMessages(t, env, roomID)
+	if len(msgs) != before+1 {
+		t.Fatalf("messages after markdown anchor = %d, want %d", len(msgs), before+1)
+	}
+	if _, ref := messageDataRef(t, msgs[len(msgs)-1]); ref["nodeId"] != nil {
+		t.Fatalf("markdown ref kept nodeId: %#v", ref)
+	}
+
+	cases := []struct {
+		name     string
+		ref      map[string]any
+		wantCode string
+	}{
+		{"missing node", map[string]any{"type": "knowledge", "root": "project", "projectId": projectID, "path": "docs/prd.board.jsonl", "nodeId": "nffff"}, shared.CodeNotFound},
+		{"invalid node id", map[string]any{"type": "knowledge", "root": "project", "projectId": projectID, "path": "docs/prd.board.jsonl", "nodeId": "bad"}, shared.CodeBadArg},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(roomMessages(t, env, roomID))
+			_, serr := env.callTool(leaderID, "room_say", refSay(roomID, tc.ref))
+			if serr == nil || serr.Code != tc.wantCode {
+				t.Fatalf("room_say error = %v, want %s", serr, tc.wantCode)
+			}
+			if after := len(roomMessages(t, env, roomID)); after != before {
+				t.Fatalf("rejected node ref left residue: before=%d after=%d", before, after)
+			}
+		})
+	}
+}

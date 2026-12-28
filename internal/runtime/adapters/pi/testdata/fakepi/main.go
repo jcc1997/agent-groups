@@ -8,6 +8,12 @@
 //	                         (overrides FAKE_PI_HOLD_MS while readable)
 //	FAKE_PI_RECORD=<path>  append "prompt:"/"steer:" records
 //	FAKE_PI_DUMP_ENV=<path> write selected child env vars as JSON (test evidence)
+//	FAKE_PI_USAGE_TURNS=<json> per-prompt usage script (see usageTurn below)
+//
+// The fake models Pi's session-file behavior: a session file is a JSONL file
+// whose first line is {"type":"session","id":"<sessionId>"}. --session-id
+// creates/reuses that id's file under --session-dir; --session <file> resumes
+// the session recorded in the file header.
 package main
 
 import (
@@ -23,15 +29,38 @@ import (
 )
 
 var (
-	writeMu   sync.Mutex
-	sessionID = "pi-sess-default"
-	modelID   = "deepseek-v4.1-flash"
-	provider  = "opencode-go"
-	sessDir   = "/tmp"
-	streaming bool
-	steers    []string
-	aborted   bool
+	writeMu     sync.Mutex
+	sessionID   = "pi-sess-default"
+	sessionFile string
+	modelID     = "deepseek-v4.1-flash"
+	provider    = "opencode-go"
+	sessDir     = "/tmp"
+	streaming   bool
+	steers      []string
+	aborted     bool
+
+	usageTurns     []usageTurn
+	usageTurnIndex int
 )
+
+// usageTurn is one prompt's simulated usage shape:
+//
+//	{"steps":[usage...]}                 one attempt with these assistant steps
+//	{"attempts":[{"steps":[usage...]}]}  several low-level runs separated by
+//	                                     agent_end{willRetry:true}/agent_start
+//	{"toolResults":[usage...]}           usage on the first step's toolResults
+//
+// Each usage object uses the Pi AssistantMessage Usage field names
+// (input/output/cacheRead/cacheWrite/reasoning).
+type usageTurn struct {
+	Steps       []map[string]any `json:"steps"`
+	Attempts    []usageAttempt   `json:"attempts"`
+	ToolResults []map[string]any `json:"toolResults"`
+}
+
+type usageAttempt struct {
+	Steps []map[string]any `json:"steps"`
+}
 
 type command struct {
 	ID      string `json:"id"`
@@ -69,6 +98,22 @@ func main() {
 				sessionID = args[i+1]
 				i++
 			}
+		case "--session":
+			if i+1 < len(args) {
+				sessionFile = args[i+1]
+				i++
+			}
+		}
+	}
+	if sessionFile != "" {
+		resumeSessionFile(sessionFile)
+	} else {
+		sessionFile = filepath.Join(sessDir, sessionID+".jsonl")
+	}
+	ensureSessionFile()
+	if raw := os.Getenv("FAKE_PI_USAGE_TURNS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &usageTurns); err != nil {
+			logf("bad FAKE_PI_USAGE_TURNS: %v", err)
 		}
 	}
 	logf("fakepi started session=%s model=%s provider=%s", sessionID, modelID, provider)
@@ -95,13 +140,13 @@ func handle(cmd command) {
 		respond(cmd.ID, "get_state", true, map[string]any{
 			"model":        map[string]any{"id": modelID, "provider": provider, "api": "openai-completions"},
 			"sessionId":    sessionID,
-			"sessionFile":  sessDir + "/" + sessionID + ".jsonl",
+			"sessionFile":  sessionFile,
 			"messageCount": 0,
 			"isStreaming":  streaming,
 		})
 	case "prompt":
 		respond(cmd.ID, "prompt", true, map[string]any{"disposition": "started"})
-		runPrompt(cmd.Message)
+		runPrompt(cmd.Message, nextUsageTurn())
 	case "steer":
 		if streaming {
 			steers = append(steers, cmd.Message)
@@ -119,7 +164,16 @@ func handle(cmd command) {
 	}
 }
 
-func runPrompt(text string) {
+func nextUsageTurn() usageTurn {
+	if usageTurnIndex >= len(usageTurns) {
+		return usageTurn{}
+	}
+	turn := usageTurns[usageTurnIndex]
+	usageTurnIndex++
+	return turn
+}
+
+func runPrompt(text string, turn usageTurn) {
 	streaming = true
 	aborted = false
 	steers = nil
@@ -143,16 +197,59 @@ func runPrompt(text string) {
 		if len(steers) > 0 {
 			final = steers[len(steers)-1]
 		}
+		emitTurnEnds(final, turn)
+		emit(map[string]any{"type": "agent_end", "willRetry": false})
+		finishRun()
+	}()
+}
+
+func emitTurnEnds(text string, turn usageTurn) {
+	attempts := turn.Attempts
+	if len(attempts) == 0 && len(turn.Steps) > 0 {
+		attempts = []usageAttempt{{Steps: turn.Steps}}
+	}
+	if len(attempts) == 0 {
 		emit(map[string]any{
 			"type": "turn_end",
 			"message": map[string]any{
 				"role":    "assistant",
-				"content": []any{map[string]any{"type": "text", "text": final}},
+				"content": []any{map[string]any{"type": "text", "text": text}},
 			},
 		})
-		emit(map[string]any{"type": "agent_end", "willRetry": false})
-		finishRun()
-	}()
+		return
+	}
+	firstStep := true
+	for i, attempt := range attempts {
+		if i > 0 {
+			emit(map[string]any{"type": "agent_start"})
+		}
+		for _, step := range attempt.Steps {
+			msg := map[string]any{
+				"role":    "assistant",
+				"content": []any{map[string]any{"type": "text", "text": text}},
+			}
+			if step != nil {
+				msg["usage"] = step
+			}
+			event := map[string]any{"type": "turn_end", "message": msg}
+			if firstStep && len(turn.ToolResults) > 0 {
+				results := make([]any, 0, len(turn.ToolResults))
+				for _, usage := range turn.ToolResults {
+					results = append(results, map[string]any{
+						"role":       "toolResult",
+						"toolCallId": "call-1",
+						"toolName":   "bash",
+						"content":    []any{},
+						"usage":      usage,
+					})
+				}
+				event["toolResults"] = results
+			}
+			firstStep = false
+			emit(event)
+		}
+		emit(map[string]any{"type": "agent_end", "willRetry": i < len(attempts)-1})
+	}
 }
 
 func finishRun() {
@@ -214,6 +311,48 @@ func dumpEnv() {
 	}
 	_ = os.MkdirAll(filepath.Dir(path), 0o700)
 	_ = os.WriteFile(path, append(data, '\n'), 0o600)
+}
+
+// resumeSessionFile reads the migrated session header from a --session file.
+func resumeSessionFile(path string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		logf("resume session file %s: %v", path, err)
+		return
+	}
+	first := strings.SplitN(string(data), "\n", 2)[0]
+	var header struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(first)), &header); err != nil {
+		logf("resume session header %s: %v", path, err)
+		return
+	}
+	if strings.TrimSpace(header.ID) != "" {
+		sessionID = strings.TrimSpace(header.ID)
+	}
+}
+
+// ensureSessionFile emulates Pi writing the session file when a new session
+// starts (existing files are left untouched, like a resumed session).
+func ensureSessionFile() {
+	if sessionFile == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(sessionFile), 0o700); err != nil {
+		logf("ensure session dir: %v", err)
+		return
+	}
+	if _, err := os.Stat(sessionFile); err == nil {
+		return
+	}
+	header, err := json.Marshal(map[string]any{"type": "session", "id": sessionID})
+	if err != nil {
+		return
+	}
+	if err := os.WriteFile(sessionFile, append(header, '\n'), 0o600); err != nil {
+		logf("write session file %s: %v", sessionFile, err)
+	}
 }
 
 func record(entry string) {

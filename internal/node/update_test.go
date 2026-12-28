@@ -28,11 +28,13 @@ func sha256Hex(s string) string {
 }
 
 // TestInstallNodeUpdateSuccess: downloads the hub-served artifact with the
-// node bearer token, verifies size+sha256, fsyncs/chmods 0755 and atomically
+// node bearer token, verifies size+sha256, preflights `version`, preserves the
+// current binary as `.prev`, records pending health state and atomically
 // replaces the executable in place (no temp leftovers).
 func TestInstallNodeUpdateSuccess(t *testing.T) {
 	wantPlatform := platformName() + "-" + archName()
-	const newBody = "new-node-binary-bytes"
+	oldBody := nodeVersionScript("v1.0.1-m14fix2")
+	newBody := nodeVersionScript("v1.0.1-m14fix3")
 	var hits atomic.Int32
 	var mu sync.Mutex
 	var gotAuth, gotPath string
@@ -52,7 +54,7 @@ func TestInstallNodeUpdateSuccess(t *testing.T) {
 
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "agent-groups")
-	if err := os.WriteFile(exe, []byte("old-binary-content"), 0o755); err != nil {
+	if err := os.WriteFile(exe, []byte(oldBody), 0o755); err != nil {
 		t.Fatalf("write old exe: %v", err)
 	}
 	target := nodewire.NodeUpdate{
@@ -63,7 +65,7 @@ func TestInstallNodeUpdateSuccess(t *testing.T) {
 		SHA256:    sha256Hex(newBody),
 		Size:      int64(len(newBody)),
 	}
-	if err := installNodeUpdate(context.Background(), srv.Client(), srv.URL, "node-secret-token", target, exe); err != nil {
+	if err := installNodeUpdate(context.Background(), srv.Client(), srv.URL, "node-secret-token", target, exe, "v1.0.1-m14fix2"); err != nil {
 		t.Fatalf("installNodeUpdate: %v", err)
 	}
 	if hits.Load() != 1 {
@@ -92,34 +94,70 @@ func TestInstallNodeUpdateSuccess(t *testing.T) {
 	if perm := info.Mode().Perm(); perm != 0o755 {
 		t.Fatalf("installed exe mode = %o, want 755", perm)
 	}
+	// REL-4: the previous executable is retained as .prev before switching so
+	// a bad build can be rolled back, and pending update state is recorded.
+	prev, err := os.ReadFile(prevExecutablePath(exe))
+	if err != nil {
+		t.Fatalf("read .prev backup: %v", err)
+	}
+	if string(prev) != oldBody {
+		t.Fatalf(".prev content = %q, want old binary script", prev)
+	}
+	prevInfo, err := os.Stat(prevExecutablePath(exe))
+	if err != nil {
+		t.Fatalf("stat .prev: %v", err)
+	}
+	if perm := prevInfo.Mode().Perm(); perm != 0o755 {
+		t.Fatalf(".prev mode = %o, want 755", perm)
+	}
+	st, ok, err := loadUpdateState(exe)
+	if err != nil || !ok {
+		t.Fatalf("loadUpdateState ok=%v err=%v, want pending state", ok, err)
+	}
+	if st.TargetVersion != "v1.0.1-m14fix3" || st.PreviousVersion != "v1.0.1-m14fix2" ||
+		st.CommandID != "cmd-1" || st.Attempts != 0 || st.Healthy {
+		t.Fatalf("pending state = %+v", st)
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("read dir: %v", err)
 	}
-	if len(entries) != 1 || entries[0].Name() != "agent-groups" {
-		t.Fatalf("leftover files after install: %v", entries)
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	want := map[string]bool{"agent-groups": true, "agent-groups.prev": true, "agent-groups.update.json": true}
+	if len(names) != len(want) {
+		t.Fatalf("dir entries after install = %v, want only exe/.prev/state", names)
+	}
+	for _, n := range names {
+		if !want[n] {
+			t.Fatalf("unexpected entry after install: %q (all=%v)", n, names)
+		}
 	}
 }
 
 // TestInstallNodeUpdateFailureKeepsOldBinary: every failure mode (hash/size
 // mismatch, HTTP error, platform/path/version/sha/size validation, missing
-// token) leaves the old executable byte-for-byte intact and removes temp files.
+// token, preflight failure) leaves the old executable byte-for-byte intact and
+// removes temp files (no .prev or pending state left behind).
 func TestInstallNodeUpdateFailureKeepsOldBinary(t *testing.T) {
 	wantPlatform := platformName() + "-" + archName()
-	const newBody = "new-node-binary-bytes"
-	const oldBody = "OLD-BINARY-CONTENT"
+	newBody := nodeVersionScript("v1.0.1-m14fix3")
+	oldBody := nodeVersionScript("v1.0.1-m14fix2")
 
 	cases := []struct {
-		name     string
-		status   int
-		body     string
-		token    string
-		mutate   func(*nodewire.NodeUpdate)
-		wantErr  string
-		wantHits int32
+		name       string
+		status     int
+		body       string
+		targetBody string // defaults to newBody; set when the served body is also the expected target
+		token      string
+		mutate     func(*nodewire.NodeUpdate)
+		wantErr    string
+		wantHits   int32
 	}{
 		{
-			name: "sha256 mismatch", body: "new-node-binary-byteX",
+			name: "sha256 mismatch", body: strings.Replace(newBody, "v1.0.1-m14fix3", "v1.0.1-m14fix4", 1),
 			wantErr: "sha256 mismatch", wantHits: 1,
 		},
 		{
@@ -129,6 +167,24 @@ func TestInstallNodeUpdateFailureKeepsOldBinary(t *testing.T) {
 		{
 			name: "size mismatch oversized body", body: newBody + "extra",
 			wantErr: "size mismatch", wantHits: 1,
+		},
+		{
+			name: "preflight non-executable artifact", body: "not-a-valid-binary", targetBody: "not-a-valid-binary",
+			wantErr: "update preflight", wantHits: 1,
+		},
+		{
+			name:       "preflight exit failure",
+			body:       "#!/bin/sh\nexit 1\n",
+			targetBody: "#!/bin/sh\nexit 1\n",
+			wantErr:    "update preflight",
+			wantHits:   1,
+		},
+		{
+			name:       "preflight version mismatch",
+			body:       nodeVersionScript("v9.9.9"),
+			targetBody: nodeVersionScript("v9.9.9"),
+			wantErr:    "version probe reported",
+			wantHits:   1,
 		},
 		{
 			name: "http 401", status: http.StatusUnauthorized,
@@ -181,13 +237,17 @@ func TestInstallNodeUpdateFailureKeepsOldBinary(t *testing.T) {
 			if err := os.WriteFile(exe, []byte(oldBody), 0o755); err != nil {
 				t.Fatalf("write old exe: %v", err)
 			}
+			targetBody := tc.targetBody
+			if targetBody == "" {
+				targetBody = newBody
+			}
 			target := nodewire.NodeUpdate{
 				CommandID: "cmd-1",
 				Version:   "v1.0.1-m14fix3",
 				Platform:  wantPlatform,
 				Path:      "/api/v1/node-dist/v1.0.1-m14fix3/" + wantPlatform,
-				SHA256:    sha256Hex(newBody),
-				Size:      int64(len(newBody)),
+				SHA256:    sha256Hex(targetBody),
+				Size:      int64(len(targetBody)),
 			}
 			if tc.mutate != nil {
 				tc.mutate(&target)
@@ -196,7 +256,7 @@ func TestInstallNodeUpdateFailureKeepsOldBinary(t *testing.T) {
 			if tc.token == "-" {
 				token = ""
 			}
-			err := installNodeUpdate(context.Background(), srv.Client(), srv.URL, token, target, exe)
+			err := installNodeUpdate(context.Background(), srv.Client(), srv.URL, token, target, exe, "v1.0.1-m14fix2")
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("installNodeUpdate error = %v, want contains %q", err, tc.wantErr)
 			}

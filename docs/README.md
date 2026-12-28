@@ -4,17 +4,22 @@
 
 ## 从这里开始
 
-人和 Agent 都从 [AGENTS.md](../AGENTS.md) 开始，照里面列出的 skill 做。当前阶段的目标见 [当前目标](project/strategy.md)，产品设计见 [restart 设计](project/prd.md)，本仓库自己的协作约定见 [Playbook](project/playbook.md)。本仓库的 skill 在 [.agents/skills/](../.agents/skills/)（`bootstrap`、`ship-change`、`feature-acceptance`）。
+人和 Agent 都从 [AGENTS.md](../AGENTS.md) 开始，照里面列出的 skill 做。当前阶段的目标见 [当前目标](project/strategy.md)，产品设计见 [restart 设计](project/prd.md)，本仓库自己的协作约定见 [Playbook](project/playbook.md)。本仓库的 skill 在 [.agents/skills/](../.agents/skills/)（`bootstrap`、`ship-change`、`feature-acceptance`、`ui`）。
 
 ## 我们这个项目
 
 | 文档 | 看什么 |
 |---|---|
 | [当前目标](project/strategy.md) | 这个阶段要交出什么，先做什么 |
+| [Agent 也是用户](project/agent-as-user.md) | 产品共识：Boss 和 Agent 都是平台用户；程序化正确性 + Agent 用户合理性两条验证路径，真实试跑是首批用户测试 |
+| [Agent 用户静态 review 记录](project/static-reviews/) | 从试跑问题扩散，按 Hub 产品层 / AG 项目自身层记录静态检查发现与处理 |
+| [Restart 全局静态 review（2026-12-27）](project/static-reviews/2026-12-27-global-review.md) | 产品需求、UI、后端代码、Runtime/Node、性能安全可靠性、Agent 用户、项目工程 7 层并行审查汇总（114 条发现与发布阻断清单） |
+| [Restart 架构静态 review（2026-12-28）](project/static-reviews/2026-12-28-architecture.md) | 按 improve-codebase-architecture 方法对 Go 核心、Runtime/Node、Web 前端的模块深度/seam/locality 审查（19 个候选与 Top recommendation） |
 | [restart 设计](project/prd.md) | 产品 restart 的需求和设计，设计已定，正在按 issue 实施 |
 | [Playbook](project/playbook.md) | 我们的六个词具体是什么 |
 | [验证入口](engineering/ci.md) | 各项检查覆盖什么、不同改动要加跑什么 |
-| [发布、回退和事故](engineering/release.md) | 合并之后怎么上线，出问题怎么办 |
+| [发布、回退和事故](engineering/release.md) | 合并之后怎么上线，出问题怎么办；发布检查表与真实 runtime 证据检查点 |
+| [运维 runbook](engineering/runbook.md) | 干净主机安装、凭据注入、Caddy/TLS、备份恢复、升级回滚、节点升级、卸载与数据保留 |
 
 ## 我要理解系统
 

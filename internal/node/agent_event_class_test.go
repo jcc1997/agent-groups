@@ -2,6 +2,7 @@ package node
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"agent-groups/internal/nodewire"
@@ -43,7 +44,47 @@ func TestAgentEventFromRuntimeCarriesErrorClassification(t *testing.T) {
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		t.Fatalf("unmarshal wire event: %v", err)
 	}
-	if wire != got {
+	if !reflect.DeepEqual(wire, got) {
 		t.Fatalf("wire roundtrip = %+v, want %+v", wire, got)
 	}
+}
+
+// TestAgentEventFromRuntimeCarriesUsage pins the additive turn-usage mapping
+// through agentEventFromRuntime and its JSON wire round-trip.
+func TestAgentEventFromRuntimeCarriesUsage(t *testing.T) {
+	usage := map[string]any{
+		"input": 12.0, "output": 6.0, "reasoning": 1.0,
+		"cache": map[string]any{"read": 2.0, "write": 1.0},
+	}
+	in := runtime.Event{Type: runtime.EventTurnFinished, AgentID: "a1", Status: "completed", Usage: usage}
+	got := agentEventFromRuntime(in)
+	if !reflect.DeepEqual(got.Usage, usage) {
+		t.Fatalf("usage mapping = %#v, want %#v", got.Usage, usage)
+	}
+	var wire nodewire.AgentEvent
+	if err := json.Unmarshal(mustJSON(got), &wire); err != nil {
+		t.Fatalf("unmarshal wire event: %v", err)
+	}
+	if !reflect.DeepEqual(wire.Usage, usage) {
+		t.Fatalf("wire usage roundtrip = %#v, want %#v", wire.Usage, usage)
+	}
+
+	// No usage -> omitted from JSON and nil after decode (old behavior).
+	plain := agentEventFromRuntime(runtime.Event{Type: runtime.EventTurnFinished, AgentID: "a1"})
+	if plain.Usage != nil {
+		t.Fatalf("plain usage = %#v, want nil", plain.Usage)
+	}
+	raw := mustJSON(plain)
+	if string(raw) == "" || json.Valid(raw) && containsUsageKey(raw) {
+		t.Fatalf("plain event must omit usage: %s", raw)
+	}
+}
+
+func containsUsageKey(raw []byte) bool {
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	_, ok := m["usage"]
+	return ok
 }

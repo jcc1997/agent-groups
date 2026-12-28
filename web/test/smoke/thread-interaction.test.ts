@@ -2,7 +2,7 @@ import { effectScope, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage } from '../../src/api/types'
-import type { Route, ThreadReply } from '../../src/types'
+import type { Route, ThreadReplyView } from '../../src/types'
 import DesktopLeaderPage from '../../src/components/leader/DesktopLeaderPage.vue'
 import MessageBubble from '../../src/components/ui/MessageBubble.vue'
 import ThreadPanel from '../../src/components/ui/ThreadPanel.vue'
@@ -39,8 +39,8 @@ function chatMessage(overrides: Partial<ChatMessage> & Pick<ChatMessage, 'id'>):
   }
 }
 
-function reply(overrides: Partial<ThreadReply> & Pick<ThreadReply, 'id' | 'name'>): ThreadReply {
-  return { text: '', ...overrides }
+function reply(overrides: Partial<ThreadReplyView> & Pick<ThreadReplyView, 'id' | 'name'>): ThreadReplyView {
+  return { from: 'leader', text: '', ...overrides }
 }
 
 const EMPTY_DRAFT = { html: '', images: [], reference: null }
@@ -248,6 +248,37 @@ describe('MessageBubble thread affordances', () => {
     await nextTick()
     expect(wrapper.get('[data-testid="thread-summary"]').text()).not.toContain('Handback 等小周批')
   })
+
+  it('drops the unresolved request hint when the server request projection is withdrawn', () => {
+    const root = chatMessage({
+      id: 'root',
+      seq: 1,
+      content: ['根消息'],
+    })
+    const withdrawnReply = reply({
+      id: 'r1',
+      name: '阿牛',
+      at: '15:41',
+      seq: 2,
+      content: ['做完了', { type: 'request', kind: 'handback', body: '请确认' }],
+      requests: [{ status: 'withdrawn' }],
+    })
+    const withdrawn = buildThreadSummary(
+      { ...root, replies: [withdrawnReply] },
+      { leaderName: '小周' },
+    )
+    expect(withdrawn.pendingRequest).toBeUndefined()
+
+    const pendingReply = reply({
+      ...withdrawnReply,
+      requests: [{ status: 'pending' }],
+    })
+    const pending = buildThreadSummary(
+      { ...root, replies: [pendingReply] },
+      { leaderName: '小周' },
+    )
+    expect(pending.pendingRequest?.text).toBe('Handback 等小周批')
+  })
 })
 
 describe('ThreadPanel rendering and reply actions', () => {
@@ -290,7 +321,12 @@ describe('ThreadPanel rendering and reply actions', () => {
   it('renders the root and seq-ordered replies without nested reply controls, and closes', async () => {
     const { wrapper, onClose } = mountPanel()
     expect(wrapper.get('[data-testid="thread-panel"]').classes()).toContain('thread-panel')
-    expect(wrapper.get('.thread-panel-title').text()).toBe('thread')
+    // No meaningless "thread" title bar: only the compact close control remains.
+    expect(wrapper.find('.thread-panel-title').exists()).toBe(false)
+    expect(wrapper.find('.thread-panel-head-start').exists()).toBe(false)
+    const close = wrapper.get('[data-testid="thread-panel-close"]')
+    expect(close.attributes('aria-label')).toBe('关闭 thread')
+    expect(wrapper.get('.thread-panel-head').text().trim()).toBe('')
     expect(wrapper.get('[data-testid="thread-root-text"]').text()).toContain('根消息')
     expect(wrapper.get('[data-testid="thread-root"]').text()).toContain('小周')
     expect(wrapper.get('[data-testid="thread-root"]').text()).toContain('15:38')
@@ -318,6 +354,15 @@ describe('ThreadPanel rendering and reply actions', () => {
     expect(wrapper.find('[data-testid="thread-empty"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="thread-reply"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="chat-composer"]').attributes('data-placeholder')).toBe('回复…')
+    expect(wrapper.get('[data-testid="chat-composer"]').attributes('aria-label')).toBe('回复线程')
+    // Thread reply uses the borderless composer (no double border with the panel).
+    expect(wrapper.get('.thread-panel-composer .composer').classes()).toContain('composer--borderless')
+    // Narrow thread column (111): input stacks above a toolbar with +/send, so
+    // long text wraps/scrolls inside the editor and never runs under buttons.
+    const toolbar = wrapper.get('.thread-panel-composer .composer-toolbar')
+    expect(toolbar.find('[data-testid="composer-attach"]').exists()).toBe(true)
+    expect(toolbar.find('[data-testid="chat-send"]').exists()).toBe(true)
+    expect(toolbar.find('[data-testid="chat-composer"]').exists()).toBe(false)
     expect((wrapper.get('[data-testid="chat-composer"]').element as HTMLElement).innerHTML).toBe('thread draft')
 
     await wrapper.get('[data-testid="chat-send"]').trigger('click')
@@ -379,6 +424,63 @@ describe('messageViews thread reply ordering and failure projection', () => {
   })
 })
 
+describe('messageViews single derived message model', () => {
+  it('spreads every ChatMessage field and derived display field into roots and replies alike', () => {
+    const shared = {
+      seq: 1,
+      author: 'leader-1',
+      authorKind: 'leader',
+      authorName: '小周',
+      kind: 'text',
+      content: ['正文'],
+      data: { source: 'test' },
+      images: [{ id: 'img-1', url: '/api/v1/images/img-1' }],
+      mentions: ['leader-1'],
+      requests: [{ status: 'pending' }],
+      decisions: [{ request: 'req-1', approve: true }],
+      bossAuthored: true,
+      viewId: 'view-1',
+      viewUrl: '/projects/p1',
+      ts: '2026-12-28T10:00:00Z',
+      pending: true,
+      failed: true,
+      errorText: 'boom',
+      clientRequestId: 'cid-1',
+    }
+    const views = messageViews(
+      [
+        chatMessage({ ...shared, id: 'root' }),
+        chatMessage({ ...shared, id: 'reply', threadRootId: 'root' }),
+      ],
+      { leaderId: 'leader-1', leaderName: '小周', cosName: 'CoS' },
+    )
+    const root = views.top[0]!
+    const reply = views.repliesByRoot.get('root')![0]!
+    const asRecord = (value: unknown) => value as Record<string, unknown>
+    for (const field of [...Object.keys(shared), 'from', 'name', 'text', 'at', 'seed', 'role', 'authorId']) {
+      expect(asRecord(reply)[field], field).toEqual(asRecord(root)[field])
+    }
+    expect(root).toMatchObject({
+      from: 'leader',
+      name: '小周',
+      text: '正文',
+      seed: 'leader-1',
+      role: undefined,
+      authorId: 'leader-1',
+      kind: 'text',
+      data: { source: 'test' },
+      bossAuthored: true,
+      viewId: 'view-1',
+      viewUrl: '/projects/p1',
+      pending: true,
+      failed: true,
+      errorText: 'boom',
+    })
+    expect(root.at).toBe(reply.at)
+    expect(root.at).not.toBe('')
+  })
+})
+
 function leaderView(id: string, name: string, directRoomId: string): LeaderView {
   return { id, name, directRoomId, skillIds: [] } as unknown as LeaderView
 }
@@ -405,8 +507,10 @@ function leaderMessages(): ChatMessage[] {
 function roomFetch(options: {
   messages?: ChatMessage[]
   onPost?: (body: Record<string, unknown>) => Response | undefined
+  kind?: 'office' | 'leader'
 } = {}) {
   const messages = options.messages ?? leaderMessages()
+  const kind = options.kind ?? 'office'
   return vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input)
     if (url.includes('/images') && init?.method === 'POST') return fail('disk full')
@@ -433,7 +537,7 @@ function roomFetch(options: {
     }
     if (url.match(/\/rooms\/[^/?]+(\?|$)/)) {
       const id = url.match(/\/rooms\/([^/?]+)/)?.[1] ?? 'room-la'
-      return ok({ room: { id, kind: 'leader', status: 'open', latestSeq: 0, members: [] } })
+      return ok({ room: { id, kind, status: 'open', latestSeq: 0, members: [] } })
     }
     if (url.includes('/rooms')) return ok({ rooms: [] })
     return ok({})
@@ -656,6 +760,69 @@ describe('useLeaderRoom thread drafts, summary, send and failure flow', () => {
   })
 })
 
+describe('Leader rooms: no thread, replies become one-line references', () => {
+  it('flattens replies as quotes, ignores thread actions and sends a quoted reference', async () => {
+    const posts: Record<string, unknown>[] = []
+    const fetchMock = roomFetch({
+      kind: 'leader',
+      onPost: (body) => {
+        posts.push(body)
+        return ok({
+          message: {
+            id: 'msg-quote-1',
+            seq: 10,
+            author: 'boss',
+            authorKind: 'boss',
+            kind: 'text',
+            content: body.content,
+            threadRootId: body.threadRootId,
+            clientRequestId: body.clientRequestId,
+          },
+        })
+      },
+    })
+    const { controller, scope } = await setupLeaderRoom(fetchMock)
+
+    expect(controller.isTeamRoom.value).toBe(false)
+    // Replies are flattened into the main timeline with a one-line quote of the root.
+    const reply = controller.currentMessages.value.find((message) => message.id === 'reply-a1')
+    expect(reply).toBeTruthy()
+    expect(reply?.quote).toMatchObject({ id: 'root-a', text: '根 A' })
+    expect(reply?.replies).toBeUndefined()
+
+    // Thread entry is inert in Leader rooms.
+    const rootA = controller.currentMessages.value.find((message) => message.id === 'root-a')!
+    controller.startThread(rootA)
+    await nextTick()
+    expect(controller.threadOpen.value).toBe(false)
+    await expect(
+      controller.sendThread({ html: 'x', text: 'x', images: [], tokens: [], mentions: [] }),
+    ).resolves.toContain('引用')
+
+    // Quote a message → composer quote target → send carries threadRootId.
+    controller.quoteMessage(rootA)
+    expect(controller.leaderQuoteTarget.value).toMatchObject({ id: 'root-a', name: '小周', text: '根 A' })
+    const result = await controller.send({
+      html: '引用一下',
+      text: '引用一下',
+      images: [],
+      tokens: [],
+      mentions: [],
+    })
+    await flushPromises()
+    expect(result).toBeNull()
+    expect(posts[0]).toMatchObject({ content: ['引用一下'], threadRootId: 'root-a' })
+    expect(controller.leaderQuoteTarget.value).toBeNull()
+
+    // Quoting an existing reply targets its root, not a nested thread.
+    controller.quoteMessage(reply!)
+    expect(controller.leaderQuoteTarget.value?.id).toBe('root-a')
+    controller.cancelQuote()
+    expect(controller.leaderQuoteTarget.value).toBeNull()
+    scope.stop()
+  })
+})
+
 describe('DesktopLeaderPage thread panel wiring', () => {
   it('opens a thread with 380px panel, sends through threadRootId, isolates drafts and keeps main conversation usable', async () => {
     const pageMessages = leaderMessages()
@@ -686,7 +853,7 @@ describe('DesktopLeaderPage thread panel wiring', () => {
         return ok({
           room: {
             id: 'room-la',
-            kind: 'leader',
+            kind: 'office',
             status: 'open',
             latestSeq: 3,
             members: ['boss', 'cos', 'leader-1'],
@@ -698,7 +865,7 @@ describe('DesktopLeaderPage thread panel wiring', () => {
           rooms: [
             {
               id: 'room-la',
-              kind: 'leader',
+              kind: 'office',
               agentId: 'leader-1',
               status: 'open',
               latestSeq: 3,

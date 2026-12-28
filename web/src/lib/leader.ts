@@ -1,4 +1,4 @@
-import type { Leader, Message } from '../types'
+import type { Leader, MessageView } from '../types'
 
 /**
  * Shared leader list / room view helpers (prototype contracts, adapted to the
@@ -49,7 +49,7 @@ export function leaderLastMessage(leader: Leader): string {
 }
 
 /** Latest line for the cos pin (boss room last message). */
-export function lastLineOfMessages(messages: Message[]): string {
+export function lastLineOfMessages(messages: MessageView[]): string {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i]
     if (message.text?.trim()) return message.text.trim()

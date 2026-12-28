@@ -19,7 +19,7 @@ function seedAgents(...list: Agent[]): void {
 }
 
 beforeEach(async () => {
-  await router.replace('/leaders')
+  await router.replace('/rooms')
 })
 
 describe('mention chips in rendered messages', () => {
@@ -102,6 +102,36 @@ describe('mention chips in rendered messages', () => {
       expect(outer).not.toHaveBeenCalled()
       expect(onReply).not.toHaveBeenCalled()
       expect(onOpenThread).not.toHaveBeenCalled()
+    } finally {
+      document.body.removeEventListener('click', outer)
+    }
+  })
+
+  it('keeps non-navigable niuma mentions as inert chips instead of opening a missing room', async () => {
+    seedAgents(agent('leader-1', '小周'), agent('niuma-1', '阿牛', 'niuma'))
+    const outer = vi.fn()
+    const wrapper = mount(MessageBubble, {
+      attachTo: document.body,
+      props: { messageId: 'm1', name: 'Leader', text: '找 @阿牛 或 @小周' },
+      global: { plugins: [router] },
+    })
+    document.body.addEventListener('click', outer)
+    try {
+      const chips = wrapper.findAll('[data-testid="mention-chip"]')
+      expect(chips.map((chip) => chip.text())).toEqual(['@阿牛', '@小周'])
+      const niuma = wrapper.get('[data-agent-id="niuma-1"]')
+      expect(niuma.attributes('data-navigable')).toBe('false')
+      expect(niuma.attributes('aria-disabled')).toBe('true')
+      await niuma.trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.name).toBe('leaders')
+      expect(outer).not.toHaveBeenCalled()
+
+      const leader = wrapper.get('[data-agent-id="leader-1"]')
+      expect(leader.attributes('data-navigable')).toBe('true')
+      await leader.trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe('/agents/leader-1')
     } finally {
       document.body.removeEventListener('click', outer)
     }

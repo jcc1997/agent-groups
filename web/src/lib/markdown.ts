@@ -13,19 +13,29 @@
  * - `~~x~~` renders as `<del>` rather than `<s>`;
  * - pipe tables are wrapped in `.md-table` (horizontal scroll container) and
  *   column alignment becomes `.md-align-{left,center,right}` classes;
+ * - fenced code blocks carry a normalized `data-lang` (and matching
+ *   `language-*` class) when the info string names a language; fences without
+ *   one stay plain `<pre><code>`;
  * - fenced `mermaid` blocks carry stable `.md-mermaid` / `data-lang="mermaid"`
  *   markers so `enhanceMarkdown` can render them (plain code without JS).
  *
- * `enhanceMarkdown` (web/src/lib/enhanceMarkdown.ts) adds the copy buttons and
- * renders mermaid diagrams after the HTML is mounted.
+ * `enhanceMarkdown` (web/src/lib/enhanceMarkdown.ts) adds the copy button and
+ * language label, and renders mermaid diagrams after the HTML is mounted.
  */
 import MarkdownIt from 'markdown-it'
 import type { MarkdownIt as MarkdownItInstance, RendererRule, StateCore, Token } from 'markdown-it'
+import type { IssueRefTarget } from './issueRefs'
 import { splitMentionText, type MentionTarget } from './mentionChips'
 
 export interface MarkdownEnv {
   /** Resolved agent mention targets (longest name first is not required). */
   mentions?: readonly MentionTarget[]
+  /**
+   * Resolved project issues keyed by `#number`. Only when this map is supplied
+   * (i.e. the surface has an explicit project context) are `#11` references
+   * turned into links; unresolved numbers stay plain text.
+   */
+  issueRefs?: ReadonlyMap<number, IssueRefTarget> | null
   [key: string]: unknown
 }
 
@@ -224,12 +234,142 @@ function mentionChipsRule(state: StateCore): void {
         }
         const token = new state.Token('mention_chip', '', 0)
         token.content = piece.label
-        token.meta = { agentId: piece.agentId }
+        token.meta = { agentId: piece.agentId, navigable: piece.navigable !== false }
         children.push(token)
       }
     }
     if (changed) block.children = children
   }
+}
+
+/** `#11` reference: digit run 1..9 digits, not glued to ASCII words/URLs. */
+const ISSUE_REF_SOURCE = '(^|[^A-Za-z0-9_#/&])#([1-9]\\d{0,8})(?![A-Za-z0-9_#])'
+
+type IssueRefPiece = string | { label: string; ref: IssueRefTarget }
+
+/** Split plain inline text into text and resolved `#N` issue references. */
+function splitIssueRefText(
+  text: string,
+  refs: ReadonlyMap<number, IssueRefTarget>,
+): IssueRefPiece[] {
+  if (!text || !text.includes('#') || !refs.size) return [text]
+  const pattern = new RegExp(ISSUE_REF_SOURCE, 'g')
+  const pieces: IssueRefPiece[] = []
+  let cursor = 0
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(text))) {
+    const prefix = match[1] ?? ''
+    const digits = match[2] ?? ''
+    const ref = refs.get(Number(digits))
+    if (!ref) continue
+    const start = match.index + prefix.length
+    if (start > cursor) pieces.push(text.slice(cursor, start))
+    pieces.push({ label: `#${digits}`, ref })
+    cursor = start + 1 + digits.length
+  }
+  if (!pieces.length) return [text]
+  if (cursor < text.length) pieces.push(text.slice(cursor))
+  return pieces
+}
+
+/**
+ * Replace resolved `#<number>` references inside plain inline text tokens with
+ * issue link tokens. Code spans/blocks (`code_inline`/`fence`), existing links
+ * (`link_open` depth) and images are untouched.
+ */
+function issueRefsRule(state: StateCore): void {
+  const env = (state.env ?? {}) as MarkdownEnv
+  const refs = env.issueRefs
+  if (!refs || !refs.size) return
+  for (const block of state.tokens) {
+    if (block.type !== 'inline' || !block.children?.length) continue
+    const children: Token[] = []
+    let linkDepth = 0
+    let changed = false
+    for (const child of block.children) {
+      if (child.type === 'link_open') {
+        linkDepth += 1
+        children.push(child)
+        continue
+      }
+      if (child.type === 'link_close') {
+        linkDepth = Math.max(0, linkDepth - 1)
+        children.push(child)
+        continue
+      }
+      if (child.type !== 'text' || linkDepth > 0 || !child.content) {
+        children.push(child)
+        continue
+      }
+      const pieces = splitIssueRefText(child.content, refs)
+      if (pieces.length === 1 && typeof pieces[0] === 'string') {
+        children.push(child)
+        continue
+      }
+      changed = true
+      for (const piece of pieces) {
+        if (typeof piece === 'string') {
+          if (!piece) continue
+          const token = new state.Token('text', '', 0)
+          token.content = piece
+          children.push(token)
+          continue
+        }
+        const token = new state.Token('issue_ref', '', 0)
+        token.content = piece.label
+        token.meta = { ref: piece.ref }
+        children.push(token)
+      }
+    }
+    if (changed) block.children = children
+  }
+}
+
+/**
+ * Common fence language aliases mapped to the canonical highlight.js-style
+ * name used for `data-lang` / `language-*` and the toolbar label.
+ */
+const FENCE_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
+  js: 'javascript',
+  jsx: 'javascript',
+  mjs: 'javascript',
+  cjs: 'javascript',
+  ts: 'typescript',
+  tsx: 'typescript',
+  mts: 'typescript',
+  cts: 'typescript',
+  py: 'python',
+  python3: 'python',
+  sh: 'bash',
+  shell: 'bash',
+  zsh: 'bash',
+  yml: 'yaml',
+  md: 'markdown',
+  rb: 'ruby',
+  rs: 'rust',
+  cs: 'csharp',
+  'c++': 'cpp',
+  cc: 'cpp',
+  htm: 'html',
+  txt: 'text',
+  plain: 'text',
+  plaintext: 'text',
+  golang: 'go',
+  kt: 'kotlin',
+  gql: 'graphql',
+}
+
+const MAX_FENCE_LANGUAGE_LENGTH = 32
+
+/**
+ * Normalize the first word of a fence info string. Returns '' for a missing,
+ * overlong or unsafe token so it is never emitted into a class or label.
+ */
+function normalizeFenceLanguage(info: string): string {
+  const raw = (info.trim().split(/\s+/)[0] ?? '').toLowerCase()
+  if (!raw || raw.length > MAX_FENCE_LANGUAGE_LENGTH) return ''
+  if (!/^[a-z0-9][a-z0-9+#._-]*$/.test(raw)) return ''
+  return FENCE_LANGUAGE_ALIASES[raw] ?? raw
 }
 
 function createMarkdown(breaks: boolean): MarkdownItInstance {
@@ -249,6 +389,7 @@ function createMarkdown(breaks: boolean): MarkdownItInstance {
   md.core.ruler.before('block', 'table_code_pipes', protectTableCodePipes)
   md.core.ruler.after('inline', 'task_list', taskListRule)
   md.core.ruler.after('inline', 'mention_chips', mentionChipsRule)
+  md.core.ruler.after('inline', 'issue_refs', issueRefsRule)
 
   const defaultLinkOpen = md.renderer.rules.link_open
   md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
@@ -268,16 +409,19 @@ function createMarkdown(breaks: boolean): MarkdownItInstance {
   md.renderer.rules.th_open = alignCellRule()
   md.renderer.rules.td_open = alignCellRule()
 
-  const defaultFence = md.renderer.rules.fence
-  md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+  md.renderer.rules.fence = (tokens, idx) => {
     const token = tokens[idx]
-    const info = token.info.trim()
-    const lang = (info.split(/\s+/)[0] ?? '').toLowerCase()
+    const info = token.info ? md.utils.unescapeAll(token.info).trim() : ''
+    const lang = normalizeFenceLanguage(info)
     if (lang === 'mermaid') {
       // Stays plain code until enhanceMarkdown mounts and renders the diagram.
       return `<pre class="md-code md-mermaid" data-lang="mermaid"><code class="language-mermaid">${escapeHtml(token.content)}</code></pre>\n`
     }
-    return defaultFence ? defaultFence(tokens, idx, options, env, self) : ''
+    if (!lang) {
+      return `<pre><code>${escapeHtml(token.content)}</code></pre>\n`
+    }
+    const safeLang = escapeHtml(lang)
+    return `<pre data-lang="${safeLang}"><code class="language-${safeLang}">${escapeHtml(token.content)}</code></pre>\n`
   }
 
   md.renderer.rules.task_checkbox = (tokens, idx) => {
@@ -288,8 +432,21 @@ function createMarkdown(breaks: boolean): MarkdownItInstance {
   md.renderer.rules.mention_chip = (tokens, idx) => {
     const token = tokens[idx]
     const agentId = typeof token.meta?.agentId === 'string' ? token.meta.agentId : ''
+    const navigable = token.meta?.navigable !== false
+    const state = navigable ? 'true' : 'false'
+    const extra = navigable ? '' : ' aria-disabled="true"'
     const label = token.content ?? ''
-    return `<button type="button" class="mention-chip" data-testid="mention-chip" data-agent-id="${escapeHtml(agentId)}">${escapeHtml(label)}</button>`
+    return `<button type="button" class="mention-chip" data-testid="mention-chip" data-agent-id="${escapeHtml(agentId)}" data-navigable="${state}"${extra}>${escapeHtml(label)}</button>`
+  }
+
+  md.renderer.rules.issue_ref = (tokens, idx) => {
+    const token = tokens[idx]
+    const ref = token.meta?.ref as IssueRefTarget | undefined
+    const label = token.content ?? (ref ? `#${ref.number}` : '')
+    if (!ref) return escapeHtml(label)
+    const tooltip = escapeHtml(ref.tooltip || ref.title)
+    const aria = escapeHtml(`${label}${ref.tooltip ? ` ${ref.tooltip}` : ''}`)
+    return `<a class="issue-ref" data-testid="issue-ref" data-issue-ref="${ref.number}" data-project-id="${escapeHtml(ref.projectId)}" data-issue-id="${escapeHtml(ref.issueId)}" data-issue-status="${escapeHtml(ref.status)}" href="${escapeHtml(ref.href)}" title="${tooltip}" aria-label="${aria}">${escapeHtml(label)}</a>`
   }
 
   return md

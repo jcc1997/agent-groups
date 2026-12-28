@@ -30,8 +30,8 @@ type Deps struct {
 	Store ports.Store
 	// Runtime is the execution port. Production leaves it nil: the hub then
 	// runs in node mode and routes execution to ag-node through nodeBroker
-	// (M6.3). Tests inject a fake runtime here and stay in the legacy
-	// in-process mode.
+	// (M6.3). Tests inject a runtime.Port fake here and stay in the legacy
+	// in-process mode; New wraps it via runtime.AsAgentRuntime.
 	Runtime   runtime.Port
 	Bus       *events.Bus
 	Detector  ports.RuntimeDetector
@@ -80,6 +80,9 @@ type Deps struct {
 	// TurnRecords / Metrics enable obs-shape §4/§5 file writers.
 	TurnRecords bool
 	Metrics     bool
+	// ObsRotation bounds obs JSONL/log files and maintenance cleanup
+	// (obs.retention_days / obs.max_total_mb; zero selects the defaults).
+	ObsRotation obs.LogRotation
 	// Tracer is the OTel wrapper (obs-shape §3; optional).
 	Tracer *obs.Tracer
 	Logger *slog.Logger
@@ -88,7 +91,7 @@ type Deps struct {
 // App is the application service root.
 type App struct {
 	store                ports.Store
-	runtime              runtime.Port
+	runtime              runtime.AgentRuntime
 	bus                  *events.Bus
 	detector             ports.RuntimeDetector
 	knowledge            ports.Knowledge
@@ -96,8 +99,7 @@ type App struct {
 	git                  ports.GitCommitter
 	idemMu               sync.Mutex
 	idem                 map[string]string
-	requestDecisionMu    sync.RWMutex
-	requestDecisionHooks map[string]RequestDecisionHandler
+	requests             *Requests
 	imageMu              sync.Mutex
 	dataDir              string
 	version              string
@@ -116,14 +118,9 @@ type App struct {
 	pendingRetryBase     time.Duration
 	pendingRetryMax      time.Duration
 
-	// Delivery retry budgets before a row is dead-lettered (F2 I1/I4).
-	backpressureMaxAttempts int
-	backpressureMaxAge      time.Duration
-	transportMaxAttempts    int
-	transportMaxAge         time.Duration
-
 	tmpRetentionDays int
 	tmpMaxPerAgentMB int
+	obsRotation      obs.LogRotation
 	tracer           *obs.Tracer
 	turnRecorder     *obs.TurnRecorder
 	metricsWriter    *obs.MetricsWriter
@@ -137,6 +134,7 @@ type App struct {
 	log              *slog.Logger
 
 	dispatcher *deliveryDispatcher
+	inbox      Inbox
 
 	// Pending-delivery auto-drain scheduler state (delivery_auto_drain.go).
 	pendingMu      sync.Mutex
@@ -152,12 +150,24 @@ type App struct {
 	inflight   map[string]map[string]bool
 
 	// M6.5 delivery serialization: one mutex per agent across live batches,
-	// replay and backlog sends (seq order must never be violated), plus markers
-	// for rows cancelled by a site change while a send was being prepared.
-	deliveryLocksMu   sync.Mutex
-	deliveryLocks     map[string]*sync.Mutex
-	deliveryCancelMu  sync.Mutex
-	deliveryCancelled map[string]bool
+	// replay and backlog sends (seq order must never be violated), plus bounded
+	// markers for rows cancelled by a site change / node revoke while a send
+	// was being prepared or was in flight. The coordinator is the single owner
+	// of those locks/markers and the retry-budget policy.
+	deliveryCoord     *deliveryCoordinator
+	deliveryCoordOnce sync.Once
+
+	// Per-agent explicit lifecycle serialization (start/stop/restart/continue/
+	// reset_session/archive/config runtime changes): a slow runtime Spawn/Stop
+	// or a concurrent manager action must not race into archived->idle.
+	lifecycleLocksMu sync.Mutex
+	lifecycleLocks   map[string]*sync.Mutex
+
+	// Per-file knowledge mutation serialization (kb_*, knowledge_*,
+	// Boss PUT): file write/read-modify-write and its audit/FTS/git side
+	// effects commit in write order for the same canonical path.
+	knowledgeLocksMu sync.Mutex
+	knowledgeLocks   map[string]*sync.Mutex
 
 	// 8-T3 in-memory delivered instruction/skill version per agent (digest).
 	// Empty/absent = unknown (fresh Hub process or restart → at most one safe
@@ -167,6 +177,12 @@ type App struct {
 
 	nodeConnsMu sync.RWMutex
 	nodeConns   map[string]NodeConnection
+
+	// REL-4 in-memory tracking of dispatched node.update / rollback commands so
+	// the node's UPDATE_FAILED ack (immediate failure or after an automatic
+	// rollback) is logged/audited. Bounded by command age; never persisted.
+	nodeUpdateMu   sync.Mutex
+	nodeUpdateCmds map[string]nodeUpdateCommand
 
 	// P1 in-memory connection evidence per node (epoch/heartbeat digest/pong);
 	// never persisted (see node_evidence.go).
@@ -186,10 +202,13 @@ type App struct {
 	reconcilerNodes    map[string]nodeReconcilerState
 	reconcilerAgents   map[string]agentReconcilerState
 	reconcilerPingFail map[string]bool
+	reconcilerActions  *reconcilerActionRunner
 
 	// M6.3 node execution: enabled when Deps.Runtime is nil. broker implements
-	// runtime.Port over the node WebSocket; localNodeID is the auto-started
-	// local node used as the default placement target.
+	// runtime.AgentRuntime over the node WebSocket; localNodeID is the
+	// auto-started local node used as the default placement target.
+	// nodeExecution records that construction-time choice (used by tests); all
+	// runtime/placement behavior routes through nil-safe broker methods.
 	nodeExecution bool
 	broker        *nodeBroker
 	localNodeMu   sync.RWMutex
@@ -234,7 +253,10 @@ type App struct {
 
 // New builds the application service root.
 func New(d Deps) *App {
-	rt := d.Runtime
+	var rt runtime.AgentRuntime
+	if d.Runtime != nil {
+		rt = runtime.AsAgentRuntime(d.Runtime)
+	}
 	bus := d.Bus
 	if bus == nil {
 		bus = events.New()
@@ -247,69 +269,86 @@ func New(d Deps) *App {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	obsRotation := d.ObsRotation.Normalize()
+	var turnRecorder *obs.TurnRecorder
+	if d.TurnRecords {
+		turnRecorder = obs.NewTurnRecorderWithRotation(filepath.Join(d.DataDir, "logs"), obsRotation)
+	}
+	var metricsWriter *obs.MetricsWriter
+	if d.Metrics {
+		metricsWriter = obs.NewMetricsWriterWithRotation(d.DataDir, obsRotation)
+	}
 	a := &App{
-		store:                   d.Store,
-		runtime:                 rt,
-		bus:                     bus,
-		detector:                d.Detector,
-		knowledge:               d.Knowledge,
-		boards:                  d.Boards,
-		git:                     d.Git,
-		idem:                    map[string]string{},
-		dataDir:                 d.DataDir,
-		version:                 d.Version,
-		mcpURL:                  d.MCPURL,
-		publicURL:               d.PublicURL,
-		window:                  window,
-		obsEnabled:              d.ObsEnabled,
-		mcpToolTimeout:          d.MCPToolTimeout,
-		mcpQPS:                  d.MCPQPS,
-		pageRouter:              newPageRouterState(d.PageRouterTimeout),
-		batchLimit:              clampBatchLimit(d.DeliveryBatchLimit),
-		deliveryRetryMax:        d.DeliveryRetryMax,
-		deliveryRetryBackoff:    d.DeliveryRetryBackoff,
-		pendingRetryBase:        d.DeliveryPendingRetryBase,
-		pendingRetryMax:         d.DeliveryPendingRetryMax,
+		store:                d.Store,
+		runtime:              rt,
+		bus:                  bus,
+		detector:             d.Detector,
+		knowledge:            d.Knowledge,
+		boards:               d.Boards,
+		git:                  d.Git,
+		idem:                 map[string]string{},
+		dataDir:              d.DataDir,
+		version:              d.Version,
+		mcpURL:               d.MCPURL,
+		publicURL:            d.PublicURL,
+		window:               window,
+		obsEnabled:           d.ObsEnabled,
+		mcpToolTimeout:       d.MCPToolTimeout,
+		mcpQPS:               d.MCPQPS,
+		pageRouter:           newPageRouterState(d.PageRouterTimeout),
+		batchLimit:           clampBatchLimit(d.DeliveryBatchLimit),
+		deliveryRetryMax:     d.DeliveryRetryMax,
+		deliveryRetryBackoff: d.DeliveryRetryBackoff,
+		pendingRetryBase:     d.DeliveryPendingRetryBase,
+		pendingRetryMax:      d.DeliveryPendingRetryMax,
+
+		tmpRetentionDays:  d.TmpRetentionDays,
+		tmpMaxPerAgentMB:  d.TmpMaxPerAgentMB,
+		obsRotation:       obsRotation,
+		imageFileLimit:    d.ImageMaxBytes,
+		imageTotalLimit:   d.ImagePoolMaxBytes,
+		tracer:            d.Tracer,
+		turnRecorder:      turnRecorder,
+		metricsWriter:     metricsWriter,
+		runtimeFatal:      map[string]int64{},
+		lastErrors:        map[string]agentLastError{},
+		errClasses:        map[string]agentErrorClass{},
+		rateWindows:       map[string][]time.Time{},
+		startedAt:         time.Now().UTC(),
+		log:               logger,
+		inflight:          map[string]map[string]bool{},
+		nodeConns:         map[string]NodeConnection{},
+		nodeEvidence:      map[string]*nodeEvidence{},
+		healthSince:       map[string]healthSinceState{},
+		reconcilerNodes:   map[string]nodeReconcilerState{},
+		reconcilerAgents:  map[string]agentReconcilerState{},
+		reconcilerActions: newReconcilerActionRunner(),
+		turns:             map[string]*turnState{},
+		working:           map[string]workingState{},
+		e2eFakeRuntime:    os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
+		pendingWake:       make(chan struct{}, 1),
+		pendingTracked:    map[string]bool{},
+		pendingKicked:     map[string]bool{},
+	}
+	a.deliveryCoord = newDeliveryCoordinator(deliveryBudgetConfig{
 		backpressureMaxAttempts: d.DeliveryBackpressureMaxAttempts,
 		backpressureMaxAge:      d.DeliveryBackpressureMaxAge,
 		transportMaxAttempts:    d.DeliveryTransportMaxAttempts,
 		transportMaxAge:         d.DeliveryTransportMaxAge,
-
-		tmpRetentionDays: d.TmpRetentionDays,
-		tmpMaxPerAgentMB: d.TmpMaxPerAgentMB,
-		imageFileLimit:   d.ImageMaxBytes,
-		imageTotalLimit:  d.ImagePoolMaxBytes,
-		tracer:           d.Tracer,
-		turnRecorder:     obs.NewTurnRecorder(filepath.Join(d.DataDir, "logs")),
-		metricsWriter:    obs.NewMetricsWriter(d.DataDir),
-		runtimeFatal:     map[string]int64{},
-		lastErrors:       map[string]agentLastError{},
-		errClasses:       map[string]agentErrorClass{},
-		rateWindows:      map[string][]time.Time{},
-		startedAt:        time.Now().UTC(),
-		log:              logger,
-		inflight:         map[string]map[string]bool{},
-		nodeConns:        map[string]NodeConnection{},
-		nodeEvidence:     map[string]*nodeEvidence{},
-		healthSince:      map[string]healthSinceState{},
-		reconcilerNodes:  map[string]nodeReconcilerState{},
-		reconcilerAgents: map[string]agentReconcilerState{},
-		turns:            map[string]*turnState{},
-		working:          map[string]workingState{},
-		e2eFakeRuntime:   os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
-		pendingWake:      make(chan struct{}, 1),
-		pendingTracked:   map[string]bool{},
-		pendingKicked:    map[string]bool{},
-	}
+	})
+	a.requests = newRequests(a)
 	a.dispatcher = newDeliveryDispatcher(a)
+	// M6.3: no injected runtime => Hub is control-plane only; agents are
+	// executed by ag-node and reached through nodeBroker, which satisfies
+	// runtime.AgentRuntime directly.
 	if rt == nil {
-		// M6.3: no injected runtime => Hub is control-plane only; agents are
-		// executed by ag-node and reached through nodeBroker.
 		a.nodeExecution = true
 		a.broker = newNodeBroker(a)
 		a.runtime = a.broker
+	} else {
+		a.runtime = rt
 	}
-	a.registerWorkDecisionHandlers()
+	a.requests.registerWorkDecisionHandlers()
 	return a
 }
 
@@ -338,6 +377,10 @@ func (a *App) Start(ctx context.Context) {
 	// previous hub process (starting/running → stalled; idle/stopped untouched)
 	// before pending deliveries start waiting for a node hello.
 	a.reconcileAgentsOnStartup(runCtx)
+	// Pending "restart when idle" intents are persisted on the agent row and
+	// survive a Hub restart: re-apply them for idle agents now (node mode waits
+	// for the node's hello before touching an unreachable node's agents).
+	a.resumePendingRestarts(runCtx)
 	a.recoverQueuedDeliveries(runCtx)
 	a.wg.Add(1)
 	go func() {
@@ -354,7 +397,7 @@ func (a *App) Start(ctx context.Context) {
 		defer a.wg.Done()
 		a.consumeRuntimeEvents(runCtx)
 	}()
-	if a.nodeExecution && a.broker != nil {
+	if a.broker != nil {
 		a.wg.Add(1)
 		go func() {
 			defer a.wg.Done()
@@ -438,11 +481,23 @@ func (a *App) Shutdown(ctx context.Context) {
 	done := make(chan struct{})
 	go func() {
 		a.wg.Wait()
+		// Bounded reconciler actions are launched from the reconciler loop;
+		// once that loop (part of a.wg) has exited no new actions start, so it
+		// is safe to wait for the in-flight ones here too.
+		if a.reconcilerActions != nil {
+			a.reconcilerActions.wait()
+		}
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-ctx.Done():
+	}
+	if a.metricsWriter != nil {
+		_ = a.metricsWriter.Close()
+	}
+	if a.turnRecorder != nil {
+		_ = a.turnRecorder.Close()
 	}
 }
 

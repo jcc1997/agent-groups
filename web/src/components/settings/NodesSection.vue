@@ -21,11 +21,12 @@ import { useMetaStore } from '../../stores/meta'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
+import Icon from '../ui/Icon.vue'
 import Skeleton from '../ui/Skeleton.vue'
 
 /**
- * Settings → 03 机器. Real node registry backed by /nodes:
- * list/poll, one-time join token + `ag node join` command + copy, inline
+ * Settings → 03 节点. Real node registry backed by /nodes:
+ * list/manual refresh, one-time join token + `ag node join` command + copy, inline
  * rename, revoke with confirm, revoked history, and each node's reported
  * runtimes + model lists. No fake "default node" or simulated join; missing
  * hub fields (including old nodes without model metadata) degrade to what the
@@ -39,8 +40,6 @@ const STATUS_META: Record<NodeStatus, { label: string; tone: NodeTone }> = {
   offline: { label: '离线', tone: 'muted' },
   revoked: { label: '已撤销', tone: 'bad' },
 }
-const STATUS_ORDER: NodeStatus[] = ['online', 'recently_lost', 'offline', 'revoked']
-const legend = STATUS_ORDER.map((status) => ({ status, ...STATUS_META[status] }))
 
 const props = defineProps<{
   /** Reports an in-progress node rename so SettingsPage can guard leaving. */
@@ -82,16 +81,12 @@ const updatingId = ref('')
 const refreshingModelsId = ref('')
 
 let copyTimer = 0
-let pollTimer = 0
 let updateReloadTimer = 0
 
 const hubURL = computed(() => meta.meta?.publicUrl || `${window.location.protocol}//${window.location.host}`)
 const activeNodes = computed(() => nodes.value.filter((node) => node.status !== 'revoked'))
 const revokedNodes = computed(() => nodes.value.filter((node) => node.status === 'revoked'))
 const onlineCount = computed(() => activeNodes.value.filter((node) => node.status === 'online').length)
-const totalNodeAgents = computed(() =>
-  activeNodes.value.reduce((sum, node) => sum + nodeAgentCount(node.id), 0),
-)
 const joinCommand = computed(() => {
   const token = joinToken.value?.token || '<token>'
   return `ag node join --hub ${hubURL.value} --token ${token} --name <node-name>`
@@ -354,9 +349,6 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
   void agents.load()
   await load()
-  pollTimer = window.setInterval(() => {
-    if (!joinOpen.value && !renamingId.value) void load()
-  }, 15_000)
 })
 
 // SSE reconnect catch-up: refresh the node registry right away.
@@ -370,7 +362,6 @@ watch(
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   window.clearTimeout(copyTimer)
-  window.clearInterval(pollTimer)
   window.clearTimeout(updateReloadTimer)
 })
 </script>
@@ -381,12 +372,28 @@ onBeforeUnmount(() => {
       <div class="node-toolbar-meta">
         <span class="node-hub mono">hub {{ hubURL }}</span>
         <span class="node-toolbar-count" data-testid="nodes-count">
-          {{ onlineCount }} / {{ activeNodes.length }} 在线 · {{ totalNodeAgents }} 个 agent
+          {{ onlineCount }} / {{ activeNodes.length }} 在线
         </span>
       </div>
       <div class="nodes-actions">
-        <Button variant="quiet" size="sm" data-testid="nodes-refresh" :loading="loading" :on-click="load">刷新</Button>
-        <Button size="sm" data-testid="nodes-add" :on-click="openJoin">＋ 添加节点</Button>
+        <button
+          type="button"
+          class="icon-btn ui-icon-btn node-icon-btn"
+          title="刷新"
+          aria-label="刷新"
+          data-testid="nodes-refresh"
+          :disabled="loading"
+          :aria-busy="loading ? 'true' : undefined"
+          @click="load"
+        ><Icon name="refresh" :size="16" :class="{ 'node-icon-spin': loading }" /></button>
+        <button
+          type="button"
+          class="icon-btn ui-icon-btn node-icon-btn"
+          title="添加节点"
+          aria-label="添加节点"
+          data-testid="nodes-add"
+          @click="openJoin"
+        ><Icon name="plus" :size="16" /></button>
       </div>
     </div>
 
@@ -446,15 +453,17 @@ onBeforeUnmount(() => {
             </template>
           </span>
           <span v-if="renamingId !== node.id" class="node-row-actions">
-            <Button
+            <button
               v-if="node.modelsRefresh"
-              size="sm"
-              variant="quiet"
+              type="button"
+              class="icon-btn ui-icon-btn node-icon-btn"
+              title="刷新模型"
+              aria-label="刷新模型"
               data-testid="node-models-refresh"
-              :loading="refreshingModelsId === node.id"
-              :disabled="refreshingModelsId !== '' && refreshingModelsId !== node.id"
-              :on-click="() => refreshModels(node)"
-            >刷新模型</Button>
+              :disabled="refreshingModelsId !== ''"
+              :aria-busy="refreshingModelsId === node.id ? 'true' : undefined"
+              @click="refreshModels(node)"
+            ><Icon name="refresh" :size="15" :class="{ 'node-icon-spin': refreshingModelsId === node.id }" /></button>
             <Button
               v-if="node.status === 'online' && node.updateAvailable"
               size="sm"
@@ -563,18 +572,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="nodes.length" class="node-legend">
-      <span class="node-legend-label">状态</span>
-      <span
-        v-for="item in legend"
-        :key="item.status"
-        class="node-legend-item"
-        :class="`tone-${item.tone}`"
-      >
-        <span class="dot"></span>{{ item.label }}
-      </span>
-    </div>
-
     <div v-if="joinOpen" class="create-backdrop" @click.self="closeJoin">
       <div
         class="create-dialog node-join-dialog"
@@ -647,6 +644,16 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--space-1-5);
   flex-wrap: wrap;
+}
+.node-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.node-icon-spin {
+  animation: node-icon-spin 0.8s linear infinite;
+}
+@keyframes node-icon-spin {
+  to { transform: rotate(360deg); }
 }
 .nodes-error {
   margin: 0;

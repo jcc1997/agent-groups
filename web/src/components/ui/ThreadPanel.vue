@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { ComposerPayload, ComposerToken, Message, ThreadReply } from '../../types'
+import type { ComposerPayload, ComposerToken, MessageView, ThreadReplyView } from '../../types'
 import type { ComposerTokenSource } from '../../lib/composerTokens'
 import type { RoomDraft } from '../../lib/drafts'
 import { orderThreadReplies } from '../../lib/threadSummary'
-import Icon from '../Icon.vue'
+import Icon from './Icon.vue'
 import WorkingIndicator from '../room/WorkingIndicator.vue'
 import Avatar from './Avatar.vue'
 import Composer from './Composer.vue'
@@ -12,17 +12,13 @@ import MessageContent from './MessageContent.vue'
 import MessageThread from './MessageThread.vue'
 import ReferenceCard from './ReferenceCard.vue'
 
-type RootMessage = Message & {
-  seed?: string | number
-  role?: string
-  ts?: string
-}
-
 const props = defineProps<{
-  root?: RootMessage
-  replies: ThreadReply[]
+  root?: MessageView
+  replies: ThreadReplyView[]
   /** Agent ids mentioned by the root message. */
   mentions?: readonly string[]
+  /** Explicit project context for `#11` issue references (omitted = plain text). */
+  issueProjectId?: string
   /** Deep-linked thread id that is not in the currently loaded messages. */
   missingThreadId?: string
   /** Reply id from a `?thread=` deep link to scroll to and highlight. */
@@ -80,27 +76,27 @@ const rootAt = computed(() => props.root?.at || '')
     aria-label="thread"
   >
     <header class="thread-panel-head">
-      <div class="thread-panel-head-start">
-        <button
-          v-if="isFullscreen"
-          type="button"
-          class="thread-panel-back"
-          data-testid="thread-back"
-          aria-label="返回对话"
-          @click="props.onClose"
-        >
-          <Icon name="arrow-left" :size="15" />
-          <span>返回</span>
-        </button>
-        <h2 class="thread-panel-title">thread</h2>
-      </div>
+      <button
+        v-if="isFullscreen"
+        type="button"
+        class="thread-panel-back"
+        data-testid="thread-back"
+        aria-label="返回对话"
+        @click="props.onClose"
+      >
+        <Icon name="arrow-left" :size="15" />
+        <span>返回</span>
+      </button>
       <button
         type="button"
         class="thread-panel-close"
         data-testid="thread-panel-close"
         aria-label="关闭 thread"
+        title="关闭 thread"
         @click="props.onClose"
-      >×</button>
+      >
+        <Icon name="close" :size="16" />
+      </button>
     </header>
 
     <div class="thread-panel-body">
@@ -142,6 +138,7 @@ const rootAt = computed(() => props.root?.at || '')
               :text="props.root.text"
               :images="props.root.images"
               :mentions="props.mentions"
+              :issue-project-id="props.issueProjectId"
               :message-id="props.root.id"
               :room-id="props.roomId"
               :requests="props.root.requests"
@@ -163,6 +160,7 @@ const rootAt = computed(() => props.root?.at || '')
           v-if="orderedReplies.length"
           :replies="orderedReplies"
           :room-id="props.roomId"
+          :issue-project-id="props.issueProjectId"
           :focus-reply-id="props.focusReplyId"
           :on-retry="props.onRetryReply"
           :on-delete="props.onDeleteReply"
@@ -176,11 +174,13 @@ const rootAt = computed(() => props.root?.at || '')
       <Composer
         :key="props.root.id"
         allow-images
+        borderless
         :model-value="props.draft.html"
         :initial-images="props.draft.images"
         :initial-reference="props.draft.reference"
         :draft-key="props.draftKey"
         placeholder="回复…"
+        input-label="回复线程"
         send-label="回复"
         :on-update="props.onUpdateDraftHtml"
         :on-draft-change="props.onUpdateDraftState"

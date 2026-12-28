@@ -1,8 +1,10 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { nextTick } from 'vue'
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { getIssue, normalizeTask, updateIssue } from '../../src/api/projects'
-import type { Agent, Issue, Task } from '../../src/api/types'
+import type { Agent, Issue, IssueChange, Task } from '../../src/api/types'
 import {
   emptyIssueFrameCopy,
   issuePendingRequestBanner,
@@ -100,6 +102,7 @@ function makeHub(overrides: {
   issues?: Issue[]
   tasks?: Record<string, Task[]>
   agents?: Agent[]
+  changes?: IssueChange[]
   failWrite?: { method?: string; pathMatch?: string; message: string }
 } = {}) {
   return createProjectHub({
@@ -107,13 +110,34 @@ function makeHub(overrides: {
     issues: { 'proj-1': overrides.issues ?? [detailIssue()] },
     tasks: overrides.tasks ?? {},
     agents: overrides.agents ?? [leader, niumaA, niumaB],
+    changes: { 'iss-1': overrides.changes ?? [] },
     playbooks: { 'proj-1': { content: TRACK_PLAYBOOK } },
     ...(overrides.failWrite ? { failWrite: overrides.failWrite } : {}),
   })
 }
 
+function change(overrides: Partial<IssueChange> & Pick<IssueChange, 'id'>): IssueChange {
+  return {
+    actorId: 'leader-1',
+    actorName: '前端 Leader',
+    actorRole: 'leader',
+    isBoss: false,
+    action: 'issue.update',
+    summary: '前端 Leader 更新了 issue',
+    createdAt: '2026-12-26T01:00:00Z',
+    ...overrides,
+  }
+}
+
 function issuePatches(hub: ReturnType<typeof createProjectHub>) {
   return hub.writes().filter((call) => call.method === 'PATCH' && call.path === '/api/v1/issues/iss-1')
+}
+
+async function chooseSelect(wrapper: VueWrapper, testId: string, value: string): Promise<void> {
+  await wrapper.get(`[data-testid="${testId}"]`).trigger('click')
+  await flushPromises()
+  await wrapper.get(`[role="option"][data-value="${value}"]`).trigger('click')
+  await flushPromises()
 }
 
 /* ------------------------------ API / helpers ---------------------------- */
@@ -277,13 +301,9 @@ describe('issue detail API and view helpers', () => {
       { value: '未知', label: '未知' },
     ])
 
-    expect(emptyIssueFrameCopy({ ownerAgentId: 'leader-1', ownerName: '' }, [leader])).toBe(
-      '前端 Leader还没写 Frame',
-    )
-    expect(emptyIssueFrameCopy({ ownerAgentId: '', ownerName: '' }, [leader])).toBe('Leader还没写 Frame')
-    expect(emptyIssueFrameCopy({ ownerAgentId: 'gone', ownerName: '旧 Leader' }, [leader])).toBe(
-      '旧 Leader还没写 Frame',
-    )
+    expect(emptyIssueFrameCopy({ ownerAgentId: 'leader-1', ownerName: '' }, [leader])).toBe('—')
+    expect(emptyIssueFrameCopy({ ownerAgentId: '', ownerName: '' }, [leader])).toBe('—')
+    expect(emptyIssueFrameCopy({ ownerAgentId: 'gone', ownerName: '旧 Leader' }, [leader])).toBe('—')
 
     expect(issueTaskStatusLabel('backlog')).toBe('待处理')
     expect(issueTaskStatusLabel('in_progress')).toBe('进行中')
@@ -366,28 +386,31 @@ describe('issue detail page', () => {
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
     const priority = wrapper.get('[data-testid="issue-priority-select"]')
     const track = wrapper.get('[data-testid="issue-track-select"]')
-    expect(Array.from((track.element as HTMLSelectElement).options).map((option) => option.textContent?.trim())).toEqual([
+    expect(priority.text()).toContain('中')
+    expect(track.text()).toContain('前端')
+
+    await track.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[role="option"]').map((option) => option.text())).toEqual([
       '未设置',
       '前端',
       '后端',
     ])
-
-    await priority.setValue('high')
+    await track.trigger('click')
     await flushPromises()
+
+    await chooseSelect(wrapper, 'issue-priority-select', 'high')
     expect(issuePatches(hub).at(-1)?.body).toEqual({ priority: 'high' })
-    expect((priority.element as HTMLSelectElement).value).toBe('high')
+    expect(priority.text()).toContain('高')
 
-    await track.setValue('后端')
-    await flushPromises()
+    await chooseSelect(wrapper, 'issue-track-select', '后端')
     expect(issuePatches(hub).at(-1)?.body).toEqual({ track: '后端' })
-    expect((track.element as HTMLSelectElement).value).toBe('后端')
+    expect(track.text()).toContain('后端')
 
     // Clearing Track sends an explicit empty string.
-    await track.setValue('')
-    await flushPromises()
+    await chooseSelect(wrapper, 'issue-track-select', '')
     expect(issuePatches(hub).at(-1)?.body).toEqual({ track: '' })
-    expect((track.element as HTMLSelectElement).value).toBe('')
-
+    expect(track.text()).toContain('未设置')
   })
 
   it('rolls back priority/Track and shows backend errors when the PATCH fails', async () => {
@@ -397,45 +420,69 @@ describe('issue detail page', () => {
     const failed = await mountProjectPage('/projects/proj-1/issues/iss-1', failHub)
     const failPriority = failed.wrapper.get('[data-testid="issue-priority-select"]')
     const failTrack = failed.wrapper.get('[data-testid="issue-track-select"]')
-    await failPriority.setValue('high')
-    await flushPromises()
-    expect((failPriority.element as HTMLSelectElement).value).toBe('medium')
+    await chooseSelect(failed.wrapper, 'issue-priority-select', 'high')
+    expect(failPriority.text()).toContain('中')
     expect(failed.wrapper.get('[data-testid="issue-priority-error"]').text()).toContain('Track 已失效')
     expect(issuePatches(failHub).at(-1)?.body).toEqual({ priority: 'high' })
 
-    await failTrack.setValue('后端')
-    await flushPromises()
-    expect((failTrack.element as HTMLSelectElement).value).toBe('前端')
+    await chooseSelect(failed.wrapper, 'issue-track-select', '后端')
+    expect(failTrack.text()).toContain('前端')
     expect(failed.wrapper.get('[data-testid="issue-track-error"]').text()).toContain('Track 已失效')
     expect(issuePatches(failHub).at(-1)?.body).toEqual({ track: '后端' })
   })
 
-  it('edits goal in place: save, cancel, shortcuts, and staying in edit mode on error', async () => {
+  it('118 edits goal directly: no edit button, icon save/cancel only while dirty, shortcuts, and staying in edit mode on error', async () => {
     const hub = makeHub()
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
 
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    // Direct editing: no 编辑 button, no toolbar until the draft changes.
+    expect(wrapper.find('[data-testid="issue-goal-edit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-goal-input"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-goal-save"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-goal-cancel"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     const input = wrapper.get('[data-testid="issue-goal-input"]')
     expect((input.element as HTMLTextAreaElement).value).toBe('旧目标\n第二行')
+    expect(wrapper.find('[data-testid="issue-goal-save"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-goal-cancel"]').exists()).toBe(false)
+
     await input.setValue('新目标\n- 要点')
-    await wrapper.get('[data-testid="issue-goal-save"]').trigger('click')
+    const saveButton = wrapper.get('[data-testid="issue-goal-save"]')
+    const cancelButton = wrapper.get('[data-testid="issue-goal-cancel"]')
+    expect(saveButton.classes()).toContain('icon-btn')
+    expect(cancelButton.classes()).toContain('icon-btn')
+    expect(saveButton.attributes('aria-label')).toBe('保存')
+    expect(saveButton.attributes('title')).toBe('保存')
+    expect(cancelButton.attributes('aria-label')).toBe('取消')
+    expect(cancelButton.attributes('title')).toBe('取消')
+    expect(saveButton.find('svg[data-icon="check"]').exists()).toBe(true)
+    expect(cancelButton.find('svg[data-icon="close"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="issue-goal-section"]').find('[data-testid="issue-goal-actions"]').exists()).toBe(true)
+
+    await saveButton.trigger('click')
     await flushPromises()
     expect(issuePatches(hub).at(-1)?.body).toEqual({ goal: '新目标\n- 要点' })
     expect(wrapper.find('[data-testid="issue-goal-input"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('新目标')
     expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('要点')
 
-    // Cancel restores and sends no request.
+    // Cancel restores and sends no request; buttons hide when the draft is clean again.
     const writesBeforeCancel = hub.writes().length
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
-    await wrapper.get('[data-testid="issue-goal-input"]').setValue('不会保存')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
+    const cancelInput = wrapper.get('[data-testid="issue-goal-input"]')
+    await cancelInput.setValue('不会保存')
+    expect(wrapper.find('[data-testid="issue-goal-cancel"]').exists()).toBe(true)
+    await cancelInput.setValue('新目标\n- 要点')
+    expect(wrapper.find('[data-testid="issue-goal-cancel"]').exists()).toBe(false)
+    await cancelInput.setValue('不会保存')
     await wrapper.get('[data-testid="issue-goal-cancel"]').trigger('click')
     await flushPromises()
     expect(hub.writes().length).toBe(writesBeforeCancel)
     expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('新目标')
 
     // Ctrl+Enter saves; Esc cancels.
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     const shortcutInput = wrapper.get('[data-testid="issue-goal-input"]')
     await shortcutInput.setValue('快捷键保存')
     await shortcutInput.trigger('keydown', { key: 'Enter', ctrlKey: true })
@@ -444,7 +491,7 @@ describe('issue detail page', () => {
     expect(wrapper.get('[data-testid="issue-goal"]').text()).toContain('快捷键保存')
 
     const writesBeforeEsc = hub.writes().length
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     await wrapper.get('[data-testid="issue-goal-input"]').setValue('Esc 放弃')
     await wrapper.get('[data-testid="issue-goal-input"]').trigger('keydown', { key: 'Escape' })
     await flushPromises()
@@ -456,30 +503,135 @@ describe('issue detail page', () => {
       failWrite: { method: 'PATCH', pathMatch: '/issues/iss-1', message: 'goal 保存失败' },
     })
     const failed = await mountProjectPage('/projects/proj-1/issues/iss-1', failHub)
-    await failed.wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await failed.wrapper.get('[data-testid="issue-goal"]').trigger('click')
     await failed.wrapper.get('[data-testid="issue-goal-input"]').setValue('失败草稿')
     await failed.wrapper.get('[data-testid="issue-goal-save"]').trigger('click')
     await flushPromises()
     expect(failed.wrapper.get('[data-testid="issue-goal-error"]').text()).toContain('goal 保存失败')
     const failedInput = failed.wrapper.get('[data-testid="issue-goal-input"]')
     expect((failedInput.element as HTMLTextAreaElement).value).toBe('失败草稿')
+    expect(failed.wrapper.find('[data-testid="issue-goal-save"]').exists()).toBe(true)
   })
 
-  it('shows empty Frame copy with the owner name and edits/saves Frame in place', async () => {
+  it('118 edits empty Frame directly from its placeholder and saves with the icon button', async () => {
     const hub = makeHub({ issues: [detailIssue({ frame: '   ' })] })
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
-    expect(wrapper.get('[data-testid="issue-frame-empty"]').text()).toBe('前端 Leader还没写 Frame')
+    expect(wrapper.get('[data-testid="issue-frame-empty"]').text()).toBe('—')
     expect(wrapper.find('[data-testid="issue-frame"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="issue-frame-edit"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="issue-frame-edit"]').exists()).toBe(false)
 
-    await wrapper.get('[data-testid="issue-frame-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-frame-empty"]').trigger('click')
     const input = wrapper.get('[data-testid="issue-frame-input"]')
+    expect(wrapper.find('[data-testid="issue-frame-save"]').exists()).toBe(false)
     await input.setValue('Frame 第一行\n第二行')
+    const save = wrapper.get('[data-testid="issue-frame-save"]')
+    expect(save.attributes('aria-label')).toBe('保存')
+    expect(save.find('svg[data-icon="check"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="issue-frame-cancel"]').find('svg[data-icon="close"]').exists()).toBe(true)
     await input.trigger('keydown', { key: 'Enter', metaKey: true })
     await flushPromises()
     expect(issuePatches(hub).at(-1)?.body).toEqual({ frame: 'Frame 第一行\n第二行' })
     expect(wrapper.find('[data-testid="issue-frame-empty"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="issue-frame"]').text()).toContain('Frame 第一行')
+
+    // Non-empty Frame is also directly editable by clicking its content.
+    await wrapper.get('[data-testid="issue-frame"]').trigger('click')
+    const again = wrapper.get('[data-testid="issue-frame-input"]')
+    expect((again.element as HTMLTextAreaElement).value).toBe('Frame 第一行\n第二行')
+    await again.setValue('改过的 Frame')
+    await wrapper.get('[data-testid="issue-frame-save"]').trigger('click')
+    await flushPromises()
+    expect(issuePatches(hub).at(-1)?.body).toEqual({ frame: '改过的 Frame' })
+    expect(wrapper.get('[data-testid="issue-frame"]').text()).toContain('改过的 Frame')
+  })
+
+  it('118 places the check/cancel icon pair at the bottom-right of the section and keeps the empty Frame copy', async () => {
+    const source = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/IssueDetail.vue'),
+      'utf8',
+    )
+    const css = source.slice(source.indexOf('<style scoped>'))
+    expect(css).toMatch(/\.issue-edit-actions\s*\{[^}]*justify-content:\s*space-between/s)
+    expect(css).toMatch(/\.issue-edit-icons\s*\{[^}]*margin-left:\s*auto/s)
+    expect(css).toMatch(/\.issue-direct-edit\s*\{[^}]*cursor:\s*text/s)
+    const goalPart = source.slice(
+      source.indexOf('data-testid="issue-goal-section"'),
+      source.indexOf('data-testid="issue-frame-section"'),
+    )
+    expect(goalPart).not.toContain('issue-goal-edit')
+    expect(goalPart.indexOf('issue-goal-input')).toBeLessThan(goalPart.indexOf('issue-goal-actions'))
+    expect(goalPart.indexOf('issue-goal-actions')).toBeLessThan(goalPart.indexOf('issue-goal-view'))
+    const framePart = source.slice(
+      source.indexOf('data-testid="issue-frame-section"'),
+      source.indexOf('data-testid="issue-tasks"'),
+    )
+    expect(framePart).not.toContain('issue-frame-edit')
+    expect(framePart).toContain('issue-frame-empty')
+  })
+
+  it('UI-11: leaves embedded Control/link keyboard activation alone and enters edit only from the block itself', async () => {
+    const goal = '背景见 [设计文档](https://example.com/design)'
+    const frame = '对照 [验收说明](https://example.com/frame)'
+    const hub = makeHub({ issues: [detailIssue({ goal, frame })] })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const keyDown = (target: Element, key: string): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      target.dispatchEvent(event)
+      return event
+    }
+
+    const goalView = wrapper.get('[data-testid="issue-goal-view"]')
+    const frameView = wrapper.get('[data-testid="issue-frame-view"]')
+    const goalLink = goalView.get('a')
+    const frameLink = frameView.get('a')
+    expect(goalLink.attributes('href')).toBe('https://example.com/design')
+    expect(frameLink.attributes('href')).toBe('https://example.com/frame')
+    // Embedded links stay reachable with Tab (link and its ancestors are not removed from tab order).
+    expect(goalLink.attributes('tabindex')).toBeUndefined()
+    expect(frameLink.attributes('tabindex')).toBeUndefined()
+    ;(goalLink.element as HTMLElement).focus()
+    expect(document.activeElement).toBe(goalLink.element)
+    ;(frameLink.element as HTMLElement).focus()
+    expect(document.activeElement).toBe(frameLink.element)
+
+    // Enter/Space on embedded links bubble up, keep native activation and never open the editor.
+    for (const key of ['Enter', ' ']) {
+      expect(keyDown(goalLink.element, key).defaultPrevented).toBe(false)
+      expect(keyDown(frameLink.element, key).defaultPrevented).toBe(false)
+    }
+    // Other nested controls (e.g. a button inside rendered content) are left to the target too.
+    const embeddedButton = document.createElement('button')
+    embeddedButton.type = 'button'
+    goalView.element.appendChild(embeddedButton)
+    expect(keyDown(embeddedButton, 'Enter').defaultPrevented).toBe(false)
+    expect(keyDown(embeddedButton, ' ').defaultPrevented).toBe(false)
+    expect(wrapper.find('[data-testid="issue-goal-input"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-frame-input"]').exists()).toBe(false)
+
+    // The blocks themselves still enter edit mode from Enter and Space.
+    const goalEnter = keyDown(goalView.element, 'Enter')
+    await nextTick()
+    expect(goalEnter.defaultPrevented).toBe(true)
+    expect(wrapper.find('[data-testid="issue-goal-input"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="issue-goal-input"]').trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    const goalSpace = keyDown(wrapper.get('[data-testid="issue-goal-view"]').element, ' ')
+    await nextTick()
+    expect(goalSpace.defaultPrevented).toBe(true)
+    expect(wrapper.find('[data-testid="issue-goal-input"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="issue-goal-input"]').trigger('keydown', { key: 'Escape' })
+    await nextTick()
+
+    const frameEnter = keyDown(wrapper.get('[data-testid="issue-frame-view"]').element, 'Enter')
+    await nextTick()
+    expect(frameEnter.defaultPrevented).toBe(true)
+    expect(wrapper.find('[data-testid="issue-frame-input"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="issue-frame-input"]').trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    const frameSpace = keyDown(wrapper.get('[data-testid="issue-frame-view"]').element, ' ')
+    await nextTick()
+    expect(frameSpace.defaultPrevented).toBe(true)
+    expect(wrapper.find('[data-testid="issue-frame-input"]').exists()).toBe(true)
   })
 
   it('guards unsaved drafts on route leave, keeps the draft when blocked, and allows after save/cancel', async () => {
@@ -488,7 +640,7 @@ describe('issue detail page', () => {
     const ui = useUiStore()
     const confirm = vi.spyOn(ui, 'confirm').mockResolvedValue({ ok: false })
 
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     await wrapper.get('[data-testid="issue-goal-input"]').setValue('未保存草稿')
     await wrapper.get('[data-testid="project-back"]').trigger('click')
     await flushPromises()
@@ -500,6 +652,7 @@ describe('issue detail page', () => {
     })
     expect(router.currentRoute.value.path).toBe('/projects/proj-1/issues/iss-1')
     expect((wrapper.get('[data-testid="issue-goal-input"]').element as HTMLTextAreaElement).value).toBe('未保存草稿')
+    expect(wrapper.find('[data-testid="issue-goal-save"]').exists()).toBe(true)
     expect(hub.writes().length).toBe(0)
 
     // Saving clears dirty; leaving no longer prompts.
@@ -516,7 +669,7 @@ describe('issue detail page', () => {
     const hub = makeHub()
     const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
     const confirm = vi.spyOn(useUiStore(), 'confirm').mockResolvedValue({ ok: false })
-    await wrapper.get('[data-testid="issue-frame-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-frame-empty"]').trigger('click')
     await wrapper.get('[data-testid="issue-frame-input"]').setValue('未保存 Frame')
     await wrapper.get('[data-testid="issue-frame-cancel"]').trigger('click')
     await wrapper.get('[data-testid="project-back"]').trigger('click')
@@ -585,7 +738,7 @@ describe('issue detail page', () => {
     events.start()
     await flushSse()
 
-    await wrapper.get('[data-testid="issue-goal-edit"]').trigger('click')
+    await wrapper.get('[data-testid="issue-goal"]').trigger('click')
     await wrapper.get('[data-testid="issue-goal-input"]').setValue('本地草稿')
 
     const serverIssue = hub.issues['proj-1']!.find((item) => item.id === 'iss-1')!
@@ -680,5 +833,163 @@ describe('issue detail page', () => {
       if (descriptor) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', descriptor)
       else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollIntoView
     }
+  })
+})
+
+describe('issue detail feedback 061-065', () => {
+  const issueDetailSource = () =>
+    fs.readFileSync(path.join(process.cwd(), 'src/components/project/IssueDetail.vue'), 'utf8')
+  const scopedCss = (source: string) => source.slice(source.indexOf('<style scoped>'))
+
+  it('061 renders empty Frame as a minimal placeholder instead of a verbose sentence', async () => {
+    const hub = makeHub({ issues: [detailIssue({ frame: '' })] })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const empty = wrapper.get('[data-testid="issue-frame-empty"]')
+    expect(empty.text()).toBe('—')
+    expect(wrapper.get('[data-testid="issue-frame-section"]').text()).not.toContain('还没写 Frame')
+  })
+
+  it('062 renders changes inside a bounded card, newest first', async () => {
+    const hub = makeHub({
+      changes: [
+        change({ id: '1', summary: '旧改动', createdAt: '2026-12-26T01:00:00Z' }),
+        change({ id: '3', summary: '最新改动', createdAt: '2026-12-26T03:00:00Z' }),
+        change({ id: '2', summary: '中间改动', createdAt: '2026-12-26T02:00:00Z' }),
+      ],
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const card = wrapper.get('[data-testid="issue-change-card"]')
+    const list = card.get('[data-testid="issue-change-list"]')
+    expect(list.findAll('[data-testid="issue-change-row"]')).toHaveLength(3)
+    expect(list.findAll('[data-testid="issue-change-summary"]').map((row) => row.text())).toEqual([
+      '最新改动',
+      '中间改动',
+      '旧改动',
+    ])
+    const css = scopedCss(issueDetailSource())
+    expect(css).toMatch(/\.issue-change-card\s*\{[^}]*max-height\s*:/s)
+    expect(css).toMatch(/\.issue-change-card\s*\{[^}]*overflow-y\s*:\s*auto/s)
+  })
+
+  it('063 drops the redundant owner status chip without losing owner state info', async () => {
+    const leftHub = makeHub({
+      issues: [
+        detailIssue({
+          ownerAgentId: 'gone',
+          ownerStatus: 'left',
+          ownerName: '旧 Leader',
+        }),
+      ],
+    })
+    const left = await mountProjectPage('/projects/proj-1/issues/iss-1', leftHub)
+    expect(left.wrapper.find('[data-testid="issue-owner-status"]').exists()).toBe(false)
+    const owner = left.wrapper.get('[data-testid="issue-owner"]')
+    expect(owner.text()).toContain('旧 Leader')
+    expect(owner.text()).toContain('已离开')
+    expect(owner.attributes('title')).toContain('旧 Leader')
+    expect(left.wrapper.get('[data-testid="issue-owner-warning"]').text()).toContain('原负责人已离开')
+
+    const healthy = await mountProjectPage('/projects/proj-1/issues/iss-1', makeHub())
+    expect(healthy.wrapper.find('[data-testid="issue-owner-status"]').exists()).toBe(false)
+    expect(healthy.wrapper.text()).not.toContain('在职')
+  })
+
+  it('064 keeps a single divider between the header and the first section', async () => {
+    const hub = makeHub()
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const header = wrapper.get('header.issue-detail-head')
+    expect(header.exists()).toBe(true)
+    expect(wrapper.get('[data-testid="issue-goal-section"]').classes()).toContain('issue-block')
+    // The shared .issue-detail-head rule draws a bottom border; the component
+    // must remove it so the next section's top border is the only divider.
+    const css = scopedCss(issueDetailSource())
+    expect(css).toMatch(/\.issue-detail-head\s*\{[^}]*border-bottom\s*:\s*(0|none)/s)
+  })
+
+  it('065 renders the header as a wrapping tag list with clickable leader/status/priority/track tags', async () => {
+    const hub = makeHub()
+    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const tags = wrapper.get('[data-testid="issue-tags"]')
+
+    const owner = tags.get('[data-testid="issue-owner"]')
+    expect(owner.text()).toContain('前端 Leader')
+    expect(owner.find('.issue-tag-chevron').exists()).toBe(true)
+    expect(owner.text()).not.toContain('负责')
+    expect(owner.text()).not.toContain('Claude')
+    expect(owner.attributes('title')).toContain('Claude Code')
+
+    const status = tags.get('[data-testid="issue-status"]')
+    expect(status.text()).toBe('进行中')
+
+    const priorityTag = tags.get('[data-testid="issue-priority-tag"]')
+    expect(priorityTag.text()).toContain('优先级')
+    expect(priorityTag.get('[data-testid="issue-priority-select"]').text()).toContain('中')
+    await priorityTag.get('.issue-tag-key').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[role="option"]').map((option) => option.text())).toEqual(['高', '中', '低'])
+    await wrapper.get('[role="option"][data-value="high"]').trigger('click')
+    await flushPromises()
+    expect(issuePatches(hub).at(-1)?.body).toEqual({ priority: 'high' })
+    expect(priorityTag.get('[data-testid="issue-priority-select"]').text()).toContain('高')
+
+    const trackTag = tags.get('[data-testid="issue-track-tag"]')
+    expect(trackTag.text()).toContain('Track')
+    expect(trackTag.get('[data-testid="issue-track-select"]').text()).toContain('前端')
+    await trackTag.get('.issue-tag-key').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[role="option"]').map((option) => option.text())).toEqual([
+      '未设置',
+      '前端',
+      '后端',
+    ])
+    await wrapper.get('[role="option"][data-value="后端"]').trigger('click')
+    await flushPromises()
+    expect(issuePatches(hub).at(-1)?.body).toEqual({ track: '后端' })
+    expect(trackTag.get('[data-testid="issue-track-select"]').text()).toContain('后端')
+
+    await owner.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/rooms/leader-1')
+  })
+})
+
+describe('issue tags feedback 148', () => {
+  it('uses one font-size/line-height/height/padding treatment for every tag in issue-tags', async () => {
+    const hub = makeHub()
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const tags = wrapper.get('[data-testid="issue-tags"]')
+    // Owner / status / priority / Track plus the task count all render together.
+    for (const testId of ['issue-owner', 'issue-status', 'issue-priority-tag', 'issue-track-tag']) {
+      expect(tags.find(`[data-testid="${testId}"]`).exists()).toBe(true)
+    }
+    expect(tags.find('.issue-task-count').exists()).toBe(true)
+
+    const source = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/IssueDetail.vue'),
+      'utf8',
+    )
+    const css = source.slice(source.indexOf('<style scoped>'))
+    const rule = (selector: string) => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))
+      expect(match, `${selector} rule`).toBeTruthy()
+      return match![1]!
+    }
+    const sizeOf = (body: string) => Number(body.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 0)
+    const base = rule('.issue-tag')
+    expect(sizeOf(base)).toBe(11.5)
+    expect(base).toMatch(/line-height:\s*1\.4/)
+    expect(base).toMatch(/min-height:\s*28px/)
+    expect(base).toMatch(/padding:\s*2px 10px/)
+    // Status / key / note / select trigger / task count / inflight chip all match.
+    expect(sizeOf(rule('.issue-tag--status'))).toBe(sizeOf(base))
+    expect(sizeOf(rule('.issue-tag-key'))).toBe(sizeOf(base))
+    expect(sizeOf(rule('.issue-tag-note'))).toBe(sizeOf(base))
+    expect(sizeOf(rule('.issue-task-count'))).toBe(sizeOf(base))
+    expect(sizeOf(rule('.issue-tag-list .issue-inflight-chip'))).toBe(sizeOf(base))
+    const trigger = css.match(/\.issue-tag--select :deep\(\.ui-select-trigger\)\s*\{([^}]*)\}/)
+    expect(trigger, '.issue-tag--select trigger rule').toBeTruthy()
+    expect(sizeOf(trigger![1]!)).toBe(sizeOf(base))
+    expect(rule('.issue-tag--select')).toMatch(/padding:\s*2px 10px/)
   })
 })

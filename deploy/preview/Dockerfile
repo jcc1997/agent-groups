@@ -5,7 +5,11 @@
 # Build context (created by preview.sh):
 #   agent-groups      linux/amd64 hub binary, web UI embedded
 #   entrypoint.sh     this directory
-FROM alpine:3.20
+#
+# Base image pinned to the alpine:3.20 multi-arch manifest-list digest
+# (verified against Docker Hub / the registry on 2026-12-28). Update the tag
+# and digest together when intentionally bumping the base image.
+FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
 
 RUN apk add --no-cache ca-certificates curl tzdata
 

@@ -28,6 +28,10 @@ func emitTurnFinished(sup *agentSupervisor, reason string) {
 	sup.handleRuntimeEvent("turn.finished", map[string]any{"reason": reason}, nil, "")
 }
 
+func emitTurnFinishedData(sup *agentSupervisor, data map[string]any) {
+	sup.handleRuntimeEvent("turn.finished", data, nil, "")
+}
+
 // waitTimeoutStatuses waits until at least n TURN_TIMEOUT status events were
 // collected and returns them in emission order.
 func waitTimeoutStatuses(t *testing.T, sink *eventSink, n int) []Event {
@@ -116,6 +120,71 @@ func TestSupervisorRetryableTimeoutStreakResetsOnNormalTurnEnd(t *testing.T) {
 	}
 }
 
+// RT-14: Codex ends a timed-out turn with turn.finished(reason=interrupted)
+// after answering the adapter's turn/interrupt. The structured timedOut
+// marker must preserve the streak even though the literal reason is not
+// "timeout", so the third consecutive timeout escalates.
+func TestSupervisorRetryableTimeoutEscalatesWithTimedOutInterruptedTurnEnd(t *testing.T) {
+	sup, sink := newTimeoutClassSupervisor(t)
+	for i := 0; i < retryableTimeoutEscalationThreshold; i++ {
+		emitRetryableTimeout(sup)
+		emitTurnFinishedData(sup, map[string]any{"reason": "interrupted", "timedOut": true})
+	}
+
+	got := waitTimeoutStatuses(t, sink, retryableTimeoutEscalationThreshold)
+	for i, ev := range got {
+		want := "stalled"
+		if i == retryableTimeoutEscalationThreshold-1 {
+			want = "error"
+		}
+		if ev.Status != want {
+			t.Fatalf("timeout %d with interrupted timedOut turn.finished = %q, want %q; all: %v", i+1, ev.Status, want, statusesOf(got))
+		}
+	}
+	last := got[len(got)-1]
+	if last.ErrorCode != "TURN_TIMEOUT_ESCALATED" || last.ErrorRecoverable || !strings.Contains(last.Error, "TURN_TIMEOUT_ESCALATED") {
+		t.Fatalf("escalated classification = code:%q retryable:%v recoverable:%v error:%q, want TURN_TIMEOUT_ESCALATED non-recoverable",
+			last.ErrorCode, last.ErrorRetryable, last.ErrorRecoverable, last.Error)
+	}
+}
+
+// A user cancel ends a Codex turn with reason=interrupted without a timeout
+// marker; it must break the timeout streak.
+func TestSupervisorRetryableTimeoutStreakResetsOnUserInterrupt(t *testing.T) {
+	for _, reason := range []string{"cancelled", "interrupted"} {
+		t.Run(reason, func(t *testing.T) {
+			sup, sink := newTimeoutClassSupervisor(t)
+			emitRetryableTimeout(sup)
+			emitTurnFinishedData(sup, map[string]any{"reason": reason})
+			emitRetryableTimeout(sup)
+
+			got := waitTimeoutStatuses(t, sink, 2)
+			for i, ev := range got {
+				if ev.Status != "stalled" {
+					t.Fatalf("timeout %d after %s = %q, want stalled (streak reset); all: %v", i+1, reason, ev.Status, statusesOf(got))
+				}
+			}
+		})
+	}
+}
+
+// A successful turn after one timed-out turn resets the streak so the next
+// timeout is again a recoverable stalled stall, not an immediate escalation.
+func TestSupervisorRetryableTimeoutStreakResetsAfterSuccessfulTurn(t *testing.T) {
+	sup, sink := newTimeoutClassSupervisor(t)
+	emitRetryableTimeout(sup)
+	emitTurnFinishedData(sup, map[string]any{"reason": "interrupted", "timedOut": true})
+	emitTurnFinished(sup, "completed")
+	emitRetryableTimeout(sup)
+
+	got := waitTimeoutStatuses(t, sink, 2)
+	for i, ev := range got {
+		if ev.Status != "stalled" {
+			t.Fatalf("timeout %d = %q, want stalled after success reset; all: %v", i+1, ev.Status, statusesOf(got))
+		}
+	}
+}
+
 func TestSupervisorNonRetryableErrorStillTerminal(t *testing.T) {
 	cases := []struct {
 		name          string
@@ -125,7 +194,7 @@ func TestSupervisorNonRetryableErrorStillTerminal(t *testing.T) {
 	}{
 		{"non-retryable TURN_TIMEOUT", map[string]any{"code": "TURN_TIMEOUT", "message": "hard timeout", "retryable": false}, "TURN_TIMEOUT", false},
 		{"retryable non-timeout error", map[string]any{"code": "PROVIDER_OVERLOADED", "message": "overloaded", "retryable": true}, "PROVIDER_OVERLOADED", true},
-		{"no classification", map[string]any{"code": "RUNTIME_EXIT", "message": "process exited"}, "RUNTIME_EXIT", false},
+		{"no classification", map[string]any{"code": "RUNTIME_UNAVAILABLE", "message": "binary missing"}, "RUNTIME_UNAVAILABLE", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -196,4 +265,59 @@ func statusesOf(events []Event) []string {
 		out[i] = ev.Status
 	}
 	return out
+}
+
+// TestCodexWillRetryErrorKeepsAgentRecoverable drives the real supervisor loop
+// through the fake codex CLI: an app-server `error` notification with
+// willRetry:true must stay non-terminal (no status=error event; diagnostic kept
+// as non-terminal progress) so the retried turn completes and the next turn can
+// still be delivered. Before RT-04 the adapter emitted error, the supervisor
+// marked status=error, and the Hub pinned the agent in terminal error.
+func TestCodexWillRetryErrorKeepsAgentRecoverable(t *testing.T) {
+	installFakeCLI(t, fakeCodexBin, "codex")
+	t.Setenv("FAKE_CODEX_ERROR_WILLRETRY", "1")
+	m := newTestManager(t, nil)
+	sink := newEventSink(m)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	const agentID = "ag-codex-willretry"
+	if err := m.Spawn(ctx, specFor("codex", agentID)); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == agentID })
+
+	if _, err := m.Send(ctx, agentID, "first turn retries", ModeFollowup); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	finished := sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventTurnFinished && ev.AgentID == agentID
+	})
+	if finished.Status != "completed" {
+		t.Fatalf("retried turn finished status = %q, want completed", finished.Status)
+	}
+	if sink.has(func(ev Event) bool {
+		return ev.AgentID == agentID && ev.Type == EventStatus && ev.Status == "error"
+	}) {
+		t.Fatalf("willRetry:true codex error surfaced as terminal status=error: %s", describeEvents(sink.all()))
+	}
+	if !sink.has(func(ev Event) bool {
+		return ev.AgentID == agentID && ev.Type == EventStatus && strings.Contains(ev.Error, "transient stream error")
+	}) {
+		t.Fatalf("willRetry:true codex error lost its diagnostic progress: %s", describeEvents(sink.all()))
+	}
+
+	// The agent must still accept and complete a subsequent delivery.
+	if _, err := m.Send(ctx, agentID, "second turn", ModeFollowup); err != nil {
+		t.Fatalf("Send after retried turn: %v", err)
+	}
+	eventually(t, 5*time.Second, func() bool {
+		n := 0
+		for _, ev := range sink.all() {
+			if ev.Type == EventTurnFinished && ev.AgentID == agentID {
+				n++
+			}
+		}
+		return n >= 2
+	})
 }

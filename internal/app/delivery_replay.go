@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"agent-groups/internal/domain/delivery"
+	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
@@ -44,52 +46,70 @@ const (
 )
 
 // ----- per-agent delivery serialization + site-cancel markers -----
+//
+// State and policy live in deliveryCoordinator (delivery_coordinator.go); the
+// App methods below are thin delegates kept for existing callers/tests.
 
 // agentDeliveryMutex returns the per-agent delivery mutex (created lazily).
 func (a *App) agentDeliveryMutex(agentID string) *sync.Mutex {
-	a.deliveryLocksMu.Lock()
-	defer a.deliveryLocksMu.Unlock()
-	if a.deliveryLocks == nil {
-		a.deliveryLocks = map[string]*sync.Mutex{}
-	}
-	mu := a.deliveryLocks[agentID]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		a.deliveryLocks[agentID] = mu
-	}
-	return mu
+	return a.deliveryCoordinator().lockFor(agentID)
 }
 
 func (a *App) lockAgentDelivery(agentID string) func() {
-	mu := a.agentDeliveryMutex(agentID)
-	mu.Lock()
-	return mu.Unlock
+	return a.deliveryCoordinator().lockAgent(agentID)
 }
 
 // tryLockAgentDelivery acquires the per-agent delivery lock without blocking.
 // It is used by best-effort background sweeps that must never wait behind a
 // live send.
 func (a *App) tryLockAgentDelivery(agentID string) (func(), bool) {
-	mu := a.agentDeliveryMutex(agentID)
-	if !mu.TryLock() {
-		return nil, false
-	}
-	return mu.Unlock, true
+	return a.deliveryCoordinator().tryLockAgent(agentID)
 }
 
-func (a *App) markDeliveryCancelled(id string) {
-	a.deliveryCancelMu.Lock()
-	if a.deliveryCancelled == nil {
-		a.deliveryCancelled = map[string]bool{}
-	}
-	a.deliveryCancelled[id] = true
-	a.deliveryCancelMu.Unlock()
+func (a *App) markDeliveryCancelled(id, failureClass, reason string) {
+	a.deliveryCoordinator().mark(id, failureClass, reason, time.Now())
+}
+
+// deliveryCancelMarkerFor returns the unexpired cancellation marker for id.
+func (a *App) deliveryCancelMarkerFor(id string) (deliveryCancelMarker, bool) {
+	return a.deliveryCoordinator().marker(id, time.Now())
 }
 
 func (a *App) isDeliveryCancelled(id string) bool {
-	a.deliveryCancelMu.Lock()
-	defer a.deliveryCancelMu.Unlock()
-	return a.deliveryCancelled[id]
+	return a.deliveryCoordinator().isCancelled(id, time.Now())
+}
+
+func (a *App) clearDeliveryCancelled(id string) {
+	a.deliveryCoordinator().clear(id)
+}
+
+// pruneDeliveryCancelled drops expired markers (now may be in the future in
+// tests to exercise TTL without sleeping).
+func (a *App) pruneDeliveryCancelled(now time.Time) {
+	a.deliveryCoordinator().prune(now)
+}
+
+// deliveryCancelledCount is a diagnostic/test probe for marker table size.
+func (a *App) deliveryCancelledCount() int {
+	return a.deliveryCoordinator().count()
+}
+
+// consumeDeliveryCancelled reports whether id has a cancellation marker; when
+// it does, it idempotently ensures the row is terminal failed using the
+// marker's class/reason and removes the marker once the write succeeds. Used
+// by send/replay paths so a cancelled row is never sent, applied, or revived,
+// and a late result is still recognised after the DB failure write.
+func (a *App) consumeDeliveryCancelled(ctx context.Context, id string) bool {
+	mark, ok := a.deliveryCancelMarkerFor(id)
+	if !ok {
+		return false
+	}
+	if _, err := a.store.FinalizeDeliveryFailureCAS(ctx, id, mark.failureClass, mark.reason); err != nil {
+		a.log.Warn("finalize cancelled delivery failed", "deliveryId", id, "error", err)
+		return true // keep the marker so a later pass can finish the write
+	}
+	a.clearDeliveryCancelled(id)
+	return true
 }
 
 // appContext returns the App lifecycle context (or Background when Start was
@@ -106,9 +126,6 @@ func (a *App) appContext() context.Context {
 // lastAppliedSeqFor returns the node-reported applied checkpoint for agentID
 // from the in-memory snapshot/ack projection (0 = unknown).
 func (a *App) lastAppliedSeqFor(agentID string) int64 {
-	if a.broker == nil {
-		return 0
-	}
 	if p, ok := a.broker.agentProjection(agentID); ok {
 		return p.LastAppliedSeq
 	}
@@ -163,34 +180,73 @@ func (a *App) loadDeliveryMessages(ctx context.Context, ids []string) (ordered [
 // least the max delivered message seq (never moves it backwards). Idempotent:
 // used both after a normal applied delivery and when settling ack-lost rows.
 func (a *App) advanceCursorForMessages(ctx context.Context, agentID string, msgs []shared.Message) {
+	if err := a.advanceCursorForMessagesWith(ctx, a.store, agentID, msgs); err != nil {
+		a.log.Warn("advance cursor failed", "agentId", agentID, "error", err)
+	}
+}
+
+// advanceCursorForMessagesWith is advanceCursorForMessages over any Queries
+// handle, so applied finalisation and cursor advance can share one transaction.
+func (a *App) advanceCursorForMessagesWith(ctx context.Context, q ports.Queries, agentID string, msgs []shared.Message) error {
 	maxByRoom := map[string]int64{}
 	for _, m := range msgs {
 		if m.Seq > maxByRoom[m.RoomID] {
 			maxByRoom[m.RoomID] = m.Seq
 		}
 	}
+	var firstErr error
 	for room, seq := range maxByRoom {
-		cur, err := a.store.CursorGet(ctx, agentID, rooms.RoomScope(room))
+		cur, err := q.CursorGet(ctx, agentID, rooms.RoomScope(room))
 		if err == nil && seq <= cur {
 			continue
 		}
-		if err := a.store.CursorSet(ctx, agentID, rooms.RoomScope(room), seq, nowString()); err != nil {
-			a.log.Warn("advance cursor failed", "agentId", agentID, "roomId", room, "error", err)
+		if err := q.CursorSet(ctx, agentID, rooms.RoomScope(room), seq, nowString()); err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("room %s: %w", room, err)
+			}
 		}
 	}
+	return firstErr
 }
 
 // completeDeliverySuccess finalises an applied delivery: status applied, cursor
 // advance, turn record/span + delivery note (for live and replayed unsent
 // rows; ack-lost settlement uses settleAppliedDelivery).
-func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, applied runtime.Mode, msgs []shared.Message) {
-	// Advance the cursor BEFORE persisting the terminal `applied` row: anyone
-	// who waits for the row (tests, replay, operators) must never observe
-	// "applied" with a stale cursor. Cursor writes are idempotent and an
-	// ahead-of-row cursor is repaired by replay, so this order is also the
-	// safer one if the process dies between the two writes.
-	a.advanceCursorForMessages(ctx, row.AgentID, msgs)
-	_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, string(applied), "")
+//
+// Terminal guard: the applied write is conditional on the row still being
+// non-terminal, and the cursor advance runs in the same transaction. If a
+// site change / node revoke cancelled the row while its send was in flight,
+// the row stays failed and no cursor, turn record or notice check is applied.
+func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, applied runtime.Mode, msgs []shared.Message) replayOutcome {
+	if a.consumeDeliveryCancelled(ctx, row.ID) {
+		return replayFailed
+	}
+	changed := false
+	err := a.store.WithTx(ctx, func(tx ports.Queries) error {
+		ok, ferr := tx.FinalizeDeliveryCAS(ctx, row.ID, shared.DeliveryApplied, string(applied), "")
+		if ferr != nil {
+			return ferr
+		}
+		if !ok {
+			return nil
+		}
+		changed = true
+		// Advance the cursor in the same transaction as the terminal `applied`
+		// write: anyone who waits for the row (tests, replay, operators) never
+		// observes "applied" with a stale cursor, and a cancelled row never
+		// advances it at all.
+		return a.advanceCursorForMessagesWith(ctx, tx, row.AgentID, msgs)
+	})
+	if err != nil {
+		a.log.Warn("complete delivery applied failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", err)
+		return replayDeferred
+	}
+	if !changed {
+		a.clearDeliveryCancelled(row.ID)
+		a.log.Info("delivery applied skipped: terminal state already set", "deliveryId", row.ID,
+			"agentId", row.AgentID, "seq", row.Seq)
+		return replayFailed
+	}
 	roomID := row.RoomID
 	if roomID == "" && len(msgs) > 0 {
 		roomID = msgs[0].RoomID
@@ -214,6 +270,7 @@ func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, 
 	}
 	a.turnRecordStart(row.ID, row.AgentID, roomID, msgRefs, traceID)
 	a.scheduleNoticeCheck(ctx, row.AgentID)
+	return replayApplied
 }
 
 // settleAppliedDelivery settles a row the node already applied (ack lost or a
@@ -222,20 +279,19 @@ func (a *App) completeDeliverySuccess(ctx context.Context, row shared.Delivery, 
 // delivered), cursor repaired from message_ids. No turn record is created
 // (it may already exist from the first attempt / the node side).
 func (a *App) settleAppliedDelivery(ctx context.Context, row shared.Delivery, msgs []shared.Message) {
+	if a.consumeDeliveryCancelled(ctx, row.ID) {
+		return
+	}
 	mode := strings.TrimSpace(row.AppliedMode)
 	if mode == "" {
 		if strings.EqualFold(strings.TrimSpace(row.RequestedMode), string(runtime.ModeSteer)) {
 			// A requested-steer row with no persisted applied mode was actually
 			// applied as followup (the runtime accepted it); never settle it as
-			// steer. Prefer the Node snapshot's real checkpoint applied mode,
-			// and default to followup for old nodes lacking the field.
-			if a.nodeExecution && a.broker != nil {
-				if p, ok := a.broker.agentProjection(row.AgentID); ok && p.LastAppliedSeq == row.Seq {
-					m := strings.TrimSpace(p.LastAppliedMode)
-					if m == string(runtime.ModeSteer) || m == string(runtime.ModeFollowup) {
-						mode = m
-					}
-				}
+			// steer. Prefer the node broker's real checkpoint applied mode for
+			// this seq, and default to followup for old nodes/runtimes lacking
+			// the field.
+			if m, ok := a.broker.appliedModeAtSeq(row.AgentID, row.Seq); ok {
+				mode = string(m)
 			}
 			if mode == "" {
 				mode = string(runtime.ModeFollowup)
@@ -255,7 +311,17 @@ func (a *App) settleAppliedDelivery(ctx context.Context, row shared.Delivery, ms
 			return
 		}
 	}
-	_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, mode, "")
+	changed, err := a.store.FinalizeDeliveryCAS(ctx, row.ID, shared.DeliveryApplied, mode, "")
+	if err != nil {
+		a.log.Warn("settle applied: finalize failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", err)
+		return
+	}
+	if !changed {
+		a.clearDeliveryCancelled(row.ID)
+		a.log.Info("delivery settle skipped: terminal state already set", "deliveryId", row.ID,
+			"agentId", row.AgentID, "seq", row.Seq)
+		return
+	}
 	a.advanceCursorForMessages(ctx, row.AgentID, msgs)
 	a.scheduleNoticeCheck(ctx, row.AgentID)
 	a.log.Info("delivery settled via lastAppliedSeq (no re-send)", "deliveryId", row.ID, "agentId", row.AgentID, "seq", row.Seq)
@@ -266,8 +332,20 @@ func (a *App) settleAppliedDelivery(ctx context.Context, row shared.Delivery, ms
 // An abandoned row is an explicit dead-letter: it additionally gets a
 // delivery.dead_lettered audit entry so it can be found and requeued manually.
 func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, class deliveryFailureClass, reason string, notify bool) {
-	if err := a.store.FinalizeDeliveryFailure(ctx, row.ID, class.String(), reason); err != nil {
+	// A cancellation marker means a site change / node revoke already failed
+	// this row terminally: never overwrite that state or emit contradictory
+	// delivery.failed noise.
+	if a.consumeDeliveryCancelled(ctx, row.ID) {
+		return
+	}
+	changed, err := a.store.FinalizeDeliveryFailureCAS(ctx, row.ID, class.String(), reason)
+	if err != nil {
 		a.log.Warn("finalize delivery failure failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", err)
+	}
+	if !changed && err == nil {
+		a.log.Info("delivery failure skipped: terminal state already set", "deliveryId", row.ID,
+			"agentId", row.AgentID, "seq", row.Seq)
+		return
 	}
 	if class.isAbandoned() {
 		a.log.Warn("delivery dead-lettered", "deliveryId", row.ID, "agentId", row.AgentID,
@@ -303,7 +381,7 @@ func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, class de
 			"failureClass": class.String(),
 			"error":        reason,
 			"autoRetry":    false,
-			"hint":         "manual requeue via delivery_requeue (CoS/Boss) after the target is runnable",
+			"hint":         "manual requeue via delivery_requeue (CoS) after the target is runnable",
 		}
 		if err := a.auditWith(ctx, a.store, "system", "delivery.dead_lettered", row.AgentID, row.RoomID, sourceMessage, detail); err != nil {
 			a.log.Warn("dead-letter audit write failed", "deliveryId", row.ID, "error", err)
@@ -374,13 +452,23 @@ func (a *App) pendingDeliveryMessageIDs(ctx context.Context, agentID string) map
 // cancelStaleSiteDeliveries fails pending/dispatched rows for agentID whose
 // room is no longer the agent's current site (site change). Rows are marked
 // failed "site changed" (no cursor advance, no delivery.failed event) and the
-// in-memory cancel marker prevents an in-flight preparation from sending them.
+// in-memory cancel marker prevents an in-flight preparation/send from
+// completing them as applied.
 func (a *App) cancelStaleSiteDeliveries(ctx context.Context, agentID, currentRoomID string) {
+	// Serialize with replay/send preparation when the lock is free. A send in
+	// flight holds this lock across wire I/O, so fall through instead of
+	// blocking the site change: the cancel marker plus conditional terminal
+	// write (FinalizeDeliveryFailureCAS / FinalizeDeliveryCAS) still decide the
+	// terminal state without waiting for the node ack.
+	if unlock, ok := a.tryLockAgentDelivery(agentID); ok {
+		defer unlock()
+	}
 	rows, err := a.store.ListDeliveriesForReplay(ctx, agentID, nil)
 	if err != nil {
 		a.log.Warn("cancel stale deliveries: list failed", "agentId", agentID, "error", err)
 		return
 	}
+	const reason = "site changed: delivery room is no longer the agent's current site"
 	for _, row := range rows {
 		if row.RoomID == "" || row.RoomID == "system" || row.RoomID == currentRoomID {
 			continue
@@ -391,11 +479,34 @@ func (a *App) cancelStaleSiteDeliveries(ctx context.Context, agentID, currentRoo
 		if a.deliveryRowOfficeLeader(ctx, agentID, row) {
 			continue
 		}
-		a.markDeliveryCancelled(row.ID)
-		_ = a.store.FinalizeDeliveryFailure(ctx, row.ID, deliveryFailureDeferred.String(), "site changed: delivery room is no longer the agent's current site")
-		a.log.Info("delivery cancelled: site changed", "deliveryId", row.ID, "agentId", agentID,
-			"seq", row.Seq, "roomId", row.RoomID, "currentSite", currentRoomID)
+		if a.cancelDeliveryRow(ctx, row, reason) {
+			a.log.Info("delivery cancelled: site changed", "deliveryId", row.ID, "agentId", agentID,
+				"seq", row.Seq, "roomId", row.RoomID, "currentSite", currentRoomID)
+		}
 	}
+}
+
+// cancelDeliveryRow marks row cancelled and conditionally fails it. It never
+// overwrites a terminal row: if an applied/failed row already won, the marker
+// is dropped for non-failed terminal rows and false is returned.
+func (a *App) cancelDeliveryRow(ctx context.Context, row shared.Delivery, reason string) bool {
+	class := deliveryFailureDeferred.String()
+	a.markDeliveryCancelled(row.ID, class, reason)
+	changed, err := a.store.FinalizeDeliveryFailureCAS(ctx, row.ID, class, reason)
+	if err != nil {
+		a.log.Warn("cancel delivery: finalize failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", err)
+		return false
+	}
+	if !changed {
+		cur, found, gerr := a.store.GetDelivery(ctx, row.ID)
+		if gerr == nil && found && cur.Status != shared.DeliveryFailed {
+			a.clearDeliveryCancelled(row.ID)
+			a.log.Info("delivery cancel skipped: terminal state already set", "deliveryId", row.ID,
+				"agentId", row.AgentID, "status", cur.Status)
+		}
+		return false
+	}
+	return true
 }
 
 // deliveryRowHasSendAttempt reports whether a replay row carries evidence that
@@ -479,7 +590,15 @@ func (a *App) replaySystemRowLocked(ctx context.Context, row shared.Delivery) re
 		if mode == "" {
 			mode = row.RequestedMode
 		}
-		_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, mode, "")
+		changed, ferr := a.store.FinalizeDeliveryCAS(ctx, row.ID, shared.DeliveryApplied, mode, "")
+		if ferr != nil {
+			a.log.Warn("replay notice: finalize applied failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", ferr)
+			return replayDeferred
+		}
+		if !changed {
+			a.clearDeliveryCancelled(row.ID)
+			return replayFailed
+		}
 		a.scheduleNoticeCheck(ctx, row.AgentID)
 		return replayApplied
 	}
@@ -513,7 +632,15 @@ func (a *App) replaySystemRowLocked(ctx context.Context, row shared.Delivery) re
 		a.notePendingDelivery(row.AgentID)
 		return replayDeferred
 	}
-	_ = a.store.FinalizeDelivery(ctx, row.ID, shared.DeliveryApplied, string(applied), "")
+	changed, ferr := a.store.FinalizeDeliveryCAS(ctx, row.ID, shared.DeliveryApplied, string(applied), "")
+	if ferr != nil {
+		a.log.Warn("replay notice: finalize applied failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", ferr)
+		return replayDeferred
+	}
+	if !changed {
+		a.clearDeliveryCancelled(row.ID)
+		return replayFailed
+	}
 	a.scheduleNoticeCheck(ctx, row.AgentID)
 	return replayApplied
 }
@@ -521,7 +648,7 @@ func (a *App) replaySystemRowLocked(ctx context.Context, row shared.Delivery) re
 // processReplayRowLocked handles one pending/dispatched delivery row in seq
 // order. Must be called with the per-agent delivery lock held.
 func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, lastApplied int64) replayOutcome {
-	if a.isDeliveryCancelled(row.ID) {
+	if a.consumeDeliveryCancelled(ctx, row.ID) {
 		return replayFailed
 	}
 	ids := parseDeliveryMessageIDs(row.MessageIDs)
@@ -578,29 +705,42 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		// (leader exception / niuma team room), while messages never meant for
 		// this agent are dropped from the row and never replayed to it.
 		siteRoomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, row.AgentID)
-		allowed := serr == nil
-		if allowed {
-			kept := make([]shared.Message, 0, len(msgs))
-			for _, m := range msgs {
-				deliverable, derr := a.messageDeliverableTo(ctx, a.store, row.AgentID, m, siteRoomID, ok)
-				if derr != nil {
-					allowed = false
-					break
-				}
-				if deliverable {
-					kept = append(kept, m)
-					continue
-				}
-				_, office, routable, rerr := a.officeRoomRoutability(ctx, a.store, m)
-				if rerr == nil && office && routable {
-					continue // office message addressed to someone else: never replay to this agent
-				}
-				allowed = false
+		if serr != nil {
+			// Transient store/context error: keep the row pending (never
+			// finalise it as a site change); auto-drain/hello replay retries.
+			a.log.Warn("delivery replay deferred: resolve site failed", "deliveryId", row.ID,
+				"agentId", row.AgentID, "error", serr)
+			return replayDeferred
+		}
+		kept := make([]shared.Message, 0, len(msgs))
+		allowed := true
+		transient := false
+		viewer := Viewer{Agent: shared.Agent{ID: row.AgentID}, SiteRoomID: siteRoomID, SiteOK: ok}
+		for _, m := range msgs {
+			decision, derr := a.inbox.Delivery(ctx, a.store, viewer, m)
+			if derr != nil {
+				a.log.Warn("delivery replay deferred: routing check failed", "deliveryId", row.ID,
+					"agentId", row.AgentID, "messageId", m.ID, "error", derr)
+				transient = true
 				break
 			}
-			if allowed {
-				msgs = kept
+			switch decision {
+			case DeliveryAllowed:
+				kept = append(kept, m)
+			case DeliveryOfficeUnaddressed:
+				// office message addressed to someone else: never replay to this agent
+			default:
+				allowed = false
 			}
+			if !allowed {
+				break
+			}
+		}
+		if transient {
+			return replayDeferred
+		}
+		if allowed {
+			msgs = kept
 		}
 		if !allowed {
 			a.failDeliveryRow(ctx, row, deliveryFailureDeferred, "site changed: delivery room is no longer the agent's site", false)
@@ -616,15 +756,17 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		return replayApplied
 	}
 
-	if agent.Role != shared.RoleCoS {
-		// Leader/Niuma envelopes must carry zero Boss trace: the message is
-		// simply CoS-authored to them. The CoS keeps the marker so the
-		// renderer appends "Boss 说的" and the Boss page context annotation.
-		for i := range msgs {
-			msgs[i].BossAuthored = false
-			msgs[i].ViewID = ""
-			msgs[i].ViewURL = ""
-		}
+	// Classify interrupt from stored message fields before the read projection
+	// rewrites author metadata for the recipient audience.
+	interrupt := a.deliveryRowIsInterrupt(ctx, agent, row, msgs)
+
+	// Project the envelope for its agent audience: every agent envelope strips
+	// the Boss page context (viewId/viewUrl); Leader/Niuma envelopes also carry
+	// zero Boss trace (the message reads as CoS-authored), while CoS keeps the
+	// marker so the renderer appends "Boss 说的".
+	projection := a.viewerProjection(audienceForAgent(agent), nil)
+	for i := range msgs {
+		msgs[i] = projection.ProjectMessage(ctx, msgs[i])
 	}
 	envelope := delivery.RenderEnvelopeWithRoots(msgs, nil, a.threadRootsForMessages(ctx, msgs))
 	// 8-T3: append the latest effective instructions/skills when this agent's
@@ -638,7 +780,6 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	a.setInflight(row.AgentID, inflightRooms...)
 	defer a.clearInflight(row.AgentID)
 
-	interrupt := a.deliveryRowIsInterrupt(ctx, agent, row, msgs)
 	requestedSteer := strings.EqualFold(strings.TrimSpace(row.RequestedMode), string(runtime.ModeSteer))
 	applied, lastErr := a.sendWithRetryInterrupt(ctx, row.AgentID, text, row.ID, row.Seq, interrupt, requestedSteer)
 	if lastErr != nil {
@@ -656,8 +797,7 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	// send, before cursor/finalize DB writes that may fail and leave the row
 	// replayable (a retry must not repeat the refresh block).
 	a.recordDeliveredInstructionVersion(row.AgentID, instructionDigest)
-	a.completeDeliverySuccess(ctx, row, applied, msgs)
-	return replayApplied
+	return a.completeDeliverySuccess(ctx, row, applied, msgs)
 }
 
 // replayPendingForAgentLocked drains all pending/dispatched rows of agentID in

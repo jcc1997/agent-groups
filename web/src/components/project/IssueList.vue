@@ -55,7 +55,6 @@ function updatedLabel(issue: Issue): string {
       :data-status="canonicalIssueStatus(issue.status)"
       :data-pending="hasPendingRequest(issue) ? 'true' : undefined"
       :data-archived="isArchivedIssue(issue) ? 'true' : undefined"
-      :aria-label="`打开 issue #${issue.number ?? 0} ${issue.title}`"
       @click="emit('open', issue)"
     >
       <span class="issue-row-number" data-testid="issue-row-number">#{{ issue.number ?? 0 }}</span>
@@ -110,36 +109,49 @@ function updatedLabel(issue: Issue): string {
 </template>
 
 <style scoped>
+/* Feedback 147: the list is its own scroll container with a bounded height,
+   separated from the filter bar; the header stays visible while rows scroll. */
 .issue-list {
   min-width: 0;
-  border-top: 1px solid var(--hair);
+  max-height: min(46vh, 460px);
+  overflow-y: auto;
+  overflow-x: auto;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  background: var(--sheet);
 }
 .issue-list-head,
 .issue-row {
   display: grid;
   grid-template-columns:
-    minmax(42px, 0.35fr)
-    minmax(160px, 2.6fr)
-    minmax(132px, 1.3fr)
-    minmax(116px, 1.1fr)
-    minmax(44px, 0.45fr)
-    minmax(42px, 0.4fr)
-    minmax(112px, 1fr);
+    40px
+    minmax(0, 1fr)
+    128px
+    112px
+    48px
+    44px
+    132px;
   align-items: center;
   column-gap: var(--space-3);
   min-width: 760px;
 }
-.issue-list {
-  overflow-x: auto;
-}
 .issue-list-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   padding: var(--space-2) var(--space-2-5);
   border-bottom: 1px solid var(--hair);
+  background: var(--sheet);
   font-family: var(--mono);
   font-size: 8.5px;
   letter-spacing: .04em;
   color: var(--muted);
   white-space: nowrap;
+}
+.issue-list-head span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .issue-row {
   width: 100%;
@@ -151,6 +163,9 @@ function updatedLabel(issue: Issue): string {
   font: inherit;
   color: var(--ink);
   cursor: pointer;
+}
+.issue-row:last-child {
+  border-bottom: 0;
 }
 .issue-row:hover {
   background: var(--sheet-2);

@@ -8,8 +8,8 @@ import (
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/domain/whiteboard"
 	"agent-groups/internal/infra/files"
-	"agent-groups/internal/platform/token"
 )
 
 // maxReferenceLabelRunes bounds the optional display label of a reference
@@ -25,6 +25,7 @@ type referenceTarget struct {
 	ProjectID string `json:"projectId"`
 	AgentID   string `json:"agentId"`
 	Path      string `json:"path"`
+	NodeID    string `json:"nodeId"`
 	ID        string `json:"id"`
 	Label     string `json:"label"`
 }
@@ -42,54 +43,22 @@ func truncateReferenceLabel(s string) string {
 // references of one new message and returns the canonical data plus the image
 // ids to bind to the message. Both are reference-only: no referenced content is
 // copied into the message row.
-func (a *App) normalizeMessageData(ctx context.Context, q ports.Queries, actor actorInfo, agent *shared.Agent, data json.RawMessage) (json.RawMessage, []string, error) {
+func (a *App) normalizeMessageData(ctx context.Context, q ports.Queries, actor actorInfo, agent *shared.Agent, roomID string, data json.RawMessage) (json.RawMessage, []string, error) {
 	data = stripReservedBossMarkerData(data)
-	normalized, imageIDs, err := a.normalizeMessageImages(ctx, q, data)
+	normalized, imageIDs, err := a.normalizeMessageImages(ctx, q, actor, roomID, data)
 	if err != nil {
 		return nil, nil, err
 	}
-	normalized, refIDs, err := a.normalizeMessageReferences(ctx, q, actor, agent, normalized)
+	normalized, refIDs, err := a.normalizeMessageReferences(ctx, q, actor, agent, roomID, normalized)
 	if err != nil {
 		return nil, nil, err
 	}
 	return normalized, append(imageIDs, refIDs...), nil
 }
 
-// stripReservedBossMarkerData removes reserved Boss-delegation marker keys from
-// client-supplied data. The durable marker lives in the top-level
-// messages.boss_authored column; no client (including Leader/Niuma) can forge
-// it through data, and Boss-as-CoS rows never carry a duplicate marker key.
-func stripReservedBossMarkerData(data json.RawMessage) json.RawMessage {
-	if len(data) == 0 {
-		return data
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return data
-	}
-	changed := false
-	for _, key := range []string{"bossAuthored", "boss_authored", "delegatedByBoss", "spokenByBoss"} {
-		if _, ok := fields[key]; ok {
-			delete(fields, key)
-			changed = true
-		}
-	}
-	if !changed {
-		return data
-	}
-	if len(fields) == 0 {
-		return json.RawMessage("{}")
-	}
-	out, err := json.Marshal(fields)
-	if err != nil {
-		return data
-	}
-	return out
-}
-
 // normalizeMessageReferences rewrites data.ref (when present) with the
 // authoritative server-owned shape. Unknown/forged fields are dropped.
-func (a *App) normalizeMessageReferences(ctx context.Context, q ports.Queries, actor actorInfo, agent *shared.Agent, data json.RawMessage) (json.RawMessage, []string, error) {
+func (a *App) normalizeMessageReferences(ctx context.Context, q ports.Queries, actor actorInfo, agent *shared.Agent, roomID string, data json.RawMessage) (json.RawMessage, []string, error) {
 	if len(data) == 0 {
 		return data, nil, nil
 	}
@@ -101,7 +70,7 @@ func (a *App) normalizeMessageReferences(ctx context.Context, q ports.Queries, a
 	if !ok {
 		return data, nil, nil
 	}
-	ref, fileID, rerr := a.resolveReference(ctx, q, actor, agent, rawRef)
+	ref, fileID, rerr := a.resolveReference(ctx, q, actor, agent, roomID, rawRef)
 	if rerr != nil {
 		return nil, nil, rerr
 	}
@@ -124,7 +93,7 @@ func (a *App) normalizeMessageReferences(ctx context.Context, q ports.Queries, a
 // resolveReference validates one data.ref: shape, target existence and the
 // caller's read permission (existing board/knowledge/image rules). It returns
 // the canonical reference and, for type=file, the attachment id to bind.
-func (a *App) resolveReference(ctx context.Context, q ports.Queries, actor actorInfo, agent *shared.Agent, raw json.RawMessage) (shared.Reference, string, *shared.Error) {
+func (a *App) resolveReference(ctx context.Context, q ports.Queries, actor actorInfo, agent *shared.Agent, roomID string, raw json.RawMessage) (shared.Reference, string, *shared.Error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return shared.Reference{}, "", shared.BadArg("data.ref must be an object")
 	}
@@ -138,7 +107,7 @@ func (a *App) resolveReference(ctx context.Context, q ports.Queries, actor actor
 		ref, rerr := a.resolveKnowledgeReference(ctx, q, agent, in, ref)
 		return ref, "", rerr
 	case shared.RefTypeFile:
-		ref, rerr := a.resolveFileReference(ctx, q, actor, in, ref)
+		ref, rerr := a.resolveFileReference(ctx, q, actor, roomID, in, ref)
 		return ref, ref.ID, rerr
 	default:
 		return shared.Reference{}, "", shared.BadArg("data.ref.type must be knowledge|file")
@@ -195,15 +164,29 @@ func (a *App) resolveKnowledgeReference(ctx context.Context, q ports.Queries, ag
 			return shared.Reference{}, kerr
 		}
 	}
-	if _, err := a.docsStore().Read(ctx, root, path); err != nil {
+	raw, err := a.docsStore().Read(ctx, root, path)
+	if err != nil {
 		return shared.Reference{}, knowledgePathError(err, path)
+	}
+	// A whiteboard node anchor is optional; when given on a .board.jsonl path it
+	// must name an existing node so quote cards keep their exact position. Other
+	// knowledge documents keep the pre-existing behaviour (anchor ignored).
+	nodeID := strings.TrimSpace(in.NodeID)
+	if nodeID != "" && isProjectBoardPath(path) {
+		if !whiteboard.ValidNodeID(nodeID) {
+			return shared.Reference{}, shared.BadArg("data.ref.nodeId is invalid")
+		}
+		if _, ok := whiteboard.ParseBoard(raw).NodeByID(nodeID); !ok {
+			return shared.Reference{}, shared.NotFound("whiteboard node not found: " + nodeID)
+		}
+		ref.NodeID = nodeID
 	}
 	ref.Root = root.Kind
 	ref.Path = path
 	return ref, nil
 }
 
-func (a *App) resolveFileReference(ctx context.Context, q ports.Queries, actor actorInfo, in referenceTarget, ref shared.Reference) (shared.Reference, *shared.Error) {
+func (a *App) resolveFileReference(ctx context.Context, q ports.Queries, actor actorInfo, roomID string, in referenceTarget, ref shared.Reference) (shared.Reference, *shared.Error) {
 	id := strings.TrimSpace(in.ID)
 	if id == "" {
 		return shared.Reference{}, shared.BadArg("data.ref.id is required for type=file")
@@ -215,11 +198,11 @@ func (a *App) resolveFileReference(ctx context.Context, q ports.Queries, actor a
 	if !found {
 		return shared.Reference{}, shared.NotFound("file not found: " + id)
 	}
-	principalKind, principalID := token.KindAgent, actor.ID
-	if actor.Role == shared.RoleBoss {
-		principalKind = token.KindBoss
-	}
+	principalKind, principalID := actorImagePrincipal(actor)
 	if perr := imageAccessAllowed(ctx, q, img, principalKind, principalID); perr != nil {
+		return shared.Reference{}, perr
+	}
+	if perr := imageRoomReferenceAllowed(img, roomID); perr != nil {
 		return shared.Reference{}, perr
 	}
 	ref.ID = img.ID

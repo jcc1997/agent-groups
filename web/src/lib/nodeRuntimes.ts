@@ -37,6 +37,30 @@ export function nodeRuntimeOptions(
   })
 }
 
+/**
+ * Pick the runtime option that runs the current CoS/agent. Candidate names
+ * (effective config, saved config, agent runtime) are matched
+ * case-insensitively against each option's id or display name; legacy
+ * `claude-code`/`claudecode` spellings map to `claude`. A node reporting
+ * exactly one runtime falls back to it.
+ */
+export function matchNodeRuntime(
+  options: readonly NodeRuntimeOption[],
+  requested: readonly (string | undefined)[],
+): NodeRuntimeOption | undefined {
+  if (!options.length) return undefined
+  const candidates = requested
+    .map((value) => (typeof value === 'string' ? value.trim().toLowerCase() : ''))
+    .filter(Boolean)
+    .map((value) => (value === 'claude-code' || value === 'claudecode' ? 'claude' : value))
+  const match = options.find(
+    (option) =>
+      candidates.includes(option.id.toLowerCase()) ||
+      candidates.includes((option.name || '').toLowerCase()),
+  )
+  return match ?? (options.length === 1 ? options[0] : undefined)
+}
+
 export function modelOptionsForRuntime(runtime: Pick<RuntimeInfo, 'models'> | undefined): ModelOption[] {
   return (runtime?.models ?? []).map((id) => ({ id, label: modelLabel(id) }))
 }

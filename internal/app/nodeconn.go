@@ -130,6 +130,10 @@ func (a *App) HandleNodeHello(nodeID string, hello nodewire.Hello) {
 	// stalled, etc.) BEFORE replay starts so replay sees converged statuses.
 	ctx, cancel := context.WithTimeout(a.appContext(), 10*time.Second)
 	a.reconcileHelloAgents(ctx, nodeID, agents)
+	// Resume persisted "restart when idle" intents for this node's idle agents
+	// now that the node is reachable again (startup resume skipped them while
+	// the node was offline).
+	a.triggerPendingRestartsForNode(ctx, nodeID)
 	cancel()
 	// M6.5: hello.Agents[].lastAppliedSeq drives asynchronous delivery replay
 	// (ack-loss settlement + re-send of seq > lastAppliedSeq). It runs in its own

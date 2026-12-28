@@ -340,6 +340,23 @@ export const useProjectsStore = defineStore('projects', () => {
     }
   }
 
+  /**
+   * Refresh a project's issue counts for list rows without replacing the
+   * list's already-current project metadata (SSE project.updated may be newer
+   * than this detail payload).
+   */
+  async function refreshProjectCounts(projectId: string): Promise<void> {
+    try {
+      const detail = await getProject(projectId)
+      const existing = details.value[projectId]
+      details.value[projectId] = existing
+        ? { ...detail, project: existing.project }
+        : detail
+    } catch {
+      // Counts are best-effort on the project list.
+    }
+  }
+
   async function loadIssue(issueId: string, force = false): Promise<IssueDetail | undefined> {
     if (issueDetails.value[issueId] && !force) return issueDetails.value[issueId]
     issueLoading.value[issueId] = true
@@ -457,6 +474,7 @@ export const useProjectsStore = defineStore('projects', () => {
     applyPlaybookUpdated,
     prefetchDetails,
     loadProject,
+    refreshProjectCounts,
     loadIssue,
     loadPlaybook,
     savePlaybook,

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
@@ -24,6 +25,9 @@ type stubBackend struct {
 	closed   bool
 	// stopCalls counts Stop invocations that reached the default handler.
 	stopCalls int
+	// cancelCalls counts unconditional Cancel invocations that reached the
+	// default handler (token-bound cancels go through cancelTurnHook).
+	cancelCalls int
 
 	events     chan runtime.Event
 	eventsOnce sync.Once
@@ -127,10 +131,22 @@ func (s *stubBackend) sentTexts() []string {
 }
 
 func (s *stubBackend) Cancel(ctx context.Context, agentID string) error {
-	if s.cancelHook != nil {
-		return s.cancelHook(ctx, agentID)
+	s.mu.Lock()
+	hook := s.cancelHook
+	s.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, agentID)
 	}
+	s.mu.Lock()
+	s.cancelCalls++
+	s.mu.Unlock()
 	return nil
+}
+
+func (s *stubBackend) unconditionalCancelCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cancelCalls
 }
 
 func (s *stubBackend) CancelTurn(ctx context.Context, agentID, expectedTurnID string) (bool, error) {
@@ -323,13 +339,23 @@ func TestExecutorDifferentAgentsRunConcurrently(t *testing.T) {
 
 	slowAck := make(chan nodewire.Ack, 1)
 	fastAck := make(chan nodewire.Ack, 1)
-	exec.Dispatch(startFrame("cmd_slow", "slow-agent", nodewire.AgentSpec{AgentID: "slow-agent", Runtime: "fake"}), replyTo(slowAck))
+	exec.Dispatch(startFrame("cmd_slow", "slow-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "slow-agent",
+			Runtime: "fake",
+		},
+	}), replyTo(slowAck))
 	select {
 	case <-blocked:
 	case <-time.After(5 * time.Second):
 		t.Fatal("slow spawn never started")
 	}
-	exec.Dispatch(startFrame("cmd_fast", "fast-agent", nodewire.AgentSpec{AgentID: "fast-agent", Runtime: "fake"}), replyTo(fastAck))
+	exec.Dispatch(startFrame("cmd_fast", "fast-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "fast-agent",
+			Runtime: "fake",
+		},
+	}), replyTo(fastAck))
 	fast := waitAckCh(t, fastAck, "fast agent ack")
 	if fast.ErrorCode != "" || fast.SessionID != "sess-fast-agent" {
 		t.Fatalf("fast agent ack = %+v", fast)

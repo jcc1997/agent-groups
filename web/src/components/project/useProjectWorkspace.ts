@@ -1,8 +1,6 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { errorMessage } from '../../api/client'
-import { getKnowledgeFile, getKnowledgeTree } from '../../api/knowledge'
-import { getBoard as getBoardApi } from '../../api/boards'
 import { cancelIssue, reopenIssue, type CreateProjectInput } from '../../api/projects'
 import type {
   Agent,
@@ -11,10 +9,6 @@ import type {
   IssueOwnerOverrideInput,
   IssueOwnerOverrideResult,
   IssuePatch,
-  BoardReadResult,
-  KnowledgeFile,
-  KnowledgeFileContent,
-  KnowledgeFileWriteResult,
   Project,
   ProjectPatch,
   Task,
@@ -33,7 +27,7 @@ import {
   type IssueListFilters,
   type IssueQuery,
 } from '../../lib/issueList'
-import { isNotFoundError, issueCanCancel, issueCanReopen } from '../../lib/projectView'
+import { issueCanCancel, issueCanReopen } from '../../lib/projectView'
 import { projectCreateInput, projectEditPatch, type ProjectFormValue } from '../../lib/projectForm'
 import {
   readLastProjectId,
@@ -41,13 +35,21 @@ import {
   selectInitialProjectId,
 } from '../../lib/projectShell'
 import { routePath } from '../../router'
-import { isBoardDocPath } from '../../lib/projectDocs'
+import { useProjectDocument } from '../../composables/useProjectDocument'
+import {
+  isProjectDetailRoute,
+  isProjectIssueRoute,
+  isProjectKnowledgeRoute,
+  isProjectOverviewRoute,
+  isProjectPlaybookRoute,
+  isProjectsRootRoute,
+} from '../../lib/routeTable'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
 import { useNodesStore } from '../../stores/nodes'
 import { useProjectsStore, type IssueActivityEvent } from '../../stores/projects'
 import { useUiStore } from '../../stores/ui'
-import type { PageProps } from '../../types'
+import type { PageProps, Route } from '../../types'
 
 interface WorkspaceOptions {
   /** Desktop `/projects` shows the first project's overview beside the project rail. */
@@ -57,9 +59,9 @@ interface WorkspaceOptions {
 /**
  * Real-data workspace for the desktop project pages (F).
  *
- * Owns the fetch/error/loading state for projects, issues, knowledge
- * files and the issue lifecycle actions; both shells only arrange the
- * prototype layouts around it. No mock data is read here.
+ * Owns the routing/project shell and issue/playbook workspace state; the
+ * knowledge document lifecycle lives in `useProjectDocument` (C5). Both
+ * shells only arrange the prototype layouts around it. No mock data is read.
  */
 export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions = {}) {
   const routerRoute = useRoute()
@@ -87,21 +89,28 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
 
   const routeName = computed(() => props.route.name)
 
+  /** Project surfaces that load the knowledge tree (overview/docs, or `/projects` overview). */
+  function showsKnowledgeSurface(route: Route): boolean {
+    return (
+      isProjectOverviewRoute(route) ||
+      isProjectKnowledgeRoute(route) ||
+      (rootOverview && isProjectsRootRoute(route))
+    )
+  }
+
+  /** Project surfaces that can seed the issue-track options from the playbook. */
+  function showsPlaybookSurface(route: Route): boolean {
+    return isProjectOverviewRoute(route) || (rootOverview && isProjectsRootRoute(route))
+  }
+
   const projectId = computed(() => {
     const route = props.route
-    if (
-      route.name === 'project' ||
-      route.name === 'project-playbook' ||
-      route.name === 'project-settings' ||
-      route.name === 'project-knowledge' ||
-      route.name === 'project-issue'
-    ) {
-      return route.projectId
-    }
-    return ''
+    return isProjectDetailRoute(route) ? route.projectId : ''
   })
-  const issueId = computed(() => (props.route.name === 'project-issue' ? props.route.issueId : ''))
-  const knowledgeFileId = computed(() => (props.route.name === 'project-knowledge' ? props.route.fileId : ''))
+  const issueId = computed(() => (isProjectIssueRoute(props.route) ? props.route.issueId : ''))
+  const knowledgeFileId = computed(() =>
+    isProjectKnowledgeRoute(props.route) ? props.route.fileId : '',
+  )
 
   const projects = computed<Project[]>(() => projectsStore.projects)
   const projectsLoading = computed(() => projectsStore.loading)
@@ -118,7 +127,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   )
   const activeProjectId = computed(() => {
     if (projectId.value) return projectId.value
-    if (rootOverview && props.route.name === 'projects') return initialProjectId.value
+    if (rootOverview && isProjectsRootRoute(props.route)) return initialProjectId.value
     return ''
   })
 
@@ -203,6 +212,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   )
   const issueActionBusy = ref(false)
   const issueActionError = ref('')
+  const issueActionRetry = ref<(() => Promise<void>) | null>(null)
   const pendingTaskId = ref('')
 
   const agents = computed<Agent[]>(() => agentsStore.agents)
@@ -215,20 +225,17 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
 
   /* ----------------------------- knowledge ------------------------------- */
 
-  const knowledgeFiles = ref<KnowledgeFile[]>([])
-  const knowledgeLoading = ref(false)
-  const knowledgeError = ref('')
-  const fileContent = ref<KnowledgeFileContent | null>(null)
-  const fileLoading = ref(false)
-  const fileError = ref('')
-  const fileNotFound = ref(false)
-  const board = ref<BoardReadResult | null>(null)
-  const boardLoading = ref(false)
-  const boardError = ref('')
-  const boardNotFound = ref(false)
-  let knowledgeSeq = 0
-  let fileSeq = 0
-  let boardSeq = 0
+  // Document session (C5): tree/file/board loading, saves, SSE refresh, draft
+  // protection and board self-echo live in one deep module; workspace only
+  // feeds the URL-derived project/path/surface inputs.
+  const document = useProjectDocument({
+    projectId,
+    treeProjectId: activeProjectId,
+    path: knowledgeFileId,
+    routeKey: routeName,
+    isKnowledgeRoute: computed(() => isProjectKnowledgeRoute(props.route)),
+    showsKnowledgeSurface: computed(() => showsKnowledgeSurface(props.route)),
+  })
 
   /* ------------------------------- actions -------------------------------- */
 
@@ -250,6 +257,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     if (!fromProjectId || !id) return
     pendingTaskId.value = focusTaskId
     issueActionError.value = ''
+    issueActionRetry.value = null
     props.onNavigate(
       routePath({ name: 'project-issue', projectId: fromProjectId, issueId: id }),
     )
@@ -316,6 +324,43 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     ui.toast('issue 已更新')
   }
 
+  /**
+   * Runs one issue lifecycle action and keeps a retry closure on failure so the
+   * action error banner can re-run the original operation with the same inputs
+   * (no confirmation again). `issueActionBusy` guards the action and each retry,
+   * so duplicate clicks and overlapping actions never submit twice.
+   */
+  async function runIssueAction(
+    action: () => Promise<void>,
+    failureLabel: string,
+    isRetry = false,
+  ): Promise<void> {
+    if (issueActionBusy.value) return
+    issueActionBusy.value = true
+    if (!isRetry) {
+      issueActionError.value = ''
+      issueActionRetry.value = null
+    }
+    try {
+      await action()
+      issueActionError.value = ''
+      issueActionRetry.value = null
+    } catch (cause) {
+      issueActionError.value = errorMessage(cause)
+      issueActionRetry.value = () => runIssueAction(action, failureLabel, true)
+      ui.toast(`${failureLabel}：${issueActionError.value}`, 'error')
+    } finally {
+      issueActionBusy.value = false
+    }
+  }
+
+  async function retryIssueAction(): Promise<void> {
+    if (issueActionBusy.value) return
+    const retry = issueActionRetry.value
+    if (!retry) return
+    await retry()
+  }
+
   async function archiveSelectedIssue(archived: boolean): Promise<void> {
     const issue = selectedIssue.value
     if (!issue || issueActionBusy.value) return
@@ -331,17 +376,10 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       cancelTestId: archived ? 'issue-archive-cancel' : 'issue-unarchive-cancel',
     })
     if (!result.ok) return
-    issueActionBusy.value = true
-    issueActionError.value = ''
-    try {
+    await runIssueAction(async () => {
       await updateSelectedIssue({ archived })
       ui.toast(archived ? 'issue 已归档' : 'issue 已取消归档')
-    } catch (cause) {
-      issueActionError.value = errorMessage(cause)
-      ui.toast(`${archived ? '归档' : '取消归档'}失败：${issueActionError.value}`, 'error')
-    } finally {
-      issueActionBusy.value = false
-    }
+    }, archived ? '归档失败' : '取消归档失败')
   }
 
   async function overrideSelectedIssueOwner(
@@ -385,9 +423,17 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     return loaded?.content ?? ''
   })
   const issueTracks = computed<string[]>(() => issueTracksFromPlaybook(issuePlaybookContent.value))
-  /** Issue detail Track options: detail `tracks`, else its playbook, else project tracks. */
+  /**
+   * Issue detail Track options: Playbook-defined Tracks only. Tracks are not
+   * a stored entity (PRD 4.13): they are written in the Playbook `## Track`
+   * section and an issue just carries one as a label, so the Playbook content
+   * is preferred; backend `detail.tracks` and the project Playbook are
+   * equivalent fallbacks when the detail payload omits the Playbook.
+   */
   const issueDetailTracks = computed<string[]>(() => {
     const detail = issueDetail.value
+    const detailPlaybook = detail?.playbook ?? ''
+    if (detailPlaybook.trim()) return issueTracksFromPlaybook(detailPlaybook)
     if (detail?.tracks?.length) {
       const seen = new Set<string>()
       const names: string[] = []
@@ -399,8 +445,6 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       }
       if (names.length) return names
     }
-    const detailPlaybook = detail?.playbook ?? ''
-    if (detailPlaybook.trim()) return issueTracksFromPlaybook(detailPlaybook)
     return issueTracks.value
   })
   const playbookUpdatedAt = computed(() => playbook.value?.updatedAt)
@@ -619,7 +663,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   async function retryProject(): Promise<void> {
     const id = activeProjectId.value
     if (!id) return
-    await Promise.all([projectsStore.loadProject(id, true), loadKnowledge(id)])
+    await Promise.all([projectsStore.loadProject(id, true), document.reloadKnowledge()])
   }
 
   async function cancelSelectedIssue(): Promise<void> {
@@ -636,18 +680,11 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       cancelTestId: 'issue-cancel-dismiss',
     })
     if (!result.ok) return
-    issueActionBusy.value = true
-    issueActionError.value = ''
-    try {
+    await runIssueAction(async () => {
       await cancelIssue(issue.id, result.note)
       await refreshIssue()
       ui.toast('issue 已取消')
-    } catch (cause) {
-      issueActionError.value = errorMessage(cause)
-      ui.toast(`取消失败：${issueActionError.value}`, 'error')
-    } finally {
-      issueActionBusy.value = false
-    }
+    }, '取消失败')
   }
 
   async function reopenSelectedIssue(): Promise<void> {
@@ -661,140 +698,11 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       cancelTestId: 'issue-reopen-dismiss',
     })
     if (!result.ok) return
-    issueActionBusy.value = true
-    issueActionError.value = ''
-    try {
+    await runIssueAction(async () => {
       await reopenIssue(issue.id)
       await refreshIssue()
       ui.toast('issue 已重开，等待新一轮交付/验收')
-    } catch (cause) {
-      issueActionError.value = errorMessage(cause)
-      ui.toast(`重开失败：${issueActionError.value}`, 'error')
-    } finally {
-      issueActionBusy.value = false
-    }
-  }
-
-  /* ------------------------------ knowledge ------------------------------- */
-
-  function resetBoard(): void {
-    boardSeq += 1
-    board.value = null
-    boardError.value = ''
-    boardNotFound.value = false
-    boardLoading.value = false
-  }
-
-  function resetFile(): void {
-    fileSeq += 1
-    fileContent.value = null
-    fileError.value = ''
-    fileNotFound.value = false
-    fileLoading.value = false
-    resetBoard()
-  }
-
-  function resetKnowledge(): void {
-    knowledgeSeq += 1
-    knowledgeFiles.value = []
-    knowledgeError.value = ''
-    knowledgeLoading.value = false
-    resetFile()
-  }
-
-  async function loadKnowledge(pid = activeProjectId.value): Promise<void> {
-    if (!pid) {
-      resetKnowledge()
-      return
-    }
-    const seq = ++knowledgeSeq
-    knowledgeLoading.value = true
-    knowledgeError.value = ''
-    try {
-      const tree = await getKnowledgeTree(pid)
-      if (seq !== knowledgeSeq) return
-      knowledgeFiles.value = tree.files
-    } catch (cause) {
-      if (seq !== knowledgeSeq) return
-      knowledgeFiles.value = []
-      knowledgeError.value = errorMessage(cause)
-    } finally {
-      if (seq === knowledgeSeq) knowledgeLoading.value = false
-    }
-  }
-
-  async function loadFile(pid = projectId.value, path = knowledgeFileId.value): Promise<void> {
-    if (!pid || !path) {
-      resetFile()
-      return
-    }
-    const seq = ++fileSeq
-    fileLoading.value = true
-    fileError.value = ''
-    fileNotFound.value = false
-    fileContent.value = null
-    try {
-      const file = await getKnowledgeFile(pid, path)
-      if (seq !== fileSeq) return
-      fileContent.value = file
-    } catch (cause) {
-      if (seq !== fileSeq) return
-      fileContent.value = null
-      if (isNotFoundError(cause)) fileNotFound.value = true
-      else fileError.value = errorMessage(cause)
-    } finally {
-      if (seq === fileSeq) fileLoading.value = false
-    }
-  }
-
-  async function loadBoard(pid = projectId.value, path = knowledgeFileId.value): Promise<void> {
-    if (!pid || !path || !isBoardDocPath(path)) {
-      resetBoard()
-      return
-    }
-    const seq = ++boardSeq
-    boardLoading.value = true
-    boardError.value = ''
-    boardNotFound.value = false
-    try {
-      const result = await getBoardApi(pid, path)
-      if (seq !== boardSeq) return
-      board.value = result
-    } catch (cause) {
-      if (seq !== boardSeq) return
-      if (isNotFoundError(cause)) {
-        boardNotFound.value = true
-        board.value = null
-      } else {
-        boardError.value = errorMessage(cause)
-      }
-    } finally {
-      if (seq === boardSeq) boardLoading.value = false
-    }
-  }
-
-  function reloadKnowledge(): Promise<void> {
-    return loadKnowledge()
-  }
-
-  function reloadFile(): Promise<void> {
-    return loadFile()
-  }
-
-  function reloadBoard(): Promise<void> {
-    return loadBoard()
-  }
-
-  /** PUT knowledge/file success: apply the projection and refresh tree metadata. */
-  function applyKnowledgeFileSaved(result: KnowledgeFileWriteResult): void {
-    fileContent.value = {
-      path: result.path,
-      content: result.content,
-      bytes: result.bytes,
-      ...(result.updatedAt ? { updatedAt: result.updatedAt } : {}),
-    }
-    fileError.value = ''
-    fileNotFound.value = false
+    }, '重开失败')
   }
 
   /* ------------------------------- watchers ------------------------------- */
@@ -803,29 +711,20 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     void loadProjects()
   })
 
-  // Active project + knowledge: fetch detail for the rail/overview and the
-  // knowledge tree whenever the project changes or an overview/knowledge
-  // surface becomes visible.
+  // Active project: fetch detail for the rail/overview whenever the project
+  // or route changes.
   watch(
     () => [activeProjectId.value, props.route.name] as const,
-    ([pid, name], previous) => {
-      const previousPid = previous?.[0] ?? ''
-      if (name !== 'project-knowledge' && pid !== previousPid) {
-        resetFile()
-      }
-      if (pid !== previousPid) {
-        knowledgeSeq += 1
-        knowledgeFiles.value = []
-        knowledgeError.value = ''
-        knowledgeLoading.value = false
-      }
+    ([pid]) => {
+      const route = props.route
       if (!pid) return
-      void projectsStore.loadProject(pid)
+      // Revalidate on route entry: issue/task events that arrive while another
+      // route is open (e.g. the Boss reading the board or chatting with CoS)
+      // only bump the global activity marker; cached details would otherwise
+      // stay stale until a full reload.
+      void projectsStore.loadProject(pid, true)
       void agentsStore.load()
-      if (name === 'project-playbook') void projectsStore.loadPlaybook(pid)
-      if (name === 'project' || name === 'project-knowledge' || (name === 'projects' && rootOverview)) {
-        void loadKnowledge(pid)
-      }
+      if (isProjectPlaybookRoute(route)) void projectsStore.loadPlaybook(pid)
     },
     { immediate: true },
   )
@@ -843,11 +742,14 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   // Changing issue or project reloads both surfaces.
   watch(
     () => [props.route.name, projectId.value, issueId.value] as const,
-    ([name, , id]) => {
+    ([, , id]) => {
       issueActionError.value = ''
+      issueActionRetry.value = null
       issueActionBusy.value = false
-      if (name === 'project-issue' && id) {
-        void projectsStore.loadIssue(id)
+      if (isProjectIssueRoute(props.route) && id) {
+        // Same revalidation as the project detail: the cached issue may be
+        // from before events that fired while another route was open.
+        void projectsStore.loadIssue(id, true)
         void projectsStore.loadIssueChanges(id, true)
       }
     },
@@ -865,7 +767,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
         issuePlaybookContent.value,
         Boolean(activeProjectDetail.value),
       ] as const,
-    ([pid, name, content, detailLoaded]) => {
+    ([pid, , content, detailLoaded]) => {
       if (!pid) {
         issuePlaybookFallbackFor.value = ''
         return
@@ -875,7 +777,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
         issuePlaybookFallbackFor.value = ''
         return
       }
-      if (name !== 'project' && !(name === 'projects' && rootOverview)) return
+      if (!showsPlaybookSurface(props.route)) return
       if (projectsStore.playbooks[pid] || projectsStore.playbookLoading[pid]) return
       if (issuePlaybookFallbackFor.value === pid) return
       issuePlaybookFallbackFor.value = pid
@@ -955,43 +857,18 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       const pid = activeProjectId.value
       if (!pid) return
       void projectsStore.loadProject(pid, true)
-      const name = props.route.name
-      if (name === 'project' || name === 'project-knowledge' || (name === 'projects' && rootOverview)) {
-        void loadKnowledge(pid)
-      }
-      if (name === 'project' || (name === 'projects' && rootOverview)) {
+      const route = props.route
+      if (showsPlaybookSurface(route)) {
         if (projectsStore.playbooks[pid]) void projectsStore.loadPlaybook(pid, true)
       }
-      if (name === 'project-playbook') {
+      if (isProjectPlaybookRoute(route)) {
         void projectsStore.loadPlaybook(pid, true)
       }
-      if (name === 'project-knowledge' && knowledgeFileId.value) {
-        if (isBoardDocPath(knowledgeFileId.value)) void loadBoard(pid, knowledgeFileId.value)
-        else void loadFile(pid, knowledgeFileId.value)
-      }
-      if (name === 'project-issue' && issueId.value) {
+      if (isProjectIssueRoute(route) && issueId.value) {
         void projectsStore.loadIssue(issueId.value, true)
         void projectsStore.loadIssueChanges(issueId.value, true)
       }
     },
-  )
-
-  // Knowledge file reader for `/projects/:id/knowledge/:fileId?`.
-  watch(
-    () => [props.route.name, projectId.value, knowledgeFileId.value] as const,
-    ([name, pid, path]) => {
-      if (name !== 'project-knowledge' || !pid || !path) {
-        resetFile()
-        return
-      }
-      resetFile()
-      if (isBoardDocPath(path)) {
-        void loadBoard(pid, path)
-        return
-      }
-      void loadFile(pid, path)
-    },
-    { immediate: true },
   )
 
   return {
@@ -1055,6 +932,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     issueError,
     issueActionBusy,
     issueActionError,
+    retryIssueAction,
     issueChanges,
     issueChangesLoading,
     issueChangesError,
@@ -1065,22 +943,8 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     retryProject,
     cancelSelectedIssue,
     reopenSelectedIssue,
-    // knowledge
-    knowledgeFiles,
-    knowledgeLoading,
-    knowledgeError,
-    fileContent,
-    fileLoading,
-    fileError,
-    fileNotFound,
-    board,
-    boardLoading,
-    boardError,
-    boardNotFound,
-    reloadKnowledge,
-    reloadFile,
-    reloadBoard,
-    applyKnowledgeFileSaved,
+    // knowledge document session (C5)
+    document,
     // project detail helpers (rail / expandable tree)
     issuesOf,
     projectDetailLoaded,

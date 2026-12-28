@@ -22,6 +22,7 @@ mkdir -p "$BIN"
 cat > "$BIN/ssh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
+if [ -n "${FAKE_SSH_ARGS_LOG:-}" ]; then printf '%s\n' "$@" >> "$FAKE_SSH_ARGS_LOG"; fi
 while [ $# -gt 0 ]; do
   case "$1" in
     -o|-i|-p|-l) shift 2 ;;
@@ -61,6 +62,20 @@ case "$sub" in
       printf '%s\n' "$n" > "$FAKE_DOCKER_TOKEN_DIR/count"
       printf 'agb_preview_token_%s\n' "$n" > "$FAKE_DOCKER_TOKEN_DIR/$name"
     fi
+    if [ -n "${FAKE_DOCKER_STATE_DIR:-}" ] && [ -n "$name" ]; then
+      : > "$FAKE_DOCKER_STATE_DIR/$name"
+    fi
+    ;;
+  rm)
+    printf '%s\n' "$*" >> "${FAKE_DOCKER_RM_LOG:-/dev/null}"
+    if [ -n "${FAKE_DOCKER_STATE_DIR:-}" ]; then
+      for arg in "$@"; do
+        case "$arg" in
+          -*) ;;
+          *) rm -f "$FAKE_DOCKER_STATE_DIR/$arg" 2>/dev/null || true ;;
+        esac
+      done
+    fi
     ;;
   logs)
     container="${!#}"
@@ -88,17 +103,30 @@ STUB
 
 cat > "$BIN/caddy" <<'STUB'
 #!/usr/bin/env bash
+if [ -n "${FAKE_CADDY_FAIL_ONCE:-}" ] && [ ! -e "$FAKE_CADDY_FAIL_ONCE" ]; then
+  : > "$FAKE_CADDY_FAIL_ONCE"
+  exit 1
+fi
 exit 0
 STUB
 
 cat > "$BIN/ss" <<'STUB'
 #!/usr/bin/env bash
+if [ -n "${FAKE_SS_LISTEN:-}" ]; then
+  for p in $FAKE_SS_LISTEN; do
+    printf 'LISTEN 0 128 127.0.0.1:%s 0.0.0.0:*\n' "$p"
+  done
+fi
 exit 0
 STUB
 
 cat > "$BIN/go" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
+if [ "${1:-}" = "version" ]; then
+  printf '%s\n' "${FAKE_GO_VERSION:-go version go1.27.1 darwin/arm64}"
+  exit 0
+fi
 out=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -111,16 +139,31 @@ if [ -n "$out" ]; then
 fi
 STUB
 
+cat > "$BIN/node" <<'STUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-v" ]; then printf '%s\n' "${FAKE_NODE_VERSION:-v24.22.3}"; fi
+exit 0
+STUB
+
+cat > "$BIN/pnpm" <<'STUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-v" ]; then printf '%s\n' "${FAKE_PNPM_VERSION:-10.18.3}"; exit 0; fi
+if [ -n "${FAKE_PNPM_FAIL:-}" ] && [ "${1:-}" = "install" ]; then exit 1; fi
+exit 0
+STUB
+
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"
 export PREVIEW_REMOTE="root@preview.invalid"
 export PREVIEW_SSH_KEY="$T/id_test"
+export PREVIEW_KNOWN_HOSTS="$T/known_hosts"
+unset PREVIEW_SSH_OPTS || true
 export PREVIEW_ORIGIN="https://preview.invalid"
 export PREVIEW_DOMAIN="preview.invalid"
 export PREVIEW_PORT_MIN=9000
 export PREVIEW_PORT_MAX=9005
 export PREVIEW_BACKEND_OFFSET=10000
-export PREVIEW_PNPM=true
+export PREVIEW_PNPM=pnpm
 
 reset_remote() {
   local root="$T/remote-$1"
@@ -129,8 +172,11 @@ reset_remote() {
   export CADDY_PREVIEW_FILE="$root/etc/caddy/preview.caddy"
   export FAKE_DOCKER_RUN_LOG="$root/docker-run.log"
   export FAKE_DOCKER_INSPECT_LOG="$root/docker-inspect.log"
+  export FAKE_DOCKER_RM_LOG="$root/docker-rm.log"
+  export FAKE_DOCKER_STATE_DIR="$root/docker-state"
   export FAKE_DOCKER_TOKEN_DIR="$root/docker-tokens"
-  mkdir -p "$(dirname "$CADDYFILE")" "$FAKE_DOCKER_TOKEN_DIR"
+  export FAKE_SSH_ARGS_LOG="$root/ssh-args.log"
+  mkdir -p "$(dirname "$CADDYFILE")" "$FAKE_DOCKER_TOKEN_DIR" "$FAKE_DOCKER_STATE_DIR"
   printf 'localhost:80 {\n}\n' > "$CADDYFILE"
 }
 
@@ -141,6 +187,7 @@ REPO="$T/repo"
 mkdir -p "$REPO/deploy/preview" "$REPO/test/e2e/scripts" "$REPO/web/dist"
 cp "$PREVIEW_SRC/preview.sh" "$PREVIEW_SRC/Dockerfile" "$PREVIEW_SRC/entrypoint.sh" \
   "$REPO/deploy/preview/"
+cp "$REPO_ROOT/go.mod" "$REPO/go.mod"
 cp "$REPO_ROOT/test/e2e/scripts/start.yaml" "$REPO_ROOT/test/e2e/scripts/error-unknown-tool.yaml" \
   "$REPO/test/e2e/scripts/"
 chmod +x "$REPO/deploy/preview/preview.sh" "$REPO/deploy/preview/entrypoint.sh"
@@ -162,6 +209,14 @@ git -C "$REPO" branch -- "$MALICIOUS_REF"
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
   exit 1
+}
+
+file_mode() {
+  if [ "$(uname -s)" = "Darwin" ]; then
+    stat -f '%Lp' "$1"
+  else
+    stat -c '%a' "$1"
+  fi
 }
 
 test_up_wipes_data_dir_and_runs_script() {
@@ -194,6 +249,11 @@ test_up_wipes_data_dir_and_runs_script() {
   esac
 
   state="$PREVIEW_ROOT/state/wiped.env"
+  # State contains the preview boss token: it must be readable by the owner
+  # only (0600), and the state directory 0700.
+  [ "$(file_mode "$state")" = "600" ] || fail "state file mode is $(file_mode "$state"), want 600"
+  [ "$(file_mode "$PREVIEW_ROOT/state")" = "700" ] || fail "state dir mode is $(file_mode "$PREVIEW_ROOT/state"), want 700"
+  [ "$(file_mode "$PREVIEW_ROOT")" = "700" ] || fail "preview root mode is $(file_mode "$PREVIEW_ROOT"), want 700"
   grep -q '^SCRIPT=start$' "$state" || fail "state is missing SCRIPT=start"
   if grep -q '^SCENARIO=' "$state"; then fail "state still has SCENARIO"; fi
   grep -q '^TOKEN=agb_preview_token_1$' "$state" || fail "state token mismatch"
@@ -422,6 +482,42 @@ test_token_output_is_not_executed_or_persisted() {
   [ ! -e "$PREVIEW_ROOT/state/tok.env" ] || fail "invalid token reached remote state"
 }
 
+test_invalid_token_failure_removes_container() {
+  reset_remote tokorphan
+  export FAKE_DOCKER_FORCE_TOKEN='bad;token'
+  if "$PREVIEW" up --pr "$SHA" --name tokorphan \
+      > "$T/tokorphan.out" 2> "$T/tokorphan.err"; then
+    fail "up accepted an invalid token with a shell metacharacter"
+  fi
+  grep -qi 'token' "$T/tokorphan.err" || fail "up did not report invalid token"
+  [ ! -e "$PREVIEW_ROOT/state/tokorphan.env" ] || fail "invalid token reached remote state"
+  [ ! -e "$PREVIEW_ROOT/caddy/tokorphan.caddy" ] || fail "invalid token wrote a caddy block"
+  [ ! -e "$FAKE_DOCKER_STATE_DIR/ag-preview-tokorphan" ] \
+    || fail "token failure left the container running"
+}
+
+test_explicit_port_conflict_is_rejected() {
+  reset_remote pconf
+  export FAKE_SS_LISTEN="19002"
+  if "$PREVIEW" up --pr "$SHA" --name pconf --port 9002 \
+      > "$T/pconf.out" 2> "$T/pconf.err"; then
+    fail "up accepted an explicit port whose backend is already in use"
+  fi
+  grep -q 'already in use' "$T/pconf.err" || fail "up did not explain the port conflict"
+  [ ! -e "$PREVIEW_ROOT/state/pconf.env" ] || fail "port conflict wrote remote state"
+  [ ! -e "$FAKE_DOCKER_RUN_LOG" ] || fail "port conflict reached docker run"
+}
+
+test_alloc_port_skips_busy_backend() {
+  reset_remote portskip
+  export FAKE_SS_LISTEN="19000"
+  "$PREVIEW" up --pr "$SHA" --name autoport \
+    > "$T/portskip.out" 2> "$T/portskip.err" \
+    || { cat "$T/portskip.err" >&2; fail "up with busy 9000 failed"; }
+  grep -qxF 'https://preview.invalid:9001/?token=agb_preview_token_1' "$T/portskip.out" \
+    || fail "alloc_port did not skip the busy port 9000: $(cat "$T/portskip.out")"
+}
+
 test_normal_up_down_flow() {
   reset_remote normal
   "$PREVIEW" up --pr "$SHA" --name ok --script start \
@@ -435,6 +531,207 @@ test_normal_up_down_flow() {
   grep -q 'script=start' "$T/normal-list.out" || fail "normal list omitted script"
   "$PREVIEW" down --name ok >/dev/null 2>&1 || fail "normal down failed"
   [ ! -e "$PREVIEW_ROOT/state/ok.env" ] || fail "normal down left state behind"
+}
+
+
+test_caddy_failure_cleans_up_all() {
+  reset_remote caddyfail
+  export FAKE_CADDY_FAIL_ONCE="$T/caddy-fail-once"
+  rm -f "$FAKE_CADDY_FAIL_ONCE"
+  if "$PREVIEW" up --pr "$SHA" --name caddyfail \
+      > "$T/caddyfail.out" 2> "$T/caddyfail.err"; then
+    unset FAKE_CADDY_FAIL_ONCE
+    fail "up succeeded although caddy validate failed"
+  fi
+  unset FAKE_CADDY_FAIL_ONCE
+  grep -q 'caddy config invalid' "$T/caddyfail.err" || fail "up did not report the caddy failure"
+  [ ! -e "$PREVIEW_ROOT/state/caddyfail.env" ] || fail "caddy failure left state behind"
+  [ ! -e "$PREVIEW_ROOT/state/caddyfail.reserve" ] || fail "caddy failure left a port reservation"
+  [ ! -e "$PREVIEW_ROOT/caddy/caddyfail.caddy" ] || fail "caddy failure left a caddy block"
+  [ ! -e "$FAKE_DOCKER_STATE_DIR/ag-preview-caddyfail" ] || fail "caddy failure left the container running"
+  [ ! -e "$PREVIEW_ROOT/context/caddyfail" ] || fail "caddy failure left the build context"
+  [ ! -e "$PREVIEW_ROOT/data/caddyfail" ] || fail "caddy failure left the data dir"
+  if grep -q 'preview.invalid:9000' "$CADDY_PREVIEW_FILE"; then
+    fail "caddy failure left the invalid block in preview.caddy"
+  fi
+  [ -z "$(cat "$T/caddyfail.out")" ] || fail "caddy failure printed a ready URL"
+}
+
+test_explicit_port_conflict_with_existing_preview() {
+  reset_remote pstate
+  "$PREVIEW" up --pr "$SHA" --name first --script none \
+    > "$T/pstate1.out" 2> "$T/pstate1.err" \
+    || { cat "$T/pstate1.err" >&2; fail "first up failed"; }
+  if "$PREVIEW" up --pr "$SHA" --name second --script none --port 9000 \
+      > "$T/pstate2.out" 2> "$T/pstate2.err"; then
+    fail "up accepted an explicit port used by an existing preview state"
+  fi
+  grep -q 'already in use' "$T/pstate2.err" || fail "state port conflict was not explained"
+  [ ! -e "$PREVIEW_ROOT/state/second.env" ] || fail "state port conflict wrote state"
+  [ ! -e "$PREVIEW_ROOT/state/second.reserve" ] || fail "state port conflict left a reservation"
+  runs="$(wc -l < "$FAKE_DOCKER_RUN_LOG" | tr -d ' ')"
+  [ "$runs" -eq 1 ] || fail "state port conflict reached docker run ($runs runs)"
+}
+
+test_port_lock_busy_and_stale() {
+  reset_remote lockbusy
+  mkdir -p "$PREVIEW_ROOT/.lock"
+  date +%s > "$PREVIEW_ROOT/.lock/ts"
+  if PREVIEW_LOCK_TIMEOUT=1 "$PREVIEW" up --pr "$SHA" --name locked --script none \
+      > "$T/lockbusy.out" 2> "$T/lockbusy.err"; then
+    fail "up ignored a held preview lock"
+  fi
+  grep -q 'lock' "$T/lockbusy.err" || fail "up did not explain the held lock"
+  [ -d "$PREVIEW_ROOT/.lock" ] || fail "up removed a lock it did not own"
+  [ ! -e "$PREVIEW_ROOT/state/locked.env" ] || fail "held lock still wrote state"
+  [ ! -e "$PREVIEW_ROOT/state/locked.reserve" ] || fail "held lock still wrote a reservation"
+
+  reset_remote lockstale
+  mkdir -p "$PREVIEW_ROOT/.lock"
+  printf '1\n' > "$PREVIEW_ROOT/.lock/ts"
+  "$PREVIEW" up --pr "$SHA" --name stale --script none \
+    > "$T/lockstale.out" 2> "$T/lockstale.err" \
+    || { cat "$T/lockstale.err" >&2; fail "up did not reclaim a stale lock"; }
+  [ ! -e "$PREVIEW_ROOT/.lock" ] || fail "stale lock was not removed"
+  [ -f "$PREVIEW_ROOT/state/stale.env" ] || fail "up with a stale lock did not write state"
+}
+
+test_parallel_ups_reserve_distinct_ports() {
+  reset_remote parallel
+  "$PREVIEW" up --pr "$SHA" --name par1 --script none > "$T/par1.out" 2> "$T/par1.err" &
+  p1=$!
+  "$PREVIEW" up --pr "$SHA" --name par2 --script none > "$T/par2.out" 2> "$T/par2.err" &
+  p2=$!
+  rc1=0; wait "$p1" || rc1=$?
+  rc2=0; wait "$p2" || rc2=$?
+  if [ "$rc1" -ne 0 ]; then cat "$T/par1.err" >&2; fail "parallel up 1 failed"; fi
+  if [ "$rc2" -ne 0 ]; then cat "$T/par2.err" >&2; fail "parallel up 2 failed"; fi
+  port1="$(sed -n 's#^https://preview\.invalid:\([0-9]*\)/?token=.*#\1#p' "$T/par1.out" | head -n1)"
+  port2="$(sed -n 's#^https://preview\.invalid:\([0-9]*\)/?token=.*#\1#p' "$T/par2.out" | head -n1)"
+  [ -n "$port1" ] && [ -n "$port2" ] || fail "parallel ups did not print URLs"
+  [ "$port1" != "$port2" ] || fail "parallel ups reserved the same port $port1"
+  [ -f "$PREVIEW_ROOT/state/par1.env" ] || fail "parallel up 1 missing state"
+  [ -f "$PREVIEW_ROOT/state/par2.env" ] || fail "parallel up 2 missing state"
+}
+
+test_down_removes_unreferenced_script_and_keeps_shared() {
+  reset_remote scripts
+  "$PREVIEW" up --pr "$SHA" --name sa --script start > "$T/sa.out" 2> "$T/sa.err" \
+    || { cat "$T/sa.err" >&2; fail "up sa failed"; }
+  "$PREVIEW" up --pr "$SHA" --name sb --script start > "$T/sb.out" 2> "$T/sb.err" \
+    || { cat "$T/sb.err" >&2; fail "up sb failed"; }
+  [ -f "$PREVIEW_ROOT/scripts/start.yaml" ] || fail "script missing after up"
+  "$PREVIEW" down --name sa >/dev/null 2>&1 || fail "down sa failed"
+  [ -f "$PREVIEW_ROOT/scripts/start.yaml" ] || fail "down removed a script still referenced by sb"
+  [ ! -e "$PREVIEW_ROOT/state/sa.env" ] || fail "down sa left state"
+  [ ! -e "$PREVIEW_ROOT/caddy/sa.caddy" ] || fail "down sa left a caddy block"
+  "$PREVIEW" down --name sb >/dev/null 2>&1 || fail "down sb failed"
+  [ ! -e "$PREVIEW_ROOT/scripts/start.yaml" ] || fail "down did not remove the unreferenced script"
+}
+
+test_gc_reclaims_expired_previews() {
+  reset_remote gc
+  "$PREVIEW" up --pr "$SHA" --name old --script start > "$T/gc-old.out" 2> "$T/gc-old.err" \
+    || { cat "$T/gc-old.err" >&2; fail "up old failed"; }
+  "$PREVIEW" up --pr "$SHA" --name fresh --script start > "$T/gc-fresh.out" 2> "$T/gc-fresh.err" \
+    || { cat "$T/gc-fresh.err" >&2; fail "up fresh failed"; }
+  old_state="$PREVIEW_ROOT/state/old.env"
+  touch -t 202001010000 "$old_state"
+  "$PREVIEW" gc --max-age-hours 1 > "$T/gc.out" 2> "$T/gc.err" \
+    || { cat "$T/gc.err" >&2; fail "gc failed"; }
+  [ ! -e "$old_state" ] || fail "gc left expired state behind"
+  [ ! -e "$FAKE_DOCKER_STATE_DIR/ag-preview-old" ] || fail "gc left an expired container"
+  [ ! -e "$PREVIEW_ROOT/caddy/old.caddy" ] || fail "gc left an expired caddy block"
+  [ ! -e "$PREVIEW_ROOT/data/old" ] || fail "gc left an expired data dir"
+  [ ! -e "$PREVIEW_ROOT/context/old" ] || fail "gc left an expired context"
+  [ -f "$PREVIEW_ROOT/state/fresh.env" ] || fail "gc removed a fresh preview"
+  [ -f "$PREVIEW_ROOT/scripts/start.yaml" ] || fail "gc removed a script still used by fresh"
+  grep -q 'reclaimed 1 expired' "$T/gc.err" || fail "gc did not report the reclaimed preview"
+  "$PREVIEW" down --name fresh >/dev/null 2>&1 || fail "down fresh failed"
+  [ ! -e "$PREVIEW_ROOT/scripts/start.yaml" ] || fail "down fresh left the script"
+}
+
+test_ssh_defaults_are_strict() {
+  reset_remote ssh
+  "$PREVIEW" list > "$T/ssh-list.out" 2> "$T/ssh-list.err" \
+    || { cat "$T/ssh-list.err" >&2; fail "list failed"; }
+  [ -f "$FAKE_SSH_ARGS_LOG" ] || fail "ssh stub was not called"
+  grep -qx 'StrictHostKeyChecking=yes' "$FAKE_SSH_ARGS_LOG" \
+    || fail "preview ssh does not enforce StrictHostKeyChecking=yes"
+  if grep -q 'accept-new' "$FAKE_SSH_ARGS_LOG"; then fail "preview ssh still uses accept-new"; fi
+  grep -qx "UserKnownHostsFile=$PREVIEW_KNOWN_HOSTS" "$FAKE_SSH_ARGS_LOG" \
+    || fail "preview ssh does not use the configured known_hosts"
+  grep -qx 'BatchMode=yes' "$FAKE_SSH_ARGS_LOG" || fail "preview ssh does not use BatchMode=yes"
+  grep -q 'StrictHostKeyChecking=yes' "$PREVIEW_SRC/preview.sh" \
+    || fail "preview.sh defaults are not strict"
+  if grep -q 'accept-new' "$PREVIEW_SRC/preview.sh"; then fail "preview.sh still mentions accept-new"; fi
+  if grep -q 'id_ed25519_cloud' "$PREVIEW_SRC/preview.sh"; then
+    fail "preview.sh still defaults to a personal SSH key"
+  fi
+  grep -q 'agent_groups_preview' "$PREVIEW_SRC/preview.sh" \
+    || fail "preview.sh lacks a team-level default key path"
+}
+
+test_dockerfile_pins_base_image_digest() {
+  grep -Eq '^FROM alpine:3\.20@sha256:[0-9a-f]{64}$' "$PREVIEW_SRC/Dockerfile" \
+    || fail "Dockerfile base image is not pinned to alpine:3.20@sha256:<digest>"
+}
+
+test_toolchain_mismatch_is_rejected() {
+  reset_remote tcnode
+  if FAKE_NODE_VERSION=v20.0.0 "$PREVIEW" up --pr "$SHA" --name tc1 --script none \
+      > "$T/tcnode.out" 2> "$T/tcnode.err"; then
+    fail "up accepted Node 20"
+  fi
+  grep -q 'toolchain differs from release' "$T/tcnode.err" || fail "up did not report the node mismatch"
+  [ ! -e "$PREVIEW_ROOT/state/tc1.env" ] || fail "node mismatch wrote state"
+  [ ! -e "$PREVIEW_ROOT/state/tc1.reserve" ] || fail "node mismatch left a port reservation"
+  [ ! -e "$FAKE_DOCKER_RUN_LOG" ] || fail "node mismatch reached docker run"
+
+  reset_remote tcpnpm
+  if FAKE_PNPM_VERSION=9.0.0 "$PREVIEW" up --pr "$SHA" --name tc2 --script none \
+      > "$T/tcpnpm.out" 2> "$T/tcpnpm.err"; then
+    fail "up accepted pnpm 9"
+  fi
+  grep -q 'toolchain differs from release' "$T/tcpnpm.err" || fail "up did not report the pnpm mismatch"
+  [ ! -e "$PREVIEW_ROOT/state/tc2.reserve" ] || fail "pnpm mismatch left a port reservation"
+  [ ! -e "$FAKE_DOCKER_RUN_LOG" ] || fail "pnpm mismatch reached docker run"
+
+  reset_remote tcgo
+  if FAKE_GO_VERSION='go version go1.26.0 darwin/arm64' "$PREVIEW" up --pr "$SHA" --name tc3 --script none \
+      > "$T/tcgo.out" 2> "$T/tcgo.err"; then
+    fail "up accepted a go version other than go.mod"
+  fi
+  grep -q 'toolchain differs from release' "$T/tcgo.err" || fail "up did not report the go mismatch"
+  [ ! -e "$PREVIEW_ROOT/state/tc3.reserve" ] || fail "go mismatch left a port reservation"
+  [ ! -e "$FAKE_DOCKER_RUN_LOG" ] || fail "go mismatch reached docker run"
+}
+
+test_build_failure_cleans_reservation_and_remote_state() {
+  reset_remote buildfail
+  if FAKE_PNPM_FAIL=1 "$PREVIEW" up --pr "$SHA" --name buildfail --script none \
+      > "$T/buildfail.out" 2> "$T/buildfail.err"; then
+    fail "up succeeded although pnpm install failed"
+  fi
+  [ ! -e "$PREVIEW_ROOT/state/buildfail.reserve" ] || fail "build failure left a port reservation"
+  [ ! -e "$PREVIEW_ROOT/state/buildfail.env" ] || fail "build failure wrote state"
+  [ ! -e "$PREVIEW_ROOT/context/buildfail" ] || fail "build failure left a build context"
+  [ ! -e "$PREVIEW_ROOT/data/buildfail" ] || fail "build failure left a data dir"
+  [ ! -e "$FAKE_DOCKER_STATE_DIR/ag-preview-buildfail" ] || fail "build failure left a container"
+  [ ! -e "$FAKE_DOCKER_RUN_LOG" ] || fail "build failure reached docker run"
+}
+
+
+test_down_cleans_stale_reservation() {
+  reset_remote reserve
+  mkdir -p "$PREVIEW_ROOT/state" "$PREVIEW_ROOT/caddy" "$PREVIEW_ROOT/scripts"
+  chmod 700 "$PREVIEW_ROOT" "$PREVIEW_ROOT/state"
+  printf 'NAME=res1\nPORT=9000\nBACKEND=19000\nSCRIPT=start\n' > "$PREVIEW_ROOT/state/res1.reserve"
+  : > "$PREVIEW_ROOT/scripts/start.yaml"
+  "$PREVIEW" down --name res1 > "$T/reserve.out" 2> "$T/reserve.err" \
+    || { cat "$T/reserve.err" >&2; fail "down did not clean a stale reservation"; }
+  [ ! -e "$PREVIEW_ROOT/state/res1.reserve" ] || fail "down left a stale reservation"
+  [ ! -e "$PREVIEW_ROOT/scripts/start.yaml" ] || fail "down left the script of a stale reservation"
 }
 
 run_test() {
@@ -463,7 +760,21 @@ run_test test_up_rejects_multiline_name
 run_test test_list_does_not_source_state
 run_test test_state_backed_docker_fields_are_validated
 run_test test_token_output_is_not_executed_or_persisted
+run_test test_invalid_token_failure_removes_container
+run_test test_explicit_port_conflict_is_rejected
+run_test test_alloc_port_skips_busy_backend
 run_test test_normal_up_down_flow
+run_test test_caddy_failure_cleans_up_all
+run_test test_explicit_port_conflict_with_existing_preview
+run_test test_port_lock_busy_and_stale
+run_test test_parallel_ups_reserve_distinct_ports
+run_test test_down_removes_unreferenced_script_and_keeps_shared
+run_test test_gc_reclaims_expired_previews
+run_test test_ssh_defaults_are_strict
+run_test test_dockerfile_pins_base_image_digest
+run_test test_toolchain_mismatch_is_rejected
+run_test test_build_failure_cleans_reservation_and_remote_state
+run_test test_down_cleans_stale_reservation
 
 if [ "$FAILED" -ne 0 ]; then
   printf '%s preview test(s) failed\n' "$FAILED" >&2

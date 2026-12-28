@@ -24,8 +24,13 @@ test('N1 settings execution nodes: navigation, join dialog, node list, rename an
   const section = page.getByTestId('nodes-section');
   await expect(section).toBeVisible({ timeout: 15_000 });
   await expect(section.getByTestId('nodes-add')).toBeVisible();
+  await expect(section.getByTestId('nodes-add')).toHaveAttribute('title', '添加节点');
   await expect(section.getByTestId('nodes-refresh')).toBeVisible();
+  await expect(section.getByTestId('nodes-refresh')).toHaveAttribute('title', '刷新');
   await expect(section.getByTestId('nodes-count')).toBeVisible();
+  await expect(section.getByTestId('nodes-count')).toContainText('在线');
+  await expect(section.getByTestId('nodes-count')).not.toContainText('个 agent');
+  await expect(page.getByTestId('settings-link-nodes')).toContainText('节点');
   // The auto-started local node is online on a fresh hub.
   await expect(section.getByTestId('node-row').first()).toBeVisible({ timeout: 15_000 });
 
@@ -53,7 +58,7 @@ test('N1 settings execution nodes: navigation, join dialog, node list, rename an
   const nodeId = node.id;
   const row = section.locator(`[data-testid="node-row"][data-node-id="${nodeId}"]`);
   await expect(row).toBeVisible({ timeout: 10_000 });
-  // Scope the status assertion to the row: the legend also contains 离线.
+  // Scope the status assertion to the row (T5 removed the status legend).
   await expect(row.getByTestId('node-status')).toContainText('离线');
 
   // Join dialog displays the real one-time token + command.

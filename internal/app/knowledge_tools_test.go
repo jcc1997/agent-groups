@@ -522,3 +522,62 @@ func TestToolResultLineCapIsEffective(t *testing.T) {
 		t.Fatalf("toolResultLines(120 zeroes) = %d, want 122 pretty-JSON lines", n)
 	}
 }
+
+// TestKBContextTruncationIsRuneSafeAndFilesConsistent covers CODE-12:
+// kb_context's maxChars budget counts runes (not bytes) and cuts only at a
+// rune boundary, and the returned files list matches what is actually present
+// in the returned context.
+func TestKBContextTruncationIsRuneSafeAndFilesConsistent(t *testing.T) {
+	e := newM7Env(t)
+	leaderID, _ := e.createLeader("Leader")
+	proj, serr := e.createProjectAsBoss(t, map[string]any{"name": "kb-context-chars"})
+	if serr != nil {
+		t.Fatalf("project_create: %v", serr)
+	}
+	projectID := proj["id"].(string)
+	content := "needle " + strings.Repeat("😀", 300)
+	if _, serr := e.callTool(leaderID, "kb_write", map[string]any{
+		"projectId": projectID, "path": "a.md", "content": content,
+	}); serr != nil {
+		t.Fatalf("kb_write: %v", serr)
+	}
+
+	// The section is 316 runes (> budget 151). A byte-based cut at offset 151
+	// would split a 4-byte emoji and return invalid UTF-8; rune counting must
+	// return exactly 151 valid runes.
+	out, serr := e.callTool(leaderID, "kb_context", map[string]any{
+		"projectId": projectID, "query": "needle", "maxChars": 151,
+	})
+	if serr != nil {
+		t.Fatalf("kb_context: %v", serr)
+	}
+	ctxText, _ := out["context"].(string)
+	if !utf8.ValidString(ctxText) {
+		t.Fatalf("kb_context truncated context is invalid UTF-8: %q", ctxText)
+	}
+	if got := utf8.RuneCountInString(ctxText); got != 151 {
+		t.Fatalf("kb_context context runes = %d, want 151", got)
+	}
+	if !strings.Contains(ctxText, "## a.md") {
+		t.Fatalf("kb_context context lost the included file heading: %q", ctxText)
+	}
+	files, _ := out["files"].([]any)
+	if len(files) != 1 || files[0] != "a.md" {
+		t.Fatalf("kb_context files = %v, want [a.md]", out["files"])
+	}
+
+	// Budget too small for any useful partial section: nothing is written, so
+	// files must not claim a.md was included.
+	tiny, serr := e.callTool(leaderID, "kb_context", map[string]any{
+		"projectId": projectID, "query": "needle", "maxChars": 100,
+	})
+	if serr != nil {
+		t.Fatalf("kb_context tiny: %v", serr)
+	}
+	if ctxText, _ := tiny["context"].(string); ctxText != "" {
+		t.Fatalf("kb_context tiny context = %q, want empty", ctxText)
+	}
+	if files, _ := tiny["files"].([]any); len(files) != 0 {
+		t.Fatalf("kb_context tiny files = %v, want empty (matches context)", tiny["files"])
+	}
+}

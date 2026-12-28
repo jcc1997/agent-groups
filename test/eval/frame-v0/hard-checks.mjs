@@ -7,10 +7,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { optionValue } from '../../trials/lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../../..');
-const EVAL_DIR = process.env.AG_FRAME_EVAL_DIR ? path.resolve(process.env.AG_FRAME_EVAL_DIR) : path.join(REPO, 'docs/stage5/evals/frame-v0');
+const EVAL_DIR_RAW = process.env.AG_FRAME_EVAL_DIR || optionValue(process.argv.slice(2), '--eval-dir');
+if (!EVAL_DIR_RAW) {
+  console.error('frame-v0 hard-checks: AG_FRAME_EVAL_DIR (or --eval-dir <dir>) is required; the old docs/stage5/evals/frame-v0 default was removed (see README).');
+  process.exit(2);
+}
+const EVAL_DIR = path.resolve(EVAL_DIR_RAW);
+if (!fs.existsSync(path.join(EVAL_DIR, 'manifest.json'))) {
+  console.error(`frame-v0 hard-checks: manifest.json not found in AG_FRAME_EVAL_DIR=${EVAL_DIR}`);
+  process.exit(2);
+}
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(EVAL_DIR, 'manifest.json'), 'utf8'));
 const RUNS_DIR = path.join(EVAL_DIR, 'runs');
 const CHECKS_DIR = path.join(EVAL_DIR, 'checks');

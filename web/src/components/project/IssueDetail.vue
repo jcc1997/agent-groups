@@ -39,11 +39,12 @@ import { ISSUE_PRIORITY_OPTIONS, issueListStatusLabel, issueListStatusTone } fro
 import { issueOwnerView } from '../../lib/issueOwner'
 import { leaderPresence, leaderPresenceLabel } from '../../lib/leader'
 import Avatar from '../ui/Avatar.vue'
-import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
+import IconButton from '../ui/IconButton.vue'
 import MarkdownView from '../ui/MarkdownView.vue'
+import Select, { type SelectOption } from '../ui/Select.vue'
 import IssueEditDialog from './IssueEditDialog.vue'
 import IssueOwnerDialog from './IssueOwnerDialog.vue'
 
@@ -88,6 +89,8 @@ const props = withDefaults(
     onOpenBoard?: () => void
     onOpenLeader?: (agentId: string) => void
     onRetry?: () => void
+    /** Re-runs the failed issue action (cancel/reopen/archive); load errors use `onRetry`. */
+    onRetryAction?: () => void
     onUpdateIssue?: (patch: IssuePatch) => Promise<unknown>
     onOpenPendingRequest?: (url: string) => void
     onEditIssue?: (value: { title: string; waitingOnIssueId: string }) => Promise<void>
@@ -139,6 +142,17 @@ function openLeader(agentId?: string): void {
   if (agentId) props.onOpenLeader?.(agentId)
 }
 
+/** Tooltip for the leader tag: keeps runtime/presence available without the old card. */
+const leaderTagTitle = computed(() => {
+  if (ownerHasAgent.value && ownerView.value.status === 'active') {
+    const name = owner.value?.name ?? ownerView.value.ownerLabel
+    const details = owner.value ? ` · ${owner.value.runtime} · ${ownerPresence(owner.value)}` : ''
+    return `负责人：${name}${details} · 点击打开房间`
+  }
+  if (!ownerHasAgent.value) return `未指派 · ${ownerView.value.statusLabel}`
+  return `${ownerView.value.ownerLabel} · ${ownerView.value.statusLabel}`
+})
+
 /* --------------------------- priority / Track PATCH ---------------------- */
 
 const priorityValue = ref((props.issue.priority ?? '').trim().toLowerCase())
@@ -164,6 +178,11 @@ watch(
 const priorityValid = computed(() =>
   ISSUE_PRIORITY_OPTIONS.some((option) => option.value === priorityValue.value),
 )
+const priorityOptions = computed<SelectOption[]>(() =>
+  priorityValid.value
+    ? ISSUE_PRIORITY_OPTIONS.map((option) => ({ ...option }))
+    : [{ value: '', label: '未设置', disabled: true }, ...ISSUE_PRIORITY_OPTIONS.map((option) => ({ ...option }))],
+)
 const trackOptions = computed(() => issueTrackSelectOptions(props.tracks, trackValue.value))
 
 async function requestPatch(patch: IssuePatch): Promise<void> {
@@ -171,60 +190,58 @@ async function requestPatch(patch: IssuePatch): Promise<void> {
   await props.onUpdateIssue(patch)
 }
 
-async function changePriority(event: Event): Promise<void> {
-  const select = event.target as HTMLSelectElement
-  const next = select.value
+async function changePriority(next: string | number): Promise<void> {
+  const value = String(next)
   const previous = priorityValue.value
-  if (next === previous) return
-  if (prioritySaving.value) {
-    select.value = previous
-    return
-  }
-  if (!ISSUE_PRIORITY_OPTIONS.some((option) => option.value === next)) {
-    select.value = previous
+  if (value === previous) return
+  if (prioritySaving.value) return
+  if (!ISSUE_PRIORITY_OPTIONS.some((option) => option.value === value)) {
     priorityError.value = '优先级不合法，只能是高、中、低。'
     return
   }
-  priorityValue.value = next
+  priorityValue.value = value
   prioritySaving.value = true
   priorityError.value = ''
   try {
-    await requestPatch({ priority: next })
+    await requestPatch({ priority: value })
   } catch (cause) {
     priorityValue.value = previous
-    select.value = previous
     priorityError.value = errorMessage(cause)
   } finally {
     prioritySaving.value = false
   }
 }
 
-async function changeTrack(event: Event): Promise<void> {
-  const select = event.target as HTMLSelectElement
-  const next = select.value
+async function changeTrack(next: string | number): Promise<void> {
+  const value = String(next)
   const previous = trackValue.value
-  if (next === previous) return
-  if (trackSaving.value) {
-    select.value = previous
-    return
-  }
-  if (next && !trackOptions.value.some((option) => option.value === next)) {
-    select.value = previous
+  if (value === previous) return
+  if (trackSaving.value) return
+  if (value && !trackOptions.value.some((option) => option.value === value)) {
     trackError.value = 'Track 不在当前 Playbook 的 Track 列表里。'
     return
   }
-  trackValue.value = next
+  trackValue.value = value
   trackSaving.value = true
   trackError.value = ''
   try {
-    await requestPatch({ track: next })
+    await requestPatch({ track: value })
   } catch (cause) {
     trackValue.value = previous
-    select.value = previous
     trackError.value = errorMessage(cause)
   } finally {
     trackSaving.value = false
   }
+}
+
+/** Clicking the tag chrome (not the select itself) opens the tag's Select menu. */
+function openTagSelect(event: MouseEvent): void {
+  const target = event.target as Element | null
+  if (target?.closest('.ui-select')) return
+  const trigger = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLButtonElement>(
+    'button.ui-select-trigger',
+  )
+  if (trigger && !trigger.disabled) trigger.click()
 }
 
 /* -------------------------- pending approval banner ---------------------- */
@@ -260,21 +277,46 @@ const frameInputRef = ref<HTMLTextAreaElement | null>(null)
 const hasFrame = computed(() => (props.issue.frame ?? '').trim() !== '')
 const emptyFrameCopy = computed(() => emptyIssueFrameCopy(props.issue, props.agents))
 
+const goalDirty = computed(() => goalEditing.value && goalDraft.value !== goalBase.value)
+const frameDirty = computed(() => frameEditing.value && frameDraft.value !== frameBase.value)
 // Any unsaved draft in either editor blocks leaving via router / beforeunload.
-const dirty = computed(
-  () =>
-    (goalEditing.value && goalDraft.value !== goalBase.value) ||
-    (frameEditing.value && frameDraft.value !== frameBase.value),
-)
+const dirty = computed(() => goalDirty.value || frameDirty.value)
 const { allowLeave } = useUnsavedChanges(dirty)
 
 function startEditGoal(): void {
   if (goalSaving.value) return
+  if (goalEditing.value) {
+    void nextTick(() => goalInputRef.value?.focus?.())
+    return
+  }
   goalBase.value = props.issue.goal ?? ''
   goalDraft.value = goalBase.value
   goalError.value = ''
   goalEditing.value = true
   void nextTick(() => goalInputRef.value?.focus?.())
+}
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  const element = target as Element | null
+  return Boolean(element?.closest?.('a, button, input, textarea, select, [contenteditable]'))
+}
+
+function onGoalViewClick(event: MouseEvent): void {
+  if (isInteractiveTarget(event.target)) return
+  startEditGoal()
+}
+
+/** Enter/Space on an embedded link/control belongs to that control, not the edit block. */
+function onGoalViewKeydown(event: KeyboardEvent): void {
+  if (event.target !== event.currentTarget) return
+  if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return
+  event.preventDefault()
+  startEditGoal()
+}
+
+function onGoalBlur(): void {
+  if (goalSaving.value) return
+  if (!goalDirty.value && !goalError.value) goalEditing.value = false
 }
 
 function cancelGoal(): void {
@@ -285,7 +327,7 @@ function cancelGoal(): void {
 }
 
 async function saveGoal(): Promise<void> {
-  if (goalSaving.value || !goalEditing.value) return
+  if (goalSaving.value || !goalEditing.value || !goalDirty.value) return
   const content = goalDraft.value
   goalSaving.value = true
   goalError.value = ''
@@ -317,11 +359,33 @@ function onGoalKeydown(event: KeyboardEvent): void {
 
 function startEditFrame(): void {
   if (frameSaving.value) return
+  if (frameEditing.value) {
+    void nextTick(() => frameInputRef.value?.focus?.())
+    return
+  }
   frameBase.value = props.issue.frame ?? ''
   frameDraft.value = frameBase.value
   frameError.value = ''
   frameEditing.value = true
   void nextTick(() => frameInputRef.value?.focus?.())
+}
+
+function onFrameViewClick(event: MouseEvent): void {
+  if (isInteractiveTarget(event.target)) return
+  startEditFrame()
+}
+
+/** Enter/Space on an embedded link/control belongs to that control, not the edit block. */
+function onFrameViewKeydown(event: KeyboardEvent): void {
+  if (event.target !== event.currentTarget) return
+  if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return
+  event.preventDefault()
+  startEditFrame()
+}
+
+function onFrameBlur(): void {
+  if (frameSaving.value) return
+  if (!frameDirty.value && !frameError.value) frameEditing.value = false
 }
 
 function cancelFrame(): void {
@@ -332,7 +396,7 @@ function cancelFrame(): void {
 }
 
 async function saveFrame(): Promise<void> {
-  if (frameSaving.value || !frameEditing.value) return
+  if (frameSaving.value || !frameEditing.value || !frameDirty.value) return
   const content = frameDraft.value
   frameSaving.value = true
   frameError.value = ''
@@ -463,6 +527,21 @@ function closeOwnerDialog(): void {
 function changeActor(change: IssueChange) {
   return issueChangeActorView(change)
 }
+
+/** Changes are shown newest first even if an upstream list arrives unsorted. */
+const orderedChanges = computed(() =>
+  [...props.changes].sort((left, right) => {
+    const leftTime = Date.parse(left.createdAt || '') || 0
+    const rightTime = Date.parse(right.createdAt || '') || 0
+    if (rightTime !== leftTime) return rightTime - leftTime
+    const leftId = Number(left.id)
+    const rightId = Number(right.id)
+    if (Number.isFinite(leftId) && Number.isFinite(rightId) && rightId !== leftId) {
+      return rightId - leftId
+    }
+    return 0
+  }),
+)
 
 function changeTarget(change: IssueChange): string {
   return issueChangeMessageTarget(change)
@@ -679,99 +758,89 @@ onBeforeUnmount(() => {
         <span v-if="pendingBanner.path" class="issue-pending-go">去房间处理 <Icon name="chevron-right" :size="13" /></span>
       </a>
 
-      <div class="issue-head-row">
-        <div class="issue-detail-meta">
-          <button
-            v-if="ownerHasAgent && ownerView.status === 'active'"
-            type="button"
-            class="issue-leader"
-            data-testid="issue-owner"
-            :title="`打开 ${owner?.name ?? ownerView.ownerLabel} 的直聊`"
-            @click.stop="openLeader(props.issue.ownerAgentId)"
-          >
-            <Avatar
-              :name="owner?.name ?? ownerView.ownerLabel"
-              :seed="props.issue.ownerAgentId"
-              size="md"
-            />
-            <span class="issue-leader-copy">
-              <b>{{ owner?.name ?? ownerView.ownerLabel }}</b>
-              <small>
-                负责<template v-if="owner"> · {{ owner.runtime }} · {{ ownerPresence(owner) }}</template>
-              </small>
-            </span>
-            <span class="issue-leader-go">打开房间 <Icon name="chevron-right" :size="13" /></span>
-          </button>
-          <div
-            v-else
-            class="issue-leader issue-leader-static"
-            data-testid="issue-owner"
-            :data-owner-status="ownerView.status"
-          >
-            <Avatar
-              v-if="ownerHasAgent"
-              :name="ownerView.ownerLabel"
-              :seed="props.issue.ownerAgentId"
-              size="md"
-            />
-            <span class="issue-leader-copy">
-              <b>{{ ownerHasAgent ? ownerView.ownerLabel : '未指派' }}</b>
-              <small v-if="ownerHasAgent">
-                {{ ownerView.statusLabel }}<template v-if="owner"> · {{ owner.runtime }} · {{ ownerPresence(owner) }}</template>
-              </small>
-              <small v-else>未分配负责人 · {{ ownerView.statusLabel }}</small>
-            </span>
-          </div>
-          <span
-            class="owner-state-chip"
-            :class="`owner-tone-${ownerView.statusTone}`"
-            data-testid="issue-owner-status"
-          >{{ ownerView.statusLabel }}</span>
-          <span
-            v-if="ownerView.inFlight"
-            class="issue-inflight-chip"
-            :class="{ protected: ownerView.protectedInFlight }"
-            data-testid="issue-inflight"
-          >{{ ownerView.inFlightLabel }}</span>
-          <span class="issue-status-pill" :class="issueStatusToneClass" data-testid="issue-status">
-            {{ issueStatusText }}
-          </span>
-          <span class="issue-task-count">{{ props.tasks.length }} 个任务</span>
-        </div>
-      </div>
+      <div class="issue-tag-list" data-testid="issue-tags">
+        <button
+          v-if="ownerHasAgent && ownerView.status === 'active'"
+          type="button"
+          class="issue-tag issue-tag--leader issue-tag-button"
+          data-testid="issue-owner"
+          :title="leaderTagTitle"
+          @click.stop="openLeader(props.issue.ownerAgentId)"
+        >
+          <Avatar
+            :name="owner?.name ?? ownerView.ownerLabel"
+            :seed="props.issue.ownerAgentId"
+            size="sm"
+          />
+          <span class="issue-tag-label">{{ owner?.name ?? ownerView.ownerLabel }}</span>
+          <Icon name="chevron-right" :size="13" class="issue-tag-chevron" />
+        </button>
+        <span
+          v-else
+          class="issue-tag issue-tag--leader issue-tag-static"
+          :class="{ 'issue-tag--leader-avatar': ownerHasAgent }"
+          data-testid="issue-owner"
+          :data-owner-status="ownerView.status"
+          :title="leaderTagTitle"
+        >
+          <Avatar
+            v-if="ownerHasAgent"
+            :name="ownerView.ownerLabel"
+            :seed="props.issue.ownerAgentId"
+            size="sm"
+          />
+          <span class="issue-tag-label">{{ ownerHasAgent ? ownerView.ownerLabel : '未指派' }}</span>
+          <span class="issue-tag-note">{{ ownerHasAgent ? ownerView.statusLabel : '未分配负责人' }}</span>
+        </span>
 
-      <div class="issue-controls" data-testid="issue-controls">
-        <label class="issue-control">
-          <span class="issue-control-label">优先级</span>
-          <select
-            class="ui-control issue-control-select"
+        <span
+          v-if="ownerView.inFlight"
+          class="issue-inflight-chip"
+          :class="{ protected: ownerView.protectedInFlight }"
+          data-testid="issue-inflight"
+        >{{ ownerView.inFlightLabel }}</span>
+
+        <span class="issue-tag issue-tag--status" :class="issueStatusToneClass" data-testid="issue-status">
+          {{ issueStatusText }}
+        </span>
+
+        <div
+          class="issue-tag issue-tag--select issue-tag--priority"
+          data-testid="issue-priority-tag"
+          @click="openTagSelect"
+        >
+          <span class="issue-tag-key">优先级</span>
+          <Select
+            class="issue-tag-select"
             data-testid="issue-priority-select"
             aria-label="优先级"
-            :value="priorityValue"
+            :model-value="priorityValue"
+            :options="priorityOptions"
+            placeholder="未设置"
             :disabled="prioritySaving"
-            @change="changePriority"
-          >
-            <option v-if="!priorityValid" value="" disabled>未设置</option>
-            <option v-for="option in ISSUE_PRIORITY_OPTIONS" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option>
-          </select>
-        </label>
-        <label class="issue-control">
-          <span class="issue-control-label">Track</span>
-          <select
-            class="ui-control issue-control-select"
+            @update:model-value="changePriority"
+          />
+        </div>
+
+        <div
+          class="issue-tag issue-tag--select issue-tag--track"
+          data-testid="issue-track-tag"
+          @click="openTagSelect"
+        >
+          <span class="issue-tag-key">Track</span>
+          <Select
+            class="issue-tag-select"
             data-testid="issue-track-select"
             aria-label="Track"
-            :value="trackValue"
+            :model-value="trackValue"
+            :options="trackOptions"
+            placeholder="未设置"
             :disabled="trackSaving"
-            @change="changeTrack"
-          >
-            <option v-for="option in trackOptions" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option>
-          </select>
-        </label>
+            @update:model-value="changeTrack"
+          />
+        </div>
+
+        <span class="issue-task-count">{{ props.tasks.length }} 个任务</span>
       </div>
       <div v-if="priorityError || trackError" class="issue-patch-errors">
         <p v-if="priorityError" class="issue-edit-error" data-testid="issue-priority-error" role="alert">
@@ -785,9 +854,11 @@ onBeforeUnmount(() => {
       <ErrorBanner
         v-if="props.actionError"
         class="issue-action-error"
-        :message="props.actionError"
+        message="操作失败，请重试。"
+        :hint="props.actionError"
+        retry-label="重试操作"
         :retrying="props.actionBusy"
-        :on-retry="props.onRetry"
+        :on-retry="props.onRetryAction"
         test-id="issue-action-error"
       />
     </header>
@@ -802,24 +873,11 @@ onBeforeUnmount(() => {
     >
       <b class="issue-owner-note-title">{{ ownerView.warning.title }}</b>
       <p>{{ ownerView.warning.detail }}</p>
-      <p v-if="ownerView.claimHint" class="issue-owner-note-hint" data-testid="issue-owner-claim-hint">
-        <code>{{ ownerView.claimHint }}</code>
-      </p>
-      <p v-if="ownerView.overrideHint" class="issue-owner-note-hint" data-testid="issue-owner-override-hint">
-        <code>{{ ownerView.overrideHint }}</code>
-      </p>
     </section>
 
     <section class="issue-block issue-edit-section" data-testid="issue-goal-section">
       <div class="issue-block-head">
         <h3>背景和想要的结果</h3>
-        <Button
-          v-if="!goalEditing"
-          size="sm"
-          variant="quiet"
-          data-testid="issue-goal-edit"
-          :on-click="startEditGoal"
-        >编辑</Button>
       </div>
       <template v-if="goalEditing">
         <textarea
@@ -830,47 +888,53 @@ onBeforeUnmount(() => {
           aria-label="背景和想要的结果"
           :disabled="goalSaving"
           @keydown="onGoalKeydown"
+          @blur="onGoalBlur"
         ></textarea>
         <p v-if="goalError" class="issue-edit-error" data-testid="issue-goal-error" role="alert">
           {{ goalError }}
         </p>
         <div class="issue-edit-actions">
-          <Button
-            size="sm"
-            variant="solid"
-            data-testid="issue-goal-save"
-            :loading="goalSaving"
-            :disabled="goalSaving"
-            :on-click="saveGoal"
-          >保存</Button>
-          <Button
-            size="sm"
-            variant="quiet"
-            data-testid="issue-goal-cancel"
-            :disabled="goalSaving"
-            :on-click="cancelGoal"
-          >取消</Button>
           <span class="issue-edit-hint">⌘/Ctrl + Enter 保存 · Esc 取消</span>
+          <div v-if="goalDirty" class="issue-edit-icons" data-testid="issue-goal-actions">
+            <IconButton
+              data-testid="issue-goal-save"
+              label="保存"
+              title="保存"
+              :on-click="saveGoal"
+            >
+              <Icon name="check" :size="15" />
+            </IconButton>
+            <IconButton
+              data-testid="issue-goal-cancel"
+              label="取消"
+              title="取消"
+              :on-click="cancelGoal"
+            >
+              <Icon name="close" :size="15" />
+            </IconButton>
+          </div>
         </div>
       </template>
-      <MarkdownView
+      <div
         v-else
-        class="issue-markdown-body issue-goal-content"
-        data-testid="issue-goal"
-        :source="props.issue.goal"
-      />
+        class="issue-direct-edit"
+        data-testid="issue-goal-view"
+        tabindex="0"
+        aria-label="编辑背景和想要的结果"
+        @click="onGoalViewClick"
+        @keydown="onGoalViewKeydown"
+      >
+        <MarkdownView
+          class="issue-markdown-body issue-goal-content"
+          data-testid="issue-goal"
+          :source="props.issue.goal"
+        />
+      </div>
     </section>
 
     <section class="issue-block issue-edit-section" data-testid="issue-frame-section">
       <div class="issue-block-head">
         <h3>Frame</h3>
-        <Button
-          v-if="!frameEditing"
-          size="sm"
-          variant="quiet"
-          data-testid="issue-frame-edit"
-          :on-click="startEditFrame"
-        >编辑</Button>
       </div>
       <template v-if="frameEditing">
         <textarea
@@ -881,30 +945,42 @@ onBeforeUnmount(() => {
           aria-label="Frame"
           :disabled="frameSaving"
           @keydown="onFrameKeydown"
+          @blur="onFrameBlur"
         ></textarea>
         <p v-if="frameError" class="issue-edit-error" data-testid="issue-frame-error" role="alert">
           {{ frameError }}
         </p>
         <div class="issue-edit-actions">
-          <Button
-            size="sm"
-            variant="solid"
-            data-testid="issue-frame-save"
-            :loading="frameSaving"
-            :disabled="frameSaving"
-            :on-click="saveFrame"
-          >保存</Button>
-          <Button
-            size="sm"
-            variant="quiet"
-            data-testid="issue-frame-cancel"
-            :disabled="frameSaving"
-            :on-click="cancelFrame"
-          >取消</Button>
           <span class="issue-edit-hint">⌘/Ctrl + Enter 保存 · Esc 取消</span>
+          <div v-if="frameDirty" class="issue-edit-icons" data-testid="issue-frame-actions">
+            <IconButton
+              data-testid="issue-frame-save"
+              label="保存"
+              title="保存"
+              :on-click="saveFrame"
+            >
+              <Icon name="check" :size="15" />
+            </IconButton>
+            <IconButton
+              data-testid="issue-frame-cancel"
+              label="取消"
+              title="取消"
+              :on-click="cancelFrame"
+            >
+              <Icon name="close" :size="15" />
+            </IconButton>
+          </div>
         </div>
       </template>
-      <template v-else>
+      <div
+        v-else
+        class="issue-direct-edit"
+        data-testid="issue-frame-view"
+        tabindex="0"
+        aria-label="编辑 Frame"
+        @click="onFrameViewClick"
+        @keydown="onFrameViewKeydown"
+      >
         <p v-if="!hasFrame" class="issue-empty issue-frame-empty" data-testid="issue-frame-empty">
           {{ emptyFrameCopy }}
         </p>
@@ -914,7 +990,7 @@ onBeforeUnmount(() => {
           data-testid="issue-frame"
           :source="props.issue.frame ?? ''"
         />
-      </template>
+      </div>
     </section>
 
     <section class="issue-block issue-tasks-block" data-testid="issue-tasks">
@@ -927,6 +1003,7 @@ onBeforeUnmount(() => {
         v-if="props.error"
         message="issue 加载失败，请重试。"
         :hint="props.error"
+        retry-label="刷新"
         :retrying="props.loading"
         :on-retry="props.onRetry"
         test-id="issue-error"
@@ -1032,6 +1109,7 @@ onBeforeUnmount(() => {
         v-if="props.changesError"
         message="改动记录加载失败，请重试。"
         :hint="props.changesError"
+        retry-label="刷新"
         :retrying="props.changesLoading"
         :on-retry="props.onRetryChanges"
         test-id="issue-changes-error"
@@ -1051,38 +1129,40 @@ onBeforeUnmount(() => {
         description="对 issue 的编辑、改派、取消、重新打开和归档都会记录在这里。"
         data-testid="issue-changes-empty"
       />
-      <ol v-if="props.changes.length" class="issue-change-list" data-testid="issue-change-list">
-        <li
-          v-for="change in props.changes"
-          :key="issueChangeKey(change)"
-          class="issue-change-item"
-          data-testid="issue-change-row"
-          :data-change-id="String(change.id)"
-          :data-action="change.action"
-        >
-          <div class="issue-change-main">
-            <div class="issue-change-meta">
-              <span class="issue-change-actor" data-testid="issue-change-actor">{{ changeActor(change).label }}</span>
-              <span
-                v-if="changeActor(change).roleTag"
-                class="issue-change-role"
-                data-testid="issue-change-role"
-              >{{ changeActor(change).roleTag }}</span>
-              <time class="issue-change-time" data-testid="issue-change-time" :datetime="change.createdAt || undefined">
-                {{ formatDateTime(change.createdAt) || '—' }}
-              </time>
+      <div v-if="props.changes.length" class="issue-change-card" data-testid="issue-change-card">
+        <ol class="issue-change-list" data-testid="issue-change-list">
+          <li
+            v-for="change in orderedChanges"
+            :key="issueChangeKey(change)"
+            class="issue-change-item"
+            data-testid="issue-change-row"
+            :data-change-id="String(change.id)"
+            :data-action="change.action"
+          >
+            <div class="issue-change-main">
+              <div class="issue-change-meta">
+                <span class="issue-change-actor" data-testid="issue-change-actor">{{ changeActor(change).label }}</span>
+                <span
+                  v-if="changeActor(change).roleTag"
+                  class="issue-change-role"
+                  data-testid="issue-change-role"
+                >{{ changeActor(change).roleTag }}</span>
+                <time class="issue-change-time" data-testid="issue-change-time" :datetime="change.createdAt || undefined">
+                  {{ formatDateTime(change.createdAt) || '—' }}
+                </time>
+              </div>
+              <p class="issue-change-summary" data-testid="issue-change-summary">{{ change.summary }}</p>
             </div>
-            <p class="issue-change-summary" data-testid="issue-change-summary">{{ change.summary }}</p>
-          </div>
-          <a
-            v-if="changeTarget(change)"
-            class="issue-change-message"
-            :href="changeTarget(change)"
-            data-testid="issue-change-message-link"
-            @click.prevent.stop="openChangeMessage(changeTarget(change))"
-          >查看消息</a>
-        </li>
-      </ol>
+            <a
+              v-if="changeTarget(change)"
+              class="issue-change-message"
+              :href="changeTarget(change)"
+              data-testid="issue-change-message-link"
+              @click.prevent.stop="openChangeMessage(changeTarget(change))"
+            >查看消息</a>
+          </li>
+        </ol>
+      </div>
     </section>
 
     <IssueEditDialog
@@ -1109,6 +1189,8 @@ onBeforeUnmount(() => {
 .issue-detail-head {
   padding-bottom: var(--space-4);
   margin-bottom: var(--space-4);
+  /* The first .issue-block below draws the shared top divider; avoid a double line. */
+  border-bottom: 0;
 }
 .issue-detail-title {
   font-size: 30px;
@@ -1155,80 +1237,171 @@ onBeforeUnmount(() => {
   font-size: 12px;
   white-space: nowrap;
 }
-.issue-head-row {
+.issue-tag-list {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-2-5);
-}
-.issue-head-row .issue-detail-meta {
-  flex: 1 1 0;
-  min-width: 0;
-  flex-wrap: wrap;
-  gap: var(--space-2-5);
-}
-.issue-head-row .issue-status-pill {
-  margin-left: auto;
-}
-.issue-actions {
-  display: flex;
   align-items: center;
-  gap: var(--space-1-5);
-  flex: 0 0 auto;
-}
-.issue-actions [data-testid='issue-cancel'] {
-  color: var(--red);
-}
-.issue-leader-static {
-  cursor: default;
-}
-.issue-leader-static:hover {
-  border-color: var(--hair);
-  background: var(--sheet);
-}
-.issue-action-error {
+  gap: var(--space-2);
   margin-top: var(--space-3);
 }
-.issue-status-pill.bad {
-  color: var(--red);
-}
-.issue-status-pill.warn {
-  color: var(--amber);
-}
-.issue-status-pill.done {
-  color: var(--green);
-}
-.issue-status-pill.active {
-  color: var(--copper-ink);
-}
-.issue-status-pill.draft {
-  color: var(--muted);
-}
-.issue-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
-}
-.issue-control {
+.issue-tag {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  font-size: 12px;
+  min-height: 28px;
+  max-width: 100%;
+  padding: 2px 10px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.issue-tag-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.issue-tag-note {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.issue-tag-button {
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 1.4;
+  transition:
+    border-color 0.15s var(--ease),
+    background 0.15s var(--ease);
+}
+.issue-tag-button:hover {
+  border-color: var(--hair-strong);
+  background: var(--sheet-2);
+}
+.issue-tag-button:focus-visible {
+  outline: none;
+  border-color: var(--copper);
+  box-shadow: 0 0 0 3px rgba(160, 78, 44, 0.16);
+}
+.issue-tag--leader {
+  gap: var(--space-1-5);
+}
+.issue-tag--leader-avatar {
+  padding-left: 5px;
+}
+.issue-tag-static {
+  cursor: default;
+}
+.issue-tag-chevron {
+  flex: 0 0 auto;
+  color: var(--copper);
+}
+.issue-tag--status {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+}
+.issue-tag--status.active {
+  color: var(--copper-ink);
+}
+.issue-tag--status.done {
+  color: var(--green);
+}
+.issue-tag--status.warn {
+  color: var(--amber);
+}
+.issue-tag--status.bad {
+  color: var(--red);
+}
+.issue-tag--status.draft {
   color: var(--muted);
 }
-.issue-control-select {
-  min-width: 110px;
-  height: 28px;
-  padding: 0 var(--space-2);
-  font-size: 12.5px;
+.issue-tag--select {
+  gap: 4px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+.issue-tag--select:hover {
+  border-color: var(--hair-strong);
+  background: var(--sheet-2);
+}
+.issue-tag-key {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.issue-tag--select :deep(.ui-select) {
+  min-width: 0;
+  max-width: 220px;
+}
+.issue-tag--select :deep(.ui-select-trigger) {
+  height: 22px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  gap: 2px;
+  font-size: 11.5px;
+  color: inherit;
+}
+.issue-tag--select :deep(.ui-select-trigger:hover),
+.issue-tag--select :deep(.ui-select--open .ui-select-trigger) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.issue-tag--select :deep(.ui-select-trigger:focus-visible) {
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--copper-ink);
+}
+.issue-tag--select :deep(.ui-select-chevron) {
+  width: 10px;
+  height: 10px;
+}
+.issue-tag-list .issue-inflight-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.issue-task-count {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.issue-action-error {
+  margin-top: var(--space-3);
 }
 .issue-patch-errors {
   margin-top: var(--space-2);
 }
 .issue-edit-section .issue-block-head {
   align-items: center;
+}
+.issue-direct-edit {
+  cursor: text;
+  border-radius: 6px;
+  outline: none;
+  transition: background-color 0.15s var(--ease);
+}
+.issue-direct-edit:hover {
+  background: color-mix(in srgb, var(--sheet-2) 60%, transparent);
+}
+.issue-direct-edit:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
 }
 .issue-markdown-body {
   overflow-wrap: anywhere;
@@ -1245,9 +1418,16 @@ onBeforeUnmount(() => {
 .issue-edit-actions {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-2-5);
+}
+.issue-edit-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
 }
 .issue-edit-hint {
   color: var(--muted);
@@ -1261,7 +1441,6 @@ onBeforeUnmount(() => {
 }
 .issue-frame-empty {
   color: var(--muted);
-  font-style: italic;
 }
 .issue-tasks-skeleton {
   display: grid;
@@ -1295,9 +1474,10 @@ onBeforeUnmount(() => {
   scroll-margin-top: 24px;
   transition: background-color 0.2s var(--ease);
 }
+/* 184: highlight uses a rounded tinted fill, no inset left bar. */
 .task-highlight {
+  border-radius: 6px;
   background: color-mix(in srgb, var(--amber) 14%, transparent);
-  box-shadow: inset 2px 0 0 var(--amber);
 }
 .task-summary {
   color: var(--ink);
@@ -1477,6 +1657,15 @@ onBeforeUnmount(() => {
 .issue-changes-block {
   margin-top: var(--space-4);
 }
+.issue-change-card {
+  max-height: 264px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--sheet);
+}
 .issue-change-list {
   list-style: none;
   margin: 0;
@@ -1486,65 +1675,66 @@ onBeforeUnmount(() => {
 }
 .issue-change-item {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2-5) 0;
-  border-top: 1px solid var(--hair);
+  gap: var(--space-2);
+  padding: var(--space-1-5) 0;
+  border-top: 1px solid color-mix(in srgb, var(--hair) 70%, transparent);
 }
 .issue-change-item:first-child {
   border-top: 0;
 }
 .issue-change-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 1px var(--space-2);
   min-width: 0;
   flex: 1 1 auto;
 }
 .issue-change-meta {
-  display: flex;
+  display: inline-flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: var(--space-1-5);
-  margin-bottom: 3px;
+  margin: 0;
 }
 .issue-change-actor {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-2);
 }
 .issue-change-role {
-  font-size: 10.5px;
+  font-size: 9.5px;
   color: var(--muted);
   border: 1px solid var(--hair);
   border-radius: 999px;
-  padding: 0 5px;
+  padding: 0 4px;
   line-height: 1.5;
 }
 .issue-change-time {
-  font-size: 11px;
+  font-family: var(--mono);
+  font-size: 9.5px;
   color: var(--muted);
 }
 .issue-change-summary {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 .issue-change-message {
   flex: 0 0 auto;
-  align-self: center;
-  padding: 3px 8px;
-  border: 1px solid var(--hair-strong);
-  border-radius: 5px;
-  background: var(--paper);
-  color: var(--copper-ink);
-  font-size: 11.5px;
-  text-decoration: none;
+  align-self: baseline;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
   white-space: nowrap;
 }
 .issue-change-message:hover {
-  border-color: var(--copper);
-  background: var(--sheet-2);
+  color: var(--copper-ink);
 }
 @media (max-width: 720px) {
   .issue-detail-title {
@@ -1554,15 +1744,8 @@ onBeforeUnmount(() => {
     padding-bottom: var(--space-3-5);
     margin-bottom: var(--space-3-5);
   }
-  .issue-head-row .issue-detail-meta {
-    flex: 1 1 100%;
-    flex-wrap: wrap;
-  }
-  .issue-head-row .issue-status-pill {
-    margin-left: 0;
-  }
-  .issue-actions {
-    margin-left: 0;
+  .issue-tag-list {
+    gap: var(--space-1-5);
   }
   .task-field {
     grid-template-columns: 1fr;

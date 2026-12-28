@@ -1,4 +1,4 @@
-import type { NavSection } from '../router'
+import { routePath, type NavSection } from './routeTable'
 
 export interface NavItemDefinition {
   id: NavSection
@@ -10,7 +10,7 @@ export interface NavItemDefinition {
 
 /** Primary navigation used by the desktop sidebar. */
 export const navItems: NavItemDefinition[] = [
-  { id: 'projects', label: '项目', icon: 'projects', path: '/projects' },
-  { id: 'leaders', label: '房间', icon: 'leader', path: '/rooms' },
-  { id: 'settings', label: '设置', icon: 'settings', path: '/settings' },
+  { id: 'projects', label: '项目', icon: 'projects', path: routePath({ name: 'projects' }) },
+  { id: 'leaders', label: '房间', icon: 'leader', path: routePath({ name: 'leaders' }) },
+  { id: 'settings', label: '设置', icon: 'settings', path: routePath({ name: 'settings' }) },
 ]

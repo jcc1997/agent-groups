@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
@@ -34,7 +35,12 @@ func TestT7DuplicateAckPreservesDegradedMetadataAcrossRestart(t *testing.T) {
 	t.Cleanup(func() { _ = exec1.Close() })
 
 	for _, agentID := range []string{"busy-agent", "idle-agent"} {
-		spec := nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"}
+		spec := nodewire.AgentSpec{
+			AgentSpec: protocol.AgentSpec{
+				AgentID: agentID,
+				Runtime: "fake",
+			},
+		}
 		if ack := dispatchAck(t, exec1, startFrame("cmd-start-"+agentID, agentID, spec)); ack.ErrorCode != "" {
 			t.Fatalf("start %s: %+v", agentID, ack)
 		}
@@ -115,7 +121,12 @@ func TestT7ExecutorSnapshotAndAckShareTurnActiveAndSignal(t *testing.T) {
 	t.Cleanup(func() { _ = exec.Close() })
 
 	const agentID = "turn-sync-agent"
-	startAck := dispatchAck(t, exec, startFrame("cmd-turn-start", agentID, nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"}))
+	startAck := dispatchAck(t, exec, startFrame("cmd-turn-start", agentID, nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: agentID,
+			Runtime: "fake",
+		},
+	}))
 	if startAck.ErrorCode != "" {
 		t.Fatalf("start: %+v", startAck)
 	}
@@ -184,7 +195,12 @@ func TestT7ExecutorCancelBoundDelegatesToBackendCancelTurn(t *testing.T) {
 	t.Cleanup(func() { _ = exec.Close() })
 
 	const agentID = "bound-cancel-agent"
-	if ack := dispatchAck(t, exec, startFrame("cmd-bound-start", agentID, nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"})); ack.ErrorCode != "" {
+	if ack := dispatchAck(t, exec, startFrame("cmd-bound-start", agentID, nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: agentID,
+			Runtime: "fake",
+		},
+	})); ack.ErrorCode != "" {
 		t.Fatalf("start: %+v", ack)
 	}
 	stub.mu.Lock()
@@ -248,6 +264,10 @@ func TestT7ExecutorCancelBoundDelegatesToBackendCancelTurn(t *testing.T) {
 	if stale.TurnToken != "turn-t2" || stale.TurnActive == nil || !*stale.TurnActive {
 		t.Fatalf("stale cancel ack turn = token:%q active:%v, want active T2", stale.TurnToken, stale.TurnActive)
 	}
+	// Neither bound cancel may fall back to an unconditional backend Cancel.
+	if got := stub.unconditionalCancelCount(); got != 0 {
+		t.Fatalf("bound cancels invoked unconditional Cancel %d time(s), want 0", got)
+	}
 }
 
 // Live Snapshot() branch must expose the persisted last-applied mode/degraded
@@ -261,7 +281,12 @@ func TestT7ExecutorLiveSnapshotCarriesLastAppliedMode(t *testing.T) {
 	exec := newExecutor(stub, t.TempDir(), t.TempDir(), "test-version", testLogger())
 	t.Cleanup(func() { _ = exec.Close() })
 	const agentID = "live-snapshot-agent"
-	if ack := dispatchAck(t, exec, startFrame("cmd-live-start", agentID, nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"})); ack.ErrorCode != "" {
+	if ack := dispatchAck(t, exec, startFrame("cmd-live-start", agentID, nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: agentID,
+			Runtime: "fake",
+		},
+	})); ack.ErrorCode != "" {
 		t.Fatalf("start: %+v", ack)
 	}
 	if ack := dispatchAck(t, exec, deliverFrame("dlv-live-seq2", agentID, "steer accepted as followup", "steer", 2)); ack.ErrorCode != "" {

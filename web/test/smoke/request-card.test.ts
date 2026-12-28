@@ -1,7 +1,7 @@
 import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatMessage as ViewChatMessage } from '../../src/types'
+import type { MessageView as ViewChatMessage } from '../../src/types'
 import { normalizeMessage, sendRequestDecision } from '../../src/api/rooms'
 import type { DecisionState, MessageContentObject, RequestState } from '../../src/api/types'
 import DecisionCard from '../../src/components/room/DecisionCard.vue'
@@ -328,6 +328,30 @@ describe('rooms.decideRequest store integration', () => {
     expect(state?.pendingWith).toBeUndefined()
     expect(state?.result?.label).toBe('task 已完成')
   })
+
+  it('applies a withdrawn message.updated projection and clears pendingWith', () => {
+    const rooms = seedRequest()
+    expect(rooms.messagesOf('room-1')[0]?.requests?.[0]?.status).toBe('pending')
+    rooms.applyIncomingMessage(
+      {
+        roomId: 'room-1',
+        message: {
+          id: 'req-1',
+          seq: 1,
+          author: 'leader-1',
+          authorKind: 'leader',
+          kind: 'text',
+          content: [{ type: 'request', kind: 'handback', body: '请确认' }],
+          requests: [{ status: 'withdrawn' }],
+        },
+      },
+      { countUnread: false },
+    )
+    const state = rooms.messagesOf('room-1')[0]?.requests?.[0]
+    expect(state?.status).toBe('withdrawn')
+    expect(state?.pendingWith).toBeUndefined()
+    expect(state?.decidedBy).toBeUndefined()
+  })
 })
 
 describe('RequestCard pending state and actions', () => {
@@ -596,6 +620,24 @@ describe('RequestCard pending state and actions', () => {
     expect(wrapper.find('[data-testid="request-approve"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="request-reject"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('line 10')
+    await wrapper.get('[data-testid="request-summary"]').trigger('click')
+    expect(wrapper.get('[data-testid="request-detail"]').text()).toContain('line 10')
+  })
+
+  it('turns a pending card into 不用批了 when the server state becomes withdrawn', async () => {
+    const wrapper = mountRequest()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="request-card"]').attributes('data-request-status')).toBe('pending')
+    expect(wrapper.find('[data-testid="request-approve"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="request-waiting"]').exists()).toBe(true)
+
+    await wrapper.setProps({ state: { status: 'withdrawn' } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="request-card"]').attributes('data-request-status')).toBe('withdrawn')
+    expect(wrapper.get('[data-testid="request-withdrawn"]').text()).toBe('不用批了')
+    expect(wrapper.find('[data-testid="request-approve"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="request-reject"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="request-waiting"]').exists()).toBe(false)
     await wrapper.get('[data-testid="request-summary"]').trigger('click')
     expect(wrapper.get('[data-testid="request-detail"]').text()).toContain('line 10')
   })

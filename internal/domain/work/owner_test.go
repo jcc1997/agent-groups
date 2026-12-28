@@ -164,15 +164,16 @@ func TestInFlightProtectedErrorDetails(t *testing.T) {
 	c := ownerBase()
 	c.OwnerRunning = true
 	err := InFlightProtectedError(c)
-	requireOwnerErr(t, err, shared.CodeForbidden, "in-flight", "Boss")
+	requireOwnerErr(t, err, shared.CodeForbidden, "in-flight", "CoS")
 	if !strings.Contains(err.Message, "Alice (leader-a)") || !strings.Contains(err.Message, "1 in-progress task(s): task_1") {
 		t.Fatalf("message lacks owner/in-flight detail: %q", err.Message)
 	}
 	if strings.Contains(err.Message, "owner agent is currently running") {
 		t.Fatalf("message wrongly uses ownerRunning as the in-flight reason: %q", err.Message)
 	}
-	if !strings.Contains(err.Hint, "/api/v1/issues/iss_owner_1/owner") || !strings.Contains(err.Hint, "scope") {
-		t.Fatalf("hint lacks Boss override path/scope: %q", err.Hint)
+	if !strings.Contains(err.Hint, "issue_owner") || !strings.Contains(err.Hint, "claim/transfer/release") ||
+		strings.Contains(err.Hint, "Boss") {
+		t.Fatalf("team-visible hint should point at CoS issue_owner without naming Boss: %q", err.Hint)
 	}
 	details, ok := err.Details.(map[string]any)
 	if !ok {
@@ -182,9 +183,8 @@ func TestInFlightProtectedErrorDetails(t *testing.T) {
 		details["ownerStatus"] != OwnerStatusActive || details["inFlightTaskCount"] != 1 || details["ownerRunning"] != true {
 		t.Fatalf("details = %#v", details)
 	}
-	override, _ := details["bossOverride"].(map[string]any)
-	if override["method"] != "POST" || override["path"] != "/api/v1/issues/iss_owner_1/owner" {
-		t.Fatalf("override details = %#v", details["bossOverride"])
+	if _, has := details["bossOverride"]; has {
+		t.Fatalf("team-visible details must not expose Boss override info: %#v", details)
 	}
 }
 

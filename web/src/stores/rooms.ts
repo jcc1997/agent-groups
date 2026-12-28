@@ -76,6 +76,11 @@ export const useRoomsStore = defineStore('rooms', () => {
   const hasLaterByRoom = ref<Record<string, boolean>>({})
   // First unread seq from an unpositioned newest-page response (CoS Chat).
   const unreadFromSeqByRoom = ref<Record<string, number>>({})
+  // Thread replies fetched for a deep-linked thread whose root/replies sit
+  // outside the loaded room window. Kept as a view overlay so the main
+  // window bounds/cursors stay untouched; mergeMessage removes an entry once
+  // the same reply arrives through a room page or SSE.
+  const threadExtrasByRoom = ref<Record<string, Record<string, ChatMessage>>>({})
   // Boss unread per room. Seeded from the room summary projection and kept
   // live from SSE; reading a room (GET messages advances the boss cursor) clears it.
   const unreadByRoom = ref<Record<string, number>>({})
@@ -91,6 +96,19 @@ export const useRoomsStore = defineStore('rooms', () => {
 
   function messagesOf(roomId: string): ChatMessage[] {
     return messagesByRoom.value[roomId] ?? []
+  }
+
+  /** Messages for conversation views: the room window plus thread deep-link extras. */
+  function messagesForView(roomId: string): ChatMessage[] {
+    const base = messagesOf(roomId)
+    const extras = threadExtrasByRoom.value[roomId]
+    if (!extras) return base
+    const seen = new Set(base.map((message) => message.id))
+    const extra = Object.values(extras).filter((message) => message.id && !seen.has(message.id))
+    if (!extra.length) return base
+    return [...base, ...extra].sort((a, b) =>
+      a.seq > 0 && b.seq > 0 ? a.seq - b.seq : 0,
+    )
   }
 
   function latestSeqOf(roomId: string): number {
@@ -168,6 +186,9 @@ export const useRoomsStore = defineStore('rooms', () => {
   /** Merge one message; returns true only when it appended a new room entry. */
   function mergeMessage(roomId: string, message: Message): boolean {
     noteEarliestSeq(roomId, message.seq)
+    if (threadExtrasByRoom.value[roomId]?.[message.id]) {
+      delete threadExtrasByRoom.value[roomId][message.id]
+    }
     // A Hub echo carrying the same clientRequestId confirms the send: its
     // outbox record is no longer pending.
     if (message.clientRequestId) removeOutboxMessage(roomId, message.clientRequestId)
@@ -415,6 +436,36 @@ export const useRoomsStore = defineStore('rooms', () => {
    * return to the newest window. Local pending/failed optimistic messages are
    * kept; the window bounds drive both earlier and later pagination.
    */
+  function applyWindowPage(roomId: string, page: MessagePage): void {
+    const previous = messagesByRoom.value[roomId] ?? []
+    const localPending = previous.filter(
+      (message) => (message.pending || message.failed) && message.seq === 0,
+    )
+    const list: ChatMessage[] = page.messages.map((message) => ({ ...message }))
+    for (const local of localPending) {
+      const alreadyReturned = list.some(
+        (message) =>
+          message.id === local.id ||
+          (local.clientRequestId !== undefined &&
+            message.clientRequestId !== undefined &&
+            (message.clientRequestId === local.clientRequestId ||
+              message.clientRequestId.startsWith(`${local.clientRequestId}#`))),
+      )
+      if (!alreadyReturned) list.push(local)
+    }
+    sortMessages(list)
+    messagesByRoom.value[roomId] = list
+    if (page.room) upsertRoom(page.room)
+    const seqs = page.messages.map((message) => message.seq).filter((seq) => seq > 0)
+    const minSeq = seqs.length ? Math.min(...seqs) : 0
+    const maxSeq = seqs.length ? Math.max(...seqs) : 0
+    earliestSeqByRoom.value[roomId] = minSeq
+    latestSeqByRoom.value[roomId] = maxSeq
+    historySettledByRoom.value[roomId] = minSeq <= 1
+    const roomLatest = Math.max(page.latestSeq, roomsById.value[roomId]?.latestSeq ?? 0)
+    hasLaterByRoom.value[roomId] = maxSeq > 0 && maxSeq < roomLatest
+  }
+
   async function loadAround(
     roomId: string,
     options: { messageId?: string; aroundSeq?: number; limit?: number } = {},
@@ -433,33 +484,50 @@ export const useRoomsStore = defineStore('rooms', () => {
         limit,
       })
       if (!page.messages.length) return false
-      const previous = messagesByRoom.value[roomId] ?? []
-      const localPending = previous.filter(
-        (message) => (message.pending || message.failed) && message.seq === 0,
-      )
-      const list: ChatMessage[] = page.messages.map((message) => ({ ...message }))
-      for (const local of localPending) {
-        const alreadyReturned = list.some(
-          (message) =>
-            message.id === local.id ||
-            (local.clientRequestId !== undefined &&
-              message.clientRequestId !== undefined &&
-              (message.clientRequestId === local.clientRequestId ||
-                message.clientRequestId.startsWith(`${local.clientRequestId}#`))),
-        )
-        if (!alreadyReturned) list.push(local)
+      applyWindowPage(roomId, page)
+      return true
+    } catch (cause) {
+      messagesError.value[roomId] = errorMessage(cause)
+      return false
+    } finally {
+      loadingMessages.value[roomId] = false
+    }
+  }
+
+  /**
+   * Load a deep-linked thread whose root/replies are outside the current room
+   * window (for example `/rooms/{room}?thread={reply-id}` after a refresh):
+   * fetch that thread's replies, centre the room window on the root message,
+   * and keep the replies as a view overlay (deduped against room pages).
+   * Returns false when the root cannot be loaded.
+   */
+  async function loadThread(roomId: string, threadId: string): Promise<boolean> {
+    if (!threadId) return false
+    loadingMessages.value[roomId] = true
+    messagesError.value[roomId] = ''
+    try {
+      let threadPage = await listMessages(roomId, { threadRootId: threadId, limit: 200 })
+      let replies = threadPage.messages.filter((message) => Boolean(message.threadRootId))
+      if (replies.length >= 200 && !replies.some((message) => message.id === threadId)) {
+        // Very long thread and the deep link points at an older reply: fetch
+        // the reply's own neighbourhood inside the thread.
+        threadPage = await listMessages(roomId, {
+          threadRootId: threadId,
+          aroundMessageId: threadId,
+          limit: 51,
+        })
+        replies = threadPage.messages.filter((message) => Boolean(message.threadRootId))
       }
-      sortMessages(list)
-      messagesByRoom.value[roomId] = list
-      if (page.room) upsertRoom(page.room)
-      const seqs = page.messages.map((message) => message.seq).filter((seq) => seq > 0)
-      const minSeq = seqs.length ? Math.min(...seqs) : 0
-      const maxSeq = seqs.length ? Math.max(...seqs) : 0
-      earliestSeqByRoom.value[roomId] = minSeq
-      latestSeqByRoom.value[roomId] = maxSeq
-      historySettledByRoom.value[roomId] = minSeq <= 1
-      const roomLatest = Math.max(page.latestSeq, roomsById.value[roomId]?.latestSeq ?? 0)
-      hasLaterByRoom.value[roomId] = maxSeq > 0 && maxSeq < roomLatest
+      const rootId = replies[0]?.threadRootId || threadId
+      const rootPage = await listMessages(roomId, { aroundMessageId: rootId, limit: 51 })
+      if (!rootPage.messages.length) return false
+      applyWindowPage(roomId, rootPage)
+      if (replies.length) {
+        const extra = threadExtrasByRoom.value[roomId] ?? (threadExtrasByRoom.value[roomId] = {})
+        for (const reply of replies) {
+          if (reply.id) extra[reply.id] = { ...reply }
+        }
+      }
       return true
     } catch (cause) {
       messagesError.value[roomId] = errorMessage(cause)
@@ -771,6 +839,7 @@ export const useRoomsStore = defineStore('rooms', () => {
     roomsById.value = {}
     roomIdsByAgent.value = {}
     messagesByRoom.value = {}
+    threadExtrasByRoom.value = {}
     latestSeqByRoom.value = {}
     earliestSeqByRoom.value = {}
     historySettledByRoom.value = {}
@@ -804,6 +873,7 @@ export const useRoomsStore = defineStore('rooms', () => {
     agentRoomsLoading,
     agentRoomsError,
     messagesOf,
+    messagesForView,
     latestSeqOf,
     earliestSeqOf,
     hasEarlierMessages,
@@ -820,6 +890,7 @@ export const useRoomsStore = defineStore('rooms', () => {
     loadMessages,
     loadAfter,
     loadAround,
+    loadThread,
     syncMessages,
     loadEarlier,
     applyIncomingMessage,

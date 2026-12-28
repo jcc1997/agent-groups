@@ -19,6 +19,7 @@ describe('enhanceMarkdown mermaid load failure', () => {
     expect(pre!.querySelector('code.language-mermaid')?.textContent).toContain('flowchart LR')
     expect(root.querySelector('.md-mermaid-diagram')).toBeNull()
     expect(root.querySelector('.md-copy-btn')).not.toBeNull()
+    expect(pre!.querySelector('.md-code-lang')?.textContent).toBe('mermaid')
 
     // A repeat call must not throw or clear the fallback code.
     await expect(enhanceMarkdown(root)).resolves.toBeUndefined()

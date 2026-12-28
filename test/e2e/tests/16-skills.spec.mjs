@@ -22,7 +22,7 @@ async function detailOf(hub, agentId) {
   return res.body.data;
 }
 
-test('S1 skill repository CRUD, independent leader/niuma selections, hot reload', async () => {
+test('S1 skill repository CRUD, independent leader/niuma selections, next Start refresh', async () => {
   const hub = hubState();
   // Creates the base instance if this spec is run alone (CoS defaults matter below).
   await ensureOnboardingCompleted(hub);
@@ -108,7 +108,7 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   const doTaskDetail = await apiFetch(hub, '/api/v1/skills/do-task');
   expect(doTaskDetail.status).toBe(200);
   const doTaskBody = doTaskDetail.body.data?.skill?.body || doTaskDetail.body.data?.body || '';
-  expect(doTaskBody).toContain('读 Brief 和 Playbook');
+  expect(doTaskBody).toContain('读 Brief（`task_read`）和 Playbook（`playbook_read`）');
   expect(doTaskBody).toContain('只动 Brief 里写的地方');
   expect(doTaskBody).toContain('先写没做到和没验证的');
 
@@ -186,7 +186,8 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
   let niuma = await detailOf(hub, niumaId);
   expect(skillsOf(niuma)).toEqual(['advance-issue', 'do-task']);
 
-  // worker_config applies a new skill set and reports/executes the reload.
+  // worker_config applies the new skill set. 8-T3: no in-place hot reload or
+  // Stop→Start; the new selection takes effect on the next delivery / fresh Start.
   const updated = await mcpTool(hub, leaderA.token, 'worker_config', {
     agentId: niumaId,
     skills: ['chat-requirements', 'review-frame'],
@@ -195,10 +196,14 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
     .poll(async () => skillsOf(await detailOf(hub, niumaId)).join(','), { timeout: 15_000 })
     .toBe('chat-requirements,review-frame');
   expect(updated).toBeTruthy();
+  expect(updated.hotReloaded).toBeFalsy();
 
-  // Prompt artifacts are refreshed from the new selection (skills.json + system.md).
-  // M6.3: agents execute on the auto-started local Node, so runtime prompt
-  // artifacts live in the local Node data dir (<hubDataDir>-node/agents/<id>).
+  // Prompt artifacts are rebuilt from the saved selection on the next
+  // Start/Restart (skills.json + system.md). M6.3: agents execute on the
+  // auto-started local Node, so runtime prompt artifacts live in the local
+  // Node data dir (<hubDataDir>-node/agents/<id>).
+  const restarted = await apiFetch(hub, `/api/v1/agents/${niumaId}/restart`, { method: 'POST' });
+  expect(restarted.status).toBe(200);
   const promptDir = path.join(hub.nodeDataDir || `${hub.dataDir}-node`, 'agents', niumaId, 'prompt');
   await expect
     .poll(() => {
@@ -227,7 +232,7 @@ test('S1 skill repository CRUD, independent leader/niuma selections, hot reload'
     .toBe('chat-requirements');
 });
 
-test('S1-UI skills repo editor on /settings/skills and leader skill selection on /leaders/:id/config', async ({ page }) => {
+test('S1-UI skills repo editor on /settings/skills and leader skill selection on /agents/:id', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E2E Skills UI') });
   const slug = uid('e2e-ui-skill');
@@ -329,10 +334,10 @@ test('S1-UI skills repo editor on /settings/skills and leader skill selection on
   expect(renamed.status).toBe(200);
   expect(renamed.body.data.skill.id).toBe(renamedSlug);
 
-  // Leader config (new route `/leaders/:id/config`): boss toggles this
-  // leader's skill set from the shared repo.
+  // Leader config (route `/agents/:id`): boss toggles this leader's skill set
+  // from the shared repo.
   const before = skillsOf(await detailOf(hub, leader.agentId));
-  await page.goto(`${hub.baseURL}/leaders/${leader.agentId}/config`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${hub.baseURL}/agents/${leader.agentId}`, { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('leader-config-panel')).toBeVisible({ timeout: 20_000 });
   await page.getByTestId('config-tab-skills').click();
 
@@ -342,22 +347,37 @@ test('S1-UI skills repo editor on /settings/skills and leader skill selection on
   // state (name value + checked state == before) before toggling; a late
   // applyDetail would otherwise overwrite the click and save would post the
   // default 3-skill set (full-suite flake).
+  // Feedback 195: Skills is a two-column enable picker (left = unselected,
+  // right = selected) with no detail pane.
+  const unselectedCol = page.getByTestId('leader-skill-unselected');
+  const selectedCol = page.getByTestId('leader-skill-selected');
+  await expect(unselectedCol).toContainText('未启用');
+  await expect(selectedCol).toContainText('已启用');
+  await expect(page.getByTestId('leader-skill-detail')).toHaveCount(0);
+  const wasSelected = before.includes('write-frame');
   const modelBox = page.getByTestId('leader-skill-write-frame');
   await expect(modelBox).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('config-name-input')).toHaveValue(leader.agent.name, { timeout: 15_000 });
   const modelCheckbox = modelBox.locator('input[type="checkbox"]');
-  if (before.includes('write-frame')) {
+  if (wasSelected) {
     await expect(modelCheckbox).toBeChecked({ timeout: 15_000 });
+    await expect(selectedCol.getByTestId('leader-skill-write-frame')).toBeVisible();
   } else {
     await expect(modelCheckbox).not.toBeChecked({ timeout: 15_000 });
+    await expect(unselectedCol.getByTestId('leader-skill-write-frame')).toBeVisible();
   }
   await expect(page.getByTestId('config-skills-save')).toBeEnabled({ timeout: 15_000 });
-  await modelBox.click();
-  // The click sticks: the checkbox now reflects the inverted selection.
-  await expect(modelCheckbox).toBeChecked({ checked: !before.includes('write-frame'), timeout: 10_000 });
+  // Feedback 196: clicking the row text does not toggle; only the checkbox does.
+  await modelBox.locator('.skill-name').click();
+  await expect(modelCheckbox).toBeChecked({ checked: wasSelected, timeout: 5_000 });
+  await expect(page.getByTestId('config-skills-save')).toBeEnabled({ timeout: 5_000 });
+  await modelCheckbox.click();
+  // The click sticks and the row moves to the opposite column (195/196).
+  await expect(modelCheckbox).toBeChecked({ checked: !wasSelected, timeout: 10_000 });
+  await expect((wasSelected ? unselectedCol : selectedCol).getByTestId('leader-skill-write-frame')).toBeVisible();
   await page.getByTestId('config-skills-save').click();
   await expect(page.getByTestId('config-section-skills')).toContainText('已保存', { timeout: 15_000 });
-  const expected = before.includes('write-frame')
+  const expected = wasSelected
     ? before.filter((id) => id !== 'write-frame')
     : [...before, 'write-frame'];
   await expect

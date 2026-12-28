@@ -18,7 +18,7 @@ import (
 //     not resend alerts;
 //   - a different kind or explicit code opens a new row;
 //   - attempts starts at 1 for the initial failure and increments by one for
-//     every recovery attempt (retry/restart/start/switch_model/reset_session/
+//     every recovery attempt (retry/restart/continue/start/switch_model/reset_session/
 //     auto_reconcile);
 //   - recovery_action/recovery_result record the latest attempt; a successful
 //     recovery fills recovered_at.
@@ -26,6 +26,7 @@ import (
 const (
 	recoveryActionRetry         = "retry"
 	recoveryActionRestart       = "restart"
+	recoveryActionContinue      = "continue"
 	recoveryActionSwitchModel   = "switch_model"
 	recoveryActionResetSession  = "reset_session"
 	recoveryActionAutoReconcile = "auto_reconcile"
@@ -43,9 +44,7 @@ func (a *App) recordErrorEpisode(ctx context.Context, agentID, message, code str
 	if agentID == "" {
 		return shared.AgentErrorEvent{}, false
 	}
-	if len(message) > 4000 {
-		message = message[:4000]
-	}
+	message = truncateRunes(message, maxMessageRunes)
 	code = strings.TrimSpace(code)
 	kind := classifyLastErrorKind(code)
 	at := nowString()
@@ -91,9 +90,7 @@ func (a *App) recordRecoveryFailure(ctx context.Context, agentID, message, code 
 	if agentID == "" {
 		return
 	}
-	if len(message) > 4000 {
-		message = message[:4000]
-	}
+	message = truncateRunes(message, maxMessageRunes)
 	code = strings.TrimSpace(code)
 	latest, ok, err := a.store.GetLatestAgentErrorEvent(ctx, agentID)
 	if err == nil && ok && latest.RecoveredAt == "" {
@@ -133,6 +130,35 @@ func (a *App) recordRecoveryAttempt(ctx context.Context, agentID, action, result
 	}
 	if err := a.store.UpdateAgentErrorEvent(ctx, latest); err != nil {
 		a.log.Warn("update agent error event failed", "agentId", agentID, "eventId", latest.ID, "error", err)
+	}
+}
+
+// agentErrorNoticeHint is the recipient-facing recovery hint on agent.error
+// notices. Recovery is owned by the management chain (Niuma -> Leader ->
+// CoS): the hint names only tools the recipient can actually call and the
+// correct owner for that role. team-facing recipients only see the CoS role,
+// not Boss-level semantics; removed tools such as switch_model/agent_retry are
+// never named.
+func agentErrorNoticeHint(kind, targetRole, recipientRole string) string {
+	modelUnavailable := kind == "model_unavailable"
+	switch {
+	case targetRole == shared.RoleNiuma && recipientRole == shared.RoleLeader:
+		if modelUnavailable {
+			return "你名下 Niuma 出错：先用 worker_list 看它的 lastError 和配置；模型不可用时先用 node_list 查看该机器/运行时可用模型，再用 worker_config 修 model（必要时改 runtime/provider）；修好后用 worker_continue 让它继续，或用 worker_restart 重启。要换节点、权限或凭据时找 CoS。"
+		}
+		return "你名下 Niuma 出错：先用 worker_list 看它的 lastError 和配置，用 worker_config 修 model/runtime/provider（模型不可用时先用 node_list 查看该机器/运行时可用模型）；修好后用 worker_continue 让它继续，或用 worker_restart 重启。要换节点、权限或凭据时找 CoS。"
+	case targetRole == shared.RoleNiuma && recipientRole == shared.RoleCoS:
+		if modelUnavailable {
+			return "已通知它的 Leader 处理（查 lastError、用 node_list 看该机器可用模型、修配置后让 Niuma 继续）。仅在 Leader 需要换节点/权限/凭据或无法处理时协助：请 CoS 用 agent_get/agent_update 修 model/runtime/provider（必要时用 agent_restart/agent_continue 兜底），并让 Leader 用 worker_continue 发起继续；正常链由 Leader 处理 Niuma，worker_* 仅 Leader 可调用。"
+		}
+		return "已通知它的 Leader 处理（查 lastError、修配置后用 worker_continue 让 Niuma 继续或 worker_restart 重启）。仅在 Leader 需要换节点/权限/凭据或无法处理时协助：请 CoS 用 agent_get/agent_update 修 model/runtime/provider（必要时先用 node_list 看可用模型，并用 agent_restart/agent_continue 兜底），并让 Leader 用 worker_continue 发起继续；正常链由 Leader 处理 Niuma，worker_* 仅 Leader 可调用。"
+	case targetRole == shared.RoleLeader && recipientRole == shared.RoleCoS:
+		if modelUnavailable {
+			return "请 CoS 用 agent_get 看该 Leader 的 lastError 和配置；模型不可用时先用 node_list 查看该机器/运行时可用模型，再用 agent_update 修 model（必要时改 runtime/provider）；修好后用 agent_continue 让它继续，或用 agent_restart 重启。"
+		}
+		return "请 CoS 用 agent_get 看该 Leader 的 lastError 和配置，用 agent_update 修 model/runtime/provider（模型不可用时先用 node_list 查看该机器/运行时可用模型）；修好后用 agent_continue 让它继续，或用 agent_restart 重启。"
+	default:
+		return "请按管理链处理（Niuma 找 Leader，Leader 找 CoS）：先看 lastError 和配置并修复，再用 restart/continue 恢复。"
 	}
 }
 
@@ -179,31 +205,34 @@ func (a *App) sendAgentErrorNotices(ctx context.Context, agent shared.Agent, ev 
 	if ev.Message != "" {
 		readable += "（" + ev.Message + "）"
 	}
-	hint := "可在 Agent 页重试（POST /api/v1/agents/{id}/retry）、换模型（PATCH config 后重启）或重启（POST /restart）恢复。"
-	if ev.Kind == "model_unavailable" {
-		hint = "当前模型不可用：请换用该机器/运行时下可用的模型（switch_model），再重试或重启 Agent。"
-	}
-	payload := map[string]any{
-		"agentId":   ev.AgentID,
-		"agentName": agent.Name,
-		"role":      ev.Role,
-		"kind":      ev.Kind,
-		"code":      ev.Code,
-		"model":     ev.Model,
-		"runtime":   ev.Runtime,
-		"nodeId":    ev.NodeID,
-		"nodeName":  nodeName,
-		"at":        ev.At,
-		"message":   readable,
-		"hint":      hint,
-	}
-	raw, _ := json.Marshal(payload)
 	seen := map[string]bool{}
 	for _, recipientID := range recipients {
 		if recipientID == "" || seen[recipientID] || recipientID == agent.ID {
 			continue
 		}
 		seen[recipientID] = true
+		role := shared.RoleCoS
+		if agent.Role == shared.RoleNiuma && recipientID == agent.LeaderID {
+			role = shared.RoleLeader
+		}
+		// Hint is per-notice (per-recipient): the same episode tells a Leader
+		// to use worker_* on its Niuma and tells CoS to use agent_* for a
+		// Leader (or to assist the Leader for a Niuma).
+		payload := map[string]any{
+			"agentId":   ev.AgentID,
+			"agentName": agent.Name,
+			"role":      ev.Role,
+			"kind":      ev.Kind,
+			"code":      ev.Code,
+			"model":     ev.Model,
+			"runtime":   ev.Runtime,
+			"nodeId":    ev.NodeID,
+			"nodeName":  nodeName,
+			"at":        ev.At,
+			"message":   readable,
+			"hint":      agentErrorNoticeHint(ev.Kind, agent.Role, role),
+		}
+		raw, _ := json.Marshal(payload)
 		notice := shared.Notice{
 			ID:        id.New("not"),
 			AgentID:   recipientID,

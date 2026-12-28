@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"agent-groups/internal/domain/shared"
@@ -165,16 +166,18 @@ func validSegment(s string) bool {
 	return !strings.ContainsAny(s, "/\\\x00")
 }
 
-// ValidateRelPath normalizes a relative document path and rejects absolute
-// paths, NUL bytes and any `..` segment (before Clean, so `a/../b` is rejected).
+// ValidateRelPath normalizes a relative document path and rejects empty paths,
+// absolute paths, NUL bytes, backslashes and any `..` segment (before Clean,
+// so `a/../b` is rejected). Repeated slashes and `.` segments such as `./x`
+// are collapsed by Clean so every spelling maps to one canonical key.
 func ValidateRelPath(rel string) (string, error) {
-	if rel == "" || strings.ContainsRune(rel, '\x00') {
+	if rel == "" || strings.ContainsRune(rel, '\x00') || strings.ContainsRune(rel, '\\') {
 		return "", ErrPathInvalid
 	}
-	if strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "\\") {
+	if strings.HasPrefix(rel, "/") {
 		return "", ErrPathInvalid
 	}
-	for _, seg := range strings.Split(strings.ReplaceAll(rel, "\\", "/"), "/") {
+	for _, seg := range strings.Split(rel, "/") {
 		if seg == ".." {
 			return "", ErrPathInvalid
 		}
@@ -185,6 +188,95 @@ func ValidateRelPath(rel string) (string, error) {
 		return "", ErrPathInvalid
 	}
 	return clean, nil
+}
+
+// fileLockSet is a per-file mutex table shared by KnowledgeWriter and
+// DocsStore (both mutate the same projects/<id>/knowledge tree). The table
+// itself is guarded by mu; unrelated files can be written in parallel.
+type fileLockSet struct {
+	mu     sync.Mutex
+	byPath map[string]*sync.Mutex
+}
+
+func (s *fileLockSet) lock(abs string) func() {
+	key := knowledgeFileLockKey(abs)
+	s.mu.Lock()
+	if s.byPath == nil {
+		s.byPath = map[string]*sync.Mutex{}
+	}
+	mu := s.byPath[key]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		s.byPath[key] = mu
+	}
+	s.mu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
+// knowledgeFileLocks serializes read-modify-write, overwrite and delete for
+// one canonical knowledge file path across KnowledgeWriter and DocsStore.
+var knowledgeFileLocks fileLockSet
+
+// knowledgeFileLockKey returns a stable key for one target file: symlinks are
+// resolved through the deepest existing ancestor, remaining segments are
+// appended, and the result is lower-cased (same scheme as project board
+// locks) so aliases lock the same mutex.
+func knowledgeFileLockKey(abs string) string {
+	clean := filepath.Clean(abs)
+	if canonical, err := filepath.Abs(clean); err == nil {
+		clean = canonical
+	}
+	probe := clean
+	var tail []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(probe); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return strings.ToLower(filepath.Clean(resolved))
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			break
+		}
+		tail = append(tail, filepath.Base(probe))
+		probe = parent
+	}
+	return strings.ToLower(clean)
+}
+
+// writeDocLocked writes content atomically (tmp + rename) to abs. The caller
+// holds the per-file lock. It rejects directories, creates parent dirs and
+// re-checks symlink containment after MkdirAll.
+func writeDocLocked(rootDir, abs string, content []byte) error {
+	if info, err := os.Stat(abs); err == nil && info.IsDir() {
+		return ErrIsDir
+	}
+	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
+		return err
+	}
+	if err := checkSymlinkEscape(rootDir, abs); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(abs), ".doc-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(content); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, abs)
 }
 
 func pathWithin(root, abs string) bool {
@@ -377,38 +469,40 @@ func (d *DocsStore) Write(_ context.Context, root DocRoot, rel, content string) 
 	if err != nil {
 		return "", err
 	}
-	if info, serr := os.Stat(abs); serr == nil && info.IsDir() {
-		return "", ErrIsDir
-	}
-	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
-		return "", err
-	}
-	// Re-validate after MkdirAll (the new dirs are ours; guard against a raced
-	// symlink planted at a newly created path component).
-	if err := checkSymlinkEscape(rootDir, abs); err != nil {
-		return "", err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(abs), ".doc-*.tmp")
-	if err != nil {
-		return "", err
-	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return "", err
-	}
-	if _, err := tmp.Write([]byte(content)); err != nil {
-		_ = tmp.Close()
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmpName, abs); err != nil {
+	unlock := knowledgeFileLocks.lock(abs)
+	defer unlock()
+	if err := writeDocLocked(rootDir, abs, []byte(content)); err != nil {
 		return "", err
 	}
 	return abs, nil
+}
+
+// Update atomically replaces one document with the result of fn applied to its
+// current content (nil when the file does not exist). The read-modify-write
+// runs under the per-file lock so concurrent appends/updates serialize without
+// lost updates, and readers never observe a half-written file.
+func (d *DocsStore) Update(_ context.Context, root DocRoot, rel string, fn func(existing []byte) ([]byte, error)) error {
+	rootDir, abs, err := d.resolve(root, rel)
+	if err != nil {
+		return err
+	}
+	unlock := knowledgeFileLocks.lock(abs)
+	defer unlock()
+	if info, serr := os.Stat(abs); serr == nil && info.IsDir() {
+		return ErrIsDir
+	}
+	existing, rerr := os.ReadFile(abs)
+	if rerr != nil {
+		if !os.IsNotExist(rerr) {
+			return rerr
+		}
+		existing = nil
+	}
+	content, ferr := fn(existing)
+	if ferr != nil {
+		return ferr
+	}
+	return writeDocLocked(rootDir, abs, content)
 }
 
 // Delete removes one document.
@@ -417,6 +511,8 @@ func (d *DocsStore) Delete(_ context.Context, root DocRoot, rel string) error {
 	if err != nil {
 		return err
 	}
+	unlock := knowledgeFileLocks.lock(abs)
+	defer unlock()
 	info, err := os.Stat(abs)
 	if err != nil {
 		return err

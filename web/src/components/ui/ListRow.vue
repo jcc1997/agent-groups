@@ -1,4 +1,12 @@
 <script setup lang="ts">
+/**
+ * Shared row primitive.
+ * - `leader`: full-width clickable leader/agent row.
+ * - `setting`: label + trailing control row (used by Settings, Leader config
+ *   and dialogs). Outside a settings shell it keeps the existing `.def-row`
+ *   look; under `.settings-shell` it becomes the shared settings row with a
+ *   bottom hairline and trailing control alignment.
+ */
 const props = defineProps<{
   variant?: 'leader' | 'setting'
   active?: boolean

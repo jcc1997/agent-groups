@@ -15,9 +15,11 @@ import { fixedLayerText } from '../../lib/personaTemplates'
 import { useAgentsStore } from '../../stores/agents'
 import { useMetaStore } from '../../stores/meta'
 import { useCoSStore } from '../../stores/cos'
+import { useCosChatStore } from '../../stores/cosChat'
 import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
+import Checkbox from '../ui/Checkbox.vue'
 
 /**
  * One-time cos creation (Settings → CoS / 升级实例补建).
@@ -191,12 +193,11 @@ function close(): void {
   props.onClose()
 }
 
-function toggleSkill(id: string): void {
-  skillsTouched.value = true
-  if (selectedSkills.value.includes(id)) {
-    selectedSkills.value = selectedSkills.value.filter((item) => item !== id)
+function setSkill(id: string, checked: boolean): void {
+  if (checked) {
+    if (!selectedSkills.value.includes(id)) selectedSkills.value = [...selectedSkills.value, id]
   } else {
-    selectedSkills.value = [...selectedSkills.value, id]
+    selectedSkills.value = selectedSkills.value.filter((item) => item !== id)
   }
 }
 
@@ -287,9 +288,10 @@ async function attemptStart(): Promise<void> {
   }
 }
 
-function enterBossRoom(): void {
+function enterCoSChat(): void {
+  useCosChatStore().setOpen(true)
   props.onClose()
-  props.onNavigate('/cos')
+  props.onNavigate('/rooms')
 }
 
 onMounted(async () => {
@@ -344,7 +346,7 @@ onBeforeUnmount(() => {
 
         <div class="create-actions">
           <Button type="button" :on-click="close">关闭</Button>
-          <Button type="button" variant="solid" data-testid="cos-create-enter" :on-click="enterBossRoom">进入老板房</Button>
+          <Button type="button" variant="solid" data-testid="cos-create-enter" :on-click="enterCoSChat">进入老板房</Button>
         </div>
       </template>
 
@@ -428,7 +430,7 @@ onBeforeUnmount(() => {
 
         <div class="field">
           <div class="cos-prompt-head">
-            <label class="field-label" for="cos-create-prompt">CoS 人格（Persona）</label>
+            <label class="field-label" for="cos-create-prompt">Persona</label>
             <button
               type="button"
               class="settings-text-btn"
@@ -443,15 +445,15 @@ onBeforeUnmount(() => {
             class="textarea"
             rows="6"
             data-testid="cos-create-prompt"
-            aria-label="CoS 人格（Persona）"
+            aria-label="Persona"
             placeholder="默认填入平台 CoS 人格；可继续修改。"
             @input="promptTouched = true"
           ></textarea>
           <p class="cos-create-note">
-            助理 / 文书定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。固定层（共同提示词、CoS 角色提示词、硬规则）由平台只读注入，不在此编辑。
+            Chief of Staff 定位：帮 boss 使用 Hub、按指示传话与整理文书；无决定权。固定层（共同提示词、CoS 角色提示词、硬规则）由平台只读注入，不在此编辑。
           </p>
         </div>
-        <details class="cos-fixed-layers" data-testid="cos-create-fixed-layers">
+        <details class="cos-fixed-layers ui-collapse" data-testid="cos-create-fixed-layers">
           <summary>查看固定层（只读）</summary>
           <div class="cos-fixed-layer"><b>共同提示词</b><p data-testid="cos-create-fixed-common">{{ fixedCommon || '—' }}</p></div>
           <div v-if="fixedCosRole" class="cos-fixed-layer"><b>CoS 角色提示词</b><p data-testid="cos-create-fixed-role">{{ fixedCosRole }}</p></div>
@@ -472,12 +474,12 @@ onBeforeUnmount(() => {
               class="skill-cfg-row"
               :class="{ disabled: !skill.enabled }"
             >
-              <input
-                type="checkbox"
-                :checked="selectedSkills.includes(skill.id)"
+              <Checkbox
+                :model-value="selectedSkills.includes(skill.id)"
                 :disabled="!skill.enabled"
                 :data-testid="`cos-create-skill-${skill.id}`"
-                @change="toggleSkill(skill.id)"
+                :aria-label="skill.name"
+                @update:model-value="(checked: boolean) => setSkill(skill.id, checked)"
               />
               <span class="skill-picker-copy">
                 <span class="skill-picker-name">{{ skill.name }}<span class="skill-picker-tag">{{ skill.id }}</span></span>

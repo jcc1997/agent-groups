@@ -219,7 +219,8 @@ CREATE TABLE agents (
   last_error       TEXT,
   last_error_kind  TEXT,
   last_error_code  TEXT,
-  last_error_at    TEXT
+  last_error_at    TEXT,
+  restart_pending  INTEGER NOT NULL DEFAULT 0  -- 1 = deferred "restart when idle" requested
 );
 CREATE INDEX idx_agents_leader ON agents(leader_id, status);
 CREATE UNIQUE INDEX idx_agents_singleton_cos ON agents(role) WHERE role = 'cos';
@@ -248,6 +249,17 @@ CREATE TABLE agent_error_events (
   recovered_at    TEXT
 );
 CREATE INDEX idx_agent_error_events_agent ON agent_error_events(agent_id, at DESC);
+
+-- Cumulative per-agent token usage (tokens only, no cost/money).
+CREATE TABLE agent_token_usage (
+  agent_id    TEXT PRIMARY KEY,
+  input       INTEGER NOT NULL DEFAULT 0,
+  output      INTEGER NOT NULL DEFAULT 0,
+  reasoning   INTEGER NOT NULL DEFAULT 0,
+  cache_read  INTEGER NOT NULL DEFAULT 0,
+  cache_write INTEGER NOT NULL DEFAULT 0,
+  updated_at  TEXT NOT NULL
+);
 
 CREATE TABLE agent_config_audits (
   id         TEXT PRIMARY KEY,

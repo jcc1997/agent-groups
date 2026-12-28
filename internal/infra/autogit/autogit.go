@@ -35,6 +35,9 @@ workspaces/
 tmp/
 cache/
 /images/
+/obs/
+/node-dist/
+*.tmp
 .DS_Store
 `
 
@@ -278,6 +281,10 @@ func (c *Committer) commit(ctx context.Context, trigger, summary string) error {
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	if err := c.untrackRuntimeDirs(runCtx, git); err != nil {
+		c.setError(err.Error())
+		return err
+	}
 	if _, err := c.runGit(runCtx, git, "add", "-A"); err != nil {
 		c.setError(err.Error())
 		return err
@@ -343,29 +350,57 @@ func ensureGitignore(dir string) error {
 	return os.WriteFile(ignorePath, []byte(updated), 0o600)
 }
 
-// repairGitignore anchors a bare `agents/` (or `agents`) ignore line to `/agents/`
-// so nested knowledge/agents/** / projects/**/agents/** content stays tracked,
-// and ensures the Hub image pool (/images/) stays out of auto-git: the pool is
-// a binary content store keyed by the DB metadata, like hub.db itself.
+// untrackRuntimeDirs removes runtime artifacts that older .gitignore files did
+// not list (obs/ traces and metrics, node-dist/ binaries) from the git index.
+// Files stay on disk; the repaired .gitignore keeps them out of future commits.
+func (c *Committer) untrackRuntimeDirs(ctx context.Context, git string) error {
+	_, err := c.runGit(ctx, git, "rm", "-r", "-f", "--cached", "--ignore-unmatch", "--", "obs", "node-dist")
+	return err
+}
+
+// requiredIgnoreEntries are appended by repairGitignore when missing from an
+// existing data-dir .gitignore.
+var requiredIgnoreEntries = []string{"/images/", "/obs/", "/node-dist/", "*.tmp"}
+
+// repairGitignore anchors bare runtime-dir ignore lines (`agents`, `obs`,
+// `node-dist`) to `/agents/`, `/obs/`, `/node-dist/` so nested knowledge
+// content with the same directory name stays tracked, and ensures the runtime
+// artifacts stay out of auto-git: the Hub image pool (/images/), observability
+// files (/obs/), hosted node binaries (/node-dist/) and atomic-write scratch
+// files (*.tmp).
 func repairGitignore(content string) string {
 	lines := strings.Split(content, "\n")
-	changed := false
-	hasImages := false
+	present := map[string]bool{}
 	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "images/" || trimmed == "/images/" {
-			hasImages = true
-		}
-		if trimmed == "agents/" || trimmed == "agents" {
+		switch strings.TrimSpace(line) {
+		case "agents/", "agents":
 			lines[i] = "/agents/"
-			changed = true
+		case "obs/", "obs":
+			lines[i] = "/obs/"
+		case "node-dist/", "node-dist":
+			lines[i] = "/node-dist/"
+		case "images/", "/images/":
+			present["/images/"] = true
+		case "/obs/":
+			present["/obs/"] = true
+		case "/node-dist/":
+			present["/node-dist/"] = true
+		case "*.tmp":
+			present["*.tmp"] = true
 		}
 	}
-	if !hasImages {
-		return strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n/images/\n"
+	var missing []string
+	for _, want := range requiredIgnoreEntries {
+		if !present[want] {
+			missing = append(missing, want)
+		}
 	}
-	if !changed {
-		return content
+	if len(missing) == 0 {
+		return strings.Join(lines, "\n")
 	}
-	return strings.Join(lines, "\n")
+	out := strings.TrimRight(strings.Join(lines, "\n"), "\n")
+	if out != "" {
+		out += "\n"
+	}
+	return out + strings.Join(missing, "\n") + "\n"
 }

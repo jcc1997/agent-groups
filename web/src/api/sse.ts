@@ -13,7 +13,7 @@ import type { SseEvent } from './types'
  * - heartbeat comment frames (`: ping`) are ignored.
  */
 
-export type SseState = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'offline'
+export type SseState = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'offline' | 'unauthorized'
 
 export interface SseConnectionOptions {
   path?: string
@@ -127,12 +127,12 @@ export class SseConnection {
     if (authToken.value) headers.Authorization = `Bearer ${authToken.value}`
     if (this.lastEventId) headers['Last-Event-ID'] = this.lastEventId
 
-    // The hub accepts ?after= as the Last-Event-ID fallback and ?token= for
-    // SSE clients that cannot set headers. Send both, plus the header.
+    // The hub accepts ?after= as the Last-Event-ID fallback. The bearer token
+    // travels only in the Authorization header above: never put it in the URL
+    // query string (it would leak into proxy/access logs and browser history).
     const params = new URLSearchParams()
     params.set('after', this.lastEventId ?? '0')
     if (this.viewId) params.set('viewId', this.viewId)
-    if (authToken.value) params.set('token', authToken.value)
     const query = `?${params.toString()}`
 
     try {
@@ -143,11 +143,20 @@ export class SseConnection {
         cache: 'no-store',
       })
 
-      if (response.status === 401) {
-        const error = new ApiError('UNAUTHORIZED', 'SSE 连接鉴权失败', { status: 401 })
-        notifyUnauthorized(error)
+      // Auth failures are terminal: retrying with the same rejected token
+      // would only loop. The connection banner offers a manual retry after
+      // the boss updates the token / access link.
+      if (response.status === 401 || response.status === 403) {
+        const unauthorized = response.status === 401
+        const error = new ApiError(
+          unauthorized ? 'UNAUTHORIZED' : 'FORBIDDEN',
+          'SSE 连接鉴权失败',
+          { status: response.status },
+        )
+        if (unauthorized) notifyUnauthorized(error)
+        if (response.body) void response.body.cancel().catch(() => {})
         this.stopped = true
-        this.onState('offline', 0)
+        this.onState('unauthorized', 0)
         return
       }
       if (!response.ok || !response.body) {
@@ -175,7 +184,8 @@ export class SseConnection {
       if (this.stopped || controller.signal.aborted) return
       const detail = cause instanceof Error ? cause.message : String(cause)
       if (detail.includes('401')) {
-        this.onState('offline', 0)
+        this.stopped = true
+        this.onState('unauthorized', 0)
         return
       }
       if (this.connectionStable()) this.attempt = 0

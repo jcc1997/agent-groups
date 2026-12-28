@@ -1,11 +1,11 @@
 package obs
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -43,13 +43,21 @@ func (s Span) End(attrs map[string]any) {
 	s.s.End()
 }
 
-// NewTracer builds a tracer exporting spans to <data>/obs/traces.jsonl (0600).
+// NewTracer builds a tracer exporting spans to <data>/obs/traces.jsonl (0600)
+// with the default obs-shape rotation bounds.
 func NewTracer(dataDir string) (*Tracer, error) {
+	return NewTracerWithRotation(dataDir, LogRotation{})
+}
+
+// NewTracerWithRotation builds a tracer whose JSONL file rotates by size and
+// is bounded by LogRotation (zero fields pick defaults).
+func NewTracerWithRotation(dataDir string, rot LogRotation) (*Tracer, error) {
 	path := filepath.Join(dataDir, "obs", "traces.jsonl")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	writer, err := NewRotatingWriterWithRotation(path, rot)
+	if err != nil {
 		return nil, err
 	}
-	exporter := &jsonLineExporter{path: path}
+	exporter := &jsonLineExporter{path: path, writer: writer}
 	tp := sdktrace.NewTracerProvider(
 		sdktrace.WithSampler(sdktrace.AlwaysSample()),
 		sdktrace.WithSpanProcessor(sdktrace.NewSimpleSpanProcessor(exporter)),
@@ -153,21 +161,17 @@ func (s Span) ErrorStatus(err error) {
 	s.s.SetAttributes(attribute.String("error.code", err.Error()))
 }
 
-// jsonLineExporter appends one JSON line per span to traces.jsonl.
+// jsonLineExporter appends one JSON line per span to traces.jsonl through a
+// persistent rotating writer (no per-export open/close).
 type jsonLineExporter struct {
-	mu   sync.Mutex
-	path string
+	mu     sync.Mutex
+	path   string
+	writer *RotatingWriter
 }
 
 // ExportSpans implements sdktrace.SpanExporter.
 func (e *jsonLineExporter) ExportSpans(_ context.Context, spans []sdktrace.ReadOnlySpan) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	f, err := os.OpenFile(e.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
+	var buf bytes.Buffer
 	for _, span := range spans {
 		line := map[string]any{
 			"trace_id":       span.SpanContext().TraceID().String(),
@@ -186,15 +190,32 @@ func (e *jsonLineExporter) ExportSpans(_ context.Context, spans []sdktrace.ReadO
 		if err != nil {
 			continue
 		}
-		if _, err := f.Write(append(raw, '\n')); err != nil {
-			return err
-		}
+		buf.Write(raw)
+		buf.WriteByte('\n')
 	}
-	return nil
+	if buf.Len() == 0 {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.writer == nil {
+		return nil
+	}
+	_, err := e.writer.Write(buf.Bytes())
+	return err
 }
 
-// Shutdown implements sdktrace.SpanExporter.
-func (e *jsonLineExporter) Shutdown(context.Context) error { return nil }
+// Shutdown implements sdktrace.SpanExporter and closes the rotating writer.
+func (e *jsonLineExporter) Shutdown(context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.writer == nil {
+		return nil
+	}
+	err := e.writer.Close()
+	e.writer = nil
+	return err
+}
 
 func spanStatus(span sdktrace.ReadOnlySpan) map[string]any {
 	st := span.Status()

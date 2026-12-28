@@ -13,14 +13,15 @@ import (
 
 // ----- agents -----
 
-const agentColumns = `id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at, node_id, last_error, last_error_kind, last_error_code, last_error_at`
+const agentColumns = `id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at, node_id, last_error, last_error_kind, last_error_code, last_error_at, restart_pending`
 
 func scanAgent(row scanner) (shared.Agent, error) {
 	var a shared.Agent
 	var leaderID, model, sessionID, archivedAt, nodeID, lastError, lastErrorKind, lastErrorCode, lastErrorAt sql.NullString
+	var restartPending int
 	err := row.Scan(&a.ID, &a.Role, &a.Name, &leaderID, &a.Status, &a.Runtime, &model,
 		&sessionID, &a.CreatedAt, &a.UpdatedAt, &archivedAt, &nodeID,
-		&lastError, &lastErrorKind, &lastErrorCode, &lastErrorAt)
+		&lastError, &lastErrorKind, &lastErrorCode, &lastErrorAt, &restartPending)
 	if err != nil {
 		return a, err
 	}
@@ -33,6 +34,7 @@ func scanAgent(row scanner) (shared.Agent, error) {
 	a.LastErrorKind = nullString(lastErrorKind)
 	a.LastErrorCode = nullString(lastErrorCode)
 	a.LastErrorAt = nullString(lastErrorAt)
+	a.RestartPending = restartPending != 0
 	return a, nil
 }
 
@@ -52,6 +54,64 @@ func (c *conn) CreateAgent(ctx context.Context, a shared.Agent, configJSON strin
 		`INSERT INTO agent_configs (agent_id, config, version, updated_at) VALUES (?, ?, 1, ?)`,
 		a.ID, configJSON, a.UpdatedAt)
 	return err
+}
+
+// DeleteUnstartedNiuma hard-deletes a niuma that is still in status=created
+// together with the rows owned by that just-created agent (config, agent
+// tokens, site, room membership). When deleteOfficeRoom is true, the office
+// room created alongside the niuma is removed as well. It returns false
+// without deleting anything when the agent is missing or has already moved
+// past created (for example a concurrent start claimed it). Callers run it
+// inside Store.WithTx so the status check and deletes share one immediate
+// transaction.
+func (c *conn) DeleteUnstartedNiuma(ctx context.Context, agentID, officeRoomID string, deleteOfficeRoom bool) (bool, error) {
+	agent, found, err := c.GetAgent(ctx, agentID)
+	if err != nil {
+		return false, err
+	}
+	if !found || agent.Role != shared.RoleNiuma || agent.Status != shared.AgentCreated {
+		return false, nil
+	}
+	for _, q := range []string{
+		`DELETE FROM agent_configs WHERE agent_id = ?`,
+		`DELETE FROM access_tokens WHERE agent_id = ? AND kind = 'agent'`,
+		`DELETE FROM agent_sites WHERE agent_id = ?`,
+		`DELETE FROM room_members WHERE agent_id = ?`,
+		`DELETE FROM agent_config_audits WHERE agent_id = ?`,
+		`DELETE FROM agent_error_events WHERE agent_id = ?`,
+		`DELETE FROM agent_token_usage WHERE agent_id = ?`,
+	} {
+		if _, err := c.exec(ctx, q, agentID); err != nil {
+			return false, err
+		}
+	}
+	res, err := c.exec(ctx,
+		`DELETE FROM agents WHERE id = ? AND role = ? AND status = ?`,
+		agentID, shared.RoleNiuma, shared.AgentCreated)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return false, nil
+	}
+	if deleteOfficeRoom && officeRoomID != "" {
+		if _, err := c.exec(ctx, `DELETE FROM room_members WHERE room_id = ?`, officeRoomID); err != nil {
+			return false, err
+		}
+		if _, err := c.exec(ctx,
+			`DELETE FROM rooms WHERE id = ? AND kind = ?
+			   AND NOT EXISTS (SELECT 1 FROM messages WHERE room_id = ?)
+			   AND NOT EXISTS (SELECT 1 FROM threads WHERE room_id = ?)
+			   AND NOT EXISTS (SELECT 1 FROM agent_sites WHERE current_room_id = ?)`,
+			officeRoomID, shared.RoomOffice, officeRoomID, officeRoomID, officeRoomID); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func (c *conn) GetAgent(ctx context.Context, id string) (shared.Agent, bool, error) {
@@ -151,6 +211,35 @@ func (c *conn) UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID,
 	queryArgs := []any{status, sessionID, sessionID, updatedAt, id}
 	queryArgs = append(queryArgs, args...)
 	res, err := c.exec(ctx, query, queryArgs...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// SetAgentRestartPendingIfActive marks a deferred "restart when idle" intent
+// only while the agent is active (starting/running/stalled) and not already
+// pending. The conditional UPDATE makes concurrent requests idempotent and
+// refuses archived/idle rows atomically.
+func (c *conn) SetAgentRestartPendingIfActive(ctx context.Context, id, updatedAt string) (bool, error) {
+	res, err := c.exec(ctx,
+		`UPDATE agents SET restart_pending = 1, updated_at = ?
+		 WHERE id = ? AND restart_pending = 0 AND status IN (?, ?, ?)`,
+		updatedAt, id, shared.AgentStarting, shared.AgentRunning, shared.AgentStalled)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// ClearAgentRestartPending clears a pending restart intent; the RowsAffected
+// result lets the auto-trigger atomically consume an intent exactly once.
+func (c *conn) ClearAgentRestartPending(ctx context.Context, id, updatedAt string) (bool, error) {
+	res, err := c.exec(ctx,
+		`UPDATE agents SET restart_pending = 0, updated_at = ? WHERE id = ? AND restart_pending = 1`,
+		updatedAt, id)
 	if err != nil {
 		return false, err
 	}

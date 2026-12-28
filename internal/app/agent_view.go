@@ -12,6 +12,7 @@ import (
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
@@ -317,7 +318,7 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 		if agent.Role == shared.RoleNiuma {
 			// Niuma unread is its own visibility-filtered count (main addressed
 			// to it + threads it participates in).
-			agent.UnreadCount = a.unreadCountForAgent(ctx, a.store, agent.ID, room.ID)
+			agent.UnreadCount, _ = a.inbox.UnreadCount(ctx, a.store, Viewer{Agent: agent, Room: room})
 		} else {
 			// Leader/CoS Agent.UnreadCount stays the Boss-side projection: how
 			// many room messages (including thread replies) the Boss has not
@@ -367,7 +368,10 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	// agents/<id>.json (0600); only its hash lives in the DB.
 	rawToken, ok := a.readAgentToken(agent.ID)
 	if !ok || rawToken == "" {
-		newToken, hash := token.Generate(token.KindAgent)
+		newToken, hash, gerr := token.Generate(token.KindAgent)
+		if gerr != nil {
+			return runtime.AgentSpec{}, internal(gerr)
+		}
 		rawToken = newToken
 		if err := a.store.ReplaceAgentToken(ctx, agent.ID, hash, nowString()); err != nil {
 			return runtime.AgentSpec{}, internal(err)
@@ -415,6 +419,8 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		// prompt; role/persona/skills are in the final SystemPrompt above.
 		"AG_AGENT_GUIDANCE": agents.CommonPrompt(),
 		"AG_AGENT_SKILLS":   string(skillsJSON),
+		// Advisory only: AG_AGENT_LANGUAGE is just an env hint for runtimes;
+		// built-in prompts, skills and tool descriptions stay Chinese.
 		"AG_AGENT_LANGUAGE": eff.Language,
 	}
 	if agent.Role == shared.RoleNiuma {
@@ -429,29 +435,31 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		skills = append(skills, runtime.Skill{ID: s.ID, Title: s.Title, Description: s.Description, Content: s.Content})
 	}
 	spec := runtime.AgentSpec{
-		AgentID:        agent.ID,
-		Runtime:        effectiveRuntime,
-		Model:          effectiveModel,
-		Provider:       effectiveProvider,
-		SessionID:      agent.SessionID,
-		PermissionMode: permissionMode,
-		MCPURL:         a.mcpURL,
-		TokenEnv:       "AG_AGENT_TOKEN",
-		Env:            env,
-		// M6.3b F11: no Hub workspace/worktree or branch reaches the runtime;
-		// the node's executor creates its own per-agent working directory.
-		WorktreePath: "",
-		Branch:       "",
-		// B1 identity/team + resolved prompt (runtime injects; A+B contract).
-		Role:              agent.Role,
-		LeaderID:          agent.LeaderID,
-		RoleTemplate:      eff.RoleTemplate,
-		ProjectID:         eff.DefaultProjectID,
-		MaxNiuma:          maxNiumaOrZero(agent.Role, eff.MaxNiuma),
-		SystemPrompt:      finalPrompt,
-		Skills:            skills,
-		SkillMode:         string(skillMode),
-		Guidance:          agents.CommonPrompt(),
+		AgentSpec: protocol.AgentSpec{
+			AgentID:        agent.ID,
+			Runtime:        effectiveRuntime,
+			Model:          effectiveModel,
+			Provider:       effectiveProvider,
+			SessionID:      agent.SessionID,
+			PermissionMode: permissionMode,
+			MCPURL:         a.mcpURL,
+			TokenEnv:       "AG_AGENT_TOKEN",
+			// M6.3b F11: no Hub workspace/worktree or branch reaches the runtime;
+			// the node's executor creates its own per-agent working directory.
+			Branch: "",
+			// B1 identity/team + resolved prompt (runtime injects; A+B contract).
+			Role:         agent.Role,
+			LeaderID:     agent.LeaderID,
+			RoleTemplate: eff.RoleTemplate,
+			ProjectID:    eff.DefaultProjectID,
+			MaxNiuma:     maxNiumaOrZero(agent.Role, eff.MaxNiuma),
+			SystemPrompt: finalPrompt,
+			Skills:       skills,
+			SkillMode:    string(skillMode),
+			Guidance:     agents.CommonPrompt(),
+		},
+		Env:               env,
+		WorktreePath:      "",
 		InstructionDigest: instructionDigest,
 	}
 	return spec, nil
@@ -488,7 +496,10 @@ func maxNiumaOrZero(role string, max int) int {
 
 // refreshAgentFileToken regenerates the agent MCP token (missing/corrupt token).
 func (a *App) refreshAgentFileToken(ctx context.Context, agent shared.Agent) (string, error) {
-	rawToken, hash := token.Generate(token.KindAgent)
+	rawToken, hash, gerr := token.Generate(token.KindAgent)
+	if gerr != nil {
+		return "", internal(gerr)
+	}
 	if err := a.store.ReplaceAgentToken(ctx, agent.ID, hash, nowString()); err != nil {
 		return "", err
 	}

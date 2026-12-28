@@ -123,7 +123,9 @@ function onKeydown(event: KeyboardEvent): void {
 
 async function submit(): Promise<void> {
   if (props.submitting) return
-  const value: ProjectFormValue = {
+  // Edit mode only edits name/description: keep the existing location config
+  // untouched (the location fields are hidden there).
+  const base = isEdit.value ? initial : {
     name: name.value,
     description: description.value,
     mode: locationMode.value,
@@ -132,7 +134,14 @@ async function submit(): Promise<void> {
     nodeId: locationMode.value === 'node' ? nodeId.value : '',
     directory: locationMode.value === 'node' ? directory.value : '',
   }
-  const invalid = validateProjectForm(value)
+  const value: ProjectFormValue = {
+    ...base,
+    name: name.value,
+    description: description.value,
+  }
+  const invalid = isEdit.value
+    ? (name.value.trim() ? undefined : '请填写项目名')
+    : validateProjectForm(value)
   if (invalid) {
     error.value = invalid
     await nextTick()
@@ -218,7 +227,7 @@ onBeforeUnmount(() => {
         />
       </Field>
 
-      <fieldset class="project-location-fieldset" data-testid="project-location-mode">
+      <fieldset v-if="!isEdit" class="project-location-fieldset" data-testid="project-location-mode">
         <legend>位置</legend>
         <div class="project-location-modes" role="radiogroup" aria-label="项目位置">
           <label class="project-location-option" :class="{ active: locationMode === 'none' }">

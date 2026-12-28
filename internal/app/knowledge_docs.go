@@ -25,14 +25,14 @@ import (
 const knowledgeMaxBytes = 256 * 1024
 
 func registerKnowledgeDocsTools() {
-	registerTool("knowledge_list", "列出自由知识文档（root=agent 自己的目录 / boss / project）。", `{
+	registerTool("knowledge_list", "列出自由知识文档（root=agent 本人目录 / project / 共享根；共享根的枚举值见 schema）。权限：agent 根任意角色可读写本人目录；共享根 Niuma 不可读（仅 Leader/CoS），写/删仅 Leader/CoS；project 根任意角色可读，写/删仅 Leader/CoS。root=project 与 kb_* 是同一项目知识库，kb_* 是项目知识快捷入口。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
 			"path":{"type":"string","description":"相对子目录（可选）"},
 			"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"默认 200"}
 		},"required":["root"],"additionalProperties":false}`, toolKnowledgeList)
-	registerTool("knowledge_read", "读取自由知识文档（相对路径；默认返回完整内容，超过内联上限时写入执行节点本地 tmp 并返回 tmpDir/file/preview/hint；显式传 offsetLines/maxLines 时返回内联窗口与 nextOffset 分页）。", `{
+	registerTool("knowledge_read", "读取自由知识文档（相对路径；默认返回完整内容，超过内联上限时写入执行节点本地 tmp 并返回 tmpDir/file/preview/hint；显式传 offsetLines/maxLines 时返回内联窗口与 nextOffset 分页）。权限：agent 根读本人目录（任意角色）；共享根 Niuma 不可读（仅 Leader/CoS）；project 根任意角色可读。root=project 与 kb_read 是同一项目知识库，kb_* 是项目知识快捷入口。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
@@ -40,7 +40,7 @@ func registerKnowledgeDocsTools() {
 			"offsetLines":{"type":"integer","minimum":0},
 			"maxLines":{"type":"integer","minimum":1,"maximum":1000}
 		},"required":["root","path"],"additionalProperties":false}`, toolKnowledgeRead)
-	registerTool("knowledge_write", "写入自由知识文档（≤256KB；相对路径；触发自动 git）。boss 根 leader/cos 可写；project 根 leader/cos 可写。", `{
+	registerTool("knowledge_write", "写入自由知识文档（≤256KB；相对路径；触发自动 git）。权限：agent 根任意角色可写本人目录；共享根/project 根仅 Leader/CoS 可写。root=project 与 kb_write 是同一项目知识库，kb_* 是项目知识快捷入口。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
@@ -48,20 +48,20 @@ func registerKnowledgeDocsTools() {
 			"content":{"type":"string"},
 			"mode":{"type":"string","enum":["overwrite","append"],"description":"默认 overwrite"}
 		},"required":["root","path","content"],"additionalProperties":false}`, toolKnowledgeWrite)
-	registerTool("knowledge_append", "向自由知识文档追加内容（文件不存在时创建；≤256KB；触发自动 git）。", `{
+	registerTool("knowledge_append", "向自由知识文档追加内容（文件不存在时创建；≤256KB；触发自动 git）。权限：agent 根任意角色可写本人目录；共享根/project 根仅 Leader/CoS 可写。root=project 与 kb_write 是同一项目知识库，kb_* 是项目知识快捷入口。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
 			"path":{"type":"string","description":"相对 root 的路径"},
 			"content":{"type":"string"}
 		},"required":["root","path","content"],"additionalProperties":false}`, toolKnowledgeAppend)
-	registerTool("knowledge_delete", "删除自由知识文档（boss 根 leader/cos 可删；project 根 leader/cos）。", `{
+	registerTool("knowledge_delete", "删除自由知识文档。权限：agent 根任意角色可删本人目录；共享根/project 根仅 Leader/CoS 可删。root=project 与 kb_delete 是同一项目知识库，kb_* 是项目知识快捷入口。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
 			"path":{"type":"string","description":"相对 root 的路径"}
 		},"required":["root","path"],"additionalProperties":false}`, toolKnowledgeDelete)
-	registerTool("knowledge_search", "搜索自由知识文档（agent/boss 根为文件遍历匹配，不建 FTS；project 根走项目知识 FTS5）。", `{
+	registerTool("knowledge_search", "搜索自由知识文档（agent 根与共享根为文件遍历匹配，不建 FTS；project 根走项目知识 FTS5）。权限：agent 根搜索本人目录（任意角色）；共享根 Niuma 不可读（仅 Leader/CoS）；project 根任意角色可读。root=project 与 kb_search 是同一项目知识库，kb_* 是项目知识快捷入口。", `{
 		"type":"object","properties":{
 			"root":{"type":"string","enum":["agent","boss","project"]},
 			"projectId":{"type":"string","description":"root=project 时必填"},
@@ -106,10 +106,10 @@ func knowledgeRootAllowed(actor shared.Agent, root string, write bool) *shared.E
 		return nil
 	case "boss":
 		if actor.Role == shared.RoleNiuma {
-			return shared.NewError(shared.CodeKnowledgeRootForbidden, "niuma cannot access the boss knowledge root")
+			return shared.NewError(shared.CodeKnowledgeRootForbidden, "niuma cannot access the shared knowledge root")
 		}
 		if write && actor.Role != shared.RoleLeader && actor.Role != shared.RoleCoS {
-			return shared.NewError(shared.CodeKnowledgeRootForbidden, "only leaders and the cos can write or delete the boss knowledge root")
+			return shared.NewError(shared.CodeKnowledgeRootForbidden, "only leaders and the cos can write or delete the shared knowledge root")
 		}
 		return nil
 	case "project":
@@ -263,6 +263,8 @@ func (a *App) BossWriteKnowledgeFile(ctx context.Context, projectID, relPath, co
 	if serr := checkKnowledgeWriteSymlinks(rootDir, rel); serr != nil {
 		return nil, bossKnowledgeWriteError(rel, serr)
 	}
+	unlock := a.lockKnowledgeMutation(root, rel)
+	defer unlock()
 	abs, werr := store.Write(ctx, root, clean, content)
 	if werr != nil {
 		return nil, bossKnowledgeWriteError(rel, werr)
@@ -317,11 +319,19 @@ func toolKnowledgeList(ctx context.Context, a *App, agentID string, raw json.Raw
 	if perr := knowledgeRootAllowed(actor, root.Kind, false); perr != nil {
 		return nil, perr
 	}
-	items, lerr := a.docsStore().List(ctx, root, args.Path, args.Limit)
+	sub := ""
+	if strings.TrimSpace(args.Path) != "" {
+		clean, perr := canonicalKnowledgeRelPath(args.Path)
+		if perr != nil {
+			return nil, perr
+		}
+		sub = clean
+	}
+	items, lerr := a.docsStore().List(ctx, root, sub, args.Limit)
 	if lerr != nil {
 		return nil, knowledgePathError(lerr, args.Path)
 	}
-	return map[string]any{"root": root.Kind, "path": args.Path, "files": items, "count": len(items)}, nil
+	return map[string]any{"root": root.Kind, "path": sub, "files": items, "count": len(items)}, nil
 }
 
 func toolKnowledgeRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -352,21 +362,25 @@ func toolKnowledgeRead(ctx context.Context, a *App, agentID string, raw json.Raw
 	if perr := knowledgeRootAllowed(actor, root.Kind, false); perr != nil {
 		return nil, perr
 	}
-	data, rerr2 := a.docsStore().Read(ctx, root, args.Path)
+	rel, perr := canonicalKnowledgeRelPath(args.Path)
+	if perr != nil {
+		return nil, perr
+	}
+	data, rerr2 := a.docsStore().Read(ctx, root, rel)
 	if rerr2 != nil {
-		return nil, knowledgePathError(rerr2, args.Path)
+		return nil, knowledgePathError(rerr2, rel)
 	}
 	var out map[string]any
 	if args.OffsetLines != nil || args.MaxLines != nil {
 		// Explicit pagination: bounded inline window + nextOffset. Leave room
 		// for the root field added below so a window that fits the inline cap
 		// stays inline instead of being spilled by limitToolResult.
-		out = a.renderToolText(agentID, "knowledge_read", args.Path, string(data),
+		out = a.renderToolText(agentID, "knowledge_read", rel, string(data),
 			intOrZero(args.OffsetLines), intOrZero(args.MaxLines), maxInlineBytes-knowledgeReadRootReserve)
 	} else {
 		// Default read: full content; small docs stay inline, large docs spill
 		// to the executing Node's local tmp with the complete JSON preserved.
-		out = renderFullToolText(args.Path, string(data))
+		out = renderFullToolText(rel, string(data))
 	}
 	out["root"] = root.Kind
 	return out, nil
@@ -429,26 +443,33 @@ func (a *App) knowledgeWrite(ctx context.Context, agentID, rootName, projectID, 
 	if perr := knowledgeRootAllowed(actor, root.Kind, true); perr != nil {
 		return nil, perr
 	}
-	clean, verr := files.ValidateRelPath(path)
-	if verr != nil {
-		return nil, knowledgePathError(verr, path)
+	rel, perr := canonicalKnowledgeRelPath(path)
+	if perr != nil {
+		return nil, perr
 	}
-	rel := filepath.ToSlash(clean)
+	if root.Kind == "project" && !isKnowledgeMarkdownPath(rel) {
+		return nil, shared.BadArg("only .md or .markdown knowledge files can be written: " + rel)
+	}
+	unlock := a.lockKnowledgeMutation(root, rel)
+	defer unlock()
 	store := a.docsStore()
 	body := content
 	if mode == "append" {
-		existing, rerr := store.Read(ctx, root, clean)
-		if rerr != nil && !os.IsNotExist(rerr) {
-			return nil, knowledgePathError(rerr, path)
+		uerr := store.Update(ctx, root, rel, func(existing []byte) ([]byte, error) {
+			if len(existing)+len(content) > knowledgeMaxBytes {
+				return nil, shared.BadArg("content is too large (max 256KB after append)")
+			}
+			merged := make([]byte, 0, len(existing)+len(content))
+			merged = append(merged, existing...)
+			merged = append(merged, content...)
+			body = string(merged)
+			return merged, nil
+		})
+		if uerr != nil {
+			return nil, knowledgeToolError(uerr, rel)
 		}
-		if len(existing)+len(body) > knowledgeMaxBytes {
-			return nil, shared.BadArg("content is too large (max 256KB after append)")
-		}
-		body = string(existing) + body
-	}
-	abs, werr := store.Write(ctx, root, clean, body)
-	if werr != nil {
-		return nil, knowledgePathError(werr, path)
+	} else if _, werr := store.Write(ctx, root, rel, content); werr != nil {
+		return nil, knowledgeToolError(werr, rel)
 	}
 	logical := logicalKnowledgePath(root, actor.ID, rel)
 	action := "knowledge.write"
@@ -464,7 +485,7 @@ func (a *App) knowledgeWrite(ctx context.Context, agentID, rootName, projectID, 
 	}
 	a.gitTrigger("knowledge-write", logical)
 	return map[string]any{
-		"root": root.Kind, "path": rel, "bytes": len(body), "mode": mode, "absPath": abs,
+		"root": root.Kind, "path": rel, "bytes": len(body), "mode": mode,
 	}, nil
 }
 
@@ -497,13 +518,14 @@ func toolKnowledgeDelete(ctx context.Context, a *App, agentID string, raw json.R
 	if perr := knowledgeRootAllowed(actor, root.Kind, true); perr != nil {
 		return nil, perr
 	}
-	clean, verr := files.ValidateRelPath(args.Path)
-	if verr != nil {
-		return nil, knowledgePathError(verr, args.Path)
+	rel, perr := canonicalKnowledgeRelPath(args.Path)
+	if perr != nil {
+		return nil, perr
 	}
-	rel := filepath.ToSlash(clean)
-	if derr := a.docsStore().Delete(ctx, root, clean); derr != nil {
-		return nil, knowledgePathError(derr, args.Path)
+	unlock := a.lockKnowledgeMutation(root, rel)
+	defer unlock()
+	if derr := a.docsStore().Delete(ctx, root, rel); derr != nil {
+		return nil, knowledgeToolError(derr, rel)
 	}
 	logical := logicalKnowledgePath(root, actor.ID, rel)
 	a.auditWith(ctx, a.store, agentID, "knowledge.delete", logical, "", "", map[string]any{

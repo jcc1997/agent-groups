@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AccessGate from './components/AccessGate.vue'
 import DesktopShell from './components/DesktopShell.vue'
 import RouteContent from './components/RouteContent.vue'
-import SearchOverlay from './components/SearchOverlay.vue'
 import PwaUpdatePrompt from './components/PwaUpdatePrompt.vue'
 import ConfirmHost from './components/ui/ConfirmHost.vue'
 import ToastHost from './components/ui/ToastHost.vue'
 import { onUnauthorized } from './api/client'
 import { routeMeta, viewRouteFromRouter } from './router'
 import { setupRedirect, shouldShowSetup } from './lib/setupGate'
+import { isSetupRouteName } from './lib/routeTable'
 import { useViewContextSync } from './composables/useViewContextSync'
+import { useMainScrollReset } from './composables/useMainScrollReset'
 import { nodeOverview } from './lib/teamSummary'
 import { useAgentsStore } from './stores/agents'
 import { useEventsStore } from './stores/events'
@@ -28,6 +29,7 @@ import type { Route } from './types'
 const router = useRouter()
 const routerRoute = useRoute()
 useViewContextSync()
+useMainScrollReset(routerRoute)
 
 const session = useSessionStore()
 const ui = useUiStore()
@@ -43,11 +45,10 @@ const nodes = useNodesStore()
 /** Service worker + update prompt only in the built app (Vite dev serves src/). */
 const pwaEnabled = import.meta.env.PROD
 
-const searchOpen = ref(false)
 let shellBooted = false
 let unsubscribe: (() => void) | null = null
 
-const isSetupRoute = computed(() => routerRoute.name === 'setup')
+const isSetupRoute = computed(() => isSetupRouteName(routerRoute.name))
 const viewRoute = computed<Route>(() => viewRouteFromRouter(routerRoute))
 const meta = computed(() => routeMeta(viewRoute.value))
 const isDetail = computed(() => meta.value.view === 'detail')
@@ -71,8 +72,15 @@ const showSetup = computed(() =>
 
 /** Non-revoked nodes that are not online; shown in the bottom-left footer when > 0. */
 const offlineNodes = computed(() => nodeOverview(nodes.nodes).offline)
+const footerNodes = computed(() =>
+  nodes.nodes.map((node) => ({ id: node.id, name: node.name, status: node.status })),
+)
 const appVersion = computed(() => metaStore.version)
-const connected = computed(() => events.status === 'live' || events.status === 'connecting' || events.status === 'idle')
+const connected = computed(() => events.status === 'live')
+
+function retryConnection(): void {
+  events.restart()
+}
 
 /* -------------------------------------------------------------------------- */
 /* Boot / data                                                                 */
@@ -122,7 +130,7 @@ watch(
       void ensureShellData()
       return
     }
-    if (routerRoute.name === 'setup' && onboardingCompleted.value !== true) return
+    if (isSetupRouteName(routerRoute.name) && onboardingCompleted.value !== true) return
     if (onboardingCompleted.value === false) return
     void ensureShellData()
   },
@@ -144,18 +152,6 @@ watch(
   },
 )
 
-watch(
-  () => routerRoute.fullPath,
-  () => {
-    searchOpen.value = false
-    // With a #hash the shared scrollBehavior / page anchor helper owns the
-    // scroll; resetting `.main` here would fight a delayed anchor target.
-    if (routerRoute.hash) return
-    const main = document.querySelector<HTMLElement>('.main')
-    if (main) main.scrollTop = 0
-  },
-)
-
 function boot(): void {
   ui.applyTheme()
   unsubscribe = onUnauthorized((error) => {
@@ -170,7 +166,6 @@ onMounted(boot)
 onBeforeUnmount(() => {
   unsubscribe?.()
   events.stop()
-  window.removeEventListener('keydown', onSearchKeydown)
 })
 
 /* -------------------------------------------------------------------------- */
@@ -184,23 +179,6 @@ function go(path: string): void {
 
 function toggleTheme(): void {
   ui.toggleTheme()
-}
-
-function onSearchKeydown(event: KeyboardEvent): void {
-  if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return
-  if (session.phase !== 'ready' || routerRoute.name === 'setup') return
-  event.preventDefault()
-  searchOpen.value = true
-}
-
-onMounted(() => window.addEventListener('keydown', onSearchKeydown))
-
-function openSearch(): void {
-  searchOpen.value = true
-}
-
-function closeSearch(): void {
-  searchOpen.value = false
 }
 
 </script>
@@ -231,17 +209,17 @@ function closeSearch(): void {
         :active="meta.section"
         :connected="connected"
         :connection-status="events.status"
+        :on-retry="retryConnection"
         :offline="offlineNodes"
         :version="appVersion"
+        :nodes="footerNodes"
         :on-theme="toggleTheme"
-        :on-search="openSearch"
         :on-navigate="go"
       >
         <RouteContent :route="viewRoute" :on-navigate="go" />
       </DesktopShell>
     </template>
 
-    <SearchOverlay v-if="searchOpen" :on-close="closeSearch" :on-navigate="go" />
     <ConfirmHost />
     <ToastHost />
     <PwaUpdatePrompt v-if="pwaEnabled" />

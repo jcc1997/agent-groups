@@ -5,11 +5,13 @@ import {
   createIssueApi,
   createLeaderApi,
   createProjectApi,
+  ensureOnboardingCompleted,
   go,
   hubState,
   listMessagesApi,
   mcpTool,
   openShell,
+  postBossDecision,
   uid,
   waitUntilApi,
 } from '../helpers.mjs';
@@ -55,19 +57,16 @@ async function approveFinalRollup(hub, leader, issueId) {
     const list = await listMessagesApi(hub, leader.roomId);
     return list.find((m) => m.requests?.some((r) => r.status === 'pending')) || null;
   }, { timeout: 15_000, message: 'final_rollup request pending' });
-  const decision = await apiFetch(hub, `/api/v1/rooms/${leader.roomId}/messages`, {
-    method: 'POST',
-    body: JSON.stringify({
-      kind: 'text',
-      content: [{ type: 'decision', request: pending.id, approve: true }],
-    }),
-  });
-  expect(decision.status, JSON.stringify(decision.body)).toBe(200);
+  // Boss approves the Final Rollup through the current content-part decision
+  // API (Boss token on the leader room's messages endpoint).
+  await postBossDecision(hub, leader.roomId, pending.id, true);
   await expect.poll(async () => (await issueDetail(hub, issueId)).status, { timeout: 20_000 }).toBe('accepted');
 }
 
 test('T34 project status filter: default incomplete, status switch, history deep links, empty state and long titles', async ({ page }) => {
   const hub = hubState();
+  // A Final Rollup request needs the singleton CoS as its recipient in the leader room.
+  await ensureOnboardingCompleted(hub);
   const leader = await createLeaderApi(hub, { name: uid('T34 筛选') });
   const project = await createProjectApi(hub, uid('T34 筛选项目'));
   const emptyProject = await createProjectApi(hub, uid('T34 筛选空项目'));
@@ -171,29 +170,87 @@ test('T34 project status filter: default incomplete, status switch, history deep
     [openReq.id, OPEN_TITLE],
     [draftReq.id, DRAFT_TITLE],
   ]);
+  // Feedback 115: fixed column widths, title gets all spare width.
+  const ISSUE_HEADER_LABELS = ['#', '标题', '状态', '负责 Leader', '任务', '优先级', '最近动静'];
+  const ISSUE_CELL_IDS = [
+    'issue-row-number',
+    'issue-row-title',
+    'issue-row-status',
+    'issue-row-leader',
+    'issue-row-tasks',
+    'issue-row-priority',
+    'issue-row-updated',
+  ];
+  const titleWidths = new Map();
+  const statusWidths = new Map();
+  const rowHeights = new Map();
   for (const width of [1280, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
     await selectStatus(page, 'incomplete');
     const measured = await page.evaluate(() => {
       const pageEl = document.querySelector('.desktop-project-page');
       const pageRight = pageEl?.getBoundingClientRect().right ?? -1;
+      const r1 = (value) => Math.round(value * 10) / 10;
+      const box = (el) => {
+        const rect = el.getBoundingClientRect();
+        return { left: r1(rect.left), width: r1(rect.width) };
+      };
+      const head = document.querySelector('[data-testid="issue-list-head"]');
+      const headerCells = head ? [...head.children] : [];
       const rows = [...document.querySelectorAll('[data-testid="issue-row"]')].map((row) => {
         const titleEl = row.querySelector('[data-testid="issue-row-title"]');
+        const cells = [...row.children];
         return {
           id: row.getAttribute('data-issue-id'),
           right: row.getBoundingClientRect().right,
           titleRight: titleEl?.getBoundingClientRect().right ?? -1,
           titleAttr: titleEl?.getAttribute('title'),
+          height: r1(row.getBoundingClientRect().height),
+          cellIds: cells.map((el) => el.getAttribute('data-testid')),
+          cellBoxes: cells.map(box),
         };
       });
-      return { pageRight, rows };
+      return {
+        pageRight,
+        rows,
+        headerLabels: headerCells.map((el) => el.textContent.trim()),
+        headerBoxes: headerCells.map(box),
+      };
     });
     expect(measured.rows, `rows @${width}`).toHaveLength(2);
+    expect(measured.headerLabels, `headers @${width}`).toEqual(ISSUE_HEADER_LABELS);
     for (const row of measured.rows) {
       expect(row.right, `row right @${width}`).toBeLessThanOrEqual(measured.pageRight + 1);
       expect(row.titleRight, `title right @${width}`).toBeLessThanOrEqual(measured.pageRight + 1);
       expect(row.titleAttr, `full title attr @${width}`).toBe(longTitleById.get(row.id));
+      expect(row.cellIds, `cell order @${width}`).toEqual(ISSUE_CELL_IDS);
+      row.cellBoxes.forEach((box, index) => {
+        expect(
+          Math.abs(box.left - measured.headerBoxes[index].left),
+          `cell ${index} aligns with header @${width}`,
+        ).toBeLessThanOrEqual(2);
+      });
+      const titleWidth = row.cellBoxes[1].width;
+      const statusWidth = row.cellBoxes[2].width;
+      expect(statusWidth, `status fixed width @${width}`).toBeLessThanOrEqual(140);
+      expect(titleWidth, `title wider than status @${width}`).toBeGreaterThan(statusWidth);
+      titleWidths.set(`${width}:${row.id}`, titleWidth);
+      statusWidths.set(`${width}:${row.id}`, statusWidth);
+      rowHeights.set(`${width}:${row.id}`, row.height);
+      // No squeeze/wrap: every row stays single-line with the fixed row padding.
+      expect(row.height, `single-line row @${width}`).toBeLessThanOrEqual(48);
     }
+  }
+  for (const id of [openReq.id, draftReq.id]) {
+    expect(statusWidths.get(`1280:${id}`), `status width stable 1280→1920 ${id}`).toBe(
+      statusWidths.get(`1920:${id}`),
+    );
+    expect(titleWidths.get(`1920:${id}`), `title takes spare width ${id}`).toBeGreaterThan(
+      titleWidths.get(`1280:${id}`) + 500,
+    );
+    expect(rowHeights.get(`1920:${id}`), `row height stable 1280→1920 ${id}`).toBe(
+      rowHeights.get(`1280:${id}`),
+    );
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -213,13 +270,16 @@ test('T34 project status filter: default incomplete, status switch, history deep
   await go(page, `/projects/${project.id}/issues/${acceptedReq.id}`);
   const acceptedDetail = page.locator(`[data-testid="issue-detail"][data-issue-id="${acceptedReq.id}"]`);
   await expect(acceptedDetail).toBeVisible({ timeout: 25_000 });
-  await expect(page.locator('.issue-crumb')).toContainText(ACCEPTED_TITLE);
   await expect(page.getByTestId('issue-title')).toContainText(ACCEPTED_TITLE);
+  await expect(page.locator('.issue-crumb')).toHaveCount(0);
+  await expect(page.getByTestId('project-locator')).toContainText(ACCEPTED_TITLE);
 
   await go(page, `/projects/${project.id}/issues/${cancelledReq.id}`);
   const cancelledDetail = page.locator(`[data-testid="issue-detail"][data-issue-id="${cancelledReq.id}"]`);
   await expect(cancelledDetail).toBeVisible({ timeout: 25_000 });
-  await expect(page.locator('.issue-crumb')).toContainText(CANCELLED_TITLE);
+  await expect(page.getByTestId('issue-title')).toContainText(CANCELLED_TITLE);
+  await expect(page.locator('.issue-crumb')).toHaveCount(0);
+  await expect(page.getByTestId('project-locator')).toContainText(CANCELLED_TITLE);
 
   // Narrow viewport: the list still filters without horizontal page scroll.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -228,11 +288,40 @@ test('T34 project status filter: default incomplete, status switch, history deep
   await expect(page.locator('[data-testid="issue-row"]')).toHaveCount(2, { timeout: 20_000 });
   await selectStatus(page, 'accepted');
   await expect(page.locator('[data-testid="issue-row"]')).toHaveCount(1);
-  const narrow = await page.evaluate(() => ({
-    viewport: window.innerWidth,
-    docWidth: document.documentElement.scrollWidth,
-  }));
+  const narrow = await page.evaluate(() => {
+    const viewport = window.innerWidth;
+    const docWidth = document.documentElement.scrollWidth;
+    const list = document.querySelector('[data-testid="issue-list"]');
+    const head = document.querySelector('[data-testid="issue-list-head"]');
+    const headerCells = head ? [...head.children] : [];
+    const row = document.querySelector('[data-testid="issue-row"]');
+    const cells = row ? [...row.children] : [];
+    const r1 = (value) => Math.round(value * 10) / 10;
+    const headLefts = headerCells.map((el) => r1(el.getBoundingClientRect().left));
+    const cellLefts = cells.map((el) => r1(el.getBoundingClientRect().left));
+    const rowRect = row?.getBoundingClientRect();
+    return {
+      viewport,
+      docWidth,
+      listScrollWidth: list?.scrollWidth ?? 0,
+      listClientWidth: list?.clientWidth ?? 0,
+      headLefts,
+      cellLefts,
+      rowHeight: rowRect ? r1(rowRect.height) : 0,
+      statusWidth: cells[2] ? r1(cells[2].getBoundingClientRect().width) : 0,
+    };
+  });
   expect(narrow.docWidth).toBeLessThanOrEqual(narrow.viewport + 1);
+  // Narrow viewport keeps the same aligned columns inside the horizontal list scroller.
+  expect(narrow.listScrollWidth).toBeGreaterThanOrEqual(760);
+  expect(narrow.listScrollWidth).toBeGreaterThan(narrow.listClientWidth);
+  expect(narrow.cellLefts).toHaveLength(7);
+  narrow.headLefts.forEach((left, index) => {
+    expect(Math.abs(narrow.cellLefts[index] - left), `narrow cell ${index} aligns`).toBeLessThanOrEqual(2);
+  });
+  expect(narrow.statusWidth).toBeLessThanOrEqual(140);
+  expect(narrow.rowHeight).toBeGreaterThan(0);
+  expect(narrow.rowHeight).toBeLessThanOrEqual(48);
 
   // View filtering only: every issue's status/data is unchanged.
   for (const id of fixtureIds) {

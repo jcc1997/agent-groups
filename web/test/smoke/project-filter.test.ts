@@ -260,16 +260,22 @@ describe('issueList pure helpers (URL filters, sort, labels)', () => {
     ])
   })
 
-  it('rail counts use incomplete draft+open and the pendingRequest projection', () => {
+  it('rail counts split total/in-progress/unhandled/leaders and keep the pendingRequest projection (153)', () => {
     const counts = projectIssueCounts([
-      listIssue('a', 'draft', { pendingRequest: { messageId: 'm1' } }),
-      listIssue('b', 'open'),
-      listIssue('c', 'accepting'),
+      listIssue('a', 'draft', { pendingRequest: { messageId: 'm1' }, ownerAgentId: 'leader-a' }),
+      listIssue('b', 'open', { ownerAgentId: 'leader-a' }),
+      listIssue('c', 'accepting', { ownerAgentId: 'leader-b' }),
       listIssue('d', 'accepted', { pendingRequest: { messageId: 'm2' } }),
-      listIssue('e', 'cancelled'),
-      listIssue('f', 'open', { archivedAt: '2026-12-25T00:00:00Z' }),
+      listIssue('e', 'cancelled', { ownerAgentId: 'leader-c' }),
+      listIssue('f', 'open', { archivedAt: '2026-12-25T00:00:00Z', ownerAgentId: 'leader-d' }),
     ])
-    expect(counts).toEqual({ active: 3, pendingApproval: 2 })
+    expect(counts).toEqual({
+      total: 5,
+      active: 2,
+      unhandled: 1,
+      pendingApproval: 2,
+      leaders: 3,
+    })
   })
 })
 
@@ -399,8 +405,9 @@ describe('desktop project issue list URL filters', () => {
   it('defaults to incomplete and keeps every filter in the URL (replace, preserve other query)', async () => {
     const hub = hubFor()
     const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues?keep=1', hub)
-    expect(wrapper.find('[data-testid="project-rail"] [data-testid="issue-row"]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-testid="project-rail"] [data-testid="project-row"]')).toHaveLength(1)
+    // The project page has no middle project rail; the list lives at /projects.
+    expect(wrapper.find('[data-testid="project-rail"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="project-back-to-list"]').exists()).toBe(true)
     expect(rowIds(wrapper)).toEqual(['iss-open', 'iss-draft', 'iss-accepting'])
     const statusSelect = wrapper.get('[data-testid="issue-filter-status"]')
     expect((statusSelect.element as HTMLSelectElement).value).toBe('incomplete')
@@ -609,6 +616,35 @@ describe('desktop project issue list URL filters', () => {
     expect(router.currentRoute.value.query).toEqual({ status: 'all', track: '前端' })
     expect(wrapper.findAll('[data-testid="issue-row-title"]').map((node) => node.text())).toContain(
       '重连后更新',
+    )
+  })
+
+  it('reloads cached project detail when returning after issue updates happened on another route', async () => {
+    const hub = createProjectHub({
+      projects: [PROJECT],
+      issues: { 'proj-1': [] },
+      agents: AGENTS,
+    })
+    const first = await mountProjectPage('/projects/proj-1/issues', hub)
+    expect(rowIds(first.wrapper)).toEqual([])
+    first.wrapper.unmount()
+
+    // CoS creates the issues while the Boss is on another route (no project
+    // workspace mounted): only the global SSE activity marker arrives.
+    hub.issues['proj-1']!.push(
+      listIssue('iss-new-1', 'draft', { number: 1, title: '断网也能记账' }),
+      listIssue('iss-new-2', 'draft', { number: 2, title: '同步不重复' }),
+    )
+    useProjectsStore().applyIssueActivity(
+      { projectId: 'proj-1', issueId: 'iss-new-1', action: 'create' },
+      'issue',
+    )
+
+    const second = await mountProjectPage('/projects/proj-1/issues', hub)
+    await flushSse()
+    expect(rowIds(second.wrapper)).toEqual(['iss-new-1', 'iss-new-2'])
+    expect(second.wrapper.findAll('[data-testid="issue-row-title"]').map((node) => node.text())).toEqual(
+      ['断网也能记账', '同步不重复'],
     )
   })
 })

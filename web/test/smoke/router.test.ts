@@ -52,7 +52,7 @@ describe('page frame routes', () => {
     expect(currentView()).toEqual({ name: 'project-playbook', projectId: 'proj-1' })
   })
 
-  it('dispatches project-playbook to the project page with the Playbook panel (no PageStub)', async () => {
+  it('dispatches project-playbook to the project page with the Playbook panel (no placeholder stub)', async () => {
     const projects = useProjectsStore()
     projects.projects = [{ id: 'proj-1', name: '项目一', status: 'active' }]
     projects.loaded = true
@@ -89,7 +89,9 @@ describe('page frame routes', () => {
     expect(page.attributes('data-route')).toBe('project-playbook')
     expect(wrapper.find('[data-testid="playbook-page"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="playbook-body"]').text()).toContain('目标说明')
-    expect(wrapper.get('[data-testid="project-tab-playbook"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-testid="project-locator"]').text()).toBe('项目一 - Playbook')
+    expect(wrapper.findAll('[data-testid="project-back"], [data-testid="project-back-to-list"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="project-back"]').exists()).toBe(true)
   })
 
   it('resolves /projects/:id/docs/... and joins the path segments into fileId', async () => {
@@ -267,6 +269,54 @@ describe('route helpers use the new URLs', () => {
       expect(await fast(to('#frame'), from, null)).toBe(false)
       expect(scrolled).toContain('frame')
       expect(await fast(to('#task-31'), from, null)).toEqual({ top: 0 })
+    } finally {
+      if (original) HTMLElement.prototype.scrollIntoView = original
+      else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView
+    }
+  })
+
+  it('resets the main scroll only on path/params changes, not query-only or hash-only navigations', async () => {
+    const main = document.createElement('main')
+    main.className = 'main'
+    document.body.appendChild(main)
+    main.scrollTop = 140
+    const target = document.createElement('div')
+    target.id = 'section-1'
+    document.body.appendChild(target)
+    const scrolled: string[] = []
+    const original = HTMLElement.prototype.scrollIntoView
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: function scrollIntoViewStub(this: HTMLElement) {
+        if (this.id) scrolled.push(this.id)
+      },
+    })
+    const from = (path: string) =>
+      ({ path, hash: '' }) as unknown as RouteLocationNormalizedLoaded
+    const to = (path: string, hash = '') =>
+      ({ path, hash }) as unknown as RouteLocationNormalized
+    const fast = createScrollBehavior({ timeoutMs: 0, intervalMs: 1 })
+    try {
+      // Issue filter / thread query changes keep both path and scroll position.
+      expect(await fast(to('/projects/proj-1/issues'), from('/projects/proj-1/issues'), null)).toBe(false)
+      expect(main.scrollTop).toBe(140)
+      expect(await fast(to('/rooms/room-1'), from('/rooms/room-1'), null)).toBe(false)
+      expect(main.scrollTop).toBe(140)
+
+      // Hash-only navigation scrolls to the anchor without resetting `.main`.
+      expect(await fast(to('/rooms/room-1', '#section-1'), from('/rooms/room-1'), null)).toBe(false)
+      expect(scrolled).toEqual(['section-1'])
+      expect(main.scrollTop).toBe(140)
+      expect(await fast(to('/rooms/room-1', '#missing'), from('/rooms/room-1'), null)).toBe(false)
+      expect(main.scrollTop).toBe(140)
+
+      // A real page switch (path or resolved params) still resets `.main`.
+      expect(await fast(to('/projects/proj-2/issues'), from('/projects/proj-1/issues'), null)).toEqual({ top: 0 })
+      expect(main.scrollTop).toBe(0)
+      main.scrollTop = 90
+      expect(await fast(to('/rooms/room-2'), from('/rooms/room-1'), null)).toEqual({ top: 0 })
+      expect(main.scrollTop).toBe(0)
     } finally {
       if (original) HTMLElement.prototype.scrollIntoView = original
       else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView

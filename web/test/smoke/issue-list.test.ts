@@ -1,5 +1,7 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { nextTick } from 'vue'
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../src/api/client'
 import { createIssue, normalizeIssue } from '../../src/api/projects'
@@ -8,6 +10,7 @@ import { formatDateTime } from '../../src/lib/format'
 import { useEventsStore } from '../../src/stores/events'
 import { useProjectsStore } from '../../src/stores/projects'
 import { useUiStore } from '../../src/stores/ui'
+import IssueList from '../../src/components/project/IssueList.vue'
 import {
   agent,
   createProjectHub,
@@ -666,9 +669,8 @@ describe('issue list SSE realtime', () => {
       },
       agents: [agent({ id: 'leader-a', name: 'Leader Alpha' })],
     })
-    const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues?priority=high', hub)
+    const { wrapper, router, onNavigate } = await mountProjectPage('/projects/proj-1/issues?priority=high', hub)
     expect(rowIds(wrapper)).toEqual(['iss-a', 'iss-b'])
-    expect(wrapper.get('[data-testid="project-row-counts"]').text()).toBe('3 进行中 · 0 等批准')
     expect(rowById(wrapper, 'iss-a').get('[data-testid="issue-row-tasks"]').text()).toBe('1/3')
     const events = useEventsStore()
     events.start()
@@ -687,7 +689,7 @@ describe('issue list SSE realtime', () => {
     expect(rowById(wrapper, 'iss-a').get('[data-testid="issue-row-tasks"]').text()).toBe('2/3')
     expect(rowIds(wrapper)).toEqual(['iss-a', 'iss-b'])
 
-    // issue.updated brings pendingRequest first, updates row content and rail counts.
+    // issue.updated brings pendingRequest first and updates the row content.
     const beta = hub.issues['proj-1']!.find((item) => item.id === 'iss-b')!
     beta.title = 'Beta 待批'
     beta.pendingRequest = {
@@ -705,7 +707,6 @@ describe('issue list SSE realtime', () => {
     expect(rowIds(wrapper)).toEqual(['iss-b', 'iss-a'])
     expect(rowById(wrapper, 'iss-b').get('[data-testid="issue-row-title"]').text()).toBe('Beta 待批')
     expect(rowById(wrapper, 'iss-b').get('[data-testid="issue-row-pending"]').text()).toBe('等 CoS 批')
-    expect(wrapper.get('[data-testid="project-row-counts"]').text()).toBe('3 进行中 · 1 等批准')
 
     // playbook.updated reparses the Track filter options.
     hub.pushSse('playbook.updated', {
@@ -719,6 +720,13 @@ describe('issue list SSE realtime', () => {
         (wrapper.get('[data-testid="issue-filter-track"]').element as HTMLSelectElement).options,
       ).map((option) => option.value),
     ).toEqual(['', '新轨道', '__none__'])
+
+    // The project list reflects the SSE counts too.
+    await onNavigate('/projects')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="project-row"][data-project-id="proj-1"] [data-testid="project-row-counts"]').text()).toBe(
+      '4 个 issue · 2 进行中 · 1 未处理 · 1 位 Leader · 1 等批准',
+    )
   })
 
   it('reloads a loaded issue detail on issue.updated/task.updated', async () => {
@@ -760,6 +768,38 @@ describe('issue list SSE realtime', () => {
     expect(hub.calls.some((call) => call.method === 'GET' && call.path === '/api/v1/issues/iss-a')).toBe(
       true,
     )
+  })
+
+  it('reloads cached issue detail when returning after updates happened on another route', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '详情重进', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss-a', 'open', 'Alpha', {
+            projectId: 'proj-1',
+            number: 1,
+            priority: 'high',
+            updatedAt: '2026-12-26T02:00:00Z',
+          }),
+        ],
+      },
+    })
+    const first = await mountProjectPage('/projects/proj-1/issues/iss-a', hub)
+    await flushPromises()
+    expect(first.wrapper.get('[data-testid="issue-status"]').text()).toBe('进行中')
+    first.wrapper.unmount()
+
+    // The cascade finishes while the Boss is on another route; only the
+    // global SSE activity marker reaches the store.
+    hub.issues['proj-1']![0]!.status = 'accepted'
+    useProjectsStore().applyIssueActivity(
+      { projectId: 'proj-1', issueId: 'iss-a', action: 'accept' },
+      'issue',
+    )
+
+    const second = await mountProjectPage('/projects/proj-1/issues/iss-a', hub)
+    await flushSse()
+    expect(second.wrapper.get('[data-testid="issue-status"]').text()).toBe('完成')
   })
 
   it('coalesces rapid issue/task events so forced project reloads never overlap', async () => {
@@ -810,6 +850,127 @@ describe('issue list SSE realtime', () => {
   })
 })
 
+describe('issue list layout feedback 114-115', () => {
+  const issueListSource = () =>
+    fs.readFileSync(path.join(process.cwd(), 'src/components/project/IssueList.vue'), 'utf8')
+  const desktopProjectSource = () =>
+    fs.readFileSync(path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'), 'utf8')
+  const gridColumns = (source: string): string[] => {
+    const match = source.match(/grid-template-columns:\s*([^;]+);/)
+    if (!match) throw new Error('grid-template-columns missing')
+    return match[1]!.replace(/,\s+/g, ',').split(/\s+/)
+  }
+
+  it('114 gives project-issue-list a stable min-height even with few issues', async () => {
+    const source = desktopProjectSource()
+    const block = source.match(/\.project-issue-list-section\s*\{([^}]*)\}/)
+    expect(block, '.project-issue-list-section rule').toBeTruthy()
+    const minHeight = Number(block![1]!.match(/min-height:\s*(\d+)px/)?.[1] ?? 0)
+    expect(minHeight).toBeGreaterThanOrEqual(240)
+
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '列表高度', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss-a', 'open', '只有一条', { projectId: 'proj-1', number: 1 }),
+        ],
+      },
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+    const section = wrapper.get('[data-testid="project-issue-list"]')
+    expect(section.classes()).toContain('project-issue-list-section')
+    expect(section.find('[data-testid="issue-row"]').exists()).toBe(true)
+
+    const emptyHub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '空列表高度', playbook: TRACK_PLAYBOOK })],
+      issues: { 'proj-1': [] },
+    })
+    const empty = await mountProjectPage('/projects/proj-1/issues', emptyHub)
+    expect(empty.wrapper.get('[data-testid="project-issue-list"]').exists()).toBe(true)
+    expect(empty.wrapper.get('[data-testid="issues-empty"]').exists()).toBe(true)
+  })
+
+  it('115 keeps columns left-to-right in header order and gives spare width only to the title', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '列宽顺序', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss-a', 'open', '同步不重复', {
+            projectId: 'proj-1',
+            number: 2,
+            ownerAgentId: 'leader-a',
+            priority: 'medium',
+            taskTotal: 0,
+            taskDone: 0,
+            updatedAt: '2026-12-26T03:00:00Z',
+          }),
+        ],
+      },
+      agents: [agent({ id: 'leader-a', name: '小周' })],
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+
+    const headers = wrapper.get('[data-testid="issue-list-head"]').findAll('span').map((node) => node.text())
+    expect(headers).toEqual(['#', '标题', '状态', '负责 Leader', '任务', '优先级', '最近动静'])
+    const cells = rowById(wrapper, 'iss-a')
+      .element.children
+    expect(Array.from(cells).map((node) => node.getAttribute('data-testid'))).toEqual([
+      'issue-row-number',
+      'issue-row-title',
+      'issue-row-status',
+      'issue-row-leader',
+      'issue-row-tasks',
+      'issue-row-priority',
+      'issue-row-updated',
+    ])
+
+    const columns = gridColumns(issueListSource())
+    expect(columns).toHaveLength(7)
+    // Title is the only flexible column; every deterministic column is fixed.
+    expect(columns[1]).toBe('minmax(0,1fr)')
+    expect(columns.filter((column) => column.includes('fr'))).toEqual(['minmax(0,1fr)'])
+    expect(columns).toEqual(['40px', 'minmax(0,1fr)', '128px', '112px', '48px', '44px', '132px'])
+
+    const source = issueListSource()
+    expect(source).toMatch(/\.issue-list-head,\s*\.issue-row\s*\{[^}]*grid-template-columns:/s)
+    expect(source).toMatch(/\.issue-list-head,\s*\.issue-row\s*\{[^}]*min-width:\s*760px/s)
+    expect(source).toMatch(/\.issue-list\s*\{[^}]*overflow-x:\s*auto/s)
+    expect(source).toMatch(/\.issue-row-title\s*\{[^}]*min-width:\s*0/s)
+  })
+
+  it('147 gives issue-list its own bounded scroll container with a sticky header', async () => {
+    const source = issueListSource()
+    const listRule = source.match(/\.issue-list\s*\{([^}]*)\}/)
+    expect(listRule, '.issue-list rule').toBeTruthy()
+    const body = listRule![1]!
+    expect(body).toMatch(/max-height:\s*(min\([^)]*\)|\d+px)/)
+    expect(body).toMatch(/overflow-y:\s*auto/)
+    expect(body).toMatch(/border:\s*1px solid var\(--hair\)/)
+    expect(body).toMatch(/border-radius:/)
+    expect(body).toMatch(/background:/)
+    const headRule = source.match(/\.issue-list-head\s*\{([^}]*)\}/)
+    expect(headRule, '.issue-list-head rule').toBeTruthy()
+    expect(headRule![1]).toMatch(/position:\s*sticky/)
+    expect(headRule![1]).toMatch(/top:\s*0/)
+    expect(headRule![1]).toMatch(/background:/)
+
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '列表容器', playbook: TRACK_PLAYBOOK })],
+      issues: {
+        'proj-1': [
+          issue('iss-a', 'open', '容器内 issue', { projectId: 'proj-1', number: 1 }),
+        ],
+      },
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues', hub)
+    const list = wrapper.get('[data-testid="issue-list"]')
+    expect(list.classes()).toContain('issue-list')
+    expect(list.find('[data-testid="issue-list-head"]').exists()).toBe(true)
+    // Filter bar stays outside the scrolling list container.
+    expect(wrapper.get('[data-testid="project-filter-row"]').element.contains(list.element)).toBe(false)
+  })
+})
+
 describe('Playbook Track link into the issue list', () => {
   it('opens the issue list with ?track applied and rows filtered', async () => {
     const hub = createProjectHub({
@@ -845,5 +1006,65 @@ describe('Playbook Track link into the issue list', () => {
     expect(router.currentRoute.value.query).toEqual({ track: '前端' })
     expect((wrapper.get('[data-testid="issue-filter-track"]').element as HTMLSelectElement).value).toBe('前端')
     expect(rowIds(wrapper)).toEqual(['iss-front'])
+  })
+})
+
+describe('IssueList row accessible name', () => {
+  it('lets visible row text (status, leader, progress, priority) name the row instead of aria-label', async () => {
+    const pending = issue('iss-a11y', 'open', '可访问名称 issue', {
+      projectId: 'proj-1',
+      number: 7,
+      priority: 'high',
+      ownerAgentId: 'leader-a',
+      taskDone: 2,
+      taskTotal: 5,
+      updatedAt: '2026-12-26T03:00:00Z',
+      pendingRequest: {
+        messageId: 'm1',
+        roomId: 'r1',
+        authorId: 'cos',
+        authorName: 'CoS',
+        kind: 'handback',
+        body: '请批准',
+        createdAt: '2026-12-26T02:30:00Z',
+      },
+    })
+    const archived = issue('iss-archived', 'open', '归档 issue', {
+      projectId: 'proj-1',
+      number: 9,
+      priority: 'low',
+      archivedAt: '2026-12-25T00:00:00Z',
+    })
+    const wrapper = mount(IssueList, {
+      props: {
+        issues: [pending, archived],
+        agents: [agent({ id: 'leader-a', name: 'Leader Alpha' })],
+      },
+    })
+    const rows = wrapper.findAll('[data-testid="issue-row"]')
+    expect(rows).toHaveLength(2)
+    for (const row of rows) {
+      expect(row.element.tagName).toBe('BUTTON')
+      expect(row.attributes('aria-label')).toBeUndefined()
+      expect(row.attributes('aria-labelledby')).toBeUndefined()
+      expect(row.attributes('tabindex')).toBeUndefined()
+      expect(row.findAll('button, a').length).toBe(0)
+    }
+    const pendingRow = rows.find((row) => row.attributes('data-issue-id') === 'iss-a11y')!
+    expect(pendingRow.text()).toContain('#7')
+    expect(pendingRow.text()).toContain('可访问名称 issue')
+    expect(pendingRow.text()).toContain('进行中')
+    expect(pendingRow.text()).toContain('等 CoS 批')
+    expect(pendingRow.text()).toContain('Leader Alpha')
+    expect(pendingRow.text()).toContain('2/5')
+    expect(pendingRow.text()).toContain('高')
+    const archivedRow = rows.find((row) => row.attributes('data-issue-id') === 'iss-archived')!
+    expect(archivedRow.text()).toContain('归档 issue')
+    expect(archivedRow.text()).toContain('已归档')
+    expect(archivedRow.text()).toContain('未指派')
+
+    await pendingRow.trigger('click')
+    expect(wrapper.emitted('open')).toBeTruthy()
+    expect(wrapper.emitted('open')![0]).toEqual([pending])
   })
 })

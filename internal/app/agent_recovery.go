@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"agent-groups/internal/domain/shared"
-	"agent-groups/internal/nodewire"
 	"agent-groups/internal/runtime"
 )
 
@@ -87,20 +86,10 @@ func (a *App) agentErrorClassFor(agentID string) (agentErrorClass, bool) {
 }
 
 // nodeProcessStateForReconcile returns the node's process state when the hub
-// runs in node mode. In-process runtimes (tests, embedded execution) have no
-// node process to check.
+// runs in node mode. The nodeBroker owns the projection lookup and returns
+// the historical in-process ("not_applicable", active) default when absent.
 func (a *App) nodeProcessStateForReconcile(agentID string) (string, bool) {
-	if !a.nodeExecution {
-		return "not_applicable", true
-	}
-	if a.broker == nil {
-		return "", false
-	}
-	p, ok := a.broker.agentProjection(agentID)
-	if !ok {
-		return "", false
-	}
-	return p.ProcessState, p.ProcessState == nodewire.ProcessStateActive
+	return a.broker.reconcileProcessState(agentID)
 }
 
 // tryRecoverAgentFromError attempts the I3 narrow recovery for one runtime
@@ -144,10 +133,8 @@ func (a *App) tryRecoverAgentFromError(ctx context.Context, agent shared.Agent, 
 	// runtime session — clear the stale classification and reject. A new
 	// session must wait for its own explicit error classification.
 	incomingSession := strings.TrimSpace(ev.SessionID)
-	if incomingSession == "" {
-		if provider, ok := a.runtime.(interface{ SessionID(string) string }); ok {
-			incomingSession = strings.TrimSpace(provider.SessionID(agent.ID))
-		}
+	if incomingSession == "" && a.runtime != nil {
+		incomingSession = strings.TrimSpace(a.runtime.SessionID(agent.ID))
 	}
 	if class.SessionID != "" && incomingSession != "" && class.SessionID != incomingSession {
 		a.clearAgentErrorClass(agent.ID)
@@ -169,8 +156,8 @@ func (a *App) tryRecoverAgentFromError(ctx context.Context, agent shared.Agent, 
 	}
 
 	sessionID := ""
-	if provider, ok := a.runtime.(interface{ SessionID(string) string }); ok {
-		sessionID = provider.SessionID(agent.ID)
+	if a.runtime != nil {
+		sessionID = a.runtime.SessionID(agent.ID)
 	}
 	updated, err := a.store.UpdateAgentStatusFrom(ctx, agent.ID, shared.AgentIdle, sessionID, nowString(), []string{shared.AgentError})
 	if err != nil || !updated {
@@ -202,5 +189,6 @@ func (a *App) tryRecoverAgentFromError(ctx context.Context, agent shared.Agent, 
 		"agentId", agent.ID, "previousStatus", previousStatus, "lastError", lastError,
 		"evidence", evidence, "nodeProcessState", processState, "countInWindow", count+1)
 	a.scheduleNoticeCheck(ctx, agent.ID)
+	a.triggerPendingRestart(ctx, agent.ID)
 	return true
 }

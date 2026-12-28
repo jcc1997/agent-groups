@@ -181,9 +181,10 @@ func (a *App) BossReconcileIssueTasks(ctx context.Context, issueID string, in sh
 
 	now := nowString()
 	var (
-		req     shared.Issue
-		tasks   []shared.Task
-		changes []shared.TaskReconcileChange
+		req                 shared.Issue
+		tasks               []shared.Task
+		changes             []shared.TaskReconcileChange
+		withdrawnRequestIDs []string
 	)
 	err := a.store.WithTx(ctx, func(q ports.Queries) error {
 		var (
@@ -220,6 +221,7 @@ func (a *App) BossReconcileIssueTasks(ctx context.Context, issueID string, in sh
 		}
 		target := work.ConvergenceTarget(req.Status)
 		changes = make([]shared.TaskReconcileChange, 0)
+		cancelledTaskIDs := make([]string, 0)
 		for i := range tasks {
 			task := tasks[i]
 			from := task.Status
@@ -261,10 +263,24 @@ func (a *App) BossReconcileIssueTasks(ctx context.Context, issueID string, in sh
 			}); aerr != nil {
 				return aerr
 			}
+			if to == shared.TaskCancelled {
+				cancelledTaskIDs = append(cancelledTaskIDs, task.ID)
+			}
 			tasks[i] = task
 		}
 		if in.DryRun {
 			return nil
+		}
+		var scopeIssueIDs []string
+		if req.Status == shared.IssueCancelled || strings.TrimSpace(req.ArchivedAt) != "" {
+			scopeIssueIDs = []string{req.ID}
+		}
+		if len(scopeIssueIDs) > 0 || len(cancelledTaskIDs) > 0 {
+			ids, werr := a.requests.WithdrawForScopeTx(ctx, q, scopeIssueIDs, cancelledTaskIDs, now)
+			if werr != nil {
+				return werr
+			}
+			withdrawnRequestIDs = append(withdrawnRequestIDs, ids...)
 		}
 		return a.auditWith(ctx, q, shared.BossMemberID, "issue.tasks.reconcile", req.ID, "", "", map[string]any{
 			"issueId": req.ID, "issueStatus": req.Status, "reason": reason,
@@ -278,6 +294,7 @@ func (a *App) BossReconcileIssueTasks(ctx context.Context, issueID string, in sh
 		}
 		return shared.TaskReconcileResult{}, internal(err)
 	}
+	a.requests.publishMessageUpdates(ctx, withdrawnRequestIDs...)
 	decoratedReq, derr := a.decorateStoredIssue(ctx, req)
 	if derr != nil {
 		return shared.TaskReconcileResult{}, internal(derr)
@@ -344,6 +361,27 @@ func (a *App) convergeIssueTasksTx(ctx context.Context, q ports.Queries, req sha
 
 // ----- runnable task-owner rejection -----
 
+const (
+	taskCreateOwnerRoleHint = "task was not assigned: task_create ownerAgentId must be a runnable niuma (starting/idle/running/stalled); omit ownerAgentId to create a backlog task owned by the creator; no auto-restart or auto-reassign was attempted"
+	taskAssignOwnerRoleHint = "task was not assigned: task owner must be a niuma or the caller themself; pick a runnable niuma agentId, pass your own agentId, or clear ownerAgentId with an empty string; no auto-restart or auto-reassign was attempted"
+)
+
+// taskOwnerRoleError is the explicit error for naming a leader or cos as task
+// owner. Tasks can only be owned by a niuma (or the caller itself via
+// task_assign/task_update, which is checked before calling this helper), or
+// stay unassigned.
+func taskOwnerRoleError(ownerID string, owner shared.Agent, hint string) *shared.Error {
+	return &shared.Error{
+		Code:    shared.CodeForbidden,
+		Message: "task owner must be a niuma: " + owner.Name + " (" + ownerID + ") is " + owner.Role,
+		Hint:    hint,
+		Details: map[string]any{
+			"ownerAgentId": ownerID, "ownerName": owner.Name, "ownerRole": owner.Role,
+			"assigned": false, "autoRestart": false, "autoReassign": false,
+		},
+	}
+}
+
 // taskOwnerRunnableError is the explicit error for assigning a task to a
 // missing or non-runnable agent. No assignment is stored and no agent is
 // started when it is returned.
@@ -352,7 +390,7 @@ func taskOwnerRunnableError(ownerID, ownerName string, owner shared.Agent, found
 		return &shared.Error{
 			Code:    shared.CodeNotFound,
 			Message: "task owner agent not found: " + ownerID,
-			Hint:    "task was not assigned: start/wake the agent first or assign it to another runnable niuma (idle/running/starting/stalled); no auto-restart or auto-reassign was attempted",
+			Hint:    "task was not assigned: no agent exists with this id; use a real runnable niuma agentId (starting/idle/running/stalled) or assign it to another runnable niuma; no auto-restart or auto-reassign was attempted",
 			Details: map[string]any{
 				"ownerAgentId": ownerID, "ownerStatus": "missing", "runnable": false,
 				"assigned": false, "autoRestart": false, "autoReassign": false,
@@ -360,7 +398,7 @@ func taskOwnerRunnableError(ownerID, ownerName string, owner shared.Agent, found
 		}
 	}
 	msg := "task owner is not runnable: " + ownerName + " (" + ownerID + ") is " + owner.Status
-	hint := "task was not assigned: start/wake " + ownerName + " first (CoS/Boss `agent_start` or UI), then retry task_assign, or assign to another runnable niuma (idle/running/starting/stalled); no auto-restart or auto-reassign was attempted"
+	hint := "task was not assigned: start/wake " + ownerName + " first (CoS `agent_start` or the owner's Leader `worker_start`), then retry task_assign, or assign to another runnable niuma (idle/running/starting/stalled); no auto-restart or auto-reassign was attempted"
 	return &shared.Error{
 		Code:    shared.CodeConflict,
 		Message: msg,

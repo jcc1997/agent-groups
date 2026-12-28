@@ -1,5 +1,6 @@
 import type { AgentSite } from '../api/types'
 import type { SiteEntry } from '../types'
+import { isBossRoomKind, isLeaderRoomKind, isTeamRoomKind } from './roomIdentity'
 
 /**
  * site === currentRoomId. One active room per agent, always present.
@@ -49,13 +50,12 @@ function leaderForRoom(
   site: Pick<AgentSite, 'agentId' | 'role' | 'room'>,
   leaders: LeaderLike[],
 ): LeaderLike | undefined {
-  const kind = (site.room?.kind ?? '').toLowerCase()
   const roomId = site.room?.id ?? ''
   const title = site.room?.title?.trim() ?? ''
   const own = leaders.find((item) => item.id === site.agentId)
   // Leader rows (own leader room): the row's agent is the leader. Never use
   // this for a boss/cos row or an office room.
-  if (own && (site.role === 'leader' || own.role === 'leader') && kind !== 'office') return own
+  if (own && (site.role === 'leader' || own.role === 'leader') && !isTeamRoomKind(site.room)) return own
   const candidates = leaders.filter(
     (item) => item.role !== 'niuma' && item.role !== 'cos' && item.name?.trim(),
   )
@@ -65,7 +65,7 @@ function leaderForRoom(
     if (byRoom) return byRoom
   }
   // 2) Title linkage: the hub titles leader rooms `${leaderName} 直聊`.
-  if (title && kind === 'leader') {
+  if (title && isLeaderRoomKind(site.room)) {
     const byTitle = [...candidates]
       .filter((item) => {
         const name = item.name!.trim()
@@ -89,13 +89,12 @@ export function siteLabelForSite(
   site: Pick<AgentSite, 'agentId' | 'role' | 'room'>,
   leaders: LeaderLike[] = [],
 ): string {
-  const kind = (site.room?.kind ?? '').toLowerCase()
   const title = site.room?.title?.trim() ?? ''
   const roomId = site.room?.id ?? ''
 
-  if (kind === 'boss') return 'boss room'
+  if (isBossRoomKind(site.room)) return 'boss room'
 
-  if (kind === 'leader') {
+  if (isLeaderRoomKind(site.room)) {
     const leader = leaderForRoom(site, leaders)
     const name =
       leader?.name?.trim() ||
@@ -105,7 +104,7 @@ export function siteLabelForSite(
     return `${name} room`
   }
 
-  if (kind === 'office') {
+  if (isTeamRoomKind(site.room)) {
     const self = leaders.find((item) => item.id === site.agentId)
     const owner =
       (self?.leaderId ? leaders.find((item) => item.id === self.leaderId) : undefined) ??
@@ -127,7 +126,7 @@ export function siteLabelForSite(
 
 /**
  * Build panel entries from the real `GET /sites` payload.
- * Order: boss → cos → leaders → niuma (SitePanel filters out boss/niuma).
+ * Order: boss → cos → leaders → niuma.
  * `site` is the human label, never the opaque room id.
  */
 export function buildSiteEntriesFromApi(

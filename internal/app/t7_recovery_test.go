@@ -237,7 +237,7 @@ func TestT7DisconnectMidTurnKeepsRunningPendingDeliversOnce(t *testing.T) {
 	snap.Status = shared.AgentRunning
 	snap.TurnActive = boolPtrFlag(true)
 	env.app.HandleNodeSnapshot(node.ID, nodewire.Snapshot{Agents: []nodewire.AgentSnapshot{snap}})
-	sendNodeEvent(t, env, node.ID, nodewire.AgentEvent{AgentID: leaderID, Type: string(runtime.EventTurnStarted), SessionID: "sess-t7-a"})
+	sendNodeEvent(t, env, node.ID, nodewire.AgentEvent{AgentID: leaderID, Type: runtime.EventTurnStarted, SessionID: "sess-t7-a"})
 
 	// Disconnect while the turn is running.
 	env.app.UnregisterNodeConnection(node.ID, conn)
@@ -364,7 +364,7 @@ func TestT7DisconnectProcessGoneStallsAndResumesSameSession(t *testing.T) {
 
 	// Only an explicit runtime confirmation converges the DB status to idle.
 	sendNodeEvent(t, env, node.ID, nodewire.AgentEvent{
-		AgentID: leaderID, Type: string(runtime.EventReady), SessionID: "sess-t7-gone",
+		AgentID: leaderID, Type: runtime.EventReady, SessionID: "sess-t7-gone",
 	})
 	t7WaitStatus(t, env, leaderID, shared.AgentIdle)
 	if ag, _, _ := env.store.GetAgent(ctx, leaderID); ag.SessionID != "sess-t7-gone" {
@@ -515,7 +515,7 @@ func TestT7HubRestartStalledPendingAutoWakesSameSession(t *testing.T) {
 	}
 
 	sendNodeEvent(t, env2, node.ID, nodewire.AgentEvent{
-		AgentID: leaderID, Type: string(runtime.EventReady), SessionID: "sess-t7-wake",
+		AgentID: leaderID, Type: runtime.EventReady, SessionID: "sess-t7-wake",
 	})
 	t7WaitStatus(t, env2, leaderID, shared.AgentIdle)
 	time.Sleep(120 * time.Millisecond)
@@ -552,7 +552,7 @@ func TestT7RetryableTurnTimeoutStalledResumesSameSessionOnce(t *testing.T) {
 
 	const timeoutMsg = "TURN_TIMEOUT: opencode turn did not finish within 10m0s"
 	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
-		AgentID: agentID, Type: string(runtime.EventStatus), Status: shared.AgentStalled,
+		AgentID: agentID, Type: runtime.EventStatus, Status: shared.AgentStalled,
 		Error: timeoutMsg, SessionID: "sess-t7-out", ErrorCode: "TURN_TIMEOUT",
 		ErrorRetryable: true, ErrorRecoverable: true,
 	})
@@ -582,7 +582,7 @@ func TestT7RetryableTurnTimeoutStalledResumesSameSessionOnce(t *testing.T) {
 	gate.setBusy(false)
 	env.app.markTurnNoReply(agentID)
 	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
-		AgentID: agentID, Type: string(runtime.EventTurnFinished), Status: "timeout", SessionID: "sess-t7-out",
+		AgentID: agentID, Type: runtime.EventTurnFinished, Status: "timeout", SessionID: "sess-t7-out",
 	})
 	waitAppliedDeliveries(t, env, agentID, 1)
 	t7WaitStatus(t, env, agentID, shared.AgentIdle)
@@ -639,7 +639,7 @@ func TestT7RecoverableErrorTimeoutAutoRecoveryContinuesSameSessionOnce(t *testin
 
 	const timeoutMsg = "TURN_TIMEOUT: opencode turn did not finish within 10m0s"
 	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
-		AgentID: agentID, Type: string(runtime.EventStatus), Status: shared.AgentError,
+		AgentID: agentID, Type: runtime.EventStatus, Status: shared.AgentError,
 		Error: timeoutMsg, SessionID: "sess-t7-err", ErrorCode: "TURN_TIMEOUT",
 		ErrorRetryable: true, ErrorRecoverable: true,
 	})
@@ -667,7 +667,7 @@ func TestT7RecoverableErrorTimeoutAutoRecoveryContinuesSameSessionOnce(t *testin
 	gate.setBusy(false)
 	env.app.markTurnNoReply(agentID)
 	sendNodeEvent(t, env, nodeID, nodewire.AgentEvent{
-		AgentID: agentID, Type: string(runtime.EventTurnFinished), Status: "timeout", SessionID: "sess-t7-err",
+		AgentID: agentID, Type: runtime.EventTurnFinished, Status: "timeout", SessionID: "sess-t7-err",
 	})
 	t7WaitStatus(t, env, agentID, shared.AgentIdle)
 	waitAppliedDeliveries(t, env, agentID, 1)
@@ -865,7 +865,7 @@ func TestT7NodeBrokerAckTurnActiveOrderingAndSingleApply(t *testing.T) {
 		payload, _ := json.Marshal(ack)
 		env.app.HandleNodeFrame(node.ID, nodewire.Frame{ID: ack.CommandID, Type: nodewire.TypeNodeAck, Payload: payload})
 	}
-	sendEvent := func(typ string, seq int64) {
+	sendEvent := func(typ runtime.EventType, seq int64) {
 		payload, _ := json.Marshal(nodewire.AgentEvent{
 			AgentID: leaderID, Type: typ, SessionID: "sess-t7-order", EventSeq: seq,
 		})
@@ -886,7 +886,7 @@ func TestT7NodeBrokerAckTurnActiveOrderingAndSingleApply(t *testing.T) {
 			CommandID: frame.ID, DeliveryID: d.DeliveryID, AppliedMode: d.Mode,
 			TurnActive: boolPtrFlag(true), EventSeq: 5,
 		})
-		sendEvent(string(runtime.EventTurnFinished), 6)
+		sendEvent(runtime.EventTurnFinished, 6)
 	}
 	conn.mu.Unlock()
 	if _, err := env.app.broker.SendWithSeqResult(ctx, leaderID, "order test", runtime.ModeFollowup, "dlv-t7-order-1", 1); err != nil {
@@ -909,7 +909,7 @@ func TestT7NodeBrokerAckTurnActiveOrderingAndSingleApply(t *testing.T) {
 		}
 		var d nodewire.AgentDeliver
 		_ = json.Unmarshal(frame.Payload, &d)
-		sendEvent(string(runtime.EventTurnFinished), 10)
+		sendEvent(runtime.EventTurnFinished, 10)
 		sendAck(nodewire.Ack{
 			CommandID: frame.ID, DeliveryID: d.DeliveryID, AppliedMode: d.Mode,
 			TurnActive: boolPtrFlag(true), EventSeq: 9,
@@ -1177,7 +1177,7 @@ func TestT7NodeBrokerBootIDResetsProjectionAndProcessStateClearsTurn(t *testing.
 	// New node process boot: even a much lower EventSeq event is accepted
 	// because EventSeq ordering is scoped to one BootID.
 	eventPayload, _ := json.Marshal(nodewire.AgentEvent{
-		AgentID: leaderID, Type: string(runtime.EventTurnStarted),
+		AgentID: leaderID, Type: runtime.EventTurnStarted,
 		TurnID: "turn-new", TurnToken: "turn-new",
 		EventSeq: 1, TurnRev: 1, BootID: "boot-2", SessionID: "sess-boot",
 	})
@@ -1498,7 +1498,7 @@ func TestT7BootIDDowngradeToLegacyResetsAndConverges(t *testing.T) {
 
 	// Legacy event (no BootID/EventSeq/TurnRev) converges active again.
 	evPayload, _ := json.Marshal(nodewire.AgentEvent{
-		AgentID: leaderID, Type: string(runtime.EventTurnStarted),
+		AgentID: leaderID, Type: runtime.EventTurnStarted,
 		TurnID: "legacy-turn", TurnToken: "legacy-turn", SessionID: "sess-dg",
 	})
 	env.app.HandleNodeFrame(node.ID, nodewire.Frame{Type: nodewire.TypeNodeEvent, Payload: evPayload})

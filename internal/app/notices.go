@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 )
 
@@ -23,6 +22,11 @@ type noticeRoom struct {
 type noticeSummary struct {
 	Rooms  []noticeRoom `json:"rooms"`
 	System []string     `json:"system"`
+	// SystemNotices is the additive structured mirror of System (same order):
+	// kind/message/hint plus the notice payload's own structured fields
+	// (issueId/url/projectId/deliveryId/agentId/...). The legacy string form
+	// stays for existing consumers and now carries the hint in its display line.
+	SystemNotices []map[string]any `json:"systemNotices"`
 }
 
 type noticeBuild struct {
@@ -41,7 +45,11 @@ func noticeScope(roomID string) string { return "notify:" + roomID }
 // notices rendered as one-line strings. Push and notice_list both call it.
 func (a *App) buildNotice(ctx context.Context, agentID string) (noticeBuild, error) {
 	out := noticeBuild{
-		Summary:       noticeSummary{Rooms: []noticeRoom{}, System: []string{}},
+		Summary: noticeSummary{
+			Rooms:         []noticeRoom{},
+			System:        []string{},
+			SystemNotices: []map[string]any{},
+		},
 		RoomLatestSeq: map[string]int64{},
 	}
 	agent, found, err := a.store.GetAgent(ctx, agentID)
@@ -58,6 +66,7 @@ func (a *App) buildNotice(ctx context.Context, agentID string) (noticeBuild, err
 	for _, n := range notices {
 		out.PendingNotices = append(out.PendingNotices, n)
 		out.Summary.System = append(out.Summary.System, noticeSystemLine(n))
+		out.Summary.SystemNotices = append(out.Summary.SystemNotices, noticeSystemItem(n))
 	}
 
 	siteID, _, siteOK, serr := a.resolveSiteRoomID(ctx, a.store, agentID)
@@ -79,7 +88,7 @@ func (a *App) buildNotice(ctx context.Context, agentID string) (noticeBuild, err
 	}
 	ranked := make([]rankedRoom, 0, len(candidates))
 	for i, room := range candidates {
-		msgs, uerr := a.visibleUnreadMessagesForAgent(ctx, a.store, room, agent)
+		msgs, uerr := a.inbox.Unread(ctx, a.store, Viewer{Agent: agent, Room: room})
 		if uerr != nil {
 			return out, uerr
 		}
@@ -159,7 +168,7 @@ func (a *App) noticeCandidateRooms(ctx context.Context, agent shared.Agent, site
 // surface to the CoS: only @CoS or Boss-authored messages qualify.
 func noticeCoSOfficeQualifies(msgs []shared.Message, cosID string) bool {
 	for _, m := range msgs {
-		if m.BossAuthored || m.AuthorID == shared.BossMemberID || m.AuthorKind == shared.AuthorBoss {
+		if isBossMessage(m) {
 			return true
 		}
 		if mentionsSet(m.Mentions)[cosID] {
@@ -169,62 +178,12 @@ func noticeCoSOfficeQualifies(msgs []shared.Message, cosID string) bool {
 	return false
 }
 
-// visibleUnreadMessagesForAgent returns visible unread messages for one room
-// under the T3c unified read predicate (room/thread cursors, own excluded,
-// readVisibleForAgent office routing), ordered by seq ASC.
-func (a *App) visibleUnreadMessagesForAgent(ctx context.Context, q ports.Queries, room shared.Room, agent shared.Agent) ([]shared.Message, error) {
-	read, err := a.loadAgentReadCursors(ctx, q, agent.ID, room.ID)
-	if err != nil {
-		return nil, err
-	}
-	out := []shared.Message{}
-	after := read.roomCursor
-	for {
-		page, err := q.RoomMessagesAfter(ctx, room.ID, after, 500)
-		if err != nil {
-			return nil, err
-		}
-		if len(page) == 0 {
-			break
-		}
-		for _, m := range page {
-			unread, uerr := a.messageUnreadForAgent(ctx, q, room, agent, m, read, read.roomCursor)
-			if uerr != nil {
-				return nil, uerr
-			}
-			if unread {
-				out = append(out, m)
-			}
-		}
-		after = page[len(page)-1].Seq
-		if len(page) < 500 {
-			break
-		}
-	}
-	return out, nil
-}
-
-// noticeAuthorNameForAgent renders the author label for one notice viewer.
-// Only the CoS sees that a CoS-authored message was actually said by Boss;
-// Leader/Niuma views never carry the Boss marker or wording.
+// noticeAuthorNameForAgent renders the author label for one notice viewer
+// through ViewerProjection: only the CoS sees that a CoS-authored message was
+// actually said by Boss; Leader/Niuma views never carry the Boss marker or
+// wording and see a legacy raw-Boss author as the CoS identity.
 func (a *App) noticeAuthorNameForAgent(ctx context.Context, agent shared.Agent, m shared.Message) string {
-	name := a.noticeAuthorName(ctx, m)
-	if agent.Role == shared.RoleCoS && m.BossAuthored {
-		return name + "（Boss 说的）"
-	}
-	return name
-}
-
-func (a *App) noticeAuthorName(ctx context.Context, m shared.Message) string {
-	if m.AuthorID == shared.BossMemberID || m.AuthorKind == shared.AuthorBoss {
-		return "Boss"
-	}
-	if m.AuthorID != "" {
-		if ag, found, err := a.store.GetAgent(ctx, m.AuthorID); err == nil && found && strings.TrimSpace(ag.Name) != "" {
-			return ag.Name
-		}
-	}
-	return m.AuthorID
+	return a.viewerProjection(audienceForAgent(agent), nil).ProjectNoticeAuthor(ctx, m)
 }
 
 // noticeLatestText extracts only text content (never card/request/image/
@@ -244,15 +203,25 @@ func noticeLatestText(m shared.Message) string {
 	return string(runes[:9]) + "…"
 }
 
-// noticeSystemLine renders one pending notices-table row as a one-sentence
-// system line: payload.message first (delivery.failed), then kind / payload.
-func noticeSystemLine(n shared.Notice) string {
-	if len(n.Payload) > 0 {
-		var payload map[string]any
-		if json.Unmarshal(n.Payload, &payload) == nil {
-			if msg, ok := payload["message"].(string); ok && strings.TrimSpace(msg) != "" {
-				return noticeOneLine(msg)
-			}
+// noticePayloadMap decodes one notice payload object; nil when empty/invalid.
+func noticePayloadMap(n shared.Notice) map[string]any {
+	if len(n.Payload) == 0 {
+		return nil
+	}
+	var payload map[string]any
+	if json.Unmarshal(n.Payload, &payload) != nil {
+		return nil
+	}
+	return payload
+}
+
+// noticeSystemBaseLine is the legacy one-line display text for one pending
+// notices-table row: payload.message first (delivery.failed/agent.error/work.changed),
+// then kind / payload.
+func noticeSystemBaseLine(n shared.Notice) string {
+	if payload := noticePayloadMap(n); payload != nil {
+		if msg, ok := payload["message"].(string); ok && strings.TrimSpace(msg) != "" {
+			return noticeOneLine(msg)
 		}
 	}
 	if kind := strings.TrimSpace(n.Kind); kind != "" {
@@ -262,6 +231,95 @@ func noticeSystemLine(n shared.Notice) string {
 		return noticeOneLine(raw)
 	}
 	return "notice"
+}
+
+// noticeSystemContextKeys are the payload identifiers shown in the one-line
+// display alongside the message; only keys present in the payload are rendered.
+// The complete payload fields stay available in Summary.SystemNotices.
+var noticeSystemContextKeys = []string{"issueId", "url", "projectId", "deliveryId", "agentId"}
+
+func noticeSystemContext(payload map[string]any) string {
+	if payload == nil {
+		return ""
+	}
+	parts := make([]string, 0, len(noticeSystemContextKeys))
+	for _, key := range noticeSystemContextKeys {
+		v, ok := payload[key]
+		if !ok || v == nil {
+			continue
+		}
+		s := strings.TrimSpace(fmt.Sprint(v))
+		if s == "" {
+			continue
+		}
+		parts = append(parts, key+"="+s)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "[" + strings.Join(parts, " ") + "]"
+}
+
+func noticeSystemHint(payload map[string]any) string {
+	if payload == nil {
+		return ""
+	}
+	hint, _ := payload["hint"].(string)
+	return noticeOneLine(hint)
+}
+
+// noticeSystemLine renders one pending notices-table row as a one-line system
+// line: the base message, the payload hint (when present) and the payload's
+// context identifiers (when present). Pending payload hints were written per
+// notice recipient; keeping them here makes the idle push carry the same text
+// that notice_list returns.
+func noticeSystemLine(n shared.Notice) string {
+	payload := noticePayloadMap(n)
+	line := noticeSystemBaseLine(n)
+	if hint := noticeSystemHint(payload); hint != "" {
+		line += " — " + hint
+	}
+	if ctx := noticeSystemContext(payload); ctx != "" {
+		line += " " + ctx
+	}
+	return line
+}
+
+// noticeSystemItem is the structured mirror of one system line: kind,
+// message and hint plus every payload field the producer actually wrote
+// (issueId/url/projectId/deliveryId/agentId/...). Payload "kind" (the error
+// category on agent.error) is preserved as "errorKind" so it does not collide
+// with the notice kind.
+func noticeSystemItem(n shared.Notice) map[string]any {
+	item := map[string]any{}
+	payload := noticePayloadMap(n)
+	noticeKind := strings.TrimSpace(n.Kind)
+	for k, v := range payload {
+		if k == "kind" {
+			if ks, _ := v.(string); ks != "" && ks != noticeKind {
+				item["errorKind"] = v
+			}
+			continue
+		}
+		item[k] = v
+	}
+	if n.ID != "" {
+		item["id"] = n.ID
+	}
+	if noticeKind != "" {
+		item["kind"] = noticeKind
+	} else if _, ok := item["kind"]; !ok {
+		item["kind"] = ""
+	}
+	if msg, _ := item["message"].(string); strings.TrimSpace(msg) == "" {
+		item["message"] = noticeSystemBaseLine(n)
+	}
+	if hint, _ := item["hint"].(string); strings.TrimSpace(hint) == "" {
+		delete(item, "hint")
+	} else {
+		item["hint"] = noticeOneLine(hint)
+	}
+	return item
 }
 
 func noticeOneLine(s string) string {

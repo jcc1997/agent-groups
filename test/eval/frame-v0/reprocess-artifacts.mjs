@@ -8,10 +8,20 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { optionValue } from '../../trials/lib.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../../..');
-const EVAL_DIR = process.env.AG_FRAME_EVAL_DIR ? path.resolve(process.env.AG_FRAME_EVAL_DIR) : path.join(REPO, 'docs/stage5/evals/frame-v0');
+const EVAL_DIR_RAW = process.env.AG_FRAME_EVAL_DIR || optionValue(process.argv.slice(2), '--eval-dir');
+if (!EVAL_DIR_RAW) {
+  console.error('frame-v0 reprocess-artifacts: AG_FRAME_EVAL_DIR (or --eval-dir <dir>) is required; the old docs/stage5/evals/frame-v0 default was removed (see README).');
+  process.exit(2);
+}
+const EVAL_DIR = path.resolve(EVAL_DIR_RAW);
 const MANIFEST_PATH = fs.existsSync(path.join(EVAL_DIR, 'manifest-rev2.json')) ? path.join(EVAL_DIR, 'manifest-rev2.json') : path.join(EVAL_DIR, 'manifest.json');
+if (!fs.existsSync(MANIFEST_PATH)) {
+  console.error(`frame-v0 reprocess-artifacts: manifest not found in AG_FRAME_EVAL_DIR=${EVAL_DIR}`);
+  process.exit(2);
+}
 const MANIFEST = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
 const RUNS = path.join(EVAL_DIR, 'runs');
 const sha256 = (d) => crypto.createHash('sha256').update(d).digest('hex');

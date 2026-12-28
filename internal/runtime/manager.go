@@ -5,9 +5,9 @@
 // the external agent process (dsh Host / codex app-server / claude / pi); no
 // adapter subprocess exists.
 //
-// The hub only talks to this package through Port (port.go). Manager adds a few
-// non-Port methods (SessionID/State/Close/Err) the hub needs for persistence,
-// status rendering and ordered shutdown.
+// The hub only talks to this package through the Port/AgentRuntime contract
+// (port.go). Manager implements AgentRuntime and adds close/observability
+// helpers (Close/Err/Agents) the hub uses for ordered shutdown.
 package runtime
 
 import (
@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -112,6 +113,18 @@ type Manager struct {
 
 	mu     sync.Mutex
 	agents map[string]*agentSupervisor
+	// spawnMu holds one mutex per agent id that serializes Manager.Spawn's
+	// check/register/start (single-flight; RT-12). The per-agent mutex is
+	// acquired without holding mu; Stop/Close never take it.
+	spawnMu map[string]*sync.Mutex
+	// stopGen is the per-agent explicit-Stop generation. Spawn captures it
+	// before acting and aborts with CodeStopped when an explicit Stop races
+	// with the spawn, so a concurrent Stop is never undone by Spawn (RT-12).
+	// Guarded by mu.
+	stopGen map[string]uint64
+	// conns tracks every accepted DSH plugin connection so Close can actively
+	// close them instead of waiting for a plugin process to exit (RT-09).
+	conns  map[*dshConn]struct{}
 	ln     net.Listener
 	closed bool
 
@@ -146,10 +159,13 @@ type Manager struct {
 // (NewManager(ManagerDeps) *Manager); callers that prefer an error can use New.
 func NewManager(deps ManagerDeps) *Manager {
 	m := &Manager{
-		deps:   normalizeDeps(deps),
-		log:    deps.Logger,
-		agents: make(map[string]*agentSupervisor),
-		events: make(chan Event, 512),
+		deps:    normalizeDeps(deps),
+		log:     deps.Logger,
+		agents:  make(map[string]*agentSupervisor),
+		spawnMu: make(map[string]*sync.Mutex),
+		stopGen: make(map[string]uint64),
+		conns:   make(map[*dshConn]struct{}),
+		events:  make(chan Event, 512),
 	}
 	if m.log == nil {
 		m.log = slog.Default()
@@ -282,6 +298,16 @@ func (m *Manager) agent(agentID string) *agentSupervisor {
 
 // Spawn starts (or reuses) the runtime process for spec. It returns once the
 // runtime reported ready, or with READY_TIMEOUT/SPAWN_FAILED on failure.
+//
+// Spawn is single-flight per agent (RT-12): the check, replacement and
+// registration run under a per-agent mutex, so concurrent Spawn calls create
+// at most one supervisor/driver. An alive supervisor is reused only when its
+// spec is compatible (same runtime/model/provider/env/workspace/prompt/
+// permissions, with the session-id rules below); a changed spec stops the old
+// supervisor and starts a new one instead of silently keeping the old config.
+// Session compatibility: the next SessionID may repeat the supervisor's
+// original requested SessionID or match its current runtime session; an empty
+// SessionID after a non-empty requested one (reset-session) restarts.
 func (m *Manager) Spawn(ctx context.Context, spec AgentSpec) error {
 	if err := m.Err(); err != nil {
 		return err
@@ -289,21 +315,80 @@ func (m *Manager) Spawn(ctx context.Context, spec AgentSpec) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// Remember whether the caller supplied an agent token before validateSpec
+	// generates one: an omitted token must not look like a spec change on a
+	// repeated Spawn.
+	tokenEnv := spec.TokenEnv
+	if tokenEnv == "" {
+		tokenEnv = "AG_AGENT_TOKEN"
+	}
+	autoToken := strings.TrimSpace(spec.Env[tokenEnv]) == ""
 	if err := m.validateSpec(&spec); err != nil {
 		return err
 	}
-	if existing := m.agent(spec.AgentID); existing != nil && existing.alive() {
-		return existing.waitReady(ctx)
-	} else if existing != nil {
+
+	spawnMu := m.agentSpawnMutex(spec.AgentID)
+	spawnMu.Lock()
+	defer spawnMu.Unlock()
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return newError(CodeStopped, false, "runtime manager is closed")
+	}
+	stopGen := m.stopGen[spec.AgentID]
+	existing := m.agents[spec.AgentID]
+	m.mu.Unlock()
+
+	if spawnCheckHook != nil {
+		spawnCheckHook(spec.AgentID)
+	}
+
+	if existing != nil && existing.alive() {
+		if autoToken && existing.spec.TokenEnv == spec.TokenEnv && existing.token != "" {
+			spec.Env[spec.TokenEnv] = existing.token
+		}
+		if SpecReuseCompatible(existing.spec, existing.currentSessionID(), spec) {
+			if err := existing.waitReady(ctx); err != nil {
+				if aerr := m.spawnAborted(spec.AgentID, stopGen); aerr != nil {
+					return aerr
+				}
+				return err
+			}
+			// Only report success for the same live run generation: if the
+			// supervisor stopped or crashed while waitReady blocked, fall
+			// through and replace it instead of reusing a dead runtime (RT-11).
+			if existing.alive() && m.agent(spec.AgentID) == existing {
+				if aerr := m.spawnAborted(spec.AgentID, stopGen); aerr != nil {
+					return aerr
+				}
+				return nil
+			}
+		}
+	}
+	if aerr := m.spawnAborted(spec.AgentID, stopGen); aerr != nil {
+		return aerr
+	}
+	if existing != nil {
 		stopCtx, cancel := context.WithTimeout(context.Background(), m.deps.StopTimeout)
-		_ = existing.stop(stopCtx, m.deps.StopTimeout)
+		serr := existing.stop(stopCtx, m.deps.StopTimeout)
 		cancel()
+		if serr != nil && existing.alive() {
+			return newError(CodeSpawnFailed, true, "stop previous runtime for agent %s: %v", spec.AgentID, serr)
+		}
+		if aerr := m.spawnAborted(spec.AgentID, stopGen); aerr != nil {
+			return aerr
+		}
 	}
 	sup := newSupervisor(m, spec)
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return newError(CodeStopped, false, "runtime manager is closed")
+	}
+	if m.stopGen[spec.AgentID] != stopGen {
+		m.mu.Unlock()
+		return newError(CodeStopped, false, "agent %s was stopped during spawn", spec.AgentID)
 	}
 	m.agents[spec.AgentID] = sup
 	m.mu.Unlock()
@@ -312,7 +397,36 @@ func (m *Manager) Spawn(ctx context.Context, spec AgentSpec) error {
 		stopCtx, cancel := context.WithTimeout(context.Background(), m.deps.StopTimeout)
 		_ = sup.stop(stopCtx, m.deps.StopTimeout)
 		cancel()
+		if aerr := m.spawnAborted(spec.AgentID, stopGen); aerr != nil {
+			return aerr
+		}
 		return err
+	}
+	return nil
+}
+
+// agentSpawnMutex returns the per-agent single-flight lock used by Spawn.
+func (m *Manager) agentSpawnMutex(agentID string) *sync.Mutex {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	mu := m.spawnMu[agentID]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		m.spawnMu[agentID] = mu
+	}
+	return mu
+}
+
+// spawnAborted reports whether an explicit Stop or Close ran since Spawn
+// captured stopGen; a racing Spawn must not (re)start the agent.
+func (m *Manager) spawnAborted(agentID string, stopGen uint64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return newError(CodeStopped, false, "runtime manager is closed")
+	}
+	if m.stopGen[agentID] != stopGen {
+		return newError(CodeStopped, false, "agent %s was stopped during spawn", agentID)
 	}
 	return nil
 }
@@ -350,6 +464,19 @@ func (m *Manager) SendWithRequestIDResult(ctx context.Context, agentID, text str
 	return sup.sendWithRequestIDResult(ctx, text, mode, strings.TrimSpace(requestID))
 }
 
+// SendWithSeqResult implements AgentRuntime. The in-process Manager has no
+// node-side delivery seq checkpoint, so seq is accepted and ignored;
+// idempotency is keyed by requestID (see SendWithRequestIDResult). On success
+// an empty Applied is normalized to the requested mode like the legacy send
+// selection did.
+func (m *Manager) SendWithSeqResult(ctx context.Context, agentID, text string, mode Mode, requestID string, seq int64) (DeliveryResult, error) {
+	res, err := m.SendWithRequestIDResult(ctx, agentID, text, mode, requestID)
+	if err == nil && res.Applied == "" {
+		res.Applied = mode
+	}
+	return res, err
+}
+
 // Cancel cancels the agent's active turn without stopping the runtime.
 func (m *Manager) Cancel(ctx context.Context, agentID string) error {
 	sup := m.agent(agentID)
@@ -360,6 +487,17 @@ func (m *Manager) Cancel(ctx context.Context, agentID string) error {
 		ctx = context.Background()
 	}
 	return sup.cancel(ctx)
+}
+
+// UnknownActiveTurnFallsBackToDB implements AgentRuntime. The in-process
+// Manager preserves the historical weak DB status fallback when no supervised
+// runtime reports an active turn.
+func (m *Manager) UnknownActiveTurnFallsBackToDB() bool { return true }
+
+// PersistToolOutput implements AgentRuntime. The in-process Manager has no
+// node-local tmp; callers keep the legacy Hub-local fallback.
+func (m *Manager) PersistToolOutput(context.Context, string, string, string) (ToolOutput, error) {
+	return ToolOutput{}, ErrUnsupported
 }
 
 // CancelTurn conditionally cancels the exact active turn identified by
@@ -378,6 +516,13 @@ func (m *Manager) CancelTurn(ctx context.Context, agentID, expectedTurnID string
 	return sup.cancelTurn(ctx, expectedTurnID)
 }
 
+// CancelWithToken implements AgentRuntime. The in-process Manager identifies
+// turns by ActiveTurnInfo's turnID and supports CancelTurn; it has no node
+// turn-token binding, so token-bound cancel is explicitly unsupported.
+func (m *Manager) CancelWithToken(ctx context.Context, agentID, expectedTurnToken string) error {
+	return ErrUnsupported
+}
+
 // ActiveTurnInfo reports active state plus the runtime's current turn
 // identity (empty when unknown) for conditional interrupt cancellation.
 func (m *Manager) ActiveTurnInfo(agentID string) (active bool, turnID string, known bool) {
@@ -391,7 +536,10 @@ func (m *Manager) ActiveTurnInfo(agentID string) (active bool, turnID string, kn
 // Stop gracefully stops the agent runtime. Stopping an unknown or already
 // stopped agent is a no-op so the hub can retry shutdown safely.
 func (m *Manager) Stop(ctx context.Context, agentID string) error {
-	sup := m.agent(agentID)
+	m.mu.Lock()
+	m.stopGen[agentID]++
+	sup := m.agents[agentID]
+	m.mu.Unlock()
 	if sup == nil {
 		return nil
 	}
@@ -457,6 +605,11 @@ func (m *Manager) CachedDelivery(agentID, requestID string) (DeliveryResult, boo
 	return res, true
 }
 
+// ForgetSession implements AgentRuntime. The in-process Manager keeps no
+// session cache outside the live supervisor (the Hub's agents.session_id is
+// the source of truth), so there is nothing to forget.
+func (m *Manager) ForgetSession(agentID string) {}
+
 // Agents returns the runtime agent ids currently known to the manager.
 func (m *Manager) Agents() []string {
 	m.mu.Lock()
@@ -485,6 +638,10 @@ func (m *Manager) Close() error {
 	for _, sup := range m.agents {
 		agents = append(agents, sup)
 	}
+	conns := make([]*dshConn, 0, len(m.conns))
+	for c := range m.conns {
+		conns = append(conns, c)
+	}
 	ln := m.ln
 	m.mu.Unlock()
 
@@ -493,6 +650,12 @@ func (m *Manager) Close() error {
 	}
 	if ln != nil {
 		_ = ln.Close()
+	}
+	// Actively close accepted plugin connections: an idle plugin reader must
+	// not keep Close (and its wait group) blocked on a socket it no longer
+	// services (RT-09). dshConn.close never waits behind a stalled writer.
+	for _, c := range conns {
+		c.close()
 	}
 	var wg sync.WaitGroup
 	for _, sup := range agents {
@@ -522,7 +685,27 @@ func (m *Manager) Close() error {
 	return nil
 }
 
+// cloneAgentSpec deep-copies the mutable parts of spec (Env map and Skills
+// slice) so validation/normalization never mutates a caller's shared spec and
+// concurrent Spawn calls with the same AgentSpec value do not race on its map.
+func cloneAgentSpec(spec AgentSpec) AgentSpec {
+	if spec.Env != nil {
+		env := make(map[string]string, len(spec.Env))
+		for key, value := range spec.Env {
+			env[key] = value
+		}
+		spec.Env = env
+	}
+	if spec.Skills != nil {
+		skills := make([]Skill, len(spec.Skills))
+		copy(skills, spec.Skills)
+		spec.Skills = skills
+	}
+	return spec
+}
+
 func (m *Manager) validateSpec(spec *AgentSpec) error {
+	*spec = cloneAgentSpec(*spec)
 	if spec.AgentID == "" {
 		return newError(CodeInvalidSpec, false, "agent id is required")
 	}
@@ -598,6 +781,11 @@ func (m *Manager) validateSpec(spec *AgentSpec) error {
 // quickly without waiting 30s per runtime.
 var turnTimeoutMinMs = 30000
 
+// spawnCheckHook is a test-only seam invoked inside Spawn after acquiring the
+// per-agent spawn lock and capturing the existing supervisor, before acting on
+// it. nil in production.
+var spawnCheckHook func(agentID string)
+
 func generateToken() string {
 	buf := make([]byte, 24)
 	_, _ = rand.Read(buf)
@@ -670,47 +858,141 @@ func (m *Manager) acceptLoop() {
 	}
 }
 
+// defaultDSHWriteTimeout bounds one plugin socket write when no manager
+// RequestTimeout was supplied (matches the ManagerDeps default).
+const defaultDSHWriteTimeout = 20 * time.Second
+
+// dshStopWriteTimeout is the short best-effort budget for the stop error frame
+// written while stopping an agent (RT-09): a plugin that stopped reading must
+// not delay or block process termination.
+const dshStopWriteTimeout = 500 * time.Millisecond
+
 // dshConn is one accepted plugin connection.
 type dshConn struct {
-	conn   net.Conn
-	enc    *adapterproto.Encoder
+	conn net.Conn
+	enc  *adapterproto.Encoder
+	// mu serializes frame writes and their deadline setup.
 	mu     sync.Mutex
-	closed bool
+	closed atomic.Bool
+	// writeTimeout is the per-write budget (Manager RequestTimeout at accept).
+	writeTimeout time.Duration
+	// attached is set once the connection became its supervisor's active
+	// connection. Guarded by the supervisor's mu. A connection that is no
+	// longer active but was attached before is stale: its late ready/frames
+	// are ignored and its detach is silent.
+	attached bool
 
 	agentID string
 	sup     *agentSupervisor
 }
 
 func newDSHConn(conn net.Conn) *dshConn {
-	return &dshConn{conn: conn, enc: adapterproto.NewEncoder(conn)}
+	return newDSHConnWithTimeout(conn, defaultDSHWriteTimeout)
 }
 
+func newDSHConnWithTimeout(conn net.Conn, timeout time.Duration) *dshConn {
+	if timeout <= 0 {
+		timeout = defaultDSHWriteTimeout
+	}
+	return &dshConn{conn: conn, enc: adapterproto.NewEncoder(conn), writeTimeout: timeout}
+}
+
+func (c *dshConn) timeout() time.Duration {
+	if c.writeTimeout <= 0 {
+		return defaultDSHWriteTimeout
+	}
+	return c.writeTimeout
+}
+
+// write sends one frame with the connection's default write deadline.
 func (c *dshConn) write(frame *dshFrame) error {
+	return c.writeWithTimeout(frame, c.timeout())
+}
+
+// writeWithTimeout sends one frame with an explicit write deadline budget.
+func (c *dshConn) writeWithTimeout(frame *dshFrame, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = c.timeout()
+	}
+	return c.writeDeadline(frame, time.Now().Add(timeout))
+}
+
+// writeContext sends one frame bounded by min(RequestTimeout, ctx deadline).
+func (c *dshConn) writeContext(ctx context.Context, frame *dshFrame) error {
+	timeout := c.timeout()
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining < timeout {
+			timeout = remaining
+		}
+	}
+	if timeout <= 0 {
+		return newError(CodeDeliverTimeout, true, "write to dsh plugin timed out before send")
+	}
+	return c.writeDeadline(frame, time.Now().Add(timeout))
+}
+
+func (c *dshConn) writeDeadline(frame *dshFrame, deadline time.Time) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
+	if c.closed.Load() {
 		return newError(CodeNotReady, true, "dsh plugin connection is closed")
 	}
-	return c.enc.Encode(frame)
+	if err := c.conn.SetWriteDeadline(deadline); err != nil {
+		return newError(CodeNotReady, true, "set dsh plugin write deadline: %v", err)
+	}
+	if err := c.enc.Encode(frame); err != nil {
+		// A failed or timed-out write may have left a partial frame on the
+		// stream; close the connection so the plugin reconnects rather than
+		// reading corrupt JSON. close is lock-free, so this cannot deadlock.
+		c.close()
+		if isTimeoutError(err) {
+			return newError(CodeDeliverTimeout, true, "write to dsh plugin timed out: %v", err)
+		}
+		return newError(CodeNotReady, true, "write to dsh plugin failed: %v", err)
+	}
+	return nil
+}
+
+func isTimeoutError(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 func (c *dshConn) close() {
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return
+	if !c.closed.Swap(true) {
+		_ = c.conn.Close()
 	}
-	c.closed = true
-	c.mu.Unlock()
-	_ = c.conn.Close()
 }
 
 // handleDSHConn runs the hub side of D2 §3.1: the plugin connects, sends hello,
 // the hub authenticates it against the spawned spec (agentId + token), then the
 // plugin sends ready; afterwards deliver/event frames flow.
+func (m *Manager) registerConn(c *dshConn) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return false
+	}
+	m.conns[c] = struct{}{}
+	return true
+}
+
+func (m *Manager) unregisterConn(c *dshConn) {
+	m.mu.Lock()
+	delete(m.conns, c)
+	m.mu.Unlock()
+}
+
 func (m *Manager) handleDSHConn(conn net.Conn) {
-	c := newDSHConn(conn)
-	defer c.close()
+	c := newDSHConnWithTimeout(conn, m.deps.RequestTimeout)
+	if !m.registerConn(c) {
+		c.close()
+		return
+	}
+	defer func() {
+		m.unregisterConn(c)
+		c.close()
+	}()
 
 	// hello must arrive quickly; a connection that never identifies itself is
 	// dropped so stale sockets cannot pile up.
@@ -811,7 +1093,7 @@ func (m *Manager) cleanupOrphans() {
 				_ = os.Remove(pidPath)
 				continue
 			}
-			if processAlive(pid) {
+			if processTreeAlive(pid) {
 				m.log.Warn("killing orphan runtime process from previous hub run", "agent", entry.Name(), "pid", pid)
 				terminateProcess(pid, 2*time.Second)
 			}
@@ -829,13 +1111,40 @@ func processAlive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
+// processGroupAlive reports whether any process remains in the process group
+// led by pid, including children that outlived their group leader (the group
+// keeps the pgid after the leader exits). Only groups led by pid are probed:
+// a live process that belongs to some other group is not treated as a group
+// leader, and the manager's own process group is never probed.
+func processGroupAlive(pid int) bool {
+	if pid <= 0 || pid == os.Getpid() || pid == syscall.Getpgrp() {
+		return false
+	}
+	pgid, err := syscall.Getpgid(pid)
+	if err == nil {
+		return pgid == pid
+	}
+	if !errors.Is(err, syscall.ESRCH) {
+		return false
+	}
+	// The leader is gone; its children may still be in group pid.
+	err = syscall.Kill(-pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// processTreeAlive reports whether the process or any member of the process
+// group it leads is still alive.
+func processTreeAlive(pid int) bool {
+	return processAlive(pid) || processGroupAlive(pid)
+}
+
 // terminateProcess asks a runtime process (and its process group, which the
 // manager sets when spawning) to exit, then force-kills it.
 func terminateProcess(pid int, grace time.Duration) {
 	signalProcess(pid, syscall.SIGTERM)
 	deadline := time.Now().Add(grace)
 	for time.Now().Before(deadline) {
-		if !processAlive(pid) {
+		if !processTreeAlive(pid) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -843,7 +1152,7 @@ func terminateProcess(pid int, grace time.Duration) {
 	signalProcess(pid, syscall.SIGKILL)
 	deadline = time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		if !processAlive(pid) {
+		if !processTreeAlive(pid) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -851,13 +1160,17 @@ func terminateProcess(pid int, grace time.Duration) {
 }
 
 func signalProcess(pid int, sig syscall.Signal) {
-	if pid <= 0 {
+	if pid <= 0 || pid == os.Getpid() {
 		return
 	}
-	// Managers spawn runtime processes as their own process-group leader, so
-	// signalling -pid reaches the launcher and every child it created.
-	if err := syscall.Kill(-pid, sig); err == nil {
-		return
+	// Agents spawn as their own process-group leader (Setpgid), so signalling
+	// -pid reaches the launcher and every child it created, even after the
+	// leader exited. Restrict group signals to groups led by pid and never
+	// target the manager's own group; otherwise fall back to the single pid.
+	if processGroupAlive(pid) {
+		if err := syscall.Kill(-pid, sig); err == nil {
+			return
+		}
 	}
 	_ = syscall.Kill(pid, sig)
 }

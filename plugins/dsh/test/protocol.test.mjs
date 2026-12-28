@@ -364,6 +364,138 @@ test('turn/status events are forwarded as event frames with data + flat mirrors'
   assert.equal(finished.data.durationMs, 125)
 })
 
+test('turn.finished carries per-turn usage summed across assistant/message steps', async (t) => {
+  const { host, hub } = await setup(t)
+  const ready = await waitReady(hub)
+  const session = { id: ready.sessionId }
+
+  host.emit('session/event', session, { type: 'turn/start', data: { turn: 21 }, time: Date.now() })
+  host.emit('session/event', session, {
+    type: 'assistant/message',
+    data: {
+      turn: 21,
+      step: 1,
+      message: { content: [{ type: 'text', text: 'step one' }] },
+      usage: {
+        inputTokens: 100,
+        outputTokens: 20,
+        reasoningTokens: 5,
+        cacheReadTokens: 10,
+        cacheWriteTokens: 2,
+        totalTokens: 137,
+      },
+    },
+    time: Date.now(),
+  })
+  host.emit('session/event', session, {
+    type: 'assistant/message',
+    data: {
+      turn: 21,
+      step: 2,
+      message: { content: [{ type: 'text', text: 'step two' }] },
+      usage: { inputTokens: 50, outputTokens: 7, cacheReadTokens: 3, cacheWriteTokens: 1 },
+    },
+    time: Date.now(),
+  })
+  host.emit('session/event', session, {
+    type: 'turn/end',
+    data: { turn: 21, reason: { kind: 'completed' } },
+    time: Date.now() + 25,
+  })
+
+  const finished = await hub.waitFor(
+    (frame) => frame.type === 'event' && frame.event === 'turn.finished' && frame.data?.turn === 21,
+  )
+  assert.deepEqual(finished.data.usage, {
+    input: 150,
+    output: 27,
+    reasoning: 5,
+    cache: { read: 13, write: 3 },
+  })
+})
+
+test('turn.finished omits usage when none reported and never leaks across turns', async (t) => {
+  const { host, hub } = await setup(t)
+  const ready = await waitReady(hub)
+  const session = { id: ready.sessionId }
+
+  // Turn 1 reports usage.
+  host.emit('session/event', session, { type: 'turn/start', data: { turn: 31 }, time: Date.now() })
+  host.emit('session/event', session, {
+    type: 'assistant/message',
+    data: {
+      turn: 31,
+      step: 1,
+      message: { content: [{ type: 'text', text: 't31' }] },
+      usage: { inputTokens: 9, outputTokens: 4 },
+    },
+    time: Date.now(),
+  })
+  host.emit('session/event', session, {
+    type: 'turn/end',
+    data: { turn: 31, reason: { kind: 'completed' } },
+    time: Date.now(),
+  })
+  const finished1 = await hub.waitFor(
+    (frame) => frame.type === 'event' && frame.event === 'turn.finished' && frame.data?.turn === 31,
+  )
+  assert.deepEqual(finished1.data.usage, {
+    input: 9,
+    output: 4,
+    reasoning: 0,
+    cache: { read: 0, write: 0 },
+  })
+
+  // Turn 2 has no own usage; a late assistant/message from turn 31 must not leak in.
+  host.emit('session/event', session, { type: 'turn/start', data: { turn: 32 }, time: Date.now() })
+  host.emit('session/event', session, {
+    type: 'assistant/message',
+    data: {
+      turn: 31,
+      step: 2,
+      message: { content: [{ type: 'text', text: 'late' }] },
+      usage: { inputTokens: 100, outputTokens: 100 },
+    },
+    time: Date.now(),
+  })
+  host.emit('session/event', session, {
+    type: 'turn/end',
+    data: { turn: 32, reason: { kind: 'completed' } },
+    time: Date.now(),
+  })
+  const finished2 = await hub.waitFor(
+    (frame) => frame.type === 'event' && frame.event === 'turn.finished' && frame.data?.turn === 32,
+  )
+  assert.equal('usage' in finished2.data, false, '无 usage 的回合不能出现 usage')
+
+  // Turn 3 reports only its own usage.
+  host.emit('session/event', session, { type: 'turn/start', data: { turn: 33 }, time: Date.now() })
+  host.emit('session/event', session, {
+    type: 'assistant/message',
+    data: {
+      turn: 33,
+      step: 1,
+      message: { content: [{ type: 'text', text: 't33' }] },
+      usage: { inputTokens: 5, outputTokens: 2 },
+    },
+    time: Date.now(),
+  })
+  host.emit('session/event', session, {
+    type: 'turn/end',
+    data: { turn: 33, reason: { kind: 'completed' } },
+    time: Date.now(),
+  })
+  const finished3 = await hub.waitFor(
+    (frame) => frame.type === 'event' && frame.event === 'turn.finished' && frame.data?.turn === 33,
+  )
+  assert.deepEqual(finished3.data.usage, {
+    input: 5,
+    output: 2,
+    reasoning: 0,
+    cache: { read: 0, write: 0 },
+  })
+})
+
 test('session resume: AG_SESSION_ID drives ctx.agents.resume and ready.resumed=true', async (t) => {
   const { host, hub } = await setup(t, { settings: { sessionId: 's_persisted_42' } })
   const ready = await waitReady(hub)

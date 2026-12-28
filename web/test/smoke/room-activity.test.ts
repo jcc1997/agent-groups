@@ -349,7 +349,8 @@ describe('RoomActivityLine: unreplied and ordering', () => {
     mocks.retryAgent.mockResolvedValueOnce(makeAgent({ status: 'idle', statusRaw: 'idle' }))
     const { wrapper } = mountActivity()
     const row = wrapper.get('[data-testid="activity-unreplied"]')
-    expect(row.text()).toContain('小周 没有回复')
+    expect(row.text()).toContain('小周 上一条没有回复')
+    expect(row.attributes('title')).toBe('消息已送达，但这一轮没有产生回复，可点击重试')
     const retry = wrapper.get('[data-testid="unreplied-retry"]')
     expect(retry.text()).toContain('重试')
     await retry.trigger('click')
@@ -385,11 +386,81 @@ describe('RoomActivityLine: unreplied and ordering', () => {
     const { wrapper } = mountActivity('room-team')
     const rows = wrapper.findAll('[data-testid="activity-unreplied"]')
     expect(rows.map((row) => row.text())).toEqual([
-      expect.stringContaining('阿牛 没有回复'),
-      expect.stringContaining('阿土 没有回复'),
+      expect.stringContaining('阿牛 上一条没有回复'),
+      expect.stringContaining('阿土 上一条没有回复'),
     ])
     expect(wrapper.findAll('[data-testid="unreplied-retry"]')).toHaveLength(2)
     expect(wrapper.find('[data-testid="activity-working"]').exists()).toBe(false)
+  })
+
+  it('treats an explicit no_reply turn as silent, not unreplied', async () => {
+    seedAgents([
+      makeAgent(),
+      makeAgent({
+        id: 'niuma-1',
+        name: '阿牛',
+        role: 'niuma',
+        leaderId: 'leader-1',
+        status: 'idle',
+        statusRaw: 'idle',
+        lastTurn: { status: 'no_reply' },
+      }),
+      makeAgent({
+        id: 'niuma-2',
+        name: '阿土',
+        role: 'niuma',
+        leaderId: 'leader-1',
+        status: 'idle',
+        statusRaw: 'idle',
+        lastTurn: { status: 'deliveredNoReply' },
+      }),
+      makeAgent({
+        id: 'niuma-3',
+        name: '阿花',
+        role: 'niuma',
+        leaderId: 'leader-1',
+        status: 'unreplied',
+        statusRaw: 'unreplied',
+      }),
+    ])
+    seedTeamRoom()
+    const { wrapper } = mountActivity('room-team')
+    const rows = wrapper.findAll('[data-testid="activity-unreplied"]')
+    expect(rows.map((row) => row.text())).toEqual([
+      expect.stringContaining('阿土 上一条没有回复'),
+      expect.stringContaining('阿花 上一条没有回复'),
+    ])
+    expect(wrapper.text()).not.toContain('阿牛 上一条没有回复')
+
+    seedAgents([
+      makeAgent({
+        id: 'niuma-1',
+        name: '阿牛',
+        role: 'niuma',
+        leaderId: 'leader-1',
+        status: 'idle',
+        statusRaw: 'idle',
+        lastTurn: { status: 'no_reply' },
+      }),
+    ])
+    await nextTick()
+    expect(
+      wrapper
+        .findAll('[data-testid="activity-unreplied"]')
+        .filter((row) => row.text().includes('阿牛')),
+    ).toHaveLength(0)
+  })
+
+  it('does not treat no_reply spellings or reasons as unreplied', async () => {
+    seedAgents([
+      makeAgent({ id: 'leader-1', name: '小周', lastTurn: { status: 'no_reply' } }),
+      makeAgent({ id: 'niuma-1', name: '阿牛', role: 'niuma', leaderId: 'leader-1', lastTurn: { status: 'no-reply' } }),
+      makeAgent({ id: 'niuma-2', name: '阿土', role: 'niuma', leaderId: 'leader-1', lastTurn: { status: 'no reply' } }),
+    ])
+    seedLeaderRoom()
+    const { wrapper } = mountActivity()
+    expect(wrapper.find('[data-testid="activity-unreplied"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="unreplied-retry"]').exists()).toBe(false)
   })
 
   it('orders offline/error alerts first, working merged next, unreplied last', () => {
@@ -651,7 +722,7 @@ describe('DesktopLeaderPage activity row wiring', () => {
     expect(wrapper.get('.room-head').text()).not.toContain('未回复')
     expect(wrapper.get('.room-head').find('[data-testid="unreplied-retry"]').exists()).toBe(false)
     const activity = wrapper.get('[data-testid="activity-line"]')
-    expect(activity.text()).toContain('小周 没有回复')
+    expect(activity.text()).toContain('小周 上一条没有回复')
     expect(activity.find('[data-testid="unreplied-retry"]').exists()).toBe(true)
     const timeline = wrapper.get('.timeline').element
     expect(timeline.contains(activity.element)).toBe(true)
@@ -722,18 +793,17 @@ describe('DesktopLeaderPage activity row wiring', () => {
     })
     await waitFor(() => wrapper.find('[data-testid="activity-line"]').exists() && wrapper.find('[data-message-id="team-msg"]').exists())
     const activity = wrapper.get('[data-testid="activity-line"]')
-    expect(activity.text()).toContain('阿牛 没有回复')
+    expect(activity.text()).toContain('阿牛 上一条没有回复')
     expect(activity.find('[data-testid="unreplied-retry"]').exists()).toBe(true)
     expect(wrapper.get('.room-head').text()).not.toContain('未回复')
   })
 
-  it('shows the Boss badge for bossAuthored thread root and replies on the room route', async () => {
+  it('shows the Boss badge for bossAuthored thread root and replies on a team room route', async () => {
     seedAgents([makeAgent()])
-    seedLeaderRoom('room-leader-1')
     const rooms = [
       makeRoom({
         id: 'room-leader-1',
-        kind: 'leader',
+        kind: 'office',
         agentId: 'leader-1',
         members: ['boss', 'leader-1'],
       }),
@@ -798,5 +868,59 @@ describe('DesktopLeaderPage activity row wiring', () => {
     expect(replies).toHaveLength(2)
     expect(replies[0]!.find('[data-testid="boss-authored-badge"]').exists()).toBe(true)
     expect(replies[1]!.find('[data-testid="boss-authored-badge"]').exists()).toBe(false)
+  })
+
+  it('renders the transient working indicator in the main room timeline and clears it when work ends', async () => {
+    const busy = makeAgent({ status: 'busy', statusRaw: 'running' })
+    seedAgents([busy])
+    seedLeaderRoom('room-leader-1')
+    pageFetch({
+      agents: [busy],
+      rooms: [
+        makeRoom({
+          id: 'room-leader-1',
+          kind: 'leader',
+          agentId: 'leader-1',
+          members: ['boss', 'leader-1'],
+        }),
+      ],
+      messages: [],
+    })
+    const wrapper = mount(DesktopLeaderPage, {
+      attachTo: document.body,
+      props: {
+        route: { name: 'leader', leaderId: 'room-leader-1', room: 'direct' } as Route,
+        onNavigate: vi.fn(),
+      },
+    })
+    await waitFor(() => wrapper.find('[data-testid="chat-composer"]').exists())
+    expect(wrapper.find('[data-testid="working-indicator"]').exists()).toBe(false)
+
+    useWorkingStore().applyEvent({
+      agentId: 'leader-1',
+      agentName: '小周',
+      role: 'leader',
+      roomId: 'room-leader-1',
+      working: true,
+      reason: 'turn.started',
+    })
+    await nextTick()
+    const indicator = wrapper.get('[data-testid="working-indicator"]')
+    expect(indicator.attributes('data-room-id')).toBe('room-leader-1')
+    expect(indicator.attributes('data-count')).toBe('1')
+    const pill = indicator.get('[data-testid="working-agent"][data-agent-id="leader-1"]')
+    expect(pill.text()).toContain('小周')
+    expect(pill.text()).toContain('干活中')
+    expect(wrapper.get('.timeline').element.contains(indicator.element)).toBe(true)
+    expect(wrapper.findAll('.message-item').some((node) => node.text().includes('干活中'))).toBe(false)
+
+    useWorkingStore().applyEvent({
+      agentId: 'leader-1',
+      working: false,
+      roomId: 'room-leader-1',
+      reason: 'turn.finished',
+    })
+    await nextTick()
+    expect(wrapper.find('[data-testid="working-indicator"]').exists()).toBe(false)
   })
 })

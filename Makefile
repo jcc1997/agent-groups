@@ -1,6 +1,10 @@
-.PHONY: build build-linux node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-contract test-distributed test-race verify e2e
+.PHONY: build build-linux release node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-architecture test-helpers test-contract test-distributed test-race verify e2e
 
 VERSION ?= 0.1.0-dev
+# Target OS/arch for the local `make build` (release builds always use
+# explicit linux/amd64 in `make release`). Override via GOOS/GOARCH env.
+GOOS ?= $(shell go env GOOS)
+GOARCH ?= $(shell go env GOARCH)
 
 web:
 	cd web && pnpm install --frozen-lockfile && pnpm build
@@ -9,13 +13,21 @@ web:
 	cp -R web/dist/. internal/hub/webdist/files/
 	touch internal/hub/webdist/files/.gitkeep
 
+# Host build for local dev/tests. All flags (CGO_ENABLED=0, -trimpath,
+# -buildvcs=false, ldflags) live in scripts/lib/gobuild.sh and are shared with
+# build-linux, release and node-dist.
 build: web
-	go build -ldflags "-X main.version=$(VERSION)" -o bin/agent-groups ./cmd/agent-groups
+	GOOS="$(GOOS)" GOARCH="$(GOARCH)" ./scripts/build-binary.sh "$(VERSION)" bin/agent-groups
 
-# Manual deploy helper: build the Linux x86_64 binary (with embedded web) on a
-# different host, e.g. macOS. CI (ubuntu-latest) can use `make build` directly.
+# Manual Linux x86_64 build (with embedded web) for another host, e.g. macOS.
 build-linux: web
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-X main.version=$(VERSION)" -o bin/agent-groups-linux-amd64 ./cmd/agent-groups
+	GOOS=linux GOARCH=amd64 ./scripts/build-binary.sh "$(VERSION)" bin/agent-groups-linux-amd64
+
+# Single release build entry (used by release.yml): explicit linux/amd64 Hub
+# binary + node-dist for all platforms + checksum + deterministic build
+# metadata (dist/build-info.json). Same flags as local builds.
+release: web
+	./scripts/build-release.sh "$(VERSION)"
 
 # Hub-hosted node binaries + manifest for node self-update:
 # dist/node/<version>/{manifest.json,agent-groups-<platform>...}.
@@ -27,12 +39,16 @@ node-dist: web
 test:
 	go test ./...
 
+# Formatting covers every Go file in the repository (cmd, internal, test,
+# scripts/livecheck, fixtures), including new untracked files.
 fmt:
-	gofmt -w $$(find cmd internal -name '*.go')
+	gofmt -w $$(git ls-files --cached --others --exclude-standard '*.go' | while IFS= read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done)
 
 fmt-check:
-	@files=$$(gofmt -l cmd internal); \
-	if [ -n "$$files" ]; then echo "gofmt needed:"; echo "$$files"; exit 1; fi
+	@files=$$(git ls-files --cached --others --exclude-standard '*.go' | while IFS= read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done); \
+	[ -n "$$files" ] || { echo "no Go files found"; exit 1; }; \
+	out=$$(gofmt -l $$files); \
+	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 lint: fmt-check
 	go vet ./...
@@ -49,15 +65,43 @@ test-web:
 test-preview:
 	bash test/preview/preview_test.sh
 
-# PR gate (D6 §5.1 + G3): gofmt/vet + Go unit tests + frontend typecheck +
-# web unit tests + preview toolchain regression tests.
-check: lint test web-check test-web test-preview
+# Repository helper self-tests (temp dirs only; need bash/git, python3,
+# sqlite3 CLI, and Node matching .nvmrc: the trial harness uses node:sqlite).
+test-helpers:
+	@need_node=$$(sed -n 's/^[[:space:]]*v*\([0-9][0-9]*\).*/\1/p' .nvmrc 2>/dev/null | head -n 1); \
+	if [ -z "$$need_node" ]; then \
+		echo "test-helpers: .nvmrc must name a Node major version" >&2; \
+		exit 1; \
+	fi; \
+	if ! command -v node >/dev/null 2>&1; then \
+		echo "test-helpers: node not found; test/trials/run-tests.sh requires Node $$need_node from .nvmrc (source .dev/env.sh or activate Node $$need_node)" >&2; \
+		exit 1; \
+	fi; \
+	got=$$(node -v 2>/dev/null | sed -n 's/^v\([0-9][0-9]*\).*/\1/p'); \
+	if [ "$$got" != "$$need_node" ]; then \
+		echo "test-helpers: test/trials/run-tests.sh requires Node $$need_node from .nvmrc, active node is $$(node -v 2>/dev/null || echo unknown); activate Node $$need_node or source .dev/env.sh" >&2; \
+		exit 1; \
+	fi
+	bash scripts/test-bootstrap-watch.sh
+	python3 scripts/test-check-job.py
+	bash scripts/test-dev-watch.sh
+	bash test/trials/run-tests.sh
+	bash scripts/test-dev-task-scripts.sh
+	bash scripts/test-deploy-backup.sh
+
+# G2 architecture boundaries + workflow/CI gate structure (non-cached).
+test-architecture:
+	go test ./test/architecture -count=1
+
+# PR gate (D6 §5.1 + G3 + ENG-12): gofmt/vet + Go unit tests + architecture
+# contract + helper self-tests + frontend typecheck + web unit tests + preview
+# toolchain regression tests.
+check: lint test test-architecture test-helpers web-check test-web test-preview
 	@echo "PR gate OK"
 
 # Contract suites (G2 architecture boundaries, R1 runtime conformance ×3).
 # No browser or built binary needed.
-test-contract:
-	go test ./test/architecture -count=1
+test-contract: test-architecture
 	go test ./internal/runtime -run TestRuntimeConformance -count=3
 
 # Distributed harness against the real binary: F1–F11 in strict mode (a SKIP
@@ -65,9 +109,10 @@ test-contract:
 test-distributed: build
 	node test/distributed/run.mjs --strict --bin ./bin/agent-groups
 
-# Race detector over Node lifecycle + all runtime packages.
+# Race detector over Node lifecycle, all runtime packages, and the control
+# plane packages that handle delivery, concurrency and SQLite persistence.
 test-race:
-	go test -race ./internal/node ./internal/runtime/... -count=1
+	go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1
 
 # main gate (D6 §5.2): build the real binary, then run every Playwright spec in
 # parallel shards (default 4; each shard has its own hub and Vite port).
@@ -90,7 +135,8 @@ run: build
 	./bin/agent-groups hub --data-dir ./data
 
 # Development loop: Vite HMR for the SPA plus a hub that rebuilds and restarts
-# on Go changes (`.dev/` is gitignored; data goes to `.dev/data`).
+# on cmd/ and internal/ changes (Go sources and embedded assets; `.dev/` is
+# gitignored; data goes to `.dev/data`).
 dev:
 	./scripts/dev.sh
 

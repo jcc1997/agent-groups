@@ -3,12 +3,15 @@
 // There are only two process types: the hub process and agent processes (dsh
 // Host + plugin, or the codex/claude/pi CLIs). Protocol drivers for codex,
 // claude and pi run in the hub process (per-agent goroutine, see manager.go);
-// the hub only sees this Port and the driver translates the native protocol.
+// the hub only sees the Port/AgentRuntime contract and the driver translates
+// the native protocol.
 package runtime
 
 import (
 	"context"
 	"errors"
+
+	"agent-groups/internal/protocol"
 )
 
 // State is the lifecycle state of one supervised runtime agent (D2 §2).
@@ -55,6 +58,14 @@ const (
 	ModeFollowup Mode = "followup"
 )
 
+// ToolOutput is the confirmed execution-side tmp location of one oversized
+// tool result persisted by a node-bound runtime.
+type ToolOutput struct {
+	TmpDir string
+	File   string
+	Bytes  int
+}
+
 // DeliveryResult is the detailed outcome of one send. Applied is the mode the
 // runtime actually applied. Degraded/DegradeReason are additive diagnostics
 // reported by adapters (for example an idle steer accepted as followup with
@@ -71,116 +82,54 @@ type DeliveryResult struct {
 }
 
 // EventType enumerates normalized runtime events. Assistant text is debugging
-// only and never becomes a boss-visible message (D2 §8).
-type EventType string
+// only and never becomes a boss-visible message (D2 §8). The type and its
+// constants are the neutral protocol definitions shared with nodewire.
+type EventType = protocol.EventType
 
 const (
-	EventReady        EventType = "ready"
-	EventTurnStarted  EventType = "turn.started"
-	EventTurnText     EventType = "turn.text"
-	EventTurnFinished EventType = "turn.finished"
-	EventStatus       EventType = "status"
-	EventFatal        EventType = "fatal"
+	EventReady        = protocol.EventReady
+	EventTurnStarted  = protocol.EventTurnStarted
+	EventTurnText     = protocol.EventTurnText
+	EventTurnFinished = protocol.EventTurnFinished
+	EventStatus       = protocol.EventStatus
+	EventFatal        = protocol.EventFatal
 )
 
-// Event is one normalized runtime event. Traceparent/SessionID/RuntimeVersion
-// are additive fields for D5 turn records (obs-shape §3/§4): app turn records can
-// use the trace id and the session/runtime version at turn end without extra
-// Manager calls (Manager.SessionID/RuntimeVersion remain the canonical source).
-type Event struct {
-	Type    EventType
-	AgentID string
-	TurnID  string
-	Text    string
-	Status  string
-	Error   string
-
-	Traceparent    string // W3C traceparent from the delivery frame (may be empty)
-	SessionID      string // runtime session/thread id at event time
-	RuntimeVersion string // vendor runtime version at event time
-
-	// Explicit error classification for status=error/stalled events (additive;
-	// zero values mean "not recoverable"). ErrorCode is the adapter/supervisor
-	// code (TURN_TIMEOUT, TURN_TIMEOUT_ESCALATED, ...), ErrorRetryable mirrors
-	// the adapter retryable flag, and ErrorRecoverable is true only when the
-	// supervisor explicitly classifies THIS error as eligible for the Hub's
-	// narrow error->idle recovery (F2 I3). Consumers must never parse Error
-	// text to infer recoverability.
-	ErrorCode        string
-	ErrorRetryable   bool
-	ErrorRecoverable bool
-	// EventSeq is the node executor's per-agent monotonic event counter,
-	// stamped when the executor observes the event (0 outside node mode).
-	// It lets the Hub order turnActive updates against acks/snapshots.
-	EventSeq int64
-	// TurnToken identifies the active turn observed at event time (additive,
-	// node mode; empty outside node mode).
-	TurnToken string
-	// BootID/TurnRev are additive node-mode ordering metadata.
-	BootID  string
-	TurnRev int64
-}
+// Event is one normalized runtime event (the neutral protocol.Event; the
+// nodewire node.agent.event payload is the same type).
+type Event = protocol.Event
 
 // AgentSpec is everything a runtime needs to spawn one agent (mapped from the
-// agents domain config).
-//
-// Stage 4 remediation (B1/B2): the fields below "identity / workspace /
-// prompts" are additive and optional; a spec without them keeps the legacy
-// behaviour. The application layer resolves the effective configuration
-// (inheritance niuma > leader > role template > platform default, prompt layer
-// composition, skills union) and passes the resolved result here; the runtime
-// layer never resolves inheritance itself.
+// agents domain config). It embeds the neutral protocol.AgentSpec shared with
+// nodewire and adapterproto, and adds only runtime-local fields: Cwd, Env,
+// WorktreePath and InstructionDigest. The local fields are json:"-" so a
+// runtime spec can never leak Hub paths or the generic Env map if serialized.
 type AgentSpec struct {
-	AgentID        string
-	Runtime        string // dsh|codex|claude|pi
-	Model          string
-	Provider       string
-	Cwd            string
-	SessionID      string // resume when non-empty
-	PermissionMode string
-	MCPURL         string // shared HTTP MCP endpoint
-	TokenEnv       string // env var name holding the agent token
-	Env            map[string]string
+	protocol.AgentSpec
 
-	// ----- identity / team (B1) -----
-	Role         string // leader|niuma (empty = unspecified; prompt/env only)
-	LeaderID     string // niuma's leader
-	RoleTemplate string // role template id (leader|dev-niuma|qa-niuma|...)
-	ProjectID    string // default project
-	MaxNiuma     int    // leader's team limit: prompt text only, not enforced here
+	// Cwd is the runtime-local working directory (<data>/agents/<id>/work or
+	// the resolved WorktreePath).
+	Cwd string `json:"-"`
+	// Env carries per-agent environment overrides (agent token, provider
+	// credentials, git identity). Never serialized.
+	Env map[string]string `json:"-"`
 
-	// ----- workspace binding (B2; worktree lifecycle is owned by the app) -----
-	// WorktreePath is the resolved project worktree for this agent. When set it
-	// must already exist and becomes the runtime working directory; when empty the
-	// runtime keeps using Cwd (legacy <data>/agents/<id>/work).
-	WorktreePath string
-	Branch       string // current task branch (guidance/evidence only)
+	// WorktreePath is the resolved project worktree for this agent (Hub-local
+	// or Node-local; never crosses the wire). When set it must already exist
+	// and becomes the runtime working directory; when empty the runtime keeps
+	// using Cwd (legacy <data>/agents/<id>/work).
+	WorktreePath string `json:"-"`
 
-	// ----- prompts / skills / guidance (B1; resolved by the app) -----
-	SystemPrompt string  // final composed system prompt (4 layers + hard rules)
-	Skills       []Skill // resolved skills; Content may be empty (id/title only)
-	SkillMode    string  // native: materialize for runtime discovery; prompt: folded by app
-	Guidance     string  // initial per-task/team guidance, injected as its own section
 	// InstructionDigest is the Hub-computed fingerprint of the effective
 	// instructions/skills actually injected by this Spawn (additive,
 	// non-serialized; adapters do not consume it). The Hub records it after a
 	// successful Start so the first delivery does not repeat the refresh block.
 	InstructionDigest string `json:"-"`
-	// TurnTimeoutMs / FollowupQueueMax optionally override per-runtime defaults.
-	TurnTimeoutMs    int
-	FollowupQueueMax int
 }
 
-// Skill is one resolved skill entry from the agent configuration (Stage1 17 §3:
-// built-in skill list + optional custom skill name/description). Content is the
-// resolved body text; when empty the runtime only renders the id/title (the
-// body copy is a product-copy decision, see spec-clarify Q1).
-type Skill struct {
-	ID          string `json:"id"`
-	Title       string `json:"title,omitempty"`
-	Description string `json:"description,omitempty"`
-	Content     string `json:"content,omitempty"`
-}
+// Skill is one resolved skill entry from the agent configuration (the neutral
+// protocol.Skill shared with nodewire and adapterproto).
+type Skill = protocol.Skill
 
 // Port is implemented by the runtime manager. Send returns the *applied* mode
 // (steer may degrade to followup; the platform must not silently degrade).
@@ -190,4 +139,95 @@ type Port interface {
 	Cancel(ctx context.Context, agentID string) error
 	Stop(ctx context.Context, agentID string) error
 	Events() <-chan Event
+}
+
+// ErrUnsupported marks an AgentRuntime capability that an implementation
+// cannot provide (for example token-bound cancel on the in-process Manager, or
+// supervisor State on the Hub-side node broker). Callers treat it as
+// "unsupported/unknown" and take the same fallback path as an old runtime; it
+// is never a transport failure and must not be retried as one.
+var ErrUnsupported = errors.New("runtime: unsupported capability")
+
+// AgentRuntime is the explicit execution-plane contract the Hub application
+// depends on. Port stays the minimal process-control surface (spawn, plain
+// send, cancel, stop, events); AgentRuntime adds the delivery, observation and
+// conditional-cancel capabilities that used to be discovered with anonymous
+// interface assertions spread across the app layer.
+//
+// Every implementation (in-process Manager, Hub-side nodeBroker, and the
+// legacy-Port adapter) follows the same unknown/unsupported semantics:
+//
+//   - SendWithSeqResult: seq is the Hub's per-agent delivery sequence. Runtimes
+//     without a node-side seq checkpoint (in-process Manager, legacy Port)
+//     accept and ignore it. Delivery idempotency is keyed by requestID. On a
+//     successful call an empty Applied is filled with the requested mode, so
+//     callers never have to normalize it.
+//   - ActiveTurn: known=false means the runtime cannot report active-turn state
+//     (old node, no runtime, legacy Port). Callers treat it as unknown and keep
+//     their existing fallback. known=true with active=false is an explicit idle
+//     report.
+//   - ActiveTurnInfo: known=false means the runtime has no reliable turn
+//     identity (old node, DSH plugin, legacy Port); callers must not issue a
+//     conditional cancel and fall back to followup. known=true with active=false
+//     or an empty turnID is also not cancellable.
+//   - UnknownActiveTurnFallsBackToDB: capability query for callers treating
+//     ActiveTurn known=false as unknown. true preserves the historical weak
+//     Hub DB status=running fallback (in-process Manager, legacy Port); false
+//     means unknown is final "not busy" (nodeBroker, old node without
+//     TurnActive) and must never be guessed from stale DB status.
+//   - State: reports the in-process supervisor lifecycle state. Returns a
+//     not-found error for an unknown agent and ErrUnsupported when the runtime
+//     has no supervisor state to report this way (nodeBroker). Any error means
+//     "unknown" to callers.
+//   - CachedDelivery: ok=false when the runtime keeps no requestID dedupe cache
+//     (nodeBroker, legacy Port) or when no successfully applied result is
+//     cached for requestID.
+//   - PersistToolOutput: stores an oversized tool result on the execution side
+//     and returns its confirmed tmp location. ErrUnsupported means the runtime
+//     has no execution-side tmp (in-process Manager, legacy Port): callers
+//     keep the legacy Hub-local fallback. Any other error is a real relay
+//     failure and must not fall back to a Hub-local path.
+//   - CancelTurn: conditionally cancels the exact active turn. cancelled=false
+//     with err=nil is a mismatch/already-ended turn no-op. ErrUnsupported means
+//     the runtime cannot reliably cancel a specific turn; callers skip the
+//     cancel and fall back without treating it as a failure.
+//   - CancelWithToken: token-bound cancel. ErrUnsupported means the runtime
+//     cannot bind a cancel to a turn token; callers must refuse the action and
+//     never fall back to an unconditional Cancel.
+//   - SessionID / RuntimeVersion: "" means unknown/unsupported.
+//   - ForgetSession: drops any in-memory session cache; a no-op when the
+//     implementation keeps none.
+type AgentRuntime interface {
+	Port
+
+	SendWithSeqResult(ctx context.Context, agentID, text string, mode Mode, requestID string, seq int64) (DeliveryResult, error)
+	ActiveTurn(agentID string) (active bool, known bool)
+	ActiveTurnInfo(agentID string) (active bool, turnID string, known bool)
+	UnknownActiveTurnFallsBackToDB() bool
+	State(agentID string) (State, error)
+	CachedDelivery(agentID, requestID string) (DeliveryResult, bool)
+	PersistToolOutput(ctx context.Context, agentID, tool, data string) (ToolOutput, error)
+	CancelTurn(ctx context.Context, agentID, expectedTurnID string) (cancelled bool, err error)
+	CancelWithToken(ctx context.Context, agentID, expectedTurnToken string) error
+	SessionID(agentID string) string
+	RuntimeVersion(agentID string) string
+	ForgetSession(agentID string)
+}
+
+// AsAgentRuntime returns port as an AgentRuntime. Implementations that already
+// satisfy AgentRuntime (Manager, nodeBroker) are returned unchanged. A runtime
+// that only implements the legacy Port is wrapped in an adapter that preserves
+// the historical fallback semantics: SendWithSeqResult falls back through the
+// legacy send extensions to Port.Send, observations return unknown/unsupported
+// (including UnknownActiveTurnFallsBackToDB=true and PersistToolOutput
+// ErrUnsupported), and conditional/token cancels report ErrUnsupported. A nil
+// port stays nil.
+func AsAgentRuntime(port Port) AgentRuntime {
+	if port == nil {
+		return nil
+	}
+	if rt, ok := port.(AgentRuntime); ok {
+		return rt
+	}
+	return &portAgentRuntime{port: port}
 }

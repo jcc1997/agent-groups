@@ -20,6 +20,9 @@
     --space-16: 64px; --space-18: 72px; --space-30: 120px;
 
 
+    /* mobile safe area (bottom-anchored dialogs and composers) */
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+
     /* shell */
     --layout-topbar: 56px;
     --layout-sidebar: 208px;

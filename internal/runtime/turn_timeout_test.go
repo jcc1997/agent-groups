@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime/adapters"
 	"agent-groups/internal/runtime/adapters/opencode"
 )
@@ -32,7 +33,13 @@ func TestTurnTimeoutSpecClampPerRuntime(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			spec := AgentSpec{AgentID: "ag-timeout", Runtime: tc.runtime, TurnTimeoutMs: tc.in}
+			spec := AgentSpec{
+				AgentSpec: protocol.AgentSpec{
+					AgentID:       "ag-timeout",
+					Runtime:       tc.runtime,
+					TurnTimeoutMs: tc.in,
+				},
+			}
 			if err := m.validateSpec(&spec); err != nil {
 				t.Fatalf("validateSpec: %v", err)
 			}
@@ -63,7 +70,13 @@ func TestDriverConfigTurnIdleTimeout(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sup := &agentSupervisor{
-				spec:    AgentSpec{AgentID: "ag-timeout", Runtime: tc.runtime, TurnTimeoutMs: tc.specTimeout},
+				spec: AgentSpec{
+					AgentSpec: protocol.AgentSpec{
+						AgentID:       "ag-timeout",
+						Runtime:       tc.runtime,
+						TurnTimeoutMs: tc.specTimeout,
+					},
+				},
 				dir:     dir,
 				workDir: dir,
 			}

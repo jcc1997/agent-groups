@@ -108,6 +108,13 @@ type Executor struct {
 	toolTmpMaxBytes  int64
 	toolTmpMaxDirs   int
 
+	// Cached delivery-image retention (AG_NODE_IMAGE_* env; defaults 7 days /
+	// 200 MiB / 512 files per agent). Pruned after each delivery that writes
+	// images, scoped to that agent's own .agent-groups/images root.
+	imageRetention time.Duration
+	imageMaxBytes  int64
+	imageMaxFiles  int
+
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -129,6 +136,11 @@ type Executor struct {
 	eventSeqs   map[string]int64
 	lastEventAt map[string]string
 
+	// toolOutputMu serializes node-local tool-output writes (write + prune) so
+	// concurrent writes cannot prune each other's in-flight run dirs. It is
+	// never held while acquiring mu.
+	toolOutputMu sync.Mutex
+
 	// outEvents is the fan-out of runtime events: the Executor's own observer
 	// reads backend.Events() for turn/lifecycle accounting and re-emits every
 	// event here for the connection pump and tests.
@@ -142,6 +154,18 @@ type Executor struct {
 	// images materializes Hub-pool images into the agent workspace for
 	// deliveries (nil keeps deliveries text-only).
 	images ImageFetcher
+
+	// persistMu guards persistLocks. persistLocks holds one mutex per agent
+	// that serializes persistState's snapshot + temp write + rename so an
+	// older snapshot can never overwrite a newer state.json and concurrent
+	// writers never share a temp file. Lock order: persistMu → per-agent
+	// persist lock → mu. Never acquire a persist lock while holding mu.
+	persistMu    sync.Mutex
+	persistLocks map[string]*sync.Mutex
+
+	// persistHook (tests only) runs after the state snapshot and before the
+	// temp file write, inside the per-agent persist lock.
+	persistHook func(agentID string)
 }
 
 // NewExecutor creates the Node execution plane. dataDir is the Node data
@@ -255,6 +279,9 @@ func newExecutor(backend executorBackend, workspaceRoot, dataDir, version string
 		toolTmpRetention: toolTmpRetentionFromEnv(),
 		toolTmpMaxBytes:  toolTmpMaxBytesFromEnv(),
 		toolTmpMaxDirs:   toolTmpMaxDirsFromEnv(),
+		imageRetention:   imageRetentionFromEnv(),
+		imageMaxBytes:    imageMaxBytesFromEnv(),
+		imageMaxFiles:    imageMaxFilesFromEnv(),
 		ctx:              ctx,
 		cancel:           cancel,
 		queues:           make(map[string]*agentQueue),
@@ -573,9 +600,10 @@ func (e *Executor) knownAgentIDs() []string {
 	return ids
 }
 
-// Dispatch routes one Hub command frame to the per-agent serial worker. It
-// never blocks on Spawn/Send: parsing/enqueue only. Malformed payloads are
-// acknowledged immediately with BAD_ARG.
+// Dispatch routes one Hub command frame to the per-agent serial worker (except
+// hub.tool.output.write, which runs asynchronously off the per-agent queue and
+// only touches node-local tmp). It never blocks on Spawn/Send: parsing/enqueue
+// only. Malformed payloads are acknowledged immediately with BAD_ARG.
 func (e *Executor) Dispatch(frame nodewire.Frame, reply ReplyFunc) {
 	switch frame.Type {
 	case nodewire.TypeAgentStart:
@@ -643,9 +671,7 @@ func (e *Executor) Dispatch(frame nodewire.Frame, reply ReplyFunc) {
 			e.reply(reply, nodewire.Ack{CommandID: commandID, ErrorCode: shared.CodeToolForbidden, Error: "agent is not owned by this node"})
 			return
 		}
-		e.enqueue(agentID, commandID, reply, func(ctx context.Context) nodewire.Ack {
-			return e.handleToolOutput(commandID, p)
-		})
+		e.dispatchToolOutput(agentID, commandID, reply, p)
 
 	default:
 		e.log.Debug("node executor ignoring unknown frame", "type", frame.Type)
@@ -764,6 +790,46 @@ func (e *Executor) enqueue(agentID, commandID string, reply ReplyFunc, run func(
 	}
 }
 
+// dispatchToolOutput handles hub.tool.output.write independently of the
+// per-agent serial FIFO worker. A tool-output write only touches the agent's
+// node-local tmp (never the runtime), so it does not need to wait behind a
+// running deliver/spawn. This matters for synchronous runtimes (e.g. a turn
+// that calls an MCP tool returning a large result and blocks until the Hub
+// acks the node-local write): queueing the write behind that turn deadlocked
+// until the Hub's node ack timeout. It still rejects after Close and resets
+// the idle timer like any other command for the agent.
+func (e *Executor) dispatchToolOutput(agentID, commandID string, reply ReplyFunc, p nodewire.ToolOutputWrite) {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		e.reply(reply, nodewire.Ack{CommandID: commandID, ErrorCode: runtime.CodeStopped, Error: "node executor is shutting down"})
+		return
+	}
+	// Register with e.wg under e.mu before Close can flip closed and call Wait.
+	e.stopIdleTimerLocked(agentID)
+	e.wg.Add(1)
+	e.mu.Unlock()
+
+	go func() {
+		defer e.wg.Done()
+		// A retried command may have been acknowledged already; keep the same
+		// successful-ack idempotency the per-agent worker gave tool outputs.
+		if ack, cached := e.done.get(commandID); cached && ack.Seq <= 0 && ack.ErrorCode == "" && ack.Error == "" {
+			e.reply(reply, ack)
+			e.maybeArmIdle(agentID)
+			return
+		}
+		e.toolOutputMu.Lock()
+		ack := e.handleToolOutput(commandID, p)
+		e.toolOutputMu.Unlock()
+		if commandID != "" && ack.ErrorCode == "" && ack.Error == "" {
+			e.done.put(commandID, ack)
+		}
+		e.reply(reply, ack)
+		e.maybeArmIdle(agentID)
+	}()
+}
+
 func (e *Executor) worker(agentID string, q *agentQueue) {
 	defer e.wg.Done()
 	for {
@@ -858,9 +924,15 @@ func (e *Executor) handleStart(ctx context.Context, commandID string, p nodewire
 	// into an OpenCode start. Hub restarts still resume because the DB
 	// session_id is included in the spec.
 	prevState := ""
+	var prevSpec runtime.AgentSpec
+	var prevHasSpec bool
+	var prevSessionID string
 	e.mu.Lock()
 	if st := e.agents[agentID]; st != nil {
 		prevState = st.processState
+		prevSpec = st.spec
+		prevHasSpec = st.hasSpec
+		prevSessionID = st.sessionID
 	}
 	e.mu.Unlock()
 
@@ -872,7 +944,41 @@ func (e *Executor) handleStart(ctx context.Context, commandID string, p nodewire
 		e.log.Warn("agent start rejected", "agentId", agentID, "code", code, "commandId", commandID)
 		return fail(code, e.sanitizeError(err.Error(), spec.Token))
 	}
+	// RT-12: an explicit start for an active runtime with a changed spec must
+	// apply the new spec instead of silently keeping the old process. Stop the
+	// old runtime first (mirroring hub restart/reset-session stop -> start
+	// semantics); an unchanged spec stays an idempotent reuse delegated to
+	// backend.Spawn.
+	restarting := prevState == nodewire.ProcessStateActive && prevHasSpec &&
+		!runtime.SpecReuseCompatible(prevSpec, prevSessionID, rspec)
+	if restarting {
+		e.log.Info("agent start spec changed; restarting runtime", "agentId", agentID,
+			"prevRuntime", prevSpec.Runtime, "runtime", rspec.Runtime,
+			"prevModel", prevSpec.Model, "model", rspec.Model, "commandId", commandID)
+		if err := e.backend.Stop(ctx, agentID); err != nil {
+			code := ackErrorCode(err, "start")
+			e.log.Warn("agent stop before respawn failed", "agentId", agentID, "code", code, "commandId", commandID)
+			return fail(code, e.sanitizeError(err.Error(), spec.Token))
+		}
+	}
 	if err := e.backend.Spawn(ctx, rspec); err != nil {
+		if restarting {
+			// The old runtime was already stopped; reflect the real state so
+			// the node does not keep reporting the agent as active.
+			e.mu.Lock()
+			if st := e.agents[agentID]; st != nil {
+				st.processState = nodewire.ProcessStateStopped
+				st.turnActive = false
+				st.activeTurnToken = ""
+				st.turnRev++
+				if sid := e.backend.SessionID(agentID); sid != "" {
+					st.sessionID = sid
+				}
+			}
+			e.mu.Unlock()
+			e.persistState(agentID)
+			e.notifySnapshot()
+		}
 		code := ackErrorCode(err, "start")
 		e.log.Warn("agent spawn failed", "agentId", agentID, "code", code, "commandId", commandID)
 		return fail(code, e.sanitizeError(err.Error(), spec.Token))
@@ -889,7 +995,9 @@ func (e *Executor) handleStart(ctx context.Context, commandID string, p nodewire
 		st = &agentRuntimeState{}
 		e.agents[agentID] = st
 	}
-	rspec.SessionID = sessionID
+	// Keep the requested SessionID in the cached spec: SpecReuseCompatible
+	// compares it against the live session id (st.sessionID) so an empty
+	// reset-session spec restarts while a repeated original start reuses.
 	st.spec = rspec
 	st.hasSpec = true
 	st.sessionID = sessionID
@@ -1280,13 +1388,40 @@ func (e *Executor) loadPersistedStates() {
 	}
 }
 
+// persistLock returns the per-agent mutex serializing persistState.
+func (e *Executor) persistLock(agentID string) *sync.Mutex {
+	e.persistMu.Lock()
+	defer e.persistMu.Unlock()
+	if e.persistLocks == nil {
+		e.persistLocks = make(map[string]*sync.Mutex)
+	}
+	lock := e.persistLocks[agentID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		e.persistLocks[agentID] = lock
+	}
+	return lock
+}
+
 // persistState atomically writes <dataDir>/agents/<id>/state.json (0600) with
 // only sessionId/processState/lastAppliedSeq/lastAppliedMode. It never writes
 // the token, the spec or any Hub-local path.
+//
+// The whole snapshot → temp write → rename sequence is serialized per agent
+// (persistLock), while e.mu is only held for the in-memory copy. Taking the
+// snapshot inside that critical section guarantees:
+//   - concurrent callers for one agent never race on a shared temp file;
+//   - a slow caller with an older snapshot cannot rename after a newer one,
+//     so on restart lastAppliedSeq/session never roll back (at-most-once
+//     delivery replay relies on a monotonic checkpoint).
 func (e *Executor) persistState(agentID string) {
 	if validateAgentID(agentID) != nil || strings.TrimSpace(e.dataDir) == "" {
 		return
 	}
+	lock := e.persistLock(agentID)
+	lock.Lock()
+	defer lock.Unlock()
+
 	e.mu.Lock()
 	st := e.agents[agentID]
 	if st == nil {
@@ -1304,7 +1439,12 @@ func (e *Executor) persistState(agentID string) {
 		LastAppliedDegradeReason: st.lastAppliedDegradeReason,
 		UpdatedAt:                time.Now().UTC().Format(time.RFC3339),
 	}
+	hook := e.persistHook
 	e.mu.Unlock()
+
+	if hook != nil {
+		hook(agentID)
+	}
 
 	dir := filepath.Join(e.dataDir, "agents", agentID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -1317,12 +1457,34 @@ func (e *Executor) persistState(agentID string) {
 		return
 	}
 	raw = append(raw, '\n')
-	tmp := filepath.Join(dir, "state.json.tmp")
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		e.log.Warn("persist agent state: write failed", "agentId", agentID, "error", err)
+	tmpFile, err := os.CreateTemp(dir, "state.json.tmp-*")
+	if err != nil {
+		e.log.Warn("persist agent state: create temp failed", "agentId", agentID, "error", err)
 		return
 	}
-	_ = os.Chmod(tmp, 0o600)
+	tmp := tmpFile.Name()
+	fail := func(step string, err error) {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+		e.log.Warn("persist agent state: "+step+" failed", "agentId", agentID, "error", err)
+	}
+	if _, err := tmpFile.Write(raw); err != nil {
+		fail("write", err)
+		return
+	}
+	if err := tmpFile.Chmod(0o600); err != nil {
+		fail("chmod", err)
+		return
+	}
+	if err := tmpFile.Sync(); err != nil {
+		fail("sync", err)
+		return
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmp)
+		e.log.Warn("persist agent state: close failed", "agentId", agentID, "error", err)
+		return
+	}
 	if err := os.Rename(tmp, filepath.Join(dir, "state.json")); err != nil {
 		_ = os.Remove(tmp)
 		e.log.Warn("persist agent state: rename failed", "agentId", agentID, "error", err)
@@ -1469,6 +1631,26 @@ func (e *Executor) observeEvent(ev runtime.Event) runtime.Event {
 	sessionChanged := false
 	turnChanged := false
 
+	// Lifecycle/status events that can follow a runtime crash or restart are
+	// reconciled against the authoritative backend state before taking e.mu.
+	// A crashed/restarting runtime must clear a stale turnActive (otherwise
+	// idle sleep never arms and health digests stay busy), while a reconnect
+	// that happens during a genuinely running turn must keep it active.
+	reconcileTurn := false
+	var reconcileState runtime.State
+	var reconcileErr error
+	if e.backend != nil {
+		switch ev.Type {
+		case runtime.EventReady:
+			reconcileTurn = true
+		case runtime.EventStatus:
+			reconcileTurn = statusReconcilesTurn(ev.Status)
+		}
+	}
+	if reconcileTurn {
+		reconcileState, reconcileErr = e.backend.State(agentID)
+	}
+
 	e.mu.Lock()
 	// P1 heartbeat digest: eventSeq advances whenever the executor observes an
 	// event for this agent (the point just before runEventLoop fans it out as
@@ -1511,6 +1693,14 @@ func (e *Executor) observeEvent(ev runtime.Event) runtime.Event {
 			turnChanged = true
 			stateChanged = true
 		}
+	case runtime.EventStatus, runtime.EventReady:
+		if st != nil && st.turnActive && reconcileTurn &&
+			statusConfirmsTurnInactive(ev.Status, reconcileState, reconcileErr) {
+			st.turnActive = false
+			st.activeTurnToken = ""
+			turnChanged = true
+			stateChanged = true
+		}
 	}
 	if st != nil && stateChanged {
 		st.turnRev++
@@ -1537,15 +1727,48 @@ func (e *Executor) observeEvent(ev runtime.Event) runtime.Event {
 		// "ready" snapshot trigger (start completion). If the state does not
 		// exist yet (ready can race ahead of handleStart's bookkeeping),
 		// handleStart notifies instead.
+		if turnChanged {
+			e.maybeArmIdle(agentID)
+		}
 		if hadState || sessionChanged {
 			e.notifySnapshot()
 		}
 	default:
+		if turnChanged {
+			e.maybeArmIdle(agentID)
+		}
 		if sessionChanged && !turnChanged {
 			e.notifySnapshot()
 		}
 	}
 	return ev
+}
+
+// statusReconcilesTurn reports whether a runtime status event describes a
+// runtime lifecycle boundary whose turn active state should be re-checked
+// against the backend (crash/restart/stall/error/completion/reconnect).
+func statusReconcilesTurn(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "restarting", "ready", "idle", "stalled", "error", "fatal", "stopped", "offline":
+		return true
+	}
+	return false
+}
+
+// statusConfirmsTurnInactive reports whether a lifecycle status event (with
+// the backend state queried for the same agent) proves no turn is active.
+// "restarting" is definitive: the supervisor emits it only after the runtime
+// stopped and is being restarted. Other statuses require an authoritative
+// backend state that is not StateRunning, so a reconnect/status event that
+// races an active turn never marks it idle.
+func statusConfirmsTurnInactive(status string, state runtime.State, stateErr error) bool {
+	if strings.EqualFold(strings.TrimSpace(status), "restarting") {
+		return stateErr != nil || state != runtime.StateRunning
+	}
+	if stateErr != nil {
+		return false
+	}
+	return state != runtime.StateRunning
 }
 
 // defaultDigestQueueLimit mirrors the runtime manager's default follow-up
@@ -1593,6 +1816,10 @@ func (e *Executor) HealthDigest() []nodewire.AgentDigest {
 			d.LastAppliedSeq = st.lastAppliedSeq
 			d.SessionID = st.sessionID
 			d.TurnActive = st.turnActive
+			d.TurnRev = st.turnRev
+			if st.turnActive {
+				d.TurnToken = st.activeTurnToken
+			}
 		}
 		if d.SessionID == "" && e.backend != nil {
 			d.SessionID = e.backend.SessionID(agentID)
@@ -1652,29 +1879,16 @@ func (e *Executor) runtimeSpec(w nodewire.AgentSpec) (runtime.AgentSpec, string,
 	if tokenEnv == "" {
 		tokenEnv = defaultAgentTokenEnv
 	}
+	shared := w.AgentSpec
+	shared.TokenEnv = tokenEnv
+	if len(shared.Skills) == 0 {
+		shared.Skills = nil
+	}
 	out := runtime.AgentSpec{
-		AgentID:          w.AgentID,
-		Runtime:          w.Runtime,
-		Model:            w.Model,
-		Provider:         w.Provider,
-		Cwd:              dir,
-		SessionID:        w.SessionID,
-		PermissionMode:   w.PermissionMode,
-		MCPURL:           w.MCPURL,
-		TokenEnv:         tokenEnv,
-		Env:              map[string]string{tokenEnv: w.Token},
-		Role:             w.Role,
-		LeaderID:         w.LeaderID,
-		RoleTemplate:     w.RoleTemplate,
-		ProjectID:        w.ProjectID,
-		MaxNiuma:         w.MaxNiuma,
-		WorktreePath:     "",
-		Branch:           w.Branch,
-		SystemPrompt:     w.SystemPrompt,
-		SkillMode:        w.SkillMode,
-		Guidance:         w.Guidance,
-		TurnTimeoutMs:    w.TurnTimeoutMs,
-		FollowupQueueMax: w.FollowupQueueMax,
+		AgentSpec:    shared,
+		Cwd:          dir,
+		Env:          map[string]string{tokenEnv: w.Token},
+		WorktreePath: "",
 	}
 	// Per-agent git identity travels as additive wire fields and reaches the
 	// runtime child process only through env (never gitconfig).
@@ -1693,17 +1907,6 @@ func (e *Executor) runtimeSpec(w nodewire.AgentSpec) (runtime.AgentSpec, string,
 		out.Env["GIT_COMMITTER_EMAIL"] = v
 	} else if v := strings.TrimSpace(w.GitAuthorEmail); v != "" {
 		out.Env["GIT_COMMITTER_EMAIL"] = v
-	}
-	if len(w.Skills) > 0 {
-		out.Skills = make([]runtime.Skill, 0, len(w.Skills))
-		for _, skill := range w.Skills {
-			out.Skills = append(out.Skills, runtime.Skill{
-				ID:          skill.ID,
-				Title:       skill.Title,
-				Description: skill.Description,
-				Content:     skill.Content,
-			})
-		}
 	}
 	return out, "", nil
 }
@@ -1867,25 +2070,10 @@ func effectiveCommandID(frameID, payloadCommandID string) string {
 }
 
 // agentEventFromRuntime maps runtime.Event to the wire node.agent.event DTO.
+// Both are the neutral protocol.Event, so the conversion is a no-op and any
+// shared field added to the protocol flows to the wire automatically.
 func agentEventFromRuntime(ev runtime.Event) nodewire.AgentEvent {
-	return nodewire.AgentEvent{
-		AgentID:          ev.AgentID,
-		Type:             string(ev.Type),
-		TurnID:           ev.TurnID,
-		Text:             ev.Text,
-		Status:           ev.Status,
-		Error:            ev.Error,
-		Traceparent:      ev.Traceparent,
-		SessionID:        ev.SessionID,
-		RuntimeVersion:   ev.RuntimeVersion,
-		ErrorCode:        ev.ErrorCode,
-		ErrorRetryable:   ev.ErrorRetryable,
-		ErrorRecoverable: ev.ErrorRecoverable,
-		EventSeq:         ev.EventSeq,
-		TurnToken:        ev.TurnToken,
-		BootID:           ev.BootID,
-		TurnRev:          ev.TurnRev,
-	}
+	return nodewire.AgentEvent(ev)
 }
 
 // traceparentContextKey carries the W3C traceparent from a hub.agent.deliver

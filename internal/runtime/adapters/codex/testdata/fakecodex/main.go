@@ -10,11 +10,28 @@
 //	FAKE_CODEX_HOLD_MS=<n>     keep a turn open <=n ms (0 = complete at once)
 //	FAKE_CODEX_HOLD_FILE=<path> per-turn hold ms, re-read on every turn
 //	                           (overrides FAKE_CODEX_HOLD_MS while readable)
+//	FAKE_CODEX_ERROR_WILLRETRY=1 emit a turn `error` notification with
+//	                           willRetry:true before completing the turn
+//	FAKE_CODEX_ERROR_WILLRETRY=0 emit a turn `error` notification with
+//	                           willRetry:false and finish the turn as failed
 //	FAKE_CODEX_RECORD=<path>   append "turn:<id>"/"steer:<text>" records
 //	FAKE_CODEX_CRASH_FILE=<path> + FAKE_CODEX_CRASH_TIMES=<n>
 //	                           exit(1) right after the first n thread/start
 //	                           responses (drives manager restart/backoff tests)
+//	FAKE_CODEX_CRASH_ON_TURN=<n> exit(1) during turn/start for the first n
+//	                           starts (uses FAKE_CODEX_CRASH_FILE as counter)
 //	FAKE_CODEX_DUMP_ENV=<path> write selected child env vars as JSON (test evidence)
+//	FAKE_CODEX_TOKEN_USAGE_TURNS=<json>
+//	                           JSON array of thread-cumulative TokenUsageBreakdown
+//	                           totals ({"inputTokens","cachedInputTokens","outputTokens",
+//	                           "reasoningOutputTokens"}); process-local turn N emits
+//	                           thread/tokenUsage/updated with total=element N-1
+//	                           and a fixed sentinel `last` breakdown
+//	FAKE_CODEX_USAGE_DUPLICATE=1 emit the token usage notification twice per turn
+//	FAKE_CODEX_CHILD_PID_FILE=<path> spawn a long-lived `sleep` child (inherits
+//	                           the process group) and record its pid there
+//	FAKE_CODEX_HOLD_AFTER_EOF=1 keep running after stdin EOF instead of
+//	                           exiting, so a stop kills it via signal/group
 package main
 
 import (
@@ -22,6 +39,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -53,6 +71,7 @@ func main() {
 	dumpEnv()
 	startCount = crashTick()
 	logf("fakecodex app-server started args=%v start=%d", os.Args[1:], startCount)
+	spawnTestChild()
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	for scanner.Scan() {
@@ -69,6 +88,30 @@ func main() {
 		}
 		handle(req)
 	}
+	if os.Getenv("FAKE_CODEX_HOLD_AFTER_EOF") == "1" {
+		// Simulate an app-server that does not exit on stdin EOF so tests can
+		// exercise kill(-pid) on the process group instead of self-exit.
+		for {
+			time.Sleep(time.Hour)
+		}
+	}
+}
+
+// spawnTestChild starts a long-lived tool-like subprocess and records its pid
+// in FAKE_CODEX_CHILD_PID_FILE. The child inherits fakecodex's process group,
+// so a process-group signal (kill(-pid)) must reach it too.
+func spawnTestChild() {
+	path := os.Getenv("FAKE_CODEX_CHILD_PID_FILE")
+	if path == "" {
+		return
+	}
+	child := exec.Command("sleep", "60")
+	if err := child.Start(); err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	_ = os.WriteFile(path, []byte(strconv.Itoa(child.Process.Pid)+"\n"), 0o600)
+	go func() { _ = child.Wait() }()
 }
 
 func handle(req rpcRequest) {
@@ -107,8 +150,30 @@ func handle(req rpcRequest) {
 		record("turn:" + turnID)
 		respond(req.ID, map[string]any{"turn": map[string]any{"id": turnID}})
 		notify("turn/started", map[string]any{"threadId": "thread-1", "turn": map[string]any{"id": turnID}})
+		if n := crashOnTurnTimes(); n > 0 && startCount <= n {
+			logf("simulated crash during turn (start %d/%d)", startCount, n)
+			time.Sleep(20 * time.Millisecond)
+			os.Exit(1)
+		}
+		if val, ok := os.LookupEnv("FAKE_CODEX_ERROR_WILLRETRY"); ok {
+			willRetry := val == "1"
+			notify("error", map[string]any{
+				"threadId":  "thread-1",
+				"turnId":    turnID,
+				"willRetry": willRetry,
+				"error": map[string]any{
+					"message":        "transient stream error",
+					"codexErrorInfo": map[string]any{"streamDisconnected": map[string]any{}},
+				},
+			})
+			if !willRetry {
+				finishTurn(turnID, "failed")
+				return
+			}
+		}
 		hold := holdDuration()
-		go completeTurn(turnID, hold)
+		seq := turnSeq
+		go completeTurn(turnID, seq, hold)
 	case "turn/steer":
 		steered = true
 		var params struct {
@@ -138,7 +203,7 @@ func handle(req rpcRequest) {
 	}
 }
 
-func completeTurn(turnID string, hold time.Duration) {
+func completeTurn(turnID string, seq int, hold time.Duration) {
 	if hold > 0 {
 		deadline := time.Now().Add(hold)
 		for time.Now().Before(deadline) {
@@ -151,6 +216,7 @@ func completeTurn(turnID string, hold time.Duration) {
 			return
 		}
 	}
+	emitTokenUsage(turnID, seq)
 	text := "PONG"
 	if steered {
 		text = "STEERED"
@@ -162,6 +228,49 @@ func completeTurn(turnID string, hold time.Duration) {
 	})
 	notify("thread/status/changed", map[string]any{"threadId": "thread-1", "status": map[string]any{"type": "idle"}})
 	finishTurn(turnID, "completed")
+}
+
+type tokenUsageBreakdown struct {
+	TotalTokens           int64 `json:"totalTokens"`
+	InputTokens           int64 `json:"inputTokens"`
+	CachedInputTokens     int64 `json:"cachedInputTokens"`
+	OutputTokens          int64 `json:"outputTokens"`
+	ReasoningOutputTokens int64 `json:"reasoningOutputTokens"`
+}
+
+// emitTokenUsage sends thread/tokenUsage/updated for the seq-th turn when
+// FAKE_CODEX_TOKEN_USAGE_TURNS is configured. The element is the thread-
+// cumulative `total`; `last` is a fixed sentinel so the adapter cannot pass by
+// reading `last` instead of `total`.
+func emitTokenUsage(turnID string, seq int) {
+	raw := strings.TrimSpace(os.Getenv("FAKE_CODEX_TOKEN_USAGE_TURNS"))
+	if raw == "" {
+		return
+	}
+	var turns []tokenUsageBreakdown
+	if err := json.Unmarshal([]byte(raw), &turns); err != nil || seq < 1 || seq > len(turns) {
+		return
+	}
+	total := turns[seq-1]
+	if total.TotalTokens == 0 {
+		total.TotalTokens = total.InputTokens + total.OutputTokens
+	}
+	params := map[string]any{
+		"threadId": "thread-1",
+		"turnId":   turnID,
+		"tokenUsage": map[string]any{
+			"total": total,
+			"last": tokenUsageBreakdown{
+				TotalTokens: 2, InputTokens: 1, CachedInputTokens: 0,
+				OutputTokens: 1, ReasoningOutputTokens: 0,
+			},
+			"modelContextWindow": 258400,
+		},
+	}
+	notify("thread/tokenUsage/updated", params)
+	if os.Getenv("FAKE_CODEX_USAGE_DUPLICATE") == "1" {
+		notify("thread/tokenUsage/updated", params)
+	}
 }
 
 func finishTurn(turnID, status string) {
@@ -286,6 +395,14 @@ func crashTick() int {
 
 func crashTimes() int {
 	value, err := strconv.Atoi(os.Getenv("FAKE_CODEX_CRASH_TIMES"))
+	if err != nil {
+		return 0
+	}
+	return value
+}
+
+func crashOnTurnTimes() int {
+	value, err := strconv.Atoi(os.Getenv("FAKE_CODEX_CRASH_ON_TURN"))
 	if err != nil {
 		return 0
 	}

@@ -2,13 +2,23 @@ import { computed, ref, watch } from 'vue'
 import { retryAgent } from '../api/agents'
 import { errorMessage } from '../api/client'
 import { uploadImages } from '../api/images'
-import { listRooms, roomMemberDisplayName, roomMemberIds, roomMemberRole } from '../api/rooms'
+import { listRooms } from '../api/rooms'
 import type { ChatMessage } from '../api/types'
 import { useRoomDraft } from './useRoomDraft'
 import type { ChatImage } from '../lib/chatImages'
 import type { LeaderMessage, LeaderView, MessageViewContext } from '../lib/leaderView'
-import { buildCoSView, messageViews } from '../lib/leaderView'
+import { buildCoSView, messageTimelineWithQuotes, messageViews } from '../lib/leaderView'
+import {
+  directRoomOfLeader,
+  isBossRoomKind,
+  isListedRoomKind,
+  isTeamRoomKind,
+  roomMemberDisplayName,
+  roomMemberIds,
+  roomMemberRole,
+} from '../lib/roomIdentity'
 import { buildThreadSummary, type ThreadSummary } from '../lib/threadSummary'
+import { isLeaderConfigRoute, isRoomRoute } from '../lib/routeTable'
 import { routePath } from '../router'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
@@ -19,10 +29,10 @@ import { useUiStore } from '../stores/ui'
 import type {
   ComposerPayload,
   ComposerToken,
-  Message,
+  MessageView,
   RoomKind,
   Route,
-  ThreadReply,
+  ThreadReplyView,
 } from '../types'
 
 /* -------------------------------------------------------------------------- */
@@ -64,7 +74,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   /* ------------------------------ route/room ----------------------------- */
 
-  const isConfig = computed(() => route().name === 'leader-config')
+  const isConfig = computed(() => isLeaderConfigRoute(route()))
   const leaderId = computed(() => leader.value?.id ?? '')
 
   const leaderRooms = computed(() => (leaderId.value ? rooms.roomsOf(leaderId.value) : []))
@@ -72,27 +82,27 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   const directRoomId = computed(() => {
     const current = leader.value
     if (!current) return ''
-    const direct = leaderRooms.value.find((item) => item.kind === 'leader' || item.kind === 'direct')
-    return direct?.id ?? current.directRoomId ?? ''
+    return directRoomOfLeader(leaderRooms.value, current)
   })
 
   // Route /rooms/{room} carries a room id (T7: leader or office room). Legacy
   // /rooms/{leaderId} links still fall back to the Leader's direct room.
   const routeRoomId = computed(() => {
     const current = route()
-    if (current.name !== 'leader') return ''
+    if (!isRoomRoute(current)) return ''
     const id = current.leaderId
     if (!id) return ''
     const room = rooms.roomsById[id]
     if (!room) return ''
-    const kind = (room.kind ?? '').toLowerCase()
-    return kind === 'leader' || kind === 'direct' || kind === 'office' || kind === 'work' ? id : ''
+    return isListedRoomKind(room) ? id : ''
   })
 
   // One room view per route: Leader room or team room.
   const roomsTabs = computed<RoomKind[]>(() => ['direct'])
   const currentRoomId = computed(() => routeRoomId.value || directRoomId.value)
   const currentRoom = computed(() => (currentRoomId.value ? rooms.roomsById[currentRoomId.value] : undefined))
+  /** Team rooms (Leader + Niuma) keep threads; Leader rooms answer by reference. */
+  const isTeamRoom = computed(() => isTeamRoomKind(currentRoom.value))
 
   /* --------------------------- messages / decisions ---------------------- */
 
@@ -109,11 +119,21 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   const directMessageViews = computed(() => {
     const rid = currentRoomId.value
-    if (!rid) return { top: [] as LeaderMessage[], repliesByRoot: new Map<string, ThreadReply[]>() }
-    return messageViews(rooms.messagesOf(rid), contextFor())
+    if (!rid) return { top: [] as LeaderMessage[], repliesByRoot: new Map<string, ThreadReplyView[]>() }
+    return messageViews(rooms.messagesForView(rid), contextFor())
   })
 
-  const messages = computed<LeaderMessage[]>(() => directMessageViews.value.top)
+  const leaderTimeline = computed<LeaderMessage[]>(() => {
+    const rid = currentRoomId.value
+    if (!rid) return []
+    return messageTimelineWithQuotes(rooms.messagesForView(rid), contextFor())
+  })
+
+  // Leader rooms flatten thread replies into the main timeline as one-line
+  // quotes; team rooms keep root messages with thread replies attached.
+  const messages = computed<LeaderMessage[]>(() =>
+    isTeamRoom.value ? directMessageViews.value.top : leaderTimeline.value,
+  )
   const currentMessages = computed<LeaderMessage[]>(() => messages.value)
 
   // Older history is not silently dropped when the room opens on its newest
@@ -158,13 +178,13 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   /* ------------------------------- threads -------------------------------- */
 
-  const threadTarget = ref<Message | null>(null)
+  const threadTarget = ref<MessageView | null>(null)
   const threadRoot = computed<LeaderMessage | undefined>(() => {
     const target = threadTarget.value
     if (!target) return undefined
     return currentMessages.value.find((message) => message.id === target.id) ?? (target as LeaderMessage)
   })
-  const threadReplies = computed<ThreadReply[]>(() => (threadRoot.value ? repliesFor(threadRoot.value) : []))
+  const threadReplies = computed<ThreadReplyView[]>(() => (threadRoot.value ? repliesFor(threadRoot.value) : []))
   // Thread drafts get their own scope so they never overwrite the room draft
   // or another thread's draft.
   const threadDraftKey = computed(() => {
@@ -181,7 +201,29 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   const threadMissingId = ref('')
   const threadFocusReplyId = ref('')
-  const threadOpen = computed(() => Boolean(threadRoot.value || threadMissingId.value))
+  // Thread UI exists only in team rooms; Leader rooms ignore ?thread= entirely.
+  const threadOpen = computed(
+    () => Boolean(isTeamRoom.value && (threadRoot.value || threadMissingId.value)),
+  )
+
+  /** Leader-room one-line quote pending in the composer (reply-as-reference). */
+  const leaderQuoteTarget = ref<{ id: string; name: string; text: string } | null>(null)
+  function quoteMessage(message: MessageView): void {
+    if (isTeamRoom.value) return
+    const quoted = (message as LeaderMessage).quote
+    if (quoted) {
+      leaderQuoteTarget.value = { ...quoted }
+      return
+    }
+    leaderQuoteTarget.value = {
+      id: message.id,
+      name: message.name,
+      text: (message.text ?? '').trim(),
+    }
+  }
+  function cancelQuote(): void {
+    leaderQuoteTarget.value = null
+  }
   // Closing a panel whose route query has not echoed back yet (static-route
   // callers) must not reopen it when room loading settles on the same id.
   let dismissedRouteThreadId = ''
@@ -190,11 +232,11 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   // stays the local root state so mock/unwired route callers keep working.
   const routeLeaderId = computed(() => {
     const current = route()
-    return current.name === 'leader' ? current.leaderId : ''
+    return isRoomRoute(current) ? current.leaderId : ''
   })
   const routeThreadId = computed(() => {
     const current = route()
-    return current.name === 'leader' ? current.thread ?? '' : ''
+    return isRoomRoute(current) ? current.thread ?? '' : ''
   })
 
   function clearThreadState(): void {
@@ -231,33 +273,68 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return initialised.value || Boolean(error.value)
   }
 
+  // A deep-linked thread (root or reply) may live outside the newest message
+  // window: try loading that thread once, then fall back to the missing hint.
+  let resolvingThreadKey = ''
+  let attemptedThreadKey = ''
+
+  function applyResolvedThread(found: { root: LeaderMessage; replyId: string }): void {
+    threadMissingId.value = ''
+    if (threadTarget.value?.id !== found.root.id) threadTarget.value = found.root
+    threadFocusReplyId.value = found.replyId
+  }
+
   function applyRouteThread(id: string): void {
+    if (!isTeamRoom.value) {
+      clearThreadState()
+      return
+    }
     if (!id) {
       clearThreadState()
       return
     }
     const found = resolveThreadInLoaded(id)
     if (found) {
-      threadMissingId.value = ''
-      if (threadTarget.value?.id !== found.root.id) threadTarget.value = found.root
-      threadFocusReplyId.value = found.replyId
+      applyResolvedThread(found)
       return
     }
-    // T12 integration point: a deep-linked id outside the loaded window must
-    // not fail silently. T12's position loading should load around the id and
-    // let this resolve; until then the panel shows an explicit missing hint.
     if (!canReportMissingThread()) return
-    threadTarget.value = null
-    threadFocusReplyId.value = ''
-    threadMissingId.value = id
+    const roomId = currentRoomId.value
+    const key = `${roomId}:${id}`
+    if (attemptedThreadKey === key) {
+      threadTarget.value = null
+      threadFocusReplyId.value = ''
+      threadMissingId.value = id
+      return
+    }
+    if (resolvingThreadKey === key) return
+    resolvingThreadKey = key
+    attemptedThreadKey = key
+    void (async () => {
+      try {
+        if (roomId) await rooms.loadThread(roomId, id)
+        if (routeThreadId.value !== id || currentRoomId.value !== roomId) return
+        const again = resolveThreadInLoaded(id)
+        if (again) {
+          applyResolvedThread(again)
+          return
+        }
+        threadTarget.value = null
+        threadFocusReplyId.value = ''
+        threadMissingId.value = id
+      } finally {
+        if (resolvingThreadKey === key) resolvingThreadKey = ''
+      }
+    })()
   }
 
   function currentRoomPath(): string {
     const current = route()
-    return currentRoomId.value || (current.name === 'leader' ? current.leaderId : '')
+    return currentRoomId.value || (isRoomRoute(current) ? current.leaderId : '')
   }
 
-  function startThread(message: Message): void {
+  function startThread(message: MessageView): void {
+    if (!isTeamRoom.value) return
     dismissedRouteThreadId = ''
     threadMissingId.value = ''
     threadFocusReplyId.value = ''
@@ -266,7 +343,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     const targetRoomId = currentRoomPath()
     if (!targetRoomId) return
     if (
-      current.name === 'leader' &&
+      isRoomRoute(current) &&
       current.leaderId === targetRoomId &&
       routeThreadId.value === message.id
     ) {
@@ -283,12 +360,12 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     if (!targetRoomId) return
     navigate(routePath({ name: 'leader', leaderId: targetRoomId, room: 'direct' }))
   }
-  function repliesFor(message: Message): ThreadReply[] {
+  function repliesFor(message: MessageView): ThreadReplyView[] {
     return message.replies ?? []
   }
-  function threadSummaryFor(message: Message): ThreadSummary {
+  function threadSummaryFor(message: MessageView): ThreadSummary {
     const rid = currentRoomId.value
-    const allMessages = rid ? rooms.messagesOf(rid) : []
+    const allMessages = rid ? rooms.messagesForView(rid) : []
     return buildThreadSummary(message, {
       messages: allMessages,
       leaderName: leader.value?.name,
@@ -303,10 +380,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     if (!current) return []
     const out: ComposerToken[] = []
     const seen = new Set<string>()
-    const cosId = cosStore.id
     const room = currentRoom.value
-    const roomKind = (room?.kind ?? '').toLowerCase()
-    const isTeamRoom = roomKind === 'office' || roomKind === 'work'
     const memberIds = roomMemberIds(room)
     const memberInfo = new Map<string, { role: string; displayName: string }>()
     for (const member of room?.members ?? []) {
@@ -317,12 +391,8 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
         displayName: roomMemberDisplayName(member),
       })
     }
-    // Leader rooms always contain the cos (M7); team rooms only when the
-    // room summary lists cos as a member.
-    if (cosId && (!isTeamRoom || memberIds.includes(cosId))) {
-      out.push({ type: 'mention', id: cosId, label: 'CoS', description: '助理 / 文书' })
-      seen.add(cosId)
-    }
+    // Boss/CoS are never @ mention candidates: room mentions list real team
+    // members only (Leader and Niumas), and CoS is referenced with `#` instead.
     const ids = new Set<string>(memberIds)
     ids.add(current.id)
     for (const id of ids) {
@@ -349,13 +419,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   const tokenRequest = ref<{ token: ComposerToken; nonce: number } | null>(null)
   function mention(name: string): void {
-    const cosId = cosStore.id
-    let token: ComposerToken | undefined
-    if (cosId && (name === cosStore.name || name === 'CoS' || name === '幕僚长' || name === '助理')) {
-      token = { type: 'mention', id: cosId, label: 'CoS', description: '助理 / 文书' }
-    } else {
-      token = mentionCandidates.value.find((item) => item.label === name || item.id === name)
-    }
+    const token = mentionCandidates.value.find((item) => item.label === name || item.id === name)
     if (token) tokenRequest.value = { token, nonce: Date.now() }
   }
 
@@ -450,7 +514,10 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     ([leaderRoute, id], previous) => {
       const previousId = previous?.[1] ?? ''
       const previousLeader = previous?.[0] ?? ''
-      if (id !== previousId || leaderRoute !== previousLeader) dismissedRouteThreadId = ''
+      if (id !== previousId || leaderRoute !== previousLeader) {
+        dismissedRouteThreadId = ''
+        attemptedThreadKey = ''
+      }
       if (!id) {
         if (previousId || !leaderRoute) clearThreadState()
         return
@@ -534,13 +601,15 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
 
   async function send(payload: ComposerPayload): Promise<string | null> {
-    const outcome = await sendTo(currentRoomId.value, payload)
+    const quote = isTeamRoom.value ? null : leaderQuoteTarget.value
+    const outcome = await sendTo(currentRoomId.value, payload, quote?.id)
     if ('error' in outcome) {
       // Pre-send failure: keep the composer/draft content for another try.
       updateDraftHtml(payload.html || payload.text)
       ui.toast(`发送失败：${outcome.error}`, 'error')
       return outcome.error
     }
+    if (quote) leaderQuoteTarget.value = null
     // Confirmed or failed in the room: clear composer + draft either way so
     // the same content is not left duplicated in the input.
     clearDraft()
@@ -548,6 +617,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   }
 
   async function sendThread(payload: ComposerPayload): Promise<string | null> {
+    if (!isTeamRoom.value) return 'Leader 房间不支持 thread，请改用引用。'
     const rootId = threadRoot.value?.id
     if (!rootId) return 'thread 还没有准备好，稍后再试。'
     const outcome = await sendTo(currentRoomId.value, payload, rootId)
@@ -582,6 +652,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     ([nextLeaderId, nextRoomId], previous) => {
       if (!previous || (previous[0] === nextLeaderId && previous[1] === nextRoomId)) return
       clearThreadState()
+      leaderQuoteTarget.value = null
     },
   )
 
@@ -592,8 +663,11 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     const current = leader.value
     if (!current) return false
     if (current.status === 'unreplied') return true
-    const turn = current.agent?.lastTurn?.status
-    return turn === 'deliveredNoReply' || turn === 'no_reply'
+    if ((current.agent?.statusRaw ?? '').toLowerCase() === 'unreplied') return true
+    // deliveredNoReply means the turn ended without a visible reply; an
+    // explicit no_reply is a deliberate silence, not something to retry.
+    const turn = (current.agent?.lastTurn?.status ?? '').toLowerCase().replace(/[_\-\s]/g, '')
+    return turn === 'deliverednoreply'
   })
 
   async function retryUnreplied(): Promise<string | null> {
@@ -634,6 +708,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     directRoom: computed(() => (directRoomId.value ? rooms.roomsById[directRoomId.value] : undefined)),
     currentRoomId,
     currentRoom,
+    isTeamRoom,
     messages,
     currentMessages,
     hasEarlierMessages,
@@ -655,6 +730,9 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     startThread,
     cancelThread,
     repliesFor,
+    leaderQuoteTarget,
+    quoteMessage,
+    cancelQuote,
     updateThreadDraftHtml,
     updateThreadDraft,
     updateThreadDraftState: updateThreadDraft,
@@ -709,12 +787,12 @@ export function useBossRoom() {
     if (cosStore.roomId) return cosStore.roomId
     if (force) await cosStore.load(true)
     if (cosStore.roomId) return cosStore.roomId
-    const known = Object.values(rooms.roomsById).find((item) => item.kind === 'boss')
+    const known = Object.values(rooms.roomsById).find((item) => isBossRoomKind(item))
     if (known?.id) return known.id
     try {
       const list = await listRooms()
       for (const item of list) rooms.upsertRoom(item)
-      const found = list.find((item) => item.kind === 'boss')
+      const found = list.find((item) => isBossRoomKind(item))
       resolvedRoomId.value = found?.id ?? ''
       return resolvedRoomId.value
     } catch (cause) {
@@ -726,7 +804,7 @@ export function useBossRoom() {
   const rawMessages = computed<ChatMessage[]>(() => (bossRoomId.value ? rooms.messagesOf(bossRoomId.value) : []))
   const messageViewsComputed = computed(() => {
     const rid = bossRoomId.value
-    if (!rid) return { top: [] as LeaderMessage[], repliesByRoot: new Map<string, ThreadReply[]>() }
+    if (!rid) return { top: [] as LeaderMessage[], repliesByRoot: new Map<string, ThreadReplyView[]>() }
     const ctx: MessageViewContext = {
       leaderId: '',
       leaderName: '',

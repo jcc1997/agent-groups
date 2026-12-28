@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Onboarding from '../../src/components/Onboarding.vue'
+import InfoCarousel from '../../src/components/ui/InfoCarousel.vue'
 import { setupRedirect, shouldShowSetup } from '../../src/lib/setupGate'
 import { ApiError } from '../../src/api/client'
 import type { Agent, CoSInfo, CreateCoSInput, MetaInfo } from '../../src/api/types'
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   getMeta: vi.fn(),
   listNodes: vi.fn(),
   refreshNodeModels: vi.fn(),
+  renameNode: vi.fn(),
   issueNodeJoinToken: vi.fn(),
   getCoS: vi.fn(),
   createCoS: vi.fn(),
@@ -31,6 +33,7 @@ vi.mock('../../src/api/nodes', async (importOriginal) => {
     ...actual,
     listNodes: mocks.listNodes,
     refreshNodeModels: mocks.refreshNodeModels,
+    renameNode: mocks.renameNode,
     issueNodeJoinToken: mocks.issueNodeJoinToken,
   }
 })
@@ -206,6 +209,11 @@ beforeEach(() => {
   mocks.getCoS.mockImplementation(async () => cosState)
   mocks.listNodes.mockResolvedValue([nodeFixture()])
   mocks.refreshNodeModels.mockResolvedValue(undefined)
+  mocks.renameNode.mockImplementation(async (id: string, name: string) => {
+    const list = (await mocks.listNodes()) as ExecutionNode[]
+    const current = list.find((node) => node.id === id)
+    return current ? { ...current, name } : undefined
+  })
   mocks.issueNodeJoinToken.mockResolvedValue({
     token: 'join-token-secret-value',
     expiresAt: '2026-12-26T12:00:00Z',
@@ -283,12 +291,16 @@ describe('listNodes additive local field', () => {
 })
 
 describe('two-step first-run setup', () => {
-  it('shows the local machine and runtime/model summary, and advances to step 2', async () => {
+  it('shows the local node and its runtime/model info, and advances to step 2', async () => {
     const { wrapper } = await mountSetup()
 
     expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('1 / 2')
-    expect(wrapper.text()).toContain('这台 Mac')
-    expect(wrapper.get('[data-testid="setup-local-summary"]').text()).toContain('Claude Code 可用，3 个模型')
+    expect(wrapper.get('h1').text()).toBe('接入 Node')
+    expect(wrapper.get('[data-testid="setup-local-node"]').text()).toContain('MacBook Pro')
+    expect(wrapper.get('[data-testid="setup-local-node"]').text()).toContain('在线')
+    const claudeRow = wrapper.get('[data-testid="setup-runtime-row"][data-runtime-id="claude"]')
+    expect(claudeRow.text()).toContain('Claude Code')
+    expect(claudeRow.text()).toContain('3 个模型')
     expect(wrapper.text()).toContain('3 个模型')
     expect(wrapper.text()).not.toContain('/ 08')
     expect(wrapper.get('[data-testid="setup-next"]').attributes('disabled')).toBeUndefined()
@@ -296,6 +308,7 @@ describe('two-step first-run setup', () => {
     await clickNext(wrapper)
 
     expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
+    expect(wrapper.get('h1').text()).toBe('创建 Chief of Stuffs')
     expect(wrapper.find('[data-testid="setup-cos-step"]').exists()).toBe(true)
     const runtime = wrapper.get('[data-testid="setup-cos-runtime"]').element as HTMLSelectElement
     expect(runtime.value).toBe('claude')
@@ -364,7 +377,9 @@ describe('two-step first-run setup', () => {
     expect(mocks.getMeta).toHaveBeenCalledTimes(2)
     expect(mocks.listNodes.mock.calls.length).toBeGreaterThanOrEqual(2)
     expect(wrapper.get('[data-testid="setup-next"]').attributes('disabled')).toBeUndefined()
-    expect(wrapper.get('[data-testid="setup-local-summary"]').text()).toContain('3 个模型')
+    expect(
+      wrapper.get('[data-testid="setup-runtime-row"][data-runtime-id="claude"]').text(),
+    ).toContain('3 个模型')
     expect(wrapper.find('[data-testid="setup-no-runtime"]').exists()).toBe(false)
 
     // The node has models already, so no model refresh is forced.
@@ -421,6 +436,251 @@ describe('two-step first-run setup', () => {
     expect(wrapper.findAll('[data-testid="model-option"]').map((item) => item.attributes('data-model-id'))).toEqual([
       'fresh-model',
     ])
+  })
+
+  it('renders the new step 1 layout with real Hub info and a footer hint, then the CoS step', async () => {
+    const { wrapper } = await mountSetup()
+
+    // Step 1: title, Hub + Node carousel, real Hub meta, node list below.
+    expect(wrapper.get('h1').text()).toBe('接入 Node')
+    expect(wrapper.text()).toContain('Agent Groups 由 Hub 和 Node 组成')
+    const nodeCarousel = wrapper.get('[data-testid="setup-node-carousel"]')
+    expect(nodeCarousel.text()).toContain('Agent Groups = Hub + Node')
+    expect(nodeCarousel.text()).toContain('Hub 负责团队')
+    await nodeCarousel.get('[data-testid="info-carousel-next"]').trigger('click')
+    expect(nodeCarousel.text()).toContain('本机 Node')
+    await nodeCarousel.get('[data-testid="info-carousel-next"]').trigger('click')
+    expect(nodeCarousel.text()).toContain('由 Hub 统一遥控')
+    expect(wrapper.get('[data-testid="setup-hub-version"]').text()).toBe('1.2.3')
+    expect(wrapper.get('[data-testid="setup-hub-data-dir"]').text()).toBe('/tmp/setup-test-data')
+    expect(wrapper.get('[data-testid="setup-hub-url"]').text()).toBe('http://hub.test')
+    expect(wrapper.find('[data-testid="setup-local-node"]').exists()).toBe(true)
+    // The old ambiguous summary plate / footer meta / duplicate summary are gone.
+    expect(wrapper.find('[data-testid="setup-summary-plate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="setup-summary-check"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="setup-summary-next"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="setup-local-summary"]').exists()).toBe(false)
+    expect(wrapper.find('.ob-foot-meta').exists()).toBe(false)
+    // Next-step hint sits in the footer next to the next button, not centred alone.
+    const hint = wrapper.get('footer [data-testid="setup-next-hint"]')
+    expect(hint.text()).toContain('下一步')
+    expect(wrapper.find('footer .ob-foot-actions [data-testid="setup-next"]').exists()).toBe(true)
+
+    await clickNext(wrapper)
+    // Step 2: 创建 Chief of Stuffs + CoS carousel + 3-column form.
+    expect(wrapper.get('h1').text()).toBe('创建 Chief of Stuffs')
+    const cosCarousel = wrapper.get('[data-testid="setup-cos-carousel"]')
+    expect(cosCarousel.text()).toContain('Chief of Stuffs')
+    expect(cosCarousel.text()).toContain('Boss')
+    expect(cosCarousel.text()).toContain('Leader')
+    await cosCarousel.get('[data-testid="info-carousel-next"]').trigger('click')
+    expect(cosCarousel.text()).toContain('Boss → CoS → Leader / Niuma')
+    expect(cosCarousel.text()).toContain('Niuma')
+
+    const form = wrapper.get('[data-testid="setup-cos-form"]')
+    expect(form.attributes('data-columns')).toBe('3')
+    // Three columns: [name + Node] [Runtime] [model].
+    expect(form.element.children).toHaveLength(3)
+    const nameCol = form.element.children[0] as HTMLElement
+    expect(nameCol.querySelector('[data-testid="setup-cos-name"]')).toBeTruthy()
+    expect(nameCol.querySelector('[data-testid="setup-cos-machine"]')).toBeTruthy()
+    expect(form.element.children[1].querySelector('[data-testid="setup-cos-runtime"]')).toBeTruthy()
+    expect(form.element.children[2].getAttribute('data-testid')).toBe('setup-cos-model-field')
+    expect(wrapper.find('footer [data-testid="setup-cos-create"]').exists()).toBe(true)
+    expect(wrapper.find('footer [data-testid="setup-next-hint"]').text()).toContain('下一步')
+  })
+
+  it('keeps the model input, default placeholder and runtime hint for fake runtimes', async () => {
+    mocks.listNodes.mockResolvedValue([
+      nodeFixture({
+        runtimes: [{ id: 'fake', version: '0.1.0', models: [], modelsSource: 'none', modelsStatus: 'unsupported' }],
+      }),
+    ])
+    const { wrapper } = await mountSetup()
+    await clickNext(wrapper)
+
+    const model = wrapper.get('[data-testid="setup-cos-model"]')
+    expect(model.attributes('placeholder')).toBe('runtime 默认')
+    expect(wrapper.get('[data-testid="setup-cos-model-hint"]').text()).toContain('不支持自动获取模型列表')
+    expect(wrapper.get('[data-testid="setup-cos-runtime"]').text()).toContain('可用')
+    expect(wrapper.get('[data-testid="setup-cos-create"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('lists every node as a card and shows a second node once it joins', async () => {
+    const local = nodeFixture({ id: 'local-node', name: 'MacBook Pro', local: true })
+    const offlineB = nodeFixture({
+      id: 'node-b',
+      name: 'Node B',
+      local: false,
+      platform: 'linux',
+      arch: 'amd64',
+      status: 'offline',
+      runtimes: [],
+    })
+    mocks.listNodes.mockResolvedValue([local, offlineB])
+
+    const { wrapper } = await mountSetup()
+    expect(wrapper.find('[data-testid="setup-local-node"][data-node-id="local-node"]').exists()).toBe(true)
+    const offlineCard = wrapper.get('[data-testid="setup-node-card"][data-node-id="node-b"]')
+    expect(offlineCard.text()).toContain('Node B')
+    expect(offlineCard.text()).toContain('离线')
+
+    // Another machine joins; the refreshed list renders it as a second card.
+    const onlineB = nodeFixture({
+      id: 'node-b',
+      name: 'Node B',
+      local: false,
+      platform: 'linux',
+      arch: 'amd64',
+      runtimes: [
+        {
+          id: 'claude',
+          version: '2.0.0',
+          models: ['claude-sonnet', 'claude-haiku'],
+          modelsSource: 'probe',
+          modelsStatus: 'ok',
+        },
+      ],
+    })
+    mocks.listNodes.mockResolvedValue([local, onlineB])
+    await wrapper.get('[data-testid="setup-refresh"]').trigger('click')
+    await settle()
+
+    const joinedCard = wrapper.get('[data-testid="setup-node-card"][data-node-id="node-b"]')
+    expect(joinedCard.text()).toContain('Node B')
+    expect(joinedCard.text()).toContain('在线')
+    expect(joinedCard.text()).toContain('Claude Code')
+    expect(joinedCard.text()).toContain('2 个模型')
+  })
+
+  it('renames a node inline from its card via PATCH /nodes/{id}', async () => {
+    const { wrapper } = await mountSetup()
+    const card = wrapper.get('[data-testid="setup-local-node"]')
+
+    await card.get('[data-testid="setup-node-rename"]').trigger('click')
+    const input = card.get('[data-testid="setup-node-rename-input"]')
+    expect((input.element as HTMLInputElement).value).toBe('MacBook Pro')
+    await input.setValue('书房 Mac')
+    await card.get('[data-testid="setup-node-rename-save"]').trigger('click')
+    await settle()
+
+    expect(mocks.renameNode).toHaveBeenCalledTimes(1)
+    expect(mocks.renameNode).toHaveBeenCalledWith('local-node', '书房 Mac')
+    expect(wrapper.get('[data-testid="setup-local-node-name"]').text()).toBe('书房 Mac')
+    expect(wrapper.find('[data-testid="setup-node-rename-input"]').exists()).toBe(false)
+  })
+
+  it('rejects an empty node name without calling the rename API', async () => {
+    const { wrapper } = await mountSetup()
+    const card = wrapper.get('[data-testid="setup-local-node"]')
+
+    await card.get('[data-testid="setup-node-rename"]').trigger('click')
+    await card.get('[data-testid="setup-node-rename-input"]').setValue('   ')
+    await card.get('[data-testid="setup-node-rename-save"]').trigger('click')
+    await settle()
+
+    expect(mocks.renameNode).not.toHaveBeenCalled()
+    expect(card.get('[data-testid="setup-node-rename-error"]').text()).toContain('名称不能为空')
+  })
+
+  it('shows a loading state on the header refresh button while refreshing', async () => {
+    const { wrapper } = await mountSetup()
+    let resolveNodes!: (nodes: ExecutionNode[]) => void
+    mocks.listNodes.mockImplementationOnce(
+      () =>
+        new Promise<ExecutionNode[]>((resolve) => {
+          resolveNodes = resolve
+        }),
+    )
+
+    const button = wrapper.get('[data-testid="setup-refresh"]')
+    expect(button.attributes('type')).toBe('button')
+    expect(button.attributes('aria-label')).toBeTruthy()
+    expect(button.attributes('title')).toBeTruthy()
+    expect(button.attributes('disabled')).toBeUndefined()
+    expect(button.attributes('aria-busy')).toBeUndefined()
+
+    await button.trigger('click')
+    await nextTick()
+
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(button.attributes('aria-busy')).toBe('true')
+
+    resolveNodes([nodeFixture()])
+    await settle()
+
+    expect(button.attributes('disabled')).toBeUndefined()
+    expect(button.attributes('aria-busy')).toBeUndefined()
+    expect(mocks.getMeta).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes the selected node models from the header button and keeps step 2 input', async () => {
+    const localNode = nodeFixture({ id: 'local-node' })
+    const nodeB = nodeFixture({
+      id: 'node-b',
+      name: 'Node B',
+      local: false,
+      platform: 'linux',
+      modelsRefresh: true,
+      runtimes: [
+        {
+          id: 'opencode',
+          version: '1.0.0',
+          models: [],
+          modelsSource: 'probe',
+          modelsStatus: 'error',
+          modelsError: 'probe timeout',
+        },
+      ],
+    })
+    const fixedNodeB = nodeFixture({
+      id: 'node-b',
+      name: 'Node B',
+      local: false,
+      platform: 'linux',
+      modelsRefresh: true,
+      runtimes: [
+        {
+          id: 'opencode',
+          version: '1.0.0',
+          models: ['fresh-a', 'fresh-b'],
+          modelsSource: 'probe',
+          modelsStatus: 'ok',
+        },
+      ],
+    })
+    mocks.listNodes.mockResolvedValue([localNode, nodeB])
+    mocks.refreshNodeModels.mockImplementation(async () => {
+      mocks.listNodes.mockResolvedValue([localNode, fixedNodeB])
+      return fixedNodeB
+    })
+
+    const { wrapper, router } = await mountSetup()
+    await clickNext(wrapper)
+    await wrapper.get('[data-testid="setup-cos-machine"]').setValue('node-b')
+    await settle()
+    await wrapper.get('[data-testid="setup-cos-name"]').setValue('小老板')
+    await wrapper.get('[data-testid="setup-cos-model"]').setValue('my-model')
+    await settle()
+
+    mocks.getMeta.mockClear()
+    mocks.listNodes.mockClear()
+    mocks.refreshNodeModels.mockClear()
+
+    await wrapper.get('[data-testid="setup-refresh"]').trigger('click')
+    await settle()
+    await settle()
+
+    expect(mocks.getMeta).toHaveBeenCalledTimes(1)
+    expect(mocks.refreshNodeModels).toHaveBeenCalledWith('node-b')
+    expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
+    expect((wrapper.get('[data-testid="setup-cos-name"]').element as HTMLInputElement).value).toBe('小老板')
+    expect(wrapper.findAll('[data-testid="model-option"]').map((item) => item.attributes('data-model-id'))).toEqual([
+      'fresh-a',
+      'fresh-b',
+    ])
+    expect(wrapper.get('[data-testid="model-selected"]').text()).toContain('my-model')
+    expect(router.currentRoute.value.path).toBe('/setup')
   })
 
   it('creates, starts, completes onboarding, and enters the shell at /rooms', async () => {
@@ -699,8 +959,10 @@ describe('two-step first-run setup', () => {
 
     const { wrapper } = await mountSetup()
 
-    expect(wrapper.get('[data-testid="setup-local-node-name"]').text()).toBe('这台 Mac（Studio）')
-    expect(wrapper.get('[data-testid="setup-local-summary"]').text()).toContain('Claude Code 可用，3 个模型')
+    expect(wrapper.get('[data-testid="setup-local-node-name"]').text()).toBe('Studio')
+    expect(
+      wrapper.get('[data-testid="setup-runtime-row"][data-runtime-id="claude"]').text(),
+    ).toContain('3 个模型')
     expect(wrapper.get('[data-testid="setup-next"]').attributes('disabled')).toBeUndefined()
   })
 
@@ -710,7 +972,7 @@ describe('two-step first-run setup', () => {
     const { wrapper, router } = await mountSetup()
 
     expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
-    expect(wrapper.text()).toContain('Running CoS')
+    expect((wrapper.get('[data-testid="setup-cos-name"]').element as HTMLInputElement).value).toBe('Running CoS')
     expect(wrapper.get('[data-testid="setup-cos-status"]').text()).toContain('CoS 已启动')
     expect(mocks.createCoS).not.toHaveBeenCalled()
     expect(mocks.startAgent).not.toHaveBeenCalled()
@@ -767,7 +1029,7 @@ describe('two-step first-run setup', () => {
     expect(router.currentRoute.value.path).toBe('/rooms')
   })
 
-  it('generates and copies an optional join command/token without blocking step 1', async () => {
+  it('expands the "+ 接入更多 node" install and join instructions with a copyable command', async () => {
     const writeText = vi.fn(async (_text: string) => undefined)
     Object.defineProperty(window.navigator, 'clipboard', {
       configurable: true,
@@ -776,11 +1038,18 @@ describe('two-step first-run setup', () => {
 
     const { wrapper } = await mountSetup()
     expect(wrapper.get('[data-testid="setup-next"]').attributes('disabled')).toBeUndefined()
+    const addNode = wrapper.get('[data-testid="setup-add-node"]')
+    expect(addNode.text()).toContain('接入更多 node')
+    expect(wrapper.find('[data-testid="setup-join-panel"]').exists()).toBe(false)
 
-    await wrapper.get('[data-testid="setup-other-machine"]').trigger('click')
+    await addNode.trigger('click')
     await settle()
 
     expect(mocks.issueNodeJoinToken).toHaveBeenCalledTimes(1)
+    const panel = wrapper.get('[data-testid="setup-join-panel"]')
+    expect(panel.text()).toContain('1. 如何安装')
+    expect(panel.text()).toContain('2. 输入接入命令')
+    expect(panel.text()).toContain('ag node run')
     const command = wrapper.get('[data-testid="setup-join-command"]').text()
     expect(command).toBe(
       'ag node join --hub http://hub.test --token join-token-secret-value --name <node-name>',
@@ -799,6 +1068,243 @@ describe('two-step first-run setup', () => {
     await wrapper.get('[data-testid="setup-join-generate"]').trigger('click')
     await settle()
     expect(mocks.issueNodeJoinToken).toHaveBeenCalledTimes(2)
+  })
+
+  it('persists step 2 progress to localStorage and resumes after the tab session is gone', async () => {
+    const first = await mountSetup()
+    await clickNext(first.wrapper)
+    await first.wrapper.get('[data-testid="setup-cos-name"]').setValue('续跑老板')
+    await pickModel(first.wrapper, 'claude-haiku')
+    await settle()
+
+    const stored = JSON.parse(localStorage.getItem('ag.onboarding.progress.v2') ?? 'null')
+    expect(stored).toMatchObject({
+      step: 2,
+      nodeId: 'local-node',
+      runtime: 'claude',
+      model: 'claude-haiku',
+      name: '续跑老板',
+    })
+
+    // New tab / reopened browser: sessionStorage is empty, localStorage survives.
+    first.wrapper.unmount()
+    sessionStorage.clear()
+    const second = await mountSetup()
+
+    expect(second.wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
+    expect((second.wrapper.get('[data-testid="setup-cos-name"]').element as HTMLInputElement).value).toBe(
+      '续跑老板',
+    )
+    expect(second.wrapper.get('[data-testid="model-selected"]').text()).toContain('claude-haiku')
+  })
+
+  it('migrates legacy sessionStorage-only progress to localStorage', async () => {
+    sessionStorage.setItem(
+      'ag.onboarding.progress.v2',
+      JSON.stringify({
+        step: 2,
+        nodeId: 'local-node',
+        runtime: 'claude',
+        model: 'claude-opus',
+        name: '旧会话',
+      }),
+    )
+
+    const { wrapper } = await mountSetup()
+
+    expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
+    expect((wrapper.get('[data-testid="setup-cos-name"]').element as HTMLInputElement).value).toBe('旧会话')
+    expect(wrapper.get('[data-testid="model-selected"]').text()).toContain('claude-opus')
+    expect(localStorage.getItem('ag.onboarding.progress.v2')).not.toBeNull()
+  })
+
+  it('clears persisted progress from both storages once onboarding completes', async () => {
+    localStorage.setItem(
+      'ag.onboarding.progress.v2',
+      JSON.stringify({
+        step: 2,
+        nodeId: 'local-node',
+        runtime: 'claude',
+        model: 'claude-sonnet',
+        name: '草稿',
+      }),
+    )
+    localStorage.setItem('ag.onboarding.progress', JSON.stringify({ step: 2 }))
+
+    const { wrapper, router } = await mountSetup()
+    expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
+
+    await clickPrimary(wrapper)
+
+    expect(router.currentRoute.value.path).toBe('/rooms')
+    expect(localStorage.getItem('ag.onboarding.progress.v2')).toBeNull()
+    expect(localStorage.getItem('ag.onboarding.progress')).toBeNull()
+    expect(sessionStorage.getItem('ag.onboarding.progress.v2')).toBeNull()
+    expect(sessionStorage.getItem('ag.onboarding.progress')).toBeNull()
+  })
+
+  it('lets an existing server-side CoS override saved localStorage progress', async () => {
+    localStorage.setItem(
+      'ag.onboarding.progress.v2',
+      JSON.stringify({
+        step: 2,
+        nodeId: 'local-node',
+        runtime: 'claude',
+        model: 'claude-haiku',
+        name: '本地草稿',
+      }),
+    )
+    setCos({ status: 'idle', statusRaw: 'created', name: '已存在的 CoS', model: 'claude-opus' })
+
+    const { wrapper } = await mountSetup()
+
+    expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
+    expect((wrapper.get('[data-testid="setup-cos-name"]').element as HTMLInputElement).value).toBe(
+      '已存在的 CoS',
+    )
+    expect(wrapper.get('[data-testid="model-selected"]').text()).toContain('claude-opus')
+  })
+
+  it('ignores corrupt saved progress and keeps a step 1 draft name', async () => {
+    localStorage.setItem('ag.onboarding.progress.v2', '{not-json')
+    const broken = await mountSetup()
+    expect(broken.wrapper.get('[data-testid="setup-step-label"]').text()).toBe('1 / 2')
+    broken.wrapper.unmount()
+
+    localStorage.setItem(
+      'ag.onboarding.progress.v2',
+      JSON.stringify({ step: 1, nodeId: 'local-node', runtime: 'claude', name: '第一步草稿' }),
+    )
+    const saved = await mountSetup()
+    expect(saved.wrapper.get('[data-testid="setup-step-label"]').text()).toBe('1 / 2')
+    await clickNext(saved.wrapper)
+    expect((saved.wrapper.get('[data-testid="setup-cos-name"]').element as HTMLInputElement).value).toBe(
+      '第一步草稿',
+    )
+  })
+
+  it('degrades gracefully when storage access throws', async () => {
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    try {
+      const { wrapper, router } = await mountSetup()
+      expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('1 / 2')
+
+      await clickNext(wrapper)
+      await pickModel(wrapper, 'claude-haiku')
+      await clickPrimary(wrapper)
+
+      expect(router.currentRoute.value.path).toBe('/rooms')
+    } finally {
+      getItem.mockRestore()
+      setItem.mockRestore()
+      removeItem.mockRestore()
+    }
+  })
+
+  it('falls back to sessionStorage when localStorage throws', async () => {
+    const originalGet = Storage.prototype.getItem
+    const originalSet = Storage.prototype.setItem
+    const originalRemove = Storage.prototype.removeItem
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      if (this === localStorage) throw new Error('localStorage blocked')
+      return originalGet.call(this, key)
+    })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (this === localStorage) throw new Error('localStorage blocked')
+      return originalSet.call(this, key, value)
+    })
+    const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      if (this === localStorage) throw new Error('localStorage blocked')
+      return originalRemove.call(this, key)
+    })
+    try {
+      const first = await mountSetup()
+      await clickNext(first.wrapper)
+      await pickModel(first.wrapper, 'claude-haiku')
+      await settle()
+
+      expect(sessionStorage.getItem('ag.onboarding.progress.v2')).not.toBeNull()
+
+      first.wrapper.unmount()
+      const second = await mountSetup()
+      expect(second.wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
+      expect(second.wrapper.get('[data-testid="model-selected"]').text()).toContain('claude-haiku')
+    } finally {
+      getItem.mockRestore()
+      setItem.mockRestore()
+      removeItem.mockRestore()
+    }
+  })
+})
+
+describe('InfoCarousel', () => {
+  const slides = [
+    { kicker: '一', title: '第一页', body: '说明一' },
+    { kicker: '二', title: '第二页', body: '说明二', points: ['要点 A', '要点 B'] },
+    { kicker: '三', title: '第三页', body: '说明三' },
+  ]
+
+  it('renders slide content from props with dots, prev/next and wrapping', async () => {
+    const wrapper = mount(InfoCarousel, {
+      props: { slides, testId: 'demo-carousel', ariaLabel: '演示说明' },
+    })
+
+    expect(wrapper.find('[data-testid="demo-carousel"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="info-carousel-title"]').text()).toBe('第一页')
+    expect(wrapper.get('[data-testid="info-carousel-body"]').text()).toBe('说明一')
+    expect(wrapper.get('[data-testid="info-carousel-count"]').text()).toBe('1 / 3')
+    expect(wrapper.findAll('[data-testid="info-carousel-dot"]')).toHaveLength(3)
+    expect(wrapper.get('[data-testid="info-carousel-dot"][data-index="0"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-testid="info-carousel-dot"][data-index="1"]').attributes('aria-selected')).toBe('false')
+
+    await wrapper.get('[data-testid="info-carousel-next"]').trigger('click')
+    expect(wrapper.get('[data-testid="info-carousel-title"]').text()).toBe('第二页')
+    expect(wrapper.get('[data-testid="info-carousel-body"]').text()).toBe('说明二')
+    expect(wrapper.get('[data-testid="info-carousel-points"]').text()).toContain('要点 A')
+    expect(wrapper.get('[data-testid="info-carousel-count"]').text()).toBe('2 / 3')
+    expect(wrapper.get('[data-testid="info-carousel-dot"][data-index="1"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.emitted('update:index')?.at(-1)).toEqual([1])
+
+    await wrapper.get('[data-testid="info-carousel-prev"]').trigger('click')
+    expect(wrapper.get('[data-testid="info-carousel-title"]').text()).toBe('第一页')
+
+    // Wrapping: previous from the first slide lands on the last one.
+    await wrapper.get('[data-testid="info-carousel-prev"]').trigger('click')
+    expect(wrapper.get('[data-testid="info-carousel-title"]').text()).toBe('第三页')
+
+    // Dots jump directly to a slide.
+    await wrapper.get('[data-testid="info-carousel-dot"][data-index="1"]').trigger('click')
+    expect(wrapper.get('[data-testid="info-carousel-title"]').text()).toBe('第二页')
+    expect(wrapper.emitted('update:index')?.at(-1)).toEqual([1])
+  })
+
+  it('handles a single slide and respects the initial index', async () => {
+    const single = mount(InfoCarousel, { props: { slides: [slides[0]] } })
+    expect(single.get('[data-testid="info-carousel-count"]').text()).toBe('1 / 1')
+    expect(single.get('[data-testid="info-carousel-prev"]').attributes('disabled')).toBeDefined()
+    expect(single.get('[data-testid="info-carousel-next"]').attributes('disabled')).toBeDefined()
+
+    const second = mount(InfoCarousel, { props: { slides, initial: 1 } })
+    expect(second.get('[data-testid="info-carousel-title"]').text()).toBe('第二页')
+    expect(second.get('[data-testid="info-carousel-count"]').text()).toBe('2 / 3')
   })
 })
 

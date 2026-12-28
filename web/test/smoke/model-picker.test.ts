@@ -139,6 +139,73 @@ describe('ModelPicker.vue', () => {
   })
 })
 
+describe('ModelPicker accessible names and combobox relationships (UI-18)', () => {
+  it('names the search box by default and links it to the listbox via aria-controls', () => {
+    const wrapper = mount(ModelPicker, { props: { options: PROBE_OPTIONS, modelValue: '' } })
+    const input = wrapper.get('[data-testid="model-search-input"]')
+    expect(input.attributes('aria-label')).toBe('搜索模型')
+    expect(input.attributes('role')).toBe('combobox')
+    expect(input.attributes('aria-haspopup')).toBe('listbox')
+    expect(input.attributes('aria-expanded')).toBe('true')
+    const listbox = wrapper.get('[role="listbox"]')
+    expect(listbox.attributes('id')).toBeTruthy()
+    expect(input.attributes('aria-controls')).toBe(listbox.attributes('id'))
+  })
+
+  it('tracks the active option with aria-activedescendant through keyboard navigation and filtering', async () => {
+    const wrapper = mount(ModelPicker, { props: { options: PROBE_OPTIONS, modelValue: '' } })
+    const input = wrapper.get('[data-testid="model-search-input"]')
+    const listbox = wrapper.get('[role="listbox"]')
+    const defaultOption = wrapper.get('[data-testid="model-option-default"]')
+    expect(defaultOption.attributes('id')).toBe(`${listbox.attributes('id')}-option-0`)
+    expect(input.attributes('aria-activedescendant')).toBe(defaultOption.attributes('id'))
+
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    const active = wrapper.get(`[id="${input.attributes('aria-activedescendant')}"]`)
+    expect(active.attributes('data-model-id')).toBe('opencode-go/hy4-flash')
+    expect(active.attributes('role')).toBe('option')
+
+    await input.setValue('hy4')
+    await nextTick()
+    // Default row + HY4 match + the custom-value row for unmatched search text.
+    expect(wrapper.findAll('[role="option"]')).toHaveLength(3)
+    const filteredActive = wrapper.get(`[id="${input.attributes('aria-activedescendant')}"]`)
+    expect(filteredActive.text()).toContain('HY4 Flash')
+    expect(filteredActive.attributes('aria-selected')).toBe('false')
+  })
+
+  it('reflects a caller-provided inputLabel and keeps unique ids per instance', () => {
+    const a = mount(ModelPicker, {
+      props: { options: PROBE_OPTIONS, modelValue: '', inputLabel: '搜索 Leader 模型' },
+    })
+    const b = mount(ModelPicker, { props: { options: PROBE_OPTIONS, modelValue: '' } })
+    expect(a.get('[data-testid="model-search-input"]').attributes('aria-label')).toBe('搜索 Leader 模型')
+    const idA = a.get('[role="listbox"]').attributes('id')
+    const idB = b.get('[role="listbox"]').attributes('id')
+    expect(idA).toBeTruthy()
+    expect(idA).not.toBe(idB)
+    expect(a.get('[data-testid="model-search-input"]').attributes('aria-controls')).toBe(idA)
+    expect(b.get('[data-testid="model-search-input"]').attributes('aria-controls')).toBe(idB)
+  })
+
+  it('does not point aria-activedescendant at a missing option while loading', () => {
+    const wrapper = mount(ModelPicker, { props: { options: [], modelValue: '', loading: true } })
+    expect(wrapper.get('[data-testid="model-search-input"]').attributes('aria-activedescendant')).toBeUndefined()
+  })
+
+  it('keeps accessible names on the retry and clear actions', () => {
+    const wrapper = mount(ModelPicker, {
+      props: {
+        options: PROBE_OPTIONS,
+        modelValue: 'opencode-go/hy4-flash',
+        error: '模型列表获取失败：探测超时',
+      },
+    })
+    expect(wrapper.get('[data-testid="model-retry"]').text()).toContain('重试获取模型列表')
+    expect(wrapper.get('[data-testid="model-clear"]').attributes('aria-label')).toBe('清除已选模型')
+  })
+})
+
 /* nodes API contract v1 over the real client (fetch stubbed per test). */
 interface FetchCall {
   url: string

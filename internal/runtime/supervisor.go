@@ -77,8 +77,8 @@ type agentSupervisor struct {
 	stopOnce   sync.Once
 
 	// retryableTimeoutStreak counts consecutive retryable turn timeouts for
-	// this agent. It is only touched by handleRuntimeEvent (the single frame
-	// reader) and resets when a turn finishes for any non-timeout reason.
+	// this agent. It is guarded by mu: a DSH reconnect can leave an old frame
+	// reader running briefly alongside the new connection's reader.
 	retryableTimeoutStreak int
 	// procReadyCh is the pid-record barrier for the current external Host
 	// launch: ready must not be published before host.pid exists (orphan
@@ -87,6 +87,13 @@ type agentSupervisor struct {
 	procReadyCh chan struct{}
 
 	writeMu sync.Mutex // serializes command writes to the driver pipe
+	// readyMu serializes ready handshake settlement with the stop transition:
+	// a ready either completes before stop() flips stopping, or observes it and
+	// is ignored (RT-11). It is never held while waiting for the run loop.
+	readyMu sync.Mutex
+	// dshFrameMu serializes DSH plugin frame handling across connections so a
+	// replaced connection's late frame cannot interleave with the current one.
+	dshFrameMu sync.Mutex
 
 	// Fake script mode (AG_FAKE_SCRIPT) per-agent wake queue and worker.
 	fakeMu            sync.Mutex
@@ -249,7 +256,7 @@ func (s *agentSupervisor) sendWithRequestIDResult(ctx context.Context, text stri
 	if traceparent != "" {
 		ctx = context.WithValue(ctx, traceparentContextKey{}, traceparent)
 	}
-	res, err := s.sendResult(ctx, text, mode)
+	res, err := s.sendResult(ctx, text, mode, requestID)
 	endAttrs := map[string]any{
 		"degraded": res.Degraded || (res.Applied != "" && res.Applied != mode),
 		"outcome":  "ok",
@@ -418,6 +425,12 @@ func (s *agentSupervisor) run() {
 		}
 		err := s.runOnce()
 		s.failPending(newError(CodeTurnFailed, true, "agent %s runtime exited before acknowledging the request: %v", s.spec.AgentID, err))
+		// The runtime ended (crash/exit) while a turn was in flight. Some
+		// adapters report turn.end on their own; when they do not (DSH host
+		// crash, pi child exit, ...) synthesize the missing terminal event so
+		// the Hub status and Node turnActive converge instead of staying stuck
+		// in running/busy.
+		s.endInterruptedTurn()
 		// Non-retryable contract/compat failures fail fast instead of burning the
 		// restart budget (e.g. an unsupported dsh version, lead ruling Q5).
 		if IsCode(err, CodeRuntimeVersionUnsupported) {
@@ -476,6 +489,27 @@ func (s *agentSupervisor) run() {
 	}
 }
 
+// endInterruptedTurn synthesizes a terminal turn event after runOnce returned
+// an error while a turn was still active. The Hub and Node both derive their
+// busy/idle state from turn events; without this, a crash that produced no
+// adapter turn.end leaves Hub status=running and Node turnActive=true forever.
+func (s *agentSupervisor) endInterruptedTurn() {
+	if s.isStopping() || s.m.isClosed() {
+		return
+	}
+	s.mu.Lock()
+	if s.state != StateRunning {
+		s.mu.Unlock()
+		return
+	}
+	turnID := s.currentTurnID
+	s.currentTurnID = ""
+	s.retryableTimeoutStreak = 0
+	s.mu.Unlock()
+	s.setState(StateIdle)
+	s.emit(Event{Type: EventTurnFinished, AgentID: s.spec.AgentID, TurnID: turnID, Status: "error"})
+}
+
 func (s *agentSupervisor) runOnce() error {
 	s.mu.Lock()
 	s.runReadyCh = make(chan struct{}, 1)
@@ -493,13 +527,26 @@ func (s *agentSupervisor) runOnce() error {
 
 func (s *agentSupervisor) markEnded() { s.endedOnce.Do(func() { close(s.endedCh) }) }
 
+// alive reports whether this supervisor still has a live run generation that
+// Manager.Spawn may reuse: started, not stopping, not in a terminal state and
+// its supervision loop has not ended. A stopped/crashed/stopping supervisor or
+// one whose run loop already exited must be replaced rather than reused.
 func (s *agentSupervisor) alive() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state == StateStopped || s.state == StateCrashed {
+	if !s.started || s.stopping {
 		return false
 	}
-	return true
+	switch s.state {
+	case StateStopping, StateStopped, StateCrashed:
+		return false
+	}
+	select {
+	case <-s.endedCh:
+		return false
+	default:
+		return true
+	}
 }
 
 func (s *agentSupervisor) currentState() State {
@@ -508,16 +555,48 @@ func (s *agentSupervisor) currentState() State {
 	return s.state
 }
 
-func (s *agentSupervisor) setState(state State) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	// Terminal states are final for this supervisor instance: a late runtime
-	// event (e.g. turn.finished from the reader goroutine after stop() returned)
-	// must not revive a stopped/crashed agent back to idle or running.
-	if (s.state == StateStopped || s.state == StateCrashed) && state != StateStopped && state != StateCrashed {
+// terminalLocked reports whether the supervisor is in a final lifecycle state.
+// Callers must hold s.mu.
+func (s *agentSupervisor) terminalLocked() bool {
+	return s.state == StateStopped || s.state == StateCrashed
+}
+
+// setStateLocked applies the terminal-state guard. Callers must hold s.mu.
+// Terminal states are final for this supervisor instance: a late runtime event
+// (e.g. turn.finished from the reader goroutine after stop() returned) must
+// not revive a stopped/crashed agent back to idle or running.
+func (s *agentSupervisor) setStateLocked(state State) {
+	if s.terminalLocked() && state != StateStopped && state != StateCrashed {
 		return
 	}
 	s.state = state
+}
+
+func (s *agentSupervisor) setState(state State) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setStateLocked(state)
+}
+
+// readyRejectedLocked reports whether a ready handshake must be ignored: the
+// supervisor is stopping or already terminal. Callers must hold s.mu.
+func (s *agentSupervisor) readyRejectedLocked() bool {
+	if s.stopping {
+		return true
+	}
+	switch s.state {
+	case StateStopping, StateStopped, StateCrashed:
+		return true
+	}
+	return false
+}
+
+// canAcceptReady reports whether a plugin/driver ready handshake may attach
+// and settle this supervisor.
+func (s *agentSupervisor) canAcceptReady() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.readyRejectedLocked()
 }
 
 func (s *agentSupervisor) currentSessionID() string {
@@ -569,24 +648,48 @@ func (s *agentSupervisor) isPrepared() bool {
 // handshake. It is idempotent: the first ready closes readyCh, later ones are
 // reported as status events so the hub can re-render agent state.
 func (s *agentSupervisor) handleReady(sessionID string, resumed bool, runtimeName string) {
+	// Fast reject before waiting on any barrier: a ready handshake for a
+	// stopping or terminal supervisor must never publish ready/session or
+	// release waitReady (RT-11).
+	s.mu.Lock()
+	rejected := s.readyRejectedLocked()
+	s.mu.Unlock()
+	if rejected {
+		s.log.Debug("ignoring ready handshake for stopping or terminal supervisor", "agent", s.spec.AgentID, "runtime", runtimeName)
+		return
+	}
 	// A DSH Host can report ready before the launching goroutine recorded its
 	// pid file. Never publish ready (or release waitReady) before the process
 	// record exists: orphan cleanup and the host.pid contract depend on it.
 	if runtimeName == "dsh" {
 		s.waitProcRecorded()
 	}
+	// Serialize settlement with stop(): holding readyMu across the state change
+	// and event emission guarantees a ready either finishes before stop begins
+	// or observes stopping/terminal below and is dropped. stop() only takes
+	// readyMu for its state transition, never while waiting for the run loop.
+	s.readyMu.Lock()
+	defer s.readyMu.Unlock()
 	// Publish the session/state BEFORE releasing waitReady: callers of
 	// Spawn()/Manager.SessionID() may read the session as soon as readyCh is
 	// closed (observed as a flaky "" → session race on a restarted driver).
 	s.mu.Lock()
+	if s.readyRejectedLocked() {
+		s.mu.Unlock()
+		s.log.Debug("ignoring late ready handshake for stopping or terminal supervisor", "agent", s.spec.AgentID, "runtime", runtimeName)
+		return
+	}
 	if sessionID != "" {
 		s.session = sessionID
 	}
 	// Reconcile instead of clobbering: a reconnect ready must not overwrite an
 	// active turn's running state (the turn events own running → idle). Only a
-	// non-running lifecycle state settles to idle here.
+	// non-running lifecycle state settles to idle here, through the same
+	// terminal guard as every other transition.
+	settledIdle := false
 	if s.state != StateRunning {
-		s.state = StateIdle
+		s.setStateLocked(StateIdle)
+		settledIdle = true
 	}
 	session := s.session
 	s.mu.Unlock()
@@ -602,8 +705,16 @@ func (s *agentSupervisor) handleReady(sessionID string, resumed bool, runtimeNam
 	}
 	if first {
 		s.emit(Event{Type: EventReady, AgentID: s.spec.AgentID, Status: "ready"})
-	} else {
-		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "ready"})
+		return
+	}
+	s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "ready"})
+	if settledIdle {
+		// A restart/reconnect settled the supervisor back to idle. The ready
+		// status above keeps the existing reconnect signal, but the Hub only
+		// persists real agent statuses, so also report idle to converge a
+		// status left running/stalled by the crash (RT-05). A reconnect while
+		// a turn is still running (settledIdle=false) emits only "ready".
+		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "idle"})
 	}
 }
 
@@ -647,6 +758,11 @@ func (s *agentSupervisor) failPending(err error) {
 	pending := s.pending
 	s.pending = make(map[string]chan reply)
 	s.mu.Unlock()
+	failPendingReplies(pending, err)
+}
+
+// failPendingReplies settles the already-detached pending request channels.
+func failPendingReplies(pending map[string]chan reply, err error) {
 	for _, ch := range pending {
 		select {
 		case ch <- reply{err: err}:
@@ -673,14 +789,15 @@ func (s *agentSupervisor) waitReply(ctx context.Context, ch chan reply) (reply, 
 // send dispatches one delivery and returns the applied mode only (legacy
 // internal helper).
 func (s *agentSupervisor) send(ctx context.Context, text string, mode Mode) (Mode, error) {
-	res, err := s.sendResult(ctx, text, mode)
+	res, err := s.sendResult(ctx, text, mode, "")
 	return res.Applied, err
 }
 
 // sendResult dispatches one delivery to the runtime appropriate for this agent
 // (in-process driver for codex/claude/pi; socket/plugin for DSH) and keeps the
-// additive degraded metadata.
-func (s *agentSupervisor) sendResult(ctx context.Context, text string, mode Mode) (DeliveryResult, error) {
+// additive degraded metadata. idempotencyKey is the caller's stable delivery
+// idempotency key (SendWithRequestID requestID; empty for legacy sends).
+func (s *agentSupervisor) sendResult(ctx context.Context, text string, mode Mode, idempotencyKey string) (DeliveryResult, error) {
 	if text == "" {
 		return DeliveryResult{}, newError(CodeUnsupportedMode, false, "empty message text")
 	}
@@ -691,7 +808,7 @@ func (s *agentSupervisor) sendResult(ctx context.Context, text string, mode Mode
 		applied, err := s.sendFake(ctx, text, mode)
 		return DeliveryResult{Applied: applied}, err
 	default:
-		return s.sendDriver(ctx, text, mode)
+		return s.sendDriver(ctx, text, mode, idempotencyKey)
 	}
 }
 
@@ -734,9 +851,13 @@ func (s *agentSupervisor) cancelTurn(ctx context.Context, expectedTurnID string)
 // stop gracefully stops the agent: it signals the run loop, which terminates
 // the process tree, and waits for shutdown (SIGKILL after the grace period).
 func (s *agentSupervisor) stop(ctx context.Context, grace time.Duration) error {
+	// Serialize the stopping transition with handleReady (RT-11): once
+	// stopping is set, a concurrent/late ready observes it and is dropped.
+	s.readyMu.Lock()
 	s.mu.Lock()
-	if s.state == StateStopped || s.state == StateCrashed {
+	if s.terminalLocked() {
 		s.mu.Unlock()
+		s.readyMu.Unlock()
 		return nil
 	}
 	s.stopping = true
@@ -744,6 +865,7 @@ func (s *agentSupervisor) stop(ctx context.Context, grace time.Duration) error {
 	proc := s.proc
 	conn := s.conn
 	s.mu.Unlock()
+	s.readyMu.Unlock()
 	s.stopOnce.Do(func() { close(s.stopCh) })
 
 	// In-process drivers (D2 v0.3): cancel the driver context; it kills its
@@ -751,9 +873,11 @@ func (s *agentSupervisor) stop(ctx context.Context, grace time.Duration) error {
 	s.cancelDriverRuntime()
 
 	// The DSH plugin has no hub→plugin stop frame (D2 §3.1); the process group
-	// termination below is the contract.
+	// termination below is the contract. The best-effort error frame uses a
+	// short write deadline so a plugin that stopped reading cannot block stop
+	// (RT-09).
 	if conn != nil {
-		_ = conn.write(&dshFrame{Type: "error", Error: &adapterproto.Error{Code: CodeStopped, Message: "hub is stopping this agent"}})
+		_ = conn.writeWithTimeout(&dshFrame{Type: "error", Error: &adapterproto.Error{Code: CodeStopped, Message: "hub is stopping this agent"}}, dshStopWriteTimeout)
 	}
 	if proc != nil {
 		signalProcess(proc.Pid, syscall.SIGTERM)
@@ -867,29 +991,53 @@ func (s *agentSupervisor) getConn() *dshConn {
 	return s.conn
 }
 
-// detachConn drops conn if it is still the active one, failing in-flight
-// requests so the hub sees an actionable delivery-unknown error.
+// detachConn drops conn only if it is still the active connection: it clears
+// the slot, fails in-flight requests so the hub sees an actionable
+// delivery-unknown error, and emits the disconnected status. A connection that
+// was already replaced by a newer one is closed silently so its reader exiting
+// cannot disturb the live connection's pending requests or state.
 func (s *agentSupervisor) detachConn(conn *dshConn) {
 	s.mu.Lock()
-	if s.conn == conn {
-		s.conn = nil
+	if s.conn != conn {
+		s.mu.Unlock()
+		conn.close()
+		return
 	}
+	s.conn = nil
 	stopping := s.stopping
+	var pending map[string]chan reply
+	if !stopping {
+		pending = s.pending
+		s.pending = make(map[string]chan reply)
+	}
 	s.mu.Unlock()
 	conn.close()
 	if !stopping {
 		s.log.Warn("dsh plugin disconnected")
-		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "disconnected"})
-		s.failPending(newError(CodeDeliverTimeout, true, "dsh plugin disconnected before acknowledging the request (delivery unknown)"))
+		if !s.m.isClosed() {
+			s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "disconnected"})
+		}
+		failPendingReplies(pending, newError(CodeDeliverTimeout, true, "dsh plugin disconnected before acknowledging the request (delivery unknown)"))
 	}
 }
 
 // attachConn binds a freshly authenticated plugin connection to this agent,
 // replacing (and closing) a previous connection from an older Host generation.
-func (s *agentSupervisor) attachConn(conn *dshConn) {
+// A connection that was attached before and is no longer current (replaced or
+// detached) is stale and can never re-attach; it returns false.
+func (s *agentSupervisor) attachConn(conn *dshConn) bool {
 	s.mu.Lock()
+	if s.readyRejectedLocked() {
+		s.mu.Unlock()
+		return false
+	}
+	if s.conn != conn && conn.attached {
+		s.mu.Unlock()
+		return false
+	}
 	old := s.conn
 	s.conn = conn
+	conn.attached = true
 	wait := s.connCh
 	s.connCh = make(chan struct{}) // fresh channel for the next outage
 	close(wait)                    // wake deliveries queued during the outage
@@ -897,6 +1045,24 @@ func (s *agentSupervisor) attachConn(conn *dshConn) {
 	if old != nil && old != conn {
 		old.close()
 	}
+	return true
+}
+
+// connCanAttach reports whether conn may become the active connection through
+// a ready handshake: the current connection (idempotent re-ready) or a fresh
+// authenticated connection that has never been attached. Replaced/detached
+// connections are stale and ignored.
+func (s *agentSupervisor) connCanAttach(conn *dshConn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conn == conn || !conn.attached
+}
+
+// connIsCurrent reports whether conn is the active plugin connection.
+func (s *agentSupervisor) connIsCurrent(conn *dshConn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conn == conn
 }
 
 // eventData helpers ---------------------------------------------------------
@@ -991,20 +1157,28 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		s.emit(Event{Type: EventTurnStarted, AgentID: s.spec.AgentID, TurnID: turnID})
 	case "turn.finished":
 		s.setState(StateIdle)
-		s.mu.Lock()
-		s.currentTurnID = ""
-		s.mu.Unlock()
 		reason := dataString(data, "reason")
 		if reason == "" {
 			reason = flatString("reason")
 		}
 		// A timeout keeps the streak: it is exactly the retryable failure the
-		// streak counts. Any other end reason (completed/cancelled/error) means
-		// the next timeout starts a new streak.
-		if reason != "timeout" {
+		// streak counts. Adapters that interrupt a timed-out turn may report a
+		// vendor reason such as "interrupted" (Codex answers turn/interrupt with
+		// status=interrupted), so trust the structured timedOut marker when the
+		// adapter provides one; the literal "timeout" reason remains the
+		// fallback for adapters/DSH frames that do not carry it.
+		timedOut, _ := data["timedOut"].(bool)
+		if reason == "timeout" {
+			timedOut = true
+		}
+		s.mu.Lock()
+		s.currentTurnID = ""
+		if !timedOut {
 			s.retryableTimeoutStreak = 0
 		}
-		s.emit(Event{Type: EventTurnFinished, AgentID: s.spec.AgentID, TurnID: turnID, Status: reason})
+		s.mu.Unlock()
+		usage, _ := data["usage"].(map[string]any)
+		s.emit(Event{Type: EventTurnFinished, AgentID: s.spec.AgentID, TurnID: turnID, Status: reason, Usage: usage})
 	case "status":
 		status := dataString(data, "status")
 		if status == "" {
@@ -1020,6 +1194,9 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		if detail == "" {
 			detail = dataString(data, "message")
 		}
+		if len(detail) > adapterproto.MaxEventMessageBytes {
+			detail = adapterutil.Truncate(detail, adapterproto.MaxEventMessageBytes)
+		}
 		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: status, Error: detail})
 	case "text":
 		if !s.m.deps.EmitAssistantText {
@@ -1029,10 +1206,16 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		if text == "" {
 			return
 		}
+		if len(text) > adapterproto.MaxEventTextBytes {
+			text = adapterutil.Truncate(text, adapterproto.MaxEventTextBytes)
+		}
 		s.emit(Event{Type: EventTurnText, AgentID: s.spec.AgentID, TurnID: turnID, Text: text})
 	case "error":
 		code := dataString(data, "code")
 		message := dataString(data, "message")
+		if len(message) > adapterproto.MaxEventMessageBytes {
+			message = adapterutil.Truncate(message, adapterproto.MaxEventMessageBytes)
+		}
 		retryable, _ := data["retryable"].(bool)
 		code, retryable = adapterutil.NormalizeError(code, message, retryable)
 		detail := strings.TrimSpace(code + ": " + message)
@@ -1040,11 +1223,14 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 			// The adapter explicitly marked this timeout retryable: keep the
 			// agent recoverable (`stalled`) instead of driving the hub into the
 			// terminal `error` state, and only escalate after a run of them.
+			s.mu.Lock()
 			s.retryableTimeoutStreak++
+			streak := s.retryableTimeoutStreak
+			s.mu.Unlock()
 			status := "stalled"
 			errCode := code
 			recoverable := true
-			if s.retryableTimeoutStreak >= retryableTimeoutEscalationThreshold {
+			if streak >= retryableTimeoutEscalationThreshold {
 				status = "error"
 				// Independent marker so the hub's finite error recovery (F2 I3)
 				// never undoes this escalation.
@@ -1053,12 +1239,27 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 				recoverable = false
 			}
 			s.log.Warn("retryable turn timeout",
-				"streak", s.retryableTimeoutStreak,
+				"streak", streak,
 				"threshold", retryableTimeoutEscalationThreshold,
 				"classifiedAs", status)
 			s.emit(Event{
 				Type: EventStatus, AgentID: s.spec.AgentID, Status: status, Error: detail,
 				ErrorCode: errCode, ErrorRetryable: retryable, ErrorRecoverable: recoverable,
+			})
+			return
+		}
+		if isRuntimeCrashErrorCode(code) {
+			// The runtime process died mid-turn; the supervision loop will
+			// restart it (or emit EventFatal once the restart budget is spent).
+			// Report a recoverable stall rather than a terminal error so a
+			// successful restart converges back to idle and the Hub keeps
+			// accepting deliveries (RT-05).
+			s.mu.Lock()
+			s.retryableTimeoutStreak = 0
+			s.mu.Unlock()
+			s.emit(Event{
+				Type: EventStatus, AgentID: s.spec.AgentID, Status: "stalled", Error: detail,
+				ErrorCode: code, ErrorRetryable: retryable, ErrorRecoverable: true,
 			})
 			return
 		}
@@ -1072,6 +1273,18 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 	default:
 		s.log.Debug("ignoring runtime event", "event", name)
 	}
+}
+
+// isRuntimeCrashErrorCode reports process-exit error codes reported by the
+// adapters when the supervised runtime process/stream dies. These are
+// restartable by the supervisor, so they must not pin the Hub in terminal
+// error before the restart succeeds.
+func isRuntimeCrashErrorCode(code string) bool {
+	switch strings.ToUpper(strings.TrimSpace(code)) {
+	case "RUNTIME_EXITED", "RUNTIME_EXIT", "PI_EXITED", "RUNTIME_READ_FAILED":
+		return true
+	}
+	return false
 }
 
 func anyString(v any) (string, bool) {

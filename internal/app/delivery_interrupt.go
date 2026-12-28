@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"agent-groups/internal/domain/shared"
@@ -131,22 +132,18 @@ func messageDataInterrupt(raw json.RawMessage) bool {
 // true only when an authoritative runtime source says an independent turn is
 // active right now (in-process Manager.StateRunning or a node-reported
 // TurnActive=true). The DB running status is only a weak fallback for runtimes
-// that cannot report active turns; DB starting is never treated as busy unless
-// the runtime confirms an active turn. Old nodes with no TurnActive report are
-// unknown => not busy (followup).
+// that allow it (UnknownActiveTurnFallsBackToDB); nodeBroker forbids it so a
+// node without a TurnActive report (old node / no snapshot) stays unknown =>
+// not busy (followup), never guessed from stale DB status. DB starting is
+// never treated as busy unless the runtime confirms an active turn.
 func (a *App) deliveryAgentActivity(ctx context.Context, agentID string) (busy bool, confirmed bool) {
-	type activeTurnReporter interface {
-		ActiveTurn(agentID string) (active bool, known bool)
-	}
-	if reporter, ok := a.runtime.(activeTurnReporter); ok {
-		if active, known := reporter.ActiveTurn(agentID); known {
+	if a.runtime != nil {
+		if active, known := a.runtime.ActiveTurn(agentID); known {
 			return active, active
 		}
-	}
-	if a.nodeExecution {
-		// Node mode without a node-reported TurnActive (old node / no snapshot)
-		// is unknown and treated as not busy; never guess from stale DB status.
-		return false, false
+		if !a.runtime.UnknownActiveTurnFallsBackToDB() {
+			return false, false
+		}
 	}
 	if agent, found, err := a.store.GetAgent(ctx, agentID); err == nil && found {
 		if agent.Status == shared.AgentRunning {
@@ -164,16 +161,13 @@ func (a *App) deliveryAgentBusy(ctx context.Context, agentID string) bool {
 }
 
 // deliveryRuntimeState returns the runtime supervisor state when the injected
-// port exposes it (the real runtime.Manager does).
+// AgentRuntime supports it (the real runtime.Manager does; nodeBroker and
+// legacy-Port fakes return runtime.ErrUnsupported).
 func (a *App) deliveryRuntimeState(agentID string) (runtime.State, bool) {
-	type stateReporter interface {
-		State(agentID string) (runtime.State, error)
-	}
-	reporter, ok := a.runtime.(stateReporter)
-	if !ok {
+	if a.runtime == nil {
 		return "", false
 	}
-	state, err := reporter.State(agentID)
+	state, err := a.runtime.State(agentID)
 	if err != nil {
 		return "", false
 	}
@@ -188,16 +182,14 @@ func (a *App) deliveryRuntimeHasActiveTurn(agentID string) (active bool, known b
 	return state == runtime.StateRunning, true
 }
 
-// deliveryCachedResult reads a successfully applied cached result when the
-// runtime exposes requestId dedupe lookup (runtime.Manager).
+// deliveryCachedResult reads a successfully applied cached result from the
+// runtime's requestId dedupe cache (runtime.Manager); runtimes without one
+// report a miss.
 func (a *App) deliveryCachedResult(agentID, requestID string) (runtime.DeliveryResult, bool) {
-	type cacheReporter interface {
-		CachedDelivery(agentID, requestID string) (runtime.DeliveryResult, bool)
+	if a.runtime == nil {
+		return runtime.DeliveryResult{}, false
 	}
-	if reporter, ok := a.runtime.(cacheReporter); ok {
-		return reporter.CachedDelivery(agentID, strings.TrimSpace(requestID))
-	}
-	return runtime.DeliveryResult{}, false
+	return a.runtime.CachedDelivery(agentID, strings.TrimSpace(requestID))
 }
 
 // deliveryErrorCode extracts a structured shared/runtime error code.
@@ -246,14 +238,7 @@ func (a *App) interruptExpectedTurnID(agentID string) (string, bool) {
 	if a.runtime == nil {
 		return "", false
 	}
-	type turnInfoReporter interface {
-		ActiveTurnInfo(agentID string) (active bool, turnID string, known bool)
-	}
-	r, ok := a.runtime.(turnInfoReporter)
-	if !ok {
-		return "", false
-	}
-	active, turnID, known := r.ActiveTurnInfo(agentID)
+	active, turnID, known := a.runtime.ActiveTurnInfo(agentID)
 	turnID = strings.TrimSpace(turnID)
 	if !known || !active || turnID == "" {
 		return "", false
@@ -277,14 +262,10 @@ func (a *App) cancelTurnForInterruptExpected(ctx context.Context, agentID, expec
 	if strings.TrimSpace(expected) == "" || a.runtime == nil {
 		return false, false, nil
 	}
-	type conditionalCanceller interface {
-		CancelTurn(ctx context.Context, agentID, expectedTurnID string) (cancelled bool, err error)
-	}
-	cc, ok := a.runtime.(conditionalCanceller)
-	if !ok {
+	cancelled, err := a.runtime.CancelTurn(ctx, agentID, expected)
+	if errors.Is(err, runtime.ErrUnsupported) {
 		return false, false, nil
 	}
-	cancelled, err := cc.CancelTurn(ctx, agentID, expected)
 	if err != nil {
 		a.log.Warn("interrupt delivery conditional cancel failed", "agentId", agentID, "turnId", expected, "error", err)
 		return false, true, err

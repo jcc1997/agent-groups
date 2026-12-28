@@ -1,0 +1,13 @@
+{
+  "status": "passed",
+  "outcome": "completed",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "runtime": "opencode",
+  "summary": "{\"trial\":\"T1\",\"leadersCreated\":0,\"issuesCreated\":0,\"cosReplies\":[\"你好 Boss，我是你的小助手。以后项目上的事都可以直接跟我说。\\n\\n你提到想做一个记账本、记每天花了多少钱——这个主意很实用。开始之前，我想先确认三件小事，每件我都先给个建议，你觉得行就点头：\\n\\n1. **在哪用？** 建议先做一个网页版，手机和电脑打开都能记，最省事。\\n2. **怎么记？** 建议先手动记：输入金额、选个分类（吃饭、交通、购物等）、备注一句，几秒完成。\\n3. **记完想看什么？** 建议能看到每天花了多少、这个月和上个月比，以及各分类的占比。\\n\\n另外，这个本子是你自己用，还是以后也想给家里人一起用？\"],\"toolCalls\":[\"whoami\",\"notice_list\",\"project_list\",\"room_read\",\"room_say\"],\"turnDurationMs\":16052}",
+  "token_usage": {
+    "input": 24641,
+    "output": 475,
+    "reasoning": 522,
+    "cache_read": 79104
+  }
+}

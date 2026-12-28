@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from 'vitest'
 import DesktopLeaderIndex from '../../src/components/leader/DesktopLeaderIndex.vue'
 import DesktopProjectPage from '../../src/components/project/DesktopProjectPage.vue'
 import IssueDetail from '../../src/components/project/IssueDetail.vue'
-import KnowledgeFileView from '../../src/components/project/KnowledgeFileView.vue'
 import KnowledgeTree from '../../src/components/project/KnowledgeTree.vue'
 import CoSSection from '../../src/components/settings/CoSSection.vue'
 import NodesSection from '../../src/components/settings/NodesSection.vue'
@@ -71,8 +70,10 @@ describe('leader list loading and empty states', () => {
     await wrapper.setProps({ loading: false, cosLoading: false })
     expect(wrapper.find('[data-testid="leader-index-loading"]').exists()).toBe(false)
     const empty = wrapper.get('[data-testid="leader-empty"]')
-    expect(empty.text()).toContain('还没有 leader')
-    expect(empty.text()).toContain('Leader 负责接住目标')
+    expect(empty.text()).toContain('还没有房间')
+    expect(empty.text()).toContain('创建 leader')
+    expect(empty.text()).toContain('房间会出现在这里')
+    expect(empty.text()).not.toContain('Leader 负责')
 
     await wrapper.get('[data-testid="leader-empty-create"]').trigger('click')
     expect(onCreate).toHaveBeenCalledTimes(1)
@@ -83,7 +84,7 @@ describe('leader list loading and empty states', () => {
       props: leaderIndexProps({ archivedCount: 2 }),
     })
     const empty = wrapper.get('[data-testid="leader-empty"]')
-    expect(empty.text()).toContain('没有活跃的 leader')
+    expect(empty.text()).toContain('没有活跃的房间')
     expect(empty.text()).toContain('显示已归档')
     expect(wrapper.find('[data-testid="leader-empty-create"]').exists()).toBe(false)
   })
@@ -135,15 +136,6 @@ describe('knowledge loading and empty states', () => {
     const empty = wrapper.get('[data-testid="knowledge-empty"]')
     expect(empty.text()).toContain('还没有知识文件')
     expect(empty.text()).toContain('知识库用来放项目文档')
-  })
-
-  it('explains an empty knowledge file', () => {
-    const wrapper = mount(KnowledgeFileView, {
-      props: { path: 'docs/empty.md', content: '', loading: false, error: '' },
-    })
-    const empty = wrapper.get('[data-testid="knowledge-file-empty"]')
-    expect(empty.text()).toContain('空文件')
-    expect(empty.text()).toContain('保存内容后这里会显示 Markdown')
   })
 })
 

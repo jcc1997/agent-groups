@@ -11,11 +11,24 @@
 export interface MentionTarget {
   name: string
   agentId: string
+  /**
+   * Whether the target has a routable page (Leader / CoS). Niuma and other
+   * agents without a page still render as @name chips, but never navigate.
+   * Omitted defaults to navigable for legacy callers.
+   */
+  navigable?: boolean
 }
 
 export interface MentionAgentRef {
   id?: string
   name?: string
+  role?: string
+}
+
+/** Roles that have a real page reachable from a mention chip. */
+function isNavigableRole(role: unknown): boolean {
+  const value = clean(role).toLowerCase()
+  return value === 'leader' || value === 'cos'
 }
 
 export interface MentionDirectoryInput {
@@ -39,13 +52,13 @@ export function buildMentionTargets(input: MentionDirectoryInput): MentionTarget
     const name = clean(agent?.name)
     if (!id || !name || seenIds.has(id)) continue
     seenIds.add(id)
-    known.push({ name, agentId: id })
+    known.push({ name, agentId: id, navigable: isNavigableRole(agent?.role) })
   }
   const cosId = clean(input.cos?.id)
   const cosName = clean(input.cos?.name)
   if (cosId && cosName && !seenIds.has(cosId)) {
     seenIds.add(cosId)
-    known.push({ name: cosName, agentId: cosId })
+    known.push({ name: cosName, agentId: cosId, navigable: true })
   }
 
   const targets: MentionTarget[] = []
@@ -75,7 +88,9 @@ export function isMentionBoundaryChar(char: string | undefined): boolean {
   return !/[\p{L}\p{N}_]/u.test(char)
 }
 
-export type MentionTextPiece = string | { label: string; agentId: string }
+export type MentionTextPiece =
+  | string
+  | { label: string; agentId: string; navigable?: boolean }
 
 /**
  * Split one Markdown text token into plain strings and mention matches.
@@ -110,7 +125,11 @@ export function splitMentionText(
     }
     const end = at + 1 + matched.name.length
     if (at > cursor) pieces.push(text.slice(cursor, at))
-    pieces.push({ label: text.slice(at, end), agentId: matched.agentId })
+    pieces.push({
+      label: text.slice(at, end),
+      agentId: matched.agentId,
+      navigable: matched.navigable !== false,
+    })
     cursor = end
     searchFrom = end
   }

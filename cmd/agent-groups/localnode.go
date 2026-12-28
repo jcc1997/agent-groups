@@ -2,20 +2,29 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"agent-groups/internal/app"
 	"agent-groups/internal/domain/shared"
 	node "agent-groups/internal/node"
+	"agent-groups/internal/platform/obs"
 )
+
+// localNodeStopTimeout bounds the graceful SIGTERM wait for the auto-started
+// local Node before the Hub escalates to SIGKILL. Together with
+// hubHTTPShutdownTimeout (3s) and hubAppShutdownTimeout (5s) the worst-case
+// Hub shutdown is 16s, under deploy/agent-groups-hub.service TimeoutStopSec=20.
+const localNodeStopTimeout = 8 * time.Second
 
 // localNodeDataDir keeps the auto-started node's identity/token beside, but not
 // inside, the hub data directory (the hub data dir is auto-git versioned).
@@ -33,7 +42,7 @@ func localNodeWorkspaceRoot(hubDataDir string) string {
 // startLocalNode makes the default single-machine install self-contained:
 // the hub starts a node process on the same machine, using the same binary.
 // The hub remains a control plane; agent execution still belongs to the node.
-func startLocalNode(ctx context.Context, application *app.App, hubDataDir, hubURL string, logger *slog.Logger) (func(), error) {
+func startLocalNode(ctx context.Context, application *app.App, hubDataDir, hubURL string, logger *slog.Logger, rotation obs.LogRotation) (func(), error) {
 	dataDir := localNodeDataDir(hubDataDir)
 	cfg, err := node.LoadConfig(dataDir)
 	if err != nil || !localNodeTokenValid(ctx, application, cfg) {
@@ -48,27 +57,24 @@ func startLocalNode(ctx context.Context, application *app.App, hubDataDir, hubUR
 	if err := os.MkdirAll(cfg.WorkspaceRoot, 0o700); err != nil {
 		return nil, fmt.Errorf("create local node workspace: %w", err)
 	}
-	logPath := filepath.Join(hubDataDir, "logs", "node.log")
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
-		return nil, err
-	}
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logWriter, logPath, err := openLocalNodeLog(hubDataDir, rotation)
 	if err != nil {
-		return nil, fmt.Errorf("open local node log: %w", err)
+		return nil, err
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		_ = logFile.Close()
+		_ = logWriter.Close()
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, exe, "node", "run", "--data-dir", dataDir)
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	if err := cmd.Start(); err != nil {
-		_ = logFile.Close()
-		return nil, fmt.Errorf("start local node: %w", err)
+	// Deliberately exec.Command (not CommandContext with the signal ctx): Go
+	// kills a CommandContext child with SIGKILL as soon as the ctx is
+	// cancelled, which would bypass the Node's SIGTERM handler and orphan its
+	// agent processes. The returned stop function sends SIGTERM and waits.
+	cmd := exec.Command(exe, "node", "run", "--data-dir", dataDir)
+	proc, err := startLocalNodeProcess(cmd, logWriter, cfg.NodeID, logPath, logger, localNodeStopTimeout)
+	if err != nil {
+		return nil, err
 	}
-	logger.Info("local execution node started", "nodeId", cfg.NodeID, "pid", cmd.Process.Pid, "log", logPath)
 	// Wait briefly for the node's WebSocket so an immediately following API
 	// call (setup, E2E after hub restart) does not race the connection. A
 	// timeout only warns: manual join-token fallback still works.
@@ -84,18 +90,103 @@ waitLoop:
 	if !application.IsNodeConnected(cfg.NodeID) {
 		logger.Warn("local execution node websocket not ready yet", "nodeId", cfg.NodeID)
 	}
-	go func() {
-		err := cmd.Wait()
-		_ = logFile.Close()
-		if err != nil && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
-			logger.Warn("local execution node exited", "nodeId", cfg.NodeID, "error", err)
+	return proc.stop, nil
+}
+
+// localNodeProcess owns the started local Node child and its graceful stop.
+type localNodeProcess struct {
+	cmd     *exec.Cmd
+	logFile io.WriteCloser
+	nodeID  string
+	log     *slog.Logger
+	grace   time.Duration
+	done    chan struct{}
+
+	stopping atomic.Bool
+	stopOnce sync.Once
+}
+
+// startLocalNodeProcess starts cmd as a managed child: it becomes its own
+// process group leader (and on Linux gets Pdeathsig=SIGTERM), stdout/stderr
+// go to logFile, and a waiter closes logFile and done when the child exits.
+// Errors before Start close logFile and never signal the child.
+func startLocalNodeProcess(cmd *exec.Cmd, logFile io.WriteCloser, nodeID, logPath string, logger *slog.Logger, grace time.Duration) (*localNodeProcess, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if grace <= 0 {
+		grace = localNodeStopTimeout
+	}
+	cmd.SysProcAttr = localNodeSysProcAttr()
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	if err := cmd.Start(); err != nil {
+		if logFile != nil {
+			_ = logFile.Close()
 		}
-	}()
-	return func() {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("start local node: %w", err)
+	}
+	p := &localNodeProcess{
+		cmd:     cmd,
+		logFile: logFile,
+		nodeID:  nodeID,
+		log:     logger,
+		grace:   grace,
+		done:    make(chan struct{}),
+	}
+	logger.Info("local execution node started", "nodeId", nodeID, "pid", cmd.Process.Pid, "log", logPath)
+	go p.wait()
+	return p, nil
+}
+
+func (p *localNodeProcess) wait() {
+	err := p.cmd.Wait()
+	if p.logFile != nil {
+		_ = p.logFile.Close()
+	}
+	close(p.done)
+	if err != nil && !p.stopping.Load() {
+		p.log.Warn("local execution node exited", "nodeId", p.nodeID, "error", err)
+	}
+}
+
+// stop asks the Node to shut down with SIGTERM (its own signal handler cancels
+// RunWS and runs Executor.Close, stopping agent runtimes) and waits up to the
+// grace budget before escalating to SIGKILL. Idempotent.
+func (p *localNodeProcess) stop() {
+	p.stopOnce.Do(func() {
+		p.stopping.Store(true)
+		if p.cmd == nil || p.cmd.Process == nil {
+			return
 		}
-	}, nil
+		_ = signalLocalNode(p.cmd.Process)
+		timer := time.NewTimer(p.grace)
+		defer timer.Stop()
+		select {
+		case <-p.done:
+			return
+		case <-timer.C:
+		}
+		p.log.Warn("local execution node did not stop in time; forcing kill",
+			"nodeId", p.nodeID, "pid", p.cmd.Process.Pid, "grace", p.grace)
+		killLocalNode(p.cmd.Process)
+		select {
+		case <-p.done:
+		case <-time.After(2 * time.Second):
+			p.log.Warn("local execution node reap timed out after kill", "nodeId", p.nodeID, "pid", p.cmd.Process.Pid)
+		}
+	})
+}
+
+// openLocalNodeLog opens the local node's stdout/stderr log through a
+// size-rotating writer so <data>/logs/node.log stays bounded.
+func openLocalNodeLog(hubDataDir string, rotation obs.LogRotation) (*obs.RotatingWriter, string, error) {
+	logPath := filepath.Join(hubDataDir, "logs", "node.log")
+	writer, err := obs.NewRotatingWriterWithRotation(logPath, rotation)
+	if err != nil {
+		return nil, "", fmt.Errorf("open local node log: %w", err)
+	}
+	return writer, logPath, nil
 }
 
 func localNodeTokenValid(ctx context.Context, application *app.App, cfg node.Config) bool {

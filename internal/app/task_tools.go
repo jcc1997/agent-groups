@@ -12,14 +12,29 @@ import (
 	"agent-groups/internal/platform/id"
 )
 
+// TaskReadPlaybookInfo describes the project Playbook without inlining its
+// full text. task_read's default response stays under the task_read inline
+// budget so the Brief and completion criteria remain directly readable; agents
+// fetch the full Playbook with playbook_read or task_read(includePlaybook=true).
+type TaskReadPlaybookInfo struct {
+	ProjectID string `json:"projectId"`
+	Available bool   `json:"available"`
+	Bytes     int    `json:"bytes"`
+	Lines     int    `json:"lines"`
+	Included  bool   `json:"included"`
+	Hint      string `json:"hint"`
+}
+
 // TaskReadResult is the task_read payload: task fields stay at the top level
 // (backwards compatible with old readers of stale/owner flags) and the
-// project, full Playbook and owning issue summary are attached alongside.
+// project, full Playbook (only when includePlaybook=true), Playbook metadata
+// and owning issue summary are attached alongside.
 type TaskReadResult struct {
 	shared.Task
-	Project  shared.Project `json:"project"`
-	Playbook string         `json:"playbook"`
-	Issue    shared.Issue   `json:"issue"`
+	Project      shared.Project       `json:"project"`
+	Playbook     string               `json:"playbook"`
+	PlaybookInfo TaskReadPlaybookInfo `json:"playbookInfo"`
+	Issue        shared.Issue         `json:"issue"`
 }
 
 // taskTxBeforeRecheckHook is a test seam invoked at the start of a task
@@ -104,6 +119,31 @@ func (a *App) authorizeTaskStatusOrNote(ctx context.Context, q ports.Queries, ac
 	default:
 		return shared.Forbidden("only the task owner, the responsible leader, or the cos can " + action + " this task")
 	}
+}
+
+// niumaTerminalTaskStatusError rejects a task's own Niuma writing a terminal
+// task status directly (AG-12): done is reached only through Leader approval
+// of a Handback request, and cancellation is a Leader/CoS call that also
+// withdraws pending Handback requests. The hint gives the actionable path.
+func niumaTerminalTaskStatusError(status string) *shared.Error {
+	if status == shared.TaskDone {
+		return shared.BadArg("niuma cannot set a task to done; done is set by Handback approval").
+			WithHint(`send a Handback request card with room_say: content [{"type":"request","kind":"handback","taskId":"<your taskId>","body":"<results and evidence>"}]; the task becomes done after the Leader approves it (see do-task skill)`)
+	}
+	return shared.BadArg("niuma cannot cancel a task; only the CoS or the responsible Leader can").
+		WithHint("ask the responsible Leader or CoS to cancel it via room_say in the task thread; to report a blocker use task_status with status=blocked and a reason")
+}
+
+// niumaTerminalTaskStatusRejected applies the terminal-status guard to a
+// Niuma actor. Leader/CoS roles and internal Handback decisions are untouched.
+func niumaTerminalTaskStatusRejected(actor shared.Agent, status string) *shared.Error {
+	if actor.Role != shared.RoleNiuma {
+		return nil
+	}
+	if status == shared.TaskDone || status == shared.TaskCancelled {
+		return niumaTerminalTaskStatusError(status)
+	}
+	return nil
 }
 
 func taskDependsOnNonNil(ids []string) []string {
@@ -213,7 +253,10 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		if aerr != nil {
 			return nil, internal(aerr)
 		}
-		if !tfound || target.Role != shared.RoleNiuma || !agents.Runnable(target.Status) {
+		if tfound && target.Role != shared.RoleNiuma {
+			return nil, taskOwnerRoleError(explicitOwner, target, taskCreateOwnerRoleHint)
+		}
+		if !tfound || !agents.Runnable(target.Status) {
 			return nil, a.rejectTaskOwner(ctx, agentID, issueID, "", issueID, explicitOwner, target, tfound, "task_create")
 		}
 	}
@@ -263,7 +306,10 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 			if aerr != nil {
 				return aerr
 			}
-			if !tfound || target.Role != shared.RoleNiuma || !agents.Runnable(target.Status) {
+			if tfound && target.Role != shared.RoleNiuma {
+				return taskOwnerRoleError(explicitOwner, target, taskCreateOwnerRoleHint)
+			}
+			if !tfound || !agents.Runnable(target.Status) {
 				return taskOwnerRunnableError(explicitOwner, target.Name, target, tfound)
 			}
 		}
@@ -319,7 +365,8 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 
 func toolTaskRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		TaskID string `json:"taskId"`
+		TaskID          string `json:"taskId"`
+		IncludePlaybook bool   `json:"includePlaybook"`
 	}
 	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
@@ -356,8 +403,25 @@ func toolTaskRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 			return nil, internal(derr)
 		}
 	}
+	available := strings.TrimSpace(res.Playbook) != ""
+	included := args.IncludePlaybook && available
+	info := TaskReadPlaybookInfo{
+		ProjectID: res.Project.ID,
+		Available: available,
+		Bytes:     len(res.Playbook),
+		Lines:     countContentLines(res.Playbook),
+		Included:  included,
+		Hint: "Playbook 未内联（默认）；用 playbook_read 传 projectId=" + res.Project.ID +
+			" 读取完整内容，或 task_read 传 includePlaybook=true",
+	}
+	playbook := ""
+	if included {
+		playbook = res.Playbook
+		info.Hint = "完整 Playbook 已内联在 playbook 字段"
+	}
 	return TaskReadResult{
-		Task: decorated, Project: res.Project, Playbook: res.Playbook, Issue: res.Issue,
+		Task: decorated, Project: res.Project, Playbook: playbook,
+		PlaybookInfo: info, Issue: res.Issue,
 	}, nil
 }
 
@@ -385,10 +449,11 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 	}
 	present := rawArgKeys(raw)
 	var (
-		req       shared.Issue
-		updated   shared.Task
-		touched   bool
-		rejection *taskOwnerRejection
+		req                 shared.Issue
+		updated             shared.Task
+		touched             bool
+		rejection           *taskOwnerRejection
+		withdrawnRequestIDs []string
 	)
 	err := a.store.WithTx(ctx, func(q ports.Queries) error {
 		invokeTaskTxRecheckHook(ctx, q)
@@ -450,6 +515,9 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		if verr := work.ValidateTaskPatch(args.Status != nil, statusArg, args.Title != nil, titleArg); verr != nil {
 			return verr
 		}
+		if terr := niumaTerminalTaskStatusRejected(agent, statusArg); terr != nil {
+			return terr
+		}
 		var descCheck, criteriaCheck, briefCheck string
 		if args.Description != nil {
 			descCheck = *args.Description
@@ -481,6 +549,9 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 				target, tfound, gerr := q.GetAgent(ctx, newOwner)
 				if gerr != nil {
 					return gerr
+				}
+				if tfound && newOwner != agent.ID && target.Role != shared.RoleNiuma {
+					return taskOwnerRoleError(newOwner, target, taskAssignOwnerRoleHint)
 				}
 				if !tfound || !agents.Runnable(target.Status) {
 					rejection = &taskOwnerRejection{
@@ -559,6 +630,13 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		if uerr := q.UpdateTask(ctx, updated); uerr != nil {
 			return uerr
 		}
+		if updated.Status == shared.TaskCancelled {
+			ids, werr := a.requests.WithdrawForScopeTx(ctx, q, nil, []string{updated.ID}, updated.UpdatedAt)
+			if werr != nil {
+				return werr
+			}
+			withdrawnRequestIDs = append(withdrawnRequestIDs, ids...)
+		}
 		if len(changed) > 0 {
 			detail := map[string]any{
 				"taskId":                    updated.ID,
@@ -605,6 +683,7 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, internal(err)
 	}
 	if touched {
+		a.requests.publishMessageUpdates(ctx, withdrawnRequestIDs...)
 		a.publishTaskUpdated(req.ProjectID, updated.IssueID, updated.ID, "update")
 	}
 	out, decorateErr := a.decorateTask(ctx, a.store, req, updated)
@@ -702,8 +781,10 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 			if gerr != nil {
 				return gerr
 			}
-			if tfound && owner != agentID && actor.Role != shared.RoleCoS &&
-				(target.Role != shared.RoleNiuma || target.LeaderID != actor.ID) {
+			if tfound && owner != agentID && target.Role != shared.RoleNiuma {
+				return taskOwnerRoleError(owner, target, taskAssignOwnerRoleHint)
+			}
+			if tfound && owner != agentID && actor.Role != shared.RoleCoS && target.LeaderID != actor.ID {
 				return shared.Forbidden("task owner must be one of this leader's niuma (or the leader themself)")
 			}
 			if !tfound || !agents.Runnable(target.Status) {
@@ -775,9 +856,10 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 	}
 	reason := strings.TrimSpace(args.Reason)
 	var (
-		req    shared.Issue
-		task   shared.Task
-		noteID string
+		req                 shared.Issue
+		task                shared.Task
+		noteID              string
+		withdrawnRequestIDs []string
 	)
 	err := a.store.WithTx(ctx, func(q ports.Queries) error {
 		invokeTaskTxRecheckHook(ctx, q)
@@ -804,6 +886,9 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 		if perr := a.authorizeTaskStatusOrNote(ctx, q, actor, req, task, "task_status"); perr != nil {
 			return perr
 		}
+		if terr := niumaTerminalTaskStatusRejected(actor, args.Status); terr != nil {
+			return terr
+		}
 		if args.Status == shared.TaskBlocked && reason == "" {
 			return shared.BadArg("blocked tasks require a reason (blocked 必须有原因和下一步)")
 		}
@@ -813,6 +898,13 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 		task.UpdatedAt = now
 		if uerr := q.UpdateTask(ctx, task); uerr != nil {
 			return uerr
+		}
+		if task.Status == shared.TaskCancelled {
+			ids, werr := a.requests.WithdrawForScopeTx(ctx, q, nil, []string{task.ID}, now)
+			if werr != nil {
+				return werr
+			}
+			withdrawnRequestIDs = append(withdrawnRequestIDs, ids...)
 		}
 		if reason != "" {
 			noteID = id.New("tnote")
@@ -841,6 +933,7 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 		}
 		return nil, internal(err)
 	}
+	a.requests.publishMessageUpdates(ctx, withdrawnRequestIDs...)
 	a.publishTaskUpdated(req.ProjectID, req.ID, task.ID, "status")
 	decoratedTask, decorateErr := a.decorateTask(ctx, a.store, req, task)
 	if decorateErr != nil {

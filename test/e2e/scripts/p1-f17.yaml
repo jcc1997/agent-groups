@@ -1,0 +1,60 @@
+# p1-f17.yaml —— PRD 7.3 P1 F17：团队房间里翻旧消息、用 thread 聊。
+# Leader 小周和 Niuma 阿牛在团队房间的 thread 里各回一条富内容消息：
+# 小周回嵌套列表 + 很长的代码行 + 表格；阿牛回一张很宽的表格。
+# Boss 在 UI 里发第一条 thread 消息（带 <script> 并 @阿牛）时两人同时被叫醒，
+# 各自用 room_read 取第 100 条（seq 100）作为根，再读一次追平，然后 reply_to 回复进同一个 thread。
+# 重启 Hub 后剧本进度保留，不再需要新的段落。
+
+小周:
+  - - room_read:
+        afterSeq: 99
+        limit: 1
+      save: 根消息
+    - room_read:
+        limit: 100
+    - room_say:
+        reply_to: $根消息.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - |-
+                小周：我把这条 thread 的要点整理如下（F17-LEADER-RICH）。
+
+                - 第一层甲
+                  - 第二层甲一
+                    - 第三层要点一
+                  - 第二层甲二
+                - 第一层乙
+
+                ```ts
+                const veryLongThreadIdentifier = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+                ```
+
+                | 列一 | 列二 | 列三 | 列四 | 列五 | 列六 |
+                | --- | --- | --- | --- | --- | --- |
+                | 嵌套列表 | 已确认 | 小周 | 2026-12-26 | 需要复核 | 正常 |
+                | 长代码 | 已确认 | 阿牛 | 2026-12-26 | 需要滚动 | 正常 |
+
+阿牛:
+  # 让 Leader 先完成回复，避免两人同时 room_say 时一方撞上正常的
+  # NOT_CAUGHT_UP 未追平门（阿牛随后的 room_read 会读到 Leader 的回复再发）。
+  - - wait: 1s
+    - room_read:
+        afterSeq: 99
+        limit: 1
+      save: 根消息
+    - room_read:
+        limit: 100
+    - room_say:
+        reply_to: $根消息.messages.0.id
+        messages:
+          - kind: text
+            content:
+              - |-
+                阿牛：补充一张很宽的表格（F17-NIUMA-RICH）。
+
+                | 编号 | 项目名称 | 负责人 | 当前状态 | 说明 | 备注 | 计划日期 | 风险 |
+                | --- | --- | --- | --- | --- | --- | --- | --- |
+                | 1 | 一个会明显把表格撑得很宽的项目名称 | 小周 | 进行中 | 这是一段很长的说明文字，用来把表格撑宽，看看会不会把页面撑破 | 需要横向滚动 | 2026-12-26 | 低 |
+                | 2 | 另一个同样很长的项目名称 | 阿牛 | 已完成 | 这是一段同样长的说明文字，用来再次撑宽表格的内容列 | 已复核 | 2026-12-27 | 中 |
+                | 3 | 第三个项目名称也很长很长 | 小周 | 待开始 | 继续用长说明文字把整张表格的宽度拉到超过侧栏 | 无 | 2026-12-28 | 低 |

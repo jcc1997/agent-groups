@@ -72,7 +72,9 @@ func newSPAHandler(dist fs.FS) http.Handler {
 			return
 		}
 		// Root or client-side route (no file extension): fall back to index.html.
-		if rel == "index.html" || !strings.Contains(path.Base(rel), ".") {
+		// Project document routes carry a real file path (.md / .board.jsonl),
+		// so reloading or deep-linking them must still serve the SPA.
+		if rel == "index.html" || !strings.Contains(path.Base(rel), ".") || isProjectDocsRoute(rel) {
 			index, err := fs.ReadFile(dist, "index.html")
 			if err != nil {
 				writeJSON(w, http.StatusServiceUnavailable, map[string]any{
@@ -91,6 +93,13 @@ func newSPAHandler(dist fs.FS) http.Handler {
 		}
 		writeError(w, errNotFound())
 	})
+}
+
+// isProjectDocsRoute reports whether rel is a client-side project document
+// route: projects/<projectId>/docs/<file path>, whose file may contain dots.
+func isProjectDocsRoute(rel string) bool {
+	parts := strings.Split(rel, "/")
+	return len(parts) >= 4 && parts[0] == "projects" && parts[1] != "" && parts[2] == "docs"
 }
 
 // attachStatic wires the SPA (embedded or --web-dir) as the fallback for

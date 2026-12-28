@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -29,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   refreshNodeModels: vi.fn(),
   createCoS: vi.fn(),
   startAgent: vi.fn(),
+  suggestAgentName: vi.fn(),
 }))
 
 vi.mock('../../src/api/meta', async (importOriginal) => {
@@ -37,7 +40,7 @@ vi.mock('../../src/api/meta', async (importOriginal) => {
 })
 vi.mock('../../src/api/agents', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/agents')>()
-  return { ...actual, listAgents: mocks.listAgents, startAgent: mocks.startAgent }
+  return { ...actual, listAgents: mocks.listAgents, startAgent: mocks.startAgent, suggestAgentName: mocks.suggestAgentName }
 })
 vi.mock('../../src/api/sites', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/sites')>()
@@ -252,7 +255,7 @@ describe('Settings 八节定义与旧 slug 兼容', () => {
       'set-notifications',
       'set-data',
     ])
-    expect(settingsSectionDef('nodes')).toMatchObject({ num: '03', label: '机器', title: '机器' })
+    expect(settingsSectionDef('nodes')).toMatchObject({ num: '03', label: '节点', title: '节点' })
     expect(settingsSectionDef('data')).toMatchObject({ num: '08', label: '数据与关于', title: '数据与关于' })
     expect(SETTINGS_SECTIONS.some((section) => (section.id as string) === 'agents')).toBe(false)
     expect(SETTINGS_SECTIONS.some((section) => (section.id as string) === 'about')).toBe(false)
@@ -303,7 +306,7 @@ describe('SettingsPage 八节目录与直达', () => {
     expect(navLabels).toEqual([
       '01访问',
       '02CoS',
-      '03机器',
+      '03节点',
       '04提示词',
       '05Skills 仓库',
       '06外观',
@@ -339,6 +342,34 @@ describe('Settings 数据 + 关于合并节', () => {
     expect(data.get('[data-testid="settings-about-server"]').text()).toBe('127.0.0.1:4517')
     expect(data.text()).toContain('MIT')
     expect(wrapper.find('[data-testid="settings-section-about"]').exists()).toBe(false)
+  })
+})
+
+describe('Settings 共享设计规范（settings-shell）', () => {
+  it('uses the shared shell with no extra directory title and collapsible prompt layers', async () => {
+    const { wrapper } = await mountSettings('prompts')
+    const root = wrapper.get('[data-testid="settings-panel"]')
+    expect(root.classes()).toContain('settings-shell')
+    expect(root.classes()).toContain('settings-page')
+    const index = wrapper.get('.settings-index')
+    expect(index.attributes('role')).toBe('navigation')
+    // 068: drop the redundant small "设置" label above the directory.
+    expect(index.find('.nav-label').exists()).toBe(false)
+    expect(index.find('.settings-index-title').exists()).toBe(false)
+    // 078: fixed prompt layers are native details, collapsed by default.
+    for (const id of ['prompt-layer-common', 'prompt-layer-role', 'prompt-layer-hardrules']) {
+      const layer = wrapper.get(`[data-testid="${id}"]`)
+      expect(layer.element.tagName).toBe('DETAILS')
+      expect(layer.classes()).toContain('ui-collapse')
+      expect(layer.attributes('open')).toBeUndefined()
+      expect(layer.find('summary').exists()).toBe(true)
+    }
+    const common = wrapper.get('[data-testid="prompt-layer-common"]')
+    expect(common.text()).toContain('共同提示词正文')
+    ;(common.element as HTMLDetailsElement).open = true
+    expect(common.attributes('open')).toBeDefined()
+    const fixed = wrapper.get('[data-testid="prompt-fixed-layers"]')
+    expect(fixed.classes()).toContain('ui-card')
   })
 })
 
@@ -418,12 +449,23 @@ describe('Settings CoS 节：字段与自己的空间', () => {
     const saveHints = cos.findAll('.cos-save-hint').map((node) => node.text())
     expect(saveHints.some((text) => text.includes('下一条消息自动生效'))).toBe(true)
     for (const text of saveHints) expect(text).not.toMatch(/下次启动|停止 → 启动/)
+    // 072: the role note calls the CoS Chief of Staff, never 助理 / 文书.
+    expect(cos.text()).toContain('Chief of Staff 定位')
+    expect(cos.text()).not.toContain('助理 / 文书')
 
     expect(cos.find('[data-testid="cos-space"]').exists()).toBe(true)
+    expect(cos.get('[data-testid="cos-space"] h3').text()).toBe('知识空间与执行节点')
+    expect(cos.get('[data-testid="cos-space"]').text()).not.toContain('它自己的空间')
     expect(cos.get('[data-testid="cos-workspace"]').text()).toBe('/workspace/cos-1')
     expect(cos.get('[data-testid="cos-knowledge"]').text()).toBe('knowledge/agents/cos-1/')
-    expect(cos.get('[data-testid="cos-space-room"]').text()).toBe('Boss 房')
     expect(cos.get('[data-testid="cos-space-node"]').text()).toBe('node-a')
+    // 021: each fact once — no status tag, site chip or "current room" row.
+    expect(cos.find('[data-testid="cos-status"]').exists()).toBe(false)
+    expect(cos.find('[data-testid="cos-site"]').exists()).toBe(false)
+    expect(cos.find('[data-testid="cos-space-room"]').exists()).toBe(false)
+    expect(cos.get('[data-testid="cos-space"]').text()).not.toContain('当前房间')
+    expect(cos.get('[data-testid="cos-space"]').text()).not.toContain('Boss 房')
+    expect(cos.get('[data-testid="cos-space"]').text()).not.toContain('Boss 与 CoS')
     expect(cos.find('[data-testid="cos-workspace-note"]').exists()).toBe(false)
   })
 
@@ -450,12 +492,18 @@ describe('Settings CoS 节：字段与自己的空间', () => {
     expect(legacyCos.text()).not.toContain('旧协作流程')
   })
 
-  it('shows — plus an honest note when workspace is not reported', async () => {
+  it('hides the workspace row and technical note when workspace is not reported', async () => {
     const { wrapper } = await mountSettings('cos')
     const cos = wrapper.get('[data-testid="settings-section-cos"]')
-    expect(cos.get('[data-testid="cos-workspace"]').text()).toBe('—')
-    expect(cos.get('[data-testid="cos-workspace-note"]').text()).toContain('没有返回 workspace')
+    const space = cos.get('[data-testid="cos-space"]')
+    expect(space.get('h3').text()).toBe('知识空间与执行节点')
+    expect(space.text()).not.toContain('它自己的空间')
+    expect(space.text()).not.toContain('工作空间')
+    expect(cos.find('[data-testid="cos-workspace"]').exists()).toBe(false)
+    expect(cos.find('[data-testid="cos-workspace-note"]').exists()).toBe(false)
+    expect(space.text()).not.toContain('workspaceDir')
     expect(cos.get('[data-testid="cos-knowledge"]').text()).toBe('knowledge/agents/cos-1/')
+    expect(cos.get('[data-testid="cos-space-node"]').text()).toBe('node-a')
   })
 })
 
@@ -518,6 +566,10 @@ describe('CoS 默认 5 个 skill', () => {
 
   it('CoSCreateDialog selects and submits all five enabled default skills', async () => {
     const wrapper = await mountCreateDialog()
+    expect(wrapper.get('label[for="cos-create-prompt"]').text()).toBe('Persona')
+    expect(wrapper.get('[data-testid="cos-create-prompt"]').attributes('aria-label')).toBe('Persona')
+    expect(wrapper.text()).toContain('Chief of Staff 定位')
+    expect(wrapper.text()).not.toContain('助理 / 文书')
     for (const id of DEFAULT_COS_SKILL_IDS) {
       expect((wrapper.get(`[data-testid="cos-create-skill-${id}"]`).element as HTMLInputElement).checked).toBe(true)
     }
@@ -576,6 +628,39 @@ describe('CoS 默认 5 个 skill', () => {
     ])
     wrapper.unmount()
   })
+
+  it('CoSCreateDialog enters the boss room via /rooms and opens CoS Chat', async () => {
+    const { useCosChatStore } = await import('../../src/stores/cosChat')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    mocks.getMeta.mockResolvedValue(metaFixture(PROMPT_DEFAULTS))
+    mocks.listAgents.mockResolvedValue([])
+    mocks.listSkills.mockResolvedValue(COS_SKILLS)
+    mocks.getCoS.mockResolvedValue(cosFixture())
+    mocks.createCoS.mockResolvedValue({ agent: cosFixture().agent, token: 'tok', roomId: 'room-boss' })
+    mocks.startAgent.mockResolvedValue(cosFixture().agent)
+    const onClose = vi.fn()
+    const onNavigate = vi.fn()
+    const wrapper = mount(CoSCreateDialog, {
+      props: { onClose, onNavigate },
+      global: { plugins: [pinia] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await flushPromises()
+    const enter = wrapper.get('[data-testid="cos-create-enter"]')
+    const chat = useCosChatStore(pinia)
+    chat.setOpen(false)
+    await enter.trigger('click')
+    expect(onClose).toHaveBeenCalled()
+    expect(onNavigate).toHaveBeenCalledWith('/rooms')
+    expect(chat.open).toBe(true)
+    wrapper.unmount()
+  })
 })
 
 describe('Settings 通知节', () => {
@@ -587,5 +672,80 @@ describe('Settings 通知节', () => {
     expect(section.text()).not.toContain('新消息通知')
     expect(section.find('[data-testid="settings-notifications-permission"]').exists()).toBe(true)
     expect(section.find('[data-testid="settings-notifications-toggle"]').exists()).toBe(true)
+  })
+})
+
+
+describe('Settings 反馈 154–163：CoS 控件与分区细节', () => {
+  it('154/161: settings shell uses compact section heads and a narrow label column', async () => {
+    const { wrapper } = await mountSettings('cos')
+    const head = wrapper.get('[data-testid="settings-section-cos"] .ui-section-head')
+    expect(head.find('.set-head .set-num').text()).toBe('02')
+    expect(head.find('.set-head .set-title').text()).toBe('CoS')
+    // CSS contract: tight number→title gap and a 72–88px label column.
+    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
+    expect(css).toMatch(/--settings-head-num:\s*18px;/)
+    expect(css).toMatch(/--settings-head-gap:\s*6px;/)
+    expect(css).toMatch(/--settings-label-col:\s*\d+px;/)
+    const labelCol = Number(css.match(/--settings-label-col:\s*(\d+)px;/)?.[1])
+    expect(labelCol).toBeGreaterThanOrEqual(72)
+    expect(labelCol).toBeLessThanOrEqual(88)
+  })
+
+  it('155: settings inputs are underline-only and turn copper on focus', () => {
+    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
+    const rule = css.slice(css.indexOf('/* --- controls: input / select / textarea ---'), css.indexOf('/* --- inline text actions'))
+    expect(rule).toContain('border: 0;')
+    expect(rule).toContain('border-bottom: 1px solid var(--hair-strong);')
+    expect(rule).toContain('border-radius: 0;')
+    expect(rule).toContain('background-color: transparent;')
+    expect(rule).toMatch(/\.settings-shell \.input:focus,[\s\S]*border-bottom-color: var\(--copper\);/)
+    expect(rule).toMatch(/:disabled[\s\S]*border-bottom-color: var\(--hair-strong\);/)
+    expect(rule).toMatch(/:disabled[\s\S]*opacity/);
+    expect(rule).toMatch(/is-error[\s\S]*border-bottom-color: var\(--red\);/)
+    expect(rule).not.toContain('border: 1px solid var(--hair-strong);')
+  })
+
+  it('156: CoS prompt label is Persona', async () => {
+    const { wrapper } = await mountSettings('cos')
+    const cos = wrapper.get('[data-testid="settings-section-cos"]')
+    expect(cos.get('label[for="cos-prompt"]').text()).toBe('Persona')
+    expect(cos.text()).not.toContain('CoS 人格（Persona）')
+    expect(cos.get('[data-testid="cos-prompt"]').attributes('aria-label')).toBe('Persona')
+  })
+
+  it('157: restore-default persona is a small text action and restores the meta default', async () => {
+    const { wrapper } = await mountSettings('cos')
+    const cos = wrapper.get('[data-testid="settings-section-cos"]')
+    const restore = cos.get('[data-testid="cos-prompt-restore-default"]')
+    expect(restore.classes()).toContain('settings-text-btn')
+    expect(restore.text()).toBe('恢复默认人格')
+    expect(restore.attributes('disabled')).toBeUndefined()
+    await restore.trigger('click')
+    await nextTick()
+    expect((cos.get('[data-testid="cos-prompt"]').element as HTMLTextAreaElement).value).toBe(PROMPT_DEFAULTS.defaultCoSPersona)
+    expect(cos.find('[data-testid="cos-dirty"]').exists()).toBe(true)
+
+    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
+    const rule = css.slice(css.indexOf('.settings-shell .settings-text-btn {'), css.indexOf('/* --- buttons + icon buttons'))
+    expect(rule).toContain('font-size: 11px;')
+    expect(rule).toContain('line-height: 1.5;')
+    expect(rule).toContain('padding: 0;')
+  })
+
+  it('162: regenerate CoS name is a refresh icon button', async () => {
+    mocks.suggestAgentName.mockResolvedValue({ slug: 'noble-kayla', name: 'Noble Kayla' })
+    const { wrapper } = await mountSettings('cos')
+    const refresh = wrapper.get('[data-testid="cos-name-refresh"]')
+    expect(refresh.element.tagName).toBe('BUTTON')
+    expect(refresh.text().trim()).toBe('')
+    expect(refresh.attributes('title')).toBe('重新生成')
+    expect(refresh.attributes('aria-label')).toBe('重新生成')
+    expect(refresh.classes()).toEqual(expect.arrayContaining(['icon-btn', 'ui-icon-btn']))
+    expect(refresh.find('svg').exists()).toBe(true)
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(mocks.suggestAgentName).toHaveBeenCalledTimes(1)
+    expect((wrapper.get('[data-testid="cos-name"]').element as HTMLInputElement).value).toBe('Noble Kayla')
   })
 })

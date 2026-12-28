@@ -75,6 +75,21 @@ func (c *conn) UpdateRequestDecisionResult(ctx context.Context, requestMessageID
 	return n > 0, nil
 }
 
+// UndecidedRequestMessages returns request messages without a final decision
+// row. The content LIKE prefilter only narrows rows at the SQL layer; callers
+// still inspect decoded content parts.
+func (c *conn) UndecidedRequestMessages(ctx context.Context) ([]shared.Message, error) {
+	rows, err := c.query(ctx,
+		`SELECT `+messageColumns+` FROM messages m
+		 WHERE m.content LIKE '%"type":"request"%'
+		   AND NOT EXISTS (SELECT 1 FROM request_decisions d WHERE d.request_message_id = m.id)
+		 ORDER BY m.room_id, m.seq, m.id`)
+	if err != nil {
+		return nil, err
+	}
+	return scanMessages(rows)
+}
+
 // WithdrawRequestDecision marks an undecided request message as withdrawn. A
 // missing message, a non-request message, or an already decided/withdrawn row
 // is a no-op (changed=false).

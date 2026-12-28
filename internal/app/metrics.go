@@ -101,14 +101,14 @@ func (a *App) turnRecordStart(deliveryID, agentID, roomID string, messages []map
 }
 
 // turnRecordEnd writes the turn end line with toolCalls + outcome (obs-shape §4).
-func (a *App) turnRecordEnd(ctx context.Context, agentID string, last *shared.LastTurn, deliveryIDs []string, duration time.Duration) {
+func (a *App) turnRecordEnd(ctx context.Context, agentID string, last *shared.LastTurn, deliveryIDs []string, duration time.Duration, usage map[string]any) {
 	if a.turnRecorder == nil || last == nil {
 		return
 	}
 	agent, _, _ := a.store.GetAgent(ctx, agentID)
 	runtimeVersion := ""
-	if versioner, ok := a.runtime.(interface{ RuntimeVersion(string) string }); ok {
-		runtimeVersion = versioner.RuntimeVersion(agentID)
+	if a.runtime != nil {
+		runtimeVersion = a.runtime.RuntimeVersion(agentID)
 	}
 	outcome := "completed"
 	switch last.Status {
@@ -132,6 +132,9 @@ func (a *App) turnRecordEnd(ctx context.Context, agentID string, last *shared.La
 	}
 	if outcome == "no_reply" {
 		record["deliveredNoReply"] = last.Status == turnStatusDeliveredNoReply
+	}
+	if len(usage) > 0 {
+		record["usage"] = usage
 	}
 	if err := a.turnRecorder.Append(agentID, record); err != nil {
 		a.log.Warn("write turn end record failed", "agentId", agentID, "error", err)

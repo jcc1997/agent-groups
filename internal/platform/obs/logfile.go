@@ -37,6 +37,32 @@ type RotatingWriter struct {
 	lastCleanup time.Time
 }
 
+// LogRotation configures size/age/count bounds for log/JSONL files.
+// Zero fields select the obs-shape defaults (20MB x 5, 7d, 500MB total).
+type LogRotation struct {
+	MaxFileBytes int64
+	MaxBackups   int
+	Retention    time.Duration
+	MaxTotalMB   int
+}
+
+// Normalize fills zero values with the obs-shape defaults.
+func (r LogRotation) Normalize() LogRotation {
+	if r.MaxFileBytes <= 0 {
+		r.MaxFileBytes = DefaultMaxFileBytes
+	}
+	if r.MaxBackups <= 0 {
+		r.MaxBackups = DefaultMaxBackups
+	}
+	if r.Retention <= 0 {
+		r.Retention = DefaultRetention
+	}
+	if r.MaxTotalMB <= 0 {
+		r.MaxTotalMB = DefaultMaxTotalMB
+	}
+	return r
+}
+
 // NewRotatingWriter opens path for append and prepares rotation.
 func NewRotatingWriter(path string, maxBytes int64, maxBackups int, retention time.Duration, maxTotalMB int) (*RotatingWriter, error) {
 	if maxBytes <= 0 {
@@ -48,6 +74,17 @@ func NewRotatingWriter(path string, maxBytes int64, maxBackups int, retention ti
 	if retention <= 0 {
 		retention = DefaultRetention
 	}
+	return newRotatingWriter(path, maxBytes, maxBackups, retention, maxTotalMB)
+}
+
+// NewRotatingWriterWithRotation opens path for append using LogRotation
+// bounds (zero fields pick defaults).
+func NewRotatingWriterWithRotation(path string, rot LogRotation) (*RotatingWriter, error) {
+	r := rot.Normalize()
+	return newRotatingWriter(path, r.MaxFileBytes, r.MaxBackups, r.Retention, r.MaxTotalMB)
+}
+
+func newRotatingWriter(path string, maxBytes int64, maxBackups int, retention time.Duration, maxTotalMB int) (*RotatingWriter, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create log dir: %w", err)
 	}

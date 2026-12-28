@@ -1,6 +1,6 @@
 import { ApiError } from '../api/client'
 import type { KnowledgeFile, Issue } from '../api/types'
-import { formatBytes } from './status'
+import { projectLocatorTitleForRoute } from './routeTable'
 
 /**
  * Project / issue / knowledge view helpers (F slice).
@@ -39,7 +39,7 @@ export interface KnowledgeTreeNode {
   /** Folder path or full file path. */
   path: string
   depth: number
-  /** Folder: "N 个文件"; file: human size. */
+  /** Folder: "N 个文件"; files do not show a size in the tree. */
   meta?: string
   file?: KnowledgeFile
   children: KnowledgeTreeNode[]
@@ -113,7 +113,6 @@ export function buildKnowledgeTree(files: KnowledgeFile[]): KnowledgeTreeNode[] 
       name,
       path: file.path,
       depth,
-      meta: formatBytes(file.bytes),
       file,
       children: [],
     })
@@ -154,6 +153,30 @@ export function knowledgeAncestorFolderPaths(path: string): string[] {
     out.push(segments.slice(0, index).join('/'))
   }
   return out
+}
+
+/* -------------------------------------------------------------------------- */
+/* Top locator copy                                                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Single top locator text for the project pages (feedback 067):
+ * - `/projects` → `项目`
+ * - project home → `<项目名>`
+ * - Playbook → `<项目名> - Playbook`
+ * - docs → `<项目名> - 文档`
+ * - issue → `<项目名> - <issue 名>`
+ * - settings → `<项目名> - 项目设置`
+ */
+export function projectLocatorTitle(input: {
+  routeName: string
+  projectName?: string
+  issueTitle?: string
+  issueNotFound?: boolean
+}): string {
+  const fromTable = projectLocatorTitleForRoute(input.routeName, input)
+  if (fromTable !== undefined) return fromTable
+  return (input.projectName ?? '').trim() || '项目'
 }
 
 /* -------------------------------------------------------------------------- */

@@ -50,4 +50,7 @@ function handleClick(event: MouseEvent) {
   vertical-align: -1px;
 }
 @keyframes btn-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner { animation: none; }
+}
 </style>

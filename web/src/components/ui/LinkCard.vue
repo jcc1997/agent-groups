@@ -1,3 +1,74 @@
+<script lang="ts">
+/**
+ * Module + localStorage cache of link targets already fetched for cards.
+ * Re-mounting a room (or reopening its thread) renders the known title/status
+ * synchronously instead of flashing the bare `#id` fallback while refreshing.
+ */
+interface CachedLinkData {
+  projects: [string, ProjectDetail][]
+  issues: [string, IssueDetail][]
+  trees: [string, KnowledgeTree][]
+}
+
+const LINK_CACHE_KEY = 'ag:link-card-cache:v1'
+const LINK_CACHE_MAX = 40
+
+const linkCache = {
+  projects: new Map<string, ProjectDetail>(),
+  issues: new Map<string, IssueDetail>(),
+  trees: new Map<string, KnowledgeTree>(),
+}
+
+let cacheHydrated = false
+
+function hydrateLinkCache(): void {
+  if (cacheHydrated) return
+  cacheHydrated = true
+  try {
+    if (typeof localStorage === 'undefined') return
+    const raw = localStorage.getItem(LINK_CACHE_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw) as Partial<CachedLinkData>
+    for (const [id, detail] of parsed.projects ?? []) {
+      if (id && detail && !linkCache.projects.has(id)) linkCache.projects.set(id, detail)
+    }
+    for (const [id, detail] of parsed.issues ?? []) {
+      if (id && detail && !linkCache.issues.has(id)) linkCache.issues.set(id, detail)
+    }
+    for (const [id, tree] of parsed.trees ?? []) {
+      if (id && tree && !linkCache.trees.has(id)) linkCache.trees.set(id, tree)
+    }
+  } catch {
+    // Corrupt or unavailable storage: fall back to live fetches only.
+  }
+}
+
+function rememberLinkData<K, V>(map: Map<K, V>, key: K, value: V): void {
+  map.delete(key)
+  map.set(key, value)
+  while (map.size > LINK_CACHE_MAX) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+  persistLinkCache()
+}
+
+function persistLinkCache(): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    const payload: CachedLinkData = {
+      projects: [...linkCache.projects.entries()],
+      issues: [...linkCache.issues.entries()],
+      trees: [...linkCache.trees.entries()],
+    }
+    localStorage.setItem(LINK_CACHE_KEY, JSON.stringify(payload))
+  } catch {
+    // Storage full/unavailable: the in-memory cache still prevents flicker.
+  }
+}
+</script>
+
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -13,6 +84,7 @@ import { issueStatusLabel, taskStatusLabel } from '../../lib/status'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
 import { useProjectsStore } from '../../stores/projects'
+import Icon from './Icon.vue'
 
 /**
  * One-row link card for Hub-internal links in chat (`content: [{type:'link'}]`).
@@ -59,9 +131,17 @@ async function loadProjectPart(projectId: string, token: number): Promise<void> 
     projectState.value = 'ok'
     return
   }
-  projectState.value = 'loading'
+  const cached = linkCache.projects.get(projectId)
+  if (cached) {
+    // Render the cached title/status right away; refresh below without a loading flash.
+    localProject.value = cached
+    projectState.value = 'ok'
+  } else {
+    projectState.value = 'loading'
+  }
   try {
     const detail = await getProject(projectId)
+    rememberLinkData(linkCache.projects, projectId, detail)
     if (token !== loadToken) return
     localProject.value = detail
     projects.applyProjectUpdate(detail.project)
@@ -77,9 +157,16 @@ async function loadIssuePart(issueId: string, token: number): Promise<void> {
     issueState.value = 'ok'
     return
   }
-  issueState.value = 'loading'
+  const cached = linkCache.issues.get(issueId)
+  if (cached) {
+    localIssue.value = cached
+    issueState.value = 'ok'
+  } else {
+    issueState.value = 'loading'
+  }
   try {
     const detail = await getIssue(issueId)
+    rememberLinkData(linkCache.issues, issueId, detail)
     if (token !== loadToken) return
     localIssue.value = detail
     issueState.value = 'ok'
@@ -90,9 +177,16 @@ async function loadIssuePart(issueId: string, token: number): Promise<void> {
 }
 
 async function loadTreePart(projectId: string, token: number): Promise<void> {
-  treeState.value = 'loading'
+  const cached = linkCache.trees.get(projectId)
+  if (cached) {
+    localTree.value = cached
+    treeState.value = 'ok'
+  } else {
+    treeState.value = 'loading'
+  }
   try {
     const tree = await getKnowledgeTree(projectId)
+    rememberLinkData(linkCache.trees, projectId, tree)
     if (token !== loadToken) return
     localTree.value = tree
     treeState.value = 'ok'
@@ -104,6 +198,7 @@ async function loadTreePart(projectId: string, token: number): Promise<void> {
 
 function loadTarget(): void {
   const token = ++loadToken
+  hydrateLinkCache()
   localProject.value = null
   localIssue.value = null
   localTree.value = null
@@ -136,6 +231,7 @@ watch(
 
 async function refreshStoredProject(projectId: string, token: number): Promise<void> {
   const detail = await projects.loadProject(projectId, true)
+  if (detail) rememberLinkData(linkCache.projects, projectId, detail)
   if (token !== loadToken) return
   if (detail) {
     projectState.value = 'ok'
@@ -148,6 +244,7 @@ async function refreshStoredProject(projectId: string, token: number): Promise<v
 async function refreshLocalProject(projectId: string, token: number): Promise<void> {
   try {
     const detail = await getProject(projectId)
+    rememberLinkData(linkCache.projects, projectId, detail)
     if (token !== loadToken) return
     localProject.value = detail
     projects.applyProjectUpdate(detail.project)
@@ -160,6 +257,7 @@ async function refreshLocalProject(projectId: string, token: number): Promise<vo
 
 async function refreshStoredIssue(issueId: string, token: number): Promise<void> {
   const detail = await projects.loadIssue(issueId, true)
+  if (detail) rememberLinkData(linkCache.issues, issueId, detail)
   if (token !== loadToken) return
   if (detail) {
     issueState.value = 'ok'
@@ -172,6 +270,7 @@ async function refreshStoredIssue(issueId: string, token: number): Promise<void>
 async function refreshLocalIssue(issueId: string, token: number): Promise<void> {
   try {
     const detail = await getIssue(issueId)
+    rememberLinkData(linkCache.issues, issueId, detail)
     if (token !== loadToken) return
     localIssue.value = detail
     issueState.value = 'ok'
@@ -184,6 +283,7 @@ async function refreshLocalIssue(issueId: string, token: number): Promise<void> 
 async function refreshTreePart(projectId: string, token: number): Promise<void> {
   try {
     const tree = await getKnowledgeTree(projectId)
+    rememberLinkData(linkCache.trees, projectId, tree)
     if (token !== loadToken) return
     localTree.value = tree
     treeState.value = 'ok'
@@ -327,7 +427,13 @@ const internalCard = computed<InternalCard | null>(() => {
 
   const storeDetail = t.kind === 'task' ? projects.issueDetails[t.issueId] : undefined
   const tasks = t.kind === 'task' ? storeDetail?.tasks ?? localIssue.value?.tasks ?? [] : []
-  const task = t.kind === 'task' ? tasks.find((item) => item.id === t.taskId) : undefined
+  // Deep links use the `#task-{number}` anchor rendered by IssueDetail; older
+  // links may still carry the task id after `#task-`.
+  const task =
+    t.kind === 'task'
+      ? tasks.find((item) => item.id === t.taskId) ??
+        tasks.find((item) => (item.number ?? 0) > 0 && String(item.number) === t.taskId)
+      : undefined
 
   const docFile =
     t.kind === 'doc' && localTree.value
@@ -357,7 +463,7 @@ const internalCard = computed<InternalCard | null>(() => {
     return {
       kind: 'issue',
       path: t.path,
-      icon: '◇',
+      icon: 'book',
       title,
       fullTitle: title,
       statusRaw: issue?.status ?? '',
@@ -372,7 +478,7 @@ const internalCard = computed<InternalCard | null>(() => {
     return {
       kind: 'task',
       path: t.path,
-      icon: '☐',
+      icon: 'task',
       title,
       fullTitle: title,
       statusRaw: task?.status ?? '',
@@ -385,7 +491,7 @@ const internalCard = computed<InternalCard | null>(() => {
   return {
     kind: 'doc',
     path: t.route,
-    icon: '▤',
+    icon: 'file',
     title: docTitleFromPath(t.docPath),
     fullTitle: t.docPath,
     statusRaw: '',
@@ -435,7 +541,7 @@ function onAuxClick(event: MouseEvent): void {
     @click="openCard"
     @auxclick="onAuxClick"
   >
-    <span class="link-card-icon" aria-hidden="true">{{ internalCard.icon }}</span>
+    <span class="link-card-icon" aria-hidden="true"><Icon :name="internalCard.icon" :size="15" /></span>
     <span class="link-card-title" data-testid="link-card-title" :title="internalCard.fullTitle">{{ internalCard.title }}</span>
     <span class="link-card-meta" data-testid="link-card-meta">
       <template v-if="internalCard.unavailable">已经删除或归档</template>
@@ -463,7 +569,7 @@ function onAuxClick(event: MouseEvent): void {
     :title="external.href"
     @click.stop
   >
-    <span class="link-card-icon" aria-hidden="true">↗</span>
+    <span class="link-card-icon" aria-hidden="true"><Icon name="link" :size="15" /></span>
     <span class="link-card-title" data-testid="link-card-title" :title="external.href">{{ external.label }}</span>
     <span class="link-card-chevron" aria-hidden="true">›</span>
   </a>
@@ -475,7 +581,7 @@ function onAuxClick(event: MouseEvent): void {
     data-unavailable="true"
     :title="unsupported"
   >
-    <span class="link-card-icon" aria-hidden="true">↗</span>
+    <span class="link-card-icon" aria-hidden="true"><Icon name="link" :size="15" /></span>
     <span class="link-card-title" data-testid="link-card-title">{{ unsupported || '无效链接' }}</span>
     <span class="link-card-meta">无法打开</span>
   </span>
@@ -508,8 +614,11 @@ button.link-card {
 .link-card:focus-visible { outline: 2px solid var(--copper); outline-offset: -2px; }
 .link-card-icon {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 18px;
-  text-align: center;
+  height: 18px;
   color: var(--copper-ink);
 }
 .link-card-title {

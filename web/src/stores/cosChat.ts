@@ -2,30 +2,125 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 /**
- * Shared CoS Chat floating window state: default expanded; collapsing leaves
- * only the topbar toggle. New CoS replies while collapsed accumulate unread
- * and clear when the window opens. Collapse state itself is not persisted, so
- * every page load starts expanded.
+ * CoS Chat window states (feedback 039–041):
+ * - `hidden`: the whole window is gone; only the topbar toggle remains.
+ * - `collapsed`: a compact bottom input bar (chat history hidden) that only
+ *   stays when the composer holds a draft; focusing/clicking it or a shortcut
+ *   expands it (feedback 137: no close button).
+ * - `open`: the full floating dialog.
+ *
+ * Every page entry starts hidden (feedback 076/174: refreshing and the first
+ * entry of a session must not pop the window open; the Boss opens it from the
+ * topbar toggle, ⌘K, or the collapsed bar).
+ *
+ * Feedback 133: opening waits for the boss-room data (`setReady`). Requests
+ * made while the data is still loading are remembered and applied once it is
+ * ready, so the dialog never opens as an empty frame. `ready` defaults to true
+ * so standalone store/topbar usage keeps its immediate behaviour.
  */
-export const useCosChatStore = defineStore('cosChat', () => {
-  const open = ref(true)
-  const unreadCount = ref(0)
+export type CosChatState = 'hidden' | 'collapsed' | 'open'
 
+export const useCosChatStore = defineStore('cosChat', () => {
+  const state = ref<CosChatState>('hidden')
+  const unreadCount = ref(0)
+  /** Bumped whenever the window should expand and focus its input. */
+  const focusNonce = ref(0)
+  /** Data-readiness gate for opening (feedback 133). */
+  const ready = ref(true)
+  /** An open was requested while the data was not ready yet. */
+  const pendingOpen = ref(false)
+  let pendingFocus = false
+  const pending = computed(() => pendingOpen.value)
+
+  const open = computed(() => state.value === 'open')
+  const collapsed = computed(() => state.value === 'collapsed')
+  const visible = computed(() => state.value !== 'hidden')
   const hasUnread = computed(() => unreadCount.value > 0)
   const isOpen = computed(() => open.value)
   const unread = computed(() => unreadCount.value)
 
-  function setOpen(value: boolean): void {
-    open.value = Boolean(value)
-    if (open.value) unreadCount.value = 0
+  function setState(next: CosChatState): void {
+    state.value = next
+    if (next === 'open') {
+      unreadCount.value = 0
+    } else if (next === 'hidden') {
+      pendingOpen.value = false
+      pendingFocus = false
+    }
   }
 
+  function applyPendingOpen(): void {
+    if (!ready.value || !pendingOpen.value) return
+    pendingOpen.value = false
+    const focus = pendingFocus
+    pendingFocus = false
+    setState('open')
+    if (focus) focusNonce.value += 1
+  }
+
+  /** Open now when the data is ready, otherwise remember the request. */
+  function openWhenReady(focus: boolean): void {
+    if (!ready.value) {
+      pendingOpen.value = true
+      pendingFocus = pendingFocus || focus
+      return
+    }
+    setState('open')
+    if (focus) focusNonce.value += 1
+  }
+
+  /**
+   * CoSChat reports whether the boss-room data (messages/draft/context) is
+   * ready; a pending open is applied as soon as it becomes ready.
+   */
+  function setReady(value: boolean): void {
+    ready.value = value
+    if (value) applyPendingOpen()
+  }
+
+  function setOpen(value: boolean): void {
+    if (value) openWhenReady(false)
+    else hide()
+  }
+
+  /** Expand to the full dialog and focus the composer. */
+  function expand(): void {
+    openWhenReady(true)
+  }
+
+  /**
+   * Click outside while open (feedback 137): keep the compact input bar when
+   * the composer holds content (text/images/reference); hide the whole window
+   * when it is empty. Default `hasContent = true` preserves the old collapse-
+   * only API.
+   */
+  function collapse(hasContent = true): void {
+    if (state.value !== 'open') return
+    pendingOpen.value = false
+    pendingFocus = false
+    state.value = hasContent ? 'collapsed' : 'hidden'
+  }
+
+  /** Close the window entirely. */
+  function hide(): void {
+    pendingOpen.value = false
+    pendingFocus = false
+    state.value = 'hidden'
+  }
+
+  /** Topbar toggle: hidden/collapsed → expand; open → hide. */
   function toggle(): void {
-    setOpen(!open.value)
+    if (state.value === 'open') hide()
+    else expand()
+  }
+
+  /** Shortcut (⌘K / Ctrl+K): always expand and focus, never close. */
+  function openAndFocus(): void {
+    expand()
   }
 
   function addUnread(count = 1): void {
-    if (open.value) return
+    if (state.value === 'open') return
     unreadCount.value = Math.max(0, unreadCount.value + Math.max(1, count))
   }
 
@@ -34,13 +129,25 @@ export const useCosChatStore = defineStore('cosChat', () => {
   }
 
   return {
+    state,
+    ready,
+    pending,
     open,
+    collapsed,
+    visible,
     unreadCount,
+    focusNonce,
     hasUnread,
     isOpen,
     unread,
+    setState,
+    setReady,
     setOpen,
+    expand,
+    collapse,
+    hide,
     toggle,
+    openAndFocus,
     addUnread,
     clearUnread,
   }

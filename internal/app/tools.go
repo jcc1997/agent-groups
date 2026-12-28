@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -38,12 +39,12 @@ func registerTool(name, description, schema string, h toolHandler) {
 }
 
 func init() {
-	registerTool("whoami", "返回当前 agent 的身份、角色、当前房间、当前房间成员（currentRoomMembers）与 boss 直聊房间 id。", `{"type":"object","properties":{},"additionalProperties":false}`,
+	registerTool("whoami", "返回当前 agent 的身份、角色、当前房间、当前房间成员（currentRoomMembers）。", `{"type":"object","properties":{},"additionalProperties":false}`,
 		toolWhoAmI)
-	registerTool("room_read", "读取房间（或线程）消息，返回消息列表与 latestSeq。默认返回未读消息并推进已读位置（看过就算已读）；显式 afterSeq 为历史回看不回退已读位置；带 thread（或兼容 threadRootId，根或回复 id）只读该 thread 的根与回复并记录 thread 读位置。room 沿用 roomId 别名。", `{
+	registerTool("room_read", "读取房间（或线程）消息，返回消息列表与 latestSeq；room 省略时读当前 site 房间。默认返回未读消息并推进已读位置（看过就算已读）；显式 afterSeq 为历史回看不回退已读位置；带 thread（或兼容 threadRootId，根或回复 id）只读该 thread 的根与回复并记录 thread 读位置。room 沿用 roomId 别名。", `{
 		"type":"object",
 		"properties":{
-			"room":{"type":"string","description":"房间 id；省略时用当前直聊房间（兼容 roomId）"},
+			"room":{"type":"string","description":"房间 id；省略时用当前 site 房间（兼容 roomId）"},
 			"thread":{"type":"string","description":"线程根或回复消息 id（可选；兼容 threadRootId）"},
 			"roomId":{"type":"string","description":"兼容旧参数名（room 优先）"},
 			"threadRootId":{"type":"string","description":"兼容旧参数名（thread 优先）"},
@@ -51,21 +52,24 @@ func init() {
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小，默认 10"}
 		},
 		"additionalProperties":false}`, toolRoomRead)
-	registerTool("room_say", "在房间发言；支持一次多条消息与卡片 kind（text|notice）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。text 消息的 data.ref 可带知识库文档/文件引用卡片（项目白板 .board.jsonl 走 knowledge 引用；服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 仅由 boss/cos 触发强制召回 Leader。reply_to 回复消息并进入其 thread（兼容 threadRootId）；interrupt 仅 CoS 在 Leader 房或 Leader 在团队房可用，整批消息打标并强制召回对方。", `{
+	registerTool("room_say", "在房间发言；参数严格解码（未知参数返回 BAD_ARG+hint）；roomId 可用 room 别名，reply_to 可用 replyTo 别名。支持一次多条消息与卡片 kind（text|notice）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。请求/裁决卡片字段平铺在对象里（不要嵌套 request）：请求 {\"type\":\"request\",\"kind\":\"handback\",\"taskId\":\"task_…\",\"body\":\"…\"}、{\"type\":\"request\",\"kind\":\"final_rollup\",\"issueIds\":[\"iss_…\"],\"body\":\"…\",\"url\":\"可选\"}、{\"type\":\"request\",\"kind\":\"proposal\",\"title\":\"…\",\"background\":\"…\",\"desiredResult\":\"…\",\"body\":\"…\"}；裁决 {\"type\":\"decision\",\"request\":\"请求消息 id\",\"approve\":true|false}（拒绝须同一条消息附文字理由）。批准 final_rollup 后对应 issue 置 accepted（issue_update 不能直接设 accepted）；批准 handback 后 task 置 done。角色限制：notice 仅 Leader 在 Leader 房可发；handback 仅 Niuma 可发（团队房）；final_rollup、proposal 仅 Leader 可发（Leader 房）；decision 由请求接收方发。text 消息的 data.ref 可带知识库文档/文件引用卡片（项目白板 .board.jsonl 走 knowledge 引用；服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 传 agentId 列表（文本「@名字」不参与路由，非成员忽略）：Leader 在团队房主对话用 mentions 选择接收的 Niuma（空 = 全体 Niuma）；CoS 的 mentions 仅触发强制召回房间里的 Leader。reply_to 回复消息并进入其 thread（兼容 threadRootId）；顶层参数 interrupt 仅 CoS 在 Leader 房或 Leader 在团队房可用，整批消息打标并强制召回对方。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前 site 房间"},
-			"reply_to":{"type":"string","description":"回复哪条消息 id（根或 thread 内的回复均可，整批生效）；优先于旧 threadRootId"},
+			"room":{"type":"string","description":"roomId 的别名（同 room_read；roomId 优先）"},
+			"reply_to":{"type":"string","description":"回复哪条消息 id（根或 thread 内的回复均可，整批生效）；优先于 threadRootId 与 replyTo"},
+			"replyTo":{"type":"string","description":"reply_to 的兼容别名（reply_to 优先）"},
 			"threadRootId":{"type":"string","description":"兼容旧参数名（reply_to 优先，整批生效）"},
-			"interrupt":{"type":"boolean","description":"立刻打断对方（仅 CoS 在 Leader 房、Leader 在团队房可用；整批消息生效）"},
-			"mentions":{"type":"array","items":{"type":"string"},"description":"要强制召回进本房间的 Leader agentId 列表（仅 boss/cos 的 mention 生效；CoS/Niuma 固定 site，非成员忽略）"},
+			"interrupt":{"type":"boolean","description":"顶层参数：立刻打断对方（仅 CoS 在 Leader 房、Leader 在团队房可用；整批消息生效）"},
+			"mentions":{"type":"array","items":{"type":"string"},"description":"agentId 列表（不是文本 @）：Leader 在团队房主对话用 mentions 选接收的 Niuma（空 = 全体 Niuma；文本「@名字」不路由）；CoS 的 mentions 强制召回房间里的 Leader；非成员忽略"},
 			"messages":{"type":"array","minItems":1,"maxItems":10,"items":{
 				"type":"object",
 				"properties":{
-					"kind":{"type":"string","enum":["text","notice"]},
-					"content":{"type":"array","description":"消息内容数组：文字为字符串；卡片为对象 {type:image|link|request|decision,...}","items":{"type":["string","object"]}},
+					"kind":{"type":"string","enum":["text","notice"],"description":"text（默认）或 notice（仅 Leader 在 Leader 房，且仅 Leader 可发）"},
+					"content":{"type":"array","description":"消息内容数组：文字为字符串；卡片为对象（字段平铺在对象里，不要嵌套 request）。request: {type:\"request\", kind:\"handback\", taskId, body} | {type:\"request\", kind:\"final_rollup\", issueIds:[...], body, url?} | {type:\"request\", kind:\"proposal\", title, background, desiredResult, body}；decision: {type:\"decision\", request:\"请求消息 id\", approve:true|false}（拒绝须同一条消息附文字理由）","items":{"type":["string","object"]}},
 					"data":{"type":"object","description":"卡片载荷；text 可带 ref={type:knowledge|file,...} 引用知识库文档（含项目 .board.jsonl 白板）或附件（服务端校验存在与权限并规范化）"},
 					"reply_to":{"type":"string","description":"兼容逐条 reply_to（reply_to 优先于 threadRootId）"},
+					"replyTo":{"type":"string","description":"逐条 reply_to 的兼容别名（reply_to 优先）"},
 					"threadRootId":{"type":"string","description":"兼容旧逐条参数名"}
 				},
 				"required":["content"],
@@ -78,7 +82,7 @@ func init() {
 		"type":"object",
 		"properties":{"reason":{"type":"string","description":"无需回复的原因"}},
 		"additionalProperties":false}`, toolNoReply)
-	registerTool("notice_list", "查看当前 notice：有未读的房间（按等待最久的在前，含未读条数与最新一条纯文字摘要）和系统通知（一句话）。看到即视为已通知；拉取会推进房间 notified_seq 并把系统通知标为已送达（未读仍以 room_read 为准）。status/limit 兼容保留但不再使用。", `{
+	registerTool("notice_list", "查看当前 notice：有未读的房间（按等待最久的在前，含未读条数与最新一条纯文字摘要）和系统通知。系统通知的 system 行是展示文本（并入 payload 的 hint 与 issueId/url/projectId/deliveryId/agentId 等标识），systemNotices 按同顺序给出结构化对象（kind、message、hint 及 payload 里实际存在的字段）。看到即视为已通知；拉取会推进房间 notified_seq 并把系统通知标为已送达（未读仍以 room_read 为准）。status/limit 兼容保留但不再使用。", `{
 		"type":"object",
 		"properties":{
 			"status":{"type":"string","enum":["pending","delivered"],"description":"兼容保留，忽略"},
@@ -93,12 +97,14 @@ func init() {
 	registerSkillTools()
 	registerRoomEnterTool()
 	registerRoomMembersTool()
+	registerHubSearchTool()
 	// B3 implements these in agent_tools_m7.go / settings_tools_m7.go and
 	// removes app/m7_tools_stub.go. Reserved here so the final tool surface is
-	// 63 (52 - 4 memory + 6 knowledge + 7 agent_* + 2 settings_*).
+	// 63 (52 - 4 memory + 6 knowledge + 7 agent_* + 2 settings_*) + token_usage = 64.
 	registerAgentAdminTools()
 	registerSettingsTools()
 	registerNodeTools()
+	registerTokenUsageTool()
 }
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).
@@ -383,7 +389,10 @@ func (a *App) requireMember(ctx context.Context, roomID, agentID string) *shared
 
 // ----- whoami -----
 
-func toolWhoAmI(ctx context.Context, a *App, agentID string, _ json.RawMessage) (any, error) {
+func toolWhoAmI(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	if derr := decodeArgsStrict(raw, &struct{}{}); derr != nil {
+		return nil, derr
+	}
 	agent, err := loadAgent(ctx, a, agentID)
 	if err != nil {
 		return nil, err
@@ -438,7 +447,7 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		AfterSeq     *int64 `json:"afterSeq"`
 		Limit        int    `json:"limit"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	args.RoomID = firstNonEmpty(args.Room, args.RoomID)
@@ -479,7 +488,7 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		if args.AfterSeq != nil {
 			start = *args.AfterSeq
 		}
-		msgs, err = a.threadMessagesAfter(ctx, a.store, room, agent, root, start, args.Limit)
+		msgs, err = a.inbox.ThreadPage(ctx, a.store, Viewer{Agent: agent, Room: room}, root, start, args.Limit)
 		if err != nil {
 			return nil, internal(err)
 		}
@@ -488,7 +497,8 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		// explicit afterSeq beyond the current read position is a skip read: it
 		// must not mark the skipped (current, afterSeq] range read.
 		if args.AfterSeq == nil || *args.AfterSeq <= current {
-			if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+			// History paging must never move the read position backwards.
+			if maxSeq := maxMessageSeq(msgs); maxSeq > current {
 				if cerr := a.store.CursorSet(ctx, agentID, rooms.ThreadScope(root.ID), maxSeq, now); cerr != nil {
 					return nil, internal(cerr)
 				}
@@ -504,12 +514,13 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 			// position only when it starts at or before the current cursor (so
 			// no unread gap is skipped); a forward jump afterSeq > cursor must not
 			// mark (cursor, afterSeq] read.
-			msgs, err = a.visibleHistoryMessagesAfter(ctx, a.store, room, agent, *args.AfterSeq, args.Limit)
+			msgs, err = a.inbox.VisibleHistoryAfter(ctx, a.store, Viewer{Agent: agent, Room: room}, *args.AfterSeq, args.Limit)
 			if err != nil {
 				return nil, internal(err)
 			}
 			if *args.AfterSeq <= current {
-				if maxSeq := maxMessageSeq(msgs); maxSeq > 0 {
+				// History paging must never move the read position backwards.
+				if maxSeq := maxMessageSeq(msgs); maxSeq > current {
 					if cerr := a.store.CursorSet(ctx, agentID, rooms.RoomScope(room.ID), maxSeq, now); cerr != nil {
 						return nil, internal(cerr)
 					}
@@ -518,7 +529,7 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		} else {
 			// Default room_read returns unread visible messages; returning up to
 			// limit marks only those returned as read (the rest stays unread).
-			msgs, err = a.visibleMessagesAfter(ctx, a.store, room, agent, current, args.Limit)
+			msgs, err = a.inbox.UnreadPage(ctx, a.store, Viewer{Agent: agent, Room: room, Floor: current}, args.Limit)
 			if err != nil {
 				return nil, internal(err)
 			}
@@ -539,34 +550,176 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 
 // ----- room_say -----
 
+// roomSayShapeHint is the actionable argument contract attached to room_say
+// strict-decode errors.
+const roomSayShapeHint = `room_say 参数：roomId（别名 room）、reply_to（别名 replyTo）、threadRootId、interrupt、mentions、clientRequestId、messages[].content 数组如 ["文字"] 或 ["文字",{"type":"request","kind":"handback","taskId":"task_…","body":"…"}]`
+
+type roomSayMessageArgs struct {
+	Kind         string          `json:"kind"`
+	Content      shared.Content  `json:"content"`
+	Data         json.RawMessage `json:"data"`
+	ReplyTo      string          `json:"reply_to"`
+	ReplyToCamel string          `json:"replyTo"`
+	ThreadRootID string          `json:"threadRootId"`
+}
+
+type roomSayArgs struct {
+	Room            string            `json:"room"`
+	RoomID          string            `json:"roomId"`
+	ReplyTo         string            `json:"reply_to"`
+	ReplyToCamel    string            `json:"replyTo"`
+	ThreadRootID    string            `json:"threadRootId"`
+	Interrupt       bool              `json:"interrupt"`
+	Mentions        []string          `json:"mentions"`
+	Messages        []json.RawMessage `json:"messages"`
+	ClientRequestID string            `json:"clientRequestId"`
+	Kind            string            `json:"kind"`
+	Content         shared.Content    `json:"content"`
+	Data            json.RawMessage   `json:"data"`
+}
+
+func roomSayBadArg(format string, args ...any) *shared.Error {
+	return shared.BadArg("invalid tool arguments: " + fmt.Sprintf(format, args...))
+}
+
+func roomSayDecodeString(raw json.RawMessage, field string) (string, *shared.Error) {
+	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+		return "", nil
+	}
+	var v string
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return "", roomSayBadArg("%s must be a string", field)
+	}
+	return v, nil
+}
+
+func sanitizeRoomSayDecodeError(err error) string {
+	msg := err.Error()
+	for _, leak := range []string{"Go struct", "Go value", "shared.", "app."} {
+		if strings.Contains(msg, leak) {
+			return "invalid field type; " + roomSayShapeHint
+		}
+	}
+	return msg
+}
+
+// parseRoomSayArgs decodes room_say arguments strictly: unknown top-level and
+// message keys return BAD_ARG with a hint instead of being silently ignored
+// (previously `room` landed messages in the current site room and camelCase
+// `replyTo` was dropped). `room`/`roomId` and `reply_to`/`replyTo` are accepted
+// aliases (roomId and reply_to win when both are present).
+func parseRoomSayArgs(raw json.RawMessage) (rooms.SayBatch, *shared.Error) {
+	var batch rooms.SayBatch
+	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+		raw = json.RawMessage("{}")
+	}
+	if derr := rejectUnknownArgKeys(raw, &roomSayArgs{}); derr != nil {
+		if strings.Contains(derr.Message, "unknown argument") {
+			return batch, derr.WithHint(roomSayShapeHint)
+		}
+		return batch, derr
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return batch, roomSayBadArg("arguments must be a JSON object; %s", roomSayShapeHint)
+	}
+	var derr *shared.Error
+	if batch.RoomID, derr = roomSayDecodeString(top["roomId"], "roomId"); derr != nil {
+		return batch, derr
+	}
+	room, derr := roomSayDecodeString(top["room"], "room")
+	if derr != nil {
+		return batch, derr
+	}
+	batch.RoomID = firstNonEmpty(batch.RoomID, room)
+	replyTo, derr := roomSayDecodeString(top["reply_to"], "reply_to")
+	if derr != nil {
+		return batch, derr
+	}
+	replyToCamel, derr := roomSayDecodeString(top["replyTo"], "replyTo")
+	if derr != nil {
+		return batch, derr
+	}
+	batch.ReplyTo = firstNonEmpty(replyTo, replyToCamel)
+	batch.ThreadRootID, derr = roomSayDecodeString(top["threadRootId"], "threadRootId")
+	if derr != nil {
+		return batch, derr
+	}
+	batch.ClientRequestID, derr = roomSayDecodeString(top["clientRequestId"], "clientRequestId")
+	if derr != nil {
+		return batch, derr
+	}
+	if rawInterrupt, ok := top["interrupt"]; ok && strings.TrimSpace(string(rawInterrupt)) != "null" {
+		if err := json.Unmarshal(rawInterrupt, &batch.Interrupt); err != nil {
+			return batch, roomSayBadArg("interrupt must be a boolean")
+		}
+	}
+	if rawMentions, ok := top["mentions"]; ok && strings.TrimSpace(string(rawMentions)) != "null" {
+		if err := json.Unmarshal(rawMentions, &batch.Mentions); err != nil {
+			return batch, roomSayBadArg("mentions must be an array of agentId strings")
+		}
+	}
+	if rawMessages, ok := top["messages"]; ok && strings.TrimSpace(string(rawMessages)) != "null" {
+		var items []json.RawMessage
+		if err := json.Unmarshal(rawMessages, &items); err != nil {
+			return batch, roomSayBadArg(`messages must be an array of message objects, e.g. [{"content":["文字"]}]`)
+		}
+		for i, item := range items {
+			if merr := rejectUnknownArgKeys(item, &roomSayMessageArgs{}); merr != nil {
+				return batch, shared.BadArg(fmt.Sprintf("invalid tool arguments: messages[%d]: %s", i, merr.Message)).WithHint(roomSayShapeHint)
+			}
+			var m roomSayMessageArgs
+			if err := json.Unmarshal(item, &m); err != nil {
+				return batch, roomSayBadArg("messages[%d]: %s", i, sanitizeRoomSayDecodeError(err))
+			}
+			batch.Messages = append(batch.Messages, rooms.SayInput{
+				Kind: m.Kind, Content: m.Content, Data: m.Data,
+				ReplyTo:      firstNonEmpty(m.ReplyTo, m.ReplyToCamel),
+				ThreadRootID: m.ThreadRootID,
+			})
+		}
+	}
+	// Single-message shorthand: {kind?, content: [...], data?, mentions?}.
+	var (
+		shorthandKind    string
+		shorthandContent shared.Content
+		shorthandData    json.RawMessage
+	)
+	if rawKind, ok := top["kind"]; ok && strings.TrimSpace(string(rawKind)) != "null" {
+		if err := json.Unmarshal(rawKind, &shorthandKind); err != nil {
+			return batch, roomSayBadArg("kind must be a string")
+		}
+	}
+	if rawContent, ok := top["content"]; ok && strings.TrimSpace(string(rawContent)) != "null" {
+		if err := json.Unmarshal(rawContent, &shorthandContent); err != nil {
+			return batch, shared.BadArg("invalid tool arguments: " + err.Error())
+		}
+	}
+	if rawData, ok := top["data"]; ok && strings.TrimSpace(string(rawData)) != "null" {
+		shorthandData = append(json.RawMessage(nil), rawData...)
+	}
+	hasShorthand := len(shorthandContent) > 0 || len(shorthandData) > 0
+	if hasShorthand && len(batch.Messages) > 0 {
+		return batch, shared.BadArg("use either messages[] or the single-message shorthand fields (kind/content/data), not both").
+			WithHint(roomSayShapeHint)
+	}
+	if len(batch.Messages) == 0 && hasShorthand {
+		batch.Messages = []rooms.SayInput{{
+			Kind: shorthandKind, Content: shorthandContent, Data: shorthandData,
+		}}
+	}
+	return batch, nil
+}
+
 func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	agent, err := loadAgent(ctx, a, agentID)
 	if err != nil {
 		return nil, err
 	}
 
-	var batch rooms.SayBatch
-	if derr := decodeArgs(raw, &batch); derr != nil {
+	batch, derr := parseRoomSayArgs(raw)
+	if derr != nil {
 		return nil, derr
-	}
-	if len(batch.Messages) == 0 {
-		// Tolerate the single-message shorthand used by some runtimes:
-		// {content: [...], kind?, data?, mentions?}.
-		var single struct {
-			Kind         string          `json:"kind"`
-			Content      shared.Content  `json:"content"`
-			Data         json.RawMessage `json:"data"`
-			ReplyTo      string          `json:"reply_to"`
-			ThreadRootID string          `json:"threadRootId"`
-			Mentions     []string        `json:"mentions"`
-		}
-		if json.Unmarshal(raw, &single) == nil && (len(single.Content) > 0 || len(single.Data) > 0) {
-			batch.Messages = []rooms.SayInput{{
-				Kind: single.Kind, Content: single.Content, Data: single.Data,
-				ReplyTo: single.ReplyTo, ThreadRootID: single.ThreadRootID,
-			}}
-			batch.Mentions = single.Mentions
-		}
 	}
 	room, rerr := a.resolveRoom(ctx, agent, batch.RoomID)
 	if rerr != nil {
@@ -601,12 +754,23 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	// auto-thread target for a single-decision approval message. A blocked
 	// batch still returns NOT_CAUGHT_UP with no side effects.
 	actor := agentActor(agent)
-	decisionPlans, perr := a.prepareSayBatchRequestDecisions(ctx, a.store, room, actor, batch)
+	decisionPlans, perr := a.requests.PrepareSayBatchDecisions(ctx, a.store, room, actor, batch)
 	if perr != nil {
 		if e, ok := shared.AsError(perr); ok {
 			return nil, e
 		}
 		return nil, internal(perr)
+	}
+	// Request cards are validated with the same approval-time target/field
+	// rules used by work_overview/pendingRequest projections and decision
+	// handlers, so an unapprovable request (wrong/foreign taskId, missing or
+	// foreign/closed issueIds, invalid proposal fields/project) is rejected
+	// with an actionable hint before any side effect.
+	if verr := a.requests.ValidateSayBatchRequestTargets(ctx, a.store, room, actor, batch); verr != nil {
+		if e, ok := shared.AsError(verr); ok {
+			return nil, e
+		}
+		return nil, internal(verr)
 	}
 	autoRoots := make(map[int]string, len(decisionPlans))
 	for i, p := range decisionPlans {
@@ -644,21 +808,33 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		}
 		return nil, internal(terr)
 	}
-	blockers, mainMaxSeq, threadMaxSeq, berr := a.collectSayBlockers(ctx, a.store, room, agent, targets, resolved)
+	blocking, berr := a.inbox.BlockingUnread(ctx, a.store, Viewer{
+		Agent:    agent,
+		Room:     room,
+		Floor:    resolved,
+		Inflight: a.isInflight(agentID, room.ID),
+	}, sayGateScopes(targets))
 	if berr != nil {
 		if e, ok := shared.AsError(berr); ok {
 			return nil, e
 		}
 		return nil, internal(berr)
 	}
-	if len(blockers) > 0 && !a.isInflight(agentID, room.ID) {
+	blockers := blocking.Messages
+	if len(blockers) > 0 {
+		// A concurrent decision may have landed between planning and this
+		// gate; the losing decider must get CONFLICT with the actual result
+		// rather than NOT_CAUGHT_UP for the new decision message.
+		if cerr := a.requests.RecheckSayBatchDecisionConflicts(ctx, a.store, actor, decisionPlans); cerr != nil {
+			return nil, cerr
+		}
 		// The whole batch is rejected (no inserts/site/recall/audit/notice),
 		// but the blocking new messages become read for this sender in their
 		// scoped cursors only; clientRequestId is not consumed.
-		if merr := a.markSayBlockersRead(ctx, agentID, room.ID, mainMaxSeq, threadMaxSeq); merr != nil {
+		if merr := a.markSayBlockersRead(ctx, agentID, room.ID, blocking.MainMaxSeq, blocking.ThreadMaxSeq); merr != nil {
 			return nil, internal(merr)
 		}
-		return nil, a.sayNotCaughtUpError(ctx, blockers)
+		return nil, a.sayNotCaughtUpError(ctx, agent, blockers)
 	}
 
 	// Mentions are agentIds; non-members are ordinary text (never pulled into
@@ -686,11 +862,14 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		now := nowString()
 		if len(decisionPlans) > 0 {
-			if verr := a.validateSayBatchDecisionPlanTx(ctx, q, room, actor, decisionPlans); verr != nil {
+			if verr := a.requests.ValidateSayBatchDecisionPlanTx(ctx, q, room, actor, decisionPlans); verr != nil {
 				return verr
 			}
 		}
-		decisionActor, aerr := a.requestActorForInfo(ctx, q, actor)
+		if verr := a.requests.ValidateSayBatchRequestTargets(ctx, q, room, actor, batch); verr != nil {
+			return verr
+		}
+		decisionActor, aerr := a.requests.actorForInfo(ctx, q, actor)
 		if aerr != nil {
 			return aerr
 		}
@@ -716,7 +895,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			if err != nil {
 				return err
 			}
-			data, imageIDs, derr := a.normalizeMessageData(ctx, q, actor, &agent, rooms.NormalizeData(in.Data))
+			data, imageIDs, derr := a.normalizeMessageData(ctx, q, actor, &agent, room.ID, rooms.NormalizeData(in.Data))
 			if derr != nil {
 				return derr
 			}
@@ -765,7 +944,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 					if ierr := q.InsertRequestDecision(ctx, rec); ierr != nil {
 						return ierr
 					}
-					res, herr := a.invokeRequestDecisionHandlersTx(ctx, q, dp.reqMsg, dp.dec, msg)
+					res, herr := a.requests.InvokeDecisionHandlersTx(ctx, q, dp.reqMsg, dp.dec, msg)
 					if herr != nil {
 						return herr
 					}
@@ -841,7 +1020,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	for _, m := range createdMsgs {
 		a.publish("message.created", map[string]any{"roomId": room.ID, "message": m})
 	}
-	a.publishRequestMessageUpdates(ctx, requestDecisionIDs(decisionPlans)...)
+	a.requests.publishMessageUpdates(ctx, requestDecisionIDs(decisionPlans)...)
 	a.publishDecisionEvents(decisionEvents)
 	// Site changes first (their backlog includes these new messages); fanout
 	// then queues for members already sited here (dispatcher dedupes message ids).
@@ -928,7 +1107,7 @@ func toolNoReply(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	var args struct {
 		Reason string `json:"reason"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	if _, err := loadAgent(ctx, a, agentID); err != nil {
@@ -949,7 +1128,7 @@ func toolNoticeList(ctx context.Context, a *App, agentID string, raw json.RawMes
 		Status string `json:"status"`
 		Limit  int    `json:"limit"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	if _, err := loadAgent(ctx, a, agentID); err != nil {

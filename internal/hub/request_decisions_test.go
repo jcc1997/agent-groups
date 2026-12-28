@@ -17,7 +17,8 @@ import (
 func TestBossRequestDecisionHTTPContract(t *testing.T) {
 	env := newTestEnv(t)
 	// This contract test exercises the HTTP decision mechanism, not the
-	// final_rollup work callback; keep the approved request targetless.
+	// final_rollup work callback; register a no-op handler and give the
+	// request a valid owned issue target so room_say accepts it.
 	env.app.RegisterRequestDecisionHandler(shared.RequestKindFinalRollup, func(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
 		return shared.RequestResult{}, nil
 	})
@@ -26,13 +27,28 @@ func TestBossRequestDecisionHTTPContract(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("POST /cos = %d %v", status, body)
 	}
+	projData, errPayload := env.createProjectAsBoss(map[string]any{"name": "HTTP Request Decisions"})
+	if errPayload != nil {
+		t.Fatalf("create project: %v", errPayload)
+	}
+	projectID := projData.(map[string]any)["id"].(string)
+	issueData, errPayload := env.issueCreateLegacy(leaderToken, map[string]any{
+		"projectId": projectID, "title": "request decision issue",
+	})
+	if errPayload != nil {
+		t.Fatalf("issue_create: %v", errPayload)
+	}
+	issueID := issueData.(map[string]any)["id"].(string)
 
 	sendRequest := func(body string) string {
 		t.Helper()
 		data, errPayload := env.toolData(leaderToken, "room_say", map[string]any{
 			"roomId": roomID,
 			"messages": []map[string]any{{"kind": "text", "content": []any{
-				map[string]any{"type": "request", "kind": shared.RequestKindFinalRollup, "body": body, "url": "https://example.com/final"},
+				map[string]any{
+					"type": "request", "kind": shared.RequestKindFinalRollup, "body": body,
+					"url": "https://example.com/final", "issueIds": []string{issueID},
+				},
 			}}},
 		})
 		if errPayload != nil {

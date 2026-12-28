@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, useRoute, useRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { listMessages } from '../../src/api/rooms'
-import BossRoom from '../../src/components/BossRoom.vue'
+import BossConversation from '../../src/components/BossConversation.vue'
 import DesktopLeaderPage from '../../src/components/leader/DesktopLeaderPage.vue'
 import { useBossRoom, useLeaderRoom } from '../../src/composables/useLeaderRoom'
 import { useChatScroll } from '../../src/composables/useChatScroll'
@@ -426,7 +426,8 @@ function leaderPageFetch(all: HubRow[], options: { unreadFromSeq?: number } = {}
     if (path === '/api/v1/rooms/room-1/messages') return messagePage(all, url.searchParams, options.unreadFromSeq)
     if (path === '/api/v1/rooms/room-1') {
       return ok({
-        room: { id: 'room-1', kind: 'leader', status: 'open', latestSeq: all.at(-1)?.seq ?? 0, agentId: 'leader-1' },
+        // Team room: ?thread= wins over #msg- there (Leader rooms ignore thread).
+        room: { id: 'room-1', kind: 'office', status: 'open', latestSeq: all.at(-1)?.seq ?? 0, agentId: 'leader-1' },
         latestSeq: all.at(-1)?.seq ?? 0,
         members: ['boss', 'cos', 'leader-1'],
       })
@@ -436,7 +437,7 @@ function leaderPageFetch(all: HubRow[], options: { unreadFromSeq?: number } = {}
         rooms: [
           {
             id: 'room-1',
-            kind: 'leader',
+            kind: 'office',
             agentId: 'leader-1',
             status: 'open',
             latestSeq: all.at(-1)?.seq ?? 0,
@@ -664,6 +665,48 @@ describe('message hash deep links (#msg-{id})', () => {
     }
   })
 
+  it('loads an off-window thread deep link around its root and focuses the linked reply', async () => {
+    const all = rows(1, 100)
+    all.push(row(101, { id: 'reply-old', threadRootId: 'msg-40', content: ['旧回复'] }))
+    all.push(row(102, { id: 'reply-new', threadRootId: 'msg-40', content: ['新回复'] }))
+    const fetchMock = leaderPageFetch(all)
+    vi.stubGlobal('fetch', fetchMock)
+    const original = Element.prototype.scrollIntoView
+    const scrollSpy = vi.fn()
+    Element.prototype.scrollIntoView = scrollSpy
+    const wrapper = mount(DesktopLeaderPage, {
+      attachTo: document.body,
+      props: { route: leaderRouteWithHash(undefined, 'reply-old'), onNavigate: vi.fn() },
+    })
+    try {
+      await waitFor(() => wrapper.find('[data-testid="thread-panel"]').exists(), 2000)
+      expect(wrapper.find('[data-testid="thread-missing"]').exists()).toBe(false)
+      expect(
+        wrapper.get('[data-testid="thread-panel"] [data-testid="thread-root-text"]').text(),
+      ).toContain('message 40')
+      await waitFor(
+        () =>
+          wrapper
+            .find('[data-testid="thread-reply"][data-reply-id="reply-old"]')
+            .classes()
+            .includes('is-thread-target'),
+        2000,
+      )
+      expect(wrapper.find('[data-testid="thread-reply"][data-reply-id="reply-new"]').exists()).toBe(true)
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })
+      const urls = messageUrls(fetchMock)
+      expect(urls.some((url) => url.searchParams.get('threadRootId') === 'reply-old')).toBe(true)
+      expect(urls.some((url) => url.searchParams.get('aroundMessageId') === 'msg-40')).toBe(true)
+      // The reply sits after the newest room page and the root far before it:
+      // the window is re-centred on the root instead of showing a missing hint.
+      expect(wrapper.find('[data-message-id="msg-40"]').exists()).toBe(true)
+      expect(wrapper.find('[data-message-id="msg-100"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      Element.prototype.scrollIntoView = original
+    }
+  })
+
   it('shows a non-blocking hint for a missing target and returns to the newest window', async () => {
     const all = rows(1, 100)
     const fetchMock = leaderPageFetch(all)
@@ -720,9 +763,9 @@ describe('Leader page reconnect catch-up', () => {
   })
 })
 
-describe('BossRoom (CoS Chat) unread divider', () => {
+describe('Boss conversation (CoS Chat) unread divider', () => {
   function setupBoss(extra: Record<string, unknown> = {}, count = 20) {
-    return mount(BossRoom, {
+    return mount(BossConversation, {
       props: { cos, messages: messages(count), onSend: vi.fn(), ...extra },
       attachTo: document.body,
     })

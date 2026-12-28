@@ -1,8 +1,19 @@
 import type { BoardBadLine, BoardNode, BoardReadResult } from '../api/types'
+import { knowledgeFileName } from './projectView'
 
 /** Document-page pure helpers: path kinds, board entry merge, TOC, copy. */
 
 export type ProjectDocKind = 'board' | 'markdown' | 'other'
+
+/** Display name for a document: boards drop the `.board.jsonl` suffix (e.g. `prd`), other files keep their name. */
+export function projectDocDisplayName(path: string): string {
+  const base = knowledgeFileName(path) || path || ''
+  if (/\.board\.jsonl$/i.test((path ?? '').trim())) {
+    const stripped = base.replace(/\.board\.jsonl$/i, '')
+    return stripped || base
+  }
+  return base
+}
 
 export function isBoardDocPath(path: string): boolean {
   return /\.board\.jsonl$/i.test((path ?? '').trim())
@@ -117,46 +128,36 @@ export function markdownHeadings(text: string): Array<{ label: string; level: nu
   return out
 }
 
-function imageSummary(url: string): string {
-  if (/^data:image\//i.test(url.trim())) return '图片'
-  const clean = url.split(/[?#]/)[0] ?? url
-  const name = clean.split('/').filter(Boolean).pop() || url
-  return `图片：${name}`
+function singleLineHeading(text: string): { label: string; level: number } | null {
+  const value = (text ?? '').trim()
+  if (!value || /[\r\n]/.test(value)) return null
+  const match = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(value)
+  if (!match) return null
+  const label = match[2]!.replace(/[*_`~]/g, '').trim()
+  if (!label) return null
+  return { label, level: match[1]!.length }
 }
 
-/** Auto TOC: markdown headings first, readable summaries otherwise. */
+/**
+ * Auto TOC (feedback 179/183): one board line is one block, so only
+ * single-line markdown heading nodes (`# `..`###### `) belong in the outline.
+ * Multi-line legacy nodes, paragraphs, list items, mermaid, images and links
+ * are deliberately excluded.
+ */
 export function boardTocItems(board: Pick<BoardReadResult, 'nodes' | 'badLines'> | null | undefined): BoardTocItem[] {
   const items: BoardTocItem[] = []
   for (const entry of boardEntries(board)) {
     if (entry.kind !== 'node') continue
     const node = entry.node
-    if (node.type === 'markdown') {
-      const headings = markdownHeadings(node.text ?? '')
-      if (headings.length) {
-        headings.forEach((heading, index) => {
-          items.push({
-            key: `${node.id}:h:${index}`,
-            nodeId: node.id,
-            label: heading.label,
-            level: heading.level,
-            kind: 'heading',
-          })
-        })
-        continue
-      }
-    }
-    let label = ''
-    if (node.type === 'markdown') label = boardExcerpt(node.text ?? '') || 'Markdown'
-    else if (node.type === 'mermaid') label = `流程图${boardExcerpt(node.text ?? '', 20) ? `：${boardExcerpt(node.text ?? '', 20)}` : ''}`
-    else if (node.type === 'image') label = imageSummary(node.url ?? '')
-    else if (node.type === 'link') label = (node.url ?? '').trim() || '链接'
-    else label = boardExcerpt(node.text ?? '', 32) || node.url || node.type || node.id
+    if (node.type !== 'markdown') continue
+    const heading = singleLineHeading(node.text ?? '')
+    if (!heading) continue
     items.push({
-      key: `${node.id}:summary`,
+      key: `${node.id}:h`,
       nodeId: node.id,
-      label: label.length > 40 ? `${label.slice(0, 39)}…` : label,
-      level: 1,
-      kind: 'summary',
+      label: heading.label,
+      level: heading.level,
+      kind: 'heading',
     })
   }
   return items

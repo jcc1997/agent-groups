@@ -19,14 +19,19 @@ test('T7 boss creates a project from the projects page', async ({ page }) => {
   await page.getByTestId('project-description-input').fill('boss 手动创建');
   await page.getByTestId('project-create-submit').click();
 
-  // Success navigates to `/projects/:id` and the project is in the rail.
-  await expect(page).toHaveURL(/\/projects\/[^/]+$/, { timeout: 20_000 });
+  // Success navigates to the project page (full width, no middle project rail).
+  await expect(page).toHaveURL(/\/projects\/[^/]+\/issues$/, { timeout: 20_000 });
   await expect(page.getByTestId('project-page')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-testid="project-rail"]')).toHaveCount(0);
+  await expect(page.getByTestId('project-title')).toContainText(projectName);
+  const projectId = new URL(page.url()).pathname.split('/').filter(Boolean)[1];
+
+  // The project list (项目 nav entry) shows the new project row.
+  await page.getByTestId('project-back-to-list').click();
+  await expect(page).toHaveURL(/\/projects$/);
   const row = page.locator('[data-testid="project-row"]').filter({ hasText: projectName });
   await expect(row).toBeVisible({ timeout: 20_000 });
-  const projectId = await row.getAttribute('data-project-id');
-  expect(projectId).toBeTruthy();
-  await expect(page.getByTestId('project-title')).toContainText(projectName);
+  expect(await row.getAttribute('data-project-id')).toBe(projectId);
 
   const detail = await apiFetch(hub, `/api/v1/projects/${projectId}`);
   expect(detail.status).toBe(200);

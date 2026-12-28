@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
-import { createLeaderApi, hubState, mcpTool, uid } from '../helpers.mjs';
+import { createLeaderApi, createProjectApi, hubState, mcpTool, uid } from '../helpers.mjs';
 
 // E6: oversized tool/knowledge results are written by the Node that executes
 // the agent into the owning agent's node-local workspace tmp
@@ -14,7 +14,7 @@ import { createLeaderApi, hubState, mcpTool, uid } from '../helpers.mjs';
 test('E6 oversized tool/knowledge result lands in node-local tmp and is readable from disk', async () => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('E6 大输出') });
-  const project = await mcpTool(hub, leader.token, 'project_create', { name: uid('E6 TMP 项目') });
+  const project = await createProjectApi(hub, uid('E6 TMP 项目'));
 
   const marker = `E2E_TMP_MARKER_${Date.now().toString(36)}`;
   // 82 short lines (>1KB, >1KB serialized JSON) so default reads spill and

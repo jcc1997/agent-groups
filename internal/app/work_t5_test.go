@@ -1010,10 +1010,11 @@ func TestWorkT5DecisionEvents(t *testing.T) {
 		}
 
 		// Missing-target approval fails inside the transaction and emits none.
-		badReq := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
-			"issueIds": []string{"iss_missing_event"},
-		})
-		badID := messageID(t, badReq)
+		// The request is stored directly to simulate a legacy message (sending
+		// it now is rejected at room_say time).
+		badReq := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom,
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{"iss_missing_event"}}))
+		badID := badReq.ID
 		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
 		eventBefore = f.e.app.Bus().LastID()
 		_, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, badID, true, "", "", "t5-event-fr-fail")
@@ -1051,10 +1052,11 @@ func TestWorkT5DecisionEvents(t *testing.T) {
 			}
 		}
 
-		badReq := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, map[string]any{
-			"title": "   ", "background": "背景", "desiredResult": "结果", "projectId": f.p1,
-		})
-		badID := messageID(t, badReq)
+		badReq := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom,
+			workReqPart(shared.RequestKindProposal, map[string]any{
+				"title": "   ", "background": "背景", "desiredResult": "结果", "projectId": f.p1,
+			}))
+		badID := badReq.ID
 		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
 		eventBefore = f.e.app.Bus().LastID()
 		_, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, badID, true, "", "", "t5-event-prop-fail")
@@ -1127,11 +1129,11 @@ func TestWorkT5DecisionEvents(t *testing.T) {
 			t.Fatalf("boss proposal events = %+v", events)
 		}
 
-		// Failing Boss decision emits no events.
-		badReq := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
-			"issueIds": []string{"iss_missing_boss_event"},
-		})
-		badID := messageID(t, badReq)
+		// Failing Boss decision emits no events. The request is stored directly
+		// to simulate a legacy message (sending it now is rejected at send time).
+		badReq := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom,
+			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{"iss_missing_boss_event"}}))
+		badID := badReq.ID
 		eventBefore = f.e.app.Bus().LastID()
 		if _, err := f.e.app.BossSendMessage(f.ctx, f.leaderRoom, shared.BossMessageInput{
 			Kind:    shared.MessageText,
@@ -1180,19 +1182,38 @@ func TestWorkT5InvalidFinalRollupTargetsNotProjected(t *testing.T) {
 		issueIDs []string
 	}
 	var invalidReqs []invalidReq
-	sendInvalid := func(name string, issueIDs []string) {
-		req := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
-			"body": "invalid " + name, "issueIds": issueIDs,
+	sendInvalid := func(name, wantCode string, issueIDs []string) {
+		fields := map[string]any{"body": "invalid " + name, "issueIds": issueIDs}
+		part := workReqPart(shared.RequestKindFinalRollup, fields)
+		beforeSeq := t5Latest(t, f.e, f.leaderRoom)
+		beforeEvents := f.e.app.Bus().LastID()
+		_, terr := workCallToolFull(t, f.e, f.leader, "room_say", map[string]any{
+			"roomId":   f.leaderRoom,
+			"messages": []map[string]any{{"kind": "text", "content": []any{part}}},
 		})
-		invalidReqs = append(invalidReqs, invalidReq{name: name, msgID: messageID(t, req), issueIDs: issueIDs})
+		if terr == nil || terr.Code != wantCode || strings.TrimSpace(terr.Hint) == "" {
+			t.Fatalf("send invalid final_rollup %s error = %v, want %s with non-empty hint", name, terr, wantCode)
+		}
+		if got := t5Latest(t, f.e, f.leaderRoom); got != beforeSeq {
+			t.Fatalf("rejected final_rollup %s changed latestSeq %d -> %d", name, beforeSeq, got)
+		}
+		if evs := f.e.eventsSince(beforeEvents); len(evs) != 0 {
+			t.Fatalf("rejected final_rollup %s published events: %+v", name, evs)
+		}
+		// Store the same invalid card directly to verify legacy stored
+		// requests still never project onto issues or await the CoS.
+		legacy := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom, part)
+		invalidReqs = append(invalidReqs, invalidReq{name: name, msgID: legacy.ID, issueIDs: issueIDs})
 	}
-	sendInvalid("cross-leader", []string{issueB.ID})
-	sendInvalid("cross-project", []string{issueA1.ID, issueOtherProject.ID})
-	sendInvalid("missing", []string{issueA1.ID, "iss_missing_review"})
-	sendInvalid("accepted", []string{issueDone.ID})
-	sendInvalid("closed", []string{issueClosed.ID})
-	sendInvalid("cancelled", []string{issueCancelled.ID})
-	sendInvalid("archived", []string{issueArchived.ID})
+	sendInvalid("missing-issueIds", shared.CodeBadArg, nil)
+	sendInvalid("empty-issueIds", shared.CodeBadArg, []string{"", "  "})
+	sendInvalid("cross-leader", shared.CodeBadArg, []string{issueB.ID})
+	sendInvalid("cross-project", shared.CodeBadArg, []string{issueA1.ID, issueOtherProject.ID})
+	sendInvalid("missing", shared.CodeNotFound, []string{issueA1.ID, "iss_missing_review"})
+	sendInvalid("accepted", shared.CodeConflict, []string{issueDone.ID})
+	sendInvalid("closed", shared.CodeConflict, []string{issueClosed.ID})
+	sendInvalid("cancelled", shared.CodeConflict, []string{issueCancelled.ID})
+	sendInvalid("archived", shared.CodeConflict, []string{issueArchived.ID})
 
 	// No invalid request may project onto any issue or await the CoS.
 	for _, tc := range []struct{ issueID string }{
@@ -1219,6 +1240,9 @@ func TestWorkT5InvalidFinalRollupTargetsNotProjected(t *testing.T) {
 		}
 	}
 	for _, inv := range invalidReqs {
+		if len(inv.issueIDs) == 0 || strings.TrimSpace(inv.issueIDs[0]) == "" {
+			continue
+		}
 		read, rerr := f.e.app.ReadIssue(f.ctx, inv.issueIDs[0])
 		if rerr != nil {
 			t.Fatalf("ReadIssue %s: %v", inv.issueIDs[0], rerr)
@@ -1489,24 +1513,35 @@ func TestWorkT5ProposalValidationProjection(t *testing.T) {
 	t.Run("invalid proposals stay out of awaitingCoS", func(t *testing.T) {
 		f := newWorkDecisionEnv(t)
 		cases := []struct {
-			name   string
-			fields map[string]any
+			name     string
+			fields   map[string]any
+			wantCode string
 		}{
-			{"missing title", map[string]any{"projectId": f.p1, "background": "b", "desiredResult": "d"}},
-			{"missing background", map[string]any{"projectId": f.p1, "title": "t", "desiredResult": "d"}},
-			{"missing desiredResult", map[string]any{"projectId": f.p1, "title": "t", "background": "b"}},
-			{"blank title", map[string]any{"projectId": f.p1, "title": "  ", "background": "b", "desiredResult": "d"}},
-			{"blank background", map[string]any{"projectId": f.p1, "title": "t", "background": " \n", "desiredResult": "d"}},
-			{"blank desiredResult", map[string]any{"projectId": f.p1, "title": "t", "background": "b", "desiredResult": "\t"}},
-			{"title too long", map[string]any{"projectId": f.p1, "title": strings.Repeat("t", work.TitleMaxLen+1), "background": "b", "desiredResult": "d"}},
-			{"merged text too long", map[string]any{"projectId": f.p1, "title": "t", "background": strings.Repeat("b", work.DescriptionMaxLen), "desiredResult": "d"}},
-			{"project not found", map[string]any{"projectId": "prj_missing_proposal", "title": "t", "background": "b", "desiredResult": "d"}},
-			{"no project and no owned issue to infer", map[string]any{"title": "t", "background": "b", "desiredResult": "d"}},
+			{"missing title", map[string]any{"projectId": f.p1, "background": "b", "desiredResult": "d"}, shared.CodeBadArg},
+			{"missing background", map[string]any{"projectId": f.p1, "title": "t", "desiredResult": "d"}, shared.CodeBadArg},
+			{"missing desiredResult", map[string]any{"projectId": f.p1, "title": "t", "background": "b"}, shared.CodeBadArg},
+			{"blank title", map[string]any{"projectId": f.p1, "title": "  ", "background": "b", "desiredResult": "d"}, shared.CodeBadArg},
+			{"blank background", map[string]any{"projectId": f.p1, "title": "t", "background": " \n", "desiredResult": "d"}, shared.CodeBadArg},
+			{"blank desiredResult", map[string]any{"projectId": f.p1, "title": "t", "background": "b", "desiredResult": "\t"}, shared.CodeBadArg},
+			{"title too long", map[string]any{"projectId": f.p1, "title": strings.Repeat("t", work.TitleMaxLen+1), "background": "b", "desiredResult": "d"}, shared.CodeBadArg},
+			{"merged text too long", map[string]any{"projectId": f.p1, "title": "t", "background": strings.Repeat("b", work.DescriptionMaxLen), "desiredResult": "d"}, shared.CodeBadArg},
+			{"project not found", map[string]any{"projectId": "prj_missing_proposal", "title": "t", "background": "b", "desiredResult": "d"}, shared.CodeNotFound},
+			{"no project and no owned issue to infer", map[string]any{"title": "t", "background": "b", "desiredResult": "d"}, shared.CodeBadArg},
 		}
 		ids := make([]string, 0, len(cases))
 		for _, tc := range cases {
-			req := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, tc.fields)
-			ids = append(ids, messageID(t, req))
+			part := workReqPart(shared.RequestKindProposal, tc.fields)
+			_, terr := workCallToolFull(t, f.e, f.leader, "room_say", map[string]any{
+				"roomId":   f.leaderRoom,
+				"messages": []map[string]any{{"kind": "text", "content": []any{part}}},
+			})
+			if terr == nil || terr.Code != tc.wantCode || strings.TrimSpace(terr.Hint) == "" {
+				t.Fatalf("send invalid proposal %q error = %v, want %s with non-empty hint", tc.name, terr, tc.wantCode)
+			}
+			// Store the invalid card directly to verify projection hardening on
+			// legacy stored requests.
+			legacy := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom, part)
+			ids = append(ids, legacy.ID)
 		}
 		ov, err := f.e.app.WorkOverview(f.ctx)
 		if err != nil {
@@ -1715,11 +1750,19 @@ func TestWorkT5ProjectionHardening(t *testing.T) {
 	t.Run("mixed request parts are all-or-nothing", func(t *testing.T) {
 		f := newWorkDecisionEnv(t)
 		issueA := f.seedIssue(f.p1, f.leader, "mixed target", nil)
-		mixed := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+		mixedParts := []map[string]any{
 			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issueA.ID}}),
 			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{"iss_missing_mixed"}}),
-		})
-		mixedID := messageID(t, mixed)
+		}
+		if _, terr := workCallToolFull(t, f.e, f.leader, "room_say", map[string]any{
+			"roomId":   f.leaderRoom,
+			"messages": []map[string]any{{"kind": "text", "content": []any{mixedParts[0], mixedParts[1]}}},
+		}); terr == nil || terr.Code != shared.CodeNotFound || strings.TrimSpace(terr.Hint) == "" {
+			t.Fatalf("send mixed invalid final_rollup error = %v, want NOT_FOUND with hint", terr)
+		}
+		// Legacy stored mixed message is still never projected.
+		mixed := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom, mixedParts...)
+		mixedID := mixed.ID
 		readA, err := f.e.app.ReadIssue(f.ctx, issueA.ID)
 		if err != nil {
 			t.Fatalf("ReadIssue mixed target: %v", err)
@@ -1736,12 +1779,20 @@ func TestWorkT5ProjectionHardening(t *testing.T) {
 		}
 
 		// Duplicate final_rollup targets in one message would fail approval on
-		// the second part, so they are not projected either.
-		dup := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+		// the second part; they are rejected at send time and a legacy stored
+		// message is not projected either.
+		dupParts := []map[string]any{
 			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issueA.ID}}),
 			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issueA.ID}}),
-		})
-		dupID := messageID(t, dup)
+		}
+		if _, terr := workCallToolFull(t, f.e, f.leader, "room_say", map[string]any{
+			"roomId":   f.leaderRoom,
+			"messages": []map[string]any{{"kind": "text", "content": []any{dupParts[0], dupParts[1]}}},
+		}); terr == nil || terr.Code != shared.CodeBadArg || strings.TrimSpace(terr.Hint) == "" {
+			t.Fatalf("send overlapping final_rollup error = %v, want BAD_ARG with hint", terr)
+		}
+		dup := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom, dupParts...)
+		dupID := dup.ID
 		readA, err = f.e.app.ReadIssue(f.ctx, issueA.ID)
 		if err != nil {
 			t.Fatalf("ReadIssue duplicate target: %v", err)
@@ -1897,11 +1948,19 @@ func TestWorkT5RejectEventConsistency(t *testing.T) {
 	t.Run("mixed valid and invalid final parts emit no reject events", func(t *testing.T) {
 		f := newWorkDecisionEnv(t)
 		issue := f.seedIssue(f.p1, f.leader, "mixed reject target", nil)
-		msg := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+		parts := []map[string]any{
 			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issue.ID}}),
 			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{"iss_missing_reject_mixed"}}),
-		})
-		msgID := messageID(t, msg)
+		}
+		if _, terr := workCallToolFull(t, f.e, f.leader, "room_say", map[string]any{
+			"roomId":   f.leaderRoom,
+			"messages": []map[string]any{{"kind": "text", "content": []any{parts[0], parts[1]}}},
+		}); terr == nil || terr.Code != shared.CodeNotFound {
+			t.Fatalf("send mixed invalid final_rollup error = %v, want NOT_FOUND", terr)
+		}
+		// Legacy stored message: rejecting it must still emit no events.
+		msg := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom, parts...)
+		msgID := msg.ID
 		events, terr := rejectEvents(t, f, msgID, "t5-reject-mixed")
 		if terr != nil {
 			t.Fatalf("reject mixed message: %v", terr)
@@ -1918,11 +1977,18 @@ func TestWorkT5RejectEventConsistency(t *testing.T) {
 	t.Run("valid final plus invalid proposal emits no reject events", func(t *testing.T) {
 		f := newWorkDecisionEnv(t)
 		issue := f.seedIssue(f.p1, f.leader, "mixed proposal reject target", nil)
-		msg := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+		parts := []map[string]any{
 			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issue.ID}}),
 			workReqPart(shared.RequestKindProposal, map[string]any{"background": "b", "desiredResult": "d", "projectId": f.p1}),
-		})
-		msgID := messageID(t, msg)
+		}
+		if _, terr := workCallToolFull(t, f.e, f.leader, "room_say", map[string]any{
+			"roomId":   f.leaderRoom,
+			"messages": []map[string]any{{"kind": "text", "content": []any{parts[0], parts[1]}}},
+		}); terr == nil || terr.Code != shared.CodeBadArg {
+			t.Fatalf("send mixed invalid proposal error = %v, want BAD_ARG", terr)
+		}
+		msg := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom, parts...)
+		msgID := msg.ID
 		events, terr := rejectEvents(t, f, msgID, "t5-reject-mixed-proposal")
 		if terr != nil {
 			t.Fatalf("reject mixed proposal message: %v", terr)
@@ -1935,11 +2001,18 @@ func TestWorkT5RejectEventConsistency(t *testing.T) {
 	t.Run("overlapping final parts emit no reject events", func(t *testing.T) {
 		f := newWorkDecisionEnv(t)
 		issue := f.seedIssue(f.p1, f.leader, "overlap reject target", nil)
-		msg := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+		parts := []map[string]any{
 			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issue.ID}}),
 			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issue.ID}}),
-		})
-		msgID := messageID(t, msg)
+		}
+		if _, terr := workCallToolFull(t, f.e, f.leader, "room_say", map[string]any{
+			"roomId":   f.leaderRoom,
+			"messages": []map[string]any{{"kind": "text", "content": []any{parts[0], parts[1]}}},
+		}); terr == nil || terr.Code != shared.CodeBadArg {
+			t.Fatalf("send overlapping final_rollup error = %v, want BAD_ARG", terr)
+		}
+		msg := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom, parts...)
+		msgID := msg.ID
 		events, terr := rejectEvents(t, f, msgID, "t5-reject-overlap")
 		if terr != nil {
 			t.Fatalf("reject overlapping message: %v", terr)

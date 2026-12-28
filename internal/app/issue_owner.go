@@ -33,7 +33,7 @@ func (a *App) describeIssueOwner(ctx context.Context, q ports.Queries, req share
 // decorateIssue fills the read projection for one issue whose
 // tasks are already loaded.
 func (a *App) decorateIssue(ctx context.Context, q ports.Queries, req shared.Issue, tasks []shared.Task) (shared.Issue, error) {
-	pending, err := a.pendingRequestSnapshot(ctx, q)
+	pending, err := a.requests.PendingSnapshot(ctx, q)
 	if err != nil {
 		return shared.Issue{}, err
 	}
@@ -72,7 +72,7 @@ func (a *App) decorateIssues(ctx context.Context, q ports.Queries, reqs []shared
 	if len(reqs) == 0 {
 		return reqs, nil
 	}
-	pending, err := a.pendingRequestSnapshot(ctx, q)
+	pending, err := a.requests.PendingSnapshot(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +396,7 @@ func (a *App) applyIssueOwnerChange(ctx context.Context, issueID string, opt own
 	}
 	if opt.override && result.Changed {
 		projectName := ""
-		if p, _, perr := issueProjectAndPlaybook(ctx, a, result.Issue.ProjectID); perr == nil {
+		if p, _, perr := issueProjectAndPlaybook(ctx, a.store, result.Issue.ProjectID); perr == nil {
 			projectName = p.Name
 		}
 		a.publish("issue.updated", map[string]any{

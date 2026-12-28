@@ -1,7 +1,7 @@
 # 每个 task 的规则
 
 - 只在自己的 worktree 里干活，不碰别的 worktree 和主目录。
-- 每个 shell 先 `. .dev/env.sh`（Node 24、pnpm 10）。`.dev/` 是 git 忽略的，`.dev/brief.md` 就是你的 Brief。
+- 每个 shell 先 `. .dev/env.sh`（按 `.nvmrc` / `packageManager` 选 Node 24、pnpm 10，版本不符会报错）。`.dev/` 是 git 忽略的，`.dev/brief.md` 就是你的 Brief。
 - 绝不读、启动或改动 `~/.agent-groups`、`~/.agent-groups-node` 或正式 Hub；需要数据目录时用新建的 `mktemp -d`，并传 `--data-dir`。
 - 不用 `git stash`。
 - 只跑 Brief 写明的本 task 测试；Brief 没要求就不跑整套 E2E 或 `make check`。

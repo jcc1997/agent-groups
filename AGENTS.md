@@ -25,6 +25,7 @@
 | 第一次接手这个项目的工作 | `bootstrap` |
 | 改代码或文档，直到合并 | `ship-change` |
 | 完整的结果交给 Boss 验收 | `feature-acceptance` |
+| 改 UI / 写页面 | `ui` |
 
 当前计划见 [PRD](docs/project/prd.md) 第 9 部分，当前目标见 [strategy.md](docs/project/strategy.md)，术语见 [glossary.md](docs/glossary.md)，其他文档见 [docs/README.md](docs/README.md)。
 
@@ -42,7 +43,14 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 - 领域层不直接依赖 SQLite、HTTP 或 Runtime 实现。
 - 数据库 schema 在重启发布前可以直接改 `internal/infra/sqlite/schema.sql`（当前 `user_version = 100`）；发布之后只追加 `db.go` 里的迁移，不再改已发布的文件。旧格式（v1–99）数据目录启动时直接拒绝，不改动任何文件。
 - 改动权限或知识目录时，同时更新 `docs/architecture.md` 和 `docs/collaboration.md`。
-- **Hub 提供给团队的内容不能出现 CoS**：提示词、内置 skill、成员列表、消息作者、工具返回和错误提示都只有 Boss。见 `docs/glossary.md`。
+- **Hub 提供给团队的内容不能出现 Boss**：Leader/Niuma 的提示词、skill、成员列表、消息作者、工具返回和错误提示只出现 CoS；Boss 层语义只出现在 CoS 提示词与 Boss 侧界面/接口。见 `docs/glossary.md`。
+
+## 产品共识：Agent 也是平台的用户（2026-12-27，Boss 确认）
+
+- 平台本身跟寻常软件无异；平台的用户不只是 Boss，**Agent 本身也是平台的用户**，二者同一层级、同等重要，不是「Agent 是平台的一部分」。
+- 两条验证路径都要做：① 程序化保证普通软件质量（`make check` / `test-contract` / `test-race` / `test-distributed` / `make e2e` / `make verify`）；② 静态分析 + 真实 Agent 试跑观察「平台功能合理性」（把 Agent 当用户：工具说明/schema/返回/错误 hint/默认值/skill/通知与流程是否清楚、可发现、可行动）。
+- 真实试跑 T1–T5 是首批用户测试：除通过标准外，同时记录 Agent 遇到的摩擦点（误解、报错、重试、绕路、空转、只能靠 Boss 介入等），工具报错率/重试/token/耗时也是体验指标；试跑脚本不悄悄绕过平台缺陷，试跑期间不改版本。
+- 详见 [docs/project/agent-as-user.md](docs/project/agent-as-user.md)。
 
 ## Runtime 接入标准（2026-12-17，boss 确认）
 
@@ -70,12 +78,12 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 
 - `make dev`：启动 Vite + hub，固定使用 `.dev/data`（test only）。
 - `make e2e`：构建后用一次性临时数据目录跑 Playwright（默认 4 个并行 shard）。
-- `make check`：gofmt / vet / Go 单元测试 / 前端 typecheck / Web 单测（`cd web && pnpm test:unit`）/ preview 脚本回归。
+- `make check`：全仓 gofmt / vet / Go 单元测试 / 架构契约 / helper 自测 / 前端 typecheck / Web 单测（`cd web && pnpm test:unit`）/ preview 脚本回归。
 - 正式使用：构建出的 binary 默认读 `~/.agent-groups`；不要用 `make dev` 对着正式目录跑。
 
 ## 仓库工作习惯
 
-- 每个 task 用 `scripts/dev/task-new.sh <branch> [base]` 开独立 worktree，合并后 `scripts/dev/task-done.sh <branch>` 清理；怎么派活和复核见 [ship-change](.agents/skills/ship-change/SKILL.md) 与 [Playbook](docs/project/playbook.md)。
+- 每个 task 用 `scripts/dev/task-new.sh <branch> [base]` 开独立 worktree（base 默认 `origin/restart`，可用 `AG_TASK_BASE` 覆盖），合并后 `scripts/dev/task-done.sh <branch> [integration]` 清理（默认按 `origin/restart` 判断 merged，可用 `AG_INTEGRATION_BRANCH` 覆盖）；怎么派活和复核见 [ship-change](.agents/skills/ship-change/SKILL.md) 与 [Playbook](docs/project/playbook.md)。
 - 不提交构建产物、测试结果、`.dev/` 数据和密钥。
 - 每个 task 跑自己改动的测试；代码有改动的 issue 合并时跑 `make check`；完整 `make e2e` 在集成测试跑；`make verify` 只在发布候选或整体验收前跑（见 [docs/engineering/ci.md](docs/engineering/ci.md)）。
 - 文档（需求 / review / 使用指南）与代码行为同步更新，没做完的功能不写成已完成。

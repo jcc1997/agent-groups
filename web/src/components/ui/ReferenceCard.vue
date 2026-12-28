@@ -16,7 +16,7 @@ import {
 } from '../../lib/referenceCards'
 import { useProjectsStore } from '../../stores/projects'
 import { useUiStore } from '../../stores/ui'
-import Icon from '../Icon.vue'
+import Icon from './Icon.vue'
 import MessageImages from './MessageImages.vue'
 
 /**

@@ -9,6 +9,8 @@ description: Hand a complete result to Boss for acceptance, and report progress.
 
 **Boss 只验收完整的结果。** 基础模块（地基、页面框架、沟通、Runtime、项目管理等单个模块）不送 Boss 验收，合并后在进度里报一声。fake runtime 是我们自己跑自动用例和演示用的工具，不是给 Boss 验收的东西。
 
+按 [Agent 也是用户](../../../docs/project/agent-as-user.md) 的共识，验收和报进度同时看两条：平台作为普通软件的质量（自动检查的真实结果）+ Agent 作为用户的合理性（静态检查与真实试跑观察到的摩擦点：误解、报错、重试、绕路、空转、token/耗时等）；真实试跑是首批用户测试，不把平台缺陷算成模型问题，也不写没验证过的结论。
+
 两轮验收（[PRD](../../../docs/project/prd.md) 7.6）：
 
 - **第一轮**：集成测试跑通 P0（F1–F4）之后。
@@ -17,7 +19,7 @@ description: Hand a complete result to Boss for acceptance, and report progress.
 ## 当前请求/裁决流程
 
 - 单个 task 由 Niuma 在团队房间用 `room_say` 的 `request` part（`kind: "handback"`）交给 Leader 审核；Leader 完成后在 Leader 房间发 `kind: "final_rollup"` 请求（`issueIds` 列出要验收关闭的 issue，`body` 写结果与证据，可选 `url`），请 CoS/Boss 验收。值得新增的 issue 发 `kind: "proposal"` 请求。
-- 裁决由请求接收方或 Boss 做出：批准或拒绝；拒绝须在同批消息带文字理由。同一请求只接受第一次裁决（重复返回 `CONFLICT` 并带 `details.actual`），请求可撤回。批准 `final_rollup` 后对应 issue 置 `accepted` 并关闭。
+- 裁决由请求接收方或 Boss 做出：批准或拒绝；拒绝须在同一条消息带文字理由。同一请求只接受第一次裁决（重复返回 `CONFLICT` 并带 `details.actual`），请求可撤回。批准 `final_rollup` 后对应 issue 置 `accepted` 并关闭。
 - CoS 用 `work_overview` 查看所有等待裁决的 `final_rollup`/`proposal`；请求状态变化通过消息投影和通知到达，Boss 在页面的 Request/Decision 卡上裁决（同一 HTTP 消息入口写 `decision` content part）。旧的验收卡、独立验收页面和旧验收工具已移除；证据来自当前 request/decision、通知与 `work_overview` 用例。
 
 写法见 [references/submit.md](references/submit.md)：说清**在验收环境你会看到什么**、**这次请你验收什么**，对照 Frame 的「怎样算完成」逐条。不贴原始日志和完整 diff。

@@ -191,11 +191,12 @@ func TestBoundaryFixtures(t *testing.T) {
 			name: "bad-f10-boundary",
 			want: []wantViolation{
 				{RuleF10HubOnlyProtocol, "internal/nodewire/nodewire.go", ""},
+				{RuleF10HubOnlyProtocol, "internal/protocol/protocol.go", ""},
 				{RuleF10HubOnlyProtocol, "internal/node/extra.go", ""},
 				{RuleF10HubOnlyProtocol, "internal/node/ws.go", ""},
 				{RuleExecutionPlaneIsolation, "internal/node/ws.go", "internal/hub"},
 			},
-			exactViolations: 5,
+			exactViolations: 6,
 		},
 		{
 			name: "bad-f11-execution-plane",

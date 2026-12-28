@@ -23,7 +23,10 @@ const (
 
 // IssueNodeJoinToken creates a one-time short-lived token for a new node.
 func (a *App) IssueNodeJoinToken(ctx context.Context) (string, string, error) {
-	raw, hash := token.Generate(token.KindNode)
+	raw, hash, gerr := token.Generate(token.KindNode)
+	if gerr != nil {
+		return "", "", internal(gerr)
+	}
 	now := time.Now().UTC()
 	expires := now.Add(nodeJoinTokenTTL).Format(time.RFC3339)
 	if err := a.store.CreateNodeJoinToken(ctx, hash, expires, now.Format(time.RFC3339)); err != nil {
@@ -61,7 +64,10 @@ func (a *App) JoinNode(ctx context.Context, in shared.NodeJoinInput) (shared.Nod
 		return shared.NodeJoinResult{}, shared.NewError(shared.CodeUnauthorized, "join token is invalid, expired, or already used")
 	}
 	nodeID := id.New("node")
-	rawToken, hash := token.Generate(token.KindNode)
+	rawToken, hash, gerr := token.Generate(token.KindNode)
+	if gerr != nil {
+		return shared.NodeJoinResult{}, internal(gerr)
+	}
 	node := shared.Node{
 		ID: nodeID, Name: name, TokenHash: hash,
 		Version: in.Version, Platform: in.Platform, Arch: in.Arch,
@@ -188,6 +194,9 @@ func (a *App) reconcileRevokedNode(ctx context.Context, nodeID string) {
 			if !updated {
 				continue // a concurrent user stop/archive already won
 			}
+			// A node revoke stops the agent; a queued when-idle restart must
+			// not revive it on a revoked node.
+			a.clearPendingRestart(ctx, ag.ID)
 			_ = a.store.InsertAudit(ctx, shared.BossMemberID, "agent.stop", ag.ID,
 				jsonString(map[string]any{"reason": "node revoked", "nodeId": nodeID}), now)
 			a.log.Info("revoke reconcile: agent stopped", "nodeId", nodeID, "agentId", ag.ID,
@@ -197,17 +206,28 @@ func (a *App) reconcileRevokedNode(ctx context.Context, nodeID string) {
 	}
 
 	// Fail pending/dispatched deliveries for every agent of the revoked node.
+	// Serialize with replay/send preparation when the per-agent lock is free
+	// (a send in flight holds it across wire I/O); the cancel marker and
+	// conditional terminal write fence any late ack without blocking revoke.
+	const revokeReason = "node revoked: delivery cancelled"
 	for _, ag := range nodeAgents {
+		unlock, locked := a.tryLockAgentDelivery(ag.ID)
 		rows, rerr := a.store.ListDeliveriesForReplay(ctx, ag.ID, nil)
 		if rerr != nil {
+			if locked {
+				unlock()
+			}
 			a.log.Warn("revoke reconcile: list deliveries failed", "nodeId", nodeID, "agentId", ag.ID, "error", rerr)
 			continue
 		}
 		for _, row := range rows {
-			a.markDeliveryCancelled(row.ID)
-			_ = a.store.FinalizeDeliveryFailure(ctx, row.ID, deliveryFailureDeferred.String(), "node revoked: delivery cancelled")
-			a.log.Info("revoke reconcile: pending delivery failed", "nodeId", nodeID, "agentId", ag.ID,
-				"deliveryId", row.ID, "seq", row.Seq, "was", row.Status)
+			if a.cancelDeliveryRow(ctx, row, revokeReason) {
+				a.log.Info("revoke reconcile: pending delivery failed", "nodeId", nodeID, "agentId", ag.ID,
+					"deliveryId", row.ID, "seq", row.Seq, "was", row.Status)
+			}
+		}
+		if locked {
+			unlock()
 		}
 	}
 
@@ -278,12 +298,12 @@ func (a *App) defaultNodeID(ctx context.Context) (string, error) {
 	switch len(online) {
 	case 0:
 		return "", shared.NewError(shared.CodeNodeOffline, "no online execution node is available").
-			WithHint("start or join an ag-node first (Setup step 05 / Settings → 执行节点), or pass nodeId explicitly")
+			WithHint("call node_list to check execution nodes and their runtimes; if none is online, ask the CoS to arrange starting or joining an ag-node (Setup step 05 / Settings → 执行节点), then retry with that nodeId")
 	case 1:
 		return online[0].ID, nil
 	default:
 		return "", shared.BadArg("nodeId is required when multiple execution nodes are online").
-			WithHint("pick an online node in the create form or pass nodeId")
+			WithHint("call node_list and pass nodeId of one online node that advertises the agent's runtime")
 	}
 }
 
@@ -309,13 +329,13 @@ func (a *App) resolveNodeForCreate(ctx context.Context, nodeID string) (shared.N
 	}
 	if node.RevokedAt != "" {
 		return shared.Node{}, shared.NewError(shared.CodeNodeOffline, "node is revoked: "+node.Name).
-			WithHint("choose another execution node")
+			WithHint("call node_list and pass nodeId of another online compatible node")
 	}
 	node = a.decorateNode(node, time.Now().UTC())
 	if node.Status != shared.NodeOnline {
 		return shared.Node{}, shared.NewError(shared.CodeNodeOffline,
 			fmt.Sprintf("node %q is %s; cannot create agent on it", node.Name, node.Status)).
-			WithHint("wait for the node to reconnect or choose an online node")
+			WithHint("call node_list and pass nodeId of an online node, or ask the CoS to reconnect node " + node.ID)
 	}
 	if !node.Compatible {
 		return shared.Node{}, nodeIncompatibleError(node)
@@ -341,11 +361,11 @@ func (a *App) resolveNodeForAgent(ctx context.Context, agent shared.Agent) (shar
 	}
 	if !found {
 		return shared.Node{}, shared.NewError(shared.CodeNodeOffline, "node not found: "+nodeID).
-			WithHint("the agent's execution node is missing; recreate the agent on an available node")
+			WithHint("the node " + nodeID + " for agent " + agent.ID + " is missing: call node_list and recreate the agent on an available node, or ask the CoS to rejoin that node")
 	}
 	if node.RevokedAt != "" {
 		return shared.Node{}, shared.NewError(shared.CodeNodeOffline, "node is revoked: "+node.Name).
-			WithHint("the agent cannot run on a revoked node")
+			WithHint("node " + node.ID + " is revoked: call node_list and recreate or move agent " + agent.ID + " to an available node (agent_update/worker_spawn nodeId)")
 	}
 	return a.decorateNode(node, time.Now().UTC()), nil
 }
@@ -360,7 +380,7 @@ func (a *App) validateNodeForStart(ctx context.Context, agent shared.Agent, runt
 	if node.Status != shared.NodeOnline {
 		return shared.Node{}, shared.NewError(shared.CodeNodeOffline,
 			fmt.Sprintf("node %q is %s; cannot start agent %s", node.Name, node.Status, agent.ID)).
-			WithHint("wait for the node to reconnect or start the agent on an online node")
+			WithHint("node " + node.ID + " is offline: call node_list and start agent " + agent.ID + " on an online node (nodeId), or ask the CoS to reconnect node " + node.ID)
 	}
 	if !node.Compatible {
 		return shared.Node{}, nodeIncompatibleError(node)
@@ -368,7 +388,7 @@ func (a *App) validateNodeForStart(ctx context.Context, agent shared.Agent, runt
 	if runtimeName != "" && !nodeHasRuntime(node, runtimeName) {
 		return shared.Node{}, shared.NewError(shared.CodeRuntimeUnavailable,
 			fmt.Sprintf("runtime %q is not available on node %q", runtimeName, node.Name)).
-			WithHint("choose a node whose capabilities advertise this runtime, or install/login the runtime on the node")
+			WithHint("call node_list and choose a node that advertises runtime " + runtimeName + " (pass its nodeId), or ask the CoS to install/login the runtime on node " + node.ID)
 	}
 	return node, nil
 }
@@ -424,7 +444,7 @@ func validateNodeRuntimeModel(node shared.Node, runtimeName, model string) error
 	if !ok {
 		return shared.NewError(shared.CodeRuntimeUnavailable,
 			fmt.Sprintf("runtime %q is not available on node %q", runtimeName, node.Name)).
-			WithHint("choose a node that advertises this runtime, or install/login the runtime on that node")
+			WithHint("call node_list and choose a node that advertises runtime " + runtimeName + " (pass its nodeId), or ask the CoS to install/login the runtime on node " + node.ID)
 	}
 	if model == "" {
 		return nil
@@ -440,7 +460,7 @@ func validateNodeRuntimeModel(node shared.Node, runtimeName, model string) error
 	}
 	return shared.NewError(shared.CodeRuntimeUnavailable,
 		fmt.Sprintf("model %q is not available for runtime %q on node %q", model, runtimeName, node.Name)).
-		WithHint("choose a model from that node's runtime model list (node_list), or refresh the node's models")
+		WithHint("call node_list, pick a model from node " + node.ID + "'s runtime model list and pass it, or ask the CoS to refresh the node's models")
 }
 
 // HeartbeatNode authenticates a node token and refreshes capabilities/status.
@@ -553,6 +573,6 @@ func nodeIncompatibleError(node shared.Node) error {
 	return shared.NewError(shared.CodeNodeVersionIncompatible,
 		fmt.Sprintf("node %q build %s is not compatible with this hub (requires %s)",
 			node.Name, reported, version.CompatRangeString())).
-		WithHint("update the node first (Settings → 执行节点 → 更新, or POST /api/v1/nodes/" + node.ID +
-			"/update), then retry; or place the agent on a compatible node")
+		WithHint("call node_list and retry with nodeId of a compatible online node, or ask the CoS to update node " + node.ID +
+			" (Settings → 执行节点 → 更新, or POST /api/v1/nodes/" + node.ID + "/update), then retry")
 }

@@ -31,9 +31,28 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Bound concurrent /mcp handlers before reading up to 1MB request bodies,
+	// then apply the per-agent request rate limit (SEC-5: initialize/tools/list
+	// no longer bypass all limits; tools/call keeps its stricter 10 QPS).
+	if !s.acquireMCPInFlight() {
+		w.Header().Set("Retry-After", "1")
+		writeRPCErrorStatus(w, http.StatusTooManyRequests, nil, -32000, "MCP concurrency limit exceeded; retry shortly")
+		return
+	}
+	defer s.releaseMCPInFlight()
+	if !s.allowMCPRate(ident.AgentID) {
+		w.Header().Set("Retry-After", "1")
+		writeRPCErrorStatus(w, http.StatusTooManyRequests, nil, -32000, "MCP rate limit exceeded (per-agent QPS); retry shortly")
+		return
+	}
+
 	var req rpcRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err := dec.Decode(&req); err != nil {
+		if isTimeoutError(err) {
+			writeRPCErrorStatus(w, http.StatusRequestTimeout, nil, -32000, "request body read timed out")
+			return
+		}
 		writeRPCError(w, nil, -32700, "parse error")
 		return
 	}
@@ -59,7 +78,12 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		if protocol == "" {
 			protocol = mcpProtocolVersion
 		}
-		w.Header().Set("Mcp-Session-Id", s.newMCPSession(ident.AgentID))
+		sessionID, err := s.newMCPSession(ident.AgentID)
+		if err != nil {
+			writeError(w, shared.InternalErr("failed to allocate MCP session"))
+			return
+		}
+		w.Header().Set("Mcp-Session-Id", sessionID)
 		writeRPCResult(w, req.ID, map[string]any{
 			"protocolVersion": protocol,
 			"capabilities": map[string]any{
@@ -124,7 +148,11 @@ func writeRPCResult(w http.ResponseWriter, reqID json.RawMessage, result any) {
 }
 
 func writeRPCError(w http.ResponseWriter, reqID json.RawMessage, code int, message string) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeRPCErrorStatus(w, http.StatusOK, reqID, code, message)
+}
+
+func writeRPCErrorStatus(w http.ResponseWriter, status int, reqID json.RawMessage, code int, message string) {
+	writeJSON(w, status, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      rawID(reqID),
 		"error":   map[string]any{"code": code, "message": message},

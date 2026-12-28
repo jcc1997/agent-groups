@@ -4,7 +4,10 @@ import { test, expect } from '@playwright/test';
 import {
   apiFetch,
   createLeaderApi,
+  createProjectApi,
   ensureOnboardingCompleted,
+  hideCosChat,
+  listMessagesApi,
   mcpTool,
   openShell,
   postBossMessage,
@@ -14,9 +17,12 @@ import {
 } from '../helpers.mjs';
 
 // Reference cards (req_20261221T015421_2a3b665e) in a real browser:
-// board / knowledge(project) / file(image) cards sent through the agent
-// room_say API, plus the two compatibility cases that cannot be produced by
-// the validated API: an unknown data.ref type and a legacy message without one.
+// knowledge(project, including a `.board.jsonl` whiteboard with a preserved
+// `nodeId` anchor) / knowledge(markdown) / file(image) cards sent through the
+// agent room_say API, plus the two compatibility cases that cannot be produced
+// by the validated API: an unknown data.ref type and a legacy message without
+// one. The old `board` data.ref type is gone from the send contract; project
+// whiteboards are referenced as `knowledge` and open on `/projects/:id/docs/...`.
 //
 // The whole run uses one throwaway isolated hub (fresh ag-e2e-* dir under the OS
 // temp dir, fake runtimes, embedded SPA). It never touches ~/.agent-groups.
@@ -36,10 +42,11 @@ function sqlQuote(value) {
  */
 function seedMessage(hub, { roomId, authorId, authorKind, text, data }) {
   const now = new Date().toISOString();
+  const id = `msg_e2e_seed_${Date.now()}`;
   const sql = `
-INSERT INTO messages (id, room_id, thread_root_id, seq, author_id, author_kind, content, kind, data, mentions, reference, client_msg_id, created_at)
+INSERT INTO messages (id, room_id, thread_root_id, seq, author_id, author_kind, content, kind, data, mentions, client_msg_id, created_at)
 VALUES (
-  'msg_e2e_seed_${Date.now()}',
+  '${id}',
   '${sqlQuote(roomId)}',
   NULL,
   (SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE room_id = '${sqlQuote(roomId)}' AND thread_root_id IS NULL),
@@ -50,31 +57,34 @@ VALUES (
   '${sqlQuote(JSON.stringify(data))}',
   '[]',
   NULL,
-  NULL,
   '${now}'
 );`;
   execFileSync('sqlite3', [path.join(hub.dataDir, 'hub.db')], { input: sql });
+  return id;
 }
 
-test('reference cards E2E: board/knowledge/file render+route, unknown ref falls back, legacy message unchanged', async ({ page }) => {
+test('reference cards E2E: knowledge/whiteboard/file render+route, unknown ref falls back, legacy message unchanged', async ({ page }) => {
   const iso = await startIsolatedHub();
   const hub = iso.hub;
   try {
     await ensureOnboardingCompleted(hub);
     const leader = await createLeaderApi(hub, { name: uid('卡片 E2E Leader') });
 
-    // Real targets: a issue board block and a project knowledge file.
-    const project = await mcpTool(hub, leader.token, 'project_create', { name: uid('卡片 E2E 项目') });
-    const issue = await mcpTool(hub, leader.token, 'issue_create', {
+    // Real targets: a project whiteboard (.board.jsonl written through
+    // board_edit), a project markdown knowledge file, and an uploaded image.
+    const project = await createProjectApi(hub, uid('卡片 E2E 项目'));
+    const boardPath = `e2e-board-${Date.now()}.board.jsonl`;
+    const whiteboardMarker = `白板节点 ${uid('node')}`;
+    const edited = await mcpTool(hub, leader.token, 'board_edit', {
       projectId: project.id,
-      title: uid('卡片 E2E issue'),
-      goal: 'reference card target',
+      path: boardPath,
+      ops: [{ op: 'insert', type: 'markdown', text: `# 白板\n\n${whiteboardMarker}` }],
     });
-    const inserted = await mcpTool(hub, leader.token, 'block_insert', {
-      issueId: issue.id,
-      text: `白板块 ${uid('blk')}`,
-    });
-    const blockId = inserted.block.id;
+    expect(edited.projectId).toBe(project.id);
+    expect(edited.path).toBe(boardPath);
+    const nodeId = edited.changed?.[0]?.id;
+    expect(nodeId, 'board_edit created node id').toBeTruthy();
+
     const knowledgePath = `e2e-card-${Date.now()}.md`;
     const knowledgeMarker = `知识库标记 ${uid('kb')}`;
     await mcpTool(hub, leader.token, 'knowledge_write', {
@@ -85,8 +95,7 @@ test('reference cards E2E: board/knowledge/file render+route, unknown ref falls 
     });
 
     // Image uploaded by the boss and bound to the leader room through a real
-    // image message, so the leader's file reference stays readable once the
-    // backend permission check for data.ref lands.
+    // image message, so the leader's file reference stays readable.
     const upload = await apiFetch(hub, '/api/v1/images', {
       method: 'POST',
       body: PNG_1PX,
@@ -96,7 +105,7 @@ test('reference cards E2E: board/knowledge/file render+route, unknown ref falls 
     const image = upload.body.data;
     expect(image.id).toMatch(/^img_/);
     await postBossMessage(hub, leader.roomId, {
-      text: '绑定图片到房间',
+      content: ['绑定图片到房间'],
       data: { images: [{ id: image.id, url: image.url }] },
     });
     // Let the fake runtimes consume the delivery so the leader is caught up
@@ -111,30 +120,66 @@ test('reference cards E2E: board/knowledge/file render+route, unknown ref falls 
       roomId: leader.roomId,
       messages: [
         {
-          text: '看这个白板块',
-          data: { ref: { type: 'board', issueId: issue.id, pageId: 'main', blockId, label: boardLabel } },
+          kind: 'text',
+          content: ['看这个白板'],
+          data: {
+            ref: {
+              type: 'knowledge',
+              root: 'project',
+              projectId: project.id,
+              path: boardPath,
+              nodeId,
+              label: boardLabel,
+            },
+          },
         },
         {
-          text: '看这个知识文件',
-          data: { ref: { type: 'knowledge', root: 'project', projectId: project.id, path: knowledgePath, label: knowledgeLabel } },
+          kind: 'text',
+          content: ['看这个知识文件'],
+          data: {
+            ref: {
+              type: 'knowledge',
+              root: 'project',
+              projectId: project.id,
+              path: knowledgePath,
+              label: knowledgeLabel,
+            },
+          },
         },
         {
-          text: '看这个附件',
+          kind: 'text',
+          content: ['看这个附件'],
           data: { ref: { type: 'file', id: image.id, label: fileLabel } },
         },
       ],
     });
 
-    // Legacy message without data.ref (the pre-card shape).
+    // The stored whiteboard reference preserves the node anchor.
+    const stored = await listMessagesApi(hub, leader.roomId);
+    const storedBoard = stored.find(
+      (m) => m.authorKind === 'leader' && (m.content || []).some((part) => part === '看这个白板'),
+    );
+    expect(storedBoard, 'stored whiteboard reference message').toBeTruthy();
+    expect(storedBoard.data?.ref).toMatchObject({
+      type: 'knowledge',
+      root: 'project',
+      projectId: project.id,
+      path: boardPath,
+      nodeId,
+      label: boardLabel,
+    });
+
+    // Legacy message without data.ref (the pre-card shape). In a leader room
+    // the Boss speaks through the CoS identity (boss-authorized badge).
     const legacyMarker = `旧消息 ${uid('legacy')}`;
-    await postBossMessage(hub, leader.roomId, legacyMarker);
+    const legacyMessage = await postBossMessage(hub, leader.roomId, legacyMarker);
 
     await waitForStableSeq(hub, leader.roomId, { quietMs: 1800, timeout: 25_000 });
 
     // Unknown ref type: a foreign client row, seeded while the throwaway hub
     // is idle. The web must ignore the card and keep the text.
     const unknownMarker = `未知引用 ${uid('unknown')}`;
-    seedMessage(hub, {
+    const unknownId = seedMessage(hub, {
       roomId: leader.roomId,
       authorId: leader.agentId,
       authorKind: 'leader',
@@ -142,20 +187,27 @@ test('reference cards E2E: board/knowledge/file render+route, unknown ref falls 
       data: { ref: { type: 'hologram', id: 'not-a-target' } },
     });
 
-    await openShell(page, { hub });
-    await page.locator(`[data-testid="leader-row"][data-agent-id="${leader.agentId}"]`).click();
-    await expect(page).toHaveURL(new RegExp(`/leaders/${leader.agentId}/direct`), { timeout: 15_000 });
-    await expect(page.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
+    await openShell(page, { hub, path: `/rooms/${leader.roomId}` });
+    const room = page.locator('.room');
+    await expect(room.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
+    // The floating CoS chat overlaps room content; collapse it like a user.
+    const collapseCosChat = () => hideCosChat(page);
+    const openRoom = async () => {
+      await page.goto(`${hub.baseURL}/rooms/${leader.roomId}`, { waitUntil: 'domcontentloaded' });
+      await expect(room.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 });
+      await collapseCosChat();
+    };
+    await collapseCosChat();
 
-    const card = (label) => page.getByTestId('reference-card').filter({ hasText: label });
+    const card = (label) => room.getByTestId('reference-card').filter({ hasText: label });
 
     // 1) Rendering: icon (svg), title and target summary for each type.
     const boardCard = card(boardLabel);
     await expect(boardCard).toBeVisible({ timeout: 20_000 });
-    await expect(boardCard).toHaveAttribute('data-reference-type', 'board');
+    await expect(boardCard).toHaveAttribute('data-reference-type', 'knowledge');
     await expect(boardCard.getByTestId('reference-card-title')).toHaveText(boardLabel);
-    await expect(boardCard.getByTestId('reference-card-summary')).toContainText(`issue ${issue.id}`);
-    await expect(boardCard.getByTestId('reference-card-summary')).toContainText(`块 ${blockId}`);
+    await expect(boardCard.getByTestId('reference-card-summary')).toContainText('项目知识库');
+    await expect(boardCard.getByTestId('reference-card-summary')).toContainText(boardPath);
     await expect(boardCard.locator('.reference-card-icon svg')).toBeVisible();
 
     const knowledgeCard = card(knowledgeLabel);
@@ -172,21 +224,21 @@ test('reference cards E2E: board/knowledge/file render+route, unknown ref falls 
     await expect(fileCard.getByTestId('msg-image').first()).toBeVisible({ timeout: 20_000 });
 
     // 2) Unknown type: no card, text kept.
-    const unknownItem = page.getByTestId('message-item').filter({ hasText: unknownMarker });
+    const unknownItem = room.locator(`[data-testid="message-item"][data-message-id="${unknownId}"]`);
     await expect(unknownItem).toBeVisible();
     await expect(unknownItem.getByTestId('reference-card')).toHaveCount(0);
     await expect(unknownItem.getByTestId('message-text')).toContainText(unknownMarker);
 
     // 3) Legacy message without data.ref: unchanged text, no card.
-    const legacyItem = page.locator('[data-testid="message-item"].boss').filter({ hasText: legacyMarker });
+    const legacyItem = room.locator(`[data-testid="message-item"][data-message-id="${legacyMessage.id}"]`);
     await expect(legacyItem).toBeVisible();
     await expect(legacyItem.getByTestId('reference-card')).toHaveCount(0);
     await expect(legacyItem.getByTestId('message-text')).toContainText(legacyMarker);
 
-    // 3b) The UI send entry: pasting an internal link attaches a reference chip
-    // and sends data.ref from the real composer.
-    const knowledgeLink = `/projects/${project.id}/knowledge/${encodeURIComponent(knowledgePath)}`;
-    const editor = page.getByTestId('chat-composer');
+    // 3b) The UI send entry: pasting an internal docs link attaches a reference
+    // chip and sends data.ref from the real composer.
+    const knowledgeLink = `/projects/${project.id}/docs/${encodeURIComponent(knowledgePath)}`;
+    const editor = room.getByTestId('chat-composer');
     await editor.fill('引用知识文件');
     await editor.evaluate((el, text) => {
       const transfer = new DataTransfer();
@@ -195,40 +247,51 @@ test('reference cards E2E: board/knowledge/file render+route, unknown ref falls 
       Object.defineProperty(event, 'clipboardData', { value: transfer });
       el.dispatchEvent(event);
     }, knowledgeLink);
-    const chip = page.getByTestId('composer-reference');
+    const chip = room.getByTestId('composer-reference');
     await expect(chip).toBeVisible();
     await expect(chip).toContainText(path.basename(knowledgePath));
-    await page.getByTestId('chat-send').click();
-    const quotedCard = page
+    await room.getByTestId('chat-send').click();
+    const quotedCard = room
       .getByTestId('reference-card')
       .filter({ has: page.getByTestId('reference-card-title').filter({ hasText: path.basename(knowledgePath) }) });
     await expect(quotedCard).toHaveCount(1, { timeout: 20_000 });
     await expect(chip).toHaveCount(0);
 
-    // 4) Board card → issue board page, referenced block flashed.
+    // 4) Whiteboard knowledge card → project docs route, preserving the node anchor.
     await boardCard.getByTestId('reference-card-open').click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/issues/${issue.id}\\?`), { timeout: 20_000 });
+    await expect(page).toHaveURL(
+      new RegExp(`/projects/${project.id}/docs/${encodeURIComponent(boardPath)}(#|$)`),
+      { timeout: 20_000 },
+    );
     const boardUrl = new URL(page.url());
-    expect(boardUrl.searchParams.get('view')).toBe('board');
-    expect(boardUrl.searchParams.get('page')).toBe('main');
-    expect(boardUrl.searchParams.get('block')).toBe(blockId);
-    await expect(page.getByTestId('board-page')).toBeVisible({ timeout: 20_000 });
-    const block = page.locator(`#board-block-${blockId}`);
-    await expect(block).toBeVisible({ timeout: 20_000 });
-    await expect(block).toHaveClass(/is-ref-target/, { timeout: 5_000 });
+    expect(boardUrl.pathname).toBe(`/projects/${project.id}/docs/${boardPath}`);
+    expect(decodeURIComponent(boardUrl.hash.replace(/^#/, ''))).toBe(nodeId);
+    const boardPanel = page.getByTestId('docs-panel');
+    await expect(boardPanel).toBeVisible({ timeout: 20_000 });
+    await expect(boardPanel).toHaveAttribute('data-file-path', boardPath);
+    await expect(page.getByTestId('docs-kind')).toHaveText('白板');
+    await expect(page.getByTestId('docs-breadcrumbs')).toContainText(boardPath.replace(/\.board\.jsonl$/, ''));
+    await expect(page.locator('[data-testid="docs-title"]')).toHaveCount(0);
+    const boardNode = page.locator(`[data-testid="board-node"][data-node-id="${nodeId}"]`);
+    await expect(boardNode).toBeVisible({ timeout: 20_000 });
+    await expect(boardNode).toContainText(whiteboardMarker);
+    await expect(boardNode).toHaveClass(/is-board-highlight/, { timeout: 5_000 });
 
-    // 5) Knowledge card → project knowledge reader.
-    await page.goto(`${hub.baseURL}/leaders/${leader.agentId}/direct`);
+    // 5) Markdown knowledge card → project docs route.
+    await openRoom();
     await expect(card(knowledgeLabel)).toBeVisible({ timeout: 20_000 });
     await card(knowledgeLabel).getByTestId('reference-card-open').click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/knowledge/`), { timeout: 20_000 });
-    const knowledgeView = page.getByTestId('knowledge-file-view');
-    await expect(knowledgeView).toHaveAttribute('data-state', 'ready', { timeout: 20_000 });
-    await expect(knowledgeView).toHaveAttribute('data-file-path', knowledgePath);
+    await expect(page).toHaveURL(
+      new RegExp(`/projects/${project.id}/docs/${encodeURIComponent(knowledgePath)}$`),
+      { timeout: 20_000 },
+    );
+    const docPanel = page.getByTestId('docs-panel');
+    await expect(docPanel).toHaveAttribute('data-state', 'ready', { timeout: 20_000 });
+    await expect(docPanel).toHaveAttribute('data-file-path', knowledgePath);
     await expect(page.getByTestId('knowledge-file-body')).toContainText(knowledgeMarker);
 
     // 6) File card → authenticated image opened in a new tab.
-    await page.goto(`${hub.baseURL}/leaders/${leader.agentId}/direct`);
+    await openRoom();
     await expect(card(fileLabel)).toBeVisible({ timeout: 20_000 });
     const popupPromise = page.waitForEvent('popup');
     await card(fileLabel).getByTestId('reference-card-open').click();

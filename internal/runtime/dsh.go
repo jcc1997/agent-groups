@@ -14,7 +14,9 @@ import (
 	"syscall"
 
 	"agent-groups/internal/platform/dshconfig"
+	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/runtime/adapterproto"
+	"agent-groups/internal/runtime/adapters/adapterutil"
 )
 
 // dshFrame is one frame on the hub ↔ DSH plugin unix socket (D2 §1.2 + §3.1).
@@ -103,28 +105,23 @@ func (r *dshReader) next() (*dshFrame, error) {
 }
 
 // handleDSHFrame routes one plugin frame. It returns true when the connection
-// must be dropped (protocol violation).
+// must be dropped (protocol violation or no longer the active connection).
+// Frames are serialized per agent across connections so a replaced
+// connection's late frame cannot interleave with the live connection's state.
 func (s *agentSupervisor) handleDSHFrame(conn *dshConn, frame *dshFrame) bool {
+	s.dshFrameMu.Lock()
+	defer s.dshFrameMu.Unlock()
+	if frame.Type == "ready" {
+		return s.handleDSHReadyFrame(conn, frame)
+	}
+	if !s.connIsCurrent(conn) {
+		s.log.Debug("ignoring dsh frame from non-current connection", "agent", s.spec.AgentID, "type", frame.Type)
+		return true
+	}
 	switch frame.Type {
 	case "hello":
 		// Re-hello on an already bound connection after reconnect: acknowledge.
 		_ = conn.write(&dshFrame{Type: "hello_result", OK: boolPtr(true)})
-	case "ready":
-		if frame.Protocol != 0 && frame.Protocol != adapterproto.Protocol {
-			_ = conn.write(&dshFrame{Type: "ready_result", OK: boolPtr(false), Error: &adapterproto.Error{
-				Code:    CodeProtocolMismatch,
-				Message: fmt.Sprintf("plugin protocol %d, hub protocol %d", frame.Protocol, adapterproto.Protocol),
-			}})
-			s.recordFatal(newError(CodeProtocolMismatch, false, "plugin protocol mismatch"))
-			s.terminateHost()
-			return true
-		}
-		// Reply ready_result first: the plugin only accepts deliveries after it
-		// has seen ready_result. Wake queued deliveries (attachConn) afterwards so
-		// a deliver cannot race ahead of the acknowledgement.
-		_ = conn.write(&dshFrame{Type: "ready_result", OK: boolPtr(true)})
-		s.attachConn(conn)
-		s.handleReady(frame.SessionID, frame.Resumed, "dsh")
 	case "deliver_result":
 		rep := reply{ok: frame.okValue(), appliedMode: Mode(frame.applied()), degraded: frame.Degraded != nil && *frame.Degraded, degradeReason: strings.TrimSpace(frame.DegradeReason)}
 		if !rep.ok {
@@ -142,11 +139,11 @@ func (s *agentSupervisor) handleDSHFrame(conn *dshConn, frame *dshFrame) bool {
 	case "fatal":
 		err := errorFromProto(frame.Error)
 		s.log.Error("dsh plugin reported a fatal error", "error", err)
-		ev := Event{
-			Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: err.Error(),
-			ErrorCode: err.Code, ErrorRetryable: err.Retryable, ErrorRecoverable: false,
-		}
-		s.emit(ev)
+		// Same shared classification as driver fatals: process-exit crash codes
+		// stay recoverable because the supervision loop restarts the Host.
+		s.handleRuntimeEvent("error", map[string]any{
+			"code": err.Code, "message": err.Message, "retryable": err.Retryable,
+		}, nil, "")
 		s.recordFatal(err)
 		// Per plugin contract the Host stays alive on fatal; the hub decides.
 		// Restart the Host so the supervision loop can retry/resume.
@@ -160,6 +157,42 @@ func (s *agentSupervisor) handleDSHFrame(conn *dshConn, frame *dshFrame) bool {
 	default:
 		s.log.Debug("ignoring unknown dsh plugin frame", "type", frame.Type)
 	}
+	return false
+}
+
+// handleDSHReadyFrame processes a ready handshake. A fresh authenticated
+// connection may attach and replace the previous connection; a connection that
+// was attached before and later replaced or detached is stale and must never
+// reclaim the agent (nor emit ready/overwrite the session).
+func (s *agentSupervisor) handleDSHReadyFrame(conn *dshConn, frame *dshFrame) bool {
+	if !s.connCanAttach(conn) {
+		s.log.Debug("ignoring dsh ready from stale connection", "agent", s.spec.AgentID)
+		return true
+	}
+	if !s.canAcceptReady() {
+		// A stopping or terminal supervisor must never attach a plugin
+		// connection or publish ready: a late ready from a dying host is
+		// dropped instead (RT-11).
+		s.log.Debug("ignoring dsh ready for stopping or terminal supervisor", "agent", s.spec.AgentID)
+		return true
+	}
+	if frame.Protocol != 0 && frame.Protocol != adapterproto.Protocol {
+		_ = conn.write(&dshFrame{Type: "ready_result", OK: boolPtr(false), Error: &adapterproto.Error{
+			Code:    CodeProtocolMismatch,
+			Message: fmt.Sprintf("plugin protocol %d, hub protocol %d", frame.Protocol, adapterproto.Protocol),
+		}})
+		s.recordFatal(newError(CodeProtocolMismatch, false, "plugin protocol mismatch"))
+		s.terminateHost()
+		return true
+	}
+	// Reply ready_result first: the plugin only accepts deliveries after it
+	// has seen ready_result. Wake queued deliveries (attachConn) afterwards so
+	// a deliver cannot race ahead of the acknowledgement.
+	_ = conn.write(&dshFrame{Type: "ready_result", OK: boolPtr(true)})
+	if !s.attachConn(conn) {
+		return true
+	}
+	s.handleReady(frame.SessionID, frame.Resumed, "dsh")
 	return false
 }
 
@@ -212,7 +245,7 @@ func (s *agentSupervisor) sendDSH(ctx context.Context, text string, mode Mode) (
 	rid, ch := s.addPending()
 	defer s.removePending(rid)
 	traceparent := traceparentFromContextValue(ctx)
-	err := s.writeConnFrame(&dshFrame{Type: "deliver", RequestID: rid, Text: text, Mode: string(mode), Traceparent: traceparent})
+	err := s.writeConnFrame(ctx, &dshFrame{Type: "deliver", RequestID: rid, Text: text, Mode: string(mode), Traceparent: traceparent})
 	if err != nil {
 		return DeliveryResult{}, err
 	}
@@ -240,7 +273,7 @@ func (s *agentSupervisor) sendDSH(ctx context.Context, text string, mode Mode) (
 func (s *agentSupervisor) cancelDSH(ctx context.Context) error {
 	rid, ch := s.addPending()
 	defer s.removePending(rid)
-	if err := s.writeConnFrame(&dshFrame{Type: "cancel", RequestID: rid}); err != nil {
+	if err := s.writeConnFrame(ctx, &dshFrame{Type: "cancel", RequestID: rid}); err != nil {
 		return err
 	}
 	rep, err := s.waitReply(ctx, ch)
@@ -256,12 +289,12 @@ func (s *agentSupervisor) cancelDSH(ctx context.Context) error {
 	return nil
 }
 
-func (s *agentSupervisor) writeConnFrame(frame *dshFrame) error {
+func (s *agentSupervisor) writeConnFrame(ctx context.Context, frame *dshFrame) error {
 	conn := s.getConn()
 	if conn == nil {
 		return newError(CodeNotReady, true, "agent %s has no connected dsh plugin", s.spec.AgentID)
 	}
-	return conn.write(frame)
+	return conn.writeContext(ctx, frame)
 }
 
 // ---------------------------------------------------------------------------
@@ -293,18 +326,18 @@ func (s *agentSupervisor) runOnceDSH() error {
 	_ = s.writeDSHProfilePatch()
 
 	logPath := s.m.dshLogPath(s.spec.AgentID)
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	logWriter, err := obs.NewRotatingWriterWithRotation(logPath, obs.LogRotation{})
 	if err != nil {
 		return newError(CodeSpawnFailed, true, "open dsh log: %v", err)
 	}
-	defer func() { _ = logFile.Close() }()
+	defer func() { _ = logWriter.Close() }()
 
 	cmd := exec.Command(dshBin, "--profile", s.m.deps.DSHProfile)
 	cmd.Dir = s.runtimeCwd()
 	cmd.Env = s.dshEnv()
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Stdout = logWriter
+	cmd.Stderr = logWriter
+	adapterutil.ConfigureAgentProcess(cmd)
 	procReady := s.beginProcRecord()
 	if err := cmd.Start(); err != nil {
 		s.finishProcRecord(procReady)
@@ -493,7 +526,7 @@ func (s *agentSupervisor) runDSHPluginCommand(profileDir string, args ...string)
 	cmd := exec.CommandContext(ctx, dshBin, argv...)
 	cmd.Dir = s.workDir
 	cmd.Env = s.dshCLIEnv()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	adapterutil.ConfigureAgentProcess(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return newError(CodeSpawnFailed, true, "dsh %s failed: %v: %s", strings.Join(argv, " "), err, tailString(redactSecrets(out), 1500))

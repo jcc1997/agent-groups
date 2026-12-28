@@ -12,6 +12,7 @@ import RouteContent from '../../src/components/RouteContent.vue'
 import {
   createPageRouter,
   validatePageRouterTarget,
+  type PageNavigationRecord,
   type PageRouterDeps,
 } from '../../src/lib/pageRouter'
 import {
@@ -216,6 +217,46 @@ describe('page_router executor queue and receipts', () => {
     expect(pushSpy).toHaveBeenCalledWith('/target')
     expect(replaceSpy).toHaveBeenCalledWith('/missing')
     expect(router.currentRoute.value.path).toBe('/missing')
+  })
+
+  it('notifies onNavigate with before/after/status only when push/replace changes the page', async () => {
+    const { router } = await setupRouter('/start')
+    const records: PageNavigationRecord[] = []
+    const { executor } = createExecutor(router, {
+      onNavigate: (record) => records.push(record),
+    })
+    executor.enqueue({ commandId: 'cur', action: 'current', to: '' })
+    executor.enqueue({ commandId: 'c1', action: 'push', to: '/target' })
+    executor.enqueue({ commandId: 'same', action: 'push', to: '/target' })
+    executor.enqueue({ commandId: 'missing', action: 'replace', to: '/no-such-hub-page' })
+    await executor.waitForIdle()
+    expect(records).toEqual([
+      {
+        commandId: 'c1',
+        action: 'push',
+        beforeUrl: '/start',
+        afterUrl: '/target',
+        status: 'ok',
+      },
+      {
+        commandId: 'missing',
+        action: 'replace',
+        beforeUrl: '/target',
+        afterUrl: '/no-such-hub-page',
+        status: 'not_found',
+      },
+    ])
+
+    // A guarded unsaved page never navigates, so it produces no flip record.
+    records.length = 0
+    const dirtyExecutor = createExecutor(router, {
+      hasUnsaved: () => true,
+      onNavigate: (record) => records.push(record),
+    })
+    dirtyExecutor.executor.enqueue({ commandId: 'blocked', action: 'push', to: '/good' })
+    await dirtyExecutor.executor.waitForIdle()
+    expect(router.currentRoute.value.fullPath).toBe('/no-such-hub-page')
+    expect(records).toEqual([])
   })
 
   it('reports current without navigating and deduplicates repeated command ids', async () => {

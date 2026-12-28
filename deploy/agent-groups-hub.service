@@ -10,9 +10,14 @@ Group=root
 WorkingDirectory=/opt/agent-groups/current
 Environment=HOME=/root
 Environment=AG_NODE_WORKSPACE_ROOT=/var/lib/agent-groups/workspaces
+# Optional provider credentials (KEY=value, 0600, managed outside the repo);
+# systemd reads it as root before dropping privileges. Missing file is OK.
+EnvironmentFile=-/etc/agent-groups/env
 ExecStart=/opt/agent-groups/current/agent-groups hub --data-dir /var/lib/agent-groups --host 127.0.0.1 --port 4517 --public-url https://43-153-79-19.sslip.io
 Restart=on-failure
 RestartSec=2
+# Hub shutdown budgets are 3s HTTP + 5s app + 8s local Node = 16s worst case
+# (cmd/agent-groups/main.go); keep TimeoutStopSec above that with margin.
 TimeoutStopSec=20
 LimitNOFILE=65536
 

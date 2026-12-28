@@ -30,8 +30,15 @@ const RESTART_MARKER = 'E9-isolated-restart-marker';
 //
 // Asserts: before/after profiles differ only by PID while port/data dir stay
 // the same; the current schema after restart; onboarding/cos/data intact; the
-// auto-started local node reconnects; all 4 nav routes still render.
-test('E9 hub restarts on the same data dir with the current schema, data intact and 4 nav routes working', async ({ page, isolatedHubs }) => {
+// auto-started local node reconnects; all 3 current nav routes still render.
+//
+// Messages use the current content-part format ({content:[...]}).
+const messageText = (m) =>
+  (m.content || [])
+    .map((part) => (typeof part === 'string' ? part : part?.text || ''))
+    .join('');
+
+test('E9 hub restarts on the same data dir with the current schema, data intact and 3 nav routes working', async ({ page, isolatedHubs }) => {
   let iso = await isolatedHubs.start();
   assertIsolatedHub(iso.hub);
   const firstRun = {
@@ -45,11 +52,11 @@ test('E9 hub restarts on the same data dir with the current schema, data intact 
   const leader = await createLeaderApi(iso.hub, { name: LEADER_NAME });
   const posted = await apiFetch(iso.hub, `/api/v1/rooms/${leader.roomId}/messages`, {
     method: 'POST',
-    body: JSON.stringify({ text: RESTART_MARKER }),
+    body: JSON.stringify({ content: [RESTART_MARKER] }),
   });
   expect(posted.status).toBe(200);
   await expect
-    .poll(async () => (await listMessagesApi(iso.hub, leader.roomId)).some((m) => (m.text || '').includes(RESTART_MARKER)), {
+    .poll(async () => (await listMessagesApi(iso.hub, leader.roomId)).some((m) => messageText(m).includes(RESTART_MARKER)), {
       timeout: 10_000,
     })
     .toBe(true);
@@ -88,7 +95,7 @@ test('E9 hub restarts on the same data dir with the current schema, data intact 
   expect(agents.status).toBe(200);
   expect((agents.body.data.agents || []).some((a) => a.id === leaderId)).toBe(true);
   const messages = await listMessagesApi(hub, roomId);
-  expect(messages.some((m) => (m.text || '').includes(RESTART_MARKER))).toBe(true);
+  expect(messages.some((m) => messageText(m).includes(RESTART_MARKER))).toBe(true);
 
   // The auto-started local execution node reconnects after the restart.
   await waitUntilApi(async () => {
@@ -119,7 +126,9 @@ test('E9 hub restarts on the same data dir with the current schema, data intact 
   await page.getByTestId('nav-leaders').click();
   await expect(page).toHaveURL(/\/rooms$/);
   await expect(page.getByTestId('leader-index')).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator(`[data-testid="leader-row"][data-agent-id="${leaderId}"]`)).toBeVisible();
+  await expect(
+    page.locator(`[data-testid="leader-row"][data-leader-id="${leaderId}"][data-room-id="${roomId}"]`),
+  ).toBeVisible();
 
   // Explicit successful-path cleanup proof; fixture teardown still handles
   // early failures and is idempotent after this call.

@@ -20,7 +20,6 @@ import (
 	"agent-groups/internal/app"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/config"
-	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/platform/token"
 )
@@ -51,8 +50,35 @@ type Server struct {
 	log       *slog.Logger
 	tracer    *obs.Tracer
 
-	sessionsMu sync.Mutex
-	sessions   map[string]string // MCP session id -> agent id
+	// MCP session bindings + request limits (SEC-5). mcpMu guards all fields
+	// below; the limit/time fields are overridable in tests (zero = default).
+	mcpMu            sync.Mutex
+	mcpSessions      map[string]mcpSession // session id -> agent binding
+	mcpAgentSession  map[string]string     // agent id -> active session id
+	mcpRateWindows   map[string][]time.Time
+	mcpInFlight      int
+	mcpSessionMax    int
+	mcpSessionTTL    time.Duration
+	mcpRatePerSecond int
+	mcpMaxInFlight   int
+	mcpNow           func() time.Time
+
+	// Request timeouts (SEC-7; zero = default) and the /nodes/join limiter
+	// state. Set before serving; tests override the timeout fields directly.
+	bodyReadTimeout       time.Duration
+	uploadBodyReadTimeout time.Duration
+	requestTimeout        time.Duration
+	joinMu                sync.Mutex
+	joinWindows           map[string][]time.Time
+	joinRateLimit         int
+	joinRateWindow        time.Duration
+	joinNow               func() time.Time
+
+	// sseDone is closed by BeginShutdown so active SSE handlers return
+	// promptly instead of keeping http.Server.Shutdown waiting for its full
+	// timeout (SSE handlers otherwise only watch r.Context()).
+	sseDone     chan struct{}
+	sseDoneOnce sync.Once
 }
 
 // New builds a hub server.
@@ -62,16 +88,36 @@ func New(d Deps) *Server {
 		logger = slog.Default()
 	}
 	return &Server{
-		cfg:       d.Config,
-		app:       d.App,
-		dataDir:   d.DataDir,
-		webDir:    d.WebDir,
-		version:   d.Version,
-		startedAt: time.Now().UTC(),
-		log:       logger,
-		tracer:    d.Tracer,
-		sessions:  map[string]string{},
+		cfg:              d.Config,
+		app:              d.App,
+		dataDir:          d.DataDir,
+		webDir:           d.WebDir,
+		version:          d.Version,
+		startedAt:        time.Now().UTC(),
+		log:              logger,
+		tracer:           d.Tracer,
+		mcpSessions:      map[string]mcpSession{},
+		mcpAgentSession:  map[string]string{},
+		mcpRateWindows:   map[string][]time.Time{},
+		mcpSessionMax:    defaultMCPSessionMax,
+		mcpSessionTTL:    defaultMCPSessionIdleTTL,
+		mcpRatePerSecond: defaultMCPRatePerSecond,
+		mcpMaxInFlight:   defaultMCPMaxInFlight,
+		mcpNow:           time.Now,
+		joinWindows:      map[string][]time.Time{},
+		joinRateLimit:    defaultNodeJoinRateLimit,
+		joinRateWindow:   defaultNodeJoinRateWindow,
+		joinNow:          time.Now,
+		sseDone:          make(chan struct{}),
 	}
+}
+
+// BeginShutdown ends the server's active SSE streams so a subsequent
+// http.Server.Shutdown can finish promptly with live Boss pages connected.
+// It is idempotent and only closes the event streams; normal client
+// disconnect/Last-Event-ID reconnect semantics are unchanged.
+func (s *Server) BeginShutdown() {
+	s.sseDoneOnce.Do(func() { close(s.sseDone) })
 }
 
 // Handler returns the HTTP handler tree.
@@ -84,7 +130,7 @@ func (s *Server) Handler() http.Handler {
 	// Boss API (boss token).
 	mux.Handle("GET /api/v1/meta", s.requireBoss(http.HandlerFunc(s.handleMeta)))
 	mux.Handle("POST /api/v1/nodes/join-token", s.requireBoss(http.HandlerFunc(s.handleIssueNodeJoinToken)))
-	mux.Handle("POST /api/v1/nodes/join", http.HandlerFunc(s.handleJoinNode))
+	mux.Handle("POST /api/v1/nodes/join", s.rateLimitNodeJoin(http.HandlerFunc(s.handleJoinNode)))
 	mux.Handle("GET /api/v1/nodes/ws", http.HandlerFunc(s.handleNodeWS))
 	mux.Handle("GET /api/v1/nodes", s.requireBoss(http.HandlerFunc(s.handleListNodes)))
 	mux.Handle("GET /api/v1/nodes/join-command", s.requireBoss(http.HandlerFunc(s.handleNodeJoinCommandHint)))
@@ -187,7 +233,10 @@ func (s *Server) Handler() http.Handler {
 
 	s.attachStatic(mux)
 
-	return s.traceHTTP(s.guardLocalHost(mux))
+	// securityHeaders stays outer and wrapper-free (SEC-4); traceHTTP records
+	// the effective status; requestTimeouts bounds non-streaming API/MCP
+	// requests while letting SSE, the node WebSocket and downloads pass through.
+	return securityHeaders(s.traceHTTP(s.requestTimeouts(s.guardLocalHost(mux))))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -267,16 +316,16 @@ func (s *Server) requireKind(kind string, next http.Handler) http.Handler {
 	})
 }
 
-// bearerToken reads the token from the Authorization header, falling back to
-// ?token= for browser EventSource-style consumers (D3 §3.1).
+// bearerToken reads the token from the Authorization header only (D3 §3.1).
+// Long-lived boss/agent/node tokens are never accepted from the URL query
+// string: URLs end up in proxy/access logs, history and screenshots. Browser
+// callers that cannot set headers on a native resource (EventSource, <img>)
+// use fetch with the header instead (see web/src/api/sse.ts and client.ts).
 func bearerToken(r *http.Request) string {
 	h := r.Header.Get("Authorization")
 	const prefix = "Bearer "
 	if strings.HasPrefix(h, prefix) {
 		return strings.TrimSpace(strings.TrimPrefix(h, prefix))
-	}
-	if h == "" || h == "Bearer" {
-		return strings.TrimSpace(r.URL.Query().Get("token"))
 	}
 	return ""
 }
@@ -370,32 +419,6 @@ func (s *Server) originAllowed(r *http.Request) bool {
 	return false
 }
 
-// newMCPSession binds a fresh MCP session id to the authenticated agent.
-func (s *Server) newMCPSession(agentID string) string {
-	sessionID := id.New("sess")
-	s.sessionsMu.Lock()
-	s.sessions[sessionID] = agentID
-	s.sessionsMu.Unlock()
-	return sessionID
-}
-
-// checkMCPSession validates the Mcp-Session-Id header when the client sends one
-// (D3 §1.2/§1.5 session binds agentId). Missing header is tolerated for legacy
-// clients that only use the bearer token.
-func (s *Server) checkMCPSession(r *http.Request, agentID string) error {
-	sessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
-	if sessionID == "" {
-		return nil
-	}
-	s.sessionsMu.Lock()
-	boundAgent, ok := s.sessions[sessionID]
-	s.sessionsMu.Unlock()
-	if !ok || boundAgent != agentID {
-		return shared.NewError(shared.CodeUnauthorized, "invalid or mismatched MCP session")
-	}
-	return nil
-}
-
 func isLoopbackHost(host string) bool {
 	if host == "" {
 		return false
@@ -441,6 +464,9 @@ func decodeJSON(r *http.Request, dst any) error {
 	defer func() { _ = r.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
+		if isTimeoutError(err) {
+			return shared.NewError(shared.CodeRequestTimeout, "request body read timed out").WithRetryable()
+		}
 		return shared.BadArg("read request body failed")
 	}
 	if len(strings.TrimSpace(string(body))) == 0 {

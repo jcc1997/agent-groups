@@ -9,6 +9,11 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
+// permissionsSchemaJSON is the shared permissions object schema for
+// agent_update and worker_config (camelCase permission keys; partial updates
+// merge per key, snake_case keys are rejected with BAD_ARG).
+const permissionsSchemaJSON = `{"type":"object","description":"权限开关（camelCase 键名；部分更新只改传入的键，未传的保留；也接受 UI 别名 allowWorkspaceOps/allowNetwork/dangerousNeedsApproval）：allowCreateNiuma、maxNiuma(1..20)、requireApproval、workspaceAccess、networkAccess","properties":{"allowCreateNiuma":{"type":"boolean","description":"是否允许创建 niuma（leader 权限）"},"maxNiuma":{"type":"integer","minimum":1,"maximum":20,"description":"最多同时 niuma 数（leader 权限，1..20）"},"requireApproval":{"type":"boolean"},"workspaceAccess":{"type":"boolean"},"networkAccess":{"type":"boolean"}}}`
+
 // ----- M7 management surface (B3): boss-level agent_* tools, cos only -----
 //
 // These seven MCP tools mirror the boss HTTP /api/v1/agents control plane. Only
@@ -19,7 +24,7 @@ import (
 // id; delegated_by=boss is derived server-side (never trusted from the client).
 
 func registerAgentAdminTools() {
-	registerTool("agent_list", "列出 agent（leader/niuma；默认排除 cos，可按 role/leaderId/status 过滤）。仅 cos 可调用（boss 级管理面）。", `{
+	registerTool("agent_list", "列出 agent（leader/niuma；默认排除 cos，可按 role/leaderId/status 过滤）。仅 cos 可调用（管理面）。", `{
 		"type":"object","properties":{
 			"role":{"type":"string","enum":["leader","niuma","cos"],"description":"可选：按角色过滤；省略时默认排除 cos"},
 			"leaderId":{"type":"string","description":"可选：只列属于该 leader 的 niuma"},
@@ -35,15 +40,16 @@ func registerAgentAdminTools() {
 			"role":{"type":"string","enum":["leader","niuma"],"description":"leader（默认）或 niuma"},
 			"name":{"type":"string","description":"显示名（可选；缺省按生成的 slug 展示）"},
 			"slug":{"type":"string","description":"可选：指定 agent id（仅 leader；^[a-z0-9]+(-[a-z0-9]+)*$）"},
-			"runtime":{"type":"string","description":"dsh|codex|claude|pi|fake（leader 必填；niuma 缺省继承 leader）"},
-			"model":{"type":"string"},"provider":{"type":"string"},
+			"runtime":{"type":"string","description":"dsh|codex|claude|pi|opencode|fake（leader 必填；niuma 缺省继承 leader）"},
+			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model，如 opencode-go/deepseek-v4.1-flash；Claude 为 sonnet/opus/haiku）"},
+			"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
 			"leaderId":{"type":"string","description":"role=niuma 时必填：所属 leader 的 agentId"},
-			"prompt":{"type":"string","description":"角色 system prompt / niuma 专属 prompt"},
+			"prompt":{"type":"string","description":"角色 system prompt / niuma 专属 prompt（可选；niuma 缺省回退内置 niuma-default 角色提示词）"},
 			"skills":{"type":"array","items":{"type":"string"},"description":"技能仓库 id 列表"},
 			"projectId":{"type":"string","description":"默认项目（leader）/ 所属项目（niuma）"},
 			"defaultProjectId":{"type":"string","description":"projectId 的别名"},
 			"roleTemplate":{"type":"string","enum":["general","dev","qa"]},
-			"language":{"type":"string","enum":["zh","en"]},
+			"language":{"type":"string","enum":["zh","en"],"description":"可选，zh|en，默认 zh；仅写入环境变量 AG_AGENT_LANGUAGE 作为提示，不翻译内置提示词、skill、工具描述或错误提示（均为中文）"},
 			"nodeId":{"type":"string","description":"执行节点 id（缺省 local/leader 所在节点）"},
 			"maxNiuma":{"type":"integer","minimum":1,"maximum":20,"description":"leader 权限：最多 niuma 数"},
 			"allowCreateNiuma":{"type":"boolean","description":"leader 权限：是否允许创建 niuma"},
@@ -52,15 +58,21 @@ func registerAgentAdminTools() {
 			"config":{"type":"object","description":"额外 agent 配置 merge patch（permissions/prompts 等）"}
 		},"additionalProperties":false}`, toolAgentCreate)
 
-	registerTool("agent_update", "修改 agent 配置（name/runtime/model/provider/prompt/skills/roleTemplate/language/permissions/nodeId 等 merge patch；不能改 role）。仅 cos 可调用。", `{
+	registerTool("agent_update", "修改 agent 配置（name/runtime/model/provider/prompt/skills/roleTemplate/language/permissions/projectId/inherit/nodeId 等 merge patch；不能改 role；未知配置键返回 BAD_ARG；permissions 为 camelCase 键的对象，按字段深合并，例如 permissions.maxNiuma/permissions.allowCreateNiuma）。仅 cos 可调用。", `{
 		"type":"object","properties":{
 			"agentId":{"type":"string","description":"要修改的 agentId"},
-			"name":{"type":"string"},"runtime":{"type":"string"},"model":{"type":"string"},"provider":{"type":"string"},
+			"name":{"type":"string"},"runtime":{"type":"string"},"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
 			"prompt":{"type":"string"},"skills":{"type":"array","items":{"type":"string"}},
-			"roleTemplate":{"type":"string"},"language":{"type":"string"},
-			"permissions":{"type":"object"},"nodeId":{"type":"string"},
-			"patch":{"type":"object","description":"可选：显式包裹的 config merge-patch（也可直接把字段平铺在参数里）"}
-		},"required":["agentId"],"additionalProperties":true}`, toolAgentUpdate)
+			"roleTemplate":{"type":"string"},"language":{"type":"string","enum":["zh","en"],"description":"可选，zh|en；仅写入环境变量 AG_AGENT_LANGUAGE 作为提示，不翻译内置提示词、skill、工具描述或错误提示（均为中文）"},"permissionMode":{"type":"string","enum":["workspace-write","danger-full-access","read-only"]},
+			"personaTemplateId":{"type":"string"},
+			"projectId":{"type":"string","description":"默认/所属项目 id；写入 config.defaultProjectId"},
+			"inherit":{"type":"boolean","description":"是否继承 leader 配置；写入 config.inheritLeaderConfig"},
+			"defaultProjectId":{"type":"string","description":"projectId 的兼容别名"},
+			"inheritLeaderConfig":{"type":"boolean","description":"inherit 的兼容别名"},
+			"permissions":`+permissionsSchemaJSON+`,"nodeId":{"type":"string"},
+			"patch":{"type":"object","description":"可选：显式包裹的 config merge-patch（也可直接把字段平铺在参数里；允许键：defaultProjectId、inheritLeaderConfig、language、model、permissionMode、permissions、personaTemplateId、prompt、provider、roleTemplate、runtime、skills）"},
+			"config":{"type":"object","description":"可选：显式包裹的 config merge-patch（同 patch；允许键同 patch）"}
+		},"required":["agentId"],"additionalProperties":false}`, toolAgentUpdate)
 
 	registerTool("agent_start", "启动一个 agent（幂等；已运行则直接返回）。仅 cos 可调用。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentStart)
@@ -70,6 +82,18 @@ func registerAgentAdminTools() {
 
 	registerTool("agent_delete", "软归档一个 agent（停止运行时 + 吊销 token + status=archived，保留历史）。不能删除 cos。仅 cos 可调用。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentDelete)
+
+	registerTool("agent_restart", "重启一个 agent（停止后用最新配置/模型重新启动；runtime 不变时保留同一 session，runtime 改变后用新 session；改 model/runtime/provider 后或 error 恢复时用）。仅 cos 可调用；不能操作 cos；正常管理 Leader 的 runtime，对 Niuma 仅作全局兜底。", `{
+		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentRestart)
+
+	registerTool("agent_continue", "让一个 agent 继续被打断/未完成的工作（error/stopped/created 先按最新配置恢复运行，idle 直接发系统继续提示；可带 note 说明管理者修了什么；每次调用都会发送一条新的继续提示；running/starting/stalled 需等待或先 stop/restart；不重放旧消息）。仅 cos 可调用；不能操作 cos；正常优先让 Leader 用 worker_continue 处理 Niuma。", `{
+		"type":"object","properties":{
+			"agentId":{"type":"string"},
+			"note":{"type":"string","description":"可选：给 Agent 的说明（如已修改的 model/配置；最多 1000 字）"}
+		},"required":["agentId"],"additionalProperties":false}`, toolAgentContinue)
+
+	registerTool("agent_reset_session", "清空一个 agent 的持久会话（运行中则 stop→清 session→start；未运行只清 session）；不删知识/历史。仅 cos 可调用；不能操作 cos。", `{
+		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentResetSession)
 
 	registerTool("delivery_requeue", "手动重投一条 failed 投递行（保留原 id/seq/message_ids，重置重试预算）并交由自动排水发送。仅 cos 可调用；目标 agent 必须可运行、消息存在、房间是当前 site。", `{
 		"type":"object","properties":{
@@ -87,7 +111,7 @@ func loadCoSActor(ctx context.Context, a *App, agentID string) (shared.Agent, er
 	}
 	if agent.Role != shared.RoleCoS {
 		return shared.Agent{}, shared.ForbiddenTool("agent_* / settings_* tools are only allowed for the cos").
-			WithHint("the boss uses the HTTP API; leaders/niuma keep their existing tools")
+			WithHint("only the CoS can call agent_* / settings_* tools; leaders manage their own niuma with worker_list/worker_config/worker_spawn/worker_start/worker_restart/worker_continue/worker_archive; ask the CoS to make this change")
 	}
 	return agent, nil
 }
@@ -165,7 +189,7 @@ func toolAgentList(ctx context.Context, a *App, agentID string, raw json.RawMess
 		LeaderID string `json:"leaderId"`
 		Status   string `json:"status"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	role := strings.TrimSpace(args.Role)
@@ -196,7 +220,7 @@ func toolAgentGet(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	var args struct {
 		AgentID string `json:"agentId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	target := strings.TrimSpace(args.AgentID)
@@ -237,7 +261,7 @@ func toolAgentCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		InheritLeaderConfig *bool                `json:"inheritLeaderConfig"`
 		Config              json.RawMessage      `json:"config"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	role := strings.TrimSpace(args.Role)
@@ -251,7 +275,7 @@ func toolAgentCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		// The cos is a singleton created only through POST /api/v1/cos.
 		return nil, shared.NewError(shared.CodeCoSExists,
 			"cos is a singleton and cannot be created through agent_create").
-			WithHint("use POST /api/v1/cos (onboarding step 06); agent_create only supports leader|niuma")
+			WithHint("agent_create only supports role=leader|niuma; the cos is a singleton, so inspect it with agent_list {\"role\":\"cos\"} or agent_get; creating the first cos is a one-time onboarding step (POST /api/v1/cos, onboarding step 06)")
 	case shared.RoleLeader:
 		in := shared.CreateAgentInput{
 			Name: strings.TrimSpace(args.Name), Slug: strings.TrimSpace(args.Slug),
@@ -284,13 +308,17 @@ func toolAgentCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		if leaderID == "" {
 			return nil, shared.BadArg("leaderId is required when role=niuma")
 		}
+		inherit := args.Inherit
+		if inherit == nil {
+			inherit = args.InheritLeaderConfig
+		}
 		in := shared.WorkerCreateInput{
 			Name: strings.TrimSpace(args.Name), Runtime: strings.TrimSpace(args.Runtime),
 			Model: strings.TrimSpace(args.Model), Provider: strings.TrimSpace(args.Provider),
 			RoleTemplate: strings.TrimSpace(args.RoleTemplate), ProjectID: projectID,
 			NodeID: strings.TrimSpace(args.NodeID), Prompt: args.Prompt,
 			Skills: args.Skills, CustomSkills: args.CustomSkills,
-			Inherit: args.Inherit, Config: args.Config,
+			Inherit: inherit, Config: args.Config,
 		}
 		created, cerr := a.CreateNiuma(ctx, leaderID, in, actor.ID)
 		if cerr != nil {
@@ -384,14 +412,14 @@ func toolAgentStart(ctx context.Context, a *App, agentID string, raw json.RawMes
 	var args struct {
 		AgentID string `json:"agentId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	target := strings.TrimSpace(args.AgentID)
 	if target == "" {
 		return nil, shared.BadArg("agentId is required")
 	}
-	agent, serr := a.StartAgent(ctx, target)
+	agent, serr := a.managerStartAgent(ctx, target)
 	if serr != nil {
 		return nil, serr
 	}
@@ -410,7 +438,7 @@ func toolAgentStop(ctx context.Context, a *App, agentID string, raw json.RawMess
 	var args struct {
 		AgentID string `json:"agentId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	target := strings.TrimSpace(args.AgentID)
@@ -436,7 +464,7 @@ func toolAgentDelete(ctx context.Context, a *App, agentID string, raw json.RawMe
 	var args struct {
 		AgentID string `json:"agentId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	target := strings.TrimSpace(args.AgentID)
@@ -463,7 +491,7 @@ func toolDeliveryRequeue(ctx context.Context, a *App, agentID string, raw json.R
 		DeliveryID string `json:"deliveryId"`
 		Reason     string `json:"reason"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	row, serr := a.RequeueDelivery(ctx, actor.ID, args.DeliveryID, args.Reason)

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/opencode"
 	"agent-groups/internal/runtime/adapters/testutil"
@@ -26,11 +27,13 @@ func startAdapter(t *testing.T, agentDir string, mutate func(*opencode.Config)) 
 	t.Helper()
 	cfg := opencode.Config{
 		Config: adapterproto.Config{
-			AgentID:        "ag-opencode-test",
-			Runtime:        "opencode",
-			Cwd:            agentDir,
-			PermissionMode: "workspace-write",
-			Env:            map[string]string{"AG_AGENT_DIR": agentDir},
+			AgentSpec: protocol.AgentSpec{
+				AgentID:        "ag-opencode-test",
+				Runtime:        "opencode",
+				PermissionMode: "workspace-write",
+			},
+			Cwd: agentDir,
+			Env: map[string]string{"AG_AGENT_DIR": agentDir},
 		},
 		OpencodeBin: fakeBin(t),
 	}
@@ -185,6 +188,179 @@ func num(v any) float64 {
 		return float64(n)
 	}
 	return -1
+}
+
+// TestUsageDeltaAcrossTurns verifies session.usage.updated cumulative tokens
+// are converted to per-turn deltas on turn.end (input/output/reasoning/cache).
+func TestUsageDeltaAcrossTurns(t *testing.T) {
+	agentDir := t.TempDir()
+	t.Setenv("FAKE_OPENCODE_USAGE_TURNS", `[
+		{"input":10,"output":4,"reasoning":2,"cache":{"read":1,"write":1}},
+		{"input":25,"output":9,"reasoning":3,"cache":{"read":4,"write":2}}
+	]`)
+	h := startAdapter(t, agentDir, nil)
+	waitReady(t, h, "", false)
+
+	h.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r1", Text: "turn one", Mode: "followup"})
+	if res := h.WaitResult(t, "r1", 10*time.Second); !res.OKValue() {
+		t.Fatalf("r1 send_result = %+v", res)
+	}
+	raw1 := waitData(t, h, 10*time.Second, "usage", func(d map[string]any) bool { return d["tokens"] != nil })
+	if tokens, ok := raw1["tokens"].(map[string]any); !ok || num(tokens["input"]) != 10 {
+		t.Fatalf("turn1 raw usage event = %#v, want cumulative input 10", raw1)
+	}
+	end1 := waitTurnEnd(t, h, "r1", "end_turn")
+	assertTurnUsage(t, "turn1", end1["usage"], 10, 4, 2, 1, 1)
+
+	h.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r2", Text: "turn two", Mode: "followup"})
+	if res := h.WaitResult(t, "r2", 10*time.Second); !res.OKValue() {
+		t.Fatalf("r2 send_result = %+v", res)
+	}
+	raw2 := waitData(t, h, 10*time.Second, "usage", func(d map[string]any) bool { return d["tokens"] != nil })
+	if tokens, ok := raw2["tokens"].(map[string]any); !ok || num(tokens["input"]) != 25 {
+		t.Fatalf("turn2 raw usage event = %#v, want cumulative input 25", raw2)
+	}
+	end2 := waitTurnEnd(t, h, "r2", "end_turn")
+	assertTurnUsage(t, "turn2", end2["usage"], 15, 5, 1, 3, 1)
+
+	h.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := h.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit after stop: %v", err)
+	}
+}
+
+// TestUsageRollbackUsesCurrentValue verifies a cumulative counter that goes
+// backwards is treated as the current value for that turn (no negative delta).
+func TestUsageRollbackUsesCurrentValue(t *testing.T) {
+	agentDir := t.TempDir()
+	t.Setenv("FAKE_OPENCODE_USAGE_TURNS", `[
+		{"input":100,"output":200,"reasoning":10,"cache":{"read":5,"write":5}},
+		{"input":130,"output":20,"reasoning":12,"cache":{"read":2,"write":7}}
+	]`)
+	h := startAdapter(t, agentDir, nil)
+	waitReady(t, h, "", false)
+
+	h.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r1", Text: "turn one", Mode: "followup"})
+	if res := h.WaitResult(t, "r1", 10*time.Second); !res.OKValue() {
+		t.Fatalf("r1 send_result = %+v", res)
+	}
+	waitData(t, h, 10*time.Second, "usage", func(d map[string]any) bool { return d["tokens"] != nil })
+	end1 := waitTurnEnd(t, h, "r1", "end_turn")
+	assertTurnUsage(t, "turn1", end1["usage"], 100, 200, 10, 5, 5)
+
+	h.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r2", Text: "turn two", Mode: "followup"})
+	if res := h.WaitResult(t, "r2", 10*time.Second); !res.OKValue() {
+		t.Fatalf("r2 send_result = %+v", res)
+	}
+	waitData(t, h, 10*time.Second, "usage", func(d map[string]any) bool { return d["tokens"] != nil })
+	end2 := waitTurnEnd(t, h, "r2", "end_turn")
+	// input advanced 100->130 (delta 30); output/read rolled back (use current
+	// 20/2); reasoning advanced 10->12 (delta 2); write advanced 5->7 (delta 2).
+	assertTurnUsage(t, "turn2", end2["usage"], 30, 20, 2, 2, 2)
+
+	h.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := h.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit after stop: %v", err)
+	}
+}
+
+// TestUsageAbsentNoTurnEndUsage verifies turn.end carries no usage when the
+// session emitted no usage update.
+func TestUsageAbsentNoTurnEndUsage(t *testing.T) {
+	agentDir := t.TempDir()
+	t.Setenv("FAKE_OPENCODE_NO_USAGE", "1")
+	h := startAdapter(t, agentDir, nil)
+	waitReady(t, h, "", false)
+
+	h.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r1", Text: "no usage", Mode: "followup"})
+	if res := h.WaitResult(t, "r1", 10*time.Second); !res.OKValue() {
+		t.Fatalf("r1 send_result = %+v", res)
+	}
+	end := waitTurnEnd(t, h, "r1", "end_turn")
+	if usage, ok := end["usage"]; ok {
+		t.Fatalf("turn.end unexpectedly carried usage: %#v", usage)
+	}
+
+	h.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := h.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit after stop: %v", err)
+	}
+}
+
+// TestUsageDeltaResumesFromPersistedBaseline proves a resumed session after
+// adapter restart reports only the new per-turn delta: turn 1 emits cumulative
+// 12, then after restart turn 2 emits cumulative 24 and turn.end reports 12
+// (not 24).
+func TestUsageDeltaResumesFromPersistedBaseline(t *testing.T) {
+	agentDir := t.TempDir()
+	h1 := startAdapter(t, agentDir, nil)
+	ready1 := waitReady(t, h1, "", false)
+	sid := ready1.SessionID
+
+	h1.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r1", Text: "first", Mode: "followup"})
+	if res := h1.WaitResult(t, "r1", 10*time.Second); !res.OKValue() {
+		t.Fatalf("r1 send_result = %+v", res)
+	}
+	waitData(t, h1, 10*time.Second, "usage", func(d map[string]any) bool { return d["tokens"] != nil })
+	assertTurnUsage(t, "turn1", waitTurnEnd(t, h1, "r1", "end_turn")["usage"], 12, 6, 0, 0, 0)
+	h1.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := h1.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter1 exit: %v", err)
+	}
+
+	statePath := filepath.Join(agentDir, "opencode", "usage.json")
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("read persisted usage baseline: %v", err)
+	}
+	var persisted map[string]any
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatalf("decode persisted usage baseline: %v", err)
+	}
+	if persisted["sessionId"] != sid || num(persisted["input"]) != 12 || num(persisted["output"]) != 6 {
+		t.Fatalf("persisted usage baseline = %#v, want session %s input 12 output 6", persisted, sid)
+	}
+	if info, err := os.Stat(statePath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("usage baseline file mode = %v err=%v, want 0600", info, err)
+	}
+
+	h2 := startAdapter(t, agentDir, func(cfg *opencode.Config) { cfg.SessionID = sid })
+	waitReady(t, h2, sid, true)
+	h2.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r2", Text: "second", Mode: "followup"})
+	if res := h2.WaitResult(t, "r2", 10*time.Second); !res.OKValue() {
+		t.Fatalf("r2 send_result = %+v", res)
+	}
+	raw2 := waitData(t, h2, 10*time.Second, "usage", func(d map[string]any) bool { return d["tokens"] != nil })
+	if tokens, ok := raw2["tokens"].(map[string]any); !ok || num(tokens["input"]) != 24 {
+		t.Fatalf("turn2 raw usage event = %#v, want cumulative input 24", raw2)
+	}
+	assertTurnUsage(t, "turn2 resumed", waitTurnEnd(t, h2, "r2", "end_turn")["usage"], 12, 6, 0, 0, 0)
+	h2.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := h2.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter2 exit: %v", err)
+	}
+}
+
+func assertTurnUsage(t *testing.T, label string, raw any, input, output, reasoning, cacheRead, cacheWrite float64) {
+	t.Helper()
+	m, ok := raw.(map[string]any)
+	if !ok {
+		t.Fatalf("%s: turn.end usage = %#v, want object", label, raw)
+	}
+	cache, _ := m["cache"].(map[string]any)
+	got := map[string]float64{
+		"input": num(m["input"]), "output": num(m["output"]), "reasoning": num(m["reasoning"]),
+		"cache.read": num(cache["read"]), "cache.write": num(cache["write"]),
+	}
+	want := map[string]float64{
+		"input": input, "output": output, "reasoning": reasoning,
+		"cache.read": cacheRead, "cache.write": cacheWrite,
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("%s: usage[%s] = %v, want %v (full=%#v)", label, k, got[k], v, m)
+		}
+	}
 }
 
 // TestResidentTurnsAndEvents covers the core resident-driver contract: one

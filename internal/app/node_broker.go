@@ -18,10 +18,11 @@ import (
 
 // M6.3 Hub-side Node broker (D8 §10.1).
 //
-// The broker implements runtime.Port so the application layer (delivery, turns,
-// runtime events, obs) keeps its existing call sites and its injectable
-// runtime.Port tests. Routing is resolved inside the broker from the agent's
-// persisted node_id; the Port signatures stay node-agnostic.
+// The broker implements runtime.AgentRuntime so the application layer
+// (delivery, turns, runtime events, obs) uses one explicit contract. Routing is
+// resolved inside the broker from the agent's persisted node_id; the contract
+// methods stay node-agnostic. Legacy runtime.Port test fakes are adapted by
+// runtime.AsAgentRuntime.
 const (
 	// nodeStartAckTimeout covers DSH first-start preparation (Manager ReadyTimeout
 	// 90s + PrepareTimeout 180s worst case). Tests/fake runtime ack immediately.
@@ -83,8 +84,8 @@ type nodeAgentProjection struct {
 	LastAckedAt time.Time
 }
 
-// nodeBroker is the Hub-side executor adapter for ag-node (implements
-// runtime.Port plus the optional interfaces the app already probes).
+// nodeBroker is the Hub-side executor adapter for ag-node. It implements the
+// explicit runtime.AgentRuntime contract over the node WebSocket.
 type nodeBroker struct {
 	app *App
 
@@ -99,11 +100,6 @@ type nodeBroker struct {
 	// ack.ProcessState / event.SessionID. Pure memory, never persisted.
 	snapshots map[string]map[string]nodeAgentProjection
 	nodeBoot  map[string]string
-
-	// Per-agent wake serialization: concurrent deliveries for the same agent
-	// must issue at most one implicit hub.agent.start.
-	wakeMu    sync.Mutex
-	wakeLocks map[string]*sync.Mutex
 
 	// startAckTimeout is a test seam for nodeStartAckTimeout (wake timeout test).
 	startAckTimeout time.Duration
@@ -122,11 +118,12 @@ func newNodeBroker(a *App) *nodeBroker {
 		versions:  map[string]string{},
 		snapshots: map[string]map[string]nodeAgentProjection{},
 		nodeBoot:  map[string]string{},
-		wakeLocks: map[string]*sync.Mutex{},
 	}
 }
 
-// ----- runtime.Port -----
+// ----- runtime.AgentRuntime -----
+
+var _ runtime.AgentRuntime = (*nodeBroker)(nil)
 
 // Spawn sends hub.agent.start and waits for the node acknowledgement (sent
 // after Manager.Spawn returns: ready, or an error with a structured code).
@@ -192,9 +189,28 @@ func (b *nodeBroker) SendWithSeq(ctx context.Context, agentID, text string, mode
 }
 
 // SendWithSeqResult is SendWithSeq carrying the additive applied/degraded
-// metadata. The app delivery layer prefers it over the legacy Mode-only
-// interface.
+// metadata. Node-only delivery semantics live here instead of in the app
+// layer: pre-wake the node process when its snapshot reports sleeping/stopped,
+// and retry once after an implicit wake when a deliver ack is AGENT_NOT_RUNNING.
 func (b *nodeBroker) SendWithSeqResult(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error) {
+	if err := b.preWakeForDelivery(ctx, agentID); err != nil {
+		return runtime.DeliveryResult{}, err
+	}
+	res, err := b.sendWithSeqResultOnce(ctx, agentID, text, mode, requestID, seq)
+	if err == nil {
+		return res, nil
+	}
+	woke, werr := b.wakeAfterAgentNotRunning(ctx, agentID, err)
+	if werr != nil {
+		return runtime.DeliveryResult{}, werr
+	}
+	if woke {
+		return b.sendWithSeqResultOnce(ctx, agentID, text, mode, requestID, seq)
+	}
+	return res, err
+}
+
+func (b *nodeBroker) sendWithSeqResultOnce(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error) {
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" {
 		requestID = id.New("dlv")
@@ -305,6 +321,27 @@ func (b *nodeBroker) ActiveTurnInfo(agentID string) (active bool, turnID string,
 	return false, "", false
 }
 
+// UnknownActiveTurnFallsBackToDB implements runtime.AgentRuntime. In node
+// mode an old node without a TurnActive report is unknown => not busy; the
+// Hub must never guess from stale DB status.
+func (b *nodeBroker) UnknownActiveTurnFallsBackToDB() bool { return false }
+
+// State implements runtime.AgentRuntime. The Hub-side broker has no local
+// supervisor lifecycle state; node-reported state is exposed through
+// ActiveTurn/ActiveTurnInfo and the node projection. Returning ErrUnsupported
+// preserves the legacy "unknown" result for every delivery caller instead of
+// guessing from node projections.
+func (b *nodeBroker) State(agentID string) (runtime.State, error) {
+	return "", runtime.ErrUnsupported
+}
+
+// CachedDelivery implements runtime.AgentRuntime. The broker keeps no Hub-side
+// requestId result cache: node-side dedupe is authoritative and old nodes may
+// not provide one, so this is always a miss (the legacy assertion-miss result).
+func (b *nodeBroker) CachedDelivery(agentID, requestID string) (runtime.DeliveryResult, bool) {
+	return runtime.DeliveryResult{}, false
+}
+
 // CancelTurn sends a cancel bound to expectedTurnID; the node delegates to its
 // runtime/adapter conditional cancel. A no-op/timeout mismatch still returns
 // success (cancelled false is not distinguishable over this legacy control
@@ -322,8 +359,14 @@ func (b *nodeBroker) Cancel(ctx context.Context, agentID string) error {
 }
 
 // CancelWithToken cancels only if the node's active turn still matches
-// expectedTurnToken (additive optional extension used by interrupt retries).
+// expectedTurnToken (additive optional extension used by interrupt retries
+// and reconciler auto-recovery). An empty token is refused without sending any
+// frame: a tokenless cancel would be unconditional and could kill a newer turn.
 func (b *nodeBroker) CancelWithToken(ctx context.Context, agentID, expectedTurnToken string) error {
+	expectedTurnToken = strings.TrimSpace(expectedTurnToken)
+	if expectedTurnToken == "" {
+		return shared.NewError(shared.CodeBadArg, "cancel requires a non-empty expected turn token")
+	}
 	return b.controlCommandToken(ctx, agentID, nodewire.TypeAgentCancel, expectedTurnToken)
 }
 
@@ -372,41 +415,34 @@ func (b *nodeBroker) controlCommandToken(ctx context.Context, agentID, frameType
 	return nil
 }
 
-// nodeToolOutput is the node-local tmp location confirmed by a successful
-// hub.tool.output.write ack.
-type nodeToolOutput struct {
-	TmpDir string
-	File   string
-	Bytes  int
-}
-
-// WriteToolOutput relays one oversized tool/knowledge result to the Node that
-// owns agentID and waits (bounded) for the node-local tmp ack. The full
-// serialized JSON travels in the authenticated Hub↔Node WebSocket frame; the
-// Node persists it under <workspaceRoot>/<agentId>/.agent-groups/tmp and
-// returns that node-local tmpDir/file. Old nodes that do not advertise
-// toolOutput support fail fast; a connected but silent node fails after the
-// bounded ack timeout. Never returns or falls back to a Hub-local path.
-func (b *nodeBroker) WriteToolOutput(ctx context.Context, agentID, tool, data string) (nodeToolOutput, error) {
+// PersistToolOutput implements runtime.AgentRuntime. It relays one oversized
+// tool/knowledge result to the Node that owns agentID and waits (bounded) for
+// the node-local tmp ack. The full serialized JSON travels in the
+// authenticated Hub↔Node WebSocket frame; the Node persists it under
+// <workspaceRoot>/<agentId>/.agent-groups/tmp and returns that node-local
+// tmpDir/file. Old nodes that do not advertise toolOutput support fail fast;
+// a connected but silent node fails after the bounded ack timeout. Never
+// returns or falls back to a Hub-local path.
+func (b *nodeBroker) PersistToolOutput(ctx context.Context, agentID, tool, data string) (runtime.ToolOutput, error) {
 	if b == nil || b.app == nil {
-		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed, "node broker is not configured")
+		return runtime.ToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed, "node broker is not configured")
 	}
 	if len(data) == 0 {
-		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed, "tool output is empty")
+		return runtime.ToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed, "tool output is empty")
 	}
 	agent, found, err := b.app.store.GetAgent(ctx, agentID)
 	if err != nil {
-		return nodeToolOutput{}, internal(err)
+		return runtime.ToolOutput{}, internal(err)
 	}
 	if !found {
-		return nodeToolOutput{}, shared.NewError(shared.CodeAgentNotRunning, "agent not found: "+agentID)
+		return runtime.ToolOutput{}, shared.NewError(shared.CodeAgentNotRunning, "agent not found: "+agentID)
 	}
 	node, err := b.app.resolveNodeForAgent(ctx, agent)
 	if err != nil {
-		return nodeToolOutput{}, err
+		return runtime.ToolOutput{}, err
 	}
 	if !nodeSupportsToolOutput(node) {
-		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputUnsupported,
+		return runtime.ToolOutput{}, shared.NewError(nodewire.CodeToolOutputUnsupported,
 			"node "+node.Name+" does not support node-local tool output").
 			WithHint("upgrade the node to a build that advertises toolOutput support")
 	}
@@ -416,48 +452,48 @@ func (b *nodeBroker) WriteToolOutput(ctx context.Context, agentID, tool, data st
 		CommandID: cmdID, AgentID: agentID, Tool: tool, Data: data, Bytes: len(data),
 	})
 	if err != nil {
-		return nodeToolOutput{}, internal(err)
+		return runtime.ToolOutput{}, internal(err)
 	}
 	frame := nodewire.Frame{ID: cmdID, Type: nodewire.TypeToolOutputWrite, Payload: payload}
 	// Both ends call SetReadLimit(MaxFrameBytes): reject a result that cannot
 	// fit one wire frame before creating a pending command.
 	raw, err := json.Marshal(frame)
 	if err != nil {
-		return nodeToolOutput{}, internal(err)
+		return runtime.ToolOutput{}, internal(err)
 	}
 	if len(raw) > nodewire.MaxFrameBytes {
-		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputTooLarge,
+		return runtime.ToolOutput{}, shared.NewError(nodewire.CodeToolOutputTooLarge,
 			fmt.Sprintf("tool result (%d bytes serialized) exceeds the node wire frame limit (%d bytes)", len(data), nodewire.MaxFrameBytes)).
 			WithHint("narrow the request or use offsetLines/maxLines pagination")
 	}
 	ack, err := b.sendAndWait(ctx, node.ID, agentID, frame, timeout)
 	if err != nil {
 		if se, ok := shared.AsError(err); ok {
-			return nodeToolOutput{}, se
+			return runtime.ToolOutput{}, se
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nodeToolOutput{}, shared.NewError("NODE_ACK_TIMEOUT",
+			return runtime.ToolOutput{}, shared.NewError("NODE_ACK_TIMEOUT",
 				fmt.Sprintf("node did not acknowledge tool output for agent %s within %s", agentID, timeout)).
 				WithRetryable()
 		}
-		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed,
+		return runtime.ToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed,
 			"node tool output relay failed before acknowledgement").WithRetryable()
 	}
 	tmpDir := strings.TrimSpace(ack.TmpDir)
 	file := strings.TrimSpace(ack.File)
 	if tmpDir == "" || file == "" {
-		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed,
+		return runtime.ToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed,
 			"node ack did not include a node-local tmpDir/file")
 	}
 	if file != filepath.Base(file) || file == "." || file == ".." || strings.ContainsAny(file, `/\`) {
-		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed,
+		return runtime.ToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed,
 			"node ack returned an invalid tool output file name")
 	}
 	if ack.Bytes != 0 && ack.Bytes != len(data) {
-		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed,
+		return runtime.ToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed,
 			"node ack byte count does not match the persisted result")
 	}
-	return nodeToolOutput{TmpDir: tmpDir, File: file, Bytes: len(data)}, nil
+	return runtime.ToolOutput{TmpDir: tmpDir, File: file, Bytes: len(data)}, nil
 }
 
 // toolOutputTimeout returns nodeToolOutputAckTimeout unless a test set a
@@ -633,6 +669,11 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 		p, ok := b.pending[ack.CommandID]
 		b.mu.Unlock()
 		if !ok || p.nodeID != nodeID {
+			// Node update/rollback commands are not tracked by the agent
+			// broker; let the app consume their UPDATE_FAILED/success ack.
+			if b.app.handleNodeUpdateAck(nodeID, ack) {
+				return
+			}
 			// Late ack after timeout, or from a replaced connection: ignore.
 			return
 		}
@@ -690,9 +731,9 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 		}
 		eventTurnActive := (*bool)(nil)
 		switch we.Type {
-		case string(runtime.EventTurnStarted):
+		case runtime.EventTurnStarted:
 			eventTurnActive = boolPtrFlag(true)
-		case string(runtime.EventTurnFinished):
+		case runtime.EventTurnFinished:
 			eventTurnActive = boolPtrFlag(false)
 		}
 		if we.SessionID != "" || we.RuntimeVersion != "" || we.BootID != "" || eventTurnActive != nil || we.TurnRev > 0 {
@@ -719,24 +760,10 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			})
 			b.mu.Unlock()
 		}
-		ev := runtime.Event{
-			Type:             runtime.EventType(we.Type),
-			AgentID:          we.AgentID,
-			TurnID:           we.TurnID,
-			Text:             we.Text,
-			Status:           we.Status,
-			Error:            we.Error,
-			Traceparent:      we.Traceparent,
-			SessionID:        we.SessionID,
-			RuntimeVersion:   we.RuntimeVersion,
-			ErrorCode:        we.ErrorCode,
-			ErrorRetryable:   we.ErrorRetryable,
-			ErrorRecoverable: we.ErrorRecoverable,
-			EventSeq:         we.EventSeq,
-			TurnToken:        we.TurnToken,
-			BootID:           we.BootID,
-			TurnRev:          we.TurnRev,
-		}
+		// Both nodewire.AgentEvent and runtime.Event are the neutral
+		// protocol.Event: conversion carries every shared field by construction.
+		ev := runtime.Event(we)
+
 		select {
 		case b.events <- ev:
 		default:
@@ -850,12 +877,6 @@ func specToWire(spec runtime.AgentSpec) (nodewire.AgentSpec, error) {
 		return nodewire.AgentSpec{}, shared.BadArg("agent MCP token is missing from runtime spec").
 			WithHint("the hub stores the raw agent token in <data>/agents/<id>.json; ensure it exists before starting the agent")
 	}
-	skills := make([]nodewire.Skill, 0, len(spec.Skills))
-	for _, skill := range spec.Skills {
-		skills = append(skills, nodewire.Skill{
-			ID: skill.ID, Title: skill.Title, Description: skill.Description, Content: skill.Content,
-		})
-	}
 	gitAuthorName := strings.TrimSpace(spec.Env["GIT_AUTHOR_NAME"])
 	gitAuthorEmail := strings.TrimSpace(spec.Env["GIT_AUTHOR_EMAIL"])
 	gitCommitterName := strings.TrimSpace(spec.Env["GIT_COMMITTER_NAME"])
@@ -866,32 +887,15 @@ func specToWire(spec runtime.AgentSpec) (nodewire.AgentSpec, error) {
 	if gitCommitterEmail == "" {
 		gitCommitterEmail = gitAuthorEmail
 	}
+	shared := spec.AgentSpec
+	shared.TokenEnv = tokenEnv
 	return nodewire.AgentSpec{
-		AgentID:           spec.AgentID,
-		Runtime:           spec.Runtime,
-		Model:             spec.Model,
-		Provider:          spec.Provider,
-		SessionID:         spec.SessionID,
-		PermissionMode:    spec.PermissionMode,
-		MCPURL:            spec.MCPURL,
-		TokenEnv:          tokenEnv,
+		AgentSpec:         shared,
 		Token:             token,
 		GitAuthorName:     gitAuthorName,
 		GitAuthorEmail:    gitAuthorEmail,
 		GitCommitterName:  gitCommitterName,
 		GitCommitterEmail: gitCommitterEmail,
-		Role:              spec.Role,
-		LeaderID:          spec.LeaderID,
-		RoleTemplate:      spec.RoleTemplate,
-		ProjectID:         spec.ProjectID,
-		MaxNiuma:          spec.MaxNiuma,
-		Branch:            spec.Branch,
-		SystemPrompt:      spec.SystemPrompt,
-		Skills:            skills,
-		SkillMode:         spec.SkillMode,
-		Guidance:          spec.Guidance,
-		TurnTimeoutMs:     spec.TurnTimeoutMs,
-		FollowupQueueMax:  spec.FollowupQueueMax,
 	}, nil
 }
 
@@ -1216,6 +1220,9 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 
 // agentProjection returns the latest projection reported for agentID (any node).
 func (b *nodeBroker) agentProjection(agentID string) (nodeAgentProjection, bool) {
+	if b == nil {
+		return nodeAgentProjection{}, false
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, byAgent := range b.snapshots {
@@ -1224,19 +1231,6 @@ func (b *nodeBroker) agentProjection(agentID string) (nodeAgentProjection, bool)
 		}
 	}
 	return nodeAgentProjection{}, false
-}
-
-// lockAgentWake serializes implicit wakes per agent. It returns the unlock func.
-func (b *nodeBroker) lockAgentWake(agentID string) func() {
-	b.wakeMu.Lock()
-	m := b.wakeLocks[agentID]
-	if m == nil {
-		m = &sync.Mutex{}
-		b.wakeLocks[agentID] = m
-	}
-	b.wakeMu.Unlock()
-	m.Lock()
-	return m.Unlock
 }
 
 // autoWakeStatus reports whether the visible DB status allows an implicit wake
@@ -1256,13 +1250,14 @@ func autoWakeStatus(status string) bool {
 // preWakeForDelivery checks the M6.4 snapshot before a delivery attempt: when
 // the node reports the agent process as sleeping (idle TTL) or stopped (Node
 // restart, no in-memory spec) and the DB status is still runnable, send
-// hub.agent.start with the DB-composed spec + DB session id — without touching
+// hub.agent.start with the DB-composed spec + DB session id — without changing
 // the visible agents.status — so the following deliver lands on an active
 // process. Snapshot active or unknown → no extra start.
-func (a *App) preWakeForDelivery(ctx context.Context, agentID string) error {
-	if !a.nodeExecution || a.broker == nil {
+func (b *nodeBroker) preWakeForDelivery(ctx context.Context, agentID string) error {
+	if b == nil || b.app == nil {
 		return nil
 	}
+	a := b.app
 	agent, found, err := a.store.GetAgent(ctx, agentID)
 	if err != nil {
 		return internal(err)
@@ -1270,35 +1265,35 @@ func (a *App) preWakeForDelivery(ctx context.Context, agentID string) error {
 	if !found || !autoWakeStatus(agent.Status) {
 		return nil
 	}
-	p, ok := a.broker.agentProjection(agentID)
+	p, ok := b.agentProjection(agentID)
 	if !ok {
 		return nil
 	}
 	if p.ProcessState != nodewire.ProcessStateSleeping && p.ProcessState != nodewire.ProcessStateStopped {
 		return nil
 	}
-	return a.autoWakeAgent(ctx, agentID, "snapshot_"+p.ProcessState)
+	return b.autoWakeAgent(ctx, agentID, "snapshot_"+p.ProcessState)
 }
 
 // wakeAfterAgentNotRunning handles a deliver ack with AGENT_NOT_RUNNING when
 // the snapshot was missing or stale: wake once (same status gate, same
 // per-agent serialization) and let the caller retry the deliver exactly once.
-func (a *App) wakeAfterAgentNotRunning(ctx context.Context, agentID string, lastErr error) (bool, error) {
-	if !a.nodeExecution || a.broker == nil {
+func (b *nodeBroker) wakeAfterAgentNotRunning(ctx context.Context, agentID string, lastErr error) (bool, error) {
+	if b == nil || b.app == nil {
 		return false, nil
 	}
 	se, ok := shared.AsError(lastErr)
 	if !ok || se.Code != shared.CodeAgentNotRunning {
 		return false, nil
 	}
-	agent, found, err := a.store.GetAgent(ctx, agentID)
+	agent, found, err := b.app.store.GetAgent(ctx, agentID)
 	if err != nil {
 		return false, internal(err)
 	}
 	if !found || !autoWakeStatus(agent.Status) {
 		return false, nil
 	}
-	if err := a.autoWakeAgent(ctx, agentID, "agent_not_running"); err != nil {
+	if err := b.autoWakeAgent(ctx, agentID, "agent_not_running"); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -1306,13 +1301,25 @@ func (a *App) wakeAfterAgentNotRunning(ctx context.Context, agentID string, last
 
 // autoWakeAgent sends hub.agent.start for an agent whose visible DB status still
 // allows implicit wake, without calling StartAgent and without changing
-// agents.status. Per-agent locking + a snapshot re-check make concurrent
-// deliveries issue at most one start.
+// agents.status (a stalled agent converges to idle only on runtime
+// confirmation). It shares the per-agent lifecycle lock with explicit start/
+// stop/restart/archive, so concurrent deliveries and manager actions issue at
+// most one Spawn. Lock order: callers may hold the per-agent delivery lock; the
+// lifecycle lock is always acquired after it and lifecycle helpers never take
+// the delivery lock.
+//
+// App.autoWakeAgent delegates here; a nil broker (injected in-process runtime)
+// is a no-op with the historical "not node mode" result.
 func (a *App) autoWakeAgent(ctx context.Context, agentID, reason string) error {
-	if !a.nodeExecution || a.broker == nil {
+	return a.broker.autoWakeAgent(ctx, agentID, reason)
+}
+
+func (b *nodeBroker) autoWakeAgent(ctx context.Context, agentID, reason string) error {
+	if b == nil || b.app == nil {
 		return nil
 	}
-	unlock := a.broker.lockAgentWake(agentID)
+	a := b.app
+	unlock := a.lockAgentLifecycle(agentID)
 	defer unlock()
 
 	agent, found, err := a.store.GetAgent(ctx, agentID)
@@ -1325,8 +1332,9 @@ func (a *App) autoWakeAgent(ctx context.Context, agentID, reason string) error {
 	if !autoWakeStatus(agent.Status) {
 		return shared.NewError(shared.CodeAgentNotRunning, "agent is "+agent.Status+"; not auto-waking")
 	}
-	// Another delivery may have woken it while we waited for the per-agent lock.
-	if p, ok := a.broker.agentProjection(agentID); ok && p.ProcessState == nodewire.ProcessStateActive {
+	// Another delivery or explicit start may have woken it before we acquired
+	// the lifecycle lock.
+	if b.agentProcessActive(agentID) {
 		return nil
 	}
 	spec, serr := a.buildAgentSpec(ctx, agent)
@@ -1348,9 +1356,22 @@ func (a *App) autoWakeAgent(ctx context.Context, agentID, reason string) error {
 		}
 		return err
 	}
+	// The visible agents.status is intentionally left unchanged (stalled waits
+	// for a runtime ready/idle confirmation). Explicit StartAgent treats an
+	// active node projection as already started so it cannot spawn a duplicate.
 	a.log.Info("agent auto-woke for delivery", "agentId", agentID, "reason", reason,
 		"sessionId", spec.SessionID)
 	return nil
+}
+
+// agentProcessActive reports whether the node projection says this agent's
+// runtime process is active.
+func (b *nodeBroker) agentProcessActive(agentID string) bool {
+	if b == nil {
+		return false
+	}
+	p, ok := b.agentProjection(agentID)
+	return ok && p.ProcessState == nodewire.ProcessStateActive
 }
 
 // decorateRuntimeProjection fills the M6.4 read-only projections on an Agent
@@ -1359,17 +1380,23 @@ func (a *App) autoWakeAgent(ctx context.Context, agentID, reason string) error {
 // projection (empty = unknown), sessionState derived (live|resumable|missing),
 // nodeStatus/nodeName from the agent's node via decorateNode.
 func (a *App) decorateRuntimeProjection(ctx context.Context, agent *shared.Agent) {
-	if agent == nil || !a.nodeExecution {
+	if a == nil {
 		return
 	}
+	a.broker.decorateRuntimeProjection(ctx, agent)
+}
+
+func (b *nodeBroker) decorateRuntimeProjection(ctx context.Context, agent *shared.Agent) {
+	if b == nil || b.app == nil || agent == nil {
+		return
+	}
+	a := b.app
 	processState := ""
 	effectiveSession := agent.SessionID
-	if a.broker != nil {
-		if p, ok := a.broker.agentProjection(agent.ID); ok {
-			processState = p.ProcessState
-			if p.SessionID != "" {
-				effectiveSession = p.SessionID
-			}
+	if p, ok := b.agentProjection(agent.ID); ok {
+		processState = p.ProcessState
+		if p.SessionID != "" {
+			effectiveSession = p.SessionID
 		}
 	}
 	agent.ProcessState = processState

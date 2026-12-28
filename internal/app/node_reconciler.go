@@ -3,12 +3,14 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
 	"agent-groups/internal/platform/id"
+	"agent-groups/internal/runtime"
 )
 
 // P1-D reconciler: active node judgement, outbound ping probing, and unified
@@ -72,6 +74,10 @@ type agentReconcilerState struct {
 	LastAttempt time.Time
 	Failures    int
 	QuotaLogged bool
+	// CancelSkip records the last reason a bound auto-cancel was skipped
+	// (missing turn token on an old node, turn already inactive/changed) so
+	// the skip is logged once per condition instead of every tick.
+	CancelSkip string
 }
 
 // nodeReconcilerLoop runs the low-frequency reconciliation sweep until ctx is
@@ -94,9 +100,17 @@ func (a *App) nodeReconcilerLoop(ctx context.Context) {
 }
 
 // runReconcilerTick is the single deterministic tick entry point (also invoked
-// directly by tests with a chosen timestamp).
+// directly by tests with a chosen timestamp). The nodeBroker owns the node-mode
+// gate: a nil broker (in-process runtime) makes the tick a no-op.
 func (a *App) runReconcilerTick(ctx context.Context, now time.Time) {
-	if a == nil || !a.nodeExecution || a.broker == nil {
+	if a == nil {
+		return
+	}
+	a.broker.runReconcilerTick(ctx, now)
+}
+
+func (a *App) runNodeReconcilerTick(ctx context.Context, now time.Time) {
+	if a == nil {
 		return
 	}
 	if now.IsZero() {
@@ -246,20 +260,13 @@ func (a *App) emitNodeChannelEvent(ctx context.Context, action, nodeID, state st
 // the agent projections reported for nodeID (LastAckedAt is per-agent in the
 // broker, in-memory only).
 func (a *App) nodeLastAckedAt(nodeID string) time.Time {
-	if a.broker == nil {
-		return time.Time{}
-	}
-	a.broker.mu.Lock()
-	defer a.broker.mu.Unlock()
-	var out time.Time
-	for _, p := range a.broker.snapshots[nodeID] {
-		if p.LastAckedAt.After(out) {
-			out = p.LastAckedAt
-		}
-	}
-	return out
+	return a.broker.lastAckedAtForNode(nodeID)
 }
 
+// sendNodeProbe dispatches one outbound node.ping asynchronously (CODE-07):
+// a slow/blocked node never stalls the reconciliation sweep or probe delivery
+// to other nodes. In-flight dedupe per node skips a probe while the previous
+// one for the same node is still waiting.
 func (a *App) sendNodeProbe(ctx context.Context, nodeID string, ev NodeEvidenceSnapshot, now time.Time) {
 	seq := ev.LastPingSeq + 1
 	if seq <= 0 {
@@ -279,22 +286,22 @@ func (a *App) sendNodeProbe(ctx context.Context, nodeID string, ev NodeEvidenceS
 		Type:    nodewire.TypeNodePing,
 		Payload: payload,
 	}
-	sendCtx, cancel := context.WithTimeout(ctx, nodePingSendTimeout)
-	defer cancel()
-	if err := a.SendNodeFrame(sendCtx, nodeID, frame); err != nil {
-		if a.markNodePingFailure(nodeID) {
-			a.log.Warn("reconciler: node ping send failed", "nodeId", nodeID, "epoch", ev.Epoch, "error", err)
-			a.writeReconcilerAudit(ctx, "node.ping_failed", nodeID, map[string]any{
-				"reason":          "ping_send_failed",
-				"epoch":           ev.Epoch,
-				"lastHeartbeatAt": formatHealthTime(ev.LastHeartbeatAt),
-				"error":           err.Error(),
-			}, now)
+	a.launchReconcilerAction(ctx, "node:"+nodeID, reconcilerActionTimeoutProbe, nil, func(actx context.Context) {
+		if err := a.SendNodeFrame(actx, nodeID, frame); err != nil {
+			if a.markNodePingFailure(nodeID) {
+				a.log.Warn("reconciler: node ping send failed", "nodeId", nodeID, "epoch", ev.Epoch, "error", err)
+				a.writeReconcilerAudit(ctx, "node.ping_failed", nodeID, map[string]any{
+					"reason":          "ping_send_failed",
+					"epoch":           ev.Epoch,
+					"lastHeartbeatAt": formatHealthTime(ev.LastHeartbeatAt),
+					"error":           err.Error(),
+				}, now)
+			}
+			return
 		}
-		return
-	}
-	a.clearNodePingFailure(nodeID)
-	a.RecordNodePingSent(nodeID, seq, now)
+		a.clearNodePingFailure(nodeID)
+		a.RecordNodePingSent(nodeID, seq, now)
+	})
 }
 
 func (a *App) markNodePingFailure(nodeID string) bool {
@@ -452,15 +459,24 @@ func (a *App) reconcileAgentRecovery(ctx context.Context, agent shared.Agent, h 
 		return
 	}
 	digest, hasDigestEntry := ev.Digest[agent.ID]
-	var proj nodeAgentProjection
-	hasProj := false
-	if a.broker != nil {
-		proj, hasProj = a.broker.agentProjection(agent.ID)
-	}
+	proj, hasProj := a.broker.agentProjection(agent.ID)
 	action, reason := agentRecoveryAction(agent, h, digest, hasDigestEntry, proj, hasProj)
 	if action == "" {
 		a.resetAgentRecoveryCondition(agent.ID)
 		return
+	}
+
+	// Auto-cancel is bound to the exact active turn observed in the digest.
+	// Old nodes (no turnToken) or a turn that already ended/changed are skipped
+	// instead of issuing a tokenless cancel that could kill a newer turn.
+	cancelToken := ""
+	if action == "cancel" {
+		var skipReason string
+		cancelToken, skipReason = reconcilerCancelToken(digest, hasDigestEntry, proj, hasProj)
+		if cancelToken == "" {
+			a.noteAgentCancelSkipped(agent.ID, skipReason)
+			return
+		}
 	}
 
 	since := now.Add(-time.Hour).UTC().Format(time.RFC3339)
@@ -472,63 +488,125 @@ func (a *App) reconcileAgentRecovery(ctx context.Context, agent shared.Agent, h 
 	st := a.getAgentReconcilerState(agent.ID)
 	if count >= autoRecoverPerHour {
 		if !st.QuotaLogged {
-			st.QuotaLogged = true
-			a.setAgentReconcilerState(agent.ID, st)
+			a.mutateAgentReconcilerState(agent.ID, func(st *agentReconcilerState) { st.QuotaLogged = true })
 			a.log.Warn("reconciler: agent auto-recovery hourly quota exhausted",
 				"agentId", agent.ID, "action", action, "reason", reason, "countInWindow", count)
 		}
 		return
 	}
 	if st.QuotaLogged {
-		st.QuotaLogged = false
-		a.setAgentReconcilerState(agent.ID, st)
+		a.mutateAgentReconcilerState(agent.ID, func(st *agentReconcilerState) { st.QuotaLogged = false })
 	}
 	if !st.LastAttempt.IsZero() && now.Sub(st.LastAttempt) < autoRecoverBackoff(st.Failures) {
 		return
 	}
 
-	var actErr error
-	switch action {
-	case "wake":
-		actErr = a.autoWakeAgent(ctx, agent.ID, "reconciler_"+reason)
-	case "cancel":
-		actErr = a.runtime.Cancel(ctx, agent.ID)
+	hCopy := *h
+	evidence := buildAgentRecoveryEvidence(agent, ev, digest, hasDigestEntry, proj, hasProj, &hCopy)
+	timeout := reconcilerActionTimeoutWake
+	if action == "cancel" {
+		timeout = reconcilerActionTimeoutCancel
 	}
-	st.LastAttempt = now
-	if actErr != nil {
-		st.Failures++
-	} else {
-		st.Failures = 0
-	}
-	a.setAgentReconcilerState(agent.ID, st)
+	key := "agent:" + agent.ID
+	// Reserve LastAttempt synchronously once the action slot is claimed so a
+	// second tick during the async action cannot dispatch a duplicate, while
+	// the slow runtime/node call itself runs off the sweep goroutine.
+	launched := a.launchReconcilerAction(ctx, key, timeout, func() {
+		a.mutateAgentReconcilerState(agent.ID, func(st *agentReconcilerState) {
+			st.LastAttempt = now
+			st.CancelSkip = ""
+		})
+	}, func(actx context.Context) {
+		var actErr error
+		switch action {
+		case "wake":
+			actErr = a.autoWakeAgent(actx, agent.ID, "reconciler_"+reason)
+		case "cancel":
+			actErr = a.cancelAgentTurnWithToken(actx, agent.ID, cancelToken)
+		}
+		a.mutateAgentReconcilerState(agent.ID, func(st *agentReconcilerState) {
+			if actErr != nil {
+				st.Failures++
+			} else {
+				st.Failures = 0
+			}
+		})
 
-	detail := map[string]any{
-		"action":        action,
-		"reason":        reason,
-		"countInWindow": count + 1,
-		"evidence":      buildAgentRecoveryEvidence(agent, ev, digest, hasDigestEntry, proj, hasProj, h),
-		"success":       actErr == nil,
-	}
-	if actErr != nil {
-		detail["error"] = actErr.Error()
-	}
-	a.writeReconcilerAudit(ctx, autoRecoverAuditAction, agent.ID, detail, now)
-	if actErr != nil {
-		a.log.Warn("reconciler: agent auto-recovery failed",
-			"agentId", agent.ID, "action", action, "reason", reason, "error", actErr)
+		detail := map[string]any{
+			"action":        action,
+			"reason":        reason,
+			"countInWindow": count + 1,
+			"evidence":      evidence,
+			"success":       actErr == nil,
+		}
+		if cancelToken != "" {
+			detail["expectedTurnToken"] = cancelToken
+		}
+		if actErr != nil {
+			detail["error"] = actErr.Error()
+		}
+		a.writeReconcilerAudit(ctx, autoRecoverAuditAction, agent.ID, detail, now)
+		if actErr != nil {
+			a.log.Warn("reconciler: agent auto-recovery failed",
+				"agentId", agent.ID, "action", action, "reason", reason, "error", actErr)
+			return
+		}
+		a.log.Info("reconciler: agent auto-recovered",
+			"agentId", agent.ID, "action", action, "reason", reason, "countInWindow", count+1)
+		a.publish("agent.recovered", map[string]any{
+			"agentId":       agent.ID,
+			"nodeId":        agent.NodeID,
+			"action":        action,
+			"reason":        reason,
+			"countInWindow": count + 1,
+			"health":        hCopy,
+			"recoveredAt":   formatHealthTime(now),
+		})
+	})
+	if !launched {
 		return
 	}
-	a.log.Info("reconciler: agent auto-recovered",
-		"agentId", agent.ID, "action", action, "reason", reason, "countInWindow", count+1)
-	a.publish("agent.recovered", map[string]any{
-		"agentId":       agent.ID,
-		"nodeId":        agent.NodeID,
-		"action":        action,
-		"reason":        reason,
-		"countInWindow": count + 1,
-		"health":        h,
-		"recoveredAt":   formatHealthTime(now),
-	})
+}
+
+// reconcilerCancelToken resolves the digest's active-turn token for a bound
+// auto-cancel. ok=false with a skip reason means the cancel must not be sent:
+// the node is old (no token), the turn already ended, or the broker projection
+// shows a different (newer) turn token has started since the digest.
+func reconcilerCancelToken(digest nodewire.AgentDigest, hasDigest bool, proj nodeAgentProjection, hasProj bool) (token, skipReason string) {
+	if !hasDigest {
+		return "", "missing_turn_token"
+	}
+	token = strings.TrimSpace(digest.TurnToken)
+	if token == "" {
+		return "", "missing_turn_token"
+	}
+	if hasProj {
+		if proj.TurnActive != nil && !*proj.TurnActive {
+			return "", "turn_inactive"
+		}
+		if pt := strings.TrimSpace(proj.TurnToken); pt != "" && pt != token {
+			return "", "turn_changed"
+		}
+	}
+	return token, ""
+}
+
+// cancelAgentTurnWithToken requests a conditional cancel bound to the exact
+// turn token. Runtimes without token-bound cancel are refused: never fall back
+// to an unconditional Cancel that could interrupt a newer turn.
+func (a *App) cancelAgentTurnWithToken(ctx context.Context, agentID, expectedTurnToken string) error {
+	expectedTurnToken = strings.TrimSpace(expectedTurnToken)
+	if expectedTurnToken == "" {
+		return shared.NewError(shared.CodeBadArg, "auto-cancel requires a non-empty expected turn token")
+	}
+	if a.runtime == nil {
+		return shared.NewError(shared.CodeInternal, "runtime is not configured")
+	}
+	err := a.runtime.CancelWithToken(ctx, agentID, expectedTurnToken)
+	if errors.Is(err, runtime.ErrUnsupported) {
+		return shared.NewError(shared.CodeInternal, "runtime does not support token-bound cancel")
+	}
+	return err
 }
 
 func autoRecoverBackoff(failures int) time.Duration {
@@ -578,6 +656,8 @@ func buildAgentRecoveryEvidence(agent shared.Agent, ev NodeEvidenceSnapshot, dig
 	if hasDigestEntry {
 		evidence["processState"] = digest.ProcessState
 		evidence["turnActive"] = digest.TurnActive
+		evidence["turnToken"] = digest.TurnToken
+		evidence["turnRev"] = digest.TurnRev
 		evidence["lastEventAt"] = digest.LastEventAt
 		evidence["queueDepth"] = digest.QueueDepth
 		evidence["queueFull"] = digest.QueueFull
@@ -600,26 +680,39 @@ func (a *App) getAgentReconcilerState(agentID string) agentReconcilerState {
 	return a.reconcilerAgents[agentID]
 }
 
-func (a *App) setAgentReconcilerState(agentID string, st agentReconcilerState) {
+func (a *App) mutateAgentReconcilerState(agentID string, fn func(st *agentReconcilerState)) {
 	a.reconcilerMu.Lock()
+	defer a.reconcilerMu.Unlock()
 	if a.reconcilerAgents == nil {
 		a.reconcilerAgents = map[string]agentReconcilerState{}
 	}
+	st := a.reconcilerAgents[agentID]
+	fn(&st)
 	a.reconcilerAgents[agentID] = st
-	a.reconcilerMu.Unlock()
 }
 
 func (a *App) resetAgentRecoveryCondition(agentID string) {
-	a.reconcilerMu.Lock()
-	if a.reconcilerAgents == nil {
-		a.reconcilerAgents = map[string]agentReconcilerState{}
+	a.mutateAgentReconcilerState(agentID, func(st *agentReconcilerState) {
+		if st.Failures != 0 || st.QuotaLogged || st.CancelSkip != "" {
+			st.Failures = 0
+			st.QuotaLogged = false
+			st.CancelSkip = ""
+		}
+	})
+}
+
+func (a *App) noteAgentCancelSkipped(agentID, skipReason string) {
+	first := false
+	a.mutateAgentReconcilerState(agentID, func(st *agentReconcilerState) {
+		if st.CancelSkip != skipReason {
+			st.CancelSkip = skipReason
+			first = true
+		}
+	})
+	if first {
+		a.log.Warn("reconciler: agent auto-cancel skipped",
+			"agentId", agentID, "reason", skipReason)
 	}
-	if st, ok := a.reconcilerAgents[agentID]; ok && (st.Failures != 0 || st.QuotaLogged) {
-		st.Failures = 0
-		st.QuotaLogged = false
-		a.reconcilerAgents[agentID] = st
-	}
-	a.reconcilerMu.Unlock()
 }
 
 func (a *App) writeReconcilerAudit(ctx context.Context, action, target string, detail map[string]any, now time.Time) {

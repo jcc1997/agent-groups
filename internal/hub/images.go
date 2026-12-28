@@ -25,6 +25,10 @@ func (s *Server) handleUploadImage(w http.ResponseWriter, r *http.Request) {
 				WithHint("compress or resize the image before uploading"))
 			return
 		}
+		if isTimeoutError(err) {
+			writeError(w, shared.NewError(shared.CodeRequestTimeout, "request body read timed out").WithRetryable())
+			return
+		}
 		writeError(w, shared.BadArg("read request body failed"))
 		return
 	}

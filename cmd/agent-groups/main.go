@@ -39,6 +39,16 @@ var version = "0.1.0-dev"
 // defaultMCPQPS is the D3 §1.6 per-agent tool-call limit (config has no key yet).
 const defaultMCPQPS = 10
 
+// Graceful shutdown budgets are independent and each starts from a fresh
+// context so an exhausted HTTP budget cannot starve application shutdown.
+// Worst case: 3s HTTP + 5s app + 8s local Node (localNodeStopTimeout) = 16s,
+// under deploy/agent-groups-hub.service TimeoutStopSec=20 (4s margin before
+// systemd SIGKILLs the unit's cgroup).
+const (
+	hubHTTPShutdownTimeout = 3 * time.Second
+	hubAppShutdownTimeout  = 5 * time.Second
+)
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		var refusal *sqlite.RefusalError
@@ -165,10 +175,15 @@ func runHub(args []string) error {
 	mcpURL := mcpEndpointURL(cfg.Server.PublicURL, cfg.Server.Host, cfg.Server.Port)
 
 	// OTel tracer with local JSONL exporter (obs-shape §3; full sampling).
-	tracer, terr := obs.NewTracer(dataDir)
+	// obs.enabled=false is a quiet instance: no tracer, turn records, metrics
+	// or obs files at all.
+	obsRotation := obs.RotationFor(cfg.Obs)
+	tracer, terr := newObsTracer(cfg, dataDir)
 	if terr != nil {
 		slog.Warn("tracer setup failed; traces disabled", "error", terr)
-	} else {
+		tracer = nil
+	}
+	if tracer != nil {
 		defer func() {
 			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -200,8 +215,9 @@ func runHub(args []string) error {
 		DeliveryRetryBackoff: time.Duration(cfg.Delivery.RetryBackoffMs) * time.Millisecond,
 		TmpRetentionDays:     cfg.Tmp.RetentionDays,
 		TmpMaxPerAgentMB:     cfg.Tmp.MaxPerAgentMB,
-		TurnRecords:          true,
-		Metrics:              true,
+		ObsRotation:          obsRotation,
+		TurnRecords:          cfg.Obs.Enabled,
+		Metrics:              cfg.Obs.Enabled,
 		Tracer:               tracer,
 		Logger:               slog.Default(),
 	})
@@ -216,19 +232,17 @@ func runHub(args []string) error {
 		committer.SetTracer(autogitTracerAdapter{tracer: tracer})
 	}
 	srv := hub.New(hub.Deps{Config: cfg, App: application, DataDir: dataDir, WebDir: webDir, Version: version, Logger: slog.Default(), Tracer: tracer})
-	httpSrv := &http.Server{
-		Addr:              addr,
-		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	httpSrv := newHTTPServer(addr, srv.Handler())
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpSrv.ListenAndServe() }()
 
 	localNodeURL := fmt.Sprintf("http://127.0.0.1:%d", cfg.Server.Port)
-	if stopLocal, lerr := startLocalNode(ctx, application, dataDir, localNodeURL, slog.Default()); lerr != nil {
+	var stopLocal func()
+	if fn, lerr := startLocalNode(ctx, application, dataDir, localNodeURL, slog.Default(), obsRotation); lerr != nil {
 		slog.Warn("auto local node unavailable", "error", lerr)
 	} else {
+		stopLocal = fn
 		defer stopLocal()
 	}
 
@@ -244,10 +258,26 @@ func runHub(args []string) error {
 
 	select {
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(shutdownCtx)
-		application.Shutdown(shutdownCtx)
+		// 1) End active SSE streams first so http.Server.Shutdown does not sit
+		// on its whole budget waiting for Boss pages to disconnect; every phase
+		// below gets its own fresh budget.
+		srv.BeginShutdown()
+		httpCtx, cancelHTTP := context.WithTimeout(context.Background(), hubHTTPShutdownTimeout)
+		if err := httpSrv.Shutdown(httpCtx); err != nil {
+			slog.Warn("http shutdown incomplete", "error", err)
+		}
+		cancelHTTP()
+		// 2) Application shutdown with a fresh budget: dispatcher.stop persists
+		// unflushed delivery batches while the DB is still open, then background
+		// loops are drained.
+		appCtx, cancelApp := context.WithTimeout(context.Background(), hubAppShutdownTimeout)
+		application.Shutdown(appCtx)
+		cancelApp()
+		// 3) Gracefully stop the local Node (SIGTERM + wait, SIGKILL only on
+		// timeout) while the store is still open and defers have not run yet.
+		if stopLocal != nil {
+			stopLocal()
+		}
 		return nil
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
@@ -255,6 +285,38 @@ func runHub(args []string) error {
 		}
 		return fmt.Errorf("http serve: %w", err)
 	}
+}
+
+// Hub HTTP connection timeouts (SEC-7). No global WriteTimeout: SSE streams,
+// node WebSockets and large file downloads are long-lived; per-route read/
+// handler/write bounds live in internal/hub/timeouts.go instead.
+const (
+	hubReadHeaderTimeout = 10 * time.Second
+	// hubReadTimeout is the connection-level cap for reading a whole request
+	// including its body. It is generous enough for slow image uploads; hub
+	// middleware tightens normal JSON API bodies to 30s.
+	hubReadTimeout = 2 * time.Minute
+	// hubIdleTimeout closes idle keep-alive connections between requests.
+	hubIdleTimeout = 120 * time.Second
+)
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: hubReadHeaderTimeout,
+		ReadTimeout:       hubReadTimeout,
+		IdleTimeout:       hubIdleTimeout,
+	}
+}
+
+// newObsTracer builds the hub tracer only when obs.enabled is true; a quiet
+// instance (e.g. preview) gets nil so no traces.jsonl is created or written.
+func newObsTracer(cfg config.Config, dataDir string) (*obs.Tracer, error) {
+	if !cfg.Obs.Enabled {
+		return nil, nil
+	}
+	return obs.NewTracerWithRotation(dataDir, obs.RotationFor(cfg.Obs))
 }
 
 // resolveWebDir validates the optional `--web-dir` escape hatch used in
@@ -347,7 +409,10 @@ func ensureBossToken(db *sqlite.DB) (string, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("lookup boss token: %w", err)
 	}
-	raw, hash := token.Generate(token.KindBoss)
+	raw, hash, err := token.Generate(token.KindBoss)
+	if err != nil {
+		return "", fmt.Errorf("generate boss token: %w", err)
+	}
 	_, err = db.Exec(
 		`INSERT INTO access_tokens (id, token_hash, kind, created_at) VALUES (?, ?, ?, ?)`,
 		id.New("tok"), hash, token.KindBoss, time.Now().UTC().Format(time.RFC3339),

@@ -1,6 +1,7 @@
 import { api } from './client'
 import { asRecord, listOf, omitEmpty, pick, pickBool, pickNumber, pickString } from './normalize'
 import { parseChatImages } from '../lib/chatImages'
+import { normalizeRoomKind } from '../lib/roomIdentity'
 import { parseReference } from '../lib/referenceCards'
 import type {
   DecisionState,
@@ -11,23 +12,20 @@ import type {
   RequestResult,
   RequestState,
   Room,
-  RoomKind,
   RoomLatestMessage,
   RoomMember,
   RoomMemberLike,
   SendMessageInput,
 } from './types'
 
-export const BOSS_AUTHOR = 'boss'
+export {
+  roomMemberDisplayName,
+  roomMemberId,
+  roomMemberIds,
+  roomMemberRole,
+} from '../lib/roomIdentity'
 
-function normalizeRoomKind(raw: string): RoomKind {
-  const kind = raw.toLowerCase()
-  if (kind === 'boss' || kind === 'dm') return 'boss'
-  // Stage 4 v7 renamed direct→leader and work→office; tolerate both.
-  if (kind.includes('direct') || kind === 'leader') return 'leader'
-  if (kind === 'work' || kind === 'office') return 'office'
-  return kind
-}
+export const BOSS_AUTHOR = 'boss'
 
 function normalizeMembers(record: Record<string, unknown>): RoomMemberLike[] {
   const members: RoomMemberLike[] = []
@@ -65,27 +63,6 @@ function normalizeMembers(record: Record<string, unknown>): RoomMemberLike[] {
     }
   }
   return members
-}
-
-/** Agent id (or legacy string id) for a room member row. */
-export function roomMemberId(member: RoomMemberLike): string {
-  if (typeof member === 'string') return member
-  const role = (member.role ?? '').toLowerCase()
-  if (role === 'boss' && !member.agentId) return member.id ?? 'boss'
-  if (member.agentId) return member.agentId
-  return member.id ?? ''
-}
-
-export function roomMemberRole(member: RoomMemberLike): string {
-  return typeof member === 'string' ? '' : (member.role ?? '').toLowerCase()
-}
-
-export function roomMemberDisplayName(member: RoomMemberLike): string {
-  return typeof member === 'string' ? '' : (member.displayName ?? '')
-}
-
-export function roomMemberIds(room: Pick<Room, 'members'> | undefined): string[] {
-  return (room?.members ?? []).map(roomMemberId).filter(Boolean)
 }
 
 function normalizeRoomLatestMessage(raw: unknown): RoomLatestMessage | undefined {

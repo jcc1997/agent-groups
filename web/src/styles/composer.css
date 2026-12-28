@@ -6,7 +6,9 @@
     align-items: stretch;
     width: 100%;
     flex: 1 1 auto;
-    padding: var(--space-1-5);
+    /* Feedback 138/140: the box is the single padding layer; the editor and
+       outer containers add none, so single-line input stays compact. */
+    padding: var(--space-0-5) var(--space-1-5);
     border: 1px solid var(--hair-strong);
     border-radius: 12px;
     background: var(--sheet);
@@ -17,7 +19,7 @@
     border-color: var(--copper);
     box-shadow: 0 0 0 3px rgba(160, 78, 44, .1), 0 8px 28px -20px rgba(27, 26, 23, .3);
   }
-  /* The send action belongs to the input row, not to an absolute overlay. */
+  /* The send action belongs to the bottom toolbar row, not to an absolute overlay. */
   .composer-send {
     position: static;
     flex: 0 0 auto;
@@ -25,7 +27,7 @@
     place-items: center;
     width: 30px;
     height: 30px;
-    margin: 0 0 var(--space-0-5) var(--space-1);
+    margin: 0;
     border: 0;
     border-radius: 50%;
     background: var(--copper);
@@ -34,14 +36,50 @@
   .composer-send:disabled { background: var(--hair-strong); color: var(--sheet); cursor: default; }
 }
 
-/* Rich editor + attachments (Codex-like composer). */
+/* Adaptive Codex-like composer (feedback 110/111/133): a compact single row
+   (+ | text | send) while the content fits one line; once the text needs to
+   wrap it switches to the two-row layout (text above; + on the left, send on
+   the right below). Text never runs under the buttons: it grows to max-height
+   and scrolls inside the editor. */
 .composer-input-row {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-1);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "attach editor send";
+  align-items: center;
+  column-gap: var(--space-1);
+  min-width: 0;
   width: 100%;
 }
+.composer-editor {
+  grid-area: editor;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  max-height: 160px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* No padding of its own (feedback 140): box/outer container owns spacing. */
+  padding: 0;
+  font-size: 13px;
+  /* Feedback 173: the single-line row is 30px tall (+ / text / send). Matching
+     the line box to the 30px buttons centers the text with them. */
+  line-height: 30px;
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.composer-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  pointer-events: none;
+}
+.composer-toolbar {
+  display: contents;
+}
 .composer-attach {
+  grid-area: attach;
   flex: 0 0 auto;
   width: 30px;
   height: 30px;
@@ -53,31 +91,36 @@
   color: var(--muted);
 }
 .composer-attach:hover { background: var(--sheet-2); color: var(--ink); }
-.composer-editor {
-  flex: 1;
+.composer-send { grid-area: send; margin-left: 0; }
+/* Multiline: the text gets its own zone above a bottom toolbar row. */
+.composer--multiline .composer-box {
+  /* Multiline keeps a little breathing room, still one padding layer. */
+  padding: var(--space-1-5) var(--space-2);
+}
+.composer--multiline .composer-input-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+}
+/* Once the text wraps, restore the normal 1.5 line-height for readability. */
+.composer--multiline .composer-editor { line-height: 1.5; }
+.composer--multiline .composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  width: 100%;
   min-width: 0;
-  min-height: 30px;
-  max-height: 160px;
-  overflow: auto;
-  padding: var(--space-1-5) var(--space-1) var(--space-1-5) var(--space-1);
-  font-size: 13px;
-  line-height: 1.5;
-  outline: none;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
-.composer-editor:empty::before {
-  content: attr(data-placeholder);
-  color: var(--muted);
-  pointer-events: none;
-}
-/* Attachments stack above the input row, never beside it. */
+.composer--multiline .composer-send { margin-left: auto; }
+/* Attachments stack above the input area, never beside it. */
 .composer-attachments {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   width: 100%;
-  padding: 0 var(--space-2) var(--space-2) var(--space-9);
+  padding: 0 var(--space-2) var(--space-2);
 }
 .composer-attachment {
   position: relative;
@@ -93,14 +136,25 @@
   position: absolute;
   top: 2px;
   right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 18px;
   height: 18px;
+  padding: 0;
   border: 0;
   border-radius: 50%;
   background: rgba(27, 26, 23, .68);
-  color: var(--sheet);
-  font-size: 12px;
+  color: #fffdf9;
+  font-size: 0;
   line-height: 1;
+  cursor: pointer;
+}
+.composer-attachment button svg { display: block; width: 10px; height: 10px; }
+.composer-attachment button:hover { background: rgba(27, 26, 23, .9); }
+.composer-attachment button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--sheet), 0 0 0 3px var(--ink-2);
 }
 .composer-attachment.has-error { border-color: var(--red); }
 .composer-attachment-name {
@@ -117,7 +171,7 @@
 }
 .composer-attachment-error {
   margin: 0;
-  padding: 0 var(--space-2) var(--space-1) var(--space-9);
+  padding: 0 var(--space-2) var(--space-1);
   color: var(--red);
   font-size: 10.5px;
   line-height: 1.5;
@@ -128,10 +182,19 @@
   right: 0;
   bottom: 0;
   padding: var(--space-0-5) var(--space-0-75);
-  background: rgba(255, 255, 255, .88);
+  background: var(--red-soft);
   font-size: 8.5px;
 }
-.composer-box.is-dragging { outline: 2px dashed var(--accent, #6b8afd); outline-offset: -4px; }
+.composer-box.is-dragging { outline: 2px dashed var(--copper); outline-offset: -4px; }
+
+/* Borderless variant (thread panel): the container already draws the boundary,
+   so the composer box drops its own border/background (single border, no double). */
+.composer--borderless .composer-box,
+.composer--borderless .composer-box:focus-within {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
 
 /* Narrow rooms: give the send action a real inset from the box edge. */
 @media (max-width: 720px) {

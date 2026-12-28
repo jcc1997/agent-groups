@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { IMAGE_LIMITS } from '../../src/api/images'
@@ -114,5 +116,35 @@ describe('Composer image attachments', () => {
     await wrapper.get('[data-testid="composer-attachment-remove"]').trigger('click')
     expect(wrapper.findAll('[data-testid="composer-attachment"]')).toHaveLength(0)
     expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('centers the remove cross in its round button (198)', async () => {
+    const { wrapper } = mountComposer()
+    addFiles(wrapper, [imageFile()])
+    await flushPromises()
+
+    const remove = wrapper.get('[data-testid="composer-attachment-remove"]')
+    expect(remove.attributes('type')).toBe('button')
+    expect(remove.attributes('aria-label')).toBe('移除图片')
+    // SVG cross (not a text glyph) so the mark is geometrically centered.
+    const icon = remove.get('svg')
+    expect(icon.attributes('aria-hidden')).toBe('true')
+    expect(icon.attributes('viewBox')).toBe('0 0 12 12')
+    expect(icon.findAll('path, line').length).toBeGreaterThan(0)
+    expect(remove.findAll('svg').length).toBe(1)
+
+    const css = readFileSync(resolve(process.cwd(), 'src/styles/composer.css'), 'utf8')
+    const buttonRule = /\.composer-attachment button\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(buttonRule).toMatch(/display:\s*(inline-)?flex/)
+    expect(buttonRule).toMatch(/align-items:\s*center/)
+    expect(buttonRule).toMatch(/justify-content:\s*center/)
+    expect(buttonRule).toMatch(/width:\s*18px/)
+    expect(buttonRule).toMatch(/height:\s*18px/)
+    expect(buttonRule).toMatch(/padding:\s*0/)
+    expect(buttonRule).toMatch(/border-radius:\s*50%/)
+    expect(buttonRule).toMatch(/line-height:\s*1/)
+    const iconRule = /\.composer-attachment button svg\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(iconRule).toMatch(/display:\s*block/)
+    expect(css).toMatch(/\.composer-attachment button:hover[^{]*\{[^}]*background:/)
   })
 })

@@ -14,6 +14,8 @@
 //	FAKE_DSH_FAIL_HELLO=1        reject hello, then exit
 //	FAKE_DSH_CRASH_FILE=path     append one line per start (crash counter)
 //	FAKE_DSH_CRASH_TIMES=N       exit(1) after ready for the first N starts
+//	FAKE_DSH_CRASH_ON_TURN=N     exit(1) during deliver for the first N starts
+//	                             (uses FAKE_DSH_CRASH_FILE as start counter)
 //	FAKE_DSH_EXIT_AFTER_READY=1  exit(1) right after ready_result
 //	FAKE_DSH_EMIT_TEXT=1         also emit turn.text events
 //	FAKE_DSH_IGNORE_CANCEL=1     reply cancel_result ok:false UNSUPPORTED
@@ -140,6 +142,8 @@ func timeoutFirst() bool {
 	return true
 }
 
+var processStart int
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
 		version := envOr("FAKE_DSH_VERSION", "0.2.2-rc.5")
@@ -158,6 +162,7 @@ func main() {
 	}
 	dumpEnv()
 	startCount := crashTick()
+	processStart = startCount
 
 	for {
 		connect()
@@ -279,6 +284,11 @@ func handleDeliver(f *frame) {
 	activeMu.Unlock()
 	sendEvent("turn.started", map[string]any{"turn": turnSeq})
 	sendEvent("status", map[string]any{"status": "running"})
+	if n := crashOnTurnTimes(); n > 0 && processStart <= n {
+		logf("simulated crash during turn (start %d/%d)", processStart, n)
+		time.Sleep(20 * time.Millisecond)
+		os.Exit(1)
+	}
 	if emitText {
 		sendEvent("turn.text", map[string]any{"turn": turnSeq, "text": "fake assistant text"})
 	}
@@ -419,6 +429,14 @@ func crashTick() int {
 
 func crashTimes() int {
 	value, err := strconv.Atoi(os.Getenv("FAKE_DSH_CRASH_TIMES"))
+	if err != nil {
+		return 0
+	}
+	return value
+}
+
+func crashOnTurnTimes() int {
+	value, err := strconv.Atoi(os.Getenv("FAKE_DSH_CRASH_ON_TURN"))
 	if err != nil {
 		return 0
 	}

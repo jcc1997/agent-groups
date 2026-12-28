@@ -2,11 +2,16 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { PageProps } from '../../types'
 import type { ReferenceCard } from '../../lib/referenceCards'
+import { leaderProjectId } from '../../lib/issueRefs'
 import { consumeListFocusPending, markListFocusPending } from '../../lib/listFocusIntent'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { useChatScroll } from '../../composables/useChatScroll'
 import { useViewport } from '../../composables/useViewport'
-import { leaderPresence } from '../../lib/leader'
+import {
+  LEADER_PRESENCE_ICON,
+  LEADER_PRESENCE_LABEL,
+  leaderPresence,
+} from '../../lib/leader'
 import {
   buildLeaderViews,
   buildCoSView,
@@ -17,12 +22,26 @@ import {
 } from '../../lib/leaderView'
 import { errorMessage } from '../../api/client'
 import { listNodes, type ExecutionNode } from '../../api/nodes'
-import { roomMemberId, roomMemberIds, roomMemberRole } from '../../api/rooms'
 import type { Room } from '../../api/types'
-import { roomListKind, type RoomListRow } from '../../lib/roomList'
+import {
+  directRoomOfLeader,
+  isListedRoomKind,
+  leaderIdForDirectRoom,
+  resolveRoomLeader,
+  roomMemberDisplayName,
+  roomMemberId,
+} from '../../lib/roomIdentity'
+import type { RoomListRow } from '../../lib/roomList'
+import {
+  isLeaderConfigRoute,
+  isLeaderDetailRoute,
+  isRoomRoute,
+  isRoomsIndexRoute,
+} from '../../lib/routeTable'
 import { hashTargetId, routePath } from '../../router'
 import { usePageSettled } from '../../lib/pageSettled'
 import { scrollElementIntoView } from '../../lib/hashScroll'
+import { buildMessageStream } from '../../lib/messageStream'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
 import { useMetaStore } from '../../stores/meta'
@@ -34,13 +53,16 @@ import Button from '../ui/Button.vue'
 import Composer from '../ui/Composer.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
-import Icon from '../Icon.vue'
+import Icon from '../ui/Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import MessageBubble from '../ui/MessageBubble.vue'
+import MessageDateDivider from '../ui/MessageDateDivider.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
+import TeamAvatar from '../ui/TeamAvatar.vue'
 import ThreadPanel from '../ui/ThreadPanel.vue'
 import RoomActivityLine from '../room/RoomActivityLine.vue'
+import WorkingIndicator from '../room/WorkingIndicator.vue'
 import LeaderConfig from '../LeaderConfig.vue'
 import CreateLeaderDialog from './CreateLeaderDialog.vue'
 import DesktopLeaderIndex from './DesktopLeaderIndex.vue'
@@ -87,8 +109,10 @@ const directRoomIds = computed<Record<string, string>>(() => {
   const directIds: Record<string, string> = {}
   for (const agent of agents.agents) {
     if (agent.role === 'niuma' || agent.role === 'cos') continue
-    const direct = rooms.roomsOf(agent.id).find((room) => room.kind === 'leader' || room.kind === 'direct')
-    if (direct) directIds[agent.id] = direct.id
+    const direct = directRoomOfLeader(rooms.roomsOf(agent.id), agent, {
+      allowLeaderFieldFallback: false,
+    })
+    if (direct) directIds[agent.id] = direct
   }
   return directIds
 })
@@ -158,53 +182,37 @@ watch(
 
 /** Leader id derived from a room summary: member role=leader, direct/team match. */
 function roomLeaderId(room: Room | undefined): string {
-  if (!room) return ''
-  for (const member of room.members ?? []) {
-    if (roomMemberRole(member) === 'leader') {
-      const id = roomMemberId(member)
-      if (id) return id
-    }
-  }
-  if (room.agentId && allLeaders.value.some((item) => item.id === room.agentId)) return room.agentId
-  const byDirect = allLeaders.value.find((item) => item.directRoomId === room.id)
-  if (byDirect) return byDirect.id
-  const memberIds = roomMemberIds(room)
-  const byMember = allLeaders.value.find((item) => memberIds.includes(item.id))
-  if (byMember) return byMember.id
-  const byAgentRooms = allLeaders.value.find((item) =>
-    (rooms.roomIdsByAgent[item.id] ?? []).includes(room.id),
-  )
-  if (byAgentRooms) return byAgentRooms.id
-  return room.agentId ?? ''
+  return resolveRoomLeader(room, allLeaders.value, {
+    profile: 'route',
+    roomIdsByAgent: rooms.roomIdsByAgent,
+  })
 }
 
 const routeRoom = computed<Room | undefined>(() =>
-  props.route.name === 'leader' ? rooms.roomsById[props.route.leaderId] : undefined,
+  isRoomRoute(props.route) ? rooms.roomsById[props.route.leaderId] : undefined,
 )
 const routeRoomListed = computed(() => {
   const room = routeRoom.value
-  return room && roomListKind(room) ? room.id : ''
+  return room && isListedRoomKind(room) ? room.id : ''
 })
 // /rooms/{roomId} resolves a leader/team room to its leader; legacy
 // /rooms/{leaderId} links still map to that leader's Leader room.
 const routeLeaderId = computed(() => {
-  if (props.route.name === 'leader-config') return props.route.leaderId
-  if (props.route.name !== 'leader') return ''
+  if (isLeaderConfigRoute(props.route)) return props.route.leaderId
+  if (!isRoomRoute(props.route)) return ''
   const segment = props.route.leaderId
   if (!segment) return ''
   if (routeRoomListed.value) return roomLeaderId(routeRoom.value) || segment
   if (agents.byId.get(segment)?.role === 'leader') return segment
-  const directLeader = Object.entries(directRoomIds.value).find(([, roomId]) => roomId === segment)
-  if (directLeader) return directLeader[0]
-  const roomMatch = allLeaders.value.find((item) => item.directRoomId === segment)
-  if (roomMatch) return roomMatch.id
+  const directLeaderId = leaderIdForDirectRoom(directRoomIds.value, allLeaders.value, segment)
+  if (directLeaderId !== null) return directLeaderId
   return segment
 })
 const activeId = ref(routeLeaderId.value || '')
 const paneMode = ref<'closed' | 'narrow' | 'open'>(
   routeLeaderId.value ? 'open' : activeId.value ? 'narrow' : 'closed',
 )
-const roomRoute = computed(() => props.route.name === 'leader' || props.route.name === 'leader-config')
+const roomRoute = computed(() => isLeaderDetailRoute(props.route))
 const viewState = computed<'closed' | 'narrow' | 'open'>(() => {
   if (isCompact.value) return roomRoute.value ? 'open' : 'closed'
   return paneMode.value
@@ -216,6 +224,9 @@ const selectedId = computed(() => routeLeaderId.value || activeId.value)
 const leader = computed<LeaderView | undefined>(() =>
   allLeaders.value.find((item) => item.id === selectedId.value),
 )
+// Project context for `#11` issue links in this room: only the leader's bound
+// default project; unbound leaders keep references as plain text.
+const roomProjectId = computed(() => leaderProjectId(leader.value?.agent))
 const activeRoomId = computed(() => {
   if (routeRoomListed.value) return routeRoomListed.value
   return leader.value?.directRoomId || allLeaders.value.find((item) => item.id === activeId.value)?.directRoomId || ''
@@ -245,11 +256,11 @@ watch(routeLeaderId, (id) => {
 watch(
   () => props.route,
   (next) => {
-    if (next.name === 'leader' || next.name === 'leader-config') {
+    if (isLeaderDetailRoute(next)) {
       activeId.value = routeLeaderId.value || next.leaderId
       const pending = consumeListFocusPending()
       paneMode.value = isCompact.value ? 'open' : pending ? 'narrow' : 'open'
-    } else if (next.name === 'leaders') {
+    } else if (isRoomsIndexRoute(next)) {
       // Desktop keeps the selected room as a narrow pane while the list regains focus.
       paneMode.value = activeId.value ? 'narrow' : 'closed'
     }
@@ -263,7 +274,7 @@ onMounted(() => {
     paneMode.value = 'narrow'
     return
   }
-  if (props.route.name === 'leader' || props.route.name === 'leader-config') paneMode.value = 'open'
+  if (isLeaderDetailRoute(props.route)) paneMode.value = 'open'
 })
 
 function focusList(): void {
@@ -283,27 +294,23 @@ function clickIndex(event: MouseEvent): void {
 function focusRoom(): void {
   if (paneMode.value === 'closed') return
   paneMode.value = 'open'
-  if (props.route.name === 'leaders' && activeRoomId.value) {
+  if (isRoomsIndexRoute(props.route) && activeRoomId.value) {
     props.onNavigate(routePath({ name: 'leader', leaderId: activeRoomId.value, room: 'direct' }))
   }
 }
 function selectRoom(row: RoomListRow): void {
   activeId.value = row.leaderId
   if (isCompact.value) {
-    if (props.route.name === 'leader' && props.route.leaderId === row.roomId) return
+    if (isRoomRoute(props.route) && props.route.leaderId === row.roomId) return
     props.onNavigate(routePath({ name: 'leader', leaderId: row.roomId, room: 'direct' }))
     return
   }
   // Selecting from the list keeps the list focused (narrow); the URL follows
   // the selected room id so reload / back-forward stay on that room.
   paneMode.value = 'narrow'
-  if (props.route.name === 'leader' && props.route.leaderId === row.roomId) return
+  if (isRoomRoute(props.route) && props.route.leaderId === row.roomId) return
   markListFocusPending()
   props.onNavigate(routePath({ name: 'leader', leaderId: row.roomId, room: 'direct' }))
-}
-function openAgentInfo(leaderId: string): void {
-  if (!leaderId) return
-  props.onNavigate(routePath({ name: 'leader-config', leaderId }))
 }
 function backToList(): void {
   props.onNavigate(routePath({ name: 'leaders' }))
@@ -315,6 +322,7 @@ const {
   isConfig,
   currentRoomId,
   currentRoom,
+  isTeamRoom,
   currentMessages,
   threadRoot,
   threadReplies,
@@ -327,6 +335,9 @@ const {
   startThread,
   cancelThread,
   repliesFor,
+  leaderQuoteTarget,
+  quoteMessage,
+  cancelQuote,
   updateThreadDraftHtml,
   updateThreadDraft,
   draft,
@@ -361,8 +372,22 @@ const {
   navigate: (path) => props.onNavigate(path),
 })
 
+const roomIsTeam = isTeamRoom
+const streamEntries = computed(() =>
+  buildMessageStream(currentMessages.value, {
+    hasThread: (message) =>
+      roomIsTeam.value && (repliesFor(message)?.length ?? 0) > 0,
+  }),
+)
+const streamEntryById = computed(
+  () => new Map(streamEntries.value.map((entry) => [entry.message.id, entry])),
+)
+function streamEntryOf(message: LeaderMessage) {
+  return streamEntryById.value.get(message.id)
+}
 const threadFullscreen = computed(
   () =>
+    isTeamRoom.value &&
     threadOpen.value &&
     !isConfig.value &&
     (props.forceFull ||
@@ -373,15 +398,14 @@ const threadFullscreen = computed(
 /* -------------------------- page settled (T5) --------------------------- */
 
 usePageSettled(() => {
-  const routeName = props.route.name
-  if (routeName === 'leaders') return pageLoaded.value ? 'ok' : 'pending'
-  if (routeName === 'leader-config') {
+  if (isRoomsIndexRoute(props.route)) return pageLoaded.value ? 'ok' : 'pending'
+  if (isLeaderConfigRoute(props.route)) {
     if (!pageLoaded.value) return 'pending'
     // Missing leader → not_found. Existing leader: LeaderConfig owns settle
     // (it fetches GET /agents/{id} itself) and reports for this same route.
     return leader.value ? null : 'not_found'
   }
-  if (routeName === 'leader') {
+  if (isRoomRoute(props.route)) {
     if (!pageLoaded.value) return 'pending'
     if (!leader.value) return 'not_found'
     if (!currentRoomId.value) return roomLoading.value ? 'pending' : 'not_found'
@@ -402,6 +426,7 @@ const {
   syncScrollPosition,
   resetToBottom,
   holdNextAppend,
+  leaveBottom,
   resetWindowState,
 } = useChatScroll({
   el: roomBodyRef,
@@ -456,17 +481,24 @@ async function focusMessage(id: string): Promise<void> {
     (root.querySelector(`#msg-${safeId.replace(/^#/, '')}`) as HTMLElement | null)
   if (!target) return
   if (typeof target.scrollIntoView === 'function') {
+    // The scroller may still sit at the bottom of the replaced window while
+    // the smooth scroll runs; stop following it so a resize callback cannot
+    // snap back to the end before the animation reaches the target.
+    leaveBottom()
     scrollElementIntoView(target, { behavior: 'smooth', block: 'center' })
   } else {
     root.scrollTop = Math.max(0, target.offsetTop - root.clientHeight / 2)
+    syncScrollPosition()
   }
   flashMessageId.value = id
   if (flashTimer) clearTimeout(flashTimer)
   flashTimer = setTimeout(() => {
     flashMessageId.value = ''
     flashTimer = null
+    // The smooth scroll has settled. If it caused no scroll event (target was
+    // already in place), refresh atBottom/pending from the real position.
+    syncScrollPosition()
   }, 1400)
-  syncScrollPosition()
 }
 
 function clearMessageFlash(): void {
@@ -474,6 +506,7 @@ function clearMessageFlash(): void {
   if (flashTimer) {
     clearTimeout(flashTimer)
     flashTimer = null
+    syncScrollPosition()
   }
 }
 
@@ -487,7 +520,7 @@ async function applyMessageHash(): Promise<void> {
   }
   // T11b thread deep links take precedence when both query params are present.
   const currentRoute = props.route
-  if (currentRoute.name === 'leader' && currentRoute.thread) {
+  if (roomIsTeam.value && isRoomRoute(currentRoute) && currentRoute.thread) {
     clearMessageFlash()
     return
   }
@@ -528,7 +561,7 @@ watch(
   [
     activeHash,
     messageHashId,
-    () => (props.route.name === 'leader' ? props.route.thread : ''),
+    () => (isRoomRoute(props.route) ? props.route.thread : ''),
     () => roomInitialised.value,
     () => currentRoomId.value,
     () => isConfig.value,
@@ -547,7 +580,7 @@ function onNewMessagesClick(): void {
 async function onFocusMessageEvent(event: Event): Promise<void> {
   const detail = (event as CustomEvent<{ id?: string; roomId?: string }>).detail
   const id = detail?.id?.trim() ?? ''
-  if (!id || props.route.name !== 'leader' || isConfig.value) return
+  if (!id || !isRoomRoute(props.route) || isConfig.value) return
   if (!roomInitialised.value || !currentRoomId.value) return
   if (currentMessages.value.some((message) => message.id === id)) {
     await focusMessage(id)
@@ -567,6 +600,11 @@ function handleRoomScroll(): void {
   onScroll()
   const node = roomBodyRef.value
   if (!node || isConfig.value) return
+  // Replacing the window for a deep link can clamp scrollTop to the bottom of
+  // the shorter around window before the smooth scroll to the target runs;
+  // that programmatic scroll must not auto-load later pages. The explicit
+  // "加载更多消息" button still works, and the guard lifts once focus clears.
+  if (resolvingMessageHash || flashMessageId.value) return
   if (!hasLaterMessages.value || loadingLaterMessages.value) return
   if (node.clientHeight > 0 && node.scrollHeight - node.scrollTop - node.clientHeight <= 80) {
     void loadLaterMessages()
@@ -615,25 +653,42 @@ function quoteReference(card: ReferenceCard): void {
   composerRef.value?.insertReference?.(card)
 }
 const leaderPresenceValue = computed(() => leaderPresence(leader.value?.status))
-const roomIsTeam = computed(() => {
-  const kind = (currentRoom.value?.kind ?? rooms.roomsById[currentRoomId.value]?.kind ?? '').toLowerCase()
-  return kind === 'office' || kind === 'work'
-})
 const roomTitle = computed(() => {
   if (!leader.value) return ''
-  return roomIsTeam.value ? `${leader.value.name} 的团队` : leader.value.name
+  return roomIsTeam.value ? `${leader.value.name} 的 Office` : leader.value.name
 })
-const roomStatusText = computed(() => {
-  const current = leader.value
-  if (!current) return ''
-  const status = current.status
-  if (status === 'error') return '出错'
-  if (status === 'busy' || status === 'starting' || status === 'unreplied' || current.agent?.working === true) {
-    return '工作中'
+/** Named team members for the room-header team avatar grid. */
+const roomMembers = computed(() => {
+  const room = currentRoom.value
+  if (!room) return []
+  const out: { id: string; name: string }[] = []
+  for (const member of room.members ?? []) {
+    const id = roomMemberId(member)
+    if (!id || id === 'boss' || id === 'cos') continue
+    const name =
+      roomMemberDisplayName(member) ||
+      agents.byId.get(id)?.name ||
+      (id === leader.value?.id ? leader.value?.name : '') ||
+      ''
+    if (!name || out.some((item) => item.id === id)) continue
+    out.push({ id, name })
   }
-  if (status === 'stopped' || status === 'stalled' || status === 'offline') return '已停止'
-  return '空闲'
+  if (!out.length && leader.value) out.push({ id: leader.value.id, name: leader.value.name })
+  return out.slice(0, 4)
 })
+/** Single-line quote chip for the Leader-room reply-as-reference composer. */
+const leaderQuoteChip = computed(() => {
+  const quote = roomIsTeam.value ? null : leaderQuoteTarget.value
+  if (!quote) return undefined
+  const excerpt = quote.text.length > 60 ? `${quote.text.slice(0, 59)}…` : quote.text || '…'
+  return { name: quote.name, label: '引用', excerpt, onCancel: cancelQuote }
+})
+/** Shared room header: status is an icon (shape + tone), not a text line. */
+const leaderPresenceIcon = computed(() => LEADER_PRESENCE_ICON[leaderPresenceValue.value])
+const leaderPresenceText = computed(() => LEADER_PRESENCE_LABEL[leaderPresenceValue.value])
+const leaderHeaderModel = computed(() => leader.value?.model?.trim() || 'runtime 默认')
+/** Room settings entry belongs to the Leader room only (Office rooms have none). */
+const showRoomInfo = computed(() => !isConfig.value && !roomIsTeam.value)
 
 /* ------------------------------- creating ------------------------------- */
 
@@ -704,7 +759,7 @@ function roleOfMessage(message: LeaderMessage): string {
 
 <template>
   <section class="leader-page">
-    <PageHeader v-if="!compactRoom" title="Leader">
+    <PageHeader v-if="!compactRoom" title="房间">
       <template #actions>
         <Button data-testid="create-leader" :on-click="() => (showCreate = true)">＋ 创建 leader</Button>
       </template>
@@ -727,22 +782,23 @@ function roleOfMessage(message: LeaderMessage): string {
           :loading="!pageLoaded"
           :active-room-id="activeRoomId"
           :active-id="selectedId"
+          :collapsed="paneState === 'open' && !isCompact"
           :show-archived="showArchived"
           :archived-count="archivedLeaderCount"
           :on-toggle-archived="() => (showArchived = !showArchived)"
           :on-select-room="selectRoom"
-          :on-open-agent="openAgentInfo"
           :on-create="() => (showCreate = true)"
           :on-click-index="clickIndex"
           :on-focus-list="focusList"
+          :on-search-expand="focusList"
           :on-pointer-down="onListPointerDown"
         />
       </template>
 
       <div v-if="compactRoom" class="compact-room-bar">
-        <button type="button" class="compact-room-back" aria-label="返回 Leader 列表" @click="backToList">
+        <button type="button" class="compact-room-back" aria-label="返回房间列表" @click="backToList">
           <Icon name="arrow-left" :size="16" />
-          <span>返回 Leader 列表</span>
+          <span>返回房间列表</span>
         </button>
       </div>
 
@@ -757,24 +813,58 @@ function roleOfMessage(message: LeaderMessage): string {
         @click="focusRoom"
       >
         <header v-show="!threadFullscreen" class="room-head">
-          <div class="room-head-inner">
-            <div class="room-title-row">
-              <div>
-                <div class="room-name" data-testid="room-name">{{ roomTitle }}</div>
-                <div class="room-meta">
-                  <span class="room-presence" :data-presence="leaderPresenceValue">{{ roomStatusText }}</span>
-                </div>
-              </div>
+          <div class="room-head-inner" :class="{ 'room-head-inner--with-entry': showRoomInfo }">
+            <div class="room-head-row" data-testid="room-head-row">
+              <TeamAvatar
+                v-if="roomIsTeam"
+                class="room-head-avatar"
+                :members="roomMembers"
+                :name="leader.name"
+                :seed="leader.id"
+                :title="roomTitle"
+                size="lg"
+              />
+              <span class="room-name" data-testid="room-name">{{ roomTitle }}</span>
+              <!-- Office rooms are not agents with a running status: only the
+                   Leader room shows the status icon. -->
+              <span
+                v-if="!roomIsTeam"
+                class="room-head-status"
+                data-testid="room-status"
+                :data-presence="leaderPresenceValue"
+                :data-status-icon="leaderPresenceIcon"
+                :title="`状态：${leaderPresenceText}`"
+                :aria-label="`状态：${leaderPresenceText}`"
+                role="img"
+              ><Icon :name="leaderPresenceIcon" :size="15" /></span>
+              <!-- Office rooms are teams, not agents: name only, no node /
+                   runtime / model metadata (177). -->
+              <template v-if="!roomIsTeam">
+                <span class="room-head-sep" aria-hidden="true">·</span>
+                <span
+                  class="room-head-node"
+                  data-testid="room-head-node"
+                  :title="leader.nodeTitle"
+                >{{ leader.nodeLabel }}</span>
+                <span class="room-head-sep" aria-hidden="true">·</span>
+                <span class="room-head-runtime" data-testid="room-head-runtime">{{ leader.runtime }}</span>
+                <span class="room-head-sep" aria-hidden="true">·</span>
+                <span
+                  class="room-head-model"
+                  data-testid="room-head-model"
+                  :title="leader.model ? `模型：${leader.model}` : '未指定模型，使用 runtime 默认'"
+                >{{ leaderHeaderModel }}</span>
+              </template>
             </div>
             <IconButton
-              v-if="!isConfig"
+              v-if="showRoomInfo"
               class="room-config-entry"
-              label="查看 Agent"
-              title="查看 Agent"
+              label="设置"
+              title="设置"
               data-testid="room-info"
               :on-click="openConfig"
             >
-              <Icon name="info" :size="15" />
+              <Icon name="gear" :size="15" />
             </IconButton>
           </div>
         </header>
@@ -828,6 +918,10 @@ function roleOfMessage(message: LeaderMessage): string {
 
               <div class="timeline">
                 <template v-for="message in currentMessages" :key="message.id">
+                  <MessageDateDivider
+                    v-if="streamEntryOf(message)?.dateLabel"
+                    :label="streamEntryOf(message)?.dateLabel || ''"
+                  />
                   <MessageBubble
                     :id="'msg-' + message.id"
                     :class="{ 'is-msg-target': flashMessageId === message.id }"
@@ -844,18 +938,25 @@ function roleOfMessage(message: LeaderMessage): string {
                     :html="message.html"
                     :images="message.images"
                     :mentions="message.mentions"
+                    :issue-project-id="roomProjectId"
                     :reference="message.reference"
+                    :quote="roomIsTeam ? undefined : message.quote"
                     :on-ref-quote="quoteReference"
-                    :replies="repliesFor(message)"
-                    :thread-enabled="true"
-                    :thread-summary="threadSummaryFor(message)"
+                    :replies="roomIsTeam ? repliesFor(message) : undefined"
+                    :thread-enabled="roomIsTeam"
+                    :thread-summary="roomIsTeam ? threadSummaryFor(message) : undefined"
                     :leader-name="leader.name"
                     :cos-name="cosView?.name || 'CoS'"
                     :at="message.at"
+                    :ts="message.ts"
+                    :is-latest="streamEntryOf(message)?.isLatest ?? false"
+                    :show-header="streamEntryOf(message)?.showHeader ?? true"
+                    :group-id="streamEntryOf(message)?.groupId ?? message.id"
                     :pending="message.pending"
                     :tone="message.from === 'boss' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
-                    :on-reply="() => startThread(message)"
-                    :on-open-thread="() => startThread(message)"
+                    :on-reply="roomIsTeam ? () => startThread(message) : undefined"
+                    :on-open-thread="roomIsTeam ? () => startThread(message) : undefined"
+                    :on-quote="roomIsTeam ? undefined : () => quoteMessage(message)"
                     :on-mention="mention"
                   />
                   <div v-if="message.failed" class="leader-msg-fail" role="alert">
@@ -880,6 +981,7 @@ function roleOfMessage(message: LeaderMessage): string {
                   :leader-id="leader.id"
                   :on-navigate="props.onNavigate"
                 />
+                <WorkingIndicator v-if="currentRoomId && !threadOpen" :room-id="currentRoomId" />
               </div>
               <div v-if="hasLaterMessages" class="load-earlier-row load-later-row">
                 <button
@@ -905,6 +1007,7 @@ function roleOfMessage(message: LeaderMessage): string {
           v-if="!isConfig"
           v-show="!threadFullscreen"
           ref="composerRef"
+          :input-label="roomIsTeam ? '给团队房间发消息' : `给 ${leader.name} 发消息`"
           allow-images
           :model-value="draft.html"
           :initial-images="draft.images"
@@ -913,6 +1016,7 @@ function roleOfMessage(message: LeaderMessage): string {
           :on-update="updateDraft"
           :on-draft-change="updateDraftState"
           :on-send="send"
+          :reply-to="leaderQuoteChip"
           :token-sources="composerTokenSources"
           :skill-ids="leaderSkillIds"
           :skill-options="skillOptions"
@@ -920,7 +1024,7 @@ function roleOfMessage(message: LeaderMessage): string {
         />
 
         <ThreadPanel
-          v-if="threadOpen && !isConfig"
+          v-if="roomIsTeam && threadOpen && !isConfig"
           :root="threadRoot"
           :replies="threadReplies"
           :mentions="threadRoot?.mentions"
@@ -929,6 +1033,7 @@ function roleOfMessage(message: LeaderMessage): string {
           :fullscreen="threadFullscreen"
           :force-full="props.forceFull"
           :room-id="currentRoomId"
+          :issue-project-id="roomProjectId"
           :draft="threadDraft"
           :draft-key="threadDraftKey"
           :on-close="cancelThread"
@@ -1019,4 +1124,58 @@ function roleOfMessage(message: LeaderMessage): string {
   cursor: pointer;
 }
 .leader-room-missing { display: flex; align-items: center; justify-content: center; min-height: 320px; }
+.room-head-avatar { flex: 0 0 auto; }
+/* Shared Leader / Office room header: one compact row (Leader: name, status
+   icon, node, runtime, model; Office: avatar + name only). The row keeps the
+   same card inset as the message area (176): 14px/20px on desktop, 12px/16px
+   on mobile, so the header row aligns with .room-body on every side. */
+.room-head { padding: var(--space-3) var(--space-4); }
+@media (min-width: 721px) {
+  .room-head { padding: var(--space-3-5) var(--space-5); }
+}
+.room-head-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-75);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.room-head-inner--with-entry .room-head-row { padding-right: var(--space-8-5); }
+.room-head-row .room-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-head-status {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  line-height: 0;
+}
+.room-head-status[data-presence='idle'] { color: var(--green); }
+.room-head-status[data-presence='working'] { color: var(--copper); }
+.room-head-status[data-presence='stopped'] { color: var(--muted); }
+.room-head-status :deep(svg) { display: block; }
+.room-head-sep {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--hair-strong);
+}
+.room-head-node,
+.room-head-runtime,
+.room-head-model {
+  font-family: var(--mono);
+  font-size: var(--room-meta-size);
+  color: var(--muted);
+  letter-spacing: .03em;
+  line-height: 1.4;
+}
+.room-head-node { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.room-head-runtime,
+.room-head-model { flex: 0 0 auto; }
+.room-head-model { color: var(--ink-2); }
 </style>

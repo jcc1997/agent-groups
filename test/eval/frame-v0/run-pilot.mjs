@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // Frame v0 pilot runner: real Hub (+auto local node) + real opencode runtime.
-// Pre-registered in docs/stage5/evals/frame-v0/manifest.json. Never prints or
+// Pre-registered in the restored eval dir's manifest.json / manifest-rev2.json. Never prints or
 // stores boss/agent tokens in evidence. Usage:
 //   node test/eval/frame-v0/run-pilot.mjs --runs t4-note__C0__r1,t4-note__P__r1
 //   node test/eval/frame-v0/run-pilot.mjs --task t1-ui-bar --arm P
 //   node test/eval/frame-v0/run-pilot.mjs --all [--tasks t1-ui-bar,t2-pushback] [--k 2]
-// Env: AG_FRAME_BIN (default manifest.binary.path=/tmp/ag-frame-v0/bin/agent-groups), AG_FRAME_TMP (/tmp/ag-frame-v0), AG_FRAME_EVAL_DIR (default docs/stage5/evals/frame-v0)
+// Env/args: AG_FRAME_EVAL_DIR or --eval-dir (REQUIRED; the old docs/stage5 default
+// was removed), AG_FRAME_TMP or --tmp-root (REQUIRED; under /tmp or --scratch-root,
+// created 0700), AG_FRAME_BIN or --bin (default manifest.binary.path).
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
@@ -14,15 +16,41 @@ import { spawn, execFileSync } from 'node:child_process';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { assertSafeTempRoot, ensurePrivateDir, optionValue } from '../../trials/lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../../..');
-const EVAL_DIR = process.env.AG_FRAME_EVAL_DIR ? path.resolve(process.env.AG_FRAME_EVAL_DIR) : path.join(REPO, 'docs/stage5/evals/frame-v0');
+const RAW_ARGV = process.argv.slice(2);
+const EVAL_DIR_RAW = process.env.AG_FRAME_EVAL_DIR || optionValue(RAW_ARGV, '--eval-dir');
+if (!EVAL_DIR_RAW) {
+  console.error('frame-v0: AG_FRAME_EVAL_DIR (or --eval-dir <dir>) is required; the old docs/stage5/evals/frame-v0 default was removed (see test/eval/frame-v0/README.md).');
+  process.exit(2);
+}
+const EVAL_DIR = path.resolve(EVAL_DIR_RAW);
 const MANIFEST_PATH = fs.existsSync(path.join(EVAL_DIR, 'manifest-rev2.json')) ? path.join(EVAL_DIR, 'manifest-rev2.json') : path.join(EVAL_DIR, 'manifest.json');
+if (!fs.existsSync(MANIFEST_PATH)) {
+  console.error(`frame-v0: manifest not found in AG_FRAME_EVAL_DIR=${EVAL_DIR} (need manifest-rev2.json or manifest.json)`);
+  process.exit(2);
+}
 const MANIFEST = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
 const RUNS_DIR = path.join(EVAL_DIR, 'runs');
-const BIN = process.env.AG_FRAME_BIN || MANIFEST.binary?.path || '/tmp/ag-frame-v0/bin/agent-groups';
-const TMP_ROOT = process.env.AG_FRAME_TMP || '/tmp/ag-frame-v0';
+const BIN = process.env.AG_FRAME_BIN || optionValue(RAW_ARGV, '--bin') || MANIFEST.binary?.path || '';
+const TMP_ROOT_RAW = process.env.AG_FRAME_TMP || optionValue(RAW_ARGV, '--tmp-root');
+if (!TMP_ROOT_RAW) {
+  console.error('frame-v0: AG_FRAME_TMP (or --tmp-root <dir>) is required; it must be under /tmp or --scratch-root (no implicit /tmp/ag-frame-v0 default).');
+  process.exit(2);
+}
+let TMP_ROOT;
+try {
+  TMP_ROOT = assertSafeTempRoot(TMP_ROOT_RAW, {
+    scratchRoot: process.env.AG_FRAME_SCRATCH_ROOT || optionValue(RAW_ARGV, '--scratch-root') || undefined,
+    what: 'AG_FRAME_TMP',
+  });
+  ensurePrivateDir(TMP_ROOT, 0o700);
+} catch (err) {
+  console.error(`frame-v0: ${err.message}`);
+  process.exit(2);
+}
 const MODEL = MANIFEST.runtime_config.model;
 const PROVIDER = MANIFEST.runtime_config.provider || '';
 const RUNTIME = MANIFEST.runtime_config.runtime || 'opencode';
@@ -44,6 +72,8 @@ function parseArgs(argv) {
     else if (a === '--k') out.k = Number(argv[++i]);
     else if (a.startsWith('--tasks=')) out.tasks = a.slice(8).split(',').map((s) => s.trim()).filter(Boolean);
     else if (a === '--tasks') out.tasks = (argv[++i] || '').split(',').map((s) => s.trim()).filter(Boolean);
+    else if (a === '--eval-dir' || a === '--tmp-root' || a === '--scratch-root' || a === '--bin') argv[++i];
+    else if (/^--(?:eval-dir|tmp-root|scratch-root|bin)=/.test(a)) { /* handled above via optionValue */ }
     else throw new Error(`unknown arg ${a}`);
   }
   return out;
@@ -81,6 +111,7 @@ function freePort() {
 }
 
 function verifyBinary() {
+  if (!BIN) throw new Error('frame-v0: binary path is required (set AG_FRAME_BIN or --bin, or manifest.binary.path)');
   if (!fs.existsSync(BIN)) throw new Error(`frozen binary missing: ${BIN}`);
   const got = sha256File(BIN);
   if (got !== MANIFEST.binary.sha256) {
@@ -321,8 +352,11 @@ async function runOne(runId) {
   const root = path.join(TMP_ROOT, `run-${runId.replace(/__/g, '-')}-${stamp}`);
   const hubData = path.join(root, 'hub-data');
   const wsRoot = path.join(root, 'workspace');
-  ensureDir(root); ensureDir(wsRoot);
   const nodeData = `${hubData}-node`;
+  ensurePrivateDir(root, 0o700);
+  ensurePrivateDir(hubData, 0o700);
+  ensurePrivateDir(wsRoot, 0o700);
+  ensurePrivateDir(nodeData, 0o700);
   const tmpLog = path.join(root, 'hub.log');
   const logFd = fs.openSync(tmpLog, 'a');
   const state = {

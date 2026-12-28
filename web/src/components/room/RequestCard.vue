@@ -591,7 +591,7 @@ function onCardClick(): void {
   padding: var(--space-3);
   border: 1px solid var(--hair-strong);
   border-radius: 8px;
-  background: var(--sheet-1);
+  background: var(--sheet);
   max-width: 640px;
 }
 .request-card--pending {
@@ -659,7 +659,7 @@ function onCardClick(): void {
 .request-approve {
   border-color: var(--copper);
   background: var(--copper);
-  color: #fff;
+  color: var(--on-copper);
 }
 .request-reject { color: var(--muted); }
 .request-reject-input {
@@ -668,7 +668,7 @@ function onCardClick(): void {
   resize: vertical;
   border: 1px solid var(--hair-strong);
   border-radius: 6px;
-  background: var(--sheet-0);
+  background: var(--paper);
   color: var(--ink);
   font: inherit;
   font-size: 11px;

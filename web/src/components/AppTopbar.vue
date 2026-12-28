@@ -1,29 +1,89 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { SseState } from '../api/sse'
 import { resolveCosStatus } from '../lib/cosStatus'
+import { topbarConnection } from '../lib/connectionStatus'
 import { useCoSStore } from '../stores/cos'
 import { useCosChatStore } from '../stores/cosChat'
 import { useNodesStore } from '../stores/nodes'
-import Icon from './Icon.vue'
+import { useViewContextStore } from '../stores/viewContext'
+import { useWorkingStore } from '../stores/working'
+import Icon from './ui/Icon.vue'
 
 const props = defineProps<{
   connected?: boolean
+  status?: SseState
   onTheme: () => void
-  onSearch: () => void
   onNavigate?: (path: string) => void
 }>()
+
+const connection = computed(() => topbarConnection(props.status, props.connected))
 
 const cos = useCoSStore()
 const chat = useCosChatStore()
 const nodes = useNodesStore()
+const working = useWorkingStore()
+const viewContext = useViewContextStore()
 const status = computed(() => resolveCosStatus(cos.agent, nodes.nodes))
 const hasCos = computed(() => Boolean(cos.id || cos.name))
+const cosName = computed(() => cos.name || 'CoS')
 const toggleState = computed(() => (status.value.state === 'ok' ? 'ok' : status.value.state))
 const toggleTitle = computed(() =>
   status.value.state === 'ok'
-    ? `${cos.name || 'CoS'} · 正常`
+    ? `${cosName.value} · 正常`
     : status.value.summary || status.value.message,
 )
+
+type CosPhase = 'idle' | 'thinking' | 'working'
+
+/**
+ * Feedback 164: the topbar shows a plain-text CoS phase.
+ * - error/offline (`resolveCosStatus` not ok) → Idle (the button keeps its
+ *   `data-state`/`is-bad` error styling and tooltip).
+ * - active = hub working projection for CoS, or `cos.status` busy/starting.
+ * - CoS Chat open while the agent is mid-turn → Thinking ... (the chat itself
+ *   shows 正在整理…); otherwise active CoS → Working.
+ * - everything else → Idle.
+ */
+function resolveCosPhase(input: {
+  state: string
+  agentStatus: string
+  working: boolean
+  chatOpen: boolean
+}): CosPhase {
+  if (input.state !== 'ok') return 'idle'
+  const active = input.working || input.agentStatus === 'busy' || input.agentStatus === 'starting'
+  if (!active) return 'idle'
+  if (input.chatOpen && (input.agentStatus === 'busy' || input.agentStatus === 'starting')) return 'thinking'
+  return 'working'
+}
+
+const cosPhase = computed<CosPhase>(() =>
+  resolveCosPhase({
+    state: status.value.state,
+    agentStatus: cos.status,
+    working: working.isWorking(cos.id),
+    chatOpen: chat.open,
+  }),
+)
+const phaseText = computed(() =>
+  cosPhase.value === 'thinking' ? 'Thinking ...' : cosPhase.value === 'working' ? 'Working' : 'Idle',
+)
+/** Current site label from the page context (e.g. 房间 / 小周 直聊). */
+const siteLabel = computed(() => viewContext.label || '页面')
+
+function isMacPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const uaData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData
+  const platform = `${uaData?.platform ?? ''} ${navigator.platform ?? ''}`.toLowerCase()
+  if (platform.includes('mac')) return true
+  if (platform.includes('win') || platform.includes('linux')) return false
+  const ua = (navigator.userAgent || '').toLowerCase()
+  return ua.includes('mac') || ua.includes('darwin') || ua.includes('iphone') || ua.includes('ipad')
+}
+
+/** Shortcut tag text beside the CoS toggle (192): ⌘ + K on macOS, Ctrl + K elsewhere. */
+const shortcutLabel = isMacPlatform() ? '⌘ + K' : 'Ctrl + K'
 
 function toggleCosChat(): void {
   chat.toggle()
@@ -48,9 +108,15 @@ function toggleCosChat(): void {
     <button
       v-if="hasCos"
       type="button"
-      class="cos-toggle"
-      :class="{ 'is-bad': status.state !== 'ok', 'has-unread': chat.unreadCount > 0 }"
+      class="cos-status"
+      :class="{
+        'is-bad': status.state !== 'ok',
+        'has-unread': chat.unreadCount > 0,
+        'is-thinking': cosPhase === 'thinking',
+        'is-working': cosPhase === 'working',
+      }"
       :data-state="toggleState"
+      :data-phase="cosPhase"
       data-testid="cos-status-toggle"
       :title="toggleTitle"
       :aria-label="`CoS 状态：${toggleTitle}`"
@@ -58,77 +124,207 @@ function toggleCosChat(): void {
       @click="toggleCosChat"
     >
       <span
-        class="cos-toggle-inner"
+        class="cos-status-inner"
         data-testid="cos-chat-toggle"
         :data-state="toggleState"
+        :data-phase="cosPhase"
         :title="toggleTitle"
         :class="{ 'is-bad': status.state !== 'ok' }"
         @click.stop="toggleCosChat"
       >
-        <span
-          class="dot"
-          :class="{
-            busy: cos.status === 'busy' || cos.status === 'starting',
-            off: status.state !== 'ok',
-          }"
-        ></span>
-        <span class="cos-toggle-name">{{ cos.name || 'CoS' }}</span>
-        <span v-if="status.state !== 'ok'" class="cos-toggle-badge">{{ status.state === 'error' ? '异常' : '离线' }}</span>
+        <span class="cos-status-text" data-testid="cos-status-text"><span class="cos-status-tag cos-status-shortcut" data-testid="cos-shortcut-tag">{{ shortcutLabel }}</span>{{ ' ' }}<span class="cos-status-name">CoS</span>{{ ' ' }}<span class="cos-status-tag cos-status-site" data-testid="cos-site-tag">site: {{ siteLabel }}</span>{{ ' ' }}<span class="cos-status-sep" aria-hidden="true">·</span>{{ ' ' }}<span class="cos-status-phase" data-testid="cos-phase"><span class="cos-status-dot" aria-hidden="true"></span>{{ phaseText }}</span></span>
         <span
           v-if="chat.unreadCount > 0"
-          class="cos-toggle-unread"
+          class="cos-status-unread"
           data-testid="cos-chat-unread"
           :data-count="chat.unreadCount"
           :aria-label="`${chat.unreadCount} 条新回复`"
         >{{ chat.unreadCount > 99 ? '99+' : chat.unreadCount }}</span>
       </span>
     </button>
-    <span class="conn" data-testid="sse-status" :data-state="props.connected === false ? 'disconnected' : 'connected'"><span class="dot" :class="{ off: props.connected === false }"></span>{{ props.connected === false ? '重连中…' : '已连接' }}</span>
+    <span
+      class="conn"
+      data-testid="sse-status"
+      :data-state="connection.state"
+      :title="connection.title"
+      :aria-label="connection.title"
+    ><span
+      class="dot"
+      :class="{ busy: connection.dotClass === 'busy', off: connection.dotClass === 'off' }"
+    ></span>{{ connection.label }}</span>
     <div class="topbar-tools">
-      <button class="icon-btn" title="搜索" aria-label="搜索" data-testid="search-trigger" @click="props.onSearch"><Icon name="search" /></button>
       <button class="icon-btn" title="切换主题" aria-label="切换主题" data-testid="theme-toggle" @click="props.onTheme"><Icon name="sun" /></button>
     </div>
   </header>
 </template>
 
 <style scoped>
-.cos-toggle {
+.topbar-tools {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
-  height: 26px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--hair);
-  border-radius: 999px;
-  background: var(--sheet);
-  color: var(--ink-2);
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
+  gap: var(--space-1);
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
-.cos-toggle:hover { border-color: var(--hair-strong); color: var(--ink); }
-.cos-toggle.is-bad {
-  border-color: var(--red);
-  background: var(--red-soft);
-  color: var(--red);
+.topbar-tools .icon-btn {
+  flex: 0 0 auto;
 }
-.cos-toggle-inner { display: inline-flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
-.cos-toggle-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cos-toggle-badge { font-size: 9px; font-weight: 600; }
-.cos-toggle-unread {
+/* Feedback 164/192/197: one refined pill centered at the top of the bar.
+   Keycap shortcut, medium-weight CoS name, muted site chip, dot separator,
+   then a colored status dot + phase. Brand stays left and connection/theme
+   stay right, so the pill is constrained to never overlap them. */
+.app-topbar {
+  position: relative;
+}
+.cos-status {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 15px;
-  height: 15px;
+  max-width: calc(100% - 380px);
+  height: 32px;
+  padding: 0 var(--space-2) 0 var(--space-1-75);
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.cos-status:hover {
+  border-color: var(--hair-strong);
+  background: var(--sheet-2);
+  color: var(--ink);
+}
+.cos-status:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
+}
+.cos-status-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+.cos-status-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1;
+  white-space: nowrap;
+}
+/* Keycap / site chip base. */
+.cos-status-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 var(--space-1-75);
+  border: 1px solid var(--hair-strong);
+  border-radius: 5px;
+  background: var(--sheet-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.cos-status-shortcut {
+  font-family: var(--mono);
+  letter-spacing: .02em;
+  box-shadow: inset 0 -1px 0 var(--hair-strong);
+}
+.cos-status-name {
+  flex: 0 0 auto;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+.cos-status-site {
+  display: inline-block;
+  max-width: 200px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--sheet-2);
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.cos-status-sep {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+}
+.cos-status-phase {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-25);
+  flex: 0 0 auto;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+.cos-status-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+}
+.cos-status.is-thinking .cos-status-phase,
+.cos-status.is-working .cos-status-phase { color: var(--copper-ink); }
+.cos-status.is-thinking .cos-status-dot,
+.cos-status.is-working .cos-status-dot {
+  background: var(--copper);
+  animation: cos-status-pulse 1.4s ease-in-out infinite;
+}
+@keyframes cos-status-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cos-status-dot { animation: none !important; }
+}
+.cos-status.is-bad { border-color: var(--red); }
+.cos-status.is-bad .cos-status-phase { color: var(--red); }
+.cos-status.is-bad .cos-status-dot { background: var(--red); }
+.cos-status-unread {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 16px;
+  height: 16px;
   padding: 0 4px;
   border-radius: 999px;
   background: var(--red);
   color: var(--sheet);
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 9.5px;
   font-weight: 600;
   line-height: 1;
+  pointer-events: none;
 }
-.cos-toggle:has(.cos-toggle-unread) { border-color: var(--red); }
 </style>

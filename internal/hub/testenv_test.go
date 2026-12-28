@@ -35,8 +35,12 @@ import (
 // 6-T2 replaced the 9 legacy issue-board tools (board_read + block_* + page_*)
 // with board_read + board_edit (-7) = 64; issue 5 adds playbook_read,
 // playbook_update, issue_list and work_overview (+4) = 68;
-// issue 7 adds page_router (+1) = 69; issue 9 removes 7 legacy meeting/acceptance tools (-7) = 62.
-const wantToolCount = 62
+// issue 7 adds page_router (+1) = 69; issue 9 removes 7 legacy meeting/acceptance tools (-7) = 62;
+// hub_search adds read-only chat/doc search (+1) = 63;
+// token_usage adds cumulative token usage query (+1) = 64;
+// manager runtime controls add agent_restart/continue/reset_session (+3) and
+// worker_start/restart/continue/reset_session/archive (+5) = 72.
+const wantToolCount = 72
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {
@@ -112,6 +116,7 @@ func (f *fakeRuntime) sendsFor(agentID string) []fakeSend {
 type testEnv struct {
 	t           *testing.T
 	server      *httptest.Server
+	hub         *Server
 	app         *app.App
 	store       *sqlite.Store
 	rt          *fakeRuntime
@@ -139,7 +144,10 @@ func newTestEnvOpts(t *testing.T, mutate func(*app.Deps)) *testEnv {
 	t.Cleanup(func() { _ = db.Close() })
 	store := db.NewStore()
 
-	bossRaw, bossHash := token.Generate(token.KindBoss)
+	bossRaw, bossHash, gerr := token.Generate(token.KindBoss)
+	if gerr != nil {
+		t.Fatalf("generate boss token: %v", gerr)
+	}
 	if _, err := db.Exec(
 		`INSERT INTO access_tokens (id, token_hash, kind, created_at) VALUES (?, ?, ?, ?)`,
 		"tok_boss_test", bossHash, token.KindBoss, time.Now().UTC().Format(time.RFC3339),
@@ -166,6 +174,8 @@ func newTestEnvOpts(t *testing.T, mutate func(*app.Deps)) *testEnv {
 		DeliveryWindow: 20 * time.Millisecond,
 		MCPQPS:         10000,
 		ObsEnabled:     true,
+		TurnRecords:    true,
+		Metrics:        true,
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
 		Tracer:         tracer,
@@ -186,7 +196,7 @@ func newTestEnvOpts(t *testing.T, mutate func(*app.Deps)) *testEnv {
 	s := New(Deps{Config: config.Default(), App: a, DataDir: dir, Version: "test", Tracer: tracer})
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
-	return &testEnv{t: t, server: ts, app: a, store: store, rt: rt, boss: bossRaw, dir: dir, db: db, tokenAgents: map[string]string{}}
+	return &testEnv{t: t, server: ts, hub: s, app: a, store: store, rt: rt, boss: bossRaw, dir: dir, db: db, tokenAgents: map[string]string{}}
 }
 
 // do performs one JSON request and returns the HTTP status and decoded body.

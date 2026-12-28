@@ -33,17 +33,17 @@ func TestOpenFreshIsVersion100(t *testing.T) {
 		t.Fatalf("BaseVersion=%d LatestVersion=%d, want 100/100", BaseVersion, LatestVersion)
 	}
 
-	// 27 regular tables + kb_fts (virtual); exclude FTS shadow tables.
+	// 28 regular tables + kb_fts (virtual); exclude FTS shadow tables.
 	var count int
 	err = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'kb_fts_%'`).Scan(&count)
 	if err != nil {
 		t.Fatalf("count tables: %v", err)
 	}
-	if count != 28 {
-		t.Fatalf("table count = %d, want 28 (27 regular + kb_fts)", count)
+	if count != 29 {
+		t.Fatalf("table count = %d, want 29 (28 regular + kb_fts)", count)
 	}
 
-	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "agents", "agent_configs", "agent_config_audits", "agent_error_events", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "persona_templates", "image_pool"} {
+	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "agents", "agent_configs", "agent_config_audits", "agent_error_events", "agent_token_usage", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "persona_templates", "image_pool"} {
 		var found string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = ?`, name).Scan(&found); err != nil {
 			t.Fatalf("table %q missing: %v", name, err)
@@ -156,6 +156,12 @@ func TestSchemaColumnsAndIndexes(t *testing.T) {
 	for _, c := range []string{"id", "sha256", "size", "content_type", "created_by", "room_id", "message_id", "created_at"} {
 		if !pool[c] {
 			t.Fatalf("image_pool missing column %q", c)
+		}
+	}
+	usage := columns("agent_token_usage")
+	for _, c := range []string{"agent_id", "input", "output", "reasoning", "cache_read", "cache_write", "updated_at"} {
+		if !usage[c] {
+			t.Fatalf("agent_token_usage missing column %q", c)
 		}
 	}
 

@@ -1,9 +1,22 @@
 import type { Agent, Room, RoomLatestMessage } from '../api/types'
-import { roomMemberDisplayName, roomMemberId, roomMemberIds, roomMemberRole } from '../api/rooms'
 import { isArchivedAgent, type LeaderView } from './leaderView'
+import {
+  listedRoomKind,
+  resolveRoomLeader,
+  roomMemberDisplayName,
+  roomMemberId,
+  roomMemberIds,
+  roomMemberRole,
+  type ListedRoomKind,
+} from './roomIdentity'
 
-export type RoomListKind = 'leader' | 'office'
+export type RoomListKind = ListedRoomKind
 export type RoomDotState = 'working' | 'error' | 'none'
+
+export interface RoomListMember {
+  id: string
+  name: string
+}
 
 export interface RoomListRow {
   roomId: string
@@ -12,8 +25,16 @@ export interface RoomListRow {
   leaderName: string
   name: string
   latestMessage: RoomLatestMessage | null
+  /** Clock label (HH:MM) for the newest message; empty without one. */
   timeLabel: string
+  /** Latest message preview (Office rows carry `author：`; thread replies `回复：`). */
   latestText: string
+  /**
+   * Second row line: Leader `node - runtime - model`, Office `Niuma N` (178).
+   */
+  metaLine: string
+  /** Office rooms: named subagent (niuma) members excluding the Leader. */
+  subagentCount: number
   dotState: RoomDotState
   /** Soft-archived leaders stay hidden unless the archived filter is on. */
   archived: boolean
@@ -22,6 +43,8 @@ export interface RoomListRow {
   sortTimeMs: number
   originalIndex: number
   memberIds: string[]
+  /** Named members (up to 4) for the team avatar grid. */
+  members: RoomListMember[]
 }
 
 export interface RoomListRowOptions {
@@ -32,51 +55,45 @@ export interface RoomListRowOptions {
 
 /** Leader rooms and team rooms are the only rooms shown in the room list. */
 export function roomListKind(room: Pick<Room, 'kind'>): RoomListKind | null {
-  const kind = (room.kind ?? '').toLowerCase()
-  if (kind === 'leader' || kind === 'direct') return 'leader'
-  if (kind === 'office' || kind === 'work') return 'office'
-  return null
+  return listedRoomKind(room)
 }
 
 export function isOpenListedRoom(room: Room): boolean {
   return roomListKind(room) !== null && (room.status ?? 'open').toLowerCase() !== 'closed'
 }
 
-/** Relative label for a room summary's newest message. */
-export function formatRoomRelativeTime(iso: string | undefined, now = Date.now()): string {
+/** Clock label (HH:MM, local time) for a room summary's newest message. */
+export function formatRoomClockTime(iso: string | undefined): string {
   if (!iso) return ''
   const ts = Date.parse(iso)
   if (Number.isNaN(ts)) return ''
-  const diff = Math.max(0, now - ts)
-  if (diff < 60_000) return '刚刚'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时`
   const date = new Date(ts)
-  const month = date.getMonth() + 1
-  const day = date.getDate()
-  if (date.getFullYear() === new Date(now).getFullYear()) return `${month}月${day}日`
-  return `${date.getFullYear()}年${month}月${day}日`
+  const hours = String(date.getHours()).padStart(2, '0')
+  const minutes = String(date.getMinutes()).padStart(2, '0')
+  return `${hours}:${minutes}`
 }
 
-function resolveLeaderId(room: Room, leaders: LeaderView[]): string {
-  const memberIds = roomMemberIds(room)
-  // T7 member rows carry role=leader; prefer the row over string heuristics.
+/** Leader row second line: execution node - runtime - model (placeholders when missing). */
+export function formatLeaderMetaLine(
+  leader: Pick<LeaderView, 'nodeLabel' | 'nodeId' | 'runtime' | 'model'> | undefined,
+  agent?: Agent,
+): string {
+  const node = (leader?.nodeLabel || agent?.nodeName || leader?.nodeId || '').trim() || '未分配'
+  const runtime = (leader?.runtime || agent?.runtime || '').trim() || '未指定'
+  const model = (leader?.model || agent?.model || '').trim() || 'runtime 默认'
+  return `${node} - ${runtime} - ${model}`
+}
+
+function subagentCountFor(room: Room, leaderId: string): number {
+  const ids = new Set<string>()
   for (const member of room.members ?? []) {
-    if (roomMemberRole(member) === 'leader') {
-      const id = roomMemberId(member)
-      if (id) return id
-    }
-  }
-  const byRoom = leaders.find(
-    (leader) => leader.directRoomId === room.id || memberIds.includes(leader.id),
-  )
-  if (byRoom) return byRoom.id
-  if (room.agentId) return room.agentId
-  const firstMember = (room.members ?? []).find((member) => {
+    const id = roomMemberId(member)
+    if (!id || id === leaderId || id === 'boss' || id === 'cos') continue
     const role = roomMemberRole(member)
-    return role === 'leader' || (!role && roomMemberId(member) !== 'boss' && roomMemberId(member) !== 'cos')
-  })
-  return firstMember ? roomMemberId(firstMember) : ''
+    if (role === 'leader' || role === 'boss' || role === 'cos') continue
+    ids.add(id)
+  }
+  return ids.size
 }
 
 function leaderNameFor(room: Room, leaderId: string, leader: LeaderView | undefined, agents: Agent[]): string {
@@ -146,7 +163,6 @@ export function buildRoomListRows(
   agents: Agent[],
   options: RoomListRowOptions = {},
 ): RoomListRow[] {
-  const now = options.now ?? Date.now()
   const leaderById = new Map(leaders.map((leader) => [leader.id, leader]))
   const agentById = new Map(agents.map((agent) => [agent.id, agent]))
   const rows: RoomListRow[] = []
@@ -155,7 +171,7 @@ export function buildRoomListRows(
     if (!isOpenListedRoom(room) || !room.id || seen.has(room.id)) return
     seen.add(room.id)
     const kind = roomListKind(room)!
-    const leaderId = resolveLeaderId(room, leaders)
+    const leaderId = resolveRoomLeader(room, leaders)
     const leader = leaderById.get(leaderId)
     const leaderAgent = leader?.agent ?? agentById.get(leaderId)
     const archived = leader?.archived ?? (leaderAgent ? isArchivedAgent(leaderAgent) : false)
@@ -166,20 +182,44 @@ export function buildRoomListRows(
       if (id && !memberIds.includes(id)) memberIds.push(id)
     }
     if (leaderId && !memberIds.includes(leaderId)) memberIds.push(leaderId)
+    const memberNames = new Map<string, string>()
+    for (const member of room.members ?? []) {
+      const id = roomMemberId(member)
+      if (!id) continue
+      const name =
+        roomMemberDisplayName(member) ||
+        agentById.get(id)?.name ||
+        leaderById.get(id)?.name ||
+        (id === leaderId ? leaderName : '')
+      if (name) memberNames.set(id, name)
+    }
+    const members: RoomListMember[] = []
+    for (const id of memberIds) {
+      if (id === 'boss' || id === 'cos') continue
+      const name = memberNames.get(id) || agentById.get(id)?.name || leaderById.get(id)?.name || ''
+      if (!name) continue
+      if (!members.some((item) => item.id === id)) members.push({ id, name })
+    }
+    if (!members.length && leaderId) members.push({ id: leaderId, name: leaderName })
     const agentByMember = memberIds.map((id) => agentById.get(id) ?? leaderById.get(id)?.agent)
     const latest = room.latestMessage ?? null
     const hasLatest = latest !== null && latest !== undefined
     const sortSeq = latest?.seq ?? -1
     const sortTimeMs = latest?.createdAt ? Date.parse(latest.createdAt) || 0 : 0
+    const subagentCount = kind === 'office' ? subagentCountFor(room, leaderId) : 0
+    const metaLine =
+      kind === 'office' ? `Niuma ${subagentCount}` : formatLeaderMetaLine(leader, leaderAgent)
     rows.push({
       roomId: room.id,
       roomKind: kind,
       leaderId,
       leaderName,
-      name: kind === 'office' ? `${leaderName} 的团队` : leaderName,
+      name: kind === 'office' ? `${leaderName} 的 Office` : leaderName,
       latestMessage: latest,
-      timeLabel: formatRoomRelativeTime(latest?.createdAt, now),
+      timeLabel: formatRoomClockTime(latest?.createdAt),
       latestText: latestTextFor(kind, latest),
+      metaLine,
+      subagentCount,
       dotState: roomDotState(kind, agentByMember, leaderAgent, options.workingIds),
       archived,
       hasLatest,
@@ -187,6 +227,7 @@ export function buildRoomListRows(
       sortTimeMs,
       originalIndex: index,
       memberIds,
+      members: members.slice(0, 4),
     })
   })
   return rows

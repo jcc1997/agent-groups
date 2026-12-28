@@ -10,17 +10,19 @@ import type {
 } from '../../api/types'
 import {
   boardEntries,
-  boardExcerpt,
   boardTocItems,
   isSafeBoardImageUrl,
+  type BoardEntry,
 } from '../../lib/projectDocs'
 import { useChatQuoteStore } from '../../stores/chatQuotes'
 import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
 import { scrollElementIntoView } from '../../lib/hashScroll'
 import { useUiStore } from '../../stores/ui'
 import ErrorBanner from '../ui/ErrorBanner.vue'
+import Icon from '../ui/Icon.vue'
 import LinkCard from '../ui/LinkCard.vue'
 import MarkdownView from '../ui/MarkdownView.vue'
+import BoardBlockEditor from './BoardBlockEditor.vue'
 import BoardInsertForm, { type BoardInsertValue } from './BoardInsertForm.vue'
 
 /**
@@ -79,15 +81,35 @@ const nodeIndexById = computed(
   () => new Map(nodeIds.value.map((id, index) => [id, index])),
 )
 const toc = computed(() => boardTocItems(props.board))
+const tocOpen = ref(true)
 const isEmpty = computed(
   () => !props.loading && !props.error && entries.value.length === 0,
 )
+
+type DisplayEntry = BoardEntry | { kind: 'pending'; key: string; anchorId: string }
+/** Board entries with the local pending block placed right after its anchor;
+    once inserted on the server the pending block stands in for that node. */
+const displayEntries = computed<DisplayEntry[]>(() => {
+  const list = entries.value
+  if (!pendingAfterId.value) return list
+  const out: DisplayEntry[] = []
+  let placed = false
+  for (const entry of list) {
+    if (entry.kind === 'node' && pendingNodeId.value && entry.node.id === pendingNodeId.value) continue
+    out.push(entry)
+    if (!placed && entry.kind === 'node' && entry.node.id === pendingAfterId.value) {
+      out.push({ kind: 'pending', key: 'pending', anchorId: pendingAfterId.value })
+      placed = true
+    }
+  }
+  if (!placed) out.push({ kind: 'pending', key: 'pending', anchorId: pendingAfterId.value })
+  return out
+})
 
 /* ------------------------------ edit state ------------------------------- */
 
 interface ConflictState {
   id: string
-  mode: 'update' | 'delete'
   actual: BoardNode
 }
 
@@ -111,9 +133,11 @@ const submitting = ref(false)
 const actionError = ref('')
 const editingId = ref('')
 const editType = ref('')
+const editFocus = ref<boolean | 'start' | 'end'>('end')
 const editRev = ref(0)
 const editOriginalContent = ref('')
 const draft = ref('')
+const editorFocusedId = ref('')
 const nodeError = ref('')
 const conflict = ref<ConflictState | null>(null)
 const remoteUpdate = ref<RemoteUpdateState | null>(null)
@@ -121,11 +145,179 @@ const insertTarget = ref<{ after?: string; before?: string } | null>(null)
 const draggingId = ref('')
 const dropTarget = ref<{ id: string; position: 'before' | 'after' } | null>(null)
 
+/* Notion-style new block opened by Enter at the end of a node (feedback 179/182):
+   empty nodes are invalid on the server, so the fresh line lives locally
+   until it has text; then it is inserted after `pendingAfterId` and later
+   updates target `pendingNodeId`. */
+type EnterKind = 'paragraph' | 'bullet' | 'ordered'
+const PENDING_NODE_ID = 'pending-block'
+const pendingAfterId = ref('')
+const pendingKind = ref<EnterKind>('paragraph')
+const pendingSeed = ref('')
+const pendingDraft = ref('')
+const pendingSavedText = ref('')
+const pendingNodeId = ref('')
+const pendingRev = ref(0)
+const pendingKey = ref(0)
+const pendingError = ref('')
+let pendingTimer: ReturnType<typeof setTimeout> | null = null
+let pendingSaving: Promise<boolean> | null = null
+
+/* Notion-style auto-save (feedback 168/170): edits commit after a short idle
+   delay or on blur/leave; there are no save/cancel buttons or hints. */
+const AUTOSAVE_DELAY = 450
+let autoSaveTimer: ReturnType<typeof setTimeout> | null = null
+let closeRequested = false
+let saveDone: Promise<void> | null = null
+let resolveSaveDone: (() => void) | null = null
+
+interface ContextMenuState {
+  nodeId: string
+  x: number
+  y: number
+}
+
+const BOARD_TYPE_OPTIONS = [
+  { type: 'markdown', label: '文本 · Markdown' },
+  { type: 'mermaid', label: 'Mermaid 流程图' },
+  { type: 'link', label: '链接' },
+  { type: 'image', label: '图片' },
+] as const
+
+const contextMenu = ref<ContextMenuState | null>(null)
+const contextMenuRef = ref<HTMLElement | null>(null)
+const contextMenuStyle = ref<Record<string, string>>({})
+const contextNode = computed(() =>
+  contextMenu.value ? (nodeById(contextMenu.value.nodeId) ?? null) : null,
+)
+
+/* ------------------------- shared node tool group ----------------------- */
+
+const layoutRef = ref<HTMLElement | null>(null)
+const toolsRef = ref<HTMLElement | null>(null)
+const activeToolId = ref('')
+const toolsStyle = ref<Record<string, string>>({})
+const TOOL_GUTTER = 84
+/* The pointer briefly leaves the block while crossing the gutter gap towards
+   the toolbar (feedback 206); delay the hide so entering the toolbar cancels it. */
+const TOOLS_HIDE_DELAY = 160
+let toolsHideTimer: ReturnType<typeof setTimeout> | null = null
+
+function cancelToolsHide(): void {
+  if (toolsHideTimer) {
+    clearTimeout(toolsHideTimer)
+    toolsHideTimer = null
+  }
+}
+
+function scheduleToolsHide(id: string): void {
+  cancelToolsHide()
+  toolsHideTimer = setTimeout(() => {
+    toolsHideTimer = null
+    if (activeToolId.value === id && !draggingId.value) activeToolId.value = ''
+  }, TOOLS_HIDE_DELAY)
+}
+
+const toolNode = computed(() => {
+  if (!editable.value) return null
+  const id = activeToolId.value
+  if (!id || editingId.value === id || id === PENDING_NODE_ID) return null
+  return nodeById(id) ?? null
+})
+
+function nodeElement(id: string): HTMLElement | null {
+  const root = rootRef.value
+  if (!root) return null
+  return (
+    Array.from(root.querySelectorAll<HTMLElement>('[data-testid="board-node"]')).find(
+      (element) => element.dataset.nodeId === id,
+    ) ?? null
+  )
+}
+
+function updateToolsPosition(): void {
+  const id = toolNode.value?.id
+  const layout = layoutRef.value
+  if (!id || !layout) return
+  const element = nodeElement(id)
+  if (!element) return
+  const width = element.offsetWidth || toolsRef.value?.offsetWidth || 0
+  const height = element.offsetHeight
+  const top = Math.max(0, element.offsetTop)
+  // Sit in the left gutter: the row starts after `TOOL_GUTTER`, so the three
+  // buttons stay inside the board container instead of overflowing left.
+  const nodeLeft = element.offsetLeft
+  const left = Math.max(0, nodeLeft - TOOL_GUTTER)
+  toolsStyle.value = {
+    top: `${top}px`,
+    left: `${left}px`,
+    width: `${Math.max(0, width + (nodeLeft - left))}px`,
+    height: `${height}px`,
+  }
+}
+
+function showTools(id: string): void {
+  if (!editable.value) return
+  cancelToolsHide()
+  if (editingId.value === id || editingId.value || pendingAfterId.value) {
+    activeToolId.value = ''
+    return
+  }
+  activeToolId.value = id
+  void nextTick(updateToolsPosition)
+}
+
+function hideTools(id: string, event?: MouseEvent | FocusEvent): void {
+  if (activeToolId.value !== id || draggingId.value) return
+  const related = (event?.relatedTarget as Node | null) ?? null
+  // Moving into the toolbar (or its gutter bridge) keeps the toolbar open.
+  if (related && toolsRef.value?.contains(related)) return
+  // Pointer movement may cross the gap between the block and the toolbar:
+  // give it a moment to reach the toolbar before hiding (feedback 206).
+  if (event instanceof MouseEvent && related) {
+    scheduleToolsHide(id)
+    return
+  }
+  cancelToolsHide()
+  activeToolId.value = ''
+}
+
+function onToolsEnter(): void {
+  cancelToolsHide()
+  if (activeToolId.value) return
+  const id = toolsRef.value?.dataset.nodeId ?? ''
+  if (id) showTools(id)
+}
+
+function onToolsLeave(event: MouseEvent | FocusEvent): void {
+  if (draggingId.value) return
+  const id = activeToolId.value
+  if (!id) return
+  const related = (event.relatedTarget as Node | null) ?? null
+  if (related && toolsRef.value?.contains(related)) return
+  if (related && nodeElement(id)?.contains(related)) return
+  if (event instanceof MouseEvent && related) {
+    scheduleToolsHide(id)
+    return
+  }
+  cancelToolsHide()
+  activeToolId.value = ''
+}
+
+watch(
+  () => [toolNode.value?.id ?? '', nodeIdsKey.value, editingId.value] as const,
+  () => {
+    void nextTick(updateToolsPosition)
+  },
+)
+
+watch(nodeIdsKey, () => {
+  if (activeToolId.value && !hasNode(activeToolId.value)) activeToolId.value = ''
+})
+
 const draftDirty = computed(
   () => Boolean(editingId.value) && draft.value !== editOriginalContent.value,
 )
-// Board edit drafts join the shared unsaved-changes registry/route guard.
-useUnsavedChanges(draftDirty)
 
 const KNOWN_TYPES = new Set(['markdown', 'mermaid', 'image', 'link'])
 
@@ -256,45 +448,138 @@ const selectionQuoteStyle = computed(() =>
     : {},
 )
 
-function focusEditor(): void {
-  void nextTick(() =>
-    rootRef.value?.querySelector<HTMLElement>('[data-testid="board-node-editor"]')?.focus(),
-  )
+function autoGrow(el: HTMLTextAreaElement | null): void {
+  if (!el) return
+  el.style.height = 'auto'
+  const next = Math.min(el.scrollHeight || 0, 420)
+  el.style.height = `${Math.max(56, next)}px`
 }
 
-function startEdit(node: BoardNode): void {
-  if (!editable.value || submitting.value || !isKnownType(node.type)) return
-  if (editingId.value === node.id) return
-  if (editingId.value) {
-    if (draftDirty.value) {
-      actionError.value = '请先保存或取消当前节点的编辑。'
-      return
-    }
-    cancelEdit()
+function clearAutoSave(): void {
+  if (autoSaveTimer) {
+    clearTimeout(autoSaveTimer)
+    autoSaveTimer = null
   }
-  actionError.value = ''
-  nodeError.value = ''
-  conflict.value = null
-  remoteUpdate.value = null
-  editingId.value = node.id
-  editType.value = node.type
-  editRev.value = node.rev
-  editOriginalContent.value = nodeContent(node)
-  draft.value = nodeContent(node)
-  focusEditor()
 }
 
-function cancelEdit(): void {
-  if (submitting.value) return
-  actionError.value = ''
+function editorIsActive(id: string): boolean {
+  if (editorFocusedId.value === id) return true
+  if (typeof document === 'undefined') return false
+  const active = document.activeElement as HTMLElement | null
+  if (!active || active === document.body) return false
+  if (active.closest('[data-testid="board-context-menu"]')) return false
+  if (active.closest('[data-testid="board-node-editor"]')) return true
+  const section = nodeElement(id)
+  return Boolean(section && section.contains(active))
+}
+
+function validateDraft(type: string, value: string): string {
+  if (!isKnownType(type)) return '暂不支持编辑这种节点类型。'
+  if (isUrlType(type)) {
+    if (!value.trim()) return '请填写 URL'
+  } else if (!value.trim()) {
+    return '请填写节点内容'
+  }
+  return ''
+}
+
+function scheduleAutoSave(): void {
+  clearAutoSave()
+  if (!editingId.value || conflict.value?.id === editingId.value) return
+  if (!draftDirty.value) return
+  autoSaveTimer = setTimeout(() => {
+    autoSaveTimer = null
+    void flushEdit(false)
+  }, AUTOSAVE_DELAY)
+}
+
+/** Clicking a block's content enters in-place editing (Notion-style). */
+function onNodeClick(event: MouseEvent, node: BoardNode): void {
+  if (!editable.value || submitting.value || editingId.value === node.id) return
+  if (!isKnownType(node.type)) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('button, a, input, textarea, select, [data-testid="board-node-editor"], [contenteditable="true"]')) return
+  const selection = typeof window === 'undefined' ? null : window.getSelection()
+  if (selection && !selection.isCollapsed && selection.toString().trim()) return
+  void startEdit(node)
+}
+
+function resetEditState(): void {
+  clearAutoSave()
+  closeRequested = false
   editingId.value = ''
+  editorFocusedId.value = ''
   editType.value = ''
+  editFocus.value = 'end'
   editRev.value = 0
   editOriginalContent.value = ''
   draft.value = ''
   nodeError.value = ''
   conflict.value = null
   remoteUpdate.value = null
+}
+
+function closeEditing(id: string): void {
+  if (editingId.value !== id) return
+  resetEditState()
+  void nextTick(() => {
+    void nextTick(() => {
+      if (hasNode(id)) scrollToNode(id)
+    })
+  })
+}
+
+function beginEdit(
+  node: BoardNode,
+  typeOverride?: string,
+  initialContent?: string,
+  focus: 'start' | 'end' = 'end',
+): void {
+  clearAutoSave()
+  editFocus.value = focus
+  cancelToolsHide()
+  activeToolId.value = ''
+  closeContextMenu()
+  actionError.value = ''
+  nodeError.value = ''
+  conflict.value = null
+  remoteUpdate.value = null
+  closeRequested = false
+  const type = typeOverride ?? node.type
+  const original = initialContent ?? nodeContent({ ...node, type })
+  editingId.value = node.id
+  editType.value = type
+  editRev.value = node.rev
+  editOriginalContent.value = original
+  draft.value = original
+}
+
+async function startEdit(node: BoardNode): Promise<void> {
+  if (!editable.value || submitting.value || !isKnownType(node.type)) return
+  if (editingId.value === node.id) return
+  if (pendingAfterId.value) {
+    const okPending = await flushPending(true)
+    if (!okPending || pendingAfterId.value) {
+      actionError.value = '当前节点还有未保存的修改，请先重试再切换。'
+      return
+    }
+  }
+  if (editingId.value) {
+    const ok = await flushEdit(true)
+    if (!ok || editingId.value) {
+      actionError.value = conflict.value
+        ? '请先处理当前节点的冲突，再切换。'
+        : '当前节点还有未保存的修改，请先重试再切换。'
+      return
+    }
+  }
+  beginEdit(node)
+}
+
+function cancelEdit(): void {
+  if (submitting.value) return
+  actionError.value = ''
+  resetEditState()
 }
 
 /** Discard the local draft and show the latest server version. */
@@ -311,56 +596,88 @@ function onNodeEditorKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
-    cancelEdit()
+    void flushEdit(true)
     return
   }
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
     event.preventDefault()
-    void saveEdit()
+    void flushEdit(true)
   }
 }
 
-async function submitUpdate(rev: number): Promise<void> {
-  if (!editingId.value || submitting.value || !editable.value) return
+function onEditorChange(markdown: string): void {
+  draft.value = markdown
+  scheduleAutoSave()
+}
+
+function onEditorFocus(): void {
+  if (editingId.value) editorFocusedId.value = editingId.value
+}
+
+function onFieldInput(): void {
+  scheduleAutoSave()
+}
+
+/* ------------------- block-level Enter / Backspace / paste ----------------- */
+
+function insertLinesOps(anchorId: string, lines: string[]): BoardOp[] {
+  if (!lines.length) return []
+  const ids = nodes.value.map((node) => node.id)
+  const index = ids.indexOf(anchorId)
+  const nextId = index >= 0 ? ids[index + 1] : undefined
+  // `insert before next` preserves order when several ops run in one batch;
+  // at the end of the board `insert after anchor` lands right after it, so
+  // send those in reverse order.
+  if (nextId) {
+    return lines.map((text) => ({ op: 'insert', before: nextId, type: 'markdown', text }))
+  }
+  return [...lines].reverse().map((text) => ({ op: 'insert', after: anchorId, type: 'markdown', text }))
+}
+
+/** Enter at the end of a real block: save it, then open a fresh local block. */
+async function onEditorEnterEnd(payload: { kind: EnterKind }): Promise<void> {
+  if (!editingId.value || submitting.value) return
   const id = editingId.value
-  const type = editType.value
-  const value = draft.value
-  if (!isKnownType(type)) {
-    nodeError.value = '暂不支持编辑这种节点类型。'
+  const ok = await flushEdit(true)
+  if (!ok || editingId.value) return
+  openPending(id, payload.kind)
+}
+
+/** Enter in the middle of a real block: save the first half, insert the rest. */
+async function onEditorSplitBlock(payload: { before: string; after: string; kind: EnterKind }): Promise<void> {
+  if (!editingId.value || submitting.value) return
+  const id = editingId.value
+  const before = payload.before.trimEnd()
+  const after = payload.after.trim()
+  if (!before || !after) {
+    await onEditorEnterEnd({ kind: payload.kind })
     return
   }
-  if (isUrlType(type)) {
-    if (!value.trim()) {
-      nodeError.value = '请填写 URL'
-      return
-    }
-  } else if (!value.trim()) {
-    nodeError.value = '请填写节点内容'
-    return
-  }
-  const op: BoardOp = {
-    op: 'update',
-    id,
-    rev,
-    type,
-    ...(isUrlType(type) ? { url: value.trim() } : { text: value }),
-  }
+  clearAutoSave()
+  const ops: BoardOp[] = [
+    { op: 'update', id, rev: editRev.value, type: 'markdown', text: before },
+    { op: 'insert', after: id, type: 'markdown', text: after },
+  ]
   submitting.value = true
   nodeError.value = ''
   actionError.value = ''
   try {
-    const result = await props.onOps?.([op])
-    submitting.value = false
-    cancelEdit()
+    const result = await props.onOps?.(ops)
+    const inserted = result?.changed?.find((node) => node.id !== id)
+    resetEditState()
     await nextTick()
     await nextTick()
-    const changedId = result?.changed?.find((node) => node.id === id)?.id ?? id
-    if (hasNode(changedId)) scrollToNode(changedId)
+    const nextNode = inserted ? nodeById(inserted.id) : undefined
+    if (nextNode && nextNode.type === 'markdown') {
+      beginEdit(nextNode, undefined, undefined, 'start')
+    } else if (hasNode(id)) {
+      scrollToNode(id)
+    }
   } catch (cause) {
     const actual = boardConflictActual(cause)
     if (actual) {
-      conflict.value = { id, mode: 'update', actual }
-      remoteUpdate.value = null
+      conflict.value = { id, actual }
+      draft.value = before
       nodeError.value = ''
     } else {
       nodeError.value = errorMessage(cause)
@@ -370,34 +687,515 @@ async function submitUpdate(rev: number): Promise<void> {
   }
 }
 
-async function saveEdit(): Promise<void> {
-  await submitUpdate(editRev.value)
+/** Backspace at the start of a real paragraph: merge it into the previous block. */
+async function onEditorBackspaceStart(payload: { markdown: string; empty: boolean }): Promise<void> {
+  if (!editingId.value || submitting.value) return
+  const id = editingId.value
+  const list = nodes.value
+  const index = list.findIndex((node) => node.id === id)
+  if (index <= 0) return
+  const current = list[index]!
+  const prev = list[index - 1]!
+  if (prev.type !== 'markdown') return
+  const prevText = prev.text ?? ''
+  const merged = payload.empty ? prevText : `${prevText}${payload.markdown}`
+  const ops: BoardOp[] = [
+    { op: 'update', id: prev.id, rev: prev.rev, type: 'markdown', text: merged },
+    { op: 'delete', id: current.id, rev: current.rev },
+  ]
+  clearAutoSave()
+  submitting.value = true
+  nodeError.value = ''
+  actionError.value = ''
+  try {
+    await props.onOps?.(ops)
+    resetEditState()
+    await nextTick()
+    if (hasNode(prev.id)) scrollToNode(prev.id)
+  } catch (cause) {
+    const actual = boardConflictActual(cause)
+    actionError.value = actual
+      ? 'CoS 刚改过这里：白板已变化，请重试。'
+      : errorMessage(cause)
+    void props.onReloadBoard?.()
+  } finally {
+    submitting.value = false
+  }
+}
+
+/** Multi-line paste: first line replaces the block, the rest become new blocks. */
+async function onEditorPasteLines(payload: { lines: string[] }): Promise<void> {
+  if (!editingId.value || submitting.value || !payload.lines.length) return
+  const id = editingId.value
+  const [first, ...rest] = payload.lines
+  const ops: BoardOp[] = [
+    { op: 'update', id, rev: editRev.value, type: 'markdown', text: first! },
+    ...insertLinesOps(id, rest),
+  ]
+  clearAutoSave()
+  submitting.value = true
+  nodeError.value = ''
+  actionError.value = ''
+  try {
+    await props.onOps?.(ops)
+    resetEditState()
+    await nextTick()
+    if (hasNode(id)) scrollToNode(id)
+  } catch (cause) {
+    const actual = boardConflictActual(cause)
+    if (actual) {
+      conflict.value = { id, actual }
+      nodeError.value = ''
+    } else {
+      nodeError.value = errorMessage(cause)
+    }
+  } finally {
+    submitting.value = false
+  }
+}
+
+/* ----------------------------- pending block ----------------------------- */
+
+function pendingMeaningful(text: string): boolean {
+  const trimmed = (text ?? '').trim()
+  if (!trimmed) return false
+  return !/^([-*+]|\d+[.)])$/.test(trimmed)
+}
+
+const pendingDirty = computed(
+  () =>
+    Boolean(pendingAfterId.value) &&
+    pendingMeaningful(pendingDraft.value) &&
+    pendingDraft.value !== pendingSavedText.value,
+)
+
+function clearPendingTimer(): void {
+  if (pendingTimer) {
+    clearTimeout(pendingTimer)
+    pendingTimer = null
+  }
+}
+
+function openPending(afterId: string, kind: EnterKind): void {
+  clearPendingTimer()
+  closeContextMenu()
+  activeToolId.value = ''
+  actionError.value = ''
+  pendingAfterId.value = afterId
+  pendingKind.value = kind
+  pendingSeed.value = ''
+  pendingDraft.value = pendingSeed.value
+  pendingSavedText.value = ''
+  pendingNodeId.value = ''
+  pendingRev.value = 0
+  pendingError.value = ''
+  pendingKey.value += 1
+}
+
+function closePending(): void {
+  clearPendingTimer()
+  pendingAfterId.value = ''
+  pendingNodeId.value = ''
+  pendingRev.value = 0
+  pendingDraft.value = ''
+  pendingSavedText.value = ''
+  pendingSeed.value = ''
+  pendingError.value = ''
+  pendingKey.value += 1
+}
+
+function schedulePendingSave(): void {
+  clearPendingTimer()
+  if (!pendingAfterId.value) return
+  if (!pendingMeaningful(pendingDraft.value)) return
+  if (pendingNodeId.value && pendingDraft.value === pendingSavedText.value) return
+  pendingTimer = setTimeout(() => {
+    pendingTimer = null
+    void flushPending(false)
+  }, AUTOSAVE_DELAY)
+}
+
+async function flushPending(close = false): Promise<boolean> {
+  clearPendingTimer()
+  if (!pendingAfterId.value) return true
+  if (pendingSaving) await pendingSaving
+  if (!pendingAfterId.value) return true
+  const draft = pendingDraft.value
+  if (!pendingMeaningful(draft)) {
+    if (close) closePending()
+    return true
+  }
+  if (pendingNodeId.value && draft === pendingSavedText.value) {
+    if (close) closePending()
+    return true
+  }
+  const run = (async (): Promise<boolean> => {
+    submitting.value = true
+    pendingError.value = ''
+    actionError.value = ''
+    try {
+      const op: BoardOp = pendingNodeId.value
+        ? { op: 'update', id: pendingNodeId.value, rev: pendingRev.value, type: 'markdown', text: draft }
+        : { op: 'insert', after: pendingAfterId.value, type: 'markdown', text: draft }
+      const result = await props.onOps?.([op])
+      if (pendingNodeId.value) {
+        const changed = result?.changed?.find((node) => node.id === pendingNodeId.value)
+        pendingRev.value = changed?.rev ?? pendingRev.value + 1
+      } else {
+        const changed = result?.changed?.[0]
+        if (!changed) throw new Error('插入节点失败')
+        pendingNodeId.value = changed.id
+        pendingRev.value = changed.rev
+      }
+      pendingSavedText.value = draft
+      if (close) {
+        closePending()
+      } else if (pendingAfterId.value && pendingDraft.value !== pendingSavedText.value) {
+        schedulePendingSave()
+      }
+      return true
+    } catch (cause) {
+      const actual = boardConflictActual(cause)
+      const message = actual
+        ? 'CoS 刚改过这里：白板已变化，请刷新后重试。'
+        : errorMessage(cause)
+      actionError.value = message
+      pendingError.value = message
+      return false
+    } finally {
+      submitting.value = false
+    }
+  })()
+  pendingSaving = run
+  const ok = await run
+  if (pendingSaving === run) pendingSaving = null
+  return ok
+}
+
+function onPendingChange(markdown: string): void {
+  pendingDraft.value = markdown
+  if (pendingError.value) pendingError.value = ''
+  schedulePendingSave()
+}
+
+function pendingElement(): HTMLElement | null {
+  return rootRef.value?.querySelector<HTMLElement>('[data-testid="board-node-pending"]') ?? null
+}
+
+function onPendingBlur(event: FocusEvent): void {
+  const related = event.relatedTarget as Node | null
+  const section = pendingElement()
+  if (related && section?.contains(related)) return
+  window.setTimeout(() => {
+    if (!pendingAfterId.value || submitting.value) return
+    const active = document.activeElement
+    if (active && active !== document.body && section?.contains(active)) return
+    void flushPending(true)
+  }, 0)
+}
+
+function onPendingKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    void flushPending(true)
+    return
+  }
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    event.preventDefault()
+    void flushPending(true)
+  }
+}
+
+async function finishPendingEnterEnd(kind: EnterKind): Promise<void> {
+  if (!pendingAfterId.value || submitting.value) return
+  if (!pendingMeaningful(pendingDraft.value)) return
+  const ok = await flushPending(false)
+  if (!ok) return
+  const anchor = pendingNodeId.value
+  if (!anchor) return
+  closePending()
+  await nextTick()
+  openPending(anchor, kind)
+}
+
+async function onPendingEnterEnd(payload: { kind: EnterKind }): Promise<void> {
+  await finishPendingEnterEnd(payload.kind)
+}
+
+async function onPendingSplitBlock(payload: {
+  before: string
+  after: string
+  kind: EnterKind
+}): Promise<void> {
+  if (!pendingAfterId.value || submitting.value) return
+  if (!pendingMeaningful(pendingDraft.value)) return
+  const before = payload.before.trimEnd()
+  const after = payload.after.trim()
+  if (!before || !after) {
+    await finishPendingEnterEnd(payload.kind)
+    return
+  }
+  const ok = await flushPending(false)
+  if (!ok) return
+  const nodeId = pendingNodeId.value
+  if (!nodeId) return
+  const rev = pendingRev.value
+  clearPendingTimer()
+  submitting.value = true
+  pendingError.value = ''
+  actionError.value = ''
+  try {
+    const result = await props.onOps?.([
+      { op: 'update', id: nodeId, rev, type: 'markdown', text: before },
+      { op: 'insert', after: nodeId, type: 'markdown', text: after },
+    ])
+    const inserted = result?.changed?.find((node) => node.id !== nodeId)
+    closePending()
+    await nextTick()
+    await nextTick()
+    const nextNode = inserted ? nodeById(inserted.id) : undefined
+    if (nextNode && nextNode.type === 'markdown') {
+      beginEdit(nextNode, undefined, undefined, 'start')
+    } else if (hasNode(nodeId)) {
+      scrollToNode(nodeId)
+    }
+  } catch (cause) {
+    const actual = boardConflictActual(cause)
+    const message = actual
+      ? 'CoS 刚改过这里：白板已变化，请刷新后重试。'
+      : errorMessage(cause)
+    actionError.value = message
+    pendingError.value = message
+    void props.onReloadBoard?.()
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function onPendingPasteLines(payload: { lines: string[] }): Promise<void> {
+  if (!pendingAfterId.value || submitting.value || !payload.lines.length) return
+  const lines = payload.lines
+  const ops: BoardOp[] = []
+  const serverId = pendingNodeId.value
+  let anchorId = pendingAfterId.value
+  if (serverId) {
+    ops.push({ op: 'update', id: serverId, rev: pendingRev.value, type: 'markdown', text: lines[0]! })
+    anchorId = serverId
+    ops.push(...insertLinesOps(serverId, lines.slice(1)))
+  } else {
+    ops.push(...insertLinesOps(anchorId, lines))
+  }
+  clearPendingTimer()
+  submitting.value = true
+  pendingError.value = ''
+  actionError.value = ''
+  try {
+    await props.onOps?.(ops)
+    closePending()
+    await nextTick()
+    if (hasNode(anchorId)) scrollToNode(anchorId)
+  } catch (cause) {
+    const actual = boardConflictActual(cause)
+    const message = actual
+      ? 'CoS 刚改过这里：白板已变化，请刷新后重试。'
+      : errorMessage(cause)
+    actionError.value = message
+    pendingError.value = message
+    void props.onReloadBoard?.()
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function onPendingBackspaceStart(payload: { markdown: string; empty: boolean }): Promise<void> {
+  if (!pendingAfterId.value || submitting.value) return
+  const anchorId = pendingAfterId.value
+  const prev = nodeById(anchorId)
+  const pendingMarkdown = payload.markdown.trim()
+  const serverId = pendingNodeId.value
+  if (!pendingMeaningful(pendingMarkdown)) {
+    if (!serverId) {
+      closePending()
+      if (prev && prev.type === 'markdown') await startEdit(prev)
+      return
+    }
+    if (!prev || prev.type !== 'markdown') {
+      closePending()
+      return
+    }
+    const ops: BoardOp[] = [
+      { op: 'update', id: prev.id, rev: prev.rev, type: 'markdown', text: prev.text ?? '' },
+      { op: 'delete', id: serverId, rev: pendingRev.value },
+    ]
+    await submitPendingMerge(ops, prev.id)
+    return
+  }
+  if (!prev || prev.type !== 'markdown') return
+  const merged = `${prev.text ?? ''}${pendingMarkdown}`
+  const ops: BoardOp[] = [{ op: 'update', id: prev.id, rev: prev.rev, type: 'markdown', text: merged }]
+  if (serverId) {
+    ops.push({ op: 'delete', id: serverId, rev: pendingRev.value })
+  }
+  await submitPendingMerge(ops, prev.id)
+}
+
+async function submitPendingMerge(ops: BoardOp[], anchorId: string): Promise<void> {
+  clearPendingTimer()
+  submitting.value = true
+  pendingError.value = ''
+  actionError.value = ''
+  try {
+    await props.onOps?.(ops)
+    closePending()
+    await nextTick()
+    if (hasNode(anchorId)) scrollToNode(anchorId)
+  } catch (cause) {
+    const actual = boardConflictActual(cause)
+    const message = actual
+      ? 'CoS 刚改过这里：白板已变化，请刷新后重试。'
+      : errorMessage(cause)
+    actionError.value = message
+    pendingError.value = message
+    void props.onReloadBoard?.()
+  } finally {
+    submitting.value = false
+  }
+}
+
+function onEditorBlur(event: FocusEvent): void {
+  const id = editingId.value
+  if (!id) return
+  const related = event.relatedTarget as Node | null
+  const section = nodeElement(id)
+  if (related && section?.contains(related)) return
+  editorFocusedId.value = ''
+  window.setTimeout(() => {
+    if (editingId.value !== id || submitting.value) return
+    if (conflict.value?.id === id) return
+    const active = document.activeElement
+    if (active && active !== document.body && section?.contains(active)) return
+    void flushEdit(true)
+  }, 0)
+}
+
+async function submitUpdate(rev: number, value: string, close = false): Promise<boolean> {
+  if (!editingId.value || submitting.value || !editable.value) {
+    if (close && submitting.value) closeRequested = true
+    return false
+  }
+  const id = editingId.value
+  const type = editType.value
+  const invalid = validateDraft(type, value)
+  if (invalid) {
+    nodeError.value = invalid
+    return false
+  }
+  const op: BoardOp = {
+    op: 'update',
+    id,
+    rev,
+    type,
+    ...(isUrlType(type) ? { url: value.trim() } : { text: value }),
+  }
+  submitting.value = true
+  saveDone = new Promise<void>((resolve) => {
+    resolveSaveDone = resolve
+  })
+  nodeError.value = ''
+  actionError.value = ''
+  let saved = false
+  try {
+    const result = await props.onOps?.([op])
+    saved = true
+    const changed = result?.changed?.find((node) => node.id === id)
+    editRev.value = changed?.rev ?? rev + 1
+    editOriginalContent.value = value
+    if (conflict.value?.id === id) conflict.value = null
+    if (remoteUpdate.value?.id === id) remoteUpdate.value = null
+  } catch (cause) {
+    const actual = boardConflictActual(cause)
+    if (actual) {
+      conflict.value = { id, actual }
+      remoteUpdate.value = null
+      nodeError.value = ''
+    } else {
+      nodeError.value = errorMessage(cause)
+    }
+  } finally {
+    submitting.value = false
+    if (saved && editingId.value === id) {
+      if (close || closeRequested || !editorIsActive(id)) {
+        closeRequested = false
+        closeEditing(id)
+      } else if (draftDirty.value && !conflict.value) {
+        scheduleAutoSave()
+      }
+    }
+    closeRequested = false
+    resolveSaveDone?.()
+    resolveSaveDone = null
+    saveDone = null
+  }
+  return saved
+}
+
+async function flushEdit(close = false): Promise<boolean> {
+  clearAutoSave()
+  if (!editingId.value) return true
+  const id = editingId.value
+  if (conflict.value?.id === id) {
+    if (close) closeRequested = false
+    return false
+  }
+  if (submitting.value) {
+    // A save is already in flight (idle timer or previous blur): wait for it
+    // so leaving/switching never reports a false "unsaved" error.
+    if (close) closeRequested = true
+    const wait = saveDone
+    if (wait) await wait
+    if (editingId.value !== id) return true
+    if (conflict.value?.id === id || nodeError.value) return false
+  }
+  if (!draftDirty.value) {
+    if (close) closeEditing(id)
+    return true
+  }
+  return submitUpdate(editRev.value, draft.value, close)
 }
 
 async function retryUpdateConflict(): Promise<void> {
   const current = conflict.value
-  if (!current || current.mode !== 'update' || submitting.value) return
+  if (!current || submitting.value) return
   const rev = current.actual.rev
   conflict.value = null
   editRev.value = rev
-  await submitUpdate(rev)
+  await submitUpdate(rev, draft.value, true)
+}
+
+async function ensureEditFlushed(): Promise<boolean> {
+  if (pendingAfterId.value) {
+    const okPending = await flushPending(true)
+    if (!okPending || pendingAfterId.value) {
+      actionError.value = '当前节点还有未保存的修改，请先重试。'
+      return false
+    }
+  }
+  if (!editingId.value) return true
+  const ok = await flushEdit(true)
+  if (ok && !editingId.value) return true
+  actionError.value = conflict.value
+    ? '请先处理当前节点的冲突。'
+    : '当前节点还有未保存的修改，请先重试。'
+  return false
 }
 
 /* ------------------------------- insert --------------------------------- */
 
-function clearEditForInsert(): boolean {
-  if (!editingId.value) return true
-  if (draftDirty.value) {
-    actionError.value = '请先保存或取消当前节点的编辑。'
-    return false
-  }
-  cancelEdit()
-  return true
-}
-
-function openInsert(after?: string, before?: string): void {
+async function openInsert(after?: string, before?: string): Promise<void> {
   if (!editable.value || submitting.value) return
-  if (!clearEditForInsert()) return
+  closeContextMenu()
+  if (!(await ensureEditFlushed())) return
   actionError.value = ''
   nodeError.value = ''
   if (after) insertTarget.value = { after }
@@ -454,28 +1252,25 @@ async function submitInsert(value: BoardInsertValue): Promise<void> {
 
 /* -------------------------------- move ---------------------------------- */
 
-function isFirstNode(id: string): boolean {
-  return nodeIndexById.value.get(id) === 0
-}
-
-function isLastNode(id: string): boolean {
-  const index = nodeIndexById.value.get(id)
-  return index === undefined ? false : index === nodes.value.length - 1
-}
-
 function clearDrag(): void {
   draggingId.value = ''
   dropTarget.value = null
 }
 
 function canDrag(): boolean {
-  return editable.value && !submitting.value && !editingId.value && !insertTarget.value
+  return (
+    editable.value &&
+    !submitting.value &&
+    !editingId.value &&
+    !pendingAfterId.value &&
+    !insertTarget.value
+  )
 }
 
+/** Only the drag handle starts a drag (feedback 182); the row is not draggable. */
 function dragHandleAllowed(target: EventTarget | null): boolean {
-  if (!target || !(target instanceof Element)) return true
-  if (target.closest('[data-board-drag-handle]')) return true
-  return !target.closest('button, a, input, textarea, select, [role="button"]')
+  if (!target || !(target instanceof Element)) return false
+  return Boolean(target.closest('[data-board-drag-handle]'))
 }
 
 function onDragStart(event: DragEvent, node: BoardNode): void {
@@ -484,6 +1279,7 @@ function onDragStart(event: DragEvent, node: BoardNode): void {
     return
   }
   draggingId.value = node.id
+  activeToolId.value = node.id
   dropTarget.value = null
   actionError.value = ''
   try {
@@ -557,19 +1353,7 @@ function onDrop(event: DragEvent, node: BoardNode): void {
 
 function onDragEnd(): void {
   clearDrag()
-}
-
-function moveByButton(node: BoardNode, direction: -1 | 1): void {
-  if (!editable.value || submitting.value) return
-  const index = nodeIndexById.value.get(node.id)
-  if (index === undefined) return
-  const targetId = nodeIds.value[index + direction]
-  if (!targetId) return
-  const op: BoardOp =
-    direction < 0
-      ? { op: 'move', id: node.id, before: targetId }
-      : { op: 'move', id: node.id, after: targetId }
-  void submitMove(op, node.id)
+  activeToolId.value = ''
 }
 
 async function submitMove(op: BoardOp, movedId: string): Promise<void> {
@@ -593,60 +1377,275 @@ async function submitMove(op: BoardOp, movedId: string): Promise<void> {
   }
 }
 
-/* -------------------------------- delete -------------------------------- */
+/* --------------------------- append empty line -------------------------- */
 
-async function askDelete(node: BoardNode): Promise<void> {
-  if (!editable.value || submitting.value) return
-  if (editingId.value === node.id && draftDirty.value) {
-    actionError.value = '请先保存或取消当前节点的编辑。'
-    return
+const appendDraft = ref('')
+const appendError = ref('')
+const appendInputRef = ref<HTMLTextAreaElement | null>(null)
+const APPEND_PLACEHOLDER = '输入内容，Enter 添加节点'
+// Board edit drafts (inline editor + bottom empty line) join the shared
+// unsaved-changes registry/route guard.
+useUnsavedChanges(computed(() => draftDirty.value || pendingDirty.value || appendDraft.value.trim() !== ''))
+
+function onAppendKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault()
+    void submitAppend()
   }
-  const preview = boardExcerpt(nodeContent(node), 40) || node.id
-  const result = await ui.confirm({
-    title: '删除节点？',
-    body: `将删除节点「${preview}」。CoS 会收到白板变更通知。`,
-    confirmLabel: '删除',
-    cancelLabel: '取消',
-    danger: true,
-    confirmTestId: 'board-delete-confirm',
-    cancelTestId: 'board-delete-cancel',
-  })
-  if (!result.ok) return
-  await submitDelete(node.id, node.rev)
 }
 
-async function submitDelete(id: string, rev: number): Promise<void> {
+function onAppendInput(): void {
+  if (appendError.value) appendError.value = ''
+  autoGrow(appendInputRef.value)
+}
+
+async function submitAppend(): Promise<void> {
   if (submitting.value || !editable.value) return
+  if (editingId.value) {
+    const ok = await flushEdit(true)
+    if (!ok || editingId.value) {
+      appendError.value = '当前节点还有未保存的修改，请先处理。'
+      return
+    }
+  }
+  const raw = appendDraft.value
+  if (!raw.trim()) return
+  // Feedback 167: new nodes default to markdown (type changes happen through
+  // the node context menu, not a dropdown next to the append line).
+  const op: BoardOp = { op: 'insert', type: 'markdown', text: raw }
+  const knownIds = new Set(nodeIds.value)
   submitting.value = true
   actionError.value = ''
-  nodeError.value = ''
+  appendError.value = ''
   try {
-    await props.onOps?.([{ op: 'delete', id, rev }])
-    if (conflict.value?.id === id) conflict.value = null
-    if (remoteUpdate.value?.id === id) remoteUpdate.value = null
+    const result = await props.onOps?.([op])
+    appendDraft.value = ''
+    await nextTick()
+    if (appendInputRef.value) autoGrow(appendInputRef.value)
+    await nextTick()
+    const newId =
+      result?.changed?.find((node) => !knownIds.has(node.id))?.id ?? result?.changed?.[0]?.id
+    if (newId && hasNode(newId)) scrollToNode(newId)
   } catch (cause) {
     const actual = boardConflictActual(cause)
-    if (actual) {
-      conflict.value = { id, mode: 'delete', actual }
-    } else {
-      actionError.value = errorMessage(cause)
-    }
+    appendError.value = actual
+      ? 'CoS 刚改过这里，白板已变化，请重试。'
+      : errorMessage(cause)
   } finally {
     submitting.value = false
   }
 }
 
-function dismissConflict(): void {
-  conflict.value = null
+/* -------------------------- node context menu --------------------------- */
+
+function typeLabel(type: string): string {
+  return BOARD_TYPE_OPTIONS.find((option) => option.type === type)?.label ?? type
 }
 
-async function retryDeleteConflict(): Promise<void> {
-  const current = conflict.value
-  if (!current || current.mode !== 'delete' || submitting.value) return
-  const rev = current.actual.rev
-  const id = current.id
-  conflict.value = null
-  await submitDelete(id, rev)
+function positionContextMenu(x: number, y: number): void {
+  void nextTick(() => {
+    const element = contextMenuRef.value
+    const width = element?.offsetWidth || 210
+    const height = element?.offsetHeight || 300
+    const viewportW = typeof window === 'undefined' ? 1024 : window.innerWidth || 1024
+    const viewportH = typeof window === 'undefined' ? 768 : window.innerHeight || 768
+    const left = Math.max(8, Math.min(x, Math.max(8, viewportW - width - 8)))
+    const top = Math.max(8, Math.min(y, Math.max(8, viewportH - height - 8)))
+    contextMenuStyle.value = { left: `${left}px`, top: `${top}px` }
+  })
+}
+
+function openContextMenu(event: MouseEvent, node: BoardNode): void {
+  if (!editable.value || submitting.value) return
+  const target = event.target as HTMLElement | null
+  // Keep the native menu inside plain form fields (URL/mermaid editors).
+  if (target?.closest('textarea, input, select')) return
+  event.preventDefault()
+  activeToolId.value = ''
+  const x = Number.isFinite(event.clientX) ? event.clientX : 0
+  const y = Number.isFinite(event.clientY) ? event.clientY : 0
+  contextMenuStyle.value = { left: `${x}px`, top: `${y}px` }
+  contextMenu.value = { nodeId: node.id, x, y }
+  positionContextMenu(x, y)
+  void nextTick(() => {
+    const first = contextMenuRef.value?.querySelector<HTMLElement>(
+      '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)',
+    )
+    first?.focus()
+  })
+}
+
+function closeContextMenu(restoreFocus = false): void {
+  const current = contextMenu.value
+  if (!current) return
+  contextMenu.value = null
+  if (restoreFocus) nodeElement(current.nodeId)?.focus()
+}
+
+function onDocumentPointerDown(event: Event): void {
+  if (!contextMenu.value) return
+  const target = event.target as Node | null
+  if (target && contextMenuRef.value?.contains(target)) return
+  closeContextMenu()
+}
+
+function onDocumentKeydown(event: KeyboardEvent): void {
+  if (!contextMenu.value || event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  closeContextMenu(true)
+}
+
+function onContextMenuKeydown(event: KeyboardEvent): void {
+  if (!contextMenu.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeContextMenu(true)
+    return
+  }
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+  event.preventDefault()
+  const items = Array.from(
+    contextMenuRef.value?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled)',
+    ) ?? [],
+  )
+  if (!items.length) return
+  const active = document.activeElement as HTMLElement | null
+  const index = active ? items.indexOf(active) : -1
+  const nextIndex =
+    event.key === 'ArrowDown'
+      ? (index + 1 + items.length) % items.length
+      : (index - 1 + items.length) % items.length
+  items[nextIndex]?.focus()
+}
+
+function extractUrlCandidate(text: string): string {
+  for (const line of (text ?? '').split('\n')) {
+    const value = line.trim()
+    if (!value || /\s/.test(value)) continue
+    if (/^(https?:\/\/|mailto:|\/(?!\/))\S+$/i.test(value)) return value
+  }
+  return ''
+}
+
+function normalizeTextForType(text: string, nextType: string): string {
+  const value = text ?? ''
+  if (nextType !== 'mermaid') return value
+  const fenced = /^\s*```(?:mermaid)?\s*\n([\s\S]*?)\n```\s*$/.exec(value)
+  return fenced ? fenced[1]! : value
+}
+
+async function submitConversion(
+  node: BoardNode,
+  nextType: string,
+  fields: { text?: string; url?: string },
+): Promise<void> {
+  if (submitting.value || !editable.value) return
+  const op: BoardOp = {
+    op: 'update',
+    id: node.id,
+    rev: node.rev,
+    type: nextType,
+    ...fields,
+  }
+  submitting.value = true
+  actionError.value = ''
+  nodeError.value = ''
+  try {
+    await props.onOps?.([op])
+    await nextTick()
+    await nextTick()
+    if (hasNode(node.id)) scrollToNode(node.id)
+  } catch (cause) {
+    const actual = boardConflictActual(cause)
+    actionError.value = actual
+      ? 'CoS 刚改过这里：节点已变化，请重新选择格式。'
+      : errorMessage(cause)
+    void props.onReloadBoard?.()
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function convertNodeType(node: BoardNode, nextType: string): Promise<void> {
+  closeContextMenu()
+  if (!editable.value || submitting.value || node.type === nextType) return
+  if (!isKnownType(nextType)) return
+  if (!(await ensureEditFlushed())) return
+  const current = nodeById(node.id)
+  if (!current || current.type === nextType) return
+  if (isUrlType(nextType)) {
+    if (isUrlType(current.type)) {
+      await submitConversion(current, nextType, { url: current.url ?? '' })
+      return
+    }
+    const candidate = extractUrlCandidate(current.text ?? '')
+    if (candidate) {
+      await submitConversion(current, nextType, { url: candidate })
+      return
+    }
+    // No URL in the text: switch the block into the inline URL editor; the
+    // first non-empty URL auto-saves with the new type.
+    beginEdit(current, nextType, '')
+    return
+  }
+  const nextText = isUrlType(current.type)
+    ? (current.url ?? '')
+    : normalizeTextForType(current.text ?? '', nextType)
+  await submitConversion(current, nextType, { text: nextText })
+}
+
+function contextInsertBefore(): void {
+  const node = contextNode.value
+  closeContextMenu()
+  if (node) void openInsert(undefined, node.id)
+}
+
+function contextQuote(): void {
+  const node = contextNode.value
+  closeContextMenu()
+  if (node) quoteNodeFromButton(node)
+}
+
+async function contextCopyLink(): Promise<void> {
+  const node = contextNode.value
+  closeContextMenu()
+  if (!node || typeof window === 'undefined') return
+  const base = `${window.location.origin}${window.location.pathname}${window.location.search}`
+  const url = `${base}#${encodeURIComponent(node.id)}`
+  try {
+    const writeText = navigator.clipboard?.writeText
+    if (!writeText) throw new Error('clipboard unavailable')
+    await writeText.call(navigator.clipboard, url)
+    ui.toast('已复制节点链接')
+  } catch {
+    ui.toast('复制失败，请手动复制节点地址')
+  }
+}
+
+async function contextDelete(): Promise<void> {
+  const node = contextNode.value
+  closeContextMenu()
+  if (!node || submitting.value || !editable.value) return
+  if (!(await ensureEditFlushed())) return
+  const current = nodeById(node.id)
+  if (!current) return
+  submitting.value = true
+  actionError.value = ''
+  try {
+    await props.onOps?.([{ op: 'delete', id: current.id, rev: current.rev }])
+    if (activeToolId.value === current.id) activeToolId.value = ''
+  } catch (cause) {
+    const actual = boardConflictActual(cause)
+    actionError.value = actual
+      ? 'CoS 刚改过这里：白板已变化，未删除节点。'
+      : errorMessage(cause)
+    void props.onReloadBoard?.()
+  } finally {
+    submitting.value = false
+  }
 }
 
 /* ------------------------------ rendering ------------------------------- */
@@ -738,7 +1737,9 @@ function writeHash(id: string): void {
   } catch {
     // URL update is best-effort in non-browser mounts.
   }
-  props.onHashChange?.(id)
+  // Deliberately do NOT call `props.onHashChange`: in the project page that
+  // callback performs a router navigation, which reloads the doc and makes a
+  // TOC jump feel like a hard refresh. A same-document hash update is enough.
 }
 
 function focusNode(id: string, updateHash = false): void {
@@ -896,7 +1897,13 @@ watch(
 
 onMounted(() => {
   window.addEventListener('hashchange', onWindowHashChange)
+  window.addEventListener('resize', updateToolsPosition)
+  window.addEventListener('resize', onContextMenuViewportChange)
+  window.addEventListener('scroll', onContextMenuViewportChange, true)
   document.addEventListener('selectionchange', syncSelectionQuote)
+  document.addEventListener('pointerdown', onDocumentPointerDown, true)
+  document.addEventListener('mousedown', onDocumentPointerDown, true)
+  document.addEventListener('keydown', onDocumentKeydown, true)
   void nextTick(() => {
     if (!hashApplied) {
       applyHash(props.hash || window.location.hash)
@@ -904,10 +1911,24 @@ onMounted(() => {
   })
 })
 
+function onContextMenuViewportChange(): void {
+  if (contextMenu.value) closeContextMenu()
+}
+
 onBeforeUnmount(() => {
   window.removeEventListener('hashchange', onWindowHashChange)
+  window.removeEventListener('resize', updateToolsPosition)
+  window.removeEventListener('resize', onContextMenuViewportChange)
+  window.removeEventListener('scroll', onContextMenuViewportChange, true)
   document.removeEventListener('selectionchange', syncSelectionQuote)
+  document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  document.removeEventListener('mousedown', onDocumentPointerDown, true)
+  document.removeEventListener('keydown', onDocumentKeydown, true)
+  clearAutoSave()
+  cancelToolsHide()
   selectedQuote.value = null
+  activeToolId.value = ''
+  contextMenu.value = null
   if (highlightTimer) clearTimeout(highlightTimer)
   if (flashTimer) clearTimeout(flashTimer)
 })
@@ -962,31 +1983,88 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-else class="docs-board-layout">
+    <div
+      v-else
+      ref="layoutRef"
+      class="docs-board-layout"
+      :class="{
+        'docs-board-layout--editable': editable,
+        'docs-board-layout--with-toc': toc.length > 0,
+      }"
+    >
+      <div
+        v-if="editable && toolNode"
+        ref="toolsRef"
+        class="docs-board-node-tools"
+        :style="toolsStyle"
+        :data-node-id="toolNode.id"
+        data-testid="board-node-tools"
+        role="toolbar"
+        :aria-label="`节点 ${toolNode.id} 工具条`"
+        @mouseenter="onToolsEnter"
+        @mouseleave="onToolsLeave"
+        @focusout="onToolsLeave"
+      >
+        <div class="docs-board-tool-group docs-board-tool-group--left" data-testid="board-node-handlers">
+          <button
+            type="button"
+            class="docs-board-tool-btn docs-board-drag-handle"
+            data-testid="board-node-handler"
+            data-board-drag-handle
+            :draggable="canDrag()"
+            :aria-label="`拖动节点 ${toolNode.id}`"
+            title="拖动"
+            @dragstart.stop="onDragStart($event, toolNode)"
+            @dragend="onDragEnd"
+          >
+            <Icon name="grip" :size="14" />
+          </button>
+          <button
+            type="button"
+            class="docs-board-tool-btn"
+            data-testid="board-insert-before"
+            :data-before="toolNode.id"
+            :aria-label="`在节点 ${toolNode.id} 之前插入`"
+            title="向上插入"
+            :disabled="submitting"
+            @mousedown.prevent
+            @click.stop="openInsert(undefined, toolNode.id)"
+          >
+            <Icon name="plus" :size="14" />
+          </button>
+          <button
+            type="button"
+            class="docs-board-tool-btn"
+            data-testid="board-node-quote"
+            :aria-label="`引用节点 ${toolNode.id} 到聊天`"
+            title="引用到聊天"
+            @mousedown.prevent
+            @click.stop="quoteNodeFromButton(toolNode)"
+          >
+            <Icon name="link" :size="14" />
+          </button>
+        </div>
+      </div>
+
       <div class="docs-board-main" data-testid="board-nodes">
         <div v-if="actionError" class="docs-board-action-error" data-testid="board-action-error" role="alert">
           {{ actionError }}
         </div>
 
-        <div v-if="editable && nodes.length" class="docs-board-insert-slot">
-          <BoardInsertForm
-            v-if="isInsertingAt(undefined, nodes[0]!.id)"
-            :on-cancel="cancelInsert"
-            :on-submit="submitInsert"
-          />
-          <button
-            v-else
-            type="button"
-            class="docs-board-insert-btn"
-            data-testid="board-insert-before"
-            :data-before="nodes[0]!.id"
-            :disabled="submitting"
-            @click="openInsert(undefined, nodes[0]!.id)"
-          >＋ 在最前插入</button>
-        </div>
-
-        <template v-for="entry in entries" :key="entry.kind === 'node' ? entry.node.id : entry.key">
+        <template
+          v-for="entry in displayEntries"
+          :key="entry.kind === 'node' ? entry.node.id : entry.kind === 'pending' ? entry.key : entry.key"
+        >
           <template v-if="entry.kind === 'node'">
+            <div
+              v-if="editable && isInsertingAt(undefined, entry.node.id)"
+              class="docs-board-insert-slot docs-board-insert-slot--before"
+            >
+              <BoardInsertForm
+                :on-cancel="cancelInsert"
+                :on-submit="submitInsert"
+              />
+            </div>
             <section
               :id="entry.node.id"
               class="docs-board-node"
@@ -999,6 +2077,7 @@ onBeforeUnmount(() => {
                     dropTarget?.id === entry.node.id && dropTarget.position === 'before',
                   'is-drop-after':
                     dropTarget?.id === entry.node.id && dropTarget.position === 'after',
+                  'is-editing': editingId === entry.node.id,
                 },
               ]"
               :data-testid="'board-node'"
@@ -1007,110 +2086,74 @@ onBeforeUnmount(() => {
               :data-drop-position="
                 dropTarget?.id === entry.node.id ? dropTarget.position : undefined
               "
-              :draggable="canDrag()"
               :tabindex="-1"
-              @dragstart="onDragStart($event, entry.node)"
+              @mouseenter="showTools(entry.node.id)"
+              @mouseleave="hideTools(entry.node.id, $event)"
+              @focusin="showTools(entry.node.id)"
+              @focusout="hideTools(entry.node.id, $event)"
+              @click="onNodeClick($event, entry.node)"
+              @dblclick="editable && startEdit(entry.node)"
+              @contextmenu="openContextMenu($event, entry.node)"
               @dragover="onDragOver($event, entry.node)"
               @dragleave="onDragLeave($event, entry.node)"
               @drop="onDrop($event, entry.node)"
               @dragend="onDragEnd"
             >
-              <div v-if="editable || editingId !== entry.node.id" class="docs-board-node-tools">
-                <template v-if="editable">
-                  <span
-                    class="docs-board-drag-handle"
-                    data-board-drag-handle
-                    data-testid="board-drag-handle"
-                    aria-hidden="true"
-                    title="拖动排序"
-                  >⋮⋮</span>
-                  <template v-if="editingId !== entry.node.id">
-                    <button
-                      type="button"
-                      class="docs-board-tool-btn"
-                      data-testid="board-node-edit"
-                      :aria-label="`编辑节点 ${entry.node.id}`"
-                      :disabled="submitting || !isKnownType(entry.node.type)"
-                      @click.stop="startEdit(entry.node)"
-                    >编辑</button>
-                    <button
-                      type="button"
-                      class="docs-board-tool-btn"
-                      data-testid="board-node-move-up"
-                      :aria-label="`上移节点 ${entry.node.id}`"
-                      :disabled="submitting || isFirstNode(entry.node.id)"
-                      @click.stop="moveByButton(entry.node, -1)"
-                    >上移</button>
-                    <button
-                      type="button"
-                      class="docs-board-tool-btn"
-                      data-testid="board-node-move-down"
-                      :aria-label="`下移节点 ${entry.node.id}`"
-                      :disabled="submitting || isLastNode(entry.node.id)"
-                      @click.stop="moveByButton(entry.node, 1)"
-                    >下移</button>
-                    <button
-                      type="button"
-                      class="docs-board-tool-btn docs-board-tool-btn--danger"
-                      data-testid="board-node-delete"
-                      :aria-label="`删除节点 ${entry.node.id}`"
-                      :disabled="submitting"
-                      @click.stop="askDelete(entry.node)"
-                    >删除</button>
-                  </template>
-                </template>
-                <button
-                  v-if="editingId !== entry.node.id"
-                  type="button"
-                  class="docs-board-tool-btn docs-board-quote-btn"
-                  data-testid="board-node-quote"
-                  :aria-label="`引用节点 ${entry.node.id} 到聊天`"
-                  @mousedown.prevent
-                  @click.stop="quoteNodeFromButton(entry.node)"
-                >引用到聊天</button>
-              </div>
-
-              <div v-if="editingId === entry.node.id" class="docs-board-editor">
+              <div
+                v-if="editingId === entry.node.id"
+                class="docs-board-inline-edit"
+                :class="{ 'docs-board-inline-edit--rich': editType === 'markdown' }"
+                @keydown="onNodeEditorKeydown"
+              >
+                <BoardBlockEditor
+                  v-if="editType === 'markdown'"
+                  :node-id="entry.node.id"
+                  :content="editOriginalContent"
+                  :autofocus="editFocus"
+                  @change="onEditorChange"
+                  @focus="onEditorFocus"
+                  @blur="onEditorBlur"
+                  @submit="flushEdit(true)"
+                  @enter-end="onEditorEnterEnd"
+                  @split-block="onEditorSplitBlock"
+                  @backspace-start="onEditorBackspaceStart"
+                  @paste-lines="onEditorPasteLines"
+                />
                 <textarea
-                  v-if="!isUrlType(editType)"
+                  v-else-if="editType === 'mermaid'"
                   v-model="draft"
-                  class="textarea ui-control docs-board-editor-input"
-                  :class="{ 'is-mono': editType === 'mermaid' }"
+                  class="docs-board-inline-editor is-mono"
                   data-testid="board-node-editor"
                   :aria-label="`编辑节点 ${entry.node.id}`"
-                  :disabled="submitting"
-                  rows="4"
-                  @keydown="onNodeEditorKeydown"
+                  rows="1"
+                  @input="onFieldInput(); autoGrow($event.target as HTMLTextAreaElement)"
+                  @focus="onEditorFocus"
+                  @blur="onEditorBlur"
                 ></textarea>
                 <input
                   v-else
                   v-model="draft"
                   type="text"
-                  class="input ui-control docs-board-editor-input"
+                  class="docs-board-inline-editor docs-board-inline-editor--url"
                   data-testid="board-node-editor"
                   :aria-label="`编辑节点 ${entry.node.id} URL`"
-                  :disabled="submitting"
-                  @keydown="onNodeEditorKeydown"
+                  placeholder="粘贴链接地址，Enter 确认"
+                  @input="onFieldInput"
+                  @focus="onEditorFocus"
+                  @blur="onEditorBlur"
                 />
-                <p v-if="nodeError" class="docs-board-node-error" data-testid="board-node-error" role="alert">
-                  {{ nodeError }}
-                </p>
-                <div class="docs-board-edit-actions">
-                  <button
-                    type="button"
-                    class="docs-board-btn docs-board-btn--primary"
-                    data-testid="board-node-save"
-                    :disabled="submitting"
-                    @click="saveEdit"
-                  >{{ submitting ? '保存中…' : '保存' }}</button>
+                <div v-if="nodeError" class="docs-board-inline-status">
+                  <p class="docs-board-node-error" data-testid="board-node-error" role="alert">
+                    {{ nodeError }}
+                  </p>
                   <button
                     type="button"
                     class="docs-board-btn"
-                    data-testid="board-node-cancel"
+                    data-testid="board-node-retry"
                     :disabled="submitting"
-                    @click="cancelEdit"
-                  >取消</button>
-                  <span class="docs-board-edit-hint">⌘/Ctrl + Enter 保存 · Esc 取消</span>
+                    @mousedown.prevent
+                    @click.stop="flushEdit(false)"
+                  >重试</button>
                 </div>
               </div>
 
@@ -1189,7 +2232,6 @@ onBeforeUnmount(() => {
                 v-if="conflict?.id === entry.node.id"
                 class="docs-board-conflict"
                 data-testid="board-conflict"
-                :data-conflict-mode="conflict.mode"
                 role="alert"
               >
                 <b>CoS 刚改过这里</b>
@@ -1198,59 +2240,65 @@ onBeforeUnmount(() => {
                 </p>
                 <pre data-testid="board-conflict-actual">{{ previewContent(conflict.actual) }}</pre>
                 <div class="docs-board-edit-actions">
-                  <template v-if="conflict.mode === 'update'">
-                    <button
-                      type="button"
-                      class="docs-board-btn docs-board-btn--primary"
-                      data-testid="board-conflict-retry"
-                      :disabled="submitting"
-                      @click="retryUpdateConflict"
-                    >用最新版本再保存</button>
-                    <button
-                      type="button"
-                      class="docs-board-btn"
-                      data-testid="board-conflict-cancel"
-                      :disabled="submitting"
-                      @click="adoptLatest"
-                    >放弃草稿，采用最新内容</button>
-                  </template>
-                  <template v-else>
-                    <button
-                      type="button"
-                      class="docs-board-btn docs-board-btn--danger"
-                      data-testid="board-conflict-retry"
-                      :disabled="submitting"
-                      @click="retryDeleteConflict"
-                    >确认重试删除（使用最新 rev）</button>
-                    <button
-                      type="button"
-                      class="docs-board-btn"
-                      data-testid="board-conflict-cancel"
-                      :disabled="submitting"
-                      @click="dismissConflict"
-                    >取消</button>
-                  </template>
+                  <button
+                    type="button"
+                    class="docs-board-btn docs-board-btn--primary"
+                    data-testid="board-conflict-retry"
+                    :disabled="submitting"
+                    @click="retryUpdateConflict"
+                  >用最新版本再保存</button>
+                  <button
+                    type="button"
+                    class="docs-board-btn"
+                    data-testid="board-conflict-cancel"
+                    :disabled="submitting"
+                    @click="adoptLatest"
+                  >放弃草稿，采用最新内容</button>
                 </div>
               </div>
             </section>
 
-            <div v-if="editable" class="docs-board-insert-slot">
-              <BoardInsertForm
-                v-if="isInsertingAt(entry.node.id)"
-                :on-cancel="cancelInsert"
-                :on-submit="submitInsert"
-              />
-              <button
-                v-else
-                type="button"
-                class="docs-board-insert-btn"
-                data-testid="board-insert-after"
-                :data-after="entry.node.id"
-                :disabled="submitting"
-                @click="openInsert(entry.node.id)"
-              >＋ 在此后插入</button>
-            </div>
           </template>
+
+          <section
+            v-else-if="entry.kind === 'pending'"
+            class="docs-board-node docs-board-node--markdown docs-board-node--pending is-editing"
+            data-testid="board-node-pending"
+            :key="pendingKey"
+          >
+            <div
+              class="docs-board-inline-edit docs-board-inline-edit--rich"
+              @keydown="onPendingKeydown"
+            >
+              <BoardBlockEditor
+                :key="`pending-editor-${pendingKey}`"
+                :node-id="PENDING_NODE_ID"
+                :content="pendingSeed"
+                :seed-kind="pendingKind"
+                autofocus="start"
+                @change="onPendingChange"
+                @blur="onPendingBlur"
+                @submit="flushPending(true)"
+                @enter-end="onPendingEnterEnd"
+                @split-block="onPendingSplitBlock"
+                @backspace-start="onPendingBackspaceStart"
+                @paste-lines="onPendingPasteLines"
+              />
+              <div v-if="pendingError" class="docs-board-inline-status">
+                <p class="docs-board-node-error" data-testid="board-pending-error" role="alert">
+                  {{ pendingError }}
+                </p>
+                <button
+                  type="button"
+                  class="docs-board-btn"
+                  data-testid="board-pending-retry"
+                  :disabled="submitting"
+                  @mousedown.prevent
+                  @click.stop="flushPending(true)"
+                >重试</button>
+              </div>
+            </div>
+          </section>
 
           <div
             v-else
@@ -1269,33 +2317,56 @@ onBeforeUnmount(() => {
           </div>
         </template>
 
-        <div v-if="editable" class="docs-board-insert-slot docs-board-insert-slot--end">
-          <BoardInsertForm
-            v-if="isInsertingAt()"
-            :on-cancel="cancelInsert"
-            :on-submit="submitInsert"
-          />
-          <button
-            v-else
-            type="button"
-            class="docs-board-insert-btn"
-            data-testid="board-insert-end"
+        <div v-if="editable" class="docs-board-append" data-testid="board-append">
+          <textarea
+            ref="appendInputRef"
+            v-model="appendDraft"
+            class="docs-board-append-input"
+            data-testid="board-append-input"
+            aria-label="在末尾添加节点"
+            :placeholder="APPEND_PLACEHOLDER"
             :disabled="submitting"
-            @click="openInsert()"
-          >＋ 在末尾插入</button>
+            rows="1"
+            @keydown="onAppendKeydown"
+            @input="onAppendInput"
+          ></textarea>
+          <p v-if="appendError" class="docs-board-node-error docs-board-append-error" data-testid="board-append-error" role="alert">
+            {{ appendError }}
+          </p>
         </div>
       </div>
 
-      <aside v-if="toc.length" class="board-toc" data-testid="board-toc" aria-label="白板目录">
-        <div class="board-toc-heading">目录</div>
-        <nav class="board-toc-nav">
+      <aside
+        v-if="toc.length"
+        class="board-toc"
+        :class="{ 'is-collapsed': !tocOpen }"
+        data-testid="board-toc"
+        aria-label="白板目录"
+      >
+        <div class="board-toc-head" :class="{ 'board-toc-head--collapsed': !tocOpen }">
+          <span v-if="tocOpen" class="board-toc-title" data-testid="board-toc-title">目录</span>
+          <button
+            type="button"
+            class="board-toc-toggle"
+            data-testid="board-toc-toggle"
+            :aria-label="tocOpen ? '收起目录' : '展开目录'"
+            :aria-expanded="tocOpen"
+            aria-controls="board-toc-nav"
+            :title="tocOpen ? '收起目录' : '展开目录'"
+            @click="tocOpen = !tocOpen"
+          >
+            <span v-if="!tocOpen" class="board-toc-toggle-label">目录</span>
+            <Icon :name="tocOpen ? 'chevron-left' : 'chevron-right'" :size="16" />
+          </button>
+        </div>
+        <nav v-show="tocOpen" id="board-toc-nav" class="board-toc-nav">
           <button
             v-for="item in toc"
             :key="item.key"
             type="button"
             class="board-toc-item"
             :class="{ 'is-current': flashNodeId === item.nodeId }"
-            :style="{ paddingLeft: `calc(var(--space-1) + ${(item.level - 1) * 10}px)` }"
+            :style="{ paddingLeft: `calc(var(--space-2) + ${(item.level - 1) * 10}px)` }"
             data-testid="board-toc-item"
             :data-node-id="item.nodeId"
             :data-toc-level="item.level"
@@ -1318,6 +2389,70 @@ onBeforeUnmount(() => {
       @mousedown.prevent
       @click.stop="quoteSelectedText"
     >引用到聊天</button>
+
+    <div
+      v-if="contextMenu && contextNode"
+      ref="contextMenuRef"
+      class="docs-board-context-menu"
+      data-testid="board-context-menu"
+      role="menu"
+      :aria-label="`节点 ${contextNode.id} 菜单`"
+      :style="contextMenuStyle"
+      @contextmenu.prevent
+      @keydown="onContextMenuKeydown"
+    >
+      <div class="docs-board-context-head">
+        <span class="docs-board-context-id">节点 {{ contextNode.id }}</span>
+        <span class="docs-board-context-type">{{ typeLabel(contextNode.type) }}</span>
+      </div>
+      <div class="docs-board-context-section" role="group" aria-label="修改格式">
+        <span class="docs-board-context-label">修改格式</span>
+        <button
+          v-for="option in BOARD_TYPE_OPTIONS"
+          :key="option.type"
+          type="button"
+          class="docs-board-context-item"
+          :class="{ 'is-current': contextNode.type === option.type }"
+          role="menuitemradio"
+          :aria-checked="contextNode.type === option.type"
+          :data-testid="`board-context-format-${option.type}`"
+          :disabled="submitting || contextNode.type === option.type"
+          @click="convertNodeType(contextNode, option.type)"
+        >{{ option.label }}</button>
+      </div>
+      <div class="docs-board-context-sep" role="separator"></div>
+      <button
+        type="button"
+        class="docs-board-context-item"
+        role="menuitem"
+        data-testid="board-context-insert-before"
+        :disabled="submitting"
+        @click="contextInsertBefore"
+      >在上方插入节点</button>
+      <button
+        type="button"
+        class="docs-board-context-item"
+        role="menuitem"
+        data-testid="board-context-quote"
+        @click="contextQuote"
+      >引用到聊天</button>
+      <button
+        type="button"
+        class="docs-board-context-item"
+        role="menuitem"
+        data-testid="board-context-copy-link"
+        @click="contextCopyLink"
+      >复制节点链接</button>
+      <div class="docs-board-context-sep" role="separator"></div>
+      <button
+        type="button"
+        class="docs-board-context-item docs-board-context-item--danger"
+        role="menuitem"
+        data-testid="board-context-delete"
+        :disabled="submitting"
+        @click="contextDelete"
+      >删除节点</button>
+    </div>
   </div>
 </template>
 
@@ -1326,25 +2461,105 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .docs-board-layout {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 208px;
-  gap: var(--space-6);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
+  min-width: 0;
+  padding-left: var(--board-tools-gutter);
+  --board-tools-gutter: 84px;
+  --board-toc-width: 184px;
 }
+/* The TOC floats over the right side; it never reserves a column, so the
+   board content grows into the available width (feedback 205). */
 .docs-board-main {
+  grid-column: 1;
+  grid-row: 1;
   display: grid;
   gap: var(--space-2);
   min-width: 0;
+  padding-right: var(--space-5);
 }
+/* Fixed floating outline on the right (feedback 189/190/200). */
+.board-toc {
+  position: fixed;
+  top: 132px;
+  right: 16px;
+  z-index: 30;
+  width: var(--board-toc-width);
+  max-height: calc(100vh - 156px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 8px 10px;
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  background: var(--sheet);
+  box-shadow: 0 14px 34px -20px rgba(20, 18, 14, 0.42), 0 1px 2px rgba(20, 18, 14, 0.04);
+  overflow: hidden;
+}
+.board-toc.is-collapsed {
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.board-toc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding: 2px 0 6px var(--space-2);
+  border-bottom: 1px solid var(--hair);
+}
+.board-toc-head--collapsed {
+  padding: 0;
+  border-bottom: 0;
+}
+.board-toc-title {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+/* Every block is one compact row; blocks sit after the toolbar gutter
+   (feedback 180/203). No min-height and no box change while editing (202). */
 .docs-board-node {
+  position: relative;
+  display: flex;
+  align-items: center;
   min-width: 0;
   user-select: text;
   scroll-margin-top: 84px;
-  padding: var(--space-2);
-  margin: calc(var(--space-2) * -1);
-  border-radius: 8px;
-  transition: background 0.35s ease, box-shadow 0.35s ease, border-color 0.15s ease;
+  padding: var(--space-0-5) 0;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
   overflow-wrap: anywhere;
+  cursor: text;
+}
+.docs-board-node > * {
+  min-width: 0;
+}
+.docs-board-node > .board-markdown {
+  flex: 1 1 auto;
+}
+.docs-board-node > .board-mermaid {
+  flex: 1 1 auto;
+  width: 100%;
+}
+.docs-board-node > .docs-board-inline-edit {
+  flex: 1 1 auto;
+}
+.docs-board-node:hover {
+  background: color-mix(in srgb, var(--ink) 2.5%, transparent);
+}
+.docs-board-node.is-editing {
+  background: color-mix(in srgb, var(--ink) 2.5%, transparent);
 }
 .docs-board-node.is-board-highlight {
   background: color-mix(in srgb, var(--copper) 12%, transparent);
@@ -1359,22 +2574,83 @@ onBeforeUnmount(() => {
 .docs-board-node:focus {
   outline: none;
 }
+/* Left toolbar: a handler column plus a stacked column with insert-above (+)
+   on top and quote/link below (feedback 201). The group fills the gutter so
+   the pointer stays inside the hover chain when moving from the block to the
+   buttons; the block layout itself is not affected (feedback 206). */
 .docs-board-node-tools {
+  position: absolute;
+  z-index: 8;
   user-select: none;
-  display: flex;
+  pointer-events: none;
+}
+.docs-board-tool-group {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  min-height: 22px;
-  margin-bottom: var(--space-1);
-  opacity: 0.55;
-  transition: opacity 0.15s ease;
+  gap: 2px;
+  pointer-events: auto;
 }
-.docs-board-node:hover .docs-board-node-tools,
-.docs-board-node:focus-within .docs-board-node-tools {
-  opacity: 1;
+.docs-board-tool-group--left {
+  position: absolute;
+  inset: 0 auto 0 0;
+  box-sizing: border-box;
+  width: var(--board-tools-gutter);
+  display: grid;
+  grid-template-columns: 24px 24px;
+  grid-template-rows: 24px 24px;
+  column-gap: 2px;
+  row-gap: 2px;
+  align-content: center;
+  justify-content: end;
+  align-items: center;
+  justify-items: center;
+  padding-right: var(--space-2);
 }
-.docs-board-quote-btn {
-  margin-left: auto;
+.docs-board-tool-group--left [data-testid='board-node-handler'] {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+.docs-board-tool-group--left [data-testid='board-insert-before'] {
+  grid-column: 2;
+  grid-row: 1;
+}
+.docs-board-tool-group--left [data-testid='board-node-quote'] {
+  grid-column: 2;
+  grid-row: 2;
+}
+.docs-board-tool-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.docs-board-tool-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+.docs-board-tool-btn:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: -2px;
+}
+.docs-board-tool-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+.docs-board-drag-handle {
+  cursor: grab;
+  touch-action: none;
+}
+.docs-board-drag-handle:active {
+  cursor: grabbing;
 }
 .docs-board-selection-quote {
   position: fixed;
@@ -1398,19 +2674,6 @@ onBeforeUnmount(() => {
   outline: 2px solid var(--copper);
   outline-offset: 2px;
 }
-.docs-board-drag-handle {
-  cursor: grab;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1;
-  padding: 2px 3px;
-  user-select: none;
-}
-.docs-board-drag-handle:active {
-  cursor: grabbing;
-}
-.docs-board-tool-btn,
-.docs-board-insert-btn,
 .docs-board-btn {
   appearance: none;
   border: 1px solid var(--hair);
@@ -1424,20 +2687,15 @@ onBeforeUnmount(() => {
   cursor: pointer;
   white-space: nowrap;
 }
-.docs-board-tool-btn:hover:not(:disabled),
-.docs-board-insert-btn:hover:not(:disabled),
 .docs-board-btn:hover:not(:disabled) {
   background: var(--sheet-2);
   color: var(--ink);
   border-color: var(--hair-strong);
 }
-.docs-board-tool-btn:disabled,
-.docs-board-insert-btn:disabled,
 .docs-board-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
-.docs-board-tool-btn--danger:hover:not(:disabled),
 .docs-board-btn--danger {
   color: var(--red);
   border-color: color-mix(in srgb, var(--red) 40%, var(--hair));
@@ -1445,51 +2703,271 @@ onBeforeUnmount(() => {
 .docs-board-btn--primary {
   background: var(--copper);
   border-color: var(--copper);
-  color: #fff;
+  color: var(--on-copper);
 }
 .docs-board-btn--primary:hover:not(:disabled) {
   background: var(--copper-ink);
   border-color: var(--copper-ink);
-  color: #fff;
+  color: var(--on-copper);
 }
 .docs-board-insert-slot {
   padding: 1px 0;
 }
-.docs-board-insert-slot--end {
-  padding-top: var(--space-2);
+.docs-board-append {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
 }
-.docs-board-insert-btn {
-  border-style: dashed;
+.docs-board-append-input {
+  flex: 1 1 240px;
+  min-width: 0;
+  min-height: 24px;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  outline: none;
   background: transparent;
-  color: var(--muted);
-  width: 100%;
-  text-align: left;
-  padding: 2px 8px;
-}
-.docs-board-editor {
-  display: grid;
-  gap: var(--space-2);
-}
-.docs-board-editor-input {
-  width: 100%;
-  min-height: 72px;
+  color: var(--ink);
   font-family: var(--sans);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.65;
-  resize: vertical;
+  resize: none;
+  overflow: hidden;
 }
-textarea.docs-board-editor-input {
-  min-height: 112px;
+.docs-board-append-input::placeholder {
+  color: var(--muted);
+  opacity: 0.7;
 }
-.docs-board-editor-input.is-mono {
+.docs-board-append-input:disabled {
+  opacity: 0.6;
+}
+.docs-board-append-error {
+  flex: 1 1 100%;
+}
+.docs-board-inline-edit {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.docs-board-inline-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.docs-board-inline-status .docs-board-node-error {
+  flex: 1 1 200px;
+}
+/* Shared block typography: WYSIWYG edit and read-only render match exactly
+   (headings, list dots, bold, quotes) with no raw markdown syntax shown. */
+.board-markdown :deep(h1),
+.docs-board-rich-editor :deep(.docs-board-prosemirror h1) {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.55;
+  color: var(--ink);
+  margin: 0;
+}
+.board-markdown :deep(h2),
+.docs-board-rich-editor :deep(.docs-board-prosemirror h2) {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.55;
+  color: var(--ink);
+  margin: 0;
+}
+.board-markdown :deep(h3),
+.docs-board-rich-editor :deep(.docs-board-prosemirror h3) {
+  font-size: 16.5px;
+  font-weight: 700;
+  line-height: 1.55;
+  color: var(--ink);
+  margin: 0;
+}
+.board-markdown :deep(h4),
+.board-markdown :deep(h5),
+.board-markdown :deep(h6),
+.docs-board-rich-editor :deep(.docs-board-prosemirror h4),
+.docs-board-rich-editor :deep(.docs-board-prosemirror h5),
+.docs-board-rich-editor :deep(.docs-board-prosemirror h6) {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.55;
+  color: var(--ink);
+  margin: 0;
+}
+.board-markdown :deep(p),
+.docs-board-rich-editor :deep(.docs-board-prosemirror p) {
+  font-size: 14px;
+  line-height: 1.55;
+  margin: 0;
+}
+.board-markdown :deep(ul),
+.board-markdown :deep(ol),
+.docs-board-rich-editor :deep(.docs-board-prosemirror ul),
+.docs-board-rich-editor :deep(.docs-board-prosemirror ol) {
+  margin: 0;
+  padding-left: 24px;
+}
+.board-markdown :deep(li),
+.docs-board-rich-editor :deep(.docs-board-prosemirror li) {
+  font-size: 14px;
+  line-height: 1.55;
+  margin: 0;
+}
+.docs-board-rich-editor :deep(.docs-board-prosemirror li p) {
+  margin: 0;
+}
+.board-markdown :deep(strong),
+.docs-board-rich-editor :deep(.docs-board-prosemirror strong) {
+  font-weight: 600;
+  color: var(--ink);
+}
+.board-markdown :deep(blockquote),
+.docs-board-rich-editor :deep(.docs-board-prosemirror blockquote) {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--hair-strong);
+  color: var(--muted);
+}
+.board-markdown :deep(code),
+.docs-board-rich-editor :deep(.docs-board-prosemirror code) {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+.board-markdown :deep(pre),
+.docs-board-rich-editor :deep(.docs-board-prosemirror pre) {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: 6px;
+  background: var(--sheet-2);
   font-family: var(--mono);
   font-size: 12px;
+  overflow-x: auto;
+}
+.board-markdown :deep(a),
+.docs-board-rich-editor :deep(.docs-board-prosemirror a) {
+  color: var(--copper-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.board-markdown :deep(hr),
+.docs-board-rich-editor :deep(.docs-board-prosemirror hr) {
+  border: 0;
+  border-top: 1px solid var(--hair);
+  margin: var(--space-2) 0;
+}
+.board-markdown :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.board-markdown :deep(img) {
+  max-width: 100%;
+  height: auto;
+}
+.docs-board-rich-editor {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.docs-board-rich-editor :deep(.docs-board-prosemirror) {
+  min-height: 0;
+  outline: none;
+  color: inherit;
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  caret-color: var(--copper);
+}
+.docs-board-rich-editor :deep(.docs-board-prosemirror:focus) {
+  outline: none;
+}
+.docs-board-rich-editor :deep(.docs-board-prosemirror > :first-child) {
+  margin-top: 0;
+}
+.docs-board-rich-editor :deep(.docs-board-prosemirror > :last-child) {
+  margin-bottom: 0;
+}
+.docs-board-inline-edit {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.docs-board-inline-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.docs-board-inline-status .docs-board-node-error {
+  flex: 1 1 200px;
+}
+.docs-board-inline-editor {
+  display: block;
+  width: 100%;
+  min-height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.65;
+  resize: none;
+  overflow: hidden;
+}
+.docs-board-inline-editor:focus {
+  outline: none;
+}
+.docs-board-inline-editor.is-mono {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.docs-board-inline-editor--url {
+  min-height: 24px;
+  overflow: visible;
 }
 .docs-board-edit-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: flex-end;
+  gap: var(--space-1);
   flex-wrap: wrap;
+}
+.docs-board-edit-icon-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.docs-board-edit-icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+.docs-board-edit-icon-btn:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: -2px;
+}
+.docs-board-edit-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 .docs-board-edit-hint {
   font-size: 11px;
@@ -1498,8 +2976,7 @@ textarea.docs-board-editor-input {
 .docs-board-node-error,
 .docs-board-action-error,
 .docs-board-remote-hint,
-.docs-board-conflict {
-  font-size: 12px;
+.docs-board-conflict {  font-size: 12px;
   line-height: 1.55;
   border-radius: 6px;
   padding: var(--space-2) var(--space-2-5);
@@ -1550,25 +3027,148 @@ textarea.docs-board-editor-input {
   margin-right: auto;
   text-align: left;
 }
-.docs-board-toc {
-  position: sticky;
-  top: var(--space-5);
-  min-width: 0;
-  padding-left: var(--space-4);
-  border-left: 1px solid var(--hair);
-  max-height: calc(100vh - 160px);
-  overflow-y: auto;
+.docs-board-context-menu {
+  position: fixed;
+  z-index: 60;
+  display: grid;
+  gap: 1px;
+  min-width: 196px;
+  padding: 6px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 9px;
+  background: var(--sheet);
+  box-shadow: 0 12px 32px rgba(20, 18, 14, 0.22);
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--ink);
 }
-.board-toc-heading {
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+.docs-board-context-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 2px 8px 5px;
   color: var(--muted);
-  margin-bottom: var(--space-2);
+  font-size: 10.5px;
+}
+.docs-board-context-id {
+  font-family: var(--mono);
+}
+.docs-board-context-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docs-board-context-section {
+  display: grid;
+  gap: 1px;
+}
+.docs-board-context-label {
+  padding: 4px 8px 2px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.docs-board-context-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--hair);
+}
+.docs-board-context-item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.docs-board-context-item:hover:not(:disabled),
+.docs-board-context-item:focus-visible {
+  background: var(--sheet-2);
+  color: var(--ink);
+  outline: none;
+}
+.docs-board-context-item:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--copper);
+}
+.docs-board-context-item.is-current,
+.docs-board-context-item:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.docs-board-context-item.is-current::after {
+  content: '✓';
+  color: var(--copper-ink);
+}
+.docs-board-context-item--danger {
+  color: var(--red);
+}
+.docs-board-context-item--danger:hover:not(:disabled),
+.docs-board-context-item--danger:focus-visible {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+}
+/* Round ghost icon button, matching the project header controls. */
+.board-toc-toggle {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.board-toc-toggle:hover {
+  background: var(--sheet-2);
+  color: var(--ink);
+}
+.board-toc-toggle:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 1px;
+}
+/* Collapsed: a clear pill with "目录" + chevron instead of a lone square. */
+.board-toc.is-collapsed .board-toc-toggle {
+  width: auto;
+  height: 36px;
+  padding: 0 12px 0 14px;
+  border-color: var(--hair);
+  background: var(--sheet);
+  color: var(--ink-2);
+  box-shadow: 0 8px 22px -14px rgba(20, 18, 14, 0.45), 0 1px 2px rgba(20, 18, 14, 0.04);
+}
+.board-toc.is-collapsed .board-toc-toggle:hover {
+  border-color: var(--hair-strong);
+  background: var(--sheet-2);
+  color: var(--ink);
 }
 .board-toc-nav {
   display: grid;
-  gap: 2px;
+  gap: 1px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 6px;
 }
 .board-toc-item {
   appearance: none;
@@ -1579,8 +3179,8 @@ textarea.docs-board-editor-input {
   font-size: 12px;
   line-height: 1.45;
   text-align: left;
-  padding: 3px var(--space-2) 3px var(--space-1);
-  border-radius: 5px;
+  padding: 6px 8px;
+  border-radius: 6px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1591,8 +3191,9 @@ textarea.docs-board-editor-input {
   color: var(--ink);
 }
 .board-toc-item.is-current {
-  background: var(--sheet-2);
+  background: color-mix(in srgb, var(--copper) 12%, var(--sheet));
   color: var(--copper-ink);
+  font-weight: 500;
 }
 .board-skeleton {
   display: grid;
@@ -1714,23 +3315,33 @@ textarea.docs-board-editor-input {
   color: var(--red);
   white-space: normal;
 }
-@media (max-width: 1100px) {
-  .docs-board-layout {
-    grid-template-columns: minmax(0, 1fr) 172px;
-    gap: var(--space-4);
-  }
+/* Mermaid diagrams scale to the full content width (feedback 204). */
+.docs-board-node .board-mermaid :deep(.md-mermaid-diagram) {
+  margin: 0;
 }
-@media (max-width: 900px) {
-  .docs-board-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .docs-board-toc {
+.docs-board-node .board-mermaid :deep(.md-mermaid-diagram svg) {
+  display: block;
+  width: 100% !important;
+  max-width: none !important;
+  height: auto;
+}
+@media (max-width: 1000px) {
+  .board-toc {
     position: static;
-    order: -1;
+    width: auto;
     max-height: none;
-    padding: 0 0 var(--space-3);
-    border-left: 0;
-    border-bottom: 1px solid var(--hair);
+    padding: var(--space-2) 0 0;
+    border: 0;
+    border-top: 1px solid var(--hair);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .board-toc.is-collapsed {
+    padding: 0;
+  }
+  .board-toc-nav {
+    max-height: 180px;
   }
 }
 </style>

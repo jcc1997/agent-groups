@@ -165,14 +165,20 @@ func TestT4OverlapMainScopeRejectsBatchAndPreservesOtherThreadUnread(t *testing.
 		t.Fatalf("blocking detail seqs = %v, want %v (no duplicate for 2-message batch, own/thread reply excluded)", got, want)
 	}
 	t4AssertDetailMessage(t, details[0], cosMain.ID, 5, room, "", secID, "Old Humpy", shared.RoleCoS, cosMain.CreatedAt, "cos new one")
-	t4AssertDetailMessage(t, details[1], bossMain.ID, 7, room, "", shared.BossMemberID, "Boss", shared.RoleBoss, bossMain.CreatedAt, "boss new two")
+	t4AssertDetailMessage(t, details[1], bossMain.ID, 7, room, "", secID, "Old Humpy", shared.RoleCoS, bossMain.CreatedAt, "boss new two")
 	payload := t4ErrorJSON(t, toolErr)
 	if payload["code"] != shared.CodeNotCaughtUp || payload["message"] == "" {
 		t.Fatalf("error JSON top-level shape = %v", payload)
 	}
-	for _, want := range []string{"details.messages", "room_say again", "room_read", "read cursor", "wait for a new delivery", "room_enter", "CoS", "restart"} {
-		if hint, _ := payload["hint"].(string); !strings.Contains(hint, want) {
+	hint, _ := payload["hint"].(string)
+	for _, want := range []string{"details.messages", "blocking new message", "already marked read", "room_say", "room_read", "roomId", room, "reply_to"} {
+		if !strings.Contains(hint, want) {
 			t.Fatalf("NOT_CAUGHT_UP hint missing %q: %q", want, hint)
+		}
+	}
+	for _, bad := range []string{"room_enter", "wait", "restart", "CoS", "cursor", "dead-letter", "envelope", "delivery"} {
+		if strings.Contains(hint, bad) {
+			t.Fatalf("NOT_CAUGHT_UP hint must not contain %q: %q", bad, hint)
 		}
 	}
 
@@ -272,7 +278,7 @@ func TestT4OverlapThreadScopeAndMixedBatch(t *testing.T) {
 		if got := t4DetailSeqs(t, details); len(got) != 1 || got[0] != 2 {
 			t.Fatalf("thread blocker seqs = %v, want [2] (only same-thread reply)", got)
 		}
-		t4AssertDetailMessage(t, details[0], replyA.ID, 2, room, rootA.ID, shared.BossMemberID, "Boss", shared.RoleBoss, replyA.CreatedAt, "reply A")
+		t4AssertDetailMessage(t, details[0], replyA.ID, 2, room, rootA.ID, shared.RoleCoS, "CoS", shared.RoleCoS, replyA.CreatedAt, "reply A")
 		t4AssertNoRoomSideEffects(t, e, room, leader, siteBefore, busBefore, latestBefore, auditBefore)
 		if cur := t3cCursor(t, e, leader, rooms.ThreadScope(rootA.ID)); cur != 2 {
 			t.Fatalf("thread A cursor after rejection = %d, want 2", cur)
@@ -345,10 +351,10 @@ func TestT4OverlapThreadScopeAndMixedBatch(t *testing.T) {
 				t.Fatalf("mixed batch blocker seqs = %v, want %v", gotSeqs, wantSeqs)
 			}
 		}
-		t4AssertDetailMessage(t, details[0], rootA.ID, 1, room, "", shared.BossMemberID, "Boss", shared.RoleBoss, rootA.CreatedAt, "root A")
-		t4AssertDetailMessage(t, details[1], replyA.ID, 2, room, rootA.ID, shared.BossMemberID, "Boss", shared.RoleBoss, replyA.CreatedAt, "reply A")
-		t4AssertDetailMessage(t, details[2], mainMsg.ID, 3, room, "", shared.BossMemberID, "Boss", shared.RoleBoss, mainMsg.CreatedAt, "main three")
-		t4AssertDetailMessage(t, details[3], rootB.ID, 4, room, "", shared.BossMemberID, "Boss", shared.RoleBoss, rootB.CreatedAt, "root B")
+		t4AssertDetailMessage(t, details[0], rootA.ID, 1, room, "", shared.RoleCoS, "CoS", shared.RoleCoS, rootA.CreatedAt, "root A")
+		t4AssertDetailMessage(t, details[1], replyA.ID, 2, room, rootA.ID, shared.RoleCoS, "CoS", shared.RoleCoS, replyA.CreatedAt, "reply A")
+		t4AssertDetailMessage(t, details[2], mainMsg.ID, 3, room, "", shared.RoleCoS, "CoS", shared.RoleCoS, mainMsg.CreatedAt, "main three")
+		t4AssertDetailMessage(t, details[3], rootB.ID, 4, room, "", shared.RoleCoS, "CoS", shared.RoleCoS, rootB.CreatedAt, "root B")
 		t4AssertNoRoomSideEffects(t, e, room, leader, siteBefore, busBefore, latestBefore, auditBefore)
 
 		if cur := t3cCursor(t, e, leader, rooms.MainScope(room)); cur != 4 {
@@ -592,7 +598,7 @@ func TestT4OverlapMainCursorRecognizedByRoomReadAndNotice(t *testing.T) {
 	if got := t4DetailSeqs(t, details); len(got) != 1 || got[0] != 3 {
 		t.Fatalf("main overlap blockers = %v, want [3]", got)
 	}
-	t4AssertDetailMessage(t, details[0], mainMsg.ID, 3, room, "", shared.BossMemberID, "Boss", shared.RoleBoss, mainMsg.CreatedAt, "new main")
+	t4AssertDetailMessage(t, details[0], mainMsg.ID, 3, room, "", shared.RoleCoS, "CoS", shared.RoleCoS, mainMsg.CreatedAt, "new main")
 	if cur := t3cCursor(t, e, leader, rooms.MainScope(room)); cur != 3 {
 		t.Fatalf("main cursor after rejection = %d, want 3", cur)
 	}

@@ -68,6 +68,7 @@ export const useEventsStore = defineStore('events', () => {
     connection?.stop()
     wasDisconnected = true
     useWorkingStore().clearAll()
+    lastError.value = '已离线，恢复网络后会自动重连。'
     status.value = 'offline'
   }
 
@@ -93,9 +94,14 @@ export const useEventsStore = defineStore('events', () => {
       onState: (next, retryAttempt) => {
         status.value = next
         attempt.value = retryAttempt
-        if (next === 'reconnecting' || next === 'offline') {
+        if (next === 'reconnecting' || next === 'offline' || next === 'unauthorized') {
           wasDisconnected = true
-          lastError.value = '连接断开，正在重连…'
+          lastError.value =
+            next === 'unauthorized'
+              ? '访问鉴权失败，请使用新的访问链接（token）重新登录后重试。'
+              : next === 'offline'
+                ? '已离线，恢复网络后会自动重连。'
+                : '连接断开，正在重连…'
           // No stale "working" pill while the event stream is down; the
           // reconnect catch-up reconciles the authoritative projection.
           useWorkingStore().clearAll()

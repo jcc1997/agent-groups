@@ -97,7 +97,7 @@ func (a *App) isOfficeLeaderDelivery(ctx context.Context, q ports.Queries, agent
 	if agentID == "" || msg.AuthorID == agentID {
 		return false, nil
 	}
-	return a.isOfficeMessageDelivery(ctx, q, agentID, msg)
+	return a.inbox.OfficeAddressed(ctx, q, agentID, msg)
 }
 
 // deliveryRowOfficeLeader reports whether every message referenced by a
@@ -114,7 +114,7 @@ func (a *App) deliveryRowOfficeLeader(ctx context.Context, agentID string, row s
 		return false
 	}
 	for _, m := range msgs {
-		ok, err := a.isOfficeMessageDelivery(ctx, a.store, agentID, m)
+		ok, err := a.inbox.OfficeAddressed(ctx, a.store, agentID, m)
 		if err != nil || !ok {
 			return false
 		}
@@ -160,7 +160,7 @@ func (a *App) retainedOfficeLeaderMessages(ctx context.Context, agentID string, 
 	}
 	kept := make([]shared.Message, 0, len(b.messages))
 	for _, m := range b.messages {
-		ok, err := a.isOfficeMessageDelivery(ctx, a.store, agentID, m)
+		ok, err := a.inbox.OfficeAddressed(ctx, a.store, agentID, m)
 		if err != nil {
 			a.log.Warn("office-leader retention check failed; deferring to site gate",
 				"agentId", agentID, "messageId", m.ID, "error", err)

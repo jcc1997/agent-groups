@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useFileDialog } from '@vueuse/core'
-import Icon from '../Icon.vue'
+import Icon from './Icon.vue'
 import { IMAGE_LIMITS, validateImageFile } from '../../api/images'
 import type { ComposerPayload, ComposerToken } from '../../types'
 import { resolveChatImageSrc, type ChatImage } from '../../lib/chatImages'
+import { sanitizeComposerHtml } from '../../lib/composerHtml'
 import type { RoomDraft } from '../../lib/drafts'
 import {
   boardReferenceId,
@@ -35,8 +36,10 @@ const props = defineProps<{
    */
   onSend: (payload: ComposerPayload) => void | string | null | boolean | Promise<void | string | null | boolean>
   placeholder?: string
+  /** Accessible name for the message editor; callers pass their context. */
+  inputLabel?: string
   sendLabel?: string
-  replyTo?: { name: string; excerpt: string; onCancel: () => void }
+  replyTo?: { name: string; excerpt: string; onCancel: () => void; label?: string }
   tokenSources?: ComposerTokenSource[]
   /** Selected skill ids for the room's agent(s); omitted = every enabled repo skill. */
   skillIds?: string[]
@@ -44,6 +47,12 @@ const props = defineProps<{
   skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
   /** Show the image attach/paste/drop entry (the send path must upload the files). */
   allowImages?: boolean
+  /**
+   * Drop the input box's own border/background so the composer can sit inside
+   * a container that already draws the boundary (e.g. the thread panel).
+   * Default keeps the normal bordered input box.
+   */
+  borderless?: boolean
   tokenRequest?: { token: ComposerToken; nonce: number }
   /** Restored draft images (already-uploaded references) for this room. */
   initialImages?: ChatImage[]
@@ -71,7 +80,14 @@ interface ComposerAttachment {
 const DRAFT_DATA_URL_MAX_BYTES = 512 * 1024
 
 const editor = ref<HTMLElement | null>(null)
+const editorLabel = computed(() => props.inputLabel || '输入消息')
 const composerBox = ref<HTMLElement | null>(null)
+const inputRow = ref<HTMLElement | null>(null)
+const attachButton = ref<HTMLButtonElement | null>(null)
+const sendButton = ref<HTMLButtonElement | null>(null)
+/** Feedback 133: true once the editor content needs more than one line. */
+const multiline = ref(false)
+let editorResizeObserver: ResizeObserver | null = null
 const attachments = ref<ComposerAttachment[]>([])
 /** Quoted reference attached to the next message (sent as data.ref). */
 const reference = ref<ReferenceCard | null>(null)
@@ -116,15 +132,14 @@ const skillCandidates = computed<ComposerCandidate[]>(() => {
     }))
 })
 
-const mentionCandidates = computed<ComposerCandidate[]>(() => {
-  if (trigger.value?.kind !== 'mention') return []
-  const query = trigger.value.query.toLowerCase()
+function candidatesFromSources(query: string, sources: ComposerTokenSource[]): ComposerCandidate[] {
+  const lowered = query.toLowerCase()
   const seen = new Set<string>()
   const rows: ComposerCandidate[] = []
-  for (const source of props.tokenSources || []) {
+  for (const source of sources) {
     for (const item of source.items) {
       const haystack = `${item.label}\n${item.description || ''}\n${source.label || ''}`.toLowerCase()
-      if (query && !haystack.includes(query)) continue
+      if (lowered && !haystack.includes(lowered)) continue
       const key = `${item.type}:${item.id}`
       if (seen.has(key)) continue
       seen.add(key)
@@ -137,14 +152,42 @@ const mentionCandidates = computed<ComposerCandidate[]>(() => {
     }
   }
   return rows
+}
+
+// `@` opens mention sources (sources without a trigger or with '@'); `#` opens
+// person-reference sources that declare trigger '#'. The two never mix.
+const mentionCandidates = computed<ComposerCandidate[]>(() => {
+  if (trigger.value?.kind !== 'mention') return []
+  return candidatesFromSources(
+    trigger.value.query,
+    (props.tokenSources || []).filter((source) => source.trigger !== '#'),
+  )
 })
 
-const candidates = computed<ComposerCandidate[]>(() =>
-  trigger.value?.kind === 'skill' ? skillCandidates.value : trigger.value?.kind === 'mention' ? mentionCandidates.value : [],
-)
+const personRefCandidates = computed<ComposerCandidate[]>(() => {
+  if (trigger.value?.kind !== 'person-ref') return []
+  return candidatesFromSources(
+    trigger.value.query,
+    (props.tokenSources || []).filter((source) => source.trigger === '#'),
+  )
+})
+
+const candidates = computed<ComposerCandidate[]>(() => {
+  const kind = trigger.value?.kind
+  if (kind === 'skill') return skillCandidates.value
+  if (kind === 'mention') return mentionCandidates.value
+  if (kind === 'person-ref') return personRefCandidates.value
+  return []
+})
 const popoverOpen = computed(() => trigger.value !== null && !dismissed.value && candidates.value.length > 0)
 const activeOptionId = computed(() => (popoverOpen.value ? `${listboxId}-option-${activeIndex.value}` : undefined))
-const candidatesLabel = computed(() => (trigger.value?.kind === 'skill' ? 'Skill 候选' : '提及候选'))
+const candidatesLabel = computed(() =>
+  trigger.value?.kind === 'skill'
+    ? 'Skill 候选'
+    : trigger.value?.kind === 'person-ref'
+      ? '引用成员候选'
+      : '提及候选',
+)
 
 watch(
   () => candidates.value.length,
@@ -153,16 +196,183 @@ watch(
   },
 )
 
+/* -------------------------------------------------------------------------- */
+/* Adaptive layout: single-line compact vs two-row multiline (feedback 133)   */
+/* -------------------------------------------------------------------------- */
+
+function numericStyle(style: CSSStyleDeclaration | null | undefined, property: string, fallback: number): number {
+  const raw = style?.getPropertyValue?.(property) ?? ''
+  const parsed = Number.parseFloat(raw)
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
+/** Height of one editor line: line box + vertical padding, never below min-height. */
+function oneLineEditorHeight(el: HTMLElement): number {
+  const style =
+    typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle(el)
+      : null
+  const lineHeight = numericStyle(style, 'line-height', 19.5)
+  const padding = numericStyle(style, 'padding-top', 4) + numericStyle(style, 'padding-bottom', 4)
+  const minHeight = numericStyle(style, 'min-height', 30)
+  return Math.max(lineHeight + padding, minHeight)
+}
+
+function editorHasExplicitLines(el: HTMLElement): boolean {
+  const text = typeof el.innerText === 'string' ? el.innerText : el.textContent ?? ''
+  return /[\r\n]/.test(text) || /<br\b/i.test(el.innerHTML)
+}
+
+function editorOverflowsOneLine(el: HTMLElement): boolean {
+  const scrollHeight = Number(el.scrollHeight) || 0
+  if (scrollHeight > 0) return scrollHeight > oneLineEditorHeight(el) + 1
+  // No layout engine (jsdom/SSR): explicit line breaks still mean multiple lines.
+  return editorHasExplicitLines(el)
+}
+
+/** Editor width in single-line mode: the row minus the + and send buttons. */
+function singleLineEditorWidth(): number {
+  const row = inputRow.value
+  if (!row) return 0
+  const rowWidth = Number(row.clientWidth) || 0
+  if (rowWidth <= 0) return 0
+  const style =
+    typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle(row)
+      : null
+  const gap = numericStyle(style, 'column-gap', 4)
+  const attachWidth = attachButton.value ? Number(attachButton.value.offsetWidth) || 30 : 0
+  const sendWidth = Number(sendButton.value?.offsetWidth) || 30
+  return Math.max(0, rowWidth - attachWidth - sendWidth - gap * 2)
+}
+
+function needsMultilineLayout(): boolean {
+  const el = editor.value
+  if (!el) return false
+  if (editorOverflowsOneLine(el)) return true
+  if (!multiline.value) return false
+  // The two-row editor spans the full row; re-measure at the narrower
+  // single-line width so text that only fits because of that extra width does
+  // not bounce between the two layouts.
+  const singleWidth = singleLineEditorWidth()
+  if (singleWidth <= 0) return false
+  const previous = el.style.width
+  el.style.width = `${singleWidth}px`
+  const overflows = editorOverflowsOneLine(el)
+  el.style.width = previous
+  return overflows
+}
+
+function syncMultiline(): void {
+  const next = needsMultilineLayout()
+  if (next !== multiline.value) multiline.value = next
+}
+
+/* -------------------------------------------------------------------------- */
+/* Feedback 139: keep the caret visible inside the scrolling editor           */
+/* -------------------------------------------------------------------------- */
+
+interface CaretRect {
+  top: number
+  bottom: number
+}
+
+function hasCaretGeometry(rect: { top?: number; bottom?: number; height?: number } | null | undefined): rect is CaretRect {
+  if (!rect) return false
+  const height = Number(rect.height)
+  const top = Number(rect.top)
+  const bottom = Number(rect.bottom)
+  if (!Number.isFinite(top) || !Number.isFinite(bottom)) return false
+  return (Number.isFinite(height) && height > 0) || top !== 0 || bottom !== 0 || Math.abs(bottom - top) > 0
+}
+
+/** Collapsed ranges in some engines report no rects: probe with a zero-width marker. */
+function probeCaretRect(range: Range, selection: Selection): CaretRect | null {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null
+  const probe = document.createElement('span')
+  probe.textContent = '\u200b'
+  const anchor = range.cloneRange()
+  try {
+    anchor.insertNode(probe)
+  } catch {
+    return null
+  }
+  const measured = typeof probe.getBoundingClientRect === 'function' ? probe.getBoundingClientRect() : null
+  const parent = probe.parentNode
+  if (parent) {
+    const restore = document.createRange()
+    restore.setStartBefore(probe)
+    restore.collapse(true)
+    parent.removeChild(probe)
+    parent.normalize?.()
+    selection.removeAllRanges()
+    selection.addRange(restore)
+  }
+  return hasCaretGeometry(measured) ? measured : null
+}
+
+function caretRectInEditor(el: HTMLElement): CaretRect | null {
+  if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return null
+  const selection = window.getSelection()
+  if (!selection || !selection.rangeCount) return null
+  const range = selection.getRangeAt(0)
+  if (!range.collapsed || !el.contains(range.startContainer)) return null
+  if (typeof range.getBoundingClientRect === 'function') {
+    const direct = range.getBoundingClientRect()
+    if (hasCaretGeometry(direct)) return direct
+  }
+  if (typeof range.getClientRects === 'function') {
+    const rects = range.getClientRects()
+    for (let index = rects.length - 1; index >= 0; index -= 1) {
+      const rect = rects[index]
+      if (hasCaretGeometry(rect)) return rect
+    }
+  }
+  return probeCaretRect(range, selection)
+}
+
+/** Paste / input scroll: bring the caret (e.g. the end of a long paste) back into view. */
+function revealCaret(): void {
+  const el = editor.value
+  if (!el || typeof el.getBoundingClientRect !== 'function') return
+  const caret = caretRectInEditor(el)
+  if (!caret) return
+  const box = el.getBoundingClientRect()
+  if (!box || (box.height === 0 && box.width === 0)) return
+  let delta = 0
+  if (caret.bottom > box.bottom) delta = caret.bottom - box.bottom
+  else if (caret.top < box.top) delta = caret.top - box.top
+  if (!delta) return
+  el.scrollTop = Math.max(0, el.scrollTop + delta)
+}
+
+function onWindowResize(): void {
+  syncMultiline()
+}
+
+/** Restore draft HTML through the DOM whitelist; never assign innerHTML. */
+function setEditorHtml(element: HTMLElement | null, html: string): void {
+  if (!element) return
+  element.replaceChildren(sanitizeComposerHtml(html))
+}
+
 onMounted(() => {
-  if (editor.value) editor.value.innerHTML = props.modelValue
+  if (editor.value) setEditorHtml(editor.value, props.modelValue)
+  syncMultiline()
   document.addEventListener('pointerdown', onDocumentPointerDown)
+  if (typeof window !== 'undefined') window.addEventListener('resize', onWindowResize)
+  if (typeof ResizeObserver !== 'undefined' && inputRow.value) {
+    editorResizeObserver = new ResizeObserver(() => syncMultiline())
+    editorResizeObserver.observe(inputRow.value)
+  }
 })
 watch(
   () => props.modelValue,
   (value) => {
     if (editor.value && editor.value.innerHTML !== value) {
-      editor.value.innerHTML = value
+      setEditorHtml(editor.value, value)
       updateTrigger()
+      syncMultiline()
     }
   },
 )
@@ -187,6 +397,8 @@ function sync() {
   props.onUpdate(editor.value?.innerHTML ?? '')
   updateTrigger()
   if (props.onDraftChange) emitDraft()
+  syncMultiline()
+  revealCaret()
 }
 async function send(): Promise<void> {
   if (!canSend.value) return
@@ -223,12 +435,13 @@ async function send(): Promise<void> {
   if (result === false) return
   clearAttachments()
   reference.value = null
-  if (editor.value) editor.value.innerHTML = ''
+  if (editor.value) editor.value.replaceChildren()
   trigger.value = null
   dismissed.value = false
   activeIndex.value = 0
   props.onUpdate('')
   emitDraft()
+  syncMultiline()
 }
 function moveActive(delta: number) {
   const length = candidates.value.length
@@ -481,6 +694,7 @@ watch(
     const card = props.initialReference ?? null
     lastReferenceSig = referenceSignature(card)
     reference.value = card
+    syncMultiline()
   },
 )
 function draftSnapshot(): RoomDraft {
@@ -572,9 +786,17 @@ function onDocumentPointerDown(event: PointerEvent) {
 onBeforeUnmount(() => {
   clearAttachments()
   document.removeEventListener('pointerdown', onDocumentPointerDown)
+  if (typeof window !== 'undefined') window.removeEventListener('resize', onWindowResize)
+  editorResizeObserver?.disconnect()
+  editorResizeObserver = null
 })
 
-defineExpose({ addFiles, insertReference, getDraft: draftSnapshot })
+/** Feedback 137: does the composer hold anything the outside click must keep? */
+function hasContent(): boolean {
+  return Boolean(editorText().trim() || hasText.value) || attachments.value.length > 0 || reference.value !== null
+}
+
+defineExpose({ addFiles, insertReference, getDraft: draftSnapshot, hasContent })
 
 function focusEditorAtEnd() {
   if (!editor.value) return
@@ -599,7 +821,7 @@ function insertToken(token: ComposerToken) {
   // A focused empty contenteditable can contain a stray <br>; do not let it
   // turn into a leading blank line before the inserted token.
   if (!(editor.value.innerText || '').trim()) {
-    editor.value.innerHTML = ''
+    editor.value.replaceChildren()
   }
   focusEditorAtEnd()
   const pending = parseComposerTrigger(editor.value.innerText || '')
@@ -629,7 +851,10 @@ watch(
 </script>
 
 <template>
-  <div class="ui-composer composer">
+  <div
+    class="ui-composer composer"
+    :class="{ 'composer--borderless': props.borderless, 'composer--multiline': multiline }"
+  >
     <div
       ref="composerBox"
       class="composer-box"
@@ -638,8 +863,12 @@ watch(
       @dragleave="onDragLeave"
       @drop="onDrop"
     >
-      <div v-if="props.replyTo" class="composer-reply-chip">
-        <span class="composer-reply-label">回复 Thread</span>
+      <div
+        v-if="props.replyTo"
+        class="composer-reply-chip"
+        :data-testid="props.replyTo.label === '引用' ? 'composer-quote' : undefined"
+      >
+        <span class="composer-reply-label">{{ props.replyTo.label ? `${props.replyTo.label} ${props.replyTo.name}` : '回复 Thread' }}</span>
         <span class="composer-reply-quote">“{{ props.replyTo.excerpt }}”</span>
         <button type="button" aria-label="取消线程回复" @click="props.replyTo.onCancel">×</button>
       </div>
@@ -672,7 +901,7 @@ watch(
             aria-label="移除图片"
             data-testid="composer-attachment-remove"
             @click="removeAttachment(index)"
-          >×</button>
+          ><svg viewBox="0 0 12 12" width="10" height="10" fill="none" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg></button>
           <span
             v-if="attachment.error"
             class="composer-attachment-error"
@@ -683,23 +912,14 @@ watch(
       <p v-if="attachmentError" class="composer-attachment-error" role="alert" data-testid="composer-error">
         {{ attachmentError }}
       </p>
-      <div class="composer-input-row">
-        <button
-          v-if="props.allowImages"
-          class="composer-attach"
-          type="button"
-          aria-label="添加图片"
-          data-testid="composer-attach"
-          @click="pickFiles"
-        >
-          <Icon name="plus" :size="17" />
-        </button>
+      <div ref="inputRow" class="composer-input-row">
         <div
           ref="editor"
           class="composer-editor"
           data-testid="chat-composer"
           contenteditable="true"
           role="textbox"
+          :aria-label="editorLabel"
           aria-multiline="true"
           aria-autocomplete="list"
           aria-haspopup="listbox"
@@ -711,16 +931,30 @@ watch(
           @keydown="onKeydown"
           @paste="onPaste"
         ></div>
-        <button
-          class="composer-send"
-          type="button"
-          data-testid="chat-send"
-          :aria-label="props.sendLabel || '发送'"
-          :disabled="!canSend"
-          @click="send"
-        >
-          <Icon name="arrow-up" :size="15" />
-        </button>
+        <div class="composer-toolbar">
+          <button
+            v-if="props.allowImages"
+            ref="attachButton"
+            class="composer-attach"
+            type="button"
+            aria-label="添加图片"
+            data-testid="composer-attach"
+            @click="pickFiles"
+          >
+            <Icon name="plus" :size="17" />
+          </button>
+          <button
+            ref="sendButton"
+            class="composer-send"
+            type="button"
+            data-testid="chat-send"
+            :aria-label="props.sendLabel || '发送'"
+            :disabled="!canSend"
+            @click="send"
+          >
+            <Icon name="arrow-up" :size="15" />
+          </button>
+        </div>
       </div>
     </div>
     <ComposerCandidates
