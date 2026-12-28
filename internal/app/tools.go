@@ -734,7 +734,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			if err != nil {
 				return err
 			}
-			data, imageIDs, derr := a.normalizeMessageData(ctx, q, actor, &agent, rooms.NormalizeData(in.Data))
+			data, imageIDs, derr := a.normalizeMessageData(ctx, q, actor, &agent, room.ID, rooms.NormalizeData(in.Data))
 			if derr != nil {
 				return derr
 			}
