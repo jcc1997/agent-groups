@@ -1198,7 +1198,14 @@ func TestWorkT5InvalidFinalRollupTargetsNotProjected(t *testing.T) {
 			t.Fatalf("rejected final_rollup %s changed latestSeq %d -> %d", name, beforeSeq, got)
 		}
 		if evs := f.e.eventsSince(beforeEvents); len(evs) != 0 {
-			t.Fatalf("rejected final_rollup %s published events: %+v", name, evs)
+			// Background agent lifecycle events from fixture startup are unrelated
+			// to the rejected send; no room/message/decision/work event may appear.
+			for _, ev := range evs {
+				if ev.Type == "agent.status" || ev.Type == "agent.working" {
+					continue
+				}
+				t.Fatalf("rejected final_rollup %s published events: %+v", name, evs)
+			}
 		}
 		// Store the same invalid card directly to verify legacy stored
 		// requests still never project onto issues or await the CoS.
