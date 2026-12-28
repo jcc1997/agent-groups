@@ -32,6 +32,12 @@ import {
   roomMemberId,
 } from '../../lib/roomIdentity'
 import type { RoomListRow } from '../../lib/roomList'
+import {
+  isLeaderConfigRoute,
+  isLeaderDetailRoute,
+  isRoomRoute,
+  isRoomsIndexRoute,
+} from '../../lib/routeTable'
 import { hashTargetId, routePath } from '../../router'
 import { usePageSettled } from '../../lib/pageSettled'
 import { scrollElementIntoView } from '../../lib/hashScroll'
@@ -183,7 +189,7 @@ function roomLeaderId(room: Room | undefined): string {
 }
 
 const routeRoom = computed<Room | undefined>(() =>
-  props.route.name === 'leader' ? rooms.roomsById[props.route.leaderId] : undefined,
+  isRoomRoute(props.route) ? rooms.roomsById[props.route.leaderId] : undefined,
 )
 const routeRoomListed = computed(() => {
   const room = routeRoom.value
@@ -192,8 +198,8 @@ const routeRoomListed = computed(() => {
 // /rooms/{roomId} resolves a leader/team room to its leader; legacy
 // /rooms/{leaderId} links still map to that leader's Leader room.
 const routeLeaderId = computed(() => {
-  if (props.route.name === 'leader-config') return props.route.leaderId
-  if (props.route.name !== 'leader') return ''
+  if (isLeaderConfigRoute(props.route)) return props.route.leaderId
+  if (!isRoomRoute(props.route)) return ''
   const segment = props.route.leaderId
   if (!segment) return ''
   if (routeRoomListed.value) return roomLeaderId(routeRoom.value) || segment
@@ -206,7 +212,7 @@ const activeId = ref(routeLeaderId.value || '')
 const paneMode = ref<'closed' | 'narrow' | 'open'>(
   routeLeaderId.value ? 'open' : activeId.value ? 'narrow' : 'closed',
 )
-const roomRoute = computed(() => props.route.name === 'leader' || props.route.name === 'leader-config')
+const roomRoute = computed(() => isLeaderDetailRoute(props.route))
 const viewState = computed<'closed' | 'narrow' | 'open'>(() => {
   if (isCompact.value) return roomRoute.value ? 'open' : 'closed'
   return paneMode.value
@@ -250,11 +256,11 @@ watch(routeLeaderId, (id) => {
 watch(
   () => props.route,
   (next) => {
-    if (next.name === 'leader' || next.name === 'leader-config') {
+    if (isLeaderDetailRoute(next)) {
       activeId.value = routeLeaderId.value || next.leaderId
       const pending = consumeListFocusPending()
       paneMode.value = isCompact.value ? 'open' : pending ? 'narrow' : 'open'
-    } else if (next.name === 'leaders') {
+    } else if (isRoomsIndexRoute(next)) {
       // Desktop keeps the selected room as a narrow pane while the list regains focus.
       paneMode.value = activeId.value ? 'narrow' : 'closed'
     }
@@ -268,7 +274,7 @@ onMounted(() => {
     paneMode.value = 'narrow'
     return
   }
-  if (props.route.name === 'leader' || props.route.name === 'leader-config') paneMode.value = 'open'
+  if (isLeaderDetailRoute(props.route)) paneMode.value = 'open'
 })
 
 function focusList(): void {
@@ -288,21 +294,21 @@ function clickIndex(event: MouseEvent): void {
 function focusRoom(): void {
   if (paneMode.value === 'closed') return
   paneMode.value = 'open'
-  if (props.route.name === 'leaders' && activeRoomId.value) {
+  if (isRoomsIndexRoute(props.route) && activeRoomId.value) {
     props.onNavigate(routePath({ name: 'leader', leaderId: activeRoomId.value, room: 'direct' }))
   }
 }
 function selectRoom(row: RoomListRow): void {
   activeId.value = row.leaderId
   if (isCompact.value) {
-    if (props.route.name === 'leader' && props.route.leaderId === row.roomId) return
+    if (isRoomRoute(props.route) && props.route.leaderId === row.roomId) return
     props.onNavigate(routePath({ name: 'leader', leaderId: row.roomId, room: 'direct' }))
     return
   }
   // Selecting from the list keeps the list focused (narrow); the URL follows
   // the selected room id so reload / back-forward stay on that room.
   paneMode.value = 'narrow'
-  if (props.route.name === 'leader' && props.route.leaderId === row.roomId) return
+  if (isRoomRoute(props.route) && props.route.leaderId === row.roomId) return
   markListFocusPending()
   props.onNavigate(routePath({ name: 'leader', leaderId: row.roomId, room: 'direct' }))
 }
@@ -392,15 +398,14 @@ const threadFullscreen = computed(
 /* -------------------------- page settled (T5) --------------------------- */
 
 usePageSettled(() => {
-  const routeName = props.route.name
-  if (routeName === 'leaders') return pageLoaded.value ? 'ok' : 'pending'
-  if (routeName === 'leader-config') {
+  if (isRoomsIndexRoute(props.route)) return pageLoaded.value ? 'ok' : 'pending'
+  if (isLeaderConfigRoute(props.route)) {
     if (!pageLoaded.value) return 'pending'
     // Missing leader → not_found. Existing leader: LeaderConfig owns settle
     // (it fetches GET /agents/{id} itself) and reports for this same route.
     return leader.value ? null : 'not_found'
   }
-  if (routeName === 'leader') {
+  if (isRoomRoute(props.route)) {
     if (!pageLoaded.value) return 'pending'
     if (!leader.value) return 'not_found'
     if (!currentRoomId.value) return roomLoading.value ? 'pending' : 'not_found'
@@ -506,7 +511,7 @@ async function applyMessageHash(): Promise<void> {
   }
   // T11b thread deep links take precedence when both query params are present.
   const currentRoute = props.route
-  if (roomIsTeam.value && currentRoute.name === 'leader' && currentRoute.thread) {
+  if (roomIsTeam.value && isRoomRoute(currentRoute) && currentRoute.thread) {
     clearMessageFlash()
     return
   }
@@ -547,7 +552,7 @@ watch(
   [
     activeHash,
     messageHashId,
-    () => (props.route.name === 'leader' ? props.route.thread : ''),
+    () => (isRoomRoute(props.route) ? props.route.thread : ''),
     () => roomInitialised.value,
     () => currentRoomId.value,
     () => isConfig.value,
@@ -566,7 +571,7 @@ function onNewMessagesClick(): void {
 async function onFocusMessageEvent(event: Event): Promise<void> {
   const detail = (event as CustomEvent<{ id?: string; roomId?: string }>).detail
   const id = detail?.id?.trim() ?? ''
-  if (!id || props.route.name !== 'leader' || isConfig.value) return
+  if (!id || !isRoomRoute(props.route) || isConfig.value) return
   if (!roomInitialised.value || !currentRoomId.value) return
   if (currentMessages.value.some((message) => message.id === id)) {
     await focusMessage(id)

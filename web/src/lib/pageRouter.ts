@@ -1,6 +1,7 @@
 import { nextTick } from 'vue'
 import type { Router } from 'vue-router'
 import { normalizeViewUrl } from './pageContext'
+import { isNotFoundRouteName } from './routeTable'
 import {
   PAGE_SETTLED_TIMEOUT_MS,
   clearPageSettled,
@@ -211,7 +212,7 @@ export function createPageRouter(deps: PageRouterDeps): PageRouterExecutor {
     }
 
     const unknownRoute =
-      resolved.name === 'not-found' ||
+      isNotFoundRouteName(resolved.name) ||
       !resolved.matched ||
       resolved.matched.length === 0
     if (unknownRoute) {

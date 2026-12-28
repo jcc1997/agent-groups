@@ -32,6 +32,14 @@ import { useProjectWorkspace } from './useProjectWorkspace'
 import { useProjectsStore } from '../../stores/projects'
 import { isBoardDocPath } from '../../lib/projectDocs'
 import { usePageSettled } from '../../lib/pageSettled'
+import {
+  isProjectIssueRoute,
+  isProjectKnowledgeRoute,
+  isProjectOverviewRoute,
+  isProjectPlaybookRoute,
+  isProjectsRootRoute,
+  isProjectSettingsRoute,
+} from '../../lib/routeTable'
 import { routePath } from '../../router'
 
 /**
@@ -157,12 +165,12 @@ const menuWrapRef = ref<HTMLElement | null>(null)
 const treeOpen = ref(true)
 const knowledgeQuery = ref('')
 
-const isProjectsRoot = computed(() => routeName.value === 'projects')
-const isOverviewRoute = computed(() => routeName.value === 'project')
-const isKnowledgeRoute = computed(() => routeName.value === 'project-knowledge')
-const isSettingsRoute = computed(() => routeName.value === 'project-settings')
-const isIssueRoute = computed(() => routeName.value === 'project-issue')
-const isPlaybookRoute = computed(() => routeName.value === 'project-playbook')
+const isProjectsRoot = computed(() => isProjectsRootRoute(props.route))
+const isOverviewRoute = computed(() => isProjectOverviewRoute(props.route))
+const isKnowledgeRoute = computed(() => isProjectKnowledgeRoute(props.route))
+const isSettingsRoute = computed(() => isProjectSettingsRoute(props.route))
+const isIssueRoute = computed(() => isProjectIssueRoute(props.route))
+const isPlaybookRoute = computed(() => isProjectPlaybookRoute(props.route))
 
 const rootTestId = computed(() => {
   if (isProjectsRoot.value) return 'projects-page'
@@ -187,8 +195,8 @@ function openDocHash(nodeId: string): void {
 /* -------------------------- page settled (T5) --------------------------- */
 
 usePageSettled(() => {
-  const name = routeName.value
-  if (name === 'projects') {
+  const route = props.route
+  if (isProjectsRootRoute(route)) {
     if (projectsLoaded.value) return 'ok'
     if (projectsLoading.value) return 'pending'
     return projectsError.value ? 'ok' : 'pending'
@@ -202,34 +210,30 @@ usePageSettled(() => {
     if (projectError.value) return 'ok'
     return 'pending'
   }
-  switch (name) {
-    case 'project':
-    case 'project-settings':
-      return 'ok'
-    case 'project-playbook':
-      return playbookLoading.value ? 'pending' : 'ok'
-    case 'project-issue': {
-      if (issueNotFound.value) return 'not_found'
-      if (issueLoading.value) return 'pending'
-      if (issueError.value) return 'ok'
-      if (!issueId.value) return 'ok'
-      return issueDetailOf(issueId.value) ? 'ok' : 'pending'
-    }
-    case 'project-knowledge': {
-      const path = knowledgeFileId.value
-      if (!path) return knowledgeLoading.value ? 'pending' : 'ok'
-      if (isBoardDocPath(path)) {
-        if (boardLoading.value) return 'pending'
-        if (boardNotFound.value) return 'not_found'
-        return board.value || boardError.value ? 'ok' : 'pending'
-      }
-      if (fileLoading.value) return 'pending'
-      if (fileNotFound.value) return 'not_found'
-      return fileContent.value || fileError.value ? 'ok' : 'pending'
-    }
-    default:
-      return 'ok'
+  if (isProjectPlaybookRoute(route)) {
+    return playbookLoading.value ? 'pending' : 'ok'
   }
+  if (isProjectIssueRoute(route)) {
+    if (issueNotFound.value) return 'not_found'
+    if (issueLoading.value) return 'pending'
+    if (issueError.value) return 'ok'
+    if (!issueId.value) return 'ok'
+    return issueDetailOf(issueId.value) ? 'ok' : 'pending'
+  }
+  if (isProjectKnowledgeRoute(route)) {
+    const path = knowledgeFileId.value
+    if (!path) return knowledgeLoading.value ? 'pending' : 'ok'
+    if (isBoardDocPath(path)) {
+      if (boardLoading.value) return 'pending'
+      if (boardNotFound.value) return 'not_found'
+      return board.value || boardError.value ? 'ok' : 'pending'
+    }
+    if (fileLoading.value) return 'pending'
+    if (fileNotFound.value) return 'not_found'
+    return fileContent.value || fileError.value ? 'ok' : 'pending'
+  }
+  // The project overview and project settings settle once the project detail loads.
+  return 'ok'
 })
 
 const showListSkeleton = computed(() => projectsLoading.value && !projects.value.length)

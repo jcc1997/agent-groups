@@ -18,6 +18,7 @@ import {
   roomMemberRole,
 } from '../lib/roomIdentity'
 import { buildThreadSummary, type ThreadSummary } from '../lib/threadSummary'
+import { isLeaderConfigRoute, isRoomRoute } from '../lib/routeTable'
 import { routePath } from '../router'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
@@ -73,7 +74,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   /* ------------------------------ route/room ----------------------------- */
 
-  const isConfig = computed(() => route().name === 'leader-config')
+  const isConfig = computed(() => isLeaderConfigRoute(route()))
   const leaderId = computed(() => leader.value?.id ?? '')
 
   const leaderRooms = computed(() => (leaderId.value ? rooms.roomsOf(leaderId.value) : []))
@@ -88,7 +89,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   // /rooms/{leaderId} links still fall back to the Leader's direct room.
   const routeRoomId = computed(() => {
     const current = route()
-    if (current.name !== 'leader') return ''
+    if (!isRoomRoute(current)) return ''
     const id = current.leaderId
     if (!id) return ''
     const room = rooms.roomsById[id]
@@ -231,11 +232,11 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   // stays the local root state so mock/unwired route callers keep working.
   const routeLeaderId = computed(() => {
     const current = route()
-    return current.name === 'leader' ? current.leaderId : ''
+    return isRoomRoute(current) ? current.leaderId : ''
   })
   const routeThreadId = computed(() => {
     const current = route()
-    return current.name === 'leader' ? current.thread ?? '' : ''
+    return isRoomRoute(current) ? current.thread ?? '' : ''
   })
 
   function clearThreadState(): void {
@@ -329,7 +330,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   function currentRoomPath(): string {
     const current = route()
-    return currentRoomId.value || (current.name === 'leader' ? current.leaderId : '')
+    return currentRoomId.value || (isRoomRoute(current) ? current.leaderId : '')
   }
 
   function startThread(message: MessageView): void {
@@ -342,7 +343,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     const targetRoomId = currentRoomPath()
     if (!targetRoomId) return
     if (
-      current.name === 'leader' &&
+      isRoomRoute(current) &&
       current.leaderId === targetRoomId &&
       routeThreadId.value === message.id
     ) {

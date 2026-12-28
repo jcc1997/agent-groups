@@ -14,6 +14,7 @@ import {
   normalizeSettingsSection,
   type SettingsSectionId,
 } from '../lib/settingsView'
+import { isSettingsRoute } from '../lib/routeTable'
 import { routePath } from '../router'
 import { useAgentsStore } from '../stores/agents'
 import { useEventsStore } from '../stores/events'
@@ -59,7 +60,7 @@ const cos = useCoSStore()
 
 const sections = SETTINGS_SECTIONS
 const activeId = ref<SettingsSectionId>(
-  props.route.name === 'settings' && props.route.section
+  isSettingsRoute(props.route) && props.route.section
     ? normalizeSettingsSection(props.route.section)
     : 'access',
 )
@@ -121,7 +122,7 @@ function onScroll(): void {
 }
 
 watch(
-  () => (props.route.name === 'settings' ? props.route.section ?? '' : null),
+  () => (isSettingsRoute(props.route) ? props.route.section ?? '' : null),
   (next, previous) => {
     if (!pageMounted || next === null || next === previous) return
     const id = normalizeSettingsSection(next)
@@ -132,7 +133,7 @@ watch(
 
 function selectSection(id: SettingsSectionId): void {
   activeId.value = id
-  const raw = props.route.name === 'settings' ? props.route.section ?? '' : ''
+  const raw = isSettingsRoute(props.route) ? props.route.section ?? '' : ''
   if (raw === id) {
     scrollToSection(id)
     return
@@ -417,7 +418,7 @@ onMounted(() => {
   scroller?.addEventListener('scroll', onScroll, { passive: true })
   window.addEventListener('resize', onScroll, { passive: true })
 
-  const initialRaw = props.route.name === 'settings' ? props.route.section : undefined
+  const initialRaw = isSettingsRoute(props.route) ? props.route.section : undefined
   if (initialRaw) {
     const initial = normalizeSettingsSection(initialRaw)
     activeId.value = initial

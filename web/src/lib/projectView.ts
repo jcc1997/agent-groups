@@ -1,5 +1,6 @@
 import { ApiError } from '../api/client'
 import type { KnowledgeFile, Issue } from '../api/types'
+import { projectLocatorTitleForRoute } from './routeTable'
 
 /**
  * Project / issue / knowledge view helpers (F slice).
@@ -173,25 +174,9 @@ export function projectLocatorTitle(input: {
   issueTitle?: string
   issueNotFound?: boolean
 }): string {
-  const name = (input.projectName ?? '').trim() || '项目'
-  switch (input.routeName) {
-    case 'projects':
-      return '项目'
-    case 'project':
-      return name
-    case 'project-playbook':
-      return `${name} - Playbook`
-    case 'project-knowledge':
-      return `${name} - 文档`
-    case 'project-issue': {
-      const title = (input.issueTitle ?? '').trim() || (input.issueNotFound ? 'issue 不存在' : 'issue')
-      return `${name} - ${title}`
-    }
-    case 'project-settings':
-      return `${name} - 项目设置`
-    default:
-      return name
-  }
+  const fromTable = projectLocatorTitleForRoute(input.routeName, input)
+  if (fromTable !== undefined) return fromTable
+  return (input.projectName ?? '').trim() || '项目'
 }
 
 /* -------------------------------------------------------------------------- */
