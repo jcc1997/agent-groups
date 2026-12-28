@@ -2,6 +2,8 @@
 
 合并不等于发布。发布、回退和正式数据操作都要 Boss 另行授权。部署命令与脚本见 `scripts/deploy.sh` 和 `deploy/`；可复制执行的安装、凭据注入、备份恢复、升级回滚与卸载步骤见 [运维 runbook](runbook.md)。
 
+**运行用户与权限**：官方默认部署以 root 运行 Hub、本地 Node 与所有 Agent runtime（unit `User=root`、`HOME=/root`，`scripts/deploy.sh` 默认 `DEPLOY_USER=root`）；这是 Boss 2026-12-28 已接受的部署决策，风险、爆炸半径与部署者责任见 [SECURITY.md](../../SECURITY.md#部署运行用户与-root-运行风险已接受决策2026-12-28)，非 root 与 systemd 隔离只是可选加固（见 [runbook §5](runbook.md#5-运行用户与权限root-已接受可选加固)）。
+
 ## 发布
 
 1. **定版本**。固定候选 SHA、目标环境、上一稳定版本和操作者。在这个 SHA 上跑 `make verify`，真实环境里测不到的逐条列出。必测的没完成，不发布。

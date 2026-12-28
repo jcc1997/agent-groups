@@ -13,6 +13,18 @@
 - 外部访问时不要记录 `Authorization` 头，也不要记录 URL query（首次启动/预览的登录链接形如 `?token=<token>`，SPA 会立即把 token 移入存储并用 `history.replaceState` 从地址栏去掉）；反代请限制来源并开启 TLS。共享/多用户部署不在当前 v1 安全模型中（单 boss 安装）。
 - 长期 Boss/agent/node token 只通过 `Authorization: Bearer <token>` 请求头认证，服务端不接受 `?token=` 查询参数（浏览器 SSE 走 `fetch` 流、图片走 `fetch` + blob，不用 EventSource/`<img src>`）。预览实例的 state 文件（含一次性预览 token）为 0600、目录 0700。
 
+## 部署运行用户与 root 运行风险（已接受决策，2026-12-28）
+
+- **现状（官方默认部署）**：`deploy/agent-groups-hub.service` 以 `User=root`、`Group=root`、`Environment=HOME=/root` 运行 Hub；`scripts/deploy.sh` 默认 `DEPLOY_USER=root`；Hub 派生的本机 Node（`agent-groups node run`）与 Node 启动的所有 Agent runtime CLI（Claude、Codex、OpenCode、Pi、DSH，含 agent 的 shell 与工具调用）继承同一 OS 用户，即全部以 root 执行；远端 Node 若按同一方式配置也是 root。`HOME=/root` 还会让 runtime 的默认全局查找回退到 root 的凭据/配置目录（如 `/root/.claude`、`/root/.codex`、`/root/.config` 等）。平台虽为每个 agent 分配独立 workspace 与 HOME/XDG，且 OpenCode 明确不读全局登录态，但 OS 权限边界仍是 root。
+- **影响与爆炸半径**：任何 agent 的 shell/工具调用（包括 prompt injection、模型误操作或被恶意内容诱导）都以 root 权限执行，可读写 `/root/.ssh`、系统文件、其他用户数据与其他 agent 的 workspace/数据，影响范围是整台主机（Host 级 bypass）；Hub/Node 自身的 web/API 攻击面若被攻破同样直接得到 root 权限。leader/niuma 默认 `danger-full-access`（见下文「权限模式与主机级 bypass」）会放大该风险：Claude 跳过 CLI 权限确认、Codex 无沙箱运行。
+- **决策**：Boss 于 2026-12-28 明确接受官方部署以 root 运行 Hub、本地 Node 与所有 Agent runtime 作为当前官方部署方式，不设「必须非 root」的强制要求，也不因此修改 `deploy/agent-groups-hub.service`、`scripts/deploy.sh`、Node/runtime 代码或部署步骤。该风险由部署者自行承担；**不建议**把 Hub 暴露给不受信任的用户/项目共用，也不建议把 root 实例放到不可信网络。这是有意接受的部署取舍，不是待修的越权缺陷；与上文认证/token、凭据注入、auto-git 等安全条目不冲突，其他安全要求仍然生效。
+- **缓解建议（可选，非默认；仓库未启用，见 [runbook §5](docs/engineering/runbook.md#5-运行用户与权限root-已接受可选加固)）**：如需降低爆炸半径，部署者可自行加固：
+  - 用专用非 root 用户运行 Hub/Node，并同步调整数据目录、Node 数据目录、workspace 的属主与权限（改造时需一并处理，否则会启动/写入失败）；必要时 Hub 与 Node 可再分用户；
+  - systemd 增加 `NoNewPrivileges=true`、`ProtectSystem=strict`、`PrivateTmp=true`、`ReadWritePaths=...`、`UMask=0077` 等隔离，并把 `Environment=HOME` 指向专用用户目录而非 `/root`；
+  - 把 Hub/Node 放在独立主机、容器或 VM，限制其网络可达范围与挂载；
+  - 尽量把 agent 的 `permissionMode` 限制为 `workspace-write`/`read-only`（注意 leader/niuma 默认 `danger-full-access` 的产品决策），避免注入不必要的凭据，不依赖 root 全局凭据目录。
+  - 对正式目录、属主或 unit 的任何改造都需 Boss 单独授权，并按 [runbook §5](docs/engineering/runbook.md#5-运行用户与权限root-已接受可选加固) 与备份步骤执行。
+
 ## Agent 与 runtime 隔离
 
 - 每个 agent 独立 workspace、HOME/XDG、runtime home；provider key / agent token 只经 env 或 0600 文件注入；不读用户全局 auth（OpenCode 明确不读 `opencode auth login` 的全局登录态）。
