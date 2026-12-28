@@ -15,7 +15,7 @@ workspace / per-agent home）、`manifest.json`、脱敏归档、自动清理。
 | `trial-harness.test.mjs` | 自测（成功/失败/中断清理、manifest、0700、脱敏、拒绝正式目录、路径必填、frame-v0 必填路径） |
 | `run-tests.sh` | 语法检查（`node --check` / `bash -n`）+ 跑自测 |
 
-自测：`bash test/trials/run-tests.sh`（尚未接入 `make check`，接线由 ENG-12 / 集成决定）。
+自测：`bash test/trials/run-tests.sh`（已接入 `make check` 的 `test-helpers`；需要 Node 24，`make test-helpers` 会先按 `.nvmrc` 校验）。
 
 ## 用法
 
@@ -120,4 +120,4 @@ manifest 会脱敏后嵌入结果摘要并提取 `token_usage`。
 - T1–T3 的实际驱动脚本（原 `/tmp/ag-trials/t3.mjs`、`/tmp/ag-trials/trial_lib.mjs`）仍不在仓库；
   `/tmp` 里的历史证据/二进制也未归档。后续应把驱动脚本的通用部分迁到 `test/trials/`，并在重跑后
   用 `run-trial.mjs` 归档 manifest + 脱敏日志，而不是伪造历史证据。
-- 自测尚未接入 `make check`（避免与本阶段 ENG-12 改 Makefile 冲突）；由集成决定接入方式。
+- 自测已接入 `make check` 的 `test-helpers`（`make test-helpers` 先按 `.nvmrc` 校验 Node 24，再运行 `test/trials/run-tests.sh`）。
