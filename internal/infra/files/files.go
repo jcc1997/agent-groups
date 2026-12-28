@@ -25,7 +25,8 @@ func NewKnowledgeWriter(dataDir string) *KnowledgeWriter {
 	return &KnowledgeWriter{dataDir: dataDir}
 }
 
-// WriteKnowledge writes relPath below <data>/projects/<projectId>/knowledge.
+// WriteKnowledge atomically writes relPath below
+// <data>/projects/<projectId>/knowledge (tmp + rename) under the per-file lock.
 func (w *KnowledgeWriter) WriteKnowledge(_ context.Context, projectID, relPath, content string) (string, error) {
 	root, err := w.checkedKnowledgeRoot(projectID)
 	if err != nil {
@@ -35,13 +36,44 @@ func (w *KnowledgeWriter) WriteKnowledge(_ context.Context, projectID, relPath, 
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
-		return "", fmt.Errorf("create knowledge dir: %w", err)
+	unlock := knowledgeFileLocks.lock(abs)
+	defer unlock()
+	if err := writeDocLocked(root, abs, []byte(content)); err != nil {
+		return "", fmt.Errorf("write knowledge file: %w", err)
 	}
-	if err := checkSymlinkEscape(root, abs); err != nil {
+	return abs, nil
+}
+
+// UpdateKnowledge replaces relPath with fn's result applied to the current
+// content (nil when missing). The read-modify-write runs under the per-file
+// lock and writes atomically, so concurrent appends serialize without lost
+// updates or half-written reads.
+func (w *KnowledgeWriter) UpdateKnowledge(_ context.Context, projectID, relPath string, fn func(existing []byte) ([]byte, error)) (string, error) {
+	root, err := w.checkedKnowledgeRoot(projectID)
+	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(abs, []byte(content), 0o600); err != nil {
+	abs, err := secureJoin(root, relPath)
+	if err != nil {
+		return "", err
+	}
+	unlock := knowledgeFileLocks.lock(abs)
+	defer unlock()
+	if info, serr := os.Stat(abs); serr == nil && info.IsDir() {
+		return "", ErrIsDir
+	}
+	existing, rerr := os.ReadFile(abs)
+	if rerr != nil {
+		if !os.IsNotExist(rerr) {
+			return "", rerr
+		}
+		existing = nil
+	}
+	content, ferr := fn(existing)
+	if ferr != nil {
+		return "", ferr
+	}
+	if err := writeDocLocked(root, abs, content); err != nil {
 		return "", fmt.Errorf("write knowledge file: %w", err)
 	}
 	return abs, nil
@@ -95,6 +127,8 @@ func (w *KnowledgeWriter) DeleteKnowledge(_ context.Context, projectID, relPath 
 	if err != nil {
 		return err
 	}
+	unlock := knowledgeFileLocks.lock(abs)
+	defer unlock()
 	return os.Remove(abs)
 }
 
