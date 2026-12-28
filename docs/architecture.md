@@ -23,7 +23,7 @@ flowchart LR
 ## 2. 数据目录与 SQLite
 
 - 数据根：`--data-dir` > `$AG_HOME` > `~/.agent-groups`；目录 0700、配置/DB/凭据 0600。**不要把测试数据写入 `~/.agent-groups`**。
-- 关键文件：`config.toml`（唯一配置源）、`hub.db`（SQLite，WAL）、`.git/`（文件型数据自动 commit，无 remote）、`knowledge/`、`projects/`、`agents/<agentId>.json`（agent token）、`logs/`、`obs/`、`tmp/`。
+- 关键文件：`config.toml`（唯一配置源）、`hub.db`（SQLite，WAL）、`.git/`（文件型数据自动 commit，无 remote）、`knowledge/`、`projects/`、`agents/<agentId>.json`（agent token）、`logs/`、`obs/`、`tmp/`、`node-dist/`（Hub 托管的 Node 产物）。
 - **Schema 当前 v100**（`internal/infra/sqlite/schema.sql` 为单一 schema，空库启动时执行一次；发布后的改动只追加 `db.go` 的迁移；旧格式 v1–99 数据目录启动时直接拒绝且不改动）。主要表/域（新库共 29 张表 = 28 张常规表 + `kb_fts` 派生索引）：
   - agents / agent_configs / agent_config_audits / agent_token_usage（按 agent 累计 token 用量：input/output/reasoning/cache_read/cache_write/updated_at，只统计 token，不统计金额）；persona_templates；skills；image_pool；
   - rooms / room_members / messages（含 Boss 页面上下文 `view_id`/`view_url`，默认空字符串，旧行零值兼容）/ notices / deliveries / outbox / cursors；threads / thread_followers；
@@ -85,7 +85,7 @@ flowchart LR
   - 白板：`GET /api/v1/projects/{id}/board?path=` 读一个 `.board.jsonl`（返回 `{projectId, path, nodes, badLines, href}`），`POST /api/v1/projects/{id}/board/ops` body `{path, ops}` 写（返回 `{projectId, path, changed}`）；参数/路径错误 `BAD_ARG`、项目或文件不存在 `NOT_FOUND`、rev 冲突 409 `CONFLICT` 且 `details.actual` 为当前节点；路径类底层错误映射为 `BAD_ARG` 且不回显绝对数据目录。成功后发 `board.updated`（见 §3 白板载荷）、审计 `board.edit`、刷新 FTS；Boss 写入通知 CoS `work.changed`。
   - 知识：`GET /api/v1/projects/{id}/knowledge/tree` 返回 `{projectId, files}`（仅 `.md`/`.markdown` 与小写 `*.board.jsonl`，元数据 `path`/`bytes`/`modifiedAt`，按 path 排序）；`GET /api/v1/projects/{id}/knowledge/file?path=` 返回 `{path, content, bytes}`；`PUT /api/v1/projects/{id}/knowledge/file` body `{path, content}` 成功返回 `{projectId, path, content, bytes, updatedAt}`，限制与审计/事件见 §3。
   - 项目、Playbook 与 issue：Boss 可 `POST/GET/PATCH /api/v1/projects...`、`GET/PUT /api/v1/projects/{id}/playbook`、`POST /api/v1/projects/{id}/issues`、`GET/PATCH /api/v1/issues...`、`POST /api/v1/issues/{id}/cancel|reopen|owner`、`GET /api/v1/issues/{id}/changes|owner/audits` 及 task 查询/对账路由。Boss 的项目/Playbook 写入通知 CoS；issue 创建/更新/取消/重开/owner 覆盖通知 CoS 与当前负责人（`work.changed`，成功提交后）；被拒绝/无变化的调用不发通知。
-  - SSE 事件：`project.updated`、`playbook.updated`、`issue.updated`、`task.updated`、`board.updated`、`knowledge.updated`、`message.updated` 等由 Hub 事件流发布；裁决事件在事务提交后按去重结果发布。
+  - SSE 事件：`project.updated`、`playbook.updated`、`issue.updated`、`task.updated`、`board.updated`、`knowledge.updated`、`message.updated` 等由 Hub 事件流发布；裁决事件在事务提交后按去重结果发布。Hub 内事件总线为事件分配单调递增 id 并保留最近 1024 条回放 ring；订阅注册与回放快照原子完成，慢消费者非阻塞丢弃，取消订阅与并发发布互斥，不会向已关闭 channel 发送。
 - **`page_router` 与 Boss 当前窗口（内存，不落库）**：
   - Boss 页面用 `GET /api/v1/events?viewId=<id>` 登记窗口：`viewId` 必须非空、仅 `A-Za-z0-9-_.:`、长度 1..128 字节，非法在建立 SSE 流前返回 `BAD_ARG`；不带 `viewId` 的连接照常收总线事件但不登记。同一 `viewId` 的新连接顶替旧连接；旧连接收尾只在登记仍指向自己时才清理，旧连接不再收 `ui.navigate`。
   - App 内存记录每个 `viewId` 的最近已知 Hub URL 与最后说话窗口（`RecordViewURL` / `RecordSpoken`）。目标选择：优先最后说话且当前有连接的窗口，否则取唯一有连接的已登记窗口，否则 `no_window`；窗口断开或命令通道满不排队。
@@ -102,7 +102,7 @@ flowchart LR
 - Node 注册：`node` 子命令 + 一次性 join token；Hello/snapshot 对齐；revoke 后拒绝继续执行；节点与 agent 有 ownership/放置校验。节点投影 additive 字段 `local: true` 仅标 Hub 自动接入的本机节点（`SetLocalNodeID`；离线/revoked 仍按 id 标记，其他节点省略）。
 - **构建兼容与节点自更新（M14）**：`internal/version/compat.go` 声明 Hub 兼容的 Node 构建范围（当前 `>=1.0.1 <1.1.0`，同构建标签视为兼容）；不兼容节点仍可连接但禁止创建/启动新 agent（`NODE_VERSION_INCOMPATIBLE`）。Hub 从 `<data>/node-dist/<version>/`（manifest + 各平台二进制）托管 Node 产物，boss 通过 `POST /api/v1/nodes/{id}/update` 下发 `node.update`；Node 用自身 token 从 `GET /api/v1/node-dist/{version}/{platform}` 下载、校验 sha256/size、原子替换并 `syscall.Exec` 原地更新（旧节点需手工升级一次）。
 - 单实例：启动时 `<data>/.lock` flock；同一数据目录不允许两个 Hub 同时运行。
-- 自动 git：覆盖文件型数据（`config.toml`、知识库、白板、issue 更新等）；DB/logs/tmp/agents token 文件/obs 不进 git。**没有备份功能**；文件可用 `git checkout` 回退。
+- 自动 git：覆盖文件型数据（`config.toml`、知识库、白板、issue 更新等）；DB/logs/tmp/agents token 文件/obs/node-dist 二进制/`*.tmp` 不进 git（数据目录 `.gitignore` 含 `/agents/`、`/images/`、`/obs/`、`/node-dist/`、`*.tmp`）；旧数据目录里曾误入 git 的 `obs/`、`node-dist/` 会在下一次自动提交时从索引移除（磁盘文件保留）。**没有备份功能**；文件可用 `git checkout` 回退。
 
 ## 6. 安全、权限与观测
 

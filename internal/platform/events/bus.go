@@ -27,13 +27,50 @@ type Bus struct {
 	nextID  int64
 	ring    []Event
 	ringCap int
-	subs    map[int64]chan Event
+	subs    map[int64]*subscriber
 	nextSub int64
+}
+
+// subscriber is one live subscription. mu serializes delivery against close
+// so a concurrent Publish can never send on a channel cancel has closed; the
+// bus lock is never held while delivering.
+type subscriber struct {
+	mu     sync.Mutex
+	ch     chan Event
+	closed bool
+}
+
+func newSubscriber(buffer int) *subscriber {
+	return &subscriber{ch: make(chan Event, buffer)}
+}
+
+// deliver performs a non-blocking send. A full or cancelled subscriber drops
+// the event; slow consumers can resync via REST.
+func (s *subscriber) deliver(ev Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	select {
+	case s.ch <- ev:
+	default:
+	}
+}
+
+func (s *subscriber) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	close(s.ch)
 }
 
 // New builds an event bus with the default replay buffer.
 func New() *Bus {
-	return &Bus{ringCap: DefaultBuffer, subs: map[int64]chan Event{}}
+	return &Bus{ringCap: DefaultBuffer, subs: map[int64]*subscriber{}}
 }
 
 // Publish assigns the next id and fans the event out to live subscribers.
@@ -51,16 +88,13 @@ func (b *Bus) Publish(typ string, data any) int64 {
 	} else {
 		b.ring = append(b.ring, ev)
 	}
-	subs := make([]chan Event, 0, len(b.subs))
-	for _, ch := range b.subs {
-		subs = append(subs, ch)
+	subs := make([]*subscriber, 0, len(b.subs))
+	for _, sub := range b.subs {
+		subs = append(subs, sub)
 	}
 	b.mu.Unlock()
-	for _, ch := range subs {
-		select {
-		case ch <- ev:
-		default: // slow consumer: drop for this connection; it can resync via REST
-		}
+	for _, sub := range subs {
+		sub.deliver(ev)
 	}
 	return ev.ID
 }
@@ -72,7 +106,7 @@ func (b *Bus) Subscribe(afterID int64, buffer int) (replay []Event, ch <-chan Ev
 	if buffer < 1 {
 		buffer = 64
 	}
-	out := make(chan Event, buffer)
+	out := newSubscriber(buffer)
 	b.mu.Lock()
 	for _, ev := range b.ring {
 		if ev.ID > afterID {
@@ -91,11 +125,11 @@ func (b *Bus) Subscribe(afterID int64, buffer int) (replay []Event, ch <-chan Ev
 			b.mu.Lock()
 			delete(b.subs, id)
 			b.mu.Unlock()
-			close(out)
+			out.close()
 		})
 	}
 	_ = lastID
-	return replay, out, cancel
+	return replay, out.ch, cancel
 }
 
 // OldestID returns the id of the oldest event still in the replay ring (0 when

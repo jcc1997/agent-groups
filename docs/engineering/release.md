@@ -1,15 +1,50 @@
 # 发布、回退和事故
 
-合并不等于发布。发布、回退和正式数据操作都要 Boss 另行授权。部署命令与脚本见 `scripts/deploy.sh` 和 `deploy/`。
+合并不等于发布。发布、回退和正式数据操作都要 Boss 另行授权。部署命令与脚本见 `scripts/deploy.sh` 和 `deploy/`；可复制执行的安装、凭据注入、备份恢复、升级回滚与卸载步骤见 [运维 runbook](runbook.md)。
 
 ## 发布
 
 1. **定版本**。固定候选 SHA、目标环境、上一稳定版本和操作者。在这个 SHA 上跑 `make verify`，真实环境里测不到的逐条列出。必测的没完成，不发布。
-2. **定退路**。确认备份能恢复、旧版能不能读新数据、出现什么就停。
-3. **拿授权**。Boss 同意版本、环境和回退边界后，才能推 `v*` 标签或手动触发发布，两者都会部署。
+2. **定退路**。确认备份能恢复、旧版能不能读新数据、出现什么就停。备份与回滚决策树见 [runbook §6–7](runbook.md#6-日常升级与回滚决策树)。
+3. **拿授权**。Boss 同意版本、环境和回退边界后，才能推 `v*` 标签或手动触发发布，两者都会部署。当前 `.github/workflows/release.yml` 只跑 `make check`、不跑 `make verify`、也没有审批环境（ENG-02 待补），所以同 SHA 的 `make verify` 与授权记录必须人工留存（见下方检查表）。
 4. **发布后核对**。看实际版本、Hub 健康、Node 重连，再走一遍从请求到验收的最短路径。记录时间、版本、结果和脱敏证据。
 
 不能拿正式标签试验发布流程。
+
+## 发布检查表
+
+发布前逐项填写并随发布记录保存（可复制到 issue/task；脱敏，不贴 token/密钥/完整日志）：
+
+- [ ] **版本与范围**：版本标签 `<version>`（只允许 `[A-Za-z0-9._-]`）、候选完整 SHA `<sha>`、目标环境/主机 `<host>`、上一稳定版本 `<prev-version>`、操作者、**回退人**（明确到人）。
+- [ ] **授权**：Boss 已同意版本、环境和回退边界（记录时间/渠道）；没有用正式标签做流程演练。
+- [ ] **同 SHA 验证证据**：在 `<sha>` 的干净检出上跑 `make verify`（`umask 022`）全绿；记录确切 SHA、命令、通过/失败/跳过数、耗时、日志 sha256 与保存位置（不能只在 `/tmp`，按 [ci.md](ci.md)「持久证据约定」保存）。首跑失败/同 SHA 重跑/flake 分开记录，不把未验证项算作通过。
+- [ ] **改动范围**：列出本候选是否改了 runtime/adapter、内置提示词/skills、权限映射、DB schema（`internal/infra/sqlite/schema.sql` 或 `db.go` 的 migrations）、部署脚本/unit；有 DB 迁移时明确「旧二进制不能直接读新数据」。
+- [ ] **真实 runtime 证据**（规则见下节「真实 runtime 证据检查点」）：受影响 runtime 的真实两轮+重启恢复记录已附，或未做项逐条列出并经授权人（Boss）确认；fake runtime 的通过不计入。
+- [ ] **备份与退路**：确认部署前备份已生成（`/var/backups/agent-groups/data-<UTC>.tgz`，保留最近 10 份）或另做了一致性快照；记录备份路径与 sha256，确认归档可读/可恢复路径（[runbook §7](runbook.md#7-备份校验与恢复)）；明确数据兼容判断与回滚方案（[runbook §6.3](runbook.md#63-回滚决策树)）。
+- [ ] **真实环境测不到项**：逐条列出未在真实环境验证的内容及原因（例如无真实 vendor CLI 凭据、Pi 真机回合尚未补齐、平台外配置）。
+- [ ] **node-dist**（本次要升级 Node 时）：`dist/node/<version>/manifest.json` 已生成/上传，旧节点是否需先手工升级一次。
+
+发布后：
+
+- [ ] **版本**：`curl -fsS https://<domain>/api/v1/health` 的 `data.version` 等于 `<version>`。
+- [ ] **Hub 健康**：`journalctl -u agent-groups-hub -n 100 --no-pager` 与 `<dataDir>/logs/hub.log` 无启动/迁移错误；`systemctl status agent-groups-hub` 正常。
+- [ ] **Node**：执行节点重连并在线；若下发过更新，节点版本已变为目标版本且 agent 能正常运行。
+- [ ] **最短路径**：从请求到验收走一遍主要流程，确认消息送达、工具调用与结果落盘正常；记录时间、版本、结果与脱敏证据。
+- [ ] **记录**：发布时间、版本、SHA、核对结果、异常与处理；若 `node-dist` 上传失败等导致「流水线红但主二进制已上线」，明确记录实际状态。
+
+## 真实 runtime 证据检查点（ENG-06）
+
+真实 vendor CLI 的 smoke 默认 `t.Skip`（`AG_RUN_REAL_DRIVER_INTEGRATION=1`、`AG_RUN_DSH_INTEGRATION=1`、`OPENCODE_REAL_TEST=1` 等，见 [ci.md](ci.md)），`make verify` 的 e2e/distributed 用的是 fake runtime，**不计为真实 runtime 验证**。
+
+- **触发条件**：候选改动了 `internal/runtime/**`（driver/adapters）、runtime 相关配置/能力声明、`internal/domain/agents/**` 的提示词/skills、或 permission/权限模式映射时，对每个受影响的 runtime 按 [docs/runtime-integration-standard.md](../runtime-integration-standard.md) 附真实证据；不确定是否受影响时按受影响处理，并在检查表里说明理由。
+- **每条记录必须包含**：
+  - 候选完整 SHA 与版本标签；
+  - runtime 与 vendor CLI 版本（如 `opencode` v2.6.0、`claude`/`codex`/`pi`/`dsh` 的 `--version`）；
+  - 同 Hub+Node 上**同 session 的 2 个真实 turn**（如 `whoami`/`room_say`、系统提示 marker、工具事件、Turn record），以及 **stop→start 重启恢复同一 session** 的记录；
+  - 第二 turn 不冷启动的延迟（接入标准第 10 条要求记录）；
+  - 脱敏日志/证据保存位置（不贴 token 或完整日志；注明是否临时目录已归档）。
+- **未做项**：逐条显式列出（例如某 runtime 缺真实 vendor CLI 凭据、Pi 真机回合尚未补齐验收，见 [runtime.md](../runtime.md) 状态表），由授权人（Boss）确认后才能发布；不得写成通过或省略。
+- 本检查点只规定发布证据要求，不改 `Makefile`/CI 门禁逻辑（`ci.yml` 与 release 门禁接线属 ENG-02，另行处理）。
 
 ## 回退
 
@@ -18,6 +53,7 @@
 - 数据兼容且已获授权：恢复上一稳定版本，重跑同一套核对。
 - 数据不兼容：先停止写入，交 Boss 决定。不直接覆盖数据库。
 - 代码可以单独回退，已经合入的回归测试要保留。
+- 具体命令与决策树（含 `scripts/deploy.sh` 健康检查失败只回滚二进制、不回滚数据这一现状）见 [runbook §6](runbook.md#6-日常升级与回滚决策树) 与 [§7](runbook.md#7-备份校验与恢复)。
 
 ## 事故
 
@@ -27,5 +63,6 @@
 | 消息没送到、队列满、没有回复 | 停止催促和重复执行，记下时间、节点、issue、seq 和错误码 | 核对实际送达和副作用，只补没执行的部分 |
 | 缺权限、依赖或账号 | 报 BLOCKED，写明要谁提供什么、什么时候再看，Leader 先安排别的 | 条件到位，重跑被挡住的检查 |
 | Boss 叫停或改范围 | 安全结束手上这一步，列出还在进行的外部动作，确认已停 | Boss 明确恢复，Leader 重新 Frame |
+| 凭据疑似泄露 | 按 [runbook §8](runbook.md#8-凭据与-token-轮换) 轮换对应凭据（provider key / boss token / 撤销并重建节点），按 [安全说明](../../SECURITY.md) 私下报告 | 旧凭据失效，核查日志与影响范围，记录处理结果 |
 
 房间写不进去时先在别处记下，恢复后补报。
