@@ -3,7 +3,10 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"strings"
+	"syscall"
 
 	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/ports"
@@ -96,6 +99,8 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 		return shared.WorkerCreated{}, shared.NewError(shared.CodeToolForbidden, "leader is not allowed to create niuma").
 			WithHint("boss can enable permissions.allowCreateNiuma on the leader config")
 	}
+	// Fast fail before placement/validation work; the authoritative max_niuma
+	// check runs inside the create transaction below together with the insert.
 	count, err := a.activeNiumaCount(ctx, leaderID, "")
 	if err != nil {
 		return shared.WorkerCreated{}, internal(err)
@@ -217,7 +222,17 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	// there is one, otherwise create it (leader room creation normally already
 	// created an empty office for new leaders).
 	officeRoomID := ""
+	createdOfficeRoom := false
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		// Atomic admission: count the leader's slot-holding niuma and insert
+		// the new created niuma in the same immediate transaction. created rows
+		// do not hold a slot themselves; the start transition below makes the
+		// final atomic claim when several creators race.
+		if count, cerr := activeNiumaCountQ(ctx, q, leaderID, ""); cerr != nil {
+			return cerr
+		} else if count >= leaderEff.MaxNiuma {
+			return maxNiumaReached(leaderEff.MaxNiuma)
+		}
 		if err := q.CreateAgent(ctx, niuma, string(cfgRaw)); err != nil {
 			return err
 		}
@@ -239,6 +254,7 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 			}
 		} else {
 			officeRoomID = roomID
+			createdOfficeRoom = true
 			if err := q.CreateRoom(ctx, room, members); err != nil {
 				return err
 			}
@@ -250,20 +266,48 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 		if err := q.SetSite(ctx, niumaID, officeRoomID, now); err != nil {
 			return err
 		}
-		return a.auditWith(ctx, q, actorID, "worker.spawn", niumaID, "", "",
-			map[string]any{"leaderId": leaderID, "roleTemplate": roleTemplate, "runtime": rt, "nodeId": nodeID, "officeRoomId": officeRoomID})
+		return nil
 	})
 	if err != nil {
+		if e, ok := shared.AsError(err); ok {
+			return shared.WorkerCreated{}, e
+		}
 		return shared.WorkerCreated{}, internal(err)
 	}
 	if err := a.writeAgentFile(niuma, rawToken); err != nil {
+		a.rollbackUnstartedNiuma(ctx, niumaID, officeRoomID, createdOfficeRoom)
+		a.auditWorkerSpawnFailure(ctx, actorID, niumaID, leaderID, rt, "write_agent_file", err)
 		return shared.WorkerCreated{}, internal(err)
 	}
 	if _, err := a.StartAgent(ctx, niumaID); err != nil {
-		// The agent row exists (status error); worker_list shows it so the leader
-		// can retry/stop. Return the runtime error to the caller.
+		// A pre-start rejection (notably max_niuma claimed by a concurrent
+		// spawn) leaves the row in status=created: roll back the agent, rows
+		// and token file instead of leaving an orphan. A runtime Spawn failure
+		// has already moved the row to status=error: that visible, retryable
+		// row is kept (it holds no slot) so worker_list/worker_stop can see
+		// it, and its id is returned in the error details.
+		a.rollbackUnstartedNiuma(ctx, niumaID, officeRoomID, createdOfficeRoom)
+		a.auditWorkerSpawnFailure(ctx, actorID, niumaID, leaderID, rt, "start", err)
+		if se, ok := shared.AsError(err); ok {
+			if cur, found, gerr := a.store.GetAgent(ctx, niumaID); gerr == nil && found && cur.Status != shared.AgentCreated {
+				cp := *se
+				details := map[string]any{"agentId": niumaID}
+				if existing, ok := cp.Details.(map[string]any); ok {
+					for k, v := range existing {
+						details[k] = v
+					}
+				}
+				cp.Details = details
+				err = &cp
+			}
+		}
 		return shared.WorkerCreated{}, err
 	}
+	// Success audit is written only after the niuma actually started, so a
+	// rolled-back creation can never leave a misleading worker.spawn success.
+	a.audit(ctx, a.store, actorID, "worker.spawn", niumaID, map[string]any{
+		"leaderId": leaderID, "roleTemplate": roleTemplate, "runtime": rt, "nodeId": nodeID, "officeRoomId": officeRoomID,
+	})
 	started, _, _ := a.store.GetAgent(ctx, niumaID)
 	started = a.decorateAgent(ctx, started)
 	eff, _, _, _ := a.effectiveConfigFor(ctx, started)
@@ -277,24 +321,82 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	}, nil
 }
 
-// niumaHoldsSlot reports whether a niuma in this status still counts toward
-// the leader's max_niuma limit. The limit caps concurrently running niuma
-// processes (boss ruling 2026-12-19): terminal states release their slot so a
-// leader can create a replacement after stop/archive.
+// rollbackUnstartedNiuma removes a niuma created by a spawn that failed
+// before it became runnable (still status=created after a writeAgentFile
+// error or a pre-start rejection), together with its config/token/site/room
+// membership rows and its agent token file; a newly created office room is
+// removed too. A row that raced into another status is left untouched.
+func (a *App) rollbackUnstartedNiuma(ctx context.Context, niumaID, officeRoomID string, deleteOfficeRoom bool) {
+	unlock := a.lockAgentLifecycle(niumaID)
+	defer unlock()
+	agent, found, err := a.store.GetAgent(ctx, niumaID)
+	if err != nil {
+		a.log.Warn("rollback niuma: load failed", "agentId", niumaID, "error", err)
+		return
+	}
+	if !found || agent.Status != shared.AgentCreated {
+		return
+	}
+	removed := false
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		var derr error
+		removed, derr = q.DeleteUnstartedNiuma(ctx, niumaID, officeRoomID, deleteOfficeRoom)
+		return derr
+	})
+	if err != nil {
+		a.log.Warn("rollback niuma: delete failed", "agentId", niumaID, "error", err)
+		return
+	}
+	if !removed {
+		return
+	}
+	if rerr := os.Remove(a.agentFile(niumaID)); rerr != nil && !os.IsNotExist(rerr) && !errors.Is(rerr, syscall.ENOTDIR) {
+		a.log.Warn("rollback niuma: remove agent file failed", "agentId", niumaID, "error", rerr)
+	}
+}
+
+// auditWorkerSpawnFailure records a failed worker.spawn attempt that had
+// already created the agent row (stage write_agent_file or start) without
+// leaving a success audit behind.
+func (a *App) auditWorkerSpawnFailure(ctx context.Context, actorID, niumaID, leaderID, runtimeName, stage string, cause error) {
+	detail := map[string]any{
+		"leaderId": leaderID,
+		"runtime":  runtimeName,
+		"result":   recoveryResultFailed,
+		"stage":    stage,
+	}
+	if se, ok := shared.AsError(cause); ok && se.Code != "" {
+		detail["errorCode"] = se.Code
+	}
+	a.audit(ctx, a.store, actorID, "worker.spawn", niumaID, detail)
+}
+
+// niumaHoldsSlot reports whether a niuma in this status holds one of the
+// leader's max_niuma slots. The limit caps concurrently running niuma
+// processes (boss ruling 2026-12-19): starting/idle/running/stalled hold a
+// slot; created (never started or in-flight creation), stopped, error and
+// archived do not, so a failed creation or terminated niuma cannot strand the
+// quota and a stopped/archived niuma frees a slot for a replacement.
 func niumaHoldsSlot(status string) bool {
 	switch status {
-	case shared.AgentStopped, shared.AgentError, shared.AgentArchived:
-		return false
-	default:
+	case shared.AgentStarting, shared.AgentIdle, shared.AgentRunning, shared.AgentStalled:
 		return true
 	}
+	return false
 }
 
 // activeNiumaCount counts the niuma of one leader that currently hold a
 // max_niuma slot. skipAgentID excludes one niuma (the one being started) so a
 // restart is judged against the others.
 func (a *App) activeNiumaCount(ctx context.Context, leaderID, skipAgentID string) (int, error) {
-	children, err := a.store.AgentsByLeader(ctx, leaderID)
+	return activeNiumaCountQ(ctx, a.store, leaderID, skipAgentID)
+}
+
+// activeNiumaCountQ is activeNiumaCount over an explicit query handle (the
+// store or an open transaction) so the count can run atomically with a status
+// transition or insert.
+func activeNiumaCountQ(ctx context.Context, q ports.Queries, leaderID, skipAgentID string) (int, error) {
+	children, err := q.AgentsByLeader(ctx, leaderID)
 	if err != nil {
 		return 0, err
 	}

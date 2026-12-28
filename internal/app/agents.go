@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"agent-groups/internal/domain/agents"
@@ -265,6 +266,10 @@ func (a *App) GetAgentDetail(ctx context.Context, agentID string) (shared.AgentD
 	return detail, nil
 }
 
+// errNiumaQuotaExceeded rolls back the atomic max_niuma check paired with the
+// starting status transition in startAgent when the leader has no free slot.
+var errNiumaQuotaExceeded = errors.New("max_niuma reached")
+
 // StartAgent spawns the runtime for an agent (M1) and updates its status.
 func (a *App) StartAgent(ctx context.Context, agentID string) (shared.Agent, error) {
 	unlock := a.lockAgentLifecycle(agentID)
@@ -367,6 +372,12 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 	// ruling 2026-12-19). Restarting a stopped/errored niuma must not push the
 	// leader over the limit either; the niuma being started is excluded from
 	// the count. Leaders themselves are not capped here.
+	//
+	// This early check is only a fast fail; the authoritative check runs in
+	// the same immediate transaction as the starting transition below, so
+	// concurrent starts can never both take the last slot.
+	niumaQuotaChecked := false
+	niumaQuotaMax := 0
 	if agent.Role == shared.RoleNiuma && agent.LeaderID != "" {
 		leader, lfound, lerr := a.store.GetAgent(ctx, agent.LeaderID)
 		if lerr != nil {
@@ -377,12 +388,14 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 			if derr != nil {
 				return failPreStart(derr)
 			}
+			niumaQuotaChecked = true
+			niumaQuotaMax = leaderEff.MaxNiuma
 			count, cerr := a.activeNiumaCount(ctx, agent.LeaderID, agent.ID)
 			if cerr != nil {
 				return failPreStart(internal(cerr))
 			}
-			if count >= leaderEff.MaxNiuma {
-				return failPreStart(maxNiumaReached(leaderEff.MaxNiuma))
+			if count >= niumaQuotaMax {
+				return failPreStart(maxNiumaReached(niumaQuotaMax))
 			}
 		}
 	}
@@ -441,9 +454,34 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 	if startBeforeStatusHook != nil {
 		startBeforeStatusHook(agentID)
 	}
-	moved, uerr := a.store.UpdateAgentStatusFrom(ctx, agentID, shared.AgentStarting, "", now, []string{agent.Status})
-	if uerr != nil {
-		return failPreStart(internal(uerr))
+	moved := false
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		m, uerr := q.UpdateAgentStatusFrom(ctx, agentID, shared.AgentStarting, "", now, []string{agent.Status})
+		if uerr != nil {
+			return uerr
+		}
+		if !m {
+			return nil
+		}
+		// Atomic max_niuma reservation: roll back the status transition when
+		// the leader has no slot left (this niuma excluded from the count).
+		if niumaQuotaChecked {
+			count, cerr := activeNiumaCountQ(ctx, q, agent.LeaderID, agent.ID)
+			if cerr != nil {
+				return cerr
+			}
+			if count >= niumaQuotaMax {
+				return errNiumaQuotaExceeded
+			}
+		}
+		moved = true
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errNiumaQuotaExceeded) {
+			return failPreStart(maxNiumaReached(niumaQuotaMax))
+		}
+		return failPreStart(internal(err))
 	}
 	if !moved {
 		current, found, gerr := a.store.GetAgent(ctx, agentID)
@@ -508,7 +546,7 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 	}
 
 	startedAt := nowString()
-	moved, uerr = a.store.UpdateAgentStatusFrom(ctx, agentID, shared.AgentIdle, "", startedAt, []string{shared.AgentStarting})
+	moved, uerr := a.store.UpdateAgentStatusFrom(ctx, agentID, shared.AgentIdle, "", startedAt, []string{shared.AgentStarting})
 	if uerr != nil {
 		return shared.Agent{}, internal(uerr)
 	}
