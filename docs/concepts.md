@@ -10,7 +10,7 @@ Agent Groups 要解决一件事：**人怎么放心地把事情交给一群 Agen
 
 | 层 | 做什么 |
 |---|---|
-| **Boss / CoS** | 决定做什么，验收结果。CoS（Chief of Staff）是 Boss 身边的智能体，用 Boss 的身份工作，团队只看到一个 Boss |
+| **Boss / CoS** | 决定做什么，验收结果。CoS（Chief of Staff）是 Boss 身边的智能体，用 Boss 的身份工作；团队只看到 CoS，看不到 Boss（只有 Boss 侧看得到 CoS 与 Boss 的关系） |
 | **Leader** | 接下 issue，框定任务，交给 Niuma，对结果负责，向上汇报 |
 | **Niuma** | 完成一个 task，交回结果 |
 
