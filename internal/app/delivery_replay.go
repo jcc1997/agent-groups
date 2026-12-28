@@ -763,6 +763,10 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		return replayApplied
 	}
 
+	// Classify interrupt from stored message fields before the read projection
+	// rewrites author metadata for the recipient audience.
+	interrupt := a.deliveryRowIsInterrupt(ctx, agent, row, msgs)
+
 	// Project the envelope for its agent audience: every agent envelope strips
 	// the Boss page context (viewId/viewUrl); Leader/Niuma envelopes also carry
 	// zero Boss trace (the message reads as CoS-authored), while CoS keeps the
@@ -783,7 +787,6 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	a.setInflight(row.AgentID, inflightRooms...)
 	defer a.clearInflight(row.AgentID)
 
-	interrupt := a.deliveryRowIsInterrupt(ctx, agent, row, msgs)
 	requestedSteer := strings.EqualFold(strings.TrimSpace(row.RequestedMode), string(runtime.ModeSteer))
 	applied, lastErr := a.sendWithRetryInterrupt(ctx, row.AgentID, text, row.ID, row.Seq, interrupt, requestedSteer)
 	if lastErr != nil {

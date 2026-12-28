@@ -136,15 +136,15 @@ func (a *App) sayBlockingDetails(ctx context.Context, agent shared.Agent, msgs [
 	out := sayBlockingDetails{Messages: make([]sayBlockingMessageDetail, 0, len(msgs))}
 	projection := a.viewerProjection(audienceForAgent(agent), nil)
 	for _, m := range msgs {
-		name, role := projection.AuthorIdentity(ctx, m)
+		author := projection.AuthorIdentity(ctx, m)
 		detail := sayBlockingMessageDetail{
 			ID:           m.ID,
 			Seq:          m.Seq,
 			RoomID:       m.RoomID,
 			ThreadRootID: m.ThreadRootID,
-			AuthorID:     m.AuthorID,
-			AuthorName:   name,
-			AuthorRole:   role,
+			AuthorID:     author.ID,
+			AuthorName:   author.Name,
+			AuthorRole:   author.Role,
 			CreatedAt:    m.CreatedAt,
 			Text:         m.Content.PlainText(),
 		}

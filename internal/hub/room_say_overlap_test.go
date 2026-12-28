@@ -56,7 +56,7 @@ func TestT4MCPRoomSayOverlapErrorIncludesDetails(t *testing.T) {
 	}
 	want := map[string]any{
 		"id": msg.ID, "seq": float64(1), "roomId": roomID, "threadRootId": "",
-		"authorId": shared.BossMemberID, "authorName": "Boss", "authorRole": shared.RoleBoss,
+		"authorId": shared.RoleCoS, "authorName": "CoS", "authorRole": shared.RoleCoS,
 		"createdAt": createdAt, "text": "new sentence",
 	}
 	if len(got) != len(want) {

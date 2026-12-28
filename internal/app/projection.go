@@ -115,10 +115,21 @@ func coSDecisionActor(ctx context.Context, q ports.Queries) shared.RequestActor 
 	return shared.RequestActor{ID: shared.RoleCoS, Name: "CoS", Role: shared.RoleCoS}
 }
 
+// ProjectedAuthor is the audience-projected author identity carried by
+// message metadata outlets (room summaries, hub_search hits, room_say gate
+// details). Team viewers never receive Boss id/name/role/kind.
+type ProjectedAuthor struct {
+	ID   string `json:"authorId"`
+	Name string `json:"authorName"`
+	Role string `json:"authorRole"`
+	Kind string `json:"authorKind"`
+}
+
 // ProjectMessage applies the audience projection to one decorated message:
 //   - Boss: unchanged (Boss page context and marker retained);
 //   - CoS: strips viewId/viewUrl, keeps BossAuthored and Boss decidedBy;
-//   - Team: strips viewId/viewUrl, clears BossAuthored, and rewrites Boss
+//   - Team: strips viewId/viewUrl, clears BossAuthored, rewrites a legacy
+//     raw-Boss author to the CoS identity (id/kind), and rewrites Boss
 //     request/decision decidedBy actors to the CoS identity.
 //
 // Request/decision slices are copied before rewriting so the caller's stored
@@ -135,6 +146,11 @@ func (p ViewerProjection) ProjectMessage(ctx context.Context, m shared.Message) 
 	m.ViewID = ""
 	m.ViewURL = ""
 	m.BossAuthored = false
+	if isLegacyBossAuthor(m) {
+		author := p.AuthorIdentity(ctx, m)
+		m.AuthorID = author.ID
+		m.AuthorKind = author.Kind
+	}
 	if len(m.Requests) > 0 {
 		requests := append([]shared.MessageRequestState(nil), m.Requests...)
 		for i := range requests {
@@ -163,25 +179,42 @@ func (p ViewerProjection) ProjectRequestActor(ctx context.Context, actor *shared
 	return &masked
 }
 
-// AuthorIdentity resolves the author display name and role carried by message
-// metadata projections (room summaries, hub_search, room_say gate). The legacy
-// raw-Boss author keeps the Boss label for every audience (existing gate
-// contract); BossAuthored messages are CoS-authored so Team viewers already
-// see the CoS identity.
-func (p ViewerProjection) AuthorIdentity(ctx context.Context, msg shared.Message) (string, string) {
-	authorName := msg.AuthorID
-	authorRole := msg.AuthorKind
-	switch {
-	case isLegacyBossAuthor(msg):
-		return "Boss", shared.RoleBoss
-	case msg.AuthorKind == shared.AuthorSystem || msg.AuthorID == shared.AuthorSystem:
-		return "System", shared.AuthorSystem
-	default:
-		if ag, ok := p.lookup(ctx, msg.AuthorID); ok {
-			authorName, authorRole = ag.Name, ag.Role
+// AuthorIdentity resolves the audience-projected author identity carried by
+// message metadata projections (room summaries, hub_search, room_say gate).
+// Boss and CoS viewers keep the legacy raw-Boss label; Team viewers see a
+// legacy raw-Boss author as the CoS identity (real CoS agent when created,
+// generic CoS fallback otherwise) so no Boss id/name/role/kind leaks.
+// BossAuthored messages are stored CoS-authored so their author stays CoS.
+func (p ViewerProjection) AuthorIdentity(ctx context.Context, msg shared.Message) ProjectedAuthor {
+	if isLegacyBossAuthor(msg) {
+		if p.audience == AudienceTeam {
+			return p.coSAuthor(ctx)
 		}
+		kind := msg.AuthorKind
+		if kind == "" {
+			kind = shared.AuthorBoss
+		}
+		return ProjectedAuthor{ID: msg.AuthorID, Name: "Boss", Role: shared.RoleBoss, Kind: kind}
 	}
-	return authorName, authorRole
+	author := ProjectedAuthor{ID: msg.AuthorID, Name: msg.AuthorID, Role: msg.AuthorKind, Kind: msg.AuthorKind}
+	if msg.AuthorKind == shared.AuthorSystem || msg.AuthorID == shared.AuthorSystem {
+		author.Name = "System"
+		author.Role = shared.AuthorSystem
+		return author
+	}
+	if ag, ok := p.lookup(ctx, msg.AuthorID); ok {
+		author.Name = ag.Name
+		author.Role = ag.Role
+	}
+	return author
+}
+
+// coSAuthor is the Team-side identity for any Boss author: the real CoS agent
+// when created, otherwise the generic CoS fallback (same source as
+// coSDecisionActor).
+func (p ViewerProjection) coSAuthor(ctx context.Context) ProjectedAuthor {
+	cos := p.cosActor(ctx)
+	return ProjectedAuthor{ID: cos.ID, Name: cos.Name, Role: cos.Role, Kind: shared.AuthorCoS}
 }
 
 // baseNoticeAuthor resolves the audience-neutral notice author label: legacy
@@ -213,7 +246,7 @@ func (p ViewerProjection) ProjectNoticeAuthor(ctx context.Context, m shared.Mess
 		return name
 	case AudienceTeam:
 		if isBossMessage(m) {
-			return p.cosActor(ctx).Name
+			return p.coSAuthor(ctx).Name
 		}
 		return name
 	default:
