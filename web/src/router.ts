@@ -79,6 +79,7 @@ export function createScrollBehavior(options: ScrollBehaviorOptions = {}): Route
       if (found) return false
     }
     if (samePage) return false
+    if (typeof document === 'undefined') return false
     scrollMainToTop()
     return { top: 0 }
   }
