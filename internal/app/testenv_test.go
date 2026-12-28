@@ -52,6 +52,8 @@ type fakeRuntime struct {
 	spawnHook      func(spec runtime.AgentSpec) error
 	sendErr        error
 	cancelErr      error
+	stopErr        error
+	stopHook       func(agentID string) error
 	sendHook       func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error, bool)
 	sendResultHook func(agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error, bool)
 	cancelHook     func(agentID string) error
@@ -82,6 +84,21 @@ func (f *fakeRuntime) setSendErr(err error) {
 func (f *fakeRuntime) setCancelErr(err error) {
 	f.mu.Lock()
 	f.cancelErr = err
+	f.mu.Unlock()
+}
+
+// setStopErr makes Stop return err (nil clears it) so tests can exercise
+// stop-failure semantics.
+func (f *fakeRuntime) setStopErr(err error) {
+	f.mu.Lock()
+	f.stopErr = err
+	f.mu.Unlock()
+}
+
+// setStopHook installs an optional hook invoked by Stop outside the fake lock.
+func (f *fakeRuntime) setStopHook(hook func(agentID string) error) {
+	f.mu.Lock()
+	f.stopHook = hook
 	f.mu.Unlock()
 }
 
@@ -336,8 +353,13 @@ func (f *fakeRuntime) Cancel(_ context.Context, agentID string) error {
 func (f *fakeRuntime) Stop(_ context.Context, agentID string) error {
 	f.mu.Lock()
 	f.stops = append(f.stops, agentID)
+	hook := f.stopHook
+	err := f.stopErr
 	f.mu.Unlock()
-	return nil
+	if hook != nil {
+		return hook(agentID)
+	}
+	return err
 }
 
 func (f *fakeRuntime) Events() <-chan runtime.Event { return f.events }

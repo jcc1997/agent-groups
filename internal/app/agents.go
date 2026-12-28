@@ -12,6 +12,7 @@ import (
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/names"
 	"agent-groups/internal/platform/token"
+	"agent-groups/internal/runtime"
 )
 
 // CreateLeader creates a leader agent, its per-agent MCP token, its agent config,
@@ -290,6 +291,43 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 	if agent.Status == shared.AgentIdle || agent.Status == shared.AgentRunning {
 		return agent, nil
 	}
+	// A stalled agent whose node process is already active (for example an
+	// implicit delivery/reconciler auto-wake just completed) must not be
+	// spawned a second time: converge it to idle like an idempotent start.
+	if agent.Status == shared.AgentStalled && a.nodeExecution && a.broker != nil && a.broker.agentProcessActive(agentID) {
+		now := nowString()
+		moved, uerr := a.store.UpdateAgentStatusFrom(ctx, agentID, shared.AgentIdle, "", now, []string{shared.AgentStalled})
+		if uerr != nil {
+			return shared.Agent{}, internal(uerr)
+		}
+		if moved {
+			a.updateLastErrorForStatus(ctx, agentID, shared.AgentIdle,
+				runtime.Event{Type: runtime.EventStatus, AgentID: agentID, Status: shared.AgentIdle}, "")
+			if recoveryAction != "" {
+				a.recordRecoveryAttempt(ctx, agentID, recoveryAction, recoveryResultOK, true)
+			}
+			a.publishAgentStatus(ctx, agentID, "started")
+			a.scheduleNoticeCheck(ctx, agentID)
+			agent.Status = shared.AgentIdle
+			agent.UpdatedAt = now
+			return agent, nil
+		}
+		current, found, gerr := a.store.GetAgent(ctx, agentID)
+		if gerr != nil {
+			return shared.Agent{}, internal(gerr)
+		}
+		if !found {
+			return shared.Agent{}, mapNotFound("agent not found")
+		}
+		if current.Status == shared.AgentArchived {
+			return shared.Agent{}, shared.Conflict("agent is archived").
+				WithHint("archived agents cannot be started; create a new agent instead")
+		}
+		if current.Status == shared.AgentIdle || current.Status == shared.AgentRunning {
+			return current, nil
+		}
+		agent = current
+	}
 	hasOpenEpisode := a.hasUnresolvedErrorEpisode(ctx, agentID)
 	recovering := agent.Status == shared.AgentError || attemptFromStopped || hasOpenEpisode
 	failPreStart := func(err error) (shared.Agent, error) {
@@ -506,10 +544,12 @@ func (a *App) stopAgentLocked(ctx context.Context, agentID string) (shared.Agent
 		return shared.Agent{}, shared.Conflict("agent is archived").
 			WithHint("archived agents cannot be stopped; create a new agent instead")
 	}
-	if err := a.runtime.Stop(ctx, agentID); err != nil {
-		if _, ok := shared.AsError(err); !ok {
-			a.log.Warn("runtime stop failed", "agentId", agentID, "error", err)
+	if err := a.runtime.Stop(ctx, agentID); err != nil && !isStopIdempotentError(err) {
+		a.log.Warn("runtime stop failed", "agentId", agentID, "error", err)
+		if se, ok := shared.AsError(err); ok {
+			return shared.Agent{}, se
 		}
+		return shared.Agent{}, shared.NewError(shared.CodeRuntimeUnavailable, "stop runtime: "+err.Error())
 	}
 	now := nowString()
 	moved, uerr := a.store.UpdateAgentStatusFrom(ctx, agentID, shared.AgentStopped, "", now, agents.AllowedFrom(shared.AgentStopped))
@@ -534,6 +574,27 @@ func (a *App) stopAgentLocked(ctx context.Context, agentID string) (shared.Agent
 	agent.UpdatedAt = now
 	a.publishAgentStatus(ctx, agentID, "stopped")
 	return agent, nil
+}
+
+// stopRuntimeCodeStopped mirrors the runtime/node "STOPPED" error code.
+const stopRuntimeCodeStopped = "STOPPED"
+
+// isStopIdempotentError reports runtime/node stop failures that mean the agent
+// is already not running. Those satisfy the desired stopped state; any other
+// error (offline node, ack timeout, process still alive) is a failed stop.
+func isStopIdempotentError(err error) bool {
+	if err == nil {
+		return false
+	}
+	se, ok := shared.AsError(err)
+	if !ok {
+		return false
+	}
+	switch se.Code {
+	case shared.CodeAgentNotRunning, stopRuntimeCodeStopped:
+		return true
+	}
+	return false
 }
 
 // effectiveRuntimeModelForConfig resolves the runtime/model a config would

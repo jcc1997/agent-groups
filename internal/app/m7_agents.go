@@ -2,11 +2,16 @@ package app
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 )
+
+// errAgentArchiveRaced marks the atomic archive transition finding the row
+// already archived (or gone) inside the delete transaction.
+var errAgentArchiveRaced = errors.New("agent archive raced")
 
 // loadAgentForAdmin loads an agent for an administrative lifecycle action and
 // maps a missing row to NOT_FOUND.
@@ -261,8 +266,18 @@ func (a *App) DeleteAgent(ctx context.Context, actorID, agentID string) (shared.
 		if err := q.RevokeAgentTokens(ctx, agentID, now); err != nil {
 			return err
 		}
-		if err := q.UpdateAgentStatus(ctx, agentID, shared.AgentArchived, "", now); err != nil {
-			return err
+		// Conditional archive: archived is terminal, so only a non-archived
+		// row may transition. Every other status is allowed (delete archives a
+		// running/idle/error/created agent directly).
+		moved, uerr := q.UpdateAgentStatusFrom(ctx, agentID, shared.AgentArchived, "", now, []string{
+			shared.AgentCreated, shared.AgentStarting, shared.AgentIdle, shared.AgentRunning,
+			shared.AgentStalled, shared.AgentStopped, shared.AgentError,
+		})
+		if uerr != nil {
+			return uerr
+		}
+		if !moved {
+			return errAgentArchiveRaced
 		}
 		return a.auditWith(ctx, q, actorID, "agent.delete", agentID, "", "", map[string]any{
 			"role":           agent.Role,
@@ -272,6 +287,15 @@ func (a *App) DeleteAgent(ctx context.Context, actorID, agentID string) (shared.
 		})
 	})
 	if err != nil {
+		if errors.Is(err, errAgentArchiveRaced) {
+			current, found, gerr := a.store.GetAgent(ctx, agentID)
+			if gerr != nil {
+				return shared.Agent{}, internal(gerr)
+			}
+			if found && current.Status == shared.AgentArchived {
+				return current, nil
+			}
+		}
 		return shared.Agent{}, internal(err)
 	}
 	a.publishAgentStatus(ctx, agentID, "deleted")
