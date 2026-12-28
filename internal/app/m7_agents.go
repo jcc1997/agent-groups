@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"agent-groups/internal/domain/ports"
@@ -28,10 +29,19 @@ func (a *App) loadAgentForAdmin(ctx context.Context, agentID string) (shared.Age
 
 // RestartAgent implements POST /api/v1/agents/{id}/restart: stop → start
 // regardless of the previous lifecycle state. The actor is only used for audit
-// attribution (boss over HTTP, the cos via the agent_* MCP tools).
+// attribution (boss over HTTP, the cos via the agent_* MCP tools). An explicit
+// restart consumes (clears) any queued "restart when idle" intent.
 func (a *App) RestartAgent(ctx context.Context, actorID, agentID string) (shared.AgentDetail, error) {
 	unlock := a.lockAgentLifecycle(agentID)
 	defer unlock()
+	return a.restartAgentLocked(ctx, actorID, agentID, "")
+}
+
+// restartAgentLocked is the stop → start restart path under the caller-held
+// per-agent lifecycle lock. trigger is empty for explicit restarts and
+// "when_idle" for the automatic deferred-restart trigger; it is recorded in
+// the agent.restart audit detail.
+func (a *App) restartAgentLocked(ctx context.Context, actorID, agentID, trigger string) (shared.AgentDetail, error) {
 	agent, err := a.loadAgentForAdmin(ctx, agentID)
 	if err != nil {
 		return shared.AgentDetail{}, err
@@ -42,23 +52,80 @@ func (a *App) RestartAgent(ctx context.Context, actorID, agentID string) (shared
 	}
 	previousStatus := agent.Status
 	unresolved := a.hasUnresolvedErrorEpisode(ctx, agentID)
+	// Restart consumes any pending when-idle intent (the caller owns it now);
+	// stopAgentLocked also clears it defensively.
+	if _, cerr := a.store.ClearAgentRestartPending(ctx, agentID, nowString()); cerr != nil {
+		return shared.AgentDetail{}, internal(cerr)
+	}
+	auditDetail := func(result string) map[string]any {
+		detail := map[string]any{
+			"previousStatus": previousStatus,
+			"runtime":        agent.Runtime,
+			"result":         result,
+		}
+		if trigger != "" {
+			detail["trigger"] = trigger
+		}
+		return detail
+	}
 	if _, serr := a.stopAgentLocked(ctx, agentID); serr != nil {
+		a.audit(ctx, a.store, actorID, "agent.restart", agentID, auditDetail(recoveryResultFailed))
 		return shared.AgentDetail{}, serr
 	}
 	if _, serr := a.startAgent(ctx, agentID, recoveryActionRestart, previousStatus == shared.AgentError || unresolved); serr != nil {
-		a.audit(ctx, a.store, actorID, "agent.restart", agentID, map[string]any{
-			"previousStatus": previousStatus,
-			"runtime":        agent.Runtime,
-			"result":         recoveryResultFailed,
-		})
+		a.audit(ctx, a.store, actorID, "agent.restart", agentID, auditDetail(recoveryResultFailed))
 		return shared.AgentDetail{}, serr
 	}
-	a.audit(ctx, a.store, actorID, "agent.restart", agentID, map[string]any{
-		"previousStatus": previousStatus,
-		"runtime":        agent.Runtime,
-		"result":         recoveryResultOK,
-	})
+	a.audit(ctx, a.store, actorID, "agent.restart", agentID, auditDetail(recoveryResultOK))
 	return a.GetAgentDetail(ctx, agentID)
+}
+
+// RestartAgentWhenIdle implements the "restart when idle" choice (PRD 6.2):
+// while the agent has an active turn/start (starting/running/stalled) the
+// intent is persisted on the agent row (idempotent) and the turn is not
+// interrupted; the restart runs automatically once the agent becomes idle.
+// When nothing is in flight (idle/stopped/error/created) "when idle" is now,
+// so it restarts immediately with the existing stop → start semantics. Archived
+// agents are refused with CONFLICT. The returned detail carries
+// agent.restartPending=true when the restart was queued.
+func (a *App) RestartAgentWhenIdle(ctx context.Context, actorID, agentID string) (shared.AgentDetail, error) {
+	actorID = firstNonEmpty(strings.TrimSpace(actorID), shared.BossMemberID)
+	agent, err := a.loadAgentForAdmin(ctx, agentID)
+	if err != nil {
+		return shared.AgentDetail{}, err
+	}
+	if agent.Status == shared.AgentArchived {
+		return shared.AgentDetail{}, shared.Conflict("agent is archived").
+			WithHint("archived agents cannot be restarted; create a new agent instead")
+	}
+	// Fast path: queue while active without waiting on the lifecycle lock
+	// (a slow Spawn may hold it). The conditional UPDATE is atomic with the
+	// status, so a racing idle transition falls through to the locked path.
+	if agentRestartActive(agent.Status) {
+		if detail, queued, qerr := a.queueAgentRestart(ctx, actorID, agentID, agent.Status, agent.RestartPending); qerr != nil {
+			return shared.AgentDetail{}, qerr
+		} else if queued {
+			return detail, nil
+		}
+	}
+	unlock := a.lockAgentLifecycle(agentID)
+	defer unlock()
+	fresh, err := a.loadAgentForAdmin(ctx, agentID)
+	if err != nil {
+		return shared.AgentDetail{}, err
+	}
+	if fresh.Status == shared.AgentArchived {
+		return shared.AgentDetail{}, shared.Conflict("agent is archived").
+			WithHint("archived agents cannot be restarted; create a new agent instead")
+	}
+	if agentRestartActive(fresh.Status) {
+		if detail, queued, qerr := a.queueAgentRestart(ctx, actorID, agentID, fresh.Status, fresh.RestartPending); qerr != nil {
+			return shared.AgentDetail{}, qerr
+		} else if queued {
+			return detail, nil
+		}
+	}
+	return a.restartAgentLocked(ctx, actorID, agentID, "when_idle")
 }
 
 // ResetAgentSession implements POST /api/v1/agents/{id}/reset-session:
@@ -77,6 +144,11 @@ func (a *App) ResetAgentSession(ctx context.Context, actorID, agentID string) (s
 	if agent.Status == shared.AgentArchived {
 		return shared.AgentDetail{}, shared.Conflict("agent is archived").
 			WithHint("archived agents cannot be reset; create a new agent instead")
+	}
+	// Explicit session reset consumes a queued "restart when idle" intent: a
+	// running agent is restarted right here and a non-running one stays put.
+	if _, cerr := a.store.ClearAgentRestartPending(ctx, agentID, nowString()); cerr != nil {
+		return shared.AgentDetail{}, internal(cerr)
 	}
 	wasRunning := false
 	switch agent.Status {
@@ -265,6 +337,10 @@ func (a *App) DeleteAgent(ctx context.Context, actorID, agentID string) (shared.
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if err := q.RevokeAgentTokens(ctx, agentID, now); err != nil {
 			return err
+		}
+		// Archiving cancels any queued "restart when idle" intent.
+		if _, cerr := q.ClearAgentRestartPending(ctx, agentID, now); cerr != nil {
+			return cerr
 		}
 		// Conditional archive: archived is terminal, so only a non-archived
 		// row may transition. Every other status is allowed (delete archives a

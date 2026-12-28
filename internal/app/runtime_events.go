@@ -129,6 +129,10 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": string(ev.Type)})
 	if status == shared.AgentIdle {
 		a.scheduleNoticeCheck(ctx, ev.AgentID)
+		// A queued "restart when idle" intent runs now that no turn is active
+		// (turn.finished/ready/status=idle all converge here). Async, so the
+		// runtime event loop never blocks on the restart's stop -> start.
+		a.triggerPendingRestart(ctx, ev.AgentID)
 	}
 }
 

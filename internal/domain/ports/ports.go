@@ -23,6 +23,13 @@ type Queries interface {
 	UpdateAgentStatus(ctx context.Context, id, status, sessionID, updatedAt string) error
 	UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID, updatedAt string, from []string) (bool, error)
 	SetAgentSession(ctx context.Context, id, sessionID, updatedAt string) error
+	// SetAgentRestartPendingIfActive atomically marks a deferred "restart when
+	// idle" intent only while the agent is active (starting/running/stalled)
+	// and not already pending; returns whether this call set it (idempotent).
+	SetAgentRestartPendingIfActive(ctx context.Context, id, updatedAt string) (bool, error)
+	// ClearAgentRestartPending atomically clears a pending restart intent;
+	// returns whether it had been set (the single consumer of an intent).
+	ClearAgentRestartPending(ctx context.Context, id, updatedAt string) (bool, error)
 	UpdateAgentRuntimeModel(ctx context.Context, id, runtime, model, updatedAt string) error
 	UpdateAgentNode(ctx context.Context, id, nodeID, updatedAt string) error
 	SetAgentLastError(ctx context.Context, id, message, kind, code, at string) error

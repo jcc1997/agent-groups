@@ -311,6 +311,10 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 			}
 			a.publishAgentStatus(ctx, agentID, "started")
 			a.scheduleNoticeCheck(ctx, agentID)
+			// A queued when-idle restart still applies to the converged process
+			// (its active process may predate a config change); run it async
+			// after this call releases the lifecycle lock.
+			a.triggerPendingRestart(ctx, agentID)
 			agent.Status = shared.AgentIdle
 			agent.UpdatedAt = now
 			return agent, nil
@@ -427,6 +431,10 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 		}
 		a.publishAgentStatus(ctx, agentID, "started")
 		a.scheduleNoticeCheck(ctx, agentID)
+		// A "restart when idle" request that arrived while this start was in
+		// flight is a real queued intent: apply it now that the agent is idle
+		// (async; the lifecycle lock is still held here for a moment).
+		a.triggerPendingRestart(ctx, agentID)
 		return started, nil
 	}
 	now := nowString()
@@ -457,6 +465,11 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 		}
 		return failPreStart(shared.Conflict("agent is " + current.Status + "; start did not apply"))
 	}
+	// This start applies the latest config itself, so it consumes a pending
+	// when-idle intent queued before the Spawn. A request arriving during the
+	// Spawn is recorded after this clear and is triggered by finishStarted once
+	// the agent is idle.
+	a.clearPendingRestart(ctx, agentID)
 	if err := a.runtime.Spawn(ctx, spec); err != nil {
 		code := errorCodeOf(err)
 		msg := strings.TrimSpace(err.Error())
@@ -547,6 +560,11 @@ func (a *App) stopAgentLocked(ctx context.Context, agentID string) (shared.Agent
 		return shared.Agent{}, shared.Conflict("agent is archived").
 			WithHint("archived agents cannot be stopped; create a new agent instead")
 	}
+	// An explicit stop (direct or inside restart/reset/retry) consumes any
+	// queued "restart when idle" intent; clear on every exit so a queue set
+	// while the runtime stop was in flight cannot revive a stopped agent. The
+	// deferred clear runs under the lifecycle lock.
+	defer a.clearPendingRestart(ctx, agentID)
 	if err := a.runtime.Stop(ctx, agentID); err != nil && !isStopIdempotentError(err) {
 		a.log.Warn("runtime stop failed", "agentId", agentID, "error", err)
 		if se, ok := shared.AsError(err); ok {

@@ -600,6 +600,9 @@ func compactAgent(agent shared.Agent) map[string]any {
 	if agent.LastErrorAt != "" {
 		out["lastErrorAt"] = agent.LastErrorAt
 	}
+	if agent.RestartPending {
+		out["restartPending"] = true
+	}
 	return out
 }
 
