@@ -382,7 +382,7 @@ flowchart TB
 
 | 模块 | 职责 | 主要数据 | 现状和改法 |
 |---|---|---|---|
-| **文档、知识和白板** | 项目文档、每个 Agent 自己的空间、白板、搜索 | 文件，改动自动留版本 | 〔沿用〕每个 Agent 已经有自己的空间，CoS 直接用；**白板是项目文档里的一种文件**，`.board.jsonl`，每行一个节点；网页能打开和编辑，Agent 用 `board_read`、`board_edit` 读和改。原来挂在需求下的白板和 `block_*`、`page_*` 工具〔删除〕 |
+| **文档、知识和白板** | 项目文档、每个 Agent 自己的空间、白板、Agent 搜索（`hub_search` 等） | 文件，改动自动留版本 | 〔沿用〕每个 Agent 已经有自己的空间，CoS 直接用；**白板是项目文档里的一种文件**，`.board.jsonl`，每行一个节点；网页能打开和编辑，Agent 用 `board_read`、`board_edit` 读和改。原来挂在需求下的白板和 `block_*`、`page_*` 工具〔删除〕 |
 
 ### Runtime Track
 
@@ -459,7 +459,7 @@ flowchart TB
 
 ### 大家都有的
 
-读项目、issue、task、Playbook、文档，搜索，写自己的空间。需要新增 `playbook_read`，`notice_list` 要改，其余现在就有。
+读项目、issue、task、Playbook、文档，搜索（`hub_search`、`kb_search`、`knowledge_search`），写自己的空间。需要新增 `playbook_read`，`notice_list` 要改，其余现在就有。
 
 ### Boss 在页面上
 
@@ -1593,7 +1593,7 @@ sequenceDiagram
 - Frame、Handback、Playbook 的版本对比
 - 两个人同时改一处时的冲突处理，先以后保存的为准
 - 已读回执、等了多久这类统计
-- 撤回、修改、搜索消息
+- 撤回、修改消息
 - 在 issue 页列出提到它的消息，或者直接在 issue 页对话和批准
 - Hub 检查证据能不能打开
 
@@ -1742,7 +1742,7 @@ flowchart TB
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
-│ [··] Agent Groups                    ● 已连接   [ CoS · 在工作 ]  🔍 ☀ │ 56
+│ [··] Agent Groups                    ● 已连接   [ CoS · 在工作 ]     ☀ │ 56
 ├──────────┬───────────────────────────────────────────────────────────┤
 │ 项目      │                                       ┌─ CoS ────── ─ ┐  │
 │ 房间      │  当前页面                              │ 正在看 #11      │  │
@@ -1755,7 +1755,7 @@ flowchart TB
    208
 ```
 
-- **顶栏**：顶部居中显示一个统一 pill 的 CoS 状态开关（无头像，32px 高、细边圆角、hover 显底色；字号 13px 可读）：键帽样式快捷键（Mac `⌘ + K`，其它 `Ctrl + K`）、`CoS` 名称、圆角 site chip（`site: 当前页面`）、`·` 分隔、状态圆点 + 文本（`Thinking ...` / `Working` / `Idle`，错误离线红点红字）；不再写尖括号 `<site: …>`，未读条数内联显示，点击展开/收起 CoS Chat。品牌在左，连接状态、深浅色在右；去掉右上角的设置图标和搜索入口，它和导航/`⌘K` 重复。
+- **顶栏**：顶部居中显示一个统一 pill 的 CoS 状态开关（无头像，32px 高、细边圆角、hover 显底色；字号 13px 可读）：键帽样式快捷键（Mac `⌘ + K`，其它 `Ctrl + K`，按下打开并聚焦 CoS Chat）、`CoS` 名称、圆角 site chip（`site: 当前页面`）、`·` 分隔、状态圆点 + 文本（`Thinking ...` / `Working` / `Idle`，错误离线红点红字）；不再写尖括号 `<site: …>`，未读条数内联显示，点击展开/收起 CoS Chat。品牌在左，连接状态、深浅色在右；去掉右上角的设置图标和搜索入口（不做面向 Boss 的全局搜索，见 6.2「搜索」）。
 - **导航**：宽度可拖；放不下文字时自动切成只显示图标的紧凑样式（不截断文字）。去掉 Leader 和待验收的红点，只有 CoS Chat 的开关会亮。
 - **左下角**显示 hub 版本号，加上每个节点的名称与在线状态（在线 / 失联 / 离线）；节点较多时折叠为「+N 台机器」。有离线节点时可点跳到节点设置。
 - **页面切换**时，只换中间这一块，CoS Chat 不重新加载。
@@ -1788,12 +1788,12 @@ flowchart TB
 | 情况 | 怎么表现 |
 |---|---|
 | **位置和大小** | 浮动窗口宽 600（视口更窄时自动收在屏幕内），所有页面统一居中，不再为文档页单独靠右停靠或挤压正文。进入页面默认不展开（先准备好消息/草稿数据，用户手动展开时首帧直接显示），刷新和重新打开保持收起 |
-| **收起** | 点击窗口外面：输入框没有内容（无文字/附件/引用）时直接隐藏整个窗口；有草稿时收成底部紧凑输入条——聊天流直接隐藏（不做折叠动画），只播放输入条缩短 + 下降到视口底部的动画，与底部留出间距，不再有单独的关闭按钮。点输入条、聚焦输入框或 `⌘K` 重新展开（输入框/thread 回复框聚焦时 `⌘K` 照样唤起）。顶栏的 CoS 状态开关仍在（有新回复时亮红点并显示条数，`⌘J` 开关）。输入框不展示「正在看」site 文案（页面上下文仍随消息发送给 CoS）。单行输入框的按钮、文字、发送按钮垂直居中对齐 |
+| **收起** | 点击窗口外面：输入框没有内容（无文字/附件/引用）时直接隐藏整个窗口；有草稿时收成底部紧凑输入条——聊天流直接隐藏（不做折叠动画），只播放输入条缩短 + 下降到视口底部的动画，与底部留出间距，不再有单独的关闭按钮。点输入条、聚焦输入框或 `⌘K`/`Ctrl+K` 重新展开（输入框/thread 回复框聚焦时 `⌘K` 照样唤起）。顶栏的 CoS 状态开关仍在（有新回复时亮红点并显示条数；`⌘J`/`Ctrl+J` 展开/收起，输入框聚焦时不抢占按键）。输入框不展示「正在看」site 文案（页面上下文仍随消息发送给 CoS）。单行输入框的按钮、文字、发送按钮垂直居中对齐 |
 | **CoS 在忙时 Boss 说话** | 照常发送，马上打断它。没有「排队中」 |
 | **CoS 翻了页** | 聊天里出现一行小字「打开了 小周 · 模型」，点一下回到翻页前的位置 |
 | **CoS 出错或离线** | 顶栏开关变红，聊天窗顶部写原因，给「重启」和「换模型」 |
 
-没有成员列表；关闭后可从顶栏开关或 `⌘K` 再打开。消息本身的样子见「消息流」。
+没有成员列表；关闭后可从顶栏开关或 `⌘K` 再打开。快捷键：`⌘K`/`Ctrl+K`（Mac/其它）打开并聚焦 CoS Chat，不关闭；`⌘J`/`Ctrl+J` 展开/收起，输入框聚焦时不生效。消息本身的样子见「消息流」。
 
 ### 文档：打开和编辑白板
 
@@ -2231,7 +2231,11 @@ Leader 配置的 Skills 选择器为左右两列：左侧「未启用」、右�
 
 ### 搜索
 
-`⌘K` 沿用。能搜项目、issue、task、房间、Agent、文档，去掉会议。选中就打开对应的 URL。
+**不做面向 Boss 的全局搜索**：没有搜索面板、搜索入口、Boss 搜索 API，也没有对应快捷键（`⌘K` 属于 CoS Chat）。搜索只面向 Agent，用工具：
+
+- `hub_search`（只读，所有角色可调）：搜索有权查看的聊天记录（可按 `roomId` 限定一个房间）和知识文档（各项目知识库、可读的 boss 根、自己的 agent 根，可按 `projectId` 限定项目）；不改已读游标、notice、索引或审计。
+- 项目知识库和自由文档另有 `kb_search`、`knowledge_search`。
+- issue 和 task 没有关键词搜索，用 `issue_list`（可按项目、状态、优先级、Track、负责人筛选）和 `task_list`（按 issue 列出）；房间、Agent 用列表/成员工具查看。
 
 ### 现在不完善、这次一起处理的
 
@@ -2260,7 +2264,7 @@ Leader 配置的 Skills 选择器为左右两列：左侧「未启用」、右�
 
 | 处理 | 组件 |
 |---|---|
-| **直接用** | `Avatar`、`Tabs`、`SplitLayout`、`KnowledgeTree`、`KnowledgeFileView`、`SkillEditorDialog`、`SearchOverlay`、颜色和间距 |
+| **直接用** | `Avatar`、`Tabs`、`SplitLayout`、`KnowledgeTree`、`KnowledgeFileView`、`SkillEditorDialog`、颜色和间距 |
 | **改** | `MessageBubble`、`MessageThread`、`Composer`、`WorkingIndicator`、`useChatScroll`、`DesktopShell`、`GlobalNav`、`ReferenceCard`（链接卡片）、`MessageCard`（里面的审批卡片改成请求卡片，其余删掉）、`LeaderConfig`（Agent 页）、`DesktopLeaderPage`（房间页）、`DesktopProjectPage`（拆成项目框架、issue 列表、Playbook、文档四个）、`RequirementDetail`（issue 页）、`SettingsPage` |
 | **新做** | CoS Chat 窗口、白板的显示和编辑、文档目录、thread 右侧面板、Markdown 显示（换库）、issue 列表和筛选、Playbook 页、原地编辑 Markdown 的框、首次设置的两步 |
 | **删掉** | `AcceptancesPage`、`MeetingsPage`、`MeetingRoomPage` 和其他会议组件、`DesktopSecretaryPage`、`SecretaryRow`、`SitePanel`、`AcceptanceCard`、`BoardContent`、`BoardWorkspace`、`Onboarding`，以及所有手机组件（`MobileShell`、`MobileLeaderPage`、`MobileProjectPage` 等）和 `mobile.css` |
@@ -2880,7 +2884,7 @@ flowchart LR
 | # | Track | 模块 | 做到什么 | 要等谁 |
 |---|---|---|---|---|
 | 1 | Infra | 地基 ✅ 已完成 | 新 schema 和旧数据拒绝、改名（issue / CoS）、照剧本演的 fake runtime、E2E 修好并分片、验收环境、文档、流程规矩 | — |
-| 2 | Infra | 页面框架 | 新的导航、URL、⌘K、断线提示、404、未保存拦截；删手机版 | 1 |
+| 2 | Infra | 页面框架 | 新的导航、URL、CoS Chat 快捷键、断线提示、404、未保存拦截；删手机版 | 1 |
 | 3 | 沟通 | 消息、房间、投递 | 消息内容数组、thread、site/未读/notice、投递与插话、请求和批准、消息流界面、Boss 插手 | 1 |
 | 4 | Runtime | 机器、模型、Agent | 机器和模型能选、能力上报、插话中断、Agent 页和设置、断线恢复 | 1 |
 | 5 | 项目管理 | 项目、issue、task、Playbook | 项目/issue 页、Playbook、Frame/Brief、走完一个 issue、退回/Proposal/权限 | 2、3 |
@@ -2901,7 +2905,7 @@ flowchart LR
 
 ### 2. 页面框架
 
-- **做完能看到**：新的导航（项目、房间、设置）、每一页有自己的 URL、⌘K 搜索、断线提示。打不开的地址说明「没有这一页」；没保存就离开会拦。手机组件和 `mobile.css` 直接删掉。
+- **做完能看到**：新的导航（项目、房间、设置）、每一页有自己的 URL、CoS Chat 快捷键（`⌘K` 打开/聚焦、`⌘J` 展开/收起）、断线提示。打不开的地址说明「没有这一页」；没保存就离开会拦。手机组件和 `mobile.css` 直接删掉。
 - **动哪里**：`web/src` 的路由、外壳和共用组件。页面里的内容由各自的模块换，没换之前先显示旧的。
 
 ### 3. 沟通
