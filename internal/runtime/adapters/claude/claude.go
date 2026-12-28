@@ -108,25 +108,6 @@ type claudeLine struct {
 	data []byte
 }
 
-type turnState struct {
-	requestID     string
-	startedAt     time.Time
-	timer         *time.Timer
-	textSeen      bool
-	steerCount    int
-	pendingSteers []string
-	implicit      bool
-	// usage is this turn's token usage mapped from the terminal result event
-	// (nil when the result carried none). It is assigned, never accumulated,
-	// so duplicate result lines cannot double count.
-	usage map[string]any
-}
-
-type queuedSend struct {
-	cmd       adapterproto.Inbound
-	appliedAs string
-}
-
 type tailBuffer struct {
 	mu  sync.Mutex
 	max int
@@ -221,15 +202,13 @@ type Adapter struct {
 	hubEOF      chan struct{}
 	closed      chan struct{}
 
-	proc         *procHandle
-	gen          int
-	turn         *turnState
-	queue        []queuedSend
-	orphanSteers []string
-	stopping     bool
-	finished     bool
-	exitCode     int
-	fatalMsg     string
+	proc     *procHandle
+	gen      int
+	turns    *adapterutil.TurnEngine
+	stopping bool
+	finished bool
+	exitCode int
+	fatalMsg string
 	// resumeFallbackTried bounds the startup RESUME_FAILED → fresh-session
 	// retry to one attempt per adapter process.
 	resumeFallbackTried bool
@@ -262,7 +241,7 @@ func New(cfg Config) (*Adapter, error) {
 	if turnTimeout <= 0 || turnTimeout > maxTurnTimeout {
 		turnTimeout = defaultTurnTimeout
 	}
-	return &Adapter{
+	a := &Adapter{
 		cfg:         cfg,
 		cwd:         cwd,
 		sessionID:   sessionID,
@@ -275,7 +254,58 @@ func New(cfg Config) (*Adapter, error) {
 		hubReadErrs: make(chan error, 1),
 		hubEOF:      make(chan struct{}),
 		closed:      make(chan struct{}),
-	}, nil
+	}
+	a.turns = newTurnEngine(a)
+	return a, nil
+}
+
+// newTurnEngine builds the shared delivery/turn engine for a. The adapter
+// owns only vendor I/O and Claude-specific bookkeeping; the engine owns the
+// queue, active turn, steer/cancel decisions, timer and standard frames.
+func newTurnEngine(a *Adapter) *adapterutil.TurnEngine {
+	limit := maxQueuedSends
+	if a.cfg.Limits.FollowupQueueMax > 0 {
+		limit = a.cfg.Limits.FollowupQueueMax
+	}
+	timeout := a.turnTimeout
+	if timeout <= 0 {
+		timeout = defaultTurnTimeout
+	}
+	engine := adapterutil.NewTurnEngine(adapterutil.TurnEngineConfig{
+		QueueLimit:      limit,
+		TurnTimeout:     timeout,
+		MaxOrphanSteers: maxQueuedSends,
+	})
+	engine.SetHost(turnHost{a: a})
+	if a.emit != nil {
+		engine.SetEmitter(a.emit)
+	}
+	return engine
+}
+
+// turnHost is the Claude-specific surface of adapterutil.TurnEngine.
+type turnHost struct{ a *Adapter }
+
+func (h turnHost) BeginTurn(cmd adapterproto.Inbound) bool {
+	return h.a.beginTurn(cmd)
+}
+
+func (h turnHost) InjectSteer(turn *adapterutil.Turn, cmd adapterproto.Inbound) adapterutil.SteerResult {
+	return h.a.injectSteer(cmd)
+}
+
+func (h turnHost) AbandonActiveTurn(turn *adapterutil.Turn) {
+	h.a.dropCurrentProc()
+}
+
+func (h turnHost) TurnFinished(turn *adapterutil.Turn) {
+	if h.a.sawRuntime {
+		h.a.persisted = true
+	}
+}
+
+func (h turnHost) Logf(format string, args ...any) {
+	h.a.logf(format, args...)
 }
 
 // Run executes the adapter until the runtime stops.
@@ -293,6 +323,10 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 	}()
 	a.emit = adapterutil.NewEmitter(stdout)
 	a.errWriter = stderr
+	if a.turns == nil {
+		a.turns = newTurnEngine(a)
+	}
+	a.turns.SetEmitter(a.emit)
 	if stdin == nil {
 		stdin = os.Stdin
 	}
@@ -882,10 +916,6 @@ func resultErrorDetail(line []byte) string {
 func (a *Adapter) run(ctx context.Context, stdin io.Reader) {
 	go a.pumpHub(stdin)
 	for !a.finished {
-		var turnC <-chan time.Time
-		if a.turn != nil && a.turn.timer != nil {
-			turnC = a.turn.timer.C
-		}
 		select {
 		case line := <-a.hubLines:
 			a.handleHubLine(ctx, line)
@@ -899,7 +929,7 @@ func (a *Adapter) run(ctx context.Context, stdin io.Reader) {
 			a.handleHubReadError(ctx, err)
 		case ev := <-a.procExits:
 			a.handleProcExit(ctx, ev)
-		case <-turnC:
+		case <-a.turns.TimeoutChan():
 			a.handleTurnTimeout(ctx)
 		case <-ctx.Done():
 			a.shutdown(0)
@@ -941,107 +971,51 @@ func (a *Adapter) handleSend(ctx context.Context, cmd adapterproto.Inbound) {
 		a.emit.SendResult(cmd.RequestID, false, "", false, "INVALID_ARGUMENT", "send.text must not be empty")
 		return
 	}
-	if mode == "steer" && a.turn != nil && a.proc != nil {
-		if a.injectSteer(cmd) {
-			return
-		}
-	}
-	if a.turn != nil || len(a.queue) > 0 {
-		if len(a.queue) >= a.queueLimit() {
-			a.emit.SendResult(cmd.RequestID, false, "", false, "QUEUE_FULL",
-				"too many queued sends; wait for the current turn to finish")
-			return
-		}
-		a.queue = append(a.queue, queuedSend{cmd: cmd, appliedAs: "followup"})
-		a.emit.SendResult(cmd.RequestID, true, "followup", false, "", "")
-		return
-	}
-	appliedAs := "followup"
-	degraded := mode == "steer"
-	if degraded {
-		// Idle steer starts a fresh turn; report the degradation explicitly.
-		a.logf("idle steer %s applied as followup", cmd.RequestID)
-	}
-	a.startTurn(ctx, cmd, appliedAs, degraded, false)
+	a.turns.HandleSend(cmd, mode)
 }
 
-// queueLimit bounds the adapter-side follow-up queue (D2 §4 limits.followupQueueMax).
-func (a *Adapter) queueLimit() int {
-	if limit := a.cfg.Limits.FollowupQueueMax; limit > 0 {
-		return limit
-	}
-	return maxQueuedSends
-}
-
-func (a *Adapter) injectSteer(cmd adapterproto.Inbound) bool {
-	line, err := userMessageLine(cmd.Text)
-	if err != nil {
-		a.emit.SendResult(cmd.RequestID, false, "", false, "INTERNAL_ERROR", "encode steer message: "+err.Error())
-		return true
-	}
-	if _, err := a.proc.stdin.Write(append(line, '\n')); err != nil {
-		a.logf("steer %s write failed: %v", cmd.RequestID, err)
-		return false
-	}
-	a.turn.pendingSteers = append(a.turn.pendingSteers, cmd.RequestID)
-	a.turn.steerCount++
-	a.emit.SendResult(cmd.RequestID, true, "steer", false, "", "")
-	return true
-}
-
-func (a *Adapter) startTurn(ctx context.Context, cmd adapterproto.Inbound, appliedAs string, degraded, alreadyReported bool) {
+// beginTurn writes a new turn to the Claude CLI stdin. It is the adapter-side
+// half of TurnEngine's turn start; returning false means the failure
+// send_result has already been emitted.
+func (a *Adapter) beginTurn(cmd adapterproto.Inbound) bool {
 	if a.proc == nil {
 		if err := a.spawn(); err != nil {
 			a.emit.SendResult(cmd.RequestID, false, "", false, "RUNTIME_UNAVAILABLE", err.Error())
-			return
+			return false
 		}
 	}
 	line, err := userMessageLine(cmd.Text)
 	if err != nil {
 		a.emit.SendResult(cmd.RequestID, false, "", false, "INTERNAL_ERROR", "encode user message: "+err.Error())
-		return
+		return false
 	}
 	if _, err := a.proc.stdin.Write(append(line, '\n')); err != nil {
 		a.dropCurrentProc()
 		a.emit.SendResult(cmd.RequestID, false, "", false, "WRITE_FAILED", "write to claude stdin: "+err.Error())
-		return
+		return false
 	}
-	a.orphanSteers = nil
-	a.turn = &turnState{
-		requestID: cmd.RequestID,
-		startedAt: time.Now(),
-		timer:     time.NewTimer(a.turnTimeout),
-	}
-	if !alreadyReported {
-		if degraded {
-			a.emit.SendResultWithDegrade(cmd.RequestID, true, appliedAs, true, "agent-idle", "", "")
-		} else {
-			a.emit.SendResult(cmd.RequestID, true, appliedAs, degraded, "", "")
-		}
-	}
-	a.emit.Event("turn.start", map[string]any{"requestId": cmd.RequestID})
+	return true
 }
 
-func (a *Adapter) dispatchNextQueued() {
-	for a.turn == nil && len(a.queue) > 0 {
-		next := a.queue[0]
-		a.queue = a.queue[1:]
-		a.startTurn(context.Background(), next.cmd, next.appliedAs, false, true)
+// injectSteer writes a steer message into the running Claude CLI process.
+func (a *Adapter) injectSteer(cmd adapterproto.Inbound) adapterutil.SteerResult {
+	if a.proc == nil {
+		return adapterutil.SteerUnavailable
 	}
+	line, err := userMessageLine(cmd.Text)
+	if err != nil {
+		a.emit.SendResult(cmd.RequestID, false, "", false, "INTERNAL_ERROR", "encode steer message: "+err.Error())
+		return adapterutil.SteerRejected
+	}
+	if _, err := a.proc.stdin.Write(append(line, '\n')); err != nil {
+		a.logf("steer %s write failed: %v", cmd.RequestID, err)
+		return adapterutil.SteerUnavailable
+	}
+	return adapterutil.SteerApplied
 }
 
 func (a *Adapter) handleCancel(cmd adapterproto.Inbound) {
-	active := a.turn != nil
-	if expected := strings.TrimSpace(cmd.ExpectedTurnID); expected != "" && (!active || a.turn.requestID != expected) {
-		a.emit.CancelResult(cmd.RequestID, true, false, "", "")
-		return
-	}
-	a.emit.CancelResult(cmd.RequestID, true, active, "", "")
-	if !active {
-		return
-	}
-	a.dropCurrentProc()
-	a.finishTurn("cancelled", nil, "")
+	a.turns.HandleCancel(cmd)
 }
 
 // isCurrentProcGen reports whether gen belongs to the currently active CLI
@@ -1071,17 +1045,18 @@ func (a *Adapter) handleClaudeLine(ctx context.Context, line claudeLine) {
 			}
 		}
 	case "assistant":
-		if a.turn == nil {
-			a.beginImplicitTurn()
+		if a.turns.ActiveTurn() == nil {
+			a.turns.BeginImplicitTurn()
 		}
-		if a.turn == nil || ev.Message == nil {
+		turn := a.turns.ActiveTurn()
+		if turn == nil || ev.Message == nil {
 			return
 		}
 		for _, block := range ev.Message.Content {
 			if block.Type != "text" || block.Text == "" {
 				continue
 			}
-			a.turn.textSeen = true
+			a.turns.MarkTextSeen()
 			a.emit.Event("text", map[string]any{"text": block.Text})
 		}
 	case "result":
@@ -1091,21 +1066,6 @@ func (a *Adapter) handleClaudeLine(ctx context.Context, line claudeLine) {
 	default:
 		// forward compatible: ignore unknown event types
 	}
-}
-
-func (a *Adapter) beginImplicitTurn() {
-	if a.turn != nil || len(a.orphanSteers) == 0 {
-		return
-	}
-	id := a.orphanSteers[0]
-	a.orphanSteers = a.orphanSteers[1:]
-	a.turn = &turnState{
-		requestID: id,
-		startedAt: time.Now(),
-		timer:     time.NewTimer(a.turnTimeout),
-		implicit:  true,
-	}
-	a.emit.Event("turn.start", map[string]any{"requestId": id})
 }
 
 func (a *Adapter) handleClaudeResult(ctx context.Context, gen int, ev *claudeEvent) {
@@ -1135,10 +1095,10 @@ func (a *Adapter) handleClaudeResult(ctx context.Context, gen int, ev *claudeEve
 			return
 		}
 		authFailure := adapterutil.IsAuthMessage(message)
-		if a.turn == nil {
-			a.beginImplicitTurn()
+		if a.turns.ActiveTurn() == nil {
+			a.turns.BeginImplicitTurn()
 		}
-		if a.turn == nil {
+		if a.turns.ActiveTurn() == nil {
 			if authFailure {
 				a.emit.ErrorEvent("AUTH_REQUIRED", adapterutil.Truncate(redact(message), 2000))
 			}
@@ -1154,15 +1114,16 @@ func (a *Adapter) handleClaudeResult(ctx context.Context, gen int, ev *claudeEve
 			code, _ = adapterutil.NormalizeError(code, message, false)
 		}
 		// Exactly one terminal error event per failed turn: auth precedence is
-		// decided before classification and finishTurn emits the sole event.
-		a.turn.usage = usage
-		a.finishTurn("error", map[string]any{"code": code, "message": adapterutil.Truncate(redact(message), 2000)}, "")
+		// decided before classification and FinishTurn emits the sole event.
+		a.turns.SetUsage(usage)
+		a.turns.FinishTurn("error", map[string]any{"code": code, "message": adapterutil.Truncate(redact(message), 2000)}, "")
 		return
 	}
-	if a.turn == nil {
-		a.beginImplicitTurn()
+	if a.turns.ActiveTurn() == nil {
+		a.turns.BeginImplicitTurn()
 	}
-	if a.turn == nil {
+	turn := a.turns.ActiveTurn()
+	if turn == nil {
 		return
 	}
 	reason := "completed"
@@ -1173,11 +1134,11 @@ func (a *Adapter) handleClaudeResult(ctx context.Context, gen int, ev *claudeEve
 		reason = "cancelled"
 	}
 	fallback := ""
-	if !a.turn.textSeen && ev.Result != nil {
+	if !turn.TextSeen && ev.Result != nil {
 		fallback = *ev.Result
 	}
-	a.turn.usage = usage
-	a.finishTurn(reason, nil, fallback)
+	a.turns.SetUsage(usage)
+	a.turns.FinishTurn(reason, nil, fallback)
 }
 
 // parseClaudeUsage maps the stream-json result.usage object into the shared
@@ -1245,56 +1206,12 @@ func parseClaudeUsage(raw json.RawMessage) map[string]any {
 	}
 }
 
-func (a *Adapter) finishTurn(reason string, errInfo map[string]any, fallbackText string) {
-	t := a.turn
-	if t == nil {
-		return
-	}
-	if t.timer != nil {
-		if !t.timer.Stop() {
-			select {
-			case <-t.timer.C:
-			default:
-			}
-		}
-	}
-	a.turn = nil
-	if a.sawRuntime {
-		a.persisted = true
-	}
-	if len(t.pendingSteers) > 0 {
-		a.orphanSteers = append(a.orphanSteers, t.pendingSteers...)
-		if len(a.orphanSteers) > maxQueuedSends {
-			a.orphanSteers = a.orphanSteers[len(a.orphanSteers)-maxQueuedSends:]
-		}
-	}
-	if fallbackText != "" && !t.textSeen {
-		a.emit.Event("text", map[string]any{"text": fallbackText})
-	}
-	if errInfo != nil {
-		a.emit.Event("error", errInfo)
-	}
-	data := map[string]any{
-		"reason":     reason,
-		"requestId":  t.requestID,
-		"durationMs": time.Since(t.startedAt).Milliseconds(),
-	}
-	if t.steerCount > 0 {
-		data["steers"] = t.steerCount
-	}
-	if len(t.usage) > 0 {
-		data["usage"] = t.usage
-	}
-	a.emit.Event("turn.end", data)
-	a.dispatchNextQueued()
-}
-
 func (a *Adapter) handleTurnTimeout(ctx context.Context) {
-	if a.turn == nil {
+	if a.turns.ActiveTurn() == nil {
 		return
 	}
 	a.dropCurrentProc()
-	a.finishTurn("timeout", map[string]any{
+	a.turns.FinishTurn("timeout", map[string]any{
 		"code":      "TURN_TIMEOUT",
 		"message":   fmt.Sprintf("turn exceeded %s", a.turnTimeout),
 		"retryable": true,
@@ -1326,7 +1243,7 @@ func (a *Adapter) handleProcExit(ctx context.Context, ev procExitEvent) {
 	if a.proc == nil || ev.gen != a.proc.gen {
 		return
 	}
-	hadTurn := a.turn != nil
+	hadTurn := a.turns.ActiveTurn() != nil
 	resultDetail := ""
 	draining := true
 	for draining {
@@ -1355,8 +1272,8 @@ func (a *Adapter) handleProcExit(ctx context.Context, ev procExitEvent) {
 		detail += "; result=" + resultDetail
 	}
 	switch {
-	case a.turn != nil:
-		a.finishTurn("error", map[string]any{"code": "RUNTIME_EXIT", "message": detail}, "")
+	case a.turns.ActiveTurn() != nil:
+		a.turns.FinishTurn("error", map[string]any{"code": "RUNTIME_EXIT", "message": detail}, "")
 	case hadTurn:
 		a.logf("claude exited after finishing the turn; will respawn on next send")
 	default:

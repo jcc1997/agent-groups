@@ -1,0 +1,375 @@
+package adapterutil
+
+import (
+	"strings"
+	"time"
+
+	"agent-groups/internal/runtime/adapterproto"
+)
+
+// DefaultTurnQueueLimit bounds the adapter-side follow-up queue when the
+// adapter config does not override limits.followupQueueMax (D2 §4).
+const DefaultTurnQueueLimit = 8
+
+// DefaultMaxOrphanSteers bounds the steers carried across a finished turn into
+// the implicit-turn fallback.
+const DefaultMaxOrphanSteers = 8
+
+const defaultQueueFullMessage = "too many queued sends; wait for the current turn to finish"
+
+// SteerResult reports how an adapter handled a steer injection into the active
+// turn.
+type SteerResult int
+
+const (
+	// SteerApplied means the steer was written into the active turn. TurnEngine
+	// records it as pending and emits the ok send_result with appliedMode
+	// "steer".
+	SteerApplied SteerResult = iota
+	// SteerRejected means the adapter emitted a terminal failure send_result
+	// for the steer; TurnEngine stops processing it.
+	SteerRejected
+	// SteerUnavailable means the steer could not be injected right now (for
+	// example the vendor process write failed); TurnEngine falls through to the
+	// normal queue / new-turn path.
+	SteerUnavailable
+)
+
+// Turn is the engine-owned state of one active turn.
+type Turn struct {
+	RequestID  string
+	StartedAt  time.Time
+	Implicit   bool
+	TextSeen   bool
+	SteerCount int
+	// PendingSteers are the request ids of steers injected into this turn that
+	// have not yet been consumed by a terminal result. They become orphan
+	// steers when the turn ends.
+	PendingSteers []string
+	// Usage is the turn's token usage, assigned once from the terminal result
+	// (never accumulated, so duplicate result lines cannot double count).
+	Usage map[string]any
+
+	timer *time.Timer
+}
+
+// QueuedSend is one adapter-side queued follow-up.
+type QueuedSend struct {
+	Cmd       adapterproto.Inbound
+	AppliedAs string
+}
+
+// TurnEmitter is the narrow frame-emission surface TurnEngine drives.
+// *Emitter implements it.
+type TurnEmitter interface {
+	SendResult(requestID string, ok bool, appliedMode string, degraded bool, errCode, errMsg string)
+	SendResultWithDegrade(requestID string, ok bool, appliedMode string, degraded bool, degradeReason, errCode, errMsg string)
+	CancelResult(requestID string, ok, cancelled bool, errCode, errMsg string)
+	Event(name string, data map[string]any)
+}
+
+// TurnHost is the adapter-specific side of TurnEngine: vendor process I/O,
+// frame details outside the standard delivery/turn contract, and adapter
+// bookkeeping. TurnEngine owns the queue, active turn, steer/cancel decisions,
+// timers and standard result/event frames.
+type TurnHost interface {
+	// BeginTurn delivers cmd to the vendor runtime as a new turn. It returns
+	// true when the turn was accepted; false when delivery failed and the host
+	// already emitted the failure send_result.
+	BeginTurn(cmd adapterproto.Inbound) bool
+	// InjectSteer writes cmd into the active turn. A SteerApplied result is
+	// recorded and acknowledged by TurnEngine; SteerRejected means the host
+	// already emitted the failure result; SteerUnavailable falls through to
+	// the queue/new-turn path.
+	InjectSteer(turn *Turn, cmd adapterproto.Inbound) SteerResult
+	// AbandonActiveTurn stops the vendor work of the active turn before the
+	// engine emits its terminal turn.end (for example drop the process).
+	AbandonActiveTurn(turn *Turn)
+	// TurnFinished is called once the active turn has been cleared and before
+	// its terminal events are emitted.
+	TurnFinished(turn *Turn)
+	// Logf writes adapter diagnostics.
+	Logf(format string, args ...any)
+}
+
+// TurnEngineConfig configures a TurnEngine.
+type TurnEngineConfig struct {
+	// QueueLimit bounds the queued follow-up sends; <= 0 uses
+	// DefaultTurnQueueLimit.
+	QueueLimit int
+	// QueueFullMessage is the QUEUE_FULL error message.
+	QueueFullMessage string
+	// TurnTimeout arms the active turn's timeout timer; <= 0 disables it.
+	TurnTimeout time.Duration
+	// MaxOrphanSteers bounds steers carried across a finished turn; <= 0 uses
+	// DefaultMaxOrphanSteers.
+	MaxOrphanSteers int
+	// Emitter receives the standard frames; nil may be replaced by SetEmitter.
+	Emitter TurnEmitter
+	// Now and NewTimer are overridable for tests.
+	Now      func() time.Time
+	NewTimer func(time.Duration) *time.Timer
+}
+
+// TurnEngine is the shared delivery/turn state machine of an adapter driver.
+// It is single-threaded like the adapter event loop and owns:
+//   - the adapter-side follow-up queue (limit, FIFO, appliedAs, QUEUE_FULL),
+//   - the active turn (request id, start/end, pending steers, usage, timer),
+//   - busy steering vs explicit idle-steer degradation to followup,
+//   - conditional cancel matching (ExpectedTurnID),
+//   - dispatching the next queued send when a turn ends.
+//
+// Vendor protocol and process I/O stay in the TurnHost.
+type TurnEngine struct {
+	cfg  TurnEngineConfig
+	emit TurnEmitter
+	host TurnHost
+
+	queue        []QueuedSend
+	turn         *Turn
+	orphanSteers []string
+}
+
+// NewTurnEngine builds a TurnEngine from cfg.
+func NewTurnEngine(cfg TurnEngineConfig) *TurnEngine {
+	if cfg.QueueLimit <= 0 {
+		cfg.QueueLimit = DefaultTurnQueueLimit
+	}
+	if cfg.MaxOrphanSteers <= 0 {
+		cfg.MaxOrphanSteers = DefaultMaxOrphanSteers
+	}
+	if cfg.QueueFullMessage == "" {
+		cfg.QueueFullMessage = defaultQueueFullMessage
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.NewTimer == nil {
+		cfg.NewTimer = time.NewTimer
+	}
+	emit := cfg.Emitter
+	if emit == nil {
+		emit = noopTurnEmitter{}
+	}
+	return &TurnEngine{cfg: cfg, emit: emit}
+}
+
+// SetEmitter attaches the frame emitter (adapters create it when Run starts).
+func (e *TurnEngine) SetEmitter(emit TurnEmitter) {
+	if emit != nil {
+		e.emit = emit
+	}
+}
+
+// SetHost attaches the adapter-side host.
+func (e *TurnEngine) SetHost(host TurnHost) {
+	e.host = host
+}
+
+// ActiveTurn returns the active turn, or nil when idle.
+func (e *TurnEngine) ActiveTurn() *Turn {
+	return e.turn
+}
+
+// HasActiveTurn reports whether a turn is active.
+func (e *TurnEngine) HasActiveTurn() bool {
+	return e.turn != nil
+}
+
+// QueueLen returns the number of queued follow-up sends.
+func (e *TurnEngine) QueueLen() int {
+	return len(e.queue)
+}
+
+// QueueLimit returns the effective follow-up queue bound.
+func (e *TurnEngine) QueueLimit() int {
+	return e.cfg.QueueLimit
+}
+
+// TimeoutChan returns the active turn's timeout channel, or nil when idle or
+// the timer has been stopped. Adapters select on it in their event loop so
+// timeout handling stays on the same single-threaded path as other events.
+func (e *TurnEngine) TimeoutChan() <-chan time.Time {
+	if e.turn == nil || e.turn.timer == nil {
+		return nil
+	}
+	return e.turn.timer.C
+}
+
+// MarkTextSeen records that the active turn produced assistant text.
+func (e *TurnEngine) MarkTextSeen() {
+	if e.turn != nil {
+		e.turn.TextSeen = true
+	}
+}
+
+// SetUsage assigns the active turn's token usage. It replaces any previous
+// value instead of accumulating, so duplicate terminal result lines cannot
+// double count.
+func (e *TurnEngine) SetUsage(usage map[string]any) {
+	if e.turn != nil {
+		e.turn.Usage = usage
+	}
+}
+
+// HandleSend processes one validated send command. mode must be "followup",
+// "steer" or "" (treated as followup); the adapter validates mode and text
+// first so its protocol error codes/ordering stay unchanged.
+func (e *TurnEngine) HandleSend(cmd adapterproto.Inbound, mode string) {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode == "" {
+		mode = "followup"
+	}
+	if mode == "steer" && e.turn != nil {
+		switch e.host.InjectSteer(e.turn, cmd) {
+		case SteerRejected:
+			return
+		case SteerApplied:
+			e.turn.PendingSteers = append(e.turn.PendingSteers, cmd.RequestID)
+			e.turn.SteerCount++
+			e.emit.SendResult(cmd.RequestID, true, "steer", false, "", "")
+			return
+		case SteerUnavailable:
+			// Fall through to the queue / new-turn path.
+		}
+	}
+	if e.turn != nil || len(e.queue) > 0 {
+		if len(e.queue) >= e.cfg.QueueLimit {
+			e.emit.SendResult(cmd.RequestID, false, "", false, "QUEUE_FULL", e.cfg.QueueFullMessage)
+			return
+		}
+		e.queue = append(e.queue, QueuedSend{Cmd: cmd, AppliedAs: "followup"})
+		e.emit.SendResult(cmd.RequestID, true, "followup", false, "", "")
+		return
+	}
+	degraded := mode == "steer"
+	if degraded {
+		// Idle steer starts a fresh turn; report the degradation explicitly.
+		e.host.Logf("idle steer %s applied as followup", cmd.RequestID)
+	}
+	e.startTurn(cmd, "followup", degraded, false)
+}
+
+// HandleCancel evaluates a conditional cancel. ExpectedTurnID, when set, must
+// match the active turn; a mismatch is a no-op that reports cancelled=false
+// and leaves the active turn and queue untouched.
+func (e *TurnEngine) HandleCancel(cmd adapterproto.Inbound) {
+	active := e.turn != nil
+	if expected := strings.TrimSpace(cmd.ExpectedTurnID); expected != "" && (!active || e.turn.RequestID != expected) {
+		e.emit.CancelResult(cmd.RequestID, true, false, "", "")
+		return
+	}
+	e.emit.CancelResult(cmd.RequestID, true, active, "", "")
+	if !active {
+		return
+	}
+	e.host.AbandonActiveTurn(e.turn)
+	e.FinishTurn("cancelled", nil, "")
+}
+
+// FinishTurn ends the active turn, emits its terminal events and dispatches
+// the next queued send. It is a no-op when no turn is active.
+func (e *TurnEngine) FinishTurn(reason string, errInfo map[string]any, fallbackText string) {
+	t := e.turn
+	if t == nil {
+		return
+	}
+	if t.timer != nil {
+		if !t.timer.Stop() {
+			select {
+			case <-t.timer.C:
+			default:
+			}
+		}
+	}
+	e.turn = nil
+	e.host.TurnFinished(t)
+	if len(t.PendingSteers) > 0 {
+		e.orphanSteers = append(e.orphanSteers, t.PendingSteers...)
+		if len(e.orphanSteers) > e.cfg.MaxOrphanSteers {
+			e.orphanSteers = e.orphanSteers[len(e.orphanSteers)-e.cfg.MaxOrphanSteers:]
+		}
+	}
+	if fallbackText != "" && !t.TextSeen {
+		e.emit.Event("text", map[string]any{"text": fallbackText})
+	}
+	if errInfo != nil {
+		e.emit.Event("error", errInfo)
+	}
+	data := map[string]any{
+		"reason":     reason,
+		"requestId":  t.RequestID,
+		"durationMs": e.cfg.Now().Sub(t.StartedAt).Milliseconds(),
+	}
+	if t.SteerCount > 0 {
+		data["steers"] = t.SteerCount
+	}
+	if len(t.Usage) > 0 {
+		data["usage"] = t.Usage
+	}
+	e.emit.Event("turn.end", data)
+	e.dispatchNextQueued()
+}
+
+// BeginImplicitTurn starts a turn for the oldest orphan steer (a steer that
+// was injected into a previous turn but whose result never consumed it). It
+// returns false when a turn is already active or no orphan steers remain.
+func (e *TurnEngine) BeginImplicitTurn() bool {
+	if e.turn != nil || len(e.orphanSteers) == 0 {
+		return false
+	}
+	id := e.orphanSteers[0]
+	e.orphanSteers = e.orphanSteers[1:]
+	e.turn = &Turn{
+		RequestID: id,
+		StartedAt: e.cfg.Now(),
+		Implicit:  true,
+		timer:     e.newTimer(),
+	}
+	e.emit.Event("turn.start", map[string]any{"requestId": id})
+	return true
+}
+
+func (e *TurnEngine) startTurn(cmd adapterproto.Inbound, appliedAs string, degraded, alreadyReported bool) bool {
+	if !e.host.BeginTurn(cmd) {
+		return false
+	}
+	e.orphanSteers = nil
+	e.turn = &Turn{
+		RequestID: cmd.RequestID,
+		StartedAt: e.cfg.Now(),
+		timer:     e.newTimer(),
+	}
+	if !alreadyReported {
+		if degraded {
+			e.emit.SendResultWithDegrade(cmd.RequestID, true, appliedAs, true, "agent-idle", "", "")
+		} else {
+			e.emit.SendResult(cmd.RequestID, true, appliedAs, degraded, "", "")
+		}
+	}
+	e.emit.Event("turn.start", map[string]any{"requestId": cmd.RequestID})
+	return true
+}
+
+func (e *TurnEngine) dispatchNextQueued() {
+	for e.turn == nil && len(e.queue) > 0 {
+		next := e.queue[0]
+		e.queue = e.queue[1:]
+		e.startTurn(next.Cmd, next.AppliedAs, false, true)
+	}
+}
+
+func (e *TurnEngine) newTimer() *time.Timer {
+	if e.cfg.TurnTimeout <= 0 {
+		return nil
+	}
+	return e.cfg.NewTimer(e.cfg.TurnTimeout)
+}
+
+type noopTurnEmitter struct{}
+
+func (noopTurnEmitter) SendResult(string, bool, string, bool, string, string) {}
+func (noopTurnEmitter) SendResultWithDegrade(string, bool, string, bool, string, string, string) {
+}
+func (noopTurnEmitter) CancelResult(string, bool, bool, string, string) {}
+func (noopTurnEmitter) Event(string, map[string]any)                    {}
