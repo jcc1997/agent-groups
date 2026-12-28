@@ -170,13 +170,16 @@ func TestT4OverlapMainScopeRejectsBatchAndPreservesOtherThreadUnread(t *testing.
 	if payload["code"] != shared.CodeNotCaughtUp || payload["message"] == "" {
 		t.Fatalf("error JSON top-level shape = %v", payload)
 	}
-	for _, want := range []string{"details.messages", "room_say again", "room_read", "read cursor", "wait for a new delivery", "CoS", "restart"} {
-		if hint, _ := payload["hint"].(string); !strings.Contains(hint, want) {
+	hint, _ := payload["hint"].(string)
+	for _, want := range []string{"details.messages", "blocking new message", "already marked read", "room_say", "room_read", "roomId", room, "reply_to"} {
+		if !strings.Contains(hint, want) {
 			t.Fatalf("NOT_CAUGHT_UP hint missing %q: %q", want, hint)
 		}
 	}
-	if hint, _ := payload["hint"].(string); strings.Contains(hint, "room_enter") {
-		t.Fatalf("NOT_CAUGHT_UP hint must not suggest room_enter (niuma cannot use it): %q", hint)
+	for _, bad := range []string{"room_enter", "wait", "restart", "CoS", "cursor", "dead-letter", "envelope", "delivery"} {
+		if strings.Contains(hint, bad) {
+			t.Fatalf("NOT_CAUGHT_UP hint must not contain %q: %q", bad, hint)
+		}
 	}
 
 	t4AssertNoRoomSideEffects(t, e, room, leader, siteBefore, busBefore, latestBefore, auditBefore)

@@ -252,8 +252,23 @@ func (a *App) sayBlockingDetails(ctx context.Context, msgs []shared.Message) say
 // sayNotCaughtUpError builds the structured overlap rejection: NOT_CAUGHT_UP
 // (HTTP 409) with details.messages carrying the blocking new sentence(s).
 func (a *App) sayNotCaughtUpError(ctx context.Context, msgs []shared.Message) *shared.Error {
+	roomID := ""
+	if len(msgs) > 0 {
+		roomID = msgs[0].RoomID
+	}
 	e := shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
-		WithHint("review the new message(s) in details.messages (already marked read): decide how to respond, then call room_say again to send, or call room_read first to read remaining unread messages and advance the read cursor; wait for a new delivery, or if this agent stays stopped ask its manager (Niuma -> Leader, Leader -> CoS) to restart or continue it, or wait for the delivery envelope or dead-letter resolution to advance the cursor")
+		WithHint(sayNotCaughtUpHint(roomID))
 	e.Details = a.sayBlockingDetails(ctx, msgs)
 	return e
+}
+
+// sayNotCaughtUpHint gives two executable steps for an overlapping room_say:
+// reply to the blocking messages in details.messages directly, or see the
+// remaining unread messages with room_read first. It names only tools the
+// caller can run and the room it was posting to.
+func sayNotCaughtUpHint(roomID string) string {
+	if roomID != "" {
+		return `details.messages are the blocking new messages (already marked read). To reply, call room_say again with roomId "` + roomID + `" and the same reply_to/threadRootId to send the reply now; if you still have unread messages you have not seen, call room_read {"roomId":"` + roomID + `"} first (add "thread":"<rootId>" to read one thread), then call room_say again.`
+	}
+	return `details.messages are the blocking new messages (already marked read). To reply, call room_say again with the same roomId and reply_to/threadRootId to send the reply now; if you still have unread messages you have not seen, call room_read first, then call room_say again.`
 }

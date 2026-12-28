@@ -111,7 +111,7 @@ func loadCoSActor(ctx context.Context, a *App, agentID string) (shared.Agent, er
 	}
 	if agent.Role != shared.RoleCoS {
 		return shared.Agent{}, shared.ForbiddenTool("agent_* / settings_* tools are only allowed for the cos").
-			WithHint("the boss uses the HTTP API; leaders/niuma keep their existing tools")
+			WithHint("only the CoS can call agent_* / settings_* tools; leaders manage their own niuma with worker_list/worker_config/worker_spawn/worker_start/worker_restart/worker_continue/worker_archive; ask the CoS to make this change, or ask the Boss to change it in Settings")
 	}
 	return agent, nil
 }
@@ -275,7 +275,7 @@ func toolAgentCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		// The cos is a singleton created only through POST /api/v1/cos.
 		return nil, shared.NewError(shared.CodeCoSExists,
 			"cos is a singleton and cannot be created through agent_create").
-			WithHint("use POST /api/v1/cos (onboarding step 06); agent_create only supports leader|niuma")
+			WithHint("agent_create only supports role=leader|niuma; the cos is a singleton, so inspect it with agent_list {\"role\":\"cos\"} or agent_get; creating the first cos is a one-time Boss onboarding step (POST /api/v1/cos, onboarding step 06)")
 	case shared.RoleLeader:
 		in := shared.CreateAgentInput{
 			Name: strings.TrimSpace(args.Name), Slug: strings.TrimSpace(args.Slug),
