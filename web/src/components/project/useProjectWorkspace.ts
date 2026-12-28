@@ -42,12 +42,20 @@ import {
 } from '../../lib/projectShell'
 import { routePath } from '../../router'
 import { isBoardDocPath } from '../../lib/projectDocs'
+import {
+  isProjectDetailRoute,
+  isProjectIssueRoute,
+  isProjectKnowledgeRoute,
+  isProjectOverviewRoute,
+  isProjectPlaybookRoute,
+  isProjectsRootRoute,
+} from '../../lib/routeTable'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
 import { useNodesStore } from '../../stores/nodes'
 import { useProjectsStore, type IssueActivityEvent } from '../../stores/projects'
 import { useUiStore } from '../../stores/ui'
-import type { PageProps } from '../../types'
+import type { PageProps, Route } from '../../types'
 
 interface WorkspaceOptions {
   /** Desktop `/projects` shows the first project's overview beside the project rail. */
@@ -87,21 +95,28 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
 
   const routeName = computed(() => props.route.name)
 
+  /** Project surfaces that load the knowledge tree (overview/docs, or `/projects` overview). */
+  function showsKnowledgeSurface(route: Route): boolean {
+    return (
+      isProjectOverviewRoute(route) ||
+      isProjectKnowledgeRoute(route) ||
+      (rootOverview && isProjectsRootRoute(route))
+    )
+  }
+
+  /** Project surfaces that can seed the issue-track options from the playbook. */
+  function showsPlaybookSurface(route: Route): boolean {
+    return isProjectOverviewRoute(route) || (rootOverview && isProjectsRootRoute(route))
+  }
+
   const projectId = computed(() => {
     const route = props.route
-    if (
-      route.name === 'project' ||
-      route.name === 'project-playbook' ||
-      route.name === 'project-settings' ||
-      route.name === 'project-knowledge' ||
-      route.name === 'project-issue'
-    ) {
-      return route.projectId
-    }
-    return ''
+    return isProjectDetailRoute(route) ? route.projectId : ''
   })
-  const issueId = computed(() => (props.route.name === 'project-issue' ? props.route.issueId : ''))
-  const knowledgeFileId = computed(() => (props.route.name === 'project-knowledge' ? props.route.fileId : ''))
+  const issueId = computed(() => (isProjectIssueRoute(props.route) ? props.route.issueId : ''))
+  const knowledgeFileId = computed(() =>
+    isProjectKnowledgeRoute(props.route) ? props.route.fileId : '',
+  )
 
   const projects = computed<Project[]>(() => projectsStore.projects)
   const projectsLoading = computed(() => projectsStore.loading)
@@ -118,7 +133,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   )
   const activeProjectId = computed(() => {
     if (projectId.value) return projectId.value
-    if (rootOverview && props.route.name === 'projects') return initialProjectId.value
+    if (rootOverview && isProjectsRootRoute(props.route)) return initialProjectId.value
     return ''
   })
 
@@ -850,9 +865,10 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   // surface becomes visible.
   watch(
     () => [activeProjectId.value, props.route.name] as const,
-    ([pid, name], previous) => {
+    ([pid], previous) => {
+      const route = props.route
       const previousPid = previous?.[0] ?? ''
-      if (name !== 'project-knowledge' && pid !== previousPid) {
+      if (!isProjectKnowledgeRoute(route) && pid !== previousPid) {
         resetFile()
       }
       if (pid !== previousPid) {
@@ -868,8 +884,8 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       // stay stale until a full reload.
       void projectsStore.loadProject(pid, true)
       void agentsStore.load()
-      if (name === 'project-playbook') void projectsStore.loadPlaybook(pid)
-      if (name === 'project' || name === 'project-knowledge' || (name === 'projects' && rootOverview)) {
+      if (isProjectPlaybookRoute(route)) void projectsStore.loadPlaybook(pid)
+      if (showsKnowledgeSurface(route)) {
         void loadKnowledge(pid)
       }
     },
@@ -889,11 +905,11 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   // Changing issue or project reloads both surfaces.
   watch(
     () => [props.route.name, projectId.value, issueId.value] as const,
-    ([name, , id]) => {
+    ([, , id]) => {
       issueActionError.value = ''
       issueActionRetry.value = null
       issueActionBusy.value = false
-      if (name === 'project-issue' && id) {
+      if (isProjectIssueRoute(props.route) && id) {
         // Same revalidation as the project detail: the cached issue may be
         // from before events that fired while another route was open.
         void projectsStore.loadIssue(id, true)
@@ -914,7 +930,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
         issuePlaybookContent.value,
         Boolean(activeProjectDetail.value),
       ] as const,
-    ([pid, name, content, detailLoaded]) => {
+    ([pid, , content, detailLoaded]) => {
       if (!pid) {
         issuePlaybookFallbackFor.value = ''
         return
@@ -924,7 +940,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
         issuePlaybookFallbackFor.value = ''
         return
       }
-      if (name !== 'project' && !(name === 'projects' && rootOverview)) return
+      if (!showsPlaybookSurface(props.route)) return
       if (projectsStore.playbooks[pid] || projectsStore.playbookLoading[pid]) return
       if (issuePlaybookFallbackFor.value === pid) return
       issuePlaybookFallbackFor.value = pid
@@ -1004,21 +1020,21 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       const pid = activeProjectId.value
       if (!pid) return
       void projectsStore.loadProject(pid, true)
-      const name = props.route.name
-      if (name === 'project' || name === 'project-knowledge' || (name === 'projects' && rootOverview)) {
+      const route = props.route
+      if (showsKnowledgeSurface(route)) {
         void loadKnowledge(pid)
       }
-      if (name === 'project' || (name === 'projects' && rootOverview)) {
+      if (showsPlaybookSurface(route)) {
         if (projectsStore.playbooks[pid]) void projectsStore.loadPlaybook(pid, true)
       }
-      if (name === 'project-playbook') {
+      if (isProjectPlaybookRoute(route)) {
         void projectsStore.loadPlaybook(pid, true)
       }
-      if (name === 'project-knowledge' && knowledgeFileId.value) {
+      if (isProjectKnowledgeRoute(route) && knowledgeFileId.value) {
         if (isBoardDocPath(knowledgeFileId.value)) void loadBoard(pid, knowledgeFileId.value)
         else void loadFile(pid, knowledgeFileId.value)
       }
-      if (name === 'project-issue' && issueId.value) {
+      if (isProjectIssueRoute(route) && issueId.value) {
         void projectsStore.loadIssue(issueId.value, true)
         void projectsStore.loadIssueChanges(issueId.value, true)
       }
@@ -1028,8 +1044,8 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   // Knowledge file reader for `/projects/:id/knowledge/:fileId?`.
   watch(
     () => [props.route.name, projectId.value, knowledgeFileId.value] as const,
-    ([name, pid, path]) => {
-      if (name !== 'project-knowledge' || !pid || !path) {
+    ([, pid, path]) => {
+      if (!isProjectKnowledgeRoute(props.route) || !pid || !path) {
         resetFile()
         return
       }

@@ -10,6 +10,7 @@ import ToastHost from './components/ui/ToastHost.vue'
 import { onUnauthorized } from './api/client'
 import { routeMeta, viewRouteFromRouter } from './router'
 import { setupRedirect, shouldShowSetup } from './lib/setupGate'
+import { isSetupRouteName } from './lib/routeTable'
 import { useViewContextSync } from './composables/useViewContextSync'
 import { useMainScrollReset } from './composables/useMainScrollReset'
 import { nodeOverview } from './lib/teamSummary'
@@ -47,7 +48,7 @@ const pwaEnabled = import.meta.env.PROD
 let shellBooted = false
 let unsubscribe: (() => void) | null = null
 
-const isSetupRoute = computed(() => routerRoute.name === 'setup')
+const isSetupRoute = computed(() => isSetupRouteName(routerRoute.name))
 const viewRoute = computed<Route>(() => viewRouteFromRouter(routerRoute))
 const meta = computed(() => routeMeta(viewRoute.value))
 const isDetail = computed(() => meta.value.view === 'detail')
@@ -129,7 +130,7 @@ watch(
       void ensureShellData()
       return
     }
-    if (routerRoute.name === 'setup' && onboardingCompleted.value !== true) return
+    if (isSetupRouteName(routerRoute.name) && onboardingCompleted.value !== true) return
     if (onboardingCompleted.value === false) return
     void ensureShellData()
   },
