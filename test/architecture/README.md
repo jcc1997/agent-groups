@@ -32,8 +32,8 @@ go test ./test/architecture -count=1 -v
 |---|---|---|---|
 | `domain-isolation` | `internal/domain/**` 生产与测试文件的 import | 禁止依赖任何**模块内非 domain 包**：`internal/hub`、`internal/infra`、`internal/app`、`internal/runtime/**`（含 adapters）、`internal/node`、`internal/platform` 等。只允许模块内 `internal/domain/**`（含 `domain/shared` 与 Port 定义 `domain/ports`）。 | 文件:行 + 规则 + import |
 | `control-plane-no-exec` | 控制面生产文件 | 禁止 import `os/exec`；禁止直接调用 `syscall.Exec`、`syscall.ForkExec`、`syscall.StartProcess`、`os.StartProcess`。允许的进程边界只有执行面、本机 Node 启动点（见 allowlist）以及两条带理由的基础设施工具例外。 | 文件:行 + 规则 + import / 调用 |
-| `control-plane-no-execution` | 控制面生产 import | 禁止依赖 `internal/node/**` 或 `internal/runtime/**`（`runtime.Port` 的 `app → runtime` 允许边与 `cmd/agent-groups` 的本机 Node 启动/入口文件逐条列在 allowlist）。 | 文件:行 + 规则 + import |
-| `control-plane-port-symbols` | 任何 import `internal/runtime` 的控制面文件 | 只允许使用 `internal/runtime/port.go` 导出的 Port 契约符号（24 个）：`Port`、`AgentSpec`、`Skill`、`Mode`、`ModeSteer`、`ModeFollowup`、`Event`、`EventType`、`EventReady`、`EventTurnStarted`、`EventTurnText`、`EventTurnFinished`、`EventStatus`、`EventFatal`、`DeliveryResult`、`State`、`StateRunning`、`CodeOf`、`CodeModelUnavailable`、`CodeAuthRequired`、`CodeRuntimeNotFound`、`CodeRuntimeVersionUnsupported`、`CodeSpawnFailed`、`CodeReadyTimeout`。禁止 `runtime.NewManager`、`runtime.Manager`、dot/blank import 等执行实现。 | 文件:行 + 规则 + 违规符号 |
+| `control-plane-no-execution` | 控制面生产 import | 禁止依赖 `internal/node/**` 或 `internal/runtime/**`（`runtime.Port`/`AgentRuntime` 的 `app → runtime` 允许边与 `cmd/agent-groups` 的本机 Node 启动/入口文件逐条列在 allowlist）。 | 文件:行 + 规则 + import |
+| `control-plane-port-symbols` | 任何 import `internal/runtime` 的控制面文件 | 只允许使用 `internal/runtime/port.go` 导出的 Port/AgentRuntime 契约符号（27 个）：`Port`、`AgentRuntime`、`AsAgentRuntime`、`ErrUnsupported`、`AgentSpec`、`Skill`、`Mode`、`ModeSteer`、`ModeFollowup`、`Event`、`EventType`、`EventReady`、`EventTurnStarted`、`EventTurnText`、`EventTurnFinished`、`EventStatus`、`EventFatal`、`DeliveryResult`、`State`、`StateRunning`、`CodeOf`、`CodeModelUnavailable`、`CodeAuthRequired`、`CodeRuntimeNotFound`、`CodeRuntimeVersionUnsupported`、`CodeSpawnFailed`、`CodeReadyTimeout`。禁止 `runtime.NewManager`、`runtime.Manager`、dot/blank import 等执行实现。 | 文件:行 + 规则 + 违规符号 |
 | `execution-plane-isolation` | `internal/node/**`、`internal/runtime/**` 的生产 import | 禁止依赖 Hub 控制面/状态：`internal/hub`、`internal/app`、`internal/infra/{sqlite,files,boards,autogit}`、`internal/infra/detect`（仅 `internal/node → detect` 为已登记例外）、除 `internal/domain/shared` 外的 Hub 业务 domain 包。共享协议/工具（`protocol`、`nodewire`、`nodedist`、`platform/dshconfig`、`version`、`domain/shared`）与执行面内部互相依赖（`node → runtime`、`runtime → adapters`）不在禁止之列。 | 文件:行 + 规则 + import |
 | `f10-hub-only-protocol` | `internal/nodewire` 与 `internal/node`（两者都存在时；本仓库恒成立） | ① 所有 `Type*` 字符串常量值只能是 `node.*`（Node→Hub）或 `hub.*`（Hub→Node），且不含 `peer`/`p2p`/`node2node`/`direct`/`relay`/`forward` 语义；② `nodewire.AgentSpec`（含其嵌入的中立 DTO，如 `internal/protocol.AgentSpec`，递归检查）的字段名/JSON tag 不得携带 node/peer 地址；③ `internal/node` 非测试代码必须有且仅有 1 处 `websocket.Dial`，它位于 `internal/node/ws.go` 且 URL 来自 `nodeWSURL(cfg.HubURL)`。 | 文件:行 + 规则 |
 
@@ -47,7 +47,7 @@ go test ./test/architecture -count=1 -v
 ### Port
 
 1. **`internal/domain/ports`**：domain 层定义的持久化/基础设施 Port 契约。它属于 `internal/domain/**`，domain 包可以 import（或与 `domain/shared` 组合成纯策略）；外层 `app`/`infra` 实现或消费它。这是正常分层，不是例外。
-2. **`internal/app → internal/runtime`（`G2-EX-01`）**：by design 的 `runtime.Port` 契约边。**只允许** `internal/app` 包 import `internal/runtime`（不能 import `internal/runtime/adapters/**`），且文件内只能引用上表 24 个 `port.go` 契约符号；`control-plane-port-symbols` 单独校验。当前 `internal/runtime` 同时放 `Port` 与执行实现，`app` 只通过 `Port` 接口调用；生产二进制中 `runtime.Manager` 由 `internal/node` 使用，Hub 路由到 `nodeBroker`（也实现 `runtime.Port`）。这是 as-built 共享包，不在 G2 改生产代码；若未来拆出独立 `runtimeport` 包，可同步收紧此条。
+2. **`internal/app → internal/runtime`（`G2-EX-01`）**：by design 的 `runtime.Port` / `runtime.AgentRuntime` 契约边。**只允许** `internal/app` 包 import `internal/runtime`（不能 import `internal/runtime/adapters/**`），且文件内只能引用上表 27 个 `port.go` 契约符号；`control-plane-port-symbols` 单独校验。当前 `internal/runtime` 同时放契约与执行实现，`app` 只通过 `Port` / `AgentRuntime` 接口调用；`Manager` 与 `nodeBroker` 都显式实现 `AgentRuntime`，旧 `Port` 测试 fake 由 `AsAgentRuntime` 适配层保持未知/回退语义，生产二进制中 `runtime.Manager` 由 `internal/node` 使用。这是 as-built 共享包，不在 G2 改生产代码；若未来拆出独立 `runtimeport` 包，可同步收紧此条。
 
 ### 本机 Node 启动点
 
@@ -60,7 +60,7 @@ go test ./test/architecture -count=1 -v
 
 | ID | 规则 | From → Import | 限定文件 | 理由 / 现有依据 | Owner |
 |---|---|---|---|---|---|
-| `G2-EX-01` | `control-plane-no-execution` | `internal/app` → `internal/runtime` | 包级（符号另限） | `runtime.Port` 契约边；只允许 `port.go` 导出符号，不允许执行实现/adapters；见上节 | app/runtime |
+| `G2-EX-01` | `control-plane-no-execution` | `internal/app` → `internal/runtime` | 包级（符号另限） | `runtime.Port` / `runtime.AgentRuntime` 契约边；只允许 `port.go` 导出符号，不允许执行实现/adapters；见上节 | app/runtime |
 | `G2-EX-02` | `control-plane-no-exec` | `cmd/agent-groups` → `os/exec` | `cmd/agent-groups/localnode.go` | 唯一批准的本机 Node 自动启动点：`startLocalNode` 启动 `<self> node run --data-dir <hubData>-node` | cmd/agent-groups |
 | `G2-EX-03` | `control-plane-no-execution` | `cmd/agent-groups` → `internal/node` | `cmd/agent-groups/localnode.go` | 同一批准启动点需要 `node.LoadConfig/SaveConfig/Config` 等本地配置 helper；执行仍在子进程 | cmd/agent-groups |
 | `G2-EX-04` | `control-plane-no-execution` | `cmd/agent-groups` → `internal/node` | `cmd/agent-groups/node.go` | `node` 子命令是执行进程入口本身，不属于 Hub 控制面 | cmd/agent-groups |
@@ -87,7 +87,7 @@ go test ./test/architecture -count=1 -v
 ## 维护与扩展
 
 - 新增合法边界（Port、启动点、工具例外）时，在 `checker.go` 的 `allowances` 加一条**最小范围**记录（优先精确 `File`），写清 `Reason`/`Owner`，更新本 README 与 fixture/期望计数；评审应确认不是把整包或整个层加入允许。
-- 新增 `runtime.Port` 契约符号时，显式更新 `allowedRuntimePortSymbols`（定义在 `checker.go` 顶部，来源 `internal/runtime/port.go`）并评审；这样 `internal/app` 不会意外使用 `runtime.Manager` 等执行实现。
+- 新增 `runtime.Port` / `runtime.AgentRuntime` 契约符号时，显式更新 `allowedRuntimePortSymbols`（定义在 `checker.go` 顶部，来源 `internal/runtime/port.go`）并评审；这样 `internal/app` 不会意外使用 `runtime.Manager` 等执行实现。
 - 包移动/重命名会让 allowlist stale，`TestRepositoryBoundaries` 报错提示更新；这是有意的。
 - 运行环境：`checker` 以 `GOWORK=off`、`GOTOOLCHAIN=local`、`GOPROXY=off`、`GOSUMDB=off`、`GOFLAGS=`、`go list -mod=readonly` 只读运行，需要本机有与 `go.mod` 兼容的 Go（当前 1.27+）。
 - **Workflow 静态检查（ENG-01 / ENG-02）**：`workflows_test.go` 用 `gopkg.in/yaml.v3` 解析 `.github/workflows/*.yml`（及 `.yaml`）的每个 `run:` 标量，禁止其中出现任何 `${{ ... }}` 表达式，避免 `github.*` / `inputs.*` / `steps.*` 等值在 shell 看到脚本前被展开造成命令注入；需要传入脚本的值必须写在步骤 `env:` 中，在 shell 里加引号并校验后再使用。`TestFindRunInterpolationsDetectsBadWorkflow` 用坏样例自测扫描器；`go test ./test/architecture` 与 `make check` / `make test-contract` 都会运行。

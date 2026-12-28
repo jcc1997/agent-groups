@@ -879,10 +879,10 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
 	}
-	// The in-memory broker cache is not covered by the DB transaction: drop it
+	// The in-memory session cache is not covered by the DB transaction: drop it
 	// too so a later auto-wake cannot resurrect the old runtime's session id.
-	if runtimeChanged && a.broker != nil {
-		a.broker.ForgetSession(agentID)
+	if runtimeChanged && a.runtime != nil {
+		a.runtime.ForgetSession(agentID)
 	}
 	if newRuntime != agent.Runtime || newModel != agent.Model {
 		a.recordSwitchModelAttempt(ctx, actorID, agent, agent.Runtime, agent.Model, newRuntime, newModel)

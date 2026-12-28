@@ -107,8 +107,8 @@ func (a *App) turnRecordEnd(ctx context.Context, agentID string, last *shared.La
 	}
 	agent, _, _ := a.store.GetAgent(ctx, agentID)
 	runtimeVersion := ""
-	if versioner, ok := a.runtime.(interface{ RuntimeVersion(string) string }); ok {
-		runtimeVersion = versioner.RuntimeVersion(agentID)
+	if a.runtime != nil {
+		runtimeVersion = a.runtime.RuntimeVersion(agentID)
 	}
 	outcome := "completed"
 	switch last.Status {

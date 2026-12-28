@@ -3,7 +3,8 @@
 // There are only two process types: the hub process and agent processes (dsh
 // Host + plugin, or the codex/claude/pi CLIs). Protocol drivers for codex,
 // claude and pi run in the hub process (per-agent goroutine, see manager.go);
-// the hub only sees this Port and the driver translates the native protocol.
+// the hub only sees the Port/AgentRuntime contract and the driver translates
+// the native protocol.
 package runtime
 
 import (
@@ -130,4 +131,81 @@ type Port interface {
 	Cancel(ctx context.Context, agentID string) error
 	Stop(ctx context.Context, agentID string) error
 	Events() <-chan Event
+}
+
+// ErrUnsupported marks an AgentRuntime capability that an implementation
+// cannot provide (for example token-bound cancel on the in-process Manager, or
+// supervisor State on the Hub-side node broker). Callers treat it as
+// "unsupported/unknown" and take the same fallback path as an old runtime; it
+// is never a transport failure and must not be retried as one.
+var ErrUnsupported = errors.New("runtime: unsupported capability")
+
+// AgentRuntime is the explicit execution-plane contract the Hub application
+// depends on. Port stays the minimal process-control surface (spawn, plain
+// send, cancel, stop, events); AgentRuntime adds the delivery, observation and
+// conditional-cancel capabilities that used to be discovered with anonymous
+// interface assertions spread across the app layer.
+//
+// Every implementation (in-process Manager, Hub-side nodeBroker, and the
+// legacy-Port adapter) follows the same unknown/unsupported semantics:
+//
+//   - SendWithSeqResult: seq is the Hub's per-agent delivery sequence. Runtimes
+//     without a node-side seq checkpoint (in-process Manager, legacy Port)
+//     accept and ignore it. Delivery idempotency is keyed by requestID. On a
+//     successful call an empty Applied is filled with the requested mode, so
+//     callers never have to normalize it.
+//   - ActiveTurn: known=false means the runtime cannot report active-turn state
+//     (old node, no runtime, legacy Port). Callers treat it as unknown and keep
+//     their existing fallback. known=true with active=false is an explicit idle
+//     report.
+//   - ActiveTurnInfo: known=false means the runtime has no reliable turn
+//     identity (old node, DSH plugin, legacy Port); callers must not issue a
+//     conditional cancel and fall back to followup. known=true with active=false
+//     or an empty turnID is also not cancellable.
+//   - State: reports the in-process supervisor lifecycle state. Returns a
+//     not-found error for an unknown agent and ErrUnsupported when the runtime
+//     has no supervisor state to report this way (nodeBroker). Any error means
+//     "unknown" to callers.
+//   - CachedDelivery: ok=false when the runtime keeps no requestID dedupe cache
+//     (nodeBroker, legacy Port) or when no successfully applied result is
+//     cached for requestID.
+//   - CancelTurn: conditionally cancels the exact active turn. cancelled=false
+//     with err=nil is a mismatch/already-ended turn no-op. ErrUnsupported means
+//     the runtime cannot reliably cancel a specific turn; callers skip the
+//     cancel and fall back without treating it as a failure.
+//   - CancelWithToken: token-bound cancel. ErrUnsupported means the runtime
+//     cannot bind a cancel to a turn token; callers must refuse the action and
+//     never fall back to an unconditional Cancel.
+//   - SessionID / RuntimeVersion: "" means unknown/unsupported.
+//   - ForgetSession: drops any in-memory session cache; a no-op when the
+//     implementation keeps none.
+type AgentRuntime interface {
+	Port
+
+	SendWithSeqResult(ctx context.Context, agentID, text string, mode Mode, requestID string, seq int64) (DeliveryResult, error)
+	ActiveTurn(agentID string) (active bool, known bool)
+	ActiveTurnInfo(agentID string) (active bool, turnID string, known bool)
+	State(agentID string) (State, error)
+	CachedDelivery(agentID, requestID string) (DeliveryResult, bool)
+	CancelTurn(ctx context.Context, agentID, expectedTurnID string) (cancelled bool, err error)
+	CancelWithToken(ctx context.Context, agentID, expectedTurnToken string) error
+	SessionID(agentID string) string
+	RuntimeVersion(agentID string) string
+	ForgetSession(agentID string)
+}
+
+// AsAgentRuntime returns port as an AgentRuntime. Implementations that already
+// satisfy AgentRuntime (Manager, nodeBroker) are returned unchanged. A runtime
+// that only implements the legacy Port is wrapped in an adapter that preserves
+// the historical fallback semantics: SendWithSeqResult falls back through the
+// legacy send extensions to Port.Send, observations return unknown/unsupported,
+// and conditional/token cancels report ErrUnsupported. A nil port stays nil.
+func AsAgentRuntime(port Port) AgentRuntime {
+	if port == nil {
+		return nil
+	}
+	if rt, ok := port.(AgentRuntime); ok {
+		return rt
+	}
+	return &portAgentRuntime{port: port}
 }

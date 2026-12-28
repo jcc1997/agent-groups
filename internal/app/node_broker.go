@@ -18,10 +18,11 @@ import (
 
 // M6.3 Hub-side Node broker (D8 §10.1).
 //
-// The broker implements runtime.Port so the application layer (delivery, turns,
-// runtime events, obs) keeps its existing call sites and its injectable
-// runtime.Port tests. Routing is resolved inside the broker from the agent's
-// persisted node_id; the Port signatures stay node-agnostic.
+// The broker implements runtime.AgentRuntime so the application layer
+// (delivery, turns, runtime events, obs) uses one explicit contract. Routing is
+// resolved inside the broker from the agent's persisted node_id; the contract
+// methods stay node-agnostic. Legacy runtime.Port test fakes are adapted by
+// runtime.AsAgentRuntime.
 const (
 	// nodeStartAckTimeout covers DSH first-start preparation (Manager ReadyTimeout
 	// 90s + PrepareTimeout 180s worst case). Tests/fake runtime ack immediately.
@@ -83,8 +84,8 @@ type nodeAgentProjection struct {
 	LastAckedAt time.Time
 }
 
-// nodeBroker is the Hub-side executor adapter for ag-node (implements
-// runtime.Port plus the optional interfaces the app already probes).
+// nodeBroker is the Hub-side executor adapter for ag-node. It implements the
+// explicit runtime.AgentRuntime contract over the node WebSocket.
 type nodeBroker struct {
 	app *App
 
@@ -120,7 +121,9 @@ func newNodeBroker(a *App) *nodeBroker {
 	}
 }
 
-// ----- runtime.Port -----
+// ----- runtime.AgentRuntime -----
+
+var _ runtime.AgentRuntime = (*nodeBroker)(nil)
 
 // Spawn sends hub.agent.start and waits for the node acknowledgement (sent
 // after Manager.Spawn returns: ready, or an error with a structured code).
@@ -297,6 +300,22 @@ func (b *nodeBroker) ActiveTurnInfo(agentID string) (active bool, turnID string,
 		}
 	}
 	return false, "", false
+}
+
+// State implements runtime.AgentRuntime. The Hub-side broker has no local
+// supervisor lifecycle state; node-reported state is exposed through
+// ActiveTurn/ActiveTurnInfo and the node projection. Returning ErrUnsupported
+// preserves the legacy "unknown" result for every delivery caller instead of
+// guessing from node projections.
+func (b *nodeBroker) State(agentID string) (runtime.State, error) {
+	return "", runtime.ErrUnsupported
+}
+
+// CachedDelivery implements runtime.AgentRuntime. The broker keeps no Hub-side
+// requestId result cache: node-side dedupe is authoritative and old nodes may
+// not provide one, so this is always a miss (the legacy assertion-miss result).
+func (b *nodeBroker) CachedDelivery(agentID, requestID string) (runtime.DeliveryResult, bool) {
+	return runtime.DeliveryResult{}, false
 }
 
 // CancelTurn sends a cancel bound to expectedTurnID; the node delegates to its
