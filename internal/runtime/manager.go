@@ -113,6 +113,15 @@ type Manager struct {
 
 	mu     sync.Mutex
 	agents map[string]*agentSupervisor
+	// spawnMu holds one mutex per agent id that serializes Manager.Spawn's
+	// check/register/start (single-flight; RT-12). The per-agent mutex is
+	// acquired without holding mu; Stop/Close never take it.
+	spawnMu map[string]*sync.Mutex
+	// stopGen is the per-agent explicit-Stop generation. Spawn captures it
+	// before acting and aborts with CodeStopped when an explicit Stop races
+	// with the spawn, so a concurrent Stop is never undone by Spawn (RT-12).
+	// Guarded by mu.
+	stopGen map[string]uint64
 	// conns tracks every accepted DSH plugin connection so Close can actively
 	// close them instead of waiting for a plugin process to exit (RT-09).
 	conns  map[*dshConn]struct{}
@@ -150,11 +159,13 @@ type Manager struct {
 // (NewManager(ManagerDeps) *Manager); callers that prefer an error can use New.
 func NewManager(deps ManagerDeps) *Manager {
 	m := &Manager{
-		deps:   normalizeDeps(deps),
-		log:    deps.Logger,
-		agents: make(map[string]*agentSupervisor),
-		conns:  make(map[*dshConn]struct{}),
-		events: make(chan Event, 512),
+		deps:    normalizeDeps(deps),
+		log:     deps.Logger,
+		agents:  make(map[string]*agentSupervisor),
+		spawnMu: make(map[string]*sync.Mutex),
+		stopGen: make(map[string]uint64),
+		conns:   make(map[*dshConn]struct{}),
+		events:  make(chan Event, 512),
 	}
 	if m.log == nil {
 		m.log = slog.Default()
@@ -287,6 +298,16 @@ func (m *Manager) agent(agentID string) *agentSupervisor {
 
 // Spawn starts (or reuses) the runtime process for spec. It returns once the
 // runtime reported ready, or with READY_TIMEOUT/SPAWN_FAILED on failure.
+//
+// Spawn is single-flight per agent (RT-12): the check, replacement and
+// registration run under a per-agent mutex, so concurrent Spawn calls create
+// at most one supervisor/driver. An alive supervisor is reused only when its
+// spec is compatible (same runtime/model/provider/env/workspace/prompt/
+// permissions, with the session-id rules below); a changed spec stops the old
+// supervisor and starts a new one instead of silently keeping the old config.
+// Session compatibility: the next SessionID may repeat the supervisor's
+// original requested SessionID or match its current runtime session; an empty
+// SessionID after a non-empty requested one (reset-session) restarts.
 func (m *Manager) Spawn(ctx context.Context, spec AgentSpec) error {
 	if err := m.Err(); err != nil {
 		return err
@@ -294,31 +315,80 @@ func (m *Manager) Spawn(ctx context.Context, spec AgentSpec) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// Remember whether the caller supplied an agent token before validateSpec
+	// generates one: an omitted token must not look like a spec change on a
+	// repeated Spawn.
+	tokenEnv := spec.TokenEnv
+	if tokenEnv == "" {
+		tokenEnv = "AG_AGENT_TOKEN"
+	}
+	autoToken := strings.TrimSpace(spec.Env[tokenEnv]) == ""
 	if err := m.validateSpec(&spec); err != nil {
 		return err
 	}
-	existing := m.agent(spec.AgentID)
+
+	spawnMu := m.agentSpawnMutex(spec.AgentID)
+	spawnMu.Lock()
+	defer spawnMu.Unlock()
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return newError(CodeStopped, false, "runtime manager is closed")
+	}
+	stopGen := m.stopGen[spec.AgentID]
+	existing := m.agents[spec.AgentID]
+	m.mu.Unlock()
+
+	if spawnCheckHook != nil {
+		spawnCheckHook(spec.AgentID)
+	}
+
 	if existing != nil && existing.alive() {
-		if err := existing.waitReady(ctx); err != nil {
-			return err
+		if autoToken && existing.spec.TokenEnv == spec.TokenEnv && existing.token != "" {
+			spec.Env[spec.TokenEnv] = existing.token
 		}
-		// Only report success for the same live run generation: if the
-		// supervisor stopped or crashed while waitReady blocked, fall through
-		// and replace it instead of reusing a dead runtime (RT-11).
-		if existing.alive() && m.agent(spec.AgentID) == existing {
-			return nil
+		if SpecReuseCompatible(existing.spec, existing.currentSessionID(), spec) {
+			if err := existing.waitReady(ctx); err != nil {
+				if aerr := m.spawnAborted(spec.AgentID, stopGen); aerr != nil {
+					return aerr
+				}
+				return err
+			}
+			// Only report success for the same live run generation: if the
+			// supervisor stopped or crashed while waitReady blocked, fall
+			// through and replace it instead of reusing a dead runtime (RT-11).
+			if existing.alive() && m.agent(spec.AgentID) == existing {
+				if aerr := m.spawnAborted(spec.AgentID, stopGen); aerr != nil {
+					return aerr
+				}
+				return nil
+			}
 		}
+	}
+	if aerr := m.spawnAborted(spec.AgentID, stopGen); aerr != nil {
+		return aerr
 	}
 	if existing != nil {
 		stopCtx, cancel := context.WithTimeout(context.Background(), m.deps.StopTimeout)
-		_ = existing.stop(stopCtx, m.deps.StopTimeout)
+		serr := existing.stop(stopCtx, m.deps.StopTimeout)
 		cancel()
+		if serr != nil && existing.alive() {
+			return newError(CodeSpawnFailed, true, "stop previous runtime for agent %s: %v", spec.AgentID, serr)
+		}
+		if aerr := m.spawnAborted(spec.AgentID, stopGen); aerr != nil {
+			return aerr
+		}
 	}
 	sup := newSupervisor(m, spec)
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return newError(CodeStopped, false, "runtime manager is closed")
+	}
+	if m.stopGen[spec.AgentID] != stopGen {
+		m.mu.Unlock()
+		return newError(CodeStopped, false, "agent %s was stopped during spawn", spec.AgentID)
 	}
 	m.agents[spec.AgentID] = sup
 	m.mu.Unlock()
@@ -327,7 +397,36 @@ func (m *Manager) Spawn(ctx context.Context, spec AgentSpec) error {
 		stopCtx, cancel := context.WithTimeout(context.Background(), m.deps.StopTimeout)
 		_ = sup.stop(stopCtx, m.deps.StopTimeout)
 		cancel()
+		if aerr := m.spawnAborted(spec.AgentID, stopGen); aerr != nil {
+			return aerr
+		}
 		return err
+	}
+	return nil
+}
+
+// agentSpawnMutex returns the per-agent single-flight lock used by Spawn.
+func (m *Manager) agentSpawnMutex(agentID string) *sync.Mutex {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	mu := m.spawnMu[agentID]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		m.spawnMu[agentID] = mu
+	}
+	return mu
+}
+
+// spawnAborted reports whether an explicit Stop or Close ran since Spawn
+// captured stopGen; a racing Spawn must not (re)start the agent.
+func (m *Manager) spawnAborted(agentID string, stopGen uint64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return newError(CodeStopped, false, "runtime manager is closed")
+	}
+	if m.stopGen[agentID] != stopGen {
+		return newError(CodeStopped, false, "agent %s was stopped during spawn", agentID)
 	}
 	return nil
 }
@@ -406,7 +505,10 @@ func (m *Manager) ActiveTurnInfo(agentID string) (active bool, turnID string, kn
 // Stop gracefully stops the agent runtime. Stopping an unknown or already
 // stopped agent is a no-op so the hub can retry shutdown safely.
 func (m *Manager) Stop(ctx context.Context, agentID string) error {
-	sup := m.agent(agentID)
+	m.mu.Lock()
+	m.stopGen[agentID]++
+	sup := m.agents[agentID]
+	m.mu.Unlock()
 	if sup == nil {
 		return nil
 	}
@@ -547,7 +649,27 @@ func (m *Manager) Close() error {
 	return nil
 }
 
+// cloneAgentSpec deep-copies the mutable parts of spec (Env map and Skills
+// slice) so validation/normalization never mutates a caller's shared spec and
+// concurrent Spawn calls with the same AgentSpec value do not race on its map.
+func cloneAgentSpec(spec AgentSpec) AgentSpec {
+	if spec.Env != nil {
+		env := make(map[string]string, len(spec.Env))
+		for key, value := range spec.Env {
+			env[key] = value
+		}
+		spec.Env = env
+	}
+	if spec.Skills != nil {
+		skills := make([]Skill, len(spec.Skills))
+		copy(skills, spec.Skills)
+		spec.Skills = skills
+	}
+	return spec
+}
+
 func (m *Manager) validateSpec(spec *AgentSpec) error {
+	*spec = cloneAgentSpec(*spec)
 	if spec.AgentID == "" {
 		return newError(CodeInvalidSpec, false, "agent id is required")
 	}
@@ -622,6 +744,11 @@ func (m *Manager) validateSpec(spec *AgentSpec) error {
 // lower it (restoring it afterwards) to exercise the timeout/recovery path
 // quickly without waiting 30s per runtime.
 var turnTimeoutMinMs = 30000
+
+// spawnCheckHook is a test-only seam invoked inside Spawn after acquiring the
+// per-agent spawn lock and capturing the existing supervisor, before acting on
+// it. nil in production.
+var spawnCheckHook func(agentID string)
 
 func generateToken() string {
 	buf := make([]byte, 24)
