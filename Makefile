@@ -1,6 +1,10 @@
-.PHONY: build build-linux node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-architecture test-helpers test-contract test-distributed test-race verify e2e
+.PHONY: build build-linux release node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-architecture test-helpers test-contract test-distributed test-race verify e2e
 
 VERSION ?= 0.1.0-dev
+# Target OS/arch for the local `make build` (release builds always use
+# explicit linux/amd64 in `make release`). Override via GOOS/GOARCH env.
+GOOS ?= $(shell go env GOOS)
+GOARCH ?= $(shell go env GOARCH)
 
 web:
 	cd web && pnpm install --frozen-lockfile && pnpm build
@@ -9,13 +13,21 @@ web:
 	cp -R web/dist/. internal/hub/webdist/files/
 	touch internal/hub/webdist/files/.gitkeep
 
+# Host build for local dev/tests. All flags (CGO_ENABLED=0, -trimpath,
+# -buildvcs=false, ldflags) live in scripts/lib/gobuild.sh and are shared with
+# build-linux, release and node-dist.
 build: web
-	go build -ldflags "-X main.version=$(VERSION)" -o bin/agent-groups ./cmd/agent-groups
+	GOOS="$(GOOS)" GOARCH="$(GOARCH)" ./scripts/build-binary.sh "$(VERSION)" bin/agent-groups
 
-# Manual deploy helper: build the Linux x86_64 binary (with embedded web) on a
-# different host, e.g. macOS. CI (ubuntu-latest) can use `make build` directly.
+# Manual Linux x86_64 build (with embedded web) for another host, e.g. macOS.
 build-linux: web
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-X main.version=$(VERSION)" -o bin/agent-groups-linux-amd64 ./cmd/agent-groups
+	GOOS=linux GOARCH=amd64 ./scripts/build-binary.sh "$(VERSION)" bin/agent-groups-linux-amd64
+
+# Single release build entry (used by release.yml): explicit linux/amd64 Hub
+# binary + node-dist for all platforms + checksum + deterministic build
+# metadata (dist/build-info.json). Same flags as local builds.
+release: web
+	./scripts/build-release.sh "$(VERSION)"
 
 # Hub-hosted node binaries + manifest for node self-update:
 # dist/node/<version>/{manifest.json,agent-groups-<platform>...}.

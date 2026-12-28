@@ -99,14 +99,6 @@ slugify() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's#[^a-z0-9._-]#-#g; s#-\{2,\}#-#g; s#^-*##; s#-*$##'
 }
 
-sha256_hex() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum | awk '{print $1}'
-  else
-    shasum -a 256 | awk '{print $1}'
-  fi
-}
-
 alloc_port() {
   used="$(ssh_run "cat '$PREVIEW_ROOT'/state/*.env 2>/dev/null | sed -n 's/^PORT=//p'")"
   p="$PREVIEW_PORT_MIN"

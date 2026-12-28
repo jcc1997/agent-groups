@@ -16,10 +16,10 @@
 | 部署前备份 | `scripts/deploy.sh` 切换二进制前经 `scripts/backup-data.sh`（stdin 传到主机）生成 `/var/backups/agent-groups/data-<UTC>.tgz`：`sqlite3` 在线 `.backup` 的一致 `hub.db` 快照（单文件，无 WAL/SHM）+ `config.toml`、`knowledge/`、`projects/`、`agents/`、`.git/` 等文件型数据 + `backup-manifest.txt`（含 `schema_user_version`）；明确排除 `workspaces/`、`node-dist/`、`obs/`、`images/`、`logs/`、`tmp/`、`cache/`、DB sidecar、socket/lock/tmp 文件；目录 0700、`.tgz`/`.sha256` 0600，保留最近 10 对，输出归档路径/sha256/schema 版本；**备份失败在切换前阻断部署** | 剩余缺口：同机保留、无周期/异地备份、无自动恢复演练；`workspaces/` 与 `images/` 不在部署备份内（需要时另行备份） |
 | 健康检查失败 | `scripts/deploy.sh` 部署前记录 `PRAGMA user_version`，失败时重新读取：schema 未变则切回上一 release、重启并轮询验证旧版本健康；schema 已变（或无法读取）则**不自动回滚**，停止服务并输出备份路径、上一 release、`scripts/restore-backup.sh` 与 runbook 指引，非零退出 | — |
 | 节点升级 | Hub 托管 `<dataDir>/node-dist/<version>/`，Boss 在界面点「更新」下发 `node.update`；节点自更新成功后原地 re-exec，**没有自动回滚**（REL-4）；早于 `node.update` 的旧节点需手工升级一次 | 节点自更新回滚未实现 |
-| 发布门禁 | `.github/workflows/release.yml` 的 `v*` 标签/手动触发经 `ancestry`（发布提交须是 `origin/main` 与 `origin/restart` 的祖先）→ `verify`（同 SHA 完整 `make verify`）→ `build` → `deploy`（`environment: production`）；`deploy` 只使用 build 产物并校验 checksum 与同 SHA（ENG-02，仓库文件已实现） | `production` 的 required reviewers、分支保护与 required checks 仍需 GitHub 管理员在远端 Settings 配置（未配置时无审批/保护）；发布前同 SHA `make verify` 证据仍按 release.md 检查表人工留存 |
+| 发布门禁 | `.github/workflows/release.yml` 的 `v*` 标签/手动触发经 `ancestry`（发布提交须是 `origin/main` 与 `origin/restart` 的祖先）→ `verify`（同 SHA 完整 `make verify`）→ `build`（同 SHA 调 `make release VERSION=<version>`，产物含 checksum 与 `dist/build-info.json`）→ `deploy`（`environment: production`）；`deploy` 只使用 build 产物并校验 checksum 与同 SHA（ENG-02，仓库文件已实现） | `production` 的 required reviewers、分支保护与 required checks 仍需 GitHub 管理员在远端 Settings 配置（未配置时无审批/保护）；发布前同 SHA `make verify` 证据仍按 release.md 检查表人工留存 |
 | Boss token 找回 | 首次启动只打印一次；设置页可「刷新 token」；**没有 CLI 找回/重置** | — |
 | 监控/告警 | 无；看 `journalctl -u agent-groups-hub` 与 `<dataDir>/logs/hub.log` | 监控告警、周期健康检查未实现（ENG-15） |
-| 工具依赖 | `scripts/deploy.sh` / `backup-data.sh` / `restore-backup.sh` 通过 `scripts/lib/sha256.sh` 计算 sha256（`sha256sum` → `shasum -a 256` → `openssl dgst -sha256`，macOS 无需 GNU coreutils）；需要 `ssh`、`scp`；Hub 主机需要 `sqlite3` CLI（缺失时 deploy preflight 直接失败并提示安装，不回退活 tar） | 构建入口与可复现性仍属 ENG-07 后续项 |
+| 工具依赖 | `scripts/deploy.sh` / `backup-data.sh` / `restore-backup.sh` 通过 `scripts/lib/sha256.sh` 计算 sha256（`sha256sum` → `shasum -a 256` → `openssl dgst -sha256`，macOS 无需 GNU coreutils）；需要 `ssh`、`scp`；Hub 主机需要 `sqlite3` CLI（缺失时 deploy preflight 直接失败并提示安装，不回退活 tar） | — |
 
 ## 2. 主机前置
 
@@ -27,7 +27,7 @@
 
 | 角色 | 需要 |
 |---|---|
-| 构建机（CI 或本地） | Go 1.27+（`go.mod`）、Node 24 + pnpm 10、git；Linux 上可用 `make build`，macOS 构建发往 Linux 的二进制用 `make build-linux` |
+| 构建机（CI 或本地） | Go 1.27+（`go.mod`）、Node 24 + pnpm 10、git；发布用唯一入口 `make release VERSION=<version>`（显式 linux/amd64，产物 `bin/agent-groups`、`bin/agent-groups.sha256`、`dist/node/<version>/`、`dist/build-info.json`）；本地可 `make build`（本机架构），macOS 手工构建发往 Linux 用 `make build-linux`（`bin/agent-groups-linux-amd64`）；三者与 `make node-dist` 共用 `scripts/lib/gobuild.sh` 可复现 flags |
 | 操作机（跑 `scripts/deploy.sh`） | bash、`ssh`、`scp`、`tar`、`mktemp`、任一 sha256 工具（优先 `sha256sum`，macOS 用 `shasum -a 256`，`openssl dgst -sha256` 兜底，由 `scripts/lib/sha256.sh` 选择）；到 Hub 主机的 SSH 私钥文件，且主机公钥已在 `~/.ssh/known_hosts`（脚本用 `StrictHostKeyChecking=yes`） |
 | Hub 主机 | Linux + systemd、`bash`、`curl`、`tar`、`findutils`/`coreutils`、`sqlite3` CLI（一致备份与恢复校验必需，如 `apt-get install -y sqlite3`；缺失时部署在切换前中止）、`journalctl`、`systemctl`、SSH 服务、`git`（可选；缺失只让自动 git 记录错误，不影响 Hub）、Caddy v2（Caddyfile 反代 + 自动 TLS） |
 | 远端 Node 主机（可选） | 同一版本的 `agent-groups` 二进制；systemd（Linux）或 launchd（macOS）；至少一个 runtime CLI 装在服务用户的 `PATH` 里；到 Hub 域名出站 443；无需入站端口 |
@@ -122,21 +122,22 @@ OPENCODE_API_KEY=<provider-key>
 在操作机（或由推送 `v*` 标签 / 手动触发 `.github/workflows/release.yml`）执行，前提是主机已按 4.1 装好 unit：
 
 ```bash
-# Linux 构建机：
-make build VERSION=<version>
-# 或 macOS 构建机（产物 bin/agent-groups-linux-amd64）：
-make build-linux VERSION=<version>
+# 构建机（Linux 或 macOS 均可）：单一发布入口，产出 bin/agent-groups（linux/amd64）、
+# bin/agent-groups.sha256、dist/node/<version>/ 与 dist/build-info.json
+make release VERSION=<version>
+# 仅需手工 Linux 二进制（不生成 node-dist/metadata）时也可：
+#   Linux: make build VERSION=<version>           -> bin/agent-groups
+#   macOS: make build-linux VERSION=<version>     -> bin/agent-groups-linux-amd64
 
 # 操作机：先确认 ssh 连通与 known_hosts 已固定主机公钥
 DEPLOY_HOST=<host> DEPLOY_USER=root \
 DEPLOY_SSH_KEY="$HOME/.ssh/deploy_key" \
-DEPLOY_BIN=bin/agent-groups-linux-amd64 \
-scripts/deploy.sh <version>          # Linux 上用 make build 时 DEPLOY_BIN 可省略
+scripts/deploy.sh <version>          # 默认 DEPLOY_BIN=bin/agent-groups
 ```
 
-CI 发布需要仓库 Secrets `DEPLOY_SSH_KEY`（部署私钥）与 `DEPLOY_KNOWN_HOSTS`（`ssh-keyscan -t ed25519 <host>` 的结果）；CI 在 Linux 上执行 `make build`，`DEPLOY_BIN` 用默认的 `bin/agent-groups`。
+CI 发布需要仓库 Secrets `DEPLOY_SSH_KEY`（部署私钥）与 `DEPLOY_KNOWN_HOSTS`（`ssh-keyscan -t ed25519 <host>` 的结果）；CI 在 Linux 上执行 `make release VERSION=<version>`，`DEPLOY_BIN` 用默认的 `bin/agent-groups`。
 
-`scripts/deploy.sh` 做的事：校验 version 标签（`[A-Za-z0-9._-]`）与本地二进制（用可移植 sha256 helper 打印哈希）→ 远端 preflight 建目录、`chmod 700 DATA_DIR`/备份目录、检查 `sqlite3` CLI 可用（缺失即中止）、建新 release 目录 → scp 二进制到新 release（失败清理该目录）→ 在切换前经 stdin 把 `scripts/backup-data.sh` 传到主机生成一致备份（`sqlite3 .backup` 的 `hub.db` 快照 + 文件型数据 + manifest，目录 0700、文件 0600、sha256 sidecar、保留 10 对；失败即中止部署并清理未上线 release 目录，不切换 `current`）→ 原子切 `current` → `systemctl daemon-reload && systemctl enable agent-groups-hub && systemctl restart agent-groups-hub` → 每秒轮询 `http://127.0.0.1:4517/api/v1/health` 最多 45 次，响应里必须出现 `"version":"<version>"` → 失败打印最近 30 行 journal：若 DB `PRAGMA user_version` 未变，切回上一个 release、重启并轮询验证旧版本健康；若 schema 已变或无法读取，**停止服务、不自动回滚**并输出备份路径/上一 release/恢复指引，非零退出 → 成功后清理旧 release → 若本地有 `dist/node/<version>/manifest.json`，上传 `node-dist`（失败时明确输出主二进制已上线、node-dist 未上传及补偿指引，并保留非零退出）。
+`scripts/deploy.sh` 做的事：校验 version 标签（`[A-Za-z0-9._-]`）与本地二进制（用可移植 sha256 helper `scripts/lib/sha256.sh` 打印哈希，支持 `sha256sum`/`shasum -a 256`/`openssl dgst -sha256`，macOS 无需 `sha256sum`）→ 远端 preflight 建目录、`chmod 700 DATA_DIR`/备份目录、检查 `sqlite3` CLI 可用（缺失即中止）、建新 release 目录 → scp 二进制到新 release（失败清理该目录）→ 在切换前经 stdin 把 `scripts/backup-data.sh` 传到主机生成一致备份（`sqlite3 .backup` 的 `hub.db` 快照 + 文件型数据 + manifest，目录 0700、文件 0600、sha256 sidecar、保留 10 对；失败即中止部署并清理未上线 release 目录，不切换 `current`）→ 原子切 `current` → `systemctl daemon-reload && systemctl enable agent-groups-hub && systemctl restart agent-groups-hub` → 每秒轮询 `http://127.0.0.1:4517/api/v1/health` 最多 45 次，响应里必须出现 `"version":"<version>"` → 失败打印最近 30 行 journal：若 DB `PRAGMA user_version` 未变，切回上一个 release、重启并轮询验证旧版本健康；若 schema 已变或无法读取，**停止服务、不自动回滚**并输出备份路径/上一 release/恢复指引，非零退出 → 成功后清理旧 release → 若本地有 `dist/node/<version>/manifest.json`，上传 `node-dist`（失败时明确输出主二进制已上线、node-dist 未上传及补偿指引，并保留非零退出）。
 
 首次启动（空数据目录）时 Hub 会生成随机 boss token 并把一次性登录链接打到 stdout/journal：
 
@@ -189,12 +190,11 @@ curl -fsS https://<domain>/api/v1/health
 首选 CI：推送 `v*` 标签或手动触发 `.github/workflows/release.yml`（两者都会在 ancestry 与同 SHA verify 通过后进入 `production` environment 审批再部署到默认主机；需要 `DEPLOY_SSH_KEY`/`DEPLOY_KNOWN_HOSTS` secrets，且管理员已在 GitHub 远端配置 `production` 的 required reviewers）。手工等价：
 
 ```bash
-# 构建机
-make build VERSION=<version>            # Linux（macOS 用 make build-linux VERSION=<version>）
-make node-dist VERSION=<version>        # 可选：生成 dist/node/<version>/（manifest + 4 平台）
+# 构建机（Linux 或 macOS 均可）：同时生成 bin/agent-groups、node-dist（manifest + 4 平台）、
+# checksum 与 dist/build-info.json
+make release VERSION=<version>
 # 操作机（在仓库检出目录，包含 dist/node/<version>/ 时 deploy.sh 会自动上传 node-dist）
 DEPLOY_HOST=<host> DEPLOY_USER=root DEPLOY_SSH_KEY="$HOME/.ssh/deploy_key" \
-DEPLOY_BIN=bin/agent-groups-linux-amd64 \
 scripts/deploy.sh <version>
 ```
 
@@ -367,7 +367,7 @@ journalctl -u agent-groups-hub -n 100 --no-pager
 
 ### 9.2 节点升级
 
-- **Hub 托管产物**：`scripts/deploy.sh <version>` 在本地存在 `dist/node/<version>/manifest.json` 时上传到 `<dataDir>/node-dist/<version>/`（平台：linux-amd64、linux-arm64、darwin-amd64、darwin-arm64；`make node-dist VERSION=<version>` 或 `scripts/build-node-dist.sh <version>` 生成；manifest 记录 size/sha256）。
+- **Hub 托管产物**：`scripts/deploy.sh <version>` 在本地存在 `dist/node/<version>/manifest.json` 时上传到 `<dataDir>/node-dist/<version>/`（平台：linux-amd64、linux-arm64、darwin-amd64、darwin-arm64；`make release VERSION=<version>`（含主二进制）或 `make node-dist VERSION=<version>` / `scripts/build-node-dist.sh <version>` 生成；与主二进制共用 `scripts/lib/gobuild.sh` 可复现 flags；manifest 记录 size/sha256）。
 - **Boss 下发自更新**：在 Hub「设置 → 执行节点」里对显示「更新」的在线节点点「更新」（`POST /api/v1/nodes/<id>/update`）。节点用自己的 node token 从 `/api/v1/node-dist/<version>/<platform>` 下载，校验 size 与 sha256、chmod 0755、在可执行文件同目录写临时文件并原子 rename 覆盖可执行文件，然后 `syscall.Exec` 原地重启（PID 不变，systemd/launchd 无需改配置），重连并上报新版本。
   - 前提：Node 服务用户对可执行文件所在目录有写权限；下载失败/校验失败会保留旧二进制并报 `UPDATE_FAILED`；**自更新没有自动回滚（REL-4）**，升级前保留上一版二进制副本，失败时停服换回旧二进制再启动。
   - 早于 `node.update` 的旧节点不认识该帧，需手工升级一次：停服务 → 替换 `/opt/agent-groups/bin/agent-groups` 为同版本构建产物 → 启动。
@@ -417,5 +417,5 @@ rm -rf /opt/agent-groups
 - ENG-02：仓库文件已补 `.github/workflows/ci.yml`（PR/main/restart CI）与 `release.yml` 门禁（ancestry → 同 SHA verify → build → deploy，`environment: production`）；仍需 GitHub 管理员在远端配置 `production` required reviewers、分支保护与 required checks，并完成首次运行及失败阻断演练；同 SHA 证据仍按 release.md 检查表人工留存。
 - ENG-06：真实 runtime smoke 默认 skip；受影响 runtime 的真实两轮+重启恢复证据按 [release.md](release.md) 检查表逐条记录，不能拿 fake runtime（e2e/distributed）代替。
 - REL-4：Node 自更新无自动回滚（§9.2）。
-- ENG-07：sha256 已改可移植 helper（`sha256sum`/`shasum`/`openssl`）并顺带兼容 macOS 操作机；构建入口与可复现性待收敛。
+- ENG-07：已收敛为单一发布入口 `make release VERSION=<version>`（显式 linux/amd64、`CGO_ENABLED=0`、`-trimpath`、`-buildvcs=false`，与 `make build`/`build-linux`/`node-dist` 共用 `scripts/lib/gobuild.sh`；产出 checksum 与确定性 `dist/build-info.json`）；workflow actions 固定 commit SHA，Node/pnpm 版本取 `.nvmrc`/`packageManager`；`deploy.sh`/`preview.sh` 复用 `scripts/lib/sha256.sh`（macOS 无 `sha256sum` 可用 `shasum`/`openssl`）。
 - ENG-14（单独决策）：LICENSE、版本来源单一化、CHANGELOG；本页不涉及。
