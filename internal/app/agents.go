@@ -118,7 +118,10 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 	}
 	cfgRaw := agents.Encode(cfg)
 
-	rawToken, hash := token.Generate(token.KindAgent)
+	rawToken, hash, gerr := token.Generate(token.KindAgent)
+	if gerr != nil {
+		return shared.CreateAgentResult{}, internal(gerr)
+	}
 
 	agent := shared.Agent{
 		ID:        agentID,

@@ -390,7 +390,10 @@ func ensureBossToken(db *sqlite.DB) (string, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("lookup boss token: %w", err)
 	}
-	raw, hash := token.Generate(token.KindBoss)
+	raw, hash, err := token.Generate(token.KindBoss)
+	if err != nil {
+		return "", fmt.Errorf("generate boss token: %w", err)
+	}
 	_, err = db.Exec(
 		`INSERT INTO access_tokens (id, token_hash, kind, created_at) VALUES (?, ?, ?, ?)`,
 		id.New("tok"), hash, token.KindBoss, time.Now().UTC().Format(time.RFC3339),

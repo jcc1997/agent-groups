@@ -135,7 +135,10 @@ func TestRotateBossTokenRevokesOldToken(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 
-	oldRaw, oldHash := token.Generate(token.KindBoss)
+	oldRaw, oldHash, gerr := token.Generate(token.KindBoss)
+	if gerr != nil {
+		t.Fatalf("generate old boss token: %v", gerr)
+	}
 	if err := env.store.InsertToken(ctx, "tok_boss_old", oldHash, token.KindBoss, "", nowString()); err != nil {
 		t.Fatalf("insert old boss token: %v", err)
 	}

@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/runtime"
@@ -100,5 +102,42 @@ func TestLastErrorPreservedOnRejectedTurnFinishedAndClearedOnRecovery(t *testing
 	detail, err = env.app.GetAgentDetail(ctx, agentID)
 	if err != nil || detail.Agent.LastError != "" {
 		t.Fatalf("detail.Agent.LastError after recovery to idle = %q err=%v, want empty", detail.Agent.LastError, err)
+	}
+}
+
+// TestErrorMessagesTruncateOnRuneBoundary covers CODE-12: long diagnostics are
+// capped at 4000 runes (not bytes) without splitting multi-byte characters on
+// the lastError, error-episode and recovery-failure paths.
+func TestErrorMessagesTruncateOnRuneBoundary(t *testing.T) {
+	env := newAppEnv(t)
+	agentID, _, _ := env.createLeader("周")
+	ctx := context.Background()
+
+	longCJK := strings.Repeat("错", 5000)
+	env.app.setLastErrorWithCode(agentID, longCJK, "")
+	got := env.app.lastErrorFor(agentID)
+	if !utf8.ValidString(got) || utf8.RuneCountInString(got) != 4000 {
+		t.Fatalf("lastError runes=%d valid=%v, want 4000 valid runes",
+			utf8.RuneCountInString(got), utf8.ValidString(got))
+	}
+
+	ev, ok := env.app.recordErrorEpisode(ctx, agentID, longCJK, "TURN_TIMEOUT")
+	if !ok {
+		t.Fatalf("recordErrorEpisode did not open an episode")
+	}
+	if !utf8.ValidString(ev.Message) || utf8.RuneCountInString(ev.Message) != 4000 {
+		t.Fatalf("episode message runes=%d valid=%v, want 4000 valid runes",
+			utf8.RuneCountInString(ev.Message), utf8.ValidString(ev.Message))
+	}
+
+	longEmoji := strings.Repeat("😀", 5000)
+	env.app.recordRecoveryFailure(ctx, agentID, longEmoji, "TURN_TIMEOUT")
+	latest, found, err := env.store.GetLatestAgentErrorEvent(ctx, agentID)
+	if err != nil || !found {
+		t.Fatalf("GetLatestAgentErrorEvent: found=%v err=%v", found, err)
+	}
+	if !utf8.ValidString(latest.Message) || utf8.RuneCountInString(latest.Message) != 4000 {
+		t.Fatalf("recovery message runes=%d valid=%v, want 4000 valid runes",
+			utf8.RuneCountInString(latest.Message), utf8.ValidString(latest.Message))
 	}
 }

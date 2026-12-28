@@ -236,7 +236,10 @@ func (a *App) CreateCoS(ctx context.Context, in CreateCoSInput) (CreateCoSResult
 		return CreateCoSResult{}, verr
 	}
 	cfgRaw := agents.Encode(cfg)
-	rawToken, hash := token.Generate(token.KindAgent)
+	rawToken, hash, gerr := token.Generate(token.KindAgent)
+	if gerr != nil {
+		return CreateCoSResult{}, internal(gerr)
+	}
 
 	agent := shared.Agent{
 		ID:        CoSAgentID,
