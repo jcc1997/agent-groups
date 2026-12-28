@@ -115,7 +115,8 @@ h1, h2, h3, p { margin: 0; }
 .msg { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: var(--space-2-5); }
 .msg.boss { margin-left: var(--space-18); }
 .msg-avatar { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--hair-strong); display: grid; place-items: center; font-family: var(--serif); font-size: 12px; background: var(--sheet-2); }
-.msg-meta { display: flex; gap: var(--space-1-75); align-items: baseline; font-family: var(--mono); font-size: 8.5px; color: var(--muted); margin-bottom: var(--space-0-75); }
+.msg-meta { display: flex; gap: var(--space-1-75); align-items: baseline; font-family: var(--mono); font-size: 12px; color: var(--muted); margin-bottom: var(--space-0-75); }
+.msg-author-name { font-family: var(--sans); font-size: 13px; color: var(--ink); font-weight: 500; }
 .boss-authored-badge {
   display: inline-flex;
   align-items: center;
@@ -1571,7 +1572,7 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
 }
 
 /* Message metadata is consistent across top-level and thread replies. */
-.msg-time { margin-left: auto; font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
+.msg-time { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .thread-role { color: var(--muted); font-family: var(--mono); font-size: 8px; }
 .thread-time { margin-left: auto; font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
 .thread-reply-meta { width: 100%; }
@@ -1992,3 +1993,56 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
 /* Inert mention targets (niuma etc.): keep the chip look, no click affordance. */
 .mention-chip[data-navigable="false"] { cursor: default; }
 .mention-chip[data-navigable="false"]:hover { text-decoration: none; }
+
+/* Message stream (PRD 6.2): date separators, 5-minute same-author groups and
+   collapsible long messages. */
+.message-date-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: .02em;
+}
+.message-date-divider::before,
+.message-date-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--hair);
+}
+/* Continuation messages omit the repeated avatar and name/time header while
+   keeping the same body column as the group's first message. */
+.msg.is-continuation { margin-top: calc(var(--space-1-5) - var(--space-4-5)); }
+.msg.is-continuation > .msg-avatar-wrap,
+.msg.is-continuation .msg-meta { display: none; }
+/* Long messages collapse to ~20 lines with a bottom fade until expanded. */
+.msg-collapse {
+  position: relative;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.msg-collapse.is-collapsed {
+  max-height: calc(20 * 1.7em);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.4em), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 3.4em), transparent 100%);
+}
+.msg-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  margin-top: var(--space-1-5);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--copper-ink);
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.msg-expand-btn:hover { text-decoration: underline; }
+.msg-expand-btn:focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; border-radius: 3px; }

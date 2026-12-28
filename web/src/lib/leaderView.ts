@@ -267,6 +267,7 @@ function baseMessageFields(chat: ChatMessage, ctx: MessageViewContext): LeaderMe
     reference: chat.reference,
     mentions: chat.mentions,
     at: formatClock(chat.ts),
+    ts: chat.ts,
     tokens: undefined,
     pending: chat.pending,
     failed: chat.failed,

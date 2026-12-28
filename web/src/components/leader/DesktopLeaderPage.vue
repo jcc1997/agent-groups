@@ -27,6 +27,7 @@ import { roomListKind, type RoomListRow } from '../../lib/roomList'
 import { hashTargetId, routePath } from '../../router'
 import { usePageSettled } from '../../lib/pageSettled'
 import { scrollElementIntoView } from '../../lib/hashScroll'
+import { buildMessageStream } from '../../lib/messageStream'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
 import { useMetaStore } from '../../stores/meta'
@@ -41,6 +42,7 @@ import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../Icon.vue'
 import IconButton from '../ui/IconButton.vue'
 import MessageBubble from '../ui/MessageBubble.vue'
+import MessageDateDivider from '../ui/MessageDateDivider.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import SplitLayout from '../ui/SplitLayout.vue'
 import TeamAvatar from '../ui/TeamAvatar.vue'
@@ -368,6 +370,18 @@ const {
 })
 
 const roomIsTeam = isTeamRoom
+const streamEntries = computed(() =>
+  buildMessageStream(currentMessages.value, {
+    hasThread: (message) =>
+      roomIsTeam.value && (repliesFor(message)?.length ?? 0) > 0,
+  }),
+)
+const streamEntryById = computed(
+  () => new Map(streamEntries.value.map((entry) => [entry.message.id, entry])),
+)
+function streamEntryOf(message: LeaderMessage) {
+  return streamEntryById.value.get(message.id)
+}
 const threadFullscreen = computed(
   () =>
     isTeamRoom.value &&
@@ -888,6 +902,10 @@ function roleOfMessage(message: LeaderMessage): string {
 
               <div class="timeline">
                 <template v-for="message in currentMessages" :key="message.id">
+                  <MessageDateDivider
+                    v-if="streamEntryOf(message)?.dateLabel"
+                    :label="streamEntryOf(message)?.dateLabel || ''"
+                  />
                   <MessageBubble
                     :id="'msg-' + message.id"
                     :class="{ 'is-msg-target': flashMessageId === message.id }"
@@ -913,6 +931,10 @@ function roleOfMessage(message: LeaderMessage): string {
                     :leader-name="leader.name"
                     :cos-name="cosView?.name || 'CoS'"
                     :at="message.at"
+                    :ts="message.ts"
+                    :is-latest="streamEntryOf(message)?.isLatest ?? false"
+                    :show-header="streamEntryOf(message)?.showHeader ?? true"
+                    :group-id="streamEntryOf(message)?.groupId ?? message.id"
                     :pending="message.pending"
                     :tone="message.from === 'boss' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
                     :on-reply="roomIsTeam ? () => startThread(message) : undefined"

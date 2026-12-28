@@ -16,6 +16,7 @@ import { appendQuoteHtml, quoteReferenceCard } from '../lib/chatQuoteDraft'
 import type { ReferenceCard } from '../lib/referenceCards'
 import { resolveCosStatus } from '../lib/cosStatus'
 import { pageLabelForUrl } from '../lib/pageContext'
+import { buildMessageStream } from '../lib/messageStream'
 import {
   modelErrorForRuntime,
   modelHintForRuntime,
@@ -35,6 +36,7 @@ import Composer from './ui/Composer.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
 import Icon from './Icon.vue'
 import MessageBubble from './ui/MessageBubble.vue'
+import MessageDateDivider from './ui/MessageDateDivider.vue'
 import ModelPicker from './ui/ModelPicker.vue'
 
 /**
@@ -168,6 +170,14 @@ watch(
 const visibleMessages = computed<LeaderMessage[]>(() =>
   messages.value.filter((message) => (message as LeaderMessage).kind !== 'decision'),
 )
+
+const streamEntries = computed(() => buildMessageStream(visibleMessages.value))
+const streamEntryById = computed(
+  () => new Map(streamEntries.value.map((entry) => [entry.message.id, entry])),
+)
+function streamEntryOf(message: LeaderMessage) {
+  return streamEntryById.value.get(message.id)
+}
 
 // Site records ("当时在看") show only when the recorded viewUrl differs from
 // the previously displayed record: repeated sends from the same page stay
@@ -746,6 +756,10 @@ watch(
         >{{ loadingEarlier ? '加载中…' : '加载更早的消息' }}</button>
         <div class="timeline cos-chat-timeline">
           <template v-for="message in visibleMessages" :key="message.id">
+            <MessageDateDivider
+              v-if="streamEntryOf(message)?.dateLabel"
+              :label="streamEntryOf(message)?.dateLabel || ''"
+            />
             <div
               v-if="firstUnreadId === message.id"
               class="new-messages-divider"
@@ -771,6 +785,10 @@ watch(
               :on-ref-quote="quoteReference"
               :tone="message.from === 'boss' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
               :at="message.at"
+              :ts="message.ts"
+              :is-latest="streamEntryOf(message)?.isLatest ?? false"
+              :show-header="streamEntryOf(message)?.showHeader ?? true"
+              :group-id="streamEntryOf(message)?.groupId ?? message.id"
               :pending="message.pending"
             />
             <button
@@ -985,7 +1003,7 @@ watch(
 .cos-chat-timeline { gap: var(--space-3); }
 /* CoS and Boss messages carry no avatars in the floating chat. */
 .cos-chat-timeline :deep(.msg-avatar-wrap) { display: none; }
-.cos-chat-timeline :deep(.msg-time) { font-size: 9.5px; }
+.cos-chat-timeline :deep(.msg-time) { font-size: 12px; }
 .cos-typing {
   display: flex;
   align-items: center;
