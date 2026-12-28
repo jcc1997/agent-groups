@@ -63,6 +63,17 @@ type Server struct {
 	mcpMaxInFlight   int
 	mcpNow           func() time.Time
 
+	// Request timeouts (SEC-7; zero = default) and the /nodes/join limiter
+	// state. Set before serving; tests override the timeout fields directly.
+	bodyReadTimeout       time.Duration
+	uploadBodyReadTimeout time.Duration
+	requestTimeout        time.Duration
+	joinMu                sync.Mutex
+	joinWindows           map[string][]time.Time
+	joinRateLimit         int
+	joinRateWindow        time.Duration
+	joinNow               func() time.Time
+
 	// sseDone is closed by BeginShutdown so active SSE handlers return
 	// promptly instead of keeping http.Server.Shutdown waiting for its full
 	// timeout (SSE handlers otherwise only watch r.Context()).
@@ -93,6 +104,10 @@ func New(d Deps) *Server {
 		mcpRatePerSecond: defaultMCPRatePerSecond,
 		mcpMaxInFlight:   defaultMCPMaxInFlight,
 		mcpNow:           time.Now,
+		joinWindows:      map[string][]time.Time{},
+		joinRateLimit:    defaultNodeJoinRateLimit,
+		joinRateWindow:   defaultNodeJoinRateWindow,
+		joinNow:          time.Now,
 		sseDone:          make(chan struct{}),
 	}
 }
@@ -115,7 +130,7 @@ func (s *Server) Handler() http.Handler {
 	// Boss API (boss token).
 	mux.Handle("GET /api/v1/meta", s.requireBoss(http.HandlerFunc(s.handleMeta)))
 	mux.Handle("POST /api/v1/nodes/join-token", s.requireBoss(http.HandlerFunc(s.handleIssueNodeJoinToken)))
-	mux.Handle("POST /api/v1/nodes/join", http.HandlerFunc(s.handleJoinNode))
+	mux.Handle("POST /api/v1/nodes/join", s.rateLimitNodeJoin(http.HandlerFunc(s.handleJoinNode)))
 	mux.Handle("GET /api/v1/nodes/ws", http.HandlerFunc(s.handleNodeWS))
 	mux.Handle("GET /api/v1/nodes", s.requireBoss(http.HandlerFunc(s.handleListNodes)))
 	mux.Handle("GET /api/v1/nodes/join-command", s.requireBoss(http.HandlerFunc(s.handleNodeJoinCommandHint)))
@@ -218,7 +233,10 @@ func (s *Server) Handler() http.Handler {
 
 	s.attachStatic(mux)
 
-	return securityHeaders(s.traceHTTP(s.guardLocalHost(mux)))
+	// securityHeaders stays outer and wrapper-free (SEC-4); traceHTTP records
+	// the effective status; requestTimeouts bounds non-streaming API/MCP
+	// requests while letting SSE, the node WebSocket and downloads pass through.
+	return securityHeaders(s.traceHTTP(s.requestTimeouts(s.guardLocalHost(mux))))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -446,6 +464,9 @@ func decodeJSON(r *http.Request, dst any) error {
 	defer func() { _ = r.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
+		if isTimeoutError(err) {
+			return shared.NewError(shared.CodeRequestTimeout, "request body read timed out").WithRetryable()
+		}
 		return shared.BadArg("read request body failed")
 	}
 	if len(strings.TrimSpace(string(body))) == 0 {

@@ -6,14 +6,34 @@ import (
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-groups/internal/infra/sqlite"
 )
+
+func TestNewHTTPServerTimeouts(t *testing.T) {
+	srv := newHTTPServer("127.0.0.1:0", http.NewServeMux())
+	if srv.ReadHeaderTimeout != hubReadHeaderTimeout || srv.ReadHeaderTimeout <= 0 {
+		t.Fatalf("ReadHeaderTimeout = %s, want %s", srv.ReadHeaderTimeout, hubReadHeaderTimeout)
+	}
+	if srv.ReadTimeout != hubReadTimeout || srv.ReadTimeout < time.Minute {
+		t.Fatalf("ReadTimeout = %s, want %s", srv.ReadTimeout, hubReadTimeout)
+	}
+	if srv.IdleTimeout != hubIdleTimeout || srv.IdleTimeout < time.Minute {
+		t.Fatalf("IdleTimeout = %s, want %s", srv.IdleTimeout, hubIdleTimeout)
+	}
+	// No global WriteTimeout: SSE streams / WebSockets / downloads are bounded
+	// per route in internal/hub, never cut mid-stream by the server config.
+	if srv.WriteTimeout != 0 {
+		t.Fatalf("WriteTimeout = %s, want 0 (per-route write bounds instead)", srv.WriteTimeout)
+	}
+}
 
 func TestMCPEndpointURLPrefersPublicURL(t *testing.T) {
 	tests := []struct {
