@@ -588,7 +588,7 @@ for tool in shasum openssl; do
   fi
 done
 [ -n "$portable_fallback" ] || fail_test "neither shasum nor openssl available for portable sha test"
-for tool in bash sh env dirname mkdir cp rm mv cat sed awk grep tail head date mktemp tar chmod sleep sqlite3 stat find ln ls python3 realpath; do
+for tool in bash sh env dirname mkdir cp rm mv cat sed awk grep tail head date mktemp tar gzip chmod sleep sqlite3 stat find ln ls python3 realpath; do
   real="$(command -v "$tool" 2>/dev/null || true)"
   [ -n "$real" ] || continue
   [ -e "$PORTABLE_BIN/$tool" ] && continue
