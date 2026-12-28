@@ -11,6 +11,7 @@ import { onUnauthorized } from './api/client'
 import { routeMeta, viewRouteFromRouter } from './router'
 import { setupRedirect, shouldShowSetup } from './lib/setupGate'
 import { useViewContextSync } from './composables/useViewContextSync'
+import { useMainScrollReset } from './composables/useMainScrollReset'
 import { nodeOverview } from './lib/teamSummary'
 import { useAgentsStore } from './stores/agents'
 import { useEventsStore } from './stores/events'
@@ -27,6 +28,7 @@ import type { Route } from './types'
 const router = useRouter()
 const routerRoute = useRoute()
 useViewContextSync()
+useMainScrollReset(routerRoute)
 
 const session = useSessionStore()
 const ui = useUiStore()
@@ -146,17 +148,6 @@ watch(
   () => events.resyncEpoch,
   (epoch) => {
     if (epoch) void nodes.load(true)
-  },
-)
-
-watch(
-  () => routerRoute.fullPath,
-  () => {
-    // With a #hash the shared scrollBehavior / page anchor helper owns the
-    // scroll; resetting `.main` here would fight a delayed anchor target.
-    if (routerRoute.hash) return
-    const main = document.querySelector<HTMLElement>('.main')
-    if (main) main.scrollTop = 0
   },
 )
 

@@ -115,7 +115,11 @@ export interface ScrollBehaviorOptions {
  */
 export function createScrollBehavior(options: ScrollBehaviorOptions = {}): RouterScrollBehavior {
   const timeoutMs = options.timeoutMs ?? HASH_TARGET_TIMEOUT_MS
-  return async (to) => {
+  return async (to, from) => {
+    // Only a new page (path / resolved params) resets the scroll position.
+    // Query-only or hash-only updates (issue filters, ?thread= deep links)
+    // leave the current scroll alone; same-page hash targets still scroll.
+    const samePage = typeof from?.path === 'string' && from.path === to.path
     if (to.hash) {
       const found = await scrollToHash(to.hash, {
         timeoutMs,
@@ -123,6 +127,7 @@ export function createScrollBehavior(options: ScrollBehaviorOptions = {}): Route
       })
       if (found) return false
     }
+    if (samePage) return false
     scrollMainToTop()
     return { top: 0 }
   }

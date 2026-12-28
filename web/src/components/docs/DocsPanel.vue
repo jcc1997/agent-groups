@@ -37,6 +37,8 @@ const props = withDefaults(
     path: string
     content?: string
     bytes?: number
+    /** True once the current file has loaded at least once (refresh keeps it on screen). */
+    loaded?: boolean
     loading?: boolean
     error?: string
     board?: BoardReadResult | null
@@ -54,6 +56,7 @@ const props = withDefaults(
   {
     content: '',
     bytes: 0,
+    loaded: false,
     loading: false,
     error: '',
     board: null,
@@ -385,7 +388,7 @@ onBeforeUnmount(() => {
     <!-- Ordinary markdown -->
     <template v-else-if="isMarkdown">
       <div
-        v-if="props.loading && !props.content"
+        v-if="props.loading && !props.content && !props.loaded"
         class="knowledge-file-skeleton"
         aria-hidden="true"
         data-testid="knowledge-file-loading"
@@ -396,74 +399,77 @@ onBeforeUnmount(() => {
         <div class="knowledge-file-skeleton-line medium"></div>
       </div>
 
-      <ErrorBanner
-        v-else-if="props.error"
-        message="文件加载失败，请重试。"
-        :hint="props.error"
-        :retrying="props.loading"
-        :on-retry="props.onRetryFile"
-        test-id="knowledge-file-error"
-      />
+      <template v-else>
+        <ErrorBanner
+          v-if="props.error"
+          class="docs-refresh-error"
+          :message="props.content ? '刷新失败，当前显示上次内容。' : '文件加载失败，请重试。'"
+          :hint="props.error"
+          :retrying="props.loading"
+          :on-retry="props.onRetryFile"
+          test-id="knowledge-file-error"
+        />
 
-      <template v-else-if="editing">
-        <p
-          v-if="externalUpdatePending"
-          class="docs-external-hint"
-          data-testid="doc-external-update-hint"
-          role="status"
-        >文件已在别处更新；当前草稿不会被覆盖，取消编辑后可查看最新内容，保存将覆盖远端版本。</p>
-        <textarea
-          ref="editorRef"
-          v-model="draft"
-          class="textarea ui-control docs-editor"
-          data-testid="doc-editor"
-          aria-label="编辑 Markdown 文档"
-          spellcheck="false"
-          :disabled="saving"
-          @keydown="onEditorKeydown"
-        ></textarea>
-        <p v-if="saveError" class="docs-save-error" data-testid="doc-save-error" role="alert">
-          {{ saveError }}
-        </p>
-        <div class="docs-edit-actions">
-          <Button
-            size="sm"
-            variant="solid"
-            data-testid="doc-save"
-            :loading="saving"
+        <template v-if="editing">
+          <p
+            v-if="externalUpdatePending"
+            class="docs-external-hint"
+            data-testid="doc-external-update-hint"
+            role="status"
+          >文件已在别处更新；当前草稿不会被覆盖，取消编辑后可查看最新内容，保存将覆盖远端版本。</p>
+          <textarea
+            ref="editorRef"
+            v-model="draft"
+            class="textarea ui-control docs-editor"
+            data-testid="doc-editor"
+            aria-label="编辑 Markdown 文档"
+            spellcheck="false"
             :disabled="saving"
-            :on-click="saveDoc"
-          >{{ saving ? '保存中…' : '保存' }}</Button>
-          <Button
-            size="sm"
-            variant="quiet"
-            data-testid="doc-cancel"
-            :disabled="saving"
-            :on-click="cancelEdit"
-          >取消</Button>
-          <span class="docs-edit-hint">⌘/Ctrl + Enter 保存 · Esc 取消</span>
-        </div>
+            @keydown="onEditorKeydown"
+          ></textarea>
+          <p v-if="saveError" class="docs-save-error" data-testid="doc-save-error" role="alert">
+            {{ saveError }}
+          </p>
+          <div class="docs-edit-actions">
+            <Button
+              size="sm"
+              variant="solid"
+              data-testid="doc-save"
+              :loading="saving"
+              :disabled="saving"
+              :on-click="saveDoc"
+            >{{ saving ? '保存中…' : '保存' }}</Button>
+            <Button
+              size="sm"
+              variant="quiet"
+              data-testid="doc-cancel"
+              :disabled="saving"
+              :on-click="cancelEdit"
+            >取消</Button>
+            <span class="docs-edit-hint">⌘/Ctrl + Enter 保存 · Esc 取消</span>
+          </div>
+        </template>
+
+        <EmptyState
+          v-else-if="!props.error && !props.content.trim()"
+          title="空文件"
+          description="这个文件暂时没有内容；点击编辑保存后这里会显示 Markdown。"
+          data-testid="knowledge-file-empty"
+        />
+
+        <MarkdownView
+          v-else-if="props.content"
+          class="knowledge-file-body docs-markdown-body"
+          data-testid="knowledge-file-body"
+          :source="props.content"
+        />
       </template>
-
-      <EmptyState
-        v-else-if="!props.content.trim()"
-        title="空文件"
-        description="这个文件暂时没有内容；点击编辑保存后这里会显示 Markdown。"
-        data-testid="knowledge-file-empty"
-      />
-
-      <MarkdownView
-        v-else
-        class="knowledge-file-body docs-markdown-body"
-        data-testid="knowledge-file-body"
-        :source="props.content"
-      />
     </template>
 
     <!-- Other deep-linked file: read-only raw text -->
     <template v-else>
       <div
-        v-if="props.loading && !props.content"
+        v-if="props.loading && !props.content && !props.loaded"
         class="knowledge-file-skeleton"
         aria-hidden="true"
         data-testid="knowledge-file-loading"
@@ -471,15 +477,18 @@ onBeforeUnmount(() => {
         <div class="knowledge-file-skeleton-line short"></div>
         <div class="knowledge-file-skeleton-line"></div>
       </div>
-      <ErrorBanner
-        v-else-if="props.error"
-        message="文件加载失败，请重试。"
-        :hint="props.error"
-        :retrying="props.loading"
-        :on-retry="retryCurrent"
-        test-id="knowledge-file-error"
-      />
-      <pre v-else class="knowledge-file-raw" data-testid="knowledge-file-body">{{ props.content }}</pre>
+      <template v-else>
+        <ErrorBanner
+          v-if="props.error"
+          class="docs-refresh-error"
+          :message="props.content ? '刷新失败，当前显示上次内容。' : '文件加载失败，请重试。'"
+          :hint="props.error"
+          :retrying="props.loading"
+          :on-retry="retryCurrent"
+          test-id="knowledge-file-error"
+        />
+        <pre v-if="props.content || !props.error" class="knowledge-file-raw" data-testid="knowledge-file-body">{{ props.content }}</pre>
+      </template>
     </template>
   </article>
 </template>
@@ -573,6 +582,9 @@ onBeforeUnmount(() => {
   line-height: 1.7;
   white-space: pre-wrap;
   tab-size: 2;
+}
+.docs-refresh-error {
+  margin-bottom: var(--space-3);
 }
 .docs-save-error,
 .docs-external-hint {

@@ -89,6 +89,7 @@ const {
   knowledgeLoading,
   knowledgeError,
   fileContent,
+  fileLoaded,
   fileLoading,
   fileError,
   fileNotFound,
@@ -598,6 +599,7 @@ function selectKnowledgeFile(path: string): void {
                   :path="knowledgeFileId"
                   :content="fileContent?.content ?? ''"
                   :bytes="fileContent?.bytes ?? 0"
+                  :loaded="fileLoaded"
                   :loading="fileLoading"
                   :error="fileError"
                   :board="board"

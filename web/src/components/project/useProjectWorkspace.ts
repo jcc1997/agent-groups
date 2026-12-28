@@ -220,6 +220,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   const knowledgeLoading = ref(false)
   const knowledgeError = ref('')
   const fileContent = ref<KnowledgeFileContent | null>(null)
+  const fileLoaded = ref(false)
   const fileLoading = ref(false)
   const fileError = ref('')
   const fileNotFound = ref(false)
@@ -712,6 +713,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   function resetFile(): void {
     fileSeq += 1
     fileContent.value = null
+    fileLoaded.value = false
     fileError.value = ''
     fileNotFound.value = false
     fileLoading.value = false
@@ -753,19 +755,34 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       return
     }
     const seq = ++fileSeq
+    // A background refresh of the open file keeps its current content on
+    // screen (no skeleton, no scroll jump); a new path starts from scratch.
+    const keepExisting = Boolean(fileContent.value && fileContent.value.path === path)
+    if (!keepExisting) {
+      fileContent.value = null
+      fileLoaded.value = false
+    }
     fileLoading.value = true
     fileError.value = ''
     fileNotFound.value = false
-    fileContent.value = null
     try {
       const file = await getKnowledgeFile(pid, path)
       if (seq !== fileSeq) return
       fileContent.value = file
+      fileLoaded.value = true
     } catch (cause) {
       if (seq !== fileSeq) return
-      fileContent.value = null
-      if (isNotFoundError(cause)) fileNotFound.value = true
-      else fileError.value = errorMessage(cause)
+      if (isNotFoundError(cause)) {
+        fileContent.value = null
+        fileLoaded.value = false
+        fileNotFound.value = true
+      } else {
+        fileError.value = errorMessage(cause)
+        if (!keepExisting) {
+          fileContent.value = null
+          fileLoaded.value = false
+        }
+      }
     } finally {
       if (seq === fileSeq) fileLoading.value = false
     }
@@ -817,6 +834,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       bytes: result.bytes,
       ...(result.updatedAt ? { updatedAt: result.updatedAt } : {}),
     }
+    fileLoaded.value = true
     fileError.value = ''
     fileNotFound.value = false
   }
@@ -1102,6 +1120,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     knowledgeLoading,
     knowledgeError,
     fileContent,
+    fileLoaded,
     fileLoading,
     fileError,
     fileNotFound,
