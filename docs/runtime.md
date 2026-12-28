@@ -6,8 +6,8 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 |---|---|---|---|
 | **Claude Code** | 长驻 `claude -p --input-format stream-json --output-format stream-json` | 已符合常驻标准 | 使用本机 `claude` CLI 登录态；per-agent workspace；权限模式映射见下 |
 | **Codex** | 长驻 `codex app-server` JSON-RPC | 已符合常驻标准 | `codex login`；每 agent 独立 `CODEX_HOME`，只读复制用户配置；thread sandbox 跟随权限模式（见下） |
-| **Pi** | 长驻 `pi --mode rpc` | 已接入（常驻 driver）；真机回合尚未补齐验收 | provider 凭据走 hub/node 环境变量 |
-| **DSH** | 长驻 DSH Host + plugin（Unix socket） | 已符合常驻标准 | 由 DSH 插件控制面连接；per-agent `DSH_HOME`；provider 凭据走环境 |
+| **Pi** | 长驻 `pi --mode rpc` | 已接入（常驻 driver）；真机回合尚未补齐验收 | provider 凭据走 hub/node 环境变量；usage 汇总回合内 `turn_end` 的 message/toolResults usage |
+| **DSH** | 长驻 DSH Host + plugin（Unix socket） | 已符合常驻标准 | 由 DSH 插件控制面连接；per-agent `DSH_HOME`；provider 凭据走环境；usage 由插件汇总回合内 `assistant/message` step usage |
 | **OpenCode** | 长驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1`（v2 HTTP API + SSE） | 已符合常驻标准（M10 完成，`c8fbab9`） | 见下方「OpenCode 现状」 |
 | `fake` | 进程内假 agent | 仅测试/开发 | `AG_E2E_FAKE_RUNTIME=1`；不调用模型，不可作为正式 runtime |
 
@@ -106,6 +106,13 @@ AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime/ -run 'TestRealDrive
 - turn 超时（M14，2026-12-18）：基于活跃 turn 所属 session 的**进展事件重置的空闲计时**（text delta、tool input/called/success/failed、usage.updated、execution.started、permission.asked）；其他 session、超时/取消后的迟到事件与未知事件不续命（取消/超时后启动的下一轮须先收到自己的 `execution.started` 才接受进展重置）。默认空闲预算 **10 分钟**，显式配置上限 **30 分钟**（manager 对 OpenCode 保证 ≥30s；显式 >175s 的 OpenCode 覆盖不再被截断）；其他 runtime 的 driver 默认 170s 与 manager 的 30s–175s 显式覆盖校验不变。真正静默超时 → interrupt → `TURN_TIMEOUT`（`code`/`message`/`retryable` 形状不变，可恢复）；可重试 `TURN_TIMEOUT` 由 supervisor 分类为可恢复 `stalled`（保留 `lastError`/kind=timeout），下一轮 `turn.finished`/`idle` 后沿用原 session 继续；若分类为终态 `error`，`lastError` 在 agent 保持 `error`（如 `turn.finished` 映射 idle 被拒绝）时保留，只有成功转换到 running/idle 才清除。
 - 已知边界：真实 Mac 的 mid-turn steer/cancel、`permission.asked→reply→ReadTool` 端到端与 own-tmp 读取/symlink 拒绝尚未做真机验收（fake server 单测 + 真实 v2.6.0 规则层 permission 测试覆盖）；SSE 断线重连不重放已错过事件；空 model 默认免费 `opencode/deepseek-v4.1-flash-free`；OpenCode v2 的 `GET /api/config` 会回显 env 明文，因此本地 API URL / password 只在 driver 内使用、不对外泄露。
 - 接入历史（M8 one-shot 接入与当时限制）与常驻 spike 已移出工作树，见 [history.md](history.md)（历史 M8/M10 记录）；当前实现以本节为准。
+
+## Token 用量：Pi 与 DSH（RT-03）
+
+- **形状**：`turn.finished` 事件的 `usage` 与共享 `runtime.Event.Usage` 一致：`{input, output, reasoning, cache:{read, write}}`（只统计 token，不含 cost）。无 usage 的回合不带 `usage` 字段。
+- **Pi**：每回合汇总本回合内所有 Pi `turn_end` 记录的 `message.usage` 与 `toolResults[].usage`（tool loop 多步、自动重试的多次 assistant message 累加；`reasoning` 已含在 `output` 里不重复加）。`turn_end` 到达时没有活跃 hub turn（取消/超时后的迟到记录）不计数；新回合与 `turn.end` 后清空累计，避免跨回合重复计数。
+- **DSH**：DSH `turn/end` 本身不带 usage；插件在 `assistant/message` 事件（每个 step 一条，含 `inputTokens/outputTokens/reasoningTokens?/cacheReadTokens?/cacheWriteTokens?`）累计到当前 turn，在 `turn/end` 时放进插件 `turn.finished` 事件的 `data.usage`；Go 侧按普通事件透传到 `runtime.Event.Usage`。`turn/start` 重置累计，`turn` 不匹配的迟到 `assistant/message` 忽略。失败重试的 `assistant/attempt` 不携带 usage，无法计数。
+- 证据：`internal/runtime/adapters/pi/pi_test.go`（多步+toolResults 汇总、重试合并、跨回合隔离、无 usage 缺省）、`internal/runtime/dsh_usage_test.go`（DSH 帧解析→`Event.Usage`）、`plugins/dsh/test/protocol.test.mjs`（插件多 step 汇总、无 usage/跨回合隔离）。
 
 ## 相关
 

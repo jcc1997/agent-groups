@@ -65,6 +65,7 @@ type rpcRecord struct {
 
 	AssistantMessageEvent *assistantMessageEvent `json:"assistantMessageEvent"`
 	Message               json.RawMessage        `json:"message"`
+	ToolResults           json.RawMessage        `json:"toolResults"`
 	ToolCallID            string                 `json:"toolCallId"`
 	ToolName              string                 `json:"toolName"`
 	IsError               *bool                  `json:"isError"`
@@ -72,6 +73,102 @@ type rpcRecord struct {
 
 	Method string `json:"method"`
 	Title  string `json:"title"`
+}
+
+// piTokenCounts is the per-turn token usage collected from Pi assistant
+// message/toolResult usage objects. It renders the same shape as the shared
+// runtime.Event Usage (input/output/reasoning + nested cache.read/write).
+type piTokenCounts struct {
+	Input      int64
+	Output     int64
+	Reasoning  int64
+	CacheRead  int64
+	CacheWrite int64
+}
+
+func (t *piTokenCounts) add(other piTokenCounts) {
+	t.Input += other.Input
+	t.Output += other.Output
+	t.Reasoning += other.Reasoning
+	t.CacheRead += other.CacheRead
+	t.CacheWrite += other.CacheWrite
+}
+
+func (t piTokenCounts) asMap() map[string]any {
+	return map[string]any{
+		"input":     t.Input,
+		"output":    t.Output,
+		"reasoning": t.Reasoning,
+		"cache": map[string]any{
+			"read":  t.CacheRead,
+			"write": t.CacheWrite,
+		},
+	}
+}
+
+// piUsageFields is the Pi Usage object (message-types.md): camelCase counters
+// reported per assistant message/toolResult. cost/totalTokens/cacheWrite1h are
+// deliberately ignored (tokens are accounted per counter; cacheWrite1h is a
+// subset of cacheWrite and totalTokens would double count).
+type piUsageFields struct {
+	Input      *float64 `json:"input"`
+	Output     *float64 `json:"output"`
+	Reasoning  *float64 `json:"reasoning"`
+	CacheRead  *float64 `json:"cacheRead"`
+	CacheWrite *float64 `json:"cacheWrite"`
+}
+
+func (u *piUsageFields) counts() (piTokenCounts, bool) {
+	if u == nil {
+		return piTokenCounts{}, false
+	}
+	var c piTokenCounts
+	found := false
+	take := func(dst *int64, v *float64) {
+		if v == nil {
+			return
+		}
+		*dst += int64(*v)
+		found = true
+	}
+	take(&c.Input, u.Input)
+	take(&c.Output, u.Output)
+	take(&c.Reasoning, u.Reasoning)
+	take(&c.CacheRead, u.CacheRead)
+	take(&c.CacheWrite, u.CacheWrite)
+	return c, found
+}
+
+// parsePiTurnUsage reads the assistant message usage plus any toolResults
+// usage (nested model work) carried by one Pi turn_end record.
+func parsePiTurnUsage(rec *rpcRecord) (piTokenCounts, bool) {
+	var total piTokenCounts
+	found := false
+	if len(rec.Message) > 0 {
+		var msg struct {
+			Usage *piUsageFields `json:"usage"`
+		}
+		if err := json.Unmarshal(rec.Message, &msg); err == nil {
+			if c, ok := msg.Usage.counts(); ok {
+				total.add(c)
+				found = true
+			}
+		}
+	}
+	if len(rec.ToolResults) > 0 {
+		var results []struct {
+			Usage *piUsageFields `json:"usage"`
+		}
+		if err := json.Unmarshal(rec.ToolResults, &results); err == nil {
+			for _, r := range results {
+				if c, ok := r.Usage.counts(); ok {
+					total.add(c)
+					found = true
+				}
+			}
+		}
+	}
+	return total, found
 }
 
 type getStateData struct {
@@ -161,6 +258,12 @@ type Adapter struct {
 	streaming bool
 	current   string
 	awaitRun  []string
+
+	// turnUsage accumulates this hub turn's token usage across Pi's inner
+	// assistant turns (tool loop, retries); usageSeen marks at least one
+	// usage object arrived. Reported on turn.end and reset per hub turn.
+	turnUsage piTokenCounts
+	usageSeen bool
 
 	stderrTail *tailBuffer
 	startedAt  time.Time
@@ -611,6 +714,7 @@ func (a *Adapter) handleRecord(rec *rpcRecord) {
 	case "agent_start":
 		a.handleAgentStart()
 	case "turn_end":
+		a.noteTurnUsage(rec)
 		if text := assistantText(rec.Message); text != "" {
 			a.emit.Event("text", map[string]any{"text": text})
 		}
@@ -663,10 +767,45 @@ func (a *Adapter) handleAgentStart() {
 			a.current = a.awaitRun[0]
 			a.awaitRun = a.awaitRun[1:]
 		}
+		a.resetTurnUsage()
 		a.emit.Event("turn.start", map[string]any{"requestId": a.current})
 		return
 	}
+	// A retried/restarted low-level run continues the same hub turn, so the
+	// usage accumulator is intentionally kept.
 	a.emit.Event("status", map[string]any{"phase": "agent_restart", "requestId": a.current})
+}
+
+// noteTurnUsage adds one Pi turn_end record's usage to the active hub turn.
+// Records arriving while no hub turn is active are ignored so late usage from
+// a cancelled/timed-out run cannot leak into the next turn.
+func (a *Adapter) noteTurnUsage(rec *rpcRecord) {
+	if a.current == "" {
+		return
+	}
+	counts, ok := parsePiTurnUsage(rec)
+	if !ok {
+		return
+	}
+	a.turnUsage.add(counts)
+	a.usageSeen = true
+}
+
+// takeTurnUsage returns this turn's usage in the shared runtime.Event shape
+// (nil when the runtime reported none) and resets the accumulator.
+func (a *Adapter) takeTurnUsage() map[string]any {
+	if !a.usageSeen {
+		a.resetTurnUsage()
+		return nil
+	}
+	usage := a.turnUsage.asMap()
+	a.resetTurnUsage()
+	return usage
+}
+
+func (a *Adapter) resetTurnUsage() {
+	a.turnUsage = piTokenCounts{}
+	a.usageSeen = false
 }
 
 func (a *Adapter) handleAgentSettled(rec *rpcRecord) {
@@ -683,7 +822,13 @@ func (a *Adapter) handleAgentSettled(rec *rpcRecord) {
 		if aborted {
 			reason = "aborted"
 		}
-		a.emit.Event("turn.end", map[string]any{"reason": reason, "requestId": requestID, "aborted": aborted})
+		data := map[string]any{"reason": reason, "requestId": requestID, "aborted": aborted}
+		if usage := a.takeTurnUsage(); usage != nil {
+			data["usage"] = usage
+		}
+		a.emit.Event("turn.end", data)
+	} else {
+		a.resetTurnUsage()
 	}
 	a.current = ""
 }
@@ -710,7 +855,11 @@ func (a *Adapter) onTurnTimeout(requestID string) {
 		a.sendAbort()
 	}
 	a.emit.RetryableErrorEvent("TURN_TIMEOUT", fmt.Sprintf("pi turn did not settle within %s", a.turnTimeout()))
-	a.emit.Event("turn.end", map[string]any{"reason": "timeout", "requestId": requestID})
+	timeoutData := map[string]any{"reason": "timeout", "requestId": requestID}
+	if usage := a.takeTurnUsage(); usage != nil {
+		timeoutData["usage"] = usage
+	}
+	a.emit.Event("turn.end", timeoutData)
 	if running {
 		a.current = ""
 		a.streaming = false
@@ -801,7 +950,11 @@ func (a *Adapter) sendPrompt(requestID, text string, degraded bool) {
 			if a.current == requestID {
 				a.current = ""
 				a.stopTurnTimer(requestID)
-				a.emit.Event("turn.end", map[string]any{"reason": "send_failed", "requestId": requestID})
+				data := map[string]any{"reason": "send_failed", "requestId": requestID}
+				if usage := a.takeTurnUsage(); usage != nil {
+					data["usage"] = usage
+				}
+				a.emit.Event("turn.end", data)
 			}
 			a.emit.SendResult(requestID, false, "", false, "SEND_REJECTED", a.sanitize(responseError(rec)))
 			return
@@ -812,12 +965,15 @@ func (a *Adapter) sendPrompt(requestID, text string, degraded bool) {
 			a.stopTurnTimer(requestID)
 			if a.current == requestID {
 				a.current = ""
+				a.resetTurnUsage()
 			}
 			if degraded {
 				a.emit.SendResultWithDegrade(requestID, true, "followup", true, "agent-idle", "", "")
 			} else {
 				a.emit.SendResult(requestID, true, "", false, "", "")
 			}
+			// A handled prompt starts no run and consumes no modeled tokens;
+			// never steal the accumulator of a different active turn here.
 			a.emit.Event("turn.end", map[string]any{"reason": "handled", "requestId": requestID})
 		default:
 			if degraded {

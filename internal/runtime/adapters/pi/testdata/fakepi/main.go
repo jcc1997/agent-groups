@@ -8,6 +8,7 @@
 //	                         (overrides FAKE_PI_HOLD_MS while readable)
 //	FAKE_PI_RECORD=<path>  append "prompt:"/"steer:" records
 //	FAKE_PI_DUMP_ENV=<path> write selected child env vars as JSON (test evidence)
+//	FAKE_PI_USAGE_TURNS=<json> per-prompt usage script (see usageTurn below)
 package main
 
 import (
@@ -31,7 +32,29 @@ var (
 	streaming bool
 	steers    []string
 	aborted   bool
+
+	usageTurns     []usageTurn
+	usageTurnIndex int
 )
+
+// usageTurn is one prompt's simulated usage shape:
+//
+//	{"steps":[usage...]}                 one attempt with these assistant steps
+//	{"attempts":[{"steps":[usage...]}]}  several low-level runs separated by
+//	                                     agent_end{willRetry:true}/agent_start
+//	{"toolResults":[usage...]}           usage on the first step's toolResults
+//
+// Each usage object uses the Pi AssistantMessage Usage field names
+// (input/output/cacheRead/cacheWrite/reasoning).
+type usageTurn struct {
+	Steps       []map[string]any `json:"steps"`
+	Attempts    []usageAttempt   `json:"attempts"`
+	ToolResults []map[string]any `json:"toolResults"`
+}
+
+type usageAttempt struct {
+	Steps []map[string]any `json:"steps"`
+}
 
 type command struct {
 	ID      string `json:"id"`
@@ -71,6 +94,11 @@ func main() {
 			}
 		}
 	}
+	if raw := os.Getenv("FAKE_PI_USAGE_TURNS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &usageTurns); err != nil {
+			logf("bad FAKE_PI_USAGE_TURNS: %v", err)
+		}
+	}
 	logf("fakepi started session=%s model=%s provider=%s", sessionID, modelID, provider)
 
 	scanner := bufio.NewScanner(os.Stdin)
@@ -101,7 +129,7 @@ func handle(cmd command) {
 		})
 	case "prompt":
 		respond(cmd.ID, "prompt", true, map[string]any{"disposition": "started"})
-		runPrompt(cmd.Message)
+		runPrompt(cmd.Message, nextUsageTurn())
 	case "steer":
 		if streaming {
 			steers = append(steers, cmd.Message)
@@ -119,7 +147,16 @@ func handle(cmd command) {
 	}
 }
 
-func runPrompt(text string) {
+func nextUsageTurn() usageTurn {
+	if usageTurnIndex >= len(usageTurns) {
+		return usageTurn{}
+	}
+	turn := usageTurns[usageTurnIndex]
+	usageTurnIndex++
+	return turn
+}
+
+func runPrompt(text string, turn usageTurn) {
 	streaming = true
 	aborted = false
 	steers = nil
@@ -143,16 +180,59 @@ func runPrompt(text string) {
 		if len(steers) > 0 {
 			final = steers[len(steers)-1]
 		}
+		emitTurnEnds(final, turn)
+		emit(map[string]any{"type": "agent_end", "willRetry": false})
+		finishRun()
+	}()
+}
+
+func emitTurnEnds(text string, turn usageTurn) {
+	attempts := turn.Attempts
+	if len(attempts) == 0 && len(turn.Steps) > 0 {
+		attempts = []usageAttempt{{Steps: turn.Steps}}
+	}
+	if len(attempts) == 0 {
 		emit(map[string]any{
 			"type": "turn_end",
 			"message": map[string]any{
 				"role":    "assistant",
-				"content": []any{map[string]any{"type": "text", "text": final}},
+				"content": []any{map[string]any{"type": "text", "text": text}},
 			},
 		})
-		emit(map[string]any{"type": "agent_end", "willRetry": false})
-		finishRun()
-	}()
+		return
+	}
+	firstStep := true
+	for i, attempt := range attempts {
+		if i > 0 {
+			emit(map[string]any{"type": "agent_start"})
+		}
+		for _, step := range attempt.Steps {
+			msg := map[string]any{
+				"role":    "assistant",
+				"content": []any{map[string]any{"type": "text", "text": text}},
+			}
+			if step != nil {
+				msg["usage"] = step
+			}
+			event := map[string]any{"type": "turn_end", "message": msg}
+			if firstStep && len(turn.ToolResults) > 0 {
+				results := make([]any, 0, len(turn.ToolResults))
+				for _, usage := range turn.ToolResults {
+					results = append(results, map[string]any{
+						"role":       "toolResult",
+						"toolCallId": "call-1",
+						"toolName":   "bash",
+						"content":    []any{},
+						"usage":      usage,
+					})
+				}
+				event["toolResults"] = results
+			}
+			firstStep = false
+			emit(event)
+		}
+		emit(map[string]any{"type": "agent_end", "willRetry": i < len(attempts)-1})
+	}
 }
 
 func finishRun() {

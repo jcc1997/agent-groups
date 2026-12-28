@@ -131,7 +131,7 @@ Markdown/MCP 等其它配置不在本插件：由 hub 在 profile patch（`cordi
 | event | data | 触发 |
 |---|---|---|
 | `turn.started` | `{turn}` | DSH `session/event` `turn/start` |
-| `turn.finished` | `{turn, reason, durationMs}` | DSH `turn/end`（reason 取 `reason.kind`） |
+| `turn.finished` | `{turn, reason, durationMs, usage?}` | DSH `turn/end`（reason 取 `reason.kind`）；`usage` 为本回合 `assistant/message` step usage 汇总（`{input, output, reasoning, cache:{read, write}}`），无 usage 时省略 |
 | `status` | `{status}` | DSH `agent/status`（`running`/`idle`），以及 ready 后 / agent 获取失败（`error`） |
 | `error` | `{code, message, retryable, phase?}` | 运行时错误（如 agent 获取失败） |
 | `turn.text` | `{turn, step, text}` | 仅 `AG_EMIT_TEXT=1`；D2 §8 明确 assistant text 不是 chat 数据 |
