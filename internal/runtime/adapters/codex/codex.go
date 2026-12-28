@@ -671,7 +671,7 @@ func (a *Adapter) onTimer(t timerEvent) {
 		if a.activeTurn == "" {
 			return
 		}
-		endData := map[string]any{"turnId": a.activeTurn, "reason": "timeout"}
+		endData := map[string]any{"turnId": a.activeTurn, "reason": "timeout", "timedOut": true}
 		a.attachTurnUsage(endData)
 		a.emit.Event("turn.end", endData)
 		a.turnUsage = tokenCounts{}
@@ -1130,6 +1130,13 @@ func (a *Adapter) onTurnCompleted(params json.RawMessage) {
 		a.debugf("bad turn/completed params: %v", err)
 		return
 	}
+	// Ignore a completion for a turn this adapter no longer tracks: timerForceEnd
+	// already emitted the terminal turn.end for a hung timed-out turn, so a
+	// late turn/completed from codex must not produce a duplicate terminal event.
+	if a.activeTurn == "" || (p.Turn.ID != "" && p.Turn.ID != a.activeTurn) {
+		a.debugf("ignoring turn/completed for inactive turn %s (active=%s)", p.Turn.ID, a.activeTurn)
+		return
+	}
 	status := p.Turn.Status
 	if status == "" {
 		status = "completed"
@@ -1141,6 +1148,13 @@ func (a *Adapter) onTurnCompleted(params json.RawMessage) {
 	if p.Turn.Error != nil {
 		data["errorMessage"] = adapterutil.Truncate(p.Turn.Error.Message, 1500)
 		data["errorCode"] = rpcErrorCode(p.Turn.Error.CodexErrorInfo)
+	}
+	if a.turnTimedOut {
+		// The adapter's own turn timer interrupted this turn. Codex answers
+		// turn/interrupt with status=interrupted; carry an explicit marker so
+		// the supervisor keeps counting consecutive timeout turns instead of
+		// resetting the streak on the literal reason (RT-14).
+		data["timedOut"] = true
 	}
 	a.attachTurnUsage(data)
 	a.emit.Event("turn.end", data)
