@@ -120,6 +120,10 @@ func (s *Server) handleNodeModelsRefresh(w http.ResponseWriter, r *http.Request)
 		defer func() { _ = r.Body.Close() }()
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		if err != nil {
+			if isTimeoutError(err) {
+				writeError(w, shared.NewError(shared.CodeRequestTimeout, "request body read timed out").WithRetryable())
+				return
+			}
 			writeError(w, shared.BadArg("read request body failed"))
 			return
 		}

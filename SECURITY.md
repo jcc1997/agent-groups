@@ -13,6 +13,7 @@
 - 外部访问时不要记录 `Authorization` 头，也不要记录 URL query（首次启动/预览的登录链接形如 `?token=<token>`，SPA 会立即把 token 移入存储并用 `history.replaceState` 从地址栏去掉）；反代请限制来源并开启 TLS。共享/多用户部署不在当前 v1 安全模型中（单 boss 安装）。
 - 长期 Boss/agent/node token 只通过 `Authorization: Bearer <token>` 请求头认证，服务端不接受 `?token=` 查询参数（浏览器 SSE 走 `fetch` 流、图片走 `fetch` + blob，不用 EventSource/`<img src>`）。预览实例的 state 文件（含一次性预览 token）为 0600、目录 0700。
 - Hub 对所有响应（静态 SPA、API、SSE）统一设置安全响应头：`Content-Security-Policy`（`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` 等）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`X-Frame-Options: DENY` 与最小 `Permissions-Policy`（`internal/hub/security_headers.go`；`deploy/Caddyfile` 不重复设置，保证直连与反代一致）。页面脚本全部外链（`/theme-boot.js`、`/offline.js` 与 Vite 构建产物），Composer 回灌草稿 HTML 经 DOM 白名单重建（`web/src/lib/composerHtml.ts`，不直接 `innerHTML`），mermaid SVG 经白名单净化（`web/src/lib/sanitizeSvg.ts`）；Markdown 保持 `html:false` + 链接白名单。
+- Hub HTTP 请求有界超时并限制公开 join 入口：`http.Server` 设 `ReadHeaderTimeout=10s`、`ReadTimeout=2m`、`IdleTimeout=120s`，不设全局 `WriteTimeout`（避免截断 SSE/WebSocket/下载）；非流式 API/MCP 请求体读默认 30s、图片上传 2m、handler 默认 60s（MCP 随 `mcp.tool_timeout_ms` 放宽），超时返回 408/503 JSON（`internal/hub/timeouts.go`）。唯一无鉴权的写入口 `POST /api/v1/nodes/join` 在解码 body 前按客户端地址限流（默认 20 次/分钟/IP 滑动窗口，超限 429 + `Retry-After`，不消费 join token，`internal/hub/join_limit.go`）。
 
 ## 部署运行用户与 root 运行风险（已接受决策，2026-12-28）
 

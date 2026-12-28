@@ -232,11 +232,7 @@ func runHub(args []string) error {
 		committer.SetTracer(autogitTracerAdapter{tracer: tracer})
 	}
 	srv := hub.New(hub.Deps{Config: cfg, App: application, DataDir: dataDir, WebDir: webDir, Version: version, Logger: slog.Default(), Tracer: tracer})
-	httpSrv := &http.Server{
-		Addr:              addr,
-		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	httpSrv := newHTTPServer(addr, srv.Handler())
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpSrv.ListenAndServe() }()
@@ -288,6 +284,29 @@ func runHub(args []string) error {
 			return nil
 		}
 		return fmt.Errorf("http serve: %w", err)
+	}
+}
+
+// Hub HTTP connection timeouts (SEC-7). No global WriteTimeout: SSE streams,
+// node WebSockets and large file downloads are long-lived; per-route read/
+// handler/write bounds live in internal/hub/timeouts.go instead.
+const (
+	hubReadHeaderTimeout = 10 * time.Second
+	// hubReadTimeout is the connection-level cap for reading a whole request
+	// including its body. It is generous enough for slow image uploads; hub
+	// middleware tightens normal JSON API bodies to 30s.
+	hubReadTimeout = 2 * time.Minute
+	// hubIdleTimeout closes idle keep-alive connections between requests.
+	hubIdleTimeout = 120 * time.Second
+)
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: hubReadHeaderTimeout,
+		ReadTimeout:       hubReadTimeout,
+		IdleTimeout:       hubIdleTimeout,
 	}
 }
 

@@ -49,6 +49,10 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	var req rpcRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err := dec.Decode(&req); err != nil {
+		if isTimeoutError(err) {
+			writeRPCErrorStatus(w, http.StatusRequestTimeout, nil, -32000, "request body read timed out")
+			return
+		}
 		writeRPCError(w, nil, -32700, "parse error")
 		return
 	}
