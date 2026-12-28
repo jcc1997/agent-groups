@@ -7,8 +7,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"agent-groups/internal/platform/config"
 )
@@ -78,5 +81,124 @@ func TestSetupWritesHubLog(t *testing.T) {
 	info, _ := os.Stat(filepath.Join(dir, "logs", "hub.log"))
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("hub.log mode = %v, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestSetupDisabledWritesNoHubLog(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.Obs.Enabled = false
+	rt, err := Setup(cfg, dir)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	rt.Logger.Info("quiet instance")
+	if err := rt.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "logs", "hub.log")); !os.IsNotExist(err) {
+		t.Fatalf("hub.log created with obs.enabled=false: %v", err)
+	}
+}
+
+func TestMetricsWriterRotatesBySizeWithBackupCap(t *testing.T) {
+	dir := t.TempDir()
+	rot := LogRotation{MaxFileBytes: 700, MaxBackups: 2, Retention: time.Hour, MaxTotalMB: 1}
+	m := NewMetricsWriterWithRotation(dir, rot)
+	pad := strings.Repeat("m", 200)
+	for i := 0; i < 12; i++ {
+		if err := m.Append(map[string]any{"ts": i, "pad": pad}); err != nil {
+			t.Fatalf("append: %v", err)
+		}
+	}
+	if err := m.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	base := filepath.Join(dir, "obs", "metrics.jsonl")
+	info, err := os.Stat(base)
+	if err != nil {
+		t.Fatalf("active metrics missing: %v", err)
+	}
+	if info.Size() == 0 || info.Size() > rot.MaxFileBytes {
+		t.Fatalf("active metrics size = %d, want 0 < size <= %d", info.Size(), rot.MaxFileBytes)
+	}
+	for i := 1; i <= rot.MaxBackups; i++ {
+		if _, err := os.Stat(base + "." + strconv.Itoa(i)); err != nil {
+			t.Fatalf("backup %d missing: %v", i, err)
+		}
+	}
+	if _, err := os.Stat(base + "." + strconv.Itoa(rot.MaxBackups+1)); !os.IsNotExist(err) {
+		t.Fatalf("backup beyond cap exists: %v", err)
+	}
+	entries, _ := os.ReadDir(filepath.Join(dir, "obs"))
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join(dir, "obs", e.Name()))
+		if err != nil {
+			t.Fatalf("read %s: %v", e.Name(), err)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			if line == "" {
+				continue
+			}
+			var rec map[string]any
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatalf("invalid metrics line in %s: %v (%q)", e.Name(), err, line)
+			}
+		}
+	}
+}
+
+func TestTurnRecorderRotatesAndIsConcurrentSafe(t *testing.T) {
+	dir := t.TempDir()
+	rot := LogRotation{MaxFileBytes: 700, MaxBackups: 2, Retention: time.Hour, MaxTotalMB: 1}
+	rec := NewTurnRecorderWithRotation(filepath.Join(dir, "logs"), rot)
+	pad := strings.Repeat("t", 200)
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				if err := rec.Append("ag_1", map[string]any{"agentId": "ag_1", "phase": "start", "g": g, "i": i, "pad": pad}); err != nil {
+					t.Errorf("append: %v", err)
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	if err := rec.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	agentDir := filepath.Join(dir, "logs", "turns", "ag_1")
+	entries, err := os.ReadDir(agentDir)
+	if err != nil {
+		t.Fatalf("readdir turns: %v", err)
+	}
+	if len(entries) == 0 || len(entries) > 1+rot.MaxBackups {
+		t.Fatalf("turns file count = %d, want 1..%d", len(entries), 1+rot.MaxBackups)
+	}
+	for _, e := range entries {
+		path := filepath.Join(agentDir, e.Name())
+		info, err := e.Info()
+		if err != nil {
+			t.Fatalf("info: %v", err)
+		}
+		if info.Size() > rot.MaxFileBytes {
+			t.Fatalf("%s size = %d, want <= %d", e.Name(), info.Size(), rot.MaxFileBytes)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", e.Name(), err)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			if line == "" {
+				continue
+			}
+			var rec map[string]any
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatalf("invalid turn line in %s: %v (%q)", e.Name(), err, line)
+			}
+		}
 	}
 }

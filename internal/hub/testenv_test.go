@@ -170,6 +170,8 @@ func newTestEnvOpts(t *testing.T, mutate func(*app.Deps)) *testEnv {
 		DeliveryWindow: 20 * time.Millisecond,
 		MCPQPS:         10000,
 		ObsEnabled:     true,
+		TurnRecords:    true,
+		Metrics:        true,
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
 		Tracer:         tracer,
