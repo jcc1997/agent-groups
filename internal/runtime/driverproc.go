@@ -233,7 +233,7 @@ func (s *agentSupervisor) killAgentProcessFromPIDFile() {
 	if parseErr != nil || pid <= 0 || pid == os.Getpid() {
 		return
 	}
-	if processAlive(pid) {
+	if processTreeAlive(pid) {
 		s.log.Warn("killing external agent process", "agent", s.spec.AgentID, "pid", pid)
 		terminateProcess(pid, 2*time.Second)
 	}

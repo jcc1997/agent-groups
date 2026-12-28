@@ -28,6 +28,10 @@
 //	                           thread/tokenUsage/updated with total=element N-1
 //	                           and a fixed sentinel `last` breakdown
 //	FAKE_CODEX_USAGE_DUPLICATE=1 emit the token usage notification twice per turn
+//	FAKE_CODEX_CHILD_PID_FILE=<path> spawn a long-lived `sleep` child (inherits
+//	                           the process group) and record its pid there
+//	FAKE_CODEX_HOLD_AFTER_EOF=1 keep running after stdin EOF instead of
+//	                           exiting, so a stop kills it via signal/group
 package main
 
 import (
@@ -35,6 +39,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -66,6 +71,7 @@ func main() {
 	dumpEnv()
 	startCount = crashTick()
 	logf("fakecodex app-server started args=%v start=%d", os.Args[1:], startCount)
+	spawnTestChild()
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	for scanner.Scan() {
@@ -82,6 +88,30 @@ func main() {
 		}
 		handle(req)
 	}
+	if os.Getenv("FAKE_CODEX_HOLD_AFTER_EOF") == "1" {
+		// Simulate an app-server that does not exit on stdin EOF so tests can
+		// exercise kill(-pid) on the process group instead of self-exit.
+		for {
+			time.Sleep(time.Hour)
+		}
+	}
+}
+
+// spawnTestChild starts a long-lived tool-like subprocess and records its pid
+// in FAKE_CODEX_CHILD_PID_FILE. The child inherits fakecodex's process group,
+// so a process-group signal (kill(-pid)) must reach it too.
+func spawnTestChild() {
+	path := os.Getenv("FAKE_CODEX_CHILD_PID_FILE")
+	if path == "" {
+		return
+	}
+	child := exec.Command("sleep", "60")
+	if err := child.Start(); err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	_ = os.WriteFile(path, []byte(strconv.Itoa(child.Process.Pid)+"\n"), 0o600)
+	go func() { _ = child.Wait() }()
 }
 
 func handle(req rpcRequest) {

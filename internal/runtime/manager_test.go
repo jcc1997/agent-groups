@@ -889,6 +889,67 @@ func TestOrphanCleanupAndStaleSocket(t *testing.T) {
 	}
 }
 
+// TestOrphanCleanupKillsProcessGroupChildren pins RT-06's process-group
+// cleanup: an agent leader can die (crash, SIGKILL, Pdeathsig) while children
+// it spawned remain in its process group (pgid == leader pid). Startup orphan
+// cleanup must reap those group members too, not only a live leader pid.
+func TestOrphanCleanupKillsProcessGroupChildren(t *testing.T) {
+	dataDir, err := os.MkdirTemp("", "agrt-og-")
+	if err != nil {
+		t.Fatalf("temp dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dataDir) })
+	agentDir := filepath.Join(dataDir, "agents", "ag-orphan-group")
+	if err := os.MkdirAll(agentDir, 0o700); err != nil {
+		t.Fatalf("mkdir agent dir: %v", err)
+	}
+
+	childPidPath := filepath.Join(t.TempDir(), "child.pid")
+	// Leader in its own process group starts a long-lived child, records the
+	// child pid, and waits. Killing the leader leaves the child in group pid.
+	leader := exec.Command("sh", "-c", `sleep 60 & echo $! > "$1"; wait`, "sh", childPidPath)
+	leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := leader.Start(); err != nil {
+		t.Fatalf("start group leader: %v", err)
+	}
+	leaderPID := leader.Process.Pid
+	t.Cleanup(func() {
+		_ = syscall.Kill(-leaderPID, syscall.SIGKILL)
+		if childPID := readPidFile(t, childPidPath); childPID > 0 {
+			_ = syscall.Kill(childPID, syscall.SIGKILL)
+		}
+	})
+	var childPID int
+	eventually(t, 5*time.Second, func() bool {
+		childPID = readPidFile(t, childPidPath)
+		return childPID > 0
+	})
+
+	if err := syscall.Kill(leaderPID, syscall.SIGKILL); err != nil {
+		t.Fatalf("kill leader: %v", err)
+	}
+	_ = leader.Wait()
+	if processAlive(leaderPID) {
+		t.Fatalf("leader %d still alive after SIGKILL", leaderPID)
+	}
+	if !processAlive(childPID) {
+		t.Fatalf("group child %d died with its leader; test setup invalid", childPID)
+	}
+	if !processGroupAlive(leaderPID) {
+		t.Fatalf("processGroupAlive(%d) = false, want true while child %d remains", leaderPID, childPID)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "agent.pid"), []byte(fmt.Sprintf("%d\n", leaderPID)), 0o600); err != nil {
+		t.Fatalf("write agent.pid: %v", err)
+	}
+
+	m := NewManager(ManagerDeps{DataDir: dataDir, Version: "test", Logger: testLogger(), DSHBin: fakeDSHBin, SkipDSHInstall: true})
+	if err := m.Err(); err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	eventually(t, 5*time.Second, func() bool { return !processAlive(childPID) })
+}
+
 func TestSpawnUnknownAndInvalidSpecs(t *testing.T) {
 	m := newTestManager(t, nil)
 	ctx := context.Background()
