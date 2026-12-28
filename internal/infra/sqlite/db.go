@@ -324,7 +324,7 @@ var platformSkillDescriptions = map[string]string{
 	"kickoff-project":   "需求聊清后，分 Track、写 Playbook、建首批 issue 并复述等 Boss 说开工。",
 	"talk-to-leaders":   "派活、回答、追问、改方向、协调 Leader：先办哪一件、六种来回、怎么说到位。",
 	"review-frame":      "看 Leader 的 Frame 是否过关，按 Frame 逐条验收并向 Boss 说明要看什么。",
-	"show-boss-page":    "在 Boss 正聊这件事时，用 page_router 把页面带到对应位置。",
+	"show-boss-page":    "在 Boss 正聊这件事时，用 page_router 把页面带到对应位置；页面上下文不随消息送达，需要时先 action=current 确认 Boss 当前页。",
 	"write-frame":       "接到 issue 先看真实材料，先写怎样算完成，再倒推动哪里和拆哪些 task。",
 	"advance-issue":     "接手 issue、决定先做哪个，发出 Rollup、Final Rollup 和 Proposal。",
 	"lead-niuma":        "派 task、写 Brief、按 Handback 看结果并安排独立复核。",

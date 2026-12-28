@@ -350,7 +350,7 @@ flowchart TB
 | 模块 | 职责 | 主要数据 | 现状和改法 |
 |---|---|---|---|
 | **CoS** | 唯一的 CoS：它是谁、手上有什么在等它、它自己的空间 | 一个 CoS 角色；一份「等我处理」清单，由 issue 和 task 的状态算出来 | 〔改造〕Secretary 的单例、管理类工具可以留。它的 site 现在跟着 Boss 走，会漏掉别处的消息，改成永远在 CoS Chat |
-| **CoS Chat** | Boss 和 CoS 的一个连续对话；CoS 知道 Boss 在看哪一页，也能翻页 | 底层就是现有的 Boss 房间，每条消息多记 Boss 当时在看哪个 URL | 〔新增〕界面全新，消息的保存、图片、引用沿用 |
+| **CoS Chat** | Boss 和 CoS 的一个连续对话；CoS 需要时用 `page_router action=current` 查看 Boss 在看哪一页，也能翻页 | 底层就是现有的 Boss 房间，每条消息只在 Boss 侧多记 Boss 当时在看哪个 URL（不随消息送给 Agent） | 〔新增〕界面全新，消息的保存、图片、引用沿用 |
 
 ### 项目管理 Track
 
@@ -501,7 +501,7 @@ flowchart TB
 | **Leader** | 在 Leader 房间和自己的团队房间之间走动：在哪里说话就到哪里，也可以用 `room_enter` 过去 | 所在房间的消息；Niuma 在团队房间说的话，不管它在不在都送到 | 不在 Leader 房间时，CoS 说的话 |
 | **Niuma** | **永远在团队房间** | 自己参与的 thread、@ 它的，和 Leader 发给所有人的 | 没有别的房间 |
 
-- **CoS 不再跟着 Boss 走。** 现在 Secretary 的 site 等于 Boss 正在看的房间，所以 Boss 换个页面，它就收不到原来的消息。固定在 CoS Chat 之后，Boss 随时找得到它，Leader 的消息也不会漏。Boss 在看哪一页，由 URL 告诉 CoS，见 4.9。
+- **CoS 不再跟着 Boss 走。** 现在 Secretary 的 site 等于 Boss 正在看的房间，所以 Boss 换个页面，它就收不到原来的消息。固定在 CoS Chat 之后，Boss 随时找得到它，Leader 的消息也不会漏。Boss 在看哪一页，CoS 需要时用 `page_router action=current` 查看（Boss 页面上下文不随消息送达），见 4.9。
 - **团队房间**对 CoS 是能看、不提醒，@ 它才有 notice。Boss 在那里说了话，CoS 也会收到 notice，因为后面由它接着跟。
 - **Boss 在团队房间说话**，没 @ 人就当作 @ 了 Leader。
 
@@ -1037,7 +1037,9 @@ sequenceDiagram
 
 ## 4.9 CoS 怎么操作页面
 
-Boss 和 CoS 看的是同一个页面。像两个人坐在同一块屏幕前：**CoS 知道 Boss 在看什么，能改里面的内容，也能翻到某一页给 Boss 看。**
+Boss 和 CoS 看的是同一个页面。像两个人坐在同一块屏幕前：**CoS 需要时能看到 Boss 在看什么，能改里面的内容，也能翻到某一页给 Boss 看。**
+
+Boss 页面上下文不会随消息送到 CoS 或任何 Agent，只保留在 Boss 侧「当时在看」的记录里；CoS 需要知道 Boss 当前页时，先调用 `page_router` 的 `action=current` 确认，再按需 `push`/`replace`；页面跨项目时先确认/解析项目或 issue 再行动。
 
 ```mermaid
 sequenceDiagram
@@ -1047,8 +1049,9 @@ sequenceDiagram
   participant C as CoS
   Note over B,P: Boss 正在看「断网记账」这个 issue
   B->>P: 这个先做，再给它加一条，联网后不能重复
-  P->>H: 这句话，加上正在看哪一页
-  H-->>C: 叫醒，写明 Boss 正在看断网记账
+  P->>H: 这句话（页面上下文只记 Boss 侧）
+  H-->>C: 叫醒，送 Boss 原文（不带页面上下文）
+  C->>H: page_router current，确认 Boss 在看断网记账
   C->>H: issue_update 改优先级和想要的结果
   H-->>P: 刷新，Boss 当场看到变化
   C->>H: page_router 打开同步那个 issue
@@ -1059,9 +1062,9 @@ sequenceDiagram
 
 | 要做到 | 怎么做 | 模块 |
 |---|---|---|
-| **知道 Boss 在看什么** | Boss 每说一句话，页面自动附上当时在哪一页、哪个项目、哪个 issue。所以 Boss 说「这个先做」，CoS 知道是哪个 | CoS Chat、页面框架 |
+| **知道 Boss 在看什么** | Boss 页面上下文不会随消息送到 CoS；CoS 需要时先调 `page_router action=current` 查看 Boss 当前 URL，再解析对应的项目或 issue（跨项目先确认/解析项目或 issue 再行动）。Boss 说「这个先做」，CoS 先确认当前页再动手；页面记录里的「当时在看」只留在 Boss 侧 | CoS Chat、页面框架 |
 | **改页面上的内容** | CoS 用工具改数据，页面自动刷新。能改项目、Playbook、issue，和 Boss 自己在页面上改是同一套动作 | 各业务模块、通知与投递 |
-| **翻到某一页** | `page_router`，能打开项目、issue、Frame、task、Playbook 的某一节、房间里的某条消息、文档，或者筛选好的 issue 列表，比如「记账本里卡住的」 | CoS Chat、页面框架 |
+| **翻到某一页** | `page_router`（`push`/`replace`），能打开项目、issue、Frame、task、Playbook 的某一节、房间里的某条消息、文档，或者筛选好的 issue 列表，比如「记账本里卡住的」 | CoS Chat、页面框架 |
 
 **CoS 不模拟点击和打字。** 它改的是数据，不是按钮，所以 PC 和手机都一样能用，页面改版也不影响它。
 
@@ -1087,7 +1090,7 @@ sequenceDiagram
 
 有了 URL，其他几件事都不用另做：
 
-- **Boss 在看什么**：就是当前的 URL，说话时一起带上。
+- **Boss 在看什么**：就是当前的 URL；页面说话时一起带上，只记在 Boss 侧，不随消息送给 Agent；CoS 需要时用 `page_router action=current` 读取。
 - **CoS 不用自己拼 URL**：每个工具返回结果时都带上对应的 URL，直接交给 `page_router`。
 - **PC 和手机用同一套 URL**，各自决定怎么显示。同一个链接在哪边打开都对，也能存成书签、发给自己。
 - **刷新不丢位置**：看哪一页、怎么筛选、在哪个标签，都在 URL 里。
@@ -1113,7 +1116,7 @@ CoS 有一个工具 `page_router`，调用它就等于在 Boss 当前的页面�
 
 | 参数 | 说明 |
 |---|---|
-| `action` | `push` 打开新位置，后退能回来；`replace` 原地换，适合调整筛选；`current` 只问 Boss 现在在哪 |
+| `action` | `push` 打开新位置，后退能回来；`replace` 原地换，适合调整筛选；`current` 只读问 Boss 现在在哪（页面上下文不随消息送达，先 current 确认再按需 push/replace） |
 | `to` | Hub 里的 URL，比如 `/agents/xiaozhou#model`。各工具的返回结果里都带着，不用自己拼 |
 | 返回 | 结果加上 Boss 现在的 URL，各种结果见下面的表 |
 
@@ -1137,7 +1140,7 @@ sequenceDiagram
   participant P as Boss 的页面
   P->>V: GET /api/v1/events?viewId=v1（一直连着）
   P->>V: 在 CoS Chat 说话，带 viewId=v1
-  Note over V: 记下最后说话的窗口是 v1
+  Note over V: 记下最后说话的窗口是 v1；页面上下文只记 Boss 侧，不送给 Agent
   C->>M: POST /mcp page_router push /agents/xiaozhou#model
   M->>M: 查是不是 CoS、URL 是不是 Hub 自己的
   M->>V: 发给 v1，等结果，最多 10 秒
@@ -1150,7 +1153,7 @@ sequenceDiagram
 
 **1. 窗口登记**
 
-页面启动时生成 `viewId`，只放在内存里，不用 `sessionStorage`，因为复制标签页会把它一起复制，两个窗口就分不清了。连接 SSE、在 CoS Chat 说话时都带上。Hub 在内存里记两样东西：每个 `viewId` 对应哪条 SSE 连接，以及 Boss 最后在哪个窗口说的话。
+页面启动时生成 `viewId`，只放在内存里，不用 `sessionStorage`，因为复制标签页会把它一起复制，两个窗口就分不清了。连接 SSE、在 CoS Chat 说话时都带上（只用于窗口登记和 Boss 侧「当时在看」记录，不随消息送给 Agent）。Hub 在内存里记两样东西：每个 `viewId` 对应哪条 SSE 连接，以及 Boss 最后在哪个窗口说的话。
 
 - 断线重连用同一个 `viewId`，新连接顶替旧的。旧连接收尾时先确认登记的还是自己，免得把新连接删了。
 - Boss 刷新页面，或者 Hub 重启后，「最后说话的窗口」就找不到了。这时如果只开着一个窗口，就用它；开着几个，就返回 `no_window`，不猜。
@@ -1297,7 +1300,7 @@ CoS 只有一个，项目有很多个。它像人一样工作：**派出去就�
 | **在哪里** | 房间页里 | 浮在每个页面上，不出现在房间列表 |
 | **有谁** | CoS、Leader、Niuma | 只有 Boss 和 CoS，不能加人 |
 | **线程、关闭、成员列表** | 视需要 | 都没有，从头到尾一个连续的对话 |
-| **每条消息多记什么** | 没有 | Boss 当时在看哪个 URL |
+| **每条消息多记什么** | 没有 | Boss 当时在看哪个 URL（仅 Boss 侧记录，不随消息送给 Agent） |
 | **对方在忙时显示** | 工作中 | 具体在做什么，比如「在看记账本的 Frame」 |
 | **有人说话时** | 等这一轮结束 | Boss 的话马上插进去 |
 
@@ -1345,7 +1348,7 @@ CoS 是一个常驻的 Agent，**从头到尾只有一个会话**。它不会同
 **第 1 轮 · Boss 说开工**
 
 ```text
-送达  [CoS Chat] Boss：开工        Boss 正在看 /projects/jizhang
+送达  [CoS Chat] Boss：开工
 
 调用  node_list()
 返回  Mac：在线，Claude Code，可用模型 opus、sonnet
@@ -1648,7 +1651,7 @@ erDiagram
 | 东西 | 内容 | 来自现在的 |
 |---|---|---|
 | **房间** | 类型：CoS Chat、Leader 房间、团队房间 | `rooms`，去掉会议和验收两种 |
-| **消息** | 内容数组（文字、图片、链接、请求、批准）、作者、是不是 Boss 说的、@ 了谁、回复的是哪条、Boss 当时在看的 URL | `messages`，正文改成数组 |
+| **消息** | 内容数组（文字、图片、链接、请求、批准）、作者、是不是 Boss 说的、@ 了谁、回复的是哪条、Boss 当时在看的 URL（仅 Boss 侧记录，不送给 Agent） | `messages`，正文改成数组 |
 | **已读位置** | 谁、哪个房间、读到第几条、通知到第几条 | `cursors`，加上通知到第几条 |
 | **thread 参与者** | 哪个 thread、谁 | 新增，投递时按它挑人 |
 | **site** | 每个 Agent 现在在哪个房间。Boss 没有 | `agent_sites`，去掉 Boss 那一行 |
@@ -1770,7 +1773,7 @@ flowchart TB
 ├───────────────────────────────┤
 │ Boss                    15:40 │
 │ 这个先做                       │
-│ ⌖ 当时在看 #11 断网记账         │  点了回到那一页
+│ ⌖ 当时在看 #11 断网记账         │  点了回到那一页；只在 Boss 侧记录
 │                               │
 │ CoS                     15:41 │
 │ 好，已经改成最高优先级。         │
@@ -1780,15 +1783,14 @@ flowchart TB
 │ └───────────────────────────┘ │
 │ ··· 正在工作                   │
 ├───────────────────────────────┤
-│ ⌖ 正在看：#11 断网记账       ×  │  发出时一起带上，点 × 就不带
-│ [＋  说点什么…              ↑ ]│
+│ [＋  说点什么…              ↑ ]│  页面上下文只记 Boss 侧，不送给 CoS
 └───────────────────────────────┘
 ```
 
 | 情况 | 怎么表现 |
 |---|---|
 | **位置和大小** | 浮动窗口宽 600（视口更窄时自动收在屏幕内），所有页面统一居中，不再为文档页单独靠右停靠或挤压正文。进入页面默认不展开（先准备好消息/草稿数据，用户手动展开时首帧直接显示），刷新和重新打开保持收起 |
-| **收起** | 点击窗口外面：输入框没有内容（无文字/附件/引用）时直接隐藏整个窗口；有草稿时收成底部紧凑输入条——聊天流直接隐藏（不做折叠动画），只播放输入条缩短 + 下降到视口底部的动画，与底部留出间距，不再有单独的关闭按钮。点输入条、聚焦输入框或 `⌘K`/`Ctrl+K` 重新展开（输入框/thread 回复框聚焦时 `⌘K` 照样唤起）。顶栏的 CoS 状态开关仍在（有新回复时亮红点并显示条数；`⌘J`/`Ctrl+J` 展开/收起，输入框聚焦时不抢占按键）。输入框不展示「正在看」site 文案（页面上下文仍随消息发送给 CoS）。单行输入框的按钮、文字、发送按钮垂直居中对齐 |
+| **收起** | 点击窗口外面：输入框没有内容（无文字/附件/引用）时直接隐藏整个窗口；有草稿时收成底部紧凑输入条——聊天流直接隐藏（不做折叠动画），只播放输入条缩短 + 下降到视口底部的动画，与底部留出间距，不再有单独的关闭按钮。点输入条、聚焦输入框或 `⌘K`/`Ctrl+K` 重新展开（输入框/thread 回复框聚焦时 `⌘K` 照样唤起）。顶栏的 CoS 状态开关仍在（有新回复时亮红点并显示条数；`⌘J`/`Ctrl+J` 展开/收起，输入框聚焦时不抢占按键）。输入框不展示「正在看」site 文案（页面上下文只记在 Boss 侧作「当时在看」，不随消息送达任何 Agent；CoS 需要时用 `page_router action=current` 查当前页）。单行输入框的按钮、文字、发送按钮垂直居中对齐 |
 | **CoS 在忙时 Boss 说话** | 照常发送，马上打断它。没有「排队中」 |
 | **CoS 翻了页** | 聊天里出现一行小字「打开了 小周 · 模型」，点一下回到翻页前的位置 |
 | **CoS 出错或离线** | 顶栏开关变红，聊天窗顶部写原因，给「重启」和「换模型」 |
@@ -2496,9 +2498,9 @@ flowchart LR
 
 **F12 Boss 在聊天里改方向**
 
-> CoS 正在干活，Boss 在同步的 issue 页说「这个先别做了」→ CoS 当场收到 → CoS 对正在干活的 Leader 带 `interrupt` 说停下 → Leader 改 Frame → CoS 看过，继续
+> CoS 正在干活，Boss 在同步的 issue 页说「这个先别做了」→ CoS 当场收到（不带页面上下文）→ CoS 用 `page_router action=current` 确认 Boss 在看的 issue → CoS 对正在干活的 Leader 带 `interrupt` 说停下 → Leader 改 Frame → CoS 看过，继续
 
-- Boss 的话在 CoS 当前这一轮就送到，同时送到的还有 Boss 在看的 URL。
+- Boss 的话在 CoS 当前这一轮就送到；页面上下文不随消息送达，只保留在 Boss 侧「当时在看」记录，CoS 先调 `page_router action=current` 确认 Boss 当前页（跨项目先确认/解析项目或 issue）再行动。
 - 「停下」在 Leader 当前这一轮就送到。
 
 **F13 Boss 在房间里插话**
@@ -2931,7 +2933,7 @@ flowchart LR
 
 ### 7. CoS
 
-- **做完能看到**：打开全新的 Hub，两步之后 CoS 先开口；CoS Chat 浮在每一页上，换页不断；Boss 说话时在看哪一页，CoS 一起收到；CoS 有自己的空间和 shell。CoS 说「我打开了」，页面就跳到那一项，聊天窗和没发出去的字都还在（`page_router`：MCP→SSE→POST）。
+- **做完能看到**：打开全新的 Hub，两步之后 CoS 先开口；CoS Chat 浮在每一页上，换页不断；Boss 的页面上下文只在 Boss 侧记录，不随消息送达 CoS，CoS 需要时用 `page_router action=current` 查看 Boss 当前页；CoS 有自己的空间和 shell。CoS 说「我打开了」，页面就跳到那一项，聊天窗和没发出去的字都还在（`page_router`：MCP→SSE→POST）。
 - **动哪里**：`internal/app/{setup,cos,sites}.go`、首次设置页、CoS Chat 窗口、`internal/hub/{mcp,sse}.go` 和页面端执行跳转的部分。先用现有的消息组件，样子在沟通里做。
 
 ### 8. 方法论
