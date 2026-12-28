@@ -91,6 +91,8 @@ export interface Message {
   mentions?: string[]
   replies?: ThreadReply[]
   at?: string
+  /** Raw timestamp used for day separators, grouping and the full-date tooltip. */
+  ts?: string
   tokens?: ComposerToken[]
   unread?: boolean
   /* Real-data extensions (optional; prototype components ignore them). */
@@ -127,6 +129,7 @@ export interface ChatMessage {
   mentions?: string[]
   replies?: ThreadReply[]
   at?: string
+  ts?: string
   tokens?: ComposerToken[]
   authorId?: string
   authorKind?: string

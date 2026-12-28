@@ -352,3 +352,32 @@
   overflow-wrap: anywhere;
 }
 .msg.boss .msg-quote { margin-left: auto; }
+
+/* Collapsible long-message wrapper keeps the same measure as direct children. */
+.msg > .ui-message__body > .msg-collapse {
+  min-width: 0;
+  max-width: var(--message-max);
+}
+.msg.boss > .ui-message__body > .msg-collapse {
+  max-width: var(--message-max);
+}
+.msg > .ui-message__body > .msg-collapse > .msg-text,
+.msg > .ui-message__body > .msg-collapse > .msg-text-rich,
+.msg > .ui-message__body > .msg-collapse > .msg-images {
+  max-width: 100%;
+}
+.msg > .ui-message__body > .msg-collapse > .msg-link-group {
+  max-width: min(100%, 440px);
+}
+.msg.boss > .ui-message__body > .msg-collapse > .msg-link-group {
+  margin-left: auto;
+}
+.msg > .ui-message__body > .msg-collapse > .msg-card {
+  max-width: min(100%, var(--msg-card-max, 440px));
+}
+.msg > .ui-message__body > .msg-collapse > .msg-card.acceptance-card {
+  max-width: min(100%, 560px);
+}
+.msg > .ui-message__body > .msg-collapse > .reference-card {
+  max-width: min(100%, var(--msg-card-max, 440px));
+}

@@ -4,6 +4,7 @@ import type { ComposerPayload, CoS } from '../types'
 import type { LeaderMessage } from '../lib/leaderView'
 import type { ReferenceCard } from '../lib/referenceCards'
 import { buildPersonRefSource } from '../lib/composerTokens'
+import { buildMessageStream } from '../lib/messageStream'
 import { useChatScroll } from '../composables/useChatScroll'
 import { useRoomDraft } from '../composables/useRoomDraft'
 import { useAgentsStore } from '../stores/agents'
@@ -12,6 +13,7 @@ import Composer from './ui/Composer.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
 import Icon from './Icon.vue'
 import MessageBubble from './ui/MessageBubble.vue'
+import MessageDateDivider from './ui/MessageDateDivider.vue'
 import Tag from './ui/Tag.vue'
 
 const props = defineProps<{
@@ -62,6 +64,14 @@ const bossSkillIds = computed(() =>
 const visibleMessages = computed(() =>
   (props.messages ?? []).filter((message) => (message as LeaderMessage).kind !== 'decision'),
 )
+
+const streamEntries = computed(() => buildMessageStream(visibleMessages.value))
+const streamEntryById = computed(
+  () => new Map(streamEntries.value.map((entry) => [entry.message.id, entry])),
+)
+function streamEntryOf(message: LeaderMessage) {
+  return streamEntryById.value.get(message.id)
+}
 
 const bodyRef = ref<HTMLElement | null>(null)
 const {
@@ -226,6 +236,10 @@ watch(
         >{{ props.loadingEarlier ? '加载中…' : '加载更早的消息' }}</button>
         <div class="timeline boss-timeline">
           <template v-for="message in visibleMessages" :key="message.id">
+            <MessageDateDivider
+              v-if="streamEntryOf(message)?.dateLabel"
+              :label="streamEntryOf(message)?.dateLabel || ''"
+            />
             <div
               v-if="firstUnreadId === message.id"
               class="new-messages-divider"
@@ -251,6 +265,10 @@ watch(
               :on-ref-quote="quoteReference"
               :tone="message.from === 'boss' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
               :at="message.at"
+              :ts="message.ts"
+              :is-latest="streamEntryOf(message)?.isLatest ?? false"
+              :show-header="streamEntryOf(message)?.showHeader ?? true"
+              :group-id="streamEntryOf(message)?.groupId ?? message.id"
               :pending="message.pending"
             />
             <div v-if="message.failed" class="boss-msg-fail" role="alert">
