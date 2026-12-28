@@ -379,7 +379,7 @@ func (s *agentSupervisor) writeDriverFrame(frame *adapterproto.Inbound) error {
 	return nil
 }
 
-func (s *agentSupervisor) sendDriver(ctx context.Context, text string, mode Mode) (DeliveryResult, error) {
+func (s *agentSupervisor) sendDriver(ctx context.Context, text string, mode Mode, idempotencyKey string) (DeliveryResult, error) {
 	state := s.currentState()
 	if state == StateSpawning || state == StateStopping || state == StateStopped || state == StateCrashed {
 		return DeliveryResult{}, newError(CodeNotReady, true, "agent %s driver is %s", s.spec.AgentID, state)
@@ -387,7 +387,14 @@ func (s *agentSupervisor) sendDriver(ctx context.Context, text string, mode Mode
 	rid, ch := s.addPending()
 	defer s.removePending(rid)
 	traceparent := traceparentFromContextValue(ctx)
-	if err := s.writeDriverFrame(&adapterproto.Inbound{Type: "send", RequestID: rid, Text: text, Mode: string(mode), Traceparent: traceparent}); err != nil {
+	if err := s.writeDriverFrame(&adapterproto.Inbound{
+		Type:           "send",
+		RequestID:      rid,
+		Text:           text,
+		Mode:           string(mode),
+		Traceparent:    traceparent,
+		IdempotencyKey: idempotencyKey,
+	}); err != nil {
 		return DeliveryResult{}, err
 	}
 	rep, err := s.waitReply(ctx, ch)

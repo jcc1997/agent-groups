@@ -256,7 +256,7 @@ func (s *agentSupervisor) sendWithRequestIDResult(ctx context.Context, text stri
 	if traceparent != "" {
 		ctx = context.WithValue(ctx, traceparentContextKey{}, traceparent)
 	}
-	res, err := s.sendResult(ctx, text, mode)
+	res, err := s.sendResult(ctx, text, mode, requestID)
 	endAttrs := map[string]any{
 		"degraded": res.Degraded || (res.Applied != "" && res.Applied != mode),
 		"outcome":  "ok",
@@ -789,14 +789,15 @@ func (s *agentSupervisor) waitReply(ctx context.Context, ch chan reply) (reply, 
 // send dispatches one delivery and returns the applied mode only (legacy
 // internal helper).
 func (s *agentSupervisor) send(ctx context.Context, text string, mode Mode) (Mode, error) {
-	res, err := s.sendResult(ctx, text, mode)
+	res, err := s.sendResult(ctx, text, mode, "")
 	return res.Applied, err
 }
 
 // sendResult dispatches one delivery to the runtime appropriate for this agent
 // (in-process driver for codex/claude/pi; socket/plugin for DSH) and keeps the
-// additive degraded metadata.
-func (s *agentSupervisor) sendResult(ctx context.Context, text string, mode Mode) (DeliveryResult, error) {
+// additive degraded metadata. idempotencyKey is the caller's stable delivery
+// idempotency key (SendWithRequestID requestID; empty for legacy sends).
+func (s *agentSupervisor) sendResult(ctx context.Context, text string, mode Mode, idempotencyKey string) (DeliveryResult, error) {
 	if text == "" {
 		return DeliveryResult{}, newError(CodeUnsupportedMode, false, "empty message text")
 	}
@@ -807,7 +808,7 @@ func (s *agentSupervisor) sendResult(ctx context.Context, text string, mode Mode
 		applied, err := s.sendFake(ctx, text, mode)
 		return DeliveryResult{Applied: applied}, err
 	default:
-		return s.sendDriver(ctx, text, mode)
+		return s.sendDriver(ctx, text, mode, idempotencyKey)
 	}
 }
 

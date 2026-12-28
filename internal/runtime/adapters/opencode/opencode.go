@@ -60,7 +60,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,7 +116,22 @@ const (
 	// stream error (idle only; a mid-turn stream loss fails the turn).
 	sseReconnectDelay = 300 * time.Millisecond
 
-	promptTimeout        = 30 * time.Second
+	// maxPendingStartEvents bounds SSE events buffered while a turn-start
+	// prompt HTTP is in flight (the loop stays responsive; buffered events are
+	// replayed once the prompt is acknowledged, or dropped if it fails).
+	maxPendingStartEvents = 2048
+	// maxPendingSteers bounds concurrent in-flight steer prompt HTTP calls so
+	// a burst of steer frames cannot grow the background goroutine set without
+	// limit. Excess steers fail visibly (STEER_FAILED) so the hub can fall
+	// back to a followup delivery.
+	maxPendingSteers = 8
+
+	// defaultPromptTimeout bounds POST /api/session/{id}/prompt. It must stay
+	// below the upstream deliver acknowledgement budgets (Manager
+	// RequestTimeout 20s, nodeBroker nodeDeliverAckTimeout 20s) so a slow or
+	// hung prompt HTTP yields a deterministic SPAWN_FAILED/PROMPT_FAILED/
+	// STEER_FAILED result before the hub/node times out with DELIVER_TIMEOUT.
+	defaultPromptTimeout = 10 * time.Second
 	sessionCreateTimeout = 20 * time.Second
 	interruptHTTPTimeout = 5 * time.Second
 	permissionTimeout    = 8 * time.Second
@@ -394,6 +411,40 @@ type interruptResult struct {
 	err       error
 }
 
+const (
+	promptKindTurn  = "turn"
+	promptKindSteer = "steer"
+)
+
+// promptResult is the asynchronous outcome of one POST /prompt HTTP call
+// issued from a background goroutine; the event loop receives it on
+// promptResults so SSE events, cancel, timeout and stop stay responsive while
+// the request is in flight.
+type promptResult struct {
+	gen  uint64
+	kind string
+	err  error
+}
+
+// pendingPrompt tracks one in-flight prompt HTTP call. gen is the loop-side
+// guard: a result whose pendingPrompt is gone (cancelled/stopped) or whose gen
+// no longer matches is stale and ignored, so a late response can never start
+// a turn or be applied to a newer turn.
+type pendingPrompt struct {
+	gen             uint64
+	kind            string
+	requestID       string // Inbound.RequestID (send_result correlation)
+	turnRequestID   string // steer only: the active turn this steer is bound to
+	text            string
+	delivery        string
+	idempotencyKey  string
+	appliedAs       string
+	degraded        bool
+	alreadyReported bool
+	startedAt       time.Time
+	cancel          context.CancelFunc
+}
+
 // Adapter is one resident per-agent OpenCode driver.
 type Adapter struct {
 	cfg         Config
@@ -444,9 +495,24 @@ type Adapter struct {
 	timeouts         chan turnTimeoutSignal
 	forceEnd         chan string
 	interruptResults chan interruptResult
+	promptResults    chan promptResult
 	stopCh           chan struct{}
 	stopOnce         sync.Once
 	cleanupOnce      sync.Once
+
+	// rootCtx is the adapter lifetime context (cancelled by cleanup on
+	// stop/Close); every background HTTP call derives from it so stop/Close
+	// cancels in-flight prompt/permission/interrupt requests. bgWG tracks
+	// those goroutines so cleanup waits for them without leaking.
+	rootCtx    context.Context
+	rootCancel context.CancelFunc
+	bgWG       sync.WaitGroup
+
+	promptTimeout      time.Duration
+	promptSeq          uint64
+	pendingStart       *pendingPrompt
+	pendingSteers      map[uint64]*pendingPrompt
+	pendingStartEvents []opencodeEvent
 
 	turn     *turnState
 	queue    []queuedSend
@@ -486,12 +552,14 @@ func New(cfg Config) (*Adapter, error) {
 		}
 	}
 	transport := &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 4}
+	rootCtx, rootCancel := context.WithCancel(context.Background())
 	a := &Adapter{
 		cfg:              cfg,
 		model:            model,
 		sessionID:        sessionID,
 		resumed:          resumed,
 		turnTimeout:      timeout,
+		promptTimeout:    defaultPromptTimeout,
 		transport:        transport,
 		httpClient:       &http.Client{Transport: transport},
 		cmds:             make(chan adapterproto.Inbound, 64),
@@ -501,7 +569,11 @@ func New(cfg Config) (*Adapter, error) {
 		timeouts:         make(chan turnTimeoutSignal, 1),
 		forceEnd:         make(chan string, 1),
 		interruptResults: make(chan interruptResult, 8),
+		promptResults:    make(chan promptResult, 32),
 		stopCh:           make(chan struct{}),
+		rootCtx:          rootCtx,
+		rootCancel:       rootCancel,
+		pendingSteers:    map[uint64]*pendingPrompt{},
 		serverDone:       make(chan struct{}),
 		sseReady:         make(chan struct{}),
 		stderrTail:       &tailBuffer{max: 16 << 10},
@@ -540,6 +612,14 @@ func (a *Adapter) logf(format string, args ...any) {
 func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	a.emit = adapterutil.NewEmitter(stdout)
 	a.errWriter = stderr
+	if ctx != nil {
+		// Tie the adapter lifetime context (prompt/permission/interrupt HTTP
+		// calls) to the driver ctx; cleanup cancels it on stop/Close too.
+		if a.rootCancel != nil {
+			a.rootCancel()
+		}
+		a.rootCtx, a.rootCancel = context.WithCancel(ctx)
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			// Contain a driver panic inside the hub process: kill the vendor
@@ -585,7 +665,7 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 			a.logf("switch session model failed (continuing): %v", err)
 		}
 	}
-	a.sseCtx, a.sseCancel = context.WithCancel(context.Background())
+	a.sseCtx, a.sseCancel = context.WithCancel(a.rootCtx)
 	// Subscribe to the SSE event stream BEFORE announcing ready, so a send
 	// accepted immediately after ready can never race ahead of our subscription
 	// and lose the first execution events.
@@ -802,7 +882,7 @@ func (a *Adapter) resolveBin() (string, error) {
 }
 
 func (a *Adapter) probeVersion() string {
-	ctx, cancel := context.WithTimeout(context.Background(), versionGrace)
+	ctx, cancel := context.WithTimeout(a.rootCtx, versionGrace)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, a.bin, "--version").Output()
 	if err != nil {
@@ -991,8 +1071,22 @@ func (a *Adapter) killServerNow() {
 func (a *Adapter) cleanup() {
 	a.cleanupOnce.Do(func() {
 		a.stopOnce.Do(func() { close(a.stopCh) })
+		if a.rootCancel != nil {
+			a.rootCancel()
+		}
 		if a.sseCancel != nil {
 			a.sseCancel()
+		}
+		if a.pendingStart != nil && a.pendingStart.cancel != nil {
+			a.pendingStart.cancel()
+		}
+		a.pendingStart = nil
+		a.pendingStartEvents = nil
+		for gen, p := range a.pendingSteers {
+			if p.cancel != nil {
+				p.cancel()
+			}
+			delete(a.pendingSteers, gen)
 		}
 		if a.turn != nil && a.turn.timer != nil {
 			a.turn.timer.Stop()
@@ -1024,6 +1118,9 @@ func (a *Adapter) cleanup() {
 		}
 		a.cmd = nil
 		a.transport.CloseIdleConnections()
+		// Wait for canceled background HTTP goroutines (prompt, interrupt,
+		// permission) to unwind so stop/Close never leaks them.
+		a.bgWG.Wait()
 		adapterutil.RemoveAgentPID(a.agentDir, 0)
 	})
 }
@@ -1133,12 +1230,44 @@ func (a *Adapter) switchSessionModel(ctx context.Context) error {
 	return err
 }
 
+// promptIDFor returns the OpenCode prompt `id` idempotency key
+// (session.prompt `id`: sending the same id again returns the original item
+// instead of adding a second message, so retries are safe). The key is the
+// hub delivery idempotency key (Inbound.IdempotencyKey) when present, falling
+// back to the adapter request id, scoped to the session so a retried delivery
+// in the same session reuses the exact id while a different delivery or
+// session gets a distinct id.
+func promptIDFor(sessionID, idempotencyKey, requestID string) string {
+	key := strings.TrimSpace(idempotencyKey)
+	if key == "" {
+		key = strings.TrimSpace(requestID)
+	}
+	if key == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(sessionID + "\x00" + key))
+	return "msg_ag_" + hex.EncodeToString(sum[:16])
+}
+
+func (a *Adapter) promptTimeoutValue() time.Duration {
+	if a.promptTimeout > 0 {
+		return a.promptTimeout
+	}
+	return defaultPromptTimeout
+}
+
 // postPrompt enqueues one user message in the session. delivery is "queue"
 // (start/continue as a new turn) or "steer" (inject into the running turn).
-func (a *Adapter) postPrompt(text, delivery string) error {
+// promptID carries the OpenCode idempotency key (omitted when empty). ctx is
+// the per-call cancellable context linked to the adapter lifetime; the call
+// is bounded by promptTimeout (well below the upstream ack budget).
+func (a *Adapter) postPrompt(ctx context.Context, text, delivery, promptID string) error {
 	path := "/api/session/" + url.PathEscape(a.sessionID) + "/prompt"
-	_, _, err := a.doJSON(context.Background(), http.MethodPost, path,
-		map[string]any{"text": text, "delivery": delivery}, promptTimeout)
+	body := map[string]any{"text": text, "delivery": delivery}
+	if promptID != "" {
+		body["id"] = promptID
+	}
+	_, _, err := a.doJSON(ctx, http.MethodPost, path, body, a.promptTimeoutValue())
 	return err
 }
 
@@ -1180,7 +1309,7 @@ func (a *Adapter) loop(ctx context.Context) {
 		case err := <-a.readErrs:
 			a.fatal("RUNTIME_READ_FAILED", err.Error())
 		case ev := <-a.sseCh:
-			a.handleEvent(ev)
+			a.onSSEEvent(ev)
 		case err := <-a.sseErr:
 			a.onSSEError(err)
 		case <-a.serverDone:
@@ -1192,6 +1321,8 @@ func (a *Adapter) loop(ctx context.Context) {
 			a.onForceEnd(requestID)
 		case res := <-a.interruptResults:
 			a.onInterruptResult(res)
+		case res := <-a.promptResults:
+			a.onPromptResult(res)
 		case <-ctx.Done():
 			a.shutdown()
 			return
@@ -1246,21 +1377,22 @@ func (a *Adapter) handleSend(in adapterproto.Inbound) {
 	// Steer into the running turn: OpenCode's inbox delivery:"steer" is
 	// injected before the agent's next model call without starting a new turn.
 	if mode == "steer" && a.turn != nil {
-		if err := a.postPrompt(in.Text, "steer"); err != nil {
-			message := a.sanitize("opencode steer: " + err.Error())
-			a.emit.SendResult(in.RequestID, false, "", false, "STEER_FAILED", message)
+		if a.turn.cancelRequested || a.turn.timedOut {
+			a.emit.SendResult(in.RequestID, false, "", false, "STEER_FAILED", "opencode steer: turn is being interrupted")
 			return
 		}
-		a.turn.steers++
-		a.logf("steer accepted requestId=%s active=%s", in.RequestID, a.turn.requestID)
-		a.emit.SendResult(in.RequestID, true, "steer", false, "", "")
+		if len(a.pendingSteers) >= maxPendingSteers {
+			a.emit.SendResult(in.RequestID, false, "", false, "STEER_FAILED", "opencode steer: too many in-flight steers")
+			return
+		}
+		a.startSteerPrompt(in, a.turn.requestID)
 		return
 	}
 	// Followups and idle steers run as separate turns; an idle steer is
 	// explicitly reported as degraded to followup (never silently).
 	applied := "followup"
 	degraded := mode == "steer"
-	if a.turn != nil || len(a.queue) > 0 {
+	if a.turn != nil || a.pendingStart != nil || len(a.queue) > 0 {
 		if len(a.queue) >= a.queueLimit() {
 			a.emit.SendResult(in.RequestID, false, "", false, "QUEUE_FULL", "too many queued sends; wait for the current turn to finish")
 			return
@@ -1278,6 +1410,23 @@ func (a *Adapter) handleSend(in adapterproto.Inbound) {
 
 func (a *Adapter) handleCancel(in adapterproto.Inbound) {
 	if a.turn == nil {
+		if p := a.pendingStart; p != nil {
+			if expected := strings.TrimSpace(in.ExpectedTurnID); expected != "" && p.requestID != expected {
+				a.emit.CancelResult(in.RequestID, true, false, "", "")
+				return
+			}
+			a.emit.CancelResult(in.RequestID, true, true, "", "")
+			a.pendingStart = nil
+			a.pendingStartEvents = nil
+			if p.cancel != nil {
+				p.cancel()
+			}
+			a.emit.SendResult(p.requestID, false, "", false, "CANCELLED", "opencode prompt cancelled before acknowledgement")
+			if !a.finished {
+				a.dispatchNextQueued()
+			}
+			return
+		}
 		a.emit.CancelResult(in.RequestID, true, false, "", "")
 		return
 	}
@@ -1293,6 +1442,7 @@ func (a *Adapter) handleCancel(in adapterproto.Inbound) {
 	if a.turn.timer != nil {
 		a.turn.timer.Stop()
 	}
+	a.failPendingSteers("opencode steer: turn cancelled")
 	a.requestInterrupt(a.turn.requestID)
 }
 
@@ -1366,9 +1516,11 @@ func (a *Adapter) requestInterrupt(requestID string) {
 			}
 		})
 	}
+	a.bgWG.Add(1)
 	go func() {
+		defer a.bgWG.Done()
 		path := "/api/session/" + url.PathEscape(sid) + "/interrupt"
-		_, _, err := a.doJSON(context.Background(), http.MethodPost, path, nil, interruptHTTPTimeout)
+		_, _, err := a.doJSON(a.rootCtx, http.MethodPost, path, nil, interruptHTTPTimeout)
 		select {
 		case a.interruptResults <- interruptResult{requestID: requestID, err: err}:
 		case <-a.stopCh:
@@ -1425,26 +1577,132 @@ func (a *Adapter) onForceEnd(requestID string) {
 	a.killServerNow()
 }
 
-func (a *Adapter) startTurn(in adapterproto.Inbound, appliedAs string, degraded, alreadyReported bool) {
-	requestID := in.RequestID
-	t0 := time.Now()
-	if err := a.postPrompt(in.Text, "queue"); err != nil {
-		message := a.sanitize("opencode prompt: " + err.Error())
-		if alreadyReported {
-			code, _ := adapterutil.NormalizeError("PROMPT_FAILED", message, false)
-			a.emit.Event("turn.start", map[string]any{"requestId": requestID})
-			a.emit.Event("error", map[string]any{"code": code, "message": adapterutil.Truncate(message, 2000)})
-			a.emit.Event("turn.end", map[string]any{"reason": "error", "requestId": requestID})
-		} else {
-			code, _ := adapterutil.NormalizeError("SPAWN_FAILED", message, false)
-			a.emit.SendResult(requestID, false, "", false, code, message)
-			a.dispatchNextQueued()
+// onSSEEvent dispatches one SSE event. While a turn-start prompt HTTP is in
+// flight the loop is no longer blocked on it, so session events for that
+// prompt may arrive before it is acknowledged; they are buffered (bounded)
+// and replayed once the turn starts, or dropped if the prompt fails/cancels.
+func (a *Adapter) onSSEEvent(ev opencodeEvent) {
+	if a.pendingStart != nil {
+		if len(a.pendingStartEvents) < maxPendingStartEvents {
+			a.pendingStartEvents = append(a.pendingStartEvents, ev)
 		}
 		return
 	}
+	a.handleEvent(ev)
+}
+
+// launchPrompt runs one POST /prompt on a bounded background goroutine and
+// delivers its outcome to the event loop through promptResults. The request
+// context is derived from the adapter lifetime ctx (cancelled by stop/Close
+// and by per-prompt cancel) and bounded by promptTimeout inside postPrompt.
+func (a *Adapter) launchPrompt(p *pendingPrompt) {
+	ctx, cancel := context.WithCancel(a.rootCtx)
+	p.cancel = cancel
+	pathSessionID := a.sessionID
+	promptID := promptIDFor(pathSessionID, p.idempotencyKey, p.requestID)
+	a.bgWG.Add(1)
+	go func() {
+		defer a.bgWG.Done()
+		err := a.postPrompt(ctx, p.text, p.delivery, promptID)
+		cancel()
+		select {
+		case a.promptResults <- promptResult{gen: p.gen, kind: p.kind, err: err}:
+		case <-a.stopCh:
+		}
+	}()
+}
+
+// startTurn starts a new turn asynchronously: the prompt HTTP runs off the
+// event loop, so SSE/cancel/timeout/stop stay responsive while it is in
+// flight. The turn becomes active when onPromptResult receives the ack.
+func (a *Adapter) startTurn(in adapterproto.Inbound, appliedAs string, degraded, alreadyReported bool) {
+	a.promptSeq++
+	p := &pendingPrompt{
+		gen:             a.promptSeq,
+		kind:            promptKindTurn,
+		requestID:       in.RequestID,
+		text:            in.Text,
+		delivery:        "queue",
+		idempotencyKey:  in.IdempotencyKey,
+		appliedAs:       appliedAs,
+		degraded:        degraded,
+		alreadyReported: alreadyReported,
+		startedAt:       time.Now(),
+	}
+	a.pendingStart = p
+	a.pendingStartEvents = a.pendingStartEvents[:0]
+	a.launchPrompt(p)
+}
+
+// startSteerPrompt delivers a mid-turn steer asynchronously, bound to the
+// exact turn that was active when the steer arrived.
+func (a *Adapter) startSteerPrompt(in adapterproto.Inbound, turnRequestID string) {
+	a.promptSeq++
+	p := &pendingPrompt{
+		gen:            a.promptSeq,
+		kind:           promptKindSteer,
+		requestID:      in.RequestID,
+		turnRequestID:  turnRequestID,
+		text:           in.Text,
+		delivery:       "steer",
+		idempotencyKey: in.IdempotencyKey,
+	}
+	a.pendingSteers[p.gen] = p
+	a.launchPrompt(p)
+}
+
+func (a *Adapter) onPromptResult(res promptResult) {
+	switch res.kind {
+	case promptKindTurn:
+		a.onTurnPromptResult(res)
+	case promptKindSteer:
+		a.onSteerPromptResult(res)
+	}
+}
+
+func (a *Adapter) onTurnPromptResult(res promptResult) {
+	p := a.pendingStart
+	if p == nil || p.gen != res.gen {
+		// Stale result (cancelled/stopped/superseded): drop it so it can never
+		// start a turn or clobber a newer turn.
+		return
+	}
+	a.pendingStart = nil
+	events := a.pendingStartEvents
+	a.pendingStartEvents = nil
+	if p.cancel != nil {
+		p.cancel()
+	}
+	if a.finished {
+		return
+	}
+	if res.err != nil {
+		a.failTurnStart(p, res.err)
+		return
+	}
+	a.beginTurn(p, events)
+}
+
+func (a *Adapter) failTurnStart(p *pendingPrompt, err error) {
+	message := a.sanitize("opencode prompt: " + err.Error())
+	if p.alreadyReported {
+		code, _ := adapterutil.NormalizeError("PROMPT_FAILED", message, false)
+		a.emit.Event("turn.start", map[string]any{"requestId": p.requestID})
+		a.emit.Event("error", map[string]any{"code": code, "message": adapterutil.Truncate(message, 2000)})
+		a.emit.Event("turn.end", map[string]any{"reason": "error", "requestId": p.requestID})
+	} else {
+		code, _ := adapterutil.NormalizeError("SPAWN_FAILED", message, false)
+		a.emit.SendResult(p.requestID, false, "", false, code, message)
+	}
+	if !a.finished {
+		a.dispatchNextQueued()
+	}
+}
+
+func (a *Adapter) beginTurn(p *pendingPrompt, buffered []opencodeEvent) {
 	turn := &turnState{
-		requestID:              requestID,
-		startedAt:              t0,
+		requestID:              p.requestID,
+		startedAt:              p.startedAt,
 		toolNames:              map[string]string{},
 		toolStarted:            map[string]bool{},
 		awaitingExecutionStart: a.staleProgressBarrier,
@@ -1452,19 +1710,70 @@ func (a *Adapter) startTurn(in adapterproto.Inbound, appliedAs string, degraded,
 	a.staleProgressBarrier = false
 	a.turn = turn
 	a.armTurnTimer(turn, a.turnTimeout)
-	if !alreadyReported {
-		if degraded {
-			a.emit.SendResultWithDegrade(requestID, true, appliedAs, true, "agent-idle", "", "")
+	if !p.alreadyReported {
+		if p.degraded {
+			a.emit.SendResultWithDegrade(p.requestID, true, p.appliedAs, true, "agent-idle", "", "")
 		} else {
-			a.emit.SendResult(requestID, true, appliedAs, degraded, "", "")
+			a.emit.SendResult(p.requestID, true, p.appliedAs, p.degraded, "", "")
 		}
 	}
-	a.logf("turn started requestId=%s model=%s session=%s", requestID, a.model.Full, a.sessionID)
-	a.emit.Event("turn.start", map[string]any{"requestId": requestID})
+	a.logf("turn started requestId=%s model=%s session=%s", p.requestID, a.model.Full, a.sessionID)
+	a.emit.Event("turn.start", map[string]any{"requestId": p.requestID})
+	for _, ev := range buffered {
+		a.handleEvent(ev)
+	}
+}
+
+func (a *Adapter) onSteerPromptResult(res promptResult) {
+	p, ok := a.pendingSteers[res.gen]
+	if !ok {
+		// Stale (turn ended/cancelled) or already failed by failPendingSteers.
+		return
+	}
+	delete(a.pendingSteers, res.gen)
+	if p.cancel != nil {
+		p.cancel()
+	}
+	if a.finished {
+		return
+	}
+	t := a.turn
+	if t == nil || t.requestID != p.turnRequestID || t.cancelRequested || t.timedOut {
+		a.emit.SendResult(p.requestID, false, "", false, "STEER_FAILED", "opencode steer: turn ended before acknowledgement")
+		return
+	}
+	if res.err != nil {
+		message := a.sanitize("opencode steer: " + res.err.Error())
+		a.emit.SendResult(p.requestID, false, "", false, "STEER_FAILED", message)
+		return
+	}
+	t.steers++
+	a.logf("steer accepted requestId=%s active=%s", p.requestID, t.requestID)
+	a.emit.SendResult(p.requestID, true, "steer", false, "", "")
+}
+
+// failPendingSteers cancels and fails every in-flight steer bound to a
+// finishing turn: a steer must never be applied to a later turn or leave the
+// hub waiting after its turn ended.
+func (a *Adapter) failPendingSteers(message string) {
+	if len(a.pendingSteers) == 0 {
+		return
+	}
+	pending := a.pendingSteers
+	a.pendingSteers = map[uint64]*pendingPrompt{}
+	for _, p := range pending {
+		if p.cancel != nil {
+			p.cancel()
+		}
+		if a.finished {
+			continue
+		}
+		a.emit.SendResult(p.requestID, false, "", false, "STEER_FAILED", a.sanitize(message))
+	}
 }
 
 func (a *Adapter) dispatchNextQueued() {
-	for a.turn == nil && len(a.queue) > 0 && !a.finished {
+	for a.turn == nil && a.pendingStart == nil && len(a.queue) > 0 && !a.finished {
 		next := a.queue[0]
 		a.queue = a.queue[1:]
 		a.startTurn(next.cmd, next.appliedAs, next.degraded, true)
@@ -1508,6 +1817,7 @@ func (a *Adapter) finishTurn() {
 	if t == nil {
 		return
 	}
+	a.failPendingSteers("opencode steer: turn ended before acknowledgement")
 	if t.interruptInFlight {
 		// Wait for the conditional interrupt HTTP to complete before emitting
 		// turn.end or starting the next queued turn.
@@ -2368,9 +2678,11 @@ func (a *Adapter) handlePermissionAsked(ev opencodeEvent) {
 		"phase": "permission", "action": p.Action, "decision": decision, "reason": reason,
 	})
 	sid, rid := p.SessionID, p.ID
+	a.bgWG.Add(1)
 	go func() {
+		defer a.bgWG.Done()
 		path := "/api/session/" + url.PathEscape(sid) + "/permission/" + url.PathEscape(rid) + "/reply"
-		if _, _, err := a.doJSON(context.Background(), http.MethodPost, path,
+		if _, _, err := a.doJSON(a.rootCtx, http.MethodPost, path,
 			map[string]any{"decision": decision, "message": reason}, permissionTimeout); err != nil {
 			a.logf("permission reply failed id=%s: %v", rid, err)
 		}

@@ -161,6 +161,13 @@ type Inbound struct {
 	// Adapters compare it against their own active turn in the same serial
 	// handler; a mismatch is a no-op cancel_result(cancelled=false).
 	ExpectedTurnID string `json:"expectedTurnId,omitempty"`
+	// IdempotencyKey is the caller's stable delivery idempotency key (the
+	// manager's SendWithRequestID requestID) for a send frame. RequestID is
+	// only the per-attempt wire correlation id, so adapters that can forward a
+	// stable key to their vendor API (e.g. OpenCode's prompt `id`) use this
+	// field to dedupe retries of the same delivery across attempts/restarts.
+	// Absent/empty on legacy/untracked sends: adapters fall back to RequestID.
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
 }
 
 // Frame is an adapter → hub frame. Fields are a superset of the per-type
