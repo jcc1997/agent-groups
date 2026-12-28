@@ -64,20 +64,22 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 
 固定 L0 的协作词汇（[glossary.md](glossary.md)）：**Frame / Brief / Swarm / Handback / Rollup / Playbook**。其中 `Swarm` 是 leader 的并行打法（不是平台工具/对象），`Rollup` 默认是**按任务逐项状态**的持续汇报（验收 Rollup 是冻结快照的另一件产物），`Handback` 是 niuma 交付回复（替代旧称 Report）。术语表固定嵌入 L0，不是 skill。
 
-### prompt-v6（2026-12-17，M10；prompt-v7/v8 沿用）
+> **历史提示词条文（prompt-v6 / v7 / v8，已过时）**：以下小节只记录旧版本文案，不代表现行行为；现行规则见上文 §1–§2 与下方 prompt-v10。历史条文中的 Boss 字样也仅反映当时文本，现行 Leader/Niuma 提示词只出现 CoS（见 §2）。
+
+### prompt-v6（2026-12-17，M10；历史，prompt-v7/v8 沿用）
 
 在 prompt-v5 术语表之上追加两条 leader 协作规范：
 
 - **Brief 后信任 niuma**：给出 Brief 后让 niuma 自己负责，不反复 check-in、不替它重做；等 **Handback**，再对着 Brief 和证据 review。
 - **跨模型家族校验/审查**：结果需要 review 或验证时，尽量用与作者**不同模型家族**的模型（独立性比模型大小/价格重要；不要求 free/小）；没有别的家族可用时如实说明，并依赖独立证据。
 
-### prompt-v7（2026-12-19；prompt-v8 沿用）
+### prompt-v7（2026-12-19；历史，prompt-v8 沿用）
 
 在 prompt-v6 之上，固定 L0 `CollaborationWorkflow` 追加三条所有角色共享的规则（leader / cos / niuma 都会收到）：
 
 - **先回复，再干活（Reply first, then work）**：新请求、改派、纠正或启动指令到达后，**先**在房间发一条简短 `room_say`——收到 + 用自己的话复述目标与问题（own-words understanding），必要时附 Frame / 下一步——**再**创建/启动任务或开工；不得用 `no_reply` 跳过应有回执；`no_reply` 只用于确实无需对外回复的回合。
 - **同房成员可见 + 直接协作**：协调、handoff 或催办前，先 `room_members`（或 `whoami` 的 `currentRoomMembers`）看当前房间有谁、是什么角色与状态；用 `room_say` 点名相关成员的 `agentId` 直接沟通/handoff（在角色权限和 boss 指示范围内），不依赖 Boss 逐个 @ 转达。涉及自己角色/工作/handoff 的消息即使没有 `@` 也应回复；无关消息可 `no_reply`。
-- **issue 归属只走正确入口**：改 owner 只能用 `issue_owner`（`claim|transfer|release`）或 Boss 显式覆盖；`issue_update` 不能改 owner；不得为绕过归属/in-flight 规则新建重复替换 issue 或 cancel 原单；被 in-flight 挡住时找 owner 或 Boss（权限/guard 细节以代码及后续政策变更为准）。
+- **issue 归属只走正确入口（历史，已过时）**：改 owner 只能用 `issue_owner`（`claim|transfer|release`）或 Boss 显式覆盖；`issue_update` 不能改 owner（已过时：现行 as-built 见上文“issue 归属与 in-flight 保护”，CoS 可用 `issue_update` 改 owner，`issue_owner` 仅 CoS 可调用，Leader/Niuma 均不可改）；不得为绕过归属/in-flight 规则新建重复替换 issue 或 cancel 原单；被 in-flight 挡住时找 owner 或 Boss（权限/guard 细节以代码及后续政策变更为准）。
 
 `managing-up` 同时补入两份源 skill 的原文与触发（不替代固定层规则）：
 

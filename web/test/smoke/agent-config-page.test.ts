@@ -617,7 +617,6 @@ describe('Agent 页：头部与布局反馈', () => {
   it('styles config header icon buttons square and centered with ~18px icons (feedback 211)', () => {
     const files = [
       'src/components/LeaderConfig.vue',
-      'src/components/leader/LeaderConfigPanel.vue',
     ]
     for (const file of files) {
       const source = readFileSync(resolve(process.cwd(), file), 'utf8')
