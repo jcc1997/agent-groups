@@ -6,8 +6,41 @@ import (
 	"strings"
 	"testing"
 
+	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/adapterutil"
 )
+
+// stubTurnHost accepts turns without touching a vendor process so white-box
+// tests can establish engine turn state through the public TurnEngine API.
+type stubTurnHost struct{ a *Adapter }
+
+func (stubTurnHost) BeginTurn(adapterproto.Inbound) bool { return true }
+func (stubTurnHost) InjectSteer(*adapterutil.Turn, adapterproto.Inbound) adapterutil.SteerResult {
+	return adapterutil.SteerUnavailable
+}
+func (stubTurnHost) AbandonActiveTurn(*adapterutil.Turn)   {}
+func (h stubTurnHost) TurnFinished(turn *adapterutil.Turn) { h.a.turnFinished(turn) }
+func (stubTurnHost) Logf(string, ...any)                   {}
+
+func newTestTurnEngine(a *Adapter) *adapterutil.TurnEngine {
+	var emit adapterutil.TurnEmitter
+	if a.emit != nil {
+		emit = a.emit
+	}
+	engine := adapterutil.NewTurnEngine(adapterutil.TurnEngineConfig{
+		DeferTurnStart: true,
+		Emitter:        emit,
+	})
+	engine.SetHost(stubTurnHost{a: a})
+	return engine
+}
+
+func startActiveTurn(turns *adapterutil.TurnEngine, requestID, turnID string) {
+	turns.HandleSend(adapterproto.Inbound{Type: "send", RequestID: requestID, Text: "text", Mode: "followup"}, "followup")
+	if turn := turns.ActiveTurn(); turn != nil {
+		turn.TurnID = turnID
+	}
+}
 
 type emittedFrame struct {
 	Type  string         `json:"type"`
@@ -32,7 +65,8 @@ func decodeEmittedFrames(t *testing.T, buf *bytes.Buffer) []emittedFrame {
 func TestTimeoutForceEndMarksTimedOutAndIgnoresLateCompletion(t *testing.T) {
 	var buf bytes.Buffer
 	a := &Adapter{emit: adapterutil.NewEmitter(&buf)}
-	a.activeTurn = "turn-1"
+	a.turns = newTestTurnEngine(a)
+	startActiveTurn(a.turns, "req-1", "turn-1")
 	a.turnSeq = 1
 	a.turnTimedOut = true
 
@@ -49,8 +83,8 @@ func TestTimeoutForceEndMarksTimedOutAndIgnoresLateCompletion(t *testing.T) {
 	if timedOut, _ := end["timedOut"].(bool); !timedOut {
 		t.Fatalf("force-end turn.end missing timedOut=true marker: %v", end)
 	}
-	if a.activeTurn != "" {
-		t.Fatalf("activeTurn after force-end = %q, want cleared", a.activeTurn)
+	if turn := a.turns.ActiveTurn(); turn != nil {
+		t.Fatalf("active turn after force-end = %+v, want cleared", turn)
 	}
 
 	// A late turn/completed for the force-ended turn must not emit a second
@@ -66,7 +100,8 @@ func TestTimeoutForceEndMarksTimedOutAndIgnoresLateCompletion(t *testing.T) {
 func TestTimedOutTurnCompletedCarriesTimedOutMarker(t *testing.T) {
 	var buf bytes.Buffer
 	a := &Adapter{emit: adapterutil.NewEmitter(&buf)}
-	a.activeTurn = "turn-1"
+	a.turns = newTestTurnEngine(a)
+	startActiveTurn(a.turns, "req-1", "turn-1")
 	a.turnTimedOut = true
 
 	a.onTurnCompleted(json.RawMessage(`{"threadId":"thread-1","turn":{"id":"turn-1","status":"interrupted","durationMs":1}}`))
@@ -81,14 +116,14 @@ func TestTimedOutTurnCompletedCarriesTimedOutMarker(t *testing.T) {
 	if timedOut, _ := end["timedOut"].(bool); !timedOut {
 		t.Fatalf("timed-out completion missing timedOut=true marker: %v", end)
 	}
-	if a.turnTimedOut || a.activeTurn != "" || a.current != nil {
-		t.Fatalf("adapter state after timed-out completion not reset: timedOut=%v active=%q current=%v", a.turnTimedOut, a.activeTurn, a.current)
+	if a.turnTimedOut || a.turns.ActiveTurn() != nil {
+		t.Fatalf("adapter state after timed-out completion not reset: timedOut=%v active=%+v", a.turnTimedOut, a.turns.ActiveTurn())
 	}
 
 	// A user cancel also ends with status=interrupted, but without a timeout
 	// marker so the supervisor resets the streak.
 	buf.Reset()
-	a.activeTurn = "turn-2"
+	startActiveTurn(a.turns, "req-2", "turn-2")
 	a.turnTimedOut = false
 	a.onTurnCompleted(json.RawMessage(`{"threadId":"thread-1","turn":{"id":"turn-2","status":"interrupted","durationMs":1}}`))
 	frames = decodeEmittedFrames(t, &buf)

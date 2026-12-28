@@ -56,7 +56,9 @@ func TestCodexTokenUsageBreakdownCounts(t *testing.T) {
 // advances the baseline without being credited, and the active turn receives
 // the delta (never reading tokenUsage.last).
 func TestCodexOnTokenUsageUpdatedFiltersThreadAndStaleTurn(t *testing.T) {
-	a := &Adapter{threadID: "thread-1", usageBaselineThread: "thread-1", activeTurn: "turn-2"}
+	a := &Adapter{threadID: "thread-1", usageBaselineThread: "thread-1"}
+	a.turns = newTestTurnEngine(a)
+	startActiveTurn(a.turns, "req-2", "turn-2")
 
 	a.onTokenUsageUpdated(json.RawMessage(`{"threadId":"thread-2","turnId":"turn-2","tokenUsage":{"total":{"inputTokens":100,"outputTokens":10}}}`))
 	if a.usageSeen || a.usageBaseline != (tokenCounts{}) || a.turnUsage != (tokenCounts{}) {
