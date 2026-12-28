@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters"
 	"agent-groups/internal/runtime/adapters/opencode"
@@ -114,7 +115,7 @@ func (s *agentSupervisor) runOnceDriver() error {
 	outR, outW := io.Pipe() // driver → manager
 
 	logPath := s.m.adapterLogPath(s.spec.AgentID)
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	logWriter, err := obs.NewRotatingWriterWithRotation(logPath, obs.LogRotation{})
 	if err != nil {
 		_ = inW.Close()
 		_ = outW.Close()
@@ -140,7 +141,7 @@ func (s *agentSupervisor) runOnceDriver() error {
 			_ = outW.Close()
 			done <- runErr
 		}()
-		runErr = driver.Run(driverCtx, inR, outW, logFile)
+		runErr = driver.Run(driverCtx, inR, outW, logWriter)
 	}()
 
 	readerDone := make(chan struct{})
@@ -164,7 +165,7 @@ func (s *agentSupervisor) runOnceDriver() error {
 		case <-readerDone:
 		case <-time.After(2 * time.Second):
 		}
-		_ = logFile.Close()
+		_ = logWriter.Close()
 	}
 
 	select {

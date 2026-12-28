@@ -6,8 +6,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestTracerExportsJSONLAndPropagatesTraceparent(t *testing.T) {
@@ -59,4 +62,112 @@ func TestTracerExportsJSONLAndPropagatesTraceparent(t *testing.T) {
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("traces mode = %v", info.Mode().Perm())
 	}
+}
+
+func TestTracerRotatesBySizeWithBackupCap(t *testing.T) {
+	dir := t.TempDir()
+	rot := LogRotation{MaxFileBytes: 700, MaxBackups: 2, Retention: time.Hour, MaxTotalMB: 1}
+	tracer, err := NewTracerWithRotation(dir, rot)
+	if err != nil {
+		t.Fatalf("tracer: %v", err)
+	}
+	pad := strings.Repeat("p", 200)
+	for i := 0; i < 12; i++ {
+		_, span := tracer.Start(context.Background(), "http.request", map[string]any{"pad": pad})
+		span.End(map[string]any{"status": 200})
+	}
+	if err := tracer.Shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	base := filepath.Join(dir, "obs", "traces.jsonl")
+	info, err := os.Stat(base)
+	if err != nil {
+		t.Fatalf("active traces missing: %v", err)
+	}
+	if info.Size() == 0 || info.Size() > rot.MaxFileBytes {
+		t.Fatalf("active traces size = %d, want 0 < size <= %d", info.Size(), rot.MaxFileBytes)
+	}
+	for i := 1; i <= rot.MaxBackups; i++ {
+		if _, err := os.Stat(base + "." + strconv.Itoa(i)); err != nil {
+			t.Fatalf("backup %d missing: %v", i, err)
+		}
+	}
+	if _, err := os.Stat(base + "." + strconv.Itoa(rot.MaxBackups+1)); !os.IsNotExist(err) {
+		t.Fatalf("backup beyond cap exists: %v", err)
+	}
+	for _, path := range traceFiles(t, base) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			if line == "" {
+				continue
+			}
+			var rec map[string]any
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatalf("invalid JSON line in %s: %v (%q)", path, err, line)
+			}
+			if rec["name"] != "http.request" {
+				t.Fatalf("unexpected span record in %s: %v", path, rec)
+			}
+		}
+	}
+}
+
+func TestTracerConcurrentExportWithRotation(t *testing.T) {
+	dir := t.TempDir()
+	rot := LogRotation{MaxFileBytes: 512, MaxBackups: 3, Retention: time.Hour, MaxTotalMB: 1}
+	tracer, err := NewTracerWithRotation(dir, rot)
+	if err != nil {
+		t.Fatalf("tracer: %v", err)
+	}
+	pad := strings.Repeat("c", 80)
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 25; i++ {
+				_, span := tracer.Start(context.Background(), "tool.call", map[string]any{"g": g, "i": i, "pad": pad})
+				span.End(nil)
+			}
+		}(g)
+	}
+	wg.Wait()
+	if err := tracer.Shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	base := filepath.Join(dir, "obs", "traces.jsonl")
+	for _, path := range traceFiles(t, base) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			if line == "" {
+				continue
+			}
+			var rec map[string]any
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatalf("invalid JSON line in %s after concurrent rotation: %v (%q)", path, err, line)
+			}
+		}
+	}
+}
+
+func traceFiles(t *testing.T, base string) []string {
+	t.Helper()
+	out := []string{}
+	entries, err := os.ReadDir(filepath.Dir(base))
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), filepath.Base(base)) {
+			continue
+		}
+		out = append(out, filepath.Join(filepath.Dir(base), e.Name()))
+	}
+	return out
 }

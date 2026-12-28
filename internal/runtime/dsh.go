@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"agent-groups/internal/platform/dshconfig"
+	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/runtime/adapterproto"
 )
 
@@ -317,17 +318,17 @@ func (s *agentSupervisor) runOnceDSH() error {
 	_ = s.writeDSHProfilePatch()
 
 	logPath := s.m.dshLogPath(s.spec.AgentID)
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	logWriter, err := obs.NewRotatingWriterWithRotation(logPath, obs.LogRotation{})
 	if err != nil {
 		return newError(CodeSpawnFailed, true, "open dsh log: %v", err)
 	}
-	defer func() { _ = logFile.Close() }()
+	defer func() { _ = logWriter.Close() }()
 
 	cmd := exec.Command(dshBin, "--profile", s.m.deps.DSHProfile)
 	cmd.Dir = s.runtimeCwd()
 	cmd.Env = s.dshEnv()
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
+	cmd.Stdout = logWriter
+	cmd.Stderr = logWriter
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	procReady := s.beginProcRecord()
 	if err := cmd.Start(); err != nil {

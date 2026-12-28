@@ -147,3 +147,49 @@ func TestObsSpanNamesAndTraceIDs(t *testing.T) {
 	}
 	_ = context.Background()
 }
+
+func TestObsDisabledWritesNoObsFiles(t *testing.T) {
+	env := newAppEnvOpts(t, func(d *Deps) {
+		d.ObsEnabled = false
+		d.TurnRecords = false
+		d.Metrics = false
+		d.Tracer = nil
+	})
+	leaderID, _, roomID := env.createLeader("周")
+	env.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: leaderID}
+	time.Sleep(20 * time.Millisecond)
+	if _, err := env.bossText(roomID, "quiet", ""); err != nil {
+		t.Fatalf("boss text: %v", err)
+	}
+	env.waitSends(leaderID, 1)
+	time.Sleep(30 * time.Millisecond)
+	if _, toolErr := env.callTool(leaderID, "room_say", map[string]any{
+		"roomId": roomID, "messages": []map[string]any{{"kind": "text", "content": []any{"ok"}}},
+	}); toolErr != nil {
+		t.Fatalf("room_say: %v", toolErr)
+	}
+	env.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: leaderID}
+	time.Sleep(100 * time.Millisecond)
+	env.app.WriteMetricsSnapshot(context.Background())
+	env.app.RunMaintenance(context.Background())
+
+	if _, err := os.Stat(filepath.Join(env.dir, "obs", "traces.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("traces.jsonl written with obs disabled: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(env.dir, "obs", "metrics.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("metrics.jsonl written with obs disabled: %v", err)
+	}
+	turnsDir := filepath.Join(env.dir, "logs", "turns")
+	err := filepath.WalkDir(turnsDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if !d.IsDir() {
+			t.Fatalf("turn record written with obs disabled: %s", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk turns: %v", err)
+	}
+}

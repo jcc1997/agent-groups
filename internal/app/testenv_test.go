@@ -409,11 +409,14 @@ func newAppEnvOpts(t *testing.T, mutate func(*Deps)) *appEnv {
 		Knowledge:      files.NewKnowledgeWriter(dir),
 		Boards:         boards.New(dir),
 		MCPQPS:         10000, // keep unit tests above the production 10 QPS limit
+		ObsEnabled:     true,
+		TurnRecords:    true,
+		Metrics:        true,
 	}
 	if mutate != nil {
 		mutate(&deps)
 	}
-	if deps.Tracer == nil {
+	if deps.Tracer == nil && deps.ObsEnabled {
 		if tracer, terr := obs.NewTracer(dir); terr == nil {
 			deps.Tracer = tracer
 		}

@@ -80,6 +80,9 @@ type Deps struct {
 	// TurnRecords / Metrics enable obs-shape §4/§5 file writers.
 	TurnRecords bool
 	Metrics     bool
+	// ObsRotation bounds obs JSONL/log files and maintenance cleanup
+	// (obs.retention_days / obs.max_total_mb; zero selects the defaults).
+	ObsRotation obs.LogRotation
 	// Tracer is the OTel wrapper (obs-shape §3; optional).
 	Tracer *obs.Tracer
 	Logger *slog.Logger
@@ -124,6 +127,7 @@ type App struct {
 
 	tmpRetentionDays int
 	tmpMaxPerAgentMB int
+	obsRotation      obs.LogRotation
 	tracer           *obs.Tracer
 	turnRecorder     *obs.TurnRecorder
 	metricsWriter    *obs.MetricsWriter
@@ -253,6 +257,15 @@ func New(d Deps) *App {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	obsRotation := d.ObsRotation.Normalize()
+	var turnRecorder *obs.TurnRecorder
+	if d.TurnRecords {
+		turnRecorder = obs.NewTurnRecorderWithRotation(filepath.Join(d.DataDir, "logs"), obsRotation)
+	}
+	var metricsWriter *obs.MetricsWriter
+	if d.Metrics {
+		metricsWriter = obs.NewMetricsWriterWithRotation(d.DataDir, obsRotation)
+	}
 	a := &App{
 		store:                   d.Store,
 		runtime:                 rt,
@@ -283,11 +296,12 @@ func New(d Deps) *App {
 
 		tmpRetentionDays: d.TmpRetentionDays,
 		tmpMaxPerAgentMB: d.TmpMaxPerAgentMB,
+		obsRotation:      obsRotation,
 		imageFileLimit:   d.ImageMaxBytes,
 		imageTotalLimit:  d.ImagePoolMaxBytes,
 		tracer:           d.Tracer,
-		turnRecorder:     obs.NewTurnRecorder(filepath.Join(d.DataDir, "logs")),
-		metricsWriter:    obs.NewMetricsWriter(d.DataDir),
+		turnRecorder:     turnRecorder,
+		metricsWriter:    metricsWriter,
 		runtimeFatal:     map[string]int64{},
 		lastErrors:       map[string]agentLastError{},
 		errClasses:       map[string]agentErrorClass{},
@@ -449,6 +463,12 @@ func (a *App) Shutdown(ctx context.Context) {
 	select {
 	case <-done:
 	case <-ctx.Done():
+	}
+	if a.metricsWriter != nil {
+		_ = a.metricsWriter.Close()
+	}
+	if a.turnRecorder != nil {
+		_ = a.turnRecorder.Close()
 	}
 }
 

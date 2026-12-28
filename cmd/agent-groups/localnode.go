@@ -15,6 +15,7 @@ import (
 	"agent-groups/internal/app"
 	"agent-groups/internal/domain/shared"
 	node "agent-groups/internal/node"
+	"agent-groups/internal/platform/obs"
 )
 
 // localNodeDataDir keeps the auto-started node's identity/token beside, but not
@@ -33,7 +34,7 @@ func localNodeWorkspaceRoot(hubDataDir string) string {
 // startLocalNode makes the default single-machine install self-contained:
 // the hub starts a node process on the same machine, using the same binary.
 // The hub remains a control plane; agent execution still belongs to the node.
-func startLocalNode(ctx context.Context, application *app.App, hubDataDir, hubURL string, logger *slog.Logger) (func(), error) {
+func startLocalNode(ctx context.Context, application *app.App, hubDataDir, hubURL string, logger *slog.Logger, rotation obs.LogRotation) (func(), error) {
 	dataDir := localNodeDataDir(hubDataDir)
 	cfg, err := node.LoadConfig(dataDir)
 	if err != nil || !localNodeTokenValid(ctx, application, cfg) {
@@ -48,24 +49,20 @@ func startLocalNode(ctx context.Context, application *app.App, hubDataDir, hubUR
 	if err := os.MkdirAll(cfg.WorkspaceRoot, 0o700); err != nil {
 		return nil, fmt.Errorf("create local node workspace: %w", err)
 	}
-	logPath := filepath.Join(hubDataDir, "logs", "node.log")
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
-		return nil, err
-	}
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logWriter, logPath, err := openLocalNodeLog(hubDataDir, rotation)
 	if err != nil {
-		return nil, fmt.Errorf("open local node log: %w", err)
+		return nil, err
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		_ = logFile.Close()
+		_ = logWriter.Close()
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, exe, "node", "run", "--data-dir", dataDir)
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
+	cmd.Stdout = logWriter
+	cmd.Stderr = logWriter
 	if err := cmd.Start(); err != nil {
-		_ = logFile.Close()
+		_ = logWriter.Close()
 		return nil, fmt.Errorf("start local node: %w", err)
 	}
 	logger.Info("local execution node started", "nodeId", cfg.NodeID, "pid", cmd.Process.Pid, "log", logPath)
@@ -86,7 +83,7 @@ waitLoop:
 	}
 	go func() {
 		err := cmd.Wait()
-		_ = logFile.Close()
+		_ = logWriter.Close()
 		if err != nil && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
 			logger.Warn("local execution node exited", "nodeId", cfg.NodeID, "error", err)
 		}
@@ -96,6 +93,17 @@ waitLoop:
 			_ = cmd.Process.Kill()
 		}
 	}, nil
+}
+
+// openLocalNodeLog opens the local node's stdout/stderr log through a
+// size-rotating writer so <data>/logs/node.log stays bounded.
+func openLocalNodeLog(hubDataDir string, rotation obs.LogRotation) (*obs.RotatingWriter, string, error) {
+	logPath := filepath.Join(hubDataDir, "logs", "node.log")
+	writer, err := obs.NewRotatingWriterWithRotation(logPath, rotation)
+	if err != nil {
+		return nil, "", fmt.Errorf("open local node log: %w", err)
+	}
+	return writer, logPath, nil
 }
 
 func localNodeTokenValid(ctx context.Context, application *app.App, cfg node.Config) bool {

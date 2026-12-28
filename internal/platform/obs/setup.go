@@ -10,6 +10,18 @@ import (
 	"agent-groups/internal/platform/config"
 )
 
+// RotationFor maps [obs] config (retention_days / max_total_mb) onto the
+// standard obs-shape rotation bounds.
+func RotationFor(o config.Obs) LogRotation {
+	retention := time.Duration(o.RetentionDays) * 24 * time.Hour
+	return LogRotation{
+		MaxFileBytes: DefaultMaxFileBytes,
+		MaxBackups:   DefaultMaxBackups,
+		Retention:    retention,
+		MaxTotalMB:   o.MaxTotalMB,
+	}.Normalize()
+}
+
 // Runtime is one configured obs logger instance (hub.log + stderr).
 type Runtime struct {
 	Logger *slog.Logger
@@ -28,7 +40,7 @@ func Setup(cfg config.Config, dataDir string) (*Runtime, error) {
 		return &Runtime{Logger: slog.New(handler), LogDir: logDir}, nil
 	}
 	path := filepath.Join(logDir, "hub.log")
-	writer, err := NewRotatingWriter(path, DefaultMaxFileBytes, DefaultMaxBackups, DefaultRetention, cfg.Obs.MaxTotalMB)
+	writer, err := NewRotatingWriterWithRotation(path, RotationFor(cfg.Obs))
 	if err != nil {
 		return nil, err
 	}
@@ -57,5 +69,3 @@ func parseLevel(level string) slog.Level {
 		return slog.LevelInfo
 	}
 }
-
-var _ = time.Now

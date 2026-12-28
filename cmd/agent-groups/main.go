@@ -165,10 +165,15 @@ func runHub(args []string) error {
 	mcpURL := mcpEndpointURL(cfg.Server.PublicURL, cfg.Server.Host, cfg.Server.Port)
 
 	// OTel tracer with local JSONL exporter (obs-shape §3; full sampling).
-	tracer, terr := obs.NewTracer(dataDir)
+	// obs.enabled=false is a quiet instance: no tracer, turn records, metrics
+	// or obs files at all.
+	obsRotation := obs.RotationFor(cfg.Obs)
+	tracer, terr := newObsTracer(cfg, dataDir)
 	if terr != nil {
 		slog.Warn("tracer setup failed; traces disabled", "error", terr)
-	} else {
+		tracer = nil
+	}
+	if tracer != nil {
 		defer func() {
 			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -200,8 +205,9 @@ func runHub(args []string) error {
 		DeliveryRetryBackoff: time.Duration(cfg.Delivery.RetryBackoffMs) * time.Millisecond,
 		TmpRetentionDays:     cfg.Tmp.RetentionDays,
 		TmpMaxPerAgentMB:     cfg.Tmp.MaxPerAgentMB,
-		TurnRecords:          true,
-		Metrics:              true,
+		ObsRotation:          obsRotation,
+		TurnRecords:          cfg.Obs.Enabled,
+		Metrics:              cfg.Obs.Enabled,
 		Tracer:               tracer,
 		Logger:               slog.Default(),
 	})
@@ -226,7 +232,7 @@ func runHub(args []string) error {
 	go func() { errCh <- httpSrv.ListenAndServe() }()
 
 	localNodeURL := fmt.Sprintf("http://127.0.0.1:%d", cfg.Server.Port)
-	if stopLocal, lerr := startLocalNode(ctx, application, dataDir, localNodeURL, slog.Default()); lerr != nil {
+	if stopLocal, lerr := startLocalNode(ctx, application, dataDir, localNodeURL, slog.Default(), obsRotation); lerr != nil {
 		slog.Warn("auto local node unavailable", "error", lerr)
 	} else {
 		defer stopLocal()
@@ -255,6 +261,15 @@ func runHub(args []string) error {
 		}
 		return fmt.Errorf("http serve: %w", err)
 	}
+}
+
+// newObsTracer builds the hub tracer only when obs.enabled is true; a quiet
+// instance (e.g. preview) gets nil so no traces.jsonl is created or written.
+func newObsTracer(cfg config.Config, dataDir string) (*obs.Tracer, error) {
+	if !cfg.Obs.Enabled {
+		return nil, nil
+	}
+	return obs.NewTracerWithRotation(dataDir, obs.RotationFor(cfg.Obs))
 }
 
 // resolveWebDir validates the optional `--web-dir` escape hatch used in
