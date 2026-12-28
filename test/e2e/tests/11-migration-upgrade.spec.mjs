@@ -51,7 +51,9 @@ function runHubOnLegacyDir(dataDir) {
       reject(new Error(`hub did not exit on old data; stdout=${stdout} stderr=${stderr}`));
     }, 20_000);
     child.on('error', (err) => { clearTimeout(timer); reject(err); });
-    child.on('exit', (code, signal) => {
+    // Resolve on 'close' (after stdout/stderr streams end), not 'exit': the
+    // exit event can fire before the final stderr chunk is delivered.
+    child.on('close', (code, signal) => {
       clearTimeout(timer);
       resolve({ code, signal, stdout, stderr });
     });
@@ -71,12 +73,13 @@ test('F21 old data dir is refused untouched, then a new dir enters first-time se
     try {
       const before = snapshotDir(fixture.dataDir);
       const res = await runHubOnLegacyDir(fixture.dataDir);
-      expect(res.code, `exit code for v${version} (stderr: ${res.stderr})`).not.toBe(0);
-      expect(res.stderr).toContain('这是旧版数据，新版不能用');
-      expect(res.stderr).toContain('请先备份');
-      expect(res.stderr).toContain('--data-dir');
-      expect(res.stderr).toContain(fixture.dataDir);
-      expect(res.stderr).toContain('未改动');
+      const detail = `v${version} code=${res.code} signal=${res.signal} stdout=${JSON.stringify(res.stdout)} stderr=${JSON.stringify(res.stderr)}`;
+      expect(res.code, `exit code for ${detail}`).not.toBe(0);
+      expect(res.stderr, detail).toContain('这是旧版数据，新版不能用');
+      expect(res.stderr, detail).toContain('请先备份');
+      expect(res.stderr, detail).toContain('--data-dir');
+      expect(res.stderr, detail).toContain(fixture.dataDir);
+      expect(res.stderr, detail).toContain('未改动');
       expect(snapshotDir(fixture.dataDir)).toEqual(before);
       expect(fs.existsSync(fixture.nodeDataDir)).toBe(false);
     } finally {

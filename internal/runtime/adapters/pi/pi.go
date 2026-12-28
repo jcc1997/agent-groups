@@ -920,10 +920,17 @@ func (a *Adapter) activeTurnID() string {
 }
 
 func (a *Adapter) handleAgentStart() {
+	turn := a.turns.ActiveTurn()
+	if turn == nil {
+		// A late agent_start from a run whose hub turn already timed out or
+		// was cancelled. There is no active turn to attribute it to; emitting
+		// turn.start would create an orphan start with no matching finish.
+		return
+	}
 	a.streaming = true
-	requestID := a.activeTurnID()
+	requestID := turn.RequestID
 	if !a.turnStarted {
-		a.turnStarted = requestID != ""
+		a.turnStarted = true
 		a.resetTurnUsage()
 		a.emit.Event("turn.start", map[string]any{"requestId": requestID})
 		return
@@ -974,6 +981,12 @@ func (a *Adapter) handleAgentSettled(rec *rpcRecord) {
 		a.resetTurnUsage()
 		return
 	}
+	if !a.turnStarted {
+		// A settled event for the previous (timed-out/cancelled) run arrived
+		// after a new hub turn was created but before its agent_start. Do not
+		// let that stale settlement finish the new turn.
+		return
+	}
 	reason := "end_turn"
 	if aborted {
 		reason = "aborted"
@@ -1014,6 +1027,10 @@ func (a *Adapter) onTurnTimeout() {
 		timeoutData["usage"] = usage
 	}
 	hadQueued := a.turns.QueueLen() > 0
+	// The timed-out run is closed from the hub turn's perspective: a late
+	// agent_settled from it must not finish the next turn, and the next
+	// recovery run must report a fresh turn.start.
+	a.turnStarted = false
 	if running {
 		a.streaming = false
 	}

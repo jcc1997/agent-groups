@@ -34,7 +34,7 @@ const (
 	// conformanceTurnTimeoutMs is the short per-turn timeout used by the
 	// timeout/recovery stage. The production floor is 30s; the test-only seams
 	// below lower it for this suite.
-	conformanceTurnTimeoutMs = 800
+	conformanceTurnTimeoutMs = 2000
 	conformanceMinTimeoutMs  = 100
 	// conformanceSteerHoldMs keeps a turn open long enough for a mid-turn steer
 	// to land in every fake runtime process.
@@ -43,7 +43,7 @@ const (
 	conformanceCancelHoldMs = 5000
 	// conformanceTimeoutHoldMs holds the turn past TurnTimeoutMs (or is ignored
 	// by the DSH timeout fixture, which reproduces a Host timeout event).
-	conformanceTimeoutHoldMs = 5000
+	conformanceTimeoutHoldMs = 7000
 )
 
 // conformanceRun drives one runtime row: one long-lived main agent plus a second

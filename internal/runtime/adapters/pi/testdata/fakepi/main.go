@@ -39,6 +39,10 @@ var (
 	steers      []string
 	aborted     bool
 
+	runMu     sync.Mutex
+	runSeq    int
+	activeRun *fakeRun
+
 	usageTurns     []usageTurn
 	usageTurnIndex int
 )
@@ -60,6 +64,16 @@ type usageTurn struct {
 
 type usageAttempt struct {
 	Steps []map[string]any `json:"steps"`
+}
+
+// fakeRun is one prompt run. abort and the run's own goroutine coordinate on
+// ended so an aborted/held run can never emit late turn_end/agent_settled
+// lines after a new prompt has started.
+type fakeRun struct {
+	id     int
+	mu     sync.Mutex
+	ended  bool
+	steers []string
 }
 
 type command struct {
@@ -150,6 +164,13 @@ func handle(cmd command) {
 	case "steer":
 		if streaming {
 			steers = append(steers, cmd.Message)
+			runMu.Lock()
+			if activeRun != nil {
+				activeRun.mu.Lock()
+				activeRun.steers = append(activeRun.steers, cmd.Message)
+				activeRun.mu.Unlock()
+			}
+			runMu.Unlock()
 		}
 		record("steer:" + cmd.Message)
 		respond(cmd.ID, "steer", true, map[string]any{"disposition": "queued"})
@@ -174,6 +195,18 @@ func nextUsageTurn() usageTurn {
 }
 
 func runPrompt(text string, turn usageTurn) {
+	// A new prompt supersedes any still-held previous run (for example one
+	// whose hub turn already timed out before its agent_start was processed).
+	run := &fakeRun{id: nextRunID()}
+	runMu.Lock()
+	previous := activeRun
+	activeRun = run
+	runMu.Unlock()
+	if previous != nil {
+		previous.mu.Lock()
+		previous.ended = true
+		previous.mu.Unlock()
+	}
 	streaming = true
 	aborted = false
 	steers = nil
@@ -184,23 +217,37 @@ func runPrompt(text string, turn usageTurn) {
 		if hold > 0 {
 			deadline := time.Now().Add(hold)
 			for time.Now().Before(deadline) {
-				if aborted {
+				run.mu.Lock()
+				ended := run.ended
+				run.mu.Unlock()
+				if ended {
 					return
 				}
 				time.Sleep(20 * time.Millisecond)
 			}
 		}
-		if aborted {
+		run.mu.Lock()
+		defer run.mu.Unlock()
+		if run.ended {
 			return
 		}
 		final := text
-		if len(steers) > 0 {
-			final = steers[len(steers)-1]
+		if len(run.steers) > 0 {
+			final = run.steers[len(run.steers)-1]
 		}
 		emitTurnEnds(final, turn)
 		emit(map[string]any{"type": "agent_end", "willRetry": false})
-		finishRun()
+		run.ended = true
+		streaming = false
+		emit(map[string]any{"type": "agent_settled", "aborted": false})
 	}()
+}
+
+func nextRunID() int {
+	runMu.Lock()
+	defer runMu.Unlock()
+	runSeq++
+	return runSeq
 }
 
 func emitTurnEnds(text string, turn usageTurn) {
@@ -253,6 +300,23 @@ func emitTurnEnds(text string, turn usageTurn) {
 }
 
 func finishRun() {
+	runMu.Lock()
+	run := activeRun
+	runMu.Unlock()
+	if run != nil {
+		run.mu.Lock()
+		defer run.mu.Unlock()
+		if run.ended {
+			streaming = false
+			aborted = false
+			return
+		}
+		run.ended = true
+		streaming = false
+		emit(map[string]any{"type": "agent_settled", "aborted": aborted})
+		aborted = false
+		return
+	}
 	streaming = false
 	emit(map[string]any{"type": "agent_settled", "aborted": aborted})
 	aborted = false
