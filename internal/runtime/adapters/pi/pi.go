@@ -237,6 +237,7 @@ type Adapter struct {
 	records  chan *rpcRecord
 	cmds     chan adapterproto.Inbound
 	timeouts chan timeoutMsg
+	readErrs chan error
 
 	pending   map[string]*pendingCall
 	turnWatch map[string]*time.Timer
@@ -286,6 +287,8 @@ func New(cfg Config) (*Adapter, error) {
 		records:    make(chan *rpcRecord, 512),
 		cmds:       make(chan adapterproto.Inbound, 32),
 		timeouts:   make(chan timeoutMsg, 32),
+		readErrs:   make(chan error, 2),
+		closed:     make(chan struct{}),
 		pending:    make(map[string]*pendingCall),
 		turnWatch:  make(map[string]*time.Timer),
 		childExit:  make(chan error, 1),
@@ -580,22 +583,32 @@ func (a *Adapter) spawnPi() error {
 }
 
 func (a *Adapter) readStdout(r io.Reader) {
-	br := bufio.NewReaderSize(r, 256*1024)
-	for {
-		line, err := br.ReadString('\n')
-		if len(line) > 0 {
-			line = strings.TrimRight(line, "\r\n")
-			if strings.TrimSpace(line) != "" {
-				var rec rpcRecord
-				if jsonErr := json.Unmarshal([]byte(line), &rec); jsonErr != nil {
-					a.logf("unparsed pi stdout line: %v", jsonErr)
-				} else {
-					a.records <- &rec
-				}
-			}
+	scanner := adapterutil.NewNativeScanner(r)
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r\n")
+		if strings.TrimSpace(line) == "" {
+			continue
 		}
-		if err != nil {
+		var rec rpcRecord
+		if jsonErr := json.Unmarshal([]byte(line), &rec); jsonErr != nil {
+			a.logf("unparsed pi stdout line: %v", jsonErr)
+			continue
+		}
+		select {
+		case a.records <- &rec:
+		case <-a.closed:
 			return
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		// Pipe closure from child exit is reported by childExit; only real
+		// reader failures belong on readErrs.
+		if errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+			return
+		}
+		select {
+		case a.readErrs <- adapterutil.LineReadError("pi stdout", adapterproto.MaxNativeLineBytes, err):
+		case <-a.closed:
 		}
 	}
 }
@@ -615,13 +628,20 @@ func (a *Adapter) readStderr(r io.Reader) {
 }
 
 func (a *Adapter) readStdin(r io.Reader) {
-	commands := adapterutil.StreamInput(r)
+	commands, errs := adapterutil.StreamInputWithError(r)
 	for in := range commands {
 		select {
 		case a.cmds <- in:
 		case <-a.closed:
 			return
 		}
+	}
+	if err := <-errs; err != nil {
+		select {
+		case a.readErrs <- err:
+		case <-a.closed:
+		}
+		return
 	}
 	select {
 	case a.cmds <- adapterproto.Inbound{Type: "__eof"}:
@@ -1177,6 +1197,8 @@ func (a *Adapter) loop(ctx context.Context, initTimer *time.Timer) {
 		select {
 		case rec := <-a.records:
 			a.handleRecord(rec)
+		case err := <-a.readErrs:
+			a.fatal("RUNTIME_READ_FAILED", err.Error())
 		case in := <-a.cmds:
 			a.handleInbound(in)
 		case err := <-a.childExit:

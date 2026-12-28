@@ -11,7 +11,6 @@
 package claude
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -91,6 +90,12 @@ type procExitEvent struct {
 	gen    int
 	err    error
 	stderr string
+}
+
+type procReadError struct {
+	gen    int
+	stream string
+	err    error
 }
 
 type turnState struct {
@@ -201,6 +206,8 @@ type Adapter struct {
 	hubLines    chan []byte
 	claudeLines chan []byte
 	procExits   chan procExitEvent
+	readErrs    chan procReadError
+	hubReadErrs chan error
 	hubEOF      chan struct{}
 	closed      chan struct{}
 
@@ -254,6 +261,8 @@ func New(cfg Config) (*Adapter, error) {
 		hubLines:    make(chan []byte, 64),
 		claudeLines: make(chan []byte, 1024),
 		procExits:   make(chan procExitEvent, 4),
+		readErrs:    make(chan procReadError, 4),
+		hubReadErrs: make(chan error, 1),
 		hubEOF:      make(chan struct{}),
 		closed:      make(chan struct{}),
 	}, nil
@@ -679,18 +688,28 @@ func (a *Adapter) spawn() error {
 }
 
 func (a *Adapter) pumpClaudeStdout(p *procHandle, r io.Reader) {
-	br := bufio.NewReaderSize(r, 256*1024)
-	for {
-		line, err := br.ReadBytes('\n')
-		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
-			select {
-			case a.claudeLines <- trimmed:
-			case <-a.closed:
-				return
-			}
+	scanner := adapterutil.NewNativeScanner(r)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
 		}
-		if err != nil {
+		select {
+		case a.claudeLines <- []byte(line):
+		case <-a.closed:
 			return
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		// Pipe closure from process exit is reported by procExits (the exit
+		// handler classifies startup/crash); only real reader failures belong
+		// on readErrs.
+		if errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+			return
+		}
+		select {
+		case a.readErrs <- procReadError{gen: p.gen, stream: "claude stdout", err: err}:
+		case <-a.closed:
 		}
 	}
 }
@@ -709,24 +728,29 @@ func (a *Adapter) pumpClaudeStderr(p *procHandle, r io.Reader) {
 }
 
 func (a *Adapter) pumpHub(r io.Reader) {
-	br := bufio.NewReaderSize(r, 64*1024)
-	for {
-		line, err := br.ReadBytes('\n')
-		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
-			select {
-			case a.hubLines <- trimmed:
-			case <-a.closed:
-				return
-			}
+	scanner := adapterutil.NewProtocolScanner(r)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
 		}
-		if err != nil {
-			select {
-			case <-a.closed:
-			default:
-				close(a.hubEOF)
-			}
+		select {
+		case a.hubLines <- []byte(line):
+		case <-a.closed:
 			return
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		select {
+		case a.hubReadErrs <- adapterutil.LineReadError("claude hub stdin", adapterproto.MaxLineBytes, err):
+		case <-a.closed:
+		}
+		return
+	}
+	select {
+	case <-a.closed:
+	default:
+		close(a.hubEOF)
 	}
 }
 
@@ -855,6 +879,10 @@ func (a *Adapter) run(ctx context.Context, stdin io.Reader) {
 			a.shutdown(0)
 		case line := <-a.claudeLines:
 			a.handleClaudeLine(ctx, line)
+		case pe := <-a.readErrs:
+			a.handleProcReadError(ctx, pe)
+		case err := <-a.hubReadErrs:
+			a.handleHubReadError(ctx, err)
 		case ev := <-a.procExits:
 			a.handleProcExit(ctx, ev)
 		case <-turnC:
@@ -1243,6 +1271,27 @@ func (a *Adapter) handleTurnTimeout(ctx context.Context) {
 		"message":   fmt.Sprintf("turn exceeded %s", a.turnTimeout),
 		"retryable": true,
 	}, "")
+}
+
+// handleProcReadError turns a bounded claude stdout reader failure into a
+// fatal runtime error so the supervisor restarts the driver (RT-07).
+func (a *Adapter) handleProcReadError(ctx context.Context, pe procReadError) {
+	if a.stopping || a.finished {
+		return
+	}
+	if a.proc == nil || pe.gen != a.proc.gen {
+		return
+	}
+	a.fatalExit(ctx, "RUNTIME_READ_FAILED", adapterutil.LineReadError(pe.stream, adapterproto.MaxNativeLineBytes, pe.err).Error())
+}
+
+// handleHubReadError turns a hub stdin frame reader failure into a fatal error
+// instead of a silent clean shutdown.
+func (a *Adapter) handleHubReadError(ctx context.Context, err error) {
+	if a.stopping || a.finished {
+		return
+	}
+	a.fatalExit(ctx, "RUNTIME_READ_FAILED", err.Error())
 }
 
 func (a *Adapter) handleProcExit(ctx context.Context, ev procExitEvent) {

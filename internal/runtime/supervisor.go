@@ -1102,6 +1102,9 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		if detail == "" {
 			detail = dataString(data, "message")
 		}
+		if len(detail) > adapterproto.MaxEventMessageBytes {
+			detail = adapterutil.Truncate(detail, adapterproto.MaxEventMessageBytes)
+		}
 		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: status, Error: detail})
 	case "text":
 		if !s.m.deps.EmitAssistantText {
@@ -1111,10 +1114,16 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		if text == "" {
 			return
 		}
+		if len(text) > adapterproto.MaxEventTextBytes {
+			text = adapterutil.Truncate(text, adapterproto.MaxEventTextBytes)
+		}
 		s.emit(Event{Type: EventTurnText, AgentID: s.spec.AgentID, TurnID: turnID, Text: text})
 	case "error":
 		code := dataString(data, "code")
 		message := dataString(data, "message")
+		if len(message) > adapterproto.MaxEventMessageBytes {
+			message = adapterutil.Truncate(message, adapterproto.MaxEventMessageBytes)
+		}
 		retryable, _ := data["retryable"].(bool)
 		code, retryable = adapterutil.NormalizeError(code, message, retryable)
 		detail := strings.TrimSpace(code + ": " + message)
@@ -1180,7 +1189,7 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 // error before the restart succeeds.
 func isRuntimeCrashErrorCode(code string) bool {
 	switch strings.ToUpper(strings.TrimSpace(code)) {
-	case "RUNTIME_EXITED", "RUNTIME_EXIT", "PI_EXITED":
+	case "RUNTIME_EXITED", "RUNTIME_EXIT", "PI_EXITED", "RUNTIME_READ_FAILED":
 		return true
 	}
 	return false
