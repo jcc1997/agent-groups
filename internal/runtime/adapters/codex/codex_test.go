@@ -104,10 +104,14 @@ func TestCodexFollowupSteerCancelStop(t *testing.T) {
 		return frame.Type == "event" && frame.Event == "turn.end"
 	})
 	var data struct {
-		Reason string `json:"reason"`
+		Reason   string `json:"reason"`
+		TimedOut *bool  `json:"timedOut"`
 	}
 	if err := jsonUnmarshal(interrupted.Data, &data); err != nil || data.Reason != "interrupted" {
 		t.Fatalf("turn.end reason = %q (err=%v), want interrupted", data.Reason, err)
+	}
+	if data.TimedOut != nil && *data.TimedOut {
+		t.Fatalf("user-cancelled turn.end carries the timeout marker: %s", interrupted.Data)
 	}
 
 	// steer with no active turn must be rejected, never silently degraded
@@ -309,8 +313,9 @@ func TestCodexSandboxFollowsPermissionMode(t *testing.T) {
 }
 
 // waitCodexTimeoutTurn consumes frames until the current turn's turn.end and
-// returns the retryable flags of every TURN_TIMEOUT error event seen in it.
-func waitCodexTimeoutTurn(t *testing.T, harness *testutil.Harness, timeout time.Duration) []bool {
+// returns the retryable flags of every TURN_TIMEOUT error event seen in it plus
+// the decoded turn.end payload.
+func waitCodexTimeoutTurn(t *testing.T, harness *testutil.Harness, timeout time.Duration) ([]bool, map[string]any) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	var retryables []bool
@@ -336,7 +341,11 @@ func waitCodexTimeoutTurn(t *testing.T, harness *testutil.Harness, timeout time.
 			return probe.Code == "TURN_TIMEOUT"
 		})
 		if frame.Event == "turn.end" {
-			return retryables
+			var end map[string]any
+			if err := json.Unmarshal(frame.Data, &end); err != nil {
+				t.Fatalf("decode turn.end: %v (%s)", err, frame.Data)
+			}
+			return retryables, end
 		}
 		var data struct {
 			Code      string `json:"code"`
@@ -371,9 +380,19 @@ func TestCodexTurnTimeoutEmitsOncePerTurn(t *testing.T) {
 
 	for _, reqID := range []string{"timeout-1", "timeout-2"} {
 		harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: reqID, Text: "hold past timeout", Mode: "followup"})
-		got := waitCodexTimeoutTurn(t, harness, 5*time.Second)
+		got, end := waitCodexTimeoutTurn(t, harness, 5*time.Second)
 		if len(got) != 1 || !got[0] {
 			t.Fatalf("turn %s TURN_TIMEOUT retryable flags = %v, want exactly one retryable TURN_TIMEOUT", reqID, got)
+		}
+		// Codex answers the adapter's timeout interrupt with status=interrupted.
+		// The turn.end must carry the structured timeout marker so the supervisor
+		// keeps counting consecutive timeout turns instead of resetting on the
+		// literal "interrupted" reason.
+		if reason, _ := end["reason"].(string); reason != "interrupted" {
+			t.Fatalf("turn %s timeout turn.end reason = %q, want interrupted (%v)", reqID, reason, end)
+		}
+		if timedOut, _ := end["timedOut"].(bool); !timedOut {
+			t.Fatalf("turn %s timeout turn.end missing timedOut=true marker: %v", reqID, end)
 		}
 	}
 

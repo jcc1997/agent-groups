@@ -28,6 +28,10 @@ func emitTurnFinished(sup *agentSupervisor, reason string) {
 	sup.handleRuntimeEvent("turn.finished", map[string]any{"reason": reason}, nil, "")
 }
 
+func emitTurnFinishedData(sup *agentSupervisor, data map[string]any) {
+	sup.handleRuntimeEvent("turn.finished", data, nil, "")
+}
+
 // waitTimeoutStatuses waits until at least n TURN_TIMEOUT status events were
 // collected and returns them in emission order.
 func waitTimeoutStatuses(t *testing.T, sink *eventSink, n int) []Event {
@@ -112,6 +116,71 @@ func TestSupervisorRetryableTimeoutStreakResetsOnNormalTurnEnd(t *testing.T) {
 	for i, ev := range got {
 		if ev.Status != "stalled" {
 			t.Fatalf("timeout %d after a normal turn = %q, want stalled (streak reset); all: %v", i+1, ev.Status, statusesOf(got))
+		}
+	}
+}
+
+// RT-14: Codex ends a timed-out turn with turn.finished(reason=interrupted)
+// after answering the adapter's turn/interrupt. The structured timedOut
+// marker must preserve the streak even though the literal reason is not
+// "timeout", so the third consecutive timeout escalates.
+func TestSupervisorRetryableTimeoutEscalatesWithTimedOutInterruptedTurnEnd(t *testing.T) {
+	sup, sink := newTimeoutClassSupervisor(t)
+	for i := 0; i < retryableTimeoutEscalationThreshold; i++ {
+		emitRetryableTimeout(sup)
+		emitTurnFinishedData(sup, map[string]any{"reason": "interrupted", "timedOut": true})
+	}
+
+	got := waitTimeoutStatuses(t, sink, retryableTimeoutEscalationThreshold)
+	for i, ev := range got {
+		want := "stalled"
+		if i == retryableTimeoutEscalationThreshold-1 {
+			want = "error"
+		}
+		if ev.Status != want {
+			t.Fatalf("timeout %d with interrupted timedOut turn.finished = %q, want %q; all: %v", i+1, ev.Status, want, statusesOf(got))
+		}
+	}
+	last := got[len(got)-1]
+	if last.ErrorCode != "TURN_TIMEOUT_ESCALATED" || last.ErrorRecoverable || !strings.Contains(last.Error, "TURN_TIMEOUT_ESCALATED") {
+		t.Fatalf("escalated classification = code:%q retryable:%v recoverable:%v error:%q, want TURN_TIMEOUT_ESCALATED non-recoverable",
+			last.ErrorCode, last.ErrorRetryable, last.ErrorRecoverable, last.Error)
+	}
+}
+
+// A user cancel ends a Codex turn with reason=interrupted without a timeout
+// marker; it must break the timeout streak.
+func TestSupervisorRetryableTimeoutStreakResetsOnUserInterrupt(t *testing.T) {
+	for _, reason := range []string{"cancelled", "interrupted"} {
+		t.Run(reason, func(t *testing.T) {
+			sup, sink := newTimeoutClassSupervisor(t)
+			emitRetryableTimeout(sup)
+			emitTurnFinishedData(sup, map[string]any{"reason": reason})
+			emitRetryableTimeout(sup)
+
+			got := waitTimeoutStatuses(t, sink, 2)
+			for i, ev := range got {
+				if ev.Status != "stalled" {
+					t.Fatalf("timeout %d after %s = %q, want stalled (streak reset); all: %v", i+1, reason, ev.Status, statusesOf(got))
+				}
+			}
+		})
+	}
+}
+
+// A successful turn after one timed-out turn resets the streak so the next
+// timeout is again a recoverable stalled stall, not an immediate escalation.
+func TestSupervisorRetryableTimeoutStreakResetsAfterSuccessfulTurn(t *testing.T) {
+	sup, sink := newTimeoutClassSupervisor(t)
+	emitRetryableTimeout(sup)
+	emitTurnFinishedData(sup, map[string]any{"reason": "interrupted", "timedOut": true})
+	emitTurnFinished(sup, "completed")
+	emitRetryableTimeout(sup)
+
+	got := waitTimeoutStatuses(t, sink, 2)
+	for i, ev := range got {
+		if ev.Status != "stalled" {
+			t.Fatalf("timeout %d = %q, want stalled after success reset; all: %v", i+1, ev.Status, statusesOf(got))
 		}
 	}
 }

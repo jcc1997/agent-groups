@@ -1160,12 +1160,19 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		if reason == "" {
 			reason = flatString("reason")
 		}
+		// A timeout keeps the streak: it is exactly the retryable failure the
+		// streak counts. Adapters that interrupt a timed-out turn may report a
+		// vendor reason such as "interrupted" (Codex answers turn/interrupt with
+		// status=interrupted), so trust the structured timedOut marker when the
+		// adapter provides one; the literal "timeout" reason remains the
+		// fallback for adapters/DSH frames that do not carry it.
+		timedOut, _ := data["timedOut"].(bool)
+		if reason == "timeout" {
+			timedOut = true
+		}
 		s.mu.Lock()
 		s.currentTurnID = ""
-		// A timeout keeps the streak: it is exactly the retryable failure the
-		// streak counts. Any other end reason (completed/cancelled/error) means
-		// the next timeout starts a new streak.
-		if reason != "timeout" {
+		if !timedOut {
 			s.retryableTimeoutStreak = 0
 		}
 		s.mu.Unlock()
