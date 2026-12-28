@@ -48,3 +48,70 @@ func TestReconnectReadyKeepsRunningState(t *testing.T) {
 		t.Fatalf("Stop: %v", err)
 	}
 }
+
+// TestHandleReadyFirstVsRestart (RT-05): the first ready stays EventReady
+// only; a non-first ready that settles the supervisor to idle emits the
+// existing "ready" status plus an "idle" status for Hub convergence, while a
+// reconnect during an active turn emits only "ready" and keeps running.
+func TestHandleReadyFirstVsRestart(t *testing.T) {
+	m := newTestManager(t, nil)
+	sink := newEventSink(m)
+	const id = "ag-ready-first-restart"
+	sup := newSupervisor(m, specFor("fake", id))
+	sup.setState(StateSpawning)
+
+	sup.handleReady("sess-1", false, "fake")
+	sink.waitFor(t, 2*time.Second, func(ev Event) bool {
+		return ev.Type == EventReady && ev.AgentID == id && ev.Status == "ready"
+	})
+	readyCount := 0
+	for _, ev := range sink.all() {
+		if ev.AgentID == id {
+			if ev.Type == EventReady {
+				readyCount++
+			}
+			if ev.Type == EventStatus && ev.Status == "idle" {
+				t.Fatalf("first ready emitted unexpected idle status: %s", describeEvents(sink.all()))
+			}
+		}
+	}
+	if readyCount != 1 {
+		t.Fatalf("first ready EventReady count = %d, want 1", readyCount)
+	}
+
+	// Non-first ready after a crash restart (state was Spawning → Idle).
+	sup.setState(StateSpawning)
+	sup.handleReady("sess-1", true, "fake")
+	sink.waitFor(t, 2*time.Second, func(ev Event) bool {
+		return ev.Type == EventStatus && ev.AgentID == id && ev.Status == "ready"
+	})
+	sink.waitFor(t, 2*time.Second, func(ev Event) bool {
+		return ev.Type == EventStatus && ev.AgentID == id && ev.Status == "idle"
+	})
+	if st := sup.currentState(); st != StateIdle {
+		t.Fatalf("state after restart ready = %q, want idle", st)
+	}
+
+	// Reconnect ready during an active turn: running is preserved and no idle
+	// status is emitted.
+	sup.handleRuntimeEvent("turn.started", map[string]any{"turnId": "t1"}, nil, "")
+	beforeIdle := countStatus(sink.all(), id, "idle")
+	sup.handleReady("sess-1", true, "fake")
+	if st := sup.currentState(); st != StateRunning {
+		t.Fatalf("state after reconnect ready = %q, want running", st)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if afterIdle := countStatus(sink.all(), id, "idle"); afterIdle != beforeIdle {
+		t.Fatalf("reconnect ready during active turn emitted idle status (before=%d after=%d): %s", beforeIdle, afterIdle, describeEvents(sink.all()))
+	}
+}
+
+func countStatus(events []Event, agentID, status string) int {
+	n := 0
+	for _, ev := range events {
+		if ev.AgentID == agentID && ev.Type == EventStatus && ev.Status == status {
+			n++
+		}
+	}
+	return n
+}

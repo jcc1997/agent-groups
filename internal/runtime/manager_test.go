@@ -3,6 +3,8 @@ package runtime
 import (
 	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +14,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -935,6 +938,240 @@ func TestDetect(t *testing.T) {
 			t.Fatalf("fake runtime should always be available")
 		}
 	}
+}
+
+// TestDSHCrashDuringTurnConvergesAfterRestart (RT-05): when the DSH host exits
+// mid-turn without emitting turn.end, the supervisor synthesizes a terminal
+// turn.finished, reports restarting/ready/idle so the Hub row converges, and
+// the next delivery runs on the restarted host.
+func TestDSHCrashDuringTurnConvergesAfterRestart(t *testing.T) {
+	crashFile := filepath.Join(t.TempDir(), "dsh-crash-turn")
+	t.Setenv("FAKE_DSH_CRASH_FILE", crashFile)
+	t.Setenv("FAKE_DSH_CRASH_ON_TURN", "1")
+
+	m := newTestManager(t, nil)
+	sink := newEventSink(m)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	const agentID = "ag-dsh-crash-turn"
+	if err := m.Spawn(ctx, specFor("dsh", agentID)); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == agentID })
+
+	if _, err := m.Send(ctx, agentID, "crash mid-turn", ModeFollowup); err != nil {
+		// The deliver ack may be lost if the crash races it; it must stay retryable.
+		if re, ok := err.(*Error); !ok || !re.Retryable {
+			t.Fatalf("Send during crash error = %v, want retryable", err)
+		}
+	}
+
+	finished := sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventTurnFinished && ev.AgentID == agentID && ev.Status == "error"
+	})
+	if finished.TurnID == "" {
+		t.Fatalf("synthesized crash turn.finished lost its turn id: %+v", finished)
+	}
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventStatus && ev.AgentID == agentID && ev.Status == "restarting"
+	})
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventStatus && ev.AgentID == agentID && ev.Status == "ready"
+	})
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventStatus && ev.AgentID == agentID && ev.Status == "idle"
+	})
+	eventually(t, 5*time.Second, func() bool {
+		state, err := m.State(agentID)
+		return err == nil && state == StateIdle
+	})
+	if sink.has(func(ev Event) bool {
+		return ev.Type == EventStatus && ev.AgentID == agentID && ev.Status == "error"
+	}) {
+		t.Fatalf("retryable crash surfaced as terminal status=error: %s", describeEvents(sink.all()))
+	}
+	// First-ready semantics stay EventReady exactly once.
+	readyEvents := 0
+	for _, ev := range sink.all() {
+		if ev.Type == EventReady && ev.AgentID == agentID {
+			readyEvents++
+		}
+	}
+	if readyEvents != 1 {
+		t.Fatalf("EventReady count = %d, want 1", readyEvents)
+	}
+	eventually(t, 5*time.Second, func() bool {
+		data, err := os.ReadFile(crashFile)
+		return err == nil && strings.Count(string(data), "start") >= 2
+	})
+
+	// The restarted runtime must accept and complete a new delivery.
+	if _, err := m.Send(ctx, agentID, "after restart", ModeFollowup); err != nil {
+		t.Fatalf("Send after restart: %v", err)
+	}
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventTurnFinished && ev.AgentID == agentID && ev.Status == "completed"
+	})
+}
+
+// TestDriverCrashDuringTurnDoesNotPinTerminalError (RT-05): the codex adapter
+// reports turn.end(error) + error/fatal RUNTIME_EXITED when its app-server
+// exits mid-turn. Because the supervisor restarts the driver, those events
+// become a recoverable stall (not terminal error); the non-first ready emits
+// idle and a subsequent delivery completes.
+func TestDriverCrashDuringTurnDoesNotPinTerminalError(t *testing.T) {
+	installFakeCLI(t, fakeCodexBin, "codex")
+	crashFile := filepath.Join(t.TempDir(), "codex-crash-turn")
+	t.Setenv("FAKE_CODEX_CRASH_FILE", crashFile)
+	t.Setenv("FAKE_CODEX_CRASH_ON_TURN", "1")
+
+	m := newTestManager(t, nil)
+	sink := newEventSink(m)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	const agentID = "ag-codex-crash-turn"
+	if err := m.Spawn(ctx, specFor("codex", agentID)); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == agentID })
+
+	if _, err := m.Send(ctx, agentID, "crash mid-turn", ModeFollowup); err != nil {
+		if re, ok := err.(*Error); !ok || !re.Retryable {
+			t.Fatalf("Send during crash error = %v, want retryable", err)
+		}
+	}
+
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventTurnFinished && ev.AgentID == agentID && ev.Status == "error"
+	})
+	stalled := sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventStatus && ev.AgentID == agentID && ev.Status == "stalled" && ev.ErrorCode == "RUNTIME_EXITED"
+	})
+	if !stalled.ErrorRecoverable {
+		t.Fatalf("crash stall classification lost recoverability: %+v", stalled)
+	}
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventStatus && ev.AgentID == agentID && ev.Status == "restarting"
+	})
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventStatus && ev.AgentID == agentID && ev.Status == "ready"
+	})
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventStatus && ev.AgentID == agentID && ev.Status == "idle"
+	})
+	eventually(t, 5*time.Second, func() bool {
+		state, err := m.State(agentID)
+		return err == nil && state == StateIdle
+	})
+	if sink.has(func(ev Event) bool {
+		return ev.Type == EventStatus && ev.AgentID == agentID && ev.Status == "error"
+	}) {
+		t.Fatalf("restartable crash pinned terminal status=error: %s", describeEvents(sink.all()))
+	}
+
+	if _, err := m.Send(ctx, agentID, "after restart", ModeFollowup); err != nil {
+		t.Fatalf("Send after restart: %v", err)
+	}
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventTurnFinished && ev.AgentID == agentID && ev.Status == "completed"
+	})
+}
+
+// pendingCrashDriver accepts the first send without acknowledging it, starts a
+// turn and exits (simulating a driver crash with a pending request); on the
+// restarted attempt it serves sends normally.
+type pendingCrashDriver struct {
+	starts *int32
+}
+
+func (d *pendingCrashDriver) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
+	enc := adapterproto.NewEncoder(stdout)
+	attempt := atomic.AddInt32(d.starts, 1)
+	if err := enc.Encode(adapterproto.Frame{Type: "ready", Protocol: adapterproto.Protocol, Runtime: "codex", SessionID: "sess-pending"}); err != nil {
+		return err
+	}
+	frames := make(chan *adapterproto.Frame, 4)
+	go func() {
+		r := adapterproto.NewReader(stdin)
+		for {
+			frame, err := r.Next()
+			if err != nil {
+				close(frames)
+				return
+			}
+			frames <- frame
+		}
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case frame, ok := <-frames:
+			if !ok {
+				return nil
+			}
+			if frame.Type != "send" {
+				continue
+			}
+			if attempt == 1 {
+				_ = enc.Encode(adapterproto.Frame{Type: "event", Event: "turn.started", Data: json.RawMessage(`{"turnId":"t1"}`)})
+				time.Sleep(20 * time.Millisecond)
+				return errors.New("driver crashed mid-turn")
+			}
+			_ = enc.Encode(adapterproto.Frame{Type: "send_result", RequestID: frame.RequestID, OK: boolPtr(true), AppliedMode: "followup"})
+			_ = enc.Encode(adapterproto.Frame{Type: "event", Event: "turn.started", Data: json.RawMessage(`{"turnId":"t2"}`)})
+			_ = enc.Encode(adapterproto.Frame{Type: "event", Event: "turn.finished", Data: json.RawMessage(`{"turnId":"t2","reason":"completed"}`)})
+		}
+	}
+}
+
+// TestDriverCrashFailsPendingRequestRetryable (RT-05): a request awaiting an
+// ack when the driver crashes fails with retryable TURN_FAILED, the supervisor
+// restarts and converges, and the next delivery succeeds.
+func TestDriverCrashFailsPendingRequestRetryable(t *testing.T) {
+	var starts int32
+	m := newTestManager(t, func(deps *ManagerDeps) {
+		deps.DriverFactory = func(runtimeName string, base adapterproto.Config) (adapterproto.Driver, error) {
+			return &pendingCrashDriver{starts: &starts}, nil
+		}
+	})
+	sink := newEventSink(m)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	const agentID = "ag-pending-crash"
+	if err := m.Spawn(ctx, specFor("codex", agentID)); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == agentID })
+
+	_, err := m.Send(ctx, agentID, "first", ModeFollowup)
+	if err == nil {
+		t.Fatalf("Send returned nil while driver crashed before acknowledging")
+	}
+	var re *Error
+	if !errors.As(err, &re) || re.Code != CodeTurnFailed || !re.Retryable {
+		t.Fatalf("pending request failure = %v (%+v), want retryable %s", err, re, CodeTurnFailed)
+	}
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventTurnFinished && ev.AgentID == agentID && ev.Status == "error"
+	})
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventStatus && ev.AgentID == agentID && ev.Status == "idle"
+	})
+	eventually(t, 5*time.Second, func() bool {
+		state, err := m.State(agentID)
+		return err == nil && state == StateIdle
+	})
+
+	if _, err := m.Send(ctx, agentID, "second", ModeFollowup); err != nil {
+		t.Fatalf("Send after restart: %v", err)
+	}
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventTurnFinished && ev.AgentID == agentID && ev.Status == "completed"
+	})
 }
 
 // silence unused helper warnings for optional scratch use

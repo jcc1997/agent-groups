@@ -18,6 +18,8 @@
 //	FAKE_CODEX_CRASH_FILE=<path> + FAKE_CODEX_CRASH_TIMES=<n>
 //	                           exit(1) right after the first n thread/start
 //	                           responses (drives manager restart/backoff tests)
+//	FAKE_CODEX_CRASH_ON_TURN=<n> exit(1) during turn/start for the first n
+//	                           starts (uses FAKE_CODEX_CRASH_FILE as counter)
 //	FAKE_CODEX_DUMP_ENV=<path> write selected child env vars as JSON (test evidence)
 //	FAKE_CODEX_TOKEN_USAGE_TURNS=<json>
 //	                           JSON array of thread-cumulative TokenUsageBreakdown
@@ -118,6 +120,11 @@ func handle(req rpcRequest) {
 		record("turn:" + turnID)
 		respond(req.ID, map[string]any{"turn": map[string]any{"id": turnID}})
 		notify("turn/started", map[string]any{"threadId": "thread-1", "turn": map[string]any{"id": turnID}})
+		if n := crashOnTurnTimes(); n > 0 && startCount <= n {
+			logf("simulated crash during turn (start %d/%d)", startCount, n)
+			time.Sleep(20 * time.Millisecond)
+			os.Exit(1)
+		}
 		if val, ok := os.LookupEnv("FAKE_CODEX_ERROR_WILLRETRY"); ok {
 			willRetry := val == "1"
 			notify("error", map[string]any{
@@ -358,6 +365,14 @@ func crashTick() int {
 
 func crashTimes() int {
 	value, err := strconv.Atoi(os.Getenv("FAKE_CODEX_CRASH_TIMES"))
+	if err != nil {
+		return 0
+	}
+	return value
+}
+
+func crashOnTurnTimes() int {
+	value, err := strconv.Atoi(os.Getenv("FAKE_CODEX_CRASH_ON_TURN"))
 	if err != nil {
 		return 0
 	}

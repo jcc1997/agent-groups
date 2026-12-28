@@ -125,7 +125,7 @@ func TestSupervisorNonRetryableErrorStillTerminal(t *testing.T) {
 	}{
 		{"non-retryable TURN_TIMEOUT", map[string]any{"code": "TURN_TIMEOUT", "message": "hard timeout", "retryable": false}, "TURN_TIMEOUT", false},
 		{"retryable non-timeout error", map[string]any{"code": "PROVIDER_OVERLOADED", "message": "overloaded", "retryable": true}, "PROVIDER_OVERLOADED", true},
-		{"no classification", map[string]any{"code": "RUNTIME_EXIT", "message": "process exited"}, "RUNTIME_EXIT", false},
+		{"no classification", map[string]any{"code": "RUNTIME_UNAVAILABLE", "message": "binary missing"}, "RUNTIME_UNAVAILABLE", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

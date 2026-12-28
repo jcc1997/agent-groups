@@ -293,11 +293,12 @@ func (s *agentSupervisor) handleDriverFrame(frame *adapterproto.Frame) {
 	case "fatal":
 		err := errorFromProto(frame.Error)
 		s.log.Error("driver reported a fatal error", "error", err)
-		ev := Event{
-			Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: err.Error(),
-			ErrorCode: err.Code, ErrorRetryable: err.Retryable, ErrorRecoverable: false,
-		}
-		s.emit(ev)
+		// Route through the shared runtime-error classification: a restartable
+		// process-exit fatal becomes a recoverable stall, while a truly
+		// non-recoverable adapter fatal still surfaces as terminal error.
+		s.handleRuntimeEvent("error", map[string]any{
+			"code": err.Code, "message": err.Message, "retryable": err.Retryable,
+		}, nil, "")
 		s.recordFatal(err)
 		// The contract says the driver exits after a fatal frame; cancel its
 		// context as well so a misbehaving driver still terminates cleanly.
