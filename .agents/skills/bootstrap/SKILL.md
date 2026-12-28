@@ -27,7 +27,7 @@ description: Start working on the Agent Groups repository as a Leader. Use once 
 - 按 PRD 9.3 的批次走：issue 1（地基）已完成（PR #82），下一批是 页面框架 ‖ 沟通 ‖ Runtime。
 - 一批最多三个并行，同一 Track 同一时间只做一个 issue。每批的 issue 在 PR 里写 Frame，合并在 `restart`。
 - 基线：`git log --oneline -1 origin/restart`，`make check` 应全绿；不绿先修主干。环境准备见 [references/environment.md](references/environment.md)。
-- 新 task 用 `scripts/dev/task-new.sh <branch> [base]` 开 worktree，`.dev/` 里已有 `.dev/common.md` 和 `.dev/brief.md`。
+- 新 task 用 `scripts/dev/task-new.sh <branch> [base]` 开 worktree（base 默认 `origin/restart`，可用 `AG_TASK_BASE` 覆盖；别从 `main` 开），`.dev/` 里已有 `.dev/common.md` 和 `.dev/brief.md`；合并后用 `scripts/dev/task-done.sh <branch> [integration]` 清理（默认按 `origin/restart` 判断 merged，可用 `AG_INTEGRATION_BRANCH` 覆盖）。
 
 ## 3. 日常怎么干
 

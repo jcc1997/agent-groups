@@ -7,7 +7,7 @@
 ## 环境与一次性准备
 
 - **Go 1.27+**（`go.mod`）；`go test -race` 另需 C 编译器/cgo（macOS 为 Xcode Command Line Tools；Linux 为 gcc/clang）。
-- **Node 24 + pnpm 10**：`web` 单测/typecheck/build 与 E2E；`test/distributed` harness 需 Node ≥ 20（Node 24 已测）。**Web 单测必须用 Node 24**：Node 20 的 `undici` 与测试中的 fetch 行为不兼容，`make test-web` 会失败。
+- **Node 24 + pnpm 10**（版本来源：根 `.nvmrc` = 24、`web/package.json` 的 `packageManager` = `pnpm@10.18.3`；`scripts/dev/task-new.sh` 生成的 `.dev/env.sh` / `.dev/bin/pnpm` 按它们选择并校验，版本不符明确报错，可用 `AG_NODE_BIN` / `AG_PNPM` 指定本机路径）：`web` 单测/typecheck/build 与 E2E；`test/distributed` harness 需 Node ≥ 20（Node 24 已测）。**Web 单测必须用 Node 24**：Node 20 的 `undici` 与测试中的 fetch 行为不兼容，`make test-web` 会失败。
 - **sqlite3 CLI**：`make check` 的 helper 自测（`scripts/test-bootstrap-watch.sh`、`scripts/test-deploy-backup.sh`）与 `make e2e` 的 `11 旧数据拒绝` 用例（`11-migration-upgrade.spec.mjs`，F21，通过 `test/e2e/fixtures/v1-database.mjs` 用真实 `sqlite3` 建旧格式 v1/v12 库）都需要它；`test/distributed` 中可选（只用于白盒 DB 证据，缺失时相关断言退化为说明）。
 - **python3 + git**：`make check` 的 `test-helpers` 运行 `python3 scripts/test-check-job.py`；`fmt-check`/`fmt` 通过 `git ls-files`（含未跟踪但未忽略的新文件）检查全仓 Go 文件，因此需要 git。
 - **DB schema**：当前只有单一 `internal/infra/sqlite/schema.sql`（`user_version = 100`），空库启动时一次建好；发布前的 schema 改动直接改这份文件，发布后只追加 `db.go` 的迁移。旧格式（v1–99）数据目录启动时直接拒绝且不改动任何文件（F21 覆盖）。
