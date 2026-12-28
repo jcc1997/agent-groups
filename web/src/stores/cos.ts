@@ -141,7 +141,20 @@ export const useCoSStore = defineStore('cos', () => {
     restarting.value = true
     try {
       const updated = await apiRestartAgent(id.value)
-      if (updated) applyAgentPatch(updated)
+      if (updated) {
+        applyAgentPatch(updated)
+      } else {
+        // Immediate recovered projection when the hub returns no agent body;
+        // the following refresh corrects it with the authoritative info.
+        applyAgentPatch({
+          status: 'idle',
+          statusRaw: 'idle',
+          lastError: undefined,
+          lastErrorKind: undefined,
+          lastErrorCode: undefined,
+          lastErrorAt: undefined,
+        })
+      }
       await load(true)
       return {}
     } catch (cause) {

@@ -1,20 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import type { Agent } from '../api/types'
-import { errorMessage } from '../api/client'
-import { patchAgentConfig, restartAgent } from '../api/agents'
-import { refreshNodeModels } from '../api/nodes'
-import { resolveCosStatus } from '../lib/cosStatus'
-import {
-  modelErrorForRuntime,
-  modelHintForRuntime,
-  modelOptionsForRuntime,
-  modelSourceForRuntime,
-  nodeRuntimeOptions,
-  type NodeRuntimeOption,
-} from '../lib/nodeRuntimes'
+import { computed } from 'vue'
 import { useCoSStore } from '../stores/cos'
-import { useNodesStore } from '../stores/nodes'
+import { useCosModelControl } from '../composables/useCosModelControl'
 import Button from './ui/Button.vue'
 import ModelPicker from './ui/ModelPicker.vue'
 
@@ -24,175 +11,29 @@ import ModelPicker from './ui/ModelPicker.vue'
  * `agent.status` or a reload clears it reactively.
  */
 const cos = useCoSStore()
-const nodes = useNodesStore()
 
-const status = computed(() => resolveCosStatus(cos.agent, nodes.nodes))
+const {
+  status,
+  cosAgent,
+  modelOptions,
+  modelSource,
+  modelError,
+  modelHintText,
+  modelsRetrying,
+  modelPanelOpen,
+  selectedModel,
+  modelBusy,
+  restarting,
+  actionError,
+  modelResetKey,
+  toggleModelPanel,
+  restartCos,
+  retryCosModels,
+  chooseModel,
+} = useCosModelControl({ resetKeyPrefix: 'cos' })
+
 const cosId = computed(() => cos.id)
-const cosAgent = computed<Agent | null>(() => cos.agent)
 const cosName = computed(() => cos.name || 'CoS')
-
-const cosNode = computed(() => {
-  const id = cosAgent.value?.nodeId
-  return id ? nodes.byId.get(id) : undefined
-})
-const runtimeOptions = computed<NodeRuntimeOption[]>(() => nodeRuntimeOptions(cosNode.value))
-const cosRuntime = computed<NodeRuntimeOption | undefined>(() => {
-  const options = runtimeOptions.value
-  if (!options.length) return undefined
-  const rawConfig = cos.info?.config ?? {}
-  const configRuntime = typeof rawConfig.runtime === 'string' ? rawConfig.runtime : ''
-  const candidates = [cos.info?.effectiveConfig?.runtime, configRuntime, cosAgent.value?.runtime]
-    .map((value) => (typeof value === 'string' ? value.trim().toLowerCase() : ''))
-    .filter(Boolean)
-    .map((value) => (value === 'claude-code' || value === 'claudecode' ? 'claude' : value))
-  const match = options.find(
-    (option) =>
-      candidates.includes(option.id.toLowerCase()) ||
-      candidates.includes((option.name || '').toLowerCase()),
-  )
-  return match ?? (options.length === 1 ? options[0] : undefined)
-})
-
-const modelOptions = computed(() => modelOptionsForRuntime(cosRuntime.value))
-const modelSource = computed(() => modelSourceForRuntime(cosRuntime.value))
-const modelHint = computed(() => modelHintForRuntime(cosRuntime.value))
-const modelRefreshError = ref('')
-const modelsRetrying = ref(false)
-const noNodeReason = computed(() => {
-  if (!cosAgent.value?.nodeId) return 'CoS 所在执行节点未知，无法获取模型列表。'
-  if (!cosNode.value) return '找不到 CoS 所在执行节点，无法获取模型列表。'
-  if (!cosRuntime.value) return '该节点没有上报 CoS 使用的 Runtime，无法获取模型列表。'
-  return ''
-})
-const modelError = computed(() => {
-  if (noNodeReason.value) return noNodeReason.value
-  const base = modelErrorForRuntime(cosRuntime.value, modelRefreshError.value, nodes.error)
-  if (base) return base
-  if (!modelOptions.value.length) {
-    if (cosRuntime.value?.modelsStatus === 'unsupported' || cosRuntime.value?.modelsSource === 'none') {
-      return '该 runtime 不支持自动获取模型列表，无法换模型。'
-    }
-    return '模型列表获取失败：节点暂未上报模型列表。'
-  }
-  return ''
-})
-const modelHintText = computed(() => {
-  if (status.value.offline.offline && !modelOptions.value.length) {
-    const machine = status.value.nodeName ? ` ${status.value.nodeName}` : ''
-    return `CoS 所在机器${machine} 离线，且没有可用模型列表，暂时不能换模型。`
-  }
-  return modelHint.value
-})
-
-const modelPanelOpen = ref(false)
-const selectedModel = ref('')
-const modelBusy = ref(false)
-const restarting = ref(false)
-const actionError = ref('')
-
-watch(
-  () => status.value.state,
-  (state) => {
-    if (state === 'ok') {
-      modelPanelOpen.value = false
-      actionError.value = ''
-    }
-  },
-)
-
-function toggleModelPanel(): void {
-  if (modelPanelOpen.value) {
-    modelPanelOpen.value = false
-    return
-  }
-  selectedModel.value = cosAgent.value?.model ?? ''
-  actionError.value = ''
-  modelPanelOpen.value = true
-}
-
-function applyRecoveredAgent(updated: Agent | undefined): void {
-  if (updated) {
-    cos.applyAgentPatch(updated)
-    return
-  }
-  cos.applyAgentPatch({
-    status: 'idle',
-    statusRaw: 'idle',
-    lastError: undefined,
-    lastErrorKind: undefined,
-    lastErrorCode: undefined,
-    lastErrorAt: undefined,
-  })
-}
-
-async function restartCos(): Promise<void> {
-  const id = cosId.value
-  if (!id || restarting.value || modelBusy.value) return
-  restarting.value = true
-  actionError.value = ''
-  try {
-    const updated = await restartAgent(id)
-    applyRecoveredAgent(updated)
-    modelPanelOpen.value = false
-  } catch (cause) {
-    actionError.value = `重启失败：${errorMessage(cause)}`
-  } finally {
-    restarting.value = false
-  }
-}
-
-async function retryCosModels(): Promise<void> {
-  if (modelsRetrying.value) return
-  modelsRetrying.value = true
-  modelRefreshError.value = ''
-  actionError.value = ''
-  try {
-    let node = cosNode.value
-    if (!node) {
-      await nodes.load(true)
-      node = cosNode.value
-    }
-    if (!node) {
-      modelRefreshError.value = '找不到 CoS 所在执行节点，无法刷新模型列表。'
-      return
-    }
-    const updated = await refreshNodeModels(node.id, cosRuntime.value?.id)
-    if (updated) {
-      const index = nodes.nodes.findIndex((item) => item.id === updated.id)
-      if (index >= 0) nodes.nodes[index] = updated
-      else nodes.nodes.push(updated)
-    } else {
-      await nodes.load(true)
-    }
-  } catch (cause) {
-    modelRefreshError.value = `模型列表刷新失败：${errorMessage(cause)}`
-  } finally {
-    modelsRetrying.value = false
-  }
-}
-
-async function chooseModel(value: string): Promise<void> {
-  const id = cosId.value
-  if (!id || !value || modelBusy.value) return
-  if (status.value.offline.offline && !modelOptions.value.length) {
-    actionError.value = modelHintText.value
-    return
-  }
-  modelBusy.value = true
-  actionError.value = ''
-  selectedModel.value = value
-  try {
-    const patched = await patchAgentConfig(id, { model: value })
-    if (patched) cos.applyAgentPatch(patched)
-    const restarted = await restartAgent(id)
-    applyRecoveredAgent(restarted)
-    modelPanelOpen.value = false
-  } catch (cause) {
-    actionError.value = `换模型失败：${errorMessage(cause)}`
-  } finally {
-    modelBusy.value = false
-  }
-}
 </script>
 
 <template>
@@ -254,7 +95,7 @@ async function chooseModel(value: string): Promise<void> {
         :error="modelError"
         :hint="modelHintText"
         :retrying="modelsRetrying"
-        :reset-key="`cos:${cosAgent?.nodeId ?? ''}:${cosRuntime?.id ?? ''}`"
+        :reset-key="modelResetKey"
         @update:model-value="chooseModel"
         @retry="retryCosModels"
       />
