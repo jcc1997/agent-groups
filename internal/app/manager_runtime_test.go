@@ -50,11 +50,38 @@ func newManagerFixture(t *testing.T) *managerFixture {
 	}
 	waitStatus(t, env, resA.Agent.ID, shared.AgentIdle)
 	waitStatus(t, env, resB.Agent.ID, shared.AgentIdle)
+	for _, id := range []string{leaderA, leaderB, resA.Agent.ID, resB.Agent.ID} {
+		waitAgentReadyEvent(t, env, id)
+	}
 	return &managerFixture{
 		env: env, cosID: cosID, leaderA: leaderA, leaderB: leaderB,
 		niumaA: resA.Agent.ID, niumaB: resB.Agent.ID,
 		roomA: resA.RoomID, roomB: resB.RoomID, ctx: ctx,
 	}
+}
+
+// waitAgentReadyEvent waits until the startup EventReady for agentID has been
+// consumed and published. Otherwise a late ready event can overwrite a status
+// the test writes directly (for example stalled) after waitStatus sees idle.
+func waitAgentReadyEvent(t *testing.T, env *appEnv, agentID string) {
+	t.Helper()
+	waitUntil(t, "ready event for "+agentID, func() bool {
+		replay, _, cancel := env.app.Bus().Subscribe(0, 512)
+		cancel()
+		for _, ev := range replay {
+			if ev.Type != "agent.status" {
+				continue
+			}
+			var payload struct {
+				Agent  struct{ ID string } `json:"agent"`
+				Reason string              `json:"reason"`
+			}
+			if json.Unmarshal(ev.Data, &payload) == nil && payload.Agent.ID == agentID && payload.Reason == string(runtime.EventReady) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func managerCall(t *testing.T, env *appEnv, actor, tool string, args any) (map[string]any, *shared.Error) {
