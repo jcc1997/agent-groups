@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { SseState } from '../api/sse'
 import { resolveCosStatus } from '../lib/cosStatus'
+import { topbarConnection } from '../lib/connectionStatus'
 import { useCoSStore } from '../stores/cos'
 import { useCosChatStore } from '../stores/cosChat'
 import { useNodesStore } from '../stores/nodes'
@@ -10,9 +12,12 @@ import Icon from './Icon.vue'
 
 const props = defineProps<{
   connected?: boolean
+  status?: SseState
   onTheme: () => void
   onNavigate?: (path: string) => void
 }>()
+
+const connection = computed(() => topbarConnection(props.status, props.connected))
 
 const cos = useCoSStore()
 const chat = useCosChatStore()
@@ -137,7 +142,16 @@ function toggleCosChat(): void {
         >{{ chat.unreadCount > 99 ? '99+' : chat.unreadCount }}</span>
       </span>
     </button>
-    <span class="conn" data-testid="sse-status" :data-state="props.connected === false ? 'disconnected' : 'connected'"><span class="dot" :class="{ off: props.connected === false }"></span>{{ props.connected === false ? '重连中…' : '已连接' }}</span>
+    <span
+      class="conn"
+      data-testid="sse-status"
+      :data-state="connection.state"
+      :title="connection.title"
+      :aria-label="connection.title"
+    ><span
+      class="dot"
+      :class="{ busy: connection.dotClass === 'busy', off: connection.dotClass === 'off' }"
+    ></span>{{ connection.label }}</span>
     <div class="topbar-tools">
       <button class="icon-btn" title="切换主题" aria-label="切换主题" data-testid="theme-toggle" @click="props.onTheme"><Icon name="sun" /></button>
     </div>

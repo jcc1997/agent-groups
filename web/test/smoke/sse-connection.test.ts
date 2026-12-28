@@ -229,7 +229,7 @@ describe('SseConnection', () => {
     conn.stop()
   })
 
-  it('goes offline on 401 instead of reconnecting, and notifies the auth listener', async () => {
+  it('goes to unauthorized on 401 instead of reconnecting, and notifies the auth listener', async () => {
     vi.useFakeTimers()
     const listener = vi.fn()
     const off = onUnauthorized(listener)
@@ -238,11 +238,59 @@ describe('SseConnection', () => {
     const { conn, states } = connect()
     await flush()
 
-    expect(states.at(-1)).toEqual(['offline', 0])
+    expect(states.at(-1)).toEqual(['unauthorized', 0])
     expect(listener).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(60_000)
     await flush()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+    conn.stop()
+    off()
+  })
+
+  it('goes to unauthorized on 403 without reconnecting and without clearing the token', async () => {
+    vi.useFakeTimers()
+    const listener = vi.fn()
+    const off = onUnauthorized(listener)
+    const fetchMock = vi.fn(() => Promise.resolve(httpResponse(403)))
+    vi.stubGlobal('fetch', fetchMock)
+    const { conn, states } = connect()
+    await flush()
+
+    expect(states.at(-1)).toEqual(['unauthorized', 0])
+    expect(listener).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(60_000)
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    conn.stop()
+    off()
+  })
+
+  it('restart() after an auth failure starts a new connection', async () => {
+    vi.useFakeTimers()
+    const pending = pendingResponse()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(httpResponse(401))
+      .mockResolvedValueOnce(pending.response)
+      .mockResolvedValue(responseFrom([]))
+    vi.stubGlobal('fetch', fetchMock)
+    const off = onUnauthorized(vi.fn())
+    const { conn, states } = connect()
+    await flush()
+    expect(states.at(-1)).toEqual(['unauthorized', 0])
+
+    const before = states.length
+    conn.restart()
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(states.at(-1)).toEqual(['live', 0])
+    expect(states.slice(before)).toEqual(
+      expect.arrayContaining([
+        ['idle', 0],
+        ['connecting', 0],
+        ['live', 0],
+      ]),
+    )
     conn.stop()
     off()
   })

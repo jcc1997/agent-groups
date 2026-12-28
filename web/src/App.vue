@@ -73,7 +73,11 @@ const footerNodes = computed(() =>
   nodes.nodes.map((node) => ({ id: node.id, name: node.name, status: node.status })),
 )
 const appVersion = computed(() => metaStore.version)
-const connected = computed(() => events.status === 'live' || events.status === 'connecting' || events.status === 'idle')
+const connected = computed(() => events.status === 'live')
+
+function retryConnection(): void {
+  events.restart()
+}
 
 /* -------------------------------------------------------------------------- */
 /* Boot / data                                                                 */
@@ -213,6 +217,7 @@ function toggleTheme(): void {
         :active="meta.section"
         :connected="connected"
         :connection-status="events.status"
+        :on-retry="retryConnection"
         :offline="offlineNodes"
         :version="appVersion"
         :nodes="footerNodes"
