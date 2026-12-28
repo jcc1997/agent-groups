@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,33 @@ func hubSearchRaw(t *testing.T, e *m7Env, agentID string, args map[string]any) m
 	out, terr := hubSearchCall(t, e, agentID, args)
 	if terr != nil {
 		t.Fatalf("hub_search %s %v: %v", agentID, args, terr)
+	}
+	return out
+}
+
+// hubCallTool invokes a non-search tool and unwraps the node-local tmp spill
+// envelope when its result exceeds the inline cap (issue_list with several
+// issues routinely does).
+func hubCallTool(t *testing.T, e *m7Env, agentID, tool string, args map[string]any) map[string]any {
+	t.Helper()
+	out, terr := e.callTool(agentID, tool, args)
+	if terr != nil {
+		t.Fatalf("%s %s %v: %v", tool, agentID, args, terr)
+	}
+	if truncated, _ := out["truncated"].(bool); truncated {
+		dir, _ := out["tmpDir"].(string)
+		if dir == "" {
+			t.Fatalf("%s truncated without tmpDir: %v", tool, out)
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, "output.txt"))
+		if err != nil {
+			t.Fatalf("read spilled %s output: %v", tool, err)
+		}
+		var full map[string]any
+		if err := json.Unmarshal(raw, &full); err != nil {
+			t.Fatalf("decode spilled %s output: %v", tool, err)
+		}
+		return full
 	}
 	return out
 }
@@ -194,7 +222,7 @@ func TestHubSearchToolRegistryAndArgs(t *testing.T) {
 			enums[s] = true
 		}
 	}
-	for _, want := range []string{"all", "messages", "docs"} {
+	for _, want := range []string{"all", "messages", "docs", "issues", "tasks"} {
 		if !enums[want] {
 			t.Fatalf("hub_search scope enum missing %q: %v", want, scopeProp)
 		}
@@ -227,6 +255,8 @@ func TestHubSearchInvalidArgs(t *testing.T) {
 		{"query": ""},
 		{"query": "   "},
 		{"query": "x", "scope": "rooms"},
+		{"query": "x", "scope": "issue"},
+		{"query": "x", "scope": "tasks2"},
 		{"query": "x", "limit": 0},
 		{"query": "x", "limit": 101},
 		{"query": "x", "limit": -3},
@@ -246,6 +276,8 @@ func TestHubSearchInvalidArgs(t *testing.T) {
 	}
 	hubAssertMessageCount(t, "empty search messages", out, 0)
 	hubAssertDocCount(t, "empty search docs", out, 0)
+	hubAssertIssueCount(t, "empty search issues", out, 0)
+	hubAssertTaskCount(t, "empty search tasks", out, 0)
 }
 
 func TestHubSearchMessageVisibilityAndReadOnly(t *testing.T) {
@@ -822,4 +854,530 @@ func TestHubSearchLimitAndMessageOrder(t *testing.T) {
 	hubAssertMessageCount(t, "scope docs omits messages", out, 0)
 	out = hubSearchRaw(t, e, leader, map[string]any{"query": "HUBLIMITTOKEN", "limit": 2, "projectId": p1})
 	hubAssertDocCount(t, "project limit 2", out, 2)
+}
+
+func hubIssues(t *testing.T, out map[string]any) []map[string]any {
+	t.Helper()
+	raw, ok := out["issues"].([]any)
+	if !ok {
+		t.Fatalf("hub_search issues must be an array (got %#v)", out["issues"])
+	}
+	res := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		m, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("hub_search issue entry shape = %#v", item)
+		}
+		res = append(res, m)
+	}
+	return res
+}
+
+func hubTasks(t *testing.T, out map[string]any) []map[string]any {
+	t.Helper()
+	raw, ok := out["tasks"].([]any)
+	if !ok {
+		t.Fatalf("hub_search tasks must be an array (got %#v)", out["tasks"])
+	}
+	res := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		m, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("hub_search task entry shape = %#v", item)
+		}
+		res = append(res, m)
+	}
+	return res
+}
+
+func hubAssertIssueCount(t *testing.T, label string, out map[string]any, want int) []map[string]any {
+	t.Helper()
+	issues := hubIssues(t, out)
+	if len(issues) != want {
+		t.Fatalf("%s: issues = %d, want %d: %v", label, len(issues), want, issues)
+	}
+	return issues
+}
+
+func hubAssertTaskCount(t *testing.T, label string, out map[string]any, want int) []map[string]any {
+	t.Helper()
+	tasks := hubTasks(t, out)
+	if len(tasks) != want {
+		t.Fatalf("%s: tasks = %d, want %d: %v", label, len(tasks), want, tasks)
+	}
+	return tasks
+}
+
+func hubCreateIssue(t *testing.T, e *m7Env, cosID, projectID, title, goal, frame, ownerID string) map[string]any {
+	t.Helper()
+	args := map[string]any{"projectId": projectID, "title": title}
+	if goal != "" {
+		args["goal"] = goal
+	}
+	if frame != "" {
+		args["frame"] = frame
+	}
+	if ownerID != "" {
+		args["ownerAgentId"] = ownerID
+	}
+	return hubCallTool(t, e, cosID, "issue_create", args)
+}
+
+func hubCreateTask(t *testing.T, e *m7Env, actorID, issueID, title, description, criteria, brief string) map[string]any {
+	t.Helper()
+	args := map[string]any{"issueId": issueID, "title": title}
+	if description != "" {
+		args["description"] = description
+	}
+	if criteria != "" {
+		args["completionCriteria"] = criteria
+	}
+	if brief != "" {
+		args["brief"] = brief
+	}
+	return hubCallTool(t, e, actorID, "task_create", args)
+}
+
+func hubToolIDs(t *testing.T, raw any, key string) []string {
+	t.Helper()
+	m, ok := raw.(map[string]any)
+	if !ok {
+		t.Fatalf("tool result is not an object: %#v", raw)
+	}
+	list, ok := m[key].([]any)
+	if !ok {
+		t.Fatalf("tool result %q must be an array: %#v", key, m[key])
+	}
+	ids := make([]string, 0, len(list))
+	for _, item := range list {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("tool result %s entry = %#v", key, item)
+		}
+		id, _ := entry["id"].(string)
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+func hubSortedIDs(entries []map[string]any, key string) []string {
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		id, _ := entry[key].(string)
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+func TestHubSearchIssuesAndTasks(t *testing.T) {
+	e := newM7Env(t)
+	leader, _ := e.createLeader("Leader Issue Search")
+	levelNiuma, _ := e.createNiuma(leader, "Niuma Issue Search")
+	cosID, _ := e.seedCoS()
+	_ = levelNiuma
+
+	p1Out, perr := e.createProjectAsBoss(t, map[string]any{"name": "Search One"})
+	if perr != nil {
+		t.Fatalf("create project one: %v", perr)
+	}
+	p1, _ := p1Out["id"].(string)
+	p2Out, perr := e.createProjectAsBoss(t, map[string]any{"name": "Search Two"})
+	if perr != nil {
+		t.Fatalf("create project two: %v", perr)
+	}
+	p2, _ := p2Out["id"].(string)
+
+	issue1 := hubCreateIssue(t, e, cosID, p1, "HubIssueAlpha rebuild", "goals HUBISSUEGOAL", "frame HUBISSUEFRAME", leader)
+	issue2 := hubCreateIssue(t, e, cosID, p1, "Second issue HUBISSUENUM", "", "", "")
+	issueArchived := hubCreateIssue(t, e, cosID, p1, "HubIssueArchived HUBISSUEARCHIVED", "", "", "")
+	issueP2 := hubCreateIssue(t, e, cosID, p2, "HubIssueAlpha in second project", "", "", "")
+	for _, issue := range []map[string]any{issueArchived} {
+		id, _ := issue["id"].(string)
+		hubCallTool(t, e, cosID, "issue_update", map[string]any{"issueId": id, "status": "cancelled"})
+		hubCallTool(t, e, cosID, "issue_update", map[string]any{"issueId": id, "archived": true})
+	}
+	issue1ID, _ := issue1["id"].(string)
+	issue2ID, _ := issue2["id"].(string)
+	issueArchivedID, _ := issueArchived["id"].(string)
+	issueP2ID, _ := issueP2["id"].(string)
+
+	task1 := hubCreateTask(t, e, cosID, issue1ID, "Task one", "task desc HUBTASKDESC", "criteria HUBTASKCRIT", "brief HUBTASKBRIEF")
+	task2 := hubCreateTask(t, e, cosID, issue1ID, "HubTaskAlpha second", "", "", "")
+	taskArchived := hubCreateTask(t, e, cosID, issueArchivedID, "HubTaskArchived HUBTASKARCHIVED", "", "", "")
+	taskP2 := hubCreateTask(t, e, cosID, issueP2ID, "HubTaskAlpha in second project", "", "", "")
+	task1ID, _ := task1["id"].(string)
+	task2ID, _ := task2["id"].(string)
+	_ = taskArchived
+	taskP2ID, _ := taskP2["id"].(string)
+
+	// Case-insensitive title search, scope=issues only.
+	out := hubSearchRaw(t, e, leader, map[string]any{"query": "hubissuealpha", "scope": "issues"})
+	if out["scope"] != "issues" {
+		t.Fatalf("scope echo = %v, want issues", out["scope"])
+	}
+	hubAssertMessageCount(t, "scope issues messages", out, 0)
+	hubAssertDocCount(t, "scope issues docs", out, 0)
+	hubAssertTaskCount(t, "scope issues tasks", out, 0)
+	issues := hubAssertIssueCount(t, "scope issues hits", out, 2)
+	gotIDs := hubSortedIDs(issues, "issueId")
+	wantIDs := []string{issue1ID, issueP2ID}
+	sort.Strings(wantIDs)
+	if !reflect.DeepEqual(gotIDs, wantIDs) {
+		t.Fatalf("issue hits = %v, want %v", gotIDs, wantIDs)
+	}
+	allowedIssueFields := map[string]bool{
+		"projectId": true, "projectName": true, "issueId": true, "number": true, "title": true,
+		"status": true, "priority": true, "track": true, "ownerAgentId": true, "snippet": true,
+	}
+	for _, hit := range issues {
+		for k := range hit {
+			if !allowedIssueFields[k] {
+				t.Fatalf("unexpected issue result field %q: %v", k, hit)
+			}
+		}
+		if snip, _ := hit["snippet"].(string); !strings.Contains(strings.ToLower(snip), "hubissuealpha") {
+			t.Fatalf("issue snippet = %q, want match", snip)
+		}
+		if hit["issueId"] == issue1ID {
+			if hit["projectId"] != p1 || hit["projectName"] != "Search One" {
+				t.Fatalf("issue1 project fields = %v", hit)
+			}
+			if hit["number"] != float64(1) || hit["title"] != "HubIssueAlpha rebuild" {
+				t.Fatalf("issue1 identity = %v", hit)
+			}
+			if hit["status"] != "draft" || hit["priority"] != "medium" || hit["ownerAgentId"] != leader {
+				t.Fatalf("issue1 state fields = %v", hit)
+			}
+		}
+	}
+	for i := 1; i < len(issues); i++ {
+		prevPID, curPID := issues[i-1]["projectId"].(string), issues[i]["projectId"].(string)
+		prevNum, curNum := issues[i-1]["number"].(float64), issues[i]["number"].(float64)
+		if prevPID > curPID || (prevPID == curPID && prevNum > curNum) {
+			t.Fatalf("issues not ordered by projectId then number: %v", issues)
+		}
+	}
+
+	// Goal and frame are searched too; archived issues stay hidden by default.
+	for _, tc := range []struct {
+		label, query, wantID string
+	}{
+		{"goal lower", "hubissuegoal", issue1ID},
+		{"frame upper", "HUBISSUEFRAME", issue1ID},
+		{"issue number token", "HUBISSUENUM", issue2ID},
+	} {
+		out := hubSearchRaw(t, e, leader, map[string]any{"query": tc.query, "scope": "issues"})
+		hits := hubAssertIssueCount(t, tc.label, out, 1)
+		if hits[0]["issueId"] != tc.wantID {
+			t.Fatalf("%s: issueId = %v, want %s", tc.label, hits[0]["issueId"], tc.wantID)
+		}
+		if snip, _ := hits[0]["snippet"].(string); !strings.Contains(strings.ToLower(snip), strings.ToLower(tc.query)) {
+			t.Fatalf("%s: snippet = %q, want match", tc.label, snip)
+		}
+	}
+	out = hubSearchRaw(t, e, leader, map[string]any{"query": "HUBISSUEARCHIVED", "scope": "issues"})
+	hubAssertIssueCount(t, "archived issue excluded", out, 0)
+	hubAssertTaskCount(t, "archived issue task excluded", hubSearchRaw(t, e, leader, map[string]any{"query": "HUBTASKARCHIVED"}), 0)
+
+	// issue number matching: "#2" and "2" both match issue #2; unknown number matches nothing.
+	for _, query := range []string{"#2", "2"} {
+		out := hubSearchRaw(t, e, leader, map[string]any{"query": query, "scope": "issues", "projectId": p1})
+		hits := hubAssertIssueCount(t, "issue number "+query, out, 1)
+		if hits[0]["issueId"] != issue2ID {
+			t.Fatalf("issue number %s = %v, want %s", query, hits[0]["issueId"], issue2ID)
+		}
+	}
+	hubAssertIssueCount(t, "unknown issue number",
+		hubSearchRaw(t, e, leader, map[string]any{"query": "#99", "scope": "issues", "projectId": p1}), 0)
+
+	// issue_list default hides the same archived issue (and includeArchived shows it).
+	listed := hubCallTool(t, e, leader, "issue_list", map[string]any{"projectId": p1})
+	listedIDs := hubToolIDs(t, listed, "issues")
+	if containsString(listedIDs, issueArchivedID) {
+		t.Fatalf("precondition: issue_list default should exclude archived issue: %v", listedIDs)
+	}
+	listedArchived := hubCallTool(t, e, leader, "issue_list", map[string]any{"projectId": p1, "includeArchived": true})
+	if !containsString(hubToolIDs(t, listedArchived, "issues"), issueArchivedID) {
+		t.Fatalf("precondition: issue_list includeArchived should include archived issue")
+	}
+
+	// Task title search, case-insensitive, scope=tasks only.
+	out = hubSearchRaw(t, e, leader, map[string]any{"query": "hubtaskalpha", "scope": "tasks"})
+	hubAssertMessageCount(t, "scope tasks messages", out, 0)
+	hubAssertDocCount(t, "scope tasks docs", out, 0)
+	hubAssertIssueCount(t, "scope tasks issues", out, 0)
+	tasks := hubAssertTaskCount(t, "scope tasks hits", out, 2)
+	gotTaskIDs := hubSortedIDs(tasks, "taskId")
+	wantTaskIDs := []string{task2ID, taskP2ID}
+	sort.Strings(wantTaskIDs)
+	if !reflect.DeepEqual(gotTaskIDs, wantTaskIDs) {
+		t.Fatalf("task hits = %v, want %v", gotTaskIDs, wantTaskIDs)
+	}
+	allowedTaskFields := map[string]bool{
+		"projectId": true, "projectName": true, "issueId": true, "issueNumber": true,
+		"taskId": true, "number": true, "title": true, "status": true, "ownerAgentId": true, "snippet": true,
+	}
+	for _, hit := range tasks {
+		for k := range hit {
+			if !allowedTaskFields[k] {
+				t.Fatalf("unexpected task result field %q: %v", k, hit)
+			}
+		}
+		if snip, _ := hit["snippet"].(string); !strings.Contains(strings.ToLower(snip), "hubtaskalpha") {
+			t.Fatalf("task snippet = %q, want match", snip)
+		}
+		if hit["taskId"] == task2ID {
+			if hit["projectId"] != p1 || hit["projectName"] != "Search One" || hit["issueId"] != issue1ID {
+				t.Fatalf("task2 scope fields = %v", hit)
+			}
+			if hit["issueNumber"] != float64(1) || hit["number"] != float64(2) || hit["status"] != "backlog" {
+				t.Fatalf("task2 identity fields = %v", hit)
+			}
+		}
+	}
+	for i := 1; i < len(tasks); i++ {
+		prevPID, curPID := tasks[i-1]["projectId"].(string), tasks[i]["projectId"].(string)
+		prevIssueNum, curIssueNum := tasks[i-1]["issueNumber"].(float64), tasks[i]["issueNumber"].(float64)
+		prevNum, curNum := tasks[i-1]["number"].(float64), tasks[i]["number"].(float64)
+		ordered := prevPID < curPID ||
+			(prevPID == curPID && prevIssueNum < curIssueNum) ||
+			(prevPID == curPID && prevIssueNum == curIssueNum && prevNum <= curNum)
+		if !ordered {
+			t.Fatalf("tasks not ordered by projectId, issueNumber, number: %v", tasks)
+		}
+	}
+
+	// Task description, completionCriteria and brief are searched too.
+	for _, tc := range []struct {
+		label, query, wantID string
+	}{
+		{"task description lower", "hubtaskdesc", task1ID},
+		{"task criteria lower", "hubtaskcrit", task1ID},
+		{"task brief lower", "hubtaskbrief", task1ID},
+	} {
+		out := hubSearchRaw(t, e, leader, map[string]any{"query": tc.query, "scope": "tasks"})
+		hits := hubAssertTaskCount(t, tc.label, out, 1)
+		if hits[0]["taskId"] != tc.wantID {
+			t.Fatalf("%s: taskId = %v, want %s", tc.label, hits[0]["taskId"], tc.wantID)
+		}
+		if snip, _ := hits[0]["snippet"].(string); !strings.Contains(strings.ToLower(snip), tc.query) {
+			t.Fatalf("%s: snippet = %q, want match", tc.label, snip)
+		}
+	}
+
+	// limit caps issues and tasks separately; empty results are [] not null.
+	hubAssertIssueCount(t, "issue limit 1",
+		hubSearchRaw(t, e, leader, map[string]any{"query": "hubissuealpha", "scope": "issues", "limit": 1}), 1)
+	hubAssertTaskCount(t, "task limit 1",
+		hubSearchRaw(t, e, leader, map[string]any{"query": "hubtaskalpha", "scope": "tasks", "limit": 1}), 1)
+	hubAssertIssueCount(t, "empty issue search",
+		hubSearchRaw(t, e, leader, map[string]any{"query": "no-such-xyz", "scope": "issues"}), 0)
+	hubAssertTaskCount(t, "empty task search",
+		hubSearchRaw(t, e, leader, map[string]any{"query": "no-such-xyz", "scope": "tasks"}), 0)
+}
+
+func TestHubSearchIssuesTasksScopeAllAndFilters(t *testing.T) {
+	e := newM7Env(t)
+	leader, leaderRoom := e.createLeader("Leader Mix")
+	_, office := e.createNiuma(leader, "Niuma Mix")
+	cosID, _ := e.seedCoS()
+	const token = "HUBSRCHMIXTOKEN"
+
+	p1Out, perr := e.createProjectAsBoss(t, map[string]any{"name": "Mix One"})
+	if perr != nil {
+		t.Fatalf("create project one: %v", perr)
+	}
+	p1, _ := p1Out["id"].(string)
+	p2Out, perr := e.createProjectAsBoss(t, map[string]any{"name": "Mix Two"})
+	if perr != nil {
+		t.Fatalf("create project two: %v", perr)
+	}
+	p2, _ := p2Out["id"].(string)
+
+	e.bossSend(leaderRoom, token+" message one")
+	e.bossSend(leaderRoom, token+" message two")
+	for _, project := range []string{p1, p2} {
+		if _, terr := e.callTool(leader, "kb_write", map[string]any{
+			"projectId": project, "path": "docs/mix.md", "content": "# Mix\n\n" + token + " doc\n",
+		}); terr != nil {
+			t.Fatalf("kb_write %s: %v", project, terr)
+		}
+		issue := hubCreateIssue(t, e, cosID, project, token+" issue", "", "", "")
+		issueID, _ := issue["id"].(string)
+		hubCreateTask(t, e, cosID, issueID, token+" task", "", "", "")
+	}
+
+	// scope=all returns all four arrays, backwards-compatible fields included.
+	out := hubSearchRaw(t, e, leader, map[string]any{"query": token})
+	if out["scope"] != "all" {
+		t.Fatalf("default scope = %v, want all", out["scope"])
+	}
+	hubAssertMessageCount(t, "all messages", out, 2)
+	hubAssertDocCount(t, "all docs", out, 2)
+	hubAssertIssueCount(t, "all issues", out, 2)
+	hubAssertTaskCount(t, "all tasks", out, 2)
+
+	// limit applies to each of the four arrays separately.
+	out = hubSearchRaw(t, e, leader, map[string]any{"query": token, "limit": 1})
+	hubAssertMessageCount(t, "limit 1 messages", out, 1)
+	hubAssertDocCount(t, "limit 1 docs", out, 1)
+	hubAssertIssueCount(t, "limit 1 issues", out, 1)
+	hubAssertTaskCount(t, "limit 1 tasks", out, 1)
+
+	// scope=issues / scope=tasks omit the other arrays.
+	out = hubSearchRaw(t, e, leader, map[string]any{"query": token, "scope": "issues"})
+	hubAssertIssueCount(t, "scope issues issues", out, 2)
+	hubAssertMessageCount(t, "scope issues messages", out, 0)
+	hubAssertDocCount(t, "scope issues docs", out, 0)
+	hubAssertTaskCount(t, "scope issues tasks", out, 0)
+	out = hubSearchRaw(t, e, leader, map[string]any{"query": token, "scope": "tasks"})
+	hubAssertTaskCount(t, "scope tasks tasks", out, 2)
+	hubAssertMessageCount(t, "scope tasks messages", out, 0)
+	hubAssertDocCount(t, "scope tasks docs", out, 0)
+	hubAssertIssueCount(t, "scope tasks issues", out, 0)
+
+	// projectId scopes docs, issues and tasks; messages are unaffected.
+	out = hubSearchRaw(t, e, leader, map[string]any{"query": token, "projectId": p1})
+	hubAssertMessageCount(t, "projectId messages unaffected", out, 2)
+	hubAssertDocCount(t, "projectId docs", out, 1)
+	issues := hubAssertIssueCount(t, "projectId issues", out, 1)
+	if issues[0]["projectId"] != p1 {
+		t.Fatalf("projectId issue project = %v, want %s", issues[0]["projectId"], p1)
+	}
+	tasks := hubAssertTaskCount(t, "projectId tasks", out, 1)
+	if tasks[0]["projectId"] != p1 {
+		t.Fatalf("projectId task project = %v, want %s", tasks[0]["projectId"], p1)
+	}
+
+	// roomId scopes only messages; docs/issues/tasks are unchanged.
+	out = hubSearchRaw(t, e, leader, map[string]any{"query": token, "roomId": office})
+	hubAssertMessageCount(t, "roomId messages", out, 0)
+	hubAssertDocCount(t, "roomId docs unaffected", out, 2)
+	hubAssertIssueCount(t, "roomId issues unaffected", out, 2)
+	hubAssertTaskCount(t, "roomId tasks unaffected", out, 2)
+
+	// roomId is not validated when scope omits messages.
+	hubAssertIssueCount(t, "scope issues ignores bad roomId",
+		hubSearchRaw(t, e, leader, map[string]any{"query": token, "scope": "issues", "roomId": "room-missing"}), 2)
+	hubAssertTaskCount(t, "scope tasks ignores bad roomId",
+		hubSearchRaw(t, e, leader, map[string]any{"query": token, "scope": "tasks", "roomId": "room-missing"}), 2)
+
+	// Unknown projectId is validated once for docs/issues/tasks, ignored for messages.
+	for _, scope := range []string{"docs", "issues", "tasks", "all"} {
+		if _, terr := hubSearchCall(t, e, leader, map[string]any{"query": token, "scope": scope, "projectId": "missing-project"}); terr == nil || terr.Code != shared.CodeNotFound {
+			t.Fatalf("scope %s unknown projectId: want NOT_FOUND, got %v", scope, terr)
+		}
+	}
+	hubAssertMessageCount(t, "scope messages ignores projectId",
+		hubSearchRaw(t, e, leader, map[string]any{"query": token, "scope": "messages", "projectId": "missing-project"}), 2)
+}
+
+func TestHubSearchIssuesTasksMirrorListPermissions(t *testing.T) {
+	e := newM7Env(t)
+	leaderA, _ := e.createLeader("Leader Perm A")
+	leaderB, _ := e.createLeader("Leader Perm B")
+	niumaA, _ := e.createNiuma(leaderA, "Niuma Perm A")
+	niumaB, _ := e.createNiuma(leaderB, "Niuma Perm B")
+	cosID, _ := e.seedCoS()
+	const issueToken = "HUBSRCHPERMISSUE"
+	const taskToken = "HUBSRCHPERMTASK"
+
+	createProject := func(name string) string {
+		t.Helper()
+		out, perr := e.createProjectAsBoss(t, map[string]any{"name": name})
+		if perr != nil {
+			t.Fatalf("create project %s: %v", name, perr)
+		}
+		id, _ := out["id"].(string)
+		return id
+	}
+	p1 := createProject("Perm P1")
+	p2 := createProject("Perm P2")
+	p3 := createProject("Perm P3 Archived")
+
+	addIssueWithTask := func(projectID, title, owner string) (issueID, taskID string) {
+		t.Helper()
+		issue := hubCreateIssue(t, e, cosID, projectID, issueToken+" "+title, "", "", owner)
+		issueID, _ = issue["id"].(string)
+		task := hubCreateTask(t, e, cosID, issueID, taskToken+" "+title, "", "", "")
+		taskID, _ = task["id"].(string)
+		return issueID, taskID
+	}
+	issueA, _ := addIssueWithTask(p1, "p1 leaderA", leaderA)
+	_, _ = addIssueWithTask(p1, "p1 leaderB", leaderB)
+	_, _ = addIssueWithTask(p2, "p2 leaderB", leaderB)
+	archivedIssue, archivedTask := addIssueWithTask(p1, "p1 archived", leaderA)
+	_, _ = addIssueWithTask(p3, "p3 archived project", leaderA)
+	hubCallTool(t, e, cosID, "issue_update", map[string]any{"issueId": archivedIssue, "status": "cancelled"})
+	hubCallTool(t, e, cosID, "issue_update", map[string]any{"issueId": archivedIssue, "archived": true})
+	hubCallTool(t, e, cosID, "project_update", map[string]any{"projectId": p3, "status": "archived"})
+	_ = issueA
+
+	listIssueIDs := func(actor, projectID string) []string {
+		t.Helper()
+		args := map[string]any{}
+		if projectID != "" {
+			args["projectId"] = projectID
+		}
+		out := hubCallTool(t, e, actor, "issue_list", args)
+		return hubToolIDs(t, out, "issues")
+	}
+	listTaskIDsForIssues := func(actor string, issueIDs []string) []string {
+		t.Helper()
+		ids := make([]string, 0)
+		for _, issueID := range issueIDs {
+			out := hubCallTool(t, e, actor, "task_list", map[string]any{"issueId": issueID})
+			ids = append(ids, hubToolIDs(t, out, "tasks")...)
+		}
+		sort.Strings(ids)
+		return ids
+	}
+
+	// issue_list / task_list are any-role and read across all projects, so
+	// hub_search mirrors exactly those visible sets for every role (no role gets
+	// a broader view, and archived issues plus their tasks stay hidden like the
+	// default issue_list).
+	for _, actor := range []string{leaderA, leaderB, niumaA, niumaB, cosID} {
+		wantIssues := listIssueIDs(actor, "")
+		out := hubSearchRaw(t, e, actor, map[string]any{"query": issueToken, "scope": "issues", "limit": 100})
+		gotIssues := hubSortedIDs(hubAssertIssueCount(t, "mirror issues "+actor, out, len(wantIssues)), "issueId")
+		if !reflect.DeepEqual(gotIssues, wantIssues) {
+			t.Fatalf("actor %s hub_search issues = %v, issue_list = %v", actor, gotIssues, wantIssues)
+		}
+		if containsString(gotIssues, archivedIssue) {
+			t.Fatalf("actor %s hub_search exposed archived issue %s", actor, archivedIssue)
+		}
+
+		wantTasks := listTaskIDsForIssues(actor, wantIssues)
+		out = hubSearchRaw(t, e, actor, map[string]any{"query": taskToken, "scope": "tasks", "limit": 100})
+		gotTasks := hubSortedIDs(hubAssertTaskCount(t, "mirror tasks "+actor, out, len(wantTasks)), "taskId")
+		if !reflect.DeepEqual(gotTasks, wantTasks) {
+			t.Fatalf("actor %s hub_search tasks = %v, task_list over visible issues = %v", actor, gotTasks, wantTasks)
+		}
+		if containsString(gotTasks, archivedTask) {
+			t.Fatalf("actor %s hub_search exposed task %s of archived issue", actor, archivedTask)
+		}
+
+		// projectId mirrors issue_list/task_list scoped to that project.
+		wantP1 := listIssueIDs(actor, p1)
+		out = hubSearchRaw(t, e, actor, map[string]any{"query": issueToken, "scope": "issues", "projectId": p1, "limit": 100})
+		gotP1 := hubSortedIDs(hubAssertIssueCount(t, "mirror p1 issues "+actor, out, len(wantP1)), "issueId")
+		if !reflect.DeepEqual(gotP1, wantP1) {
+			t.Fatalf("actor %s hub_search p1 issues = %v, issue_list = %v", actor, gotP1, wantP1)
+		}
+		wantP1Tasks := listTaskIDsForIssues(actor, wantP1)
+		out = hubSearchRaw(t, e, actor, map[string]any{"query": taskToken, "scope": "tasks", "projectId": p1, "limit": 100})
+		gotP1Tasks := hubSortedIDs(hubAssertTaskCount(t, "mirror p1 tasks "+actor, out, len(wantP1Tasks)), "taskId")
+		if !reflect.DeepEqual(gotP1Tasks, wantP1Tasks) {
+			t.Fatalf("actor %s hub_search p1 tasks = %v, task_list = %v", actor, gotP1Tasks, wantP1Tasks)
+		}
+		if _, terr := hubSearchCall(t, e, actor, map[string]any{"query": issueToken, "scope": "issues", "projectId": "missing-project"}); terr == nil || terr.Code != shared.CodeNotFound {
+			t.Fatalf("actor %s issues unknown projectId: want NOT_FOUND, got %v", actor, terr)
+		}
+		if _, terr := hubSearchCall(t, e, actor, map[string]any{"query": taskToken, "scope": "tasks", "projectId": "missing-project"}); terr == nil || terr.Code != shared.CodeNotFound {
+			t.Fatalf("actor %s tasks unknown projectId: want NOT_FOUND, got %v", actor, terr)
+		}
+	}
 }
