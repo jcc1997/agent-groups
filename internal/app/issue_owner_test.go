@@ -314,7 +314,7 @@ func requireOwnerErr(t *testing.T, err *shared.Error, code, msgContains, hintCon
 
 func requireOwnerProtectedError(t *testing.T, err *shared.Error, reqID, ownerID, ownerName, action string, taskIDs []string, ownerRunning bool) {
 	t.Helper()
-	requireOwnerErr(t, err, shared.CodeForbidden, "in-flight", "Boss")
+	requireOwnerErr(t, err, shared.CodeForbidden, "in-flight", "CoS")
 	if err == nil {
 		return
 	}
@@ -335,9 +335,9 @@ func requireOwnerProtectedError(t *testing.T, err *shared.Error, reqID, ownerID,
 	if strings.Contains(err.Message, "owner agent is currently running") {
 		t.Fatalf("protected message wrongly uses ownerRunning as an in-flight reason: %q", err.Message)
 	}
-	overridePath := "/api/v1/issues/" + reqID + "/owner"
-	if !strings.Contains(err.Hint, "Boss") || !strings.Contains(err.Hint, overridePath) || !strings.Contains(err.Hint, "scope") {
-		t.Fatalf("protected hint lacks Boss override path/scope: %q", err.Hint)
+	if !strings.Contains(err.Hint, "CoS") || !strings.Contains(err.Hint, "issue_owner") ||
+		!strings.Contains(err.Hint, "claim/transfer/release") || strings.Contains(err.Hint, "Boss") {
+		t.Fatalf("team-visible protected hint should point at CoS issue_owner without Boss: %q", err.Hint)
 	}
 	details, ok := err.Details.(map[string]any)
 	if !ok {
@@ -358,9 +358,8 @@ func requireOwnerProtectedError(t *testing.T, err *shared.Error, reqID, ownerID,
 	} else if !reflect.DeepEqual(got, taskIDs) {
 		t.Fatalf("details inFlightTaskIds = %v, want %v", got, taskIDs)
 	}
-	override, _ := details["bossOverride"].(map[string]any)
-	if override["method"] != "POST" || override["path"] != overridePath {
-		t.Fatalf("details bossOverride = %#v", details["bossOverride"])
+	if _, has := details["bossOverride"]; has {
+		t.Fatalf("team-visible details must not expose Boss override info: %#v", details)
 	}
 }
 

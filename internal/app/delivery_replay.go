@@ -466,7 +466,7 @@ func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, class de
 			"failureClass": class.String(),
 			"error":        reason,
 			"autoRetry":    false,
-			"hint":         "manual requeue via delivery_requeue (CoS/Boss) after the target is runnable",
+			"hint":         "manual requeue via delivery_requeue (CoS) after the target is runnable",
 		}
 		if err := a.auditWith(ctx, a.store, "system", "delivery.dead_lettered", row.AgentID, row.RoomID, sourceMessage, detail); err != nil {
 			a.log.Warn("dead-letter audit write failed", "deliveryId", row.ID, "error", err)

@@ -216,11 +216,21 @@ func (a *App) visibleUnreadMessagesForAgent(ctx context.Context, q ports.Queries
 
 // noticeAuthorNameForAgent renders the author label for one notice viewer.
 // Only the CoS sees that a CoS-authored message was actually said by Boss;
-// Leader/Niuma views never carry the Boss marker or wording.
+// Leader/Niuma views never carry the Boss marker or wording and see a
+// legacy raw-Boss author as the CoS identity.
 func (a *App) noticeAuthorNameForAgent(ctx context.Context, agent shared.Agent, m shared.Message) string {
 	name := a.noticeAuthorName(ctx, m)
-	if agent.Role == shared.RoleCoS && m.BossAuthored {
-		return name + "（Boss 说的）"
+	if agent.Role == shared.RoleCoS {
+		if m.BossAuthored {
+			return name + "（Boss 说的）"
+		}
+		return name
+	}
+	if m.BossAuthored || m.AuthorID == shared.BossMemberID || m.AuthorKind == shared.AuthorBoss {
+		if cos, ok, err := a.cosAgent(ctx); err == nil && ok && strings.TrimSpace(cos.Name) != "" {
+			return cos.Name
+		}
+		return "CoS"
 	}
 	return name
 }

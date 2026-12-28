@@ -32,7 +32,7 @@ const (
 )
 
 func registerHubSearchTool() {
-	registerTool("hub_search", "只读搜索 Hub：搜索有权查看的聊天记录（可用 roomId 限定一个房间）、知识文档（可用 projectId 限定项目；不指定时搜索所有项目的知识库、可读的 boss 根和自己的 agent 根）以及 issue 与 task（可用 projectId 限定项目；按关键词匹配 issue 标题/目标/Frame、issue 编号（如 #11 或 11）与 task 标题/描述/验收/Brief；默认不含已归档 issue 及其 task，与 issue_list 默认一致）。不改已读游标、notice、索引或审计。", `{
+	registerTool("hub_search", "只读搜索 Hub：搜索有权查看的聊天记录（可用 roomId 限定一个房间）、知识文档（可用 projectId 限定项目；不指定时搜索所有项目的知识库、可读的共享根和自己的 agent 根）以及 issue 与 task（可用 projectId 限定项目；按关键词匹配 issue 标题/目标/Frame、issue 编号（如 #11 或 11）与 task 标题/描述/验收/Brief；默认不含已归档 issue 及其 task，与 issue_list 默认一致）。不改已读游标、notice、索引或审计。", `{
 		"type":"object",
 		"properties":{
 			"query":{"type":"string","description":"搜索词（大小写不敏感子串；trim 后不能为空；搜索 issue 时纯数字或 #数字 也匹配 issue 编号）"},

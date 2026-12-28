@@ -24,7 +24,7 @@ const permissionsSchemaJSON = `{"type":"object","description":"权限开关（ca
 // id; delegated_by=boss is derived server-side (never trusted from the client).
 
 func registerAgentAdminTools() {
-	registerTool("agent_list", "列出 agent（leader/niuma；默认排除 cos，可按 role/leaderId/status 过滤）。仅 cos 可调用（boss 级管理面）。", `{
+	registerTool("agent_list", "列出 agent（leader/niuma；默认排除 cos，可按 role/leaderId/status 过滤）。仅 cos 可调用（管理面）。", `{
 		"type":"object","properties":{
 			"role":{"type":"string","enum":["leader","niuma","cos"],"description":"可选：按角色过滤；省略时默认排除 cos"},
 			"leaderId":{"type":"string","description":"可选：只列属于该 leader 的 niuma"},
@@ -49,7 +49,7 @@ func registerAgentAdminTools() {
 			"projectId":{"type":"string","description":"默认项目（leader）/ 所属项目（niuma）"},
 			"defaultProjectId":{"type":"string","description":"projectId 的别名"},
 			"roleTemplate":{"type":"string","enum":["general","dev","qa"]},
-			"language":{"type":"string","enum":["zh","en"]},
+			"language":{"type":"string","enum":["zh","en"],"description":"可选，zh|en，默认 zh；仅写入环境变量 AG_AGENT_LANGUAGE 作为提示，不翻译内置提示词、skill、工具描述或错误提示（均为中文）"},
 			"nodeId":{"type":"string","description":"执行节点 id（缺省 local/leader 所在节点）"},
 			"maxNiuma":{"type":"integer","minimum":1,"maximum":20,"description":"leader 权限：最多 niuma 数"},
 			"allowCreateNiuma":{"type":"boolean","description":"leader 权限：是否允许创建 niuma"},
@@ -63,7 +63,7 @@ func registerAgentAdminTools() {
 			"agentId":{"type":"string","description":"要修改的 agentId"},
 			"name":{"type":"string"},"runtime":{"type":"string"},"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
 			"prompt":{"type":"string"},"skills":{"type":"array","items":{"type":"string"}},
-			"roleTemplate":{"type":"string"},"language":{"type":"string"},"permissionMode":{"type":"string","enum":["workspace-write","danger-full-access","read-only"]},
+			"roleTemplate":{"type":"string"},"language":{"type":"string","enum":["zh","en"],"description":"可选，zh|en；仅写入环境变量 AG_AGENT_LANGUAGE 作为提示，不翻译内置提示词、skill、工具描述或错误提示（均为中文）"},"permissionMode":{"type":"string","enum":["workspace-write","danger-full-access","read-only"]},
 			"personaTemplateId":{"type":"string"},
 			"projectId":{"type":"string","description":"默认/所属项目 id；写入 config.defaultProjectId"},
 			"inherit":{"type":"boolean","description":"是否继承 leader 配置；写入 config.inheritLeaderConfig"},
@@ -111,7 +111,7 @@ func loadCoSActor(ctx context.Context, a *App, agentID string) (shared.Agent, er
 	}
 	if agent.Role != shared.RoleCoS {
 		return shared.Agent{}, shared.ForbiddenTool("agent_* / settings_* tools are only allowed for the cos").
-			WithHint("only the CoS can call agent_* / settings_* tools; leaders manage their own niuma with worker_list/worker_config/worker_spawn/worker_start/worker_restart/worker_continue/worker_archive; ask the CoS to make this change, or ask the Boss to change it in Settings")
+			WithHint("only the CoS can call agent_* / settings_* tools; leaders manage their own niuma with worker_list/worker_config/worker_spawn/worker_start/worker_restart/worker_continue/worker_archive; ask the CoS to make this change")
 	}
 	return agent, nil
 }
@@ -275,7 +275,7 @@ func toolAgentCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		// The cos is a singleton created only through POST /api/v1/cos.
 		return nil, shared.NewError(shared.CodeCoSExists,
 			"cos is a singleton and cannot be created through agent_create").
-			WithHint("agent_create only supports role=leader|niuma; the cos is a singleton, so inspect it with agent_list {\"role\":\"cos\"} or agent_get; creating the first cos is a one-time Boss onboarding step (POST /api/v1/cos, onboarding step 06)")
+			WithHint("agent_create only supports role=leader|niuma; the cos is a singleton, so inspect it with agent_list {\"role\":\"cos\"} or agent_get; creating the first cos is a one-time onboarding step (POST /api/v1/cos, onboarding step 06)")
 	case shared.RoleLeader:
 		in := shared.CreateAgentInput{
 			Name: strings.TrimSpace(args.Name), Slug: strings.TrimSpace(args.Slug),

@@ -298,7 +298,7 @@ func (a *App) defaultNodeID(ctx context.Context) (string, error) {
 	switch len(online) {
 	case 0:
 		return "", shared.NewError(shared.CodeNodeOffline, "no online execution node is available").
-			WithHint("call node_list to check execution nodes and their runtimes; if none is online, ask the Boss to start or join an ag-node (Setup step 05 / Settings → 执行节点), then retry with that nodeId")
+			WithHint("call node_list to check execution nodes and their runtimes; if none is online, ask the CoS to arrange starting or joining an ag-node (Setup step 05 / Settings → 执行节点), then retry with that nodeId")
 	case 1:
 		return online[0].ID, nil
 	default:
@@ -335,7 +335,7 @@ func (a *App) resolveNodeForCreate(ctx context.Context, nodeID string) (shared.N
 	if node.Status != shared.NodeOnline {
 		return shared.Node{}, shared.NewError(shared.CodeNodeOffline,
 			fmt.Sprintf("node %q is %s; cannot create agent on it", node.Name, node.Status)).
-			WithHint("call node_list and pass nodeId of an online node, or ask the Boss to reconnect node " + node.ID)
+			WithHint("call node_list and pass nodeId of an online node, or ask the CoS to reconnect node " + node.ID)
 	}
 	if !node.Compatible {
 		return shared.Node{}, nodeIncompatibleError(node)
@@ -361,7 +361,7 @@ func (a *App) resolveNodeForAgent(ctx context.Context, agent shared.Agent) (shar
 	}
 	if !found {
 		return shared.Node{}, shared.NewError(shared.CodeNodeOffline, "node not found: "+nodeID).
-			WithHint("the node " + nodeID + " for agent " + agent.ID + " is missing: call node_list and recreate the agent on an available node, or ask the Boss to rejoin that node")
+			WithHint("the node " + nodeID + " for agent " + agent.ID + " is missing: call node_list and recreate the agent on an available node, or ask the CoS to rejoin that node")
 	}
 	if node.RevokedAt != "" {
 		return shared.Node{}, shared.NewError(shared.CodeNodeOffline, "node is revoked: "+node.Name).
@@ -380,7 +380,7 @@ func (a *App) validateNodeForStart(ctx context.Context, agent shared.Agent, runt
 	if node.Status != shared.NodeOnline {
 		return shared.Node{}, shared.NewError(shared.CodeNodeOffline,
 			fmt.Sprintf("node %q is %s; cannot start agent %s", node.Name, node.Status, agent.ID)).
-			WithHint("node " + node.ID + " is offline: call node_list and start agent " + agent.ID + " on an online node (nodeId), or ask the Boss to reconnect node " + node.ID)
+			WithHint("node " + node.ID + " is offline: call node_list and start agent " + agent.ID + " on an online node (nodeId), or ask the CoS to reconnect node " + node.ID)
 	}
 	if !node.Compatible {
 		return shared.Node{}, nodeIncompatibleError(node)
@@ -388,7 +388,7 @@ func (a *App) validateNodeForStart(ctx context.Context, agent shared.Agent, runt
 	if runtimeName != "" && !nodeHasRuntime(node, runtimeName) {
 		return shared.Node{}, shared.NewError(shared.CodeRuntimeUnavailable,
 			fmt.Sprintf("runtime %q is not available on node %q", runtimeName, node.Name)).
-			WithHint("call node_list and choose a node that advertises runtime " + runtimeName + " (pass its nodeId), or ask the Boss to install/login the runtime on node " + node.ID)
+			WithHint("call node_list and choose a node that advertises runtime " + runtimeName + " (pass its nodeId), or ask the CoS to install/login the runtime on node " + node.ID)
 	}
 	return node, nil
 }
@@ -444,7 +444,7 @@ func validateNodeRuntimeModel(node shared.Node, runtimeName, model string) error
 	if !ok {
 		return shared.NewError(shared.CodeRuntimeUnavailable,
 			fmt.Sprintf("runtime %q is not available on node %q", runtimeName, node.Name)).
-			WithHint("call node_list and choose a node that advertises runtime " + runtimeName + " (pass its nodeId), or ask the Boss to install/login the runtime on node " + node.ID)
+			WithHint("call node_list and choose a node that advertises runtime " + runtimeName + " (pass its nodeId), or ask the CoS to install/login the runtime on node " + node.ID)
 	}
 	if model == "" {
 		return nil
@@ -460,7 +460,7 @@ func validateNodeRuntimeModel(node shared.Node, runtimeName, model string) error
 	}
 	return shared.NewError(shared.CodeRuntimeUnavailable,
 		fmt.Sprintf("model %q is not available for runtime %q on node %q", model, runtimeName, node.Name)).
-		WithHint("call node_list, pick a model from node " + node.ID + "'s runtime model list and pass it, or ask the Boss to refresh the node's models")
+		WithHint("call node_list, pick a model from node " + node.ID + "'s runtime model list and pass it, or ask the CoS to refresh the node's models")
 }
 
 // HeartbeatNode authenticates a node token and refreshes capabilities/status.
@@ -573,6 +573,6 @@ func nodeIncompatibleError(node shared.Node) error {
 	return shared.NewError(shared.CodeNodeVersionIncompatible,
 		fmt.Sprintf("node %q build %s is not compatible with this hub (requires %s)",
 			node.Name, reported, version.CompatRangeString())).
-		WithHint("call node_list and retry with nodeId of a compatible online node, or ask the Boss to update node " + node.ID +
+		WithHint("call node_list and retry with nodeId of a compatible online node, or ask the CoS to update node " + node.ID +
 			" (Settings → 执行节点 → 更新, or POST /api/v1/nodes/" + node.ID + "/update), then retry")
 }

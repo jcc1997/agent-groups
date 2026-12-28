@@ -101,8 +101,8 @@ func loadCoSManagedTarget(ctx context.Context, a *App, targetID string) (shared.
 		return shared.Agent{}, err
 	}
 	if target.Role == shared.RoleCoS {
-		return shared.Agent{}, shared.Forbidden("the cos is managed by the boss").
-			WithHint("use the boss control plane to manage the cos")
+		return shared.Agent{}, shared.Forbidden("the cos is managed outside agent_* lifecycle tools").
+			WithHint("use the management control plane to manage the cos")
 	}
 	return target, nil
 }
@@ -124,8 +124,8 @@ func (a *App) continueManagedAgent(ctx context.Context, actor, target shared.Age
 	target = fresh
 	if actor.Role == shared.RoleCoS {
 		if target.Role == shared.RoleCoS {
-			return shared.AgentDetail{}, shared.Forbidden("the cos is managed by the boss").
-				WithHint("use the boss control plane to manage the cos")
+			return shared.AgentDetail{}, shared.Forbidden("the cos is managed outside agent_* lifecycle tools").
+				WithHint("use the management control plane to manage the cos")
 		}
 	} else if actor.Role == shared.RoleLeader {
 		if target.Role != shared.RoleNiuma {
