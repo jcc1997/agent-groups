@@ -12,14 +12,29 @@ import (
 	"agent-groups/internal/platform/id"
 )
 
+// TaskReadPlaybookInfo describes the project Playbook without inlining its
+// full text. task_read's default response stays under the task_read inline
+// budget so the Brief and completion criteria remain directly readable; agents
+// fetch the full Playbook with playbook_read or task_read(includePlaybook=true).
+type TaskReadPlaybookInfo struct {
+	ProjectID string `json:"projectId"`
+	Available bool   `json:"available"`
+	Bytes     int    `json:"bytes"`
+	Lines     int    `json:"lines"`
+	Included  bool   `json:"included"`
+	Hint      string `json:"hint"`
+}
+
 // TaskReadResult is the task_read payload: task fields stay at the top level
 // (backwards compatible with old readers of stale/owner flags) and the
-// project, full Playbook and owning issue summary are attached alongside.
+// project, full Playbook (only when includePlaybook=true), Playbook metadata
+// and owning issue summary are attached alongside.
 type TaskReadResult struct {
 	shared.Task
-	Project  shared.Project `json:"project"`
-	Playbook string         `json:"playbook"`
-	Issue    shared.Issue   `json:"issue"`
+	Project      shared.Project       `json:"project"`
+	Playbook     string               `json:"playbook"`
+	PlaybookInfo TaskReadPlaybookInfo `json:"playbookInfo"`
+	Issue        shared.Issue         `json:"issue"`
 }
 
 // taskTxBeforeRecheckHook is a test seam invoked at the start of a task
@@ -350,7 +365,8 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 
 func toolTaskRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
 	var args struct {
-		TaskID string `json:"taskId"`
+		TaskID          string `json:"taskId"`
+		IncludePlaybook bool   `json:"includePlaybook"`
 	}
 	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
@@ -387,8 +403,25 @@ func toolTaskRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 			return nil, internal(derr)
 		}
 	}
+	available := strings.TrimSpace(res.Playbook) != ""
+	included := args.IncludePlaybook && available
+	info := TaskReadPlaybookInfo{
+		ProjectID: res.Project.ID,
+		Available: available,
+		Bytes:     len(res.Playbook),
+		Lines:     countContentLines(res.Playbook),
+		Included:  included,
+		Hint: "Playbook 未内联（默认）；用 playbook_read 传 projectId=" + res.Project.ID +
+			" 读取完整内容，或 task_read 传 includePlaybook=true",
+	}
+	playbook := ""
+	if included {
+		playbook = res.Playbook
+		info.Hint = "完整 Playbook 已内联在 playbook 字段"
+	}
 	return TaskReadResult{
-		Task: decorated, Project: res.Project, Playbook: res.Playbook, Issue: res.Issue,
+		Task: decorated, Project: res.Project, Playbook: playbook,
+		PlaybookInfo: info, Issue: res.Issue,
 	}, nil
 }
 

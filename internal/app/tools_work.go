@@ -96,8 +96,11 @@ func registerWorkTools() {
 			"branch":{"type":"string"},
 			"description":{"type":"string","description":"兼容旧字段"}
 		},"required":["issueId","title"],"additionalProperties":false}`, toolTaskCreate)
-	registerTool("task_read", "读取任务详情（任意角色可读）：顶层保持任务字段（含 brief、completionCriteria、dependsOnIds），并附带 project、playbook（整份，空回退起步稿）与所属 issue 摘要。", `{
-		"type":"object","properties":{"taskId":{"type":"string"}},"required":["taskId"],"additionalProperties":false}`, toolTaskRead)
+	registerTool("task_read", "读取任务详情（任意角色可读）：顶层保持任务字段（含 brief、completionCriteria、dependsOnIds），并附带 project、playbookInfo（Playbook 元信息：projectId/available/bytes/lines/included 与读取提示）与所属 issue 摘要。默认不内联 Playbook（playbook 为空串），整篇用 playbook_read 读取；显式传 includePlaybook=true 时在 playbook 字段返回完整 Playbook（空回退起步稿）。", `{
+		"type":"object","properties":{
+			"taskId":{"type":"string"},
+			"includePlaybook":{"type":"boolean","description":"可选，默认 false：true 时在 playbook 字段内联完整 Playbook（空回退起步稿）；默认只返回 playbookInfo，整篇用 playbook_read 读取"}
+		},"required":["taskId"],"additionalProperties":false}`, toolTaskRead)
 	registerTool("task_update", "更新任务。CoS 可改任意任务的所有字段（不受旧 in-flight guard 拦截）；Leader 只能改自己负责 issue 下的任务；Niuma 只能改自己负责的任务的 status、branch、mrUrl，带其它字段整单拒绝，且 status 不能设 done/cancelled（done 走 room_say Handback 请求卡由 Leader 批准，cancelled 由 CoS/负责该 issue 的 Leader 设）。dependsOn 为任务 id 数组；变更 ownerAgentId 时目标必须是可运行的 Niuma 或调用者自己（空字符串清空；Leader/CoS 等其他角色拒绝），成功写 task.assign。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
