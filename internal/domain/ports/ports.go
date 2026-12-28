@@ -150,6 +150,13 @@ type Queries interface {
 	GetIssue(ctx context.Context, id string) (shared.Issue, bool, error)
 	ListIssues(ctx context.Context, projectID string) ([]shared.Issue, error)
 	UpdateIssue(ctx context.Context, r shared.Issue) error
+	// UpdateIssueCAS conditionally updates only the columns that differ
+	// between expected and next, but only when the stored row still matches
+	// every mutable column of expected (id + title/goal/owner/status/
+	// acceptance_round/priority/track/waiting_on_issue_id/frame/updated_at/
+	// closed_at/archived_at). It returns false, without writing, when another
+	// writer changed the row since expected was read.
+	UpdateIssueCAS(ctx context.Context, expected, next shared.Issue) (bool, error)
 	SetIssueStatus(ctx context.Context, id, status, closedAt, updatedAt string) error
 	// SetIssueOwner changes only owner_agent_id + updated_at (ownership
 	// lifecycle: claim/transfer/release/override); tasks/evidence are preserved.

@@ -396,7 +396,7 @@ func (a *App) applyIssueOwnerChange(ctx context.Context, issueID string, opt own
 	}
 	if opt.override && result.Changed {
 		projectName := ""
-		if p, _, perr := issueProjectAndPlaybook(ctx, a, result.Issue.ProjectID); perr == nil {
+		if p, _, perr := issueProjectAndPlaybook(ctx, a.store, result.Issue.ProjectID); perr == nil {
 			projectName = p.Name
 		}
 		a.publish("issue.updated", map[string]any{
