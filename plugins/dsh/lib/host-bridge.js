@@ -54,6 +54,46 @@ function normalizeReason(reason) {
   return String(reason)
 }
 
+/** Per-turn token usage accumulator matching the hub runtime.Event Usage shape. */
+function emptyUsageCounts() {
+  return { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
+}
+
+// DSH TokenUsage (assistant/message.data.usage) field -> accumulator field.
+// totalTokens is intentionally ignored (input/output are authoritative and a
+// total would double count).
+const USAGE_SOURCE_FIELDS = [
+  ['input', 'inputTokens'],
+  ['output', 'outputTokens'],
+  ['reasoning', 'reasoningTokens'],
+  ['cacheRead', 'cacheReadTokens'],
+  ['cacheWrite', 'cacheWriteTokens'],
+]
+
+/** Add one DSH TokenUsage object (assistant/message step usage) into totals. */
+function addStepUsage(totals, usage) {
+  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return false
+  let found = false
+  for (const [dst, src] of USAGE_SOURCE_FIELDS) {
+    const value = usage[src]
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      totals[dst] += value
+      found = true
+    }
+  }
+  return found
+}
+
+/** Render accumulated totals as the shared runtime.Event Usage tokens shape. */
+function usageCountsToMap(counts) {
+  return {
+    input: counts.input,
+    output: counts.output,
+    reasoning: counts.reasoning,
+    cache: { read: counts.cacheRead, write: counts.cacheWrite },
+  }
+}
+
 /** Collect visible text parts from an AssistantMessage (debug turn.text only). */
 function extractAssistantText(message) {
   if (!message || typeof message !== 'object') return ''
@@ -114,6 +154,55 @@ export class HostBridge {
     /** @type {Set<string>} */
     this.fatalEmitted = new Set()
     this.messageSeq = 0
+    /**
+     * Current turn's accumulated step usage from assistant/message events.
+     * Reset on turn/start and flushed on the matching turn/end.
+     * @type {{ active: boolean, turn: unknown, counts: Record<string, number>, seen: boolean }}
+     */
+    this.turnUsage = { active: false, turn: null, counts: emptyUsageCounts(), seen: false }
+  }
+
+  /** Start a fresh usage accumulator for one DSH turn. */
+  startTurnUsage(turn) {
+    this.turnUsage = { active: true, turn: turn ?? null, counts: emptyUsageCounts(), seen: false }
+  }
+
+  /** Drop the current usage accumulator without reporting it. */
+  clearTurnUsage() {
+    this.turnUsage = { active: false, turn: null, counts: emptyUsageCounts(), seen: false }
+  }
+
+  /**
+   * Accumulate one assistant/message step's usage for its turn. Events for a
+   * different (stale) turn are ignored so late events cannot leak into the
+   * current turn.
+   */
+  recordStepUsage(turn, usage) {
+    if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return
+    const current = this.turnUsage
+    if (current.active && current.turn !== null && turn !== undefined && turn !== null && current.turn !== turn) {
+      return
+    }
+    if (!current.active) this.startTurnUsage(turn)
+    const target = this.turnUsage
+    if (target.turn === null && turn !== undefined && turn !== null) target.turn = turn
+    if (addStepUsage(target.counts, usage)) target.seen = true
+  }
+
+  /**
+   * Return this turn's usage map (or null when none was reported) and clear
+   * the accumulator. A turn/end for a different turn never reports another
+   * turn's counts.
+   */
+  takeTurnUsage(turn) {
+    const current = this.turnUsage
+    const matches =
+      current.active &&
+      current.seen &&
+      (current.turn === null || turn === undefined || turn === null || current.turn === turn)
+    const usage = matches ? usageCountsToMap(current.counts) : null
+    this.clearTurnUsage()
+    return usage
   }
 
   // -------------------------------------------------------------------------
@@ -699,21 +788,32 @@ export class HostBridge {
       if (type === 'turn/start') {
         this.runtime.status = 'running'
         this.runtime.turnStartedAt = at
+        this.startTurnUsage(data.turn)
         this.emitEvent('turn.started', { turn: data.turn ?? null })
       } else if (type === 'turn/end') {
         const durationMs =
           typeof this.runtime.turnStartedAt === 'number' ? Math.max(0, at - this.runtime.turnStartedAt) : undefined
         this.runtime.status = 'idle'
         this.runtime.turnStartedAt = null
+        // DSH turn/end carries no usage; the turn's step usage was reported
+        // on each assistant/message event (assistant/message.usage), so sum it
+        // across the turn's steps here.
+        const usage = this.takeTurnUsage(data.turn)
         this.emitEvent('turn.finished', {
           turn: data.turn ?? null,
           reason: normalizeReason(data.reason),
           ...(durationMs === undefined ? {} : { durationMs }),
+          ...(usage ? { usage } : {}),
         })
-      } else if (type === 'assistant/message' && this.settings.emitText) {
+      } else if (type === 'assistant/message') {
+        // Each completed step (tool loop / retries) carries its own usage;
+        // accumulate it for the enclosing turn's turn.finished event.
+        this.recordStepUsage(data.turn, data.usage)
         // D2 §8: assistant text is not chat data; forwarding it is opt-in debugging.
-        const text = extractAssistantText(data.message)
-        if (text) this.emitEvent('turn.text', { turn: data.turn ?? null, step: data.step ?? null, text })
+        if (this.settings.emitText) {
+          const text = extractAssistantText(data.message)
+          if (text) this.emitEvent('turn.text', { turn: data.turn ?? null, step: data.step ?? null, text })
+        }
       }
     } catch (error) {
       this.log.warn(`处理 session/event 失败：${describeError(error).message}`)

@@ -281,3 +281,132 @@ func TestPiTurnTimeoutErrorIsRetryable(t *testing.T) {
 		t.Fatalf("adapter exit: %v", err)
 	}
 }
+
+func waitPiTurnEnd(t *testing.T, harness *testutil.Harness, requestID string) map[string]any {
+	t.Helper()
+	frame := harness.WaitFrame(t, 10*time.Second, func(frame *adapterproto.Frame) bool {
+		if frame.Type != "event" || frame.Event != "turn.end" {
+			return false
+		}
+		var probe struct {
+			RequestID string `json:"requestId"`
+		}
+		return json.Unmarshal(frame.Data, &probe) == nil && probe.RequestID == requestID
+	})
+	var data map[string]any
+	if err := json.Unmarshal(frame.Data, &data); err != nil {
+		t.Fatalf("decode turn.end data: %v (%s)", err, frame.Data)
+	}
+	return data
+}
+
+func piNum(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case int:
+		return float64(n)
+	}
+	return -1
+}
+
+func assertPiUsage(t *testing.T, label string, raw any, input, output, reasoning, cacheRead, cacheWrite float64) {
+	t.Helper()
+	m, ok := raw.(map[string]any)
+	if !ok {
+		t.Fatalf("%s: turn.end usage = %#v, want object", label, raw)
+	}
+	cache, _ := m["cache"].(map[string]any)
+	got := map[string]float64{
+		"input": piNum(m["input"]), "output": piNum(m["output"]),
+		"reasoning":  piNum(m["reasoning"]),
+		"cache.read": piNum(cache["read"]), "cache.write": piNum(cache["write"]),
+	}
+	want := map[string]float64{
+		"input": input, "output": output, "reasoning": reasoning,
+		"cache.read": cacheRead, "cache.write": cacheWrite,
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("%s: usage[%s] = %v, want %v (full=%#v)", label, k, got[k], v, m)
+		}
+	}
+	if len(cache) != 2 {
+		t.Fatalf("%s: usage cache = %#v, want only read/write", label, cache)
+	}
+}
+
+// TestPiUsageSummedAcrossStepsAndToolResults verifies a hub turn that spans
+// several Pi assistant messages (tool loop) plus nested tool-work usage is
+// reported as the sum, mapped to the runtime.Event Usage tokens shape.
+func TestPiUsageSummedAcrossStepsAndToolResults(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/pi/testdata/fakepi")
+	testutil.InstallFakeCLI(t, fake, "pi")
+	t.Setenv("FAKE_PI_USAGE_TURNS", `[
+		{"steps":[
+			{"input":100,"output":20,"reasoning":5,"cacheRead":10,"cacheWrite":2},
+			{"input":50,"output":7,"cacheRead":3,"cacheWrite":1}
+		],"toolResults":[{"input":4,"output":2,"cacheRead":1,"cacheWrite":0}]}
+	]`)
+
+	harness, _ := startPi(t, nil)
+	waitReady(t, harness, "ag-pi-test")
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "u1", Text: "usage turn", Mode: "followup"})
+	if res := harness.WaitResult(t, "u1", 5*time.Second); !res.OKValue() {
+		t.Fatalf("u1 send result = ok:%v err:%v", res.OKValue(), res.Error)
+	}
+	end := waitPiTurnEnd(t, harness, "u1")
+	assertPiUsage(t, "multi-step", end["usage"], 154, 29, 5, 14, 3)
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+// TestPiUsageRetriesAndTurnBoundary verifies usage from a retried low-level
+// run stays in the same hub turn, and the next turn starts from zero (a turn
+// with no usage omits the field; a later usage turn reports only its own).
+func TestPiUsageRetriesAndTurnBoundary(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/pi/testdata/fakepi")
+	testutil.InstallFakeCLI(t, fake, "pi")
+	t.Setenv("FAKE_PI_USAGE_TURNS", `[
+		{"attempts":[
+			{"steps":[{"input":10,"output":2,"cacheRead":1,"cacheWrite":1}]},
+			{"steps":[{"input":20,"output":4,"reasoning":1}]}
+		]},
+		{},
+		{"steps":[{"input":7,"output":3}]}
+	]`)
+
+	harness, _ := startPi(t, nil)
+	waitReady(t, harness, "ag-pi-test")
+
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r1", Text: "retry", Mode: "followup"})
+	if res := harness.WaitResult(t, "r1", 5*time.Second); !res.OKValue() {
+		t.Fatalf("r1 send result = ok:%v err:%v", res.OKValue(), res.Error)
+	}
+	end1 := waitPiTurnEnd(t, harness, "r1")
+	assertPiUsage(t, "retried turn", end1["usage"], 30, 6, 1, 1, 1)
+
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r2", Text: "no usage", Mode: "followup"})
+	if res := harness.WaitResult(t, "r2", 5*time.Second); !res.OKValue() {
+		t.Fatalf("r2 send result = ok:%v err:%v", res.OKValue(), res.Error)
+	}
+	end2 := waitPiTurnEnd(t, harness, "r2")
+	if usage, ok := end2["usage"]; ok {
+		t.Fatalf("no-usage turn unexpectedly carried usage: %#v", usage)
+	}
+
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r3", Text: "after", Mode: "followup"})
+	if res := harness.WaitResult(t, "r3", 5*time.Second); !res.OKValue() {
+		t.Fatalf("r3 send result = ok:%v err:%v", res.OKValue(), res.Error)
+	}
+	end3 := waitPiTurnEnd(t, harness, "r3")
+	assertPiUsage(t, "next turn", end3["usage"], 7, 3, 0, 0, 0)
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
