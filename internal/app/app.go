@@ -135,6 +135,7 @@ type App struct {
 	log              *slog.Logger
 
 	dispatcher *deliveryDispatcher
+	inbox      Inbox
 
 	// Pending-delivery auto-drain scheduler state (delivery_auto_drain.go).
 	pendingMu      sync.Mutex

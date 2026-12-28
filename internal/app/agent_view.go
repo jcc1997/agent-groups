@@ -317,7 +317,7 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 		if agent.Role == shared.RoleNiuma {
 			// Niuma unread is its own visibility-filtered count (main addressed
 			// to it + threads it participates in).
-			agent.UnreadCount = a.unreadCountForAgent(ctx, a.store, agent.ID, room.ID)
+			agent.UnreadCount, _ = a.inbox.UnreadCount(ctx, a.store, Viewer{Agent: agent, Room: room})
 		} else {
 			// Leader/CoS Agent.UnreadCount stays the Boss-side projection: how
 			// many room messages (including thread replies) the Boss has not

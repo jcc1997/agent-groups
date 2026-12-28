@@ -357,7 +357,7 @@ func (a *App) requestRecipientForKind(ctx context.Context, q ports.Queries, room
 		}
 		leaderID := strings.TrimSpace(ag.LeaderID)
 		if leaderID == "" {
-			roles, rerr := a.loadOfficeMemberRoles(ctx, q, roomID)
+			roles, rerr := a.inbox.OfficeRoles(ctx, q, roomID)
 			if rerr != nil {
 				return shared.RequestActor{}, false, "", rerr
 			}

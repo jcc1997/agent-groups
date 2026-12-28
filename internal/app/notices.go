@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 )
 
@@ -89,7 +88,7 @@ func (a *App) buildNotice(ctx context.Context, agentID string) (noticeBuild, err
 	}
 	ranked := make([]rankedRoom, 0, len(candidates))
 	for i, room := range candidates {
-		msgs, uerr := a.visibleUnreadMessagesForAgent(ctx, a.store, room, agent)
+		msgs, uerr := a.inbox.Unread(ctx, a.store, Viewer{Agent: agent, Room: room})
 		if uerr != nil {
 			return out, uerr
 		}
@@ -177,41 +176,6 @@ func noticeCoSOfficeQualifies(msgs []shared.Message, cosID string) bool {
 		}
 	}
 	return false
-}
-
-// visibleUnreadMessagesForAgent returns visible unread messages for one room
-// under the T3c unified read predicate (room/thread cursors, own excluded,
-// readVisibleForAgent office routing), ordered by seq ASC.
-func (a *App) visibleUnreadMessagesForAgent(ctx context.Context, q ports.Queries, room shared.Room, agent shared.Agent) ([]shared.Message, error) {
-	read, err := a.loadAgentReadCursors(ctx, q, agent.ID, room.ID)
-	if err != nil {
-		return nil, err
-	}
-	out := []shared.Message{}
-	after := read.roomCursor
-	for {
-		page, err := q.RoomMessagesAfter(ctx, room.ID, after, 500)
-		if err != nil {
-			return nil, err
-		}
-		if len(page) == 0 {
-			break
-		}
-		for _, m := range page {
-			unread, uerr := a.messageUnreadForAgent(ctx, q, room, agent, m, read, read.roomCursor)
-			if uerr != nil {
-				return nil, uerr
-			}
-			if unread {
-				out = append(out, m)
-			}
-		}
-		after = page[len(page)-1].Seq
-		if len(page) < 500 {
-			break
-		}
-	}
-	return out, nil
 }
 
 // noticeAuthorNameForAgent renders the author label for one notice viewer.

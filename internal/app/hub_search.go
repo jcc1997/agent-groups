@@ -252,9 +252,10 @@ func (a *App) hubSearchMessages(ctx context.Context, agent shared.Agent, roomsLi
 
 func (a *App) hubSearchRoomMessages(ctx context.Context, agent shared.Agent, room shared.Room, query string, limit int) ([]hubSearchMessage, error) {
 	out := make([]hubSearchMessage, 0)
+	viewer := Viewer{Agent: agent, Room: room}
 	after := int64(0)
 	for {
-		page, err := a.store.RoomMessagesAfter(ctx, room.ID, after, hubSearchPageSize)
+		page, err := a.inbox.VisibleHistoryAfter(ctx, a.store, viewer, after, hubSearchPageSize)
 		if err != nil {
 			return nil, err
 		}
@@ -262,13 +263,6 @@ func (a *App) hubSearchRoomMessages(ctx context.Context, agent shared.Agent, roo
 			break
 		}
 		for _, msg := range page {
-			visible, verr := a.readVisibleForAgent(ctx, a.store, room, agent, msg)
-			if verr != nil {
-				return nil, verr
-			}
-			if !visible {
-				continue
-			}
 			text := hubSearchMessageText(msg)
 			idx, qlen, ok := hubSearchFindFold(text, query)
 			if !ok {

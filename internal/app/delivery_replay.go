@@ -722,30 +722,26 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		kept := make([]shared.Message, 0, len(msgs))
 		allowed := true
 		transient := false
+		viewer := Viewer{Agent: shared.Agent{ID: row.AgentID}, SiteRoomID: siteRoomID, SiteOK: ok}
 		for _, m := range msgs {
-			deliverable, derr := a.messageDeliverableTo(ctx, a.store, row.AgentID, m, siteRoomID, ok)
+			decision, derr := a.inbox.Delivery(ctx, a.store, viewer, m)
 			if derr != nil {
 				a.log.Warn("delivery replay deferred: routing check failed", "deliveryId", row.ID,
 					"agentId", row.AgentID, "messageId", m.ID, "error", derr)
 				transient = true
 				break
 			}
-			if deliverable {
+			switch decision {
+			case DeliveryAllowed:
 				kept = append(kept, m)
-				continue
+			case DeliveryOfficeUnaddressed:
+				// office message addressed to someone else: never replay to this agent
+			default:
+				allowed = false
 			}
-			_, office, routable, rerr := a.officeRoomRoutability(ctx, a.store, m)
-			if rerr != nil {
-				a.log.Warn("delivery replay deferred: office routing check failed", "deliveryId", row.ID,
-					"agentId", row.AgentID, "messageId", m.ID, "error", rerr)
-				transient = true
+			if !allowed {
 				break
 			}
-			if office && routable {
-				continue // office message addressed to someone else: never replay to this agent
-			}
-			allowed = false
-			break
 		}
 		if transient {
 			return replayDeferred

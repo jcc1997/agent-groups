@@ -455,23 +455,16 @@ func (a *App) enqueueBacklogWithRetained(ctx context.Context, agentID, roomID st
 	}
 
 	var backlog []shared.Message
-	read, err := a.loadAgentReadCursors(ctx, a.store, agentID, roomID)
+	unread, err := a.inbox.BacklogUnread(ctx, a.store, Viewer{
+		Agent: shared.Agent{ID: agentID},
+		Room:  shared.Room{ID: roomID},
+	})
 	if err != nil {
-		a.log.Warn("backlog cursor read failed", "agentId", agentID, "roomId", roomID, "error", err)
-	} else if msgs, err := a.store.RoomMessagesAfter(ctx, roomID, read.roomCursor, 500); err != nil {
 		a.log.Warn("backlog read failed", "agentId", agentID, "roomId", roomID, "error", err)
 	} else {
-		kept := make([]shared.Message, 0, len(msgs))
-		for _, m := range msgs {
+		kept := make([]shared.Message, 0, len(unread))
+		for _, m := range unread {
 			if pendingIDs[m.ID] {
-				continue
-			}
-			unread, uerr := a.messageUnreadIgnoringSite(ctx, a.store, agentID, m, read, read.roomCursor)
-			if uerr != nil {
-				a.log.Warn("backlog unread check failed", "agentId", agentID, "messageId", m.ID, "error", uerr)
-				continue
-			}
-			if !unread {
 				continue
 			}
 			kept = append(kept, m)
@@ -508,27 +501,13 @@ func (a *App) fanoutRecipients(ctx context.Context, roomID, authorAgentID string
 		a.log.Warn("load room for fanout failed", "roomId", roomID, "error", rerr)
 		return nil
 	} else if found && room.Kind == shared.RoomOffice {
-		roles, merr := a.loadOfficeMemberRoles(ctx, a.store, roomID)
+		recipients, routed, merr := a.inbox.OfficeFanout(ctx, a.store, roomID, authorAgentID, msg)
 		if merr != nil {
 			a.log.Warn("load office members for fanout failed", "roomId", roomID, "error", merr)
 			return nil
 		}
-		if officeRoutableAuthor(roles, msg) {
-			out := make([]string, 0, len(roles.roles))
-			for memberID := range roles.roles {
-				if memberID == "" || memberID == authorAgentID || memberID == msg.AuthorID {
-					continue
-				}
-				addressed, aerr := a.officeMessageAddressedToRole(ctx, a.store, roles, memberID, msg)
-				if aerr != nil {
-					a.log.Warn("office fanout routing check failed", "roomId", roomID, "memberId", memberID, "messageId", msg.ID, "error", aerr)
-					continue
-				}
-				if addressed {
-					out = append(out, memberID)
-				}
-			}
-			return out
+		if routed {
+			return recipients
 		}
 	}
 	members, err := a.store.RoomAgentMembers(ctx, roomID)
