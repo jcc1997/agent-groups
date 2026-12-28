@@ -13,13 +13,13 @@
 | 服务用户 | `deploy/agent-groups-hub.service` 是 `User=root`、`Group=root`、`Environment=HOME=/root`；`scripts/deploy.sh` 默认 `DEPLOY_USER=root`；本机自动 Node 和 runtime CLI 都以同一用户运行 | 专用非 root 用户（如 `agentgroups`）+ systemd 隔离（`UMask=0077`、`NoNewPrivileges`、`ProtectSystem`、`PrivateTmp`、`ReadWritePaths`）属 SEC-1 / ENG-15 后续项，仓库未应用（见 §5） |
 | 凭据注入 | unit 已带 `EnvironmentFile=-/etc/agent-groups/env`（可选文件，不存在不报错）；文件本身、内容与轮换仍需人工维护（本页 §4、§8） | 自动生成/轮换计划任务未实现 |
 | 主机安装 | 仓库只有 unit、Caddyfile、部署与构建脚本，没有安装器；unit 需人工安装，`scripts/deploy.sh` 假定 unit 已装好 | 自动安装器未实现 |
-| 部署前备份 | `scripts/deploy.sh` 在主机上把整个 `DATA_DIR` 打成 `/var/backups/agent-groups/data-<UTC>.tgz`，保留最近 10 份；备份时 Hub 仍在运行（SQLite WAL 的在线 tar，不保证一致性），脚本不写 sha256、不收紧备份目录/文件权限 | 一致性备份（停写或 SQLite 备份 API）、备份 0600/目录 0700、sha256、周期/异地备份和恢复脚本属 ENG-04 / REL-2 后续项 |
-| 健康检查失败 | `scripts/deploy.sh` 只把 `current` 切回上一个 release 并重启，**不回滚数据**；如果新版本已跑过 DB migration，旧二进制打开新库会被拒绝（`database schema vN is newer than supported`） | 脚本判断 schema 后再决定是否自动回滚属 ENG-03 后续项；当前按 §6 决策树人工处理 |
+| 部署前备份 | `scripts/deploy.sh` 切换二进制前经 `scripts/backup-data.sh`（stdin 传到主机）生成 `/var/backups/agent-groups/data-<UTC>.tgz`：`sqlite3` 在线 `.backup` 的一致 `hub.db` 快照（单文件，无 WAL/SHM）+ `config.toml`、`knowledge/`、`projects/`、`agents/`、`.git/` 等文件型数据 + `backup-manifest.txt`（含 `schema_user_version`）；明确排除 `workspaces/`、`node-dist/`、`obs/`、`images/`、`logs/`、`tmp/`、`cache/`、DB sidecar、socket/lock/tmp 文件；目录 0700、`.tgz`/`.sha256` 0600，保留最近 10 对，输出归档路径/sha256/schema 版本；**备份失败在切换前阻断部署** | 剩余缺口：同机保留、无周期/异地备份、无自动恢复演练；`workspaces/` 与 `images/` 不在部署备份内（需要时另行备份） |
+| 健康检查失败 | `scripts/deploy.sh` 部署前记录 `PRAGMA user_version`，失败时重新读取：schema 未变则切回上一 release、重启并轮询验证旧版本健康；schema 已变（或无法读取）则**不自动回滚**，停止服务并输出备份路径、上一 release、`scripts/restore-backup.sh` 与 runbook 指引，非零退出 | — |
 | 节点升级 | Hub 托管 `<dataDir>/node-dist/<version>/`，Boss 在界面点「更新」下发 `node.update`；节点自更新成功后原地 re-exec，**没有自动回滚**（REL-4）；早于 `node.update` 的旧节点需手工升级一次 | 节点自更新回滚未实现 |
 | 发布门禁 | `.github/workflows/release.yml` 的 `v*` 标签/手动触发经 `ancestry`（发布提交须是 `origin/main` 与 `origin/restart` 的祖先）→ `verify`（同 SHA 完整 `make verify`）→ `build` → `deploy`（`environment: production`）；`deploy` 只使用 build 产物并校验 checksum 与同 SHA（ENG-02，仓库文件已实现） | `production` 的 required reviewers、分支保护与 required checks 仍需 GitHub 管理员在远端 Settings 配置（未配置时无审批/保护）；发布前同 SHA `make verify` 证据仍按 release.md 检查表人工留存 |
 | Boss token 找回 | 首次启动只打印一次；设置页可「刷新 token」；**没有 CLI 找回/重置** | — |
 | 监控/告警 | 无；看 `journalctl -u agent-groups-hub` 与 `<dataDir>/logs/hub.log` | 监控告警、周期健康检查未实现（ENG-15） |
-| 工具依赖 | `scripts/deploy.sh` 在操作机调用 `sha256sum`（macOS 默认没有）；需要 `ssh`、`scp` | 兼容 `shasum` 的单一 helper 属 ENG-07 后续项 |
+| 工具依赖 | `scripts/deploy.sh` / `backup-data.sh` / `restore-backup.sh` 通过 `scripts/lib/sha256.sh` 计算 sha256（`sha256sum` → `shasum -a 256` → `openssl dgst -sha256`，macOS 无需 GNU coreutils）；需要 `ssh`、`scp`；Hub 主机需要 `sqlite3` CLI（缺失时 deploy preflight 直接失败并提示安装，不回退活 tar） | 构建入口与可复现性仍属 ENG-07 后续项 |
 
 ## 2. 主机前置
 
@@ -28,8 +28,8 @@
 | 角色 | 需要 |
 |---|---|
 | 构建机（CI 或本地） | Go 1.27+（`go.mod`）、Node 24 + pnpm 10、git；Linux 上可用 `make build`，macOS 构建发往 Linux 的二进制用 `make build-linux` |
-| 操作机（跑 `scripts/deploy.sh`） | bash、`ssh`、`scp`、`tar`、`mktemp`、GNU `sha256sum`（Linux；macOS 缺 `sha256sum` 是已知限制）；到 Hub 主机的 SSH 私钥文件，且主机公钥已在 `~/.ssh/known_hosts`（脚本用 `StrictHostKeyChecking=yes`） |
-| Hub 主机 | Linux + systemd、`bash`、`curl`、`tar`、`findutils`/`coreutils`、`journalctl`、`systemctl`、SSH 服务、`git`（可选；缺失只让自动 git 记录错误，不影响 Hub）、Caddy v2（Caddyfile 反代 + 自动 TLS） |
+| 操作机（跑 `scripts/deploy.sh`） | bash、`ssh`、`scp`、`tar`、`mktemp`、任一 sha256 工具（优先 `sha256sum`，macOS 用 `shasum -a 256`，`openssl dgst -sha256` 兜底，由 `scripts/lib/sha256.sh` 选择）；到 Hub 主机的 SSH 私钥文件，且主机公钥已在 `~/.ssh/known_hosts`（脚本用 `StrictHostKeyChecking=yes`） |
+| Hub 主机 | Linux + systemd、`bash`、`curl`、`tar`、`findutils`/`coreutils`、`sqlite3` CLI（一致备份与恢复校验必需，如 `apt-get install -y sqlite3`；缺失时部署在切换前中止）、`journalctl`、`systemctl`、SSH 服务、`git`（可选；缺失只让自动 git 记录错误，不影响 Hub）、Caddy v2（Caddyfile 反代 + 自动 TLS） |
 | 远端 Node 主机（可选） | 同一版本的 `agent-groups` 二进制；systemd（Linux）或 launchd（macOS）；至少一个 runtime CLI 装在服务用户的 `PATH` 里；到 Hub 域名出站 443；无需入站端口 |
 
 - 端口：只对公网开放 22/80/443（Caddy 用 80/443 做 ACME 与 HTTPS）；Hub 只监听 `127.0.0.1:4517`，**不要把 4517 暴露到公网**。
@@ -45,9 +45,10 @@
 | `/opt/agent-groups/current` | 指向当前 release 目录的符号链接，`deploy.sh` 原子切换 | — |
 | `/var/lib/agent-groups`（默认 `DEPLOY_DATA_DIR`） | Hub 数据目录：`config.toml`、`hub.db`（SQLite WAL）、`.git/`、`knowledge/`、`projects/`、`agents/<id>.json`（agent token）、`logs/hub.log`、`obs/`、`tmp/`、`workspaces/`、`node-dist/`、`images/` 等 | 脚本 `chmod 700`；进程自身 `umask 077`，配置/DB/凭据 0600 |
 | `/var/lib/agent-groups-node` | Hub 自动拉起的本机 Node 数据（`node.json` 含 node token、`agents/<id>/state.json`）；由 `localNodeDataDir` 定为 `<dataDir>-node` | **不在数据备份内**；丢失时 Hub 下次启动会重新注册本机 Node |
-| `/var/lib/agent-groups/workspaces` | unit 里的 `AG_NODE_WORKSPACE_ROOT`（本机 Node 的 agent 工作区） | 在数据目录内，随备份覆盖 |
-| `/var/lib/agent-groups/node-dist/<version>/` | Hub 托管的 Node 更新产物（manifest + 各平台二进制） | `deploy.sh` 在 `dist/node/<version>/manifest.json` 存在时上传 |
-| `/var/backups/agent-groups/data-<UTC>.tgz` | `deploy.sh` 部署前快照 | 保留最近 10 份；当前不写 sha256、不收紧权限（§1） |
+| `/var/lib/agent-groups/workspaces` | unit 里的 `AG_NODE_WORKSPACE_ROOT`（本机 Node 的 agent 工作区） | 在数据目录内，**不在部署备份内**（需单独备份或可重建） |
+| `/var/lib/agent-groups/images` | Hub 图片池（`<data>/images/<sha 前两位>/<sha256>`） | **不在部署备份内**（需要时另行备份；恢复后 DB 引用可能缺图） |
+| `/var/lib/agent-groups/node-dist/<version>/` | Hub 托管的 Node 更新产物（manifest + 各平台二进制） | `deploy.sh` 在 `dist/node/<version>/manifest.json` 存在时上传；**不在部署备份内** |
+| `/var/backups/agent-groups/data-<UTC>.tgz` + `.tgz.sha256` | `deploy.sh` / `scripts/backup-data.sh` 的部署前一致快照（归档内 `backup-manifest.txt` + `data/…`） | 目录 **0700**，归档与 sha256 文件 **0600**；保留最近 10 对；不含 `workspaces/`、`node-dist/`、`obs/`、`images/`、`logs/`、`tmp/`、`cache/` |
 | `/etc/systemd/system/agent-groups-hub.service` | Hub unit，来源 `deploy/agent-groups-hub.service` | 需人工安装；更新 unit 后 `systemctl daemon-reload` |
 | `/etc/agent-groups/env` | 可选的 provider 凭据环境文件（`KEY=value`，systemd `EnvironmentFile`） | **0600 root:root**；不进仓库/日志/截图；见 §4 |
 | `/etc/caddy/Caddyfile` | Caddy v2 配置，来源 `deploy/Caddyfile` | 反代 `127.0.0.1:4517`；证书由 Caddy 自动申请/续期 |
@@ -63,6 +64,8 @@
 install -d -m 0755 /opt/agent-groups/releases
 install -d -m 0700 /var/lib/agent-groups
 install -d -m 0700 /var/backups/agent-groups
+# 一致备份/恢复校验必需：sqlite3 CLI（缺失时 deploy.sh preflight 会中止并提示）
+apt-get install -y sqlite3   # 其他发行版用对应包管理器安装 sqlite3
 install -m 0644 deploy/agent-groups-hub.service /etc/systemd/system/agent-groups-hub.service
 # 新主机/新域名：改 /etc/systemd/system/agent-groups-hub.service 里的 --public-url
 # 以及 /etc/caddy/Caddyfile 里的域名；其余路径与端口与脚本默认一致
@@ -132,7 +135,7 @@ scripts/deploy.sh <version>          # Linux 上用 make build 时 DEPLOY_BIN �
 
 CI 发布需要仓库 Secrets `DEPLOY_SSH_KEY`（部署私钥）与 `DEPLOY_KNOWN_HOSTS`（`ssh-keyscan -t ed25519 <host>` 的结果）；CI 在 Linux 上执行 `make build`，`DEPLOY_BIN` 用默认的 `bin/agent-groups`。
 
-`scripts/deploy.sh` 做的事：校验 version 标签（`[A-Za-z0-9._-]`）与本地二进制 → 远端建目录、`chmod 700 DATA_DIR`、对非空数据目录做 `data-<STAMP>.tgz` 快照（保留 10 份）→ scp 二进制到新 release → 原子切 `current` → `systemctl daemon-reload && systemctl enable agent-groups-hub && systemctl restart agent-groups-hub` → 每秒轮询 `http://127.0.0.1:4517/api/v1/health` 最多 45 次，响应里必须出现 `"version":"<version>"` → 失败打印最近 30 行 journal 并（仅）把 `current` 切回上一个 release 再重启 → 成功后清理旧 release → 若本地有 `dist/node/<version>/manifest.json`，上传 `node-dist`。
+`scripts/deploy.sh` 做的事：校验 version 标签（`[A-Za-z0-9._-]`）与本地二进制（用可移植 sha256 helper 打印哈希）→ 远端 preflight 建目录、`chmod 700 DATA_DIR`/备份目录、检查 `sqlite3` CLI 可用（缺失即中止）、建新 release 目录 → scp 二进制到新 release（失败清理该目录）→ 在切换前经 stdin 把 `scripts/backup-data.sh` 传到主机生成一致备份（`sqlite3 .backup` 的 `hub.db` 快照 + 文件型数据 + manifest，目录 0700、文件 0600、sha256 sidecar、保留 10 对；失败即中止部署并清理未上线 release 目录，不切换 `current`）→ 原子切 `current` → `systemctl daemon-reload && systemctl enable agent-groups-hub && systemctl restart agent-groups-hub` → 每秒轮询 `http://127.0.0.1:4517/api/v1/health` 最多 45 次，响应里必须出现 `"version":"<version>"` → 失败打印最近 30 行 journal：若 DB `PRAGMA user_version` 未变，切回上一个 release、重启并轮询验证旧版本健康；若 schema 已变或无法读取，**停止服务、不自动回滚**并输出备份路径/上一 release/恢复指引，非零退出 → 成功后清理旧 release → 若本地有 `dist/node/<version>/manifest.json`，上传 `node-dist`（失败时明确输出主二进制已上线、node-dist 未上传及补偿指引，并保留非零退出）。
 
 首次启动（空数据目录）时 Hub 会生成随机 boss token 并把一次性登录链接打到 stdout/journal：
 
@@ -199,7 +202,7 @@ scripts/deploy.sh <version>
 - 核对 `curl -fsS https://<domain>/api/v1/health` 的 `data.version` 等于 `<version>`。
 - 看 `journalctl -u agent-groups-hub -n 100 --no-pager` 与 `<dataDir>/logs/hub.log` 无迁移/启动错误。
 - 在页面/API 确认执行节点重新连接并在线；按 release.md 走一遍「请求 → 验收」最短路径，记录时间、版本与脱敏证据。
-- 若脚本在 `node-dist` 上传阶段失败：**主二进制已切到新版本**，流水线会红但生产已变更；记录这一点，检查远端 `DATA_DIR/node-dist/`，手工补上传或重跑对应步骤，不要以为整个发布已回滚。
+- 若脚本在 `node-dist` 上传/安装阶段失败：**主二进制已切到新版本且健康检查已通过**，脚本会明确输出「main Hub binary is already live at <release>（version <version>），但 node-dist 未上传/未发布」及补偿指引并保留非零退出；流水线会红但生产主服务已是新版本，检查远端 `DATA_DIR/node-dist/`，按指引手工补上传，不要以为整个发布已回滚。
 
 ### 6.3 回滚决策树
 
@@ -209,16 +212,16 @@ scripts/deploy.sh <version>
 部署后 /api/v1/health 的 version == <version>？
 ├─ 是 → 核对节点在线与最短路径；异常按业务回退（下一行）
 └─ 否（或部署后主路径失败）
-   ├─ 候选没有 schema migration（DB 版本未前进）
-   │   ├─ 健康检查失败：deploy.sh 已自动 ln current→prev 并重启；确认 `/api/v1/health` 回到上一版本，看日志定位原因
+   ├─ 部署前/后 PRAGMA user_version 相同（未迁移）
+   │   ├─ 健康检查失败：deploy.sh 已切回上一个 release、重启并轮询验证旧版本健康（输出 `schema unchanged … rolled back binary to …` 与 `health OK: version=<prev>`，验证失败会警告）；确认 `/api/v1/health` 回到上一版本，看日志定位原因
    │   └─ 健康通过但业务需回滚：手工切回上一个 release（下面命令），旧版可读旧数据
-   └─ 候选做了 schema migration（或不确定）
-       ├─ 旧二进制可能起不来：journal 出现 `database schema vN is newer than supported vN` 或反复重启
-       ├─ 先 `systemctl stop agent-groups-hub` 停止写入/重启循环，不要直接覆盖数据库
+   └─ 部署后 user_version 与部署前不同（已前向迁移）或无法读取
+       ├─ deploy.sh 不会自动回滚：输出 `DATA MIGRATED`，执行 `systemctl stop agent-groups-hub` 停止写入/重启循环，并打印新 release、上一 release、部署前备份路径与恢复指引
+       ├─ 旧二进制可能起不来：journal 出现 `database schema vN is newer than supported vN` 或反复重启；不要切回旧二进制，也不要直接覆盖数据库
        └─ 交 Boss 决定（见下）
 ```
 
-- **数据兼容（无迁移）**：手工切回上一 release 并重启，再重跑核对：
+- **数据兼容（无迁移，schema 未变）**：健康检查失败时 `deploy.sh` 已自动回滚并验证健康；健康通过但业务需回滚时手工切回上一 release 并重启，再重跑核对：
 
   ```bash
   ls -1dt /opt/agent-groups/releases/* | head
@@ -227,83 +230,80 @@ scripts/deploy.sh <version>
   curl -fsS http://127.0.0.1:4517/api/v1/health
   ```
 
-- **数据不兼容（已迁移）**：`deploy.sh` 的自动回滚只切二进制，不会回滚数据；切回旧版后旧进程可能直接拒绝启动。按 release.md「数据不兼容：先停止写入，交 Boss 决定，不直接覆盖数据库」，二选一：
-  - **向前修复**：把 `current` 指回新版本（或更新的修复版本 release），`systemctl restart agent-groups-hub`，恢复服务后核对；
-  - **恢复备份 + 旧二进制**：仅在 Boss 明确授权后，按 §7.4 用部署前快照恢复（会丢失快照之后写入的数据），再切回上一 release 并核对。
+- **数据不兼容（已迁移）**：`deploy.sh` **不会**自动切回旧二进制，也不会自动恢复/覆盖数据；`current` 留在新 release、服务被停止，避免旧二进制打开新 schema 后反复重启。按 release.md「数据不兼容：先停止写入，交 Boss 决定，不直接覆盖数据库」，在 Boss 明确授权后二选一（脚本打印的指引会带上本次备份路径、sha256 与上一 release 路径）：
+  - **向前修复**：部署修复后的兼容版本（或直接把 `current` 指回新 release），`systemctl start agent-groups-hub`，恢复服务后核对；
+  - **恢复备份 + 旧二进制**：用部署前快照按 §7.4 执行 `scripts/restore-backup.sh <备份归档> /var/lib/agent-groups --force`（会丢失快照之后写入的数据），再 `ln -sfn <上一release> /opt/agent-groups/current` 并 `systemctl start agent-groups-hub` 核对。
 - **代码回退**：代码可以单独回退，已合入的回归测试保留（release.md）。
 
 ## 7. 备份、校验与恢复
 
 ### 7.1 现有机制（如实）
 
-- 每次 `scripts/deploy.sh` 部署前，若 `/var/lib/agent-groups` 非空，在 Hub 主机上执行 `tar -C /var/lib -czf /var/backups/agent-groups/data-<STAMP>.tgz agent-groups`；按 mtime 只保留最近 10 份。
-- 备份包含整个数据目录：`hub.db`（及 `-wal`/`-shm`）、`config.toml`、`.git/`、知识/项目、`agents/<id>.json`（agent token）、`workspaces/`、`node-dist/`、`images/`、`logs/` 等。**备份本身包含敏感数据**，等同数据目录保护。
-- **限制（ENG-03 / ENG-04 未修前一直存在）**：
-  - 打快照时 Hub 在运行，WAL 数据库的在线 tar 不保证一致性，极端情况下可能撕裂或丢最近事务；重要发布前建议按 7.2 做一次停服一致快照。
-  - 脚本没有对备份目录设 0700、没有对 `.tgz` 设 0600、没有写 sha256；默认 umask 下备份文件可能被本机其他用户读取。
-  - 没有周期备份、异地备份、恢复脚本或自动恢复演练。
-  - 健康检查失败只回滚二进制，不回滚数据。
-  - `/var/lib/agent-groups-node`（本机 Node 的 `node.json`/`state.json`）不在数据目录内，因此不在该备份里；丢失时 Hub 下次启动会重新注册本机 Node。
+- `scripts/deploy.sh` 在切换 `current` 前把 `scripts/backup-data.sh`（含 `scripts/lib/sha256.sh`）经 stdin 传到 Hub 主机执行，备份失败直接中止部署（不切二进制）；手工等价命令见 7.2。
+- `hub.db` 用 `sqlite3 <db> ".backup '<snapshot>'"` 在线备份得到一致快照（不是活 tar），快照随后切到单文件 `journal_mode=DELETE`，不含 `-wal`/`-shm`；Hub 打开数据目录时按 `db.go` 重新启用 WAL。
+- 文件型数据（`config.toml`、`knowledge/`、`projects/`、`agents/`（含 agent token 与运行态元数据）、`.git/`、`.gitignore` 及其他非排除项）在 Hub 运行中复制，不是停写原子快照；需要严格一致时先停服再按 7.2 备份。
+- 明确排除（不进归档）：`workspaces/`、`node-dist/`、`obs/`、`images/`、`logs/`、`tmp/`、`cache/`、`hub.db-wal`/`hub.db-shm`/`hub.db-journal`、`hub.sock`、`.lock`、`*.sock`、`*.tmp`。因此 `workspaces/` 与图片池文件不随部署备份恢复（需要时另行备份/重建）；`/var/lib/agent-groups-node` 也不在归档内。
+- 归档布局：`backup-manifest.txt`（`format=agent-groups-backup-v1`、`created_at`、`schema_user_version`、`excluded`）+ `data/…`（恢复时 `data/` 就是数据目录内容）。归档为 `/var/backups/agent-groups/data-<UTC>.tgz` 与 `.tgz.sha256`；`backup-data.sh` 以 `umask 077` 运行，备份目录 **0700**、归档与 sha256 文件 **0600**，保留最近 10 对（`BACKUP_KEEP` 可调）并清理旧 pair 与孤立 `.sha256`。
+- 备份输出与部署日志打印 `backup_archive`、`backup_sha256`、`schema_user_version`，不打印任何 token。**备份包含敏感数据（DB、agent token、config）**，等同数据目录保护。
+- 恢复用 `scripts/restore-backup.sh <archive.tgz> <target-data-dir> [--force]`：先校验 `.sha256`，再校验归档布局（拒绝绝对路径、`..`、意外成员与 DB sidecar）、manifest 格式/schema、`PRAGMA integrity_check` 与 `user_version`；`agent-groups-hub` 运行中默认拒绝（仅 `--force` 明确确认用于隔离目标时放行并警告）；非空目标需 `--force` 且旧目录移到 `<target>.pre-restore-<UTC>` 不删除；在目标同父目录暂存区解包后 rename，失败不改目标。
+- **剩余缺口**：备份同机保留、无周期/异地备份、无自动恢复演练；`workspaces/`、`images/` 等排除项需另行备份；非 DB 文件为运行中复制。
 
-### 7.2 备份（推荐的手工一致快照）
+### 7.2 备份（deploy 自动 / 手工一致快照）
+
+- 部署时自动执行（见 §4.3、§6.2）。手工补一份一致快照（需要仓库的 `scripts/backup-data.sh` 与 `scripts/lib/sha256.sh` 在主机可用：拷脚本或在主机检出仓库）：
 
 ```bash
-# Hub 主机；停服会中断运行中的 turn 与自动 Node，安排在维护窗口并取得 Boss 授权
+# Hub 主机；严格停写时先停服（会中断运行中的 turn 与自动 Node，需维护窗口和 Boss 授权）
 systemctl stop agent-groups-hub
 umask 077
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-tar -C /var/lib -czf "/var/backups/agent-groups/manual-${STAMP}.tgz" agent-groups
-sha256sum "/var/backups/agent-groups/manual-${STAMP}.tgz" \
-  > "/var/backups/agent-groups/manual-${STAMP}.tgz.sha256"
-chmod 700 /var/backups/agent-groups
-chmod 600 /var/backups/agent-groups/*
+scripts/backup-data.sh /var/lib/agent-groups /var/backups/agent-groups
 systemctl start agent-groups-hub
 curl -fsS http://127.0.0.1:4517/api/v1/health
 ```
 
-- 记录备份文件名与 sha256；异地副本需在主机外另行加密保存（当前没有自动流程，且备份含凭据）。
-- 如果只是为了发布前留退路且无法停服，至少执行上面的 `sha256sum`/`chmod 700/600`（对已有 `deploy.sh` 备份也适用），并知道 live tar 的一致性限制。
+- 脚本输出 `backup_archive=…`、`backup_sha256=…`、`schema_user_version=…`；记录备份文件名、sha256 与 schema 版本。不停服也可运行（DB 走在线备份，文件为运行中复制）。
+- 异地副本需在主机外另行加密保存（当前没有自动流程，且备份含凭据）。
+- `deploy.sh` 已自动备份时无需重复；重要发布前按 7.3 校验其可读。
 
 ### 7.3 校验（不改生产数据）
 
 ```bash
-# 1) 哈希一致
-sha256sum -c /var/backups/agent-groups/<file>.tgz.sha256   # 对 deploy.sh 备份请先手动生成 .sha256
-# 2) 归档可读且结构完整（应能看到 agent-groups/hub.db、agent-groups/config.toml 等）
-tar -tzf /var/backups/agent-groups/<file>.tgz >/dev/null && echo archive-ok
-tar -tzf /var/backups/agent-groups/<file>.tgz | head -40
-# 3) 恢复演练：只在隔离目录/隔离主机解包，绝不覆盖生产数据目录
-install -d -m 0700 /var/tmp/ag-restore-check
-tar -C /var/tmp/ag-restore-check -xzf /var/backups/agent-groups/<file>.tgz
-install -d -m 0700 /var/tmp/ag-restore-check/data
-# 若主机有 sqlite3 CLI，可核对 schema 版本（不应高于目标二进制支持的版本）：
-# sqlite3 /var/tmp/ag-restore-check/agent-groups/hub.db 'PRAGMA user_version;'
-# 在隔离主机上用 --data-dir 启动一份临时 Hub 验证是否能起（不同端口，不碰生产目录与端口）
+# 1) 哈希一致（sidecar 记录备份时的绝对路径；归档移动过则手动比对 sha256）
+sha256sum -c /var/backups/agent-groups/data-<STAMP>.tgz.sha256
+# 2) 归档可读且结构完整（应看到 backup-manifest.txt、data/hub.db、data/config.toml 等）
+tar -tzf /var/backups/agent-groups/data-<STAMP>.tgz | head -40
+tar -xOzf /var/backups/agent-groups/data-<STAMP>.tgz backup-manifest.txt
+# 3) 隔离恢复演练：只解到隔离目录（绝不覆盖生产数据目录）
+rm -rf /var/tmp/ag-restore-check
+scripts/restore-backup.sh /var/backups/agent-groups/data-<STAMP>.tgz /var/tmp/ag-restore-check --force
+# restore 已校验 sha256、manifest、integrity_check 与 user_version；也可再查：
+sqlite3 /var/tmp/ag-restore-check/hub.db 'PRAGMA integrity_check; PRAGMA user_version;'
 rm -rf /var/tmp/ag-restore-check
 ```
 
+- 隔离目标且服务仍在运行时需 `--force`（脚本会警告）；在隔离主机可再用 `--data-dir /var/tmp/ag-restore-check` 起临时 Hub 验证（不同端口，不碰生产目录与端口）。
+
 ### 7.4 恢复
 
-仅在 Boss 授权且已停写后执行；恢复会覆盖 `/var/lib/agent-groups` 并丢失快照之后的数据。
+仅在 Boss 授权且已停写后执行；恢复会覆盖 `/var/lib/agent-groups` 并丢失快照之后写入的数据。`scripts/restore-backup.sh` 需要与 `scripts/lib/sha256.sh` 一起在主机上（仓库检出或保持相对路径复制）。
 
 ```bash
 # Hub 主机
 systemctl stop agent-groups-hub
-# 1) 保留当前数据目录副本，不要直接删除
-mv /var/lib/agent-groups "/var/lib/agent-groups.pre-restore-$(date -u +%Y%m%dT%H%M%SZ)"
-# 2) 归档顶层目录是 agent-groups/，解到 /var/lib 即恢复 /var/lib/agent-groups
-tar -C /var/lib -xzf /var/backups/agent-groups/<file>.tgz
-chmod 700 /var/lib/agent-groups
-# 3) 确认要运行的二进制与备份数据兼容（旧备份配旧二进制；新二进制会按 db.go 迁移向前升级）
+scripts/restore-backup.sh /var/backups/agent-groups/data-<STAMP>.tgz /var/lib/agent-groups --force
+# 脚本会：校验 .sha256 与 manifest；校验 hub.db 的 integrity_check / user_version；
+# 把旧数据目录移到 /var/lib/agent-groups.pre-restore-<UTC>；把归档 data/ 解到 /var/lib/agent-groups 并 chmod 700
+# 3) 确认要运行的二进制与备份数据兼容（旧备份配旧或更新的二进制；新二进制会按 db.go 迁移向前升级）
 readlink -f /opt/agent-groups/current
 systemctl start agent-groups-hub
 curl -fsS http://127.0.0.1:4517/api/v1/health
 journalctl -u agent-groups-hub -n 100 --no-pager
 ```
 
+- 归档不含 `workspaces/`、`images/`、`node-dist/`、`obs/`、`logs/`、`tmp/`：恢复后这些目录为空/缺失（Hub 启动会重建 `logs/`、`obs/`、`tmp/` 等；图片池文件与 workspace 需要时另行恢复/重建；要下发 Node 更新需重新上传 `node-dist`）。
+- `/var/lib/agent-groups-node` 不在归档中、恢复脚本也不会触碰：若该目录仍在，保留即可（node.json 与 DB 里的 node 记录匹配即可重连）；若丢失，Hub 启动会自动重新注册本机 Node。
 - 数据兼容：旧格式（v1–99）数据目录启动时会被直接拒绝且不改动任何文件；更新版本的库被旧二进制打开会报 `database schema vN is newer than supported vN`。恢复旧备份后用**同代或更新的**二进制启动，不要用比备份 schema 更旧的二进制。
-- `/var/lib/agent-groups-node` 不在归档中：若该目录仍在，保留即可（node.json 与 DB 里的 node 记录匹配即可重连）；若丢失，Hub 启动会自动重新注册本机 Node。
-- 恢复后核对：版本、健康、节点在线、主要数据（项目/issue/消息）与最短路径。
+- 恢复后核对：版本、健康、节点在线、主要数据（项目/issue/消息）与最短路径；保留的 `<target>.pre-restore-*` 含敏感数据，按保留策略处理。
 
 ## 8. 凭据与 token 轮换
 
@@ -400,8 +400,8 @@ rm -rf /opt/agent-groups
 |---|---|---|
 | `/var/lib/agent-groups` | Hub 数据目录（DB、消息、知识、项目、agent token、workspaces、node-dist、logs） | 正式数据；包含敏感信息 |
 | `/var/lib/agent-groups-node` | 本机自动 Node 的 `node.json`/状态 | 含 node token |
-| `/var/backups/agent-groups/` | 部署前快照（最近 10 份 + 手工快照） | 含敏感数据；权限当前可能未收紧（§7） |
-| `<dataDir>/workspaces` | agent 工作区（在数据目录内） | 随数据目录保留 |
+| `/var/backups/agent-groups/` | 部署前/手工一致快照（`data-<UTC>.tgz` + `.sha256`，最近 10 对 + 手工快照） | 目录 0700、文件 0600；含敏感数据；不含 workspaces/node-dist/obs/images/logs/tmp（§7） |
+| `<dataDir>/workspaces` | agent 工作区（在数据目录内） | 随数据目录保留；**不在部署备份内** |
 
 - 远端 Node：先在 Hub 撤销节点，然后在该主机停用并删除 node unit、二进制、`/var/lib/agent-groups-node`（含 node token）和 workspace 根（按需）；被撤销节点的 pending delivery 已失败，agent 状态为 stopped（session 保留在 Hub 侧）。
 - 备份保留：仓库没有自动清理/异地流程；清理备份前确认至少保留一份可恢复副本并记为脱敏记录。
@@ -409,10 +409,11 @@ rm -rf /opt/agent-groups
 
 ## 11. 已知缺口与后续项
 
-- ENG-03 / ENG-04 / REL-2：备份一致性、备份权限/sha256、周期/异地备份、恢复脚本与演练、健康检查失败时的 schema 感知回滚（§1、§6.3、§7）。
+- REL-2 / ENG-03 / ENG-04 已修核心项：一致 SQLite 备份（`sqlite3 .backup`）、备份权限 0700/0600 与 sha256、恢复脚本 `scripts/restore-backup.sh` 与隔离回归测试 `scripts/test-deploy-backup.sh`、健康检查失败时按 schema 版本决定自动回滚或停止并给人工指引（§1、§6.3、§7）。
+- 仍待补：周期/异地备份与自动恢复演练；`workspaces/`、`images/` 的单独备份策略（§7.1）。
 - SEC-1 / ENG-15：非 root 专用用户、systemd 加固、监控告警、日志轮转配置说明（§1、§5）。
 - ENG-02：仓库文件已补 `.github/workflows/ci.yml`（PR/main/restart CI）与 `release.yml` 门禁（ancestry → 同 SHA verify → build → deploy，`environment: production`）；仍需 GitHub 管理员在远端配置 `production` required reviewers、分支保护与 required checks，并完成首次运行及失败阻断演练；同 SHA 证据仍按 release.md 检查表人工留存。
 - ENG-06：真实 runtime smoke 默认 skip；受影响 runtime 的真实两轮+重启恢复证据按 [release.md](release.md) 检查表逐条记录，不能拿 fake runtime（e2e/distributed）代替。
 - REL-4：Node 自更新无自动回滚（§9.2）。
-- ENG-07：`scripts/deploy.sh` 依赖 `sha256sum`，macOS 操作机需 Linux 或 GNU coreutils；构建入口与可复现性待收敛。
+- ENG-07：sha256 已改可移植 helper（`sha256sum`/`shasum`/`openssl`）并顺带兼容 macOS 操作机；构建入口与可复现性待收敛。
 - ENG-14（单独决策）：LICENSE、版本来源单一化、CHANGELOG；本页不涉及。

@@ -20,7 +20,7 @@
 - [ ] **同 SHA 验证证据**：在 `<sha>` 的干净检出上跑 `make verify`（`umask 022`）全绿；记录确切 SHA、命令、通过/失败/跳过数、耗时、日志 sha256 与保存位置（不能只在 `/tmp`，按 [ci.md](ci.md)「持久证据约定」保存）。首跑失败/同 SHA 重跑/flake 分开记录，不把未验证项算作通过。
 - [ ] **改动范围**：列出本候选是否改了 runtime/adapter、内置提示词/skills、权限映射、DB schema（`internal/infra/sqlite/schema.sql` 或 `db.go` 的 migrations）、部署脚本/unit；有 DB 迁移时明确「旧二进制不能直接读新数据」。
 - [ ] **真实 runtime 证据**（规则见下节「真实 runtime 证据检查点」）：受影响 runtime 的真实两轮+重启恢复记录已附，或未做项逐条列出并经授权人（Boss）确认；fake runtime 的通过不计入。
-- [ ] **备份与退路**：确认部署前备份已生成（`/var/backups/agent-groups/data-<UTC>.tgz`，保留最近 10 份）或另做了一致性快照；记录备份路径与 sha256，确认归档可读/可恢复路径（[runbook §7](runbook.md#7-备份校验与恢复)）；明确数据兼容判断与回滚方案（[runbook §6.3](runbook.md#63-回滚决策树)）。
+- [ ] **备份与退路**：确认 Hub 主机已装 `sqlite3` CLI（缺失会被 `deploy.sh` preflight 阻断，见 [runbook §2/§4](runbook.md#2-主机前置)）；确认部署前一致备份已生成（`deploy.sh` 在切换前自动生成 `/var/backups/agent-groups/data-<UTC>.tgz` + `.tgz.sha256`，目录 0700/文件 0600，保留最近 10 对；或手工 `scripts/backup-data.sh` 另做一份）；记录备份路径、sha256 与 `schema_user_version`，按 [runbook §7.3](runbook.md#73-校验不改生产数据) 校验可读/可用 `scripts/restore-backup.sh` 做隔离恢复演练；明确数据兼容判断与回滚方案：schema 未变时 `deploy.sh` 健康检查失败会自动回滚二进制并验证健康，schema 已变（已迁移）时**不自动回滚**、停止服务并交 Boss 决定（向前修复或 `scripts/restore-backup.sh` 恢复备份后再切回旧 release，见 [runbook §6.3](runbook.md#63-回滚决策树)）。
 - [ ] **真实环境测不到项**：逐条列出未在真实环境验证的内容及原因（例如无真实 vendor CLI 凭据、Pi 真机回合尚未补齐、平台外配置）。
 - [ ] **node-dist**（本次要升级 Node 时）：`dist/node/<version>/manifest.json` 已生成/上传，旧节点是否需先手工升级一次。
 
@@ -30,7 +30,7 @@
 - [ ] **Hub 健康**：`journalctl -u agent-groups-hub -n 100 --no-pager` 与 `<dataDir>/logs/hub.log` 无启动/迁移错误；`systemctl status agent-groups-hub` 正常。
 - [ ] **Node**：执行节点重连并在线；若下发过更新，节点版本已变为目标版本且 agent 能正常运行。
 - [ ] **最短路径**：从请求到验收走一遍主要流程，确认消息送达、工具调用与结果落盘正常；记录时间、版本、结果与脱敏证据。
-- [ ] **记录**：发布时间、版本、SHA、核对结果、异常与处理；若 `node-dist` 上传失败等导致「流水线红但主二进制已上线」，明确记录实际状态。
+- [ ] **记录**：发布时间、版本、SHA、核对结果、异常与处理；若 `node-dist` 上传/安装失败等导致「流水线红但主二进制已上线」（脚本会输出主二进制已上线与 node-dist 未上传的补偿指引），明确记录实际状态并按指引补上传。
 
 ## 真实 runtime 证据检查点（ENG-06）
 
@@ -50,10 +50,10 @@
 
 版本不符、主路径失败、重复副作用或异常写入时，停止推广。
 
-- 数据兼容且已获授权：恢复上一稳定版本，重跑同一套核对。
-- 数据不兼容：先停止写入，交 Boss 决定。不直接覆盖数据库。
+- 数据兼容（部署前后 `PRAGMA user_version` 未变）且已获授权：健康检查失败时 `deploy.sh` 自动切回上一 release、重启并轮询验证健康；健康通过但业务需回退时手工切回上一稳定版本，重跑同一套核对。
+- 数据不兼容（schema 已前向迁移）：`deploy.sh` 不自动回滚，会停止服务并输出备份路径、上一 release、`scripts/restore-backup.sh` 与 runbook 指引；先停止写入，交 Boss 决定。向前修复，或在明确授权后用 `scripts/restore-backup.sh <部署前备份> /var/lib/agent-groups --force` 恢复备份（会丢失快照后写入）再切回旧二进制。不直接覆盖数据库，也不把旧二进制指向已迁移的库。
 - 代码可以单独回退，已经合入的回归测试要保留。
-- 具体命令与决策树（含 `scripts/deploy.sh` 健康检查失败只回滚二进制、不回滚数据这一现状）见 [runbook §6](runbook.md#6-日常升级与回滚决策树) 与 [§7](runbook.md#7-备份校验与恢复)。
+- 具体命令与决策树见 [runbook §6](runbook.md#6-日常升级与回滚决策树) 与 [§7](runbook.md#7-备份校验与恢复)。
 
 ## 事故
 
