@@ -256,6 +256,16 @@ type Adapter struct {
 	queuedSends  []*pendingSend
 	hasText      bool
 
+	// Token usage: thread-level cumulative counters from app-server
+	// `thread/tokenUsage/updated` notifications, converted to per-turn deltas
+	// against usageBaseline (persisted per thread so a resumed thread after an
+	// adapter restart does not re-count earlier turns). turnUsage accumulates
+	// the current turn's deltas; usageSeen marks a non-zero delta was credited.
+	usageBaseline       tokenCounts
+	usageBaselineThread string
+	turnUsage           tokenCounts
+	usageSeen           bool
+
 	stopping bool
 	finished bool
 	exitCode int
@@ -639,7 +649,11 @@ func (a *Adapter) onTimer(t timerEvent) {
 		if a.activeTurn == "" {
 			return
 		}
-		a.emit.Event("turn.end", map[string]any{"turnId": a.activeTurn, "reason": "timeout"})
+		endData := map[string]any{"turnId": a.activeTurn, "reason": "timeout"}
+		a.attachTurnUsage(endData)
+		a.emit.Event("turn.end", endData)
+		a.turnUsage = tokenCounts{}
+		a.usageSeen = false
 		a.activeTurn = ""
 		a.current = nil
 		a.turnStarting = false
@@ -654,7 +668,11 @@ func (a *Adapter) onTimer(t timerEvent) {
 			return
 		}
 		if a.activeTurn != "" {
-			a.emit.Event("turn.end", map[string]any{"turnId": a.activeTurn, "reason": "interrupted"})
+			endData := map[string]any{"turnId": a.activeTurn, "reason": "interrupted"}
+			a.attachTurnUsage(endData)
+			a.emit.Event("turn.end", endData)
+			a.turnUsage = tokenCounts{}
+			a.usageSeen = false
 			a.activeTurn = ""
 		}
 		a.finish(0, "")
@@ -832,6 +850,7 @@ func (a *Adapter) onThreadReady(raw json.RawMessage) {
 		a.modelProvider = a.cfg.Provider
 	}
 	a.debugf("thread ready id=%s model=%s provider=%s", a.threadID, a.model, a.modelProvider)
+	a.loadUsageBaseline()
 	a.emit.Ready(adapterutil.ReadyFrame{
 		Runtime:        Name,
 		SessionID:      a.threadID,
@@ -997,6 +1016,8 @@ func (a *Adapter) startTurn(ps *pendingSend) {
 	a.current = ps
 	a.turnStarting = true
 	a.hasText = false
+	a.turnUsage = tokenCounts{}
+	a.usageSeen = false
 	params := map[string]any{
 		"threadId": a.threadID,
 		"input":    []any{map[string]any{"type": "text", "text": ps.text, "text_elements": []any{}}},
@@ -1095,7 +1116,10 @@ func (a *Adapter) onTurnCompleted(params json.RawMessage) {
 		data["errorMessage"] = adapterutil.Truncate(p.Turn.Error.Message, 1500)
 		data["errorCode"] = rpcErrorCode(p.Turn.Error.CodexErrorInfo)
 	}
+	a.attachTurnUsage(data)
 	a.emit.Event("turn.end", data)
+	a.turnUsage = tokenCounts{}
+	a.usageSeen = false
 	a.current = nil
 	a.activeTurn = ""
 	a.turnStarting = false
@@ -1123,6 +1147,252 @@ func rpcErrorCode(raw json.RawMessage) string {
 		return str
 	}
 	return ""
+}
+
+// ---------------------------------------------------------------------------
+// token usage (thread/tokenUsage/updated)
+// ---------------------------------------------------------------------------
+
+// tokenCounts is the per-turn/thread-cumulative token counter shape shared
+// with the other runtimes (tokens only; cost is never tracked).
+type tokenCounts struct {
+	Input      int64
+	Output     int64
+	Reasoning  int64
+	CacheRead  int64
+	CacheWrite int64
+}
+
+func (t *tokenCounts) add(other tokenCounts) {
+	t.Input += other.Input
+	t.Output += other.Output
+	t.Reasoning += other.Reasoning
+	t.CacheRead += other.CacheRead
+	t.CacheWrite += other.CacheWrite
+}
+
+func (t tokenCounts) isZero() bool {
+	return t.Input == 0 && t.Output == 0 && t.Reasoning == 0 && t.CacheRead == 0 && t.CacheWrite == 0
+}
+
+// asMap renders the shared usage shape (cache nested), matching OpenCode.
+func (t tokenCounts) asMap() map[string]any {
+	return map[string]any{
+		"input":     t.Input,
+		"output":    t.Output,
+		"reasoning": t.Reasoning,
+		"cache": map[string]any{
+			"read":  t.CacheRead,
+			"write": t.CacheWrite,
+		},
+	}
+}
+
+// deltaTokenCounts subtracts previous thread-cumulative counters from the
+// current ones. A counter that goes backwards (thread reset/rollback) uses the
+// current value as the delta, matching the OpenCode adapter.
+func deltaTokenCounts(prev, cur tokenCounts) tokenCounts {
+	sub := func(c, p int64) int64 {
+		if c >= p {
+			return c - p
+		}
+		return c
+	}
+	return tokenCounts{
+		Input:      sub(cur.Input, prev.Input),
+		Output:     sub(cur.Output, prev.Output),
+		Reasoning:  sub(cur.Reasoning, prev.Reasoning),
+		CacheRead:  sub(cur.CacheRead, prev.CacheRead),
+		CacheWrite: sub(cur.CacheWrite, prev.CacheWrite),
+	}
+}
+
+// codexTokenUsageBreakdown is the app-server TokenUsageBreakdown shape carried
+// by `thread/tokenUsage/updated` (params.tokenUsage.total / .last).
+type codexTokenUsageBreakdown struct {
+	TotalTokens           int64 `json:"totalTokens"`
+	InputTokens           int64 `json:"inputTokens"`
+	CachedInputTokens     int64 `json:"cachedInputTokens"`
+	OutputTokens          int64 `json:"outputTokens"`
+	ReasoningOutputTokens int64 `json:"reasoningOutputTokens"`
+}
+
+// counts maps a Codex breakdown into the shared shape. Codex/OpenAI
+// inputTokens INCLUDES cachedInputTokens, while the shared shape (OpenCode /
+// Anthropic) reports input exclusive of cache.read, so cached tokens are
+// subtracted from input. Codex reports no cache-write counter.
+func (b codexTokenUsageBreakdown) counts() tokenCounts {
+	clamp := func(v int64) int64 {
+		if v < 0 {
+			return 0
+		}
+		return v
+	}
+	input := clamp(b.InputTokens) - clamp(b.CachedInputTokens)
+	if input < 0 {
+		input = 0
+	}
+	return tokenCounts{
+		Input:      input,
+		Output:     clamp(b.OutputTokens),
+		Reasoning:  clamp(b.ReasoningOutputTokens),
+		CacheRead:  clamp(b.CachedInputTokens),
+		CacheWrite: 0,
+	}
+}
+
+const codexUsageBaselineFile = "codex-usage.json"
+
+type persistedCodexUsage struct {
+	ThreadID   string `json:"threadId"`
+	Input      int64  `json:"input"`
+	Output     int64  `json:"output"`
+	Reasoning  int64  `json:"reasoning"`
+	CacheRead  int64  `json:"cacheRead"`
+	CacheWrite int64  `json:"cacheWrite"`
+}
+
+func (a *Adapter) usageBaselinePath() string {
+	if a.agentDir == "" {
+		return ""
+	}
+	return filepath.Join(a.agentDir, codexUsageBaselineFile)
+}
+
+// loadUsageBaseline restores the persisted cumulative baseline only when it
+// belongs to the current thread; a fresh thread starts from zero.
+func (a *Adapter) loadUsageBaseline() {
+	a.usageBaseline = tokenCounts{}
+	a.usageBaselineThread = a.threadID
+	path := a.usageBaselinePath()
+	if path == "" || a.threadID == "" {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var p persistedCodexUsage
+	if err := json.Unmarshal(data, &p); err != nil || p.ThreadID != a.threadID {
+		return
+	}
+	a.usageBaseline = tokenCounts{
+		Input: p.Input, Output: p.Output, Reasoning: p.Reasoning,
+		CacheRead: p.CacheRead, CacheWrite: p.CacheWrite,
+	}
+}
+
+// persistUsageBaseline atomically records the latest thread-cumulative
+// counters (0600) so a resumed thread after an adapter restart keeps counting
+// from this baseline instead of re-counting old turns.
+func (a *Adapter) persistUsageBaseline() {
+	path := a.usageBaselinePath()
+	if path == "" || a.threadID == "" {
+		return
+	}
+	data, err := json.Marshal(persistedCodexUsage{
+		ThreadID: a.threadID,
+		Input:    a.usageBaseline.Input, Output: a.usageBaseline.Output,
+		Reasoning: a.usageBaseline.Reasoning,
+		CacheRead: a.usageBaseline.CacheRead, CacheWrite: a.usageBaseline.CacheWrite,
+	})
+	if err != nil {
+		return
+	}
+	if err := writeCodexFileAtomic(path, data, 0o600); err != nil {
+		a.debugf("persist usage baseline failed: %v", err)
+	}
+}
+
+func writeCodexFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
+}
+
+// onTokenUsageUpdated consumes Codex app-server's
+// `thread/tokenUsage/updated` notification:
+//
+//	{"threadId","turnId","tokenUsage":{"total":{TokenUsageBreakdown},
+//	 "last":{TokenUsageBreakdown},"modelContextWindow":N}}
+//
+// `total` is thread-cumulative across turns, so each turn's usage is the delta
+// against the previous baseline (persisted per thread). `last` is not used
+// because it reflects only the most recent model call. A notification whose
+// turnId is not the active turn still advances the baseline but is not
+// credited, so late events from a cancelled/completed turn cannot land on the
+// next turn or be re-counted later.
+func (a *Adapter) onTokenUsageUpdated(params json.RawMessage) {
+	var p struct {
+		ThreadID   string `json:"threadId"`
+		TurnID     string `json:"turnId"`
+		TokenUsage *struct {
+			Total *codexTokenUsageBreakdown `json:"total"`
+			Last  *codexTokenUsageBreakdown `json:"last"`
+		} `json:"tokenUsage"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		a.debugf("bad thread/tokenUsage/updated params: %v", err)
+		return
+	}
+	if p.TokenUsage == nil || p.TokenUsage.Total == nil {
+		return
+	}
+	if p.ThreadID != "" && a.threadID != "" && p.ThreadID != a.threadID {
+		return
+	}
+	if a.usageBaselineThread != a.threadID {
+		a.usageBaseline = tokenCounts{}
+		a.usageBaselineThread = a.threadID
+	}
+	cur := p.TokenUsage.Total.counts()
+	delta := deltaTokenCounts(a.usageBaseline, cur)
+	a.usageBaseline = cur
+	a.persistUsageBaseline()
+	if delta.isZero() || a.activeTurn == "" {
+		return
+	}
+	if p.TurnID != "" && p.TurnID != a.activeTurn {
+		return
+	}
+	a.turnUsage.add(delta)
+	a.usageSeen = true
+}
+
+// attachTurnUsage adds this turn's accumulated usage map to a turn.end
+// payload when any non-zero usage was credited.
+func (a *Adapter) attachTurnUsage(data map[string]any) {
+	if !a.usageSeen {
+		return
+	}
+	data["usage"] = a.turnUsage.asMap()
 }
 
 // ---------------------------------------------------------------------------
@@ -1163,6 +1433,8 @@ func (a *Adapter) onNotification(msg *rpcMessage) {
 		a.onTurnStarted(msg.Params)
 	case "turn/completed":
 		a.onTurnCompleted(msg.Params)
+	case "thread/tokenUsage/updated":
+		a.onTokenUsageUpdated(msg.Params)
 	case "item/agentMessage/delta":
 		if a.extraEvents() {
 			var p struct {
@@ -1322,7 +1594,11 @@ func (a *Adapter) onProcExited() {
 	}
 	msg = adapterutil.Truncate(msg, 3000)
 	if a.activeTurn != "" {
-		a.emit.Event("turn.end", map[string]any{"turnId": a.activeTurn, "reason": "error", "errorMessage": msg})
+		endData := map[string]any{"turnId": a.activeTurn, "reason": "error", "errorMessage": msg}
+		a.attachTurnUsage(endData)
+		a.emit.Event("turn.end", endData)
+		a.turnUsage = tokenCounts{}
+		a.usageSeen = false
 		a.activeTurn = ""
 	}
 	a.emit.ErrorEvent("RUNTIME_EXITED", msg)

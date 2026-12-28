@@ -733,3 +733,196 @@ func TestClaudeTurnTimeoutErrorIsRetryable(t *testing.T) {
 		t.Fatalf("adapter exit: %v", err)
 	}
 }
+
+// claudeTurnEnd is the subset of a turn.end event the usage contract tests
+// inspect. Usage is RawMessage so a missing key is distinguishable from zeros.
+type claudeTurnEnd struct {
+	Reason    string          `json:"reason"`
+	RequestID string          `json:"requestId"`
+	Usage     json.RawMessage `json:"usage"`
+}
+
+// collectClaudeFramesUntilTurnEnd reads adapter frames in order until the
+// turn.end for requestID, returning every frame seen.
+func collectClaudeFramesUntilTurnEnd(t *testing.T, harness *testutil.Harness, requestID string, timeout time.Duration) []*adapterproto.Frame {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var frames []*adapterproto.Frame
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			t.Fatalf("timed out waiting for turn.end %s; frames seen: %d", requestID, len(frames))
+		}
+		frame := harness.WaitFrame(t, remaining, func(frame *adapterproto.Frame) bool { return true })
+		frames = append(frames, frame)
+		if frame.Type == "event" && frame.Event == "turn.end" {
+			var end claudeTurnEnd
+			if err := json.Unmarshal(frame.Data, &end); err == nil && end.RequestID == requestID {
+				return frames
+			}
+		}
+	}
+}
+
+// turnEndsByRequest extracts every turn.end event in frames keyed by requestId.
+func claudeTurnEnds(frames []*adapterproto.Frame) map[string]claudeTurnEnd {
+	out := map[string]claudeTurnEnd{}
+	for _, frame := range frames {
+		if frame.Type != "event" || frame.Event != "turn.end" {
+			continue
+		}
+		var end claudeTurnEnd
+		if err := json.Unmarshal(frame.Data, &end); err == nil {
+			out[end.RequestID] = end
+		}
+	}
+	return out
+}
+
+func assertClaudeTurnUsage(t *testing.T, label string, raw json.RawMessage, input, output, reasoning, cacheRead, cacheWrite float64) {
+	t.Helper()
+	if len(raw) == 0 {
+		t.Fatalf("%s: turn.end carried no usage", label)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("%s: decode turn.end usage: %v (%s)", label, err, raw)
+	}
+	num := func(v any) float64 {
+		f, _ := v.(float64)
+		return f
+	}
+	cache, _ := m["cache"].(map[string]any)
+	got := map[string]float64{
+		"input":       num(m["input"]),
+		"output":      num(m["output"]),
+		"reasoning":   num(m["reasoning"]),
+		"cache.read":  num(cache["read"]),
+		"cache.write": num(cache["write"]),
+	}
+	want := map[string]float64{
+		"input": input, "output": output, "reasoning": reasoning,
+		"cache.read": cacheRead, "cache.write": cacheWrite,
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("%s: usage[%s] = %v, want %v (full=%#v)", label, k, got[k], v, m)
+		}
+	}
+	// Token-only contract: only the shared counters may appear; total_cost_usd
+	// and any cost/amount field must never be copied.
+	for k := range m {
+		switch k {
+		case "input", "output", "reasoning", "cache":
+		default:
+			t.Fatalf("%s: unexpected usage key %q: %#v", label, k, m)
+		}
+	}
+	for k := range cache {
+		if k != "read" && k != "write" {
+			t.Fatalf("%s: unexpected cache key %q: %#v", label, k, cache)
+		}
+	}
+}
+
+// TestClaudeTurnUsageMapsResultUsage pins RT-03 for Claude Code: the
+// stream-json result.usage object (input_tokens, output_tokens,
+// cache_read_input_tokens, cache_creation_input_tokens) is mapped onto the
+// turn.end usage shape; total_cost_usd is ignored.
+func TestClaudeTurnUsageMapsResultUsage(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+	t.Setenv("FAKE_CLAUDE_USAGE", `{"input_tokens":120,"output_tokens":45,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200}`)
+
+	harness, _ := startClaude(t, nil)
+	waitReady(t, harness, "sess-claude-1")
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "usage-1", Text: "count tokens", Mode: "followup"})
+	if res := harness.WaitResult(t, "usage-1", 5*time.Second); !res.OKValue() {
+		t.Fatalf("send_result = %+v", res)
+	}
+	end := claudeTurnEnds(collectClaudeFramesUntilTurnEnd(t, harness, "usage-1", 5*time.Second))["usage-1"]
+	if end.Reason != "completed" {
+		t.Fatalf("turn.end reason = %q, want completed", end.Reason)
+	}
+	assertClaudeTurnUsage(t, "turn1", end.Usage, 120, 45, 0, 1000, 200)
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+// TestClaudeUsageAbsentOmitsTurnEndUsage verifies a result without a usage
+// object does not invent usage (turn.end has no usage field).
+func TestClaudeUsageAbsentOmitsTurnEndUsage(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+
+	harness, _ := startClaude(t, nil)
+	waitReady(t, harness, "sess-claude-1")
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "nousage-1", Text: "no usage", Mode: "followup"})
+	if res := harness.WaitResult(t, "nousage-1", 5*time.Second); !res.OKValue() {
+		t.Fatalf("send_result = %+v", res)
+	}
+	end := claudeTurnEnds(collectClaudeFramesUntilTurnEnd(t, harness, "nousage-1", 5*time.Second))["nousage-1"]
+	if len(end.Usage) != 0 {
+		t.Fatalf("turn.end unexpectedly carried usage: %s", end.Usage)
+	}
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+// TestClaudeUsageNotDoubleCounted pins per-turn semantics: each result.usage
+// is mapped for its own turn (not accumulated across turns), and a later turn
+// without usage omits usage instead of carrying the previous turn's.
+func TestClaudeUsageNotDoubleCounted(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+	t.Setenv("FAKE_CLAUDE_USAGE_TURNS", `[
+		{"input_tokens":10,"output_tokens":4,"cache_read_input_tokens":2,"cache_creation_input_tokens":1},
+		{"input_tokens":25,"output_tokens":9,"cache_read_input_tokens":4,"cache_creation_input_tokens":2}
+	]`)
+
+	harness, _ := startClaude(t, nil)
+	waitReady(t, harness, "sess-claude-1")
+
+	for _, tc := range []struct {
+		requestID string
+		input     float64
+		output    float64
+		read      float64
+		write     float64
+	}{
+		{requestID: "turn-a", input: 10, output: 4, read: 2, write: 1},
+		{requestID: "turn-b", input: 25, output: 9, read: 4, write: 2},
+	} {
+		harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: tc.requestID, Text: tc.requestID, Mode: "followup"})
+		if res := harness.WaitResult(t, tc.requestID, 5*time.Second); !res.OKValue() {
+			t.Fatalf("%s send_result = %+v", tc.requestID, res)
+		}
+		frames := collectClaudeFramesUntilTurnEnd(t, harness, tc.requestID, 10*time.Second)
+		ends := claudeTurnEnds(frames)
+		if len(ends) != 1 {
+			t.Fatalf("%s: turn.end count = %d, want 1", tc.requestID, len(ends))
+		}
+		assertClaudeTurnUsage(t, tc.requestID, ends[tc.requestID].Usage, tc.input, tc.output, 0, tc.read, tc.write)
+	}
+
+	// A third turn with no configured usage must omit usage entirely.
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "turn-c", Text: "three", Mode: "followup"})
+	if res := harness.WaitResult(t, "turn-c", 5*time.Second); !res.OKValue() {
+		t.Fatalf("turn-c send_result = %+v", res)
+	}
+	endC := claudeTurnEnds(collectClaudeFramesUntilTurnEnd(t, harness, "turn-c", 5*time.Second))["turn-c"]
+	if len(endC.Usage) != 0 {
+		t.Fatalf("turn-c unexpectedly carried usage: %s", endC.Usage)
+	}
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}

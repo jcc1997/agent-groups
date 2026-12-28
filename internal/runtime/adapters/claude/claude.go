@@ -64,17 +64,21 @@ type Config struct {
 
 // claudeEvent is the subset of Claude Code stream-json output we understand.
 type claudeEvent struct {
-	Type              string   `json:"type"`
-	Subtype           string   `json:"subtype"`
-	SessionID         string   `json:"session_id"`
-	Result            *string  `json:"result"`
-	IsError           bool     `json:"is_error"`
-	TerminalReason    string   `json:"terminal_reason"`
-	DurationMs        int64    `json:"duration_ms"`
-	TotalCostUSD      *float64 `json:"total_cost_usd"`
-	APIErrorStatus    *int     `json:"api_error_status"`
-	Errors            []string `json:"errors"`
-	ClaudeCodeVersion string   `json:"claude_code_version"`
+	Type           string   `json:"type"`
+	Subtype        string   `json:"subtype"`
+	SessionID      string   `json:"session_id"`
+	Result         *string  `json:"result"`
+	IsError        bool     `json:"is_error"`
+	TerminalReason string   `json:"terminal_reason"`
+	DurationMs     int64    `json:"duration_ms"`
+	TotalCostUSD   *float64 `json:"total_cost_usd"`
+	// Usage is the raw result.usage object (tokens only; total_cost_usd is
+	// deliberately ignored). Kept raw so a malformed/unknown shape can never
+	// drop the result event itself.
+	Usage             json.RawMessage `json:"usage"`
+	APIErrorStatus    *int            `json:"api_error_status"`
+	Errors            []string        `json:"errors"`
+	ClaudeCodeVersion string          `json:"claude_code_version"`
 	Message           *struct {
 		Content []struct {
 			Type string `json:"type"`
@@ -97,6 +101,10 @@ type turnState struct {
 	steerCount    int
 	pendingSteers []string
 	implicit      bool
+	// usage is this turn's token usage mapped from the terminal result event
+	// (nil when the result carried none). It is assigned, never accumulated,
+	// so duplicate result lines cannot double count.
+	usage map[string]any
 }
 
 type queuedSend struct {
@@ -1048,6 +1056,7 @@ func (a *Adapter) beginImplicitTurn() {
 }
 
 func (a *Adapter) handleClaudeResult(ctx context.Context, ev *claudeEvent) {
+	usage := parseClaudeUsage(ev.Usage)
 	if ev.IsError {
 		message := ""
 		if ev.Result != nil {
@@ -1090,6 +1099,7 @@ func (a *Adapter) handleClaudeResult(ctx context.Context, ev *claudeEvent) {
 		}
 		// Exactly one terminal error event per failed turn: auth precedence is
 		// decided before classification and finishTurn emits the sole event.
+		a.turn.usage = usage
 		a.finishTurn("error", map[string]any{"code": code, "message": adapterutil.Truncate(redact(message), 2000)}, "")
 		return
 	}
@@ -1110,7 +1120,73 @@ func (a *Adapter) handleClaudeResult(ctx context.Context, ev *claudeEvent) {
 	if !a.turn.textSeen && ev.Result != nil {
 		fallback = *ev.Result
 	}
+	a.turn.usage = usage
 	a.finishTurn(reason, nil, fallback)
+}
+
+// parseClaudeUsage maps the stream-json result.usage object into the shared
+// per-turn token shape (input/output/reasoning + nested cache.read/write).
+// Anthropic's input_tokens excludes cache tokens, so input maps directly and
+// cache_read_input_tokens / cache_creation_input_tokens become
+// cache.read / cache.write. total_cost_usd is never copied (tokens only).
+// Claude reports thinking tokens inside output_tokens, so reasoning is 0.
+func parseClaudeUsage(raw json.RawMessage) map[string]any {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '{' {
+		return nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || len(fields) == 0 {
+		return nil
+	}
+	take := func(key string) (int64, bool) {
+		value, ok := fields[key]
+		if !ok {
+			return 0, false
+		}
+		var n json.Number
+		if err := json.Unmarshal(value, &n); err != nil {
+			return 0, false
+		}
+		i, err := n.Int64()
+		if err != nil {
+			f, ferr := n.Float64()
+			if ferr != nil {
+				return 0, false
+			}
+			i = int64(f)
+		}
+		if i < 0 {
+			i = 0
+		}
+		return i, true
+	}
+	var input, output, cacheRead, cacheWrite int64
+	found := false
+	if v, ok := take("input_tokens"); ok {
+		input, found = v, true
+	}
+	if v, ok := take("output_tokens"); ok {
+		output, found = v, true
+	}
+	if v, ok := take("cache_read_input_tokens"); ok {
+		cacheRead, found = v, true
+	}
+	if v, ok := take("cache_creation_input_tokens"); ok {
+		cacheWrite, found = v, true
+	}
+	if !found {
+		return nil
+	}
+	return map[string]any{
+		"input":     input,
+		"output":    output,
+		"reasoning": int64(0),
+		"cache": map[string]any{
+			"read":  cacheRead,
+			"write": cacheWrite,
+		},
+	}
 }
 
 func (a *Adapter) finishTurn(reason string, errInfo map[string]any, fallbackText string) {
@@ -1149,6 +1225,9 @@ func (a *Adapter) finishTurn(reason string, errInfo map[string]any, fallbackText
 	}
 	if t.steerCount > 0 {
 		data["steers"] = t.steerCount
+	}
+	if len(t.usage) > 0 {
+		data["usage"] = t.usage
 	}
 	a.emit.Event("turn.end", data)
 	a.dispatchNextQueued()
