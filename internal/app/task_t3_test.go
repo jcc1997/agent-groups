@@ -510,13 +510,17 @@ func TestTaskT3PermissionMatrix(t *testing.T) {
 	if evs := f.taskEvents(beforeEvent, f.issueA); len(evs) != 0 {
 		t.Fatalf("niuma foreign actions published events: %v", evs)
 	}
-	if _, toolErr := env.callTool(f.workerA, "task_status", map[string]any{"taskId": ownedID, "status": shared.TaskDone, "reason": "done by owner"}); toolErr != nil {
+	// Own status/note works; terminal statuses are guarded (AG-12, see
+	// TestNiumaCannotSetTerminalTaskStatus).
+	if _, toolErr := env.callTool(f.workerA, "task_status", map[string]any{
+		"taskId": ownedID, "status": shared.TaskBlocked, "reason": "blocked by owner",
+	}); toolErr != nil {
 		t.Fatalf("niuma own task_status: %v", toolErr)
 	}
 	if _, toolErr := env.callTool(f.workerA, "task_note", map[string]any{"taskId": ownedID, "text": "own note"}); toolErr != nil {
 		t.Fatalf("niuma own task_note: %v", toolErr)
 	}
-	if got := f.storedTask(ownedID); got.Status != shared.TaskDone {
+	if got := f.storedTask(ownedID); got.Status != shared.TaskBlocked {
 		t.Fatalf("niuma own task_status stored = %+v", got)
 	}
 }

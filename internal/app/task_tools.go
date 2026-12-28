@@ -106,6 +106,31 @@ func (a *App) authorizeTaskStatusOrNote(ctx context.Context, q ports.Queries, ac
 	}
 }
 
+// niumaTerminalTaskStatusError rejects a task's own Niuma writing a terminal
+// task status directly (AG-12): done is reached only through Leader approval
+// of a Handback request, and cancellation is a Leader/CoS call that also
+// withdraws pending Handback requests. The hint gives the actionable path.
+func niumaTerminalTaskStatusError(status string) *shared.Error {
+	if status == shared.TaskDone {
+		return shared.BadArg("niuma cannot set a task to done; done is set by Handback approval").
+			WithHint(`send a Handback request card with room_say: content [{"type":"request","kind":"handback","taskId":"<your taskId>","body":"<results and evidence>"}]; the task becomes done after the Leader approves it (see do-task skill)`)
+	}
+	return shared.BadArg("niuma cannot cancel a task; only the CoS or the responsible Leader can").
+		WithHint("ask the responsible Leader or CoS to cancel it via room_say in the task thread; to report a blocker use task_status with status=blocked and a reason")
+}
+
+// niumaTerminalTaskStatusRejected applies the terminal-status guard to a
+// Niuma actor. Leader/CoS roles and internal Handback decisions are untouched.
+func niumaTerminalTaskStatusRejected(actor shared.Agent, status string) *shared.Error {
+	if actor.Role != shared.RoleNiuma {
+		return nil
+	}
+	if status == shared.TaskDone || status == shared.TaskCancelled {
+		return niumaTerminalTaskStatusError(status)
+	}
+	return nil
+}
+
 func taskDependsOnNonNil(ids []string) []string {
 	if ids == nil {
 		return []string{}
@@ -456,6 +481,9 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		}
 		if verr := work.ValidateTaskPatch(args.Status != nil, statusArg, args.Title != nil, titleArg); verr != nil {
 			return verr
+		}
+		if terr := niumaTerminalTaskStatusRejected(agent, statusArg); terr != nil {
+			return terr
 		}
 		var descCheck, criteriaCheck, briefCheck string
 		if args.Description != nil {
@@ -824,6 +852,9 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 		req = issue
 		if perr := a.authorizeTaskStatusOrNote(ctx, q, actor, req, task, "task_status"); perr != nil {
 			return perr
+		}
+		if terr := niumaTerminalTaskStatusRejected(actor, args.Status); terr != nil {
+			return terr
 		}
 		if args.Status == shared.TaskBlocked && reason == "" {
 			return shared.BadArg("blocked tasks require a reason (blocked 必须有原因和下一步)")

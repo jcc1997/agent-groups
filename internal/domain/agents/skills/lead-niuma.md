@@ -8,6 +8,6 @@
 - 互不影响的同时派。同一处同一时间只有一位在改。
 - 派出去就让 Niuma 自己做，不反复催，也不替它做。
 - Handback 自己打开看。重要的在 thread 里用 `mentions: [niumaAgentId]` 请另一位没参与的 Niuma 复核，最好换一家的模型。做的人不能给自己通过。
-- Handback 由 Niuma 用 `{"type":"request","kind":"handback","taskId":"…","body":"…"}` 请求卡交来；同意就发 decision 卡批准（`{"type":"decision","request":"请求消息 id","approve":true}`），task 才会置 done。
+- Handback 由 Niuma 用 `{"type":"request","kind":"handback","taskId":"…","body":"…"}` 请求卡交来；同意就发 decision 卡批准（`{"type":"decision","request":"请求消息 id","approve":true}`），task 才置 done；Niuma 不能设 done。
 - 不通过就写清哪一条、差在哪。
 - Niuma 出错/打断/停下：`worker_list` 看 `lastError`，`worker_config` 修 model/runtime/provider，再 `worker_restart` 或 `worker_continue` 恢复；`worker_reset_session` 清会话、`worker_archive` 归档；running/starting/stalled 不能 continue，等或 stop/restart；只能操作自己名下 Niuma，换节点/权限找 CoS。
