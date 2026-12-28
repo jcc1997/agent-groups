@@ -544,11 +544,11 @@ describe('ui/Composer single padding layer and compact single-line height (138/1
   })
 
   it('gives CoS Chat a single outer padding layer (no box/editor/row double padding)', () => {
-    const chat = readFileSync(resolve(process.cwd(), 'src/components/CoSChat.vue'), 'utf8')
-    const composer = cssRule(chat, '.cos-chat-composer')
-    const inputRow = cssRule(chat, '.cos-chat-input-row')
-    const inner = cssRule(chat, '.cos-chat-inner')
-    const box = cssRule(chat, '.cos-chat :deep(.composer-box)')
+    const conversation = readFileSync(resolve(process.cwd(), 'src/components/BossConversation.vue'), 'utf8')
+    const composer = cssRule(conversation, '.cos-chat-composer')
+    const inputRow = cssRule(conversation, '.cos-chat-input-row')
+    const inner = cssRule(conversation, '.cos-chat-inner')
+    const box = cssRule(conversation, '.cos-chat-composer :deep(.composer-box)')
 
     expect(composer).toMatch(/padding:\s*var\(--space-/)
     // The box drops its own padding inside CoS Chat; the outer composer is the layer.

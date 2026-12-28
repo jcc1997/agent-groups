@@ -1,41 +1,29 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { ComposerPayload } from '../types'
-import type { LeaderMessage } from '../lib/leaderView'
-import { buildPersonRefSource } from '../lib/composerTokens'
-import { useChatScroll } from '../composables/useChatScroll'
-import { useBossRoom } from '../composables/useLeaderRoom'
-import { useRoomDraft } from '../composables/useRoomDraft'
-import { useCosModelControl } from '../composables/useCosModelControl'
-import { useViewContextSync } from '../composables/useViewContextSync'
-import { appendQuoteHtml, quoteReferenceCard } from '../lib/chatQuoteDraft'
-import type { ReferenceCard } from '../lib/referenceCards'
+import type { ComposerPayload, CoS } from '../types'
+import { cosStatusOf } from '../lib/leaderView'
 import { projectIdFromUrl } from '../lib/issueRefs'
 import { pageLabelForUrl, pageLabelWithAnchor } from '../lib/pageContext'
-import { buildMessageStream } from '../lib/messageStream'
-import { useChatQuoteStore } from '../stores/chatQuotes'
-import { useAgentsStore } from '../stores/agents'
+import { useBossRoom } from '../composables/useLeaderRoom'
+import { useCosModelControl } from '../composables/useCosModelControl'
+import { useViewContextSync } from '../composables/useViewContextSync'
 import { useCoSStore } from '../stores/cos'
 import { useCosChatStore } from '../stores/cosChat'
-import { usePageRouterStore, type PageFlipEntry } from '../stores/pageRouter'
+import { usePageRouterStore } from '../stores/pageRouter'
 import { useViewContextStore } from '../stores/viewContext'
+import BossConversation from './BossConversation.vue'
 import Button from './ui/Button.vue'
-import Composer from './ui/Composer.vue'
-import ErrorBanner from './ui/ErrorBanner.vue'
-import Icon from './ui/Icon.vue'
-import MessageBubble from './ui/MessageBubble.vue'
-import MessageDateDivider from './ui/MessageDateDivider.vue'
 import ModelPicker from './ui/ModelPicker.vue'
 
 /**
- * CoS Chat floating window (PRD 6.2 / 4.9).
+ * CoS Chat floating window shell (PRD 6.1 / 6.2 / 4.9).
  *
  * Mounted in the desktop shell outside route content so the unique Boss room
  * conversation, its draft, images, reference and scroll position survive page
- * changes. Reuses the existing `useBossRoom`, `useRoomDraft`, `useChatScroll`,
- * `MessageBubble` and `Composer` instead of introducing a second room or
- * message protocol.
+ * changes. The conversation itself lives in `BossConversation`; this shell
+ * owns the window state, CoS model recovery panel, page context and keyboard
+ * shortcuts.
  */
 const props = defineProps<{
   onNavigate?: (path: string) => void
@@ -43,9 +31,7 @@ const props = defineProps<{
 
 const injectedRouter = useRouter() as ReturnType<typeof useRouter> | undefined
 const cosStore = useCoSStore()
-const agentsStore = useAgentsStore()
 const chatStore = useCosChatStore()
-const quoteStore = useChatQuoteStore()
 const pageRouter = usePageRouterStore()
 const viewContext = useViewContextStore()
 const { sources } = useViewContextSync()
@@ -77,6 +63,27 @@ const {
 const cosName = computed(() => cosStore.name || cosView.value?.name || 'CoS')
 const cosId = computed(() => cosStore.id || cosView.value?.id || '')
 
+const conversationCos = computed<CoS>(() => {
+  const view = cosView.value
+  if (view) {
+    return {
+      ...view,
+      id: cosId.value,
+      name: cosName.value,
+      skills: view.skills ?? cosStore.skills ?? [],
+      status: stopped.value ? 'stopped' : view.status,
+    }
+  }
+  return {
+    id: cosId.value,
+    name: cosName.value,
+    runtime: cosStore.agent?.runtime ?? '',
+    skills: cosStore.skills ?? [],
+    status: stopped.value ? 'stopped' : cosStatusOf(cosStore.agent?.status),
+    messages: [],
+  }
+})
+
 const {
   status,
   cosAgent,
@@ -97,19 +104,7 @@ const {
   chooseModel,
 } = useCosModelControl({ resetKeyPrefix: 'cos-chat' })
 
-const draftKey = computed(() => bossRoomId.value || `boss-room:${cosStore.id || 'cos'}`)
-const {
-  draft,
-  updateDraftHtml,
-  updateDraft: updateDraftState,
-  clearDraft,
-} = useRoomDraft(() => draftKey.value)
-
-const sendError = ref('')
-const composerRef = ref<{
-  insertReference?: (card: ReferenceCard) => void
-  hasContent?: () => boolean
-} | null>(null)
+const conversationRef = ref<InstanceType<typeof BossConversation> | null>(null)
 
 /* -------------------------------------------------------------------------- */
 /* Data readiness gate (feedback 133)                                         */
@@ -127,231 +122,21 @@ watch(
   { immediate: true, flush: 'sync' },
 )
 
-function quoteReference(card: ReferenceCard): void {
-  composerRef.value?.insertReference?.(card)
-}
-
 /* -------------------------------------------------------------------------- */
-/* Draft quotes (FIFO inbox, only drained while the window is open)           */
+/* Page context                                                               */
 /* -------------------------------------------------------------------------- */
 
-let drainingQuotes = false
-function drainQuotes(): void {
-  if (!chatStore.open || drainingQuotes || !quoteStore.pending.length) return
-  drainingQuotes = true
-  try {
-    let html = draft.value.html
-    let reference = draft.value.reference
-    let changed = false
-    while (quoteStore.pending.length) {
-      const quote = quoteStore.consumeQuote()
-      if (!quote) break
-      html = appendQuoteHtml(html, quote)
-      if (!reference) reference = quoteReferenceCard(quote)
-      changed = true
-    }
-    if (changed) updateDraftState({ ...draft.value, html, reference: reference ?? null })
-  } finally {
-    drainingQuotes = false
-  }
-}
-
-watch(
-  () => [chatStore.open, quoteStore.pending.length] as const,
-  () => {
-    if (chatStore.open) drainQuotes()
-  },
-  { immediate: true, flush: 'sync' },
-)
-
-/* -------------------------------------------------------------------------- */
-/* Page context chip / send payload                                           */
-/* -------------------------------------------------------------------------- */
-
-/* Page context is always attached; the chip only shows what the Boss is viewing. */
-
-/* -------------------------------------------------------------------------- */
-/* Message stream + scroll                                                    */
-/* -------------------------------------------------------------------------- */
-
-const visibleMessages = computed<LeaderMessage[]>(() =>
-  messages.value.filter((message) => (message as LeaderMessage).kind !== 'decision'),
-)
-
-const streamEntries = computed(() => buildMessageStream(visibleMessages.value))
-const streamEntryById = computed(
-  () => new Map(streamEntries.value.map((entry) => [entry.message.id, entry])),
-)
-function streamEntryOf(message: LeaderMessage) {
-  return streamEntryById.value.get(message.id)
-}
-
-// Site records ("当时在看") show only when the recorded viewUrl differs from
-// the previously displayed record: repeated sends from the same page stay
-// hidden, only the latest site between messages is shown, and old messages
-// without viewUrl never show a record.
-const contextMessageIds = computed<Set<string>>(() => {
-  const ids = new Set<string>()
-  let lastShown = ''
-  for (const message of visibleMessages.value) {
-    const url = message.viewUrl
-    if (!url || url === lastShown) continue
-    ids.add(message.id)
-    lastShown = url
-  }
-  return ids
-})
-
-/* -------------------------------------------------------------------------- */
-/* Issue references and CoS page-flip records                                 */
-/* -------------------------------------------------------------------------- */
-
-// Explicit project context for `#11` links: a Boss message's own recorded
-// page URL first, else the current project route (CoS Chat floats over every
-// page). Without a project context the Markdown keeps `#11` as plain text.
+/* Page context is always attached on send; the chip only showed what the Boss
+   is viewing and was removed (feedback 134). */
 const routeProjectId = computed(() => projectIdFromUrl(viewContext.viewUrl))
-
-function messageIssueProjectId(message: LeaderMessage): string {
-  return projectIdFromUrl(message.viewUrl) || routeProjectId.value
-}
-
-type TimelineItem =
-  | { kind: 'message'; key: string; message: LeaderMessage }
-  | { kind: 'flip'; key: string; flip: PageFlipEntry }
-
-function pageTimestamp(value: string | undefined): number {
-  const parsed = Date.parse(value ?? '')
-  return Number.isFinite(parsed) ? parsed : 0
-}
-
-// Merge CoS-driven page flips into the message timeline by time so a flip
-// sits where it happened (after the latest message at that moment and before
-// later replies).
-const timelineItems = computed<TimelineItem[]>(() => {
-  const items: TimelineItem[] = []
-  const flips = pageRouter.flips
-  let flipIndex = 0
-  for (const message of visibleMessages.value) {
-    const messageTs = pageTimestamp(message.ts)
-    while (flipIndex < flips.length && pageTimestamp(flips[flipIndex]!.at) <= messageTs) {
-      const flip = flips[flipIndex]!
-      items.push({ kind: 'flip', key: `flip-${flip.id}`, flip })
-      flipIndex += 1
-    }
-    items.push({ kind: 'message', key: `msg-${message.id}`, message })
-  }
-  while (flipIndex < flips.length) {
-    const flip = flips[flipIndex]!
-    items.push({ kind: 'flip', key: `flip-${flip.id}`, flip })
-    flipIndex += 1
-  }
-  return items
-})
 
 function pageFlipLabel(url: string): string {
   return pageLabelWithAnchor(url, sources)
 }
 
-function goBackToBeforeFlip(flip: PageFlipEntry): void {
-  if (!flip.beforeUrl) return
-  navigateTo(flip.beforeUrl)
+function messageContextLabel(url: string): string {
+  return pageLabelForUrl(url, sources)
 }
-
-const bossSkillIds = computed(() => {
-  const skills = cosView.value?.skills ?? cosStore.skills ?? []
-  return skills.length ? skills : ['__none__']
-})
-
-// CoS Chat has no @ mention: `#` references a team member (Leader/Niuma) as
-// plain-text name so CoS reads who is meant without notifying anyone.
-const composerTokenSources = computed(() => [
-  buildPersonRefSource(agentsStore.agents, { excludeIds: [cosId.value, cosStore.id, 'boss'] }),
-])
-
-const bodyRef = ref<HTMLElement | null>(null)
-const {
-  atBottom,
-  pendingNew,
-  hasNewMessages,
-  scrollToBottom,
-  onScroll,
-  syncScrollPosition,
-  resetToBottom,
-} = useChatScroll({
-  el: bodyRef,
-  count: () => visibleMessages.value.length,
-  lastId: () => visibleMessages.value.at(-1)?.id,
-  hasEarlier: () => Boolean(hasEarlierMessages.value),
-  loadingEarlier: () => Boolean(loadingEarlier.value),
-  loadEarlier: () => loadEarlierMessages(),
-})
-
-const firstUnreadId = computed(() => {
-  const from = unreadFromSeq.value ?? 0
-  if (from <= 0) return ''
-  const found = visibleMessages.value.find((message) => (message.seq ?? 0) >= from && (message.seq ?? 0) > 0)
-  return found?.id ?? ''
-})
-
-let anchoredUnreadKey = ''
-async function scrollToFirstUnread(): Promise<void> {
-  const from = unreadFromSeq.value ?? 0
-  if (from <= 0) {
-    anchoredUnreadKey = ''
-    return
-  }
-  const id = firstUnreadId.value
-  if (!id) return
-  const key = `${bossRoomId.value}:${from}:${id}`
-  if (anchoredUnreadKey === key) return
-  await nextTick()
-  await nextTick()
-  const node = bodyRef.value
-  if (!node) return
-  const target =
-    (node.querySelector('[data-testid="new-messages-divider"]') as HTMLElement | null) ??
-    (node.querySelector(`[data-message-id="${id}"]`) as HTMLElement | null)
-  if (!target) return
-  anchoredUnreadKey = key
-  if (typeof target.scrollIntoView === 'function') {
-    target.scrollIntoView({ block: 'start' })
-  } else {
-    node.scrollTop = Math.max(0, target.offsetTop - 8)
-  }
-  syncScrollPosition()
-}
-
-function onNewMessagesClick(): void {
-  scrollToBottom()
-  if (hasLaterMessages.value && !loadingLaterMessages.value) void loadLaterMessages()
-}
-
-watch(
-  [() => visibleMessages.value.length, () => unreadFromSeq.value, firstUnreadId, () => bossRoomId.value],
-  () => {
-    void scrollToFirstUnread()
-  },
-  { immediate: true, flush: 'post' },
-)
-
-watch(
-  () => bossRoomId.value,
-  () => {
-    anchoredUnreadKey = ''
-  },
-)
-
-watch(thinking, (value) => {
-  if (value && atBottom.value) scrollToBottom()
-})
-
-// Follow a new page-flip line when the reader is already at the bottom.
-watch(
-  () => pageRouter.flips.length,
-  (length, previous) => {
-    if (length > (previous ?? 0) && atBottom.value) scrollToBottom()
-  },
-)
 
 /* -------------------------------------------------------------------------- */
 /* Unread while collapsed                                                     */
@@ -386,37 +171,12 @@ watch(
 )
 
 /* -------------------------------------------------------------------------- */
-/* Send (page context included unless cancelled)                              */
+/* Send (page context included)                                               */
 /* -------------------------------------------------------------------------- */
 
-async function sendMessage(payload: ComposerPayload): Promise<string | null> {
-  if (
-    !payload.text.trim() &&
-    !payload.images.length &&
-    !payload.imageRefs?.length &&
-    !payload.reference
-  ) {
-    return '消息不能为空。'
-  }
-  sendError.value = ''
+function sendFromConversation(payload: ComposerPayload): Promise<string | null> {
   const context = { viewId: viewContext.viewId, viewUrl: viewContext.viewUrl }
-  const result = await Promise.resolve(send(payload, context))
-  if (result) {
-    sendError.value = `发送失败：${result}`
-    updateDraftHtml(payload.html || payload.text)
-    return result
-  }
-  clearDraft()
-  scrollToBottom()
-  return null
-}
-
-/* -------------------------------------------------------------------------- */
-/* Message page-context link (当时在看)                                       */
-/* -------------------------------------------------------------------------- */
-
-function messageContextLabel(url: string): string {
-  return pageLabelForUrl(url, sources)
+  return Promise.resolve(send(payload, context))
 }
 
 function navigateTo(path: string): void {
@@ -436,10 +196,6 @@ function navigateTo(path: string): void {
       // No router/navigation available in this environment.
     }
   }
-}
-
-function openViewedPage(url: string | undefined): void {
-  if (url) navigateTo(url)
 }
 
 function openSettings(): void {
@@ -481,14 +237,7 @@ watch(
  * reference) keeps the compact bar; an empty composer hides the whole window.
  */
 function draftHasContent(): boolean {
-  if (composerRef.value?.hasContent) return composerRef.value.hasContent()
-  const current = draft.value
-  const text = String(current.html ?? '')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\u200b/g, '')
-    .trim()
-  return Boolean(text) || (current.images?.length ?? 0) > 0 || current.reference != null
+  return conversationRef.value?.draftHasContent() ?? false
 }
 
 function onDocumentPointerDown(event: PointerEvent): void {
@@ -557,14 +306,6 @@ onBeforeUnmount(() => {
     document.removeEventListener('pointerdown', onDocumentPointerDown)
   }
 })
-
-watch(
-  () => cosStore.id,
-  () => {
-    sendError.value = ''
-    resetToBottom()
-  },
-)
 </script>
 
 <template>
@@ -646,172 +387,36 @@ watch(
       </div>
     </div>
 
-    <div
-      ref="bodyRef"
-      class="cos-chat-body"
-      :inert="chatStore.collapsed || undefined"
-      :aria-hidden="chatStore.collapsed ? 'true' : undefined"
-      @scroll.passive="onScroll"
-    >
-      <div class="cos-chat-inner">
-        <ErrorBanner
-          v-if="bossError"
-          :message="bossError"
-          :on-retry="reload"
-          test-id="cos-chat-error-banner"
-        />
-        <div v-if="loading && !visibleMessages.length" class="cos-chat-loading" aria-hidden="true">
-          <span class="skeleton-line"></span>
-          <span class="skeleton-line short"></span>
-        </div>
-        <p v-else-if="!visibleMessages.length && !bossError" class="cos-chat-empty">还没有消息。</p>
-        <button
-          v-if="hasEarlierMessages"
-          type="button"
-          class="cos-chat-load-more"
-          data-testid="load-earlier"
-          :disabled="loadingEarlier"
-          @click="loadEarlierMessages()"
-        >{{ loadingEarlier ? '加载中…' : '加载更早的消息' }}</button>
-        <div class="timeline cos-chat-timeline">
-          <template v-for="entry in timelineItems" :key="entry.key">
-            <template v-if="entry.kind === 'message'">
-              <MessageDateDivider
-                v-if="streamEntryOf(entry.message)?.dateLabel"
-                :label="streamEntryOf(entry.message)?.dateLabel || ''"
-              />
-              <div
-                v-if="firstUnreadId === entry.message.id"
-                class="new-messages-divider"
-                data-testid="new-messages-divider"
-                role="separator"
-              >新消息</div>
-              <MessageBubble
-                :id="'msg-' + entry.message.id"
-                :message-id="entry.message.id"
-                :room-id="bossRoomId"
-                :requests="entry.message.requests"
-                :decisions="entry.message.decisions"
-                :name="entry.message.name"
-                :seed="entry.message.from === 'boss' ? '你' : entry.message.from === 'cos' ? 'cos' : entry.message.name"
-                :role="entry.message.from === 'boss' ? 'Boss' : entry.message.from === 'cos' ? 'CoS' : ''"
-                :boss-authored="entry.message.bossAuthored"
-                :text="entry.message.text"
-                :content="entry.message.content"
-                :html="entry.message.html"
-                :images="entry.message.images"
-                :mentions="entry.message.mentions"
-                :issue-project-id="messageIssueProjectId(entry.message)"
-                :reference="entry.message.reference"
-                :on-ref-quote="quoteReference"
-                :tone="entry.message.from === 'boss' ? 'boss' : entry.message.from === 'cos' ? 'cos' : 'leader'"
-                :at="entry.message.at"
-                :ts="entry.message.ts"
-                :is-latest="streamEntryOf(entry.message)?.isLatest ?? false"
-                :show-header="streamEntryOf(entry.message)?.showHeader ?? true"
-                :group-id="streamEntryOf(entry.message)?.groupId ?? entry.message.id"
-                :pending="entry.message.pending"
-              />
-              <button
-                v-if="entry.message.viewUrl && contextMessageIds.has(entry.message.id)"
-                type="button"
-                class="cos-chat-msg-context"
-                data-testid="cos-chat-message-context"
-                :data-view-url="entry.message.viewUrl"
-                :title="`回到 ${entry.message.viewUrl}`"
-                @click="openViewedPage(entry.message.viewUrl)"
-              >
-                <Icon name="site" :size="11" />
-                <span>当时在看 {{ messageContextLabel(entry.message.viewUrl) }}</span>
-              </button>
-              <div v-if="entry.message.failed" class="cos-chat-msg-fail" role="alert">
-                <span>发送失败{{ entry.message.errorText ? `：${entry.message.errorText}` : '' }}</span>
-                <button
-                  type="button"
-                  class="cos-chat-msg-retry"
-                  data-testid="message-retry"
-                  @click="retrySend(entry.message.id)"
-                >重发</button>
-                <button
-                  type="button"
-                  class="cos-chat-msg-retry"
-                  data-testid="message-delete"
-                  @click="deleteMessage(entry.message.id)"
-                >删除</button>
-              </div>
-            </template>
-            <button
-              v-else
-              type="button"
-              class="cos-chat-page-flip"
-              data-testid="cos-chat-page-flip"
-              :data-before-url="entry.flip.beforeUrl"
-              :data-after-url="entry.flip.afterUrl"
-              :data-status="entry.flip.status"
-              :title="`回到 ${entry.flip.beforeUrl}`"
-              :aria-label="`打开了 ${pageFlipLabel(entry.flip.afterUrl)}，点击回到翻页前的位置`"
-              @click="goBackToBeforeFlip(entry.flip)"
-            >
-              <Icon name="site" :size="11" />
-              <span>打开了 {{ pageFlipLabel(entry.flip.afterUrl) }}</span>
-            </button>
-          </template>
-          <div v-if="thinking" class="cos-typing" role="status" aria-live="polite">
-            <span><b>{{ cosName }}</b> 正在整理…</span>
-          </div>
-        </div>
-        <button
-          v-if="hasLaterMessages"
-          type="button"
-          class="cos-chat-load-more"
-          data-testid="load-later"
-          :disabled="loadingLaterMessages"
-          @click="loadLaterMessages()"
-        >{{ loadingLaterMessages ? '加载中…' : '加载更多消息' }}</button>
-      </div>
-      <button
-        v-if="hasNewMessages"
-        type="button"
-        class="new-messages-pill"
-        data-testid="new-messages"
-        @click="onNewMessagesClick"
-      >{{ pendingNew }} 条新消息 ↓</button>
-    </div>
-
-    <div
-      class="cos-chat-composer"
-      @pointerdown="onComposerPointerDown"
-      @focusin="onComposerFocusIn"
-    >
-      <div class="cos-chat-inner">
-        <p v-if="sendError" class="cos-chat-send-error" role="alert">{{ sendError }}</p>
-        <div class="cos-chat-input-row">
-          <Composer
-            v-if="!stopped"
-            ref="composerRef"
-            input-label="给 CoS 发消息"
-            placeholder="对 CoS 说点什么…"
-            allow-images
-            borderless
-            :model-value="draft.html"
-            :initial-images="draft.images"
-            :initial-reference="draft.reference"
-            :draft-key="draftKey"
-            :on-update="updateDraftHtml"
-            :on-draft-change="updateDraftState"
-            :on-send="sendMessage"
-            :token-sources="composerTokenSources"
-            :skill-ids="bossSkillIds"
-            :skill-options="skillOptions"
-          />
-        </div>
-        <div v-if="stopped" class="cos-chat-stopped" role="status">
-          CoS 已停止。去
-          <a href="/settings/cos" @click.prevent="openSettings">设置 → CoS</a>
-          启动后再发消息。
-        </div>
-      </div>
-    </div>
+    <BossConversation
+      ref="conversationRef"
+      :cos="conversationCos"
+      :room-id="bossRoomId"
+      :messages="messages"
+      :thinking="thinking"
+      :loading="loading"
+      :error="bossError"
+      :skill-options="skillOptions"
+      :has-earlier="hasEarlierMessages"
+      :has-later="hasLaterMessages"
+      :loading-earlier="loadingEarlier"
+      :loading-later="loadingLaterMessages"
+      :unread-from-seq="unreadFromSeq"
+      :flips="pageRouter.flips"
+      :collapsed="chatStore.collapsed"
+      :fallback-project-id="routeProjectId"
+      :message-context-label="messageContextLabel"
+      :page-flip-label="pageFlipLabel"
+      :on-load-earlier="loadEarlierMessages"
+      :on-load-later="loadLaterMessages"
+      :on-retry="reload"
+      :on-retry-message="retrySend"
+      :on-delete-message="deleteMessage"
+      :on-send="sendFromConversation"
+      :on-open-settings="openSettings"
+      :on-navigate="navigateTo"
+      :on-composer-pointer-down="onComposerPointerDown"
+      :on-composer-focus-in="onComposerFocusIn"
+    />
   </aside>
 </template>
 
@@ -898,140 +503,4 @@ watch(
 }
 .cos-chat-model-close:hover { color: var(--ink); }
 .cos-chat-model-busy { font-size: 11px; color: var(--amber); }
-.cos-chat-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: calc(100dvh - 46px);
-  overflow: auto;
-  padding: var(--space-2-5) var(--space-3);
-  position: relative;
-  opacity: 1;
-  /* Feedback 133/175: the prepared history paints immediately on open and is
-     hidden outright on collapse — the body has no transition of its own. */
-}
-.cos-chat.is-collapsed .cos-chat-body {
-  display: none;
-}
-.cos-chat-inner { width: 100%; min-width: 0; }
-.cos-chat-loading { display: grid; gap: var(--space-2); padding: var(--space-4) 0; }
-.cos-chat-empty { margin: var(--space-3) 0; font-size: 11px; color: var(--muted); }
-.cos-chat-load-more {
-  display: block;
-  margin: 0 auto var(--space-2);
-  border: 1px solid var(--hair-strong);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.6;
-  padding: 2px var(--space-2);
-  cursor: pointer;
-}
-.cos-chat-load-more:hover:not(:disabled) { border-color: var(--ink-2); color: var(--ink); }
-.cos-chat-load-more:disabled { opacity: .5; cursor: default; }
-.cos-chat-timeline :deep(.msg),
-.cos-chat-timeline :deep(.msg.boss) {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-  margin-left: 0;
-  margin-bottom: var(--space-1-5);
-}
-/* Feedback 130: tighter message rhythm (18px -> 12px between messages plus a
-   6px margin, ~1/3 less than before) while staying readable. */
-.cos-chat-timeline { gap: var(--space-3); }
-/* CoS and Boss messages carry no avatars in the floating chat. */
-.cos-chat-timeline :deep(.msg-avatar-wrap) { display: none; }
-.cos-chat-timeline :deep(.msg-time) { font-size: 12px; }
-.cos-typing {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--muted);
-  font-size: 11px;
-}
-.cos-chat-msg-context {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin: -4px 0 var(--space-2) 0;
-  padding: 2px var(--space-2);
-  max-width: 100%;
-  border: 1px solid var(--hair);
-  border-radius: 999px;
-  background: var(--sheet-2);
-  color: var(--muted);
-  font-size: 10px;
-  line-height: 1.55;
-  cursor: pointer;
-  text-align: left;
-}
-.cos-chat-msg-context:hover { border-color: var(--copper); color: var(--copper-ink); }
-/* CoS page_router flip record: a small clickable line returning to beforeUrl. */
-.cos-chat-page-flip {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  gap: 5px;
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font-size: 10px;
-  line-height: 1.55;
-  text-align: left;
-  cursor: pointer;
-}
-.cos-chat-page-flip:hover { color: var(--copper-ink); text-decoration: underline; }
-.cos-chat-page-flip:focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; border-radius: 3px; }
-.cos-chat-msg-fail {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: -6px 0 var(--space-2) 0;
-  font-size: 10.5px;
-  color: var(--red);
-}
-.cos-chat-msg-retry {
-  border: 1px solid currentColor;
-  border-radius: 4px;
-  background: none;
-  color: inherit;
-  font-size: 10px;
-  line-height: 1.5;
-  padding: 0 var(--space-1-5);
-  cursor: pointer;
-}
-.cos-chat-composer {
-  flex: 0 0 auto;
-  border-top: 1px solid var(--hair);
-  background: var(--sheet);
-  /* Feedback 138/140: the outer composer is the single padding layer;
-     .composer-box/.composer-editor add none inside CoS Chat. */
-  padding: var(--space-1) var(--space-2-5);
-}
-.cos-chat.is-collapsed .cos-chat-composer { border-top: 0; }
-.cos-chat-send-error { margin: 0 0 var(--space-1-5); font-size: 11px; color: var(--red); line-height: 1.5; }
-.cos-chat-input-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-}
-.cos-chat-input-row :deep(.ui-composer) {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.cos-chat-stopped {
-  border: 1px dashed var(--hair-strong);
-  border-radius: 8px;
-  padding: var(--space-2) var(--space-3);
-  font-size: 11px;
-  color: var(--muted);
-  background: var(--sheet-2);
-}
-.cos-chat-stopped a { color: var(--copper-ink); text-decoration: underline; }
-.cos-chat :deep(.composer) { padding: 0; border: 0; background: none; }
-.cos-chat :deep(.composer-box) { padding: 0; }
-.cos-chat :deep(.ui-message__body) { min-width: 0; }
 </style>

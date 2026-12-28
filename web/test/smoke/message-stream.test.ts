@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import type { LeaderMessage } from '../../src/lib/leaderView'
-import BossRoom from '../../src/components/BossRoom.vue'
+import BossConversation from '../../src/components/BossConversation.vue'
 import MessageBubble from '../../src/components/ui/MessageBubble.vue'
 import { formatFullDateTime, formatMessageDayLabel } from '../../src/lib/format'
 import {
@@ -230,7 +230,7 @@ describe('MessageBubble stream rendering', () => {
   })
 })
 
-describe('BossRoom message stream wiring', () => {
+describe('Boss conversation message stream wiring', () => {
   const cos: CoS = {
     id: 'cos-1',
     name: 'CoS',
@@ -249,7 +249,7 @@ describe('BossRoom message stream wiring', () => {
       { id: 'm3', from: 'cos', name: 'CoS', text: longText(), ts: dayTwo, seq: 3 },
       { id: 'm4', from: 'boss', name: '你', text: longText(), ts: localIso(2026, 12, 28, 9, 1), seq: 4 },
     ]
-    const wrapper = mount(BossRoom, {
+    const wrapper = mount(BossConversation, {
       props: { cos, roomId: 'room-boss', messages, onSend: vi.fn() },
     })
     const dividers = wrapper.findAll('[data-testid="message-date-divider"]')

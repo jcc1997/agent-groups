@@ -71,7 +71,7 @@ function mentionPath(agentId: string): string | null {
     return routePath({ name: 'leader-config', leaderId: agentId })
   }
   if (agent?.role === 'cos' || (cosStore.agent?.id && cosStore.agent.id === agentId)) {
-    return routePath({ name: 'cos' })
+    return routePath({ name: 'leaders' })
   }
   return null
 }

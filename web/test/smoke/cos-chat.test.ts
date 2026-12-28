@@ -977,6 +977,10 @@ describe('CoSChat has no document dock specialization (128)', () => {
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
     const sfc = readFileSync(resolve(process.cwd(), 'src/components/CoSChat.vue'), 'utf8')
+    // The conversation DOM/styles live in the single content component that
+    // CoSChat composes; check both sources as one SoC stylesheet.
+    const conversationSfc = readFileSync(resolve(process.cwd(), 'src/components/BossConversation.vue'), 'utf8')
+    const styles = `${sfc}\n${conversationSfc}`
     // 092: collapsed bar leaves a gap above the viewport bottom (no half-cut).
     expect(sfc).toMatch(/\.cos-chat\.is-collapsed\s*\{[^}]*calc\(50dvh - 100% - 24px\)/)
     // 175: collapse animates only the input bar shrink + drop — width/max-width/
@@ -987,28 +991,28 @@ describe('CoSChat has no document dock specialization (128)', () => {
     expect(collapsedTransition).toMatch(/width\s+\.22s/)
     expect(collapsedTransition).toMatch(/max-width\s+\.22s/)
     expect(collapsedTransition).not.toMatch(/\d+(?:\.\d+)?s\s+\.\d+s/)
-    expect(sfc).not.toContain('transition-delay')
-    const collapsedBodyRule = /(?:^|\n)\.cos-chat\.is-collapsed \.cos-chat-body \{([^}]*)\}/.exec(sfc)?.[1] ?? ''
+    expect(styles).not.toContain('transition-delay')
+    const collapsedBodyRule = /(?:^|\n)\.cos-chat-body\.is-collapsed \{([^}]*)\}/.exec(conversationSfc)?.[1] ?? ''
     expect(collapsedBodyRule).toMatch(/display:\s*none/)
     expect(collapsedBodyRule).not.toMatch(/\btransition\s*:/)
     expect(collapsedBodyRule).not.toContain('max-height')
     // 133: opening paints the prepared history on the first frame; the base
     // window has no expand transition (the animation only lives on .is-collapsed).
     const baseRule = /(?:^|\n)\.cos-chat \{([^}]*)\}/.exec(sfc)?.[1] ?? ''
-    const bodyRule = /(?:^|\n)\.cos-chat-body \{([^}]*)\}/.exec(sfc)?.[1] ?? ''
+    const bodyRule = /(?:^|\n)\.cos-chat-body \{([^}]*)\}/.exec(conversationSfc)?.[1] ?? ''
     expect(baseRule).not.toMatch(/\btransition\s*:/)
     expect(bodyRule).toMatch(/opacity:\s*1/)
     expect(bodyRule).not.toMatch(/\btransition\s*:/)
     // 130: message gap reduced ~1/3 (18px -> 12px between messages + 6px margin).
-    expect(sfc).toMatch(/\.cos-chat-timeline\s*\{\s*gap:\s*var\(--space-3\)/)
-    expect(sfc).toMatch(/\.cos-chat-timeline :deep\(\.msg\)[^{]*\{[^}]*margin-bottom:\s*var\(--space-1-5\)/)
+    expect(conversationSfc).toMatch(/\.cos-chat-timeline\s*\{\s*gap:\s*var\(--space-3\)/)
+    expect(conversationSfc).toMatch(/\.cos-chat-timeline :deep\(\.msg\)[^{]*\{[^}]*margin-bottom:\s*var\(--space-1-5\)/)
     // 092: the CoS composer is borderless (outer window owns the single border).
-    expect(sfc).toMatch(/<Composer[^>]*\bborderless\b/s)
+    expect(conversationSfc).toMatch(/<Composer[^>]*\bborderless\b/s)
     // 134: the composer 「正在看」 context UI and 137: the collapsed close button
     // are removed from template and styles.
-    expect(sfc).not.toContain('cos-chat-context')
-    expect(sfc).not.toContain('正在看')
-    expect(sfc).not.toContain('cos-chat-close')
+    expect(styles).not.toContain('cos-chat-context')
+    expect(styles).not.toContain('正在看')
+    expect(styles).not.toContain('cos-chat-close')
   })
 })
 

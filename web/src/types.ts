@@ -18,7 +18,6 @@ export type Route =
   | { name: 'leaders' }
   | { name: 'leader'; leaderId: string; room: RoomKind; thread?: string; hash?: string }
   | { name: 'leader-config'; leaderId: string }
-  | { name: 'cos' }
   | { name: 'projects' }
   | { name: 'project'; projectId: string }
   | { name: 'project-settings'; projectId: string }

@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, effectScope, h, nextTick, ref } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import BossRoom from '../../src/components/BossRoom.vue'
+import BossConversation from '../../src/components/BossConversation.vue'
 import Composer from '../../src/components/ui/Composer.vue'
 import { useLeaderRoom, useBossRoom } from '../../src/composables/useLeaderRoom'
 import type { ChatImage } from '../../src/lib/chatImages'
@@ -246,7 +246,7 @@ describe('leader room send failure semantics', () => {
   })
 })
 
-describe('CoS Chat (BossRoom / useBossRoom) send failure semantics', () => {
+describe('CoS Chat (Boss conversation / useBossRoom) send failure semantics', () => {
   function setupBossStores(): void {
     const cosStore = useCoSStore()
     const agent = {
@@ -269,7 +269,7 @@ describe('CoS Chat (BossRoom / useBossRoom) send failure semantics', () => {
     cosStore.info = info
   }
 
-  it('clears composer/draft on room failure, shows reason + retry/delete in BossRoom, and restores only the message after refresh', async () => {
+  it('clears composer/draft on room failure, shows reason + retry/delete in the Boss conversation, and restores only the message after refresh', async () => {
     setActivePinia(createPinia())
     setupBossStores()
     writeRoomDraft('room-boss', { html: 'boss hi', images: [REF_IMAGE], reference: BOARD })
@@ -284,7 +284,7 @@ describe('CoS Chat (BossRoom / useBossRoom) send failure semantics', () => {
       setup() {
         const boss = useBossRoom()
         return () =>
-          h(BossRoom, {
+          h(BossConversation, {
             cos,
             roomId: 'room-boss',
             messages: boss.messages.value,
@@ -302,13 +302,13 @@ describe('CoS Chat (BossRoom / useBossRoom) send failure semantics', () => {
     expect(wrapper.get('[data-testid="composer-reference-label"]').text()).toBe('决议')
 
     await buttonClick(wrapper, '[data-testid="chat-send"]')
-    await waitFor(() => wrapper.find('.boss-msg-fail').exists())
+    await waitFor(() => wrapper.find('.cos-chat-msg-fail').exists())
 
-    const failure = wrapper.get('.boss-msg-fail')
+    const failure = wrapper.get('.cos-chat-msg-fail')
     expect(failure.text()).toContain('boom')
     expect(failure.find('[data-testid="message-retry"]').exists()).toBe(true)
     expect(failure.find('[data-testid="message-delete"]').exists()).toBe(true)
-    expect(wrapper.find('.boss-send-error').exists()).toBe(false)
+    expect(wrapper.find('.cos-chat-send-error').exists()).toBe(false)
     expect((wrapper.get('[data-testid="chat-composer"]').element as HTMLElement).innerHTML).toBe('')
     expect(wrapper.find('[data-testid="composer-reference"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-testid="composer-attachment"]')).toHaveLength(0)
@@ -325,14 +325,14 @@ describe('CoS Chat (BossRoom / useBossRoom) send failure semantics', () => {
     await rooms.loadMessages('room-boss')
     const refreshed = mount(Harness)
     await flushPromises()
-    expect(refreshed.get('.boss-msg-fail').text()).toContain('boom')
+    expect(refreshed.get('.cos-chat-msg-fail').text()).toContain('boom')
     expect((refreshed.get('[data-testid="chat-composer"]').element as HTMLElement).innerHTML).toBe('')
     expect(refreshed.find('[data-testid="composer-reference"]').exists()).toBe(false)
     expect(refreshed.findAll('[data-testid="composer-attachment"]')).toHaveLength(0)
     expect(readRoomDraft('room-boss')).toEqual(emptyRoomDraft())
   })
 
-  it('keeps composer content and adds no message when uploadImages fails in BossRoom', async () => {
+  it('keeps composer content and adds no message when uploadImages fails in the Boss conversation', async () => {
     setActivePinia(createPinia())
     setupBossStores()
     writeRoomDraft('room-boss', { html: 'upload text', images: [REF_IMAGE], reference: BOARD })
@@ -351,7 +351,7 @@ describe('CoS Chat (BossRoom / useBossRoom) send failure semantics', () => {
       setup() {
         const boss = useBossRoom()
         return () =>
-          h(BossRoom, {
+          h(BossConversation, {
             cos,
             roomId: 'room-boss',
             messages: boss.messages.value,
@@ -371,9 +371,9 @@ describe('CoS Chat (BossRoom / useBossRoom) send failure semantics', () => {
     expect(wrapper.findAll('[data-testid="composer-attachment"]')).toHaveLength(2)
 
     await buttonClick(wrapper, '[data-testid="chat-send"]')
-    await waitFor(() => wrapper.find('.boss-send-error').exists())
+    await waitFor(() => wrapper.find('.cos-chat-send-error').exists())
 
-    expect(wrapper.get('.boss-send-error').text()).toContain('图片上传失败')
+    expect(wrapper.get('.cos-chat-send-error').text()).toContain('图片上传失败')
     expect((wrapper.get('[data-testid="chat-composer"]').element as HTMLElement).innerHTML).toBe('upload text')
     expect(wrapper.findAll('[data-testid="composer-attachment"]')).toHaveLength(2)
     expect(wrapper.get('[data-testid="composer-reference-label"]').text()).toBe('决议')

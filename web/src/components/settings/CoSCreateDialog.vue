@@ -288,7 +288,7 @@ async function attemptStart(): Promise<void> {
   }
 }
 
-function enterBossRoom(): void {
+function enterCoSChat(): void {
   useCosChatStore().setOpen(true)
   props.onClose()
   props.onNavigate('/rooms')
@@ -346,7 +346,7 @@ onBeforeUnmount(() => {
 
         <div class="create-actions">
           <Button type="button" :on-click="close">关闭</Button>
-          <Button type="button" variant="solid" data-testid="cos-create-enter" :on-click="enterBossRoom">进入老板房</Button>
+          <Button type="button" variant="solid" data-testid="cos-create-enter" :on-click="enterCoSChat">进入老板房</Button>
         </div>
       </template>
 

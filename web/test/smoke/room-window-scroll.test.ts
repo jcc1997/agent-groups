@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, useRoute, useRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { listMessages } from '../../src/api/rooms'
-import BossRoom from '../../src/components/BossRoom.vue'
+import BossConversation from '../../src/components/BossConversation.vue'
 import DesktopLeaderPage from '../../src/components/leader/DesktopLeaderPage.vue'
 import { useBossRoom, useLeaderRoom } from '../../src/composables/useLeaderRoom'
 import { useChatScroll } from '../../src/composables/useChatScroll'
@@ -763,9 +763,9 @@ describe('Leader page reconnect catch-up', () => {
   })
 })
 
-describe('BossRoom (CoS Chat) unread divider', () => {
+describe('Boss conversation (CoS Chat) unread divider', () => {
   function setupBoss(extra: Record<string, unknown> = {}, count = 20) {
-    return mount(BossRoom, {
+    return mount(BossConversation, {
       props: { cos, messages: messages(count), onSend: vi.fn(), ...extra },
       attachTo: document.body,
     })

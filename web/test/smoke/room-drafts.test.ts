@@ -1,6 +1,6 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import BossRoom from '../../src/components/BossRoom.vue'
+import BossConversation from '../../src/components/BossConversation.vue'
 import Composer from '../../src/components/ui/Composer.vue'
 import type { CoS } from '../../src/types'
 import type { LeaderMessage } from '../../src/lib/leaderView'
@@ -31,7 +31,7 @@ type ComposerExpose = {
 }
 
 function mountBoss(roomId: string, extra: Record<string, unknown> = {}) {
-  return mount(BossRoom, {
+  return mount(BossConversation, {
     props: {
       cos,
       roomId,
@@ -61,7 +61,7 @@ beforeEach(() => {
   resetDraftCacheForTests()
 })
 
-describe('BossRoom per-room draft persistence (text + images + reference)', () => {
+describe('Boss conversation per-room draft persistence (text + images + reference)', () => {
   it('loads room A draft, switches to B (empty), switches back and restores text/image/reference', async () => {
     writeRoomDraft('room-a', {
       html: 'hello room a',
@@ -207,7 +207,7 @@ describe('failed message actions in conversation', () => {
     errorText: '网络错误',
   }
 
-  it('BossRoom shows the failure reason plus retry and delete actions', async () => {
+  it('Boss conversation shows the failure reason plus retry and delete actions', async () => {
     const onRetryMessage = vi.fn()
     const onDeleteMessage = vi.fn()
     const wrapper = mountBoss('room-f', {
@@ -217,7 +217,7 @@ describe('failed message actions in conversation', () => {
     })
     await flushPromises()
 
-    expect(wrapper.get('.boss-msg-fail').text()).toContain('网络错误')
+    expect(wrapper.get('.cos-chat-msg-fail').text()).toContain('网络错误')
     await wrapper.get('[data-testid="message-delete"]').trigger('click')
     expect(onDeleteMessage).toHaveBeenCalledWith('local_cid-1')
     expect(onRetryMessage).not.toHaveBeenCalled()
