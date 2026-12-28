@@ -112,6 +112,9 @@ func (a *App) RequeueDelivery(ctx context.Context, actorID, deliveryID, reason s
 		return shared.Delivery{}, shared.Conflict("delivery is no longer failed").
 			WithHint("another actor changed it; re-read the row before retrying")
 	}
+	// A manual requeue revives the row, so any cancellation marker for it is
+	// consumed and must not make replay skip the requeued delivery.
+	a.clearDeliveryCancelled(row.ID)
 	fresh, found, err := a.store.GetDelivery(ctx, row.ID)
 	if err != nil || !found {
 		fresh = row

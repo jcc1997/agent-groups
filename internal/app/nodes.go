@@ -200,17 +200,28 @@ func (a *App) reconcileRevokedNode(ctx context.Context, nodeID string) {
 	}
 
 	// Fail pending/dispatched deliveries for every agent of the revoked node.
+	// Serialize with replay/send preparation when the per-agent lock is free
+	// (a send in flight holds it across wire I/O); the cancel marker and
+	// conditional terminal write fence any late ack without blocking revoke.
+	const revokeReason = "node revoked: delivery cancelled"
 	for _, ag := range nodeAgents {
+		unlock, locked := a.tryLockAgentDelivery(ag.ID)
 		rows, rerr := a.store.ListDeliveriesForReplay(ctx, ag.ID, nil)
 		if rerr != nil {
+			if locked {
+				unlock()
+			}
 			a.log.Warn("revoke reconcile: list deliveries failed", "nodeId", nodeID, "agentId", ag.ID, "error", rerr)
 			continue
 		}
 		for _, row := range rows {
-			a.markDeliveryCancelled(row.ID)
-			_ = a.store.FinalizeDeliveryFailure(ctx, row.ID, deliveryFailureDeferred.String(), "node revoked: delivery cancelled")
-			a.log.Info("revoke reconcile: pending delivery failed", "nodeId", nodeID, "agentId", ag.ID,
-				"deliveryId", row.ID, "seq", row.Seq, "was", row.Status)
+			if a.cancelDeliveryRow(ctx, row, revokeReason) {
+				a.log.Info("revoke reconcile: pending delivery failed", "nodeId", nodeID, "agentId", ag.ID,
+					"deliveryId", row.ID, "seq", row.Seq, "was", row.Status)
+			}
+		}
+		if locked {
+			unlock()
 		}
 	}
 
