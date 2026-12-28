@@ -31,7 +31,8 @@ func (a *App) bossUnreadCount(ctx context.Context, roomID string) int {
 // message projections (room summaries and room_say overlap error details)
 // through the message-metadata projection.
 func (a *App) messageAuthorNameRole(ctx context.Context, msg shared.Message) (string, string) {
-	return a.viewerProjection(AudienceTeam, nil).AuthorIdentity(ctx, msg)
+	author := a.viewerProjection(AudienceTeam, nil).AuthorIdentity(ctx, msg)
+	return author.Name, author.Role
 }
 
 // roomLatestMessageView projects the newest room message (including thread
@@ -45,14 +46,14 @@ func (a *App) roomLatestMessageView(ctx context.Context, roomID string) (*shared
 	if !found {
 		return nil, nil
 	}
-	authorName, authorRole := a.viewerProjection(AudienceBoss, nil).AuthorIdentity(ctx, msg)
+	author := a.viewerProjection(AudienceBoss, nil).AuthorIdentity(ctx, msg)
 	return &shared.RoomLatestMessage{
 		ID:           msg.ID,
 		Seq:          msg.Seq,
 		CreatedAt:    msg.CreatedAt,
-		AuthorID:     msg.AuthorID,
-		AuthorName:   authorName,
-		AuthorRole:   authorRole,
+		AuthorID:     author.ID,
+		AuthorName:   author.Name,
+		AuthorRole:   author.Role,
 		BossAuthored: msg.BossAuthored,
 		Kind:         msg.Kind,
 		Text:         msg.Content.PlainText(),

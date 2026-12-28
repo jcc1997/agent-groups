@@ -90,6 +90,16 @@ func projectionFixtures() []projectionFixture {
 			},
 		},
 		{
+			name: "legacy raw Boss message",
+			msg: shared.Message{
+				ID: "msg_legacy", RoomID: "room_1", Seq: 3,
+				AuthorID: shared.BossMemberID, AuthorKind: shared.AuthorBoss,
+				ViewID: "view-secret", ViewURL: "/projects/p1#boss",
+				Content:   shared.Content{shared.TextPart("旧版消息")},
+				CreatedAt: "2026-12-28T00:00:00Z",
+			},
+		},
+		{
 			name: "Leader message with Boss-decided request and decision",
 			msg:  makeDecided("leader_1", shared.AuthorLeader, false, "view-secret", "/projects/p1#boss"),
 		},
@@ -148,6 +158,9 @@ func TestViewerProjectionMessageMatrix(t *testing.T) {
 					if hasBossDecision(original) && !strings.Contains(raw, `"isBoss":true`) {
 						t.Fatalf("Boss JSON missing Boss decidedBy isBoss: %s", raw)
 					}
+					if isLegacyBossAuthor(original) && (projected.AuthorID != original.AuthorID || projected.AuthorKind != original.AuthorKind) {
+						t.Fatalf("Boss legacy author = %s/%s, want stored %s/%s", projected.AuthorID, projected.AuthorKind, original.AuthorID, original.AuthorKind)
+					}
 				case AudienceCoS:
 					if projected.ViewID != "" || projected.ViewURL != "" {
 						t.Fatalf("CoS view context = id:%q url:%q, want stripped", projected.ViewID, projected.ViewURL)
@@ -166,6 +179,9 @@ func TestViewerProjectionMessageMatrix(t *testing.T) {
 					if hasBossDecision(original) && !strings.Contains(raw, `"isBoss":true`) {
 						t.Fatalf("CoS JSON lost Boss decidedBy identity: %s", raw)
 					}
+					if isLegacyBossAuthor(original) && (projected.AuthorID != original.AuthorID || projected.AuthorKind != original.AuthorKind) {
+						t.Fatalf("CoS legacy author = %s/%s, want stored %s/%s", projected.AuthorID, projected.AuthorKind, original.AuthorID, original.AuthorKind)
+					}
 				case AudienceTeam:
 					if projected.ViewID != "" || projected.ViewURL != "" {
 						t.Fatalf("Team view context = id:%q url:%q, want stripped", projected.ViewID, projected.ViewURL)
@@ -174,11 +190,28 @@ func TestViewerProjectionMessageMatrix(t *testing.T) {
 						t.Fatalf("Team bossAuthored = true, want stripped")
 					}
 					for _, forbidden := range []string{
-						`"Boss"`, "bossAuthored", "boss_authored", "isBoss", "delegatedByBoss",
+						`"Boss"`, `"boss"`, "bossAuthored", "boss_authored", "isBoss", "delegatedByBoss",
 						"viewUrl", "viewId", "view-secret", "/projects/p1#boss", "Boss 说的",
 					} {
 						if strings.Contains(raw, forbidden) {
 							t.Fatalf("Team JSON leaked %q: %s", forbidden, raw)
+						}
+					}
+					if isLegacyBossAuthor(original) {
+						if projected.AuthorID != cosActor.ID || projected.AuthorKind != shared.AuthorCoS {
+							t.Fatalf("Team legacy author = %s/%s, want CoS %s/%s", projected.AuthorID, projected.AuthorKind, cosActor.ID, shared.AuthorCoS)
+						}
+						author := testProjection(audience).AuthorIdentity(ctx, original)
+						wantAuthor := ProjectedAuthor{ID: cosActor.ID, Name: cosActor.Name, Role: cosActor.Role, Kind: shared.AuthorCoS}
+						if author != wantAuthor {
+							t.Fatalf("Team legacy author identity = %+v, want %+v", author, wantAuthor)
+						}
+						authorRaw, merr := json.Marshal(author)
+						if merr != nil {
+							t.Fatalf("marshal author identity: %v", merr)
+						}
+						if strings.Contains(strings.ToLower(string(authorRaw)), "boss") {
+							t.Fatalf("Team legacy author identity leaked Boss: %s", authorRaw)
 						}
 					}
 					for _, req := range projected.Requests {
@@ -355,30 +388,77 @@ func TestViewerProjectionNoticeAuthorMatrix(t *testing.T) {
 
 func TestViewerProjectionAuthorIdentity(t *testing.T) {
 	ctx := context.Background()
+	cosAuthor := ProjectedAuthor{ID: "cos_1", Name: "Old Humpy", Role: shared.RoleCoS, Kind: shared.AuthorCoS}
+	bossAuthor := ProjectedAuthor{ID: shared.BossMemberID, Name: "Boss", Role: shared.RoleBoss, Kind: shared.AuthorBoss}
+	same := func(author ProjectedAuthor) map[Audience]ProjectedAuthor {
+		return map[Audience]ProjectedAuthor{AudienceBoss: author, AudienceCoS: author, AudienceTeam: author}
+	}
 	cases := []struct {
-		name     string
-		msg      shared.Message
-		wantName string
-		wantRole string
+		name string
+		msg  shared.Message
+		want map[Audience]ProjectedAuthor
 	}{
-		{"CoS", shared.Message{AuthorID: "cos_1", AuthorKind: shared.AuthorCoS}, "Old Humpy", shared.RoleCoS},
-		{"Leader", shared.Message{AuthorID: "leader_1", AuthorKind: shared.AuthorLeader}, "Leader", shared.RoleLeader},
-		{"Niuma", shared.Message{AuthorID: "niuma_1", AuthorKind: shared.AuthorNiuma}, "阿牛", shared.RoleNiuma},
-		{"system", shared.Message{AuthorID: shared.AuthorSystem, AuthorKind: shared.AuthorSystem}, "System", shared.AuthorSystem},
-		// Legacy raw Boss metadata keeps the Boss label for every audience: the
-		// room_say gate contract test (TestT4...) pins that current behavior.
-		{"legacy raw Boss", shared.Message{AuthorID: shared.BossMemberID, AuthorKind: shared.AuthorBoss}, "Boss", shared.RoleBoss},
-		{"unknown", shared.Message{AuthorID: "ghost", AuthorKind: shared.AuthorLeader}, "ghost", shared.AuthorLeader},
+		{"CoS", shared.Message{AuthorID: "cos_1", AuthorKind: shared.AuthorCoS}, same(cosAuthor)},
+		{"Leader", shared.Message{AuthorID: "leader_1", AuthorKind: shared.AuthorLeader}, same(ProjectedAuthor{ID: "leader_1", Name: "Leader", Role: shared.RoleLeader, Kind: shared.AuthorLeader})},
+		{"Niuma", shared.Message{AuthorID: "niuma_1", AuthorKind: shared.AuthorNiuma}, same(ProjectedAuthor{ID: "niuma_1", Name: "阿牛", Role: shared.RoleNiuma, Kind: shared.AuthorNiuma})},
+		{"system", shared.Message{AuthorID: shared.AuthorSystem, AuthorKind: shared.AuthorSystem}, same(ProjectedAuthor{ID: shared.AuthorSystem, Name: "System", Role: shared.AuthorSystem, Kind: shared.AuthorSystem})},
+		// Legacy raw Boss: Boss and CoS keep the Boss identity; Team sees the
+		// CoS identity so no Boss id/name/role/kind leaks to Leader/Niuma.
+		{"legacy raw Boss", shared.Message{AuthorID: shared.BossMemberID, AuthorKind: shared.AuthorBoss}, map[Audience]ProjectedAuthor{
+			AudienceBoss: bossAuthor,
+			AudienceCoS:  bossAuthor,
+			AudienceTeam: cosAuthor,
+		}},
+		{"unknown", shared.Message{AuthorID: "ghost", AuthorKind: shared.AuthorLeader}, same(ProjectedAuthor{ID: "ghost", Name: "ghost", Role: shared.AuthorLeader, Kind: shared.AuthorLeader})},
 	}
 	for _, tc := range cases {
 		for _, audience := range []Audience{AudienceBoss, AudienceCoS, AudienceTeam} {
 			t.Run(tc.name+"/"+audienceName(audience), func(t *testing.T) {
-				name, role := testProjection(audience).AuthorIdentity(ctx, tc.msg)
-				if name != tc.wantName || role != tc.wantRole {
-					t.Fatalf("author identity = %q/%q, want %q/%q", name, role, tc.wantName, tc.wantRole)
+				got := testProjection(audience).AuthorIdentity(ctx, tc.msg)
+				if got != tc.want[audience] {
+					t.Fatalf("author identity = %+v, want %+v", got, tc.want[audience])
+				}
+				if audience == AudienceTeam {
+					raw, merr := json.Marshal(got)
+					if merr != nil {
+						t.Fatalf("marshal author identity: %v", merr)
+					}
+					if strings.Contains(strings.ToLower(string(raw)), "boss") {
+						t.Fatalf("Team author identity leaked Boss: %s", raw)
+					}
 				}
 			})
 		}
+	}
+}
+
+func TestViewerProjectionLegacyBossWithoutCoSFallback(t *testing.T) {
+	ctx := context.Background()
+	proj := ViewerProjection{
+		audience: AudienceTeam,
+		cosActor: func(context.Context) shared.RequestActor {
+			return shared.RequestActor{ID: shared.RoleCoS, Name: "CoS", Role: shared.RoleCoS}
+		},
+	}
+	msg := shared.Message{
+		ID: "msg_legacy", RoomID: "room_1", Seq: 1,
+		AuthorID: shared.BossMemberID, AuthorKind: shared.AuthorBoss,
+		Content: shared.Content{shared.TextPart("旧版消息")},
+	}
+	want := ProjectedAuthor{ID: shared.RoleCoS, Name: "CoS", Role: shared.RoleCoS, Kind: shared.AuthorCoS}
+	if got := proj.AuthorIdentity(ctx, msg); got != want {
+		t.Fatalf("fallback author identity = %+v, want %+v", got, want)
+	}
+	projected := proj.ProjectMessage(ctx, msg)
+	if projected.AuthorID != want.ID || projected.AuthorKind != want.Kind {
+		t.Fatalf("fallback projected author = %s/%s, want %s/%s", projected.AuthorID, projected.AuthorKind, want.ID, want.Kind)
+	}
+	raw, err := json.Marshal(projected)
+	if err != nil {
+		t.Fatalf("marshal projected message: %v", err)
+	}
+	if strings.Contains(strings.ToLower(string(raw)), "boss") {
+		t.Fatalf("fallback projected message leaked Boss: %s", raw)
 	}
 }
 

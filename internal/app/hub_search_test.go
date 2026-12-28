@@ -462,6 +462,35 @@ func TestHubSearchMessageVisibilityAndReadOnly(t *testing.T) {
 	}
 }
 
+// TestHubSearchTeamLegacyBossAuthorProjectedToCoS verifies hub_search result
+// metadata follows the same audience author projection as room summaries and
+// gate details: Leader sees a legacy raw-Boss message as CoS-authored, while
+// CoS keeps the Boss identity.
+func TestHubSearchTeamLegacyBossAuthorProjectedToCoS(t *testing.T) {
+	e := newM7Env(t)
+	leader, room := e.createLeader("Leader")
+	cosID, _ := e.seedCoS()
+	legacy := t3cInsertMessage(t, e, room, 1, "", shared.BossMemberID, shared.AuthorBoss, "HUBLEGACYRAW legacy note", nil)
+
+	out := hubSearchRaw(t, e, leader, map[string]any{"query": "HUBLEGACYRAW"})
+	msgs := hubAssertMessageCount(t, "leader search legacy Boss", out, 1)
+	m := msgs[0]
+	if m["messageId"] != legacy.ID || m["authorId"] != cosID || m["authorName"] != "Old Humpy" || m["authorRole"] != shared.RoleCoS {
+		t.Fatalf("leader legacy search hit = %v, want CoS author %s/Old Humpy/cos", m, cosID)
+	}
+	raw, _ := json.Marshal(out)
+	if strings.Contains(strings.ToLower(string(raw)), "boss") {
+		t.Fatalf("leader legacy search leaked Boss: %s", raw)
+	}
+
+	cosOut := hubSearchRaw(t, e, cosID, map[string]any{"query": "HUBLEGACYRAW"})
+	cosMsgs := hubAssertMessageCount(t, "cos search legacy Boss", cosOut, 1)
+	cm := cosMsgs[0]
+	if cm["authorId"] != shared.BossMemberID || cm["authorName"] != "Boss" || cm["authorRole"] != shared.RoleBoss {
+		t.Fatalf("CoS legacy search hit = %v, want Boss identity", cm)
+	}
+}
+
 func TestHubSearchRoomScopeAndRequestCards(t *testing.T) {
 	e := newM7Env(t)
 	leader, leaderRoom := e.createLeader("Leader")

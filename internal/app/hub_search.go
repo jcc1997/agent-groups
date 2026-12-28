@@ -269,7 +269,7 @@ func (a *App) hubSearchRoomMessages(ctx context.Context, agent shared.Agent, roo
 			if !ok {
 				continue
 			}
-			authorName, authorRole := projection.AuthorIdentity(ctx, msg)
+			author := projection.AuthorIdentity(ctx, msg)
 			out = append(out, hubSearchMessage{
 				RoomID:       room.ID,
 				RoomTitle:    room.Title,
@@ -277,9 +277,9 @@ func (a *App) hubSearchRoomMessages(ctx context.Context, agent shared.Agent, roo
 				MessageID:    msg.ID,
 				Seq:          msg.Seq,
 				ThreadRootID: msg.ThreadRootID,
-				AuthorID:     msg.AuthorID,
-				AuthorName:   authorName,
-				AuthorRole:   authorRole,
+				AuthorID:     author.ID,
+				AuthorName:   author.Name,
+				AuthorRole:   author.Role,
 				CreatedAt:    msg.CreatedAt,
 				Snippet:      hubSearchSnippet(text, idx, qlen),
 			})
