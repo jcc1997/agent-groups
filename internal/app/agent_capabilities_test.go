@@ -909,14 +909,37 @@ func TestBossConfigRollbackEmptySnapshotModelUsesPostRollbackRow(t *testing.T) {
 		t.Fatalf("prepare current config runtime=claude: %v", err)
 	}
 
-	// Rollback restores the empty snapshot model; the post-rollback row model
-	// is empty, so the resulting opencode/empty pair is valid even though the
-	// pre-rollback row still had sonnet.
-	detail, err := env.app.BossConfigRollback(ctx, niuma.Agent.ID, targetID, true)
-	if err != nil {
-		t.Fatalf("rollback with empty snapshot model: %v", err)
+	// Seed a session so a rejected rollback can prove it stays untouched.
+	if err := env.store.SetAgentSession(ctx, niuma.Agent.ID, "sess-before-rollback", nowString()); err != nil {
+		t.Fatalf("seed session: %v", err)
 	}
-	if detail.Agent.Runtime != "opencode" || detail.Agent.Model != "" {
-		t.Fatalf("niuma row after rollback = %s/%s, want opencode/empty", detail.Agent.Runtime, detail.Agent.Model)
+	auditsBefore, err := env.app.BossConfigAudits(ctx, niuma.Agent.ID, 50)
+	if err != nil {
+		t.Fatalf("list audits before rollback: %v", err)
+	}
+
+	// Rollback keeps the current row model (sonnet) when the snapshot model is
+	// empty, so the post-rollback effective pair is opencode/sonnet. The node
+	// does not advertise sonnet on opencode, so validation rejects the rollback
+	// instead of clearing agents.model to "".
+	_, err = env.app.BossConfigRollback(ctx, niuma.Agent.ID, targetID, true)
+	requireAppErrContains(t, err, shared.CodeRuntimeUnavailable, "sonnet", "opencode", "rollback-model-node")
+	current, err := env.app.GetAgentDetail(ctx, niuma.Agent.ID)
+	if err != nil {
+		t.Fatalf("get niuma after rejected rollback: %v", err)
+	}
+	if current.Agent.Runtime != "claude" || current.Agent.Model != "sonnet" {
+		t.Fatalf("niuma row after rejected rollback = %s/%s, want claude/sonnet",
+			current.Agent.Runtime, current.Agent.Model)
+	}
+	if current.Agent.SessionID != "sess-before-rollback" {
+		t.Fatalf("session after rejected rollback = %q, want preserved", current.Agent.SessionID)
+	}
+	auditsAfter, err := env.app.BossConfigAudits(ctx, niuma.Agent.ID, 50)
+	if err != nil {
+		t.Fatalf("list audits after rollback: %v", err)
+	}
+	if len(auditsAfter) != len(auditsBefore) {
+		t.Fatalf("rejected rollback wrote config audits: before=%d after=%d", len(auditsBefore), len(auditsAfter))
 	}
 }
