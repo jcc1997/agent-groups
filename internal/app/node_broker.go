@@ -100,11 +100,6 @@ type nodeBroker struct {
 	snapshots map[string]map[string]nodeAgentProjection
 	nodeBoot  map[string]string
 
-	// Per-agent wake serialization: concurrent deliveries for the same agent
-	// must issue at most one implicit hub.agent.start.
-	wakeMu    sync.Mutex
-	wakeLocks map[string]*sync.Mutex
-
 	// startAckTimeout is a test seam for nodeStartAckTimeout (wake timeout test).
 	startAckTimeout time.Duration
 	// toolOutputAckTimeout is a test seam for nodeToolOutputAckTimeout.
@@ -122,7 +117,6 @@ func newNodeBroker(a *App) *nodeBroker {
 		versions:  map[string]string{},
 		snapshots: map[string]map[string]nodeAgentProjection{},
 		nodeBoot:  map[string]string{},
-		wakeLocks: map[string]*sync.Mutex{},
 	}
 }
 
@@ -1227,19 +1221,6 @@ func (b *nodeBroker) agentProjection(agentID string) (nodeAgentProjection, bool)
 	return nodeAgentProjection{}, false
 }
 
-// lockAgentWake serializes implicit wakes per agent. It returns the unlock func.
-func (b *nodeBroker) lockAgentWake(agentID string) func() {
-	b.wakeMu.Lock()
-	m := b.wakeLocks[agentID]
-	if m == nil {
-		m = &sync.Mutex{}
-		b.wakeLocks[agentID] = m
-	}
-	b.wakeMu.Unlock()
-	m.Lock()
-	return m.Unlock
-}
-
 // autoWakeStatus reports whether the visible DB status allows an implicit wake
 // on delivery. M6.6: idle/running/stalled may be woken — `stalled` means the
 // process was lost (hub/node restart reconcile) but the session is resumable,
@@ -1257,7 +1238,7 @@ func autoWakeStatus(status string) bool {
 // preWakeForDelivery checks the M6.4 snapshot before a delivery attempt: when
 // the node reports the agent process as sleeping (idle TTL) or stopped (Node
 // restart, no in-memory spec) and the DB status is still runnable, send
-// hub.agent.start with the DB-composed spec + DB session id — without touching
+// hub.agent.start with the DB-composed spec + DB session id — without changing
 // the visible agents.status — so the following deliver lands on an active
 // process. Snapshot active or unknown → no extra start.
 func (a *App) preWakeForDelivery(ctx context.Context, agentID string) error {
@@ -1307,13 +1288,17 @@ func (a *App) wakeAfterAgentNotRunning(ctx context.Context, agentID string, last
 
 // autoWakeAgent sends hub.agent.start for an agent whose visible DB status still
 // allows implicit wake, without calling StartAgent and without changing
-// agents.status. Per-agent locking + a snapshot re-check make concurrent
-// deliveries issue at most one start.
+// agents.status (a stalled agent converges to idle only on runtime
+// confirmation). It shares the per-agent lifecycle lock with explicit start/
+// stop/restart/archive, so concurrent deliveries and manager actions issue at
+// most one Spawn. Lock order: callers may hold the per-agent delivery lock; the
+// lifecycle lock is always acquired after it and lifecycle helpers never take
+// the delivery lock.
 func (a *App) autoWakeAgent(ctx context.Context, agentID, reason string) error {
 	if !a.nodeExecution || a.broker == nil {
 		return nil
 	}
-	unlock := a.broker.lockAgentWake(agentID)
+	unlock := a.lockAgentLifecycle(agentID)
 	defer unlock()
 
 	agent, found, err := a.store.GetAgent(ctx, agentID)
@@ -1326,8 +1311,9 @@ func (a *App) autoWakeAgent(ctx context.Context, agentID, reason string) error {
 	if !autoWakeStatus(agent.Status) {
 		return shared.NewError(shared.CodeAgentNotRunning, "agent is "+agent.Status+"; not auto-waking")
 	}
-	// Another delivery may have woken it while we waited for the per-agent lock.
-	if p, ok := a.broker.agentProjection(agentID); ok && p.ProcessState == nodewire.ProcessStateActive {
+	// Another delivery or explicit start may have woken it before we acquired
+	// the lifecycle lock.
+	if a.broker.agentProcessActive(agentID) {
 		return nil
 	}
 	spec, serr := a.buildAgentSpec(ctx, agent)
@@ -1349,9 +1335,22 @@ func (a *App) autoWakeAgent(ctx context.Context, agentID, reason string) error {
 		}
 		return err
 	}
+	// The visible agents.status is intentionally left unchanged (stalled waits
+	// for a runtime ready/idle confirmation). Explicit StartAgent treats an
+	// active node projection as already started so it cannot spawn a duplicate.
 	a.log.Info("agent auto-woke for delivery", "agentId", agentID, "reason", reason,
 		"sessionId", spec.SessionID)
 	return nil
+}
+
+// agentProcessActive reports whether the node projection says this agent's
+// runtime process is active.
+func (b *nodeBroker) agentProcessActive(agentID string) bool {
+	if b == nil {
+		return false
+	}
+	p, ok := b.agentProjection(agentID)
+	return ok && p.ProcessState == nodewire.ProcessStateActive
 }
 
 // decorateRuntimeProjection fills the M6.4 read-only projections on an Agent
