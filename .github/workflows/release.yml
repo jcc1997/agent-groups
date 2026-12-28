@@ -44,34 +44,50 @@ jobs:
         working-directory: web
         run: pnpm install --frozen-lockfile
 
+      # Never interpolate github.*/inputs.* directly into a run: script. Pass
+      # them through env: and validate before using or exporting to $GITHUB_OUTPUT.
       - name: Resolve version
         id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            V="${{ inputs.version }}"
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            V="$INPUT_VERSION"
           else
-            V="${{ github.ref_name }}"
+            V="$REF_NAME"
           fi
           case "$V" in
-            ""|*[!A-Za-z0-9._-]*) echo "invalid version label: $V" >&2; exit 1 ;;
+            ""|.|..|*[!A-Za-z0-9._-]*)
+              echo "invalid version label: must be non-empty, not . or .., and contain only A-Za-z0-9._-" >&2
+              exit 1
+              ;;
           esac
-          echo "value=$V" >> "$GITHUB_OUTPUT"
+          printf 'value=%s\n' "$V" >> "$GITHUB_OUTPUT"
 
       - name: Run PR gate
         run: make check
 
       - name: Build Linux binary with embedded web
-        run: make build VERSION="${{ steps.version.outputs.value }}"
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: make build VERSION="$VERSION"
 
       - name: Verify built version
-        run: ./bin/agent-groups version | grep -F "${{ steps.version.outputs.value }}"
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: ./bin/agent-groups version | grep -F -- "$VERSION"
 
       # Hub-hosted node binaries + manifest for node self-update. deploy.sh
       # uploads dist/node/<version>/ to <dataDir>/node-dist/<version>/ when
       # present; old nodes without the node.update handler need one manual
       # upgrade first.
       - name: Build hub-hosted node distribution
-        run: ./scripts/build-node-dist.sh "${{ steps.version.outputs.value }}"
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: ./scripts/build-node-dist.sh "$VERSION"
 
       - name: Configure deploy SSH
         env:
@@ -91,4 +107,5 @@ jobs:
         env:
           DEPLOY_HOST: 43.153.79.19
           DEPLOY_USER: root
-        run: bash scripts/deploy.sh "${{ steps.version.outputs.value }}"
+          VERSION: ${{ steps.version.outputs.value }}
+        run: bash scripts/deploy.sh "$VERSION"

@@ -90,4 +90,5 @@ go test ./test/architecture -count=1 -v
 - 新增 `runtime.Port` 契约符号时，显式更新 `allowedRuntimePortSymbols`（定义在 `checker.go` 顶部，来源 `internal/runtime/port.go`）并评审；这样 `internal/app` 不会意外使用 `runtime.Manager` 等执行实现。
 - 包移动/重命名会让 allowlist stale，`TestRepositoryBoundaries` 报错提示更新；这是有意的。
 - 运行环境：`checker` 以 `GOWORK=off`、`GOTOOLCHAIN=local`、`GOPROXY=off`、`GOSUMDB=off`、`GOFLAGS=`、`go list -mod=readonly` 只读运行，需要本机有与 `go.mod` 兼容的 Go（当前 1.27+）。
+- **Workflow 静态检查（ENG-01）**：`workflows_test.go` 用 `gopkg.in/yaml.v3` 解析 `.github/workflows/*.yml`（及 `.yaml`）的每个 `run:` 标量，禁止其中出现任何 `${{ ... }}` 表达式，避免 `github.*` / `inputs.*` / `steps.*` 等值在 shell 看到脚本前被展开造成命令注入；需要传入脚本的值必须写在步骤 `env:` 中，在 shell 里加引号并校验后再使用。`TestFindRunInterpolationsDetectsBadWorkflow` 用坏样例自测扫描器；`go test ./test/architecture` 与 `make check` / `make test-contract` 都会运行。
 - 检查是静态/import 级：不做运行时数据目录断言（仍由 distributed F11 负责），不做类型检查；`go list ./...` 忽略嵌套 module 与 `testdata`，所以 fixture module 由自测显式加载。`f10-hub-only-protocol` 仅在 `internal/nodewire` 与 `internal/node` 同时存在时运行；仓库测试另断言当前观察到 12 个帧类型和 1 个 dial，缺包会让统计为 0 并使测试失败，避免静默跳过。
