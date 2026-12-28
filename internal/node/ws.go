@@ -170,6 +170,12 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 			"compatMin", welcome.NodeCompatMin, "compatMax", welcome.NodeCompatMax)
 	}
 	fmt.Printf("node websocket connected: %s (%s)\n", cfg.Name, cfg.NodeID)
+	if c.OnConnected != nil {
+		c.OnConnected()
+	}
+	// REL-4: if this build rolled back to the previous binary, report the
+	// failed update command now that the hub connection is live.
+	c.flushUpdateFailureReport(writer)
 
 	heartbeat := time.NewTicker(wsHeartbeatInterval)
 	defer heartbeat.Stop()

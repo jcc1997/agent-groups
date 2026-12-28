@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/nodewire"
 )
 
 func (s *Server) handleIssueNodeJoinToken(w http.ResponseWriter, r *http.Request) {
@@ -143,14 +144,51 @@ func (s *Server) handleNodeModelsRefresh(w http.ResponseWriter, r *http.Request)
 }
 
 // handleRequestNodeUpdate is POST /api/v1/nodes/{id}/update (boss token): pick
-// a newer hub-hosted build for the node's platform and send node.update.
+// a newer hub-hosted build for the node's platform and send node.update. An
+// optional body {"action":"rollback"} asks the node to restore its `.prev`
+// build instead (REL-4); an empty body or {"action":"update"} updates.
 func (s *Server) handleRequestNodeUpdate(w http.ResponseWriter, r *http.Request) {
-	ticket, err := s.app.RequestNodeUpdate(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeError(w, err)
-		return
+	var in struct {
+		Action string `json:"action"`
 	}
-	writeOK(w, ticket)
+	if r.Body != nil {
+		defer func() { _ = r.Body.Close() }()
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			if isTimeoutError(err) {
+				writeError(w, shared.NewError(shared.CodeRequestTimeout, "request body read timed out").WithRetryable())
+				return
+			}
+			writeError(w, shared.BadArg("read request body failed"))
+			return
+		}
+		if strings.TrimSpace(string(raw)) != "" {
+			if err := json.Unmarshal(raw, &in); err != nil {
+				writeError(w, shared.BadArg("invalid JSON body: "+err.Error()))
+				return
+			}
+		}
+	}
+	action := strings.TrimSpace(in.Action)
+	id := r.PathValue("id")
+	switch action {
+	case "", nodewire.NodeUpdateActionUpdate:
+		ticket, err := s.app.RequestNodeUpdate(r.Context(), id)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeOK(w, ticket)
+	case nodewire.NodeUpdateActionRollback:
+		ticket, err := s.app.RequestNodeRollback(r.Context(), id)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeOK(w, ticket)
+	default:
+		writeError(w, shared.BadArg("unknown node update action "+action+" (want update or rollback)"))
+	}
 }
 
 func (s *Server) handleNodeJoinCommandHint(w http.ResponseWriter, r *http.Request) {
