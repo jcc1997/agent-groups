@@ -72,6 +72,7 @@ export async function waitForHashTarget(
   if (immediate) return immediate
   const timeoutMs = Math.max(0, options.timeoutMs ?? HASH_TARGET_TIMEOUT_MS)
   if (timeoutMs === 0) return null
+  if (typeof window === 'undefined') return null
   if (options.signal?.aborted) return null
   const intervalMs = Math.max(1, options.intervalMs ?? HASH_TARGET_POLL_MS)
 
@@ -83,13 +84,18 @@ export async function waitForHashTarget(
     const finish = (element: HTMLElement | null): void => {
       if (settled) return
       settled = true
-      if (timer !== null) window.clearTimeout(timer)
+      if (timer !== null && typeof window !== 'undefined') window.clearTimeout(timer)
       options.signal?.removeEventListener('abort', onAbort)
       resolve(element)
     }
     const onAbort = (): void => finish(null)
     const tick = (): void => {
       if (settled) return
+      if (typeof window === 'undefined' || typeof document === 'undefined') {
+        // The DOM was torn down while waiting (test teardown / navigation away).
+        finish(null)
+        return
+      }
       if (options.signal?.aborted) {
         finish(null)
         return
