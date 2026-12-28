@@ -161,14 +161,19 @@ func TestMaintenanceTotalCapTruncatesFreshActiveFiles(t *testing.T) {
 	blob := make([]byte, 700*1024)
 	older := filepath.Join(obsDir, "traces.jsonl")
 	newer := filepath.Join(obsDir, "metrics.jsonl")
-	for _, p := range []string{older, newer} {
-		if err := os.WriteFile(p, blob, 0o600); err != nil {
-			t.Fatalf("write: %v", err)
-		}
+	// Pin the older file's mtime before creating the newer one: the app's
+	// startup maintenance loop runs concurrently with the test, and if it saw
+	// both fresh files with the same mtime it could tie-break by name
+	// (metrics.jsonl first) and leave traces.jsonl over the total cap.
+	if err := os.WriteFile(older, blob, 0o600); err != nil {
+		t.Fatalf("write: %v", err)
 	}
 	t1 := time.Now().Add(-10 * time.Second)
 	if err := os.Chtimes(older, t1, t1); err != nil {
 		t.Fatalf("chtimes: %v", err)
+	}
+	if err := os.WriteFile(newer, blob, 0o600); err != nil {
+		t.Fatalf("write: %v", err)
 	}
 	yesterday := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02") + ".jsonl"
 	today := time.Now().UTC().Format("2006-01-02") + ".jsonl"
