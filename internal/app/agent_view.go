@@ -418,6 +418,8 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		// prompt; role/persona/skills are in the final SystemPrompt above.
 		"AG_AGENT_GUIDANCE": agents.CommonPrompt(),
 		"AG_AGENT_SKILLS":   string(skillsJSON),
+		// Advisory only: AG_AGENT_LANGUAGE is just an env hint for runtimes;
+		// built-in prompts, skills and tool descriptions stay Chinese.
 		"AG_AGENT_LANGUAGE": eff.Language,
 	}
 	if agent.Role == shared.RoleNiuma {

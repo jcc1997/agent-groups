@@ -44,7 +44,7 @@ func (a *App) requireProjectWriter(ctx context.Context, actorID string) *shared.
 		return internal(err)
 	}
 	if !found || ag.Role != shared.RoleCoS {
-		return shared.Forbidden("project writes are only allowed for the cos (Boss uses HTTP)")
+		return shared.Forbidden("project writes are only allowed for the cos")
 	}
 	return nil
 }

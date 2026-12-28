@@ -398,7 +398,7 @@ func taskOwnerRunnableError(ownerID, ownerName string, owner shared.Agent, found
 		}
 	}
 	msg := "task owner is not runnable: " + ownerName + " (" + ownerID + ") is " + owner.Status
-	hint := "task was not assigned: start/wake " + ownerName + " first (CoS/Boss `agent_start` or UI), then retry task_assign, or assign to another runnable niuma (idle/running/starting/stalled); no auto-restart or auto-reassign was attempted"
+	hint := "task was not assigned: start/wake " + ownerName + " first (CoS `agent_start` or the owner's Leader `worker_start`), then retry task_assign, or assign to another runnable niuma (idle/running/starting/stalled); no auto-restart or auto-reassign was attempted"
 	return &shared.Error{
 		Code:    shared.CodeConflict,
 		Message: msg,

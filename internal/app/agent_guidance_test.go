@@ -205,13 +205,19 @@ func TestAgentFacingPromptAndSkillGuidance(t *testing.T) {
 
 // TestCoSPageContextGuidance pins the PRD-02 stripped page-context contract:
 // the Boss page context never reaches any agent, so CoS must confirm the
-// Boss's current page with page_router action=current before acting on
-// "this page", and only then push/replace.
+// current page with page_router action=current before acting on "this page",
+// and only then push/replace. The shared tool descriptions are visible to
+// every role, so page_router names the page without Boss-layer wording.
 func TestCoSPageContextGuidance(t *testing.T) {
 	spec := toolRegistry["page_router"].spec
-	for _, want := range []string{"Boss 页面上下文不随消息送达", "先调 action=current", "push/replace"} {
+	for _, want := range []string{"页面上下文不随消息送达", "先调 action=current", "push/replace"} {
 		if !strings.Contains(spec.Description, want) {
 			t.Fatalf("page_router description missing %q: %s", want, spec.Description)
+		}
+	}
+	for _, banned := range []string{"Boss", "boss"} {
+		if strings.Contains(spec.Description, banned) {
+			t.Fatalf("page_router description must not name %q: %s", banned, spec.Description)
 		}
 	}
 	var schema struct {
@@ -224,10 +230,13 @@ func TestCoSPageContextGuidance(t *testing.T) {
 	if err := json.Unmarshal(spec.InputSchema, &schema); err != nil {
 		t.Fatalf("page_router schema is not valid JSON: %v", err)
 	}
-	for _, want := range []string{"current", "Boss 当前页", "页面上下文不随消息送达"} {
+	for _, want := range []string{"current", "当前页", "页面上下文不随消息送达"} {
 		if !strings.Contains(schema.Properties.Action.Description, want) {
 			t.Fatalf("page_router action description missing %q: %s", want, schema.Properties.Action.Description)
 		}
+	}
+	if strings.Contains(schema.Properties.Action.Description, "Boss") {
+		t.Fatalf("page_router action description must not name Boss: %s", schema.Properties.Action.Description)
 	}
 	if !strings.Contains(agents.CommonPrompt(), "页面上下文不随消息送达") {
 		t.Fatalf("CommonPrompt missing page context rule")
@@ -433,14 +442,14 @@ func TestAgentFacingToolDescriptionsAndHints(t *testing.T) {
 		[]string{
 			"空 = 全体 Niuma", "文本「@名字」不参与路由", "强制召回房间里的 Leader",
 			"notice 仅 Leader 在 Leader 房", "handback 仅 Niuma", "final_rollup、proposal 仅 Leader",
-			"decision 由请求接收方或 Boss", "顶层参数 interrupt",
+			"decision 由请求接收方发", "CoS 的 mentions", "顶层参数 interrupt",
 		},
-		[]string{"mentions 仅由 boss/cos 触发强制召回 Leader"},
+		[]string{"mentions 仅由 boss/cos 触发强制召回 Leader", "Boss", "boss/cos"},
 	)
 	sayProps := guidanceToolProps(t, "room_say")
 	guidanceContainsAll(t, "room_say mentions schema", sayProps["mentions"].Description,
-		[]string{"空 = 全体 Niuma", "文本「@名字」不路由", "强制召回房间里的 Leader"},
-		[]string{"仅 boss/cos 的 mention 生效"},
+		[]string{"空 = 全体 Niuma", "文本「@名字」不路由", "强制召回房间里的 Leader", "CoS 的 mentions"},
+		[]string{"仅 boss/cos 的 mention 生效", "Boss", "boss/cos"},
 	)
 	rawSaySchema := string(toolRegistry["room_say"].spec.InputSchema)
 	guidanceContainsAll(t, "room_say kind schema", rawSaySchema,
@@ -471,14 +480,18 @@ func TestAgentFacingToolDescriptionsAndHints(t *testing.T) {
 
 	for _, tool := range []string{"knowledge_list", "knowledge_read", "knowledge_search"} {
 		guidanceContainsAll(t, tool+" description", toolRegistry[tool].spec.Description,
-			[]string{"Niuma 不可读", "root=project 与 kb_", "kb_* 是项目知识快捷入口"}, nil)
+			[]string{"Niuma 不可读", "共享根", "root=project 与 kb_", "kb_* 是项目知识快捷入口"},
+			[]string{"Boss", "boss 根"})
 	}
 	guidanceContainsAll(t, "knowledge_write description", toolRegistry["knowledge_write"].spec.Description,
-		[]string{"agent 根任意角色可写本人目录", "boss/project 根仅 Leader/CoS 可写", "root=project 与 kb_write", "kb_* 是项目知识快捷入口"}, nil)
+		[]string{"agent 根任意角色可写本人目录", "共享根/project 根仅 Leader/CoS 可写", "root=project 与 kb_write", "kb_* 是项目知识快捷入口"},
+		[]string{"Boss", "boss 根"})
 	guidanceContainsAll(t, "knowledge_append description", toolRegistry["knowledge_append"].spec.Description,
-		[]string{"agent 根任意角色可写本人目录", "boss/project 根仅 Leader/CoS 可写", "root=project 与 kb_write"}, nil)
+		[]string{"agent 根任意角色可写本人目录", "共享根/project 根仅 Leader/CoS 可写", "root=project 与 kb_write"},
+		[]string{"Boss", "boss 根"})
 	guidanceContainsAll(t, "knowledge_delete description", toolRegistry["knowledge_delete"].spec.Description,
-		[]string{"agent 根任意角色可删本人目录", "boss/project 根仅 Leader/CoS 可删", "root=project 与 kb_delete"}, nil)
+		[]string{"agent 根任意角色可删本人目录", "共享根/project 根仅 Leader/CoS 可删", "root=project 与 kb_delete"},
+		[]string{"Boss", "boss 根"})
 	for _, tool := range []string{"kb_search", "kb_read", "kb_context"} {
 		guidanceContainsAll(t, tool+" description", toolRegistry[tool].spec.Description,
 			[]string{"任意角色可读", "同一项目知识库", "kb_* 是项目知识快捷入口"}, nil)
@@ -652,8 +665,8 @@ func TestDeliveryRequeueSiteHintPerRole(t *testing.T) {
 
 // TestAgentHintsPutExecutablePathsBeforeBossSteps pins AG-16: Agent-visible
 // rejections name the tool the caller can actually run (and the parameters /
-// ids it needs) first, and only then point to a Boss UI/HTTP step when that
-// is the only path left.
+// ids it needs) first, and only then point to a CoS/management UI step when
+// that is the only path left. Team-visible hints never name Boss (AG-14).
 func TestAgentHintsPutExecutablePathsBeforeBossSteps(t *testing.T) {
 	ctx := context.Background()
 	env := newAppEnv(t)
@@ -666,27 +679,27 @@ func TestAgentHintsPutExecutablePathsBeforeBossSteps(t *testing.T) {
 		t.Fatalf("leader agent_list = %v, want TOOL_FORBIDDEN", toolErr)
 	}
 	guidanceContainsAll(t, "agent_* non-cos hint", toolErr.Hint,
-		[]string{"worker_list", "worker_config", "worker_spawn", "worker_start", "CoS", "Boss", "Settings"},
-		[]string{"HTTP API", "leaders/niuma keep"},
+		[]string{"worker_list", "worker_config", "worker_spawn", "worker_start", "CoS", "ask the CoS to make this change"},
+		[]string{"HTTP API", "leaders/niuma keep", "Boss", "boss", "Settings"},
 	)
-	if strings.Index(toolErr.Hint, "worker_list") > strings.Index(toolErr.Hint, "Boss") {
+	if strings.Index(toolErr.Hint, "worker_list") > strings.Index(toolErr.Hint, "ask the CoS") {
 		t.Fatalf("agent_* non-cos hint should lead with agent tools: %q", toolErr.Hint)
 	}
 
-	// Creating the singleton cos is a Boss onboarding step; inspect first.
+	// Creating the singleton cos is a one-time onboarding step; inspect first.
 	_, toolErr = env.callTool(cosID, "agent_create", map[string]any{"role": "cos", "name": "S2", "runtime": "dsh"})
 	if toolErr == nil || toolErr.Code != shared.CodeCoSExists {
 		t.Fatalf("agent_create cos = %v, want COS_EXISTS", toolErr)
 	}
 	guidanceContainsAll(t, "agent_create cos hint", toolErr.Hint,
-		[]string{"agent_create", "leader|niuma", "agent_list", `"role":"cos"`, "agent_get", "Boss", "POST /api/v1/cos", "onboarding step 06"},
-		[]string{"use POST /api/v1/cos (onboarding step 06); agent_create only supports"},
+		[]string{"agent_create", "leader|niuma", "agent_list", `"role":"cos"`, "agent_get", "POST /api/v1/cos", "onboarding step 06"},
+		[]string{"use POST /api/v1/cos (onboarding step 06); agent_create only supports", "Boss", "boss"},
 	)
 	if strings.Index(toolErr.Hint, "agent_list") > strings.Index(toolErr.Hint, "POST /api/v1/cos") {
-		t.Fatalf("agent_create cos hint should offer agent_list before the Boss HTTP path: %q", toolErr.Hint)
+		t.Fatalf("agent_create cos hint should offer agent_list before the HTTP path: %q", toolErr.Hint)
 	}
 
-	// allowCreateNiuma=false: CoS agent_update path before asking the Boss.
+	// allowCreateNiuma=false: CoS agent_update path first, then ask the CoS.
 	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"permissions":{"allowCreateNiuma":false}}`)); err != nil {
 		t.Fatalf("disable allowCreateNiuma: %v", err)
 	}
@@ -695,11 +708,11 @@ func TestAgentHintsPutExecutablePathsBeforeBossSteps(t *testing.T) {
 		t.Fatalf("worker_spawn allowCreateNiuma=false = %v, want TOOL_FORBIDDEN", toolErr)
 	}
 	guidanceContainsAll(t, "worker_spawn allowCreateNiuma hint", toolErr.Hint,
-		[]string{"agent_update", `"agentId":"` + leaderID + `"`, `"allowCreateNiuma":true`, leaderID, "CoS", "Boss", "Settings"},
-		[]string{"boss can enable"},
+		[]string{"agent_update", `"agentId":"` + leaderID + `"`, `"allowCreateNiuma":true`, leaderID, "CoS", "ask the CoS"},
+		[]string{"boss can enable", "Boss", "boss", "Settings"},
 	)
-	if strings.Index(toolErr.Hint, "agent_update") > strings.Index(toolErr.Hint, "Boss") {
-		t.Fatalf("allowCreateNiuma hint should offer agent_update before the Boss: %q", toolErr.Hint)
+	if strings.Index(toolErr.Hint, "agent_update") > strings.Index(toolErr.Hint, "ask the CoS") {
+		t.Fatalf("allowCreateNiuma hint should offer agent_update before asking the CoS: %q", toolErr.Hint)
 	}
 
 	// max_niuma: free a slot with worker_stop/worker_archive or CoS agent_update.
@@ -712,27 +725,27 @@ func TestAgentHintsPutExecutablePathsBeforeBossSteps(t *testing.T) {
 		t.Fatalf("second worker_spawn = %v, want CONFLICT", toolErr)
 	}
 	guidanceContainsAll(t, "max_niuma hint", toolErr.Hint,
-		[]string{"worker_list", "worker_stop", "worker_archive", "agentId", "agent_update", "leaderId", `"maxNiuma"`, "CoS", "Boss", "Settings"},
-		[]string{"boss/cos", "ask the boss/cos"},
+		[]string{"worker_list", "worker_stop", "worker_archive", "agentId", "agent_update", "leaderId", `"maxNiuma"`, "CoS", "ask the CoS"},
+		[]string{"boss/cos", "ask the boss/cos", "Boss", "boss", "Settings"},
 	)
-	if strings.Index(toolErr.Hint, "agent_update") > strings.Index(toolErr.Hint, "Boss") {
-		t.Fatalf("max_niuma hint should offer agent_update before the Boss: %q", toolErr.Hint)
+	if strings.Index(toolErr.Hint, "agent_update") > strings.Index(toolErr.Hint, "ask the CoS") {
+		t.Fatalf("max_niuma hint should offer agent_update before asking the CoS: %q", toolErr.Hint)
 	}
 
-	// Incompatible node: agent can pick another nodeId; Boss update step last.
+	// Incompatible node: agent can pick another nodeId; CoS/management step last.
 	incompatErr, ok := shared.AsError(nodeIncompatibleError(shared.Node{ID: "node_old", Name: "old-node", Version: "v1.0.0"}))
 	if !ok {
 		t.Fatalf("nodeIncompatibleError is not a structured error")
 	}
 	guidanceContainsAll(t, "node compatibility hint", incompatErr.Hint,
-		[]string{"node_list", "nodeId", "node_old", "compatible", "Boss", "Settings → 执行节点 → 更新", "/update"},
-		[]string{"update the node first"},
+		[]string{"node_list", "nodeId", "node_old", "compatible", "ask the CoS", "Settings → 执行节点 → 更新", "/update"},
+		[]string{"update the node first", "Boss", "boss"},
 	)
-	if strings.Index(incompatErr.Hint, "node_list") > strings.Index(incompatErr.Hint, "Boss") {
-		t.Fatalf("node compatibility hint should offer node_list before the Boss: %q", incompatErr.Hint)
+	if strings.Index(incompatErr.Hint, "node_list") > strings.Index(incompatErr.Hint, "ask the CoS") {
+		t.Fatalf("node compatibility hint should offer node_list before asking the CoS: %q", incompatErr.Hint)
 	}
 
-	// No online node: node_list first, then Boss start/join node.
+	// No online node: node_list first, then ask the CoS to start/join a node.
 	noNode := newNodeModeEnv(t)
 	_, err := noNode.app.defaultNodeID(ctx)
 	serr, ok := shared.AsError(err)
@@ -740,11 +753,11 @@ func TestAgentHintsPutExecutablePathsBeforeBossSteps(t *testing.T) {
 		t.Fatalf("defaultNodeID without nodes = %v, want NODE_OFFLINE", err)
 	}
 	guidanceContainsAll(t, "no online node hint", serr.Hint,
-		[]string{"node_list", "nodeId", "Boss", "ag-node", "Setup step 05", "Settings → 执行节点"},
-		[]string{"start or join an ag-node first"},
+		[]string{"node_list", "nodeId", "ask the CoS", "ag-node", "Setup step 05", "Settings → 执行节点"},
+		[]string{"start or join an ag-node first", "Boss", "boss"},
 	)
-	if strings.Index(serr.Hint, "node_list") > strings.Index(serr.Hint, "Boss") {
-		t.Fatalf("no online node hint should offer node_list before the Boss: %q", serr.Hint)
+	if strings.Index(serr.Hint, "node_list") > strings.Index(serr.Hint, "ask the CoS") {
+		t.Fatalf("no online node hint should offer node_list before asking the CoS: %q", serr.Hint)
 	}
 
 	// Multiple online nodes: node_list + nodeId, not a UI creation form.
@@ -862,6 +875,180 @@ func TestCommonPromptToolOverviewRegistered(t *testing.T) {
 	} {
 		if !seen[tool] {
 			t.Fatalf("CommonPrompt tool overview missing manager tool %q", tool)
+		}
+	}
+}
+
+// TestLanguageConfigIsEnvHintOnly pins AG-13: the language field only writes
+// the advisory AG_AGENT_LANGUAGE environment variable. The schemas say so
+// explicitly and setting language=en leaves the built-in Chinese prompt and
+// tool surface untouched.
+func TestLanguageConfigIsEnvHintOnly(t *testing.T) {
+	type prop struct {
+		Type        string   `json:"type"`
+		Description string   `json:"description"`
+		Enum        []string `json:"enum"`
+	}
+	propsOf := func(tool string) map[string]prop {
+		t.Helper()
+		def, ok := toolRegistry[tool]
+		if !ok {
+			t.Fatalf("tool %s not registered", tool)
+		}
+		var schema struct {
+			Properties map[string]prop `json:"properties"`
+		}
+		if err := json.Unmarshal(def.spec.InputSchema, &schema); err != nil {
+			t.Fatalf("%s schema is not valid JSON: %v", tool, err)
+		}
+		return schema.Properties
+	}
+	wants := []string{"AG_AGENT_LANGUAGE", "环境变量", "不翻译", "内置提示词", "zh", "en"}
+	for _, tool := range []string{"agent_create", "agent_update"} {
+		p, ok := propsOf(tool)["language"]
+		if !ok {
+			t.Fatalf("%s schema missing language property", tool)
+		}
+		if p.Type != "string" {
+			t.Fatalf("%s language type = %q, want string", tool, p.Type)
+		}
+		for _, want := range wants {
+			if !strings.Contains(p.Description, want) {
+				t.Fatalf("%s language description missing %q: %s", tool, want, p.Description)
+			}
+		}
+		if got := strings.Join(p.Enum, ","); got != "zh,en" {
+			t.Fatalf("%s language enum = %q, want zh,en", tool, got)
+		}
+	}
+	for _, tool := range []string{"worker_spawn", "worker_config"} {
+		desc := propsOf(tool)["config"].Description
+		for _, want := range []string{"AG_AGENT_LANGUAGE", "不翻译", "内置提示词"} {
+			if !strings.Contains(desc, want) {
+				t.Fatalf("%s config description missing %q: %s", tool, want, desc)
+			}
+		}
+	}
+
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("Language Leader")
+	ctx := context.Background()
+	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"language":"en"}`)); err != nil {
+		t.Fatalf("set language en: %v", err)
+	}
+	ag, found, err := env.store.GetAgent(ctx, leaderID)
+	if err != nil || !found {
+		t.Fatalf("get leader: found=%v err=%v", found, err)
+	}
+	spec, serr := env.app.buildAgentSpec(ctx, ag)
+	if serr != nil {
+		t.Fatalf("buildAgentSpec: %v", serr)
+	}
+	if spec.Env["AG_AGENT_LANGUAGE"] != "en" {
+		t.Fatalf("AG_AGENT_LANGUAGE = %q, want en", spec.Env["AG_AGENT_LANGUAGE"])
+	}
+	if !strings.Contains(spec.SystemPrompt, agents.CommonPrompt()) ||
+		!strings.Contains(spec.SystemPrompt, "你是 Agent Groups 上的一位团队成员") ||
+		!strings.Contains(spec.SystemPrompt, "共同提示词") {
+		t.Fatalf("language=en must not translate the built-in Chinese prompt")
+	}
+}
+
+// TestTeamVisibleTextDoesNotNameBoss pins AG-14: tool descriptions/schemas
+// (sent to every role), the shared/Leader/Niuma prompts and default skills,
+// Leader/Niuma personas, and representative team-visible error hints only
+// name CoS, never Boss. Boss stays in the CoS layer (prompt and CoS skills).
+func TestTeamVisibleTextDoesNotNameBoss(t *testing.T) {
+	hasBoss := func(s string) bool {
+		return strings.Contains(strings.ToLower(s), "boss") || strings.Contains(strings.ToLower(s), "secretary")
+	}
+	specs := (&App{}).ToolSpecs()
+	if len(specs) != wantToolCount {
+		t.Fatalf("tool specs = %d, want %d", len(specs), wantToolCount)
+	}
+	for _, spec := range specs {
+		text := spec.Description + "\n" + string(spec.InputSchema)
+		// "boss" remains only as the technical knowledge-root enum value.
+		cleaned := strings.ReplaceAll(text, `"boss"`, "")
+		if hasBoss(cleaned) {
+			t.Fatalf("tool %s description/schema names Boss: %s", spec.Name, text)
+		}
+	}
+
+	for name, text := range map[string]string{
+		"common prompt": agents.CommonPrompt(),
+		"leader prompt": agents.LeaderPrompt(),
+		"niuma prompt":  agents.NiumaPrompt(),
+	} {
+		if hasBoss(text) {
+			t.Fatalf("%s names Boss", name)
+		}
+	}
+	teamSkills := append(append([]string{}, agents.DefaultLeaderSkillIDs...), agents.DefaultNiumaSkillIDs...)
+	for _, id := range teamSkills {
+		_, content := agents.SkillContent(id)
+		if hasBoss(content) {
+			t.Fatalf("team skill %q names Boss", id)
+		}
+	}
+	for _, seed := range agents.PersonaSeeds() {
+		if seed.Role == shared.RoleCoS {
+			continue
+		}
+		if hasBoss(seed.Name + "\n" + seed.Description + "\n" + seed.Body) {
+			t.Fatalf("persona %s names Boss", seed.ID)
+		}
+	}
+
+	// Boss-layer wording stays in the CoS prompt and CoS skills.
+	if !strings.Contains(agents.CoSPrompt(), "Boss") {
+		t.Fatalf("CoS prompt should keep Boss-layer wording")
+	}
+	for _, id := range agents.DefaultCoSSkillIDs {
+		_, content := agents.SkillContent(id)
+		if !strings.Contains(content, "Boss") {
+			t.Fatalf("CoS skill %q should keep Boss-layer wording", id)
+		}
+	}
+
+	// Representative team-visible error paths: message and hint never name Boss.
+	env := newAppEnv(t)
+	ctx := context.Background()
+	leaderID, _, _ := env.createLeader("Team Text Leader")
+	errs := map[string]*shared.Error{}
+	stopped := shared.Agent{ID: "agent_stopped", Name: "Stopped Niuma", Role: shared.RoleNiuma, Status: shared.AgentStopped}
+	errs["task owner runnable"] = taskOwnerRunnableError(stopped.ID, stopped.Name, stopped, true)
+	if e, ok := shared.AsError(nodeIncompatibleError(shared.Node{ID: "node_x", Name: "node-x", Version: "v0.1.0"})); ok {
+		errs["node incompatible"] = e
+	}
+	noNode := newNodeModeEnv(t)
+	if _, err := noNode.app.defaultNodeID(ctx); err != nil {
+		if e, ok := shared.AsError(err); ok {
+			errs["default node"] = e
+		}
+	}
+	if e := env.app.requireProjectWriter(ctx, leaderID); e != nil {
+		errs["project writer"] = e
+	}
+	for name, e := range errs {
+		if e == nil {
+			t.Fatalf("%s: expected an error", name)
+		}
+		if hasBoss(e.Message + " " + e.Hint) {
+			t.Fatalf("%s error names Boss: message=%q hint=%q", name, e.Message, e.Hint)
+		}
+	}
+	// Notice author labels for Leader/Niuma never show Boss, even for a
+	// legacy raw-Boss message; CoS keeps the "Boss 说的" marker.
+	rawBoss := shared.Message{AuthorID: shared.BossMemberID, AuthorKind: shared.AuthorBoss}
+	cosViewer := shared.Agent{ID: "cos-1", Role: shared.RoleCoS}
+	if got := env.app.noticeAuthorNameForAgent(ctx, cosViewer, shared.Message{AuthorID: "cos-1", AuthorKind: shared.AuthorCoS, BossAuthored: true}); !strings.Contains(got, "Boss 说的") {
+		t.Fatalf("CoS notice author = %q, want Boss marker", got)
+	}
+	for _, role := range []string{shared.RoleLeader, shared.RoleNiuma} {
+		got := env.app.noticeAuthorNameForAgent(ctx, shared.Agent{ID: "agent-" + role, Role: role}, rawBoss)
+		if hasBoss(got) {
+			t.Fatalf("%s notice author names Boss: %q", role, got)
 		}
 	}
 }

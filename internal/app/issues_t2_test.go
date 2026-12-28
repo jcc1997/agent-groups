@@ -763,7 +763,7 @@ func TestIssueT2BossNotificationsAndChanges(t *testing.T) {
 		t.Fatalf("CoS create notice fields = %v", cosCreate["fields"])
 	}
 	leaderNotices := issueT2NoticePayloads(t, env, f.leaderA)
-	leaderCreate := issueT2FindNotice(leaderNotices, "Boss 把 issue #1『Boss 新建』交给你负责")
+	leaderCreate := issueT2FindNotice(leaderNotices, "CoS 把 issue #1『Boss 新建』交给你负责")
 	if leaderCreate == nil || leaderCreate["projectId"] != f.p1 {
 		t.Fatalf("leader create notice = %v (all %v)", leaderCreate, leaderNotices)
 	}

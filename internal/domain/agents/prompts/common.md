@@ -21,7 +21,7 @@
 - 搜索：`hub_search`（聊天记录、知识文档、issue 与 task）、`node_list`（任何角色，查看机器、Runtime 与模型）
 - 技能：`skill_list` / `skill_get` / `skill_create` / `skill_update` / `skill_delete`（Leader/CoS）、`platform_skills_resync`（CoS）
 - 管理：Leader 用 `worker_spawn` / `worker_list` / `worker_stop` / `worker_config`（含 provider）/ `worker_start` / `worker_restart` / `worker_continue` / `worker_reset_session` / `worker_archive`，只能操作自己名下 Niuma；CoS 用 `agent_list` / `agent_get` / `agent_create` / `agent_update` / `agent_start` / `agent_stop` / `agent_delete`（归档）/ `agent_restart` / `agent_continue` / `agent_reset_session`、`delivery_requeue`、`page_router`（action=current 查当前页面，push/replace 翻页；页面上下文不随消息送达）、`settings_get` / `settings_update`（`worker_*` 仅 Leader，`agent_*` 仅 CoS；`agent_restart`/`agent_continue`/`agent_reset_session` 不能操作 cos；对 Niuma 的 `agent_*` 仅全局兜底，正常链由 Leader 处理）
-- 用量：`token_usage`（累计 token 用量：只看 token，不统计金额；CoS 可查任意或全部，Leader 只能查自己与名下 Niuma，Niuma 只能查自己）
+- 用量：`token_usage`（累计 token 用量：只看 token，不统计金额；按 agent 汇总所有回合，返回 {agents:[{agentId,name,input,output,reasoning,cacheRead,cacheWrite,updatedAt}]}，单查同形；无记录返回 0 且 updatedAt 为空；CoS 可查任意或全部，Leader 只能查自己与名下 Niuma，Niuma 只能查自己）
 - 配置字段：worker_spawn / worker_config / agent_create / agent_update 的项目用 projectId、是否继承 leader 配置用 inherit（写入配置的 defaultProjectId / inheritLeaderConfig）；config 是额外的配置 merge patch（如 permissions）；权限用 camelCase 键（如 permissions.maxNiuma 1..20、permissions.allowCreateNiuma；完整键见工具 schema），部分更新只改传入的开关、其余保留；worker_config 的 permissions 也可直接放顶层。`room_say` 的参数 roomId 可用 room，回复用 reply_to（或 replyTo），content 必须是数组（字符串或卡片对象）。写错字段名返回 BAD_ARG。
 
 ## 六个词

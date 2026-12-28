@@ -12,7 +12,7 @@ import (
 // registerWorkTools adds the M3 work-domain tools and project/issue/task
 // read/create/update surface (D3 §2.1).
 func registerWorkTools() {
-	registerTool("project_create", "创建项目（仅 CoS；Boss 走 HTTP）。位置二选一：repo（repoUrl/defaultBranch）或机器目录（nodeId + directory）。", `{
+	registerTool("project_create", "创建项目（仅 CoS）。位置二选一：repo（repoUrl/defaultBranch）或机器目录（nodeId + directory）。", `{
 		"type":"object","properties":{
 			"name":{"type":"string"},
 			"description":{"type":"string"},
@@ -23,7 +23,7 @@ func registerWorkTools() {
 		},"required":["name"],"additionalProperties":false}`, toolProjectCreate)
 	registerTool("project_read", "读取项目详情（含 issue 列表）。", `{
 		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolProjectRead)
-	registerTool("project_update", "更新项目（仅 CoS；Boss 走 HTTP）。空字符串清除位置/描述等字段；status=archived 归档、active 取消归档。", `{
+	registerTool("project_update", "更新项目（仅 CoS）。空字符串清除位置/描述等字段；status=archived 归档、active 取消归档。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"name":{"type":"string"},
@@ -38,12 +38,12 @@ func registerWorkTools() {
 	registerTool("work_overview", "全局工作概览（仅 CoS）：进行中项目的 issue 状态计数与当前待处理/进行中 issue 摘要，以及等在 CoS 的 Final Rollup/Proposal 请求和未分配负责人的待处理 issue。只读实时计算。", `{"type":"object","properties":{},"additionalProperties":false}`, toolWorkOverview)
 	registerTool("playbook_read", "读取项目 Playbook（任意角色可读）。", `{
 		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolPlaybookRead)
-	registerTool("playbook_update", "更新项目 Playbook（仅 CoS；Boss 走 HTTP）。覆盖保存整篇 Markdown。", `{
+	registerTool("playbook_update", "更新项目 Playbook（仅 CoS）。覆盖保存整篇 Markdown。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"content":{"type":"string"}
 		},"required":["projectId","content"],"additionalProperties":false}`, toolPlaybookUpdate)
-	registerTool("issue_create", "创建 issue（仅 CoS；Boss 走 HTTP）。默认待处理（draft），默认优先级 medium，自动分配项目内编号；track 必须为空或 Playbook 中已有 Track 名。", `{
+	registerTool("issue_create", "创建 issue（仅 CoS）。默认待处理（draft），默认优先级 medium，自动分配项目内编号；track 必须为空或 Playbook 中已有 Track 名。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"title":{"type":"string"},
@@ -65,7 +65,7 @@ func registerWorkTools() {
 		},"additionalProperties":false}`, toolIssueList)
 	registerTool("issue_read", "读取 issue 详情（含任务、项目摘要、完整 Playbook 与 Tracks）。任意角色可读。", `{
 		"type":"object","properties":{"issueId":{"type":"string"}},"required":["issueId"],"additionalProperties":false}`, toolIssueRead)
-	registerTool("issue_update", "更新 issue。CoS 可改全部字段（含 owner、状态、归档）；Leader 只能改自己负责 issue 的 frame 且不能带其它字段；Niuma 不可改。状态只能是 draft/open/cancelled（不能直接设 accepted；完成走 Leader 的 final_rollup 请求卡 + CoS/Boss 的 decision 批准，归档仅完成/取消可设 archived=true）。", `{
+	registerTool("issue_update", "更新 issue。CoS 可改全部字段（含 owner、状态、归档）；Leader 只能改自己负责 issue 的 frame 且不能带其它字段；Niuma 不可改。状态只能是 draft/open/cancelled（不能直接设 accepted；完成走 Leader 的 final_rollup 请求卡 + CoS 的 decision 批准，归档仅完成/取消可设 archived=true）。", `{
 		"type":"object","properties":{
 			"issueId":{"type":"string"},
 			"title":{"type":"string"},
@@ -78,7 +78,7 @@ func registerWorkTools() {
 			"status":{"type":"string","enum":["draft","open","cancelled"]},
 			"archived":{"type":"boolean"}
 		},"required":["issueId"],"additionalProperties":false}`, toolIssueUpdate)
-	registerTool("issue_owner", "issue 归属管理（仅 CoS；Boss 走 HTTP POST /api/v1/issues/{id}/owner）。CoS 可 claim（须指定在职 leader）/transfer/release，不受 in-flight 守卫拦截；目标是 active 且未归档的 leader。Leader/Niuma 不可调用（TOOL_FORBIDDEN）；leader 只能通过 issue_update 改自己负责 issue 的 Frame，其它写入受现有 task/白板 in-flight 守卫保护。", `{
+	registerTool("issue_owner", "issue 归属管理（仅 CoS）。CoS 可 claim（须指定在职 leader）/transfer/release，不受 in-flight 守卫拦截；目标是 active 且未归档的 leader。Leader/Niuma 不可调用（TOOL_FORBIDDEN）；leader 只能通过 issue_update 改自己负责 issue 的 Frame，其它写入受现有 task/白板 in-flight 守卫保护。", `{
 		"type":"object","properties":{
 			"issueId":{"type":"string"},
 			"action":{"type":"string","enum":["claim","transfer","release"]},

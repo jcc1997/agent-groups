@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
 	"agent-groups/internal/runtime"
@@ -185,20 +186,44 @@ func singleTokenUsageAgent(t *testing.T, out map[string]any) map[string]any {
 // recorded agents for CoS, and its description/schema.
 func TestTokenUsageToolPermissionsAndShape(t *testing.T) {
 	spec := toolRegistry["token_usage"].spec
-	for _, want := range []string{"token_usage", "只统计 token", "不统计金额", "CoS", "Leader", "Niuma", "FORBIDDEN"} {
-		if want != "token_usage" && !strings.Contains(spec.Description, want) {
+	for _, want := range []string{
+		"只统计 token", "不统计金额",
+		"按 agent 汇总", "不按 turn", "OpenCode/Claude/Codex/Pi/DSH", "未上报",
+		`{"agents":[`, "单查", "agents 数组", "无记录", "0 值", "updatedAt",
+		"CoS", "Leader", "Niuma", "FORBIDDEN",
+	} {
+		if !strings.Contains(spec.Description, want) {
 			t.Fatalf("token_usage description missing %q: %s", want, spec.Description)
 		}
 	}
+	for _, banned := range []string{"仅 OpenCode", "只有 OpenCode"} {
+		if strings.Contains(spec.Description, banned) {
+			t.Fatalf("token_usage description still claims %q: %s", banned, spec.Description)
+		}
+	}
 	var schema struct {
-		Properties           map[string]any `json:"properties"`
-		AdditionalProperties bool           `json:"additionalProperties"`
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+		AdditionalProperties bool `json:"additionalProperties"`
 	}
 	if err := json.Unmarshal(spec.InputSchema, &schema); err != nil {
 		t.Fatalf("token_usage schema invalid: %v", err)
 	}
-	if _, ok := schema.Properties["agentId"]; !ok || schema.AdditionalProperties {
+	agentIDProp, ok := schema.Properties["agentId"]
+	if !ok || schema.AdditionalProperties {
 		t.Fatalf("token_usage schema = %#v, want optional agentId and no additions", schema)
+	}
+	for _, want := range []string{"agents", "单查"} {
+		if !strings.Contains(agentIDProp.Description, want) {
+			t.Fatalf("token_usage agentId description missing %q: %s", want, agentIDProp.Description)
+		}
+	}
+	common := agents.CommonPrompt()
+	for _, want := range []string{"`token_usage`", "{agents:[", "单查同形", "无记录返回 0"} {
+		if !strings.Contains(common, want) {
+			t.Fatalf("CommonPrompt token_usage overview missing %q", want)
+		}
 	}
 
 	env := newAppEnv(t)

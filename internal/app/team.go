@@ -28,7 +28,7 @@ func registerWorkerTools() {
 			"prompt":{"type":"string","description":"可选；该 niuma 的专属 prompt，缺省回退内置 niuma-default 角色提示词"},
 			"skills":{"type":"array","items":{"type":"string"}},
 			"inherit":{"type":"boolean","description":"是否继承 leader 配置（默认 true）"},
-			"config":{"type":"object","description":"可选：config merge patch（如 permissions）"}
+			"config":{"type":"object","description":"可选：config merge patch（如 permissions；language 仅写入环境变量 AG_AGENT_LANGUAGE 作为提示，不翻译内置提示词、skill、工具描述或错误提示）"}
 		},"additionalProperties":false}`, toolWorkerSpawn)
 	registerTool("worker_list", "列出该 leader 的 niuma（leader 专用；返回状态/配置/当前任务/房间）。", `{
 		"type":"object","properties":{"status":{"type":"string","description":"可选：按生命周期状态过滤（created|starting|idle|running|stalled|stopped|error|archived）；省略列出全部"}},"additionalProperties":false}`, toolWorkerList)
@@ -46,7 +46,7 @@ func registerWorkerTools() {
 			"skills":{"type":"array","items":{"type":"string"}},
 			"inherit":{"type":"boolean","description":"是否继承 leader 配置（默认 true）；写入 config.inheritLeaderConfig"},
 			"permissions":`+permissionsSchemaJSON+`,
-			"config":{"type":"object","description":"可选：额外 config merge-patch（键名同 Agent 配置：defaultProjectId、inheritLeaderConfig、language、model、permissionMode、permissions、personaTemplateId、prompt、provider、roleTemplate、runtime、skills；未知键 BAD_ARG；与扁平字段同用时扁平字段优先）"}
+			"config":{"type":"object","description":"可选：额外 config merge-patch（键名同 Agent 配置：defaultProjectId、inheritLeaderConfig、language、model、permissionMode、permissions、personaTemplateId、prompt、provider、roleTemplate、runtime、skills；未知键 BAD_ARG；与扁平字段同用时扁平字段优先）；其中 language 仅写入环境变量 AG_AGENT_LANGUAGE 作为提示，不翻译内置提示词、skill、工具描述或错误提示（均为中文）"}
 		},"required":["agentId"],"additionalProperties":false}`, toolWorkerConfig)
 	registerTool("worker_start", "启动一个 niuma（leader 专用；只能操作自己名下 Niuma；created/stopped/starting/stalled 走启动，idle/running 幂等返回，error 会重启恢复；archived 拒绝）。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolWorkerStart)
@@ -97,7 +97,7 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	}
 	if !leaderEff.AllowCreateNiuma {
 		return shared.WorkerCreated{}, shared.NewError(shared.CodeToolForbidden, "leader is not allowed to create niuma").
-			WithHint("permissions.allowCreateNiuma is false on leader " + agentDisplayName(leader.Name, leader.ID) + " (leaderId=" + leaderID + "): the CoS can enable it with agent_update {\"agentId\":\"" + leaderID + "\",\"permissions\":{\"allowCreateNiuma\":true}}, then retry; leaders should ask the CoS, or ask the Boss to enable it in Settings; nothing was created")
+			WithHint("permissions.allowCreateNiuma is false on leader " + agentDisplayName(leader.Name, leader.ID) + " (leaderId=" + leaderID + "): the CoS can enable it with agent_update {\"agentId\":\"" + leaderID + "\",\"permissions\":{\"allowCreateNiuma\":true}}, then retry; leaders should ask the CoS; nothing was created")
 	}
 	// Fast fail before placement/validation work; the authoritative max_niuma
 	// check runs inside the create transaction below together with the insert.
@@ -419,7 +419,7 @@ func activeNiumaCountQ(ctx context.Context, q ports.Queries, leaderID, skipAgent
 // names the limit and the hint gives an actionable path.
 func maxNiumaReached(max int) *shared.Error {
 	return shared.Conflict("leader has reached max_niuma (" + itoa(max) + ")").
-		WithHint("free a slot first: worker_list lists this leader's niuma, then call worker_stop or worker_archive {\"agentId\":\"<niumaId>\"} (stopped/archived niuma no longer count); or have the CoS raise the limit with agent_update {\"agentId\":\"<leaderId>\",\"permissions\":{\"maxNiuma\":<1..20>}} (agent_list shows leaderId; leaders ask the CoS, or ask the Boss in Settings); no new niuma was started")
+		WithHint("free a slot first: worker_list lists this leader's niuma, then call worker_stop or worker_archive {\"agentId\":\"<niumaId>\"} (stopped/archived niuma no longer count); or have the CoS raise the limit with agent_update {\"agentId\":\"<leaderId>\",\"permissions\":{\"maxNiuma\":<1..20>}} (agent_list shows leaderId; leaders ask the CoS); no new niuma was started")
 }
 
 // ListWorkers lists a leader's niuma with projections (MCP + boss HTTP).

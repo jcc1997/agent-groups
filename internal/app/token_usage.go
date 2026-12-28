@@ -10,9 +10,9 @@ import (
 
 // registerTokenUsageTool registers the token_usage read-only query tool.
 func registerTokenUsageTool() {
-	registerTool("token_usage", "查询 agent 的累计 token 用量（只统计 token，不统计金额/cost）。统计 input/output/reasoning/cacheRead/cacheWrite。agentId 省略：CoS 返回所有有记录 agent（含名称）；Leader/Niuma 返回自己。权限：CoS 可查任意 agent；Leader 可查自己或自己名下的 Niuma；Niuma 只能查自己；其他人 FORBIDDEN。无记录返回 0 值（updatedAt 为空）。", `{
+	registerTool("token_usage", "查询 agent 的累计 token 用量（只统计 token，不统计金额/cost）。按 agent 汇总所有回合，不按 turn 或时间拆分；统计 input/output/reasoning/cacheRead/cacheWrite。内置 runtime（OpenCode/Claude/Codex/Pi/DSH）在回合上报 usage 时累计，未上报 usage 的回合不计入。返回 {\"agents\":[{\"agentId\",\"name\",\"input\",\"output\",\"reasoning\",\"cacheRead\",\"cacheWrite\",\"updatedAt\"}]}；单查与全量同形，都是 agents 数组。agentId 省略：CoS 返回所有有记录 agent（含名称），Leader/Niuma 返回自己。权限：CoS 可查任意 agent；Leader 可查自己或自己名下的 Niuma；Niuma 只能查自己；其他人 FORBIDDEN。无记录返回 0 值且 updatedAt 为空（零值只表示尚未记录到用量，不代表没有运行过）；updatedAt 是最近一次累计写入时间。", `{
 		"type":"object","properties":{
-			"agentId":{"type":"string","description":"可选：要查询的 agentId；省略时 CoS 返回所有有记录 agent，Leader/Niuma 返回自己"}
+			"agentId":{"type":"string","description":"可选：要查询的 agentId；省略时 CoS 返回所有有记录 agent，Leader/Niuma 返回自己；结果始终是 agents 数组（单查为长度 1 的 {\"agents\":[...]}）"}
 		},"additionalProperties":false}`, toolTokenUsage)
 }
 

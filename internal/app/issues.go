@@ -382,7 +382,7 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 		isCoS := actor.Role == shared.RoleCoS
 		isBoss = actor.Role == shared.RoleBoss
 		if !isLeader && !isCoS && !isBoss {
-			return shared.Forbidden("issue_update is only allowed for the cos, the responsible leader (frame), or the boss")
+			return shared.Forbidden("issue_update is only allowed for the cos or the responsible leader (frame)")
 		}
 		if isLeader {
 			if strings.TrimSpace(r.OwnerAgentID) != actor.ID {
@@ -1179,7 +1179,7 @@ func (a *App) notifyIssueCreatedByBoss(ctx context.Context, issue shared.Issue, 
 		a.bumpIssueNotice(ctx, cos.ID, issue, projectName, base, fields)
 	}
 	if owner := strings.TrimSpace(issue.OwnerAgentID); owner != "" && owner != shared.BossMemberID {
-		msg := fmt.Sprintf("Boss 把 issue #%d『%s』交给你负责", issue.Number, issue.Title)
+		msg := fmt.Sprintf("CoS 把 issue #%d『%s』交给你负责", issue.Number, issue.Title)
 		a.bumpIssueNotice(ctx, owner, issue, projectName, msg, fields)
 	}
 }

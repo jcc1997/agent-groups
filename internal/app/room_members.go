@@ -30,7 +30,7 @@ type roomMemberView struct {
 const roomMemberStatusLeft = "left"
 
 func registerRoomMembersTool() {
-	registerTool("room_members", "列出房间成员（boss/leader/cos/niuma）：role、displayName、joinedAt，agent 成员另含 agentId 与 status（idle/running/stopped/error/archived 等；归档成员仍保留为 archived，缺失 agent 记录标 left）。仅房间成员可查；默认当前房间；只读、不写审计。", `{
+	registerTool("room_members", "列出房间成员：role、displayName、joinedAt，agent 成员另含 agentId 与 status（idle/running/stopped/error/archived 等；归档成员仍保留为 archived，缺失 agent 记录标 left）。仅房间成员可查；默认当前房间；只读、不写审计。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前房间"}

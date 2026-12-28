@@ -203,11 +203,6 @@ func ownerErrorDetails(c OwnerChange, protected bool) map[string]any {
 		"inFlightTaskCount": c.InFlightTaskCount,
 		"action":            c.Action,
 		"protected":         protected,
-		"bossOverride": map[string]any{
-			"method":   "POST",
-			"path":     "/api/v1/issues/" + c.IssueID + "/owner",
-			"required": []string{"ownerAgentId", "reason", "scope"},
-		},
 	}
 }
 
@@ -228,9 +223,7 @@ func InFlightProtectedError(c OwnerChange) *shared.Error {
 	}
 	msg := fmt.Sprintf("issue is owned by another active leader and in-flight: %s — %s",
 		ownerLabel(c), strings.Join(reasons, "; "))
-	hint := fmt.Sprintf(
-		"in-flight means at least one in_progress task exists; non-owner leaders cannot change, take over or start work on another active leader's in-flight issue via issue_update or task_* tools (whiteboard writes are not guarded). issue_owner is CoS-only for agents and the CoS may claim/transfer/release regardless of in-flight work. Otherwise ask Boss to override via POST /api/v1/issues/%s/owner with {\"ownerAgentId\":\"<active leader id, or empty to release>\",\"reason\":\"...\",\"scope\":\"in-flight\"} (Boss token)",
-		c.IssueID)
+	hint := "in-flight means at least one in_progress task exists; non-owner leaders cannot change, take over or start work on another active leader's in-flight issue via issue_update or task_* tools (whiteboard writes are not guarded). issue_owner is CoS-only for agents and the CoS may claim/transfer/release regardless of in-flight work. Ask the CoS to claim/transfer/release the issue via issue_owner if this work must proceed."
 	return &shared.Error{
 		Code:    shared.CodeForbidden,
 		Message: msg,

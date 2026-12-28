@@ -622,7 +622,7 @@ func (a *App) validateRequestDecider(ctx context.Context, q ports.Queries, roomI
 	}
 	if actor.ID != recipient.ID {
 		return decisionPartError(shared.CodeForbidden, msgIndex, partIndex, requestID, "not_recipient",
-			fmt.Sprintf("messages[%d].content[%d]: only the request recipient or boss can decide request %s", msgIndex, partIndex, requestID))
+			fmt.Sprintf("messages[%d].content[%d]: only the request recipient can decide request %s", msgIndex, partIndex, requestID))
 	}
 	return nil
 }
