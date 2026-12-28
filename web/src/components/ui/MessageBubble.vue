@@ -11,7 +11,7 @@ import { messageText } from '../../lib/messageContent'
 import { estimateMessageLines, MESSAGE_COLLAPSE_LINES } from '../../lib/messageStream'
 import type { ReferenceCard } from '../../lib/referenceCards'
 import { buildThreadSummary, type ThreadSummary } from '../../lib/threadSummary'
-import type { ThreadReply } from '../../types'
+import type { ThreadReplyView } from '../../types'
 import Avatar from './Avatar.vue'
 import Icon from './Icon.vue'
 import MessageContent from './MessageContent.vue'
@@ -56,7 +56,7 @@ const props = withDefaults(defineProps<{
   /** First message id of the visual group. */
   groupId?: string
   variant?: 'timeline' | 'compact'
-  replies?: ThreadReply[]
+  replies?: ThreadReplyView[]
   /** Room pages opt into thread UI; CoS Chat leaves this off. */
   threadEnabled?: boolean
   /** Room-wide summary projection (unresolved requests); falls back to local replies. */

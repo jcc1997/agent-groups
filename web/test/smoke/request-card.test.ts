@@ -1,7 +1,7 @@
 import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatMessage as ViewChatMessage } from '../../src/types'
+import type { MessageView as ViewChatMessage } from '../../src/types'
 import { normalizeMessage, sendRequestDecision } from '../../src/api/rooms'
 import type { DecisionState, MessageContentObject, RequestState } from '../../src/api/types'
 import DecisionCard from '../../src/components/room/DecisionCard.vue'

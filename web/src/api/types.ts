@@ -280,9 +280,7 @@ export interface Message {
 }
 
 /** Client-side message wrapper: optimistic send + failure/retry state (D6 §7.5). */
-export interface ChatMessage extends Message {
-  clientRequestId?: string
-}
+export type ChatMessage = Message
 
 export type RuntimeState = 'ready' | 'missing' | 'unsupported' | 'error' | 'unknown'
 

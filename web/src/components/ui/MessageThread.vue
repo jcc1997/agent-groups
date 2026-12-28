@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import type { ThreadReply } from '../../types'
+import type { ThreadReplyView } from '../../types'
 import { orderThreadReplies } from '../../lib/threadSummary'
 import Avatar from './Avatar.vue'
 import MessageContent from './MessageContent.vue'
 import ReferenceCard from './ReferenceCard.vue'
 
 const props = defineProps<{
-  replies: ThreadReply[]
+  replies: ThreadReplyView[]
   /** Room id for request decisions inside thread replies. */
   roomId?: string
   /** Explicit project context for `#11` issue references (omitted = plain text). */
