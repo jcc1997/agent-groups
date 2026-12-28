@@ -41,6 +41,19 @@
 - [ ] **最短路径**：从请求到验收走一遍主要流程，确认消息送达、工具调用与结果落盘正常；记录时间、版本、结果与脱敏证据。
 - [ ] **记录**：发布时间、版本、SHA、核对结果、异常与处理；若 `node-dist` 上传/安装失败等导致「流水线红但主二进制已上线」（脚本会输出主二进制已上线与 node-dist 未上传的补偿指引），明确记录实际状态并按指引补上传。
 
+## 当前候选记录（2026-12-28，未发布、未授权）
+
+- **代码候选**：`78dfd40731d343fc80083ab0482a3cee4315d1c7`（`issue/10-integration`，架构整理 + B1/B3/A4 + fake script save race 修复）；本候选仍需 PR #95 合并到 `restart` 与 `main`（`release.yml` 的 `ancestry` 要求），且 **Boss 尚未授权版本/环境/回退边界**，未推 `v*` 标签、未触发 deploy。本文档与试跑证据随后以 docs-only 提交落在候选之后。
+- **验证证据**：同一代码候选上 `make verify` 首跑失败仅因已知 `TestRunWSSnapshotFramesAndHello` 超时（孤立 `-race` 0.67s 通过）；同 SHA 完整复跑 **VERIFY OK**（10:57：`check` web 95/1146 + preview 25 + PR gate OK；`test-contract` 架构 1.45s + conformance 55.2s；`test-race` 全通过；`test-distributed` F1–F11 ALL PASS 63.3s；`e2e` 64/64 255.8s）。`make e2e` 另连续两次 64/64（252.4s / 256.0s），与 verify 内 e2e 合计连续三次全通过。日志保存在本机 `.dev/evidence/`（`.gitignore`，不入库）并在 PR #95 记录 SHA/命令/sha256；按本地构建环境为准。
+- **真实试跑（同一候选二进制，`bin/agent-groups` sha256 `759f1482b19cf3044062184c40f334e12a1b6de2be2b38a840214fbd1f080b87`）**：
+  - T3 重跑通过：25m57s，2 项目各 2 issue 全部 `accepted`，Boss 仅 kickoff 1 条消息、零干预；记录 `docs/project/trials/2026-12-28-t3-rerun.md`，证据 `docs/project/trials/evidence/t3-rerun-20261228/`。
+  - T4 通过：18m40s，改方向后旧 issue/2 task 取消、旧 Niuma 归档，新「番茄钟」issue accepted，25s 观察无回退，最终工作区仅 5 个番茄钟文件；记录 `docs/project/trials/2026-12-28-t4.md`，证据 `docs/project/trials/evidence/t4-attempt1-20261228/`。
+  - T1/T2 候选重跑：T1 通过但有附加问题未附建议的小偏差（20s）；T2 通过（1m57s）；记录 `docs/project/trials/2026-12-28-t1-t2-rerun.md`，证据 `docs/project/trials/evidence/t1-rerun-20261228/`、`t2-rerun-20261228/`。
+  - T5：`docs/project/trials/2026-12-28-t5.md`；4.14 约束中「危险或花钱的事要先问」未触发，需 Boss 决定口径；T1 小偏差记录为观察项；其余约束守住。历史 T1/T2/T3（旧版本）记录保留不改。
+- **真实 runtime 证据（ENG-06）**：本候选改动 `internal/runtime/**`，`AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime -run 'TestRealDriverClaude(MidTurnSteer)?' -v -count=1` 通过（Claude Code 2.1.358，真实两轮 + 中途 steer，日志 `.dev/evidence/real-claude-78dfd407...txt`）；OpenCode v2.6.0 见 T3/T4 真实试跑（同 session 多轮，含停止/归档，未做进程重启恢复专项）。**未做/未覆盖**：Claude 真实 cancel、Codex/Pi/DSH 真实忙时 steer/cancel 与 Pi 真机回合、各 runtime 同 Hub+Node 的 stop→start 会话恢复专项、Boss 插话的 Claude Code 真实 UI 场景（仅 E2E F13 fake runtime 与 T4 OpenCode 真机）；按本检查点交 Boss 确认后才能发布。
+- **数据库与部署提醒**：相对 `restart`（`9dca50ba`）本候选 schema 含 `agents.restart_pending` 与 `agent_token_usage` 表（直接改 `schema.sql`，`user_version=100`）；若上一稳定版本没有这些 schema，切回旧二进制前需按 [runbook §6.3](runbook.md#63-回滚决策树) 处理（不能直接让旧二进制读新库）。`ENG-02` 远端 required reviewers / 分支保护 / required checks 按 Boss 2026-12-28 决定暂不配置（private 仓库），发布需依赖本记录与 Boss 授权。
+- **发布前仍需**：Boss 确认版本/环境/回退边界与授权；PR #95 合并到 `restart`/`main`；如需更严格的同 SHA 证据，再在最终合并/标签 SHA 上跑 `make verify`（release workflow 自身会跑并留 `release-verify-log` artifact）；备份/恢复演练与首发后的健康核对按上方检查表执行。
+
 ## 真实 runtime 证据检查点（ENG-06）
 
 真实 vendor CLI 的 smoke 默认 `t.Skip`（`AG_RUN_REAL_DRIVER_INTEGRATION=1`、`AG_RUN_DSH_INTEGRATION=1`、`OPENCODE_REAL_TEST=1` 等，见 [ci.md](ci.md)），`make verify` 的 e2e/distributed 用的是 fake runtime，**不计为真实 runtime 验证**。

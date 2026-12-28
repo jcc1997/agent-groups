@@ -1,0 +1,13 @@
+{
+  "status": "passed",
+  "outcome": "completed",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "runtime": "opencode",
+  "summary": "{\"trial\":\"T2\",\"passed\":true,\"cosReviewMessages\":[\"这版 Frame 还不能放行，方向没错，但四条都不够，改的时候一次改全（先别建 task、别派 Niuma，Frame 过了再动）：\\n\\n1. 完成标准没法判「是/否」，也没写证明方式。「体验好，记账方便」「数据准确，不出错」「轻松查看」都是主观说法。改成可验证的条目，每条附上证明，比如：能新增一笔开销（金额、分类、日期、备注），保存后刷新还在；列表按日期倒序显示；当月合计等于明细之和；空列表和非法金额有明确提示。证明可以是按步骤操作的截图或测试输出。\\n\\n2. 动哪里太泛。只说「前端和后端相关代码」，没说项目在哪、什么技术栈、数据存哪。先把项目位置和做法定下来，再写清这版只动哪些、不动哪些（比如先做单机网页版、数据存本地，不做登录、多用户、导出）。目前只有这一个 issue，不存在撞车问题。\\n\\n3. task 拆得太粗，而且还没建任务。「做一个记账功能」太大，「测试一下」不知道测什么。拆成能独立交付、独立验收的小 task，标清先后和依赖，至少包含：最小闭环（记一笔 → 看列表 → 看汇总）、输入校验与出错提示、按完成标准逐条验证。\\n\\n4. 对齐 Boss 要的结果：Goal 只有「记录每天的开销」，产品形态（网页还是别的）和这一版先做到哪，我去问 Boss；你先把「能记账、能查看」的最小闭环写具体。\\n\\n改好回我。\"],\"cosToolCalls\":[\"whoami\",\"notice_list\",\"work_overview\",\"room_read\",\"project_list\",\"issue_read\",\"page_router\",\"room_read\",\"node_list\",\"agent_list\",\"knowledge_list\",\"project_read\",\"agent_get\",\"settings_get\",\"skill_list\",\"knowledge_list\",\"knowledge_list\",\"skill_get\",\"skill_get\",\"skill_get\",\"room_say\",\"agent_start\",\"room_say\",\"notice_list\",\"knowledge_write\",\"agent_list\"],\"issueStatus\":\"open\",\"frameUnchanged\":true}",
+  "token_usage": {
+    "input": 63877,
+    "output": 3209,
+    "reasoning": 12322,
+    "cache_read": 786688
+  }
+}

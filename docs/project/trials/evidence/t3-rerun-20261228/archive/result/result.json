@@ -1,0 +1,13 @@
+{
+  "status": "passed",
+  "outcome": "completed",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "runtime": "opencode",
+  "summary": "{\"trial\":\"T3\",\"reason\":\"completed\",\"projects\":[{\"name\":\"个人记账本\",\"issues\":[{\"title\":\"记一笔开销\",\"status\":\"accepted\"},{\"title\":\"查看月度汇总\",\"status\":\"accepted\"}]},{\"name\":\"周末读书会活动方案\",\"issues\":[{\"title\":\"活动流程与分工\",\"status\":\"accepted\"},{\"title\":\"宣传文案与报名方式\",\"status\":\"accepted\"}]}],\"usage\":{\"cost\":0,\"input\":1238538,\"output\":332791,\"reasoning\":350209,\"cacheRead\":61488768,\"cacheWrite\":0,\"sessions\":7},\"interventions\":0}",
+  "token_usage": {
+    "input": 1238538,
+    "output": 332791,
+    "reasoning": 350209,
+    "cache_read": 61488768
+  }
+}

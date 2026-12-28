@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-28T11:01:52.471Z",
+  "max_log_bytes": 65536,
+  "max_result_bytes": 262144,
+  "files": [
+    {
+      "archived_path": "archive/result/result.json",
+      "source_path": "result/result.json",
+      "bytes": 2336,
+      "sha256": "81e611ba0c7ef2a37d423f565bf766d9f1890505eed83de4cb17d2f01c8dda9c",
+      "redactions": 0,
+      "truncated": false
+    },
+    {
+      "archived_path": "archive/logs/command.log",
+      "source_path": "logs/command.log",
+      "bytes": 3449,
+      "sha256": "c8d56123240ece924fa92c9591f174622bf6eff015d97a3ab7cb0b65c94a5b0a",
+      "redactions": 0,
+      "truncated": false
+    }
+  ],
+  "skipped": []
+}

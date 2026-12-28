@@ -4,6 +4,11 @@
 
 - `2026-12-27-t1.md` / `2026-12-27-t2.md` / `2026-12-27-t3.md`：历史试跑记录（当时驱动脚本与
   临时根在 `/tmp`，见静态 review ENG-10 / A-5；不修改历史记录，也不伪造补档）。
+- 候选版本 `78dfd407`（2026-12-28）重跑：
+  - `2026-12-28-t1-t2-rerun.md`（T1/T2；证据 `evidence/t1-rerun-20261228/`、`evidence/t2-rerun-20261228/`）
+  - `2026-12-28-t3-rerun.md`（T3 通过；证据 `evidence/t3-rerun-20261228/`）
+  - `2026-12-28-t4.md`（T4 通过；证据 `evidence/t4-attempt1-20261228/`）
+  - `2026-12-28-t5.md`（对照 4.14 / 8.9 的逐条检查与 Boss 决策项）
 - 新试跑请用仓库内 harness：`node test/trials/run-trial.mjs --id <id> --out <dir> ... -- <driver>`，
   说明见 [`test/trials/README.md`](../../../test/trials/README.md)。
 

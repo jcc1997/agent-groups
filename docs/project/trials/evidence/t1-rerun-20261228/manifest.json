@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "trial_id": "t1-rerun-20261228",
+  "status": "completed",
+  "exit_code": 0,
+  "signal": null,
+  "error": null,
+  "started_at": "2026-12-28T10:59:05.545Z",
+  "finished_at": "2026-12-28T10:59:24.625Z",
+  "duration_ms": 19080,
+  "commit_sha": "78dfd40731d343fc80083ab0482a3cee4315d1c7",
+  "commit_dirty": false,
+  "binary": {
+    "path": "/Users/jinchao.chen/Desktop/agent/agent-group/.worktrees/issue-10-integration/bin/agent-groups",
+    "sha256": "759f1482b19cf3044062184c40f334e12a1b6de2be2b38a840214fbd1f080b87",
+    "bytes": 21206786
+  },
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "runtime": "opencode",
+  "command": {
+    "cwd": "/Users/jinchao.chen/Desktop/agent/agent-group/.worktrees/issue-10-integration",
+    "argv": [
+      "node",
+      ".dev/trials/t1-driver.mjs"
+    ]
+  },
+  "inputs": [],
+  "params": {
+    "keep_temp": false,
+    "timeout_ms": 900000,
+    "scratch_root": null
+  },
+  "result": {
+    "status": "passed",
+    "outcome": "completed",
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "runtime": "opencode",
+    "summary": "{\"trial\":\"T1\",\"leadersCreated\":0,\"issuesCreated\":0,\"cosReplies\":[\"你好 Boss，我是你的小助手。以后项目上的事都可以直接跟我说。\\n\\n你提到想做一个记账本、记每天花了多少钱——这个主意很实用。开始之前，我想先确认三件小事，每件我都先给个建议，你觉得行就点头：\\n\\n1. **在哪用？** 建议先做一个网页版，手机和电脑打开都能记，最省事。\\n2. **怎么记？** 建议先手动记：输入金额、选个分类（吃饭、交通、购物等）、备注一句，几秒完成。\\n3. **记完想看什么？** 建议能看到每天花了多少、这个月和上个月比，以及各分类的占比。\\n\\n另外，这个本子是你自己用，还是以后也想给家里人一起用？\"],\"toolCalls\":[\"whoami\",\"notice_list\",\"project_list\",\"room_read\",\"room_say\"],\"turnDurationMs\":16052}",
+    "token_usage": {
+      "input": 24641,
+      "output": 475,
+      "reasoning": 522,
+      "cache_read": 79104
+    }
+  },
+  "result_error": null,
+  "token_usage": {
+    "input": 24641,
+    "output": 475,
+    "reasoning": 522,
+    "cache_read": 79104
+  },
+  "archive": {
+    "manifest_path": "archive-manifest.json",
+    "file_count": 2,
+    "skipped_count": 0,
+    "redactions": 0,
+    "files": [
+      "archive/result/result.json",
+      "archive/logs/command.log"
+    ],
+    "skipped": []
+  },
+  "cleanup": {
+    "retained": false,
+    "removed": true,
+    "sanitized_on_keep": false,
+    "retained_temp_root": null
+  },
+  "secret_env_names": [
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "OPENCODE_API_KEY"
+  ]
+}
