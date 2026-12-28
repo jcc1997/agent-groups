@@ -18,6 +18,13 @@
 //	FAKE_CLAUDE_USAGE=<json>      include this usage object on every result event
 //	FAKE_CLAUDE_USAGE_TURNS=<json> JSON array; turn N uses element N-1 (overrides
 //	                              FAKE_CLAUDE_USAGE; extra turns carry no usage)
+//	FAKE_CLAUDE_STALE_ON_EOF_MS=<n>
+//	                              after stdin closes, wait n ms then emit stale
+//	                              system/init + assistant + result lines before
+//	                              exiting (an old process still draining after
+//	                              cancel/timeout)
+//	FAKE_CLAUDE_STALE_ON_EOF_ERROR=1
+//	                              make that stale result an error result
 package main
 
 import (
@@ -178,7 +185,49 @@ func main() {
 			turnActive = false
 		}(done)
 	}
+	emitStaleAfterEOF()
 	logf("stdin closed; exiting")
+}
+
+// emitStaleAfterEOF mimics a dropped CLI process that keeps flushing buffered
+// stream-json output after the adapter closed its stdin and moved on to a new
+// process generation. Tests assert the adapter discards all of it.
+func emitStaleAfterEOF() {
+	raw := strings.TrimSpace(os.Getenv("FAKE_CLAUDE_STALE_ON_EOF_MS"))
+	if raw == "" {
+		return
+	}
+	ms, err := strconv.Atoi(raw)
+	if err != nil || ms <= 0 {
+		return
+	}
+	time.Sleep(time.Duration(ms) * time.Millisecond)
+	emit(map[string]any{"type": "system", "subtype": "init", "session_id": "stale-session"})
+	emit(map[string]any{
+		"type":       "assistant",
+		"session_id": "stale-session",
+		"message": map[string]any{
+			"role":    "assistant",
+			"content": []any{map[string]any{"type": "text", "text": "stale-assistant"}},
+		},
+	})
+	result := map[string]any{
+		"type":        "result",
+		"result":      "stale-result",
+		"session_id":  "stale-session",
+		"duration_ms": 1,
+	}
+	if os.Getenv("FAKE_CLAUDE_STALE_ON_EOF_ERROR") == "1" {
+		result["subtype"] = "error_during_execution"
+		result["is_error"] = true
+		result["errors"] = []string{"stale error"}
+		result["terminal_reason"] = "error"
+	} else {
+		result["subtype"] = "success"
+		result["is_error"] = false
+		result["terminal_reason"] = "completed"
+	}
+	emit(result)
 }
 
 func emit(v any) {
