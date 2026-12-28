@@ -586,6 +586,99 @@ func TestTurnEngineDeferredTurnStartAndSteer(t *testing.T) {
 	}
 }
 
+func TestTurnEngineDeferredIdleSteerAckKeepsDegrade(t *testing.T) {
+	host := newRecordingTurnHost()
+	emit := &recordingTurnEmitter{}
+	engine := NewTurnEngine(TurnEngineConfig{
+		QueueLimit:     2,
+		DeferTurnStart: true,
+		Emitter:        emit,
+	})
+	engine.SetHost(host)
+
+	engine.HandleSend(adapterproto.Inbound{RequestID: "s1", Text: "idle steer", Mode: "steer"}, "steer")
+	turn := engine.ActiveTurn()
+	if turn == nil || turn.RequestID != "s1" || turn.AppliedAs != "followup" || !turn.Degraded || turn.StartReported {
+		t.Fatalf("deferred idle steer turn = %+v, want degraded unacknowledged followup", turn)
+	}
+	if len(emit.frames) != 0 {
+		t.Fatalf("deferred idle steer emitted frames before ack: %+v", emit.frames)
+	}
+	engine.AckTurnStart("s1")
+	if len(emit.frames) != 1 {
+		t.Fatalf("ack frames = %+v, want one send_result", emit.frames)
+	}
+	frame := emit.frames[0]
+	if frame.Kind != "send_result" || frame.RequestID != "s1" || !frame.OK ||
+		frame.AppliedMode != "followup" || !frame.Degraded || frame.DegradeReason != "agent-idle" {
+		t.Fatalf("degraded ack frame = %+v", frame)
+	}
+}
+
+func TestTurnEngineQueuedIdleSteerKeepsDegrade(t *testing.T) {
+	host := newRecordingTurnHost()
+	emit := &recordingTurnEmitter{}
+	engine := NewTurnEngine(TurnEngineConfig{
+		QueueLimit:     2,
+		DeferTurnStart: true,
+		Emitter:        emit,
+	})
+	engine.SetHost(host)
+
+	// Establish an idle engine with a still-queued followup (dispatch stopped,
+	// as during shutdown) so the idle steer takes the queue path.
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "one"}, "followup")
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r2", Text: "two"}, "followup")
+	engine.StopDispatching()
+	engine.FinishTurnData(map[string]any{"reason": "completed"})
+	if engine.HasActiveTurn() || engine.QueueLen() != 1 {
+		t.Fatalf("setup state active=%+v queue=%d", engine.ActiveTurn(), engine.QueueLen())
+	}
+
+	emit.reset()
+	engine.HandleSend(adapterproto.Inbound{RequestID: "s1", Text: "idle steer", Mode: "steer"}, "steer")
+	if engine.QueueLen() != 2 {
+		t.Fatalf("queue len = %d, want 2", engine.QueueLen())
+	}
+	if len(emit.frames) != 1 {
+		t.Fatalf("queued idle steer frames = %+v, want one send_result", emit.frames)
+	}
+	frame := emit.frames[0]
+	if frame.Kind != "send_result" || frame.RequestID != "s1" || !frame.OK ||
+		frame.AppliedMode != "followup" || !frame.Degraded || frame.DegradeReason != "agent-idle" {
+		t.Fatalf("queued idle steer frame = %+v", frame)
+	}
+	if len(host.beginCalls) != 1 || host.beginCalls[0].RequestID != "r1" {
+		t.Fatalf("begin calls = %+v, want only r1", host.beginCalls)
+	}
+}
+
+func TestTurnEngineStopTurnTimer(t *testing.T) {
+	host := newRecordingTurnHost()
+	emit := &recordingTurnEmitter{}
+	engine := NewTurnEngine(TurnEngineConfig{
+		QueueLimit:  2,
+		TurnTimeout: 20 * time.Millisecond,
+		Emitter:     emit,
+	})
+	engine.SetHost(host)
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "one"}, "followup")
+	if engine.TimeoutChan() == nil {
+		t.Fatalf("active turn has no timeout channel")
+	}
+	engine.StopTurnTimer()
+	if engine.TimeoutChan() != nil {
+		t.Fatalf("stopped turn timer still exposes a channel")
+	}
+	if turn := engine.ActiveTurn(); turn == nil || turn.RequestID != "r1" {
+		t.Fatalf("StopTurnTimer ended the active turn: %+v", turn)
+	}
+	time.Sleep(40 * time.Millisecond)
+	if len(emit.frames) != 2 {
+		t.Fatalf("stopped timeout timer emitted frames: %+v", emit.frames)
+	}
+}
+
 func TestTurnEngineAckTurnStartAfterFinish(t *testing.T) {
 	host := newRecordingTurnHost()
 	emit := &recordingTurnEmitter{}

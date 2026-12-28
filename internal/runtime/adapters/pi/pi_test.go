@@ -185,6 +185,72 @@ func TestPiFollowupSteerCancelStop(t *testing.T) {
 	}
 }
 
+// TestPiFollowupQueuedWhileActive verifies a followup sent during an active
+// turn is acknowledged once when queued, runs after the active turn ends, and
+// does not emit a duplicate send_result when its prompt is dispatched.
+func TestPiFollowupQueuedWhileActive(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/pi/testdata/fakepi")
+	testutil.InstallFakeCLI(t, fake, "pi")
+	t.Setenv("FAKE_PI_HOLD_MS", "300")
+
+	harness, _ := startPi(t, nil)
+	waitReady(t, harness, "")
+
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "q1", Text: "first", Mode: "followup"})
+	if res := harness.WaitResult(t, "q1", 5*time.Second); !res.OKValue() || res.Mode() != "followup" {
+		t.Fatalf("q1 result = ok:%v applied:%q err:%v", res.OKValue(), res.Mode(), res.Error)
+	}
+	harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		if frame.Type != "event" || frame.Event != "turn.start" {
+			return false
+		}
+		var data struct {
+			RequestID string `json:"requestId"`
+		}
+		return json.Unmarshal(frame.Data, &data) == nil && data.RequestID == "q1"
+	})
+
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "q2", Text: "queued", Mode: "followup"})
+	if res := harness.WaitResult(t, "q2", 5*time.Second); !res.OKValue() || res.Mode() != "followup" {
+		t.Fatalf("q2 result = ok:%v applied:%q err:%v", res.OKValue(), res.Mode(), res.Error)
+	}
+
+	harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		if frame.Type != "event" || frame.Event != "turn.end" {
+			return false
+		}
+		var data struct {
+			RequestID string `json:"requestId"`
+			Reason    string `json:"reason"`
+		}
+		return json.Unmarshal(frame.Data, &data) == nil && data.RequestID == "q1" && data.Reason == "end_turn"
+	})
+	harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		if frame.Type != "event" || frame.Event != "turn.start" {
+			return false
+		}
+		var data struct {
+			RequestID string `json:"requestId"`
+		}
+		return json.Unmarshal(frame.Data, &data) == nil && data.RequestID == "q2"
+	})
+	harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+		if frame.Type == "send_result" && frame.RequestID == "q2" {
+			t.Fatalf("duplicate send_result for queued q2 after dispatch: %+v", frame)
+		}
+		if frame.Type != "event" || frame.Event != "turn.end" {
+			return false
+		}
+		var data struct {
+			RequestID string `json:"requestId"`
+			Reason    string `json:"reason"`
+		}
+		return json.Unmarshal(frame.Data, &data) == nil && data.RequestID == "q2" && data.Reason == "end_turn"
+	})
+
+	stopPi(t, harness)
+}
+
 func TestPiIdleSteerDegradesToNewFollowupTurn(t *testing.T) {
 	fake := testutil.Build(t, "internal/runtime/adapters/pi/testdata/fakepi")
 	testutil.InstallFakeCLI(t, fake, "pi")

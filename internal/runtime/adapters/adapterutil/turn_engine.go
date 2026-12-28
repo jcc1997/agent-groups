@@ -65,6 +65,9 @@ type Turn struct {
 	// AppliedAs is the applied mode reported by this turn's send_result
 	// ("followup" or "steer").
 	AppliedAs string
+	// Degraded records that this turn came from an idle steer degraded to
+	// followup; the acknowledgment carries degradeReason "agent-idle".
+	Degraded bool
 	// StartReported records whether this turn's ok send_result has already
 	// been emitted (queued sends are acknowledged when queued).
 	StartReported bool
@@ -83,6 +86,9 @@ type Turn struct {
 type QueuedSend struct {
 	Cmd       adapterproto.Inbound
 	AppliedAs string
+	// Degraded echoes that the queued send was an idle steer degraded to
+	// followup, so its acknowledgment and turn keep the degradation marker.
+	Degraded bool
 }
 
 // TurnEmitter is the narrow frame-emission surface TurnEngine drives.
@@ -179,6 +185,7 @@ type TurnEngine struct {
 	// still acknowledge a direct send exactly once.
 	lastFinishedRequest       string
 	lastFinishedAppliedAs     string
+	lastFinishedDegraded      bool
 	lastFinishedStartReported bool
 }
 
@@ -296,19 +303,24 @@ func (e *TurnEngine) HandleSend(cmd adapterproto.Inbound, mode string) {
 		e.emit.SendResult(cmd.RequestID, false, "", false, code, e.cfg.IdleSteerRejectMessage)
 		return
 	}
+	degraded := mode == "steer" && e.turn == nil
+	if degraded {
+		// Idle steer degrades to a fresh followup turn; report the degradation
+		// explicitly even when the degraded send has to wait in the queue.
+		e.host.Logf("idle steer %s applied as followup", cmd.RequestID)
+	}
 	if e.turn != nil || len(e.queue) > 0 {
 		if len(e.queue) >= e.cfg.QueueLimit {
 			e.emit.SendResult(cmd.RequestID, false, "", false, "QUEUE_FULL", e.cfg.QueueFullMessage)
 			return
 		}
-		e.queue = append(e.queue, QueuedSend{Cmd: cmd, AppliedAs: "followup"})
-		e.emit.SendResult(cmd.RequestID, true, "followup", false, "", "")
+		e.queue = append(e.queue, QueuedSend{Cmd: cmd, AppliedAs: "followup", Degraded: degraded})
+		if degraded {
+			e.emit.SendResultWithDegrade(cmd.RequestID, true, "followup", true, "agent-idle", "", "")
+		} else {
+			e.emit.SendResult(cmd.RequestID, true, "followup", false, "", "")
+		}
 		return
-	}
-	degraded := mode == "steer"
-	if degraded {
-		// Idle steer starts a fresh turn; report the degradation explicitly.
-		e.host.Logf("idle steer %s applied as followup", cmd.RequestID)
 	}
 	e.startTurn(cmd, "followup", degraded, false)
 }
@@ -394,12 +406,12 @@ func (e *TurnEngine) AckTurnStart(requestID string) {
 			return
 		}
 		t.StartReported = true
-		e.emit.SendResult(t.RequestID, true, t.AppliedAs, false, "", "")
+		e.emitStartResult(t.RequestID, t.AppliedAs, t.Degraded)
 		return
 	}
 	if e.lastFinishedRequest == requestID && !e.lastFinishedStartReported {
 		e.lastFinishedStartReported = true
-		e.emit.SendResult(requestID, true, e.lastFinishedAppliedAs, false, "", "")
+		e.emitStartResult(requestID, e.lastFinishedAppliedAs, e.lastFinishedDegraded)
 	}
 }
 
@@ -420,6 +432,17 @@ func (e *TurnEngine) FailTurnStart(requestID, errCode, errMsg string) {
 // (used while an adapter is shutting down).
 func (e *TurnEngine) StopDispatching() {
 	e.dispatchStopped = true
+}
+
+// StopTurnTimer stops the active turn's timeout timer without finishing the
+// turn. It is used when an adapter's own start-ack timeout fires for a turn
+// that is already running.
+func (e *TurnEngine) StopTurnTimer() {
+	if e.turn == nil {
+		return
+	}
+	e.stopTurnTimer(e.turn)
+	e.turn.timer = nil
 }
 
 // BeginImplicitTurn starts a turn for the oldest orphan steer (a steer that
@@ -450,25 +473,31 @@ func (e *TurnEngine) startTurn(cmd adapterproto.Inbound, appliedAs string, degra
 		RequestID:     cmd.RequestID,
 		StartedAt:     e.cfg.Now(),
 		AppliedAs:     appliedAs,
+		Degraded:      degraded,
 		StartReported: alreadyReported,
 		timer:         e.newTimer(),
 	}
 	if !e.cfg.DeferTurnStart {
 		if !alreadyReported {
-			if degraded {
-				e.emit.SendResultWithDegrade(cmd.RequestID, true, appliedAs, true, "agent-idle", "", "")
-			} else {
-				e.emit.SendResult(cmd.RequestID, true, appliedAs, degraded, "", "")
-			}
+			e.emitStartResult(cmd.RequestID, appliedAs, degraded)
 		}
 		e.emit.Event("turn.start", map[string]any{"requestId": cmd.RequestID})
 	}
 	return true
 }
 
+func (e *TurnEngine) emitStartResult(requestID, appliedAs string, degraded bool) {
+	if degraded {
+		e.emit.SendResultWithDegrade(requestID, true, appliedAs, true, "agent-idle", "", "")
+		return
+	}
+	e.emit.SendResult(requestID, true, appliedAs, false, "", "")
+}
+
 func (e *TurnEngine) rememberFinished(t *Turn) {
 	e.lastFinishedRequest = t.RequestID
 	e.lastFinishedAppliedAs = t.AppliedAs
+	e.lastFinishedDegraded = t.Degraded
 	e.lastFinishedStartReported = t.StartReported
 }
 
@@ -505,7 +534,7 @@ func (e *TurnEngine) dispatchNextQueued() {
 	for e.turn == nil && len(e.queue) > 0 {
 		next := e.queue[0]
 		e.queue = e.queue[1:]
-		e.startTurn(next.Cmd, next.AppliedAs, false, true)
+		e.startTurn(next.Cmd, next.AppliedAs, next.Degraded, true)
 	}
 }
 

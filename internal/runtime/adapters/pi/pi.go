@@ -240,9 +240,8 @@ type Adapter struct {
 	timeouts chan timeoutMsg
 	readErrs chan error
 
-	pending   map[string]*pendingCall
-	turnWatch map[string]*time.Timer
-	seq       int
+	pending map[string]*pendingCall
+	seq     int
 
 	initID          string
 	ready           bool
@@ -257,9 +256,9 @@ type Adapter struct {
 	modelID     string
 	providerID  string
 
-	streaming bool
-	current   string
-	awaitRun  []string
+	streaming   bool
+	turnStarted bool
+	turns       *adapterutil.TurnEngine
 
 	// turnUsage accumulates this hub turn's token usage across Pi's inner
 	// assistant turns (tool loop, retries); usageSeen marks at least one
@@ -291,18 +290,72 @@ func New(cfg Config) (*Adapter, error) {
 		readErrs:   make(chan error, 2),
 		closed:     make(chan struct{}),
 		pending:    make(map[string]*pendingCall),
-		turnWatch:  make(map[string]*time.Timer),
 		childExit:  make(chan error, 1),
 		stderrTail: &tailBuffer{max: 16 * 1024},
 		startedAt:  time.Now(),
 	}
 	a.debug = cfg.Debug != nil && *cfg.Debug || os.Getenv("PI_ADAPTER_DEBUG") == "1"
+	a.turns = newTurnEngine(a)
 	return a, nil
+}
+
+// newTurnEngine builds the shared delivery/turn engine for a. The adapter
+// owns the Pi RPC/protocol, session and usage logic; the engine owns the
+// followup queue, active turn, steer/cancel decisions, turn timer and
+// dispatch of queued sends.
+func newTurnEngine(a *Adapter) *adapterutil.TurnEngine {
+	engine := adapterutil.NewTurnEngine(adapterutil.TurnEngineConfig{
+		QueueLimit:       a.queueLimit(),
+		QueueFullMessage: "too many queued sends",
+		// Pi emits send_result when its prompt RPC responds and turn.start on
+		// agent_start, so the engine defers both to the host.
+		DeferTurnStart: true,
+		TurnTimeout:    a.turnTimeout(),
+		CancelHandler:  a.handleCancel,
+	})
+	engine.SetHost(turnHost{a: a})
+	if a.emit != nil {
+		engine.SetEmitter(a.emit)
+	}
+	return engine
+}
+
+// turnHost is the Pi-specific surface of adapterutil.TurnEngine.
+type turnHost struct{ a *Adapter }
+
+func (h turnHost) BeginTurn(cmd adapterproto.Inbound) bool {
+	return h.a.beginTurn(cmd)
+}
+
+func (h turnHost) InjectSteer(turn *adapterutil.Turn, cmd adapterproto.Inbound) adapterutil.SteerResult {
+	return h.a.injectSteer(cmd)
+}
+
+func (h turnHost) AbandonActiveTurn(*adapterutil.Turn) {
+	// Pi cancels through CancelHandler/sendAbort; the turn ends on
+	// agent_settled, so the built-in abandon path is never used.
+}
+
+func (h turnHost) TurnFinished(*adapterutil.Turn) {
+	h.a.turnFinished()
+}
+
+func (h turnHost) Logf(format string, args ...any) {
+	h.a.logf(format, args...)
+}
+
+func (a *Adapter) turnFinished() {
+	a.turnStarted = false
+	a.resetTurnUsage()
 }
 
 // Run executes the adapter until the runtime stops.
 func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	a.emit = adapterutil.NewEmitter(stdout)
+	if a.turns == nil {
+		a.turns = newTurnEngine(a)
+	}
+	a.turns.SetEmitter(a.emit)
 	defer func() {
 		if r := recover(); r != nil {
 			// Contain a driver panic inside the hub process (D2 v0.3 §1.1.1):
@@ -799,22 +852,6 @@ func (a *Adapter) notifyTimeout(msg timeoutMsg) {
 	}
 }
 
-func (a *Adapter) startTurnTimer(requestID string) {
-	if _, ok := a.turnWatch[requestID]; ok {
-		return
-	}
-	a.turnWatch[requestID] = time.AfterFunc(a.turnTimeout(), func() {
-		a.notifyTimeout(timeoutMsg{kind: "turn", id: requestID})
-	})
-}
-
-func (a *Adapter) stopTurnTimer(requestID string) {
-	if timer, ok := a.turnWatch[requestID]; ok {
-		timer.Stop()
-		delete(a.turnWatch, requestID)
-	}
-}
-
 // ---------------------------------------------------------------------------
 // event handling
 // ---------------------------------------------------------------------------
@@ -872,27 +909,35 @@ func (a *Adapter) handleResponse(rec *rpcRecord) {
 	}
 }
 
+func (a *Adapter) activeTurnID() string {
+	if a.turns == nil {
+		return ""
+	}
+	if turn := a.turns.ActiveTurn(); turn != nil {
+		return turn.RequestID
+	}
+	return ""
+}
+
 func (a *Adapter) handleAgentStart() {
 	a.streaming = true
-	if a.current == "" {
-		if len(a.awaitRun) > 0 {
-			a.current = a.awaitRun[0]
-			a.awaitRun = a.awaitRun[1:]
-		}
+	requestID := a.activeTurnID()
+	if !a.turnStarted {
+		a.turnStarted = requestID != ""
 		a.resetTurnUsage()
-		a.emit.Event("turn.start", map[string]any{"requestId": a.current})
+		a.emit.Event("turn.start", map[string]any{"requestId": requestID})
 		return
 	}
 	// A retried/restarted low-level run continues the same hub turn, so the
 	// usage accumulator is intentionally kept.
-	a.emit.Event("status", map[string]any{"phase": "agent_restart", "requestId": a.current})
+	a.emit.Event("status", map[string]any{"phase": "agent_restart", "requestId": requestID})
 }
 
 // noteTurnUsage adds one Pi turn_end record's usage to the active hub turn.
 // Records arriving while no hub turn is active are ignored so late usage from
 // a cancelled/timed-out run cannot leak into the next turn.
 func (a *Adapter) noteTurnUsage(rec *rpcRecord) {
-	if a.current == "" {
+	if !a.turnStarted {
 		return
 	}
 	counts, ok := parsePiTurnUsage(rec)
@@ -923,26 +968,21 @@ func (a *Adapter) resetTurnUsage() {
 func (a *Adapter) handleAgentSettled(rec *rpcRecord) {
 	aborted := rec.Aborted != nil && *rec.Aborted
 	a.streaming = false
-	requestID := a.current
-	if requestID == "" && len(a.awaitRun) > 0 {
-		requestID = a.awaitRun[0]
-		a.awaitRun = a.awaitRun[1:]
-	}
-	if requestID != "" {
-		a.stopTurnTimer(requestID)
-		reason := "end_turn"
-		if aborted {
-			reason = "aborted"
-		}
-		data := map[string]any{"reason": reason, "requestId": requestID, "aborted": aborted}
-		if usage := a.takeTurnUsage(); usage != nil {
-			data["usage"] = usage
-		}
-		a.emit.Event("turn.end", data)
-	} else {
+	turn := a.turns.ActiveTurn()
+	if turn == nil {
+		a.turnStarted = false
 		a.resetTurnUsage()
+		return
 	}
-	a.current = ""
+	reason := "end_turn"
+	if aborted {
+		reason = "aborted"
+	}
+	data := map[string]any{"reason": reason, "requestId": turn.RequestID, "aborted": aborted}
+	if usage := a.takeTurnUsage(); usage != nil {
+		data["usage"] = usage
+	}
+	a.turns.FinishTurnData(data)
 }
 
 func (a *Adapter) onResponseTimeout(id string) {
@@ -959,24 +999,26 @@ func (a *Adapter) onResponseTimeout(id string) {
 	}
 }
 
-func (a *Adapter) onTurnTimeout(requestID string) {
-	delete(a.turnWatch, requestID)
-	a.awaitRun = removeString(a.awaitRun, requestID)
-	running := a.current == requestID
+func (a *Adapter) onTurnTimeout() {
+	turn := a.turns.ActiveTurn()
+	if turn == nil {
+		return
+	}
+	running := a.streaming
 	if running {
 		a.sendAbort()
 	}
 	a.emit.RetryableErrorEvent("TURN_TIMEOUT", fmt.Sprintf("pi turn did not settle within %s", a.turnTimeout()))
-	timeoutData := map[string]any{"reason": "timeout", "requestId": requestID}
+	timeoutData := map[string]any{"reason": "timeout", "requestId": turn.RequestID}
 	if usage := a.takeTurnUsage(); usage != nil {
 		timeoutData["usage"] = usage
 	}
-	a.emit.Event("turn.end", timeoutData)
+	hadQueued := a.turns.QueueLen() > 0
 	if running {
-		a.current = ""
 		a.streaming = false
 	}
-	if len(a.awaitRun) > 0 {
+	a.turns.FinishTurnData(timeoutData)
+	if hadQueued {
 		a.emit.Event("status", map[string]any{"phase": "queue_dropped", "aborted": true})
 	}
 }
@@ -1020,12 +1062,11 @@ func (a *Adapter) queueLimit() int {
 }
 
 func (a *Adapter) handleSend(in adapterproto.Inbound) {
-	requestID := in.RequestID
-	if requestID == "" {
-		requestID = a.nextID("send")
+	if in.RequestID == "" {
+		in.RequestID = a.nextID("send")
 	}
 	if strings.TrimSpace(in.Text) == "" {
-		a.emit.SendResult(requestID, false, "", false, "INVALID_ARGUMENT", "send.text is empty")
+		a.emit.SendResult(in.RequestID, false, "", false, "INVALID_ARGUMENT", "send.text is empty")
 		return
 	}
 	mode := in.Mode
@@ -1033,101 +1074,126 @@ func (a *Adapter) handleSend(in adapterproto.Inbound) {
 		mode = "followup"
 	}
 	switch mode {
-	case "followup":
-		a.sendPrompt(requestID, in.Text, false)
-	case "steer":
-		// Steer targets a running turn. With no active/pending run a steer
-		// would be accepted but never start a turn (the message would stall),
-		// so apply it as an explicit idle degradation to a new followup turn.
-		if a.streaming || a.current != "" || len(a.awaitRun) > 0 {
-			a.sendSteer(requestID, in.Text)
-		} else {
-			a.sendPrompt(requestID, in.Text, true)
-		}
+	case "followup", "steer":
+		// The engine handles busy steer injection, explicit idle-steer
+		// degradation, the followup queue and dispatch.
+		a.turns.HandleSend(in, mode)
 	default:
-		a.emit.SendResult(requestID, false, "", false, "UNSUPPORTED_MODE", "pi adapter does not support mode "+mode)
+		a.emit.SendResult(in.RequestID, false, "", false, "UNSUPPORTED_MODE", "pi adapter does not support mode "+mode)
 	}
 }
 
-func (a *Adapter) sendPrompt(requestID, text string, degraded bool) {
-	a.awaitRun = append(a.awaitRun, requestID)
-	a.startTurnTimer(requestID)
-	payload := map[string]any{"type": "prompt", "message": text}
+// beginTurn sends the Pi prompt RPC for a turn started by TurnEngine. It is
+// the host half of the deferred turn start: send_result is emitted from the
+// RPC response and turn.start from agent_start.
+func (a *Adapter) beginTurn(cmd adapterproto.Inbound) bool {
+	requestID := cmd.RequestID
+	degraded := strings.EqualFold(strings.TrimSpace(cmd.Mode), "steer")
+	payload := map[string]any{"type": "prompt", "message": cmd.Text}
 	if a.streaming {
 		payload["streamingBehavior"] = "followUp"
 	}
 	_, err := a.request("prompt", sendAckTimeout, payload, func(rec *rpcRecord) {
 		if rec.Success == nil || !*rec.Success {
-			a.awaitRun = removeString(a.awaitRun, requestID)
-			if a.current == requestID {
-				a.current = ""
-				a.stopTurnTimer(requestID)
-				data := map[string]any{"reason": "send_failed", "requestId": requestID}
-				if usage := a.takeTurnUsage(); usage != nil {
-					data["usage"] = usage
-				}
-				a.emit.Event("turn.end", data)
-			}
-			a.emit.SendResult(requestID, false, "", false, "SEND_REJECTED", a.sanitize(responseError(rec)))
+			a.handlePromptFailure(requestID, rec)
 			return
 		}
-		switch disposition(rec) {
-		case "handled":
-			a.awaitRun = removeString(a.awaitRun, requestID)
-			a.stopTurnTimer(requestID)
-			if a.current == requestID {
-				a.current = ""
-				a.resetTurnUsage()
-			}
-			if degraded {
-				a.emit.SendResultWithDegrade(requestID, true, "followup", true, "agent-idle", "", "")
-			} else {
-				a.emit.SendResult(requestID, true, "", false, "", "")
-			}
-			// A handled prompt starts no run and consumes no modeled tokens;
-			// never steal the accumulator of a different active turn here.
-			a.emit.Event("turn.end", map[string]any{"reason": "handled", "requestId": requestID})
-		default:
-			if degraded {
-				a.emit.SendResultWithDegrade(requestID, true, "followup", true, "agent-idle", "", "")
-			} else {
-				a.emit.SendResult(requestID, true, "followup", false, "", "")
-			}
+		if disposition(rec) == "handled" {
+			a.handlePromptHandled(requestID, degraded)
+			return
 		}
+		// Emits the ok send_result once: a queued send was already
+		// acknowledged when queued, and a direct turn is acknowledged here.
+		a.turns.AckTurnStart(requestID)
 	}, func() {
-		a.awaitRun = removeString(a.awaitRun, requestID)
-		a.stopTurnTimer(requestID)
-		a.emit.SendResult(requestID, false, "", false, "SEND_TIMEOUT", "pi did not acknowledge prompt")
+		a.handlePromptAckTimeout(requestID)
 	})
 	if err != nil {
-		a.awaitRun = removeString(a.awaitRun, requestID)
-		a.stopTurnTimer(requestID)
 		a.emit.SendResult(requestID, false, "", false, "RUNTIME_EXITED", err.Error())
+		return false
 	}
+	return true
 }
 
-func (a *Adapter) sendSteer(requestID, text string) {
-	_, err := a.request("steer", sendAckTimeout, map[string]any{"type": "steer", "message": text}, func(rec *rpcRecord) {
-		if rec.Success == nil || !*rec.Success {
-			a.emit.SendResult(requestID, false, "", false, "SEND_REJECTED", a.sanitize(responseError(rec)))
+func (a *Adapter) handlePromptFailure(requestID string, rec *rpcRecord) {
+	message := a.sanitize(responseError(rec))
+	turn := a.turns.ActiveTurn()
+	if turn != nil && turn.RequestID == requestID && a.turnStarted {
+		data := map[string]any{"reason": "send_failed", "requestId": requestID}
+		if usage := a.takeTurnUsage(); usage != nil {
+			data["usage"] = usage
+		}
+		a.turns.FinishTurnData(data)
+		a.emit.SendResult(requestID, false, "", false, "SEND_REJECTED", message)
+		return
+	}
+	if turn != nil && turn.RequestID == requestID {
+		a.turns.FailTurnStart(requestID, "SEND_REJECTED", message)
+		return
+	}
+	a.emit.SendResult(requestID, false, "", false, "SEND_REJECTED", message)
+}
+
+func (a *Adapter) handlePromptHandled(requestID string, degraded bool) {
+	turn := a.turns.ActiveTurn()
+	matches := turn != nil && turn.RequestID == requestID
+	// A queued send was already acknowledged when it entered the queue.
+	if !matches || !turn.StartReported {
+		if degraded {
+			a.emit.SendResultWithDegrade(requestID, true, "followup", true, "agent-idle", "", "")
+		} else {
+			a.emit.SendResult(requestID, true, "", false, "", "")
+		}
+	}
+	if matches {
+		// A handled prompt starts no run and consumes no modeled tokens.
+		a.turns.FinishTurnData(map[string]any{"reason": "handled", "requestId": requestID})
+		return
+	}
+	a.emit.Event("turn.end", map[string]any{"reason": "handled", "requestId": requestID})
+}
+
+func (a *Adapter) handlePromptAckTimeout(requestID string) {
+	turn := a.turns.ActiveTurn()
+	if turn != nil && turn.RequestID == requestID {
+		if !a.turnStarted {
+			a.turns.FailTurnStart(requestID, "SEND_TIMEOUT", "pi did not acknowledge prompt")
 			return
 		}
-		a.emit.SendResult(requestID, true, "steer", false, "", "")
+		a.turns.StopTurnTimer()
+	}
+	a.emit.SendResult(requestID, false, "", false, "SEND_TIMEOUT", "pi did not acknowledge prompt")
+}
+
+// injectSteer sends the Pi steer RPC for the active turn. The acknowledgment
+// is asynchronous (SteerDeferred), so the RPC callback emits the send_result.
+func (a *Adapter) injectSteer(cmd adapterproto.Inbound) adapterutil.SteerResult {
+	_, err := a.request("steer", sendAckTimeout, map[string]any{"type": "steer", "message": cmd.Text}, func(rec *rpcRecord) {
+		if rec.Success == nil || !*rec.Success {
+			a.emit.SendResult(cmd.RequestID, false, "", false, "SEND_REJECTED", a.sanitize(responseError(rec)))
+			return
+		}
+		a.emit.SendResult(cmd.RequestID, true, "steer", false, "", "")
 		a.emit.Event("status", map[string]any{"phase": "steer_queued", "disposition": disposition(rec)})
 	}, func() {
-		a.emit.SendResult(requestID, false, "", false, "SEND_TIMEOUT", "pi did not acknowledge steer")
+		a.emit.SendResult(cmd.RequestID, false, "", false, "SEND_TIMEOUT", "pi did not acknowledge steer")
 	})
 	if err != nil {
-		a.emit.SendResult(requestID, false, "", false, "RUNTIME_EXITED", err.Error())
+		a.emit.SendResult(cmd.RequestID, false, "", false, "RUNTIME_EXITED", err.Error())
 	}
+	return adapterutil.SteerDeferred
 }
 
 func (a *Adapter) handleCancel(in adapterproto.Inbound) {
-	if expected := strings.TrimSpace(in.ExpectedTurnID); expected != "" && a.current != expected {
-		a.emit.CancelResult(in.RequestID, true, false, "", "")
-		return
+	turn := a.turns.ActiveTurn()
+	cancelled := a.streaming
+	if expected := strings.TrimSpace(in.ExpectedTurnID); expected != "" {
+		if turn == nil || !a.streaming || turn.RequestID != expected {
+			a.emit.CancelResult(in.RequestID, true, false, "", "")
+			return
+		}
+		cancelled = true
 	}
-	cancelled := a.current != "" || a.streaming
 	a.emit.CancelResult(in.RequestID, true, cancelled, "", "")
 	if cancelled {
 		a.sendAbort()
@@ -1263,9 +1329,9 @@ func (a *Adapter) finish(code int, fatalMessage string) {
 	a.fatalMsg = fatalMessage
 	a.shutdownStarted = true
 	close(a.ensureClosedCh())
-	for id, timer := range a.turnWatch {
-		timer.Stop()
-		delete(a.turnWatch, id)
+	if a.turns != nil {
+		a.turns.StopDispatching()
+		a.turns.StopTurnTimer()
 	}
 	for id, call := range a.pending {
 		if call.timer != nil {
@@ -1296,14 +1362,14 @@ func (a *Adapter) loop(ctx context.Context, initTimer *time.Timer) {
 		case err := <-a.childExit:
 			a.childDown = true
 			a.onChildExit(err)
+		case <-a.turns.TimeoutChan():
+			a.onTurnTimeout()
 		case msg := <-a.timeouts:
 			switch msg.kind {
 			case "init":
 				a.fatal("PI_INIT_TIMEOUT", fmt.Sprintf("pi did not answer get_state within %s", initTimeout))
 			case "response":
 				a.onResponseTimeout(msg.id)
-			case "turn":
-				a.onTurnTimeout(msg.id)
 			}
 		case <-ctx.Done():
 			a.shutdown(0)
@@ -1345,15 +1411,6 @@ func responseError(rec *rpcRecord) string {
 		return rec.Error
 	}
 	return "pi rejected the command"
-}
-
-func removeString(list []string, target string) []string {
-	for i, value := range list {
-		if value == target {
-			return append(list[:i:i], list[i+1:]...)
-		}
-	}
-	return list
 }
 
 func assistantText(raw json.RawMessage) string {
