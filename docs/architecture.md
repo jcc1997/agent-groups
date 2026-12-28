@@ -23,7 +23,7 @@ flowchart LR
 ## 2. 数据目录与 SQLite
 
 - 数据根：`--data-dir` > `$AG_HOME` > `~/.agent-groups`；目录 0700、配置/DB/凭据 0600。**不要把测试数据写入 `~/.agent-groups`**。
-- 关键文件：`config.toml`（唯一配置源）、`hub.db`（SQLite，WAL）、`.git/`（文件型数据自动 commit，无 remote）、`knowledge/`、`projects/`、`agents/<agentId>.json`（agent token）、`logs/`、`obs/`、`tmp/`。
+- 关键文件：`config.toml`（唯一配置源）、`hub.db`（SQLite，WAL）、`.git/`（文件型数据自动 commit，无 remote）、`knowledge/`、`projects/`、`agents/<agentId>.json`（agent token）、`logs/`、`obs/`、`tmp/`、`node-dist/`（Hub 托管的 Node 产物）。
 - **Schema 当前 v100**（`internal/infra/sqlite/schema.sql` 为单一 schema，空库启动时执行一次；发布后的改动只追加 `db.go` 的迁移；旧格式 v1–99 数据目录启动时直接拒绝且不改动）。主要表/域（新库共 29 张表 = 28 张常规表 + `kb_fts` 派生索引）：
   - agents / agent_configs / agent_config_audits / agent_token_usage（按 agent 累计 token 用量：input/output/reasoning/cache_read/cache_write/updated_at，只统计 token，不统计金额）；persona_templates；skills；image_pool；
   - rooms / room_members / messages（含 Boss 页面上下文 `view_id`/`view_url`，默认空字符串，旧行零值兼容）/ notices / deliveries / outbox / cursors；threads / thread_followers；
@@ -102,7 +102,7 @@ flowchart LR
 - Node 注册：`node` 子命令 + 一次性 join token；Hello/snapshot 对齐；revoke 后拒绝继续执行；节点与 agent 有 ownership/放置校验。节点投影 additive 字段 `local: true` 仅标 Hub 自动接入的本机节点（`SetLocalNodeID`；离线/revoked 仍按 id 标记，其他节点省略）。
 - **构建兼容与节点自更新（M14）**：`internal/version/compat.go` 声明 Hub 兼容的 Node 构建范围（当前 `>=1.0.1 <1.1.0`，同构建标签视为兼容）；不兼容节点仍可连接但禁止创建/启动新 agent（`NODE_VERSION_INCOMPATIBLE`）。Hub 从 `<data>/node-dist/<version>/`（manifest + 各平台二进制）托管 Node 产物，boss 通过 `POST /api/v1/nodes/{id}/update` 下发 `node.update`；Node 用自身 token 从 `GET /api/v1/node-dist/{version}/{platform}` 下载、校验 sha256/size、原子替换并 `syscall.Exec` 原地更新（旧节点需手工升级一次）。
 - 单实例：启动时 `<data>/.lock` flock；同一数据目录不允许两个 Hub 同时运行。
-- 自动 git：覆盖文件型数据（`config.toml`、知识库、白板、issue 更新等）；DB/logs/tmp/agents token 文件/obs 不进 git。**没有备份功能**；文件可用 `git checkout` 回退。
+- 自动 git：覆盖文件型数据（`config.toml`、知识库、白板、issue 更新等）；DB/logs/tmp/agents token 文件/obs/node-dist 二进制/`*.tmp` 不进 git（数据目录 `.gitignore` 含 `/agents/`、`/images/`、`/obs/`、`/node-dist/`、`*.tmp`）；旧数据目录里曾误入 git 的 `obs/`、`node-dist/` 会在下一次自动提交时从索引移除（磁盘文件保留）。**没有备份功能**；文件可用 `git checkout` 回退。
 
 ## 6. 安全、权限与观测
 

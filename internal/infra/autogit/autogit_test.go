@@ -227,18 +227,159 @@ func TestGitignoreAnchorsRuntimeAgentsAndTracksKnowledgeAgents(t *testing.T) {
 	}
 }
 
+func TestAutoGitNeverCommitsRuntimeArtifacts(t *testing.T) {
+	gitAvailable(t)
+	dir := t.TempDir()
+	writeFile := func(rel, content string) {
+		t.Helper()
+		abs := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(abs, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+	writeFile("config.toml", "x = 1\n")
+	writeFile("obs/traces.jsonl", "{\"name\":\"span\"}\n")
+	writeFile("obs/metrics.jsonl", "{\"ts\":\"now\"}\n")
+	writeFile("node-dist/v1.0.1/manifest.json", "{\"version\":\"v1.0.1\"}\n")
+	writeFile("node-dist/v1.0.1/agent-groups-linux-amd64", "binary")
+	writeFile("knowledge/p1/.doc-123.tmp", "scratch")
+
+	c := New(dir, true, 10*time.Millisecond, nil)
+	c.Trigger("kb-write", "knowledge/p1/doc.md")
+	status := waitStatus(t, c, 5*time.Second)
+	if status.LastCommitMessage == "" {
+		t.Fatalf("no commit recorded: %+v", status)
+	}
+	files := gitOut(t, dir, "ls-files")
+	if !strings.Contains(files, "config.toml") {
+		t.Fatalf("config.toml not tracked: %q", files)
+	}
+	for _, bad := range []string{"obs/", "node-dist/", ".tmp"} {
+		if strings.Contains(files, bad) {
+			t.Fatalf("runtime artifact %q entered git: %q", bad, files)
+		}
+	}
+	// Runtime files stay on disk; they are only excluded from git.
+	runtimeFiles := []string{
+		"obs/traces.jsonl",
+		"obs/metrics.jsonl",
+		"node-dist/v1.0.1/manifest.json",
+		"node-dist/v1.0.1/agent-groups-linux-amd64",
+	}
+	for _, rel := range runtimeFiles {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("runtime file %s was removed from disk: %v", rel, err)
+		}
+	}
+}
+
+func TestAutoGitRepairsLegacyRepoTrackingRuntimeArtifacts(t *testing.T) {
+	gitAvailable(t)
+	dir := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		abs := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(abs, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+	write(".gitignore", "hub.sock\n*.db\nagents/\nlogs/\n")
+	write("config.toml", "x = 1\n")
+	write("obs/traces.jsonl", "{\"trace\":1}\n")
+	write("obs/metrics.jsonl", "{\"metric\":1}\n")
+	write("node-dist/v1.0.1/agent-groups-linux-amd64", "binary")
+	write("knowledge/agents/sec-1/notes.md", "# notes\n")
+	write("agents/runtime.bin", "token")
+
+	// Simulate a legacy data-dir repo where auto-git had tracked obs/ and node-dist/.
+	gitOut(t, dir, "init", "-q")
+	gitOut(t, dir, "add", "-A")
+	gitOut(t, dir, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-q", "-m", "legacy")
+	legacy := gitOut(t, dir, "ls-files")
+	if !strings.Contains(legacy, "obs/traces.jsonl") || !strings.Contains(legacy, "node-dist/v1.0.1/agent-groups-linux-amd64") {
+		t.Fatalf("setup failed, legacy tracked files = %q", legacy)
+	}
+
+	c := New(dir, true, time.Second, nil)
+	if err := c.Checkpoint(context.Background(), "repair-ignore"); err != nil {
+		t.Fatalf("checkpoint: %v", err)
+	}
+	files := gitOut(t, dir, "ls-files")
+	for _, bad := range []string{"obs/", "node-dist/", "agents/runtime.bin"} {
+		if strings.Contains(files, bad) {
+			t.Fatalf("legacy runtime artifact %q still tracked after repair: %q", bad, files)
+		}
+	}
+	for _, want := range []string{"config.toml", "knowledge/agents/sec-1/notes.md"} {
+		if !strings.Contains(files, want) {
+			t.Fatalf("data file %q missing after repair: %q", want, files)
+		}
+	}
+	// Untracked from the index, not deleted from disk.
+	runtimeFiles := []string{
+		"obs/traces.jsonl",
+		"obs/metrics.jsonl",
+		"node-dist/v1.0.1/agent-groups-linux-amd64",
+	}
+	for _, rel := range runtimeFiles {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("tracked-but-ignored file %s was deleted from disk: %v", rel, err)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil {
+		t.Fatalf("read gitignore: %v", err)
+	}
+	for _, want := range []string{"/agents/", "/images/", "/obs/", "/node-dist/", "*.tmp"} {
+		if !strings.Contains(string(raw), want+"\n") {
+			t.Fatalf(".gitignore missing %q after repair: %q", want, raw)
+		}
+	}
+	tree := gitOut(t, dir, "ls-tree", "-r", "--name-only", "HEAD")
+	for _, bad := range []string{"obs/", "node-dist/"} {
+		if strings.Contains(tree, bad) {
+			t.Fatalf("repair commit tree still contains %q: %q", bad, tree)
+		}
+	}
+	// A subsequent checkpoint with no changes makes no new commit.
+	before := gitOut(t, dir, "rev-parse", "HEAD")
+	if err := c.Checkpoint(context.Background(), "noop"); err != nil {
+		t.Fatalf("second checkpoint: %v", err)
+	}
+	if after := gitOut(t, dir, "rev-parse", "HEAD"); after != before {
+		t.Fatalf("no-op checkpoint created a commit: %s -> %s", before, after)
+	}
+}
+
 func TestRepairGitignore(t *testing.T) {
 	got := repairGitignore("hub.sock\nagents/\nknowledge/\n")
 	if strings.Contains(got, "\nagents/\n") || !strings.Contains(got, "\n/agents/\n") {
 		t.Fatalf("repairGitignore = %q", got)
 	}
-	if !strings.Contains(got, "\n/images/\n") {
-		t.Fatalf("repairGitignore should ignore the image pool: %q", got)
+	for _, want := range []string{"/images/", "/obs/", "/node-dist/", "*.tmp"} {
+		if !strings.Contains(got, want+"\n") {
+			t.Fatalf("repairGitignore should add %q: %q", want, got)
+		}
 	}
-	if got := repairGitignore("hub.sock\n/agents/\n/images/\n"); got != "hub.sock\n/agents/\n/images/\n" {
-		t.Fatalf("already-anchored gitignore should be unchanged, got %q", got)
+	full := "hub.sock\n/agents/\n/images/\n/obs/\n/node-dist/\n*.tmp\n"
+	if got := repairGitignore(full); got != full {
+		t.Fatalf("already-complete gitignore should be unchanged, got %q", got)
 	}
 	if got := repairGitignore("hub.sock\n/agents/\n"); !strings.Contains(got, "\n/images/\n") {
 		t.Fatalf("repairGitignore should add /images/ to an old ignore file: %q", got)
+	}
+	// Bare obs/ and node-dist/ are anchored so nested knowledge dirs stay tracked.
+	got = repairGitignore("obs/\nnode-dist/\n")
+	if strings.Contains(got, "\nobs/\n") || strings.Contains(got, "\nnode-dist/\n") {
+		t.Fatalf("bare runtime dirs not anchored: %q", got)
+	}
+	if !strings.Contains(got, "/obs/\n") || !strings.Contains(got, "/node-dist/\n") {
+		t.Fatalf("anchored runtime dirs missing: %q", got)
 	}
 }
