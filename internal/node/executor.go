@@ -147,6 +147,18 @@ type Executor struct {
 	// images materializes Hub-pool images into the agent workspace for
 	// deliveries (nil keeps deliveries text-only).
 	images ImageFetcher
+
+	// persistMu guards persistLocks. persistLocks holds one mutex per agent
+	// that serializes persistState's snapshot + temp write + rename so an
+	// older snapshot can never overwrite a newer state.json and concurrent
+	// writers never share a temp file. Lock order: persistMu → per-agent
+	// persist lock → mu. Never acquire a persist lock while holding mu.
+	persistMu    sync.Mutex
+	persistLocks map[string]*sync.Mutex
+
+	// persistHook (tests only) runs after the state snapshot and before the
+	// temp file write, inside the per-agent persist lock.
+	persistHook func(agentID string)
 }
 
 // NewExecutor creates the Node execution plane. dataDir is the Node data
@@ -1324,13 +1336,40 @@ func (e *Executor) loadPersistedStates() {
 	}
 }
 
+// persistLock returns the per-agent mutex serializing persistState.
+func (e *Executor) persistLock(agentID string) *sync.Mutex {
+	e.persistMu.Lock()
+	defer e.persistMu.Unlock()
+	if e.persistLocks == nil {
+		e.persistLocks = make(map[string]*sync.Mutex)
+	}
+	lock := e.persistLocks[agentID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		e.persistLocks[agentID] = lock
+	}
+	return lock
+}
+
 // persistState atomically writes <dataDir>/agents/<id>/state.json (0600) with
 // only sessionId/processState/lastAppliedSeq/lastAppliedMode. It never writes
 // the token, the spec or any Hub-local path.
+//
+// The whole snapshot → temp write → rename sequence is serialized per agent
+// (persistLock), while e.mu is only held for the in-memory copy. Taking the
+// snapshot inside that critical section guarantees:
+//   - concurrent callers for one agent never race on a shared temp file;
+//   - a slow caller with an older snapshot cannot rename after a newer one,
+//     so on restart lastAppliedSeq/session never roll back (at-most-once
+//     delivery replay relies on a monotonic checkpoint).
 func (e *Executor) persistState(agentID string) {
 	if validateAgentID(agentID) != nil || strings.TrimSpace(e.dataDir) == "" {
 		return
 	}
+	lock := e.persistLock(agentID)
+	lock.Lock()
+	defer lock.Unlock()
+
 	e.mu.Lock()
 	st := e.agents[agentID]
 	if st == nil {
@@ -1348,7 +1387,12 @@ func (e *Executor) persistState(agentID string) {
 		LastAppliedDegradeReason: st.lastAppliedDegradeReason,
 		UpdatedAt:                time.Now().UTC().Format(time.RFC3339),
 	}
+	hook := e.persistHook
 	e.mu.Unlock()
+
+	if hook != nil {
+		hook(agentID)
+	}
 
 	dir := filepath.Join(e.dataDir, "agents", agentID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -1361,12 +1405,34 @@ func (e *Executor) persistState(agentID string) {
 		return
 	}
 	raw = append(raw, '\n')
-	tmp := filepath.Join(dir, "state.json.tmp")
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		e.log.Warn("persist agent state: write failed", "agentId", agentID, "error", err)
+	tmpFile, err := os.CreateTemp(dir, "state.json.tmp-*")
+	if err != nil {
+		e.log.Warn("persist agent state: create temp failed", "agentId", agentID, "error", err)
 		return
 	}
-	_ = os.Chmod(tmp, 0o600)
+	tmp := tmpFile.Name()
+	fail := func(step string, err error) {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+		e.log.Warn("persist agent state: "+step+" failed", "agentId", agentID, "error", err)
+	}
+	if _, err := tmpFile.Write(raw); err != nil {
+		fail("write", err)
+		return
+	}
+	if err := tmpFile.Chmod(0o600); err != nil {
+		fail("chmod", err)
+		return
+	}
+	if err := tmpFile.Sync(); err != nil {
+		fail("sync", err)
+		return
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmp)
+		e.log.Warn("persist agent state: close failed", "agentId", agentID, "error", err)
+		return
+	}
 	if err := os.Rename(tmp, filepath.Join(dir, "state.json")); err != nil {
 		_ = os.Remove(tmp)
 		e.log.Warn("persist agent state: rename failed", "agentId", agentID, "error", err)
