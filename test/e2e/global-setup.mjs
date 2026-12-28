@@ -74,6 +74,17 @@ export default async function globalSetup() {
   await cleanupIsolatedRegistry(isolatedRegistryFile, { verifyOwnership: true });
   fs.rmSync(sharedFile, { force: true });
 
+  // Deterministic runtime detection for the shared hub: Settings → CoS lets
+  // the Boss switch the runtime between fake and codex, and the UI only lists
+  // ready runtimes. CI has no codex CLI, so prepend a tiny --version-only stub
+  // (no shared test starts a real codex turn; m7-03 switches back to fake
+  // before restarting).
+  const stubBin = path.join(tmpDir, `stub-bin-${portKey}`);
+  fs.mkdirSync(stubBin, { recursive: true });
+  const codexStub = path.join(stubBin, 'codex');
+  fs.writeFileSync(codexStub, '#!/bin/sh\nif [ "${1:-}" = "--version" ]; then echo "codex-cli 0.0.0-e2e"; fi\nexit 0\n', { mode: 0o755 });
+  fs.chmodSync(codexStub, 0o755);
+
   const detached = POSIX;
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-e2e-'));
   const workspaceDir = path.join(dataDir, 'workspace');
@@ -96,6 +107,7 @@ export default async function globalSetup() {
       detached,
       env: {
         ...process.env,
+        PATH: `${stubBin}${path.delimiter}${process.env.PATH || ''}`,
         AG_E2E_FAKE_RUNTIME: '1',
         AG_NODE_WORKSPACE_ROOT: workspaceDir,
       },

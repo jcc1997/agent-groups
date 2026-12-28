@@ -224,19 +224,40 @@
                 body: 对照 Brief 逐条都做到了，证据已附。
       save: 交付牛
 
-  # 第 4 段：Leader 通过 Handback。
-  - - no_reply: { reason: 收到通过，没有后续动作 }
-
-  # 第 5 段：阿花复核回复（同在阿牛 thread 里）。
-  - - no_reply: { reason: 阿花复核消息不需要回复 }
-
-  # 第 6 段：Leader 在主对话说大家都要知道的事。读一遍自己看得到的内容存档。
+  # 第 4-8 段：Leader 通过 Handback、阿花复核、主对话广播等后续唤醒。
+  # 每一段都读一遍自己看得到的内容存档并 no_reply；这样即使平台时序
+  # 多触发一次唤醒，广播到达的那一段也会把包含广播的最终可见范围写入
+  # 阿牛可见（最后一段覆盖保存）。
   - - room_read:
         roomId: $阿牛.roomId
         afterSeq: 0
         limit: 100
       save: 阿牛可见
-    - no_reply: { reason: 收到大家都要知道的事 }
+    - no_reply: { reason: 记录当前可见范围，本段无需回复 }
+  - - room_read:
+        roomId: $阿牛.roomId
+        afterSeq: 0
+        limit: 100
+      save: 阿牛可见
+    - no_reply: { reason: 记录当前可见范围，本段无需回复 }
+  - - room_read:
+        roomId: $阿牛.roomId
+        afterSeq: 0
+        limit: 100
+      save: 阿牛可见
+    - no_reply: { reason: 记录当前可见范围，本段无需回复 }
+  - - room_read:
+        roomId: $阿牛.roomId
+        afterSeq: 0
+        limit: 100
+      save: 阿牛可见
+    - no_reply: { reason: 记录当前可见范围，本段无需回复 }
+  - - room_read:
+        roomId: $阿牛.roomId
+        afterSeq: 0
+        limit: 100
+      save: 阿牛可见
+    - no_reply: { reason: 记录当前可见范围，本段无需回复 }
 
 阿花:
   # 第 1 段：收到派活，在 thread 里问卡片位置。

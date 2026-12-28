@@ -14,8 +14,9 @@ import {
   waitUntilApi,
 } from '../helpers.mjs';
 
-// T2 error path: a tiny script whose first step calls a tool that does not
-// exist. The step fails, the rest of the segment is skipped, the error names
+// T2 error path: a tiny script whose second segment's first step calls a tool
+// that does not exist (the first segment absorbs the onboarding kickoff). The
+// step fails, the rest of the segment is skipped, the error names
 // agent/segment/step/tool, lands in fake-script.log.jsonl in the readable
 // `小周 第 2 段第 3 步 task_create：…` form, and reaches the Hub's normal
 // runtime error path (agent.lastError + status `error`, shown as the topbar
@@ -38,6 +39,14 @@ test('T2 script error: unknown tool fails step 1, logs readable error and surfac
     expect(agentId).toBeTruthy();
     expect(roomId).toBeTruthy();
 
+    // Onboarding completion wakes CoS once; script segment 1 absorbs it so the
+    // error segment is only played for the Boss trigger below.
+    await waitForFakeScriptLog(
+      iso.state.nodeDataDir,
+      (rows) => rows.some((row) => row.type === 'step' && row.ok === true && row.agent === 'CoS' && row.segment === 1 && row.tool === 'no_reply'),
+      { timeout: 20_000, message: 'CoS absorbs the onboarding kickoff' },
+    );
+
     // Open Settings first, so the browser proves the live error path arrives
     // over SSE: the topbar CoS status toggle flips from ok to error.
     await openApp(page, { hub, path: '/settings' });
@@ -59,12 +68,12 @@ test('T2 script error: unknown tool fails step 1, logs readable error and surfac
     const failed = failures[0];
     expect(failed.type).toBe('step');
     expect(failed.agent).toBe('CoS');
-    expect(failed.segment).toBe(1);
+    expect(failed.segment).toBe(2);
     expect(failed.step).toBe(1);
     expect(failed.tool).toBe('no_such_tool');
     expect(failed.error).toContain('TOOL_NOT_FOUND');
     expect(failed.error).toContain('no_such_tool');
-    expect(formatFakeScriptFailure(failed)).toMatch(/^CoS 第 1 段第 1 步 no_such_tool：/);
+    expect(formatFakeScriptFailure(failed)).toMatch(/^CoS 第 2 段第 1 步 no_such_tool：/);
     expect(fakeScriptFailures(iso.state.nodeDataDir)).toHaveLength(1);
     expect(rows.some((row) => row.type === 'step' && row.tool === 'room_say')).toBe(false);
 
@@ -79,7 +88,7 @@ test('T2 script error: unknown tool fails step 1, logs readable error and surfac
     }, { timeout: 15_000, message: 'agent.lastError recorded' });
     expect(detail.agent.status).toBe('error');
     expect(detail.agent.lastError).toContain('FAKE_SCRIPT_FAILED');
-    expect(detail.agent.lastError).toContain('CoS 第 1 段第 1 步 no_such_tool');
+    expect(detail.agent.lastError).toContain('CoS 第 2 段第 1 步 no_such_tool');
     expect(detail.agent.lastError).toContain('TOOL_NOT_FOUND');
 
     // Browser: the topbar status turns to its error state without a reload,
