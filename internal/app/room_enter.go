@@ -51,7 +51,8 @@ func (a *App) RoomEnter(ctx context.Context, agentID, roomID string) (map[string
 		}, nil
 	}
 	if agent.Role == shared.RoleNiuma {
-		return nil, shared.Forbidden("niuma site is fixed to its team room")
+		return nil, shared.Forbidden("niuma site is fixed to its team room").
+			WithHint("niuma cannot room_enter; use room_read/room_say in your team room, and ask your Leader for work in other rooms")
 	}
 	if merr := a.requireMember(ctx, room.ID, agentID); merr != nil {
 		return nil, merr

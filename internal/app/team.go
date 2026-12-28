@@ -97,7 +97,7 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 	}
 	if !leaderEff.AllowCreateNiuma {
 		return shared.WorkerCreated{}, shared.NewError(shared.CodeToolForbidden, "leader is not allowed to create niuma").
-			WithHint("boss can enable permissions.allowCreateNiuma on the leader config")
+			WithHint("permissions.allowCreateNiuma is false on leader " + agentDisplayName(leader.Name, leader.ID) + " (leaderId=" + leaderID + "): the CoS can enable it with agent_update {\"agentId\":\"" + leaderID + "\",\"permissions\":{\"allowCreateNiuma\":true}}, then retry; leaders should ask the CoS, or ask the Boss to enable it in Settings; nothing was created")
 	}
 	// Fast fail before placement/validation work; the authoritative max_niuma
 	// check runs inside the create transaction below together with the insert.
@@ -416,7 +416,7 @@ func activeNiumaCountQ(ctx context.Context, q ports.Queries, leaderID, skipAgent
 // names the limit and the hint gives an actionable path.
 func maxNiumaReached(max int) *shared.Error {
 	return shared.Conflict("leader has reached max_niuma (" + itoa(max) + ")").
-		WithHint("stop/archive a running niuma first (stopped/archived niuma no longer count), or ask the boss/cos to raise permissions.maxNiuma on the leader config (1..20)")
+		WithHint("free a slot first: worker_list lists this leader's niuma, then call worker_stop or worker_archive {\"agentId\":\"<niumaId>\"} (stopped/archived niuma no longer count); or have the CoS raise the limit with agent_update {\"agentId\":\"<leaderId>\",\"permissions\":{\"maxNiuma\":<1..20>}} (agent_list shows leaderId; leaders ask the CoS, or ask the Boss in Settings); no new niuma was started")
 }
 
 // ListWorkers lists a leader's niuma with projections (MCP + boss HTTP).

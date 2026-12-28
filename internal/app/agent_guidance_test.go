@@ -512,13 +512,252 @@ func TestAgentFacingToolDescriptionsAndHints(t *testing.T) {
 	}
 
 	env := newAppEnv(t)
-	guidanceContainsAll(t, "NOT_CAUGHT_UP hint", env.app.sayNotCaughtUpError(context.Background(), nil).Hint,
-		[]string{"wait for a new delivery", "CoS", "restart"},
-		[]string{"room_enter", "agent_retry", "switch_model", "memory_capture"},
+	notCaughtUp := env.app.sayNotCaughtUpError(context.Background(), []shared.Message{{
+		ID: "msg_blocking", RoomID: "room_not_caught_up", Seq: 4,
+	}})
+	guidanceContainsAll(t, "NOT_CAUGHT_UP hint", notCaughtUp.Hint,
+		[]string{"details.messages", "blocking new message", "already marked read", "room_say", "room_read", "roomId", "room_not_caught_up", "reply_to"},
+		[]string{"wait", "restart", "CoS", "cursor", "dead-letter", "envelope", "delivery", "room_enter", "agent_retry", "switch_model", "memory_capture"},
 	)
+	if strings.Index(notCaughtUp.Hint, "room_say") > strings.Index(notCaughtUp.Hint, "room_read") {
+		t.Fatalf("NOT_CAUGHT_UP hint should lead with room_say (direct reply) before room_read: %q", notCaughtUp.Hint)
+	}
 	guidanceContainsAll(t, "delivery.failed hint", deliveryFailureHint,
 		[]string{"worker_start", "worker_continue", "agent_start", "agent_continue", "delivery_requeue", "CoS", "改派", "不会自动"},
 		[]string{"agent_retry", "switch_model", "memory_capture", "Boss"},
+	)
+}
+
+// TestDeliveryRequeueHintsAreExecutable pins AG-06: the delivery_requeue
+// rejections name the actual target agent, current site room and delivery
+// room with their ids, say who must call room_enter (only a Leader can; a
+// Niuma cannot) or send a new message via room_say, and never tell the CoS
+// caller to enter the delivery room itself.
+func TestDeliveryRequeueHintsAreExecutable(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("site mismatch for leader", func(t *testing.T) {
+		f := setupDeadLettered(t, nil)
+		secID, _ := f.env.seedCoS()
+		otherRoom := f.env.createSharedRoom(t, "Other Site", f.agentID)
+		if _, err := f.env.app.RoomEnter(ctx, f.agentID, otherRoom); err != nil {
+			t.Fatalf("move leader site: %v", err)
+		}
+		agent, found, err := f.env.store.GetAgent(ctx, f.agentID)
+		if err != nil || !found {
+			t.Fatalf("get agent: found=%v err=%v", found, err)
+		}
+		deliveryRoom, found, err := f.env.store.GetRoom(ctx, f.roomID)
+		if err != nil || !found {
+			t.Fatalf("get delivery room: found=%v err=%v", found, err)
+		}
+		_, toolErr := f.env.callTool(secID, "delivery_requeue", map[string]any{"deliveryId": f.rowID})
+		if toolErr == nil || toolErr.Code != shared.CodeConflict {
+			t.Fatalf("delivery_requeue with site mismatch = %v, want CONFLICT", toolErr)
+		}
+		guidanceContainsAll(t, "delivery_requeue site mismatch hint", toolErr.Hint,
+			[]string{
+				agent.Name, "agentId=" + f.agentID, agent.ID,
+				"site room", f.roomID, otherRoom, "Other Site",
+				"delivery room", deliveryRoom.Title,
+				"room_enter", `"roomId":"` + f.roomID + `"`,
+				"room_say", "new message",
+				"delivery_requeue", f.rowID, "nothing was changed",
+			},
+			[]string{"enter the delivery room first"},
+		)
+		if strings.Index(toolErr.Hint, "room_enter") > strings.Index(toolErr.Hint, "room_say") {
+			t.Fatalf("site mismatch hint should offer room_enter before resending: %q", toolErr.Hint)
+		}
+		row, found, err := f.env.store.GetDelivery(ctx, f.rowID)
+		if err != nil || !found || row.Status != shared.DeliveryFailed {
+			t.Fatalf("rejected requeue changed the dead-letter row: found=%v err=%v row=%+v", found, err, row)
+		}
+	})
+
+	t.Run("agent not runnable", func(t *testing.T) {
+		f := setupDeadLettered(t, nil)
+		secID, _ := f.env.seedCoS()
+		if err := f.env.store.UpdateAgentStatus(ctx, f.agentID, shared.AgentError, "sess-bp", nowString()); err != nil {
+			t.Fatalf("set agent error: %v", err)
+		}
+		_, toolErr := f.env.callTool(secID, "delivery_requeue", map[string]any{"deliveryId": f.rowID})
+		if toolErr == nil || toolErr.Code != shared.CodeConflict {
+			t.Fatalf("delivery_requeue to error agent = %v, want CONFLICT", toolErr)
+		}
+		guidanceContainsAll(t, "delivery_requeue not runnable hint", toolErr.Hint,
+			[]string{"agentId=" + f.agentID, "agent_continue", "agent_restart", `"agentId":"` + f.agentID + `"`, f.rowID, "nothing was changed"},
+			[]string{"start or recover the agent first"},
+		)
+	})
+
+	t.Run("node checkpoint unknown", func(t *testing.T) {
+		f := setupDeadLettered(t, nil)
+		secID, _ := f.env.seedCoS()
+		f.env.app.broker.applySnapshot(f.nodeID, nil)
+		_, toolErr := f.env.callTool(secID, "delivery_requeue", map[string]any{"deliveryId": f.rowID})
+		if toolErr == nil || toolErr.Code != shared.CodeConflict {
+			t.Fatalf("requeue without node projection = %v, want CONFLICT", toolErr)
+		}
+		guidanceContainsAll(t, "delivery_requeue unknown checkpoint hint", toolErr.Hint,
+			[]string{"agentId=" + f.agentID, "node_list", f.nodeID, "delivery_requeue", f.rowID, "new message", "roomId=" + f.roomID, "nothing was changed"},
+			[]string{"wait for the node snapshot"},
+		)
+	})
+}
+
+// TestRoomEnterNiumaHintIsActionable pins the niuma side of AG-06: a rejected
+// room_enter tells the Niuma what it can do instead of just refusing.
+func TestRoomEnterNiumaHintIsActionable(t *testing.T) {
+	e := newM7Env(t)
+	leaderID, _ := e.createLeader("Room Leader")
+	niumaID, officeRoom := e.createNiuma(leaderID, "Room Niuma")
+	_, toolErr := e.callTool(niumaID, "room_enter", map[string]any{"roomId": officeRoom})
+	if toolErr == nil || toolErr.Code != shared.CodeForbidden {
+		t.Fatalf("niuma room_enter = %v, want FORBIDDEN", toolErr)
+	}
+	guidanceContainsAll(t, "niuma room_enter hint", toolErr.Hint,
+		[]string{"niuma cannot room_enter", "room_read", "room_say", "team room", "Leader"},
+		[]string{"room_enter first", "CoS"},
+	)
+}
+
+// TestDeliveryRequeueSiteHintPerRole pins the role-specific action in the
+// AG-06 site mismatch hint: a Leader can call room_enter itself, a Niuma is
+// fixed to its team room and must receive a new message instead.
+func TestDeliveryRequeueSiteHintPerRole(t *testing.T) {
+	site := shared.Room{ID: "room_site", Title: "Team Room"}
+	delivery := shared.Room{ID: "room_delivery", Title: "Delivery Room"}
+	siteID, siteTitle, deliveryID, deliveryTitle := site.ID, site.Title, delivery.ID, delivery.Title
+	commonWants := []string{siteID, siteTitle, deliveryID, deliveryTitle, "delivery_requeue", "dlv_1", "nothing was changed"}
+
+	leaderHint := deliveryRequeueSiteHint(shared.Agent{ID: "agent_leader", Role: shared.RoleLeader, Name: "Hana"}, siteID, siteTitle, deliveryID, deliveryTitle, "dlv_1")
+	guidanceContainsAll(t, "delivery_requeue leader hint", leaderHint,
+		append(append([]string{}, commonWants...), "Hana", "agentId=agent_leader", "site room", "delivery room", "room_enter", `"roomId":"room_delivery"`, "room_say", "new message", "deliveryId"),
+		[]string{"enter the delivery room first"},
+	)
+
+	niumaHint := deliveryRequeueSiteHint(shared.Agent{ID: "agent_niuma", Role: shared.RoleNiuma, Name: "Nia"}, siteID, siteTitle, deliveryID, deliveryTitle, "dlv_1")
+	guidanceContainsAll(t, "delivery_requeue niuma hint", niumaHint,
+		append(append([]string{}, commonWants...), "Nia", "agentId=agent_niuma", "cannot room_enter", "team room", "room_say", "new message", "roomId="+siteID),
+		[]string{"enter the delivery room first", "Have Nia call room_enter"},
+	)
+
+	unaddressed := deliveryRequeueUnaddressedHint(shared.Agent{ID: "agent_niuma", Role: shared.RoleNiuma, Name: "Nia"}, siteID, siteTitle)
+	guidanceContainsAll(t, "delivery_requeue unaddressed hint", unaddressed,
+		[]string{"Nia", "agentId=agent_niuma", siteID, siteTitle, "not addressed", "room_say", "roomId=" + siteID, `mentions:["agent_niuma"]`, "nothing was changed"},
+		[]string{"enter the delivery room first", "room_enter"},
+	)
+}
+
+// TestAgentHintsPutExecutablePathsBeforeBossSteps pins AG-16: Agent-visible
+// rejections name the tool the caller can actually run (and the parameters /
+// ids it needs) first, and only then point to a Boss UI/HTTP step when that
+// is the only path left.
+func TestAgentHintsPutExecutablePathsBeforeBossSteps(t *testing.T) {
+	ctx := context.Background()
+	env := newAppEnv(t)
+	leaderID, _, _ := env.createLeader("Hint Leader")
+	cosID, _ := env.seedCoS()
+
+	// Non-CoS callers of agent_* are sent to worker_* / CoS, not an HTTP API.
+	_, toolErr := env.callTool(leaderID, "agent_list", map[string]any{})
+	if toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("leader agent_list = %v, want TOOL_FORBIDDEN", toolErr)
+	}
+	guidanceContainsAll(t, "agent_* non-cos hint", toolErr.Hint,
+		[]string{"worker_list", "worker_config", "worker_spawn", "worker_start", "CoS", "Boss", "Settings"},
+		[]string{"HTTP API", "leaders/niuma keep"},
+	)
+	if strings.Index(toolErr.Hint, "worker_list") > strings.Index(toolErr.Hint, "Boss") {
+		t.Fatalf("agent_* non-cos hint should lead with agent tools: %q", toolErr.Hint)
+	}
+
+	// Creating the singleton cos is a Boss onboarding step; inspect first.
+	_, toolErr = env.callTool(cosID, "agent_create", map[string]any{"role": "cos", "name": "S2", "runtime": "dsh"})
+	if toolErr == nil || toolErr.Code != shared.CodeCoSExists {
+		t.Fatalf("agent_create cos = %v, want COS_EXISTS", toolErr)
+	}
+	guidanceContainsAll(t, "agent_create cos hint", toolErr.Hint,
+		[]string{"agent_create", "leader|niuma", "agent_list", `"role":"cos"`, "agent_get", "Boss", "POST /api/v1/cos", "onboarding step 06"},
+		[]string{"use POST /api/v1/cos (onboarding step 06); agent_create only supports"},
+	)
+	if strings.Index(toolErr.Hint, "agent_list") > strings.Index(toolErr.Hint, "POST /api/v1/cos") {
+		t.Fatalf("agent_create cos hint should offer agent_list before the Boss HTTP path: %q", toolErr.Hint)
+	}
+
+	// allowCreateNiuma=false: CoS agent_update path before asking the Boss.
+	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"permissions":{"allowCreateNiuma":false}}`)); err != nil {
+		t.Fatalf("disable allowCreateNiuma: %v", err)
+	}
+	_, toolErr = env.callTool(leaderID, "worker_spawn", map[string]any{"name": "n1", "runtime": shared.RuntimeFake})
+	if toolErr == nil || toolErr.Code != shared.CodeToolForbidden {
+		t.Fatalf("worker_spawn allowCreateNiuma=false = %v, want TOOL_FORBIDDEN", toolErr)
+	}
+	guidanceContainsAll(t, "worker_spawn allowCreateNiuma hint", toolErr.Hint,
+		[]string{"agent_update", `"agentId":"` + leaderID + `"`, `"allowCreateNiuma":true`, leaderID, "CoS", "Boss", "Settings"},
+		[]string{"boss can enable"},
+	)
+	if strings.Index(toolErr.Hint, "agent_update") > strings.Index(toolErr.Hint, "Boss") {
+		t.Fatalf("allowCreateNiuma hint should offer agent_update before the Boss: %q", toolErr.Hint)
+	}
+
+	// max_niuma: free a slot with worker_stop/worker_archive or CoS agent_update.
+	if _, err := env.app.UpdateAgentConfig(ctx, leaderID, []byte(`{"permissions":{"allowCreateNiuma":true,"maxNiuma":1}}`)); err != nil {
+		t.Fatalf("set maxNiuma: %v", err)
+	}
+	_, _, _ = env.spawnWorker(leaderID, map[string]any{"name": "n1", "runtime": shared.RuntimeFake})
+	_, toolErr = env.callTool(leaderID, "worker_spawn", map[string]any{"name": "n2", "runtime": shared.RuntimeFake})
+	if toolErr == nil || toolErr.Code != shared.CodeConflict {
+		t.Fatalf("second worker_spawn = %v, want CONFLICT", toolErr)
+	}
+	guidanceContainsAll(t, "max_niuma hint", toolErr.Hint,
+		[]string{"worker_list", "worker_stop", "worker_archive", "agentId", "agent_update", "leaderId", `"maxNiuma"`, "CoS", "Boss", "Settings"},
+		[]string{"boss/cos", "ask the boss/cos"},
+	)
+	if strings.Index(toolErr.Hint, "agent_update") > strings.Index(toolErr.Hint, "Boss") {
+		t.Fatalf("max_niuma hint should offer agent_update before the Boss: %q", toolErr.Hint)
+	}
+
+	// Incompatible node: agent can pick another nodeId; Boss update step last.
+	incompatErr, ok := shared.AsError(nodeIncompatibleError(shared.Node{ID: "node_old", Name: "old-node", Version: "v1.0.0"}))
+	if !ok {
+		t.Fatalf("nodeIncompatibleError is not a structured error")
+	}
+	guidanceContainsAll(t, "node compatibility hint", incompatErr.Hint,
+		[]string{"node_list", "nodeId", "node_old", "compatible", "Boss", "Settings → 执行节点 → 更新", "/update"},
+		[]string{"update the node first"},
+	)
+	if strings.Index(incompatErr.Hint, "node_list") > strings.Index(incompatErr.Hint, "Boss") {
+		t.Fatalf("node compatibility hint should offer node_list before the Boss: %q", incompatErr.Hint)
+	}
+
+	// No online node: node_list first, then Boss start/join node.
+	noNode := newNodeModeEnv(t)
+	_, err := noNode.app.defaultNodeID(ctx)
+	serr, ok := shared.AsError(err)
+	if !ok || serr.Code != shared.CodeNodeOffline {
+		t.Fatalf("defaultNodeID without nodes = %v, want NODE_OFFLINE", err)
+	}
+	guidanceContainsAll(t, "no online node hint", serr.Hint,
+		[]string{"node_list", "nodeId", "Boss", "ag-node", "Setup step 05", "Settings → 执行节点"},
+		[]string{"start or join an ag-node first"},
+	)
+	if strings.Index(serr.Hint, "node_list") > strings.Index(serr.Hint, "Boss") {
+		t.Fatalf("no online node hint should offer node_list before the Boss: %q", serr.Hint)
+	}
+
+	// Multiple online nodes: node_list + nodeId, not a UI creation form.
+	addTestNode(t, noNode, "node-a", fakeCaps, nil)
+	addTestNode(t, noNode, "node-b", fakeCaps, nil)
+	_, err = noNode.app.defaultNodeID(ctx)
+	serr, ok = shared.AsError(err)
+	if !ok || serr.Code != shared.CodeBadArg {
+		t.Fatalf("defaultNodeID with multiple nodes = %v, want BAD_ARG", err)
+	}
+	guidanceContainsAll(t, "multiple nodes hint", serr.Hint,
+		[]string{"node_list", "nodeId", "online"},
+		[]string{"create form"},
 	)
 }
 
