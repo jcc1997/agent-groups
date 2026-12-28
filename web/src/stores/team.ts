@@ -35,7 +35,7 @@ export const useTeamStore = defineStore('team', () => {
   const actingId = ref('')
   const savingId = ref('')
   const actionError = ref('')
-  /** Last worker-config result, used to surface 已热更 / 下一次启动生效. */
+  /** Last worker-config result, used to surface 已热更 / 需重启生效. */
   const lastPatch = ref<{ agentId: string; hotReloaded: boolean; warning?: string } | null>(null)
 
   const workersOf = computed(() => (leaderId: string | undefined): Agent[] => {

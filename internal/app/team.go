@@ -31,7 +31,7 @@ func registerWorkerTools() {
 		"type":"object","properties":{"status":{"type":"string","description":"可选：按生命周期状态过滤（created|starting|idle|running|stalled|stopped|error|archived）；省略列出全部"}},"additionalProperties":false}`, toolWorkerList)
 	registerTool("worker_stop", "停止一个 niuma（leader 专用）。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolWorkerStop)
-	registerTool("worker_config", "修改一个 niuma 的配置（leader 专用；下一次对话生效；model/runtime/provider 改动后用 worker_restart 重启生效；runtime 改变会清空已有 session）。", `{
+	registerTool("worker_config", "修改一个 niuma 的配置（leader 专用；prompt/skills 等下一次对话生效；model/runtime/provider 改动后用 worker_restart 重启生效；runtime 改变会清空已有 session）。", `{
 		"type":"object","properties":{
 			"agentId":{"type":"string"},
 			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Alice）"},

@@ -244,7 +244,7 @@ async function saveConfig(worker: Agent): Promise<void> {
   if (updated?.agent) {
     editingId.value = ''
     if (updated.hotReloaded) ui.toast('已热更：运行中的 niuma 已用新配置重启')
-    else if (runtimeChanged || modelChanged || nameChanged) ui.toast('已保存，下一次启动生效')
+    else if (runtimeChanged || modelChanged || nameChanged) ui.toast('已保存；重启 niuma 后生效')
     else ui.toast('已保存，下一条消息自动生效')
     return
   }

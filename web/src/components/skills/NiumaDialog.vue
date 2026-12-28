@@ -367,7 +367,7 @@ function updateSkills(ids: string[]): void {
           :disabled="!canSubmit"
           :loading="props.submitting"
         >
-          {{ props.submitting ? '保存中…' : '保存并热更' }}
+          {{ props.submitting ? '保存中…' : '保存' }}
         </Button>
       </div>
     </form>

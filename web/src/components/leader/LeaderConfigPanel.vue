@@ -370,7 +370,7 @@ async function save(): Promise<void> {
     const updated = await patchAgentConfig(props.leader.id, patch)
     if (updated) agents.upsert(updated)
     savedHint.value = needsRestart
-      ? '配置已保存；下次启动/重启该 leader 生效（停止 → 启动）。'
+      ? '配置已保存；重启该 leader 后生效（现在重启或等空下来后重启）。'
       : '配置已保存；下一条消息自动生效。'
     ui.toast('leader 配置已保存')
     await load()

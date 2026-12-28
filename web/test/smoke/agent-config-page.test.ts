@@ -376,9 +376,12 @@ describe('Agent 页：保存后重启询问', () => {
     expect(mocks.restartAgent).toHaveBeenCalledWith('leader-1')
   })
 
-  it('changing runtime and choosing wait/cancel only saves, no restart', async () => {
+  it('changing runtime and choosing wait schedules when=idle and shows the scheduled hint', async () => {
     const { wrapper, pinia } = await mountPage()
     const ui = useUiStore(pinia)
+    mocks.restartAgent.mockResolvedValueOnce({
+      ...baseAgent({ status: 'busy', statusRaw: 'running', restartPending: true }),
+    })
     await wrapper.get('[data-testid="config-runtime-select"]').setValue('claude')
     await flushPromises()
     await wrapper.get('[data-testid="config-save"]').trigger('click')
@@ -388,11 +391,82 @@ describe('Agent 页：保存后重启询问', () => {
       'leader-1',
       expect.objectContaining({ runtime: 'claude' }),
     )
+    expect(ui.confirmRequest).toMatchObject({
+      confirmLabel: '现在重启',
+      cancelLabel: '等它空下来',
+      confirmTestId: 'config-save-restart-confirm',
+      cancelTestId: 'config-save-restart-cancel',
+    })
+    // Explicit "等它空下来" button click (as opposed to closing the dialog).
+    ui.resolveConfirm({ ok: false })
+    await flushPromises()
+    expect(mocks.restartAgent).toHaveBeenCalledTimes(1)
+    expect(mocks.restartAgent).toHaveBeenCalledWith('leader-1', { when: 'idle' })
+    const feedback = wrapper.get('[data-testid="config-feedback"]').text()
+    expect(feedback).toContain('已安排：等 Leader 空下来后自动重启生效')
+    expect(feedback).not.toContain('Leader 已重启')
+  })
+
+  it('wait choice on an idle agent treats the immediate restart as done, not pending', async () => {
+    const { wrapper, pinia } = await mountPage()
+    const ui = useUiStore(pinia)
+    mocks.restartAgent.mockResolvedValueOnce({
+      ...baseAgent({ status: 'idle', statusRaw: 'idle' }),
+    })
+    await wrapper.get('[data-testid="model-option"][data-model-id="model-b"]').trigger('click')
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
+    ui.resolveConfirm({ ok: false })
+    await flushPromises()
+
+    expect(mocks.restartAgent).toHaveBeenCalledWith('leader-1', { when: 'idle' })
+    const feedback = wrapper.get('[data-testid="config-feedback"]').text()
+    expect(feedback).toContain('Leader 已重启')
+    expect(feedback).not.toContain('已安排')
+  })
+
+  it('dismissing the restart prompt (close/escape) does not call the restart API', async () => {
+    const { wrapper, pinia } = await mountPage()
+    const ui = useUiStore(pinia)
+    await wrapper.get('[data-testid="config-name-input"]').setValue('New Name')
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
     expect(ui.confirmRequest?.confirmTestId).toBe('config-save-restart-confirm')
+
+    ui.confirmRequest?.onDismiss?.()
     ui.resolveConfirm({ ok: false })
     await flushPromises()
     expect(mocks.restartAgent).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('配置已保存')
+    const feedback = wrapper.get('[data-testid="config-feedback"]').text()
+    expect(feedback).toContain('配置已保存')
+    expect(feedback).not.toContain('已安排')
+    expect(feedback).not.toContain('已重启')
+  })
+
+  it('scheduling failure reports config saved but restart failed, and the retry button works', async () => {
+    const { wrapper, pinia } = await mountPage()
+    const ui = useUiStore(pinia)
+    mocks.restartAgent.mockRejectedValueOnce(new Error('network down'))
+    await wrapper.get('[data-testid="model-option"][data-model-id="model-b"]').trigger('click')
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
+    ui.resolveConfirm({ ok: false })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="config-error"]').text()).toContain(
+      '配置已保存，但安排重启失败：network down',
+    )
+    expect(wrapper.find('[data-testid="config-feedback"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('已安排')
+
+    mocks.restartAgent.mockResolvedValueOnce({
+      ...baseAgent({ status: 'busy', statusRaw: 'running', restartPending: true }),
+    })
+    await wrapper.get('[data-testid="config-restart-retry"]').trigger('click')
+    await flushPromises()
+    expect(mocks.restartAgent).toHaveBeenLastCalledWith('leader-1', { when: 'idle' })
+    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('已安排')
+    expect(wrapper.find('[data-testid="config-restart-retry"]').exists()).toBe(false)
   })
 
   it('changing only name asks to restart; now-restart calls restartAgent and removed fields are not submitted', async () => {
@@ -501,7 +575,7 @@ describe('Agent 页：prompt-v10 固定层与生效提示', () => {
     await wrapper.get('[data-testid="config-save"]').trigger('click')
     await flushPromises()
     expect(ui.confirmRequest?.confirmTestId).toBe('config-save-restart-confirm')
-    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('下次启动/重启该 leader 生效')
+    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('重启该 Leader 后生效')
   })
 })
 
@@ -702,6 +776,33 @@ describe('Agent 页：权限（去掉工作区/网络开关）', () => {
   })
 })
 
+describe('Agent 页：重启等待状态', () => {
+  it('shows the pending-restart status in the now section and on niuma rows', async () => {
+    const { wrapper } = await mountPage({
+      agent: baseAgent({ status: 'busy', statusRaw: 'running', restartPending: true }),
+    })
+    expect(wrapper.get('[data-testid="config-now-restart-pending"]').text()).toContain('等待空下来后重启')
+
+    const worker: Agent = {
+      id: 'majestic-jerry',
+      name: '阿牛',
+      role: 'niuma',
+      runtime: 'OpenCode',
+      model: 'model-a',
+      status: 'busy',
+      statusRaw: 'running',
+      leaderId: 'leader-1',
+      nodeId: 'node-a',
+      restartPending: true,
+    }
+    mocks.team.workersFor.mockReturnValue([worker])
+    const pendingRow = await mountPage()
+    expect(pendingRow.wrapper.get('[data-testid="niuma-restart-pending"]').text()).toContain(
+      '等待空下来后重启',
+    )
+  })
+})
+
 describe('Agent 页：团队卡片重启', () => {
   const worker: Agent = {
     id: 'majestic-jerry',
@@ -740,6 +841,136 @@ describe('Agent 页：团队卡片重启', () => {
     ui.resolveConfirm({ ok: false })
     await flushPromises()
     expect(mocks.restartAgent).not.toHaveBeenCalled()
+  })
+})
+
+describe('Agent 页：niuma 配置保存后重启选择', () => {
+  const worker: Agent = {
+    id: 'majestic-jerry',
+    name: '阿牛',
+    role: 'niuma',
+    runtime: 'OpenCode',
+    model: 'model-a',
+    status: 'idle',
+    statusRaw: 'idle',
+    leaderId: 'leader-1',
+    nodeId: 'node-a',
+    effectiveConfig: {
+      role: 'niuma',
+      runtime: 'opencode',
+      model: 'model-a',
+      prompt: '负责实现与自测',
+      skills: [],
+      inheritLeaderConfig: true,
+    },
+  }
+
+  function configuredResult(overrides: Partial<Agent> = {}, effective = worker.effectiveConfig) {
+    const agent = { ...worker, ...overrides }
+    return {
+      agent,
+      config: {},
+      effectiveConfig: { ...effective, model: agent.model ?? effective?.model },
+      hotReloaded: false,
+    }
+  }
+
+  async function openNiumaConfig() {
+    mocks.team.workersFor.mockReturnValue([worker])
+    const mounted = await mountPage()
+    await mounted.wrapper.get('[data-testid="niuma-config"]').trigger('click')
+    await flushPromises()
+    const dialog = mounted.wrapper.get('[data-testid="worker-dialog"]')
+    return { ...mounted, dialog }
+  }
+
+  it('changing a niuma model asks now vs wait; wait schedules when=idle and shows the scheduled hint', async () => {
+    const { wrapper, dialog, pinia } = await openNiumaConfig()
+    const ui = useUiStore(pinia)
+    mocks.team.configure.mockResolvedValueOnce(configuredResult({ model: 'model-b' }))
+    mocks.restartAgent.mockResolvedValueOnce({
+      ...worker,
+      model: 'model-b',
+      status: 'busy',
+      statusRaw: 'running',
+      restartPending: true,
+    })
+
+    await dialog.get('[data-testid="model-option"][data-model-id="model-b"]').trigger('click')
+    await dialog.trigger('submit')
+    await flushPromises()
+
+    expect(mocks.team.configure).toHaveBeenCalledWith(
+      'majestic-jerry',
+      expect.objectContaining({ model: 'model-b' }),
+    )
+    expect(ui.confirmRequest).toMatchObject({
+      confirmLabel: '现在重启',
+      cancelLabel: '等它空下来',
+      confirmTestId: 'niuma-config-save-restart-confirm',
+      cancelTestId: 'niuma-config-save-restart-cancel',
+    })
+    ui.resolveConfirm({ ok: false })
+    await flushPromises()
+    expect(mocks.restartAgent).toHaveBeenCalledTimes(1)
+    expect(mocks.restartAgent).toHaveBeenCalledWith('majestic-jerry', { when: 'idle' })
+    const feedback = wrapper.get('[data-testid="config-feedback"]').text()
+    expect(feedback).toContain('已安排：等 niuma「阿牛」空下来后自动重启生效')
+  })
+
+  it('choosing now restart on a niuma calls the immediate restart API', async () => {
+    const { wrapper, dialog, pinia } = await openNiumaConfig()
+    const ui = useUiStore(pinia)
+    mocks.team.configure.mockResolvedValueOnce(configuredResult({ model: 'model-b' }))
+    mocks.restartAgent.mockResolvedValueOnce({ ...worker, model: 'model-b', status: 'idle' })
+
+    await dialog.get('[data-testid="model-option"][data-model-id="model-b"]').trigger('click')
+    await dialog.trigger('submit')
+    await flushPromises()
+    expect(ui.confirmRequest?.confirmTestId).toBe('niuma-config-save-restart-confirm')
+    ui.resolveConfirm({ ok: true })
+    await flushPromises()
+
+    expect(mocks.restartAgent).toHaveBeenCalledWith('majestic-jerry')
+    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('niuma「阿牛」已重启')
+  })
+
+  it('niuma scheduling failure shows config saved but restart failed and does not claim success', async () => {
+    const { wrapper, dialog, pinia } = await openNiumaConfig()
+    const ui = useUiStore(pinia)
+    mocks.team.configure.mockResolvedValueOnce(configuredResult({ model: 'model-b' }))
+    mocks.restartAgent.mockRejectedValueOnce(new Error('hub busy'))
+
+    await dialog.get('[data-testid="model-option"][data-model-id="model-b"]').trigger('click')
+    await dialog.trigger('submit')
+    await flushPromises()
+    ui.resolveConfirm({ ok: false })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="config-error"]').text()).toContain(
+      '配置已保存，但安排重启失败：hub busy',
+    )
+    expect(wrapper.find('[data-testid="config-feedback"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('已安排')
+    expect(wrapper.find('[data-testid="config-restart-retry"]').exists()).toBe(true)
+  })
+
+  it('saving only a niuma prompt shows next-message feedback without asking to restart', async () => {
+    const { wrapper, dialog, pinia } = await openNiumaConfig()
+    const ui = useUiStore(pinia)
+    mocks.team.configure.mockResolvedValueOnce(configuredResult())
+
+    await dialog.get('[data-testid="niuma-config-prompt"]').setValue('新的职责')
+    await dialog.trigger('submit')
+    await flushPromises()
+
+    expect(mocks.team.configure).toHaveBeenCalledWith(
+      'majestic-jerry',
+      expect.objectContaining({ prompt: '新的职责' }),
+    )
+    expect(ui.confirmRequest).toBeNull()
+    expect(mocks.restartAgent).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="config-feedback"]').text()).toContain('下一条消息自动生效')
   })
 })
 

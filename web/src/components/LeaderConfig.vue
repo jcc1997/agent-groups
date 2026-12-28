@@ -111,12 +111,15 @@ const savedHint = ref('')
 const saving = ref(false)
 const savingSkills = ref(false)
 const restarting = ref(false)
+/** Retry action for a failed "restart when idle" request (config already saved). */
+const scheduleRetry = ref<(() => Promise<void>) | null>(null)
 const skillsHint = ref('')
 const detail = ref<AgentDetail | null>(null)
 const nodes = ref<ExecutionNode[]>([])
 
 const agent = computed<Agent | undefined>(() => detail.value?.agent ?? agents.byId.get(props.leaderId))
 const isArchived = computed(() => (agent.value?.statusRaw ?? '').toLowerCase() === 'archived')
+const restartPending = computed(() => agent.value?.restartPending === true)
 
 /* ------------------------------- fields --------------------------------- */
 
@@ -421,6 +424,7 @@ async function save(): Promise<void> {
   saving.value = true
   error.value = ''
   savedHint.value = ''
+  scheduleRetry.value = null
   let needsRestart = false
   let saved = false
   try {
@@ -454,7 +458,7 @@ async function save(): Promise<void> {
     if (result.agent) agents.upsert(result.agent)
     saved = true
     if (result.hotReloaded) savedHint.value = '配置已保存；已热更生效。'
-    else if (needsRestart) savedHint.value = '配置已保存；下次启动/重启该 leader 生效（停止 → 启动）。'
+    else if (needsRestart) savedHint.value = '配置已保存；重启该 Leader 后生效（现在重启或等它空下来后重启）。'
     else savedHint.value = '配置已保存；下一条消息自动生效。'
     ui.toast('leader 配置已保存')
     initialSnapshot.value = ''
@@ -503,6 +507,7 @@ async function performRestart(): Promise<void> {
   restarting.value = true
   error.value = ''
   savedHint.value = ''
+  scheduleRetry.value = null
   try {
     const updated = await restartAgent(props.leaderId)
     if (updated) agents.upsert(updated)
@@ -522,21 +527,76 @@ async function performRestart(): Promise<void> {
   }
 }
 
-async function askRestartAfterSave(): Promise<void> {
-  if (restarting.value || isArchived.value) return
+type RestartChoice = 'now' | 'wait' | 'dismiss'
+
+/** Shared save→restart prompt for Leader and Niuma config (PRD-03). */
+async function askRestartChoice(
+  subject: string,
+  testIds: { confirmTestId: string; cancelTestId: string },
+): Promise<RestartChoice> {
+  let dismissed = false
   const result = await ui.confirm({
     title: '保存成功，需要重启才生效',
-    body: 'Runtime、模型、节点或名称修改需要重启 Leader 才会生效。现在重启，还是等它空下来？',
+    body: `Runtime、模型、节点或名称修改需要重启 ${subject}，现在重启，还是等它空下来？`,
     confirmLabel: '现在重启',
     cancelLabel: '等它空下来',
+    confirmTestId: testIds.confirmTestId,
+    cancelTestId: testIds.cancelTestId,
+    onDismiss: () => {
+      dismissed = true
+    },
+  })
+  if (result.ok) return 'now'
+  // Closing the dialog (× / backdrop / Escape) does nothing; only the explicit
+  // "等它空下来" cancel button schedules the deferred restart.
+  return dismissed ? 'dismiss' : 'wait'
+}
+
+async function scheduleLeaderRestart(): Promise<void> {
+  if (restarting.value || isArchived.value) return
+  restarting.value = true
+  error.value = ''
+  savedHint.value = ''
+  scheduleRetry.value = null
+  try {
+    const updated = await restartAgent(props.leaderId, { when: 'idle' })
+    if (updated) agents.upsert(updated)
+    await load()
+    if (error.value) {
+      ui.toast(`已安排重启，但配置刷新失败：${error.value}`, 'error')
+      return
+    }
+    // Queued while active → restartPending=true; otherwise the hub already
+    // ran the stop→start immediately (idle/stopped/error/created).
+    if (updated?.restartPending === true || agent.value?.restartPending === true) {
+      savedHint.value = '已安排：等 Leader 空下来后自动重启生效。'
+    } else {
+      savedHint.value = 'Leader 已重启；会话与工作区保留。'
+    }
+    ui.toast(savedHint.value)
+  } catch (cause) {
+    error.value = `配置已保存，但安排重启失败：${errorMessage(cause)}`
+    scheduleRetry.value = () => scheduleLeaderRestart()
+    ui.toast(error.value, 'error')
+  } finally {
+    restarting.value = false
+  }
+}
+
+async function retryScheduledRestart(): Promise<void> {
+  const retry = scheduleRetry.value
+  if (!retry) return
+  await retry()
+}
+
+async function askRestartAfterSave(): Promise<void> {
+  if (restarting.value || isArchived.value) return
+  const choice = await askRestartChoice('Leader', {
     confirmTestId: 'config-save-restart-confirm',
     cancelTestId: 'config-save-restart-cancel',
   })
-  if (!result.ok) {
-    savedHint.value = '配置已保存；等 Leader 空下来后重启生效。'
-    return
-  }
-  await performRestart()
+  if (choice === 'now') await performRestart()
+  else if (choice === 'wait') await scheduleLeaderRestart()
 }
 
 async function restartLeader(): Promise<void> {
@@ -580,6 +640,7 @@ async function stopLeader(): Promise<void> {
   stopping.value = true
   error.value = ''
   savedHint.value = ''
+  scheduleRetry.value = null
   try {
     const updated = await stopAgent(props.leaderId)
     if (updated) agents.upsert(updated)
@@ -603,6 +664,7 @@ async function retryNow(): Promise<void> {
   retryingNow.value = true
   error.value = ''
   savedHint.value = ''
+  scheduleRetry.value = null
   try {
     const updated = await retryAgent(props.leaderId)
     if (updated) agents.upsert(updated)
@@ -633,6 +695,7 @@ async function changeNowModel(value: string): Promise<void> {
   nowChangingModel.value = true
   error.value = ''
   savedHint.value = ''
+  scheduleRetry.value = null
   try {
     const patched = await patchAgentConfig(props.leaderId, { model: value })
     if (patched) agents.upsert(patched)
@@ -666,6 +729,7 @@ async function resetLeaderSession(): Promise<void> {
   resettingSession.value = true
   error.value = ''
   savedHint.value = ''
+  scheduleRetry.value = null
   try {
     const updated = await resetAgentSession(props.leaderId)
     if (updated) agents.upsert(updated)
@@ -826,20 +890,71 @@ async function restartWorker(worker: Agent): Promise<void> {
     cancelTestId: 'niuma-restart-cancel',
   })
   if (!result.ok || restartingWorkerId.value) return
+  await performWorkerRestart(worker)
+}
+
+async function performWorkerRestart(worker: Agent): Promise<void> {
+  if (restartingWorkerId.value) return
   restartingWorkerId.value = worker.id
   team.actionError = ''
+  error.value = ''
+  savedHint.value = ''
+  scheduleRetry.value = null
   try {
     const updated = await restartAgent(worker.id)
     if (updated) agents.upsert(updated)
     await loadTeam(true)
-    ui.toast(`niuma「${worker.name}」已重启`)
+    savedHint.value = `niuma「${worker.name}」已重启；会话与工作区保留。`
+    ui.toast(savedHint.value)
   } catch (cause) {
     const message = `重启失败：${errorMessage(cause)}`
     team.actionError = message
+    error.value = message
     ui.toast(message, 'error')
   } finally {
     restartingWorkerId.value = ''
   }
+}
+
+async function scheduleWorkerRestart(worker: Agent): Promise<void> {
+  if (restartingWorkerId.value || isArchived.value) return
+  restartingWorkerId.value = worker.id
+  team.actionError = ''
+  error.value = ''
+  savedHint.value = ''
+  scheduleRetry.value = null
+  try {
+    const updated = await restartAgent(worker.id, { when: 'idle' })
+    if (updated) agents.upsert(updated)
+    await loadTeam(true)
+    const pending =
+      updated?.restartPending === true ||
+      workers.value.find((item) => item.id === worker.id)?.restartPending === true
+    if (pending) {
+      savedHint.value = `已安排：等 niuma「${worker.name}」空下来后自动重启生效。`
+    } else {
+      savedHint.value = `niuma「${worker.name}」已重启；会话与工作区保留。`
+    }
+    ui.toast(savedHint.value)
+  } catch (cause) {
+    const message = `配置已保存，但安排重启失败：${errorMessage(cause)}`
+    team.actionError = message
+    error.value = message
+    scheduleRetry.value = () => scheduleWorkerRestart(worker)
+    ui.toast(message, 'error')
+  } finally {
+    restartingWorkerId.value = ''
+  }
+}
+
+async function askNiumaRestartAfterSave(worker: Agent): Promise<void> {
+  if (restartingWorkerId.value || isArchived.value) return
+  const choice = await askRestartChoice(`niuma「${worker.name}」`, {
+    confirmTestId: 'niuma-config-save-restart-confirm',
+    cancelTestId: 'niuma-config-save-restart-cancel',
+  })
+  if (choice === 'now') await performWorkerRestart(worker)
+  else if (choice === 'wait') await scheduleWorkerRestart(worker)
 }
 
 async function openEditNiuma(worker: Agent): Promise<void> {
@@ -863,6 +978,7 @@ async function submitNiuma(value: NiumaFormValue): Promise<void> {
   if (niumaSubmitting.value) return
   niumaSubmitting.value = true
   niumaError.value = ''
+  let restartAfterSave: Agent | null = null
   try {
     const worker = editingWorker.value
     if (!worker) throw new Error('未找到要配置的 niuma。')
@@ -871,15 +987,29 @@ async function submitNiuma(value: NiumaFormValue): Promise<void> {
       inheritLeaderConfig: value.inheritLeaderConfig,
       skills: value.skills,
     }
-    if (value.name.trim() && value.name.trim() !== worker.name) patch.name = value.name.trim()
+    const currentRuntimeId = runtimeIdOf(worker.effectiveConfig?.runtime ?? worker.runtime)
+    const runtimeChanged = Boolean(value.runtime) && value.runtime !== currentRuntimeId
+    const modelChanged =
+      (value.model ?? '').trim() !== (worker.effectiveConfig?.model ?? worker.model ?? '').trim()
+    const nameChanged = Boolean(value.name.trim()) && value.name.trim() !== worker.name
+    if (nameChanged) patch.name = value.name.trim()
     if (value.runtime) patch.runtime = value.runtime
     patch.model = value.model ?? ''
     if (value.language) patch.language = value.language
     if (value.projectId) patch.defaultProjectId = value.projectId
     const result = await team.configure(worker.id, patch)
     if (!result) throw new Error(team.actionError || '保存失败，请重试。')
-    if (result.hotReloaded) ui.toast('已热更：运行中的 niuma 已用新配置重启')
-    else ui.toast('已保存，下一次启动生效')
+    if (result.hotReloaded) {
+      savedHint.value = '已热更：运行中的 niuma 已用新配置重启。'
+      ui.toast(savedHint.value)
+    } else if (runtimeChanged || modelChanged || nameChanged) {
+      savedHint.value = `配置已保存；重启 niuma「${worker.name}」后生效（现在重启或等它空下来后重启）。`
+      ui.toast('niuma 配置已保存')
+      restartAfterSave = worker
+    } else {
+      savedHint.value = '配置已保存；下一条消息自动生效。'
+      ui.toast(savedHint.value)
+    }
     closeNiumaDialog()
     await loadTeam(true)
     if (agents.loaded) await agents.load(true)
@@ -888,6 +1018,7 @@ async function submitNiuma(value: NiumaFormValue): Promise<void> {
   } finally {
     niumaSubmitting.value = false
   }
+  if (restartAfterSave) await askNiumaRestartAfterSave(restartAfterSave)
 }
 
 /* -------------------------------- lifecycle ----------------------------- */
@@ -960,7 +1091,17 @@ onBeforeUnmount(() => {
       该 Leader 已归档，不可重启；如需继续使用，请新建 Leader。
     </p>
     <div v-if="savedHint" class="config-toast" role="status" data-testid="config-feedback">{{ savedHint }}</div>
-    <p v-if="error" class="config-error" data-testid="config-error" role="alert">{{ error }}</p>
+    <p v-if="error" class="config-error" data-testid="config-error" role="alert">
+      {{ error }}
+      <Button
+        v-if="scheduleRetry"
+        size="sm"
+        variant="quiet"
+        data-testid="config-restart-retry"
+        :loading="restarting || Boolean(restartingWorkerId)"
+        :on-click="retryScheduledRestart"
+      >重试：等空下来后重启</Button>
+    </p>
     <p v-if="dirty" class="config-dirty" data-testid="config-dirty">有未保存修改</p>
 
     <div v-if="loading && !agent" class="setup-skeleton" aria-hidden="true">
@@ -1015,6 +1156,9 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
               </div>
+              <p v-if="restartPending" class="config-now-pending" data-testid="config-now-restart-pending" role="status">
+                等待空下来后重启：当前回合结束后会自动重启生效；手动停止或重启会取消本次等待。
+              </p>
               <div class="config-actions-row config-now-actions">
                 <Button
                   data-testid="config-now-stop"
@@ -1103,7 +1247,7 @@ onBeforeUnmount(() => {
                   v-model="runtimeId"
                   data-testid="config-runtime-select"
                   :disabled="!runtimeOptions.length"
-                  title="只列该 leader 所在节点上报的 runtime；修改后下次启动/重启该 leader 生效（切换 runtime 会开启新 session）。"
+                  title="只列该 leader 所在节点上报的 runtime；修改后需重启该 leader 生效（现在重启或等空下来后重启；切换 runtime 会开启新 session）。"
                 >
                   <option v-if="!runtimeOptions.length" value="">所选节点没有上报 runtime</option>
                   <option v-for="item in runtimeOptions" :key="item.id" :value="item.id">
@@ -1343,6 +1487,7 @@ onBeforeUnmount(() => {
                       <StatusDot :status="workerDot(worker)" :label="workerStatusLabel(worker)" />
                       <span>{{ workerStatusLabel(worker) }}</span>
                     </span>
+                    <Tag v-if="worker.restartPending" data-testid="niuma-restart-pending">等待空下来后重启</Tag>
                   </div>
                   <div class="niuma-meta-line">
                     <RuntimeBadge :runtime="worker.runtime" :model="worker.model" tone="niuma" />
@@ -1447,6 +1592,7 @@ onBeforeUnmount(() => {
 .config-actions-row { display: flex; align-items: center; gap: var(--space-2-5); margin-top: var(--space-3); flex-wrap: wrap; }
 .config-now-card { overflow: hidden; }
 .config-now-top { display: flex; align-items: flex-start; gap: var(--space-4); padding: var(--space-3) var(--space-3-5); }
+.config-now-pending { margin: 0; padding: var(--space-1-5) var(--space-3-5); border-top: 1px solid var(--hair); background: var(--sheet-2); color: var(--copper-ink); font-size: 11px; line-height: 1.6; }
 .config-now-state { display: inline-flex; align-items: center; gap: var(--space-1-5); flex: 0 0 auto; padding: var(--space-1) var(--space-2); border: 1px solid var(--hair); border-radius: 999px; background: var(--sheet-2); font-size: 11px; font-weight: 500; color: var(--ink-2); white-space: nowrap; }
 .config-now-state[data-tone='busy'] { color: var(--copper-ink); border-color: var(--copper); }
 .config-now-state[data-tone='off'] { color: var(--muted); }

@@ -13,6 +13,11 @@ function cancel(): void {
   ui.resolveConfirm({ ok: false })
 }
 
+function dismiss(): void {
+  ui.confirmRequest?.onDismiss?.()
+  ui.resolveConfirm({ ok: false })
+}
+
 function accept(): void {
   const request = ui.confirmRequest
   if (!request) return
@@ -28,7 +33,7 @@ const { dialogAttrs } = useModalFocus({
   titleId: 'confirm-dialog-title',
   open: () => ui.confirmRequest !== null,
   focusKey: () => ui.confirmRequest?.id,
-  onEscape: cancel,
+  onEscape: dismiss,
   initialFocus: '[data-confirm-autofocus]',
   describedById: () => (ui.confirmRequest?.body ? 'confirm-dialog-body' : undefined),
 })
@@ -49,7 +54,7 @@ watch(
       class="create-backdrop confirm-backdrop"
       tabindex="-1"
       data-testid="confirm-dialog"
-      @click.self="cancel"
+      @click.self="dismiss"
     >
       <form
         ref="dialogRef"
@@ -60,7 +65,7 @@ watch(
       >
         <div class="create-dialog-head">
           <h2 id="confirm-dialog-title" class="confirm-title">{{ ui.confirmRequest.title }}</h2>
-          <button type="button" class="create-close" aria-label="关闭" @click="cancel">×</button>
+          <button type="button" class="create-close" aria-label="关闭" @click="dismiss">×</button>
         </div>
         <p v-if="ui.confirmRequest.body" id="confirm-dialog-body" class="confirm-body">{{ ui.confirmRequest.body }}</p>
         <label v-if="ui.confirmRequest.note" class="field confirm-note">
