@@ -10,7 +10,7 @@
 
 | 项 | 现状（as-is） | 安全目标 / 待改进（尚未实现） |
 |---|---|---|
-| 服务用户 | `deploy/agent-groups-hub.service` 是 `User=root`、`Group=root`、`Environment=HOME=/root`；`scripts/deploy.sh` 默认 `DEPLOY_USER=root`；本机自动 Node 和 runtime CLI 都以同一用户运行 | 专用非 root 用户（如 `agentgroups`）+ systemd 隔离（`UMask=0077`、`NoNewPrivileges`、`ProtectSystem`、`PrivateTmp`、`ReadWritePaths`）属 SEC-1 / ENG-15 后续项，仓库未应用（见 §5） |
+| 服务用户 | `deploy/agent-groups-hub.service` 是 `User=root`、`Group=root`、`Environment=HOME=/root`；`scripts/deploy.sh` 默认 `DEPLOY_USER=root`；本机自动 Node 和 runtime CLI 都以同一用户运行 | 官方默认即 root：Boss 2026-12-28 已接受该部署方式，风险、边界与部署者责任见 [SECURITY.md](../../SECURITY.md#部署运行用户与-root-运行风险已接受决策2026-12-28)（见 §5）。专用非 root 用户（如 `agentgroups`）+ systemd 隔离（`UMask=0077`、`NoNewPrivileges`、`ProtectSystem`、`PrivateTmp`、`ReadWritePaths`）仅作**可选**加固建议，不是默认要求，仓库未应用 |
 | 凭据注入 | unit 已带 `EnvironmentFile=-/etc/agent-groups/env`（可选文件，不存在不报错）；文件本身、内容与轮换仍需人工维护（本页 §4、§8） | 自动生成/轮换计划任务未实现 |
 | 主机安装 | 仓库只有 unit、Caddyfile、部署与构建脚本，没有安装器；unit 需人工安装，`scripts/deploy.sh` 假定 unit 已装好 | 自动安装器未实现 |
 | 部署前备份 | `scripts/deploy.sh` 切换二进制前经 `scripts/backup-data.sh`（stdin 传到主机）生成 `/var/backups/agent-groups/data-<UTC>.tgz`：`sqlite3` 在线 `.backup` 的一致 `hub.db` 快照（单文件，无 WAL/SHM）+ `config.toml`、`knowledge/`、`projects/`、`agents/`、`.git/` 等文件型数据 + `backup-manifest.txt`（含 `schema_user_version`）；明确排除 `workspaces/`、`node-dist/`、`obs/`、`images/`、`logs/`、`tmp/`、`cache/`、DB sidecar、socket/lock/tmp 文件；目录 0700、`.tgz`/`.sha256` 0600，保留最近 10 对，输出归档路径/sha256/schema 版本；**备份失败在切换前阻断部署** | 剩余缺口：同机保留、无周期/异地备份、无自动恢复演练；`workspaces/` 与 `images/` 不在部署备份内（需要时另行备份） |
@@ -74,7 +74,7 @@ systemctl daemon-reload
 
 - 当前 unit 已包含 `EnvironmentFile=-/etc/agent-groups/env`（文件不存在不会报错）。如果主机上是旧版 unit，重新覆盖安装后再 `systemctl daemon-reload`。
 - Hub 优雅关闭预算为 3s HTTP（先结束 SSE 再关 HTTP）+ 5s 应用关闭（持久化未 flush 的 delivery 批次并排空后台循环）+ 8s 本机 Node 优雅停止（SIGTERM 等待，超时才 SIGKILL）= 最坏 16s；unit 的 `TimeoutStopSec=20` 需保持大于 16s（留 systemd 强杀余量），不要把 `TimeoutStopSec` 调低到 16s 以下。
-- `deploy/agent-groups-hub.service` 目前仍是 `User=root` / `Group=root` / `HOME=/root`；收紧到非 root 用户是 §5 的后续项，不是现状。
+- `deploy/agent-groups-hub.service` 以 `User=root` / `Group=root` / `HOME=/root` 运行：这是 Boss 2026-12-28 已接受的官方部署方式，**root 运行的风险、爆炸半径与部署者责任见 [SECURITY.md](../../SECURITY.md#部署运行用户与-root-运行风险已接受决策2026-12-28)**；非 root 用户与 systemd 加固只是可选建议，不是默认要求（见 §5）。
 
 Caddy（v2）：
 
@@ -161,11 +161,11 @@ curl -fsS https://<domain>/api/v1/health
 
 确认：`data.version` 等于 `<version>`；Hub 日志无启动错误；浏览器通过 HTTPS 登录；本机 Node 出现在设置 → 执行节点且在线；`agent-groups` 进程和本机 `node run` 子进程都在运行。
 
-## 5. 专用非 root 用户（现状 vs 推荐配置）
+## 5. 运行用户与权限（root 已接受；可选加固）
 
-**现状**：unit 以 `User=root`、`Group=root`、`HOME=/root` 运行；`scripts/deploy.sh` 默认 `DEPLOY_USER=root`；数据目录 `/var/lib/agent-groups` 和 `/var/lib/agent-groups-node` 实际由 root 拥有；systemd 隔离指令未设置。SEC-1 / ENG-15 尚未落地，本 runbook 不假装它已完成。
+**现状（已接受决策）**：unit 以 `User=root`、`Group=root`、`HOME=/root` 运行；`scripts/deploy.sh` 默认 `DEPLOY_USER=root`；数据目录 `/var/lib/agent-groups` 和 `/var/lib/agent-groups-node` 实际由 root 拥有；本机自动 Node、所有 Agent runtime CLI（含 agent shell/工具调用）也以 root 运行；`HOME=/root` 会让 runtime 默认回退读取 root 全局凭据目录；systemd 隔离指令未设置。Boss 于 2026-12-28 明确接受官方部署以 root 运行作为当前官方方式，不设非 root 强制要求，也不改 unit/deploy 脚本/代码；**风险、爆炸半径与部署者责任见 [SECURITY.md](../../SECURITY.md#部署运行用户与-root-运行风险已接受决策2026-12-28)**。leader/niuma 默认 `danger-full-access` 会放大风险；不建议把 root 实例共享给不受信任的用户/项目。
 
-**推荐目标（未来 SEC-1 落地时采用；当前仓库未自动化，需人工并单独授权）**：
+**可选加固（非默认要求；当前仓库未自动化，需部署者自行决定并单独授权）**：
 
 - 建专用用户与组（如 `useradd --system --home-dir /var/lib/agent-groups --shell /usr/sbin/nologin agentgroups`），把它需要读写的目录改为该用户拥有：`/var/lib/agent-groups`（含 `workspaces/`）、`/var/lib/agent-groups-node`、`/opt/agent-groups/releases` 及父目录（发布由部署用户解包）；`/etc/agent-groups/env` 仍可保持 root:root 0600（systemd 先以 root 读取再降权）。
 - 用 systemd drop-in（或改过的 unit）覆盖 `User=`、`Group=`、`Environment=HOME=...`，并补 `UMask=0077`、`NoNewPrivileges=true`、`ProtectSystem=strict`、`PrivateTmp=true`、`ReadWritePaths=/var/lib/agent-groups /var/lib/agent-groups-node` 等；`Environment=PATH=` 要包含 runtime CLI（`claude`/`codex`/`pi`/`dsh`/`opencode`）所在目录，且 CLI 的登录态要放在该用户的 HOME/配置下（否则会 `RUNTIME_UNAVAILABLE`）。
@@ -360,7 +360,7 @@ journalctl -u agent-groups-hub -n 100 --no-pager
    WantedBy=multi-user.target
    ```
 
-   - 示例与 Hub 一样当前是 `User=root`；专用非 root 用户、`HOME`/`PATH` 与目录属主的收紧同 §5。
+   - 示例与 Hub 一样当前是 `User=root`（已接受决策，见 [SECURITY.md](../../SECURITY.md#部署运行用户与-root-运行风险已接受决策2026-12-28)）；专用非 root 用户、`HOME`/`PATH` 与目录属主的收紧只是可选加固，同 §5。
    - `PATH` 与 `HOME` 必须能看见已安装并登录的 runtime CLI（`claude`、`codex`、`pi`、`dsh`、`opencode`），且 CLI 的登录态属于运行服务的同一用户，否则 Hub 报 `RUNTIME_UNAVAILABLE`。
    - 远端 Node 的 provider 凭据也通过本机 `/etc/agent-groups/env`（0600）注入；修改后重启该 Node 服务。
    - 日志：`journalctl -u <node-service> -f`；Node 状态页应显示在线并上报 runtime/模型。
@@ -412,7 +412,8 @@ rm -rf /opt/agent-groups
 
 - REL-2 / ENG-03 / ENG-04 已修核心项：一致 SQLite 备份（`sqlite3 .backup`）、备份权限 0700/0600 与 sha256、恢复脚本 `scripts/restore-backup.sh` 与隔离回归测试 `scripts/test-deploy-backup.sh`、健康检查失败时按 schema 版本决定自动回滚或停止并给人工指引（§1、§6.3、§7）。
 - 仍待补：周期/异地备份与自动恢复演练；`workspaces/`、`images/` 的单独备份策略（§7.1）。
-- SEC-1 / ENG-15：非 root 专用用户、systemd 加固、监控告警、日志轮转配置说明（§1、§5）。
+- SEC-1：官方部署以 root 运行已按 Boss 2026-12-28 决策接受（风险与限制见 [SECURITY.md](../../SECURITY.md#部署运行用户与-root-运行风险已接受决策2026-12-28)；runbook §1、§5 已对齐）；非 root 专用用户与 systemd 加固仅作可选运维缓解建议，未纳入默认部署。
+- ENG-15：监控告警、日志轮转配置说明仍待补（§1、§5）。
 - ENG-02：仓库文件已补 `.github/workflows/ci.yml`（PR/main/restart CI）与 `release.yml` 门禁（ancestry → 同 SHA verify → build → deploy，`environment: production`）；仍需 GitHub 管理员在远端配置 `production` required reviewers、分支保护与 required checks，并完成首次运行及失败阻断演练；同 SHA 证据仍按 release.md 检查表人工留存。
 - ENG-06：真实 runtime smoke 默认 skip；受影响 runtime 的真实两轮+重启恢复证据按 [release.md](release.md) 检查表逐条记录，不能拿 fake runtime（e2e/distributed）代替。
 - REL-4：Node 自更新无自动回滚（§9.2）。
