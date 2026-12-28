@@ -19,11 +19,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  # A release commit must be reachable from both protected integration
+  # branches (main and restart). Any tag push or manual dispatch from an
+  # unmerged branch/commit fails here before verify/build/deploy run.
+  ancestry:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Require release commit on origin/main and origin/restart
+        env:
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$TARGET_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "invalid commit sha: $TARGET_SHA" >&2
+            exit 1
+          fi
+          git fetch --no-tags --force origin \
+            +refs/heads/main:refs/remotes/origin/main \
+            +refs/heads/restart:refs/remotes/origin/restart
+          for ref in origin/main origin/restart; do
+            if ! git merge-base --is-ancestor "$TARGET_SHA" "$ref"; then
+              echo "release commit $TARGET_SHA is not an ancestor of $ref" >&2
+              exit 1
+            fi
+          done
+          echo "release commit $TARGET_SHA is an ancestor of origin/main and origin/restart"
+
+  # Full verification ladder (check, contract, race, distributed, e2e) on the
+  # same commit that will be built and deployed. Deploy depends on this job,
+  # so a failed verify blocks the release.
+  verify:
+    needs: ancestry
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # Hosted runners have few cores; two shards keep the E2E suite from
+      # saturating local Hub/Node RPC on slow machines (default is 4 locally).
+      E2E_SHARDS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v4
         with:
@@ -40,12 +83,67 @@ jobs:
           go-version-file: "go.mod"
           cache: true
 
+      - name: Install sqlite3 CLI
+        run: |
+          if ! command -v sqlite3 >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y sqlite3
+          fi
+
       - name: Install frontend dependencies
         working-directory: web
         run: pnpm install --frozen-lockfile
 
-      # Never interpolate github.*/inputs.* directly into a run: script. Pass
-      # them through env: and validate before using or exporting to $GITHUB_OUTPUT.
+      - name: Install e2e dependencies
+        working-directory: test/e2e
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        working-directory: test/e2e
+        run: npx playwright install --with-deps chromium
+
+      - name: Run full verification ladder
+        run: |
+          umask 022
+          set -o pipefail
+          make verify 2>&1 | tee verify.log
+
+      - name: Upload verify log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-verify-log
+          path: verify.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+  build:
+    needs: ancestry
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "10"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+          cache-dependency-path: "web/pnpm-lock.yaml"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: "go.mod"
+          cache: true
+
       - name: Resolve version
         id: version
         env:
@@ -60,25 +158,24 @@ jobs:
             V="$REF_NAME"
           fi
           case "$V" in
-            ""|.|..|*[!A-Za-z0-9._-]*)
-              echo "invalid version label: must be non-empty, not . or .., and contain only A-Za-z0-9._-" >&2
-              exit 1
-              ;;
+            ""|"."|".."|*[!A-Za-z0-9._-]*) echo "invalid version label: $V" >&2; exit 1 ;;
           esac
-          printf 'value=%s\n' "$V" >> "$GITHUB_OUTPUT"
-
-      - name: Run PR gate
-        run: make check
+          echo "value=$V" >> "$GITHUB_OUTPUT"
 
       - name: Build Linux binary with embedded web
         env:
-          VERSION: ${{ steps.version.outputs.value }}
-        run: make build VERSION="$VERSION"
+          VERSION_LABEL: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          umask 022
+          make build VERSION="$VERSION_LABEL"
 
       - name: Verify built version
         env:
-          VERSION: ${{ steps.version.outputs.value }}
-        run: ./bin/agent-groups version | grep -F -- "$VERSION"
+          VERSION_LABEL: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          ./bin/agent-groups version | grep -F -- "$VERSION_LABEL"
 
       # Hub-hosted node binaries + manifest for node self-update. deploy.sh
       # uploads dist/node/<version>/ to <dataDir>/node-dist/<version>/ when
@@ -86,8 +183,70 @@ jobs:
       # upgrade first.
       - name: Build hub-hosted node distribution
         env:
-          VERSION: ${{ steps.version.outputs.value }}
-        run: ./scripts/build-node-dist.sh "$VERSION"
+          VERSION_LABEL: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          ./scripts/build-node-dist.sh "$VERSION_LABEL"
+
+      - name: Record built commit and checksum
+        env:
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          sha256sum bin/agent-groups > bin/agent-groups.sha256
+          mkdir -p dist
+          printf '%s\n' "$TARGET_SHA" > dist/release-sha.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: |
+            bin/agent-groups
+            bin/agent-groups.sha256
+            dist/release-sha.txt
+            dist/node/${{ steps.version.outputs.value }}/
+          if-no-files-found: error
+          retention-days: 14
+
+  # Production deploy runs only after ancestry + verify pass and runs inside
+  # the protected "production" environment (required reviewers must be
+  # configured in repo Settings -> Environments; see docs/engineering/ci.md).
+  # It only downloads the built artifact and runs deploy.sh; deploy secrets are
+  # scoped to this job.
+  deploy:
+    needs: [verify, build]
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: .
+
+      - name: Verify release artifact
+        env:
+          VERSION_LABEL: ${{ needs.build.outputs.version }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test -f bin/agent-groups
+          test -f bin/agent-groups.sha256
+          test -f dist/release-sha.txt
+          sha256sum -c bin/agent-groups.sha256
+          chmod 755 bin/agent-groups
+          actual_sha="$(cat dist/release-sha.txt)"
+          if [ "$actual_sha" != "$EXPECTED_SHA" ]; then
+            echo "artifact commit $actual_sha does not match $EXPECTED_SHA" >&2
+            exit 1
+          fi
+          test -d "dist/node/$VERSION_LABEL"
+          ./bin/agent-groups version | grep -F -- "$VERSION_LABEL"
 
       - name: Configure deploy SSH
         env:
@@ -105,7 +264,9 @@ jobs:
 
       - name: Deploy to 43.153.79.19
         env:
+          VERSION_LABEL: ${{ needs.build.outputs.version }}
           DEPLOY_HOST: 43.153.79.19
           DEPLOY_USER: root
-          VERSION: ${{ steps.version.outputs.value }}
-        run: bash scripts/deploy.sh "$VERSION"
+        run: |
+          set -euo pipefail
+          bash scripts/deploy.sh "$VERSION_LABEL"
