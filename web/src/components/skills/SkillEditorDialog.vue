@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import type { Skill, SkillInput } from '../../api/types'
 import { isValidSkillSlug } from '../../api/skills'
+import { useModalFocus } from '../../composables/useModalFocus'
 import { useSkillsStore } from '../../stores/skills'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
@@ -20,6 +21,14 @@ const props = defineProps<{
   onSaved: () => void
 }>()
 
+const dialogRef = ref<HTMLFormElement | null>(null)
+const { dialogAttrs } = useModalFocus({
+  container: dialogRef,
+  titleId: 'skill-editor-dialog-title',
+  initialFocus: '[data-testid="skill-name-input"]',
+  onEscape: () => props.onClose(),
+})
+
 const store = useSkillsStore()
 const ui = useUiStore()
 const creating = !props.skill
@@ -32,7 +41,6 @@ const enabled = ref(props.skill?.enabled ?? true)
 const defaultSelected = ref(props.skill?.defaultSelected ?? false)
 const previewMode = ref(false)
 const error = ref('')
-const titleInput = ref<HTMLInputElement | null>(null)
 const bodyInput = ref<HTMLTextAreaElement | null>(null)
 
 const creatorLabels: Record<string, string> = {
@@ -168,23 +176,26 @@ function showEditor(): void {
   previewMode.value = false
   nextTick(() => bodyInput.value?.focus())
 }
-
-onMounted(() => {
-  if (creating) nextTick(() => titleInput.value?.focus())
-})
 </script>
 
 <template>
   <div class="create-backdrop skill-backdrop" @click.self="props.onClose">
-    <form class="create-dialog skill-editor doc-editor" data-testid="skill-editor" @submit.prevent="save">
+    <form
+      ref="dialogRef"
+      v-bind="dialogAttrs"
+      class="create-dialog skill-editor doc-editor"
+      tabindex="-1"
+      data-testid="skill-editor"
+      @submit.prevent="save"
+    >
       <header class="doc-head">
+        <h2 id="skill-editor-dialog-title" class="sr-only">{{ creating ? '新建 skill' : '编辑 skill' }}</h2>
         <span class="doc-kicker">SKILL REPOSITORY</span>
         <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
       </header>
 
       <div class="doc-page">
         <input
-          ref="titleInput"
           v-model="name"
           class="doc-title"
           data-testid="skill-name-input"
@@ -314,6 +325,18 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ---- document-style skill editor (prototype styles/skills.css) ---- */
 .skill-backdrop {
   padding: var(--space-4);

@@ -4,6 +4,7 @@ import type { Agent, RuntimeInfo, Skill } from '../../api/types'
 import { refreshNodeModels } from '../../api/nodes'
 import { errorMessage } from '../../api/client'
 import { suggestAgentName } from '../../api/agents'
+import { useModalFocus } from '../../composables/useModalFocus'
 import {
   modelErrorForRuntime,
   modelHintForRuntime,
@@ -44,6 +45,14 @@ const props = defineProps<{
   onClose: () => void
   onSubmit: (value: NiumaFormValue) => void
 }>()
+
+const dialogRef = ref<HTMLFormElement | null>(null)
+const { dialogAttrs } = useModalFocus({
+  container: dialogRef,
+  titleId: 'niuma-dialog-title',
+  initialFocus: '[data-testid="niuma-config-name"]',
+  onEscape: () => props.onClose(),
+})
 
 const inherited = computed(() => props.member?.inherited ?? {})
 const nodesStore = useNodesStore()
@@ -200,9 +209,16 @@ function updateSkills(ids: string[]): void {
     data-testid="niuma-config-panel"
     @click.self="props.onClose"
   >
-    <form class="create-dialog niuma-dialog" data-testid="worker-dialog" @submit.prevent="submit">
+    <form
+      ref="dialogRef"
+      v-bind="dialogAttrs"
+      class="create-dialog niuma-dialog"
+      tabindex="-1"
+      data-testid="worker-dialog"
+      @submit.prevent="submit"
+    >
       <div class="create-dialog-head">
-        <h2>配置 niuma</h2>
+        <h2 id="niuma-dialog-title">配置 niuma</h2>
         <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
       </div>
 

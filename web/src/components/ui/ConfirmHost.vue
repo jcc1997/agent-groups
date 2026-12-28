@@ -1,21 +1,13 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
+import { useModalFocus } from '../../composables/useModalFocus'
 import { useUiStore } from '../../stores/ui'
 import Button from './Button.vue'
 
 const ui = useUiStore()
 const note = ref('')
 const noteError = ref('')
-
-watch(
-  () => ui.confirmRequest?.id,
-  async () => {
-    note.value = ''
-    noteError.value = ''
-    await nextTick()
-    document.querySelector<HTMLElement>('[data-confirm-autofocus]')?.focus()
-  },
-)
+const dialogRef = ref<HTMLFormElement | null>(null)
 
 function cancel(): void {
   ui.resolveConfirm({ ok: false })
@@ -31,12 +23,23 @@ function accept(): void {
   ui.resolveConfirm({ ok: true, note: note.value.trim() || undefined })
 }
 
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    cancel()
-  }
-}
+const { dialogAttrs } = useModalFocus({
+  container: dialogRef,
+  titleId: 'confirm-dialog-title',
+  open: () => ui.confirmRequest !== null,
+  focusKey: () => ui.confirmRequest?.id,
+  onEscape: cancel,
+  initialFocus: '[data-confirm-autofocus]',
+  describedById: () => (ui.confirmRequest?.body ? 'confirm-dialog-body' : undefined),
+})
+
+watch(
+  () => ui.confirmRequest?.id,
+  () => {
+    note.value = ''
+    noteError.value = ''
+  },
+)
 </script>
 
 <template>
@@ -45,19 +48,21 @@ function onKeydown(event: KeyboardEvent): void {
       v-if="ui.confirmRequest"
       class="create-backdrop confirm-backdrop"
       tabindex="-1"
-      role="dialog"
-      aria-modal="true"
-      :aria-label="ui.confirmRequest.title"
       data-testid="confirm-dialog"
       @click.self="cancel"
-      @keydown="onKeydown"
     >
-      <form class="create-dialog confirm-dialog" @submit.prevent="accept">
+      <form
+        ref="dialogRef"
+        v-bind="dialogAttrs"
+        class="create-dialog confirm-dialog"
+        tabindex="-1"
+        @submit.prevent="accept"
+      >
         <div class="create-dialog-head">
-          <h2 class="confirm-title">{{ ui.confirmRequest.title }}</h2>
+          <h2 id="confirm-dialog-title" class="confirm-title">{{ ui.confirmRequest.title }}</h2>
           <button type="button" class="create-close" aria-label="关闭" @click="cancel">×</button>
         </div>
-        <p v-if="ui.confirmRequest.body" class="confirm-body">{{ ui.confirmRequest.body }}</p>
+        <p v-if="ui.confirmRequest.body" id="confirm-dialog-body" class="confirm-body">{{ ui.confirmRequest.body }}</p>
         <label v-if="ui.confirmRequest.note" class="field confirm-note">
           <span class="field-label">{{ ui.confirmRequest.note.label }}</span>
           <textarea

@@ -4,6 +4,7 @@ import type { PersonaTemplate, RuntimeInfo } from '../../api/types'
 import { refreshNodeModels, type RuntimeModelsSource, type RuntimeModelsStatus } from '../../api/nodes'
 import { errorMessage } from '../../api/client'
 import { suggestAgentName } from '../../api/agents'
+import { useModalFocus } from '../../composables/useModalFocus'
 import { modelLabel, type ModelOption, type ModelSource } from '../../lib/models'
 import { pickDefaultLeaderTemplate } from '../../lib/personaTemplates'
 import { useMetaStore } from '../../stores/meta'
@@ -28,6 +29,14 @@ const props = defineProps<{
   onClose: () => void
   onSubmit: (value: { name: string; runtime: string; model?: string; prompt?: string; skills?: string[]; nodeId?: string; personaTemplateId?: string }) => void
 }>()
+
+const dialogRef = ref<HTMLFormElement | null>(null)
+const { dialogAttrs } = useModalFocus({
+  container: dialogRef,
+  titleId: 'create-leader-dialog-title',
+  initialFocus: '[data-testid="dialog-name-input"]',
+  onEscape: () => props.onClose(),
+})
 
 /** Node capabilities (+ the additive models contract fields) as runtime options. */
 interface DialogRuntimeInfo extends RuntimeInfo {
@@ -267,11 +276,18 @@ function submit(): void {
 
 <template>
   <div class="create-backdrop" @click.self="props.onClose">
-    <form class="create-dialog create-leader-dialog" data-testid="create-leader-dialog" @submit.prevent="submit">
+    <form
+      ref="dialogRef"
+      v-bind="dialogAttrs"
+      class="create-dialog create-leader-dialog"
+      tabindex="-1"
+      data-testid="create-leader-dialog"
+      @submit.prevent="submit"
+    >
       <div class="create-dialog-head">
         <div>
           <div class="kicker">LEADER</div>
-          <h2>创建 leader</h2>
+          <h2 id="create-leader-dialog-title">创建 leader</h2>
         </div>
         <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
       </div>
