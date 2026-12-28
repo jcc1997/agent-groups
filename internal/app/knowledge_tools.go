@@ -51,17 +51,26 @@ const (
 	// 1KB default would truncate the very hint/fields AG-02 requires the
 	// agent to see. notice_list has no pagination params.
 	noticeListInlineBytes = 16 * 1024
+	// taskReadInlineBytes is the inline budget for task_read. The default
+	// payload carries the Brief, completion criteria, project and issue
+	// summary; the 1KB generic cap would otherwise spill a representative
+	// Brief to node-local tmp. The full Playbook is not inlined by default
+	// (playbookInfo + playbook_read instead), so this budget is spent on the
+	// task's own content.
+	taskReadInlineBytes = 8 * 1024
 )
 
 // toolInlineByteBudget returns the inline byte cap for one tool. Every tool
-// keeps the D3 §2.2 1KB default except the bounded member views, notice_list
-// and node_list.
+// keeps the D3 §2.2 1KB default except the bounded member views, notice_list,
+// task_read and node_list.
 func toolInlineByteBudget(tool string) int {
 	switch tool {
 	case "whoami", "room_members":
 		return memberViewInlineBytes
 	case "notice_list":
 		return noticeListInlineBytes
+	case "task_read":
+		return taskReadInlineBytes
 	case "node_list":
 		return nodeListInlineBytes
 	default:

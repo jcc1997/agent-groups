@@ -1,6 +1,6 @@
 # 做 task
 
-1. 读 Brief（`task_read`）和 Playbook（`playbook_read`），说一句自己的理解，开始做。
+1. 读 Brief（`task_read`）和 Playbook（`playbook_read`），说一句自己的理解，开始做。`task_read` 默认只带 Playbook 元信息（`playbookInfo`），整篇 Playbook 用 `playbook_read` 读取。
 2. 只动 Brief 里写的地方。看到别的问题，告诉 Leader，不顺手改。
 3. 交回之前，照 Brief 的每条检查自己过一遍。
 4. Handback 先写没做到和没验证的，再逐条写结果和在哪里看。证据要在别的机器上也打得开。

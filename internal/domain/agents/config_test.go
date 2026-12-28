@@ -355,7 +355,7 @@ func TestPromptV10BuiltinSkills(t *testing.T) {
 		"write-frame":       {"先看真实的代码或资料", "先写怎样算完成", "能写成测试的先写成测试", "从完成标准倒推", "去问 CoS", "写明假设", "先做一个小的调查", "issue_update", "只改 frame"},
 		"advance-issue":     {"先看已经有什么", "答应过的先兑现", "坏了会影响别人的", "答应了没做完的", "对目标帮助最大的", "Final Rollup", "没做到、没验证的写在最前面", "自检表", "交付范围", "字节数/sha", "Proposal", "先查有没有重复的", "issue_list", "hub_search", "kind\":\"final_rollup", "issueIds"},
 		"lead-niuma":        {"`task_create`", "ownerAgentId 填该 Niuma 的 agentId", "`task_assign`", "告知 taskId", "一个 task 一个 thread", "`mentions: [niumaAgentId]`", "空 = 全体 Niuma", "文本里的「@名字」不路由", "一个 task 一份 Brief", "要什么结果、只改哪里、不能动什么、要过哪些检查、交回什么", "互不影响的同时派", "同一处同一时间只有一位在改", "不反复催", "做的人不能给自己通过", "不通过就写清哪一条、差在哪", "kind\":\"handback", "type\":\"decision", "Niuma 出错/打断/停下", "`worker_list`", "`lastError`", "`worker_config`", "`worker_restart`", "`worker_continue`", "`worker_reset_session`", "`worker_archive`", "running/starting/stalled 不能 continue", "只能操作自己名下 Niuma", "换节点/权限找 CoS"},
-		"do-task":           {"读 Brief（`task_read`）和 Playbook（`playbook_read`）", "只动 Brief 里写的地方", "看到别的问题，告诉 Leader", "交回之前", "先写没做到和没验证的", "别的机器上也打得开", "卡住了", "thread 里，不发到主对话", "kind\":\"handback", "taskId 填自己的任务"},
+		"do-task":           {"读 Brief（`task_read`）和 Playbook（`playbook_read`）", "`task_read` 默认只带 Playbook 元信息（`playbookInfo`）", "整篇 Playbook 用 `playbook_read` 读取", "只动 Brief 里写的地方", "看到别的问题，告诉 Leader", "交回之前", "先写没做到和没验证的", "别的机器上也打得开", "卡住了", "thread 里，不发到主对话", "kind\":\"handback", "taskId 填自己的任务"},
 	}
 	for _, id := range want {
 		title, content := SkillContent(id)

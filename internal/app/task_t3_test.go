@@ -146,7 +146,8 @@ func TestTaskT3ModelNumberingReadAndValidation(t *testing.T) {
 	}
 
 	// task_read is readable by any role, keeps task fields at the top level,
-	// and attaches project, full Playbook (starter fallback) and owning issue.
+	// and attaches project, Playbook metadata (starter fallback counted, full
+	// text only with includePlaybook=true) and owning issue.
 	readAny, toolErr := env.callToolFull(f.workerA, "task_read", map[string]any{"taskId": secondID})
 	if toolErr != nil {
 		t.Fatalf("task_read by worker: %v", toolErr)
@@ -168,8 +169,24 @@ func TestTaskT3ModelNumberingReadAndValidation(t *testing.T) {
 		project["repoUrl"] != "https://example.invalid/t3-one.git" || project["defaultBranch"] != "main" {
 		t.Fatalf("task_read project = %v", project)
 	}
-	if read["playbook"] != work.ApplyStarterPlaybookContent("") {
-		t.Fatalf("task_read playbook fallback mismatch: %q", read["playbook"])
+	if read["playbook"] != "" {
+		t.Fatalf("task_read default should not inline playbook: %q", read["playbook"])
+	}
+	pbInfo, _ := read["playbookInfo"].(map[string]any)
+	if pbInfo["projectId"] != f.p1 || pbInfo["available"] != true || pbInfo["included"] != false ||
+		int(pbInfo["bytes"].(float64)) != len(work.ApplyStarterPlaybookContent("")) {
+		t.Fatalf("task_read default playbookInfo = %v", pbInfo)
+	}
+	readPB, toolErr := env.callToolFull(f.workerA, "task_read", map[string]any{"taskId": secondID, "includePlaybook": true})
+	if toolErr != nil {
+		t.Fatalf("task_read includePlaybook: %v", toolErr)
+	}
+	readPBMap := readPB.(map[string]any)
+	if readPBMap["playbook"] != work.ApplyStarterPlaybookContent("") {
+		t.Fatalf("task_read includePlaybook starter fallback = %q", readPBMap["playbook"])
+	}
+	if info := readPBMap["playbookInfo"].(map[string]any); info["included"] != true {
+		t.Fatalf("task_read includePlaybook playbookInfo = %v", info)
 	}
 	issueSummary := read["issue"].(map[string]any)
 	if issueSummary["id"] != f.issueB || issueSummary["title"] != "issue B" ||
@@ -178,7 +195,8 @@ func TestTaskT3ModelNumberingReadAndValidation(t *testing.T) {
 		t.Fatalf("task_read issue summary = %v", issueSummary)
 	}
 
-	// A configured Playbook is returned in full (not the starter fallback).
+	// A configured Playbook is reported by metadata by default and returned in
+	// full (not the starter fallback) when includePlaybook=true.
 	customPlaybook := "# Team Playbook\n\n**Goal:** custom"
 	if _, toolErr := env.callTool(f.cos, "playbook_update", map[string]any{
 		"projectId": f.p1, "content": customPlaybook,
@@ -186,8 +204,21 @@ func TestTaskT3ModelNumberingReadAndValidation(t *testing.T) {
 		t.Fatalf("playbook_update: %v", toolErr)
 	}
 	readCustom, toolErr := env.callToolFull(f.workerA, "task_read", map[string]any{"taskId": secondID})
-	if toolErr != nil || readCustom.(map[string]any)["playbook"] != customPlaybook {
-		t.Fatalf("task_read custom playbook = %q err=%v", readCustom.(map[string]any)["playbook"], toolErr)
+	if toolErr != nil {
+		t.Fatalf("task_read custom playbook: %v", toolErr)
+	}
+	if readCustom.(map[string]any)["playbook"] != "" {
+		t.Fatalf("task_read custom playbook should not inline by default: %q", readCustom.(map[string]any)["playbook"])
+	}
+	if info := readCustom.(map[string]any)["playbookInfo"].(map[string]any); int(info["bytes"].(float64)) != len(customPlaybook) || info["included"] != false {
+		t.Fatalf("task_read custom playbookInfo = %v", info)
+	}
+	readCustomPB, toolErr := env.callToolFull(f.workerA, "task_read", map[string]any{"taskId": secondID, "includePlaybook": true})
+	if toolErr != nil {
+		t.Fatalf("task_read custom playbook includePlaybook: %v", toolErr)
+	}
+	if got := readCustomPB.(map[string]any)["playbook"]; got != customPlaybook {
+		t.Fatalf("task_read custom playbook = %q", got)
 	}
 
 	// task_list contains the new fields / dependence projection.
