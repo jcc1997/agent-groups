@@ -263,6 +263,8 @@ func (a *App) BossWriteKnowledgeFile(ctx context.Context, projectID, relPath, co
 	if serr := checkKnowledgeWriteSymlinks(rootDir, rel); serr != nil {
 		return nil, bossKnowledgeWriteError(rel, serr)
 	}
+	unlock := a.lockKnowledgeMutation(root, rel)
+	defer unlock()
 	abs, werr := store.Write(ctx, root, clean, content)
 	if werr != nil {
 		return nil, bossKnowledgeWriteError(rel, werr)
@@ -317,11 +319,19 @@ func toolKnowledgeList(ctx context.Context, a *App, agentID string, raw json.Raw
 	if perr := knowledgeRootAllowed(actor, root.Kind, false); perr != nil {
 		return nil, perr
 	}
-	items, lerr := a.docsStore().List(ctx, root, args.Path, args.Limit)
+	sub := ""
+	if strings.TrimSpace(args.Path) != "" {
+		clean, perr := canonicalKnowledgeRelPath(args.Path)
+		if perr != nil {
+			return nil, perr
+		}
+		sub = clean
+	}
+	items, lerr := a.docsStore().List(ctx, root, sub, args.Limit)
 	if lerr != nil {
 		return nil, knowledgePathError(lerr, args.Path)
 	}
-	return map[string]any{"root": root.Kind, "path": args.Path, "files": items, "count": len(items)}, nil
+	return map[string]any{"root": root.Kind, "path": sub, "files": items, "count": len(items)}, nil
 }
 
 func toolKnowledgeRead(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -352,21 +362,25 @@ func toolKnowledgeRead(ctx context.Context, a *App, agentID string, raw json.Raw
 	if perr := knowledgeRootAllowed(actor, root.Kind, false); perr != nil {
 		return nil, perr
 	}
-	data, rerr2 := a.docsStore().Read(ctx, root, args.Path)
+	rel, perr := canonicalKnowledgeRelPath(args.Path)
+	if perr != nil {
+		return nil, perr
+	}
+	data, rerr2 := a.docsStore().Read(ctx, root, rel)
 	if rerr2 != nil {
-		return nil, knowledgePathError(rerr2, args.Path)
+		return nil, knowledgePathError(rerr2, rel)
 	}
 	var out map[string]any
 	if args.OffsetLines != nil || args.MaxLines != nil {
 		// Explicit pagination: bounded inline window + nextOffset. Leave room
 		// for the root field added below so a window that fits the inline cap
 		// stays inline instead of being spilled by limitToolResult.
-		out = a.renderToolText(agentID, "knowledge_read", args.Path, string(data),
+		out = a.renderToolText(agentID, "knowledge_read", rel, string(data),
 			intOrZero(args.OffsetLines), intOrZero(args.MaxLines), maxInlineBytes-knowledgeReadRootReserve)
 	} else {
 		// Default read: full content; small docs stay inline, large docs spill
 		// to the executing Node's local tmp with the complete JSON preserved.
-		out = renderFullToolText(args.Path, string(data))
+		out = renderFullToolText(rel, string(data))
 	}
 	out["root"] = root.Kind
 	return out, nil
@@ -429,26 +443,33 @@ func (a *App) knowledgeWrite(ctx context.Context, agentID, rootName, projectID, 
 	if perr := knowledgeRootAllowed(actor, root.Kind, true); perr != nil {
 		return nil, perr
 	}
-	clean, verr := files.ValidateRelPath(path)
-	if verr != nil {
-		return nil, knowledgePathError(verr, path)
+	rel, perr := canonicalKnowledgeRelPath(path)
+	if perr != nil {
+		return nil, perr
 	}
-	rel := filepath.ToSlash(clean)
+	if root.Kind == "project" && !isKnowledgeMarkdownPath(rel) {
+		return nil, shared.BadArg("only .md or .markdown knowledge files can be written: " + rel)
+	}
+	unlock := a.lockKnowledgeMutation(root, rel)
+	defer unlock()
 	store := a.docsStore()
 	body := content
 	if mode == "append" {
-		existing, rerr := store.Read(ctx, root, clean)
-		if rerr != nil && !os.IsNotExist(rerr) {
-			return nil, knowledgePathError(rerr, path)
+		uerr := store.Update(ctx, root, rel, func(existing []byte) ([]byte, error) {
+			if len(existing)+len(content) > knowledgeMaxBytes {
+				return nil, shared.BadArg("content is too large (max 256KB after append)")
+			}
+			merged := make([]byte, 0, len(existing)+len(content))
+			merged = append(merged, existing...)
+			merged = append(merged, content...)
+			body = string(merged)
+			return merged, nil
+		})
+		if uerr != nil {
+			return nil, knowledgeToolError(uerr, rel)
 		}
-		if len(existing)+len(body) > knowledgeMaxBytes {
-			return nil, shared.BadArg("content is too large (max 256KB after append)")
-		}
-		body = string(existing) + body
-	}
-	abs, werr := store.Write(ctx, root, clean, body)
-	if werr != nil {
-		return nil, knowledgePathError(werr, path)
+	} else if _, werr := store.Write(ctx, root, rel, content); werr != nil {
+		return nil, knowledgeToolError(werr, rel)
 	}
 	logical := logicalKnowledgePath(root, actor.ID, rel)
 	action := "knowledge.write"
@@ -464,7 +485,7 @@ func (a *App) knowledgeWrite(ctx context.Context, agentID, rootName, projectID, 
 	}
 	a.gitTrigger("knowledge-write", logical)
 	return map[string]any{
-		"root": root.Kind, "path": rel, "bytes": len(body), "mode": mode, "absPath": abs,
+		"root": root.Kind, "path": rel, "bytes": len(body), "mode": mode,
 	}, nil
 }
 
@@ -497,13 +518,14 @@ func toolKnowledgeDelete(ctx context.Context, a *App, agentID string, raw json.R
 	if perr := knowledgeRootAllowed(actor, root.Kind, true); perr != nil {
 		return nil, perr
 	}
-	clean, verr := files.ValidateRelPath(args.Path)
-	if verr != nil {
-		return nil, knowledgePathError(verr, args.Path)
+	rel, perr := canonicalKnowledgeRelPath(args.Path)
+	if perr != nil {
+		return nil, perr
 	}
-	rel := filepath.ToSlash(clean)
-	if derr := a.docsStore().Delete(ctx, root, clean); derr != nil {
-		return nil, knowledgePathError(derr, args.Path)
+	unlock := a.lockKnowledgeMutation(root, rel)
+	defer unlock()
+	if derr := a.docsStore().Delete(ctx, root, rel); derr != nil {
+		return nil, knowledgeToolError(derr, rel)
 	}
 	logical := logicalKnowledgePath(root, actor.ID, rel)
 	a.auditWith(ctx, a.store, agentID, "knowledge.delete", logical, "", "", map[string]any{

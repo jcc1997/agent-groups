@@ -279,6 +279,7 @@ type BoardStore interface {
 // <data>/projects/<projectId>/knowledge (D4 §1/§4).
 type Knowledge interface {
 	WriteKnowledge(ctx context.Context, projectID, relPath, content string) (absPath string, err error)
+	UpdateKnowledge(ctx context.Context, projectID, relPath string, fn func(existing []byte) ([]byte, error)) (absPath string, err error)
 	ReadKnowledge(ctx context.Context, projectID, relPath string) ([]byte, error)
 	DeleteKnowledge(ctx context.Context, projectID, relPath string) error
 	KnowledgeTree(ctx context.Context, projectID string) ([]shared.KnowledgeFile, error)

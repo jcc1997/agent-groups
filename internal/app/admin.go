@@ -13,6 +13,7 @@ import (
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/domain/work"
+	"agent-groups/internal/infra/files"
 	"agent-groups/internal/platform/config"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
@@ -191,14 +192,19 @@ func (a *App) KnowledgeFile(ctx context.Context, projectID, relPath string) (map
 	if a.knowledge == nil {
 		return nil, shared.InternalErr("knowledge store is not configured")
 	}
-	raw, err := a.knowledge.ReadKnowledge(ctx, projectID, relPath)
+	clean, verr := files.ValidateRelPath(relPath)
+	if verr != nil {
+		return nil, knowledgePathError(verr, relPath)
+	}
+	rel := filepath.ToSlash(clean)
+	raw, err := a.knowledge.ReadKnowledge(ctx, projectID, rel)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, mapNotFound("knowledge file not found")
 		}
 		return nil, internal(err)
 	}
-	return map[string]any{"path": relPath, "content": string(raw), "bytes": len(raw)}, nil
+	return map[string]any{"path": rel, "content": string(raw), "bytes": len(raw)}, nil
 }
 
 // ----- work read APIs (boss UI, M4) -----

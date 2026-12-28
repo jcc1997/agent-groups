@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -88,14 +89,14 @@ func registerKnowledgeTools() {
 			"query":{"type":"string"},
 			"maxChars":{"type":"integer","minimum":500,"maximum":50000,"description":"默认 8000"}
 		},"required":["projectId","query"],"additionalProperties":false}`, toolKBContext)
-	registerTool("kb_write", "写入项目知识库文件（仅 Leader/CoS；触发自动 git 语义）。与 knowledge_write root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
+	registerTool("kb_write", "写入项目知识库 Markdown 文件（仅 Leader/CoS，路径规范化后相对 projects/<id>/knowledge，仅允许 .md/.markdown；append 原子追加；触发自动 git 语义）。与 knowledge_write root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"path":{"type":"string"},
 			"content":{"type":"string"},
 			"mode":{"type":"string","enum":["overwrite","append"],"description":"默认 overwrite"}
 		},"required":["projectId","path","content"],"additionalProperties":false}`, toolKBWrite)
-	registerTool("kb_delete", "删除项目知识库文件（仅 Leader/CoS）。与 knowledge_delete root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
+	registerTool("kb_delete", "删除项目知识库文件（仅 Leader/CoS；路径规范化后使用）。与 knowledge_delete root=project 是同一项目知识库（kb_* 是项目知识快捷入口）。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"path":{"type":"string"}
@@ -114,6 +115,45 @@ func normalizedKnowledgePath(relPath string) string {
 		return filepath.ToSlash(clean)
 	}
 	return filepath.ToSlash(filepath.Clean(rel))
+}
+
+// canonicalKnowledgeRelPath validates one root-relative knowledge path with
+// the shared files rule and returns the canonical slash-separated path used as
+// the single key for disk, audit, FTS and tool responses.
+func canonicalKnowledgeRelPath(relPath string) (string, *shared.Error) {
+	clean, err := fileinfra.ValidateRelPath(relPath)
+	if err != nil {
+		return "", knowledgePathError(err, relPath)
+	}
+	return filepath.ToSlash(clean), nil
+}
+
+// knowledgeToolError maps a storage-layer error to a stable tool error,
+// preserving structured errors (for example an append size BAD_ARG).
+func knowledgeToolError(err error, rel string) *shared.Error {
+	if se, ok := shared.AsError(err); ok {
+		return se
+	}
+	return knowledgePathError(err, rel)
+}
+
+// lockKnowledgeMutation serializes mutations of one canonical knowledge file
+// (write/append/delete plus their audit and FTS side effects) across kb_*,
+// knowledge_* and the Boss PUT entry.
+func (a *App) lockKnowledgeMutation(root fileinfra.DocRoot, rel string) func() {
+	key := root.Kind + "\x00" + root.AgentID + "\x00" + root.ProjectID + "\x00" + rel
+	a.knowledgeLocksMu.Lock()
+	if a.knowledgeLocks == nil {
+		a.knowledgeLocks = map[string]*sync.Mutex{}
+	}
+	mu := a.knowledgeLocks[key]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		a.knowledgeLocks[key] = mu
+	}
+	a.knowledgeLocksMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
 }
 
 // isKnowledgeBoardPath reports whether relPath normalizes to a whiteboard file
@@ -208,23 +248,27 @@ func toolKBRead(ctx context.Context, a *App, agentID string, raw json.RawMessage
 	if _, err := a.requireProject(ctx, args.ProjectID); err != nil {
 		return nil, err
 	}
-	data, err := a.knowledge.ReadKnowledge(ctx, args.ProjectID, args.Path)
+	rel, perr := canonicalKnowledgeRelPath(args.Path)
+	if perr != nil {
+		return nil, perr
+	}
+	data, err := a.knowledge.ReadKnowledge(ctx, args.ProjectID, rel)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, shared.NotFound("knowledge file not found: " + args.Path)
+			return nil, shared.NotFound("knowledge file not found: " + rel)
 		}
-		return nil, internal(err)
+		return nil, knowledgeToolError(err, rel)
 	}
 	if args.OffsetLines != nil || args.MaxLines != nil {
 		// Explicit pagination: return a bounded inline window + nextOffset
 		// even when the file is large, so a window that fits stays inline.
-		return a.renderToolText(agentID, "kb_read", args.Path, string(data),
+		return a.renderToolText(agentID, "kb_read", rel, string(data),
 			intOrZero(args.OffsetLines), intOrZero(args.MaxLines), maxInlineBytes), nil
 	}
 	// Default read (no explicit window): return the full content so a small
 	// document stays inline and a large one spills at limitToolResult to the
 	// executing Node's local tmp (full JSON preserved).
-	return renderFullToolText(args.Path, string(data)), nil
+	return renderFullToolText(rel, string(data)), nil
 }
 
 func toolKBContext(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -308,28 +352,47 @@ func toolKBWrite(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	if _, err := a.requireProject(ctx, args.ProjectID); err != nil {
 		return nil, err
 	}
-	content := args.Content
 	mode := args.Mode
 	if mode == "" {
 		mode = "overwrite"
 	}
 	switch mode {
-	case "overwrite":
-	case "append":
-		if existing, err := a.knowledge.ReadKnowledge(ctx, args.ProjectID, args.Path); err == nil {
-			content = string(existing) + content
-		}
+	case "overwrite", "append":
 	default:
 		return nil, shared.BadArg("mode must be overwrite|append")
 	}
-	abs, err := a.knowledge.WriteKnowledge(ctx, args.ProjectID, args.Path, content)
-	if err != nil {
-		return nil, internal(err)
+	rel, perr := canonicalKnowledgeRelPath(args.Path)
+	if perr != nil {
+		return nil, perr
 	}
-	a.audit(ctx, a.store, agentID, "kb.write", args.Path, map[string]any{"projectId": args.ProjectID, "bytes": len(content)})
-	a.refreshKnowledgeIndex(ctx, args.ProjectID, args.Path)
-	a.gitTrigger("kb-write", args.Path)
-	return map[string]any{"path": args.Path, "bytes": len(content), "absPath": abs}, nil
+	if !isKnowledgeMarkdownPath(rel) {
+		return nil, shared.BadArg("only .md or .markdown knowledge files can be written: " + rel)
+	}
+	root := fileinfra.DocRoot{Kind: "project", ProjectID: args.ProjectID}
+	unlock := a.lockKnowledgeMutation(root, rel)
+	defer unlock()
+	bytes := len(args.Content)
+	switch mode {
+	case "overwrite":
+		if _, err := a.knowledge.WriteKnowledge(ctx, args.ProjectID, rel, args.Content); err != nil {
+			return nil, knowledgeToolError(err, rel)
+		}
+	case "append":
+		_, err := a.knowledge.UpdateKnowledge(ctx, args.ProjectID, rel, func(existing []byte) ([]byte, error) {
+			merged := make([]byte, 0, len(existing)+len(args.Content))
+			merged = append(merged, existing...)
+			merged = append(merged, args.Content...)
+			bytes = len(merged)
+			return merged, nil
+		})
+		if err != nil {
+			return nil, knowledgeToolError(err, rel)
+		}
+	}
+	a.audit(ctx, a.store, agentID, "kb.write", rel, map[string]any{"projectId": args.ProjectID, "bytes": bytes})
+	a.refreshKnowledgeIndex(ctx, args.ProjectID, rel)
+	a.gitTrigger("kb-write", rel)
+	return map[string]any{"path": rel, "bytes": bytes}, nil
 }
 
 func toolKBDelete(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -352,18 +415,25 @@ func toolKBDelete(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if _, err := a.requireProject(ctx, args.ProjectID); err != nil {
 		return nil, err
 	}
-	if err := a.knowledge.DeleteKnowledge(ctx, args.ProjectID, args.Path); err != nil {
+	rel, perr := canonicalKnowledgeRelPath(args.Path)
+	if perr != nil {
+		return nil, perr
+	}
+	root := fileinfra.DocRoot{Kind: "project", ProjectID: args.ProjectID}
+	unlock := a.lockKnowledgeMutation(root, rel)
+	defer unlock()
+	if err := a.knowledge.DeleteKnowledge(ctx, args.ProjectID, rel); err != nil {
 		if os.IsNotExist(err) {
-			return nil, shared.NotFound("knowledge file not found: " + args.Path)
+			return nil, shared.NotFound("knowledge file not found: " + rel)
 		}
-		return nil, internal(err)
+		return nil, knowledgeToolError(err, rel)
 	}
-	a.audit(ctx, a.store, agentID, "kb.delete", args.Path, map[string]any{"projectId": args.ProjectID})
-	if err := a.store.KBIndexDelete(ctx, args.ProjectID, args.Path); err != nil {
-		a.log.Warn("kb fts incremental delete failed", "path", args.Path, "error", err)
+	a.audit(ctx, a.store, agentID, "kb.delete", rel, map[string]any{"projectId": args.ProjectID})
+	if err := a.store.KBIndexDelete(ctx, args.ProjectID, rel); err != nil {
+		a.log.Warn("kb fts incremental delete failed", "path", rel, "error", err)
 	}
-	a.gitTrigger("kb-delete", args.Path)
-	return map[string]any{"deleted": args.Path}, nil
+	a.gitTrigger("kb-delete", rel)
+	return map[string]any{"deleted": rel}, nil
 }
 
 func toolKBIndex(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
@@ -745,19 +815,24 @@ func (a *App) refreshKnowledgeIndex(ctx context.Context, projectID, relPath stri
 	if a.knowledge == nil {
 		return
 	}
-	raw, err := a.knowledge.ReadKnowledge(ctx, projectID, relPath)
-	if err != nil {
-		a.log.Warn("kb fts incremental read failed", "path", relPath, "error", err)
+	rel, perr := canonicalKnowledgeRelPath(relPath)
+	if perr != nil {
+		a.log.Warn("kb fts incremental refresh rejected path", "path", relPath, "error", perr)
 		return
 	}
-	text, ok := knowledgeSearchText(relPath, raw)
+	raw, err := a.knowledge.ReadKnowledge(ctx, projectID, rel)
+	if err != nil {
+		a.log.Warn("kb fts incremental read failed", "path", rel, "error", err)
+		return
+	}
+	text, ok := knowledgeSearchText(rel, raw)
 	if !ok {
-		if err := a.store.KBIndexDelete(ctx, projectID, relPath); err != nil {
-			a.log.Warn("kb fts incremental delete failed", "path", relPath, "error", err)
+		if err := a.store.KBIndexDelete(ctx, projectID, rel); err != nil {
+			a.log.Warn("kb fts incremental delete failed", "path", rel, "error", err)
 		}
 		return
 	}
-	if err := a.store.KBIndexUpsert(ctx, projectID, relPath, text); err != nil {
-		a.log.Warn("kb fts incremental upsert failed", "path", relPath, "error", err)
+	if err := a.store.KBIndexUpsert(ctx, projectID, rel, text); err != nil {
+		a.log.Warn("kb fts incremental upsert failed", "path", rel, "error", err)
 	}
 }

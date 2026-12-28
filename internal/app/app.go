@@ -169,6 +169,12 @@ type App struct {
 	lifecycleLocksMu sync.Mutex
 	lifecycleLocks   map[string]*sync.Mutex
 
+	// Per-file knowledge mutation serialization (kb_*, knowledge_*,
+	// Boss PUT): file write/read-modify-write and its audit/FTS/git side
+	// effects commit in write order for the same canonical path.
+	knowledgeLocksMu sync.Mutex
+	knowledgeLocks   map[string]*sync.Mutex
+
 	// 8-T3 in-memory delivered instruction/skill version per agent (digest).
 	// Empty/absent = unknown (fresh Hub process or restart → at most one safe
 	// refresh resend on the next real delivery).
