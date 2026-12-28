@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -112,6 +113,9 @@ type Manager struct {
 
 	mu     sync.Mutex
 	agents map[string]*agentSupervisor
+	// conns tracks every accepted DSH plugin connection so Close can actively
+	// close them instead of waiting for a plugin process to exit (RT-09).
+	conns  map[*dshConn]struct{}
 	ln     net.Listener
 	closed bool
 
@@ -149,6 +153,7 @@ func NewManager(deps ManagerDeps) *Manager {
 		deps:   normalizeDeps(deps),
 		log:    deps.Logger,
 		agents: make(map[string]*agentSupervisor),
+		conns:  make(map[*dshConn]struct{}),
 		events: make(chan Event, 512),
 	}
 	if m.log == nil {
@@ -292,9 +297,19 @@ func (m *Manager) Spawn(ctx context.Context, spec AgentSpec) error {
 	if err := m.validateSpec(&spec); err != nil {
 		return err
 	}
-	if existing := m.agent(spec.AgentID); existing != nil && existing.alive() {
-		return existing.waitReady(ctx)
-	} else if existing != nil {
+	existing := m.agent(spec.AgentID)
+	if existing != nil && existing.alive() {
+		if err := existing.waitReady(ctx); err != nil {
+			return err
+		}
+		// Only report success for the same live run generation: if the
+		// supervisor stopped or crashed while waitReady blocked, fall through
+		// and replace it instead of reusing a dead runtime (RT-11).
+		if existing.alive() && m.agent(spec.AgentID) == existing {
+			return nil
+		}
+	}
+	if existing != nil {
 		stopCtx, cancel := context.WithTimeout(context.Background(), m.deps.StopTimeout)
 		_ = existing.stop(stopCtx, m.deps.StopTimeout)
 		cancel()
@@ -485,6 +500,10 @@ func (m *Manager) Close() error {
 	for _, sup := range m.agents {
 		agents = append(agents, sup)
 	}
+	conns := make([]*dshConn, 0, len(m.conns))
+	for c := range m.conns {
+		conns = append(conns, c)
+	}
 	ln := m.ln
 	m.mu.Unlock()
 
@@ -493,6 +512,12 @@ func (m *Manager) Close() error {
 	}
 	if ln != nil {
 		_ = ln.Close()
+	}
+	// Actively close accepted plugin connections: an idle plugin reader must
+	// not keep Close (and its wait group) blocked on a socket it no longer
+	// services (RT-09). dshConn.close never waits behind a stalled writer.
+	for _, c := range conns {
+		c.close()
 	}
 	var wg sync.WaitGroup
 	for _, sup := range agents {
@@ -670,12 +695,24 @@ func (m *Manager) acceptLoop() {
 	}
 }
 
+// defaultDSHWriteTimeout bounds one plugin socket write when no manager
+// RequestTimeout was supplied (matches the ManagerDeps default).
+const defaultDSHWriteTimeout = 20 * time.Second
+
+// dshStopWriteTimeout is the short best-effort budget for the stop error frame
+// written while stopping an agent (RT-09): a plugin that stopped reading must
+// not delay or block process termination.
+const dshStopWriteTimeout = 500 * time.Millisecond
+
 // dshConn is one accepted plugin connection.
 type dshConn struct {
-	conn   net.Conn
-	enc    *adapterproto.Encoder
+	conn net.Conn
+	enc  *adapterproto.Encoder
+	// mu serializes frame writes and their deadline setup.
 	mu     sync.Mutex
-	closed bool
+	closed atomic.Bool
+	// writeTimeout is the per-write budget (Manager RequestTimeout at accept).
+	writeTimeout time.Duration
 	// attached is set once the connection became its supervisor's active
 	// connection. Guarded by the supervisor's mu. A connection that is no
 	// longer active but was attached before is stale: its late ready/frames
@@ -687,35 +724,112 @@ type dshConn struct {
 }
 
 func newDSHConn(conn net.Conn) *dshConn {
-	return &dshConn{conn: conn, enc: adapterproto.NewEncoder(conn)}
+	return newDSHConnWithTimeout(conn, defaultDSHWriteTimeout)
 }
 
+func newDSHConnWithTimeout(conn net.Conn, timeout time.Duration) *dshConn {
+	if timeout <= 0 {
+		timeout = defaultDSHWriteTimeout
+	}
+	return &dshConn{conn: conn, enc: adapterproto.NewEncoder(conn), writeTimeout: timeout}
+}
+
+func (c *dshConn) timeout() time.Duration {
+	if c.writeTimeout <= 0 {
+		return defaultDSHWriteTimeout
+	}
+	return c.writeTimeout
+}
+
+// write sends one frame with the connection's default write deadline.
 func (c *dshConn) write(frame *dshFrame) error {
+	return c.writeWithTimeout(frame, c.timeout())
+}
+
+// writeWithTimeout sends one frame with an explicit write deadline budget.
+func (c *dshConn) writeWithTimeout(frame *dshFrame, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = c.timeout()
+	}
+	return c.writeDeadline(frame, time.Now().Add(timeout))
+}
+
+// writeContext sends one frame bounded by min(RequestTimeout, ctx deadline).
+func (c *dshConn) writeContext(ctx context.Context, frame *dshFrame) error {
+	timeout := c.timeout()
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining < timeout {
+			timeout = remaining
+		}
+	}
+	if timeout <= 0 {
+		return newError(CodeDeliverTimeout, true, "write to dsh plugin timed out before send")
+	}
+	return c.writeDeadline(frame, time.Now().Add(timeout))
+}
+
+func (c *dshConn) writeDeadline(frame *dshFrame, deadline time.Time) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
+	if c.closed.Load() {
 		return newError(CodeNotReady, true, "dsh plugin connection is closed")
 	}
-	return c.enc.Encode(frame)
+	if err := c.conn.SetWriteDeadline(deadline); err != nil {
+		return newError(CodeNotReady, true, "set dsh plugin write deadline: %v", err)
+	}
+	if err := c.enc.Encode(frame); err != nil {
+		// A failed or timed-out write may have left a partial frame on the
+		// stream; close the connection so the plugin reconnects rather than
+		// reading corrupt JSON. close is lock-free, so this cannot deadlock.
+		c.close()
+		if isTimeoutError(err) {
+			return newError(CodeDeliverTimeout, true, "write to dsh plugin timed out: %v", err)
+		}
+		return newError(CodeNotReady, true, "write to dsh plugin failed: %v", err)
+	}
+	return nil
+}
+
+func isTimeoutError(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 func (c *dshConn) close() {
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return
+	if !c.closed.Swap(true) {
+		_ = c.conn.Close()
 	}
-	c.closed = true
-	c.mu.Unlock()
-	_ = c.conn.Close()
 }
 
 // handleDSHConn runs the hub side of D2 §3.1: the plugin connects, sends hello,
 // the hub authenticates it against the spawned spec (agentId + token), then the
 // plugin sends ready; afterwards deliver/event frames flow.
+func (m *Manager) registerConn(c *dshConn) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return false
+	}
+	m.conns[c] = struct{}{}
+	return true
+}
+
+func (m *Manager) unregisterConn(c *dshConn) {
+	m.mu.Lock()
+	delete(m.conns, c)
+	m.mu.Unlock()
+}
+
 func (m *Manager) handleDSHConn(conn net.Conn) {
-	c := newDSHConn(conn)
-	defer c.close()
+	c := newDSHConnWithTimeout(conn, m.deps.RequestTimeout)
+	if !m.registerConn(c) {
+		c.close()
+		return
+	}
+	defer func() {
+		m.unregisterConn(c)
+		c.close()
+	}()
 
 	// hello must arrive quickly; a connection that never identifies itself is
 	// dropped so stale sockets cannot pile up.

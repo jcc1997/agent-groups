@@ -169,6 +169,13 @@ func (s *agentSupervisor) handleDSHReadyFrame(conn *dshConn, frame *dshFrame) bo
 		s.log.Debug("ignoring dsh ready from stale connection", "agent", s.spec.AgentID)
 		return true
 	}
+	if !s.canAcceptReady() {
+		// A stopping or terminal supervisor must never attach a plugin
+		// connection or publish ready: a late ready from a dying host is
+		// dropped instead (RT-11).
+		s.log.Debug("ignoring dsh ready for stopping or terminal supervisor", "agent", s.spec.AgentID)
+		return true
+	}
 	if frame.Protocol != 0 && frame.Protocol != adapterproto.Protocol {
 		_ = conn.write(&dshFrame{Type: "ready_result", OK: boolPtr(false), Error: &adapterproto.Error{
 			Code:    CodeProtocolMismatch,
@@ -238,7 +245,7 @@ func (s *agentSupervisor) sendDSH(ctx context.Context, text string, mode Mode) (
 	rid, ch := s.addPending()
 	defer s.removePending(rid)
 	traceparent := traceparentFromContextValue(ctx)
-	err := s.writeConnFrame(&dshFrame{Type: "deliver", RequestID: rid, Text: text, Mode: string(mode), Traceparent: traceparent})
+	err := s.writeConnFrame(ctx, &dshFrame{Type: "deliver", RequestID: rid, Text: text, Mode: string(mode), Traceparent: traceparent})
 	if err != nil {
 		return DeliveryResult{}, err
 	}
@@ -266,7 +273,7 @@ func (s *agentSupervisor) sendDSH(ctx context.Context, text string, mode Mode) (
 func (s *agentSupervisor) cancelDSH(ctx context.Context) error {
 	rid, ch := s.addPending()
 	defer s.removePending(rid)
-	if err := s.writeConnFrame(&dshFrame{Type: "cancel", RequestID: rid}); err != nil {
+	if err := s.writeConnFrame(ctx, &dshFrame{Type: "cancel", RequestID: rid}); err != nil {
 		return err
 	}
 	rep, err := s.waitReply(ctx, ch)
@@ -282,12 +289,12 @@ func (s *agentSupervisor) cancelDSH(ctx context.Context) error {
 	return nil
 }
 
-func (s *agentSupervisor) writeConnFrame(frame *dshFrame) error {
+func (s *agentSupervisor) writeConnFrame(ctx context.Context, frame *dshFrame) error {
 	conn := s.getConn()
 	if conn == nil {
 		return newError(CodeNotReady, true, "agent %s has no connected dsh plugin", s.spec.AgentID)
 	}
-	return conn.write(frame)
+	return conn.writeContext(ctx, frame)
 }
 
 // ---------------------------------------------------------------------------
