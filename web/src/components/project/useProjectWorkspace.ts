@@ -203,6 +203,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   )
   const issueActionBusy = ref(false)
   const issueActionError = ref('')
+  const issueActionRetry = ref<(() => Promise<void>) | null>(null)
   const pendingTaskId = ref('')
 
   const agents = computed<Agent[]>(() => agentsStore.agents)
@@ -250,6 +251,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     if (!fromProjectId || !id) return
     pendingTaskId.value = focusTaskId
     issueActionError.value = ''
+    issueActionRetry.value = null
     props.onNavigate(
       routePath({ name: 'project-issue', projectId: fromProjectId, issueId: id }),
     )
@@ -316,6 +318,43 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     ui.toast('issue 已更新')
   }
 
+  /**
+   * Runs one issue lifecycle action and keeps a retry closure on failure so the
+   * action error banner can re-run the original operation with the same inputs
+   * (no confirmation again). `issueActionBusy` guards the action and each retry,
+   * so duplicate clicks and overlapping actions never submit twice.
+   */
+  async function runIssueAction(
+    action: () => Promise<void>,
+    failureLabel: string,
+    isRetry = false,
+  ): Promise<void> {
+    if (issueActionBusy.value) return
+    issueActionBusy.value = true
+    if (!isRetry) {
+      issueActionError.value = ''
+      issueActionRetry.value = null
+    }
+    try {
+      await action()
+      issueActionError.value = ''
+      issueActionRetry.value = null
+    } catch (cause) {
+      issueActionError.value = errorMessage(cause)
+      issueActionRetry.value = () => runIssueAction(action, failureLabel, true)
+      ui.toast(`${failureLabel}：${issueActionError.value}`, 'error')
+    } finally {
+      issueActionBusy.value = false
+    }
+  }
+
+  async function retryIssueAction(): Promise<void> {
+    if (issueActionBusy.value) return
+    const retry = issueActionRetry.value
+    if (!retry) return
+    await retry()
+  }
+
   async function archiveSelectedIssue(archived: boolean): Promise<void> {
     const issue = selectedIssue.value
     if (!issue || issueActionBusy.value) return
@@ -331,17 +370,10 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       cancelTestId: archived ? 'issue-archive-cancel' : 'issue-unarchive-cancel',
     })
     if (!result.ok) return
-    issueActionBusy.value = true
-    issueActionError.value = ''
-    try {
+    await runIssueAction(async () => {
       await updateSelectedIssue({ archived })
       ui.toast(archived ? 'issue 已归档' : 'issue 已取消归档')
-    } catch (cause) {
-      issueActionError.value = errorMessage(cause)
-      ui.toast(`${archived ? '归档' : '取消归档'}失败：${issueActionError.value}`, 'error')
-    } finally {
-      issueActionBusy.value = false
-    }
+    }, archived ? '归档失败' : '取消归档失败')
   }
 
   async function overrideSelectedIssueOwner(
@@ -642,18 +674,11 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       cancelTestId: 'issue-cancel-dismiss',
     })
     if (!result.ok) return
-    issueActionBusy.value = true
-    issueActionError.value = ''
-    try {
+    await runIssueAction(async () => {
       await cancelIssue(issue.id, result.note)
       await refreshIssue()
       ui.toast('issue 已取消')
-    } catch (cause) {
-      issueActionError.value = errorMessage(cause)
-      ui.toast(`取消失败：${issueActionError.value}`, 'error')
-    } finally {
-      issueActionBusy.value = false
-    }
+    }, '取消失败')
   }
 
   async function reopenSelectedIssue(): Promise<void> {
@@ -667,18 +692,11 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
       cancelTestId: 'issue-reopen-dismiss',
     })
     if (!result.ok) return
-    issueActionBusy.value = true
-    issueActionError.value = ''
-    try {
+    await runIssueAction(async () => {
       await reopenIssue(issue.id)
       await refreshIssue()
       ui.toast('issue 已重开，等待新一轮交付/验收')
-    } catch (cause) {
-      issueActionError.value = errorMessage(cause)
-      ui.toast(`重开失败：${issueActionError.value}`, 'error')
-    } finally {
-      issueActionBusy.value = false
-    }
+    }, '重开失败')
   }
 
   /* ------------------------------ knowledge ------------------------------- */
@@ -855,6 +873,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     () => [props.route.name, projectId.value, issueId.value] as const,
     ([name, , id]) => {
       issueActionError.value = ''
+      issueActionRetry.value = null
       issueActionBusy.value = false
       if (name === 'project-issue' && id) {
         // Same revalidation as the project detail: the cached issue may be
@@ -1067,6 +1086,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     issueError,
     issueActionBusy,
     issueActionError,
+    retryIssueAction,
     issueChanges,
     issueChangesLoading,
     issueChangesError,
