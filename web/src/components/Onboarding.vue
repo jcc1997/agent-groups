@@ -67,36 +67,76 @@ interface SavedSetupProgress {
   name?: string
 }
 
-function readProgress(): SavedSetupProgress | null {
+function parseProgress(raw: string | null): SavedSetupProgress | null {
+  if (!raw) return null
   try {
-    const raw = sessionStorage.getItem(PROGRESS_KEY)
-    if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-    return parsed as SavedSetupProgress
+    const record = parsed as Record<string, unknown>
+    const progress: SavedSetupProgress = {}
+    if (record.step === 1 || record.step === 2) progress.step = record.step
+    if (typeof record.nodeId === 'string') progress.nodeId = record.nodeId
+    if (typeof record.runtime === 'string') progress.runtime = record.runtime
+    if (typeof record.model === 'string') progress.model = record.model
+    if (typeof record.name === 'string') progress.name = record.name
+    return progress
+  } catch {
+    return null
+  }
+}
+
+function readProgress(): SavedSetupProgress | null {
+  // localStorage is shared across tabs and survives closing the browser, so a
+  // reopened setup resumes from the saved step instead of starting over.
+  try {
+    const fromLocal = parseProgress(localStorage.getItem(PROGRESS_KEY))
+    if (fromLocal) return fromLocal
+  } catch {
+    // localStorage unavailable: try the session mirror below.
+  }
+  try {
+    const raw = sessionStorage.getItem(PROGRESS_KEY)
+    const fromSession = parseProgress(raw)
+    if (!fromSession) return null
+    // Migrate a tab that still holds pre-upgrade session-only progress.
+    try {
+      if (raw) localStorage.setItem(PROGRESS_KEY, raw)
+    } catch {
+      // Keep using sessionStorage when localStorage is disabled.
+    }
+    return fromSession
   } catch {
     return null
   }
 }
 
 function persistProgress(): void {
+  const raw = JSON.stringify({
+    step: step.value,
+    nodeId: nodeId.value,
+    runtime: cosRuntime.value,
+    model: cosModel.value,
+    name: cosName.value,
+  })
   try {
-    sessionStorage.setItem(
-      PROGRESS_KEY,
-      JSON.stringify({
-        step: step.value,
-        nodeId: nodeId.value,
-        runtime: cosRuntime.value,
-        model: cosModel.value,
-        name: cosName.value,
-      }),
-    )
+    localStorage.setItem(PROGRESS_KEY, raw)
   } catch {
-    // sessionStorage unavailable: setup still works without resume-on-refresh.
+    // Private mode / disabled localStorage: the session mirror still covers refresh.
+  }
+  try {
+    sessionStorage.setItem(PROGRESS_KEY, raw)
+  } catch {
+    // Storage disabled: setup still works, just without resume.
   }
 }
 
 function clearProgress(): void {
+  try {
+    localStorage.removeItem(PROGRESS_KEY)
+    localStorage.removeItem(LEGACY_PROGRESS_KEY)
+  } catch {
+    // localStorage unavailable.
+  }
   try {
     sessionStorage.removeItem(PROGRESS_KEY)
     sessionStorage.removeItem(LEGACY_PROGRESS_KEY)

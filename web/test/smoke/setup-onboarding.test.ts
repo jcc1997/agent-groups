@@ -1069,6 +1069,190 @@ describe('two-step first-run setup', () => {
     await settle()
     expect(mocks.issueNodeJoinToken).toHaveBeenCalledTimes(2)
   })
+
+  it('persists step 2 progress to localStorage and resumes after the tab session is gone', async () => {
+    const first = await mountSetup()
+    await clickNext(first.wrapper)
+    await first.wrapper.get('[data-testid="setup-cos-name"]').setValue('续跑老板')
+    await pickModel(first.wrapper, 'claude-haiku')
+    await settle()
+
+    const stored = JSON.parse(localStorage.getItem('ag.onboarding.progress.v2') ?? 'null')
+    expect(stored).toMatchObject({
+      step: 2,
+      nodeId: 'local-node',
+      runtime: 'claude',
+      model: 'claude-haiku',
+      name: '续跑老板',
+    })
+
+    // New tab / reopened browser: sessionStorage is empty, localStorage survives.
+    first.wrapper.unmount()
+    sessionStorage.clear()
+    const second = await mountSetup()
+
+    expect(second.wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
+    expect((second.wrapper.get('[data-testid="setup-cos-name"]').element as HTMLInputElement).value).toBe(
+      '续跑老板',
+    )
+    expect(second.wrapper.get('[data-testid="model-selected"]').text()).toContain('claude-haiku')
+  })
+
+  it('migrates legacy sessionStorage-only progress to localStorage', async () => {
+    sessionStorage.setItem(
+      'ag.onboarding.progress.v2',
+      JSON.stringify({
+        step: 2,
+        nodeId: 'local-node',
+        runtime: 'claude',
+        model: 'claude-opus',
+        name: '旧会话',
+      }),
+    )
+
+    const { wrapper } = await mountSetup()
+
+    expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
+    expect((wrapper.get('[data-testid="setup-cos-name"]').element as HTMLInputElement).value).toBe('旧会话')
+    expect(wrapper.get('[data-testid="model-selected"]').text()).toContain('claude-opus')
+    expect(localStorage.getItem('ag.onboarding.progress.v2')).not.toBeNull()
+  })
+
+  it('clears persisted progress from both storages once onboarding completes', async () => {
+    localStorage.setItem(
+      'ag.onboarding.progress.v2',
+      JSON.stringify({
+        step: 2,
+        nodeId: 'local-node',
+        runtime: 'claude',
+        model: 'claude-sonnet',
+        name: '草稿',
+      }),
+    )
+    localStorage.setItem('ag.onboarding.progress', JSON.stringify({ step: 2 }))
+
+    const { wrapper, router } = await mountSetup()
+    expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
+
+    await clickPrimary(wrapper)
+
+    expect(router.currentRoute.value.path).toBe('/rooms')
+    expect(localStorage.getItem('ag.onboarding.progress.v2')).toBeNull()
+    expect(localStorage.getItem('ag.onboarding.progress')).toBeNull()
+    expect(sessionStorage.getItem('ag.onboarding.progress.v2')).toBeNull()
+    expect(sessionStorage.getItem('ag.onboarding.progress')).toBeNull()
+  })
+
+  it('lets an existing server-side CoS override saved localStorage progress', async () => {
+    localStorage.setItem(
+      'ag.onboarding.progress.v2',
+      JSON.stringify({
+        step: 2,
+        nodeId: 'local-node',
+        runtime: 'claude',
+        model: 'claude-haiku',
+        name: '本地草稿',
+      }),
+    )
+    setCos({ status: 'idle', statusRaw: 'created', name: '已存在的 CoS', model: 'claude-opus' })
+
+    const { wrapper } = await mountSetup()
+
+    expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
+    expect((wrapper.get('[data-testid="setup-cos-name"]').element as HTMLInputElement).value).toBe(
+      '已存在的 CoS',
+    )
+    expect(wrapper.get('[data-testid="model-selected"]').text()).toContain('claude-opus')
+  })
+
+  it('ignores corrupt saved progress and keeps a step 1 draft name', async () => {
+    localStorage.setItem('ag.onboarding.progress.v2', '{not-json')
+    const broken = await mountSetup()
+    expect(broken.wrapper.get('[data-testid="setup-step-label"]').text()).toBe('1 / 2')
+    broken.wrapper.unmount()
+
+    localStorage.setItem(
+      'ag.onboarding.progress.v2',
+      JSON.stringify({ step: 1, nodeId: 'local-node', runtime: 'claude', name: '第一步草稿' }),
+    )
+    const saved = await mountSetup()
+    expect(saved.wrapper.get('[data-testid="setup-step-label"]').text()).toBe('1 / 2')
+    await clickNext(saved.wrapper)
+    expect((saved.wrapper.get('[data-testid="setup-cos-name"]').element as HTMLInputElement).value).toBe(
+      '第一步草稿',
+    )
+  })
+
+  it('degrades gracefully when storage access throws', async () => {
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    try {
+      const { wrapper, router } = await mountSetup()
+      expect(wrapper.get('[data-testid="setup-step-label"]').text()).toBe('1 / 2')
+
+      await clickNext(wrapper)
+      await pickModel(wrapper, 'claude-haiku')
+      await clickPrimary(wrapper)
+
+      expect(router.currentRoute.value.path).toBe('/rooms')
+    } finally {
+      getItem.mockRestore()
+      setItem.mockRestore()
+      removeItem.mockRestore()
+    }
+  })
+
+  it('falls back to sessionStorage when localStorage throws', async () => {
+    const originalGet = Storage.prototype.getItem
+    const originalSet = Storage.prototype.setItem
+    const originalRemove = Storage.prototype.removeItem
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      if (this === localStorage) throw new Error('localStorage blocked')
+      return originalGet.call(this, key)
+    })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (this === localStorage) throw new Error('localStorage blocked')
+      return originalSet.call(this, key, value)
+    })
+    const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      if (this === localStorage) throw new Error('localStorage blocked')
+      return originalRemove.call(this, key)
+    })
+    try {
+      const first = await mountSetup()
+      await clickNext(first.wrapper)
+      await pickModel(first.wrapper, 'claude-haiku')
+      await settle()
+
+      expect(sessionStorage.getItem('ag.onboarding.progress.v2')).not.toBeNull()
+
+      first.wrapper.unmount()
+      const second = await mountSetup()
+      expect(second.wrapper.get('[data-testid="setup-step-label"]').text()).toBe('2 / 2')
+      expect(second.wrapper.get('[data-testid="model-selected"]').text()).toContain('claude-haiku')
+    } finally {
+      getItem.mockRestore()
+      setItem.mockRestore()
+      removeItem.mockRestore()
+    }
+  })
 })
 
 describe('InfoCarousel', () => {
