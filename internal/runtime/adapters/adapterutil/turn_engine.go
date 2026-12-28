@@ -33,6 +33,23 @@ const (
 	// example the vendor process write failed); TurnEngine falls through to the
 	// normal queue / new-turn path.
 	SteerUnavailable
+	// SteerDeferred means the host owns the steer asynchronously (for example a
+	// vendor RPC): it neither records the steer nor emits a send_result; the
+	// host emits the result when the vendor responds.
+	SteerDeferred
+)
+
+// IdleSteerPolicy controls how a steer that arrives with no active turn is
+// handled.
+type IdleSteerPolicy int
+
+const (
+	// IdleSteerDegrade applies an idle steer as a fresh followup turn with an
+	// explicit agent-idle degradation (Claude/OpenCode).
+	IdleSteerDegrade IdleSteerPolicy = iota
+	// IdleSteerReject rejects an idle steer with IdleSteerRejectCode /
+	// IdleSteerRejectMessage (Codex requires an active turn for turn/steer).
+	IdleSteerReject
 )
 
 // Turn is the engine-owned state of one active turn.
@@ -42,6 +59,15 @@ type Turn struct {
 	Implicit   bool
 	TextSeen   bool
 	SteerCount int
+	// TurnID is the vendor-assigned turn identifier when the runtime exposes
+	// one (Codex); it stays empty until the vendor reports it.
+	TurnID string
+	// AppliedAs is the applied mode reported by this turn's send_result
+	// ("followup" or "steer").
+	AppliedAs string
+	// StartReported records whether this turn's ok send_result has already
+	// been emitted (queued sends are acknowledged when queued).
+	StartReported bool
 	// PendingSteers are the request ids of steers injected into this turn that
 	// have not yet been consumed by a terminal result. They become orphan
 	// steers when the turn ends.
@@ -104,6 +130,24 @@ type TurnEngineConfig struct {
 	// MaxOrphanSteers bounds steers carried across a finished turn; <= 0 uses
 	// DefaultMaxOrphanSteers.
 	MaxOrphanSteers int
+	// IdleSteerPolicy selects degradation or rejection for an idle steer.
+	// Defaults to IdleSteerDegrade.
+	IdleSteerPolicy IdleSteerPolicy
+	// IdleSteerRejectCode and IdleSteerRejectMessage are the failure
+	// send_result emitted for an idle steer when IdleSteerPolicy is
+	// IdleSteerReject.
+	IdleSteerRejectCode    string
+	IdleSteerRejectMessage string
+	// DeferTurnStart hands turn-start framing to the host: after BeginTurn
+	// accepts, TurnEngine records the active turn but emits neither the
+	// send_result nor turn.start; the host confirms with AckTurnStart or
+	// FailTurnStart when the vendor start resolves and emits any vendor
+	// turn.start notification itself.
+	DeferTurnStart bool
+	// CancelHandler, when non-nil, replaces the built-in synchronous cancel
+	// with an adapter-supplied handler (for vendor runtimes whose cancel is an
+	// asynchronous RPC and whose active turn ends on vendor completion).
+	CancelHandler func(adapterproto.Inbound)
 	// Emitter receives the standard frames; nil may be replaced by SetEmitter.
 	Emitter TurnEmitter
 	// Now and NewTimer are overridable for tests.
@@ -125,9 +169,17 @@ type TurnEngine struct {
 	emit TurnEmitter
 	host TurnHost
 
-	queue        []QueuedSend
-	turn         *Turn
-	orphanSteers []string
+	queue           []QueuedSend
+	turn            *Turn
+	orphanSteers    []string
+	dispatchStopped bool
+
+	// lastFinished* remembers the most recently finished turn so a late
+	// AckTurnStart (vendor start response arriving after the turn ended) can
+	// still acknowledge a direct send exactly once.
+	lastFinishedRequest       string
+	lastFinishedAppliedAs     string
+	lastFinishedStartReported bool
 }
 
 // NewTurnEngine builds a TurnEngine from cfg.
@@ -231,7 +283,18 @@ func (e *TurnEngine) HandleSend(cmd adapterproto.Inbound, mode string) {
 			return
 		case SteerUnavailable:
 			// Fall through to the queue / new-turn path.
+		case SteerDeferred:
+			// The host owns the asynchronous steer acknowledgment.
+			return
 		}
+	}
+	if mode == "steer" && e.turn == nil && e.cfg.IdleSteerPolicy == IdleSteerReject {
+		code := e.cfg.IdleSteerRejectCode
+		if code == "" {
+			code = "UNSUPPORTED_MODE"
+		}
+		e.emit.SendResult(cmd.RequestID, false, "", false, code, e.cfg.IdleSteerRejectMessage)
+		return
 	}
 	if e.turn != nil || len(e.queue) > 0 {
 		if len(e.queue) >= e.cfg.QueueLimit {
@@ -254,6 +317,10 @@ func (e *TurnEngine) HandleSend(cmd adapterproto.Inbound, mode string) {
 // match the active turn; a mismatch is a no-op that reports cancelled=false
 // and leaves the active turn and queue untouched.
 func (e *TurnEngine) HandleCancel(cmd adapterproto.Inbound) {
+	if e.cfg.CancelHandler != nil {
+		e.cfg.CancelHandler(cmd)
+		return
+	}
 	active := e.turn != nil
 	if expected := strings.TrimSpace(cmd.ExpectedTurnID); expected != "" && (!active || e.turn.RequestID != expected) {
 		e.emit.CancelResult(cmd.RequestID, true, false, "", "")
@@ -274,22 +341,11 @@ func (e *TurnEngine) FinishTurn(reason string, errInfo map[string]any, fallbackT
 	if t == nil {
 		return
 	}
-	if t.timer != nil {
-		if !t.timer.Stop() {
-			select {
-			case <-t.timer.C:
-			default:
-			}
-		}
-	}
+	e.stopTurnTimer(t)
 	e.turn = nil
+	e.rememberFinished(t)
 	e.host.TurnFinished(t)
-	if len(t.PendingSteers) > 0 {
-		e.orphanSteers = append(e.orphanSteers, t.PendingSteers...)
-		if len(e.orphanSteers) > e.cfg.MaxOrphanSteers {
-			e.orphanSteers = e.orphanSteers[len(e.orphanSteers)-e.cfg.MaxOrphanSteers:]
-		}
-	}
+	e.recordOrphanSteers(t)
 	if fallbackText != "" && !t.TextSeen {
 		e.emit.Event("text", map[string]any{"text": fallbackText})
 	}
@@ -308,7 +364,62 @@ func (e *TurnEngine) FinishTurn(reason string, errInfo map[string]any, fallbackT
 		data["usage"] = t.Usage
 	}
 	e.emit.Event("turn.end", data)
-	e.dispatchNextQueued()
+	e.dispatchIfAllowed()
+}
+
+// FinishTurnData ends the active turn and emits turn.end with the supplied
+// adapter-specific payload instead of the standard engine shape. It is for
+// adapters whose vendor turn.end carries protocol-specific fields (Codex).
+func (e *TurnEngine) FinishTurnData(data map[string]any) {
+	t := e.turn
+	if t == nil {
+		return
+	}
+	e.stopTurnTimer(t)
+	e.turn = nil
+	e.rememberFinished(t)
+	e.host.TurnFinished(t)
+	e.recordOrphanSteers(t)
+	e.emit.Event("turn.end", data)
+	e.dispatchIfAllowed()
+}
+
+// AckTurnStart reports that the vendor accepted a deferred turn start. It
+// emits the ok send_result once, unless the turn was queued and already
+// acknowledged. A late acknowledgment for the most recently finished turn is
+// still emitted once, matching the vendor start response racing turn end.
+func (e *TurnEngine) AckTurnStart(requestID string) {
+	if t := e.turn; t != nil && t.RequestID == requestID {
+		if t.StartReported {
+			return
+		}
+		t.StartReported = true
+		e.emit.SendResult(t.RequestID, true, t.AppliedAs, false, "", "")
+		return
+	}
+	if e.lastFinishedRequest == requestID && !e.lastFinishedStartReported {
+		e.lastFinishedStartReported = true
+		e.emit.SendResult(requestID, true, e.lastFinishedAppliedAs, false, "", "")
+	}
+}
+
+// FailTurnStart reports that a deferred turn start failed. It emits the
+// failure send_result, clears the active turn when it matches requestID and
+// dispatches the next queued send.
+func (e *TurnEngine) FailTurnStart(requestID, errCode, errMsg string) {
+	e.emit.SendResult(requestID, false, "", false, errCode, errMsg)
+	if t := e.turn; t != nil && t.RequestID == requestID {
+		e.stopTurnTimer(t)
+		e.turn = nil
+		e.host.TurnFinished(t)
+		e.dispatchIfAllowed()
+	}
+}
+
+// StopDispatching stops TurnEngine from starting queued sends when turns end
+// (used while an adapter is shutting down).
+func (e *TurnEngine) StopDispatching() {
+	e.dispatchStopped = true
 }
 
 // BeginImplicitTurn starts a turn for the oldest orphan steer (a steer that
@@ -336,19 +447,58 @@ func (e *TurnEngine) startTurn(cmd adapterproto.Inbound, appliedAs string, degra
 	}
 	e.orphanSteers = nil
 	e.turn = &Turn{
-		RequestID: cmd.RequestID,
-		StartedAt: e.cfg.Now(),
-		timer:     e.newTimer(),
+		RequestID:     cmd.RequestID,
+		StartedAt:     e.cfg.Now(),
+		AppliedAs:     appliedAs,
+		StartReported: alreadyReported,
+		timer:         e.newTimer(),
 	}
-	if !alreadyReported {
-		if degraded {
-			e.emit.SendResultWithDegrade(cmd.RequestID, true, appliedAs, true, "agent-idle", "", "")
-		} else {
-			e.emit.SendResult(cmd.RequestID, true, appliedAs, degraded, "", "")
+	if !e.cfg.DeferTurnStart {
+		if !alreadyReported {
+			if degraded {
+				e.emit.SendResultWithDegrade(cmd.RequestID, true, appliedAs, true, "agent-idle", "", "")
+			} else {
+				e.emit.SendResult(cmd.RequestID, true, appliedAs, degraded, "", "")
+			}
+		}
+		e.emit.Event("turn.start", map[string]any{"requestId": cmd.RequestID})
+	}
+	return true
+}
+
+func (e *TurnEngine) rememberFinished(t *Turn) {
+	e.lastFinishedRequest = t.RequestID
+	e.lastFinishedAppliedAs = t.AppliedAs
+	e.lastFinishedStartReported = t.StartReported
+}
+
+func (e *TurnEngine) stopTurnTimer(t *Turn) {
+	if t.timer == nil {
+		return
+	}
+	if !t.timer.Stop() {
+		select {
+		case <-t.timer.C:
+		default:
 		}
 	}
-	e.emit.Event("turn.start", map[string]any{"requestId": cmd.RequestID})
-	return true
+}
+
+func (e *TurnEngine) recordOrphanSteers(t *Turn) {
+	if len(t.PendingSteers) == 0 {
+		return
+	}
+	e.orphanSteers = append(e.orphanSteers, t.PendingSteers...)
+	if len(e.orphanSteers) > e.cfg.MaxOrphanSteers {
+		e.orphanSteers = e.orphanSteers[len(e.orphanSteers)-e.cfg.MaxOrphanSteers:]
+	}
+}
+
+func (e *TurnEngine) dispatchIfAllowed() {
+	if e.dispatchStopped {
+		return
+	}
+	e.dispatchNextQueued()
 }
 
 func (e *TurnEngine) dispatchNextQueued() {

@@ -436,6 +436,211 @@ func TestTurnEngineUsageResetAndNoDoubleCount(t *testing.T) {
 	}
 }
 
+func TestTurnEngineIdleSteerRejectPolicy(t *testing.T) {
+	host := newRecordingTurnHost()
+	emit := &recordingTurnEmitter{}
+	engine := NewTurnEngine(TurnEngineConfig{
+		QueueLimit:             2,
+		IdleSteerPolicy:        IdleSteerReject,
+		IdleSteerRejectCode:    "UNSUPPORTED_MODE",
+		IdleSteerRejectMessage: "turn/steer requires an active turn; send mode=followup to start one",
+		Emitter:                emit,
+	})
+	engine.SetHost(host)
+
+	engine.HandleSend(adapterproto.Inbound{RequestID: "s1", Text: "idle", Mode: "steer"}, "steer")
+	if engine.HasActiveTurn() || engine.QueueLen() != 0 {
+		t.Fatalf("idle rejected steer changed state: active=%v queue=%d", engine.HasActiveTurn(), engine.QueueLen())
+	}
+	if len(host.beginCalls) != 0 || len(host.injected) != 0 {
+		t.Fatalf("idle rejected steer reached host: begin=%v injected=%v", host.beginCalls, host.injected)
+	}
+	if len(host.logs) != 0 {
+		t.Fatalf("idle rejected steer logged degradation: %v", host.logs)
+	}
+	if len(emit.frames) != 1 {
+		t.Fatalf("idle rejected steer frames = %+v, want one send_result", emit.frames)
+	}
+	frame := emit.frames[0]
+	if frame.Kind != "send_result" || frame.RequestID != "s1" || frame.OK ||
+		frame.ErrCode != "UNSUPPORTED_MODE" ||
+		frame.ErrMsg != "turn/steer requires an active turn; send mode=followup to start one" {
+		t.Fatalf("idle rejected steer frame = %+v", frame)
+	}
+
+	// A followup still starts normally under the reject policy.
+	emit.reset()
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "start"}, "followup")
+	if turn := engine.ActiveTurn(); turn == nil || turn.RequestID != "r1" {
+		t.Fatalf("active turn = %+v, want r1", turn)
+	}
+	if len(host.beginCalls) != 1 || host.beginCalls[0].RequestID != "r1" {
+		t.Fatalf("begin calls = %+v, want r1", host.beginCalls)
+	}
+}
+
+func TestTurnEngineDeferredTurnStartAndSteer(t *testing.T) {
+	host := newRecordingTurnHost()
+	emit := &recordingTurnEmitter{}
+	engine := NewTurnEngine(TurnEngineConfig{
+		QueueLimit:             2,
+		DeferTurnStart:         true,
+		IdleSteerPolicy:        IdleSteerReject,
+		IdleSteerRejectCode:    "UNSUPPORTED_MODE",
+		IdleSteerRejectMessage: "turn/steer requires an active turn; send mode=followup to start one",
+		Emitter:                emit,
+	})
+	engine.SetHost(host)
+
+	// A direct followup records the active turn without emitting frames.
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "one"}, "followup")
+	turn := engine.ActiveTurn()
+	if turn == nil || turn.RequestID != "r1" || turn.AppliedAs != "followup" || turn.StartReported {
+		t.Fatalf("deferred active turn = %+v, want unacknowledged followup r1", turn)
+	}
+	if len(emit.frames) != 0 {
+		t.Fatalf("deferred turn start emitted frames: %+v", emit.frames)
+	}
+
+	// A deferred steer emits nothing and is not recorded on the turn.
+	host.steer["s1"] = SteerDeferred
+	engine.HandleSend(adapterproto.Inbound{RequestID: "s1", Text: "steer", Mode: "steer"}, "steer")
+	if len(host.injected) != 1 || host.injected[0] != "s1" {
+		t.Fatalf("injected = %v, want s1", host.injected)
+	}
+	if len(emit.frames) != 0 || turn.SteerCount != 0 || len(turn.PendingSteers) != 0 {
+		t.Fatalf("deferred steer emitted/recorded: frames=%+v turn=%+v", emit.frames, turn)
+	}
+
+	// A queued followup is acknowledged when queued and not begun yet.
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r2", Text: "two"}, "followup")
+	if len(emit.frames) != 1 || emit.frames[0].Kind != "send_result" ||
+		emit.frames[0].RequestID != "r2" || !emit.frames[0].OK || emit.frames[0].AppliedMode != "followup" {
+		t.Fatalf("queued frames = %+v, want ok followup for r2", emit.frames)
+	}
+	if engine.QueueLen() != 1 || len(host.beginCalls) != 1 {
+		t.Fatalf("queue/begin after queued send = %d/%v", engine.QueueLen(), host.beginCalls)
+	}
+
+	// AckTurnStart emits the ok send_result once.
+	emit.reset()
+	engine.AckTurnStart("r1")
+	if len(emit.frames) != 1 || emit.frames[0].Kind != "send_result" ||
+		emit.frames[0].RequestID != "r1" || !emit.frames[0].OK || emit.frames[0].AppliedMode != "followup" {
+		t.Fatalf("ack frames = %+v, want ok followup for r1", emit.frames)
+	}
+	engine.AckTurnStart("r1")
+	if len(emit.frames) != 1 || !turn.StartReported {
+		t.Fatalf("second ack changed frames/state: frames=%+v startReported=%v", emit.frames, turn.StartReported)
+	}
+
+	// FinishTurnData emits the adapter payload verbatim and dispatches r2
+	// without re-emitting its queued send_result or a turn.start frame.
+	emit.reset()
+	custom := map[string]any{"turnId": "vendor-1", "reason": "completed"}
+	engine.FinishTurnData(custom)
+	if len(emit.frames) != 1 || emit.frames[0].Kind != "event" ||
+		emit.frames[0].Event != "turn.end" || !reflect.DeepEqual(emit.frames[0].Data, custom) {
+		t.Fatalf("deferred finish frames = %+v", emit.frames)
+	}
+	next := engine.ActiveTurn()
+	if next == nil || next.RequestID != "r2" || !next.StartReported || engine.QueueLen() != 0 {
+		t.Fatalf("dispatched turn = %+v queue=%d", next, engine.QueueLen())
+	}
+	if len(host.beginCalls) != 2 || host.beginCalls[1].RequestID != "r2" {
+		t.Fatalf("begin calls = %+v, want r2 dispatched", host.beginCalls)
+	}
+	emit.reset()
+	engine.AckTurnStart("r2")
+	if len(emit.frames) != 0 {
+		t.Fatalf("queued turn ack emitted duplicate send_result: %+v", emit.frames)
+	}
+
+	// FailTurnStart emits the failure and clears the active turn.
+	emit.reset()
+	engine.FailTurnStart("r2", "TURN_START_FAILED", "boom")
+	if len(emit.frames) != 1 || emit.frames[0].Kind != "send_result" ||
+		emit.frames[0].RequestID != "r2" || emit.frames[0].OK ||
+		emit.frames[0].ErrCode != "TURN_START_FAILED" || emit.frames[0].ErrMsg != "boom" {
+		t.Fatalf("fail start frames = %+v", emit.frames)
+	}
+	if engine.HasActiveTurn() {
+		t.Fatalf("active turn after fail start = %+v, want none", engine.ActiveTurn())
+	}
+
+	// StopDispatching suppresses dispatching the queued follower.
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r3", Text: "three"}, "followup")
+	emit.reset()
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r4", Text: "four"}, "followup")
+	emit.reset()
+	engine.StopDispatching()
+	engine.FinishTurnData(map[string]any{"turnId": "vendor-3", "reason": "interrupted"})
+	if engine.HasActiveTurn() || engine.QueueLen() != 1 {
+		t.Fatalf("after stopped dispatch: active=%+v queue=%d", engine.ActiveTurn(), engine.QueueLen())
+	}
+	if len(host.beginCalls) != 3 || host.beginCalls[2].RequestID != "r3" {
+		t.Fatalf("begin calls = %+v, want r3 only", host.beginCalls)
+	}
+	if got := eventNames(emit.frames); !reflect.DeepEqual(got, []string{"turn.end"}) {
+		t.Fatalf("stopped finish frames = %+v, want turn.end only", got)
+	}
+}
+
+func TestTurnEngineAckTurnStartAfterFinish(t *testing.T) {
+	host := newRecordingTurnHost()
+	emit := &recordingTurnEmitter{}
+	engine := NewTurnEngine(TurnEngineConfig{
+		QueueLimit:     2,
+		DeferTurnStart: true,
+		Emitter:        emit,
+	})
+	engine.SetHost(host)
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "one"}, "followup")
+	engine.FinishTurnData(map[string]any{"turnId": "vendor-1", "reason": "completed"})
+	emit.reset()
+	engine.AckTurnStart("r1")
+	if len(emit.frames) != 1 || emit.frames[0].Kind != "send_result" ||
+		emit.frames[0].RequestID != "r1" || !emit.frames[0].OK || emit.frames[0].AppliedMode != "followup" {
+		t.Fatalf("late ack frames = %+v, want one ok followup for r1", emit.frames)
+	}
+	engine.AckTurnStart("r1")
+	if len(emit.frames) != 1 {
+		t.Fatalf("second late ack emitted duplicate: %+v", emit.frames)
+	}
+}
+
+func TestTurnEngineCustomCancelHandler(t *testing.T) {
+	host := newRecordingTurnHost()
+	emit := &recordingTurnEmitter{}
+	var handled []adapterproto.Inbound
+	engine := NewTurnEngine(TurnEngineConfig{
+		QueueLimit: 2,
+		CancelHandler: func(cmd adapterproto.Inbound) {
+			handled = append(handled, cmd)
+			emit.CancelResult(cmd.RequestID, true, false, "", "")
+		},
+		Emitter: emit,
+	})
+	engine.SetHost(host)
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "one"}, "followup")
+	emit.reset()
+
+	engine.HandleCancel(adapterproto.Inbound{RequestID: "c1", ExpectedTurnID: "other"})
+	if len(handled) != 1 || handled[0].RequestID != "c1" || handled[0].ExpectedTurnID != "other" {
+		t.Fatalf("handled cancels = %+v", handled)
+	}
+	if len(emit.frames) != 1 || emit.frames[0].Kind != "cancel_result" ||
+		emit.frames[0].RequestID != "c1" || emit.frames[0].Cancelled == nil || *emit.frames[0].Cancelled {
+		t.Fatalf("custom cancel frames = %+v", emit.frames)
+	}
+	if len(host.abandoned) != 0 {
+		t.Fatalf("custom cancel abandoned turn: %v", host.abandoned)
+	}
+	if turn := engine.ActiveTurn(); turn == nil || turn.RequestID != "r1" {
+		t.Fatalf("custom cancel changed active turn: %+v", turn)
+	}
+}
+
 func TestTurnEngineOrphanSteerCapAndTimeout(t *testing.T) {
 	host := newRecordingTurnHost()
 	emit := &recordingTurnEmitter{}
