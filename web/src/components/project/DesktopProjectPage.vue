@@ -93,18 +93,6 @@ const {
   issueChangesError,
   pendingTaskId,
   agents,
-  knowledgeFiles,
-  knowledgeLoading,
-  knowledgeError,
-  fileContent,
-  fileLoaded,
-  fileLoading,
-  fileError,
-  fileNotFound,
-  board,
-  boardLoading,
-  boardError,
-  boardNotFound,
   createOpen,
   creating,
   createIssueOpen,
@@ -128,10 +116,6 @@ const {
   retryProject,
   cancelSelectedIssue,
   reopenSelectedIssue,
-  reloadKnowledge,
-  reloadFile,
-  reloadBoard,
-  applyKnowledgeFileSaved,
   issueDetailOf,
   openCreate,
   closeCreate,
@@ -155,6 +139,28 @@ const {
   savePlaybook,
   retryPlaybook,
 } = ws
+
+// Document session (C5): sole owner of the knowledge tree/file/board state.
+// The page only reads projections for layout/settle and hands the session to
+// DocsPanel; no document rules or callbacks live here.
+const documentSession = ws.document
+const {
+  knowledgeFiles,
+  knowledgeLoading,
+  knowledgeError,
+  fileContent,
+  fileLoading,
+  fileError,
+  fileNotFound,
+  board,
+  boardLoading,
+  boardError,
+  boardNotFound,
+} = documentSession
+
+function retryKnowledge(): Promise<void> {
+  return documentSession.reloadKnowledge()
+}
 
 /** `/projects` filter: `active` hides archived projects (default), `all` shows them too. */
 const archivedFilter = ref<'active' | 'all'>('active')
@@ -568,7 +574,7 @@ function selectKnowledgeFile(path: string): void {
                   :loading="knowledgeLoading"
                   :error="knowledgeError"
                   :on-select="selectKnowledgeFile"
-                  :on-retry="reloadKnowledge"
+                  :on-retry="retryKnowledge"
                 />
               </aside>
               <div class="knowledge-browser-main">
@@ -599,23 +605,8 @@ function selectKnowledgeFile(path: string): void {
                 />
                 <DocsPanel
                   v-else
-                  :project-id="project.id"
-                  :path="knowledgeFileId"
-                  :content="fileContent?.content ?? ''"
-                  :bytes="fileContent?.bytes ?? 0"
-                  :loaded="fileLoaded"
-                  :loading="fileLoading"
-                  :error="fileError"
-                  :board="board"
-                  :board-loading="boardLoading"
-                  :board-error="boardError"
+                  :session="documentSession"
                   :hash="routeHash"
-                  :on-retry-file="reloadFile"
-                  :on-retry-board="reloadBoard"
-                  :on-reload-file="reloadFile"
-                  :on-reload-board="reloadBoard"
-                  :on-refresh-tree="reloadKnowledge"
-                  :on-file-saved="applyKnowledgeFileSaved"
                   :on-open-hash="openDocHash"
                 />
               </div>

@@ -1,14 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { errorMessage } from '../../api/client'
-import { updateKnowledgeFile } from '../../api/knowledge'
-import { boardConflictActual, editBoard } from '../../api/boards'
-import type {
-  BoardEditResult,
-  BoardOp,
-  BoardReadResult,
-  KnowledgeFileWriteResult,
-} from '../../api/types'
+import { computed, nextTick, ref, watch } from 'vue'
+import type { BoardEditResult, BoardOp } from '../../api/types'
+import type { ProjectDocumentSession } from '../../composables/useProjectDocument'
 import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
 import {
   boardToMarkdown,
@@ -17,7 +10,6 @@ import {
   projectDocKind,
 } from '../../lib/projectDocs'
 import { formatBytes } from '../../lib/status'
-import { useEventsStore } from '../../stores/events'
 import { useUiStore } from '../../stores/ui'
 import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
@@ -28,54 +20,53 @@ import BoardView from './BoardView.vue'
 
 /**
  * Project document panel: ordinary .md read/edit (PUT whole file) and
- * .board.jsonl read view. Handles document `⋯` copy, live SSE refresh without
- * clobbering drafts, and board highlight events.
+ * .board.jsonl read view.
+ *
+ * Presentational layer over `useProjectDocument` (C5): the session owns file
+ * loading, saves, SSE refresh, self-echo, coalescing, draft protection and
+ * board conflict reload; this panel renders the markdown/board UI and keeps
+ * only browser interaction state (focus, local keyboard handling).
  */
 const props = withDefaults(
   defineProps<{
-    projectId: string
-    path: string
-    content?: string
-    bytes?: number
-    /** True once the current file has loaded at least once (refresh keeps it on screen). */
-    loaded?: boolean
-    loading?: boolean
-    error?: string
-    board?: BoardReadResult | null
-    boardLoading?: boolean
-    boardError?: string
+    session: ProjectDocumentSession
     hash?: string
-    onRetryFile?: () => void
-    onRetryBoard?: () => void
-    onReloadFile?: () => void | Promise<void>
-    onReloadBoard?: () => void | Promise<void>
-    onRefreshTree?: () => void | Promise<void>
-    onFileSaved?: (result: KnowledgeFileWriteResult) => void
     onOpenHash?: (id: string) => void
   }>(),
   {
-    content: '',
-    bytes: 0,
-    loaded: false,
-    loading: false,
-    error: '',
-    board: null,
-    boardLoading: false,
-    boardError: '',
     hash: '',
   },
 )
 
 const ui = useUiStore()
-const events = useEventsStore()
-const kind = computed(() => projectDocKind(props.path))
+const session = props.session
+const {
+  path,
+  fileContent,
+  fileLoaded,
+  fileLoading,
+  fileError,
+  board,
+  boardLoading,
+  boardError,
+  editing,
+  draft,
+  saving,
+  saveError,
+  externalUpdatePending,
+  dirty,
+  boardHighlightIds,
+} = session
+const content = computed(() => fileContent.value?.content ?? '')
+const bytes = computed(() => fileContent.value?.bytes ?? 0)
+const kind = computed(() => projectDocKind(path.value))
 const isBoard = computed(() => kind.value === 'board')
 const isMarkdown = computed(() => kind.value === 'markdown')
 const kindLabel = computed(() => (isBoard.value ? '白板' : isMarkdown.value ? 'Markdown' : '文件'))
 
 /** File-URL style breadcrumb segments: 根目录 / folder… / file. */
 const breadcrumbs = computed<Array<{ key: string; label: string }>>(() => {
-  const segments = props.path.split('/').filter(Boolean)
+  const segments = path.value.split('/').filter(Boolean)
   const file = segments.pop() ?? ''
   const items: Array<{ key: string; label: string }> = [{ key: 'root', label: '根目录' }]
   segments.forEach((segment, index) => {
@@ -85,123 +76,38 @@ const breadcrumbs = computed<Array<{ key: string; label: string }>>(() => {
   return items
 })
 
-const editing = ref(false)
-const draft = ref('')
-const saving = ref(false)
-const saveError = ref('')
-const externalUpdatePending = ref(false)
 const editorRef = ref<HTMLTextAreaElement | null>(null)
-const boardHighlightIds = ref<string[]>([])
-let lastSelfEcho: { ids: string[]; revs: Record<string, number>; expires: number } | null = null
-
-const dirty = computed(() => editing.value && draft.value !== props.content)
 const { allowLeave } = useUnsavedChanges(dirty)
 
-const isLoading = computed(() => (isBoard.value ? props.boardLoading : props.loading))
-const loadError = computed(() => (isBoard.value ? props.boardError : props.error))
-
-let alive = true
-
-interface CoalescedRunner {
-  trigger: () => void
-}
-
-function coalesced(run: () => void | Promise<void>): CoalescedRunner {
-  let scheduled = false
-  let running = false
-  let pending = false
-  const kick = (): void => {
-    if (!alive) return
-    if (scheduled) return
-    scheduled = true
-    void Promise.resolve().then(async () => {
-      scheduled = false
-      if (!alive) return
-      running = true
-      try {
-        await run()
-      } catch {
-        // Callbacks store/report their own errors.
-      } finally {
-        running = false
-        if (pending && alive) {
-          pending = false
-          kick()
-        }
-      }
-    })
-  }
-  return {
-    trigger: () => {
-      if (running) {
-        pending = true
-        return
-      }
-      kick()
-    },
-  }
-}
-
-const scheduleTreeReload = coalesced(() => props.onRefreshTree?.())
-const scheduleFileReload = coalesced(() => props.onReloadFile?.())
-const scheduleBoardReload = coalesced(() => props.onReloadBoard?.())
-
-function resetEditorState(): void {
-  editing.value = false
-  draft.value = ''
-  saving.value = false
-  saveError.value = ''
-  externalUpdatePending.value = false
-  allowLeave.value = false
-}
+const isLoading = computed(() => (isBoard.value ? boardLoading.value : fileLoading.value))
+const loadError = computed(() => (isBoard.value ? boardError.value : fileError.value))
 
 watch(
-  () => [props.projectId, props.path] as const,
+  () => [session.projectId.value, session.path.value] as const,
   () => {
-    resetEditorState()
+    allowLeave.value = false
   },
 )
 
 function startEdit(): void {
-  if (!isMarkdown.value || props.loading || props.error || saving.value) return
-  draft.value = props.content
-  editing.value = true
-  saveError.value = ''
-  allowLeave.value = false
-  void nextTick(() => editorRef.value?.focus())
+  session.startEdit()
 }
+
+watch(
+  () => editing.value,
+  (value) => {
+    if (!value) return
+    allowLeave.value = false
+    void nextTick(() => editorRef.value?.focus())
+  },
+)
 
 function cancelEdit(): void {
-  if (saving.value) return
-  const pending = externalUpdatePending.value
-  editing.value = false
-  draft.value = ''
-  saveError.value = ''
-  externalUpdatePending.value = false
-  if (pending) {
-    void props.onReloadFile?.()
-    void props.onRefreshTree?.()
-  }
+  session.cancelEdit()
 }
 
-async function saveDoc(): Promise<void> {
-  if (!isMarkdown.value || saving.value) return
-  saving.value = true
-  saveError.value = ''
-  try {
-    const result = await updateKnowledgeFile(props.projectId, props.path, draft.value)
-    props.onFileSaved?.(result)
-    draft.value = result.content
-    editing.value = false
-    externalUpdatePending.value = false
-    ui.toast('文档已保存')
-    void props.onRefreshTree?.()
-  } catch (cause) {
-    saveError.value = errorMessage(cause)
-    ui.toast(`保存失败：${saveError.value}`, 'error')
-  } finally {
-    saving.value = false
-  }
+function saveDoc(): Promise<void> {
+  return session.saveDoc()
 }
 
 function onEditorKeydown(event: KeyboardEvent): void {
@@ -220,111 +126,40 @@ function onEditorKeydown(event: KeyboardEvent): void {
 async function copyMarkdown(): Promise<void> {
   const text =
     isBoard.value
-      ? boardToMarkdown(props.board)
+      ? boardToMarkdown(board.value)
       : isMarkdown.value
         ? editing.value
           ? draft.value
-          : props.content
-        : props.content
+          : content.value
+        : content.value
   const ok = await copyPlainText(text)
   if (ok) ui.toast('已复制 Markdown')
   else ui.toast('复制失败，请检查剪贴板权限', 'error')
 }
 
 function retryCurrent(): void {
-  if (isBoard.value) props.onRetryBoard?.()
-  else props.onRetryFile?.()
+  if (isBoard.value) void session.reloadBoard()
+  else void session.reloadFile()
 }
 
-/**
- * T4: Boss board ops. Reloads the board before resolving so the editor sees
- * the server projection; CONFLICT reloads the list too (draft stays in
- * BoardView). Own SSE echoes that match the returned changed nodes are skipped
- * so a save neither reloads twice nor re-triggers highlight/edit state.
- */
-async function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
-  try {
-    const result = await editBoard(props.projectId, props.path, ops)
-    lastSelfEcho = {
-      ids: result.changed.map((node) => node.id).sort(),
-      revs: Object.fromEntries(result.changed.map((node) => [node.id, node.rev])),
-      expires: Date.now() + 2000,
-    }
-    try {
-      await props.onReloadBoard?.()
-    } catch {
-      // Reload errors are shown by the board's own error state.
-    }
-    return result
-  } catch (cause) {
-    if (boardConflictActual(cause)) {
-      try {
-        await props.onReloadBoard?.()
-      } catch {
-        // Keep the original CONFLICT error (details.actual) for BoardView.
-      }
-    }
-    throw cause
-  }
+function reloadFile(): Promise<void> {
+  return session.reloadFile()
 }
 
-function isSelfEcho(event: NonNullable<typeof events.boardActivity>): boolean {
-  const guard = lastSelfEcho
-  if (!guard || Date.now() > guard.expires) return false
-  const ids = [...event.changedIds].sort()
-  if (ids.length !== guard.ids.length || ids.some((id, index) => id !== guard.ids[index])) {
-    return false
-  }
-  if (event.changed.length) {
-    return event.changed.every((node) => guard.revs[node.id] === node.rev)
-  }
-  return true
+function reloadBoard(): Promise<void> {
+  return session.reloadBoard()
 }
 
-watch(
-  () => events.boardActivity,
-  (event) => {
-    if (!alive || !event || !isBoard.value) return
-    if (event.projectId !== props.projectId || event.path !== props.path) return
-    if (isSelfEcho(event)) {
-      lastSelfEcho = null
-      return
-    }
-    boardHighlightIds.value = [...event.changedIds]
-    scheduleBoardReload.trigger()
-  },
-)
-
-watch(
-  () => events.knowledgeActivity,
-  (event) => {
-    if (!alive || !event || event.projectId !== props.projectId) return
-    // Tree metadata (files/sizes) refreshes for the current project only.
-    scheduleTreeReload.trigger()
-    if (event.path !== props.path || !isMarkdown.value) return
-    if (editing.value) {
-      // Never overwrite an unsaved draft; tell the user on next edit update.
-      externalUpdatePending.value = true
-      return
-    }
-    scheduleFileReload.trigger()
-  },
-)
-
-onMounted(() => {
-  alive = true
-})
-
-onBeforeUnmount(() => {
-  alive = false
-})
+function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
+  return session.runBoardOps(ops)
+}
 </script>
 
 <template>
   <article
     class="knowledge-file docs-panel"
     data-testid="docs-panel"
-    :data-file-path="props.path"
+    :data-file-path="path"
     :data-doc-kind="kind"
     :data-state="isLoading ? 'loading' : loadError ? 'error' : 'ready'"
   >
@@ -343,7 +178,7 @@ onBeforeUnmount(() => {
           <span class="docs-breadcrumb-kind" data-testid="docs-kind">{{ kindLabel }}</span>
           <template v-if="!isBoard && !isLoading && !loadError">
             <span class="docs-breadcrumb-sep" aria-hidden="true">/</span>
-            <span class="docs-breadcrumb-size" data-testid="docs-size">{{ formatBytes(props.bytes) }}</span>
+            <span class="docs-breadcrumb-size" data-testid="docs-size">{{ formatBytes(bytes) }}</span>
           </template>
         </nav>
       </div>
@@ -363,7 +198,7 @@ onBeforeUnmount(() => {
           aria-label="复制成 Markdown"
           title="复制成 Markdown"
           data-testid="docs-copy-markdown"
-          :disabled="isBoard && !props.board"
+          :disabled="isBoard && !board"
           @click="copyMarkdown"
         >
           <Icon name="copy" :size="16" />
@@ -374,13 +209,13 @@ onBeforeUnmount(() => {
     <!-- Whiteboard -->
     <BoardView
       v-if="isBoard"
-      :board="props.board"
-      :loading="props.boardLoading"
-      :error="props.boardError"
+      :board="board"
+      :loading="boardLoading"
+      :error="boardError"
       :highlight-ids="boardHighlightIds"
       :hash="props.hash"
-      :on-retry="props.onRetryBoard"
-      :on-reload-board="props.onReloadBoard"
+      :on-retry="reloadBoard"
+      :on-reload-board="reloadBoard"
       :on-hash-change="props.onOpenHash"
       :on-ops="runBoardOps"
     />
@@ -388,7 +223,7 @@ onBeforeUnmount(() => {
     <!-- Ordinary markdown -->
     <template v-else-if="isMarkdown">
       <div
-        v-if="props.loading && !props.content && !props.loaded"
+        v-if="fileLoading && !content && !fileLoaded"
         class="knowledge-file-skeleton"
         aria-hidden="true"
         data-testid="knowledge-file-loading"
@@ -401,12 +236,12 @@ onBeforeUnmount(() => {
 
       <template v-else>
         <ErrorBanner
-          v-if="props.error"
+          v-if="fileError"
           class="docs-refresh-error"
-          :message="props.content ? '刷新失败，当前显示上次内容。' : '文件加载失败，请重试。'"
-          :hint="props.error"
-          :retrying="props.loading"
-          :on-retry="props.onRetryFile"
+          :message="content ? '刷新失败，当前显示上次内容。' : '文件加载失败，请重试。'"
+          :hint="fileError"
+          :retrying="fileLoading"
+          :on-retry="reloadFile"
           test-id="knowledge-file-error"
         />
 
@@ -451,17 +286,17 @@ onBeforeUnmount(() => {
         </template>
 
         <EmptyState
-          v-else-if="!props.error && !props.content.trim()"
+          v-else-if="!fileError && !content.trim()"
           title="空文件"
           description="这个文件暂时没有内容；点击编辑保存后这里会显示 Markdown。"
           data-testid="knowledge-file-empty"
         />
 
         <MarkdownView
-          v-else-if="props.content"
+          v-else-if="content"
           class="knowledge-file-body docs-markdown-body"
           data-testid="knowledge-file-body"
-          :source="props.content"
+          :source="content"
         />
       </template>
     </template>
@@ -469,7 +304,7 @@ onBeforeUnmount(() => {
     <!-- Other deep-linked file: read-only raw text -->
     <template v-else>
       <div
-        v-if="props.loading && !props.content && !props.loaded"
+        v-if="fileLoading && !content && !fileLoaded"
         class="knowledge-file-skeleton"
         aria-hidden="true"
         data-testid="knowledge-file-loading"
@@ -479,15 +314,15 @@ onBeforeUnmount(() => {
       </div>
       <template v-else>
         <ErrorBanner
-          v-if="props.error"
+          v-if="fileError"
           class="docs-refresh-error"
-          :message="props.content ? '刷新失败，当前显示上次内容。' : '文件加载失败，请重试。'"
-          :hint="props.error"
-          :retrying="props.loading"
+          :message="content ? '刷新失败，当前显示上次内容。' : '文件加载失败，请重试。'"
+          :hint="fileError"
+          :retrying="fileLoading"
           :on-retry="retryCurrent"
           test-id="knowledge-file-error"
         />
-        <pre v-if="props.content || !props.error" class="knowledge-file-raw" data-testid="knowledge-file-body">{{ props.content }}</pre>
+        <pre v-if="content || !fileError" class="knowledge-file-raw" data-testid="knowledge-file-body">{{ content }}</pre>
       </template>
     </template>
   </article>
