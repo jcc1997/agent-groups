@@ -83,7 +83,7 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 
 ## 仓库工作习惯
 
-- 每个 task 用 `scripts/dev/task-new.sh <branch> [base]` 开独立 worktree，合并后 `scripts/dev/task-done.sh <branch>` 清理；怎么派活和复核见 [ship-change](.agents/skills/ship-change/SKILL.md) 与 [Playbook](docs/project/playbook.md)。
+- 每个 task 用 `scripts/dev/task-new.sh <branch> [base]` 开独立 worktree（base 默认 `origin/restart`，可用 `AG_TASK_BASE` 覆盖），合并后 `scripts/dev/task-done.sh <branch> [integration]` 清理（默认按 `origin/restart` 判断 merged，可用 `AG_INTEGRATION_BRANCH` 覆盖）；怎么派活和复核见 [ship-change](.agents/skills/ship-change/SKILL.md) 与 [Playbook](docs/project/playbook.md)。
 - 不提交构建产物、测试结果、`.dev/` 数据和密钥。
 - 每个 task 跑自己改动的测试；代码有改动的 issue 合并时跑 `make check`；完整 `make e2e` 在集成测试跑；`make verify` 只在发布候选或整体验收前跑（见 [docs/engineering/ci.md](docs/engineering/ci.md)）。
 - 文档（需求 / review / 使用指南）与代码行为同步更新，没做完的功能不写成已完成。
