@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -66,14 +67,87 @@ func pendingEntrySortLess(a, b pendingRequestEntry) bool {
 	return a.kind < b.kind
 }
 
-// pendingRequestSnapshot scans Leader rooms for undecided Final Rollup and
+// requestDataVersioner is implemented by the SQLite store (Store.DataVersion)
+// and exposes SQLite's committed-write token. Any committed write by another
+// connection — through the store, the raw pool in tests, or another process —
+// advances it. Stores without it simply run without the projection cache.
+type requestDataVersioner interface {
+	DataVersion(ctx context.Context) (int64, error)
+}
+
+// sameQueries reports whether q is exactly the app's base store. Transactional
+// handles and test wrappers (e.g. fault injection) are different dynamic
+// values and always bypass the cache so uncommitted or intercepted reads keep
+// their existing semantics.
+func sameQueries(q, store ports.Queries) bool {
+	if q == nil || store == nil {
+		return false
+	}
+	tq, ts := reflect.TypeOf(q), reflect.TypeOf(store)
+	if tq != ts || !tq.Comparable() {
+		return false
+	}
+	return q == store
+}
+
+// PendingSnapshot returns the pending-request projection from the Leader-room
+// request messages. When called with the app's base SQLite store it reuses a
+// process-local cache of the last snapshot until the store's committed-data
+// version changes; any committed write (new message, decision, withdraw,
+// issue/task/agent/room/project change, membership change, or a direct SQL
+// write) advances that token, so the next read recomputes. Nothing is
+// persisted and there is at most one cached snapshot. Transactional or wrapped
+// queries bypass the cache entirely.
+func (r *Requests) PendingSnapshot(ctx context.Context, q ports.Queries) (pendingRequestSnapshot, error) {
+	if !sameQueries(q, r.app.store) {
+		return r.computePendingSnapshot(ctx, q)
+	}
+	versioner, ok := r.app.store.(requestDataVersioner)
+	if !ok {
+		return r.computePendingSnapshot(ctx, q)
+	}
+	before, err := versioner.DataVersion(ctx)
+	if err != nil {
+		// The cache must never change read behavior: fall back to a direct
+		// computation if the change token cannot be read.
+		return r.computePendingSnapshot(ctx, q)
+	}
+	r.pendingMu.Lock()
+	if r.pendingValid && r.pendingVersion == before {
+		snap := r.pendingCache
+		r.pendingMu.Unlock()
+		return snap, nil
+	}
+	r.pendingMu.Unlock()
+
+	snap, err := r.computePendingSnapshot(ctx, q)
+	if err != nil {
+		return snap, err
+	}
+	after, verr := versioner.DataVersion(ctx)
+	if verr == nil && after == before {
+		r.pendingMu.Lock()
+		if !r.pendingValid || before >= r.pendingVersion {
+			r.pendingCache = snap
+			r.pendingVersion = before
+			r.pendingValid = true
+		}
+		r.pendingMu.Unlock()
+	}
+	return snap, nil
+}
+
+// computePendingSnapshot scans Leader rooms for undecided Final Rollup and
 // Proposal requests. It returns both the per-issue pending Final Rollup
 // projection (newest request wins) and the global awaiting-CoS request list.
 // A request message is projected only if the full decision pre-validation
 // passes (author role/membership, body, recipient/CoS placement) and every
 // request part passes its approval-time target/field validation against
 // current data; otherwise the whole message is skipped.
-func (a *App) pendingRequestSnapshot(ctx context.Context, q ports.Queries) (pendingRequestSnapshot, error) {
+func (r *Requests) computePendingSnapshot(ctx context.Context, q ports.Queries) (pendingRequestSnapshot, error) {
+	r.pendingMu.Lock()
+	r.pendingBuilds++
+	r.pendingMu.Unlock()
 	snap := pendingRequestSnapshot{byIssue: map[string]pendingRequestCandidate{}}
 	rooms, err := q.ListRooms(ctx)
 	if err != nil {
@@ -133,7 +207,7 @@ func (a *App) pendingRequestSnapshot(ctx context.Context, q ports.Queries) (pend
 			// Whole-message validation shared with reject event targeting:
 			// decision preconditions + every part's approval-time target/field
 			// validation + no overlapping final_rollup targets.
-			validated, verr := a.validateRequestMessageForDecision(ctx, q, room.ID, msg)
+			validated, verr := r.validateRequestMessageForDecision(ctx, q, room.ID, msg)
 			if verr != nil {
 				if workDecisionValidationInternal(verr) {
 					return snap, verr

@@ -583,7 +583,7 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 		// it (final_rollup targets and handbacks for its tasks) moot: withdraw
 		// them in the same transaction so the cards become 不用批了.
 		if r.Status == shared.IssueCancelled || strings.TrimSpace(r.ArchivedAt) != "" {
-			ids, werr := a.withdrawRequestsForScopeTx(ctx, q, []string{r.ID}, nil, now)
+			ids, werr := a.requests.WithdrawForScopeTx(ctx, q, []string{r.ID}, nil, now)
 			if werr != nil {
 				return werr
 			}
@@ -605,7 +605,7 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 		return displayIssueCopy(decorated), nil
 	}
 	a.gitTrigger("issue-update", r.ID)
-	a.publishRequestMessageUpdates(ctx, withdrawnRequestIDs...)
+	a.requests.publishMessageUpdates(ctx, withdrawnRequestIDs...)
 	a.publish("issue.updated", map[string]any{
 		"projectId": r.ProjectID, "issueId": r.ID, "action": opt.publishAction,
 	})

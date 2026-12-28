@@ -99,8 +99,7 @@ type App struct {
 	git                  ports.GitCommitter
 	idemMu               sync.Mutex
 	idem                 map[string]string
-	requestDecisionMu    sync.RWMutex
-	requestDecisionHooks map[string]RequestDecisionHandler
+	requests             *Requests
 	imageMu              sync.Mutex
 	dataDir              string
 	version              string
@@ -335,6 +334,7 @@ func New(d Deps) *App {
 		transportMaxAttempts:    d.DeliveryTransportMaxAttempts,
 		transportMaxAge:         d.DeliveryTransportMaxAge,
 	})
+	a.requests = newRequests(a)
 	a.dispatcher = newDeliveryDispatcher(a)
 	// M6.3: no injected runtime => Hub is control-plane only; agents are
 	// executed by ag-node and reached through nodeBroker, which satisfies
@@ -346,7 +346,7 @@ func New(d Deps) *App {
 	} else {
 		a.runtime = rt
 	}
-	a.registerWorkDecisionHandlers()
+	a.requests.registerWorkDecisionHandlers()
 	return a
 }
 

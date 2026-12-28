@@ -15,10 +15,10 @@ import (
 // registerWorkDecisionHandlers wires the real approval effects for the three
 // request kinds (handback, final_rollup, proposal). Each handler runs inside
 // the request-decision transaction and only uses the transactional q.
-func (a *App) registerWorkDecisionHandlers() {
-	a.RegisterRequestDecisionHandler(shared.RequestKindHandback, a.decideHandbackRequest)
-	a.RegisterRequestDecisionHandler(shared.RequestKindFinalRollup, a.decideFinalRollupRequest)
-	a.RegisterRequestDecisionHandler(shared.RequestKindProposal, a.decideProposalRequest)
+func (r *Requests) registerWorkDecisionHandlers() {
+	r.RegisterDecisionHandler(shared.RequestKindHandback, r.decideHandbackRequest)
+	r.RegisterDecisionHandler(shared.RequestKindFinalRollup, r.decideFinalRollupRequest)
+	r.RegisterDecisionHandler(shared.RequestKindProposal, r.decideProposalRequest)
 }
 
 func workDecisionAuthorRole(ctx context.Context, q ports.Queries, reqMsg shared.Message, want string) error {
@@ -79,7 +79,7 @@ func workDecisionValidationInternal(err error) bool {
 // blocked), and its issue must exist and not be cancelled or archived.
 // It is shared by approval and send-time validation so an unapprovable
 // handback is rejected when the request card is sent.
-func (a *App) validateHandbackRequestTargets(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent) (shared.Task, shared.Issue, error) {
+func (r *Requests) validateHandbackRequestTargets(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent) (shared.Task, shared.Issue, error) {
 	if err := workDecisionAuthorRole(ctx, q, reqMsg, shared.RoleNiuma); err != nil {
 		return shared.Task{}, shared.Issue{}, err
 	}
@@ -119,11 +119,11 @@ func (a *App) validateHandbackRequestTargets(ctx context.Context, q ports.Querie
 	return task, issue, nil
 }
 
-func (a *App) decideHandbackRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+func (r *Requests) decideHandbackRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
 	if !dec.Approve {
 		return shared.RequestResult{}, nil
 	}
-	task, issue, verr := a.validateHandbackRequestTargets(ctx, q, reqMsg, req)
+	task, issue, verr := r.validateHandbackRequestTargets(ctx, q, reqMsg, req)
 	if verr != nil {
 		return shared.RequestResult{}, verr
 	}
@@ -139,7 +139,7 @@ func (a *App) decideHandbackRequest(ctx context.Context, q ports.Queries, reqMsg
 		"requestMessageId":  reqMsg.ID,
 		"decisionMessageId": decMsg.ID,
 	}
-	if err := a.auditWith(ctx, q, decisionAuditActor(decMsg), "task.complete", task.ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
+	if err := r.app.auditWith(ctx, q, decisionAuditActor(decMsg), "task.complete", task.ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
 		return shared.RequestResult{}, workDecisionQueryErr(err)
 	}
 	stageDecisionEvent(ctx, "task.updated", map[string]any{
@@ -178,7 +178,7 @@ func dedupeIssueIDs(raw []string) []string {
 // archived or already completed. It is shared by approval and read-model
 // projection so pendingRequest/awaitingCoS never expose a request whose
 // approval would fail for target/author reasons.
-func (a *App) validateFinalRollupRequestTargets(ctx context.Context, q ports.Queries, reqMsg shared.Message, rawIssueIDs []string) ([]shared.Issue, error) {
+func (r *Requests) validateFinalRollupRequestTargets(ctx context.Context, q ports.Queries, reqMsg shared.Message, rawIssueIDs []string) ([]shared.Issue, error) {
 	if err := workDecisionActiveLeader(ctx, q, reqMsg); err != nil {
 		return nil, err
 	}
@@ -221,14 +221,14 @@ func (a *App) validateFinalRollupRequestTargets(ctx context.Context, q ports.Que
 	return issues, nil
 }
 
-func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+func (r *Requests) decideFinalRollupRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
 	if !dec.Approve {
 		// Rejection is allowed for invalid/foreign targets, but events are only
 		// emitted when the whole request message passes the same validation as
 		// projection/approval readiness. Invalid/overlapping multi-part
 		// messages emit nothing; INTERNAL lookup failures propagate so the
 		// decision transaction rolls back.
-		parts, verr := a.validateRequestMessageForDecision(ctx, q, reqMsg.RoomID, reqMsg)
+		parts, verr := r.validateRequestMessageForDecision(ctx, q, reqMsg.RoomID, reqMsg)
 		if verr != nil {
 			if workDecisionValidationInternal(verr) {
 				return shared.RequestResult{}, verr
@@ -249,7 +249,7 @@ func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, req
 		}
 		return shared.RequestResult{}, nil
 	}
-	issues, verr := a.validateFinalRollupRequestTargets(ctx, q, reqMsg, req.IssueIDs)
+	issues, verr := r.validateFinalRollupRequestTargets(ctx, q, reqMsg, req.IssueIDs)
 	if verr != nil {
 		return shared.RequestResult{}, verr
 	}
@@ -277,7 +277,7 @@ func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, req
 			"decisionMessageId": decMsg.ID,
 			"result":            label,
 		}
-		if err := a.auditWith(ctx, q, decisionAuditActor(decMsg), "issue.complete", issues[i].ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
+		if err := r.app.auditWith(ctx, q, decisionAuditActor(decMsg), "issue.complete", issues[i].ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
 			return shared.RequestResult{}, workDecisionQueryErr(err)
 		}
 		stageDecisionEvent(ctx, "issue.updated", map[string]any{
@@ -292,6 +292,11 @@ func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, req
 	return result, nil
 }
 
+// App delegate kept for existing package-internal decision tests.
+func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+	return a.requests.decideFinalRollupRequest(ctx, q, reqMsg, req, dec, decMsg)
+}
+
 func composeProposalGoal(background, desiredResult string) string {
 	return "背景：\n" + background + "\n\n想要的结果：\n" + desiredResult
 }
@@ -299,7 +304,7 @@ func composeProposalGoal(background, desiredResult string) string {
 // proposalProjectID resolves the proposal target project: explicit projectId
 // must exist; otherwise the project of the leader's most recently updated
 // owned issue is used.
-func (a *App) proposalProjectID(ctx context.Context, q ports.Queries, leaderID, requested string) (string, error) {
+func (r *Requests) proposalProjectID(ctx context.Context, q ports.Queries, leaderID, requested string) (string, error) {
 	requested = strings.TrimSpace(requested)
 	if requested != "" {
 		if _, found, err := q.GetProject(ctx, requested); err != nil {
@@ -356,7 +361,7 @@ type proposalRequestTarget struct {
 // within limits, and projectId must exist or be inferable from the author's
 // owned issues. It is shared by approval and awaitingCoS projection so an
 // unapprovable proposal is never shown as waiting on the CoS.
-func (a *App) validateProposalRequestTargets(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent) (proposalRequestTarget, error) {
+func (r *Requests) validateProposalRequestTargets(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent) (proposalRequestTarget, error) {
 	if err := workDecisionActiveLeader(ctx, q, reqMsg); err != nil {
 		return proposalRequestTarget{}, err
 	}
@@ -384,7 +389,7 @@ func (a *App) validateProposalRequestTargets(ctx context.Context, q ports.Querie
 		return proposalRequestTarget{}, shared.BadArg("proposal issue text is too long").
 			WithHint(fmt.Sprintf("shorten background and desiredResult; combined text must fit in %d characters", work.DescriptionMaxLen))
 	}
-	projectID, err := a.proposalProjectID(ctx, q, reqMsg.AuthorID, req.ProjectID)
+	projectID, err := r.proposalProjectID(ctx, q, reqMsg.AuthorID, req.ProjectID)
 	if err != nil {
 		return proposalRequestTarget{}, err
 	}
@@ -452,7 +457,7 @@ func requestMessagePartError(err error, messageIndex int) error {
 // title) for projection entries and reject-event targeting. It is shared by
 // stored-message validation (projection/reject events) and send-time
 // validation in room_say.
-func (a *App) validateRequestPartsForDecision(ctx context.Context, q ports.Queries, reqMsg shared.Message) ([]validatedRequestPart, error) {
+func (r *Requests) validateRequestPartsForDecision(ctx context.Context, q ports.Queries, reqMsg shared.Message) ([]validatedRequestPart, error) {
 	parts := make([]validatedRequestPart, 0, len(requestPartsWithIndex(reqMsg.Content)))
 	seenFinalIssue := map[string]bool{}
 	for idx, part := range reqMsg.Content {
@@ -462,12 +467,12 @@ func (a *App) validateRequestPartsForDecision(ctx context.Context, q ports.Queri
 		req := *part.Request
 		switch req.Kind {
 		case shared.RequestKindHandback:
-			if _, _, verr := a.validateHandbackRequestTargets(ctx, q, reqMsg, req); verr != nil {
+			if _, _, verr := r.validateHandbackRequestTargets(ctx, q, reqMsg, req); verr != nil {
 				return nil, requestPartError(verr, idx, req.Kind)
 			}
 			parts = append(parts, validatedRequestPart{req: req})
 		case shared.RequestKindFinalRollup:
-			issues, verr := a.validateFinalRollupRequestTargets(ctx, q, reqMsg, req.IssueIDs)
+			issues, verr := r.validateFinalRollupRequestTargets(ctx, q, reqMsg, req.IssueIDs)
 			if verr != nil {
 				return nil, requestPartError(verr, idx, req.Kind)
 			}
@@ -480,7 +485,7 @@ func (a *App) validateRequestPartsForDecision(ctx context.Context, q ports.Queri
 			}
 			parts = append(parts, validatedRequestPart{req: req, issues: issues})
 		case shared.RequestKindProposal:
-			target, verr := a.validateProposalRequestTargets(ctx, q, reqMsg, req)
+			target, verr := r.validateProposalRequestTargets(ctx, q, reqMsg, req)
 			if verr != nil {
 				return nil, requestPartError(verr, idx, req.Kind)
 			}
@@ -498,18 +503,18 @@ func (a *App) validateRequestPartsForDecision(ctx context.Context, q ports.Queri
 //     against current data via validateRequestPartsForDecision;
 //   - no two final_rollup parts overlap on the same issue (which would make
 //     approval fail on the second part).
-func (a *App) validateRequestMessageForDecision(ctx context.Context, q ports.Queries, roomID string, msg shared.Message) ([]validatedRequestPart, error) {
-	if _, _, _, verr := a.resolveDecisionRequest(ctx, q, roomID, msg.ID, 0, 0); verr != nil {
+func (r *Requests) validateRequestMessageForDecision(ctx context.Context, q ports.Queries, roomID string, msg shared.Message) ([]validatedRequestPart, error) {
+	if _, _, _, verr := r.resolveDecisionRequest(ctx, q, roomID, msg.ID, 0, 0); verr != nil {
 		return nil, verr
 	}
-	return a.validateRequestPartsForDecision(ctx, q, msg)
+	return r.validateRequestPartsForDecision(ctx, q, msg)
 }
 
-func (a *App) decideProposalRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
+func (r *Requests) decideProposalRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
 	if !dec.Approve {
 		return shared.RequestResult{}, nil
 	}
-	target, verr := a.validateProposalRequestTargets(ctx, q, reqMsg, req)
+	target, verr := r.validateProposalRequestTargets(ctx, q, reqMsg, req)
 	if verr != nil {
 		return shared.RequestResult{}, verr
 	}
@@ -546,7 +551,7 @@ func (a *App) decideProposalRequest(ctx context.Context, q ports.Queries, reqMsg
 		"decisionMessageId": decMsg.ID,
 		"projectId":         created.ProjectID,
 	}
-	if err := a.auditWith(ctx, q, decisionAuditActor(decMsg), "issue.create", created.ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
+	if err := r.app.auditWith(ctx, q, decisionAuditActor(decMsg), "issue.create", created.ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
 		return shared.RequestResult{}, workDecisionQueryErr(err)
 	}
 	stageDecisionEvent(ctx, "issue.updated", map[string]any{
