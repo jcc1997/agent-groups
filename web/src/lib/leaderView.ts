@@ -1,6 +1,6 @@
 import type { Agent, ChatMessage, CoSInfo } from '../api/types'
 import type { ExecutionNode } from '../api/nodes'
-import type { Leader, Message, CoS, CoSStatus, ThreadReply } from '../types'
+import type { Leader, MessageFrom, MessageView, CoS, CoSStatus, ThreadReplyView } from '../types'
 import { messageFromOf } from './cards'
 import { formatClock } from './format'
 import { messageText } from './messageContent'
@@ -9,7 +9,7 @@ import { orderThreadReplies } from './threadSummary'
 /**
  * Store/API → prototype view-model adapter for the Leader workspace.
  *
- * Leaf components consume prototype-shaped `Leader` / `Message` / `CoS`
+ * Leaf components consume prototype-shaped `Leader` / `MessageView` / `CoS`
  * objects; this module is the only place that knows about `Agent` and
  * `ChatMessage`.
  */
@@ -160,7 +160,7 @@ export function cosStatusOf(status: string | undefined): CoSStatus {
 
 export function buildCoSView(
   info: CoSInfo | null,
-  messages: Message[] = [],
+  messages: MessageView[] = [],
 ): CoSView | null {
   if (!info) return null
   const agent = info.agent
@@ -213,17 +213,12 @@ export interface MessageViewContext {
   nameOf?: (agentId: string) => string | undefined
 }
 
-export interface LeaderMessage extends Message {
-  kind?: string
-  authorId?: string
-  threadRootId?: string
-  /** Raw server timestamp (ISO), used to place page-flip lines in the timeline. */
-  ts?: string
-}
+/** Room/timeline message view (root messages and thread replies share the model). */
+export type LeaderMessage = MessageView
 
 export interface MessageViews {
   top: LeaderMessage[]
-  repliesByRoot: Map<string, ThreadReply[]>
+  repliesByRoot: Map<string, ThreadReplyView[]>
 }
 
 export interface MessageQuoteRef {
@@ -232,7 +227,7 @@ export interface MessageQuoteRef {
   text: string
 }
 
-function nameOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: Message['from']): string {
+function nameOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: MessageFrom): string {
   if (from === 'boss') return '你'
   if (from === 'system') return '系统'
   if (from === 'cos') return ctx.cosName || chat.authorName || 'CoS'
@@ -241,7 +236,7 @@ function nameOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: Message
   return ctx.nameOf?.(chat.author) ?? chat.author ?? ctx.leaderName
 }
 
-function seedOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: Message['from'], name: string): string {
+function seedOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: MessageFrom, name: string): string {
   if (from === 'boss') return '你'
   if (from === 'cos') return 'cos'
   if (from === 'system') return 'system'
@@ -249,70 +244,33 @@ function seedOfMessage(chat: ChatMessage, ctx: MessageViewContext, from: Message
   return chat.author || name
 }
 
-function roleOfMessage(from: Message['from']): string | undefined {
+function roleOfMessage(from: MessageFrom): string | undefined {
   if (from === 'boss') return 'Boss'
   if (from === 'cos') return 'CoS'
   return undefined
 }
 
-function baseMessageFields(chat: ChatMessage, ctx: MessageViewContext): LeaderMessage {
+/**
+ * Single ChatMessage → view derivation for roots and thread replies.
+ *
+ * Spreading `chat` keeps every normalized API field (content, images,
+ * reference, mentions, ts, requests, decisions, bossAuthored, viewId/viewUrl,
+ * pending/failed, ...) in one place: adding a field to the API model (and its
+ * normalizer) flows to both roots and replies without another field list.
+ */
+function messageViewOf(chat: ChatMessage, ctx: MessageViewContext): MessageView {
   const from = messageFromOf(chat)
   const name = nameOfMessage(chat, ctx, from)
-  const text = messageText(chat)
   return {
+    ...chat,
     id: chat.id,
     from,
     name,
-    text,
-    content: chat.content,
-    images: chat.images,
-    reference: chat.reference,
-    mentions: chat.mentions,
+    text: messageText(chat),
     at: formatClock(chat.ts),
-    ts: chat.ts,
-    tokens: undefined,
-    pending: chat.pending,
-    failed: chat.failed,
-    errorText: chat.errorText,
-    authorId: chat.author,
-    kind: chat.kind,
-    seq: chat.seq,
-    threadRootId: chat.threadRootId,
-    requests: chat.requests,
-    decisions: chat.decisions,
-    bossAuthored: chat.bossAuthored,
-    viewId: chat.viewId,
-    viewUrl: chat.viewUrl,
     seed: seedOfMessage(chat, ctx, from, name),
     role: roleOfMessage(from),
-  } as LeaderMessage & { seed?: string; role?: string }
-}
-
-function threadReplyOf(chat: ChatMessage, ctx: MessageViewContext): ThreadReply {
-  const from = messageFromOf(chat)
-  return {
-    id: chat.id,
-    name: nameOfMessage(chat, ctx, from),
-    role: from === 'boss' ? 'Boss' : from === 'cos' ? 'CoS' : undefined,
-    seed: seedOfMessage(chat, ctx, from, nameOfMessage(chat, ctx, from)),
-    text: messageText(chat),
-    content: chat.content,
-    images: chat.images,
-    reference: chat.reference,
-    mentions: chat.mentions,
-    at: formatClock(chat.ts),
-    seq: chat.seq,
-    threadRootId: chat.threadRootId,
     authorId: chat.author,
-    requests: chat.requests,
-    decisions: chat.decisions,
-    bossAuthored: chat.bossAuthored,
-    viewId: chat.viewId,
-    viewUrl: chat.viewUrl,
-    pending: chat.pending,
-    failed: chat.failed,
-    errorText: chat.errorText,
-    clientRequestId: chat.clientRequestId,
   }
 }
 
@@ -324,18 +282,18 @@ function threadReplyOf(chat: ChatMessage, ctx: MessageViewContext): ThreadReply 
 export function messageViews(raw: ChatMessage[], ctx: MessageViewContext): MessageViews {
   const all = raw ?? []
   const topRaw = all.filter((chat) => !chat.threadRootId)
-  const repliesByRoot = new Map<string, ThreadReply[]>()
+  const repliesByRoot = new Map<string, ThreadReplyView[]>()
   for (const chat of all) {
     if (!chat.threadRootId) continue
     const list = repliesByRoot.get(chat.threadRootId) ?? []
-    list.push(threadReplyOf(chat, ctx))
+    list.push(messageViewOf(chat, ctx))
     repliesByRoot.set(chat.threadRootId, list)
   }
   for (const [rootId, list] of repliesByRoot) {
     repliesByRoot.set(rootId, orderThreadReplies(list))
   }
   const top = topRaw.map((chat) => {
-    const view = baseMessageFields(chat, ctx)
+    const view = messageViewOf(chat, ctx)
     view.replies = repliesByRoot.get(chat.id) ?? []
     return view
   })
@@ -351,7 +309,7 @@ export function messageViews(raw: ChatMessage[], ctx: MessageViewContext): Messa
 export function messageTimelineWithQuotes(raw: ChatMessage[], ctx: MessageViewContext): LeaderMessage[] {
   const all = raw ?? []
   const byId = new Map<string, LeaderMessage>()
-  for (const chat of all) byId.set(chat.id, baseMessageFields(chat, ctx))
+  for (const chat of all) byId.set(chat.id, messageViewOf(chat, ctx))
   const timeline: LeaderMessage[] = []
   for (const chat of all) {
     const view = byId.get(chat.id)!
@@ -370,18 +328,12 @@ export function messageTimelineWithQuotes(raw: ChatMessage[], ctx: MessageViewCo
   return timeline
 }
 
-/** Extra fields attached by baseMessageFields; keep the accessor typed for templates. */
-export interface MessageMeta {
-  seed?: string
-  role?: string
+export function messageSeed(message: MessageView): string {
+  return message.seed ?? (message.from === 'boss' ? '你' : message.from === 'cos' ? 'cos' : message.name)
 }
 
-export function messageSeed(message: Message): string {
-  return (message as Message & MessageMeta).seed ?? (message.from === 'boss' ? '你' : message.from === 'cos' ? 'cos' : message.name)
-}
-
-export function messageRole(message: Message): string {
-  return (message as Message & MessageMeta).role ?? (message.from === 'boss' ? 'Boss' : message.from === 'cos' ? 'CoS' : '')
+export function messageRole(message: MessageView): string {
+  return message.role ?? (message.from === 'boss' ? 'Boss' : message.from === 'cos' ? 'CoS' : '')
 }
 
 /* -------------------------------------------------------------------------- */

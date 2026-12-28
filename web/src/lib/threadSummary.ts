@@ -1,6 +1,6 @@
 import type { MessageContent } from '../api/types'
 import { formatClock } from './format'
-import type { ThreadReply } from '../types'
+import type { ThreadReplyView } from '../types'
 
 /**
  * Main-conversation summary projection for a thread root.
@@ -30,7 +30,7 @@ export interface ThreadSummaryReplySource {
   pending?: boolean
   failed?: boolean
   data?: unknown
-  replies?: readonly ThreadReply[]
+  replies?: readonly ThreadReplyView[]
 }
 
 export interface ThreadSummaryContext {

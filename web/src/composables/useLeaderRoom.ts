@@ -19,10 +19,10 @@ import { useUiStore } from '../stores/ui'
 import type {
   ComposerPayload,
   ComposerToken,
-  Message,
+  MessageView,
   RoomKind,
   Route,
-  ThreadReply,
+  ThreadReplyView,
 } from '../types'
 
 /* -------------------------------------------------------------------------- */
@@ -114,7 +114,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   const directMessageViews = computed(() => {
     const rid = currentRoomId.value
-    if (!rid) return { top: [] as LeaderMessage[], repliesByRoot: new Map<string, ThreadReply[]>() }
+    if (!rid) return { top: [] as LeaderMessage[], repliesByRoot: new Map<string, ThreadReplyView[]>() }
     return messageViews(rooms.messagesForView(rid), contextFor())
   })
 
@@ -173,13 +173,13 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   /* ------------------------------- threads -------------------------------- */
 
-  const threadTarget = ref<Message | null>(null)
+  const threadTarget = ref<MessageView | null>(null)
   const threadRoot = computed<LeaderMessage | undefined>(() => {
     const target = threadTarget.value
     if (!target) return undefined
     return currentMessages.value.find((message) => message.id === target.id) ?? (target as LeaderMessage)
   })
-  const threadReplies = computed<ThreadReply[]>(() => (threadRoot.value ? repliesFor(threadRoot.value) : []))
+  const threadReplies = computed<ThreadReplyView[]>(() => (threadRoot.value ? repliesFor(threadRoot.value) : []))
   // Thread drafts get their own scope so they never overwrite the room draft
   // or another thread's draft.
   const threadDraftKey = computed(() => {
@@ -203,7 +203,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
 
   /** Leader-room one-line quote pending in the composer (reply-as-reference). */
   const leaderQuoteTarget = ref<{ id: string; name: string; text: string } | null>(null)
-  function quoteMessage(message: Message): void {
+  function quoteMessage(message: MessageView): void {
     if (isTeamRoom.value) return
     const quoted = (message as LeaderMessage).quote
     if (quoted) {
@@ -328,7 +328,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     return currentRoomId.value || (current.name === 'leader' ? current.leaderId : '')
   }
 
-  function startThread(message: Message): void {
+  function startThread(message: MessageView): void {
     if (!isTeamRoom.value) return
     dismissedRouteThreadId = ''
     threadMissingId.value = ''
@@ -355,10 +355,10 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     if (!targetRoomId) return
     navigate(routePath({ name: 'leader', leaderId: targetRoomId, room: 'direct' }))
   }
-  function repliesFor(message: Message): ThreadReply[] {
+  function repliesFor(message: MessageView): ThreadReplyView[] {
     return message.replies ?? []
   }
-  function threadSummaryFor(message: Message): ThreadSummary {
+  function threadSummaryFor(message: MessageView): ThreadSummary {
     const rid = currentRoomId.value
     const allMessages = rid ? rooms.messagesForView(rid) : []
     return buildThreadSummary(message, {
@@ -799,7 +799,7 @@ export function useBossRoom() {
   const rawMessages = computed<ChatMessage[]>(() => (bossRoomId.value ? rooms.messagesOf(bossRoomId.value) : []))
   const messageViewsComputed = computed(() => {
     const rid = bossRoomId.value
-    if (!rid) return { top: [] as LeaderMessage[], repliesByRoot: new Map<string, ThreadReply[]>() }
+    if (!rid) return { top: [] as LeaderMessage[], repliesByRoot: new Map<string, ThreadReplyView[]>() }
     const ctx: MessageViewContext = {
       leaderId: '',
       leaderName: '',

@@ -2,7 +2,7 @@ import { effectScope, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage } from '../../src/api/types'
-import type { Route, ThreadReply } from '../../src/types'
+import type { Route, ThreadReplyView } from '../../src/types'
 import DesktopLeaderPage from '../../src/components/leader/DesktopLeaderPage.vue'
 import MessageBubble from '../../src/components/ui/MessageBubble.vue'
 import ThreadPanel from '../../src/components/ui/ThreadPanel.vue'
@@ -39,8 +39,8 @@ function chatMessage(overrides: Partial<ChatMessage> & Pick<ChatMessage, 'id'>):
   }
 }
 
-function reply(overrides: Partial<ThreadReply> & Pick<ThreadReply, 'id' | 'name'>): ThreadReply {
-  return { text: '', ...overrides }
+function reply(overrides: Partial<ThreadReplyView> & Pick<ThreadReplyView, 'id' | 'name'>): ThreadReplyView {
+  return { from: 'leader', text: '', ...overrides }
 }
 
 const EMPTY_DRAFT = { html: '', images: [], reference: null }
@@ -421,6 +421,63 @@ describe('messageViews thread reply ordering and failure projection', () => {
       errorText: 'boom',
       threadRootId: 'root',
     })
+  })
+})
+
+describe('messageViews single derived message model', () => {
+  it('spreads every ChatMessage field and derived display field into roots and replies alike', () => {
+    const shared = {
+      seq: 1,
+      author: 'leader-1',
+      authorKind: 'leader',
+      authorName: '小周',
+      kind: 'text',
+      content: ['正文'],
+      data: { source: 'test' },
+      images: [{ id: 'img-1', url: '/api/v1/images/img-1' }],
+      mentions: ['leader-1'],
+      requests: [{ status: 'pending' }],
+      decisions: [{ request: 'req-1', approve: true }],
+      bossAuthored: true,
+      viewId: 'view-1',
+      viewUrl: '/projects/p1',
+      ts: '2026-12-28T10:00:00Z',
+      pending: true,
+      failed: true,
+      errorText: 'boom',
+      clientRequestId: 'cid-1',
+    }
+    const views = messageViews(
+      [
+        chatMessage({ ...shared, id: 'root' }),
+        chatMessage({ ...shared, id: 'reply', threadRootId: 'root' }),
+      ],
+      { leaderId: 'leader-1', leaderName: '小周', cosName: 'CoS' },
+    )
+    const root = views.top[0]!
+    const reply = views.repliesByRoot.get('root')![0]!
+    const asRecord = (value: unknown) => value as Record<string, unknown>
+    for (const field of [...Object.keys(shared), 'from', 'name', 'text', 'at', 'seed', 'role', 'authorId']) {
+      expect(asRecord(reply)[field], field).toEqual(asRecord(root)[field])
+    }
+    expect(root).toMatchObject({
+      from: 'leader',
+      name: '小周',
+      text: '正文',
+      seed: 'leader-1',
+      role: undefined,
+      authorId: 'leader-1',
+      kind: 'text',
+      data: { source: 'test' },
+      bossAuthored: true,
+      viewId: 'view-1',
+      viewUrl: '/projects/p1',
+      pending: true,
+      failed: true,
+      errorText: 'boom',
+    })
+    expect(root.at).toBe(reply.at)
+    expect(root.at).not.toBe('')
   })
 })
 

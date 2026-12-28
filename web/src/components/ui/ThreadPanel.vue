@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { ComposerPayload, ComposerToken, Message, ThreadReply } from '../../types'
+import type { ComposerPayload, ComposerToken, MessageView, ThreadReplyView } from '../../types'
 import type { ComposerTokenSource } from '../../lib/composerTokens'
 import type { RoomDraft } from '../../lib/drafts'
 import { orderThreadReplies } from '../../lib/threadSummary'
@@ -12,15 +12,9 @@ import MessageContent from './MessageContent.vue'
 import MessageThread from './MessageThread.vue'
 import ReferenceCard from './ReferenceCard.vue'
 
-type RootMessage = Message & {
-  seed?: string | number
-  role?: string
-  ts?: string
-}
-
 const props = defineProps<{
-  root?: RootMessage
-  replies: ThreadReply[]
+  root?: MessageView
+  replies: ThreadReplyView[]
   /** Agent ids mentioned by the root message. */
   mentions?: readonly string[]
   /** Explicit project context for `#11` issue references (omitted = plain text). */
