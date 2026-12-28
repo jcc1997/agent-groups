@@ -108,6 +108,13 @@ type Executor struct {
 	toolTmpMaxBytes  int64
 	toolTmpMaxDirs   int
 
+	// Cached delivery-image retention (AG_NODE_IMAGE_* env; defaults 7 days /
+	// 200 MiB / 512 files per agent). Pruned after each delivery that writes
+	// images, scoped to that agent's own .agent-groups/images root.
+	imageRetention time.Duration
+	imageMaxBytes  int64
+	imageMaxFiles  int
+
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -272,6 +279,9 @@ func newExecutor(backend executorBackend, workspaceRoot, dataDir, version string
 		toolTmpRetention: toolTmpRetentionFromEnv(),
 		toolTmpMaxBytes:  toolTmpMaxBytesFromEnv(),
 		toolTmpMaxDirs:   toolTmpMaxDirsFromEnv(),
+		imageRetention:   imageRetentionFromEnv(),
+		imageMaxBytes:    imageMaxBytesFromEnv(),
+		imageMaxFiles:    imageMaxFilesFromEnv(),
 		ctx:              ctx,
 		cancel:           cancel,
 		queues:           make(map[string]*agentQueue),
