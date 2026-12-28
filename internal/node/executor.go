@@ -924,9 +924,15 @@ func (e *Executor) handleStart(ctx context.Context, commandID string, p nodewire
 	// into an OpenCode start. Hub restarts still resume because the DB
 	// session_id is included in the spec.
 	prevState := ""
+	var prevSpec runtime.AgentSpec
+	var prevHasSpec bool
+	var prevSessionID string
 	e.mu.Lock()
 	if st := e.agents[agentID]; st != nil {
 		prevState = st.processState
+		prevSpec = st.spec
+		prevHasSpec = st.hasSpec
+		prevSessionID = st.sessionID
 	}
 	e.mu.Unlock()
 
@@ -938,7 +944,41 @@ func (e *Executor) handleStart(ctx context.Context, commandID string, p nodewire
 		e.log.Warn("agent start rejected", "agentId", agentID, "code", code, "commandId", commandID)
 		return fail(code, e.sanitizeError(err.Error(), spec.Token))
 	}
+	// RT-12: an explicit start for an active runtime with a changed spec must
+	// apply the new spec instead of silently keeping the old process. Stop the
+	// old runtime first (mirroring hub restart/reset-session stop -> start
+	// semantics); an unchanged spec stays an idempotent reuse delegated to
+	// backend.Spawn.
+	restarting := prevState == nodewire.ProcessStateActive && prevHasSpec &&
+		!runtime.SpecReuseCompatible(prevSpec, prevSessionID, rspec)
+	if restarting {
+		e.log.Info("agent start spec changed; restarting runtime", "agentId", agentID,
+			"prevRuntime", prevSpec.Runtime, "runtime", rspec.Runtime,
+			"prevModel", prevSpec.Model, "model", rspec.Model, "commandId", commandID)
+		if err := e.backend.Stop(ctx, agentID); err != nil {
+			code := ackErrorCode(err, "start")
+			e.log.Warn("agent stop before respawn failed", "agentId", agentID, "code", code, "commandId", commandID)
+			return fail(code, e.sanitizeError(err.Error(), spec.Token))
+		}
+	}
 	if err := e.backend.Spawn(ctx, rspec); err != nil {
+		if restarting {
+			// The old runtime was already stopped; reflect the real state so
+			// the node does not keep reporting the agent as active.
+			e.mu.Lock()
+			if st := e.agents[agentID]; st != nil {
+				st.processState = nodewire.ProcessStateStopped
+				st.turnActive = false
+				st.activeTurnToken = ""
+				st.turnRev++
+				if sid := e.backend.SessionID(agentID); sid != "" {
+					st.sessionID = sid
+				}
+			}
+			e.mu.Unlock()
+			e.persistState(agentID)
+			e.notifySnapshot()
+		}
 		code := ackErrorCode(err, "start")
 		e.log.Warn("agent spawn failed", "agentId", agentID, "code", code, "commandId", commandID)
 		return fail(code, e.sanitizeError(err.Error(), spec.Token))
@@ -955,7 +995,9 @@ func (e *Executor) handleStart(ctx context.Context, commandID string, p nodewire
 		st = &agentRuntimeState{}
 		e.agents[agentID] = st
 	}
-	rspec.SessionID = sessionID
+	// Keep the requested SessionID in the cached spec: SpecReuseCompatible
+	// compares it against the live session id (st.sessionID) so an empty
+	// reset-session spec restarts while a repeated original start reuses.
 	st.spec = rspec
 	st.hasSpec = true
 	st.sessionID = sessionID
