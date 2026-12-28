@@ -207,14 +207,41 @@ func imageAccessAllowed(ctx context.Context, q ports.Queries, img shared.Image, 
 	return nil
 }
 
+// actorImagePrincipal maps a message actor to the image access principal kind:
+// Boss is trusted infrastructure, every other actor is an agent bound to its
+// own id.
+func actorImagePrincipal(actor actorInfo) (string, string) {
+	if actor.Role == shared.RoleBoss {
+		return token.KindBoss, actor.ID
+	}
+	return token.KindAgent, actor.ID
+}
+
+// imageRoomReferenceAllowed rejects a reference to an image already bound to a
+// different room: the target room could not download it and would only show a
+// broken image. Unbound images and same-room references are allowed (after the
+// caller has passed imageAccessAllowed).
+func imageRoomReferenceAllowed(img shared.Image, roomID string) *shared.Error {
+	if img.RoomID != "" && img.RoomID != roomID {
+		return shared.Forbidden("image is bound to another room")
+	}
+	return nil
+}
+
 // normalizeMessageImages validates data.images against the pool and rewrites
 // each entry with the authoritative url/sha256/size/contentType. It returns the
 // referenced image ids so the caller can bind them to the new message.
 //
+// Every referenced image must pass the same access rule as image downloads and
+// file reference cards: an agent may only reference an image it uploaded or
+// that is already bound to one of its rooms, and a bound image may only be
+// referenced from its own room. Without this an agent could bind another
+// uploader's unbound image to its own room and read it.
+//
 // Choice for old data: compatibility read, no migration. Rows written before
 // the pool keep their base64 strings in data.images; this function only runs on
 // new writes, so old messages stay readable and are never rewritten.
-func (a *App) normalizeMessageImages(ctx context.Context, q ports.Queries, data json.RawMessage) (json.RawMessage, []string, error) {
+func (a *App) normalizeMessageImages(ctx context.Context, q ports.Queries, actor actorInfo, roomID string, data json.RawMessage) (json.RawMessage, []string, error) {
 	if len(data) == 0 {
 		return data, nil, nil
 	}
@@ -246,6 +273,13 @@ func (a *App) normalizeMessageImages(ctx context.Context, q ports.Queries, data 
 		}
 		if !found {
 			return nil, nil, mapNotFound("image not found: " + probe.ID)
+		}
+		principalKind, principalID := actorImagePrincipal(actor)
+		if perr := imageAccessAllowed(ctx, q, img, principalKind, principalID); perr != nil {
+			return nil, nil, perr
+		}
+		if perr := imageRoomReferenceAllowed(img, roomID); perr != nil {
+			return nil, nil, perr
 		}
 		refs = append(refs, shared.ImageRef{
 			ID: img.ID, URL: a.imageURL(img.ID), SHA256: img.SHA256, Size: img.Size, ContentType: img.ContentType,

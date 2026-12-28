@@ -902,7 +902,7 @@ func (a *App) bossRequestDecision(ctx context.Context, roomID string, in shared.
 			return serr
 		}
 		mentionsJSON, _ := json.Marshal(mentions)
-		data, imageIDs, derr := a.normalizeMessageData(ctx, q, actor, nil, rooms.NormalizeData(in.Data))
+		data, imageIDs, derr := a.normalizeMessageData(ctx, q, actor, nil, roomID, rooms.NormalizeData(in.Data))
 		if derr != nil {
 			return derr
 		}
