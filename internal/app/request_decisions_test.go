@@ -12,7 +12,99 @@ import (
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/domain/work"
+	"agent-groups/internal/infra/sqlite"
+	"agent-groups/internal/platform/id"
 )
+
+// t5SeedRequestProject creates a minimal active project directly through the
+// store (no audit/events) for request-card target fixtures.
+func t5SeedRequestProject(t *testing.T, ctx context.Context, store *sqlite.Store, name string) shared.Project {
+	t.Helper()
+	now := "2026-01-01T00:00:00Z"
+	p := shared.Project{
+		ID: id.New("prj"), Name: name, Status: shared.ProjectActive,
+		Playbook: work.StarterPlaybook(), CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.CreateProject(ctx, p); err != nil {
+		t.Fatalf("seed request project %s: %v", name, err)
+	}
+	return p
+}
+
+func t5SeedRequestIssue(t *testing.T, ctx context.Context, store *sqlite.Store, projectID, ownerID, title string) shared.Issue {
+	t.Helper()
+	now := "2026-01-01T00:00:00Z"
+	issue := shared.Issue{
+		ID: id.New("iss"), ProjectID: projectID, Title: title, Goal: "goal " + title,
+		OwnerAgentID: ownerID, Priority: shared.IssuePriorityMedium, Status: shared.IssueOpen,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.CreateIssue(ctx, issue); err != nil {
+		t.Fatalf("seed request issue %s: %v", title, err)
+	}
+	got, found, err := store.GetIssue(ctx, issue.ID)
+	if err != nil || !found {
+		t.Fatalf("read request issue %s: found=%v err=%v", issue.ID, found, err)
+	}
+	return got
+}
+
+func t5SeedRequestTask(t *testing.T, ctx context.Context, store *sqlite.Store, issueID, ownerID, title string) shared.Task {
+	t.Helper()
+	now := "2026-01-01T00:00:00Z"
+	task := shared.Task{
+		ID: id.New("tsk"), IssueID: issueID, Title: title, Description: "desc " + title,
+		CompletionCriteria: "criteria " + title, Brief: "brief " + title,
+		Status: shared.TaskInProgress, OwnerAgentID: ownerID, Branch: "feat/" + title,
+		DependsOn: "[]", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.CreateTask(ctx, task); err != nil {
+		t.Fatalf("seed request task %s: %v", title, err)
+	}
+	got, found, err := store.GetTask(ctx, task.ID)
+	if err != nil || !found {
+		t.Fatalf("read request task %s: found=%v err=%v", task.ID, found, err)
+	}
+	return got
+}
+
+// t5EnsureRequestTargets fills in valid kind-specific target fields when a
+// test helper-built request card omits them, so mechanism tests that are not
+// about target validation still send a card that would be approvable.
+func t5EnsureRequestTargets(t *testing.T, e *m7Env, agentID, kind string, part map[string]any) {
+	t.Helper()
+	switch kind {
+	case shared.RequestKindHandback:
+		if _, ok := part["taskId"]; ok {
+			return
+		}
+		p := t5SeedRequestProject(t, e.ctx, e.store, "t5 handback fixtures")
+		issue := t5SeedRequestIssue(t, e.ctx, e.store, p.ID, agentID, "t5 handback issue")
+		task := t5SeedRequestTask(t, e.ctx, e.store, issue.ID, agentID, "t5 handback task")
+		part["taskId"] = task.ID
+	case shared.RequestKindFinalRollup:
+		if _, ok := part["issueIds"]; ok {
+			return
+		}
+		p := t5SeedRequestProject(t, e.ctx, e.store, "t5 rollup fixtures")
+		issue := t5SeedRequestIssue(t, e.ctx, e.store, p.ID, agentID, "t5 rollup issue")
+		part["issueIds"] = []string{issue.ID}
+	case shared.RequestKindProposal:
+		if _, ok := part["title"]; !ok {
+			part["title"] = "t5 proposal title"
+		}
+		if _, ok := part["background"]; !ok {
+			part["background"] = "t5 proposal background"
+		}
+		if _, ok := part["desiredResult"]; !ok {
+			part["desiredResult"] = "t5 proposal desired result"
+		}
+		if _, ok := part["projectId"]; !ok {
+			part["projectId"] = t5SeedRequestProject(t, e.ctx, e.store, "t5 proposal fixtures").ID
+		}
+	}
+}
 
 // registerRequestDecisionStubs installs no-op handlers for the three request
 // kinds so mechanism tests keep their pre-work-handler semantics. Tests for
@@ -46,9 +138,11 @@ func t5ReqPart(kind, body, url string) map[string]any {
 
 func t5SendRequest(t *testing.T, e *m7Env, agentID, roomID, kind, body, url, replyTo string) map[string]any {
 	t.Helper()
+	part := t5ReqPart(kind, body, url)
+	t5EnsureRequestTargets(t, e, agentID, kind, part)
 	args := map[string]any{
 		"roomId":   roomID,
-		"messages": []map[string]any{{"kind": "text", "content": []any{t5ReqPart(kind, body, url)}}},
+		"messages": []map[string]any{{"kind": "text", "content": []any{part}}},
 	}
 	if replyTo != "" {
 		args["reply_to"] = replyTo
@@ -154,11 +248,15 @@ func t5DecisionsOf(t *testing.T, msg map[string]any) []map[string]any {
 func TestT5RequestSendValidationAndProjection(t *testing.T) {
 	e, leader, leaderRoom, niuma, office, cosID := t5Env(t)
 
+	handback1 := t5ReqPart(shared.RequestKindHandback, "task 1 已完成", "https://example.com/t/1")
+	t5EnsureRequestTargets(t, e, niuma, shared.RequestKindHandback, handback1)
+	handback2 := t5ReqPart(shared.RequestKindHandback, "task 2 已完成", "")
+	t5EnsureRequestTargets(t, e, niuma, shared.RequestKindHandback, handback2)
 	content := []any{
 		"请确认",
 		map[string]any{"type": "link", "url": "https://example.com/doc"},
-		t5ReqPart(shared.RequestKindHandback, "task 1 已完成", "https://example.com/t/1"),
-		t5ReqPart(shared.RequestKindHandback, "task 2 已完成", ""),
+		handback1,
+		handback2,
 	}
 	out, terr := e.callTool(niuma, "room_say", map[string]any{
 		"roomId":   office,
@@ -1327,10 +1425,12 @@ func TestT5RequestDecisionNoopAndClientMsgID(t *testing.T) {
 
 	// Request created with a raw clientRequestId: the decision update event
 	// exposes the raw clientRequestId, never the internal scoped value.
+	rawReqPart := t5ReqPart(shared.RequestKindHandback, "client id request", "")
+	t5EnsureRequestTargets(t, e, niuma, shared.RequestKindHandback, rawReqPart)
 	out, terr := e.callTool(niuma, "room_say", map[string]any{
 		"roomId":          office,
 		"clientRequestId": "raw-req-1",
-		"messages":        []map[string]any{{"kind": "text", "content": []any{t5ReqPart(shared.RequestKindHandback, "client id request", "")}}},
+		"messages":        []map[string]any{{"kind": "text", "content": []any{rawReqPart}}},
 	})
 	if terr != nil {
 		t.Fatalf("request with clientRequestId: %v", terr)
@@ -1451,11 +1551,15 @@ func TestT5MixedRequestPartsRevalidation(t *testing.T) {
 			calls++
 			return shared.RequestResult{Label: fmt.Sprintf("part %d done", calls)}, nil
 		})
+		firstHB := t5ReqPart(shared.RequestKindHandback, "first handback", "")
+		t5EnsureRequestTargets(t, e, niuma, shared.RequestKindHandback, firstHB)
+		secondHB := t5ReqPart(shared.RequestKindHandback, "second handback", "")
+		t5EnsureRequestTargets(t, e, niuma, shared.RequestKindHandback, secondHB)
 		out, terr := e.callTool(niuma, "room_say", map[string]any{
 			"roomId": office,
 			"messages": []map[string]any{{"kind": "text", "content": []any{
-				t5ReqPart(shared.RequestKindHandback, "first handback", ""),
-				t5ReqPart(shared.RequestKindHandback, "second handback", ""),
+				firstHB,
+				secondHB,
 			}}},
 		})
 		if terr != nil {

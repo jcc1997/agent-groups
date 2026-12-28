@@ -414,8 +414,10 @@ func TestWorkDecisionHandback(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				req := workSendRequest(t, f.e, f.niuma, f.office, shared.RequestKindHandback, tc.fields)
-				reqID := messageID(t, req)
+				// Legacy stored request: send-time validation rejects these
+				// targets separately; approval must still fail safely.
+				req := workInsertRequestMessage(t, f.e, f.niuma, f.office, workReqPart(shared.RequestKindHandback, tc.fields))
+				reqID := req.ID
 				t5CatchUp(t, f.e, f.leader, f.office)
 				beforeSeq := t5Latest(t, f.e, f.office)
 				_, terr := t5SayDecision(t, f.e, f.leader, f.office, reqID, true, "", "", "invalid-"+tc.name)
@@ -734,8 +736,11 @@ func TestWorkDecisionFinalRollup(t *testing.T) {
 				if tc.issueIDs != nil {
 					fields["issueIds"] = tc.issueIDs
 				}
-				req := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, fields)
-				reqID := messageID(t, req)
+				// Legacy stored request: send-time validation rejects these
+				// targets separately; approval must still reject the whole
+				// request with no partial effects.
+				req := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom, workReqPart(shared.RequestKindFinalRollup, fields))
+				reqID := req.ID
 				t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
 				beforeSeq := t5Latest(t, f.e, f.leaderRoom)
 				_, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqID, true, "", "", "invalid-fr-"+tc.name)
@@ -1019,8 +1024,10 @@ func TestWorkDecisionProposal(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				req := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, tc.fields)
-				reqID := messageID(t, req)
+				// Legacy stored request: send-time validation rejects these
+				// proposals separately; approval must still fail safely.
+				req := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom, workReqPart(shared.RequestKindProposal, tc.fields))
+				reqID := req.ID
 				t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
 				beforeSeq := t5Latest(t, f.e, f.leaderRoom)
 				_, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqID, true, "", "", "invalid-prop-"+tc.name)
@@ -1257,11 +1264,13 @@ func TestWorkDecisionRollbackAfterWrites(t *testing.T) {
 	t.Run("final rollup second request part failure rolls back issue write and audit", func(t *testing.T) {
 		f := newWorkDecisionEnv(t)
 		issue := f.seedIssue(f.p1, f.leader, "issue rollback rollup", nil)
-		req := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+		// Overlapping final_rollup parts are rejected at send time; a legacy
+		// stored message still exercises the approval-time transaction rollback.
+		req := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom,
 			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issue.ID}}),
 			workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issue.ID}}),
-		})
-		reqID := messageID(t, req)
+		)
+		reqID := req.ID
 		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
 		beforeSeq := t5Latest(t, f.e, f.leaderRoom)
 		_, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqID, true, "", "", "rollback-fr")
@@ -1284,15 +1293,17 @@ func TestWorkDecisionRollbackAfterWrites(t *testing.T) {
 
 	t.Run("proposal second request part failure rolls back issue creation and audit", func(t *testing.T) {
 		f := newWorkDecisionEnv(t)
-		req := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+		// A proposal missing desiredResult is rejected at send time; a legacy
+		// stored message still exercises the approval-time transaction rollback.
+		req := workInsertRequestMessage(t, f.e, f.leader, f.leaderRoom,
 			workReqPart(shared.RequestKindProposal, map[string]any{
 				"projectId": f.p1, "title": "rollback proposal", "background": "b", "desiredResult": "d",
 			}),
 			workReqPart(shared.RequestKindProposal, map[string]any{
 				"projectId": f.p1, "title": "missing desired result", "background": "b",
 			}),
-		})
-		reqID := messageID(t, req)
+		)
+		reqID := req.ID
 		t5CatchUp(t, f.e, f.cosID, f.leaderRoom)
 		beforeSeq := t5Latest(t, f.e, f.leaderRoom)
 		_, terr := t5SayDecision(t, f.e, f.cosID, f.leaderRoom, reqID, true, "", "", "rollback-prop")

@@ -540,6 +540,36 @@ func (a *App) validateRequestDecider(ctx context.Context, q ports.Queries, roomI
 	return nil
 }
 
+// validateSayBatchRequestTargets validates every request card in a room_say
+// batch against the same approval-time target/field rules used by decision
+// handlers and pending-request projections: handback task ownership/state,
+// final_rollup issue ownership/state/same-project and no overlapping targets,
+// and proposal fields/project resolution. Rejecting here prevents "dead"
+// requests that would never project into work_overview/pendingRequest and
+// only fail on approval. It runs before the posting gate (no side effects)
+// and again inside the write transaction (concurrent state change guard).
+func (a *App) validateSayBatchRequestTargets(ctx context.Context, q ports.Queries, room shared.Room, actor actorInfo, batch rooms.SayBatch) error {
+	for i, in := range batch.Messages {
+		hasRequest := false
+		for _, part := range in.Content {
+			if part.Type == shared.ContentTypeRequest && part.Request != nil {
+				hasRequest = true
+				break
+			}
+		}
+		if !hasRequest {
+			continue
+		}
+		reqMsg := shared.Message{
+			RoomID: room.ID, AuthorID: actor.ID, AuthorKind: actor.Role, Content: in.Content,
+		}
+		if _, verr := a.validateRequestPartsForDecision(ctx, q, reqMsg); verr != nil {
+			return requestMessagePartError(verr, i)
+		}
+	}
+	return nil
+}
+
 // sayDecisionPlan is one validated decision part in a room_say message.
 type sayDecisionPlan struct {
 	partIndex int

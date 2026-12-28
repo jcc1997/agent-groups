@@ -17,11 +17,14 @@ func TestRoomSayContentArrayRoundTrip(t *testing.T) {
 	registerRequestDecisionStubs(env.app)
 	leaderID, _, _ := env.createLeader("周")
 	niumaID, _, officeID := env.spawnWorker(leaderID, map[string]any{"name": "阿牛"})
+	hatchProject := t5SeedRequestProject(t, context.Background(), env.store, "content roundtrip")
+	hatchIssue := t5SeedRequestIssue(t, context.Background(), env.store, hatchProject.ID, leaderID, "content roundtrip issue")
+	hatchTask := t5SeedRequestTask(t, context.Background(), env.store, hatchIssue.ID, niumaID, "content roundtrip task")
 
 	requestContent := []any{
 		"看图",
 		map[string]any{"type": "link", "url": "https://example.com"},
-		map[string]any{"type": "request", "kind": "handback", "body": "请确认"},
+		map[string]any{"type": "request", "kind": "handback", "body": "请确认", "taskId": hatchTask.ID},
 	}
 	data, toolErr := env.callToolFull(niumaID, "room_say", map[string]any{
 		"roomId":   officeID,
@@ -90,7 +93,7 @@ func TestRoomSayContentArrayRoundTrip(t *testing.T) {
 	wantRequest := shared.Content{
 		shared.TextPart("看图"),
 		shared.LinkPart("https://example.com"),
-		shared.RequestPart(shared.RequestContent{Kind: shared.RequestKindHandback, Body: "请确认"}),
+		shared.RequestPart(shared.RequestContent{Kind: shared.RequestKindHandback, Body: "请确认", TaskID: hatchTask.ID}),
 	}
 	if !reflect.DeepEqual(page.Messages[0].Content, wantRequest) {
 		t.Fatalf("stored request content = %#v, want %#v", page.Messages[0].Content, wantRequest)
