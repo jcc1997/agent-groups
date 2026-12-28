@@ -1066,6 +1066,148 @@ describe('docs live updates (SSE and reconnect)', () => {
     expect(hub.calls.filter((call) => call.path.endsWith('/knowledge/tree')).length).toBe(treeCount)
   })
 
+  it('keeps the current markdown rendered during an SSE refresh, then replaces it in place without skeleton or remount', async () => {
+    const hub = docsHub()
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    const events = useEventsStore()
+    events.start()
+    await flushSse()
+    const panelBefore = wrapper.get('[data-testid="docs-panel"]').element
+    const bodyBefore = wrapper.get('[data-testid="knowledge-file-body"]').element
+    expect(wrapper.find('[data-testid="knowledge-file-loading"]').exists()).toBe(false)
+
+    const baseFetch = hub.fetchMock.getMockImplementation()!
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let delayed = false
+    hub.fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!delayed && String(input).includes('/knowledge/file') && (init?.method ?? 'GET') === 'GET') {
+        delayed = true
+        await gate
+      }
+      return baseFetch(input, init)
+    })
+
+    hub.knowledge['proj-1']!.find((record) => record.path === GUIDE_PATH)!.content =
+      '# 服务端更新\n\n原位替换内容\n'
+    hub.pushSse('knowledge.updated', {
+      projectId: 'proj-1',
+      path: GUIDE_PATH,
+      action: 'write',
+      updatedAt: '2026-12-26T06:00:00Z',
+    })
+    await flushSse()
+    expect(delayed).toBe(true)
+    // The refresh is still in flight: keep the old document, no skeleton, no remount.
+    expect(wrapper.find('[data-testid="knowledge-file-loading"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('使用指南')
+    expect(wrapper.get('[data-testid="docs-panel"]').element).toBe(panelBefore)
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').element).toBe(bodyBefore)
+
+    release()
+    await flushSse()
+    expect(wrapper.find('[data-testid="knowledge-file-loading"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('原位替换内容')
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').element).toBe(bodyBefore)
+    expect(wrapper.get('[data-testid="docs-panel"]').element).toBe(panelBefore)
+  })
+
+  it('shows the skeleton on first load and file switch, never during an in-place refresh of an empty file', async () => {
+    const hub = docsHub({
+      guide: '',
+      extraFiles: [{ path: 'docs/other.md', content: '# Other\n' }],
+    })
+    const baseFetch = hub.fetchMock.getMockImplementation()!
+
+    const armDelayedFileGet = (): (() => void) => {
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let used = false
+      hub.fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (
+          !used &&
+          String(input).includes('/knowledge/file') &&
+          (init?.method ?? 'GET') === 'GET'
+        ) {
+          used = true
+          await gate
+        }
+        return baseFetch(input, init)
+      })
+      return release
+    }
+
+    const releaseFirst = armDelayedFileGet()
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    expect(wrapper.find('[data-testid="knowledge-file-loading"]').exists()).toBe(true)
+    releaseFirst()
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="knowledge-file-loading"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="knowledge-file-empty"]').text()).toContain('空文件')
+
+    const events = useEventsStore()
+    events.start()
+    await flushSse()
+    const releaseRefresh = armDelayedFileGet()
+    hub.knowledge['proj-1']!.find((record) => record.path === GUIDE_PATH)!.content =
+      '# 刷新后的内容\n'
+    hub.pushSse('knowledge.updated', { projectId: 'proj-1', path: GUIDE_PATH, action: 'write' })
+    await flushSse()
+    // Background refresh of a loaded empty file must not bring back the skeleton.
+    expect(wrapper.find('[data-testid="knowledge-file-loading"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="knowledge-file-empty"]').exists()).toBe(true)
+    releaseRefresh()
+    await flushSse()
+    expect(wrapper.find('[data-testid="knowledge-file-loading"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('刷新后的内容')
+
+    const releaseSwitch = armDelayedFileGet()
+    await wrapper.get('[data-file-path="docs/other.md"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="knowledge-file-loading"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="knowledge-file-body"]').exists()).toBe(false)
+    releaseSwitch()
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="knowledge-file-loading"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('Other')
+  })
+
+  it('keeps the previous markdown visible when an SSE refresh fails', async () => {
+    const hub = docsHub()
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    const events = useEventsStore()
+    events.start()
+    await flushSse()
+    const baseFetch = hub.fetchMock.getMockImplementation()!
+    let failed = false
+    hub.fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!failed && String(input).includes('/knowledge/file') && (init?.method ?? 'GET') === 'GET') {
+        failed = true
+        return jsonResponse(500, {
+          ok: false,
+          error: { code: 'INTERNAL', message: 'refresh exploded' },
+        })
+      }
+      return baseFetch(input, init)
+    })
+    hub.pushSse('knowledge.updated', { projectId: 'proj-1', path: GUIDE_PATH, action: 'write' })
+    await flushSse()
+    expect(failed).toBe(true)
+    expect(wrapper.find('[data-testid="knowledge-file-loading"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="knowledge-file-body"]').text()).toContain('使用指南')
+    expect(wrapper.get('[data-testid="knowledge-file-error"]').text()).toContain('refresh exploded')
+  })
+
   it('knowledge.updated while editing never overwrites the draft; cancel shows latest server content', async () => {
     const hub = docsHub()
     const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
