@@ -4,9 +4,9 @@
    Every selector is scoped under .settings-page because app.css is imported
    after the component graph and carries older, conflicting settings rules. */
 
+/* Theme colors (--copper-ink, --sheet-3, …) come from the global tokens in
+   app.css so the dark theme reaches the settings page; only radii are local. */
 .settings-page {
-  --copper-ink: #8c3f23;
-  --sheet-3: #efebe2;
   --r-xs: 3px;
   --r-sm: 6px;
 }

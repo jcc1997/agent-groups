@@ -5,6 +5,8 @@
   --ink: #1b1a17; --ink-2: #45413a; --muted: #6e6a62;
   --hair: #e1dcd1; --hair-strong: #cbc5b7; --copper: #a04e2c; --copper-ink: #8c3f23; --copper-soft: #f3e4d9;
   --green: #2c6a4f; --amber: #8a6118; --red: #a03b30; --red-soft: #f5e3e0;
+  /* foreground on copper fills (solid buttons, request approve, board primary) */
+  --on-copper: #fff;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Songti SC", "Noto Serif SC", serif;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
@@ -438,6 +440,8 @@ html[data-theme="dark"] {
   --hair: #2c2a25; --hair-strong: #403c34;
   --copper: #d68f63; --copper-ink: #e0a079; --copper-soft: #3a281e;
   --green: #7fbda0; --amber: #d6ae6f; --red: #e28c82; --red-soft: #3a2220;
+  /* copper stays light in dark mode, so its foreground flips to dark ink */
+  --on-copper: #1a1916;
 }
 html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 

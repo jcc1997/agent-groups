@@ -659,7 +659,7 @@ function onCardClick(): void {
 .request-approve {
   border-color: var(--copper);
   background: var(--copper);
-  color: #fff;
+  color: var(--on-copper);
 }
 .request-reject { color: var(--muted); }
 .request-reject-input {
