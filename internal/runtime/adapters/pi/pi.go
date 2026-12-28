@@ -10,6 +10,7 @@ package pi
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -389,24 +390,17 @@ func SetMinTurnTimeoutForTest(limit time.Duration) time.Duration {
 // setup / child process
 // ---------------------------------------------------------------------------
 
-func sanitizeName(s string) string {
-	if s == "" {
-		return "agent"
-	}
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
-	}
-	out := strings.Trim(b.String(), ".")
-	if out == "" {
-		out = "agent"
-	}
-	return out
+const (
+	sessionHintFile       = "pi-session-hint.json"
+	legacySessionHintFile = "pi-session-file.txt"
+)
+
+// sessionHint binds a Pi session file to the Hub session id that produced it.
+// A hint is trusted only when its SessionID matches the Hub-requested resume
+// session (RT-17).
+type sessionHint struct {
+	SessionID   string `json:"sessionId"`
+	SessionFile string `json:"sessionFile"`
 }
 
 func (a *Adapter) setupPaths() error {
@@ -466,25 +460,128 @@ func (a *Adapter) writeMCPConfig() {
 }
 
 func (a *Adapter) sessionHintPath() string {
-	return filepath.Join(a.agentDir, "pi-session-file.txt")
+	return filepath.Join(a.agentDir, sessionHintFile)
 }
 
-func (a *Adapter) readSessionHint() string {
+func (a *Adapter) legacySessionHintPath() string {
+	return filepath.Join(a.agentDir, legacySessionHintFile)
+}
+
+// clearSessionHint removes the validated hint and the legacy unvalidated
+// plain-path hint written by earlier versions.
+func (a *Adapter) clearSessionHint() {
+	_ = os.Remove(a.sessionHintPath())
+	_ = os.Remove(a.legacySessionHintPath())
+}
+
+// readSessionHint returns the persisted hint only when it belongs to requested
+// and still points at an existing regular session file. Malformed, expired or
+// mismatched hints are deleted so they can never resume an old session; legacy
+// plain-path hints are never trusted because they carry no SessionID.
+func (a *Adapter) readSessionHint(requested string) (sessionHint, bool) {
+	_ = os.Remove(a.legacySessionHintPath())
 	data, err := os.ReadFile(a.sessionHintPath())
 	if err != nil {
-		return ""
+		if !errors.Is(err, os.ErrNotExist) {
+			a.clearSessionHint()
+		}
+		return sessionHint{}, false
 	}
-	return strings.TrimSpace(string(data))
+	var hint sessionHint
+	if err := json.Unmarshal(data, &hint); err != nil {
+		a.clearSessionHint()
+		return sessionHint{}, false
+	}
+	hint.SessionID = strings.TrimSpace(hint.SessionID)
+	hint.SessionFile = strings.TrimSpace(hint.SessionFile)
+	if hint.SessionID == "" || hint.SessionID != requested || hint.SessionFile == "" {
+		a.clearSessionHint()
+		return sessionHint{}, false
+	}
+	stat, err := os.Stat(hint.SessionFile)
+	if err != nil || !stat.Mode().IsRegular() {
+		a.clearSessionHint()
+		return sessionHint{}, false
+	}
+	return hint, true
 }
 
+// persistSessionHint records the live Pi session for a later resume by the same
+// Hub SessionID. It is written atomically with 0600 permissions (the file
+// contains a local path) and removes any legacy unvalidated hint.
 func (a *Adapter) persistSessionHint() {
-	if a.sessionFile == "" {
+	if a.sessionID == "" || a.sessionFile == "" {
+		a.clearSessionHint()
 		return
 	}
-	_ = os.WriteFile(a.sessionHintPath(), []byte(a.sessionFile+"\n"), 0o600)
+	data, err := json.Marshal(sessionHint{SessionID: a.sessionID, SessionFile: a.sessionFile})
+	if err != nil {
+		return
+	}
+	data = append(data, '\n')
+	tmp, err := os.CreateTemp(filepath.Dir(a.sessionHintPath()), ".pi-session-hint-*.tmp")
+	if err != nil {
+		a.logf("write session hint: %v", err)
+		return
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		a.logf("write session hint: %v", err)
+		return
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		a.logf("write session hint: %v", err)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		a.logf("write session hint: %v", err)
+		return
+	}
+	if err := os.Rename(tmpName, a.sessionHintPath()); err != nil {
+		a.logf("write session hint: %v", err)
+		return
+	}
+	_ = os.Remove(a.legacySessionHintPath())
 }
 
-func (a *Adapter) piArgs() []string {
+// newSessionID returns a random UUID v4 for a fresh Pi session. Session ids
+// must not be derived from the agent id: reset-session must not reopen a
+// session file left behind by an earlier run (RT-17).
+func newSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
+// sessionLaunchArgs decides how Pi opens its session. With a Hub SessionID it
+// resumes the validated hint for that exact session, otherwise falling back to
+// --session-id <SessionID>. Without one (first start or reset-session) it
+// clears any old hint and starts a fresh random session instead of a fixed
+// agentId-derived id.
+func (a *Adapter) sessionLaunchArgs() ([]string, error) {
+	requested := strings.TrimSpace(a.cfg.SessionID)
+	if requested == "" {
+		a.clearSessionHint()
+		fresh, err := newSessionID()
+		if err != nil {
+			return nil, fmt.Errorf("generate pi session id: %w", err)
+		}
+		return []string{"--session-id", fresh}, nil
+	}
+	if hint, ok := a.readSessionHint(requested); ok {
+		return []string{"--session", hint.SessionFile}, nil
+	}
+	return []string{"--session-id", requested}, nil
+}
+
+func (a *Adapter) piArgs(sessionArgs []string) []string {
 	args := []string{
 		"--mode", "rpc",
 		"--provider", a.cfg.Provider,
@@ -495,20 +592,15 @@ func (a *Adapter) piArgs() []string {
 	if prompt := strings.TrimSpace(a.cfg.SystemPrompt); prompt != "" {
 		args = append(args, "--append-system-prompt", prompt)
 	}
-	requested := strings.TrimSpace(a.cfg.SessionID)
-	if requested != "" {
-		if hint := a.readSessionHint(); hint != "" {
-			if stat, err := os.Stat(hint); err == nil && !stat.IsDir() {
-				return append(args, "--session", hint)
-			}
-		}
-		return append(args, "--session-id", requested)
-	}
-	return append(args, "--session-id", sanitizeName(a.cfg.AgentID))
+	return append(args, sessionArgs...)
 }
 
 func (a *Adapter) resolvePiCommand() (name string, args []string, err error) {
-	piArgs := append(a.piArgs(), a.cfg.PiArgs...)
+	sessionArgs, err := a.sessionLaunchArgs()
+	if err != nil {
+		return "", nil, err
+	}
+	piArgs := append(a.piArgs(sessionArgs), a.cfg.PiArgs...)
 	candidates := []string{}
 	if a.cfg.PiBin != "" {
 		candidates = append(candidates, a.cfg.PiBin)

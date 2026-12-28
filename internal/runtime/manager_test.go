@@ -580,8 +580,8 @@ func TestDriverPiLifecycle(t *testing.T) {
 		t.Fatalf("Spawn: %v", err)
 	}
 	sink.waitFor(t, 10*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == "ag-pi1" })
-	if got := m.SessionID("ag-pi1"); got != "ag-pi1" {
-		t.Fatalf("SessionID = %q, want ag-pi1", got)
+	if got := m.SessionID("ag-pi1"); got == "" || got == "ag-pi1" {
+		t.Fatalf("SessionID = %q, want a fresh random session id (not the agent id)", got)
 	}
 	if _, err := m.Send(ctx, "ag-pi1", "hello pi", ModeFollowup); err != nil {
 		t.Fatalf("Send: %v", err)
