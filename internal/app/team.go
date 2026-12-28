@@ -22,11 +22,11 @@ func registerWorkerTools() {
 			"roleTemplate":{"type":"string","enum":["general","dev","qa"],"description":"可选；角色模板，缺省继承 leader"},
 			"projectId":{"type":"string"},
 			"nodeId":{"type":"string","description":"执行节点 id；缺省使用 leader 所在 Node"},
-			"prompt":{"type":"string","description":"该 niuma 的专属 prompt（必填）"},
+			"prompt":{"type":"string","description":"可选；该 niuma 的专属 prompt，缺省回退内置 niuma-default 角色提示词"},
 			"skills":{"type":"array","items":{"type":"string"}},
 			"inherit":{"type":"boolean","description":"是否继承 leader 配置（默认 true）"},
-			"config":{"type":"object"}
-		},"required":["prompt"],"additionalProperties":false}`, toolWorkerSpawn)
+			"config":{"type":"object","description":"可选：config merge patch（如 permissions）"}
+		},"additionalProperties":false}`, toolWorkerSpawn)
 	registerTool("worker_list", "列出该 leader 的 niuma（leader 专用；返回状态/配置/当前任务/房间）。", `{
 		"type":"object","properties":{"status":{"type":"string","description":"可选：按生命周期状态过滤（created|starting|idle|running|stalled|stopped|error|archived）；省略列出全部"}},"additionalProperties":false}`, toolWorkerList)
 	registerTool("worker_stop", "停止一个 niuma（leader 专用）。", `{
@@ -42,7 +42,8 @@ func registerWorkerTools() {
 			"prompt":{"type":"string"},
 			"skills":{"type":"array","items":{"type":"string"}},
 			"inherit":{"type":"boolean","description":"是否继承 leader 配置（默认 true）；写入 config.inheritLeaderConfig"},
-			"config":{"type":"object","description":"可选：额外 config merge-patch（如 permissions 等，键名同 Agent 配置；未知键 BAD_ARG；与扁平字段同用时扁平字段优先）"}
+			"permissions":`+permissionsSchemaJSON+`,
+			"config":{"type":"object","description":"可选：额外 config merge-patch（键名同 Agent 配置：defaultProjectId、inheritLeaderConfig、language、model、permissionMode、permissions、personaTemplateId、prompt、provider、roleTemplate、runtime、skills；未知键 BAD_ARG；与扁平字段同用时扁平字段优先）"}
 		},"required":["agentId"],"additionalProperties":false}`, toolWorkerConfig)
 	registerTool("worker_start", "启动一个 niuma（leader 专用；只能操作自己名下 Niuma；created/stopped/starting/stalled 走启动，idle/running 幂等返回，error 会重启恢复；archived 拒绝）。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolWorkerStart)
@@ -610,7 +611,7 @@ func toolWorkerList(ctx context.Context, a *App, agentID string, raw json.RawMes
 	var args struct {
 		Status string `json:"status"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	actor, _, err := a.loadLeaderForActor(ctx, agentID)
@@ -644,7 +645,7 @@ func toolWorkerStop(ctx context.Context, a *App, agentID string, raw json.RawMes
 	var args struct {
 		AgentID string `json:"agentId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	if strings.TrimSpace(args.AgentID) == "" {
@@ -662,16 +663,17 @@ func toolWorkerConfig(ctx context.Context, a *App, agentID string, raw json.RawM
 	// Strict decode against the worker_config schema: unknown top-level keys
 	// return BAD_ARG instead of being silently stored/ignored.
 	var args struct {
-		AgentID   string          `json:"agentId"`
-		Name      json.RawMessage `json:"name"`
-		Runtime   json.RawMessage `json:"runtime"`
-		Model     json.RawMessage `json:"model"`
-		Provider  json.RawMessage `json:"provider"`
-		ProjectID json.RawMessage `json:"projectId"`
-		Prompt    json.RawMessage `json:"prompt"`
-		Skills    json.RawMessage `json:"skills"`
-		Inherit   json.RawMessage `json:"inherit"`
-		Config    json.RawMessage `json:"config"`
+		AgentID     string          `json:"agentId"`
+		Name        json.RawMessage `json:"name"`
+		Runtime     json.RawMessage `json:"runtime"`
+		Model       json.RawMessage `json:"model"`
+		Provider    json.RawMessage `json:"provider"`
+		ProjectID   json.RawMessage `json:"projectId"`
+		Prompt      json.RawMessage `json:"prompt"`
+		Skills      json.RawMessage `json:"skills"`
+		Inherit     json.RawMessage `json:"inherit"`
+		Permissions json.RawMessage `json:"permissions"`
+		Config      json.RawMessage `json:"config"`
 	}
 	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
@@ -711,6 +713,7 @@ func toolWorkerConfig(ctx context.Context, a *App, agentID string, raw json.RawM
 	setRaw("prompt", args.Prompt)
 	setRaw("skills", args.Skills)
 	setRaw("inheritLeaderConfig", args.Inherit)
+	setRaw("permissions", args.Permissions)
 	patchRaw, err := json.Marshal(patch)
 	if err != nil {
 		return nil, shared.InternalErr("encode config patch")

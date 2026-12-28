@@ -42,7 +42,7 @@ func toolRoomMembers(ctx context.Context, a *App, agentID string, raw json.RawMe
 	var args struct {
 		RoomID string `json:"roomId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	agent, err := loadAgent(ctx, a, agentID)

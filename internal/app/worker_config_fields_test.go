@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"agent-groups/internal/domain/shared"
@@ -169,6 +170,165 @@ func TestWorkerConfigNestedConfigObjectApplies(t *testing.T) {
 	if _, has := cfg["config"]; has {
 		t.Fatalf("nested config key leaked into stored config: %v", cfg)
 	}
+}
+
+func schemaPropertiesAt(t *testing.T, tool string, path ...string) map[string]map[string]any {
+	t.Helper()
+	def, ok := toolRegistry[tool]
+	if !ok {
+		t.Fatalf("tool %s not registered", tool)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(def.spec.InputSchema, &raw); err != nil {
+		t.Fatalf("%s schema is not JSON: %v", tool, err)
+	}
+	cur := raw
+	for _, key := range path {
+		props, ok := cur["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s schema missing properties while walking %v", tool, path)
+		}
+		next, ok := props[key].(map[string]any)
+		if !ok {
+			t.Fatalf("%s schema missing property %q while walking %v", tool, key, path)
+		}
+		cur = next
+	}
+	if path != nil {
+		props, ok := cur["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s schema property %v has no properties: %v", tool, path, cur)
+		}
+		out := map[string]map[string]any{}
+		for k, v := range props {
+			m, ok := v.(map[string]any)
+			if !ok {
+				t.Fatalf("%s property %v.%s is not an object", tool, path, k)
+			}
+			out[k] = m
+		}
+		return out
+	}
+	out := map[string]map[string]any{}
+	props, _ := cur["properties"].(map[string]any)
+	for k, v := range props {
+		m, ok := v.(map[string]any)
+		if !ok {
+			t.Fatalf("%s property %s is not an object", tool, k)
+		}
+		out[k] = m
+	}
+	return out
+}
+
+// AG-04: agent_update and worker_config schemas expose the camelCase permission
+// switches (including maxNiuma/allowCreateNiuma) under a documented permissions
+// object; handler accepts them, deep-merges partial updates and rejects
+// snake_case permission keys with BAD_ARG.
+func TestPermissionSchemasAndPartialUpdates(t *testing.T) {
+	for _, tool := range []string{"agent_update", "worker_config"} {
+		raw := string(toolRegistry[tool].spec.InputSchema)
+		if strings.Contains(raw, "max_niuma") || strings.Contains(raw, "allow_create_niuma") {
+			t.Fatalf("%s schema advertises snake_case permission keys: %s", tool, raw)
+		}
+		perms := schemaPropertiesAt(t, tool, "permissions")
+		for _, key := range []string{"allowCreateNiuma", "maxNiuma", "requireApproval", "workspaceAccess", "networkAccess"} {
+			if _, ok := perms[key]; !ok {
+				t.Fatalf("%s schema permissions missing camelCase property %q: %v", tool, key, perms)
+			}
+		}
+		if perms["maxNiuma"]["type"] != "integer" {
+			t.Fatalf("%s permissions.maxNiuma type = %v, want integer", tool, perms["maxNiuma"]["type"])
+		}
+		if perms["allowCreateNiuma"]["type"] != "boolean" {
+			t.Fatalf("%s permissions.allowCreateNiuma type = %v, want boolean", tool, perms["allowCreateNiuma"]["type"])
+		}
+	}
+
+	env := newM7Env(t)
+	cosID, _ := env.seedCoS()
+	leaderID, _ := env.createLeader("Leader Perm")
+	spawned, serr := env.callTool(leaderID, "worker_spawn", map[string]any{
+		"name": "Worker Perm", "prompt": "do the work",
+	})
+	if serr != nil {
+		t.Fatalf("worker_spawn: %v", serr)
+	}
+	niumaID := spawned["agent"].(map[string]any)["id"].(string)
+
+	// agent_update: partial permissions update keeps sibling switches.
+	if out, serr := adminToolCall(t, env, cosID, "agent_update", map[string]any{
+		"agentId":     leaderID,
+		"permissions": map[string]any{"allowCreateNiuma": false, "maxNiuma": 4},
+	}); serr != nil {
+		t.Fatalf("agent_update set permissions: %v", serr)
+	} else if cfg := decodeConfigObject(t, out["config"]); !permissionsContain(cfg["permissions"], map[string]any{
+		"allowCreateNiuma": false, "maxNiuma": float64(4),
+	}) {
+		t.Fatalf("leader permissions after initial set = %v", cfg["permissions"])
+	}
+	out, serr := adminToolCall(t, env, cosID, "agent_update", map[string]any{
+		"agentId":     leaderID,
+		"permissions": map[string]any{"maxNiuma": 2},
+	})
+	if serr != nil {
+		t.Fatalf("agent_update partial permissions: %v", serr)
+	}
+	perms := decodeConfigObject(t, out["config"])["permissions"]
+	if !permissionsContain(perms, map[string]any{"allowCreateNiuma": false, "maxNiuma": float64(2)}) {
+		t.Fatalf("partial permissions update wiped sibling: %v", perms)
+	}
+	eff := effectiveConfigMap(t, env, leaderID)
+	if !permissionsContain(eff["permissions"], map[string]any{"maxNiuma": float64(2), "allowCreateNiuma": false}) {
+		t.Fatalf("effective permissions after partial update = %v, want maxNiuma 2 allowCreateNiuma false", eff["permissions"])
+	}
+	if _, serr := adminToolCall(t, env, cosID, "agent_update", map[string]any{
+		"agentId": leaderID, "permissions": map[string]any{"max_niuma": 3},
+	}); serr == nil || serr.Code != shared.CodeBadArg {
+		t.Fatalf("agent_update snake_case permission: want BAD_ARG, got %v", serr)
+	}
+
+	// worker_config: flat permissions field deep-merges with stored permissions,
+	// and snake_case permission keys are rejected.
+	if _, serr := env.callTool(leaderID, "worker_config", map[string]any{
+		"agentId": niumaID,
+		"permissions": map[string]any{
+			"networkAccess": false, "workspaceAccess": false, "maxNiuma": 3,
+		},
+	}); serr != nil {
+		t.Fatalf("worker_config permissions: %v", serr)
+	}
+	out, serr = env.callTool(leaderID, "worker_config", map[string]any{
+		"agentId":     niumaID,
+		"permissions": map[string]any{"networkAccess": true},
+	})
+	if serr != nil {
+		t.Fatalf("worker_config partial permissions: %v", serr)
+	}
+	cfg := decodeConfigObject(t, out["config"])
+	if !permissionsContain(cfg["permissions"], map[string]any{
+		"networkAccess": true, "workspaceAccess": false, "maxNiuma": float64(3),
+	}) {
+		t.Fatalf("worker_config partial permissions wiped siblings: %v", cfg["permissions"])
+	}
+	if _, serr := env.callTool(leaderID, "worker_config", map[string]any{
+		"agentId": niumaID, "permissions": map[string]any{"max_niuma": 2},
+	}); serr == nil || serr.Code != shared.CodeBadArg {
+		t.Fatalf("worker_config snake_case permission: want BAD_ARG, got %v", serr)
+	}
+}
+
+func permissionsContain(raw any, want map[string]any) bool {
+	got, ok := raw.(map[string]any)
+	if !ok {
+		return false
+	}
+	for k, v := range want {
+		if got[k] != v {
+			return false
+		}
+	}
+	return true
 }
 
 func TestWorkerConfigAndAgentUpdateRejectUnknownFields(t *testing.T) {
