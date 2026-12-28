@@ -99,6 +99,9 @@ func TestRealDriverClaude(t *testing.T) {
 }
 
 func TestRealDriverCodex(t *testing.T) {
+	if os.Getenv("AG_RUN_REAL_DRIVER_INTEGRATION") == "1" {
+		isolateRealCodexHome(t)
+	}
 	realDriverSelfTest(t, "codex", "Reply with exactly: PONG")
 }
 

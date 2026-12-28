@@ -108,12 +108,14 @@ vi /etc/agent-groups/env
 ```ini
 # 仅示例变量名；值用真实凭据，绝不提交到仓库或粘贴到聊天
 OPENCODE_API_KEY=<provider-key>
+# DSH 的 opencode-go provider 读取这个变量（Pi/OpenCode 用 OPENCODE_API_KEY）：
+# OPENCODE_GO_API_KEY=<provider-key>
 # ANTHROPIC_API_KEY=<provider-key>
 # OPENAI_API_KEY=<provider-key>
 # DEEPSEEK_API_KEY=<provider-key>
 ```
 
-- 变量名按 runtime/provider 实际需要设置（代码/文档中出现的有 `OPENCODE_API_KEY`、`ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`DEEPSEEK_API_KEY`；T3 真实试跑记录见 [2026-12-27-t3.md](../project/trials/2026-12-27-t3.md)）。
+- 变量名按 runtime/provider 实际需要设置（代码/文档中出现的有 `OPENCODE_API_KEY`、`OPENCODE_GO_API_KEY`、`ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`DEEPSEEK_API_KEY`；DSH profile patch 中 `opencode-go` 的 `apiKeyEnv` 是 `OPENCODE_GO_API_KEY`，Pi/OpenCode 用 `OPENCODE_API_KEY`；T3 真实试跑记录见 [2026-12-27-t3.md](../project/trials/2026-12-27-t3.md)）。
 - 不要在 `/etc/agent-groups/env` 或生产环境设置 `AG_E2E_FAKE_RUNTIME`、`AG_FAKE_SCRIPT` 等测试变量。
 - 修改 env 文件后需要重启服务才会重新读取（§8）。**不要把 `systemctl show` 的 Environment 输出贴到日志/聊天**（可能包含环境变量值）。
 

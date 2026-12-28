@@ -57,7 +57,7 @@
 
 OpenCode one-shot 版暴露：每轮冷启动（PONG ~14s、真实任务 80s+、t1 240s 超时）；无法 steer；session 首轮假 quota；`--auto` 让模型能读 hub.log/env token；模型未直接看到 platform MCP 工具时转 shell/curl；token/cost 观测不全。以上都是常驻 driver 应当避免/控制的事项。
 
-M10 常驻 driver 的对应处理：同一 agent 复用常驻 server 与 session（不再每轮冷启动）；steer 走 v2 中途注入；`--auto` 替换为显式 permission ruleset + `permission.asked` 审批（`workspace-write` 默认拒绝 bash/shell）；平台 MCP 直连挂载；空 model 仍默认免费模型。真实 mid-turn steer/cancel、`permission.asked` 与敏感文件读取尚未完整真机验收（fake server 单测 + 真实 v2.6.0 规则层 permission 测试覆盖；当前 own-tmp `ask`/symlink 守卫见 [runtime.md](runtime.md)）。
+M10 常驻 driver 的对应处理：同一 agent 复用常驻 server 与 session（不再每轮冷启动）；steer 走 v2 中途注入；`--auto` 替换为显式 permission ruleset + `permission.asked` 审批（`workspace-write` 默认拒绝 bash/shell）；平台 MCP 直连挂载；空 model 仍默认免费模型。真实 mid-turn steer/cancel 已真机验收（2026-12-28，见 [runtime.md](runtime.md)「真实 runtime 矩阵验证」）；`permission.asked` 与敏感文件读取尚未完整真机验收（fake server 单测 + 真实 v2.6.0 规则层 permission 测试覆盖；当前 own-tmp `ask`/symlink 守卫见 [runtime.md](runtime.md)）。
 
 ## 相关
 

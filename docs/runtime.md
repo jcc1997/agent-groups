@@ -6,7 +6,7 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 |---|---|---|---|
 | **Claude Code** | 长驻 `claude -p --input-format stream-json --output-format stream-json` | 已符合常驻标准 | 使用本机 `claude` CLI 登录态；per-agent workspace；权限模式映射见下 |
 | **Codex** | 长驻 `codex app-server` JSON-RPC | 已符合常驻标准 | `codex login`；每 agent 独立 `CODEX_HOME`，只读复制用户配置；thread sandbox 跟随权限模式（见下） |
-| **Pi** | 长驻 `pi --mode rpc` | 已接入（常驻 driver）；真机回合尚未补齐验收 | provider 凭据走 hub/node 环境变量；usage 汇总回合内 `turn_end` 的 message/toolResults usage |
+| **Pi** | 长驻 `pi --mode rpc` | 已符合常驻标准；真实两轮 / 忙时 steer / cancel 已验证（2026-12-28） | provider 凭据走 hub/node 环境变量；usage 汇总回合内 `turn_end` 的 message/toolResults usage |
 | **DSH** | 长驻 DSH Host + plugin（Unix socket） | 已符合常驻标准 | 由 DSH 插件控制面连接；per-agent `DSH_HOME`；provider 凭据走环境；usage 由插件汇总回合内 `assistant/message` step usage |
 | **OpenCode** | 长驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1`（v2 HTTP API + SSE） | 已符合常驻标准（M10 完成，`c8fbab9`） | 见下方「OpenCode 现状」 |
 | `fake` | 进程内假 agent | 仅测试/开发 | `AG_E2E_FAKE_RUNTIME=1`；不调用模型，不可作为正式 runtime |
@@ -51,15 +51,15 @@ Niuma→Leader 伪造 `data.interrupt`、Leader→CoS、CoS 在非 Leader 房、
 
 用户可见性：中断成功时消息直接进当前轮，不新增「排队中」状态；驱动拒绝/不支持 steer 时 Hub 自动回退，用户不会看到失败提示，消息在当前轮取消后的新轮处理（Codex 空闲等无需打断的场景就按普通 followup 消息处理）。
 
-五种 Runtime 的代码/测试结论（均为 adapter 源码与 fake/fixture 测试结论；仅 Claude 做了真实 CLI 验证）：
+五种 Runtime 的代码/测试结论（2026-12-28 已用真实 vendor CLI 跑完 basic 两轮、忙时 steer、忙时 cancel，见下方「真实 runtime 矩阵验证」；其余行为仍以 adapter 源码与 fake/fixture 测试为准）：
 
 | Runtime | 忙时 steer | 空闲时 steer | Cancel 行为 | cancel 后已排队 followup |
 |---|---|---|---|---|
-| **Claude** | 支持：向常驻 CLI stdin 注入 stream-json `user` 消息，报告 `applied=steer`；在**下一个 step boundary** 生效，正在运行的工具不会被中止。真实 Claude Code CLI 2.1.358 已验证（见下）。 | adapter 显式降级：`applied=followup`、`degraded=true`、`degradeReason=agent-idle`，并新起一轮；Hub 正常会在空闲时直接发 followup。 | `handleCancel` 丢弃当前 CLI 进程并 `finishTurn("cancelled")`；`CancelResult` ok/cancelled=true。 | 保留：adapter 本地 `queue` 在 `finishTurn` 后由 `dispatchNextQueued` 自动起下一轮。 |
-| **Codex** | 支持：对活跃 turn 调 JSON-RPC `turn/steer`；失败返回 `STEER_REJECTED`，成功 `applied=steer`。 | 不支持：返回 `UNSUPPORTED_MODE`（明确不静默降级）；Hub 回退 followup 新 requestId。 | 调 `turn/interrupt`；失败 `CANCEL_FAILED`；成功 `CancelResult` cancelled=true，之后由 `turn/completed(interrupted)` 收尾。 | 保留：`queuedSends` 在 `turn/completed` 后由 `maybeStartNext` 自动起下一轮（Codex 忙时 steer 被拒不会把消息排进队列，Hub 会 cancel+resend）。 |
-| **Pi** | 支持：RPC `steer`；失败 `SEND_REJECTED`/`SEND_TIMEOUT`/`RUNTIME_EXITED`，成功 `applied=steer` 并上报 `status=steer_queued`。 | 已修复：无活跃/待起轮次时 steer 改为显式降级 `applied=followup`、`degraded=true`、`degradeReason=agent-idle`，发送 RPC `prompt` 新起一轮（此前会返回 applied=steer 但不起轮导致搁置）。 | 上报 `cancelled = current!="" || streaming` 并发送 RPC `abort`；无 adapter 本地 followup 队列（流式 followup 用 Pi 的 `streamingBehavior:"followUp"`）。 | adapter 无本地队列；Pi 服务端在 `abort` 后对流式 followup 队列的处理未做真实 Pi 验证，T6 只覆盖 adapter/fake 测试。 |
-| **OpenCode** | 支持：运行中 POST prompt `delivery:"steer"`；失败 `STEER_FAILED`，成功 `applied=steer`。 | adapter 显式降级：无活跃 turn 时 `applied=followup`、`degraded=true`、`degradeReason=agent-idle` 并新起一轮；有队列时排入本地队列。 | POST `/api/session/{id}/interrupt` 请求打断；宽限期后强制结束并重启 server；`finishTurn` 生成 `cancelled` 的 `turn.end`。 | 保留：本地 `queue` 在取消的 `finishTurn` 后由 `dispatchNextQueued` 自动起下一轮。 |
-| **DSH** | 真实 plugin（`plugins/dsh/lib/host-bridge.js`）在 `isRunning()` 时调用 `agent.steer(message)` 并回 `appliedMode=steer`；失败回 `DELIVER_FAILED` 等错误。 | 真实 plugin 显式降级：`isRunning()==false` 时 `appliedMode=followup`、`degraded=true`、`degradeReason=agent-idle`，调用 `agent.followup` 起新轮。`testdata/fakedsh` / `fake-plugin.mjs` 覆盖 idle 降级与 cancel 协议。 | 调 `runtime.agent.cancel({kind:'user'},{keepInbox:true})`，`CancelResult` ok 且 `cancelled=isRunning()`；失败 `CANCEL_FAILED`。 | 保留：`keepInbox:true` 明确保留排队 inbox，cancel 只打断当前轮，不丢已排队投递；真实 DSH Host 的忙时 steer/cancel 本轮未做真机验收（fakedsh/plugin 代码级）。 |
+| **Claude** | 支持：向常驻 CLI stdin 注入 stream-json `user` 消息，报告 `applied=steer`；在**下一个 step boundary** 生效，正在运行的工具不会被中止。真实 Claude Code CLI 2.1.358 已验证（见下）。 | adapter 显式降级：`applied=followup`、`degraded=true`、`degradeReason=agent-idle`，并新起一轮；Hub 正常会在空闲时直接发 followup。 | `handleCancel` 丢弃当前 CLI 进程并 `finishTurn("cancelled")`；`CancelResult` ok/cancelled=true。真实 Claude Code CLI 2.1.358 已验证：cancel 成功、同 session 下一轮可继续（见下）。 | 保留：adapter 本地 `queue` 在 `finishTurn` 后由 `dispatchNextQueued` 自动起下一轮。 |
+| **Codex** | 支持：对活跃 turn 调 JSON-RPC `turn/steer`；失败返回 `STEER_REJECTED`，成功 `applied=steer`。真实 `codex-cli 0.134.0` 已验证（见下）。 | 不支持：返回 `UNSUPPORTED_MODE`（明确不静默降级）；Hub 回退 followup 新 requestId。 | 调 `turn/interrupt`；失败 `CANCEL_FAILED`；成功 `CancelResult` cancelled=true，之后由 `turn/completed(interrupted)` 收尾。真实 `codex-cli 0.134.0` 已验证：cancel 成功、同 session 下一轮可继续（见下）。 | 保留：`queuedSends` 在 `turn/completed` 后由 `maybeStartNext` 自动起下一轮（Codex 忙时 steer 被拒不会把消息排进队列，Hub 会 cancel+resend）。 |
+| **Pi** | 支持：RPC `steer`；失败 `SEND_REJECTED`/`SEND_TIMEOUT`/`RUNTIME_EXITED`，成功 `applied=steer` 并上报 `status=steer_queued`。真实 `pi 1.6.0` 已验证（见下）。 | 已修复：无活跃/待起轮次时 steer 改为显式降级 `applied=followup`、`degraded=true`、`degradeReason=agent-idle`，发送 RPC `prompt` 新起一轮（此前会返回 applied=steer 但不起轮导致搁置）。 | 上报 `cancelled = current!="" || streaming` 并发送 RPC `abort`；无 adapter 本地 followup 队列（流式 followup 用 Pi 的 `streamingBehavior:"followUp"`）。真实 `pi 1.6.0` 已验证：abort 后同 session 下一轮 followup 正常（见下）。 | adapter 无本地队列；真实 Pi 在 `abort` 后的同 session 下一轮 prompt 已验证正常完成（见下）；流式 followup 队列仍由 adapter/fake 测试覆盖。 |
+| **OpenCode** | 支持：运行中 POST prompt `delivery:"steer"`；失败 `STEER_FAILED`，成功 `applied=steer`。真实 `opencode v2.6.0` 已验证（见下）。 | adapter 显式降级：无活跃 turn 时 `applied=followup`、`degraded=true`、`degradeReason=agent-idle` 并新起一轮；有队列时排入本地队列。 | POST `/api/session/{id}/interrupt` 请求打断；宽限期后强制结束并重启 server；`finishTurn` 生成 `cancelled` 的 `turn.end`。真实 `opencode v2.6.0` 已验证：cancel 成功、同 session 下一轮可继续（见下）。 | 保留：本地 `queue` 在取消的 `finishTurn` 后由 `dispatchNextQueued` 自动起下一轮。 |
+| **DSH** | 真实 plugin（`plugins/dsh/lib/host-bridge.js`）在 `isRunning()` 时调用 `agent.steer(message)` 并回 `appliedMode=steer`；失败回 `DELIVER_FAILED` 等错误。真实 `dsh 0.2.2-rc.5` 已验证（见下）。 | 真实 plugin 显式降级：`isRunning()==false` 时 `appliedMode=followup`、`degraded=true`、`degradeReason=agent-idle`，调用 `agent.followup` 起新轮。`testdata/fakedsh` / `fake-plugin.mjs` 覆盖 idle 降级与 cancel 协议。 | 调 `runtime.agent.cancel({kind:'user'},{keepInbox:true})`，`CancelResult` ok 且 `cancelled=isRunning()`；失败 `CANCEL_FAILED`。真实 `dsh 0.2.2-rc.5` 已验证：cancel 成功、同 session 下一轮可继续（见下）。 | 保留：`keepInbox:true` 明确保留排队 inbox，cancel 只打断当前轮，不丢已排队投递；真实 DSH Host 的忙时 steer/cancel 已验证（见下）。 |
 
 真实 Claude Code 验证（2026-12-26，`claude` 2.1.358）：
 
@@ -69,7 +69,30 @@ AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime/ -run 'TestRealDrive
 
 - `TestRealDriverClaudeMidTurnSteer`：真实 Claude 用 Bash 执行 `sleep 8` 的一轮进行中（TurnStarted 后 2s）发送 `ModeSteer`，返回 `applied=steer`；同一轮只有 1 个 `turn.finished`（status=completed），模型没有回复原指令的 `FIRST_DONE`，而是在工具结束后的下一步收到 steer 文本并回复 `STEERED`（约 8.5s，原 `sleep` 未被中止）；随后同一 session 的第二个 followup 轮正常回复 `SECOND_DONE`。
 - `TestRealDriverClaude`：单轮 `PONG` 仍通过（2.34s）。
-- 未做的真实 CLI 验证：Codex/Pi/OpenCode/DSH 的忙时 steer 与 cancel 仅按 adapter/fake/fixture 测试与源码确认，未在本轮真机跑；Claude 的 cancel 仅由 fakeclaude 测试覆盖（真实 CLI 的 cancel 未单独跑）。
+
+### 真实 runtime 矩阵验证（2026-12-28）
+
+- **测试入口**：`internal/runtime/real_runtime_matrix_test.go`（默认 `t.Skip`，`AG_RUN_REAL_DRIVER_INTEGRATION=1` 门控）；保留原有 `driver_integration_test.go`、`dsh_integration_test.go`、`adapters/opencode/v26_real_test.go`。
+- **环境**：
+  - Pi 需要 Node 22+（本机用 Node 24）；DSH `dsh plugin ... add` 需要 PATH 中可用的 `pnpm`（本机 corepack 缓存缺少 `pnpm.cjs`，使用系统 standalone pnpm）。
+  - Pi/OpenCode 用 `OPENCODE_API_KEY`；DSH 的 `opencode-go` profile 用 `OPENCODE_GO_API_KEY`；凭据只经进程环境变量注入，不打印、不落盘。
+  - Codex 真实测试在临时 HOME 中运行 `codex`：复制 `~/.codex/auth.json` 并去掉 `config.toml` 中本机 Codex 0.134.0 不兼容的 `model_catalog_json` 行（该 catalog 含不支持的 `effort: "max"`），不改用户原配置；其余 runtime 用默认 HOME。
+- **命令**：
+  ```bash
+  AG_RUN_REAL_DRIVER_INTEGRATION=1 AG_RUN_DSH_INTEGRATION=1 OPENCODE_REAL_TEST=1 \
+    OPENCODE_API_KEY=... OPENCODE_GO_API_KEY=... \
+    go test ./internal/runtime ./internal/runtime/adapters/opencode \
+      -run '^Test(RealDriver|RealDSHControlPlaneAndMCP|OpenCodeV26RealRuleLayer)' -v -count=1
+  ```
+- **结果（2026-12-28，17 项全部通过，总耗时约 162s + 1.5s）**：
+  - 版本与路线：Claude Code 2.1.358（`haiku`）、`codex-cli 0.134.0`（`gpt-5.6-luna`）、`pi 1.6.0`（`opencode-go/deepseek-v4.1-flash`）、`dsh 0.2.2-rc.5`（`opencode-go/deepseek-v4.1-flash`）、`opencode v2.6.0`（`opencode-go/deepseek-v4.1-flash`）。
+  - 两轮同 session：Pi/DSH/OpenCode 各完成 `PONG` + `PONG2`，session 不变（Claude/Codex 原有 `TestRealDriverClaude`/`TestRealDriverCodex` 通过）；DSH 控制面 + MCP 真实 Host 测试通过；OpenCode 真实 v2.6 规则层测试通过。
+  - 忙时 steer：Claude/Codex/Pi/DSH/OpenCode 均在 `sleep` 回合中发送 `ModeSteer`，返回 `applied=steer`，只有 1 个 `turn.finished`、回复 `STEERED` 不含 `FIRST_DONE`，随后同 session 第二轮 `SECOND_DONE` 成功。
+  - 忙时 cancel：Claude/Codex/Pi/DSH/OpenCode 均在 `sleep` 回合中 `m.Cancel`，`Cancel` 竞价返回 <=5ms、`turn.finished` 状态为 `cancelled`/`interrupted`/`aborted`、取消事件约 21–25ms；没有 `FIRST_DONE`，只产生 1 个 `turn.finished`，同 session 下一轮 `AFTER_CANCEL` 成功完成。
+  - 补充重复：OpenCode cancel 稳定时序后 5/5 通过；DSH cancel 延后到工具执行后 5/5 通过。
+- **时序说明（真实模型边界）**：OpenCode 的 `tool_start` 在模型开始流式生成工具参数时发出，DSH 插件目前不向 Hub 转发 tool 生命周期事件；如果取消发生在工具真正执行之前，cancel 本身仍立即成功并结束本轮，但会话历史里留着一条未回答的旧用户消息，下一轮模型可能继续旧指令（例如再跑 `sleep 30` 回 `FIRST_DONE`）。这是中断后模型上下文行为，不是 adapter/session 状态错误；矩阵测试在确认工具已开始执行后再取消，断言保持严格（取消快、单 finish、无旧结果、下一轮新结果、session 不变）。早期取消后的模型续跑行为记为产品观察项，首版本后评估是否注入取消标记。
+- **仍未做的真实环境项**：各 runtime 同 Hub+Node 的 stop→start 会话恢复专项（OpenCode 已有 M10 真实两轮含 stop→start，其余 runtime 矩阵测试只覆盖同进程/同 session 两轮）、Boss 插话的真实 UI 场景（E2E F13 fake runtime；T4 OpenCode 真机）、OpenCode `permission.asked→reply→ReadTool` 端到端与 own-tmp/symlink 拒绝、DSH 控制面/真实 Host 以外未覆盖项。
+- **证据保存**：本机 `.dev/evidence/real-runtime-matrix-20261228204847.txt`（sha256 `0602aa3571504e959588f480a32c81f6963397fbf7474af360c47b4e8f9c783a`）；补充 OpenCode/DSH 5 连证据分别 `real-opencode-cancel-wait-exec-20261228203626.txt`（sha256 `977bb9fddd78b0ef8c0d17a19d01f270e2db363c5b72c4f178ac1237638cfbf1`）、`real-dsh-cancel-6s-20261228204746.txt`（sha256 `7f247852e1f49482a4d63b9ae27457c897f26af2243b03cf794be13da46aacc0`）；`.dev/evidence/` 不入库。
 
 ## 断线、Hub 重启与超时接续（4-T7，2026-12-26）
 
@@ -119,7 +142,7 @@ AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime/ -run 'TestRealDrive
 - 权限：不再使用 `--auto`；每个 session 下发显式 permission ruleset，`permission.asked` 由 driver 自动应答——默认 `workspace-write` 允许平台 MCP 与 workspace 内读写，拒绝敏感读取（hub.log / hub-data / 凭据等）与 workspace 外读/写，并**默认拒绝 bash/shell**（OpenCode v2 bash 无 OS sandbox；`danger-full-access` 为显式 opt-in，敏感读取仍拒绝）；`read-only` 拒绝变更操作。**Node 本地工具 tmp 读取**：OpenCode v2.6.0 规则匹配是字面路径、最后匹配生效（workspace 内文件由 `FileAccess.resolve` 转成相对 resource，如 `.agent-groups/tmp/<run>/output.txt`）。因此本 agent 自己 `<cwd>/.agent-groups/tmp/**` 的读取规则是 **`ask`（不是 allow）**：强制进入 driver 的 `permissionDecision`，先解析 symlink/真实路径，只有仍落在该 agent 自己的 tmp 根内才放行；symlink 逃逸、tmp 根被 symlink 替换或目标缺失一律 reject（**含 `danger-full-access`**）。其他 `.agent-groups`（绝对路径与相对路径）在规则层 `deny`（修复相对 `.agent-groups` 落入基线 allow 的问题）；tmp 内写入/编辑在 `workspace-write` 下仍拒绝。说明：OpenCode 规则层不跟随 symlink，其他普通 workspace 路径的既有 symlink 行为不在本改动范围。
 - turn 超时（M14，2026-12-18）：基于活跃 turn 所属 session 的**进展事件重置的空闲计时**（text delta、tool input/called/success/failed、usage.updated、execution.started、permission.asked）；其他 session、超时/取消后的迟到事件与未知事件不续命（取消/超时后启动的下一轮须先收到自己的 `execution.started` 才接受进展重置）。默认空闲预算 **10 分钟**，显式配置上限 **30 分钟**（manager 对 OpenCode 保证 ≥30s；显式 >175s 的 OpenCode 覆盖不再被截断）；其他 runtime 的 driver 默认 170s 与 manager 的 30s–175s 显式覆盖校验不变。真正静默超时 → interrupt → `TURN_TIMEOUT`（`code`/`message`/`retryable` 形状不变，可恢复）；可重试 `TURN_TIMEOUT` 由 supervisor 分类为可恢复 `stalled`（保留 `lastError`/kind=timeout），下一轮 `turn.finished`/`idle` 后沿用原 session 继续；若分类为终态 `error`，`lastError` 在 agent 保持 `error`（如 `turn.finished` 映射 idle 被拒绝）时保留，只有成功转换到 running/idle 才清除。
 - **异步 prompt / 取消 / 超时 / 幂等（RT-13）**：`POST /api/session/{id}/prompt`（新 turn 与 steer）在独立 goroutine 执行并经 `promptResults` 回投事件循环，prompt 在途时事件循环仍处理 SSE/cancel/timeout/stop；prompt 请求 ctx 派生自 adapter 生命周期 ctx（stop/Close 或取消单次请求都会中止 HTTP），超时 `defaultPromptTimeout = 10s`，低于上游 Manager `RequestTimeout` 与 Node `nodeDeliverAckTimeout` 20s，慢/挂起 prompt 先得到确定的 `SPAWN_FAILED`/`PROMPT_FAILED`/`STEER_FAILED` 而不是让上游 `DELIVER_TIMEOUT`。取消在途的新 turn prompt 立即返回 `cancel_result(cancelled=true)` 与 `send_result(CANCELLED)`，迟到结果按 generation 丢弃，不会开启或覆盖新 turn；turn 结束/取消/超时时在途 steer 一律取消并回 `STEER_FAILED`，不会落到后续 turn；prompt 在途期间该 session 的 SSE 事件先有界缓存（2048 条），接受后回放、失败丢弃；stop/Close 取消并等待所有后台 HTTP goroutine（prompt/permission/interrupt）退出不泄漏。**prompt 幂等键**：使用 OpenCode v2 `session.prompt` 的 `id` 字段（同 id 重复提交返回原 item、不新增第二条消息/turn；跨 session 复用返回 409）；driver 协议 send 帧新增加法字段 `idempotencyKey`（supervisor 填 `SendWithRequestID` 的 delivery requestId），OpenCode adapter 以 `msg_ag_<sha256(sessionID + idempotencyKey||requestId)[:16]>` 作为 prompt `id`，同一 delivery 的重试（含 adapter 重启）复用同一 id，不同 delivery/会话得到不同 id。已知边界：若首次 prompt 已被 OpenCode 接受但 ack 在预算内未返回，adapter 报失败并由上层重试；重试按同一 id 去重不会重复 turn，但首次执行的迟到或已结束 SSE 事件可能已错过，重试建立的本地 turn 可能只能等空闲超时或取消收尾。
-- 已知边界：真实 Mac 的 mid-turn steer/cancel、`permission.asked→reply→ReadTool` 端到端与 own-tmp 读取/symlink 拒绝尚未做真机验收（fake server 单测 + 真实 v2.6.0 规则层 permission 测试覆盖）；SSE 断线重连不重放已错过事件；空 model 默认免费 `opencode/deepseek-v4.1-flash-free`；OpenCode v2 的 `GET /api/config` 会回显 env 明文，因此本地 API URL / password 只在 driver 内使用、不对外泄露。
+- 已知边界：真实 Mac 的 mid-turn steer/cancel 已真机验收（2026-12-28，见「真实 runtime 矩阵验证」；早期取消窗口见该节时序说明）；`permission.asked→reply→ReadTool` 端到端与 own-tmp 读取/symlink 拒绝尚未做真机验收（fake server 单测 + 真实 v2.6.0 规则层 permission 测试覆盖）；SSE 断线重连不重放已错过事件；空 model 默认免费 `opencode/deepseek-v4.1-flash-free`；OpenCode v2 的 `GET /api/config` 会回显 env 明文，因此本地 API URL / password 只在 driver 内使用、不对外泄露。
 - 接入历史（M8 one-shot 接入与当时限制）与常驻 spike 已移出工作树，见 [history.md](history.md)（历史 M8/M10 记录）；当前实现以本节为准。
 
 ## Token 用量：Pi 与 DSH（RT-03）

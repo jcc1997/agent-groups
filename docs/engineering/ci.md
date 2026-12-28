@@ -99,7 +99,7 @@ go test ./internal/runtime -run TestRuntimeConformance -count=3
 
 ### make test-race
 
-`go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1`：Node 生命周期、全部 runtime 包/适配器，以及承载投递/并发/恢复逻辑的 `internal/app`、`internal/hub` 与 SQLite 存储层 `internal/infra/sqlite` 的 race 检测（ENG-12 起）。依赖 Go + C 编译器/cgo；其余不需要。`-count=1` 禁用测试缓存。2026-12-28 本机高负载（load ~17）实测三包：`internal/app` 174.1s、`internal/hub` 28.4s、`internal/infra/sqlite` 9.5s，合计约 3:06（CPU 169s，Go 按包并行）；CI 在 verify（main/restart push 与 release）跑整个目标，受 90 分钟 job 超时保护。需要真实 vendor CLI 的 smoke 默认 `t.Skip`（如 `AG_RUN_REAL_DRIVER_INTEGRATION=1`、`AG_RUN_DSH_INTEGRATION=1`、`OPENCODE_REAL_TEST=1`），不属于确定性门禁、不计为通过；确定性测试没有跳过开关。
+`go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1`：Node 生命周期、全部 runtime 包/适配器，以及承载投递/并发/恢复逻辑的 `internal/app`、`internal/hub` 与 SQLite 存储层 `internal/infra/sqlite` 的 race 检测（ENG-12 起）。依赖 Go + C 编译器/cgo；其余不需要。`-count=1` 禁用测试缓存。2026-12-28 本机高负载（load ~17）实测三包：`internal/app` 174.1s、`internal/hub` 28.4s、`internal/infra/sqlite` 9.5s，合计约 3:06（CPU 169s，Go 按包并行）；CI 在 verify（main/restart push 与 release）跑整个目标，受 90 分钟 job 超时保护。需要真实 vendor CLI 的 smoke 默认 `t.Skip`（如 `AG_RUN_REAL_DRIVER_INTEGRATION=1`、`AG_RUN_DSH_INTEGRATION=1`、`OPENCODE_REAL_TEST=1`），不属于确定性门禁、不计为通过；确定性测试没有跳过开关。真实 runtime 矩阵（`internal/runtime/real_runtime_matrix_test.go`，含 Claude cancel、Codex/Pi/DSH/OpenCode 忙时 steer/cancel、Pi/DSH/OpenCode 真实两轮）同样由这些环境变量门控；Pi 需 Node 22+（用 Node 24），DSH 插件安装需 PATH 中有可用 `pnpm`，Pi/OpenCode 用 `OPENCODE_API_KEY`，DSH 用 `OPENCODE_GO_API_KEY`，详见 [runtime.md](../runtime.md)「真实 runtime 矩阵验证」。
 
 ### make test-distributed
 
