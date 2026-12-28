@@ -546,3 +546,280 @@ func TestCodexTerminalErrorEmitsTerminalErrorEvent(t *testing.T) {
 		t.Fatalf("adapter exit: %v", err)
 	}
 }
+
+// codexTurnEndUsage returns the turn.end usage object from frames (nil/false
+// when the event carried no usage field).
+func codexTurnEndUsage(t *testing.T, frames []*adapterproto.Frame) (map[string]any, bool) {
+	t.Helper()
+	var end *adapterproto.Frame
+	for _, frame := range frames {
+		if frame.Type == "event" && frame.Event == "turn.end" {
+			end = frame
+		}
+	}
+	if end == nil {
+		t.Fatalf("no turn.end frame: %v", describeCodexFrames(frames))
+	}
+	var data struct {
+		Reason string         `json:"reason"`
+		Usage  map[string]any `json:"usage"`
+	}
+	if err := json.Unmarshal(end.Data, &data); err != nil {
+		t.Fatalf("decode turn.end: %v (%s)", err, end.Data)
+	}
+	if data.Usage == nil {
+		return nil, false
+	}
+	return data.Usage, true
+}
+
+func assertCodexTurnUsage(t *testing.T, label string, usage map[string]any, input, output, reasoning, cacheRead, cacheWrite float64) {
+	t.Helper()
+	if usage == nil {
+		t.Fatalf("%s: turn.end carried no usage", label)
+	}
+	num := func(v any) float64 {
+		f, _ := v.(float64)
+		return f
+	}
+	cache, _ := usage["cache"].(map[string]any)
+	got := map[string]float64{
+		"input":       num(usage["input"]),
+		"output":      num(usage["output"]),
+		"reasoning":   num(usage["reasoning"]),
+		"cache.read":  num(cache["read"]),
+		"cache.write": num(cache["write"]),
+	}
+	want := map[string]float64{
+		"input": input, "output": output, "reasoning": reasoning,
+		"cache.read": cacheRead, "cache.write": cacheWrite,
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("%s: usage[%s] = %v, want %v (full=%#v)", label, k, got[k], v, usage)
+		}
+	}
+	for k := range usage {
+		switch k {
+		case "input", "output", "reasoning", "cache":
+		default:
+			t.Fatalf("%s: unexpected usage key %q: %#v", label, k, usage)
+		}
+	}
+	for k := range cache {
+		if k != "read" && k != "write" {
+			t.Fatalf("%s: unexpected cache key %q: %#v", label, k, cache)
+		}
+	}
+}
+
+// TestCodexTurnUsageMapsTokenUsageNotification pins RT-03 for Codex: app-server
+// `thread/tokenUsage/updated` carries tokenUsage.total as thread-cumulative
+// TokenUsageBreakdown counters. The adapter maps them to the shared shape
+// (input exclusive of cache.read; Codex has no cache-write counter) and puts
+// the turn delta on turn.end.
+func TestCodexTurnUsageMapsTokenUsageNotification(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
+	testutil.InstallFakeCLI(t, fake, "codex")
+	t.Setenv("FAKE_CODEX_TOKEN_USAGE_TURNS", `[
+		{"inputTokens":100,"cachedInputTokens":20,"outputTokens":30,"reasoningOutputTokens":5}
+	]`)
+
+	harness, _ := startCodex(t, nil)
+	waitReady(t, harness, "thread-1")
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "usage-1", Text: "count tokens", Mode: "followup"})
+	if res := harness.WaitResult(t, "usage-1", 5*time.Second); !res.OKValue() {
+		t.Fatalf("send_result = %+v", res)
+	}
+	usage, ok := codexTurnEndUsage(t, collectCodexFramesUntilTurnEnd(t, harness, 5*time.Second))
+	if !ok {
+		t.Fatalf("turn.end carried no usage")
+	}
+	// inputTokens 100 includes cachedInputTokens 20 -> input 80, cache.read 20.
+	assertCodexTurnUsage(t, "turn1", usage, 80, 30, 5, 20, 0)
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+// TestCodexUsageAbsentOmitsTurnEndUsage verifies a turn with no token usage
+// notification emits no usage field instead of fabricated zeros.
+func TestCodexUsageAbsentOmitsTurnEndUsage(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
+	testutil.InstallFakeCLI(t, fake, "codex")
+
+	harness, _ := startCodex(t, nil)
+	waitReady(t, harness, "thread-1")
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "nousage-1", Text: "no usage", Mode: "followup"})
+	if res := harness.WaitResult(t, "nousage-1", 5*time.Second); !res.OKValue() {
+		t.Fatalf("send_result = %+v", res)
+	}
+	if _, ok := codexTurnEndUsage(t, collectCodexFramesUntilTurnEnd(t, harness, 5*time.Second)); ok {
+		t.Fatalf("turn.end unexpectedly carried usage")
+	}
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+// TestCodexUsageDeltaAcrossTurnsAndDuplicateNotification pins delta semantics:
+// each turn reports only its increment over the previous thread-cumulative
+// total, and a duplicated notification with the same total adds nothing.
+func TestCodexUsageDeltaAcrossTurnsAndDuplicateNotification(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
+	testutil.InstallFakeCLI(t, fake, "codex")
+	t.Setenv("FAKE_CODEX_TOKEN_USAGE_TURNS", `[
+		{"inputTokens":100,"cachedInputTokens":20,"outputTokens":30,"reasoningOutputTokens":5},
+		{"inputTokens":250,"cachedInputTokens":70,"outputTokens":80,"reasoningOutputTokens":12}
+	]`)
+	t.Setenv("FAKE_CODEX_USAGE_DUPLICATE", "1")
+
+	harness, _ := startCodex(t, nil)
+	waitReady(t, harness, "thread-1")
+	for _, tc := range []struct {
+		requestID string
+		label     string
+		input     float64
+		output    float64
+		reasoning float64
+		read      float64
+	}{
+		{requestID: "turn-1", label: "turn1", input: 80, output: 30, reasoning: 5, read: 20},
+		{requestID: "turn-2", label: "turn2", input: 100, output: 50, reasoning: 7, read: 50},
+	} {
+		harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: tc.requestID, Text: tc.requestID, Mode: "followup"})
+		if res := harness.WaitResult(t, tc.requestID, 5*time.Second); !res.OKValue() {
+			t.Fatalf("%s send_result = %+v", tc.requestID, res)
+		}
+		usage, ok := codexTurnEndUsage(t, collectCodexFramesUntilTurnEnd(t, harness, 5*time.Second))
+		if !ok {
+			t.Fatalf("%s: turn.end carried no usage", tc.label)
+		}
+		assertCodexTurnUsage(t, tc.label, usage, tc.input, tc.output, tc.reasoning, tc.read, 0)
+	}
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+// TestCodexUsageRollbackUsesCurrentValue verifies a cumulative total that goes
+// backwards is treated as the current value for that turn (no negative delta).
+func TestCodexUsageRollbackUsesCurrentValue(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
+	testutil.InstallFakeCLI(t, fake, "codex")
+	t.Setenv("FAKE_CODEX_TOKEN_USAGE_TURNS", `[
+		{"inputTokens":100,"cachedInputTokens":10,"outputTokens":20,"reasoningOutputTokens":2},
+		{"inputTokens":40,"cachedInputTokens":5,"outputTokens":3,"reasoningOutputTokens":1}
+	]`)
+
+	harness, _ := startCodex(t, nil)
+	waitReady(t, harness, "thread-1")
+	for _, tc := range []struct {
+		requestID string
+		label     string
+		input     float64
+		output    float64
+		reasoning float64
+		read      float64
+	}{
+		{requestID: "rb-1", label: "turn1", input: 90, output: 20, reasoning: 2, read: 10},
+		{requestID: "rb-2", label: "turn2", input: 35, output: 3, reasoning: 1, read: 5},
+	} {
+		harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: tc.requestID, Text: tc.requestID, Mode: "followup"})
+		if res := harness.WaitResult(t, tc.requestID, 5*time.Second); !res.OKValue() {
+			t.Fatalf("%s send_result = %+v", tc.requestID, res)
+		}
+		usage, ok := codexTurnEndUsage(t, collectCodexFramesUntilTurnEnd(t, harness, 5*time.Second))
+		if !ok {
+			t.Fatalf("%s: turn.end carried no usage", tc.label)
+		}
+		assertCodexTurnUsage(t, tc.label, usage, tc.input, tc.output, tc.reasoning, tc.read, 0)
+	}
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+// TestCodexUsageResumesFromPersistedBaseline proves a resumed thread after an
+// adapter restart reports only the new per-turn delta against the persisted
+// thread baseline, then updates (0600) that baseline.
+func TestCodexUsageResumesFromPersistedBaseline(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
+	testutil.InstallFakeCLI(t, fake, "codex")
+	agentDir := t.TempDir()
+	t.Setenv("AG_AGENT_DIR", agentDir)
+	t.Setenv("FAKE_CODEX_TOKEN_USAGE_TURNS", `[
+		{"inputTokens":80,"cachedInputTokens":10,"outputTokens":20,"reasoningOutputTokens":4}
+	]`)
+	statePath := filepath.Join(agentDir, "codex-usage.json")
+	// Previous adapter run ended thread-1 at cumulative input 30, output 10,
+	// reasoning 2, cacheRead 5 (raw inputTokens 35 includes cached 5).
+	if err := os.WriteFile(statePath, []byte(`{"threadId":"thread-1","input":30,"output":10,"reasoning":2,"cacheRead":5,"cacheWrite":0}`), 0o600); err != nil {
+		t.Fatalf("write usage baseline: %v", err)
+	}
+	adapter, err := codex.New(codex.Config{
+		Config: adapterproto.Config{
+			AgentID:        "ag-codex-usage",
+			Runtime:        "codex",
+			Model:          "gpt-5.6-luna",
+			Provider:       "custom",
+			Cwd:            agentDir,
+			SessionID:      "thread-1",
+			PermissionMode: "workspace-write",
+			Env:            map[string]string{"AG_AGENT_DIR": agentDir},
+		},
+		CodexHome: filepath.Join(agentDir, "codex-home"),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	harness := testutil.StartAdapter(t, adapter.Run)
+	waitReady(t, harness, "thread-1")
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "resume-1", Text: "resume counting", Mode: "followup"})
+	if res := harness.WaitResult(t, "resume-1", 5*time.Second); !res.OKValue() {
+		t.Fatalf("send_result = %+v", res)
+	}
+	usage, ok := codexTurnEndUsage(t, collectCodexFramesUntilTurnEnd(t, harness, 5*time.Second))
+	if !ok {
+		t.Fatalf("resumed turn end carried no usage")
+	}
+	// Current cumulative mapped counters: input 80-10=70, output 20,
+	// reasoning 4, cacheRead 10. Delta vs persisted baseline: 40/10/2/5.
+	assertCodexTurnUsage(t, "resumed turn", usage, 40, 10, 2, 5, 0)
+
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("read updated baseline: %v", err)
+	}
+	var persisted struct {
+		ThreadID   string  `json:"threadId"`
+		Input      float64 `json:"input"`
+		Output     float64 `json:"output"`
+		Reasoning  float64 `json:"reasoning"`
+		CacheRead  float64 `json:"cacheRead"`
+		CacheWrite float64 `json:"cacheWrite"`
+	}
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatalf("decode updated baseline: %v (%s)", err, raw)
+	}
+	if persisted.ThreadID != "thread-1" || persisted.Input != 70 || persisted.Output != 20 ||
+		persisted.Reasoning != 4 || persisted.CacheRead != 10 || persisted.CacheWrite != 0 {
+		t.Fatalf("persisted baseline = %+v, want thread-1 70/20/4/10/0", persisted)
+	}
+	if info, err := os.Stat(statePath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("usage baseline mode = %v err=%v, want 0600", info, err)
+	}
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}

@@ -15,6 +15,9 @@
 //	                              adapter's resume startup grace)
 //	FAKE_CLAUDE_RECORD=<path>     append received message texts
 //	FAKE_CLAUDE_DUMP_ENV=<path>   write selected child env vars as JSON (test evidence)
+//	FAKE_CLAUDE_USAGE=<json>      include this usage object on every result event
+//	FAKE_CLAUDE_USAGE_TURNS=<json> JSON array; turn N uses element N-1 (overrides
+//	                              FAKE_CLAUDE_USAGE; extra turns carry no usage)
 package main
 
 import (
@@ -151,7 +154,7 @@ func main() {
 					"content": []any{map[string]any{"type": "text", "text": final}},
 				},
 			})
-			emit(map[string]any{
+			result := map[string]any{
 				"type":            "result",
 				"subtype":         "success",
 				"is_error":        false,
@@ -159,9 +162,13 @@ func main() {
 				"session_id":      session,
 				"duration_ms":     1,
 				"num_turns":       1 + numSteers,
-				"total_cost_usd":  0,
+				"total_cost_usd":  0.0123,
 				"terminal_reason": "completed",
-			})
+			}
+			if usage := usageForTurn(seq); usage != nil {
+				result["usage"] = usage
+			}
+			emit(result)
 			close(done)
 		}(text, turnSeq)
 		// Wait for the turn to finish before accepting the next idle turn, but
@@ -182,6 +189,22 @@ func emit(v any) {
 		return
 	}
 	_, _ = os.Stdout.Write(append(data, '\n'))
+}
+
+// usageForTurn returns the result.usage object for the seq-th turn, or nil
+// when no usage env knob is configured / invalid.
+func usageForTurn(seq int) any {
+	if raw := strings.TrimSpace(os.Getenv("FAKE_CLAUDE_USAGE_TURNS")); raw != "" {
+		var turns []json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &turns); err != nil || seq < 1 || seq > len(turns) {
+			return nil
+		}
+		return turns[seq-1]
+	}
+	if raw := strings.TrimSpace(os.Getenv("FAKE_CLAUDE_USAGE")); raw != "" && json.Valid([]byte(raw)) {
+		return json.RawMessage(raw)
+	}
+	return nil
 }
 
 func holdDuration() time.Duration {

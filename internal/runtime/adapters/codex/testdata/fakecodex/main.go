@@ -19,6 +19,13 @@
 //	                           exit(1) right after the first n thread/start
 //	                           responses (drives manager restart/backoff tests)
 //	FAKE_CODEX_DUMP_ENV=<path> write selected child env vars as JSON (test evidence)
+//	FAKE_CODEX_TOKEN_USAGE_TURNS=<json>
+//	                           JSON array of thread-cumulative TokenUsageBreakdown
+//	                           totals ({"inputTokens","cachedInputTokens","outputTokens",
+//	                           "reasoningOutputTokens"}); process-local turn N emits
+//	                           thread/tokenUsage/updated with total=element N-1
+//	                           and a fixed sentinel `last` breakdown
+//	FAKE_CODEX_USAGE_DUPLICATE=1 emit the token usage notification twice per turn
 package main
 
 import (
@@ -128,7 +135,8 @@ func handle(req rpcRequest) {
 			}
 		}
 		hold := holdDuration()
-		go completeTurn(turnID, hold)
+		seq := turnSeq
+		go completeTurn(turnID, seq, hold)
 	case "turn/steer":
 		steered = true
 		var params struct {
@@ -158,7 +166,7 @@ func handle(req rpcRequest) {
 	}
 }
 
-func completeTurn(turnID string, hold time.Duration) {
+func completeTurn(turnID string, seq int, hold time.Duration) {
 	if hold > 0 {
 		deadline := time.Now().Add(hold)
 		for time.Now().Before(deadline) {
@@ -171,6 +179,7 @@ func completeTurn(turnID string, hold time.Duration) {
 			return
 		}
 	}
+	emitTokenUsage(turnID, seq)
 	text := "PONG"
 	if steered {
 		text = "STEERED"
@@ -182,6 +191,49 @@ func completeTurn(turnID string, hold time.Duration) {
 	})
 	notify("thread/status/changed", map[string]any{"threadId": "thread-1", "status": map[string]any{"type": "idle"}})
 	finishTurn(turnID, "completed")
+}
+
+type tokenUsageBreakdown struct {
+	TotalTokens           int64 `json:"totalTokens"`
+	InputTokens           int64 `json:"inputTokens"`
+	CachedInputTokens     int64 `json:"cachedInputTokens"`
+	OutputTokens          int64 `json:"outputTokens"`
+	ReasoningOutputTokens int64 `json:"reasoningOutputTokens"`
+}
+
+// emitTokenUsage sends thread/tokenUsage/updated for the seq-th turn when
+// FAKE_CODEX_TOKEN_USAGE_TURNS is configured. The element is the thread-
+// cumulative `total`; `last` is a fixed sentinel so the adapter cannot pass by
+// reading `last` instead of `total`.
+func emitTokenUsage(turnID string, seq int) {
+	raw := strings.TrimSpace(os.Getenv("FAKE_CODEX_TOKEN_USAGE_TURNS"))
+	if raw == "" {
+		return
+	}
+	var turns []tokenUsageBreakdown
+	if err := json.Unmarshal([]byte(raw), &turns); err != nil || seq < 1 || seq > len(turns) {
+		return
+	}
+	total := turns[seq-1]
+	if total.TotalTokens == 0 {
+		total.TotalTokens = total.InputTokens + total.OutputTokens
+	}
+	params := map[string]any{
+		"threadId": "thread-1",
+		"turnId":   turnID,
+		"tokenUsage": map[string]any{
+			"total": total,
+			"last": tokenUsageBreakdown{
+				TotalTokens: 2, InputTokens: 1, CachedInputTokens: 0,
+				OutputTokens: 1, ReasoningOutputTokens: 0,
+			},
+			"modelContextWindow": 258400,
+		},
+	}
+	notify("thread/tokenUsage/updated", params)
+	if os.Getenv("FAKE_CODEX_USAGE_DUPLICATE") == "1" {
+		notify("thread/tokenUsage/updated", params)
+	}
 }
 
 func finishTurn(turnID, status string) {
