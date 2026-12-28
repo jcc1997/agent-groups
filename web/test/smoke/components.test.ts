@@ -2,6 +2,7 @@ import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ToastHost from '../../src/components/ui/ToastHost.vue'
+import Button from '../../src/components/ui/Button.vue'
 import Tabs from '../../src/components/ui/Tabs.vue'
 import Switch from '../../src/components/ui/Switch.vue'
 import { useUiStore } from '../../src/stores/ui'
@@ -20,8 +21,14 @@ describe('ToastHost.vue (real Pinia store + DOM events)', () => {
     ui.toast('保存失败', 'error')
     await nextTick()
 
+    const host = document.body.querySelector('.toast-host')
+    expect(host?.getAttribute('aria-live')).toBe('polite')
+
     const rendered = Array.from(document.body.querySelectorAll<HTMLElement>('[data-testid="toast"]'))
-    expect(rendered.map((element) => element.textContent?.trim())).toEqual(['已保存', '保存失败'])
+    expect(rendered.map((element) => element.querySelector('.toast__message')?.textContent?.trim())).toEqual([
+      '已保存',
+      '保存失败',
+    ])
     expect(rendered[0]?.classList.contains('toast--ok')).toBe(true)
     expect(rendered[1]?.classList.contains('toast--error')).toBe(true)
 
@@ -29,7 +36,9 @@ describe('ToastHost.vue (real Pinia store + DOM events)', () => {
     await nextTick()
 
     const remaining = Array.from(document.body.querySelectorAll<HTMLElement>('[data-testid="toast"]'))
-    expect(remaining.map((element) => element.textContent?.trim())).toEqual(['保存失败'])
+    expect(remaining.map((element) => element.querySelector('.toast__message')?.textContent?.trim())).toEqual([
+      '保存失败',
+    ])
     expect(ui.toasts.map((item) => item.id)).toEqual([2])
     expect(wrapper.exists()).toBe(true)
   })
@@ -50,6 +59,100 @@ describe('ToastHost.vue (real Pinia store + DOM events)', () => {
     await nextTick()
     expect(document.body.querySelectorAll('[data-testid="toast"]')).toHaveLength(0)
     expect(ui.toasts).toEqual([])
+  })
+
+  it('keeps error toasts for 8s, exposes a labelled close button and clears the timer on close', async () => {
+    const ui = useUiStore()
+    mount(ToastHost, { attachTo: document.body })
+
+    ui.toast('保存失败', 'error')
+    await nextTick()
+    const toast = document.body.querySelector<HTMLElement>('[data-testid="toast"]')
+    const close = toast?.querySelector<HTMLButtonElement>('[data-testid="toast-close"]')
+    expect(close).toBeTruthy()
+    expect(close?.tagName).toBe('BUTTON')
+    expect(close?.getAttribute('type')).toBe('button')
+    expect(close?.getAttribute('aria-label')).toBe('关闭提示')
+
+    vi.advanceTimersByTime(2600)
+    await nextTick()
+    expect(document.body.querySelectorAll('[data-testid="toast"]')).toHaveLength(1)
+
+    close?.click()
+    await nextTick()
+    expect(document.body.querySelectorAll('[data-testid="toast"]')).toHaveLength(0)
+    expect(ui.toasts).toEqual([])
+
+    vi.advanceTimersByTime(20_000)
+    await nextTick()
+    expect(document.body.querySelectorAll('[data-testid="toast"]')).toHaveLength(0)
+  })
+
+  it('pauses the countdown while hovered and resumes the remaining time on mouseleave', async () => {
+    const ui = useUiStore()
+    mount(ToastHost, { attachTo: document.body })
+
+    ui.toast('悬停提示')
+    await nextTick()
+    const toast = document.body.querySelector<HTMLElement>('[data-testid="toast"]')!
+
+    vi.advanceTimersByTime(1000)
+    toast.dispatchEvent(new MouseEvent('mouseenter'))
+    vi.advanceTimersByTime(10_000)
+    await nextTick()
+    expect(document.body.querySelectorAll('[data-testid="toast"]')).toHaveLength(1)
+
+    toast.dispatchEvent(new MouseEvent('mouseleave'))
+    vi.advanceTimersByTime(1599)
+    await nextTick()
+    expect(document.body.querySelectorAll('[data-testid="toast"]')).toHaveLength(1)
+
+    vi.advanceTimersByTime(1)
+    await nextTick()
+    expect(document.body.querySelectorAll('[data-testid="toast"]')).toHaveLength(0)
+    expect(ui.toasts).toEqual([])
+  })
+
+  it('pauses the countdown while focus is inside the toast and resumes on focusout', async () => {
+    const ui = useUiStore()
+    mount(ToastHost, { attachTo: document.body })
+
+    ui.toast('聚焦提示', 'info')
+    await nextTick()
+    const toast = document.body.querySelector<HTMLElement>('[data-testid="toast"]')!
+    const close = toast.querySelector<HTMLButtonElement>('[data-testid="toast-close"]')!
+
+    vi.advanceTimersByTime(1000)
+    close.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    vi.advanceTimersByTime(10_000)
+    await nextTick()
+    expect(document.body.querySelectorAll('[data-testid="toast"]')).toHaveLength(1)
+
+    close.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    vi.advanceTimersByTime(2999)
+    await nextTick()
+    expect(document.body.querySelectorAll('[data-testid="toast"]')).toHaveLength(1)
+
+    vi.advanceTimersByTime(1)
+    await nextTick()
+    expect(document.body.querySelectorAll('[data-testid="toast"]')).toHaveLength(0)
+  })
+})
+
+describe('Button.vue loading state', () => {
+  it('keeps aria-busy and a spinner while loading and blocks clicks', async () => {
+    const onClick = vi.fn()
+    const wrapper = mount(Button, {
+      props: { loading: true, onClick },
+      slots: { default: '保存' },
+    })
+    const button = wrapper.get('button')
+    expect(button.attributes('aria-busy')).toBe('true')
+    expect(button.attributes('disabled')).toBeDefined()
+    const spinner = wrapper.get('.btn-spinner')
+    expect(spinner.attributes('aria-hidden')).toBe('true')
+    await button.trigger('click')
+    expect(onClick).not.toHaveBeenCalled()
   })
 })
 

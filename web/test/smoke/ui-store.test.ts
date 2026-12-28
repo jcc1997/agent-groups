@@ -33,7 +33,7 @@ describe('ui store (real Pinia store)', () => {
     expect(ui.dark).toBe(true)
   })
 
-  it('adds toasts and auto-dismisses them after 2.6s, preserving the other tone', () => {
+  it('auto-dismisses ok toasts after 2.6s and error toasts after a longer 8s window', () => {
     const ui = useUiStore()
     expect(ui.toasts).toEqual([])
 
@@ -51,7 +51,77 @@ describe('ui store (real Pinia store)', () => {
     vi.advanceTimersByTime(1)
     expect(ui.toasts.map((item) => item.message)).toEqual(['保存失败'])
 
+    vi.advanceTimersByTime(6399)
+    expect(ui.toasts.map((item) => item.message)).toEqual(['保存失败'])
+
+    vi.advanceTimersByTime(1)
+    expect(ui.toasts).toEqual([])
+  })
+
+  it('keeps info toasts for 4s', () => {
+    const ui = useUiStore()
+    ui.toast('提示', 'info')
+
+    vi.advanceTimersByTime(3999)
+    expect(ui.toasts.map((item) => item.message)).toEqual(['提示'])
+
+    vi.advanceTimersByTime(1)
+    expect(ui.toasts).toEqual([])
+  })
+
+  it('pauses on hover and resumes with the remaining time', () => {
+    const ui = useUiStore()
+    ui.toast('提示')
+    const id = ui.toasts[0]!.id
+
     vi.advanceTimersByTime(1000)
+    ui.pauseToast(id, 'hover')
+    vi.advanceTimersByTime(10_000)
+    expect(ui.toasts).toHaveLength(1)
+
+    ui.resumeToast(id, 'hover')
+    vi.advanceTimersByTime(1599)
+    expect(ui.toasts).toHaveLength(1)
+
+    vi.advanceTimersByTime(1)
+    expect(ui.toasts).toEqual([])
+  })
+
+  it('pauses on focus independently of hover and only resumes when all pauses end', () => {
+    const ui = useUiStore()
+    ui.toast('提示', 'info')
+    const id = ui.toasts[0]!.id
+
+    vi.advanceTimersByTime(1500)
+    ui.pauseToast(id, 'hover')
+    ui.pauseToast(id, 'focus')
+    vi.advanceTimersByTime(10_000)
+    expect(ui.toasts).toHaveLength(1)
+
+    ui.resumeToast(id, 'hover')
+    vi.advanceTimersByTime(10_000)
+    expect(ui.toasts).toHaveLength(1)
+
+    ui.resumeToast(id, 'focus')
+    vi.advanceTimersByTime(2499)
+    expect(ui.toasts).toHaveLength(1)
+
+    vi.advanceTimersByTime(1)
+    expect(ui.toasts).toEqual([])
+  })
+
+  it('dismissing manually clears the pending timer', () => {
+    const clearSpy = vi.spyOn(window, 'clearTimeout')
+    const ui = useUiStore()
+    ui.toast('保存失败', 'error')
+    const id = ui.toasts[0]!.id
+
+    ui.dismissToast(id)
+    expect(clearSpy).toHaveBeenCalledWith(expect.anything())
+    expect(ui.toasts).toEqual([])
+
+    ui.resumeToast(id, 'hover')
+    vi.advanceTimersByTime(20_000)
     expect(ui.toasts).toEqual([])
   })
 
