@@ -13,7 +13,11 @@
 //     too small for a full SystemPrompt + Skills start payload).
 package nodewire
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"agent-groups/internal/protocol"
+)
 
 // ProtocolVersion is the Hub ↔ Node wire protocol version. M6.4 (idle sleep /
 // wake / snapshots) is additive: every extension is an omitempty field or a new
@@ -97,15 +101,15 @@ const (
 	CodeToolOutputFailed = "TOOL_OUTPUT_FAILED"
 )
 
-// AgentEvent type values mirror runtime.EventType strings. They are duplicated
-// here as plain strings so nodewire does not depend on internal/runtime.
+// AgentEvent type values are the neutral protocol event types shared with
+// runtime.EventType (no dependency on internal/runtime).
 const (
-	EventReady        = "ready"
-	EventTurnStarted  = "turn.started"
-	EventTurnText     = "turn.text"
-	EventTurnFinished = "turn.finished"
-	EventStatus       = "status"
-	EventFatal        = "fatal"
+	EventReady        = protocol.EventReady
+	EventTurnStarted  = protocol.EventTurnStarted
+	EventTurnText     = protocol.EventTurnText
+	EventTurnFinished = protocol.EventTurnFinished
+	EventStatus       = protocol.EventStatus
+	EventFatal        = protocol.EventFatal
 )
 
 // ProcessState values for AgentSnapshot.ProcessState (M6.4).
@@ -294,47 +298,28 @@ type Ack struct {
 	Error        string          `json:"error,omitempty"`
 }
 
-// Skill is one resolved skill entry carried in the wire AgentSpec.
-type Skill struct {
-	ID          string `json:"id"`
-	Title       string `json:"title,omitempty"`
-	Description string `json:"description,omitempty"`
-	Content     string `json:"content,omitempty"`
-}
+// Skill is one resolved skill entry carried in the wire AgentSpec (the neutral
+// protocol.Skill shared with runtime and adapterproto).
+type Skill = protocol.Skill
 
 // AgentSpec is the complete, Hub-composed input a Node needs to materialize and
-// start one agent. It deliberately has no Cwd, WorktreePath or generic Env map:
+// start one agent. It embeds the neutral protocol.AgentSpec (the single shared
+// field definition also used by runtime.AgentSpec and adapterproto.Config) and
+// adds only the wire-specific fields:
+//   - Token is the agent's own MCP token (TokenEnv names its env var);
+//   - gitAuthor*/gitCommitter* carry the per-agent git identity.
+//
+// It deliberately has NO Cwd, WorktreePath or generic Env map:
 //   - the Node chooses its local workspace directory (<workspaceRoot>/<agentId>)
 //     and its node-local DSH_HOME/prompt/skills/log directories;
-//   - only the agent's own MCP token (Token/TokenEnv) and its git identity
-//     (gitAuthor*/gitCommitter*, additive fields) cross the wire;
 //   - Hub worktree paths and Hub DSH config never reach the Node.
 type AgentSpec struct {
-	AgentID           string  `json:"agentId"`
-	Runtime           string  `json:"runtime"`
-	Model             string  `json:"model,omitempty"`
-	Provider          string  `json:"provider,omitempty"`
-	SessionID         string  `json:"sessionId,omitempty"`
-	PermissionMode    string  `json:"permissionMode,omitempty"`
-	MCPURL            string  `json:"mcpUrl,omitempty"`
-	TokenEnv          string  `json:"tokenEnv,omitempty"`
-	Token             string  `json:"token"`
-	GitAuthorName     string  `json:"gitAuthorName,omitempty"`
-	GitAuthorEmail    string  `json:"gitAuthorEmail,omitempty"`
-	GitCommitterName  string  `json:"gitCommitterName,omitempty"`
-	GitCommitterEmail string  `json:"gitCommitterEmail,omitempty"`
-	Role              string  `json:"role,omitempty"`
-	LeaderID          string  `json:"leaderId,omitempty"`
-	RoleTemplate      string  `json:"roleTemplate,omitempty"`
-	ProjectID         string  `json:"projectId,omitempty"`
-	MaxNiuma          int     `json:"maxNiuma,omitempty"`
-	Branch            string  `json:"branch,omitempty"`
-	SystemPrompt      string  `json:"systemPrompt,omitempty"`
-	Skills            []Skill `json:"skills,omitempty"`
-	SkillMode         string  `json:"skillMode,omitempty"`
-	Guidance          string  `json:"guidance,omitempty"`
-	TurnTimeoutMs     int     `json:"turnTimeoutMs,omitempty"`
-	FollowupQueueMax  int     `json:"followupQueueMax,omitempty"`
+	protocol.AgentSpec
+	Token             string `json:"token"`
+	GitAuthorName     string `json:"gitAuthorName,omitempty"`
+	GitAuthorEmail    string `json:"gitAuthorEmail,omitempty"`
+	GitCommitterName  string `json:"gitCommitterName,omitempty"`
+	GitCommitterEmail string `json:"gitCommitterEmail,omitempty"`
 }
 
 // AgentStart is the Hub → Node command to start/resume an agent process.
@@ -425,32 +410,6 @@ type NodeUpdate struct {
 	Size      int64  `json:"size,omitempty"`
 }
 
-// AgentEvent is the node.agent.event payload (normalized runtime event).
-type AgentEvent struct {
-	AgentID        string `json:"agentId"`
-	Type           string `json:"type"`
-	TurnID         string `json:"turnId,omitempty"`
-	Text           string `json:"text,omitempty"`
-	Status         string `json:"status,omitempty"`
-	Error          string `json:"error,omitempty"`
-	Traceparent    string `json:"traceparent,omitempty"`
-	SessionID      string `json:"sessionId,omitempty"`
-	RuntimeVersion string `json:"runtimeVersion,omitempty"`
-	// Explicit error classification (additive/omitempty; P1 review fix): old
-	// nodes omit these and the Hub treats the error as non-recoverable. Never
-	// infer recoverability from the human-readable Error text.
-	ErrorCode        string `json:"errorCode,omitempty"`
-	ErrorRetryable   bool   `json:"errorRetryable,omitempty"`
-	ErrorRecoverable bool   `json:"errorRecoverable,omitempty"`
-	// EventSeq is the node-local monotonic event counter at observe time
-	// (additive/omitempty; old nodes omit it). Used to order turnActive
-	// updates against acks/snapshots.
-	EventSeq int64 `json:"eventSeq,omitempty"`
-	// TurnToken identifies the active turn (additive/omitempty).
-	TurnToken string `json:"turnToken,omitempty"`
-	BootID    string `json:"bootId,omitempty"`
-	TurnRev   int64  `json:"turnRev,omitempty"`
-	// Usage is the per-turn token usage on turn.finished (additive/omitempty;
-	// old nodes omit it and the Hub treats it as no usage). Tokens only, no cost.
-	Usage map[string]any `json:"usage,omitempty"`
-}
+// AgentEvent is the node.agent.event payload (normalized runtime event). It is
+// the neutral protocol.Event shared with runtime.Event.
+type AgentEvent = protocol.Event

@@ -51,33 +51,16 @@ func (s *agentSupervisor) driverConfig() adapterproto.Config {
 	if s.spec.FollowupQueueMax > 0 {
 		limits.FollowupQueueMax = s.spec.FollowupQueueMax
 	}
-	skills := make([]adapterproto.Skill, 0, len(s.spec.Skills))
-	for _, skill := range s.spec.Skills {
-		skills = append(skills, adapterproto.Skill{ID: skill.ID, Title: skill.Title, Content: skill.Content})
-	}
+	agentSpec := s.spec.AgentSpec
+	agentSpec.SessionID = s.currentSessionID()
+	agentSpec.SystemPrompt = effectiveInstructions(s.spec)
 	return adapterproto.Config{
-		AgentID:        s.spec.AgentID,
-		Runtime:        s.spec.Runtime,
-		Model:          s.spec.Model,
-		Provider:       s.spec.Provider,
-		Cwd:            s.runtimeCwd(),
-		SessionID:      s.currentSessionID(),
-		PermissionMode: s.spec.PermissionMode,
-		MCP:            adapterproto.MCP{URL: s.spec.MCPURL, TokenEnv: s.spec.TokenEnv},
-		Limits:         limits,
-		TokenEnv:       s.spec.TokenEnv,
-		Env:            env,
-		// remediation B1/B2
-		Role:         s.spec.Role,
-		LeaderID:     s.spec.LeaderID,
-		RoleTemplate: s.spec.RoleTemplate,
-		ProjectID:    s.spec.ProjectID,
+		AgentSpec:    agentSpec,
+		Cwd:          s.runtimeCwd(),
+		MCP:          adapterproto.MCP{URL: s.spec.MCPURL, TokenEnv: s.spec.TokenEnv},
+		Limits:       limits,
+		Env:          env,
 		WorktreePath: s.spec.WorktreePath,
-		Branch:       s.spec.Branch,
-		MaxNiuma:     s.spec.MaxNiuma,
-		SystemPrompt: effectiveInstructions(s.spec),
-		Guidance:     s.spec.Guidance,
-		Skills:       skills,
 	}
 }
 

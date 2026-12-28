@@ -14,6 +14,7 @@ import (
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 )
 
 // newToolOutputExecutor builds a bare Executor (no runtime manager needed for
@@ -612,7 +613,12 @@ func TestRunWSToolOutputWriteReachesExecutor(t *testing.T) {
 	go func() { runErr <- NewClient(hub.srv.URL).RunWS(ctx, cfg, exec) }()
 	hub.waitHello(t)
 
-	hub.send(t, startFrame("cmd_start_out", "agent-out", nodewire.AgentSpec{AgentID: "agent-out", Runtime: "fake"}))
+	hub.send(t, startFrame("cmd_start_out", "agent-out", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "agent-out",
+			Runtime: "fake",
+		},
+	}))
 	if ack := hub.waitAck(t, "cmd_start_out"); ack.ErrorCode != "" || ack.Error != "" {
 		t.Fatalf("start over ws failed: %+v", ack)
 	}

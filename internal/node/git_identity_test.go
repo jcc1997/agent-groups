@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 )
 
 func TestNodeRuntimeSpecCarriesGitIdentityEnv(t *testing.T) {
@@ -12,9 +13,15 @@ func TestNodeRuntimeSpecCarriesGitIdentityEnv(t *testing.T) {
 	payload, err := json.Marshal(nodewire.AgentStart{
 		CommandID: "cmd-git-id", AgentID: "agent-git-id",
 		Spec: nodewire.AgentSpec{
-			AgentID: "agent-git-id", Runtime: "fake", Token: "tok-git-id",
-			GitAuthorName: "小周", GitAuthorEmail: "agent-git-id@agents.local",
-			GitCommitterName: "小周", GitCommitterEmail: "agent-git-id@agents.local",
+			AgentSpec: protocol.AgentSpec{
+				AgentID: "agent-git-id",
+				Runtime: "fake",
+			},
+			Token:             "tok-git-id",
+			GitAuthorName:     "小周",
+			GitAuthorEmail:    "agent-git-id@agents.local",
+			GitCommitterName:  "小周",
+			GitCommitterEmail: "agent-git-id@agents.local",
 		},
 	})
 	if err != nil {
@@ -44,8 +51,13 @@ func TestNodeRuntimeSpecCarriesGitIdentityEnv(t *testing.T) {
 func TestNodeRuntimeSpecCommitterFallsBackToAuthor(t *testing.T) {
 	exec, _ := newExecutorForTest(t)
 	rspec, code, err := exec.runtimeSpec(nodewire.AgentSpec{
-		AgentID: "agent-git-fallback", Runtime: "fake", Token: "tok-git-fallback",
-		GitAuthorName: "小周", GitAuthorEmail: "agent-git-fallback@agents.local",
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "agent-git-fallback",
+			Runtime: "fake",
+		},
+		Token:          "tok-git-fallback",
+		GitAuthorName:  "小周",
+		GitAuthorEmail: "agent-git-fallback@agents.local",
 	})
 	if err != nil || code != "" {
 		t.Fatalf("runtimeSpec: code=%q err=%v", code, err)

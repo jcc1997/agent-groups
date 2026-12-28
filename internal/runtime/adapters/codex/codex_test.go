@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/codex"
 	"agent-groups/internal/runtime/adapters/testutil"
@@ -19,12 +20,14 @@ func startCodex(t *testing.T, mutate func(*codex.Config)) (*testutil.Harness, st
 	t.Setenv("AG_AGENT_DIR", agentDir)
 	cfg := codex.Config{
 		Config: adapterproto.Config{
-			AgentID:        "ag-codex-test",
-			Runtime:        "codex",
-			Model:          "gpt-5.6-luna",
-			Provider:       "custom",
-			Cwd:            agentDir,
-			PermissionMode: "workspace-write",
+			AgentSpec: protocol.AgentSpec{
+				AgentID:        "ag-codex-test",
+				Runtime:        "codex",
+				Model:          "gpt-5.6-luna",
+				Provider:       "custom",
+				PermissionMode: "workspace-write",
+			},
+			Cwd: agentDir,
 		},
 		CodexHome: filepath.Join(agentDir, "codex-home"),
 	}
@@ -267,10 +270,12 @@ func TestCodexMissingBinaryIsRUNTIMENotFound(t *testing.T) {
 	t.Setenv("AG_AGENT_DIR", agentDir)
 	cfg := codex.Config{
 		Config: adapterproto.Config{
-			AgentID: "ag-missing",
-			Runtime: "codex",
-			Model:   "gpt-5.6-luna",
-			Cwd:     agentDir,
+			AgentSpec: protocol.AgentSpec{
+				AgentID: "ag-missing",
+				Runtime: "codex",
+				Model:   "gpt-5.6-luna",
+			},
+			Cwd: agentDir,
 		},
 		CodexBin: filepath.Join(agentDir, "definitely-not-a-codex-binary"),
 	}
@@ -786,14 +791,16 @@ func TestCodexUsageResumesFromPersistedBaseline(t *testing.T) {
 	}
 	adapter, err := codex.New(codex.Config{
 		Config: adapterproto.Config{
-			AgentID:        "ag-codex-usage",
-			Runtime:        "codex",
-			Model:          "gpt-5.6-luna",
-			Provider:       "custom",
-			Cwd:            agentDir,
-			SessionID:      "thread-1",
-			PermissionMode: "workspace-write",
-			Env:            map[string]string{"AG_AGENT_DIR": agentDir},
+			AgentSpec: protocol.AgentSpec{
+				AgentID:        "ag-codex-usage",
+				Runtime:        "codex",
+				Model:          "gpt-5.6-luna",
+				Provider:       "custom",
+				SessionID:      "thread-1",
+				PermissionMode: "workspace-write",
+			},
+			Cwd: agentDir,
+			Env: map[string]string{"AG_AGENT_DIR": agentDir},
 		},
 		CodexHome: filepath.Join(agentDir, "codex-home"),
 	})

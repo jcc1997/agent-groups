@@ -179,7 +179,7 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-func ackFrameFromEvent(t *testing.T, agentID, typ, sessionID string) nodewire.Frame {
+func ackFrameFromEvent(t *testing.T, agentID string, typ runtime.EventType, sessionID string) nodewire.Frame {
 	t.Helper()
 	payload, err := json.Marshal(nodewire.AgentEvent{
 		AgentID: agentID, Type: typ, SessionID: sessionID, RuntimeVersion: "fake-1",

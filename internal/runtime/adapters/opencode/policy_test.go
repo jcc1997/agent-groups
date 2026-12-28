@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime/adapterproto"
 )
 
@@ -166,7 +167,11 @@ func TestPermissionDecision(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			a := &Adapter{cfg: Config{Config: adapterproto.Config{PermissionMode: tc.mode}}, cwd: cwd}
+			a := &Adapter{cfg: Config{Config: adapterproto.Config{
+				AgentSpec: protocol.AgentSpec{
+					PermissionMode: tc.mode,
+				},
+			}}, cwd: cwd}
 			got, _ := a.permissionDecision(permissionAskedData{Action: tc.action, Resources: []string{tc.resource}})
 			if got != tc.want {
 				t.Fatalf("permissionDecision(%s, %s, %s) = %s, want %s", tc.mode, tc.action, tc.resource, got, tc.want)
@@ -187,7 +192,11 @@ func TestOwnToolTmpPermissionDecision(t *testing.T) {
 		t.Fatalf("write own tmp output: %v", err)
 	}
 	newAdapter := func(mode string) *Adapter {
-		return &Adapter{cfg: Config{Config: adapterproto.Config{PermissionMode: mode}}, cwd: cwd}
+		return &Adapter{cfg: Config{Config: adapterproto.Config{
+			AgentSpec: protocol.AgentSpec{
+				PermissionMode: mode,
+			},
+		}}, cwd: cwd}
 	}
 	decide := func(a *Adapter, action, resource string) string {
 		t.Helper()
@@ -271,10 +280,18 @@ func TestOwnToolTmpPermissionDecision(t *testing.T) {
 	// FileAccess.resolve is lexical, so a read through the symlinked tmp root
 	// would be reported as this relative own-tmp resource.
 	lexicalOutside := filepath.Join(badCwd, ".agent-groups", "tmp", "secret.txt")
-	if got := decide(&Adapter{cfg: Config{Config: adapterproto.Config{PermissionMode: "workspace-write"}}, cwd: badCwd}, "read", lexicalOutside); got != "reject" {
+	if got := decide(&Adapter{cfg: Config{Config: adapterproto.Config{
+		AgentSpec: protocol.AgentSpec{
+			PermissionMode: "workspace-write",
+		},
+	}}, cwd: badCwd}, "read", lexicalOutside); got != "reject" {
 		t.Fatalf("read through symlinked tmp root = %s, want reject", got)
 	}
-	if got := decide(&Adapter{cfg: Config{Config: adapterproto.Config{PermissionMode: "danger-full-access"}}, cwd: badCwd}, "read", lexicalOutside); got != "reject" {
+	if got := decide(&Adapter{cfg: Config{Config: adapterproto.Config{
+		AgentSpec: protocol.AgentSpec{
+			PermissionMode: "danger-full-access",
+		},
+	}}, cwd: badCwd}, "read", lexicalOutside); got != "reject" {
 		t.Fatalf("full mode read through symlinked tmp root = %s, want reject", got)
 	}
 
@@ -405,7 +422,11 @@ func TestOwnTmpAskFlowsThroughPermissionDecision(t *testing.T) {
 		if got := evalOpenCodeRules(rules, "read", relOther); got != "deny" {
 			t.Fatalf("mode=%s rule for other .agent-groups = %s, want deny", mode, got)
 		}
-		a := &Adapter{cfg: Config{Config: adapterproto.Config{PermissionMode: mode}}, cwd: cwd}
+		a := &Adapter{cfg: Config{Config: adapterproto.Config{
+			AgentSpec: protocol.AgentSpec{
+				PermissionMode: mode,
+			},
+		}}, cwd: cwd}
 		if got, reason := a.permissionDecision(permissionAskedData{Action: "read", Resources: []string{relOutput}}); got != "once" {
 			t.Fatalf("mode=%s guard for real output = %s (%s), want once", mode, got, reason)
 		}

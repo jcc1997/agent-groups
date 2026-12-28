@@ -12,6 +12,7 @@ import (
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
@@ -434,29 +435,31 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 		skills = append(skills, runtime.Skill{ID: s.ID, Title: s.Title, Description: s.Description, Content: s.Content})
 	}
 	spec := runtime.AgentSpec{
-		AgentID:        agent.ID,
-		Runtime:        effectiveRuntime,
-		Model:          effectiveModel,
-		Provider:       effectiveProvider,
-		SessionID:      agent.SessionID,
-		PermissionMode: permissionMode,
-		MCPURL:         a.mcpURL,
-		TokenEnv:       "AG_AGENT_TOKEN",
-		Env:            env,
-		// M6.3b F11: no Hub workspace/worktree or branch reaches the runtime;
-		// the node's executor creates its own per-agent working directory.
-		WorktreePath: "",
-		Branch:       "",
-		// B1 identity/team + resolved prompt (runtime injects; A+B contract).
-		Role:              agent.Role,
-		LeaderID:          agent.LeaderID,
-		RoleTemplate:      eff.RoleTemplate,
-		ProjectID:         eff.DefaultProjectID,
-		MaxNiuma:          maxNiumaOrZero(agent.Role, eff.MaxNiuma),
-		SystemPrompt:      finalPrompt,
-		Skills:            skills,
-		SkillMode:         string(skillMode),
-		Guidance:          agents.CommonPrompt(),
+		AgentSpec: protocol.AgentSpec{
+			AgentID:        agent.ID,
+			Runtime:        effectiveRuntime,
+			Model:          effectiveModel,
+			Provider:       effectiveProvider,
+			SessionID:      agent.SessionID,
+			PermissionMode: permissionMode,
+			MCPURL:         a.mcpURL,
+			TokenEnv:       "AG_AGENT_TOKEN",
+			// M6.3b F11: no Hub workspace/worktree or branch reaches the runtime;
+			// the node's executor creates its own per-agent working directory.
+			Branch: "",
+			// B1 identity/team + resolved prompt (runtime injects; A+B contract).
+			Role:         agent.Role,
+			LeaderID:     agent.LeaderID,
+			RoleTemplate: eff.RoleTemplate,
+			ProjectID:    eff.DefaultProjectID,
+			MaxNiuma:     maxNiumaOrZero(agent.Role, eff.MaxNiuma),
+			SystemPrompt: finalPrompt,
+			Skills:       skills,
+			SkillMode:    string(skillMode),
+			Guidance:     agents.CommonPrompt(),
+		},
+		Env:               env,
+		WorktreePath:      "",
 		InstructionDigest: instructionDigest,
 	}
 	return spec, nil

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
@@ -338,13 +339,23 @@ func TestExecutorDifferentAgentsRunConcurrently(t *testing.T) {
 
 	slowAck := make(chan nodewire.Ack, 1)
 	fastAck := make(chan nodewire.Ack, 1)
-	exec.Dispatch(startFrame("cmd_slow", "slow-agent", nodewire.AgentSpec{AgentID: "slow-agent", Runtime: "fake"}), replyTo(slowAck))
+	exec.Dispatch(startFrame("cmd_slow", "slow-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "slow-agent",
+			Runtime: "fake",
+		},
+	}), replyTo(slowAck))
 	select {
 	case <-blocked:
 	case <-time.After(5 * time.Second):
 		t.Fatal("slow spawn never started")
 	}
-	exec.Dispatch(startFrame("cmd_fast", "fast-agent", nodewire.AgentSpec{AgentID: "fast-agent", Runtime: "fake"}), replyTo(fastAck))
+	exec.Dispatch(startFrame("cmd_fast", "fast-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "fast-agent",
+			Runtime: "fake",
+		},
+	}), replyTo(fastAck))
 	fast := waitAckCh(t, fastAck, "fast agent ack")
 	if fast.ErrorCode != "" || fast.SessionID != "sess-fast-agent" {
 		t.Fatalf("fast agent ack = %+v", fast)

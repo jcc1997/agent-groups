@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
@@ -66,7 +67,14 @@ func deliveryWindowStub(hook func(ctx context.Context, stub *stubBackend, agentI
 // persisted the baseline state.json.
 func deliveryWindowStart(t *testing.T, exec *Executor, cmdID, agentID, token, sessionID string) nodewire.Ack {
 	t.Helper()
-	spec := nodewire.AgentSpec{AgentID: agentID, Runtime: "fake", Token: token, SessionID: sessionID}
+	spec := nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID:   agentID,
+			Runtime:   "fake",
+			SessionID: sessionID,
+		},
+		Token: token,
+	}
 	ack := dispatchAck(t, exec, startFrame(cmdID, agentID, spec))
 	if ack.ErrorCode != "" || ack.Error != "" {
 		t.Fatalf("start %s: ack = %+v", agentID, ack)

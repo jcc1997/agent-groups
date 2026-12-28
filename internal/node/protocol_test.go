@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
@@ -45,7 +46,12 @@ func TestRunWSConnectionEpochHeartbeatPingPong(t *testing.T) {
 
 	// Start one agent; the inbound frame deliberately carries a foreign epoch
 	// that must NOT be echoed onto the outbound ack.
-	start := startFrame("cmd_epoch", "leader-epoch", nodewire.AgentSpec{AgentID: "leader-epoch", Runtime: "fake"})
+	start := startFrame("cmd_epoch", "leader-epoch", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "leader-epoch",
+			Runtime: "fake",
+		},
+	})
 	start.Epoch = "inbound-hub-epoch"
 	hub.send(t, start)
 	ackFrame := hub.waitFrame(t, 5*time.Second, "epoch-stamped start ack", func(f nodewire.Frame) bool {
@@ -171,7 +177,13 @@ func TestExecutorHealthDigestTracksEventSeqAndQueue(t *testing.T) {
 	}
 
 	startAck := dispatchAck(t, exec, startFrame("cmd-start", "agent-digest",
-		nodewire.AgentSpec{AgentID: "agent-digest", Runtime: "fake", FollowupQueueMax: 1}))
+		nodewire.AgentSpec{
+			AgentSpec: protocol.AgentSpec{
+				AgentID:          "agent-digest",
+				Runtime:          "fake",
+				FollowupQueueMax: 1,
+			},
+		}))
 	if startAck.ErrorCode != "" || startAck.Error != "" {
 		t.Fatalf("start ack failed: %+v", startAck)
 	}
@@ -266,7 +278,12 @@ func TestExecutorHealthDigestCarriesTurnTokenAndRev(t *testing.T) {
 		return nodewire.AgentDigest{}
 	}
 	if ack := dispatchAck(t, exec, startFrame("cmd-digest-start", agentID,
-		nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"})); ack.ErrorCode != "" {
+		nodewire.AgentSpec{
+			AgentSpec: protocol.AgentSpec{
+				AgentID: agentID,
+				Runtime: "fake",
+			},
+		})); ack.ErrorCode != "" {
 		t.Fatalf("start: %+v", ack)
 	}
 	stub.mu.Lock()

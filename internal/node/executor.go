@@ -1879,29 +1879,16 @@ func (e *Executor) runtimeSpec(w nodewire.AgentSpec) (runtime.AgentSpec, string,
 	if tokenEnv == "" {
 		tokenEnv = defaultAgentTokenEnv
 	}
+	shared := w.AgentSpec
+	shared.TokenEnv = tokenEnv
+	if len(shared.Skills) == 0 {
+		shared.Skills = nil
+	}
 	out := runtime.AgentSpec{
-		AgentID:          w.AgentID,
-		Runtime:          w.Runtime,
-		Model:            w.Model,
-		Provider:         w.Provider,
-		Cwd:              dir,
-		SessionID:        w.SessionID,
-		PermissionMode:   w.PermissionMode,
-		MCPURL:           w.MCPURL,
-		TokenEnv:         tokenEnv,
-		Env:              map[string]string{tokenEnv: w.Token},
-		Role:             w.Role,
-		LeaderID:         w.LeaderID,
-		RoleTemplate:     w.RoleTemplate,
-		ProjectID:        w.ProjectID,
-		MaxNiuma:         w.MaxNiuma,
-		WorktreePath:     "",
-		Branch:           w.Branch,
-		SystemPrompt:     w.SystemPrompt,
-		SkillMode:        w.SkillMode,
-		Guidance:         w.Guidance,
-		TurnTimeoutMs:    w.TurnTimeoutMs,
-		FollowupQueueMax: w.FollowupQueueMax,
+		AgentSpec:    shared,
+		Cwd:          dir,
+		Env:          map[string]string{tokenEnv: w.Token},
+		WorktreePath: "",
 	}
 	// Per-agent git identity travels as additive wire fields and reaches the
 	// runtime child process only through env (never gitconfig).
@@ -1920,17 +1907,6 @@ func (e *Executor) runtimeSpec(w nodewire.AgentSpec) (runtime.AgentSpec, string,
 		out.Env["GIT_COMMITTER_EMAIL"] = v
 	} else if v := strings.TrimSpace(w.GitAuthorEmail); v != "" {
 		out.Env["GIT_COMMITTER_EMAIL"] = v
-	}
-	if len(w.Skills) > 0 {
-		out.Skills = make([]runtime.Skill, 0, len(w.Skills))
-		for _, skill := range w.Skills {
-			out.Skills = append(out.Skills, runtime.Skill{
-				ID:          skill.ID,
-				Title:       skill.Title,
-				Description: skill.Description,
-				Content:     skill.Content,
-			})
-		}
 	}
 	return out, "", nil
 }
@@ -2094,26 +2070,10 @@ func effectiveCommandID(frameID, payloadCommandID string) string {
 }
 
 // agentEventFromRuntime maps runtime.Event to the wire node.agent.event DTO.
+// Both are the neutral protocol.Event, so the conversion is a no-op and any
+// shared field added to the protocol flows to the wire automatically.
 func agentEventFromRuntime(ev runtime.Event) nodewire.AgentEvent {
-	return nodewire.AgentEvent{
-		AgentID:          ev.AgentID,
-		Type:             string(ev.Type),
-		TurnID:           ev.TurnID,
-		Text:             ev.Text,
-		Status:           ev.Status,
-		Error:            ev.Error,
-		Traceparent:      ev.Traceparent,
-		SessionID:        ev.SessionID,
-		RuntimeVersion:   ev.RuntimeVersion,
-		ErrorCode:        ev.ErrorCode,
-		ErrorRetryable:   ev.ErrorRetryable,
-		ErrorRecoverable: ev.ErrorRecoverable,
-		EventSeq:         ev.EventSeq,
-		TurnToken:        ev.TurnToken,
-		BootID:           ev.BootID,
-		TurnRev:          ev.TurnRev,
-		Usage:            ev.Usage,
-	}
+	return nodewire.AgentEvent(ev)
 }
 
 // traceparentContextKey carries the W3C traceparent from a hub.agent.deliver

@@ -118,7 +118,7 @@ func sendNodeEvent(t *testing.T, env *appEnv, nodeID string, ev nodewire.AgentEv
 		t.Fatalf("marshal node event: %v", err)
 	}
 	env.app.HandleNodeFrame(nodeID, nodewire.Frame{
-		ID: "evt-" + ev.Type + "-" + ev.Status, Type: nodewire.TypeNodeEvent, Payload: payload,
+		ID: "evt-" + string(ev.Type) + "-" + ev.Status, Type: nodewire.TypeNodeEvent, Payload: payload,
 	})
 }
 

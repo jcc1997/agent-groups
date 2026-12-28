@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/pi"
 	"agent-groups/internal/runtime/adapters/testutil"
@@ -23,13 +24,15 @@ func startPiIn(t *testing.T, agentDir string, mutate func(*pi.Config)) (*testuti
 	t.Setenv("AG_AGENT_DIR", agentDir)
 	cfg := pi.Config{
 		Config: adapterproto.Config{
-			AgentID:        "ag-pi-test",
-			Runtime:        "pi",
-			Model:          "deepseek-v4.1-flash",
-			Provider:       "opencode-go",
-			Cwd:            agentDir,
-			Env:            map[string]string{"AG_AGENT_DIR": agentDir},
-			PermissionMode: "workspace-write",
+			AgentSpec: protocol.AgentSpec{
+				AgentID:        "ag-pi-test",
+				Runtime:        "pi",
+				Model:          "deepseek-v4.1-flash",
+				Provider:       "opencode-go",
+				PermissionMode: "workspace-write",
+			},
+			Cwd: agentDir,
+			Env: map[string]string{"AG_AGENT_DIR": agentDir},
 		},
 	}
 	if mutate != nil {
@@ -267,10 +270,12 @@ func TestPiMissingBinaryFailsFast(t *testing.T) {
 	t.Setenv("AG_AGENT_DIR", agentDir)
 	cfg := pi.Config{
 		Config: adapterproto.Config{
-			AgentID: "ag-missing",
-			Runtime: "pi",
-			Model:   "deepseek-v4.1-flash",
-			Cwd:     agentDir,
+			AgentSpec: protocol.AgentSpec{
+				AgentID: "ag-missing",
+				Runtime: "pi",
+				Model:   "deepseek-v4.1-flash",
+			},
+			Cwd: agentDir,
 		},
 		PiBin: filepath.Join(agentDir, "definitely-not-a-pi-binary"),
 	}
