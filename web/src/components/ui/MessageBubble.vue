@@ -31,6 +31,8 @@ const props = withDefaults(defineProps<{
   onFocusRequest?: (requestId: string) => void
   /** Agent ids mentioned by this message (resolved to named mention chips). */
   mentions?: readonly string[]
+  /** Explicit project context for `#11` issue references (omitted = plain text). */
+  issueProjectId?: string
   html?: string
   images?: ChatImage[]
   /** Quoted-reference card from message data.ref. */
@@ -181,6 +183,7 @@ function replierSeed(name: string): string {
         :text="props.text"
         :images="props.images"
         :mentions="props.mentions"
+        :issue-project-id="props.issueProjectId"
         :message-id="props.messageId"
         :room-id="props.roomId"
         :requests="props.requests"
@@ -247,6 +250,7 @@ function replierSeed(name: string): string {
       :text="props.text"
       :images="props.images"
       :mentions="props.mentions"
+      :issue-project-id="props.issueProjectId"
       :message-id="props.messageId"
       :room-id="props.roomId"
       :requests="props.requests"

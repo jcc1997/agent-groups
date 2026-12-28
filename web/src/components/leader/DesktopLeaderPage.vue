@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { PageProps } from '../../types'
 import type { ReferenceCard } from '../../lib/referenceCards'
+import { leaderProjectId } from '../../lib/issueRefs'
 import { consumeListFocusPending, markListFocusPending } from '../../lib/listFocusIntent'
 import { useLeaderRoom } from '../../composables/useLeaderRoom'
 import { useChatScroll } from '../../composables/useChatScroll'
@@ -222,6 +223,9 @@ const selectedId = computed(() => routeLeaderId.value || activeId.value)
 const leader = computed<LeaderView | undefined>(() =>
   allLeaders.value.find((item) => item.id === selectedId.value),
 )
+// Project context for `#11` issue links in this room: only the leader's bound
+// default project; unbound leaders keep references as plain text.
+const roomProjectId = computed(() => leaderProjectId(leader.value?.agent))
 const activeRoomId = computed(() => {
   if (routeRoomListed.value) return routeRoomListed.value
   return leader.value?.directRoomId || allLeaders.value.find((item) => item.id === activeId.value)?.directRoomId || ''
@@ -904,6 +908,7 @@ function roleOfMessage(message: LeaderMessage): string {
                     :html="message.html"
                     :images="message.images"
                     :mentions="message.mentions"
+                    :issue-project-id="roomProjectId"
                     :reference="message.reference"
                     :quote="roomIsTeam ? undefined : message.quote"
                     :on-ref-quote="quoteReference"
@@ -993,6 +998,7 @@ function roleOfMessage(message: LeaderMessage): string {
           :fullscreen="threadFullscreen"
           :force-full="props.forceFull"
           :room-id="currentRoomId"
+          :issue-project-id="roomProjectId"
           :draft="threadDraft"
           :draft-key="threadDraftKey"
           :on-close="cancelThread"

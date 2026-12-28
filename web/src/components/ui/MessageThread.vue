@@ -10,6 +10,8 @@ const props = defineProps<{
   replies: ThreadReply[]
   /** Room id for request decisions inside thread replies. */
   roomId?: string
+  /** Explicit project context for `#11` issue references (omitted = plain text). */
+  issueProjectId?: string
   /** Deep-link target reply id: scroll to it and flash briefly. */
   focusReplyId?: string
   onRetry?: (localId: string) => void
@@ -97,6 +99,7 @@ onBeforeUnmount(() => {
           :text="reply.text"
           :images="reply.images"
           :mentions="reply.mentions"
+          :issue-project-id="props.issueProjectId"
           :message-id="reply.id"
           :room-id="props.roomId"
           :requests="reply.requests"

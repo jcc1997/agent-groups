@@ -4,6 +4,7 @@ import type { ComposerPayload, CoS } from '../types'
 import type { LeaderMessage } from '../lib/leaderView'
 import type { ReferenceCard } from '../lib/referenceCards'
 import { buildPersonRefSource } from '../lib/composerTokens'
+import { projectIdFromUrl } from '../lib/issueRefs'
 import { useChatScroll } from '../composables/useChatScroll'
 import { useRoomDraft } from '../composables/useRoomDraft'
 import { useAgentsStore } from '../stores/agents'
@@ -247,6 +248,7 @@ watch(
               :html="message.html"
               :images="message.images"
               :mentions="message.mentions"
+              :issue-project-id="projectIdFromUrl(message.viewUrl)"
               :reference="message.reference"
               :on-ref-quote="quoteReference"
               :tone="message.from === 'boss' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"

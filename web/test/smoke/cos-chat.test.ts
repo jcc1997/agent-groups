@@ -7,11 +7,14 @@ import type { ExecutionNode } from '../../src/api/nodes'
 import CoSChat from '../../src/components/CoSChat.vue'
 import { createTokenElement } from '../../src/lib/composerTokens'
 import { resetDraftCacheForTests, readRoomDraft } from '../../src/lib/drafts'
+import { clearPageSettled, reportPageSettled } from '../../src/lib/pageSettled'
+import appRouter from '../../src/router'
 import { useAgentsStore } from '../../src/stores/agents'
 import { useChatQuoteStore } from '../../src/stores/chatQuotes'
 import { useCoSStore } from '../../src/stores/cos'
 import { useCosChatStore } from '../../src/stores/cosChat'
 import { useNodesStore } from '../../src/stores/nodes'
+import { usePageRouterStore } from '../../src/stores/pageRouter'
 import { useProjectsStore } from '../../src/stores/projects'
 import { useRoomsStore } from '../../src/stores/rooms'
 import { useViewContextStore } from '../../src/stores/viewContext'
@@ -79,7 +82,12 @@ interface HubMessage {
 }
 
 function createChatHub(
-  options: { messages?: HubMessage[]; agent?: Partial<Agent>; holdMessages?: boolean } = {},
+  options: {
+    messages?: HubMessage[]
+    agent?: Partial<Agent>
+    agents?: Agent[]
+    holdMessages?: boolean
+  } = {},
 ) {
   const initial = options.messages ?? []
   const state = {
@@ -113,7 +121,7 @@ function createChatHub(
         unreadCount: 0,
       })
     }
-    if (url.pathname === '/api/v1/agents' && method === 'GET') return ok({ agents: [] })
+    if (url.pathname === '/api/v1/agents' && method === 'GET') return ok({ agents: options.agents ?? [] })
     if (url.pathname === '/api/v1/rooms' && method === 'GET') return ok({ rooms: [] })
     if (url.pathname === '/api/v1/rooms/room-boss' && method === 'GET') {
       return ok({ id: 'room-boss', kind: 'boss', status: 'open', latestSeq: state.nextSeq, members: [] })
@@ -201,6 +209,7 @@ async function mountChat(options: {
   path?: string
   messages?: HubMessage[]
   agent?: Partial<Agent>
+  agents?: Agent[]
   nodes?: ExecutionNode[]
   props?: Record<string, unknown>
   withRouter?: boolean
@@ -211,6 +220,7 @@ async function mountChat(options: {
   const hub = createChatHub({
     messages: options.messages,
     agent: options.agent,
+    agents: options.agents,
     holdMessages: options.holdMessages,
   })
   const nodes = useNodesStore()
@@ -1076,5 +1086,208 @@ describe('CoSChat # person reference and role wording (072)', () => {
     expect(hub.state.posts[0]!.content).toEqual(['#小周 的模型要改为 xxx'])
     expect(hub.state.posts[0]!.mentions).toBeUndefined()
     expect(JSON.stringify(hub.state.posts[0])).not.toContain('leader-1')
+  })
+})
+
+describe('CoSChat issue references and page-flip records (PRD-04)', () => {
+  function seedProjectIssue(
+    projectId: string,
+    id: string,
+    number: number,
+    title: string,
+    status = 'open',
+  ): void {
+    const projects = useProjectsStore()
+    projects.details = {
+      ...projects.details,
+      [projectId]: {
+        project: { id: projectId, name: '记账本', description: '', status: 'active' },
+        issues: [{ id, projectId, number, title, goal: '', status, acceptanceRound: 0 }],
+      },
+    }
+  }
+
+  it('resolves #11 against the current project route in CoS Chat', async () => {
+    seedProjectIssue('p1', 'issue-11', 11, '断网记账')
+    const { wrapper } = await mountChat({
+      withRouter: true,
+      path: '/projects/p1/issues/issue-11',
+      messages: [
+        {
+          id: 'c1',
+          seq: 1,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['看 #11'],
+          ts: '2026-12-26T01:00:00Z',
+        },
+      ],
+    })
+    await flushPromises()
+    const link = wrapper.get('[data-testid="issue-ref"]')
+    expect(link.text()).toBe('#11')
+    expect(link.attributes('href')).toBe('/projects/p1/issues/issue-11')
+    expect(link.attributes('title')).toBe('断网记账 · 进行中')
+  })
+
+  it('uses a Boss message viewUrl as its project context but keeps CoS messages without context plain', async () => {
+    seedProjectIssue('p1', 'issue-11', 11, '断网记账')
+    const { wrapper } = await mountChat({
+      withRouter: true,
+      path: '/rooms',
+      messages: [
+        {
+          id: 'b1',
+          seq: 1,
+          author: 'boss',
+          authorKind: 'boss',
+          kind: 'text',
+          content: ['这个先做 #11'],
+          ts: '2026-12-26T01:00:00Z',
+          viewUrl: '/projects/p1/issues/issue-11',
+        },
+        {
+          id: 'c1',
+          seq: 2,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['看 #11'],
+          ts: '2026-12-26T01:00:01Z',
+        },
+      ],
+    })
+    await flushPromises()
+    const items = wrapper.findAll('[data-testid="message-item"]')
+    expect(items).toHaveLength(2)
+    expect(items[0]!.find('[data-testid="issue-ref"]').attributes('href')).toBe(
+      '/projects/p1/issues/issue-11',
+    )
+    expect(items[1]!.find('[data-testid="issue-ref"]').exists()).toBe(false)
+    expect(items[1]!.text()).toContain('看 #11')
+  })
+
+  it('shows 打开了 <page> after a page_router push in the chat stream and returns to the previous URL on click', async () => {
+    await appRouter.replace('/rooms')
+    clearPageSettled()
+    const stopSettle = appRouter.afterEach((to) => {
+      if (to.fullPath === '/projects/p1/playbook') reportPageSettled(to.fullPath, 'ok')
+    })
+    const onNavigate = vi.fn()
+    const { wrapper } = await mountChat({
+      withRouter: true,
+      path: '/rooms',
+      props: { onNavigate },
+      messages: [
+        {
+          id: 'c1',
+          seq: 1,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['带你看看 playbook'],
+          ts: '2026-12-26T01:00:00Z',
+        },
+      ],
+    })
+    const pageRouter = usePageRouterStore()
+    expect(
+      pageRouter.enqueueCommand({ commandId: 'flip-1', action: 'push', to: '/projects/p1/playbook' }),
+    ).toBe(true)
+    await pageRouter.waitForIdle()
+    await flushPromises()
+    await nextTick()
+    expect(pageRouter.flips).toHaveLength(1)
+    const flip = wrapper.get('[data-testid="cos-chat-page-flip"]')
+    expect(flip.text()).toContain('打开了 Playbook')
+    expect(flip.attributes('data-before-url')).toBe('/rooms')
+    expect(flip.attributes('data-after-url')).toBe('/projects/p1/playbook')
+    expect(flip.attributes('title')).toContain('/rooms')
+    await flip.trigger('click')
+    expect(onNavigate).toHaveBeenCalledWith('/rooms')
+    stopSettle()
+  })
+
+  it('labels agent page flips with the agent name and anchor section (小周 · 模型)', async () => {
+    await appRouter.replace('/rooms')
+    clearPageSettled()
+    const stopSettle = appRouter.afterEach((to) => {
+      if (to.fullPath === '/agents/xiaozhou#model') reportPageSettled(to.fullPath, 'ok')
+    })
+    const anchor = document.createElement('div')
+    anchor.id = 'model'
+    document.body.appendChild(anchor)
+    const { wrapper } = await mountChat({
+      withRouter: true,
+      path: '/rooms',
+      messages: [],
+      agents: [
+        {
+          id: 'xiaozhou',
+          name: '小周',
+          role: 'leader',
+          runtime: 'fake',
+          status: 'idle',
+          statusRaw: 'idle',
+        },
+      ],
+    })
+    const pageRouter = usePageRouterStore()
+    pageRouter.enqueueCommand({ commandId: 'flip-agent', action: 'push', to: '/agents/xiaozhou#model' })
+    await pageRouter.waitForIdle()
+    await flushPromises()
+    await nextTick()
+    const flip = wrapper.get('[data-testid="cos-chat-page-flip"]')
+    expect(flip.text()).toContain('打开了 小周 · 模型')
+    stopSettle()
+  })
+
+  it('orders a flip between messages by time and ignores current/no-op page_router calls', async () => {
+    await appRouter.replace('/rooms')
+    clearPageSettled()
+    const stopSettle = appRouter.afterEach((to) => {
+      if (to.fullPath === '/projects/p1/playbook') reportPageSettled(to.fullPath, 'ok')
+    })
+    const { wrapper } = await mountChat({
+      withRouter: true,
+      path: '/rooms',
+      messages: [
+        {
+          id: 'm1',
+          seq: 1,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['之前'],
+          ts: '2026-12-26T01:00:00Z',
+        },
+        {
+          id: 'm2',
+          seq: 2,
+          author: 'cos',
+          authorKind: 'cos',
+          kind: 'text',
+          content: ['之后'],
+          ts: '2099-01-01T00:00:00Z',
+        },
+      ],
+    })
+    const pageRouter = usePageRouterStore()
+    pageRouter.enqueueCommand({ commandId: 'cur', action: 'current', to: '' })
+    pageRouter.enqueueCommand({ commandId: 'flip-1', action: 'push', to: '/projects/p1/playbook' })
+    pageRouter.enqueueCommand({ commandId: 'flip-same', action: 'push', to: '/projects/p1/playbook' })
+    await pageRouter.waitForIdle()
+    await flushPromises()
+    await nextTick()
+    expect(pageRouter.flips).toHaveLength(1)
+    const nodes = wrapper.findAll('[data-testid="message-item"], [data-testid="cos-chat-page-flip"]')
+    const kinds = nodes.map((node) =>
+      node.attributes('data-testid') === 'cos-chat-page-flip'
+        ? 'flip'
+        : node.attributes('data-message-id'),
+    )
+    expect(kinds).toEqual(['m1', 'flip', 'm2'])
+    stopSettle()
   })
 })

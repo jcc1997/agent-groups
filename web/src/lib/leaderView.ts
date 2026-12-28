@@ -217,6 +217,8 @@ export interface LeaderMessage extends Message {
   kind?: string
   authorId?: string
   threadRootId?: string
+  /** Raw server timestamp (ISO), used to place page-flip lines in the timeline. */
+  ts?: string
 }
 
 export interface MessageViews {
@@ -274,6 +276,7 @@ function baseMessageFields(chat: ChatMessage, ctx: MessageViewContext): LeaderMe
     authorId: chat.author,
     kind: chat.kind,
     seq: chat.seq,
+    ts: chat.ts,
     threadRootId: chat.threadRootId,
     requests: chat.requests,
     decisions: chat.decisions,

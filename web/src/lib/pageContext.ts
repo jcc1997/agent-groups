@@ -254,4 +254,54 @@ export function pageLabelForUrl(
   return pageLabelForRoute(routeLikeFromViewUrl(url), sources)
 }
 
+/** Readable names for the known `#hash` anchors pages scroll to (page_router `to`). */
+const PAGE_ANCHOR_LABELS: Record<string, string> = {
+  now: '运行状态',
+  model: '模型',
+  prompt: '提示词',
+  skills: 'Skills',
+  tools: '工具与权限',
+  team: '团队',
+  track: 'Track',
+  frame: 'Frame',
+  brief: 'Brief',
+  handback: 'Handback',
+  rollup: 'Rollup',
+  proposal: 'Proposal',
+}
+
+/** Human label for a known page anchor (`#model` → 模型, `#task-3` → 任务 #3). */
+export function pageAnchorLabel(hash: string | null | undefined): string {
+  const raw = (hash ?? '').trim().replace(/^#/, '')
+  if (!raw) return ''
+  let decoded = raw
+  try {
+    decoded = decodeURIComponent(raw)
+  } catch {
+    // Keep the raw fragment when it is not valid percent-encoding.
+  }
+  if (PAGE_ANCHOR_LABELS[decoded]) return PAGE_ANCHOR_LABELS[decoded]
+  const task = /^task-(\d+)$/.exec(decoded)
+  if (task) return `任务 #${task[1]}`
+  return ''
+}
+
+/**
+ * Page label including the known anchor section, used by CoS page-flip lines
+ * ("打开了 小周 · 模型" for `/agents/xiaozhou#model`). Unknown anchors and
+ * message anchors keep the base page label only.
+ */
+export function pageLabelWithAnchor(
+  url: string | null | undefined,
+  sources: PageLabelSources = {},
+): string {
+  const base = pageLabelForUrl(url, sources)
+  const normalized = normalizeViewUrl(url)
+  const hashIndex = normalized.indexOf('#')
+  if (hashIndex < 0) return base
+  const anchor = pageAnchorLabel(normalized.slice(hashIndex + 1))
+  if (!anchor) return base
+  return base ? `${base} · ${anchor}` : anchor
+}
+
 export const resolvePageLabelFromUrl = pageLabelForUrl

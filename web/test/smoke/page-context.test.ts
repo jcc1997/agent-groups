@@ -8,6 +8,7 @@ import {
   normalizeViewUrl,
   pageLabelForRoute,
   pageLabelForUrl,
+  pageLabelWithAnchor,
 } from '../../src/lib/pageContext'
 import { useViewContextStore } from '../../src/stores/viewContext'
 
@@ -98,6 +99,17 @@ describe('page label resolution', () => {
     expect(pageLabelForUrl('/projects/p1/issues/issue-11?filter=high#task-1', sources)).toBe('#11 断网记账')
     expect(pageLabelForUrl('/projects/p1/docs/prd.board.jsonl#n1', sources)).toBe('文档')
     expect(pageLabelForUrl('/rooms/room-9?thread=x', sources)).toBe('小周')
+  })
+
+  it('adds known section/object labels for page flip records (打开了 小周 · 模型)', () => {
+    const withAgent = { ...sources, agentName: (id: string) => (id === 'xiaozhou' ? '小周' : undefined) }
+    expect(pageLabelWithAnchor('/agents/xiaozhou#model', withAgent)).toBe('小周 · 模型')
+    expect(pageLabelWithAnchor('/projects/p1/issues/issue-11#frame', sources)).toBe('#11 断网记账 · Frame')
+    expect(pageLabelWithAnchor('/projects/p1/issues/issue-11#task-3', sources)).toBe('#11 断网记账 · 任务 #3')
+    expect(pageLabelWithAnchor('/projects/p1/playbook#frame', sources)).toBe('Playbook · Frame')
+    // Unknown anchors / message anchors do not add noise; base label stays.
+    expect(pageLabelWithAnchor('/rooms/room-9#msg-5', sources)).toBe('小周')
+    expect(pageLabelWithAnchor('/projects/p1/playbook#unknown', sources)).toBe('Playbook')
   })
 })
 

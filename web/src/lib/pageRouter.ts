@@ -37,11 +37,25 @@ export interface PageRouterResultBody {
   url: string
 }
 
+/**
+ * One push/replace command that actually changed the Boss page. Used by the
+ * CoS Chat page-flip record ("打开了 …" + return to `beforeUrl`).
+ */
+export interface PageNavigationRecord {
+  commandId: string
+  action: 'push' | 'replace'
+  beforeUrl: string
+  afterUrl: string
+  status: PageRouterStatus
+}
+
 export interface PageRouterDeps {
   router: Router
   getViewId: () => string
   hasUnsaved: () => boolean
   reportResult: (commandId: string, body: PageRouterResultBody) => Promise<void> | void
+  /** Called after a push/replace whose result URL differs from the previous page. */
+  onNavigate?: (record: PageNavigationRecord) => void
   settleTimeoutMs?: number
   anchorTimeoutMs?: number
   intervalMs?: number
@@ -256,6 +270,7 @@ export function createPageRouter(deps: PageRouterDeps): PageRouterExecutor {
       try {
         while (queue.length) {
           const command = queue.shift()!
+          const beforeUrl = command.action === 'current' ? '' : currentUrl()
           let outcome: ExecutionOutcome
           try {
             outcome = await execute(command)
@@ -267,6 +282,24 @@ export function createPageRouter(deps: PageRouterDeps): PageRouterExecutor {
             viewId: deps.getViewId(),
             status: outcome.status,
             url: normalizeViewUrl(outcome.url || currentUrl()),
+          }
+          if (
+            command.action !== 'current' &&
+            beforeUrl &&
+            body.url &&
+            body.url !== beforeUrl
+          ) {
+            try {
+              deps.onNavigate?.({
+                commandId: command.commandId,
+                action: command.action,
+                beforeUrl,
+                afterUrl: body.url,
+                status: outcome.status,
+              })
+            } catch (cause) {
+              log('onNavigate callback failed', cause)
+            }
           }
           try {
             await deps.reportResult(command.commandId, body)
