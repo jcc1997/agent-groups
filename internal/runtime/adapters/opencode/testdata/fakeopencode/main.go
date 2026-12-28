@@ -25,6 +25,9 @@
 //	FAKE_OPENCODE_ASK_PERMISSION=1  emit permission.asked and wait for the reply
 //	FAKE_OPENCODE_PERM_ACTION=<a>   action for the asked permission
 //	FAKE_OPENCODE_PERM_RESOURCE=<r> resource for the asked permission
+//	FAKE_OPENCODE_PROMPT_DELAY_MS=<n>  hold POST /prompt before accepting it (a cancelled request is abandoned)
+//	FAKE_OPENCODE_PROMPT_DELAY_FILE=<path> per-request delay ms, re-read for each prompt
+//	FAKE_OPENCODE_PROMPT_FAIL_ONCE=1   first POST /prompt returns HTTP 500 without accepting it
 package main
 
 import (
@@ -54,6 +57,11 @@ type fakeSession struct {
 	Turns int    `json:"turns"`
 }
 
+type fakePromptItem struct {
+	sessionID string
+	response  []byte
+}
+
 type fakeServer struct {
 	mu         sync.Mutex
 	state      persisted
@@ -62,7 +70,11 @@ type fakeServer struct {
 	clients    map[chan []byte]bool
 	running    map[string]*runningTurn
 	pending    map[string]chan string
-	eventSeq   int
+	// prompts maps a prompt idempotency id to the original accepted item so a
+	// retried POST /prompt with the same id returns it instead of adding a
+	// second message/turn (mirrors OpenCode v2 session.prompt `id` semantics).
+	prompts  map[string]fakePromptItem
+	eventSeq int
 }
 
 type runningTurn struct {
@@ -152,6 +164,7 @@ func newFakeServer() *fakeServer {
 		clients:    map[chan []byte]bool{},
 		running:    map[string]*runningTurn{},
 		pending:    map[string]chan string{},
+		prompts:    map[string]fakePromptItem{},
 		state:      persisted{Sessions: map[string]*fakeSession{}, Counters: map[string]int{}},
 	}
 	if data, err := os.ReadFile(s.statePath); err == nil {
@@ -361,6 +374,7 @@ func (s *fakeServer) handleGetSession(w http.ResponseWriter, r *http.Request, si
 
 func (s *fakeServer) handlePrompt(w http.ResponseWriter, r *http.Request, sid string) {
 	var req struct {
+		ID       string `json:"id"`
 		Text     string `json:"text"`
 		Delivery string `json:"delivery"`
 	}
@@ -372,6 +386,47 @@ func (s *fakeServer) handlePrompt(w http.ResponseWriter, r *http.Request, sid st
 		req.Delivery = "steer"
 	}
 	s.mu.Lock()
+	_, sessionOK := s.state.Sessions[sid]
+	s.mu.Unlock()
+	if !sessionOK {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"_tag":"SessionNotFoundError","message":"session not found"}`))
+		return
+	}
+	s.record(record{"type": "prompt_received", "sessionID": sid, "id": req.ID, "text": req.Text, "delivery": req.Delivery})
+	if ms := promptDelayMs(); ms > 0 {
+		timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-r.Context().Done():
+			timer.Stop()
+			s.record(record{"type": "prompt_abandoned", "sessionID": sid, "id": req.ID, "text": req.Text})
+			return
+		}
+	}
+	if os.Getenv("FAKE_OPENCODE_PROMPT_FAIL_ONCE") == "1" && s.bumpCounter("prompt_fail") == 1 {
+		s.record(record{"type": "prompt_failed", "sessionID": sid, "id": req.ID, "text": req.Text, "delivery": req.Delivery})
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"_tag":"InternalError","message":"prompt failed once"}`))
+		return
+	}
+	if req.ID != "" {
+		s.mu.Lock()
+		item, exists := s.prompts[req.ID]
+		s.mu.Unlock()
+		if exists {
+			if item.sessionID != sid {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"_tag":"ConflictError","message":"prompt id already used in another session"}`))
+				return
+			}
+			s.record(record{"type": "prompt_dedupe", "sessionID": sid, "id": req.ID, "text": req.Text, "delivery": req.Delivery})
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(item.response)
+			return
+		}
+	}
+	s.mu.Lock()
 	sess, ok := s.state.Sessions[sid]
 	if !ok {
 		s.mu.Unlock()
@@ -381,13 +436,22 @@ func (s *fakeServer) handlePrompt(w http.ResponseWriter, r *http.Request, sid st
 	}
 	rt := s.running[sid]
 	steer := req.Delivery == "steer" && rt != nil
-	s.record(record{"type": "prompt", "sessionID": sid, "text": req.Text, "delivery": req.Delivery, "steered": steer})
+	s.record(record{"type": "prompt", "sessionID": sid, "id": req.ID, "text": req.Text, "delivery": req.Delivery, "steered": steer})
 	msgID := fmt.Sprintf("msg_fake_%d", time.Now().UnixNano())
+	body, _ := json.Marshal(map[string]any{"data": map[string]any{
+		"id": msgID, "sessionID": sid, "type": "user",
+		"payload": map[string]any{"text": req.Text}, "delivery": req.Delivery,
+	}})
+	body = append(body, '\n')
+	if req.ID != "" {
+		s.prompts[req.ID] = fakePromptItem{sessionID: sid, response: body}
+	}
 	if steer {
 		s.mu.Unlock()
 		s.emit(sid, "session.inbox.enqueued", map[string]any{"sessionID": sid, "inboxID": msgID, "item": map[string]any{"type": "user", "payload": map[string]any{"text": req.Text}, "delivery": "steer"}})
 		s.emit(sid, "session.inbox.delivered", map[string]any{"sessionID": sid, "inboxID": msgID})
-		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"id": msgID, "sessionID": sid, "type": "user", "payload": map[string]any{"text": req.Text}, "delivery": "steer"}})
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
 		return
 	}
 	sess.Turns++
@@ -398,7 +462,22 @@ func (s *fakeServer) handlePrompt(w http.ResponseWriter, r *http.Request, sid st
 	s.running[sid] = rt
 	s.mu.Unlock()
 	go s.runTurn(sid, req.Text, turnNo, rt)
-	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"id": msgID, "sessionID": sid, "type": "user", "payload": map[string]any{"text": req.Text}, "delivery": req.Delivery}})
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+// promptDelayMs returns the artificial delay before accepting a prompt: the
+// value in FAKE_OPENCODE_PROMPT_DELAY_FILE (re-read per request) else
+// FAKE_OPENCODE_PROMPT_DELAY_MS.
+func promptDelayMs() int {
+	if path := os.Getenv("FAKE_OPENCODE_PROMPT_DELAY_FILE"); path != "" {
+		if data, err := os.ReadFile(path); err == nil {
+			if ms, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				return ms
+			}
+		}
+	}
+	return envInt("FAKE_OPENCODE_PROMPT_DELAY_MS")
 }
 
 func (s *fakeServer) handleInterrupt(w http.ResponseWriter, r *http.Request, sid string) {
