@@ -1,36 +1,23 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { Agent } from '../api/types'
 import type { ComposerPayload } from '../types'
 import type { LeaderMessage } from '../lib/leaderView'
-import { patchAgentConfig } from '../api/agents'
 import { buildPersonRefSource } from '../lib/composerTokens'
-import { errorMessage } from '../api/client'
-import { refreshNodeModels } from '../api/nodes'
 import { useChatScroll } from '../composables/useChatScroll'
 import { useBossRoom } from '../composables/useLeaderRoom'
 import { useRoomDraft } from '../composables/useRoomDraft'
+import { useCosModelControl } from '../composables/useCosModelControl'
 import { useViewContextSync } from '../composables/useViewContextSync'
 import { appendQuoteHtml, quoteReferenceCard } from '../lib/chatQuoteDraft'
 import type { ReferenceCard } from '../lib/referenceCards'
-import { resolveCosStatus } from '../lib/cosStatus'
 import { projectIdFromUrl } from '../lib/issueRefs'
 import { pageLabelForUrl, pageLabelWithAnchor } from '../lib/pageContext'
 import { buildMessageStream } from '../lib/messageStream'
-import {
-  modelErrorForRuntime,
-  modelHintForRuntime,
-  modelOptionsForRuntime,
-  modelSourceForRuntime,
-  nodeRuntimeOptions,
-  type NodeRuntimeOption,
-} from '../lib/nodeRuntimes'
 import { useChatQuoteStore } from '../stores/chatQuotes'
 import { useAgentsStore } from '../stores/agents'
 import { useCoSStore } from '../stores/cos'
 import { useCosChatStore } from '../stores/cosChat'
-import { useNodesStore } from '../stores/nodes'
 import { usePageRouterStore, type PageFlipEntry } from '../stores/pageRouter'
 import { useViewContextStore } from '../stores/viewContext'
 import Button from './ui/Button.vue'
@@ -57,7 +44,6 @@ const props = defineProps<{
 const injectedRouter = useRouter() as ReturnType<typeof useRouter> | undefined
 const cosStore = useCoSStore()
 const agentsStore = useAgentsStore()
-const nodesStore = useNodesStore()
 const chatStore = useCosChatStore()
 const quoteStore = useChatQuoteStore()
 const pageRouter = usePageRouterStore()
@@ -90,8 +76,26 @@ const {
 
 const cosName = computed(() => cosStore.name || cosView.value?.name || 'CoS')
 const cosId = computed(() => cosStore.id || cosView.value?.id || '')
-const cosAgent = computed<Agent | null>(() => cosStore.agent)
-const status = computed(() => resolveCosStatus(cosAgent.value, nodesStore.nodes))
+
+const {
+  status,
+  cosAgent,
+  modelOptions,
+  modelSource,
+  modelError,
+  modelHintText,
+  modelsRetrying,
+  modelPanelOpen,
+  selectedModel,
+  modelBusy,
+  restarting,
+  actionError,
+  modelResetKey,
+  toggleModelPanel,
+  restartCos,
+  retryCosModels,
+  chooseModel,
+} = useCosModelControl({ resetKeyPrefix: 'cos-chat' })
 
 const draftKey = computed(() => bossRoomId.value || `boss-room:${cosStore.id || 'cos'}`)
 const {
@@ -408,158 +412,6 @@ async function sendMessage(payload: ComposerPayload): Promise<string | null> {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Error / offline reason + restart + model change                            */
-/* -------------------------------------------------------------------------- */
-
-const cosNode = computed(() => {
-  const id = cosAgent.value?.nodeId
-  return id ? nodesStore.byId.get(id) : undefined
-})
-const runtimeOptions = computed<NodeRuntimeOption[]>(() => nodeRuntimeOptions(cosNode.value))
-const cosRuntime = computed<NodeRuntimeOption | undefined>(() => {
-  const options = runtimeOptions.value
-  if (!options.length) return undefined
-  const rawConfig = cosStore.info?.config ?? {}
-  const configRuntime = typeof rawConfig.runtime === 'string' ? rawConfig.runtime : ''
-  const candidates = [cosStore.info?.effectiveConfig?.runtime, configRuntime, cosAgent.value?.runtime]
-    .map((value) => (typeof value === 'string' ? value.trim().toLowerCase() : ''))
-    .filter(Boolean)
-    .map((value) => (value === 'claude-code' || value === 'claudecode' ? 'claude' : value))
-  return (
-    options.find(
-      (option) =>
-        candidates.includes(option.id.toLowerCase()) ||
-        candidates.includes((option.name || '').toLowerCase()),
-    ) ??
-    (options.length === 1 ? options[0] : undefined)
-  )
-})
-const modelOptions = computed(() => modelOptionsForRuntime(cosRuntime.value))
-const modelSource = computed(() => modelSourceForRuntime(cosRuntime.value))
-const modelHint = computed(() => modelHintForRuntime(cosRuntime.value))
-const modelRefreshError = ref('')
-const modelsRetrying = ref(false)
-const noNodeReason = computed(() => {
-  if (!cosAgent.value?.nodeId) return 'CoS 所在执行节点未知，无法获取模型列表。'
-  if (!cosNode.value) return '找不到 CoS 所在执行节点，无法获取模型列表。'
-  if (!cosRuntime.value) return '该节点没有上报 CoS 使用的 Runtime，无法获取模型列表。'
-  return ''
-})
-const modelError = computed(() => {
-  if (noNodeReason.value) return noNodeReason.value
-  const base = modelErrorForRuntime(cosRuntime.value, modelRefreshError.value, nodesStore.error)
-  if (base) return base
-  if (!modelOptions.value.length) {
-    if (cosRuntime.value?.modelsStatus === 'unsupported' || cosRuntime.value?.modelsSource === 'none') {
-      return '该 runtime 不支持自动获取模型列表，无法换模型。'
-    }
-    return '模型列表获取失败：节点暂未上报模型列表。'
-  }
-  return ''
-})
-const modelHintText = computed(() => {
-  if (status.value.offline.offline && !modelOptions.value.length) {
-    const machine = status.value.nodeName ? ` ${status.value.nodeName}` : ''
-    return `CoS 所在机器${machine} 离线，且没有可用模型列表，暂时不能换模型。`
-  }
-  return modelHint.value
-})
-
-const modelPanelOpen = ref(false)
-const selectedModel = ref('')
-const modelBusy = ref(false)
-const restarting = ref(false)
-const actionError = ref('')
-
-watch(
-  () => status.value.state,
-  (state) => {
-    if (state === 'ok') {
-      modelPanelOpen.value = false
-      actionError.value = ''
-    }
-  },
-)
-
-function toggleModelPanel(): void {
-  if (modelPanelOpen.value) {
-    modelPanelOpen.value = false
-    return
-  }
-  selectedModel.value = cosAgent.value?.model ?? ''
-  actionError.value = ''
-  modelPanelOpen.value = true
-}
-
-async function restartCos(): Promise<void> {
-  if (!cosId.value || restarting.value || modelBusy.value) return
-  restarting.value = true
-  actionError.value = ''
-  try {
-    const result = await cosStore.restart()
-    if (result?.error) actionError.value = `重启失败：${result.error}`
-    else modelPanelOpen.value = false
-  } catch (cause) {
-    actionError.value = `重启失败：${errorMessage(cause)}`
-  } finally {
-    restarting.value = false
-  }
-}
-
-async function retryCosModels(): Promise<void> {
-  if (modelsRetrying.value) return
-  modelsRetrying.value = true
-  modelRefreshError.value = ''
-  actionError.value = ''
-  try {
-    let node = cosNode.value
-    if (!node) {
-      await nodesStore.load(true)
-      node = cosNode.value
-    }
-    if (!node) {
-      modelRefreshError.value = '找不到 CoS 所在执行节点，无法刷新模型列表。'
-      return
-    }
-    const updated = await refreshNodeModels(node.id, cosRuntime.value?.id)
-    if (updated) {
-      const index = nodesStore.nodes.findIndex((item) => item.id === updated.id)
-      if (index >= 0) nodesStore.nodes[index] = updated
-      else nodesStore.nodes.push(updated)
-    } else {
-      await nodesStore.load(true)
-    }
-  } catch (cause) {
-    modelRefreshError.value = `模型列表刷新失败：${errorMessage(cause)}`
-  } finally {
-    modelsRetrying.value = false
-  }
-}
-
-async function chooseModel(value: string): Promise<void> {
-  const id = cosId.value
-  if (!id || !value || modelBusy.value) return
-  if (status.value.offline.offline && !modelOptions.value.length) {
-    actionError.value = modelHintText.value
-    return
-  }
-  modelBusy.value = true
-  actionError.value = ''
-  selectedModel.value = value
-  try {
-    const patched = await patchAgentConfig(id, { model: value })
-    if (patched) cosStore.applyAgentPatch(patched)
-    const result = await cosStore.restart()
-    if (result?.error) actionError.value = `换模型失败：${result.error}`
-    else modelPanelOpen.value = false
-  } catch (cause) {
-    actionError.value = `换模型失败：${errorMessage(cause)}`
-  } finally {
-    modelBusy.value = false
-  }
-}
-
-/* -------------------------------------------------------------------------- */
 /* Message page-context link (当时在看)                                       */
 /* -------------------------------------------------------------------------- */
 
@@ -787,7 +639,7 @@ watch(
           :error="modelError"
           :hint="modelHintText"
           :retrying="modelsRetrying"
-          :reset-key="`cos-chat:${cosAgent?.nodeId ?? ''}:${cosRuntime?.id ?? ''}`"
+          :reset-key="modelResetKey"
           @update:model-value="chooseModel"
           @retry="retryCosModels"
         />
