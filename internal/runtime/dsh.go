@@ -103,28 +103,23 @@ func (r *dshReader) next() (*dshFrame, error) {
 }
 
 // handleDSHFrame routes one plugin frame. It returns true when the connection
-// must be dropped (protocol violation).
+// must be dropped (protocol violation or no longer the active connection).
+// Frames are serialized per agent across connections so a replaced
+// connection's late frame cannot interleave with the live connection's state.
 func (s *agentSupervisor) handleDSHFrame(conn *dshConn, frame *dshFrame) bool {
+	s.dshFrameMu.Lock()
+	defer s.dshFrameMu.Unlock()
+	if frame.Type == "ready" {
+		return s.handleDSHReadyFrame(conn, frame)
+	}
+	if !s.connIsCurrent(conn) {
+		s.log.Debug("ignoring dsh frame from non-current connection", "agent", s.spec.AgentID, "type", frame.Type)
+		return true
+	}
 	switch frame.Type {
 	case "hello":
 		// Re-hello on an already bound connection after reconnect: acknowledge.
 		_ = conn.write(&dshFrame{Type: "hello_result", OK: boolPtr(true)})
-	case "ready":
-		if frame.Protocol != 0 && frame.Protocol != adapterproto.Protocol {
-			_ = conn.write(&dshFrame{Type: "ready_result", OK: boolPtr(false), Error: &adapterproto.Error{
-				Code:    CodeProtocolMismatch,
-				Message: fmt.Sprintf("plugin protocol %d, hub protocol %d", frame.Protocol, adapterproto.Protocol),
-			}})
-			s.recordFatal(newError(CodeProtocolMismatch, false, "plugin protocol mismatch"))
-			s.terminateHost()
-			return true
-		}
-		// Reply ready_result first: the plugin only accepts deliveries after it
-		// has seen ready_result. Wake queued deliveries (attachConn) afterwards so
-		// a deliver cannot race ahead of the acknowledgement.
-		_ = conn.write(&dshFrame{Type: "ready_result", OK: boolPtr(true)})
-		s.attachConn(conn)
-		s.handleReady(frame.SessionID, frame.Resumed, "dsh")
 	case "deliver_result":
 		rep := reply{ok: frame.okValue(), appliedMode: Mode(frame.applied()), degraded: frame.Degraded != nil && *frame.Degraded, degradeReason: strings.TrimSpace(frame.DegradeReason)}
 		if !rep.ok {
@@ -160,6 +155,35 @@ func (s *agentSupervisor) handleDSHFrame(conn *dshConn, frame *dshFrame) bool {
 	default:
 		s.log.Debug("ignoring unknown dsh plugin frame", "type", frame.Type)
 	}
+	return false
+}
+
+// handleDSHReadyFrame processes a ready handshake. A fresh authenticated
+// connection may attach and replace the previous connection; a connection that
+// was attached before and later replaced or detached is stale and must never
+// reclaim the agent (nor emit ready/overwrite the session).
+func (s *agentSupervisor) handleDSHReadyFrame(conn *dshConn, frame *dshFrame) bool {
+	if !s.connCanAttach(conn) {
+		s.log.Debug("ignoring dsh ready from stale connection", "agent", s.spec.AgentID)
+		return true
+	}
+	if frame.Protocol != 0 && frame.Protocol != adapterproto.Protocol {
+		_ = conn.write(&dshFrame{Type: "ready_result", OK: boolPtr(false), Error: &adapterproto.Error{
+			Code:    CodeProtocolMismatch,
+			Message: fmt.Sprintf("plugin protocol %d, hub protocol %d", frame.Protocol, adapterproto.Protocol),
+		}})
+		s.recordFatal(newError(CodeProtocolMismatch, false, "plugin protocol mismatch"))
+		s.terminateHost()
+		return true
+	}
+	// Reply ready_result first: the plugin only accepts deliveries after it
+	// has seen ready_result. Wake queued deliveries (attachConn) afterwards so
+	// a deliver cannot race ahead of the acknowledgement.
+	_ = conn.write(&dshFrame{Type: "ready_result", OK: boolPtr(true)})
+	if !s.attachConn(conn) {
+		return true
+	}
+	s.handleReady(frame.SessionID, frame.Resumed, "dsh")
 	return false
 }
 

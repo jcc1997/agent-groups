@@ -77,8 +77,8 @@ type agentSupervisor struct {
 	stopOnce   sync.Once
 
 	// retryableTimeoutStreak counts consecutive retryable turn timeouts for
-	// this agent. It is only touched by handleRuntimeEvent (the single frame
-	// reader) and resets when a turn finishes for any non-timeout reason.
+	// this agent. It is guarded by mu: a DSH reconnect can leave an old frame
+	// reader running briefly alongside the new connection's reader.
 	retryableTimeoutStreak int
 	// procReadyCh is the pid-record barrier for the current external Host
 	// launch: ready must not be published before host.pid exists (orphan
@@ -87,6 +87,9 @@ type agentSupervisor struct {
 	procReadyCh chan struct{}
 
 	writeMu sync.Mutex // serializes command writes to the driver pipe
+	// dshFrameMu serializes DSH plugin frame handling across connections so a
+	// replaced connection's late frame cannot interleave with the current one.
+	dshFrameMu sync.Mutex
 
 	// Fake script mode (AG_FAKE_SCRIPT) per-agent wake queue and worker.
 	fakeMu            sync.Mutex
@@ -647,6 +650,11 @@ func (s *agentSupervisor) failPending(err error) {
 	pending := s.pending
 	s.pending = make(map[string]chan reply)
 	s.mu.Unlock()
+	failPendingReplies(pending, err)
+}
+
+// failPendingReplies settles the already-detached pending request channels.
+func failPendingReplies(pending map[string]chan reply, err error) {
 	for _, ch := range pending {
 		select {
 		case ch <- reply{err: err}:
@@ -867,29 +875,47 @@ func (s *agentSupervisor) getConn() *dshConn {
 	return s.conn
 }
 
-// detachConn drops conn if it is still the active one, failing in-flight
-// requests so the hub sees an actionable delivery-unknown error.
+// detachConn drops conn only if it is still the active connection: it clears
+// the slot, fails in-flight requests so the hub sees an actionable
+// delivery-unknown error, and emits the disconnected status. A connection that
+// was already replaced by a newer one is closed silently so its reader exiting
+// cannot disturb the live connection's pending requests or state.
 func (s *agentSupervisor) detachConn(conn *dshConn) {
 	s.mu.Lock()
-	if s.conn == conn {
-		s.conn = nil
+	if s.conn != conn {
+		s.mu.Unlock()
+		conn.close()
+		return
 	}
+	s.conn = nil
 	stopping := s.stopping
+	var pending map[string]chan reply
+	if !stopping {
+		pending = s.pending
+		s.pending = make(map[string]chan reply)
+	}
 	s.mu.Unlock()
 	conn.close()
 	if !stopping {
 		s.log.Warn("dsh plugin disconnected")
 		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "disconnected"})
-		s.failPending(newError(CodeDeliverTimeout, true, "dsh plugin disconnected before acknowledging the request (delivery unknown)"))
+		failPendingReplies(pending, newError(CodeDeliverTimeout, true, "dsh plugin disconnected before acknowledging the request (delivery unknown)"))
 	}
 }
 
 // attachConn binds a freshly authenticated plugin connection to this agent,
 // replacing (and closing) a previous connection from an older Host generation.
-func (s *agentSupervisor) attachConn(conn *dshConn) {
+// A connection that was attached before and is no longer current (replaced or
+// detached) is stale and can never re-attach; it returns false.
+func (s *agentSupervisor) attachConn(conn *dshConn) bool {
 	s.mu.Lock()
+	if s.conn != conn && conn.attached {
+		s.mu.Unlock()
+		return false
+	}
 	old := s.conn
 	s.conn = conn
+	conn.attached = true
 	wait := s.connCh
 	s.connCh = make(chan struct{}) // fresh channel for the next outage
 	close(wait)                    // wake deliveries queued during the outage
@@ -897,6 +923,24 @@ func (s *agentSupervisor) attachConn(conn *dshConn) {
 	if old != nil && old != conn {
 		old.close()
 	}
+	return true
+}
+
+// connCanAttach reports whether conn may become the active connection through
+// a ready handshake: the current connection (idempotent re-ready) or a fresh
+// authenticated connection that has never been attached. Replaced/detached
+// connections are stale and ignored.
+func (s *agentSupervisor) connCanAttach(conn *dshConn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conn == conn || !conn.attached
+}
+
+// connIsCurrent reports whether conn is the active plugin connection.
+func (s *agentSupervisor) connIsCurrent(conn *dshConn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conn == conn
 }
 
 // eventData helpers ---------------------------------------------------------
@@ -991,19 +1035,19 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		s.emit(Event{Type: EventTurnStarted, AgentID: s.spec.AgentID, TurnID: turnID})
 	case "turn.finished":
 		s.setState(StateIdle)
-		s.mu.Lock()
-		s.currentTurnID = ""
-		s.mu.Unlock()
 		reason := dataString(data, "reason")
 		if reason == "" {
 			reason = flatString("reason")
 		}
+		s.mu.Lock()
+		s.currentTurnID = ""
 		// A timeout keeps the streak: it is exactly the retryable failure the
 		// streak counts. Any other end reason (completed/cancelled/error) means
 		// the next timeout starts a new streak.
 		if reason != "timeout" {
 			s.retryableTimeoutStreak = 0
 		}
+		s.mu.Unlock()
 		usage, _ := data["usage"].(map[string]any)
 		s.emit(Event{Type: EventTurnFinished, AgentID: s.spec.AgentID, TurnID: turnID, Status: reason, Usage: usage})
 	case "status":
@@ -1041,11 +1085,14 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 			// The adapter explicitly marked this timeout retryable: keep the
 			// agent recoverable (`stalled`) instead of driving the hub into the
 			// terminal `error` state, and only escalate after a run of them.
+			s.mu.Lock()
 			s.retryableTimeoutStreak++
+			streak := s.retryableTimeoutStreak
+			s.mu.Unlock()
 			status := "stalled"
 			errCode := code
 			recoverable := true
-			if s.retryableTimeoutStreak >= retryableTimeoutEscalationThreshold {
+			if streak >= retryableTimeoutEscalationThreshold {
 				status = "error"
 				// Independent marker so the hub's finite error recovery (F2 I3)
 				// never undoes this escalation.
@@ -1054,7 +1101,7 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 				recoverable = false
 			}
 			s.log.Warn("retryable turn timeout",
-				"streak", s.retryableTimeoutStreak,
+				"streak", streak,
 				"threshold", retryableTimeoutEscalationThreshold,
 				"classifiedAs", status)
 			s.emit(Event{

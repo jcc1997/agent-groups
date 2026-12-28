@@ -676,6 +676,11 @@ type dshConn struct {
 	enc    *adapterproto.Encoder
 	mu     sync.Mutex
 	closed bool
+	// attached is set once the connection became its supervisor's active
+	// connection. Guarded by the supervisor's mu. A connection that is no
+	// longer active but was attached before is stale: its late ready/frames
+	// are ignored and its detach is silent.
+	attached bool
 
 	agentID string
 	sup     *agentSupervisor
