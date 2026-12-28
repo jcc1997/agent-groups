@@ -65,10 +65,28 @@ test-web:
 test-preview:
 	bash test/preview/preview_test.sh
 
-# Repository helper self-tests (temp dirs only; need python3 and sqlite3 CLI).
+# Repository helper self-tests (temp dirs only; need bash/git, python3,
+# sqlite3 CLI, and Node matching .nvmrc: the trial harness uses node:sqlite).
 test-helpers:
+	@need_node=$$(sed -n 's/^[[:space:]]*v*\([0-9][0-9]*\).*/\1/p' .nvmrc 2>/dev/null | head -n 1); \
+	if [ -z "$$need_node" ]; then \
+		echo "test-helpers: .nvmrc must name a Node major version" >&2; \
+		exit 1; \
+	fi; \
+	if ! command -v node >/dev/null 2>&1; then \
+		echo "test-helpers: node not found; test/trials/run-tests.sh requires Node $$need_node from .nvmrc (source .dev/env.sh or activate Node $$need_node)" >&2; \
+		exit 1; \
+	fi; \
+	got=$$(node -v 2>/dev/null | sed -n 's/^v\([0-9][0-9]*\).*/\1/p'); \
+	if [ "$$got" != "$$need_node" ]; then \
+		echo "test-helpers: test/trials/run-tests.sh requires Node $$need_node from .nvmrc, active node is $$(node -v 2>/dev/null || echo unknown); activate Node $$need_node or source .dev/env.sh" >&2; \
+		exit 1; \
+	fi
 	bash scripts/test-bootstrap-watch.sh
 	python3 scripts/test-check-job.py
+	bash scripts/test-dev-watch.sh
+	bash test/trials/run-tests.sh
+	bash scripts/test-dev-task-scripts.sh
 	bash scripts/test-deploy-backup.sh
 
 # G2 architecture boundaries + workflow/CI gate structure (non-cached).

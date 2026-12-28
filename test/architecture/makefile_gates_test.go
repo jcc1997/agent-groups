@@ -10,7 +10,9 @@ import (
 // Static guards for the local verification gates (ENG-12). These keep the
 // merge gate from silently losing coverage that reviewers rely on:
 //   - `make check` runs the G2 architecture contract and the repository
-//     helper self-tests (bootstrap-watch, check-job, deploy backup/restore);
+//     helper self-tests (bootstrap-watch, check-job, deploy backup/restore,
+//     dev-watch change detection, dev task scripts, and the ENG-10 trial
+//     harness, with a Node version preflight matching .nvmrc);
 //   - `fmt-check` inspects every tracked Go file in the repository, not just
 //     cmd/ and internal/;
 //   - `make test-race` covers the control-plane packages carrying delivery,
@@ -99,11 +101,17 @@ func TestMakefileGatesCoverContractsHelpersFormattingAndRace(t *testing.T) {
 		for _, script := range []string{
 			"scripts/test-bootstrap-watch.sh",
 			"scripts/test-check-job.py",
+			"scripts/test-dev-watch.sh",
+			"scripts/test-dev-task-scripts.sh",
+			"test/trials/run-tests.sh",
 			"scripts/test-deploy-backup.sh",
 		} {
 			if !strings.Contains(helpers.recipe, script) {
 				t.Errorf("Makefile test-helpers recipe missing %s:\n%s", script, helpers.recipe)
 			}
+		}
+		if !strings.Contains(helpers.recipe, ".nvmrc") || !strings.Contains(helpers.recipe, "command -v node") {
+			t.Errorf("Makefile test-helpers recipe missing Node version preflight for test/trials/run-tests.sh (reads .nvmrc, checks node):\n%s", helpers.recipe)
 		}
 	}
 
