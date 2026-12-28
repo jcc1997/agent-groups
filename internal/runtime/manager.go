@@ -816,7 +816,7 @@ func (m *Manager) cleanupOrphans() {
 				_ = os.Remove(pidPath)
 				continue
 			}
-			if processAlive(pid) {
+			if processTreeAlive(pid) {
 				m.log.Warn("killing orphan runtime process from previous hub run", "agent", entry.Name(), "pid", pid)
 				terminateProcess(pid, 2*time.Second)
 			}
@@ -834,13 +834,40 @@ func processAlive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
+// processGroupAlive reports whether any process remains in the process group
+// led by pid, including children that outlived their group leader (the group
+// keeps the pgid after the leader exits). Only groups led by pid are probed:
+// a live process that belongs to some other group is not treated as a group
+// leader, and the manager's own process group is never probed.
+func processGroupAlive(pid int) bool {
+	if pid <= 0 || pid == os.Getpid() || pid == syscall.Getpgrp() {
+		return false
+	}
+	pgid, err := syscall.Getpgid(pid)
+	if err == nil {
+		return pgid == pid
+	}
+	if !errors.Is(err, syscall.ESRCH) {
+		return false
+	}
+	// The leader is gone; its children may still be in group pid.
+	err = syscall.Kill(-pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// processTreeAlive reports whether the process or any member of the process
+// group it leads is still alive.
+func processTreeAlive(pid int) bool {
+	return processAlive(pid) || processGroupAlive(pid)
+}
+
 // terminateProcess asks a runtime process (and its process group, which the
 // manager sets when spawning) to exit, then force-kills it.
 func terminateProcess(pid int, grace time.Duration) {
 	signalProcess(pid, syscall.SIGTERM)
 	deadline := time.Now().Add(grace)
 	for time.Now().Before(deadline) {
-		if !processAlive(pid) {
+		if !processTreeAlive(pid) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -848,7 +875,7 @@ func terminateProcess(pid int, grace time.Duration) {
 	signalProcess(pid, syscall.SIGKILL)
 	deadline = time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		if !processAlive(pid) {
+		if !processTreeAlive(pid) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -856,13 +883,17 @@ func terminateProcess(pid int, grace time.Duration) {
 }
 
 func signalProcess(pid int, sig syscall.Signal) {
-	if pid <= 0 {
+	if pid <= 0 || pid == os.Getpid() {
 		return
 	}
-	// Managers spawn runtime processes as their own process-group leader, so
-	// signalling -pid reaches the launcher and every child it created.
-	if err := syscall.Kill(-pid, sig); err == nil {
-		return
+	// Agents spawn as their own process-group leader (Setpgid), so signalling
+	// -pid reaches the launcher and every child it created, even after the
+	// leader exited. Restrict group signals to groups led by pid and never
+	// target the manager's own group; otherwise fall back to the single pid.
+	if processGroupAlive(pid) {
+		if err := syscall.Kill(-pid, sig); err == nil {
+			return
+		}
 	}
 	_ = syscall.Kill(pid, sig)
 }

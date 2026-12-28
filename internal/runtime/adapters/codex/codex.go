@@ -541,6 +541,10 @@ func (a *Adapter) spawnCodex(stdin io.Reader) error {
 	if err != nil {
 		return fmt.Errorf("stderr pipe: %w", err)
 	}
+	// Run codex app-server in its own process group so finish/killAgentProcess
+	// can signal the whole agent tree (app-server plus any shell/tool children)
+	// with kill(-pid), and so orphan cleanup can find it by pgid == pid.
+	adapterutil.ConfigureAgentProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start codex app-server: %w", err)
 	}
