@@ -7,11 +7,12 @@
 ## 部署安全（当前）
 
 - Hub 默认只监听 `127.0.0.1:4517`；**不要直接把 127.0.0.1 对外暴露**。v1 生产实例使用 Caddy + Let's Encrypt TLS；自建部署请参考 `scripts/deploy.sh`、`deploy/` 和 [运维 runbook](docs/engineering/runbook.md)。自动安装器、token 轮换计划任务与 HA 仍不在 v1。生产 hub/node 的 provider 凭据应经 `/etc/agent-groups/env`（0600）和 systemd `EnvironmentFile` 注入（hub unit 已带可选 `EnvironmentFile=-/etc/agent-groups/env`；文件与 node unit 仍需人工按 runbook 配置，没有自动安装器），注入与轮换步骤见 [runbook §4、§8](docs/engineering/runbook.md#4-干净主机首次安装)。
-- Boss token 首次启动只显示一次；浏览器存 localStorage（跨标签页/重启保留，sessionStorage 仅作兼容回退），设置页可轮换。**当前没有 CLI 找回/重置 token**；换设备/清掉浏览器存储后需从仍登录的浏览器复制访问链接，或重置数据目录（会丢数据）。
+- Boss token 首次启动只显示一次；浏览器存 localStorage（跨标签页/重启保留，sessionStorage 仅作兼容回退），设置页可轮换。**当前没有 CLI 找回/重置 token**；换设备/清掉浏览器存储后需从仍登录的浏览器复制访问链接，或重置数据目录（会丢数据）。这是长期令牌：CSP 与渲染净化降低了 XSS 面，但同源 XSS 或浏览器扩展仍可读取 localStorage；短期 session + 可撤销 refresh 尚未实现（后续项）。
 - 数据目录：0700；`config.toml`/`hub.db`/凭据文件 0600；`agents/<id>.json` 为 agent token，不进日志、config 或自动 git。
 - 自动 git 只覆盖文件型数据（`config.toml`、knowledge、projects 等），**不含 DB**。`scripts/deploy.sh` 每次切换前用 `scripts/backup-data.sh` 在 `/var/backups/agent-groups/` 生成一致备份（`sqlite3` 在线 `.backup` 快照 `hub.db` + `config.toml`/knowledge/projects/agents/.git 等文件型数据，排除 `workspaces/`、`node-dist/`、`obs/`、`images/`、`logs/`、`tmp/`；目录 0700、归档与 `.sha256` 0600，保留最近 10 对）；恢复用 `scripts/restore-backup.sh`（校验 sha256/DB 后离线恢复，运行中的服务默认拒绝覆盖）。仍只有同机备份，没有异地或周期备份，备份含敏感数据（DB 与 agent token）。请自行保护数据目录、`.git` 与备份目录。
 - 外部访问时不要记录 `Authorization` 头，也不要记录 URL query（首次启动/预览的登录链接形如 `?token=<token>`，SPA 会立即把 token 移入存储并用 `history.replaceState` 从地址栏去掉）；反代请限制来源并开启 TLS。共享/多用户部署不在当前 v1 安全模型中（单 boss 安装）。
 - 长期 Boss/agent/node token 只通过 `Authorization: Bearer <token>` 请求头认证，服务端不接受 `?token=` 查询参数（浏览器 SSE 走 `fetch` 流、图片走 `fetch` + blob，不用 EventSource/`<img src>`）。预览实例的 state 文件（含一次性预览 token）为 0600、目录 0700。
+- Hub 对所有响应（静态 SPA、API、SSE）统一设置安全响应头：`Content-Security-Policy`（`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` 等）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`X-Frame-Options: DENY` 与最小 `Permissions-Policy`（`internal/hub/security_headers.go`；`deploy/Caddyfile` 不重复设置，保证直连与反代一致）。页面脚本全部外链（`/theme-boot.js`、`/offline.js` 与 Vite 构建产物），Composer 回灌草稿 HTML 经 DOM 白名单重建（`web/src/lib/composerHtml.ts`，不直接 `innerHTML`），mermaid SVG 经白名单净化（`web/src/lib/sanitizeSvg.ts`）；Markdown 保持 `html:false` + 链接白名单。
 
 ## 部署运行用户与 root 运行风险（已接受决策，2026-12-28）
 

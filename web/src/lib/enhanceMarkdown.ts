@@ -6,14 +6,17 @@
  *   rendered with a `data-lang` also get a non-interactive language label next
  *   to the button inside a shared `.md-code-tools` toolbar.
  * - `pre.md-mermaid` blocks are rendered to SVG with lazily imported mermaid
- *   (kept out of the main bundle). On any failure — load error, syntax error,
- *   missing browser APIs — the original code block stays visible and is marked
- *   `.md-mermaid-fallback`; other blocks and the page are unaffected.
+ *   (kept out of the main bundle) and passed through the SVG whitelist in
+ *   `sanitizeSvg.ts` before insertion. On any failure — load error, syntax
+ *   error, sanitizer rejection, missing browser APIs — the original code block
+ *   stays visible and is marked `.md-mermaid-fallback`; other blocks and the
+ *   page are unaffected.
  *
  * All steps are idempotent: calling `enhanceMarkdown(root)` again on already
  * enhanced DOM skips the work.
  */
 import type { Mermaid } from 'mermaid'
+import { sanitizeSvg } from './sanitizeSvg'
 
 const COPY_LABEL = '复制'
 const COPIED_LABEL = '已复制'
@@ -167,10 +170,13 @@ async function renderMermaidBlocks(root: HTMLElement): Promise<void> {
     try {
       const { svg } = await mermaid.render(id, source)
       if (!root.contains(block)) continue
-      const diagram = document.createElement('div')
+      const doc = block.ownerDocument ?? document
+      const safeSvg = sanitizeSvg(svg, doc)
+      if (!safeSvg) throw new Error('Mermaid 输出未通过安全过滤')
+      const diagram = doc.createElement('div')
       diagram.className = 'md-mermaid-diagram'
       diagram.dataset.mermaidState = 'done'
-      diagram.innerHTML = svg
+      diagram.appendChild(safeSvg)
       block.replaceWith(diagram)
     } catch (error) {
       cleanupMermaidError(id)

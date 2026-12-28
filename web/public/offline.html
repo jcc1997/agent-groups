@@ -103,8 +103,9 @@
         <li>已经写下的草稿保存在本机，不会因为离线丢失。</li>
         <li>恢复连接后点下面的按钮重试。</li>
       </ul>
-      <button type="button" onclick="location.reload()">重新连接</button>
+      <button type="button" id="offline-retry">重新连接</button>
       <div class="hint">offline fallback · 静态资源可缓存，API 数据不缓存</div>
     </main>
+    <script src="/offline.js" defer></script>
   </body>
 </html>

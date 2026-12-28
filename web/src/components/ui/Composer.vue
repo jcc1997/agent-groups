@@ -5,6 +5,7 @@ import Icon from '../Icon.vue'
 import { IMAGE_LIMITS, validateImageFile } from '../../api/images'
 import type { ComposerPayload, ComposerToken } from '../../types'
 import { resolveChatImageSrc, type ChatImage } from '../../lib/chatImages'
+import { sanitizeComposerHtml } from '../../lib/composerHtml'
 import type { RoomDraft } from '../../lib/drafts'
 import {
   boardReferenceId,
@@ -349,8 +350,14 @@ function onWindowResize(): void {
   syncMultiline()
 }
 
+/** Restore draft HTML through the DOM whitelist; never assign innerHTML. */
+function setEditorHtml(element: HTMLElement | null, html: string): void {
+  if (!element) return
+  element.replaceChildren(sanitizeComposerHtml(html))
+}
+
 onMounted(() => {
-  if (editor.value) editor.value.innerHTML = props.modelValue
+  if (editor.value) setEditorHtml(editor.value, props.modelValue)
   syncMultiline()
   document.addEventListener('pointerdown', onDocumentPointerDown)
   if (typeof window !== 'undefined') window.addEventListener('resize', onWindowResize)
@@ -363,7 +370,7 @@ watch(
   () => props.modelValue,
   (value) => {
     if (editor.value && editor.value.innerHTML !== value) {
-      editor.value.innerHTML = value
+      setEditorHtml(editor.value, value)
       updateTrigger()
       syncMultiline()
     }
@@ -428,7 +435,7 @@ async function send(): Promise<void> {
   if (result === false) return
   clearAttachments()
   reference.value = null
-  if (editor.value) editor.value.innerHTML = ''
+  if (editor.value) editor.value.replaceChildren()
   trigger.value = null
   dismissed.value = false
   activeIndex.value = 0
@@ -814,7 +821,7 @@ function insertToken(token: ComposerToken) {
   // A focused empty contenteditable can contain a stray <br>; do not let it
   // turn into a leading blank line before the inserted token.
   if (!(editor.value.innerText || '').trim()) {
-    editor.value.innerHTML = ''
+    editor.value.replaceChildren()
   }
   focusEditorAtEnd()
   const pending = parseComposerTrigger(editor.value.innerText || '')

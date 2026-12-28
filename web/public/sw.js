@@ -25,6 +25,7 @@ const OFFLINE_URL = '/offline.html';
 // runtime instead (their names are not known here).
 const PRECACHE_URLS = [
   OFFLINE_URL,
+  '/offline.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
