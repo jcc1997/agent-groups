@@ -49,8 +49,8 @@ const (
 	// documented runtime.Port edge and local Node startup entrypoint.
 	RuleControlPlaneNoExecution = "control-plane-no-execution"
 	// RuleControlPlanePortSymbols: the allowed internal/app -> internal/runtime
-	// edge is limited to the runtime.Port contract symbols declared in
-	// internal/runtime/port.go.
+	// edge is limited to the runtime.Port / AgentRuntime contract symbols
+	// declared in internal/runtime/port.go.
 	RuleControlPlanePortSymbols = "control-plane-port-symbols"
 	// RuleExecutionPlaneIsolation: internal/node/** and internal/runtime/**
 	// must not import Hub/control-plane state or domain logic (F10/F11).
@@ -145,7 +145,7 @@ var allowances = []Allowance{
 		Rule:   RuleControlPlaneNoExecution,
 		From:   "internal/app",
 		Import: "internal/runtime",
-		Reason: "runtime.Port contract (runtime/port.go): app uses only Port and its contract types; symbol use is checked by control-plane-port-symbols",
+		Reason: "runtime.Port/AgentRuntime contract (runtime/port.go): app uses only port.go contract symbols; symbol use is checked by control-plane-port-symbols",
 		Owner:  "app/runtime",
 	},
 	{
@@ -239,11 +239,14 @@ func ValidateAllowances(list []Allowance) error {
 }
 
 // allowedRuntimePortSymbols is the closed set of internal/runtime symbols the
-// control plane may reference through the G2-EX-01 runtime.Port edge. They are
-// the exported contract in internal/runtime/port.go. New runtime symbols
-// require an explicit review of this list.
+// control plane may reference through the G2-EX-01 runtime contract edge. They
+// are the exported contract in internal/runtime/port.go (Port + AgentRuntime
+// and its unknown/unsupported semantics). New runtime symbols require an
+// explicit review of this list.
 var allowedRuntimePortSymbols = map[string]bool{
+	"AgentRuntime":                  true,
 	"AgentSpec":                     true,
+	"AsAgentRuntime":                true,
 	"CodeAuthRequired":              true,
 	"CodeModelUnavailable":          true,
 	"CodeOf":                        true,
@@ -252,6 +255,7 @@ var allowedRuntimePortSymbols = map[string]bool{
 	"CodeRuntimeVersionUnsupported": true,
 	"CodeSpawnFailed":               true,
 	"DeliveryResult":                true,
+	"ErrUnsupported":                true,
 	"Event":                         true,
 	"EventFatal":                    true,
 	"EventReady":                    true,
@@ -692,11 +696,12 @@ func (c *checker) checkControlPlane(pkg *Package, files []*sourceFile) {
 }
 
 // checkPortSymbols limits the allowed internal/app -> internal/runtime edge to
-// the exported runtime.Port contract symbols from internal/runtime/port.go.
+// the exported runtime.Port / AgentRuntime contract symbols from
+// internal/runtime/port.go.
 func (c *checker) checkPortSymbols(f *sourceFile, local string) {
 	if local == "" || local == "_" || local == "." {
 		c.violate(RuleControlPlanePortSymbols, f.rel, 0, c.g.module+"/internal/runtime",
-			"internal/runtime may not be blank- or dot-imported by the control plane; use the named runtime.Port contract")
+			"internal/runtime may not be blank- or dot-imported by the control plane; use the named runtime.Port/AgentRuntime contract")
 		return
 	}
 	ast.Inspect(f.ast, func(n ast.Node) bool {
@@ -712,7 +717,7 @@ func (c *checker) checkPortSymbols(f *sourceFile, local string) {
 			return true
 		}
 		c.violate(RuleControlPlanePortSymbols, f.rel, lineOf(f.fset, sel.Pos()), c.g.module+"/internal/runtime",
-			fmt.Sprintf("control plane may only use runtime.Port contract symbols from internal/runtime/port.go; runtime.%s is execution implementation", sel.Sel.Name))
+			fmt.Sprintf("control plane may only use runtime.Port/AgentRuntime contract symbols from internal/runtime/port.go; runtime.%s is execution implementation", sel.Sel.Name))
 		return true
 	})
 }

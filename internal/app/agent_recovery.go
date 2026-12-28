@@ -144,10 +144,8 @@ func (a *App) tryRecoverAgentFromError(ctx context.Context, agent shared.Agent, 
 	// runtime session — clear the stale classification and reject. A new
 	// session must wait for its own explicit error classification.
 	incomingSession := strings.TrimSpace(ev.SessionID)
-	if incomingSession == "" {
-		if provider, ok := a.runtime.(interface{ SessionID(string) string }); ok {
-			incomingSession = strings.TrimSpace(provider.SessionID(agent.ID))
-		}
+	if incomingSession == "" && a.runtime != nil {
+		incomingSession = strings.TrimSpace(a.runtime.SessionID(agent.ID))
 	}
 	if class.SessionID != "" && incomingSession != "" && class.SessionID != incomingSession {
 		a.clearAgentErrorClass(agent.ID)
@@ -169,8 +167,8 @@ func (a *App) tryRecoverAgentFromError(ctx context.Context, agent shared.Agent, 
 	}
 
 	sessionID := ""
-	if provider, ok := a.runtime.(interface{ SessionID(string) string }); ok {
-		sessionID = provider.SessionID(agent.ID)
+	if a.runtime != nil {
+		sessionID = a.runtime.SessionID(agent.ID)
 	}
 	updated, err := a.store.UpdateAgentStatusFrom(ctx, agent.ID, shared.AgentIdle, sessionID, nowString(), []string{shared.AgentError})
 	if err != nil || !updated {

@@ -593,10 +593,10 @@ func (a *App) WorkerConfigPatch(ctx context.Context, actorID, niumaID string, pa
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
 	}
-	// The in-memory broker cache is not covered by the DB transaction: drop it
+	// The in-memory session cache is not covered by the DB transaction: drop it
 	// too so a later auto-wake cannot resurrect the old runtime's session.
-	if runtimeChanged && a.broker != nil {
-		a.broker.ForgetSession(niumaID)
+	if runtimeChanged && a.runtime != nil {
+		a.runtime.ForgetSession(niumaID)
 	}
 	if newRuntime != niuma.Runtime || newModel != niuma.Model {
 		a.recordSwitchModelAttempt(ctx, actorID, niuma, niuma.Runtime, niuma.Model, newRuntime, newModel)

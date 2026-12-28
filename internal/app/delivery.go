@@ -38,7 +38,7 @@ type deliveryBatch struct {
 }
 
 // deliveryDispatcher coalesces room messages and pushes one envelope per
-// window through runtime.Port.Send (D1 §6.1, D3 §2.6).
+// window through the runtime.AgentRuntime send contract (D1 §6.1, D3 §2.6).
 type deliveryDispatcher struct {
 	app *App
 
@@ -960,9 +960,9 @@ func (a *App) sendDeliverySeqModeResult(ctx context.Context, agentID, text, requ
 	return res, lastErr
 }
 
-// sendDeliveryOnce prefers the M6.5 seq-carrying broker method, then the M6.3
-// SendWithRequestID interface, then the plain runtime.Port Send. In-process
-// fake runtimes keep working through the fallbacks.
+// sendDeliveryOnce delegates to the explicit runtime.AgentRuntime contract.
+// In-process fake runtimes keep working through runtime.AsAgentRuntime's
+// legacy-Port fallback chain.
 func (a *App) sendDeliveryOnce(ctx context.Context, agentID, text, requestID string, seq int64) (runtime.Mode, error) {
 	return a.sendDeliveryOnceMode(ctx, agentID, text, requestID, seq, runtime.ModeFollowup)
 }
@@ -972,51 +972,16 @@ func (a *App) sendDeliveryOnceMode(ctx context.Context, agentID, text, requestID
 	return normalizeInterruptApplied(res.Applied, mode), err
 }
 
+// sendDeliveryOnceModeResult sends one delivery attempt through the explicit
+// runtime.AgentRuntime contract. The contract's SendWithSeqResult carries the
+// Hub requestID and per-agent seq for every implementation; the legacy-Port
+// adapter preserves the historical fallback chain (SendWithSeq ->
+// SendWithRequestIDResult -> SendWithRequestID -> Send) for old test fakes.
 func (a *App) sendDeliveryOnceModeResult(ctx context.Context, agentID, text, requestID string, seq int64, mode runtime.Mode) (runtime.DeliveryResult, error) {
 	if mode != runtime.ModeSteer {
 		mode = runtime.ModeFollowup
 	}
-	if sender, ok := a.runtime.(interface {
-		SendWithSeqResult(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.DeliveryResult, error)
-	}); ok {
-		res, err := sender.SendWithSeqResult(ctx, agentID, text, mode, requestID, seq)
-		if err == nil && res.Applied == "" {
-			res.Applied = mode
-		}
-		return res, err
-	}
-	if sender, ok := a.runtime.(interface {
-		SendWithSeq(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string, seq int64) (runtime.Mode, error)
-	}); ok {
-		applied, err := sender.SendWithSeq(ctx, agentID, text, mode, requestID, seq)
-		if err == nil && applied == "" {
-			applied = mode
-		}
-		return runtime.DeliveryResult{Applied: applied}, err
-	}
-	if sender, ok := a.runtime.(interface {
-		SendWithRequestIDResult(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.DeliveryResult, error)
-	}); ok {
-		res, err := sender.SendWithRequestIDResult(ctx, agentID, text, mode, requestID)
-		if err == nil && res.Applied == "" {
-			res.Applied = mode
-		}
-		return res, err
-	}
-	if sender, ok := a.runtime.(interface {
-		SendWithRequestID(ctx context.Context, agentID, text string, mode runtime.Mode, requestID string) (runtime.Mode, error)
-	}); ok {
-		applied, err := sender.SendWithRequestID(ctx, agentID, text, mode, requestID)
-		if err == nil && applied == "" {
-			applied = mode
-		}
-		return runtime.DeliveryResult{Applied: applied}, err
-	}
-	applied, err := a.runtime.Send(ctx, agentID, text, mode)
-	if err == nil && applied == "" {
-		applied = mode
-	}
-	return runtime.DeliveryResult{Applied: applied}, err
+	return a.runtime.SendWithSeqResult(ctx, agentID, text, mode, requestID, seq)
 }
 
 // recoverQueuedDeliveries is the M6.5 hub-startup hook. It no longer fails or

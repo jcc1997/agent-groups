@@ -108,8 +108,8 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 		a.runtimeFatalMu.Unlock()
 	}
 	sessionID := ""
-	if provider, ok := a.runtime.(interface{ SessionID(string) string }); ok {
-		sessionID = provider.SessionID(ev.AgentID)
+	if a.runtime != nil {
+		sessionID = a.runtime.SessionID(ev.AgentID)
 	}
 	updated, err := a.store.UpdateAgentStatusFrom(dbCtx, ev.AgentID, status, sessionID, nowString(), agents.AllowedFrom(status))
 	if err != nil {

@@ -5,9 +5,9 @@
 // the external agent process (dsh Host / codex app-server / claude / pi); no
 // adapter subprocess exists.
 //
-// The hub only talks to this package through Port (port.go). Manager adds a few
-// non-Port methods (SessionID/State/Close/Err) the hub needs for persistence,
-// status rendering and ordered shutdown.
+// The hub only talks to this package through the Port/AgentRuntime contract
+// (port.go). Manager implements AgentRuntime and adds close/observability
+// helpers (Close/Err/Agents) the hub uses for ordered shutdown.
 package runtime
 
 import (
@@ -464,6 +464,19 @@ func (m *Manager) SendWithRequestIDResult(ctx context.Context, agentID, text str
 	return sup.sendWithRequestIDResult(ctx, text, mode, strings.TrimSpace(requestID))
 }
 
+// SendWithSeqResult implements AgentRuntime. The in-process Manager has no
+// node-side delivery seq checkpoint, so seq is accepted and ignored;
+// idempotency is keyed by requestID (see SendWithRequestIDResult). On success
+// an empty Applied is normalized to the requested mode like the legacy send
+// selection did.
+func (m *Manager) SendWithSeqResult(ctx context.Context, agentID, text string, mode Mode, requestID string, seq int64) (DeliveryResult, error) {
+	res, err := m.SendWithRequestIDResult(ctx, agentID, text, mode, requestID)
+	if err == nil && res.Applied == "" {
+		res.Applied = mode
+	}
+	return res, err
+}
+
 // Cancel cancels the agent's active turn without stopping the runtime.
 func (m *Manager) Cancel(ctx context.Context, agentID string) error {
 	sup := m.agent(agentID)
@@ -490,6 +503,13 @@ func (m *Manager) CancelTurn(ctx context.Context, agentID, expectedTurnID string
 		ctx = context.Background()
 	}
 	return sup.cancelTurn(ctx, expectedTurnID)
+}
+
+// CancelWithToken implements AgentRuntime. The in-process Manager identifies
+// turns by ActiveTurnInfo's turnID and supports CancelTurn; it has no node
+// turn-token binding, so token-bound cancel is explicitly unsupported.
+func (m *Manager) CancelWithToken(ctx context.Context, agentID, expectedTurnToken string) error {
+	return ErrUnsupported
 }
 
 // ActiveTurnInfo reports active state plus the runtime's current turn
@@ -573,6 +593,11 @@ func (m *Manager) CachedDelivery(agentID, requestID string) (DeliveryResult, boo
 	}
 	return res, true
 }
+
+// ForgetSession implements AgentRuntime. The in-process Manager keeps no
+// session cache outside the live supervisor (the Hub's agents.session_id is
+// the source of truth), so there is nothing to forget.
+func (m *Manager) ForgetSession(agentID string) {}
 
 // Agents returns the runtime agent ids currently known to the manager.
 func (m *Manager) Agents() []string {

@@ -165,11 +165,12 @@ func (a *App) ResetAgentSession(ctx context.Context, actorID, agentID string) (s
 	if serr := a.store.SetAgentSession(ctx, agentID, "", nowString()); serr != nil {
 		return shared.AgentDetail{}, internal(serr)
 	}
-	if a.broker != nil {
-		// Forget the broker's last-seen session id as well; otherwise the next
+	if a.runtime != nil {
+		// Forget the runtime's cached session id as well; otherwise the next
 		// auto-wake / start would fill the cleared spec.SessionID from memory
-		// and resume the session we just reset.
-		a.broker.ForgetSession(agentID)
+		// and resume the session we just reset. (No-op for runtimes without a
+		// session cache.)
+		a.runtime.ForgetSession(agentID)
 	}
 	// An error (or otherwise non-running) agent keeps its state and lastError:
 	// reset-session only clears the session and never marks an unrecovered

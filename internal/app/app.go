@@ -30,8 +30,8 @@ type Deps struct {
 	Store ports.Store
 	// Runtime is the execution port. Production leaves it nil: the hub then
 	// runs in node mode and routes execution to ag-node through nodeBroker
-	// (M6.3). Tests inject a fake runtime here and stay in the legacy
-	// in-process mode.
+	// (M6.3). Tests inject a runtime.Port fake here and stay in the legacy
+	// in-process mode; New wraps it via runtime.AsAgentRuntime.
 	Runtime   runtime.Port
 	Bus       *events.Bus
 	Detector  ports.RuntimeDetector
@@ -91,7 +91,7 @@ type Deps struct {
 // App is the application service root.
 type App struct {
 	store                ports.Store
-	runtime              runtime.Port
+	runtime              runtime.AgentRuntime
 	bus                  *events.Bus
 	detector             ports.RuntimeDetector
 	knowledge            ports.Knowledge
@@ -206,8 +206,8 @@ type App struct {
 	reconcilerActions  *reconcilerActionRunner
 
 	// M6.3 node execution: enabled when Deps.Runtime is nil. broker implements
-	// runtime.Port over the node WebSocket; localNodeID is the auto-started
-	// local node used as the default placement target.
+	// runtime.AgentRuntime over the node WebSocket; localNodeID is the
+	// auto-started local node used as the default placement target.
 	nodeExecution bool
 	broker        *nodeBroker
 	localNodeMu   sync.RWMutex
@@ -252,7 +252,10 @@ type App struct {
 
 // New builds the application service root.
 func New(d Deps) *App {
-	rt := d.Runtime
+	var rt runtime.AgentRuntime
+	if d.Runtime != nil {
+		rt = runtime.AsAgentRuntime(d.Runtime)
+	}
 	bus := d.Bus
 	if bus == nil {
 		bus = events.New()
@@ -333,12 +336,15 @@ func New(d Deps) *App {
 		transportMaxAge:         d.DeliveryTransportMaxAge,
 	})
 	a.dispatcher = newDeliveryDispatcher(a)
+	// M6.3: no injected runtime => Hub is control-plane only; agents are
+	// executed by ag-node and reached through nodeBroker, which satisfies
+	// runtime.AgentRuntime directly.
 	if rt == nil {
-		// M6.3: no injected runtime => Hub is control-plane only; agents are
-		// executed by ag-node and reached through nodeBroker.
 		a.nodeExecution = true
 		a.broker = newNodeBroker(a)
 		a.runtime = a.broker
+	} else {
+		a.runtime = rt
 	}
 	a.registerWorkDecisionHandlers()
 	return a

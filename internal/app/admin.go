@@ -613,10 +613,10 @@ func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, c
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
 	}
-	// The in-memory broker cache is not covered by the DB transaction: drop it
+	// The in-memory session cache is not covered by the DB transaction: drop it
 	// too so a later auto-wake cannot resurrect the old runtime's session id.
-	if runtimeChanged && a.broker != nil {
-		a.broker.ForgetSession(agentID)
+	if runtimeChanged && a.runtime != nil {
+		a.runtime.ForgetSession(agentID)
 	}
 	if effectiveChanged {
 		a.recordSwitchModelAttempt(ctx, shared.BossMemberID, agent,

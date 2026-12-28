@@ -3,12 +3,14 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
 	"agent-groups/internal/platform/id"
+	"agent-groups/internal/runtime"
 )
 
 // P1-D reconciler: active node judgement, outbound ping probing, and unified
@@ -607,14 +609,11 @@ func (a *App) cancelAgentTurnWithToken(ctx context.Context, agentID, expectedTur
 	if a.runtime == nil {
 		return shared.NewError(shared.CodeInternal, "runtime is not configured")
 	}
-	type tokenBoundCanceller interface {
-		CancelWithToken(ctx context.Context, agentID, expectedTurnToken string) error
-	}
-	cc, ok := a.runtime.(tokenBoundCanceller)
-	if !ok {
+	err := a.runtime.CancelWithToken(ctx, agentID, expectedTurnToken)
+	if errors.Is(err, runtime.ErrUnsupported) {
 		return shared.NewError(shared.CodeInternal, "runtime does not support token-bound cancel")
 	}
-	return cc.CancelWithToken(ctx, agentID, expectedTurnToken)
+	return err
 }
 
 func autoRecoverBackoff(failures int) time.Duration {
