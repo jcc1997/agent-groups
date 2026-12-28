@@ -2,7 +2,9 @@
  * Progressive enhancement for rendered Markdown (shared by `MarkdownView`).
  *
  * - Every `<pre>` code block gets a copy button that copies the `<code>` text
- *   (Clipboard API, `execCommand('copy')` fallback, silent on failure).
+ *   (Clipboard API, `execCommand('copy')` fallback, silent on failure). Blocks
+ *   rendered with a `data-lang` also get a non-interactive language label next
+ *   to the button inside a shared `.md-code-tools` toolbar.
  * - `pre.md-mermaid` blocks are rendered to SVG with lazily imported mermaid
  *   (kept out of the main bundle). On any failure — load error, syntax error,
  *   missing browser APIs — the original code block stays visible and is marked
@@ -69,8 +71,23 @@ function addCopyButtons(root: HTMLElement): void {
   const blocks = root.querySelectorAll<HTMLElement>('pre')
   blocks.forEach((pre) => {
     if (pre.dataset.mdCopyReady === 'true') return
+    if (pre.querySelector(':scope > .md-code-tools')) {
+      pre.dataset.mdCopyReady = 'true'
+      return
+    }
     pre.dataset.mdCopyReady = 'true'
     pre.classList.add('md-code-block')
+    const tools = document.createElement('span')
+    tools.className = 'md-code-tools'
+    const lang = (pre.dataset.lang ?? '').trim()
+    if (lang) {
+      // Plain span: not focusable and does not capture clicks (CSS
+      // pointer-events: none), so the copy button stays the only control.
+      const label = document.createElement('span')
+      label.className = 'md-code-lang'
+      label.textContent = lang
+      tools.appendChild(label)
+    }
     const button = document.createElement('button')
     button.type = 'button'
     button.className = 'md-copy-btn'
@@ -82,7 +99,8 @@ function addCopyButtons(root: HTMLElement): void {
       const code = pre.querySelector('code')?.textContent ?? pre.textContent ?? ''
       void copyCode(button, code)
     })
-    pre.appendChild(button)
+    tools.appendChild(button)
+    pre.appendChild(tools)
   })
 }
 

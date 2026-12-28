@@ -117,6 +117,20 @@ describe('theme contrast (UI-01 / UI-03)', () => {
     expect(overlay).not.toMatch(/rgba\(\s*255\s*,\s*255\s*,\s*255/)
   })
 
+  it('UI-10: code block language label uses theme tokens beside the copy button', () => {
+    const tools = rule(appCss, '.md-code-tools')
+    expect(tools).toMatch(/position:\s*absolute/)
+    expect(tools).toMatch(/display:\s*flex/)
+    const lang = rule(appCss, '.md-code-lang')
+    expect(lang).toMatch(/color:\s*var\(--muted\)/)
+    expect(lang).not.toMatch(/(?:^|;)\s*color\s*:\s*(?:#[0-9a-f]{3,6}|white)\b/i)
+    expect(lang).toMatch(/pointer-events:\s*none/)
+    for (const [theme, tokens] of themes) {
+      expect(contrast(tokens['--muted']!, tokens['--sheet-2']!), `${theme} muted/sheet-2`).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(tokens['--muted']!, tokens['--sheet']!), `${theme} muted/sheet`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
   it('UI-03: --on-copper and error pairs meet AA contrast in both themes', () => {
     for (const [theme, tokens] of themes) {
       expect(tokens['--on-copper'], `${theme} --on-copper`).toBeDefined()

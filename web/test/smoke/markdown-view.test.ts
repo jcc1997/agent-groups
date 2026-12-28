@@ -39,6 +39,16 @@ describe('MarkdownView', () => {
     expect(wrapper.findAll('pre button.md-copy-btn')).toHaveLength(1)
   })
 
+  it('shows the normalized language label once beside the copy button', async () => {
+    const wrapper = mount(MarkdownView, {
+      props: { source: '```ts\nconst x = 1\n```' },
+    })
+    await flushPromises()
+    expect(wrapper.findAll('pre .md-code-lang')).toHaveLength(1)
+    expect(wrapper.get('pre .md-code-lang').text()).toBe('typescript')
+    expect(wrapper.findAll('pre button.md-copy-btn')).toHaveLength(1)
+  })
+
   it('navigates leader mentions but treats niuma mentions as inert chips', async () => {
     useAgentsStore().agents = [agent('leader-1', '小周'), agent('niuma-1', '阿牛', 'niuma')]
     const wrapper = mount(MarkdownView, {
@@ -97,5 +107,6 @@ describe('MarkdownView', () => {
     expect(wrapper.get('h2').text()).toBe('新标题')
     expect(wrapper.find('pre code').text()).toBe('next')
     expect(wrapper.findAll('pre button.md-copy-btn')).toHaveLength(1)
+    expect(wrapper.find('.md-code-lang').exists()).toBe(false)
   })
 })
