@@ -80,14 +80,43 @@ describe('renderMarkdown (chat message body)', () => {
     expect(doc.body.textContent).not.toContain('[x]')
   })
 
-  it('renders fenced code blocks verbatim with their language class', () => {
+  it('renders fenced code blocks verbatim with a normalized language name', () => {
     expect(renderMarkdown('```js\nconst x = 1\nif (x < 2) {}\n```')).toBe(
-      '<pre><code class="language-js">const x = 1\nif (x &lt; 2) {}\n</code></pre>\n',
+      '<pre data-lang="javascript"><code class="language-javascript">const x = 1\nif (x &lt; 2) {}\n</code></pre>\n',
     )
-    const doc = parse(renderMarkdown('```\nplain code\n```'))
-    const code = doc.querySelector('pre code')
+    const plain = parse(renderMarkdown('```\nplain code\n```'))
+    const code = plain.querySelector('pre code')
     expect(code?.textContent).toBe('plain code\n')
     expect(code?.getAttribute('class')).toBeNull()
+    expect(plain.querySelector('pre')?.hasAttribute('data-lang')).toBe(false)
+  })
+
+  it('normalizes common fence language aliases', () => {
+    const cases: Array<[string, string]> = [
+      ['ts', 'typescript'],
+      ['TS', 'typescript'],
+      ['js', 'javascript'],
+      ['py', 'python'],
+      ['sh', 'bash'],
+      ['yml', 'yaml'],
+      ['md', 'markdown'],
+      ['go', 'go'],
+      ['bash', 'bash'],
+    ]
+    for (const [raw, canonical] of cases) {
+      const doc = parse(renderMarkdown(`\`\`\`${raw}\ncode\n\`\`\``))
+      const pre = doc.querySelector('pre')
+      expect(pre?.getAttribute('data-lang'), raw).toBe(canonical)
+      expect(pre?.querySelector('code')?.getAttribute('class'), raw).toBe(`language-${canonical}`)
+    }
+  })
+
+  it('drops an unsafe fence language token instead of rendering it', () => {
+    const doc = parse(renderMarkdown('```<script>alert(1)</script>\ncode\n```'))
+    const pre = doc.querySelector('pre')
+    expect(pre?.hasAttribute('data-lang')).toBe(false)
+    expect(pre?.querySelector('code')?.getAttribute('class')).toBeNull()
+    expect(pre?.querySelector('script')).toBeNull()
   })
 
   it('renders an unclosed fence as a code block', () => {
@@ -303,12 +332,50 @@ describe('enhanceMarkdown', () => {
     expect(button!.textContent).toBe('已复制')
   })
 
+  it('adds a non-interactive language label beside the copy button', async () => {
+    const root = rootWith('```ts\nconst x = 1\n```')
+    await enhanceMarkdown(root)
+    const pre = root.querySelector('pre')!
+    const tools = pre.querySelector('.md-code-tools')
+    expect(tools).not.toBeNull()
+    const label = tools!.querySelector('.md-code-lang')
+    expect(label?.tagName).toBe('SPAN')
+    expect(label?.textContent).toBe('typescript')
+    expect(label?.hasAttribute('tabindex')).toBe(false)
+    expect(label?.hasAttribute('role')).toBe(false)
+    const button = tools!.querySelector('button.md-copy-btn')
+    expect(button).not.toBeNull()
+    expect(button!.getAttribute('aria-label')).toBe('复制代码')
+    expect(Array.from(tools!.children)).toEqual([label, button])
+  })
+
+  it('shows only the copy button when a fence has no language', async () => {
+    const root = rootWith('```\nplain\n```')
+    await enhanceMarkdown(root)
+    expect(root.querySelector('.md-code-lang')).toBeNull()
+    expect(root.querySelectorAll('.md-code-tools')).toHaveLength(1)
+    expect(root.querySelectorAll('button.md-copy-btn')).toHaveLength(1)
+  })
+
+  it('does not duplicate the language label or toolbar when called repeatedly', async () => {
+    const root = rootWith('```ts\nfirst\n```\n\n```go\nsecond\n```')
+    await enhanceMarkdown(root)
+    await enhanceMarkdown(root)
+    expect(root.querySelectorAll('.md-code-tools')).toHaveLength(2)
+    expect(root.querySelectorAll('.md-code-lang')).toHaveLength(2)
+    expect(root.querySelectorAll('button.md-copy-btn')).toHaveLength(2)
+    expect(Array.from(root.querySelectorAll('.md-code-lang')).map((label) => label.textContent)).toEqual([
+      'typescript',
+      'go',
+    ])
+  })
+
   it('does not add duplicate copy buttons when called repeatedly', async () => {
     const root = rootWith('```\nfirst\n```\n\n```\nsecond\n```')
     await enhanceMarkdown(root)
     await enhanceMarkdown(root)
     expect(root.querySelectorAll('pre')).toHaveLength(2)
-    expect(root.querySelectorAll('pre > .md-copy-btn')).toHaveLength(2)
+    expect(root.querySelectorAll('pre .md-copy-btn')).toHaveLength(2)
   })
 
   it('falls back to execCommand when the clipboard is unavailable and stays silent on failure', async () => {
@@ -346,6 +413,8 @@ describe('enhanceMarkdown', () => {
     const diagram = root.querySelector('.md-mermaid-diagram')
     expect(diagram).not.toBeNull()
     expect(diagram?.querySelector('svg')).not.toBeNull()
+    // The fallback label only belongs to the pre-render code block.
+    expect(root.querySelector('.md-code-lang')).toBeNull()
   })
 
   it('keeps mermaid source when rendering fails without affecting other blocks', async () => {
@@ -356,6 +425,7 @@ describe('enhanceMarkdown', () => {
     expect(mermaid).not.toBeNull()
     expect(mermaid!.classList.contains('md-mermaid-fallback')).toBe(true)
     expect(mermaid!.querySelector('code.language-mermaid')?.textContent).toContain('invalid diagram')
+    expect(mermaid!.querySelector('.md-code-lang')?.textContent).toBe('mermaid')
     expect(root.querySelector('.md-mermaid-diagram')).toBeNull()
     expect(root.querySelectorAll('.md-copy-btn')).toHaveLength(2)
 

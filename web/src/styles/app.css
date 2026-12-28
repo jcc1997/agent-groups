@@ -861,10 +861,13 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .msg > .ui-message__body > .msg-link-group { max-width: min(var(--message-max), 440px); }
 .msg.boss > .ui-message__body > .msg-link-group { margin-left: auto; }
 .msg-part-placeholder { max-width: 440px; margin-top: var(--space-1); padding: var(--space-1) var(--space-2); border: 1px dashed var(--hair-strong); border-radius: 6px; color: var(--muted); font-size: 11px; line-height: 1.5; }
-/* Shared Markdown enhancements (web/src/lib/enhanceMarkdown.ts): copy button on
-   code blocks, mermaid diagram container and task-list checkboxes. */
+/* Shared Markdown enhancements (web/src/lib/enhanceMarkdown.ts): copy button
+   and language label on code blocks, mermaid diagram container and task-list
+   checkboxes. */
 pre.md-code-block { position: relative; }
-.md-copy-btn { position: absolute; top: var(--space-1); right: var(--space-1); z-index: 1; padding: 1px var(--space-1-5); border: 1px solid var(--hair); border-radius: 4px; background: var(--sheet); color: var(--muted); font-family: var(--sans); font-size: 10px; line-height: 1.4; white-space: nowrap; opacity: .85; }
+.md-code-tools { position: absolute; top: var(--space-1); right: var(--space-1); z-index: 1; display: flex; align-items: center; gap: var(--space-1); pointer-events: none; }
+.md-code-lang { color: var(--muted); font-family: var(--mono); font-size: 10px; line-height: 1.4; white-space: nowrap; pointer-events: none; user-select: none; }
+.md-copy-btn { padding: 1px var(--space-1-5); border: 1px solid var(--hair); border-radius: 4px; background: var(--sheet); color: var(--muted); font-family: var(--sans); font-size: 10px; line-height: 1.4; white-space: nowrap; opacity: .85; pointer-events: auto; }
 .md-copy-btn:hover { color: var(--ink); border-color: var(--hair-strong); opacity: 1; }
 .md-copy-btn[data-copied="true"] { color: var(--green); border-color: var(--green); }
 .md-mermaid-diagram { max-width: 100%; margin: var(--space-1) 0; overflow-x: auto; }
