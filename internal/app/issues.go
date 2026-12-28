@@ -78,11 +78,11 @@ type IssueReadResult struct {
 	Tracks   []string
 }
 
-func (a *App) loadIssueActor(ctx context.Context, actorID string) (shared.Agent, *shared.Error) {
+func loadIssueActor(ctx context.Context, q ports.Queries, actorID string) (shared.Agent, *shared.Error) {
 	if actorID == shared.BossMemberID {
 		return shared.Agent{ID: shared.BossMemberID, Role: shared.RoleBoss, Name: "Boss"}, nil
 	}
-	ag, found, err := a.store.GetAgent(ctx, actorID)
+	ag, found, err := q.GetAgent(ctx, actorID)
 	if err != nil {
 		return shared.Agent{}, internal(err)
 	}
@@ -92,12 +92,12 @@ func (a *App) loadIssueActor(ctx context.Context, actorID string) (shared.Agent,
 	return ag, nil
 }
 
-func (a *App) validateIssueOwnerTarget(ctx context.Context, ownerID string) *shared.Error {
+func validateIssueOwnerTarget(ctx context.Context, q ports.Queries, ownerID string) *shared.Error {
 	ownerID = strings.TrimSpace(ownerID)
 	if ownerID == "" {
 		return nil
 	}
-	ag, found, err := a.store.GetAgent(ctx, ownerID)
+	ag, found, err := q.GetAgent(ctx, ownerID)
 	if err != nil {
 		return internal(err)
 	}
@@ -147,8 +147,8 @@ func validateIssueUpdateStatus(status string) *shared.Error {
 	}
 }
 
-func issueProjectAndPlaybook(ctx context.Context, a *App, projectID string) (shared.Project, string, *shared.Error) {
-	project, found, err := a.store.GetProject(ctx, projectID)
+func issueProjectAndPlaybook(ctx context.Context, q ports.Queries, projectID string) (shared.Project, string, *shared.Error) {
+	project, found, err := q.GetProject(ctx, projectID)
 	if err != nil {
 		return shared.Project{}, "", internal(err)
 	}
@@ -192,7 +192,7 @@ func displayIssuesCopy(in []shared.Issue) []shared.Issue {
 
 // CreateIssueBy creates a new issue through the shared Boss/CoS path.
 func (a *App) CreateIssueBy(ctx context.Context, actorID string, in IssueCreateInput) (shared.Issue, error) {
-	actor, aerr := a.loadIssueActor(ctx, actorID)
+	actor, aerr := loadIssueActor(ctx, a.store, actorID)
 	if aerr != nil {
 		return shared.Issue{}, aerr
 	}
@@ -209,7 +209,7 @@ func (a *App) CreateIssueBy(ctx context.Context, actorID string, in IssueCreateI
 	if verr := validateIssueText(title, goal, frame); verr != nil {
 		return shared.Issue{}, verr
 	}
-	project, playbook, perr := issueProjectAndPlaybook(ctx, a, projectID)
+	project, playbook, perr := issueProjectAndPlaybook(ctx, a.store, projectID)
 	if perr != nil {
 		return shared.Issue{}, perr
 	}
@@ -225,7 +225,7 @@ func (a *App) CreateIssueBy(ctx context.Context, actorID string, in IssueCreateI
 		return shared.Issue{}, verr
 	}
 	owner := strings.TrimSpace(in.OwnerAgentID)
-	if verr := a.validateIssueOwnerTarget(ctx, owner); verr != nil {
+	if verr := validateIssueOwnerTarget(ctx, a.store, owner); verr != nil {
 		return shared.Issue{}, verr
 	}
 	waiting := strings.TrimSpace(in.WaitingOnIssueID)
@@ -314,6 +314,30 @@ type issueUpdateOptions struct {
 	notifyBoss     bool
 }
 
+// issueTxBeforeRecheckHook is a test seam invoked at the start of an issue
+// update transaction, before the fresh issue read and permission/field
+// validation. Production leaves it nil; tests use it to simulate a concurrent
+// ownership or status change so in-transaction re-authorization is exercised
+// deterministically.
+var issueTxBeforeRecheckHook func(ctx context.Context, q ports.Queries)
+
+// issueTxBeforeWriteHook is a test seam invoked after the fresh read and
+// validation but just before the conditional write. Tests use it to simulate
+// a writer landing between read and write so the CAS conflict path is covered.
+var issueTxBeforeWriteHook func(ctx context.Context, q ports.Queries)
+
+func invokeIssueTxRecheckHook(ctx context.Context, q ports.Queries) {
+	if issueTxBeforeRecheckHook != nil {
+		issueTxBeforeRecheckHook(ctx, q)
+	}
+}
+
+func invokeIssueTxBeforeWriteHook(ctx context.Context, q ports.Queries) {
+	if issueTxBeforeWriteHook != nil {
+		issueTxBeforeWriteHook(ctx, q)
+	}
+}
+
 // UpdateIssueBy applies the new issue permission matrix for issue_update and
 // Boss PATCH /api/v1/issues/{id}.
 func (a *App) UpdateIssueBy(ctx context.Context, actorID, issueID string, in IssuePatchInput) (shared.Issue, error) {
@@ -323,216 +347,233 @@ func (a *App) UpdateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 }
 
 func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in IssuePatchInput, opt issueUpdateOptions) (shared.Issue, error) {
-	actor, aerr := a.loadIssueActor(ctx, actorID)
-	if aerr != nil {
-		return shared.Issue{}, aerr
-	}
 	issueID = strings.TrimSpace(issueID)
-	if issueID == "" {
-		return shared.Issue{}, shared.BadArg("issueId is required")
-	}
-	r, found, err := a.store.GetIssue(ctx, issueID)
-	if err != nil {
-		return shared.Issue{}, internal(err)
-	}
-	if !found {
-		return shared.Issue{}, shared.NotFound("issue not found")
-	}
-	isLeader := actor.Role == shared.RoleLeader
-	isCoS := actor.Role == shared.RoleCoS
-	isBoss := actor.Role == shared.RoleBoss
-	if !isLeader && !isCoS && !isBoss {
-		return shared.Issue{}, shared.Forbidden("issue_update is only allowed for the cos, the responsible leader (frame), or the boss")
-	}
-	if isLeader {
-		if strings.TrimSpace(r.OwnerAgentID) != actor.ID {
-			return shared.Issue{}, shared.Forbidden("leaders can only update the Frame of an issue they own")
+	var (
+		r         shared.Issue
+		oldStatus string
+		changed   []string
+		noChange  bool
+		isBoss    bool
+	)
+	// Read, authorize, validate and write in one transaction: the store's
+	// immediate-lock transaction serializes writers, and the conditional
+	// UpdateIssueCAS below additionally guards the row against any stale
+	// snapshot. Without this, a stale read could pass an out-of-date Leader
+	// ownership check or overwrite a concurrent owner/status/archive change.
+	err := a.store.WithTx(ctx, func(q ports.Queries) error {
+		invokeIssueTxRecheckHook(ctx, q)
+		actor, aerr := loadIssueActor(ctx, q, actorID)
+		if aerr != nil {
+			return aerr
 		}
-		if issuePatchLeaderHasExtraFields(in) {
-			return shared.Issue{}, shared.Forbidden("leaders may only update frame on their own issue; other fields are not allowed")
+		if issueID == "" {
+			return shared.BadArg("issueId is required")
 		}
-		if in.Frame == nil {
-			return shared.Issue{}, shared.BadArg("frame is required")
+		fresh, found, gerr := q.GetIssue(ctx, issueID)
+		if gerr != nil {
+			return internal(gerr)
 		}
-	}
-	if opt.auditAction == "" {
-		opt.auditAction = "issue.update"
-	}
-	if opt.publishAction == "" {
-		opt.publishAction = "update"
-	}
-	if opt.convergeSource == "" {
-		opt.convergeSource = "issue_update"
-	}
-	old := r
-	now := nowString()
-	changed := make([]string, 0, 9)
-	changes := map[string]any{}
-	record := func(field, oldValue, newValue string) {
-		changed = append(changed, field)
-		var fromVal, toVal any
-		switch field {
-		case "frame":
-			fromVal = auditStringMeta(oldValue)
-			toVal = auditStringMeta(newValue)
-		default:
-			fromVal = oldValue
-			toVal = newValue
+		if !found {
+			return shared.NotFound("issue not found")
 		}
-		changes[field] = map[string]any{"from": fromVal, "to": toVal}
-	}
-	if in.Title != nil {
-		title := strings.TrimSpace(*in.Title)
-		if title == "" {
-			return shared.Issue{}, shared.BadArg("title must not be empty")
+		r = fresh
+		isLeader := actor.Role == shared.RoleLeader
+		isCoS := actor.Role == shared.RoleCoS
+		isBoss = actor.Role == shared.RoleBoss
+		if !isLeader && !isCoS && !isBoss {
+			return shared.Forbidden("issue_update is only allowed for the cos, the responsible leader (frame), or the boss")
 		}
-		if len(title) > work.TitleMaxLen {
-			return shared.Issue{}, shared.BadArg("title is too long")
-		}
-		if title != r.Title {
-			record("title", r.Title, title)
-			r.Title = title
-		}
-	}
-	if in.Goal != nil {
-		goal := *in.Goal
-		if len(goal) > work.DescriptionMaxLen {
-			return shared.Issue{}, shared.BadArg("goal is too long")
-		}
-		if goal != r.Goal {
-			record("goal", r.Goal, goal)
-			r.Goal = goal
-		}
-	}
-	if in.Frame != nil {
-		frame := *in.Frame
-		if len(frame) > work.DescriptionMaxLen {
-			return shared.Issue{}, shared.BadArg("frame is too long")
-		}
-		if frame != r.Frame {
-			record("frame", r.Frame, frame)
-			r.Frame = frame
-		}
-	}
-	if in.Track != nil {
-		track := strings.TrimSpace(*in.Track)
-		_, playbook, perr := issueProjectAndPlaybook(ctx, a, r.ProjectID)
-		if perr != nil {
-			return shared.Issue{}, perr
-		}
-		if verr := work.ValidateIssueTrack(playbook, track); verr != nil {
-			return shared.Issue{}, verr
-		}
-		if track != r.Track {
-			record("track", r.Track, track)
-			r.Track = track
-		}
-	}
-	if in.Priority != nil {
-		priority := strings.TrimSpace(*in.Priority)
-		if verr := work.ValidateIssuePriority(priority); verr != nil {
-			return shared.Issue{}, verr
-		}
-		if priority != r.Priority {
-			record("priority", r.Priority, priority)
-			r.Priority = priority
-		}
-	}
-	if in.WaitingOnIssueID != nil {
-		waiting := strings.TrimSpace(*in.WaitingOnIssueID)
-		if verr := validateWaitingOnIssue(ctx, a.store, r.ProjectID, r.ID, waiting); verr != nil {
-			return shared.Issue{}, verr
-		}
-		if waiting != r.WaitingOnIssueID {
-			record("waitingOnIssueId", r.WaitingOnIssueID, waiting)
-			r.WaitingOnIssueID = waiting
-		}
-	}
-	if in.OwnerAgentID != nil {
-		owner := strings.TrimSpace(*in.OwnerAgentID)
-		if verr := a.validateIssueOwnerTarget(ctx, owner); verr != nil {
-			return shared.Issue{}, verr
-		}
-		if owner != r.OwnerAgentID {
-			record("ownerAgentId", r.OwnerAgentID, owner)
-			r.OwnerAgentID = owner
-		}
-	}
-	oldStatus := r.Status
-	if in.Status != nil {
-		status := strings.TrimSpace(*in.Status)
-		if verr := validateIssueUpdateStatus(status); verr != nil {
-			return shared.Issue{}, verr
-		}
-		if status != r.Status {
-			record("status", r.Status, status)
-			r.Status = status
-		}
-	}
-	if r.Status == shared.IssueCancelled {
-		// Any transition into cancelled (including accepted/closed ->
-		// cancelled) records the new cancellation time; only an unchanged
-		// already-cancelled issue keeps its prior closed_at.
-		if oldStatus != shared.IssueCancelled || r.ClosedAt == "" {
-			r.ClosedAt = now
-		}
-	} else if in.Status != nil {
-		if r.ClosedAt != "" {
-			r.ClosedAt = ""
-		}
-		if r.Status == shared.IssueOpen && (oldStatus == shared.IssueAccepted || oldStatus == shared.IssueClosed) {
-			r.AcceptanceRound++
-		}
-	}
-	// Keep archived_at consistent: only completed/cancelled issues may be
-	// archived; reopening stores clears archived_at.
-	oldArchivedAt := r.ArchivedAt
-	if in.Archived != nil {
-		if *in.Archived {
-			if !work.IssueArchivable(r.Status) {
-				return shared.Issue{}, shared.Conflict("only accepted or cancelled issues can be archived").
-					WithHint("complete or cancel the issue first, then archive it")
+		if isLeader {
+			if strings.TrimSpace(r.OwnerAgentID) != actor.ID {
+				return shared.Forbidden("leaders can only update the Frame of an issue they own")
 			}
-			if r.ArchivedAt == "" {
-				r.ArchivedAt = now
+			if issuePatchLeaderHasExtraFields(in) {
+				return shared.Forbidden("leaders may only update frame on their own issue; other fields are not allowed")
 			}
-		} else {
+			if in.Frame == nil {
+				return shared.BadArg("frame is required")
+			}
+		}
+		if opt.auditAction == "" {
+			opt.auditAction = "issue.update"
+		}
+		if opt.publishAction == "" {
+			opt.publishAction = "update"
+		}
+		if opt.convergeSource == "" {
+			opt.convergeSource = "issue_update"
+		}
+		old := r
+		now := nowString()
+		changed = make([]string, 0, 9)
+		changes := map[string]any{}
+		record := func(field, oldValue, newValue string) {
+			changed = append(changed, field)
+			var fromVal, toVal any
+			switch field {
+			case "frame":
+				fromVal = auditStringMeta(oldValue)
+				toVal = auditStringMeta(newValue)
+			default:
+				fromVal = oldValue
+				toVal = newValue
+			}
+			changes[field] = map[string]any{"from": fromVal, "to": toVal}
+		}
+		if in.Title != nil {
+			title := strings.TrimSpace(*in.Title)
+			if title == "" {
+				return shared.BadArg("title must not be empty")
+			}
+			if len(title) > work.TitleMaxLen {
+				return shared.BadArg("title is too long")
+			}
+			if title != r.Title {
+				record("title", r.Title, title)
+				r.Title = title
+			}
+		}
+		if in.Goal != nil {
+			goal := *in.Goal
+			if len(goal) > work.DescriptionMaxLen {
+				return shared.BadArg("goal is too long")
+			}
+			if goal != r.Goal {
+				record("goal", r.Goal, goal)
+				r.Goal = goal
+			}
+		}
+		if in.Frame != nil {
+			frame := *in.Frame
+			if len(frame) > work.DescriptionMaxLen {
+				return shared.BadArg("frame is too long")
+			}
+			if frame != r.Frame {
+				record("frame", r.Frame, frame)
+				r.Frame = frame
+			}
+		}
+		if in.Track != nil {
+			track := strings.TrimSpace(*in.Track)
+			_, playbook, perr := issueProjectAndPlaybook(ctx, q, r.ProjectID)
+			if perr != nil {
+				return perr
+			}
+			if verr := work.ValidateIssueTrack(playbook, track); verr != nil {
+				return verr
+			}
+			if track != r.Track {
+				record("track", r.Track, track)
+				r.Track = track
+			}
+		}
+		if in.Priority != nil {
+			priority := strings.TrimSpace(*in.Priority)
+			if verr := work.ValidateIssuePriority(priority); verr != nil {
+				return verr
+			}
+			if priority != r.Priority {
+				record("priority", r.Priority, priority)
+				r.Priority = priority
+			}
+		}
+		if in.WaitingOnIssueID != nil {
+			waiting := strings.TrimSpace(*in.WaitingOnIssueID)
+			if verr := validateWaitingOnIssue(ctx, q, r.ProjectID, r.ID, waiting); verr != nil {
+				return verr
+			}
+			if waiting != r.WaitingOnIssueID {
+				record("waitingOnIssueId", r.WaitingOnIssueID, waiting)
+				r.WaitingOnIssueID = waiting
+			}
+		}
+		if in.OwnerAgentID != nil {
+			owner := strings.TrimSpace(*in.OwnerAgentID)
+			if verr := validateIssueOwnerTarget(ctx, q, owner); verr != nil {
+				return verr
+			}
+			if owner != r.OwnerAgentID {
+				record("ownerAgentId", r.OwnerAgentID, owner)
+				r.OwnerAgentID = owner
+			}
+		}
+		oldStatus = r.Status
+		if in.Status != nil {
+			status := strings.TrimSpace(*in.Status)
+			if verr := validateIssueUpdateStatus(status); verr != nil {
+				return verr
+			}
+			if status != r.Status {
+				record("status", r.Status, status)
+				r.Status = status
+			}
+		}
+		if r.Status == shared.IssueCancelled {
+			// Any transition into cancelled (including accepted/closed ->
+			// cancelled) records the new cancellation time; only an unchanged
+			// already-cancelled issue keeps its prior closed_at.
+			if oldStatus != shared.IssueCancelled || r.ClosedAt == "" {
+				r.ClosedAt = now
+			}
+		} else if in.Status != nil {
+			if r.ClosedAt != "" {
+				r.ClosedAt = ""
+			}
+			if r.Status == shared.IssueOpen && (oldStatus == shared.IssueAccepted || oldStatus == shared.IssueClosed) {
+				r.AcceptanceRound++
+			}
+		}
+		// Keep archived_at consistent: only completed/cancelled issues may be
+		// archived; reopening stores clears archived_at.
+		oldArchivedAt := r.ArchivedAt
+		if in.Archived != nil {
+			if *in.Archived {
+				if !work.IssueArchivable(r.Status) {
+					return shared.Conflict("only accepted or cancelled issues can be archived").
+						WithHint("complete or cancel the issue first, then archive it")
+				}
+				if r.ArchivedAt == "" {
+					r.ArchivedAt = now
+				}
+			} else {
+				r.ArchivedAt = ""
+			}
+		} else if !work.IssueArchivable(r.Status) && r.ArchivedAt != "" {
 			r.ArchivedAt = ""
 		}
-	} else if !work.IssueArchivable(r.Status) && r.ArchivedAt != "" {
-		r.ArchivedAt = ""
-	}
-	if (r.ArchivedAt != "") != (oldArchivedAt != "") {
-		record("archived", fmt.Sprintf("%t", oldArchivedAt != ""), fmt.Sprintf("%t", r.ArchivedAt != ""))
-	}
-	if len(changed) == 0 {
-		decorated, derr := a.decorateStoredIssue(ctx, r)
-		if derr != nil {
-			return shared.Issue{}, internal(derr)
+		if (r.ArchivedAt != "") != (oldArchivedAt != "") {
+			record("archived", fmt.Sprintf("%t", oldArchivedAt != ""), fmt.Sprintf("%t", r.ArchivedAt != ""))
 		}
-		return displayIssueCopy(decorated), nil
-	}
-	r.UpdatedAt = now
-	detail := map[string]any{
-		"issueId":         r.ID,
-		"projectId":       r.ProjectID,
-		"changed":         changed,
-		"changes":         changes,
-		"status":          r.Status,
-		"priority":        r.Priority,
-		"track":           r.Track,
-		"ownerAgentId":    r.OwnerAgentID,
-		"acceptanceRound": r.AcceptanceRound,
-	}
-	if old.OwnerAgentID != r.OwnerAgentID {
-		detail["previousOwnerAgentId"] = old.OwnerAgentID
-	}
-	if opt.cancelReason != "" {
-		detail["reason"] = opt.cancelReason
-	}
-	err = a.store.WithTx(ctx, func(q ports.Queries) error {
-		if uerr := q.UpdateIssue(ctx, r); uerr != nil {
+		if len(changed) == 0 {
+			noChange = true
+			return nil
+		}
+		r.UpdatedAt = now
+		detail := map[string]any{
+			"issueId":         r.ID,
+			"projectId":       r.ProjectID,
+			"changed":         changed,
+			"changes":         changes,
+			"status":          r.Status,
+			"priority":        r.Priority,
+			"track":           r.Track,
+			"ownerAgentId":    r.OwnerAgentID,
+			"acceptanceRound": r.AcceptanceRound,
+		}
+		if old.OwnerAgentID != r.OwnerAgentID {
+			detail["previousOwnerAgentId"] = old.OwnerAgentID
+		}
+		if opt.cancelReason != "" {
+			detail["reason"] = opt.cancelReason
+		}
+		invokeIssueTxBeforeWriteHook(ctx, q)
+		updated, uerr := q.UpdateIssueCAS(ctx, old, r)
+		if uerr != nil {
 			return uerr
+		}
+		if !updated {
+			return shared.Conflict("issue was modified concurrently; update not applied").
+				WithHint("re-read the issue and re-apply the update; the latest state is stored")
 		}
 		if _, cerr := a.convergeIssueTasksTx(ctx, q, r, actorID, opt.convergeSource, now); cerr != nil {
 			return cerr
@@ -545,13 +586,20 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 		}
 		return shared.Issue{}, internal(err)
 	}
+	if noChange {
+		decorated, derr := a.decorateStoredIssue(ctx, r)
+		if derr != nil {
+			return shared.Issue{}, internal(derr)
+		}
+		return displayIssueCopy(decorated), nil
+	}
 	a.gitTrigger("issue-update", r.ID)
 	a.publish("issue.updated", map[string]any{
 		"projectId": r.ProjectID, "issueId": r.ID, "action": opt.publishAction,
 	})
 	if isBoss && opt.notifyBoss {
 		name := ""
-		if p, _, perr := issueProjectAndPlaybook(ctx, a, r.ProjectID); perr == nil {
+		if p, _, perr := issueProjectAndPlaybook(ctx, a.store, r.ProjectID); perr == nil {
 			name = p.Name
 		}
 		notifyOpt := opt
@@ -672,7 +720,7 @@ func (a *App) ReadIssue(ctx context.Context, issueID string) (IssueReadResult, e
 	if terr != nil {
 		return IssueReadResult{}, internal(terr)
 	}
-	project, playbook, perr := issueProjectAndPlaybook(ctx, a, r.ProjectID)
+	project, playbook, perr := issueProjectAndPlaybook(ctx, a.store, r.ProjectID)
 	if perr != nil {
 		return IssueReadResult{}, perr
 	}

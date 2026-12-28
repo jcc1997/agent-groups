@@ -242,11 +242,17 @@ func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, req
 	}
 	now := nowString()
 	for i := range issues {
+		expected := issues[i]
 		issues[i].Status = shared.IssueAccepted
 		issues[i].ClosedAt = now
 		issues[i].UpdatedAt = now
-		if err := q.UpdateIssue(ctx, issues[i]); err != nil {
+		ok, err := q.UpdateIssueCAS(ctx, expected, issues[i])
+		if err != nil {
 			return shared.RequestResult{}, workDecisionQueryErr(err)
+		}
+		if !ok {
+			return shared.RequestResult{}, shared.Conflict("issue was modified concurrently: " + issues[i].ID).
+				WithHint("re-read the issue and re-approve the final_rollup decision")
 		}
 		detail := map[string]any{
 			"requestMessageId":  reqMsg.ID,
