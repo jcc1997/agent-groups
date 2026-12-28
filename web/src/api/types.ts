@@ -128,6 +128,8 @@ export interface Agent {
   working?: boolean
   workingRoomId?: string
   workingSince?: string
+  /** Persisted "restart when idle" intent (PRD-03): automatic restart once the agent is idle. */
+  restartPending?: boolean
   /** Boss-visible room id: leader=direct room, niuma=team room (kind=work). */
   roomId?: string
   effectiveConfig?: EffectiveAgentConfig

@@ -188,6 +188,37 @@ describe('ConfirmHost modal accessibility', () => {
     host.unmount()
   })
 
+  it('calls onDismiss only for close/backdrop/Escape, not the cancel button', async () => {
+    const { ui, host } = setup()
+    const onDismiss = vi.fn()
+
+    const first = ui.confirm({ title: '选择', cancelLabel: '等它空下来', onDismiss })
+    await flushPromises()
+    currentDialog().querySelector<HTMLButtonElement>('[data-testid="confirm-cancel"]')!.click()
+    await expect(first).resolves.toEqual({ ok: false })
+    expect(onDismiss).not.toHaveBeenCalled()
+
+    const second = ui.confirm({ title: '选择', onDismiss })
+    await flushPromises()
+    pressKey('Escape')
+    await expect(second).resolves.toEqual({ ok: false })
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+
+    const third = ui.confirm({ title: '选择', onDismiss })
+    await flushPromises()
+    document.querySelector<HTMLButtonElement>('[data-testid="confirm-dialog"] .create-close')!.click()
+    await expect(third).resolves.toEqual({ ok: false })
+    expect(onDismiss).toHaveBeenCalledTimes(2)
+
+    const fourth = ui.confirm({ title: '选择', onDismiss })
+    await flushPromises()
+    const backdrop = document.querySelector<HTMLElement>('[data-testid="confirm-dialog"]')!
+    backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await expect(fourth).resolves.toEqual({ ok: false })
+    expect(onDismiss).toHaveBeenCalledTimes(3)
+    host.unmount()
+  })
+
   it('stacks above a dialog: Escape closes only the top confirm and restores its trigger', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)

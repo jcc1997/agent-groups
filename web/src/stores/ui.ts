@@ -24,6 +24,12 @@ export interface ConfirmOptions {
   confirmTestId?: string
   cancelTestId?: string
   noteTestId?: string
+  /**
+   * Fires when the dialog is dismissed without choosing (×, backdrop, Escape),
+   * as opposed to clicking the cancel button (which resolves `{ok:false}`).
+   * Lets a 2-button choice tell "cancel label" apart from "close".
+   */
+  onDismiss?: () => void
 }
 
 export interface ConfirmResult {
