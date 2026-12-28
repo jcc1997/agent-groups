@@ -98,6 +98,16 @@ type procReadError struct {
 	err    error
 }
 
+// claudeLine is one stream-json stdout line tagged with the process generation
+// that produced it. After cancel/timeout drops the CLI process, that process
+// can still flush buffered lines for up to its shutdown grace while a successor
+// process has already started the next turn; handlers drop lines whose gen is
+// not the current process generation (RT-08).
+type claudeLine struct {
+	gen  int
+	data []byte
+}
+
 type turnState struct {
 	requestID     string
 	startedAt     time.Time
@@ -204,7 +214,7 @@ type Adapter struct {
 	mcpConfig   string
 
 	hubLines    chan []byte
-	claudeLines chan []byte
+	claudeLines chan claudeLine
 	procExits   chan procExitEvent
 	readErrs    chan procReadError
 	hubReadErrs chan error
@@ -259,7 +269,7 @@ func New(cfg Config) (*Adapter, error) {
 		resumeNext:  resumeNext,
 		turnTimeout: turnTimeout,
 		hubLines:    make(chan []byte, 64),
-		claudeLines: make(chan []byte, 1024),
+		claudeLines: make(chan claudeLine, 1024),
 		procExits:   make(chan procExitEvent, 4),
 		readErrs:    make(chan procReadError, 4),
 		hubReadErrs: make(chan error, 1),
@@ -695,7 +705,7 @@ func (a *Adapter) pumpClaudeStdout(p *procHandle, r io.Reader) {
 			continue
 		}
 		select {
-		case a.claudeLines <- []byte(line):
+		case a.claudeLines <- claudeLine{gen: p.gen, data: []byte(line)}:
 		case <-a.closed:
 			return
 		}
@@ -790,7 +800,7 @@ func (a *Adapter) waitStartup(ctx context.Context) {
 		// The CLI's final result/error line may already be buffered; classify
 		// a dead session (RESUME_FAILED) or missing login (AUTH_REQUIRED) from it
 		// instead of only reporting a generic exit.
-		drained := a.drainStartupLines()
+		drained := a.drainStartupLines(ev.gen)
 		combined := detail
 		if drained != "" {
 			combined += "; " + drained
@@ -831,15 +841,19 @@ func (a *Adapter) waitStartup(ctx context.Context) {
 	}
 }
 
-// drainStartupLines inspects already-buffered stream-json output for a final
-// error result (used to classify startup failures).
-func (a *Adapter) drainStartupLines() string {
+// drainStartupLines inspects already-buffered stream-json output from gen for a
+// final error result (used to classify startup failures). Lines from other
+// process generations are dropped.
+func (a *Adapter) drainStartupLines(gen int) string {
 	var detail string
 	draining := true
 	for draining {
 		select {
 		case line := <-a.claudeLines:
-			if parsed := resultErrorDetail(line); parsed != "" {
+			if line.gen != gen {
+				continue
+			}
+			if parsed := resultErrorDetail(line.data); parsed != "" {
 				detail = parsed
 			}
 		default:
@@ -1030,10 +1044,21 @@ func (a *Adapter) handleCancel(cmd adapterproto.Inbound) {
 	a.finishTurn("cancelled", nil, "")
 }
 
-func (a *Adapter) handleClaudeLine(ctx context.Context, line []byte) {
+// isCurrentProcGen reports whether gen belongs to the currently active CLI
+// process. Lines and exits from a dropped predecessor are ignored.
+func (a *Adapter) isCurrentProcGen(gen int) bool {
+	return a.proc != nil && a.proc.gen == gen
+}
+
+func (a *Adapter) handleClaudeLine(ctx context.Context, line claudeLine) {
+	// Every side effect (init session update, assistant text, result/error
+	// handling, turn state) requires the line to come from the current process.
+	if !a.isCurrentProcGen(line.gen) {
+		return
+	}
 	var ev claudeEvent
-	if err := json.Unmarshal(line, &ev); err != nil {
-		a.logf("ignoring non-JSON claude output: %s", adapterutil.Truncate(redact(string(line)), 200))
+	if err := json.Unmarshal(line.data, &ev); err != nil {
+		a.logf("ignoring non-JSON claude output: %s", adapterutil.Truncate(redact(string(line.data)), 200))
 		return
 	}
 	a.sawRuntime = true
@@ -1060,7 +1085,7 @@ func (a *Adapter) handleClaudeLine(ctx context.Context, line []byte) {
 			a.emit.Event("text", map[string]any{"text": block.Text})
 		}
 	case "result":
-		a.handleClaudeResult(ctx, &ev)
+		a.handleClaudeResult(ctx, line.gen, &ev)
 	case "user", "stream_event":
 		// tool results / partial chunks: not needed by the hub event model
 	default:
@@ -1083,7 +1108,10 @@ func (a *Adapter) beginImplicitTurn() {
 	a.emit.Event("turn.start", map[string]any{"requestId": id})
 }
 
-func (a *Adapter) handleClaudeResult(ctx context.Context, ev *claudeEvent) {
+func (a *Adapter) handleClaudeResult(ctx context.Context, gen int, ev *claudeEvent) {
+	if !a.isCurrentProcGen(gen) {
+		return
+	}
 	usage := parseClaudeUsage(ev.Usage)
 	if ev.IsError {
 		message := ""
@@ -1304,7 +1332,10 @@ func (a *Adapter) handleProcExit(ctx context.Context, ev procExitEvent) {
 	for draining {
 		select {
 		case line := <-a.claudeLines:
-			if parsed := resultErrorDetail(line); parsed != "" {
+			if line.gen != ev.gen {
+				continue
+			}
+			if parsed := resultErrorDetail(line.data); parsed != "" {
 				resultDetail = parsed
 			}
 			a.handleClaudeLine(ctx, line)

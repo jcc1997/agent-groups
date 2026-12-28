@@ -926,3 +926,159 @@ func TestClaudeUsageNotDoubleCounted(t *testing.T) {
 		t.Fatalf("adapter exit: %v", err)
 	}
 }
+
+// claudeTurnEndReason decodes the reason of a turn.end event frame.
+func claudeTurnEndReason(t *testing.T, frame *adapterproto.Frame) string {
+	t.Helper()
+	var data struct {
+		Reason string `json:"reason"`
+	}
+	decodeData(t, frame.Data, &data)
+	return data.Reason
+}
+
+// TestClaudeStaleProcessOutputDoesNotAffectNewTurn pins RT-08: after a
+// cancelled or timed-out turn drops its CLI process, that old process can keep
+// emitting stream-json lines (system/init, assistant, result success or error)
+// before it exits. Those lines belong to the old process generation and must
+// be discarded so they never complete, pollute or error the new turn already
+// running on the successor process.
+func TestClaudeStaleProcessOutputDoesNotAffectNewTurn(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
+	testutil.InstallFakeCLI(t, fake, "claude")
+
+	for _, tc := range []struct {
+		name        string
+		interrupt   string
+		staleError  bool
+		staleMs     string
+		t2Ms        string
+		timeoutMs   int
+		minDuration int64
+	}{
+		// Cancel: the old process flushes at 400ms while the successor takes 1200ms.
+		{name: "cancel-success-result", interrupt: "cancel", staleMs: "400", t2Ms: "1200", minDuration: 800},
+		{name: "cancel-error-result", interrupt: "cancel", staleError: true, staleMs: "400", t2Ms: "1200", minDuration: 800},
+		// Timeout: the turn timeout is shared by both processes, so the
+		// successor's real turn must stay under it while outlasting the stale
+		// flush (250ms stale, 700ms real turn, 1500ms timeout).
+		{name: "timeout-success-result", interrupt: "timeout", staleMs: "250", t2Ms: "700", timeoutMs: 1500, minDuration: 500},
+		{name: "timeout-error-result", interrupt: "timeout", staleError: true, staleMs: "250", t2Ms: "700", timeoutMs: 1500, minDuration: 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			turnFile := filepath.Join(t.TempDir(), "turn-ms")
+			if err := os.WriteFile(turnFile, []byte("5000"), 0o600); err != nil {
+				t.Fatalf("write turn file: %v", err)
+			}
+			t.Setenv("FAKE_CLAUDE_TURN_FILE", turnFile)
+			t.Setenv("FAKE_CLAUDE_STALE_ON_EOF_MS", tc.staleMs)
+			if tc.staleError {
+				t.Setenv("FAKE_CLAUDE_STALE_ON_EOF_ERROR", "1")
+			}
+			harness, _ := startClaude(t, func(cfg *claude.Config) {
+				if tc.timeoutMs > 0 {
+					cfg.TurnTimeoutMs = tc.timeoutMs
+				}
+			})
+			waitReady(t, harness, "sess-claude-1")
+
+			harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "t1", Text: "old turn", Mode: "followup"})
+			if res := harness.WaitResult(t, "t1", 5*time.Second); !res.OKValue() {
+				t.Fatalf("t1 send result = %v", res.Error)
+			}
+			harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+				return frame.Type == "event" && frame.Event == "turn.start"
+			})
+
+			switch tc.interrupt {
+			case "cancel":
+				harness.Send(t, adapterproto.Inbound{Type: "cancel", RequestID: "c1"})
+				if res := harness.WaitResult(t, "c1", 5*time.Second); !res.OKValue() {
+					t.Fatalf("cancel result = %v", res.Error)
+				}
+				harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+					return frame.Type == "event" && frame.Event == "turn.end" && claudeTurnEndReason(t, frame) == "cancelled"
+				})
+			case "timeout":
+				harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+					if frame.Type != "event" || frame.Event != "error" {
+						return false
+					}
+					var data struct {
+						Code string `json:"code"`
+					}
+					decodeData(t, frame.Data, &data)
+					return data.Code == "TURN_TIMEOUT"
+				})
+				harness.WaitFrame(t, 5*time.Second, func(frame *adapterproto.Frame) bool {
+					return frame.Type == "event" && frame.Event == "turn.end" && claudeTurnEndReason(t, frame) == "timeout"
+				})
+			}
+
+			// The successor process runs its own real turn while the dropped
+			// process flushes its stale output after EOF.
+			if err := os.WriteFile(turnFile, []byte(tc.t2Ms), 0o600); err != nil {
+				t.Fatalf("write t2 turn ms: %v", err)
+			}
+			harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "t2", Text: "new turn", Mode: "followup"})
+			frames := collectClaudeFramesUntilTurnEnd(t, harness, "t2", 10*time.Second)
+
+			var texts, errorCodes []string
+			type turnEndData struct {
+				Reason     string `json:"reason"`
+				RequestID  string `json:"requestId"`
+				DurationMs int64  `json:"durationMs"`
+			}
+			var t2End *turnEndData
+			for _, frame := range frames {
+				if frame.Type != "event" {
+					continue
+				}
+				switch frame.Event {
+				case "text":
+					var data struct {
+						Text string `json:"text"`
+					}
+					decodeData(t, frame.Data, &data)
+					texts = append(texts, data.Text)
+				case "error":
+					var data struct {
+						Code string `json:"code"`
+					}
+					decodeData(t, frame.Data, &data)
+					errorCodes = append(errorCodes, data.Code)
+				case "turn.end":
+					var end turnEndData
+					decodeData(t, frame.Data, &end)
+					if end.RequestID == "t2" {
+						if t2End != nil {
+							t.Fatalf("duplicate turn.end for t2: %+v", end)
+						}
+						cp := end
+						t2End = &cp
+					}
+				}
+			}
+			if t2End == nil {
+				t.Fatalf("no turn.end for t2; frames: %d", len(frames))
+			}
+			if t2End.Reason != "completed" {
+				t.Fatalf("t2 turn.end reason = %q, want completed", t2End.Reason)
+			}
+			if t2End.DurationMs < tc.minDuration {
+				t.Fatalf("t2 turn.end durationMs = %d, want >= %d (stale result ended the new turn early)", t2End.DurationMs, tc.minDuration)
+			}
+			if len(errorCodes) > 0 {
+				t.Fatalf("stale output produced error events for t2: %v", errorCodes)
+			}
+			if len(texts) != 1 || texts[0] != "new turn" {
+				t.Fatalf("text events = %v, want only the new turn's answer", texts)
+			}
+
+			harness.Send(t, adapterproto.Inbound{Type: "stop"})
+			if err := harness.WaitExit(t, 10*time.Second); err != nil {
+				t.Fatalf("adapter exit: %v", err)
+			}
+		})
+	}
+}

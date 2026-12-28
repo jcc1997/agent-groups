@@ -16,7 +16,7 @@ func (r failingReader) Read([]byte) (int, error) { return 0, r.err }
 // instead of hanging silently.
 func TestPumpClaudeStdoutReportsReadError(t *testing.T) {
 	a := &Adapter{
-		claudeLines: make(chan []byte, 4),
+		claudeLines: make(chan claudeLine, 4),
 		readErrs:    make(chan procReadError, 2),
 		closed:      make(chan struct{}),
 	}
