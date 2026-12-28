@@ -20,7 +20,6 @@ import (
 	"agent-groups/internal/app"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/config"
-	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/platform/token"
 )
@@ -51,8 +50,18 @@ type Server struct {
 	log       *slog.Logger
 	tracer    *obs.Tracer
 
-	sessionsMu sync.Mutex
-	sessions   map[string]string // MCP session id -> agent id
+	// MCP session bindings + request limits (SEC-5). mcpMu guards all fields
+	// below; the limit/time fields are overridable in tests (zero = default).
+	mcpMu            sync.Mutex
+	mcpSessions      map[string]mcpSession // session id -> agent binding
+	mcpAgentSession  map[string]string     // agent id -> active session id
+	mcpRateWindows   map[string][]time.Time
+	mcpInFlight      int
+	mcpSessionMax    int
+	mcpSessionTTL    time.Duration
+	mcpRatePerSecond int
+	mcpMaxInFlight   int
+	mcpNow           func() time.Time
 
 	// sseDone is closed by BeginShutdown so active SSE handlers return
 	// promptly instead of keeping http.Server.Shutdown waiting for its full
@@ -68,16 +77,23 @@ func New(d Deps) *Server {
 		logger = slog.Default()
 	}
 	return &Server{
-		cfg:       d.Config,
-		app:       d.App,
-		dataDir:   d.DataDir,
-		webDir:    d.WebDir,
-		version:   d.Version,
-		startedAt: time.Now().UTC(),
-		log:       logger,
-		tracer:    d.Tracer,
-		sessions:  map[string]string{},
-		sseDone:   make(chan struct{}),
+		cfg:              d.Config,
+		app:              d.App,
+		dataDir:          d.DataDir,
+		webDir:           d.WebDir,
+		version:          d.Version,
+		startedAt:        time.Now().UTC(),
+		log:              logger,
+		tracer:           d.Tracer,
+		mcpSessions:      map[string]mcpSession{},
+		mcpAgentSession:  map[string]string{},
+		mcpRateWindows:   map[string][]time.Time{},
+		mcpSessionMax:    defaultMCPSessionMax,
+		mcpSessionTTL:    defaultMCPSessionIdleTTL,
+		mcpRatePerSecond: defaultMCPRatePerSecond,
+		mcpMaxInFlight:   defaultMCPMaxInFlight,
+		mcpNow:           time.Now,
+		sseDone:          make(chan struct{}),
 	}
 }
 
@@ -383,32 +399,6 @@ func (s *Server) originAllowed(r *http.Request) bool {
 		return true
 	}
 	return false
-}
-
-// newMCPSession binds a fresh MCP session id to the authenticated agent.
-func (s *Server) newMCPSession(agentID string) string {
-	sessionID := id.New("sess")
-	s.sessionsMu.Lock()
-	s.sessions[sessionID] = agentID
-	s.sessionsMu.Unlock()
-	return sessionID
-}
-
-// checkMCPSession validates the Mcp-Session-Id header when the client sends one
-// (D3 §1.2/§1.5 session binds agentId). Missing header is tolerated for legacy
-// clients that only use the bearer token.
-func (s *Server) checkMCPSession(r *http.Request, agentID string) error {
-	sessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
-	if sessionID == "" {
-		return nil
-	}
-	s.sessionsMu.Lock()
-	boundAgent, ok := s.sessions[sessionID]
-	s.sessionsMu.Unlock()
-	if !ok || boundAgent != agentID {
-		return shared.NewError(shared.CodeUnauthorized, "invalid or mismatched MCP session")
-	}
-	return nil
 }
 
 func isLoopbackHost(host string) bool {
