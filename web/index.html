@@ -15,14 +15,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Agent Groups</title>
     <style>@layer tokens, base, components, pages, utilities;</style>
-    <script>
-      // Apply the saved theme before first paint so the boot fallback matches.
-      try {
-        var stored = localStorage.getItem('ag.theme');
-        var dark = stored === 'dark' || (stored !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-      } catch (_) {}
-    </script>
+    <script src="/theme-boot.js"></script>
     <style>
       #boot-fallback {
         min-height: 100vh;

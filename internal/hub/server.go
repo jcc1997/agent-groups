@@ -202,7 +202,7 @@ func (s *Server) Handler() http.Handler {
 
 	s.attachStatic(mux)
 
-	return s.traceHTTP(s.guardLocalHost(mux))
+	return securityHeaders(s.traceHTTP(s.guardLocalHost(mux)))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

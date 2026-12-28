@@ -2,3 +2,8 @@
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:4517
 }
+
+# Security headers (CSP, X-Content-Type-Options, Referrer-Policy,
+# X-Frame-Options/frame-ancestors, Permissions-Policy) are set by the Hub on
+# every response (internal/hub/security_headers.go). Keep them there instead of
+# duplicating them here so loopback and proxied traffic get identical headers.
