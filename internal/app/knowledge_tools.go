@@ -45,14 +45,22 @@ const (
 	// ~20 OpenCode models already exceeds 1KB) and has no pagination params,
 	// so it must stay complete inline; it is also exempt from maxInlineLines.
 	nodeListInlineBytes = 1 << 20
+	// noticeListInlineBytes is the inline budget for notice_list. System
+	// notices carry their per-recipient hint plus structured fields; the
+	// 1KB default would truncate the very hint/fields AG-02 requires the
+	// agent to see. notice_list has no pagination params.
+	noticeListInlineBytes = 16 * 1024
 )
 
 // toolInlineByteBudget returns the inline byte cap for one tool. Every tool
-// keeps the D3 §2.2 1KB default except the bounded member views and node_list.
+// keeps the D3 §2.2 1KB default except the bounded member views, notice_list
+// and node_list.
 func toolInlineByteBudget(tool string) int {
 	switch tool {
 	case "whoami", "room_members":
 		return memberViewInlineBytes
+	case "notice_list":
+		return noticeListInlineBytes
 	case "node_list":
 		return nodeListInlineBytes
 	default:
