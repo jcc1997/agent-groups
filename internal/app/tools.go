@@ -78,7 +78,7 @@ func init() {
 		"type":"object",
 		"properties":{"reason":{"type":"string","description":"无需回复的原因"}},
 		"additionalProperties":false}`, toolNoReply)
-	registerTool("notice_list", "查看当前 notice：有未读的房间（按等待最久的在前，含未读条数与最新一条纯文字摘要）和系统通知（一句话）。看到即视为已通知；拉取会推进房间 notified_seq 并把系统通知标为已送达（未读仍以 room_read 为准）。status/limit 兼容保留但不再使用。", `{
+	registerTool("notice_list", "查看当前 notice：有未读的房间（按等待最久的在前，含未读条数与最新一条纯文字摘要）和系统通知。系统通知的 system 行是展示文本（并入 payload 的 hint 与 issueId/url/projectId/deliveryId/agentId 等标识），systemNotices 按同顺序给出结构化对象（kind、message、hint 及 payload 里实际存在的字段）。看到即视为已通知；拉取会推进房间 notified_seq 并把系统通知标为已送达（未读仍以 room_read 为准）。status/limit 兼容保留但不再使用。", `{
 		"type":"object",
 		"properties":{
 			"status":{"type":"string","enum":["pending","delivered"],"description":"兼容保留，忽略"},
