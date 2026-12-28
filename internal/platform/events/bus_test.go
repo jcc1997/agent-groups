@@ -3,6 +3,7 @@ package events
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -89,5 +90,114 @@ func TestCancelRemovesSubscriber(t *testing.T) {
 	cancel() // idempotent
 	if got := bus.LastID(); got != 0 {
 		t.Fatalf("lastID = %d", got)
+	}
+}
+
+func TestCancelClosesChannelAndStopsDelivery(t *testing.T) {
+	bus := New()
+	_, ch, cancel := bus.Subscribe(0, 4)
+	cancel()
+	cancel() // idempotent
+	bus.Publish("system.notice", map[string]any{"n": 1})
+	select {
+	case ev, ok := <-ch:
+		if ok {
+			t.Fatalf("received event after cancel: %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("subscriber channel was not closed by cancel")
+	}
+}
+
+// TestConcurrentPublishAndCancel fans out to a pool of subscribers while
+// churners cancel and replace them and publishers publish concurrently. It
+// guards the send/close race between Publish and Subscription.cancel: a
+// subscriber must never be sent on after its channel is closed.
+func TestConcurrentPublishAndCancel(t *testing.T) {
+	bus := New()
+	const (
+		poolSize   = 128
+		publishers = 4
+		churners   = 4
+		pubIter    = 300
+		cancelIter = 600
+	)
+	var wg sync.WaitGroup
+	perChurner := poolSize / churners
+	for worker := 0; worker < churners; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			cancels := make([]func(), perChurner)
+			for i := range cancels {
+				_, _, cancel := bus.Subscribe(bus.LastID(), 1)
+				cancels[i] = cancel
+			}
+			for j := 0; j < cancelIter; j++ {
+				slot := j % perChurner
+				cancels[slot]()
+				_, _, cancel := bus.Subscribe(bus.LastID(), 1)
+				cancels[slot] = cancel
+			}
+			for _, cancel := range cancels {
+				cancel()
+			}
+		}(worker)
+	}
+	for worker := 0; worker < publishers; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for j := 0; j < pubIter; j++ {
+				bus.Publish("system.notice", map[string]any{"worker": worker, "n": j})
+			}
+		}(worker)
+	}
+	wg.Wait()
+}
+
+// TestConcurrentSubscribeReplayIsAtomic subscribes while events are being
+// published: every event must reach the subscriber exactly once, either in
+// the replay snapshot or on the live channel.
+func TestConcurrentSubscribeReplayIsAtomic(t *testing.T) {
+	bus := New()
+	const (
+		pre  = 100
+		live = 200
+	)
+	for i := 0; i < pre; i++ {
+		bus.Publish("system.notice", i)
+	}
+	start := make(chan struct{})
+	pubDone := make(chan struct{})
+	go func() {
+		<-start
+		for i := 0; i < live; i++ {
+			bus.Publish("system.notice", i)
+		}
+		close(pubDone)
+	}()
+	close(start)
+	replay, ch, cancel := bus.Subscribe(0, pre+live)
+	defer cancel()
+	seen := make(map[int64]int, pre+live)
+	for _, ev := range replay {
+		seen[ev.ID]++
+	}
+	<-pubDone
+	last := bus.LastID()
+	deadline := time.After(2 * time.Second)
+	for int64(len(seen)) < last {
+		select {
+		case ev := <-ch:
+			seen[ev.ID]++
+		case <-deadline:
+			t.Fatalf("timed out with %d/%d events observed", len(seen), last)
+		}
+	}
+	for id := int64(1); id <= last; id++ {
+		if got := seen[id]; got != 1 {
+			t.Fatalf("event %d observed %d times, want exactly once", id, got)
+		}
 	}
 }
