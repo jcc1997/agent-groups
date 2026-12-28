@@ -161,7 +161,12 @@ secret.
   must name an existing `test/e2e/scripts/<script>.yaml` (or `none`), validated
   before any remote call. `--pr` is resolved to a commit SHA with
   `git rev-parse`, and the raw ref is not stored in the state file. `--port`
-  must be numeric and within 9000-9100.
+  must be numeric and within 9000-9100; an explicit `--port` whose backend port
+  is already listening is rejected before building, and the default allocation
+  skips busy backend ports.
+- A failed `up` after the container started removes that container on exit;
+  the boss token must have the expected shape before any state or Caddy file is
+  written.
 - State files (`$PREVIEW_ROOT/state/<name>.env`) are parsed as data line by
   line, never sourced. `CONTAINER`/`IMAGE` read from a state file are validated
   before Docker sees them, and the boss token read from the container must be
@@ -174,7 +179,7 @@ secret.
   stores the token and strips it from the address bar, and API/SSE requests
   send it in the `Authorization: Bearer` header, never in the query string.
 - `make test-preview` (also part of `make check`) runs the regression suite in
-  `test/preview/preview_test.sh`: 11 cases using stubbed
+  `test/preview/preview_test.sh`: 14 cases using stubbed
   `ssh`/`docker`/`caddy`/`curl`/`ss`/`go` and a temporary `PREVIEW_ROOT`; it
   never contacts the Hub host or reads/writes `~/.agent-groups`.
 

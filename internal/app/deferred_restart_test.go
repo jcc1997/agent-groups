@@ -118,7 +118,9 @@ func TestDeferredRestartQueuedWhileRunningRunsOnceOnTurnFinished(t *testing.T) {
 	env.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: agentID, Status: "completed"}
 	waitUntil(t, "deferred restart applied", func() bool {
 		ag := env.agent(agentID)
-		return ag.Status == shared.AgentIdle && !ag.RestartPending && env.rt.spawnCountFor(agentID) == spawnsBefore+1
+		return ag.Status == shared.AgentIdle && !ag.RestartPending &&
+			env.rt.spawnCountFor(agentID) == spawnsBefore+1 &&
+			auditCountFor(t, env, "agent.restart", agentID) == 1
 	})
 	if got := env.rt.stopsFor(agentID); got != 1 {
 		t.Fatalf("deferred restart stops = %d, want 1", got)

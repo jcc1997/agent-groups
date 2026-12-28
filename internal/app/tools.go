@@ -816,6 +816,12 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		return nil, internal(berr)
 	}
 	if len(blockers) > 0 && !a.isInflight(agentID, room.ID) {
+		// A concurrent decision may have landed between planning and this
+		// gate; the losing decider must get CONFLICT with the actual result
+		// rather than NOT_CAUGHT_UP for the new decision message.
+		if cerr := a.recheckSayBatchDecisionConflicts(ctx, a.store, actor, decisionPlans); cerr != nil {
+			return nil, cerr
+		}
 		// The whole batch is rejected (no inserts/site/recall/audit/notice),
 		// but the blocking new messages become read for this sender in their
 		// scoped cursors only; clientRequestId is not consumed.
