@@ -590,6 +590,89 @@ func TestFakeScriptVariablesAcrossAgentsKeepTypes(t *testing.T) {
 	}
 }
 
+func TestFakeScriptSaveCompletesBeforeWokenAgentResolves(t *testing.T) {
+	script := "小周:\n" +
+		"  - - create_and_wake: {}\n" +
+		"      save: 请求\n" +
+		"CoS:\n" +
+		"  - - use_saved: { id: $请求.messages.0.id }\n"
+	setScriptEnv(t, script, "0")
+	dataDir := t.TempDir()
+	mock := newScriptMCP()
+	mock.register("aga_testtoken_ag-zhou", "leader", "小周")
+	mock.register("aga_testtoken_ag-cos", "cos", "CoS")
+	mock.handle("use_saved", func(args map[string]any) (any, error) { return map[string]any{"ok": true}, nil })
+
+	handlerEntered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseHandler := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseHandler()
+
+	var m *Manager
+	mock.handle("create_and_wake", func(args map[string]any) (any, error) {
+		close(handlerEntered)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		// Wake CoS from inside the tool call, as room_say does in the Hub.
+		if _, err := m.Send(ctx, "ag-cos", "wake", ModeFollowup); err != nil {
+			return nil, err
+		}
+		<-release
+		return map[string]any{"messages": []any{map[string]any{"id": "req-1"}}}, nil
+	})
+	srv := mock.server(t)
+	m = newScriptManagerAt(t, dataDir)
+	defer m.Close()
+	sink := newEventSink(m)
+	spawnScriptAgent(t, m, srv.URL, "ag-zhou")
+	spawnScriptAgent(t, m, srv.URL, "ag-cos")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := m.Send(ctx, "ag-zhou", "开工", ModeFollowup); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	select {
+	case <-handlerEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("create_and_wake was not called")
+	}
+	// CoS's worker logs its wake before resolving step arguments; the save step
+	// is still inside create_and_wake here. CoS must stay blocked on $请求 until
+	// the save completes, not fail with unknown reference.
+	waitForLog(t, dataDir, 2*time.Second, func(lines []map[string]any) bool {
+		for _, row := range lines {
+			if row["type"] == "wake" && row["agent"] == "CoS" {
+				return true
+			}
+		}
+		return false
+	})
+	deadline := time.Now().Add(300 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		for _, ev := range sink.all() {
+			if ev.AgentID == "ag-cos" && ev.Type == EventStatus && ev.Status == "error" {
+				t.Fatalf("CoS resolved before pending save completed: %s", ev.Error)
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	releaseHandler()
+
+	waitForFinishedCount(t, sink, "ag-zhou", 1, 3*time.Second)
+	waitForFinishedCount(t, sink, "ag-cos", 1, 3*time.Second)
+	for _, ev := range sink.all() {
+		if ev.Type == EventStatus && ev.Status == "error" {
+			t.Fatalf("unexpected runtime error: %+v", ev)
+		}
+	}
+	used := mock.callsFor("use_saved")
+	if len(used) != 1 || used[0].Args["id"] != "req-1" {
+		t.Fatalf("use_saved args = %#v, want id req-1; log=%v", used, readScriptLogLines(t, dataDir))
+	}
+}
+
 func TestFakeScriptUnknownReferenceFailsStep(t *testing.T) {
 	script := "小周:\n" +
 		"  - - good_tool: {}\n" +
