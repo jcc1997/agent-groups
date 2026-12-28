@@ -46,130 +46,52 @@ const (
 )
 
 // ----- per-agent delivery serialization + site-cancel markers -----
+//
+// State and policy live in deliveryCoordinator (delivery_coordinator.go); the
+// App methods below are thin delegates kept for existing callers/tests.
 
 // agentDeliveryMutex returns the per-agent delivery mutex (created lazily).
 func (a *App) agentDeliveryMutex(agentID string) *sync.Mutex {
-	a.deliveryLocksMu.Lock()
-	defer a.deliveryLocksMu.Unlock()
-	if a.deliveryLocks == nil {
-		a.deliveryLocks = map[string]*sync.Mutex{}
-	}
-	mu := a.deliveryLocks[agentID]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		a.deliveryLocks[agentID] = mu
-	}
-	return mu
+	return a.deliveryCoordinator().lockFor(agentID)
 }
 
 func (a *App) lockAgentDelivery(agentID string) func() {
-	mu := a.agentDeliveryMutex(agentID)
-	mu.Lock()
-	return mu.Unlock
+	return a.deliveryCoordinator().lockAgent(agentID)
 }
 
 // tryLockAgentDelivery acquires the per-agent delivery lock without blocking.
 // It is used by best-effort background sweeps that must never wait behind a
 // live send.
 func (a *App) tryLockAgentDelivery(agentID string) (func(), bool) {
-	mu := a.agentDeliveryMutex(agentID)
-	if !mu.TryLock() {
-		return nil, false
-	}
-	return mu.Unlock, true
+	return a.deliveryCoordinator().tryLockAgent(agentID)
 }
-
-// deliveryCancelMarker records why a row was cancelled by a site change /
-// node revoke. It is kept briefly so an in-flight send's late result is still
-// recognised as cancelled; entries expire after deliveryCancelMarkerTTL and
-// the map is capped at deliveryCancelMarkerMax entries (oldest evicted first).
-type deliveryCancelMarker struct {
-	at           time.Time
-	failureClass string
-	reason       string
-}
-
-const (
-	deliveryCancelMarkerTTL = 10 * time.Minute
-	deliveryCancelMarkerMax = 4096
-)
 
 func (a *App) markDeliveryCancelled(id, failureClass, reason string) {
-	now := time.Now()
-	a.deliveryCancelMu.Lock()
-	if a.deliveryCancelled == nil {
-		a.deliveryCancelled = map[string]deliveryCancelMarker{}
-	}
-	a.pruneDeliveryCancelledLocked(now)
-	a.deliveryCancelled[id] = deliveryCancelMarker{at: now, failureClass: failureClass, reason: reason}
-	a.evictDeliveryCancelledLocked()
-	a.deliveryCancelMu.Unlock()
+	a.deliveryCoordinator().mark(id, failureClass, reason, time.Now())
 }
 
 // deliveryCancelMarkerFor returns the unexpired cancellation marker for id.
 func (a *App) deliveryCancelMarkerFor(id string) (deliveryCancelMarker, bool) {
-	now := time.Now()
-	a.deliveryCancelMu.Lock()
-	defer a.deliveryCancelMu.Unlock()
-	m, ok := a.deliveryCancelled[id]
-	if !ok {
-		return deliveryCancelMarker{}, false
-	}
-	if now.Sub(m.at) >= deliveryCancelMarkerTTL {
-		delete(a.deliveryCancelled, id)
-		return deliveryCancelMarker{}, false
-	}
-	return m, true
+	return a.deliveryCoordinator().marker(id, time.Now())
 }
 
 func (a *App) isDeliveryCancelled(id string) bool {
-	_, ok := a.deliveryCancelMarkerFor(id)
-	return ok
+	return a.deliveryCoordinator().isCancelled(id, time.Now())
 }
 
 func (a *App) clearDeliveryCancelled(id string) {
-	a.deliveryCancelMu.Lock()
-	delete(a.deliveryCancelled, id)
-	a.deliveryCancelMu.Unlock()
+	a.deliveryCoordinator().clear(id)
 }
 
 // pruneDeliveryCancelled drops expired markers (now may be in the future in
 // tests to exercise TTL without sleeping).
 func (a *App) pruneDeliveryCancelled(now time.Time) {
-	a.deliveryCancelMu.Lock()
-	a.pruneDeliveryCancelledLocked(now)
-	a.deliveryCancelMu.Unlock()
-}
-
-func (a *App) pruneDeliveryCancelledLocked(now time.Time) {
-	for id, m := range a.deliveryCancelled {
-		if now.Sub(m.at) >= deliveryCancelMarkerTTL {
-			delete(a.deliveryCancelled, id)
-		}
-	}
-}
-
-func (a *App) evictDeliveryCancelledLocked() {
-	for len(a.deliveryCancelled) > deliveryCancelMarkerMax {
-		oldestID := ""
-		var oldest time.Time
-		for id, m := range a.deliveryCancelled {
-			if oldestID == "" || m.at.Before(oldest) {
-				oldestID, oldest = id, m.at
-			}
-		}
-		if oldestID == "" {
-			return
-		}
-		delete(a.deliveryCancelled, oldestID)
-	}
+	a.deliveryCoordinator().prune(now)
 }
 
 // deliveryCancelledCount is a diagnostic/test probe for marker table size.
 func (a *App) deliveryCancelledCount() int {
-	a.deliveryCancelMu.Lock()
-	defer a.deliveryCancelMu.Unlock()
-	return len(a.deliveryCancelled)
+	return a.deliveryCoordinator().count()
 }
 
 // consumeDeliveryCancelled reports whether id has a cancellation marker; when

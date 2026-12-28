@@ -119,12 +119,6 @@ type App struct {
 	pendingRetryBase     time.Duration
 	pendingRetryMax      time.Duration
 
-	// Delivery retry budgets before a row is dead-lettered (F2 I1/I4).
-	backpressureMaxAttempts int
-	backpressureMaxAge      time.Duration
-	transportMaxAttempts    int
-	transportMaxAge         time.Duration
-
 	tmpRetentionDays int
 	tmpMaxPerAgentMB int
 	obsRotation      obs.LogRotation
@@ -158,11 +152,10 @@ type App struct {
 	// M6.5 delivery serialization: one mutex per agent across live batches,
 	// replay and backlog sends (seq order must never be violated), plus bounded
 	// markers for rows cancelled by a site change / node revoke while a send
-	// was being prepared or was in flight.
-	deliveryLocksMu   sync.Mutex
-	deliveryLocks     map[string]*sync.Mutex
-	deliveryCancelMu  sync.Mutex
-	deliveryCancelled map[string]deliveryCancelMarker
+	// was being prepared or was in flight. The coordinator is the single owner
+	// of those locks/markers and the retry-budget policy.
+	deliveryCoord     *deliveryCoordinator
+	deliveryCoordOnce sync.Once
 
 	// Per-agent explicit lifecycle serialization (start/stop/restart/continue/
 	// reset_session/archive/config runtime changes): a slow runtime Spawn/Stop
@@ -281,32 +274,28 @@ func New(d Deps) *App {
 		metricsWriter = obs.NewMetricsWriterWithRotation(d.DataDir, obsRotation)
 	}
 	a := &App{
-		store:                   d.Store,
-		runtime:                 rt,
-		bus:                     bus,
-		detector:                d.Detector,
-		knowledge:               d.Knowledge,
-		boards:                  d.Boards,
-		git:                     d.Git,
-		idem:                    map[string]string{},
-		dataDir:                 d.DataDir,
-		version:                 d.Version,
-		mcpURL:                  d.MCPURL,
-		publicURL:               d.PublicURL,
-		window:                  window,
-		obsEnabled:              d.ObsEnabled,
-		mcpToolTimeout:          d.MCPToolTimeout,
-		mcpQPS:                  d.MCPQPS,
-		pageRouter:              newPageRouterState(d.PageRouterTimeout),
-		batchLimit:              clampBatchLimit(d.DeliveryBatchLimit),
-		deliveryRetryMax:        d.DeliveryRetryMax,
-		deliveryRetryBackoff:    d.DeliveryRetryBackoff,
-		pendingRetryBase:        d.DeliveryPendingRetryBase,
-		pendingRetryMax:         d.DeliveryPendingRetryMax,
-		backpressureMaxAttempts: d.DeliveryBackpressureMaxAttempts,
-		backpressureMaxAge:      d.DeliveryBackpressureMaxAge,
-		transportMaxAttempts:    d.DeliveryTransportMaxAttempts,
-		transportMaxAge:         d.DeliveryTransportMaxAge,
+		store:                d.Store,
+		runtime:              rt,
+		bus:                  bus,
+		detector:             d.Detector,
+		knowledge:            d.Knowledge,
+		boards:               d.Boards,
+		git:                  d.Git,
+		idem:                 map[string]string{},
+		dataDir:              d.DataDir,
+		version:              d.Version,
+		mcpURL:               d.MCPURL,
+		publicURL:            d.PublicURL,
+		window:               window,
+		obsEnabled:           d.ObsEnabled,
+		mcpToolTimeout:       d.MCPToolTimeout,
+		mcpQPS:               d.MCPQPS,
+		pageRouter:           newPageRouterState(d.PageRouterTimeout),
+		batchLimit:           clampBatchLimit(d.DeliveryBatchLimit),
+		deliveryRetryMax:     d.DeliveryRetryMax,
+		deliveryRetryBackoff: d.DeliveryRetryBackoff,
+		pendingRetryBase:     d.DeliveryPendingRetryBase,
+		pendingRetryMax:      d.DeliveryPendingRetryMax,
 
 		tmpRetentionDays:  d.TmpRetentionDays,
 		tmpMaxPerAgentMB:  d.TmpMaxPerAgentMB,
@@ -336,6 +325,12 @@ func New(d Deps) *App {
 		pendingTracked:    map[string]bool{},
 		pendingKicked:     map[string]bool{},
 	}
+	a.deliveryCoord = newDeliveryCoordinator(deliveryBudgetConfig{
+		backpressureMaxAttempts: d.DeliveryBackpressureMaxAttempts,
+		backpressureMaxAge:      d.DeliveryBackpressureMaxAge,
+		transportMaxAttempts:    d.DeliveryTransportMaxAttempts,
+		transportMaxAge:         d.DeliveryTransportMaxAge,
+	})
 	a.dispatcher = newDeliveryDispatcher(a)
 	if rt == nil {
 		// M6.3: no injected runtime => Hub is control-plane only; agents are
