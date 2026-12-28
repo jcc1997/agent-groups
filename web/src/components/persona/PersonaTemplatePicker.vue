@@ -290,6 +290,6 @@ onMounted(() => {
 .persona-save-actions { display: flex; justify-content: flex-end; gap: var(--space-1-5); }
 @media (max-width: 720px) {
   .persona-save-backdrop { align-items: end; padding: 0; }
-  .persona-save-dialog { width: 100%; border-radius: 14px 14px 0 0; padding: var(--space-5) var(--space-4) calc(var(--space-5) + var(--safe-bottom)); }
+  .persona-save-dialog { width: 100%; border-radius: 14px 14px 0 0; padding: var(--space-5) var(--space-4) calc(var(--space-5) + var(--safe-bottom, 0px)); }
 }
 </style>

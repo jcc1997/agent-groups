@@ -123,7 +123,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   border-radius: 8px;
   overflow: hidden;
 }
-.msg-image-button:focus-visible { outline: 2px solid var(--accent, #6b8afd); outline-offset: 2px; }
+.msg-image-button:focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; }
 .msg-image-loading {
   display: block;
   width: 96px;

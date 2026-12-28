@@ -231,7 +231,7 @@ onBeforeUnmount(clearFlash)
   padding: var(--space-1) var(--space-2-5);
   border: 1px solid var(--hair-strong);
   border-radius: 6px;
-  background: var(--sheet-1);
+  background: var(--sheet);
   color: var(--ink);
   font: inherit;
   font-size: 10.5px;

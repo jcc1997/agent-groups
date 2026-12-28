@@ -715,7 +715,7 @@
 }
 .leader-env-node:hover { border-color: var(--hair-strong); }
 .leader-env-node:focus-within { outline: 2px solid var(--copper); outline-offset: 2px; }
-.leader-env-node.is-warn { border-color: var(--amber); background: var(--amber-soft, var(--sheet-2)); }
+.leader-env-node.is-warn { border-color: var(--amber); background: var(--sheet-2); }
 .leader-env-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; background: var(--muted); }
 .leader-env-dot.online { background: var(--green); }
 .leader-env-dot.recent { background: var(--amber); }
