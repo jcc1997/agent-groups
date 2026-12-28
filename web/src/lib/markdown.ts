@@ -21,11 +21,18 @@
  */
 import MarkdownIt from 'markdown-it'
 import type { MarkdownIt as MarkdownItInstance, RendererRule, StateCore, Token } from 'markdown-it'
+import type { IssueRefTarget } from './issueRefs'
 import { splitMentionText, type MentionTarget } from './mentionChips'
 
 export interface MarkdownEnv {
   /** Resolved agent mention targets (longest name first is not required). */
   mentions?: readonly MentionTarget[]
+  /**
+   * Resolved project issues keyed by `#number`. Only when this map is supplied
+   * (i.e. the surface has an explicit project context) are `#11` references
+   * turned into links; unresolved numbers stay plain text.
+   */
+  issueRefs?: ReadonlyMap<number, IssueRefTarget> | null
   [key: string]: unknown
 }
 
@@ -232,6 +239,89 @@ function mentionChipsRule(state: StateCore): void {
   }
 }
 
+/** `#11` reference: digit run 1..9 digits, not glued to ASCII words/URLs. */
+const ISSUE_REF_SOURCE = '(^|[^A-Za-z0-9_#/&])#([1-9]\\d{0,8})(?![A-Za-z0-9_#])'
+
+type IssueRefPiece = string | { label: string; ref: IssueRefTarget }
+
+/** Split plain inline text into text and resolved `#N` issue references. */
+function splitIssueRefText(
+  text: string,
+  refs: ReadonlyMap<number, IssueRefTarget>,
+): IssueRefPiece[] {
+  if (!text || !text.includes('#') || !refs.size) return [text]
+  const pattern = new RegExp(ISSUE_REF_SOURCE, 'g')
+  const pieces: IssueRefPiece[] = []
+  let cursor = 0
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(text))) {
+    const prefix = match[1] ?? ''
+    const digits = match[2] ?? ''
+    const ref = refs.get(Number(digits))
+    if (!ref) continue
+    const start = match.index + prefix.length
+    if (start > cursor) pieces.push(text.slice(cursor, start))
+    pieces.push({ label: `#${digits}`, ref })
+    cursor = start + 1 + digits.length
+  }
+  if (!pieces.length) return [text]
+  if (cursor < text.length) pieces.push(text.slice(cursor))
+  return pieces
+}
+
+/**
+ * Replace resolved `#<number>` references inside plain inline text tokens with
+ * issue link tokens. Code spans/blocks (`code_inline`/`fence`), existing links
+ * (`link_open` depth) and images are untouched.
+ */
+function issueRefsRule(state: StateCore): void {
+  const env = (state.env ?? {}) as MarkdownEnv
+  const refs = env.issueRefs
+  if (!refs || !refs.size) return
+  for (const block of state.tokens) {
+    if (block.type !== 'inline' || !block.children?.length) continue
+    const children: Token[] = []
+    let linkDepth = 0
+    let changed = false
+    for (const child of block.children) {
+      if (child.type === 'link_open') {
+        linkDepth += 1
+        children.push(child)
+        continue
+      }
+      if (child.type === 'link_close') {
+        linkDepth = Math.max(0, linkDepth - 1)
+        children.push(child)
+        continue
+      }
+      if (child.type !== 'text' || linkDepth > 0 || !child.content) {
+        children.push(child)
+        continue
+      }
+      const pieces = splitIssueRefText(child.content, refs)
+      if (pieces.length === 1 && typeof pieces[0] === 'string') {
+        children.push(child)
+        continue
+      }
+      changed = true
+      for (const piece of pieces) {
+        if (typeof piece === 'string') {
+          if (!piece) continue
+          const token = new state.Token('text', '', 0)
+          token.content = piece
+          children.push(token)
+          continue
+        }
+        const token = new state.Token('issue_ref', '', 0)
+        token.content = piece.label
+        token.meta = { ref: piece.ref }
+        children.push(token)
+      }
+    }
+    if (changed) block.children = children
+  }
+}
+
 function createMarkdown(breaks: boolean): MarkdownItInstance {
   const md = new MarkdownIt({
     html: false,
@@ -249,6 +339,7 @@ function createMarkdown(breaks: boolean): MarkdownItInstance {
   md.core.ruler.before('block', 'table_code_pipes', protectTableCodePipes)
   md.core.ruler.after('inline', 'task_list', taskListRule)
   md.core.ruler.after('inline', 'mention_chips', mentionChipsRule)
+  md.core.ruler.after('inline', 'issue_refs', issueRefsRule)
 
   const defaultLinkOpen = md.renderer.rules.link_open
   md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
@@ -293,6 +384,16 @@ function createMarkdown(breaks: boolean): MarkdownItInstance {
     const extra = navigable ? '' : ' aria-disabled="true"'
     const label = token.content ?? ''
     return `<button type="button" class="mention-chip" data-testid="mention-chip" data-agent-id="${escapeHtml(agentId)}" data-navigable="${state}"${extra}>${escapeHtml(label)}</button>`
+  }
+
+  md.renderer.rules.issue_ref = (tokens, idx) => {
+    const token = tokens[idx]
+    const ref = token.meta?.ref as IssueRefTarget | undefined
+    const label = token.content ?? (ref ? `#${ref.number}` : '')
+    if (!ref) return escapeHtml(label)
+    const tooltip = escapeHtml(ref.tooltip || ref.title)
+    const aria = escapeHtml(`${label}${ref.tooltip ? ` ${ref.tooltip}` : ''}`)
+    return `<a class="issue-ref" data-testid="issue-ref" data-issue-ref="${ref.number}" data-project-id="${escapeHtml(ref.projectId)}" data-issue-id="${escapeHtml(ref.issueId)}" data-issue-status="${escapeHtml(ref.status)}" href="${escapeHtml(ref.href)}" title="${tooltip}" aria-label="${aria}">${escapeHtml(label)}</a>`
   }
 
   return md

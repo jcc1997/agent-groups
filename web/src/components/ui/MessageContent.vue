@@ -26,6 +26,8 @@ const props = withDefaults(
     images?: readonly ChatImage[] | null
     /** Agent ids mentioned by the message (highest-priority mention map). */
     mentions?: readonly string[] | null
+    /** Explicit project context for `#11` issue references (omitted = plain text). */
+    issueProjectId?: string
     /** Message id + room id let request cards submit decisions and find siblings. */
     messageId?: string
     roomId?: string
@@ -62,6 +64,7 @@ const decisionStates = computed(() => props.decisions ?? [])
       :data-testid="props.textTestId"
       :source="part.text"
       :mentions="props.mentions"
+      :issue-project-id="props.issueProjectId"
     />
     <MessageImages v-else-if="part.kind === 'images'" :images="part.images" />
     <div v-else-if="part.kind === 'links'" class="msg-link-group" data-testid="link-group">

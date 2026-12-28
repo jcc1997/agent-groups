@@ -23,6 +23,8 @@ const props = defineProps<{
   replies: ThreadReply[]
   /** Agent ids mentioned by the root message. */
   mentions?: readonly string[]
+  /** Explicit project context for `#11` issue references (omitted = plain text). */
+  issueProjectId?: string
   /** Deep-linked thread id that is not in the currently loaded messages. */
   missingThreadId?: string
   /** Reply id from a `?thread=` deep link to scroll to and highlight. */
@@ -142,6 +144,7 @@ const rootAt = computed(() => props.root?.at || '')
               :text="props.root.text"
               :images="props.root.images"
               :mentions="props.mentions"
+              :issue-project-id="props.issueProjectId"
               :message-id="props.root.id"
               :room-id="props.roomId"
               :requests="props.root.requests"
@@ -163,6 +166,7 @@ const rootAt = computed(() => props.root?.at || '')
           v-if="orderedReplies.length"
           :replies="orderedReplies"
           :room-id="props.roomId"
+          :issue-project-id="props.issueProjectId"
           :focus-reply-id="props.focusReplyId"
           :on-retry="props.onRetryReply"
           :on-delete="props.onDeleteReply"

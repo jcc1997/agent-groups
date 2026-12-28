@@ -15,7 +15,8 @@ import { useViewContextSync } from '../composables/useViewContextSync'
 import { appendQuoteHtml, quoteReferenceCard } from '../lib/chatQuoteDraft'
 import type { ReferenceCard } from '../lib/referenceCards'
 import { resolveCosStatus } from '../lib/cosStatus'
-import { pageLabelForUrl } from '../lib/pageContext'
+import { projectIdFromUrl } from '../lib/issueRefs'
+import { pageLabelForUrl, pageLabelWithAnchor } from '../lib/pageContext'
 import { buildMessageStream } from '../lib/messageStream'
 import {
   modelErrorForRuntime,
@@ -30,6 +31,7 @@ import { useAgentsStore } from '../stores/agents'
 import { useCoSStore } from '../stores/cos'
 import { useCosChatStore } from '../stores/cosChat'
 import { useNodesStore } from '../stores/nodes'
+import { usePageRouterStore, type PageFlipEntry } from '../stores/pageRouter'
 import { useViewContextStore } from '../stores/viewContext'
 import Button from './ui/Button.vue'
 import Composer from './ui/Composer.vue'
@@ -58,6 +60,7 @@ const agentsStore = useAgentsStore()
 const nodesStore = useNodesStore()
 const chatStore = useCosChatStore()
 const quoteStore = useChatQuoteStore()
+const pageRouter = usePageRouterStore()
 const viewContext = useViewContextStore()
 const { sources } = useViewContextSync()
 
@@ -195,6 +198,61 @@ const contextMessageIds = computed<Set<string>>(() => {
   return ids
 })
 
+/* -------------------------------------------------------------------------- */
+/* Issue references and CoS page-flip records                                 */
+/* -------------------------------------------------------------------------- */
+
+// Explicit project context for `#11` links: a Boss message's own recorded
+// page URL first, else the current project route (CoS Chat floats over every
+// page). Without a project context the Markdown keeps `#11` as plain text.
+const routeProjectId = computed(() => projectIdFromUrl(viewContext.viewUrl))
+
+function messageIssueProjectId(message: LeaderMessage): string {
+  return projectIdFromUrl(message.viewUrl) || routeProjectId.value
+}
+
+type TimelineItem =
+  | { kind: 'message'; key: string; message: LeaderMessage }
+  | { kind: 'flip'; key: string; flip: PageFlipEntry }
+
+function pageTimestamp(value: string | undefined): number {
+  const parsed = Date.parse(value ?? '')
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+// Merge CoS-driven page flips into the message timeline by time so a flip
+// sits where it happened (after the latest message at that moment and before
+// later replies).
+const timelineItems = computed<TimelineItem[]>(() => {
+  const items: TimelineItem[] = []
+  const flips = pageRouter.flips
+  let flipIndex = 0
+  for (const message of visibleMessages.value) {
+    const messageTs = pageTimestamp(message.ts)
+    while (flipIndex < flips.length && pageTimestamp(flips[flipIndex]!.at) <= messageTs) {
+      const flip = flips[flipIndex]!
+      items.push({ kind: 'flip', key: `flip-${flip.id}`, flip })
+      flipIndex += 1
+    }
+    items.push({ kind: 'message', key: `msg-${message.id}`, message })
+  }
+  while (flipIndex < flips.length) {
+    const flip = flips[flipIndex]!
+    items.push({ kind: 'flip', key: `flip-${flip.id}`, flip })
+    flipIndex += 1
+  }
+  return items
+})
+
+function pageFlipLabel(url: string): string {
+  return pageLabelWithAnchor(url, sources)
+}
+
+function goBackToBeforeFlip(flip: PageFlipEntry): void {
+  if (!flip.beforeUrl) return
+  navigateTo(flip.beforeUrl)
+}
+
 const bossSkillIds = computed(() => {
   const skills = cosView.value?.skills ?? cosStore.skills ?? []
   return skills.length ? skills : ['__none__']
@@ -282,6 +340,14 @@ watch(
 watch(thinking, (value) => {
   if (value && atBottom.value) scrollToBottom()
 })
+
+// Follow a new page-flip line when the reader is already at the bottom.
+watch(
+  () => pageRouter.flips.length,
+  (length, previous) => {
+    if (length > (previous ?? 0) && atBottom.value) scrollToBottom()
+  },
+)
 
 /* -------------------------------------------------------------------------- */
 /* Unread while collapsed                                                     */
@@ -755,69 +821,87 @@ watch(
           @click="loadEarlierMessages()"
         >{{ loadingEarlier ? '加载中…' : '加载更早的消息' }}</button>
         <div class="timeline cos-chat-timeline">
-          <template v-for="message in visibleMessages" :key="message.id">
-            <MessageDateDivider
-              v-if="streamEntryOf(message)?.dateLabel"
-              :label="streamEntryOf(message)?.dateLabel || ''"
-            />
-            <div
-              v-if="firstUnreadId === message.id"
-              class="new-messages-divider"
-              data-testid="new-messages-divider"
-              role="separator"
-            >新消息</div>
-            <MessageBubble
-              :id="'msg-' + message.id"
-              :message-id="message.id"
-              :room-id="bossRoomId"
-              :requests="message.requests"
-              :decisions="message.decisions"
-              :name="message.name"
-              :seed="message.from === 'boss' ? '你' : message.from === 'cos' ? 'cos' : message.name"
-              :role="message.from === 'boss' ? 'Boss' : message.from === 'cos' ? 'CoS' : ''"
-              :boss-authored="message.bossAuthored"
-              :text="message.text"
-              :content="message.content"
-              :html="message.html"
-              :images="message.images"
-              :mentions="message.mentions"
-              :reference="message.reference"
-              :on-ref-quote="quoteReference"
-              :tone="message.from === 'boss' ? 'boss' : message.from === 'cos' ? 'cos' : 'leader'"
-              :at="message.at"
-              :ts="message.ts"
-              :is-latest="streamEntryOf(message)?.isLatest ?? false"
-              :show-header="streamEntryOf(message)?.showHeader ?? true"
-              :group-id="streamEntryOf(message)?.groupId ?? message.id"
-              :pending="message.pending"
-            />
+          <template v-for="entry in timelineItems" :key="entry.key">
+            <template v-if="entry.kind === 'message'">
+              <MessageDateDivider
+                v-if="streamEntryOf(entry.message)?.dateLabel"
+                :label="streamEntryOf(entry.message)?.dateLabel || ''"
+              />
+              <div
+                v-if="firstUnreadId === entry.message.id"
+                class="new-messages-divider"
+                data-testid="new-messages-divider"
+                role="separator"
+              >新消息</div>
+              <MessageBubble
+                :id="'msg-' + entry.message.id"
+                :message-id="entry.message.id"
+                :room-id="bossRoomId"
+                :requests="entry.message.requests"
+                :decisions="entry.message.decisions"
+                :name="entry.message.name"
+                :seed="entry.message.from === 'boss' ? '你' : entry.message.from === 'cos' ? 'cos' : entry.message.name"
+                :role="entry.message.from === 'boss' ? 'Boss' : entry.message.from === 'cos' ? 'CoS' : ''"
+                :boss-authored="entry.message.bossAuthored"
+                :text="entry.message.text"
+                :content="entry.message.content"
+                :html="entry.message.html"
+                :images="entry.message.images"
+                :mentions="entry.message.mentions"
+                :issue-project-id="messageIssueProjectId(entry.message)"
+                :reference="entry.message.reference"
+                :on-ref-quote="quoteReference"
+                :tone="entry.message.from === 'boss' ? 'boss' : entry.message.from === 'cos' ? 'cos' : 'leader'"
+                :at="entry.message.at"
+                :ts="entry.message.ts"
+                :is-latest="streamEntryOf(entry.message)?.isLatest ?? false"
+                :show-header="streamEntryOf(entry.message)?.showHeader ?? true"
+                :group-id="streamEntryOf(entry.message)?.groupId ?? entry.message.id"
+                :pending="entry.message.pending"
+              />
+              <button
+                v-if="entry.message.viewUrl && contextMessageIds.has(entry.message.id)"
+                type="button"
+                class="cos-chat-msg-context"
+                data-testid="cos-chat-message-context"
+                :data-view-url="entry.message.viewUrl"
+                :title="`回到 ${entry.message.viewUrl}`"
+                @click="openViewedPage(entry.message.viewUrl)"
+              >
+                <Icon name="site" :size="11" />
+                <span>当时在看 {{ messageContextLabel(entry.message.viewUrl) }}</span>
+              </button>
+              <div v-if="entry.message.failed" class="cos-chat-msg-fail" role="alert">
+                <span>发送失败{{ entry.message.errorText ? `：${entry.message.errorText}` : '' }}</span>
+                <button
+                  type="button"
+                  class="cos-chat-msg-retry"
+                  data-testid="message-retry"
+                  @click="retrySend(entry.message.id)"
+                >重发</button>
+                <button
+                  type="button"
+                  class="cos-chat-msg-retry"
+                  data-testid="message-delete"
+                  @click="deleteMessage(entry.message.id)"
+                >删除</button>
+              </div>
+            </template>
             <button
-              v-if="message.viewUrl && contextMessageIds.has(message.id)"
+              v-else
               type="button"
-              class="cos-chat-msg-context"
-              data-testid="cos-chat-message-context"
-              :data-view-url="message.viewUrl"
-              :title="`回到 ${message.viewUrl}`"
-              @click="openViewedPage(message.viewUrl)"
+              class="cos-chat-page-flip"
+              data-testid="cos-chat-page-flip"
+              :data-before-url="entry.flip.beforeUrl"
+              :data-after-url="entry.flip.afterUrl"
+              :data-status="entry.flip.status"
+              :title="`回到 ${entry.flip.beforeUrl}`"
+              :aria-label="`打开了 ${pageFlipLabel(entry.flip.afterUrl)}，点击回到翻页前的位置`"
+              @click="goBackToBeforeFlip(entry.flip)"
             >
               <Icon name="site" :size="11" />
-              <span>当时在看 {{ messageContextLabel(message.viewUrl) }}</span>
+              <span>打开了 {{ pageFlipLabel(entry.flip.afterUrl) }}</span>
             </button>
-            <div v-if="message.failed" class="cos-chat-msg-fail" role="alert">
-              <span>发送失败{{ message.errorText ? `：${message.errorText}` : '' }}</span>
-              <button
-                type="button"
-                class="cos-chat-msg-retry"
-                data-testid="message-retry"
-                @click="retrySend(message.id)"
-              >重发</button>
-              <button
-                type="button"
-                class="cos-chat-msg-retry"
-                data-testid="message-delete"
-                @click="deleteMessage(message.id)"
-              >删除</button>
-            </div>
           </template>
           <div v-if="thinking" class="cos-typing" role="status" aria-live="polite">
             <span><b>{{ cosName }}</b> 正在整理…</span>
@@ -1028,6 +1112,24 @@ watch(
   text-align: left;
 }
 .cos-chat-msg-context:hover { border-color: var(--copper); color: var(--copper-ink); }
+/* CoS page_router flip record: a small clickable line returning to beforeUrl. */
+.cos-chat-page-flip {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.55;
+  text-align: left;
+  cursor: pointer;
+}
+.cos-chat-page-flip:hover { color: var(--copper-ink); text-decoration: underline; }
+.cos-chat-page-flip:focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; border-radius: 3px; }
 .cos-chat-msg-fail {
   display: flex;
   align-items: center;
