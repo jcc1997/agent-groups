@@ -99,6 +99,11 @@ type Queries interface {
 	GetRequestDecision(ctx context.Context, requestMessageID string) (shared.RequestDecisionRecord, bool, error)
 	UpdateRequestDecisionResult(ctx context.Context, requestMessageID string, result shared.RequestResult, updatedAt string) (bool, error)
 	WithdrawRequestDecision(ctx context.Context, requestMessageID, updatedAt string) (bool, error)
+	// UndecidedRequestMessages returns every message that carries at least one
+	// request content part and has no request_decisions row yet, ordered by
+	// (room_id, seq). Used by cancel/archive convergence to withdraw requests
+	// tied to a cancelled issue or task without scanning unrelated rooms.
+	UndecidedRequestMessages(ctx context.Context) ([]shared.Message, error)
 	CursorGet(ctx context.Context, memberID, scope string) (int64, error)
 	CursorSet(ctx context.Context, memberID, scope string, seq int64, updatedAt string) error
 	UpdateRoomMemberDisplayName(ctx context.Context, roomID, agentID, displayName string) error

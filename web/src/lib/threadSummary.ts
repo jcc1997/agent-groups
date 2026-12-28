@@ -20,6 +20,8 @@ export interface ThreadSummaryReplySource {
   authorKind?: string
   kind?: string
   content?: readonly MessageContent[] | null
+  /** Server-derived request projections aligned with request content parts. */
+  requests?: readonly { status?: string }[]
   text?: string
   seq?: number
   at?: string
@@ -153,8 +155,15 @@ function collectRequests(
 ): void {
   if (source.failed) return
   const messageId = source.id || fallbackId
+  let requestIndex = 0
   for (const part of contentObjects(source.content)) {
     if (part.type !== 'request') continue
+    // Server projections are in request-part order. A withdrawn/approved/
+    // rejected request is settled and must not keep the unresolved hint.
+    const state = Array.isArray(source.requests) ? source.requests[requestIndex] : undefined
+    requestIndex += 1
+    const status = typeof state?.status === 'string' ? state.status.trim().toLowerCase() : ''
+    if (status && status !== 'pending') continue
     const kind = (stringField(part, 'kind') || 'request').toLowerCase()
     const key = `${messageId}\u0000${kind}\u0000${stringField(part, 'body')}`
     if (seen.has(key)) continue

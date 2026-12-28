@@ -76,6 +76,93 @@ func (a *App) WithdrawRequest(ctx context.Context, requestMessageID, updatedAt s
 	return nil
 }
 
+// requestTargetScope selects undecided requests tied to issues and/or tasks.
+type requestTargetScope struct {
+	issueIDs map[string]bool
+	taskIDs  map[string]bool
+}
+
+func requestMatchesTargetScope(req shared.RequestContent, scope requestTargetScope) bool {
+	switch req.Kind {
+	case shared.RequestKindHandback:
+		return scope.taskIDs[strings.TrimSpace(req.TaskID)]
+	case shared.RequestKindFinalRollup:
+		for _, issueID := range req.IssueIDs {
+			if scope.issueIDs[strings.TrimSpace(issueID)] {
+				return true
+			}
+		}
+	}
+	// Proposals are project-level and not tied to a single issue or task.
+	return false
+}
+
+// withdrawRequestsForScopeTx withdraws every undecided request message whose
+// target matches the given issues/tasks inside the active transaction and
+// returns the message ids whose state changed (callers publish message.updated
+// only after the transaction commits). Handback requests target a task, so all
+// tasks belonging to the given issues are included. Proposal requests are
+// project-level and stay pending. Already approved/rejected/withdrawn requests
+// are never overwritten.
+func (a *App) withdrawRequestsForScopeTx(ctx context.Context, q ports.Queries, issueIDs, taskIDs []string, now string) ([]string, error) {
+	scope := requestTargetScope{
+		issueIDs: map[string]bool{},
+		taskIDs:  map[string]bool{},
+	}
+	for _, issueID := range issueIDs {
+		issueID = strings.TrimSpace(issueID)
+		if issueID == "" {
+			continue
+		}
+		scope.issueIDs[issueID] = true
+		tasks, err := q.ListTasks(ctx, issueID)
+		if err != nil {
+			return nil, err
+		}
+		for _, task := range tasks {
+			if taskID := strings.TrimSpace(task.ID); taskID != "" {
+				scope.taskIDs[taskID] = true
+			}
+		}
+	}
+	for _, taskID := range taskIDs {
+		if taskID = strings.TrimSpace(taskID); taskID != "" {
+			scope.taskIDs[taskID] = true
+		}
+	}
+	if len(scope.issueIDs) == 0 && len(scope.taskIDs) == 0 {
+		return nil, nil
+	}
+	msgs, err := q.UndecidedRequestMessages(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var withdrawn []string
+	for _, msg := range msgs {
+		matched := false
+		for _, part := range msg.Content {
+			if part.Type != shared.ContentTypeRequest || part.Request == nil {
+				continue
+			}
+			if requestMatchesTargetScope(*part.Request, scope) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		changed, werr := q.WithdrawRequestDecision(ctx, msg.ID, now)
+		if werr != nil {
+			return nil, werr
+		}
+		if changed {
+			withdrawn = append(withdrawn, msg.ID)
+		}
+	}
+	return withdrawn, nil
+}
+
 // requestDecisionIDs extracts deduped request message ids decided by a batch's
 // plans in first-seen order.
 func requestDecisionIDs(plans []sayMessagePlan) []string {

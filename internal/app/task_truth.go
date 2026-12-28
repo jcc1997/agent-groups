@@ -181,9 +181,10 @@ func (a *App) BossReconcileIssueTasks(ctx context.Context, issueID string, in sh
 
 	now := nowString()
 	var (
-		req     shared.Issue
-		tasks   []shared.Task
-		changes []shared.TaskReconcileChange
+		req                 shared.Issue
+		tasks               []shared.Task
+		changes             []shared.TaskReconcileChange
+		withdrawnRequestIDs []string
 	)
 	err := a.store.WithTx(ctx, func(q ports.Queries) error {
 		var (
@@ -220,6 +221,7 @@ func (a *App) BossReconcileIssueTasks(ctx context.Context, issueID string, in sh
 		}
 		target := work.ConvergenceTarget(req.Status)
 		changes = make([]shared.TaskReconcileChange, 0)
+		cancelledTaskIDs := make([]string, 0)
 		for i := range tasks {
 			task := tasks[i]
 			from := task.Status
@@ -261,10 +263,24 @@ func (a *App) BossReconcileIssueTasks(ctx context.Context, issueID string, in sh
 			}); aerr != nil {
 				return aerr
 			}
+			if to == shared.TaskCancelled {
+				cancelledTaskIDs = append(cancelledTaskIDs, task.ID)
+			}
 			tasks[i] = task
 		}
 		if in.DryRun {
 			return nil
+		}
+		var scopeIssueIDs []string
+		if req.Status == shared.IssueCancelled || strings.TrimSpace(req.ArchivedAt) != "" {
+			scopeIssueIDs = []string{req.ID}
+		}
+		if len(scopeIssueIDs) > 0 || len(cancelledTaskIDs) > 0 {
+			ids, werr := a.withdrawRequestsForScopeTx(ctx, q, scopeIssueIDs, cancelledTaskIDs, now)
+			if werr != nil {
+				return werr
+			}
+			withdrawnRequestIDs = append(withdrawnRequestIDs, ids...)
 		}
 		return a.auditWith(ctx, q, shared.BossMemberID, "issue.tasks.reconcile", req.ID, "", "", map[string]any{
 			"issueId": req.ID, "issueStatus": req.Status, "reason": reason,
@@ -278,6 +294,7 @@ func (a *App) BossReconcileIssueTasks(ctx context.Context, issueID string, in sh
 		}
 		return shared.TaskReconcileResult{}, internal(err)
 	}
+	a.publishRequestMessageUpdates(ctx, withdrawnRequestIDs...)
 	decoratedReq, derr := a.decorateStoredIssue(ctx, req)
 	if derr != nil {
 		return shared.TaskReconcileResult{}, internal(derr)

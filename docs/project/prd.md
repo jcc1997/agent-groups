@@ -615,6 +615,7 @@ type Decision = { type: 'decision'; request: string; approve: boolean }  // requ
 - **不通过时**，issue 和 task 的状态不变，对方看到原因，改好再发一次请求。
 - **Boss 也能批**：直接点卡片上的按钮，等于以 CoS 的名义发了一条带批准的消息。
 - **内容是数组，所以可以放在一起说**：CoS 一条消息批两个请求，或者批完接着派下一个 issue。
+- **取消或归档会自动作废**：issue 取消了或归档了，指向它的 Final Rollup 和它下面 task 的 Handback 变成「不用批了」；task 取消了，指向它的 Handback 变成「不用批了」；Proposal 不受影响，已经批过/拒过的不变。
 
 **其他交接都只是文字加链接**：
 
