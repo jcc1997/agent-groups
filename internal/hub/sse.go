@@ -81,6 +81,26 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 		return true
 	}
+	// Subscribe before flushing the SSE response headers: once the client sees
+	// the stream open, events published afterwards must already be captured by
+	// this subscription instead of racing between headers and Subscribe.
+	bus := s.app.Bus()
+	lastID, oldestID := bus.LastID(), bus.OldestID()
+	if !hasCursor || after <= 0 {
+		// First connection (no Last-Event-ID and no after), or an explicit
+		// after=0 (the web SSE client sends this on initial connect): do not
+		// replay old in-memory Hub events. Old messages come from REST; only
+		// events after this connection point are streamed. Reconnects supply
+		// a positive Last-Event-ID/after and keep the replay/resync behavior.
+		after = lastID
+	}
+	needResync := after > 0 && lastID > 0 && (after > lastID || after+1 < oldestID)
+	replay, ch, cancel := bus.Subscribe(after, 128)
+	s.app.SSEConnected()
+	defer func() {
+		s.app.SSEDisconnected()
+		cancel()
+	}()
 	if !writeFrame(func() error {
 		h := w.Header()
 		h.Set("Content-Type", "text/event-stream")
@@ -92,30 +112,13 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
-
-	bus := s.app.Bus()
-	lastID, oldestID := bus.LastID(), bus.OldestID()
-	if !hasCursor || after <= 0 {
-		// First connection (no Last-Event-ID and no after), or an explicit
-		// after=0 (the web SSE client sends this on initial connect): do not
-		// replay old in-memory Hub events. Old messages come from REST; only
-		// events after this connection point are streamed. Reconnects supply
-		// a positive Last-Event-ID/after and keep the replay/resync behavior.
-		after = lastID
-	}
-	if after > 0 && lastID > 0 && (after > lastID || after+1 < oldestID) {
+	if needResync {
 		// Ring no longer covers the client position: ask it to resync via REST
 		// before falling back to the retained tail (D3 §3.3 / H6).
 		if !writeFrame(func() error { return writeSSEResync(w, after, oldestID, lastID) }) {
 			return
 		}
 	}
-	replay, ch, cancel := bus.Subscribe(after, 128)
-	s.app.SSEConnected()
-	defer func() {
-		s.app.SSEDisconnected()
-		cancel()
-	}()
 	select {
 	case <-s.sseDone:
 		return
