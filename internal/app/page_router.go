@@ -519,9 +519,9 @@ func (a *App) closePageRouter() {
 }
 
 func registerPageRouterTools() {
-	registerTool("page_router", "操作 Boss 当前页面（仅 CoS）：action=push（默认，打开新页）|replace|current；to 是 Hub 内部路径（单个 / 开头，禁止 //、scheme/host、反斜杠、空白/控制字符，≤2048，可带 ?query/#hash）。push/replace 定向发给 Boss 最后说话窗口（否则仅唯一窗口），无 id、不入事件总线、不补发，等待页面回执最多 10 秒，返回 {status,url}（no_window/no_response 等）；current 只读不发 SSE。", `{
+	registerTool("page_router", "操作 Boss 当前页面（仅 CoS）：action=push（默认，打开新页）|replace|current；to 是 Hub 内部路径（单个 / 开头，禁止 //、scheme/host、反斜杠、空白/控制字符，≤2048，可带 ?query/#hash）。Boss 页面上下文不随消息送达：需要知道 Boss 当前页时先调 action=current（只读不发 SSE，返回 {status,url}），再按需 push/replace。push/replace 定向发给 Boss 最后说话窗口（否则仅唯一窗口），无 id、不入事件总线、不补发，等待页面回执最多 10 秒，返回 {status,url}（no_window/no_response 等）。", `{
 		"type":"object","properties":{
-			"action":{"type":"string","enum":["push","replace","current"],"description":"push（默认）| replace | current"},
+			"action":{"type":"string","enum":["push","replace","current"],"description":"push（默认）| replace | current（只读查 Boss 当前页；页面上下文不随消息送达）"},
 			"to":{"type":"string","description":"Hub 内部路径，如 /projects/p1/issues/i1#task-1"}
 		},"additionalProperties":false}`, toolPageRouter)
 }

@@ -203,6 +203,48 @@ func TestAgentFacingPromptAndSkillGuidance(t *testing.T) {
 	}
 }
 
+// TestCoSPageContextGuidance pins the PRD-02 stripped page-context contract:
+// the Boss page context never reaches any agent, so CoS must confirm the
+// Boss's current page with page_router action=current before acting on
+// "this page", and only then push/replace.
+func TestCoSPageContextGuidance(t *testing.T) {
+	spec := toolRegistry["page_router"].spec
+	for _, want := range []string{"Boss 页面上下文不随消息送达", "先调 action=current", "push/replace"} {
+		if !strings.Contains(spec.Description, want) {
+			t.Fatalf("page_router description missing %q: %s", want, spec.Description)
+		}
+	}
+	var schema struct {
+		Properties struct {
+			Action struct {
+				Description string `json:"description"`
+			} `json:"action"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(spec.InputSchema, &schema); err != nil {
+		t.Fatalf("page_router schema is not valid JSON: %v", err)
+	}
+	for _, want := range []string{"current", "Boss 当前页", "页面上下文不随消息送达"} {
+		if !strings.Contains(schema.Properties.Action.Description, want) {
+			t.Fatalf("page_router action description missing %q: %s", want, schema.Properties.Action.Description)
+		}
+	}
+	if !strings.Contains(agents.CommonPrompt(), "页面上下文不随消息送达") {
+		t.Fatalf("CommonPrompt missing page context rule")
+	}
+	if !strings.Contains(agents.CoSPrompt(), "Boss 的页面上下文不会附在消息里") {
+		t.Fatalf("CoSPrompt missing page context rule")
+	}
+	for _, id := range []string{"show-boss-page", "chat-requirements"} {
+		_, content := agents.SkillContent(id)
+		for _, want := range []string{"页面上下文不会附在消息里", "`action=current`", "跨项目"} {
+			if !strings.Contains(content, want) {
+				t.Fatalf("skill %q missing %q", id, want)
+			}
+		}
+	}
+}
+
 // TestTaskOwnerRoleGuards covers the task owner role guard: task_assign and
 // task_update reject a runnable owner that is neither the caller itself nor a
 // niuma (so Leaders/CoS are never assignees); task_create rejects a non-niuma
