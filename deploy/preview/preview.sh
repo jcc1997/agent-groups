@@ -119,14 +119,6 @@ slugify() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's#[^a-z0-9._-]#-#g; s#-\{2,\}#-#g; s#^-*##; s#-*$##'
 }
 
-sha256_hex() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum | awk '{print $1}'
-  else
-    shasum -a 256 | awk '{print $1}'
-  fi
-}
-
 # Remote-host mkdir lock shared by port reservation and Caddy config edits.
 # Holds a timestamp in $lock/ts so a lock left by a dead process is reclaimed
 # once it is older than $ttl seconds.
@@ -189,8 +181,7 @@ if [ -n "$explicit" ]; then
 else
   port=""
   p="$min"
-  while [ "$p" -le "$max" ]; do
-    case " $used " in
+  while [ "$p" -le "$max" ]; do    case " $used " in
       *" $p "*) ;;
       *)
         backend=$((p + offset))

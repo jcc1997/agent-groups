@@ -170,6 +170,35 @@ func stepsUse(steps []workflowStep, want string) bool {
 	return false
 }
 
+// usesAction reports whether a step references the given owner/repo action at
+// any ref. Workflows pin actions to full commit SHAs (ENG-07); the pin itself
+// is enforced for every workflow by TestWorkflowActionsPinnedToCommitSHA.
+func usesAction(s workflowStep, repo string) bool {
+	ref := s.uses
+	if i := strings.Index(ref, "@"); i >= 0 {
+		ref = ref[:i]
+	}
+	return ref == repo
+}
+
+func stepsUseAction(steps []workflowStep, repo string) bool {
+	for _, s := range steps {
+		if usesAction(s, repo) {
+			return true
+		}
+	}
+	return false
+}
+
+func findStepUsingAction(steps []workflowStep, repo string) (workflowStep, bool) {
+	for _, s := range steps {
+		if usesAction(s, repo) {
+			return s, true
+		}
+	}
+	return workflowStep{}, false
+}
+
 func findStep(steps []workflowStep, pred func(workflowStep) bool) (workflowStep, bool) {
 	for _, s := range steps {
 		if pred(s) {
@@ -222,17 +251,30 @@ func assertJobsHaveTimeout(t *testing.T, rel string, jobs map[string]*yaml.Node)
 
 func assertSetupHarness(t *testing.T, rel, jobName string, steps []workflowStep) {
 	t.Helper()
-	if !stepsUse(steps, "pnpm/action-setup@v4") {
-		t.Errorf("%s job %s: missing pnpm/action-setup@v4", rel, jobName)
-	}
-	if !stepsUse(steps, "actions/setup-go@v5") {
-		t.Errorf("%s job %s: missing actions/setup-go@v5", rel, jobName)
-	}
-	nodeStep, ok := findStep(steps, func(s workflowStep) bool { return s.uses == "actions/setup-node@v4" })
+	pnpmStep, ok := findStepUsingAction(steps, "pnpm/action-setup")
 	if !ok {
-		t.Errorf("%s job %s: missing actions/setup-node@v4", rel, jobName)
-	} else if v := scalarString(mapGet(nodeStep.with, "node-version")); v != "24" {
-		t.Errorf("%s job %s: setup-node node-version = %q, want 24", rel, jobName, v)
+		t.Errorf("%s job %s: missing pnpm/action-setup", rel, jobName)
+	} else {
+		if v := scalarString(mapGet(pnpmStep.with, "version")); v != "" {
+			t.Errorf("%s job %s: pnpm/action-setup must not hardcode version %q; read web/package.json packageManager via package_json_file (ENG-07)", rel, jobName, v)
+		}
+		if f := scalarString(mapGet(pnpmStep.with, "package_json_file")); f != "web/package.json" {
+			t.Errorf("%s job %s: pnpm/action-setup package_json_file = %q, want web/package.json (ENG-07)", rel, jobName, f)
+		}
+	}
+	if !stepsUseAction(steps, "actions/setup-go") {
+		t.Errorf("%s job %s: missing actions/setup-go", rel, jobName)
+	}
+	nodeStep, ok := findStepUsingAction(steps, "actions/setup-node")
+	if !ok {
+		t.Errorf("%s job %s: missing actions/setup-node", rel, jobName)
+	} else {
+		if v := scalarString(mapGet(nodeStep.with, "node-version")); v != "" {
+			t.Errorf("%s job %s: setup-node must not hardcode node-version %q; use node-version-file .nvmrc (ENG-07)", rel, jobName, v)
+		}
+		if f := scalarString(mapGet(nodeStep.with, "node-version-file")); f != ".nvmrc" {
+			t.Errorf("%s job %s: setup-node node-version-file = %q, want .nvmrc (ENG-07)", rel, jobName, f)
+		}
 	}
 }
 
@@ -414,7 +456,7 @@ func TestReleaseWorkflowGatesDeploy(t *testing.T) {
 		t.Fatalf("%s: missing ancestry job", rel)
 	}
 	ancestrySteps := decodeSteps(ancestry)
-	co, ok := findStep(ancestrySteps, func(s workflowStep) bool { return s.uses == "actions/checkout@v4" })
+	co, ok := findStep(ancestrySteps, func(s workflowStep) bool { return usesAction(s, "actions/checkout") })
 	if !ok {
 		t.Errorf("%s ancestry job: missing actions/checkout@v4", rel)
 	} else if fd := scalarString(mapGet(co.with, "fetch-depth")); fd != "0" {
@@ -460,7 +502,7 @@ func TestReleaseWorkflowGatesDeploy(t *testing.T) {
 	for _, name := range []string{"ancestry", "verify", "build", "deploy"} {
 		job := jobs[name]
 		steps := decodeSteps(job)
-		checkout, ok := findStep(steps, func(s workflowStep) bool { return s.uses == "actions/checkout@v4" })
+		checkout, ok := findStep(steps, func(s workflowStep) bool { return usesAction(s, "actions/checkout") })
 		if !ok {
 			t.Errorf("%s job %s: missing actions/checkout@v4", rel, name)
 			continue
@@ -475,7 +517,7 @@ func TestReleaseWorkflowGatesDeploy(t *testing.T) {
 		t.Fatalf("%s: missing build job", rel)
 	}
 	buildSteps := decodeSteps(build)
-	upload, ok := findStep(buildSteps, func(s workflowStep) bool { return s.uses == "actions/upload-artifact@v4" })
+	upload, ok := findStep(buildSteps, func(s workflowStep) bool { return usesAction(s, "actions/upload-artifact") })
 	if !ok {
 		t.Fatalf("%s build job: must upload the built artifact with actions/upload-artifact@v4", rel)
 	}
@@ -488,7 +530,7 @@ func TestReleaseWorkflowGatesDeploy(t *testing.T) {
 	}
 
 	deploySteps := decodeSteps(deploy)
-	download, ok := findStep(deploySteps, func(s workflowStep) bool { return s.uses == "actions/download-artifact@v4" })
+	download, ok := findStep(deploySteps, func(s workflowStep) bool { return usesAction(s, "actions/download-artifact") })
 	if !ok {
 		t.Fatalf("%s deploy job: must download the built artifact with actions/download-artifact@v4", rel)
 	}

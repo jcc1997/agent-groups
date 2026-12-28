@@ -7,7 +7,7 @@
 ## 环境与一次性准备
 
 - **Go 1.27+**（`go.mod`）；`go test -race` 另需 C 编译器/cgo（macOS 为 Xcode Command Line Tools；Linux 为 gcc/clang）。
-- **Node 24 + pnpm 10**（版本来源：根 `.nvmrc` = 24、`web/package.json` 的 `packageManager` = `pnpm@10.18.3`；`scripts/dev/task-new.sh` 生成的 `.dev/env.sh` / `.dev/bin/pnpm` 按它们选择并校验，版本不符明确报错，可用 `AG_NODE_BIN` / `AG_PNPM` 指定本机路径）：`web` 单测/typecheck/build 与 E2E；`test/distributed` harness 需 Node ≥ 20（Node 24 已测）。**Web 单测必须用 Node 24**：Node 20 的 `undici` 与测试中的 fetch 行为不兼容，`make test-web` 会失败。
+- **Node 24 + pnpm 10**（版本来源：根 `.nvmrc` = 24、`web/package.json` 的 `packageManager` = `pnpm@10.18.3`；`scripts/dev/task-new.sh` 生成的 `.dev/env.sh` / `.dev/bin/pnpm` 按它们选择并校验，版本不符明确报错，可用 `AG_NODE_BIN` / `AG_PNPM` 指定本机路径）：`web` 单测/typecheck/build 与 E2E；`test/distributed` harness 需 Node ≥ 20（Node 24 已测）。**Web 单测必须用 Node 24**：Node 20 的 `undici` 与测试中的 fetch 行为不兼容，`make test-web` 会失败。CI/release workflow 与本地同源：`actions/setup-node` 用 `node-version-file: .nvmrc`，`pnpm/action-setup` 用 `package_json_file: web/package.json` 读取 `packageManager`（不硬编码版本）；所有 workflow action 固定到 40 位 commit SHA（ENG-07）。
 - **sqlite3 CLI**：`make check` 的 helper 自测（`scripts/test-bootstrap-watch.sh`、`scripts/test-deploy-backup.sh`）与 `make e2e` 的 `11 旧数据拒绝` 用例（`11-migration-upgrade.spec.mjs`，F21，通过 `test/e2e/fixtures/v1-database.mjs` 用真实 `sqlite3` 建旧格式 v1/v12 库）都需要它；`test/distributed` 中可选（只用于白盒 DB 证据，缺失时相关断言退化为说明）。
 - **python3 + git**：`make check` 的 `test-helpers` 运行 `python3 scripts/test-check-job.py`；`fmt-check`/`fmt` 通过 `git ls-files`（含未跟踪但未忽略的新文件）检查全仓 Go 文件，因此需要 git。
 - **DB schema**：当前只有单一 `internal/infra/sqlite/schema.sql`（`user_version = 100`），空库启动时一次建好；发布前的 schema 改动直接改这份文件，发布后只追加 `db.go` 的迁移。旧格式（v1–99）数据目录启动时直接拒绝且不改动任何文件（F21 覆盖）。
@@ -24,6 +24,8 @@
 
 `make build` 的 `web` 目标会再执行 `pnpm install --frozen-lockfile && pnpm build` 并把产物复制进 `internal/hub/webdist/files/`（`web/dist`、`internal/hub/webdist/files/*` 均被忽略，不入库）。
 
+**发布构建（ENG-07）**：所有 Go 构建共用 `scripts/lib/gobuild.sh`（`CGO_ENABLED=0`、`-trimpath`、`-buildvcs=false`、`-ldflags "-s -w -X main.version=<version>"`），不再各写一套 flags。`make build` 只做本机目标架构本地构建；`make build-linux` 显式 `GOOS=linux GOARCH=amd64` 产出 `bin/agent-groups-linux-amd64`；`make release VERSION=<version>` 是唯一发布入口，产出 `bin/agent-groups`（linux/amd64 + 内嵌 web）、`bin/agent-groups.sha256`、`dist/node/<version>/`（manifest + 4 平台）与确定性元数据 `dist/build-info.json`（version/commit/go version/target/flags/sha256，无时间戳）。同一 version/commit/toolchain 重复构建产物逐字节一致（实测两次 `make release` 与不同检出目录构建的 `bin/agent-groups` sha256 相同）。`scripts/deploy.sh` 使用 `scripts/lib/sha256.sh`（`sha256sum`/`shasum -a 256`/`openssl dgst -sha256` 自动回退），不依赖 macOS 缺失的 `sha256sum`。
+
 ## 目标一览
 
 | 目标 | 覆盖 | 主要依赖/工具 | 参考耗时（本机 2026-12-20 实测） |
@@ -32,7 +34,7 @@
 | `make test-web` | 仅 `cd web && pnpm test:unit`：Vitest + jsdom + Pinia，全部 `web/test/**/*.test.ts` 用例；无 Hub、浏览器、网络、凭据。**需要 Node 24**（Node 20 在 undici 下失败） | Node 24 + pnpm、`web/node_modules` | 随机器负载与用例数变化，以本机实测为准 |
 | `make test-preview` | `bash test/preview/preview_test.sh`：`deploy/preview/preview.sh` 的 25 个回归用例（`--pr` 注入不执行且不落 `REF`；`--script`/`--name` 非法值与换行在远端调用前拒绝；`up` 清空数据目录、只读挂载剧本、`--script none` 启动空 Hub；两次 `up` 得到不同随机 token；`list` 不 source state 且 Docker 调用前校验 `CONTAINER`/`IMAGE`；token 形状校验；token 失败清理孤儿容器；显式 `--port` 冲突拒绝（含其他 preview state 占用）、自动分配跳过占用端口、端口锁忙/过期、并发 `up` 分配不同端口；`up` 在 Caddy 失败/构建失败/toolchain 不匹配时清理容器/状态/Caddy/预留/context/data；`down` 在无其他引用时删除 script 并保留共享 script；`gc` 回收过期 preview；SSH 默认 `StrictHostKeyChecking=yes` + known_hosts；Dockerfile 基础镜像 digest；正常 `up`/`list`/`url`/`logs`/`down`）。全部本地 stub，不连 Hub 主机、不读写 `~/.agent-groups` | bash、git、tar、sed、mktemp、find；无需 Go/Node/网络/凭据 | 约 25s（高负载时可到 ~40s） |
 | `make test-architecture` | `go test ./test/architecture -count=1`：G2 依赖边界规则、workflow/CI 门禁结构断言、Makefile 门禁覆盖断言（ENG-12）；`make check` 与 `make test-contract` 都会运行 | Go 1.27+ | 约 2s |
-| `make test-helpers` | `bash scripts/test-bootstrap-watch.sh` + `python3 scripts/test-check-job.py` + `bash scripts/test-deploy-backup.sh`：仓库 helper 自测，全部使用一次性临时目录/stub，不触碰正式数据目录 | bash、python3、sqlite3 CLI、git/tar/sed/mktemp | 见 `make check`；deploy-backup 覆盖备份/恢复/回滚与权限（23 checks） |
+| `make test-helpers` | `bash scripts/test-bootstrap-watch.sh` + `python3 scripts/test-check-job.py` + `bash scripts/test-deploy-backup.sh`：仓库 helper 自测，全部使用一次性临时目录/stub，不触碰正式数据目录 | bash、python3、sqlite3 CLI、git/tar/sed/mktemp | 见 `make check`；deploy-backup 覆盖备份/恢复/回滚、权限与无 `sha256sum` 的便携回退（24 checks） |
 | `make test-contract` | 两组契约套件（见下）：`test-architecture`（G2 架构边界、workflow `run:` 插值静态检查与 CI/发布门禁结构、Makefile 门禁结构）、R1 runtime conformance ×3 | Go 1.27+；无浏览器/pnpm/sqlite3/凭据 | 约 43s（runtime ~41s，架构 ~1.7s） |
 | `make test-race` | `go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1`：Node 生命周期、全部 runtime 包/适配器，以及投递/并发/SQLite 存储控制面包的 race 检测（ENG-12 起） | Go 1.27+ + C 编译器/cgo；无 Node/pnpm/Chromium/凭据 | 历史 node+runtime 约 35s；本机高负载（load ~17）实测 app 174s / hub 28s / sqlite 9s，三包合计约 3:06（CPU 169s，包级并行）；CI hosted runner 预期更慢但受 verify 90 分钟超时保护 |
 | `make test-distributed` | 先 `build`（web 构建内嵌 + `bin/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试）跑 M6 F1–F11 | Go + Node 24 + pnpm（build）；Node ≥ 20 运行 harness；`sqlite3` 可选；不得与 `make e2e` 并发 | 2026-12-27 契约同步 + i20 修复后基线：`make test-distributed` → F1–F11 ALL PASS（11/11，harness 62.5s，exit 0）；历史 2026-12-16 基线 78s（build ~13s + harness 64.9s） |
@@ -47,7 +49,7 @@
 
 ### make test-architecture
 
-`go test ./test/architecture -count=1`：G2 依赖边界、workflow `run:` 插值静态检查、CI/发布门禁结构，以及 Makefile 门禁覆盖断言（`makefile_gates_test.go` 确认 `check` 依赖 `test-architecture`/`test-helpers`/`test-preview`、`fmt-check` 用 `git ls-files` 覆盖全仓、`test-race` 包含 app/hub/sqlite）。约 2s；只依赖 Go。
+`go test ./test/architecture -count=1`：G2 依赖边界、workflow `run:` 插值静态检查、CI/发布门禁结构，以及 Makefile 门禁覆盖断言（`makefile_gates_test.go` 确认 `check` 依赖 `test-architecture`/`test-helpers`/`test-preview`、`fmt-check` 用 `git ls-files` 覆盖全仓、`test-race` 包含 app/hub/sqlite），以及 ENG-07 发布构建静态断言（`release_build_test.go`：actions 固定 40 位 commit SHA、workflow 读写 `.nvmrc`/`package_json_file`、`make release` 单一入口与共享 `scripts/lib/gobuild.sh` flags、release 产物含 checksum/build-info、deploy/preview 不绕过 `scripts/lib/sha256.sh`）。约 2s；只依赖 Go。
 
 ### make test-helpers
 
@@ -56,7 +58,7 @@
 ```bash
 bash scripts/test-bootstrap-watch.sh     # sqlite3 内存库验证 bootstrap-watch SQL 输出（<1s）
 python3 scripts/test-check-job.py        # 临时 Makefile + 后台 runner，验证启动非阻塞与结果落盘（~2s）
-bash scripts/test-deploy-backup.sh       # stub ssh/scp/systemctl/curl，验证 deploy/backup/restore 一致性、权限、回滚与失败路径（23 checks；sqlite3 CLI 必需，缺失时脚本会打印 SKIP 并 exit 0，但前一个 bootstrap-watch 测试会先因缺 sqlite3 失败）
+bash scripts/test-deploy-backup.sh       # stub ssh/scp/systemctl/curl，验证 deploy/backup/restore 一致性、权限、回滚与失败路径，以及 PATH 无 sha256sum 的 shasum/openssl 回退（24 checks；sqlite3 CLI 必需，缺失时脚本会打印 SKIP 并 exit 0，但前一个 bootstrap-watch 测试会先因缺 sqlite3 失败）
 ```
 
 `make check` 的 `test-helpers` 会把上述三条依次执行；任一失败即非零退出。`scripts/test-deploy-backup.sh` 使用 sqlite3 真实备份/恢复（含 `PRAGMA user_version`、`integrity_check`、sha256 侧车校验），只操作 `mktemp -d` 临时目录。
@@ -173,10 +175,11 @@ E2E_HUB_PORT=46400 npx playwright test tests/12-team.spec.mjs
 - **`.github/workflows/release.yml`（ENG-02 加固）**：仍由 `v*` tag push 或 `workflow_dispatch` 触发，`permissions: contents: read`，`concurrency: agent-groups-deploy`（`cancel-in-progress: false`，发布串行）。job 图：
   1. `ancestry`：`fetch-depth: 0` 检出目标 SHA 后，`git fetch --no-tags --force origin +refs/heads/main:refs/remotes/origin/main +refs/heads/restart:refs/remotes/origin/restart`，用 `git merge-base --is-ancestor "$TARGET_SHA"` 断言发布提交**同时**是 `origin/main` 与 `origin/restart` 的祖先；`TARGET_SHA` 经 `env: ${{ github.sha }}` 传入（tag push 与 `workflow_dispatch` 走同一门禁），未合并分支/任意提交在此失败。
   2. `verify`（`needs: ancestry`）：在与 build/deploy 相同的 `github.sha` 上安装完整环境（Go、Node 24、pnpm 10、sqlite3、web 依赖、e2e `npm ci`、Playwright Chromium `--with-deps`），`umask 022` 跑完整 `make verify`（不是只跑 `make check`），输出存档为 artifact `release-verify-log`。失败则下游 build/deploy 不执行。
-  3. `build`（`needs: ancestry`）：在相同 `github.sha` 上经 `env:` 传入版本标签（白名单 `[A-Za-z0-9._-]+`，拒绝空、`.`、`..`）构建带内嵌 web 的 `bin/agent-groups` 与 `dist/node/<version>/`，校验 `agent-groups version`，生成 `bin/agent-groups.sha256` 与 `dist/release-sha.txt`，上传 artifact `release-bundle`。
-  4. `deploy`（`needs: [verify, build]`，`environment: production`）：**仅此 job** 引用 `DEPLOY_SSH_KEY` / `DEPLOY_KNOWN_HOSTS` secrets。只下载 `release-bundle`（不重新 build），校验 `sha256sum -c`、`dist/release-sha.txt == github.sha`、版本标签与产物目录，再配置 SSH 并执行 `scripts/deploy.sh "$VERSION_LABEL"`（artifact 下载可能不带可执行位，deploy job 在部署前 `chmod 755`）。
+  3. `build`（`needs: ancestry`）：在相同 `github.sha` 上经 `env:` 传入版本标签（白名单 `[A-Za-z0-9._-]+`，拒绝空、`.`、`..`）与 `AG_BUILD_COMMIT`，只调用唯一发布入口 `make release VERSION=...`（`scripts/build-release.sh`）：显式 linux/amd64、统一可复现 flags，产出 `bin/agent-groups`（内嵌 web）、`dist/node/<version>/`、`bin/agent-groups.sha256`、`dist/build-info.json`；校验 `agent-groups version`，写 `dist/release-sha.txt`，上传 artifact `release-bundle`（含 build-info）。
+  4. `deploy`（`needs: [verify, build]`，`environment: production`）：**仅此 job** 引用 `DEPLOY_SSH_KEY` / `DEPLOY_KNOWN_HOSTS` secrets。只下载 `release-bundle`（不重新 build），校验 `sha256sum -c`、`dist/build-info.json`、`dist/release-sha.txt == github.sha`、版本标签与产物目录，再配置 SSH 并执行 `scripts/deploy.sh "$VERSION_LABEL"`（artifact 下载可能不带可执行位，deploy job 在部署前 `chmod 755`）。
 - **静态约束（`test/architecture`）**：
   - `workflows_test.go` 对所有 `.github/workflows/*.yml` 的 `run:` 禁止任何 `${{ }}` 插值（ENG-01 规则，自动覆盖 `ci.yml`）。
+  - `release_build_test.go`（ENG-07）：全部 workflow `uses:` 必须固定到 40 位 commit SHA；`.nvmrc` 与 `web/package.json` 的 `packageManager` 存在且 workflow 经 `node-version-file` / `package_json_file` 读取；`make release` 是 release build job 的唯一构建入口（产物含 `bin/agent-groups.sha256` 与 `dist/build-info.json`）；`make build`/`build-linux`/`release`/`node-dist` 共享 `scripts/lib/gobuild.sh` 且不各自写 `go build`；`deploy.sh`/`preview.sh` 不直接调用 `sha256sum`/`shasum`，复用 `scripts/lib/sha256.sh`。
   - `ci_gates_test.go` 用 YAML 结构断言：`ci.yml` 的 `pull_request` + `push`（main/restart）触发、PR job 安装 sqlite3 并跑 `make check` + 契约、main job 跑 `make verify` 且具备完整 E2E 环境（npm ci / Playwright Chromium / sqlite3）与 `umask 022`、权限只读、无 secrets；`release.yml` 的 deploy 依赖闭包必须包含 `ancestry` / `verify` / `build`，`ancestry` 同时检查 `origin/main` 与 `origin/restart`，`verify` 跑 `make verify`，deploy 使用 `environment: production`、下载与 build 同名 artifact、校验同 SHA 与 checksum、不在 deploy 内重新 build、secrets 仅出现在 deploy job，所有 job 固定 `ref: ${{ github.sha }}` 并设 `timeout-minutes`。`makefile_gates_test.go` 另行断言 `make check` 依赖架构契约与 helper 自测、`fmt-check` 用 `git ls-files` 覆盖全仓 Go、`test-race` 包含 `internal/app`/`internal/hub`/`internal/infra/sqlite`。移除这些门禁会让 `go test ./test/architecture -count=1`（`make check` / `make test-contract` 均会执行）失败。
 
 ### 仍需 GitHub 管理员在远端人工配置（仓库文件无法强制）

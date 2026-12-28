@@ -572,5 +572,49 @@ assert_eq "$(mode_of "$SC/backups/data-20261228T000003Z.tgz.sha256")" 600 "prune
 assert_contains "$(cat "$SC/prune-20261228T000003Z.out")" "backup_sha256=" "backup helper stdout keys"
 pass "backup-data.sh keeps newest N pairs and enforces 0700/0600 under umask 022"
 
+# ---------------------------------------------------------------------------
+# 11) deploy.sh works with no sha256sum on PATH (macOS-like: shasum/openssl)
+# ---------------------------------------------------------------------------
+setup_scenario portable-sha
+PORTABLE_BIN="$T/portable-bin"
+mkdir -p "$PORTABLE_BIN"
+portable_fallback=""
+for tool in shasum openssl; do
+  real="$(command -v "$tool" 2>/dev/null || true)"
+  if [ -n "$real" ]; then
+    portable_fallback="$tool"
+    ln -s "$real" "$PORTABLE_BIN/$tool"
+    break
+  fi
+done
+[ -n "$portable_fallback" ] || fail_test "neither shasum nor openssl available for portable sha test"
+for tool in bash sh env dirname mkdir cp rm mv cat sed awk grep tail head date mktemp tar chmod sleep sqlite3 stat find ln ls python3 realpath; do
+  real="$(command -v "$tool" 2>/dev/null || true)"
+  [ -n "$real" ] || continue
+  [ -e "$PORTABLE_BIN/$tool" ] && continue
+  ln -s "$real" "$PORTABLE_BIN/$tool"
+done
+assert_no_file "$PORTABLE_BIN/sha256sum" "restricted PATH must not expose sha256sum"
+OUT="$SC/out.log"
+ERR="$SC/err.log"
+RC=0
+set +e
+env PATH="$STUB_BIN:$PORTABLE_BIN" \
+  DEPLOY_HOST=stub.example DEPLOY_USER=root DEPLOY_SSH_KEY="$SC/key" \
+  DEPLOY_ROOT="$SC/root" DEPLOY_DATA_DIR="$SC/data" \
+  DEPLOY_BACKUP_DIR="$SC/backups" DEPLOY_BIN="$SC/agent-groups" \
+  DEPLOY_HEALTH_URL="http://127.0.0.1:4517/api/v1/health" \
+  DEPLOY_HEALTH_TIMEOUT=2 DEPLOY_SQLITE3=sqlite3 \
+  DEPLOY_NODE_DIST_ROOT="$SC/no-node-dist" \
+  STUB_CURRENT="$SC/root/current" STUB_DATA_DIR="$SC/data" \
+  STUB_STATE_DIR="$SC/state" STUB_REAL_SQLITE3="$REAL_SQLITE3" \
+  bash "$REPO_ROOT/scripts/deploy.sh" 2.0.0 >"$OUT" 2>"$ERR"
+RC=$?
+set -e
+assert_eq "$RC" 0 "deploy without sha256sum exit code (fallback $portable_fallback): $(cat "$ERR")"
+assert_contains "$(cat "$OUT")" "health OK: version=2.0.0" "portable deploy success output"
+assert_eq "$(current_version "$SC")" "2.0.0" "portable deploy switches current"
+pass "deploy works without sha256sum via $portable_fallback fallback"
+
 echo
 echo "ALL PASS ($PASS checks)"
