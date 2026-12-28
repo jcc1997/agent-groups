@@ -1,5 +1,8 @@
 # error-unknown-tool.yaml —— E2E 错误用例：第一步调一个不存在的工具。
-# 预期：CoS 第 1 段在第 1 步失败，第 2 步不执行；错误进 JSONL 日志和运行时正常报错路径。
+# 第 1 段接住首次设置完成（onboarding kickoff）的唤醒，避免它提前消费错误段；
+# 第 2 段（Boss 发触发消息）第一步调不存在的工具。
+# 预期：CoS 第 2 段在第 1 步失败，第 2 步不执行；错误进 JSONL 日志和运行时正常报错路径。
 CoS:
+  - - no_reply: { reason: 首次设置完成 kickoff 不主动回复，等待 Boss 的错误触发消息 }
   - - no_such_tool: { n: 1 }
     - room_say: 这一步不该执行

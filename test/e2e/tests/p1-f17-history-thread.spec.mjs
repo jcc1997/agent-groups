@@ -348,8 +348,10 @@ test('P1 F17 history paging, thread rich content, Hub restart deep link and live
     await thread.getByTestId('chat-send').click();
 
     const replies = thread.locator('[data-testid="thread-reply"]');
-    await expect(replies).toHaveCount(1, { timeout: 15_000 });
+    // Scripted Leader/Niuma replies may already have arrived by the time the
+    // Boss reply renders; assert the Boss reply itself rather than total count.
     const bossReply = replies.filter({ hasText: 'F17-BOSS-THREAD' });
+    await expect(bossReply).toHaveCount(1, { timeout: 15_000 });
     await expect(bossReply).toBeVisible({ timeout: 15_000 });
     await expect(bossReply.getByTestId('thread-reply-text')).toContainText('<script>window.__agF17Xss = 1</script>');
     await expect(bossReply.locator('script')).toHaveCount(0);
