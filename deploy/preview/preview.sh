@@ -190,19 +190,24 @@ cmd_up() {
     die "preview '$name' already exists (preview.sh down --name $name first)"
   fi
 
+  explicit_port=""
   if [ -n "$port" ]; then
     case "$port" in
       ''|*[!0-9]*) die "--port must be numeric" ;;
     esac
     [ "$port" -ge "$PREVIEW_PORT_MIN" ] && [ "$port" -le "$PREVIEW_PORT_MAX" ] || die "--port out of range $PREVIEW_PORT_MIN-$PREVIEW_PORT_MAX"
+    explicit_port="$port"
   else
     port="$(alloc_port)" || die "no free preview port in $PREVIEW_PORT_MIN-$PREVIEW_PORT_MAX"
   fi
   backend=$((port + PREVIEW_BACKEND_OFFSET))
+  if [ -n "$explicit_port" ]; then
+    if ssh_run "ss -ltn 2>/dev/null | grep -q ':$backend '" >/dev/null 2>&1; then
+      die "--port $port is already in use (backend 127.0.0.1:$backend)"
+    fi
+  fi
 
   work="$(mktemp -d "${TMPDIR:-/tmp}/ag-preview.XXXXXX")"
-  cleanup_work() { rm -rf "$work"; }
-  trap cleanup_work EXIT
 
   log "==> building $ref ($short) with embedded web UI"
   mkdir -p "$work/src" "$work/ctx"
@@ -226,6 +231,15 @@ cmd_up() {
 
   image="ag-preview:$name"
   container="ag-preview-$name"
+  started=0
+  keep_container=0
+  cleanup_up() {
+    rm -rf "$work"
+    if [ "$started" = 1 ] && [ "$keep_container" = 0 ]; then
+      ssh_run "docker rm -f '$container' >/dev/null 2>&1 || true" >/dev/null 2>&1 || true
+    fi
+  }
+  trap cleanup_up EXIT
   log "==> uploading build context and building $image on $PREVIEW_REMOTE"
   tar -C "$work/ctx" -cf - . | ssh_run "mkdir -p '$PREVIEW_ROOT/context/$name' && tar -xf - -C '$PREVIEW_ROOT/context/$name'"
   ssh_run "cd '$PREVIEW_ROOT/context/$name' && docker build -q -t '$image' . >/dev/null"
@@ -253,6 +267,7 @@ cmd_up() {
       $script_env \
       -e PREVIEW_PUBLIC_URL='$public_url' \
       '$image' >/dev/null"
+  started=1
 
   log "==> waiting for the hub to answer"
   ok=""
@@ -264,7 +279,6 @@ cmd_up() {
   done
   if [ -z "$ok" ]; then
     ssh_run "docker logs --tail 80 '$container'" >&2 || true
-    ssh_run "docker rm -f '$container' >/dev/null 2>&1 || true"
     die "hub did not become healthy; container removed"
   fi
 
@@ -310,6 +324,7 @@ cmd_up() {
   url="$(preview_url "$name")"
   log "==> preview ready"
   printf '%s\n' "$url"
+  keep_container=1
 }
 
 preview_url() {

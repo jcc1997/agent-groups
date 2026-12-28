@@ -1,4 +1,4 @@
-.PHONY: build build-linux node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-contract test-distributed test-race verify e2e
+.PHONY: build build-linux node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-architecture test-helpers test-contract test-distributed test-race verify e2e
 
 VERSION ?= 0.1.0-dev
 
@@ -27,12 +27,16 @@ node-dist: web
 test:
 	go test ./...
 
+# Formatting covers every Go file in the repository (cmd, internal, test,
+# scripts/livecheck, fixtures), including new untracked files.
 fmt:
-	gofmt -w $$(find cmd internal -name '*.go')
+	gofmt -w $$(git ls-files --cached --others --exclude-standard '*.go' | while IFS= read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done)
 
 fmt-check:
-	@files=$$(gofmt -l cmd internal); \
-	if [ -n "$$files" ]; then echo "gofmt needed:"; echo "$$files"; exit 1; fi
+	@files=$$(git ls-files --cached --others --exclude-standard '*.go' | while IFS= read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done); \
+	[ -n "$$files" ] || { echo "no Go files found"; exit 1; }; \
+	out=$$(gofmt -l $$files); \
+	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 lint: fmt-check
 	go vet ./...
@@ -49,15 +53,25 @@ test-web:
 test-preview:
 	bash test/preview/preview_test.sh
 
-# PR gate (D6 §5.1 + G3): gofmt/vet + Go unit tests + frontend typecheck +
-# web unit tests + preview toolchain regression tests.
-check: lint test web-check test-web test-preview
+# Repository helper self-tests (temp dirs only; need python3 and sqlite3 CLI).
+test-helpers:
+	bash scripts/test-bootstrap-watch.sh
+	python3 scripts/test-check-job.py
+	bash scripts/test-deploy-backup.sh
+
+# G2 architecture boundaries + workflow/CI gate structure (non-cached).
+test-architecture:
+	go test ./test/architecture -count=1
+
+# PR gate (D6 §5.1 + G3 + ENG-12): gofmt/vet + Go unit tests + architecture
+# contract + helper self-tests + frontend typecheck + web unit tests + preview
+# toolchain regression tests.
+check: lint test test-architecture test-helpers web-check test-web test-preview
 	@echo "PR gate OK"
 
 # Contract suites (G2 architecture boundaries, R1 runtime conformance ×3).
 # No browser or built binary needed.
-test-contract:
-	go test ./test/architecture -count=1
+test-contract: test-architecture
 	go test ./internal/runtime -run TestRuntimeConformance -count=3
 
 # Distributed harness against the real binary: F1–F11 in strict mode (a SKIP
@@ -65,9 +79,10 @@ test-contract:
 test-distributed: build
 	node test/distributed/run.mjs --strict --bin ./bin/agent-groups
 
-# Race detector over Node lifecycle + all runtime packages.
+# Race detector over Node lifecycle, all runtime packages, and the control
+# plane packages that handle delivery, concurrency and SQLite persistence.
 test-race:
-	go test -race ./internal/node ./internal/runtime/... -count=1
+	go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1
 
 # main gate (D6 §5.2): build the real binary, then run every Playwright spec in
 # parallel shards (default 4; each shard has its own hub and Vite port).

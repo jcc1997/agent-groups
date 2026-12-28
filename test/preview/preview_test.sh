@@ -61,6 +61,20 @@ case "$sub" in
       printf '%s\n' "$n" > "$FAKE_DOCKER_TOKEN_DIR/count"
       printf 'agb_preview_token_%s\n' "$n" > "$FAKE_DOCKER_TOKEN_DIR/$name"
     fi
+    if [ -n "${FAKE_DOCKER_STATE_DIR:-}" ] && [ -n "$name" ]; then
+      : > "$FAKE_DOCKER_STATE_DIR/$name"
+    fi
+    ;;
+  rm)
+    printf '%s\n' "$*" >> "${FAKE_DOCKER_RM_LOG:-/dev/null}"
+    if [ -n "${FAKE_DOCKER_STATE_DIR:-}" ]; then
+      for arg in "$@"; do
+        case "$arg" in
+          -*) ;;
+          *) rm -f "$FAKE_DOCKER_STATE_DIR/$arg" 2>/dev/null || true ;;
+        esac
+      done
+    fi
     ;;
   logs)
     container="${!#}"
@@ -93,6 +107,11 @@ STUB
 
 cat > "$BIN/ss" <<'STUB'
 #!/usr/bin/env bash
+if [ -n "${FAKE_SS_LISTEN:-}" ]; then
+  for p in $FAKE_SS_LISTEN; do
+    printf 'LISTEN 0 128 127.0.0.1:%s 0.0.0.0:*\n' "$p"
+  done
+fi
 exit 0
 STUB
 
@@ -129,8 +148,10 @@ reset_remote() {
   export CADDY_PREVIEW_FILE="$root/etc/caddy/preview.caddy"
   export FAKE_DOCKER_RUN_LOG="$root/docker-run.log"
   export FAKE_DOCKER_INSPECT_LOG="$root/docker-inspect.log"
+  export FAKE_DOCKER_RM_LOG="$root/docker-rm.log"
+  export FAKE_DOCKER_STATE_DIR="$root/docker-state"
   export FAKE_DOCKER_TOKEN_DIR="$root/docker-tokens"
-  mkdir -p "$(dirname "$CADDYFILE")" "$FAKE_DOCKER_TOKEN_DIR"
+  mkdir -p "$(dirname "$CADDYFILE")" "$FAKE_DOCKER_TOKEN_DIR" "$FAKE_DOCKER_STATE_DIR"
   printf 'localhost:80 {\n}\n' > "$CADDYFILE"
 }
 
@@ -434,6 +455,42 @@ test_token_output_is_not_executed_or_persisted() {
   [ ! -e "$PREVIEW_ROOT/state/tok.env" ] || fail "invalid token reached remote state"
 }
 
+test_invalid_token_failure_removes_container() {
+  reset_remote tokorphan
+  export FAKE_DOCKER_FORCE_TOKEN='bad;token'
+  if "$PREVIEW" up --pr "$SHA" --name tokorphan \
+      > "$T/tokorphan.out" 2> "$T/tokorphan.err"; then
+    fail "up accepted an invalid token with a shell metacharacter"
+  fi
+  grep -qi 'token' "$T/tokorphan.err" || fail "up did not report invalid token"
+  [ ! -e "$PREVIEW_ROOT/state/tokorphan.env" ] || fail "invalid token reached remote state"
+  [ ! -e "$PREVIEW_ROOT/caddy/tokorphan.caddy" ] || fail "invalid token wrote a caddy block"
+  [ ! -e "$FAKE_DOCKER_STATE_DIR/ag-preview-tokorphan" ] \
+    || fail "token failure left the container running"
+}
+
+test_explicit_port_conflict_is_rejected() {
+  reset_remote pconf
+  export FAKE_SS_LISTEN="19002"
+  if "$PREVIEW" up --pr "$SHA" --name pconf --port 9002 \
+      > "$T/pconf.out" 2> "$T/pconf.err"; then
+    fail "up accepted an explicit port whose backend is already in use"
+  fi
+  grep -q 'already in use' "$T/pconf.err" || fail "up did not explain the port conflict"
+  [ ! -e "$PREVIEW_ROOT/state/pconf.env" ] || fail "port conflict wrote remote state"
+  [ ! -e "$FAKE_DOCKER_RUN_LOG" ] || fail "port conflict reached docker run"
+}
+
+test_alloc_port_skips_busy_backend() {
+  reset_remote portskip
+  export FAKE_SS_LISTEN="19000"
+  "$PREVIEW" up --pr "$SHA" --name autoport \
+    > "$T/portskip.out" 2> "$T/portskip.err" \
+    || { cat "$T/portskip.err" >&2; fail "up with busy 9000 failed"; }
+  grep -qxF 'https://preview.invalid:9001/?token=agb_preview_token_1' "$T/portskip.out" \
+    || fail "alloc_port did not skip the busy port 9000: $(cat "$T/portskip.out")"
+}
+
 test_normal_up_down_flow() {
   reset_remote normal
   "$PREVIEW" up --pr "$SHA" --name ok --script start \
@@ -475,6 +532,9 @@ run_test test_up_rejects_multiline_name
 run_test test_list_does_not_source_state
 run_test test_state_backed_docker_fields_are_validated
 run_test test_token_output_is_not_executed_or_persisted
+run_test test_invalid_token_failure_removes_container
+run_test test_explicit_port_conflict_is_rejected
+run_test test_alloc_port_skips_busy_backend
 run_test test_normal_up_down_flow
 
 if [ "$FAILED" -ne 0 ]; then

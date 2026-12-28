@@ -322,6 +322,17 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 	if !strings.Contains(prScripts, "umask 022") {
 		t.Errorf("%s PR job: must run checks with umask 022", rel)
 	}
+	// `make check` now runs sqlite3-backed helper self-tests (bootstrap-watch
+	// and deploy backup/restore), so the PR job must provision sqlite3 too.
+	prHasSQLite := false
+	for _, s := range prSteps {
+		if strings.Contains(s.run, "sqlite3") {
+			prHasSQLite = true
+		}
+	}
+	if !prHasSQLite {
+		t.Errorf("%s PR job: must install sqlite3 CLI (make check runs sqlite3-backed helper tests)", rel)
+	}
 	// Architecture contract: either make test-contract (which runs
 	// `go test ./test/architecture -count=1`) or the go test directly.
 	if !strings.Contains(prScripts, "make test-contract") &&

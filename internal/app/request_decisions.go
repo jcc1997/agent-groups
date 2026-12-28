@@ -661,6 +661,25 @@ func (a *App) prepareSayBatchRequestDecisions(ctx context.Context, q ports.Queri
 	return plans, nil
 }
 
+// recheckSayBatchDecisionConflicts re-reads the decisions planned before the
+// posting gate. If a concurrent actor decided one of the requests in between,
+// the sender is the losing decider and must see CONFLICT with the actual
+// result, not NOT_CAUGHT_UP for the decision message that caused the block.
+func (a *App) recheckSayBatchDecisionConflicts(ctx context.Context, q ports.Queries, actor actorInfo, plans []sayMessagePlan) error {
+	for i := range plans {
+		for _, dp := range plans[i].decisions {
+			rec, found, err := q.GetRequestDecision(ctx, dp.requestID)
+			if err != nil {
+				return internal(err)
+			}
+			if found {
+				return a.requestDecisionConflictError(ctx, q, actor.Role, i, dp.partIndex, dp.requestID, rec)
+			}
+		}
+	}
+	return nil
+}
+
 // validateSayBatchDecisionPlanTx revalidates and reloads the plan inside the
 // write transaction. The request_decisions primary key is the final atomic
 // guard; this check returns the existing actual result for a losing concurrent

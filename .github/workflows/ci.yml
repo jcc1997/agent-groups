@@ -39,6 +39,13 @@ jobs:
           go-version-file: "go.mod"
           cache: true
 
+      - name: Install sqlite3 CLI
+        run: |
+          if ! command -v sqlite3 >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y sqlite3
+          fi
+
       - name: Install frontend dependencies
         working-directory: web
         run: pnpm install --frozen-lockfile
