@@ -6,7 +6,7 @@
 
 ## 部署安全（当前）
 
-- Hub 默认只监听 `127.0.0.1:4517`；**不要直接把 127.0.0.1 对外暴露**。v1 生产实例使用 Caddy + Let's Encrypt TLS；自建部署请参考 `scripts/deploy.sh` 和 `deploy/`。自动安装器、token 轮换计划任务与 HA 仍不在 v1。
+- Hub 默认只监听 `127.0.0.1:4517`；**不要直接把 127.0.0.1 对外暴露**。v1 生产实例使用 Caddy + Let's Encrypt TLS；自建部署请参考 `scripts/deploy.sh`、`deploy/` 和 [运维 runbook](docs/engineering/runbook.md)。自动安装器、token 轮换计划任务与 HA 仍不在 v1。生产 hub/node 的 provider 凭据应经 `/etc/agent-groups/env`（0600）和 systemd `EnvironmentFile` 注入（hub unit 已带可选 `EnvironmentFile=-/etc/agent-groups/env`；文件与 node unit 仍需人工按 runbook 配置，没有自动安装器），注入与轮换步骤见 [runbook §4、§8](docs/engineering/runbook.md#4-干净主机首次安装)。
 - Boss token 首次启动只显示一次；浏览器存 localStorage（跨标签页/重启保留，sessionStorage 仅作兼容回退），设置页可轮换。**当前没有 CLI 找回/重置 token**；换设备/清掉浏览器存储后需从仍登录的浏览器复制访问链接，或重置数据目录（会丢数据）。
 - 数据目录：0700；`config.toml`/`hub.db`/凭据文件 0600；`agents/<id>.json` 为 agent token，不进日志、config 或自动 git。
 - 自动 git 只覆盖文件型数据（`config.toml`、knowledge、projects 等），**不含 DB**。v1 生产部署脚本在每次部署前把整个数据目录快照到 `/var/backups/agent-groups/`（同机、最近 10 份）；没有异地或周期备份，恢复为手工步骤。请自行保护数据目录与 `.git`。
@@ -23,6 +23,7 @@
 ## 数据与凭据卫生
 
 - 不要把 token / key 字面量写入 config、日志、manifest、截图或仓库。
+- provider key 只放 `/etc/agent-groups/env`（0600）或各主机 0600 文件，经 systemd `EnvironmentFile` 注入；轮换与凭据卫生见 [运维 runbook](docs/engineering/runbook.md) §4、§8。
 - DSH 等 runtime 的 `.credentials.yaml` 等凭据文件不得进入 git / 日志 / 截图。
 - 测试/开发只能用 `.dev/data`、`./data`、E2E 临时目录；**`~/.agent-groups` 是正式数据目录，未经 boss 确认不得删除/覆盖**。
 

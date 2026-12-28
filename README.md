@@ -29,6 +29,7 @@ make build
 - `make dev` 启动 Vite + Hub，固定使用 `.dev/data`（仅测试）。
 - 不带 `--data-dir` 时，构建出的 binary 默认使用 `~/.agent-groups`，这是正式数据目录，不要用测试数据覆盖。
 - 检查与发布流程见 [验证入口](docs/engineering/ci.md) 和 [发布、回退和事故](docs/engineering/release.md)。
+- 正式部署的安装、凭据注入、备份恢复、升级回滚与卸载见 [运维 runbook](docs/engineering/runbook.md)；发布步骤和检查表见 [发布、回退和事故](docs/engineering/release.md)。
 - 仓库目前没有 LICENSE 文件，添加之前请勿假定可以复制或分发。
 
 安全边界和报告方式见 [SECURITY.md](SECURITY.md)。
