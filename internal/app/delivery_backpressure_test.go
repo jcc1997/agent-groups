@@ -155,11 +155,22 @@ func TestDeliveryAutoDrainRecoversAfterTransientFailureAndUnblocksRoomSay(t *tes
 	rowID, rowSeq := pending[0].ID, pending[0].Seq
 
 	// Auto-drain retries while the queue is still full; the row must stay
-	// pending (never failed, no delivery.failed, cursor untouched).
-	waitUntil(t, "multiple failed delivery attempts", func() bool {
-		return env.rt.attemptsFor(agentID) >= 2
+	// pending (never failed, no delivery.failed, cursor untouched). Rows are
+	// transiently `dispatched` during each wire attempt, so wait for the
+	// settled pending snapshot instead of reading immediately after an attempt.
+	var settled []shared.Delivery
+	waitUntil(t, "multiple failed delivery attempts settled pending", func() bool {
+		if env.rt.attemptsFor(agentID) < 2 {
+			return false
+		}
+		rows := m65RowsOf(env, agentID, "pending")
+		if len(rows) != 1 || rows[0].ID != rowID || !strings.Contains(rows[0].LastError, "QUEUE_FULL") {
+			return false
+		}
+		settled = rows
+		return true
 	})
-	if rows := m65RowsOf(env, agentID, "pending"); len(rows) != 1 || rows[0].ID != rowID || !strings.Contains(rows[0].LastError, "QUEUE_FULL") {
+	if rows := settled; len(rows) != 1 || rows[0].ID != rowID || !strings.Contains(rows[0].LastError, "QUEUE_FULL") {
 		t.Fatalf("pending rows while backpressured = %+v, want original row pending with QUEUE_FULL", rows)
 	}
 	if rows := m65RowsOf(env, agentID, "applied"); len(rows) != 0 {
@@ -230,7 +241,15 @@ func TestDeliveryAutoDrainPendingInSeqOrderWithoutReconnect(t *testing.T) {
 		}
 		m64WaitDeliveries(t, env, agentID, "pending", i+1)
 	}
-	pending := m65RowsOf(env, agentID, "pending")
+	var pending []shared.Delivery
+	waitUntil(t, "three settled pending rows", func() bool {
+		rows := m65RowsOf(env, agentID, "pending")
+		if len(rows) != 3 {
+			return false
+		}
+		pending = rows
+		return true
+	})
 	sort.Slice(pending, func(i, j int) bool { return pending[i].Seq < pending[j].Seq })
 	if len(pending) != 3 || pending[0].Seq != 1 || pending[1].Seq != 2 || pending[2].Seq != 3 {
 		t.Fatalf("pending rows = %+v, want seq 1,2,3", pending)
@@ -327,7 +346,12 @@ func TestDeliveryAutoDrainTriggeredByTurnFinished(t *testing.T) {
 		t.Fatalf("bossText: %v", err)
 	}
 	m64WaitDeliveries(t, env, agentID, "pending", 1)
-	waitUntil(t, "first deliver attempt", func() bool { return len(gate.attemptSeqs()) >= 1 })
+	// Wait for the QUEUE_FULL ack to settle the row back to pending: it is
+	// briefly `dispatched` while the wire attempt is in flight.
+	waitUntil(t, "first backpressured attempt settled pending", func() bool {
+		rows := m65RowsOf(env, agentID, "pending")
+		return len(gate.attemptSeqs()) >= 1 && len(rows) == 1 && strings.Contains(rows[0].LastError, "QUEUE_FULL")
+	})
 	if rows := m65RowsOf(env, agentID, "pending"); len(rows) != 1 {
 		t.Fatalf("pending rows = %+v, want 1", rows)
 	}
