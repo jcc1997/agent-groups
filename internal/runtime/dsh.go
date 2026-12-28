@@ -138,11 +138,11 @@ func (s *agentSupervisor) handleDSHFrame(conn *dshConn, frame *dshFrame) bool {
 	case "fatal":
 		err := errorFromProto(frame.Error)
 		s.log.Error("dsh plugin reported a fatal error", "error", err)
-		ev := Event{
-			Type: EventStatus, AgentID: s.spec.AgentID, Status: "error", Error: err.Error(),
-			ErrorCode: err.Code, ErrorRetryable: err.Retryable, ErrorRecoverable: false,
-		}
-		s.emit(ev)
+		// Same shared classification as driver fatals: process-exit crash codes
+		// stay recoverable because the supervision loop restarts the Host.
+		s.handleRuntimeEvent("error", map[string]any{
+			"code": err.Code, "message": err.Message, "retryable": err.Retryable,
+		}, nil, "")
 		s.recordFatal(err)
 		// Per plugin contract the Host stays alive on fatal; the hub decides.
 		// Restart the Host so the supervision loop can retry/resume.

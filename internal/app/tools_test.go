@@ -285,6 +285,36 @@ func TestAgentStatusFromRuntimeEvents(t *testing.T) {
 	waitStatus(t, env, agentID, shared.AgentIdle)
 }
 
+// TestRuntimeRestartStatusConvergesAgentStatus (RT-05): the supervisor's
+// restarting status maps to stalled, a reconnect "ready" status does not pin
+// it, the non-first ready idle status converges back to idle, and a synthetic
+// crash turn.finished also settles a running agent.
+func TestRuntimeRestartStatusConvergesAgentStatus(t *testing.T) {
+	env := newAppEnv(t)
+	agentID, _, _ := env.createLeader("周")
+	ctx := context.Background()
+	if _, err := env.app.StartAgent(ctx, agentID); err != nil {
+		t.Fatalf("start agent: %v", err)
+	}
+	if got := env.agent(agentID).Status; got != shared.AgentIdle {
+		t.Fatalf("status after start = %v, want idle", got)
+	}
+
+	env.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: agentID}
+	waitStatus(t, env, agentID, shared.AgentRunning)
+	env.rt.events <- runtime.Event{Type: runtime.EventStatus, AgentID: agentID, Status: "restarting", Error: "runtime exited"}
+	waitStatus(t, env, agentID, shared.AgentStalled)
+	env.rt.events <- runtime.Event{Type: runtime.EventStatus, AgentID: agentID, Status: "ready"}
+	env.rt.events <- runtime.Event{Type: runtime.EventStatus, AgentID: agentID, Status: "idle"}
+	waitStatus(t, env, agentID, shared.AgentIdle)
+
+	// A synthetic crash turn.finished (reason error) closes a running turn.
+	env.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: agentID}
+	waitStatus(t, env, agentID, shared.AgentRunning)
+	env.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: agentID, Status: "error"}
+	waitStatus(t, env, agentID, shared.AgentIdle)
+}
+
 func waitStatus(t *testing.T, env *appEnv, agentID, want string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

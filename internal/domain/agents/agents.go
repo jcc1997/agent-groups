@@ -110,6 +110,13 @@ func StatusFromRuntimeEvent(typ, status string) string {
 	case "turn.finished":
 		return shared.AgentIdle
 	case "status":
+		// The supervisor's transient "restarting" lifecycle signal after a
+		// runtime crash maps to the recoverable "stalled" agent status so the
+		// persisted row converges instead of staying running (RT-05). The
+		// follow-up non-first ready is reported as status=idle by the supervisor.
+		if status == "restarting" {
+			return shared.AgentStalled
+		}
 		if ValidStatus(status) {
 			return status
 		}

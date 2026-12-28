@@ -1579,6 +1579,26 @@ func (e *Executor) observeEvent(ev runtime.Event) runtime.Event {
 	sessionChanged := false
 	turnChanged := false
 
+	// Lifecycle/status events that can follow a runtime crash or restart are
+	// reconciled against the authoritative backend state before taking e.mu.
+	// A crashed/restarting runtime must clear a stale turnActive (otherwise
+	// idle sleep never arms and health digests stay busy), while a reconnect
+	// that happens during a genuinely running turn must keep it active.
+	reconcileTurn := false
+	var reconcileState runtime.State
+	var reconcileErr error
+	if e.backend != nil {
+		switch ev.Type {
+		case runtime.EventReady:
+			reconcileTurn = true
+		case runtime.EventStatus:
+			reconcileTurn = statusReconcilesTurn(ev.Status)
+		}
+	}
+	if reconcileTurn {
+		reconcileState, reconcileErr = e.backend.State(agentID)
+	}
+
 	e.mu.Lock()
 	// P1 heartbeat digest: eventSeq advances whenever the executor observes an
 	// event for this agent (the point just before runEventLoop fans it out as
@@ -1621,6 +1641,14 @@ func (e *Executor) observeEvent(ev runtime.Event) runtime.Event {
 			turnChanged = true
 			stateChanged = true
 		}
+	case runtime.EventStatus, runtime.EventReady:
+		if st != nil && st.turnActive && reconcileTurn &&
+			statusConfirmsTurnInactive(ev.Status, reconcileState, reconcileErr) {
+			st.turnActive = false
+			st.activeTurnToken = ""
+			turnChanged = true
+			stateChanged = true
+		}
 	}
 	if st != nil && stateChanged {
 		st.turnRev++
@@ -1647,15 +1675,48 @@ func (e *Executor) observeEvent(ev runtime.Event) runtime.Event {
 		// "ready" snapshot trigger (start completion). If the state does not
 		// exist yet (ready can race ahead of handleStart's bookkeeping),
 		// handleStart notifies instead.
+		if turnChanged {
+			e.maybeArmIdle(agentID)
+		}
 		if hadState || sessionChanged {
 			e.notifySnapshot()
 		}
 	default:
+		if turnChanged {
+			e.maybeArmIdle(agentID)
+		}
 		if sessionChanged && !turnChanged {
 			e.notifySnapshot()
 		}
 	}
 	return ev
+}
+
+// statusReconcilesTurn reports whether a runtime status event describes a
+// runtime lifecycle boundary whose turn active state should be re-checked
+// against the backend (crash/restart/stall/error/completion/reconnect).
+func statusReconcilesTurn(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "restarting", "ready", "idle", "stalled", "error", "fatal", "stopped", "offline":
+		return true
+	}
+	return false
+}
+
+// statusConfirmsTurnInactive reports whether a lifecycle status event (with
+// the backend state queried for the same agent) proves no turn is active.
+// "restarting" is definitive: the supervisor emits it only after the runtime
+// stopped and is being restarted. Other statuses require an authoritative
+// backend state that is not StateRunning, so a reconnect/status event that
+// races an active turn never marks it idle.
+func statusConfirmsTurnInactive(status string, state runtime.State, stateErr error) bool {
+	if strings.EqualFold(strings.TrimSpace(status), "restarting") {
+		return stateErr != nil || state != runtime.StateRunning
+	}
+	if stateErr != nil {
+		return false
+	}
+	return state != runtime.StateRunning
 }
 
 // defaultDigestQueueLimit mirrors the runtime manager's default follow-up

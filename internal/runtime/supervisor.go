@@ -421,6 +421,12 @@ func (s *agentSupervisor) run() {
 		}
 		err := s.runOnce()
 		s.failPending(newError(CodeTurnFailed, true, "agent %s runtime exited before acknowledging the request: %v", s.spec.AgentID, err))
+		// The runtime ended (crash/exit) while a turn was in flight. Some
+		// adapters report turn.end on their own; when they do not (DSH host
+		// crash, pi child exit, ...) synthesize the missing terminal event so
+		// the Hub status and Node turnActive converge instead of staying stuck
+		// in running/busy.
+		s.endInterruptedTurn()
 		// Non-retryable contract/compat failures fail fast instead of burning the
 		// restart budget (e.g. an unsupported dsh version, lead ruling Q5).
 		if IsCode(err, CodeRuntimeVersionUnsupported) {
@@ -477,6 +483,27 @@ func (s *agentSupervisor) run() {
 			}
 		}
 	}
+}
+
+// endInterruptedTurn synthesizes a terminal turn event after runOnce returned
+// an error while a turn was still active. The Hub and Node both derive their
+// busy/idle state from turn events; without this, a crash that produced no
+// adapter turn.end leaves Hub status=running and Node turnActive=true forever.
+func (s *agentSupervisor) endInterruptedTurn() {
+	if s.isStopping() || s.m.isClosed() {
+		return
+	}
+	s.mu.Lock()
+	if s.state != StateRunning {
+		s.mu.Unlock()
+		return
+	}
+	turnID := s.currentTurnID
+	s.currentTurnID = ""
+	s.retryableTimeoutStreak = 0
+	s.mu.Unlock()
+	s.setState(StateIdle)
+	s.emit(Event{Type: EventTurnFinished, AgentID: s.spec.AgentID, TurnID: turnID, Status: "error"})
 }
 
 func (s *agentSupervisor) runOnce() error {
@@ -588,8 +615,10 @@ func (s *agentSupervisor) handleReady(sessionID string, resumed bool, runtimeNam
 	// Reconcile instead of clobbering: a reconnect ready must not overwrite an
 	// active turn's running state (the turn events own running → idle). Only a
 	// non-running lifecycle state settles to idle here.
+	settledIdle := false
 	if s.state != StateRunning {
 		s.state = StateIdle
+		settledIdle = true
 	}
 	session := s.session
 	s.mu.Unlock()
@@ -605,8 +634,16 @@ func (s *agentSupervisor) handleReady(sessionID string, resumed bool, runtimeNam
 	}
 	if first {
 		s.emit(Event{Type: EventReady, AgentID: s.spec.AgentID, Status: "ready"})
-	} else {
-		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "ready"})
+		return
+	}
+	s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "ready"})
+	if settledIdle {
+		// A restart/reconnect settled the supervisor back to idle. The ready
+		// status above keeps the existing reconnect signal, but the Hub only
+		// persists real agent statuses, so also report idle to converge a
+		// status left running/stalled by the crash (RT-05). A reconnect while
+		// a turn is still running (settledIdle=false) emits only "ready".
+		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "idle"})
 	}
 }
 
@@ -1110,6 +1147,21 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 			})
 			return
 		}
+		if isRuntimeCrashErrorCode(code) {
+			// The runtime process died mid-turn; the supervision loop will
+			// restart it (or emit EventFatal once the restart budget is spent).
+			// Report a recoverable stall rather than a terminal error so a
+			// successful restart converges back to idle and the Hub keeps
+			// accepting deliveries (RT-05).
+			s.mu.Lock()
+			s.retryableTimeoutStreak = 0
+			s.mu.Unlock()
+			s.emit(Event{
+				Type: EventStatus, AgentID: s.spec.AgentID, Status: "stalled", Error: detail,
+				ErrorCode: code, ErrorRetryable: retryable, ErrorRecoverable: true,
+			})
+			return
+		}
 		// Explicit classification: the adapter error code/retryable flag is
 		// passed through truthfully and recoverability is never inferred from
 		// the Error text (a non-retryable TURN_TIMEOUT is terminal error).
@@ -1120,6 +1172,18 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 	default:
 		s.log.Debug("ignoring runtime event", "event", name)
 	}
+}
+
+// isRuntimeCrashErrorCode reports process-exit error codes reported by the
+// adapters when the supervised runtime process/stream dies. These are
+// restartable by the supervisor, so they must not pin the Hub in terminal
+// error before the restart succeeds.
+func isRuntimeCrashErrorCode(code string) bool {
+	switch strings.ToUpper(strings.TrimSpace(code)) {
+	case "RUNTIME_EXITED", "RUNTIME_EXIT", "PI_EXITED":
+		return true
+	}
+	return false
 }
 
 func anyString(v any) (string, bool) {

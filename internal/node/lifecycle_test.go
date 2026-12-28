@@ -716,3 +716,100 @@ func TestExecutorStartEmptySessionDoesNotReuseCachedSession(t *testing.T) {
 		t.Fatalf("start with empty SessionID reused cached session %q (must be fresh)", last.SessionID)
 	}
 }
+
+// TestObserveEventStatusReconcilesTurnActive (RT-05): a crash/restart/error or
+// non-first ready status re-checks the authoritative backend state and clears
+// a stale turnActive; a reconnect during a genuinely running turn keeps it.
+func TestObserveEventStatusReconcilesTurnActive(t *testing.T) {
+	cases := []struct {
+		name       string
+		eventType  runtime.EventType
+		status     string
+		backend    runtime.State
+		wantActive bool
+	}{
+		{"restarting clears", runtime.EventStatus, "restarting", runtime.StateSpawning, false},
+		{"ready after restart clears", runtime.EventStatus, "ready", runtime.StateIdle, false},
+		{"idle clears", runtime.EventStatus, "idle", runtime.StateIdle, false},
+		{"stalled idle clears", runtime.EventStatus, "stalled", runtime.StateIdle, false},
+		{"error idle clears", runtime.EventStatus, "error", runtime.StateIdle, false},
+		{"event ready idle clears", runtime.EventReady, "ready", runtime.StateIdle, false},
+		{"ready while running keeps", runtime.EventStatus, "ready", runtime.StateRunning, true},
+		{"stalled while running keeps", runtime.EventStatus, "stalled", runtime.StateRunning, true},
+		{"error while running keeps", runtime.EventStatus, "error", runtime.StateRunning, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := newStubBackend()
+			exec := newExecutor(stub, t.TempDir(), t.TempDir(), "test-version", testLogger())
+			t.Cleanup(func() { _ = exec.Close() })
+			const agentID = "status-reconcile"
+			if ack := dispatchAck(t, exec, startFrame("cmd_start", agentID, nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"})); ack.ErrorCode != "" {
+				t.Fatalf("start failed: %+v", ack)
+			}
+			stub.mu.Lock()
+			stub.states[agentID] = tc.backend
+			stub.mu.Unlock()
+			exec.mu.Lock()
+			st := exec.agents[agentID]
+			st.turnActive = true
+			st.activeTurnToken = "turn-1"
+			beforeRev := st.turnRev
+			exec.mu.Unlock()
+
+			out := exec.observeEvent(runtime.Event{Type: tc.eventType, AgentID: agentID, Status: tc.status})
+			if got := turnActiveForTest(exec, agentID); got != tc.wantActive {
+				t.Fatalf("turnActive after %s/%s (backend=%s) = %v, want %v",
+					tc.eventType, tc.status, tc.backend, got, tc.wantActive)
+			}
+			exec.mu.Lock()
+			st = exec.agents[agentID]
+			revAfter := st.turnRev
+			tokenAfter := st.activeTurnToken
+			exec.mu.Unlock()
+			if !tc.wantActive {
+				if tokenAfter != "" {
+					t.Fatalf("activeTurnToken not cleared: %q", tokenAfter)
+				}
+				if revAfter <= beforeRev {
+					t.Fatalf("turnRev did not advance on clear: %d -> %d", beforeRev, revAfter)
+				}
+				if out.TurnToken != "" {
+					t.Fatalf("event TurnToken = %q, want empty after clear", out.TurnToken)
+				}
+			} else if tokenAfter != "turn-1" {
+				t.Fatalf("activeTurnToken = %q, want turn-1 preserved", tokenAfter)
+			}
+		})
+	}
+}
+
+// TestExecutorIdleSleepAfterCrashRestartStatus (RT-05): once a crash/restart
+// status confirms the turn is over, the idle timer must arm and sleep the
+// agent instead of staying busy forever.
+func TestExecutorIdleSleepAfterCrashRestartStatus(t *testing.T) {
+	t.Setenv("AG_NODE_IDLE_TTL_MS", "150")
+	stub := newStubBackend()
+	exec := newExecutor(stub, t.TempDir(), t.TempDir(), "test-version", testLogger())
+	t.Cleanup(func() { _ = exec.Close() })
+	const agentID = "restart-idle"
+	if ack := dispatchAck(t, exec, startFrame("cmd_start", agentID, nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"})); ack.ErrorCode != "" {
+		t.Fatalf("start failed: %+v", ack)
+	}
+	stub.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: agentID}
+	waitFor(t, 5*time.Second, "turnActive=true", func() bool { return turnActiveForTest(exec, agentID) })
+	time.Sleep(250 * time.Millisecond)
+	if snap, _ := snapshotFor(exec, agentID); snap.ProcessState != nodewire.ProcessStateActive {
+		t.Fatalf("agent slept during active turn: %+v", snap)
+	}
+
+	stub.mu.Lock()
+	stub.states[agentID] = runtime.StateSpawning
+	stub.mu.Unlock()
+	stub.events <- runtime.Event{Type: runtime.EventStatus, AgentID: agentID, Status: "restarting"}
+	waitFor(t, 5*time.Second, "turnActive=false after restarting", func() bool { return !turnActiveForTest(exec, agentID) })
+	waitProcessState(t, exec, agentID, nodewire.ProcessStateSleeping, 5*time.Second)
+	if stops := stub.stopCount(); stops != 1 {
+		t.Fatalf("Stop calls after crash restart idle sleep = %d, want 1", stops)
+	}
+}
