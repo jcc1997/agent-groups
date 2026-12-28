@@ -426,6 +426,7 @@ const {
   syncScrollPosition,
   resetToBottom,
   holdNextAppend,
+  leaveBottom,
   resetWindowState,
 } = useChatScroll({
   el: roomBodyRef,
@@ -480,17 +481,24 @@ async function focusMessage(id: string): Promise<void> {
     (root.querySelector(`#msg-${safeId.replace(/^#/, '')}`) as HTMLElement | null)
   if (!target) return
   if (typeof target.scrollIntoView === 'function') {
+    // The scroller may still sit at the bottom of the replaced window while
+    // the smooth scroll runs; stop following it so a resize callback cannot
+    // snap back to the end before the animation reaches the target.
+    leaveBottom()
     scrollElementIntoView(target, { behavior: 'smooth', block: 'center' })
   } else {
     root.scrollTop = Math.max(0, target.offsetTop - root.clientHeight / 2)
+    syncScrollPosition()
   }
   flashMessageId.value = id
   if (flashTimer) clearTimeout(flashTimer)
   flashTimer = setTimeout(() => {
     flashMessageId.value = ''
     flashTimer = null
+    // The smooth scroll has settled. If it caused no scroll event (target was
+    // already in place), refresh atBottom/pending from the real position.
+    syncScrollPosition()
   }, 1400)
-  syncScrollPosition()
 }
 
 function clearMessageFlash(): void {
@@ -498,6 +506,7 @@ function clearMessageFlash(): void {
   if (flashTimer) {
     clearTimeout(flashTimer)
     flashTimer = null
+    syncScrollPosition()
   }
 }
 
@@ -591,6 +600,11 @@ function handleRoomScroll(): void {
   onScroll()
   const node = roomBodyRef.value
   if (!node || isConfig.value) return
+  // Replacing the window for a deep link can clamp scrollTop to the bottom of
+  // the shorter around window before the smooth scroll to the target runs;
+  // that programmatic scroll must not auto-load later pages. The explicit
+  // "加载更多消息" button still works, and the guard lifts once focus clears.
+  if (resolvingMessageHash || flashMessageId.value) return
   if (!hasLaterMessages.value || loadingLaterMessages.value) return
   if (node.clientHeight > 0 && node.scrollHeight - node.scrollTop - node.clientHeight <= 80) {
     void loadLaterMessages()

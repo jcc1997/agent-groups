@@ -176,7 +176,9 @@ test('P1 F9 two projects at once: same Leader, each issue/task read returns its 
       expect(issueRead.tracks).not.toContain(expectation.otherTrack);
       expect(issueRead.tasks.map((item) => item.title)).toContain(expectation.taskTitle);
 
-      const taskRead = fullToolData(await mcpTool(hub, leader.token, 'task_read', { taskId: task.id }));
+      // task_read omits the inline Playbook by default (playbookInfo only);
+      // ask for it explicitly to verify it carries this task's own project.
+      const taskRead = fullToolData(await mcpTool(hub, leader.token, 'task_read', { taskId: task.id, includePlaybook: true }));
       expect(taskRead.id, `task_read ${expectation.name} task id`).toBe(task.id);
       expect(taskRead.issueId).toBe(issue.id);
       expect(taskRead.title).toBe(expectation.taskTitle);
