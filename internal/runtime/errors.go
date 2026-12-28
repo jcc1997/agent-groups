@@ -26,6 +26,10 @@ const (
 	CodeInvalidSpec   = "INVALID_ARGUMENT"
 	CodeStopped       = "STOPPED"
 	CodeInternal      = "INTERNAL_ERROR"
+	// CodeDriverFrameTooLarge reports a driver frame line above
+	// adapterproto.MaxLineBytes; the supervisor cancels the driver and treats
+	// it as a driver failure.
+	CodeDriverFrameTooLarge = "DRIVER_FRAME_TOO_LARGE"
 )
 
 // Error is a structured runtime error carrying a D2 error code.

@@ -23,6 +23,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -30,6 +31,37 @@ import (
 
 // Protocol is the driver protocol version carried by ready.protocol.
 const Protocol = 1
+
+const (
+	// MaxLineBytes bounds one hub↔driver JSONL frame line. Larger lines fail
+	// with ErrLineTooLong instead of being dropped silently.
+	MaxLineBytes = 8 << 20
+	// MaxNativeLineBytes bounds one raw vendor-CLI stdout line read by an
+	// in-process adapter. Native events may carry a large text field that the
+	// adapter clamps before it becomes a driver frame.
+	MaxNativeLineBytes = 32 << 20
+	// MaxEventTextBytes bounds one event text field emitted by an in-process
+	// adapter so oversized model output cannot produce an oversized frame.
+	MaxEventTextBytes = 1 << 20
+	// MaxEventMessageBytes bounds message-like fields in normalized events
+	// (errors, warnings, turn error details).
+	MaxEventMessageBytes = 4000
+)
+
+// ErrLineTooLong reports a protocol line over the configured scanner limit.
+var ErrLineTooLong = errors.New("protocol line exceeds maximum length")
+
+// LineError converts bufio.ErrTooLong from a bounded line scanner into
+// ErrLineTooLong carrying the byte limit; other errors are returned unchanged.
+func LineError(err error, limit int) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, bufio.ErrTooLong) {
+		return fmt.Errorf("%w: exceeds %d bytes", ErrLineTooLong, limit)
+	}
+	return err
+}
 
 // Driver is one in-process runtime driver (D2 v0.3 §1.1). The manager creates
 // it per agent, runs Run in a goroutine, and exchanges the normalized JSONL
@@ -212,15 +244,26 @@ func DecodeEventData(raw json.RawMessage) EventData {
 // malformed lines are reported through OnBadLine (and then skipped), so a stray
 // diagnostic line can never corrupt the channel.
 type LineDecoder struct {
-	scanner   *bufio.Scanner
-	OnBadLine func(line string, err error)
+	scanner      *bufio.Scanner
+	maxLineBytes int
+	OnBadLine    func(line string, err error)
 }
 
-// NewLineDecoder returns a decoder over r. Lines up to 8 MiB are accepted.
+// NewLineDecoder returns a decoder over r. Lines up to MaxLineBytes (8 MiB)
+// are accepted.
 func NewLineDecoder(r io.Reader) *LineDecoder {
+	return NewLineDecoderLimit(r, MaxLineBytes)
+}
+
+// NewLineDecoderLimit returns a decoder over r accepting lines up to limit
+// bytes. Exceeding limit returns an error wrapping ErrLineTooLong.
+func NewLineDecoderLimit(r io.Reader, limit int) *LineDecoder {
+	if limit <= 0 {
+		limit = MaxLineBytes
+	}
 	s := bufio.NewScanner(r)
-	s.Buffer(make([]byte, 64*1024), 8*1024*1024)
-	return &LineDecoder{scanner: s}
+	s.Buffer(make([]byte, 64*1024), limit)
+	return &LineDecoder{scanner: s, maxLineBytes: limit}
 }
 
 // NextRaw returns the raw bytes of the next non-empty line. It returns io.EOF
@@ -236,7 +279,7 @@ func (d *LineDecoder) NextRaw() (json.RawMessage, error) {
 		return out, nil
 	}
 	if err := d.scanner.Err(); err != nil {
-		return nil, err
+		return nil, LineError(err, d.maxLineBytes)
 	}
 	return nil, io.EOF
 }

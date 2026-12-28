@@ -103,9 +103,6 @@ const (
 
 	maxQueuedSends = 8
 
-	// maxLineBytes bounds one JSONL stdout line / SSE event line.
-	maxLineBytes = 32 << 20
-
 	versionGrace     = 5 * time.Second
 	serverStartGrace = 15 * time.Second
 	shutdownGrace    = 1500 * time.Millisecond
@@ -441,6 +438,7 @@ type Adapter struct {
 	sseReadyOnce sync.Once
 
 	cmds             chan adapterproto.Inbound
+	readErrs         chan error
 	sseCh            chan opencodeEvent
 	sseErr           chan error
 	timeouts         chan turnTimeoutSignal
@@ -497,6 +495,7 @@ func New(cfg Config) (*Adapter, error) {
 		transport:        transport,
 		httpClient:       &http.Client{Transport: transport},
 		cmds:             make(chan adapterproto.Inbound, 64),
+		readErrs:         make(chan error, 1),
 		sseCh:            make(chan opencodeEvent, 512),
 		sseErr:           make(chan error, 1),
 		timeouts:         make(chan turnTimeoutSignal, 1),
@@ -919,13 +918,15 @@ func (a *Adapter) startServer(ctx context.Context) error {
 // drainStdout keeps reading server stdout (diagnostics) so the pipe can never
 // fill up and block the server. Log lines are not expected without --print-logs.
 func (a *Adapter) drainStdout(reader *bufio.Reader, stdout io.ReadCloser) {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 16*1024), 1<<20)
+	scanner := adapterutil.NewNativeScanner(reader)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line != "" {
 			a.logf("opencode server stdout: %s", adapterutil.Truncate(line, 400))
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		a.logf("opencode server stdout reader failed: %v", adapterutil.LineReadError("opencode server stdout", adapterproto.MaxNativeLineBytes, err))
 	}
 	_ = stdout.Close()
 }
@@ -1146,13 +1147,20 @@ func (a *Adapter) postPrompt(text, delivery string) error {
 // ---------------------------------------------------------------------------
 
 func (a *Adapter) readStdin(r io.Reader) {
-	commands := adapterutil.StreamInput(r)
+	commands, errs := adapterutil.StreamInputWithError(r)
 	for in := range commands {
 		select {
 		case a.cmds <- in:
 		case <-a.stopCh:
 			return
 		}
+	}
+	if err := <-errs; err != nil {
+		select {
+		case a.readErrs <- err:
+		case <-a.stopCh:
+		}
+		return
 	}
 	select {
 	case a.cmds <- adapterproto.Inbound{Type: "__eof"}:
@@ -1169,6 +1177,8 @@ func (a *Adapter) loop(ctx context.Context) {
 				return
 			}
 			a.handleInbound(in)
+		case err := <-a.readErrs:
+			a.fatal("RUNTIME_READ_FAILED", err.Error())
 		case ev := <-a.sseCh:
 			a.handleEvent(ev)
 		case err := <-a.sseErr:
@@ -1689,8 +1699,7 @@ func (a *Adapter) readSSEOnce(ctx context.Context, client *http.Client) error {
 		return fmt.Errorf("GET /api/event: HTTP %d: %s", resp.StatusCode, adapterutil.Truncate(strings.TrimSpace(string(body)), 200))
 	}
 	a.sseReadyOnce.Do(func() { close(a.sseReady) })
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 64*1024), maxLineBytes)
+	scanner := adapterutil.NewNativeScanner(resp.Body)
 	var data []string
 	for scanner.Scan() {
 		line := strings.TrimRight(scanner.Text(), "\r")
@@ -1718,7 +1727,7 @@ func (a *Adapter) readSSEOnce(ctx context.Context, client *http.Client) error {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return err
+		return adapterutil.LineReadError("opencode SSE", adapterproto.MaxNativeLineBytes, err)
 	}
 	return io.EOF
 }
@@ -1728,6 +1737,13 @@ func (a *Adapter) onSSEError(err error) {
 		return
 	}
 	a.logf("opencode event stream error: %v", err)
+	if errors.Is(err, adapterproto.ErrLineTooLong) {
+		// A single SSE line above the native limit breaks the event stream;
+		// retrying cannot recover the missed events. Fail visibly so the
+		// supervisor restarts the driver.
+		a.fatal("RUNTIME_READ_FAILED", adapterutil.LineReadError("opencode SSE", adapterproto.MaxNativeLineBytes, err).Error())
+		return
+	}
 	if a.turn == nil {
 		// Idle: the reader retries with a short backoff; no turn to fail.
 		return

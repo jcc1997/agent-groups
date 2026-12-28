@@ -13,7 +13,6 @@
 package codex
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,16 +41,15 @@ const (
 	defaultSandbox = "workspace-write"
 	defaultPolicy  = "never"
 
-	initTimeout       = 30 * time.Second
-	threadTimeout     = 90 * time.Second
-	turnStartTimeout  = 45 * time.Second
-	steerTimeout      = 30 * time.Second
-	interruptTimeout  = 10 * time.Second
-	defaultTurnLimit  = 170 * time.Second
-	maxTurnLimit      = 175 * time.Second
-	shutdownGrace     = 4 * time.Second
-	processKillGrace  = 3 * time.Second
-	maxCodexLineBytes = 32 << 20
+	initTimeout      = 30 * time.Second
+	threadTimeout    = 90 * time.Second
+	turnStartTimeout = 45 * time.Second
+	steerTimeout     = 30 * time.Second
+	interruptTimeout = 10 * time.Second
+	defaultTurnLimit = 170 * time.Second
+	maxTurnLimit     = 175 * time.Second
+	shutdownGrace    = 4 * time.Second
+	processKillGrace = 3 * time.Second
 )
 
 // minTurnLimit is the adapter-enforced minimum hard turn limit (30s). It is a
@@ -212,6 +210,8 @@ type timerEvent struct {
 
 type stdinLine []byte
 type stdinEOF struct{}
+type stdinReadFailed struct{ err error }
+type stdoutReadFailed struct{ err error }
 type procExited struct{ err error }
 type rpcReceived struct{ msg *rpcMessage }
 
@@ -572,8 +572,7 @@ func (a *Adapter) spawnCodex(stdin io.Reader) error {
 }
 
 func (a *Adapter) readCodexStdout() {
-	scanner := bufio.NewScanner(a.stdout)
-	scanner.Buffer(make([]byte, 64*1024), maxCodexLineBytes)
+	scanner := adapterutil.NewNativeScanner(a.stdout)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -591,16 +590,35 @@ func (a *Adapter) readCodexStdout() {
 			return
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		// A child process exit closes the stdout pipe (cmd.Wait) before the
+		// procExited event is dispatched; that is a process exit, not a
+		// stdout reader failure.
+		if errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+			return
+		}
+		select {
+		case a.events <- stdoutReadFailed{err: err}:
+		case <-a.done:
+		}
+	}
 }
 
 func (a *Adapter) readHubStdin(stdin io.Reader) {
-	commands := adapterutil.StreamInput(stdin)
+	commands, errs := adapterutil.StreamInputWithError(stdin)
 	for in := range commands {
 		select {
 		case a.events <- stdinLineFromFrame(in):
 		case <-a.done:
 			return
 		}
+	}
+	if err := <-errs; err != nil {
+		select {
+		case a.events <- stdinReadFailed{err: err}:
+		case <-a.done:
+		}
+		return
 	}
 	select {
 	case a.events <- stdinEOF{}:
@@ -875,6 +893,10 @@ func (a *Adapter) dispatch(ev any) {
 	case stdinEOF:
 		a.debugf("hub stdin closed")
 		a.beginShutdown("stdin-eof")
+	case stdinReadFailed:
+		a.onStdinReadFailed(e.err)
+	case stdoutReadFailed:
+		a.onStdoutReadFailed(e.err)
 	case rpcReceived:
 		a.onCodexMessage(e.msg)
 	case procExited:
@@ -1581,6 +1603,36 @@ func (a *Adapter) onServerRequest(msg *rpcMessage) {
 		a.debugf("unsupported server request method=%s params=%s", msg.Method, adapterutil.Truncate(string(msg.Params), 400))
 		a.respondServerRequestError(msg.ID, -32601, "adapter does not support server request "+msg.Method)
 	}
+}
+
+// onStdoutReadFailed reports a bounded-stdout reader failure to the adapter
+// loop as a fatal runtime error instead of leaving the agent silently stuck.
+func (a *Adapter) onStdoutReadFailed(err error) {
+	if a.stopping || a.finished {
+		return
+	}
+	msg := adapterutil.Truncate(adapterutil.LineReadError("codex stdout", adapterproto.MaxNativeLineBytes, err).Error(), 3000)
+	if a.activeTurn != "" {
+		endData := map[string]any{"turnId": a.activeTurn, "reason": "error", "errorMessage": msg}
+		a.attachTurnUsage(endData)
+		a.emit.Event("turn.end", endData)
+		a.turnUsage = tokenCounts{}
+		a.usageSeen = false
+		a.activeTurn = ""
+	}
+	a.emit.ErrorEvent("RUNTIME_READ_FAILED", msg)
+	a.fatal("RUNTIME_READ_FAILED", msg)
+}
+
+// onStdinReadFailed reports a hub-stdin reader failure as a fatal runtime error
+// so the supervisor can restart the driver and fail pending requests.
+func (a *Adapter) onStdinReadFailed(err error) {
+	if a.stopping || a.finished {
+		return
+	}
+	msg := adapterutil.Truncate(adapterutil.LineReadError("hub stdin", adapterproto.MaxLineBytes, err).Error(), 3000)
+	a.emit.ErrorEvent("RUNTIME_READ_FAILED", msg)
+	a.fatal("RUNTIME_READ_FAILED", msg)
 }
 
 func (a *Adapter) onProcExited() {

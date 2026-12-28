@@ -138,16 +138,19 @@ func (s *agentSupervisor) runOnceDriver() error {
 			if recovered := recover(); recovered != nil {
 				runErr = fmt.Errorf("%s driver panic: %v", s.spec.Runtime, recovered)
 			}
-			_ = outW.Close()
+			// Publish the result before closing stdout so that when the frame
+			// reader observes EOF it can still see the normal driver result.
 			done <- runErr
+			_ = outW.Close()
 		}()
 		runErr = driver.Run(driverCtx, inR, outW, logWriter)
 	}()
 
+	readerResult := make(chan error, 1)
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
-		s.readDriverFrames(outR)
+		readerResult <- s.readDriverFrames(outR)
 	}()
 
 	s.log.Info("in-process runtime driver started", "runtime", s.spec.Runtime)
@@ -168,23 +171,63 @@ func (s *agentSupervisor) runOnceDriver() error {
 		_ = logWriter.Close()
 	}
 
-	select {
-	case err := <-done:
+	// stopDriver cancels the driver, closes the read side of the stdout pipe so
+	// a driver blocked writing a frame fails immediately instead of hanging,
+	// waits for the driver goroutine (bounded, D2 v0.3 §1.1.1) and tears down
+	// the per-run resources.
+	stopDriver := func() {
+		s.cancelDriverRuntime()
+		_ = outR.Close()
+		s.shutdownDriver(done)
 		finish()
+	}
+
+	select {
+	case runErr := <-done:
+		finish()
+		return s.driverExitError(runErr, logPath)
+	case rerr := <-readerResult:
 		if s.isStopping() || s.m.isClosed() {
+			stopDriver()
 			return errStopped
 		}
-		s.killAgentProcessFromPIDFile()
-		return newError(CodeSpawnFailed, true, "%s driver for agent %s exited: %v%s", s.spec.Runtime, s.spec.AgentID, err, driverLogTail(logPath))
+		if rerr == nil {
+			// The frame stream ended (EOF/closed pipe) while the supervisor
+			// still expected the driver to run. A normal driver exit has
+			// already published `done` before closing stdout; prefer it.
+			select {
+			case runErr := <-done:
+				finish()
+				return s.driverExitError(runErr, logPath)
+			default:
+			}
+			rerr = newError(CodeSpawnFailed, true, "%s driver for agent %s closed its stdout while still running", s.spec.Runtime, s.spec.AgentID)
+		}
+		// Unexpected reader exit (oversized frame, read failure or premature
+		// EOF). The driver may still be running or blocked writing to the
+		// abandoned pipe: cancel it, unblock its writes and wait it out so the
+		// supervision loop fails pending requests and restarts it (RT-07).
+		s.log.Warn("driver frame reader failed", "error", rerr)
+		stopDriver()
+		return rerr
 	case <-s.stopCh:
-		s.shutdownDriver(done)
-		finish()
+		stopDriver()
 		return errStopped
 	case <-s.m.rootCtx.Done():
-		s.shutdownDriver(done)
-		finish()
+		stopDriver()
 		return errStopped
 	}
+}
+
+// driverExitError maps a finished driver goroutine result onto the supervision
+// loop error (errStopped during normal shutdown, retryable SPAWN_FAILED
+// otherwise).
+func (s *agentSupervisor) driverExitError(runErr error, logPath string) error {
+	if s.isStopping() || s.m.isClosed() {
+		return errStopped
+	}
+	s.killAgentProcessFromPIDFile()
+	return newError(CodeSpawnFailed, true, "%s driver for agent %s exited: %v%s", s.spec.Runtime, s.spec.AgentID, runErr, driverLogTail(logPath))
 }
 
 // shutdownDriver cancels the driver context (the adapters kill their vendor
@@ -240,20 +283,27 @@ func (s *agentSupervisor) killAgentProcessFromPIDFile() {
 }
 
 // readDriverFrames decodes driver → manager frames from the in-process pipe.
-func (s *agentSupervisor) readDriverFrames(r io.Reader) {
+// A nil result means the stream reached EOF or the manager closed the pipe
+// during shutdown; any other error (oversized line or read failure) is a
+// driver failure the supervision loop must handle.
+func (s *agentSupervisor) readDriverFrames(r io.Reader) error {
 	reader := adapterproto.NewReader(r)
 	reader.SetOnBadLine(func(line string, err error) {
-		s.log.Debug("discarding non-frame driver output line", "error", err)
+		s.log.Debug("discarding non-frame driver output line", "error", err, "bytes", len(line))
 	})
 	for {
 		frame, err := reader.Next()
-		if err != nil {
-			if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) {
-				s.log.Debug("driver frame stream closed", "error", err)
-			}
-			return
+		if err == nil {
+			s.handleDriverFrame(frame)
+			continue
 		}
-		s.handleDriverFrame(frame)
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) {
+			return nil
+		}
+		if errors.Is(err, adapterproto.ErrLineTooLong) {
+			return newError(CodeDriverFrameTooLarge, true, "%s driver for agent %s frame exceeds %d bytes", s.spec.Runtime, s.spec.AgentID, adapterproto.MaxLineBytes)
+		}
+		return newError(CodeSpawnFailed, true, "%s driver for agent %s frame reader failed: %v", s.spec.Runtime, s.spec.AgentID, err)
 	}
 }
 
