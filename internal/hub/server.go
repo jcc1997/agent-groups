@@ -53,6 +53,12 @@ type Server struct {
 
 	sessionsMu sync.Mutex
 	sessions   map[string]string // MCP session id -> agent id
+
+	// sseDone is closed by BeginShutdown so active SSE handlers return
+	// promptly instead of keeping http.Server.Shutdown waiting for its full
+	// timeout (SSE handlers otherwise only watch r.Context()).
+	sseDone     chan struct{}
+	sseDoneOnce sync.Once
 }
 
 // New builds a hub server.
@@ -71,7 +77,16 @@ func New(d Deps) *Server {
 		log:       logger,
 		tracer:    d.Tracer,
 		sessions:  map[string]string{},
+		sseDone:   make(chan struct{}),
 	}
+}
+
+// BeginShutdown ends the server's active SSE streams so a subsequent
+// http.Server.Shutdown can finish promptly with live Boss pages connected.
+// It is idempotent and only closes the event streams; normal client
+// disconnect/Last-Event-ID reconnect semantics are unchanged.
+func (s *Server) BeginShutdown() {
+	s.sseDoneOnce.Do(func() { close(s.sseDone) })
 }
 
 // Handler returns the HTTP handler tree.

@@ -852,7 +852,7 @@ func (a *Adapter) startServer(ctx context.Context) error {
 	}
 	cmd.Env = append(env, "OPENCODE_PASSWORD="+a.password)
 	cmd.Stderr = a.stderrTail
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	adapterutil.ConfigureAgentProcess(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("opencode server stdout: %w", err)

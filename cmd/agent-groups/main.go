@@ -39,6 +39,16 @@ var version = "0.1.0-dev"
 // defaultMCPQPS is the D3 §1.6 per-agent tool-call limit (config has no key yet).
 const defaultMCPQPS = 10
 
+// Graceful shutdown budgets are independent and each starts from a fresh
+// context so an exhausted HTTP budget cannot starve application shutdown.
+// Worst case: 3s HTTP + 5s app + 8s local Node (localNodeStopTimeout) = 16s,
+// under deploy/agent-groups-hub.service TimeoutStopSec=20 (4s margin before
+// systemd SIGKILLs the unit's cgroup).
+const (
+	hubHTTPShutdownTimeout = 3 * time.Second
+	hubAppShutdownTimeout  = 5 * time.Second
+)
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		var refusal *sqlite.RefusalError
@@ -232,9 +242,11 @@ func runHub(args []string) error {
 	go func() { errCh <- httpSrv.ListenAndServe() }()
 
 	localNodeURL := fmt.Sprintf("http://127.0.0.1:%d", cfg.Server.Port)
-	if stopLocal, lerr := startLocalNode(ctx, application, dataDir, localNodeURL, slog.Default(), obsRotation); lerr != nil {
+	var stopLocal func()
+	if fn, lerr := startLocalNode(ctx, application, dataDir, localNodeURL, slog.Default(), obsRotation); lerr != nil {
 		slog.Warn("auto local node unavailable", "error", lerr)
 	} else {
+		stopLocal = fn
 		defer stopLocal()
 	}
 
@@ -250,10 +262,26 @@ func runHub(args []string) error {
 
 	select {
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(shutdownCtx)
-		application.Shutdown(shutdownCtx)
+		// 1) End active SSE streams first so http.Server.Shutdown does not sit
+		// on its whole budget waiting for Boss pages to disconnect; every phase
+		// below gets its own fresh budget.
+		srv.BeginShutdown()
+		httpCtx, cancelHTTP := context.WithTimeout(context.Background(), hubHTTPShutdownTimeout)
+		if err := httpSrv.Shutdown(httpCtx); err != nil {
+			slog.Warn("http shutdown incomplete", "error", err)
+		}
+		cancelHTTP()
+		// 2) Application shutdown with a fresh budget: dispatcher.stop persists
+		// unflushed delivery batches while the DB is still open, then background
+		// loops are drained.
+		appCtx, cancelApp := context.WithTimeout(context.Background(), hubAppShutdownTimeout)
+		application.Shutdown(appCtx)
+		cancelApp()
+		// 3) Gracefully stop the local Node (SIGTERM + wait, SIGKILL only on
+		// timeout) while the store is still open and defers have not run yet.
+		if stopLocal != nil {
+			stopLocal()
+		}
 		return nil
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {

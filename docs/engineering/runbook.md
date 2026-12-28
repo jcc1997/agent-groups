@@ -73,6 +73,7 @@ systemctl daemon-reload
 ```
 
 - 当前 unit 已包含 `EnvironmentFile=-/etc/agent-groups/env`（文件不存在不会报错）。如果主机上是旧版 unit，重新覆盖安装后再 `systemctl daemon-reload`。
+- Hub 优雅关闭预算为 3s HTTP（先结束 SSE 再关 HTTP）+ 5s 应用关闭（持久化未 flush 的 delivery 批次并排空后台循环）+ 8s 本机 Node 优雅停止（SIGTERM 等待，超时才 SIGKILL）= 最坏 16s；unit 的 `TimeoutStopSec=20` 需保持大于 16s（留 systemd 强杀余量），不要把 `TimeoutStopSec` 调低到 16s 以下。
 - `deploy/agent-groups-hub.service` 目前仍是 `User=root` / `Group=root` / `HOME=/root`；收紧到非 root 用户是 §5 的后续项，不是现状。
 
 Caddy（v2）：

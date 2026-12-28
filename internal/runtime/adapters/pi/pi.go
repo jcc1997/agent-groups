@@ -560,7 +560,7 @@ func (a *Adapter) spawnPi() error {
 	if err != nil {
 		return fmt.Errorf("stderr pipe: %w", err)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	adapterutil.ConfigureAgentProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start pi: %w", err)
 	}
