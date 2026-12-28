@@ -78,7 +78,10 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 		return shared.CreateAgentResult{}, shared.BadArg("name is too long (derived from slug; pass an explicit name)")
 	}
 
-	cfg := agents.DefaultLeaderConfig(in)
+	cfg, cfgErr := agents.DefaultLeaderConfig(in)
+	if cfgErr != nil {
+		return shared.CreateAgentResult{}, cfgErr
+	}
 	// Fail fast: a leader whose node does not advertise its effective runtime
 	// or reported model cannot ever start (validateNodeForStart would reject it
 	// later). Catch it at creation instead of failing on the first message.
@@ -651,9 +654,12 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 			return shared.AgentDetail{}, shared.BadArg("unsupported runtime " + rt)
 		}
 	}
+	// name is an agents-row field, not agent config. Extract it and strip it
+	// from the config merge patch so it is never persisted as an unknown key.
+	rawName, hasName := p["name"]
+	delete(p, "name")
 	// M6.3 placement: nodeId is an agents-row field, not agent config. Strip it
 	// from the merge patch; changing it is only allowed before the first start.
-	configPatch := patch
 	changedNodeID := ""
 	var targetNode shared.Node
 	targetNodeResolved := false
@@ -692,11 +698,10 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 				"node cannot be changed when using an in-process runtime")
 		}
 		delete(p, "nodeId")
-		marshaled, merr := json.Marshal(p)
-		if merr != nil {
-			return shared.AgentDetail{}, internal(merr)
-		}
-		configPatch = marshaled
+	}
+	configPatch, merr := json.Marshal(p)
+	if merr != nil {
+		return shared.AgentDetail{}, internal(merr)
 	}
 	before, err := a.store.GetAgentConfig(ctx, agentID)
 	if err != nil {
@@ -716,16 +721,25 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 			return shared.AgentDetail{}, serr
 		}
 		mergedCfg.Skills = normalized
-		after = agents.Encode(mergedCfg)
+		skillsPatch, merr := json.Marshal(map[string]any{"skills": mergedCfg.Skills})
+		if merr != nil {
+			return shared.AgentDetail{}, internal(merr)
+		}
+		// Merge only the normalized skills selection so unknown legacy fields
+		// already stored in the config are not dropped.
+		after, cerr = agents.MergeConfig(after, skillsPatch)
+		if cerr != nil {
+			return shared.AgentDetail{}, cerr
+		}
 	}
 	if verr := agents.Validate(mergedCfg); verr != nil {
 		return shared.AgentDetail{}, verr
 	}
 	now := nowString()
 	newName := agent.Name
-	if raw, ok := p["name"]; ok {
+	if hasName {
 		var n string
-		if json.Unmarshal(raw, &n) == nil && strings.TrimSpace(n) != "" {
+		if json.Unmarshal(rawName, &n) == nil && strings.TrimSpace(n) != "" {
 			newName = strings.TrimSpace(n)
 		}
 	}
