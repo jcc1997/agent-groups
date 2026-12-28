@@ -11,6 +11,7 @@
 # Usage:
 #   preview.sh up   --pr <git-ref> [--name NAME] [--script NAME] [--port N]
 #   preview.sh down --name NAME [--purge]
+#   preview.sh gc   [--max-age-hours N] [--keep-data]
 #   preview.sh list
 #   preview.sh url  --name NAME
 #   preview.sh logs --name NAME
@@ -27,15 +28,28 @@ SCRIPTS_DIR="$REPO_ROOT/test/e2e/scripts"
 
 # --- configuration (environment overridable) -------------------------------
 PREVIEW_REMOTE="${PREVIEW_REMOTE:-root@43.153.79.19}"
-PREVIEW_SSH_KEY="${PREVIEW_SSH_KEY:-$HOME/.ssh/id_ed25519_cloud_20260520}"
+# Team/project-level key and known_hosts; override with PREVIEW_SSH_KEY /
+# PREVIEW_KNOWN_HOSTS (or PREVIEW_SSH_OPTS) when a different team key is used.
+PREVIEW_SSH_KEY="${PREVIEW_SSH_KEY:-$HOME/.ssh/agent_groups_preview}"
+PREVIEW_KNOWN_HOSTS="${PREVIEW_KNOWN_HOSTS:-$HOME/.ssh/known_hosts}"
+PREVIEW_SSH_OPTS="${PREVIEW_SSH_OPTS:--o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$PREVIEW_KNOWN_HOSTS -o ConnectTimeout=15}"
 PREVIEW_ORIGIN="${PREVIEW_ORIGIN:-https://43-153-79-19.sslip.io}"
 PREVIEW_DOMAIN="${PREVIEW_DOMAIN:-43-153-79-19.sslip.io}"
 PREVIEW_ROOT="${PREVIEW_ROOT:-/opt/agent-groups-preview}"
 PREVIEW_PORT_MIN="${PREVIEW_PORT_MIN:-9000}"
 PREVIEW_PORT_MAX="${PREVIEW_PORT_MAX:-9100}"
 PREVIEW_BACKEND_OFFSET="${PREVIEW_BACKEND_OFFSET:-10000}"
-PREVIEW_SSH_OPTS="${PREVIEW_SSH_OPTS:--o BatchMode=yes -o StrictHostKeyChecking=accept-new}"
 PREVIEW_PNPM="${PREVIEW_PNPM:-pnpm}"
+PREVIEW_NODE="${PREVIEW_NODE:-node}"
+PREVIEW_GO="${PREVIEW_GO:-go}"
+# Release toolchain (see .github/workflows/ci.yml and go.mod): Node 24,
+# pnpm 10, and the go version pinned in go.mod.
+PREVIEW_NODE_MAJOR="${PREVIEW_NODE_MAJOR:-24}"
+PREVIEW_PNPM_MAJOR="${PREVIEW_PNPM_MAJOR:-10}"
+PREVIEW_ALLOW_TOOLCHAIN_MISMATCH="${PREVIEW_ALLOW_TOOLCHAIN_MISMATCH:-}"
+PREVIEW_LOCK_TIMEOUT="${PREVIEW_LOCK_TIMEOUT:-30}"
+PREVIEW_LOCK_TTL="${PREVIEW_LOCK_TTL:-300}"
+PREVIEW_TTL_HOURS="${PREVIEW_TTL_HOURS:-24}"
 CADDYFILE="${CADDYFILE:-/etc/caddy/Caddyfile}"
 CADDY_PREVIEW_FILE="${CADDY_PREVIEW_FILE:-/etc/caddy/preview.caddy}"
 PREVIEW_MEMORY="${PREVIEW_MEMORY:-1g}"
@@ -95,6 +109,12 @@ require_name() {
   valid_name "$1" || die "invalid name '$1' (want [a-z0-9][a-z0-9._-]*)"
 }
 
+require_uint() {
+  case "${2:-}" in
+    ''|*[!0-9]*) die "invalid $1: '${2:-}' (want a non-negative integer)" ;;
+  esac
+}
+
 slugify() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's#[^a-z0-9._-]#-#g; s#-\{2,\}#-#g; s#^-*##; s#-*$##'
 }
@@ -107,55 +127,168 @@ sha256_hex() {
   fi
 }
 
-alloc_port() {
-  used="$(ssh_run "cat '$PREVIEW_ROOT'/state/*.env 2>/dev/null | sed -n 's/^PORT=//p'")"
-  p="$PREVIEW_PORT_MIN"
-  while [ "$p" -le "$PREVIEW_PORT_MAX" ]; do
+# Remote-host mkdir lock shared by port reservation and Caddy config edits.
+# Holds a timestamp in $lock/ts so a lock left by a dead process is reclaimed
+# once it is older than $ttl seconds.
+remote_lock_snippet() {
+  cat <<'LOCK'
+acquire_lock() {
+  lock="$1"; timeout="$2"; ttl="$3"
+  start="$(date +%s)"
+  while ! mkdir "$lock" 2>/dev/null; do
+    now="$(date +%s)"
+    ts="$(cat "$lock/ts" 2>/dev/null || echo 0)"
+    case "$ts" in ''|*[!0-9]*) ts=0 ;; esac
+    if [ "$ts" -gt 0 ] && [ $((now - ts)) -ge "$ttl" ]; then
+      rm -rf "$lock"
+      continue
+    fi
+    if [ $((now - start)) -ge "$timeout" ]; then
+      echo "preview lock is busy ($lock); remove it if stale" >&2
+      exit 6
+    fi
+    sleep 1
+  done
+  printf '%s\n' "$(date +%s)" > "$lock/ts"
+  trap 'rm -rf "$lock"' EXIT
+}
+LOCK
+}
+
+# Atomically validate/allocate a preview port and write a reservation file
+# under a remote lock, so concurrent `up` runs cannot pick the same port.
+reserve_port() {
+  local name="$1" explicit="$2" script="$3"
+  { remote_lock_snippet; cat <<'SCRIPT'
+set -euo pipefail
+name="$1"; explicit="$2"; script="$3"; min="$4"; max="$5"; offset="$6"; root="$7"; timeout="$8"; ttl="${9}"
+state="$root/state/$name.env"
+reserve="$root/state/$name.reserve"
+lock="$root/.lock"
+acquire_lock "$lock" "$timeout" "$ttl"
+if [ -e "$state" ] || [ -e "$reserve" ]; then
+  echo "preview '$name' already exists (preview.sh down --name $name first)" >&2
+  exit 2
+fi
+used="$(cat "$root"/state/*.env "$root"/state/*.reserve 2>/dev/null | sed -n 's/^PORT=//p' | tr '\n' ' ' || true)"
+if [ -n "$explicit" ]; then
+  case "$explicit" in ''|*[!0-9]*) echo "--port must be numeric" >&2; exit 3 ;; esac
+  if [ "$explicit" -lt "$min" ] || [ "$explicit" -gt "$max" ]; then
+    echo "--port out of range $min-$max" >&2
+    exit 3
+  fi
+  case " $used " in
+    *" $explicit "*) echo "--port $explicit is already in use by an existing preview" >&2; exit 4 ;;
+  esac
+  backend=$((explicit + offset))
+  if ss -ltn 2>/dev/null | grep -q ":$backend "; then
+    echo "--port $explicit is already in use (backend 127.0.0.1:$backend)" >&2
+    exit 4
+  fi
+  port="$explicit"
+else
+  port=""
+  p="$min"
+  while [ "$p" -le "$max" ]; do
     case " $used " in
       *" $p "*) ;;
       *)
-        backend=$((p + PREVIEW_BACKEND_OFFSET))
-        if ! ssh_run "ss -ltn 2>/dev/null | grep -q ':$backend '" >/dev/null 2>&1; then
-          printf '%s\n' "$p"
-          return 0
+        backend=$((p + offset))
+        if ! ss -ltn 2>/dev/null | grep -q ":$backend "; then
+          port="$p"
+          break
         fi
         ;;
     esac
     p=$((p + 1))
   done
-  return 1
+  if [ -z "$port" ]; then
+    echo "no free preview port in $min-$max" >&2
+    exit 5
+  fi
+fi
+backend=$((port + offset))
+umask 077
+tmp="$root/state/.$name.reserve.$$"
+printf 'NAME=%s\nPORT=%s\nBACKEND=%s\nSCRIPT=%s\n' "$name" "$port" "$backend" "$script" > "$tmp"
+chmod 600 "$tmp"
+mv "$tmp" "$reserve"
+printf '%s\n' "$port"
+SCRIPT
+  } | ssh_run "bash -s -- '$name' '$explicit' '$script' '$PREVIEW_PORT_MIN' '$PREVIEW_PORT_MAX' '$PREVIEW_BACKEND_OFFSET' '$PREVIEW_ROOT' '$PREVIEW_LOCK_TIMEOUT' '$PREVIEW_LOCK_TTL'"
+}
+
+# Keep the preview build on the release toolchain (Node 24, pnpm 10, go from
+# go.mod). A mismatch is rejected before building unless explicitly overridden.
+check_toolchain() {
+  local src="$1" expected_go got_go got_node got_pnpm problems=""
+  expected_go=""
+  if [ -f "$src/go.mod" ]; then
+    expected_go="$(awk '$1 == "go" { print $2; exit }' "$src/go.mod")"
+  fi
+  got_go="$("$PREVIEW_GO" version 2>/dev/null | sed -n 's/^go version go\([^ ]*\).*/\1/p' | head -n1 || true)"
+  if [ -n "$expected_go" ] && [ "$got_go" != "$expected_go" ]; then
+    problems="${problems}go ${expected_go} (go.mod) != ${got_go:-missing}; "
+  fi
+  got_node="$("$PREVIEW_NODE" -v 2>/dev/null || true)"
+  case "$got_node" in
+    v"$PREVIEW_NODE_MAJOR".*) ;;
+    *) problems="${problems}node ${PREVIEW_NODE_MAJOR}.x (release CI) != ${got_node:-missing}; " ;;
+  esac
+  got_pnpm="$(sh -c "$PREVIEW_PNPM -v" 2>/dev/null | head -n1 || true)"
+  case "$got_pnpm" in
+    "$PREVIEW_PNPM_MAJOR".*) ;;
+    *) problems="${problems}pnpm ${PREVIEW_PNPM_MAJOR}.x (release CI) != ${got_pnpm:-missing}; " ;;
+  esac
+  if [ -n "$problems" ]; then
+    if [ -n "$PREVIEW_ALLOW_TOOLCHAIN_MISMATCH" ]; then
+      log "warning: preview build toolchain differs from release: ${problems%; }"
+    else
+      die "preview build toolchain differs from release: ${problems%; } (set PREVIEW_ALLOW_TOOLCHAIN_MISMATCH=1 to override)"
+    fi
+  fi
 }
 
 ensure_remote_layout() {
-  ssh_run "mkdir -p '$PREVIEW_ROOT'/{state,caddy,data,scripts,context} && chmod 700 '$PREVIEW_ROOT/state' && touch '$CADDY_PREVIEW_FILE'"
+  ssh_run "umask 077 && mkdir -p '$PREVIEW_ROOT'/{state,caddy,data,scripts,context} && chmod 700 '$PREVIEW_ROOT' '$PREVIEW_ROOT/state' && touch '$CADDY_PREVIEW_FILE'"
 }
 
 ensure_caddy_import() {
-  ssh_run "
-    set -e
-    if [ ! -f '$CADDYFILE' ]; then echo 'missing $CADDYFILE' >&2; exit 1; fi
-    if ! grep -q '^import $CADDY_PREVIEW_FILE' '$CADDYFILE'; then
-      cp '$CADDYFILE' '$CADDYFILE.preview-backup'
-      printf '\n# acceptance preview instances (deploy/preview/preview.sh)\nimport %s\n' '$CADDY_PREVIEW_FILE' >> '$CADDYFILE'
-    fi
-  "
+  { remote_lock_snippet; cat <<'SCRIPT'
+set -euo pipefail
+caddyfile="$1"; previewfile="$2"; root="$3"; timeout="$4"; ttl="$5"
+acquire_lock "$root/.lock" "$timeout" "$ttl"
+if [ ! -f "$caddyfile" ]; then
+  echo "missing $caddyfile" >&2
+  exit 1
+fi
+if ! grep -qxF "import $previewfile" "$caddyfile"; then
+  cp "$caddyfile" "$caddyfile.preview-backup"
+  printf '\n# acceptance preview instances (deploy/preview/preview.sh)\nimport %s\n' "$previewfile" >> "$caddyfile"
+fi
+SCRIPT
+  } | ssh_run "bash -s -- '$CADDYFILE' '$CADDY_PREVIEW_FILE' '$PREVIEW_ROOT' '$PREVIEW_LOCK_TIMEOUT' '$PREVIEW_LOCK_TTL'"
 }
 
 sync_caddy() {
   ssh_run "
     set -e
-    { echo '# Generated by deploy/preview/preview.sh - do not edit by hand.'; cat '$PREVIEW_ROOT'/caddy/*.caddy 2>/dev/null || true; } > '$CADDY_PREVIEW_FILE.tmp'
-    mv '$CADDY_PREVIEW_FILE.tmp' '$CADDY_PREVIEW_FILE'
-    if ! caddy validate --config '$CADDYFILE' --adapter caddyfile >/tmp/preview-caddy-validate.log 2>&1; then
+    tmp=\$(mktemp '$CADDY_PREVIEW_FILE.XXXXXX')
+    log=\$(mktemp /tmp/preview-caddy-validate.XXXXXX)
+    trap 'rm -f \"\$tmp\" \"\$log\"' EXIT
+    { echo '# Generated by deploy/preview/preview.sh - do not edit by hand.'; cat '$PREVIEW_ROOT'/caddy/*.caddy 2>/dev/null || true; } > \"\$tmp\"
+    mv \"\$tmp\" '$CADDY_PREVIEW_FILE'
+    if ! caddy validate --config '$CADDYFILE' --adapter caddyfile >\"\$log\" 2>&1; then
       echo 'caddy config invalid; not reloading:' >&2
-      cat /tmp/preview-caddy-validate.log >&2
+      cat \"\$log\" >&2
       exit 1
     fi
     caddy reload --config '$CADDYFILE' --adapter caddyfile >/dev/null
   "
 }
 
-state_path() { printf '%s/state/%s.env' "$PREVIEW_ROOT" "$1"; }
+state_path()   { printf '%s/state/%s.env' "$PREVIEW_ROOT" "$1"; }
+reserve_path() { printf '%s/state/%s.reserve' "$PREVIEW_ROOT" "$1"; }
 
 cmd_up() {
   ref=""; name=""; script="start"; port=""
@@ -185,10 +318,14 @@ cmd_up() {
     [ -f "$script_src" ] || die "unknown script '$script' (no test/e2e/scripts/$script.yaml)"
   fi
 
-  ensure_remote_layout
-  if ssh_run "test -f '$(state_path "$name")'"; then
-    die "preview '$name' already exists (preview.sh down --name $name first)"
-  fi
+  require_uint PREVIEW_PORT_MIN "$PREVIEW_PORT_MIN"
+  require_uint PREVIEW_PORT_MAX "$PREVIEW_PORT_MAX"
+  require_uint PREVIEW_BACKEND_OFFSET "$PREVIEW_BACKEND_OFFSET"
+  require_uint PREVIEW_LOCK_TIMEOUT "$PREVIEW_LOCK_TIMEOUT"
+  require_uint PREVIEW_LOCK_TTL "$PREVIEW_LOCK_TTL"
+  require_uint PREVIEW_NODE_MAJOR "$PREVIEW_NODE_MAJOR"
+  require_uint PREVIEW_PNPM_MAJOR "$PREVIEW_PNPM_MAJOR"
+  [ "$PREVIEW_PORT_MIN" -le "$PREVIEW_PORT_MAX" ] || die "PREVIEW_PORT_MIN ($PREVIEW_PORT_MIN) is above PREVIEW_PORT_MAX ($PREVIEW_PORT_MAX)"
 
   explicit_port=""
   if [ -n "$port" ]; then
@@ -197,21 +334,59 @@ cmd_up() {
     esac
     [ "$port" -ge "$PREVIEW_PORT_MIN" ] && [ "$port" -le "$PREVIEW_PORT_MAX" ] || die "--port out of range $PREVIEW_PORT_MIN-$PREVIEW_PORT_MAX"
     explicit_port="$port"
-  else
-    port="$(alloc_port)" || die "no free preview port in $PREVIEW_PORT_MIN-$PREVIEW_PORT_MAX"
   fi
-  backend=$((port + PREVIEW_BACKEND_OFFSET))
-  if [ -n "$explicit_port" ]; then
-    if ssh_run "ss -ltn 2>/dev/null | grep -q ':$backend '" >/dev/null 2>&1; then
-      die "--port $port is already in use (backend 127.0.0.1:$backend)"
+
+  ensure_remote_layout
+
+  work=""
+  state_file="$(state_path "$name")"
+  reserve_file="$(reserve_path "$name")"
+  caddy_file="$PREVIEW_ROOT/caddy/$name.caddy"
+  image="ag-preview:$name"
+  container="ag-preview-$name"
+  owns=0
+  started=0
+  context_uploaded=0
+  state_written=0
+  caddy_written=0
+  keep_container=0
+  cleanup_up() {
+    local rc=$?
+    trap - EXIT
+    if [ -n "$work" ]; then rm -rf "$work" || true; fi
+    if [ "$keep_container" != 1 ] && [ "$owns" = 1 ]; then
+      if [ "$started" = 1 ]; then
+        ssh_run "docker rm -f '$container' >/dev/null 2>&1 || true" >/dev/null 2>&1 || true
+      fi
+      if [ "$state_written" = 1 ] || [ "$caddy_written" = 1 ]; then
+        ssh_run "rm -f '$state_file' '$caddy_file'" >/dev/null 2>&1 || true
+        if [ "$caddy_written" = 1 ]; then
+          sync_caddy >/dev/null 2>&1 || true
+        fi
+      fi
+      ssh_run "rm -f '$reserve_file'" >/dev/null 2>&1 || true
+      if [ "$context_uploaded" = 1 ]; then
+        ssh_run "rm -rf '$PREVIEW_ROOT/context/$name' '$PREVIEW_ROOT/data/$name'; docker image rm '$image' >/dev/null 2>&1 || true" >/dev/null 2>&1 || true
+      fi
     fi
-  fi
+    exit "$rc"
+  }
+  trap cleanup_up EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  log "==> reserving a preview port"
+  port="$(reserve_port "$name" "$explicit_port" "$script")" || die "could not reserve a preview port"
+  owns=1
+  backend=$((port + PREVIEW_BACKEND_OFFSET))
 
   work="$(mktemp -d "${TMPDIR:-/tmp}/ag-preview.XXXXXX")"
 
   log "==> building $ref ($short) with embedded web UI"
   mkdir -p "$work/src" "$work/ctx"
   git -C "$REPO_ROOT" archive "$sha" | tar -x -C "$work/src"
+  check_toolchain "$work/src"
   (
     cd "$work/src/web"
     sh -c "$PREVIEW_PNPM install --frozen-lockfile"
@@ -223,24 +398,14 @@ cmd_up() {
   touch "$work/src/internal/hub/webdist/files/.gitkeep"
   (
     cd "$work/src"
-    GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build \
+    GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$PREVIEW_GO" build \
       -ldflags "-X main.version=preview-$short" \
       -o "$work/ctx/agent-groups" ./cmd/agent-groups
   )
   cp "$SELF_DIR/Dockerfile" "$SELF_DIR/entrypoint.sh" "$work/ctx/"
 
-  image="ag-preview:$name"
-  container="ag-preview-$name"
-  started=0
-  keep_container=0
-  cleanup_up() {
-    rm -rf "$work"
-    if [ "$started" = 1 ] && [ "$keep_container" = 0 ]; then
-      ssh_run "docker rm -f '$container' >/dev/null 2>&1 || true" >/dev/null 2>&1 || true
-    fi
-  }
-  trap cleanup_up EXIT
   log "==> uploading build context and building $image on $PREVIEW_REMOTE"
+  context_uploaded=1
   tar -C "$work/ctx" -cf - . | ssh_run "mkdir -p '$PREVIEW_ROOT/context/$name' && tar -xf - -C '$PREVIEW_ROOT/context/$name'"
   ssh_run "cd '$PREVIEW_ROOT/context/$name' && docker build -q -t '$image' . >/dev/null"
 
@@ -256,6 +421,7 @@ cmd_up() {
 
   public_url="$PREVIEW_ORIGIN:$port"
   log "==> starting $container on 127.0.0.1:$backend (public $public_url)"
+  started=1
   ssh_run "rm -rf '$PREVIEW_ROOT/data/$name' && mkdir -p '$PREVIEW_ROOT/data/$name' || exit 1
     docker rm -f '$container' >/dev/null 2>&1 || true
     docker run -d --name '$container' \
@@ -267,7 +433,6 @@ cmd_up() {
       $script_env \
       -e PREVIEW_PUBLIC_URL='$public_url' \
       '$image' >/dev/null"
-  started=1
 
   log "==> waiting for the hub to answer"
   ok=""
@@ -298,7 +463,7 @@ cmd_up() {
   valid_token "$token" || die "invalid preview boss token"
 
   created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  state_file="$(state_path "$name")"
+  state_written=1
   {
     printf 'NAME=%s\n' "$name"
     printf 'PORT=%s\n' "$port"
@@ -310,13 +475,14 @@ cmd_up() {
     printf 'TOKEN=%s\n' "$token"
     printf 'PUBLIC_URL=%s\n' "$public_url"
     printf 'CREATED_AT=%s\n' "$created"
-  } | ssh_run "umask 077 && cat > '$state_file' && chmod 600 '$state_file'"
+  } | ssh_run "umask 077 && cat > '$state_file' && chmod 600 '$state_file' && rm -f '$reserve_file'"
+  caddy_written=1
   {
     printf '%s:%s {\n' "$PREVIEW_DOMAIN" "$port"
     printf '\tencode zstd gzip\n'
     printf '\treverse_proxy 127.0.0.1:%s\n' "$backend"
     printf '}\n'
-  } | ssh_run "cat > '$PREVIEW_ROOT/caddy/$name.caddy'"
+  } | ssh_run "cat > '$caddy_file'"
 
   ensure_caddy_import
   sync_caddy
@@ -335,6 +501,45 @@ preview_url() {
   printf '%s/?token=%s\n' "$pub" "$token"
 }
 
+# Remove one preview's container/state/Caddy block, its script file when no
+# other preview references it, and (with purge) its data/context/image.
+remove_preview() {
+  name="$1"; purge="${2:-}"
+  state_file="$(state_path "$name")"
+  reserve_file="$(reserve_path "$name")"
+  if ssh_run "test -f '$state_file'"; then
+    container="$(ssh_run "sed -n 's/^CONTAINER=//p' '$state_file' | head -n1")"
+    image="$(ssh_run "sed -n 's/^IMAGE=//p' '$state_file' | head -n1")"
+    script_name="$(ssh_run "sed -n 's/^SCRIPT=//p' '$state_file' | head -n1")"
+    valid_container "$container" || die "invalid state for '$name' (CONTAINER)"
+    valid_image "$image" || die "invalid state for '$name' (IMAGE)"
+    case "$script_name" in
+      ''|none) script_name="" ;;
+      *) valid_name "$script_name" || die "invalid state for '$name' (SCRIPT)" ;;
+    esac
+    ssh_run "docker rm -f '$container' >/dev/null 2>&1 || true
+      rm -f '$state_file' '$reserve_file' '$PREVIEW_ROOT/caddy/$name.caddy'"
+  else
+    container="ag-preview-$name"
+    image="ag-preview:$name"
+    script_name="$(ssh_run "sed -n 's/^SCRIPT=//p' '$reserve_file' | head -n1")"
+    case "$script_name" in
+      ''|none) script_name="" ;;
+      *) valid_name "$script_name" || die "invalid state for '$name' (SCRIPT)" ;;
+    esac
+    ssh_run "docker rm -f '$container' >/dev/null 2>&1 || true
+      rm -f '$reserve_file' '$PREVIEW_ROOT/caddy/$name.caddy'"
+  fi
+  sync_caddy
+  if [ -n "$script_name" ]; then
+    ssh_run "if ! grep -lsxF 'SCRIPT=$script_name' '$PREVIEW_ROOT'/state/*.env >/dev/null 2>&1; then rm -f '$PREVIEW_ROOT/scripts/$script_name.yaml'; fi"
+  fi
+  if [ -n "$purge" ]; then
+    ssh_run "rm -rf '$PREVIEW_ROOT/data/$name' '$PREVIEW_ROOT/context/$name'; docker image rm '$image' >/dev/null 2>&1 || true"
+  fi
+  log "preview '$name' removed"
+}
+
 cmd_down() {
   name=""; purge=""
   while [ $# -gt 0 ]; do
@@ -345,18 +550,53 @@ cmd_down() {
     esac
   done
   require_name "$name"
-  ssh_run "test -f '$(state_path "$name")'" || die "no preview named '$name'"
-  container="$(ssh_run "sed -n 's/^CONTAINER=//p' '$(state_path "$name")' | head -n1")"
-  image="$(ssh_run "sed -n 's/^IMAGE=//p' '$(state_path "$name")' | head -n1")"
-  valid_container "$container" || die "invalid state for '$name' (CONTAINER)"
-  valid_image "$image" || die "invalid state for '$name' (IMAGE)"
-  ssh_run "docker rm -f '$container' >/dev/null 2>&1 || true
-    rm -f '$(state_path "$name")' '$PREVIEW_ROOT/caddy/$name.caddy'"
-  sync_caddy
-  if [ -n "$purge" ]; then
-    ssh_run "rm -rf '$PREVIEW_ROOT/data/$name' '$PREVIEW_ROOT/context/$name'; docker image rm '$image' >/dev/null 2>&1 || true"
+  if ! ssh_run "test -f '$(state_path "$name")' || test -f '$(reserve_path "$name")'"; then
+    die "no preview named '$name'"
   fi
-  log "preview '$name' removed"
+  remove_preview "$name" "$purge"
+}
+
+cmd_gc() {
+  hours="$PREVIEW_TTL_HOURS"; purge=1
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --max-age-hours) hours="$2"; shift 2 ;;
+      --keep-data) purge=""; shift ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  require_uint PREVIEW_TTL_HOURS "$hours"
+  ensure_remote_layout
+  minutes=$((hours * 60))
+  old_files="$(ssh_run "find '$PREVIEW_ROOT/state' -maxdepth 1 -type f -mmin +$minutes -print 2>/dev/null")" || old_files=""
+  old_names=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case "$f" in
+      *.env)
+        n="${f##*/}"; old_names="${old_names}${n%.env}"$'\n' ;;
+      *.reserve)
+        n="${f##*/}"; old_names="${old_names}${n%.reserve}"$'\n' ;;
+    esac
+  done <<< "$old_files"
+  old_names="$(printf '%s' "$old_names" | sort -u)"
+  removed=0; failed=0
+  while IFS= read -r cname; do
+    [ -n "$cname" ] || continue
+    if ! valid_name "$cname"; then
+      log "gc: skipping invalid preview name '$cname'"
+      failed=$((failed + 1))
+      continue
+    fi
+    if ( remove_preview "$cname" "$purge" ); then
+      removed=$((removed + 1))
+    else
+      log "gc: failed to remove preview '$cname'"
+      failed=$((failed + 1))
+    fi
+  done <<< "$old_names"
+  log "gc: reclaimed $removed expired preview(s)"
+  [ "$failed" -eq 0 ] || die "gc failed for $failed preview(s)"
 }
 
 cmd_list() {
@@ -423,11 +663,12 @@ main() {
   case "$cmd" in
     up) cmd_up "$@" ;;
     down) cmd_down "$@" ;;
+    gc) cmd_gc "$@" ;;
     list) cmd_list "$@" ;;
     url) cmd_url "$@" ;;
     logs) cmd_logs "$@" ;;
     -h|--help|help) usage 0 ;;
-    *) die "unknown command '$cmd' (want up|down|list|url|logs)" ;;
+    *) die "unknown command '$cmd' (want up|down|gc|list|url|logs)" ;;
   esac
 }
 

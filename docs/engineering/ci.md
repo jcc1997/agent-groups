@@ -12,7 +12,7 @@
 - **python3 + git**：`make check` 的 `test-helpers` 运行 `python3 scripts/test-check-job.py`；`fmt-check`/`fmt` 通过 `git ls-files`（含未跟踪但未忽略的新文件）检查全仓 Go 文件，因此需要 git。
 - **DB schema**：当前只有单一 `internal/infra/sqlite/schema.sql`（`user_version = 100`），空库启动时一次建好；发布前的 schema 改动直接改这份文件，发布后只追加 `db.go` 的迁移。旧格式（v1–99）数据目录启动时直接拒绝且不改动任何文件（F21 覆盖）。
 - **Chromium**：仅 `make e2e` 需要，由 Playwright 安装/缓存。
-- **bash + git/tar/sed/mktemp**：`make test-preview` 的 `deploy/preview/preview.sh` 回归（本地 stub，无需真实 ssh/Docker）。
+- **bash + git/tar/sed/mktemp/find**：`make test-preview` 的 `deploy/preview/preview.sh` 回归（本地 stub，无需真实 ssh/Docker）。
 - **umask 022**：部分 Hub 节点默认 `umask 0077`；此时 `make check` 会在 `internal/node` 的 `TestInstallNodeUpdateFailureKeepsOldBinary` 报 `old exe mode changed to 700, want 755`——这是环境误报，不是产品回归。执行 `make check` / `make verify` 时用 `umask 022`（如 `umask 022 && make check`）。
 - 不需要模型凭据或 Hub token（E2E/distributed 用 fake runtime）；测试只使用一次性临时目录（`.dev/`、`./data` 仅开发用），不得触碰 `~/.agent-groups`。
 
@@ -28,9 +28,9 @@
 
 | 目标 | 覆盖 | 主要依赖/工具 | 参考耗时（本机 2026-12-20 实测） |
 |---|---|---|---|
-| `make check` | PR 门禁：`lint`（`fmt-check`：对 `git ls-files` 全仓 Go 文件跑 `gofmt -l`；+ `go vet ./...`）、`test`（`go test ./...` 全 Go 包，已含 `./test/architecture`）、`test-architecture`（显式 `go test ./test/architecture -count=1`，不吃缓存）、`test-helpers`（`scripts/test-bootstrap-watch.sh`、`scripts/test-check-job.py`、`scripts/test-deploy-backup.sh`）、`web-check`（`cd web && pnpm typecheck`）、`test-web`（Web Vitest 全套 `web/test/**/*.test.ts`）、`test-preview`（preview 脚本回归）。ENG-12 起包含架构契约与 helper 自测，gofmt 覆盖全仓 | Go 1.27+、Node 24 + pnpm、`web/node_modules`、bash/git、python3、sqlite3 CLI；不需要 Chromium/凭据 | 参考耗时以本机实测为准（共享机器高负载时 Go 测试曾约 2m）；arch ~2s；helper 自测：bootstrap-watch <1s、check-job ~2s、deploy-backup ~10–40s（取决于机器负载）；preview ~6s（高负载可到 ~30s） |
+| `make check` | PR 门禁：`lint`（`fmt-check`：对 `git ls-files` 全仓 Go 文件跑 `gofmt -l`；+ `go vet ./...`）、`test`（`go test ./...` 全 Go 包，已含 `./test/architecture`）、`test-architecture`（显式 `go test ./test/architecture -count=1`，不吃缓存）、`test-helpers`（`scripts/test-bootstrap-watch.sh`、`scripts/test-check-job.py`、`scripts/test-deploy-backup.sh`）、`web-check`（`cd web && pnpm typecheck`）、`test-web`（Web Vitest 全套 `web/test/**/*.test.ts`）、`test-preview`（preview 脚本回归）。ENG-12 起包含架构契约与 helper 自测，gofmt 覆盖全仓 | Go 1.27+、Node 24 + pnpm、`web/node_modules`、bash/git、python3、sqlite3 CLI；不需要 Chromium/凭据 | 参考耗时以本机实测为准（共享机器高负载时 Go 测试曾约 2m）；arch ~2s；helper 自测：bootstrap-watch <1s、check-job ~2s、deploy-backup ~10–40s（取决于机器负载）；preview ~25s（25 个用例，高负载可到 ~40s） |
 | `make test-web` | 仅 `cd web && pnpm test:unit`：Vitest + jsdom + Pinia，全部 `web/test/**/*.test.ts` 用例；无 Hub、浏览器、网络、凭据。**需要 Node 24**（Node 20 在 undici 下失败） | Node 24 + pnpm、`web/node_modules` | 随机器负载与用例数变化，以本机实测为准 |
-| `make test-preview` | `bash test/preview/preview_test.sh`：`deploy/preview/preview.sh` 的 14 个回归用例（`--pr` 注入不执行且不落 `REF`；`--script`/`--name` 非法值与换行在远端调用前拒绝；`up` 清空数据目录、只读挂载剧本、`--script none` 启动空 Hub；两次 `up` 得到不同随机 token；`list` 不 source state 且 Docker 调用前校验 `CONTAINER`/`IMAGE`；token 形状校验；token 失败清理孤儿容器；显式 `--port` 冲突拒绝与自动分配跳过占用端口；正常 `up`/`list`/`url`/`logs`/`down`）。全部本地 stub，不连 Hub 主机、不读写 `~/.agent-groups` | bash、git、tar、sed、mktemp；无需 Go/Node/网络/凭据 | 约 6s（高负载时可到 ~30s） |
+| `make test-preview` | `bash test/preview/preview_test.sh`：`deploy/preview/preview.sh` 的 25 个回归用例（`--pr` 注入不执行且不落 `REF`；`--script`/`--name` 非法值与换行在远端调用前拒绝；`up` 清空数据目录、只读挂载剧本、`--script none` 启动空 Hub；两次 `up` 得到不同随机 token；`list` 不 source state 且 Docker 调用前校验 `CONTAINER`/`IMAGE`；token 形状校验；token 失败清理孤儿容器；显式 `--port` 冲突拒绝（含其他 preview state 占用）、自动分配跳过占用端口、端口锁忙/过期、并发 `up` 分配不同端口；`up` 在 Caddy 失败/构建失败/toolchain 不匹配时清理容器/状态/Caddy/预留/context/data；`down` 在无其他引用时删除 script 并保留共享 script；`gc` 回收过期 preview；SSH 默认 `StrictHostKeyChecking=yes` + known_hosts；Dockerfile 基础镜像 digest；正常 `up`/`list`/`url`/`logs`/`down`）。全部本地 stub，不连 Hub 主机、不读写 `~/.agent-groups` | bash、git、tar、sed、mktemp、find；无需 Go/Node/网络/凭据 | 约 25s（高负载时可到 ~40s） |
 | `make test-architecture` | `go test ./test/architecture -count=1`：G2 依赖边界规则、workflow/CI 门禁结构断言、Makefile 门禁覆盖断言（ENG-12）；`make check` 与 `make test-contract` 都会运行 | Go 1.27+ | 约 2s |
 | `make test-helpers` | `bash scripts/test-bootstrap-watch.sh` + `python3 scripts/test-check-job.py` + `bash scripts/test-deploy-backup.sh`：仓库 helper 自测，全部使用一次性临时目录/stub，不触碰正式数据目录 | bash、python3、sqlite3 CLI、git/tar/sed/mktemp | 见 `make check`；deploy-backup 覆盖备份/恢复/回滚与权限（23 checks） |
 | `make test-contract` | 两组契约套件（见下）：`test-architecture`（G2 架构边界、workflow `run:` 插值静态检查与 CI/发布门禁结构、Makefile 门禁结构）、R1 runtime conformance ×3 | Go 1.27+；无浏览器/pnpm/sqlite3/凭据 | 约 43s（runtime ~41s，架构 ~1.7s） |
@@ -67,15 +67,18 @@ bash scripts/test-deploy-backup.sh       # stub ssh/scp/systemctl/curl，验证 
 
 ### make test-preview
 
-`bash test/preview/preview_test.sh`：针对 `deploy/preview/preview.sh`（验收预览工具链）的 14 个 shell 回归用例。脚本把 `ssh`/`docker`/`caddy`/`curl`/`ss`/`go` 替换为本地 stub，在一次性临时目录里搭建临时 git 仓库、`PREVIEW_ROOT` 与 `CADDYFILE`；**不发起真实 ssh、不调用 Hub 主机上的 Docker/Caddy、不读写 `~/.agent-groups` 或生产数据**。覆盖：
+`bash test/preview/preview_test.sh`：针对 `deploy/preview/preview.sh`（验收预览工具链）的 25 个 shell 回归用例。脚本把 `ssh`/`docker`/`caddy`/`curl`/`ss`/`go`/`node`/`pnpm` 替换为本地 stub，在一次性临时目录里搭建临时 git 仓库、`PREVIEW_ROOT` 与 `CADDYFILE`；**不发起真实 ssh、不调用 Hub 主机上的 Docker/Caddy、不读写 `~/.agent-groups` 或生产数据**。覆盖：
 
 - `up` 清空数据目录，脚本从 `test/e2e/scripts/<name>.yaml` 发布并只读挂载到 `/scripts/<name>.yaml`，容器带 `AG_E2E_FAKE_RUNTIME=1`/`AG_FAKE_SCRIPT`/`AG_FAKE_SCRIPT_SPEED=1`（默认 `start`，也测具名剧本）；`--script none` 不挂剧本、不启用 fake runtime；
 - 两次 `up` 从 Hub 首启日志的 `open: …?token=…` 行读到不同随机 token，并输出对应 URL；
 - `--pr` 的 git ref 含命令替换时不执行、state 不写 `REF`；`--script` 非法值（含路径穿越）与 `--name`/`--script` 换行多行值在远端副作用前拒绝；
 - `list` 逐行解析 state 字段、从不 source；state 里伪造的命令替换不执行；非法 `CONTAINER` 不送 `docker inspect`，输出 `status=invalid`；`CONTAINER`/`IMAGE` 在 `down`/`logs` 前校验；
-- 容器输出的 boss token 形状校验；token 失败（含 shell 元字符）时清理已启动的孤儿容器且不写 state/caddy；显式 `--port` 对应后端端口被占用时在构建前拒绝；自动分配端口跳过已占用后端；正常 `up` → `list` → `url` → `logs` → `down` 流程仍可用。
+- 容器输出的 boss token 形状校验；token 失败（含 shell 元字符）时清理已启动的孤儿容器且不写 state/caddy；显式 `--port` 对应后端端口被占用或已被其他 preview state/预留占用时在构建前拒绝；自动分配端口跳过已占用后端；端口锁忙时拒绝并保留他人锁，过期锁会被回收；两个并发 `up` 通过锁+预留分到不同端口；
+- `up` 的统一 `EXIT` cleanup：Caddy validate 失败时清理新容器、state、预留、Caddy block 与 context/data，并把新 block 从 `preview.caddy` 撤回；本地构建失败时清理端口预留；toolchain 与发布不一致（Node 非 24、pnpm 非 10、go 非 `go.mod` 版本）时拒绝构建且不留预留/state；
+- `down` 删除无其他 preview 引用的 script、保留仍被引用的共享 script；`gc --max-age-hours` 回收过期 preview（容器/状态/Caddy/data/context）并保留新 preview；`PREVIEW_ROOT` 0700、`state` 0700、state 文件 0600；
+- SSH 默认参数为 `StrictHostKeyChecking=yes`、`BatchMode=yes`、`UserKnownHostsFile=<PREVIEW_KNOWN_HOSTS>`（无 `accept-new`，无个人日期密钥默认）；`Dockerfile` 的 `FROM` 锁定 `alpine:3.20@sha256:<64 hex>`；正常 `up` → `list` → `url` → `logs` → `down` 流程仍可用。
 
-`set -euo pipefail`，无 skip 开关，任一断言失败非零退出。耗时约 6s（共享机器高负载时曾到 ~30s）。
+`set -euo pipefail`，无 skip 开关，任一断言失败非零退出。耗时约 25s（共享机器高负载时曾到 ~36–40s）；ENG-12 新增的 token 失败清理、显式端口冲突、自动分配跳过占用端口 3 个用例保留。
 
 ### make test-contract
 
