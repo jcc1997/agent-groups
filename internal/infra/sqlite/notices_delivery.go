@@ -258,28 +258,68 @@ func (c *conn) InsertDeliveryWithSeq(ctx context.Context, d shared.Delivery) (sh
 	return c.insertDelivery(ctx, d, false)
 }
 
+// Delivery terminal states: once a row is applied or failed it is immutable
+// (only RequeueDelivery moves a failed row back to pending). Conditional
+// updates below use `status NOT IN ('applied','failed')` (legacy queued/sent
+// are non-terminal) so a late send result cannot overwrite a cancelled row
+// with applied, and a cancellation cannot overwrite an already-applied row.
+const nonTerminalDeliveryStatuses = `status NOT IN ('applied','failed')`
+
 func (c *conn) UpdateDelivery(ctx context.Context, id, status, appliedMode string, degraded bool, lastError string) error {
 	_, err := c.exec(ctx,
-		`UPDATE deliveries SET status = ?, applied_mode = CASE WHEN ? = '' THEN applied_mode ELSE ? END, degraded = ?, last_error = ?, attempts = attempts + 1 WHERE id = ?`,
+		`UPDATE deliveries SET status = ?, applied_mode = CASE WHEN ? = '' THEN applied_mode ELSE ? END, degraded = ?, last_error = ?, attempts = attempts + 1 WHERE id = ? AND `+nonTerminalDeliveryStatuses,
 		normalizeDeliveryStatus(status), appliedMode, appliedMode, boolInt(degraded), nullable(lastError), id)
 	return err
 }
 
 // FinalizeDelivery sets the terminal status without incrementing attempts.
+// Terminal rows (applied/failed) are never overwritten.
 func (c *conn) FinalizeDelivery(ctx context.Context, id, status, appliedMode, lastError string) error {
-	_, err := c.exec(ctx,
-		`UPDATE deliveries SET status = ?, applied_mode = CASE WHEN ? = '' THEN applied_mode ELSE ? END, last_error = ? WHERE id = ?`,
-		normalizeDeliveryStatus(status), appliedMode, appliedMode, nullable(lastError), id)
+	_, err := c.finalizeDeliveryCAS(ctx, id, status, appliedMode, lastError)
 	return err
 }
 
+// FinalizeDeliveryCAS finalises a non-terminal row and reports whether it
+// changed; false means the row was already terminal and left untouched.
+func (c *conn) FinalizeDeliveryCAS(ctx context.Context, id, status, appliedMode, lastError string) (bool, error) {
+	return c.finalizeDeliveryCAS(ctx, id, status, appliedMode, lastError)
+}
+
+func (c *conn) finalizeDeliveryCAS(ctx context.Context, id, status, appliedMode, lastError string) (bool, error) {
+	res, err := c.exec(ctx,
+		`UPDATE deliveries SET status = ?, applied_mode = CASE WHEN ? = '' THEN applied_mode ELSE ? END, last_error = ? WHERE id = ? AND `+nonTerminalDeliveryStatuses,
+		normalizeDeliveryStatus(status), appliedMode, appliedMode, nullable(lastError), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // FinalizeDeliveryFailure finalises a row as failed together with its F2 I1
-// failure class (abandoned = dead-letter, deferred = re-offer later).
+// failure class (abandoned = dead-letter, deferred = re-offer later). A failed
+// row may be re-classified (deferred → abandoned dead-letter), but an applied
+// row is terminal and is never overwritten.
 func (c *conn) FinalizeDeliveryFailure(ctx context.Context, id, failureClass, lastError string) error {
 	_, err := c.exec(ctx,
-		`UPDATE deliveries SET status = 'failed', failure_class = ?, last_error = ? WHERE id = ?`,
+		`UPDATE deliveries SET status = 'failed', failure_class = ?, last_error = ? WHERE id = ? AND status != 'applied'`,
 		nullable(failureClass), nullable(lastError), id)
 	return err
+}
+
+// FinalizeDeliveryFailureCAS reports whether the failure transitioned an
+// active row to failed; false means the row was already terminal (applied or
+// failed) and was left untouched. Cancellation callers use this so a row that
+// won as applied — or was already failed by another cause — is not rewritten.
+func (c *conn) FinalizeDeliveryFailureCAS(ctx context.Context, id, failureClass, lastError string) (bool, error) {
+	res, err := c.exec(ctx,
+		`UPDATE deliveries SET status = 'failed', failure_class = ?, last_error = ? WHERE id = ? AND `+nonTerminalDeliveryStatuses,
+		nullable(failureClass), nullable(lastError), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // GetDelivery returns one delivery row by id.

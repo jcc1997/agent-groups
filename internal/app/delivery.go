@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -748,6 +749,9 @@ func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapsho
 	}
 	applied, lastErr := a.sendWithRetry(ctx, agentID, deliveryText, stored.ID, stored.Seq)
 	if lastErr != nil {
+		if errors.Is(lastErr, errDeliveryCancelled) {
+			return false
+		}
 		if a.deliveryErrorTerminal(ctx, agentID, lastErr) {
 			a.failDeliveryRow(ctx, stored, a.classifyDeliverySendError(ctx, agentID, lastErr), lastErr.Error(), true)
 		} else if snapshotJSON != "" && ctx.Err() == nil {
@@ -776,7 +780,17 @@ func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapsho
 			return false
 		}
 	}
-	_ = a.store.FinalizeDelivery(ctx, stored.ID, shared.DeliveryApplied, string(applied), "")
+	changed, ferr := a.store.FinalizeDeliveryCAS(ctx, stored.ID, shared.DeliveryApplied, string(applied), "")
+	if ferr != nil {
+		a.log.Warn("finalize system delivery failed", "agentId", agentID, "deliveryId", stored.ID, "error", ferr)
+		a.notePendingDelivery(agentID)
+		return false
+	}
+	if !changed {
+		// A concurrent node revoke cancelled the row: keep it failed.
+		a.clearDeliveryCancelled(stored.ID)
+		return false
+	}
 	return true
 }
 
@@ -838,15 +852,14 @@ func (a *App) sendWithRetryInterrupt(ctx context.Context, agentID, text, request
 	)
 	interruptState := &interruptSendState{replaySteer: requestedSteer}
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		if a.isDeliveryCancelled(requestID) {
+		if a.consumeDeliveryCancelled(ctx, requestID) {
 			return "", errDeliveryCancelled
 		}
 		// Mark dispatched BEFORE the wire attempt so a crash mid-send is
 		// visible as `dispatched` for replay. Attempts are counted on failures.
+		// The store refuses terminal rows, so a cancelled row stays failed.
 		_ = a.store.FinalizeDelivery(ctx, requestID, shared.DeliveryDispatched, "", "")
-		if a.isDeliveryCancelled(requestID) {
-			_ = a.store.FinalizeDeliveryFailure(ctx, requestID, deliveryFailureDeferred.String(),
-				"site changed: delivery room is no longer the agent's current site")
+		if a.consumeDeliveryCancelled(ctx, requestID) {
 			return "", errDeliveryCancelled
 		}
 		if interrupt {
@@ -855,12 +868,17 @@ func (a *App) sendWithRetryInterrupt(ctx context.Context, agentID, text, request
 			applied, lastErr = a.sendDeliverySeqMode(ctx, agentID, text, requestID, seq, runtime.ModeFollowup)
 		}
 		if lastErr == nil {
+			// A cancellation that landed while we waited for the node wins:
+			// consume it so the caller does not finalise this row applied.
+			if a.consumeDeliveryCancelled(ctx, requestID) {
+				return "", errDeliveryCancelled
+			}
 			return applied, nil
 		}
 		a.log.Warn("delivery attempt failed", "agentId", agentID, "attempt", attempt, "max", maxAttempts, "error", lastErr)
-		if a.isDeliveryCancelled(requestID) {
-			// A site change cancelled this row while we were waiting for the
-			// node: keep it failed (do not overwrite with pending).
+		if a.consumeDeliveryCancelled(ctx, requestID) {
+			// A site change / node revoke cancelled this row while we were
+			// waiting for the node: keep it failed (do not overwrite with pending).
 			return "", errDeliveryCancelled
 		}
 		// Transport-class errors keep the row pending with last_error (never

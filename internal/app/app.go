@@ -156,12 +156,13 @@ type App struct {
 	inflight   map[string]map[string]bool
 
 	// M6.5 delivery serialization: one mutex per agent across live batches,
-	// replay and backlog sends (seq order must never be violated), plus markers
-	// for rows cancelled by a site change while a send was being prepared.
+	// replay and backlog sends (seq order must never be violated), plus bounded
+	// markers for rows cancelled by a site change / node revoke while a send
+	// was being prepared or was in flight.
 	deliveryLocksMu   sync.Mutex
 	deliveryLocks     map[string]*sync.Mutex
 	deliveryCancelMu  sync.Mutex
-	deliveryCancelled map[string]bool
+	deliveryCancelled map[string]deliveryCancelMarker
 
 	// Per-agent explicit lifecycle serialization (start/stop/restart/continue/
 	// reset_session/archive/config runtime changes): a slow runtime Spawn/Stop

@@ -125,6 +125,9 @@ type Queries interface {
 	// Seq set. Empty Status defaults to pending; legacy queued/sent are
 	// normalized to pending/dispatched.
 	InsertDeliveryWithSeq(ctx context.Context, d shared.Delivery) (shared.Delivery, error)
+	// UpdateDelivery updates a non-terminal row (pending/dispatched); it is a
+	// no-op once the row is terminal (applied/failed) so a late result can
+	// never revive or overwrite a cancelled delivery.
 	UpdateDelivery(ctx context.Context, id, status, appliedMode string, degraded bool, lastError string) error
 	ListDeliveriesByStatus(ctx context.Context, status string, limit int) ([]shared.Delivery, error)
 	// ListDeliveriesForReplay returns one agent's deliveries ordered by seq
@@ -137,10 +140,24 @@ type Queries interface {
 	// ListPendingDeliveryAgents returns distinct agents with pending/dispatched
 	// deliveries for hub-startup replay enumeration.
 	ListPendingDeliveryAgents(ctx context.Context) ([]string, error)
+	// FinalizeDelivery sets a terminal/non-terminal status on a still-active
+	// row (no attempts increment). It never overwrites a terminal row
+	// (applied/failed).
 	FinalizeDelivery(ctx context.Context, id, status, appliedMode, lastError string) error
+	// FinalizeDeliveryCAS is FinalizeDelivery that reports whether the row was
+	// actually updated: false means the row was already terminal (applied or
+	// failed) and was left untouched. Used to fence late applied results
+	// against a concurrent site-change / node-revoke cancellation.
+	FinalizeDeliveryCAS(ctx context.Context, id, status, appliedMode, lastError string) (bool, error)
 	// FinalizeDeliveryFailure finalises a row as failed with its I1 class
-	// (abandoned = dead-letter, deferred = re-offered later).
+	// (abandoned = dead-letter, deferred = re-offered later). An applied row
+	// is terminal and is never overwritten; a failed row may be re-classified
+	// (deferred → abandoned).
 	FinalizeDeliveryFailure(ctx context.Context, id, failureClass, lastError string) error
+	// FinalizeDeliveryFailureCAS transitions an active (non-terminal) row to
+	// failed and reports whether it won; false means the row was already
+	// applied/failed and was left untouched.
+	FinalizeDeliveryFailureCAS(ctx context.Context, id, failureClass, lastError string) (bool, error)
 	// GetDelivery returns one delivery row by id.
 	GetDelivery(ctx context.Context, id string) (shared.Delivery, bool, error)
 	// RequeueDelivery moves a failed row back to pending (same id/seq),
