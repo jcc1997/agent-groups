@@ -9,7 +9,7 @@ import { formatMessageDayLabel } from './format'
  * - a new local day renders a date separator before its first message;
  * - long messages collapse unless they are the latest message.
  *
- * Pure functions so CoS Chat, BossRoom and room/leader pages share one rule
+ * Pure functions so CoS Chat and room/leader pages share one rule
  * set and can be unit-tested without real layout.
  */
 

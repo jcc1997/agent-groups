@@ -2,7 +2,6 @@
 import { computed } from 'vue'
 import type { PageProps, Route } from '../types'
 import DesktopLeaderPage from './leader/DesktopLeaderPage.vue'
-import DesktopCoSPage from './leader/DesktopCoSPage.vue'
 import DesktopProjectPage from './project/DesktopProjectPage.vue'
 import NotFoundPage from './NotFoundPage.vue'
 import SettingsPage from './SettingsPage.vue'
@@ -23,7 +22,6 @@ const pageProps = computed<PageProps>(() => ({
   onNavigate: props.onNavigate,
 }))
 
-const isCoS = computed(() => props.route.name === 'cos')
 const isLeaders = computed(
   () =>
     props.route.name === 'leaders' ||
@@ -42,10 +40,7 @@ const isProjects = computed(
 </script>
 
 <template>
-  <template v-if="isCoS">
-    <DesktopCoSPage v-bind="pageProps" />
-  </template>
-  <template v-else-if="isLeaders">
+  <template v-if="isLeaders">
     <DesktopLeaderPage v-bind="pageProps" />
   </template>
   <template v-else-if="isProjects">

@@ -1,7 +1,7 @@
 import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import BossRoom from '../../src/components/BossRoom.vue'
+import BossConversation from '../../src/components/BossConversation.vue'
 import type { LeaderMessage } from '../../src/lib/leaderView'
 import type { CoS } from '../../src/types'
 
@@ -45,13 +45,13 @@ function mockScroll(element: HTMLElement, height: () => number) {
   return { scrollTop: () => scrollTop }
 }
 
-function setupBossRoom(extra: Record<string, unknown> = {}, count = 20) {
+function setupBossConversation(extra: Record<string, unknown> = {}, count = 20) {
   let height = count * 50
-  const wrapper = mount(BossRoom, {
+  const wrapper = mount(BossConversation, {
     props: { cos, messages: messages(count), onSend: vi.fn(), ...extra },
     attachTo: document.body,
   })
-  const element = wrapper.get('.boss-room-body').element as HTMLElement
+  const element = wrapper.get('.cos-chat-body').element as HTMLElement
   const scroll = mockScroll(element, () => height)
   return {
     wrapper,
@@ -63,15 +63,15 @@ function setupBossRoom(extra: Record<string, unknown> = {}, count = 20) {
   }
 }
 
-describe('BossRoom chat scrolling', () => {
+describe('Boss conversation chat scrolling', () => {
   it('opens on the newest message', async () => {
-    const { scrollTop } = setupBossRoom()
+    const { scrollTop } = setupBossConversation()
     await nextTick()
     expect(scrollTop()).toBe(20 * 50 - CLIENT_HEIGHT)
   })
 
   it('follows new messages while at the bottom', async () => {
-    const { wrapper, scrollTop, grow } = setupBossRoom()
+    const { wrapper, scrollTop, grow } = setupBossConversation()
     await nextTick()
 
     grow(50)
@@ -83,11 +83,11 @@ describe('BossRoom chat scrolling', () => {
   })
 
   it('does not jump and shows a hint when a message arrives while reading', async () => {
-    const { wrapper, element, scrollTop, grow } = setupBossRoom()
+    const { wrapper, element, scrollTop, grow } = setupBossConversation()
     await nextTick()
 
     element.scrollTop = 100
-    await wrapper.get('.boss-room-body').trigger('scroll')
+    await wrapper.get('.cos-chat-body').trigger('scroll')
 
     grow(50)
     await wrapper.setProps({ messages: messages(21) })
@@ -103,16 +103,16 @@ describe('BossRoom chat scrolling', () => {
 
   it('asks for an earlier page near the top, once per page', async () => {
     const onLoadEarlier = vi.fn()
-    const { wrapper, element } = setupBossRoom({ hasEarlier: true, onLoadEarlier })
+    const { wrapper, element } = setupBossConversation({ hasEarlier: true, onLoadEarlier })
     await nextTick()
 
     element.scrollTop = 0
-    await wrapper.get('.boss-room-body').trigger('scroll')
+    await wrapper.get('.cos-chat-body').trigger('scroll')
     expect(onLoadEarlier).toHaveBeenCalledTimes(1)
 
     await wrapper.setProps({ loadingEarlier: true })
     element.scrollTop = 0
-    await wrapper.get('.boss-room-body').trigger('scroll')
+    await wrapper.get('.cos-chat-body').trigger('scroll')
     expect(onLoadEarlier).toHaveBeenCalledTimes(1)
   })
 })

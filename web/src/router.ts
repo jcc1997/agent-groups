@@ -165,9 +165,6 @@ export function routePath(route: Route): string {
     }
     case 'leader-config':
       return `/agents/${encodeURIComponent(route.leaderId)}`
-    // CoS opens inside the rooms workspace.
-    case 'cos':
-      return '/rooms'
     case 'projects':
       return '/projects'
     case 'project':
@@ -212,15 +209,6 @@ export function routeMeta(route: Route): RouteMeta {
         depth: 2,
         title: 'Leader 配置',
         backPath: `/rooms/${encodeURIComponent(route.leaderId)}`,
-        backLabel: '房间',
-      }
-    case 'cos':
-      return {
-        section: 'leaders',
-        view: 'detail',
-        depth: 1,
-        title: 'CoS',
-        backPath: '/rooms',
         backLabel: '房间',
       }
     case 'projects':
