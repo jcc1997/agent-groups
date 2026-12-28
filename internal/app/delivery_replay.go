@@ -578,29 +578,46 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		// (leader exception / niuma team room), while messages never meant for
 		// this agent are dropped from the row and never replayed to it.
 		siteRoomID, _, ok, serr := a.resolveSiteRoomID(ctx, a.store, row.AgentID)
-		allowed := serr == nil
-		if allowed {
-			kept := make([]shared.Message, 0, len(msgs))
-			for _, m := range msgs {
-				deliverable, derr := a.messageDeliverableTo(ctx, a.store, row.AgentID, m, siteRoomID, ok)
-				if derr != nil {
-					allowed = false
-					break
-				}
-				if deliverable {
-					kept = append(kept, m)
-					continue
-				}
-				_, office, routable, rerr := a.officeRoomRoutability(ctx, a.store, m)
-				if rerr == nil && office && routable {
-					continue // office message addressed to someone else: never replay to this agent
-				}
-				allowed = false
+		if serr != nil {
+			// Transient store/context error: keep the row pending (never
+			// finalise it as a site change); auto-drain/hello replay retries.
+			a.log.Warn("delivery replay deferred: resolve site failed", "deliveryId", row.ID,
+				"agentId", row.AgentID, "error", serr)
+			return replayDeferred
+		}
+		kept := make([]shared.Message, 0, len(msgs))
+		allowed := true
+		transient := false
+		for _, m := range msgs {
+			deliverable, derr := a.messageDeliverableTo(ctx, a.store, row.AgentID, m, siteRoomID, ok)
+			if derr != nil {
+				a.log.Warn("delivery replay deferred: routing check failed", "deliveryId", row.ID,
+					"agentId", row.AgentID, "messageId", m.ID, "error", derr)
+				transient = true
 				break
 			}
-			if allowed {
-				msgs = kept
+			if deliverable {
+				kept = append(kept, m)
+				continue
 			}
+			_, office, routable, rerr := a.officeRoomRoutability(ctx, a.store, m)
+			if rerr != nil {
+				a.log.Warn("delivery replay deferred: office routing check failed", "deliveryId", row.ID,
+					"agentId", row.AgentID, "messageId", m.ID, "error", rerr)
+				transient = true
+				break
+			}
+			if office && routable {
+				continue // office message addressed to someone else: never replay to this agent
+			}
+			allowed = false
+			break
+		}
+		if transient {
+			return replayDeferred
+		}
+		if allowed {
+			msgs = kept
 		}
 		if !allowed {
 			a.failDeliveryRow(ctx, row, deliveryFailureDeferred, "site changed: delivery room is no longer the agent's site", false)
