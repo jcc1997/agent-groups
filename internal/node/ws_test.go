@@ -87,14 +87,17 @@ func (h *fakeHub) handle(w http.ResponseWriter, r *http.Request) {
 	h.hellos = append(h.hellos, hello)
 	h.conn = conn
 	h.mu.Unlock()
-	select {
-	case h.helloCh <- hello:
-	default:
-	}
 	welcomePayload, _ := json.Marshal(h.welcome)
 	if err := conn.Write(context.Background(), websocket.MessageText,
 		mustJSON(nodewire.Frame{Type: nodewire.TypeNodeWelcome, Payload: welcomePayload})); err != nil {
 		return
+	}
+	// Only expose the hello after node.welcome is written: callers waitHello
+	// and immediately send commands on the same connection, and concurrent
+	// writes on one WebSocket connection are not allowed.
+	select {
+	case h.helloCh <- hello:
+	default:
 	}
 	for {
 		typ, data, err := conn.Read(context.Background())
