@@ -28,6 +28,7 @@ const (
 type turnState struct {
 	visible        bool
 	noReply        bool
+	active         bool // a turn.started or tool call has marked the current turn
 	roomID         string
 	last           *shared.LastTurn
 	reminded       bool // reminder sent for the current no-reply streak
@@ -46,6 +47,11 @@ type obsSpanHandle struct {
 }
 
 // turnStarted resets per-turn flags (called on runtime turn.started).
+// Runtime events travel the node wire while MCP tool calls arrive over HTTP,
+// so a fast tool call from the new turn can reach the Hub before its
+// turn.started event. In that case the tool call already opened the turn
+// (active=true); a late turn.started must not wipe its visible/no_reply mark
+// or the reply contract would misclassify the turn and send a bogus reminder.
 func (a *App) turnStarted(agentID string) {
 	a.turnsMu.Lock()
 	defer a.turnsMu.Unlock()
@@ -54,11 +60,29 @@ func (a *App) turnStarted(agentID string) {
 		st = &turnState{}
 		a.turns[agentID] = st
 	}
+	if st.active {
+		return
+	}
 	st.visible = false
 	st.noReply = false
 	st.roomID = ""
 	st.startedAt = time.Now().UTC()
 	st.usage = nil
+	st.active = true
+}
+
+// markTurnOpenedLocked opens the current turn if a tool call arrived before
+// its turn.started runtime event (clearing previous-turn reply flags).
+func markTurnOpenedLocked(st *turnState) {
+	if st.active {
+		return
+	}
+	st.visible = false
+	st.noReply = false
+	st.roomID = ""
+	st.startedAt = time.Now().UTC()
+	st.usage = nil
+	st.active = true
 }
 
 // markTurnVisible records a visible outbound message in the current turn.
@@ -70,6 +94,7 @@ func (a *App) markTurnVisible(agentID, roomID string) {
 		st = &turnState{}
 		a.turns[agentID] = st
 	}
+	markTurnOpenedLocked(st)
 	st.visible = true
 	st.roomID = roomID
 }
@@ -83,6 +108,7 @@ func (a *App) markTurnNoReply(agentID string) {
 		st = &turnState{}
 		a.turns[agentID] = st
 	}
+	markTurnOpenedLocked(st)
 	st.noReply = true
 }
 
@@ -103,6 +129,7 @@ func (a *App) turnFinished(ctx context.Context, agentID string) *shared.LastTurn
 	}
 	last := &shared.LastTurn{Status: status, RoomID: st.roomID, At: now.UTC().Format(time.RFC3339)}
 	st.last = last
+	st.active = false
 	st.manualRetryFor = ""
 	startedAt := st.startedAt
 	deliveryIDs := append([]string{}, st.deliveryIDs...)

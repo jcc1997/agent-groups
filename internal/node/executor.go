@@ -291,7 +291,7 @@ func newExecutor(backend executorBackend, workspaceRoot, dataDir, version string
 		done:             newAckCache(ackCacheSize),
 		eventSeqs:        make(map[string]int64),
 		lastEventAt:      make(map[string]string),
-		outEvents:        make(chan runtime.Event, 512),
+		outEvents:        make(chan runtime.Event, 4096),
 		snapSignal:       make(chan struct{}, 1),
 	}
 	e.loadPersistedStates()

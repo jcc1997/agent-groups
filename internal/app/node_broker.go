@@ -43,7 +43,7 @@ const (
 	// timeout so a slow/failed probe still returns its per-runtime status.
 	nodeModelsRefreshAckTimeout = 20 * time.Second
 
-	nodeBrokerEventsBuffer = 512
+	nodeBrokerEventsBuffer = 4096
 )
 
 type nodePending struct {

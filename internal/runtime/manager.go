@@ -165,7 +165,7 @@ func NewManager(deps ManagerDeps) *Manager {
 		spawnMu: make(map[string]*sync.Mutex),
 		stopGen: make(map[string]uint64),
 		conns:   make(map[*dshConn]struct{}),
-		events:  make(chan Event, 512),
+		events:  make(chan Event, 4096),
 	}
 	if m.log == nil {
 		m.log = slog.Default()
