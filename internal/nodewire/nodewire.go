@@ -63,8 +63,11 @@ const (
 	// unknown frame type, so the Hub must treat a missing pong as a timeout.
 	TypeNodePing = "node.ping"
 	// TypeNodeUpdate tells the node to download/install a hub-hosted build and
-	// re-exec itself (M14). Additive: old nodes ignore the unknown frame type
-	// (they must be upgraded manually once before hub-driven updates work).
+	// re-exec itself (M14), or to roll back to its retained .prev build when
+	// Action is NodeUpdateActionRollback (REL-4). Additive: old nodes ignore
+	// the unknown frame type (they must be upgraded manually once before
+	// hub-driven updates work); an old node receiving a rollback action fails
+	// target validation and acks UPDATE_FAILED without changing its binary.
 	TypeNodeUpdate = "node.update"
 	// TypeToolOutputWrite asks the node to persist one oversized MCP tool
 	// result JSON under the owning agent's node-local tmp directory. Additive:
@@ -390,18 +393,28 @@ type NodeRevoked struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// Node update actions carried in NodeUpdate.Action (empty means update for
+// backward compatibility with existing hub builds).
+const (
+	NodeUpdateActionUpdate   = "update"
+	NodeUpdateActionRollback = "rollback"
+)
+
 // NodeUpdate is the Hub → Node payload instructing the node to install a
-// hub-hosted build. Path is hub-relative (e.g.
-// /api/v1/node-dist/<version>/<platform>) and is fetched with the node's own
-// bearer token; SHA256 (lowercase hex) and Size bind the download to the
-// manifest entry. CommandID always equals the frame ID.
+// hub-hosted build, or to roll back to its local .prev build when Action is
+// NodeUpdateActionRollback (REL-4; only CommandID/Action are required then).
+// For updates Path is hub-relative (e.g. /api/v1/node-dist/<version>/<platform>)
+// and is fetched with the node's own bearer token; SHA256 (lowercase hex) and
+// Size bind the download to the manifest entry. CommandID always equals the
+// frame ID.
 type NodeUpdate struct {
 	CommandID string `json:"commandId"`
-	Version   string `json:"version"`
-	Platform  string `json:"platform"`
-	Path      string `json:"path"`
-	SHA256    string `json:"sha256"`
-	Size      int64  `json:"size"`
+	Action    string `json:"action,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Platform  string `json:"platform,omitempty"`
+	Path      string `json:"path,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
+	Size      int64  `json:"size,omitempty"`
 }
 
 // AgentEvent is the node.agent.event payload (normalized runtime event).

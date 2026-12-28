@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodedist"
 	"agent-groups/internal/nodewire"
 	"agent-groups/internal/version"
@@ -409,5 +410,67 @@ func TestNodeDistDownloadEndpoint(t *testing.T) {
 	}
 	if status, _, _ := rawGet(t, url, nodeToken); status != http.StatusUnauthorized {
 		t.Fatalf("download with revoked node token = %d, want 401", status)
+	}
+}
+
+// TestNodeRollbackActionAndFailureAck: POST /nodes/{id}/update with
+// {"action":"rollback"} sends a node.update frame with Action=rollback (REL-4)
+// and an UPDATE_FAILED ack from the node is audited; unknown actions are
+// rejected with BAD_ARG.
+func TestNodeRollbackActionAndFailureAck(t *testing.T) {
+	env := newNodeFlowEnv(t)
+	nodeID, nodeToken := joinTestNode(t, env, "rollback-node", "v1.0.1-m14fix3", "linux", "amd64")
+	conn, rec, _ := connectFlowTestNode(t, env, nodeID, nodeToken, "v1.0.1-m14fix3", "linux", "amd64")
+
+	status, body := env.do(http.MethodPost, "/api/v1/nodes/"+nodeID+"/update", env.boss, map[string]any{"action": "rollback"})
+	if status != http.StatusOK {
+		t.Fatalf("request rollback = %d %v", status, body)
+	}
+	ticket := body["data"].(map[string]any)
+	wantAction := nodewire.NodeUpdateActionRollback
+	if ticket["action"] != wantAction || ticket["nodeId"] != nodeID {
+		t.Fatalf("rollback ticket = %v, want action=%s nodeId=%s", ticket, wantAction, nodeID)
+	}
+	commandID, _ := ticket["commandId"].(string)
+	if commandID == "" {
+		t.Fatalf("rollback ticket missing commandId: %v", ticket)
+	}
+	frame := rec.wait(t, nodewire.TypeNodeUpdate, 1)
+	if frame.ID != commandID {
+		t.Fatalf("rollback frame id = %q, want %q", frame.ID, commandID)
+	}
+	var payload nodewire.NodeUpdate
+	if err := json.Unmarshal(frame.Payload, &payload); err != nil {
+		t.Fatalf("decode rollback payload: %v", err)
+	}
+	if payload.Action != wantAction || payload.CommandID != commandID || payload.Version != "" {
+		t.Fatalf("rollback payload = %+v, want action=%s commandId=%s no version", payload, wantAction, commandID)
+	}
+	// The node acks UPDATE_FAILED when it has no .prev build; the hub must
+	// record it in the audit log (and not mismatch it as an agent command).
+	ackPayload, _ := json.Marshal(nodewire.Ack{
+		CommandID: commandID,
+		ErrorCode: shared.CodeUpdateFailed,
+		Error:     "no previous node version to roll back to (agent-groups.prev not found)",
+	})
+	writeWSFrame(t, conn, nodewire.Frame{ID: commandID, Type: nodewire.TypeNodeAck, Payload: ackPayload})
+	waitHubEvidence(t, "node rollback failure audit", func() bool {
+		var n int
+		err := env.db.QueryRow(
+			`SELECT COUNT(*) FROM audit_log WHERE action = 'node.rollback' AND target = ? AND detail LIKE '%"result":"failed"%'`, nodeID,
+		).Scan(&n)
+		return err == nil && n > 0
+	})
+
+	// An unknown action is rejected before sending any frame.
+	status, body = env.do(http.MethodPost, "/api/v1/nodes/"+nodeID+"/update", env.boss, map[string]any{"action": "explode"})
+	if status != http.StatusBadRequest || errCodeOf(body) != "BAD_ARG" {
+		t.Fatalf("unknown action = %d %v, want 400 BAD_ARG", status, body)
+	}
+	// Rollback of an offline node reports NODE_OFFLINE.
+	offlineID, _ := joinTestNode(t, env, "rollback-offline", "v1.0.1-m14fix3", "linux", "amd64")
+	status, body = env.do(http.MethodPost, "/api/v1/nodes/"+offlineID+"/update", env.boss, map[string]any{"action": "rollback"})
+	if status != http.StatusServiceUnavailable || errCodeOf(body) != "NODE_OFFLINE" {
+		t.Fatalf("rollback offline node = %d %v, want 503 NODE_OFFLINE", status, body)
 	}
 }

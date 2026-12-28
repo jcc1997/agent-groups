@@ -92,6 +92,10 @@ type Client struct {
 	BaseURL string
 	HTTP    *http.Client
 
+	// OnConnected, when set, is called after a node.welcome handshake is
+	// accepted. cmd sets it to confirm a freshly updated binary is healthy.
+	OnConnected func()
+
 	// Node self-update serialization: at most one update install runs at a
 	// time. Guarded by updateMu.
 	updateMu   sync.Mutex

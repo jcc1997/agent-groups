@@ -15,7 +15,7 @@
 | 主机安装 | 仓库只有 unit、Caddyfile、部署与构建脚本，没有安装器；unit 需人工安装，`scripts/deploy.sh` 假定 unit 已装好 | 自动安装器未实现 |
 | 部署前备份 | `scripts/deploy.sh` 切换二进制前经 `scripts/backup-data.sh`（stdin 传到主机）生成 `/var/backups/agent-groups/data-<UTC>.tgz`：`sqlite3` 在线 `.backup` 的一致 `hub.db` 快照（单文件，无 WAL/SHM）+ `config.toml`、`knowledge/`、`projects/`、`agents/`、`.git/` 等文件型数据 + `backup-manifest.txt`（含 `schema_user_version`）；明确排除 `workspaces/`、`node-dist/`、`obs/`、`images/`、`logs/`、`tmp/`、`cache/`、DB sidecar、socket/lock/tmp 文件；目录 0700、`.tgz`/`.sha256` 0600，保留最近 10 对，输出归档路径/sha256/schema 版本；**备份失败在切换前阻断部署** | 剩余缺口：同机保留、无周期/异地备份、无自动恢复演练；`workspaces/` 与 `images/` 不在部署备份内（需要时另行备份） |
 | 健康检查失败 | `scripts/deploy.sh` 部署前记录 `PRAGMA user_version`，失败时重新读取：schema 未变则切回上一 release、重启并轮询验证旧版本健康；schema 已变（或无法读取）则**不自动回滚**，停止服务并输出备份路径、上一 release、`scripts/restore-backup.sh` 与 runbook 指引，非零退出 | — |
-| 节点升级 | Hub 托管 `<dataDir>/node-dist/<version>/`，Boss 在界面点「更新」下发 `node.update`；节点自更新成功后原地 re-exec，**没有自动回滚**（REL-4）；早于 `node.update` 的旧节点需手工升级一次 | 节点自更新回滚未实现 |
+| 节点升级 | Hub 托管 `<dataDir>/node-dist/<version>/`，Boss 在界面点「更新」下发 `node.update`；节点校验 sha256/size + `version` 预检、保留 `.prev`、原地 re-exec，30s 未连上 Hub/启动失败/崩溃重启（有界）自动回退 `.prev`（REL-4），并可用 `agent-groups node update --rollback` 或 Hub rollback action 显式回退；早于 `node.update` 的旧节点需手工升级一次 | 首次从旧节点升级仍需手工一次；更早版本无 `.prev` 无法自动回退 |
 | 发布门禁 | `.github/workflows/release.yml` 的 `v*` 标签/手动触发经 `ancestry`（发布提交须是 `origin/main` 与 `origin/restart` 的祖先）→ `verify`（同 SHA 完整 `make verify`）→ `build`（同 SHA 调 `make release VERSION=<version>`，产物含 checksum 与 `dist/build-info.json`）→ `deploy`（`environment: production`）；`deploy` 只使用 build 产物并校验 checksum 与同 SHA（ENG-02，仓库文件已实现） | `production` 的 required reviewers、分支保护与 required checks 仍需 GitHub 管理员在远端 Settings 配置（未配置时无审批/保护）；发布前同 SHA `make verify` 证据仍按 release.md 检查表人工留存 |
 | Boss token 找回 | 首次启动只打印一次；设置页可「刷新 token」；**没有 CLI 找回/重置** | — |
 | 监控/告警 | 无；看 `journalctl -u agent-groups-hub` 与 `<dataDir>/logs/hub.log` | 监控告警、周期健康检查未实现（ENG-15） |
@@ -368,9 +368,11 @@ journalctl -u agent-groups-hub -n 100 --no-pager
 ### 9.2 节点升级
 
 - **Hub 托管产物**：`scripts/deploy.sh <version>` 在本地存在 `dist/node/<version>/manifest.json` 时上传到 `<dataDir>/node-dist/<version>/`（平台：linux-amd64、linux-arm64、darwin-amd64、darwin-arm64；`make release VERSION=<version>`（含主二进制）或 `make node-dist VERSION=<version>` / `scripts/build-node-dist.sh <version>` 生成；与主二进制共用 `scripts/lib/gobuild.sh` 可复现 flags；manifest 记录 size/sha256）。
-- **Boss 下发自更新**：在 Hub「设置 → 执行节点」里对显示「更新」的在线节点点「更新」（`POST /api/v1/nodes/<id>/update`）。节点用自己的 node token 从 `/api/v1/node-dist/<version>/<platform>` 下载，校验 size 与 sha256、chmod 0755、在可执行文件同目录写临时文件并原子 rename 覆盖可执行文件，然后 `syscall.Exec` 原地重启（PID 不变，systemd/launchd 无需改配置），重连并上报新版本。
-  - 前提：Node 服务用户对可执行文件所在目录有写权限；下载失败/校验失败会保留旧二进制并报 `UPDATE_FAILED`；**自更新没有自动回滚（REL-4）**，升级前保留上一版二进制副本，失败时停服换回旧二进制再启动。
-  - 早于 `node.update` 的旧节点不认识该帧，需手工升级一次：停服务 → 替换 `/opt/agent-groups/bin/agent-groups` 为同版本构建产物 → 启动。
+- **Boss 下发自更新**：在 Hub「设置 → 执行节点」里对显示「更新」的在线节点点「更新」（`POST /api/v1/nodes/<id>/update`）。节点用自己的 node token 从 `/api/v1/node-dist/<version>/<platform>` 下载，校验 size 与 sha256、chmod 0755、在可执行文件同目录写临时文件；替换前先运行一次有界的 `<artifact> version` 预检，确认能执行且上报目标版本；然后把当前可执行文件原子备份为 `<exe>.prev`、写入待健康状态 `<exe>.update.json`，再原子 rename 覆盖可执行文件并 `syscall.Exec` 原地重启（PID 不变，systemd/launchd 无需改配置）。
+  - **启动健康检查与自动回退（REL-4）**：新版本启动后必须在 30s 内完成 `node.hello`/`node.welcome` 握手才算健康；启动返回错误、超时未连上 Hub、或崩溃后由 systemd `Restart=on-failure` 重启（尝试次数有上限，不会对坏版本无限重启）会自动把 `.prev` 原子换回、清掉待健康状态并 re-exec 旧版本。旧版本重连后补发 `UPDATE_FAILED` ack（针对原 update commandId），Hub 记录日志并写失败审计。健康更新保留 `.prev` 供手动回退。回退成功后 `.prev` 被消费；下一次更新会重新备份当前版本。
+  - **手动/远程回退**：节点本地执行 `agent-groups node update --rollback`（恢复 `<exe>.prev` 并清理状态；无 `.prev` 返回清晰错误；随后按需重启 Node 服务）；或 Boss 调 `POST /api/v1/nodes/<id>/update`，body `{"action":"rollback"}` 向在线节点下发 `node.update` rollback 帧（节点恢复 `.prev` 并 re-exec；无 `.prev` 时 ack `UPDATE_FAILED`）。旧版 Hub 没有 rollback action，旧版 Node 会把 rollback 帧当无效 update 拒绝，均不影响当前二进制。
+  - 前提：Node 服务用户对可执行文件所在目录有写权限（二进制、`.prev`、`.update.json`、临时文件）；下载/校验/预检失败会保留旧二进制并报 `UPDATE_FAILED`；systemd 参考 unit 的 `Restart=on-failure` 让崩溃后的下一次启动触发有界回退。
+  - 早于 `node.update` 的旧节点不认识该帧，需手工升级一次：停服务 → 替换 `/opt/agent-groups/bin/agent-groups` 为同版本构建产物 → 启动。升级到本版本后，后续更新才带 `.prev`/健康检查/回退。
   - 兼容范围：`internal/version/compat.go` 当前声明 Hub 兼容 Node `>=1.0.1 <1.1.0`（同构建标签兼容）；不兼容节点仍可连接但禁止创建/启动新 agent（`NODE_VERSION_INCOMPATIBLE`）。升级 Hub 后应尽快升级 Node；协议不匹配会以 `PROTOCOL_MISMATCH` 断开。
 - **撤销节点**：见 §8（Node token 轮换）；撤销后记得 `systemctl disable --now <node-service>`，否则旧服务可能反复重连失败；要再当节点就重新 join。
 
@@ -416,6 +418,6 @@ rm -rf /opt/agent-groups
 - ENG-15：监控告警、日志轮转配置说明仍待补（§1、§5）。
 - ENG-02：仓库文件已补 `.github/workflows/ci.yml`（PR/main/restart CI）与 `release.yml` 门禁（ancestry → 同 SHA verify → build → deploy，`environment: production`）；仍需 GitHub 管理员在远端配置 `production` required reviewers、分支保护与 required checks，并完成首次运行及失败阻断演练；同 SHA 证据仍按 release.md 检查表人工留存。
 - ENG-06：真实 runtime smoke 默认 skip；受影响 runtime 的真实两轮+重启恢复证据按 [release.md](release.md) 检查表逐条记录，不能拿 fake runtime（e2e/distributed）代替。
-- REL-4：Node 自更新无自动回滚（§9.2）。
+- REL-4 已修核心项：Node 自更新保留 `.prev`、替换前 `version` 预检、30s 健康检查与自动回退（启动失败/超时/崩溃重启有界重试，避免坏版本循环）、`agent-groups node update --rollback` 与 Hub rollback action、失败 ack 日志/审计（§9.2）；首次从旧节点升级仍需手工一次、旧版本无 `.prev` 时无法自动回退。
 - ENG-07：已收敛为单一发布入口 `make release VERSION=<version>`（显式 linux/amd64、`CGO_ENABLED=0`、`-trimpath`、`-buildvcs=false`，与 `make build`/`build-linux`/`node-dist` 共用 `scripts/lib/gobuild.sh`；产出 checksum 与确定性 `dist/build-info.json`）；workflow actions 固定 commit SHA，Node/pnpm 版本取 `.nvmrc`/`packageManager`；`deploy.sh`/`preview.sh` 复用 `scripts/lib/sha256.sh`（macOS 无 `sha256sum` 可用 `shasum`/`openssl`）。
 - ENG-14（单独决策）：LICENSE、版本来源单一化、CHANGELOG；本页不涉及。

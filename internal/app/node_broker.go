@@ -627,6 +627,11 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 		p, ok := b.pending[ack.CommandID]
 		b.mu.Unlock()
 		if !ok || p.nodeID != nodeID {
+			// Node update/rollback commands are not tracked by the agent
+			// broker; let the app consume their UPDATE_FAILED/success ack.
+			if b.app.handleNodeUpdateAck(nodeID, ack) {
+				return
+			}
 			// Late ack after timeout, or from a replaced connection: ignore.
 			return
 		}

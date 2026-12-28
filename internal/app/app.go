@@ -185,6 +185,12 @@ type App struct {
 	nodeConnsMu sync.RWMutex
 	nodeConns   map[string]NodeConnection
 
+	// REL-4 in-memory tracking of dispatched node.update / rollback commands so
+	// the node's UPDATE_FAILED ack (immediate failure or after an automatic
+	// rollback) is logged/audited. Bounded by command age; never persisted.
+	nodeUpdateMu   sync.Mutex
+	nodeUpdateCmds map[string]nodeUpdateCommand
+
 	// P1 in-memory connection evidence per node (epoch/heartbeat digest/pong);
 	// never persisted (see node_evidence.go).
 	nodeEvidenceMu sync.Mutex

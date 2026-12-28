@@ -928,10 +928,12 @@ type NodeJoinResult struct {
 }
 
 // NodeUpdateTicket is the POST /api/v1/nodes/{id}/update response: the
-// node.update frame sent to the node's WebSocket (hub-hosted artifact).
+// node.update frame sent to the node's WebSocket (hub-hosted artifact). Action
+// is "rollback" for a rollback request (REL-4); empty/"update" means update.
 type NodeUpdateTicket struct {
 	NodeID    string `json:"nodeId"`
 	CommandID string `json:"commandId"`
+	Action    string `json:"action,omitempty"`
 	Version   string `json:"version"`
 	Platform  string `json:"platform"`
 	Path      string `json:"path"`

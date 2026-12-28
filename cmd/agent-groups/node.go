@@ -20,7 +20,7 @@ import (
 func runNode(args []string) error {
 	node.Version = version
 	if len(args) == 0 {
-		return fmt.Errorf("usage: ag node join|run|status ...")
+		return fmt.Errorf("usage: ag node join|run|status|update ...")
 	}
 	switch args[0] {
 	case "join":
@@ -29,8 +29,10 @@ func runNode(args []string) error {
 		return runNodeRun(args[1:])
 	case "status":
 		return runNodeStatus(args[1:])
+	case "update":
+		return runNodeUpdate(args[1:])
 	default:
-		return fmt.Errorf("unknown node subcommand %q (want join|run|status)", args[0])
+		return fmt.Errorf("unknown node subcommand %q (want join|run|status|update)", args[0])
 	}
 }
 
@@ -87,7 +89,7 @@ func runNodeJoin(args []string) error {
 	return nil
 }
 
-func runNodeRun(args []string) error {
+func runNodeRun(args []string) (retErr error) {
 	fs := flag.NewFlagSet("node run", flag.ContinueOnError)
 	dataDirFlag := fs.String("data-dir", "", "node data directory")
 	once := fs.Bool("once", false, "send one heartbeat and exit (debug)")
@@ -97,6 +99,22 @@ func runNodeRun(args []string) error {
 	dataDir := *dataDirFlag
 	if dataDir == "" {
 		dataDir = node.DataDir()
+	}
+	// REL-4: a freshly updated binary must prove it can connect to the hub.
+	// On timeout, startup error, or a restart after a crash (bounded attempts),
+	// the guard rolls back to `.prev` and re-execs the previous binary.
+	var updateHealth *node.UpdateHealthCheck
+	if !*once {
+		guard, gerr := node.BeginUpdateHealthCheck()
+		if gerr != nil {
+			return gerr
+		}
+		updateHealth = guard
+		defer func() {
+			if retErr != nil {
+				updateHealth.Failed("node startup failed: " + retErr.Error())
+			}
+		}()
 	}
 	cfg, err := node.LoadConfig(dataDir)
 	if err != nil {
@@ -119,6 +137,9 @@ func runNodeRun(args []string) error {
 	defer keepAwake.Stop()
 
 	client := node.NewClient(cfg.HubURL)
+	if updateHealth != nil {
+		client.OnConnected = updateHealth.Healthy
+	}
 	beat := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -196,6 +217,30 @@ func runNodeStatus(args []string) error {
 	}
 	abs, _ := filepath.Abs(dataDir)
 	fmt.Printf("node: %s (%s)\nhub: %s\nstate: %s\nworkspace: %s\n", cfg.Name, cfg.NodeID, cfg.HubURL, abs, cfg.WorkspaceRoot)
+	return nil
+}
+
+func runNodeUpdate(args []string) error {
+	fs := flag.NewFlagSet("node update", flag.ContinueOnError)
+	rollback := fs.Bool("rollback", false, "restore the previous node binary (.prev) and clear pending update state")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	if !*rollback {
+		return fmt.Errorf("usage: ag node update --rollback (hub-driven updates are triggered from the Hub)")
+	}
+	res, err := node.RollbackNodeUpdate()
+	if err != nil {
+		return err
+	}
+	fmt.Printf("rolled back node binary: %s\n", res.Executable)
+	if res.RestoredVersion != "" || res.ReplacedVersion != "" {
+		fmt.Printf("restored version: %s (replaced %s)\n", res.RestoredVersion, res.ReplacedVersion)
+	}
+	fmt.Println("restart the node service to run the previous version (systemd: systemctl restart <node-service>)")
 	return nil
 }
 
