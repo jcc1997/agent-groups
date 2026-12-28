@@ -248,6 +248,37 @@ describe('MessageBubble thread affordances', () => {
     await nextTick()
     expect(wrapper.get('[data-testid="thread-summary"]').text()).not.toContain('Handback 等小周批')
   })
+
+  it('drops the unresolved request hint when the server request projection is withdrawn', () => {
+    const root = chatMessage({
+      id: 'root',
+      seq: 1,
+      content: ['根消息'],
+    })
+    const withdrawnReply = reply({
+      id: 'r1',
+      name: '阿牛',
+      at: '15:41',
+      seq: 2,
+      content: ['做完了', { type: 'request', kind: 'handback', body: '请确认' }],
+      requests: [{ status: 'withdrawn' }],
+    })
+    const withdrawn = buildThreadSummary(
+      { ...root, replies: [withdrawnReply] },
+      { leaderName: '小周' },
+    )
+    expect(withdrawn.pendingRequest).toBeUndefined()
+
+    const pendingReply = reply({
+      ...withdrawnReply,
+      requests: [{ status: 'pending' }],
+    })
+    const pending = buildThreadSummary(
+      { ...root, replies: [pendingReply] },
+      { leaderName: '小周' },
+    )
+    expect(pending.pendingRequest?.text).toBe('Handback 等小周批')
+  })
 })
 
 describe('ThreadPanel rendering and reply actions', () => {

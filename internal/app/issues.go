@@ -349,11 +349,12 @@ func (a *App) UpdateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in IssuePatchInput, opt issueUpdateOptions) (shared.Issue, error) {
 	issueID = strings.TrimSpace(issueID)
 	var (
-		r         shared.Issue
-		oldStatus string
-		changed   []string
-		noChange  bool
-		isBoss    bool
+		r                   shared.Issue
+		oldStatus           string
+		changed             []string
+		noChange            bool
+		isBoss              bool
+		withdrawnRequestIDs []string
 	)
 	// Read, authorize, validate and write in one transaction: the store's
 	// immediate-lock transaction serializes writers, and the conditional
@@ -578,6 +579,16 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 		if _, cerr := a.convergeIssueTasksTx(ctx, q, r, actorID, opt.convergeSource, now); cerr != nil {
 			return cerr
 		}
+		// Cancelling or archiving an issue makes every undecided request tied to
+		// it (final_rollup targets and handbacks for its tasks) moot: withdraw
+		// them in the same transaction so the cards become 不用批了.
+		if r.Status == shared.IssueCancelled || strings.TrimSpace(r.ArchivedAt) != "" {
+			ids, werr := a.withdrawRequestsForScopeTx(ctx, q, []string{r.ID}, nil, now)
+			if werr != nil {
+				return werr
+			}
+			withdrawnRequestIDs = append(withdrawnRequestIDs, ids...)
+		}
 		return a.auditWith(ctx, q, actorID, opt.auditAction, r.ID, "", "", detail)
 	})
 	if err != nil {
@@ -594,6 +605,7 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 		return displayIssueCopy(decorated), nil
 	}
 	a.gitTrigger("issue-update", r.ID)
+	a.publishRequestMessageUpdates(ctx, withdrawnRequestIDs...)
 	a.publish("issue.updated", map[string]any{
 		"projectId": r.ProjectID, "issueId": r.ID, "action": opt.publishAction,
 	})

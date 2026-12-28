@@ -132,6 +132,7 @@ const summary = computed<ThreadSummary | undefined>(() => {
       name: props.name,
       role: props.role,
       content: props.content,
+      requests: props.requests,
       text: props.text,
       replies: props.replies,
     },

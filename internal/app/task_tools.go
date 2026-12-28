@@ -391,10 +391,11 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 	}
 	present := rawArgKeys(raw)
 	var (
-		req       shared.Issue
-		updated   shared.Task
-		touched   bool
-		rejection *taskOwnerRejection
+		req                 shared.Issue
+		updated             shared.Task
+		touched             bool
+		rejection           *taskOwnerRejection
+		withdrawnRequestIDs []string
 	)
 	err := a.store.WithTx(ctx, func(q ports.Queries) error {
 		invokeTaskTxRecheckHook(ctx, q)
@@ -568,6 +569,13 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		if uerr := q.UpdateTask(ctx, updated); uerr != nil {
 			return uerr
 		}
+		if updated.Status == shared.TaskCancelled {
+			ids, werr := a.withdrawRequestsForScopeTx(ctx, q, nil, []string{updated.ID}, updated.UpdatedAt)
+			if werr != nil {
+				return werr
+			}
+			withdrawnRequestIDs = append(withdrawnRequestIDs, ids...)
+		}
 		if len(changed) > 0 {
 			detail := map[string]any{
 				"taskId":                    updated.ID,
@@ -614,6 +622,7 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, internal(err)
 	}
 	if touched {
+		a.publishRequestMessageUpdates(ctx, withdrawnRequestIDs...)
 		a.publishTaskUpdated(req.ProjectID, updated.IssueID, updated.ID, "update")
 	}
 	out, decorateErr := a.decorateTask(ctx, a.store, req, updated)
@@ -786,9 +795,10 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 	}
 	reason := strings.TrimSpace(args.Reason)
 	var (
-		req    shared.Issue
-		task   shared.Task
-		noteID string
+		req                 shared.Issue
+		task                shared.Task
+		noteID              string
+		withdrawnRequestIDs []string
 	)
 	err := a.store.WithTx(ctx, func(q ports.Queries) error {
 		invokeTaskTxRecheckHook(ctx, q)
@@ -825,6 +835,13 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 		if uerr := q.UpdateTask(ctx, task); uerr != nil {
 			return uerr
 		}
+		if task.Status == shared.TaskCancelled {
+			ids, werr := a.withdrawRequestsForScopeTx(ctx, q, nil, []string{task.ID}, now)
+			if werr != nil {
+				return werr
+			}
+			withdrawnRequestIDs = append(withdrawnRequestIDs, ids...)
+		}
 		if reason != "" {
 			noteID = id.New("tnote")
 			text := reason
@@ -852,6 +869,7 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 		}
 		return nil, internal(err)
 	}
+	a.publishRequestMessageUpdates(ctx, withdrawnRequestIDs...)
 	a.publishTaskUpdated(req.ProjectID, req.ID, task.ID, "status")
 	decoratedTask, decorateErr := a.decorateTask(ctx, a.store, req, task)
 	if decorateErr != nil {
