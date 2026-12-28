@@ -151,6 +151,14 @@ E2E_HUB_PORT=46400 npx playwright test tests/12-team.spec.mjs
 - 至少把以下内容写进对应 issue/task（或仓库内的 evidence 摘要）：确切 SHA、执行命令、通过/失败/跳过数、日志 sha256 与保存位置。
 - **重跑与 flake 分开记录**：首跑失败、同 SHA 重跑、最终结果与原因分别注明；不得用「重跑至绿」覆盖首次失败，也不得把未验证项算作通过。
 
+### 试跑 harness 与归档（ENG-10 / A-5）
+
+- 仓库内入口 `test/trials/run-trial.mjs`（说明见 [`test/trials/README.md`](../../test/trials/README.md)）：用 `--out` 必填归档目录、`--input` 参数化输入、`--tmp-root`/`--scratch-root` 指定临时根；在 0700 隔离临时根（Hub DB / Node 数据 / workspace / agent home）内运行试跑命令，写 `manifest.json`（commit SHA、binary sha256、模型/runtime、起止时间、耗时、结果/token 摘要、清理记录）与 `archive-manifest.json`，只归档脱敏小日志与结果摘要；成功、失败、超时和 SIGINT/SIGTERM/SIGHUP 均自动清理（子进程组一并终止），`--keep-temp` 显式保留前仍删除凭据/DB 并脱敏文本。DB、workspace、agent home 及 `.credentials.yaml`/auth/credential/token 文件不入档。
+- 安全约束：临时根与输出目录拒绝 `~/.agent-groups`、`~/.agent-groups-node`（含任何同名路径段/祖先/子路径）、home、根目录和 `/tmp` 本身；临时根必须是 `/tmp` 或显式 `--scratch-root` 的严格子目录，权限 0700。凭据只经环境变量（如 `OPENCODE_API_KEY`）注入，不接受 CLI 参数，不打印、不写 manifest/归档。
+- 历史 `test/eval/frame-v0/` 已同步路径约定：`AG_FRAME_EVAL_DIR`/`AG_FRAME_TMP`（或 `--eval-dir`/`--tmp-root`）必填，移除 `docs/stage5/evals/frame-v0` 与 `/tmp/ag-frame-v0` 隐式默认；临时根做同样安全校验并创建 0700（该历史工具仍保留 `$AG_FRAME_TMP/run-*` 供 `reprocess-artifacts.mjs` 使用，不自动清理）。
+- 自测：`bash test/trials/run-tests.sh`（fake 本地命令，不调用模型、不触碰正式数据目录；覆盖 0700、manifest、归档脱敏、成功/失败/中断清理、保留临时根脱敏、拒绝正式目录/非临时路径、路径必填与 frame-v0 必填路径）。该测试尚未接入 `make check`，接线由 ENG-12/集成决定。
+- 差距：T1–T3 的实际驱动脚本（原 `/tmp/ag-trials/t3.mjs`、`trial_lib.mjs`）与历史临时证据仍未入库，后续需迁入 `test/trials/` 并在重跑后用 `run-trial.mjs` 归档；不伪造历史结果。
+
 ## G1 自动回归 CI 与发布门禁（ENG-02）
 
 ### 仓库文件已实现
