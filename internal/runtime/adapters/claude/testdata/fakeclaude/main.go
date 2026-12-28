@@ -184,8 +184,15 @@ func main() {
 			if usage := usageForTurn(seq); usage != nil {
 				result["usage"] = usage
 			}
-			emit(result)
+			// End the turn before the result becomes visible on stdout: a
+			// caller that reads result/turn.end and immediately sends the next
+			// idle line must see this turn as closed (not as a steer). Keep
+			// writeMu held until result is written so a next-turn goroutine
+			// cannot emit its init ahead of this result.
+			writeMu.Lock()
 			close(done)
+			emitLocked(result)
+			writeMu.Unlock()
 		}(text, turnSeq)
 	}
 	emitStaleAfterEOF()
@@ -236,6 +243,11 @@ func emitStaleAfterEOF() {
 func emit(v any) {
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	emitLocked(v)
+}
+
+// emitLocked writes one stream-json line; callers hold writeMu.
+func emitLocked(v any) {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return
