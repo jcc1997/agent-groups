@@ -238,13 +238,8 @@ func TestDeliveryCancelMarkerBoundedAndTTL(t *testing.T) {
 		t.Fatalf("cancel markers after TTL sweep = %d, want 0", got)
 	}
 	a.markDeliveryCancelled("dlv-aged", deliveryFailureDeferred.String(), "site changed")
-	a.deliveryCancelMu.Lock()
-	a.deliveryCancelled["dlv-aged"] = deliveryCancelMarker{
-		at:           time.Now().Add(-deliveryCancelMarkerTTL - time.Second),
-		failureClass: deliveryFailureDeferred.String(),
-		reason:       "site changed",
-	}
-	a.deliveryCancelMu.Unlock()
+	a.deliveryCoordinator().mark("dlv-aged", deliveryFailureDeferred.String(), "site changed",
+		time.Now().Add(-deliveryCancelMarkerTTL-time.Second))
 	if a.isDeliveryCancelled("dlv-aged") {
 		t.Fatalf("aged cancel marker still reported as cancelled")
 	}
