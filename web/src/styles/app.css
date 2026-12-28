@@ -2031,6 +2031,9 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
 .msg.is-continuation { margin-top: calc(var(--space-1-5) - var(--space-4-5)); }
 .msg.is-continuation > .msg-avatar-wrap,
 .msg.is-continuation .msg-meta { display: none; }
+/* Hiding the continuation avatar removes the first grid item; keep the body
+   in the text column instead of letting it fall into the 32px avatar track. */
+.msg:not(.boss) > .ui-message__body { grid-column: 2; }
 /* Long messages collapse to ~20 lines with a bottom fade until expanded. */
 .msg-collapse {
   position: relative;

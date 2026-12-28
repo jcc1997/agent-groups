@@ -108,7 +108,7 @@ test('S1 skill repository CRUD, independent leader/niuma selections, next Start 
   const doTaskDetail = await apiFetch(hub, '/api/v1/skills/do-task');
   expect(doTaskDetail.status).toBe(200);
   const doTaskBody = doTaskDetail.body.data?.skill?.body || doTaskDetail.body.data?.body || '';
-  expect(doTaskBody).toContain('读 Brief 和 Playbook');
+  expect(doTaskBody).toContain('读 Brief（`task_read`）和 Playbook（`playbook_read`）');
   expect(doTaskBody).toContain('只动 Brief 里写的地方');
   expect(doTaskBody).toContain('先写没做到和没验证的');
 

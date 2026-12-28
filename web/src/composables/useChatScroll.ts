@@ -59,6 +59,12 @@ export interface ChatScroll {
   onScroll: () => void
   /** Refresh atBottom/pending after a programmatic jump without asking for earlier pages. */
   syncScrollPosition: () => void
+  /**
+   * Stop following the bottom before a deliberate jump to a deep-linked
+   * message, so content resize callbacks during the smooth scroll do not snap
+   * the viewport back to the end. Scroll events refresh atBottom afterwards.
+   */
+  leaveBottom: () => void
   /** Room switch: forget the old position and land on the bottom again. */
   resetToBottom: () => void
   /**
@@ -85,6 +91,10 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
   // Distance from the top of the viewport to the bottom of the content at the
   // last known position. A prepended page keeps this anchor stable.
   let anchorFromBottom = 0
+  // Topmost visible message and its viewport position captured before a
+  // prepend. Restoring that exact element handles grouping/header height
+  // changes of existing messages as well as newly inserted content.
+  let pendingAnchor: { id: string; top: number } | null = null
   // Last scrollTop we know about, used to tell user scroll-up from content
   // growth at the bottom (an image loading raises the bottom edge).
   let lastScrollTop = 0
@@ -92,6 +102,25 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
 
   function notePosition(node: HTMLElement): void {
     anchorFromBottom = node.scrollHeight - node.scrollTop
+  }
+
+  function captureAnchor(node: HTMLElement): void {
+    pendingAnchor = null
+    const containerTop = node.getBoundingClientRect().top
+    for (const el of node.querySelectorAll<HTMLElement>('[data-message-id]')) {
+      const rect = el.getBoundingClientRect()
+      if (rect.bottom <= containerTop + 1) continue
+      const id = el.getAttribute('data-message-id') || ''
+      if (id) pendingAnchor = { id, top: rect.top }
+      return
+    }
+  }
+
+  function findAnchor(node: HTMLElement, id: string): HTMLElement | null {
+    for (const el of node.querySelectorAll<HTMLElement>('[data-message-id]')) {
+      if (el.getAttribute('data-message-id') === id) return el
+    }
+    return null
   }
 
   function autoScrollEnabled(): boolean {
@@ -161,6 +190,12 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
     if (node) updateScrollPosition(node)
   }
 
+  function leaveBottom(): void {
+    // Keep pendingNew: focusing a message while reading older history must not
+    // drop the "N new messages" hint for arrivals at the bottom.
+    atBottom.value = false
+  }
+
   async function requestEarlier(): Promise<void> {
     if (requestingEarlier || options.loadingEarlier() || !options.hasEarlier()) return
     requestingEarlier = true
@@ -199,22 +234,39 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
     const id = options.lastId()
     const added = count - lastCount
     const appended = id !== lastId
+    const node = el.value
+    if (added > 0 && !appended && node) captureAnchor(node)
     lastCount = count
     lastId = id
     if (suppressNextAppend) {
       suppressNextAppend = false
+      pendingAnchor = null
       return
     }
     if (added <= 0) return
     if (!autoScrollEnabled()) return
-    const node = el.value
     if (!appended) {
-      // An earlier page was prepended: restore the anchor so the message the
-      // reader was looking at does not move.
+      // An earlier page was prepended: restore the reading position. Prefer
+      // the exact message that was at the top of the viewport before the
+      // update (covers grouping/header height changes); fall back to the
+      // distance-from-bottom anchor when no message anchor was available.
       if (!node) return
-      const anchor = anchorFromBottom
+      const anchor = pendingAnchor
+      pendingAnchor = null
       await nextTick()
-      node.scrollTop = Math.max(0, node.scrollHeight - anchor)
+      if (anchor) {
+        const target = findAnchor(node, anchor.id)
+        if (target) {
+          const delta = target.getBoundingClientRect().top - anchor.top
+          if (delta) node.scrollTop += delta
+          lastScrollTop = node.scrollTop
+          lastScrollHeight = node.scrollHeight
+          notePosition(node)
+          return
+        }
+      }
+      const fromBottom = anchorFromBottom
+      node.scrollTop = Math.max(0, node.scrollHeight - fromBottom)
       lastScrollTop = node.scrollTop
       lastScrollHeight = node.scrollHeight
       notePosition(node)
@@ -280,6 +332,7 @@ export function useChatScroll(options: ChatScrollOptions): ChatScroll {
     scrollToBottom,
     onScroll,
     syncScrollPosition,
+    leaveBottom,
     resetToBottom,
     holdNextAppend,
     resetWindowState,
