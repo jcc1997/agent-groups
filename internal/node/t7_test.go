@@ -248,6 +248,10 @@ func TestT7ExecutorCancelBoundDelegatesToBackendCancelTurn(t *testing.T) {
 	if stale.TurnToken != "turn-t2" || stale.TurnActive == nil || !*stale.TurnActive {
 		t.Fatalf("stale cancel ack turn = token:%q active:%v, want active T2", stale.TurnToken, stale.TurnActive)
 	}
+	// Neither bound cancel may fall back to an unconditional backend Cancel.
+	if got := stub.unconditionalCancelCount(); got != 0 {
+		t.Fatalf("bound cancels invoked unconditional Cancel %d time(s), want 0", got)
+	}
 }
 
 // Live Snapshot() branch must expose the persisted last-applied mode/degraded

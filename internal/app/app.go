@@ -203,6 +203,7 @@ type App struct {
 	reconcilerNodes    map[string]nodeReconcilerState
 	reconcilerAgents   map[string]agentReconcilerState
 	reconcilerPingFail map[string]bool
+	reconcilerActions  *reconcilerActionRunner
 
 	// M6.3 node execution: enabled when Deps.Runtime is nil. broker implements
 	// runtime.Port over the node WebSocket; localNodeID is the auto-started
@@ -301,32 +302,33 @@ func New(d Deps) *App {
 		transportMaxAttempts:    d.DeliveryTransportMaxAttempts,
 		transportMaxAge:         d.DeliveryTransportMaxAge,
 
-		tmpRetentionDays: d.TmpRetentionDays,
-		tmpMaxPerAgentMB: d.TmpMaxPerAgentMB,
-		obsRotation:      obsRotation,
-		imageFileLimit:   d.ImageMaxBytes,
-		imageTotalLimit:  d.ImagePoolMaxBytes,
-		tracer:           d.Tracer,
-		turnRecorder:     turnRecorder,
-		metricsWriter:    metricsWriter,
-		runtimeFatal:     map[string]int64{},
-		lastErrors:       map[string]agentLastError{},
-		errClasses:       map[string]agentErrorClass{},
-		rateWindows:      map[string][]time.Time{},
-		startedAt:        time.Now().UTC(),
-		log:              logger,
-		inflight:         map[string]map[string]bool{},
-		nodeConns:        map[string]NodeConnection{},
-		nodeEvidence:     map[string]*nodeEvidence{},
-		healthSince:      map[string]healthSinceState{},
-		reconcilerNodes:  map[string]nodeReconcilerState{},
-		reconcilerAgents: map[string]agentReconcilerState{},
-		turns:            map[string]*turnState{},
-		working:          map[string]workingState{},
-		e2eFakeRuntime:   os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
-		pendingWake:      make(chan struct{}, 1),
-		pendingTracked:   map[string]bool{},
-		pendingKicked:    map[string]bool{},
+		tmpRetentionDays:  d.TmpRetentionDays,
+		tmpMaxPerAgentMB:  d.TmpMaxPerAgentMB,
+		obsRotation:       obsRotation,
+		imageFileLimit:    d.ImageMaxBytes,
+		imageTotalLimit:   d.ImagePoolMaxBytes,
+		tracer:            d.Tracer,
+		turnRecorder:      turnRecorder,
+		metricsWriter:     metricsWriter,
+		runtimeFatal:      map[string]int64{},
+		lastErrors:        map[string]agentLastError{},
+		errClasses:        map[string]agentErrorClass{},
+		rateWindows:       map[string][]time.Time{},
+		startedAt:         time.Now().UTC(),
+		log:               logger,
+		inflight:          map[string]map[string]bool{},
+		nodeConns:         map[string]NodeConnection{},
+		nodeEvidence:      map[string]*nodeEvidence{},
+		healthSince:       map[string]healthSinceState{},
+		reconcilerNodes:   map[string]nodeReconcilerState{},
+		reconcilerAgents:  map[string]agentReconcilerState{},
+		reconcilerActions: newReconcilerActionRunner(),
+		turns:             map[string]*turnState{},
+		working:           map[string]workingState{},
+		e2eFakeRuntime:    os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
+		pendingWake:       make(chan struct{}, 1),
+		pendingTracked:    map[string]bool{},
+		pendingKicked:     map[string]bool{},
 	}
 	a.dispatcher = newDeliveryDispatcher(a)
 	if rt == nil {
@@ -469,6 +471,12 @@ func (a *App) Shutdown(ctx context.Context) {
 	done := make(chan struct{})
 	go func() {
 		a.wg.Wait()
+		// Bounded reconciler actions are launched from the reconciler loop;
+		// once that loop (part of a.wg) has exited no new actions start, so it
+		// is safe to wait for the in-flight ones here too.
+		if a.reconcilerActions != nil {
+			a.reconcilerActions.wait()
+		}
 		close(done)
 	}()
 	select {

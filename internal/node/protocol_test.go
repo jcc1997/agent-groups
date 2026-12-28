@@ -244,3 +244,109 @@ func TestExecutorHealthDigestTracksEventSeqAndQueue(t *testing.T) {
 		return ok && d.QueueDepth == 0 && !d.QueueFull && d.LastAppliedSeq == 2
 	})
 }
+
+// TestExecutorHealthDigestCarriesTurnTokenAndRev verifies the additive digest
+// fields the Hub reconciler binds auto-cancel to (CODE-07 / RT-15): the digest
+// carries the active turn's token and rev, clears the token when the turn
+// ends, and gives a new turn a new token; JSON omits them when empty and old
+// digests without them decode as no token.
+func TestExecutorHealthDigestCarriesTurnTokenAndRev(t *testing.T) {
+	stub := newStubBackend()
+	exec := newExecutor(stub, filepath.Join(t.TempDir(), "root"), t.TempDir(), "test-version", testLogger())
+	t.Cleanup(func() { _ = exec.Close() })
+
+	const agentID = "agent-digest-token"
+	digestOf := func() nodewire.AgentDigest {
+		for _, d := range exec.HealthDigest() {
+			if d.AgentID == agentID {
+				return d
+			}
+		}
+		t.Fatalf("digest for %s missing", agentID)
+		return nodewire.AgentDigest{}
+	}
+	if ack := dispatchAck(t, exec, startFrame("cmd-digest-start", agentID,
+		nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"})); ack.ErrorCode != "" {
+		t.Fatalf("start: %+v", ack)
+	}
+	stub.mu.Lock()
+	stub.states[agentID] = runtime.StateRunning
+	stub.mu.Unlock()
+	if d := digestOf(); d.TurnActive || d.TurnToken != "" {
+		t.Fatalf("idle digest = %+v, want inactive without token", d)
+	}
+
+	stub.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: agentID, TurnID: "turn-1"}
+	var rev1 int64
+	waitFor(t, 3*time.Second, "digest carries turn-1 token", func() bool {
+		d := digestOf()
+		if d.TurnActive && d.TurnToken == "turn-1" && d.TurnRev > 0 {
+			rev1 = d.TurnRev
+			return true
+		}
+		return false
+	})
+	raw, err := json.Marshal(digestOf())
+	if err != nil {
+		t.Fatalf("marshal digest: %v", err)
+	}
+	if !strings.Contains(string(raw), `"turnToken":"turn-1"`) || !strings.Contains(string(raw), `"turnRev":`) {
+		t.Fatalf("digest JSON missing turnToken/turnRev: %s", raw)
+	}
+
+	stub.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: agentID, TurnID: "turn-1"}
+	waitFor(t, 3*time.Second, "digest clears token after turn.finished", func() bool {
+		d := digestOf()
+		return !d.TurnActive && d.TurnToken == ""
+	})
+	stub.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: agentID, TurnID: "turn-2"}
+	waitFor(t, 3*time.Second, "digest carries new turn-2 token", func() bool {
+		d := digestOf()
+		return d.TurnActive && d.TurnToken == "turn-2" && d.TurnRev > rev1
+	})
+
+	// Old digest JSON without the additive fields decodes as no token/rev.
+	var legacy nodewire.AgentDigest
+	if err := json.Unmarshal([]byte(`{"agentId":"a1","turnActive":true}`), &legacy); err != nil {
+		t.Fatalf("unmarshal legacy digest: %v", err)
+	}
+	if legacy.TurnToken != "" || legacy.TurnRev != 0 {
+		t.Fatalf("legacy digest decoded token=%q rev=%d, want zero", legacy.TurnToken, legacy.TurnRev)
+	}
+	// Empty additive fields stay omitted for old peers.
+	legacyOut, err := json.Marshal(nodewire.AgentDigest{AgentID: "a1"})
+	if err != nil || strings.Contains(string(legacyOut), "turnToken") || strings.Contains(string(legacyOut), "turnRev") {
+		t.Fatalf("empty digest emitted optional fields: %s err=%v", legacyOut, err)
+	}
+
+	// A stale bound cancel (turn-1) is a no-op for turn-2 and never falls back
+	// to unconditional Cancel; the matching token cancels turn-2.
+	stub.mu.Lock()
+	stub.cancelTurnHook = func(_ context.Context, _ string, expected string) (bool, error) {
+		return expected == "turn-2", nil
+	}
+	stub.mu.Unlock()
+	cancelFrame := func(cmdID, token string) nodewire.Frame {
+		return nodewire.Frame{
+			ID: cmdID, Type: nodewire.TypeAgentCancel,
+			Payload: mustJSON(nodewire.AgentCancel{CommandID: cmdID, AgentID: agentID, ExpectedTurnToken: token}),
+		}
+	}
+	stale := dispatchAck(t, exec, cancelFrame("cmd-digest-cancel-stale", "turn-1"))
+	if stale.ErrorCode != "" || stale.Cancelled == nil || *stale.Cancelled {
+		t.Fatalf("stale bound cancel ack = %+v, want success cancelled=false", stale)
+	}
+	if stale.TurnToken != "turn-2" {
+		t.Fatalf("stale bound cancel ack turnToken = %q, want turn-2 preserved", stale.TurnToken)
+	}
+	if got := stub.unconditionalCancelCount(); got != 0 {
+		t.Fatalf("stale bound cancel fell back to unconditional Cancel %d time(s)", got)
+	}
+	match := dispatchAck(t, exec, cancelFrame("cmd-digest-cancel-match", "turn-2"))
+	if match.ErrorCode != "" || match.Cancelled == nil || !*match.Cancelled {
+		t.Fatalf("matching bound cancel ack = %+v, want cancelled=true", match)
+	}
+	if got := stub.unconditionalCancelCount(); got != 0 {
+		t.Fatalf("matching bound cancel fell back to unconditional Cancel %d time(s)", got)
+	}
+}

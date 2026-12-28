@@ -222,6 +222,14 @@ type AgentDigest struct {
 	SessionID      string `json:"sessionId,omitempty"`
 	TurnActive     bool   `json:"turnActive,omitempty"`
 	LastEventAt    string `json:"lastEventAt,omitempty"`
+	// TurnToken identifies the active turn when TurnActive is true (additive,
+	// omitempty; empty on old nodes / inactive agents). The Hub reconciler
+	// binds auto-cancel to it (Cancel ExpectedTurnToken) so a stale cancel can
+	// never kill a newer turn.
+	TurnToken string `json:"turnToken,omitempty"`
+	// TurnRev mirrors AgentSnapshot.TurnRev (additive, omitempty): increments
+	// on every active-turn/token/process-state change within one node boot.
+	TurnRev int64 `json:"turnRev,omitempty"`
 }
 
 // NodePing is the Hub → Node active probe payload (node.ping). The node replies
