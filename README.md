@@ -26,7 +26,7 @@ make build
 ./bin/agent-groups --data-dir ./data
 ```
 
-- `make dev` 启动 Vite + Hub，固定使用 `.dev/data`（仅测试）。
+- `make dev` 启动 Vite + Hub，固定使用 `.dev/data`（仅测试）；改 `cmd/`、`internal/`（含嵌入的提示词、skill、schema 与 `webdist/files`）或 `go.mod`/`go.sum` 会自动重建重启 Hub。
 - 不带 `--data-dir` 时，构建出的 binary 默认使用 `~/.agent-groups`，这是正式数据目录，不要用测试数据覆盖。
 - 检查与发布流程见 [验证入口](docs/engineering/ci.md) 和 [发布、回退和事故](docs/engineering/release.md)。
 - 正式部署的安装、凭据注入、备份恢复、升级回滚与卸载见 [运维 runbook](docs/engineering/runbook.md)；发布步骤和检查表见 [发布、回退和事故](docs/engineering/release.md)。

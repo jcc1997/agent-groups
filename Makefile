@@ -90,7 +90,8 @@ run: build
 	./bin/agent-groups hub --data-dir ./data
 
 # Development loop: Vite HMR for the SPA plus a hub that rebuilds and restarts
-# on Go changes (`.dev/` is gitignored; data goes to `.dev/data`).
+# on cmd/ and internal/ changes (Go sources and embedded assets; `.dev/` is
+# gitignored; data goes to `.dev/data`).
 dev:
 	./scripts/dev.sh
 
