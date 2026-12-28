@@ -187,7 +187,7 @@ E2E_HUB_PORT=46400 npx playwright test tests/12-team.spec.mjs
 
 ### 仍需 GitHub 管理员在远端人工配置（仓库文件无法强制）
 
-以下设置**尚未在本任务中验证已配置**，未配置时 workflow 会退化（例如没有 required checks 时 PR 仍可合并；没有 `production` environment 审批时 deploy 自动执行）：
+以下设置**尚未在本任务中验证已配置**，未配置时 workflow 会退化（例如没有 required checks 时 PR 仍可合并；没有 `production` environment 审批时 deploy 自动执行）。**当前仓库是 private GitHub 仓库，Boss 已确认（2026-12-28）本轮不做 `production` required reviewers、分支保护与 required checks 的远端配置**（private 仓库当前无法完成这些设置）；因此发布前必须以本地固定 SHA 的 `make verify` 日志、实测记录与 Boss 授权记录为准，不能依赖 GitHub 远端审批/保护：
 
 1. **Environment 审批**：仓库 Settings → Environments 新建 `production`，添加 Required reviewers（及需要时的 deployment branches/tags 限制：仅允许 `v*` tag 与受保护分支）。`release.yml` 的 `deploy` 只声明了 `environment: production`，required reviewers 只能在远端配置；若 environment 不存在，GitHub 会按无审批环境处理。
 2. **分支保护 / Required checks**：Settings → Branches 保护 `main` 与 `restart`；将 `ci` workflow 的 PR job（状态检查名，默认 job id `pr-gate`）设为 required status check，并配置必须经 PR/评审。`main-verify` 可作为主干/集成分支 push 后的必需检查。注意 required check 只有在 workflow 至少成功运行一次后才能在列表中被选中。

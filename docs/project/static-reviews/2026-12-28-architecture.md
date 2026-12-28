@@ -339,3 +339,16 @@ After:  routeDescriptors 表 → 派生 router、routePath/meta、页面分发�
 - **Schema/持久化**：A1–A3、A5–A7、B1–B6、C1–C6 均无需改表；A4 若要持久化 pending request 投影会触碰 `docs/architecture.md` “不落库、按需派生”的约定和发布后 schema 迁移规则，建议先做模块化 + 进程内缓存，持久化单独立项决策。
 - **验证**：本报告是静态 review，候选中的行号/行为证据来自只读阅读；动手前需按候选做一轮 grilling（约束、依赖、测试留存）并补失败测试或行为对比测试。基线 `650a2dd2` 的 `make check` 已通过，但本报告未运行 `make verify` / `make e2e`。
 - **下一步**：由 Boss/Leader 选一个候选进入设计与 grilling；在此之前不改代码、不预先定接口。
+
+## 落地状态（2026-12-28）
+
+按 Boss 确认范围（先完成 B1 其余 adapter 和 B3 剩余，已开始的 A4 继续做完，其余候选转后续 issue）在 `issue/10-integration` 完成并合并：
+
+- **已完成**：
+  - A1 DeliveryCoordinator 第一切片（`422967c2`）：per-agent 投递锁、cancel marker、retry budget。
+  - A2 Inbox（`562077f0`）、A3 ViewerProjection（`f2ed2b9c`，旧 raw-Boss 作者对 Team 投影为 CoS 的修正 `32523974`）、A4 Requests + pending 投影进程内缓存（`0e80a6b6`）。
+  - B1 共享 TurnEngine 迁移 Claude/Codex/Pi/OpenCode 全部四个 adapter（`c0beab1e`、`d44a3361`、`f98b6995`、`c60b2299`）。
+  - B2 中立协议 DTO（`4876f50e`）；B3 runtime 契约 slice 1（`23a0284f`）+ slice 2 nodeExecution 收口（`d8c456fc`）。
+  - C1（`0b62a1bb`）、C2（`8704f9cf`）、C3（`53a10fc3`）、C4（`f874a148`）、C5（`7510ed8e`）、C6（`4577ed80`）。
+  - 集成验证：HEAD `c60b2299` 的 `make check` 通过（Go 全包、web 95 files / 1146 tests、preview 25 项、`PR gate OK`）。
+- **后续 issue**：A5 #96、A6 #97、A7 #98、B4 #99、B5 #100、B6 #101；A1 收口剩余状态机 #102；B1 adapter 间共享 token usage 增量 #103；A4 pending 投影持久化/增量索引评估 #104。
