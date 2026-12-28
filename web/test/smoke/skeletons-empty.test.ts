@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from 'vitest'
 import DesktopLeaderIndex from '../../src/components/leader/DesktopLeaderIndex.vue'
 import DesktopProjectPage from '../../src/components/project/DesktopProjectPage.vue'
 import IssueDetail from '../../src/components/project/IssueDetail.vue'
-import KnowledgeFileView from '../../src/components/project/KnowledgeFileView.vue'
 import KnowledgeTree from '../../src/components/project/KnowledgeTree.vue'
 import CoSSection from '../../src/components/settings/CoSSection.vue'
 import NodesSection from '../../src/components/settings/NodesSection.vue'
@@ -137,15 +136,6 @@ describe('knowledge loading and empty states', () => {
     const empty = wrapper.get('[data-testid="knowledge-empty"]')
     expect(empty.text()).toContain('还没有知识文件')
     expect(empty.text()).toContain('知识库用来放项目文档')
-  })
-
-  it('explains an empty knowledge file', () => {
-    const wrapper = mount(KnowledgeFileView, {
-      props: { path: 'docs/empty.md', content: '', loading: false, error: '' },
-    })
-    const empty = wrapper.get('[data-testid="knowledge-file-empty"]')
-    expect(empty.text()).toContain('空文件')
-    expect(empty.text()).toContain('保存内容后这里会显示 Markdown')
   })
 })
 

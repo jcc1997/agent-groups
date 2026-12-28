@@ -658,8 +658,11 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     const current = leader.value
     if (!current) return false
     if (current.status === 'unreplied') return true
-    const turn = current.agent?.lastTurn?.status
-    return turn === 'deliveredNoReply' || turn === 'no_reply'
+    if ((current.agent?.statusRaw ?? '').toLowerCase() === 'unreplied') return true
+    // deliveredNoReply means the turn ended without a visible reply; an
+    // explicit no_reply is a deliberate silence, not something to retry.
+    const turn = (current.agent?.lastTurn?.status ?? '').toLowerCase().replace(/[_\-\s]/g, '')
+    return turn === 'deliverednoreply'
   })
 
   async function retryUnreplied(): Promise<string | null> {

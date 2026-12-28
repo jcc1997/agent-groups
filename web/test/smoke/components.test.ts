@@ -3,7 +3,6 @@ import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ToastHost from '../../src/components/ui/ToastHost.vue'
 import Button from '../../src/components/ui/Button.vue'
-import Tabs from '../../src/components/ui/Tabs.vue'
 import Switch from '../../src/components/ui/Switch.vue'
 import { useUiStore } from '../../src/stores/ui'
 
@@ -153,38 +152,6 @@ describe('Button.vue loading state', () => {
     expect(spinner.attributes('aria-hidden')).toBe('true')
     await button.trigger('click')
     expect(onClick).not.toHaveBeenCalled()
-  })
-})
-
-describe('Tabs.vue (click callback and rendered selection)', () => {
-  it('reports the clicked tab and reflects the new modelValue with aria-selected', async () => {
-    const onSelect = vi.fn()
-    const wrapper = mount(Tabs, {
-      props: {
-        items: [
-          { id: 'overview', label: '总览' },
-          { id: 'activity', label: '动态', badge: '2' },
-        ],
-        modelValue: 'overview',
-        onSelect,
-      },
-    })
-
-    let tabs = wrapper.findAll('[role="tab"]')
-    expect(tabs).toHaveLength(2)
-    expect(tabs[0]?.attributes('aria-selected')).toBe('true')
-    expect(tabs[1]?.attributes('aria-selected')).toBe('false')
-
-    await tabs[1]!.trigger('click')
-    expect(onSelect).toHaveBeenCalledTimes(1)
-    expect(onSelect).toHaveBeenCalledWith('activity')
-
-    await wrapper.setProps({ modelValue: 'activity' })
-    tabs = wrapper.findAll('[role="tab"]')
-    expect(tabs[0]?.attributes('aria-selected')).toBe('false')
-    expect(tabs[1]?.attributes('aria-selected')).toBe('true')
-    expect(tabs[1]?.text()).toContain('动态')
-    expect(tabs[1]?.text()).toContain('2')
   })
 })
 

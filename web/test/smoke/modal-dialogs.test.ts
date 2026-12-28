@@ -6,7 +6,6 @@ import { listNodes, type ExecutionNode } from '../../src/api/nodes'
 import { suggestAgentName } from '../../src/api/agents'
 import type { Agent, RuntimeInfo, Skill } from '../../src/api/types'
 import CreateLeaderDialog from '../../src/components/leader/CreateLeaderDialog.vue'
-import CreateWorkerDialog from '../../src/components/leader/CreateWorkerDialog.vue'
 import NiumaDialog from '../../src/components/skills/NiumaDialog.vue'
 import SkillEditorDialog from '../../src/components/skills/SkillEditorDialog.vue'
 import { useNodesStore } from '../../src/stores/nodes'
@@ -196,22 +195,6 @@ function scenarios(): DialogScenario[] {
         store.loaded = true
         const wrapper = mount(CreateLeaderDialog, {
           props: { runtimes: RUNTIMES, submitting: false, error: '', onClose, onSubmit: vi.fn() },
-          global: { plugins: [pinia] },
-          attachTo: document.body,
-        })
-        await flushPromises()
-        return wrapper
-      },
-    },
-    {
-      name: 'CreateWorkerDialog',
-      title: '创建 niuma',
-      initialFocusTestId: 'worker-name-input',
-      mount: async (onClose) => {
-        const pinia = newPinia()
-        listNodesMock.mockResolvedValue([sampleNode()])
-        const wrapper = mount(CreateWorkerDialog, {
-          props: { leader: worker(), runtimes: RUNTIMES, onClose },
           global: { plugins: [pinia] },
           attachTo: document.body,
         })

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useFileDialog } from '@vueuse/core'
-import Icon from '../Icon.vue'
+import Icon from './Icon.vue'
 import { IMAGE_LIMITS, validateImageFile } from '../../api/images'
 import type { ComposerPayload, ComposerToken } from '../../types'
 import { resolveChatImageSrc, type ChatImage } from '../../lib/chatImages'

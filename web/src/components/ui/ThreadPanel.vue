@@ -4,7 +4,7 @@ import type { ComposerPayload, ComposerToken, Message, ThreadReply } from '../..
 import type { ComposerTokenSource } from '../../lib/composerTokens'
 import type { RoomDraft } from '../../lib/drafts'
 import { orderThreadReplies } from '../../lib/threadSummary'
-import Icon from '../Icon.vue'
+import Icon from './Icon.vue'
 import WorkingIndicator from '../room/WorkingIndicator.vue'
 import Avatar from './Avatar.vue'
 import Composer from './Composer.vue'

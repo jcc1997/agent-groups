@@ -84,7 +84,7 @@ import { issueStatusLabel, taskStatusLabel } from '../../lib/status'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
 import { useProjectsStore } from '../../stores/projects'
-import Icon from '../Icon.vue'
+import Icon from './Icon.vue'
 
 /**
  * One-row link card for Hub-internal links in chat (`content: [{type:'link'}]`).

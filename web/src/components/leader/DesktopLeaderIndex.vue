@@ -18,7 +18,7 @@ import EmptyState from '../ui/EmptyState.vue'
 import Skeleton from '../ui/Skeleton.vue'
 import Tag from '../ui/Tag.vue'
 import TeamAvatar from '../ui/TeamAvatar.vue'
-import Icon from '../Icon.vue'
+import Icon from '../ui/Icon.vue'
 
 const props = defineProps<{
   /** Open leader/team rooms with T7 latestMessage + members. */
