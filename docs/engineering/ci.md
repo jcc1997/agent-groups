@@ -2,7 +2,7 @@
 
 2026-12-20 · 对应 LEAD-20261220-03（G3 本地验证入口切片）与 LEAD-20261220-07（preview 脚本回归）· 发布见 [release.md](release.md) · 改动步骤见 [ship-change](../../.agents/skills/ship-change/SKILL.md)
 
-本页说明当前 [Makefile](../../Makefile) 的本地验证目标：各自覆盖什么、依赖哪些工具、参考耗时、失败/跳过语义，以及 **G1 自动回归 CI 仍未落地**。所有目标只看命令退出码：失败即非零退出，`make verify` 立即停在失败步骤；没有 `|| true`、吞日志或自动跳过整个目标的旁路开关。
+本页说明当前 [Makefile](../../Makefile) 的本地验证目标：各自覆盖什么、依赖哪些工具、参考耗时、失败/跳过语义，以及 CI/发布门禁现状（`.github/workflows/ci.yml` 与加固后的 `release.yml` 已在仓库中落地；GitHub 远端 required checks / environment 审批等管理员配置见「G1 自动回归 CI 与发布门禁」一节，**未配置时文件本身不提供审批/保护**）。所有目标只看命令退出码：失败即非零退出，`make verify` 立即停在失败步骤；没有 `|| true`、吞日志或自动跳过整个目标的旁路开关。
 
 ## 环境与一次性准备
 
@@ -30,7 +30,7 @@
 | `make check` | PR 门禁：`lint`（`gofmt -l cmd internal` 检查 + `go vet ./...`）、`test`（`go test ./...` 全 Go 包）、`web-check`（`cd web && pnpm typecheck`）、`test-web`（Web Vitest 全套 `web/test/**/*.test.ts`）、`test-preview`（preview 脚本回归）。G3 起包含 Web 单测；LEAD-20261220-07 起包含 preview 脚本回归 | Go 1.27+、Node 24 + pnpm、`web/node_modules`、bash/git；不需要 sqlite3 CLI/Chromium/凭据 | 参考耗时以本机实测为准（共享机器高负载时 Go 测试曾约 2m）；preview ~6s |
 | `make test-web` | 仅 `cd web && pnpm test:unit`：Vitest + jsdom + Pinia，全部 `web/test/**/*.test.ts` 用例；无 Hub、浏览器、网络、凭据。**需要 Node 24**（Node 20 在 undici 下失败） | Node 24 + pnpm、`web/node_modules` | 随机器负载与用例数变化，以本机实测为准 |
 | `make test-preview` | `bash test/preview/preview_test.sh`：`deploy/preview/preview.sh` 的 11 个回归用例（`--pr` 注入不执行且不落 `REF`；`--script`/`--name` 非法值与换行在远端调用前拒绝；`up` 清空数据目录、只读挂载剧本、`--script none` 启动空 Hub；两次 `up` 得到不同随机 token；`list` 不 source state 且 Docker 调用前校验 `CONTAINER`/`IMAGE`；token 形状校验；正常 `up`/`list`/`url`/`logs`/`down`）。全部本地 stub，不连 Hub 主机、不读写 `~/.agent-groups` | bash、git、tar、sed、mktemp；无需 Go/Node/网络/凭据 | 约 6s |
-| `make test-contract` | 两组契约套件（见下）：G2 架构边界（含 workflow `run:` 插值静态检查）、R1 runtime conformance ×3 | Go 1.27+；无浏览器/pnpm/sqlite3/凭据 | 约 43s（runtime ~41s，架构 ~1.2s） |
+| `make test-contract` | 两组契约套件（见下）：G2 架构边界（含 workflow `run:` 插值静态检查与 CI/发布门禁结构检查）、R1 runtime conformance ×3 | Go 1.27+；无浏览器/pnpm/sqlite3/凭据 | 约 43s（runtime ~41s，架构 ~1.7s） |
 | `make test-race` | `go test -race ./internal/node ./internal/runtime/... -count=1`：Node 生命周期与全部 runtime 包/适配器的 race 检测 | Go 1.27+ + C 编译器/cgo；无 Node/pnpm/Chromium/凭据 | 约 35s |
 | `make test-distributed` | 先 `build`（web 构建内嵌 + `bin/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试）跑 M6 F1–F11 | Go + Node 24 + pnpm（build）；Node ≥ 20 运行 harness；`sqlite3` 可选；不得与 `make e2e` 并发 | 2026-12-27 契约同步 + i20 修复后基线：`make test-distributed` → F1–F11 ALL PASS（11/11，harness 62.5s，exit 0）；历史 2026-12-16 基线 78s（build ~13s + harness 64.9s） |
 | `make e2e` | 先 `build`，再由 `test/e2e/run-shards.mjs` 起 4 个并行 shard（每个 shard 独立 Hub 端口 46401–46404、独立 Vite 端口 5679–5682、独立数据目录与浏览器）：Playwright 64 tests / 49 spec 文件（真实 Hub 二进制 + fake runtime；每 shard 内单 worker；含 P0 F1–F4、P1 F5–F22、隔离用例与 11 旧数据拒绝 F21） | build 依赖 + `test/e2e/node_modules`（`npm ci`）+ Chromium + `sqlite3` CLI；不需要模型凭据 | 2026-12-27 反馈 197–211 后基线（`fad94ebd`）：全量 **64 tests / 64 passed**（0 failed，总 338.1s；`make check` 78 files / 919 tests + preview 11 + PR gate OK；无新依赖）。此前 173–196 基线（`2d6ef3ed`）：64 tests / 64 passed，333.5s（`make check` 77 files / 902 tests） |
@@ -65,7 +65,7 @@ go test ./test/architecture -count=1
 go test ./internal/runtime -run TestRuntimeConformance -count=3
 ```
 
-- `./test/architecture`：G2 依赖边界规则、允许项与负向 fixtures，以及 `.github/workflows/*.yml` 的 `run:` 插值静态检查（禁止在 `run:` 中直接写 `${{ ... }}`，防止 `github.*` / `inputs.*` 等不可信值注入 shell；[README](../../test/architecture/README.md)），~1.2s。
+- `./test/architecture`：G2 依赖边界规则、允许项与负向 fixtures；`.github/workflows/*.yml` 的 `run:` 插值静态检查（禁止在 `run:` 中直接写 `${{ ... }}`，防止 `github.*` / `inputs.*` 等不可信值注入 shell）；以及 `ci.yml` / `release.yml` 的门禁结构断言（PR/main job、release 的 ancestry/verify/build/deploy 依赖与 `production` environment；[README](../../test/architecture/README.md)），~1.7s。
 - `./internal/runtime -run TestRuntimeConformance -count=3`：R1 五 runtime × 8 阶段契约矩阵重复 3 轮。`-run` 是前缀正则，同时选中 `TestRuntimeConformance`、`TestRuntimeConformanceNegativeControls`、`TestRuntimeConformanceProductionCapabilityList`（[README](../../internal/runtime/testdata/conformance/README.md)），~41s。
 
 只依赖 Go；不用浏览器/pnpm/sqlite3 CLI/凭据。整目标约 43s。`-count` 禁用测试缓存；任一行失败 make 即停止。R1 套件有已登记的定时窗口 flake（见下）。
@@ -132,13 +132,34 @@ E2E_HUB_PORT=46400 npx playwright test tests/12-team.spec.mjs
 - 至少把以下内容写进对应 issue/task（或仓库内的 evidence 摘要）：确切 SHA、执行命令、通过/失败/跳过数、日志 sha256 与保存位置。
 - **重跑与 flake 分开记录**：首跑失败、同 SHA 重跑、最终结果与原因分别注明；不得用「重跑至绿」覆盖首次失败，也不得把未验证项算作通过。
 
-## G1 自动回归 CI 仍待落地
+## G1 自动回归 CI 与发布门禁（ENG-02）
 
-- 目前仓库只有 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)（`v*` tag 或手动触发发布/部署）。它的 PR gate 步骤仍是 `make check`（G3 后自动包含 `pnpm test:unit`；LEAD-20261220-07 起包含 preview 脚本回归），**不跑** `make verify`/`test-contract`/`test-race`/`test-distributed`/`make e2e`，也不是 PR/main 自动触发。
-- **`release.yml` 输入安全（ENG-01 已修）**：`github.event_name`、`inputs.version`、`github.ref_name` 只经步骤 `env:` 传入；shell 内用双引号变量，先按 `[A-Za-z0-9._-]+` 白名单校验（拒绝空、`.`、`..`）通过后再写 `$GITHUB_OUTPUT`；后续步骤的版本值一律经 `env:` 读取，`run:` 中没有 `${{ ... }}` 插值。`scripts/deploy.sh` 与 `scripts/build-node-dist.sh` 也各自校验版本标签，远端参数用单引号包裹且标签不含引号/空白。`test/architecture/workflows_test.go` 解析 `.github/workflows/*.yml`，静态断言所有 `run:` 块都不含 `${{ ... }}`（`go test ./...` / `make check` 均会执行）。
-- **G1（`.github/workflows/ci.yml`）尚未实现**：计划 PR 跑 `make check` + 核心浏览器冒烟，main 跑完整 E2E 与分布式严格模式；当前无 PR/main 自动 CI、无远端 required checks/分支保护（私有仓）。`release.yml` 的发布门禁/审批缺口（ENG-02：未跑 `make verify`/同 SHA 校验、无 environment 审批、部署与构建同 job）仍待后续 issue 处理。
-- 发布候选/合并仍按 [ship-change](../../.agents/skills/ship-change/SKILL.md) 和 [release.md](release.md) 由作者/复核人/集成人在准确 SHA 本地执行并记录命令、通过与耗时；发布候选跑 `make verify`（2026-12-27 起 `test-distributed` F1–F11 已按现行契约同步并 ALL PASS；集成态 `398222d2` 完整 `make verify` 已 VERIFY OK（9:07））。
-- 剩余 G3/发布链工作（不属本切片）：`.github/workflows/ci.yml`（G1）、`release.yml` 接入 `make verify`/同 SHA 门禁与失败阻断下游发布、远端 required checks 配置与演练。
+### 仓库文件已实现
+
+- **`.github/workflows/ci.yml`（G1，已新增）**：触发 `pull_request` 与 `push` 到 `main`、`restart`（`restart` 是发布祖先校验要求的分支，也是当前集成分支）；`permissions: contents: read`，不引用任何 secret。
+  - PR job（`pr-gate`，`if: github.event_name == 'pull_request'`）：安装 Go、Node 24、pnpm 10 与 `web` 依赖后跑 `umask 022 && make check`，再跑 `make test-contract`（`go test ./test/architecture -count=1` 架构/workflow 契约 + R1 runtime conformance ×3）。PR 不跑 distributed/e2e（成本与浏览器/sqlite3 环境见下）；合并到主干后的 `main-verify` 才跑完整阶梯。
+  - main/restart push job（`main-verify`，`if: github.event_name == 'push'`）：安装 Go、Node 24、pnpm 10、`sqlite3` CLI、`web` 依赖、`test/e2e` 的 `npm ci` 与 Playwright Chromium（`npx playwright install --with-deps chromium`），然后 `umask 022 && make verify`（check → test-contract → test-race → test-distributed → e2e，失败即停），并把输出 tee 到 `verify.log` 作为 artifact（`ci-verify-log`）留存。为适配 hosted runner 核心数，job 设 `E2E_SHARDS: "2"`（本地默认 4）。
+  - 两个 job 都设 `timeout-minutes`（PR 30、main 90）与按 ref 的 `concurrency`（`cancel-in-progress: true`）；checkout 固定 `ref: ${{ github.sha }}`；`run:` 内无 `${{ }}`，上下文只走 `env:`。
+- **`.github/workflows/release.yml`（ENG-02 加固）**：仍由 `v*` tag push 或 `workflow_dispatch` 触发，`permissions: contents: read`，`concurrency: agent-groups-deploy`（`cancel-in-progress: false`，发布串行）。job 图：
+  1. `ancestry`：`fetch-depth: 0` 检出目标 SHA 后，`git fetch --no-tags --force origin +refs/heads/main:refs/remotes/origin/main +refs/heads/restart:refs/remotes/origin/restart`，用 `git merge-base --is-ancestor "$TARGET_SHA"` 断言发布提交**同时**是 `origin/main` 与 `origin/restart` 的祖先；`TARGET_SHA` 经 `env: ${{ github.sha }}` 传入（tag push 与 `workflow_dispatch` 走同一门禁），未合并分支/任意提交在此失败。
+  2. `verify`（`needs: ancestry`）：在与 build/deploy 相同的 `github.sha` 上安装完整环境（Go、Node 24、pnpm 10、sqlite3、web 依赖、e2e `npm ci`、Playwright Chromium `--with-deps`），`umask 022` 跑完整 `make verify`（不是只跑 `make check`），输出存档为 artifact `release-verify-log`。失败则下游 build/deploy 不执行。
+  3. `build`（`needs: ancestry`）：在相同 `github.sha` 上经 `env:` 传入版本标签（白名单 `[A-Za-z0-9._-]+`，拒绝空、`.`、`..`）构建带内嵌 web 的 `bin/agent-groups` 与 `dist/node/<version>/`，校验 `agent-groups version`，生成 `bin/agent-groups.sha256` 与 `dist/release-sha.txt`，上传 artifact `release-bundle`。
+  4. `deploy`（`needs: [verify, build]`，`environment: production`）：**仅此 job** 引用 `DEPLOY_SSH_KEY` / `DEPLOY_KNOWN_HOSTS` secrets。只下载 `release-bundle`（不重新 build），校验 `sha256sum -c`、`dist/release-sha.txt == github.sha`、版本标签与产物目录，再配置 SSH 并执行 `scripts/deploy.sh "$VERSION_LABEL"`（artifact 下载可能不带可执行位，deploy job 在部署前 `chmod 755`）。
+- **静态约束（`test/architecture`）**：
+  - `workflows_test.go` 对所有 `.github/workflows/*.yml` 的 `run:` 禁止任何 `${{ }}` 插值（ENG-01 规则，自动覆盖 `ci.yml`）。
+  - `ci_gates_test.go` 用 YAML 结构断言：`ci.yml` 的 `pull_request` + `push`（main/restart）触发、PR job 跑 `make check` + 契约、main job 跑 `make verify` 且具备完整 E2E 环境（npm ci / Playwright Chromium / sqlite3）与 `umask 022`、权限只读、无 secrets；`release.yml` 的 deploy 依赖闭包必须包含 `ancestry` / `verify` / `build`，`ancestry` 同时检查 `origin/main` 与 `origin/restart`，`verify` 跑 `make verify`，deploy 使用 `environment: production`、下载与 build 同名 artifact、校验同 SHA 与 checksum、不在 deploy 内重新 build、secrets 仅出现在 deploy job，所有 job 固定 `ref: ${{ github.sha }}` 并设 `timeout-minutes`。移除这些门禁会让 `go test ./test/architecture -count=1`（`make check` / `make test-contract` 均会执行）失败。
+
+### 仍需 GitHub 管理员在远端人工配置（仓库文件无法强制）
+
+以下设置**尚未在本任务中验证已配置**，未配置时 workflow 会退化（例如没有 required checks 时 PR 仍可合并；没有 `production` environment 审批时 deploy 自动执行）：
+
+1. **Environment 审批**：仓库 Settings → Environments 新建 `production`，添加 Required reviewers（及需要时的 deployment branches/tags 限制：仅允许 `v*` tag 与受保护分支）。`release.yml` 的 `deploy` 只声明了 `environment: production`，required reviewers 只能在远端配置；若 environment 不存在，GitHub 会按无审批环境处理。
+2. **分支保护 / Required checks**：Settings → Branches 保护 `main` 与 `restart`；将 `ci` workflow 的 PR job（状态检查名，默认 job id `pr-gate`）设为 required status check，并配置必须经 PR/评审。`main-verify` 可作为主干/集成分支 push 后的必需检查。注意 required check 只有在 workflow 至少成功运行一次后才能在列表中被选中。
+3. **Secrets**：确认 `DEPLOY_SSH_KEY`、`DEPLOY_KNOWN_HOSTS` 存在于仓库（或更严格地只挂在 `production` environment）且仅 deploy job 可读。
+4. **首次运行核对**：workflow 文件尚未在 GitHub Actions 上实际运行验证（本任务只做本地静态/YAML 校验，未 push tag、未 dispatch、未触发部署）。首次真实运行需核对 runner 上 `sudo apt-get install sqlite3`、`npx playwright install --with-deps chromium`、`E2E_SHARDS=2` 下 e2e 耗时（90 分钟超时是否足够）以及 `production` 审批停留点。
+5. **隔离演练（待做）**：按「按改动范围追加检查」的 CI/发布要求，在非生产环境或关闭部署副作用的情况下演练「verify/ancestry 失败阻断 deploy」与「修好后放行」；当前仅由本地静态测试与 YAML 解析覆盖，尚无远端演练记录。
+
+发布候选/合并仍按 [ship-change](../../.agents/skills/ship-change/SKILL.md) 和 [release.md](release.md) 由作者/复核人/集成人在准确 SHA 本地执行并记录命令、通过与耗时；发布候选跑 `make verify`（2026-12-27 起 `test-distributed` F1–F11 已按现行契约同步并 ALL PASS；集成态 `398222d2` 完整 `make verify` 已 VERIFY OK（9:07））。
 
 ## 已解决红项与已知 flake（不弱化测试）
 

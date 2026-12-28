@@ -6,7 +6,7 @@
 
 1. **定版本**。固定候选 SHA、目标环境、上一稳定版本和操作者。在这个 SHA 上跑 `make verify`，真实环境里测不到的逐条列出。必测的没完成，不发布。
 2. **定退路**。确认备份能恢复、旧版能不能读新数据、出现什么就停。备份与回滚决策树见 [runbook §6–7](runbook.md#6-日常升级与回滚决策树)。
-3. **拿授权**。Boss 同意版本、环境和回退边界后，才能推 `v*` 标签或手动触发发布，两者都会部署。当前 `.github/workflows/release.yml` 只跑 `make check`、不跑 `make verify`、也没有审批环境（ENG-02 待补），所以同 SHA 的 `make verify` 与授权记录必须人工留存（见下方检查表）。
+3. **拿授权**。Boss 同意版本、环境和回退边界后，才能推 `v*` 标签或手动触发发布，两者都会部署。`.github/workflows/release.yml` 已内置门禁：`ancestry`（发布提交须同时是 `origin/main` 与 `origin/restart` 的祖先）→ `verify`（同 SHA 跑完整 `make verify`）→ `build` → `deploy`（`environment: production`）。`production` 的 required reviewers、分支保护与 required checks 仍需 GitHub 管理员在仓库 Settings 中配置（仓库文件本身无法强制，未配置时不会产生审批或保护）；同 SHA 的 `make verify` 证据（workflow 会留存 `release-verify-log` artifact）与授权记录仍须随发布记录人工留存（见下方检查表）。
 4. **发布后核对**。看实际版本、Hub 健康、Node 重连，再走一遍从请求到验收的最短路径。记录时间、版本、结果和脱敏证据。
 
 不能拿正式标签试验发布流程。
@@ -44,7 +44,7 @@
   - 第二 turn 不冷启动的延迟（接入标准第 10 条要求记录）；
   - 脱敏日志/证据保存位置（不贴 token 或完整日志；注明是否临时目录已归档）。
 - **未做项**：逐条显式列出（例如某 runtime 缺真实 vendor CLI 凭据、Pi 真机回合尚未补齐验收，见 [runtime.md](../runtime.md) 状态表），由授权人（Boss）确认后才能发布；不得写成通过或省略。
-- 本检查点只规定发布证据要求，不改 `Makefile`/CI 门禁逻辑（`ci.yml` 与 release 门禁接线属 ENG-02，另行处理）。
+- 本检查点只规定发布证据要求，不改 `Makefile`/CI 门禁逻辑；`ci.yml` 与 release 门禁接线见 [ci.md](ci.md)（ENG-02）。
 
 ## 回退
 

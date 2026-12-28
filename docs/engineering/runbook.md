@@ -16,7 +16,7 @@
 | 部署前备份 | `scripts/deploy.sh` 在主机上把整个 `DATA_DIR` 打成 `/var/backups/agent-groups/data-<UTC>.tgz`，保留最近 10 份；备份时 Hub 仍在运行（SQLite WAL 的在线 tar，不保证一致性），脚本不写 sha256、不收紧备份目录/文件权限 | 一致性备份（停写或 SQLite 备份 API）、备份 0600/目录 0700、sha256、周期/异地备份和恢复脚本属 ENG-04 / REL-2 后续项 |
 | 健康检查失败 | `scripts/deploy.sh` 只把 `current` 切回上一个 release 并重启，**不回滚数据**；如果新版本已跑过 DB migration，旧二进制打开新库会被拒绝（`database schema vN is newer than supported`） | 脚本判断 schema 后再决定是否自动回滚属 ENG-03 后续项；当前按 §6 决策树人工处理 |
 | 节点升级 | Hub 托管 `<dataDir>/node-dist/<version>/`，Boss 在界面点「更新」下发 `node.update`；节点自更新成功后原地 re-exec，**没有自动回滚**（REL-4）；早于 `node.update` 的旧节点需手工升级一次 | 节点自更新回滚未实现 |
-| 发布门禁 | `.github/workflows/release.yml` 的 `v*` 标签/手动触发会直接部署，流水线只跑 `make check`，不跑 `make verify`，也没有审批环境（ENG-02） | 发布前同 SHA `make verify` 目前靠人工执行并留证据（见 release.md 检查表） |
+| 发布门禁 | `.github/workflows/release.yml` 的 `v*` 标签/手动触发经 `ancestry`（发布提交须是 `origin/main` 与 `origin/restart` 的祖先）→ `verify`（同 SHA 完整 `make verify`）→ `build` → `deploy`（`environment: production`）；`deploy` 只使用 build 产物并校验 checksum 与同 SHA（ENG-02，仓库文件已实现） | `production` 的 required reviewers、分支保护与 required checks 仍需 GitHub 管理员在远端 Settings 配置（未配置时无审批/保护）；发布前同 SHA `make verify` 证据仍按 release.md 检查表人工留存 |
 | Boss token 找回 | 首次启动只打印一次；设置页可「刷新 token」；**没有 CLI 找回/重置** | — |
 | 监控/告警 | 无；看 `journalctl -u agent-groups-hub` 与 `<dataDir>/logs/hub.log` | 监控告警、周期健康检查未实现（ENG-15） |
 | 工具依赖 | `scripts/deploy.sh` 在操作机调用 `sha256sum`（macOS 默认没有）；需要 `ssh`、`scp` | 兼容 `shasum` 的单一 helper 属 ENG-07 后续项 |
@@ -174,7 +174,7 @@ curl -fsS https://<domain>/api/v1/health
 
 ### 6.1 发布前（与 release.md 检查表一致）
 
-1. 固定候选完整 SHA，在**同一 SHA**、干净检出上跑 `make verify`（`umask 022`），保存日志与 SHA；`make verify` 不在 `release.yml` 里自动跑（ENG-02），必须人工留证据。
+1. 固定候选完整 SHA，在**同一 SHA**、干净检出上跑 `make verify`（`umask 022`），保存日志与 SHA；`release.yml` 的 `verify` job 也会在同一 SHA 自动跑完整 `make verify` 并留存 `release-verify-log` artifact，但同 SHA 证据仍须按 release.md 检查表人工留存/核对，且部署需经过 `production` environment 审批（required reviewers 需管理员在 GitHub 远端配置）。
 2. 判断候选是否包含 SQLite schema migration：看 diff 是否改了 `internal/infra/sqlite/schema.sql` 或向 `internal/infra/sqlite/db.go` 的 `migrations` 追加了迁移（发布前改 `schema.sql`，发布后只追加 `db.go` 迁移；当前 `user_version = 100`）。有迁移时旧二进制打开新库会被拒绝。
 3. 确认退路：按 §7 校验备份可读，必要时另做一份一致快照；明确回退人和停止条件。
 4. 取得 Boss 对版本、环境和回退边界的授权；不能拿正式标签演练。
@@ -182,7 +182,7 @@ curl -fsS https://<domain>/api/v1/health
 
 ### 6.2 升级
 
-首选 CI：推送 `v*` 标签或手动触发 `.github/workflows/release.yml`（两者都会部署到默认主机；目前需要 `DEPLOY_SSH_KEY`/`DEPLOY_KNOWN_HOSTS`）。手工等价：
+首选 CI：推送 `v*` 标签或手动触发 `.github/workflows/release.yml`（两者都会在 ancestry 与同 SHA verify 通过后进入 `production` environment 审批再部署到默认主机；需要 `DEPLOY_SSH_KEY`/`DEPLOY_KNOWN_HOSTS` secrets，且管理员已在 GitHub 远端配置 `production` 的 required reviewers）。手工等价：
 
 ```bash
 # 构建机
@@ -411,7 +411,7 @@ rm -rf /opt/agent-groups
 
 - ENG-03 / ENG-04 / REL-2：备份一致性、备份权限/sha256、周期/异地备份、恢复脚本与演练、健康检查失败时的 schema 感知回滚（§1、§6.3、§7）。
 - SEC-1 / ENG-15：非 root 专用用户、systemd 加固、监控告警、日志轮转配置说明（§1、§5）。
-- ENG-02：发布流水线缺少 `make verify` 同 SHA 门禁、分支校验与审批环境；同 SHA 证据目前靠 release.md 检查表人工记录。
+- ENG-02：仓库文件已补 `.github/workflows/ci.yml`（PR/main/restart CI）与 `release.yml` 门禁（ancestry → 同 SHA verify → build → deploy，`environment: production`）；仍需 GitHub 管理员在远端配置 `production` required reviewers、分支保护与 required checks，并完成首次运行及失败阻断演练；同 SHA 证据仍按 release.md 检查表人工留存。
 - ENG-06：真实 runtime smoke 默认 skip；受影响 runtime 的真实两轮+重启恢复证据按 [release.md](release.md) 检查表逐条记录，不能拿 fake runtime（e2e/distributed）代替。
 - REL-4：Node 自更新无自动回滚（§9.2）。
 - ENG-07：`scripts/deploy.sh` 依赖 `sha256sum`，macOS 操作机需 Linux 或 GNU coreutils；构建入口与可复现性待收敛。
