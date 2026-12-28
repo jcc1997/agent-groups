@@ -219,7 +219,8 @@ CREATE TABLE agents (
   last_error       TEXT,
   last_error_kind  TEXT,
   last_error_code  TEXT,
-  last_error_at    TEXT
+  last_error_at    TEXT,
+  restart_pending  INTEGER NOT NULL DEFAULT 0  -- 1 = deferred "restart when idle" requested
 );
 CREATE INDEX idx_agents_leader ON agents(leader_id, status);
 CREATE UNIQUE INDEX idx_agents_singleton_cos ON agents(role) WHERE role = 'cos';

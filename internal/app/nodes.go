@@ -188,6 +188,9 @@ func (a *App) reconcileRevokedNode(ctx context.Context, nodeID string) {
 			if !updated {
 				continue // a concurrent user stop/archive already won
 			}
+			// A node revoke stops the agent; a queued when-idle restart must
+			// not revive it on a revoked node.
+			a.clearPendingRestart(ctx, ag.ID)
 			_ = a.store.InsertAudit(ctx, shared.BossMemberID, "agent.stop", ag.ID,
 				jsonString(map[string]any{"reason": "node revoked", "nodeId": nodeID}), now)
 			a.log.Info("revoke reconcile: agent stopped", "nodeId", nodeID, "agentId", ag.ID,

@@ -83,6 +83,7 @@ AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime/ -run 'TestRealDrive
 - Hub 为每个 Agent 组装独立的提交身份，通过 runtime 子进程环境变量注入 `GIT_AUTHOR_NAME`、`GIT_AUTHOR_EMAIL`、`GIT_COMMITTER_NAME`、`GIT_COMMITTER_EMAIL`。名字取 Agent 显示名（空时回退 Agent ID），邮箱为 `<agentId>@agents.local`（基于不可变 ID 的稳定 ASCII 地址，不随改名变化）。
 - 身份只走 env、覆盖宿主/全局 git 身份，**不写入任何 gitconfig**（系统/全局/仓库级均不写）。本机 in-process runtime 与 Node 模式一致：Hub 在 `AgentSpec` 中组装，Node 模式经附加线协议字段 `gitAuthorName`/`gitAuthorEmail`/`gitCommitterName`/`gitCommitterEmail` 下发，Node 再写入 runtime 子进程环境（committer 为空时回退 author）。
 - **改名需重启**：`PATCH /agents/{id}/config` 改 `name` 只更新 Hub 数据；保存后前端提示需要重启，重启后新进程使用新名字，正在运行的进程在重启前仍沿用旧身份。
+- **配置变更后的“现在重启 / 等它空下来”（PRD-03，2026-12-28）**：`model`/`runtime`/`provider` 等只在 Spawn 时进入 `AgentSpec`，保存配置本身不重启运行中的 driver；Boss 通过 `POST /api/v1/agents/{id}/restart` 选择立即（无 body/`{"when":"now"}`）或等空下来（`{"when":"idle"}`）。`when=idle` 在 `starting`/`running`/`stalled` 持久化 pending（`agents.restart_pending=1`、`restartPending:true`，幂等、不打断当前回合），无在途回合（`idle`/`stopped`/`error`/`created`）时立即 stop→start；进入 `idle`（`turn.finished`/`ready`/`status=idle`、error 恢复、node hello 收敛或进行中的 start 完成）时后台消费 pending 并执行 stop→start（最新配置/模型；runtime 改变用新 session）。手动 `stop`/归档/节点 revoke、`restart`/`reset_session`、显式 start 进入 Spawn 前清除 pending；失败先消费即清并记 `agent.restart` result=failed 与 lastError，不循环。pending 随 Hub 重启保留：已 idle 的在启动（node 模式等该节点 hello 收敛）后执行，运行中的待下次 idle 触发。
 - **混用版本边界**：旧 Node 忽略这些附加字段；**新 Hub + 旧 Node** 会丢失身份字段，子进程回退宿主/全局 git 身份（旧 Hub + 新 Node 无字段，同样回退宿主身份）。
 
 ## macOS 上 agent 的 git 认证（GitHub.com HTTPS）

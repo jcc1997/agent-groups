@@ -13,14 +13,15 @@ import (
 
 // ----- agents -----
 
-const agentColumns = `id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at, node_id, last_error, last_error_kind, last_error_code, last_error_at`
+const agentColumns = `id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at, node_id, last_error, last_error_kind, last_error_code, last_error_at, restart_pending`
 
 func scanAgent(row scanner) (shared.Agent, error) {
 	var a shared.Agent
 	var leaderID, model, sessionID, archivedAt, nodeID, lastError, lastErrorKind, lastErrorCode, lastErrorAt sql.NullString
+	var restartPending int
 	err := row.Scan(&a.ID, &a.Role, &a.Name, &leaderID, &a.Status, &a.Runtime, &model,
 		&sessionID, &a.CreatedAt, &a.UpdatedAt, &archivedAt, &nodeID,
-		&lastError, &lastErrorKind, &lastErrorCode, &lastErrorAt)
+		&lastError, &lastErrorKind, &lastErrorCode, &lastErrorAt, &restartPending)
 	if err != nil {
 		return a, err
 	}
@@ -33,6 +34,7 @@ func scanAgent(row scanner) (shared.Agent, error) {
 	a.LastErrorKind = nullString(lastErrorKind)
 	a.LastErrorCode = nullString(lastErrorCode)
 	a.LastErrorAt = nullString(lastErrorAt)
+	a.RestartPending = restartPending != 0
 	return a, nil
 }
 
@@ -151,6 +153,35 @@ func (c *conn) UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID,
 	queryArgs := []any{status, sessionID, sessionID, updatedAt, id}
 	queryArgs = append(queryArgs, args...)
 	res, err := c.exec(ctx, query, queryArgs...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// SetAgentRestartPendingIfActive marks a deferred "restart when idle" intent
+// only while the agent is active (starting/running/stalled) and not already
+// pending. The conditional UPDATE makes concurrent requests idempotent and
+// refuses archived/idle rows atomically.
+func (c *conn) SetAgentRestartPendingIfActive(ctx context.Context, id, updatedAt string) (bool, error) {
+	res, err := c.exec(ctx,
+		`UPDATE agents SET restart_pending = 1, updated_at = ?
+		 WHERE id = ? AND restart_pending = 0 AND status IN (?, ?, ?)`,
+		updatedAt, id, shared.AgentStarting, shared.AgentRunning, shared.AgentStalled)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// ClearAgentRestartPending clears a pending restart intent; the RowsAffected
+// result lets the auto-trigger atomically consume an intent exactly once.
+func (c *conn) ClearAgentRestartPending(ctx context.Context, id, updatedAt string) (bool, error) {
+	res, err := c.exec(ctx,
+		`UPDATE agents SET restart_pending = 0, updated_at = ? WHERE id = ? AND restart_pending = 1`,
+		updatedAt, id)
 	if err != nil {
 		return false, err
 	}

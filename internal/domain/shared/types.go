@@ -267,6 +267,10 @@ type Agent struct {
 	LastErrorKind string `json:"lastErrorKind,omitempty"`
 	LastErrorCode string `json:"lastErrorCode,omitempty"`
 	LastErrorAt   string `json:"lastErrorAt,omitempty"`
+	// RestartPending marks a persisted "restart when idle" intent (PRD 6.2):
+	// the agent has a newest config that should be applied by an automatic
+	// stop->start once its current turn/start finishes.
+	RestartPending bool `json:"restartPending,omitempty"`
 	// LastMessage is the last boss-visible message text in the agent's room.
 	LastMessage string `json:"lastMessage,omitempty"`
 	// LastMessageKind is the kind of the latest boss-visible message.
