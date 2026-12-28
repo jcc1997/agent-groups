@@ -298,25 +298,36 @@ func toolKBContext(ctx context.Context, a *App, agentID string, raw json.RawMess
 		return nil, internal(err)
 	}
 	var (
-		builder strings.Builder
-		files   []string
+		builder   strings.Builder
+		files     []string
+		usedRunes int
 	)
 	for _, hit := range hits {
+		remaining := budget - usedRunes
+		if remaining <= 0 {
+			break
+		}
 		raw, err := a.knowledge.ReadKnowledge(ctx, args.ProjectID, hit.Path)
 		if err != nil {
 			continue
 		}
 		text, _ := knowledgeSearchText(hit.Path, raw)
 		section := "## " + hit.Path + "\n\n" + strings.TrimSpace(text) + "\n\n"
-		if builder.Len()+len(section) > budget {
-			remaining := budget - builder.Len()
+		sectionRunes := utf8.RuneCountInString(section)
+		if sectionRunes > remaining {
+			// Keep only a rune-safe prefix of the section; a tiny remainder
+			// is skipped so files never lists a file absent from context.
 			if remaining > 100 {
-				builder.WriteString(section[:remaining])
+				partial := truncateRunes(section, remaining)
+				builder.WriteString(partial)
+				if strings.HasPrefix(partial, "## "+hit.Path+"\n") {
+					files = append(files, hit.Path)
+				}
 			}
-			files = append(files, hit.Path)
 			break
 		}
 		builder.WriteString(section)
+		usedRunes += sectionRunes
 		files = append(files, hit.Path)
 	}
 	return map[string]any{
@@ -654,6 +665,26 @@ func truncateUTF8(s string, max int) string {
 	}
 	return s[:cut]
 }
+
+// truncateRunes returns s cut to at most max runes, never splitting a UTF-8
+// sequence. A non-positive max returns "".
+func truncateRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	count := 0
+	for i := range s {
+		if count == max {
+			return s[:i]
+		}
+		count++
+	}
+	return s
+}
+
+// maxMessageRunes caps persisted error diagnostics and error-episode messages
+// (counted in runes so multi-byte text is never cut mid-character).
+const maxMessageRunes = 4000
 
 // materializeOutput is the in-process/unit-test fallback for an oversized tool
 // result: it writes <data>/tmp/<agentID>/.agent-groups/tmp/... on the Hub.

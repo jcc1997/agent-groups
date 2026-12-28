@@ -23,7 +23,10 @@ const (
 
 // IssueNodeJoinToken creates a one-time short-lived token for a new node.
 func (a *App) IssueNodeJoinToken(ctx context.Context) (string, string, error) {
-	raw, hash := token.Generate(token.KindNode)
+	raw, hash, gerr := token.Generate(token.KindNode)
+	if gerr != nil {
+		return "", "", internal(gerr)
+	}
 	now := time.Now().UTC()
 	expires := now.Add(nodeJoinTokenTTL).Format(time.RFC3339)
 	if err := a.store.CreateNodeJoinToken(ctx, hash, expires, now.Format(time.RFC3339)); err != nil {
@@ -61,7 +64,10 @@ func (a *App) JoinNode(ctx context.Context, in shared.NodeJoinInput) (shared.Nod
 		return shared.NodeJoinResult{}, shared.NewError(shared.CodeUnauthorized, "join token is invalid, expired, or already used")
 	}
 	nodeID := id.New("node")
-	rawToken, hash := token.Generate(token.KindNode)
+	rawToken, hash, gerr := token.Generate(token.KindNode)
+	if gerr != nil {
+		return shared.NodeJoinResult{}, internal(gerr)
+	}
 	node := shared.Node{
 		ID: nodeID, Name: name, TokenHash: hash,
 		Version: in.Version, Platform: in.Platform, Arch: in.Arch,

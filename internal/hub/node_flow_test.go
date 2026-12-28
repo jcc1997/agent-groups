@@ -51,7 +51,10 @@ func newNodeFlowEnv(t *testing.T) *nodeFlowEnv {
 	}
 	store := db.NewStore()
 
-	bossRaw, bossHash := token.Generate(token.KindBoss)
+	bossRaw, bossHash, gerr := token.Generate(token.KindBoss)
+	if gerr != nil {
+		t.Fatalf("generate boss token: %v", gerr)
+	}
 	if _, err := db.Exec(
 		`INSERT INTO access_tokens (id, token_hash, kind, created_at) VALUES (?, ?, ?, ?)`,
 		"tok_boss_flow", bossHash, token.KindBoss, time.Now().UTC().Format(time.RFC3339),

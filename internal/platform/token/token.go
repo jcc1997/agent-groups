@@ -10,7 +10,13 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
+	"io"
 )
+
+// randReader is the randomness source for Generate (crypto/rand.Reader in
+// production); tests swap it to simulate entropy failures.
+var randReader io.Reader = rand.Reader
 
 // Kind values for access_tokens.kind.
 const (
@@ -25,8 +31,9 @@ const (
 	nodePrefix  = "agn_"
 )
 
-// Generate creates a new raw token and its storage hash.
-func Generate(kind string) (raw string, hash string) {
+// Generate creates a new raw token and its storage hash. It never returns a
+// token when the random source fails or yields fewer bytes than required.
+func Generate(kind string) (raw string, hash string, err error) {
 	prefix := bossPrefix
 	switch kind {
 	case KindAgent:
@@ -35,9 +42,11 @@ func Generate(kind string) (raw string, hash string) {
 		prefix = nodePrefix
 	}
 	buf := make([]byte, 32)
-	_, _ = rand.Read(buf)
+	if _, err := io.ReadFull(randReader, buf); err != nil {
+		return "", "", fmt.Errorf("generate token: %w", err)
+	}
 	raw = prefix + base64.RawURLEncoding.EncodeToString(buf)
-	return raw, Hash(raw)
+	return raw, Hash(raw), nil
 }
 
 // Hash returns the hex SHA-256 hash used for storage and lookup.

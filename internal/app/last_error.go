@@ -52,9 +52,7 @@ func (a *App) setLastErrorWithCode(agentID, message, code string) {
 	if agentID == "" || message == "" {
 		return
 	}
-	if len(message) > 4000 {
-		message = message[:4000]
-	}
+	message = truncateRunes(message, maxMessageRunes)
 	code = strings.TrimSpace(code)
 	at := time.Now().UTC().Format(time.RFC3339)
 	info := agentLastError{Message: message, Kind: classifyLastErrorKind(code), Code: code, At: at}

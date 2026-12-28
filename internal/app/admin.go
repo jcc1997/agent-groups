@@ -145,7 +145,10 @@ func deepMerge(dst, src map[string]any) {
 // RotateBossToken revokes the current boss token(s) and issues a new one. The
 // raw token is returned once (D3 §3.2 token rotate).
 func (a *App) RotateBossToken(ctx context.Context) (shared.BossTokenRotated, error) {
-	raw, hash := token.Generate(token.KindBoss)
+	raw, hash, gerr := token.Generate(token.KindBoss)
+	if gerr != nil {
+		return shared.BossTokenRotated{}, internal(gerr)
+	}
 	now := nowString()
 	err := a.store.WithTx(ctx, func(tx ports.Queries) error {
 		if err := tx.RevokeBossTokens(ctx, now); err != nil {

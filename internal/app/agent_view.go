@@ -367,7 +367,10 @@ func (a *App) buildAgentSpec(ctx context.Context, agent shared.Agent) (runtime.A
 	// agents/<id>.json (0600); only its hash lives in the DB.
 	rawToken, ok := a.readAgentToken(agent.ID)
 	if !ok || rawToken == "" {
-		newToken, hash := token.Generate(token.KindAgent)
+		newToken, hash, gerr := token.Generate(token.KindAgent)
+		if gerr != nil {
+			return runtime.AgentSpec{}, internal(gerr)
+		}
 		rawToken = newToken
 		if err := a.store.ReplaceAgentToken(ctx, agent.ID, hash, nowString()); err != nil {
 			return runtime.AgentSpec{}, internal(err)
@@ -488,7 +491,10 @@ func maxNiumaOrZero(role string, max int) int {
 
 // refreshAgentFileToken regenerates the agent MCP token (missing/corrupt token).
 func (a *App) refreshAgentFileToken(ctx context.Context, agent shared.Agent) (string, error) {
-	rawToken, hash := token.Generate(token.KindAgent)
+	rawToken, hash, gerr := token.Generate(token.KindAgent)
+	if gerr != nil {
+		return "", internal(gerr)
+	}
 	if err := a.store.ReplaceAgentToken(ctx, agent.ID, hash, nowString()); err != nil {
 		return "", err
 	}

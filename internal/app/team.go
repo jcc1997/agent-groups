@@ -191,7 +191,10 @@ func (a *App) CreateNiuma(ctx context.Context, leaderID string, in shared.Worker
 
 	now := nowString()
 	roomID := id.New("room")
-	rawToken, hash := token.Generate(token.KindAgent)
+	rawToken, hash, gerr := token.Generate(token.KindAgent)
+	if gerr != nil {
+		return shared.WorkerCreated{}, internal(gerr)
+	}
 	cfgRaw := agents.Encode(niumaCfg)
 
 	niuma := shared.Agent{

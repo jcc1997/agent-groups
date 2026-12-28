@@ -44,9 +44,7 @@ func (a *App) recordErrorEpisode(ctx context.Context, agentID, message, code str
 	if agentID == "" {
 		return shared.AgentErrorEvent{}, false
 	}
-	if len(message) > 4000 {
-		message = message[:4000]
-	}
+	message = truncateRunes(message, maxMessageRunes)
 	code = strings.TrimSpace(code)
 	kind := classifyLastErrorKind(code)
 	at := nowString()
@@ -92,9 +90,7 @@ func (a *App) recordRecoveryFailure(ctx context.Context, agentID, message, code 
 	if agentID == "" {
 		return
 	}
-	if len(message) > 4000 {
-		message = message[:4000]
-	}
+	message = truncateRunes(message, maxMessageRunes)
 	code = strings.TrimSpace(code)
 	latest, ok, err := a.store.GetLatestAgentErrorEvent(ctx, agentID)
 	if err == nil && ok && latest.RecoveredAt == "" {
