@@ -6,9 +6,23 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
+	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/adapterutil"
 )
+
+// testTurnHost accepts turns without touching a vendor process so white-box
+// tests can establish engine turn state through the public TurnEngine API.
+type testTurnHost struct{}
+
+func (testTurnHost) BeginTurn(adapterproto.Inbound) bool { return true }
+func (testTurnHost) InjectSteer(*adapterutil.Turn, adapterproto.Inbound) adapterutil.SteerResult {
+	return adapterutil.SteerUnavailable
+}
+func (testTurnHost) AbandonActiveTurn(*adapterutil.Turn) {}
+func (testTurnHost) TurnFinished(*adapterutil.Turn)      {}
+func (testTurnHost) Logf(string, ...any)                 {}
 
 // TestHandleClaudeLineDropsStaleGeneration verifies stream-json lines from a
 // dropped process generation have no side effects: no session overwrite, no
@@ -16,13 +30,26 @@ import (
 // the current generation are still accepted.
 func TestHandleClaudeLineDropsStaleGeneration(t *testing.T) {
 	var out bytes.Buffer
+	emit := adapterutil.NewEmitter(&out)
+	turns := adapterutil.NewTurnEngine(adapterutil.TurnEngineConfig{
+		TurnTimeout: time.Minute,
+		Emitter:     emit,
+	})
+	turns.SetHost(testTurnHost{})
 	a := &Adapter{
 		sessionID: "sess-current",
-		emit:      adapterutil.NewEmitter(&out),
+		emit:      emit,
 		errWriter: io.Discard,
 		proc:      &procHandle{gen: 2},
-		turn:      &turnState{requestID: "t2"},
+		turns:     turns,
 	}
+	// Start turn t2 through the engine, then clear its setup frames so the
+	// assertions below cover only the lines under test.
+	turns.HandleSend(adapterproto.Inbound{Type: "send", RequestID: "t2", Text: "active", Mode: "followup"}, "followup")
+	if turn := turns.ActiveTurn(); turn == nil || turn.RequestID != "t2" {
+		t.Fatalf("setup active turn = %+v, want t2", turn)
+	}
+	out.Reset()
 	stale := []string{
 		`{"type":"system","subtype":"init","session_id":"stale-session"}`,
 		`{"type":"assistant","session_id":"stale-session","message":{"content":[{"type":"text","text":"stale-assistant"}]}}`,
@@ -35,8 +62,8 @@ func TestHandleClaudeLineDropsStaleGeneration(t *testing.T) {
 	if a.sessionID != "sess-current" {
 		t.Fatalf("stale init changed session = %q, want sess-current", a.sessionID)
 	}
-	if a.turn == nil || a.turn.requestID != "t2" || a.turn.textSeen {
-		t.Fatalf("stale line changed turn state: %+v", a.turn)
+	if turn := turns.ActiveTurn(); turn == nil || turn.RequestID != "t2" || turn.TextSeen {
+		t.Fatalf("stale line changed turn state: %+v", turn)
 	}
 	if a.sawRuntime {
 		t.Fatalf("stale line set sawRuntime")
@@ -60,9 +87,8 @@ func TestHandleClaudeLineDropsStaleGeneration(t *testing.T) {
 	}
 	// A current-generation result still finishes the active turn.
 	out.Reset()
-	a.turn = &turnState{requestID: "t2"}
 	a.handleClaudeLine(context.Background(), claudeLine{gen: 2, data: []byte(stale[2])})
-	if a.turn != nil {
+	if turns.HasActiveTurn() {
 		t.Fatalf("current generation result did not finish turn")
 	}
 	if !strings.Contains(out.String(), "turn.end") {
