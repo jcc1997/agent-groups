@@ -41,7 +41,8 @@ func workDecisionAuthorRole(ctx context.Context, q ports.Queries, reqMsg shared.
 		role = ag.Role
 	}
 	if role != want {
-		return shared.Forbidden(fmt.Sprintf("request author role must be %s", want))
+		return shared.Forbidden(fmt.Sprintf("request author role must be %s", want)).
+			WithHint("only a " + want + " can send this request kind")
 	}
 	return nil
 }
@@ -55,7 +56,8 @@ func workDecisionActiveLeader(ctx context.Context, q ports.Queries, reqMsg share
 		return internal(err)
 	}
 	if !found || ag.Role != shared.RoleLeader || ag.Status == shared.AgentArchived {
-		return shared.Forbidden("request author role must be leader")
+		return shared.Forbidden("request author role must be leader").
+			WithHint("the request author must be an active leader (role=leader, not archived)")
 	}
 	return nil
 }
@@ -81,39 +83,59 @@ func workDecisionValidationInternal(err error) bool {
 	return !ok || se.Code == shared.CodeInternal
 }
 
+// validateHandbackRequestTargets applies the approval-time handback rules
+// against current data: the author must be a Niuma, taskId must be present,
+// the task must exist and be owned by the author, be in_progress (or legacy
+// blocked), and its issue must exist and not be cancelled or archived.
+// It is shared by approval and send-time validation so an unapprovable
+// handback is rejected when the request card is sent.
+func (a *App) validateHandbackRequestTargets(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent) (shared.Task, shared.Issue, error) {
+	if err := workDecisionAuthorRole(ctx, q, reqMsg, shared.RoleNiuma); err != nil {
+		return shared.Task{}, shared.Issue{}, err
+	}
+	taskID := strings.TrimSpace(req.TaskID)
+	if taskID == "" {
+		return shared.Task{}, shared.Issue{}, shared.BadArg("handback request requires taskId").
+			WithHint("set taskId to the in_progress task you own (see task_list)")
+	}
+	task, found, err := q.GetTask(ctx, taskID)
+	if err != nil {
+		return shared.Task{}, shared.Issue{}, workDecisionQueryErr(err)
+	}
+	if !found {
+		return shared.Task{}, shared.Issue{}, shared.NotFound("task not found: " + taskID).
+			WithHint("check taskId with task_list")
+	}
+	if strings.TrimSpace(task.OwnerAgentID) != strings.TrimSpace(reqMsg.AuthorID) {
+		return shared.Task{}, shared.Issue{}, shared.BadArg("handback task must be owned by the request author: " + taskID).
+			WithHint("use a task assigned to you (ownerAgentId = your agentId); see task_list")
+	}
+	if task.Status != shared.TaskInProgress && task.Status != shared.TaskBlocked {
+		return shared.Task{}, shared.Issue{}, shared.Conflict("task must be in_progress (or legacy blocked) for handback: " + task.Status).
+			WithHint("send the handback while the task is in_progress; approval marks the task done automatically")
+	}
+	issue, found, err := q.GetIssue(ctx, task.IssueID)
+	if err != nil {
+		return shared.Task{}, shared.Issue{}, workDecisionQueryErr(err)
+	}
+	if !found {
+		return shared.Task{}, shared.Issue{}, shared.NotFound("issue not found for task: " + task.IssueID).
+			WithHint("the task references a missing issue; check task_read")
+	}
+	if issue.Status == shared.IssueCancelled || strings.TrimSpace(issue.ArchivedAt) != "" {
+		return shared.Task{}, shared.Issue{}, shared.Conflict("task issue is cancelled or archived: " + issue.ID).
+			WithHint("a handback cannot complete a task whose issue is cancelled or archived")
+	}
+	return task, issue, nil
+}
+
 func (a *App) decideHandbackRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {
 	if !dec.Approve {
 		return shared.RequestResult{}, nil
 	}
-	if err := workDecisionAuthorRole(ctx, q, reqMsg, shared.RoleNiuma); err != nil {
-		return shared.RequestResult{}, err
-	}
-	taskID := strings.TrimSpace(req.TaskID)
-	if taskID == "" {
-		return shared.RequestResult{}, shared.BadArg("handback request requires taskId")
-	}
-	task, found, err := q.GetTask(ctx, taskID)
-	if err != nil {
-		return shared.RequestResult{}, workDecisionQueryErr(err)
-	}
-	if !found {
-		return shared.RequestResult{}, shared.NotFound("task not found: " + taskID)
-	}
-	if strings.TrimSpace(task.OwnerAgentID) != strings.TrimSpace(reqMsg.AuthorID) {
-		return shared.RequestResult{}, shared.BadArg("handback task must be owned by the request author: " + taskID)
-	}
-	if task.Status != shared.TaskInProgress && task.Status != shared.TaskBlocked {
-		return shared.RequestResult{}, shared.Conflict("task must be in_progress (or legacy blocked) for handback: " + task.Status)
-	}
-	issue, found, err := q.GetIssue(ctx, task.IssueID)
-	if err != nil {
-		return shared.RequestResult{}, workDecisionQueryErr(err)
-	}
-	if !found {
-		return shared.RequestResult{}, shared.NotFound("issue not found for task: " + task.IssueID)
-	}
-	if issue.Status == shared.IssueCancelled || strings.TrimSpace(issue.ArchivedAt) != "" {
-		return shared.RequestResult{}, shared.Conflict("task issue is cancelled or archived: " + issue.ID)
+	task, issue, verr := a.validateHandbackRequestTargets(ctx, q, reqMsg, req)
+	if verr != nil {
+		return shared.RequestResult{}, verr
 	}
 
 	now := nowString()
@@ -172,7 +194,8 @@ func (a *App) validateFinalRollupRequestTargets(ctx context.Context, q ports.Que
 	}
 	issueIDs := dedupeIssueIDs(rawIssueIDs)
 	if len(issueIDs) == 0 {
-		return nil, shared.BadArg("final_rollup request requires issueIds")
+		return nil, shared.BadArg("final_rollup request requires issueIds").
+			WithHint("set issueIds to one or more open issues you own in the same project (see issue_list)")
 	}
 	issues := make([]shared.Issue, 0, len(issueIDs))
 	projectID := ""
@@ -182,21 +205,26 @@ func (a *App) validateFinalRollupRequestTargets(ctx context.Context, q ports.Que
 			return nil, workDecisionQueryErr(err)
 		}
 		if !found {
-			return nil, shared.NotFound("issue not found: " + issueID)
+			return nil, shared.NotFound("issue not found: " + issueID).
+				WithHint("check issueIds with issue_list")
 		}
 		if projectID == "" {
 			projectID = issue.ProjectID
 		} else if issue.ProjectID != projectID {
-			return nil, shared.BadArg("final_rollup issues must all belong to the same project")
+			return nil, shared.BadArg("final_rollup issues must all belong to the same project").
+				WithHint("list only issues from one project in a single final_rollup")
 		}
 		if strings.TrimSpace(issue.OwnerAgentID) != strings.TrimSpace(reqMsg.AuthorID) {
-			return nil, shared.BadArg("final_rollup issues must be owned by the request author: " + issueID)
+			return nil, shared.BadArg("final_rollup issues must be owned by the request author: " + issueID).
+				WithHint("only include issues where ownerAgentId is your agentId; see issue_list")
 		}
 		if issue.Status == shared.IssueCancelled || strings.TrimSpace(issue.ArchivedAt) != "" {
-			return nil, shared.Conflict("issue is cancelled or archived: " + issueID)
+			return nil, shared.Conflict("issue is cancelled or archived: " + issueID).
+				WithHint("remove cancelled or archived issues from issueIds")
 		}
 		if issue.Status == shared.IssueAccepted || issue.Status == shared.IssueClosed {
-			return nil, shared.Conflict("issue is already completed: " + issueID)
+			return nil, shared.Conflict("issue is already completed: " + issueID).
+				WithHint("remove already-completed issues from issueIds; final_rollup accepts only open work")
 		}
 		issues = append(issues, issue)
 	}
@@ -287,7 +315,8 @@ func (a *App) proposalProjectID(ctx context.Context, q ports.Queries, leaderID, 
 		if _, found, err := q.GetProject(ctx, requested); err != nil {
 			return "", workDecisionQueryErr(err)
 		} else if !found {
-			return "", shared.NotFound("project not found: " + requested)
+			return "", shared.NotFound("project not found: " + requested).
+				WithHint("pass an existing projectId from project_list, or omit projectId to infer it from your most recently updated owned issue")
 		}
 		return requested, nil
 	}
@@ -319,7 +348,8 @@ func (a *App) proposalProjectID(ctx context.Context, q ports.Queries, leaderID, 
 		}
 	}
 	if bestProject == "" {
-		return "", shared.BadArg("projectId is required for proposal: leader has no owned issue to infer the project from")
+		return "", shared.BadArg("projectId is required for proposal: leader has no owned issue to infer the project from").
+			WithHint("pass projectId explicitly (see project_list), or first own an issue in the target project")
 	}
 	return bestProject, nil
 }
@@ -344,20 +374,25 @@ func (a *App) validateProposalRequestTargets(ctx context.Context, q ports.Querie
 	background := strings.TrimSpace(req.Background)
 	desired := strings.TrimSpace(req.DesiredResult)
 	if title == "" {
-		return proposalRequestTarget{}, shared.BadArg("proposal request requires title")
+		return proposalRequestTarget{}, shared.BadArg("proposal request requires title").
+			WithHint("include a non-empty title in the proposal request card")
 	}
 	if background == "" {
-		return proposalRequestTarget{}, shared.BadArg("proposal request requires background")
+		return proposalRequestTarget{}, shared.BadArg("proposal request requires background").
+			WithHint("include a non-empty background in the proposal request card")
 	}
 	if desired == "" {
-		return proposalRequestTarget{}, shared.BadArg("proposal request requires desiredResult")
+		return proposalRequestTarget{}, shared.BadArg("proposal request requires desiredResult").
+			WithHint("include a non-empty desiredResult in the proposal request card")
 	}
 	if len(title) > work.TitleMaxLen {
-		return proposalRequestTarget{}, shared.BadArg("proposal title is too long")
+		return proposalRequestTarget{}, shared.BadArg("proposal title is too long").
+			WithHint(fmt.Sprintf("shorten title to at most %d characters", work.TitleMaxLen))
 	}
 	goal := composeProposalGoal(background, desired)
 	if len(goal) > work.DescriptionMaxLen {
-		return proposalRequestTarget{}, shared.BadArg("proposal issue text is too long")
+		return proposalRequestTarget{}, shared.BadArg("proposal issue text is too long").
+			WithHint(fmt.Sprintf("shorten background and desiredResult; combined text must fit in %d characters", work.DescriptionMaxLen))
 	}
 	projectID, err := a.proposalProjectID(ctx, q, reqMsg.AuthorID, req.ProjectID)
 	if err != nil {
@@ -372,50 +407,112 @@ type validatedRequestPart struct {
 	title  string
 }
 
-// validateRequestMessageForDecision validates one whole request message the
-// same way projection needs it to be approvable:
-//   - full decision preconditions (role/body/membership/recipient placement)
-//     via resolveDecisionRequest;
+// requestPartError attaches the content part index and request kind to a
+// request-part validation error while preserving the base code, message, hint
+// and any existing details.
+func requestPartError(err error, partIndex int, kind string) error {
+	se, ok := shared.AsError(err)
+	if !ok {
+		return err
+	}
+	out := *se
+	details := map[string]any{}
+	if d, ok := se.Details.(map[string]any); ok {
+		for k, v := range d {
+			details[k] = v
+		}
+	}
+	details["partIndex"] = partIndex
+	if kind != "" {
+		details["requestKind"] = kind
+	}
+	out.Details = details
+	return &out
+}
+
+// requestMessagePartError attaches the batch message index to a request-part
+// validation error while keeping the part details added by requestPartError.
+func requestMessagePartError(err error, messageIndex int) error {
+	se, ok := shared.AsError(err)
+	if !ok {
+		return err
+	}
+	out := *se
+	details := map[string]any{}
+	if d, ok := se.Details.(map[string]any); ok {
+		for k, v := range d {
+			details[k] = v
+		}
+	}
+	details["messageIndex"] = messageIndex
+	out.Details = details
+	return &out
+}
+
+// validateRequestPartsForDecision validates every request part of one request
+// message against current data the same way approval and projection need it
+// to be approvable:
 //   - every request part passes its approval-time target/field validation
-//     against current data;
+//     (handback task ownership/state, final_rollup issue ownership/state and
+//     same-project rule, proposal fields/project resolution);
 //   - no two final_rollup parts overlap on the same issue (which would make
 //     approval fail on the second part).
 //
 // It returns the validated request parts (final_rollup issues and proposal
-// title) for projection entries and reject-event targeting.
-func (a *App) validateRequestMessageForDecision(ctx context.Context, q ports.Queries, roomID string, msg shared.Message) ([]validatedRequestPart, error) {
-	if _, _, _, verr := a.resolveDecisionRequest(ctx, q, roomID, msg.ID, 0, 0); verr != nil {
-		return nil, verr
-	}
-	parts := make([]validatedRequestPart, 0, len(requestPartsWithIndex(msg.Content)))
+// title) for projection entries and reject-event targeting. It is shared by
+// stored-message validation (projection/reject events) and send-time
+// validation in room_say.
+func (a *App) validateRequestPartsForDecision(ctx context.Context, q ports.Queries, reqMsg shared.Message) ([]validatedRequestPart, error) {
+	parts := make([]validatedRequestPart, 0, len(requestPartsWithIndex(reqMsg.Content)))
 	seenFinalIssue := map[string]bool{}
-	for _, part := range msg.Content {
+	for idx, part := range reqMsg.Content {
 		if part.Type != shared.ContentTypeRequest || part.Request == nil {
 			continue
 		}
 		req := *part.Request
 		switch req.Kind {
+		case shared.RequestKindHandback:
+			if _, _, verr := a.validateHandbackRequestTargets(ctx, q, reqMsg, req); verr != nil {
+				return nil, requestPartError(verr, idx, req.Kind)
+			}
+			parts = append(parts, validatedRequestPart{req: req})
 		case shared.RequestKindFinalRollup:
-			issues, verr := a.validateFinalRollupRequestTargets(ctx, q, msg, req.IssueIDs)
+			issues, verr := a.validateFinalRollupRequestTargets(ctx, q, reqMsg, req.IssueIDs)
 			if verr != nil {
-				return nil, verr
+				return nil, requestPartError(verr, idx, req.Kind)
 			}
 			for _, issue := range issues {
 				if seenFinalIssue[issue.ID] {
-					return nil, shared.BadArg("request message has overlapping final_rollup targets: " + issue.ID)
+					return nil, requestPartError(shared.BadArg("request message has overlapping final_rollup targets: "+issue.ID).
+						WithHint("list each issue once across this message's final_rollup parts"), idx, req.Kind)
 				}
 				seenFinalIssue[issue.ID] = true
 			}
 			parts = append(parts, validatedRequestPart{req: req, issues: issues})
 		case shared.RequestKindProposal:
-			target, verr := a.validateProposalRequestTargets(ctx, q, msg, req)
+			target, verr := a.validateProposalRequestTargets(ctx, q, reqMsg, req)
 			if verr != nil {
-				return nil, verr
+				return nil, requestPartError(verr, idx, req.Kind)
 			}
 			parts = append(parts, validatedRequestPart{req: req, title: target.title})
 		}
 	}
 	return parts, nil
+}
+
+// validateRequestMessageForDecision validates one stored request message the
+// same way projection needs it to be approvable:
+//   - full decision preconditions (role/body/membership/recipient placement)
+//     via resolveDecisionRequest;
+//   - every request part passes its approval-time target/field validation
+//     against current data via validateRequestPartsForDecision;
+//   - no two final_rollup parts overlap on the same issue (which would make
+//     approval fail on the second part).
+func (a *App) validateRequestMessageForDecision(ctx context.Context, q ports.Queries, roomID string, msg shared.Message) ([]validatedRequestPart, error) {
+	if _, _, _, verr := a.resolveDecisionRequest(ctx, q, roomID, msg.ID, 0, 0); verr != nil {
+		return nil, verr
+	}
+	return a.validateRequestPartsForDecision(ctx, q, msg)
 }
 
 func (a *App) decideProposalRequest(ctx context.Context, q ports.Queries, reqMsg shared.Message, req shared.RequestContent, dec shared.DecisionContent, decMsg shared.Message) (shared.RequestResult, error) {

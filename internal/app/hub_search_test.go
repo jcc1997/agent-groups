@@ -501,12 +501,14 @@ func TestHubSearchRoomScopeAndRequestCards(t *testing.T) {
 	if _, terr := e.callTool(leader, "room_read", map[string]any{"roomId": leaderRoom}); terr != nil {
 		t.Fatalf("leader catch up leader room: %v", terr)
 	}
+	proposalProject := t5SeedRequestProject(t, e.ctx, e.store, "HUBPROPOSALPROJECT")
 	proposalOut, terr := e.callTool(leader, "room_say", map[string]any{
 		"roomId": leaderRoom,
 		"messages": []map[string]any{{"kind": "text", "content": []any{
 			map[string]any{
 				"type": "request", "kind": shared.RequestKindProposal,
-				"body": "HUBPROPOSALBODY plan", "title": "HUBPROPOSALTITLE",
+				"projectId": proposalProject.ID,
+				"body":      "HUBPROPOSALBODY plan", "title": "HUBPROPOSALTITLE",
 				"background": "HUBPROPOSALBG why", "desiredResult": "HUBPROPOSALRESULT goal",
 				"url": "https://example.com/hub-proposal-url/HUBPROPOSALURL",
 			},

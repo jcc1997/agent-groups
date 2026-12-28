@@ -612,6 +612,17 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		}
 		return nil, internal(perr)
 	}
+	// Request cards are validated with the same approval-time target/field
+	// rules used by work_overview/pendingRequest projections and decision
+	// handlers, so an unapprovable request (wrong/foreign taskId, missing or
+	// foreign/closed issueIds, invalid proposal fields/project) is rejected
+	// with an actionable hint before any side effect.
+	if verr := a.validateSayBatchRequestTargets(ctx, a.store, room, actor, batch); verr != nil {
+		if e, ok := shared.AsError(verr); ok {
+			return nil, e
+		}
+		return nil, internal(verr)
+	}
 	autoRoots := make(map[int]string, len(decisionPlans))
 	for i, p := range decisionPlans {
 		if p.autoThreadRootID != "" {
@@ -693,6 +704,9 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			if verr := a.validateSayBatchDecisionPlanTx(ctx, q, room, actor, decisionPlans); verr != nil {
 				return verr
 			}
+		}
+		if verr := a.validateSayBatchRequestTargets(ctx, q, room, actor, batch); verr != nil {
+			return verr
 		}
 		decisionActor, aerr := a.requestActorForInfo(ctx, q, actor)
 		if aerr != nil {
