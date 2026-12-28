@@ -102,6 +102,8 @@ func (a *portAgentRuntime) ActiveTurnInfo(agentID string) (bool, string, bool) {
 	return false, "", false
 }
 
+func (a *portAgentRuntime) UnknownActiveTurnFallsBackToDB() bool { return true }
+
 func (a *portAgentRuntime) State(agentID string) (State, error) {
 	if reporter, ok := a.port.(interface {
 		State(agentID string) (State, error)
@@ -118,6 +120,15 @@ func (a *portAgentRuntime) CachedDelivery(agentID, requestID string) (DeliveryRe
 		return reporter.CachedDelivery(agentID, requestID)
 	}
 	return DeliveryResult{}, false
+}
+
+func (a *portAgentRuntime) PersistToolOutput(ctx context.Context, agentID, tool, data string) (ToolOutput, error) {
+	if writer, ok := a.port.(interface {
+		PersistToolOutput(ctx context.Context, agentID, tool, data string) (ToolOutput, error)
+	}); ok {
+		return writer.PersistToolOutput(ctx, agentID, tool, data)
+	}
+	return ToolOutput{}, ErrUnsupported
 }
 
 func (a *portAgentRuntime) CancelTurn(ctx context.Context, agentID, expectedTurnID string) (bool, error) {

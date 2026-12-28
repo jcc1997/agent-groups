@@ -100,9 +100,17 @@ func (a *App) nodeReconcilerLoop(ctx context.Context) {
 }
 
 // runReconcilerTick is the single deterministic tick entry point (also invoked
-// directly by tests with a chosen timestamp).
+// directly by tests with a chosen timestamp). The nodeBroker owns the node-mode
+// gate: a nil broker (in-process runtime) makes the tick a no-op.
 func (a *App) runReconcilerTick(ctx context.Context, now time.Time) {
-	if a == nil || !a.nodeExecution || a.broker == nil {
+	if a == nil {
+		return
+	}
+	a.broker.runReconcilerTick(ctx, now)
+}
+
+func (a *App) runNodeReconcilerTick(ctx context.Context, now time.Time) {
+	if a == nil {
 		return
 	}
 	if now.IsZero() {
@@ -252,18 +260,7 @@ func (a *App) emitNodeChannelEvent(ctx context.Context, action, nodeID, state st
 // the agent projections reported for nodeID (LastAckedAt is per-agent in the
 // broker, in-memory only).
 func (a *App) nodeLastAckedAt(nodeID string) time.Time {
-	if a.broker == nil {
-		return time.Time{}
-	}
-	a.broker.mu.Lock()
-	defer a.broker.mu.Unlock()
-	var out time.Time
-	for _, p := range a.broker.snapshots[nodeID] {
-		if p.LastAckedAt.After(out) {
-			out = p.LastAckedAt
-		}
-	}
-	return out
+	return a.broker.lastAckedAtForNode(nodeID)
 }
 
 // sendNodeProbe dispatches one outbound node.ping asynchronously (CODE-07):
@@ -462,11 +459,7 @@ func (a *App) reconcileAgentRecovery(ctx context.Context, agent shared.Agent, h 
 		return
 	}
 	digest, hasDigestEntry := ev.Digest[agent.ID]
-	var proj nodeAgentProjection
-	hasProj := false
-	if a.broker != nil {
-		proj, hasProj = a.broker.agentProjection(agent.ID)
-	}
+	proj, hasProj := a.broker.agentProjection(agent.ID)
 	action, reason := agentRecoveryAction(agent, h, digest, hasDigestEntry, proj, hasProj)
 	if action == "" {
 		a.resetAgentRecoveryCondition(agent.ID)

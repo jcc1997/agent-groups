@@ -4,8 +4,6 @@ import (
 	"context"
 	"sync"
 	"time"
-
-	"agent-groups/internal/domain/shared"
 )
 
 // Pending-delivery auto-drain.
@@ -227,29 +225,12 @@ func (a *App) hasPendingDeliveries(ctx context.Context, agentID string) bool {
 	return len(rows) > 0
 }
 
-// pendingDeliveryTargetReady gates wire sends: in node mode the agent's node
-// must have a live connection. Terminal agents bypass the gate so replay can
-// finalise their rows as failed without sending or waking anything.
+// pendingDeliveryTargetReady gates wire sends: the node broker owns the
+// node-connected check (terminal agents bypass it so replay can finalise their
+// rows as failed without sending or waking anything); a nil broker
+// (in-process runtime) is always ready.
 func (a *App) pendingDeliveryTargetReady(ctx context.Context, agentID string) bool {
-	if !a.nodeExecution || a.broker == nil {
-		return true
-	}
-	agent, found, err := a.store.GetAgent(ctx, agentID)
-	if err != nil || !found {
-		return true
-	}
-	switch agent.Status {
-	case shared.AgentStopped, shared.AgentError, shared.AgentArchived:
-		return true
-	}
-	if agent.NodeID != "" {
-		return a.IsNodeConnected(agent.NodeID)
-	}
-	node, nerr := a.resolveNodeForAgent(ctx, agent)
-	if nerr != nil {
-		return false
-	}
-	return a.IsNodeConnected(node.ID)
+	return a.broker.deliveryTargetReady(ctx, agentID)
 }
 
 // drainPendingForAgent replays agentID's pending/dispatched rows in seq order

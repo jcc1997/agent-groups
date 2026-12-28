@@ -155,7 +155,7 @@ func (a *App) resumePendingRestarts(ctx context.Context) {
 		if !ag.RestartPending || ag.Status != shared.AgentIdle {
 			continue
 		}
-		if a.nodeExecution && !a.IsNodeConnected(ag.NodeID) {
+		if !a.broker.pendingRestartTargetReady(ag.NodeID) {
 			continue
 		}
 		a.triggerPendingRestart(ctx, ag.ID)

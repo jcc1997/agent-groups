@@ -271,6 +271,7 @@ var allowedRuntimePortSymbols = map[string]bool{
 	"Skill":                         true,
 	"State":                         true,
 	"StateRunning":                  true,
+	"ToolOutput":                    true,
 }
 
 var (

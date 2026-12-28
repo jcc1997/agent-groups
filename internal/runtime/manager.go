@@ -489,6 +489,17 @@ func (m *Manager) Cancel(ctx context.Context, agentID string) error {
 	return sup.cancel(ctx)
 }
 
+// UnknownActiveTurnFallsBackToDB implements AgentRuntime. The in-process
+// Manager preserves the historical weak DB status fallback when no supervised
+// runtime reports an active turn.
+func (m *Manager) UnknownActiveTurnFallsBackToDB() bool { return true }
+
+// PersistToolOutput implements AgentRuntime. The in-process Manager has no
+// node-local tmp; callers keep the legacy Hub-local fallback.
+func (m *Manager) PersistToolOutput(context.Context, string, string, string) (ToolOutput, error) {
+	return ToolOutput{}, ErrUnsupported
+}
+
 // CancelTurn conditionally cancels the exact active turn identified by
 // expectedTurnID. The runtime adapter compares the identity serially with its
 // own active turn; mismatch (or an already-ended turn) is a no-op returning

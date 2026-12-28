@@ -582,14 +582,9 @@ func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, c
 	}
 	runtimeChanged := oldEffRuntime != effRuntime
 	effectiveChanged := runtimeChanged || oldEffModel != effModel
-	if a.nodeExecution && effectiveChanged {
-		node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
-		if nerr != nil {
-			return shared.AgentDetail{}, nerr
-		}
-		if vErr := validateNodeRuntimeModel(node, effRuntime, effModel); vErr != nil {
-			return shared.AgentDetail{}, vErr
-		}
+	if err := a.broker.validateConfigPlacement(ctx, agent, before, cfg, agent.Runtime, agent.Model,
+		newRuntime, newModel, "", shared.Node{}, false); err != nil {
+		return shared.AgentDetail{}, err
 	}
 	now := nowString()
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {

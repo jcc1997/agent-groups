@@ -126,9 +126,6 @@ func (a *App) appContext() context.Context {
 // lastAppliedSeqFor returns the node-reported applied checkpoint for agentID
 // from the in-memory snapshot/ack projection (0 = unknown).
 func (a *App) lastAppliedSeqFor(agentID string) int64 {
-	if a.broker == nil {
-		return 0
-	}
 	if p, ok := a.broker.agentProjection(agentID); ok {
 		return p.LastAppliedSeq
 	}
@@ -290,15 +287,11 @@ func (a *App) settleAppliedDelivery(ctx context.Context, row shared.Delivery, ms
 		if strings.EqualFold(strings.TrimSpace(row.RequestedMode), string(runtime.ModeSteer)) {
 			// A requested-steer row with no persisted applied mode was actually
 			// applied as followup (the runtime accepted it); never settle it as
-			// steer. Prefer the Node snapshot's real checkpoint applied mode,
-			// and default to followup for old nodes lacking the field.
-			if a.nodeExecution && a.broker != nil {
-				if p, ok := a.broker.agentProjection(row.AgentID); ok && p.LastAppliedSeq == row.Seq {
-					m := strings.TrimSpace(p.LastAppliedMode)
-					if m == string(runtime.ModeSteer) || m == string(runtime.ModeFollowup) {
-						mode = m
-					}
-				}
+			// steer. Prefer the node broker's real checkpoint applied mode for
+			// this seq, and default to followup for old nodes/runtimes lacking
+			// the field.
+			if m, ok := a.broker.appliedModeAtSeq(row.AgentID, row.Seq); ok {
+				mode = string(m)
 			}
 			if mode == "" {
 				mode = string(runtime.ModeFollowup)

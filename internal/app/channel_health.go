@@ -69,27 +69,31 @@ type healthSinceState struct {
 }
 
 // ChannelHealthForAgent computes the read-only health projection for one
-// agent. It returns nil when node execution is not enabled, when the agent is
-// terminal (stopped/archived/created — deliberately not reported abnormal so
-// explicit stop/archive on an offline node never shows a false fault), or when
-// agentID is empty.
+// agent. The node broker owns the node-mode gate (nil broker = no node
+// execution => nil). It also returns nil for an empty agentID or terminal
+// agent (stopped/archived/created — deliberately not reported abnormal so
+// explicit stop/archive on an offline node never shows a false fault).
 //
 // The returned pointer is a fresh copy; Since is filled from the App's
 // in-memory state-transition clock.
 func (a *App) ChannelHealthForAgent(agent shared.Agent, now time.Time) *shared.ChannelHealth {
-	if a == nil || !a.nodeExecution || strings.TrimSpace(agent.ID) == "" {
+	if a == nil {
 		return nil
 	}
+	return a.broker.channelHealthForAgent(agent, now)
+}
+
+func (b *nodeBroker) channelHealthForAgent(agent shared.Agent, now time.Time) *shared.ChannelHealth {
+	if b == nil || b.app == nil || strings.TrimSpace(agent.ID) == "" {
+		return nil
+	}
+	a := b.app
 	if now.IsZero() {
 		now = time.Now().UTC()
 	} else {
 		now = now.UTC()
 	}
-	var proj nodeAgentProjection
-	hasProj := false
-	if a.broker != nil {
-		proj, hasProj = a.broker.agentProjection(agent.ID)
-	}
+	proj, hasProj := b.agentProjection(agent.ID)
 	var ev NodeEvidenceSnapshot
 	if nodeID := strings.TrimSpace(agent.NodeID); nodeID != "" {
 		ev = a.NodeEvidence(nodeID)
