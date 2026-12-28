@@ -47,6 +47,8 @@ const props = withDefaults(
 )
 
 const expanded = ref<Record<string, boolean>>({})
+const treeEl = ref<HTMLElement | null>(null)
+const activeId = ref('')
 
 const searching = computed(() => props.query.trim().length > 0)
 const filteredFiles = computed(() => filterKnowledgeFiles(props.files, props.query))
@@ -128,8 +130,77 @@ function toggleFolder(node: KnowledgeTreeNode): void {
 }
 
 function selectNode(node: KnowledgeTreeNode): void {
+  activeId.value = node.id
   if (node.kind === 'folder') toggleFolder(node)
   else props.onSelect(node.path)
+}
+
+function focusNode(id: string): void {
+  activeId.value = id
+  const container = treeEl.value
+  if (!container) return
+  const index = visibleNodes.value.findIndex((node) => node.id === id)
+  if (index < 0) return
+  container.querySelectorAll<HTMLElement>('[role="treeitem"]')[index]?.focus()
+}
+
+function parentIdOf(index: number): string {
+  const nodes = visibleNodes.value
+  const depth = displayDepth(nodes[index]!)
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const candidate = nodes[cursor]!
+    if (displayDepth(candidate) === depth - 1) return candidate.id
+  }
+  return ''
+}
+
+function onTreeKeydown(event: KeyboardEvent): void {
+  const nodes = visibleNodes.value
+  if (!nodes.length) return
+  let index = nodes.findIndex((node) => node.id === activeId.value)
+  if (index < 0) index = Math.max(0, nodes.findIndex((node) => node.id === preferredActiveId()))
+  const node = nodes[index]
+  if (!node) return
+  switch (event.key) {
+    case 'ArrowDown':
+      event.preventDefault()
+      if (index < nodes.length - 1) focusNode(nodes[index + 1]!.id)
+      break
+    case 'ArrowUp':
+      event.preventDefault()
+      if (index > 0) focusNode(nodes[index - 1]!.id)
+      break
+    case 'Home':
+      event.preventDefault()
+      focusNode(nodes[0]!.id)
+      break
+    case 'End':
+      event.preventDefault()
+      focusNode(nodes[nodes.length - 1]!.id)
+      break
+    case 'ArrowRight':
+      event.preventDefault()
+      if (node.kind !== 'folder') break
+      if (!isOpen(node)) {
+        toggleFolder(node)
+        focusNode(node.id)
+      } else {
+        const child = nodes[index + 1]
+        if (child && displayDepth(child) > displayDepth(node)) focusNode(child.id)
+      }
+      break
+    case 'ArrowLeft': {
+      event.preventDefault()
+      if (node.kind === 'folder' && isOpen(node) && !searching.value) {
+        toggleFolder(node)
+        focusNode(node.id)
+        break
+      }
+      const parentId = parentIdOf(index)
+      if (parentId) focusNode(parentId)
+      break
+    }
+  }
 }
 
 function nodeLabel(node: KnowledgeTreeNode): string {
@@ -172,6 +243,31 @@ watch(
   () => props.selectedPath,
   (path) => openAncestors(path),
 )
+
+const visibleIds = computed(() => visibleNodes.value.map((node) => node.id))
+
+/** Selected file when visible, otherwise the first visible node, keeps one tab stop. */
+function preferredActiveId(): string {
+  const selectedId = props.selectedPath ? `file:${props.selectedPath}` : ''
+  if (selectedId && visibleIds.value.includes(selectedId)) return selectedId
+  return visibleIds.value[0] ?? ''
+}
+
+watch(
+  visibleIds,
+  (ids) => {
+    if (!ids.includes(activeId.value)) activeId.value = preferredActiveId()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.selectedPath,
+  (path) => {
+    const id = path ? `file:${path}` : ''
+    if (id && visibleIds.value.includes(id)) activeId.value = id
+  },
+)
 </script>
 
 <template>
@@ -205,7 +301,7 @@ watch(
         data-testid="knowledge-empty"
       />
 
-      <div v-else-if="visibleNodes.length" class="knowledge-tree" role="tree" aria-label="知识库文件" data-testid="knowledge-tree">
+      <div v-else-if="visibleNodes.length" ref="treeEl" class="knowledge-tree" role="tree" aria-label="知识库文件" data-testid="knowledge-tree" @keydown="onTreeKeydown">
         <button
           v-for="node in visibleNodes"
           :key="node.id"
@@ -222,6 +318,8 @@ watch(
           :data-depth="displayDepth(node)"
           :style="nodeStyle(node)"
           role="treeitem"
+          :tabindex="activeId === node.id ? 0 : -1"
+          :aria-level="displayDepth(node) + 1"
           :aria-expanded="node.kind === 'folder' ? isOpen(node) : undefined"
           :aria-selected="node.kind === 'file' ? node.path === props.selectedPath : undefined"
           :data-testid="node.id === ROOT_ID ? 'knowledge-root' : node.kind === 'folder' ? 'knowledge-folder' : 'knowledge-file-link'"
@@ -229,6 +327,7 @@ watch(
           :data-folder-path="node.kind === 'folder' && node.id !== ROOT_ID ? node.path : undefined"
           :data-root="node.id === ROOT_ID ? 'true' : undefined"
           :title="node.kind === 'file' ? node.path : node.id === ROOT_ID ? '根目录' : undefined"
+          @focus="activeId = node.id"
           @click="selectNode(node)"
         >
           <span
