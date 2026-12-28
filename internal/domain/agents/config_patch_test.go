@@ -91,6 +91,116 @@ func TestMergeConfigPreservesUnknownAndMigratesLegacyAliases(t *testing.T) {
 	}
 }
 
+func TestMergeConfigPermissionsDeepMergeAndAliasCanonicalization(t *testing.T) {
+	base := json.RawMessage(`{"model":"m1","permissions":{"allowCreateNiuma":false,"maxNiuma":5,"networkAccess":false}}`)
+
+	// AG-04: a partial permissions patch must keep sibling permission switches.
+	after, derr := MergeConfig(base, json.RawMessage(`{"permissions":{"maxNiuma":3}}`))
+	if derr != nil {
+		t.Fatalf("merge partial permissions: %v", derr)
+	}
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal(after, &out); err != nil {
+		t.Fatalf("decode merged config: %v", err)
+	}
+	var perms map[string]json.RawMessage
+	if err := json.Unmarshal(out["permissions"], &perms); err != nil {
+		t.Fatalf("decode merged permissions: %v", err)
+	}
+	if string(perms["maxNiuma"]) != `3` {
+		t.Fatalf("maxNiuma = %s, want 3", perms["maxNiuma"])
+	}
+	if string(perms["allowCreateNiuma"]) != `false` {
+		t.Fatalf("allowCreateNiuma sibling lost by shallow merge: %s", out["permissions"])
+	}
+	if string(perms["networkAccess"]) != `false` {
+		t.Fatalf("networkAccess sibling lost by shallow merge: %s", out["permissions"])
+	}
+	if string(out["model"]) != `"m1"` {
+		t.Fatalf("model = %s, want preserved m1", out["model"])
+	}
+
+	// A null permission value removes only that switch and keeps the siblings.
+	after, derr = MergeConfig(after, json.RawMessage(`{"permissions":{"networkAccess":null}}`))
+	if derr != nil {
+		t.Fatalf("merge null permission: %v", derr)
+	}
+	out = nil
+	if err := json.Unmarshal(after, &out); err != nil {
+		t.Fatalf("decode merged config: %v", err)
+	}
+	perms = nil
+	if err := json.Unmarshal(out["permissions"], &perms); err != nil {
+		t.Fatalf("decode merged permissions: %v", err)
+	}
+	if _, has := perms["networkAccess"]; has {
+		t.Fatalf("networkAccess should be removed by null: %s", out["permissions"])
+	}
+	if string(perms["allowCreateNiuma"]) != `false` || string(perms["maxNiuma"]) != `3` {
+		t.Fatalf("siblings lost on null permission: %s", out["permissions"])
+	}
+
+	// Legacy UI permission aliases are canonicalized on write so they actually
+	// take effect even when the canonical key already exists in the stored config.
+	after, derr = MergeConfig(after, json.RawMessage(`{"permissions":{"allowNetwork":true}}`))
+	if derr != nil {
+		t.Fatalf("merge permission alias: %v", derr)
+	}
+	out = nil
+	if err := json.Unmarshal(after, &out); err != nil {
+		t.Fatalf("decode merged config: %v", err)
+	}
+	perms = nil
+	if err := json.Unmarshal(out["permissions"], &perms); err != nil {
+		t.Fatalf("decode merged permissions: %v", err)
+	}
+	if string(perms["networkAccess"]) != `true` {
+		t.Fatalf("allowNetwork alias did not set canonical networkAccess: %s", out["permissions"])
+	}
+	if string(perms["allowNetwork"]) != `true` {
+		t.Fatalf("allowNetwork alias mirror missing/mismatched: %s", out["permissions"])
+	}
+	// A later canonical write clears a stale alias sibling.
+	after, derr = MergeConfig(after, json.RawMessage(`{"permissions":{"networkAccess":false}}`))
+	if derr != nil {
+		t.Fatalf("merge canonical permission: %v", derr)
+	}
+	out = nil
+	if err := json.Unmarshal(after, &out); err != nil {
+		t.Fatalf("decode merged config: %v", err)
+	}
+	perms = nil
+	if err := json.Unmarshal(out["permissions"], &perms); err != nil {
+		t.Fatalf("decode merged permissions: %v", err)
+	}
+	if string(perms["networkAccess"]) != `false` {
+		t.Fatalf("canonical networkAccess = %s, want false", perms["networkAccess"])
+	}
+	if _, has := perms["allowNetwork"]; has {
+		t.Fatalf("canonical write kept stale alias allowNetwork: %s", out["permissions"])
+	}
+
+	// Setting both the alias and canonical name in one patch is ambiguous.
+	if _, err := NormalizeConfigPatch(json.RawMessage(`{"permissions":{"networkAccess":true,"allowNetwork":false}}`)); err == nil {
+		t.Fatalf("NormalizeConfigPatch alias conflict succeeded, want BAD_ARG")
+	} else if err.Code != shared.CodeBadArg || !strings.Contains(err.Message, "both networkAccess and allowNetwork") {
+		t.Fatalf("NormalizeConfigPatch alias conflict = %v, want BAD_ARG naming both keys", err)
+	}
+
+	// permissions: null still clears the whole permissions object.
+	after, derr = MergeConfig(base, json.RawMessage(`{"permissions":null}`))
+	if derr != nil {
+		t.Fatalf("merge null permissions: %v", derr)
+	}
+	out = nil
+	if err := json.Unmarshal(after, &out); err != nil {
+		t.Fatalf("decode merged config: %v", err)
+	}
+	if _, has := out["permissions"]; has {
+		t.Fatalf("permissions should be removed by top-level null: %s", after)
+	}
+}
+
 func TestDecodeTolerantOfLegacyAliasesAndUnknownFields(t *testing.T) {
 	cfg, derr := Decode(json.RawMessage(`{"projectId":"proj_old","inherit":false,"futureField":1}`))
 	if derr != nil {

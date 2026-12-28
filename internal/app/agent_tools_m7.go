@@ -9,6 +9,11 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
+// permissionsSchemaJSON is the shared permissions object schema for
+// agent_update and worker_config (camelCase permission keys; partial updates
+// merge per key, snake_case keys are rejected with BAD_ARG).
+const permissionsSchemaJSON = `{"type":"object","description":"权限开关（camelCase 键名；部分更新只改传入的键，未传的保留；也接受 UI 别名 allowWorkspaceOps/allowNetwork/dangerousNeedsApproval）：allowCreateNiuma、maxNiuma(1..20)、requireApproval、workspaceAccess、networkAccess","properties":{"allowCreateNiuma":{"type":"boolean","description":"是否允许创建 niuma（leader 权限）"},"maxNiuma":{"type":"integer","minimum":1,"maximum":20,"description":"最多同时 niuma 数（leader 权限，1..20）"},"requireApproval":{"type":"boolean"},"workspaceAccess":{"type":"boolean"},"networkAccess":{"type":"boolean"}}}`
+
 // ----- M7 management surface (B3): boss-level agent_* tools, cos only -----
 //
 // These seven MCP tools mirror the boss HTTP /api/v1/agents control plane. Only
@@ -39,7 +44,7 @@ func registerAgentAdminTools() {
 			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model，如 opencode-go/deepseek-v4.1-flash；Claude 为 sonnet/opus/haiku）"},
 			"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
 			"leaderId":{"type":"string","description":"role=niuma 时必填：所属 leader 的 agentId"},
-			"prompt":{"type":"string","description":"角色 system prompt / niuma 专属 prompt"},
+			"prompt":{"type":"string","description":"角色 system prompt / niuma 专属 prompt（可选；niuma 缺省回退内置 niuma-default 角色提示词）"},
 			"skills":{"type":"array","items":{"type":"string"},"description":"技能仓库 id 列表"},
 			"projectId":{"type":"string","description":"默认项目（leader）/ 所属项目（niuma）"},
 			"defaultProjectId":{"type":"string","description":"projectId 的别名"},
@@ -53,7 +58,7 @@ func registerAgentAdminTools() {
 			"config":{"type":"object","description":"额外 agent 配置 merge patch（permissions/prompts 等）"}
 		},"additionalProperties":false}`, toolAgentCreate)
 
-	registerTool("agent_update", "修改 agent 配置（name/runtime/model/provider/prompt/skills/roleTemplate/language/permissions/projectId/inherit/nodeId 等 merge patch；不能改 role；未知配置键返回 BAD_ARG）。仅 cos 可调用。", `{
+	registerTool("agent_update", "修改 agent 配置（name/runtime/model/provider/prompt/skills/roleTemplate/language/permissions/projectId/inherit/nodeId 等 merge patch；不能改 role；未知配置键返回 BAD_ARG；permissions 为 camelCase 键的对象，按字段深合并，例如 permissions.maxNiuma/permissions.allowCreateNiuma）。仅 cos 可调用。", `{
 		"type":"object","properties":{
 			"agentId":{"type":"string","description":"要修改的 agentId"},
 			"name":{"type":"string"},"runtime":{"type":"string"},"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
@@ -64,9 +69,9 @@ func registerAgentAdminTools() {
 			"inherit":{"type":"boolean","description":"是否继承 leader 配置；写入 config.inheritLeaderConfig"},
 			"defaultProjectId":{"type":"string","description":"projectId 的兼容别名"},
 			"inheritLeaderConfig":{"type":"boolean","description":"inherit 的兼容别名"},
-			"permissions":{"type":"object"},"nodeId":{"type":"string"},
-			"patch":{"type":"object","description":"可选：显式包裹的 config merge-patch（也可直接把字段平铺在参数里）"},
-			"config":{"type":"object","description":"可选：显式包裹的 config merge-patch（同 patch）"}
+			"permissions":`+permissionsSchemaJSON+`,"nodeId":{"type":"string"},
+			"patch":{"type":"object","description":"可选：显式包裹的 config merge-patch（也可直接把字段平铺在参数里；允许键：defaultProjectId、inheritLeaderConfig、language、model、permissionMode、permissions、personaTemplateId、prompt、provider、roleTemplate、runtime、skills）"},
+			"config":{"type":"object","description":"可选：显式包裹的 config merge-patch（同 patch；允许键同 patch）"}
 		},"required":["agentId"],"additionalProperties":false}`, toolAgentUpdate)
 
 	registerTool("agent_start", "启动一个 agent（幂等；已运行则直接返回）。仅 cos 可调用。", `{
@@ -215,7 +220,7 @@ func toolAgentGet(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	var args struct {
 		AgentID string `json:"agentId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	target := strings.TrimSpace(args.AgentID)
@@ -256,7 +261,7 @@ func toolAgentCreate(ctx context.Context, a *App, agentID string, raw json.RawMe
 		InheritLeaderConfig *bool                `json:"inheritLeaderConfig"`
 		Config              json.RawMessage      `json:"config"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	role := strings.TrimSpace(args.Role)
@@ -407,7 +412,7 @@ func toolAgentStart(ctx context.Context, a *App, agentID string, raw json.RawMes
 	var args struct {
 		AgentID string `json:"agentId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	target := strings.TrimSpace(args.AgentID)
@@ -433,7 +438,7 @@ func toolAgentStop(ctx context.Context, a *App, agentID string, raw json.RawMess
 	var args struct {
 		AgentID string `json:"agentId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	target := strings.TrimSpace(args.AgentID)
@@ -459,7 +464,7 @@ func toolAgentDelete(ctx context.Context, a *App, agentID string, raw json.RawMe
 	var args struct {
 		AgentID string `json:"agentId"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	target := strings.TrimSpace(args.AgentID)
@@ -486,7 +491,7 @@ func toolDeliveryRequeue(ctx context.Context, a *App, agentID string, raw json.R
 		DeliveryID string `json:"deliveryId"`
 		Reason     string `json:"reason"`
 	}
-	if derr := decodeArgs(raw, &args); derr != nil {
+	if derr := decodeArgsStrict(raw, &args); derr != nil {
 		return nil, derr
 	}
 	row, serr := a.RequeueDelivery(ctx, actor.ID, args.DeliveryID, args.Reason)

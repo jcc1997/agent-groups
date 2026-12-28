@@ -155,12 +155,69 @@ func MergeConfig(base, patch json.RawMessage) (json.RawMessage, *shared.Error) {
 				delete(merged, k)
 				continue
 			}
+			if k == "permissions" {
+				// permissions is a nest of independent switches: merge-patch
+				// semantics apply per switch (null deletes one switch) so a
+				// partial update never wipes sibling permissions.
+				mergedPerms, perr := mergePermissionsObject(merged[k], v)
+				if perr != nil {
+					return nil, perr
+				}
+				merged[k] = mergedPerms
+				continue
+			}
 			merged[k] = v
 		}
 	}
 	out, err := json.Marshal(merged)
 	if err != nil {
 		return nil, shared.InternalErr("encode agent config")
+	}
+	return out, nil
+}
+
+// mergePermissionsObject deep-merges a permissions patch object over the stored
+// permissions object (JSON merge-patch semantics per switch: null removes one
+// switch, omitted switches are preserved). Patch keys are canonicalized by
+// NormalizeConfigPatch; canonical writes also drop a stale UI alias sibling.
+func mergePermissionsObject(baseRaw, patchRaw json.RawMessage) (json.RawMessage, *shared.Error) {
+	merged := map[string]json.RawMessage{}
+	if len(baseRaw) > 0 && strings.TrimSpace(string(baseRaw)) != "null" {
+		if err := json.Unmarshal(baseRaw, &merged); err != nil {
+			return nil, shared.InternalErr("stored agent permissions is not a JSON object")
+		}
+	}
+	var patch map[string]json.RawMessage
+	if err := json.Unmarshal(patchRaw, &patch); err != nil {
+		return nil, shared.BadArg("permissions must be a JSON object")
+	}
+	keepAliases := map[string]bool{}
+	for k := range patch {
+		if _, isAlias := permissionFieldAliases[k]; isAlias {
+			keepAliases[k] = true
+		}
+	}
+	for k, v := range patch {
+		if _, isAlias := permissionFieldAliases[k]; isAlias {
+			continue // mirrored after the canonical key is applied
+		}
+		for alias, canonical := range permissionFieldAliases {
+			if k == canonical && !keepAliases[alias] {
+				delete(merged, alias)
+			}
+		}
+		if len(v) == 0 || strings.TrimSpace(string(v)) == "null" {
+			delete(merged, k)
+			continue
+		}
+		merged[k] = v
+	}
+	for alias := range keepAliases {
+		merged[alias] = patch[alias]
+	}
+	out, err := json.Marshal(merged)
+	if err != nil {
+		return nil, shared.InternalErr("encode agent permissions")
 	}
 	return out, nil
 }

@@ -132,6 +132,16 @@ var permissionPatchFieldSet = func() map[string]bool {
 	return set
 }()
 
+// permissionFieldAliases maps the UI permission aliases to the canonical
+// switch names. Config patches are canonicalized on write so a legacy alias
+// always takes effect even when the stored config already carries the
+// canonical key.
+var permissionFieldAliases = map[string]string{
+	"allowWorkspaceOps":      "workspaceAccess",
+	"allowNetwork":           "networkAccess",
+	"dangerousNeedsApproval": "requireApproval",
+}
+
 // Config is the stored per-agent config JSON (agent_configs.config), the single
 // config source for leaders and niuma (lead ruling Q9; agent.json keeps token only).
 type Config struct {
@@ -246,9 +256,12 @@ func NormalizeConfigPatch(patch json.RawMessage) (json.RawMessage, *shared.Error
 			continue
 		}
 		if target == "permissions" {
-			if derr := validatePermissionsPatch(v); derr != nil {
+			normalized, derr := normalizePermissionsPatch(v)
+			if derr != nil {
 				return nil, derr
 			}
+			out[target] = normalized
+			continue
 		}
 		out[target] = v
 	}
@@ -264,26 +277,47 @@ func NormalizeConfigPatch(patch json.RawMessage) (json.RawMessage, *shared.Error
 	return raw, nil
 }
 
-func validatePermissionsPatch(raw json.RawMessage) *shared.Error {
+// normalizePermissionsPatch validates a permissions object strictly (unknown
+// keys BAD_ARG), canonicalizes the UI permission aliases and rejects setting
+// both an alias and its canonical switch in one patch.
+func normalizePermissionsPatch(raw json.RawMessage) (json.RawMessage, *shared.Error) {
 	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
-		return nil
+		return raw, nil
 	}
 	var perms map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &perms); err != nil {
-		return shared.BadArg("permissions must be a JSON object")
+		return nil, shared.BadArg("permissions must be a JSON object")
 	}
+	out := make(map[string]json.RawMessage, len(perms))
 	var unknown []string
-	for k := range perms {
-		if !permissionPatchFieldSet[k] {
-			unknown = append(unknown, k)
+	for k, v := range perms {
+		canonical := k
+		if target, ok := permissionFieldAliases[k]; ok {
+			if _, both := perms[target]; both {
+				return nil, shared.BadArg("permissions sets both " + target + " and " + k + "; use " + target)
+			}
+			canonical = target
+			// Keep the UI alias mirror alongside the canonical switch so the
+			// stored config stays compatible with clients that read the alias
+			// key directly; the canonical key is what effective resolution uses.
+			out[k] = v
 		}
+		if !permissionPatchFieldSet[canonical] {
+			unknown = append(unknown, k)
+			continue
+		}
+		out[canonical] = v
 	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
-		return shared.BadArg("unknown permissions field(s): " + strings.Join(unknown, ", ") +
+		return nil, shared.BadArg("unknown permissions field(s): " + strings.Join(unknown, ", ") +
 			" (allowed: " + strings.Join(permissionPatchFields, ", ") + ")")
 	}
-	return nil
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return nil, shared.InternalErr("encode permissions patch")
+	}
+	return encoded, nil
 }
 
 // migrateLegacyConfigAliases rewrites persisted legacy alias keys projectId /

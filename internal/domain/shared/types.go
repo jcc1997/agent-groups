@@ -606,12 +606,15 @@ func (p ContentPart) MarshalJSON() ([]byte, error) {
 	return json.Marshal(fields)
 }
 
+// ContentExample is the agent-facing example shown in content type errors.
+const ContentExample = `["文字"] 或 ["文字",{"type":"request","kind":"handback","taskId":"task_…","body":"…"}]`
+
 // UnmarshalJSON accepts either a bare JSON string (text segment) or an object
 // with a supported "type" field.
 func (p *ContentPart) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
-		return fmt.Errorf("content part is empty")
+		return fmt.Errorf("content part is empty (expected e.g. %s)", ContentExample)
 	}
 	if trimmed[0] == '"' {
 		var text string
@@ -621,39 +624,42 @@ func (p *ContentPart) UnmarshalJSON(data []byte) error {
 		*p = TextPart(text)
 		return nil
 	}
+	if trimmed[0] != '{' {
+		return fmt.Errorf("content part must be a string or card object (expected content like %s)", ContentExample)
+	}
 	var head struct {
 		Type string `json:"type"`
 	}
 	if err := json.Unmarshal(trimmed, &head); err != nil {
-		return fmt.Errorf("content part must be a string or object: %w", err)
+		return fmt.Errorf("content part must be a string or card object (expected content like %s)", ContentExample)
 	}
 	switch head.Type {
 	case ContentTypeImage:
 		var img ImageContent
 		if err := json.Unmarshal(trimmed, &img); err != nil {
-			return err
+			return fmt.Errorf("invalid image content object (expected e.g. {\"type\":\"image\",\"url\":\"https://…\"})")
 		}
 		*p = ImagePart(img)
 	case ContentTypeLink:
 		var link LinkContent
 		if err := json.Unmarshal(trimmed, &link); err != nil {
-			return err
+			return fmt.Errorf("invalid link content object (expected e.g. {\"type\":\"link\",\"url\":\"https://…\"})")
 		}
 		*p = ContentPart{Type: ContentTypeLink, Link: &link}
 	case ContentTypeRequest:
 		var req RequestContent
 		if err := json.Unmarshal(trimmed, &req); err != nil {
-			return err
+			return fmt.Errorf("invalid request content object (expected e.g. {\"type\":\"request\",\"kind\":\"handback\",\"taskId\":\"task_…\",\"body\":\"…\"})")
 		}
 		*p = ContentPart{Type: ContentTypeRequest, Request: &req}
 	case ContentTypeDecision:
 		var dec DecisionContent
 		if err := json.Unmarshal(trimmed, &dec); err != nil {
-			return err
+			return fmt.Errorf("invalid decision content object (expected e.g. {\"type\":\"decision\",\"request\":\"msg_…\",\"approve\":true})")
 		}
 		*p = ContentPart{Type: ContentTypeDecision, Decision: &dec}
 	default:
-		return fmt.Errorf("content part type %q is not supported", head.Type)
+		return fmt.Errorf("content part must be a string or a card object with type image|link|request|decision (got %q); expected content like %s", head.Type, ContentExample)
 	}
 	return nil
 }
@@ -672,8 +678,16 @@ func (c Content) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON decodes a content array.
 func (c *Content) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*c = nil
+		return nil
+	}
+	if trimmed[0] != '[' {
+		return fmt.Errorf("content must be an array (expected content like %s)", ContentExample)
+	}
 	var parts []ContentPart
-	if err := json.Unmarshal(data, &parts); err != nil {
+	if err := json.Unmarshal(trimmed, &parts); err != nil {
 		return err
 	}
 	*c = parts
