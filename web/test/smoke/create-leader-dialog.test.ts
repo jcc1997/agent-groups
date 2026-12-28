@@ -102,6 +102,7 @@ describe('CreateLeaderDialog model selection', () => {
   it('searches hy4, selects HY4 Flash (probe badge) and submits the raw model id', async () => {
     const { wrapper, onSubmit } = await mountDialog([node(), nodeB()])
     expect(wrapper.get('[data-testid="dialog-node-select"]').element).toBeTruthy()
+    expect(wrapper.get('[data-testid="model-search-input"]').attributes('aria-label')).toBe('搜索 Leader 模型')
 
     await wrapper.get('[data-testid="model-search-input"]').setValue('hy4')
     const row = wrapper.findAll('[data-testid="model-option"]').find((item) => item.attributes('data-model-id') === 'opencode-go/hy4-flash')

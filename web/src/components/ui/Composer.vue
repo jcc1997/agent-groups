@@ -35,6 +35,8 @@ const props = defineProps<{
    */
   onSend: (payload: ComposerPayload) => void | string | null | boolean | Promise<void | string | null | boolean>
   placeholder?: string
+  /** Accessible name for the message editor; callers pass their context. */
+  inputLabel?: string
   sendLabel?: string
   replyTo?: { name: string; excerpt: string; onCancel: () => void; label?: string }
   tokenSources?: ComposerTokenSource[]
@@ -77,6 +79,7 @@ interface ComposerAttachment {
 const DRAFT_DATA_URL_MAX_BYTES = 512 * 1024
 
 const editor = ref<HTMLElement | null>(null)
+const editorLabel = computed(() => props.inputLabel || '输入消息')
 const composerBox = ref<HTMLElement | null>(null)
 const inputRow = ref<HTMLElement | null>(null)
 const attachButton = ref<HTMLButtonElement | null>(null)
@@ -909,6 +912,7 @@ watch(
           data-testid="chat-composer"
           contenteditable="true"
           role="textbox"
+          :aria-label="editorLabel"
           aria-multiline="true"
           aria-autocomplete="list"
           aria-haspopup="listbox"

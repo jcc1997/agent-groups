@@ -917,6 +917,7 @@ describe('CoSChat quotes, busy send, unread and errors', () => {
     expect(wrapper.get('[data-testid="cos-chat-error"]').text()).toContain('模型 model-a 不可用')
     await wrapper.get('[data-testid="cos-chat-change-model"]').trigger('click')
     expect(wrapper.find('[data-testid="cos-chat-model-panel"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="cos-chat-model-panel"] [data-testid="model-search-input"]').attributes('aria-label')).toBe('搜索 CoS 模型')
     await wrapper.get('[data-testid="cos-chat-model-panel"] [data-testid="model-option"][data-model-id="model-b"]').trigger('click')
     await flushPromises()
     expect(hub.state.patchBodies).toContainEqual({ model: 'model-b' })

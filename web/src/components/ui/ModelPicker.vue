@@ -1,3 +1,7 @@
+<script lang="ts">
+let modelPickerIdSeq = 0
+</script>
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { matchesModelQuery, modelSourceBadge, type ModelOption, type ModelSource } from '../../lib/models'
@@ -28,8 +32,10 @@ const props = withDefaults(
     retrying?: boolean
     /** Changing this resets the search box (node/runtime switch). */
     resetKey?: string
+    /** Accessible name for the search box; callers pass their context. */
+    inputLabel?: string
   }>(),
-  { modelValue: '', source: undefined, error: '', hint: '', loading: false, retrying: false, resetKey: '' },
+  { modelValue: '', source: undefined, error: '', hint: '', loading: false, retrying: false, resetKey: '', inputLabel: '搜索模型' },
 )
 
 const emit = defineEmits<{
@@ -39,6 +45,10 @@ const emit = defineEmits<{
 
 const search = ref('')
 const activeIndex = ref(0)
+const listboxId = `model-listbox-${++modelPickerIdSeq}`
+function optionId(index: number): string {
+  return `${listboxId}-option-${index}`
+}
 
 const filtered = computed(() =>
   props.options.filter((option) => matchesModelQuery(option.id, option.label, search.value)),
@@ -71,6 +81,11 @@ const rows = computed<PickerRow[]>(() => {
   }
   return out
 })
+
+/** Only reference an option id that is actually rendered (not during loading). */
+const activeOptionId = computed(() =>
+  !props.loading && rows.value[activeIndex.value] ? optionId(activeIndex.value) : undefined,
+)
 
 const selectedKey = computed(() => {
   if (!props.modelValue) return '__default__'
@@ -143,7 +158,14 @@ function onSearchKeydown(event: KeyboardEvent): void {
       v-model="search"
       class="input ui-control"
       type="text"
+      role="combobox"
       data-testid="model-search-input"
+      :aria-label="props.inputLabel"
+      aria-autocomplete="list"
+      aria-haspopup="listbox"
+      aria-expanded="true"
+      :aria-controls="listboxId"
+      :aria-activedescendant="activeOptionId"
       placeholder="搜索模型（名称或 ID），回车选中的候选"
       autocomplete="off"
       @keydown="onSearchKeydown"
@@ -159,11 +181,18 @@ function onSearchKeydown(event: KeyboardEvent): void {
     >
       {{ props.retrying ? '重试中…' : '重试获取模型列表' }}
     </button>
-    <div class="model-list" data-testid="model-option-list" role="listbox" aria-label="模型候选列表">
+    <div
+      :id="listboxId"
+      class="model-list"
+      data-testid="model-option-list"
+      role="listbox"
+      aria-label="模型候选列表"
+    >
       <p v-if="props.loading" class="model-note" data-testid="model-loading">正在获取模型列表…</p>
       <template v-else>
         <button
           v-for="(row, index) in rows"
+          :id="optionId(index)"
           :key="row.key"
           type="button"
           class="model-option"

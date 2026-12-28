@@ -186,6 +186,7 @@ const rootAt = computed(() => props.root?.at || '')
         :initial-reference="props.draft.reference"
         :draft-key="props.draftKey"
         placeholder="回复…"
+        input-label="回复线程"
         send-label="回复"
         :on-update="props.onUpdateDraftHtml"
         :on-draft-change="props.onUpdateDraftState"

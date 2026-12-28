@@ -248,6 +248,7 @@ async function submit(): Promise<void> {
         <Field label="模型">
           <ModelPicker
             v-if="modelOptions.length"
+            input-label="搜索成员模型"
             v-model="model"
             :options="modelOptions"
             :source="modelSource"

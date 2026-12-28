@@ -397,6 +397,7 @@ async function reload(): Promise<void> {
             <Field label="模型">
               <ModelPicker
                 v-if="editModelOptions.length"
+                input-label="搜索成员模型"
                 v-model="editModel"
                 :options="editModelOptions"
                 :source="editModelSource"

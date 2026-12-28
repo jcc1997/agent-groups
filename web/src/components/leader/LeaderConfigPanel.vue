@@ -482,6 +482,7 @@ async function save(): Promise<void> {
                 <ModelPicker
                   v-if="modelOptions.length"
                   v-model="model"
+                  input-label="搜索 Leader 模型"
                   :options="modelOptions"
                   :source="modelSource"
                   :error="modelError"

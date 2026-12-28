@@ -780,6 +780,7 @@ watch(
         </div>
         <p v-if="modelBusy" class="cos-chat-model-busy" data-testid="cos-chat-model-saving">正在应用新模型并重启…</p>
         <ModelPicker
+          input-label="搜索 CoS 模型"
           :options="modelOptions"
           :model-value="selectedModel"
           :source="modelSource"
@@ -936,6 +937,7 @@ watch(
           <Composer
             v-if="!stopped"
             ref="composerRef"
+            input-label="给 CoS 发消息"
             placeholder="对 CoS 说点什么…"
             allow-images
             borderless

@@ -1591,6 +1591,7 @@ onBeforeUnmount(() => {
                       <span class="field-label">模型</span>
                       <ModelPicker
                         v-if="cosModelOptions.length"
+                        input-label="搜索 CoS 模型"
                         v-model="cosModel"
                         :options="cosModelOptions"
                         :source="cosModelSource"
