@@ -834,7 +834,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		if merr := a.markSayBlockersRead(ctx, agentID, room.ID, blocking.MainMaxSeq, blocking.ThreadMaxSeq); merr != nil {
 			return nil, internal(merr)
 		}
-		return nil, a.sayNotCaughtUpError(ctx, blockers)
+		return nil, a.sayNotCaughtUpError(ctx, agent, blockers)
 	}
 
 	// Mentions are agentIds; non-members are ordinary text (never pulled into

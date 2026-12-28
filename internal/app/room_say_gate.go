@@ -132,10 +132,11 @@ type sayBlockingDetails struct {
 	Messages []sayBlockingMessageDetail `json:"messages"`
 }
 
-func (a *App) sayBlockingDetails(ctx context.Context, msgs []shared.Message) sayBlockingDetails {
+func (a *App) sayBlockingDetails(ctx context.Context, agent shared.Agent, msgs []shared.Message) sayBlockingDetails {
 	out := sayBlockingDetails{Messages: make([]sayBlockingMessageDetail, 0, len(msgs))}
+	projection := a.viewerProjection(audienceForAgent(agent), nil)
 	for _, m := range msgs {
-		name, role := a.messageAuthorNameRole(ctx, m)
+		name, role := projection.AuthorIdentity(ctx, m)
 		detail := sayBlockingMessageDetail{
 			ID:           m.ID,
 			Seq:          m.Seq,
@@ -177,14 +178,14 @@ func (a *App) sayBlockingDetails(ctx context.Context, msgs []shared.Message) say
 
 // sayNotCaughtUpError builds the structured overlap rejection: NOT_CAUGHT_UP
 // (HTTP 409) with details.messages carrying the blocking new sentence(s).
-func (a *App) sayNotCaughtUpError(ctx context.Context, msgs []shared.Message) *shared.Error {
+func (a *App) sayNotCaughtUpError(ctx context.Context, agent shared.Agent, msgs []shared.Message) *shared.Error {
 	roomID := ""
 	if len(msgs) > 0 {
 		roomID = msgs[0].RoomID
 	}
 	e := shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
 		WithHint(sayNotCaughtUpHint(roomID))
-	e.Details = a.sayBlockingDetails(ctx, msgs)
+	e.Details = a.sayBlockingDetails(ctx, agent, msgs)
 	return e
 }
 

@@ -763,20 +763,13 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		return replayApplied
 	}
 
-	// Every agent envelope strips the Boss page context (viewId/viewUrl):
-	// the site record stays on the Boss message view only, and CoS reads the
-	// current site through page_router action=current.
+	// Project the envelope for its agent audience: every agent envelope strips
+	// the Boss page context (viewId/viewUrl); Leader/Niuma envelopes also carry
+	// zero Boss trace (the message reads as CoS-authored), while CoS keeps the
+	// marker so the renderer appends "Boss 说的".
+	projection := a.viewerProjection(audienceForAgent(agent), nil)
 	for i := range msgs {
-		msgs[i].ViewID = ""
-		msgs[i].ViewURL = ""
-	}
-	if agent.Role != shared.RoleCoS {
-		// Leader/Niuma envelopes must carry zero Boss trace: the message is
-		// simply CoS-authored to them. The CoS keeps the marker so the
-		// renderer appends "Boss 说的".
-		for i := range msgs {
-			msgs[i].BossAuthored = false
-		}
+		msgs[i] = projection.ProjectMessage(ctx, msgs[i])
 	}
 	envelope := delivery.RenderEnvelopeWithRoots(msgs, nil, a.threadRootsForMessages(ctx, msgs))
 	// 8-T3: append the latest effective instructions/skills when this agent's
