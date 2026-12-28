@@ -87,6 +87,10 @@ type agentSupervisor struct {
 	procReadyCh chan struct{}
 
 	writeMu sync.Mutex // serializes command writes to the driver pipe
+	// readyMu serializes ready handshake settlement with the stop transition:
+	// a ready either completes before stop() flips stopping, or observes it and
+	// is ignored (RT-11). It is never held while waiting for the run loop.
+	readyMu sync.Mutex
 	// dshFrameMu serializes DSH plugin frame handling across connections so a
 	// replaced connection's late frame cannot interleave with the current one.
 	dshFrameMu sync.Mutex
@@ -523,13 +527,26 @@ func (s *agentSupervisor) runOnce() error {
 
 func (s *agentSupervisor) markEnded() { s.endedOnce.Do(func() { close(s.endedCh) }) }
 
+// alive reports whether this supervisor still has a live run generation that
+// Manager.Spawn may reuse: started, not stopping, not in a terminal state and
+// its supervision loop has not ended. A stopped/crashed/stopping supervisor or
+// one whose run loop already exited must be replaced rather than reused.
 func (s *agentSupervisor) alive() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state == StateStopped || s.state == StateCrashed {
+	if !s.started || s.stopping {
 		return false
 	}
-	return true
+	switch s.state {
+	case StateStopping, StateStopped, StateCrashed:
+		return false
+	}
+	select {
+	case <-s.endedCh:
+		return false
+	default:
+		return true
+	}
 }
 
 func (s *agentSupervisor) currentState() State {
@@ -538,16 +555,48 @@ func (s *agentSupervisor) currentState() State {
 	return s.state
 }
 
-func (s *agentSupervisor) setState(state State) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	// Terminal states are final for this supervisor instance: a late runtime
-	// event (e.g. turn.finished from the reader goroutine after stop() returned)
-	// must not revive a stopped/crashed agent back to idle or running.
-	if (s.state == StateStopped || s.state == StateCrashed) && state != StateStopped && state != StateCrashed {
+// terminalLocked reports whether the supervisor is in a final lifecycle state.
+// Callers must hold s.mu.
+func (s *agentSupervisor) terminalLocked() bool {
+	return s.state == StateStopped || s.state == StateCrashed
+}
+
+// setStateLocked applies the terminal-state guard. Callers must hold s.mu.
+// Terminal states are final for this supervisor instance: a late runtime event
+// (e.g. turn.finished from the reader goroutine after stop() returned) must
+// not revive a stopped/crashed agent back to idle or running.
+func (s *agentSupervisor) setStateLocked(state State) {
+	if s.terminalLocked() && state != StateStopped && state != StateCrashed {
 		return
 	}
 	s.state = state
+}
+
+func (s *agentSupervisor) setState(state State) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setStateLocked(state)
+}
+
+// readyRejectedLocked reports whether a ready handshake must be ignored: the
+// supervisor is stopping or already terminal. Callers must hold s.mu.
+func (s *agentSupervisor) readyRejectedLocked() bool {
+	if s.stopping {
+		return true
+	}
+	switch s.state {
+	case StateStopping, StateStopped, StateCrashed:
+		return true
+	}
+	return false
+}
+
+// canAcceptReady reports whether a plugin/driver ready handshake may attach
+// and settle this supervisor.
+func (s *agentSupervisor) canAcceptReady() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.readyRejectedLocked()
 }
 
 func (s *agentSupervisor) currentSessionID() string {
@@ -599,25 +648,47 @@ func (s *agentSupervisor) isPrepared() bool {
 // handshake. It is idempotent: the first ready closes readyCh, later ones are
 // reported as status events so the hub can re-render agent state.
 func (s *agentSupervisor) handleReady(sessionID string, resumed bool, runtimeName string) {
+	// Fast reject before waiting on any barrier: a ready handshake for a
+	// stopping or terminal supervisor must never publish ready/session or
+	// release waitReady (RT-11).
+	s.mu.Lock()
+	rejected := s.readyRejectedLocked()
+	s.mu.Unlock()
+	if rejected {
+		s.log.Debug("ignoring ready handshake for stopping or terminal supervisor", "agent", s.spec.AgentID, "runtime", runtimeName)
+		return
+	}
 	// A DSH Host can report ready before the launching goroutine recorded its
 	// pid file. Never publish ready (or release waitReady) before the process
 	// record exists: orphan cleanup and the host.pid contract depend on it.
 	if runtimeName == "dsh" {
 		s.waitProcRecorded()
 	}
+	// Serialize settlement with stop(): holding readyMu across the state change
+	// and event emission guarantees a ready either finishes before stop begins
+	// or observes stopping/terminal below and is dropped. stop() only takes
+	// readyMu for its state transition, never while waiting for the run loop.
+	s.readyMu.Lock()
+	defer s.readyMu.Unlock()
 	// Publish the session/state BEFORE releasing waitReady: callers of
 	// Spawn()/Manager.SessionID() may read the session as soon as readyCh is
 	// closed (observed as a flaky "" → session race on a restarted driver).
 	s.mu.Lock()
+	if s.readyRejectedLocked() {
+		s.mu.Unlock()
+		s.log.Debug("ignoring late ready handshake for stopping or terminal supervisor", "agent", s.spec.AgentID, "runtime", runtimeName)
+		return
+	}
 	if sessionID != "" {
 		s.session = sessionID
 	}
 	// Reconcile instead of clobbering: a reconnect ready must not overwrite an
 	// active turn's running state (the turn events own running → idle). Only a
-	// non-running lifecycle state settles to idle here.
+	// non-running lifecycle state settles to idle here, through the same
+	// terminal guard as every other transition.
 	settledIdle := false
 	if s.state != StateRunning {
-		s.state = StateIdle
+		s.setStateLocked(StateIdle)
 		settledIdle = true
 	}
 	session := s.session
@@ -779,9 +850,13 @@ func (s *agentSupervisor) cancelTurn(ctx context.Context, expectedTurnID string)
 // stop gracefully stops the agent: it signals the run loop, which terminates
 // the process tree, and waits for shutdown (SIGKILL after the grace period).
 func (s *agentSupervisor) stop(ctx context.Context, grace time.Duration) error {
+	// Serialize the stopping transition with handleReady (RT-11): once
+	// stopping is set, a concurrent/late ready observes it and is dropped.
+	s.readyMu.Lock()
 	s.mu.Lock()
-	if s.state == StateStopped || s.state == StateCrashed {
+	if s.terminalLocked() {
 		s.mu.Unlock()
+		s.readyMu.Unlock()
 		return nil
 	}
 	s.stopping = true
@@ -789,6 +864,7 @@ func (s *agentSupervisor) stop(ctx context.Context, grace time.Duration) error {
 	proc := s.proc
 	conn := s.conn
 	s.mu.Unlock()
+	s.readyMu.Unlock()
 	s.stopOnce.Do(func() { close(s.stopCh) })
 
 	// In-process drivers (D2 v0.3): cancel the driver context; it kills its
@@ -796,9 +872,11 @@ func (s *agentSupervisor) stop(ctx context.Context, grace time.Duration) error {
 	s.cancelDriverRuntime()
 
 	// The DSH plugin has no hub→plugin stop frame (D2 §3.1); the process group
-	// termination below is the contract.
+	// termination below is the contract. The best-effort error frame uses a
+	// short write deadline so a plugin that stopped reading cannot block stop
+	// (RT-09).
 	if conn != nil {
-		_ = conn.write(&dshFrame{Type: "error", Error: &adapterproto.Error{Code: CodeStopped, Message: "hub is stopping this agent"}})
+		_ = conn.writeWithTimeout(&dshFrame{Type: "error", Error: &adapterproto.Error{Code: CodeStopped, Message: "hub is stopping this agent"}}, dshStopWriteTimeout)
 	}
 	if proc != nil {
 		signalProcess(proc.Pid, syscall.SIGTERM)
@@ -935,7 +1013,9 @@ func (s *agentSupervisor) detachConn(conn *dshConn) {
 	conn.close()
 	if !stopping {
 		s.log.Warn("dsh plugin disconnected")
-		s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "disconnected"})
+		if !s.m.isClosed() {
+			s.emit(Event{Type: EventStatus, AgentID: s.spec.AgentID, Status: "disconnected"})
+		}
 		failPendingReplies(pending, newError(CodeDeliverTimeout, true, "dsh plugin disconnected before acknowledging the request (delivery unknown)"))
 	}
 }
@@ -946,6 +1026,10 @@ func (s *agentSupervisor) detachConn(conn *dshConn) {
 // detached) is stale and can never re-attach; it returns false.
 func (s *agentSupervisor) attachConn(conn *dshConn) bool {
 	s.mu.Lock()
+	if s.readyRejectedLocked() {
+		s.mu.Unlock()
+		return false
+	}
 	if s.conn != conn && conn.attached {
 		s.mu.Unlock()
 		return false

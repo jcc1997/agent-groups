@@ -250,10 +250,7 @@ func TestDSHNewConnectionReadyReplacesOld(t *testing.T) {
 		t.Fatalf("reconnect ready emitted no status=ready event: %+v", events)
 	}
 	// The replaced connection was closed by the hub.
-	c1.mu.Lock()
-	closed := c1.closed
-	c1.mu.Unlock()
-	if !closed {
+	if !c1.closed.Load() {
 		t.Fatalf("replaced old connection was not closed")
 	}
 }
