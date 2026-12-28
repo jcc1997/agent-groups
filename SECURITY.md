@@ -10,7 +10,8 @@
 - Boss token 首次启动只显示一次；浏览器存 localStorage（跨标签页/重启保留，sessionStorage 仅作兼容回退），设置页可轮换。**当前没有 CLI 找回/重置 token**；换设备/清掉浏览器存储后需从仍登录的浏览器复制访问链接，或重置数据目录（会丢数据）。
 - 数据目录：0700；`config.toml`/`hub.db`/凭据文件 0600；`agents/<id>.json` 为 agent token，不进日志、config 或自动 git。
 - 自动 git 只覆盖文件型数据（`config.toml`、knowledge、projects 等），**不含 DB**。v1 生产部署脚本在每次部署前把整个数据目录快照到 `/var/backups/agent-groups/`（同机、最近 10 份）；没有异地或周期备份，恢复为手工步骤。请自行保护数据目录与 `.git`。
-- 外部访问时不要记录 `Authorization` 头；反代请限制来源并开启 TLS。共享/多用户部署不在当前 v1 安全模型中（单 boss 安装）。
+- 外部访问时不要记录 `Authorization` 头，也不要记录 URL query（首次启动/预览的登录链接形如 `?token=<token>`，SPA 会立即把 token 移入存储并用 `history.replaceState` 从地址栏去掉）；反代请限制来源并开启 TLS。共享/多用户部署不在当前 v1 安全模型中（单 boss 安装）。
+- 长期 Boss/agent/node token 只通过 `Authorization: Bearer <token>` 请求头认证，服务端不接受 `?token=` 查询参数（浏览器 SSE 走 `fetch` 流、图片走 `fetch` + blob，不用 EventSource/`<img src>`）。预览实例的 state 文件（含一次性预览 token）为 0600、目录 0700。
 
 ## Agent 与 runtime 隔离
 

@@ -1,10 +1,12 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -167,3 +169,82 @@ func TestMetaObsBlock(t *testing.T) {
 var _ = io.Discard
 var _ = fmt.Sprintf
 var _ = shared.CodeForbidden
+
+// rawStatus sends one request (with optional headers) and returns the status
+// code. It closes the body immediately so stream responses (SSE) do not hang
+// the test; the old query-token behaviour returned 200 here.
+func rawStatus(t *testing.T, method, rawURL string, headers map[string]string) int {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var body io.Reader
+	if method == http.MethodPost {
+		body = strings.NewReader(`{}`)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, rawURL, err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+// SEC-2: long-lived bearer tokens (boss, agent, node) are only accepted in the
+// Authorization header. A ?token= query parameter is ignored on every route
+// (boss API reads/writes, SSE, image download) so tokens never need to enter
+// URLs and access logs/reverse-proxy logs cannot capture them.
+func TestBossTokenInQueryIsRejected(t *testing.T) {
+	env := newTestEnv(t)
+	status, body, _ := env.uploadImage(env.boss, pngPayload(64, 'q'), "image/png")
+	if status != http.StatusOK {
+		t.Fatalf("upload image status=%d body=%v", status, body)
+	}
+	imageID := body["data"].(map[string]any)["id"].(string)
+	q := "?token=" + url.QueryEscape(env.boss)
+
+	for _, tc := range []struct {
+		name, method, path string
+	}{
+		{"boss read", http.MethodGet, "/api/v1/meta" + q},
+		{"boss write", http.MethodPost, "/api/v1/ui/commands/cmd-1/result" + q},
+		{"sse", http.MethodGet, "/api/v1/events?after=0&token=" + url.QueryEscape(env.boss)},
+		{"image download", http.MethodGet, "/api/v1/images/" + imageID + q},
+		{"node heartbeat", http.MethodPost, "/api/v1/nodes/node-1/heartbeat" + q},
+	} {
+		if got := rawStatus(t, tc.method, env.server.URL+tc.path, nil); got != http.StatusUnauthorized {
+			t.Fatalf("%s with ?token= = %d, want 401", tc.name, got)
+		}
+		// A non-Bearer Authorization header must not revive the query fallback.
+		if got := rawStatus(t, tc.method, env.server.URL+tc.path, map[string]string{
+			"Authorization": "Basic " + env.boss,
+		}); got != http.StatusUnauthorized {
+			t.Fatalf("%s with Basic auth + ?token= = %d, want 401", tc.name, got)
+		}
+	}
+
+	// The Authorization header keeps working, and it wins over a stray query
+	// parameter (which is simply ignored).
+	if got := rawStatus(t, http.MethodGet, env.server.URL+"/api/v1/meta", map[string]string{
+		"Authorization": "Bearer " + env.boss,
+	}); got != http.StatusOK {
+		t.Fatalf("meta with bearer header = %d, want 200", got)
+	}
+	if got := rawStatus(t, http.MethodGet, env.server.URL+"/api/v1/meta?token=bogus", map[string]string{
+		"Authorization": "Bearer " + env.boss,
+	}); got != http.StatusOK {
+		t.Fatalf("meta with bearer header + stray query token = %d, want 200", got)
+	}
+	resp, _, cancel := t7OpenSSE(t, env, "/api/v1/events?after=0", nil)
+	_ = resp.Body.Close()
+	cancel()
+}

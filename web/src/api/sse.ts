@@ -127,12 +127,12 @@ export class SseConnection {
     if (authToken.value) headers.Authorization = `Bearer ${authToken.value}`
     if (this.lastEventId) headers['Last-Event-ID'] = this.lastEventId
 
-    // The hub accepts ?after= as the Last-Event-ID fallback and ?token= for
-    // SSE clients that cannot set headers. Send both, plus the header.
+    // The hub accepts ?after= as the Last-Event-ID fallback. The bearer token
+    // travels only in the Authorization header above: never put it in the URL
+    // query string (it would leak into proxy/access logs and browser history).
     const params = new URLSearchParams()
     params.set('after', this.lastEventId ?? '0')
     if (this.viewId) params.set('viewId', this.viewId)
-    if (authToken.value) params.set('token', authToken.value)
     const query = `?${params.toString()}`
 
     try {

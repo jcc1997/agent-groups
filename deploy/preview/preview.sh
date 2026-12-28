@@ -127,7 +127,7 @@ alloc_port() {
 }
 
 ensure_remote_layout() {
-  ssh_run "mkdir -p '$PREVIEW_ROOT'/{state,caddy,data,scripts,context} && touch '$CADDY_PREVIEW_FILE'"
+  ssh_run "mkdir -p '$PREVIEW_ROOT'/{state,caddy,data,scripts,context} && chmod 700 '$PREVIEW_ROOT/state' && touch '$CADDY_PREVIEW_FILE'"
 }
 
 ensure_caddy_import() {
@@ -296,7 +296,7 @@ cmd_up() {
     printf 'TOKEN=%s\n' "$token"
     printf 'PUBLIC_URL=%s\n' "$public_url"
     printf 'CREATED_AT=%s\n' "$created"
-  } | ssh_run "cat > '$state_file'"
+  } | ssh_run "umask 077 && cat > '$state_file' && chmod 600 '$state_file'"
   {
     printf '%s:%s {\n' "$PREVIEW_DOMAIN" "$port"
     printf '\tencode zstd gzip\n'

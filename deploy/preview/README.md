@@ -168,6 +168,11 @@ secret.
   token-shaped (`[A-Za-z0-9][A-Za-z0-9._-]*`).
 - State and Caddy files are written over stdin (not through an unquoted remote
   here-document), so the Hub host shell does not interpret their values.
+- State files hold the throwaway preview boss token and are written with
+  `umask 077` / `chmod 600` (state directory 0700), readable only by the remote
+  owner. The printed `?token=` URL is only the one-time SPA login link: the app
+  stores the token and strips it from the address bar, and API/SSE requests
+  send it in the `Authorization: Bearer` header, never in the query string.
 - `make test-preview` (also part of `make check`) runs the regression suite in
   `test/preview/preview_test.sh`: 11 cases using stubbed
   `ssh`/`docker`/`caddy`/`curl`/`ss`/`go` and a temporary `PREVIEW_ROOT`; it

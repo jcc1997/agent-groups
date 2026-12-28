@@ -34,7 +34,7 @@
 
 - 端口：只对公网开放 22/80/443（Caddy 用 80/443 做 ACME 与 HTTPS）；Hub 只监听 `127.0.0.1:4517`，**不要把 4517 暴露到公网**。
 - 时钟：Hub/Node 需 NTP 同步（join token 15 分钟过期、心跳与心跳超时依赖时间）。
-- 防火墙/反代不要记录 `Authorization` 头；Caddy 默认不记录请求头，若自行加访问日志请确认。
+- 防火墙/反代不要记录 `Authorization` 头与 URL query（首次启动登录链接 `?token=<token>` 只在浏览器首屏使用一次，之后 API/SSE 只走 `Authorization: Bearer` 头）；Caddy 默认不记录请求头，若自行加访问日志请确认。
 - `make verify` / `make check` 在构建/测试机执行时用 `umask 022`（见 [ci.md](ci.md) 的环境误报说明）。
 
 ## 3. 目录与文件布局（与脚本一致）

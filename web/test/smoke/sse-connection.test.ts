@@ -136,7 +136,7 @@ describe('SseConnection', () => {
     conn.stop()
   })
 
-  it('resumes with Last-Event-ID, ?after= and the bearer token', async () => {
+  it('resumes with Last-Event-ID and ?after=, and sends the bearer token only in Authorization', async () => {
     vi.useFakeTimers()
     vi.spyOn(Math, 'random').mockReturnValue(0)
     setAuthToken('tok-1')
@@ -161,11 +161,16 @@ describe('SseConnection', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit]
     expect(url).toContain('after=42')
-    expect(url).toContain('token=tok-1')
+    // SEC-2: the long-lived boss token never goes into the URL query string.
+    expect(new URL(url, 'http://localhost').searchParams.has('token')).toBe(false)
+    expect(url).not.toContain('token=')
     expect(init.headers).toMatchObject({
       'Last-Event-ID': '42',
       Authorization: 'Bearer tok-1',
     })
+    const [firstUrl, firstInit] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(new URL(firstUrl, 'http://localhost').searchParams.has('token')).toBe(false)
+    expect(firstInit.headers).toMatchObject({ Authorization: 'Bearer tok-1' })
     conn.stop()
     clearAuthToken()
   })
@@ -425,7 +430,7 @@ describe('SseConnection frame cursor', () => {
 
 
 describe('SseConnection viewId and id-less ui.navigate frames', () => {
-  it('sends the same viewId on the initial request and every reconnect, preserving after/token', async () => {
+  it('sends the same viewId on the initial request and every reconnect, preserving after and Authorization only', async () => {
     vi.useFakeTimers()
     vi.spyOn(Math, 'random').mockReturnValue(0)
     setAuthToken('tok-view')
@@ -442,7 +447,10 @@ describe('SseConnection viewId and id-less ui.navigate frames', () => {
     const initial = new URL(String(fetchMock.mock.calls[0]![0]), 'http://localhost')
     expect(initial.searchParams.get('viewId')).toBe('view-abc:1')
     expect(initial.searchParams.get('after')).toBe('0')
-    expect(initial.searchParams.get('token')).toBe('tok-view')
+    expect(initial.searchParams.has('token')).toBe(false)
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).headers).toMatchObject({
+      Authorization: 'Bearer tok-view',
+    })
 
     first.push('id: 21\nevent: message.created\ndata: {"type":"message.created","data":{"x":1}}\n\n')
     await flush()
@@ -454,9 +462,10 @@ describe('SseConnection viewId and id-less ui.navigate frames', () => {
     const reconnected = new URL(String(fetchMock.mock.calls[1]![0]), 'http://localhost')
     expect(reconnected.searchParams.get('viewId')).toBe('view-abc:1')
     expect(reconnected.searchParams.get('after')).toBe('21')
-    expect(reconnected.searchParams.get('token')).toBe('tok-view')
+    expect(reconnected.searchParams.has('token')).toBe(false)
     expect((fetchMock.mock.calls[1]![1] as RequestInit).headers).toMatchObject({
       'Last-Event-ID': '21',
+      Authorization: 'Bearer tok-view',
     })
     conn.stop()
     clearAuthToken()
