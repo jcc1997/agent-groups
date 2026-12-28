@@ -164,6 +164,14 @@ fail() {
   exit 1
 }
 
+file_mode() {
+  if [ "$(uname -s)" = "Darwin" ]; then
+    stat -f '%Lp' "$1"
+  else
+    stat -c '%a' "$1"
+  fi
+}
+
 test_up_wipes_data_dir_and_runs_script() {
   reset_remote scripted
   mkdir -p "$PREVIEW_ROOT/data/wiped"
@@ -194,6 +202,10 @@ test_up_wipes_data_dir_and_runs_script() {
   esac
 
   state="$PREVIEW_ROOT/state/wiped.env"
+  # State contains the preview boss token: it must be readable by the owner
+  # only (0600), and the state directory 0700.
+  [ "$(file_mode "$state")" = "600" ] || fail "state file mode is $(file_mode "$state"), want 600"
+  [ "$(file_mode "$PREVIEW_ROOT/state")" = "700" ] || fail "state dir mode is $(file_mode "$PREVIEW_ROOT/state"), want 700"
   grep -q '^SCRIPT=start$' "$state" || fail "state is missing SCRIPT=start"
   if grep -q '^SCENARIO=' "$state"; then fail "state still has SCENARIO"; fi
   grep -q '^TOKEN=agb_preview_token_1$' "$state" || fail "state token mismatch"

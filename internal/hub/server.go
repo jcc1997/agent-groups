@@ -267,16 +267,16 @@ func (s *Server) requireKind(kind string, next http.Handler) http.Handler {
 	})
 }
 
-// bearerToken reads the token from the Authorization header, falling back to
-// ?token= for browser EventSource-style consumers (D3 §3.1).
+// bearerToken reads the token from the Authorization header only (D3 §3.1).
+// Long-lived boss/agent/node tokens are never accepted from the URL query
+// string: URLs end up in proxy/access logs, history and screenshots. Browser
+// callers that cannot set headers on a native resource (EventSource, <img>)
+// use fetch with the header instead (see web/src/api/sse.ts and client.ts).
 func bearerToken(r *http.Request) string {
 	h := r.Header.Get("Authorization")
 	const prefix = "Bearer "
 	if strings.HasPrefix(h, prefix) {
 		return strings.TrimSpace(strings.TrimPrefix(h, prefix))
-	}
-	if h == "" || h == "Bearer" {
-		return strings.TrimSpace(r.URL.Query().Get("token"))
 	}
 	return ""
 }
