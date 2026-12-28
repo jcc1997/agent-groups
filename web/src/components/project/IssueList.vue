@@ -55,7 +55,6 @@ function updatedLabel(issue: Issue): string {
       :data-status="canonicalIssueStatus(issue.status)"
       :data-pending="hasPendingRequest(issue) ? 'true' : undefined"
       :data-archived="isArchivedIssue(issue) ? 'true' : undefined"
-      :aria-label="`打开 issue #${issue.number ?? 0} ${issue.title}`"
       @click="emit('open', issue)"
     >
       <span class="issue-row-number" data-testid="issue-row-number">#{{ issue.number ?? 0 }}</span>

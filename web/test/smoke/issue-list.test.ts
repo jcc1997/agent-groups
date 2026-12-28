@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { nextTick } from 'vue'
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../src/api/client'
 import { createIssue, normalizeIssue } from '../../src/api/projects'
@@ -10,6 +10,7 @@ import { formatDateTime } from '../../src/lib/format'
 import { useEventsStore } from '../../src/stores/events'
 import { useProjectsStore } from '../../src/stores/projects'
 import { useUiStore } from '../../src/stores/ui'
+import IssueList from '../../src/components/project/IssueList.vue'
 import {
   agent,
   createProjectHub,
@@ -1005,5 +1006,65 @@ describe('Playbook Track link into the issue list', () => {
     expect(router.currentRoute.value.query).toEqual({ track: '前端' })
     expect((wrapper.get('[data-testid="issue-filter-track"]').element as HTMLSelectElement).value).toBe('前端')
     expect(rowIds(wrapper)).toEqual(['iss-front'])
+  })
+})
+
+describe('IssueList row accessible name', () => {
+  it('lets visible row text (status, leader, progress, priority) name the row instead of aria-label', async () => {
+    const pending = issue('iss-a11y', 'open', '可访问名称 issue', {
+      projectId: 'proj-1',
+      number: 7,
+      priority: 'high',
+      ownerAgentId: 'leader-a',
+      taskDone: 2,
+      taskTotal: 5,
+      updatedAt: '2026-12-26T03:00:00Z',
+      pendingRequest: {
+        messageId: 'm1',
+        roomId: 'r1',
+        authorId: 'cos',
+        authorName: 'CoS',
+        kind: 'handback',
+        body: '请批准',
+        createdAt: '2026-12-26T02:30:00Z',
+      },
+    })
+    const archived = issue('iss-archived', 'open', '归档 issue', {
+      projectId: 'proj-1',
+      number: 9,
+      priority: 'low',
+      archivedAt: '2026-12-25T00:00:00Z',
+    })
+    const wrapper = mount(IssueList, {
+      props: {
+        issues: [pending, archived],
+        agents: [agent({ id: 'leader-a', name: 'Leader Alpha' })],
+      },
+    })
+    const rows = wrapper.findAll('[data-testid="issue-row"]')
+    expect(rows).toHaveLength(2)
+    for (const row of rows) {
+      expect(row.element.tagName).toBe('BUTTON')
+      expect(row.attributes('aria-label')).toBeUndefined()
+      expect(row.attributes('aria-labelledby')).toBeUndefined()
+      expect(row.attributes('tabindex')).toBeUndefined()
+      expect(row.findAll('button, a').length).toBe(0)
+    }
+    const pendingRow = rows.find((row) => row.attributes('data-issue-id') === 'iss-a11y')!
+    expect(pendingRow.text()).toContain('#7')
+    expect(pendingRow.text()).toContain('可访问名称 issue')
+    expect(pendingRow.text()).toContain('进行中')
+    expect(pendingRow.text()).toContain('等 CoS 批')
+    expect(pendingRow.text()).toContain('Leader Alpha')
+    expect(pendingRow.text()).toContain('2/5')
+    expect(pendingRow.text()).toContain('高')
+    const archivedRow = rows.find((row) => row.attributes('data-issue-id') === 'iss-archived')!
+    expect(archivedRow.text()).toContain('归档 issue')
+    expect(archivedRow.text()).toContain('已归档')
+    expect(archivedRow.text()).toContain('未指派')
+
+    await pendingRow.trigger('click')
+    expect(wrapper.emitted('open')).toBeTruthy()
+    expect(wrapper.emitted('open')![0]).toEqual([pending])
   })
 })
