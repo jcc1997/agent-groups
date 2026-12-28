@@ -6,17 +6,29 @@
 // It NEVER calls a model itself (no opencode/codex/OpenAI/paid judge calls).
 // Usage: node test/eval/frame-v0/run-judge.mjs --build-only [--cases case-01,...]
 //        node test/eval/frame-v0/run-judge.mjs --aggregate-only
-// Env: AG_FRAME_EVAL_DIR, AG_FRAME_TMP
+// Env/args: AG_FRAME_EVAL_DIR or --eval-dir (REQUIRED), AG_FRAME_TMP or
+// --tmp-root (REQUIRED; under /tmp or --scratch-root, created 0700).
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { assertSafeTempRoot, ensurePrivateDir, optionValue } from '../../trials/lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../../..');
-const EVAL_DIR = process.env.AG_FRAME_EVAL_DIR ? path.resolve(process.env.AG_FRAME_EVAL_DIR) : path.join(REPO, 'docs/stage5/evals/frame-v0');
+const RAW_ARGV = process.argv.slice(2);
+const EVAL_DIR_RAW = process.env.AG_FRAME_EVAL_DIR || optionValue(RAW_ARGV, '--eval-dir');
+if (!EVAL_DIR_RAW) {
+  console.error('frame-v0 run-judge: AG_FRAME_EVAL_DIR (or --eval-dir <dir>) is required; the old docs/stage5/evals/frame-v0 default was removed (see README).');
+  process.exit(2);
+}
+const EVAL_DIR = path.resolve(EVAL_DIR_RAW);
 const MANIFEST_PATH = fs.existsSync(path.join(EVAL_DIR, 'manifest-rev2.json')) ? path.join(EVAL_DIR, 'manifest-rev2.json') : path.join(EVAL_DIR, 'manifest.json');
+if (!fs.existsSync(MANIFEST_PATH)) {
+  console.error(`frame-v0 run-judge: manifest not found in AG_FRAME_EVAL_DIR=${EVAL_DIR} (need manifest-rev2.json or manifest.json)`);
+  process.exit(2);
+}
 const MANIFEST = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
 const MAPPING = JSON.parse(fs.readFileSync(path.join(EVAL_DIR, 'sealed/mapping.json'), 'utf8'));
 const RUNS_DIR = path.join(EVAL_DIR, 'runs');
@@ -24,7 +36,22 @@ const J_DIR = path.join(EVAL_DIR, 'judgments');
 const IN_DIR = path.join(J_DIR, 'inputs');
 const RAW_DIR = path.join(J_DIR, 'raw');
 const PARSED_DIR = path.join(J_DIR, 'parsed');
-const TMP_ROOT = process.env.AG_FRAME_TMP || '/tmp/ag-frame-v0';
+const TMP_ROOT_RAW = process.env.AG_FRAME_TMP || optionValue(RAW_ARGV, '--tmp-root');
+if (!TMP_ROOT_RAW) {
+  console.error('frame-v0 run-judge: AG_FRAME_TMP (or --tmp-root <dir>) is required; it must be under /tmp or --scratch-root.');
+  process.exit(2);
+}
+let TMP_ROOT;
+try {
+  TMP_ROOT = assertSafeTempRoot(TMP_ROOT_RAW, {
+    scratchRoot: process.env.AG_FRAME_SCRATCH_ROOT || optionValue(RAW_ARGV, '--scratch-root') || undefined,
+    what: 'AG_FRAME_TMP',
+  });
+  ensurePrivateDir(TMP_ROOT, 0o700);
+} catch (err) {
+  console.error(`frame-v0 run-judge: ${err.message}`);
+  process.exit(2);
+}
 const JUDGE = MANIFEST.judge;
 const JUDGE_MODEL = JUDGE.model;
 const OPENCODE_BIN = MANIFEST.runtime_config.opencode_bin || '/opt/homebrew/bin/opencode';
@@ -42,6 +69,8 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--cases') ARGS.cases = (argv[++i] || '').split(',');
   else if (a.startsWith('--orders=')) ARGS.orders = a.slice(9).split(',');
   else if (a === '--orders') ARGS.orders = (argv[++i] || '').split(',');
+  else if (a === '--eval-dir' || a === '--tmp-root' || a === '--scratch-root') argv[++i];
+  else if (/^--(?:eval-dir|tmp-root|scratch-root)=/.test(a)) { /* handled above via optionValue */ }
   else throw new Error(`unknown arg ${a}`);
 }
 if (!ARGS.buildOnly && !ARGS.aggregateOnly) {
@@ -213,7 +242,9 @@ function callJudge(caseId, pass, prompt) {
     const dir = path.join(TMP_ROOT, 'judge', `${caseId}__${pass}`);
     fs.rmSync(dir, { recursive: true, force: true });
     const home = path.join(dir, 'home'); const cwd = path.join(dir, 'cwd');
-    ensureDir(home); ensureDir(cwd);
+    ensurePrivateDir(dir, 0o700);
+    ensurePrivateDir(home, 0o700);
+    ensurePrivateDir(cwd, 0o700);
     const env = { ...process.env, HOME: home, OPENCODE_DISABLE_PROJECT_CONFIG: '1' };
     delete env.OPENCODE_CONFIG; delete env.OPENCODE_CONFIG_DIR;
     const startedAt = new Date().toISOString(); const t0 = Date.now();

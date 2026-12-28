@@ -1,6 +1,8 @@
 # Frame v0 real-Agent-Groups eval harness
 
 > **历史说明（2026-12-18）**：Frame v0 评测已暂停并归档为可选方法；其评测素材/报告（原 `docs/stage5/evals/**`、`prompt-skill-frame.md`）已移出当前工作树（见 [docs/history.md](../../../docs/history.md)，git 快照 `a4bb3f0` 可恢复）。本 harness 仅作可选历史工具保留；运行前需自行把素材恢复到本机并设置 `AG_FRAME_EVAL_DIR`，不要再依赖已删除的默认路径。
+>
+> **路径与清理约定（2026-12-28，ENG-10 / A-5）**：脚本不再有 `docs/stage5/evals/frame-v0` 或 `/tmp/ag-frame-v0` 的隐式默认值。`AG_FRAME_EVAL_DIR` / `AG_FRAME_TMP`（或 CLI `--eval-dir` / `--tmp-root`）均为**必填**；`AG_FRAME_TMP` 必须位于 `/tmp` 或显式 `AG_FRAME_SCRATCH_ROOT` / `--scratch-root` 下、不得指向 `~/.agent-groups` / `~/.agent-groups-node`，并由脚本以 0700 创建。新的试跑请优先使用 [`test/trials/`](../../trials/README.md)（manifest、脱敏归档、自动清理）。
 
 Realistic, pre-registered prompt/persona pilot runner for `docs/stage5/prompt-skill-frame.md` (frame-v0).
 It starts a **real Hub (+ auto local node)** from a frozen `bin/agent-groups` binary, creates a fresh
@@ -39,44 +41,49 @@ the reduced slim/subq version; k=2 → k=1).
 
 ## Quickstart (current SubQ slim version)
 
-Environment overrides (all optional):
-`AG_FRAME_EVAL_DIR` (default `docs/stage5/evals/frame-v0`), `AG_FRAME_TMP` (default `/tmp/ag-frame-v0`),
-`AG_FRAME_BIN` (default `manifest.binary.path`; runner verifies sha256 against the manifest).
+Environment overrides (all required unless noted):
+`AG_FRAME_EVAL_DIR` or `--eval-dir` (**required**; point it at a restored eval dir — the old
+`docs/stage5/evals/frame-v0` default no longer exists), `AG_FRAME_TMP` or `--tmp-root`
+(**required**; must be under `/tmp` or `AG_FRAME_SCRATCH_ROOT` / `--scratch-root`, created 0700;
+no implicit `/tmp/ag-frame-v0`), `AG_FRAME_BIN` or `--bin` (optional only if
+`manifest.binary.path` is set; runner verifies sha256 against the manifest).
 
 ```bash
-# 1) Build the frozen binary once and record its sha in a new manifest version.
-make build && cp bin/agent-groups /tmp/ag-frame-v0-claude/bin/agent-groups
+# 1) Build the frozen binary once at the commit under test.
+make build
+export AG_FRAME_EVAL_DIR=/path/to/restored/frame-v0-pilot-subq   # required; 原 docs/stage5/evals/** 已移出工作树
+export AG_FRAME_TMP=/tmp/ag-frame-v0-subq                         # required; 0700 disposable tmp root
+export AG_FRAME_BIN="$PWD/bin/agent-groups"                       # or pass --bin
 
 # 2) Run pre-registered runs. The runner skips runs that already have run.json;
 #    --force archives an existing run dir to runs/_void and re-runs it.
-#    For SubQ/opencode-go, inject OPENCODE_API_KEY from the ACTIVE credential in
-#    ~/.local/share/opencode/opencode.db (credential table, integration_id=opencode-go, active=1)
-#    or from your own secret store - never echo the key, never write it to files:
-KEY=$(python3 - <<'PY'
-import sqlite3, os, json
-con = sqlite3.connect("file:" + os.path.expanduser("~/.local/share/opencode/opencode.db") + "?mode=ro", uri=True)
-row = con.execute("select value from credential where integration_id='opencode-go' and active=1 order by time_updated desc limit 1").fetchone()
-print(json.loads(row[0])["key"])
-PY
-)
-OPENCODE_API_KEY="$KEY" AG_FRAME_EVAL_DIR=docs/stage5/evals/frame-v0-pilot-subq \
-  AG_FRAME_TMP=/tmp/ag-frame-v0-subq AG_FRAME_BIN=/tmp/ag-frame-v0-claude/bin/agent-groups \
+#    For SubQ/opencode-go, inject OPENCODE_API_KEY from your secret store through
+#    the process environment only; never echo it, never write it to files or argv.
+#    (Do NOT read ~/.local/share/opencode/opencode.db credentials here.)
+OPENCODE_API_KEY="<from-secret-store>" \
   node test/eval/frame-v0/run-pilot.mjs --all          # or: --runs t4-note__C0__r1 --k 1 --tasks t1-ui-bar,t3-review
-unset KEY
 
 # 3) Hard layer (auto + checks/manual-review.json)
-AG_FRAME_EVAL_DIR=docs/stage5/evals/frame-v0-pilot-subq node test/eval/frame-v0/hard-checks.mjs
+node test/eval/frame-v0/hard-checks.mjs
 
 # 4) Build sanitized blind judge inputs (no model calls)
-AG_FRAME_EVAL_DIR=docs/stage5/evals/frame-v0-pilot-subq node test/eval/frame-v0/run-judge.mjs --build-only
+AG_FRAME_TMP=/tmp/ag-frame-v0-subq node test/eval/frame-v0/run-judge.mjs --build-only
 #    -> hand judgments/inputs + judge-brief.md to a lead-assigned independent blind judge
 #       (must be a different family/vendor from the author; never Codex/OpenAI/paid judge unless explicitly approved).
 #    -> judge writes judgments/parsed/<case>__<pass>.json (+ parsed/README.md with provenance/limits)
 # 5) Aggregate judge results (no model calls)
-AG_FRAME_EVAL_DIR=docs/stage5/evals/frame-v0-pilot-subq node test/eval/frame-v0/run-judge.mjs --aggregate-only
+AG_FRAME_TMP=/tmp/ag-frame-v0-subq node test/eval/frame-v0/run-judge.mjs --aggregate-only
 #    For the subq slim pilot this is already done: 4/4 available inputs parsed; case-01 (t1) has no input (ITT).
 #    Output: judgments/summary.json + judgments/blind-pairs.md; judge provenance in judgments/judge-provenance.md.
 ```
+
+`reprocess-artifacts.mjs` likewise requires `AG_FRAME_EVAL_DIR`. All scripts exit 2 with an
+explicit message when a required path is missing or `AG_FRAME_TMP` is unsafe.
+
+The legacy runner keeps raw tmp run dirs under `$AG_FRAME_TMP/run-*` for evidence collection and
+`reprocess-artifacts.mjs`; they are disposable and are **not** auto-removed by this historical tool
+(temp root is 0700). Do not point `AG_FRAME_TMP` at formal data dirs; clean it manually when done.
+For new trials that need automatic cleanup/redaction/manifest, use `test/trials/run-trial.mjs`.
 
 ### Parameters / new versions
 
