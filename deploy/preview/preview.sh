@@ -126,6 +126,15 @@ remote_lock_snippet() {
   cat <<'LOCK'
 acquire_lock() {
   lock="$1"; timeout="$2"; ttl="$3"
+  # On hosts with flock (Linux), hold a kernel lock in addition to the mkdir
+  # convention so racing callers can never both create/reclaim $lock.
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$lock.flock"
+    if ! flock -w "$timeout" 9; then
+      echo "preview lock is busy ($lock); remove it if stale" >&2
+      exit 6
+    fi
+  fi
   start="$(date +%s)"
   while ! mkdir "$lock" 2>/dev/null; do
     now="$(date +%s)"
@@ -254,8 +263,20 @@ if [ ! -f "$caddyfile" ]; then
   exit 1
 fi
 if ! grep -qxF "import $previewfile" "$caddyfile"; then
-  cp "$caddyfile" "$caddyfile.preview-backup"
-  printf '\n# acceptance preview instances (deploy/preview/preview.sh)\nimport %s\n' "$previewfile" >> "$caddyfile"
+  backup="$caddyfile.preview-backup"
+  if [ ! -e "$backup" ]; then
+    # Unique temp + rename: GNU cp opens a missing destination with O_EXCL,
+    # so two unsynchronized copies to the same new backup fail with EEXIST.
+    cp -p "$caddyfile" "$backup.$$"
+    mv -f "$backup.$$" "$backup"
+  fi
+  # Write the updated Caddyfile via temp + rename as well, so a concurrent
+  # writer (or a stale/reclaimed lock) can never leave a half-appended file
+  # or duplicate the import line.
+  tmp="$caddyfile.preview-tmp.$$"
+  cp -p "$caddyfile" "$tmp"
+  printf '\n# acceptance preview instances (deploy/preview/preview.sh)\nimport %s\n' "$previewfile" >> "$tmp"
+  mv -f "$tmp" "$caddyfile"
 fi
 SCRIPT
   } | ssh_run "bash -s -- '$CADDYFILE' '$CADDY_PREVIEW_FILE' '$PREVIEW_ROOT' '$PREVIEW_LOCK_TIMEOUT' '$PREVIEW_LOCK_TTL'"
