@@ -46,92 +46,18 @@ func (a *App) sayBatchTargets(ctx context.Context, q ports.Queries, roomID strin
 	return out, nil
 }
 
-// collectSayBlockers scans the room once and returns the visible unread
-// messages blocking the targeted scopes, ordered by seq ASC and deduped by
-// message id. It also returns the highest blocking seq per target scope so the
-// caller can mark exactly those messages read:
-//   - main targets (threadRootID == "") consider main-timeline messages
-//     (ThreadRootID == "") and mark via rooms.MainScope;
-//   - thread targets consider that thread's root plus replies and mark via
-//     rooms.ThreadScope. Other threads (and main unread for a thread-only
-//     batch) remain untouched.
-//
-// resolvedFloor is the dead-letter resolved watermark; the caller's room cursor
-// is folded into floor just like the pre-scope gate did.
-func (a *App) collectSayBlockers(ctx context.Context, q ports.Queries, room shared.Room, agent shared.Agent,
-	targets []sayGateTarget, resolvedFloor int64) (blockers []shared.Message, mainMaxSeq int64, threadMaxSeq map[string]int64, err error) {
-	read, err := a.loadAgentReadCursors(ctx, q, agent.ID, room.ID)
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	floor := resolvedFloor
-	if read.roomCursor > floor {
-		floor = read.roomCursor
-	}
-	mainTarget := false
-	threadTargets := map[string]bool{}
+// sayGateScopes converts the resolved batch targets into the gate scopes
+// understood by Inbox.BlockingUnread.
+func sayGateScopes(targets []sayGateTarget) GateScopes {
+	scopes := GateScopes{Threads: map[string]bool{}}
 	for _, t := range targets {
 		if t.threadRootID == "" {
-			mainTarget = true
+			scopes.Main = true
 			continue
 		}
-		threadTargets[t.threadRootID] = true
+		scopes.Threads[t.threadRootID] = true
 	}
-	threadMaxSeq = make(map[string]int64, len(threadTargets))
-	if !mainTarget && len(threadTargets) == 0 {
-		return nil, 0, threadMaxSeq, nil
-	}
-
-	seenIDs := map[string]bool{}
-	after := floor
-	for {
-		page, err := q.RoomMessagesAfter(ctx, room.ID, after, 500)
-		if err != nil {
-			return nil, 0, nil, err
-		}
-		if len(page) == 0 {
-			break
-		}
-		for _, m := range page {
-			unread, uerr := a.messageUnreadForAgent(ctx, q, room, agent, m, read, floor)
-			if uerr != nil {
-				return nil, 0, nil, uerr
-			}
-			if !unread {
-				continue
-			}
-			matched := false
-			if mainTarget && m.ThreadRootID == "" {
-				matched = true
-				if m.Seq > mainMaxSeq {
-					mainMaxSeq = m.Seq
-				}
-			}
-			for rootID := range threadTargets {
-				if m.ID == rootID || m.ThreadRootID == rootID {
-					matched = true
-					if m.Seq > threadMaxSeq[rootID] {
-						threadMaxSeq[rootID] = m.Seq
-					}
-				}
-			}
-			if matched && !seenIDs[m.ID] {
-				seenIDs[m.ID] = true
-				blockers = append(blockers, m)
-			}
-		}
-		after = page[len(page)-1].Seq
-		if len(page) < 500 {
-			break
-		}
-	}
-	sort.Slice(blockers, func(i, j int) bool {
-		if blockers[i].Seq == blockers[j].Seq {
-			return blockers[i].ID < blockers[j].ID
-		}
-		return blockers[i].Seq < blockers[j].Seq
-	})
-	return blockers, mainMaxSeq, threadMaxSeq, nil
+	return scopes
 }
 
 // markSayBlockersRead records the blocking new messages as read for the

@@ -129,7 +129,7 @@ func (a *App) advanceResolvedWatermarkLocked(ctx context.Context, agentID, roomI
 	for _, m := range msgs {
 		// Messages not delivered to this agent (other threads in an office,
 		// or its own messages) must not block the resolved prefix.
-		visible, verr := a.messageVisibleIgnoringSite(ctx, a.store, agentID, m)
+		visible, verr := a.inbox.CanReadIgnoringSite(ctx, a.store, agentID, m)
 		if verr != nil {
 			a.log.Warn("resolved watermark: visibility read failed", "agentId", agentID, "messageId", m.ID, "error", verr)
 			return

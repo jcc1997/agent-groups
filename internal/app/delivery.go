@@ -462,8 +462,9 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 			return
 		}
 		kept := make([]shared.Message, 0, len(b.messages))
+		viewer := Viewer{Agent: shared.Agent{ID: b.agentID}, SiteRoomID: siteRoomID, SiteOK: ok}
 		for _, m := range b.messages {
-			deliverable, derr := a.messageDeliverableTo(ctx, a.store, b.agentID, m, siteRoomID, ok)
+			decision, derr := a.inbox.Delivery(ctx, a.store, viewer, m)
 			if derr != nil {
 				// Transient routing-check error: keep the whole batch together
 				// (partially filtering it could silently drop this message) and
@@ -473,7 +474,7 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 				a.deferBatchLocked(ctx, b, "routing check failed")
 				return
 			}
-			if deliverable {
+			if decision == DeliveryAllowed {
 				kept = append(kept, m)
 			}
 		}

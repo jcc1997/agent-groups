@@ -488,7 +488,7 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		if args.AfterSeq != nil {
 			start = *args.AfterSeq
 		}
-		msgs, err = a.threadMessagesAfter(ctx, a.store, room, agent, root, start, args.Limit)
+		msgs, err = a.inbox.ThreadPage(ctx, a.store, Viewer{Agent: agent, Room: room}, root, start, args.Limit)
 		if err != nil {
 			return nil, internal(err)
 		}
@@ -514,7 +514,7 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 			// position only when it starts at or before the current cursor (so
 			// no unread gap is skipped); a forward jump afterSeq > cursor must not
 			// mark (cursor, afterSeq] read.
-			msgs, err = a.visibleHistoryMessagesAfter(ctx, a.store, room, agent, *args.AfterSeq, args.Limit)
+			msgs, err = a.inbox.VisibleHistoryAfter(ctx, a.store, Viewer{Agent: agent, Room: room}, *args.AfterSeq, args.Limit)
 			if err != nil {
 				return nil, internal(err)
 			}
@@ -529,7 +529,7 @@ func toolRoomRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		} else {
 			// Default room_read returns unread visible messages; returning up to
 			// limit marks only those returned as read (the rest stays unread).
-			msgs, err = a.visibleMessagesAfter(ctx, a.store, room, agent, current, args.Limit)
+			msgs, err = a.inbox.UnreadPage(ctx, a.store, Viewer{Agent: agent, Room: room, Floor: current}, args.Limit)
 			if err != nil {
 				return nil, internal(err)
 			}
@@ -808,14 +808,20 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		}
 		return nil, internal(terr)
 	}
-	blockers, mainMaxSeq, threadMaxSeq, berr := a.collectSayBlockers(ctx, a.store, room, agent, targets, resolved)
+	blocking, berr := a.inbox.BlockingUnread(ctx, a.store, Viewer{
+		Agent:    agent,
+		Room:     room,
+		Floor:    resolved,
+		Inflight: a.isInflight(agentID, room.ID),
+	}, sayGateScopes(targets))
 	if berr != nil {
 		if e, ok := shared.AsError(berr); ok {
 			return nil, e
 		}
 		return nil, internal(berr)
 	}
-	if len(blockers) > 0 && !a.isInflight(agentID, room.ID) {
+	blockers := blocking.Messages
+	if len(blockers) > 0 {
 		// A concurrent decision may have landed between planning and this
 		// gate; the losing decider must get CONFLICT with the actual result
 		// rather than NOT_CAUGHT_UP for the new decision message.
@@ -825,7 +831,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		// The whole batch is rejected (no inserts/site/recall/audit/notice),
 		// but the blocking new messages become read for this sender in their
 		// scoped cursors only; clientRequestId is not consumed.
-		if merr := a.markSayBlockersRead(ctx, agentID, room.ID, mainMaxSeq, threadMaxSeq); merr != nil {
+		if merr := a.markSayBlockersRead(ctx, agentID, room.ID, blocking.MainMaxSeq, blocking.ThreadMaxSeq); merr != nil {
 			return nil, internal(merr)
 		}
 		return nil, a.sayNotCaughtUpError(ctx, blockers)

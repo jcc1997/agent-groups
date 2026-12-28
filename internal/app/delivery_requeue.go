@@ -92,12 +92,13 @@ func (a *App) RequeueDelivery(ctx context.Context, actorID, deliveryID, reason s
 			}
 			if ok {
 				allowed := false
+				viewer := Viewer{Agent: shared.Agent{ID: row.AgentID}, SiteRoomID: siteRoomID, SiteOK: true}
 				for _, m := range msgs {
-					deliverable, derr := a.messageDeliverableTo(ctx, a.store, row.AgentID, m, siteRoomID, true)
+					decision, derr := a.inbox.Delivery(ctx, a.store, viewer, m)
 					if derr != nil {
 						return shared.Delivery{}, internal(derr)
 					}
-					if deliverable {
+					if decision == DeliveryAllowed {
 						allowed = true
 						break
 					}

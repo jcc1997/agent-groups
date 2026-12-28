@@ -44,7 +44,7 @@ func (a *App) prepareThreadMessageTx(ctx context.Context, q ports.Queries, room 
 	if _, err := q.EnsureThread(ctx, id.New("thr"), room.ID, root.ID, now); err != nil {
 		return nil, err
 	}
-	roles, err := a.loadOfficeMemberRoles(ctx, q, room.ID)
+	roles, err := a.inbox.OfficeRoles(ctx, q, room.ID)
 	if err != nil {
 		return nil, err
 	}
