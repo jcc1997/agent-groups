@@ -10,6 +10,10 @@
 //	FAKE_CODEX_HOLD_MS=<n>     keep a turn open <=n ms (0 = complete at once)
 //	FAKE_CODEX_HOLD_FILE=<path> per-turn hold ms, re-read on every turn
 //	                           (overrides FAKE_CODEX_HOLD_MS while readable)
+//	FAKE_CODEX_ERROR_WILLRETRY=1 emit a turn `error` notification with
+//	                           willRetry:true before completing the turn
+//	FAKE_CODEX_ERROR_WILLRETRY=0 emit a turn `error` notification with
+//	                           willRetry:false and finish the turn as failed
 //	FAKE_CODEX_RECORD=<path>   append "turn:<id>"/"steer:<text>" records
 //	FAKE_CODEX_CRASH_FILE=<path> + FAKE_CODEX_CRASH_TIMES=<n>
 //	                           exit(1) right after the first n thread/start
@@ -107,6 +111,22 @@ func handle(req rpcRequest) {
 		record("turn:" + turnID)
 		respond(req.ID, map[string]any{"turn": map[string]any{"id": turnID}})
 		notify("turn/started", map[string]any{"threadId": "thread-1", "turn": map[string]any{"id": turnID}})
+		if val, ok := os.LookupEnv("FAKE_CODEX_ERROR_WILLRETRY"); ok {
+			willRetry := val == "1"
+			notify("error", map[string]any{
+				"threadId":  "thread-1",
+				"turnId":    turnID,
+				"willRetry": willRetry,
+				"error": map[string]any{
+					"message":        "transient stream error",
+					"codexErrorInfo": map[string]any{"streamDisconnected": map[string]any{}},
+				},
+			})
+			if !willRetry {
+				finishTurn(turnID, "failed")
+				return
+			}
+		}
 		hold := holdDuration()
 		go completeTurn(turnID, hold)
 	case "turn/steer":
