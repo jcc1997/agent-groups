@@ -127,12 +127,21 @@ func main() {
 		}
 		record("user:" + text)
 		if turnActive {
-			// Mid-turn injection (steer): the turn keeps running; remember it.
-			steersMu.Lock()
-			steers = append(steers, text)
-			steersMu.Unlock()
-			logf("steer injected mid-turn: %q", text)
-			continue
+			// The worker closes turnEnd right after emitting the result. Check
+			// it here rather than in a separate goroutine: a following idle
+			// line may arrive immediately after turn.end, and a scheduler race
+			// must not classify it as a mid-turn steer.
+			select {
+			case <-turnEnd:
+				turnActive = false
+			default:
+				// Mid-turn injection (steer): the turn keeps running; remember it.
+				steersMu.Lock()
+				steers = append(steers, text)
+				steersMu.Unlock()
+				logf("steer injected mid-turn: %q", text)
+				continue
+			}
 		}
 		turnActive = true
 		turnSeq++
@@ -178,12 +187,6 @@ func main() {
 			emit(result)
 			close(done)
 		}(text, turnSeq)
-		// Wait for the turn to finish before accepting the next idle turn, but
-		// keep reading stdin meanwhile (steers are handled above).
-		go func(done chan struct{}) {
-			<-done
-			turnActive = false
-		}(done)
 	}
 	emitStaleAfterEOF()
 	logf("stdin closed; exiting")
