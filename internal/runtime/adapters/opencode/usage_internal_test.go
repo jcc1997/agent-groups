@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/adapterutil"
 )
 
@@ -54,20 +55,17 @@ func TestUsageNotCreditedWhileStaleOrCancelBarrier(t *testing.T) {
 			a := &Adapter{
 				sessionID:   "ses_active",
 				turnTimeout: time.Hour,
-				timeouts:    make(chan turnTimeoutSignal, 1),
 				stopCh:      make(chan struct{}),
 				emit:        adapterutil.NewEmitter(io.Discard),
 				configDir:   dir,
 			}
 			defer close(a.stopCh)
-			turn := &turnState{requestID: "r1", toolNames: map[string]string{}, toolStarted: map[string]bool{}}
+			engine := attachUnitTurnEngine(a, nil)
+			engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "unit"}, "followup")
+			defer engine.StopTurnTimer()
+			turn := unitTurnState()
 			tc.block(turn)
 			a.turn = turn
-			defer func() {
-				if turn.timer != nil {
-					turn.timer.Stop()
-				}
-			}()
 
 			a.handleEvent(opencodeEvent{Type: "session.usage.updated", Data: json.RawMessage(
 				`{"sessionID":"ses_active","cost":0,"tokens":{"input":50,"output":10,"reasoning":1,"cache":{"read":2,"write":3}}}`)})

@@ -77,23 +77,29 @@ func TestTurnTimeoutDefaultsAndCeiling(t *testing.T) {
 
 // TestNoteTurnProgressGuards pins the idle-timer reset guards: only meaningful
 // progress for the active turn's session resets the timer; foreign-session
-// events, stale timeout signals, events after timeout/cancel, and events while
-// the post-timeout/cancel barrier waits for the next execution.started do not.
+// events, events after timeout/cancel, and events while the post-timeout/
+// cancel barrier waits for the next execution.started do not.
 func TestNoteTurnProgressGuards(t *testing.T) {
 	a := &Adapter{
 		sessionID:   "ses_active",
 		turnTimeout: 50 * time.Millisecond,
-		timeouts:    make(chan turnTimeoutSignal, 1),
 		stopCh:      make(chan struct{}),
 	}
 	defer close(a.stopCh)
-	turn := &turnState{requestID: "r1", toolNames: map[string]string{}, toolStarted: map[string]bool{}}
-	a.turn = turn
-	defer func() {
-		if turn.timer != nil {
-			turn.timer.Stop()
+	timerCalls := 0
+	engine := attachUnitTurnEngine(a, func(cfg *adapterutil.TurnEngineConfig) {
+		cfg.NewTimer = func(d time.Duration) *time.Timer {
+			timerCalls++
+			return time.NewTimer(d)
 		}
-	}()
+	})
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "unit"}, "followup")
+	defer engine.StopTurnTimer()
+	if timerCalls != 1 {
+		t.Fatalf("timer calls after turn start = %d, want 1", timerCalls)
+	}
+	turn := unitTurnState()
+	a.turn = turn
 	active := opencodeEvent{Type: "session.text.delta", Data: json.RawMessage(`{"sessionID":"ses_active","delta":"x"}`)}
 	foreign := opencodeEvent{Type: "session.text.delta", Data: json.RawMessage(`{"sessionID":"ses_other","delta":"x"}`)}
 
@@ -101,23 +107,25 @@ func TestNoteTurnProgressGuards(t *testing.T) {
 		if !a.noteTurnProgress(active) {
 			t.Fatalf("active-session progress #%d did not reset the timer", i)
 		}
-		if turn.timerGen != uint64(i) {
-			t.Fatalf("timerGen after progress #%d = %d, want %d", i, turn.timerGen, i)
+		if want := i + 1; timerCalls != want {
+			t.Fatalf("timer calls after progress #%d = %d, want %d", i, timerCalls, want)
 		}
 	}
 	if a.noteTurnProgress(foreign) {
 		t.Fatalf("foreign-session progress reset the timer")
 	}
-	if turn.timerGen != 3 {
-		t.Fatalf("timerGen after foreign progress = %d, want 3", turn.timerGen)
+	if timerCalls != 4 {
+		t.Fatalf("timer calls after foreign progress = %d, want 4", timerCalls)
 	}
 
-	// Stale timer callbacks (wrong generation / turn) must be ignored.
-	a.onTurnTimeout(turnTimeoutSignal{requestID: "r1", gen: turn.timerGen - 1})
-	a.onTurnTimeout(turnTimeoutSignal{requestID: "r2", gen: turn.timerGen})
+	// A timeout firing after cancel must be ignored and not mark the turn
+	// timed out.
+	turn.cancelRequested = true
+	a.onTurnTimeout()
 	if turn.timedOut {
-		t.Fatalf("stale timeout signal marked the turn timed out")
+		t.Fatalf("timeout after cancel marked the turn timed out")
 	}
+	turn.cancelRequested = false
 
 	turn.timedOut = true
 	if a.noteTurnProgress(active) {
@@ -135,15 +143,15 @@ func TestNoteTurnProgressGuards(t *testing.T) {
 	if a.noteTurnProgress(active) {
 		t.Fatalf("progress crossed the post-timeout/cancel barrier")
 	}
-	if turn.timerGen != 3 {
-		t.Fatalf("timerGen after barrier rejection = %d, want 3", turn.timerGen)
+	if timerCalls != 4 {
+		t.Fatalf("timer calls after barrier rejection = %d, want 4", timerCalls)
 	}
 	a.handleEvent(opencodeEvent{Type: "session.execution.started", Data: json.RawMessage(`{"sessionID":"ses_active"}`)})
 	if turn.awaitingExecutionStart {
 		t.Fatalf("fresh execution.started did not lift the progress barrier")
 	}
-	if turn.timerGen != 4 {
-		t.Fatalf("timerGen after execution.started = %d, want 4", turn.timerGen)
+	if timerCalls != 5 {
+		t.Fatalf("timer calls after execution.started = %d, want 5", timerCalls)
 	}
 }
 
@@ -152,23 +160,34 @@ func TestNoteTurnProgressGuards(t *testing.T) {
 func TestFinishTurnStopsTimerAndArmsStaleProgressBarrier(t *testing.T) {
 	a := &Adapter{
 		sessionID:   "ses_active",
-		turnTimeout: time.Hour,
-		timeouts:    make(chan turnTimeoutSignal, 1),
+		turnTimeout: 20 * time.Millisecond,
 		stopCh:      make(chan struct{}),
 		emit:        adapterutil.NewEmitter(io.Discard),
 	}
 	defer close(a.stopCh)
-	turn := &turnState{requestID: "r1", toolNames: map[string]string{}, toolStarted: map[string]bool{}}
-	a.turn = turn
-	a.armTurnTimer(turn, time.Hour)
-	timer := turn.timer
+	engine := attachUnitTurnEngine(a, nil)
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "unit"}, "followup")
+	timerCh := engine.TimeoutChan()
+	if timerCh == nil {
+		t.Fatalf("active turn has no timeout channel")
+	}
+	turn := unitTurnState()
 	turn.timedOut = true
+	a.turn = turn
 	a.finishTurn()
-	if a.turn != nil {
+	if engine.ActiveTurn() != nil {
 		t.Fatalf("finishTurn left an active turn")
 	}
-	if timer == nil || turn.timer != nil {
+	if a.turn != nil {
+		t.Fatalf("finishTurn left adapter turn state")
+	}
+	if engine.TimeoutChan() != nil {
 		t.Fatalf("finishTurn did not clear/stop the idle timer")
+	}
+	select {
+	case <-timerCh:
+		t.Fatalf("finishTurn did not stop the idle timer")
+	case <-time.After(40 * time.Millisecond):
 	}
 	if !a.staleProgressBarrier {
 		t.Fatalf("timed-out finishTurn did not arm the stale-progress barrier")

@@ -679,6 +679,102 @@ func TestTurnEngineStopTurnTimer(t *testing.T) {
 	}
 }
 
+func TestTurnEngineResetTurnTimerReplacesDeadline(t *testing.T) {
+	host := newRecordingTurnHost()
+	emit := &recordingTurnEmitter{}
+	engine := NewTurnEngine(TurnEngineConfig{
+		QueueLimit:  2,
+		TurnTimeout: 300 * time.Millisecond,
+		Emitter:     emit,
+	})
+	engine.SetHost(host)
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "one"}, "followup")
+
+	// Let part of the original budget elapse, then reset the idle timer.
+	time.Sleep(180 * time.Millisecond)
+	engine.ResetTurnTimer()
+	if engine.TimeoutChan() == nil {
+		t.Fatalf("ResetTurnTimer left no timeout channel")
+	}
+	// Past the original deadline but still inside the reset budget, neither the
+	// old timer nor the new one may have fired.
+	time.Sleep(150 * time.Millisecond)
+	select {
+	case <-engine.TimeoutChan():
+		t.Fatalf("timeout fired before the reset deadline")
+	default:
+	}
+	select {
+	case <-engine.TimeoutChan():
+	case <-time.After(2 * time.Second):
+		t.Fatalf("reset timeout did not fire")
+	}
+	if turn := engine.ActiveTurn(); turn == nil || turn.RequestID != "r1" {
+		t.Fatalf("ResetTurnTimer changed the active turn: %+v", turn)
+	}
+	engine.FinishTurn("timeout", nil, "")
+}
+
+func TestTurnEngineRequireStartedTurnForSteer(t *testing.T) {
+	host := newRecordingTurnHost()
+	emit := &recordingTurnEmitter{}
+	engine := NewTurnEngine(TurnEngineConfig{
+		QueueLimit:                 2,
+		DeferTurnStart:             true,
+		RequireStartedTurnForSteer: true,
+		Emitter:                    emit,
+	})
+	engine.SetHost(host)
+
+	// While the deferred start is unacknowledged, a steer is not injected: it
+	// degrades to a queued followup and is acknowledged as agent-idle.
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "one"}, "followup")
+	turn := engine.ActiveTurn()
+	if turn == nil || turn.Started || len(emit.frames) != 0 {
+		t.Fatalf("deferred turn = %+v frames=%+v, want unstarted with no frames", turn, emit.frames)
+	}
+	host.steer["s1"] = SteerApplied
+	engine.HandleSend(adapterproto.Inbound{RequestID: "s1", Text: "early steer", Mode: "steer"}, "steer")
+	if len(host.injected) != 0 {
+		t.Fatalf("steer injected before turn start: %v", host.injected)
+	}
+	if engine.QueueLen() != 1 {
+		t.Fatalf("queue len = %d, want 1", engine.QueueLen())
+	}
+	if len(emit.frames) != 1 {
+		t.Fatalf("early steer frames = %+v, want one send_result", emit.frames)
+	}
+	if frame := emit.frames[0]; frame.Kind != "send_result" || frame.RequestID != "s1" || !frame.OK ||
+		frame.AppliedMode != "followup" || !frame.Degraded || frame.DegradeReason != "agent-idle" {
+		t.Fatalf("early steer frame = %+v", frame)
+	}
+
+	// After the acknowledgement a steer is injected normally.
+	emit.reset()
+	engine.AckTurnStart("r1")
+	if !turn.Started || len(emit.frames) != 1 || emit.frames[0].RequestID != "r1" || !emit.frames[0].OK {
+		t.Fatalf("ack state turn=%+v frames=%+v", turn, emit.frames)
+	}
+	emit.reset()
+	host.steer["s2"] = SteerDeferred
+	engine.HandleSend(adapterproto.Inbound{RequestID: "s2", Text: "late steer", Mode: "steer"}, "steer")
+	if len(host.injected) != 1 || host.injected[0] != "s2" {
+		t.Fatalf("injected = %v, want s2", host.injected)
+	}
+	if len(emit.frames) != 0 || engine.QueueLen() != 1 {
+		t.Fatalf("deferred steer frames=%+v queue=%d, want none/1", emit.frames, engine.QueueLen())
+	}
+
+	// Finishing dispatches the queued degraded followup, still unstarted until
+	// its own acknowledgement.
+	emit.reset()
+	engine.FinishTurnData(map[string]any{"reason": "end_turn", "requestId": "r1"})
+	next := engine.ActiveTurn()
+	if next == nil || next.RequestID != "s1" || next.Started || !next.Degraded || !next.StartReported {
+		t.Fatalf("dispatched turn = %+v, want unstarted degraded s1", next)
+	}
+}
+
 func TestTurnEngineAckTurnStartAfterFinish(t *testing.T) {
 	host := newRecordingTurnHost()
 	emit := &recordingTurnEmitter{}

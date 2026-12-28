@@ -71,6 +71,10 @@ type Turn struct {
 	// StartReported records whether this turn's ok send_result has already
 	// been emitted (queued sends are acknowledged when queued).
 	StartReported bool
+	// Started records whether the vendor accepted the turn start. It is true
+	// for non-deferred turns and becomes true on AckTurnStart for deferred
+	// turns; a deferred turn is active but not started until then.
+	Started bool
 	// PendingSteers are the request ids of steers injected into this turn that
 	// have not yet been consumed by a terminal result. They become orphan
 	// steers when the turn ends.
@@ -144,6 +148,11 @@ type TurnEngineConfig struct {
 	// IdleSteerReject.
 	IdleSteerRejectCode    string
 	IdleSteerRejectMessage string
+	// RequireStartedTurnForSteer makes a steer that arrives while the active
+	// turn's deferred start is still unacknowledged (DeferTurnStart without
+	// AckTurnStart yet) follow the idle-steer path (degrade to followup or
+	// reject) instead of being injected into the pending turn.
+	RequireStartedTurnForSteer bool
 	// DeferTurnStart hands turn-start framing to the host: after BeginTurn
 	// accepts, TurnEngine records the active turn but emits neither the
 	// send_result nor turn.start; the host confirms with AckTurnStart or
@@ -279,7 +288,8 @@ func (e *TurnEngine) HandleSend(cmd adapterproto.Inbound, mode string) {
 	if mode == "" {
 		mode = "followup"
 	}
-	if mode == "steer" && e.turn != nil {
+	steerIdle := e.turn != nil && e.cfg.RequireStartedTurnForSteer && !e.turn.Started
+	if mode == "steer" && e.turn != nil && !steerIdle {
 		switch e.host.InjectSteer(e.turn, cmd) {
 		case SteerRejected:
 			return
@@ -295,7 +305,8 @@ func (e *TurnEngine) HandleSend(cmd adapterproto.Inbound, mode string) {
 			return
 		}
 	}
-	if mode == "steer" && e.turn == nil && e.cfg.IdleSteerPolicy == IdleSteerReject {
+	idleForSteer := e.turn == nil || steerIdle
+	if mode == "steer" && idleForSteer && e.cfg.IdleSteerPolicy == IdleSteerReject {
 		code := e.cfg.IdleSteerRejectCode
 		if code == "" {
 			code = "UNSUPPORTED_MODE"
@@ -303,7 +314,7 @@ func (e *TurnEngine) HandleSend(cmd adapterproto.Inbound, mode string) {
 		e.emit.SendResult(cmd.RequestID, false, "", false, code, e.cfg.IdleSteerRejectMessage)
 		return
 	}
-	degraded := mode == "steer" && e.turn == nil
+	degraded := mode == "steer" && idleForSteer
 	if degraded {
 		// Idle steer degrades to a fresh followup turn; report the degradation
 		// explicitly even when the degraded send has to wait in the queue.
@@ -402,6 +413,7 @@ func (e *TurnEngine) FinishTurnData(data map[string]any) {
 // still emitted once, matching the vendor start response racing turn end.
 func (e *TurnEngine) AckTurnStart(requestID string) {
 	if t := e.turn; t != nil && t.RequestID == requestID {
+		t.Started = true
 		if t.StartReported {
 			return
 		}
@@ -445,6 +457,19 @@ func (e *TurnEngine) StopTurnTimer() {
 	e.turn.timer = nil
 }
 
+// ResetTurnTimer stops and re-arms the active turn's timeout timer from now.
+// Adapters whose timeout is an inactivity budget call it on meaningful
+// progress (and when a deferred turn start is acknowledged) so the turn stays
+// alive. The replaced timer is stopped and drained, so a stale firing can
+// never trigger a timeout for the turn.
+func (e *TurnEngine) ResetTurnTimer() {
+	if e.turn == nil {
+		return
+	}
+	e.stopTurnTimer(e.turn)
+	e.turn.timer = e.newTimer()
+}
+
 // BeginImplicitTurn starts a turn for the oldest orphan steer (a steer that
 // was injected into a previous turn but whose result never consumed it). It
 // returns false when a turn is already active or no orphan steers remain.
@@ -458,6 +483,7 @@ func (e *TurnEngine) BeginImplicitTurn() bool {
 		RequestID: id,
 		StartedAt: e.cfg.Now(),
 		Implicit:  true,
+		Started:   true,
 		timer:     e.newTimer(),
 	}
 	e.emit.Event("turn.start", map[string]any{"requestId": id})
@@ -475,6 +501,7 @@ func (e *TurnEngine) startTurn(cmd adapterproto.Inbound, appliedAs string, degra
 		AppliedAs:     appliedAs,
 		Degraded:      degraded,
 		StartReported: alreadyReported,
+		Started:       !e.cfg.DeferTurnStart,
 		timer:         e.newTimer(),
 	}
 	if !e.cfg.DeferTurnStart {

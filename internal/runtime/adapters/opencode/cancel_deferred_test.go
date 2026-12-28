@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/adapterutil"
 )
 
@@ -23,14 +24,20 @@ func TestDeferredInterruptForceEndDoesNotKillServer(t *testing.T) {
 		_, _ = cmd.Process.Wait()
 	})
 	a := &Adapter{
-		emit:     adapterutil.NewEmitter(io.Discard),
-		stopCh:   make(chan struct{}),
-		turn:     &turnState{requestID: "r1", startedAt: time.Now(), interruptInFlight: true, interruptDeferred: true},
-		finished: false,
+		emit:        adapterutil.NewEmitter(io.Discard),
+		stopCh:      make(chan struct{}),
+		turnTimeout: time.Hour,
+		finished:    false,
 	}
+	engine := attachUnitTurnEngine(a, nil)
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "unit"}, "followup")
+	turn := unitTurnState()
+	turn.interruptInFlight = true
+	turn.interruptDeferred = true
+	a.turn = turn
 	a.cmd = cmd
 	a.onForceEnd("r1")
-	if a.turn != nil {
+	if engine.ActiveTurn() != nil || a.turn != nil {
 		t.Fatalf("deferred forceEnd left turn active: %+v", a.turn)
 	}
 	time.Sleep(50 * time.Millisecond)

@@ -176,38 +176,45 @@ func TestSlowPromptTimesOutWithinBudget(t *testing.T) {
 	}
 }
 
+// newGuardAdapter builds an adapter whose emitter writes frames into a buffer
+// for internal frame assertions.
+func newGuardAdapter(t *testing.T) (*Adapter, *bytes.Buffer) {
+	t.Helper()
+	a, err := New(Config{Config: adapterproto.Config{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "ag",
+			Runtime: Name,
+		},
+	}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	buf := &bytes.Buffer{}
+	a.emit = adapterutil.NewEmitter(buf)
+	a.sessionID = "ses_test"
+	return a, buf
+}
+
 // TestStalePromptResultsAreIgnored pins the generation guards: cancel clears
 // the pending turn prompt so a late result can never start a turn, a stale
 // generation can never clobber a newer turn, and a late steer result can never
 // be applied after its turn ended or to a newer turn.
 func TestStalePromptResultsAreIgnored(t *testing.T) {
-	newGuardAdapter := func(t *testing.T) (*Adapter, *bytes.Buffer) {
-		t.Helper()
-		a, err := New(Config{Config: adapterproto.Config{
-			AgentSpec: protocol.AgentSpec{
-				AgentID: "ag",
-				Runtime: Name,
-			},
-		}})
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		buf := &bytes.Buffer{}
-		a.emit = adapterutil.NewEmitter(buf)
-		a.sessionID = "ses_test"
-		return a, buf
-	}
-
 	t.Run("cancelled turn prompt late result", func(t *testing.T) {
 		a, buf := newGuardAdapter(t)
+		engine := attachUnitTurnEngine(a, nil)
+		engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "slow"}, "followup")
 		a.promptSeq = 1
-		a.pendingStart = &pendingPrompt{gen: 1, kind: promptKindTurn, requestID: "r1", appliedAs: "followup"}
+		a.pendingStart = &pendingPrompt{gen: 1, kind: promptKindTurn, requestID: "r1"}
 		a.handleCancel(adapterproto.Inbound{Type: "cancel", RequestID: "c1"})
 		if a.pendingStart != nil {
 			t.Fatalf("cancel did not clear pendingStart")
 		}
+		if engine.ActiveTurn() != nil {
+			t.Fatalf("cancel did not clear the active turn: %+v", engine.ActiveTurn())
+		}
 		a.onPromptResult(promptResult{gen: 1, kind: promptKindTurn})
-		if a.turn != nil {
+		if a.turn != nil || engine.ActiveTurn() != nil {
 			t.Fatalf("late prompt result started a turn: %+v", a.turn)
 		}
 		out := buf.String()
@@ -224,22 +231,26 @@ func TestStalePromptResultsAreIgnored(t *testing.T) {
 
 	t.Run("stale generation does not clobber new turn", func(t *testing.T) {
 		a, buf := newGuardAdapter(t)
+		engine := attachUnitTurnEngine(a, nil)
 		a.promptSeq = 1
-		a.pendingStart = &pendingPrompt{gen: 1, kind: promptKindTurn, requestID: "r1", appliedAs: "followup"}
+		engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "one"}, "followup")
+		a.pendingStart = &pendingPrompt{gen: 1, kind: promptKindTurn, requestID: "r1"}
 		a.onPromptResult(promptResult{gen: 1, kind: promptKindTurn, err: fmt.Errorf("timed out")})
+		if engine.ActiveTurn() != nil {
+			t.Fatalf("failed start left an active turn: %+v", engine.ActiveTurn())
+		}
 		// Start a newer turn (gen 2) and acknowledge it.
 		a.promptSeq = 2
-		a.pendingStart = &pendingPrompt{gen: 2, kind: promptKindTurn, requestID: "r2", appliedAs: "followup", startedAt: time.Now()}
+		engine.HandleSend(adapterproto.Inbound{RequestID: "r2", Text: "two"}, "followup")
+		defer engine.StopTurnTimer()
+		a.pendingStart = &pendingPrompt{gen: 2, kind: promptKindTurn, requestID: "r2"}
 		a.onPromptResult(promptResult{gen: 2, kind: promptKindTurn})
-		if a.turn == nil || a.turn.requestID != "r2" {
+		if a.turn == nil || engine.ActiveTurn() == nil || engine.ActiveTurn().RequestID != "r2" {
 			t.Fatalf("new turn not active: %+v", a.turn)
-		}
-		if a.turn.timer != nil {
-			defer a.turn.timer.Stop()
 		}
 		before := strings.Count(buf.String(), `"turn.start"`)
 		a.onPromptResult(promptResult{gen: 1, kind: promptKindTurn})
-		if a.turn == nil || a.turn.requestID != "r2" {
+		if a.turn == nil || engine.ActiveTurn() == nil || engine.ActiveTurn().RequestID != "r2" {
 			t.Fatalf("stale result clobbered new turn: %+v", a.turn)
 		}
 		if after := strings.Count(buf.String(), `"turn.start"`); after != before || after != 1 {
@@ -249,10 +260,12 @@ func TestStalePromptResultsAreIgnored(t *testing.T) {
 
 	t.Run("late steer result after turn end", func(t *testing.T) {
 		a, buf := newGuardAdapter(t)
-		a.turn = &turnState{requestID: "r1", toolNames: map[string]string{}, toolStarted: map[string]bool{}}
+		engine := attachUnitTurnEngine(a, nil)
+		engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "unit"}, "followup")
+		a.turn = unitTurnState()
 		a.pendingSteers[5] = &pendingPrompt{gen: 5, kind: promptKindSteer, requestID: "s1", turnRequestID: "r1"}
 		a.finishTurn()
-		if a.turn != nil {
+		if a.turn != nil || engine.ActiveTurn() != nil {
 			t.Fatalf("finishTurn left turn active")
 		}
 		a.onPromptResult(promptResult{gen: 5, kind: promptKindSteer})
@@ -267,17 +280,77 @@ func TestStalePromptResultsAreIgnored(t *testing.T) {
 
 	t.Run("steer result never applies to a newer turn", func(t *testing.T) {
 		a, buf := newGuardAdapter(t)
-		a.turn = &turnState{requestID: "r2", toolNames: map[string]string{}, toolStarted: map[string]bool{}}
+		engine := attachUnitTurnEngine(a, nil)
+		engine.HandleSend(adapterproto.Inbound{RequestID: "r2", Text: "unit"}, "followup")
+		defer engine.StopTurnTimer()
+		current := engine.ActiveTurn()
+		if current == nil || current.RequestID != "r2" {
+			t.Fatalf("active turn = %+v, want r2", current)
+		}
+		a.turn = unitTurnState()
 		a.pendingSteers[7] = &pendingPrompt{gen: 7, kind: promptKindSteer, requestID: "s2", turnRequestID: "r1"}
 		a.onPromptResult(promptResult{gen: 7, kind: promptKindSteer})
-		if a.turn.steers != 0 {
-			t.Fatalf("late steer counted on newer turn: steers=%d", a.turn.steers)
+		if current.SteerCount != 0 {
+			t.Fatalf("late steer counted on newer turn: steers=%d", current.SteerCount)
 		}
 		out := buf.String()
 		if !strings.Contains(out, `"code":"STEER_FAILED"`) {
 			t.Fatalf("missing STEER_FAILED for stale steer: %s", out)
 		}
 	})
+}
+
+// TestSteerDuringPendingTurnStartDegrades verifies a steer arriving while the
+// prompt HTTP for a new turn is still unacknowledged is not injected: it
+// queues as an agent-idle degraded followup, and after the acknowledgement
+// steers use the async steer prompt path.
+func TestSteerDuringPendingTurnStartDegrades(t *testing.T) {
+	a, buf := newGuardAdapter(t)
+	engine := attachUnitTurnEngine(a, nil)
+	engine.HandleSend(adapterproto.Inbound{RequestID: "r1", Text: "first"}, "followup")
+	a.promptSeq = 1
+	a.pendingStart = &pendingPrompt{gen: 1, kind: promptKindTurn, requestID: "r1"}
+	defer engine.StopTurnTimer()
+
+	a.handleSend(adapterproto.Inbound{RequestID: "s1", Text: "early", Mode: "steer"})
+	if engine.QueueLen() != 1 {
+		t.Fatalf("queue len = %d, want 1", engine.QueueLen())
+	}
+	if len(a.pendingSteers) != 0 {
+		t.Fatalf("steer prompt started before prompt ack: %v", a.pendingSteers)
+	}
+	out := buf.String()
+	if !strings.Contains(out, `"requestId":"s1"`) || !strings.Contains(out, `"appliedMode":"followup"`) ||
+		!strings.Contains(out, `"degraded":true`) || !strings.Contains(out, `"degradeReason":"agent-idle"`) {
+		t.Fatalf("early steer was not acknowledged as agent-idle degraded followup: %s", out)
+	}
+
+	// Acknowledging the pending start marks the turn started; a steer now goes
+	// through the async steer prompt (no send_result until the prompt result).
+	a.onPromptResult(promptResult{gen: 1, kind: promptKindTurn})
+	if a.turn == nil || engine.ActiveTurn() == nil || !engine.ActiveTurn().Started {
+		t.Fatalf("turn not started after ack: side=%+v engine=%+v", a.turn, engine.ActiveTurn())
+	}
+	before := buf.String()
+	a.handleSend(adapterproto.Inbound{RequestID: "s2", Text: "late", Mode: "steer"})
+	if len(a.pendingSteers) != 1 {
+		t.Fatalf("pending steers = %d, want 1", len(a.pendingSteers))
+	}
+	for _, p := range a.pendingSteers {
+		if p.requestID != "s2" || p.turnRequestID != "r1" {
+			t.Fatalf("pending steer = %+v, want s2 bound to r1", p)
+		}
+		if p.cancel != nil {
+			p.cancel()
+		}
+	}
+	for gen := range a.pendingSteers {
+		delete(a.pendingSteers, gen)
+	}
+	a.bgWG.Wait()
+	if buf.String() != before {
+		t.Fatalf("steer emitted a result before its prompt completed: %s", buf.String()[len(before):])
+	}
 }
 
 // TestPromptIDFor pins the OpenCode prompt idempotency id: deterministic per
