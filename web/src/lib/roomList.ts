@@ -1,8 +1,16 @@
 import type { Agent, Room, RoomLatestMessage } from '../api/types'
-import { roomMemberDisplayName, roomMemberId, roomMemberIds, roomMemberRole } from '../api/rooms'
 import { isArchivedAgent, type LeaderView } from './leaderView'
+import {
+  listedRoomKind,
+  resolveRoomLeader,
+  roomMemberDisplayName,
+  roomMemberId,
+  roomMemberIds,
+  roomMemberRole,
+  type ListedRoomKind,
+} from './roomIdentity'
 
-export type RoomListKind = 'leader' | 'office'
+export type RoomListKind = ListedRoomKind
 export type RoomDotState = 'working' | 'error' | 'none'
 
 export interface RoomListMember {
@@ -47,10 +55,7 @@ export interface RoomListRowOptions {
 
 /** Leader rooms and team rooms are the only rooms shown in the room list. */
 export function roomListKind(room: Pick<Room, 'kind'>): RoomListKind | null {
-  const kind = (room.kind ?? '').toLowerCase()
-  if (kind === 'leader' || kind === 'direct') return 'leader'
-  if (kind === 'office' || kind === 'work') return 'office'
-  return null
+  return listedRoomKind(room)
 }
 
 export function isOpenListedRoom(room: Room): boolean {
@@ -89,27 +94,6 @@ function subagentCountFor(room: Room, leaderId: string): number {
     ids.add(id)
   }
   return ids.size
-}
-
-function resolveLeaderId(room: Room, leaders: LeaderView[]): string {
-  const memberIds = roomMemberIds(room)
-  // T7 member rows carry role=leader; prefer the row over string heuristics.
-  for (const member of room.members ?? []) {
-    if (roomMemberRole(member) === 'leader') {
-      const id = roomMemberId(member)
-      if (id) return id
-    }
-  }
-  const byRoom = leaders.find(
-    (leader) => leader.directRoomId === room.id || memberIds.includes(leader.id),
-  )
-  if (byRoom) return byRoom.id
-  if (room.agentId) return room.agentId
-  const firstMember = (room.members ?? []).find((member) => {
-    const role = roomMemberRole(member)
-    return role === 'leader' || (!role && roomMemberId(member) !== 'boss' && roomMemberId(member) !== 'cos')
-  })
-  return firstMember ? roomMemberId(firstMember) : ''
 }
 
 function leaderNameFor(room: Room, leaderId: string, leader: LeaderView | undefined, agents: Agent[]): string {
@@ -187,7 +171,7 @@ export function buildRoomListRows(
     if (!isOpenListedRoom(room) || !room.id || seen.has(room.id)) return
     seen.add(room.id)
     const kind = roomListKind(room)!
-    const leaderId = resolveLeaderId(room, leaders)
+    const leaderId = resolveRoomLeader(room, leaders)
     const leader = leaderById.get(leaderId)
     const leaderAgent = leader?.agent ?? agentById.get(leaderId)
     const archived = leader?.archived ?? (leaderAgent ? isArchivedAgent(leaderAgent) : false)

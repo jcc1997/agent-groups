@@ -2,12 +2,21 @@ import { computed, ref, watch } from 'vue'
 import { retryAgent } from '../api/agents'
 import { errorMessage } from '../api/client'
 import { uploadImages } from '../api/images'
-import { listRooms, roomMemberDisplayName, roomMemberIds, roomMemberRole } from '../api/rooms'
+import { listRooms } from '../api/rooms'
 import type { ChatMessage } from '../api/types'
 import { useRoomDraft } from './useRoomDraft'
 import type { ChatImage } from '../lib/chatImages'
 import type { LeaderMessage, LeaderView, MessageViewContext } from '../lib/leaderView'
 import { buildCoSView, messageTimelineWithQuotes, messageViews } from '../lib/leaderView'
+import {
+  directRoomOfLeader,
+  isBossRoomKind,
+  isListedRoomKind,
+  isTeamRoomKind,
+  roomMemberDisplayName,
+  roomMemberIds,
+  roomMemberRole,
+} from '../lib/roomIdentity'
 import { buildThreadSummary, type ThreadSummary } from '../lib/threadSummary'
 import { routePath } from '../router'
 import { useAgentsStore } from '../stores/agents'
@@ -72,8 +81,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   const directRoomId = computed(() => {
     const current = leader.value
     if (!current) return ''
-    const direct = leaderRooms.value.find((item) => item.kind === 'leader' || item.kind === 'direct')
-    return direct?.id ?? current.directRoomId ?? ''
+    return directRoomOfLeader(leaderRooms.value, current)
   })
 
   // Route /rooms/{room} carries a room id (T7: leader or office room). Legacy
@@ -85,8 +93,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     if (!id) return ''
     const room = rooms.roomsById[id]
     if (!room) return ''
-    const kind = (room.kind ?? '').toLowerCase()
-    return kind === 'leader' || kind === 'direct' || kind === 'office' || kind === 'work' ? id : ''
+    return isListedRoomKind(room) ? id : ''
   })
 
   // One room view per route: Leader room or team room.
@@ -94,10 +101,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   const currentRoomId = computed(() => routeRoomId.value || directRoomId.value)
   const currentRoom = computed(() => (currentRoomId.value ? rooms.roomsById[currentRoomId.value] : undefined))
   /** Team rooms (Leader + Niuma) keep threads; Leader rooms answer by reference. */
-  const isTeamRoom = computed(() => {
-    const kind = (currentRoom.value?.kind ?? '').toLowerCase()
-    return kind === 'office' || kind === 'work'
-  })
+  const isTeamRoom = computed(() => isTeamRoomKind(currentRoom.value))
 
   /* --------------------------- messages / decisions ---------------------- */
 
@@ -782,12 +786,12 @@ export function useBossRoom() {
     if (cosStore.roomId) return cosStore.roomId
     if (force) await cosStore.load(true)
     if (cosStore.roomId) return cosStore.roomId
-    const known = Object.values(rooms.roomsById).find((item) => item.kind === 'boss')
+    const known = Object.values(rooms.roomsById).find((item) => isBossRoomKind(item))
     if (known?.id) return known.id
     try {
       const list = await listRooms()
       for (const item of list) rooms.upsertRoom(item)
-      const found = list.find((item) => item.kind === 'boss')
+      const found = list.find((item) => isBossRoomKind(item))
       resolvedRoomId.value = found?.id ?? ''
       return resolvedRoomId.value
     } catch (cause) {
