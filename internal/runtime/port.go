@@ -58,6 +58,14 @@ const (
 	ModeFollowup Mode = "followup"
 )
 
+// ToolOutput is the confirmed execution-side tmp location of one oversized
+// tool result persisted by a node-bound runtime.
+type ToolOutput struct {
+	TmpDir string
+	File   string
+	Bytes  int
+}
+
 // DeliveryResult is the detailed outcome of one send. Applied is the mode the
 // runtime actually applied. Degraded/DegradeReason are additive diagnostics
 // reported by adapters (for example an idle steer accepted as followup with
@@ -162,6 +170,11 @@ var ErrUnsupported = errors.New("runtime: unsupported capability")
 //     identity (old node, DSH plugin, legacy Port); callers must not issue a
 //     conditional cancel and fall back to followup. known=true with active=false
 //     or an empty turnID is also not cancellable.
+//   - UnknownActiveTurnFallsBackToDB: capability query for callers treating
+//     ActiveTurn known=false as unknown. true preserves the historical weak
+//     Hub DB status=running fallback (in-process Manager, legacy Port); false
+//     means unknown is final "not busy" (nodeBroker, old node without
+//     TurnActive) and must never be guessed from stale DB status.
 //   - State: reports the in-process supervisor lifecycle state. Returns a
 //     not-found error for an unknown agent and ErrUnsupported when the runtime
 //     has no supervisor state to report this way (nodeBroker). Any error means
@@ -169,6 +182,11 @@ var ErrUnsupported = errors.New("runtime: unsupported capability")
 //   - CachedDelivery: ok=false when the runtime keeps no requestID dedupe cache
 //     (nodeBroker, legacy Port) or when no successfully applied result is
 //     cached for requestID.
+//   - PersistToolOutput: stores an oversized tool result on the execution side
+//     and returns its confirmed tmp location. ErrUnsupported means the runtime
+//     has no execution-side tmp (in-process Manager, legacy Port): callers
+//     keep the legacy Hub-local fallback. Any other error is a real relay
+//     failure and must not fall back to a Hub-local path.
 //   - CancelTurn: conditionally cancels the exact active turn. cancelled=false
 //     with err=nil is a mismatch/already-ended turn no-op. ErrUnsupported means
 //     the runtime cannot reliably cancel a specific turn; callers skip the
@@ -185,8 +203,10 @@ type AgentRuntime interface {
 	SendWithSeqResult(ctx context.Context, agentID, text string, mode Mode, requestID string, seq int64) (DeliveryResult, error)
 	ActiveTurn(agentID string) (active bool, known bool)
 	ActiveTurnInfo(agentID string) (active bool, turnID string, known bool)
+	UnknownActiveTurnFallsBackToDB() bool
 	State(agentID string) (State, error)
 	CachedDelivery(agentID, requestID string) (DeliveryResult, bool)
+	PersistToolOutput(ctx context.Context, agentID, tool, data string) (ToolOutput, error)
 	CancelTurn(ctx context.Context, agentID, expectedTurnID string) (cancelled bool, err error)
 	CancelWithToken(ctx context.Context, agentID, expectedTurnToken string) error
 	SessionID(agentID string) string
@@ -198,8 +218,10 @@ type AgentRuntime interface {
 // satisfy AgentRuntime (Manager, nodeBroker) are returned unchanged. A runtime
 // that only implements the legacy Port is wrapped in an adapter that preserves
 // the historical fallback semantics: SendWithSeqResult falls back through the
-// legacy send extensions to Port.Send, observations return unknown/unsupported,
-// and conditional/token cancels report ErrUnsupported. A nil port stays nil.
+// legacy send extensions to Port.Send, observations return unknown/unsupported
+// (including UnknownActiveTurnFallsBackToDB=true and PersistToolOutput
+// ErrUnsupported), and conditional/token cancels report ErrUnsupported. A nil
+// port stays nil.
 func AsAgentRuntime(port Port) AgentRuntime {
 	if port == nil {
 		return nil

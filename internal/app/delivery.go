@@ -924,16 +924,11 @@ func (a *App) sendDeliverySeq(ctx context.Context, agentID, text, requestID stri
 	return a.sendDeliverySeqMode(ctx, agentID, text, requestID, seq, runtime.ModeFollowup)
 }
 
-// sendDeliverySeq sends one delivery attempt and, in node mode, wires the M6.4
-// implicit wake in front of it:
-//   - snapshot says the node process is sleeping/stopped while the DB status is
-//     still idle/running → hub.agent.start (DB spec + session) first, without
-//     touching agents.status;
-//   - snapshot unknown/stale but the deliver ack is AGENT_NOT_RUNNING and the DB
-//     status is still idle/running → wake once and retry the deliver exactly
-//     once (same delivery id + seq, so node-side dedupe stays safe).
-//
-// Explicit stopped/created/error/archived DB states are never auto-woken.
+// sendDeliverySeq sends one delivery attempt through the runtime.AgentRuntime
+// contract. Node-specific implicit wake semantics (pre-wake a sleeping/stopped
+// node process, retry once after an AGENT_NOT_RUNNING ack) are owned by the
+// nodeBroker's SendWithSeqResult implementation; in-process runtimes and
+// legacy Port fakes keep their existing send behavior unchanged.
 func (a *App) sendDeliverySeqMode(ctx context.Context, agentID, text, requestID string, seq int64, mode runtime.Mode) (runtime.Mode, error) {
 	res, err := a.sendDeliverySeqModeResult(ctx, agentID, text, requestID, seq, mode)
 	return normalizeInterruptApplied(res.Applied, mode), err
@@ -943,21 +938,7 @@ func (a *App) sendDeliverySeqModeResult(ctx context.Context, agentID, text, requ
 	if mode != runtime.ModeSteer {
 		mode = runtime.ModeFollowup
 	}
-	if a.nodeExecution {
-		if err := a.preWakeForDelivery(ctx, agentID); err != nil {
-			return runtime.DeliveryResult{}, err
-		}
-	}
-	res, lastErr := a.sendDeliveryOnceModeResult(ctx, agentID, text, requestID, seq, mode)
-	if lastErr == nil || !a.nodeExecution {
-		return res, lastErr
-	}
-	if woke, werr := a.wakeAfterAgentNotRunning(ctx, agentID, lastErr); werr != nil {
-		return runtime.DeliveryResult{}, werr
-	} else if woke {
-		return a.sendDeliveryOnceModeResult(ctx, agentID, text, requestID, seq, mode)
-	}
-	return res, lastErr
+	return a.sendDeliveryOnceModeResult(ctx, agentID, text, requestID, seq, mode)
 }
 
 // sendDeliveryOnce delegates to the explicit runtime.AgentRuntime contract.

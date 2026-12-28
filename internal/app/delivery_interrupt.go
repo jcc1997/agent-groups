@@ -132,19 +132,18 @@ func messageDataInterrupt(raw json.RawMessage) bool {
 // true only when an authoritative runtime source says an independent turn is
 // active right now (in-process Manager.StateRunning or a node-reported
 // TurnActive=true). The DB running status is only a weak fallback for runtimes
-// that cannot report active turns; DB starting is never treated as busy unless
-// the runtime confirms an active turn. Old nodes with no TurnActive report are
-// unknown => not busy (followup).
+// that allow it (UnknownActiveTurnFallsBackToDB); nodeBroker forbids it so a
+// node without a TurnActive report (old node / no snapshot) stays unknown =>
+// not busy (followup), never guessed from stale DB status. DB starting is
+// never treated as busy unless the runtime confirms an active turn.
 func (a *App) deliveryAgentActivity(ctx context.Context, agentID string) (busy bool, confirmed bool) {
 	if a.runtime != nil {
 		if active, known := a.runtime.ActiveTurn(agentID); known {
 			return active, active
 		}
-	}
-	if a.nodeExecution {
-		// Node mode without a node-reported TurnActive (old node / no snapshot)
-		// is unknown and treated as not busy; never guess from stale DB status.
-		return false, false
+		if !a.runtime.UnknownActiveTurnFallsBackToDB() {
+			return false, false
+		}
 	}
 	if agent, found, err := a.store.GetAgent(ctx, agentID); err == nil && found {
 		if agent.Status == shared.AgentRunning {

@@ -65,6 +65,15 @@ func TestNodeBrokerAgentRuntimeContract(t *testing.T) {
 		t.Fatalf("node mode broker is nil")
 	}
 
+	if broker.UnknownActiveTurnFallsBackToDB() {
+		t.Fatalf("node broker UnknownActiveTurnFallsBackToDB = true, want false")
+	}
+	if _, perr := broker.PersistToolOutput(ctx, agentID, "kb_read", "{}"); perr == nil {
+		t.Fatalf("PersistToolOutput on a node without toolOutput support succeeded, want error")
+	} else if se, ok := shared.AsError(perr); !ok || se.Code != nodewire.CodeToolOutputUnsupported {
+		t.Fatalf("PersistToolOutput error = %v, want %s", perr, nodewire.CodeToolOutputUnsupported)
+	}
+
 	// No projection yet (old node / no snapshot): observations are unknown or
 	// explicitly unsupported; there is no broker-side delivery cache.
 	if active, known := broker.ActiveTurn(agentID); active || known {

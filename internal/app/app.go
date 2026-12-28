@@ -208,6 +208,8 @@ type App struct {
 	// M6.3 node execution: enabled when Deps.Runtime is nil. broker implements
 	// runtime.AgentRuntime over the node WebSocket; localNodeID is the
 	// auto-started local node used as the default placement target.
+	// nodeExecution records that construction-time choice (used by tests); all
+	// runtime/placement behavior routes through nil-safe broker methods.
 	nodeExecution bool
 	broker        *nodeBroker
 	localNodeMu   sync.RWMutex
@@ -395,7 +397,7 @@ func (a *App) Start(ctx context.Context) {
 		defer a.wg.Done()
 		a.consumeRuntimeEvents(runCtx)
 	}()
-	if a.nodeExecution && a.broker != nil {
+	if a.broker != nil {
 		a.wg.Add(1)
 		go func() {
 			defer a.wg.Done()

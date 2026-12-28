@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"agent-groups/internal/domain/shared"
-	"agent-groups/internal/nodewire"
 	"agent-groups/internal/runtime"
 )
 
@@ -87,20 +86,10 @@ func (a *App) agentErrorClassFor(agentID string) (agentErrorClass, bool) {
 }
 
 // nodeProcessStateForReconcile returns the node's process state when the hub
-// runs in node mode. In-process runtimes (tests, embedded execution) have no
-// node process to check.
+// runs in node mode. The nodeBroker owns the projection lookup and returns
+// the historical in-process ("not_applicable", active) default when absent.
 func (a *App) nodeProcessStateForReconcile(agentID string) (string, bool) {
-	if !a.nodeExecution {
-		return "not_applicable", true
-	}
-	if a.broker == nil {
-		return "", false
-	}
-	p, ok := a.broker.agentProjection(agentID)
-	if !ok {
-		return "", false
-	}
-	return p.ProcessState, p.ProcessState == nodewire.ProcessStateActive
+	return a.broker.reconcileProcessState(agentID)
 }
 
 // tryRecoverAgentFromError attempts the I3 narrow recovery for one runtime

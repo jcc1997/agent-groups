@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"agent-groups/internal/infra/boards"
 	fileinfra "agent-groups/internal/infra/files"
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/runtime"
 )
 
 // Tool inline-output limits (D3 §2.2): larger results go to the agent cwd tmp
@@ -732,8 +734,11 @@ func (a *App) materializeOutput(agentID, tool, content string) (map[string]any, 
 // is offline/old/silent the envelope carries preview + error + hint and NO
 // Hub-local tmpDir.
 //
-// The only Hub-local fallback below is the in-process runtime test path
-// (nodeExecution=false): production always installs the node broker.
+// The execution-side persistence is the explicit runtime.AgentRuntime
+// PersistToolOutput capability: nodeBroker relays it to the owning Node, while
+// runtimes without an execution-side tmp (in-process Manager, legacy Port)
+// return ErrUnsupported and keep the historical Hub-local tmp fallback. Any
+// other relay error is surfaced as a failure envelope without a Hub-local path.
 func (a *App) limitToolResult(ctx context.Context, agentID, tool string, data any) any {
 	if data == nil {
 		return data
@@ -755,29 +760,31 @@ func (a *App) limitToolResult(ctx context.Context, agentID, tool string, data an
 		budgetLabel = fmt.Sprintf("%dKB", budget/1024)
 	}
 	preview := truncateUTF8(string(raw), maxPreviewBytes)
-	if a.nodeExecution {
-		res, perr := a.persistToolOutputToNode(ctx, agentID, tool, string(raw))
-		if perr != nil {
+	if a.runtime != nil {
+		res, perr := a.runtime.PersistToolOutput(ctx, agentID, tool, string(raw))
+		if perr == nil {
+			a.log.Debug("tool output relayed to node-local tmp", "agentId", agentID, "tool", tool,
+				"bytes", len(raw), "lines", lines)
+			return map[string]any{
+				"truncated": true,
+				"tmpDir":    res.TmpDir,
+				"file":      res.File,
+				"bytes":     len(raw),
+				"lines":     lines,
+				"tool":      tool,
+				"preview":   preview,
+				"hint": "结果超过内联上限（" + budgetLabel + "/100 行），preview 为开头片段；完整 JSON 已写入执行该 agent 的节点本地 tmpDir/" +
+					res.File + "，可在该节点用 read/bash 直接读取：" + filepath.Join(res.TmpDir, res.File),
+			}
+		}
+		if !errors.Is(perr, runtime.ErrUnsupported) {
 			a.log.Warn("tool output relay failed", "agentId", agentID, "tool", tool,
 				"bytes", len(raw), "error", toolOutputErrorCode(perr), "detail", perr.Error())
 			return toolOutputFailureEnvelope(tool, raw, lines, preview, perr)
 		}
-		a.log.Debug("tool output relayed to node-local tmp", "agentId", agentID, "tool", tool,
-			"bytes", len(raw), "lines", lines)
-		return map[string]any{
-			"truncated": true,
-			"tmpDir":    res.TmpDir,
-			"file":      res.File,
-			"bytes":     len(raw),
-			"lines":     lines,
-			"tool":      tool,
-			"preview":   preview,
-			"hint": "结果超过内联上限（" + budgetLabel + "/100 行），preview 为开头片段；完整 JSON 已写入执行该 agent 的节点本地 tmpDir/" +
-				res.File + "，可在该节点用 read/bash 直接读取：" + filepath.Join(res.TmpDir, res.File),
-		}
 	}
-	// In-process runtime tests only (no Node broker): keep the old Hub-local
-	// tmp fallback. Production never reaches this branch.
+	// In-process/legacy runtimes without an execution-side tmp: keep the old
+	// Hub-local tmp fallback. Production node mode never reaches this branch.
 	out, merr := a.materializeOutput(agentID, tool, string(raw))
 	if merr != nil {
 		return toolOutputFailureEnvelope(tool, raw, lines, preview, merr)
@@ -788,15 +795,6 @@ func (a *App) limitToolResult(ctx context.Context, agentID, tool string, data an
 	file, _ := out["file"].(string)
 	out["hint"] = "结果超过内联上限（" + budgetLabel + "/100 行），preview 为开头片段；完整 JSON 已保存到 tmpDir/" + file + "，可用 read/bash 读取"
 	return out
-}
-
-// persistToolOutputToNode relays the full serialized result to the Node that
-// owns agentID (bounded wait) and returns the confirmed node-local tmp path.
-func (a *App) persistToolOutputToNode(ctx context.Context, agentID, tool, raw string) (nodeToolOutput, error) {
-	if a.broker == nil {
-		return nodeToolOutput{}, shared.NewError(nodewire.CodeToolOutputFailed, "node broker is not configured")
-	}
-	return a.broker.WriteToolOutput(ctx, agentID, tool, raw)
 }
 
 // toolResultLines returns the effective line count used by the D3 §2.2 inline

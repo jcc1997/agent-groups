@@ -61,14 +61,9 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 		agentID = generatedID
 	}
 	nodeID := strings.TrimSpace(in.NodeID)
-	var placementNode shared.Node
-	if a.nodeExecution {
-		node, nerr := a.resolveNodeForCreate(ctx, nodeID)
-		if nerr != nil {
-			return shared.CreateAgentResult{}, nerr
-		}
-		nodeID = node.ID
-		placementNode = node
+	nodeID, placementNode, placeErr := a.broker.resolveCreatePlacement(ctx, nodeID)
+	if placeErr != nil {
+		return shared.CreateAgentResult{}, placeErr
 	}
 	roomID := id.New("room")
 	// M7: every leader owns one shared office room (leader + its niuma only;
@@ -86,11 +81,9 @@ func (a *App) CreateLeaderBy(ctx context.Context, actorID string, in shared.Crea
 	// Fail fast: a leader whose node does not advertise its effective runtime
 	// or reported model cannot ever start (validateNodeForStart would reject it
 	// later). Catch it at creation instead of failing on the first message.
-	if a.nodeExecution {
-		if vErr := validateNodeRuntimeModel(placementNode,
-			firstNonEmpty(cfg.Runtime, in.Runtime), firstNonEmpty(cfg.Model, in.Model)); vErr != nil {
-			return shared.CreateAgentResult{}, vErr
-		}
+	if vErr := a.broker.validateCreateRuntimeModel(placementNode,
+		firstNonEmpty(cfg.Runtime, in.Runtime), firstNonEmpty(cfg.Model, in.Model)); vErr != nil {
+		return shared.CreateAgentResult{}, vErr
 	}
 	// M9: resolve the leader's initial persona (prompt wins; explicit template
 	// copies its body; "none" keeps the no-persona baseline; otherwise the
@@ -305,7 +298,7 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 	// A stalled agent whose node process is already active (for example an
 	// implicit delivery/reconciler auto-wake just completed) must not be
 	// spawned a second time: converge it to idle like an idempotent start.
-	if agent.Status == shared.AgentStalled && a.nodeExecution && a.broker != nil && a.broker.agentProcessActive(agentID) {
+	if agent.Status == shared.AgentStalled && a.broker.agentProcessActive(agentID) {
 		now := nowString()
 		moved, uerr := a.store.UpdateAgentStatusFrom(ctx, agentID, shared.AgentIdle, "", now, []string{shared.AgentStalled})
 		if uerr != nil {
@@ -403,27 +396,11 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 		}
 	}
 
-	// M6.3 placement check: before the hub writes "starting", the target node
-	// must be online and advertise the agent's effective runtime. Injected
-	// in-process runtime tests (nodeExecution=false) skip this block.
-	if a.nodeExecution {
-		eff, _, _, derr := a.effectiveConfigFor(ctx, agent)
-		if derr != nil {
-			return failPreStart(derr)
-		}
-		targetRuntime := firstNonEmpty(eff.Runtime, agent.Runtime)
-		node, nerr := a.validateNodeForStart(ctx, agent, targetRuntime)
-		if nerr != nil {
-			return failPreStart(nerr)
-		}
-		if agent.NodeID == "" {
-			// Pin legacy rows (created before placement) to the resolved default
-			// so broker routing does not drift between calls.
-			if err := a.store.UpdateAgentNode(ctx, agent.ID, node.ID, nowString()); err != nil {
-				return failPreStart(internal(err))
-			}
-			agent.NodeID = node.ID
-		}
+	// M6.3 placement check: before the hub writes "starting", the node broker
+	// validates that the target node is online and advertises the agent's
+	// effective runtime (a no-op for injected in-process runtimes).
+	if err := a.broker.prepareStartPlacement(ctx, &agent); err != nil {
+		return failPreStart(err)
 	}
 
 	// M6.3b F11: the hub no longer prepares a workspace/worktree before Spawn;
@@ -728,33 +705,10 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 			return shared.AgentDetail{}, shared.BadArg("nodeId must be a string")
 		}
 		requested = strings.TrimSpace(requested)
-		if a.nodeExecution {
-			if requested == "" {
-				resolved, derr := a.defaultNodeID(ctx)
-				if derr != nil {
-					return shared.AgentDetail{}, derr
-				}
-				requested = resolved
-			}
-			if requested != agent.NodeID {
-				if agent.Status != shared.AgentCreated {
-					return shared.AgentDetail{}, shared.NewError(shared.CodeNodeImmutable,
-						"node cannot be changed after the agent has started").
-						WithHint("stop or recreate the agent on the target node; running agents keep their node")
-				}
-				node, nerr := a.resolveNodeForCreate(ctx, requested)
-				if nerr != nil {
-					return shared.AgentDetail{}, nerr
-				}
-				if node.ID != agent.NodeID {
-					changedNodeID = node.ID
-					targetNode = node
-					targetNodeResolved = true
-				}
-			}
-		} else if requested != "" && requested != agent.NodeID {
-			return shared.AgentDetail{}, shared.NewError(shared.CodeNodeImmutable,
-				"node cannot be changed when using an in-process runtime")
+		var nerr error
+		changedNodeID, targetNode, targetNodeResolved, nerr = a.broker.prepareNodeIDUpdate(ctx, agent, requested)
+		if nerr != nil {
+			return shared.AgentDetail{}, nerr
 		}
 		delete(p, "nodeId")
 	}
@@ -810,31 +764,9 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 		newModel = mergedCfg.Model
 	}
 	runtimeChanged := newRuntime != agent.Runtime
-	if a.nodeExecution {
-		beforeCfg, berr := agents.Decode(before)
-		if berr != nil {
-			return shared.AgentDetail{}, berr
-		}
-		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, beforeCfg, agent.Runtime, agent.Model)
-		if effErr != nil {
-			return shared.AgentDetail{}, effErr
-		}
-		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, mergedCfg, newRuntime, newModel)
-		if effErr != nil {
-			return shared.AgentDetail{}, effErr
-		}
-		if changedNodeID != "" || oldEffRuntime != effRuntime || oldEffModel != effModel {
-			if !targetNodeResolved {
-				node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
-				if nerr != nil {
-					return shared.AgentDetail{}, nerr
-				}
-				targetNode = node
-			}
-			if vErr := validateNodeRuntimeModel(targetNode, effRuntime, effModel); vErr != nil {
-				return shared.AgentDetail{}, vErr
-			}
-		}
+	if err := a.broker.validateConfigPlacement(ctx, agent, before, mergedCfg, agent.Runtime, agent.Model,
+		newRuntime, newModel, changedNodeID, targetNode, targetNodeResolved); err != nil {
+		return shared.AgentDetail{}, err
 	}
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if err := q.PutAgentConfig(ctx, agentID, string(after), actorID, string(before), string(after), now); err != nil {

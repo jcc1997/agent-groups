@@ -23,6 +23,12 @@ func TestManagerAgentRuntimeContract(t *testing.T) {
 	if active, turnID, known := m.ActiveTurnInfo("missing"); active || turnID != "" || known {
 		t.Fatalf("ActiveTurnInfo(missing) = %v, %q, %v; want false, \"\", false", active, turnID, known)
 	}
+	if !m.UnknownActiveTurnFallsBackToDB() {
+		t.Fatalf("UnknownActiveTurnFallsBackToDB = false, want true (Manager keeps legacy DB fallback)")
+	}
+	if out, err := m.PersistToolOutput(ctx, "missing", "kb_read", "{}"); !errors.Is(err, ErrUnsupported) || out != (ToolOutput{}) {
+		t.Fatalf("PersistToolOutput = %+v, %v; want zero, ErrUnsupported", out, err)
+	}
 	if _, err := m.State("missing"); !IsCode(err, CodeAgentNotFound) {
 		t.Fatalf("State(missing) error = %v, want CodeAgentNotFound", err)
 	}
@@ -288,6 +294,12 @@ func TestAsAgentRuntimeLegacyPortFallback(t *testing.T) {
 		if active, turnID, known := rt.ActiveTurnInfo("a"); active || turnID != "" || known {
 			t.Fatalf("ActiveTurnInfo = %v, %q, %v; want false, \"\", false", active, turnID, known)
 		}
+		if !rt.UnknownActiveTurnFallsBackToDB() {
+			t.Fatalf("UnknownActiveTurnFallsBackToDB = false, want true (legacy Port keeps DB fallback)")
+		}
+		if out, err := rt.PersistToolOutput(ctx, "a", "kb_read", "{}"); !errors.Is(err, ErrUnsupported) || out != (ToolOutput{}) {
+			t.Fatalf("PersistToolOutput = %+v, %v; want zero, ErrUnsupported", out, err)
+		}
 		if _, err := rt.State("a"); !errors.Is(err, ErrUnsupported) {
 			t.Fatalf("State error = %v, want ErrUnsupported", err)
 		}
@@ -373,6 +385,7 @@ func TestAsAgentRuntimeLegacyPortFallback(t *testing.T) {
 			state:  StateRunning,
 			cached: DeliveryResult{Applied: ModeSteer}, cachedOK: true,
 			cancelled: true, session: "sess-rich", version: "ver-rich",
+			toolOutput: ToolOutput{TmpDir: "/node/tmp", File: "output.txt", Bytes: 12},
 		}
 		rt := AsAgentRuntime(f)
 		if active, known := rt.ActiveTurn("a"); !active || !known {
@@ -399,6 +412,9 @@ func TestAsAgentRuntimeLegacyPortFallback(t *testing.T) {
 		if got := rt.RuntimeVersion("a"); got != "ver-rich" {
 			t.Fatalf("RuntimeVersion = %q", got)
 		}
+		if out, err := rt.PersistToolOutput(ctx, "a", "kb_read", "{}"); err != nil || out != f.toolOutput {
+			t.Fatalf("PersistToolOutput = %+v, %v; want %+v, nil", out, err, f.toolOutput)
+		}
 		rt.ForgetSession("a")
 		if len(f.forgotten) != 1 || f.forgotten[0] != "a" {
 			t.Fatalf("ForgetSession calls = %v", f.forgotten)
@@ -423,6 +439,8 @@ type richLegacyFake struct {
 	session     string
 	version     string
 	forgotten   []string
+	toolOutput  ToolOutput
+	toolErr     error
 }
 
 func (f *richLegacyFake) ActiveTurn(string) (bool, bool) { return f.active, f.activeKnown }
@@ -442,3 +460,6 @@ func (f *richLegacyFake) CancelWithToken(context.Context, string, string) error 
 func (f *richLegacyFake) SessionID(string) string      { return f.session }
 func (f *richLegacyFake) RuntimeVersion(string) string { return f.version }
 func (f *richLegacyFake) ForgetSession(agentID string) { f.forgotten = append(f.forgotten, agentID) }
+func (f *richLegacyFake) PersistToolOutput(context.Context, string, string, string) (ToolOutput, error) {
+	return f.toolOutput, f.toolErr
+}
