@@ -2703,12 +2703,12 @@ onBeforeUnmount(() => {
 .docs-board-btn--primary {
   background: var(--copper);
   border-color: var(--copper);
-  color: #fff;
+  color: var(--on-copper);
 }
 .docs-board-btn--primary:hover:not(:disabled) {
   background: var(--copper-ink);
   border-color: var(--copper-ink);
-  color: #fff;
+  color: var(--on-copper);
 }
 .docs-board-insert-slot {
   padding: 1px 0;
