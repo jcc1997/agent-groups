@@ -116,6 +116,7 @@ func (f *fakeRuntime) sendsFor(agentID string) []fakeSend {
 type testEnv struct {
 	t           *testing.T
 	server      *httptest.Server
+	hub         *Server
 	app         *app.App
 	store       *sqlite.Store
 	rt          *fakeRuntime
@@ -192,7 +193,7 @@ func newTestEnvOpts(t *testing.T, mutate func(*app.Deps)) *testEnv {
 	s := New(Deps{Config: config.Default(), App: a, DataDir: dir, Version: "test", Tracer: tracer})
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
-	return &testEnv{t: t, server: ts, app: a, store: store, rt: rt, boss: bossRaw, dir: dir, db: db, tokenAgents: map[string]string{}}
+	return &testEnv{t: t, server: ts, hub: s, app: a, store: store, rt: rt, boss: bossRaw, dir: dir, db: db, tokenAgents: map[string]string{}}
 }
 
 // do performs one JSON request and returns the HTTP status and decoded body.

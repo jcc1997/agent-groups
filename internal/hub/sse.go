@@ -116,6 +116,13 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		s.app.SSEDisconnected()
 		cancel()
 	}()
+	select {
+	case <-s.sseDone:
+		return
+	case <-r.Context().Done():
+		return
+	default:
+	}
 	for _, ev := range replay {
 		if !s.app.BossEventVisible(ev.Type, ev.Data) {
 			continue
@@ -138,6 +145,8 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-s.sseDone:
 			return
 		case <-viewDone:
 			return

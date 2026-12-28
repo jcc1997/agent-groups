@@ -16,6 +16,7 @@ import (
 	"agent-groups/internal/platform/dshconfig"
 	"agent-groups/internal/platform/obs"
 	"agent-groups/internal/runtime/adapterproto"
+	"agent-groups/internal/runtime/adapters/adapterutil"
 )
 
 // dshFrame is one frame on the hub ↔ DSH plugin unix socket (D2 §1.2 + §3.1).
@@ -329,7 +330,7 @@ func (s *agentSupervisor) runOnceDSH() error {
 	cmd.Env = s.dshEnv()
 	cmd.Stdout = logWriter
 	cmd.Stderr = logWriter
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	adapterutil.ConfigureAgentProcess(cmd)
 	procReady := s.beginProcRecord()
 	if err := cmd.Start(); err != nil {
 		s.finishProcRecord(procReady)
@@ -518,7 +519,7 @@ func (s *agentSupervisor) runDSHPluginCommand(profileDir string, args ...string)
 	cmd := exec.CommandContext(ctx, dshBin, argv...)
 	cmd.Dir = s.workDir
 	cmd.Env = s.dshCLIEnv()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	adapterutil.ConfigureAgentProcess(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return newError(CodeSpawnFailed, true, "dsh %s failed: %v: %s", strings.Join(argv, " "), err, tailString(redactSecrets(out), 1500))

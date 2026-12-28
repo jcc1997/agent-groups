@@ -19,6 +19,7 @@ flowchart LR
 - **Node = 执行面**：拉起/管理各 agent 的 runtime 进程（或常驻连接）、per-agent workspace、session/状态、MCP/指令注入、取消/超时/重启；通过 WSS 与 Hub 通信，使用一次性 join token 加入并受 ownership fence / 撤销约束。
 - **Runtime 接入标准**：所有 runtime 均为 **per-agent 常驻 driver**；不接受 one-shot CLI，也不保留 one-shot fallback。当前 Claude/Codex/DSH/OpenCode 已符合常驻标准（OpenCode 于 M10 完成整改：`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback；Pi 已接入常驻 driver、真机回合尚未补齐验收）。详见 [runtime-integration-standard.md](runtime-integration-standard.md) 与 [runtime.md](runtime.md)。
 - **无云依赖**：数据、日志、自动 git 留在本机；默认只监听 `127.0.0.1:4517`。
+- **Hub 优雅关闭（REL-1）**：Hub 收到 SIGINT/SIGTERM 后分三段、各自独立时间预算：① `hub.Server.BeginShutdown()` 结束活跃 SSE（Last-Event-ID/重连语义不变），再用 3s 预算 `http.Server.Shutdown`（不再被长连接 SSE 拖满）；② 用新的 5s 预算 `application.Shutdown`，先取消生命周期 ctx，再由 `dispatcher.stop()` 在 DB 仍打开时同步持久化未 flush 的批次并等待在途 flush，然后排空后台循环；③ 向本机 Node 发 SIGTERM 并最多等 8s（Node 自身 SIGTERM handler 会停止 runtime/agent 子进程并退出），超时才 SIGKILL 进程组。最坏总时长 3+5+8=16s，对齐 `deploy/agent-groups-hub.service` 的 `TimeoutStopSec=20`。Linux 上本机 Node（`Pdeathsig=SIGTERM`）与 Claude/OpenCode/Pi/DSH agent 进程（`Pdeathsig=SIGKILL`）在父进程异常死亡时由内核回收，避免孤儿进程；macOS 无 `Pdeathsig`，依赖 Node 的 SIGTERM 优雅停止路径。
 
 ## 2. 数据目录与 SQLite
 
