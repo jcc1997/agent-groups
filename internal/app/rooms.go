@@ -28,21 +28,10 @@ func (a *App) bossUnreadCount(ctx context.Context, roomID string) int {
 }
 
 // messageAuthorNameRole resolves the author display name and role carried by
-// message projections (room summaries and room_say overlap error details).
+// message projections (room summaries and room_say overlap error details)
+// through the message-metadata projection.
 func (a *App) messageAuthorNameRole(ctx context.Context, msg shared.Message) (string, string) {
-	authorName := msg.AuthorID
-	authorRole := msg.AuthorKind
-	switch {
-	case msg.AuthorKind == shared.AuthorBoss || msg.AuthorID == shared.BossMemberID:
-		return "Boss", shared.RoleBoss
-	case msg.AuthorKind == shared.AuthorSystem || msg.AuthorID == shared.AuthorSystem:
-		return "System", shared.AuthorSystem
-	default:
-		if ag, ok, gerr := a.store.GetAgent(ctx, msg.AuthorID); gerr == nil && ok {
-			authorName, authorRole = ag.Name, ag.Role
-		}
-	}
-	return authorName, authorRole
+	return a.viewerProjection(AudienceTeam, nil).AuthorIdentity(ctx, msg)
 }
 
 // roomLatestMessageView projects the newest room message (including thread
@@ -56,7 +45,7 @@ func (a *App) roomLatestMessageView(ctx context.Context, roomID string) (*shared
 	if !found {
 		return nil, nil
 	}
-	authorName, authorRole := a.messageAuthorNameRole(ctx, msg)
+	authorName, authorRole := a.viewerProjection(AudienceBoss, nil).AuthorIdentity(ctx, msg)
 	return &shared.RoomLatestMessage{
 		ID:           msg.ID,
 		Seq:          msg.Seq,

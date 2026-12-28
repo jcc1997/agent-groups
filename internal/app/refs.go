@@ -56,38 +56,6 @@ func (a *App) normalizeMessageData(ctx context.Context, q ports.Queries, actor a
 	return normalized, append(imageIDs, refIDs...), nil
 }
 
-// stripReservedBossMarkerData removes reserved Boss-delegation marker keys from
-// client-supplied data. The durable marker lives in the top-level
-// messages.boss_authored column; no client (including Leader/Niuma) can forge
-// it through data, and Boss-as-CoS rows never carry a duplicate marker key.
-func stripReservedBossMarkerData(data json.RawMessage) json.RawMessage {
-	if len(data) == 0 {
-		return data
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return data
-	}
-	changed := false
-	for _, key := range []string{"bossAuthored", "boss_authored", "delegatedByBoss", "spokenByBoss"} {
-		if _, ok := fields[key]; ok {
-			delete(fields, key)
-			changed = true
-		}
-	}
-	if !changed {
-		return data
-	}
-	if len(fields) == 0 {
-		return json.RawMessage("{}")
-	}
-	out, err := json.Marshal(fields)
-	if err != nil {
-		return data
-	}
-	return out
-}
-
 // normalizeMessageReferences rewrites data.ref (when present) with the
 // authoritative server-owned shape. Unknown/forged fields are dropped.
 func (a *App) normalizeMessageReferences(ctx context.Context, q ports.Queries, actor actorInfo, agent *shared.Agent, roomID string, data json.RawMessage) (json.RawMessage, []string, error) {

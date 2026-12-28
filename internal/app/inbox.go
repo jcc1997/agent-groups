@@ -135,7 +135,7 @@ func mentionsSet(raw json.RawMessage) map[string]bool {
 // message is Boss speaking through the CoS identity (BossAuthored). Other
 // authors (boss/cos/system legacy paths) keep the pre-thread site behavior.
 func officeRoutableAuthor(roles officeMemberRoles, msg shared.Message) bool {
-	if msg.BossAuthored {
+	if isBossAuthoredMessage(msg) {
 		return true
 	}
 	role, ok := roles.roles[msg.AuthorID]
@@ -157,7 +157,7 @@ func officeMessageAddressedToRole(ctx context.Context, q inboxStore, roles offic
 		return false, nil
 	}
 	mentions := mentionsSet(msg.Mentions)
-	if msg.BossAuthored {
+	if isBossAuthoredMessage(msg) {
 		// Boss speaking as CoS in a team room: no explicit @ defaults to the
 		// Leader (stored in mentions), so it reaches only the Leader; explicit
 		// mentions reach only those members. Thread replies follow the T2
@@ -301,7 +301,7 @@ func (Inbox) Delivery(ctx context.Context, q inboxStore, v Viewer, msg shared.Me
 // agentID; everything else stays visible as before.
 func (Inbox) CanReadIgnoringSite(ctx context.Context, q inboxStore, agentID string, msg shared.Message) (bool, error) {
 	if msg.AuthorID == agentID {
-		if !msg.BossAuthored {
+		if !isBossAuthoredMessage(msg) {
 			return false, nil
 		}
 		// Boss-as-CoS messages carry AuthorID=CoS, but the CoS itself still
@@ -432,7 +432,7 @@ func (i Inbox) unreadForMessage(ctx context.Context, q inboxStore, room shared.R
 	// Boss-as-CoS messages carry AuthorID=CoS so team members see CoS, but the
 	// CoS itself still has to see them as unread/notice-worthy (Boss spoke, not
 	// CoS). Only ordinary CoS-authored messages stay excluded as own.
-	own := msg.AuthorID == agent.ID && !(msg.BossAuthored && agent.Role == shared.RoleCoS)
+	own := msg.AuthorID == agent.ID && !(isBossAuthoredMessage(msg) && agent.Role == shared.RoleCoS)
 	if msg.Seq <= floor || own {
 		return false, nil
 	}
@@ -450,7 +450,7 @@ func (i Inbox) unreadForMessage(ctx context.Context, q inboxStore, room shared.R
 // CanReadIgnoringSite. Room/thread cursors and own-message exclusion match
 // unreadForMessage.
 func (i Inbox) unreadIgnoringSite(ctx context.Context, q inboxStore, agentID string, msg shared.Message, read *agentReadCursors, floor int64) (bool, error) {
-	if msg.Seq <= floor || (msg.AuthorID == agentID && !msg.BossAuthored) {
+	if msg.Seq <= floor || (msg.AuthorID == agentID && !isBossAuthoredMessage(msg)) {
 		return false, nil
 	}
 	if read != nil {

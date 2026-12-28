@@ -21,16 +21,6 @@ func (a *App) registerWorkDecisionHandlers() {
 	a.RegisterRequestDecisionHandler(shared.RequestKindProposal, a.decideProposalRequest)
 }
 
-// workDecisionAuditActor attributes the business effect of a decision: a Boss
-// HTTP decision speaks through CoS but is recorded as Boss, while agent
-// decisions are recorded as the deciding agent.
-func workDecisionAuditActor(decMsg shared.Message) string {
-	if decMsg.BossAuthored {
-		return shared.BossMemberID
-	}
-	return strings.TrimSpace(decMsg.AuthorID)
-}
-
 func workDecisionAuthorRole(ctx context.Context, q ports.Queries, reqMsg shared.Message, want string) error {
 	role := strings.TrimSpace(reqMsg.AuthorKind)
 	ag, found, err := q.GetAgent(ctx, strings.TrimSpace(reqMsg.AuthorID))
@@ -149,7 +139,7 @@ func (a *App) decideHandbackRequest(ctx context.Context, q ports.Queries, reqMsg
 		"requestMessageId":  reqMsg.ID,
 		"decisionMessageId": decMsg.ID,
 	}
-	if err := a.auditWith(ctx, q, workDecisionAuditActor(decMsg), "task.complete", task.ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
+	if err := a.auditWith(ctx, q, decisionAuditActor(decMsg), "task.complete", task.ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
 		return shared.RequestResult{}, workDecisionQueryErr(err)
 	}
 	stageDecisionEvent(ctx, "task.updated", map[string]any{
@@ -287,7 +277,7 @@ func (a *App) decideFinalRollupRequest(ctx context.Context, q ports.Queries, req
 			"decisionMessageId": decMsg.ID,
 			"result":            label,
 		}
-		if err := a.auditWith(ctx, q, workDecisionAuditActor(decMsg), "issue.complete", issues[i].ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
+		if err := a.auditWith(ctx, q, decisionAuditActor(decMsg), "issue.complete", issues[i].ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
 			return shared.RequestResult{}, workDecisionQueryErr(err)
 		}
 		stageDecisionEvent(ctx, "issue.updated", map[string]any{
@@ -556,7 +546,7 @@ func (a *App) decideProposalRequest(ctx context.Context, q ports.Queries, reqMsg
 		"decisionMessageId": decMsg.ID,
 		"projectId":         created.ProjectID,
 	}
-	if err := a.auditWith(ctx, q, workDecisionAuditActor(decMsg), "issue.create", created.ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
+	if err := a.auditWith(ctx, q, decisionAuditActor(decMsg), "issue.create", created.ID, reqMsg.RoomID, decMsg.ID, detail); err != nil {
 		return shared.RequestResult{}, workDecisionQueryErr(err)
 	}
 	stageDecisionEvent(ctx, "issue.updated", map[string]any{

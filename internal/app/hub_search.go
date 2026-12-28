@@ -253,6 +253,7 @@ func (a *App) hubSearchMessages(ctx context.Context, agent shared.Agent, roomsLi
 func (a *App) hubSearchRoomMessages(ctx context.Context, agent shared.Agent, room shared.Room, query string, limit int) ([]hubSearchMessage, error) {
 	out := make([]hubSearchMessage, 0)
 	viewer := Viewer{Agent: agent, Room: room}
+	projection := a.viewerProjection(audienceForAgent(agent), nil)
 	after := int64(0)
 	for {
 		page, err := a.inbox.VisibleHistoryAfter(ctx, a.store, viewer, after, hubSearchPageSize)
@@ -263,12 +264,12 @@ func (a *App) hubSearchRoomMessages(ctx context.Context, agent shared.Agent, roo
 			break
 		}
 		for _, msg := range page {
-			text := hubSearchMessageText(msg)
+			text := projection.SearchableText(msg)
 			idx, qlen, ok := hubSearchFindFold(text, query)
 			if !ok {
 				continue
 			}
-			authorName, authorRole := a.messageAuthorNameRole(ctx, msg)
+			authorName, authorRole := projection.AuthorIdentity(ctx, msg)
 			out = append(out, hubSearchMessage{
 				RoomID:       room.ID,
 				RoomTitle:    room.Title,
@@ -293,29 +294,6 @@ func (a *App) hubSearchRoomMessages(ctx context.Context, agent shared.Agent, roo
 		out = out[:limit]
 	}
 	return out, nil
-}
-
-// hubSearchMessageText is the searchable text of a message: plain text parts
-// plus request-card text (body/title/background/desiredResult). Image/link
-// URLs, viewId/viewUrl, bossAuthored and raw JSON are deliberately excluded.
-func hubSearchMessageText(msg shared.Message) string {
-	var b strings.Builder
-	b.WriteString(msg.Content.PlainText())
-	for _, part := range msg.Content {
-		if part.Type != shared.ContentTypeRequest || part.Request == nil {
-			continue
-		}
-		for _, s := range []string{part.Request.Body, part.Request.Title, part.Request.Background, part.Request.DesiredResult} {
-			if strings.TrimSpace(s) == "" {
-				continue
-			}
-			if b.Len() > 0 {
-				b.WriteString("\n")
-			}
-			b.WriteString(s)
-		}
-	}
-	return b.String()
 }
 
 func sortHubSearchMessages(msgs []hubSearchMessage) {

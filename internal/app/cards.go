@@ -30,36 +30,29 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 	return nil
 }
 
-// DecorateMessage attaches the derived read-only card projection (if any) to a
-// message. Used by every Boss-facing message read path (REST, SSE) and by
-// internal callers; the BossAuthored marker is retained here.
-func (a *App) DecorateMessage(ctx context.Context, m shared.Message) shared.Message {
+// decorateMessageFields attaches the derived read-only card and request/
+// decision projections to a message without applying an audience projection.
+func (a *App) decorateMessageFields(ctx context.Context, m shared.Message) shared.Message {
 	m.Card = a.cardFor(ctx, m)
 	a.decorateRequestViews(ctx, &m)
 	return m
 }
 
-// DecorateMessageForAgent decorates one message for an agent viewer. Every
-// agent view (including CoS) strips the Boss page context (viewId/viewUrl):
-// viewUrl is only stored for the Boss page's site record, and CoS reads the
-// current site through page_router action=current. Only the CoS (and Boss)
-// may observe the BossAuthored marker and Boss decidedBy identity; Leader and
-// Niuma views strip the marker and rewrite Boss decidedBy actors to CoS (the
-// author stays CoS).
+// DecorateMessage attaches the derived read-only card projection (if any) to a
+// message and applies the Boss audience projection. Used by every Boss-facing
+// message read path (REST, SSE) and by internal callers; the BossAuthored
+// marker and Boss page context are retained here.
+func (a *App) DecorateMessage(ctx context.Context, m shared.Message) shared.Message {
+	return a.viewerProjection(AudienceBoss, nil).ProjectMessage(ctx, a.decorateMessageFields(ctx, m))
+}
+
+// DecorateMessageForAgent decorates one message for an agent viewer through
+// ViewerProjection: every agent view strips the Boss page context
+// (viewId/viewUrl), and only the CoS (and Boss) may observe the BossAuthored
+// marker and Boss decidedBy identity; Leader and Niuma views strip the marker
+// and rewrite Boss decidedBy actors to CoS (the author stays CoS).
 func (a *App) DecorateMessageForAgent(ctx context.Context, agent shared.Agent, m shared.Message) shared.Message {
-	m = a.DecorateMessage(ctx, m)
-	m.ViewID = ""
-	m.ViewURL = ""
-	if agent.Role != shared.RoleCoS && agent.Role != shared.RoleBoss {
-		m.BossAuthored = false
-		for i := range m.Requests {
-			m.Requests[i].DecidedBy = a.maskBossDecisionActorForViewer(ctx, a.store, m.Requests[i].DecidedBy, agent.Role)
-		}
-		for i := range m.Decisions {
-			m.Decisions[i].DecidedBy = a.maskBossDecisionActorForViewer(ctx, a.store, m.Decisions[i].DecidedBy, agent.Role)
-		}
-	}
-	return m
+	return a.viewerProjection(audienceForAgent(agent), nil).ProjectMessage(ctx, a.decorateMessageFields(ctx, m))
 }
 
 // DecorateMessagesForAgent decorates a slice for one agent viewer, stripping

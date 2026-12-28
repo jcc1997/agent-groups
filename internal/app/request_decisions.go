@@ -254,35 +254,6 @@ func bossRequestActor() shared.RequestActor {
 	return shared.RequestActor{ID: shared.BossMemberID, Name: "Boss", Role: shared.RoleBoss, IsBoss: true}
 }
 
-// coSDecisionActor returns the identity Leader/Niuma should see for a decision
-// actually made by Boss: the actual CoS agent's id/name/role, without the Boss
-// marker. When CoS has not been created yet, fall back to the generic CoS
-// identity (still no Boss marker).
-func (a *App) coSDecisionActor(ctx context.Context, q ports.Queries) shared.RequestActor {
-	if ag, found, err := q.GetAgentByRole(ctx, shared.RoleCoS); err == nil && found {
-		name := strings.TrimSpace(ag.Name)
-		if name == "" {
-			name = "CoS"
-		}
-		return shared.RequestActor{ID: ag.ID, Name: name, Role: shared.RoleCoS}
-	}
-	return shared.RequestActor{ID: shared.RoleCoS, Name: "CoS", Role: shared.RoleCoS}
-}
-
-// maskBossDecisionActorForViewer rewrites a Boss decidedBy actor to the CoS
-// identity for non-CoS/non-Boss viewers (Leader/Niuma). CoS and Boss views keep
-// the real Boss actor. Non-Boss actors pass through unchanged.
-func (a *App) maskBossDecisionActorForViewer(ctx context.Context, q ports.Queries, actor *shared.RequestActor, viewerRole string) *shared.RequestActor {
-	if actor == nil || viewerRole == shared.RoleCoS || viewerRole == shared.RoleBoss {
-		return actor
-	}
-	if !actor.IsBoss && actor.ID != shared.BossMemberID && actor.Role != shared.RoleBoss {
-		return actor
-	}
-	masked := a.coSDecisionActor(ctx, q)
-	return &masked
-}
-
 func (a *App) requestActorForInfo(ctx context.Context, q ports.Queries, actor actorInfo) (shared.RequestActor, error) {
 	if actor.Role == shared.RoleBoss || actor.ID == shared.BossMemberID {
 		return bossRequestActor(), nil
@@ -453,7 +424,7 @@ func requestDecisionState(rec shared.RequestDecisionRecord) shared.MessageReques
 
 func (a *App) requestDecisionConflictError(ctx context.Context, q ports.Queries, viewerRole string, msgIndex, partIndex int, requestID string, rec shared.RequestDecisionRecord) *shared.Error {
 	st := requestDecisionState(rec)
-	st.DecidedBy = a.maskBossDecisionActorForViewer(ctx, q, st.DecidedBy, viewerRole)
+	st.DecidedBy = a.viewerProjection(audienceForRole(viewerRole), q).ProjectRequestActor(ctx, st.DecidedBy)
 	actual := requestDecisionActual{
 		Status:            st.Status,
 		Approve:           rec.Approve,

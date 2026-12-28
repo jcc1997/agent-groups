@@ -168,7 +168,7 @@ func (a *App) noticeCandidateRooms(ctx context.Context, agent shared.Agent, site
 // surface to the CoS: only @CoS or Boss-authored messages qualify.
 func noticeCoSOfficeQualifies(msgs []shared.Message, cosID string) bool {
 	for _, m := range msgs {
-		if m.BossAuthored || m.AuthorID == shared.BossMemberID || m.AuthorKind == shared.AuthorBoss {
+		if isBossMessage(m) {
 			return true
 		}
 		if mentionsSet(m.Mentions)[cosID] {
@@ -178,37 +178,12 @@ func noticeCoSOfficeQualifies(msgs []shared.Message, cosID string) bool {
 	return false
 }
 
-// noticeAuthorNameForAgent renders the author label for one notice viewer.
-// Only the CoS sees that a CoS-authored message was actually said by Boss;
-// Leader/Niuma views never carry the Boss marker or wording and see a
-// legacy raw-Boss author as the CoS identity.
+// noticeAuthorNameForAgent renders the author label for one notice viewer
+// through ViewerProjection: only the CoS sees that a CoS-authored message was
+// actually said by Boss; Leader/Niuma views never carry the Boss marker or
+// wording and see a legacy raw-Boss author as the CoS identity.
 func (a *App) noticeAuthorNameForAgent(ctx context.Context, agent shared.Agent, m shared.Message) string {
-	name := a.noticeAuthorName(ctx, m)
-	if agent.Role == shared.RoleCoS {
-		if m.BossAuthored {
-			return name + "（Boss 说的）"
-		}
-		return name
-	}
-	if m.BossAuthored || m.AuthorID == shared.BossMemberID || m.AuthorKind == shared.AuthorBoss {
-		if cos, ok, err := a.cosAgent(ctx); err == nil && ok && strings.TrimSpace(cos.Name) != "" {
-			return cos.Name
-		}
-		return "CoS"
-	}
-	return name
-}
-
-func (a *App) noticeAuthorName(ctx context.Context, m shared.Message) string {
-	if m.AuthorID == shared.BossMemberID || m.AuthorKind == shared.AuthorBoss {
-		return "Boss"
-	}
-	if m.AuthorID != "" {
-		if ag, found, err := a.store.GetAgent(ctx, m.AuthorID); err == nil && found && strings.TrimSpace(ag.Name) != "" {
-			return ag.Name
-		}
-	}
-	return m.AuthorID
+	return a.viewerProjection(audienceForAgent(agent), nil).ProjectNoticeAuthor(ctx, m)
 }
 
 // noticeLatestText extracts only text content (never card/request/image/
