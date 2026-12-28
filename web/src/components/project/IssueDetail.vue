@@ -89,6 +89,8 @@ const props = withDefaults(
     onOpenBoard?: () => void
     onOpenLeader?: (agentId: string) => void
     onRetry?: () => void
+    /** Re-runs the failed issue action (cancel/reopen/archive); load errors use `onRetry`. */
+    onRetryAction?: () => void
     onUpdateIssue?: (patch: IssuePatch) => Promise<unknown>
     onOpenPendingRequest?: (url: string) => void
     onEditIssue?: (value: { title: string; waitingOnIssueId: string }) => Promise<void>
@@ -294,9 +296,21 @@ function startEditGoal(): void {
   void nextTick(() => goalInputRef.value?.focus?.())
 }
 
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  const element = target as Element | null
+  return Boolean(element?.closest?.('a, button, input, textarea, select, [contenteditable]'))
+}
+
 function onGoalViewClick(event: MouseEvent): void {
-  const target = event.target as Element | null
-  if (target?.closest('a, button')) return
+  if (isInteractiveTarget(event.target)) return
+  startEditGoal()
+}
+
+/** Enter/Space on an embedded link/control belongs to that control, not the edit block. */
+function onGoalViewKeydown(event: KeyboardEvent): void {
+  if (event.target !== event.currentTarget) return
+  if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return
+  event.preventDefault()
   startEditGoal()
 }
 
@@ -357,8 +371,15 @@ function startEditFrame(): void {
 }
 
 function onFrameViewClick(event: MouseEvent): void {
-  const target = event.target as Element | null
-  if (target?.closest('a, button')) return
+  if (isInteractiveTarget(event.target)) return
+  startEditFrame()
+}
+
+/** Enter/Space on an embedded link/control belongs to that control, not the edit block. */
+function onFrameViewKeydown(event: KeyboardEvent): void {
+  if (event.target !== event.currentTarget) return
+  if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return
+  event.preventDefault()
   startEditFrame()
 }
 
@@ -833,9 +854,11 @@ onBeforeUnmount(() => {
       <ErrorBanner
         v-if="props.actionError"
         class="issue-action-error"
-        :message="props.actionError"
+        message="操作失败，请重试。"
+        :hint="props.actionError"
+        retry-label="重试操作"
         :retrying="props.actionBusy"
-        :on-retry="props.onRetry"
+        :on-retry="props.onRetryAction"
         test-id="issue-action-error"
       />
     </header>
@@ -899,8 +922,7 @@ onBeforeUnmount(() => {
         tabindex="0"
         aria-label="编辑背景和想要的结果"
         @click="onGoalViewClick"
-        @keydown.enter.prevent="startEditGoal"
-        @keydown.space.prevent="startEditGoal"
+        @keydown="onGoalViewKeydown"
       >
         <MarkdownView
           class="issue-markdown-body issue-goal-content"
@@ -957,8 +979,7 @@ onBeforeUnmount(() => {
         tabindex="0"
         aria-label="编辑 Frame"
         @click="onFrameViewClick"
-        @keydown.enter.prevent="startEditFrame"
-        @keydown.space.prevent="startEditFrame"
+        @keydown="onFrameViewKeydown"
       >
         <p v-if="!hasFrame" class="issue-empty issue-frame-empty" data-testid="issue-frame-empty">
           {{ emptyFrameCopy }}
@@ -982,6 +1003,7 @@ onBeforeUnmount(() => {
         v-if="props.error"
         message="issue 加载失败，请重试。"
         :hint="props.error"
+        retry-label="刷新"
         :retrying="props.loading"
         :on-retry="props.onRetry"
         test-id="issue-error"
@@ -1087,6 +1109,7 @@ onBeforeUnmount(() => {
         v-if="props.changesError"
         message="改动记录加载失败，请重试。"
         :hint="props.changesError"
+        retry-label="刷新"
         :retrying="props.changesLoading"
         :on-retry="props.onRetryChanges"
         test-id="issue-changes-error"

@@ -79,6 +79,7 @@ const {
   issueError,
   issueActionBusy,
   issueActionError,
+  retryIssueAction,
   issueChanges,
   issueChangesLoading,
   issueChangesError,
@@ -637,6 +638,7 @@ function selectKnowledgeFile(path: string): void {
               class="issue-project-error"
               message="项目加载失败，请重试。"
               :hint="projectError"
+              retry-label="刷新"
               :retrying="projectLoading"
               :on-retry="refreshIssue"
               test-id="project-error"
@@ -668,6 +670,7 @@ function selectKnowledgeFile(path: string): void {
               :on-open-change-message="openPendingRequest"
               :on-open-leader="openLeader"
               :on-retry="refreshIssue"
+              :on-retry-action="retryIssueAction"
               :on-update-issue="updateSelectedIssue"
               :on-open-pending-request="openPendingRequest"
             />
@@ -677,6 +680,7 @@ function selectKnowledgeFile(path: string): void {
                 v-if="issuePageError"
                 message="加载失败，请重试。"
                 :hint="issuePageError"
+                retry-label="刷新"
                 :retrying="projectLoading || issueLoading"
                 :on-retry="refreshIssue"
                 test-id="issue-page-error"

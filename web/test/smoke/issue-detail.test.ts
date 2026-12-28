@@ -569,6 +569,71 @@ describe('issue detail page', () => {
     expect(framePart).toContain('issue-frame-empty')
   })
 
+  it('UI-11: leaves embedded Control/link keyboard activation alone and enters edit only from the block itself', async () => {
+    const goal = '背景见 [设计文档](https://example.com/design)'
+    const frame = '对照 [验收说明](https://example.com/frame)'
+    const hub = makeHub({ issues: [detailIssue({ goal, frame })] })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
+    const keyDown = (target: Element, key: string): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      target.dispatchEvent(event)
+      return event
+    }
+
+    const goalView = wrapper.get('[data-testid="issue-goal-view"]')
+    const frameView = wrapper.get('[data-testid="issue-frame-view"]')
+    const goalLink = goalView.get('a')
+    const frameLink = frameView.get('a')
+    expect(goalLink.attributes('href')).toBe('https://example.com/design')
+    expect(frameLink.attributes('href')).toBe('https://example.com/frame')
+    // Embedded links stay reachable with Tab (link and its ancestors are not removed from tab order).
+    expect(goalLink.attributes('tabindex')).toBeUndefined()
+    expect(frameLink.attributes('tabindex')).toBeUndefined()
+    ;(goalLink.element as HTMLElement).focus()
+    expect(document.activeElement).toBe(goalLink.element)
+    ;(frameLink.element as HTMLElement).focus()
+    expect(document.activeElement).toBe(frameLink.element)
+
+    // Enter/Space on embedded links bubble up, keep native activation and never open the editor.
+    for (const key of ['Enter', ' ']) {
+      expect(keyDown(goalLink.element, key).defaultPrevented).toBe(false)
+      expect(keyDown(frameLink.element, key).defaultPrevented).toBe(false)
+    }
+    // Other nested controls (e.g. a button inside rendered content) are left to the target too.
+    const embeddedButton = document.createElement('button')
+    embeddedButton.type = 'button'
+    goalView.element.appendChild(embeddedButton)
+    expect(keyDown(embeddedButton, 'Enter').defaultPrevented).toBe(false)
+    expect(keyDown(embeddedButton, ' ').defaultPrevented).toBe(false)
+    expect(wrapper.find('[data-testid="issue-goal-input"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="issue-frame-input"]').exists()).toBe(false)
+
+    // The blocks themselves still enter edit mode from Enter and Space.
+    const goalEnter = keyDown(goalView.element, 'Enter')
+    await nextTick()
+    expect(goalEnter.defaultPrevented).toBe(true)
+    expect(wrapper.find('[data-testid="issue-goal-input"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="issue-goal-input"]').trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    const goalSpace = keyDown(wrapper.get('[data-testid="issue-goal-view"]').element, ' ')
+    await nextTick()
+    expect(goalSpace.defaultPrevented).toBe(true)
+    expect(wrapper.find('[data-testid="issue-goal-input"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="issue-goal-input"]').trigger('keydown', { key: 'Escape' })
+    await nextTick()
+
+    const frameEnter = keyDown(wrapper.get('[data-testid="issue-frame-view"]').element, 'Enter')
+    await nextTick()
+    expect(frameEnter.defaultPrevented).toBe(true)
+    expect(wrapper.find('[data-testid="issue-frame-input"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="issue-frame-input"]').trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    const frameSpace = keyDown(wrapper.get('[data-testid="issue-frame-view"]').element, ' ')
+    await nextTick()
+    expect(frameSpace.defaultPrevented).toBe(true)
+    expect(wrapper.find('[data-testid="issue-frame-input"]').exists()).toBe(true)
+  })
+
   it('guards unsaved drafts on route leave, keeps the draft when blocked, and allows after save/cancel', async () => {
     const hub = makeHub()
     const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
