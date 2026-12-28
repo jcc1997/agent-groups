@@ -197,3 +197,58 @@ func statusesOf(events []Event) []string {
 	}
 	return out
 }
+
+// TestCodexWillRetryErrorKeepsAgentRecoverable drives the real supervisor loop
+// through the fake codex CLI: an app-server `error` notification with
+// willRetry:true must stay non-terminal (no status=error event; diagnostic kept
+// as non-terminal progress) so the retried turn completes and the next turn can
+// still be delivered. Before RT-04 the adapter emitted error, the supervisor
+// marked status=error, and the Hub pinned the agent in terminal error.
+func TestCodexWillRetryErrorKeepsAgentRecoverable(t *testing.T) {
+	installFakeCLI(t, fakeCodexBin, "codex")
+	t.Setenv("FAKE_CODEX_ERROR_WILLRETRY", "1")
+	m := newTestManager(t, nil)
+	sink := newEventSink(m)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	const agentID = "ag-codex-willretry"
+	if err := m.Spawn(ctx, specFor("codex", agentID)); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	sink.waitFor(t, 5*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == agentID })
+
+	if _, err := m.Send(ctx, agentID, "first turn retries", ModeFollowup); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	finished := sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventTurnFinished && ev.AgentID == agentID
+	})
+	if finished.Status != "completed" {
+		t.Fatalf("retried turn finished status = %q, want completed", finished.Status)
+	}
+	if sink.has(func(ev Event) bool {
+		return ev.AgentID == agentID && ev.Type == EventStatus && ev.Status == "error"
+	}) {
+		t.Fatalf("willRetry:true codex error surfaced as terminal status=error: %s", describeEvents(sink.all()))
+	}
+	if !sink.has(func(ev Event) bool {
+		return ev.AgentID == agentID && ev.Type == EventStatus && strings.Contains(ev.Error, "transient stream error")
+	}) {
+		t.Fatalf("willRetry:true codex error lost its diagnostic progress: %s", describeEvents(sink.all()))
+	}
+
+	// The agent must still accept and complete a subsequent delivery.
+	if _, err := m.Send(ctx, agentID, "second turn", ModeFollowup); err != nil {
+		t.Fatalf("Send after retried turn: %v", err)
+	}
+	eventually(t, 5*time.Second, func() bool {
+		n := 0
+		for _, ev := range sink.all() {
+			if ev.Type == EventTurnFinished && ev.AgentID == agentID {
+				n++
+			}
+		}
+		return n >= 2
+	})
+}

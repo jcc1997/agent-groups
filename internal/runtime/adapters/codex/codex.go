@@ -1201,9 +1201,24 @@ func (a *Adapter) onNotification(msg *rpcMessage) {
 			code = "RUNTIME_ERROR"
 		}
 		code, _ = adapterutil.NormalizeError(code, p.Error.Message, false)
+		if p.WillRetry {
+			// Codex app-server retries transient stream failures itself within
+			// the active turn (willRetry:true). Emitting an `error` event here
+			// would make the supervisor classify it as a terminal error and pin
+			// the Hub agent in `error`, where the retried turn's later
+			// running/idle transitions are rejected. Emit a non-terminal retry
+			// progress signal (same shape as Pi's agent_retry) that keeps the
+			// diagnostic code/message instead.
+			a.emitStatus(map[string]any{
+				"phase": "agent_retry", "code": code,
+				"message":  adapterutil.Truncate(p.Error.Message, 2000),
+				"threadId": p.ThreadID, "turnId": p.TurnID, "willRetry": true,
+			})
+			return
+		}
 		a.emit.Event("error", map[string]any{
 			"code": code, "message": adapterutil.Truncate(p.Error.Message, 2000),
-			"threadId": p.ThreadID, "turnId": p.TurnID, "willRetry": p.WillRetry,
+			"threadId": p.ThreadID, "turnId": p.TurnID, "willRetry": false,
 		})
 	case "warning", "configWarning":
 		var p struct {

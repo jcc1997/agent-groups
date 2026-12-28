@@ -382,3 +382,167 @@ func TestCodexTurnTimeoutEmitsOncePerTurn(t *testing.T) {
 		t.Fatalf("adapter exit: %v", err)
 	}
 }
+
+// collectCodexFramesUntilTurnEnd reads adapter frames in order until the
+// current turn's turn.end event, returning every frame seen (including
+// send_result and earlier progress events).
+func collectCodexFramesUntilTurnEnd(t *testing.T, harness *testutil.Harness, timeout time.Duration) []*adapterproto.Frame {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var frames []*adapterproto.Frame
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			t.Fatalf("timed out waiting for turn.end; frames: %v", describeCodexFrames(frames))
+		}
+		frame := harness.WaitFrame(t, remaining, func(*adapterproto.Frame) bool { return true })
+		frames = append(frames, frame)
+		if frame.Type == "event" && frame.Event == "turn.end" {
+			return frames
+		}
+	}
+}
+
+func describeCodexFrames(frames []*adapterproto.Frame) []string {
+	out := make([]string, 0, len(frames))
+	for _, frame := range frames {
+		if frame.Type == "event" {
+			out = append(out, "event:"+frame.Event+" "+string(frame.Data))
+			continue
+		}
+		out = append(out, frame.Type+"(req="+frame.RequestID+")")
+	}
+	return out
+}
+
+// TestCodexWillRetryErrorIsNonTerminalProgress pins RT-04: Codex app-server
+// emits an `error` notification with willRetry:true before retrying a
+// transient stream failure itself. The adapter must not turn that into a
+// terminal `error` event (the supervisor would drive the Hub agent into
+// terminal `error`, where the later turn.completed idle transition is
+// rejected); it keeps the diagnostic as non-terminal retry progress, and the
+// retried turn still completes normally.
+func TestCodexWillRetryErrorIsNonTerminalProgress(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
+	testutil.InstallFakeCLI(t, fake, "codex")
+	t.Setenv("FAKE_CODEX_ERROR_WILLRETRY", "1")
+
+	harness, _ := startCodex(t, nil)
+	waitReady(t, harness, "thread-1")
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "retry-1", Text: "retry me", Mode: "followup"})
+	frames := collectCodexFramesUntilTurnEnd(t, harness, 5*time.Second)
+
+	var sendOK bool
+	var retryProgress *adapterproto.Frame
+	for _, frame := range frames {
+		if frame.Type == "send_result" && frame.RequestID == "retry-1" {
+			sendOK = frame.OKValue()
+		}
+		if frame.Type != "event" {
+			continue
+		}
+		if frame.Event == "error" {
+			t.Fatalf("willRetry:true Codex error emitted a terminal error event: %s", frame.Data)
+		}
+		if frame.Event != "status" {
+			continue
+		}
+		var data struct {
+			Phase string `json:"phase"`
+		}
+		_ = json.Unmarshal(frame.Data, &data)
+		if data.Phase == "agent_retry" {
+			retryProgress = frame
+		}
+	}
+	if !sendOK {
+		t.Fatalf("send_result retry-1 not ok; frames: %v", describeCodexFrames(frames))
+	}
+	if retryProgress == nil {
+		t.Fatalf("willRetry:true error lost its diagnostic progress event; frames: %v", describeCodexFrames(frames))
+	}
+	var progress struct {
+		Phase     string `json:"phase"`
+		Code      string `json:"code"`
+		Message   string `json:"message"`
+		WillRetry *bool  `json:"willRetry"`
+		ThreadID  string `json:"threadId"`
+		TurnID    string `json:"turnId"`
+	}
+	if err := json.Unmarshal(retryProgress.Data, &progress); err != nil {
+		t.Fatalf("decode agent_retry progress: %v", err)
+	}
+	if progress.Code != "streamDisconnected" || !strings.Contains(progress.Message, "transient stream error") ||
+		progress.WillRetry == nil || !*progress.WillRetry {
+		t.Fatalf("agent_retry progress lost diagnostic fields: %+v", progress)
+	}
+	if progress.ThreadID != "thread-1" || progress.TurnID != "turn-1" {
+		t.Fatalf("agent_retry progress thread/turn = %q/%q, want thread-1/turn-1", progress.ThreadID, progress.TurnID)
+	}
+	last := frames[len(frames)-1]
+	var end struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(last.Data, &end); err != nil || end.Reason != "completed" {
+		t.Fatalf("turn.end reason = %q (err=%v), want completed after retry", end.Reason, err)
+	}
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+// TestCodexTerminalErrorEmitsTerminalErrorEvent pins the other half of RT-04:
+// Codex app-server `error` notifications with willRetry:false remain terminal
+// error events with the diagnostic code/message (no retryable=true).
+func TestCodexTerminalErrorEmitsTerminalErrorEvent(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
+	testutil.InstallFakeCLI(t, fake, "codex")
+	t.Setenv("FAKE_CODEX_ERROR_WILLRETRY", "0")
+
+	harness, _ := startCodex(t, nil)
+	waitReady(t, harness, "thread-1")
+	harness.Send(t, adapterproto.Inbound{Type: "send", RequestID: "terminal-1", Text: "fail me", Mode: "followup"})
+	frames := collectCodexFramesUntilTurnEnd(t, harness, 5*time.Second)
+
+	var errFrame *adapterproto.Frame
+	for _, frame := range frames {
+		if frame.Type == "event" && frame.Event == "error" {
+			errFrame = frame
+		}
+	}
+	if errFrame == nil {
+		t.Fatalf("willRetry:false Codex error produced no terminal error event; frames: %v", describeCodexFrames(frames))
+	}
+	var data struct {
+		Code      string `json:"code"`
+		Message   string `json:"message"`
+		WillRetry *bool  `json:"willRetry"`
+		Retryable *bool  `json:"retryable"`
+	}
+	if err := json.Unmarshal(errFrame.Data, &data); err != nil {
+		t.Fatalf("decode terminal error: %v", err)
+	}
+	if data.Code != "streamDisconnected" || !strings.Contains(data.Message, "transient stream error") {
+		t.Fatalf("terminal error lost diagnostic fields: %+v", data)
+	}
+	if data.WillRetry == nil || *data.WillRetry {
+		t.Fatalf("terminal error willRetry = %v, want false", data.WillRetry)
+	}
+	if data.Retryable != nil && *data.Retryable {
+		t.Fatalf("terminal error must not be retryable: %+v", data)
+	}
+	last := frames[len(frames)-1]
+	var end struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(last.Data, &end); err != nil || end.Reason != "failed" {
+		t.Fatalf("turn.end reason = %q (err=%v), want failed", end.Reason, err)
+	}
+
+	harness.Send(t, adapterproto.Inbound{Type: "stop"})
+	if err := harness.WaitExit(t, 10*time.Second); err != nil {
+		t.Fatalf("adapter exit: %v", err)
+	}
+}
