@@ -802,8 +802,15 @@ func (c *checker) checkF10() error {
 	if err != nil {
 		return err
 	}
+	var protocolFiles []*sourceFile
+	if protoPkg, ok := c.g.byRel["internal/protocol"]; ok {
+		protocolFiles, err = c.g.files(protoPkg)
+		if err != nil {
+			return err
+		}
+	}
 	c.checkF10FrameTypes(wireFiles)
-	c.checkF10AgentSpec(wireFiles)
+	c.checkF10AgentSpec(wireFiles, protocolFiles)
 	c.checkF10NodeDial(nodeFiles)
 	return nil
 }
@@ -866,20 +873,110 @@ func (c *checker) checkF10FrameTypes(files []*sourceFile) {
 	}
 }
 
-func embeddedFieldName(expr ast.Expr) string {
+// embeddedTypeRef resolves an embedded field's type reference to a package
+// name and type name (unwrapping a pointer). Unqualified types belong to the
+// declaring package.
+func embeddedTypeRef(currentPkg string, expr ast.Expr) (pkg, name string) {
 	switch e := expr.(type) {
-	case *ast.Ident:
-		return e.Name
-	case *ast.SelectorExpr:
-		return e.Sel.Name
 	case *ast.StarExpr:
-		return embeddedFieldName(e.X)
+		return embeddedTypeRef(currentPkg, e.X)
+	case *ast.Ident:
+		return currentPkg, e.Name
+	case *ast.SelectorExpr:
+		if id, ok := e.X.(*ast.Ident); ok {
+			return id.Name, e.Sel.Name
+		}
 	}
-	return ""
+	return "", ""
 }
 
-func (c *checker) checkF10AgentSpec(files []*sourceFile) {
+type f10SpecStructDecl struct {
+	file *sourceFile
+	pkg  string
+	st   *ast.StructType
+}
+
+func (c *checker) checkF10AgentSpec(files []*sourceFile, embeddedFiles []*sourceFile) {
+	// Resolve embedded neutral DTO structs too (for example
+	// internal/protocol.AgentSpec embedded by nodewire.AgentSpec), so the F10
+	// "no node/peer address field" rule cannot be bypassed by embedding.
+	decls := map[string]map[string]f10SpecStructDecl{}
+	for _, f := range append(append([]*sourceFile{}, files...), embeddedFiles...) {
+		pkg := f.ast.Name.Name
+		if decls[pkg] == nil {
+			decls[pkg] = map[string]f10SpecStructDecl{}
+		}
+		for _, d := range f.ast.Decls {
+			gd, ok := d.(*ast.GenDecl)
+			if !ok || gd.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				st, ok := ts.Type.(*ast.StructType)
+				if !ok || st.Fields == nil {
+					continue
+				}
+				decls[pkg][ts.Name.Name] = f10SpecStructDecl{file: f, pkg: pkg, st: st}
+			}
+		}
+	}
+
 	found := false
+	visited := map[*ast.StructType]bool{}
+	var inspect func(d f10SpecStructDecl)
+	inspect = func(d f10SpecStructDecl) {
+		if visited[d.st] {
+			return
+		}
+		visited[d.st] = true
+		for _, field := range d.st.Fields.List {
+			names := make([]string, 0, len(field.Names))
+			for _, name := range field.Names {
+				names = append(names, name.Name)
+			}
+			if len(names) == 0 {
+				_, embedded := embeddedTypeRef(d.pkg, field.Type)
+				if embedded != "" {
+					names = append(names, embedded)
+				}
+			}
+			jsonName := ""
+			if field.Tag != nil {
+				if raw, err := strconv.Unquote(field.Tag.Value); err == nil {
+					if tag := reflect.StructTag(raw).Get("json"); tag != "" {
+						jsonName = strings.Split(tag, ",")[0]
+					}
+				}
+			}
+			bad := false
+			for _, name := range names {
+				if addressFieldPattern.MatchString(name) {
+					bad = true
+				}
+			}
+			if jsonName != "" && addressFieldPattern.MatchString(jsonName) {
+				bad = true
+			}
+			if bad {
+				label := strings.Join(names, ",")
+				c.violate(RuleF10HubOnlyProtocol, d.file.rel, lineOf(d.file.fset, field.Pos()), "",
+					fmt.Sprintf("nodewire.AgentSpec field %q (json %q) carries a node/peer address; F10 allows Hub-only routing", label, jsonName))
+			}
+			if len(field.Names) == 0 {
+				pkg, typName := embeddedTypeRef(d.pkg, field.Type)
+				if typName != "" {
+					if pd, ok := decls[pkg][typName]; ok {
+						inspect(pd)
+					}
+				}
+			}
+		}
+	}
+
 	for _, f := range files {
 		ast.Inspect(f.ast, func(n ast.Node) bool {
 			ts, ok := n.(*ast.TypeSpec)
@@ -891,39 +988,7 @@ func (c *checker) checkF10AgentSpec(files []*sourceFile) {
 			if !ok || st.Fields == nil {
 				return true
 			}
-			for _, field := range st.Fields.List {
-				names := make([]string, 0, len(field.Names))
-				for _, name := range field.Names {
-					names = append(names, name.Name)
-				}
-				if len(names) == 0 {
-					if embedded := embeddedFieldName(field.Type); embedded != "" {
-						names = append(names, embedded)
-					}
-				}
-				jsonName := ""
-				if field.Tag != nil {
-					if raw, err := strconv.Unquote(field.Tag.Value); err == nil {
-						if tag := reflect.StructTag(raw).Get("json"); tag != "" {
-							jsonName = strings.Split(tag, ",")[0]
-						}
-					}
-				}
-				bad := false
-				for _, name := range names {
-					if addressFieldPattern.MatchString(name) {
-						bad = true
-					}
-				}
-				if jsonName != "" && addressFieldPattern.MatchString(jsonName) {
-					bad = true
-				}
-				if bad {
-					label := strings.Join(names, ",")
-					c.violate(RuleF10HubOnlyProtocol, f.rel, lineOf(f.fset, field.Pos()), "",
-						fmt.Sprintf("nodewire.AgentSpec field %q (json %q) carries a node/peer address; F10 allows Hub-only routing", label, jsonName))
-				}
-			}
+			inspect(f10SpecStructDecl{file: f, pkg: f.ast.Name.Name, st: st})
 			return true
 		})
 	}

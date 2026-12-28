@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/adapterutil"
 	"agent-groups/internal/runtime/adapters/testutil"
@@ -52,11 +53,13 @@ func startInternalAdapter(t *testing.T, mutate func(*Config), edit func(*Adapter
 	dir := t.TempDir()
 	cfg := Config{
 		Config: adapterproto.Config{
-			AgentID:        "ag-opencode-internal",
-			Runtime:        "opencode",
-			Cwd:            dir,
-			PermissionMode: "workspace-write",
-			Env:            map[string]string{"AG_AGENT_DIR": dir},
+			AgentSpec: protocol.AgentSpec{
+				AgentID:        "ag-opencode-internal",
+				Runtime:        "opencode",
+				PermissionMode: "workspace-write",
+			},
+			Cwd: dir,
+			Env: map[string]string{"AG_AGENT_DIR": dir},
 		},
 		OpencodeBin: testutil.Build(t, "internal/runtime/adapters/opencode/testdata/fakeopencode"),
 	}
@@ -98,7 +101,12 @@ func waitInternalEvent(t *testing.T, h *testutil.Harness, event string, pred fun
 // 20s, nodeBroker nodeDeliverAckTimeout 20s) so a hung POST /prompt returns a
 // deterministic failure before the upper layer times out.
 func TestDefaultPromptTimeoutBelowUpstreamAckBudget(t *testing.T) {
-	a, err := New(Config{Config: adapterproto.Config{AgentID: "ag", Runtime: Name}})
+	a, err := New(Config{Config: adapterproto.Config{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "ag",
+			Runtime: Name,
+		},
+	}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -175,7 +183,12 @@ func TestSlowPromptTimesOutWithinBudget(t *testing.T) {
 func TestStalePromptResultsAreIgnored(t *testing.T) {
 	newGuardAdapter := func(t *testing.T) (*Adapter, *bytes.Buffer) {
 		t.Helper()
-		a, err := New(Config{Config: adapterproto.Config{AgentID: "ag", Runtime: Name}})
+		a, err := New(Config{Config: adapterproto.Config{
+			AgentSpec: protocol.AgentSpec{
+				AgentID: "ag",
+				Runtime: Name,
+			},
+		}})
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}

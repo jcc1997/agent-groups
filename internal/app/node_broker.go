@@ -695,9 +695,9 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 		}
 		eventTurnActive := (*bool)(nil)
 		switch we.Type {
-		case string(runtime.EventTurnStarted):
+		case runtime.EventTurnStarted:
 			eventTurnActive = boolPtrFlag(true)
-		case string(runtime.EventTurnFinished):
+		case runtime.EventTurnFinished:
 			eventTurnActive = boolPtrFlag(false)
 		}
 		if we.SessionID != "" || we.RuntimeVersion != "" || we.BootID != "" || eventTurnActive != nil || we.TurnRev > 0 {
@@ -724,25 +724,10 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			})
 			b.mu.Unlock()
 		}
-		ev := runtime.Event{
-			Type:             runtime.EventType(we.Type),
-			AgentID:          we.AgentID,
-			TurnID:           we.TurnID,
-			Text:             we.Text,
-			Status:           we.Status,
-			Error:            we.Error,
-			Traceparent:      we.Traceparent,
-			SessionID:        we.SessionID,
-			RuntimeVersion:   we.RuntimeVersion,
-			ErrorCode:        we.ErrorCode,
-			ErrorRetryable:   we.ErrorRetryable,
-			ErrorRecoverable: we.ErrorRecoverable,
-			EventSeq:         we.EventSeq,
-			TurnToken:        we.TurnToken,
-			BootID:           we.BootID,
-			TurnRev:          we.TurnRev,
-			Usage:            we.Usage,
-		}
+		// Both nodewire.AgentEvent and runtime.Event are the neutral
+		// protocol.Event: conversion carries every shared field by construction.
+		ev := runtime.Event(we)
+
 		select {
 		case b.events <- ev:
 		default:
@@ -856,12 +841,6 @@ func specToWire(spec runtime.AgentSpec) (nodewire.AgentSpec, error) {
 		return nodewire.AgentSpec{}, shared.BadArg("agent MCP token is missing from runtime spec").
 			WithHint("the hub stores the raw agent token in <data>/agents/<id>.json; ensure it exists before starting the agent")
 	}
-	skills := make([]nodewire.Skill, 0, len(spec.Skills))
-	for _, skill := range spec.Skills {
-		skills = append(skills, nodewire.Skill{
-			ID: skill.ID, Title: skill.Title, Description: skill.Description, Content: skill.Content,
-		})
-	}
 	gitAuthorName := strings.TrimSpace(spec.Env["GIT_AUTHOR_NAME"])
 	gitAuthorEmail := strings.TrimSpace(spec.Env["GIT_AUTHOR_EMAIL"])
 	gitCommitterName := strings.TrimSpace(spec.Env["GIT_COMMITTER_NAME"])
@@ -872,32 +851,15 @@ func specToWire(spec runtime.AgentSpec) (nodewire.AgentSpec, error) {
 	if gitCommitterEmail == "" {
 		gitCommitterEmail = gitAuthorEmail
 	}
+	shared := spec.AgentSpec
+	shared.TokenEnv = tokenEnv
 	return nodewire.AgentSpec{
-		AgentID:           spec.AgentID,
-		Runtime:           spec.Runtime,
-		Model:             spec.Model,
-		Provider:          spec.Provider,
-		SessionID:         spec.SessionID,
-		PermissionMode:    spec.PermissionMode,
-		MCPURL:            spec.MCPURL,
-		TokenEnv:          tokenEnv,
+		AgentSpec:         shared,
 		Token:             token,
 		GitAuthorName:     gitAuthorName,
 		GitAuthorEmail:    gitAuthorEmail,
 		GitCommitterName:  gitCommitterName,
 		GitCommitterEmail: gitCommitterEmail,
-		Role:              spec.Role,
-		LeaderID:          spec.LeaderID,
-		RoleTemplate:      spec.RoleTemplate,
-		ProjectID:         spec.ProjectID,
-		MaxNiuma:          spec.MaxNiuma,
-		Branch:            spec.Branch,
-		SystemPrompt:      spec.SystemPrompt,
-		Skills:            skills,
-		SkillMode:         spec.SkillMode,
-		Guidance:          spec.Guidance,
-		TurnTimeoutMs:     spec.TurnTimeoutMs,
-		FollowupQueueMax:  spec.FollowupQueueMax,
 	}, nil
 }
 

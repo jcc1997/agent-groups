@@ -1728,8 +1728,12 @@ const flowDefs = {
         check(/^(node|hub)\./.test(ft), `unexpected nodewire frame type "${ft}" (must be node.→hub or hub.→node)`);
         check(!/peer|p2p|node2node|direct|relay|forward/i.test(ft), `nodewire exposes a node-to-node style frame "${ft}"`);
       }
-      const specBlock = (nodewireSrc.match(/type AgentSpec struct \{[\s\S]*?\n\}/) || [''])[0];
-      check(specBlock.length > 0, 'AgentSpec struct not found in nodewire source');
+      const protocolSrc = fs.readFileSync(path.join(repoRoot, 'internal/protocol/protocol.go'), 'utf8');
+      const specBlock = [
+        (protocolSrc.match(/type AgentSpec struct \{[\s\S]*?\n\}/) || [''])[0],
+        (nodewireSrc.match(/type AgentSpec struct \{[\s\S]*?\n\}/) || [''])[0],
+      ].join('\n');
+      check(specBlock.trim().length > 0, 'AgentSpec struct not found in protocol/nodewire source');
       check(!/json:"[^"]*(node(?:url|addr|host|endpoint)|peer|p2p|othernode|targetnode)[^"]*"/i.test(specBlock),
         'AgentSpec carries a node/peer address field');
       const nodeFiles = fs.readdirSync(path.join(repoRoot, 'internal/node')).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'));

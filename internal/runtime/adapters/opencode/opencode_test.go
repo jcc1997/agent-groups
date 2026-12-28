@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/opencode"
 	"agent-groups/internal/runtime/adapters/testutil"
@@ -26,11 +27,13 @@ func startAdapter(t *testing.T, agentDir string, mutate func(*opencode.Config)) 
 	t.Helper()
 	cfg := opencode.Config{
 		Config: adapterproto.Config{
-			AgentID:        "ag-opencode-test",
-			Runtime:        "opencode",
-			Cwd:            agentDir,
-			PermissionMode: "workspace-write",
-			Env:            map[string]string{"AG_AGENT_DIR": agentDir},
+			AgentSpec: protocol.AgentSpec{
+				AgentID:        "ag-opencode-test",
+				Runtime:        "opencode",
+				PermissionMode: "workspace-write",
+			},
+			Cwd: agentDir,
+			Env: map[string]string{"AG_AGENT_DIR": agentDir},
 		},
 		OpencodeBin: fakeBin(t),
 	}

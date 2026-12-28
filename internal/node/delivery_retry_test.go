@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
@@ -32,7 +33,12 @@ func TestExecutorFailedAckNotServedFromDoneCache(t *testing.T) {
 			t.Cleanup(func() { _ = exec.Close() })
 
 			agentID := fmt.Sprintf("agent-queue-full-%d", seq)
-			start := startFrame("cmd-start-"+agentID, agentID, nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"})
+			start := startFrame("cmd-start-"+agentID, agentID, nodewire.AgentSpec{
+				AgentSpec: protocol.AgentSpec{
+					AgentID: agentID,
+					Runtime: "fake",
+				},
+			})
 			if ack := dispatchAck(t, exec, start); ack.ErrorCode != "" {
 				t.Fatalf("start ack = %+v, want success", ack)
 			}

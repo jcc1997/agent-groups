@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"agent-groups/internal/protocol"
 )
 
 const testDSHGitToken = "gho_dummy_runtime_env_token_not_real"
@@ -166,8 +168,10 @@ func TestDshEnvAppliesGitAuthShape(t *testing.T) {
 	isolateRuntimeGitEnvForTest(t)
 	sup := &agentSupervisor{
 		spec: AgentSpec{
-			AgentID: "agent-dsh",
-			Env:     map[string]string{"GH_TOKEN": testDSHGitToken},
+			AgentSpec: protocol.AgentSpec{
+				AgentID: "agent-dsh",
+			},
+			Env: map[string]string{"GH_TOKEN": testDSHGitToken},
 		},
 		dir:     "/tmp/test-agent-dir",
 		workDir: "/tmp/test-agent-work",
@@ -244,7 +248,12 @@ func TestDSHEnvGitIdentityOverridesHost(t *testing.T) {
 			specEnv[key] = value
 		}
 		sup := &agentSupervisor{
-			spec:    AgentSpec{AgentID: "agent-dsh-identity", Env: specEnv},
+			spec: AgentSpec{
+				AgentSpec: protocol.AgentSpec{
+					AgentID: "agent-dsh-identity",
+				},
+				Env: specEnv,
+			},
 			dir:     "/tmp/test-agent-dir",
 			workDir: "/tmp/test-agent-work",
 			dshHome: "/tmp/test-dsh-home",

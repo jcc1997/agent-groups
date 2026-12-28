@@ -27,6 +27,8 @@ import (
 	"fmt"
 	"io"
 	"sync"
+
+	"agent-groups/internal/protocol"
 )
 
 // Protocol is the driver protocol version carried by ready.protocol.
@@ -74,16 +76,40 @@ type Driver interface {
 }
 
 // Skill is one resolved skill (metadata for audit; the composed prompt already
-// contains the skill text, so it is not injected separately).
-type Skill struct {
-	ID      string `json:"id"`
-	Title   string `json:"title,omitempty"`
-	Content string `json:"content,omitempty"`
-}
+// contains the skill text, so it is not injected separately). It is the
+// neutral protocol.Skill shared with runtime and nodewire.
+type Skill = protocol.Skill
 
 // Config is <data>/agents/<id>/adapter-config.json (D2 §4). Adapters may embed
 // it and add runtime-specific optional fields.
+//
+// It embeds the neutral protocol.AgentSpec (shared with runtime.AgentSpec and
+// nodewire.AgentSpec) and adds only the adapter-config-local shape: Cwd, the
+// nested MCP/Limits blocks, RuntimeBin/RuntimeArgs, the in-memory-only Env and
+// WorktreePath. The on-disk JSON shape is preserved verbatim by MarshalJSON
+// (agentId/runtime/model/... plus mcp/limits), excluding prompt fields, Skills
+// and Env so prompts and secrets never reach adapter-config.json.
 type Config struct {
+	protocol.AgentSpec
+
+	Cwd          string   `json:"cwd,omitempty"`
+	MCP          MCP      `json:"mcp,omitempty"`
+	Limits       Limits   `json:"limits,omitempty"`
+	RuntimeBin   string   `json:"runtimeBin,omitempty"`
+	RuntimeArgs  []string `json:"runtimeArgs,omitempty"`
+	WorktreePath string   `json:"worktreePath,omitempty"`
+
+	// Env carries per-agent environment overrides (agent token, provider
+	// credentials) from the manager to the in-process driver (D2 v0.3 §1.2).
+	// It is deliberately never serialized so secrets never reach the on-disk
+	// adapter-config.json (D2 §6: secrets only through the process environment).
+	Env map[string]string `json:"-"`
+}
+
+// configDoc is the on-disk adapter-config.json shape (D2 §4). It is kept
+// separate from Config so the embedded protocol.AgentSpec's wire tags (which
+// include systemPrompt/guidance/skills) never reach the file.
+type configDoc struct {
 	AgentID        string   `json:"agentId"`
 	Runtime        string   `json:"runtime"`
 	Model          string   `json:"model,omitempty"`
@@ -96,30 +122,39 @@ type Config struct {
 	TokenEnv       string   `json:"tokenEnv,omitempty"`
 	RuntimeBin     string   `json:"runtimeBin,omitempty"`
 	RuntimeArgs    []string `json:"runtimeArgs,omitempty"`
+	Role           string   `json:"role,omitempty"`
+	LeaderID       string   `json:"leaderId,omitempty"`
+	RoleTemplate   string   `json:"roleTemplate,omitempty"`
+	ProjectID      string   `json:"projectId,omitempty"`
+	WorktreePath   string   `json:"worktreePath,omitempty"`
+	Branch         string   `json:"branch,omitempty"`
+	MaxNiuma       int      `json:"maxNiuma,omitempty"`
+}
 
-	// Env carries per-agent environment overrides (agent token, provider
-	// credentials) from the manager to the in-process driver (D2 v0.3 §1.2).
-	// It is deliberately json:"-" so secrets never reach the on-disk
-	// adapter-config.json (D2 §6: secrets only through the process environment).
-	Env map[string]string `json:"-"`
-
-	// ----- Stage 4 remediation (B1/B2): identity / workspace metadata -----
-	Role         string `json:"role,omitempty"`
-	LeaderID     string `json:"leaderId,omitempty"`
-	RoleTemplate string `json:"roleTemplate,omitempty"`
-	ProjectID    string `json:"projectId,omitempty"`
-	WorktreePath string `json:"worktreePath,omitempty"`
-	Branch       string `json:"branch,omitempty"`
-	MaxNiuma     int    `json:"maxNiuma,omitempty"`
-
-	// ----- prompt injection (lead ruling Q1/Q3): app-composed final text -----
-	// SystemPrompt is the FINAL composed instruction text (six layers + skill
-	// texts + guidance + envelope/hard rules). Drivers inject it verbatim:
-	// Claude/Pi --append-system-prompt, Codex developerInstructions. Same-shaped
-	// Cwd/WorktreePath is applied by the driver as the vendor CLI working dir.
-	SystemPrompt string  `json:"-"`
-	Guidance     string  `json:"-"`
-	Skills       []Skill `json:"-"`
+// MarshalJSON writes the D2 §4 adapter-config.json shape without Env, Skills,
+// SystemPrompt or Guidance.
+func (c Config) MarshalJSON() ([]byte, error) {
+	return json.Marshal(configDoc{
+		AgentID:        c.AgentID,
+		Runtime:        c.Runtime,
+		Model:          c.Model,
+		Provider:       c.Provider,
+		Cwd:            c.Cwd,
+		SessionID:      c.SessionID,
+		PermissionMode: c.PermissionMode,
+		MCP:            c.MCP,
+		Limits:         c.Limits,
+		TokenEnv:       c.TokenEnv,
+		RuntimeBin:     c.RuntimeBin,
+		RuntimeArgs:    c.RuntimeArgs,
+		Role:           c.Role,
+		LeaderID:       c.LeaderID,
+		RoleTemplate:   c.RoleTemplate,
+		ProjectID:      c.ProjectID,
+		WorktreePath:   c.WorktreePath,
+		Branch:         c.Branch,
+		MaxNiuma:       c.MaxNiuma,
+	})
 }
 
 // MCP describes the shared HTTP MCP endpoint the runtime should mount (D2 §4).

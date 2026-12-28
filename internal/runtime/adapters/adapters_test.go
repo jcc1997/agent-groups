@@ -3,6 +3,7 @@ package adapters_test
 import (
 	"testing"
 
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters"
 )
@@ -12,9 +13,11 @@ import (
 func TestNewDriver(t *testing.T) {
 	for _, runtimeName := range []string{adapters.RuntimeCodex, adapters.RuntimeClaude, adapters.RuntimePi, adapters.RuntimeOpencode} {
 		driver, err := adapters.NewDriver(runtimeName, adapterproto.Config{
-			AgentID: "ag-test",
-			Runtime: runtimeName,
-			Cwd:     t.TempDir(),
+			AgentSpec: protocol.AgentSpec{
+				AgentID: "ag-test",
+				Runtime: runtimeName,
+			},
+			Cwd: t.TempDir(),
 		})
 		if err != nil || driver == nil {
 			t.Fatalf("NewDriver(%q) = %v, %v; want a driver", runtimeName, driver, err)

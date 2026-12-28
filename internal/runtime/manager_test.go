@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime/adapterproto"
 )
 
@@ -215,12 +216,14 @@ func describeEvents(events []Event) string {
 
 func specFor(runtimeName, agentID string) AgentSpec {
 	return AgentSpec{
-		AgentID:        agentID,
-		Runtime:        runtimeName,
-		Model:          "test-model",
-		Provider:       "opencode-go",
-		PermissionMode: "workspace-write",
-		Env:            map[string]string{"AG_AGENT_TOKEN": "aga_testtoken_" + agentID},
+		AgentSpec: protocol.AgentSpec{
+			AgentID:        agentID,
+			Runtime:        runtimeName,
+			Model:          "test-model",
+			Provider:       "opencode-go",
+			PermissionMode: "workspace-write",
+		},
+		Env: map[string]string{"AG_AGENT_TOKEN": "aga_testtoken_" + agentID},
 	}
 }
 
@@ -953,10 +956,20 @@ func TestOrphanCleanupKillsProcessGroupChildren(t *testing.T) {
 func TestSpawnUnknownAndInvalidSpecs(t *testing.T) {
 	m := newTestManager(t, nil)
 	ctx := context.Background()
-	if err := m.Spawn(ctx, AgentSpec{AgentID: "", Runtime: "dsh"}); !IsCode(err, CodeInvalidSpec) {
+	if err := m.Spawn(ctx, AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "",
+			Runtime: "dsh",
+		},
+	}); !IsCode(err, CodeInvalidSpec) {
 		t.Fatalf("empty agent id error = %v", err)
 	}
-	if err := m.Spawn(ctx, AgentSpec{AgentID: "a", Runtime: "bogus"}); !IsCode(err, CodeInvalidSpec) {
+	if err := m.Spawn(ctx, AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "a",
+			Runtime: "bogus",
+		},
+	}); !IsCode(err, CodeInvalidSpec) {
 		t.Fatalf("unknown runtime error = %v", err)
 	}
 	if _, err := m.Send(ctx, "missing", "hi", ModeFollowup); !IsCode(err, CodeAgentNotFound) {

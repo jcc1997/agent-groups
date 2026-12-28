@@ -17,6 +17,7 @@ import (
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
@@ -294,7 +295,14 @@ func TestRunWSStartDeliverEventsRevoke(t *testing.T) {
 	// A start payload larger than coder/websocket's default 32KB read limit
 	// must pass: Node calls conn.SetReadLimit(nodewire.MaxFrameBytes).
 	bigPrompt := strings.Repeat("system-prompt-line\n", 6000) // ~114KB
-	spec := nodewire.AgentSpec{AgentID: "leader-ws", Runtime: "fake", Role: "leader", SystemPrompt: bigPrompt}
+	spec := nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID:      "leader-ws",
+			Runtime:      "fake",
+			Role:         "leader",
+			SystemPrompt: bigPrompt,
+		},
+	}
 	hub.send(t, startFrame("cmd_start_ws", "leader-ws", spec))
 	ack := hub.waitAck(t, "cmd_start_ws")
 	if ack.ErrorCode != "" || ack.Error != "" {
@@ -469,7 +477,12 @@ func TestRunWSDoesNotBlockReadLoopOnSlowSpawn(t *testing.T) {
 	}()
 	hub.waitHello(t)
 
-	hub.send(t, startFrame("cmd_slow", "slow-agent", nodewire.AgentSpec{AgentID: "slow-agent", Runtime: "fake"}))
+	hub.send(t, startFrame("cmd_slow", "slow-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "slow-agent",
+			Runtime: "fake",
+		},
+	}))
 	select {
 	case <-spawnStarted:
 	case <-time.After(5 * time.Second):
@@ -478,7 +491,12 @@ func TestRunWSDoesNotBlockReadLoopOnSlowSpawn(t *testing.T) {
 
 	// Spawn is blocked, yet the read loop must accept and process the next
 	// command for a different agent promptly.
-	hub.send(t, startFrame("cmd_fast", "fast-agent", nodewire.AgentSpec{AgentID: "fast-agent", Runtime: "fake"}))
+	hub.send(t, startFrame("cmd_fast", "fast-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "fast-agent",
+			Runtime: "fake",
+		},
+	}))
 	fast := hub.waitAck(t, "cmd_fast")
 	if fast.ErrorCode != "" || fast.SessionID != "sess-fast-agent" {
 		t.Fatalf("fast agent ack = %+v", fast)

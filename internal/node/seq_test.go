@@ -11,6 +11,7 @@ import (
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
@@ -25,7 +26,14 @@ func TestExecutorSeqDeliveryIdempotent(t *testing.T) {
 	mcp := newMCPStub(t)
 	events := collectExecutorEvents(exec)
 
-	spec := nodewire.AgentSpec{AgentID: "seq-agent", Runtime: "fake", MCPURL: mcp.server.URL, Token: "seq-secret-token"}
+	spec := nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "seq-agent",
+			Runtime: "fake",
+			MCPURL:  mcp.server.URL,
+		},
+		Token: "seq-secret-token",
+	}
 	if ack := dispatchAck(t, exec, startFrame("cmd_seq_start", "seq-agent", spec)); ack.ErrorCode != "" {
 		t.Fatalf("start failed: %+v", ack)
 	}
@@ -147,7 +155,12 @@ func TestExecutorSeqFailureDoesNotAdvanceCheckpoint(t *testing.T) {
 	exec := newExecutor(stub, t.TempDir(), dataDir, "test-version", testLogger())
 	t.Cleanup(func() { _ = exec.Close() })
 
-	if ack := dispatchAck(t, exec, startFrame("cmd_seqfail_start", "seq-fail", nodewire.AgentSpec{AgentID: "seq-fail", Runtime: "fake"})); ack.ErrorCode != "" {
+	if ack := dispatchAck(t, exec, startFrame("cmd_seqfail_start", "seq-fail", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "seq-fail",
+			Runtime: "fake",
+		},
+	})); ack.ErrorCode != "" {
 		t.Fatalf("start failed: %+v", ack)
 	}
 
@@ -223,7 +236,14 @@ func TestExecutorSeqSleepingDuplicateDoesNotWake(t *testing.T) {
 	mcp := newMCPStub(t)
 	events := collectExecutorEvents(exec)
 
-	spec := nodewire.AgentSpec{AgentID: "seq-sleeper", Runtime: "fake", MCPURL: mcp.server.URL, Token: "seq-sleeper-token"}
+	spec := nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "seq-sleeper",
+			Runtime: "fake",
+			MCPURL:  mcp.server.URL,
+		},
+		Token: "seq-sleeper-token",
+	}
 	if ack := dispatchAck(t, exec, startFrame("cmd_seqsleep_start", "seq-sleeper", spec)); ack.ErrorCode != "" {
 		t.Fatalf("start failed: %+v", ack)
 	}
@@ -331,7 +351,13 @@ func TestExecutorSeqCheckpointAcrossRestart(t *testing.T) {
 	exec1 := newExecutor(stub1, root, dataDir, "test-version", testLogger())
 	t.Cleanup(func() { _ = exec1.Close() })
 	token := "restart-seq-secret-token"
-	if ack := dispatchAck(t, exec1, startFrame("cmd_rs_start", "restart-seq", nodewire.AgentSpec{AgentID: "restart-seq", Runtime: "fake", Token: token})); ack.ErrorCode != "" {
+	if ack := dispatchAck(t, exec1, startFrame("cmd_rs_start", "restart-seq", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "restart-seq",
+			Runtime: "fake",
+		},
+		Token: token,
+	})); ack.ErrorCode != "" {
 		t.Fatalf("start failed: %+v", ack)
 	}
 	if ack := dispatchAck(t, exec1, deliverFrame("dlv-rs-1", "restart-seq", "one", "followup", 1)); ack.ErrorCode != "" {
@@ -404,7 +430,14 @@ func TestExecutorSeqCheckpointAcrossRestart(t *testing.T) {
 
 	// hub.agent.start revives it with the session id carried by the hub spec
 	// (the node no longer fills an empty spec.SessionID from its own cache).
-	sa := dispatchAck(t, exec2, startFrame("cmd_rs_start2", "restart-seq", nodewire.AgentSpec{AgentID: "restart-seq", Runtime: "fake", Token: token, SessionID: "sess-restart-seq"}))
+	sa := dispatchAck(t, exec2, startFrame("cmd_rs_start2", "restart-seq", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID:   "restart-seq",
+			Runtime:   "fake",
+			SessionID: "sess-restart-seq",
+		},
+		Token: token,
+	}))
 	if sa.ErrorCode != "" || sa.ProcessState != nodewire.ProcessStateActive || sa.SessionID != "sess-restart-seq" {
 		t.Fatalf("start after restart ack = %+v", sa)
 	}
@@ -486,7 +519,12 @@ func TestRunWSHelloAndSnapshotCarryLastAppliedSeq(t *testing.T) {
 	}
 
 	// Start revives the persisted entry (session fallback), then seq 6 applies.
-	hub.send(t, startFrame("cmd_ws_start", agentID, nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"}))
+	hub.send(t, startFrame("cmd_ws_start", agentID, nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: agentID,
+			Runtime: "fake",
+		},
+	}))
 	sack := hub.waitAck(t, "cmd_ws_start")
 	if sack.ErrorCode != "" || sack.ProcessState != nodewire.ProcessStateActive || sack.SessionID != "sess-seq-ws" {
 		t.Fatalf("start ack = %+v", sack)

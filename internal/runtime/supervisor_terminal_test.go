@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"reflect"
 	"testing"
+
+	"agent-groups/internal/protocol"
 )
 
 // TestSupervisorLateTurnFinishedKeepsTerminalState pins the stop/event race:
@@ -15,7 +17,12 @@ func TestSupervisorLateTurnFinishedKeepsTerminalState(t *testing.T) {
 		return newSupervisor(&Manager{
 			log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 			events: make(chan Event, 8),
-		}, AgentSpec{AgentID: "agent-terminal", Runtime: "fake"})
+		}, AgentSpec{
+			AgentSpec: protocol.AgentSpec{
+				AgentID: "agent-terminal",
+				Runtime: "fake",
+			},
+		})
 	}
 
 	for _, terminal := range []State{StateStopped, StateCrashed} {
@@ -48,7 +55,12 @@ func TestSupervisorTurnFinishedCarriesUsage(t *testing.T) {
 		log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		events: make(chan Event, 8),
 	}
-	s := newSupervisor(m, AgentSpec{AgentID: "agent-usage", Runtime: "fake"})
+	s := newSupervisor(m, AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "agent-usage",
+			Runtime: "fake",
+		},
+	})
 	usage := map[string]any{
 		"input": 12.0, "output": 6.0, "reasoning": 1.0,
 		"cache": map[string]any{"read": 2.0, "write": 1.0},

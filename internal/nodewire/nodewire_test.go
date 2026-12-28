@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"agent-groups/internal/protocol"
 )
 
 // TestP1OptionalWireFieldsRoundTrip verifies the P1 additive protocol fields:
@@ -276,5 +278,49 @@ func TestModelCapabilitiesOptionalWireFields(t *testing.T) {
 	var req ModelsRefresh
 	if err := json.Unmarshal([]byte(`{"commandId":"cmd-1","runtime":"opencode"}`), &req); err != nil || req.CommandID != "cmd-1" || req.Runtime != "opencode" {
 		t.Fatalf("refresh decode = %+v err=%v", req, err)
+	}
+}
+
+// TestAgentSpecLegacyDecodeAndOmitEmpty verifies an old/minimal wire AgentSpec
+// still decodes (absent additive fields stay zero) and a minimal spec emits
+// only the required v1 keys — never Hub-local cwd/worktreePath/env fields.
+func TestAgentSpecLegacyDecodeAndOmitEmpty(t *testing.T) {
+	var legacy AgentSpec
+	if err := json.Unmarshal([]byte(`{"agentId":"a1","runtime":"codex","token":"tok"}`), &legacy); err != nil {
+		t.Fatalf("unmarshal legacy AgentSpec: %v", err)
+	}
+	if legacy.AgentID != "a1" || legacy.Runtime != "codex" || legacy.Token != "tok" {
+		t.Fatalf("legacy AgentSpec core = %+v", legacy)
+	}
+	if legacy.Model != "" || legacy.Provider != "" || legacy.SessionID != "" ||
+		legacy.PermissionMode != "" || legacy.MCPURL != "" || legacy.TokenEnv != "" ||
+		legacy.GitAuthorName != "" || legacy.GitAuthorEmail != "" ||
+		legacy.GitCommitterName != "" || legacy.GitCommitterEmail != "" ||
+		legacy.Role != "" || legacy.LeaderID != "" || legacy.RoleTemplate != "" ||
+		legacy.ProjectID != "" || legacy.MaxNiuma != 0 || legacy.Branch != "" ||
+		legacy.SystemPrompt != "" || legacy.Skills != nil || legacy.SkillMode != "" ||
+		legacy.Guidance != "" || legacy.TurnTimeoutMs != 0 || legacy.FollowupQueueMax != 0 {
+		t.Fatalf("legacy AgentSpec absent fields not zero: %+v", legacy)
+	}
+
+	raw, err := json.Marshal(AgentSpec{
+		AgentSpec: protocol.AgentSpec{AgentID: "a1", Runtime: "codex"},
+		Token:     "tok",
+	})
+	if err != nil {
+		t.Fatalf("marshal minimal AgentSpec: %v", err)
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		t.Fatalf("decode minimal AgentSpec JSON: %v", err)
+	}
+	want := map[string]bool{"agentId": true, "runtime": true, "token": true}
+	if len(keys) != len(want) {
+		t.Fatalf("minimal AgentSpec JSON keys = %v, want only %v: %s", keys, want, raw)
+	}
+	for k := range want {
+		if _, ok := keys[k]; !ok {
+			t.Fatalf("minimal AgentSpec JSON missing %q: %s", k, raw)
+		}
 	}
 }

@@ -16,6 +16,7 @@ import (
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
@@ -231,11 +232,17 @@ func TestExecutorStartDeliverStopLifecycle(t *testing.T) {
 	events := collectExecutorEvents(exec)
 
 	spec := nodewire.AgentSpec{
-		AgentID: "leader-one", Runtime: "fake",
-		MCPURL: mcp.server.URL, Token: "agent-token-secret",
-		Role: "leader", SystemPrompt: "test prompt", Guidance: "keep going",
-		Branch: "feature/m6",
-		Skills: []nodewire.Skill{{ID: "s1", Title: "Skill 1", Content: "body"}},
+		AgentSpec: protocol.AgentSpec{
+			AgentID:      "leader-one",
+			Runtime:      "fake",
+			MCPURL:       mcp.server.URL,
+			Role:         "leader",
+			SystemPrompt: "test prompt",
+			Guidance:     "keep going",
+			Branch:       "feature/m6",
+			Skills:       []nodewire.Skill{{ID: "s1", Title: "Skill 1", Content: "body"}},
+		},
+		Token: "agent-token-secret",
 	}
 	ack := dispatchAck(t, exec, startFrame("cmd_start_1", "leader-one", spec))
 	if ack.ErrorCode != "" || ack.Error != "" {
@@ -364,7 +371,12 @@ func TestExecutorStartRejectsUnsafeAgentID(t *testing.T) {
 	exec, root := newExecutorForTest(t)
 	for i, bad := range []string{"../escape", "a/b", `a\b`, ".hidden", "bad id", ""} {
 		cmdID := fmt.Sprintf("cmd_bad_%d", i)
-		ack := dispatchAck(t, exec, startFrame(cmdID, bad, nodewire.AgentSpec{AgentID: bad, Runtime: "fake"}))
+		ack := dispatchAck(t, exec, startFrame(cmdID, bad, nodewire.AgentSpec{
+			AgentSpec: protocol.AgentSpec{
+				AgentID: bad,
+				Runtime: "fake",
+			},
+		}))
 		if ack.ErrorCode != shared.CodeBadArg {
 			t.Fatalf("agentID %q: ErrorCode = %q, want %q (ack=%+v)", bad, ack.ErrorCode, shared.CodeBadArg, ack)
 		}
@@ -373,7 +385,12 @@ func TestExecutorStartRejectsUnsafeAgentID(t *testing.T) {
 		t.Fatalf("unsafe agent id escaped the workspace root")
 	}
 	// Mismatched AgentStart.AgentID and Spec.AgentID is rejected.
-	ack := dispatchAck(t, exec, startFrame("cmd_mismatch", "agent-a", nodewire.AgentSpec{AgentID: "agent-b", Runtime: "fake"}))
+	ack := dispatchAck(t, exec, startFrame("cmd_mismatch", "agent-a", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "agent-b",
+			Runtime: "fake",
+		},
+	}))
 	if ack.ErrorCode != shared.CodeBadArg {
 		t.Fatalf("mismatched ids ErrorCode = %q, want %q", ack.ErrorCode, shared.CodeBadArg)
 	}
@@ -411,7 +428,12 @@ func TestExecutorRejectsMalformedFrames(t *testing.T) {
 func TestExecutorDeliverValidation(t *testing.T) {
 	exec, _ := newExecutorForTest(t)
 	// Start a valid agent.
-	if ack := dispatchAck(t, exec, startFrame("cmd_start_v", "agent-v", nodewire.AgentSpec{AgentID: "agent-v", Runtime: "fake"})); ack.ErrorCode != "" {
+	if ack := dispatchAck(t, exec, startFrame("cmd_start_v", "agent-v", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "agent-v",
+			Runtime: "fake",
+		},
+	})); ack.ErrorCode != "" {
 		t.Fatalf("start failed: %+v", ack)
 	}
 	// Empty text and unknown mode are rejected without calling the runtime.
@@ -436,7 +458,11 @@ func TestExecutorDSHConfigFallback(t *testing.T) {
 
 	// No local DSH default -> RUNTIME_CONFIG_REQUIRED before any spawn attempt.
 	ack := dispatchAck(t, exec, startFrame("cmd_dsh_missing", "dsh-agent", nodewire.AgentSpec{
-		AgentID: "dsh-agent", Runtime: "dsh", Token: token,
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "dsh-agent",
+			Runtime: "dsh",
+		},
+		Token: token,
 	}))
 	if ack.ErrorCode != shared.CodeRuntimeConfigRequired {
 		t.Fatalf("missing DSH config ErrorCode = %q, want %q (ack=%+v)", ack.ErrorCode, shared.CodeRuntimeConfigRequired, ack)
@@ -465,7 +491,13 @@ func TestExecutorDSHConfigFallback(t *testing.T) {
 	t.Setenv("AG_DSH_HOST_HOME", home)
 	t.Setenv("AG_DSH_PROFILE", "web")
 
-	spec := nodewire.AgentSpec{AgentID: "dsh-agent", Runtime: "dsh", Token: token}
+	spec := nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "dsh-agent",
+			Runtime: "dsh",
+		},
+		Token: token,
+	}
 	rspec, code, err := exec.runtimeSpec(spec)
 	if err != nil {
 		t.Fatalf("runtimeSpec with local DSH defaults: code=%q err=%v", code, err)
@@ -485,27 +517,29 @@ func TestExecutorRuntimeSpecExplicitRebuild(t *testing.T) {
 	root := t.TempDir()
 	exec := newExecutor(nil, root, t.TempDir(), "test-version", testLogger())
 	spec := nodewire.AgentSpec{
-		AgentID:          "agent-map",
-		Runtime:          "fake",
-		Model:            "m1",
-		Provider:         "p1",
-		SessionID:        "sess-prev",
-		PermissionMode:   "workspace-write",
-		MCPURL:           "http://127.0.0.1:1/mcp",
-		TokenEnv:         "MY_AGENT_TOKEN",
-		Token:            "tok-map",
-		Role:             "niuma",
-		LeaderID:         "leader-1",
-		RoleTemplate:     "dev-niuma",
-		ProjectID:        "proj-1",
-		MaxNiuma:         4,
-		Branch:           "feat/x",
-		SystemPrompt:     "system prompt",
-		Skills:           []nodewire.Skill{{ID: "s1", Title: "T", Description: "D", Content: "C"}},
-		SkillMode:        "prompt",
-		Guidance:         "guidance",
-		TurnTimeoutMs:    45000,
-		FollowupQueueMax: 7,
+		AgentSpec: protocol.AgentSpec{
+			AgentID:          "agent-map",
+			Runtime:          "fake",
+			Model:            "m1",
+			Provider:         "p1",
+			SessionID:        "sess-prev",
+			PermissionMode:   "workspace-write",
+			MCPURL:           "http://127.0.0.1:1/mcp",
+			TokenEnv:         "MY_AGENT_TOKEN",
+			Role:             "niuma",
+			LeaderID:         "leader-1",
+			RoleTemplate:     "dev-niuma",
+			ProjectID:        "proj-1",
+			MaxNiuma:         4,
+			Branch:           "feat/x",
+			SystemPrompt:     "system prompt",
+			Skills:           []nodewire.Skill{{ID: "s1", Title: "T", Description: "D", Content: "C"}},
+			SkillMode:        "prompt",
+			Guidance:         "guidance",
+			TurnTimeoutMs:    45000,
+			FollowupQueueMax: 7,
+		},
+		Token: "tok-map",
 	}
 	rspec, code, err := exec.runtimeSpec(spec)
 	if err != nil || code != "" {
@@ -581,7 +615,12 @@ func TestExecutorSanitizesAckError(t *testing.T) {
 
 func TestExecutorSnapshotAndClose(t *testing.T) {
 	exec, _ := newExecutorForTest(t)
-	if ack := dispatchAck(t, exec, startFrame("cmd_snap", "agent-snap", nodewire.AgentSpec{AgentID: "agent-snap", Runtime: "fake"})); ack.ErrorCode != "" {
+	if ack := dispatchAck(t, exec, startFrame("cmd_snap", "agent-snap", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "agent-snap",
+			Runtime: "fake",
+		},
+	})); ack.ErrorCode != "" {
 		t.Fatalf("start failed: %+v", ack)
 	}
 	snaps := exec.Snapshot()
@@ -599,7 +638,12 @@ func TestExecutorSnapshotAndClose(t *testing.T) {
 	}
 	// Dispatch after Close gets a STOPPED ack rather than panicking.
 	ch := make(chan nodewire.Ack, 1)
-	exec.Dispatch(startFrame("cmd_after_close", "agent-snap2", nodewire.AgentSpec{AgentID: "agent-snap2", Runtime: "fake"}), replyTo(ch))
+	exec.Dispatch(startFrame("cmd_after_close", "agent-snap2", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "agent-snap2",
+			Runtime: "fake",
+		},
+	}), replyTo(ch))
 	ack := waitAckCh(t, ch, "ack after close")
 	if ack.ErrorCode != runtime.CodeStopped {
 		t.Fatalf("ack after close = %+v, want STOPPED", ack)

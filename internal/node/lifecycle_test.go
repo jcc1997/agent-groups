@@ -11,6 +11,7 @@ import (
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
@@ -133,8 +134,12 @@ func TestExecutorIdleSleepWakeSameSession(t *testing.T) {
 	events := collectExecutorEvents(exec)
 
 	spec := nodewire.AgentSpec{
-		AgentID: "sleeper", Runtime: "fake",
-		MCPURL: mcp.server.URL, Token: "sleeper-secret-token",
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "sleeper",
+			Runtime: "fake",
+			MCPURL:  mcp.server.URL,
+		},
+		Token: "sleeper-secret-token",
 	}
 	ack := dispatchAck(t, exec, startFrame("cmd_start_sleeper", "sleeper", spec))
 	if ack.ErrorCode != "" || ack.ProcessState != nodewire.ProcessStateActive || ack.SessionID != "fake-sleeper" {
@@ -217,7 +222,12 @@ func TestExecutorIdleSleepWakeSameSession(t *testing.T) {
 // wakes it. hub.agent.start reactivates.
 func TestExecutorExplicitStopNeverAutoWakes(t *testing.T) {
 	exec, dataDir, _ := newExecutorWithIdleTTL(t, "80")
-	spec := nodewire.AgentSpec{AgentID: "stopper", Runtime: "fake"}
+	spec := nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "stopper",
+			Runtime: "fake",
+		},
+	}
 	if ack := dispatchAck(t, exec, startFrame("cmd_start_stopper", "stopper", spec)); ack.ErrorCode != "" {
 		t.Fatalf("start failed: %+v", ack)
 	}
@@ -276,7 +286,12 @@ func TestExecutorIdleTimerRespectsTurnAndQueue(t *testing.T) {
 	t.Cleanup(func() { _ = exec.Close() })
 
 	// --- turnActive gate (events) ---
-	if ack := dispatchAck(t, exec, startFrame("cmd_turn", "turn-agent", nodewire.AgentSpec{AgentID: "turn-agent", Runtime: "fake"})); ack.ErrorCode != "" {
+	if ack := dispatchAck(t, exec, startFrame("cmd_turn", "turn-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "turn-agent",
+			Runtime: "fake",
+		},
+	})); ack.ErrorCode != "" {
 		t.Fatalf("start failed: %+v", ack)
 	}
 	stub.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: "turn-agent"}
@@ -311,7 +326,12 @@ func TestExecutorIdleTimerRespectsTurnAndQueue(t *testing.T) {
 	exec2 := newExecutor(stub2, t.TempDir(), t.TempDir(), "test-version", testLogger())
 	t.Cleanup(func() { _ = exec2.Close() })
 
-	if ack := dispatchAck(t, exec2, startFrame("cmd_inflight", "inflight-agent", nodewire.AgentSpec{AgentID: "inflight-agent", Runtime: "fake"})); ack.ErrorCode != "" {
+	if ack := dispatchAck(t, exec2, startFrame("cmd_inflight", "inflight-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "inflight-agent",
+			Runtime: "fake",
+		},
+	})); ack.ErrorCode != "" {
 		t.Fatalf("start failed: %+v", ack)
 	}
 	ack1 := make(chan nodewire.Ack, 1)
@@ -348,7 +368,12 @@ func TestExecutorWakeFailureStaysSleeping(t *testing.T) {
 	exec := newExecutor(stub, t.TempDir(), t.TempDir(), "test-version", testLogger())
 	t.Cleanup(func() { _ = exec.Close() })
 
-	if ack := dispatchAck(t, exec, startFrame("cmd_wakefail", "wakefail-agent", nodewire.AgentSpec{AgentID: "wakefail-agent", Runtime: "fake"})); ack.ErrorCode != "" {
+	if ack := dispatchAck(t, exec, startFrame("cmd_wakefail", "wakefail-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "wakefail-agent",
+			Runtime: "fake",
+		},
+	})); ack.ErrorCode != "" {
 		t.Fatalf("start failed: %+v", ack)
 	}
 	waitProcessState(t, exec, "wakefail-agent", nodewire.ProcessStateSleeping, 5*time.Second)
@@ -390,7 +415,12 @@ func TestExecutorStatePersistenceAcrossRestart(t *testing.T) {
 	stub1 := newStubBackend()
 	exec1 := newExecutor(stub1, root, dataDir, "test-version", testLogger())
 	t.Cleanup(func() { _ = exec1.Close() })
-	ack := dispatchAck(t, exec1, startFrame("cmd_persist_1", "persist-agent", nodewire.AgentSpec{AgentID: "persist-agent", Runtime: "fake"}))
+	ack := dispatchAck(t, exec1, startFrame("cmd_persist_1", "persist-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "persist-agent",
+			Runtime: "fake",
+		},
+	}))
 	if ack.ErrorCode != "" || ack.ProcessState != nodewire.ProcessStateActive || ack.SessionID != "sess-persist-agent" {
 		t.Fatalf("start ack = %+v", ack)
 	}
@@ -430,7 +460,13 @@ func TestExecutorStatePersistenceAcrossRestart(t *testing.T) {
 	// On restart the hub's sessionId (its agents.session_id is the single source
 	// of truth) is carried in the start spec; the node no longer invents a
 	// session id from its cache when the hub sends an empty one.
-	sack := dispatchAck(t, exec2, startFrame("cmd_persist_2", "persist-agent", nodewire.AgentSpec{AgentID: "persist-agent", Runtime: "fake", SessionID: "sess-persist-agent"}))
+	sack := dispatchAck(t, exec2, startFrame("cmd_persist_2", "persist-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID:   "persist-agent",
+			Runtime:   "fake",
+			SessionID: "sess-persist-agent",
+		},
+	}))
 	if sack.ErrorCode != "" || sack.ProcessState != nodewire.ProcessStateActive || sack.SessionID != "sess-persist-agent" {
 		t.Fatalf("start after restart ack = %+v", sack)
 	}
@@ -465,7 +501,12 @@ func TestExecutorSnapshotSignalOnLifecycle(t *testing.T) {
 		return snap.ProcessState
 	}
 
-	if ack := dispatchAck(t, exec, startFrame("cmd_sig_start", "sig-agent", nodewire.AgentSpec{AgentID: "sig-agent", Runtime: "fake"})); ack.ErrorCode != "" {
+	if ack := dispatchAck(t, exec, startFrame("cmd_sig_start", "sig-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "sig-agent",
+			Runtime: "fake",
+		},
+	})); ack.ErrorCode != "" {
 		t.Fatalf("start failed: %+v", ack)
 	}
 	expectSignal("start")
@@ -505,7 +546,12 @@ func TestExecutorStopAllStopsEveryAgent(t *testing.T) {
 	exec, dataDir, _ := newExecutorWithIdleTTL(t, "0")
 	agents := []string{"stopall-one", "stopall-two"}
 	for _, id := range agents {
-		if ack := dispatchAck(t, exec, startFrame("cmd_start_"+id, id, nodewire.AgentSpec{AgentID: id, Runtime: "fake"})); ack.ErrorCode != "" {
+		if ack := dispatchAck(t, exec, startFrame("cmd_start_"+id, id, nodewire.AgentSpec{
+			AgentSpec: protocol.AgentSpec{
+				AgentID: id,
+				Runtime: "fake",
+			},
+		})); ack.ErrorCode != "" {
 			t.Fatalf("start %s failed: %+v", id, ack)
 		}
 	}
@@ -611,7 +657,13 @@ func TestRunWSSnapshotFramesAndHello(t *testing.T) {
 		t.Fatalf("hello persisted snapshot = %+v, want stopped + ghost-session-1", ghost)
 	}
 
-	spec := nodewire.AgentSpec{AgentID: "nap-agent", Runtime: "fake", Token: "nap-secret-token"}
+	spec := nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "nap-agent",
+			Runtime: "fake",
+		},
+		Token: "nap-secret-token",
+	}
 	hub.send(t, startFrame("cmd_snap_start", "nap-agent", spec))
 	ack := hub.waitAck(t, "cmd_snap_start")
 	if ack.ErrorCode != "" || ack.ProcessState != nodewire.ProcessStateActive || ack.SessionID != "fake-nap-agent" {
@@ -698,7 +750,12 @@ func TestExecutorStartEmptySessionDoesNotReuseCachedSession(t *testing.T) {
 	exec := newExecutor(stub, t.TempDir(), t.TempDir(), "test-version", testLogger())
 	t.Cleanup(func() { _ = exec.Close() })
 
-	a1 := dispatchAck(t, exec, startFrame("cmd_empty_1", "fresh-agent", nodewire.AgentSpec{AgentID: "fresh-agent", Runtime: "fake"}))
+	a1 := dispatchAck(t, exec, startFrame("cmd_empty_1", "fresh-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "fresh-agent",
+			Runtime: "fake",
+		},
+	}))
 	if a1.ErrorCode != "" || a1.SessionID != "sess-fresh-agent" {
 		t.Fatalf("first start ack = %+v", a1)
 	}
@@ -707,7 +764,12 @@ func TestExecutorStartEmptySessionDoesNotReuseCachedSession(t *testing.T) {
 	}
 
 	// Hub cleared the session: spec.SessionID is empty → fresh session expected.
-	a2 := dispatchAck(t, exec, startFrame("cmd_empty_3", "fresh-agent", nodewire.AgentSpec{AgentID: "fresh-agent", Runtime: "fake"}))
+	a2 := dispatchAck(t, exec, startFrame("cmd_empty_3", "fresh-agent", nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: "fresh-agent",
+			Runtime: "fake",
+		},
+	}))
 	if a2.ErrorCode != "" {
 		t.Fatalf("second start ack = %+v", a2)
 	}
@@ -744,7 +806,12 @@ func TestObserveEventStatusReconcilesTurnActive(t *testing.T) {
 			exec := newExecutor(stub, t.TempDir(), t.TempDir(), "test-version", testLogger())
 			t.Cleanup(func() { _ = exec.Close() })
 			const agentID = "status-reconcile"
-			if ack := dispatchAck(t, exec, startFrame("cmd_start", agentID, nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"})); ack.ErrorCode != "" {
+			if ack := dispatchAck(t, exec, startFrame("cmd_start", agentID, nodewire.AgentSpec{
+				AgentSpec: protocol.AgentSpec{
+					AgentID: agentID,
+					Runtime: "fake",
+				},
+			})); ack.ErrorCode != "" {
 				t.Fatalf("start failed: %+v", ack)
 			}
 			stub.mu.Lock()
@@ -793,7 +860,12 @@ func TestExecutorIdleSleepAfterCrashRestartStatus(t *testing.T) {
 	exec := newExecutor(stub, t.TempDir(), t.TempDir(), "test-version", testLogger())
 	t.Cleanup(func() { _ = exec.Close() })
 	const agentID = "restart-idle"
-	if ack := dispatchAck(t, exec, startFrame("cmd_start", agentID, nodewire.AgentSpec{AgentID: agentID, Runtime: "fake"})); ack.ErrorCode != "" {
+	if ack := dispatchAck(t, exec, startFrame("cmd_start", agentID, nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: agentID,
+			Runtime: "fake",
+		},
+	})); ack.ErrorCode != "" {
 		t.Fatalf("start failed: %+v", ack)
 	}
 	stub.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: agentID}

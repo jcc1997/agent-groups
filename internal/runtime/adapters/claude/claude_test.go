@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agent-groups/internal/app"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime/adapterproto"
 	"agent-groups/internal/runtime/adapters/claude"
 	"agent-groups/internal/runtime/adapters/testutil"
@@ -25,12 +26,14 @@ func startClaude(t *testing.T, mutate func(*claude.Config)) (*testutil.Harness, 
 	t.Setenv("AG_AGENT_DIR", agentDir)
 	cfg := claude.Config{
 		Config: adapterproto.Config{
-			AgentID:        "ag-claude-test",
-			Runtime:        "claude",
-			Model:          "haiku",
-			Cwd:            agentDir,
-			SessionID:      "sess-claude-1",
-			PermissionMode: "workspace-write",
+			AgentSpec: protocol.AgentSpec{
+				AgentID:        "ag-claude-test",
+				Runtime:        "claude",
+				Model:          "haiku",
+				SessionID:      "sess-claude-1",
+				PermissionMode: "workspace-write",
+			},
+			Cwd: agentDir,
 		},
 	}
 	if mutate != nil {
@@ -246,8 +249,14 @@ func TestClaudeResumeFailureFallsBackToFreshSession(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 	cfg := claude.Config{Config: adapterproto.Config{
-		AgentID: "ag-claude-test", Runtime: "claude", Model: "haiku",
-		Cwd: agentDir, SessionID: "sess-gone", PermissionMode: "workspace-write",
+		AgentSpec: protocol.AgentSpec{
+			AgentID:        "ag-claude-test",
+			Runtime:        "claude",
+			Model:          "haiku",
+			SessionID:      "sess-gone",
+			PermissionMode: "workspace-write",
+		},
+		Cwd: agentDir,
 	}}
 	adapter, err := claude.New(cfg)
 	if err != nil {
@@ -314,8 +323,14 @@ func TestClaudeLateResumeFailureFallsBackToFreshSession(t *testing.T) {
 		t.Fatalf("write transcript: %v", err)
 	}
 	cfg := claude.Config{Config: adapterproto.Config{
-		AgentID: "ag-claude-late", Runtime: "claude", Model: "haiku",
-		Cwd: agentDir, SessionID: "sess-gone", PermissionMode: "workspace-write",
+		AgentSpec: protocol.AgentSpec{
+			AgentID:        "ag-claude-late",
+			Runtime:        "claude",
+			Model:          "haiku",
+			SessionID:      "sess-gone",
+			PermissionMode: "workspace-write",
+		},
+		Cwd: agentDir,
 	}}
 	adapter, err := claude.New(cfg)
 	if err != nil {
@@ -341,10 +356,12 @@ func TestClaudeMissingBinaryIsRUNTIMENotFound(t *testing.T) {
 	t.Setenv("AG_AGENT_DIR", agentDir)
 	cfg := claude.Config{
 		Config: adapterproto.Config{
-			AgentID: "ag-missing",
-			Runtime: "claude",
-			Model:   "haiku",
-			Cwd:     agentDir,
+			AgentSpec: protocol.AgentSpec{
+				AgentID: "ag-missing",
+				Runtime: "claude",
+				Model:   "haiku",
+			},
+			Cwd: agentDir,
 		},
 		ClaudeBin: filepath.Join(agentDir, "definitely-not-a-claude-binary"),
 	}

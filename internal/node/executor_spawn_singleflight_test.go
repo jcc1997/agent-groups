@@ -12,17 +12,20 @@ import (
 	"time"
 
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
 func stubStartSpec(agentID, model, prompt, sessionID string) nodewire.AgentSpec {
 	return nodewire.AgentSpec{
-		AgentID:      agentID,
-		Runtime:      "fake",
-		Model:        model,
-		SystemPrompt: prompt,
-		SessionID:    sessionID,
-		Token:        "agent-token-secret",
+		AgentSpec: protocol.AgentSpec{
+			AgentID:      agentID,
+			Runtime:      "fake",
+			Model:        model,
+			SystemPrompt: prompt,
+			SessionID:    sessionID,
+		},
+		Token: "agent-token-secret",
 	}
 }
 
@@ -138,7 +141,13 @@ func TestExecutorHandleStartOmittedTokenStaysIdempotent(t *testing.T) {
 	t.Cleanup(func() { _ = exec.Close() })
 
 	const agentID = "agent-empty-token"
-	spec := nodewire.AgentSpec{AgentID: agentID, Runtime: "fake", Model: "m1"}
+	spec := nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: agentID,
+			Runtime: "fake",
+			Model:   "m1",
+		},
+	}
 	if ack := dispatchAck(t, exec, startFrame("cmd_start_1", agentID, spec)); ack.ErrorCode != "" {
 		t.Fatalf("first start ack = %+v", ack)
 	}
@@ -184,7 +193,14 @@ func TestExecutorHandleStartSpecChangeWithManager(t *testing.T) {
 		})
 	}
 
-	spec := nodewire.AgentSpec{AgentID: agentID, Runtime: "fake", Model: "m1", Token: "tok"}
+	spec := nodewire.AgentSpec{
+		AgentSpec: protocol.AgentSpec{
+			AgentID: agentID,
+			Runtime: "fake",
+			Model:   "m1",
+		},
+		Token: "tok",
+	}
 	if ack := dispatchAck(t, exec, startFrame("cmd_start_1", agentID, spec)); ack.ErrorCode != "" {
 		t.Fatalf("first start ack = %+v", ack)
 	}
