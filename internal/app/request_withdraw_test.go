@@ -231,9 +231,22 @@ func TestTaskCancelWithdrawsHandback(t *testing.T) {
 		"body": "请批 F", "issueIds": []string{issueF.ID},
 	}))
 
-	// task_status cancel by the task's own niuma.
+	// task_status cancel by the task's own niuma is rejected (AG-12) with no
+	// task change and no request withdrawal.
 	eventBefore := f.e.app.Bus().LastID()
 	if _, terr := workCallToolFull(t, f.e, f.niuma, "task_status", map[string]any{
+		"taskId": taskF1.ID, "status": shared.TaskCancelled, "reason": "不用做了",
+	}); terr == nil || terr.Code != shared.CodeBadArg {
+		t.Fatalf("niuma task_status cancelled: want BAD_ARG, got %v", terr)
+	}
+	assertRequestStatus(t, f.e, reqF1, shared.RequestStatusPending, "niuma task_status cancel rejected")
+	if ups := t5UpdatedEventsFor(t, f.e, eventBefore, reqF1); len(ups) != 0 {
+		t.Fatalf("rejected niuma cancel published message.updated = %v", ups)
+	}
+
+	// task_status cancel by the responsible leader withdraws the handback.
+	eventBefore = f.e.app.Bus().LastID()
+	if _, terr := workCallToolFull(t, f.e, f.leader, "task_status", map[string]any{
 		"taskId": taskF1.ID, "status": shared.TaskCancelled, "reason": "不用做了",
 	}); terr != nil {
 		t.Fatalf("task_status cancelled: %v", terr)

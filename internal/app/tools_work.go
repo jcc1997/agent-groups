@@ -98,7 +98,7 @@ func registerWorkTools() {
 		},"required":["issueId","title"],"additionalProperties":false}`, toolTaskCreate)
 	registerTool("task_read", "读取任务详情（任意角色可读）：顶层保持任务字段（含 brief、completionCriteria、dependsOnIds），并附带 project、playbook（整份，空回退起步稿）与所属 issue 摘要。", `{
 		"type":"object","properties":{"taskId":{"type":"string"}},"required":["taskId"],"additionalProperties":false}`, toolTaskRead)
-	registerTool("task_update", "更新任务。CoS 可改任意任务的所有字段（不受旧 in-flight guard 拦截）；Leader 只能改自己负责 issue 下的任务；Niuma 只能改自己负责的任务的 status、branch、mrUrl，带其它字段整单拒绝。dependsOn 为任务 id 数组；变更 ownerAgentId 时目标必须是可运行的 Niuma 或调用者自己（空字符串清空；Leader/CoS 等其他角色拒绝），成功写 task.assign。", `{
+	registerTool("task_update", "更新任务。CoS 可改任意任务的所有字段（不受旧 in-flight guard 拦截）；Leader 只能改自己负责 issue 下的任务；Niuma 只能改自己负责的任务的 status、branch、mrUrl，带其它字段整单拒绝，且 status 不能设 done/cancelled（done 走 room_say Handback 请求卡由 Leader 批准，cancelled 由 CoS/负责该 issue 的 Leader 设）。dependsOn 为任务 id 数组；变更 ownerAgentId 时目标必须是可运行的 Niuma 或调用者自己（空字符串清空；Leader/CoS 等其他角色拒绝），成功写 task.assign。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
 			"title":{"type":"string"},
@@ -106,7 +106,7 @@ func registerWorkTools() {
 			"brief":{"type":"string","description":"Brief（Markdown）"},
 			"dependsOn":{"type":"array","items":{"type":"string"},"description":"依赖的同项目任务 id 列表"},
 			"description":{"type":"string","description":"兼容旧字段"},
-			"status":{"type":"string","enum":["backlog","in_progress","blocked","done","cancelled"]},
+			"status":{"type":"string","enum":["backlog","in_progress","blocked","done","cancelled"],"description":"Niuma 不能设 done（用 room_say Handback 请求卡等 Leader 批准）或 cancelled（由 CoS/负责该 issue 的 Leader 设）"},
 			"ownerAgentId":{"type":"string"},
 			"branch":{"type":"string"},
 			"mrUrl":{"type":"string"}
@@ -118,10 +118,10 @@ func registerWorkTools() {
 			"taskId":{"type":"string"},
 			"ownerAgentId":{"type":"string","description":"niuma agentId 或调用者自己的 agentId；空字符串/null 表示回收；其他 Leader/CoS 会被拒绝"}
 		},"required":["taskId"],"additionalProperties":false}`, toolTaskAssign)
-	registerTool("task_status", "更新任务状态（CoS、负责该 issue 的 Leader 或任务自己的 Niuma；legacy blocked 必须带原因，写入任务备注）。", `{
+	registerTool("task_status", "更新任务状态（CoS、负责该 issue 的 Leader 或任务自己的 Niuma；任务自己的 Niuma 不能设 done（用 room_say Handback 请求卡由 Leader 批准）或 cancelled（由 CoS/负责该 issue 的 Leader 设）；legacy blocked 必须带原因，写入任务备注）。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
-			"status":{"type":"string","enum":["backlog","in_progress","blocked","done","cancelled"]},
+			"status":{"type":"string","enum":["backlog","in_progress","blocked","done","cancelled"],"description":"Niuma 不能设 done（用 room_say Handback 请求卡等 Leader 批准）或 cancelled（由 CoS/负责该 issue 的 Leader 设）"},
 			"reason":{"type":"string","description":"blocked 或状态变化说明"}
 		},"required":["taskId","status"],"additionalProperties":false}`, toolTaskStatus)
 	registerTool("task_note", "给任务追加一条备注（CoS、负责该 issue 的 Leader 或任务自己的 Niuma；写 task_notes 表）。", `{
