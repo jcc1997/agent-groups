@@ -185,7 +185,7 @@
   background: var(--red-soft);
   font-size: 8.5px;
 }
-.composer-box.is-dragging { outline: 2px dashed var(--accent, #6b8afd); outline-offset: -4px; }
+.composer-box.is-dragging { outline: 2px dashed var(--copper); outline-offset: -4px; }
 
 /* Borderless variant (thread panel): the container already draws the boundary,
    so the composer box drops its own border/background (single border, no double). */

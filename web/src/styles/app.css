@@ -7,6 +7,8 @@
   --green: #2c6a4f; --amber: #8a6118; --red: #a03b30; --red-soft: #f5e3e0;
   /* foreground on copper fills (solid buttons, request approve, board primary) */
   --on-copper: #fff;
+  /* foreground on --ink covers (access gate hero); flips with --ink */
+  --cover-fg: #f3eee4;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Songti SC", "Noto Serif SC", serif;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
@@ -317,13 +319,13 @@ h1, h2, h3, p { margin: 0; }
 
 /* gate */
 .gate { min-height: 100vh; display: grid; grid-template-columns: 1.1fr .9fr; }
-.gate-cover { background: var(--ink); color: var(--cover-fg, #f3eee4); padding: var(--space-11) var(--space-12); display: flex; flex-direction: column; justify-content: space-between; }
-.gate-cover .brand { color: #f3eee4; }
-.gate-cover .brand-mark { color: #f3eee4; border-color: transparent; }
+.gate-cover { background: var(--ink); color: var(--cover-fg); padding: var(--space-11) var(--space-12); display: flex; flex-direction: column; justify-content: space-between; }
+.gate-cover .brand { color: var(--cover-fg); }
+.gate-cover .brand-mark { color: var(--cover-fg); border-color: transparent; }
 .gate-cover .kicker { color: #c87955; margin-top: var(--space-2-5); }
 .gate-copy h1 { font-family: var(--serif); font-size: 52px; font-weight: 500; line-height: 1.14; margin: var(--space-3) 0 var(--space-4-5); letter-spacing: -.02em; }
-.gate-copy p { color: rgba(243,238,228,.66); font-size: 13px; line-height: 1.8; max-width: 440px; }
-.gate-facts { display: flex; gap: var(--space-5); font-family: var(--mono); font-size: 9px; color: rgba(243,238,228,.55); letter-spacing: .08em; }
+.gate-copy p { color: var(--cover-fg); opacity: .66; font-size: 13px; line-height: 1.8; max-width: 440px; }
+.gate-facts { display: flex; gap: var(--space-5); font-family: var(--mono); font-size: 9px; color: var(--cover-fg); opacity: .55; letter-spacing: .08em; }
 .gate-panel { background: var(--paper); display: grid; place-items: center; padding: var(--space-12); }
 .gate-form { width: min(360px, 100%); }
 .gate-form h2 { font-family: var(--serif); font-size: 34px; font-weight: 500; margin: var(--space-1-5) 0 var(--space-2-5); }
@@ -443,6 +445,7 @@ html[data-theme="dark"] {
   --green: #7fbda0; --amber: #d6ae6f; --red: #e28c82; --red-soft: #3a2220;
   /* copper stays light in dark mode, so its foreground flips to dark ink */
   --on-copper: #1a1916;
+  --cover-fg: #1a1916;
 }
 html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 
@@ -1544,7 +1547,7 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
 .knowledge-node::after {
   content: "";
   position: absolute;
-  left: var(--knowledge-line-left, 0);
+  left: 0;
   right: 0;
   bottom: 0;
   border-bottom: 1px solid var(--hair);
@@ -1627,7 +1630,7 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
 .create-actions { display: flex; justify-content: flex-end; gap: var(--space-1-5); }
 @media (max-width: 720px) {
   .create-backdrop { align-items: end; padding: 0; }
-  .create-dialog { width: 100%; border-radius: 14px 14px 0 0; padding: var(--space-5) var(--space-4) calc(var(--space-5) + var(--safe-bottom)); }
+  .create-dialog { width: 100%; border-radius: 14px 14px 0 0; padding: var(--space-5) var(--space-4) calc(var(--space-5) + var(--safe-bottom, 0px)); }
 }
 
 /* Native select arrows ignore padding; draw a token-aligned chevron instead. */
