@@ -316,8 +316,14 @@ func (b *nodeBroker) Cancel(ctx context.Context, agentID string) error {
 }
 
 // CancelWithToken cancels only if the node's active turn still matches
-// expectedTurnToken (additive optional extension used by interrupt retries).
+// expectedTurnToken (additive optional extension used by interrupt retries
+// and reconciler auto-recovery). An empty token is refused without sending any
+// frame: a tokenless cancel would be unconditional and could kill a newer turn.
 func (b *nodeBroker) CancelWithToken(ctx context.Context, agentID, expectedTurnToken string) error {
+	expectedTurnToken = strings.TrimSpace(expectedTurnToken)
+	if expectedTurnToken == "" {
+		return shared.NewError(shared.CodeBadArg, "cancel requires a non-empty expected turn token")
+	}
 	return b.controlCommandToken(ctx, agentID, nodewire.TypeAgentCancel, expectedTurnToken)
 }
 

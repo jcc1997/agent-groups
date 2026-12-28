@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -68,6 +70,17 @@ func (f *reconcilerFixture) heartbeat(t *testing.T, digests ...nodewire.AgentDig
 func (f *reconcilerFixture) tick(t *testing.T, now time.Time) {
 	t.Helper()
 	f.env.app.runReconcilerTick(f.ctx, now)
+	f.waitActions(t)
+}
+
+// waitActions waits for the async reconciler actions dispatched by a tick.
+func (f *reconcilerFixture) waitActions(t *testing.T) {
+	t.Helper()
+	waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if !f.env.app.waitReconcilerActions(waitCtx) {
+		t.Fatal("timed out waiting for reconciler actions")
+	}
 }
 
 func withNodeEvidence(env *appEnv, nodeID string, mutate func(ev *nodeEvidence)) {
@@ -500,6 +513,8 @@ func TestReconcilerAgentSilentCancelAndHealthEvents(t *testing.T) {
 	// Active turn goes silent past agentSilentWindow.
 	silent := activeDigest(f.agentID)
 	silent.TurnActive = true
+	silent.TurnToken = "turn-silent-1"
+	silent.TurnRev = 4
 	silent.LastEventAt = now.Add(-agentSilentWindow - time.Minute).Format(time.RFC3339Nano)
 	f.heartbeat(t, silent)
 	before := f.env.app.bus.LastID()
@@ -513,9 +528,15 @@ func TestReconcilerAgentSilentCancelAndHealthEvents(t *testing.T) {
 	if err := json.Unmarshal(cancels[0].Payload, &cancelPayload); err != nil || cancelPayload.AgentID != f.agentID {
 		t.Fatalf("agent.cancel payload = %+v err=%v, want agent %s", cancelPayload, err, f.agentID)
 	}
+	if cancelPayload.ExpectedTurnToken != "turn-silent-1" {
+		t.Fatalf("agent.cancel ExpectedTurnToken = %q, want turn-silent-1", cancelPayload.ExpectedTurnToken)
+	}
 	detail := reconcilerAuditDetail(t, f.env, autoRecoverAuditAction, f.agentID)
 	if detail["action"] != "cancel" || detail["reason"] != reasonAgentSilent {
 		t.Fatalf("agent_silent auto_recover detail = %v", detail)
+	}
+	if detail["expectedTurnToken"] != "turn-silent-1" {
+		t.Fatalf("agent_silent auto_recover expectedTurnToken = %v", detail["expectedTurnToken"])
 	}
 	recovered := requireBusEvent(t, f.env, before, "agent.recovered")
 	if recovered["action"] != "cancel" || recovered["reason"] != reasonAgentSilent {
@@ -678,5 +699,353 @@ func TestReconcilerLoopStartsInNodeMode(t *testing.T) {
 	detail := reconcilerAuditDetail(t, env, "node.channel_degraded", node.ID)
 	if !strings.Contains(detail["reason"].(string), "node_offline") {
 		t.Fatalf("loop degraded audit detail = %v", detail)
+	}
+}
+
+// ----- CODE-07 / RT-15: token-bound auto-cancel + non-blocking actions -----
+
+func silentTurnDigest(agentID, token string, now time.Time) nodewire.AgentDigest {
+	d := activeDigest(agentID)
+	d.TurnActive = true
+	d.TurnToken = token
+	d.TurnRev = 4
+	d.LastEventAt = now.Add(-agentSilentWindow - time.Minute).Format(time.RFC3339Nano)
+	return d
+}
+
+// tokenCancelNode models a node's conditional-cancel behavior: a cancel
+// carrying the current turn's token cancels it (Cancelled=true); a stale token
+// is a no-op (Cancelled=false) and leaves the newer turn active.
+type tokenCancelNode struct {
+	mu      sync.Mutex
+	current map[string]string
+	cancels []nodewire.AgentCancel
+}
+
+func installTokenCancelNode(env *appEnv, nodeID string, conn *fakeNodeConn) *tokenCancelNode {
+	n := &tokenCancelNode{current: map[string]string{}}
+	conn.onSend = func(frame nodewire.Frame) {
+		if frame.Type != nodewire.TypeAgentCancel {
+			if ack, ok := autoAckNodeReply(frame); ok {
+				payload, _ := json.Marshal(ack)
+				env.app.HandleNodeFrame(nodeID, nodewire.Frame{ID: frame.ID, Type: nodewire.TypeNodeAck, Payload: payload})
+			}
+			return
+		}
+		var p nodewire.AgentCancel
+		if err := json.Unmarshal(frame.Payload, &p); err != nil {
+			return
+		}
+		n.mu.Lock()
+		n.cancels = append(n.cancels, p)
+		cancelled := p.ExpectedTurnToken != "" && p.ExpectedTurnToken == n.current[p.AgentID]
+		if cancelled {
+			n.current[p.AgentID] = ""
+		}
+		remaining := n.current[p.AgentID]
+		n.mu.Unlock()
+		ack := nodewire.Ack{
+			CommandID:    frame.ID,
+			Cancelled:    boolPtrFlag(cancelled),
+			TurnActive:   boolPtrFlag(remaining != ""),
+			TurnToken:    remaining,
+			ProcessState: nodewire.ProcessStateActive,
+		}
+		payload, _ := json.Marshal(ack)
+		env.app.HandleNodeFrame(nodeID, nodewire.Frame{ID: frame.ID, Type: nodewire.TypeNodeAck, Payload: payload})
+	}
+	return n
+}
+
+func (n *tokenCancelNode) currentToken(agentID string) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.current[agentID]
+}
+
+func (n *tokenCancelNode) setCurrent(agentID, token string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.current[agentID] = token
+}
+
+func (n *tokenCancelNode) cancelsFor(agentID string) []nodewire.AgentCancel {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := make([]nodewire.AgentCancel, 0, len(n.cancels))
+	for _, c := range n.cancels {
+		if c.AgentID == agentID {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func TestReconcilerAutoCancelRequiresMatchingTurnToken(t *testing.T) {
+	t.Run("old node without digest turnToken is not auto-cancelled", func(t *testing.T) {
+		f := newReconcilerFixture(t, shared.AgentRunning)
+		now := time.Now().UTC()
+		f.heartbeat(t, silentTurnDigest(f.agentID, "", now))
+		f.tick(t, now)
+		if frames := f.conn.framesOfType(nodewire.TypeAgentCancel); len(frames) != 0 {
+			t.Fatalf("legacy digest without turnToken sent %d cancel frame(s), want 0", len(frames))
+		}
+		if n := reconcilerAuditCount(t, f.env, autoRecoverAuditAction, f.agentID); n != 0 {
+			t.Fatalf("legacy digest auto_recover audits = %d, want 0", n)
+		}
+		// The health projection still reports the silent turn; repeated ticks
+		// stay a safe no-op instead of falling back to an unconditional cancel.
+		h := f.env.app.ChannelHealthForAgent(f.agent(t), now)
+		requireHealth(t, h, "down", "ok", healthInboundDown, reasonAgentSilent)
+		f.tick(t, now.Add(time.Second))
+		if frames := f.conn.framesOfType(nodewire.TypeAgentCancel); len(frames) != 0 {
+			t.Fatalf("repeated legacy ticks sent %d cancel frame(s), want 0", len(frames))
+		}
+	})
+
+	t.Run("token from digest cancels matching active turn", func(t *testing.T) {
+		f := newReconcilerFixture(t, shared.AgentRunning)
+		now := time.Now().UTC()
+		node := installTokenCancelNode(f.env, f.node.ID, f.conn)
+		node.setCurrent(f.agentID, "turn-1")
+		f.heartbeat(t, silentTurnDigest(f.agentID, "turn-1", now))
+		f.tick(t, now)
+
+		cancels := f.conn.framesOfType(nodewire.TypeAgentCancel)
+		if len(cancels) != 1 {
+			t.Fatalf("hub.agent.cancel frames = %d, want 1", len(cancels))
+		}
+		var payload nodewire.AgentCancel
+		if err := json.Unmarshal(cancels[0].Payload, &payload); err != nil || payload.ExpectedTurnToken != "turn-1" {
+			t.Fatalf("cancel payload = %+v err=%v, want expectedTurnToken turn-1", payload, err)
+		}
+		if got := node.currentToken(f.agentID); got != "" {
+			t.Fatalf("matching token cancel left active turn %q, want cancelled", got)
+		}
+		detail := reconcilerAuditDetail(t, f.env, autoRecoverAuditAction, f.agentID)
+		if detail["action"] != "cancel" || detail["success"] != true || detail["expectedTurnToken"] != "turn-1" {
+			t.Fatalf("auto_recover detail = %v", detail)
+		}
+	})
+
+	t.Run("stale digest token cannot cancel a newer turn", func(t *testing.T) {
+		f := newReconcilerFixture(t, shared.AgentRunning)
+		now := time.Now().UTC()
+		node := installTokenCancelNode(f.env, f.node.ID, f.conn)
+		// The digest observed silent turn-1, but turn-2 started on the node
+		// before the reconciler's cancel reached it.
+		node.setCurrent(f.agentID, "turn-2")
+		f.heartbeat(t, silentTurnDigest(f.agentID, "turn-1", now))
+		f.tick(t, now)
+
+		cancels := f.conn.framesOfType(nodewire.TypeAgentCancel)
+		if len(cancels) != 1 {
+			t.Fatalf("hub.agent.cancel frames = %d, want 1", len(cancels))
+		}
+		var payload nodewire.AgentCancel
+		if err := json.Unmarshal(cancels[0].Payload, &payload); err != nil || payload.ExpectedTurnToken != "turn-1" {
+			t.Fatalf("cancel payload = %+v err=%v, want bound to turn-1", payload, err)
+		}
+		if got := node.currentToken(f.agentID); got != "turn-2" {
+			t.Fatalf("stale cancel changed active turn token to %q, want turn-2 preserved", got)
+		}
+		if p, ok := f.env.app.broker.agentProjection(f.agentID); !ok || p.TurnToken != "turn-2" || p.TurnActive == nil || !*p.TurnActive {
+			t.Fatalf("projection after stale cancel = %+v ok=%v, want active turn-2", p, ok)
+		}
+		detail := reconcilerAuditDetail(t, f.env, autoRecoverAuditAction, f.agentID)
+		if detail["action"] != "cancel" || detail["expectedTurnToken"] != "turn-1" {
+			t.Fatalf("auto_recover detail = %v", detail)
+		}
+	})
+
+	t.Run("projection showing a newer turn token skips cancel", func(t *testing.T) {
+		f := newReconcilerFixture(t, shared.AgentRunning)
+		now := time.Now().UTC()
+		f.heartbeat(t, silentTurnDigest(f.agentID, "turn-1", now))
+		f.env.app.broker.applySnapshot(f.node.ID, []nodewire.AgentSnapshot{{
+			AgentID: f.agentID, Status: shared.AgentRunning, ProcessState: nodewire.ProcessStateActive,
+			TurnActive: boolPtrFlag(true), TurnToken: "turn-2", EventSeq: 2, TurnRev: 2,
+		}})
+		f.tick(t, now)
+		if frames := f.conn.framesOfType(nodewire.TypeAgentCancel); len(frames) != 0 {
+			t.Fatalf("changed projection sent %d cancel frame(s), want 0", len(frames))
+		}
+		if n := reconcilerAuditCount(t, f.env, autoRecoverAuditAction, f.agentID); n != 0 {
+			t.Fatalf("changed projection auto_recover audits = %d, want 0", n)
+		}
+	})
+
+	t.Run("projection showing an inactive turn skips cancel", func(t *testing.T) {
+		f := newReconcilerFixture(t, shared.AgentRunning)
+		now := time.Now().UTC()
+		f.heartbeat(t, silentTurnDigest(f.agentID, "turn-1", now))
+		f.env.app.broker.applySnapshot(f.node.ID, []nodewire.AgentSnapshot{{
+			AgentID: f.agentID, Status: shared.AgentRunning, ProcessState: nodewire.ProcessStateActive,
+			TurnActive: boolPtrFlag(false), EventSeq: 2, TurnRev: 2,
+		}})
+		f.tick(t, now)
+		if frames := f.conn.framesOfType(nodewire.TypeAgentCancel); len(frames) != 0 {
+			t.Fatalf("inactive projection sent %d cancel frame(s), want 0", len(frames))
+		}
+		if n := reconcilerAuditCount(t, f.env, autoRecoverAuditAction, f.agentID); n != 0 {
+			t.Fatalf("inactive projection auto_recover audits = %d, want 0", n)
+		}
+	})
+}
+
+// gatedNodeConn parks matching outbound frames until released or ctx timeout.
+type gatedNodeConn struct {
+	*fakeNodeConn
+	gateFor func(nodewire.Frame) bool
+	entered chan nodewire.Frame
+	release chan struct{}
+}
+
+func (g *gatedNodeConn) Send(ctx context.Context, frame nodewire.Frame) error {
+	if g.gateFor != nil && g.gateFor(frame) {
+		select {
+		case g.entered <- frame:
+		default:
+		}
+		select {
+		case <-g.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return g.fakeNodeConn.Send(ctx, frame)
+}
+
+func TestReconcilerAsyncActionsDoNotBlockSweep(t *testing.T) {
+	f := newReconcilerFixture(t, shared.AgentRunning)
+	now := time.Now().UTC()
+	niuma, err := f.env.app.CreateNiuma(f.ctx, f.agentID, shared.WorkerCreateInput{
+		Prompt: "async worker", Runtime: shared.RuntimeFake, NodeID: f.node.ID,
+	}, shared.BossMemberID)
+	if err != nil {
+		t.Fatalf("create niuma: %v", err)
+	}
+	if err := f.env.store.UpdateAgentStatus(f.ctx, niuma.Agent.ID, shared.AgentRunning, "", healthNowString()); err != nil {
+		t.Fatalf("set niuma running: %v", err)
+	}
+
+	gated := &gatedNodeConn{
+		fakeNodeConn: &fakeNodeConn{},
+		gateFor: func(frame nodewire.Frame) bool {
+			if frame.Type != nodewire.TypeAgentCancel {
+				return false
+			}
+			var p nodewire.AgentCancel
+			return json.Unmarshal(frame.Payload, &p) == nil && p.AgentID == f.agentID
+		},
+		entered: make(chan nodewire.Frame, 8),
+		release: make(chan struct{}),
+	}
+	node := installTokenCancelNode(f.env, f.node.ID, gated.fakeNodeConn)
+	node.setCurrent(f.agentID, "turn-leader")
+	node.setCurrent(niuma.Agent.ID, "turn-niuma")
+	f.env.app.RegisterNodeConnection(f.node.ID, gated)
+	t.Cleanup(func() { f.env.app.UnregisterNodeConnection(f.node.ID, gated) })
+
+	f.heartbeat(t, silentTurnDigest(f.agentID, "turn-leader", now), silentTurnDigest(niuma.Agent.ID, "turn-niuma", now))
+
+	// The blocked leader cancel must not stall the sweep itself.
+	start := time.Now()
+	f.env.app.runReconcilerTick(f.ctx, now)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("reconciler tick blocked for %s on a slow action", elapsed)
+	}
+	select {
+	case <-gated.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked leader cancel never reached the node connection")
+	}
+	// The other agent's cancel is delivered and acked while the first is parked.
+	waitUntil(t, "other agent cancel while leader action blocked", func() bool {
+		return len(node.cancelsFor(niuma.Agent.ID)) == 1
+	})
+	if got := node.currentToken(niuma.Agent.ID); got != "" {
+		t.Fatalf("niuma active turn %q was not cancelled while leader action blocked", got)
+	}
+	waitUntil(t, "unblocked niuma recovery audit", func() bool {
+		return reconcilerAuditCount(t, f.env, autoRecoverAuditAction, niuma.Agent.ID) == 1
+	})
+
+	// A later tick while the first action is still in flight must not start a
+	// duplicate action for the same agent.
+	f.env.app.runReconcilerTick(f.ctx, now.Add(time.Second))
+	select {
+	case <-gated.entered:
+		t.Fatal("second tick started a duplicate in-flight action for the same agent")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(gated.release)
+	f.waitActions(t)
+	cancels := node.cancelsFor(f.agentID)
+	if len(cancels) != 1 || cancels[0].ExpectedTurnToken != "turn-leader" {
+		t.Fatalf("leader cancels = %+v, want exactly one bound to turn-leader", cancels)
+	}
+	if got := node.currentToken(f.agentID); got != "" {
+		t.Fatalf("leader active turn %q was not cancelled after release", got)
+	}
+	if n := reconcilerAuditCount(t, f.env, autoRecoverAuditAction, f.agentID); n != 1 {
+		t.Fatalf("leader auto_recover audits = %d, want 1", n)
+	}
+}
+
+func TestReconcilerActionTimeoutIsBoundedAndRetryable(t *testing.T) {
+	oldTimeout := reconcilerActionTimeoutCancel
+	reconcilerActionTimeoutCancel = 60 * time.Millisecond
+	t.Cleanup(func() { reconcilerActionTimeoutCancel = oldTimeout })
+
+	f := newReconcilerFixture(t, shared.AgentRunning)
+	now := time.Now().UTC()
+	var gate atomic.Bool
+	gate.Store(true)
+	gated := &gatedNodeConn{
+		fakeNodeConn: &fakeNodeConn{},
+		gateFor: func(frame nodewire.Frame) bool {
+			return gate.Load() && frame.Type == nodewire.TypeAgentCancel
+		},
+		entered: make(chan nodewire.Frame, 4),
+		release: make(chan struct{}),
+	}
+	node := installTokenCancelNode(f.env, f.node.ID, gated.fakeNodeConn)
+	node.setCurrent(f.agentID, "turn-timeout")
+	f.env.app.RegisterNodeConnection(f.node.ID, gated)
+	t.Cleanup(func() { f.env.app.UnregisterNodeConnection(f.node.ID, gated) })
+	f.heartbeat(t, silentTurnDigest(f.agentID, "turn-timeout", now))
+
+	start := time.Now()
+	f.env.app.runReconcilerTick(f.ctx, now)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("reconciler tick blocked for %s on a slow cancel", elapsed)
+	}
+	f.waitActions(t)
+	if got := time.Since(start); got > 2*time.Second {
+		t.Fatalf("timed-out cancel action took %s, want bounded near 60ms", got)
+	}
+	detail := reconcilerAuditDetail(t, f.env, autoRecoverAuditAction, f.agentID)
+	if detail["success"] != false || detail["error"] == nil || detail["action"] != "cancel" {
+		t.Fatalf("timed-out action detail = %v, want success=false with error", detail)
+	}
+	if got := node.currentToken(f.agentID); got != "turn-timeout" {
+		t.Fatalf("timed-out cancel changed active turn to %q, want turn-timeout preserved", got)
+	}
+
+	// After the timeout/backoff, a later tick retries with the bound token.
+	gate.Store(false)
+	f.env.app.runReconcilerTick(f.ctx, now.Add(autoRecoverBackoffBase+10*time.Millisecond))
+	f.waitActions(t)
+	if n := reconcilerAuditCount(t, f.env, autoRecoverAuditAction, f.agentID); n != 2 {
+		t.Fatalf("auto_recover audits after retry = %d, want 2", n)
+	}
+	detail = reconcilerAuditDetail(t, f.env, autoRecoverAuditAction, f.agentID)
+	if detail["success"] != true || detail["expectedTurnToken"] != "turn-timeout" {
+		t.Fatalf("retry detail = %v, want success with turn-timeout", detail)
+	}
+	if got := node.currentToken(f.agentID); got != "" {
+		t.Fatalf("retry left active turn %q, want cancelled", got)
 	}
 }

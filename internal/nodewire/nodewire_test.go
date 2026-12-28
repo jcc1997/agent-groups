@@ -79,7 +79,7 @@ func TestP1OptionalWireFieldsRoundTrip(t *testing.T) {
 	want := AgentDigest{
 		AgentID: "a1", ProcessState: ProcessStateActive, QueueDepth: 2, QueueFull: true,
 		LastAppliedSeq: 11, EventSeq: 12, SessionID: "sess-1", TurnActive: true,
-		LastEventAt: "2026-12-21T00:00:00Z",
+		LastEventAt: "2026-12-21T00:00:00Z", TurnToken: "turn-1", TurnRev: 7,
 	}
 	hb := Heartbeat{
 		Seq: 4, Epoch: "epoch-1", SentAt: "2026-12-21T00:00:01Z",
@@ -89,7 +89,7 @@ func TestP1OptionalWireFieldsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal full heartbeat: %v", err)
 	}
-	for _, field := range []string{`"epoch"`, `"sentAt"`, `"agents"`, `"queueDepth"`, `"queueFull"`, `"lastAppliedSeq"`, `"eventSeq"`, `"sessionId"`, `"turnActive"`, `"lastEventAt"`} {
+	for _, field := range []string{`"epoch"`, `"sentAt"`, `"agents"`, `"queueDepth"`, `"queueFull"`, `"lastAppliedSeq"`, `"eventSeq"`, `"sessionId"`, `"turnActive"`, `"lastEventAt"`, `"turnToken"`, `"turnRev"`} {
 		if !strings.Contains(string(fullHB), field) {
 			t.Fatalf("full heartbeat missing %s: %s", field, fullHB)
 		}
@@ -100,6 +100,22 @@ func TestP1OptionalWireFieldsRoundTrip(t *testing.T) {
 	}
 	if hbRT.Seq != 4 || hbRT.Epoch != "epoch-1" || hbRT.SentAt != hb.SentAt || len(hbRT.Agents) != 1 || hbRT.Agents[0] != want {
 		t.Fatalf("heartbeat roundtrip = %+v want digest %+v", hbRT, want)
+	}
+	// Old node digest JSON (no turnToken/turnRev) decodes as no token/rev; a
+	// new digest omits the additive fields when empty.
+	var legacyDigest AgentDigest
+	if err := json.Unmarshal([]byte(`{"agentId":"a1","processState":"active","turnActive":true}`), &legacyDigest); err != nil {
+		t.Fatalf("unmarshal legacy digest: %v", err)
+	}
+	if legacyDigest.TurnToken != "" || legacyDigest.TurnRev != 0 || !legacyDigest.TurnActive {
+		t.Fatalf("legacy digest = %+v, want active with empty token/rev", legacyDigest)
+	}
+	emptyDigestRaw, err := json.Marshal(AgentDigest{AgentID: "a1"})
+	if err != nil {
+		t.Fatalf("marshal empty digest: %v", err)
+	}
+	if strings.Contains(string(emptyDigestRaw), "turnToken") || strings.Contains(string(emptyDigestRaw), "turnRev") {
+		t.Fatalf("empty digest emitted optional token fields: %s", emptyDigestRaw)
 	}
 
 	// Ping / pong frame types and payload round-trips.

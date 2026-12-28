@@ -24,6 +24,9 @@ type stubBackend struct {
 	closed   bool
 	// stopCalls counts Stop invocations that reached the default handler.
 	stopCalls int
+	// cancelCalls counts unconditional Cancel invocations that reached the
+	// default handler (token-bound cancels go through cancelTurnHook).
+	cancelCalls int
 
 	events     chan runtime.Event
 	eventsOnce sync.Once
@@ -127,10 +130,22 @@ func (s *stubBackend) sentTexts() []string {
 }
 
 func (s *stubBackend) Cancel(ctx context.Context, agentID string) error {
-	if s.cancelHook != nil {
-		return s.cancelHook(ctx, agentID)
+	s.mu.Lock()
+	hook := s.cancelHook
+	s.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, agentID)
 	}
+	s.mu.Lock()
+	s.cancelCalls++
+	s.mu.Unlock()
 	return nil
+}
+
+func (s *stubBackend) unconditionalCancelCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cancelCalls
 }
 
 func (s *stubBackend) CancelTurn(ctx context.Context, agentID, expectedTurnID string) (bool, error) {

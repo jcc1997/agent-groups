@@ -1816,6 +1816,10 @@ func (e *Executor) HealthDigest() []nodewire.AgentDigest {
 			d.LastAppliedSeq = st.lastAppliedSeq
 			d.SessionID = st.sessionID
 			d.TurnActive = st.turnActive
+			d.TurnRev = st.turnRev
+			if st.turnActive {
+				d.TurnToken = st.activeTurnToken
+			}
 		}
 		if d.SessionID == "" && e.backend != nil {
 			d.SessionID = e.backend.SessionID(agentID)
