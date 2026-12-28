@@ -56,6 +56,64 @@ func (c *conn) CreateAgent(ctx context.Context, a shared.Agent, configJSON strin
 	return err
 }
 
+// DeleteUnstartedNiuma hard-deletes a niuma that is still in status=created
+// together with the rows owned by that just-created agent (config, agent
+// tokens, site, room membership). When deleteOfficeRoom is true, the office
+// room created alongside the niuma is removed as well. It returns false
+// without deleting anything when the agent is missing or has already moved
+// past created (for example a concurrent start claimed it). Callers run it
+// inside Store.WithTx so the status check and deletes share one immediate
+// transaction.
+func (c *conn) DeleteUnstartedNiuma(ctx context.Context, agentID, officeRoomID string, deleteOfficeRoom bool) (bool, error) {
+	agent, found, err := c.GetAgent(ctx, agentID)
+	if err != nil {
+		return false, err
+	}
+	if !found || agent.Role != shared.RoleNiuma || agent.Status != shared.AgentCreated {
+		return false, nil
+	}
+	for _, q := range []string{
+		`DELETE FROM agent_configs WHERE agent_id = ?`,
+		`DELETE FROM access_tokens WHERE agent_id = ? AND kind = 'agent'`,
+		`DELETE FROM agent_sites WHERE agent_id = ?`,
+		`DELETE FROM room_members WHERE agent_id = ?`,
+		`DELETE FROM agent_config_audits WHERE agent_id = ?`,
+		`DELETE FROM agent_error_events WHERE agent_id = ?`,
+		`DELETE FROM agent_token_usage WHERE agent_id = ?`,
+	} {
+		if _, err := c.exec(ctx, q, agentID); err != nil {
+			return false, err
+		}
+	}
+	res, err := c.exec(ctx,
+		`DELETE FROM agents WHERE id = ? AND role = ? AND status = ?`,
+		agentID, shared.RoleNiuma, shared.AgentCreated)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return false, nil
+	}
+	if deleteOfficeRoom && officeRoomID != "" {
+		if _, err := c.exec(ctx, `DELETE FROM room_members WHERE room_id = ?`, officeRoomID); err != nil {
+			return false, err
+		}
+		if _, err := c.exec(ctx,
+			`DELETE FROM rooms WHERE id = ? AND kind = ?
+			   AND NOT EXISTS (SELECT 1 FROM messages WHERE room_id = ?)
+			   AND NOT EXISTS (SELECT 1 FROM threads WHERE room_id = ?)
+			   AND NOT EXISTS (SELECT 1 FROM agent_sites WHERE current_room_id = ?)`,
+			officeRoomID, shared.RoomOffice, officeRoomID, officeRoomID, officeRoomID); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 func (c *conn) GetAgent(ctx context.Context, id string) (shared.Agent, bool, error) {
 	row := c.queryRow(ctx, `SELECT `+agentColumns+` FROM agents WHERE id = ?`, id)
 	a, err := scanAgent(row)

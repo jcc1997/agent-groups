@@ -16,6 +16,14 @@ import (
 type Queries interface {
 	// ----- agents -----
 	CreateAgent(ctx context.Context, a shared.Agent, configJSON string) error
+	// DeleteUnstartedNiuma hard-deletes a niuma row only while it is still in
+	// status=created, together with the rows owned by that just-created agent
+	// (config, access tokens, site, room membership). When deleteOfficeRoom is
+	// true the office room created alongside the niuma is removed too. Returns
+	// false without deleting when the agent is missing or has moved past
+	// created. Callers run it inside Store.WithTx so the status check and
+	// deletes share one immediate transaction.
+	DeleteUnstartedNiuma(ctx context.Context, agentID, officeRoomID string, deleteOfficeRoom bool) (bool, error)
 	GetAgent(ctx context.Context, id string) (shared.Agent, bool, error)
 	GetAgentByRole(ctx context.Context, role string) (shared.Agent, bool, error)
 	ListAgents(ctx context.Context) ([]shared.Agent, error)
