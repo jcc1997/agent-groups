@@ -754,7 +754,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	// auto-thread target for a single-decision approval message. A blocked
 	// batch still returns NOT_CAUGHT_UP with no side effects.
 	actor := agentActor(agent)
-	decisionPlans, perr := a.prepareSayBatchRequestDecisions(ctx, a.store, room, actor, batch)
+	decisionPlans, perr := a.requests.PrepareSayBatchDecisions(ctx, a.store, room, actor, batch)
 	if perr != nil {
 		if e, ok := shared.AsError(perr); ok {
 			return nil, e
@@ -766,7 +766,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	// handlers, so an unapprovable request (wrong/foreign taskId, missing or
 	// foreign/closed issueIds, invalid proposal fields/project) is rejected
 	// with an actionable hint before any side effect.
-	if verr := a.validateSayBatchRequestTargets(ctx, a.store, room, actor, batch); verr != nil {
+	if verr := a.requests.ValidateSayBatchRequestTargets(ctx, a.store, room, actor, batch); verr != nil {
 		if e, ok := shared.AsError(verr); ok {
 			return nil, e
 		}
@@ -825,7 +825,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		// A concurrent decision may have landed between planning and this
 		// gate; the losing decider must get CONFLICT with the actual result
 		// rather than NOT_CAUGHT_UP for the new decision message.
-		if cerr := a.recheckSayBatchDecisionConflicts(ctx, a.store, actor, decisionPlans); cerr != nil {
+		if cerr := a.requests.RecheckSayBatchDecisionConflicts(ctx, a.store, actor, decisionPlans); cerr != nil {
 			return nil, cerr
 		}
 		// The whole batch is rejected (no inserts/site/recall/audit/notice),
@@ -862,14 +862,14 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		now := nowString()
 		if len(decisionPlans) > 0 {
-			if verr := a.validateSayBatchDecisionPlanTx(ctx, q, room, actor, decisionPlans); verr != nil {
+			if verr := a.requests.ValidateSayBatchDecisionPlanTx(ctx, q, room, actor, decisionPlans); verr != nil {
 				return verr
 			}
 		}
-		if verr := a.validateSayBatchRequestTargets(ctx, q, room, actor, batch); verr != nil {
+		if verr := a.requests.ValidateSayBatchRequestTargets(ctx, q, room, actor, batch); verr != nil {
 			return verr
 		}
-		decisionActor, aerr := a.requestActorForInfo(ctx, q, actor)
+		decisionActor, aerr := a.requests.actorForInfo(ctx, q, actor)
 		if aerr != nil {
 			return aerr
 		}
@@ -944,7 +944,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 					if ierr := q.InsertRequestDecision(ctx, rec); ierr != nil {
 						return ierr
 					}
-					res, herr := a.invokeRequestDecisionHandlersTx(ctx, q, dp.reqMsg, dp.dec, msg)
+					res, herr := a.requests.InvokeDecisionHandlersTx(ctx, q, dp.reqMsg, dp.dec, msg)
 					if herr != nil {
 						return herr
 					}
@@ -1020,7 +1020,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	for _, m := range createdMsgs {
 		a.publish("message.created", map[string]any{"roomId": room.ID, "message": m})
 	}
-	a.publishRequestMessageUpdates(ctx, requestDecisionIDs(decisionPlans)...)
+	a.requests.publishMessageUpdates(ctx, requestDecisionIDs(decisionPlans)...)
 	a.publishDecisionEvents(decisionEvents)
 	// Site changes first (their backlog includes these new messages); fanout
 	// then queues for members already sited here (dispatcher dedupes message ids).

@@ -2,6 +2,7 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agent-groups/internal/domain/agents"
@@ -23,6 +25,15 @@ var schemaSQL string
 // DB wraps *sql.DB with the app's migration rules.
 type DB struct {
 	*sql.DB
+
+	// dataVersionConn is a dedicated read-only connection used to observe
+	// PRAGMA data_version. SQLite advances data_version on a connection
+	// whenever any other connection commits a write; keeping this connection
+	// free of writes gives the app a cheap process-local change token for
+	// caches that derive read models from committed rows (no schema/table
+	// change, nothing persisted).
+	dataVersionMu   sync.Mutex
+	dataVersionConn *sql.Conn
 }
 
 // Open opens (creating if needed) the database at path and migrates it to the
@@ -66,6 +77,41 @@ func openWithMigrations(path string, migs []migration) (*DB, error) {
 		return nil, fmt.Errorf("seed platform personas: %w", err)
 	}
 	return db, nil
+}
+
+// DataVersion returns the current SQLite PRAGMA data_version seen by a
+// dedicated read-only connection. Any committed write by another connection
+// (store methods, raw pool writes or another process) changes it; reads never
+// do. The connection is opened lazily and closed by Close.
+func (db *DB) DataVersion(ctx context.Context) (int64, error) {
+	db.dataVersionMu.Lock()
+	defer db.dataVersionMu.Unlock()
+	if db.dataVersionConn == nil {
+		conn, err := db.DB.Conn(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("open data_version connection: %w", err)
+		}
+		db.dataVersionConn = conn
+	}
+	var v int64
+	if err := db.dataVersionConn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v); err != nil {
+		_ = db.dataVersionConn.Close()
+		db.dataVersionConn = nil
+		return 0, fmt.Errorf("read data_version: %w", err)
+	}
+	return v, nil
+}
+
+// Close closes the dedicated data_version connection (if opened) and the
+// underlying pool.
+func (db *DB) Close() error {
+	db.dataVersionMu.Lock()
+	if db.dataVersionConn != nil {
+		_ = db.dataVersionConn.Close()
+		db.dataVersionConn = nil
+	}
+	db.dataVersionMu.Unlock()
+	return db.DB.Close()
 }
 
 // SchemaVersion returns PRAGMA user_version.

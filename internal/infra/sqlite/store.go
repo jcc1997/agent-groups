@@ -18,6 +18,14 @@ type Store struct {
 	db *DB
 }
 
+// DataVersion exposes the DB-level committed-write token used by in-process
+// read-model caches. It is not part of ports.Store; the app checks for it as
+// an optional capability so test doubles without a real DB simply bypass the
+// cache.
+func (s *Store) DataVersion(ctx context.Context) (int64, error) {
+	return s.db.DataVersion(ctx)
+}
+
 // conn implements ports.Queries for either the pool or one transaction.
 type conn struct {
 	ex execer

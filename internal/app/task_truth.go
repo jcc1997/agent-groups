@@ -276,7 +276,7 @@ func (a *App) BossReconcileIssueTasks(ctx context.Context, issueID string, in sh
 			scopeIssueIDs = []string{req.ID}
 		}
 		if len(scopeIssueIDs) > 0 || len(cancelledTaskIDs) > 0 {
-			ids, werr := a.withdrawRequestsForScopeTx(ctx, q, scopeIssueIDs, cancelledTaskIDs, now)
+			ids, werr := a.requests.WithdrawForScopeTx(ctx, q, scopeIssueIDs, cancelledTaskIDs, now)
 			if werr != nil {
 				return werr
 			}
@@ -294,7 +294,7 @@ func (a *App) BossReconcileIssueTasks(ctx context.Context, issueID string, in sh
 		}
 		return shared.TaskReconcileResult{}, internal(err)
 	}
-	a.publishRequestMessageUpdates(ctx, withdrawnRequestIDs...)
+	a.requests.publishMessageUpdates(ctx, withdrawnRequestIDs...)
 	decoratedReq, derr := a.decorateStoredIssue(ctx, req)
 	if derr != nil {
 		return shared.TaskReconcileResult{}, internal(derr)

@@ -631,7 +631,7 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 			return uerr
 		}
 		if updated.Status == shared.TaskCancelled {
-			ids, werr := a.withdrawRequestsForScopeTx(ctx, q, nil, []string{updated.ID}, updated.UpdatedAt)
+			ids, werr := a.requests.WithdrawForScopeTx(ctx, q, nil, []string{updated.ID}, updated.UpdatedAt)
 			if werr != nil {
 				return werr
 			}
@@ -683,7 +683,7 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, internal(err)
 	}
 	if touched {
-		a.publishRequestMessageUpdates(ctx, withdrawnRequestIDs...)
+		a.requests.publishMessageUpdates(ctx, withdrawnRequestIDs...)
 		a.publishTaskUpdated(req.ProjectID, updated.IssueID, updated.ID, "update")
 	}
 	out, decorateErr := a.decorateTask(ctx, a.store, req, updated)
@@ -900,7 +900,7 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 			return uerr
 		}
 		if task.Status == shared.TaskCancelled {
-			ids, werr := a.withdrawRequestsForScopeTx(ctx, q, nil, []string{task.ID}, now)
+			ids, werr := a.requests.WithdrawForScopeTx(ctx, q, nil, []string{task.ID}, now)
 			if werr != nil {
 				return werr
 			}
@@ -933,7 +933,7 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 		}
 		return nil, internal(err)
 	}
-	a.publishRequestMessageUpdates(ctx, withdrawnRequestIDs...)
+	a.requests.publishMessageUpdates(ctx, withdrawnRequestIDs...)
 	a.publishTaskUpdated(req.ProjectID, req.ID, task.ID, "status")
 	decoratedTask, decorateErr := a.decorateTask(ctx, a.store, req, task)
 	if decorateErr != nil {

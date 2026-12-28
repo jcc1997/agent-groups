@@ -34,7 +34,7 @@ func (a *App) cardFor(ctx context.Context, m shared.Message) *shared.Card {
 // decision projections to a message without applying an audience projection.
 func (a *App) decorateMessageFields(ctx context.Context, m shared.Message) shared.Message {
 	m.Card = a.cardFor(ctx, m)
-	a.decorateRequestViews(ctx, &m)
+	a.requests.DecorateMessageRequestViews(ctx, &m)
 	return m
 }
 

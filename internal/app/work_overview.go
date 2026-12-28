@@ -46,7 +46,7 @@ func (a *App) WorkOverview(ctx context.Context) (shared.WorkOverview, error) {
 		Projects:    []shared.WorkOverviewProject{},
 		AwaitingCoS: []shared.WorkOverviewAwaiting{},
 	}
-	pending, err := a.pendingRequestSnapshot(ctx, a.store)
+	pending, err := a.requests.PendingSnapshot(ctx, a.store)
 	if err != nil {
 		return out, internal(err)
 	}
