@@ -533,6 +533,11 @@ func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, c
 	if verr := agents.Validate(cfg); verr != nil {
 		return shared.AgentDetail{}, verr
 	}
+	// Serialize with explicit lifecycle actions (start/stop/restart/reset)
+	// before reading the agent row and session so a concurrent start cannot
+	// spawn the old runtime/session while this rollback switches them.
+	unlock := a.lockAgentLifecycle(agentID)
+	defer unlock()
 	agent, found, err := a.store.GetAgent(ctx, agentID)
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
@@ -544,29 +549,37 @@ func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, c
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
 	}
+	beforeCfg, berr := agents.Decode(before)
+	if berr != nil {
+		return shared.AgentDetail{}, berr
+	}
 	newRuntime := firstNonEmpty(cfg.Runtime, agent.Runtime)
-	newModel := cfg.Model
-	if a.nodeExecution {
-		beforeCfg, berr := agents.Decode(before)
-		if berr != nil {
-			return shared.AgentDetail{}, berr
+	// Same rule as UpdateAgentConfigBy: an empty snapshot model keeps the
+	// current agents.model instead of clearing the row.
+	newModel := agent.Model
+	if cfg.Model != "" {
+		newModel = cfg.Model
+	}
+	// Compare the effective (inherited/default-resolved) runtime and model, not
+	// just the config or row fields: leader/CoS resolve through their own config
+	// and niuma through the leader config when inheritance is enabled.
+	oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, beforeCfg, agent.Runtime, agent.Model)
+	if effErr != nil {
+		return shared.AgentDetail{}, effErr
+	}
+	effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, cfg, newRuntime, newModel)
+	if effErr != nil {
+		return shared.AgentDetail{}, effErr
+	}
+	runtimeChanged := oldEffRuntime != effRuntime
+	effectiveChanged := runtimeChanged || oldEffModel != effModel
+	if a.nodeExecution && effectiveChanged {
+		node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
+		if nerr != nil {
+			return shared.AgentDetail{}, nerr
 		}
-		oldEffRuntime, oldEffModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, beforeCfg, agent.Runtime, agent.Model)
-		if effErr != nil {
-			return shared.AgentDetail{}, effErr
-		}
-		effRuntime, effModel, effErr := a.effectiveRuntimeModelForConfig(ctx, agent, cfg, newRuntime, newModel)
-		if effErr != nil {
-			return shared.AgentDetail{}, effErr
-		}
-		if oldEffRuntime != effRuntime || oldEffModel != effModel {
-			node, nerr := a.resolveNodeForCreate(ctx, agent.NodeID)
-			if nerr != nil {
-				return shared.AgentDetail{}, nerr
-			}
-			if vErr := validateNodeRuntimeModel(node, effRuntime, effModel); vErr != nil {
-				return shared.AgentDetail{}, vErr
-			}
+		if vErr := validateNodeRuntimeModel(node, effRuntime, effModel); vErr != nil {
+			return shared.AgentDetail{}, vErr
 		}
 	}
 	now := nowString()
@@ -579,10 +592,26 @@ func (a *App) BossConfigRollback(ctx context.Context, agentID, auditID string, c
 				return err
 			}
 		}
+		// M7: switching runtime invalidates the old runtime session (same rule
+		// as UpdateAgentConfigBy / worker_config).
+		if runtimeChanged {
+			if err := q.SetAgentSession(ctx, agentID, "", now); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
+	}
+	// The in-memory broker cache is not covered by the DB transaction: drop it
+	// too so a later auto-wake cannot resurrect the old runtime's session id.
+	if runtimeChanged && a.broker != nil {
+		a.broker.ForgetSession(agentID)
+	}
+	if effectiveChanged {
+		a.recordSwitchModelAttempt(ctx, shared.BossMemberID, agent,
+			oldEffRuntime, oldEffModel, effRuntime, effModel)
 	}
 	return a.GetAgentDetail(ctx, agentID)
 }
