@@ -4,6 +4,7 @@ import type { Agent, RuntimeInfo } from '../../api/types'
 import { refreshNodeModels } from '../../api/nodes'
 import { errorMessage } from '../../api/client'
 import { suggestAgentName } from '../../api/agents'
+import { useModalFocus } from '../../composables/useModalFocus'
 import {
   modelErrorForRuntime,
   modelHintForRuntime,
@@ -33,6 +34,14 @@ const props = defineProps<{
   onClose: () => void
   onCreated?: (worker: Agent) => void
 }>()
+
+const dialogRef = ref<HTMLFormElement | null>(null)
+const { dialogAttrs } = useModalFocus({
+  container: dialogRef,
+  titleId: 'create-worker-dialog-title',
+  initialFocus: '[data-testid="worker-name-input"]',
+  onEscape: () => props.onClose(),
+})
 
 const team = useTeamStore()
 const skillsStore = useSkillsStore()
@@ -190,11 +199,18 @@ async function submit(): Promise<void> {
 
 <template>
   <div class="create-backdrop" @click.self="props.onClose">
-    <form class="create-dialog worker-dialog" data-testid="worker-dialog" @submit.prevent="submit">
+    <form
+      ref="dialogRef"
+      v-bind="dialogAttrs"
+      class="create-dialog worker-dialog"
+      tabindex="-1"
+      data-testid="worker-dialog"
+      @submit.prevent="submit"
+    >
       <div class="create-dialog-head">
         <div>
           <div class="kicker">NIUMA · 团队</div>
-          <h2>创建 niuma</h2>
+          <h2 id="create-worker-dialog-title">创建 niuma</h2>
         </div>
         <button type="button" class="create-close" aria-label="关闭" @click="props.onClose">×</button>
       </div>
