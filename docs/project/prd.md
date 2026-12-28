@@ -2233,9 +2233,9 @@ Leader 配置的 Skills 选择器为左右两列：左侧「未启用」、右�
 
 **不做面向 Boss 的全局搜索**：没有搜索面板、搜索入口、Boss 搜索 API，也没有对应快捷键（`⌘K` 属于 CoS Chat）。搜索只面向 Agent，用工具：
 
-- `hub_search`（只读，所有角色可调）：搜索有权查看的聊天记录（可按 `roomId` 限定一个房间）和知识文档（各项目知识库、可读的 boss 根、自己的 agent 根，可按 `projectId` 限定项目）；不改已读游标、notice、索引或审计。
+- `hub_search`（只读，所有角色可调）：搜索有权查看的聊天记录（可按 `roomId` 限定一个房间）、知识文档（各项目知识库、可读的 boss 根、自己的 agent 根，可按 `projectId` 限定项目）以及 issue 与 task（可按 `projectId` 限定项目；大小写不敏感匹配 issue 标题/目标/Frame/编号与 task 标题/描述/验收/Brief；默认不含已归档 issue 及其 task，与 `issue_list` 默认一致）；不改已读游标、notice、索引或审计。
 - 项目知识库和自由文档另有 `kb_search`、`knowledge_search`。
-- issue 和 task 没有关键词搜索，用 `issue_list`（可按项目、状态、优先级、Track、负责人筛选）和 `task_list`（按 issue 列出）；房间、Agent 用列表/成员工具查看。
+- issue 和 task 也可用 `issue_list`（可按项目、状态、优先级、Track、负责人筛选）和 `task_list`（按 issue 列出）按条件列出；房间、Agent 用列表/成员工具查看。
 
 ### 现在不完善、这次一起处理的
 
