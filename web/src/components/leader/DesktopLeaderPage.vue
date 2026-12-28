@@ -22,9 +22,16 @@ import {
 } from '../../lib/leaderView'
 import { errorMessage } from '../../api/client'
 import { listNodes, type ExecutionNode } from '../../api/nodes'
-import { roomMemberDisplayName, roomMemberId, roomMemberIds, roomMemberRole } from '../../api/rooms'
 import type { Room } from '../../api/types'
-import { roomListKind, type RoomListRow } from '../../lib/roomList'
+import {
+  directRoomOfLeader,
+  isListedRoomKind,
+  leaderIdForDirectRoom,
+  resolveRoomLeader,
+  roomMemberDisplayName,
+  roomMemberId,
+} from '../../lib/roomIdentity'
+import type { RoomListRow } from '../../lib/roomList'
 import { hashTargetId, routePath } from '../../router'
 import { usePageSettled } from '../../lib/pageSettled'
 import { scrollElementIntoView } from '../../lib/hashScroll'
@@ -96,8 +103,10 @@ const directRoomIds = computed<Record<string, string>>(() => {
   const directIds: Record<string, string> = {}
   for (const agent of agents.agents) {
     if (agent.role === 'niuma' || agent.role === 'cos') continue
-    const direct = rooms.roomsOf(agent.id).find((room) => room.kind === 'leader' || room.kind === 'direct')
-    if (direct) directIds[agent.id] = direct.id
+    const direct = directRoomOfLeader(rooms.roomsOf(agent.id), agent, {
+      allowLeaderFieldFallback: false,
+    })
+    if (direct) directIds[agent.id] = direct
   }
   return directIds
 })
@@ -167,24 +176,10 @@ watch(
 
 /** Leader id derived from a room summary: member role=leader, direct/team match. */
 function roomLeaderId(room: Room | undefined): string {
-  if (!room) return ''
-  for (const member of room.members ?? []) {
-    if (roomMemberRole(member) === 'leader') {
-      const id = roomMemberId(member)
-      if (id) return id
-    }
-  }
-  if (room.agentId && allLeaders.value.some((item) => item.id === room.agentId)) return room.agentId
-  const byDirect = allLeaders.value.find((item) => item.directRoomId === room.id)
-  if (byDirect) return byDirect.id
-  const memberIds = roomMemberIds(room)
-  const byMember = allLeaders.value.find((item) => memberIds.includes(item.id))
-  if (byMember) return byMember.id
-  const byAgentRooms = allLeaders.value.find((item) =>
-    (rooms.roomIdsByAgent[item.id] ?? []).includes(room.id),
-  )
-  if (byAgentRooms) return byAgentRooms.id
-  return room.agentId ?? ''
+  return resolveRoomLeader(room, allLeaders.value, {
+    profile: 'route',
+    roomIdsByAgent: rooms.roomIdsByAgent,
+  })
 }
 
 const routeRoom = computed<Room | undefined>(() =>
@@ -192,7 +187,7 @@ const routeRoom = computed<Room | undefined>(() =>
 )
 const routeRoomListed = computed(() => {
   const room = routeRoom.value
-  return room && roomListKind(room) ? room.id : ''
+  return room && isListedRoomKind(room) ? room.id : ''
 })
 // /rooms/{roomId} resolves a leader/team room to its leader; legacy
 // /rooms/{leaderId} links still map to that leader's Leader room.
@@ -203,10 +198,8 @@ const routeLeaderId = computed(() => {
   if (!segment) return ''
   if (routeRoomListed.value) return roomLeaderId(routeRoom.value) || segment
   if (agents.byId.get(segment)?.role === 'leader') return segment
-  const directLeader = Object.entries(directRoomIds.value).find(([, roomId]) => roomId === segment)
-  if (directLeader) return directLeader[0]
-  const roomMatch = allLeaders.value.find((item) => item.directRoomId === segment)
-  if (roomMatch) return roomMatch.id
+  const directLeaderId = leaderIdForDirectRoom(directRoomIds.value, allLeaders.value, segment)
+  if (directLeaderId !== null) return directLeaderId
   return segment
 })
 const activeId = ref(routeLeaderId.value || '')

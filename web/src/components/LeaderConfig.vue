@@ -24,6 +24,7 @@ import { listNodes, refreshNodeModels } from '../api/nodes'
 import { getPromptPreview } from '../api/personaTemplates'
 import { agentStatusLabel, displayStatus } from '../lib/agent'
 import { agentErrorDisplay, computeAgentOffline, isAgentError } from '../lib/cosStatus'
+import { isTeamRoomKind } from '../lib/roomIdentity'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges'
 import { isNotFoundError } from '../lib/projectView'
 import { usePageSettled } from '../lib/pageSettled'
@@ -845,7 +846,7 @@ function workerSite(worker: Agent): string {
   // row the owner should be its leader (same room, "<leader> office room").
   const site = sites.byAgentId.get(worker.id)
   if (!site) return ''
-  if ((site.room?.kind ?? '').toLowerCase() === 'office') {
+  if (isTeamRoomKind(site.room)) {
     return `${agent.value?.name || props.leaderId} office room`
   }
   return sites.siteLabelOf(worker.id)

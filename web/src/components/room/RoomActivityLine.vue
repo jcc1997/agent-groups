@@ -2,11 +2,6 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { retryAgent } from '../../api/agents'
 import { errorMessage } from '../../api/client'
-import {
-  roomMemberDisplayName,
-  roomMemberId,
-  roomMemberRole,
-} from '../../api/rooms'
 import type { Agent } from '../../api/types'
 import {
   agentErrorReason,
@@ -14,6 +9,14 @@ import {
   isAgentError,
   type AgentOfflineInfo,
 } from '../../lib/cosStatus'
+import {
+  isBossRoomKind,
+  isLeaderRoomKind,
+  isTeamRoomKind,
+  roomMemberDisplayName,
+  roomMemberId,
+  roomMemberRole,
+} from '../../lib/roomIdentity'
 import router, { routePath } from '../../router'
 import { useAgentsStore } from '../../stores/agents'
 import { useNodesStore } from '../../stores/nodes'
@@ -121,10 +124,7 @@ const participantIds = computed<string[]>(() => {
   }
 
   const current = room.value
-  const teamRoom = (() => {
-    const kind = (current?.kind ?? '').toLowerCase()
-    return kind === 'office' || kind === 'work' || kind === 'team'
-  })()
+  const teamRoom = isTeamRoomKind(current, { includeLegacyTeam: true })
 
   if (props.participantIds?.length) {
     for (const id of props.participantIds) add(id)
@@ -138,8 +138,7 @@ const participantIds = computed<string[]>(() => {
         if (!leader || agent.leaderId === leader) add(agent.id)
       }
     } else {
-      const kind = (current.kind ?? '').toLowerCase()
-      if (kind === 'leader' || kind === 'direct' || kind === 'boss') {
+      if (isLeaderRoomKind(current) || isBossRoomKind(current)) {
         add(current.agentId)
         add(props.leaderId)
         for (const agent of agents.agents) {
