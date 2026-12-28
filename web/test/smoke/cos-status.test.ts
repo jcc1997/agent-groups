@@ -456,7 +456,7 @@ describe('CoS status toggle in the topbar (164)', () => {
     resetChat()
     seedIdleCos()
     const viewContext = useViewContextStore()
-    const wrapper = mount(AppTopbar, { props: { ...handlers, onNavigate: vi.fn() } })
+    const wrapper = mount(AppTopbar, { props: { ...handlers, status: 'live' as const, onNavigate: vi.fn() } })
     expect(wrapper.get('[data-testid="cos-status-toggle"]').text()).toContain('site: 页面')
 
     viewContext.setPageLabel('小周 直聊')

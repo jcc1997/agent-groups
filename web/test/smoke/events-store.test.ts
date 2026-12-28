@@ -263,7 +263,7 @@ describe('events store SSE handling', () => {
     events.stop()
   })
 
-  it('marks the stream offline on 401 without retrying', async () => {
+  it('marks the stream unauthorized on 401 without retrying', async () => {
     vi.useFakeTimers()
     const fetchMock = vi.fn(() => Promise.resolve({ ok: false, status: 401, body: null } as unknown as Response))
     vi.stubGlobal('fetch', fetchMock)
@@ -271,10 +271,33 @@ describe('events store SSE handling', () => {
     events.start()
     await flush()
 
-    expect(events.status).toBe('offline')
+    expect(events.status).toBe('unauthorized')
+    expect(events.lastError).toContain('鉴权')
     vi.advanceTimersByTime(60_000)
     await flush()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+    events.stop()
+  })
+
+  it('restart() rebuilds the stream after an auth failure and recovers to live', async () => {
+    vi.useFakeTimers()
+    stubGlobalLoaders()
+    const stream = pendingResponse()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 401, body: null } as unknown as Response)
+      .mockResolvedValueOnce(stream.response)
+    vi.stubGlobal('fetch', fetchMock)
+    const events = useEventsStore()
+    events.start()
+    await flush()
+    expect(events.status).toBe('unauthorized')
+
+    events.restart()
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(events.status).toBe('live')
+    expect(events.lastError).toBe('')
     events.stop()
   })
 })

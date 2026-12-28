@@ -25,6 +25,8 @@ const props = defineProps<{
   connected?: boolean
   /** Event-stream state driving the non-blocking reconnect strip. */
   connectionStatus?: SseState
+  /** Manual retry for the connection banner (events.restart()). */
+  onRetry?: () => void
   /** Non-online node count shown in the bottom-left footer when > 0. */
   offline?: number
   /** Hub/app version shown in the footer. */
@@ -80,8 +82,8 @@ useEventListener(window, 'blur', onPointerUp)
     :data-page="props.page"
     data-testid="app-shell"
   >
-    <AppTopbar :connected="props.connected" :on-theme="props.onTheme" :on-navigate="props.onNavigate" />
-    <ConnectionBanner :status="props.connectionStatus" />
+    <AppTopbar :connected="props.connected" :status="props.connectionStatus" :on-theme="props.onTheme" :on-navigate="props.onNavigate" />
+    <ConnectionBanner :status="props.connectionStatus" :on-retry="props.onRetry" />
     <CosAlert />
     <div class="workspace">
       <GlobalNav :active="props.active" :on-navigate="props.onNavigate" :compact="compact" :version="props.version" :offline="props.offline" :nodes="props.nodes" />
