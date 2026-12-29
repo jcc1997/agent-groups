@@ -187,6 +187,9 @@ func (a *App) updateLastErrorForStatus(ctx context.Context, agentID, status stri
 		}
 		if isTimeoutTurnEnd(ev) {
 			a.setInterruptedTurnID(agentID, ev.TurnID)
+			// S3 of #42: alert the management chain once per interrupted turn.
+			// Recovery is left to the recipient (no auto restart/retry).
+			a.maybeSendStalledNotice(ctx, agentID, ev)
 		}
 	case shared.AgentIdle, shared.AgentRunning, shared.AgentStarting:
 		a.clearLastError(agentID)
