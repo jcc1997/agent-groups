@@ -1,0 +1,691 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>验收问题记录 · issue 10</title>
+  <style>
+    :root {
+      --bg: #f5f2eb;
+      --card: #fffdf8;
+      --ink: #24211c;
+      --muted: #6f675d;
+      --line: #e2dbcf;
+      --line-strong: #c9bfae;
+      --accent: #a95424;
+      --accent-soft: #f7e9df;
+      --ok: #276b45;
+      --ok-soft: #e7f2eb;
+      --danger: #a03030;
+      --danger-soft: #f8e7e7;
+      --radius: 14px;
+      --shadow: 0 12px 34px rgba(55, 42, 24, 0.08);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      min-height: 100vh;
+      background:
+        radial-gradient(1100px 460px at 12% -10%, #fff9ef 0%, transparent 65%),
+        radial-gradient(900px 420px at 100% 0%, #f3eadf 0%, transparent 60%),
+        var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      line-height: 1.55;
+      padding: 28px clamp(14px, 4vw, 42px) 48px;
+    }
+    .wrap { max-width: 1240px; margin: 0 auto; }
+    .topbar {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 18px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    .eyebrow {
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      font-weight: 700;
+    }
+    h1 { margin: 4px 0 6px; font-size: clamp(24px, 3vw, 34px); letter-spacing: -0.02em; }
+    .sub { margin: 0; color: var(--muted); font-size: 13px; max-width: 660px; }
+    .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .health {
+      font-size: 12px;
+      color: var(--muted);
+      border: 1px solid var(--line);
+      background: rgba(255, 253, 248, 0.7);
+      padding: 5px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .health.ok { color: var(--ok); border-color: #bcd8c5; background: var(--ok-soft); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: #fff;
+      text-decoration: none;
+      border-radius: 10px;
+      padding: 9px 15px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+      transition: filter 0.12s ease, transform 0.12s ease;
+      white-space: nowrap;
+    }
+    .btn:hover { filter: brightness(1.04); }
+    .btn:active { transform: translateY(1px); }
+    .btn:disabled { opacity: 0.55; cursor: default; }
+    .btn.ghost {
+      background: var(--card);
+      color: var(--ink);
+      border-color: var(--line-strong);
+      font-weight: 500;
+    }
+    .btn.small { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 920px) {
+      .layout { grid-template-columns: 1fr; }
+      .topbar { align-items: flex-start; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 18px;
+    }
+    .form-card { position: sticky; top: 16px; }
+    @media (max-width: 920px) { .form-card { position: static; } }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .row.wrap { flex-wrap: wrap; }
+    .field-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      margin: 0 0 6px;
+      letter-spacing: 0.02em;
+    }
+    input[type="text"], select, textarea {
+      width: 100%;
+      border: 1px solid var(--line-strong);
+      background: #fff;
+      color: var(--ink);
+      border-radius: 10px;
+      padding: 9px 11px;
+      font: inherit;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.12s ease, box-shadow 0.12s ease;
+    }
+    input[type="text"]:focus, select:focus, textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    select { max-width: 180px; cursor: pointer; }
+    textarea { resize: vertical; min-height: 132px; line-height: 1.65; }
+    .field { margin-bottom: 14px; }
+    .url-row { display: grid; grid-template-columns: 172px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+    @media (max-width: 620px) { .url-row { grid-template-columns: 1fr; } select { max-width: none; } }
+    .tip {
+      font-size: 12px;
+      color: var(--muted);
+      background: #f9f5ee;
+      border: 1px dashed var(--line-strong);
+      border-radius: 10px;
+      padding: 8px 10px;
+      margin: 0 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .bookmarklet {
+      display: inline-block;
+      color: var(--accent);
+      font-weight: 700;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      cursor: grab;
+      padding: 1px 5px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+    }
+    .dropzone {
+      border: 1.5px dashed var(--line-strong);
+      border-radius: 12px;
+      background: #fbf8f2;
+      padding: 18px 14px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.12s ease, background 0.12s ease;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--ink);
+    }
+    .dropzone b { display: block; color: var(--ink); margin-bottom: 3px; font-size: 13px; }
+    .dropzone small { font-size: 12px; }
+    .pending {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .thumb {
+      position: relative;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      overflow: hidden;
+      background: #f0ebe2;
+      aspect-ratio: 4 / 3;
+    }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .thumb button {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 20px;
+      height: 20px;
+      border: 0;
+      border-radius: 50%;
+      background: rgba(30, 26, 22, 0.72);
+      color: #fff;
+      cursor: pointer;
+      line-height: 20px;
+      text-align: center;
+      font-size: 12px;
+      padding: 0;
+    }
+    .form-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 14px;
+      flex-wrap: wrap;
+    }
+    .hint { font-size: 12px; color: var(--muted); }
+    .error { color: var(--danger); font-size: 12px; min-height: 18px; margin-top: 8px; }
+    .list-card { padding-bottom: 10px; }
+    .list-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .list-head h2 { margin: 0; font-size: 16px; }
+    .list-head a { color: var(--accent); font-size: 12px; text-decoration: none; font-weight: 600; }
+    .list-head a:hover { text-decoration: underline; }
+    .empty {
+      color: var(--muted);
+      font-size: 13px;
+      border: 1px dashed var(--line);
+      border-radius: 10px;
+      padding: 24px 14px;
+      text-align: center;
+    }
+    .item {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #fff;
+      padding: 12px 13px;
+      margin-bottom: 10px;
+    }
+    .item-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      margin-bottom: 7px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .item-num { color: var(--accent); font-weight: 800; font-size: 13px; }
+    .chip {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 1px 8px;
+      background: #f8f5ef;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .chip.walk { color: #7a4a13; background: #fbf1dd; border-color: #ead8b5; }
+    .chip.done { color: #275e42; background: #e9f3ec; border-color: #c4ddcc; }
+    .item-head .spacer { flex: 1; }
+    .delete-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      cursor: pointer;
+      padding: 2px 4px;
+      border-radius: 6px;
+    }
+    .delete-btn:hover { color: var(--danger); background: var(--danger-soft); }
+    .item-url { margin-bottom: 6px; font-size: 12px; word-break: break-all; }
+    .item-url a { color: #2f5c86; text-decoration: none; }
+    .item-url a:hover { text-decoration: underline; }
+    .item-url span { color: var(--muted); }
+    .item-desc {
+      font-size: 13px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 0 0 8px;
+    }
+    .item-desc:empty { display: none; }
+    .item-shots { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 6px; }
+    .item-shots a {
+      display: block;
+      width: 108px;
+      height: 78px;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      background: #f2ede4;
+    }
+    .item-shots img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%) translateY(14px);
+      background: #26221d;
+      color: #fff;
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.16s ease;
+      z-index: 50;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <div>
+      <div class="eyebrow">issue 10 · 第一轮 P0 验收</div>
+      <h1>验收问题记录</h1>
+      <p class="sub">截图 + 当前页面 URL + 文字说明。保存后会写到本地工作区，Leader 直接读取并整理；不会修改验收环境。</p>
+    </div>
+    <div class="top-actions">
+      <span id="health" class="health">连接本地记录…</span>
+      <a class="btn ghost" target="_blank" rel="noopener" href="https://43-153-79-19.sslip.io:9000/?token=agb_t0nHfojWsBte2E4YcjdAgKE2BEtaDfOx7GPlAjyUIN0">从头走一遍 ↗</a>
+      <a class="btn ghost" target="_blank" rel="noopener" href="https://43-153-79-19.sslip.io:9001/?token=agb_U4gHaYTjEeyz27eXQInmiv6w9FVGFqpxkr2UGVtpXmE">走完的样子 ↗</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <section class="card form-card">
+      <div class="field">
+        <div class="url-row">
+          <div>
+            <label class="field-label" for="env">验收环境</label>
+            <select id="env">
+              <option value="walk">从头走一遍</option>
+              <option value="done">走完的样子</option>
+              <option value="other">其他页面</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="url">页面 URL</label>
+            <input id="url" type="text" placeholder="https://43-153-79-19.sslip.io:9000/...">
+          </div>
+          <div>
+            <label class="field-label">&nbsp;</label>
+            <button id="pasteUrl" class="btn ghost small" type="button" style="height:37px">粘贴 URL</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="tip">
+        快捷记录：把 <a id="bookmarklet" class="bookmarklet" href="#" title="拖到书签栏">记问题</a> 拖到书签栏；在验收页面点它，会带着当前页面的 URL 打开这里。
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="desc">问题描述</label>
+        <textarea id="desc" placeholder="在哪个页面 / 哪一步？点了或输入了什么？实际看到什么？预期是什么？（可以只贴截图，但写一句更好定位）"></textarea>
+      </div>
+
+      <div class="field">
+        <label class="field-label">截图</label>
+        <div id="dropzone" class="dropzone" tabindex="0" role="button">
+          <b>点这里选图片，或直接按 ⌘V / Ctrl+V 粘贴截图</b>
+          <small>也可以把截图拖进来 · 支持 PNG / JPEG / WebP / GIF · 一次可多张</small>
+          <input id="fileInput" type="file" accept="image/*" multiple hidden>
+        </div>
+        <div id="pending" class="pending"></div>
+      </div>
+
+      <div class="error" id="error"></div>
+      <div class="form-foot">
+        <span class="hint">快捷键：⌘/Ctrl + Enter 保存；保存后保留当前 URL 和环境，方便继续记同页的问题。</span>
+        <button id="submitBtn" class="btn" type="submit">保存问题</button>
+      </div>
+    </section>
+
+    <aside class="card list-card">
+      <div class="list-head">
+        <h2>已记录 <span id="count">0</span> 条</h2>
+        <a href="/export.md" target="_blank">导出 Markdown</a>
+      </div>
+      <div id="list">
+        <div class="empty">正在读取…</div>
+      </div>
+    </aside>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id)
+  const envSel = $('env')
+  const urlInput = $('url')
+  const descInput = $('desc')
+  const dropzone = $('dropzone')
+  const fileInput = $('fileInput')
+  const pendingEl = $('pending')
+  const listEl = $('list')
+  const countEl = $('count')
+  const errorEl = $('error')
+  const submitBtn = $('submitBtn')
+  const toastEl = $('toast')
+  const healthEl = $('health')
+  const bookmarkletEl = $('bookmarklet')
+
+  let pending = []
+  let issues = []
+  let toastTimer = null
+
+  const ENV_LABEL = { walk: '从头走一遍', done: '走完的样子', other: '其他页面' }
+
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+  }
+
+  function fmtTime(iso) {
+    const date = new Date(iso)
+    if (Number.isNaN(date.getTime())) return iso || ''
+    return date.toLocaleString('zh-CN', { hour12: false })
+  }
+
+  function showToast(message) {
+    toastEl.textContent = message
+    toastEl.classList.add('show')
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200)
+  }
+
+  function inferEnv(url) {
+    if (/43-153-79-19\.sslip\.io:9000\b/.test(url)) envSel.value = 'walk'
+    else if (/43-153-79-19\.sslip\.io:9001\b/.test(url)) envSel.value = 'done'
+  }
+
+  function addShot(dataUrl, name) {
+    if (!dataUrl || !/^data:image\/(png|jpe?g|webp|gif);base64,/.test(dataUrl)) {
+      errorEl.textContent = '只支持 PNG / JPEG / WebP / GIF 图片'
+      return
+    }
+    if (dataUrl.length > 17 * 1024 * 1024) {
+      errorEl.textContent = '单张截图太大了（最多约 12MB）'
+      return
+    }
+    errorEl.textContent = ''
+    pending.push({ key: `${Date.now()}-${Math.random()}`, dataUrl, name: name || `截图 ${pending.length + 1}` })
+    renderPending()
+  }
+
+  function readFile(file) {
+    if (!file || !file.type.startsWith('image/')) return
+    const reader = new FileReader()
+    reader.onload = () => addShot(String(reader.result || ''), file.name)
+    reader.onerror = () => { errorEl.textContent = '图片读取失败' }
+    reader.readAsDataURL(file)
+  }
+
+  function renderPending() {
+    pendingEl.innerHTML = pending.map((shot) => `
+      <div class="thumb">
+        <img src="${shot.dataUrl}" alt="${escapeHtml(shot.name)}">
+        <button type="button" data-remove="${escapeHtml(shot.key)}" title="移除">×</button>
+      </div>
+    `).join('')
+  }
+
+  function renderList() {
+    countEl.textContent = String(issues.length)
+    if (!issues.length) {
+      listEl.innerHTML = '<div class="empty">还没有记录。发现什么问题，写一句或贴张图保存即可。</div>'
+      return
+    }
+    listEl.innerHTML = issues.map((issue) => {
+      const url = issue.url || ''
+      const urlHtml = /^https?:\/\//i.test(url)
+        ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(url)}</a>`
+        : `<span>${escapeHtml(url || '（未填 URL）')}</span>`
+      const shots = (issue.screenshots || []).map((shot) => {
+        const src = `/shots/${encodeURIComponent(shot.file)}`
+        return `<a href="${src}" target="_blank" rel="noopener" title="${escapeHtml(shot.name || shot.file)}"><img src="${src}" alt="${escapeHtml(shot.name || shot.file)}"></a>`
+      }).join('')
+      return `
+        <article class="item">
+          <div class="item-head">
+            <span class="item-num">#${escapeHtml(issue.num)}</span>
+            <span class="chip ${escapeHtml(issue.env || 'other')}">${escapeHtml(ENV_LABEL[issue.env] || issue.envLabel || '其他页面')}</span>
+            <span>${escapeHtml(fmtTime(issue.createdAt))}</span>
+            <span class="spacer"></span>
+            <button type="button" class="delete-btn" data-delete="${escapeHtml(issue.id)}">删除</button>
+          </div>
+          <div class="item-url">${urlHtml}</div>
+          <p class="item-desc">${escapeHtml(issue.description || '')}</p>
+          ${shots ? `<div class="item-shots">${shots}</div>` : ''}
+        </article>
+      `
+    }).join('')
+  }
+
+  async function refresh() {
+    try {
+      const res = await fetch('/api/issues', { cache: 'no-store' })
+      const data = await res.json()
+      issues = data.issues || []
+      renderList()
+    } catch (err) {
+      listEl.innerHTML = `<div class="empty">读取失败：${escapeHtml(err.message || err)}</div>`
+    }
+  }
+
+  async function submit() {
+    errorEl.textContent = ''
+    const description = descInput.value.trim()
+    const url = urlInput.value.trim()
+    if (!description && !pending.length) {
+      errorEl.textContent = '写一句问题描述，或至少贴一张截图。'
+      descInput.focus()
+      return
+    }
+    submitBtn.disabled = true
+    submitBtn.textContent = '保存中…'
+    try {
+      const res = await fetch('/api/issues', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          env: envSel.value,
+          url,
+          description,
+          screenshots: pending.map((shot) => ({ name: shot.name, dataUrl: shot.dataUrl })),
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok || !data.ok) throw new Error(data.error || '保存失败')
+      descInput.value = ''
+      pending = []
+      renderPending()
+      await refresh()
+      showToast(`已记录 #${data.issue.num}`)
+      descInput.focus()
+    } catch (err) {
+      errorEl.textContent = err.message || String(err)
+    } finally {
+      submitBtn.disabled = false
+      submitBtn.textContent = '保存问题'
+    }
+  }
+
+  // URL + bookmarklet
+  const base = location.origin + '/'
+  bookmarkletEl.href = `javascript:(function(){window.open(${JSON.stringify(base)}+'?url='+encodeURIComponent(location.href),'_blank')})()`
+
+  $('pasteUrl').addEventListener('click', async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim()
+      if (/^https?:\/\//i.test(text)) {
+        urlInput.value = text
+        inferEnv(text)
+        errorEl.textContent = ''
+      } else {
+        errorEl.textContent = '剪贴板里不是 URL，请复制地址栏后重试'
+      }
+    } catch {
+      urlInput.focus()
+      errorEl.textContent = '浏览器未允许读取剪贴板，请直接把 URL 粘贴到输入框'
+    }
+  })
+
+  urlInput.addEventListener('change', () => {
+    if (/^https?:\/\//i.test(urlInput.value.trim())) inferEnv(urlInput.value.trim())
+  })
+
+  // Screenshot inputs
+  dropzone.addEventListener('click', () => fileInput.click())
+  dropzone.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      fileInput.click()
+    }
+  })
+  fileInput.addEventListener('change', () => {
+    for (const file of Array.from(fileInput.files || [])) readFile(file)
+    fileInput.value = ''
+  })
+  for (const type of ['dragenter', 'dragover']) {
+    dropzone.addEventListener(type, (event) => {
+      event.preventDefault()
+      dropzone.classList.add('dragover')
+    })
+  }
+  for (const type of ['dragleave', 'drop']) {
+    dropzone.addEventListener(type, (event) => {
+      event.preventDefault()
+      dropzone.classList.remove('dragover')
+    })
+  }
+  dropzone.addEventListener('drop', (event) => {
+    for (const file of Array.from(event.dataTransfer?.files || [])) readFile(file)
+  })
+
+  document.addEventListener('paste', (event) => {
+    const items = Array.from(event.clipboardData?.items || [])
+    const imageItems = items.filter((item) => item.type.startsWith('image/'))
+    if (imageItems.length) {
+      event.preventDefault()
+      for (const item of imageItems) {
+        const file = item.getAsFile()
+        if (file) readFile(file)
+      }
+      return
+    }
+    const text = (event.clipboardData?.getData('text/plain') || '').trim()
+    const tag = (document.activeElement?.tagName || '').toLowerCase()
+    if (!urlInput.value && /^https?:\/\//i.test(text) && tag !== 'input' && tag !== 'textarea') {
+      urlInput.value = text
+      inferEnv(text)
+    }
+  })
+
+  pendingEl.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-remove]')
+    if (!button) return
+    pending = pending.filter((shot) => shot.key !== button.dataset.remove)
+    renderPending()
+  })
+
+  listEl.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-delete]')
+    if (!button) return
+    const id = button.dataset.delete
+    if (!confirm(`删除 ${id}？`)) return
+    try {
+      const res = await fetch(`/api/issues/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      const data = await res.json()
+      if (!res.ok || !data.ok) throw new Error(data.error || '删除失败')
+      await refresh()
+      showToast('已删除')
+    } catch (err) {
+      errorEl.textContent = err.message || String(err)
+    }
+  })
+
+  submitBtn.addEventListener('click', submit)
+  descInput.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault()
+      submit()
+    }
+  })
+
+  // Initial query params (?url=...&env=walk|done)
+  const params = new URLSearchParams(location.search)
+  const initialUrl = params.get('url')
+  if (initialUrl) {
+    urlInput.value = initialUrl
+    inferEnv(initialUrl)
+  }
+  const initialEnv = params.get('env')
+  if (['walk', 'done', 'other'].includes(initialEnv)) envSel.value = initialEnv
+
+  // Health + list
+  fetch('/health', { cache: 'no-store' })
+    .then((res) => res.json())
+    .then(() => {
+      healthEl.textContent = '本地记录已连接'
+      healthEl.classList.add('ok')
+    })
+    .catch(() => {
+      healthEl.textContent = '本地记录未连接'
+    })
+
+  refresh()
+})()
+</script>
+</body>
+</html>
