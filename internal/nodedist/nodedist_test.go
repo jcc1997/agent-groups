@@ -206,15 +206,15 @@ func TestResolveRejectsSymlinkedArtifact(t *testing.T) {
 
 func TestPickUpdate(t *testing.T) {
 	dataDir := t.TempDir()
-	writeBuild(t, dataDir, "v1.0.0-m14fix1", map[string]string{"linux-amd64": "old"})
-	writeBuild(t, dataDir, "v1.0.1-m14fix2", map[string]string{"linux-amd64": "m2"})
-	writeBuild(t, dataDir, "v1.0.1-m14fix3", map[string]string{"linux-amd64": "m3"})
-	writeBuild(t, dataDir, "v1.0.1-m14fix10", map[string]string{"linux-amd64": "m10"})
-	writeBuild(t, dataDir, "v1.0.2", map[string]string{"darwin-arm64": "d2"})
+	writeBuild(t, dataDir, "v0.2.0-alpha.1", map[string]string{"linux-amd64": "a1"})
+	writeBuild(t, dataDir, "v0.2.0-alpha.2", map[string]string{"linux-amd64": "a2"})
+	writeBuild(t, dataDir, "v0.2.0-alpha.3", map[string]string{"linux-amd64": "a3"})
+	writeBuild(t, dataDir, "v0.2.0-alpha.10", map[string]string{"linux-amd64": "a10"})
+	writeBuild(t, dataDir, "v0.2.1", map[string]string{"darwin-arm64": "d21"})
 	// Above the hub range: never offered even though numerically highest.
-	writeBuild(t, dataDir, "v1.1.0", map[string]string{"linux-amd64": "too-new"})
+	writeBuild(t, dataDir, "v0.3.0", map[string]string{"linux-amd64": "too-new"})
 
-	hub := "v1.0.1-m14fix3"
+	hub := "v0.2.0-alpha.3"
 	cases := []struct {
 		name    string
 		current string
@@ -223,14 +223,15 @@ func TestPickUpdate(t *testing.T) {
 		want    string
 		ok      bool
 	}{
-		{"natural suffix picks highest hotfix", "v1.0.1-m14fix2", "linux-amd64", hub, "v1.0.1-m14fix10", true},
-		{"same suffix tuple is newer than older platform build", "v1.0.0", "linux-amd64", hub, "v1.0.1-m14fix10", true},
-		{"other platform picks higher tuple", "v1.0.1-m14fix2", "darwin-arm64", hub, "v1.0.2", true},
-		{"already current on linux", "v1.0.1-m14fix10", "linux-amd64", hub, "", false},
-		{"already current on darwin", "v1.0.2", "darwin-arm64", hub, "", false},
-		{"platform absent", "v1.0.0", "windows-amd64", hub, "", false},
-		{"unparseable current still updates", "test", "linux-amd64", hub, "v1.0.1-m14fix10", true},
-		{"dev hub still offers in-range builds", "0.1.0-dev", "linux-amd64", "0.1.0-dev", "v1.0.1-m14fix10", true},
+		{"prerelease chain updates to highest alpha", "v0.2.0-alpha.1", "linux-amd64", hub, "v0.2.0-alpha.10", true},
+		{"newer prerelease updates", "v0.2.0-alpha.2", "linux-amd64", hub, "v0.2.0-alpha.10", true},
+		{"older numeric tuple updates", "v0.1.0", "linux-amd64", hub, "v0.2.0-alpha.10", true},
+		{"other platform picks higher tuple", "v0.2.0-alpha.3", "darwin-arm64", hub, "v0.2.1", true},
+		{"already current on linux", "v0.2.0-alpha.10", "linux-amd64", hub, "", false},
+		{"already current on darwin", "v0.2.1", "darwin-arm64", hub, "", false},
+		{"platform absent", "v0.1.0", "windows-amd64", hub, "", false},
+		{"unparseable current still updates", "test", "linux-amd64", hub, "v0.2.0-alpha.10", true},
+		{"dev hub still offers in-range builds", "0.1.0-dev", "linux-amd64", "0.1.0-dev", "v0.2.0-alpha.10", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,8 +249,22 @@ func TestPickUpdate(t *testing.T) {
 			}
 		})
 	}
-	if _, ok := PickUpdate(t.TempDir(), "v1.0.0", "linux-amd64", hub); ok {
+	if _, ok := PickUpdate(t.TempDir(), "v0.2.0-alpha.1", "linux-amd64", hub); ok {
 		t.Fatal("PickUpdate must report no update when node-dist is absent")
+	}
+}
+
+func TestLatestCompatible(t *testing.T) {
+	dataDir := t.TempDir()
+	writeBuild(t, dataDir, "v0.2.0-alpha.2", map[string]string{"linux-amd64": "a2"})
+	writeBuild(t, dataDir, "v0.2.0-alpha.3", map[string]string{"linux-amd64": "a3"})
+	writeBuild(t, dataDir, "v0.3.0", map[string]string{"linux-amd64": "too-new"})
+	got, ok := LatestCompatible(dataDir, "linux-amd64", "v0.2.0-alpha.3")
+	if !ok || got.Version != "v0.2.0-alpha.3" {
+		t.Fatalf("LatestCompatible = %+v ok=%v, want v0.2.0-alpha.3", got, ok)
+	}
+	if _, ok := LatestCompatible(dataDir, "windows-amd64", "v0.2.0-alpha.3"); ok {
+		t.Fatal("LatestCompatible must not pick a build without the requested platform")
 	}
 }
 

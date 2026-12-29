@@ -81,7 +81,9 @@ const updatingId = ref('')
 const refreshingModelsId = ref('')
 
 let copyTimer = 0
-let updateReloadTimer = 0
+let updatePollToken = 0
+const UPDATE_POLL_ATTEMPTS = 20
+const UPDATE_POLL_INTERVAL_MS = 2000
 
 const hubURL = computed(() => meta.meta?.publicUrl || `${window.location.protocol}//${window.location.host}`)
 const activeNodes = computed(() => nodes.value.filter((node) => node.status !== 'revoked'))
@@ -312,23 +314,50 @@ async function refreshModels(node: ExecutionNode): Promise<void> {
   }
 }
 
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+async function waitForNodeUpdate(nodeId: string, target: string, token: number): Promise<boolean> {
+  for (let attempt = 0; attempt < UPDATE_POLL_ATTEMPTS; attempt++) {
+    await wait(UPDATE_POLL_INTERVAL_MS)
+    if (token !== updatePollToken) return false
+    await load()
+    if (token !== updatePollToken) return false
+    const current = nodes.value.find((item) => item.id === nodeId)
+    if (!current) return false
+    if (target && current.version === target) return true
+    if (!current.updateAvailable && current.status === 'online') return true
+  }
+  return false
+}
+
 async function onUpdate(node: ExecutionNode): Promise<void> {
   if (updatingId.value) return
+  const token = ++updatePollToken
   updatingId.value = node.id
   error.value = ''
   try {
     const ticket = await requestNodeUpdate(node.id)
-    const target = ticket.version || node.latestVersion || '新版本'
-    ui.toast(`已下发更新到 ${target}，节点将重启并重连`)
-    window.clearTimeout(updateReloadTimer)
-    updateReloadTimer = window.setTimeout(() => {
-      void load()
-    }, 3000)
+    const target = ticket.version || node.latestVersion || ''
+    ui.toast(`已下发更新到 ${target || '新版本'}，节点将重启并重连`)
+    const updated = await waitForNodeUpdate(node.id, target, token)
+    if (token !== updatePollToken) return
+    if (!updated) {
+      error.value = `节点未在预期时间内报告更新后的版本${target ? `（目标 ${target}）` : ''}，请稍后刷新确认`
+    }
   } catch (cause) {
-    error.value = `更新失败：${errorMessage(cause)}`
-    ui.toast(error.value, 'error')
+    await load()
+    if (token !== updatePollToken) return
+    const fresh = nodes.value.find((item) => item.id === node.id)
+    if (fresh && fresh.status === 'online' && ((fresh.version && fresh.version !== node.version) || !fresh.updateAvailable)) {
+      ui.toast('节点已是最新版本')
+    } else {
+      error.value = `更新失败：${errorMessage(cause)}`
+      ui.toast(error.value, 'error')
+    }
   } finally {
-    updatingId.value = ''
+    if (token === updatePollToken) updatingId.value = ''
   }
 }
 
@@ -362,7 +391,7 @@ watch(
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   window.clearTimeout(copyTimer)
-  window.clearTimeout(updateReloadTimer)
+  updatePollToken += 1
 })
 </script>
 

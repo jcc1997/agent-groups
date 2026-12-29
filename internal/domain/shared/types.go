@@ -893,7 +893,7 @@ type Node struct {
 	// Compatible is false when the node's reported build is outside this hub's
 	// declared node range (and is not the hub's own build); such nodes still
 	// connect and can be updated, but new agents cannot be placed/started on
-	// them. CompatRange is the hub's declared range (">=1.0.1 <1.1.0").
+	// them. CompatRange is the hub's declared range (">=0.2.0 <0.3.0").
 	Compatible  bool   `json:"compatible"`
 	CompatRange string `json:"compatRange,omitempty"`
 	// UpdateAvailable/LatestVersion are read projections over the hub-hosted

@@ -5,7 +5,7 @@
 //
 // manifest.json is
 //
-//	{"version":"...","compat":{"min":"1.0.1","max":"1.1.0"},
+//	{"version":"...","compat":{"min":"0.2.0","max":"0.3.0"},
 //	 "platforms":{"linux-amd64":{"file":"agent-groups-linux-amd64","sha256":"...","size":123}}}
 //
 // Reading is best-effort: a missing node-dist directory means "no node builds
@@ -135,10 +135,10 @@ func Scan(dataDir string) []Build {
 	return builds
 }
 
-// PickUpdate returns the highest available build that is compatible with this
-// hub and strictly newer than currentVersion, with an artifact for platform.
-// A missing directory or no newer build yields false (no error).
-func PickUpdate(dataDir, currentVersion, platform, hubVersion string) (Build, bool) {
+// LatestCompatible returns the highest available build for platform that is
+// compatible with this hub, regardless of the node's current version. A
+// missing directory or no compatible build yields false (no error).
+func LatestCompatible(dataDir, platform, hubVersion string) (Build, bool) {
 	if !validName(platform) {
 		return Build{}, false
 	}
@@ -151,14 +151,22 @@ func PickUpdate(dataDir, currentVersion, platform, hubVersion string) (Build, bo
 		if !version.CompatibleWithHub(hubVersion, b.Version) {
 			continue
 		}
-		if !version.Newer(b.Version, currentVersion) {
-			continue
-		}
 		if !found || version.CompareLabels(b.Version, best.Version) > 0 {
 			best, found = b, true
 		}
 	}
 	return best, found
+}
+
+// PickUpdate returns the highest available build that is compatible with this
+// hub and strictly newer than currentVersion, with an artifact for platform.
+// A missing directory or no newer build yields false (no error).
+func PickUpdate(dataDir, currentVersion, platform, hubVersion string) (Build, bool) {
+	best, found := LatestCompatible(dataDir, platform, hubVersion)
+	if !found || !version.Newer(best.Version, currentVersion) {
+		return Build{}, false
+	}
+	return best, true
 }
 
 // Resolve returns the manifest-listed artifact path for a version/platform.

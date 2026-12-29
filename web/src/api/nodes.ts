@@ -42,7 +42,7 @@ export interface ExecutionNode {
   arch: string
   /** Hub↔node build compatibility projection; missing (old hub) defaults to true. */
   compatible: boolean
-  /** Declared hub node range, e.g. ">=1.0.1 <1.1.0". */
+  /** Declared hub node range, e.g. ">=0.2.0 <0.3.0". */
   compatRange: string
   /** True when a newer compatible build is published in the hub's node-dist. */
   updateAvailable: boolean

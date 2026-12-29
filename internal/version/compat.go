@@ -13,11 +13,14 @@ import "strings"
 //
 // The range is inclusive at NodeCompatMin and exclusive at NodeCompatMax. Only
 // the numeric MAJOR.MINOR.PATCH tuple participates: suffixes such as
-// `-m14fix3`, `-4-gde59d76-mcpfix` or `-rc.6` do not change compatibility, so
-// v1.0.1-m14fix2 and v1.0.1-m14fix3 are both compatible with this hub.
+// `-alpha.1`, `-alpha.3`, `-rc.6` or `-m14fix3` do not change compatibility, so
+// v0.2.0-alpha.1 and v0.2.0-alpha.3 are both compatible with this hub.
+//
+// Current release line: v0.2.x (starting at v0.2.0-alpha.1). Keep both bounds
+// aligned with the release line whenever the Hub↔Node contract changes.
 const (
-	NodeCompatMin = "1.0.1"
-	NodeCompatMax = "1.1.0"
+	NodeCompatMin = "0.2.0"
+	NodeCompatMax = "0.3.0"
 )
 
 // CompatRangeString renders the declared range for APIs, logs and docs.

@@ -150,8 +150,8 @@ func rawGet(t *testing.T, url, bearer string) (int, http.Header, []byte) {
 func TestNodeWelcomeCarriesBuildCompatAndOldNodesStillConnect(t *testing.T) {
 	env := newNodeFlowEnv(t)
 
-	oldID, oldToken := joinTestNode(t, env, "old-node", "v1.0.0", "linux", "amd64")
-	_, _, welcome := connectFlowTestNode(t, env, oldID, oldToken, "v1.0.0", "linux", "amd64")
+	oldID, oldToken := joinTestNode(t, env, "old-node", "v0.1.0", "linux", "amd64")
+	_, _, welcome := connectFlowTestNode(t, env, oldID, oldToken, "v0.1.0", "linux", "amd64")
 	if welcome.Protocol != nodewire.ProtocolVersion || welcome.Error != "" || welcome.NodeID != oldID {
 		t.Fatalf("incompatible node welcome = %+v, want accepted protocol=%d", welcome, nodewire.ProtocolVersion)
 	}
@@ -178,8 +178,8 @@ func TestNodeWelcomeCarriesBuildCompatAndOldNodesStillConnect(t *testing.T) {
 	}
 
 	// A compatible node on the same hub projects compatible=true.
-	okID, okToken := joinTestNode(t, env, "ok-node", "v1.0.1-m14fix2", "linux", "amd64")
-	_, _, okWelcome := connectFlowTestNode(t, env, okID, okToken, "v1.0.1-m14fix2", "linux", "amd64")
+	okID, okToken := joinTestNode(t, env, "ok-node", "v0.2.0-alpha.2", "linux", "amd64")
+	_, _, okWelcome := connectFlowTestNode(t, env, okID, okToken, "v0.2.0-alpha.2", "linux", "amd64")
 	if okWelcome.Error != "" {
 		t.Fatalf("compatible node welcome error = %q", okWelcome.Error)
 	}
@@ -206,11 +206,11 @@ func TestNodeWelcomeCarriesBuildCompatAndOldNodesStillConnect(t *testing.T) {
 // updateAvailable/latestVersion.
 func TestNodeUpdateEndpointSendsHubHostedFrame(t *testing.T) {
 	env := newNodeFlowEnv(t)
-	nodeID, nodeToken := joinTestNode(t, env, "update-node", "v1.0.1-m14fix2", "linux", "amd64")
-	conn, rec, _ := connectFlowTestNode(t, env, nodeID, nodeToken, "v1.0.1-m14fix2", "linux", "amd64")
+	nodeID, nodeToken := joinTestNode(t, env, "update-node", "v0.2.0-alpha.2", "linux", "amd64")
+	conn, rec, _ := connectFlowTestNode(t, env, nodeID, nodeToken, "v0.2.0-alpha.2", "linux", "amd64")
 	_ = conn
 
-	hashes, sizes := writeHubDistBuild(t, env.dir, "v1.0.1-m14fix3", map[string]string{
+	hashes, sizes := writeHubDistBuild(t, env.dir, "v0.2.0-alpha.3", map[string]string{
 		"linux-amd64":  "new-node-binary-linux-amd64",
 		"darwin-arm64": "new-node-binary-darwin-arm64",
 	})
@@ -221,7 +221,7 @@ func TestNodeUpdateEndpointSendsHubHostedFrame(t *testing.T) {
 		t.Fatalf("get node = %d %v", status, body)
 	}
 	projected := body["data"].(map[string]any)["node"].(map[string]any)
-	if projected["updateAvailable"] != true || projected["latestVersion"] != "v1.0.1-m14fix3" {
+	if projected["updateAvailable"] != true || projected["latestVersion"] != "v0.2.0-alpha.3" {
 		t.Fatalf("node update projection = updateAvailable:%v latestVersion:%v", projected["updateAvailable"], projected["latestVersion"])
 	}
 
@@ -230,9 +230,9 @@ func TestNodeUpdateEndpointSendsHubHostedFrame(t *testing.T) {
 		t.Fatalf("request update = %d %v", status, body)
 	}
 	ticket := body["data"].(map[string]any)
-	wantPath := "/api/v1/node-dist/v1.0.1-m14fix3/linux-amd64"
-	if ticket["version"] != "v1.0.1-m14fix3" || ticket["platform"] != "linux-amd64" || ticket["path"] != wantPath {
-		t.Fatalf("update ticket = %v, want version/platform/path v1.0.1-m14fix3/linux-amd64/%s", ticket, wantPath)
+	wantPath := "/api/v1/node-dist/v0.2.0-alpha.3/linux-amd64"
+	if ticket["version"] != "v0.2.0-alpha.3" || ticket["platform"] != "linux-amd64" || ticket["path"] != wantPath {
+		t.Fatalf("update ticket = %v, want version/platform/path v0.2.0-alpha.3/linux-amd64/%s", ticket, wantPath)
 	}
 	if ticket["nodeId"] != nodeID || ticket["sha256"] != hashes["linux-amd64"] || ticket["size"] != float64(sizes["linux-amd64"]) {
 		t.Fatalf("update ticket identity/hash/size = %v", ticket)
@@ -250,30 +250,30 @@ func TestNodeUpdateEndpointSendsHubHostedFrame(t *testing.T) {
 	if err := json.Unmarshal(frame.Payload, &payload); err != nil {
 		t.Fatalf("decode node.update payload: %v", err)
 	}
-	if payload.CommandID != commandID || payload.Version != "v1.0.1-m14fix3" || payload.Platform != "linux-amd64" ||
+	if payload.CommandID != commandID || payload.Version != "v0.2.0-alpha.3" || payload.Platform != "linux-amd64" ||
 		payload.Path != wantPath || payload.SHA256 != hashes["linux-amd64"] || payload.Size != sizes["linux-amd64"] {
 		t.Fatalf("node.update payload = %+v", payload)
 	}
 }
 
-// TestNodeUpdateOfferedToIncompatibleNode: an incompatible node (v1.0.0) can
+// TestNodeUpdateOfferedToIncompatibleNode: an incompatible node (v0.1.0) can
 // still be updated to a newer compatible hub-hosted build.
 func TestNodeUpdateOfferedToIncompatibleNode(t *testing.T) {
 	env := newNodeFlowEnv(t)
-	nodeID, nodeToken := joinTestNode(t, env, "old-update-node", "v1.0.0", "linux", "amd64")
-	_, rec, _ := connectFlowTestNode(t, env, nodeID, nodeToken, "v1.0.0", "linux", "amd64")
-	writeHubDistBuild(t, env.dir, "v1.0.1-m14fix3", map[string]string{"linux-amd64": "fresh-binary"})
+	nodeID, nodeToken := joinTestNode(t, env, "old-update-node", "v0.1.0", "linux", "amd64")
+	_, rec, _ := connectFlowTestNode(t, env, nodeID, nodeToken, "v0.1.0", "linux", "amd64")
+	writeHubDistBuild(t, env.dir, "v0.2.0-alpha.3", map[string]string{"linux-amd64": "fresh-binary"})
 
 	status, body := env.do(http.MethodPost, "/api/v1/nodes/"+nodeID+"/update", env.boss, nil)
 	if status != http.StatusOK {
 		t.Fatalf("update request for incompatible node = %d %v", status, body)
 	}
-	if body["data"].(map[string]any)["version"] != "v1.0.1-m14fix3" {
+	if body["data"].(map[string]any)["version"] != "v0.2.0-alpha.3" {
 		t.Fatalf("update target = %v", body["data"])
 	}
 	frame := rec.wait(t, nodewire.TypeNodeUpdate, 1)
 	var payload nodewire.NodeUpdate
-	if err := json.Unmarshal(frame.Payload, &payload); err != nil || payload.Version != "v1.0.1-m14fix3" {
+	if err := json.Unmarshal(frame.Payload, &payload); err != nil || payload.Version != "v0.2.0-alpha.3" {
 		t.Fatalf("node.update payload = %+v err=%v", payload, err)
 	}
 }
@@ -282,8 +282,8 @@ func TestNodeUpdateOfferedToIncompatibleNode(t *testing.T) {
 // platform / offline / missing auth all produce clear 4xx/5xx errors.
 func TestNodeUpdateEndpointErrors(t *testing.T) {
 	env := newNodeFlowEnv(t)
-	nodeID, nodeToken := joinTestNode(t, env, "current-node", "v1.0.1-m14fix3", "linux", "amd64")
-	_, rec, _ := connectFlowTestNode(t, env, nodeID, nodeToken, "v1.0.1-m14fix3", "linux", "amd64")
+	nodeID, nodeToken := joinTestNode(t, env, "current-node", "v0.2.0-alpha.3", "linux", "amd64")
+	_, rec, _ := connectFlowTestNode(t, env, nodeID, nodeToken, "v0.2.0-alpha.3", "linux", "amd64")
 	_ = rec
 
 	postUpdate := func(bearer, id string) (int, map[string]any) {
@@ -300,31 +300,34 @@ func TestNodeUpdateEndpointErrors(t *testing.T) {
 		t.Fatalf("missing dist error = %v", errObj)
 	}
 
-	// Only the node's own build exists: no newer build.
-	writeHubDistBuild(t, env.dir, "v1.0.1-m14fix3", map[string]string{"linux-amd64": "same-version"})
+	// Only the node's own build exists: already on the latest compatible build.
+	writeHubDistBuild(t, env.dir, "v0.2.0-alpha.3", map[string]string{"linux-amd64": "same-version"})
 	status, body = postUpdate(env.boss, nodeID)
 	if status != http.StatusConflict || body["error"].(map[string]any)["code"] != "NODE_UPDATE_UNAVAILABLE" {
 		t.Fatalf("update with no newer build = %d %v, want 409 NODE_UPDATE_UNAVAILABLE", status, body)
 	}
+	if msg := body["error"].(map[string]any)["message"].(string); !strings.Contains(msg, "already on the latest compatible build") {
+		t.Fatalf("already-latest error message = %q, want explicit latest-build wording", msg)
+	}
 
 	// Newer build exists but not for this node's platform.
-	darwinID, darwinToken := joinTestNode(t, env, "darwin-node", "v1.0.1-m14fix2", "darwin", "arm64")
-	_, _, _ = connectFlowTestNode(t, env, darwinID, darwinToken, "v1.0.1-m14fix2", "darwin", "arm64")
-	writeHubDistBuild(t, env.dir, "v1.0.1-m14fix10", map[string]string{"linux-amd64": "linux-only"})
+	darwinID, darwinToken := joinTestNode(t, env, "darwin-node", "v0.2.0-alpha.2", "darwin", "arm64")
+	_, _, _ = connectFlowTestNode(t, env, darwinID, darwinToken, "v0.2.0-alpha.2", "darwin", "arm64")
+	writeHubDistBuild(t, env.dir, "v0.2.1", map[string]string{"linux-amd64": "linux-only"})
 	status, body = postUpdate(env.boss, darwinID)
 	if status != http.StatusConflict || body["error"].(map[string]any)["code"] != "NODE_UPDATE_UNAVAILABLE" {
 		t.Fatalf("update for unsupported platform = %d %v, want 409 NODE_UPDATE_UNAVAILABLE", status, body)
 	}
 
 	// Node that never reported platform/arch.
-	noPlatID, _ := joinTestNode(t, env, "unknown-platform", "v1.0.0", "", "")
+	noPlatID, _ := joinTestNode(t, env, "unknown-platform", "v0.1.0", "", "")
 	status, body = postUpdate(env.boss, noPlatID)
 	if status != http.StatusConflict || body["error"].(map[string]any)["code"] != "NODE_UPDATE_UNAVAILABLE" {
 		t.Fatalf("update without platform = %d %v, want 409 NODE_UPDATE_UNAVAILABLE", status, body)
 	}
 
 	// Newer build exists for the platform, but node is offline (joined only).
-	offlineID, _ := joinTestNode(t, env, "offline-node", "v1.0.1-m14fix2", "linux", "amd64")
+	offlineID, _ := joinTestNode(t, env, "offline-node", "v0.2.0-alpha.2", "linux", "amd64")
 	status, body = postUpdate(env.boss, offlineID)
 	if status != http.StatusServiceUnavailable || body["error"].(map[string]any)["code"] != "NODE_OFFLINE" {
 		t.Fatalf("update offline node = %d %v, want 503 NODE_OFFLINE", status, body)
@@ -336,8 +339,8 @@ func TestNodeUpdateEndpointErrors(t *testing.T) {
 	}
 
 	// Revoked node cannot be updated.
-	revokedID, revokedToken := joinTestNode(t, env, "revoked-node", "v1.0.1-m14fix2", "linux", "amd64")
-	_, _, _ = connectFlowTestNode(t, env, revokedID, revokedToken, "v1.0.1-m14fix2", "linux", "amd64")
+	revokedID, revokedToken := joinTestNode(t, env, "revoked-node", "v0.2.0-alpha.2", "linux", "amd64")
+	_, _, _ = connectFlowTestNode(t, env, revokedID, revokedToken, "v0.2.0-alpha.2", "linux", "amd64")
 	if status, body := env.do(http.MethodDelete, "/api/v1/nodes/"+revokedID, env.boss, nil); status != http.StatusOK {
 		t.Fatalf("revoke node = %d %v", status, body)
 	}
@@ -354,17 +357,17 @@ func TestNodeUpdateEndpointErrors(t *testing.T) {
 // only to a valid non-revoked node token (boss/agent/random tokens are 401).
 func TestNodeDistDownloadEndpoint(t *testing.T) {
 	env := newNodeFlowEnv(t)
-	nodeID, nodeToken := joinTestNode(t, env, "download-node", "v1.0.1-m14fix2", "linux", "amd64")
+	nodeID, nodeToken := joinTestNode(t, env, "download-node", "v0.2.0-alpha.2", "linux", "amd64")
 	const body = "linux-node-artifact-bytes"
-	hashes, sizes := writeHubDistBuild(t, env.dir, "v1.0.1-m14fix3", map[string]string{"linux-amd64": body})
+	hashes, sizes := writeHubDistBuild(t, env.dir, "v0.2.0-alpha.3", map[string]string{"linux-amd64": body})
 	_ = hashes
 	// A real file present in the version dir but NOT listed in the manifest.
-	unlisted := filepath.Join(nodedist.Dir(env.dir), "v1.0.1-m14fix3", "agent-groups-darwin-arm64")
+	unlisted := filepath.Join(nodedist.Dir(env.dir), "v0.2.0-alpha.3", "agent-groups-darwin-arm64")
 	if err := os.WriteFile(unlisted, []byte("must-not-be-served"), 0o755); err != nil {
 		t.Fatalf("write unlisted artifact: %v", err)
 	}
 
-	url := env.server.URL + "/api/v1/node-dist/v1.0.1-m14fix3/linux-amd64"
+	url := env.server.URL + "/api/v1/node-dist/v0.2.0-alpha.3/linux-amd64"
 	// Missing token => 401.
 	if status, _, _ := rawGet(t, url, ""); status != http.StatusUnauthorized {
 		t.Fatalf("download without token = %d, want 401", status)
@@ -393,14 +396,14 @@ func TestNodeDistDownloadEndpoint(t *testing.T) {
 	}
 
 	// Unlisted platform: the file exists on disk but is not in the manifest.
-	if status, _, _ := rawGet(t, env.server.URL+"/api/v1/node-dist/v1.0.1-m14fix3/darwin-arm64", nodeToken); status != http.StatusNotFound {
+	if status, _, _ := rawGet(t, env.server.URL+"/api/v1/node-dist/v0.2.0-alpha.3/darwin-arm64", nodeToken); status != http.StatusNotFound {
 		t.Fatalf("download unlisted platform = %d, want 404", status)
 	}
 	// Unknown version/platform.
 	if status, _, _ := rawGet(t, env.server.URL+"/api/v1/node-dist/v9.9.9/linux-amd64", nodeToken); status != http.StatusNotFound {
 		t.Fatalf("download unknown version = %d, want 404", status)
 	}
-	if status, _, _ := rawGet(t, env.server.URL+"/api/v1/node-dist/v1.0.1-m14fix3/linux-arm64", nodeToken); status != http.StatusNotFound {
+	if status, _, _ := rawGet(t, env.server.URL+"/api/v1/node-dist/v0.2.0-alpha.3/linux-arm64", nodeToken); status != http.StatusNotFound {
 		t.Fatalf("download unknown platform = %d, want 404", status)
 	}
 
@@ -419,8 +422,8 @@ func TestNodeDistDownloadEndpoint(t *testing.T) {
 // rejected with BAD_ARG.
 func TestNodeRollbackActionAndFailureAck(t *testing.T) {
 	env := newNodeFlowEnv(t)
-	nodeID, nodeToken := joinTestNode(t, env, "rollback-node", "v1.0.1-m14fix3", "linux", "amd64")
-	conn, rec, _ := connectFlowTestNode(t, env, nodeID, nodeToken, "v1.0.1-m14fix3", "linux", "amd64")
+	nodeID, nodeToken := joinTestNode(t, env, "rollback-node", "v0.2.0-alpha.3", "linux", "amd64")
+	conn, rec, _ := connectFlowTestNode(t, env, nodeID, nodeToken, "v0.2.0-alpha.3", "linux", "amd64")
 
 	status, body := env.do(http.MethodPost, "/api/v1/nodes/"+nodeID+"/update", env.boss, map[string]any{"action": "rollback"})
 	if status != http.StatusOK {
@@ -468,7 +471,7 @@ func TestNodeRollbackActionAndFailureAck(t *testing.T) {
 		t.Fatalf("unknown action = %d %v, want 400 BAD_ARG", status, body)
 	}
 	// Rollback of an offline node reports NODE_OFFLINE.
-	offlineID, _ := joinTestNode(t, env, "rollback-offline", "v1.0.1-m14fix3", "linux", "amd64")
+	offlineID, _ := joinTestNode(t, env, "rollback-offline", "v0.2.0-alpha.3", "linux", "amd64")
 	status, body = env.do(http.MethodPost, "/api/v1/nodes/"+offlineID+"/update", env.boss, map[string]any{"action": "rollback"})
 	if status != http.StatusServiceUnavailable || errCodeOf(body) != "NODE_OFFLINE" {
 		t.Fatalf("rollback offline node = %d %v, want 503 NODE_OFFLINE", status, body)
