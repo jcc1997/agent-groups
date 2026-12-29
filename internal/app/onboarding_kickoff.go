@@ -14,7 +14,7 @@ const onboardingKickoffMetaKey = "onboarding.kickoff"
 // OnboardingKickoffText is delivered once to the CoS when onboarding.completed
 // first flips false→true. It tells CoS to open the conversation (PRD 4.6 ①)
 // without fabricating any Boss/CoS message row.
-const onboardingKickoffText = "[首次设置完成] 首次设置已经完成。请你主动在 CoS Chat 里先向 Boss 打招呼，并问 Boss 想做什么；不要等 Boss 先开口，按 CoS 角色提示词和 skill 开始。"
+const onboardingKickoffText = "[首次设置完成] 首次设置已经完成。请你主动在 CoS Chat 里先向 Boss 打招呼，了解 Boss 想做什么；如果 Boss 给了已有项目、仓库或资料，先自己读代码、文档和知识，理清现状，直接提出 Track 分法和 Playbook 初稿给 Boss 确认，不要只列方向选项问 Boss 想先做什么。不要等 Boss 先开口，按 CoS 角色提示词和 skill 开始。"
 
 // enqueueOnboardingKickoff claims the durable marker and, only for the single
 // successful claim, queues the system/platform reminder to CoS. It runs after

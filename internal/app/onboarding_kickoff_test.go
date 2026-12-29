@@ -39,7 +39,7 @@ func TestKickoffOnboardingOnceNoFakeBossMessageAndRestartMarker(t *testing.T) {
 	if len(sends) != 1 || stripInstructionRefresh(sends[0].text) != onboardingKickoffText {
 		t.Fatalf("kickoff sends = %+v, want exactly %q", sends, onboardingKickoffText)
 	}
-	for _, needle := range []string{"首次设置", "先开口", "Boss", "想做什么"} {
+	for _, needle := range []string{"首次设置", "先开口", "Boss", "想做什么", "已有项目", "Track 分法", "Playbook 初稿", "不要只列方向选项"} {
 		if !strings.Contains(sends[0].text, needle) {
 			t.Fatalf("kickoff text missing %q: %s", needle, sends[0].text)
 		}

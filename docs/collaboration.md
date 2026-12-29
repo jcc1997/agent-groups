@@ -35,7 +35,7 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 - 该保证按结构判定（office 房间 + niuma 成员作者 + 该 office 的 leader 成员接收者），不依赖 `@mention` 或文本前缀；非 office 房间、非 niuma 作者不适用。
 - **Boss 以 CoS 名义在团队房间说话（3-T6）**：Boss 在 `leader` / `office` 房间发言以 CoS 身份落库（`AuthorID`/`AuthorKind` 为 CoS，顶层 durable `bossAuthored` 标记）；无显式 @ 默认 @Leader（只送 Leader，不广播给全部 Niuma），显式 @ 只送被 @ 成员，thread 回复按 T2 参与规则。Boss 与 CoS 的视图/notice/投递可识别「Boss 说的」；Leader 与 Niuma 看到的就是 CoS 说的——其消息视图、请求/裁决投影、冲突错误、notice 和投递信封不出现 `bossAuthored` / `Boss 说的` / Boss 身份（Boss 的 `decidedBy` 改写为实际 CoS 身份）。CoS 未创建时沿用 3-T6 前 legacy Boss 成员校验与路由语义，office 非成员仍被拒，不把 Boss 消息投给 office 里的 Niuma。
 - **Boss 页面上下文（7-T2）**：Boss 消息可带 `viewId`/`viewUrl`（Lead/Team 等所有消息入口先校验，非法上下文 `BAD_ARG` 不落库）。`viewId` 仅内部保存不序列化；`viewUrl` 只保留在 Boss 侧消息视图（列表/POST 响应/SSE）供页面展示 site 变化记录，不随消息送达任何 agent；所有 agent（含 CoS）的消息视图、投递信封与重放一律剥离/不带 `viewUrl`（连同 `viewId`），Leader/Niuma 另剥离 `bossAuthored`，团队与 CoS 都看不到聊天记录里的 site 变化。CoS 只能通过 `page_router action=current` 看 Boss 当前 site，需要知道 Boss 当前页时（如 Boss 说「这个」「当前页」）先调 `action=current` 确认再按需 `push`/`replace`；跨项目先确认/解析项目或 issue 再行动。
-- **CoS 首次设置 kickoff（7-T2）**：Boss 首次将 `onboarding.completed` 从 false 设为 true 且 CoS 已存在、设置保存成功后，Hub 用持久 `meta` 标记只向 CoS 投递一次 system 提醒，让 CoS 先开口向 Boss 打招呼并问想做什么；不写假 Boss/CoS 消息行；重复/并发/重启不重复，投递失败或 CoS 未启动不影响设置保存。
+- **CoS 首次设置 kickoff（7-T2）**：Boss 首次将 `onboarding.completed` 从 false 设为 true 且 CoS 已存在、设置保存成功后，Hub 用持久 `meta` 标记只向 CoS 投递一次 system 提醒，让 CoS 先开口向 Boss 打招呼并了解想做什么（Boss 给了已有项目、仓库或资料时，先自己读代码、文档和知识，直接提出 Track 分法和 Playbook 初稿，不先列方向选项）；不写假 Boss/CoS 消息行；重复/并发/重启不重复，投递失败或 CoS 未启动不影响设置保存。
 
 **项目类权限（2026-12-26，代码 as-built；固定提示词/skill 文案见下文）**：
 
@@ -124,7 +124,7 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 | 角色 | id | 中文名 | 内容 |
 |---|---|---|---|
 | CoS | `chat-requirements` | 聊需求 | 聊清目标/范围与白板；能查先查、一轮几个带建议的问题、白板写当前结论、Boss 当前页先 `page_router action=current` 确认、按段落翻页及 `page_router` 的 `unsaved`/`no_window` 规则（PRD 4.6②、4.9） |
-| CoS | `kickoff-project` | 立项开工 | 分 Track、写 Playbook（从起步稿改）、建首批 issue、复述等「开工」；开工后先 `node_list` 看机器和模型，再把 Leader 建在项目所在机器上 |
+| CoS | `kickoff-project` | 立项开工 | 已有项目先自己了解、直接提 Track 分法和 Playbook 初稿；分 Track、写 Playbook（从起步稿改）、建首批 issue、复述等「开工」；开工后先 `node_list` 看机器和模型，再把 Leader 建在项目所在机器上 |
 | CoS | `talk-to-leaders` | 和 Leader 沟通 | 与 Leader 派活/回答/追问/改方向/协调：先办哪一件、六种来回、要教什么；`interrupt` 仅用于停下/方向变了，没回先看忙/离线/出错 |
 | CoS | `review-frame` | 看 Frame 和验收 | 看 Frame 的四个问题；按 Frame 逐条打开证据验收；请 Boss 验收写清看什么/看不到什么/验收什么；退回一次说全、三次还不行停下重讲 |
 | CoS | `show-boss-page` | 带 Boss 看页面 | 页面上下文不随消息送达，先 `page_router action=current` 确认 Boss 当前页；只在 Boss 正聊这件事时翻页；先说「我打开了」再指位置；URL 用工具返回的，不自己拼；`unsaved` 等存完、`no_window` 发链接 |
