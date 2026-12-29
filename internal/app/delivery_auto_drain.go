@@ -32,25 +32,11 @@ import (
 // live backpressure failure/event they keep waiting for node.hello replay
 // (existing M6.5 semantics).
 
-const (
-	defaultPendingRetryBase  = 500 * time.Millisecond
-	defaultPendingRetryMax   = 30 * time.Second
-	pendingDrainResultBuffer = 256
-)
-
-// pendingRetryState is owned by pendingDeliveryRetryLoop (single goroutine).
-type pendingRetryState struct {
-	failures    int
-	nextAt      time.Time
-	inFlight    bool
-	kickPending bool // fresh capacity event arrived while a drain was in flight
-	recheck     bool // a pending note arrived while a drain was in flight
-}
-
-type pendingDrainResult struct {
-	agentID   string
-	remaining bool
-}
+// The pending/kick signal sets and the per-agent retry state (backoff policy,
+// in-flight/recheck/kick flags) live in deliveryCoordinator
+// (delivery_coordinator.go); this file keeps the loop lifecycle, the pending
+// wake channel and the store/broker-facing drain steps.
+const pendingDrainResultBuffer = 256
 
 // startPendingDeliveryRetryLoop launches the auto-drain loop on the App
 // lifecycle context. It is a no-op unless Start was called (tests that drive
@@ -71,15 +57,12 @@ func (a *App) kickPendingDrain(agentID string) {
 		return
 	}
 	a.pendingMu.Lock()
-	if a.pendingStopped {
-		a.pendingMu.Unlock()
+	stopped := a.pendingStopped
+	a.pendingMu.Unlock()
+	if stopped {
 		return
 	}
-	if a.pendingKicked == nil {
-		a.pendingKicked = map[string]bool{}
-	}
-	a.pendingKicked[agentID] = true
-	a.pendingMu.Unlock()
+	a.deliveryCoordinator().kickPendingDrain(agentID)
 	a.signalPendingDrainWake()
 }
 
@@ -91,15 +74,12 @@ func (a *App) notePendingDelivery(agentID string) {
 		return
 	}
 	a.pendingMu.Lock()
-	if a.pendingStopped {
-		a.pendingMu.Unlock()
+	stopped := a.pendingStopped
+	a.pendingMu.Unlock()
+	if stopped {
 		return
 	}
-	if a.pendingTracked == nil {
-		a.pendingTracked = map[string]bool{}
-	}
-	a.pendingTracked[agentID] = true
-	a.pendingMu.Unlock()
+	a.deliveryCoordinator().notePendingDelivery(agentID)
 	a.signalPendingDrainWake()
 }
 
@@ -115,103 +95,6 @@ func (a *App) signalPendingDrainWake() {
 	default:
 		// A wake is already queued; the loop merges the shared maps each pass.
 	}
-}
-
-// pendingRetryDelay returns base * 2^(failures-1), bounded to max.
-func (a *App) pendingRetryDelay(failures int) time.Duration {
-	base := a.pendingRetryBase
-	if base <= 0 {
-		base = defaultPendingRetryBase
-	}
-	max := a.pendingRetryMax
-	if max <= 0 {
-		max = defaultPendingRetryMax
-	}
-	if max < base {
-		max = base
-	}
-	if failures < 1 {
-		failures = 1
-	}
-	d := base
-	for i := 1; i < failures; i++ {
-		if d >= max || d > max/2 {
-			return max
-		}
-		d *= 2
-	}
-	if d > max {
-		return max
-	}
-	return d
-}
-
-// mergePendingSignals folds the wakeup maps into the loop-owned states map.
-func (a *App) mergePendingSignals(states map[string]*pendingRetryState) {
-	a.pendingMu.Lock()
-	tracked := a.pendingTracked
-	kicked := a.pendingKicked
-	a.pendingTracked = map[string]bool{}
-	a.pendingKicked = map[string]bool{}
-	a.pendingMu.Unlock()
-	if len(tracked) == 0 && len(kicked) == 0 {
-		return
-	}
-	now := time.Now()
-	for id := range tracked {
-		st := states[id]
-		if st == nil {
-			states[id] = &pendingRetryState{failures: 1, nextAt: now.Add(a.pendingRetryDelay(1))}
-			continue
-		}
-		if st.inFlight {
-			st.recheck = true
-		}
-	}
-	for id := range kicked {
-		st := states[id]
-		if st == nil {
-			st = &pendingRetryState{}
-			states[id] = st
-		}
-		st.failures = 0
-		if st.inFlight {
-			st.kickPending = true
-			st.recheck = true
-		} else {
-			st.nextAt = time.Time{}
-		}
-	}
-}
-
-func (a *App) applyDrainResult(states map[string]*pendingRetryState, res pendingDrainResult) {
-	st := states[res.agentID]
-	if st == nil {
-		return
-	}
-	st.inFlight = false
-	recheck := st.recheck
-	st.recheck = false
-	kick := st.kickPending
-	st.kickPending = false
-	if !res.remaining && !recheck {
-		delete(states, res.agentID)
-		return
-	}
-	if kick {
-		st.failures = 0
-		st.nextAt = time.Time{}
-		return
-	}
-	if !res.remaining {
-		// A new pending row was recorded while the drain was in flight (after
-		// it released the per-agent lock); recheck promptly. If there are no
-		// rows any more the launch pass drops the state.
-		st.nextAt = time.Time{}
-		return
-	}
-	st.failures++
-	st.nextAt = time.Now().Add(a.pendingRetryDelay(st.failures))
 }
 
 // hasPendingDeliveries reports whether agentID still has pending/dispatched
@@ -268,7 +151,7 @@ func (a *App) drainPendingForAgent(ctx context.Context, agentID string) bool {
 // on a wire send itself: each due agent drains in its own goroutine and reports
 // back through results.
 func (a *App) pendingDeliveryRetryLoop(ctx context.Context) {
-	states := map[string]*pendingRetryState{}
+	coord := a.deliveryCoordinator()
 	results := make(chan pendingDrainResult, pendingDrainResultBuffer)
 	var drainWG sync.WaitGroup
 	var timer *time.Timer
@@ -287,13 +170,13 @@ func (a *App) pendingDeliveryRetryLoop(ctx context.Context) {
 			drainWG.Wait()
 			return
 		}
-		a.mergePendingSignals(states)
+		coord.mergePendingSignals(time.Now())
 		// Apply any completed drains before launching new work.
 		for {
 			done := false
 			select {
 			case res := <-results:
-				a.applyDrainResult(states, res)
+				coord.applyDrainResult(res, time.Now())
 			default:
 				done = true
 			}
@@ -303,27 +186,21 @@ func (a *App) pendingDeliveryRetryLoop(ctx context.Context) {
 		}
 
 		now := time.Now()
-		for id, st := range states {
-			if st.inFlight {
-				continue
-			}
-			if !st.nextAt.IsZero() && st.nextAt.After(now) {
-				continue
-			}
+		for _, id := range coord.pendingDrainDue(now) {
 			if !a.hasPendingDeliveries(ctx, id) {
-				delete(states, id)
+				coord.dropPendingState(id)
 				continue
 			}
 			if !a.pendingDeliveryTargetReady(ctx, id) {
 				// No drain will run while the node is unreachable, so enforce
 				// the retry budget here (best effort, non-blocking lock).
 				a.deadLetterExpiredPending(ctx, id)
-				st.failures++
-				st.nextAt = now.Add(a.pendingRetryDelay(st.failures))
+				coord.deferPendingDrain(id, now)
 				continue
 			}
-			st.inFlight = true
-			st.nextAt = time.Time{}
+			if !coord.beginPendingDrain(id, now) {
+				continue
+			}
 			drainWG.Add(1)
 			go func(agentID string) {
 				defer drainWG.Done()
@@ -339,16 +216,7 @@ func (a *App) pendingDeliveryRetryLoop(ctx context.Context) {
 		}
 
 		stopTimer()
-		var earliest time.Time
-		for _, st := range states {
-			if st.inFlight || st.nextAt.IsZero() {
-				continue
-			}
-			if earliest.IsZero() || st.nextAt.Before(earliest) {
-				earliest = st.nextAt
-			}
-		}
-		if !earliest.IsZero() {
+		if earliest := coord.nextPendingWakeup(); !earliest.IsZero() {
 			d := time.Until(earliest)
 			if d < 0 {
 				d = 0
@@ -365,7 +233,7 @@ func (a *App) pendingDeliveryRetryLoop(ctx context.Context) {
 		case <-a.pendingWake:
 			// The loop top merges the pending wakeup maps.
 		case res := <-results:
-			a.applyDrainResult(states, res)
+			coord.applyDrainResult(res, time.Now())
 		case <-timerC:
 			// Timer fired: the loop top launches due drains.
 		}

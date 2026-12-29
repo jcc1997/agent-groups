@@ -115,8 +115,6 @@ type App struct {
 	batchLimit           int
 	deliveryRetryMax     int
 	deliveryRetryBackoff time.Duration
-	pendingRetryBase     time.Duration
-	pendingRetryMax      time.Duration
 
 	tmpRetentionDays int
 	tmpMaxPerAgentMB int
@@ -136,24 +134,19 @@ type App struct {
 	dispatcher *deliveryDispatcher
 	inbox      Inbox
 
-	// Pending-delivery auto-drain scheduler state (delivery_auto_drain.go).
+	// Pending-delivery auto-drain loop lifecycle (delivery_auto_drain.go):
+	// pendingStopped gates new wakeups, pendingWake wakes the loop. The signal
+	// sets and per-agent retry state live in deliveryCoordinator.
 	pendingMu      sync.Mutex
 	pendingWake    chan struct{}
-	pendingTracked map[string]bool
-	pendingKicked  map[string]bool
 	pendingStopped bool
 
-	// inflight tracks rooms whose delivery envelope is currently being handed
-	// to the runtime; agents may call room_say during that turn even though the
-	// cursor catch-up is persisted right after Send returns.
-	inflightMu sync.Mutex
-	inflight   map[string]map[string]bool
-
 	// M6.5 delivery serialization: one mutex per agent across live batches,
-	// replay and backlog sends (seq order must never be violated), plus bounded
+	// replay and backlog sends (seq order must never be violated), bounded
 	// markers for rows cancelled by a site change / node revoke while a send
-	// was being prepared or was in flight. The coordinator is the single owner
-	// of those locks/markers and the retry-budget policy.
+	// was being prepared or was in flight, the in-flight room set and the
+	// auto-drain scheduling state. The coordinator is the single owner of all
+	// of that and the retry-budget policy.
 	deliveryCoord     *deliveryCoordinator
 	deliveryCoordOnce sync.Once
 
@@ -299,8 +292,6 @@ func New(d Deps) *App {
 		batchLimit:           clampBatchLimit(d.DeliveryBatchLimit),
 		deliveryRetryMax:     d.DeliveryRetryMax,
 		deliveryRetryBackoff: d.DeliveryRetryBackoff,
-		pendingRetryBase:     d.DeliveryPendingRetryBase,
-		pendingRetryMax:      d.DeliveryPendingRetryMax,
 
 		tmpRetentionDays:  d.TmpRetentionDays,
 		tmpMaxPerAgentMB:  d.TmpMaxPerAgentMB,
@@ -316,7 +307,6 @@ func New(d Deps) *App {
 		rateWindows:       map[string][]time.Time{},
 		startedAt:         time.Now().UTC(),
 		log:               logger,
-		inflight:          map[string]map[string]bool{},
 		nodeConns:         map[string]NodeConnection{},
 		nodeEvidence:      map[string]*nodeEvidence{},
 		healthSince:       map[string]healthSinceState{},
@@ -327,14 +317,14 @@ func New(d Deps) *App {
 		working:           map[string]workingState{},
 		e2eFakeRuntime:    os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
 		pendingWake:       make(chan struct{}, 1),
-		pendingTracked:    map[string]bool{},
-		pendingKicked:     map[string]bool{},
 	}
 	a.deliveryCoord = newDeliveryCoordinator(deliveryBudgetConfig{
 		backpressureMaxAttempts: d.DeliveryBackpressureMaxAttempts,
 		backpressureMaxAge:      d.DeliveryBackpressureMaxAge,
 		transportMaxAttempts:    d.DeliveryTransportMaxAttempts,
 		transportMaxAge:         d.DeliveryTransportMaxAge,
+		pendingRetryBase:        d.DeliveryPendingRetryBase,
+		pendingRetryMax:         d.DeliveryPendingRetryMax,
 	})
 	a.requests = newRequests(a)
 	a.dispatcher = newDeliveryDispatcher(a)
@@ -708,39 +698,22 @@ func fmtErr(format string, args ...any) *shared.Error {
 
 // setInflight marks rooms as being delivered to agentID right now.
 func (a *App) setInflight(agentID string, rooms ...string) {
-	a.inflightMu.Lock()
-	defer a.inflightMu.Unlock()
-	set := a.inflight[agentID]
-	if set == nil {
-		set = map[string]bool{}
-		a.inflight[agentID] = set
-	}
-	for _, roomID := range rooms {
-		if roomID != "" {
-			set[roomID] = true
-		}
-	}
+	a.deliveryCoordinator().setInflight(agentID, rooms...)
 }
 
 func (a *App) clearInflight(agentID string) {
-	a.inflightMu.Lock()
-	delete(a.inflight, agentID)
-	a.inflightMu.Unlock()
+	a.deliveryCoordinator().clearInflight(agentID)
 }
 
 // isInflight reports whether a delivery for roomID is being handed to agentID.
 func (a *App) isInflight(agentID, roomID string) bool {
-	a.inflightMu.Lock()
-	defer a.inflightMu.Unlock()
-	return a.inflight[agentID][roomID]
+	return a.deliveryCoordinator().isInflight(agentID, roomID)
 }
 
 // hasInflight reports whether any delivery for agentID is being handed to the
 // runtime right now.
 func (a *App) hasInflight(agentID string) bool {
-	a.inflightMu.Lock()
-	defer a.inflightMu.Unlock()
-	return len(a.inflight[agentID]) > 0
+	return a.deliveryCoordinator().hasInflight(agentID)
 }
 
 // isUniqueViolation reports a SQLite UNIQUE constraint failure without
