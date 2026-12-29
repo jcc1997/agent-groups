@@ -548,7 +548,7 @@ func (a *App) deliverChunkLocked(ctx context.Context, b *deliveryBatch) {
 		a.dispatcher.requeue(b)
 		return
 	}
-	if remaining {
+	if !a.deliveryCoordinator().canIssueSeq(remaining) {
 		// Older pending rows are still undeliverable (transport/backpressure):
 		// keep the new row pending behind them and make sure the bounded
 		// auto-drain retries them when capacity returns.
@@ -716,7 +716,7 @@ func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapsho
 		}
 	}
 	// Never put a system seq ahead of an older pending delivery.
-	if a.replayPendingForAgentLocked(ctx, agentID) {
+	if !a.deliveryCoordinator().canIssueSeq(a.replayPendingForAgentLocked(ctx, agentID)) {
 		if ctx.Err() == nil {
 			a.notePendingDelivery(agentID)
 		}

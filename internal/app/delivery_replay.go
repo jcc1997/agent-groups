@@ -793,7 +793,7 @@ func (a *App) replayPendingForAgentLocked(ctx context.Context, agentID string) b
 			continue
 		}
 		outcome := a.processReplayRowLocked(ctx, row, a.lastAppliedSeqFor(agentID))
-		if outcome == replayDeferred {
+		if a.deliveryCoordinator().mustStopSeqDrain(outcome) {
 			return true
 		}
 	}
