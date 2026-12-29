@@ -237,7 +237,7 @@ function rowAria(row: RoomListRow): string {
       <span class="index-head-title">房间</span>
       <span class="index-head-right">
         <button
-          v-if="(props.archivedCount ?? 0) > 0"
+          v-if="!props.collapsed && (props.archivedCount ?? 0) > 0"
           type="button"
           class="archived-toggle"
           :class="{ 'is-on': props.showArchived }"
@@ -477,6 +477,11 @@ function rowAria(row: RoomListRow): string {
 }
 .archived-toggle:hover { color: var(--ink-2); border-color: var(--muted); }
 .archived-toggle.is-on { color: var(--copper); border-color: currentColor; }
+/* Narrow sidebar: in the collapsed rail the toggle squeezes into a vertical
+   sliver and breaks the header, so drop it instead (issue #62, feedback #235). */
+@media (max-width: 720px) {
+  .archived-toggle { display: none; }
+}
 .room-row { display: flex; align-items: flex-start; gap: var(--space-2-75); cursor: pointer; min-width: 0; }
 .room-row-main { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; overflow: hidden; align-self: flex-start; }
 .room-row-top { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
