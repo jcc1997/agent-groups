@@ -81,6 +81,8 @@ func (a *App) clearLastError(agentID string) {
 	// diagnostic; clearing lastError (recovery/healthy turn off the stall)
 	// must never leave a stale interruptedTurnId behind.
 	a.clearInterruptedTurnID(agentID)
+	// Drop the notice dedup entry too so a later interruption notifies again.
+	a.clearStalledNoticeDedup(agentID)
 	if agentID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
