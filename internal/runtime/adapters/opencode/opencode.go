@@ -2310,11 +2310,10 @@ func classifyProviderError(e *opencodeError) (code string, retryable bool) {
 	typ := strings.ToLower(e.Type)
 	msg := strings.ToLower(e.Message)
 	switch {
-	case strings.Contains(typ, "free-limit") || strings.Contains(typ, "free_limit") || strings.Contains(msg, "free usage limit"):
-		return "TURN_FAILED", true
-	case e.Status == 429 || strings.Contains(typ, "quota") || strings.Contains(typ, "rate") ||
-		strings.Contains(msg, "usage limit") || strings.Contains(msg, "rate limit"):
-		return "TURN_FAILED", true
+	case adapterutil.IsRateLimitError(e.Status, e.Type, e.Message) ||
+		strings.Contains(typ, "rate-limit") ||
+		strings.Contains(typ, "free-limit") || strings.Contains(typ, "free_limit"):
+		return adapterutil.CodeRateLimited, false
 	case e.Status == 401 || e.Status == 403 || strings.Contains(typ, "auth") || strings.Contains(typ, "credential") ||
 		strings.Contains(msg, "unauthorized") || strings.Contains(msg, "api key") || strings.Contains(msg, "not logged in"):
 		return "AUTH_REQUIRED", false
