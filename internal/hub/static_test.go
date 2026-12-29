@@ -18,6 +18,50 @@ func staticTestFS() fstest.MapFS {
 	return fstest.MapFS{
 		"index.html":    &fstest.MapFile{Data: []byte(`<html><body><div id="app"></div></body></html>`)},
 		"assets/app.js": &fstest.MapFile{Data: []byte("console.log('app')")},
+		"manifest.webmanifest": &fstest.MapFile{
+			Data: []byte(`{"name":"Agent Groups","short_name":"Agent Groups"}`),
+		},
+	}
+}
+
+func TestSPAHandlerServesWebManifestContentType(t *testing.T) {
+	wantCT := "application/manifest+json; charset=utf-8"
+	wantBody := `{"name":"Agent Groups","short_name":"Agent Groups"}`
+
+	// GET and HEAD must both carry the explicit manifest Content-Type; HEAD
+	// must return headers only.
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		handler := newSPAHandler(staticTestFS())
+		req := httptest.NewRequest(method, "/manifest.webmanifest", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s /manifest.webmanifest status = %d, want 200", method, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != wantCT {
+			t.Fatalf("%s /manifest.webmanifest content-type = %q, want %q", method, ct, wantCT)
+		}
+		body, _ := io.ReadAll(rec.Body)
+		if method == http.MethodGet && string(body) != wantBody {
+			t.Fatalf("GET /manifest.webmanifest body = %q, want %q", body, wantBody)
+		}
+		if method == http.MethodHead && len(body) != 0 {
+			t.Fatalf("HEAD /manifest.webmanifest body = %q, want empty", body)
+		}
+	}
+
+	// The extension check is case-insensitive, so an upper-case variant under
+	// another name is not left to the host's mime.TypeByExtension either.
+	dist := fstest.MapFS{
+		"index.html":          &fstest.MapFile{Data: []byte(`<html><body><div id="app"></div></body></html>`)},
+		"sub/App.WEBMANIFEST": &fstest.MapFile{Data: []byte(wantBody)},
+	}
+	handler := newSPAHandler(dist)
+	req := httptest.NewRequest(http.MethodGet, "/sub/App.WEBMANIFEST", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != wantCT {
+		t.Fatalf("GET /sub/App.WEBMANIFEST status=%d content-type=%q, want 200 %q", rec.Code, rec.Header().Get("Content-Type"), wantCT)
 	}
 }
 
