@@ -145,7 +145,7 @@ describe('PWA install assets', () => {
 
   it('has the installable manifest fields', () => {
     expect(manifest.name).toBe('Agent Groups')
-    expect(manifest.short_name).toBeTruthy()
+    expect(manifest.short_name).toBe('Agent Groups')
     expect(manifest.start_url).toBe('/')
     expect(manifest.scope).toBe('/')
     expect(manifest.display).toBe('standalone')
