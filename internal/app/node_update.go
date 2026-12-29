@@ -42,6 +42,12 @@ func (a *App) RequestNodeUpdate(ctx context.Context, nodeID string) (shared.Node
 		if reported == "" {
 			reported = "unknown"
 		}
+		if latest, has := nodedist.LatestCompatible(a.dataDir, platform, a.version); has && version.SameLabel(latest.Version, node.Version) {
+			return shared.NodeUpdateTicket{}, shared.NewError(shared.CodeNodeUpdateUnavailable,
+				fmt.Sprintf("node %q is already on the latest compatible build %s for %s (hub accepts %s)",
+					node.Name, latest.Version, platform, version.CompatRangeString())).
+				WithHint("no update is needed; refresh the node list if the displayed version looks stale")
+		}
 		return shared.NodeUpdateTicket{}, shared.NewError(shared.CodeNodeUpdateUnavailable,
 			fmt.Sprintf("no newer compatible node build for %s is available on this hub (node %q at %s, hub accepts %s)",
 				platform, node.Name, reported, version.CompatRangeString())).

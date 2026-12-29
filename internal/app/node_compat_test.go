@@ -75,18 +75,18 @@ func joinCompatTestNode(t *testing.T, env *appEnv, name, versionLabel string) sh
 // from the node's reported build (join, hello and API reads). Incompatible
 // nodes MUST still be accepted on hello so they can be updated.
 func TestNodeHelloCompatibilityProjection(t *testing.T) {
-	env := newNodeModeEnvVersion(t, "v1.0.1-m14fix3")
+	env := newNodeModeEnvVersion(t, "v0.2.0-alpha.3")
 	ctx := context.Background()
 	rangeStr := version.CompatRangeString()
 
-	old := joinCompatTestNode(t, env, "old-node", "v1.0.0")
+	old := joinCompatTestNode(t, env, "old-node", "v0.1.0")
 	if old.Compatible || old.CompatRange != rangeStr {
 		t.Fatalf("joined old node = compatible:%v range:%q, want false %q", old.Compatible, old.CompatRange, rangeStr)
 	}
 	// node.hello from an incompatible build still connects (no handshake
 	// rejection); only ProtocolVersion gate + placement checks apply.
 	hello := nodewire.Hello{
-		Protocol: nodewire.ProtocolVersion, Version: "v1.0.0", Platform: "linux", Arch: "amd64",
+		Protocol: nodewire.ProtocolVersion, Version: "v0.1.0", Platform: "linux", Arch: "amd64",
 		Capabilities: json.RawMessage(fakeCaps),
 	}
 	connected, err := env.app.NodeConnected(ctx, old.ID, hello)
@@ -97,33 +97,33 @@ func TestNodeHelloCompatibilityProjection(t *testing.T) {
 		t.Fatalf("old node status = %q, want online", connected.Status)
 	}
 	if connected.Compatible {
-		t.Fatal("old node v1.0.0 must project compatible=false")
+		t.Fatal("old node v0.1.0 must project compatible=false")
 	}
 	if connected.CompatRange != rangeStr {
 		t.Fatalf("old node compatRange = %q, want %q", connected.CompatRange, rangeStr)
 	}
 
-	mid := joinCompatTestNode(t, env, "mid-node", "v1.0.1-m14fix2")
+	mid := joinCompatTestNode(t, env, "mid-node", "v0.2.0-alpha.2")
 	if !mid.Compatible {
-		t.Fatal("v1.0.1-m14fix2 must be compatible (inside >=1.0.1 <1.1.0)")
+		t.Fatal("v0.2.0-alpha.2 must be compatible (inside >=0.2.0 <0.3.0)")
 	}
 	// Same build as the hub is compatible by the same-binary rule.
-	same := joinCompatTestNode(t, env, "hub-build-node", "v1.0.1-m14fix3")
+	same := joinCompatTestNode(t, env, "hub-build-node", "v0.2.0-alpha.3")
 	if !same.Compatible {
 		t.Fatal("node on the hub's own build label must be compatible")
 	}
-	high := joinCompatTestNode(t, env, "too-new-node", "v1.1.0")
+	high := joinCompatTestNode(t, env, "too-new-node", "v0.3.0")
 	if high.Compatible {
-		t.Fatal("v1.1.0 must be incompatible (upper bound is exclusive)")
+		t.Fatal("v0.3.0 must be incompatible (upper bound is exclusive)")
 	}
-	low := joinCompatTestNode(t, env, "rc-node", "v1.0.0-rc.6")
+	low := joinCompatTestNode(t, env, "rc-node", "v0.1.0-rc.6")
 	if low.Compatible {
-		t.Fatal("v1.0.0-rc.6 must be incompatible (below lower bound)")
+		t.Fatal("v0.1.0-rc.6 must be incompatible (below lower bound)")
 	}
 
 	// Reconnect with a compatible build flips the projection back.
 	fixed, err := env.app.NodeConnected(ctx, old.ID, nodewire.Hello{
-		Protocol: nodewire.ProtocolVersion, Version: "v1.0.1-m14fix2", Platform: "linux", Arch: "amd64",
+		Protocol: nodewire.ProtocolVersion, Version: "v0.2.0-alpha.2", Platform: "linux", Arch: "amd64",
 		Capabilities: json.RawMessage(fakeCaps),
 	})
 	if err != nil || !fixed.Compatible {
@@ -157,12 +157,12 @@ func TestNodeHelloCompatibilityProjection(t *testing.T) {
 // NODE_VERSION_INCOMPATIBLE + an update hint; restored compatibility lets the
 // start proceed.
 func TestNodeVersionIncompatibleBlocksCreateAndStart(t *testing.T) {
-	env := newNodeModeEnvVersion(t, "v1.0.1-m14fix3")
+	env := newNodeModeEnvVersion(t, "v0.2.0-alpha.3")
 	ctx := context.Background()
 
-	old := addTestNodeWithVersion(t, env, "old-node", "v1.0.0", fakeCaps, nil)
+	old := addTestNodeWithVersion(t, env, "old-node", "v0.1.0", fakeCaps, nil)
 	if old.Compatible {
-		t.Fatal("v1.0.0 node must be incompatible with hub v1.0.1-m14fix3")
+		t.Fatal("v0.1.0 node must be incompatible with hub v0.2.0-alpha.3")
 	}
 	env.app.SetLocalNodeID(old.ID)
 
@@ -170,7 +170,7 @@ func TestNodeVersionIncompatibleBlocksCreateAndStart(t *testing.T) {
 	// leaves no agent row behind.
 	_, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{Name: "旧节点", Runtime: shared.RuntimeFake})
 	e := requireAppError(t, err, shared.CodeNodeVersionIncompatible)
-	if !strings.Contains(e.Message, "v1.0.0") || !strings.Contains(e.Message, ">=1.0.1 <1.1.0") {
+	if !strings.Contains(e.Message, "v0.1.0") || !strings.Contains(e.Message, ">=0.2.0 <0.3.0") {
 		t.Fatalf("create error should name node build/range: %+v", e)
 	}
 	if !strings.Contains(e.Hint, "/update") {
@@ -181,7 +181,7 @@ func TestNodeVersionIncompatibleBlocksCreateAndStart(t *testing.T) {
 	}
 
 	// 2) A compatible node accepts creation.
-	good := addTestNodeWithVersion(t, env, "good-node", "v1.0.1-m14fix2", fakeCaps, nil)
+	good := addTestNodeWithVersion(t, env, "good-node", "v0.2.0-alpha.2", fakeCaps, nil)
 	env.app.SetLocalNodeID(good.ID)
 	leader, err := env.app.CreateLeader(ctx, shared.CreateAgentInput{Name: "新节点", Runtime: shared.RuntimeFake})
 	if err != nil {
@@ -202,7 +202,7 @@ func TestNodeVersionIncompatibleBlocksCreateAndStart(t *testing.T) {
 	// rejected before any hub.agent.start frame is sent and the agent stays
 	// created.
 	if _, err := env.app.NodeConnected(ctx, good.ID, nodewire.Hello{
-		Protocol: nodewire.ProtocolVersion, Version: "v1.0.0", Platform: "linux", Arch: "amd64",
+		Protocol: nodewire.ProtocolVersion, Version: "v0.1.0", Platform: "linux", Arch: "amd64",
 		Capabilities: json.RawMessage(fakeCaps),
 	}); err != nil {
 		t.Fatalf("hello downgrade: %v", err)
@@ -223,7 +223,7 @@ func TestNodeVersionIncompatibleBlocksCreateAndStart(t *testing.T) {
 
 	// 5) Once the node reports a compatible build again, start succeeds.
 	if n, err := env.app.NodeConnected(ctx, good.ID, nodewire.Hello{
-		Protocol: nodewire.ProtocolVersion, Version: "v1.0.1-m14fix2", Platform: "linux", Arch: "amd64",
+		Protocol: nodewire.ProtocolVersion, Version: "v0.2.0-alpha.2", Platform: "linux", Arch: "amd64",
 		Capabilities: json.RawMessage(fakeCaps),
 	}); err != nil || !n.Compatible {
 		t.Fatalf("restore compatible hello: compatible=%v err=%v", n.Compatible, err)
@@ -239,9 +239,9 @@ func TestNodeVersionIncompatibleBlocksCreateAndStart(t *testing.T) {
 // TestNodeUpdateAvailabilityProjection: nodes API reports updateAvailable /
 // latestVersion from <dataDir>/node-dist without requiring one.
 func TestNodeUpdateAvailabilityProjection(t *testing.T) {
-	env := newNodeModeEnvVersion(t, "v1.0.1-m14fix3")
+	env := newNodeModeEnvVersion(t, "v0.2.0-alpha.3")
 	ctx := context.Background()
-	node := addTestNodeWithVersion(t, env, "node", "v1.0.1-m14fix2", fakeCaps, nil)
+	node := addTestNodeWithVersion(t, env, "node", "v0.2.0-alpha.2", fakeCaps, nil)
 	got, err := env.app.GetNode(ctx, node.ID)
 	if err != nil {
 		t.Fatalf("GetNode: %v", err)
@@ -250,22 +250,22 @@ func TestNodeUpdateAvailabilityProjection(t *testing.T) {
 		t.Fatalf("no node-dist published yet: updateAvailable=%v latest=%q", got.UpdateAvailable, got.LatestVersion)
 	}
 	// Publish a newer compatible build for linux-amd64.
-	distDir := env.app.dataDir + "/node-dist/v1.0.1-m14fix3"
+	distDir := env.app.dataDir + "/node-dist/v0.2.0-alpha.3"
 	if err := writeTestDistFile(distDir, "agent-groups-linux-amd64", "new-node-binary"); err != nil {
 		t.Fatalf("write dist: %v", err)
 	}
-	if _, err := nodedist.WriteManifest(distDir, "v1.0.1-m14fix3"); err != nil {
+	if _, err := nodedist.WriteManifest(distDir, "v0.2.0-alpha.3"); err != nil {
 		t.Fatalf("write manifest: %v", err)
 	}
 	got, err = env.app.GetNode(ctx, node.ID)
 	if err != nil {
 		t.Fatalf("GetNode after dist: %v", err)
 	}
-	if !got.UpdateAvailable || got.LatestVersion != "v1.0.1-m14fix3" {
-		t.Fatalf("after publishing: updateAvailable=%v latest=%q, want true v1.0.1-m14fix3", got.UpdateAvailable, got.LatestVersion)
+	if !got.UpdateAvailable || got.LatestVersion != "v0.2.0-alpha.3" {
+		t.Fatalf("after publishing: updateAvailable=%v latest=%q, want true v0.2.0-alpha.3", got.UpdateAvailable, got.LatestVersion)
 	}
 	list, err := env.app.ListNodes(ctx)
-	if err != nil || len(list) != 1 || !list[0].UpdateAvailable || list[0].LatestVersion != "v1.0.1-m14fix3" {
+	if err != nil || len(list) != 1 || !list[0].UpdateAvailable || list[0].LatestVersion != "v0.2.0-alpha.3" {
 		t.Fatalf("ListNodes update projection = %+v err=%v", list, err)
 	}
 }

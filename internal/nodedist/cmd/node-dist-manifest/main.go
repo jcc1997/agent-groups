@@ -14,7 +14,7 @@ import (
 
 func main() {
 	dir := flag.String("dir", "", "directory containing agent-groups-<platform> binaries")
-	ver := flag.String("version", "", "build version label (e.g. v1.0.1-m14fix3)")
+	ver := flag.String("version", "", "build version label (e.g. v0.2.0-alpha.3)")
 	flag.Parse()
 	if *dir == "" || *ver == "" {
 		fmt.Fprintln(os.Stderr, "usage: node-dist-manifest -dir <dir> -version <label>")

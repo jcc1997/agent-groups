@@ -375,7 +375,7 @@ journalctl -u agent-groups-hub -n 100 --no-pager
   - **手动/远程回退**：节点本地执行 `agent-groups node update --rollback`（恢复 `<exe>.prev` 并清理状态；无 `.prev` 返回清晰错误；随后按需重启 Node 服务）；或 Boss 调 `POST /api/v1/nodes/<id>/update`，body `{"action":"rollback"}` 向在线节点下发 `node.update` rollback 帧（节点恢复 `.prev` 并 re-exec；无 `.prev` 时 ack `UPDATE_FAILED`）。旧版 Hub 没有 rollback action，旧版 Node 会把 rollback 帧当无效 update 拒绝，均不影响当前二进制。
   - 前提：Node 服务用户对可执行文件所在目录有写权限（二进制、`.prev`、`.update.json`、临时文件）；下载/校验/预检失败会保留旧二进制并报 `UPDATE_FAILED`；systemd 参考 unit 的 `Restart=on-failure` 让崩溃后的下一次启动触发有界回退。
   - 早于 `node.update` 的旧节点不认识该帧，需手工升级一次：停服务 → 替换 `/opt/agent-groups/bin/agent-groups` 为同版本构建产物 → 启动。升级到本版本后，后续更新才带 `.prev`/健康检查/回退。
-  - 兼容范围：`internal/version/compat.go` 当前声明 Hub 兼容 Node `>=1.0.1 <1.1.0`（同构建标签兼容）；不兼容节点仍可连接但禁止创建/启动新 agent（`NODE_VERSION_INCOMPATIBLE`）。升级 Hub 后应尽快升级 Node；协议不匹配会以 `PROTOCOL_MISMATCH` 断开。
+  - 兼容范围：`internal/version/compat.go` 当前声明 Hub 兼容 Node `>=0.2.0 <0.3.0`（同构建标签兼容）；不兼容节点仍可连接但禁止创建/启动新 agent（`NODE_VERSION_INCOMPATIBLE`）。升级 Hub 后应尽快升级 Node；协议不匹配会以 `PROTOCOL_MISMATCH` 断开。
 - **撤销节点**：见 §8（Node token 轮换）；撤销后记得 `systemctl disable --now <node-service>`，否则旧服务可能反复重连失败；要再当节点就重新 join。
 
 ## 10. 卸载与数据保留
