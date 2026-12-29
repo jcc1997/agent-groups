@@ -290,12 +290,16 @@ test('P1 F17 history paging, thread rich content, Hub restart deep link and live
       `${hub.baseURL}/rooms/${encodeURIComponent(officeId)}#msg-${encodeURIComponent(msg100.id)}`,
       { waitUntil: 'domcontentloaded' },
     );
-    await expect(page.getByTestId('chat-composer').filter({ visible: true }).first()).toBeVisible({ timeout: 25_000 });
-    await collapseCosChat(page);
     const roomBody = page.locator('.room-body');
     const target100 = page.locator(`.room-body [data-message-id="${msg100.id}"]`);
+    // The #msg-<id> deep-link flash class lasts only ~1.4s and can expire
+    // while the shell loads and the CoS chat collapses; start waiting for it
+    // right away instead of after those awaits.
+    const targetFlash = expect(target100).toHaveClass(/is-msg-target/, { timeout: 25_000 });
+    await expect(page.getByTestId('chat-composer').filter({ visible: true }).first()).toBeVisible({ timeout: 25_000 });
+    await collapseCosChat(page);
     await expect(target100).toBeVisible({ timeout: 25_000 });
-    await expect(target100).toHaveClass(/is-msg-target/, { timeout: 15_000 });
+    await targetFlash;
 
     const items = await mainMessages(page);
     await expect(items).toHaveCount(51, { timeout: 15_000 });
