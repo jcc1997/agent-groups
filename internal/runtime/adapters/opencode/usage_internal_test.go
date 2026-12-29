@@ -31,7 +31,7 @@ func TestPersistedUsageBaselineLoadsOnlyMatchingSession(t *testing.T) {
 		t.Fatalf("write matching usage state: %v", err)
 	}
 	fresh.loadSessionUsage()
-	want := tokenCounts{Input: 40, Output: 20, Reasoning: 2, CacheRead: 4, CacheWrite: 1}
+	want := adapterutil.TokenCounts{Input: 40, Output: 20, Reasoning: 2, CacheRead: 4, CacheWrite: 1}
 	if got := fresh.sessionUsage["ses_new"]; got != want {
 		t.Fatalf("loaded baseline = %+v, want %+v", got, want)
 	}
@@ -69,10 +69,10 @@ func TestUsageNotCreditedWhileStaleOrCancelBarrier(t *testing.T) {
 
 			a.handleEvent(opencodeEvent{Type: "session.usage.updated", Data: json.RawMessage(
 				`{"sessionID":"ses_active","cost":0,"tokens":{"input":50,"output":10,"reasoning":1,"cache":{"read":2,"write":3}}}`)})
-			if turn.usageSeen || turn.tokens != (tokenCounts{}) {
+			if turn.usageSeen || turn.tokens != (adapterutil.TokenCounts{}) {
 				t.Fatalf("blocked usage credited to turn: seen=%v tokens=%+v", turn.usageSeen, turn.tokens)
 			}
-			wantBase := tokenCounts{Input: 50, Output: 10, Reasoning: 1, CacheRead: 2, CacheWrite: 3}
+			wantBase := adapterutil.TokenCounts{Input: 50, Output: 10, Reasoning: 1, CacheRead: 2, CacheWrite: 3}
 			if got := a.sessionUsage["ses_active"]; got != wantBase {
 				t.Fatalf("baseline after blocked usage = %+v, want %+v", got, wantBase)
 			}
@@ -88,7 +88,7 @@ func TestUsageNotCreditedWhileStaleOrCancelBarrier(t *testing.T) {
 			turn.cancelRequested = false
 			a.handleEvent(opencodeEvent{Type: "session.usage.updated", Data: json.RawMessage(
 				`{"sessionID":"ses_active","cost":0,"tokens":{"input":70,"output":20,"reasoning":1,"cache":{"read":2,"write":3}}}`)})
-			if !turn.usageSeen || turn.tokens != (tokenCounts{Input: 20, Output: 10}) {
+			if !turn.usageSeen || turn.tokens != (adapterutil.TokenCounts{Input: 20, Output: 10}) {
 				t.Fatalf("post-barrier usage = seen:%v tokens:%+v, want 20/10", turn.usageSeen, turn.tokens)
 			}
 		})
@@ -110,7 +110,7 @@ func TestParseTokenCountsNestedCachePrecedence(t *testing.T) {
 	if !ok {
 		t.Fatalf("parseTokenCounts ok = false")
 	}
-	want := tokenCounts{Input: 1, Output: 2, Reasoning: 3, CacheRead: 4, CacheWrite: 5}
+	want := adapterutil.TokenCounts{Input: 1, Output: 2, Reasoning: 3, CacheRead: 4, CacheWrite: 5}
 	if got != want {
 		t.Fatalf("parseTokenCounts = %+v, want %+v", got, want)
 	}
@@ -121,7 +121,7 @@ func TestParseTokenCountsNestedCachePrecedence(t *testing.T) {
 	if !ok {
 		t.Fatalf("fallback parseTokenCounts ok = false")
 	}
-	if want := (tokenCounts{Input: 7, CacheRead: 6, CacheWrite: 8}); fallback != want {
+	if want := (adapterutil.TokenCounts{Input: 7, CacheRead: 6, CacheWrite: 8}); fallback != want {
 		t.Fatalf("fallback = %+v, want %+v", fallback, want)
 	}
 }
