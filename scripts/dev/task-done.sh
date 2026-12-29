@@ -2,7 +2,7 @@
 # Remove a task worktree and drop its branch if it is merged into the
 # configured integration ref.
 # Usage: scripts/dev/task-done.sh <branch> [integration]
-#   integration precedence: 2nd argument > $AG_INTEGRATION_BRANCH > origin/restart.
+#   integration precedence: 2nd argument > $AG_INTEGRATION_BRANCH > origin/main.
 #   The merge check is against that ref, not the current checkout HEAD.
 set -eu
 
@@ -20,7 +20,7 @@ elif [ -n "${AG_INTEGRATION_BRANCH:-}" ]; then
   integration=$AG_INTEGRATION_BRANCH
   integration_source="AG_INTEGRATION_BRANCH"
 else
-  integration="origin/restart"
+  integration="origin/main"
   integration_source="default"
 fi
 
@@ -57,7 +57,7 @@ if ! git -C "$root" rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; 
 fi
 
 if [ -z "$integration_ref" ]; then
-  echo "kept branch $branch: cannot determine integration ref (origin/restart not found; set AG_INTEGRATION_BRANCH or pass [integration])"
+  echo "kept branch $branch: cannot determine integration ref (origin/main not found; set AG_INTEGRATION_BRANCH or pass [integration])"
 elif git -C "$root" merge-base --is-ancestor "refs/heads/$branch" "$integration_ref"; then
   # Verified merged against the configured integration ref above; -D avoids
   # git branch -d re-checking against whatever the root checkout has active.

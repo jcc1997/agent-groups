@@ -25,14 +25,14 @@ description: Take one module issue from Frame to a merged PR. Use when planning,
 
 ## 2. 一个 issue 怎么走
 
-1. **开分支、写 Frame。** 从最新 `origin/restart` 开 `issue/<ID>-<slug>`，先开草稿 PR，Frame 写在最前面：怎样算完成、动哪块、拆成哪些 task、谁先谁后、用哪些自动用例或运行记录验收。
+1. **开分支、写 Frame。** 从最新 `origin/main` 开 `issue/<ID>-<slug>`，先开草稿 PR，Frame 写在最前面：怎样算完成、动哪块、拆成哪些 task、谁先谁后、用哪些自动用例或运行记录验收。
 2. **拆 task。** 一个 task 一个交付，**时间目标 15–20 分钟**；估到超过 20 分钟就再拆。task 列在 PR 里。
-3. **开 worktree。** `scripts/dev/task-new.sh <branch> [base]` 开 task worktree（base 默认 `origin/restart`，可用 `AG_TASK_BASE` 覆盖；自动铺 `.dev/`、拷 `.dev/common.md` 和 `.dev/brief.md`、按 `.nvmrc`/`packageManager` 校验 Node/pnpm、装依赖），合并后用 `scripts/dev/task-done.sh <branch> [integration]` 清掉（默认按 `origin/restart` 判断 merged，可用 `AG_INTEGRATION_BRANCH` 覆盖）。同区域连续的 task 复用同一个 worktree 和同一个 Niuma。
+3. **开 worktree。** `scripts/dev/task-new.sh <branch> [base]` 开 task worktree（base 默认 `origin/main`，可用 `AG_TASK_BASE` 覆盖；自动铺 `.dev/`、拷 `.dev/common.md` 和 `.dev/brief.md`、按 `.nvmrc`/`packageManager` 校验 Node/pnpm、装依赖），合并后用 `scripts/dev/task-done.sh <branch> [integration]` 清掉（默认按 `origin/main` 判断 merged，可用 `AG_INTEGRATION_BRANCH` 覆盖）。同区域连续的 task 复用同一个 worktree 和同一个 Niuma。
 4. **写 Brief、派给 Niuma。** 一个 task 一份，按 Playbook 五段写：要什么、不碰什么、怎么做、验收、预算和交回。模板见 `scripts/dev/brief-template.md`。**「怎么做」必填**：从哪看起、映射或批量命令、先写测试还是直接改、注意事项。同一个文件同一时间只有一个人改。
 5. **收 Handback。** 写清 DONE / ISSUES / BLOCKED、提交、每条验收的真实结果和耗时、没验证的。**20 分钟没提交先看提交到哪，再决定拆**；卡住 5 分钟就交回。
 6. **审**：按第 1 节的强度。
 7. **合并前**：代码有改动的，合并的人跑 `make check`；`make verify` 只在发布候选或整体验收前跑。完整 `make e2e` 属于集成测试（issue 10）的流程验收，不在每个模块 issue 里跑。
-8. **合并、汇报**：rebase 最新分支后合并到 `restart`，报告合并 SHA、每个 task 的耗时和 tokens。**基础模块不送 Boss 验收**，只在进度里报一声。
+8. **合并、汇报**：rebase 最新分支后合并到 `main`，报告合并 SHA、每个 task 的耗时和 tokens。**基础模块不送 Boss 验收**，只在进度里报一声。
 
 ## 3. 测试和证据
 

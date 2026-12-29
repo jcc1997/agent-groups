@@ -10,9 +10,9 @@ import (
 )
 
 // Static guards for the release/CI gates (ENG-02):
-//   - .github/workflows/ci.yml runs PR checks and a full verify on main/restart.
+//   - .github/workflows/ci.yml runs PR checks and a full verify on main.
 //   - .github/workflows/release.yml gates deploy on ancestry (origin/main AND
-//     origin/restart), a same-commit `make verify`, a built artifact, and the
+//     origin/main), a same-commit `make verify`, a built artifact, and the
 //     protected "production" environment.
 // Expressions inside run: scripts are already banned for every workflow by
 // TestWorkflowsDoNotInterpolateExpressionsIntoRun; these tests check structure
@@ -323,16 +323,14 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 		t.Fatalf("%s: must trigger on push", rel)
 	}
 	branches := stringList(mapGet(push, "branches"))
-	for _, want := range []string{"main", "restart"} {
-		found := false
-		for _, b := range branches {
-			if b == want {
-				found = true
-			}
+	foundMain := false
+	for _, b := range branches {
+		if b == "main" {
+			foundMain = true
 		}
-		if !found {
-			t.Errorf("%s: push.branches = %v, want %q (release requires ancestry on main and restart)", rel, branches, want)
-		}
+	}
+	if !foundMain {
+		t.Errorf("%s: push.branches = %v, want main (release requires ancestry on main)", rel, branches)
 	}
 
 	jobs := workflowJobs(t, doc)
@@ -449,8 +447,8 @@ func TestReleaseWorkflowGatesDeploy(t *testing.T) {
 		}
 	}
 
-	// Ancestry gate: fetch origin/main and origin/restart and check the commit
-	// is an ancestor of both; SHA passed via env (never interpolated in run:).
+	// Ancestry gate: fetch origin/main and check the commit is an ancestor;
+	// SHA passed via env (never interpolated in run:).
 	ancestry, ok := jobs["ancestry"]
 	if !ok {
 		t.Fatalf("%s: missing ancestry job", rel)
@@ -463,7 +461,7 @@ func TestReleaseWorkflowGatesDeploy(t *testing.T) {
 		t.Errorf("%s ancestry job: checkout fetch-depth = %q, want 0 (full history for merge-base)", rel, fd)
 	}
 	ancestryScript := jobRunScripts(ancestry)
-	for _, want := range []string{"git fetch", "merge-base --is-ancestor", "origin/main", "origin/restart", "TARGET_SHA"} {
+	for _, want := range []string{"git fetch", "merge-base --is-ancestor", "origin/main", "TARGET_SHA"} {
 		if !strings.Contains(ancestryScript, want) {
 			t.Errorf("%s ancestry job: script must contain %q", rel, want)
 		}
