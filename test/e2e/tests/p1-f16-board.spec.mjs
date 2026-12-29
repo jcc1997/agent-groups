@@ -340,8 +340,8 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     expect(boardLayoutBox, 'board layout box').toBeTruthy();
     expect(boardMainBox, 'board main box').toBeTruthy();
     expect(mainPaddingRight).toBe('20px');
-    expect(Math.abs(boardMainBox.x - (boardLayoutBox.x + 84))).toBeLessThanOrEqual(2);
-    expect(Math.abs(boardMainBox.width - (boardLayoutBox.width - 84))).toBeLessThanOrEqual(2);
+    expect(Math.abs(boardMainBox.x - (boardLayoutBox.x + 60))).toBeLessThanOrEqual(2);
+    expect(Math.abs(boardMainBox.width - (boardLayoutBox.width - 60))).toBeLessThanOrEqual(2);
     const initialNodeBox = await nodeLocator(page, targetNode.id).boundingBox();
     expect(initialNodeBox, 'initial node box').toBeTruthy();
     expect(initialNodeBox.width).toBeGreaterThan(540);

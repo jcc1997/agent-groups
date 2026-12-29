@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { errorMessage } from '../../api/client'
+import Button from '../ui/Button.vue'
+import Field from '../ui/Field.vue'
+import SelectInput from '../ui/SelectInput.vue'
+import TextInput from '../ui/TextInput.vue'
+import Textarea from '../ui/Textarea.vue'
 
 export interface BoardInsertValue {
   type: string
@@ -93,12 +98,11 @@ onMounted(() => {
     data-testid="board-insert-form"
     @submit.prevent="submit"
   >
-    <div class="docs-board-insert-row">
-      <label class="docs-board-insert-field">
-        <span>类型</span>
-        <select
+    <div class="docs-board-insert-fields">
+      <Field label="类型" for-id="board-insert-type">
+        <SelectInput
+          id="board-insert-type"
           v-model="type"
-          class="select ui-control"
           data-testid="board-insert-type"
           aria-label="节点类型"
           :disabled="saving"
@@ -107,85 +111,113 @@ onMounted(() => {
           <option value="mermaid">Mermaid</option>
           <option value="link">链接</option>
           <option value="image">图片</option>
-        </select>
-      </label>
-      <label class="docs-board-insert-field docs-board-insert-field--grow">
-        <span>{{ isUrlType ? 'URL' : '内容' }}</span>
-        <input
+        </SelectInput>
+      </Field>
+      <Field
+        :label="isUrlType ? 'URL' : '内容'"
+        :for-id="isUrlType ? 'board-insert-url' : 'board-insert-text'"
+      >
+        <TextInput
           v-if="isUrlType"
+          id="board-insert-url"
           v-model="draft"
-          type="text"
-          class="input ui-control"
           data-testid="board-insert-url"
           aria-label="URL"
           placeholder="https://... 或 /projects/..."
           :disabled="saving"
           @keydown="onKeydown"
         />
-        <textarea
+        <Textarea
           v-else
+          id="board-insert-text"
           v-model="draft"
-          class="textarea ui-control docs-board-insert-textarea"
+          class="docs-board-insert-textarea"
           data-testid="board-insert-text"
           aria-label="节点内容"
           :placeholder="contentPlaceholder"
           :disabled="saving"
-          rows="4"
+          rows="3"
           @keydown="onKeydown"
-        ></textarea>
-      </label>
+        ></Textarea>
+      </Field>
     </div>
-    <p v-if="error" class="docs-board-node-error" data-testid="board-insert-error" role="alert">{{ error }}</p>
-    <div class="docs-board-edit-actions">
-      <button
-        type="submit"
-        class="docs-board-btn docs-board-btn--primary"
-        data-testid="board-insert-save"
-        :disabled="saving"
-      >{{ saving ? '保存中…' : '保存' }}</button>
-      <button
-        type="button"
-        class="docs-board-btn"
+    <p v-if="error" class="docs-board-node-error docs-board-insert-error" data-testid="board-insert-error" role="alert">{{ error }}</p>
+    <div class="docs-board-insert-actions">
+      <span class="docs-board-insert-hint">⌘/Ctrl + Enter 保存 · Esc 取消</span>
+      <Button
+        variant="quiet"
+        size="sm"
         data-testid="board-insert-cancel"
         :disabled="saving"
-        @click="cancel"
-      >取消</button>
-      <span class="docs-board-edit-hint">⌘/Ctrl + Enter 保存 · Esc 取消</span>
+        :on-click="cancel"
+      >取消</Button>
+      <Button
+        variant="solid"
+        size="sm"
+        type="submit"
+        data-testid="board-insert-save"
+        :loading="saving"
+      >{{ saving ? '保存中…' : '保存' }}</Button>
     </div>
   </form>
 </template>
 
 <style scoped>
 .docs-board-insert-form {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
   padding: var(--space-3);
   border: 1px solid var(--hair-strong);
   border-radius: 8px;
   background: var(--sheet);
+  box-shadow: 0 10px 28px -22px rgba(20, 18, 14, 0.45);
+}
+.docs-board-insert-fields {
   display: grid;
-  gap: var(--space-2);
+  grid-template-columns: minmax(96px, 132px) minmax(0, 1fr);
+  gap: var(--space-2-5);
+  align-items: start;
 }
-.docs-board-insert-row {
-  display: flex;
-  gap: var(--space-2);
-  align-items: flex-start;
-  flex-wrap: wrap;
-}
-.docs-board-insert-field {
-  display: grid;
-  gap: 3px;
-  font-size: 11px;
-  color: var(--muted);
-}
-.docs-board-insert-field--grow {
-  flex: 1 1 200px;
+.docs-board-insert-form :deep(.field),
+.docs-board-insert-form :deep(.ui-field__control) {
   min-width: 0;
+}
+.docs-board-insert-form :deep(.ui-field__control) {
+  display: block;
 }
 .docs-board-insert-textarea {
   width: 100%;
-  min-height: 84px;
+  min-height: 76px;
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.6;
   resize: vertical;
+}
+.docs-board-insert-error {
+  margin: 0;
+}
+.docs-board-insert-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.docs-board-insert-hint {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+@media (max-width: 640px) {
+  .docs-board-insert-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .docs-board-insert-hint {
+    flex-basis: 100%;
+    order: 3;
+    margin-right: 0;
+  }
 }
 </style>
