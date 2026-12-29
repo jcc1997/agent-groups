@@ -370,15 +370,42 @@ func (b *nodeBroker) CancelWithToken(ctx context.Context, agentID, expectedTurnT
 	return b.controlCommandToken(ctx, agentID, nodewire.TypeAgentCancel, expectedTurnToken)
 }
 
-// Compact implements runtime.AgentRuntime for the node-mode broker (#54 C1).
-// Context compaction is an in-process-only capability today: there is no
-// additive nodewire control frame yet, so node-mode calls are explicitly
-// unsupported rather than silently succeeding. The gap is: add a
-// `hub.agent.compact` frame + node executor handler that calls
-// runtime.AgentRuntime.Compact, gated by a node capability flag so old nodes
-// fail fast.
+// Compact implements runtime.AgentRuntime for node mode (#54 C1b). It asks the
+// node that owns agentID to compact the agent's current runtime session and
+// waits for the node ack (ok only after compaction finished). A node that does
+// not advertise the additive `compact` capability is refused fast with
+// runtime.ErrUnsupported without sending an unknown frame; a node that
+// advertises it but whose runtime lacks Compact acks COMPACT_UNSUPPORTED, which
+// is mapped back onto runtime.ErrUnsupported.
 func (b *nodeBroker) Compact(ctx context.Context, agentID string) error {
-	return runtime.ErrUnsupported
+	agent, found, err := b.app.store.GetAgent(ctx, agentID)
+	if err != nil {
+		return internal(err)
+	}
+	if !found {
+		return shared.NewError(shared.CodeAgentNotRunning, "agent not found: "+agentID)
+	}
+	node, err := b.app.resolveNodeForAgent(ctx, agent)
+	if err != nil {
+		return err
+	}
+	if !nodeSupportsCompact(node) {
+		return runtime.ErrUnsupported
+	}
+	cmdID := id.New("cmd")
+	payload, err := json.Marshal(nodewire.AgentCompact{CommandID: cmdID, AgentID: agentID})
+	if err != nil {
+		return internal(err)
+	}
+	if _, err := b.sendAndWait(ctx, node.ID, agentID, nodewire.Frame{
+		ID: cmdID, Type: nodewire.TypeAgentCompact, Payload: payload,
+	}, nodeControlAckTimeout); err != nil {
+		if se, ok := shared.AsError(err); ok && se.Code == nodewire.CodeAgentCompactUnsupported {
+			return runtime.ErrUnsupported
+		}
+		return err
+	}
+	return nil
 }
 
 // Stop asks the node to stop the agent process (session data is kept).
@@ -539,6 +566,23 @@ func nodeSupportsToolOutput(node shared.Node) bool {
 		return false
 	}
 	return caps.ToolOutput
+}
+
+// nodeSupportsCompact reports whether a node advertised the additive
+// hub.agent.compact capability (#54 C1b). Old nodes omit the field and are
+// refused fast with runtime.ErrUnsupported instead of being sent an unknown
+// frame.
+func nodeSupportsCompact(node shared.Node) bool {
+	if len(node.Capabilities) == 0 {
+		return false
+	}
+	var caps struct {
+		Compact bool `json:"compact"`
+	}
+	if err := json.Unmarshal(node.Capabilities, &caps); err != nil {
+		return false
+	}
+	return caps.Compact
 }
 
 // Events returns the normalized runtime event stream decoded from

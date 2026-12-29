@@ -654,6 +654,17 @@ func (e *Executor) Dispatch(frame nodewire.Frame, reply ReplyFunc) {
 			return e.handleCancel(ctx, commandID, p)
 		})
 
+	case nodewire.TypeAgentCompact:
+		var p nodewire.AgentCompact
+		if err := json.Unmarshal(frame.Payload, &p); err != nil {
+			e.reply(reply, nodewire.Ack{CommandID: frame.ID, ErrorCode: shared.CodeBadArg, Error: "invalid agent.compact payload"})
+			return
+		}
+		commandID := effectiveCommandID(frame.ID, p.CommandID)
+		e.enqueue(strings.TrimSpace(p.AgentID), commandID, reply, func(ctx context.Context) nodewire.Ack {
+			return e.handleCompact(ctx, commandID, p)
+		})
+
 	case nodewire.TypeToolOutputWrite:
 		var p nodewire.ToolOutputWrite
 		if err := json.Unmarshal(frame.Payload, &p); err != nil {
@@ -1332,6 +1343,46 @@ func (e *Executor) handleCancel(ctx context.Context, commandID string, p nodewir
 	ack.RuntimeVersion = e.backend.RuntimeVersion(agentID)
 	ack.ProcessState = processState
 	e.stampTurnAck(&ack, agentID)
+	return ack
+}
+
+// handleCompact delegates one hub.agent.compact command to the owning runtime's
+// Compact capability (#54 C1b). It acknowledges ok only after the runtime
+// reports compaction finished; a runtime without the capability (or without an
+// optional compactBackend) acks COMPACT_UNSUPPORTED so the Hub can surface
+// runtime.ErrUnsupported instead of pretending success.
+func (e *Executor) handleCompact(ctx context.Context, commandID string, p nodewire.AgentCompact) nodewire.Ack {
+	ack := nodewire.Ack{CommandID: commandID}
+	agentID := strings.TrimSpace(p.AgentID)
+	if err := validateAgentID(agentID); err != nil {
+		ack.ErrorCode = shared.CodeBadArg
+		ack.Error = err.Error()
+		return ack
+	}
+	type compactBackend interface {
+		Compact(ctx context.Context, agentID string) error
+	}
+	cb, ok := e.backend.(compactBackend)
+	if !ok {
+		ack.ErrorCode = nodewire.CodeAgentCompactUnsupported
+		ack.Error = "runtime does not support compact"
+		return ack
+	}
+	if err := cb.Compact(ctx, agentID); err != nil {
+		if errors.Is(err, runtime.ErrUnsupported) {
+			ack.ErrorCode = nodewire.CodeAgentCompactUnsupported
+			ack.Error = "runtime does not support compact"
+			return ack
+		}
+		ack.ErrorCode = ackErrorCode(err, "compact")
+		ack.Error = e.sanitizeError(err.Error(), "")
+		e.log.Warn("agent compact failed", "agentId", agentID, "code", ack.ErrorCode)
+		return ack
+	}
+	ack.SessionID = e.backend.SessionID(agentID)
+	ack.RuntimeVersion = e.backend.RuntimeVersion(agentID)
+	e.stampTurnAck(&ack, agentID)
+	e.log.Info("agent compacted", "agentId", agentID, "commandId", commandID)
 	return ack
 }
 

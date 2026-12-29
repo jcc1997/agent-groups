@@ -13,6 +13,7 @@ type capabilitiesPayload struct {
 		ID      string `json:"id"`
 		Version string `json:"version"`
 	} `json:"runtimes"`
+	Compact bool `json:"compact"`
 }
 
 func decodeCapabilities(t *testing.T, raw json.RawMessage) capabilitiesPayload {
@@ -39,12 +40,18 @@ func TestCapabilitiesFakeRuntimeGate(t *testing.T) {
 
 	t.Setenv("AG_E2E_FAKE_RUNTIME", "")
 	without := decodeCapabilities(t, Capabilities(ctx))
+	if !without.Compact {
+		t.Fatalf("node did not advertise compact capability: %+v", without)
+	}
 	if _, ok := findRuntime(without, "fake"); ok {
 		t.Fatalf("fake runtime advertised without AG_E2E_FAKE_RUNTIME=1: %+v", without)
 	}
 
 	t.Setenv("AG_E2E_FAKE_RUNTIME", "1")
 	with := decodeCapabilities(t, Capabilities(ctx))
+	if !with.Compact {
+		t.Fatalf("node did not advertise compact capability with fake runtime: %+v", with)
+	}
 	version, ok := findRuntime(with, "fake")
 	if !ok {
 		t.Fatalf("fake runtime missing with AG_E2E_FAKE_RUNTIME=1: %+v", with)
