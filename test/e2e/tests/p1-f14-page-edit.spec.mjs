@@ -373,11 +373,22 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     // room_say decision. The DOM click avoids Playwright's actionability wait
     // so an SSE card update cannot make the two requests sequential.
     const [, cosRace] = await Promise.all([
-      page.evaluate((reqId) => {
-        const card = document.querySelector(
-          `.room-body [data-testid="request-card"][data-request-message-id="${reqId}"]`,
-        );
-        const button = card?.querySelector('[data-testid="request-approve"]');
+      page.evaluate(async (reqId) => {
+        // The card can re-render between the visibility assert and this click;
+        // wait (rAF loop) for an enabled approve button before clicking.
+        const findButton = () => {
+          const card = document.querySelector(
+            `.room-body [data-testid="request-card"][data-request-message-id="${reqId}"]`,
+          );
+          const button = card?.querySelector('[data-testid="request-approve"]');
+          return button && !button.disabled ? button : null;
+        };
+        const deadline = performance.now() + 5_000;
+        let button = findButton();
+        while (!button && performance.now() < deadline) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          button = findButton();
+        }
         if (!button) throw new Error('approve button not found on the pending request card');
         button.click();
       }, finalReqId),
