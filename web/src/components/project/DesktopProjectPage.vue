@@ -840,7 +840,11 @@ function selectKnowledgeFile(path: string): void {
   border-radius: var(--list-radius);
   background: var(--list-surface-bg);
   padding-right: 0;
-  overflow: hidden;
+}
+@media (min-width: 721px) {
+  .project-list-page {
+    overflow: hidden;
+  }
 }
 .project-rail-head {
   display: flex;
