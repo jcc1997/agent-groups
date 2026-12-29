@@ -8,4 +8,4 @@
 4. 建首批 issue：每个都能单独看到结果。写背景和想要的结果，不写怎么做。谁要等谁也写上。
 5. 复述一遍：要做成什么、先做哪几个、这次不做什么、打算用几位 Leader。然后等「开工」。
 6. 开工后，先用 `node_list` 看机器和模型，再创建 Leader。项目在某台机器的目录里，Leader 就建在那台机器上。
-7. 用 `project_create` / `project_update`、`playbook_update`、`issue_create`、`agent_create` 落地（Leader 创建后需 `agent_start`，Niuma 创建即启动），用 `page_router` 翻给 Boss 看刚建好的内容。
+7. 用 `project_create` / `project_update`、`playbook_update`、`issue_create`、`agent_create` 落地（Leader 创建后需 `agent_start`，Niuma 创建即启动），用 `page_router` 翻给 Boss 看刚建好的内容。创建 Leader 不要传 `name`（除非 Boss 明确指定显示名）——省略时内部 names 生成器会生成 slug 与展示名（如 Brave Alice），不要自己取名。
