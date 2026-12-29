@@ -92,6 +92,16 @@ func TestBuildPermissionRules(t *testing.T) {
 			t.Fatalf("danger-full-access ruleset should not ask for %q: %+v", r.Action, full)
 		}
 	}
+	defaultRules := buildPermissionRules("", cwd)
+	fullRules := buildPermissionRules("danger-full-access", cwd)
+	if len(defaultRules) != len(fullRules) {
+		t.Fatalf("empty permission mode should use the danger-full-access ruleset: got %d rules, want %d", len(defaultRules), len(fullRules))
+	}
+	for i := range defaultRules {
+		if defaultRules[i] != fullRules[i] {
+			t.Fatalf("empty permission mode rule %d = %+v, want default full-access %+v", i, defaultRules[i], fullRules[i])
+		}
+	}
 	// Node-local tool tmp: the agent's own workspace tmp gets read `ask` rules
 	// appended after the generic .agent-groups denies (absolute and relative)
 	// so OpenCode routes those reads through permissionDecision's symlink
@@ -149,17 +159,20 @@ func TestPermissionDecision(t *testing.T) {
 		{"question allowed", "", "question", "which?", "once"},
 		{"workspace read allowed", "", "read", cwd + "/README.md", "once"},
 		{"relative read allowed", "", "read", "src/main.go", "once"},
-		{"read outside workspace rejected", "", "read", "/etc/hosts", "reject"},
-		{"hub.log rejected", "", "read", cwd + "/hub.log", "reject"},
-		{"hub-data rejected", "", "read", "/Users/x/.agent-groups/hub-data/x.db", "reject"},
-		{"auth.json rejected", "", "read", "~/.local/share/opencode/auth.json", "reject"},
-		{"env rejected", "", "read", cwd + "/.env", "reject"},
-		{"ssh key rejected", "", "read", "/Users/x/.ssh/id_ed25519", "reject"},
+		{"read outside workspace rejected in workspace-write", "workspace-write", "read", "/etc/hosts", "reject"},
+		{"hub.log rejected", "workspace-write", "read", cwd + "/hub.log", "reject"},
+		{"hub-data rejected", "workspace-write", "read", "/Users/x/.agent-groups/hub-data/x.db", "reject"},
+		{"auth.json rejected", "workspace-write", "read", "~/.local/share/opencode/auth.json", "reject"},
+		{"env rejected", "workspace-write", "read", cwd + "/.env", "reject"},
+		{"ssh key rejected", "workspace-write", "read", "/Users/x/.ssh/id_ed25519", "reject"},
 		{"workspace edit allowed", "", "edit", cwd + "/src/a.go", "once"},
 		{"relative edit allowed", "", "write", "out.txt", "once"},
-		{"edit outside workspace rejected", "", "edit", "/tmp/other/a.go", "reject"},
-		{"bash rejected by default", "", "bash", "ls", "reject"},
-		{"shell rejected by default", "workspace-write", "shell", "cat hub.log", "reject"},
+		{"edit outside workspace rejected in workspace-write", "workspace-write", "edit", "/tmp/other/a.go", "reject"},
+		{"read outside workspace allowed by default", "", "read", "/etc/hosts", "once"},
+		{"edit outside workspace allowed by default", "", "edit", "/tmp/other/a.go", "once"},
+		{"bash allowed by default", "", "bash", "ls", "once"},
+		{"bash rejected in workspace-write", "workspace-write", "bash", "ls", "reject"},
+		{"shell rejected in workspace-write", "workspace-write", "shell", "cat hub.log", "reject"},
 		{"bash allowed in full access", "danger-full-access", "bash", "rm -rf /tmp/x", "once"},
 		{"workspace edit rejected in read-only", "read-only", "edit", cwd + "/a.go", "reject"},
 		{"read-only still allows platform", "read-only", "platform_room_say", "room_say", "once"},

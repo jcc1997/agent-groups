@@ -608,21 +608,18 @@ func (a *Adapter) claudeVersion() string {
 }
 
 // claudePermissionMode maps platform permission modes to Claude CLI values.
-// ADR-0008: never default to bypassPermissions.
+// Runtime startup defaults to danger-full-access (bypassPermissions); explicit
+// workspace-write / read-only configs stay on their restricted modes.
 func claudePermissionMode(platformMode string) string {
 	switch strings.ToLower(strings.TrimSpace(platformMode)) {
-	case "", "workspace-write", "acceptedits":
+	case "workspace-write", "acceptedits":
 		return "acceptEdits"
 	case "read-only", "readonly", "plan":
 		return "plan"
-	case "danger-full-access", "bypasspermissions":
-		return "bypassPermissions"
-	case "default":
-		return "default"
 	case "dontask":
 		return "dontAsk"
 	default:
-		return "acceptEdits"
+		return "bypassPermissions"
 	}
 }
 

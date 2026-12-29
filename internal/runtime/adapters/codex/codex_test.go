@@ -175,11 +175,11 @@ func recordedThreadSandbox(t *testing.T, raw []byte) string {
 }
 
 // TestCodexSandboxMapping covers the PermissionMode -> thread sandbox mapping
-// in Config.normalize: full-access modes map to danger-full-access,
-// read-only/readonly/plan map to read-only, and workspace-write/default/empty
-// (and unknown modes) fall back to workspace-write. An explicit Config.Sandbox
-// always wins over PermissionMode. Assertions use the thread/start params
-// recorded by fakecodex (the actual wire payload).
+// in Config.normalize: explicit workspace-write maps to workspace-write,
+// read-only/readonly/plan map to read-only, and empty/default/full-access
+// aliases/unknown modes default to danger-full-access. An explicit
+// Config.Sandbox always wins over PermissionMode. Assertions use the
+// thread/start params recorded by fakecodex (the actual wire payload).
 func TestCodexSandboxMapping(t *testing.T) {
 	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
 	testutil.InstallFakeCLI(t, fake, "codex")
@@ -197,9 +197,9 @@ func TestCodexSandboxMapping(t *testing.T) {
 		{name: "readonly alias", permissionMode: "readonly", wantSandbox: "read-only"},
 		{name: "plan alias", permissionMode: "plan", wantSandbox: "read-only"},
 		{name: "workspace-write", permissionMode: "workspace-write", wantSandbox: "workspace-write"},
-		{name: "default", permissionMode: "default", wantSandbox: "workspace-write"},
-		{name: "empty permission mode", permissionMode: "", wantSandbox: "workspace-write"},
-		{name: "unknown fallback", permissionMode: "unknown-mode", wantSandbox: "workspace-write"},
+		{name: "default", permissionMode: "default", wantSandbox: "danger-full-access"},
+		{name: "empty permission mode", permissionMode: "", wantSandbox: "danger-full-access"},
+		{name: "unknown fallback", permissionMode: "unknown-mode", wantSandbox: "danger-full-access"},
 		{
 			name: "explicit sandbox restricts full access", permissionMode: "danger-full-access",
 			explicitSandbox: "read-only", wantSandbox: "read-only",

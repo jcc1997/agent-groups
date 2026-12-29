@@ -38,7 +38,7 @@ const (
 
 	defaultModel   = "gpt-5.6-luna"
 	defaultEffort  = "low"
-	defaultSandbox = "workspace-write"
+	defaultSandbox = "danger-full-access"
 	defaultPolicy  = "never"
 
 	initTimeout      = 30 * time.Second
@@ -71,7 +71,7 @@ func SetMinTurnLimitForTest(limit time.Duration) time.Duration {
 type Config struct {
 	adapterproto.Config
 	Effort         string   `json:"effort"`         // reasoning effort, default low
-	Sandbox        string   `json:"sandbox"`        // thread sandbox; empty derives from PermissionMode (danger-full-access, read-only, else workspace-write)
+	Sandbox        string   `json:"sandbox"`        // thread sandbox; empty derives from PermissionMode (danger-full-access default)
 	ApprovalPolicy string   `json:"approvalPolicy"` // thread approval policy, default never
 	ApprovalMode   string   `json:"approvalMode"`   // decline (default) | accept
 	CodexBin       string   `json:"codexBin"`       // default $CODEX_BIN or "codex"
@@ -97,12 +97,12 @@ func (c *Config) normalize() error {
 	if c.Sandbox == "" {
 		// Derive the thread sandbox from the platform permission mode. Only
 		// PermissionMode is consulted here; a non-empty Config.Sandbox always
-		// wins. Full-access modes map to codex's danger-full-access,
-		// read-only/readonly/plan stay read-only, and workspace-write, default,
-		// empty or unknown modes fall back to workspace-write.
+		// wins. Explicit workspace-write / read-only stay restricted; empty,
+		// default, full-access aliases and unknown modes map to the runtime
+		// default danger-full-access.
 		switch strings.ToLower(strings.TrimSpace(c.PermissionMode)) {
-		case "danger-full-access", "bypasspermissions", "full":
-			c.Sandbox = "danger-full-access"
+		case "workspace-write", "acceptedits":
+			c.Sandbox = "workspace-write"
 		case "read-only", "readonly", "plan":
 			c.Sandbox = "read-only"
 		default:

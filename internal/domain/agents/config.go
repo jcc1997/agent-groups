@@ -149,9 +149,9 @@ type Config struct {
 	Runtime  string `json:"runtime,omitempty"`
 	Model    string `json:"model,omitempty"`
 	Provider string `json:"provider,omitempty"`
-	// PermissionMode is the runtime tool-permission mode: workspace-write
-	// (default for cos: shell asks/denied), danger-full-access (leader /
-	// niuma default: full tools, no per-call approval), read-only.
+	// PermissionMode is the runtime tool-permission mode. Every role defaults
+	// to danger-full-access at runtime start; an explicit workspace-write or
+	// read-only config stays restricted.
 	PermissionMode string `json:"permissionMode,omitempty"`
 	RoleTemplate   string `json:"roleTemplate,omitempty"`
 	Prompt         string `json:"prompt,omitempty"`
@@ -517,15 +517,11 @@ func EffectiveNiuma(leader, niuma Config) Effective {
 }
 
 func platformDefaults(role string) Effective {
-	// Role-based permission default (2026-12-18): a leader (and the niuma
-	// working for it) must be able to do real work — shell, git clone, tests —
-	// without per-call approval. The old implicit default (manager's
-	// workspace-write) denied shell and blocked the first self-bootstrap step.
-	// CoS stays on the tighter workspace-write mode.
-	pm := "workspace-write"
-	if role == shared.RoleLeader || role == shared.RoleNiuma {
-		pm = "danger-full-access"
-	}
+	// Runtime startup must default to danger-full-access for every role
+	// (CoS, Leader, Niuma): agents need shell, git and tests without manual
+	// per-agent configuration. An explicit workspace-write / read-only config
+	// remains restricted.
+	pm := "danger-full-access"
 	return Effective{
 		Role:             role,
 		RoleTemplate:     shared.RoleTemplateGeneral,

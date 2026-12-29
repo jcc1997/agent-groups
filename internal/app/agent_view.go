@@ -82,12 +82,6 @@ func (a *App) effectiveConfigFor(ctx context.Context, agent shared.Agent) (agent
 		// for the fixed workflow / persona block must be the agent's real role —
 		// a cos is not a leader.
 		eff.Role = agent.Role
-		// Permission default is role-based: leaders (and niuma) get full tools;
-		// a cos keeps the tighter workspace-write default unless its
-		// config explicitly sets permissionMode.
-		if agent.Role == shared.RoleCoS && selfCfg.PermissionMode == "" {
-			eff.PermissionMode = "workspace-write"
-		}
 	} else {
 		leaderRaw, err := a.store.GetAgentConfig(ctx, agent.LeaderID)
 		if err != nil {

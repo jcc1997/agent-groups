@@ -49,6 +49,9 @@ func TestEffectiveConfigRoleLayersCoSAndLeader(t *testing.T) {
 		if eff.Role != shared.RoleCoS {
 			t.Fatalf("cos eff.Role = %q, want cos", eff.Role)
 		}
+		if eff.PermissionMode != "danger-full-access" {
+			t.Fatalf("cos eff.PermissionMode = %q, want danger-full-access", eff.PermissionMode)
+		}
 		if eff.Prompt != "COS-PERSONA" || eff.PersonaSource != "custom" {
 			t.Fatalf("cos persona = %q source=%q", eff.Prompt, eff.PersonaSource)
 		}
@@ -62,6 +65,9 @@ func TestEffectiveConfigRoleLayersCoSAndLeader(t *testing.T) {
 		}
 		if spec.Role != shared.RoleCoS || spec.SystemPrompt != text {
 			t.Fatalf("cos spec role=%q or SystemPrompt differs from FinalInstructionsFor", spec.Role)
+		}
+		if spec.PermissionMode != "danger-full-access" {
+			t.Fatalf("cos spec.PermissionMode = %q, want danger-full-access", spec.PermissionMode)
 		}
 		if spec.Env["AG_AGENT_GUIDANCE"] != agents.CommonPrompt() {
 			t.Fatalf("cos AG_AGENT_GUIDANCE is not the fixed collaboration workflow")

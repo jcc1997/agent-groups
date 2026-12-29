@@ -49,10 +49,9 @@
 // Permissions: there is no `--auto` any more. Every session is created with
 // an explicit permission ruleset (see buildPermissionRules) and permission
 // requests arriving as `permission.asked` SSE events are answered by
-// permissionDecision: platform MCP tools and workspace reads/edits are
-// allowed, reads of hub logs/data and credential stores are denied, and shell
-// execution is rejected in the default workspace-write mode because OpenCode
-// v2 executes bash unsandboxed (danger-full-access is the explicit opt-in).
+// permissionDecision: the runtime default is danger-full-access (shell/git
+// allowed), while sensitive reads of hub logs/data and credential stores stay
+// denied; explicit workspace-write or read-only configs stay restricted.
 package opencode
 
 import (
@@ -2350,14 +2349,13 @@ type permissionAskedData struct {
 
 func normalizePermissionMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "danger-full-access", "bypasspermissions", "full":
-		return "full"
 	case "read-only", "readonly", "plan":
 		return "read-only"
-	case "", "workspace-write", "acceptedits", "default", "dontask":
+	case "workspace-write", "acceptedits", "dontask":
 		return "workspace-write"
 	default:
-		return "workspace-write"
+		// Runtime default (empty, danger-full-access aliases, default, unknown).
+		return "full"
 	}
 }
 
@@ -2380,7 +2378,7 @@ func normalizePermissionMode(mode string) string {
 //   - workspace-write additionally routes shell/edit/write through `ask`, so
 //     permissionDecision can allow workspace edits and reject unsandboxed shell;
 //   - read-only denies all mutating actions;
-//   - danger-full-access is the explicit opt-in where asks are approved.
+//   - danger-full-access (the default) adds no asks; sensitive-read denies stay.
 func buildPermissionRules(mode, cwd string) []permissionRule {
 	nm := normalizePermissionMode(mode)
 	rules := []permissionRule{
@@ -2400,7 +2398,7 @@ func buildPermissionRules(mode, cwd string) []permissionRule {
 	}
 	switch nm {
 	case "full":
-		// Explicit opt-in: no additional asks; sensitive-read denies stay.
+		// Runtime default: no additional asks; sensitive-read denies stay.
 	case "read-only":
 		for _, action := range []string{"edit", "write", "patch", "bash", "shell", "delete"} {
 			rules = append(rules, permissionRule{Action: action, Resource: "*", Effect: "deny"})
@@ -2582,10 +2580,11 @@ func selfOrPlatformAction(action string) bool {
 }
 
 // permissionDecision answers a permission.asked event without a human in the
-// loop. Default (workspace-write): platform MCP tools, workspace reads/edits
-// and web reads are allowed; sensitive reads, out-of-workspace writes and
-// unsandboxed shell execution are rejected. Full access approves everything
-// except sensitive reads (which stay denied). read-only rejects mutations.
+// loop. Runtime default (danger-full-access) approves everything except
+// sensitive reads at the ruleset layer; explicit workspace-write allows
+// platform MCP tools, workspace reads/edits and web reads while rejecting
+// sensitive reads, out-of-workspace writes and unsandboxed shell; read-only
+// rejects mutations.
 func (a *Adapter) permissionDecision(p permissionAskedData) (decision, reason string) {
 	mode := normalizePermissionMode(a.cfg.PermissionMode)
 	action := strings.ToLower(strings.TrimSpace(p.Action))
