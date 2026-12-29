@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -126,6 +127,39 @@ func parseOpenCodeModels(raw string) []string {
 	return out
 }
 
+// parseCodexModels extracts model slugs from `codex debug models` JSON output
+// (`{"models":[{"slug":"..."}, ...]}`). Malformed/empty entries are ignored;
+// duplicates are removed while preserving order; the result is capped at
+// modelsMaxModels. Invalid JSON yields an empty slice.
+func parseCodexModels(raw string) []string {
+	var payload struct {
+		Models []json.RawMessage `json:"models"`
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(payload.Models))
+	for _, item := range payload.Models {
+		var entry struct {
+			Slug string `json:"slug"`
+		}
+		if err := json.Unmarshal(item, &entry); err != nil {
+			continue
+		}
+		slug := strings.TrimSpace(entry.Slug)
+		if slug == "" || seen[slug] {
+			continue
+		}
+		seen[slug] = true
+		out = append(out, slug)
+		if len(out) >= modelsMaxModels {
+			break
+		}
+	}
+	return out
+}
+
 // sanitizeModelsError keeps modelsError single-line, bounded and free of
 // control characters. Callers only pass fixed/controlled messages.
 func sanitizeModelsError(msg string) string {
@@ -177,6 +211,48 @@ func probeOpenCodeModels(ctx context.Context) opencodeProbeResult {
 	models := parseOpenCodeModels(stdout.buf.String())
 	if len(models) == 0 {
 		return fail("opencode models returned no models")
+	}
+	return opencodeProbeResult{Models: models, Status: modelsStatusOK}
+}
+
+// probeCodexModels runs `codex debug models` with the same bounded,
+// sanitized-error semantics as probeOpenCodeModels. It returns the shared
+// probe result shape so callers (C2) can cache it like OpenCode.
+func probeCodexModels(ctx context.Context) opencodeProbeResult {
+	const hint = "; check ~/.codex config"
+	fail := func(msg string) opencodeProbeResult {
+		return opencodeProbeResult{
+			Status: modelsStatusError,
+			Error:  sanitizeModelsError(msg),
+		}
+	}
+	path, err := exec.LookPath("codex")
+	if err != nil {
+		return fail("codex binary not found")
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, modelsProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, path, "debug", "models")
+	var stdout capBuffer
+	stdout.limit = modelsOutputLimit
+	cmd.Stdout = &stdout
+	cmd.Stderr = &capBuffer{limit: 4096}
+	if err := cmd.Run(); err != nil {
+		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+			return fail(fmt.Sprintf("codex debug models timed out after %s", modelsProbeTimeout))
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return fail(fmt.Sprintf("codex debug models failed (exit %d)", exitErr.ExitCode()) + hint)
+		}
+		if errors.Is(err, context.Canceled) {
+			return fail("codex debug models canceled")
+		}
+		return fail("codex debug models failed" + hint)
+	}
+	models := parseCodexModels(stdout.buf.String())
+	if len(models) == 0 {
+		return fail("codex debug models returned no models" + hint)
 	}
 	return opencodeProbeResult{Models: models, Status: modelsStatusOK}
 }
