@@ -16,9 +16,9 @@ import (
 )
 
 func registerWorkerTools() {
-	registerTool("worker_spawn", "创建并启动一个 niuma（leader 专用；受 max_niuma 限制）。", `{
+	registerTool("worker_spawn", "创建并启动一个 niuma（leader 专用；受 max_niuma 限制）。省略 name 时由内部 names 生成器生成 slug 与展示名（如 Brave Alice）；除非 CoS 明确指定显示名，否则不要传 name，也不要自己编名字。", `{
 		"type":"object","properties":{
-			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Alice）"},
+			"name":{"type":"string","description":"可选；除非 CoS 明确指定显示名，否则省略 name，由内部 names 生成器按 slug 生成展示名（如 Brave Alice），不要自己编名字"},
 			"runtime":{"type":"string"},
 			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},
 			"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
