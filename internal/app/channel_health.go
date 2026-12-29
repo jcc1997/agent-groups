@@ -25,7 +25,9 @@ var (
 	// nodeHeartbeatStale: heartbeat silent > 3× the 15s node heartbeat interval.
 	nodeHeartbeatStale = 45 * time.Second
 	// agentSilentWindow: an active turn with no activity for this long is a
-	// stalled inbound path (design §4.2 agent_silent).
+	// stalled inbound path (design §4.2 agent_silent). In node mode this only
+	// warns/records by default; auto-cancel is opt-in via
+	// [health] agent_silent_auto_cancel.
 	agentSilentWindow = 15 * time.Minute
 	// pingFreshWindow: a node.pong within this window is fresh outbound-path
 	// evidence used when no per-agent process state exists.
