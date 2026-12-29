@@ -36,6 +36,11 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
+// autoGitWaitTimeout bounds how long tests wait for a debounced auto-git
+// commit to land. The 10ms debounce is quick on an idle machine, but under a
+// loaded `go test ./...` the git subprocess can take several seconds.
+const autoGitWaitTimeout = 20 * time.Second
+
 func waitStatus(t *testing.T, c *Committer, timeout time.Duration) shared.GitStatus {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -74,7 +79,7 @@ func TestAutoGitCommitsFileDataAndIgnoresRuntimeFiles(t *testing.T) {
 
 	c := New(dir, true, 10*time.Millisecond, nil)
 	c.Trigger("kb-write", "projects/p1/kb.md")
-	status := waitStatus(t, c, 5*time.Second)
+	status := waitStatus(t, c, autoGitWaitTimeout)
 	if status.LastCommitMessage == "" || !strings.Contains(status.LastCommitMessage, "auto: kb-write projects/p1/kb.md") {
 		t.Fatalf("status = %+v", status)
 	}
@@ -110,7 +115,7 @@ func TestAutoGitDebounceCoalescesTriggers(t *testing.T) {
 		}
 		c.Trigger("kb-write", "f.txt")
 	}
-	waitStatus(t, c, 5*time.Second)
+	waitStatus(t, c, autoGitWaitTimeout)
 	log := gitOut(t, dir, "log", "--oneline")
 	if strings.Count(log, "auto:") != 1 {
 		t.Fatalf("debounce did not coalesce: %q", log)
@@ -209,7 +214,7 @@ func TestGitignoreAnchorsRuntimeAgentsAndTracksKnowledgeAgents(t *testing.T) {
 
 	c := New(dir, true, 10*time.Millisecond, nil)
 	c.Trigger("knowledge-write", "knowledge/agents/sec-1/notes.md")
-	waitStatus(t, c, 5*time.Second)
+	waitStatus(t, c, autoGitWaitTimeout)
 
 	files := gitOut(t, dir, "ls-files")
 	if !strings.Contains(files, "knowledge/agents/sec-1/notes.md") {
@@ -249,7 +254,7 @@ func TestAutoGitNeverCommitsRuntimeArtifacts(t *testing.T) {
 
 	c := New(dir, true, 10*time.Millisecond, nil)
 	c.Trigger("kb-write", "knowledge/p1/doc.md")
-	status := waitStatus(t, c, 5*time.Second)
+	status := waitStatus(t, c, autoGitWaitTimeout)
 	if status.LastCommitMessage == "" {
 		t.Fatalf("no commit recorded: %+v", status)
 	}
