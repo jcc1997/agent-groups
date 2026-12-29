@@ -1195,6 +1195,12 @@ function selectKnowledgeFile(path: string): void {
     background 0.15s var(--ease),
     color 0.15s var(--ease);
 }
+/* 240: the collapse button beside the search box matches the sm input height
+   (28px); the icon stays 15px. The collapsed restore button keeps 40px. */
+.knowledge-index-head .knowledge-tree-toggle {
+  width: 28px;
+  height: 28px;
+}
 .knowledge-tree-toggle:hover {
   background: var(--sheet-2);
   color: var(--ink);
