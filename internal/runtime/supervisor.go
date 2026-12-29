@@ -1218,7 +1218,21 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		}
 		retryable, _ := data["retryable"].(bool)
 		code, retryable = adapterutil.NormalizeError(code, message, retryable)
+		const rateLimitHint = " — 限流：平台不自动重试，可等待、错峰或换模型"
+		if code == adapterutil.CodeRateLimited {
+			// Reserve room so the actionable hint is never truncated away.
+			const reserve = 128
+			if room := adapterproto.MaxEventMessageBytes - reserve; room > 0 && len(message) > room {
+				message = adapterutil.Truncate(message, room)
+			}
+		}
 		detail := strings.TrimSpace(code + ": " + message)
+		if code == adapterutil.CodeRateLimited {
+			detail += rateLimitHint
+		}
+		if len(detail) > adapterproto.MaxEventMessageBytes {
+			detail = adapterutil.Truncate(detail, adapterproto.MaxEventMessageBytes)
+		}
 		if retryable && code == "TURN_TIMEOUT" {
 			// The adapter explicitly marked this timeout retryable: keep the
 			// agent recoverable (`stalled`) instead of driving the hub into the
