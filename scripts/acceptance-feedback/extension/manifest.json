@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "验收记录助手",
+  "version": "1.0.0",
+  "description": "在验收预览页面快速创建快照或录制页面操作，并保存到本地助手。",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "打开验收快照（⌘B 再按 P）"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://43-153-79-19.sslip.io/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
