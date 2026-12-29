@@ -133,7 +133,7 @@ func TestSkillsPlatformOverrideColumnMigratesExistingV100DB(t *testing.T) {
 
 	db, err := Open(path)
 	if err != nil {
-		t.Fatalf("Open v100 DB with v101 migration: %v", err)
+		t.Fatalf("Open v100 DB with v102 migration: %v", err)
 	}
 	defer func() { _ = db.Close() }()
 	var marker int

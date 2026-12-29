@@ -242,14 +242,14 @@ func TestAllowsNewFormatWithWAL(t *testing.T) {
 func TestRefusesNewerVersionUntouched(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "hub.db")
-	future := []migration{{version: 102, name: "future", sql: "CREATE TABLE future (id TEXT);"}}
+	future := []migration{{version: 103, name: "future", sql: "CREATE TABLE future (id TEXT);"}}
 	db, err := openWithMigrations(dbPath, future)
 	if err != nil {
 		t.Fatalf("create future DB: %v", err)
 	}
 	_ = db.Close()
-	if got := headerUserVersion(t, dbPath); got != 102 {
-		t.Fatalf("future DB user_version = %d, want 102", got)
+	if got := headerUserVersion(t, dbPath); got != 103 {
+		t.Fatalf("future DB user_version = %d, want 103", got)
 	}
 	before := snapshotDir(t, dir)
 
@@ -258,7 +258,7 @@ func TestRefusesNewerVersionUntouched(t *testing.T) {
 	if !errors.As(err, &ref) {
 		t.Fatalf("CheckDataDir error = %v, want *RefusalError", err)
 	}
-	for _, want := range []string{"v102", "比当前程序支持的 v101 新", dir, "未改动"} {
+	for _, want := range []string{"v103", "比当前程序支持的 v102 新", dir, "未改动"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("CheckDataDir message %q missing %q", err.Error(), want)
 		}
@@ -269,7 +269,7 @@ func TestRefusesNewerVersionUntouched(t *testing.T) {
 	if _, err := Open(dbPath); !errors.As(err, &ref) {
 		t.Fatalf("Open error = %v, want *RefusalError", err)
 	}
-	if !strings.Contains(err.Error(), "比当前程序支持的 v101 新") {
+	if !strings.Contains(err.Error(), "比当前程序支持的 v102 新") {
 		t.Fatalf("Open message = %q", err.Error())
 	}
 	if diff := snapshotDiff(before, snapshotDir(t, dir)); len(diff) > 0 {
@@ -283,7 +283,7 @@ func TestOpenRejectsNewerSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if _, err := db.Exec(`PRAGMA user_version = 102`); err != nil {
+	if _, err := db.Exec(`PRAGMA user_version = 103`); err != nil {
 		t.Fatalf("bump user_version: %v", err)
 	}
 	_ = db.Close()
@@ -292,7 +292,7 @@ func TestOpenRejectsNewerSchemaVersion(t *testing.T) {
 	if !errors.As(err, &ref) {
 		t.Fatalf("Open error = %v, want *RefusalError", err)
 	}
-	if !strings.Contains(err.Error(), "比当前程序支持的 v101 新") {
+	if !strings.Contains(err.Error(), "比当前程序支持的 v102 新") {
 		t.Fatalf("unexpected newer-version error: %v", err)
 	}
 }

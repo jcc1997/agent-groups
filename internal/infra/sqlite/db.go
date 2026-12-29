@@ -134,9 +134,10 @@ type migration struct {
 const BaseVersion = 100
 
 // migrations is append-only for versions after BaseVersion: never edit or
-// remove a released entry; the first entry after release is v101.
+// remove a released entry. v101 is reserved for the knowledge-doc-images
+// migration (#60); the platform-skill override marker is v102.
 var migrations = []migration{
-	{version: 101, name: "skills platform override marker", sql: "ALTER TABLE skills ADD COLUMN platform_overridden INTEGER NOT NULL DEFAULT 0;"},
+	{version: 102, name: "skills platform override marker", sql: "ALTER TABLE skills ADD COLUMN platform_overridden INTEGER NOT NULL DEFAULT 0;"},
 }
 
 func latestVersion(migs []migration) int {
