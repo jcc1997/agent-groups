@@ -754,7 +754,7 @@ sequenceDiagram
 | Hub | 自动接入自己所在的机器，查出有哪些 Runtime 和模型 | Node | 页面显示「这台 Mac：Claude Code 可用，3 个模型」 |
 | Boss | 想用别的机器：复制一条命令过去运行 | Node | 新机器出现在列表里 |
 | Boss | 选机器、Runtime 和模型，创建 CoS | CoS、Agent 管理 | CoS 启动，聊天展开 |
-| CoS | 先开口，了解想做什么；Boss 给了已有项目时先自己看，直接提 Track 分法和 Playbook 初稿 | CoS Chat | Boss 收到第一句话 |
+| CoS | 先开口，了解想做什么（首次开聊和已有项目流程在 `chat-requirements` / `kickoff-project` skill：先自己看，直接提 Track 分法和 Playbook 初稿） | CoS Chat | Boss 收到第一句话 |
 
 - **没有可用的 Runtime**：说明缺什么、怎么装，装好点「重新检测」，不用重来。
 - **CoS 起不来**：留在这一步，写明原因，可以换模型或机器再试。

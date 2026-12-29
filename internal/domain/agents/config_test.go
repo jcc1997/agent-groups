@@ -347,7 +347,7 @@ func TestPromptV10BuiltinSkills(t *testing.T) {
 		"do-task":           "做 task",
 	}
 	wantPhrases := map[string][]string{
-		"chat-requirements": {"能查到的先自己查，不问 Boss", "已有项目", "Track 分法和 Playbook 初稿", "不要只列方向选项", "白板写当前结论", "board_edit", "board_read", "page_router", "unsaved", "no_window", "页面上下文不会附在消息里", "`action=current`", "跨项目"},
+		"chat-requirements": {"首次设置完成", "主动在 CoS Chat", "已有项目", "Track 分法和 Playbook 初稿", "不要只列方向选项", "能查到的先自己查，不问 Boss", "白板写当前结论", "board_edit", "board_read", "page_router", "unsaved", "no_window", "页面上下文不会附在消息里", "`action=current`", "跨项目"},
 		"kickoff-project":   {"先自己了解", "分 Track", "写 Playbook", "Track 分法和 Playbook 初稿", "不要先问「接下来做什么」", "建首批 issue", "复述一遍", "等「开工」", "node_list", "agent_create", "agent_start", "Niuma 创建即启动", "项目在某台机器的目录里，Leader 就建在那台机器上"},
 		"talk-to-leaders":   {"先办哪一件", "六种来回", "要教什么", "`room_say` 的顶层参数 `interrupt: true`", "CoS 在 Leader 房", "Leader 在团队房", "`interrupt: true` 只在「停下」和「方向变了」时用", "Leader 没回", "先看它是在忙、离线还是出错", "不越过它去指挥 Niuma", "type\":\"decision", "approve:false", "work_overview", "`agent_get`", "`agent_list`", "`lastError`", "`agent_update`", "`agent_restart`", "`agent_continue`", "running/starting/stalled", "`worker_*`"},
 		"review-frame":      {"四个问题都答得上才放行", "做到了这些，Boss 要的结果就有了吗", "每条完成标准", "还要猜改哪里", "动到同一处", "亲自打开证据、跑检查", "请 Boss 验收时", "来回三次", "马上派下一个", "type\":\"decision", "accepted"},
@@ -521,9 +521,6 @@ func TestPromptV10CommonAndRolePrompts(t *testing.T) {
 		"Boss 定过的事不改回去，觉得不对就说出来，由 Boss 定",
 		"第一次开工要等 Boss 说「开工」",
 		"聊定范围里的事自己决定，不等 Boss",
-		"已有项目先自己了解",
-		"直接提出 Track 分法和 Playbook 初稿",
-		"不要只列方向选项问 Boss 想先做什么",
 		"管好 Leader 的 runtime",
 		"`agent_get` 看 `lastError`",
 		"`agent_update` 修 model/runtime/provider",

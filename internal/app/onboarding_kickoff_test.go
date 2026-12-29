@@ -39,9 +39,18 @@ func TestKickoffOnboardingOnceNoFakeBossMessageAndRestartMarker(t *testing.T) {
 	if len(sends) != 1 || stripInstructionRefresh(sends[0].text) != onboardingKickoffText {
 		t.Fatalf("kickoff sends = %+v, want exactly %q", sends, onboardingKickoffText)
 	}
-	for _, needle := range []string{"首次设置", "先开口", "Boss", "想做什么", "已有项目", "Track 分法", "Playbook 初稿", "不要只列方向选项"} {
-		if !strings.Contains(sends[0].text, needle) {
-			t.Fatalf("kickoff text missing %q: %s", needle, sends[0].text)
+	trigger := stripInstructionRefresh(sends[0].text)
+	for _, needle := range []string{"首次设置", "完成"} {
+		if !strings.Contains(trigger, needle) {
+			t.Fatalf("kickoff text missing %q: %s", needle, trigger)
+		}
+	}
+	// Hub only emits the completion event; the CoS conversation/project-intake
+	// flow lives in the chat-requirements / kickoff-project skills (the
+	// appended instruction-refresh block is not part of the trigger).
+	for _, workflow := range []string{"Track", "Playbook", "打招呼", "方向选项"} {
+		if strings.Contains(trigger, workflow) {
+			t.Fatalf("kickoff trigger must not hardcode workflow %q: %s", workflow, trigger)
 		}
 	}
 	// The kickoff is a system delivery, never a fake Boss/CoS message row.
