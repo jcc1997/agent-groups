@@ -142,6 +142,16 @@ func (e *Emitter) CancelResult(requestID string, ok, cancelled bool, errCode, er
 	e.Encode(frame)
 }
 
+// CompactResult emits a compact_result frame (additive #54 C1 capability: the
+// hub-side supervisor waits on it for AgentRuntime.Compact).
+func (e *Emitter) CompactResult(requestID string, ok bool, errCode, errMsg string) {
+	frame := ResultFrame{Type: "compact_result", RequestID: requestID, OK: ok}
+	if !ok {
+		frame.Error = &ResultError{Code: errCode, Message: Truncate(errMsg, 2000)}
+	}
+	e.Encode(frame)
+}
+
 // Event emits one normalized event frame. Oversized text/message fields are
 // bounded by the shared limits (adapterproto.MaxEventTextBytes /
 // MaxEventMessageBytes) so huge model output can never produce a frame over

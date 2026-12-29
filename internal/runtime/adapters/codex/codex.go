@@ -46,6 +46,9 @@ const (
 	turnStartTimeout = 45 * time.Second
 	steerTimeout     = 30 * time.Second
 	interruptTimeout = 10 * time.Second
+	// compactStartTimeout bounds the thread/compact/start RPC; actual
+	// compaction then runs asynchronously until thread/compacted.
+	compactStartTimeout = 30 * time.Second
 	// maxTurnLimit is the ceiling for an explicit opt-in turn timeout; the
 	// default TurnTimeoutMs=0 disables whole-turn wall-clock timers.
 	maxTurnLimit     = 30 * time.Minute
@@ -57,6 +60,20 @@ const (
 // variable only so the runtime conformance suite can shorten it temporarily;
 // production code never changes the default.
 var minTurnLimit = 30 * time.Second
+
+// compactTimeout bounds how long the adapter waits for a thread/compacted
+// notification after thread/compact/start was accepted. A variable only so
+// tests can shorten it; production waits generously since compaction can be
+// slow on a large thread.
+var compactTimeout = 3 * time.Minute
+
+// SetCompactTimeoutForTest lowers the compaction completion timeout for tests
+// and returns the previous value.
+func SetCompactTimeoutForTest(limit time.Duration) time.Duration {
+	old := compactTimeout
+	compactTimeout = limit
+	return old
+}
 
 // SetMinTurnLimitForTest lowers the adapter's minimum turn-timeout floor for a
 // conformance run and returns the previous value. It exists only for the
@@ -201,6 +218,7 @@ const (
 	timerTurnLimit
 	timerForceEnd
 	timerShutdown
+	timerCompact
 )
 
 type timerEvent struct {
@@ -244,6 +262,13 @@ type Adapter struct {
 
 	turnSeq      int64
 	turnTimedOut bool
+
+	// Compact (#54 C1): at most one in-flight compaction. compactPending marks
+	// that thread/compact/start was accepted and we still owe the hub a
+	// compact_result; compactSeq invalidates stale completion timers.
+	compactPending bool
+	compactReqID   string
+	compactSeq     int64
 
 	// Token usage: thread-level cumulative counters from app-server
 	// `thread/tokenUsage/updated` notifications, converted to per-turn deltas
@@ -726,6 +751,16 @@ func (a *Adapter) onTimer(t timerEvent) {
 			a.turns.FinishTurnData(endData)
 		}
 		a.finish(0, "")
+	case timerCompact:
+		if !a.compactPending || t.token != a.compactSeq {
+			return
+		}
+		reqID := a.compactReqID
+		a.compactPending = false
+		a.compactReqID = ""
+		a.compactSeq++
+		a.emit.CompactResult(reqID, false, "COMPACT_TIMEOUT",
+			fmt.Sprintf("codex did not report thread/compacted within %s", compactTimeout))
 	}
 }
 
@@ -971,6 +1006,8 @@ func (a *Adapter) onHubLine(line []byte) {
 		a.onSend(msg)
 	case "cancel":
 		a.turns.HandleCancel(msg)
+	case "compact":
+		a.handleCompact(msg)
 	case "stop":
 		a.debugf("hub stop command")
 		a.beginShutdown("stop")
@@ -1033,6 +1070,66 @@ func (a *Adapter) handleCancel(msg adapterproto.Inbound) {
 		}
 		a.emit.CancelResult(msg.RequestID, true, true, "", "")
 	})
+}
+
+// handleCompact triggers one Codex thread compaction and answers the hub only
+// after thread/compacted confirms completion. It never fakes success: missing
+// thread, an active turn, a rejected start request, or a missing completion
+// notification all produce an explicit compact_result error.
+func (a *Adapter) handleCompact(msg adapterproto.Inbound) {
+	if a.threadID == "" {
+		a.emit.CompactResult(msg.RequestID, false, "NO_SESSION", "codex thread is not ready yet")
+		return
+	}
+	if a.turns != nil && a.turns.ActiveTurn() != nil {
+		a.emit.CompactResult(msg.RequestID, false, "TURN_ACTIVE", "cannot compact while a turn is active")
+		return
+	}
+	if a.compactPending {
+		a.emit.CompactResult(msg.RequestID, false, "COMPACT_IN_PROGRESS", "a compaction is already running for this thread")
+		return
+	}
+	a.compactPending = true
+	a.compactReqID = msg.RequestID
+	a.compactSeq++
+	seq := a.compactSeq
+	a.request("thread/compact/start", map[string]any{"threadId": a.threadID}, compactStartTimeout, func(cr callResult) {
+		if cr.failed() {
+			if a.compactPending && a.compactSeq == seq {
+				a.compactPending = false
+				a.compactReqID = ""
+				a.emit.CompactResult(msg.RequestID, false, "COMPACT_START_FAILED", "codex thread/compact/start failed: "+cr.describe())
+			}
+			return
+		}
+		// The start request was accepted; Codex finishes asynchronously with a
+		// thread/compacted notification. Bound the wait so a lost notification
+		// can never leave the hub hanging.
+		a.schedule(timerCompact, seq, compactTimeout)
+	})
+}
+
+// onThreadCompacted completes the in-flight compaction. Late or out-of-band
+// notifications (no compaction pending, or a stale timer generation) are
+// ignored so they can never resolve a newer request.
+func (a *Adapter) onThreadCompacted(params json.RawMessage) {
+	var p struct {
+		ThreadID string `json:"threadId"`
+	}
+	_ = json.Unmarshal(params, &p)
+	if p.ThreadID != "" && p.ThreadID != a.threadID {
+		a.debugf("ignoring thread/compacted for foreign thread %q", p.ThreadID)
+		return
+	}
+	if !a.compactPending {
+		a.debugf("ignoring out-of-band thread/compacted (no compaction in flight)")
+		return
+	}
+	reqID := a.compactReqID
+	a.compactPending = false
+	a.compactReqID = ""
+	a.compactSeq++
+	a.emit.CompactResult(reqID, true, "", "")
 }
 
 // ---------------------------------------------------------------------------
@@ -1518,6 +1615,8 @@ func (a *Adapter) onNotification(msg *rpcMessage) {
 		a.onTurnStarted(msg.Params)
 	case "turn/completed":
 		a.onTurnCompleted(msg.Params)
+	case "thread/compacted":
+		a.onThreadCompacted(msg.Params)
 	case "thread/tokenUsage/updated":
 		a.onTokenUsageUpdated(msg.Params)
 	case "item/agentMessage/delta":
