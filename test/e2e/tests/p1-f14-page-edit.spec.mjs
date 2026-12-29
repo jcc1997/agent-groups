@@ -376,20 +376,30 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
       page.evaluate(async (reqId) => {
         // The card can re-render between the visibility assert and this click;
         // wait (rAF loop) for an enabled approve button before clicking.
+        const findCard = () => document.querySelector(
+          `.room-body [data-testid="request-card"][data-request-message-id="${reqId}"]`,
+        );
+        const alreadyApproved = () => {
+          const card = findCard();
+          return card?.getAttribute('data-request-status') === 'approved';
+        };
         const findButton = () => {
-          const card = document.querySelector(
-            `.room-body [data-testid="request-card"][data-request-message-id="${reqId}"]`,
-          );
+          const card = findCard();
           const button = card?.querySelector('[data-testid="request-approve"]');
           return button && !button.disabled ? button : null;
         };
         const deadline = performance.now() + 5_000;
         let button = findButton();
-        while (!button && performance.now() < deadline) {
+        while (!button && !alreadyApproved() && performance.now() < deadline) {
           await new Promise((resolve) => requestAnimationFrame(resolve));
           button = findButton();
         }
-        if (!button) throw new Error('approve button not found on the pending request card');
+        // The concurrent CoS decision can land first and remove the button —
+        // a legal race outcome (the card then already shows approved).
+        if (!button) {
+          if (alreadyApproved()) return;
+          throw new Error('approve button not found on the pending request card');
+        }
         button.click();
       }, finalReqId),
       mcpToolError(hub, cos.token, 'room_say', {
