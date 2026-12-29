@@ -111,8 +111,10 @@ test-distributed: build
 
 # Race detector over Node lifecycle, all runtime packages, and the control
 # plane packages that handle delivery, concurrency and SQLite persistence.
+# Give the run headroom on loaded or slow machines (`go test`'s default 10m
+# timeout has tripped `make verify` under load); package coverage is unchanged.
 test-race:
-	go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1
+	go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1 -timeout=20m
 
 # main gate (D6 §5.2): build the real binary, then run every Playwright spec in
 # parallel shards (default 4; each shard has its own hub and Vite port).
