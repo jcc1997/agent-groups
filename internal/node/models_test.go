@@ -61,6 +61,8 @@ func setupModelPath(t *testing.T) (dir string, modelsFile string, failFile strin
 	t.Helper()
 	resetModelCacheForTest()
 	t.Cleanup(resetModelCacheForTest)
+	resetCapabilitiesCacheForTest()
+	t.Cleanup(resetCapabilitiesCacheForTest)
 	dir = t.TempDir()
 	modelsFile = filepath.Join(dir, "models.txt")
 	failFile = filepath.Join(dir, "fail")
