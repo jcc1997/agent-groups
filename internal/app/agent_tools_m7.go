@@ -35,10 +35,10 @@ func registerAgentAdminTools() {
 		"type":"object","properties":{"agentId":{"type":"string","description":"agent id"}},
 		"required":["agentId"],"additionalProperties":false}`, toolAgentGet)
 
-	registerTool("agent_create", "创建 leader 或 niuma（role=leader|niuma，默认 leader；禁止创建 cos）。仅 cos 可调用。返回 agent 与一次性 token；niuma 会立即启动并返回 roomId，leader 创建后需 agent_start。", `{
+	registerTool("agent_create", "创建 leader 或 niuma（role=leader|niuma，默认 leader；禁止创建 cos）。仅 cos 可调用。返回 agent 与一次性 token；niuma 会立即启动并返回 roomId，leader 创建后需 agent_start。省略 name 时由内部 names 生成器生成 slug 与展示名（如 Brave Alice）；除非明确指定显示名，否则不要传 name，也不要自己编名字。", `{
 		"type":"object","properties":{
 			"role":{"type":"string","enum":["leader","niuma"],"description":"leader（默认）或 niuma"},
-			"name":{"type":"string","description":"显示名（可选；缺省按生成的 slug 展示）"},
+			"name":{"type":"string","description":"可选；除非明确指定显示名，否则省略 name，由内部 names 生成器按 slug 生成展示名（如 Brave Alice），不要自己编名字"},
 			"slug":{"type":"string","description":"可选：指定 agent id（仅 leader；^[a-z0-9]+(-[a-z0-9]+)*$）"},
 			"runtime":{"type":"string","description":"dsh|codex|claude|pi|opencode|fake（leader 必填；niuma 缺省继承 leader）"},
 			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model，如 opencode-go/deepseek-v4.1-flash；Claude 为 sonnet/opus/haiku）"},
