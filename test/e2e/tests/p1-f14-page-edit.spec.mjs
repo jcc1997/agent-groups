@@ -372,7 +372,7 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     // the Vue handler + Boss HTTP decision immediately) racing CoS's MCP
     // room_say decision. The DOM click avoids Playwright's actionability wait
     // so an SSE card update cannot make the two requests sequential.
-    const [, cosRace] = await Promise.all([
+    const [bossClicked, cosRace] = await Promise.all([
       page.evaluate(async (reqId) => {
         // The card can re-render between the visibility assert and this click;
         // wait (rAF loop) for an enabled approve button before clicking.
@@ -397,10 +397,11 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
         // The concurrent CoS decision can land first and remove the button —
         // a legal race outcome (the card then already shows approved).
         if (!button) {
-          if (alreadyApproved()) return;
+          if (alreadyApproved()) return false;
           throw new Error('approve button not found on the pending request card');
         }
         button.click();
+        return true;
       }, finalReqId),
       mcpToolError(hub, cos.token, 'room_say', {
         roomId: leaderRoomId,
@@ -453,8 +454,14 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
       expect(reqState.decidedBy?.id).toBe(cos.agentId);
       expect(reqState.decidedBy?.name).toBe('CoS');
       expect(reqState.decidedBy?.isBoss).not.toBe(true);
-      await expect(finalCard.getByTestId('request-notice')).toContainText('CoS 已经通过了', { timeout: 10_000 });
-      await expect(finalCard.getByTestId('request-decided-by')).toContainText('CoS 通过了');
+      if (bossClicked) {
+        // Boss's click raced CoS and lost: the conflict notice explains it.
+        await expect(finalCard.getByTestId('request-notice')).toContainText('CoS 已经通过了', { timeout: 10_000 });
+        await expect(finalCard.getByTestId('request-decided-by')).toContainText('CoS 通过了');
+      } else {
+        // CoS decided before Boss's click landed (button already gone).
+        await expect(finalCard.getByTestId('request-decided-by')).toContainText('CoS 通过了', { timeout: 10_000 });
+      }
     } else {
       // Boss won; CoS's conflict error carries who decided and the result.
       expect(reqState.decidedBy?.id).toBe('boss');

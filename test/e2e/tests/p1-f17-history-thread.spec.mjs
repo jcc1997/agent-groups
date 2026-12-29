@@ -152,17 +152,20 @@ async function clickLoadMore(page, testId) {
     } catch (err) {
       lastErr = err;
       // Re-render/overlay raced the pointer click; click the live DOM node.
-      const clicked = await btn
-        .evaluate((el) => {
-          if (el.disabled) return false;
-          el.click();
-          return true;
-        })
-        .catch(() => false);
+      // Use a bare DOM lookup (no locator auto-wait): the control may already
+      // be gone because the click landed and the page loaded to the start.
+      const clicked = await page.evaluate((id) => {
+        const el = document.querySelector(`[data-testid="${id}"]`);
+        if (!el || el.disabled) return false;
+        el.click();
+        return true;
+      }, testId);
       if (clicked) return true;
       await page.waitForTimeout(50);
     }
   }
+  // The control vanishing mid-click means there is nothing more to load.
+  if ((await page.getByTestId(testId).count()) === 0) return false;
   throw new Error(`click ${testId} failed: ${lastErr?.message || lastErr}`);
 }
 
@@ -349,10 +352,8 @@ test('P1 F17 history paging, thread rich content, Hub restart deep link and live
 
     // Newer direction: load later pages until the room end.
     for (let guard = 0; guard < 10; guard += 1) {
-      const loadLater = page.getByTestId('load-later');
-      if ((await loadLater.count()) === 0) break;
       const beforeCount = await items.count();
-      await loadLater.click();
+      if (!(await clickLoadMore(page, 'load-later'))) break;
       await expect
         .poll(async () => (await items.count()) > beforeCount || (await page.getByTestId('load-later').count()) === 0, { timeout: 15_000 })
         .toBeTruthy();
