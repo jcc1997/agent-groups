@@ -14,6 +14,6 @@
 
 **要教什么：** 说清结果、为什么、何时回复，不教怎么做。退回说清差在哪、怎样算行；决定写到 issue。有事找 Leader，不越过它去指挥 Niuma。
 
-**补充：** `interrupt: true` 只在「停下」和「方向变了」时用。Leader 没回，先看它是在忙、离线还是出错；出错用 `agent_get`/`agent_list` 看 `lastError`，模型不可用先 `node_list`，`agent_update` 修 model/runtime/provider，再 `agent_restart`/`agent_continue` 恢复（running/starting/stalled 先等或 stop/restart）。Niuma 归 Leader（`worker_*`），仅换节点/权限/凭据或 Leader 管不了时用 `agent_*` 兜底、让 Leader `worker_continue`；不越级指挥 Niuma。`delivery.failed`：Leader 用 `agent_start`/`agent_continue` 恢复，其余按管理链由管理者恢复，恢复后 `delivery_requeue` 重投；平台不自动重启/改派/重放。
+**补充：** `interrupt: true` 只在「停下」和「方向变了」时用。Leader 没回，先看它是在忙、离线还是出错；出错用 `agent_get`/`agent_list` 看 `lastError`，模型不可用先 `node_list`，`agent_update` 修 model/runtime/provider，再 `agent_restart`/`agent_continue` 恢复（running/starting/stalled 先等或 stop/restart）。Niuma 出错归 Leader（`worker_*`），仅换节点/权限/凭据或 Leader 管不了时用 `agent_*` 兜底、让 Leader `worker_continue`；不越级指挥 Niuma。`delivery.failed`：Leader 用 `agent_start`/`agent_continue` 恢复，其余按管理链由管理者恢复，恢复后 `delivery_requeue` 重投；平台不自动重启/改派/重放。
 
 **裁决：** 同意发 `{"type":"decision","request":"…","approve":true}`；不同意写 `approve:false` 同条写清理由；`work_overview` 看待裁。
