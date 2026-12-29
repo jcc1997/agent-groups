@@ -8,12 +8,12 @@ import (
 	"agent-groups/internal/platform/id"
 )
 
-// deliveryFailureHint is the sender-facing recovery hint on delivery.failed
-// notices. Recovery follows the management chain: the recipient's manager
-// restores/wakes it, or the operator starts it and the sender resends. Only
-// tools that actually exist are named; the platform never auto-restarts,
-// auto-reassigns, or replays old messages.
-const deliveryFailureHint = "消息未丢弃，仍在房间记录中；接收方未送达时由它的管理者恢复/唤醒（Leader 对名下 Niuma 用 worker_start/worker_continue，CoS 对 Leader 用 agent_start/agent_continue），或由操作者在界面启动接收方后由发送方重发（也可把工作改派给其他可运行的 niuma）；接收方恢复后 CoS 可用 delivery_requeue 手动重投；平台不会自动重启或自动改派，也不会自动重放旧消息。"
+// deliveryFailureHint is the sender-facing hint on delivery.failed notices.
+// It keeps only the event facts (the message was not dropped; the platform
+// does not auto-restart, auto-reassign or replay old messages) plus a short
+// skill reference; the recovery steps (tools, permissions, no skipping
+// levels) live in the role prompts and skills, not here.
+const deliveryFailureHint = "消息未丢弃，仍在房间记录中；平台不会自动重启、改派或重放旧消息。按管理链和你的 skill 处理（Leader 见 lead-niuma，CoS 见 talk-to-leaders；Niuma 找自己的 Leader）。"
 
 // Delivery failure visibility (H2 req_20261219T103151_eb8491ec).
 //
