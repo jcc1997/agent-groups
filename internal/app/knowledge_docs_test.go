@@ -31,20 +31,32 @@ func m7GitOut(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
-func m7WaitGitLog(t *testing.T, e *m7Env, substr string) string {
+// m7GitOutOK runs git and returns an empty string on error, so polling helpers
+// retry instead of failing the test on a transient lock.
+func m7GitOutOK(dir string, args ...string) string {
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+// m7WaitGitState polls until cond reports the expected auto-git state. Auto-git
+// commits are debounced last-trigger-wins, so a commit can absorb changes from
+// a later trigger under an earlier commit message; tests assert on the
+// resulting git history rather than on the commit message.
+func m7WaitGitState(t *testing.T, e *m7Env, desc string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		cmd := exec.Command("git", "-C", e.dir, "log", "--oneline", "-1")
-		out, err := cmd.CombinedOutput()
-		if err == nil && strings.Contains(string(out), substr) {
-			return string(out)
+		if cond() {
+			return
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
-	out, _ := exec.Command("git", "-C", e.dir, "log", "--oneline", "-1").CombinedOutput()
-	t.Fatalf("auto-git commit containing %q not found; last log: %q", substr, string(out))
-	return ""
+	status, _ := exec.Command("git", "-C", e.dir, "status", "--porcelain").CombinedOutput()
+	stat, _ := exec.Command("git", "-C", e.dir, "log", "--stat", "-5").CombinedOutput()
+	t.Fatalf("auto-git state not reached (%s)\n--- status ---\n%s\n--- log ---\n%s", desc, status, stat)
 }
 
 func (e *m7Env) docsDir(parts ...string) string {
@@ -76,11 +88,17 @@ func TestKnowledgeDocsAgentRootLifecycleAndAutogit(t *testing.T) {
 		t.Fatalf("file content = %q", raw)
 	}
 	// Auto-git commits the knowledge/agents file (anchored /agents/ ignore).
-	if log := m7WaitGitLog(t, e, "knowledge-write"); !strings.Contains(log, "knowledge-write") {
-		t.Fatalf("auto-git did not commit knowledge-write: %q", log)
-	}
+	// Onboarding and knowledge-write triggers debounce with last-trigger-wins,
+	// so the write can land under an earlier commit message; assert the file is
+	// recorded in git history instead of pinning the commit message.
+	planRel := "knowledge/agents/" + leaderID + "/notes/plan.md"
+	m7WaitGitState(t, e, "knowledge write committed", func() bool {
+		tracked := m7GitOutOK(e.dir, "ls-files")
+		added := m7GitOutOK(e.dir, "log", "--diff-filter=A", "--name-only", "--format=")
+		return strings.Contains(tracked, planRel) && strings.Contains(added, planRel)
+	})
 	files := m7GitOut(t, e.dir, "ls-files")
-	if !strings.Contains(files, "knowledge/agents/"+leaderID+"/notes/plan.md") {
+	if !strings.Contains(files, planRel) {
 		t.Fatalf("knowledge/agents file not tracked by auto-git:\n%s", files)
 	}
 
@@ -153,8 +171,20 @@ func TestKnowledgeDocsAgentRootLifecycleAndAutogit(t *testing.T) {
 	if _, serr := e.callTool(leaderID, "knowledge_read", map[string]any{"root": "agent", "path": "notes/plan.md"}); serr == nil || serr.Code != shared.CodeNotFound {
 		t.Fatalf("read after delete: want NOT_FOUND, got %v", serr)
 	}
-	if log := m7WaitGitLog(t, e, "knowledge-delete"); !strings.Contains(log, "knowledge-delete") {
-		t.Fatalf("auto-git did not commit knowledge-delete: %q", log)
+	// The append and delete triggers debounce last-trigger-wins, so git add -A
+	// can fold the deletion into the earlier knowledge-write commit; assert the
+	// deleted path is recorded in git history rather than the commit message.
+	m7WaitGitState(t, e, "knowledge delete recorded", func() bool {
+		deleted := m7GitOutOK(e.dir, "log", "--diff-filter=D", "--name-only", "--format=")
+		tracked := m7GitOutOK(e.dir, "ls-files")
+		return strings.Contains(deleted, planRel) && !strings.Contains(tracked, planRel)
+	})
+	deleted := m7GitOut(t, e.dir, "log", "--diff-filter=D", "--name-only", "--format=")
+	if !strings.Contains(deleted, planRel) {
+		t.Fatalf("knowledge delete of %s not recorded in auto-git history:\n%s", planRel, deleted)
+	}
+	if tracked := m7GitOut(t, e.dir, "ls-files"); strings.Contains(tracked, planRel) {
+		t.Fatalf("knowledge file %s still tracked by auto-git after delete:\n%s", planRel, tracked)
 	}
 	m7WaitAutoGitIdle(t, e)
 }
