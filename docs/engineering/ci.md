@@ -354,6 +354,46 @@ awk -F'\t' 'NR>1{c[$10]++} END{for(k in c) printf "%s=%d\n", k, c[k]}' .dev/evid
 
 发布候选/合并仍按 [ship-change](../../.agents/skills/ship-change/SKILL.md) 和 [release.md](release.md) 由作者/复核人/集成人在准确 SHA 本地执行并记录命令、通过与耗时；发布候选跑 `make verify`（2026-12-27 起 `test-distributed` F1–F11 已按现行契约同步并 ALL PASS；集成态 `398222d2` 完整 `make verify` 已 VERIFY OK（9:07））。
 
+## release workflow 审计记录（2026-12-29，只读核对）
+
+本记录基于只读查看仓库内 `.github/workflows/release.yml` 与只读 `gh` 查询，**不包含任何密钥值/token**；审计期间未推 tag、未触发 release.yml、未部署。发布入口边界见 [release.md](release.md)「发布」。
+
+### 四个 job 的现状与门禁（按仓库文件）
+
+| job | 依赖 | 门禁与产物 |
+|---|---|---|
+| `ancestry` | — | `fetch-depth: 0` 检出 `github.sha`，`git fetch origin +refs/heads/main:refs/remotes/origin/main` 后 `git merge-base --is-ancestor "$TARGET_SHA" origin/main`：release commit 必须是 `origin/main` 的祖先，否则失败并阻断下游 |
+| `verify` | `ancestry` | 在同一 `github.sha` 上跑完整 `make verify`（`umask 022`），`E2E_SHARDS: "2"`；`if: always()` 上传 `verify.log` 为 artifact `release-verify-log`（30 天）；失败则 build/deploy 不执行 |
+| `build` | `ancestry` | 同 SHA 调唯一构建入口 `make release VERSION=<version>`，校验 `./bin/agent-groups version` 含版本标签，写 `dist/release-sha.txt`；上传 artifact `release-bundle`，包含 `bin/agent-groups`、`bin/agent-groups.sha256`、`dist/release-sha.txt`、`dist/build-info.json`、`dist/node/<version>/`（缺任一文件即失败） |
+| `deploy` | `needs: [verify, build]`，`environment: production` | 只下载 `release-bundle` artifact（不重新 build）；校验 `sha256sum -c bin/agent-groups.sha256`、`dist/release-sha.txt == github.sha`、`dist/node/<version>/` 存在、`./bin/agent-groups version` 含版本标签；**仅此 job** 引用 `DEPLOY_SSH_KEY`/`DEPLOY_KNOWN_HOSTS` secrets（写入 0600 的 `~/.ssh/deploy_key`/`known_hosts`），然后执行 `bash scripts/deploy.sh "$VERSION_LABEL"` |
+
+### 远端只读事实（2026-12-29 执行）
+
+- `gh secret list` → 两个仓库 secret 已配置：`DEPLOY_KNOWN_HOSTS`（2026-12-17T11:56:50Z）、`DEPLOY_SSH_KEY`（2026-12-17T11:56:49Z）；仅名称与时间，值未读取、未记录。
+- `gh api repos/jcc1997/agent-groups/environments` → `total_count: 1`，`production` 存在（created `2026-12-28T18:17:53Z`），`protection_rules: []`，`deployment_branch_policy: null`，`can_admins_bypass: true`。即当前 `production` 无 required reviewers、无分支/标签限制；Boss 已于 2026-12-28 确认 private 仓库本轮不配置 required reviewers / 分支保护 / required checks（见上节）。
+- `gh run list --workflow=release.yml --limit 5` → 最近 5 次均为 `push` 触发、版本标签 `v0.2.0-alpha.1`：
+  - run `52352737291`（`33af730e`，2026-12-28T17:57:17Z 创建，成功，21m7s）：`ancestry`（17:57:24–17:57:33Z）、`verify`（17:57:39–18:17:53Z）、`build`（17:57:41–17:59:14Z）、`deploy`（18:17:59–18:18:23Z）4 个 job 全部 `success`；
+  - 其余 4 次（`52324611189`、`52333503366`、`52338389193`、`52348292623`）均为发布前失败并已修复的同流程 run，记录见 [release.md](release.md)「发布记录：v0.2.0-alpha.1」与下方「已解决红项与已知 flake」。
+  - 之后 `v0.2.0-alpha.2`/`v0.2.0-alpha.3` 走的是本地 `scripts/deploy.sh`（见 release.md 部署记录），不经 release.yml。
+
+### 日志可追溯与不泄密抽查（run `52352737291`）
+
+- 命令：`gh run view 52352737291 --log`（只读；日志落临时文件审计后未入库）；共 3683 行、26 个 job-step 日志块；`gh run view 52352737291 --json jobs` 的 job 起止时间与 release.md 记录一致。
+- 可追溯关键行（`deploy` job）：
+  - `deploying v0.2.0-alpha.1 (sha256=14fb0682…) to root@43.153.79.19:/opt/agent-groups/releases/20261228T181804Z-v0.2.0-alpha.1`
+  - `backup: archive=/var/backups/agent-groups/data-20261228T181804Z.tgz sha256=34d7b21f… schema_user_version=0`
+  - `health OK: version=v0.2.0-alpha.1 schema_user_version=100 (pre-deploy v0)`
+  - `node-dist installed: /var/lib/agent-groups/node-dist/v0.2.0-alpha.1`
+  - `deployed v0.2.0-alpha.1; https://43-153-79-19.sslip.io`
+  - 同日志中 `Verify release artifact` 步骤执行了 `sha256sum -c bin/agent-groups.sha256`。
+- 不泄密模式扫描（全日志）：`BEGIN … PRIVATE KEY`、`aga_` 前缀 token、`ghs_`/`ghp_`/`github_pat_` token、`AG_AGENT_TOKEN`、`AKIA…`、`open:…token=` 均 **0 命中**；GitHub 掩码 `***` 也 0 命中（说明日志里没有需要被掩码的 secret 输出）。`Configure deploy SSH` 步骤只出现写入密钥文件的命令文本与变量引用，未出现私钥内容。
+- 结论：run `52352737291` 日志可追溯（部署/备份/健康/node-dist 关键行齐全），抽查未发现明文凭据泄露风险。
+
+### 授权边界
+
+- 真实触发 release.yml（`workflow_dispatch` 或推 `v*` tag）会走完 `verify → build → deploy` 并部署到生产主机，**需要 Boss 授权**；在授权前不推 tag、不触发 release.yml。
+- 本地 `scripts/deploy.sh` 仅用于紧急回退/事故（需 Boss 授权），常规发布只走 `.github/workflows/release.yml`。
+
 ## 已解决红项与已知 flake（不弱化测试）
 
 - **PR #121（`chore/drop-restart-branch`，`d94be736`）首跑 `TestM65SiteChangeCancelsOldPending` 失败（2026-12-29）**：远端 `pr-gate` 的 `go test ./...` 在 `internal/app` 报 `m65_test.go:468: new-site backlog pending = ...`（pending delivery 时序，`NODE_OFFLINE` 尝试后 backlog 行尚未落定）；同 SHA 重跑（`gh run rerun 52438886596 --failed`，6m8s）通过，本地 `go test ./internal/app -run '^TestM65SiteChangeCancelsOldPending$' -count=10` 通过；未修改断言。本次改动只涉及脚本/CI/文档，与 `internal/app` 逻辑无关。
