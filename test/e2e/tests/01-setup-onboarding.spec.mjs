@@ -56,6 +56,23 @@ test('M7 onboarding gate: 06 CoS cannot be skipped and completion is rejected wi
 
     // Reloading step 2 does not let the user jump past it either; going back
     // to step 1 and forward again still lands on the required CoS step.
+    // The step/progress is persisted by the app (localStorage); wait for the
+    // saved record to show step 2 so the reload really tests resume-from-saved
+    // progress instead of racing the persist write.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            try {
+              const raw = localStorage.getItem('ag.onboarding.progress.v2');
+              return raw ? JSON.parse(raw).step : null;
+            } catch {
+              return null;
+            }
+          }),
+        { timeout: 10_000 },
+      )
+      .toBe(2);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('setup-page')).toBeVisible({ timeout: 25_000 });
     await expect(page.getByTestId('setup-page')).toHaveAttribute('data-step', '2');
