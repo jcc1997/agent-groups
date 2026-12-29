@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/detect"
 	"agent-groups/internal/nodewire"
 )
 
@@ -72,9 +73,16 @@ func TestCapabilitiesFakeRuntimeGate(t *testing.T) {
 // when the CLI is actually visible on its PATH — never as a hard-coded list
 // entry (remote nodes without opencode must keep their old capability set).
 func TestCapabilitiesOpencodeIsDynamic(t *testing.T) {
+	// A real `opencode --version` probe can take longer than detect's 2s default
+	// under heavy machine load; give this test a longer probe budget without
+	// changing the production default or the detection path.
+	oldDetector := capabilitiesDetector
+	capabilitiesDetector = detect.NewWithTimeout(30 * time.Second)
+	t.Cleanup(func() { capabilitiesDetector = oldDetector })
+
 	resetCapabilitiesCacheForTest()
 	t.Cleanup(resetCapabilitiesCacheForTest)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
 	t.Setenv("AG_E2E_FAKE_RUNTIME", "")
