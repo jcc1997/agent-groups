@@ -13,6 +13,14 @@
 
 不能拿正式标签试验发布流程。
 
+## 部署记录：v0.2.0-alpha.2（2026-12-29）
+
+- **提交**：`8a14365654b439de7c61ebc05b140ab746c91834`（`main`，包含 PR #120 首次开聊/已有项目流程移入 CoS skill、PR #121 下线 `restart` 分支）。
+- **构建**：`make release VERSION=v0.2.0-alpha.2` → `bin/agent-groups` sha256 `109e329f1ee489a642090bf4db72b17c9c9a711d5f700fc5b67bb959f1fb057b`，`dist/node/v0.2.0-alpha.2` 4 平台产物已生成。
+- **部署**：本地 `DEPLOY_SSH_KEY=~/.ssh/id_ed25519_cloud_20260520 ./scripts/deploy.sh v0.2.0-alpha.2` 到 `root@43.153.79.19`；部署前自动备份 `data-20261229T032248Z.tgz`（sha256 `c6b8d573f73b64fbe9aa9443d6d49316869683d5135869fed1c89e282a8c8b97`，schema 100）；切换后 health `v0.2.0-alpha.2`、schema 100、node-dist 已上传。
+- **清空线上数据重来**（Boss 授权）：停 Hub → 删除 `/var/lib/agent-groups` 下除 `node-dist`（仅保留 `v0.2.0-alpha.2`）外全部内容、清空 `/var/lib/agent-groups-node`、清空 `/var/backups/agent-groups` → 启动 Hub。新库 `schema=100`，health `v0.2.0-alpha.2`，本地 Node 重新注册为 `node_20261229T032405_f7399cff`，已生成新的一次性登录链接（token 不落档）。
+- **验证**：PR #120 `pr-gate` 通过；PR #121 `make check` 通过，远端 `pr-gate` 首跑失败于 `TestM65SiteChangeCancelsOldPending`（时序 flake，记录见 [ci.md](ci.md)），同 SHA 重跑通过。
+
 ## 发布构建
 
 - **单一入口**：`make release VERSION=<version>`（release.yml 的 `build` job 与本地等价操作都用它）产出 `bin/agent-groups`（linux/amd64、内嵌 web）、`bin/agent-groups.sha256`、`dist/node/<version>/`（manifest + 4 平台 node 二进制）和 `dist/build-info.json`（version/commit/go version/target/flags/binary sha256，不含时间戳）。
