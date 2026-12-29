@@ -15,6 +15,26 @@
   --ease: cubic-bezier(.2,.7,.2,1);
   --shadow: 0 18px 48px -18px rgba(27,26,23,.22);
 
+  /* list surface + rows: shared by the project rail and the issue list */
+  --list-radius: 10px;
+  --list-surface-bg: var(--sheet);
+  --list-row-min-height: 44px;
+  --list-row-py: var(--space-2-75);
+  --list-row-px: var(--space-2-5);
+  --list-row-gap: var(--space-3);
+  --list-row-hover: var(--sheet-2);
+  --list-pill-radius: 999px;
+  --list-pill-font: var(--mono);
+  --list-pill-size: 9px;
+  --list-pill-py: 1px;
+  --list-pill-px: 6px;
+  --list-badge-radius: 3px;
+  --list-badge-size: 8.5px;
+  --list-badge-px: 5px;
+  --list-title-size: 12.5px;
+  --list-title-weight: 500;
+  --list-meta-size: 9.5px;
+
 }
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; }
@@ -213,6 +233,35 @@ h1, h2, h3, p { margin: 0; }
 .switch::after { content: ""; position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); top: 2px; left: 2px; transition: all .18s; }
 .switch.on { background: var(--copper); border-color: var(--copper); }
 .switch.on::after { left: 16px; background: var(--sheet); }
+
+/* Shared list primitives (project rail + issue list + project page lists). */
+.list-surface {
+  border: 1px solid var(--hair);
+  border-radius: var(--list-radius);
+  background: var(--list-surface-bg);
+}
+.list-row {
+  align-items: center;
+  min-height: var(--list-row-min-height);
+  padding: var(--list-row-py) var(--list-row-px);
+  border-bottom: 1px solid var(--hair);
+  transition: background .12s var(--ease);
+}
+.list-row:last-child { border-bottom: 0; }
+.list-row:hover { background: var(--list-row-hover); }
+.list-row:focus-visible { outline: 2px solid var(--copper); outline-offset: -2px; }
+.list-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--list-pill-py) var(--list-pill-px);
+  border: 1px solid var(--hair);
+  border-radius: var(--list-pill-radius);
+  font-family: var(--list-pill-font);
+  font-size: var(--list-pill-size);
+  line-height: 1.5;
+  color: var(--muted);
+  white-space: nowrap;
+}
 
 /* project */
 .project-page { display: grid; grid-template-columns: 220px minmax(0,1fr); gap: var(--space-9); }

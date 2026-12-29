@@ -117,8 +117,8 @@ function updatedLabel(issue: Issue): string {
   overflow-y: auto;
   overflow-x: auto;
   border: 1px solid var(--hair);
-  border-radius: 10px;
-  background: var(--sheet);
+  border-radius: var(--list-radius);
+  background: var(--list-surface-bg);
 }
 .issue-list-head,
 .issue-row {
@@ -132,7 +132,7 @@ function updatedLabel(issue: Issue): string {
     44px
     132px;
   align-items: center;
-  column-gap: var(--space-3);
+  column-gap: var(--list-row-gap);
   min-width: 760px;
 }
 .issue-list-head {
@@ -155,10 +155,11 @@ function updatedLabel(issue: Issue): string {
 }
 .issue-row {
   width: 100%;
+  min-height: var(--list-row-min-height);
   border: 0;
   border-bottom: 1px solid var(--hair);
   background: none;
-  padding: var(--space-2-75) var(--space-2-5);
+  padding: var(--list-row-py) var(--list-row-px);
   text-align: left;
   font: inherit;
   color: var(--ink);
@@ -168,7 +169,7 @@ function updatedLabel(issue: Issue): string {
   border-bottom: 0;
 }
 .issue-row:hover {
-  background: var(--sheet-2);
+  background: var(--list-row-hover);
 }
 .issue-row:focus-visible {
   outline: 2px solid var(--copper);
@@ -185,8 +186,8 @@ function updatedLabel(issue: Issue): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: var(--list-title-size);
+  font-weight: var(--list-title-weight);
   color: var(--ink);
 }
 .issue-row-status {
@@ -199,11 +200,11 @@ function updatedLabel(issue: Issue): string {
 .issue-status-pill {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
+  padding: var(--list-pill-py) var(--list-pill-px);
   border: 1px solid var(--hair);
-  border-radius: 999px;
-  font-family: var(--mono);
-  font-size: 9px;
+  border-radius: var(--list-pill-radius);
+  font-family: var(--list-pill-font);
+  font-size: var(--list-pill-size);
   line-height: 1.5;
   color: var(--muted);
   white-space: nowrap;
@@ -227,11 +228,11 @@ function updatedLabel(issue: Issue): string {
 .issue-pending-badge {
   display: inline-flex;
   align-items: center;
-  padding: 1px 5px;
+  padding: var(--list-pill-py) var(--list-badge-px);
   border: 1px solid color-mix(in srgb, var(--copper) 45%, var(--hair));
-  border-radius: 3px;
+  border-radius: var(--list-badge-radius);
   background: color-mix(in srgb, var(--copper) 10%, transparent);
-  font-size: 9px;
+  font-size: var(--list-pill-size);
   line-height: 1.5;
   color: var(--copper);
   white-space: nowrap;
@@ -239,11 +240,11 @@ function updatedLabel(issue: Issue): string {
 .issue-archived-badge {
   display: inline-flex;
   align-items: center;
-  padding: 1px 5px;
+  padding: var(--list-pill-py) var(--list-badge-px);
   border: 1px solid var(--hair-strong);
-  border-radius: 3px;
-  font-family: var(--mono);
-  font-size: 8.5px;
+  border-radius: var(--list-badge-radius);
+  font-family: var(--list-pill-font);
+  font-size: var(--list-badge-size);
   line-height: 1.5;
   color: var(--muted);
   white-space: nowrap;
@@ -292,7 +293,7 @@ function updatedLabel(issue: Issue): string {
 }
 .issue-row-updated {
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--list-meta-size);
   line-height: 1.5;
   color: var(--muted);
   white-space: nowrap;
