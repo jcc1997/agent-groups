@@ -11,10 +11,11 @@ import (
 // repeated/concurrent completions never send a second CoS kickoff.
 const onboardingKickoffMetaKey = "onboarding.kickoff"
 
-// OnboardingKickoffText is delivered once to the CoS when onboarding.completed
-// first flips false→true. It tells CoS to open the conversation (PRD 4.6 ①)
-// without fabricating any Boss/CoS message row.
-const onboardingKickoffText = "[首次设置完成] 首次设置已经完成。请你主动在 CoS Chat 里先向 Boss 打招呼，并问 Boss 想做什么；不要等 Boss 先开口，按 CoS 角色提示词和 skill 开始。"
+// onboardingKickoffText is the bare event trigger delivered once to the CoS
+// when onboarding.completed first flips false→true. The conversation/intake
+// flow itself lives in the CoS skills (chat-requirements / kickoff-project),
+// not in Hub code; no fake Boss/CoS message row is written.
+const onboardingKickoffText = "[首次设置完成] 首次设置已经完成。"
 
 // enqueueOnboardingKickoff claims the durable marker and, only for the single
 // successful claim, queues the system/platform reminder to CoS. It runs after

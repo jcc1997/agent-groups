@@ -366,8 +366,8 @@ var platformSkillNames = map[string]string{
 // platformSkillDescriptions holds explicit short descriptions for the nine
 // builtins (so the Settings/UI list never shows a raw body line).
 var platformSkillDescriptions = map[string]string{
-	"chat-requirements": "Boss 带来新想法或想改方向时，一问一答聊清目标、范围和白板。",
-	"kickoff-project":   "需求聊清后，分 Track、写 Playbook、建首批 issue 并复述等 Boss 说开工。",
+	"chat-requirements": "Boss 带来新想法或想改方向时，一问一答聊清目标、范围和白板；首次设置完成后主动开聊，已有项目先自己了解并提 Track 分法和 Playbook 初稿。",
+	"kickoff-project":   "已有项目先自己了解并提 Track 分法和 Playbook 初稿；需求聊清后，分 Track、写 Playbook、建首批 issue 并复述等 Boss 说开工。",
 	"talk-to-leaders":   "派活、回答、追问、改方向、协调 Leader：先办哪一件、六种来回、怎么说到位。",
 	"review-frame":      "看 Leader 的 Frame 是否过关，按 Frame 逐条验收并向 Boss 说明要看什么。",
 	"show-boss-page":    "在 Boss 正聊这件事时，用 page_router 把页面带到对应位置；页面上下文不随消息送达，需要时先 action=current 确认 Boss 当前页。",
