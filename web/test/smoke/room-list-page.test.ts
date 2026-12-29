@@ -19,15 +19,23 @@ import {
 import { resetDraftCacheForTests } from '../../src/lib/drafts'
 import { resetOutboxCacheForTests } from '../../src/lib/outbox'
 import {
+  NAV_SIDEBAR_WIDTH_DEFAULT,
+  NAV_SIDEBAR_WIDTH_KEY,
+  NAV_SIDEBAR_WIDTH_MAX,
+  NAV_SIDEBAR_WIDTH_MIN,
   ROOM_LIST_COLLAPSED_KEY,
   ROOM_SIDEBAR_WIDTH_DEFAULT,
   ROOM_SIDEBAR_WIDTH_KEY,
   ROOM_SIDEBAR_WIDTH_MAX,
   ROOM_SIDEBAR_WIDTH_MIN,
+  clampNavSidebarWidth,
   clampRoomSidebarWidth,
+  parseNavSidebarWidth,
   parseRoomSidebarWidth,
+  readNavSidebarWidth,
   readRoomListCollapsed,
   readRoomSidebarWidth,
+  writeNavSidebarWidth,
   writeRoomListCollapsed,
   writeRoomSidebarWidth,
 } from '../../src/lib/sidebarPrefs'
@@ -1015,6 +1023,28 @@ describe('room sidebar preferences (issue #43)', () => {
     expect(readRoomListCollapsed()).toBe(true)
     localStorage.setItem(ROOM_LIST_COLLAPSED_KEY, 'garbage')
     expect(readRoomListCollapsed()).toBeNull()
+  })
+
+  it('defaults, clamps, persists and rejects invalid global nav widths (#228)', () => {
+    expect(readNavSidebarWidth()).toBe(NAV_SIDEBAR_WIDTH_DEFAULT)
+    expect(clampNavSidebarWidth(10)).toBe(NAV_SIDEBAR_WIDTH_MIN)
+    expect(clampNavSidebarWidth(9999)).toBe(NAV_SIDEBAR_WIDTH_MAX)
+    expect(clampNavSidebarWidth(Number.NaN)).toBe(NAV_SIDEBAR_WIDTH_DEFAULT)
+    expect(parseNavSidebarWidth('abc')).toBeNull()
+    expect(parseNavSidebarWidth('40')).toBeNull()
+    expect(parseNavSidebarWidth('400')).toBeNull()
+    expect(parseNavSidebarWidth('260')).toBe(260)
+
+    localStorage.setItem(NAV_SIDEBAR_WIDTH_KEY, 'garbage')
+    expect(readNavSidebarWidth()).toBe(NAV_SIDEBAR_WIDTH_DEFAULT)
+    localStorage.setItem(NAV_SIDEBAR_WIDTH_KEY, '999')
+    expect(readNavSidebarWidth()).toBe(NAV_SIDEBAR_WIDTH_DEFAULT)
+
+    writeNavSidebarWidth(264)
+    expect(localStorage.getItem(NAV_SIDEBAR_WIDTH_KEY)).toBe('264')
+    expect(readNavSidebarWidth()).toBe(264)
+    writeNavSidebarWidth(9999)
+    expect(readNavSidebarWidth()).toBe(NAV_SIDEBAR_WIDTH_MAX)
   })
 })
 
