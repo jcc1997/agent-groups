@@ -242,14 +242,14 @@ func TestAllowsNewFormatWithWAL(t *testing.T) {
 func TestRefusesNewerVersionUntouched(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "hub.db")
-	future := []migration{{version: 101, name: "future", sql: "CREATE TABLE future (id TEXT);"}}
+	future := []migration{{version: 102, name: "future", sql: "CREATE TABLE future (id TEXT);"}}
 	db, err := openWithMigrations(dbPath, future)
 	if err != nil {
 		t.Fatalf("create future DB: %v", err)
 	}
 	_ = db.Close()
-	if got := headerUserVersion(t, dbPath); got != 101 {
-		t.Fatalf("future DB user_version = %d, want 101", got)
+	if got := headerUserVersion(t, dbPath); got != 102 {
+		t.Fatalf("future DB user_version = %d, want 102", got)
 	}
 	before := snapshotDir(t, dir)
 
@@ -258,7 +258,7 @@ func TestRefusesNewerVersionUntouched(t *testing.T) {
 	if !errors.As(err, &ref) {
 		t.Fatalf("CheckDataDir error = %v, want *RefusalError", err)
 	}
-	for _, want := range []string{"v101", "比当前程序支持的 v100 新", dir, "未改动"} {
+	for _, want := range []string{"v102", "比当前程序支持的 v101 新", dir, "未改动"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("CheckDataDir message %q missing %q", err.Error(), want)
 		}
@@ -269,7 +269,7 @@ func TestRefusesNewerVersionUntouched(t *testing.T) {
 	if _, err := Open(dbPath); !errors.As(err, &ref) {
 		t.Fatalf("Open error = %v, want *RefusalError", err)
 	}
-	if !strings.Contains(err.Error(), "比当前程序支持的 v100 新") {
+	if !strings.Contains(err.Error(), "比当前程序支持的 v101 新") {
 		t.Fatalf("Open message = %q", err.Error())
 	}
 	if diff := snapshotDiff(before, snapshotDir(t, dir)); len(diff) > 0 {
@@ -283,7 +283,7 @@ func TestOpenRejectsNewerSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if _, err := db.Exec(`PRAGMA user_version = 101`); err != nil {
+	if _, err := db.Exec(`PRAGMA user_version = 102`); err != nil {
 		t.Fatalf("bump user_version: %v", err)
 	}
 	_ = db.Close()
@@ -292,7 +292,7 @@ func TestOpenRejectsNewerSchemaVersion(t *testing.T) {
 	if !errors.As(err, &ref) {
 		t.Fatalf("Open error = %v, want *RefusalError", err)
 	}
-	if !strings.Contains(err.Error(), "比当前程序支持的 v100 新") {
+	if !strings.Contains(err.Error(), "比当前程序支持的 v101 新") {
 		t.Fatalf("unexpected newer-version error: %v", err)
 	}
 }
@@ -429,8 +429,8 @@ func TestFreshDirStarts(t *testing.T) {
 			t.Fatalf("Open zero-size: %v", err)
 		}
 		defer func() { _ = db.Close() }()
-		if v, _ := db.SchemaVersion(); v != BaseVersion {
-			t.Fatalf("user_version = %d, want %d", v, BaseVersion)
+		if v, _ := db.SchemaVersion(); v != LatestVersion {
+			t.Fatalf("user_version = %d, want %d", v, LatestVersion)
 		}
 	})
 }
@@ -476,8 +476,8 @@ func TestSymlinkedDataDir(t *testing.T) {
 			t.Fatalf("Open via symlink: %v", err)
 		}
 		defer func() { _ = db.Close() }()
-		if v, _ := db.SchemaVersion(); v != BaseVersion {
-			t.Fatalf("user_version = %d, want %d", v, BaseVersion)
+		if v, _ := db.SchemaVersion(); v != LatestVersion {
+			t.Fatalf("user_version = %d, want %d", v, LatestVersion)
 		}
 	})
 }
@@ -517,8 +517,8 @@ func TestVersionZeroIsFresh(t *testing.T) {
 			t.Fatalf("Open v0: %v", err)
 		}
 		defer func() { _ = db.Close() }()
-		if v, _ := db.SchemaVersion(); v != BaseVersion {
-			t.Fatalf("user_version after Open v0 = %d, want %d", v, BaseVersion)
+		if v, _ := db.SchemaVersion(); v != LatestVersion {
+			t.Fatalf("user_version after Open v0 = %d, want %d", v, LatestVersion)
 		}
 	})
 
@@ -568,14 +568,14 @@ func TestVersionZeroIsFresh(t *testing.T) {
 			t.Fatalf("Open v0 wal: %v", err)
 		}
 		defer func() { _ = db.Close() }()
-		if v, _ := db.SchemaVersion(); v != BaseVersion {
-			t.Fatalf("user_version after Open v0 wal = %d, want %d", v, BaseVersion)
+		if v, _ := db.SchemaVersion(); v != LatestVersion {
+			t.Fatalf("user_version after Open v0 wal = %d, want %d", v, LatestVersion)
 		}
 	})
 }
 
 // A truncated or corrupt file that still starts with a valid SQLite magic and
-// a v100 header must be refused before the hub creates any files.
+// a current header must be refused before the hub creates any files.
 func TestRefusesTruncatedOrCorruptValidHeader(t *testing.T) {
 	fullDir := t.TempDir()
 	fullPath := filepath.Join(fullDir, "hub.db")
@@ -588,8 +588,8 @@ func TestRefusesTruncatedOrCorruptValidHeader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read full db: %v", err)
 	}
-	if headerUserVersion(t, fullPath) != BaseVersion {
-		t.Fatalf("full db version = %d, want %d", headerUserVersion(t, fullPath), BaseVersion)
+	if headerUserVersion(t, fullPath) != LatestVersion {
+		t.Fatalf("full db version = %d, want %d", headerUserVersion(t, fullPath), LatestVersion)
 	}
 
 	badHeader := append([]byte(nil), full...)

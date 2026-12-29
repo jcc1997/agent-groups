@@ -29,8 +29,8 @@ func TestOpenFreshIsVersion100(t *testing.T) {
 	if got != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", got, LatestVersion)
 	}
-	if BaseVersion != 100 || LatestVersion != 100 {
-		t.Fatalf("BaseVersion=%d LatestVersion=%d, want 100/100", BaseVersion, LatestVersion)
+	if BaseVersion != 100 || LatestVersion != 101 {
+		t.Fatalf("BaseVersion=%d LatestVersion=%d, want 100/101", BaseVersion, LatestVersion)
 	}
 
 	// 28 regular tables + kb_fts (virtual); exclude FTS shadow tables.
