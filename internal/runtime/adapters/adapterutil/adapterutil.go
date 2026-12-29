@@ -371,9 +371,10 @@ func isAlphaNum(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
-// NormalizeError maps adapter/provider model-unavailable failures onto the
-// unified MODEL_UNAVAILABLE code and makes them non-retryable. Explicit auth
-// failures always keep precedence.
+// NormalizeError maps adapter/provider model-unavailable and rate-limit
+// failures onto the unified MODEL_UNAVAILABLE / RATE_LIMITED codes and makes
+// them non-retryable. Precedence: AUTH_REQUIRED → MODEL_UNAVAILABLE →
+// RATE_LIMITED; anything else is returned unchanged.
 func NormalizeError(code, message string, retryable bool) (string, bool) {
 	if strings.EqualFold(code, "AUTH_REQUIRED") || IsAuthMessage(message) {
 		return "AUTH_REQUIRED", false
@@ -385,6 +386,9 @@ func NormalizeError(code, message string, retryable bool) (string, bool) {
 			strings.Contains(lowerCode, "unsupported"))
 	if strings.EqualFold(code, CodeModelUnavailable) || codeIsModel || IsModelUnavailableMessage(message) {
 		return CodeModelUnavailable, false
+	}
+	if strings.EqualFold(code, CodeRateLimited) || IsRateLimitMessage(code) || IsRateLimitMessage(message) {
+		return CodeRateLimited, false
 	}
 	return code, retryable
 }
