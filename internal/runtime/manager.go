@@ -523,6 +523,22 @@ func (m *Manager) CancelWithToken(ctx context.Context, agentID, expectedTurnToke
 	return ErrUnsupported
 }
 
+// Compact triggers one context compaction for the agent's current session and
+// returns nil only after the runtime confirms it finished. An unknown agent is
+// a not-found error; the supervisor delegates to the adapter, which returns
+// ErrUnsupported for runtimes without a native compaction capability (today
+// only codex supports it).
+func (m *Manager) Compact(ctx context.Context, agentID string) error {
+	sup := m.agent(agentID)
+	if sup == nil {
+		return newError(CodeAgentNotFound, false, "agent %s has no runtime", agentID)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return sup.compact(ctx)
+}
+
 // ActiveTurnInfo reports active state plus the runtime's current turn
 // identity (empty when unknown) for conditional interrupt cancellation.
 func (m *Manager) ActiveTurnInfo(agentID string) (active bool, turnID string, known bool) {

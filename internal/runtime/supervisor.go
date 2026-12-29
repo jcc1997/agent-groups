@@ -848,6 +848,21 @@ func (s *agentSupervisor) cancelTurn(ctx context.Context, expectedTurnID string)
 	}
 }
 
+// compact triggers one context compaction for the agent's current session and
+// returns only after the runtime confirms it finished. Only the codex adapter
+// and the fake runtime implement it; every other runtime is explicitly
+// ErrUnsupported (never a silent success and never a reset_session fallback).
+func (s *agentSupervisor) compact(ctx context.Context) error {
+	switch s.spec.Runtime {
+	case "codex":
+		return s.compactDriver(ctx)
+	case "fake":
+		return s.compactFake(ctx)
+	default:
+		return ErrUnsupported
+	}
+}
+
 // stop gracefully stops the agent: it signals the run loop, which terminates
 // the process tree, and waits for shutdown (SIGKILL after the grace period).
 func (s *agentSupervisor) stop(ctx context.Context, grace time.Duration) error {

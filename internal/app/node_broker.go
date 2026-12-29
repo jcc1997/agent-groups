@@ -370,6 +370,17 @@ func (b *nodeBroker) CancelWithToken(ctx context.Context, agentID, expectedTurnT
 	return b.controlCommandToken(ctx, agentID, nodewire.TypeAgentCancel, expectedTurnToken)
 }
 
+// Compact implements runtime.AgentRuntime for the node-mode broker (#54 C1).
+// Context compaction is an in-process-only capability today: there is no
+// additive nodewire control frame yet, so node-mode calls are explicitly
+// unsupported rather than silently succeeding. The gap is: add a
+// `hub.agent.compact` frame + node executor handler that calls
+// runtime.AgentRuntime.Compact, gated by a node capability flag so old nodes
+// fail fast.
+func (b *nodeBroker) Compact(ctx context.Context, agentID string) error {
+	return runtime.ErrUnsupported
+}
+
 // Stop asks the node to stop the agent process (session data is kept).
 func (b *nodeBroker) Stop(ctx context.Context, agentID string) error {
 	return b.controlCommand(ctx, agentID, nodewire.TypeAgentStop)

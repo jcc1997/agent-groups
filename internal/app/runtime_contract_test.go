@@ -206,3 +206,13 @@ func TestNodeBrokerAgentRuntimeContract(t *testing.T) {
 		t.Fatalf("ActiveTurnInfo explicit idle = %v, %q, %v; want false, \"\", true", active, turnID, known)
 	}
 }
+
+// Compact (#54 C1) is in-process only today: node mode explicitly reports
+// ErrUnsupported rather than pretending success (no hub.agent.compact control
+// frame yet; documented gap).
+func TestNodeBrokerCompactUnsupported(t *testing.T) {
+	broker := &nodeBroker{}
+	if err := broker.Compact(context.Background(), "ag-anything"); !errors.Is(err, runtime.ErrUnsupported) {
+		t.Fatalf("nodeBroker.Compact = %v, want ErrUnsupported", err)
+	}
+}
