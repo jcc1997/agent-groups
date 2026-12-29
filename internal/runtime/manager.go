@@ -752,13 +752,11 @@ func (m *Manager) validateSpec(spec *AgentSpec) error {
 		}
 	}
 	if spec.TurnTimeoutMs > 0 {
-		minMs, maxMs := turnTimeoutMinMs, 175000
-		if spec.Runtime == adapters.RuntimeOpencode {
-			// OpenCode's turn timeout is inactivity-based; allow explicit
-			// per-agent overrides up to its 30m ceiling instead of the 175s
-			// hard wall-clock cap kept for the other runtimes.
-			maxMs = int(opencode.MaxTurnTimeout / time.Millisecond)
-		}
+		// Explicit opt-in turn timeouts use the same range for every runtime:
+		// 30s minimum .. OpenCode's 30m ceiling. Runtimes have no default
+		// whole-turn wall-clock limit.
+		minMs := turnTimeoutMinMs
+		maxMs := int(opencode.MaxTurnTimeout / time.Millisecond)
 		if spec.TurnTimeoutMs < minMs {
 			spec.TurnTimeoutMs = minMs
 		}
