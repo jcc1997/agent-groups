@@ -136,7 +136,7 @@ func (a *App) drainPendingForAgent(ctx context.Context, agentID string) bool {
 		if a.deadLetterIfBudgetExhausted(ctx, row) {
 			continue
 		}
-		if outcome := a.processReplayRowLocked(ctx, row, lastApplied); outcome == replayDeferred {
+		if outcome := a.processReplayRowLocked(ctx, row, lastApplied); a.deliveryCoordinator().mustStopSeqDrain(outcome) {
 			return true
 		}
 	}
