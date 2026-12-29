@@ -6,12 +6,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/files"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/platform/token"
 )
@@ -162,8 +165,8 @@ func (a *App) UploadImage(ctx context.Context, uploaderID string, data []byte) (
 
 // ImageForRead authorises a download and returns the row plus its Hub-local
 // file path. Boss and nodes (trusted infrastructure that runs agents) can read
-// any pool image; an agent can read images it uploaded or that a message in one
-// of its rooms references.
+// any pool image; an agent can read images it uploaded, that a message in one
+// of its rooms references, or that a knowledge document it may read embeds.
 func (a *App) ImageForRead(ctx context.Context, imageID, principalKind, principalID string) (shared.Image, string, error) {
 	img, found, err := a.store.GetImage(ctx, imageID)
 	if err != nil {
@@ -184,7 +187,8 @@ func (a *App) ImageForRead(ctx context.Context, imageID, principalKind, principa
 
 // imageAccessAllowed applies the image read rule shared by downloads and
 // reference-card validation: boss/node are trusted infrastructure; an agent may
-// read images it uploaded or that are bound to one of its rooms.
+// read images it uploaded, images bound to one of its rooms, or images embedded
+// in a knowledge document it may read.
 func imageAccessAllowed(ctx context.Context, q ports.Queries, img shared.Image, principalKind, principalID string) *shared.Error {
 	switch principalKind {
 	case token.KindBoss, token.KindNode:
@@ -199,12 +203,185 @@ func imageAccessAllowed(ctx context.Context, q ports.Queries, img shared.Image, 
 			allowed = member
 		}
 		if !allowed {
-			return shared.Forbidden("agent is not a member of the image's room")
+			docAllowed, derr := imageDocReferenceAllowed(ctx, q, img.ID, principalID)
+			if derr != nil {
+				return derr
+			}
+			allowed = docAllowed
+		}
+		if !allowed {
+			return shared.Forbidden("agent cannot read this image")
 		}
 	default:
 		return shared.Forbidden("token kind not allowed")
 	}
 	return nil
+}
+
+// imageDocReferenceAllowed reports whether imageID is embedded in a knowledge
+// document that agentID may read, reusing the knowledge_read root rules.
+func imageDocReferenceAllowed(ctx context.Context, q ports.Queries, imageID, agentID string) (bool, *shared.Error) {
+	refs, err := q.ListImageDocRefs(ctx, imageID)
+	if err != nil {
+		return false, internal(err)
+	}
+	if len(refs) == 0 {
+		return false, nil
+	}
+	agent, found, err := q.GetAgent(ctx, agentID)
+	if err != nil {
+		return false, internal(err)
+	}
+	if !found {
+		return false, nil
+	}
+	for _, ref := range refs {
+		if knowledgeDocReadableByAgent(ctx, q, agent, ref) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// knowledgeDocReadableByAgent mirrors knowledge_read's root permission: project
+// knowledge is readable by any agent, agent-root docs only by their owner, and
+// the shared (boss) root only by leaders and the cos.
+func knowledgeDocReadableByAgent(ctx context.Context, q ports.Queries, agent shared.Agent, ref shared.ImageDocRef) bool {
+	switch ref.Root {
+	case "project":
+		if strings.TrimSpace(ref.ProjectID) == "" {
+			return false
+		}
+		if _, found, err := q.GetProject(ctx, ref.ProjectID); err != nil || !found {
+			return false
+		}
+		return knowledgeRootAllowed(agent, "project", false) == nil
+	case "agent":
+		return ref.AgentID != "" && ref.AgentID == agent.ID && knowledgeRootAllowed(agent, "agent", false) == nil
+	case "boss":
+		return knowledgeRootAllowed(agent, "boss", false) == nil
+	}
+	return false
+}
+
+// ----- knowledge document -> image references -----
+
+// markdownLinkDestRe captures the destination of a markdown link or image:
+// [text](dest), ![alt](dest), with an optional <dest> form and optional title.
+var markdownLinkDestRe = regexp.MustCompile(`\]\(\s*(?:<([^>]*)>|([^)\s]+))(?:\s+[^)]*)?\)`)
+
+// extractKnowledgeImageIDs returns the deduped image ids referenced by markdown
+// links in content. Only /api/v1/images/<id> destinations count: relative to
+// the Hub origin or an absolute URL whose origin matches publicURL (foreign
+// hosts are ignored).
+func extractKnowledgeImageIDs(content, publicURL string) []string {
+	if content == "" || !strings.Contains(content, "/api/v1/images/") {
+		return nil
+	}
+	matches := markdownLinkDestRe.FindAllStringSubmatch(content, -1)
+	var ids []string
+	seen := map[string]bool{}
+	for _, m := range matches {
+		dest := m[1]
+		if dest == "" {
+			dest = m[2]
+		}
+		id, ok := imageIDFromLinkDest(dest, publicURL)
+		if !ok || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// imageIDFromLinkDest extracts an image id from a relative /api/v1/images/<id>
+// destination or an absolute same-origin URL (matching publicURL's scheme, host
+// and base path).
+func imageIDFromLinkDest(dest, publicURL string) (string, bool) {
+	dest = strings.TrimSpace(dest)
+	if dest == "" {
+		return "", false
+	}
+	u, err := url.Parse(dest)
+	if err != nil {
+		return "", false
+	}
+	const suffix = "/api/v1/images/"
+	if u.IsAbs() || u.Host != "" {
+		base := strings.TrimRight(strings.TrimSpace(publicURL), "/")
+		if base == "" {
+			return "", false
+		}
+		bu, berr := url.Parse(base)
+		if berr != nil || bu.Scheme == "" || bu.Host == "" {
+			return "", false
+		}
+		if !strings.EqualFold(u.Scheme, bu.Scheme) || !strings.EqualFold(u.Host, bu.Host) {
+			return "", false
+		}
+		prefix := strings.TrimRight(bu.Path, "/") + suffix
+		if !strings.HasPrefix(u.Path, prefix) {
+			return "", false
+		}
+		return cleanImageID(strings.TrimPrefix(u.Path, prefix))
+	}
+	trimmed := strings.TrimPrefix(u.Path, "/")
+	const bare = "api/v1/images/"
+	if !strings.HasPrefix(trimmed, bare) {
+		return "", false
+	}
+	return cleanImageID(strings.TrimPrefix(trimmed, bare))
+}
+
+func cleanImageID(rest string) (string, bool) {
+	id := strings.TrimSpace(rest)
+	if i := strings.IndexAny(id, "/?#"); i >= 0 {
+		id = id[:i]
+	}
+	if id == "" {
+		return "", false
+	}
+	return id, true
+}
+
+// replaceKnowledgeDocImageRefs parses Hub image references out of content and
+// replaces the stored (document -> image) bindings for one knowledge document.
+// Only ids that exist in the image pool are recorded; DB failures are logged
+// (the document write itself already succeeded, matching refreshKnowledgeIndex).
+func (a *App) replaceKnowledgeDocImageRefs(ctx context.Context, root files.DocRoot, rel, content string) {
+	if a.store == nil {
+		return
+	}
+	ids := extractKnowledgeImageIDs(content, a.publicURL)
+	valid := make([]string, 0, len(ids))
+	for _, id := range ids {
+		_, found, err := a.store.GetImage(ctx, id)
+		if err != nil {
+			a.log.Warn("knowledge doc image ref lookup failed", "imageId", id, "error", err)
+			return
+		}
+		if found {
+			valid = append(valid, id)
+		}
+	}
+	if err := a.store.WithTx(ctx, func(q ports.Queries) error {
+		return q.ReplaceImageDocRefs(ctx, root.Kind, root.ProjectID, root.AgentID, rel, valid)
+	}); err != nil {
+		a.log.Warn("knowledge doc image refs update failed", "root", root.Kind, "path", rel, "error", err)
+	}
+}
+
+// clearKnowledgeDocImageRefs removes the stored image bindings for a deleted
+// knowledge document.
+func (a *App) clearKnowledgeDocImageRefs(ctx context.Context, root files.DocRoot, rel string) {
+	if a.store == nil {
+		return
+	}
+	if err := a.store.DeleteImageDocRefs(ctx, root.Kind, root.ProjectID, root.AgentID, rel); err != nil {
+		a.log.Warn("knowledge doc image refs delete failed", "root", root.Kind, "path", rel, "error", err)
+	}
 }
 
 // actorImagePrincipal maps a message actor to the image access principal kind:
