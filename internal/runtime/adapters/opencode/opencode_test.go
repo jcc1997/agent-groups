@@ -964,8 +964,8 @@ func TestProviderErrorsMapAndRecover(t *testing.T) {
 		wantCode  string
 		retryable bool
 	}{
-		{"quota", "TURN_FAILED", true},
-		{"free-limit", "TURN_FAILED", true},
+		{"quota", "RATE_LIMITED", false},
+		{"free-limit", "RATE_LIMITED", false},
 		{"auth", "AUTH_REQUIRED", false},
 		{"model", "MODEL_UNAVAILABLE", false},
 	}
