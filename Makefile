@@ -1,4 +1,4 @@
-.PHONY: build build-linux release node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-architecture test-helpers test-contract test-distributed test-race verify e2e
+.PHONY: build build-linux release node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-architecture test-helpers test-contract test-distributed test-distributed-only test-race verify e2e e2e-only
 
 VERSION ?= 0.1.0-dev
 # Target OS/arch for the local `make build` (release builds always use
@@ -107,6 +107,9 @@ test-contract: test-architecture
 # Distributed harness against the real binary: F1–F11 in strict mode (a SKIP
 # fails too). Single runner; do not run alongside `make e2e`.
 test-distributed: build
+	$(MAKE) test-distributed-only
+
+test-distributed-only:
 	node test/distributed/run.mjs --strict --bin ./bin/agent-groups
 
 # Race detector over Node lifecycle, all runtime packages, and the control
@@ -118,18 +121,17 @@ test-race:
 # parallel shards (default 4; each shard has its own hub and Vite port).
 # Override with E2E_SHARDS=N E2E_PORT_BASE=P.
 e2e: build
+	$(MAKE) e2e-only
+
+e2e-only:
 	node test/e2e/run-shards.mjs --shards $${E2E_SHARDS:-4} --base-port $${E2E_PORT_BASE:-46400}
 
-# Full local verification ladder for a candidate SHA (G3): sequential and
-# fail-fast, since the distributed harness and E2E both assume a single runner
-# (shared ports/temp state). Prerequisites: docs/engineering/ci.md.
+# Full local verification ladder for a candidate SHA (G3): independent stages
+# run in parallel (stage 1), then build the binary once and run distributed ->
+# e2e serially (stage 2); fail-fast with per-stage logs and timing in
+# .dev/evidence/verify-<sha>-<utc>/. Prerequisites: docs/engineering/ci.md.
 verify:
-	$(MAKE) check
-	$(MAKE) test-contract
-	$(MAKE) test-race
-	$(MAKE) test-distributed
-	$(MAKE) e2e
-	@echo "VERIFY OK"
+	./scripts/verify-parallel.sh
 
 run: build
 	./bin/agent-groups hub --data-dir ./data
