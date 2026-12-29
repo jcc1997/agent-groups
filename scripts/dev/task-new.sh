@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Create a task worktree for a branch and prepare its .dev/ sandbox.
 # Usage: scripts/dev/task-new.sh <branch> [base]
-#   base defaults to $AG_TASK_BASE, then origin/restart (the development
-#   branch; main is only for releases). An explicit base may be a local
+#   base defaults to $AG_TASK_BASE, then origin/main (the development
+#   and release branch). An explicit base may be a local
 #   branch, remote ref (origin/foo) or commit.
 #   Node/pnpm versions come from the repo (.nvmrc and web/package.json
 #   packageManager); the generated .dev/env.sh and .dev/bin/pnpm check them
@@ -21,7 +21,7 @@ base_from_default=0
 if [ $# -eq 2 ]; then
   base=$2
 else
-  base=${AG_TASK_BASE:-origin/restart}
+  base=${AG_TASK_BASE:-origin/main}
   base_from_default=1
 fi
 

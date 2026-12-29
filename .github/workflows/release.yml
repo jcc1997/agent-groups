@@ -19,8 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # A release commit must be reachable from both protected integration
-  # branches (main and restart). Any tag push or manual dispatch from an
+  # A release commit must be on main. Any tag push or manual dispatch from an
   # unmerged branch/commit fails here before verify/build/deploy run.
   ancestry:
     runs-on: ubuntu-latest
@@ -31,7 +30,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
 
-      - name: Require release commit on origin/main and origin/restart
+      - name: Require release commit on origin/main
         env:
           TARGET_SHA: ${{ github.sha }}
         run: |
@@ -41,15 +40,12 @@ jobs:
             exit 1
           fi
           git fetch --no-tags --force origin \
-            +refs/heads/main:refs/remotes/origin/main \
-            +refs/heads/restart:refs/remotes/origin/restart
-          for ref in origin/main origin/restart; do
-            if ! git merge-base --is-ancestor "$TARGET_SHA" "$ref"; then
-              echo "release commit $TARGET_SHA is not an ancestor of $ref" >&2
-              exit 1
-            fi
-          done
-          echo "release commit $TARGET_SHA is an ancestor of origin/main and origin/restart"
+            +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$TARGET_SHA" origin/main; then
+            echo "release commit $TARGET_SHA is not an ancestor of origin/main" >&2
+            exit 1
+          fi
+          echo "release commit $TARGET_SHA is an ancestor of origin/main"
 
   # Full verification ladder (check, contract, race, distributed, e2e) on the
   # same commit that will be built and deployed. Deploy depends on this job,

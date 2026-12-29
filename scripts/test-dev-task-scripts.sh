@@ -7,14 +7,14 @@
 # real home cache, or ~/.agent-groups. No network access is used.
 #
 # Covers:
-#   - task-new default base is origin/restart (AG_TASK_BASE overrides it),
+#   - task-new default base is origin/main (AG_TASK_BASE overrides it),
 #     explicit local/remote base still works, missing base errors clearly.
 #   - generated .dev/env.sh and .dev/bin/pnpm have no machine-specific
 #     Node/pnpm paths or versions; Node major is read from .nvmrc and pnpm
 #     version from web/package.json packageManager, with clear errors on
 #     mismatch and a PATH fallback when packageManager is absent.
 #   - task-done judges merged against the configured integration ref
-#     (2nd arg > AG_INTEGRATION_BRANCH > origin/restart), not the current
+#     (2nd arg > AG_INTEGRATION_BRANCH > origin/main), not the current
 #     checkout HEAD, and explains when the integration ref cannot be found.
 #
 # Run: bash scripts/test-dev-task-scripts.sh
@@ -186,10 +186,11 @@ mk_pnpm_stub "$T/pnpm9" "9.9.9"
 mkdir -p "$T/emptyhome" "$T/emptycorepack"
 
 # Seed a repo that holds the current scripts under test, a minimal web/
-# package.json, and .nvmrc. Push main and restart to a bare remote.
-# setup_repo <base-dir> <with-restart: yes|no>
+# package.json, and .nvmrc. Push main (and an alt branch dev when requested)
+# to a bare remote.
+# setup_repo <base-dir> <with-alt: yes|no>
 setup_repo() {
-  local base="$1" with_restart="$2"
+  local base="$1" with_alt="$2"
   local seed="$base/seed" bare="$base/remote.git"
   mkdir -p "$base"
   git init --bare -q "$bare"
@@ -214,17 +215,17 @@ setup_repo() {
 JSON
   git -C "$seed" add -A
   git -C "$seed" commit -qm "initial"
-  if [ "$with_restart" = yes ]; then
-    git -C "$seed" checkout -q -b restart
-    printf 'restart\n' >"$seed/restart-only.txt"
-    git -C "$seed" add restart-only.txt
-    git -C "$seed" commit -qm "restart work"
+  if [ "$with_alt" = yes ]; then
+    git -C "$seed" checkout -q -b dev
+    printf 'dev\n' >"$seed/dev-only.txt"
+    git -C "$seed" add dev-only.txt
+    git -C "$seed" commit -qm "dev work"
     git -C "$seed" checkout -q main
     printf 'main\n' >"$seed/main-only.txt"
     git -C "$seed" add main-only.txt
     git -C "$seed" commit -qm "main work"
     git -C "$seed" remote add origin "$bare"
-    git -C "$seed" push -q origin main restart
+    git -C "$seed" push -q origin main dev
   else
     printf 'main\n' >"$seed/main-only.txt"
     git -C "$seed" add main-only.txt
@@ -248,25 +249,25 @@ TASK_NEW="$WORK/scripts/dev/task-new.sh"
 
 expect_in_rc0 "task-new default base succeeds" "$WORK" \
   env AG_NODE_BIN="$T/node24" "$TASK_NEW" feat/from-default
-assert_contains "default base is origin/restart" "$OUT" "(base origin/restart)"
-assert_file "default worktree uses restart content" "$WORK/.worktrees/feat-from-default/restart-only.txt"
-assert_no_file "default worktree is not based on main" "$WORK/.worktrees/feat-from-default/main-only.txt"
-if [ "$(git -C "$WORK" rev-parse feat/from-default)" = "$(git -C "$WORK" rev-parse origin/restart)" ]; then
-  ok "default branch commit equals origin/restart"
+assert_contains "default base is origin/main" "$OUT" "(base origin/main)"
+assert_file "default worktree uses main content" "$WORK/.worktrees/feat-from-default/main-only.txt"
+assert_no_file "default worktree is not based on dev" "$WORK/.worktrees/feat-from-default/dev-only.txt"
+if [ "$(git -C "$WORK" rev-parse feat/from-default)" = "$(git -C "$WORK" rev-parse origin/main)" ]; then
+  ok "default branch commit equals origin/main"
 else
-  fail "default branch commit is not origin/restart"
+  fail "default branch commit equals origin/main"
 fi
 
 expect_in_rc0 "task-new explicit remote base succeeds" "$WORK" \
-  env AG_NODE_BIN="$T/node24" "$TASK_NEW" feat/explicit origin/main
-assert_contains "explicit remote base reported" "$OUT" "(base origin/main)"
-assert_file "explicit worktree uses main content" "$WORK/.worktrees/feat-explicit/main-only.txt"
-assert_no_file "explicit worktree is not restart" "$WORK/.worktrees/feat-explicit/restart-only.txt"
+  env AG_NODE_BIN="$T/node24" "$TASK_NEW" feat/explicit origin/dev
+assert_contains "explicit remote base reported" "$OUT" "(base origin/dev)"
+assert_file "explicit worktree uses dev content" "$WORK/.worktrees/feat-explicit/dev-only.txt"
+assert_no_file "explicit worktree is not based on main" "$WORK/.worktrees/feat-explicit/main-only.txt"
 
-git -C "$WORK" branch local-base origin/main
+git -C "$WORK" branch local-base origin/dev
 expect_in_rc0 "task-new explicit local branch base succeeds" "$WORK" \
   env AG_NODE_BIN="$T/node24" "$TASK_NEW" feat/local local-base
-assert_file "local-base worktree uses main content" "$WORK/.worktrees/feat-local/main-only.txt"
+assert_file "local-base worktree uses dev content" "$WORK/.worktrees/feat-local/dev-only.txt"
 
 expect_in_rc_nonzero "task-new explicit missing base fails" "$WORK" \
   env AG_NODE_BIN="$T/node24" "$TASK_NEW" feat/missing does/not/exist
@@ -274,17 +275,18 @@ assert_contains "missing base error is clear" "$ERR" "base not found: does/not/e
 assert_no_file "missing base leaves no worktree" "$WORK/.worktrees/feat-missing"
 
 expect_in_rc0 "task-new AG_TASK_BASE overrides default" "$WORK" \
-  env AG_NODE_BIN="$T/node24" AG_TASK_BASE=origin/main "$TASK_NEW" feat/envbase
-assert_contains "AG_TASK_BASE base reported" "$OUT" "(base origin/main)"
-assert_file "AG_TASK_BASE worktree uses main content" "$WORK/.worktrees/feat-envbase/main-only.txt"
+  env AG_NODE_BIN="$T/node24" AG_TASK_BASE=origin/dev "$TASK_NEW" feat/envbase
+assert_contains "AG_TASK_BASE base reported" "$OUT" "(base origin/dev)"
+assert_file "AG_TASK_BASE worktree uses dev content" "$WORK/.worktrees/feat-envbase/dev-only.txt"
 
-# Default base not found: must error clearly instead of falling back to main.
+# Default base not found: must error clearly instead of falling back to another base.
 R2="$T/r2"
 setup_repo "$R2" no
 WORK2="$R2/work"
+git -C "$WORK2" update-ref -d refs/remotes/origin/main
 expect_in_rc_nonzero "task-new missing default base fails" "$WORK2" \
   env AG_NODE_BIN="$T/node24" "$WORK2/scripts/dev/task-new.sh" feat/no-default
-assert_contains "missing default base names origin/restart" "$ERR" "origin/restart"
+assert_contains "missing default base names origin/main" "$ERR" "origin/main"
 assert_no_file "missing default base leaves no worktree" "$WORK2/.worktrees/feat-no-default"
 
 # ---------------------------------------------------------------------------
@@ -409,37 +411,39 @@ make_task_wt() { # <repo> <branch> <base>
 merge_into() { # <repo> <branch> <integration-branch>
   local repo="$1" branch="$2" target="$3"
   local tmp="$repo/.merge-tmp"
-  git -C "$repo" worktree add -q "$tmp" "$target"
-  git -C "$tmp" merge -q --no-ff -m "merge $branch" "$branch"
-  if [ "$target" = "restart" ]; then
-    git -C "$tmp" push -q origin restart
+  if [ "$target" = "main" ]; then
+    git -C "$repo" worktree add -q --detach "$tmp" origin/main
+    git -C "$tmp" merge -q --no-ff -m "merge $branch" "$branch"
+    git -C "$tmp" push -q origin HEAD:refs/heads/main
+    git -C "$repo" fetch -q origin
+  else
+    git -C "$repo" worktree add -q "$tmp" "$target"
+    git -C "$tmp" merge -q --no-ff -m "merge $branch" "$branch"
   fi
   git -C "$repo" worktree remove "$tmp"
-  git -C "$repo" fetch -q origin
 }
 
-# Merged into origin/restart while the main checkout HEAD stays on main.
-make_task_wt "$DWORK" feat/merged origin/restart
-git -C "$DWORK" branch restart origin/restart
-merge_into "$DWORK" feat/merged restart
-expect_in_rc0 "task-done deletes branch merged into origin/restart" "$DWORK" \
+# Merged into origin/main while the main checkout HEAD stays on its old commit.
+make_task_wt "$DWORK" feat/merged origin/main
+merge_into "$DWORK" feat/merged main
+expect_in_rc0 "task-done deletes branch merged into origin/main" "$DWORK" \
   bash "$TASK_DONE" feat/merged
 assert_contains "merged branch cleanup reports worktree removal" "$OUT" "removed worktree"
 assert_not_contains "merged branch is not reported unmerged" "$OUT" "kept branch"
 assert_no_file "merged worktree removed" "$DWORK/.worktrees/feat-merged"
 assert_branch_missing "merged branch deleted" "$DWORK" feat/merged
 
-# Not merged into origin/restart: keep branch and say which ref was checked.
-make_task_wt "$DWORK" feat/unmerged origin/restart
-expect_in_rc0 "task-done keeps branch not merged into origin/restart" "$DWORK" \
+# Not merged into origin/main: keep branch and say which ref was checked.
+make_task_wt "$DWORK" feat/unmerged origin/main
+expect_in_rc0 "task-done keeps branch not merged into origin/main" "$DWORK" \
   bash "$TASK_DONE" feat/unmerged
-assert_contains "unmerged message names integration ref" "$OUT" "not merged into origin/restart"
+assert_contains "unmerged message names integration ref" "$OUT" "not merged into origin/main"
 assert_no_file "unmerged worktree removed" "$DWORK/.worktrees/feat-unmerged"
 assert_branch_exists "unmerged branch kept" "$DWORK" feat/unmerged
 
 # AG_INTEGRATION_BRANCH overrides the default integration ref.
-make_task_wt "$DWORK" feat/envinteg origin/restart
-git -C "$DWORK" branch issue/test-integ origin/restart
+make_task_wt "$DWORK" feat/envinteg origin/main
+git -C "$DWORK" branch issue/test-integ origin/main
 merge_into "$DWORK" feat/envinteg issue/test-integ
 expect_in_rc0 "task-done uses AG_INTEGRATION_BRANCH" "$DWORK" \
   env AG_INTEGRATION_BRANCH=issue/test-integ bash "$TASK_DONE" feat/envinteg
@@ -447,8 +451,8 @@ assert_no_file "AG_INTEGRATION_BRANCH worktree removed" "$DWORK/.worktrees/feat-
 assert_branch_missing "AG_INTEGRATION_BRANCH merged branch deleted" "$DWORK" feat/envinteg
 
 # Explicit 2nd argument overrides the default integration ref.
-make_task_wt "$DWORK" feat/arginteg origin/restart
-git -C "$DWORK" branch issue/arg-integ origin/restart
+make_task_wt "$DWORK" feat/arginteg origin/main
+git -C "$DWORK" branch issue/arg-integ origin/main
 merge_into "$DWORK" feat/arginteg issue/arg-integ
 expect_in_rc0 "task-done accepts explicit integration arg" "$DWORK" \
   bash "$TASK_DONE" feat/arginteg issue/arg-integ
@@ -456,7 +460,7 @@ assert_no_file "arg integration worktree removed" "$DWORK/.worktrees/feat-argint
 assert_branch_missing "arg integration merged branch deleted" "$DWORK" feat/arginteg
 
 # Explicit but unknown integration ref: fail before touching the worktree.
-make_task_wt "$DWORK" feat/badint origin/restart
+make_task_wt "$DWORK" feat/badint origin/main
 expect_in_rc_nonzero "task-done rejects unknown explicit integration ref" "$DWORK" \
   env AG_INTEGRATION_BRANCH=no/such bash "$TASK_DONE" feat/badint
 assert_contains "unknown integration ref error is clear" "$ERR" "integration ref not found: no/such"
@@ -467,14 +471,15 @@ else
 fi
 assert_branch_exists "unknown integration ref keeps branch" "$DWORK" feat/badint
 
-# No origin/restart and no configured integration ref: explain, do not claim "not merged".
+# No origin/main and no configured integration ref: explain, do not claim "not merged".
 D2="$T/d2"
 setup_repo "$D2" no
 DWORK2="$D2/work"
+git -C "$DWORK2" update-ref -d refs/remotes/origin/main
 make_task_wt "$DWORK2" feat/nointeg main
 expect_in_rc0 "task-done without determinable integration ref still cleans worktree" "$DWORK2" \
   bash "$DWORK2/scripts/dev/task-done.sh" feat/nointeg
-assert_contains "missing integration ref message names origin/restart" "$OUT" "origin/restart"
+assert_contains "missing integration ref message names origin/main" "$OUT" "origin/main"
 assert_contains "missing integration ref message explains config" "$OUT" "AG_INTEGRATION_BRANCH"
 assert_no_file "no-integration worktree removed" "$DWORK2/.worktrees/feat-nointeg"
 assert_branch_exists "no-integration branch kept" "$DWORK2" feat/nointeg
