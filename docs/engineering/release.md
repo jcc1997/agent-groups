@@ -13,6 +13,15 @@
 
 不能拿正式标签试验发布流程。
 
+## 部署记录：v0.2.0-alpha.3（2026-12-29）
+
+- **提交**：`49d1d8d5e2f7d171e46db07164b7b4621c7684bf`（`main`，包含 PR #127 acceptance-feedback 工具纳入 `scripts/acceptance-feedback/`、PR #128 所有角色/runtime 启动默认强制 `danger-full-access`）。
+- **同 SHA 验证**：`49d1d8d5` 上本地 `make verify` 全绿，04:15:24Z→04:28:20Z（约 12m56s）：`make check`（Go 全包、web 95 files / 1146 tests、helper 自测、preview 25/25、`PR gate OK`）；`test-contract`（架构 + conformance ×3 90.065s）；`test-race`（全包通过，`internal/app` 165.519s 最长）；`test-distributed` `RESULT: ALL PASS (64.0s)`；`e2e` 64 tests / 64 passed（4 shards；各 shard 32.4s/38.7s/55.1s/253.7s，总 253.7s）；`VERIFY OK`。证据 `.dev/evidence/verify-49d1d8d5-20261229T041524Z.log`（sha256 `542d0aa47fd1844028e5354851bfbaf96e4a0ee3082c484bbfdd9cd0858ca14c`）。
+- **构建**：`make release VERSION=v0.2.0-alpha.3` → `bin/agent-groups` sha256 `1187cf885bc659f67a5f151b798cb2c6487f368f7524d9faa1d84de6ba0f3cfd`（22,036,640 bytes；`dist/build-info.json` commit `49d1d8d5`），`dist/node/v0.2.0-alpha.3` 4 平台产物与 manifest 已生成。
+- **部署**：本地 `DEPLOY_SSH_KEY=~/.ssh/id_ed25519_cloud_20260520 ./scripts/deploy.sh v0.2.0-alpha.3` 到 `root@43.153.79.19`（04:28:50Z）；部署前自动备份 `data-20261229T042850Z.tgz`（sha256 `8c1f1d504d16c00a2de443d71655d9385b5517bb59d197f3a9c1f3cadfc02e02`，schema 100）；release 目录 `/opt/agent-groups/releases/20261229T042850Z-v0.2.0-alpha.3`；node-dist `v0.2.0-alpha.3` 已上传。
+- **发布后核对**：health `{"status":"ok","version":"v0.2.0-alpha.3"}`（started_at `2026-12-29T04:29:13Z`），`systemctl is-active agent-groups-hub` → `active`，`PRAGMA user_version=100`；CoS 仍为 `opencode` / `opencode-go/deepseek-v4.1-flash`，存储配置无显式 `permissionMode`，按新默认运行时生效为 `danger-full-access`；本机 Node `node_20261229T032405_f7399cff` 已重连（last_seen_at `2026-12-29T04:29:44Z`）。
+- **后续**：已记录并行优化 verify 的 issue #129、发布部署收口 GitHub Actions 的 issue #130。
+
 ## 部署记录：v0.2.0-alpha.2（2026-12-29）
 
 - **提交**：`8a14365654b439de7c61ebc05b140ab746c91834`（`main`，包含 PR #120 首次开聊/已有项目流程移入 CoS skill、PR #121 下线 `restart` 分支）。
