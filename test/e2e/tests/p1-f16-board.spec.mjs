@@ -635,6 +635,18 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     await expect(todoEditor).toContainText('待定：Boss 新加');
     await expect(todoEditor).not.toContainText('## 待定');
 
+    // The inline editor autosaves ~450ms after typing and Enter is ignored
+    // while that save is submitting (onEditorEnterEnd returns early). Wait for
+    // the autosave to land and the editor to settle before pressing Enter.
+    await expect
+      .poll(async () => {
+        const board = await fetchBoard(hub, projectId);
+        const saved = board.nodes.find((node) => node.id === todoNow.id);
+        return saved?.text === '## 待定：Boss 新加';
+      }, { timeout: 15_000 })
+      .toBe(true);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
     // Enter at the end opens a fresh block after this node; it becomes a new
     // single-line node once Boss types into it and leaves the block.
     await page.keyboard.press('Enter');

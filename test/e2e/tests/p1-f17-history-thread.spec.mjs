@@ -349,10 +349,8 @@ test('P1 F17 history paging, thread rich content, Hub restart deep link and live
 
     // Newer direction: load later pages until the room end.
     for (let guard = 0; guard < 10; guard += 1) {
-      const loadLater = page.getByTestId('load-later');
-      if ((await loadLater.count()) === 0) break;
       const beforeCount = await items.count();
-      await loadLater.click();
+      if (!(await clickLoadMore(page, 'load-later'))) break;
       await expect
         .poll(async () => (await items.count()) > beforeCount || (await page.getByTestId('load-later').count()) === 0, { timeout: 15_000 })
         .toBeTruthy();

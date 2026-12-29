@@ -33,7 +33,7 @@ function plainText(message) {
 // and then watch it clear when the reply/turn.finished arrives (idle → gone).
 // Legacy mobile pages were removed in the first batch (PRD 6.3/7.1); this spec
 // covers the desktop room only.
-const HOLD_MS = 7000;
+const HOLD_MS = 30000;
 const EVIDENCE_DIR = process.env.H3_EVIDENCE_DIR || '';
 
 async function shot(page, name) {
