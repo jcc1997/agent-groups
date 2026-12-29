@@ -504,9 +504,9 @@ func TestPromptV10CommonAndRolePrompts(t *testing.T) {
 		"`worker_spawn`", "`agent_start`", "`skill_update`", "`node_list`",
 		"`page_router`", "`settings_update`", "`token_usage`",
 		"页面上下文不随消息送达",
-		"创建 Agent 默认省略 `name`",
+		"创建 Agent 默认省略 name",
 		"内部 names 生成器生成 slug 与展示名（如 Brave Alice）",
-		"除非明确指定显示名，否则不要传 `name`、不要自己编名字",
+		"除非明确指定显示名，否则不要传 name、不要自己编名字",
 	} {
 		if !strings.Contains(common, want) {
 			t.Fatalf("CommonPrompt (prompt-v10) missing %q", want)
