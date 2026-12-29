@@ -367,6 +367,8 @@ export async function waitForStableSeq(hub, roomId, options = {}) {
  * creation) / boss room id.
  */
 export async function createCoSApi(hub, options = {}) {
+  // A fresh hub rejects agent creation until its local execution node connects.
+  await waitForLocalNodeOnline(hub, 'local node online before creating cos');
   const payload = {
     runtime: options.runtime || 'fake',
     ...(options.name ? { name: options.name } : {}),
@@ -435,6 +437,8 @@ export async function getCoSApi(hub) {
  * auto-started local execution node is the default placement).
  */
 export async function createLeaderApi(hub, options = {}) {
+  // A fresh hub rejects agent creation until its local execution node connects.
+  await waitForLocalNodeOnline(hub, 'local node online before creating leader');
   const body = {
     role: 'leader',
     runtime: options.runtime || 'fake',
@@ -806,6 +810,10 @@ export async function startIsolatedHub(options = {}) {
       pid: hub.pid,
       startedAt: new Date().toISOString(),
     };
+    // /api/v1/health can be OK before the auto-started local execution node
+    // has connected; wait for it so the first agent/cos POST never races
+    // NODE_OFFLINE.
+    await waitForLocalNodeOnline(state, 'local node online before isolated hub is ready');
     registerIsolatedInstance(isolatedRegistryFile, state);
 
     async function stop({ keepData = false } = {}) {
