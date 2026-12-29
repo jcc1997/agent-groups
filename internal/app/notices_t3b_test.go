@@ -454,6 +454,12 @@ func TestT3bSystemNotices(t *testing.T) {
 	if pushes := t3bNoticePushTexts(e, leader); len(pushes) != 1 {
 		t.Fatalf("notice pushes = %v", pushes)
 	}
+	// The push is sent before the notice snapshot is applied; wait for the
+	// pending rows to clear so the assertion below is deterministic under load.
+	waitUntil(t, "system notice marked delivered after push", func() bool {
+		pending, err := e.store.PendingNotices(e.ctx, leader)
+		return err == nil && len(pending) == 0
+	})
 	if pending, err := e.store.PendingNotices(e.ctx, leader); err != nil || len(pending) != 0 {
 		t.Fatalf("pending notices after push = %d err=%v", len(pending), err)
 	}
@@ -499,6 +505,12 @@ func TestT3bNotifiedSeqAntiLoop(t *testing.T) {
 	if !strings.Contains(push, "unread - 1") || !strings.Contains(push, "- Leader (1): one") {
 		t.Fatalf("first notice push = \n%s", push)
 	}
+	// The push is sent before the notice snapshot (notified_seq) is applied;
+	// wait for the cursor so the assertions below are deterministic under load.
+	waitUntil(t, "notified_seq advanced after first notice push", func() bool {
+		cur, err := e.store.CursorGet(e.ctx, secID, noticeScope(leaderRoom))
+		return err == nil && cur == 1
+	})
 	// notified_seq is stored separately from room read cursor.
 	if cur := t3cCursor(t, e, secID, noticeScope(leaderRoom)); cur != 1 {
 		t.Fatalf("notified_seq = %d, want 1", cur)
@@ -520,6 +532,10 @@ func TestT3bNotifiedSeqAntiLoop(t *testing.T) {
 	if !strings.Contains(push2, "unread - 1") || !strings.Contains(push2, "- Leader (2): two") {
 		t.Fatalf("second notice push = \n%s", push2)
 	}
+	waitUntil(t, "notified_seq advanced after second notice push", func() bool {
+		cur, err := e.store.CursorGet(e.ctx, secID, noticeScope(leaderRoom))
+		return err == nil && cur == 2
+	})
 	if cur := t3cCursor(t, e, secID, noticeScope(leaderRoom)); cur != 2 {
 		t.Fatalf("notified_seq after second push = %d, want 2", cur)
 	}
