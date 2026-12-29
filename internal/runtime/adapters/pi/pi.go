@@ -76,37 +76,6 @@ type rpcRecord struct {
 	Title  string `json:"title"`
 }
 
-// piTokenCounts is the per-turn token usage collected from Pi assistant
-// message/toolResult usage objects. It renders the same shape as the shared
-// runtime.Event Usage (input/output/reasoning + nested cache.read/write).
-type piTokenCounts struct {
-	Input      int64
-	Output     int64
-	Reasoning  int64
-	CacheRead  int64
-	CacheWrite int64
-}
-
-func (t *piTokenCounts) add(other piTokenCounts) {
-	t.Input += other.Input
-	t.Output += other.Output
-	t.Reasoning += other.Reasoning
-	t.CacheRead += other.CacheRead
-	t.CacheWrite += other.CacheWrite
-}
-
-func (t piTokenCounts) asMap() map[string]any {
-	return map[string]any{
-		"input":     t.Input,
-		"output":    t.Output,
-		"reasoning": t.Reasoning,
-		"cache": map[string]any{
-			"read":  t.CacheRead,
-			"write": t.CacheWrite,
-		},
-	}
-}
-
 // piUsageFields is the Pi Usage object (message-types.md): camelCase counters
 // reported per assistant message/toolResult. cost/totalTokens/cacheWrite1h are
 // deliberately ignored (tokens are accounted per counter; cacheWrite1h is a
@@ -119,11 +88,11 @@ type piUsageFields struct {
 	CacheWrite *float64 `json:"cacheWrite"`
 }
 
-func (u *piUsageFields) counts() (piTokenCounts, bool) {
+func (u *piUsageFields) counts() (adapterutil.TokenCounts, bool) {
 	if u == nil {
-		return piTokenCounts{}, false
+		return adapterutil.TokenCounts{}, false
 	}
-	var c piTokenCounts
+	var c adapterutil.TokenCounts
 	found := false
 	take := func(dst *int64, v *float64) {
 		if v == nil {
@@ -142,8 +111,8 @@ func (u *piUsageFields) counts() (piTokenCounts, bool) {
 
 // parsePiTurnUsage reads the assistant message usage plus any toolResults
 // usage (nested model work) carried by one Pi turn_end record.
-func parsePiTurnUsage(rec *rpcRecord) (piTokenCounts, bool) {
-	var total piTokenCounts
+func parsePiTurnUsage(rec *rpcRecord) (adapterutil.TokenCounts, bool) {
+	var total adapterutil.TokenCounts
 	found := false
 	if len(rec.Message) > 0 {
 		var msg struct {
@@ -151,7 +120,7 @@ func parsePiTurnUsage(rec *rpcRecord) (piTokenCounts, bool) {
 		}
 		if err := json.Unmarshal(rec.Message, &msg); err == nil {
 			if c, ok := msg.Usage.counts(); ok {
-				total.add(c)
+				total = total.Add(c)
 				found = true
 			}
 		}
@@ -163,7 +132,7 @@ func parsePiTurnUsage(rec *rpcRecord) (piTokenCounts, bool) {
 		if err := json.Unmarshal(rec.ToolResults, &results); err == nil {
 			for _, r := range results {
 				if c, ok := r.Usage.counts(); ok {
-					total.add(c)
+					total = total.Add(c)
 					found = true
 				}
 			}
@@ -263,7 +232,7 @@ type Adapter struct {
 	// turnUsage accumulates this hub turn's token usage across Pi's inner
 	// assistant turns (tool loop, retries); usageSeen marks at least one
 	// usage object arrived. Reported on turn.end and reset per hub turn.
-	turnUsage piTokenCounts
+	turnUsage adapterutil.TokenCounts
 	usageSeen bool
 
 	stderrTail *tailBuffer
@@ -951,7 +920,7 @@ func (a *Adapter) noteTurnUsage(rec *rpcRecord) {
 	if !ok {
 		return
 	}
-	a.turnUsage.add(counts)
+	a.turnUsage = a.turnUsage.Add(counts)
 	a.usageSeen = true
 }
 
@@ -962,13 +931,13 @@ func (a *Adapter) takeTurnUsage() map[string]any {
 		a.resetTurnUsage()
 		return nil
 	}
-	usage := a.turnUsage.asMap()
+	usage := a.turnUsage.AsMap()
 	a.resetTurnUsage()
 	return usage
 }
 
 func (a *Adapter) resetTurnUsage() {
-	a.turnUsage = piTokenCounts{}
+	a.turnUsage = adapterutil.TokenCounts{}
 	a.usageSeen = false
 }
 
