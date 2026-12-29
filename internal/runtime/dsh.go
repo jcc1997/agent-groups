@@ -404,8 +404,9 @@ func (s *agentSupervisor) dshEnv() []string {
 		extra["AG_PROVIDER"] = s.spec.Provider
 	}
 	if s.spec.PermissionMode != "" {
-		// The dsh headless/sandbox rows read this name; ADR-0008 forbids
-		// defaulting to danger-full-access.
+		// The dsh headless/sandbox rows read this name. Manager defaults the
+		// spec to danger-full-access when empty; explicit restricted modes pass
+		// through unchanged.
 		extra["DSH_PERMISSION_MODE"] = s.spec.PermissionMode
 	}
 	if s.m.deps.EmitAssistantText {

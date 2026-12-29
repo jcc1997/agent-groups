@@ -655,10 +655,11 @@ func flagValue(args []string, flag string) (string, int) {
 // TestClaudePermissionModeArgs pins the CLI permission flags derived from the
 // platform permissionMode. Evidence is args-level only: fakeclaude dumps its
 // argv via FAKE_CLAUDE_DUMP_ARGS and no real Claude CLI is available in tests.
-// leader/niuma default to danger-full-access, which maps to
-// --permission-mode bypassPermissions and the --allow-dangerously-skip-permissions
-// opt-in that recent Claude Code requires; workspace-write and read-only stay
-// on restricted modes and must never receive that bypass flag.
+// Runtime startup defaults to danger-full-access (and empty/default/unknown
+// adapter configs fall back to it), mapping to --permission-mode
+// bypassPermissions plus --allow-dangerously-skip-permissions; explicit
+// workspace-write and read-only stay on restricted modes and must never
+// receive that bypass flag.
 func TestClaudePermissionModeArgs(t *testing.T) {
 	fake := testutil.Build(t, "internal/runtime/adapters/claude/testdata/fakeclaude")
 	testutil.InstallFakeCLI(t, fake, "claude")
@@ -671,6 +672,9 @@ func TestClaudePermissionModeArgs(t *testing.T) {
 	}{
 		{name: "danger-full-access", permissionMode: "danger-full-access", wantMode: "bypassPermissions", wantBypass: true},
 		{name: "bypassPermissions alias", permissionMode: "bypasspermissions", wantMode: "bypassPermissions", wantBypass: true},
+		{name: "empty permission mode defaults to full access", permissionMode: "", wantMode: "bypassPermissions", wantBypass: true},
+		{name: "default permission mode maps to full access", permissionMode: "default", wantMode: "bypassPermissions", wantBypass: true},
+		{name: "unknown permission mode defaults to full access", permissionMode: "unknown-mode", wantMode: "bypassPermissions", wantBypass: true},
 		{name: "workspace-write", permissionMode: "workspace-write", wantMode: "acceptEdits", wantBypass: false},
 		{name: "read-only", permissionMode: "read-only", wantMode: "plan", wantBypass: false},
 	}

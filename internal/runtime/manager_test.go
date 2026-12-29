@@ -953,6 +953,24 @@ func TestOrphanCleanupKillsProcessGroupChildren(t *testing.T) {
 	eventually(t, 5*time.Second, func() bool { return !processAlive(childPID) })
 }
 
+func TestValidateSpecDefaultsDangerFullAccess(t *testing.T) {
+	m := newTestManager(t, nil)
+	spec := AgentSpec{AgentSpec: protocol.AgentSpec{AgentID: "a", Runtime: "fake"}}
+	if err := m.validateSpec(&spec); err != nil {
+		t.Fatalf("validateSpec: %v", err)
+	}
+	if spec.PermissionMode != "danger-full-access" {
+		t.Fatalf("empty PermissionMode normalized to %q, want danger-full-access", spec.PermissionMode)
+	}
+	restricted := AgentSpec{AgentSpec: protocol.AgentSpec{AgentID: "b", Runtime: "fake", PermissionMode: "workspace-write"}}
+	if err := m.validateSpec(&restricted); err != nil {
+		t.Fatalf("validateSpec restricted: %v", err)
+	}
+	if restricted.PermissionMode != "workspace-write" {
+		t.Fatalf("explicit PermissionMode = %q, want workspace-write", restricted.PermissionMode)
+	}
+}
+
 func TestSpawnUnknownAndInvalidSpecs(t *testing.T) {
 	m := newTestManager(t, nil)
 	ctx := context.Background()

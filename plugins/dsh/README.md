@@ -103,7 +103,7 @@ dsh --profile ag
 | `AG_AGENT_MAX_ATTEMPTS` |  | agent 获取失败几次后发 fatal，默认 30（0=不设上限） |
 | `AG_MAX_QUEUED_EVENTS` / `AG_MAX_CACHED_RESULTS` |  | 断线事件队列 / 幂等结果缓存上限，默认 500 / 1000 |
 | `AG_MAX_FRAME_BYTES` |  | 单帧上限，默认 8 MiB |
-| `DSH_PERMISSION_MODE` |  | DSH 命令权限模式（hub 按 ADR-0008 注入） |
+| `DSH_PERMISSION_MODE` |  | DSH 命令权限模式（hub 按平台 permissionMode 注入；缺省 `danger-full-access`） |
 
 缺 `AG_HUB_SOCKET` / `AG_AGENT_ID` / `AG_AGENT_TOKEN` 时插件保持 inactive（Host 照常运行）。
 

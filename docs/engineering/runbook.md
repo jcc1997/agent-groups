@@ -166,7 +166,7 @@ curl -fsS https://<domain>/api/v1/health
 
 ## 5. 运行用户与权限（root 已接受；可选加固）
 
-**现状（已接受决策）**：unit 以 `User=root`、`Group=root`、`HOME=/root` 运行；`scripts/deploy.sh` 默认 `DEPLOY_USER=root`；数据目录 `/var/lib/agent-groups` 和 `/var/lib/agent-groups-node` 实际由 root 拥有；本机自动 Node、所有 Agent runtime CLI（含 agent shell/工具调用）也以 root 运行；`HOME=/root` 会让 runtime 默认回退读取 root 全局凭据目录；systemd 隔离指令未设置。Boss 于 2026-12-28 明确接受官方部署以 root 运行作为当前官方方式，不设非 root 强制要求，也不改 unit/deploy 脚本/代码；**风险、爆炸半径与部署者责任见 [SECURITY.md](../../SECURITY.md#部署运行用户与-root-运行风险已接受决策2026-12-28)**。leader/niuma 默认 `danger-full-access` 会放大风险；不建议把 root 实例共享给不受信任的用户/项目。
+**现状（已接受决策）**：unit 以 `User=root`、`Group=root`、`HOME=/root` 运行；`scripts/deploy.sh` 默认 `DEPLOY_USER=root`；数据目录 `/var/lib/agent-groups` 和 `/var/lib/agent-groups-node` 实际由 root 拥有；本机自动 Node、所有 Agent runtime CLI（含 agent shell/工具调用）也以 root 运行；`HOME=/root` 会让 runtime 默认回退读取 root 全局凭据目录；systemd 隔离指令未设置。Boss 于 2026-12-28 明确接受官方部署以 root 运行作为当前官方方式，不设非 root 强制要求，也不改 unit/deploy 脚本/代码；**风险、爆炸半径与部署者责任见 [SECURITY.md](../../SECURITY.md#部署运行用户与-root-运行风险已接受决策2026-12-28)**。所有角色（CoS/Leader/Niuma）默认 `danger-full-access` 会放大风险；不建议把 root 实例共享给不受信任的用户/项目。
 
 **可选加固（非默认要求；当前仓库未自动化，需部署者自行决定并单独授权）**：
 

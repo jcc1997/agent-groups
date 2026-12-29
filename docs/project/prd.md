@@ -438,7 +438,7 @@ flowchart TB
 | 和 Leader 说话、批准 Final Rollup 和 Proposal | `room_read` `room_say` | 房间 | 改造 |
 | 写和改白板，读写普通文档 | `board_read` `board_edit` `knowledge_*` | 文档、知识和白板 | 白板改造，文档沿用 |
 | 改 skill，包括自己的 | `skill_update` 等 | skill 和提示词 | 沿用 |
-| 看代码、跑检查 | 自己的 shell | Runtime 驱动 | 改造，现在默认权限较低 |
+| 看代码、跑检查 | 自己的 shell | Runtime 驱动 | 沿用；runtime 启动默认 `danger-full-access` |
 
 ### Leader 的工具
 

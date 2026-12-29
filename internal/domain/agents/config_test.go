@@ -425,9 +425,9 @@ func TestPromptV10BuiltinSkills(t *testing.T) {
 	}
 }
 
-// TestPermissionModeDefaults pins the 2026-12-18 permission policy: leader and
-// niuma default to full tool access (the self-bootstrap blockers), cos
-// keeps the tighter workspace-write mode; an explicit config value wins.
+// TestPermissionModeDefaults pins the permission policy: runtime startup
+// defaults to danger-full-access for every role (leader, niuma, cos); an
+// explicit workspace-write config stays restricted.
 func TestPermissionModeDefaults(t *testing.T) {
 	if got := EffectiveLeader(Config{}).PermissionMode; got != "danger-full-access" {
 		t.Fatalf("leader default permissionMode = %q, want danger-full-access", got)
@@ -438,8 +438,11 @@ func TestPermissionModeDefaults(t *testing.T) {
 	if got := EffectiveNiuma(Config{}, Config{}).PermissionMode; got != "danger-full-access" {
 		t.Fatalf("niuma default permissionMode = %q, want danger-full-access", got)
 	}
-	if got := platformDefaults(shared.RoleCoS).PermissionMode; got != "workspace-write" {
-		t.Fatalf("cos default permissionMode = %q, want workspace-write", got)
+	if got := platformDefaults(shared.RoleCoS).PermissionMode; got != "danger-full-access" {
+		t.Fatalf("cos default permissionMode = %q, want danger-full-access", got)
+	}
+	if got := EffectiveLeader(Config{Role: shared.RoleCoS, PermissionMode: "read-only"}).PermissionMode; got != "read-only" {
+		t.Fatalf("cos explicit permissionMode = %q, want read-only", got)
 	}
 	if err := Validate(Config{PermissionMode: "bogus"}); err == nil {
 		t.Fatalf("Validate accepted unknown permissionMode")

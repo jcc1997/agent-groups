@@ -541,7 +541,7 @@ func (r *conformanceRun) stagePromptMCPCredentials(t *testing.T) {
 			t.Errorf("adapter-config MCP/token env = %+v/%q, want url=%s tokenEnv=AG_AGENT_TOKEN", cfg.MCP, cfg.TokenEnv, r.mcpURL)
 		}
 		if cfg.PermissionMode != "workspace-write" {
-			t.Errorf("adapter-config permissionMode = %q, want workspace-write (never default danger-full-access)", cfg.PermissionMode)
+			t.Errorf("adapter-config permissionMode = %q, want explicit workspace-write from conformance spec", cfg.PermissionMode)
 		}
 		if cfg.Cwd != filepath.Join(r.agentDir, "work") {
 			t.Errorf("adapter-config cwd = %q, want per-agent work dir", cfg.Cwd)

@@ -724,8 +724,8 @@ func (m *Manager) validateSpec(spec *AgentSpec) error {
 		spec.Env[spec.TokenEnv] = generateToken()
 	}
 	if spec.PermissionMode == "" {
-		// ADR-0008: never default to danger-full-access.
-		spec.PermissionMode = "workspace-write"
+		// Runtime startup defaults to full access for every role/runtime.
+		spec.PermissionMode = "danger-full-access"
 	}
 	// Stage 4 remediation (B1/B2): normalize the app-composed identity/prompt
 	// contract, accepting the documented AG_AGENT_* Env fallback keys.
