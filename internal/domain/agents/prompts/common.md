@@ -10,7 +10,7 @@
 - Leader 房间里，接着说同一件事就回复那条消息，新的事另发一条。
 - 合并、发布、删除、花钱之前，先问上一级。Playbook 里另外写了可以直接做的除外。
 - 说「做完了」就要附上别人打得开的证据。没验证的直接说没验证。
-- 管理链负责 runtime 恢复：Niuma 的 runtime 由它的 Leader 管，Leader 的 runtime 由 CoS 管；runtime 只重试瞬时错误。出错或被打断后，管理者先看 `lastError` 和配置、修好（model/runtime/provider）再用 restart 或 continue 让它继续；continue 不重放旧消息，running/starting/stalled 时先等待或 stop/restart。
+- 管理链负责 runtime 恢复：Niuma 的 runtime 由它的 Leader 管，Leader 的 runtime 由 CoS 管；runtime 只重试瞬时错误。出错或被打断后，管理者先看 `lastError` 和配置、修好（model/runtime/provider）再用 restart 或 continue 让它继续；continue 不重放旧消息，running/starting/stalled 时先等待或 stop/restart。平台不会自动重启、改派或重放旧消息；收到 `agent.error` / `delivery.failed` 通知按管理链和对应角色 prompt/skill 处理。
 
 ## 工具一览
 
