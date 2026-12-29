@@ -152,13 +152,13 @@
 | 新增 / 迁移 / 删除文档 | `docs/README.md` 或 Hub 索引；移出项追加 `docs/history.md` | 同一批迁移提交 |
 | 改项目白板 | `project.board.jsonl`（不镜像到仓库） | — |
 
-### 5.3 漂移检查清单（T5 落地为轻量文档检查）
+### 5.3 漂移检查清单（落地测试：`internal/domain/agents/docs_ia_test.go`）
 
-检查对象与判据（全部要能脚本化 / 测试化）：
+检查对象与判据（全部要能脚本化 / 测试化）。第 1–4 条由 `internal/domain/agents/docs_ia_test.go` 自动检查，跑 `go test ./internal/domain/agents -run 'TestDocsIA' -count=1`：
 
 1. **仓库内部相对链接 0 broken**：扫描所有 `*.md`（排除代码块内与 Hub 运行时路径如 `/projects/...`）的 `[text](target)`，`#` 锚点、`http(s)://`、`mailto:` 跳过，相对路径目标必须存在。
 2. **`docs/README.md` 列出的项目 skill 与 `.agents/skills/*/SKILL.md` 实际目录一致**：README 中列出的名字集合 == `ls .agents/skills` 的 8 个目录名集合。
-3. **迁移文档在仓库只允许指针 / 索引，不得留正文**：§3 表中「改指针」的每个仓库路径，文件仍存在（或按表改成索引）但不超过短指针 / 索引的判据（例如：指针页除标题/说明/链接外不含正文段落；不出现迁移前正文的独有长段落）。至少断言：`docs/project/static-reviews/` 与 `docs/project/trials/` 下除 `README.md` 外没有 `*.md`；`docs/project/prd.md` 等 5 个单篇指针页文本 < 400 字节且含「Hub 项目知识库」字样。
+3. **迁移文档在仓库只允许指针 / 索引，不得留正文**：§3 表中「改指针」的每个仓库路径，文件仍存在（或按表改成索引）但不超过短指针 / 索引的判据（例如：指针页除标题/说明/链接外不含正文段落；不出现迁移前正文的独有长段落）。至少断言：`docs/project/static-reviews/` 与 `docs/project/trials/` 下除 `README.md` 外没有 `*.md`；`docs/project/prd.md` 等 5 个单篇指针页文本 < 1500 字节且含「Hub 项目知识库」字样；`docs/project/trials/evidence/` 仍保留 14 个证据 JSON。
 4. **Playbook 单一源**：仓库 `docs/project/playbook.md` 是指针页（含「Hub 项目 Playbook」且不再含六个二级标题正文）；`prompt_v10_docs_test.go` 的 Rollup 锚点仍在 `docs/glossary.md` 保留。
 5. **Hub 侧（人工 / `kb_read` 读回检查）**：迁移文档可读回、Hub 索引列出的每个路径 `kb_read` 成功、`environment.md` 不重复 `ci.md` 的工具链正文。
 
