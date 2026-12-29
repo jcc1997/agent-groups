@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -760,13 +759,8 @@ func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapsho
 		return false
 	}
 	applied, lastErr := a.sendWithRetry(ctx, agentID, deliveryText, stored.ID, stored.Seq)
-	if lastErr != nil {
-		if errors.Is(lastErr, errDeliveryCancelled) {
-			return false
-		}
-		if a.deliveryErrorTerminal(ctx, agentID, lastErr) {
-			a.failDeliveryRow(ctx, stored, a.classifyDeliverySendError(ctx, agentID, lastErr), lastErr.Error(), true)
-		} else if snapshotJSON != "" && ctx.Err() == nil {
+	if outcome := a.resolveDeliverySendOutcome(ctx, stored, lastErr); outcome != replayApplied {
+		if outcome == replayDeferred && snapshotJSON != "" && ctx.Err() == nil {
 			// Replayable system row: leave it pending and let the bounded
 			// auto-drain/hello replay retry the same row/seq.
 			a.notePendingDelivery(agentID)
