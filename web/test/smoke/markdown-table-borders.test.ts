@@ -10,21 +10,23 @@ const webRoot = process.cwd()
 const appCss = readFileSync(resolve(webRoot, 'src/styles/app.css'), 'utf8')
 const messageWidthCss = readFileSync(resolve(webRoot, 'src/styles/message-width.css'), 'utf8')
 
-/** Returns the declaration body of the rule that lists `selector` verbatim. */
-function ruleBody(css: string, selector: string): string {
+/** Returns all declaration bodies whose selector list lists `selector` verbatim. */
+function ruleBodies(css: string, selector: string): string {
+  const bodies: string[] = []
   for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const selectors = match[1]!.split(',').map((part) => part.trim())
-    if (selectors.includes(selector)) return match[2]!
+    if (selectors.includes(selector)) bodies.push(match[2]!)
   }
-  throw new Error(`missing CSS rule: ${selector}`)
+  if (bodies.length === 0) throw new Error(`missing CSS rule: ${selector}`)
+  return bodies.join(' ')
 }
 
 describe('markdown table borders', () => {
   it('generic .md-table cells get a visible theme-token border', () => {
-    const cells = ruleBody(appCss, '.md-table td')
+    const cells = ruleBodies(appCss, '.md-table td')
     expect(cells).toMatch(/border:\s*1px solid var\(--hair\)/)
     expect(cells).toMatch(/padding:\s*var\(--space-0-5\)\s+var\(--space-1-5\)/)
-    expect(ruleBody(appCss, '.md-table th')).toMatch(/background:\s*var\(--sheet-2\)/)
+    expect(ruleBodies(appCss, '.md-table th')).toMatch(/background:\s*var\(--sheet-2\)/)
   })
 
   it('border tokens resolve in both light and dark themes', () => {
@@ -39,7 +41,7 @@ describe('markdown table borders', () => {
   })
 
   it('chat-scoped tables keep their own border and are not targeted by app.css', () => {
-    expect(ruleBody(messageWidthCss, '.msg-text .md-table td')).toMatch(
+    expect(ruleBodies(messageWidthCss, '.msg-text .md-table td')).toMatch(
       /border:\s*1px solid var\(--hair\)/,
     )
     expect(appCss).not.toMatch(/\.msg-text(?:-rich)?\s+\.md-table/)
