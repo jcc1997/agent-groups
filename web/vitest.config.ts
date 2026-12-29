@@ -14,6 +14,12 @@ export default defineConfig({
     },
     setupFiles: ['./test/setup.ts'],
     include: ['test/**/*.test.ts'],
+    // Vitest defaults to a 5s test timeout and a 10s hook timeout. Under heavy
+    // load (e.g. while `go test ./...` saturates the machine) the loaded jsdom
+    // specs (board-edit, room-window-scroll) can exceed those defaults, so
+    // raise both budgets; assertions are unchanged.
+    testTimeout: 30000,
+    hookTimeout: 30000,
     clearMocks: true,
     restoreMocks: true,
     unstubEnvs: true,
