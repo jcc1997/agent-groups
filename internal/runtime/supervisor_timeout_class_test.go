@@ -321,3 +321,50 @@ func TestCodexWillRetryErrorKeepsAgentRecoverable(t *testing.T) {
 		return n >= 2
 	})
 }
+
+// S1 (#42): a timed-out turn.finished must carry the same retryable timeout
+// classification as the preceding stalled status event so downstream
+// consumers can tell an interrupted turn end from a healthy idle, while the
+// adapter-reported Status is preserved. Non-timeout finishes keep these
+// fields at their zero values.
+func TestSupervisorTimedOutTurnFinishedCarriesTimeoutClassification(t *testing.T) {
+	cases := []struct {
+		name       string
+		data       map[string]any
+		wantStatus string
+	}{
+		{"codex interrupted+timedOut", map[string]any{"reason": "interrupted", "timedOut": true}, "interrupted"},
+		{"claude timeout", map[string]any{"reason": "timeout"}, "timeout"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sup, sink := newTimeoutClassSupervisor(t)
+			emitRetryableTimeout(sup)
+			emitTurnFinishedData(sup, tc.data)
+
+			finish := sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+				return ev.Type == EventTurnFinished
+			})
+			if finish.Status != tc.wantStatus {
+				t.Fatalf("turn.finished status = %q, want %q (adapter-reported reason preserved)", finish.Status, tc.wantStatus)
+			}
+			if finish.ErrorCode != "TURN_TIMEOUT" || !finish.ErrorRetryable || !finish.ErrorRecoverable {
+				t.Fatalf("timed-out turn.finished classification = code:%q retryable:%v recoverable:%v, want TURN_TIMEOUT/true/true",
+					finish.ErrorCode, finish.ErrorRetryable, finish.ErrorRecoverable)
+			}
+		})
+	}
+}
+
+func TestSupervisorCleanTurnFinishedHasNoTimeoutClassification(t *testing.T) {
+	sup, sink := newTimeoutClassSupervisor(t)
+	emitTurnFinished(sup, "completed")
+
+	finish := sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+		return ev.Type == EventTurnFinished
+	})
+	if finish.ErrorCode != "" || finish.ErrorRetryable || finish.ErrorRecoverable {
+		t.Fatalf("clean turn.finished classification = code:%q retryable:%v recoverable:%v, want empty/false/false",
+			finish.ErrorCode, finish.ErrorRetryable, finish.ErrorRecoverable)
+	}
+}
