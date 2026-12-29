@@ -128,7 +128,7 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 	}
 	// Kick off model discovery off the handshake path so node.hello is never
 	// delayed by the 10s probe timeout; the result rides the next heartbeat.
-	ensureOpenCodeModelsAsync()
+	ensureModelsAsync()
 	helloPayload, err := json.Marshal(nodewire.Hello{
 		Protocol:     nodewire.ProtocolVersion,
 		Version:      Version,
@@ -247,7 +247,7 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 
 		case <-heartbeat.C:
 			heartbeatSeq++
-			ensureOpenCodeModelsAsync()
+			ensureModelsAsync()
 			payload, _ := json.Marshal(nodewire.Heartbeat{
 				Seq:          heartbeatSeq,
 				Epoch:        epoch,

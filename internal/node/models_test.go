@@ -76,6 +76,22 @@ func setupModelPath(t *testing.T) (dir string, modelsFile string, failFile strin
 		"cat " + modelsFile + "\n"
 	stubRuntime(t, dir, "opencode", "opencode v-stub", opencodeScript)
 	stubRuntime(t, dir, "claude", "claude v-stub", "exit 0\n")
+	// Stub codex too so an empty-runtime refresh never shells out to a real
+	// codex binary on the host. Tests can rewrite these files to drive the
+	// codex probe (see models_codex_c2_test.go).
+	codexModelsFile := filepath.Join(dir, "codex-models.json")
+	if err := os.WriteFile(codexModelsFile, []byte(`{"models":[{"slug":"codex-a"},{"slug":"codex-b"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	codexFailFile := filepath.Join(dir, "codex-fail")
+	codexCallsFile := filepath.Join(dir, "codex-calls")
+	codexScript := "echo call >> " + codexCallsFile + "\n" +
+		"if [ -f " + codexFailFile + " ]; then\n" +
+		"  echo 'secret-token=/Users/me/.codex boom' >&2\n" +
+		"  exit 3\n" +
+		"fi\n" +
+		"cat " + codexModelsFile + "\n"
+	stubRuntime(t, dir, "codex", "codex-cli 0.180.0", codexScript)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return dir, modelsFile, failFile, argsFile
 }
