@@ -152,17 +152,20 @@ async function clickLoadMore(page, testId) {
     } catch (err) {
       lastErr = err;
       // Re-render/overlay raced the pointer click; click the live DOM node.
-      const clicked = await btn
-        .evaluate((el) => {
-          if (el.disabled) return false;
-          el.click();
-          return true;
-        })
-        .catch(() => false);
+      // Use a bare DOM lookup (no locator auto-wait): the control may already
+      // be gone because the click landed and the page loaded to the start.
+      const clicked = await page.evaluate((id) => {
+        const el = document.querySelector(`[data-testid="${id}"]`);
+        if (!el || el.disabled) return false;
+        el.click();
+        return true;
+      }, testId);
       if (clicked) return true;
       await page.waitForTimeout(50);
     }
   }
+  // The control vanishing mid-click means there is nothing more to load.
+  if ((await page.getByTestId(testId).count()) === 0) return false;
   throw new Error(`click ${testId} failed: ${lastErr?.message || lastErr}`);
 }
 

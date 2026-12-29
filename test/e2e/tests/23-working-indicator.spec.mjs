@@ -86,7 +86,8 @@ test('H3 leader working indicator: current leader room, reload mid-turn, clears 
 
     // After the held turn finishes (reply arrives + turn.finished), the pill
     // clears; the real reply is persisted and no indicator text ever is.
-    await expect(page.locator('[data-testid="message-item"]').filter({ hasText: '收到:' }).first()).toBeVisible({ timeout: 25_000 });
+    // Wait past the full AG_FAKE_TURN_HOLD_MS hold plus scheduling margin.
+    await expect(page.locator('[data-testid="message-item"]').filter({ hasText: '收到:' }).first()).toBeVisible({ timeout: HOLD_MS + 20_000 });
     await expect(page.locator('[data-testid="working-indicator"] [data-testid="working-agent"]')).toHaveCount(0, { timeout: 15_000 });
     const afterMsgs = await listMessagesApi(hub, leader.roomId);
     expect(afterMsgs.some((m) => m.authorKind === 'leader' && plainText(m).includes('收到:'))).toBe(true);
