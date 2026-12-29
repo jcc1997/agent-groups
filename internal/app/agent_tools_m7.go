@@ -41,7 +41,7 @@ func registerAgentAdminTools() {
 			"name":{"type":"string","description":"可选；除非明确指定显示名，否则省略 name，由内部 names 生成器按 slug 生成展示名（如 Brave Alice），不要自己编名字"},
 			"slug":{"type":"string","description":"可选：指定 agent id（仅 leader；^[a-z0-9]+(-[a-z0-9]+)*$）"},
 			"runtime":{"type":"string","description":"dsh|codex|claude|pi|opencode|fake（leader 必填；niuma 缺省继承 leader）"},
-			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model，如 opencode-go/deepseek-v4.1-flash；Claude 为 sonnet/opus/haiku）"},
+			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model，如 opencode-go/deepseek-v4.1-flash；Claude 为 sonnet/opus/haiku；Codex 照 node_list 的 slug 原样填）"},
 			"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
 			"leaderId":{"type":"string","description":"role=niuma 时必填：所属 leader 的 agentId"},
 			"prompt":{"type":"string","description":"角色 system prompt / niuma 专属 prompt（可选；niuma 缺省回退内置 niuma-default 角色提示词）"},
@@ -61,7 +61,7 @@ func registerAgentAdminTools() {
 	registerTool("agent_update", "修改 agent 配置（name/runtime/model/provider/prompt/skills/roleTemplate/language/permissions/projectId/inherit/nodeId 等 merge patch；不能改 role；未知配置键返回 BAD_ARG；permissions 为 camelCase 键的对象，按字段深合并，例如 permissions.maxNiuma/permissions.allowCreateNiuma）。仅 cos 可调用。", `{
 		"type":"object","properties":{
 			"agentId":{"type":"string","description":"要修改的 agentId"},
-			"name":{"type":"string"},"runtime":{"type":"string"},"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
+			"name":{"type":"string"},"runtime":{"type":"string"},"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku；Codex 照 node_list 的 slug 原样填）"},"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
 			"prompt":{"type":"string"},"skills":{"type":"array","items":{"type":"string"}},
 			"roleTemplate":{"type":"string"},"language":{"type":"string","enum":["zh","en"],"description":"可选，zh|en；仅写入环境变量 AG_AGENT_LANGUAGE 作为提示，不翻译内置提示词、skill、工具描述或错误提示（均为中文）"},"permissionMode":{"type":"string","enum":["workspace-write","danger-full-access","read-only"]},
 			"personaTemplateId":{"type":"string"},
