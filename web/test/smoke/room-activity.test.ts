@@ -12,6 +12,7 @@ import { messageViews } from '../../src/lib/leaderView'
 import { resetDraftCacheForTests } from '../../src/lib/drafts'
 import { resetOutboxCacheForTests } from '../../src/lib/outbox'
 import { useAgentsStore } from '../../src/stores/agents'
+import { useDeliveryFailuresStore } from '../../src/stores/deliveryFailures'
 import { useNodesStore } from '../../src/stores/nodes'
 import { useRoomsStore } from '../../src/stores/rooms'
 import { useUiStore } from '../../src/stores/ui'
@@ -498,6 +499,93 @@ describe('RoomActivityLine: unreplied and ordering', () => {
     )
     expect(order.slice(0, 2).sort()).toEqual(['activity-error', 'activity-offline'])
     expect(order.slice(2)).toEqual(['activity-working', 'activity-unreplied'])
+  })
+})
+
+describe('RoomActivityLine: delivery failed', () => {
+  it('renders an inline failure row for a non-CoS participant without any toast', () => {
+    seedAgents([
+      makeAgent(),
+      makeAgent({ id: 'niuma-1', name: '阿牛', role: 'niuma', leaderId: 'leader-1' }),
+      makeAgent({ id: 'niuma-2', name: '阿土', role: 'niuma', leaderId: 'leader-1' }),
+    ])
+    seedTeamRoom()
+    useDeliveryFailuresStore().record({
+      agentId: 'niuma-1',
+      agentName: '阿牛',
+      roomId: 'room-team',
+      error: 'agent is error: provider down',
+    })
+    const { wrapper } = mountActivity('room-team')
+    const row = wrapper.get('[data-testid="activity-delivery-failed"]')
+    expect(row.attributes('data-agent-id')).toBe('niuma-1')
+    expect(row.classes()).toEqual(expect.arrayContaining(['activity-row', 'activity-row--error']))
+    expect(row.text()).toContain('阿牛 投递失败：agent is error: provider down')
+    expect(useUiStore().toasts).toHaveLength(0)
+  })
+
+  it('ignores failures for CoS, for non-participants, and for other rooms; resolves the name from the agents store', async () => {
+    seedAgents([
+      makeAgent(),
+      makeAgent({ id: 'niuma-1', name: '阿牛', role: 'niuma', leaderId: 'leader-1' }),
+      makeAgent({ id: 'niuma-2', name: '阿土', role: 'niuma', leaderId: 'leader-1' }),
+    ])
+    useRoomsStore().upsertRoom(
+      makeRoom({
+        id: 'room-team',
+        kind: 'office',
+        agentId: 'leader-1',
+        members: [
+          makeMember('room-team', 'leader-1', 'leader', '小周'),
+          makeMember('room-team', 'niuma-1', 'niuma', '阿牛'),
+          makeMember('room-team', 'cos-1', 'cos', 'CoS'),
+        ],
+      }),
+    )
+    const failures = useDeliveryFailuresStore()
+    // CoS target in this room is never rendered inline.
+    failures.record({ agentId: 'cos-1', agentName: 'CoS', roomId: 'room-team', error: 'cos down' })
+    // Another room's failure must not leak into this room's activity line.
+    failures.record({ agentId: 'niuma-2', agentName: '阿土', roomId: 'room-other', error: 'other room down' })
+    const { wrapper } = mountActivity('room-team')
+    expect(wrapper.find('[data-testid="activity-delivery-failed"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="activity-line"]').exists()).toBe(false)
+
+    // Only the agent id is recorded: the display name falls back to the agents store.
+    failures.record({ agentId: 'niuma-1', roomId: 'room-team', error: 'agent is error: boom' })
+    await nextTick()
+    const rows = wrapper.findAll('[data-testid="activity-delivery-failed"]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.attributes('data-agent-id')).toBe('niuma-1')
+    expect(rows[0]!.text()).toContain('阿牛 投递失败：agent is error: boom')
+
+    // Clearing the store removes the inline row (no stale failure left behind).
+    failures.clearAgent('niuma-1')
+    await nextTick()
+    expect(wrapper.find('[data-testid="activity-delivery-failed"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="activity-line"]').exists()).toBe(false)
+  })
+
+  it('keeps the delivery failure inline alongside error alerts and before the working row', () => {
+    seedAgents([
+      makeAgent({ status: 'error', statusRaw: 'error', lastError: 'provider said no', lastErrorKind: 'other' }),
+      makeAgent({ id: 'niuma-1', name: '阿牛', role: 'niuma', leaderId: 'leader-1' }),
+      makeAgent({ id: 'niuma-2', name: '阿土', role: 'niuma', leaderId: 'leader-1' }),
+    ])
+    seedTeamRoom()
+    startWorking('niuma-2', '阿土', 'room-team', 'niuma', 1)
+    useDeliveryFailuresStore().record({
+      agentId: 'niuma-1',
+      agentName: '阿牛',
+      roomId: 'room-team',
+      error: 'agent is error: boom',
+    })
+    const { wrapper } = mountActivity('room-team')
+    const order = Array.from(wrapper.get('[data-testid="activity-line"]').element.children).map(
+      (el) => (el as HTMLElement).dataset.testid,
+    )
+    expect(order).toEqual(['activity-error', 'activity-delivery-failed', 'activity-working'])
+    expect(useUiStore().toasts).toHaveLength(0)
   })
 })
 
