@@ -85,6 +85,12 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 	if status == "" {
 		return
 	}
+	// A retryable-timeout turn.finished (S1 of #42 carries the explicit
+	// classification) must not look like a healthy idle: keep the agent
+	// stalled and let the recovery path (next clean turn) clear it.
+	if isTimeoutTurnEnd(ev) {
+		status = shared.AgentStalled
+	}
 	dbCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	agent, found, err := a.store.GetAgent(dbCtx, ev.AgentID)
@@ -126,6 +132,9 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 	if fresh, ok, gerr := a.store.GetAgent(dbCtx, ev.AgentID); gerr == nil && ok {
 		agent = fresh
 	}
+	// InterruptedTurnID is an in-memory projection (not persisted); attach it
+	// before publishing the agent.status snapshot.
+	agent.InterruptedTurnID = a.interruptedTurnIDFor(agent.ID)
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": string(ev.Type)})
 	if status == shared.AgentIdle {
 		a.scheduleNoticeCheck(ctx, ev.AgentID)
@@ -162,8 +171,22 @@ func (a *App) updateLastErrorForStatus(ctx context.Context, agentID, status stri
 		// error detail: keep it visible as lastError (kind=timeout) without
 		// opening a terminal error episode/notice, until the next successful
 		// running/idle transition clears it.
-		if msg := strings.TrimSpace(ev.Error); msg != "" {
+		msg := strings.TrimSpace(ev.Error)
+		if msg == "" {
+			// A timeout-interrupted turn.finished arrives after the
+			// status=stalled event and carries no Error text. Keep the
+			// existing diagnostic if it landed; otherwise synthesize a
+			// readable reason from the explicit classification code so the
+			// stall is never left unexplained.
+			if _, has := a.lastErrorInfoFor(agentID); !has {
+				msg = stalledReasonForCode(ev.ErrorCode)
+			}
+		}
+		if msg != "" {
 			a.setLastErrorWithCode(agentID, msg, ev.ErrorCode)
+		}
+		if isTimeoutTurnEnd(ev) {
+			a.setInterruptedTurnID(agentID, ev.TurnID)
 		}
 	case shared.AgentIdle, shared.AgentRunning, shared.AgentStarting:
 		a.clearLastError(agentID)

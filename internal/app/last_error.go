@@ -77,6 +77,10 @@ func (a *App) clearLastError(agentID string) {
 	a.lastErrMu.Lock()
 	delete(a.lastErrors, agentID)
 	a.lastErrMu.Unlock()
+	// The interrupted turn id is a companion projection of a stalled timeout
+	// diagnostic; clearing lastError (recovery/healthy turn off the stall)
+	// must never leave a stale interruptedTurnId behind.
+	a.clearInterruptedTurnID(agentID)
 	if agentID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
