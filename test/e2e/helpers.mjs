@@ -322,8 +322,12 @@ export async function mcpToolError(hub, agentToken, name, args = {}) {
  * text: inline messages when small, or the materialized tmp file when the
  * result overflowed the inline cap. Useful for office rooms (boss HTTP 403).
  */
-export async function roomReadText(hub, agentToken, roomId, limit = 50) {
-  const data = await mcpTool(hub, agentToken, 'room_read', { roomId, limit });
+export async function roomReadText(hub, agentToken, roomId, limit = 50, options = {}) {
+  const args = { roomId, limit };
+  // Default stays unread-based; callers that need a deterministic window pass
+  // { afterSeq: 0 } explicitly.
+  if (options.afterSeq !== undefined) args.afterSeq = options.afterSeq;
+  const data = await mcpTool(hub, agentToken, 'room_read', args);
   if (Array.isArray(data?.messages)) {
     return { text: JSON.stringify(data.messages), messages: data.messages, data };
   }

@@ -367,7 +367,13 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     expect(recordsBefore).toHaveLength(5);
 
     await sendInCosChat(cosChat, BOSS_EDIT_REQUEST);
-    await expect(cosMessage(cosChat, COS_EDIT_DONE)).toBeVisible({ timeout: 25_000 });
+    // The edit highlight is transient (~2s): start waiting for it in parallel
+    // with the CoS completion message instead of after the mermaid asserts.
+    const updatedTarget = nodeLocator(page, targetNode.id);
+    await Promise.all([
+      expect(cosMessage(cosChat, COS_EDIT_DONE)).toBeVisible({ timeout: 25_000 }),
+      expect(updatedTarget).toHaveClass(/is-board-highlight/, { timeout: 25_000 }),
+    ]);
 
     const mermaidNode = page.locator('[data-testid="board-node"][data-node-type="mermaid"]');
     await expect(mermaidNode).toHaveCount(1, { timeout: 20_000 });
@@ -386,11 +392,9 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     expect(mermaidSvgBox.width).toBeGreaterThanOrEqual(mermaidNodeBox.width - 2);
     expect(mermaidSvgBox.height).toBeGreaterThan(90);
 
-    const updatedTarget = nodeLocator(page, targetNode.id);
     await expect(updatedTarget).toContainText('断网时也能记一笔、改一笔', { timeout: 20_000 });
 
     // Only the changed node lights up; other nodes stay as they were.
-    await expect(updatedTarget).toHaveClass(/is-board-highlight/, { timeout: 10_000 });
     for (const node of [backgroundNode, pendingNode, nextNode, edgeNode]) {
       await expect(nodeLocator(page, node.id)).not.toHaveClass(/is-board-highlight/);
     }
