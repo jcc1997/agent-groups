@@ -37,12 +37,12 @@ func (s *agentSupervisor) driverConfig() adapterproto.Config {
 	// The driver runs inside the hub process; it needs the agent directory to
 	// place the external agent-process pid file and diagnostics.
 	env["AG_AGENT_DIR"] = s.dir
-	limits := adapterproto.Limits{TurnIdleTimeoutMs: 170000, FollowupQueueMax: 20}
+	limits := adapterproto.Limits{FollowupQueueMax: 20}
 	if s.spec.Runtime == adapters.RuntimeOpencode {
 		// OpenCode applies an inactivity-based turn timeout with its own
 		// default idle budget and ceiling (see opencode.DefaultTurnTimeout /
-		// MaxTurnTimeout); do not give it the legacy 170s hard-turn default
-		// used by the other drivers.
+		// MaxTurnTimeout). The other drivers have no default whole-turn
+		// wall-clock timeout; only an explicit spec.TurnTimeoutMs opts in.
 		limits.TurnIdleTimeoutMs = int(opencode.DefaultTurnTimeout / time.Millisecond)
 	}
 	if s.spec.TurnTimeoutMs > 0 {
