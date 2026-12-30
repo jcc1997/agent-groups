@@ -193,6 +193,60 @@ contains "$out" "mode=run" "release refusal explains the run-mode holder"
 touch "$T/stop8"
 wait "$run_pid" 2>/dev/null || true
 
+# 9) stale waiters (dead PID) are pruned + hidden; live waiters still listed
+mkdir -p "$GATE/waiters"
+cat >"$GATE/waiters/1798602059.999999" <<'EOF'
+PID=999999
+OWNER=ghost-waiter
+LABEL=old-wait
+STARTED_EPOCH=1798602059
+COMMAND=make check
+EOF
+cat >"$GATE/waiters/1.$$" <<EOF
+PID=$$
+OWNER=alive-waiter
+LABEL=live-wait
+STARTED_EPOCH=$(date +%s)
+COMMAND=make verify
+EOF
+out="$(hg status 2>&1)"
+contains "$out" "pruned stale waiters (dead pid): 1" "status reports pruning the dead waiter"
+case "$out" in
+  *"ghost-waiter"*) fail "status still lists the dead waiter ($out)" ;;
+  *) ok "status omits the dead waiter" ;;
+esac
+if [ ! -e "$GATE/waiters/1798602059.999999" ]; then ok "dead waiter file removed"; else fail "dead waiter file still present"; fi
+contains "$out" "alive-waiter" "status still lists the alive waiter"
+rm -f "$GATE/waiters/1.$$"
+
+# a queued acquire prunes dead waiter files too (register_waiter path)
+cat >"$GATE/waiters/2.999998" <<'EOF'
+PID=999998
+OWNER=ghost-waiter2
+LABEL=old-wait2
+STARTED_EPOCH=1
+COMMAND=make check
+EOF
+hg acquire --owner alice --label hold9 --ttl 60 >/dev/null 2>&1
+queued_nine="$T/queued9.log"
+hg acquire --owner bob --label queue9 --max-wait 25 --print-interval 1 >"$queued_nine" 2>&1 &
+queued_nine_pid=$!
+BG_PIDS="$BG_PIDS $queued_nine_pid"
+pruned_by_acquire=0
+for i in $(seq 1 50); do
+  if [ ! -e "$GATE/waiters/2.999998" ]; then pruned_by_acquire=1; break; fi
+  sleep 0.2
+done
+if [ "$pruned_by_acquire" = "1" ]; then ok "queued acquire prunes dead waiter"; else fail "queued acquire did not prune dead waiter"; fi
+if grep -q "pruned 1 stale waiter" "$queued_nine" 2>/dev/null; then
+  ok "queued acquire reports the prune"
+else
+  fail "queued acquire prune not reported: $(cat "$queued_nine" 2>/dev/null || true)"
+fi
+hg release >/dev/null 2>&1 # release alice -> bob acquires
+wait "$queued_nine_pid" 2>/dev/null || true
+hg release >/dev/null 2>&1 # release bob
+
 echo
 if [ "$FAILURES" -ne 0 ]; then
   echo "heavy-gate tests: $((CHECKS - FAILURES))/$CHECKS passed, $FAILURES failed" >&2

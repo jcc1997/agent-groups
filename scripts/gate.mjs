@@ -30,6 +30,18 @@ const RECORD_COLUMNS = [
   'duration_s', 'owner', 'load', 'classify', 'evidence',
 ];
 
+// classifyCheckResult maps a heavy-gate / check exit code to the records.tsv
+// `classify` column. 124 is heavy-gate's max-wait timeout (waited in the queue
+// too long — gate/infra, not a product failure); 75 is `--no-wait` rejected
+// while busy. Every other non-zero code is a real check/product failure.
+// `result` keeps the plain passed/failed spelling for the reuse rules.
+export function classifyCheckResult(code) {
+  if (code === 0) return 'clean';
+  if (code === 124) return 'gate-timeout';
+  if (code === 75) return 'gate-busy';
+  return 'product-fail';
+}
+
 function usage() {
   console.error('usage: node scripts/gate.mjs [--base <ref>] [--dry-run]');
   console.error('       (env: GATE_BASE=<ref> GATE_DRY=1)');
@@ -189,7 +201,7 @@ export function main(argv = process.argv.slice(2)) {
     console.log(`gate: run [${item.id}] ${item.command}`);
     const res = spawnSync(
       'bash',
-      ['scripts/heavy-gate.sh', 'run', '--owner', owner, '--label', 'gate', '--', 'bash', '-lc', item.command],
+      ['scripts/heavy-gate.sh', 'run', '--owner', owner, '--label', 'gate', '--', 'bash', '-c', item.command],
       { cwd: ROOT, stdio: ['ignore', fd, fd], env: process.env },
     );
     fs.closeSync(fd);
@@ -198,6 +210,7 @@ export function main(argv = process.argv.slice(2)) {
     const code = res.status === null ? 1 : res.status;
     const ok = code === 0;
     const result = ok ? 'passed' : 'failed';
+    const classify = classifyCheckResult(code);
     appendRecord({
       time: isoUtc(new Date()),
       sha,
@@ -208,14 +221,14 @@ export function main(argv = process.argv.slice(2)) {
       duration_s: durationS,
       owner,
       load,
-      classify: ok ? 'clean' : 'product-fail',
+      classify,
       evidence: logRel,
     });
     rows.push({ id: item.id, result, duration_s: durationS, evidence: logRel });
     console.log(`gate: ${result} [${item.id}] in ${durationS}s (log ${logRel})`);
     if (!ok) {
       printSummary(rows, total);
-      console.error(`gate: FAILED [${item.id}] exit=${code} log=${logRel}`);
+      console.error(`gate: FAILED [${item.id}] exit=${code} classify=${classify} log=${logRel}`);
       return code;
     }
   }

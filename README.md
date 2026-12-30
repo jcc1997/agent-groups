@@ -6,16 +6,18 @@
 
 它运行在你自己的机器上，支持 Claude Code、Codex、Pi、DSH 和 OpenCode，数据默认留在本地。产品正在按 [restart 设计](docs/project/prd.md) 推进第一个可用版本。
 
+> 注：需求 / 概念 / 方法论 / 记录等正文在 Hub 项目知识库维护；下面链到仓库路径的多为指针页，去哪看见 [文档索引](docs/README.md) 与 [文档分工与信息架构](docs/information-architecture.md)。
+
 ## 怎么开始看
 
 | 你想 | 看这里 |
 |---|---|
-| 了解产品要做什么 | [restart 设计](docs/project/prd.md) |
-| 知道这个阶段要交出什么 | [当前目标](docs/project/strategy.md) |
-| 理解方法论 | [核心概念](docs/concepts.md) |
+| 了解产品要做什么 | [restart 设计](docs/project/prd.md)（正文在 Hub 项目知识库 `project/prd.md`） |
+| 知道这个阶段要交出什么 | [当前目标](docs/project/strategy.md)（正文在 Hub 项目知识库 `project/strategy.md`） |
+| 理解方法论 | [核心概念](docs/concepts.md)（正文在 Hub 项目知识库 `concepts.md`） |
 | 参与开发（人或 Agent） | [AGENTS.md](AGENTS.md) |
 | 查所有文档 | [文档索引](docs/README.md) |
-| 知道为什么做它 | [创始人来信](FOUNDERS-LETTER.md) |
+| 知道为什么做它 | [创始人来信](FOUNDERS-LETTER.md)（正文在 Hub 项目知识库 `founders-letter.md`） |
 
 ## 开发入口
 

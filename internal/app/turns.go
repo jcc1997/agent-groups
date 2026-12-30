@@ -52,6 +52,11 @@ type obsSpanHandle struct {
 // turn.started event. In that case the tool call already opened the turn
 // (active=true); a late turn.started must not wipe its visible/no_reply mark
 // or the reply contract would misclassify the turn and send a bogus reminder.
+//
+// The previous turn.finished may also still be queued when the new turn's tool
+// call arrives: consumeTurnFinished clears the mark that decided the previous
+// turn and leaves an early mark for the next turn in place. A turn.started
+// that finds such a mark must keep it for the same reason.
 func (a *App) turnStarted(agentID string) {
 	a.turnsMu.Lock()
 	defer a.turnsMu.Unlock()
@@ -61,6 +66,12 @@ func (a *App) turnStarted(agentID string) {
 		a.turns[agentID] = st
 	}
 	if st.active {
+		return
+	}
+	if st.visible || st.noReply {
+		st.active = true
+		st.startedAt = time.Now().UTC()
+		st.usage = nil
 		return
 	}
 	st.visible = false
@@ -112,9 +123,31 @@ func (a *App) markTurnNoReply(agentID string) {
 	st.noReply = true
 }
 
-// turnFinished evaluates the reply contract and returns the projected outcome.
-func (a *App) turnFinished(ctx context.Context, agentID string) *shared.LastTurn {
+// turnOutcome is the reply-contract result consumed from the turn state plus
+// the inputs the deferred side effects (turn record, reminder, status event)
+// need. Consuming the state is synchronous with the runtime turn.finished
+// event; the side effects run after the status projections.
+type turnOutcome struct {
+	last         *shared.LastTurn
+	sendReminder bool
+	startedAt    time.Time
+	deliveryIDs  []string
+	span         obs.Span
+	usage        map[string]any
+}
+
+// consumeTurnFinished evaluates the reply contract for the finishing turn.
+//
+// It is called synchronously when the turn.finished runtime event arrives,
+// before the slower status/DB projections: otherwise a tool call from the
+// NEXT turn (MCP HTTP) can land while this turn is still being processed,
+// get folded into this turn's state, and then be wiped by the next
+// turn.started, misclassifying that turn as deliveredNoReply plus a bogus
+// reminder. Only the mark that decided this turn's outcome is cleared; an
+// early mark for the next turn survives for its own turn.started/finished.
+func (a *App) consumeTurnFinished(agentID string) turnOutcome {
 	a.turnsMu.Lock()
+	defer a.turnsMu.Unlock()
 	st := a.turns[agentID]
 	if st == nil {
 		st = &turnState{}
@@ -129,14 +162,6 @@ func (a *App) turnFinished(ctx context.Context, agentID string) *shared.LastTurn
 	}
 	last := &shared.LastTurn{Status: status, RoomID: st.roomID, At: now.UTC().Format(time.RFC3339)}
 	st.last = last
-	st.active = false
-	st.manualRetryFor = ""
-	startedAt := st.startedAt
-	deliveryIDs := append([]string{}, st.deliveryIDs...)
-	span := st.span
-	st.span = obs.Span{}
-	usage := st.usage
-	st.usage = nil
 	sendReminder := false
 	if !st.visible && !st.noReply {
 		if !st.reminded && (st.lastRemind.IsZero() || now.Sub(st.lastRemind) > reminderCooldown) {
@@ -147,30 +172,65 @@ func (a *App) turnFinished(ctx context.Context, agentID string) *shared.LastTurn
 	} else {
 		st.reminded = false
 	}
-	a.turnsMu.Unlock()
-
-	duration := time.Since(startedAt)
-	if !startedAt.IsZero() {
-		a.turnRecordEnd(ctx, agentID, last, deliveryIDs, duration, usage)
+	// Consume only the mark that decided this turn: an early mark for the next
+	// turn stays in place for its own turn.started/turn.finished.
+	if st.visible {
+		st.visible = false
+		st.roomID = ""
+	} else if st.noReply {
+		st.noReply = false
 	}
-	if span.Valid() {
-		endSpan(span, map[string]any{
-			"outcome":     outcomeAttr(status),
+	st.active = false
+	st.manualRetryFor = ""
+	startedAt := st.startedAt
+	deliveryIDs := append([]string{}, st.deliveryIDs...)
+	span := st.span
+	st.span = obs.Span{}
+	usage := st.usage
+	st.usage = nil
+	return turnOutcome{
+		last:         last,
+		sendReminder: sendReminder,
+		startedAt:    startedAt,
+		deliveryIDs:  deliveryIDs,
+		span:         span,
+		usage:        usage,
+	}
+}
+
+// turnFinishedSideEffects applies the record/reminder/status effects of an
+// already-consumed turn outcome.
+func (a *App) turnFinishedSideEffects(ctx context.Context, agentID string, out turnOutcome) *shared.LastTurn {
+	duration := time.Since(out.startedAt)
+	if !out.startedAt.IsZero() {
+		a.turnRecordEnd(ctx, agentID, out.last, out.deliveryIDs, duration, out.usage)
+	}
+	if out.span.Valid() {
+		endSpan(out.span, map[string]any{
+			"outcome":     outcomeAttr(out.last.Status),
 			"duration_ms": duration.Milliseconds(),
-			"room.id":     last.RoomID,
+			"room.id":     out.last.RoomID,
 		})
 	}
-	if sendReminder {
+	if out.sendReminder {
 		a.dispatcher.enqueueSystem(agentID, reminderText)
-		a.audit(ctx, a.store, "system", "turn.no_reply_reminder", agentID, map[string]any{"at": last.At})
+		a.audit(ctx, a.store, "system", "turn.no_reply_reminder", agentID, map[string]any{"at": out.last.At})
 	}
-	if status == turnStatusDeliveredNoReply || status == turnStatusNoReply {
+	if out.last.Status == turnStatusDeliveredNoReply || out.last.Status == turnStatusNoReply {
 		if agent, found, err := a.store.GetAgent(ctx, agentID); err == nil && found {
-			a.publish("agent.status", map[string]any{"agent": agent, "reason": status})
+			a.publish("agent.status", map[string]any{"agent": agent, "reason": out.last.Status})
 		}
 	}
 	a.scheduleNoticeCheck(ctx, agentID)
-	return last
+	return out.last
+}
+
+// turnFinished consumes the turn state and applies its side effects. Callers
+// that can run the status projections in between (the runtime event loop)
+// should call consumeTurnFinished first and turnFinishedSideEffects in a defer.
+func (a *App) turnFinished(ctx context.Context, agentID string) *shared.LastTurn {
+	out := a.consumeTurnFinished(agentID)
+	return a.turnFinishedSideEffects(ctx, agentID, out)
 }
 
 // lastTurn returns the last turn projection (nil when no turn yet).

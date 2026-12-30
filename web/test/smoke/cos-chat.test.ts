@@ -885,6 +885,75 @@ describe('CoSChat quotes, busy send, unread and errors', () => {
     expect(chat.unreadCount).toBe(0)
   })
 
+  it('does not mark history loaded after a refresh as unread, but still counts later CoS replies (226)', async () => {
+    const { wrapper, hub } = await mountChat({ holdMessages: true })
+    const chat = useCosChatStore()
+    const rooms = useRoomsStore()
+    // Initial run happens before the boss room loads: the watcher must not seed
+    // yet, otherwise the history below becomes "new" unread messages.
+    expect(chat.state).toBe('hidden')
+    expect(chat.unreadCount).toBe(0)
+    expect(rooms.messagesOf('room-boss')).toHaveLength(0)
+
+    hub.state.messages = [
+      {
+        id: 'hist-1',
+        seq: 1,
+        author: 'boss',
+        authorKind: 'boss',
+        kind: 'text',
+        content: ['刷新前的提问'],
+        ts: '2026-12-26T01:00:01Z',
+      },
+      {
+        id: 'hist-2',
+        seq: 2,
+        author: 'cos-1',
+        authorKind: 'cos',
+        kind: 'text',
+        content: ['历史回复一'],
+        ts: '2026-12-26T01:00:02Z',
+      },
+      {
+        id: 'hist-3',
+        seq: 3,
+        author: 'cos-1',
+        authorKind: 'cos',
+        kind: 'text',
+        content: ['历史回复二'],
+        ts: '2026-12-26T01:00:03Z',
+      },
+    ]
+    hub.state.nextSeq = 3
+    hub.releaseMessages()
+    await flushPromises()
+    await nextTick()
+
+    expect(rooms.messagesOf('room-boss')).toHaveLength(3)
+    expect(chat.state).toBe('hidden')
+    expect(chat.unreadCount).toBe(0)
+    expect(wrapper.find('[data-testid="cos-chat-message-context"]').exists()).toBe(false)
+
+    // A genuinely new CoS reply after the baseline still counts as unread.
+    rooms.applyIncomingMessage({
+      roomId: 'room-boss',
+      message: {
+        id: 'new-cos-1',
+        seq: 4,
+        author: 'cos-1',
+        authorKind: 'cos',
+        kind: 'text',
+        content: ['刷新后的新回复'],
+        ts: '2026-12-26T01:00:04Z',
+      },
+    })
+    await nextTick()
+    expect(chat.unreadCount).toBe(1)
+    chat.setOpen(true)
+    await nextTick()
+    expect(chat.unreadCount).toBe(0)
+  })
+
   it('shows the error/offline reason and supports restart plus lightweight model change', async () => {
     const { wrapper, hub } = await mountChat({
       agent: {
