@@ -456,6 +456,34 @@ func TestReleaseWorkflowGatesDeploy(t *testing.T) {
 	doc, _ := loadWorkflowYAML(t, rel)
 	assertReadOnlyPermissions(t, rel, doc)
 
+	// Release train (#3): a v* tag push and a manual workflow_dispatch both run
+	// the pipeline automatically, and every release run shares one non-cancelling
+	// deploy lock so at most one production deploy is in flight at a time.
+	onNode := mapGet(doc, "on")
+	if onNode == nil {
+		t.Fatalf("%s: missing on: trigger", rel)
+	}
+	if mapGet(onNode, "workflow_dispatch") == nil {
+		t.Errorf("%s: missing workflow_dispatch trigger (manual dispatch shares the release train)", rel)
+	}
+	pushNode := mapGet(onNode, "push")
+	if pushNode == nil {
+		t.Fatalf("%s: missing on.push (v* tag trigger)", rel)
+	}
+	if tags := stringList(mapGet(pushNode, "tags")); len(tags) == 0 || tags[0] != "v*" {
+		t.Errorf("%s: on.push.tags = %v, want [v*]", rel, tags)
+	}
+	conc := mapGet(doc, "concurrency")
+	if conc == nil {
+		t.Fatalf("%s: missing top-level concurrency (one production deploy at a time)", rel)
+	}
+	if g := scalarString(mapGet(conc, "group")); g != "agent-groups-deploy" {
+		t.Errorf("%s: concurrency.group = %q, want agent-groups-deploy (tag and workflow_dispatch share one deploy lock)", rel, g)
+	}
+	if c := scalarString(mapGet(conc, "cancel-in-progress")); c != "false" {
+		t.Errorf("%s: concurrency.cancel-in-progress = %q, want false (never cancel an in-flight production deploy)", rel, c)
+	}
+
 	jobs := workflowJobs(t, doc)
 	assertJobsHaveTimeout(t, rel, jobs)
 
@@ -619,6 +647,29 @@ func TestReleaseWorkflowGatesDeploy(t *testing.T) {
 	if !jobContainsSubstring(deploy, "${{ secrets.DEPLOY_SSH_KEY }}") ||
 		!jobContainsSubstring(deploy, "${{ secrets.DEPLOY_KNOWN_HOSTS }}") {
 		t.Errorf("%s deploy job: must configure deploy SSH from repository secrets", rel)
+	}
+
+	// A failed tag is spent: ancestry/verify/build failures must say so on the
+	// run summary so nobody reruns or re-pushes the same tag.
+	for _, name := range []string{"ancestry", "verify", "build"} {
+		steps := decodeSteps(jobs[name])
+		if _, ok := findStep(steps, func(s workflowStep) bool {
+			return s.ifCond == "failure()" &&
+				strings.Contains(s.run, "GITHUB_STEP_SUMMARY") &&
+				strings.Contains(s.run, "不复用")
+		}); !ok {
+			t.Errorf("%s %s job: missing failure() step that marks the failed tag as not reusable on the run summary", rel, name)
+		}
+	}
+	// The deploy job records the release-train outcome even when the deploy
+	// failed: success means the tag auto-deployed, failure means the tag is
+	// spent (do not reuse it) while the release record artifact is still saved.
+	if _, ok := findStep(deploySteps, func(s workflowStep) bool {
+		return s.ifCond == "always()" &&
+			strings.Contains(s.run, "GITHUB_STEP_SUMMARY") &&
+			strings.Contains(s.run, "不复用")
+	}); !ok {
+		t.Errorf("%s deploy job: missing if: always() release-train outcome step (success summary / failed tag not reusable)", rel)
 	}
 }
 
