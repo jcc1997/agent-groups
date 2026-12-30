@@ -141,18 +141,28 @@ func (a *App) recordRecoveryAttempt(ctx context.Context, agentID, action, result
 // never named.
 func agentErrorNoticeHint(kind, targetRole, recipientRole string) string {
 	modelUnavailable := kind == "model_unavailable"
+	initTimeout := kind == "init_timeout"
 	switch {
 	case targetRole == shared.RoleNiuma && recipientRole == shared.RoleLeader:
+		if initTimeout {
+			return "你名下 Niuma 启动超时：codex app-server initialize 超时，多半是节点负载高/启动慢；平台不自动重试，可稍后（等负载降下来）用 worker_continue 让它继续，或用 worker_restart 重启，并检查该节点负载；反复出现时找 CoS。"
+		}
 		if modelUnavailable {
 			return "你名下 Niuma 出错：先用 worker_list 看它的 lastError 和配置；模型不可用时先用 node_list 查看该机器/运行时可用模型，再用 worker_config 修 model（必要时改 runtime/provider）；修好后用 worker_continue 让它继续，或用 worker_restart 重启。要换节点、权限或凭据时找 CoS。"
 		}
 		return "你名下 Niuma 出错：先用 worker_list 看它的 lastError 和配置，用 worker_config 修 model/runtime/provider（模型不可用时先用 node_list 查看该机器/运行时可用模型）；修好后用 worker_continue 让它继续，或用 worker_restart 重启。要换节点、权限或凭据时找 CoS。"
 	case targetRole == shared.RoleNiuma && recipientRole == shared.RoleCoS:
+		if initTimeout {
+			return "已通知它的 Leader 处理：codex app-server initialize 超时，多半是节点负载高/启动慢；平台不自动重试，Leader 可稍后用 worker_continue 让它继续或 worker_restart 重启，并检查负载。仅在 Leader 无法处理（换节点/权限/凭据）时协助：请 CoS 用 agent_get/agent_continue 兜底；正常链由 Leader 处理 Niuma，worker_* 仅 Leader 可调用。"
+		}
 		if modelUnavailable {
 			return "已通知它的 Leader 处理（查 lastError、用 node_list 看该机器可用模型、修配置后让 Niuma 继续）。仅在 Leader 需要换节点/权限/凭据或无法处理时协助：请 CoS 用 agent_get/agent_update 修 model/runtime/provider（必要时用 agent_restart/agent_continue 兜底），并让 Leader 用 worker_continue 发起继续；正常链由 Leader 处理 Niuma，worker_* 仅 Leader 可调用。"
 		}
 		return "已通知它的 Leader 处理（查 lastError、修配置后用 worker_continue 让 Niuma 继续或 worker_restart 重启）。仅在 Leader 需要换节点/权限/凭据或无法处理时协助：请 CoS 用 agent_get/agent_update 修 model/runtime/provider（必要时先用 node_list 看可用模型，并用 agent_restart/agent_continue 兜底），并让 Leader 用 worker_continue 发起继续；正常链由 Leader 处理 Niuma，worker_* 仅 Leader 可调用。"
 	case targetRole == shared.RoleLeader && recipientRole == shared.RoleCoS:
+		if initTimeout {
+			return "请 CoS 用 agent_get 看该 Leader 的 lastError；codex app-server initialize 超时，多半是节点负载高/启动慢，平台不自动重试——可稍后用 agent_continue 让它继续、或 agent_restart 重启，并检查该节点负载。"
+		}
 		if modelUnavailable {
 			return "请 CoS 用 agent_get 看该 Leader 的 lastError 和配置；模型不可用时先用 node_list 查看该机器/运行时可用模型，再用 agent_update 修 model（必要时改 runtime/provider）；修好后用 agent_continue 让它继续，或用 agent_restart 重启。"
 		}

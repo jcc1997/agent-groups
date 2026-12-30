@@ -27,6 +27,10 @@ func classifyLastErrorKind(code string) string {
 		return "model_unavailable"
 	case runtime.CodeAuthRequired:
 		return "auth"
+	case runtime.CodeRuntimeInitTimeout:
+		// Adapter process started but never finished its initialize handshake
+		// (usually host load / slow startup) — distinct from generic other.
+		return "init_timeout"
 	case "TURN_TIMEOUT", "TURN_TIMEOUT_ESCALATED":
 		return "timeout"
 	case shared.CodeNodeOffline:
