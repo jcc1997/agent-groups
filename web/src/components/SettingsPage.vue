@@ -26,6 +26,7 @@ import { useSitesStore } from '../stores/sites'
 import { useUiStore } from '../stores/ui'
 import type { PageProps } from '../types'
 import '../styles/settings.css'
+import AgentKnowledgeSection from './settings/AgentKnowledgeSection.vue'
 import NodesSection from './settings/NodesSection.vue'
 import NotificationsSection from './settings/NotificationsSection.vue'
 import PromptTemplatesSection from './settings/PromptTemplatesSection.vue'
@@ -595,6 +596,7 @@ onBeforeUnmount(() => {
                 <span class="knowledge-dir-note">{{ dir.note }}</span>
               </div>
             </div>
+            <AgentKnowledgeSection />
             <div class="def-row">
               <div>
                 <div class="def-k">日志级别</div>
