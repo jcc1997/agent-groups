@@ -236,6 +236,12 @@ type App struct {
 	errClassMu sync.Mutex
 	errClasses map[string]agentErrorClass
 
+	// compactIntents is the in-memory per-agent compact intent state machine
+	// (#54 C2a: requested -> queued -> running -> done | failed). Never
+	// persisted (no DB schema change); every transition writes an audit row.
+	compactMu      sync.Mutex
+	compactIntents map[string]compactIntent
+
 	// boardMu serialises whiteboard read-modify-write (content truth is markdown,
 	// D4 §2.2: single-process mutex is the serialization point).
 	boardMu sync.Mutex
@@ -313,6 +319,7 @@ func New(d Deps) *App {
 		runtimeFatal:      map[string]int64{},
 		lastErrors:        map[string]agentLastError{},
 		errClasses:        map[string]agentErrorClass{},
+		compactIntents:    map[string]compactIntent{},
 		rateWindows:       map[string][]time.Time{},
 		startedAt:         time.Now().UTC(),
 		log:               logger,

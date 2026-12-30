@@ -316,6 +316,8 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 			// (its active process may predate a config change); run it async
 			// after this call releases the lifecycle lock.
 			a.triggerPendingRestart(ctx, agentID)
+			// A queued compact intent (#54 C2a) runs now that the agent is idle.
+			a.triggerPendingCompact(ctx, agentID)
 			agent.Status = shared.AgentIdle
 			agent.UpdatedAt = now
 			return agent, nil
@@ -428,6 +430,8 @@ func (a *App) startAgent(ctx context.Context, agentID, recoveryAction string, at
 		// flight is a real queued intent: apply it now that the agent is idle
 		// (async; the lifecycle lock is still held here for a moment).
 		a.triggerPendingRestart(ctx, agentID)
+		// A queued compact intent (#54 C2a) runs now that the agent is idle.
+		a.triggerPendingCompact(ctx, agentID)
 		return started, nil
 	}
 	now := nowString()
