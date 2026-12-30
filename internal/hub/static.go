@@ -68,6 +68,13 @@ func newSPAHandler(dist fs.FS) http.Handler {
 			if strings.HasSuffix(rel, "index.html") {
 				w.Header().Set("Cache-Control", "no-store")
 			}
+			// Web app manifests must be served with a JSON MIME type or Chrome
+			// rejects them (under nosniff) and falls back to the origin as the
+			// installed app name. Do not rely on mime.TypeByExtension, which
+			// varies by host OS (text/plain on Linux, text/javascript on macOS).
+			if strings.EqualFold(path.Ext(rel), ".webmanifest") {
+				w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}

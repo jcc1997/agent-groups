@@ -19,6 +19,7 @@ import {
 } from '../../lib/roomIdentity'
 import router, { routePath } from '../../router'
 import { useAgentsStore } from '../../stores/agents'
+import { useDeliveryFailuresStore } from '../../stores/deliveryFailures'
 import { useNodesStore } from '../../stores/nodes'
 import { useRoomsStore } from '../../stores/rooms'
 import { useUiStore } from '../../stores/ui'
@@ -46,6 +47,7 @@ const nodes = useNodesStore()
 const rooms = useRoomsStore()
 const ui = useUiStore()
 const working = useWorkingStore()
+const deliveryFailures = useDeliveryFailuresStore()
 
 const room = computed(() => rooms.roomsById[props.roomId])
 
@@ -290,8 +292,25 @@ const unrepliedItems = computed(() =>
     (item): item is ParticipantState & { status: 'unreplied' } => item.status === 'unreplied',
   ),
 )
+// Non-CoS delivery failures (SSE delivery.failed) for this room's participants:
+// shown inline instead of a global toast. CoS failures are never recorded here
+// and are filtered out defensively if injected directly.
+const deliveryFailureItems = computed(() => {
+  const participants = new Set(participantIds.value)
+  return deliveryFailures
+    .failuresInRoom(props.roomId)
+    .filter((item) => item.agentId && participants.has(item.agentId) && !isExcluded(item.agentId))
+})
+function deliveryFailureName(item: { agentId: string; agentName: string }): string {
+  if (item.agentName && item.agentName !== item.agentId) return item.agentName
+  return nameOf(item.agentId) || item.agentName || item.agentId
+}
 const hasContent = computed(
-  () => alerts.value.length > 0 || workingItems.value.length > 0 || unrepliedItems.value.length > 0,
+  () =>
+    alerts.value.length > 0 ||
+    deliveryFailureItems.value.length > 0 ||
+    workingItems.value.length > 0 ||
+    unrepliedItems.value.length > 0,
 )
 
 const workingNames = computed(() => workingItems.value.map((item) => item.name).join('、'))
@@ -392,6 +411,17 @@ function changeModel(id: string): void {
         <span class="activity-copy"><b class="activity-name">{{ item.name }}</b> 离线：{{ item.reason }}</span>
       </div>
     </template>
+
+    <div
+      v-for="item in deliveryFailureItems"
+      :key="`delivery:${item.agentId}`"
+      class="activity-row activity-row--error activity-row--delivery-failed"
+      data-testid="activity-delivery-failed"
+      :data-agent-id="item.agentId"
+    >
+      <Avatar :name="deliveryFailureName(item)" :seed="item.agentId" size="sm" class="activity-avatar" />
+      <span class="activity-copy"><b class="activity-name">{{ deliveryFailureName(item) }}</b> 投递失败：{{ item.error }}</span>
+    </div>
 
     <div
       v-if="workingItems.length"

@@ -40,8 +40,9 @@ const (
 
 	defaultModel = "haiku"
 
-	defaultTurnTimeout = 175 * time.Second
-	maxTurnTimeout     = 180 * time.Second
+	// maxTurnTimeout is the ceiling for an explicit opt-in turn timeout; the
+	// default is disabled (no whole-turn wall-clock timer).
+	maxTurnTimeout = 30 * time.Minute
 
 	startupGrace       = 250 * time.Millisecond
 	resumeStartupGrace = 1200 * time.Millisecond
@@ -234,12 +235,12 @@ func New(cfg Config) (*Adapter, error) {
 			return nil, fmt.Errorf("generate session id: %w", err)
 		}
 	}
-	turnTimeout := defaultTurnTimeout
+	var turnTimeout time.Duration
 	if cfg.TurnTimeoutMs > 0 {
 		turnTimeout = time.Duration(cfg.TurnTimeoutMs) * time.Millisecond
-	}
-	if turnTimeout <= 0 || turnTimeout > maxTurnTimeout {
-		turnTimeout = defaultTurnTimeout
+		if turnTimeout > maxTurnTimeout {
+			turnTimeout = maxTurnTimeout
+		}
 	}
 	a := &Adapter{
 		cfg:         cfg,
@@ -267,13 +268,11 @@ func newTurnEngine(a *Adapter) *adapterutil.TurnEngine {
 	if a.cfg.Limits.FollowupQueueMax > 0 {
 		limit = a.cfg.Limits.FollowupQueueMax
 	}
-	timeout := a.turnTimeout
-	if timeout <= 0 {
-		timeout = defaultTurnTimeout
-	}
+	// a.turnTimeout <= 0 means no timer: TurnEngine's newTimer returns nil and
+	// the adapter never arms a whole-turn wall-clock deadline.
 	engine := adapterutil.NewTurnEngine(adapterutil.TurnEngineConfig{
 		QueueLimit:      limit,
-		TurnTimeout:     timeout,
+		TurnTimeout:     a.turnTimeout,
 		MaxOrphanSteers: maxQueuedSends,
 	})
 	engine.SetHost(turnHost{a: a})
@@ -330,7 +329,11 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 	if stdin == nil {
 		stdin = os.Stdin
 	}
-	a.logf("start claude-adapter model=%s session=%s cwd=%s timeout=%s", a.cfg.Model, a.sessionID, a.cwd, a.turnTimeout)
+	timeoutLabel := "disabled"
+	if a.turnTimeout > 0 {
+		timeoutLabel = a.turnTimeout.String()
+	}
+	a.logf("start claude-adapter model=%s session=%s cwd=%s timeout=%s", a.cfg.Model, a.sessionID, a.cwd, timeoutLabel)
 	bin, err := resolveClaudeBin(a.cfg.ClaudeBin)
 	if err != nil {
 		a.fatalExit(ctx, "RUNTIME_NOT_FOUND", err.Error())

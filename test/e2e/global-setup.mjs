@@ -30,6 +30,7 @@ import {
   stopHarnessInstance,
 } from './fixtures/harness-lifecycle.mjs';
 import { cleanupIsolatedRegistry } from './fixtures/harness-registry.mjs';
+import { waitForLocalNodeOnline } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
@@ -161,6 +162,10 @@ export default async function globalSetup() {
       logFile,
       startedAt: new Date().toISOString(),
     };
+    // The hub can be healthy before its auto-started local execution node has
+    // connected; wait for the node so the first test's agent/cos POSTs never
+    // race NODE_OFFLINE.
+    await waitForLocalNodeOnline(state, 'local node online before shared hub is ready');
     const tmpState = `${stateFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmpState, JSON.stringify(state, null, 2));
     fs.renameSync(tmpState, stateFile);

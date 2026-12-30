@@ -122,6 +122,27 @@ func TestDocumentedRequestCardExamplesValidate(t *testing.T) {
 	}
 }
 
+// TestAgentGuidanceNamingToolDescriptions pins #20 T1: the two agent creation
+// entry points tell callers to omit name by default and let the internal names
+// generator derive slug + display name; only an explicit display name from the
+// CoS/Boss layer is passed. Both descriptions are returned by MCP tools/list to
+// every role, so neither may name Boss (agent_create says "明确指定").
+func TestAgentGuidanceNamingToolDescriptions(t *testing.T) {
+	guidanceContainsAll(t, "agent_create description", toolRegistry["agent_create"].spec.Description,
+		[]string{"省略 name", "names 生成器", "slug 与展示名", "Brave Alice", "除非明确指定显示名", "不要传 name", "不要自己编名字"},
+		[]string{"Boss", "boss"})
+	guidanceContainsAll(t, "worker_spawn description", toolRegistry["worker_spawn"].spec.Description,
+		[]string{"省略 name", "names 生成器", "slug 与展示名", "Brave Alice", "除非 CoS 明确指定显示名", "不要传 name", "不要自己编名字"},
+		[]string{"Boss", "boss"})
+
+	guidanceContainsAll(t, "agent_create name schema", guidanceToolProps(t, "agent_create")["name"].Description,
+		[]string{"可选", "除非明确指定显示名", "省略 name", "names 生成器", "按 slug 生成展示名", "Brave Alice", "不要自己编名字"},
+		[]string{"Boss", "boss"})
+	guidanceContainsAll(t, "worker_spawn name schema", guidanceToolProps(t, "worker_spawn")["name"].Description,
+		[]string{"可选", "除非 CoS 明确指定显示名", "省略 name", "names 生成器", "按 slug 生成展示名", "Brave Alice", "不要自己编名字"},
+		[]string{"Boss", "boss"})
+}
+
 func TestAgentCreateSchemaNamesOpenCodeAndModelFormat(t *testing.T) {
 	create := toolRegistry["agent_create"].spec
 	var schema struct {

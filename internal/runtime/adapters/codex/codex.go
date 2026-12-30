@@ -46,8 +46,9 @@ const (
 	turnStartTimeout = 45 * time.Second
 	steerTimeout     = 30 * time.Second
 	interruptTimeout = 10 * time.Second
-	defaultTurnLimit = 170 * time.Second
-	maxTurnLimit     = 175 * time.Second
+	// maxTurnLimit is the ceiling for an explicit opt-in turn timeout; the
+	// default TurnTimeoutMs=0 disables whole-turn wall-clock timers.
+	maxTurnLimit     = 30 * time.Minute
 	shutdownGrace    = 4 * time.Second
 	processKillGrace = 3 * time.Second
 )
@@ -75,9 +76,9 @@ type Config struct {
 	ApprovalPolicy string   `json:"approvalPolicy"` // thread approval policy, default never
 	ApprovalMode   string   `json:"approvalMode"`   // decline (default) | accept
 	CodexBin       string   `json:"codexBin"`       // default $CODEX_BIN or "codex"
-	CodexHome      string   `json:"codexHome"`      // default <AG_AGENT_DIR>/codex-home
+	CodexHome      string   `json:"codexHome"`      // default <AG_AGENT_DIR>/codex-home; explicit always wins
 	CodexArgs      []string `json:"codexArgs"`      // extra `codex app-server` args
-	TurnTimeoutMs  int64    `json:"turnTimeoutMs"`  // hard per-turn timeout
+	TurnTimeoutMs  int64    `json:"turnTimeoutMs"`  // explicit hard per-turn timeout; <=0 disables it
 	StreamDeltas   *bool    `json:"streamDeltas"`   // emit text.delta extras
 	ExtraEvents    *bool    `json:"extraEvents"`    // emit text.delta/tool/approval extras
 	DisableUserMCP *bool    `json:"disableUserMcp"` // -c mcp_servers={} when no platform MCP
@@ -128,17 +129,16 @@ func (c *Config) normalize() error {
 	if err := os.MkdirAll(c.Cwd, 0o755); err != nil {
 		return fmt.Errorf("cannot create cwd %q: %w", c.Cwd, err)
 	}
-	if c.TurnTimeoutMs <= 0 {
-		c.TurnTimeoutMs = defaultTurnLimit.Milliseconds()
+	if c.TurnTimeoutMs > 0 {
+		limit := time.Duration(c.TurnTimeoutMs) * time.Millisecond
+		if limit < minTurnLimit {
+			limit = minTurnLimit
+		}
+		if limit > maxTurnLimit {
+			limit = maxTurnLimit
+		}
+		c.TurnTimeoutMs = limit.Milliseconds()
 	}
-	limit := time.Duration(c.TurnTimeoutMs) * time.Millisecond
-	if limit < minTurnLimit {
-		limit = minTurnLimit
-	}
-	if limit > maxTurnLimit {
-		limit = maxTurnLimit
-	}
-	c.TurnTimeoutMs = limit.Milliseconds()
 	if c.CodexBin == "" {
 		c.CodexBin = os.Getenv("CODEX_BIN")
 	}
@@ -446,13 +446,19 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 // process lifecycle
 // ---------------------------------------------------------------------------
 
+// prepareCodexHome resolves the per-agent CODEX_HOME. An explicit
+// Config.CodexHome always wins; otherwise a known agent dir gets its own
+// isolated <agentDir>/codex-home, so an ambient CODEX_HOME exported in the
+// parent process (developer shell, another agent, CI) can never redirect the
+// agent's config or make it write into a shared host CODEX_HOME. Ambient
+// CODEX_HOME is only a fallback when no agent dir is known.
 func (a *Adapter) prepareCodexHome() error {
 	home := strings.TrimSpace(a.cfg.CodexHome)
-	if home == "" {
-		home = strings.TrimSpace(os.Getenv("CODEX_HOME"))
-	}
 	if home == "" && a.agentDir != "" {
 		home = filepath.Join(a.agentDir, "codex-home")
+	}
+	if home == "" {
+		home = strings.TrimSpace(os.Getenv("CODEX_HOME"))
 	}
 	if home == "" {
 		return nil
@@ -1077,7 +1083,9 @@ func (a *Adapter) beginTurn(cmd adapterproto.Inbound) bool {
 		if res.Turn.ID != "" {
 			turn.TurnID = res.Turn.ID
 		}
-		a.schedule(timerTurnLimit, a.turnSeq, time.Duration(a.cfg.TurnTimeoutMs)*time.Millisecond)
+		if a.cfg.TurnTimeoutMs > 0 {
+			a.schedule(timerTurnLimit, a.turnSeq, time.Duration(a.cfg.TurnTimeoutMs)*time.Millisecond)
+		}
 		a.turns.AckTurnStart(requestID)
 	})
 	return true
@@ -1155,7 +1163,9 @@ func (a *Adapter) onTurnStarted(params json.RawMessage) {
 	if p.Turn.ID != "" {
 		turn.TurnID = p.Turn.ID
 	}
-	a.schedule(timerTurnLimit, a.turnSeq, time.Duration(a.cfg.TurnTimeoutMs)*time.Millisecond)
+	if a.cfg.TurnTimeoutMs > 0 {
+		a.schedule(timerTurnLimit, a.turnSeq, time.Duration(a.cfg.TurnTimeoutMs)*time.Millisecond)
+	}
 	a.emit.Event("turn.start", map[string]any{"turnId": p.Turn.ID, "threadId": p.ThreadID})
 }
 

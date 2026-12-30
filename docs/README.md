@@ -18,6 +18,7 @@
 | [Runtime](runtime.md)、[接入标准](runtime-integration-standard.md) | 各 Runtime 的现状和准入要求 |
 | [术语](glossary.md) | 每个术语是什么、谁会看到。意思由 Hub 定，具体写什么由项目的 Playbook 定 |
 | [验证入口](engineering/ci.md) | 各项检查覆盖什么、不同改动要加跑什么；工具链版本以这里为准 |
+| [前端测试分层与去重（#68 T3）](engineering/frontend-test-strategy.md) | jsdom vs 浏览器边界；15 组 Vitest↔Playwright 重叠候选的决定与文件级迁移清单 |
 | [发布、回退和事故](engineering/release.md) | 合并之后怎么上线，出问题怎么办；发布检查表与真实 runtime 证据检查点 |
 | [运维 runbook](engineering/runbook.md) | 干净主机安装、凭据注入、Caddy/TLS、备份恢复、升级回滚、节点升级、卸载与数据保留 |
 | [文档分工与信息架构](information-architecture.md) | 仓库与 Hub 的分工原则、唯一权威位置表、迁移映射、指针模板、同步与漂移检查 |

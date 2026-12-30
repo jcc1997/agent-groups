@@ -13,7 +13,10 @@ import (
 
 func TestDeliveryBatchLimitSplitsEnvelopes(t *testing.T) {
 	env := newAppEnvOpts(t, func(d *Deps) {
-		d.DeliveryWindow = 60 * time.Millisecond
+		// The window is a debounce that resets on each enqueue: keep it long
+		// enough that the three bossText writes coalesce into one batch under
+		// load before the batch-limit split is exercised.
+		d.DeliveryWindow = time.Second
 		d.DeliveryBatchLimit = 2
 	})
 	agentID, _, roomID := env.createLeader("周")

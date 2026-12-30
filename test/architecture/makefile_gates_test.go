@@ -101,6 +101,7 @@ func TestMakefileGatesCoverContractsHelpersFormattingAndRace(t *testing.T) {
 		for _, script := range []string{
 			"scripts/test-bootstrap-watch.sh",
 			"scripts/test-check-job.py",
+			"scripts/test-heavy-gate.sh",
 			"scripts/test-dev-watch.sh",
 			"scripts/test-dev-task-scripts.sh",
 			"test/trials/run-tests.sh",

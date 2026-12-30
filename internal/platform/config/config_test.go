@@ -123,6 +123,48 @@ func TestOnboardingDefaultsAndPersistence(t *testing.T) {
 	}
 }
 
+func TestHealthAgentSilentAutoCancelDefaultsAndPersistence(t *testing.T) {
+	if Default().Health.AgentSilentAutoCancel {
+		t.Fatalf("health.agent_silent_auto_cancel must default to false")
+	}
+	if !strings.Contains(DefaultTOML, "[health]") || !strings.Contains(DefaultTOML, "agent_silent_auto_cancel = false") {
+		t.Fatalf("DefaultTOML missing [health] agent_silent_auto_cancel = false block")
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := WriteDefault(path); err != nil {
+		t.Fatalf("WriteDefault: %v", err)
+	}
+	loaded, unknown, err := Load(path)
+	if err != nil || len(unknown) != 0 {
+		t.Fatalf("Load default: err=%v unknown=%v", err, unknown)
+	}
+	if loaded.Health.AgentSilentAutoCancel {
+		t.Fatalf("loaded default health.agent_silent_auto_cancel = true, want false")
+	}
+	loaded.Health.AgentSilentAutoCancel = true
+	if err := Save(path, loaded); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reloaded, unknown, err := Load(path)
+	if err != nil || len(unknown) != 0 {
+		t.Fatalf("reload true: err=%v unknown=%v", err, unknown)
+	}
+	if !reloaded.Health.AgentSilentAutoCancel {
+		t.Fatalf("reloaded health.agent_silent_auto_cancel = false, want true")
+	}
+	reloaded.Health.AgentSilentAutoCancel = false
+	if err := Save(path, reloaded); err != nil {
+		t.Fatalf("Save false: %v", err)
+	}
+	again, _, err := Load(path)
+	if err != nil {
+		t.Fatalf("reload false: %v", err)
+	}
+	if again.Health.AgentSilentAutoCancel {
+		t.Fatalf("reloaded health.agent_silent_auto_cancel = true, want false")
+	}
+}
+
 func TestPromptsDefaultsAndSave(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
