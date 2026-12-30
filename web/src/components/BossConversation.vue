@@ -610,18 +610,25 @@ defineExpose({ draftHasContent })
 .cos-chat-msg-context {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  align-self: center;
+  gap: var(--space-1);
   margin: -4px 0 var(--space-2) 0;
-  padding: 2px var(--space-2);
+  padding: 1px var(--space-1-5);
   max-width: 100%;
   border: 1px solid var(--hair);
   border-radius: 999px;
   background: var(--sheet-2);
   color: var(--muted);
-  font-size: 10px;
-  line-height: 1.55;
+  font-size: 9.5px;
+  line-height: 1.5;
   cursor: pointer;
   text-align: left;
+}
+.cos-chat-msg-context > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cos-chat-msg-context:hover { border-color: var(--copper); color: var(--copper-ink); }
 /* CoS page_router flip record: a small clickable line returning to beforeUrl. */

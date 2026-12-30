@@ -109,3 +109,50 @@ describe('CoS Chat has no document-page dock layout (128)', () => {
     expect(chat).not.toContain('data-cos-chat-docked')
   })
 })
+
+// Feedback 220: the "当时在看 …" capsule lives directly in the flex-column
+// timeline. It must be compact, centered (align-self instead of stretch) and
+// keep long labels from overflowing the message column.
+describe('CoS Chat message context capsule is compact and centered (220)', () => {
+  function bossConversationSource(): string {
+    return readFileSync(resolve(process.cwd(), 'src/components/BossConversation.vue'), 'utf8')
+  }
+
+  function cssRule(source: string, selector: string): string {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return source.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? ''
+  }
+
+  it('keeps .cos-chat-msg-context compact, centered and bounded inside the timeline', () => {
+    const source = bossConversationSource()
+    const rule = cssRule(source, '.cos-chat-msg-context')
+    expect(rule).toMatch(/display:\s*inline-flex/)
+    expect(rule).toMatch(/align-self:\s*center/)
+    expect(rule).toMatch(/gap:\s*var\(--space-1\)/)
+    expect(rule).toMatch(/padding:\s*1px var\(--space-1-5\)/)
+    expect(rule).toMatch(/font-size:\s*9\.5px/)
+    expect(rule).toMatch(/line-height:\s*1\.5/)
+    expect(rule).toMatch(/max-width:\s*100%/)
+
+    const label = cssRule(source, '.cos-chat-msg-context > span')
+    expect(label).toMatch(/min-width:\s*0/)
+    expect(label).toMatch(/overflow:\s*hidden/)
+    expect(label).toMatch(/text-overflow:\s*ellipsis/)
+    expect(label).toMatch(/white-space:\s*nowrap/)
+  })
+
+  it('keeps the context button a direct timeline child and leaves the new-message divider and bubble untouched', () => {
+    const source = bossConversationSource()
+    // The capsule is a direct child of the timeline flex column, so align-self
+    // centers it without changing the message bubble / divider flow.
+    const timelineStart = source.indexOf('class="timeline cos-chat-timeline"')
+    expect(timelineStart).toBeGreaterThanOrEqual(0)
+    const timeline = source.slice(timelineStart)
+    expect(timeline).toContain('data-testid="new-messages-divider"')
+    expect(timeline).toContain('<MessageBubble')
+    expect(timeline).toMatch(/<button\s+v-if="entry\.message\.viewUrl && contextMessageIds\.has\(entry\.message\.id\)"[\s\S]*?class="cos-chat-msg-context"[\s\S]*?data-testid="cos-chat-message-context"/)
+    expect(timeline).toContain('当时在看 {{ messageContextLabel(entry.message.viewUrl) }}')
+    // The capsule is not wrapped in a nudged/stretched container.
+    expect(source).toMatch(/\/>\s*<button\s+v-if="entry\.message\.viewUrl/)
+  })
+})
