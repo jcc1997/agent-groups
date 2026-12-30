@@ -239,14 +239,16 @@ function onSearchKeydown(event: KeyboardEvent): void {
     </div>
     <p v-if="props.hint" class="model-hint">{{ props.hint }}</p>
     <div v-if="props.modelValue" class="model-selected" data-testid="model-selected">
-      <span class="model-selected-label">已选 <b>{{ selectedLabel }}</b></span>
-      <span v-if="selectedLabel !== props.modelValue" class="model-selected-id">{{ props.modelValue }}</span>
-      <span
-        v-if="props.source && selectedOption"
-        class="model-badge"
-        :class="`model-badge--${props.source}`"
-        data-testid="model-source-badge"
-      >{{ modelSourceBadge(props.source) }}</span>
+      <div class="model-selected-main">
+        <span class="model-selected-label">已选 <b>{{ selectedLabel }}</b></span>
+        <span v-if="selectedLabel !== props.modelValue" class="model-selected-id">{{ props.modelValue }}</span>
+        <span
+          v-if="props.source && selectedOption"
+          class="model-badge"
+          :class="`model-badge--${props.source}`"
+          data-testid="model-source-badge"
+        >{{ modelSourceBadge(props.source) }}</span>
+      </div>
       <button type="button" class="model-clear" data-testid="model-clear" aria-label="清除已选模型" @click="select('')">×</button>
     </div>
   </div>
@@ -303,7 +305,6 @@ function onSearchKeydown(event: KeyboardEvent): void {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  flex-wrap: wrap;
   min-width: 0;
   font-size: 11px;
   color: var(--ink-2);
@@ -311,7 +312,23 @@ function onSearchKeydown(event: KeyboardEvent): void {
   border-radius: 8px;
   padding: var(--space-1-5) var(--space-2);
 }
+/* Feedback 219/#36: the text group wraps inside the chip, while the clear ×
+   stays its own right-hand column and is centred on the whole chip height. */
+.model-selected-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
 .model-selected b { font-weight: 600; color: var(--ink); }
+.model-selected-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .model-selected-id {
   min-width: 0;
   overflow: hidden;
@@ -321,6 +338,19 @@ function onSearchKeydown(event: KeyboardEvent): void {
   font-family: var(--mono);
   font-size: 10px;
 }
-.model-clear { flex: 0 0 auto; margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer; padding: 0 var(--space-1); }
+.model-clear {
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 var(--space-1);
+}
 .model-clear:hover { color: var(--red); }
 </style>
