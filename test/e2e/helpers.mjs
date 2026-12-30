@@ -35,6 +35,12 @@ export const stateFile = path.join(tmpDir, `hub-${stateKey}.json`);
 const sharedFile = path.join(tmpDir, `shared-${stateKey}.json`);
 const isolatedRegistryFile = path.join(tmpDir, `isolated-${stateKey}.json`);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Ceiling for the browser-UI assertions inside the shared helpers (issue #68
+ * T1 §3.1: 5s was the first thing to flake on a loaded machine). Keep it
+ * bounded and overridable via E2E_UI_WAIT_MS; a broken state still fails.
+ */
+export const UI_WAIT_MS = Number(process.env.E2E_UI_WAIT_MS) || 10_000;
 let uidCounter = 0;
 /** Unique-ish label suffix so repeated tests never collide on names/titles. */
 export function uid(prefix = 'E2E') {
@@ -180,7 +186,7 @@ export async function showCosChat(page) {
   if (state !== 'open') {
     await page.getByTestId('cos-status-toggle').click();
   }
-  await expect(chat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: 5_000 });
+  await expect(chat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: UI_WAIT_MS });
 }
 
 /**
@@ -210,7 +216,7 @@ export async function hideCosChat(page) {
   if (state === 'collapsed') {
     // A collapsed bar only remains for a non-empty draft: reopen it first.
     await chat.locator('[data-testid="chat-composer"]').click();
-    await expect(chat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: 5_000 });
+    await expect(chat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: UI_WAIT_MS });
     state = 'open';
   }
   if (state === 'open') {
@@ -233,8 +239,8 @@ export async function hideCosChat(page) {
     }
     await outsideClick();
   }
-  await expect(chat).toHaveAttribute('data-cos-chat-state', 'hidden', { timeout: 5_000 });
-  await expect(chat).toBeHidden({ timeout: 5_000 });
+  await expect(chat).toHaveAttribute('data-cos-chat-state', 'hidden', { timeout: UI_WAIT_MS });
+  await expect(chat).toBeHidden({ timeout: UI_WAIT_MS });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -322,8 +328,12 @@ export async function mcpToolError(hub, agentToken, name, args = {}) {
  * text: inline messages when small, or the materialized tmp file when the
  * result overflowed the inline cap. Useful for office rooms (boss HTTP 403).
  */
-export async function roomReadText(hub, agentToken, roomId, limit = 50) {
-  const data = await mcpTool(hub, agentToken, 'room_read', { roomId, limit });
+export async function roomReadText(hub, agentToken, roomId, limit = 50, options = {}) {
+  const args = { roomId, limit };
+  // Default stays unread-based; callers that need a deterministic window pass
+  // { afterSeq: 0 } explicitly.
+  if (options.afterSeq !== undefined) args.afterSeq = options.afterSeq;
+  const data = await mcpTool(hub, agentToken, 'room_read', args);
   if (Array.isArray(data?.messages)) {
     return { text: JSON.stringify(data.messages), messages: data.messages, data };
   }
@@ -367,6 +377,8 @@ export async function waitForStableSeq(hub, roomId, options = {}) {
  * creation) / boss room id.
  */
 export async function createCoSApi(hub, options = {}) {
+  // A fresh hub rejects agent creation until its local execution node connects.
+  await waitForLocalNodeOnline(hub, 'local node online before creating cos');
   const payload = {
     runtime: options.runtime || 'fake',
     ...(options.name ? { name: options.name } : {}),
@@ -435,6 +447,8 @@ export async function getCoSApi(hub) {
  * auto-started local execution node is the default placement).
  */
 export async function createLeaderApi(hub, options = {}) {
+  // A fresh hub rejects agent creation until its local execution node connects.
+  await waitForLocalNodeOnline(hub, 'local node online before creating leader');
   const body = {
     role: 'leader',
     runtime: options.runtime || 'fake',
@@ -806,6 +820,10 @@ export async function startIsolatedHub(options = {}) {
       pid: hub.pid,
       startedAt: new Date().toISOString(),
     };
+    // /api/v1/health can be OK before the auto-started local execution node
+    // has connected; wait for it so the first agent/cos POST never races
+    // NODE_OFFLINE.
+    await waitForLocalNodeOnline(state, 'local node online before isolated hub is ready');
     registerIsolatedInstance(isolatedRegistryFile, state);
 
     async function stop({ keepData = false } = {}) {

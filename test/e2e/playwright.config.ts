@@ -40,7 +40,7 @@ if (webPort === hubPort) {
 export default defineConfig({
   testDir: './tests',
   timeout: 120_000,
-  expect: { timeout: 10_000 },
+  expect: { timeout: 15_000 },
   // Deliberately NOT fullyParallel: only specs 01/09/11 run on per-test
   // isolated hubs. The remaining specs still share the single suite hub and
   // its serial state, so the default shared path stays one worker/serial.
@@ -57,7 +57,7 @@ export default defineConfig({
     baseURL: process.env.E2E_WEB_URL || `http://127.0.0.1:${webPort}`,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    actionTimeout: 15_000,
+    actionTimeout: 30_000,
     navigationTimeout: 30_000,
   },
   projects: [

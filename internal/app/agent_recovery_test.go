@@ -147,9 +147,12 @@ func TestAgentRecoveryExplicitRecoverableRecordedOnErrorEvent(t *testing.T) {
 	}
 	waitStatus(t, env, agentID, shared.AgentIdle)
 	waitAgentLastError(t, env, agentID, "")
-	if _, ok := env.app.agentErrorClassFor(agentID); ok {
-		t.Fatalf("error classification not cleared after recovery to idle")
-	}
+	// clearLastError clears the class after the lastError DB write, so poll
+	// instead of asserting immediately once the in-memory lastError is gone.
+	waitUntil(t, "error class cleared after recovery to idle", func() bool {
+		_, ok := env.app.agentErrorClassFor(agentID)
+		return !ok
+	})
 	var detail string
 	waitUntil(t, "recovery audit written", func() bool {
 		return env.db.QueryRow(

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -165,10 +166,33 @@ func (h *fakeHub) waitFrame(t *testing.T, timeout time.Duration, what string, pr
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s (saw %d frames)", what, len(frames))
+			t.Fatalf("timed out waiting for %s (saw %d frames): %s", what, len(frames), summarizeFrames(frames))
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// summarizeFrames renders a compact per-frame diagnostic for waitFrame
+// timeouts: type/id/epoch plus a truncated payload (enough to see event types
+// and heartbeat digest fields) without changing any assertion semantics.
+func summarizeFrames(frames []nodewire.Frame) string {
+	if len(frames) == 0 {
+		return "[]"
+	}
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, f := range frames {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		payload := string(f.Payload)
+		if len(payload) > 500 {
+			payload = payload[:500] + "..."
+		}
+		fmt.Fprintf(&b, "{type:%s id:%s epoch:%s payload:%s}", f.Type, f.ID, f.Epoch, payload)
+	}
+	b.WriteByte(']')
+	return b.String()
 }
 
 func (h *fakeHub) waitAck(t *testing.T, commandID string) nodewire.Ack {

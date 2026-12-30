@@ -21,6 +21,13 @@ export const HARNESS_TMP_PREFIX = 'ag-e2e-';
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Process-tree exit wait (issue #68 T1 §3.1: a 5s SIGTERM grace was the first
+ * thing to elapse under load and force a SIGKILL). Bounded + overridable via
+ * E2E_HARNESS_EXIT_MS.
+ */
+export const HARNESS_EXIT_TIMEOUT_MS = Number(process.env.E2E_HARNESS_EXIT_MS) || 10_000;
+
 export function childExited(child) {
   return !child || child.exitCode !== null || child.signalCode !== null;
 }
@@ -61,7 +68,7 @@ export function isTreeAlive(pid, { child = null, processGroup = POSIX } = {}) {
 }
 
 async function waitForTreeExit(pid, options = {}) {
-  const { timeoutMs = 5000, intervalMs = 50 } = options;
+  const { timeoutMs = HARNESS_EXIT_TIMEOUT_MS, intervalMs = 50 } = options;
   const deadline = Date.now() + timeoutMs;
   do {
     if (!isTreeAlive(pid, options)) return true;
@@ -107,7 +114,7 @@ export async function terminateProcessTree(pid, options = {}) {
   const {
     child = null,
     processGroup = POSIX,
-    graceMs = 5000,
+    graceMs = HARNESS_EXIT_TIMEOUT_MS,
     killWaitMs = 2000,
     intervalMs = 50,
   } = options;
@@ -213,7 +220,7 @@ export async function stopHarnessInstance(record, options = {}) {
     child = null,
     verifyOwnership = false,
     keepData = false,
-    graceMs = 5000,
+    graceMs = HARNESS_EXIT_TIMEOUT_MS,
     killWaitMs = 2000,
   } = options;
   const processGroup = record.processGroup === true;

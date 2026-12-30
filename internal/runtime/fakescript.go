@@ -1090,6 +1090,12 @@ func (s *agentSupervisor) sendFakeScript(ctx context.Context, text string, mode 
 		default:
 		}
 	}
+	// A steer interrupts the active turn like real adapters do: cancel the
+	// currently playing segment so the worker moves on to the queued wakes
+	// (this one included) instead of waiting for the segment's wait to end.
+	if mode == ModeSteer && !startNow {
+		_ = s.cancelFake(ctx)
+	}
 	return mode, nil
 }
 
