@@ -1,6 +1,6 @@
 # 文档索引
 
-这个仓库既是产品，也是一个用 Hub 开发 Hub 的项目。先看你要什么，再找文档。**文档放哪、怎么互链、怎么同步**见 [文档分工与信息架构](information-architecture.md)；现状盘点见 [文档现状地图](doc-inventory.md)。
+这个仓库既是产品，也是一个用 Hub 开发 Hub 的项目。先看你要什么，再找文档。**文档放哪、怎么互链、怎么同步**见 [文档分工与信息架构](information-architecture.md)；当前全文档空间盘点见 [全文档空间盘点清单（2026-12-30）](doc-governance-2026-12-30.md)（[文档现状地图](doc-inventory.md) 是 #18 的历史快照）。
 
 ## 从这里开始
 
@@ -19,10 +19,11 @@
 | [术语](glossary.md) | 每个术语是什么、谁会看到。意思由 Hub 定，具体写什么由项目的 Playbook 定 |
 | [验证入口](engineering/ci.md) | 各项检查覆盖什么、不同改动要加跑什么；工具链版本以这里为准 |
 | [前端测试分层与去重（#68 T3）](engineering/frontend-test-strategy.md) | jsdom vs 浏览器边界；15 组 Vitest↔Playwright 重叠候选的决定与文件级迁移清单 |
-| [发布、回退和事故](engineering/release.md) | 合并之后怎么上线，出问题怎么办；发布检查表与真实 runtime 证据检查点 |
+| [发布、回退和事故](engineering/release.md) | 合并之后怎么上线（发布火车）、回退与事故、发布检查表与真实 runtime 证据检查点；**逐版本发布记录归 Hub 项目知识库 `operations/releases/**`** |
 | [运维 runbook](engineering/runbook.md) | 干净主机安装、凭据注入、Caddy/TLS、备份恢复、升级回滚、节点升级、卸载与数据保留 |
 | [文档分工与信息架构](information-architecture.md) | 仓库与 Hub 的分工原则、唯一权威位置表、迁移映射、指针模板、同步与漂移检查 |
-| [文档现状地图](doc-inventory.md) | 全部文档的逐项盘点、处置建议与漂移证据（#18 T1） |
+| [全文档空间盘点清单（2026-12-30）](doc-governance-2026-12-30.md) | 全文档空间（仓库 docs / 根文档 / skills / Hub 知识库）逐项现状、处置建议、关键发现与发布管理收口（#84） |
+| [文档现状地图](doc-inventory.md) | 历史快照：全部文档的逐项盘点、处置建议与漂移证据（#18 T1，不再更新） |
 | [历史资料](history.md) | 已移出工作树的文档、迁入 Hub 的文档与阶段记录（git 历史可查） |
 | [安全说明](../SECURITY.md) | 安全边界与报告方式 |
 
