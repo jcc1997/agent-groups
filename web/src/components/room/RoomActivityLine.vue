@@ -29,8 +29,8 @@ import Avatar from '../ui/Avatar.vue'
 /**
  * One quiet status row at the bottom of the conversation (not a message):
  * who is working (merged into one line), who errored (with retry / change
- * model), who is offline and who has not replied (retry). Everything is read
- * from real stores; when there is nothing to report, nothing renders.
+ * model) and who is offline. Everything is read from real stores; when there
+ * is nothing to report, nothing renders.
  */
 const props = defineProps<{
   roomId: string
@@ -197,16 +197,6 @@ function nameOf(id: string): string {
   )
 }
 
-function isUnreplied(agent: Agent): boolean {
-  if (agent.status === 'unreplied') return true
-  if ((agent.statusRaw ?? '').toLowerCase() === 'unreplied') return true
-  // deliveredNoReply means the turn ended without a visible reply or an
-  // explicit no_reply; an explicit no_reply is a deliberate silence, not
-  // something to retry.
-  const turn = (agent.lastTurn?.status ?? '').toLowerCase().replace(/[_\-\s]/g, '')
-  return turn === 'deliverednoreply'
-}
-
 function offlineReasonText(info: AgentOfflineInfo): string {
   if (info.minutes === null) return info.reason
   const base = info.nodeName ? `机器 ${info.nodeName} 断开了` : '所在机器断开了'
@@ -223,7 +213,7 @@ function formatDuration(since: string | undefined, now: number): string {
   return `${Math.floor(minutes / 60)} 小时`
 }
 
-type ParticipantStatus = 'error' | 'offline' | 'working' | 'unreplied' | 'idle'
+type ParticipantStatus = 'error' | 'offline' | 'working' | 'idle'
 interface ParticipantState {
   id: string
   name: string
@@ -269,9 +259,6 @@ const participantStates = computed<ParticipantState[]>(() => {
         since: entry?.since ?? agent?.workingSince,
       }
     }
-    if (agent && isUnreplied(agent)) {
-      return { id, name, status: 'unreplied' }
-    }
     return { id, name, status: 'idle' }
   })
 })
@@ -285,11 +272,6 @@ const alerts = computed(() =>
 const workingItems = computed(() =>
   participantStates.value.filter(
     (item): item is ParticipantState & { status: 'working' } => item.status === 'working',
-  ),
-)
-const unrepliedItems = computed(() =>
-  participantStates.value.filter(
-    (item): item is ParticipantState & { status: 'unreplied' } => item.status === 'unreplied',
   ),
 )
 // Non-CoS delivery failures (SSE delivery.failed) for this room's participants:
@@ -309,8 +291,7 @@ const hasContent = computed(
   () =>
     alerts.value.length > 0 ||
     deliveryFailureItems.value.length > 0 ||
-    workingItems.value.length > 0 ||
-    unrepliedItems.value.length > 0,
+    workingItems.value.length > 0,
 )
 
 const workingNames = computed(() => workingItems.value.map((item) => item.name).join('、'))
@@ -318,8 +299,6 @@ const workingDuration = computed(() => {
   if (workingItems.value.length !== 1) return ''
   return formatDuration(workingItems.value[0]?.since, nowTick.value)
 })
-
-const UNREPLIED_HINT = '消息已送达，但这一轮没有产生回复，可点击重试'
 
 const retryingIds = ref<Record<string, boolean>>({})
 function isRetrying(id: string): boolean {
@@ -339,8 +318,8 @@ async function retryFor(id: string): Promise<void> {
     const updated = await retryAgent(id)
     if (updated) {
       const patch: Partial<Agent> = { ...updated }
-      // A retried unreplied turn is no longer unreplied once the runtime
-      // accepted it; a partial response must not leave the old outcome behind.
+      // A retried turn no longer carries the old outcome once the runtime
+      // accepted it; a partial response must not leave lastTurn behind.
       if (
         !('lastTurn' in updated) &&
         updated.status &&
@@ -442,26 +421,6 @@ function changeModel(id: string): void {
       </span>
       <span class="activity-copy"><b class="activity-name">{{ workingNames }}</b> 在工作<span v-if="workingItems.length === 1 && workingDuration" class="activity-duration"> · {{ workingDuration }}</span></span>
     </div>
-
-    <div
-      v-for="item in unrepliedItems"
-      :key="`unreplied:${item.id}`"
-      class="activity-row activity-row--unreplied"
-      data-testid="activity-unreplied"
-      :data-agent-id="item.id"
-      :title="UNREPLIED_HINT"
-    >
-      <Avatar :name="item.name" :seed="item.id" size="sm" class="activity-avatar" />
-      <span class="activity-copy"><b class="activity-name">{{ item.name }}</b> 上一条没有回复</span>
-      <button
-        type="button"
-        class="activity-action"
-        data-testid="unreplied-retry"
-        :title="UNREPLIED_HINT"
-        :disabled="isRetrying(item.id)"
-        @click="retryFor(item.id)"
-      >{{ isRetrying(item.id) ? '重试中…' : '重试' }}</button>
-    </div>
   </div>
 </template>
 
@@ -527,24 +486,6 @@ function changeModel(id: string): void {
   cursor: pointer;
 }
 .activity-action:hover:not(:disabled) {
-  border-color: var(--copper);
-  color: var(--copper-ink);
-}
-.activity-row--unreplied {
-  color: var(--muted);
-}
-.activity-row--unreplied .activity-name {
-  font-weight: 500;
-  color: var(--ink-2);
-}
-.activity-row--unreplied .activity-action {
-  border-style: dashed;
-  border-color: var(--hair-strong);
-  background: transparent;
-  color: var(--muted);
-}
-.activity-row--unreplied .activity-action:hover:not(:disabled) {
-  border-style: solid;
   border-color: var(--copper);
   color: var(--copper-ink);
 }
