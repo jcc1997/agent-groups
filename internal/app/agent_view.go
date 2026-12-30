@@ -355,6 +355,9 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 		agent.CompactAt = intent.UpdatedAt
 		agent.CompactReason = compactViewReason(intent.Reason)
 	}
+	if id := a.interruptedTurnIDFor(agent.ID); id != "" {
+		agent.InterruptedTurnID = id
+	}
 	return agent
 }
 

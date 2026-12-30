@@ -227,6 +227,17 @@ type App struct {
 	// projection; cleared on the next healthy ready/turn). See last_error.go.
 	lastErrMu  sync.Mutex
 	lastErrors map[string]agentLastError
+	// interruptedTurnIDs records, per agent, the TurnID of the most recent
+	// retryable-timeout interrupted turn (in-memory only; cleared on recovery).
+	// Additive projection for #42 S2; deliberately not persisted so no DB
+	// schema/wire change is needed (lost on Hub restart).
+	interruptedTurnMu  sync.Mutex
+	interruptedTurnIDs map[string]string
+	// stalledNotifiedTurnIDs dedupes agent.stalled notices (#42 S3): per agent
+	// it stores the last interrupted TurnID already notified. Cleared on
+	// recovery alongside lastError/interruptedTurnId (in-memory only).
+	stalledNoticeMu        sync.Mutex
+	stalledNotifiedTurnIDs map[string]string
 
 	// errorClasses records the explicit classification of each agent's CURRENT
 	// error event (code/retryable/recoverable/session; in-memory only). The Hub
@@ -314,35 +325,37 @@ func New(d Deps) *App {
 		pendingRetryBase:     d.DeliveryPendingRetryBase,
 		pendingRetryMax:      d.DeliveryPendingRetryMax,
 
-		tmpRetentionDays:     d.TmpRetentionDays,
-		tmpMaxPerAgentMB:     d.TmpMaxPerAgentMB,
-		obsRotation:          obsRotation,
-		imageFileLimit:       d.ImageMaxBytes,
-		imageTotalLimit:      d.ImagePoolMaxBytes,
-		tracer:               d.Tracer,
-		turnRecorder:         turnRecorder,
-		metricsWriter:        metricsWriter,
-		runtimeFatal:         map[string]int64{},
-		lastErrors:           map[string]agentLastError{},
-		errClasses:           map[string]agentErrorClass{},
-		compactIntents:       map[string]compactIntent{},
-		compactFeedbackRooms: map[string]string{},
-		rateWindows:          map[string][]time.Time{},
-		startedAt:            time.Now().UTC(),
-		log:                  logger,
-		inflight:             map[string]map[string]bool{},
-		nodeConns:            map[string]NodeConnection{},
-		nodeEvidence:         map[string]*nodeEvidence{},
-		healthSince:          map[string]healthSinceState{},
-		reconcilerNodes:      map[string]nodeReconcilerState{},
-		reconcilerAgents:     map[string]agentReconcilerState{},
-		reconcilerActions:    newReconcilerActionRunner(),
-		turns:                map[string]*turnState{},
-		working:              map[string]workingState{},
-		e2eFakeRuntime:       os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
-		pendingWake:          make(chan struct{}, 1),
-		pendingTracked:       map[string]bool{},
-		pendingKicked:        map[string]bool{},
+		tmpRetentionDays:       d.TmpRetentionDays,
+		tmpMaxPerAgentMB:       d.TmpMaxPerAgentMB,
+		obsRotation:            obsRotation,
+		imageFileLimit:         d.ImageMaxBytes,
+		imageTotalLimit:        d.ImagePoolMaxBytes,
+		tracer:                 d.Tracer,
+		turnRecorder:           turnRecorder,
+		metricsWriter:          metricsWriter,
+		runtimeFatal:           map[string]int64{},
+		lastErrors:             map[string]agentLastError{},
+		interruptedTurnIDs:     map[string]string{},
+		stalledNotifiedTurnIDs: map[string]string{},
+		errClasses:             map[string]agentErrorClass{},
+		compactIntents:         map[string]compactIntent{},
+		compactFeedbackRooms:   map[string]string{},
+		rateWindows:            map[string][]time.Time{},
+		startedAt:              time.Now().UTC(),
+		log:                    logger,
+		inflight:               map[string]map[string]bool{},
+		nodeConns:              map[string]NodeConnection{},
+		nodeEvidence:           map[string]*nodeEvidence{},
+		healthSince:            map[string]healthSinceState{},
+		reconcilerNodes:        map[string]nodeReconcilerState{},
+		reconcilerAgents:       map[string]agentReconcilerState{},
+		reconcilerActions:      newReconcilerActionRunner(),
+		turns:                  map[string]*turnState{},
+		working:                map[string]workingState{},
+		e2eFakeRuntime:         os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
+		pendingWake:            make(chan struct{}, 1),
+		pendingTracked:         map[string]bool{},
+		pendingKicked:          map[string]bool{},
 	}
 	a.deliveryCoord = newDeliveryCoordinator(deliveryBudgetConfig{
 		backpressureMaxAttempts: d.DeliveryBackpressureMaxAttempts,
