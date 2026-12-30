@@ -1027,7 +1027,15 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	a.PublishSiteChanges(ctx, changes)
 	a.markTurnVisible(agentID, room.ID)
 	a.enqueueSendBatch(ctx, room.ID, agentID, createdMsgs, pendingInvite)
-	return map[string]any{"messages": createdMsgs}, nil
+	out := map[string]any{"messages": createdMsgs}
+	// Feedback #86: a Niuma replying inside a task-anchored thread while their
+	// own in_progress task differs gets an actionable advisory. Sending still
+	// succeeds (cross-task coordination is legitimate); the warning keeps a
+	// wrong-thread reply visible instead of silent.
+	if warning, werr := a.sayThreadTaskWarning(ctx, a.store, agent, room.ID, targets); werr == nil && warning != "" {
+		out["warning"] = warning
+	}
+	return out, nil
 }
 
 // scopedClientID namespaces the idempotency key by actor so two agents (or the
