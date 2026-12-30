@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { Agent, Room } from '../../api/types'
 import type { Leader } from '../../types'
 import { leaderLastMessage } from '../../lib/leader'
@@ -12,15 +12,6 @@ import {
   type RoomListRow,
 } from '../../lib/roomList'
 import { useWorkingStore } from '../../stores/working'
-import {
-  ROOM_SIDEBAR_WIDTH_MAX,
-  ROOM_SIDEBAR_WIDTH_MIN,
-  clampRoomSidebarWidth,
-  readRoomListCollapsed,
-  readRoomSidebarWidth,
-  writeRoomListCollapsed,
-  writeRoomSidebarWidth,
-} from '../../lib/sidebarPrefs'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
@@ -74,95 +65,6 @@ const workingIds = computed<ReadonlySet<string>>(() => {
   for (const id of Object.keys(working.byAgent ?? {})) ids.add(id)
   return ids
 })
-
-/* --------------------------- room sidebar prefs --------------------------- */
-
-const rootEl = ref<HTMLElement | null>(null)
-const sidebarWidth = ref<number>(readRoomSidebarWidth())
-let resizing = false
-let resizeStartX = 0
-let resizeStartWidth = 0
-
-/** Push the persisted width into the room layout's CSS custom property. */
-function applySidebarWidth(): void {
-  const px = `${sidebarWidth.value}px`
-  rootEl.value?.style.setProperty('--room-sidebar-width', px)
-  const layout = rootEl.value?.closest?.('.leader-layout') as HTMLElement | null | undefined
-  layout?.style.setProperty('--room-sidebar-width', px)
-}
-
-function setSidebarWidth(next: number): void {
-  const clamped = clampRoomSidebarWidth(next)
-  if (clamped !== sidebarWidth.value) {
-    sidebarWidth.value = clamped
-    applySidebarWidth()
-  }
-  writeRoomSidebarWidth(clamped)
-}
-
-function currentRenderedWidth(): number {
-  const aside = rootEl.value?.closest?.('.leader-index') as HTMLElement | null | undefined
-  const rendered = aside?.getBoundingClientRect?.().width ?? 0
-  return rendered > 0 ? Math.round(rendered) : sidebarWidth.value
-}
-
-function stopResizing(): void {
-  if (!resizing) return
-  resizing = false
-  document.body.style.userSelect = ''
-  document.body.style.cursor = ''
-  window.removeEventListener('pointermove', onResizerPointerMove)
-  window.removeEventListener('pointerup', onResizerPointerUp)
-  window.removeEventListener('pointercancel', onResizerPointerUp)
-  writeRoomSidebarWidth(sidebarWidth.value)
-}
-
-function onResizerPointerDown(event: PointerEvent): void {
-  if (typeof event.button === 'number' && event.button !== 0) return
-  event.preventDefault()
-  resizing = true
-  resizeStartX = event.clientX
-  resizeStartWidth = currentRenderedWidth()
-  document.body.style.userSelect = 'none'
-  document.body.style.cursor = 'col-resize'
-  window.addEventListener('pointermove', onResizerPointerMove)
-  window.addEventListener('pointerup', onResizerPointerUp)
-  window.addEventListener('pointercancel', onResizerPointerUp)
-}
-
-function onResizerPointerMove(event: PointerEvent): void {
-  if (!resizing) return
-  setSidebarWidth(resizeStartWidth + (event.clientX - resizeStartX))
-}
-
-function onResizerPointerUp(): void {
-  stopResizing()
-}
-
-function onResizerKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-  event.preventDefault()
-  const delta = event.key === 'ArrowRight' ? 16 : -16
-  setSidebarWidth(sidebarWidth.value + delta)
-}
-
-onMounted(() => {
-  applySidebarWidth()
-  // The parent owns the pane state and defaults to a collapsed rail on a room
-  // route. After a reload, expand it again when the user's last choice was
-  // expanded; wait a tick so the parent's own mount pass cannot undo it.
-  void nextTick(() => {
-    if (readRoomListCollapsed() === false && props.collapsed) props.onSearchExpand?.()
-  })
-})
-
-onBeforeUnmount(() => stopResizing())
-
-// Only changes are stored: first-time visitors keep the route default.
-watch(
-  () => props.collapsed,
-  (collapsed) => writeRoomListCollapsed(collapsed),
-)
 
 /** Legacy direct-mount callers (no rooms prop) synthesize rows from leaders. */
 function legacyRows(): RoomListRow[] {
@@ -323,7 +225,6 @@ function rowAria(row: RoomListRow): string {
 
 <template>
   <div
-    ref="rootEl"
     class="leader-index-inner"
     :class="{ 'is-collapsed': props.collapsed }"
     data-testid="leader-index"
@@ -481,21 +382,6 @@ function rowAria(row: RoomListRow): string {
         <span class="leader-rail-name" :title="row.name">{{ row.name }}</span>
       </span>
     </div>
-    <button
-      v-if="!props.collapsed"
-      type="button"
-      class="leader-index-resizer"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="调整房间列表宽度"
-      data-testid="room-sidebar-resizer"
-      :aria-valuenow="sidebarWidth"
-      :aria-valuemin="ROOM_SIDEBAR_WIDTH_MIN"
-      :aria-valuemax="ROOM_SIDEBAR_WIDTH_MAX"
-      @pointerdown.stop="onResizerPointerDown"
-      @keydown="onResizerKeydown"
-      @click.stop
-    ></button>
   </div>
 </template>
 
@@ -598,41 +484,4 @@ function rowAria(row: RoomListRow): string {
 }
 .room-status-dot.is-working { background: var(--copper); }
 .room-status-dot.is-error { background: var(--red); }
-
-/* Resizable room list (issue #43). The handle sits on the column's right
-   edge and is anchored to `.leader-index` (not the scrolling inner list) so
-   it stays visible while the list scrolls. */
-:global(.leader-index) { position: relative; }
-@media (min-width: 721px) {
-  :global(.leader-layout.is-narrow > aside.leader-index) {
-    width: min(var(--room-sidebar-width, 420px), 42%);
-    flex-basis: min(var(--room-sidebar-width, 420px), 42%);
-  }
-}
-.leader-index-resizer {
-  position: absolute;
-  z-index: 4;
-  top: 0;
-  bottom: 0;
-  right: -4px;
-  width: 8px;
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: col-resize;
-  touch-action: none;
-}
-.leader-index-resizer::after {
-  content: "";
-  position: absolute;
-  inset: 0 3px;
-  background: transparent;
-  transition: background .12s var(--ease);
-}
-.leader-index-resizer:hover::after,
-.leader-index-resizer:focus-visible::after { background: var(--copper); }
-:global(.leader-layout:not(.is-narrow)) .leader-index-resizer { display: none; }
-@media (max-width: 720px) {
-  .leader-index-resizer { display: none; }
-}
 </style>

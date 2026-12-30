@@ -9,13 +9,6 @@ import { useEventListener } from '@vueuse/core'
 import type { SseState } from '../api/sse'
 import type { Route } from '../types'
 import type { NavSection } from '../router'
-import {
-  NAV_SIDEBAR_WIDTH_MAX,
-  NAV_SIDEBAR_WIDTH_MIN,
-  clampNavSidebarWidth,
-  readNavSidebarWidth,
-  writeNavSidebarWidth,
-} from '../lib/sidebarPrefs'
 import AppTopbar from './AppTopbar.vue'
 import ConnectionBanner from './ConnectionBanner.vue'
 import CoSChat from './CoSChat.vue'
@@ -42,7 +35,7 @@ const props = defineProps<{
   nodes?: readonly { id: string; name?: string; status: string }[]
 }>()
 
-const navWidth = ref(readNavSidebarWidth())
+const navWidth = ref(208)
 // Feedback 152: icon-only as soon as the text would not fit instead of truncating.
 const compact = computed(() => navWidth.value < COMPACT_NAV_WIDTH)
 
@@ -52,14 +45,13 @@ let dragging = false
 
 function onPointerMove(event: PointerEvent) {
   if (!dragging) return
-  navWidth.value = clampNavSidebarWidth(startWidth + event.clientX - startX)
+  navWidth.value = Math.min(320, Math.max(56, startWidth + event.clientX - startX))
 }
 function onPointerUp() {
   if (!dragging) return
   dragging = false
   document.body.style.userSelect = ''
   document.body.style.cursor = ''
-  writeNavSidebarWidth(navWidth.value)
 }
 function startResize(event: PointerEvent) {
   dragging = true
@@ -69,8 +61,7 @@ function startResize(event: PointerEvent) {
   document.body.style.cursor = 'col-resize'
 }
 function resizeBy(delta: number) {
-  navWidth.value = clampNavSidebarWidth(navWidth.value + delta)
-  writeNavSidebarWidth(navWidth.value)
+  navWidth.value = Math.min(320, Math.max(56, navWidth.value + delta))
 }
 function onResizerKeydown(event: KeyboardEvent) {
   if (event.key === 'ArrowLeft') { event.preventDefault(); resizeBy(-16) }
@@ -102,8 +93,8 @@ useEventListener(window, 'blur', onPointerUp)
         role="separator"
         aria-orientation="vertical"
         :aria-valuenow="navWidth"
-        :aria-valuemin="NAV_SIDEBAR_WIDTH_MIN"
-        :aria-valuemax="NAV_SIDEBAR_WIDTH_MAX"
+        aria-valuemin="56"
+        aria-valuemax="320"
         aria-label="调整侧栏宽度"
         @pointerdown="startResize"
         @keydown="onResizerKeydown"
