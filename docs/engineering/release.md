@@ -6,6 +6,8 @@
 
 ## 发布
 
+**发布入口边界**：正常发布只走 GitHub Actions 的 `.github/workflows/release.yml`（推 `v*` 标签或 `workflow_dispatch` 手动触发；job 链 `ancestry → verify → build → deploy`），这是唯一常规发布入口。本地 `scripts/deploy.sh` **仅作为紧急回退/事故路径**：只在生产事故止损或紧急回退时使用，需要 Boss 授权，不用于常规发布，与 Actions 唯一入口不冲突。日常升级一律按 Actions 执行（见 [runbook §6](runbook.md#6-日常升级与回滚决策树)）；确需本地应急时按下方第 3 步取得授权，并在发布记录中注明这是紧急回退而非常规发布。
+
 1. **定版本**。固定候选 SHA、目标环境、上一稳定版本和操作者。在这个 SHA 上跑 `make verify`，真实环境里测不到的逐条列出。必测的没完成，不发布。
 2. **定退路**。确认备份能恢复、旧版能不能读新数据、出现什么就停。备份与回滚决策树见 [runbook §6–7](runbook.md#6-日常升级与回滚决策树)。
 3. **拿授权**。Boss 同意版本、环境和回退边界后，才能推 `v*` 标签或手动触发发布，两者都会部署。`.github/workflows/release.yml` 已内置门禁：`ancestry`（发布提交须是 `origin/main` 的祖先）→ `verify`（同 SHA 跑完整 `make verify`）→ `build`（同 SHA 调 `make release` 产出 Linux/amd64 二进制、node-dist、checksum 与 `dist/build-info.json`）→ `deploy`（`environment: production`）。`production` 的 required reviewers、分支保护与 required checks 仍需 GitHub 管理员在仓库 Settings 中配置（仓库文件本身无法强制，未配置时不会产生审批或保护）；**当前为 private GitHub 仓库，Boss 已确认（2026-12-28）这些远端配置暂不做**，因此发布门禁依赖本地同 SHA `make verify` 证据与 Boss 授权记录；同 SHA 的 `make verify` 证据（workflow 会留存 `release-verify-log` artifact）与授权记录仍须随发布记录人工留存（见下方检查表）。

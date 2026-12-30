@@ -195,6 +195,44 @@ check('unknown path falls back to full with the path in the reason', () => {
   assert.ok(out.plan[0].reason.includes('some/weird/file.txt'), out.plan[0].reason);
 });
 
+check('built-in prompts/skills markdown map to agent-guidance (no full fallback)', () => {
+  const out = buildPlan([
+    'internal/domain/agents/prompts/cos.md',
+    'internal/domain/agents/skills/do-task.md',
+  ]);
+  assert.equal(out.skipped, false);
+  assert.equal(out.fallback, null);
+  assert.deepEqual(out.modules, ['agent-guidance']);
+  const domain = planFor(out.plan, 'go-test-agents-domain');
+  assert.ok(domain, `missing go-test-agents-domain in ${planIds(out.plan)}`);
+  assert.equal(domain.command, 'go test ./internal/domain/agents -count=1');
+  const app = planFor(out.plan, 'go-test-agent-guidance-app');
+  assert.ok(app, `missing go-test-agent-guidance-app in ${planIds(out.plan)}`);
+  for (const want of [
+    'TestAgentFacingPromptAndSkillGuidance',
+    'TestPromptPreviewV10',
+    'TestRoleDefaultSkillSelections',
+    'TestInstructionRefresh',
+    'TestListSkillsRepoBuiltinOrder',
+  ]) {
+    assert.ok(app.command.includes(want), `${app.command} missing ${want}`);
+  }
+  assert.equal(planFor(out.plan, 'arch-test').command, 'go test ./test/architecture -count=1');
+  assert.ok(!planIds(out.plan).includes('make-check'), 'guidance markdown must not fall back to make check');
+});
+
+check('personas markdown maps to agent-guidance too', () => {
+  const out = buildPlan(['internal/domain/agents/personas/leader-design-veteran.md']);
+  assert.equal(out.fallback, null);
+  assert.deepEqual(out.modules, ['agent-guidance']);
+});
+
+check('agent-guidance does not weaken the unknown-path safety net', () => {
+  const out = buildPlan(['internal/domain/agents/prompts/cos.md', 'some/weird/file.txt']);
+  assert.equal(out.fallback, 'full');
+  assert.deepEqual(planIds(out.plan), ['make-check', 'make-test-contract']);
+});
+
 check('classifyPath covers the module names', () => {
   const cases = {
     'docs/x.md': 'docs/none',
@@ -208,6 +246,9 @@ check('classifyPath covers the module names', () => {
     'internal/node/x.go': 'node',
     'internal/runtime/adapters/pi/x.go': 'runtime-adapters',
     'internal/domain/knowledge/x.go': 'knowledge',
+    'internal/domain/agents/prompts/cos.md': 'agent-guidance',
+    'internal/domain/agents/skills/do-task.md': 'agent-guidance',
+    'internal/domain/agents/personas/leader.md': 'agent-guidance',
     'internal/app/x.go': 'app',
     'internal/infra/sqlite/x.go': 'sqlite-domain',
     'scripts/x.mjs': 'scripts-architecture-workflows',

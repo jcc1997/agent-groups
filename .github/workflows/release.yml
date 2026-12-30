@@ -230,6 +230,16 @@ jobs:
           name: release-bundle
           path: .
 
+      # Verify evidence for the release record. Best effort: the record falls
+      # back to 未知/未验证 if this artifact is unavailable, and a missing log
+      # must never block the deploy.
+      - name: Download verify log
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-verify-log
+          path: dist/verify-log
+
       - name: Verify release artifact
         env:
           VERSION_LABEL: ${{ needs.build.outputs.version }}
@@ -271,4 +281,41 @@ jobs:
           DEPLOY_USER: root
         run: |
           set -euo pipefail
-          bash scripts/deploy.sh "$VERSION_LABEL"
+          bash scripts/deploy.sh "$VERSION_LABEL" 2>&1 | tee deploy.log
+
+      # Generate the release record from the deploy log, build metadata and
+      # verify log. Runs even when the deploy failed so a failed/compensated
+      # deploy still leaves a traceable record.
+      - name: Generate release record
+        if: always()
+        env:
+          VERSION_LABEL: ${{ needs.build.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          VERIFY_LOG="dist/verify-log/verify.log"
+          args=(
+            --version "$VERSION_LABEL"
+            --commit "$TARGET_SHA"
+            --run-url "$RUN_URL"
+            --deploy-log deploy.log
+            --build-info dist/build-info.json
+            --out-dir dist/release-record
+          )
+          if [ -f "$VERIFY_LOG" ]; then
+            args+=(--verify-log "$VERIFY_LOG")
+          fi
+          bash scripts/release-record.sh "${args[@]}"
+          if [ -f dist/release-record/release-record.md ]; then
+            cat dist/release-record/release-record.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload release record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-record-${{ needs.build.outputs.version }}
+          path: dist/release-record/
+          if-no-files-found: ignore
+          retention-days: 30

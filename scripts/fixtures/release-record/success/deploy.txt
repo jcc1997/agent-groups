@@ -1,0 +1,7 @@
+deploying v0.2.0-alpha.4 (sha256=1187cf885bc659f67a5f151b798cb2c6487f368f7524d9faa1d84de6ba0f3cfd) to root@43.153.79.19:/opt/agent-groups/releases/20261229T101500Z-v0.2.0-alpha.4
+pre-deploy schema user_version=100
+backup: archive=/var/backups/agent-groups/data-20261229T101500Z.tgz sha256=34d7b21f1959537580bc9876990679accb9e2cbbb2823d5b80539135495f213e schema_user_version=100
+health OK: version=v0.2.0-alpha.4 schema_user_version=101 (pre-deploy v100)
+uploading node-dist v0.2.0-alpha.4 to root@43.153.79.19:/var/lib/agent-groups/node-dist/v0.2.0-alpha.4
+node-dist installed: /var/lib/agent-groups/node-dist/v0.2.0-alpha.4
+deployed v0.2.0-alpha.4; https://43-153-79-19.sslip.io

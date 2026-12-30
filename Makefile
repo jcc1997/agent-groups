@@ -1,4 +1,4 @@
-.PHONY: build build-linux release node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-frontend verify-web test-architecture test-helpers test-contract test-distributed test-race verify e2e gate
+.PHONY: build build-linux release node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-frontend verify-web test-architecture test-helpers test-contract test-distributed test-distributed-only test-race verify e2e e2e-only gate
 
 VERSION ?= 0.1.0-dev
 # Target OS/arch for the local `make build` (release builds always use
@@ -89,6 +89,7 @@ test-helpers:
 	bash test/trials/run-tests.sh
 	bash scripts/test-dev-task-scripts.sh
 	bash scripts/test-deploy-backup.sh
+	bash scripts/test-release-record.sh
 
 # G2 architecture boundaries + workflow/CI gate structure (non-cached).
 test-architecture:
@@ -108,6 +109,9 @@ test-contract: test-architecture
 # Distributed harness against the real binary: F1–F11 in strict mode (a SKIP
 # fails too). Single runner; do not run alongside `make e2e`.
 test-distributed: build
+	$(MAKE) test-distributed-only
+
+test-distributed-only:
 	node test/distributed/run.mjs --strict --bin ./bin/agent-groups
 
 # Race detector over Node lifecycle, all runtime packages, and the control
@@ -121,6 +125,9 @@ test-race:
 # parallel shards (default 4; each shard has its own hub and Vite port).
 # Override with E2E_SHARDS=N E2E_PORT_BASE=P.
 e2e: build
+	$(MAKE) e2e-only
+
+e2e-only:
 	node test/e2e/run-shards.mjs --shards $${E2E_SHARDS:-4} --base-port $${E2E_PORT_BASE:-46400}
 
 # Unified frontend verification entry (issue #68 T2): one shared `make build`
@@ -150,19 +157,14 @@ test-frontend:
 # Alias for the unified frontend verification entry.
 verify-web: test-frontend
 
-# Full local verification ladder for a candidate SHA (G3): sequential and
-# fail-fast, since the distributed harness and E2E both assume a single runner
-# (shared ports/temp state). The final e2e stage reuses the artifacts built by
-# test-distributed through `test-frontend SKIP_BUILD=1 ONLY=e2e`, so `make
-# verify` builds web/dist + bin/agent-groups once instead of twice (issue #68
-# T2). Prerequisites: docs/engineering/ci.md.
+# Full local verification ladder for a candidate SHA (G3): independent stages
+# run in parallel (stage 1), then build the binary once and run distributed ->
+# e2e serially (stage 2); fail-fast with per-stage logs and timing in
+# .dev/evidence/verify-<sha>-<utc>/. The e2e stage goes through the unified
+# `test-frontend SKIP_BUILD=1 ONLY=e2e` entry (#68) so it reuses the build from
+# test-distributed. Prerequisites: docs/engineering/ci.md.
 verify:
-	$(MAKE) check
-	$(MAKE) test-contract
-	$(MAKE) test-race
-	$(MAKE) test-distributed
-	$(MAKE) test-frontend SKIP_BUILD=1 ONLY=e2e
-	@echo "VERIFY OK"
+	./scripts/verify-parallel.sh
 
 # Unified verification entry (issue #67 Phase 1, plan B): builds the check plan
 # from changed paths (`scripts/changed-checks.mjs --json`), runs every planned
