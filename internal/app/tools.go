@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -560,6 +561,7 @@ const roomSayShapeHint = `room_say 参数：roomId（别名 room）、reply_to�
 type roomSayMessageArgs struct {
 	Kind         string          `json:"kind"`
 	Content      shared.Content  `json:"content"`
+	Text         string          `json:"text"` // legacy alias for a text-only content
 	Data         json.RawMessage `json:"data"`
 	ReplyTo      string          `json:"reply_to"`
 	ReplyToCamel string          `json:"replyTo"`
@@ -609,11 +611,224 @@ func sanitizeRoomSayDecodeError(err error) string {
 	return msg
 }
 
+// roomSayContentHint is the field-level contract attached to content BAD_ARG
+// errors: the exact content array/card example.
+const roomSayContentHint = `content 应为数组：["文字"] 或 ["文字",{"type":"request","kind":"handback","taskId":"task_…","body":"…"}]；卡片字段平铺在对象里`
+
+func roomSayPresentJSON(raw json.RawMessage) (json.RawMessage, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, false
+	}
+	return raw, true
+}
+
+// normalizeRoomSayContentPart flattens a card whose fields were nested under
+// the card's own key ({"type":"request","kind":"handback","request":{...}})
+// back into the documented flat form so the fields reach validation. Explicit
+// top-level fields win over the nested object (#87 T3).
+func normalizeRoomSayContentPart(raw json.RawMessage, field string) (json.RawMessage, *shared.Error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return raw, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		return raw, nil
+	}
+	var head struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(trimmed, &head); err != nil {
+		return raw, nil
+	}
+	nestedKey := ""
+	switch head.Type {
+	case shared.ContentTypeRequest:
+		nestedKey = "request"
+	case shared.ContentTypeDecision:
+		nestedKey = "decision"
+	default:
+		return raw, nil
+	}
+	nestedRaw, ok := obj[nestedKey]
+	if !ok {
+		return raw, nil
+	}
+	var nested map[string]json.RawMessage
+	if err := json.Unmarshal(nestedRaw, &nested); err != nil {
+		return nil, shared.BadArg(fmt.Sprintf("invalid tool arguments: %s.%s must be an object (expected content like %s)",
+			field, nestedKey, shared.ContentExample)).WithHint(roomSayContentHint)
+	}
+	delete(obj, nestedKey)
+	for k, v := range nested {
+		if _, exists := obj[k]; !exists {
+			obj[k] = v
+		}
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return raw, nil
+	}
+	return out, nil
+}
+
+// roomSayDecodeContent decodes one content value tolerantly: a bare string is
+// wrapped as ["…"] and nested request/decision card fields are flattened
+// (#87 T3). Bad shapes return BAD_ARG naming the field and the content example.
+func roomSayDecodeContent(raw json.RawMessage, field string) (shared.Content, *shared.Error) {
+	raw, ok := roomSayPresentJSON(raw)
+	if !ok {
+		return nil, nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if trimmed[0] == '"' {
+		var text string
+		if err := json.Unmarshal(trimmed, &text); err != nil {
+			return nil, shared.BadArg(fmt.Sprintf("invalid tool arguments: %s must be a string or an array like %s",
+				field, shared.ContentExample)).WithHint(roomSayContentHint)
+		}
+		return shared.TextContent(text), nil
+	}
+	if trimmed[0] != '[' {
+		return nil, shared.BadArg(fmt.Sprintf("invalid tool arguments: %s must be an array like %s",
+			field, shared.ContentExample)).WithHint(roomSayContentHint)
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(trimmed, &items); err != nil {
+		return nil, shared.BadArg(fmt.Sprintf("invalid tool arguments: %s must be an array like %s",
+			field, shared.ContentExample)).WithHint(roomSayContentHint)
+	}
+	out := make(shared.Content, 0, len(items))
+	for i, item := range items {
+		partField := fmt.Sprintf("%s[%d]", field, i)
+		normalized, nerr := normalizeRoomSayContentPart(item, partField)
+		if nerr != nil {
+			return nil, nerr
+		}
+		var part shared.ContentPart
+		if err := json.Unmarshal(normalized, &part); err != nil {
+			return nil, shared.BadArg(fmt.Sprintf("invalid tool arguments: %s: %s",
+				partField, sanitizeRoomSayDecodeError(err))).WithHint(roomSayContentHint)
+		}
+		out = append(out, part)
+	}
+	return out, nil
+}
+
+// roomSayDecodeMessages accepts the documented messages:[...] array plus the
+// common slips of one message object, one plain text string, or an array of
+// plain text strings (#87 T3).
+func roomSayDecodeMessages(raw json.RawMessage) ([]json.RawMessage, *shared.Error) {
+	bad := func() *shared.Error {
+		return roomSayBadArg(`messages must be an array of message objects, e.g. [{"content":["文字"]}]`).WithHint(roomSayShapeHint)
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, bad()
+	}
+	switch trimmed[0] {
+	case '[':
+		var items []json.RawMessage
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return nil, bad()
+		}
+		for i, item := range items {
+			if wrapped, ok := roomSayTextMessage(item); ok {
+				items[i] = wrapped
+			}
+		}
+		return items, nil
+	case '{':
+		return []json.RawMessage{trimmed}, nil
+	case '"':
+		wrapped, ok := roomSayTextMessage(trimmed)
+		if !ok {
+			return nil, bad()
+		}
+		return []json.RawMessage{wrapped}, nil
+	default:
+		return nil, bad()
+	}
+}
+
+// roomSayTextMessage wraps a bare JSON string as a text message
+// ({"content":["文字"]}); other JSON values report false so the caller keeps
+// them as-is (objects) or rejects them.
+func roomSayTextMessage(raw json.RawMessage) (json.RawMessage, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return nil, false
+	}
+	var text string
+	if err := json.Unmarshal(trimmed, &text); err != nil {
+		return nil, false
+	}
+	wrapped, err := json.Marshal(map[string]any{"content": []string{text}})
+	if err != nil {
+		return nil, false
+	}
+	return wrapped, true
+}
+
+// parseRoomSayMessage decodes one messages[i] object tolerantly: content may be
+// a bare string, a legacy text field fills an absent content, and unknown keys
+// stay BAD_ARG naming the message index (#87 T3).
+func parseRoomSayMessage(raw json.RawMessage, index int) (rooms.SayInput, *shared.Error) {
+	prefix := fmt.Sprintf("messages[%d]", index)
+	if derr := rejectUnknownArgKeys(raw, &roomSayMessageArgs{}); derr != nil {
+		return rooms.SayInput{}, shared.BadArg(fmt.Sprintf("invalid tool arguments: %s: %s", prefix, derr.Message)).WithHint(roomSayShapeHint)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return rooms.SayInput{}, roomSayBadArg("%s must be a JSON object, e.g. {\"content\":[\"文字\"]}", prefix).WithHint(roomSayShapeHint)
+	}
+	var in rooms.SayInput
+	if rawKind, ok := roomSayPresentJSON(fields["kind"]); ok {
+		if err := json.Unmarshal(rawKind, &in.Kind); err != nil {
+			return rooms.SayInput{}, roomSayBadArg("%s.kind must be a string (e.g. \"text\")", prefix)
+		}
+	}
+	content, cerr := roomSayDecodeContent(fields["content"], prefix+".content")
+	if cerr != nil {
+		return rooms.SayInput{}, cerr
+	}
+	in.Content = content
+	if rawText, ok := roomSayPresentJSON(fields["text"]); ok {
+		var text string
+		if err := json.Unmarshal(rawText, &text); err != nil {
+			return rooms.SayInput{}, roomSayBadArg("%s.text must be a string", prefix)
+		}
+		if len(in.Content) == 0 && strings.TrimSpace(text) != "" {
+			in.Content = shared.TextContent(text)
+		}
+	}
+	if rawData, ok := roomSayPresentJSON(fields["data"]); ok {
+		in.Data = append(json.RawMessage(nil), rawData...)
+	}
+	replyTo, derr := roomSayDecodeString(fields["reply_to"], prefix+".reply_to")
+	if derr != nil {
+		return rooms.SayInput{}, derr
+	}
+	replyToCamel, derr := roomSayDecodeString(fields["replyTo"], prefix+".replyTo")
+	if derr != nil {
+		return rooms.SayInput{}, derr
+	}
+	in.ReplyTo = firstNonEmpty(replyTo, replyToCamel)
+	if in.ThreadRootID, derr = roomSayDecodeString(fields["threadRootId"], prefix+".threadRootId"); derr != nil {
+		return rooms.SayInput{}, derr
+	}
+	return in, nil
+}
+
 // parseRoomSayArgs decodes room_say arguments strictly: unknown top-level and
 // message keys return BAD_ARG with a hint instead of being silently ignored
 // (previously `room` landed messages in the current site room and camelCase
 // `replyTo` was dropped). `room`/`roomId` and `reply_to`/`replyTo` are accepted
-// aliases (roomId and reply_to win when both are present).
+// aliases (roomId and reply_to win when both are present). Common shorthand
+// slips are tolerated (#87 T3): content as a string, a legacy message text
+// field, nested card request fields, and a single-string mentions or messages
+// value.
 func parseRoomSayArgs(raw json.RawMessage) (rooms.SayBatch, *shared.Error) {
 	var batch rooms.SayBatch
 	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
@@ -700,28 +915,30 @@ func parseRoomSayArgs(raw json.RawMessage) (rooms.SayBatch, *shared.Error) {
 		}
 	}
 	if rawMentions, ok := top["mentions"]; ok && strings.TrimSpace(string(rawMentions)) != "null" {
-		if err := json.Unmarshal(rawMentions, &batch.Mentions); err != nil {
-			return batch, roomSayBadArg("mentions must be an array of agentId strings")
+		trimmedMentions := bytes.TrimSpace(rawMentions)
+		if len(trimmedMentions) > 0 && trimmedMentions[0] == '"' {
+			var one string
+			if err := json.Unmarshal(trimmedMentions, &one); err != nil {
+				return batch, roomSayBadArg("mentions must be an array of agentId strings or one agentId string")
+			}
+			if strings.TrimSpace(one) != "" {
+				batch.Mentions = []string{strings.TrimSpace(one)}
+			}
+		} else if err := json.Unmarshal(trimmedMentions, &batch.Mentions); err != nil {
+			return batch, roomSayBadArg("mentions must be an array of agentId strings or one agentId string")
 		}
 	}
 	if rawMessages, ok := top["messages"]; ok && strings.TrimSpace(string(rawMessages)) != "null" {
-		var items []json.RawMessage
-		if err := json.Unmarshal(rawMessages, &items); err != nil {
-			return batch, roomSayBadArg(`messages must be an array of message objects, e.g. [{"content":["文字"]}]`)
+		items, ierr := roomSayDecodeMessages(rawMessages)
+		if ierr != nil {
+			return batch, ierr
 		}
 		for i, item := range items {
-			if merr := rejectUnknownArgKeys(item, &roomSayMessageArgs{}); merr != nil {
-				return batch, shared.BadArg(fmt.Sprintf("invalid tool arguments: messages[%d]: %s", i, merr.Message)).WithHint(roomSayShapeHint)
+			in, perr := parseRoomSayMessage(item, i)
+			if perr != nil {
+				return batch, perr
 			}
-			var m roomSayMessageArgs
-			if err := json.Unmarshal(item, &m); err != nil {
-				return batch, roomSayBadArg("messages[%d]: %s", i, sanitizeRoomSayDecodeError(err))
-			}
-			batch.Messages = append(batch.Messages, rooms.SayInput{
-				Kind: m.Kind, Content: m.Content, Data: m.Data,
-				ReplyTo:      firstNonEmpty(m.ReplyTo, m.ReplyToCamel),
-				ThreadRootID: m.ThreadRootID,
-			})
+			batch.Messages = append(batch.Messages, in)
 		}
 	}
 	// Single-message shorthand: {kind?, content: [...], data?, mentions?}.
@@ -736,9 +953,11 @@ func parseRoomSayArgs(raw json.RawMessage) (rooms.SayBatch, *shared.Error) {
 		}
 	}
 	if rawContent, ok := top["content"]; ok && strings.TrimSpace(string(rawContent)) != "null" {
-		if err := json.Unmarshal(rawContent, &shorthandContent); err != nil {
-			return batch, shared.BadArg("invalid tool arguments: " + err.Error())
+		content, cerr := roomSayDecodeContent(rawContent, "content")
+		if cerr != nil {
+			return batch, cerr
 		}
+		shorthandContent = content
 	}
 	if rawData, ok := top["data"]; ok && strings.TrimSpace(string(rawData)) != "null" {
 		shorthandData = append(json.RawMessage(nil), rawData...)

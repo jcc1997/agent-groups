@@ -118,7 +118,6 @@ func TestRoomSayStrictDecodeAndAliases(t *testing.T) {
 			name    string
 			content any
 		}{
-			{"string", "hello"},
 			{"number", 42},
 			{"object", map[string]any{"type": "text"}},
 			{"element_number", []any{1}},
