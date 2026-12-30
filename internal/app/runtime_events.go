@@ -133,6 +133,9 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 		// (turn.finished/ready/status=idle all converge here). Async, so the
 		// runtime event loop never blocks on the restart's stop -> start.
 		a.triggerPendingRestart(ctx, ev.AgentID)
+		// A queued compact intent (#54 C2a) also runs at the idle boundary so
+		// compaction never interrupts an active turn.
+		a.triggerPendingCompact(ctx, ev.AgentID)
 	}
 }
 

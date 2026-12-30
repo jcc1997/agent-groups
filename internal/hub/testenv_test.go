@@ -39,8 +39,9 @@ import (
 // hub_search adds read-only chat/doc search (+1) = 63;
 // token_usage adds cumulative token usage query (+1) = 64;
 // manager runtime controls add agent_restart/continue/reset_session (+3) and
-// worker_start/restart/continue/reset_session/archive (+5) = 72.
-const wantToolCount = 72
+// worker_start/restart/continue/reset_session/archive (+5) = 72;
+// issue 54 compact adds agent_compact/worker_compact/agent_request_compact (+3) = 75.
+const wantToolCount = 75
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {
