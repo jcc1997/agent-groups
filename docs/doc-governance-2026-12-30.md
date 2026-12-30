@@ -135,7 +135,50 @@
 | `agent-as-user/issue-23-idle-leaders.md` | 相关 Track | 现行（专项记录） | 保持（结项后归档） | #23 idle leaders 研究记录 |
 | `agent-as-user/inspection-round1-2026-12-30.md` … `round6-2026-12-30.md`（6 篇） | 巡检、CoS | 现行（每日巡检快照） | 保持；约定「一轮一份 + README 索引」，过期按日期归档 | 6 轮巡检报告，README 未列（见 G6/G10） |
 
-## 6. 关键发现（过时 / 重复 / 冲突 / 废弃）
+## 6. Hub README 引用覆盖与按角色起步路径（#84 补入项 · Funny Roberto 第 4 轮）
+
+盘点对象：Hub 知识库全部 58 个文件（57 md + 1 jsonl）。`README.md` 自身 1 个；其余 57 个里 **27 个被 README 引用**、**30 个没有被引用**。
+
+| 分组 | 总数 | 被 README 引用 | 未引用 | 说明 |
+|---|---:|---:|---:|---|
+| 根（README 自身除外） | 4 | 4 | 0 | `environment.md`、`concepts.md`、`founders-letter.md`、`project.board.jsonl` 都列了 |
+| `project/**` | 22 | 21 | **1** | 未引用：`project/static-reviews/README.md`（README 只写了目录 `project/static-reviews/`） |
+| `operations/**` | 17 | **0** | **17** | 全未引用（含发布火车 `operations/releases/**` 5 个、批次/模板 7 个、`model-runtime-matrix.md`、packages 2、proposals 2） |
+| `agent-as-user/**` | 14 | **2** | **12** | 只提了 `observations-2026-12-29.md` 与 `issue-23-idle-leaders.md` |
+| **合计** | **57** | **27** | **30** | 另 `README.md` 自身 1 个 |
+
+**30 个未引用文件（逐项）**：
+
+- `operations/`（17）：`operations/releases/{README,changelog,released,incoming,v0.2.0-alpha.5}.md`、`operations/delivery-batches.md`、`operations/deliveries/{batch-001,batch-002,batch-003,batch-004,batch-005,acceptance-template}.md`、`operations/model-runtime-matrix.md`、`operations/packages/{whiteboard-experience-frame-2026-12-29,whiteboard-experience-plan-2026-12-30}.md`、`operations/proposals/{efficient-collaboration-issue-throughput,test-gate-redesign}.md`
+- `agent-as-user/`（12）：`role-handbook.md`、`inspection-charter.md`、`friction-backlog.md`、`friction-review-2026-12-29.md`、`acceptance-feedback-alignment-2026-12-29.md`、`observations-2026-12-30.md`、`inspection-round1-2026-12-30.md` … `inspection-round6-2026-12-30.md`（6 个）
+- `project/`（1）：`project/static-reviews/README.md`
+
+**引用但不完整（只写区间/缩写，建议 T3 列全名）**：`project/static-reviews/2026-12-27-global-sections/` 只写了 `01-product.md` … `07-engineering.md`（02–06 靠区间隐含）；`project/trials/2026-12-27-{t2,t3}.md`、`2026-12-28-{t3-rerun,t4,t5}.md` 只写了 `-t2.md` / `-t3-rerun.md` 这种缩写。
+
+**建议的按角色/场景起步路径（T3 写进 README）**：
+
+| 角色 / 场景 | 起步顺序 |
+|---|---|
+| **CoS** | `environment.md` → `project/strategy.md` → `project.board.jsonl` → `operations/releases/README.md`（发布火车）→ `agent-as-user/inspection-charter.md` → `project/prd.md` |
+| **Leader** | `environment.md` → 仓库 `docs/README.md` / `AGENTS.md` → `project/strategy.md` → `operations/releases/incoming.md` → `operations/model-runtime-matrix.md` → 角色手册（仓库权威版 `docs/project/agent-as-user/role-handbook.md`） |
+| **Niuma** | `environment.md` → 仓库 `docs/README.md` →（task 的 Brief / `task_read`）→ 需要背景时 `project/prd.md` / `concepts.md` |
+| **新开发者 / 前端 / 后端** | 仓库 `docs/README.md` → `docs/architecture.md` → `docs/collaboration.md` → `docs/engineering/ci.md`；Hub 侧 `project/prd.md`、`concepts.md` |
+| **巡检 / Agent 用户体验** | `agent-as-user/inspection-charter.md` → `agent-as-user/friction-backlog.md` → `agent-as-user/inspection-round*-2026-12-30.md`、`agent-as-user/observations-*.md` |
+| **发布 / 运维** | `operations/releases/{README,incoming,released,changelog}.md` ⊕ 仓库 `docs/engineering/{release,runbook,ci}.md` |
+
+**T3 的 README 结构草案（Leader 用 `kb_write` 落，Niuma 无写权限）**：
+
+1. 顶部一句「入口 / 分工规则见仓库 `docs/information-architecture.md`」+ 按角色的「起步路径」表（上表）。
+2. `## 运行约定`：`environment.md`、`project.board.jsonl`。
+3. `## 需求与设计`：`project/prd.md`、`project/strategy.md`、`project/agent-as-user.md`、`concepts.md`、`founders-letter.md`。
+4. `## 发布管理（Release Train）`：`operations/releases/{README,changelog,released,incoming}.md` + `releases/<version>.md`；注明 `operations/delivery-batches.md` 与 `operations/deliveries/batch-*` **已废弃、仅历史**。
+5. `## 运行与排障`：`operations/model-runtime-matrix.md`。
+6. `## 进行中 / 提案`：`operations/packages/*`、`operations/proposals/*`。
+7. `## 记录`：`project/static-reviews/`（含 `README.md` + 各篇）、`project/trials/`、`agent-as-user/`（charter / backlog / rounds / observations / alignment / issue-23 / role-handbook 指针）。
+8. `## 归档 / 历史`：`operations/deliveries/*`（已废弃）、`project/trials/evidence`（仓库）。
+9. **维护约定**：新增 Hub 文档同步 README 索引；每轮巡检/发布后更新对应段。
+
+## 7. 关键发现（过时 / 重复 / 冲突 / 废弃）
 
 | # | 类别 | 位置 | 现状 | 建议处置 | 风险 / 依赖 |
 |---|---|---|---|---|---|
@@ -144,7 +187,7 @@
 | G3 | 冲突 | Hub `operations/model-runtime-matrix.md` 提到共用 skill `model-runtime-fallback` | 仓库 `internal/domain/agents/skills/` 只有 9 个内置，无该 skill | 改引用（删或标「待建」）；与 #76 角色手册的「仓库不存在」结论一致 | 该 skill 若后续补，同步角色手册 |
 | G4 | 废弃未标注 | Hub `operations/deliveries/acceptance-template.md` | 仍写「每次交付复制到 `batch-NNN.md`」，但 Batch 模型已废弃 | 标废弃 / 归档（与 `delivery-batches.md` 的口径一致） | 先查有无引用 |
 | G5 | 废弃已标注 | `operations/delivery-batches.md` + `operations/deliveries/batch-001..005.md` | `delivery-batches.md` 有 2026-12-30 废弃 banner；5 个 batch 文件自身无 banner | 保持历史档案；在 `delivery-batches.md` 里列出全部 5 个文件并写明「历史、不更新」即可 | 无 |
-| G6 | 入口索引缺失 | Hub `README.md` | 58 个文件只显式引用约 20 个；`operations/` 0 引用；`agent-as-user/` 只提 2 个旧文件 | 更新 README：`operations/**`、`agent-as-user/**` 全量索引 + Release Train 入口 + 按角色/场景起步路径；立「新增文档同步 README」约定 | Niuma 无 `kb_write`，须 Leader/CoS 落（本 issue 补入要求） |
+| G6 | 入口索引缺失 | Hub `README.md` | 57 个待引文件中 27 个被引用、**30 个未引用**（`operations/` 17/17、`agent-as-user/` 12/14、`project/static-reviews/README.md` 1） | 更新 README：按 §6 的按角色起步路径 + 分组索引 + Release Train 入口 + 「新增文档同步 README」约定 | Niuma 无 `kb_write`，T3 由 Leader 落（Niuma 出草案，见 §6） |
 | G7 | 历史盘点重叠 | 仓库 `docs/doc-inventory.md`（#18 T1，2026-12-29） | 当时的 33 项基线 + 8 条漂移（现已处理） | 标「历史 / 已被本清单承接」，不再更新；`docs/README.md`、`docs/information-architecture.md` 的引用改成「历史」或保留只读 | 被 `docs/README.md`、IA 链接 |
 | G8 | 待合并变更 | `docs/collaboration.md` §2 / `docs/architecture.md` issue 段的「四态」 | main 仍四态；`issue/71-issue-status-model` 已改新生命周期（未合入） | 等 #71 合并自动同步，不在 #84 重复改 | #71 |
 | G9 | 潜在重复 | `docs/engineering/frontend-test-strategy.md`（#68 T3）与 `docs/engineering/ci.md` 前端段 | 两处都谈前端测试分层 | 保持 strategy 页为详述，ci.md 只留入口（核一次是否有重复） | 低 |
@@ -152,7 +195,7 @@
 | G11 | 指针页现状 | 仓库 `docs/project/*`（5 指针 + 2 索引）与 `FOUNDERS-LETTER.md` | #18 产物，均现行 | 保持（不改正文） | 无 |
 | G12 | 术语单源 | `docs/glossary.md`（仓库）↔ Hub | Hub 文档只引用仓库 glossary | 保持 | 无 |
 
-## 7. 后续建议（#84 T2+）与维护者
+## 8. 后续建议（#84 T2+）与维护者
 
 - **发布管理**：权威 = Hub `operations/releases/**`，由 **CoS** 维护；仓库 `docs/engineering/release.md` 只留流程 / 检查表 / 回退 / 事故，并链到 Hub。
 - **仓库 `docs/**`**：由**文档 Track** 维护，随代码同 PR 更新（见 `docs/information-architecture.md`）。
