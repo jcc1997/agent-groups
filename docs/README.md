@@ -18,6 +18,7 @@
 | [restart 设计](project/prd.md) | 产品 restart 的需求和设计，设计已定，正在按 issue 实施 |
 | [Playbook](project/playbook.md) | 我们的六个词具体是什么 |
 | [验证入口](engineering/ci.md) | 各项检查覆盖什么、不同改动要加跑什么 |
+| [前端测试分层与去重（#68 T3）](engineering/frontend-test-strategy.md) | jsdom vs 浏览器边界；15 组 Vitest↔Playwright 重叠候选的决定与文件级迁移清单 |
 | [发布、回退和事故](engineering/release.md) | 合并之后怎么上线，出问题怎么办；发布检查表与真实 runtime 证据检查点 |
 | [运维 runbook](engineering/runbook.md) | 干净主机安装、凭据注入、Caddy/TLS、备份恢复、升级回滚、节点升级、卸载与数据保留 |
 

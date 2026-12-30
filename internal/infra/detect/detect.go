@@ -27,6 +27,17 @@ func New() *Detector {
 	return &Detector{timeout: 2 * time.Second, ttl: 30 * time.Second}
 }
 
+// NewWithTimeout returns a detector with a custom per-CLI probe timeout and
+// the default 30s cache TTL. It exists so tests can absorb load spikes with a
+// longer probe budget; production callers should keep New's 2s default. A
+// non-positive timeout falls back to the 2s default.
+func NewWithTimeout(timeout time.Duration) *Detector {
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	return &Detector{timeout: timeout, ttl: 30 * time.Second}
+}
+
 // Detect implements ports.RuntimeDetector.
 func (d *Detector) Detect(ctx context.Context) shared.RuntimeDetection {
 	d.mu.Lock()

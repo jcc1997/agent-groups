@@ -13,6 +13,7 @@ import { useProjectsStore } from './projects'
 import { useSitesStore } from './sites'
 import { useUiStore } from './ui'
 import { useWorkingStore } from './working'
+import { useDeliveryFailuresStore } from './deliveryFailures'
 import { useViewContextStore } from './viewContext'
 import { usePageRouterStore } from './pageRouter'
 
@@ -208,6 +209,7 @@ export const useEventsStore = defineStore('events', () => {
     const projects = useProjectsStore()
     const ui = useUiStore()
     const working = useWorkingStore()
+    const deliveryFailures = useDeliveryFailuresStore()
 
     // Directed page commands are not part of the global event bus: they do not
     // touch the shared cursor/state and go straight to the FIFO executor.
@@ -293,11 +295,27 @@ export const useEventsStore = defineStore('events', () => {
         if (agentId && statusRaw) {
           const raw = statusRaw.toLowerCase()
           if (!['running', 'working', 'busy', 'active', 'turn_running'].includes(raw)) working.clearAgent(agentId)
+          // A non-error status means the target recovered/moved on; a stale
+          // inline delivery failure must not stay on the activity line.
+          const normalizedStatus = normalizeAgent({ status: statusRaw, statusRaw }).status
+          const isErrorStatus =
+            normalizedStatus === 'error' || raw === 'error' || raw === 'failed' || raw === 'crashed'
+          if (!isErrorStatus) deliveryFailures.clearAgent(agentId)
         }
         break
       }
       case 'agent.working': {
         working.handleSseData(event.data)
+        // The agent started a turn: its earlier delivery failure is stale.
+        const rawWorking = asRecord(event.data)
+        const innerWorking = pick(rawWorking, 'data')
+        const workingData = innerWorking && typeof innerWorking === 'object' ? asRecord(innerWorking) : rawWorking
+        const workingAgentId = pickString(workingData, 'agentId', 'agent_id', 'id') ?? ''
+        const isWorking =
+          typeof workingData.working === 'boolean'
+            ? workingData.working
+            : pickString(workingData, 'state', 'status') === 'working'
+        if (workingAgentId && isWorking === true) deliveryFailures.clearAgent(workingAgentId)
         break
       }
       case 'node.health': {
@@ -342,8 +360,30 @@ export const useEventsStore = defineStore('events', () => {
         break
       }
       case 'delivery.failed': {
-        const reason = pickString(event.data, 'message', 'reason', 'error') ?? '消息投递失败。'
-        ui.toast(`投递失败：${reason}`, 'error')
+        const data = asRecord(event.data)
+        const agentId = pickString(data, 'agentId', 'agent_id') ?? ''
+        const roomId = pickString(data, 'roomId', 'room_id') ?? ''
+        const reason = pickString(data, 'message', 'reason', 'error') ?? '消息投递失败。'
+        // Only CoS keeps the global error popup; other agents' failures are
+        // recorded for the inline room activity line instead of a toast.
+        const roleHint = (pickString(data, 'role', 'agentRole', 'agent_role') ?? '').toLowerCase()
+        const isCoS =
+          roleHint === 'cos' ||
+          Boolean(agentId && cos.id && agentId === cos.id) ||
+          (agents.byId.get(agentId)?.role ?? '').toLowerCase() === 'cos'
+        if (isCoS) {
+          ui.toast(`投递失败：${reason}`, 'error')
+        } else if (agentId) {
+          deliveryFailures.record({
+            agentId,
+            agentName:
+              pickString(data, 'agentName', 'agent_name', 'name') ||
+              agents.byId.get(agentId)?.name ||
+              agentId,
+            roomId,
+            error: reason,
+          })
+        }
         break
       }
       case 'system.notice': {
@@ -359,6 +399,7 @@ export const useEventsStore = defineStore('events', () => {
   function reset(): void {
     stop()
     useWorkingStore().reset()
+    useDeliveryFailuresStore().clear()
     liveCount.value = 0
     resyncEpoch.value = 0
     boardActivity.value = null

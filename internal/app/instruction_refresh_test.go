@@ -543,8 +543,20 @@ func TestInstructionRefreshRoleIsolationAndCoS(t *testing.T) {
 	if _, err := env.bossText(bossRoom, "cos next", ""); err != nil {
 		t.Fatalf("boss text cos: %v", err)
 	}
-	cosSends := waitSendCountForTest(t, env, secID, 1)
-	cosBlock := instructionRefreshBlockOf(cosSends[0].text)
+	// The CoS is a notice-push candidate for every leader/office room, so an
+	// idle notice check can land a first send without the refresh (it runs
+	// before the skill/config update settles under load). Wait for the send
+	// that actually carries a refreshed instruction block.
+	var cosBlock string
+	waitUntil(t, "CoS refresh block delivered", func() bool {
+		for _, send := range env.rt.sendsFor(secID) {
+			if block := instructionRefreshBlockOf(send.text); block != "" {
+				cosBlock = block
+				return true
+			}
+		}
+		return false
+	})
 	if !strings.Contains(cosBlock, "ISO-COS-NEW-BODY") || !strings.Contains(cosBlock, "Boss") {
 		t.Fatalf("CoS refresh block missing skill or role context:\n%s", cosBlock)
 	}

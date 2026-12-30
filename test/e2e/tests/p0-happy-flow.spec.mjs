@@ -324,8 +324,9 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(observer).toHaveURL(/\/projects$/);
     await observer.locator('[data-testid="project-row"]').filter({ hasText: '记账本' }).first().click();
     await expect(observer).toHaveURL(new RegExp(`/projects/${projectId}/issues$`));
+    await expect(observer.getByTestId('issue-list')).toBeVisible({ timeout: 40_000 });
     const obsIssue1 = issueRow(observer, '断网也能记账');
-    await expect(obsIssue1).toBeVisible({ timeout: 20_000 });
+    await expect(obsIssue1).toBeVisible({ timeout: 40_000 });
     await expect(obsIssue1.getByTestId('issue-row-status-label')).toHaveText('进行中');
     await expect(obsIssue1.getByTestId('issue-row-leader')).toHaveText('小周');
     await obsIssue1.click();

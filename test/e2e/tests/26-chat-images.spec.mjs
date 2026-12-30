@@ -77,7 +77,9 @@ test('E11 chat images: upload, reference-only message, reload and agent-visible 
   const imageId = refs[0].id;
 
   // room_read returns the reference, not a multi-hundred-KB base64 payload.
-  const read = await roomReadText(hub, leader.token, leader.roomId);
+  // Read a deterministic window from the start: room_read defaults to unread,
+  // which can already be consumed by the fake-runtime echo.
+  const read = await roomReadText(hub, leader.token, leader.roomId, 50, { afterSeq: 0 });
   expect(read.text.length).toBeLessThan(100_000);
   expect(read.text).not.toContain('data:image');
   expect(read.text).toContain(imageId);

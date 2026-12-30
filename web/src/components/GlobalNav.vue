@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import type { NavSection } from '../router'
 import { navItems } from '../lib/nav'
 import NavItem from './ui/NavItem.vue'
+import WorkingAgentsPill from './ui/WorkingAgentsPill.vue'
 
 interface NavNodeStatus {
   id: string
@@ -80,6 +81,7 @@ const offlineCount = computed(() => {
       :test-id="'nav-' + item.id"
       :on-click="() => props.onNavigate(item.path)"
     />
+    <WorkingAgentsPill :on-navigate="props.onNavigate" :compact="props.compact" />
     <footer class="side-foot" data-testid="side-foot">
       <div class="foot-path mono" data-testid="foot-version">{{ versionLabel }}</div>
       <ul v-if="visibleNodes.length" class="foot-nodes" data-testid="foot-nodes">
