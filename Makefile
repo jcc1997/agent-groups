@@ -84,6 +84,7 @@ test-helpers:
 	fi
 	bash scripts/test-bootstrap-watch.sh
 	python3 scripts/test-check-job.py
+	bash scripts/test-heavy-gate.sh
 	bash scripts/test-dev-watch.sh
 	bash test/trials/run-tests.sh
 	bash scripts/test-dev-task-scripts.sh
