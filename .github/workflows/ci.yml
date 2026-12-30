@@ -77,6 +77,14 @@ jobs:
         working-directory: test/e2e
         run: npx playwright install --with-deps chromium
 
+      # e2e specs start a real hub from bin/agent-groups (test/e2e/global-setup.mjs);
+      # build it once here when the plan runs e2e so `make gate` has the binary.
+      - name: Build hub for e2e
+        if: steps.plan.outputs.needs_e2e == 'true'
+        run: |
+          umask 022
+          make build
+
       - name: Run gate
         env:
           GATE_BASE: origin/main
