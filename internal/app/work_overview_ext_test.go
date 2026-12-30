@@ -55,14 +55,12 @@ func TestWorkOverviewIssueStageAndFields(t *testing.T) {
 
 	issueA := f.seedIssue(f.p1, f.leader, "Issue A", func(i *shared.Issue) { i.UpdatedAt = "2026-02-01T00:00:00Z" })
 	f.seedTask(issueA.ID, f.niuma, "task a1", func(task *shared.Task) {
-		task.Number = 1
 		task.Status = shared.TaskDone
 		task.Branch = "feat/a1"
 		task.MRURL = "https://example.test/pr/1"
 		task.UpdatedAt = "2026-02-03T00:00:00Z"
 	})
 	f.seedTask(issueA.ID, f.niuma, "task a2", func(task *shared.Task) {
-		task.Number = 2
 		task.Status = shared.TaskInProgress
 		task.Branch = "feat/a2"
 		task.MRURL = "https://example.test/pr/2"
@@ -71,7 +69,6 @@ func TestWorkOverviewIssueStageAndFields(t *testing.T) {
 
 	issueB := f.seedIssue(f.p1, f.leader, "Issue B", func(i *shared.Issue) { i.UpdatedAt = now })
 	f.seedTask(issueB.ID, f.niuma, "task b1", func(task *shared.Task) {
-		task.Number = 1
 		task.Status = shared.TaskDone
 		task.UpdatedAt = now
 	})
@@ -142,12 +139,10 @@ func TestWorkOverviewAttentionMergeDedupeAndSort(t *testing.T) {
 	workOverviewSetAgentStatus(t, f, f.niuma, shared.AgentIdle, now)
 	issue1 := f.seedIssue(f.p1, f.leader, "Issue one", func(i *shared.Issue) { i.UpdatedAt = stale })
 	f.seedTask(issue1.ID, f.niuma, "task 1", func(task *shared.Task) {
-		task.Number = 1
 		task.Status = shared.TaskInProgress
 		task.UpdatedAt = stale
 	})
 	f.seedTask(issue1.ID, f.niuma, "task 2", func(task *shared.Task) {
-		task.Number = 2
 		task.Status = shared.TaskInProgress
 		task.UpdatedAt = stale
 	})
@@ -156,7 +151,6 @@ func TestWorkOverviewAttentionMergeDedupeAndSort(t *testing.T) {
 	// awaiting_request group for the issue.
 	issue2 := f.seedIssue(f.p1, f.leader, "Issue two", func(i *shared.Issue) { i.UpdatedAt = now })
 	f.seedTask(issue2.ID, f.niuma, "task 3", func(task *shared.Task) {
-		task.Number = 1
 		task.Status = shared.TaskBlocked
 		task.UpdatedAt = stale
 	})
@@ -169,7 +163,6 @@ func TestWorkOverviewAttentionMergeDedupeAndSort(t *testing.T) {
 	workOverviewSetAgentStatus(t, f, niuma2, shared.AgentStopped, now)
 	issue3 := f.seedIssue(f.p1, f.leader, "Issue three", func(i *shared.Issue) { i.UpdatedAt = now })
 	f.seedTask(issue3.ID, niuma2, "task 4", func(task *shared.Task) {
-		task.Number = 1
 		task.Status = shared.TaskInProgress
 		task.UpdatedAt = now
 	})
@@ -258,13 +251,11 @@ func TestWorkOverviewFilters(t *testing.T) {
 
 	issue1 := f.seedIssue(f.p1, f.leader, "Issue one", func(i *shared.Issue) { i.UpdatedAt = now })
 	task1 := f.seedTask(issue1.ID, f.niuma, "task 1", func(task *shared.Task) {
-		task.Number = 1
 		task.Status = shared.TaskInProgress
 		task.UpdatedAt = now
 	})
 	issue2 := f.seedIssue(p2.ID, leader2, "Issue two", func(i *shared.Issue) { i.UpdatedAt = now })
 	f.seedTask(issue2.ID, leader2, "task 2", func(task *shared.Task) {
-		task.Number = 1
 		task.Status = shared.TaskInProgress
 		task.UpdatedAt = now
 	})
