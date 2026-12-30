@@ -456,7 +456,10 @@ func (s *agentSupervisor) compactDriver(ctx context.Context) error {
 	if err := s.writeDriverFrame(&adapterproto.Inbound{Type: "compact", RequestID: rid}); err != nil {
 		return err
 	}
-	rep, err := s.waitReply(ctx, ch)
+	// Compaction runs asynchronously in the adapter (codex allows 3m), so wait
+	// with the dedicated CompactTimeout rather than the short delivery
+	// RequestTimeout. A shorter caller ctx deadline still wins.
+	rep, err := s.waitReplyWithTimeout(ctx, ch, s.m.deps.CompactTimeout)
 	if err != nil {
 		return err
 	}

@@ -152,7 +152,8 @@ func (s *agentSupervisor) fakeEnvValue(key string) string {
 // is controllable through AG_FAKE_COMPACT (or the agent spec Env):
 //   - "unsupported" -> ErrUnsupported (simulate a runtime without compaction)
 //   - "fail"/"error" -> explicit failure
-//   - default / "ok" -> success (optional AG_FAKE_COMPACT_HOLD_MS delay)
+//   - default / "ok" -> success when idle (optional AG_FAKE_COMPACT_HOLD_MS
+//     delay); a running turn returns TURN_ACTIVE like codex
 func (s *agentSupervisor) compactFake(ctx context.Context) error {
 	switch strings.ToLower(s.fakeEnvValue("AG_FAKE_COMPACT")) {
 	case "unsupported":
@@ -161,7 +162,11 @@ func (s *agentSupervisor) compactFake(ctx context.Context) error {
 		return newError(CodeTurnFailed, false, "fake runtime compact failed")
 	}
 	state := s.currentState()
-	if state != StateIdle && state != StateRunning && state != StateReady {
+	if state == StateRunning {
+		// Mirror codex: compaction is only safe at an idle boundary.
+		return newError("TURN_ACTIVE", false, "cannot compact while a turn is active")
+	}
+	if state != StateIdle && state != StateReady {
 		return newError(CodeNotReady, true, "agent %s fake runtime is %s", s.spec.AgentID, state)
 	}
 	if raw := s.fakeEnvValue("AG_FAKE_COMPACT_HOLD_MS"); raw != "" {

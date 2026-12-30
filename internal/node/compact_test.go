@@ -7,6 +7,7 @@ import (
 
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/nodewire"
+	"agent-groups/internal/protocol"
 	"agent-groups/internal/runtime"
 )
 
@@ -115,5 +116,61 @@ func TestExecutorCompactRejectsInvalidAgentID(t *testing.T) {
 	}
 	if len(stub.calls()) != 0 {
 		t.Fatalf("backend Compact called for invalid agent id: %v", stub.calls())
+	}
+}
+
+// An idle-sleeping agent has its runtime stopped by the idle TTL; compact must
+// wake it (preserving the session) before compacting, like deliver does.
+func TestExecutorCompactWakesSleepingAgent(t *testing.T) {
+	stub := &compactStubBackend{stubBackend: newStubBackend()}
+	exec := newCompactExecutor(t, stub)
+	const agentID = "agent-compact-sleep"
+	stub.stubBackend.mu.Lock()
+	stub.sessions[agentID] = "sess-sleeper"
+	stub.stubBackend.mu.Unlock()
+	exec.mu.Lock()
+	exec.agents[agentID] = &agentRuntimeState{
+		processState: nodewire.ProcessStateSleeping,
+		hasSpec:      true,
+		sessionID:    "sess-sleeper",
+		spec: runtime.AgentSpec{
+			AgentSpec: protocol.AgentSpec{AgentID: agentID, Runtime: "codex", SessionID: "sess-sleeper"},
+		},
+	}
+	exec.mu.Unlock()
+
+	ack := dispatchAck(t, exec, compactFrame("cmd_compact_sleep", agentID))
+	if ack.ErrorCode != "" || ack.Error != "" {
+		t.Fatalf("compact sleeping ack error = %+v, want ok", ack)
+	}
+	if len(stub.spawns) != 1 {
+		t.Fatalf("Spawn calls = %d, want 1 wake before compact", len(stub.spawns))
+	}
+	if got := stub.spawns[0].SessionID; got != "sess-sleeper" {
+		t.Fatalf("wake Spawn sessionId = %q, want preserved sess-sleeper", got)
+	}
+	if got := stub.calls(); len(got) != 1 || got[0] != agentID {
+		t.Fatalf("backend Compact calls = %v, want [%s]", got, agentID)
+	}
+	if snap, _ := snapshotFor(exec, agentID); snap.ProcessState != nodewire.ProcessStateActive {
+		t.Fatalf("processState = %q, want active after wake", snap.ProcessState)
+	}
+}
+
+// An explicitly stopped agent is never auto-woken by compact.
+func TestExecutorCompactRejectsStoppedAgent(t *testing.T) {
+	stub := &compactStubBackend{stubBackend: newStubBackend()}
+	exec := newCompactExecutor(t, stub)
+	const agentID = "agent-compact-stopped"
+	exec.mu.Lock()
+	exec.agents[agentID] = &agentRuntimeState{processState: nodewire.ProcessStateStopped, hasSpec: true}
+	exec.mu.Unlock()
+
+	ack := dispatchAck(t, exec, compactFrame("cmd_compact_stopped", agentID))
+	if ack.ErrorCode != shared.CodeAgentNotRunning {
+		t.Fatalf("compact stopped ack code = %q, want %q", ack.ErrorCode, shared.CodeAgentNotRunning)
+	}
+	if len(stub.calls()) != 0 {
+		t.Fatalf("backend Compact called for stopped agent: %v", stub.calls())
 	}
 }

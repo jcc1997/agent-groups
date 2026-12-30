@@ -83,3 +83,16 @@ func TestCodexCompactTimeout(t *testing.T) {
 		t.Fatalf("compact_result error = %+v, want COMPACT_TIMEOUT", res.Error)
 	}
 }
+
+// TestCodexCompactCompletesFromContextCompactionItem pins the non-deprecated
+// completion channel: item/completed with a contextCompaction item must finish
+// the compact even though no thread/compacted notification arrives.
+func TestCodexCompactCompletesFromContextCompactionItem(t *testing.T) {
+	harness := startCompactCodex(t, map[string]string{"FAKE_CODEX_COMPACT_ITEM": "1"})
+
+	harness.Send(t, adapterproto.Inbound{Type: "compact", RequestID: "c-item"})
+	res := waitCompactResult(t, harness, "c-item", 5*time.Second)
+	if !res.OKValue() {
+		t.Fatalf("compact_result = ok:%v err:%v, want ok via contextCompaction item", res.OKValue(), res.Error)
+	}
+}

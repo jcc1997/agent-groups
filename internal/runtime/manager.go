@@ -70,6 +70,10 @@ type ManagerDeps struct {
 	StopTimeout time.Duration
 	// RequestTimeout bounds deliver/send/cancel acknowledgement waits (default 20s).
 	RequestTimeout time.Duration
+	// CompactTimeout bounds how long Compact waits for the runtime to confirm
+	// compaction finished (default 4m). Compaction can take minutes, so it must
+	// not reuse RequestTimeout.
+	CompactTimeout time.Duration
 	// RestartMax is the number of consecutive crash restarts before the agent is
 	// marked crashed (default 5, D2 §2: 3–5).
 	RestartMax int
@@ -243,6 +247,9 @@ func normalizeDeps(deps ManagerDeps) ManagerDeps {
 	}
 	if deps.RequestTimeout <= 0 {
 		deps.RequestTimeout = 20 * time.Second
+	}
+	if deps.CompactTimeout <= 0 {
+		deps.CompactTimeout = DefaultCompactTimeout
 	}
 	if deps.RestartMax <= 0 {
 		deps.RestartMax = 5
