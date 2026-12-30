@@ -104,3 +104,30 @@ func TestManagerCompactCodex(t *testing.T) {
 		t.Fatalf("Compact(codex) = %v, want nil", err)
 	}
 }
+
+// Compaction can outlive the short delivery RequestTimeout (codex allows 3m).
+// Compact must wait on its own longer budget instead of timing out a healthy
+// compaction that is still running.
+func TestManagerCompactUsesCompactTimeoutNotRequestTimeout(t *testing.T) {
+	if DefaultCompactTimeout < 4*time.Minute {
+		t.Fatalf("DefaultCompactTimeout = %s, want >= 4m (codex compactTimeout is 3m)", DefaultCompactTimeout)
+	}
+	installFakeCLI(t, fakeCodexBin, "codex")
+	t.Setenv("FAKE_CODEX_COMPACT_HOLD_MS", "400")
+	m := newTestManager(t, func(d *ManagerDeps) {
+		d.RequestTimeout = 100 * time.Millisecond
+		d.CompactTimeout = 3 * time.Second
+	})
+	sink := newEventSink(m)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	const id = "ag-compact-slow"
+	if err := m.Spawn(ctx, specFor("codex", id)); err != nil {
+		t.Fatalf("Spawn(codex): %v", err)
+	}
+	sink.waitFor(t, 10*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == id })
+	if err := m.Compact(ctx, id); err != nil {
+		t.Fatalf("Compact = %v, want nil (must wait with CompactTimeout, not RequestTimeout)", err)
+	}
+}

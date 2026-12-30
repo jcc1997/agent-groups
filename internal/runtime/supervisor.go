@@ -772,7 +772,17 @@ func failPendingReplies(pending map[string]chan reply, err error) {
 }
 
 func (s *agentSupervisor) waitReply(ctx context.Context, ch chan reply) (reply, error) {
-	timer := time.NewTimer(s.m.deps.RequestTimeout)
+	return s.waitReplyWithTimeout(ctx, ch, s.m.deps.RequestTimeout)
+}
+
+// waitReplyWithTimeout is waitReply with a caller-chosen upper bound (e.g.
+// Compact uses CompactTimeout instead of the short delivery RequestTimeout).
+// The caller's ctx deadline still wins when it is shorter.
+func (s *agentSupervisor) waitReplyWithTimeout(ctx context.Context, ch chan reply, timeout time.Duration) (reply, error) {
+	if timeout <= 0 {
+		timeout = s.m.deps.RequestTimeout
+	}
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case rep := <-ch:
@@ -780,7 +790,7 @@ func (s *agentSupervisor) waitReply(ctx context.Context, ch chan reply) (reply, 
 	case <-ctx.Done():
 		return reply{}, newError(CodeDeliverTimeout, true, "agent %s did not acknowledge in time: %v", s.spec.AgentID, ctx.Err())
 	case <-timer.C:
-		return reply{}, newError(CodeDeliverTimeout, true, "agent %s did not acknowledge within %s", s.spec.AgentID, s.m.deps.RequestTimeout)
+		return reply{}, newError(CodeDeliverTimeout, true, "agent %s did not acknowledge within %s", s.spec.AgentID, timeout)
 	case <-s.endedCh:
 		return reply{}, newError(CodeTurnFailed, true, "agent %s runtime exited while waiting for acknowledgement", s.spec.AgentID)
 	}

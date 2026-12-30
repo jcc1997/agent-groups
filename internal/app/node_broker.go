@@ -107,6 +107,8 @@ type nodeBroker struct {
 	toolOutputAckTimeout time.Duration
 	// modelsRefreshAckTimeout is a test seam for nodeModelsRefreshAckTimeout.
 	modelsRefreshAckTimeout time.Duration
+	// compactAckTimeout is a test seam for runtime.DefaultCompactTimeout.
+	compactAckTimeout time.Duration
 }
 
 func newNodeBroker(a *App) *nodeBroker {
@@ -165,6 +167,16 @@ func (b *nodeBroker) startTimeout() time.Duration {
 		return b.startAckTimeout
 	}
 	return nodeStartAckTimeout
+}
+
+// compactTimeout returns runtime.DefaultCompactTimeout unless a test set a
+// shorter seam. Compaction is a long-running command (codex allows 3m), so it
+// must not reuse the short stop/cancel control ack timeout.
+func (b *nodeBroker) compactTimeout() time.Duration {
+	if b.compactAckTimeout > 0 {
+		return b.compactAckTimeout
+	}
+	return runtime.DefaultCompactTimeout
 }
 
 // Send delivers text using a fresh delivery id (kept for runtime.Port).
@@ -399,7 +411,7 @@ func (b *nodeBroker) Compact(ctx context.Context, agentID string) error {
 	}
 	if _, err := b.sendAndWait(ctx, node.ID, agentID, nodewire.Frame{
 		ID: cmdID, Type: nodewire.TypeAgentCompact, Payload: payload,
-	}, nodeControlAckTimeout); err != nil {
+	}, b.compactTimeout()); err != nil {
 		if se, ok := shared.AsError(err); ok && se.Code == nodewire.CodeAgentCompactUnsupported {
 			return runtime.ErrUnsupported
 		}

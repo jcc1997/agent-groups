@@ -266,9 +266,15 @@ type Adapter struct {
 	// Compact (#54 C1): at most one in-flight compaction. compactPending marks
 	// that thread/compact/start was accepted and we still owe the hub a
 	// compact_result; compactSeq invalidates stale completion timers.
-	compactPending bool
-	compactReqID   string
-	compactSeq     int64
+	// compactTurnID is the turn id of the in-flight compaction when known;
+	// compactSeenTurns remembers turn ids that already finished or timed out so
+	// a late thread/compacted / contextCompaction item cannot resolve a newer
+	// request.
+	compactPending   bool
+	compactReqID     string
+	compactSeq       int64
+	compactTurnID    string
+	compactSeenTurns map[string]struct{}
 
 	// Token usage: thread-level cumulative counters from app-server
 	// `thread/tokenUsage/updated` notifications, converted to per-turn deltas
@@ -756,8 +762,10 @@ func (a *Adapter) onTimer(t timerEvent) {
 			return
 		}
 		reqID := a.compactReqID
+		a.markCompactTurnSeen(a.compactTurnID)
 		a.compactPending = false
 		a.compactReqID = ""
+		a.compactTurnID = ""
 		a.compactSeq++
 		a.emit.CompactResult(reqID, false, "COMPACT_TIMEOUT",
 			fmt.Sprintf("codex did not report thread/compacted within %s", compactTimeout))
@@ -1091,6 +1099,7 @@ func (a *Adapter) handleCompact(msg adapterproto.Inbound) {
 	}
 	a.compactPending = true
 	a.compactReqID = msg.RequestID
+	a.compactTurnID = ""
 	a.compactSeq++
 	seq := a.compactSeq
 	a.request("thread/compact/start", map[string]any{"threadId": a.threadID}, compactStartTimeout, func(cr callResult) {
@@ -1109,27 +1118,68 @@ func (a *Adapter) handleCompact(msg adapterproto.Inbound) {
 	})
 }
 
-// onThreadCompacted completes the in-flight compaction. Late or out-of-band
-// notifications (no compaction pending, or a stale timer generation) are
-// ignored so they can never resolve a newer request.
+// onThreadCompacted completes the in-flight compaction (deprecated codex
+// notification, still emitted by 0.180 alongside the ContextCompaction item).
 func (a *Adapter) onThreadCompacted(params json.RawMessage) {
 	var p struct {
 		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
 	}
 	_ = json.Unmarshal(params, &p)
 	if p.ThreadID != "" && p.ThreadID != a.threadID {
 		a.debugf("ignoring thread/compacted for foreign thread %q", p.ThreadID)
 		return
 	}
+	a.completeCompact(p.TurnID, "thread/compacted")
+}
+
+// completeCompact resolves the in-flight compaction when the completion is
+// attributable to the current request: a completion for a turn that already
+// finished or timed out is ignored, as is one whose known turn id does not
+// match the recorded compact turn.
+func (a *Adapter) completeCompact(turnID, source string) {
 	if !a.compactPending {
-		a.debugf("ignoring out-of-band thread/compacted (no compaction in flight)")
+		a.debugf("ignoring out-of-band %s (no compaction in flight)", source)
+		return
+	}
+	if a.compactTurnSeen(turnID) {
+		a.debugf("ignoring stale %s for turn %q (already finished or timed out)", source, turnID)
+		return
+	}
+	if a.compactTurnID != "" && turnID != "" && turnID != a.compactTurnID {
+		a.debugf("ignoring %s for turn %q (pending compact turn %q)", source, turnID, a.compactTurnID)
 		return
 	}
 	reqID := a.compactReqID
+	a.markCompactTurnSeen(a.compactTurnID)
+	a.markCompactTurnSeen(turnID)
 	a.compactPending = false
 	a.compactReqID = ""
+	a.compactTurnID = ""
 	a.compactSeq++
 	a.emit.CompactResult(reqID, true, "", "")
+}
+
+func (a *Adapter) compactTurnSeen(turnID string) bool {
+	if turnID == "" || a.compactSeenTurns == nil {
+		return false
+	}
+	_, ok := a.compactSeenTurns[turnID]
+	return ok
+}
+
+func (a *Adapter) markCompactTurnSeen(turnID string) {
+	if turnID == "" {
+		return
+	}
+	if a.compactSeenTurns == nil {
+		a.compactSeenTurns = map[string]struct{}{}
+	}
+	if len(a.compactSeenTurns) >= 32 {
+		// Timeouts are rare; bound the set rather than grow forever.
+		a.compactSeenTurns = map[string]struct{}{}
+	}
+	a.compactSeenTurns[turnID] = struct{}{}
 }
 
 // ---------------------------------------------------------------------------
@@ -1248,6 +1298,15 @@ func (a *Adapter) onTurnStarted(params json.RawMessage) {
 	_ = json.Unmarshal(params, &p)
 	turn := a.turns.ActiveTurn()
 	if turn == nil {
+		// A manual compaction may run as its own synthetic turn. Remember its
+		// turn id so a late completion from a previous compaction cannot be
+		// mistaken for the in-flight one.
+		if p.Turn.ID != "" && a.compactPending && a.compactTurnID == "" &&
+			(p.ThreadID == "" || p.ThreadID == a.threadID) && !a.compactTurnSeen(p.Turn.ID) {
+			a.compactTurnID = p.Turn.ID
+			a.debugf("recording compact turn id=%s", p.Turn.ID)
+			return
+		}
 		a.debugf("ignoring turn/started for inactive turn %s", p.Turn.ID)
 		return
 	}
@@ -1634,6 +1693,8 @@ func (a *Adapter) onNotification(msg *rpcMessage) {
 		}
 	case "item/completed":
 		a.onItemCompleted(msg.Params)
+	case "item/started":
+		a.onItemStarted(msg.Params)
 	case "thread/status/changed":
 		var p struct {
 			ThreadID string `json:"threadId"`
@@ -1712,6 +1773,12 @@ func (a *Adapter) onItemCompleted(params json.RawMessage) {
 	}
 	item := p.Item
 	switch item.Type {
+	case "contextCompaction":
+		if p.ThreadID != "" && p.ThreadID != a.threadID {
+			a.debugf("ignoring contextCompaction for foreign thread %q", p.ThreadID)
+			return
+		}
+		a.completeCompact(p.TurnID, "item/completed contextCompaction")
 	case "agentMessage":
 		if a.turns != nil {
 			a.turns.MarkTextSeen()
@@ -1734,6 +1801,31 @@ func (a *Adapter) onItemCompleted(params json.RawMessage) {
 			data["durationMs"] = *item.Duration
 		}
 		a.emit.Event("tool", data)
+	}
+}
+
+// onItemStarted records the turn id of an in-flight compaction when codex
+// announces the ContextCompaction item before completing it.
+func (a *Adapter) onItemStarted(params json.RawMessage) {
+	var p struct {
+		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
+		Item     struct {
+			Type string `json:"type"`
+		} `json:"item"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return
+	}
+	if p.Item.Type != "contextCompaction" {
+		return
+	}
+	if p.ThreadID != "" && p.ThreadID != a.threadID {
+		return
+	}
+	if p.TurnID != "" && a.compactPending && a.compactTurnID == "" && !a.compactTurnSeen(p.TurnID) {
+		a.compactTurnID = p.TurnID
+		a.debugf("recording compact turn id=%s (contextCompaction item started)", p.TurnID)
 	}
 }
 

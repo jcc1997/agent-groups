@@ -10,9 +10,17 @@ package runtime
 import (
 	"context"
 	"errors"
+	"time"
 
 	"agent-groups/internal/protocol"
 )
+
+// DefaultCompactTimeout bounds how long AgentRuntime.Compact waits for the
+// runtime to confirm compaction finished. Compaction runs asynchronously and
+// can take minutes (the codex adapter allows 3m), so this is deliberately much
+// larger than the delivery/cancel RequestTimeout. In-process and node transports
+// both use it.
+const DefaultCompactTimeout = 4 * time.Minute
 
 // State is the lifecycle state of one supervised runtime agent (D2 §2).
 // Part of the runtime.Port contract consumed by the control plane.
