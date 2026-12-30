@@ -35,7 +35,7 @@ function stripComments(text: string): string {
 //   its base value is still declared in styles/tokens.css.
 // - --knowledge-guide-left is only assigned inline by KnowledgeTree and is not
 //   read from CSS.
-const RUNTIME_SET_VARS = new Set(['--layout-sidebar', '--knowledge-guide-left'])
+const RUNTIME_SET_VARS = new Set(['--layout-sidebar', '--knowledge-guide-left', '--room-sidebar-width'])
 
 interface VarRef {
   name: string
