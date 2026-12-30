@@ -389,7 +389,20 @@ function rowAria(row: RoomListRow): string {
 .index-head { display: flex; align-items: center; gap: var(--space-2); }
 .index-head-title { font-family: var(--mono); font-size: 9px; letter-spacing: .08em; color: var(--muted); }
 .index-head-right { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-2); font-family: var(--mono); font-size: 9px; color: var(--muted); }
-.leader-index-inner { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.leader-index-inner {
+  min-width: 0;
+  max-width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  /* Room list scrolls without showing the system scrollbar (issue #37): a
+     classic scrollbar would steal width from the narrow rail and force a
+     horizontal scrollbar over the room names. */
+  overflow-x: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.leader-index-inner::-webkit-scrollbar { display: none; width: 0; height: 0; }
+/* Rail labels must never widen the sidebar; keep them clipped with ellipsis. */
+:global(.leader-layout.is-open .leader-rail-meta) { max-width: 100%; }
 .leader-list-skeleton { padding: var(--space-2) 0; }
 .index-head, .index-search { flex: 0 0 auto; }
 .index-search {
