@@ -53,10 +53,17 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 				cancel()
 			}
 		}
+		// Consume the reply-contract state synchronously with this event,
+		// before the slower status/DB projections below: otherwise a tool call
+		// from the next turn (MCP HTTP) can land while this turn is still being
+		// processed, get folded into this turn's marks and then be wiped by the
+		// next turn.started (misclassified as deliveredNoReply + bogus
+		// reminder; see turns.go). Side effects run after the projections.
+		outcome := a.consumeTurnFinished(ev.AgentID)
 		// A finished turn frees runtime queue capacity: after recording the
 		// turn, retry any deliveries left pending by QUEUE_FULL/backpressure.
 		defer func() {
-			a.turnFinished(ctx, ev.AgentID)
+			a.turnFinishedSideEffects(ctx, ev.AgentID, outcome)
 			a.kickPendingDrain(ev.AgentID)
 		}()
 	case runtime.EventReady:

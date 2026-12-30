@@ -146,6 +146,21 @@ function fireDrag(target: Element, type: string, extra: Record<string, unknown> 
   target.dispatchEvent(event)
 }
 
+function firePointer(
+  target: EventTarget,
+  type: string,
+  init: { clientX: number; clientY: number; button?: number; pointerType?: string },
+) {
+  const event = new Event(type, { bubbles: true, cancelable: true })
+  Object.assign(event, {
+    clientX: init.clientX,
+    clientY: init.clientY,
+    button: init.button ?? 0,
+    pointerType: init.pointerType ?? 'mouse',
+  })
+  target.dispatchEvent(event)
+}
+
 function mockRect(element: Element, top = 100, height = 100): void {
   ;(element as HTMLElement).getBoundingClientRect = () =>
     ({
@@ -1289,6 +1304,52 @@ describe('board move and reorder (T4)', () => {
     expect(attemptedOps(failing)).toEqual([{ op: 'move', id: 'n2b4', before: 'n1a0' }])
     expect(failingWrapper.get('[data-testid="board-action-error"]').text()).toBe('move failed')
     expect(nodeOrder(failingWrapper)).toEqual(['n1a0', 'n2b4', 'n3c8', 'n4d5'])
+  })
+
+  it('drags with real pointer events from the handler: lifted block, drop line, one move op, and cancel/no-op paths (feedback 217)', async () => {
+    const { wrapper, hub } = await openBoard()
+    const n1 = wrapper.get('#n1a0').element
+    const n2 = wrapper.get('#n2b4').element
+    const n3 = wrapper.get('#n3c8').element
+    const n4 = wrapper.get('#n4d5').element
+    mockRect(n1, 100, 100) // 100..200
+    mockRect(n2, 200, 100) // 200..300
+    mockRect(n3, 300, 100) // 300..400
+    mockRect(n4, 400, 100) // 400..500
+
+    const startDragFromN2 = async () => {
+      await wrapper.get('#n2b4').trigger('mouseenter')
+      await nextTick()
+      const handler = wrapper.get('[data-testid="board-node-handler"]').element
+      firePointer(handler, 'pointerdown', { clientX: 50, clientY: 250 })
+      firePointer(window, 'pointermove', { clientX: 50, clientY: 110 })
+      await nextTick()
+    }
+
+    // Press + move above n1's midpoint => lift n2 and show the drop line before n1.
+    await startDragFromN2()
+    expect(wrapper.get('#n2b4').classes()).toContain('is-dragging')
+    expect(wrapper.get('.docs-board-drag-ghost').attributes('style') ?? '').not.toContain('display: none')
+    expect(wrapper.get('#n1a0').attributes('data-drop-position')).toBe('before')
+    firePointer(window, 'pointerup', { clientX: 50, clientY: 110 })
+    await flushPromises()
+    await nextTick()
+    expect(lastOps(hub)).toEqual([{ op: 'move', id: 'n2b4', before: 'n1a0' }])
+    expect(nodeOrder(wrapper)).toEqual(['n2b4', 'n1a0', 'n3c8', 'n4d5'])
+    expect(wrapper.get('#n2b4').classes()).not.toContain('is-dragging')
+    expect(wrapper.get('.docs-board-drag-ghost').attributes('style')).toContain('display: none')
+
+    // Escape cancels an in-flight pointer drag without writing a move op.
+    const writesBeforeCancel = opsWrites(hub).length
+    await startDragFromN2()
+    expect(wrapper.get('#n2b4').classes()).toContain('is-dragging')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(wrapper.get('#n2b4').classes()).not.toContain('is-dragging')
+    firePointer(window, 'pointerup', { clientX: 50, clientY: 110 })
+    await flushPromises()
+    expect(opsWrites(hub)).toHaveLength(writesBeforeCancel)
+    expect(nodeOrder(wrapper)).toEqual(['n2b4', 'n1a0', 'n3c8', 'n4d5'])
   })
 })
 

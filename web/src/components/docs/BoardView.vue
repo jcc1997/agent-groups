@@ -144,6 +144,8 @@ const remoteUpdate = ref<RemoteUpdateState | null>(null)
 const insertTarget = ref<{ after?: string; before?: string } | null>(null)
 const draggingId = ref('')
 const dropTarget = ref<{ id: string; position: 'before' | 'after' } | null>(null)
+const dragGhostRef = ref<HTMLElement | null>(null)
+const dragGhostText = ref('')
 
 /* Notion-style new block opened by Enter at the end of a node (feedback 179/182):
    empty nodes are invalid on the server, so the fresh line lives locally
@@ -258,6 +260,9 @@ function updateToolsPosition(): void {
 
 function showTools(id: string): void {
   if (!editable.value) return
+  // Keep the toolbar pinned to the block being dragged while pointer-move
+  // crosses other rows (feedback 217).
+  if (draggingId.value) return
   cancelToolsHide()
   if (editingId.value === id || editingId.value || pendingAfterId.value) {
     activeToolId.value = ''
@@ -1273,7 +1278,212 @@ function dragHandleAllowed(target: EventTarget | null): boolean {
   return Boolean(target.closest('[data-board-drag-handle]'))
 }
 
+/* Pointer drag (feedback 217): press the handler, cross a small threshold, follow
+   the pointer with a lifted ghost + before/after drop line, then commit one
+   `move` board op on release. The HTML5 dragstart/drop handlers below stay for
+   synthetic/keyboard-shaped events so existing unit flows keep working. */
+const DRAG_THRESHOLD = 4
+interface PointerDragState {
+  id: string
+  startX: number
+  startY: number
+  active: boolean
+}
+let pointerDrag: PointerDragState | null = null
+let dragLastX = 0
+let dragLastY = 0
+let dragScrollRaf = 0
+let dragScrollDir = 0
+
+function setGhostPosition(x: number, y: number): void {
+  const el = dragGhostRef.value
+  if (!el) return
+  el.style.transform = `translate3d(${Math.round(x + 18)}px, ${Math.round(y - 18)}px, 0)`
+}
+
+function stopDragAutoScroll(): void {
+  dragScrollDir = 0
+  if (dragScrollRaf && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(dragScrollRaf)
+  }
+  dragScrollRaf = 0
+}
+
+function resolveDropAtPoint(x: number, y: number): { id: string; position: 'before' | 'after' } | null {
+  const root = rootRef.value
+  if (!root) return null
+  const board = root.getBoundingClientRect?.()
+  if (board && board.width > 0 && (x < board.left - 48 || x > board.right + 48)) return null
+  const dragged = draggingId.value
+  const sections = Array.from(
+    root.querySelectorAll<HTMLElement>('[data-testid="board-node"]'),
+  ).filter((el) => {
+    const id = el.dataset.nodeId ?? ''
+    return Boolean(id) && id !== dragged
+  })
+  if (!sections.length) return null
+  for (const el of sections) {
+    const rect = el.getBoundingClientRect()
+    if (y < rect.top + rect.height / 2) {
+      return { id: el.dataset.nodeId as string, position: 'before' }
+    }
+  }
+  const last = sections[sections.length - 1] as HTMLElement
+  return { id: last.dataset.nodeId as string, position: 'after' }
+}
+
+function applyDropTarget(next: { id: string; position: 'before' | 'after' } | null): void {
+  if (!next) {
+    if (dropTarget.value) dropTarget.value = null
+    return
+  }
+  if (dropTarget.value?.id === next.id && dropTarget.value.position === next.position) return
+  dropTarget.value = next
+}
+
+function dragScrollStep(): void {
+  const dir = dragScrollDir
+  if (!dir) {
+    dragScrollRaf = 0
+    return
+  }
+  const container = scrollParent()
+  if (container) {
+    const max = container.scrollHeight - container.clientHeight
+    const next = Math.min(Math.max(0, container.scrollTop + dir * 14), Math.max(0, max))
+    if (next !== container.scrollTop) {
+      container.scrollTop = next
+      applyDropTarget(resolveDropAtPoint(dragLastX, dragLastY))
+    }
+  }
+  if (typeof requestAnimationFrame === 'function' && dragScrollDir) {
+    dragScrollRaf = requestAnimationFrame(dragScrollStep)
+  } else {
+    dragScrollRaf = 0
+  }
+}
+
+function updateDragAutoScroll(y: number): void {
+  const height = typeof window === 'undefined' ? 0 : window.innerHeight
+  const edge = 80
+  dragScrollDir = y < edge ? -1 : y > height - edge ? 1 : 0
+  if (dragScrollDir && !dragScrollRaf && typeof requestAnimationFrame === 'function') {
+    dragScrollRaf = requestAnimationFrame(dragScrollStep)
+  } else if (!dragScrollDir) {
+    stopDragAutoScroll()
+  }
+}
+
+function beginPointerDrag(): void {
+  const state = pointerDrag
+  if (!state || state.active) return
+  state.active = true
+  draggingId.value = state.id
+  activeToolId.value = state.id
+  actionError.value = ''
+  dragGhostText.value = (nodeElement(state.id)?.textContent ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 220)
+  setGhostPosition(dragLastX, dragLastY)
+}
+
+function commitDrop(sourceId: string, targetId: string, position: 'before' | 'after'): void {
+  if (!sourceId || !targetId || sourceId === targetId) return
+  const sourceIndex = nodeIndexById.value.get(sourceId)
+  const targetIndex = nodeIndexById.value.get(targetId)
+  if (sourceIndex === undefined || targetIndex === undefined) return
+  if (position === 'before' && sourceIndex === targetIndex - 1) return
+  if (position === 'after' && sourceIndex === targetIndex + 1) return
+  const op: BoardOp =
+    position === 'before'
+      ? { op: 'move', id: sourceId, before: targetId }
+      : { op: 'move', id: sourceId, after: targetId }
+  void submitMove(op, sourceId)
+}
+
+function detachPointerDragListeners(): void {
+  window.removeEventListener('pointermove', onPointerDragMove)
+  window.removeEventListener('pointerup', onPointerDragUp)
+  window.removeEventListener('pointercancel', onPointerDragCancel)
+  window.removeEventListener('keydown', onPointerDragKeydown, true)
+}
+
+function finishPointerDrag(): void {
+  stopDragAutoScroll()
+  detachPointerDragListeners()
+  pointerDrag = null
+  clearDrag()
+  activeToolId.value = ''
+}
+
+function onPointerDragMove(event: PointerEvent): void {
+  const state = pointerDrag
+  if (!state) return
+  dragLastX = event.clientX
+  dragLastY = event.clientY
+  if (!state.active) {
+    const distance = Math.hypot(event.clientX - state.startX, event.clientY - state.startY)
+    if (distance < DRAG_THRESHOLD) return
+    beginPointerDrag()
+  }
+  event.preventDefault()
+  setGhostPosition(event.clientX, event.clientY)
+  applyDropTarget(resolveDropAtPoint(event.clientX, event.clientY))
+  updateDragAutoScroll(event.clientY)
+}
+
+function onPointerDragUp(): void {
+  const state = pointerDrag
+  if (!state) return
+  const active = state.active
+  const sourceId = state.id
+  const target = dropTarget.value
+  if (!active) {
+    // Plain press/release on the handler is not a drag: keep the toolbar open.
+    detachPointerDragListeners()
+    pointerDrag = null
+    return
+  }
+  finishPointerDrag()
+  if (!target) return
+  commitDrop(sourceId, target.id, target.position)
+}
+
+function onPointerDragCancel(): void {
+  if (!pointerDrag) return
+  finishPointerDrag()
+}
+
+function onPointerDragKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  onPointerDragCancel()
+}
+
+/**
+ * Pressing the handler starts a pointer drag (real mouse/pen/touch). The native
+ * HTML5 drag is prevented so one predictable gesture drives the reorder.
+ */
+function onHandlePointerDown(event: PointerEvent, node: BoardNode): void {
+  if (!canDrag() || !dragHandleAllowed(event.target)) return
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+  if (pointerDrag) return
+  event.preventDefault()
+  pointerDrag = { id: node.id, startX: event.clientX, startY: event.clientY, active: false }
+  window.addEventListener('pointermove', onPointerDragMove)
+  window.addEventListener('pointerup', onPointerDragUp)
+  window.addEventListener('pointercancel', onPointerDragCancel)
+  window.addEventListener('keydown', onPointerDragKeydown, true)
+}
+
 function onDragStart(event: DragEvent, node: BoardNode): void {
+  // A pointer drag already owns this gesture: cancel the native HTML5 drag.
+  if (pointerDrag) {
+    event.preventDefault()
+    return
+  }
   if (!canDrag() || !dragHandleAllowed(event.target)) {
     event.preventDefault()
     return
@@ -1282,6 +1492,10 @@ function onDragStart(event: DragEvent, node: BoardNode): void {
   activeToolId.value = node.id
   dropTarget.value = null
   actionError.value = ''
+  dragGhostText.value = (nodeElement(node.id)?.textContent ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 220)
   try {
     event.dataTransfer?.setData?.('text/plain', node.id)
     if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
@@ -1338,20 +1552,11 @@ function onDrop(event: DragEvent, node: BoardNode): void {
       ? dropTarget.value.position
       : resolveDropPosition(event, node)
   clearDrag()
-  if (sourceId === node.id) return
-  const sourceIndex = nodeIndexById.value.get(sourceId)
-  const targetIndex = nodeIndexById.value.get(node.id)
-  if (sourceIndex === undefined || targetIndex === undefined) return
-  if (position === 'before' && sourceIndex === targetIndex - 1) return
-  if (position === 'after' && sourceIndex === targetIndex + 1) return
-  const op: BoardOp =
-    position === 'before'
-      ? { op: 'move', id: sourceId, before: node.id }
-      : { op: 'move', id: sourceId, after: node.id }
-  void submitMove(op, sourceId)
+  commitDrop(sourceId, node.id, position)
 }
 
 function onDragEnd(): void {
+  if (pointerDrag) return
   clearDrag()
   activeToolId.value = ''
 }
@@ -1926,6 +2131,9 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onDocumentKeydown, true)
   clearAutoSave()
   cancelToolsHide()
+  stopDragAutoScroll()
+  detachPointerDragListeners()
+  pointerDrag = null
   selectedQuote.value = null
   activeToolId.value = ''
   contextMenu.value = null
@@ -2014,6 +2222,7 @@ onBeforeUnmount(() => {
             :draggable="canDrag()"
             :aria-label="`拖动节点 ${toolNode.id}`"
             title="拖动"
+            @pointerdown="onHandlePointerDown($event, toolNode)"
             @dragstart.stop="onDragStart($event, toolNode)"
             @dragend="onDragEnd"
           >
@@ -2073,6 +2282,7 @@ onBeforeUnmount(() => {
                 {
                   'is-board-highlight':
                     highlightSet.has(entry.node.id) || flashNodeId === entry.node.id,
+                  'is-dragging': draggingId === entry.node.id,
                   'is-drop-before':
                     dropTarget?.id === entry.node.id && dropTarget.position === 'before',
                   'is-drop-after':
@@ -2454,6 +2664,13 @@ onBeforeUnmount(() => {
       >删除节点</button>
     </div>
   </div>
+
+  <div
+    v-show="Boolean(draggingId)"
+    ref="dragGhostRef"
+    class="docs-board-drag-ghost"
+    aria-hidden="true"
+  >{{ dragGhostText }}</div>
 </template>
 
 <style scoped>
@@ -2565,6 +2782,10 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--copper) 12%, transparent);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--copper) 45%, transparent);
 }
+.docs-board-node.is-dragging {
+  opacity: 0.45;
+  background: color-mix(in srgb, var(--copper) 10%, transparent);
+}
 .docs-board-node.is-drop-before {
   box-shadow: 0 -2px 0 0 var(--copper);
 }
@@ -2573,6 +2794,28 @@ onBeforeUnmount(() => {
 }
 .docs-board-node:focus {
   outline: none;
+}
+/* Floating block preview that follows the pointer while dragging. */
+.docs-board-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  max-width: 360px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--copper) 45%, var(--hair));
+  border-radius: 8px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 14px 34px -16px rgba(20, 18, 14, 0.45), 0 2px 6px rgba(20, 18, 14, 0.08);
+  pointer-events: none;
+  transform: translate3d(-9999px, -9999px, 0);
+  will-change: transform;
 }
 /* Left toolbar: a handler column plus a stacked column with insert-above (+)
    on top and quote/link below (feedback 201). The group fills the gutter so
