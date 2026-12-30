@@ -105,14 +105,15 @@ func IssueStatusTransitions(from string) []string {
 }
 
 // AllowedIssueStatusTransition reports whether issue_update may explicitly move
-// from -> to. A same-status no-op is allowed; legacy values normalize through
-// DisplayIssueStatus. Moving to accepted is never allowed here (Final Rollup).
+// from -> to. `from` normalizes through DisplayIssueStatus (so legacy stored
+// rows can move on), but `to` must be a writable lifecycle status: legacy or
+// unknown targets and accepted (Final Rollup only) are rejected.
 func AllowedIssueStatusTransition(from, to string) bool {
-	from, to = DisplayIssueStatus(from), DisplayIssueStatus(to)
+	from = DisplayIssueStatus(from)
 	if from == "" {
 		from = IssueDefaultCreateStatus
 	}
-	if !ValidIssueStatus(from) || !ValidIssueStatus(to) {
+	if !ValidIssueStatus(from) || !ValidIssueUpdateStatus(to) {
 		return false
 	}
 	if from == to {
