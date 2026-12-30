@@ -35,6 +35,12 @@ export const stateFile = path.join(tmpDir, `hub-${stateKey}.json`);
 const sharedFile = path.join(tmpDir, `shared-${stateKey}.json`);
 const isolatedRegistryFile = path.join(tmpDir, `isolated-${stateKey}.json`);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Ceiling for the browser-UI assertions inside the shared helpers (issue #68
+ * T1 §3.1: 5s was the first thing to flake on a loaded machine). Keep it
+ * bounded and overridable via E2E_UI_WAIT_MS; a broken state still fails.
+ */
+export const UI_WAIT_MS = Number(process.env.E2E_UI_WAIT_MS) || 10_000;
 let uidCounter = 0;
 /** Unique-ish label suffix so repeated tests never collide on names/titles. */
 export function uid(prefix = 'E2E') {
@@ -180,7 +186,7 @@ export async function showCosChat(page) {
   if (state !== 'open') {
     await page.getByTestId('cos-status-toggle').click();
   }
-  await expect(chat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: 5_000 });
+  await expect(chat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: UI_WAIT_MS });
 }
 
 /**
@@ -210,7 +216,7 @@ export async function hideCosChat(page) {
   if (state === 'collapsed') {
     // A collapsed bar only remains for a non-empty draft: reopen it first.
     await chat.locator('[data-testid="chat-composer"]').click();
-    await expect(chat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: 5_000 });
+    await expect(chat).toHaveAttribute('data-cos-chat-state', 'open', { timeout: UI_WAIT_MS });
     state = 'open';
   }
   if (state === 'open') {
@@ -233,8 +239,8 @@ export async function hideCosChat(page) {
     }
     await outsideClick();
   }
-  await expect(chat).toHaveAttribute('data-cos-chat-state', 'hidden', { timeout: 5_000 });
-  await expect(chat).toBeHidden({ timeout: 5_000 });
+  await expect(chat).toHaveAttribute('data-cos-chat-state', 'hidden', { timeout: UI_WAIT_MS });
+  await expect(chat).toBeHidden({ timeout: UI_WAIT_MS });
 }
 
 /* -------------------------------------------------------------------------- */

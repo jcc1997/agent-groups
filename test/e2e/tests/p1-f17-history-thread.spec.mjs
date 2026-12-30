@@ -288,7 +288,7 @@ test('P1 F17 history paging, thread rich content, Hub restart deep link and live
     await openApp(page, { hub, path: '/rooms' });
     await page.goto(
       `${hub.baseURL}/rooms/${encodeURIComponent(officeId)}#msg-${encodeURIComponent(msg100.id)}`,
-      { waitUntil: 'domcontentloaded' },
+      { waitUntil: 'commit' },
     );
     const roomBody = page.locator('.room-body');
     const target100 = page.locator(`.room-body [data-message-id="${msg100.id}"]`);
