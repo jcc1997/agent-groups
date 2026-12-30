@@ -305,6 +305,25 @@ awk -F'\t' 'NR>1{c[$10]++} END{for(k in c) printf "%s=%d\n", k, c[k]}' .dev/evid
 - 补跑必须在记录里写清原因：新 SHA / 证据缺失或矛盾 / 上次 `load-flake` / 改了命令或参数。
 - 轻量（fmt/vet/typecheck/单测）与重型（race/e2e/verify）分开记录，重型走 #51 heavy-gate（见「按改动选测」「机器级重型检查互斥门禁」）。
 
+## make gate（统一验证入口）
+
+`make gate` 是本地与 CI 共用的统一验证入口（#67 Phase 1 / 方案 B）：先按改动算出该跑什么，再按序执行并留证据，不重复跑全量。实现是 `scripts/gate.mjs`；dry-run 时的检查计划来自 `scripts/changed-checks.mjs --json`（契约：`{base, changedFiles, modules, fallback, skipped, skipReason, plan:[{id, command, reason}]}`）。
+
+用法：
+
+- `make gate`：对当前分支相对 `origin/main` 的改动生成 check plan 并逐条执行。
+- `GATE_BASE=<ref> make gate`：指定 diff base（透传给 `changed-checks.mjs --base <ref>`）。
+- `GATE_DRY=1 make gate`：只打印计划，不执行任何检查（等价 `node scripts/gate.mjs --dry-run`）。
+- 直接调用：`node scripts/gate.mjs [--base <ref>] [--dry-run]`。
+
+行为与证据：
+
+- **跳过**：`plan.skipped=true` 或 `plan` 为空时打印 `skipReason` 并退出 0（例如只改文档且无对应检查）。
+- **执行**：按 `plan` 顺序逐条跑；每条命令都经 `bash scripts/heavy-gate.sh run --owner <owner> --label gate -- bash -lc '<command>'` 走 #51 机器级互斥门禁（本地与 CI 一致；`owner` 取 `AG_AGENT_ID`，默认 `gate`）。某条失败立即停止并原样返回非零（fail-fast），不再启动后续检查。
+- **记录**：每条检查结束后向 `.dev/evidence/gates/records.tsv` 追加一行 TSV（列顺序见「门禁记录与度量」：`time sha layer gate command result duration_s owner load classify evidence`；`layer=pr`，通过 `classify=clean`、失败 `classify=product-fail`），同时把输出写到 `.dev/evidence/gates/<YYYYMMDDTHHMMSSZ>-<sha12>-<gate>.log`（`sha` 为 `git rev-parse HEAD` 的 40 位值，`load` 为开始时的 1 分钟 load average）。
+- **汇总**：结束时打印 `check / result / duration_s` 汇总表与总耗时（失败时打印已跑项后以非零退出）。
+- **PR 正文**：按 `.github/pull_request_template.md` 填「验证证据（SHA / 命令 / 结果 / 耗时 / 证据路径）」与「未验证项」，与「Review 与验证分层」的结论格式一致。
+
 ## G1 自动回归 CI 与发布门禁（ENG-02）
 
 ### 仓库文件已实现
