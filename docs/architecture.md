@@ -64,6 +64,7 @@ flowchart LR
 - **旧会议与旧验收已删除**：旧会议/旧验收工具、路由、页面、表及旧审批/验收/会议卡均不再存在（只属于已移出的历史格式，新库不包含）；issue 进入 `accepted` 只能经 Final Rollup `issue.complete` 裁决（不能由 `issue_update` 直接设终态），Boss 可显式取消/重开 issue（审计）。
 - **Knowledge 与项目白板**：
   - `knowledge/agents/<agentId>/`：个人自由文档（owner 读写；boss 可读）；
+  - **Agent 私有知识的 Boss UI（只读）**：设置页 → 数据与关于 → 私有知识，可选任意 Agent（CoS / Leader / Niuma，默认 CoS）查看其私有知识树、用 Markdown 读文档、按关键词搜索并打开命中；不提供写入/删除。对应 Boss-only 接口 `GET /api/v1/agents/{id}/knowledge/tree`、`GET /api/v1/agents/{id}/knowledge/file?path=`、`GET /api/v1/agents/{id}/knowledge/search?q=&limit=`（无 token 401、agent token 403、未知 Agent 404，响应不暴露 Hub 本地路径）。
   - `knowledge/boss/`：boss 偏好/知识；**leader + cos 可读/写/删；niuma 不可**；
   - **项目知识**位于 `<data>/projects/<projectId>/knowledge/`。可识别文件为普通 Markdown `.md`/`.markdown`（大小写不敏感）和小写 `*.board.jsonl` 白板；知识树只展示这些常规文件（跳过符号链接、临时文件和其他扩展名）；`knowledge_list` 仍按自由文档规则列出常规文件。普通 `.md`/`.markdown` 可由项目知识工具写入（`kb_write` 与 `knowledge_write`/`knowledge_append` 的 root=project 只允许 `.md`/`.markdown`，其他扩展名 `BAD_ARG`）；`*.board.jsonl` 白板文件只能经 `board_edit` 或 Boss 白板 API 修改。
   - **项目白板** `.board.jsonl` 按行存 JSON 节点：类型 `markdown`、`mermaid`、`image`、`link`，节点字段 `id`、`rev`、`type`、`text`（markdown/mermaid）、`url`（link/image）；节点 id 稳定且短。读取时坏行/未知类型原样保留并在 `badLines`（行号/原文/错误）返回，`board_read` 与有效编辑都不改写它们；文件不存在时读为空且不创建。有效编辑是 `insert`/`update`/`move`/`delete` 的 ops 批，按文件锁串行原子应用，`update` 必须匹配当前 `rev`（过期返回 `CONFLICT` 且 `details.actual` 给当前节点 `id`/`rev`/`type`/`text`/`url`）；批内任一失败整批回滚、无审计/事件/索引副作用。
