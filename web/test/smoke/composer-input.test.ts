@@ -6,6 +6,8 @@ import { describe, expect, it, vi } from 'vitest'
 import UiComposer from '../../src/components/ui/Composer.vue'
 import {
   createTokenElement,
+  hasLegacySkillCommand,
+  hasLegacySkillSlug,
   parseComposerTrigger,
   readTokens,
   tokenText,
@@ -318,9 +320,9 @@ describe('composer # person reference trigger (072)', () => {
     })
     expect(parseComposerTrigger('发给#小周')).toBeNull()
     expect(parseComposerTrigger('https://example.com/page#section')).toBeNull()
-    // @ mentions and / skills keep their existing behavior.
+    // @ mentions keep their behavior; skills now trigger from "$" (see below).
     expect(parseComposerTrigger('@小')).toMatchObject({ kind: 'mention', query: '小', raw: '@小' })
-    expect(parseComposerTrigger('/skill')).toMatchObject({ kind: 'skill' })
+    expect(parseComposerTrigger('$skill')).toMatchObject({ kind: 'skill', query: 'skill', raw: '$skill' })
   })
 
   it('serializes person references as #label (never @label) and keeps type off mention', () => {
@@ -693,5 +695,93 @@ describe('ui/Composer accessible name and textbox semantics (UI-18)', () => {
     })
     await wrapper.get('[data-testid="chat-composer"]').trigger('keydown', { key: 'Enter' })
     expect(onSend).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('composer $ skill trigger (054)', () => {
+  it('parses $ at the start or after whitespace and ignores ordinary dollar signs', () => {
+    expect(parseComposerTrigger('$')).toMatchObject({ kind: 'skill', query: '', raw: '$' })
+    expect(parseComposerTrigger('$gri')).toMatchObject({ kind: 'skill', query: 'gri', raw: '$gri' })
+    expect(parseComposerTrigger('请用 $grill-requirements')).toMatchObject({
+      kind: 'skill',
+      query: 'grill-requirements',
+      raw: '$grill-requirements',
+    })
+    // Ordinary "$" must not open the skill picker.
+    expect(parseComposerTrigger('$5')).toBeNull()
+    expect(parseComposerTrigger('$USD')).toBeNull()
+    expect(parseComposerTrigger('a$b')).toBeNull()
+    expect(parseComposerTrigger('价格 5$')).toBeNull()
+    expect(parseComposerTrigger('https://example.com/$foo')).toBeNull()
+    // "/" is reserved for commands: it no longer opens skill candidates.
+    expect(parseComposerTrigger('/')).toBeNull()
+    expect(parseComposerTrigger('/skill')).toBeNull()
+    expect(parseComposerTrigger('/skill grill')).toBeNull()
+    expect(parseComposerTrigger('/compact')).toBeNull()
+    // Mentions and person references stay intact.
+    expect(parseComposerTrigger('@小')).toMatchObject({ kind: 'mention', query: '小', raw: '@小' })
+    expect(parseComposerTrigger('#小')).toMatchObject({ kind: 'person-ref', query: '小', raw: '#小' })
+  })
+
+  it('flags the legacy /skill syntax for a migration hint, but not /compact', () => {
+    expect(hasLegacySkillCommand('/skill')).toBe(true)
+    expect(hasLegacySkillCommand('用 /skill grill')).toBe(true)
+    expect(hasLegacySkillCommand('/compact')).toBe(false)
+    expect(hasLegacySkillSlug('/grill-requirements', ['grill-requirements'])).toBe(true)
+    expect(hasLegacySkillSlug('/compact', ['grill-requirements', 'compact'])).toBe(false)
+    expect(hasLegacySkillSlug('/unknown-skill', ['grill-requirements'])).toBe(false)
+  })
+
+  it('keeps the skill token serialization as "skill: <label>"', () => {
+    const token = { type: 'skill', id: 'grill-requirements', label: 'grill-requirements' }
+    expect(tokenText(token)).toBe('skill: grill-requirements')
+    const element = createTokenElement(token)
+    expect(element.textContent?.trim()).toBe('skill: grill-requirements')
+    expect(element.dataset.tokenType).toBe('skill')
+    expect(element.dataset.tokenId).toBe('grill-requirements')
+  })
+
+  it('opens skill candidates from $ (not /) and nudges the old /skill syntax', async () => {
+    const wrapper = mount(UiComposer, {
+      props: {
+        modelValue: '',
+        skillOptions: [{ id: 'grill-requirements', name: 'Grill', description: '需求澄清', enabled: true }],
+        onUpdate: vi.fn(),
+        onSend: vi.fn(),
+      },
+      attachTo: document.body,
+    })
+    const editor = wrapper.get('[data-testid="chat-composer"]')
+    const editorEl = editor.element as HTMLElement
+    const typeText = async (text: string) => {
+      editorEl.innerHTML = text
+      Object.defineProperty(editorEl, 'innerText', { configurable: true, get: () => editorEl.textContent ?? '' })
+      selectEnd(editorEl)
+      await editor.trigger('input')
+      await flushPromises()
+    }
+
+    // "/" no longer opens skill candidates, and the legacy syntax shows a hint.
+    await typeText('/skill')
+    expect(document.body.querySelector('[data-testid="composer-candidates"]')).toBeNull()
+    const hint = wrapper.get('[data-testid="composer-skill-hint"]')
+    expect(hint.text()).toContain('skill 触发已改为 $')
+    expect(hint.text()).toContain('$grill-requirements')
+
+    // "$" opens the skill candidates popover (and clears the hint).
+    await typeText('$')
+    expect(wrapper.find('[data-testid="composer-skill-hint"]').exists()).toBe(false)
+    const listbox = document.body.querySelector('[data-testid="composer-candidates"]') as HTMLElement | null
+    expect(listbox).toBeTruthy()
+    expect(listbox!.getAttribute('aria-label')).toBe('Skill 候选')
+    const options = [...listbox!.querySelectorAll<HTMLElement>('[data-testid="composer-candidate"]')]
+    expect(options).toHaveLength(1)
+    expect(options[0]!.textContent).toContain('grill-requirements')
+
+    // An ordinary dollar amount never opens the skill picker.
+    await typeText('$5')
+    expect(document.body.querySelector('[data-testid="composer-candidates"]')).toBeNull()
+
+    wrapper.unmount()
   })
 })

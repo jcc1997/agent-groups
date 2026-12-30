@@ -52,7 +52,7 @@ export interface LeaderView extends Leader {
   nodeLabel: string
   nodeTone: NodeTone
   nodeTitle: string
-  /** Selected shared-repo skill ids (composer `/skill` candidates). */
+  /** Selected shared-repo skill ids (composer `$` candidates). */
   skillIds: string[]
   unread: boolean
   unreadCount: number
