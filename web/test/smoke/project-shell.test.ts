@@ -745,7 +745,7 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     expect(issuePage.wrapper.get('[data-testid="project-menu"]').exists()).toBe(true)
     expect(issueBack.attributes('title')).toBe('返回项目')
     expect(issueBack.attributes('aria-label')).toBe('返回项目')
-    expect(issueBack.get('svg[data-icon="arrow-left"]').attributes('width')).toBe('20')
+    expect(issueBack.get('svg[data-icon="arrow-left"]').attributes('width')).toBe('24')
     await issueBack.trigger('click')
     await flushPromises()
     expect(issuePage.router.currentRoute.value.path).toBe('/projects/proj-1/issues')
