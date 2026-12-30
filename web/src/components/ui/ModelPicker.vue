@@ -18,7 +18,9 @@ import { matchesModelQuery, modelSourceBadge, type ModelOption, type ModelSource
  *   only;
  * - `error` + `retry` surface a failed model-list fetch while keeping the
  *   (possibly stale) candidate list + default/custom entry usable;
- * - `resetKey` (node/runtime switch) clears the search box.
+ * - `resetKey` (node/runtime switch) clears the search box; refreshing the
+ *   `options` list in place keeps the typed search and only re-anchors the
+ *   active row when it falls out of bounds.
  */
 const props = withDefaults(
   defineProps<{
@@ -100,19 +102,36 @@ function optionsHave(id: string): boolean {
 const selectedOption = computed(() => props.options.find((option) => option.id === props.modelValue))
 const selectedLabel = computed(() => selectedOption.value?.label ?? props.modelValue)
 
-// A node/runtime switch (or a refreshed option set) restarts the search.
+// A node/runtime switch restarts the search. Options refreshing in the
+// background (new array reference or new content, same resetKey) must not
+// wipe what the user is typing, so this watches `resetKey` only.
+let resettingSearch = false
 watch(
-  () => [props.resetKey, props.options] as const,
+  () => props.resetKey,
   () => {
+    resettingSearch = search.value !== ''
     search.value = ''
     activeIndex.value = 0
   },
 )
 // Typing makes the first match (or the custom row) the Enter target, so
 // searching "hy4" + Enter picks HY4 Flash instead of the pinned default row.
+// A reset key change clears the box on purpose and keeps the default row active.
 watch(search, () => {
+  if (resettingSearch) {
+    resettingSearch = false
+    return
+  }
   activeIndex.value = rows.value.length > 1 ? 1 : 0
 })
+// Background option refreshes only re-anchor the active row when the current
+// index no longer points at a rendered row (e.g. the matched models vanished).
+watch(
+  () => props.options.map((option) => option.id).join('\n'),
+  () => {
+    if (activeIndex.value >= rows.value.length) activeIndex.value = 0
+  },
+)
 // Keep the keyboard-active row inside the list when rows shrink.
 watch(
   () => rows.value.length,

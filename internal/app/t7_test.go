@@ -273,10 +273,24 @@ func TestT7RoomSayReplyToAndRoomReadAliases(t *testing.T) {
 	if first, _ := readMsgs[0].(map[string]any); first["id"] != messageID(t, root) {
 		t.Fatalf("room_read thread first = %v, want root %s", first["id"], messageID(t, root))
 	}
-	// Legacy aliases remain accepted.
-	legacy, terr := e.callTool(leader, "room_read", map[string]any{"roomId": office})
-	if terr != nil || len(legacy["messages"].([]any)) < 2 {
-		t.Fatalf("legacy room_read alias = %v err=%v", legacy, terr)
+	// Legacy aliases remain accepted. The leader is an office recipient of
+	// niuma-authored messages, so background delivery advances its room cursor
+	// while this test runs; the default unread snapshot is therefore timing
+	// dependent. Read an explicit history window through the legacy roomId
+	// alias so the assertion observes a stable set of messages.
+	legacy, terr := e.callTool(leader, "room_read", map[string]any{"roomId": office, "afterSeq": 0})
+	if terr != nil {
+		t.Fatalf("legacy room_read alias: %v", terr)
+	}
+	legacyMsgs, _ := legacy["messages"].([]any)
+	if len(legacyMsgs) != 3 {
+		t.Fatalf("legacy room_read alias messages = %v, want root + 2 replies", legacy)
+	}
+	if first, _ := legacyMsgs[0].(map[string]any); first["id"] != messageID(t, root) {
+		t.Fatalf("legacy room_read alias first = %v, want root %s", first["id"], messageID(t, root))
+	}
+	if last, _ := legacyMsgs[2].(map[string]any); last["id"] != messageID(t, reply2) {
+		t.Fatalf("legacy room_read alias last = %v, want reply %s", last["id"], messageID(t, reply2))
 	}
 }
 

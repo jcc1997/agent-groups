@@ -188,7 +188,18 @@ func TestKickoffOnboardingFailureDoesNotBlockSettingsOrRepeat(t *testing.T) {
 		if elapsed := time.Since(started); elapsed > time.Second {
 			t.Fatalf("settings save blocked on delivery for %v", elapsed)
 		}
-		calls := t7WaitSendCalls(t, env, cosID, 1)
+		// Wait deterministically for the failed kickoff attempt to settle: the
+		// send call happened and the replayable delivery row is back to pending.
+		// The row transiently flips pending->dispatched->pending around the send
+		// attempt, so a status-by-status read taken mid-flip can miss it.
+		waitUntil(t, "kickoff failed attempt leaves pending delivery row", func() bool {
+			if len(env.rt.sendCallsFor(cosID)) < 1 {
+				return false
+			}
+			rows := t7KickoffRows(t, env, cosID)
+			return len(rows) == 1 && rows[0].Status == shared.DeliveryPending
+		})
+		calls := env.rt.sendCallsFor(cosID)
 		if len(calls) != 1 || stripInstructionRefresh(calls[0].text) != onboardingKickoffText {
 			t.Fatalf("kickoff send calls = %+v, want one attempt", calls)
 		}
@@ -273,7 +284,17 @@ func TestKickoffOnboardingFailureDoesNotBlockSettingsOrRepeat(t *testing.T) {
 		if _, _, err := env.app.UpdateSettings([]byte(`{"onboarding":{"completed":true}}`)); err != nil {
 			t.Fatalf("complete onboarding during transport failure: %v", err)
 		}
-		t7WaitSendCalls(t, env, cosID, 1)
+		// Wait deterministically for the first failed kickoff attempt to settle:
+		// the send call happened and the replayable delivery row is back to
+		// pending. The row transiently flips pending->dispatched->pending around
+		// the send attempt, so a status-by-status read taken mid-flip can miss it.
+		waitUntil(t, "kickoff delivery row pending after failed send attempt", func() bool {
+			if len(env.rt.sendCallsFor(cosID)) < 1 {
+				return false
+			}
+			rows := t7KickoffRows(t, env, cosID)
+			return len(rows) == 1 && rows[0].Status == shared.DeliveryPending
+		})
 		row := t7AssertKickoffRow(t, env, cosID, shared.DeliveryPending)
 
 		env.rt.setSendErr(nil)

@@ -683,6 +683,109 @@ describe('two-step first-run setup', () => {
     expect(router.currentRoute.value.path).toBe('/setup')
   })
 
+  it('keeps the typed model filter when a background node refresh returns equivalent data (issue #1)', async () => {
+    // Every listNodes call builds a fresh object graph, like the 4s join poll
+    // or a manual recheck: new nodes/options array references, same content.
+    mocks.listNodes.mockImplementation(async () => [nodeFixture()])
+
+    const { wrapper } = await mountSetup()
+    await clickNext(wrapper)
+
+    const input = wrapper.get<HTMLInputElement>('[data-testid="model-search-input"]')
+    await input.setValue('haiku')
+    await settle()
+    expect(wrapper.findAll('[data-testid="model-option"]').map((item) => item.attributes('data-model-id'))).toEqual([
+      'claude-haiku',
+    ])
+
+    // Pick the filtered model, then let a refresh land while the filter is active.
+    await pickModel(wrapper, 'claude-haiku')
+    expect(wrapper.get('[data-testid="model-selected"]').text()).toContain('claude-haiku')
+    await input.setValue('haiku')
+    await settle()
+
+    await wrapper.get('[data-testid="setup-refresh"]').trigger('click')
+    await settle()
+    await settle()
+
+    expect(input.element.value).toBe('haiku')
+    expect(wrapper.findAll('[data-testid="model-option"]').map((item) => item.attributes('data-model-id'))).toEqual([
+      'claude-haiku',
+    ])
+    expect(wrapper.get('[data-testid="model-selected"]').text()).toContain('claude-haiku')
+  })
+
+  it('keeps the typed model filter when a refresh adds a model to the list (issue #1)', async () => {
+    const refreshedNode = nodeFixture({
+      runtimes: [
+        {
+          id: 'claude',
+          version: '2.0.0',
+          models: ['claude-sonnet', 'claude-haiku', 'claude-opus', 'claude-sonnet-4-5'],
+          modelsSource: 'probe',
+          modelsStatus: 'ok',
+        },
+      ],
+    })
+    mocks.listNodes.mockResolvedValueOnce([nodeFixture()]).mockResolvedValue([refreshedNode])
+
+    const { wrapper } = await mountSetup()
+    await clickNext(wrapper)
+    const input = wrapper.get<HTMLInputElement>('[data-testid="model-search-input"]')
+    await input.setValue('haiku')
+    await settle()
+    expect(wrapper.findAll('[data-testid="model-option"]')).toHaveLength(1)
+
+    await wrapper.get('[data-testid="setup-refresh"]').trigger('click')
+    await settle()
+    await settle()
+
+    expect(input.element.value).toBe('haiku')
+    expect(wrapper.findAll('[data-testid="model-option"]').map((item) => item.attributes('data-model-id'))).toEqual([
+      'claude-haiku',
+    ])
+    // Clearing the filter afterwards reveals the refreshed full list.
+    await input.setValue('')
+    await settle()
+    expect(wrapper.findAll('[data-testid="model-option"]')).toHaveLength(4)
+  })
+
+  it('clears the typed model filter when switching Node on step 2 (issue #1)', async () => {
+    const nodeA = nodeFixture({ id: 'node-a', name: 'Node A' })
+    const nodeB = nodeFixture({
+      id: 'node-b',
+      name: 'Node B',
+      local: false,
+      platform: 'linux',
+      runtimes: [
+        {
+          id: 'claude',
+          version: '2.0.0',
+          models: ['model-b1', 'model-b2'],
+          modelsSource: 'probe',
+          modelsStatus: 'ok',
+        },
+      ],
+    })
+    mocks.listNodes.mockResolvedValue([nodeA, nodeB])
+
+    const { wrapper } = await mountSetup()
+    await clickNext(wrapper)
+    const input = wrapper.get<HTMLInputElement>('[data-testid="model-search-input"]')
+    await input.setValue('haiku')
+    await settle()
+    expect(wrapper.findAll('[data-testid="model-option"]')).toHaveLength(1)
+
+    await wrapper.get('[data-testid="setup-cos-machine"]').setValue('node-b')
+    await settle()
+
+    expect(input.element.value).toBe('')
+    expect(wrapper.findAll('[data-testid="model-option"]').map((item) => item.attributes('data-model-id'))).toEqual([
+      'model-b1',
+      'model-b2',
+    ])
+  })
+
   it('creates, starts, completes onboarding, and enters the shell at /rooms', async () => {
     const { wrapper, router } = await mountSetup()
     await clickNext(wrapper)

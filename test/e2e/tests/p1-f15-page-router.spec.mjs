@@ -148,12 +148,15 @@ test('P1 F15 CoS brings Boss to a page: model config jumps into view with ok, mi
     await expect(modelField).toBeVisible({ timeout: 15_000 });
     await expect(modelField).toContainText('模型');
     await expect(modelField).toBeInViewport();
-    const modelInput = modelField.getByTestId('config-model-input');
-    if (await modelInput.count()) {
-      await expect(modelInput).toHaveValue(NEW_MODEL);
-    } else {
-      await expect(modelField).toContainText(NEW_MODEL);
-    }
+    // The config page may still be re-rendering: accept either UI shape (an
+    // input whose value is the model, or plain field text mentioning it).
+    await expect.poll(async () => {
+      const modelInput = modelField.getByTestId('config-model-input');
+      if ((await modelInput.count()) > 0) {
+        return (await modelInput.inputValue()) === NEW_MODEL;
+      }
+      return ((await modelField.textContent()) || '').includes(NEW_MODEL);
+    }, { timeout: 15_000 }).toBe(true);
 
     // The floating chat window and the half-typed sentence are still there.
     await expect(cosChat).toBeVisible();
