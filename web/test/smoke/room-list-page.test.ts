@@ -18,6 +18,27 @@ import {
 } from '../../src/lib/roomList'
 import { resetDraftCacheForTests } from '../../src/lib/drafts'
 import { resetOutboxCacheForTests } from '../../src/lib/outbox'
+import {
+  NAV_SIDEBAR_WIDTH_DEFAULT,
+  NAV_SIDEBAR_WIDTH_KEY,
+  NAV_SIDEBAR_WIDTH_MAX,
+  NAV_SIDEBAR_WIDTH_MIN,
+  ROOM_LIST_COLLAPSED_KEY,
+  ROOM_SIDEBAR_WIDTH_DEFAULT,
+  ROOM_SIDEBAR_WIDTH_KEY,
+  ROOM_SIDEBAR_WIDTH_MAX,
+  ROOM_SIDEBAR_WIDTH_MIN,
+  clampNavSidebarWidth,
+  clampRoomSidebarWidth,
+  parseNavSidebarWidth,
+  parseRoomSidebarWidth,
+  readNavSidebarWidth,
+  readRoomListCollapsed,
+  readRoomSidebarWidth,
+  writeNavSidebarWidth,
+  writeRoomListCollapsed,
+  writeRoomSidebarWidth,
+} from '../../src/lib/sidebarPrefs'
 
 function envelope(payload: unknown, status = 200): Response {
   return {
@@ -966,5 +987,142 @@ describe('TeamAvatar fixed grid', () => {
     // avatar child is a block filling the cell.
     expect(style).toMatch(/\.team-avatar-cell\s*\{[^}]*line-height:\s*0/)
     expect(style).toMatch(/\.team-avatar-cell :deep\(\.avatar\)\s*\{[^}]*display:\s*block/)
+  })
+})
+
+describe('room sidebar preferences (issue #43)', () => {
+  it('defaults, clamps and rejects invalid stored sidebar widths', () => {
+    expect(readRoomSidebarWidth()).toBe(ROOM_SIDEBAR_WIDTH_DEFAULT)
+    expect(clampRoomSidebarWidth(10)).toBe(ROOM_SIDEBAR_WIDTH_MIN)
+    expect(clampRoomSidebarWidth(9999)).toBe(ROOM_SIDEBAR_WIDTH_MAX)
+    expect(clampRoomSidebarWidth(Number.NaN)).toBe(ROOM_SIDEBAR_WIDTH_DEFAULT)
+    expect(parseRoomSidebarWidth(null)).toBeNull()
+    expect(parseRoomSidebarWidth('  ')).toBeNull()
+    expect(parseRoomSidebarWidth('abc')).toBeNull()
+    expect(parseRoomSidebarWidth('9999')).toBeNull()
+    expect(parseRoomSidebarWidth('300')).toBe(300)
+
+    localStorage.setItem(ROOM_SIDEBAR_WIDTH_KEY, 'abc')
+    expect(readRoomSidebarWidth()).toBe(ROOM_SIDEBAR_WIDTH_DEFAULT)
+    localStorage.setItem(ROOM_SIDEBAR_WIDTH_KEY, '9999')
+    expect(readRoomSidebarWidth()).toBe(ROOM_SIDEBAR_WIDTH_DEFAULT)
+
+    writeRoomSidebarWidth(320)
+    expect(localStorage.getItem(ROOM_SIDEBAR_WIDTH_KEY)).toBe('320')
+    expect(readRoomSidebarWidth()).toBe(320)
+    writeRoomSidebarWidth(9999)
+    expect(readRoomSidebarWidth()).toBe(ROOM_SIDEBAR_WIDTH_MAX)
+  })
+
+  it('persists the room list expanded/collapsed state with an unset default', () => {
+    expect(readRoomListCollapsed()).toBeNull()
+    writeRoomListCollapsed(false)
+    expect(localStorage.getItem(ROOM_LIST_COLLAPSED_KEY)).toBe('0')
+    expect(readRoomListCollapsed()).toBe(false)
+    writeRoomListCollapsed(true)
+    expect(readRoomListCollapsed()).toBe(true)
+    localStorage.setItem(ROOM_LIST_COLLAPSED_KEY, 'garbage')
+    expect(readRoomListCollapsed()).toBeNull()
+  })
+
+  it('defaults, clamps, persists and rejects invalid global nav widths (#228)', () => {
+    expect(readNavSidebarWidth()).toBe(NAV_SIDEBAR_WIDTH_DEFAULT)
+    expect(clampNavSidebarWidth(10)).toBe(NAV_SIDEBAR_WIDTH_MIN)
+    expect(clampNavSidebarWidth(9999)).toBe(NAV_SIDEBAR_WIDTH_MAX)
+    expect(clampNavSidebarWidth(Number.NaN)).toBe(NAV_SIDEBAR_WIDTH_DEFAULT)
+    expect(parseNavSidebarWidth('abc')).toBeNull()
+    expect(parseNavSidebarWidth('40')).toBeNull()
+    expect(parseNavSidebarWidth('400')).toBeNull()
+    expect(parseNavSidebarWidth('260')).toBe(260)
+
+    localStorage.setItem(NAV_SIDEBAR_WIDTH_KEY, 'garbage')
+    expect(readNavSidebarWidth()).toBe(NAV_SIDEBAR_WIDTH_DEFAULT)
+    localStorage.setItem(NAV_SIDEBAR_WIDTH_KEY, '999')
+    expect(readNavSidebarWidth()).toBe(NAV_SIDEBAR_WIDTH_DEFAULT)
+
+    writeNavSidebarWidth(264)
+    expect(localStorage.getItem(NAV_SIDEBAR_WIDTH_KEY)).toBe('264')
+    expect(readNavSidebarWidth()).toBe(264)
+    writeNavSidebarWidth(9999)
+    expect(readNavSidebarWidth()).toBe(NAV_SIDEBAR_WIDTH_MAX)
+  })
+})
+
+describe('room sidebar width and expansion persistence (issue #43)', () => {
+  const baseProps = () => ({
+    rooms: ROOMS,
+    agents: AGENTS,
+    leaders: buildLeaderViews(AGENTS, []),
+    activeRoomId: 'room-leader-1',
+    onSelectRoom: vi.fn(),
+    onClickIndex: vi.fn(),
+    onFocusList: vi.fn(),
+    onPointerDown: vi.fn(),
+  })
+
+  it('restores a stored width and clamps drag moves while preventing text selection', async () => {
+    localStorage.setItem(ROOM_SIDEBAR_WIDTH_KEY, '360')
+    const wrapper = mount(DesktopLeaderIndex, { attachTo: document.body, props: baseProps() })
+    const resizer = wrapper.get('[data-testid="room-sidebar-resizer"]')
+    expect(resizer.attributes('aria-valuenow')).toBe('360')
+    expect(wrapper.attributes('style')).toContain('--room-sidebar-width: 360px')
+
+    await resizer.trigger('pointerdown', { clientX: 360, button: 0 })
+    expect(document.body.style.userSelect).toBe('none')
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 900 }))
+    await nextTick()
+    expect(wrapper.get('[data-testid="room-sidebar-resizer"]').attributes('aria-valuenow')).toBe(
+      String(ROOM_SIDEBAR_WIDTH_MAX),
+    )
+    expect(localStorage.getItem(ROOM_SIDEBAR_WIDTH_KEY)).toBe(String(ROOM_SIDEBAR_WIDTH_MAX))
+    window.dispatchEvent(new MouseEvent('pointerup'))
+    expect(document.body.style.userSelect).toBe('')
+    expect(document.body.style.cursor).toBe('')
+    wrapper.unmount()
+  })
+
+  it('resizes with arrow keys and the width survives a remount', async () => {
+    const first = mount(DesktopLeaderIndex, { attachTo: document.body, props: baseProps() })
+    const resizer = first.get('[data-testid="room-sidebar-resizer"]')
+    await resizer.trigger('keydown', { key: 'ArrowLeft' })
+    const widened = ROOM_SIDEBAR_WIDTH_DEFAULT - 16
+    expect(resizer.attributes('aria-valuenow')).toBe(String(widened))
+    expect(localStorage.getItem(ROOM_SIDEBAR_WIDTH_KEY)).toBe(String(widened))
+    first.unmount()
+
+    const second = mount(DesktopLeaderIndex, { attachTo: document.body, props: baseProps() })
+    expect(second.get('[data-testid="room-sidebar-resizer"]').attributes('aria-valuenow')).toBe(
+      String(widened),
+    )
+    second.unmount()
+  })
+
+  it('persists expanded/collapsed changes and restores an expanded list after a reload', async () => {
+    const onSearchExpand = vi.fn()
+    const first = mount(DesktopLeaderIndex, {
+      attachTo: document.body,
+      props: { ...baseProps(), collapsed: true, onSearchExpand },
+    })
+    // First visit: nothing stored yet, so the route default (collapsed) is kept.
+    await flushPromises()
+    await nextTick()
+    expect(onSearchExpand).not.toHaveBeenCalled()
+
+    await first.setProps({ collapsed: false })
+    expect(localStorage.getItem(ROOM_LIST_COLLAPSED_KEY)).toBe('0')
+    await first.setProps({ collapsed: true })
+    expect(localStorage.getItem(ROOM_LIST_COLLAPSED_KEY)).toBe('1')
+    first.unmount()
+
+    // A reload with the expanded preference asks the parent to expand the list.
+    localStorage.setItem(ROOM_LIST_COLLAPSED_KEY, '0')
+    const second = mount(DesktopLeaderIndex, {
+      attachTo: document.body,
+      props: { ...baseProps(), collapsed: true, onSearchExpand },
+    })
+    await flushPromises()
+    await nextTick()
+    expect(onSearchExpand).toHaveBeenCalledTimes(1)
+    second.unmount()
   })
 })
