@@ -296,6 +296,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
           v-else-if="content"
           class="knowledge-file-body docs-markdown-body"
           data-testid="knowledge-file-body"
+          :document-images="true"
           :source="content"
         />
       </template>

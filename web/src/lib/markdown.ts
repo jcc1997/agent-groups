@@ -24,6 +24,7 @@
  */
 import MarkdownIt from 'markdown-it'
 import type { MarkdownIt as MarkdownItInstance, RendererRule, StateCore, Token } from 'markdown-it'
+import { isPoolImageUrl } from './chatImages'
 import type { IssueRefTarget } from './issueRefs'
 import { splitMentionText, type MentionTarget } from './mentionChips'
 
@@ -36,6 +37,12 @@ export interface MarkdownEnv {
    * turned into links; unresolved numbers stay plain text.
    */
   issueRefs?: ReadonlyMap<number, IssueRefTarget> | null
+  /**
+   * Document surfaces opt in to image handling: Hub image-pool references are
+   * deferred to an authenticated fetch (`MarkdownView`), external images stay
+   * untouched, and local filesystem paths render as plain text.
+   */
+  poolImages?: boolean
   [key: string]: unknown
 }
 
@@ -57,6 +64,22 @@ function safeHref(raw: string): string | null {
   if (href.startsWith('#')) return href
   if (/^\/(?!\/)/.test(href)) return href
   return null
+}
+
+/**
+ * Local filesystem paths must never be rendered as images or requested.
+ * `file:` and Windows drives are also rejected by `safeHref`; this additionally
+ * catches root-relative paths that look like a machine path (`/Users/...`).
+ */
+export function isLocalImagePath(raw: string): boolean {
+  const url = (raw ?? '').trim()
+  if (!url) return false
+  if (/^file:/i.test(url)) return true
+  if (/^[a-z]:[\\/]/i.test(url)) return true
+  if (/^\\\\/.test(url)) return true
+  return /^\/(?:Users|home|var|tmp|private|mnt|opt|etc|root|srv|usr|Volumes|System|Library|Applications)(?:\/|$)/i.test(
+    url,
+  )
 }
 
 /** GFM task list markers `- [x] text` / `- [ ] text` become read-only checkboxes. */
@@ -397,6 +420,38 @@ function createMarkdown(breaks: boolean): MarkdownItInstance {
     token.attrSet('target', '_blank')
     token.attrSet('rel', 'noopener noreferrer')
     return defaultLinkOpen ? defaultLinkOpen(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options)
+  }
+
+  md.renderer.rules.image = (tokens, idx, options, env, self) => {
+    const token = tokens[idx]
+    const src = token.attrGet('src') ?? ''
+    const alt = self.renderInlineAsText(token.children ?? [], options, env)
+    const markdownEnv = (env ?? {}) as MarkdownEnv
+    if (markdownEnv.poolImages !== true) {
+      // Chat markdown keeps the default image rendering untouched.
+      token.attrSet('alt', alt)
+      return self.renderToken(tokens, idx, options)
+    }
+    if (!src || isLocalImagePath(src)) {
+      // Keep the alt text visible as plain text; never emit an <img> for a
+      // local path, so the browser makes no request.
+      const literal = `![${alt}](${src})`
+      return `<span class="md-image-blocked" data-testid="md-image-blocked">${escapeHtml(literal)}</span>`
+    }
+    token.attrSet('alt', alt)
+    token.attrSet('decoding', 'async')
+    if (isPoolImageUrl(src)) {
+      // The bytes need the Hub bearer token, so MarkdownView fetches them and
+      // sets the object URL; no src attribute means no unauthenticated request.
+      token.attrSet('class', 'md-image md-image-pool')
+      token.attrSet('data-md-pool-src', src)
+      token.attrSet('data-md-image-state', 'loading')
+      token.attrs = (token.attrs ?? []).filter(([name]) => name !== 'src')
+      return self.renderToken(tokens, idx, options)
+    }
+    token.attrSet('class', 'md-image')
+    token.attrSet('loading', 'lazy')
+    return self.renderToken(tokens, idx, options)
   }
 
   md.renderer.rules.s_open = () => '<del>'
