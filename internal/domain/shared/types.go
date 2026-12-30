@@ -884,7 +884,9 @@ type Node struct {
 	LastSeenAt   string          `json:"lastSeenAt,omitempty"`
 	CreatedAt    string          `json:"createdAt"`
 	RevokedAt    string          `json:"revokedAt,omitempty"`
-	// Status is a read projection: online|recently_lost|offline|revoked.
+	// Status is a read projection: online|recovering|recently_lost|offline|revoked.
+	// recovering is additive: a freshly restarted node reports lifecycle=recovering
+	// until it is stable (old nodes never report it).
 	Status string `json:"status,omitempty"`
 	// Local marks the node auto-registered by this Hub (additive projection;
 	// false is omitted).
@@ -905,10 +907,20 @@ type Node struct {
 
 // NodeStatus values exposed by the API (D8).
 const (
-	NodeOnline       = "online"
+	NodeOnline = "online"
+	// NodeRecovering is the additive read projection while a node is inside its
+	// post-restart recovery window (it reported lifecycle=recovering).
+	NodeRecovering   = "recovering"
 	NodeRecentlyLost = "recently_lost"
 	NodeOffline      = "offline"
 	NodeRevoked      = "revoked"
+)
+
+// Node lifecycle values a node reports over node.hello / node.heartbeat
+// (additive; empty means an old node / unknown).
+const (
+	NodeLifecycleRecovering = "recovering"
+	NodeLifecycleOnline     = "online"
 )
 
 // NodeJoinInput is POST /api/v1/nodes/join.
