@@ -100,6 +100,10 @@ func TestNoticeAgentErrorHintReachableToAgent(t *testing.T) {
 		setAgentBusyForTest(t, f.env, f.leaderA)
 		setAgentBusyForTest(t, f.env, f.cosID)
 		managerInjectError(t, f.env, f.niumaA)
+		// The agent.error notices are written asynchronously after the error
+		// event lands; wait for both recipients' rows before notice_list.
+		waitNoticeKindForRecipient(t, f.env, f.leaderA, "agent.error")
+		waitNoticeKindForRecipient(t, f.env, f.cosID, "agent.error")
 
 		leaderRaw, serr := f.env.callTool(f.leaderA, "notice_list", map[string]any{})
 		if serr != nil {
@@ -182,14 +186,21 @@ func TestNoticeAgentErrorHintReachableToAgent(t *testing.T) {
 
 func waitDeliveryFailedNotice(t *testing.T, env *appEnv, recipientID string) shared.Notice {
 	t.Helper()
+	return waitNoticeKindForRecipient(t, env, recipientID, "delivery.failed")
+}
+
+// waitNoticeKindForRecipient waits until recipientID has a persisted notice of
+// the given kind, so assertions never race the async producer that writes it.
+func waitNoticeKindForRecipient(t *testing.T, env *appEnv, recipientID, kind string) shared.Notice {
+	t.Helper()
 	var notice shared.Notice
-	waitUntil(t, "delivery.failed notice for "+recipientID, func() bool {
+	waitUntil(t, kind+" notice for "+recipientID, func() bool {
 		list, err := env.store.ListNotices(context.Background(), recipientID, "", 50)
 		if err != nil {
 			return false
 		}
 		for _, n := range list {
-			if n.Kind == "delivery.failed" {
+			if n.Kind == kind {
 				notice = n
 				return true
 			}
