@@ -167,6 +167,69 @@ E2E_HUB_PORT=46400 npx playwright test tests/12-team.spec.mjs
 
 测试放在最靠近规则的一层：领域规则写 domain 单测，事务和工具入口写 app 集成测试，前端行为写 store 或组件测试，整条流程才用 E2E。真实模型调用单独控制凭据和成本，不和确定性回归混跑。
 
+## Review 与验证分层
+
+Review 默认是**静态 diff review + 证据核对**：先读 PR/分支 diff，对照 Frame/Brief/任务 Brief 与 Handback 证据，不默认重跑作者已经跑过的检查。只有证据缺失、互相矛盾或高风险改动，才补跑最小定向检查并写明原因。
+
+### 静态 diff review 清单
+
+- **范围**：只改 Frame/Brief 约定的文件；有没有顺手改无关文件或产品代码。
+- **边界**：新增/修改逻辑的空值、极端输入、并发/幂等、权限与失败路径是否处理。
+- **错误处理**：错误是否被吞掉或误导调用方；失败是否可观测（返回码/日志）。
+- **测试是否覆盖要求**：改动是否对应到测试；断言是否真的覆盖 Brief 的要求，有没有被 skip、放宽或只测了表面字段。
+- **是否改错文件**：是否改错模块/包/层级（例如测试 helper 改动了产品代码，或反过来）；有没有改到同类但不是本次目标的文件。
+
+### 证据核对（Handback → 当前 SHA）
+
+- Handback 必须写有：**确切 SHA**、**执行命令**、**真实结果**（通过/失败/跳过数）、**日志/证据路径或 sha256**（截图同理）、耗时。
+- 逐项核对是否对应**当前分支头 SHA**：SHA 不一致、只贴在 `/tmp`、只有「全绿」没有命令、拿旧 run/旧日志顶替、或结果与断言不符，都算证据不足。
+- 证据缺失或矛盾：先让 Niuma 补证（给出要补的命令/SHA）；确有必要时 Leader 才做**最小定向补跑**，并记录「补跑了什么、为什么、命令与结果」。
+- **同 SHA 同检查不重跑**：同 SHA 同命令已有可复核结果就直接复用，不要求每个 reviewer 再跑一遍整包/全量。
+- **基线红项记为已知不重撞**：已在「已解决红项与已知 flake」或 issue 里记录的基线红项，不要求每个 PR 把它重新跑红一遍；在 review 结论里注明即可。
+
+### 验证分层（不重复跑全量）
+
+| 层级 | 范围 | 谁跑 / 怎么跑 |
+|---|---|---|
+| task 定向验证 | 改动包/文件对应的最小定向单测（改了什么 → 对应测试） | Niuma 在 task 内跑，写进 Handback（SHA/命令/结果/耗时） |
+| batch 门禁 | 唯一集成分支上一次完整门禁（`make check` / contract / race / e2e 按需） | 由 gate owner 在集成分支跑一次，日志/SHA 留存 |
+| 发布候选 | 干净 `main` / 候选 SHA 上 `make verify` 一次 | 发布前统一跑一次，不按 PR 逐个重跑 |
+
+- 禁止每个 PR / 每个 reviewer 各自重跑整包或全量 `make verify`；同 SHA 同检查只跑一次并复用记录。
+- 按改动选测见下方「按改动选测」；轻量（fmt/vet/typecheck/单测）与重型（e2e/race/verify）分层，不跳过相关测试。
+- 失败/基线红项如实保留，不弱化断言、不加 skip/retry 掩盖。
+
+### Review 结论固定格式
+
+Review 结论固定写三句，并保留未验证项：
+
+1. `静态审查通过：<看了哪些 diff/文件>`
+2. `证据已核对：SHA <...> / 命令 <...> / 结果 <...>`
+3. `补跑：无（证据齐全）` 或 `补跑：<命令> → <结果>，原因：<证据缺失/矛盾/高风险点>`
+4. `未验证项：<逐条列出，无则写「无」>`
+
+## 按改动选测（changed paths → 必需测试）
+
+目标是**不跳过相关测试，也不重复跑全量**：先看 `git diff --name-only <base>...HEAD` 命中下表哪些行，取并集；每行「最少要跑」是 task 内必跑，「重型 / 何时升级」只在对应情形或 batch gate 跑。轻量检查在 task 内跑完写进 Handback；重型项（整包、`-race`、全量 e2e、`make verify`）放行后由 batch gate owner 在唯一集成分支跑一次，并走 #51 机器级重型门禁（见「验证分层」）。
+
+| 改动路径 | 最少要跑（task 内，轻量） | 重型 / 何时升级 |
+|---|---|---|
+| `web/src/**`、`web/test/**`（页面/组件/store） | 改动对应的单文件 vitest：`cd web && npx vitest run <file>`（如 `test/smoke/board-edit.test.ts`）；类型改动加 `cd web && pnpm typecheck` | 整包 `make test-web`（`pnpm test:unit`）→ batch gate；改到页面/交互流程时另跑对应单条 e2e spec（见下一行） |
+| `web/src/**` 路由/导航/交互流程、`test/e2e/tests/**` | 相关单条 spec：`cd test/e2e && E2E_HUB_PORT=<自由端口> npx playwright test tests/<name>.spec.mjs`（如 `p1-f14-page-edit.spec.mjs`、`p1-f16-board.spec.mjs`、`26-chat-images.spec.mjs`） | 全量 `make e2e`（4 shard）→ batch gate 一次 |
+| `internal/hub/**` | `go test ./internal/hub -count=1`（失败时用 `-run <Test>` 缩窄） | `make test-race`、`make test-distributed`（多 Node/投递）→ batch gate |
+| `internal/node/**` | `go test ./internal/node -count=1`（高负载 flake 用例用 `-run` 定向，如 `TestRunWSConnectionEpochHeartbeatPingPong`、`TestCapabilitiesOpencodeIsDynamic`） | `make test-race`（含 `./internal/node`）→ batch gate |
+| `internal/runtime/adapters/<adapter>/**`（claude/codex/opencode/pi） | `go test ./internal/runtime/adapters/<adapter> -count=1`；跨 adapter 契约改动加 `go test ./internal/runtime -run TestRuntimeConformance -count=3` | 全量 `make test-contract` / `make test-race` → batch gate |
+| `internal/infra/boards/**`、`internal/infra/files/**`、`internal/infra/autogit/**`、`internal/domain/knowledge/**`、`internal/domain/whiteboard/**`（knowledge/board） | `go test ./internal/infra/boards ./internal/infra/files ./internal/infra/autogit -count=1`；knowledge 相关加 `go test ./internal/app -run 'TestKnowledge' -count=1` | 白板/知识流程加单条 e2e（如 `08-autogit.spec.mjs`、`28-reference-cards.spec.mjs`、`p1-f16-board.spec.mjs`）；全量 `make e2e` → batch gate |
+| `internal/app/**`（delivery / notices / 会话 / 设置等） | `go test ./internal/app -run '<相关 Test 前缀>' -count=1`（如投递/通知：`TestKickoff|TestT3b|TestNotice`；设置/权限用对应用例） | 整包 `go test ./internal/app`、`make test-race`、`make test-distributed` → batch gate |
+| `internal/infra/sqlite/**`、`internal/domain/delivery/**`（存储/投递） | 对应包单测 + 事务/投递定向：`go test ./internal/infra/sqlite ./internal/domain/delivery ./internal/app -run 'TestDelivery|TestM65' -count=1` | 迁移/存储兼容：单条 `11-migration-upgrade.spec.mjs`；`make test-race` → batch gate |
+| `scripts/**`、`Makefile`、`test/architecture/**`、`.github/workflows/**` | `go test ./test/architecture -count=1`；helper 自测：`bash scripts/test-<name>.sh`（`test-bootstrap-watch.sh`、`test-dev-watch.sh`、`test-deploy-backup.sh`、`test-dev-task-scripts.sh`） | 改门禁语义：batch gate 跑 `make check` 与对应 `make verify` 阶段；CI/workflow 改动按上方「CI 和发布」做隔离演练 |
+| `scripts/preview/**`、`deploy/preview/**`、`test/preview/**` | `bash test/preview/preview_test.sh` | 需在 preview 宿主验证的 → batch gate |
+| `test/e2e/**`（harness/helpers/单 spec） | 改到的单条 spec + `node --check <改过的 .mjs>`；`helpers.mjs`/`playwright.config.ts` 改动跑 1–2 条代表 spec | 全量 `make e2e` → batch gate 一次 |
+
+- **轻量**（task 内必跑）：对应包的 `gofmt`/`go vet`、`pnpm typecheck`、单包/单文件单测、单条 e2e spec、helper 自测脚本。
+- **重型**（不在 task 里跑）：`go test ./...`、整包 `go test ./internal/app`、`make test-race`、`make test-contract`、`make test-distributed`、`make e2e`、`make check`、`make verify`——放行后由 batch gate owner 在唯一集成分支跑一次，日志留 SHA/命令/结果/耗时；同 SHA 同命令直接复用，不重复跑。
+- 命中多行取并集；不确定命中哪行时按最接近的模块行跑最小候选（或问 Leader），**不允许跳过相关测试**，也不允许把没跑过的重型项写成「全绿」。
+
 ## 持久证据约定
 
 - **同 SHA 证据不能只留在 `/tmp`**：临时目录会被清理，且已有发布候选的 `make verify` 日志无留存、只剩 PR 正文声明的情况（见 [001-cp1.md](../history.md) §未验证范围）。
@@ -239,9 +302,24 @@ E2E_HUB_PORT=46400 npx playwright test tests/12-team.spec.mjs
 - **环境误报（umask 0077，不是产品回归）**：节点默认 `umask 0077` 时 `internal/node` 的 `TestInstallNodeUpdateFailureKeepsOldBinary` 报 `old exe mode changed to 700, want 755`；以 `umask 022` 执行 `make check` / `make verify`（见「环境与一次性准备」）。
 - Playwright E2E 与 distributed harness 共享端口/单 runner 约定：不要并行跑 `make e2e` 与 `make test-distributed`；`make verify` 已串行。
 
+## 机器级重型检查互斥门禁（heavy-gate）
+
+多个 Leader/Niuma 在同一台机器上并跑重型检查会把 1min load 冲到 40–50，并让测试被负载污染（vitest / node probe 超时、flake）。`scripts/heavy-gate.sh` 是**机器级、跨 worktree 共享**的互斥门禁：同一时刻只允许一个重型检查持锁，其余排队或明确拒绝并打印当前 holder。
+
+- **重型命令必须经 gate**：`make check`、`make verify`、`make test-race`、`make test-distributed`、`make e2e`、`make build` / `make release` 等。入口：
+  - `scripts/heavy-gate.sh run --owner <id> --label verify -- make verify`：拿锁 → 跑命令 → 自动释放；退出码原样返回命令的退出码。
+  - `python3 scripts/check-job.py <check|e2e|verify|test-web>` 已走 gate（后台 job 自动排队；加 `--no-wait` / `--max-wait <sec>` 可覆盖排队策略）。
+  - 需要分回合持锁时用 `scripts/heavy-gate.sh acquire …`，用完 `scripts/heavy-gate.sh release`。
+- **轻量单测不需要 gate**：单包 `go test ./pkg -run <Test> -count=1`、秒级 `bash scripts/test-*.sh`、Web 单测、日常对话/读写文件等不拿锁，保持并发。`make check` 里的 `test-helpers`（含 `scripts/test-heavy-gate.sh`）使用临时目录、不碰真锁。
+- **排队与超时**：默认排队，`--max-wait` 默认 1800s（30 分钟）；等待时周期性（默认 10s，`--print-interval` 可调）打印当前 holder（owner、label、mode、pid、started、剩余 TTL、alive）与已等时间。超时非零退出（124）并打印 hint；`--no-wait` 立即拒绝（退出 75）并打印 holder/预计释放。
+- **锁、TTL 与异常退出**：锁文件 `${AG_HEAVY_GATE_DIR:-${TMPDIR:-/tmp}/agent-groups-heavy-gate}/heavy.lock`（目录 0700、文件 0600；`AG_HEAVY_GATE_DIR` 可覆盖，便于测试）。互斥用内核 `flock`：通过 `python3` 的 `fcntl.flock` 打在继承的 fd 上（macOS 没有 `flock` 命令也能用），持锁进程退出或被 kill 后内核自动释放。holder 元数据 `holder.env` 记录心跳，持有者定期刷新；**异常退出**（PID 不存活）由下一次 acquire 自动清理回收；**TTL 到期**（心跳超过 TTL）的 `acquire` keeper 会被自动终止回收；`run` 模式的 holder 是重型命令本身，绝不自动 kill（lease 过期时只提示，必要时由 CoS/Boss 走 break-glass）。
+- **可见性**：`scripts/heavy-gate.sh status` 显示锁状态、holder（owner、label、mode、pid、started、剩余 TTL、alive）、STALE 提示、等待队列，以及 `lsof`/`fuser` 能查到的持锁进程（残留进程检测）。
+- **break-glass（仅 CoS/Boss）**：`--break-glass --reason "<why>"`（或 `AG_HEAVY_GATE_BREAK_GLASS=1` + `AG_HEAVY_GATE_BREAK_GLASS_REASON`）可绕过 gate 直接跑命令；要求 `AG_AGENT_ROLE` 为 `cos` 或 `boss`（否则退出 3）。每次绕过都写审计到 `$AG_HEAVY_GATE_DIR/audit.log`（时间、role、owner、reason、命令、当时 holder）；普通 Leader/Niuma 不给。`acquire`/`release` 不支持 break-glass。
+- **排障**：`status` 看 holder / STALE / waiters，`audit.log` 看最近 break-glass（`status` 会贴最后一条）；`release` 只释放 `acquire` 模式的 gate keeper，对 `run` 模式的 holder 会拒绝（不 kill 非本 gate 进程）。持锁进程崩溃后内核释放锁，`status` 若显示 `lock: free` 但仍有 `holder.env`，下次 `acquire` 会清掉 stale 元数据。不要在 `make check` 自测里拿真锁（`scripts/test-heavy-gate.sh` 用临时 `AG_HEAVY_GATE_DIR`）。
+
 ## 长检查跨回合
 
-一次回合跑不完的检查，用脚本放到后台，下一回合再取结果。在独立、干净的工作树里运行，一次只跑一个占用同一端口的检查。需要 macOS 或 Linux、Python 3 和 Git。
+一次回合跑不完的检查，用脚本放到后台，下一回合再取结果。`check-job.py` 走机器级 `heavy-gate`（见上节），同机重型检查会自动排队。在独立、干净的工作树里运行，一次只跑一个占用同一端口的检查。需要 macOS 或 Linux、Python 3 和 Git。
 
 ```sh
 job=$(python3 scripts/check-job.py check)  # 或 test-web、e2e、verify
