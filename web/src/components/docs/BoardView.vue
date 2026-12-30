@@ -1439,8 +1439,14 @@ function onPointerDragUp(): void {
   const active = state.active
   const sourceId = state.id
   const target = dropTarget.value
+  if (!active) {
+    // Plain press/release on the handler is not a drag: keep the toolbar open.
+    detachPointerDragListeners()
+    pointerDrag = null
+    return
+  }
   finishPointerDrag()
-  if (!active || !target) return
+  if (!target) return
   commitDrop(sourceId, target.id, target.position)
 }
 
