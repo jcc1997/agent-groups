@@ -280,6 +280,18 @@ func compactFailureReason(err error) string {
 	return truncateRunes(msg, maxMessageRunes)
 }
 
+// compactViewReason defensively scrubs the stored compact failure reason
+// before it is projected into the agent view (#54 C4): the state machine
+// already scrubs on write, and this keeps the read surface safe as well.
+func compactViewReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return ""
+	}
+	reason = compactTokenRe.ReplaceAllString(reason, "***")
+	return truncateRunes(reason, maxMessageRunes)
+}
+
 // compactNoticeText renders the requester-facing message + hint for a terminal
 // compact intent. It never promises an automatic retry.
 func compactNoticeText(agent shared.Agent, intent compactIntent) (string, string) {

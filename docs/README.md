@@ -30,6 +30,7 @@
 | [术语](glossary.md) | 每个术语是什么、谁会看到。意思由 Hub 定，具体写什么由项目的 Playbook 定 |
 | [架构](architecture.md) | Hub 与 Node、数据、权限、MCP 工具 |
 | [协作指引](collaboration.md) | 提示词分层、Persona、内置 skill、权限 |
+| [会话压缩](compact.md) | compact 的三种发起方式、`/compact` 命令、状态含义与视图字段 |
 | [Runtime](runtime.md)、[接入标准](runtime-integration-standard.md) | 各 Runtime 的现状和准入要求 |
 | [架构边界测试](../test/architecture/README.md)、[Runtime 契约](../internal/runtime/testdata/conformance/README.md)、[Web 单测](../web/test/README.md) | 三组专项测试 |
 

@@ -267,6 +267,15 @@ type Agent struct {
 	LastErrorKind string `json:"lastErrorKind,omitempty"`
 	LastErrorCode string `json:"lastErrorCode,omitempty"`
 	LastErrorAt   string `json:"lastErrorAt,omitempty"`
+	// CompactState/CompactAt/CompactReason are the additive projection of the
+	// agent's most recent compact intent (#54 C4; in-memory only, never
+	// persisted). CompactState is requested|queued|running|done|failed,
+	// CompactAt is the last transition time (RFC3339) and CompactReason is the
+	// scrubbed failure reason (empty when done). All three are omitted when the
+	// agent has no compact intent.
+	CompactState  string `json:"compactState,omitempty"`
+	CompactAt     string `json:"compactAt,omitempty"`
+	CompactReason string `json:"compactReason,omitempty"`
 	// RestartPending marks a persisted "restart when idle" intent (PRD 6.2):
 	// the agent has a newest config that should be applied by an automatic
 	// stop->start once its current turn/start finishes.
