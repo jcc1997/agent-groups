@@ -991,3 +991,52 @@ describe('room list scrollbar and overflow (issue #37)', () => {
     expect(style).toMatch(/:global\(\.leader-layout\.is-open \.leader-rail-meta\)\s*\{[^}]*max-width:\s*100%/)
   })
 })
+
+describe('room sidebar archived toggle narrow state (issue #62)', () => {
+  function props(overrides: Record<string, unknown> = {}) {
+    return {
+      rooms: ROOMS,
+      agents: AGENTS,
+      leaders: buildLeaderViews(AGENTS, []),
+      activeRoomId: 'room-leader-1',
+      showArchived: false,
+      archivedCount: 2,
+      onToggleArchived: vi.fn(),
+      onSelectRoom: vi.fn(),
+      onClickIndex: vi.fn(),
+      onFocusList: vi.fn(),
+      onPointerDown: vi.fn(),
+      ...overrides,
+    }
+  }
+
+  it('keeps the archived toggle in the expanded list and drops it when collapsed', async () => {
+    const expandedProps = props()
+    const expanded = mount(DesktopLeaderIndex, { attachTo: document.body, props: expandedProps })
+    const toggle = expanded.get('[data-testid="leader-toggle-archived"]')
+    expect(toggle.text()).toBe('显示已归档 (2)')
+    await toggle.trigger('click')
+    expect(expandedProps.onToggleArchived).toHaveBeenCalledTimes(1)
+    expanded.unmount()
+
+    const collapsed = mount(DesktopLeaderIndex, {
+      attachTo: document.body,
+      props: props({ collapsed: true }),
+    })
+    expect(collapsed.find('[data-testid="leader-toggle-archived"]').exists()).toBe(false)
+    collapsed.unmount()
+  })
+
+  it('also hides the archived toggle on narrow screens (max-width: 720px)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(
+      resolve(process.cwd(), 'src/components/leader/DesktopLeaderIndex.vue'),
+      'utf8',
+    )
+    const style = sfc.slice(sfc.indexOf('<style'))
+    expect(style).toMatch(
+      /@media\s*\(max-width:\s*720px\)\s*\{\s*\.archived-toggle\s*\{\s*display:\s*none;\s*\}\s*\}/,
+    )
+  })
+})
