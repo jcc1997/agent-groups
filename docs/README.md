@@ -15,6 +15,7 @@
 |---|---|
 | [架构](architecture.md) | Hub 与 Node、数据、权限、MCP 工具 |
 | [协作指引](collaboration.md) | 提示词分层、Persona、内置 skill、权限 |
+| [内置 skill 索引](skills.md) | 9 个内置 skill 的角色、触发、职责与关键工具、源文件、默认选中与生效方式 |
 | [Runtime](runtime.md)、[接入标准](runtime-integration-standard.md) | 各 Runtime 的现状和准入要求 |
 | [术语](glossary.md) | 每个术语是什么、谁会看到。意思由 Hub 定，具体写什么由项目的 Playbook 定 |
 | [验证入口](engineering/ci.md) | 各项检查覆盖什么、不同改动要加跑什么；工具链版本以这里为准 |
