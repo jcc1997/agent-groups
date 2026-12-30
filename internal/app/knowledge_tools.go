@@ -116,6 +116,7 @@ func registerKnowledgeTools() {
 		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolKBIndex)
 	// M7 free knowledge documents (6 tools): knowledge_list/read/write/append/delete/search.
 	registerKnowledgeDocsTools()
+	registerImageTools()
 }
 
 // normalizedKnowledgePath returns the cleaned, slash-separated path that a
@@ -394,6 +395,7 @@ func toolKBWrite(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	unlock := a.lockKnowledgeMutation(root, rel)
 	defer unlock()
 	bytes := len(args.Content)
+	finalContent := args.Content
 	switch mode {
 	case "overwrite":
 		if _, err := a.knowledge.WriteKnowledge(ctx, args.ProjectID, rel, args.Content); err != nil {
@@ -405,6 +407,7 @@ func toolKBWrite(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			merged = append(merged, existing...)
 			merged = append(merged, args.Content...)
 			bytes = len(merged)
+			finalContent = string(merged)
 			return merged, nil
 		})
 		if err != nil {
@@ -413,6 +416,7 @@ func toolKBWrite(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	}
 	a.audit(ctx, a.store, agentID, "kb.write", rel, map[string]any{"projectId": args.ProjectID, "bytes": bytes})
 	a.refreshKnowledgeIndex(ctx, args.ProjectID, rel)
+	a.replaceKnowledgeDocImageRefs(ctx, root, rel, finalContent)
 	a.gitTrigger("kb-write", rel)
 	return map[string]any{"path": rel, "bytes": bytes}, nil
 }
@@ -451,6 +455,7 @@ func toolKBDelete(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		return nil, knowledgeToolError(err, rel)
 	}
 	a.audit(ctx, a.store, agentID, "kb.delete", rel, map[string]any{"projectId": args.ProjectID})
+	a.clearKnowledgeDocImageRefs(ctx, root, rel)
 	if err := a.store.KBIndexDelete(ctx, args.ProjectID, rel); err != nil {
 		a.log.Warn("kb fts incremental delete failed", "path", rel, "error", err)
 	}
