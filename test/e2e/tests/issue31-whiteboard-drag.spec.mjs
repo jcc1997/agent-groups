@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import {
@@ -25,7 +26,7 @@ import {
 
 const OUT_DIR =
   process.env.ISSUE31_OUT_DIR ||
-  '/Users/jinchao.chen/.agent-groups-workspace/perceptive-monica/deliverables/issue-31';
+  path.join(os.tmpdir(), 'issue31-whiteboard-drag');
 const BOARD_PATH = 'prd.board.jsonl';
 
 function nodeLocator(page, id) {
