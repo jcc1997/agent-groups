@@ -902,7 +902,10 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 /* Shared Markdown table wrapper (web/src/lib/markdown.ts): wide tables scroll
    inside their own box on every surface that renders Markdown. */
 .md-table { max-width: 100%; overflow-x: auto; }
-.md-table > table { border-collapse: collapse; }
+.md-table > table { min-width: 100%; border-collapse: collapse; }
+.md-table th,
+.md-table td { padding: var(--space-0-5) var(--space-1-5); border: 1px solid var(--hair); }
+.md-table th { background: var(--sheet-2); font-weight: 600; }
 /* Shared message content arrays (web/src/components/ui/MessageContent.vue):
    grouped link cards and minimal request/decision placeholders. */
 .msg-link-group { display: flex; flex-direction: column; gap: var(--space-1); width: 100%; max-width: 440px; margin-top: var(--space-2); }
