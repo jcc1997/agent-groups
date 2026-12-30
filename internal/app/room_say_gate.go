@@ -17,11 +17,69 @@ type sayGateTarget struct {
 	threadRootID string
 }
 
+// sayGateClass is the unified pre-send unread-gate classification for one
+// room_say message. room_say (#87 T1) and the cross-room broadcast primitive
+// (#88 T2) share this single decision:
+//   - sayGateConversation: the message expects a reply (main-timeline chat or a
+//     thread reply). The sender must have caught up in that conversation scope,
+//     otherwise the send fails with NOT_CAUGHT_UP.
+//   - sayGateAnnounce: a notice / announce / broadcast does not expect a reply,
+//     so unrelated unread messages never block it.
+type sayGateClass int
+
+const (
+	sayGateConversation sayGateClass = iota
+	sayGateAnnounce
+)
+
+// sayGateClassOf is the one classification helper for room_say gate decisions.
+// Thread replies are always conversation: the per-thread unread gate stays in
+// force even when the batch is flagged announce. Otherwise a notice card
+// (kind:"notice") or an announce/broadcast marker is an announcement; plain
+// chat is conversation.
+func sayGateClassOf(kind string, announce, threadReply bool) sayGateClass {
+	if threadReply {
+		return sayGateConversation
+	}
+	if announce || strings.EqualFold(strings.TrimSpace(kind), shared.MessageNotice) {
+		return sayGateAnnounce
+	}
+	return sayGateConversation
+}
+
+// sayGateNeedsCatchUp reports whether the unread gate applies to a class: only
+// messages that expect a reply (conversation / thread replies) are gated.
+func sayGateNeedsCatchUp(class sayGateClass) bool {
+	return class == sayGateConversation
+}
+
+// sayBatchGateClass classifies a whole room_say batch with the same helper: any
+// conversation or thread-reply message makes the batch conversation, so mixed
+// batches keep the gate; only a batch whose messages are all announcements is
+// announce. Broadcast callers (#88 T2) that gate once per room use this.
+func sayBatchGateClass(batch rooms.SayBatch) sayGateClass {
+	if len(batch.Messages) == 0 {
+		return sayGateConversation
+	}
+	for _, in := range batch.Messages {
+		threadReply := strings.TrimSpace(firstNonEmpty(
+			in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID,
+		)) != ""
+		if sayGateNeedsCatchUp(sayGateClassOf(in.Kind, batch.Announce, threadReply)) {
+			return sayGateConversation
+		}
+	}
+	return sayGateAnnounce
+}
+
 // sayBatchTargets resolves every message's reply target in a room_say batch
 // the same way insertion does, deduping targets so a batch may mix main and
 // several threads without checking/reporting a scope twice. autoRoots maps a
 // message index to the request thread root used by single-decision approval
-// messages that have no explicit reply_to/threadRootId.
+// messages that have no explicit reply_to/threadRootId. Announcement-class
+// messages (notice cards, announce/broadcast) expect no reply, so they skip
+// the unread gate and contribute no target; thread replies always stay
+// conversation-class and keep their gate.
 func (a *App) sayBatchTargets(ctx context.Context, q ports.Queries, roomID string, batch rooms.SayBatch, autoRoots map[int]string) ([]sayGateTarget, error) {
 	out := make([]sayGateTarget, 0, len(batch.Messages))
 	seen := map[string]bool{}
@@ -36,6 +94,9 @@ func (a *App) sayBatchTargets(ctx context.Context, q ports.Queries, roomID strin
 				}
 				rootID = root.ID
 			}
+		}
+		if !sayGateNeedsCatchUp(sayGateClassOf(in.Kind, batch.Announce, rootID != "")) {
+			continue
 		}
 		if seen[rootID] {
 			continue

@@ -52,7 +52,7 @@ func init() {
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小，默认 10"}
 		},
 		"additionalProperties":false}`, toolRoomRead)
-	registerTool("room_say", "在房间发言；参数严格解码（未知参数返回 BAD_ARG+hint）；roomId 可用 room 别名，reply_to 可用 replyTo 别名。支持一次多条消息与卡片 kind（text|notice）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。请求/裁决卡片字段平铺在对象里（不要嵌套 request）：请求 {\"type\":\"request\",\"kind\":\"handback\",\"taskId\":\"task_…\",\"body\":\"…\"}、{\"type\":\"request\",\"kind\":\"final_rollup\",\"issueIds\":[\"iss_…\"],\"body\":\"…\",\"url\":\"可选\"}、{\"type\":\"request\",\"kind\":\"proposal\",\"title\":\"…\",\"background\":\"…\",\"desiredResult\":\"…\",\"body\":\"…\"}；裁决 {\"type\":\"decision\",\"request\":\"请求消息 id\",\"approve\":true|false}（拒绝须同一条消息附文字理由）。批准 final_rollup 后对应 issue 置 accepted（issue_update 不能直接设 accepted）；批准 handback 后 task 置 done。角色限制：notice 仅 Leader 在 Leader 房可发；handback 仅 Niuma 可发（团队房）；final_rollup、proposal 仅 Leader 可发（Leader 房）；decision 由请求接收方发。text 消息的 data.ref 可带知识库文档/文件引用卡片（项目白板 .board.jsonl 走 knowledge 引用；服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 传 agentId 列表（文本「@名字」不参与路由，非成员忽略）：Leader 在团队房主对话用 mentions 选择接收的 Niuma（空 = 全体 Niuma）；CoS 的 mentions 仅触发强制召回房间里的 Leader。reply_to 回复消息并进入其 thread（兼容 threadRootId）；顶层参数 interrupt 仅 CoS 在 Leader 房或 Leader 在团队房可用，整批消息打标并强制召回对方。", `{
+	registerTool("room_say", "在房间发言；参数严格解码（未知参数返回 BAD_ARG+hint）；roomId 可用 room 别名，reply_to 可用 replyTo 别名。支持一次多条消息与卡片 kind（text|notice）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。请求/裁决卡片字段平铺在对象里（不要嵌套 request）：请求 {\"type\":\"request\",\"kind\":\"handback\",\"taskId\":\"task_…\",\"body\":\"…\"}、{\"type\":\"request\",\"kind\":\"final_rollup\",\"issueIds\":[\"iss_…\"],\"body\":\"…\",\"url\":\"可选\"}、{\"type\":\"request\",\"kind\":\"proposal\",\"title\":\"…\",\"background\":\"…\",\"desiredResult\":\"…\",\"body\":\"…\"}；裁决 {\"type\":\"decision\",\"request\":\"请求消息 id\",\"approve\":true|false}（拒绝须同一条消息附文字理由）。批准 final_rollup 后对应 issue 置 accepted（issue_update 不能直接设 accepted）；批准 handback 后 task 置 done。角色限制：notice 仅 Leader 在 Leader 房可发；handback 仅 Niuma 可发（团队房）；final_rollup、proposal 仅 Leader 可发（Leader 房）；decision 由请求接收方发。text 消息的 data.ref 可带知识库文档/文件引用卡片（项目白板 .board.jsonl 走 knowledge 引用；服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 传 agentId 列表（文本「@名字」不参与路由，非成员忽略）：Leader 在团队房主对话用 mentions 选择接收的 Niuma（空 = 全体 Niuma）；CoS 的 mentions 仅触发强制召回房间里的 Leader。reply_to 回复消息并进入其 thread（兼容 threadRootId）；顶层参数 interrupt 仅 CoS 在 Leader 房或 Leader 在团队房可用，整批消息打标并强制召回对方。顶层参数 announce=true 标记整批为公告/广播：公告（含 kind=notice）不走未读门控、不被无关未读阻塞（不返回 NOT_CAUGHT_UP）；reply_to 回复 thread 仍受未读门控。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前 site 房间"},
@@ -61,6 +61,7 @@ func init() {
 			"replyTo":{"type":"string","description":"reply_to 的兼容别名（reply_to 优先）"},
 			"threadRootId":{"type":"string","description":"兼容旧参数名（reply_to 优先，整批生效）"},
 			"interrupt":{"type":"boolean","description":"顶层参数：立刻打断对方（仅 CoS 在 Leader 房、Leader 在团队房可用；整批消息生效）"},
+			"announce":{"type":"boolean","description":"顶层参数：公告/广播标记（整批生效）；公告（含 kind=notice）不走未读门控、不被无关未读阻塞（不返回 NOT_CAUGHT_UP）；reply_to 回复 thread 仍受未读门控"},
 			"mentions":{"type":"array","items":{"type":"string"},"description":"agentId 列表（不是文本 @）：Leader 在团队房主对话用 mentions 选接收的 Niuma（空 = 全体 Niuma；文本「@名字」不路由）；CoS 的 mentions 强制召回房间里的 Leader；非成员忽略"},
 			"messages":{"type":"array","minItems":1,"maxItems":10,"items":{
 				"type":"object",
@@ -570,6 +571,7 @@ type roomSayArgs struct {
 	ReplyToCamel    string            `json:"replyTo"`
 	ThreadRootID    string            `json:"threadRootId"`
 	Interrupt       bool              `json:"interrupt"`
+	Announce        bool              `json:"announce"`
 	Mentions        []string          `json:"mentions"`
 	Messages        []json.RawMessage `json:"messages"`
 	ClientRequestID string            `json:"clientRequestId"`
@@ -652,6 +654,11 @@ func parseRoomSayArgs(raw json.RawMessage) (rooms.SayBatch, *shared.Error) {
 	if rawInterrupt, ok := top["interrupt"]; ok && strings.TrimSpace(string(rawInterrupt)) != "null" {
 		if err := json.Unmarshal(rawInterrupt, &batch.Interrupt); err != nil {
 			return batch, roomSayBadArg("interrupt must be a boolean")
+		}
+	}
+	if rawAnnounce, ok := top["announce"]; ok && strings.TrimSpace(string(rawAnnounce)) != "null" {
+		if err := json.Unmarshal(rawAnnounce, &batch.Announce); err != nil {
+			return batch, roomSayBadArg("announce must be a boolean")
 		}
 	}
 	if rawMentions, ok := top["mentions"]; ok && strings.TrimSpace(string(rawMentions)) != "null" {
