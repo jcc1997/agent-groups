@@ -244,6 +244,86 @@ Review 结论固定写三句，并保留未验证项：
 - 自测：`bash test/trials/run-tests.sh`（fake 本地命令，不调用模型、不触碰正式数据目录；覆盖 0700、manifest、归档脱敏、成功/失败/中断清理、保留临时根脱敏、拒绝正式目录/非临时路径、路径必填与 frame-v0 必填路径）。该测试已接入 `make check` 的 `test-helpers`（`make test-helpers` 会先校验 Node 与 `.nvmrc` 一致；测试含 `node --check` 与 9 个用例，约 2s）。
 - 差距：T1–T3 的实际驱动脚本（原 `/tmp/ag-trials/t3.mjs`、`trial_lib.mjs`）与历史临时证据仍未入库，后续需迁入 `test/trials/` 并在重跑后用 `run-trial.mjs` 归档；不伪造历史结果。
 
+## 门禁记录与度量（gate record / 复用）
+
+配合「Review 与验证分层」「按改动选测」和「机器级重型检查互斥门禁（heavy-gate）」：每条门禁记录（task 定向 / batch gate / release candidate）都留一条格式统一的记录，使同 SHA 同命令可直接复用而不重复执行，并能统计耗时、重跑与阻塞。
+
+### 记录格式（一行一条，可 grep / awk 汇总）
+
+TSV 首行固定列顺序，一行一条记录；缺值写 `-`：
+
+| 列 | 字段 | 含义 |
+|---|---|---|
+| 1 | `time` | 完成时间（UTC，`YYYY-MM-DDTHH:MM:SSZ`） |
+| 2 | `sha` | 被测确切 SHA（40 位；短 SHA 不算） |
+| 3 | `layer` | `task` / `batch` / `release`（对应「验证分层」） |
+| 4 | `gate` | `check` / `contract` / `race` / `distributed` / `e2e` / `verify`，或定向命令标签 |
+| 5 | `command` | 实际执行的命令（原样含参数；命令含制表符时先改写成单行） |
+| 6 | `result` | `passed` / `failed` / `skipped`（与退出码一致，不作删改） |
+| 7 | `duration_s` | 耗时（秒，整数） |
+| 8 | `owner` | 门禁 owner（与 `heavy-gate.sh --owner` / gate owner 同一标识） |
+| 9 | `load` | 开始时 1 分钟 load average（用于判 load flake） |
+| 10 | `classify` | `clean` / `load-flake` / `baseline-red` / `product-fail` |
+| 11 | `evidence` | 日志路径（仓库相对，如 `.dev/evidence/gates/...`）或 `sha256:<...>` |
+
+示例（TSV）：
+
+```tsv
+time	sha	layer	gate	command	result	duration_s	owner	load	classify	evidence
+2026-12-30T01:20:00Z	0fbdaf7ac1e2b3d4e5f60718293a4b5c6d7e8f90	batch	check	make check	passed	305	gate-owner-kyle	12.4	clean	.dev/evidence/gates/20261230T012000Z-0fbdaf7a-check.log
+```
+
+- **只追加不改写**：同 gate 重跑时保留首次失败记录并另起一条（不要用「重跑至绿」覆盖首跑）。
+- **记录位置**（本机、gitignored 的 `.dev/evidence/` 下，见「持久证据约定」）：
+  - 聚合入口：`.dev/evidence/gates/records.tsv`（谁跑完谁追加一行）。
+  - 日志命名：`.dev/evidence/gates/<YYYYMMDDTHHMMSSZ>-<sha12>-<gate>.log`（或 `.txt`）；同 SHA 同 gate 的重跑加 `-run2` 等后缀，首次与重跑分开。
+  - 要长期留存的结论/摘要写进 issue/task 或 `docs/engineering/`（`.dev/evidence/` 不入库）；每批结束时附一份 Batch 摘要（见 T67d）。
+- **与 `check-job.py` / #51 heavy-gate 对齐**：走后台 job 时 `evidence` 指向 `.dev/checks/<job>/`，`sha` 取 `result.json` 的 `head`，`result` 取 `state`/`exit`，`duration_s` 为 `result.json` 与 `started.json` 的 mtime 差；`owner` 用 `heavy-gate.sh --owner` 的同一标识（`check-job.py` 默认 `AG_AGENT_ID` 或 `check-job-<pid>`）及 `label`，可对照 `heavy-gate.sh status` 的 holder（owner/label/mode/pid/started/TTL）；排队等待时间单列或计入耗时并在 `classify`/备注说明。
+
+### 可统计项（从 `records.tsv` 直接汇总）
+
+- **batch gate 耗时**：`layer=batch` 的 `duration_s` 按 `sha` / 批次求和，并与 Batch001 对比。
+- **重跑次数**：同一 `(sha, gate, command)` 出现 >1 条记录（首跑失败后重跑、或同检查被重复执行）。
+- **load flake 次数**：`classify=load-flake` 的条数。
+- **基线红项阻塞次数**：`classify=baseline-red` 的条数（命中「已解决红项与已知 flake」但被重跑的项）。
+- 另可看：`result=failed` 占比、`load` 分布、`owner` 数、heavy-gate 排队等待时间。
+
+纯文本汇总示例（不跑测试，只读记录）：
+
+```sh
+# 按 sha+gate 汇总 duration_s 与执行次数（重跑次数 = runs-1）
+awk -F'\t' 'NR>1{k=$2"\t"$4; dur[k]+=$7; cnt[k]++} END{for(k in cnt) printf "%s\tduration_s=%d\truns=%d\n", k, dur[k], cnt[k]}' .dev/evidence/gates/records.tsv
+# classify 计数（load flake / 基线红项阻塞等）
+awk -F'\t' 'NR>1{c[$10]++} END{for(k in c) printf "%s=%d\n", k, c[k]}' .dev/evidence/gates/records.tsv
+```
+
+### 复用规则（同 SHA 同命令不重跑）
+
+- 先在 `records.tsv` 按 `(sha, gate)` 找 `result=passed` 的记录 → 直接引用其 `evidence` 与 `duration_s`，不重跑（与「Review 与验证分层」的「同 SHA 同检查不重跑」一致）。
+- 只复用**同 SHA、同命令**的记录；换了 SHA 或改了命令/参数（如改了 `-run` 过滤）即视为新记录。
+- `result=failed` 的结论也可复用（避免反复撞同一失败）；`classify=baseline-red` 记已知，不在每个 PR 重跑。
+- 补跑必须在记录里写清原因：新 SHA / 证据缺失或矛盾 / 上次 `load-flake` / 改了命令或参数。
+- 轻量（fmt/vet/typecheck/单测）与重型（race/e2e/verify）分开记录，重型走 #51 heavy-gate（见「按改动选测」「机器级重型检查互斥门禁」）。
+
+## make gate（统一验证入口）
+
+`make gate` 是本地与 CI 共用的统一验证入口（#67 Phase 1 / 方案 B）：先按改动算出该跑什么，再按序执行并留证据，不重复跑全量。实现是 `scripts/gate.mjs`；dry-run 时的检查计划来自 `scripts/changed-checks.mjs --json`（契约：`{base, changedFiles, modules, fallback, skipped, skipReason, plan:[{id, command, reason}]}`）。
+
+用法：
+
+- `make gate`：对当前分支相对 `origin/main` 的改动生成 check plan 并逐条执行。
+- `GATE_BASE=<ref> make gate`：指定 diff base（透传给 `changed-checks.mjs --base <ref>`）。
+- `GATE_DRY=1 make gate`：只打印计划，不执行任何检查（等价 `node scripts/gate.mjs --dry-run`）。
+- 直接调用：`node scripts/gate.mjs [--base <ref>] [--dry-run]`。
+
+行为与证据：
+
+- **跳过**：`plan.skipped=true` 或 `plan` 为空时打印 `skipReason` 并退出 0（例如只改文档且无对应检查）。
+- **执行**：按 `plan` 顺序逐条跑；每条命令都经 `bash scripts/heavy-gate.sh run --owner <owner> --label gate -- bash -lc '<command>'` 走 #51 机器级互斥门禁（本地与 CI 一致；`owner` 取 `AG_AGENT_ID`，默认 `gate`）。某条失败立即停止并原样返回非零（fail-fast），不再启动后续检查。
+- **记录**：每条检查结束后向 `.dev/evidence/gates/records.tsv` 追加一行 TSV（列顺序见「门禁记录与度量」：`time sha layer gate command result duration_s owner load classify evidence`；`layer=pr`，通过 `classify=clean`、失败 `classify=product-fail`），同时把输出写到 `.dev/evidence/gates/<YYYYMMDDTHHMMSSZ>-<sha12>-<gate>.log`（`sha` 为 `git rev-parse HEAD` 的 40 位值，`load` 为开始时的 1 分钟 load average）。
+- **汇总**：结束时打印 `check / result / duration_s` 汇总表与总耗时（失败时打印已跑项后以非零退出）。
+- **PR 正文**：按 `.github/pull_request_template.md` 填「验证证据（SHA / 命令 / 结果 / 耗时 / 证据路径）」与「未验证项」，与「Review 与验证分层」的结论格式一致。
+
 ## G1 自动回归 CI 与发布门禁（ENG-02）
 
 ### 仓库文件已实现

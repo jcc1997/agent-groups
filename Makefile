@@ -1,4 +1,4 @@
-.PHONY: build build-linux release node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-frontend verify-web test-architecture test-helpers test-contract test-distributed test-race verify e2e
+.PHONY: build build-linux release node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-frontend verify-web test-architecture test-helpers test-contract test-distributed test-race verify e2e gate
 
 VERSION ?= 0.1.0-dev
 # Target OS/arch for the local `make build` (release builds always use
@@ -163,6 +163,16 @@ verify:
 	$(MAKE) test-distributed
 	$(MAKE) test-frontend SKIP_BUILD=1 ONLY=e2e
 	@echo "VERIFY OK"
+
+# Unified verification entry (issue #67 Phase 1, plan B): builds the check plan
+# from changed paths (`scripts/changed-checks.mjs --json`), runs every planned
+# command through the heavy-gate mutex (`scripts/heavy-gate.sh`) fail-fast, and
+# records one TSV row per check under `.dev/evidence/gates/`.
+#   make gate                  # plan + run for the current diff vs origin/main
+#   GATE_BASE=<ref> make gate  # diff against another base
+#   GATE_DRY=1 make gate       # print the plan only (no checks run)
+gate:
+	GATE_BASE="$(GATE_BASE)" GATE_DRY="$(GATE_DRY)" node scripts/gate.mjs
 
 run: build
 	./bin/agent-groups hub --data-dir ./data
