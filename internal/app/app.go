@@ -242,6 +242,12 @@ type App struct {
 	compactMu      sync.Mutex
 	compactIntents map[string]compactIntent
 
+	// compactFeedbackRooms maps an agent (the CoS) to the room where the Boss
+	// last issued /compact so the completion feedback lands in the same room
+	// (#54 C2b). In-memory only.
+	compactFeedbackMu    sync.Mutex
+	compactFeedbackRooms map[string]string
+
 	// boardMu serialises whiteboard read-modify-write (content truth is markdown,
 	// D4 §2.2: single-process mutex is the serialization point).
 	boardMu sync.Mutex
@@ -308,34 +314,35 @@ func New(d Deps) *App {
 		pendingRetryBase:     d.DeliveryPendingRetryBase,
 		pendingRetryMax:      d.DeliveryPendingRetryMax,
 
-		tmpRetentionDays:  d.TmpRetentionDays,
-		tmpMaxPerAgentMB:  d.TmpMaxPerAgentMB,
-		obsRotation:       obsRotation,
-		imageFileLimit:    d.ImageMaxBytes,
-		imageTotalLimit:   d.ImagePoolMaxBytes,
-		tracer:            d.Tracer,
-		turnRecorder:      turnRecorder,
-		metricsWriter:     metricsWriter,
-		runtimeFatal:      map[string]int64{},
-		lastErrors:        map[string]agentLastError{},
-		errClasses:        map[string]agentErrorClass{},
-		compactIntents:    map[string]compactIntent{},
-		rateWindows:       map[string][]time.Time{},
-		startedAt:         time.Now().UTC(),
-		log:               logger,
-		inflight:          map[string]map[string]bool{},
-		nodeConns:         map[string]NodeConnection{},
-		nodeEvidence:      map[string]*nodeEvidence{},
-		healthSince:       map[string]healthSinceState{},
-		reconcilerNodes:   map[string]nodeReconcilerState{},
-		reconcilerAgents:  map[string]agentReconcilerState{},
-		reconcilerActions: newReconcilerActionRunner(),
-		turns:             map[string]*turnState{},
-		working:           map[string]workingState{},
-		e2eFakeRuntime:    os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
-		pendingWake:       make(chan struct{}, 1),
-		pendingTracked:    map[string]bool{},
-		pendingKicked:     map[string]bool{},
+		tmpRetentionDays:     d.TmpRetentionDays,
+		tmpMaxPerAgentMB:     d.TmpMaxPerAgentMB,
+		obsRotation:          obsRotation,
+		imageFileLimit:       d.ImageMaxBytes,
+		imageTotalLimit:      d.ImagePoolMaxBytes,
+		tracer:               d.Tracer,
+		turnRecorder:         turnRecorder,
+		metricsWriter:        metricsWriter,
+		runtimeFatal:         map[string]int64{},
+		lastErrors:           map[string]agentLastError{},
+		errClasses:           map[string]agentErrorClass{},
+		compactIntents:       map[string]compactIntent{},
+		compactFeedbackRooms: map[string]string{},
+		rateWindows:          map[string][]time.Time{},
+		startedAt:            time.Now().UTC(),
+		log:                  logger,
+		inflight:             map[string]map[string]bool{},
+		nodeConns:            map[string]NodeConnection{},
+		nodeEvidence:         map[string]*nodeEvidence{},
+		healthSince:          map[string]healthSinceState{},
+		reconcilerNodes:      map[string]nodeReconcilerState{},
+		reconcilerAgents:     map[string]agentReconcilerState{},
+		reconcilerActions:    newReconcilerActionRunner(),
+		turns:                map[string]*turnState{},
+		working:              map[string]workingState{},
+		e2eFakeRuntime:       os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
+		pendingWake:          make(chan struct{}, 1),
+		pendingTracked:       map[string]bool{},
+		pendingKicked:        map[string]bool{},
 	}
 	a.deliveryCoord = newDeliveryCoordinator(deliveryBudgetConfig{
 		backpressureMaxAttempts: d.DeliveryBackpressureMaxAttempts,
