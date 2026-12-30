@@ -1070,6 +1070,7 @@ describe('room sidebar width and expansion persistence (issue #43)', () => {
     await resizer.trigger('pointerdown', { clientX: 360, button: 0 })
     expect(document.body.style.userSelect).toBe('none')
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 900 }))
+    await nextTick()
     expect(wrapper.get('[data-testid="room-sidebar-resizer"]').attributes('aria-valuenow')).toBe(
       String(ROOM_SIDEBAR_WIDTH_MAX),
     )
