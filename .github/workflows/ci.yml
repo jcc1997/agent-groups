@@ -22,6 +22,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
+          # make gate diffs the PR against origin/main to pick the checks.
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
@@ -49,15 +51,38 @@ jobs:
         working-directory: web
         run: pnpm install --frozen-lockfile
 
-      - name: Run PR gate
+      - name: Compute check plan
+        env:
+          GATE_BASE: origin/main
         run: |
-          umask 022
-          make check
+          set -euo pipefail
+          node scripts/changed-checks.mjs --json --base "$GATE_BASE" > plan.json
+          cat plan.json
 
-      - name: Run contract suites
+      - name: Detect e2e checks in plan
+        id: plan
+        run: |
+          set -euo pipefail
+          needs_e2e="$(python3 -c 'import json; p=json.load(open("plan.json")); items=p.get("plan") or []; blob=" ".join(str(i.get(k,"")) for i in items for k in ("id","command","reason")).lower(); print("true" if ("e2e" in blob or "playwright" in blob) else "false")')"
+          echo "needs_e2e=$needs_e2e" >> "$GITHUB_OUTPUT"
+          echo "e2e dependencies needed: $needs_e2e"
+
+      - name: Install e2e dependencies
+        if: steps.plan.outputs.needs_e2e == 'true'
+        working-directory: test/e2e
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        if: steps.plan.outputs.needs_e2e == 'true'
+        working-directory: test/e2e
+        run: npx playwright install --with-deps chromium
+
+      - name: Run gate
+        env:
+          GATE_BASE: origin/main
         run: |
           umask 022
-          make test-contract
+          make gate
 
   main-verify:
     if: github.event_name == 'push'

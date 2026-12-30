@@ -116,22 +116,24 @@ func jobSteps(job *yaml.Node) []*yaml.Node {
 }
 
 type workflowStep struct {
-	uses string
-	name string
-	run  string
-	env  *yaml.Node
-	with *yaml.Node
+	uses   string
+	name   string
+	run    string
+	ifCond string
+	env    *yaml.Node
+	with   *yaml.Node
 }
 
 func decodeSteps(job *yaml.Node) []workflowStep {
 	var out []workflowStep
 	for _, s := range jobSteps(job) {
 		out = append(out, workflowStep{
-			uses: scalarString(mapGet(s, "uses")),
-			name: scalarString(mapGet(s, "name")),
-			run:  scalarString(mapGet(s, "run")),
-			env:  mapGet(s, "env"),
-			with: mapGet(s, "with"),
+			uses:   scalarString(mapGet(s, "uses")),
+			name:   scalarString(mapGet(s, "name")),
+			run:    scalarString(mapGet(s, "run")),
+			ifCond: scalarString(mapGet(s, "if")),
+			env:    mapGet(s, "env"),
+			with:   mapGet(s, "with"),
 		})
 	}
 	return out
@@ -356,14 +358,41 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 	prSteps := decodeSteps(prJob)
 	assertSetupHarness(t, rel, "pr", prSteps)
 	prScripts := jobRunScripts(prJob)
-	if !strings.Contains(prScripts, "make check") {
-		t.Errorf("%s PR job: must run `make check`", rel)
+
+	// The PR gate selects checks from changed paths: it computes a plan with
+	// scripts/changed-checks.mjs --json and runs the unified `make gate` entry
+	// instead of unconditionally running the full `make check` +
+	// `make test-contract` ladder (main-verify keeps the full `make verify`).
+	if !strings.Contains(prScripts, "changed-checks.mjs") || !strings.Contains(prScripts, "--json") {
+		t.Errorf("%s PR job: must compute the changed-path check plan with `scripts/changed-checks.mjs --json`", rel)
+	}
+	if !strings.Contains(prScripts, "make gate") {
+		t.Errorf("%s PR job: must run the unified `make gate` entry", rel)
+	}
+	if strings.Contains(prScripts, "make check") {
+		t.Errorf("%s PR job: must not unconditionally run the full `make check` (the changed-path plan runs via `make gate`)", rel)
+	}
+	if strings.Contains(prScripts, "make test-contract") {
+		t.Errorf("%s PR job: must not unconditionally run `make test-contract` (the changed-path plan runs via `make gate`)", rel)
+	}
+	if strings.Contains(prScripts, "make verify") {
+		t.Errorf("%s PR job: must not run the full `make verify` (that is main-verify)", rel)
 	}
 	if !strings.Contains(prScripts, "umask 022") {
 		t.Errorf("%s PR job: must run checks with umask 022", rel)
 	}
-	// `make check` now runs sqlite3-backed helper self-tests (bootstrap-watch
-	// and deploy backup/restore), so the PR job must provision sqlite3 too.
+
+	// make gate diffs the PR against origin/main, so the checkout needs full
+	// history (fetch-depth: 0).
+	prCheckout, ok := findStep(prSteps, func(s workflowStep) bool { return usesAction(s, "actions/checkout") })
+	if !ok {
+		t.Errorf("%s PR job: missing actions/checkout@v4", rel)
+	} else if fd := scalarString(mapGet(prCheckout.with, "fetch-depth")); fd != "0" {
+		t.Errorf("%s PR job: checkout fetch-depth = %q, want 0 (make gate diffs against origin/main)", rel, fd)
+	}
+
+	// The changed-path plan can still select `make check`, whose helper
+	// self-tests need sqlite3; keep the sqlite3 CLI provisioned for every PR.
 	prHasSQLite := false
 	for _, s := range prSteps {
 		if strings.Contains(s.run, "sqlite3") {
@@ -371,13 +400,25 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 		}
 	}
 	if !prHasSQLite {
-		t.Errorf("%s PR job: must install sqlite3 CLI (make check runs sqlite3-backed helper tests)", rel)
+		t.Errorf("%s PR job: must install sqlite3 CLI (a planned make check runs sqlite3-backed helper tests)", rel)
 	}
-	// Architecture contract: either make test-contract (which runs
-	// `go test ./test/architecture -count=1`) or the go test directly.
-	if !strings.Contains(prScripts, "make test-contract") &&
-		!strings.Contains(prScripts, "go test ./test/architecture") {
-		t.Errorf("%s PR job: must run the architecture contract (`make test-contract` or `go test ./test/architecture -count=1`)", rel)
+
+	// e2e dependencies (npm ci + Playwright Chromium) are installed only when
+	// the plan includes an e2e check, keyed off the plan step output.
+	e2eNPM, e2ePlaywright := false, false
+	for _, s := range prSteps {
+		if !strings.Contains(s.ifCond, "steps.plan.outputs.needs_e2e") {
+			continue
+		}
+		if strings.Contains(s.run, "npm ci") {
+			e2eNPM = true
+		}
+		if strings.Contains(s.run, "playwright install") && strings.Contains(s.run, "chromium") {
+			e2ePlaywright = true
+		}
+	}
+	if !e2eNPM || !e2ePlaywright {
+		t.Errorf("%s PR job: e2e dependency install (npm ci + Playwright Chromium) must be conditional on the plan (steps.plan.outputs.needs_e2e)", rel)
 	}
 
 	mainSteps := decodeSteps(mainJob)
