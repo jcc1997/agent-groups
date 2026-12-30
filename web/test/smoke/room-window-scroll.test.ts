@@ -352,7 +352,9 @@ describe('useChatScroll T12 behaviours', () => {
 })
 
 
-function waitFor(check: () => boolean, timeoutMs = 1500): Promise<void> {
+// Generous default: these DOM checks can starve for seconds when the shared
+// machine is under load (load 20-40); 1.5s produced "waitFor timed out" flakes.
+function waitFor(check: () => boolean, timeoutMs = 8000): Promise<void> {
   const started = Date.now()
   return new Promise((resolve, reject) => {
     const tick = async () => {
@@ -610,7 +612,7 @@ describe('message hash deep links (#msg-{id})', () => {
       log: vi.fn(),
     })
     try {
-      await waitFor(() => wrapper.find('[data-message-id="msg-100"]').exists(), 2000)
+      await waitFor(() => wrapper.find('[data-message-id="msg-100"]').exists(), 8000)
       executor.enqueue({ commandId: 'deep', action: 'push', to: '/rooms/room-1#msg-msg-40' })
       await executor.waitForIdle()
       expect(results[0]).toEqual({
