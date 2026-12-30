@@ -19,6 +19,12 @@ func writeDelayFile(t *testing.T, path string, ms int) {
 	}
 }
 
+// slowPromptDelayMs holds the fake server's POST /prompt well past the test's
+// setup horizon (waitRecord + delay-file write + cancel under load), so a
+// "slow prompt" is still in flight when the test cancels/stops it. The next
+// prompt always rewrites the delay file to 0, so this never slows a test.
+const slowPromptDelayMs = 30_000
+
 // waitRecord polls the fake server record file until a record of type typ
 // matching pred appears.
 func waitRecord(t *testing.T, recordPath, typ string, pred func(map[string]any) bool, timeout time.Duration) map[string]any {
@@ -79,7 +85,7 @@ func TestCancelDuringSlowPromptReturnsPromptly(t *testing.T) {
 	agentDir := t.TempDir()
 	recordPath := filepath.Join(t.TempDir(), "record.jsonl")
 	delayFile := filepath.Join(t.TempDir(), "prompt-delay")
-	writeDelayFile(t, delayFile, 3000)
+	writeDelayFile(t, delayFile, slowPromptDelayMs)
 	t.Setenv("FAKE_OPENCODE_RECORD", recordPath)
 	t.Setenv("FAKE_OPENCODE_PROMPT_DELAY_FILE", delayFile)
 
@@ -140,7 +146,7 @@ func TestStopDuringSlowPromptReturnsPromptly(t *testing.T) {
 	agentDir := t.TempDir()
 	recordPath := filepath.Join(t.TempDir(), "record.jsonl")
 	delayFile := filepath.Join(t.TempDir(), "prompt-delay")
-	writeDelayFile(t, delayFile, 3000)
+	writeDelayFile(t, delayFile, slowPromptDelayMs)
 	t.Setenv("FAKE_OPENCODE_RECORD", recordPath)
 	t.Setenv("FAKE_OPENCODE_PROMPT_DELAY_FILE", delayFile)
 
@@ -181,7 +187,7 @@ func TestSlowSteerDoesNotBlockCancel(t *testing.T) {
 	}
 	waitEvent(t, h, 5*time.Second, "turn.start", func(d map[string]any) bool { return d["requestId"] == "r1" })
 
-	writeDelayFile(t, delayFile, 3000)
+	writeDelayFile(t, delayFile, slowPromptDelayMs)
 	h.Send(t, adapterproto.Inbound{Type: "send", RequestID: "r2", Text: "slow steer", Mode: "steer"})
 	waitRecord(t, recordPath, "prompt_received", func(r map[string]any) bool { return r["text"] == "slow steer" }, 5*time.Second)
 	writeDelayFile(t, delayFile, 0)
