@@ -2,6 +2,12 @@
 # Deploy a built Linux agent-groups binary to the v1 host over SSH.
 # Usage: scripts/deploy.sh <version-label>   (run after `make build VERSION=...`)
 #
+# Entry boundary: routine releases go ONLY through GitHub Actions
+# (.github/workflows/release.yml: ancestry -> verify -> build -> deploy).
+# This local script is an emergency fallback for incidents/rollback only; it
+# needs Boss authorization and must not be used for routine releases.
+# See docs/engineering/release.md "发布" and docs/engineering/runbook.md §6.
+#
 # Required: bin/agent-groups, SSH access to DEPLOY_HOST, systemd unit already
 # installed on the host (deploy/agent-groups-hub.service), and the sqlite3 CLI
 # on the host (consistent pre-deploy DB backup). Flow:
@@ -18,6 +24,8 @@
 #      restart, and verify health.
 #   5. upload node-dist when dist/node/<version>/manifest.json exists
 set -euo pipefail
+
+echo "note: scripts/deploy.sh is a local emergency fallback only; routine releases use .github/workflows/release.yml"
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/sha256.sh

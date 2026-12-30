@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pr-gate:
@@ -76,6 +76,14 @@ jobs:
         if: steps.plan.outputs.needs_e2e == 'true'
         working-directory: test/e2e
         run: npx playwright install --with-deps chromium
+
+      # e2e specs start a real hub from bin/agent-groups (test/e2e/global-setup.mjs);
+      # build it once here when the plan runs e2e so `make gate` has the binary.
+      - name: Build hub for e2e
+        if: steps.plan.outputs.needs_e2e == 'true'
+        run: |
+          umask 022
+          make build
 
       - name: Run gate
         env:
@@ -144,9 +152,26 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ci-verify-log
-          path: verify.log
+          path: |
+            verify.log
+            .dev/evidence/verify-*
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Show failed verify stage logs
+        if: failure()
+        run: |
+          set -euo pipefail
+          for d in .dev/evidence/verify-*; do
+            [ -d "$d" ] || continue
+            for f in "$d"/*.log; do
+              [ -f "$f" ] || continue
+              if grep -qE '^(--- FAIL|FAIL[[:space:]]|FAILED stage=|.*\[[0-9]+/[0-9]+\] FAILED)' "$f"; then
+                echo "=== $f ==="
+                tail -n 60 "$f"
+              fi
+            done
+          done
 
       - name: Upload frontend verification summary
         if: always()

@@ -220,6 +220,7 @@ Review 结论固定写三句，并保留未验证项：
 | `internal/node/**` | `go test ./internal/node -count=1`（高负载 flake 用例用 `-run` 定向，如 `TestRunWSConnectionEpochHeartbeatPingPong`、`TestCapabilitiesOpencodeIsDynamic`） | `make test-race`（含 `./internal/node`）→ batch gate |
 | `internal/runtime/adapters/<adapter>/**`（claude/codex/opencode/pi） | `go test ./internal/runtime/adapters/<adapter> -count=1`；跨 adapter 契约改动加 `go test ./internal/runtime -run TestRuntimeConformance -count=3` | 全量 `make test-contract` / `make test-race` → batch gate |
 | `internal/infra/boards/**`、`internal/infra/files/**`、`internal/infra/autogit/**`、`internal/domain/knowledge/**`、`internal/domain/whiteboard/**`（knowledge/board） | `go test ./internal/infra/boards ./internal/infra/files ./internal/infra/autogit -count=1`；knowledge 相关加 `go test ./internal/app -run 'TestKnowledge' -count=1` | 白板/知识流程加单条 e2e（如 `08-autogit.spec.mjs`、`28-reference-cards.spec.mjs`、`p1-f16-board.spec.mjs`）；全量 `make e2e` → batch gate |
+| `internal/domain/agents/prompts/**`、`internal/domain/agents/skills/**`、`internal/domain/agents/personas/**`（内置 prompts/skills/personas，go:embed） | `go test ./internal/domain/agents -count=1`；定向 app：`go test ./internal/app -run 'TestAgentFacingPromptAndSkillGuidance|TestCommonPromptToolOverviewRegistered|TestPromptPreviewV10|TestRoleDefaultSkillSelections|TestInstructionRefresh|TestListSkillsRepoBuiltinOrder|TestSkillToolWordingUsesManagementNotBoss' -count=1`；加 `go test ./test/architecture -count=1` | 整包 `make check` / `make verify` → batch gate |
 | `internal/app/**`（delivery / notices / 会话 / 设置等） | `go test ./internal/app -run '<相关 Test 前缀>' -count=1`（如投递/通知：`TestKickoff|TestT3b|TestNotice`；设置/权限用对应用例） | 整包 `go test ./internal/app`、`make test-race`、`make test-distributed` → batch gate |
 | `internal/infra/sqlite/**`、`internal/domain/delivery/**`（存储/投递） | 对应包单测 + 事务/投递定向：`go test ./internal/infra/sqlite ./internal/domain/delivery ./internal/app -run 'TestDelivery|TestM65' -count=1` | 迁移/存储兼容：单条 `11-migration-upgrade.spec.mjs`；`make test-race` → batch gate |
 | `scripts/**`、`Makefile`、`test/architecture/**`、`.github/workflows/**` | `go test ./test/architecture -count=1`；helper 自测：`bash scripts/test-<name>.sh`（`test-bootstrap-watch.sh`、`test-dev-watch.sh`、`test-deploy-backup.sh`、`test-dev-task-scripts.sh`） | 改门禁语义：batch gate 跑 `make check` 与对应 `make verify` 阶段；CI/workflow 改动按上方「CI 和发布」做隔离演练 |
@@ -229,6 +230,7 @@ Review 结论固定写三句，并保留未验证项：
 - **轻量**（task 内必跑）：对应包的 `gofmt`/`go vet`、`pnpm typecheck`、单包/单文件单测、单条 e2e spec、helper 自测脚本。
 - **重型**（不在 task 里跑）：`go test ./...`、整包 `go test ./internal/app`、`make test-race`、`make test-contract`、`make test-distributed`、`make e2e`、`make check`、`make verify`——放行后由 batch gate owner 在唯一集成分支跑一次，日志留 SHA/命令/结果/耗时；同 SHA 同命令直接复用，不重复跑。
 - 命中多行取并集；不确定命中哪行时按最接近的模块行跑最小候选（或问 Leader），**不允许跳过相关测试**，也不允许把没跑过的重型项写成「全绿」。
+- **fallback 安全网（`scripts/changed-checks.mjs`）**：改动文件超阈值、命中 ≥3 个模块、或任何未知路径 → 回退全量 `make check` + `make test-contract`。其中「>6 文件」阈值**只数非 fixture 文件**：`fixtures/`、`__fixtures__/`、`testdata/`、`snapshots/` 目录下的纯数据文件（`.json/.jsonl/.txt/.csv/.tsv/.yaml/.yml/.sql/.md/.log/.out/.golden/.snap/.png/.jpg/.jpeg/.gif/.webp/.svg`）不计入，单模块的脚本 + fixture 批量改动仍走小 plan（如 `scripts/fixtures/release-record/**` + 脚本 → `arch-test` + `bash scripts/test-release-record.sh`）；同一目录下的源码（`.go/.js/.mjs/.ts/.vue/.sh/.py` 等，如 `testdata` 里的 fake adapter / architecture fixture 包）仍按代码计数。`scripts/fixtures/<name>/**` 变更会并入对应的 `scripts/test-<name>.{sh,py,mjs}` 自测（存在时）。模块数、未知路径、跨模块规则不变，不弱化安全网。
 
 ## 持久证据约定
 
@@ -263,7 +265,7 @@ TSV 首行固定列顺序，一行一条记录；缺值写 `-`：
 | 7 | `duration_s` | 耗时（秒，整数） |
 | 8 | `owner` | 门禁 owner（与 `heavy-gate.sh --owner` / gate owner 同一标识） |
 | 9 | `load` | 开始时 1 分钟 load average（用于判 load flake） |
-| 10 | `classify` | `clean` / `load-flake` / `baseline-red` / `product-fail` |
+| 10 | `classify` | `clean` / `load-flake` / `baseline-red` / `gate-timeout` / `gate-busy` / `product-fail` |
 | 11 | `evidence` | 日志路径（仓库相对，如 `.dev/evidence/gates/...`）或 `sha256:<...>` |
 
 示例（TSV）：
@@ -279,6 +281,7 @@ time	sha	layer	gate	command	result	duration_s	owner	load	classify	evidence
   - 日志命名：`.dev/evidence/gates/<YYYYMMDDTHHMMSSZ>-<sha12>-<gate>.log`（或 `.txt`）；同 SHA 同 gate 的重跑加 `-run2` 等后缀，首次与重跑分开。
   - 要长期留存的结论/摘要写进 issue/task 或 `docs/engineering/`（`.dev/evidence/` 不入库）；每批结束时附一份 Batch 摘要（见 T67d）。
 - **与 `check-job.py` / #51 heavy-gate 对齐**：走后台 job 时 `evidence` 指向 `.dev/checks/<job>/`，`sha` 取 `result.json` 的 `head`，`result` 取 `state`/`exit`，`duration_s` 为 `result.json` 与 `started.json` 的 mtime 差；`owner` 用 `heavy-gate.sh --owner` 的同一标识（`check-job.py` 默认 `AG_AGENT_ID` 或 `check-job-<pid>`）及 `label`，可对照 `heavy-gate.sh status` 的 holder（owner/label/mode/pid/started/TTL）；排队等待时间单列或计入耗时并在 `classify`/备注说明。
+- **`gate-timeout` / `gate-busy` 不算产品失败**：`make gate` 每条检查经 heavy-gate 互斥；等锁超过 `--max-wait`（默认 1800s）heavy-gate 以 **exit 124** 退出，`classify` 记 `gate-timeout`；`--no-wait` 被拒（exit 75）记 `gate-busy`；只有其它非 0 退出码记 `product-fail`（`result` 列仍是 `passed`/`failed`，复用规则不变）。
 
 ### 可统计项（从 `records.tsv` 直接汇总）
 
@@ -319,8 +322,8 @@ awk -F'\t' 'NR>1{c[$10]++} END{for(k in c) printf "%s=%d\n", k, c[k]}' .dev/evid
 行为与证据：
 
 - **跳过**：`plan.skipped=true` 或 `plan` 为空时打印 `skipReason` 并退出 0（例如只改文档且无对应检查）。
-- **执行**：按 `plan` 顺序逐条跑；每条命令都经 `bash scripts/heavy-gate.sh run --owner <owner> --label gate -- bash -lc '<command>'` 走 #51 机器级互斥门禁（本地与 CI 一致；`owner` 取 `AG_AGENT_ID`，默认 `gate`）。某条失败立即停止并原样返回非零（fail-fast），不再启动后续检查。
-- **记录**：每条检查结束后向 `.dev/evidence/gates/records.tsv` 追加一行 TSV（列顺序见「门禁记录与度量」：`time sha layer gate command result duration_s owner load classify evidence`；`layer=pr`，通过 `classify=clean`、失败 `classify=product-fail`），同时把输出写到 `.dev/evidence/gates/<YYYYMMDDTHHMMSSZ>-<sha12>-<gate>.log`（`sha` 为 `git rev-parse HEAD` 的 40 位值，`load` 为开始时的 1 分钟 load average）。
+- **执行**：按 `plan` 顺序逐条跑；每条命令都经 `bash scripts/heavy-gate.sh run --owner <owner> --label gate -- bash -c '<command>'` 走 #51 机器级互斥门禁（本地与 CI 一致；`owner` 取 `AG_AGENT_ID`，默认 `gate`）。用非 login shell `bash -c` 保留调用方 PATH（login shell 的 `/etc/profile` `path_helper` 会把 `/opt/homebrew/bin` 排到前面、丢掉 fnm/Node 24）；本地 macOS 先 `. .dev/env.sh` 再 `make gate`。某条失败立即停止并原样返回非零（fail-fast），不再启动后续检查。
+- **记录**：每条检查结束后向 `.dev/evidence/gates/records.tsv` 追加一行 TSV（列顺序见「门禁记录与度量」：`time sha layer gate command result duration_s owner load classify evidence`；`layer=pr`，通过 `classify=clean`；失败按退出码分类：heavy-gate 排队超时 exit 124 → `gate-timeout`、`--no-wait` 被拒 exit 75 → `gate-busy`、其它非 0 → `product-fail`，`result` 仍记 `passed`/`failed`），同时把输出写到 `.dev/evidence/gates/<YYYYMMDDTHHMMSSZ>-<sha12>-<gate>.log`（`sha` 为 `git rev-parse HEAD` 的 40 位值，`load` 为开始时的 1 分钟 load average）。
 - **汇总**：结束时打印 `check / result / duration_s` 汇总表与总耗时（失败时打印已跑项后以非零退出）。
 - **PR 正文**：按 `.github/pull_request_template.md` 填「验证证据（SHA / 命令 / 结果 / 耗时 / 证据路径）」与「未验证项」，与「Review 与验证分层」的结论格式一致。
 
@@ -336,11 +339,12 @@ awk -F'\t' 'NR>1{c[$10]++} END{for(k in c) printf "%s=%d\n", k, c[k]}' .dev/evid
   1. `ancestry`：`fetch-depth: 0` 检出目标 SHA 后，`git fetch --no-tags --force origin +refs/heads/main:refs/remotes/origin/main`，用 `git merge-base --is-ancestor "$TARGET_SHA"` 断言发布提交是 `origin/main` 的祖先；`TARGET_SHA` 经 `env: ${{ github.sha }}` 传入（tag push 与 `workflow_dispatch` 走同一门禁），未合并分支/任意提交在此失败。
   2. `verify`（`needs: ancestry`）：在与 build/deploy 相同的 `github.sha` 上安装完整环境（Go、Node 24、pnpm 10、sqlite3、web 依赖、e2e `npm ci`、Playwright Chromium `--with-deps`），`umask 022` 跑完整 `make verify`（不是只跑 `make check`），输出存档为 artifact `release-verify-log`。失败则下游 build/deploy 不执行。
   3. `build`（`needs: ancestry`）：在相同 `github.sha` 上经 `env:` 传入版本标签（白名单 `[A-Za-z0-9._-]+`，拒绝空、`.`、`..`）与 `AG_BUILD_COMMIT`，只调用唯一发布入口 `make release VERSION=...`（`scripts/build-release.sh`）：显式 linux/amd64、统一可复现 flags，产出 `bin/agent-groups`（内嵌 web）、`dist/node/<version>/`、`bin/agent-groups.sha256`、`dist/build-info.json`；校验 `agent-groups version`，写 `dist/release-sha.txt`，上传 artifact `release-bundle`（含 build-info）。
-  4. `deploy`（`needs: [verify, build]`，`environment: production`）：**仅此 job** 引用 `DEPLOY_SSH_KEY` / `DEPLOY_KNOWN_HOSTS` secrets。只下载 `release-bundle`（不重新 build），校验 `sha256sum -c`、`dist/build-info.json`、`dist/release-sha.txt == github.sha`、版本标签与产物目录，再配置 SSH 并执行 `scripts/deploy.sh "$VERSION_LABEL"`（artifact 下载可能不带可执行位，deploy job 在部署前 `chmod 755`）。
+  4. `deploy`（`needs: [verify, build]`，`environment: production`）：**仅此 job** 引用 `DEPLOY_SSH_KEY` / `DEPLOY_KNOWN_HOSTS` secrets。只下载 `release-bundle`（不重新 build），校验 `sha256sum -c`、`dist/build-info.json`、`dist/release-sha.txt == github.sha`、版本标签与产物目录，再配置 SSH 并执行 `scripts/deploy.sh "$VERSION_LABEL"`（artifact 下载可能不带可执行位，deploy job 在部署前 `chmod 755`）。部署步骤用 `set -o pipefail` 把 `scripts/deploy.sh` 的 stdout+stderr `tee deploy.log`：失败时保持退出码，且仍留下 `deploy.log`。随后 `if: always()` 步骤跑 `scripts/release-record.sh`（版本/commit/runUrl 经 `env:` 传入，`run:` 内无 `${{ }}`），由 `deploy.log`、`dist/build-info.json`（及可选的 verify 日志）生成 `dist/release-record/release-record.md`/`.json`，把 `release-record.md` 追加进 `$GITHUB_STEP_SUMMARY`，并用 `if: always()` 上传 artifact `release-record-<version>`（30 天）。`release-record.sh` 对日志脱敏，secrets 不进入 record/summary。verify 证据：deploy job 以 `continue-on-error` best-effort 下载 `release-verify-log` 到 `dist/verify-log/` 供 record 填 `verify.logSha256`/`result`；该 artifact 缺失或未通过时记录 `未知`/`未验证`，且不阻断部署。
+- **发布火车语义（#3 T3f）**：`v*` tag push 与 `workflow_dispatch` 都自动走 `ancestry → verify → build → deploy`（通过即自动 deploy，无需人工确认；`ancestry`/`verify`/`build` 失败则 deploy 不运行、不部署）。顶层 `concurrency: {group: agent-groups-deploy, cancel-in-progress: false}` 让 tag 与 dispatch 共用一把部署锁：一次只允许一个生产部署，且不取消进行中的发布。失败/部署异常时不部署（或其补偿输出由 `deploy.sh` 给出），deploy job 的 `if: always()` record 仍生成/上传；`ancestry`/`verify`/`build` 的 `if: failure()` 与 deploy 的 `if: always()` outcome 步骤会把「**该 tag 不复用**（不重跑、不重打同名 tag；修复合入 main 后打新 tag）」写进 `$GITHUB_STEP_SUMMARY`。
 - **静态约束（`test/architecture`）**：
   - `workflows_test.go` 对所有 `.github/workflows/*.yml` 的 `run:` 禁止任何 `${{ }}` 插值（ENG-01 规则，自动覆盖 `ci.yml`）。
   - `release_build_test.go`（ENG-07）：全部 workflow `uses:` 必须固定到 40 位 commit SHA；`.nvmrc` 与 `web/package.json` 的 `packageManager` 存在且 workflow 经 `node-version-file` / `package_json_file` 读取；`make release` 是 release build job 的唯一构建入口（产物含 `bin/agent-groups.sha256` 与 `dist/build-info.json`）；`make build`/`build-linux`/`release`/`node-dist` 共享 `scripts/lib/gobuild.sh` 且不各自写 `go build`；`deploy.sh`/`preview.sh` 不直接调用 `sha256sum`/`shasum`，复用 `scripts/lib/sha256.sh`。
-  - `ci_gates_test.go` 用 YAML 结构断言：`ci.yml` 的 `pull_request` + `push`（main）触发、PR job 安装 sqlite3 并跑 `make check` + 契约、main job 跑 `make verify` 且具备完整 E2E 环境（npm ci / Playwright Chromium / sqlite3）与 `umask 022`、权限只读、无 secrets；`release.yml` 的 deploy 依赖闭包必须包含 `ancestry` / `verify` / `build`，`ancestry` 检查 `origin/main`，`verify` 跑 `make verify`，deploy 使用 `environment: production`、下载与 build 同名 artifact、校验同 SHA 与 checksum、不在 deploy 内重新 build、secrets 仅出现在 deploy job，所有 job 固定 `ref: ${{ github.sha }}` 并设 `timeout-minutes`。`makefile_gates_test.go` 另行断言 `make check` 依赖架构契约与 helper 自测（bootstrap-watch/check-job/dev-watch/dev-task-scripts/trials/deploy-backup 与 Node 版本预检）、`fmt-check` 用 `git ls-files` 覆盖全仓 Go、`test-race` 包含 `internal/app`/`internal/hub`/`internal/infra/sqlite`。移除这些门禁会让 `go test ./test/architecture -count=1`（`make check` / `make test-contract` 均会执行）失败。
+  - `ci_gates_test.go` 用 YAML 结构断言：`ci.yml` 的 `pull_request` + `push`（main）触发、PR job 安装 sqlite3 并跑 `make check` + 契约、main job 跑 `make verify` 且具备完整 E2E 环境（npm ci / Playwright Chromium / sqlite3）与 `umask 022`、权限只读、无 secrets；`release.yml` 的 deploy 依赖闭包必须包含 `ancestry` / `verify` / `build`，`ancestry` 检查 `origin/main`，`verify` 跑 `make verify`，deploy 使用 `environment: production`、下载与 build 同名 artifact、校验同 SHA 与 checksum、不在 deploy 内重新 build、secrets 仅出现在 deploy job，所有 job 固定 `ref: ${{ github.sha }}` 并设 `timeout-minutes`；以及发布记录接入：deploy 步骤 `tee deploy.log` 且 `pipefail`、`if: always()` 跑 `scripts/release-record.sh` 并写 `$GITHUB_STEP_SUMMARY`、`if: always()` 上传 `release-record-<version>` artifact、`continue-on-error` best-effort 下载 `release-verify-log`、版本/commit/runUrl 经 `env:` 传入；以及发布火车断言：`on.push.tags` 含 `v*`、`workflow_dispatch` 存在、顶层 `concurrency.group == agent-groups-deploy` 且 `cancel-in-progress == false`、`ancestry`/`verify`/`build` 有 `if: failure()` 的「不复用」summary 步骤、deploy 有 `if: always()` 的 outcome 步骤。`makefile_gates_test.go` 另行断言 `make check` 依赖架构契约与 helper 自测（bootstrap-watch/check-job/dev-watch/dev-task-scripts/trials/deploy-backup 与 Node 版本预检）、`fmt-check` 用 `git ls-files` 覆盖全仓 Go、`test-race` 包含 `internal/app`/`internal/hub`/`internal/infra/sqlite`。移除这些门禁会让 `go test ./test/architecture -count=1`（`make check` / `make test-contract` 均会执行）失败。
 
 ### 仍需 GitHub 管理员在远端人工配置（仓库文件无法强制）
 
@@ -353,6 +357,48 @@ awk -F'\t' 'NR>1{c[$10]++} END{for(k in c) printf "%s=%d\n", k, c[k]}' .dev/evid
 5. **隔离演练（待做）**：按「按改动范围追加检查」的 CI/发布要求，在非生产环境或关闭部署副作用的情况下演练「verify/ancestry 失败阻断 deploy」与「修好后放行」；当前仅由本地静态测试与 YAML 解析覆盖，尚无远端演练记录。
 
 发布候选/合并仍按 [ship-change](../../.agents/skills/ship-change/SKILL.md) 和 [release.md](release.md) 由作者/复核人/集成人在准确 SHA 本地执行并记录命令、通过与耗时；发布候选跑 `make verify`（2026-12-27 起 `test-distributed` F1–F11 已按现行契约同步并 ALL PASS；集成态 `398222d2` 完整 `make verify` 已 VERIFY OK（9:07））。
+
+## release workflow 审计记录（2026-12-29，只读核对）
+
+本记录基于只读查看仓库内 `.github/workflows/release.yml` 与只读 `gh` 查询，**不包含任何密钥值/token**；审计期间未推 tag、未触发 release.yml、未部署。发布入口边界见 [release.md](release.md)「发布」。
+
+### 四个 job 的现状与门禁（按仓库文件）
+
+| job | 依赖 | 门禁与产物 |
+|---|---|---|
+| `ancestry` | — | `fetch-depth: 0` 检出 `github.sha`，`git fetch origin +refs/heads/main:refs/remotes/origin/main` 后 `git merge-base --is-ancestor "$TARGET_SHA" origin/main`：release commit 必须是 `origin/main` 的祖先，否则失败并阻断下游 |
+| `verify` | `ancestry` | 在同一 `github.sha` 上跑完整 `make verify`（`umask 022`），`E2E_SHARDS: "2"`；`if: always()` 上传 `verify.log` 为 artifact `release-verify-log`（30 天）；失败则 build/deploy 不执行 |
+| `build` | `ancestry` | 同 SHA 调唯一构建入口 `make release VERSION=<version>`，校验 `./bin/agent-groups version` 含版本标签，写 `dist/release-sha.txt`；上传 artifact `release-bundle`，包含 `bin/agent-groups`、`bin/agent-groups.sha256`、`dist/release-sha.txt`、`dist/build-info.json`、`dist/node/<version>/`（缺任一文件即失败） |
+| `deploy` | `needs: [verify, build]`，`environment: production` | 只下载 `release-bundle` artifact（不重新 build）；校验 `sha256sum -c bin/agent-groups.sha256`、`dist/release-sha.txt == github.sha`、`dist/node/<version>/` 存在、`./bin/agent-groups version` 含版本标签；**仅此 job** 引用 `DEPLOY_SSH_KEY`/`DEPLOY_KNOWN_HOSTS` secrets（写入 0600 的 `~/.ssh/deploy_key`/`known_hosts`），然后执行 `bash scripts/deploy.sh "$VERSION_LABEL"`（`tee deploy.log` + `pipefail`）；`if: always()` 生成 `dist/release-record/` 并上传 `release-record-<version>` artifact、写 `$GITHUB_STEP_SUMMARY` |
+
+**发布记录留存（T3c 接入）**：deploy job 的部署步骤把 `scripts/deploy.sh` 输出 `tee deploy.log`（`set -o pipefail` 保持退出码），失败也保留日志。`if: always()` 步骤运行 `scripts/release-record.sh` 生成 `dist/release-record/release-record.md`（追加进 `$GITHUB_STEP_SUMMARY`）与 `release-record.json`，并以 `if: always()` 上传 artifact `release-record-<version>`（30 天）。`verify.logSha256`/`result` 的来源：deploy job 以 `continue-on-error` best-effort 下载 `release-verify-log`（解压到 `dist/verify-log/verify.log`）交给 record 解析；没有该 artifact 或 verify 未通过时写 `未知`/`未验证`，不阻断部署。该步骤只读取已有 artifact、不重新 build；secrets 仅 deploy job 且被 `scripts/release-record.sh` 脱敏，不进入 record/summary。
+
+### 远端只读事实（2026-12-29 执行）
+
+- `gh secret list` → 两个仓库 secret 已配置：`DEPLOY_KNOWN_HOSTS`（2026-12-17T11:56:50Z）、`DEPLOY_SSH_KEY`（2026-12-17T11:56:49Z）；仅名称与时间，值未读取、未记录。
+- `gh api repos/jcc1997/agent-groups/environments` → `total_count: 1`，`production` 存在（created `2026-12-28T18:17:53Z`），`protection_rules: []`，`deployment_branch_policy: null`，`can_admins_bypass: true`。即当前 `production` 无 required reviewers、无分支/标签限制；Boss 已于 2026-12-28 确认 private 仓库本轮不配置 required reviewers / 分支保护 / required checks（见上节）。
+- `gh run list --workflow=release.yml --limit 5` → 最近 5 次均为 `push` 触发、版本标签 `v0.2.0-alpha.1`：
+  - run `52352737291`（`33af730e`，2026-12-28T17:57:17Z 创建，成功，21m7s）：`ancestry`（17:57:24–17:57:33Z）、`verify`（17:57:39–18:17:53Z）、`build`（17:57:41–17:59:14Z）、`deploy`（18:17:59–18:18:23Z）4 个 job 全部 `success`；
+  - 其余 4 次（`52324611189`、`52333503366`、`52338389193`、`52348292623`）均为发布前失败并已修复的同流程 run，记录见 [release.md](release.md)「发布记录：v0.2.0-alpha.1」与下方「已解决红项与已知 flake」。
+  - 之后 `v0.2.0-alpha.2`/`v0.2.0-alpha.3` 走的是本地 `scripts/deploy.sh`（见 release.md 部署记录），不经 release.yml。
+
+### 日志可追溯与不泄密抽查（run `52352737291`）
+
+- 命令：`gh run view 52352737291 --log`（只读；日志落临时文件审计后未入库）；共 3683 行、26 个 job-step 日志块；`gh run view 52352737291 --json jobs` 的 job 起止时间与 release.md 记录一致。
+- 可追溯关键行（`deploy` job）：
+  - `deploying v0.2.0-alpha.1 (sha256=14fb0682…) to root@43.153.79.19:/opt/agent-groups/releases/20261228T181804Z-v0.2.0-alpha.1`
+  - `backup: archive=/var/backups/agent-groups/data-20261228T181804Z.tgz sha256=34d7b21f… schema_user_version=0`
+  - `health OK: version=v0.2.0-alpha.1 schema_user_version=100 (pre-deploy v0)`
+  - `node-dist installed: /var/lib/agent-groups/node-dist/v0.2.0-alpha.1`
+  - `deployed v0.2.0-alpha.1; https://43-153-79-19.sslip.io`
+  - 同日志中 `Verify release artifact` 步骤执行了 `sha256sum -c bin/agent-groups.sha256`。
+- 不泄密模式扫描（全日志）：`BEGIN … PRIVATE KEY`、`aga_` 前缀 token、`ghs_`/`ghp_`/`github_pat_` token、`AG_AGENT_TOKEN`、`AKIA…`、`open:…token=` 均 **0 命中**；GitHub 掩码 `***` 也 0 命中（说明日志里没有需要被掩码的 secret 输出）。`Configure deploy SSH` 步骤只出现写入密钥文件的命令文本与变量引用，未出现私钥内容。
+- 结论：run `52352737291` 日志可追溯（部署/备份/健康/node-dist 关键行齐全），抽查未发现明文凭据泄露风险。
+
+### 授权边界
+
+- 真实触发 release.yml（`workflow_dispatch` 或推 `v*` tag）会走完 `verify → build → deploy` 并部署到生产主机，**需要 Boss 授权**；在授权前不推 tag、不触发 release.yml。
+- 本地 `scripts/deploy.sh` 仅用于紧急回退/事故（需 Boss 授权），常规发布只走 `.github/workflows/release.yml`。
 
 ## 已解决红项与已知 flake（不弱化测试）
 
