@@ -260,6 +260,9 @@ function updateToolsPosition(): void {
 
 function showTools(id: string): void {
   if (!editable.value) return
+  // Keep the toolbar pinned to the block being dragged while pointer-move
+  // crosses other rows (feedback 217).
+  if (draggingId.value) return
   cancelToolsHide()
   if (editingId.value === id || editingId.value || pendingAfterId.value) {
     activeToolId.value = ''

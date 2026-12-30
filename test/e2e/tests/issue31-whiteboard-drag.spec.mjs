@@ -183,6 +183,8 @@ test('issue31 whiteboard drag: real pointer drag reorders nodes, persists to .bo
       'before',
     );
     await expect(nodeLocator(page, firstId)).toHaveClass(/is-drop-before/);
+    // The hover toolbar stays pinned to the dragged block, not the target row.
+    await expect(tools, 'toolbar stays on dragged block').toHaveAttribute('data-node-id', sourceId);
     await page.screenshot({ path: path.join(OUT_DIR, '31-drag.png') });
 
     await page.mouse.up();
