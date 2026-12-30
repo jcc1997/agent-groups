@@ -130,7 +130,7 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
       title: TARGET_TITLE,
       goal: '把错题本页面按钮位置和文案整理清楚。',
       frame: '原始 Frame：按钮在顶部。',
-      status: 'open',
+      status: 'ready',
       ownerAgentId: leader.agentId,
       priority: 'medium',
     });
@@ -138,7 +138,7 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
       title: ROLLUP_TITLE,
       goal: '整理错题本后端接口和返回结构。',
       frame: '接口清单整理完，返回结构统一。',
-      status: 'open',
+      status: 'ready',
       ownerAgentId: leader.agentId,
       priority: 'medium',
     });
@@ -162,7 +162,7 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
       title: ACCEPT_TITLE,
       goal: '验收相关的页面检查。',
       frame: '验收项逐条检查并交回。',
-      status: 'open',
+      status: 'ready',
       ownerAgentId: leader.agentId,
       priority: 'medium',
     });
@@ -268,7 +268,7 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     await expect(page.getByTestId('project-title')).toHaveText(PROJECT_NAME, { timeout: 15_000 });
     await hideCosChat(page);
 
-    // Default (未完成): draft + open issues show; cancelled and archived do not.
+    // Default (未完成): draft + ready issues show; cancelled and archived do not.
     await expect(page.getByTestId('issue-filter-status')).toHaveValue('incomplete');
     await expect(issueRow(page, TARGET_TITLE)).toBeVisible({ timeout: 15_000 });
     await expect(issueRow(page, ROLLUP_TITLE)).toBeVisible();
@@ -277,9 +277,9 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     await expect(issueRow(page, CANCELLED_TITLE)).toHaveCount(0);
     await expect(issueRow(page, ARCHIVED_TITLE)).toHaveCount(0);
 
-    // Filter 进行中: exactly the three open issues.
-    await page.getByTestId('issue-filter-status').selectOption('open');
-    await expect(page).toHaveURL(/[?&]status=open/);
+    // Filter 定稿待做: exactly the three ready issues.
+    await page.getByTestId('issue-filter-status').selectOption('ready');
+    await expect(page).toHaveURL(/[?&]status=ready/);
     await expect(page.getByTestId('issue-row')).toHaveCount(3, { timeout: 10_000 });
     await expect(issueRow(page, TARGET_TITLE)).toBeVisible();
     await expect(issueRow(page, ROLLUP_TITLE)).toBeVisible();
@@ -539,7 +539,7 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     await expect(page.getByTestId('project-title')).toHaveText(PROJECT_NAME, { timeout: 15_000 });
     await expect(page.getByTestId('issue-filter-status')).toHaveValue('incomplete');
 
-    // Default view: open + draft only (rollup accepted, cancelled and archived hidden).
+    // Default view: ready + draft only (rollup accepted, cancelled and archived hidden).
     await expect(issueRow(page, NEW_TITLE)).toBeVisible({ timeout: 15_000 });
     await expect(issueRow(page, ACCEPT_TITLE)).toBeVisible();
     await expect(issueRow(page, DRAFT_TITLE)).toBeVisible();
@@ -553,8 +553,8 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     await expect(archivedRow).toBeVisible({ timeout: 10_000 });
     await expect(archivedRow.getByTestId('issue-row-archived')).toBeVisible();
 
-    await page.getByTestId('issue-filter-status').selectOption('open');
-    await expect(page).toHaveURL(/[?&]status=open/);
+    await page.getByTestId('issue-filter-status').selectOption('ready');
+    await expect(page).toHaveURL(/[?&]status=ready/);
     await expect(page.getByTestId('issue-row')).toHaveCount(2, { timeout: 10_000 });
     await expect(issueRow(page, NEW_TITLE)).toBeVisible();
     await expect(issueRow(page, ACCEPT_TITLE)).toBeVisible();
@@ -566,12 +566,12 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     // Refresh keeps CoS Chat hidden (076); nothing to close here.
     await hideCosChat(page);
     await expect(page.getByTestId('project-title')).toHaveText(PROJECT_NAME, { timeout: 15_000 });
-    expect(new URL(page.url()).searchParams.get('status')).toBe('open');
-    await expect(page.getByTestId('issue-filter-status')).toHaveValue('open');
+    expect(new URL(page.url()).searchParams.get('status')).toBe('ready');
+    await expect(page.getByTestId('issue-filter-status')).toHaveValue('ready');
     await expect(page.getByTestId('issue-row')).toHaveCount(2, { timeout: 10_000 });
     const targetRowAfter = issueRow(page, NEW_TITLE);
     await expect(targetRowAfter).toBeVisible();
-    await expect(targetRowAfter.getByTestId('issue-row-status-label')).toHaveText('进行中');
+    await expect(targetRowAfter.getByTestId('issue-row-status-label')).toHaveText('定稿待做');
     await expect(targetRowAfter.getByTestId('issue-row-priority')).toHaveText('高');
     await expect(issueRow(page, ACCEPT_TITLE)).toBeVisible();
     await expect(issueRow(page, ARCHIVED_TITLE)).toHaveCount(0);

@@ -38,7 +38,7 @@ CoS:
     - issue_update:
         issueId: $议题.id
         ownerAgentId: $小周.agent.id
-        status: open
+        status: in_progress
     - room_say:
         roomId: $小周.roomId
         messages:

@@ -264,7 +264,7 @@ test('P1 F9 two projects at once: same Leader, each issue/task read returns its 
       await page.getByTestId('issue-filter-status').selectOption('all');
       const row = issueRow(page, expectation.issueTitle);
       await expect(row).toBeVisible({ timeout: 15_000 });
-      await expect(row.getByTestId('issue-row-status-label')).toHaveText('完成');
+      await expect(row.getByTestId('issue-row-status-label')).toHaveText('已完成');
       await expect(row.getByTestId('issue-row-tasks')).toHaveText('1/1');
       // Feedback 115: columns stay in header order with fixed widths and the
       // spare width on the title.
@@ -309,7 +309,7 @@ test('P1 F9 two projects at once: same Leader, each issue/task read returns its 
       await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/issues/${issue.id}$`));
       await expect(page.getByTestId('issue-detail')).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId('issue-title')).toContainText(expectation.issueTitle);
-      await expect(page.getByTestId('issue-status')).toHaveText('完成');
+      await expect(page.getByTestId('issue-status')).toHaveText('已完成');
       await expect(page.getByTestId('issue-owner')).toContainText('小周');
       // Feedback 172: issue detail uses the same unified project header; no Track hint.
       await expect(page.getByTestId('project-locator')).toHaveText(`${expectation.name} - ${expectation.issueTitle}`);
