@@ -213,7 +213,9 @@ const PATH_RULES = [
     name: 'rooms',
     match: [
       /^web\/src\/components\/(room\/|DesktopLeaderIndex|LeaderConfig|Team|room)/,
+      /^web\/src\/components\/leader\//,
       /^web\/src\/lib\/room/,
+      /^web\/src\/lib\/sidebar/,
       /^web\/src\/stores\/(rooms|room)/,
     ],
     vitest: [
@@ -255,7 +257,7 @@ const PATH_RULES = [
   {
     name: 'working-pill',
     match: [
-      /^web\/src\/components\/(ui\/WorkingAgentsPill\.vue|GlobalNav\.vue)$/,
+      /^web\/src\/components\/(ui\/WorkingAgentsPill\.vue|GlobalNav\.vue|DesktopShell\.vue)$/,
       /^web\/src\/lib\/working/,
     ],
     vitest: ['test/smoke/working-agents.test.ts', 'test/smoke/working.test.ts', 'test/smoke/status-bar.test.ts'],

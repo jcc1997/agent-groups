@@ -1,0 +1,274 @@
+{
+  "version": 1,
+  "issue": 68,
+  "owner": "plain-stephanie",
+  "notes": "Frontend changed-paths -> required checks. Mirrors docs/engineering/ci.md §按改动选测 (frontend rows) and docs/engineering/frontend-test-strategy.md §2. Consumed by scripts/changed-checks.mjs (plan CLI) and kept in parity with scripts/test-frontend.mjs PATH_RULES (asserted by scripts/test-changed-checks.mjs).",
+  "rules": [
+    {
+      "name": "global-css",
+      "match": [
+        "^web/src/styles/(app|pages)\\.css$"
+      ],
+      "vitest": "all",
+      "e2e": [
+        "p0-happy-flow.spec.mjs"
+      ]
+    },
+    {
+      "name": "project",
+      "match": [
+        "^web/src/components/(project|projects)/",
+        "^web/src/components/(IssueList|IssueFilterBar)\\.vue$",
+        "^web/src/lib/(issueList|project|projectForm|projectShell)\\.ts$",
+        "^web/src/stores/projects\\.ts$"
+      ],
+      "vitest": [
+        "test/smoke/issue-list.test.ts",
+        "test/smoke/project-shell.test.ts",
+        "test/smoke/project-filter.test.ts",
+        "test/smoke/issue-detail.test.ts",
+        "test/smoke/issue-actions.test.ts",
+        "test/smoke/playbook.test.ts"
+      ],
+      "e2e": [
+        "15-admin-issues.spec.mjs",
+        "18-project-create.spec.mjs",
+        "p1-f9-two-projects.spec.mjs",
+        "34-project-status-filter.spec.mjs"
+      ]
+    },
+    {
+      "name": "settings",
+      "match": [
+        "^web/src/components/(SettingsPage\\.vue|settings/)",
+        "^web/src/styles/settings\\.css$",
+        "^web/src/lib/settings"
+      ],
+      "vitest": [
+        "test/smoke/settings-sections.test.ts",
+        "test/smoke/settings-unsaved.test.ts",
+        "test/smoke/unsaved-changes.test.ts"
+      ],
+      "e2e": [
+        "19-prompt-settings.spec.mjs",
+        "20-settings-nodes.spec.mjs",
+        "m7-03-settings-cos.spec.mjs"
+      ]
+    },
+    {
+      "name": "onboarding-model",
+      "match": [
+        "^web/src/components/(Onboarding\\.vue|ui/ModelPicker\\.vue)$",
+        "^web/src/lib/model"
+      ],
+      "vitest": [
+        "test/smoke/model-picker.test.ts",
+        "test/smoke/setup-onboarding.test.ts",
+        "test/smoke/cos-model-control.test.ts"
+      ],
+      "e2e": [
+        "01-setup-onboarding.spec.mjs",
+        "m7-03-settings-cos.spec.mjs"
+      ]
+    },
+    {
+      "name": "rooms",
+      "match": [
+        "^web/src/components/(room/|DesktopLeaderIndex|LeaderConfig|Team|room)",
+        "^web/src/lib/room",
+        "^web/src/stores/(rooms|room)",
+        "^web/src/components/leader/",
+        "^web/src/lib/sidebar"
+      ],
+      "vitest": [
+        "test/smoke/room-list-page.test.ts",
+        "test/smoke/room-activity.test.ts",
+        "test/smoke/room-unread.test.ts",
+        "test/smoke/room-window-scroll.test.ts",
+        "test/smoke/room-drafts.test.ts",
+        "test/rooms/chat-scroll.test.ts",
+        "test/rooms/message-sync.test.ts",
+        "test/rooms/boss-room-scroll.test.ts"
+      ],
+      "e2e": [
+        "02-leader-room.spec.mjs",
+        "25-sse-realtime.spec.mjs",
+        "m7-02-mentions.spec.mjs"
+      ]
+    },
+    {
+      "name": "markdown-messages",
+      "match": [
+        "^web/src/lib/markdown",
+        "^web/src/components/(MarkdownView|ui/MarkdownView|ui/MessageContent|room/RequestCard|room/MessageBubble|room/ThreadPanel)"
+      ],
+      "vitest": [
+        "test/smoke/markdown.test.ts",
+        "test/smoke/markdown-view.test.ts",
+        "test/smoke/thread-markdown.test.ts",
+        "test/smoke/card-title-markdown.test.ts",
+        "test/smoke/message-content.test.ts",
+        "test/smoke/message-content-render.test.ts",
+        "test/smoke/message-render.test.ts",
+        "test/smoke/security-rendering.test.ts"
+      ],
+      "e2e": [
+        "27-markdown-messages.spec.mjs",
+        "31-card-title-markdown.spec.mjs",
+        "32-thread-markdown.spec.mjs"
+      ]
+    },
+    {
+      "name": "pwa",
+      "match": [
+        "^web/public/",
+        "^web/src/(pwa|lib/pwa|sw)",
+        "service-worker",
+        "manifest"
+      ],
+      "vitest": [
+        "test/smoke/pwa.test.ts"
+      ],
+      "e2e": [
+        "29-pwa.spec.mjs",
+        "p1-f18-offline-send.spec.mjs"
+      ]
+    },
+    {
+      "name": "working-pill",
+      "match": [
+        "^web/src/components/(ui/WorkingAgentsPill\\.vue|GlobalNav\\.vue)$",
+        "^web/src/lib/working",
+        "^web/src/components/DesktopShell\\.vue$"
+      ],
+      "vitest": [
+        "test/smoke/working-agents.test.ts",
+        "test/smoke/working.test.ts",
+        "test/smoke/status-bar.test.ts"
+      ],
+      "e2e": [
+        "23-working-indicator.spec.mjs",
+        "33-working-agents-pill.spec.mjs"
+      ]
+    },
+    {
+      "name": "composer-chat",
+      "match": [
+        "^web/src/components/(Composer\\.vue|ui/Composer|room/)",
+        "^web/src/lib/(chat|composer|drafts)"
+      ],
+      "vitest": [
+        "test/smoke/composer-input.test.ts",
+        "test/smoke/composer-draft.test.ts",
+        "test/smoke/composer-images.test.ts",
+        "test/smoke/composer-reference.test.ts",
+        "test/smoke/chat-quote.test.ts",
+        "test/smoke/room-drafts.test.ts"
+      ],
+      "e2e": [
+        "26-chat-images.spec.mjs",
+        "p1-f17-history-thread.spec.mjs"
+      ]
+    },
+    {
+      "name": "sse-events",
+      "match": [
+        "^web/src/stores/(events|sse)",
+        "^web/src/lib/(sse|events)",
+        "^web/src/components/(ConnectionBanner|AppTopbar)"
+      ],
+      "vitest": [
+        "test/smoke/sse-connection.test.ts",
+        "test/smoke/sse-status.test.ts",
+        "test/smoke/events-store.test.ts",
+        "test/smoke/message-stream.test.ts"
+      ],
+      "e2e": [
+        "25-sse-realtime.spec.mjs"
+      ]
+    },
+    {
+      "name": "board",
+      "match": [
+        "^web/src/components/docs/BoardView",
+        "^web/src/lib/board",
+        "^web/src/styles/board\\.css$"
+      ],
+      "vitest": [
+        "test/smoke/board-edit.test.ts"
+      ],
+      "e2e": [
+        "p1-f16-board.spec.mjs"
+      ]
+    },
+    {
+      "name": "router",
+      "match": [
+        "^web/src/router\\.ts$",
+        "^web/src/lib/(routeTable|pageRouter|route)",
+        "^web/src/components/RouteContent\\.vue$"
+      ],
+      "vitest": [
+        "test/smoke/router.test.ts",
+        "test/smoke/route-table.test.ts",
+        "test/smoke/page-router.test.ts",
+        "test/smoke/page-context.test.ts"
+      ],
+      "e2e": [
+        "p1-f15-page-router.spec.mjs",
+        "10-embedded-spa.spec.mjs"
+      ]
+    },
+    {
+      "name": "ui-kit",
+      "match": [
+        "^web/src/components/ui/",
+        "^web/src/styles/(tokens|ui-kit)\\.css$"
+      ],
+      "vitest": [
+        "test/smoke/css-tokens.test.ts",
+        "test/smoke/theme-contrast.test.ts",
+        "test/smoke/reduced-motion.test.ts",
+        "test/smoke/components.test.ts"
+      ],
+      "e2e": [
+        "p0-happy-flow.spec.mjs"
+      ]
+    }
+  ],
+  "infra": {
+    "webInfra": "^web/(package\\.json|pnpm-lock\\.yaml|vite\\.config\\.ts|vitest\\.config\\.ts|tsconfig[^/]*\\.json|index\\.html)$",
+    "webSetup": "web/test/setup.ts",
+    "webTestFile": "^web/test/.*\\.test\\.ts$",
+    "e2eSpecFile": "^test/e2e/tests/.*\\.spec\\.mjs$",
+    "e2eSupport": "^test/e2e/(helpers\\.mjs|fixtures/|global-setup\\.mjs|global-teardown\\.mjs|playwright\\.config\\.ts|run-shards\\.mjs)",
+    "preview": "^(deploy/preview/|test/preview/)",
+    "frontendRelevant": "^(web/|test/e2e/|deploy/preview/|test/preview/)"
+  },
+  "fallback": {
+    "webSrcUnmatched": {
+      "vitest": "all",
+      "e2e": [
+        "p0-happy-flow.spec.mjs"
+      ],
+      "note": "unmatched web/src path falls back to full Vitest + p0-happy-flow (never silently skip)"
+    },
+    "webInfraChanged": {
+      "vitest": "all",
+      "e2e": [
+        "p0-happy-flow.spec.mjs"
+      ]
+    },
+    "e2eSupportChanged": {
+      "vitest": "all",
+      "e2e": [
+        "p0-happy-flow.spec.mjs"
+      ]
+    },
+    "nonFrontend": {
+      "vitest": "none",
+      "e2e": "none",
+      "typecheck": false
+    }
+  }
+}
