@@ -36,28 +36,55 @@ export interface ComposerCandidate {
  * Detect a pending trigger at the end of the composer text.
  * Mentions keep the existing trailing "@query" rule. Person references use
  * "#query" at the start of the input or after whitespace, so URL anchors and
- * mid-word "#" stay plain text. Skills open from "/" or the explicit "/skill"
- * prefix at the start of the input or after whitespace, so paths and URLs
- * typed mid-word do not open the picker.
+ * mid-word "#" stay plain text. Skills open from "$query" at the start of the
+ * input or after whitespace; "/" is reserved for commands such as /compact.
+ * An ordinary "$" (money, mid-word, URLs/paths) never opens the picker: the
+ * query must be empty or a skill-slug prefix.
  */
 export function parseComposerTrigger(text: string): ComposerTriggerState | null {
   const mention = text.match(/@([^\s@]*)$/)
   if (mention) return { kind: 'mention', query: mention[1], raw: mention[0] }
   const personRef = text.match(/(?:^|[\s\u00a0])(#([^\s#]*))$/)
   if (personRef) return { kind: 'person-ref', query: personRef[2], raw: personRef[1] }
-  const skill = text.match(/(?:^|[\s\u00a0])(\/(?:skill(?:\s+|$))?[^\s/]*)$/)
+  const skill = text.match(/(?:^|[\s\u00a0])(\$([^\s$]*))$/)
   if (skill) {
-    const raw = skill[1]
-    const command = raw.match(/^\/skill(?:\s+|$)/)
-    return { kind: 'skill', query: command ? raw.slice(command[0].length) : raw.slice(1), raw }
+    const query = skill[2]
+    // Ordinary "$" (money like $5/$USD, mid-word a$b, URL/path segments) must
+    // not open the skill picker: only an empty query or a skill-slug prefix.
+    if (SKILL_QUERY_PREFIX.test(query)) return { kind: 'skill', query, raw: skill[1] }
+    return null
   }
   return null
+}
+
+/** Empty, or a skill-slug prefix: lowercase letter first, then [a-z0-9-]. */
+const SKILL_QUERY_PREFIX = /^$|^[a-z][a-z0-9-]*$/
+
+/**
+ * Detect a trailing legacy `/skill` command form (e.g. "/skill" or
+ * "/skill grill") so the composer can nudge the user that skill triggering
+ * moved to "$". Ordinary "/" commands such as "/compact" are unaffected.
+ */
+export function hasLegacySkillCommand(text: string): boolean {
+  return /(?:^|[\s\u00a0])\/skill(?:\s[^\s]*)?$/.test(text)
+}
+
+/**
+ * Detect a trailing legacy "/<slug>" naming a known skill (e.g.
+ * "/grill-requirements"). Unknown slash commands such as "/compact" return
+ * false so they are never mistaken for a legacy skill trigger.
+ */
+export function hasLegacySkillSlug(text: string, skillIds: string[]): boolean {
+  const match = text.match(/(?:^|[\s\u00a0])\/([a-z0-9][a-z0-9-]*)$/)
+  if (!match) return false
+  if (match[1] === 'compact') return false
+  return skillIds.includes(match[1])
 }
 
 /** Generic serialization contract shared by mentions, page nodes, skills. */
 export function tokenText(token: ComposerToken): string {
   // Skills read as a labelled tag (`skill: chat-requirements`) instead of a
-  // bare `/slug` that looks like a slash command; the token id stays the slug.
+  // bare `$slug` trigger; the token id stays the slug.
   if (token.type === 'skill') return `skill: ${token.label}`
   // Person references read as `#小周`: a plain-text name for CoS to read, not
   // an @mention (no notification is delivered).

@@ -251,7 +251,7 @@
 }
 .composer-reference button { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1; }
 
-/* Shared candidate popover for "@" mentions and "/skill", anchored above the
+/* Shared candidate popover for "@" mentions and "$" skills, anchored above the
    composer. Teleported to <body> so room/panel overflow never clips it. */
 .composer-candidates {
   position: fixed;
@@ -335,4 +335,13 @@
   text-transform: uppercase;
   color: var(--muted);
   margin-right: var(--space-1);
+}
+
+/* Legacy `/skill` migration nudge: skills now trigger from `$`. */
+.composer-skill-hint {
+  margin: var(--space-1) 0 0;
+  padding: 0 var(--space-2);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
 }
