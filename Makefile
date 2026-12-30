@@ -90,6 +90,7 @@ test-helpers:
 	bash test/trials/run-tests.sh
 	bash scripts/test-dev-task-scripts.sh
 	bash scripts/test-dev-gc-worktrees.sh
+	bash scripts/test-dev-migrate-repo.sh
 	bash scripts/test-deploy-backup.sh
 	bash scripts/test-release-record.sh
 
