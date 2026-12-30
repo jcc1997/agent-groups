@@ -192,8 +192,6 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
             <span class="docs-breadcrumb-size" data-testid="docs-size">{{ formatBytes(bytes) }}</span>
           </template>
         </nav>
-      </div>
-      <div class="docs-panel-actions">
         <span
           v-if="isBoard && boardSaveState !== 'idle'"
           class="docs-save-state"
@@ -214,6 +212,8 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
           <Icon v-else name="warning" :size="12" />
           <span>{{ boardSaveLabel }}</span>
         </span>
+      </div>
+      <div class="docs-panel-actions">
         <Button
           v-if="isMarkdown && !editing && !isLoading && !loadError"
           size="sm"
@@ -371,6 +371,10 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   margin-bottom: var(--space-4);
 }
 .docs-panel-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
   min-width: 0;
 }
 .docs-kicker {

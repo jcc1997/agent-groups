@@ -109,6 +109,14 @@ test('issue32 whiteboard save state: 保存中… → 已保存, failure state, 
     const saveState = page.getByTestId('docs-save-state');
     // No save action has happened yet: no status is shown (no idle flicker).
     await expect(saveState).toHaveCount(0);
+    // The status must be actually visible at the top (not covered by the TOC).
+    const notOccluded = () =>
+      saveState.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) return false;
+        const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return Boolean(top) && (top === el || el.contains(top));
+      });
 
     // Hold the board-op POST so "保存中…" is observable, or fail it on demand.
     let mode = 'delay';
@@ -146,6 +154,8 @@ test('issue32 whiteboard save state: 保存中… → 已保存, failure state, 
       'saving',
     );
     await expect(saveState).toContainText('保存中…');
+    await expect(saveState).toBeVisible();
+    expect(await notOccluded(), 'saving state is not covered').toBe(true);
     await page.screenshot({ path: path.join(OUT_DIR, '32-saving.png') });
 
     await expect(saveState, 'saved state after the op lands').toHaveAttribute(
@@ -154,6 +164,7 @@ test('issue32 whiteboard save state: 保存中… → 已保存, failure state, 
       { timeout: 15_000 },
     );
     await expect(saveState).toContainText('已保存');
+    expect(await notOccluded(), 'saved state is not covered').toBe(true);
     await expect(target).toContainText('更新后的正文一');
     await page.screenshot({ path: path.join(OUT_DIR, '32-saved.png') });
 
