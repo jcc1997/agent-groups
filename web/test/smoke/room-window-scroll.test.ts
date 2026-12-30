@@ -622,7 +622,7 @@ describe('message hash deep links (#msg-{id})', () => {
       expect(
         messageUrls(fetchMock).some((url) => url.searchParams.get('aroundMessageId') === 'msg-40'),
       ).toBe(true)
-      await waitFor(() => wrapper.find('[data-message-id="msg-40"]').exists(), 1000)
+      await waitFor(() => wrapper.find('[data-message-id="msg-40"]').exists())
 
       executor.enqueue({
         commandId: 'missing',
@@ -638,7 +638,7 @@ describe('message hash deep links (#msg-{id})', () => {
           url: '/rooms/room-1#msg-msg-missing',
         },
       })
-      await waitFor(() => wrapper.find('[data-testid="msg-target-hint"]').exists(), 1000)
+      await waitFor(() => wrapper.find('[data-testid="msg-target-hint"]').exists())
     } finally {
       wrapper.unmount()
       clearPageSettled()
@@ -681,7 +681,7 @@ describe('message hash deep links (#msg-{id})', () => {
       props: { route: leaderRouteWithHash(undefined, 'reply-old'), onNavigate: vi.fn() },
     })
     try {
-      await waitFor(() => wrapper.find('[data-testid="thread-panel"]').exists(), 2000)
+      await waitFor(() => wrapper.find('[data-testid="thread-panel"]').exists())
       expect(wrapper.find('[data-testid="thread-missing"]').exists()).toBe(false)
       expect(
         wrapper.get('[data-testid="thread-panel"] [data-testid="thread-root-text"]').text(),
@@ -692,7 +692,6 @@ describe('message hash deep links (#msg-{id})', () => {
             .find('[data-testid="thread-reply"][data-reply-id="reply-old"]')
             .classes()
             .includes('is-thread-target'),
-        2000,
       )
       expect(wrapper.find('[data-testid="thread-reply"][data-reply-id="reply-new"]').exists()).toBe(true)
       expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })
