@@ -264,7 +264,7 @@ TSV 首行固定列顺序，一行一条记录；缺值写 `-`：
 | 7 | `duration_s` | 耗时（秒，整数） |
 | 8 | `owner` | 门禁 owner（与 `heavy-gate.sh --owner` / gate owner 同一标识） |
 | 9 | `load` | 开始时 1 分钟 load average（用于判 load flake） |
-| 10 | `classify` | `clean` / `load-flake` / `baseline-red` / `product-fail` |
+| 10 | `classify` | `clean` / `load-flake` / `baseline-red` / `gate-timeout` / `gate-busy` / `product-fail` |
 | 11 | `evidence` | 日志路径（仓库相对，如 `.dev/evidence/gates/...`）或 `sha256:<...>` |
 
 示例（TSV）：
@@ -280,6 +280,7 @@ time	sha	layer	gate	command	result	duration_s	owner	load	classify	evidence
   - 日志命名：`.dev/evidence/gates/<YYYYMMDDTHHMMSSZ>-<sha12>-<gate>.log`（或 `.txt`）；同 SHA 同 gate 的重跑加 `-run2` 等后缀，首次与重跑分开。
   - 要长期留存的结论/摘要写进 issue/task 或 `docs/engineering/`（`.dev/evidence/` 不入库）；每批结束时附一份 Batch 摘要（见 T67d）。
 - **与 `check-job.py` / #51 heavy-gate 对齐**：走后台 job 时 `evidence` 指向 `.dev/checks/<job>/`，`sha` 取 `result.json` 的 `head`，`result` 取 `state`/`exit`，`duration_s` 为 `result.json` 与 `started.json` 的 mtime 差；`owner` 用 `heavy-gate.sh --owner` 的同一标识（`check-job.py` 默认 `AG_AGENT_ID` 或 `check-job-<pid>`）及 `label`，可对照 `heavy-gate.sh status` 的 holder（owner/label/mode/pid/started/TTL）；排队等待时间单列或计入耗时并在 `classify`/备注说明。
+- **`gate-timeout` / `gate-busy` 不算产品失败**：`make gate` 每条检查经 heavy-gate 互斥；等锁超过 `--max-wait`（默认 1800s）heavy-gate 以 **exit 124** 退出，`classify` 记 `gate-timeout`；`--no-wait` 被拒（exit 75）记 `gate-busy`；只有其它非 0 退出码记 `product-fail`（`result` 列仍是 `passed`/`failed`，复用规则不变）。
 
 ### 可统计项（从 `records.tsv` 直接汇总）
 
@@ -321,7 +322,7 @@ awk -F'\t' 'NR>1{c[$10]++} END{for(k in c) printf "%s=%d\n", k, c[k]}' .dev/evid
 
 - **跳过**：`plan.skipped=true` 或 `plan` 为空时打印 `skipReason` 并退出 0（例如只改文档且无对应检查）。
 - **执行**：按 `plan` 顺序逐条跑；每条命令都经 `bash scripts/heavy-gate.sh run --owner <owner> --label gate -- bash -c '<command>'` 走 #51 机器级互斥门禁（本地与 CI 一致；`owner` 取 `AG_AGENT_ID`，默认 `gate`）。用非 login shell `bash -c` 保留调用方 PATH（login shell 的 `/etc/profile` `path_helper` 会把 `/opt/homebrew/bin` 排到前面、丢掉 fnm/Node 24）；本地 macOS 先 `. .dev/env.sh` 再 `make gate`。某条失败立即停止并原样返回非零（fail-fast），不再启动后续检查。
-- **记录**：每条检查结束后向 `.dev/evidence/gates/records.tsv` 追加一行 TSV（列顺序见「门禁记录与度量」：`time sha layer gate command result duration_s owner load classify evidence`；`layer=pr`，通过 `classify=clean`、失败 `classify=product-fail`），同时把输出写到 `.dev/evidence/gates/<YYYYMMDDTHHMMSSZ>-<sha12>-<gate>.log`（`sha` 为 `git rev-parse HEAD` 的 40 位值，`load` 为开始时的 1 分钟 load average）。
+- **记录**：每条检查结束后向 `.dev/evidence/gates/records.tsv` 追加一行 TSV（列顺序见「门禁记录与度量」：`time sha layer gate command result duration_s owner load classify evidence`；`layer=pr`，通过 `classify=clean`；失败按退出码分类：heavy-gate 排队超时 exit 124 → `gate-timeout`、`--no-wait` 被拒 exit 75 → `gate-busy`、其它非 0 → `product-fail`，`result` 仍记 `passed`/`failed`），同时把输出写到 `.dev/evidence/gates/<YYYYMMDDTHHMMSSZ>-<sha12>-<gate>.log`（`sha` 为 `git rev-parse HEAD` 的 40 位值，`load` 为开始时的 1 分钟 load average）。
 - **汇总**：结束时打印 `check / result / duration_s` 汇总表与总耗时（失败时打印已跑项后以非零退出）。
 - **PR 正文**：按 `.github/pull_request_template.md` 填「验证证据（SHA / 命令 / 结果 / 耗时 / 证据路径）」与「未验证项」，与「Review 与验证分层」的结论格式一致。
 
