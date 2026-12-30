@@ -786,7 +786,7 @@ describe('issue list SSE realtime', () => {
     })
     const first = await mountProjectPage('/projects/proj-1/issues/iss-a', hub)
     await flushPromises()
-    expect(first.wrapper.get('[data-testid="issue-status"]').text()).toBe('进行中')
+    expect(first.wrapper.get('[data-testid="issue-status"]').text()).toBe('需求讨论 / 定稿中')
     first.wrapper.unmount()
 
     // The cascade finishes while the Boss is on another route; only the
@@ -799,7 +799,7 @@ describe('issue list SSE realtime', () => {
 
     const second = await mountProjectPage('/projects/proj-1/issues/iss-a', hub)
     await flushSse()
-    expect(second.wrapper.get('[data-testid="issue-status"]').text()).toBe('完成')
+    expect(second.wrapper.get('[data-testid="issue-status"]').text()).toBe('已完成')
   })
 
   it('coalesces rapid issue/task events so forced project reloads never overlap', async () => {
@@ -1053,7 +1053,7 @@ describe('IssueList row accessible name', () => {
     const pendingRow = rows.find((row) => row.attributes('data-issue-id') === 'iss-a11y')!
     expect(pendingRow.text()).toContain('#7')
     expect(pendingRow.text()).toContain('可访问名称 issue')
-    expect(pendingRow.text()).toContain('进行中')
+    expect(pendingRow.text()).toContain('需求讨论 / 定稿中')
     expect(pendingRow.text()).toContain('等 CoS 批')
     expect(pendingRow.text()).toContain('Leader Alpha')
     expect(pendingRow.text()).toContain('2/5')

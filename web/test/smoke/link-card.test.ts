@@ -193,7 +193,7 @@ describe('LinkCard issue / task / docs', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="link-card"]').attributes('data-kind')).toBe('task')
     expect(wrapper.get('[data-testid="link-card-title"]').text()).toBe('断网提示')
-    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('需求讨论 / 定稿中')
+    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('进行中')
     expect(wrapper.get('[data-testid="link-card-owner"]').text()).toBe('阿牛')
     expect(api.getIssue).not.toHaveBeenCalled()
   })
