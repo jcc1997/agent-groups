@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { buildPlan, classifyPath, DOCS_MODULE } from '../scripts/changed-checks.mjs';
+import { buildPlan, classifyPath, DOCS_MODULE, isFixtureFile } from '../scripts/changed-checks.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, 'changed-checks.mjs');
@@ -179,6 +179,87 @@ check('safety net: >6 changed files fall back to full', () => {
   assert.deepEqual(planIds(out.plan), ['make-check', 'make-test-contract']);
   assert.ok(out.plan[0].command === 'make check');
   assert.ok(out.plan[1].command === 'make test-contract');
+});
+
+check('fixture/data files are excluded from the >6 threshold (single module small plan)', () => {
+  const fixtures = Array.from(
+    { length: 21 },
+    (_, i) => `scripts/fixtures/release-record/case${i}/build-info.json`,
+  );
+  const out = buildPlan([...fixtures, 'scripts/release-record.sh', 'scripts/test-release-record.sh'], {
+    scriptSelfTests: ['scripts/test-release-record.sh', 'scripts/test-gate.mjs'],
+  });
+  assert.equal(out.fallback, null);
+  assert.deepEqual(out.modules, ['scripts-architecture-workflows']);
+  assert.equal(planFor(out.plan, 'arch-test').command, 'go test ./test/architecture -count=1');
+  assert.equal(planFor(out.plan, 'helper-selftests').command, 'bash scripts/test-release-record.sh');
+  assert.ok(!planIds(out.plan).includes('make-check'), 'fixture batch must not fall back to make check');
+});
+
+check('fixture-only change picks up the matching scripts/test-<name> self-test', () => {
+  const out = buildPlan(['scripts/fixtures/release-record/success/build-info.json'], {
+    scriptSelfTests: ['scripts/test-release-record.sh', 'scripts/test-gate.mjs'],
+  });
+  assert.equal(out.fallback, null);
+  assert.deepEqual(planIds(out.plan), ['arch-test', 'helper-selftests']);
+  assert.equal(planFor(out.plan, 'helper-selftests').command, 'bash scripts/test-release-record.sh');
+  // pure call without the discovered list stays deterministic and does not guess
+  assert.deepEqual(planIds(buildPlan(['scripts/fixtures/release-record/success/build-info.json']).plan), [
+    'arch-test',
+  ]);
+});
+
+check('isFixtureFile only matches pure data under fixture/testdata/snapshot dirs', () => {
+  assert.equal(isFixtureFile('scripts/fixtures/release-record/success/build-info.json'), true);
+  assert.equal(isFixtureFile('scripts/fixtures/release-record/success/deploy.txt'), true);
+  assert.equal(isFixtureFile('internal/runtime/testdata/conformance/matrix.json'), true);
+  assert.equal(isFixtureFile('internal/infra/sqlite/testdata/legacy_v1.sql'), true);
+  assert.equal(isFixtureFile('test/e2e/snapshots/home.png'), true);
+  // source files inside testdata/fixtures are code, not fixture data
+  assert.equal(isFixtureFile('test/architecture/testdata/fixtures/bad-domain-import/internal/app/app.go'), false);
+  assert.equal(isFixtureFile('internal/runtime/adapters/claude/testdata/fakeclaude/main.go'), false);
+  assert.equal(isFixtureFile('internal/runtime/testdata/fake-plugin.mjs'), false);
+  assert.equal(isFixtureFile('internal/hub/hub.go'), false);
+  assert.equal(isFixtureFile('some/weird/file.txt'), false);
+  assert.equal(isFixtureFile(''), false);
+});
+
+check('safety net: >6 code files under testdata/fixtures still fall back to full', () => {
+  const files = Array.from(
+    { length: 7 },
+    (_, i) => `test/architecture/testdata/fixtures/bad-${i}/internal/app/app.go`,
+  );
+  const out = buildPlan(files);
+  assert.equal(out.fallback, 'full');
+  assert.deepEqual(planIds(out.plan), ['make-check', 'make-test-contract']);
+});
+
+check('safety net: >6 non-fixture files still fall back even when fixtures are present', () => {
+  const files = [
+    ...Array.from({ length: 7 }, (_, i) => `internal/hub/file${i}.go`),
+    ...Array.from({ length: 9 }, (_, i) => `scripts/fixtures/release-record/case${i}/build-info.json`),
+  ];
+  const out = buildPlan(files);
+  assert.equal(out.fallback, 'full');
+  assert.ok(out.plan[0].reason.includes('non-fixture changed files 7 > 6'), out.plan[0].reason);
+  assert.ok(out.plan[0].reason.includes('9 fixture/data file(s) not counted'), out.plan[0].reason);
+});
+
+check('safety net: fixtures across >=3 modules still fall back to full', () => {
+  const out = buildPlan([
+    'scripts/fixtures/release-record/success/build-info.json',
+    'internal/runtime/testdata/conformance/matrix.json',
+    'internal/infra/sqlite/testdata/legacy_v1.sql',
+  ]);
+  assert.equal(out.fallback, 'full');
+  assert.deepEqual(out.modules, ['runtime-adapters', 'sqlite-domain', 'scripts-architecture-workflows']);
+});
+
+check('unknown fixture path still falls back to full', () => {
+  const out = buildPlan(['some/weird/fixtures/x.json']);
+  assert.equal(out.fallback, 'full');
+  assert.deepEqual(planIds(out.plan), ['make-check', 'make-test-contract']);
+  assert.ok(out.plan[0].reason.includes('some/weird/fixtures/x.json'), out.plan[0].reason);
 });
 
 check('safety net: >=3 modules fall back to full', () => {
