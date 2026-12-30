@@ -137,6 +137,9 @@ func (b *nodeBroker) prepareStartPlacement(ctx context.Context, agent *shared.Ag
 		if err := a.store.UpdateAgentNode(ctx, agent.ID, node.ID, nowString()); err != nil {
 			return internal(err)
 		}
+		// #83 V1: a fresh placement must never be hidden by a cached
+		// invalid-snapshot verdict from an earlier snapshot.
+		a.forgetInvalidSnapshotCache(agent.ID)
 		agent.NodeID = node.ID
 	}
 	return nil

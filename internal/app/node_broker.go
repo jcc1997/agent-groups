@@ -44,7 +44,27 @@ const (
 	nodeModelsRefreshAckTimeout = 20 * time.Second
 
 	nodeBrokerEventsBuffer = 4096
+
+	// #83 V1: invalid snapshot-entry noise control (in-memory only, bounded).
+	//
+	// nodeSnapshotInvalidTTL bounds how long a "this agent is not owned by this
+	// node" verdict is cached so the ~10s snapshot loop does not re-query the DB
+	// for the same dead/archived entries. The Hub drops the entry immediately
+	// whenever it assigns or moves an agent to a node (forgetInvalidSnapshotCache),
+	// and the TTL is the backstop so a re-assigned agent can never stay hidden.
+	nodeSnapshotInvalidTTL = 5 * time.Minute
+	// nodeSnapshotNoiseCap bounds the warn-once / invalid-cache maps; beyond it
+	// the oldest entries are evicted (worst case: one extra WARN for that agent).
+	nodeSnapshotNoiseCap = 4096
 )
+
+// snapshotInvalidVerdict is one cached "agentID is not (or no longer) owned by
+// nodeID" verdict. nodeID is part of the entry so a re-assignment to another
+// node misses the cache immediately.
+type snapshotInvalidVerdict struct {
+	nodeID string
+	at     time.Time
+}
 
 type nodePending struct {
 	nodeID    string
@@ -107,17 +127,29 @@ type nodeBroker struct {
 	toolOutputAckTimeout time.Duration
 	// modelsRefreshAckTimeout is a test seam for nodeModelsRefreshAckTimeout.
 	modelsRefreshAckTimeout time.Duration
+
+	// #83 V1: invalid snapshot entry noise control. snapshotWarned dedupes the
+	// WARN per node+agent (first time WARN, later DEBUG); snapshotInvalid caches
+	// the invalid verdict per agentID for nodeSnapshotInvalidTTL so the periodic
+	// snapshot path does not re-query GetAgent every time. Both in-memory only.
+	snapshotNoiseMu    sync.Mutex
+	snapshotWarned     map[string]time.Time              // key: nodeID + "\x00" + agentID
+	snapshotInvalid    map[string]snapshotInvalidVerdict // key: agentID
+	snapshotInvalidTTL time.Duration                     // test seam (default nodeSnapshotInvalidTTL)
 }
 
 func newNodeBroker(a *App) *nodeBroker {
 	return &nodeBroker{
-		app:       a,
-		events:    make(chan runtime.Event, nodeBrokerEventsBuffer),
-		pending:   map[string]nodePending{},
-		sessions:  map[string]string{},
-		versions:  map[string]string{},
-		snapshots: map[string]map[string]nodeAgentProjection{},
-		nodeBoot:  map[string]string{},
+		app:                a,
+		events:             make(chan runtime.Event, nodeBrokerEventsBuffer),
+		pending:            map[string]nodePending{},
+		sessions:           map[string]string{},
+		versions:           map[string]string{},
+		snapshots:          map[string]map[string]nodeAgentProjection{},
+		nodeBoot:           map[string]string{},
+		snapshotWarned:     map[string]time.Time{},
+		snapshotInvalid:    map[string]snapshotInvalidVerdict{},
+		snapshotInvalidTTL: nodeSnapshotInvalidTTL,
 	}
 }
 
@@ -593,23 +625,169 @@ func (b *nodeBroker) agentOwnedByNode(nodeID, agentID string) bool {
 	if nodeID == "" || agentID == "" {
 		return false
 	}
+	valid, err := b.snapshotEntryValid(nodeID, agentID)
+	return err == nil && valid
+}
+
+// snapshotEntryValid classifies one snapshot/hello agent entry against the DB:
+// valid means the agent exists, is not archived and is placed on nodeID. A nil
+// error with valid=false is a definitive verdict (unknown / foreign / archived);
+// err != nil is a transient lookup failure that must not be cached as invalid.
+func (b *nodeBroker) snapshotEntryValid(nodeID, agentID string) (valid bool, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	ag, found, err := b.app.store.GetAgent(ctx, agentID)
-	if err != nil || !found {
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, nil
+	}
+	if ag.NodeID != nodeID || ag.Status == shared.AgentArchived {
+		return false, nil
+	}
+	return true, nil
+}
+
+// snapshotInvalidFresh reports whether a recent, unexpired "not owned by
+// nodeID" verdict is cached for agentID (#83 V1).
+func (b *nodeBroker) snapshotInvalidFresh(nodeID, agentID string, now time.Time) bool {
+	b.snapshotNoiseMu.Lock()
+	defer b.snapshotNoiseMu.Unlock()
+	v, ok := b.snapshotInvalid[agentID]
+	if !ok || v.nodeID != nodeID {
 		return false
 	}
-	return ag.NodeID == nodeID && ag.Status != shared.AgentArchived
+	if now.Sub(v.at) < b.effectiveSnapshotInvalidTTLLocked() {
+		return true
+	}
+	delete(b.snapshotInvalid, agentID)
+	return false
+}
+
+func (b *nodeBroker) effectiveSnapshotInvalidTTLLocked() time.Duration {
+	if b.snapshotInvalidTTL > 0 {
+		return b.snapshotInvalidTTL
+	}
+	return nodeSnapshotInvalidTTL
+}
+
+// noteInvalidSnapshotEntry records one dropped snapshot entry: the same
+// nodeID+agentID WARNs only once (later occurrences log at DEBUG). When
+// cacheVerdict is true (the verdict just came from a DB lookup) the invalid
+// verdict is also cached; a cache hit keeps the original TTL clock instead of
+// refreshing it, so a re-assigned agent is always retried within
+// nodeSnapshotInvalidTTL.
+func (b *nodeBroker) noteInvalidSnapshotEntry(nodeID, agentID string, snap nodewire.AgentSnapshot, now time.Time, cacheVerdict bool) {
+	key := nodeID + "\x00" + agentID
+	b.snapshotNoiseMu.Lock()
+	if cacheVerdict && (len(b.snapshotWarned) >= nodeSnapshotNoiseCap || len(b.snapshotInvalid) >= nodeSnapshotNoiseCap) {
+		b.pruneSnapshotNoiseLocked(now)
+	}
+	_, warned := b.snapshotWarned[key]
+	if !warned {
+		b.snapshotWarned[key] = now
+	}
+	if cacheVerdict {
+		b.snapshotInvalid[agentID] = snapshotInvalidVerdict{nodeID: nodeID, at: now}
+	}
+	b.snapshotNoiseMu.Unlock()
+	if !warned {
+		b.app.log.Warn("node snapshot entry ignored: agent not owned by node or unknown/archived",
+			"nodeId", nodeID, "agentId", agentID, "status", snap.Status, "processState", snap.ProcessState)
+		return
+	}
+	b.app.log.Debug("node snapshot entry ignored again",
+		"nodeId", nodeID, "agentId", agentID, "status", snap.Status, "processState", snap.ProcessState)
+}
+
+// clearSnapshotInvalid drops a cached invalid verdict (and its warn-once mark)
+// for nodeID+agentID once the agent is observed owned again, so a later
+// re-assignment that becomes invalid can WARN once more.
+func (b *nodeBroker) clearSnapshotInvalid(nodeID, agentID string) {
+	b.snapshotNoiseMu.Lock()
+	delete(b.snapshotInvalid, agentID)
+	delete(b.snapshotWarned, nodeID+"\x00"+agentID)
+	b.snapshotNoiseMu.Unlock()
+}
+
+// forgetSnapshotInvalid drops every cached invalid verdict / warn-once mark for
+// agentID (any node). Called when the Hub assigns or moves an agent to a node
+// so a fresh placement is never hidden by the short invalid-entry cache.
+func (b *nodeBroker) forgetSnapshotInvalid(agentID string) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return
+	}
+	suffix := "\x00" + agentID
+	b.snapshotNoiseMu.Lock()
+	delete(b.snapshotInvalid, agentID)
+	for key := range b.snapshotWarned {
+		if strings.HasSuffix(key, suffix) {
+			delete(b.snapshotWarned, key)
+		}
+	}
+	b.snapshotNoiseMu.Unlock()
+}
+
+// forgetInvalidSnapshotCache drops any cached "not owned by node" snapshot
+// verdict for agentID (#83 V1). Called when the Hub assigns or moves an agent
+// to a node so a fresh placement is never hidden by the short invalid cache.
+func (a *App) forgetInvalidSnapshotCache(agentID string) {
+	if a == nil || a.broker == nil {
+		return
+	}
+	a.broker.forgetSnapshotInvalid(agentID)
+}
+
+// pruneSnapshotNoiseLocked drops expired entries and evicts the oldest ones
+// while a map is still over nodeSnapshotNoiseCap. Caller holds snapshotNoiseMu.
+func (b *nodeBroker) pruneSnapshotNoiseLocked(now time.Time) {
+	ttl := b.effectiveSnapshotInvalidTTLLocked()
+	for id, v := range b.snapshotInvalid {
+		if now.Sub(v.at) >= ttl {
+			delete(b.snapshotInvalid, id)
+		}
+	}
+	for key, at := range b.snapshotWarned {
+		if now.Sub(at) >= ttl {
+			delete(b.snapshotWarned, key)
+		}
+	}
+	for len(b.snapshotInvalid) > nodeSnapshotNoiseCap {
+		oldest, oldestAt := "", time.Time{}
+		for id, v := range b.snapshotInvalid {
+			if oldest == "" || v.at.Before(oldestAt) {
+				oldest, oldestAt = id, v.at
+			}
+		}
+		delete(b.snapshotInvalid, oldest)
+	}
+	for len(b.snapshotWarned) > nodeSnapshotNoiseCap {
+		oldest, oldestAt := "", time.Time{}
+		for key, at := range b.snapshotWarned {
+			if oldest == "" || at.Before(oldestAt) {
+				oldest, oldestAt = key, at
+			}
+		}
+		delete(b.snapshotWarned, oldest)
+	}
 }
 
 // filterSnapshotAgents validates a hello/snapshot agent list against the DB:
 // only existing, non-archived agents placed on nodeID survive (deduplicated,
-// first occurrence wins). Unknown / foreign / archived entries are dropped and
-// warned about — they must never enter the projection or drive reconcile.
+// first occurrence wins). Unknown / foreign / archived entries are dropped —
+// they must never enter the projection or drive reconcile.
+//
+// #83 V1: the same node+agent WARNs only once (later occurrences are DEBUG),
+// and a definitive invalid verdict is cached for nodeSnapshotInvalidTTL so the
+// periodic snapshot path does not re-query GetAgent for the same entries.
 func (b *nodeBroker) filterSnapshotAgents(nodeID string, agents []nodewire.AgentSnapshot) []nodewire.AgentSnapshot {
 	if len(agents) == 0 {
 		return nil
 	}
+	nodeID = strings.TrimSpace(nodeID)
+	now := time.Now()
 	out := make([]nodewire.AgentSnapshot, 0, len(agents))
 	seen := make(map[string]bool, len(agents))
 	for _, snap := range agents {
@@ -620,11 +798,24 @@ func (b *nodeBroker) filterSnapshotAgents(nodeID string, agents []nodewire.Agent
 		if seen[agentID] {
 			continue
 		}
-		if !b.agentOwnedByNode(nodeID, agentID) {
-			b.app.log.Warn("node snapshot entry ignored: agent not owned by node or unknown/archived",
-				"nodeId", nodeID, "agentId", agentID, "status", snap.Status, "processState", snap.ProcessState)
+		if b.snapshotInvalidFresh(nodeID, agentID, now) {
+			b.noteInvalidSnapshotEntry(nodeID, agentID, snap, now, false)
 			continue
 		}
+		valid, err := b.snapshotEntryValid(nodeID, agentID)
+		if err != nil {
+			// Transient lookup failure: drop this round's entry without caching
+			// or WARN-spamming (the next snapshot retries the lookup).
+			b.app.log.Debug("node snapshot entry skipped: agent lookup failed",
+				"nodeId", nodeID, "agentId", agentID, "error", err)
+			continue
+		}
+		if !valid {
+			b.noteInvalidSnapshotEntry(nodeID, agentID, snap, now, true)
+			continue
+		}
+		// Observed owned again: drop any stale invalid verdict / warn-once mark.
+		b.clearSnapshotInvalid(nodeID, agentID)
 		seen[agentID] = true
 		snap.AgentID = agentID
 		out = append(out, snap)
