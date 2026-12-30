@@ -79,6 +79,7 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 - `make dev`：启动 Vite + hub，固定使用 `.dev/data`（test only）。
 - `make e2e`：构建后用一次性临时数据目录跑 Playwright（默认 4 个并行 shard）。
 - `make check`：全仓 gofmt / vet / Go 单元测试 / 架构契约 / helper 自测 / 前端 typecheck / Web 单测（`cd web && pnpm test:unit`）/ preview 脚本回归。
+- `make test-frontend`：统一前端验证入口（别名 `make verify-web`）——一次 `make build` 共享产物后编排 typecheck + Vitest + Playwright，统一日志与汇总到 `.dev/test-frontend/<ts>/`；支持 `SMALL=1 CHANGED="..."` 快速集与 `LIST=1` 计划预览（详见 [docs/engineering/ci.md](docs/engineering/ci.md#make-test-frontend)）。
 - 正式使用：构建出的 binary 默认读 `~/.agent-groups`；不要用 `make dev` 对着正式目录跑。
 
 ## 仓库工作习惯

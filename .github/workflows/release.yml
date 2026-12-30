@@ -113,6 +113,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      - name: Upload frontend verification summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-frontend-summary
+          path: .dev/test-frontend
+          if-no-files-found: ignore
+          retention-days: 30
+
   build:
     needs: ancestry
     runs-on: ubuntu-latest
