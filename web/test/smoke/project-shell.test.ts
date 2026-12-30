@@ -1028,7 +1028,12 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     const iconRule = css.match(/\.project-back-icon\s*\{([^}]*)\}/)
     expect(iconRule, '.project-back-icon rule').toBeTruthy()
     expect(Number(iconRule![1]!.match(/width:\s*([\d.]+)px/)?.[1] ?? 0)).toBeGreaterThanOrEqual(24)
-    expect(iconRule![1]).toMatch(/margin:\s*0\s+0\s+0\s+calc\(/)
+    // The left shift belongs to the whole back column (not the icon alone) so
+    // the caption stays centred under the enlarged arrow (15-admin-issues e2e).
+    expect(iconRule![1]).toMatch(/margin:\s*0;/)
+    const backRule = css.match(/\.project-page-head-back\s*\{([^}]*)\}/)
+    expect(backRule, '.project-page-head-back rule').toBeTruthy()
+    expect(backRule![1]).toMatch(/margin-left:\s*calc\(var\(--space-3\)\s*\*\s*-1\)/)
     const captionRule = css.match(/\.project-back-caption\s*\{([^}]*)\}/)
     expect(captionRule, '.project-back-caption rule').toBeTruthy()
     expect(Number(captionRule![1]!.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 99)).toBeLessThanOrEqual(10.5)
