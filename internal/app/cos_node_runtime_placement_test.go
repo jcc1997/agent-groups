@@ -17,9 +17,14 @@ import (
 // nodeId is immutable once the agent has started (NODE_IMMUTABLE) - moving
 // means recreating on the target node.
 func TestCoSAgentCreateSelectsOtherNodeAndRuntime(t *testing.T) {
-	env := newNodeModeEnv(t)
+	// The CoS runs on the local node; advertise toolOutput so an oversized
+	// agent_create result (token + config > 1KB) relays to the node-local tmp
+	// and callToolFull can read the full payload back (host-local fallback is
+	// gone in node mode).
+	h := newRelayHarness(t, relayToolOutputCaps, nil)
+	env := h.env
 	ctx := context.Background()
-	local := addTestNode(t, env, "cos-vm", fakeCaps, nil)
+	local := h.node
 	other := addTestNode(t, env, "build-mac", nodeModelCaps, nil)
 	other2 := addTestNode(t, env, "build-mac-2", nodeModelCaps, nil)
 	env.app.SetLocalNodeID(local.ID)
@@ -29,7 +34,7 @@ func TestCoSAgentCreateSelectsOtherNodeAndRuntime(t *testing.T) {
 	}
 
 	// CoS creates a leader on the other node with another runtime and model.
-	out, serr := env.callTool(CoSAgentID, "agent_create", map[string]any{
+	out, serr := env.callToolFull(CoSAgentID, "agent_create", map[string]any{
 		"role": "leader", "name": "跨节点 Leader",
 		"nodeId": other.ID, "runtime": "claude", "model": "opus",
 	})
@@ -48,7 +53,7 @@ func TestCoSAgentCreateSelectsOtherNodeAndRuntime(t *testing.T) {
 	}
 
 	// CoS creates a niuma on an explicit node + runtime too (not the leader's).
-	nout, serr := env.callTool(CoSAgentID, "agent_create", map[string]any{
+	nout, serr := env.callToolFull(CoSAgentID, "agent_create", map[string]any{
 		"role": "niuma", "leaderId": leaderID, "prompt": "在另一节点/运行时上干活。",
 		"nodeId": other.ID, "runtime": "opencode", "model": "opencode-go/hy4-flash",
 	})
@@ -62,7 +67,7 @@ func TestCoSAgentCreateSelectsOtherNodeAndRuntime(t *testing.T) {
 	}
 
 	// A niuma without nodeId follows the leader's node (not the local node).
-	ndefaultOut, serr := env.callTool(CoSAgentID, "agent_create", map[string]any{
+	ndefaultOut, serr := env.callToolFull(CoSAgentID, "agent_create", map[string]any{
 		"role": "niuma", "leaderId": leaderID, "prompt": "默认跟随 leader 节点。",
 	})
 	if serr != nil {
@@ -74,7 +79,7 @@ func TestCoSAgentCreateSelectsOtherNodeAndRuntime(t *testing.T) {
 	}
 
 	// A leader without nodeId defaults to the tracked local (CoS) node.
-	defaultOut, serr := env.callTool(CoSAgentID, "agent_create", map[string]any{
+	defaultOut, serr := env.callToolFull(CoSAgentID, "agent_create", map[string]any{
 		"role": "leader", "name": "默认节点 Leader", "runtime": shared.RuntimeFake,
 	})
 	if serr != nil {
@@ -94,7 +99,7 @@ func TestCoSAgentCreateSelectsOtherNodeAndRuntime(t *testing.T) {
 
 	// Pre-start (status=created) a nodeId change is allowed; after start it is
 	// NODE_IMMUTABLE (deliberate: running agents keep their node).
-	preOut, serr := env.callTool(CoSAgentID, "agent_create", map[string]any{
+	preOut, serr := env.callToolFull(CoSAgentID, "agent_create", map[string]any{
 		"role": "leader", "name": "待启动 Leader", "nodeId": other2.ID, "runtime": "claude", "model": "opus",
 	})
 	if serr != nil {
