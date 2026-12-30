@@ -1,4 +1,4 @@
-.PHONY: build build-linux release node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-architecture test-helpers test-contract test-distributed test-race verify e2e
+.PHONY: build build-linux release node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-frontend verify-web test-architecture test-helpers test-contract test-distributed test-race verify e2e
 
 VERSION ?= 0.1.0-dev
 # Target OS/arch for the local `make build` (release builds always use
@@ -122,15 +122,45 @@ test-race:
 e2e: build
 	node test/e2e/run-shards.mjs --shards $${E2E_SHARDS:-4} --base-port $${E2E_PORT_BASE:-46400}
 
+# Unified frontend verification entry (issue #68 T2): one shared `make build`
+# (web/dist + bin/agent-groups), then typecheck + Vitest + Playwright with a
+# single log directory and summary (`.dev/test-frontend/<ts>/summary.md`).
+#   make test-frontend                               # full: build + Vitest + Playwright
+#   make test-frontend SMALL=1 CHANGED="web/src/..." # changed-paths quick set
+#   make test-frontend LIST=1                        # print the plan only
+#   make test-frontend ONLY=e2e SKIP_BUILD=1         # reuse existing build artifacts
+#   make test-frontend PARALLEL=1 SHARDS=2           # Vitest + e2e concurrently
+#   make test-frontend WITH_PREVIEW=1                # also run preview toolchain suite
+# `make build` runs `vue-tsc --noEmit` via `pnpm build`, so a full run reports
+# typecheck as covered by the build; with SKIP_BUILD=1 (or a quick set without
+# e2e) the script runs `pnpm typecheck` separately.
+test-frontend:
+	node scripts/test-frontend.mjs \
+		$(if $(CHANGED),--changed "$(CHANGED)") \
+		$(if $(SMALL),--small) \
+		$(if $(SKIP_BUILD),--skip-build) \
+		$(if $(ONLY),--only "$(ONLY)") \
+		$(if $(SHARDS),--shards $(SHARDS)) \
+		$(if $(BASE_PORT),--base-port $(BASE_PORT)) \
+		$(if $(PARALLEL),--parallel) \
+		$(if $(WITH_PREVIEW),--with-preview) \
+		$(if $(LIST),--list)
+
+# Alias for the unified frontend verification entry.
+verify-web: test-frontend
+
 # Full local verification ladder for a candidate SHA (G3): sequential and
 # fail-fast, since the distributed harness and E2E both assume a single runner
-# (shared ports/temp state). Prerequisites: docs/engineering/ci.md.
+# (shared ports/temp state). The final e2e stage reuses the artifacts built by
+# test-distributed through `test-frontend SKIP_BUILD=1 ONLY=e2e`, so `make
+# verify` builds web/dist + bin/agent-groups once instead of twice (issue #68
+# T2). Prerequisites: docs/engineering/ci.md.
 verify:
 	$(MAKE) check
 	$(MAKE) test-contract
 	$(MAKE) test-race
 	$(MAKE) test-distributed
-	$(MAKE) e2e
+	$(MAKE) test-frontend SKIP_BUILD=1 ONLY=e2e
 	@echo "VERIFY OK"
 
 run: build

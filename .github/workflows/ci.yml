@@ -66,6 +66,8 @@ jobs:
     env:
       # Hosted runners have few cores; two shards keep the E2E suite from
       # saturating local Hub/Node RPC on slow machines (default is 4 locally).
+      # `make verify` ends in `make test-frontend SKIP_BUILD=1 ONLY=e2e`,
+      # which reads E2E_SHARDS and reuses the build from test-distributed.
       E2E_SHARDS: "2"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -118,5 +120,14 @@ jobs:
         with:
           name: ci-verify-log
           path: verify.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload frontend verification summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-frontend-summary
+          path: .dev/test-frontend
           if-no-files-found: ignore
           retention-days: 14
