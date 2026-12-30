@@ -39,6 +39,7 @@ Boss 用的是页面和 HTTP API；Agent 用的是：
 
 ## 相关文档
 
+- 角色手册（CoS / Leader / Niuma 的职责边界、System Prompt 分层、默认 skill、工具权限、停止前检查）：[agent-as-user/role-handbook.md](agent-as-user/role-handbook.md)
 - 真实试跑记录：[trials/](trials/)
 - 静态 review 记录：[static-reviews/](static-reviews/)
 - PRD 7.4 真实试跑 / 7.5 完成的定义：[prd.md](prd.md)
