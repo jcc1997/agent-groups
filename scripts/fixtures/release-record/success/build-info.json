@@ -1,0 +1,20 @@
+{
+  "version": "v0.2.0-alpha.4",
+  "commit": "33af730e6aa163de16a58be675354e8ffcf6a7cf",
+  "go_version": "go1.24.4",
+  "target": {
+    "goos": "linux",
+    "goarch": "amd64",
+    "cgo_enabled": false
+  },
+  "binary": {
+    "file": "bin/agent-groups",
+    "sha256": "1187cf885bc659f67a5f151b798cb2c6487f368f7524d9faa1d84de6ba0f3cfd",
+    "size": 22036640
+  },
+  "node_dist": {
+    "dir": "dist/node/v0.2.0-alpha.4",
+    "manifest": "dist/node/v0.2.0-alpha.4/manifest.json",
+    "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}

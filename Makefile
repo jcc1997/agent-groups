@@ -89,6 +89,7 @@ test-helpers:
 	bash test/trials/run-tests.sh
 	bash scripts/test-dev-task-scripts.sh
 	bash scripts/test-deploy-backup.sh
+	bash scripts/test-release-record.sh
 
 # G2 architecture boundaries + workflow/CI gate structure (non-cached).
 test-architecture:
