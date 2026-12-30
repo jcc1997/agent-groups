@@ -65,6 +65,7 @@ REASON="${AG_HEAVY_GATE_BREAK_GLASS_REASON:-}"
 ROLE=""
 START_EPOCH=""
 WAITER_FILE=""
+STALE_WAITERS_REMOVED=0
 HB_PID=""
 REST=()
 
@@ -256,6 +257,10 @@ lock_file_holders() {
 register_waiter() {
   [ -n "$WAITER_FILE" ] && return 0
   ensure_dirs
+  prune_stale_waiters
+  if [ "$STALE_WAITERS_REMOVED" -gt 0 ]; then
+    echo "heavy-gate: pruned ${STALE_WAITERS_REMOVED} stale waiter(s) (dead pid)"
+  fi
   local f="$WAITERS_DIR/${START_EPOCH}.$$"
   {
     printf 'PID=%s\n' "$$"
@@ -273,6 +278,23 @@ unregister_waiter() {
     rm -f "$WAITER_FILE"
   fi
   WAITER_FILE=""
+}
+
+# prune_stale_waiters removes waiter files whose PID is no longer alive: a
+# waiter SIGKILLed mid-wait never runs unregister_waiter, so the file would
+# otherwise linger forever. Sets STALE_WAITERS_REMOVED to the number deleted.
+prune_stale_waiters() {
+  STALE_WAITERS_REMOVED=0
+  [ -d "$WAITERS_DIR" ] || return 0
+  local wf pid
+  for wf in "$WAITERS_DIR"/*; do
+    [ -e "$wf" ] || continue
+    pid="$(holder_get "$wf" PID)"
+    if [ -z "${pid:-}" ] || ! kill -0 "$pid" 2>/dev/null; then
+      rm -f "$wf" 2>/dev/null || true
+      STALE_WAITERS_REMOVED=$((STALE_WAITERS_REMOVED + 1))
+    fi
+  done
 }
 
 # reclaim_stale terminates a hung gate keeper (acquire mode) whose lease
@@ -332,6 +354,10 @@ acquire_lock() {
     now="$(now_epoch)"
     waited=$((now - start))
     register_waiter
+    prune_stale_waiters
+    if [ "$STALE_WAITERS_REMOVED" -gt 0 ]; then
+      echo "heavy-gate: pruned ${STALE_WAITERS_REMOVED} stale waiter(s) (dead pid)"
+    fi
     reclaim_stale
     if [ "$NO_WAIT" = "1" ]; then
       echo "heavy-gate: gate busy (--no-wait): $(holder_summary)" >&2
@@ -540,9 +566,18 @@ cmd_status() {
     fi
   fi
   local any_waiter=0
+  prune_stale_waiters
+  if [ "$STALE_WAITERS_REMOVED" -gt 0 ]; then
+    echo "pruned stale waiters (dead pid): ${STALE_WAITERS_REMOVED}"
+  fi
   if [ -d "$WAITERS_DIR" ]; then
     for wf in "$WAITERS_DIR"/*; do
       [ -e "$wf" ] || continue
+      local wpid
+      wpid="$(holder_get "$wf" PID)"
+      if [ -z "${wpid:-}" ] || ! kill -0 "$wpid" 2>/dev/null; then
+        continue
+      fi
       if [ "$any_waiter" = "0" ]; then
         echo "waiters:"
         any_waiter=1

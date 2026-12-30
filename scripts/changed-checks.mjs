@@ -27,6 +27,7 @@ export const MODULE_ORDER = [
   'node',
   'runtime-adapters',
   'knowledge',
+  'agent-guidance',
   'app',
   'sqlite-domain',
   'scripts-architecture-workflows',
@@ -74,6 +75,13 @@ export function classifyPath(rawFile) {
     /^internal\/domain\/(knowledge|whiteboard)\//.test(f)
   ) {
     return 'knowledge';
+  }
+  if (
+    /^internal\/domain\/agents\/prompts\/[^/]+\.md$/.test(f) ||
+    /^internal\/domain\/agents\/skills\/[^/]+\.md$/.test(f) ||
+    /^internal\/domain\/agents\/personas\//.test(f)
+  ) {
+    return 'agent-guidance';
   }
   if (/^internal\/hub\//.test(f)) return 'hub';
   if (/^internal\/node\//.test(f)) return 'node';
@@ -270,6 +278,28 @@ function planForModule(module, files, context) {
           id: 'go-test-knowledge-app',
           command: "go test ./internal/app -run 'TestKnowledge' -count=1",
           reason: 'knowledge paths changed: app TestKnowledge',
+        },
+      ];
+    case 'agent-guidance':
+      // Built-in prompts/skills/personas are go:embed content: the domain
+      // package tests pin the embedded text directly, the app tests cover
+      // guidance, preview, role defaults and instruction refresh.
+      return [
+        {
+          id: 'go-test-agents-domain',
+          command: 'go test ./internal/domain/agents -count=1',
+          reason: 'built-in prompts/skills/personas changed',
+        },
+        {
+          id: 'go-test-agent-guidance-app',
+          command:
+            "go test ./internal/app -run 'TestAgentFacingPromptAndSkillGuidance|TestCommonPromptToolOverviewRegistered|TestPromptPreviewV10|TestRoleDefaultSkillSelections|TestInstructionRefresh|TestListSkillsRepoBuiltinOrder|TestSkillToolWordingUsesManagementNotBoss' -count=1",
+          reason: 'built-in prompts/skills guidance app tests',
+        },
+        {
+          id: 'arch-test',
+          command: 'go test ./test/architecture -count=1',
+          reason: 'architecture contract for changed guidance files',
         },
       ];
     case 'app': {

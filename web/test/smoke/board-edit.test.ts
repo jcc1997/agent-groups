@@ -391,7 +391,8 @@ describe('board Notion-style WYSIWYG editing + auto-save (feedback 167-170)', ()
     expect(opsWrites(hub)).toHaveLength(1)
     expect(wrapper.find('#n1a0 [data-testid="board-node-editor"]').exists()).toBe(false)
     expect(wrapper.get('#n1a0').text()).toContain('新背景')
-    expect(wrapper.get('#n1a0').classes()).toContain('is-board-highlight')
+    // Feedback 215: leaving the block (blur) must not leave a highlight behind.
+    expect(wrapper.get('#n1a0').classes()).not.toContain('is-board-highlight')
     expect(scrollSpy).toHaveBeenCalled()
     // Legacy multi-line nodes are not single-line headings, so they stay out of the TOC.
     expect(wrapper.findAll('[data-testid="board-toc-item"]')).toHaveLength(0)
@@ -909,10 +910,10 @@ describe('board insert operations (T4)', () => {
     const tools = wrapper.get('[data-testid="board-node-tools"]')
     expect(tools.attributes('data-node-id')).toBe('n2b4')
     expect(tools.attributes('role')).toBe('toolbar')
-    // The row starts after an 84px gutter, so the toolbar never overflows left;
-    // its height matches the row so the flex toolbar vertically centers.
+    // The row starts after a 60px gutter (feedback 213), so the toolbar never
+    // overflows left; its height matches the row so it vertically centers.
     expect((tools.element as HTMLElement).style.top).toBe('40px')
-    expect((tools.element as HTMLElement).style.left).toBe('36px')
+    expect((tools.element as HTMLElement).style.left).toBe('60px')
     expect((tools.element as HTMLElement).style.height).toBe('48px')
 
     // Only the left group exists, with exactly three buttons in order.
@@ -1661,5 +1662,85 @@ describe('board polish: toolbar hover, TOC, edit parity, compact rows, width and
     expect(toggle.text().trim()).toBe('目录')
     expect(toggle.find('svg').exists()).toBe(true)
     expect(toggle.attributes('title')).toBe('展开目录')
+  })
+})
+
+describe('whiteboard visual pack (feedback 212-216: #27/#28/#29/#30)', () => {
+  it('#27 renders the insert form with design-system controls and keeps type switching', async () => {
+    const empty: BoardReadResult = { projectId: PID, path: BOARD_PATH, href: '', nodes: [], badLines: [] }
+    const { wrapper } = await openBoard(boardHub(empty))
+    await wrapper.get('[data-testid="board-insert-empty"]').trigger('click')
+    await nextTick()
+    const form = wrapper.get('[data-testid="board-insert-form"]')
+    expect(form.find('.docs-board-insert-fields').exists()).toBe(true)
+    expect(form.find('.ui-field').exists()).toBe(true)
+    const typeSelect = form.get('[data-testid="board-insert-type"]')
+    expect(typeSelect.element.tagName).toBe('SELECT')
+    expect(typeSelect.classes()).toContain('ui-control')
+    expect(form.get('[data-testid="board-insert-text"]').element.tagName).toBe('TEXTAREA')
+    const save = form.get('[data-testid="board-insert-save"]')
+    expect(save.classes()).toContain('ui-btn')
+    expect(save.classes()).toContain('btn-solid')
+    expect(save.attributes('type')).toBe('submit')
+    expect(form.get('[data-testid="board-insert-cancel"]').classes()).toContain('ui-btn')
+    // Link/image types swap the content field for a URL input.
+    await typeSelect.setValue('link')
+    await nextTick()
+    expect(form.find('[data-testid="board-insert-url"]').exists()).toBe(true)
+    expect(form.find('[data-testid="board-insert-text"]').exists()).toBe(false)
+    // The form collapses to a single column on narrow screens (390px).
+    const formSource = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/docs/BoardInsertForm.vue'),
+      'utf8',
+    )
+    expect(formSource).toMatch(/@media\s*\(max-width:\s*640px\)/)
+    expect(formSource).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+  })
+
+  it('#28 compacts the TOC items and the left tool gutter', () => {
+    const style = boardViewStyle()
+    expect(style).toMatch(/--board-tools-gutter:\s*60px/)
+    expect(style).toMatch(/--board-toc-width:\s*172px/)
+    const navRule = cssRule(style, /\.board-toc-nav\s*\{([^}]*)\}/)
+    expect(navRule).toMatch(/gap:\s*0/)
+    expect(navRule).toMatch(/padding-top:\s*4px/)
+    const itemRule = cssRule(style, /\.board-toc-item\s*\{([^}]*)\}/)
+    expect(itemRule).toMatch(/padding:\s*4px 8px/)
+  })
+
+  it('#29 aligns append/inline-field typography with the reading body and keeps five block types in parity', () => {
+    const style = boardViewStyle()
+    const appendRule = cssRule(style, /\.docs-board-append-input\s*\{([^}]*)\}/)
+    expect(appendRule).toMatch(/font-size:\s*14px/)
+    expect(appendRule).toMatch(/line-height:\s*1\.55/)
+    const editorRule = cssRule(style, /\.docs-board-inline-editor\s*\{([^}]*)\}/)
+    expect(editorRule).toMatch(/font-size:\s*14px/)
+    expect(editorRule).toMatch(/line-height:\s*1\.55/)
+    // heading / paragraph / list / quote / code share one rule for read + edit.
+    for (const selector of ['h1', 'p', 'ul', 'li', 'blockquote', 'pre', 'code']) {
+      const readSel = new RegExp(`\\.board-markdown :deep\\(${selector}\\)`)
+      const editSel = new RegExp(`\\.docs-board-rich-editor :deep\\(\\.docs-board-prosemirror ${selector}\\)`)
+      expect(style, selector).toMatch(readSel)
+      expect(style, selector).toMatch(editSel)
+    }
+    expect(style).toMatch(/\.board-markdown :deep\(pre\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror pre\)\s*\{[^}]*font-size:\s*12px/s)
+  })
+
+  it('#30 keeps highlight for explicit TOC jumps while blur does not leave one behind', async () => {
+    const scrollSpy = vi.fn()
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: scrollSpy,
+    })
+    const { wrapper } = await openBoard(boardHub(singleLineBoard()))
+    const items = wrapper.findAll('[data-testid="board-toc-item"]')
+    expect(items.map((item) => item.text())).toEqual(['记账本 issue 白板', '目标'])
+    await items[1]!.trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(scrollSpy).toHaveBeenCalled()
+    expect(wrapper.get('#h2').classes()).toContain('is-board-highlight')
+    window.history.replaceState(null, '', window.location.pathname)
   })
 })
