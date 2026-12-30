@@ -421,9 +421,10 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 		t.Errorf("%s PR job: must install sqlite3 CLI (a planned make check runs sqlite3-backed helper tests)", rel)
 	}
 
-	// e2e dependencies (npm ci + Playwright Chromium) are installed only when
-	// the plan includes an e2e check, keyed off the plan step output.
-	e2eNPM, e2ePlaywright := false, false
+	// e2e dependencies (npm ci + Playwright Chromium) and the hub binary build
+	// are prepared only when the plan includes an e2e check, keyed off the plan
+	// step output (e2e PR gates need bin/agent-groups, not just browsers).
+	e2eNPM, e2ePlaywright, e2eBuild := false, false, false
 	for _, s := range prSteps {
 		if !strings.Contains(s.ifCond, "steps.plan.outputs.needs_e2e") {
 			continue
@@ -434,9 +435,15 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 		if strings.Contains(s.run, "playwright install") && strings.Contains(s.run, "chromium") {
 			e2ePlaywright = true
 		}
+		if strings.Contains(s.run, "make build") {
+			e2eBuild = true
+		}
 	}
 	if !e2eNPM || !e2ePlaywright {
 		t.Errorf("%s PR job: e2e dependency install (npm ci + Playwright Chromium) must be conditional on the plan (steps.plan.outputs.needs_e2e)", rel)
+	}
+	if !e2eBuild {
+		t.Errorf("%s PR job: hub binary build (make build) must run when the plan includes an e2e check (conditional on steps.plan.outputs.needs_e2e)", rel)
 	}
 
 	mainSteps := decodeSteps(mainJob)
