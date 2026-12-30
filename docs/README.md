@@ -6,7 +6,7 @@
 
 - 人和 Agent 都从 [AGENTS.md](../AGENTS.md) 开始，照里面列出的 skill 做。
 - 本项目的 Playbook（六个词在本项目里怎么写）以 **Hub 项目 Playbook** 为唯一权威源；仓库 [docs/project/playbook.md](project/playbook.md) 只是指针页。
-- 需求 / 概念 / 方法论 / 记录已迁入 Hub 项目知识库，仓库对应路径只保留短指针或索引（见「已迁入 Hub 的文档」）。
+- 需求 / 概念 / 方法论 / 记录已迁入 Hub 项目知识库，仓库对应路径只保留短指针或索引（见「已迁入 Hub 的文档」）；其中原 `concepts.md`、`project/prd.md`、`project/strategy.md`、`project/agent-as-user.md` 连同 Hub 页已于 2026-12-30 过期删除，仓库指针页已删（见 [历史资料](history.md)）。
 - 仓库原有的已移出工作树的历史资料只在 [历史资料](history.md) 留索引。
 
 ## 仓库权威页（代码相关，随代码在同一个 PR 更新）
@@ -60,10 +60,6 @@
 
 | 文档 | 仓库指针 / 索引 | Hub 权威位置 |
 |---|---|---|
-| 方法论 / 概念 | [concepts.md](concepts.md) | Hub 项目知识库 `concepts.md` |
-| restart 设计 / PRD | [docs/project/prd.md](project/prd.md) | Hub 项目知识库 `project/prd.md` |
-| 当前目标 | [docs/project/strategy.md](project/strategy.md) | Hub 项目知识库 `project/strategy.md` |
-| Agent 也是用户共识 | [docs/project/agent-as-user.md](project/agent-as-user.md) | Hub 项目知识库 `project/agent-as-user.md` |
 | 创始人来信 | [FOUNDERS-LETTER.md](../FOUNDERS-LETTER.md) | Hub 项目知识库 `founders-letter.md` |
 | 静态 review 记录（10 篇） | [docs/project/static-reviews/README.md](project/static-reviews/README.md) | Hub 项目知识库 `project/static-reviews/**` |
 | 试跑记录（7 篇 + README） | [docs/project/trials/README.md](project/trials/README.md) | Hub 项目知识库 `project/trials/**`（证据 JSON 留仓库 `docs/project/trials/evidence/**`） |
