@@ -189,7 +189,7 @@ export function main(argv = process.argv.slice(2)) {
     console.log(`gate: run [${item.id}] ${item.command}`);
     const res = spawnSync(
       'bash',
-      ['scripts/heavy-gate.sh', 'run', '--owner', owner, '--label', 'gate', '--', 'bash', '-lc', item.command],
+      ['scripts/heavy-gate.sh', 'run', '--owner', owner, '--label', 'gate', '--', 'bash', '-c', item.command],
       { cwd: ROOT, stdio: ['ignore', fd, fd], env: process.env },
     );
     fs.closeSync(fd);
