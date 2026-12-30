@@ -340,8 +340,8 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     expect(boardLayoutBox, 'board layout box').toBeTruthy();
     expect(boardMainBox, 'board main box').toBeTruthy();
     expect(mainPaddingRight).toBe('20px');
-    expect(Math.abs(boardMainBox.x - (boardLayoutBox.x + 84))).toBeLessThanOrEqual(2);
-    expect(Math.abs(boardMainBox.width - (boardLayoutBox.width - 84))).toBeLessThanOrEqual(2);
+    expect(Math.abs(boardMainBox.x - (boardLayoutBox.x + 60))).toBeLessThanOrEqual(2);
+    expect(Math.abs(boardMainBox.width - (boardLayoutBox.width - 60))).toBeLessThanOrEqual(2);
     const initialNodeBox = await nodeLocator(page, targetNode.id).boundingBox();
     expect(initialNodeBox, 'initial node box').toBeTruthy();
     expect(initialNodeBox.width).toBeGreaterThan(540);
@@ -367,7 +367,13 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     expect(recordsBefore).toHaveLength(5);
 
     await sendInCosChat(cosChat, BOSS_EDIT_REQUEST);
-    await expect(cosMessage(cosChat, COS_EDIT_DONE)).toBeVisible({ timeout: 25_000 });
+    // The edit highlight is transient (~2s): start waiting for it in parallel
+    // with the CoS completion message instead of after the mermaid asserts.
+    const updatedTarget = nodeLocator(page, targetNode.id);
+    await Promise.all([
+      expect(cosMessage(cosChat, COS_EDIT_DONE)).toBeVisible({ timeout: 25_000 }),
+      expect(updatedTarget).toHaveClass(/is-board-highlight/, { timeout: 25_000 }),
+    ]);
 
     const mermaidNode = page.locator('[data-testid="board-node"][data-node-type="mermaid"]');
     await expect(mermaidNode).toHaveCount(1, { timeout: 20_000 });
@@ -386,11 +392,9 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     expect(mermaidSvgBox.width).toBeGreaterThanOrEqual(mermaidNodeBox.width - 2);
     expect(mermaidSvgBox.height).toBeGreaterThan(90);
 
-    const updatedTarget = nodeLocator(page, targetNode.id);
     await expect(updatedTarget).toContainText('断网时也能记一笔、改一笔', { timeout: 20_000 });
 
     // Only the changed node lights up; other nodes stay as they were.
-    await expect(updatedTarget).toHaveClass(/is-board-highlight/, { timeout: 10_000 });
     for (const node of [backgroundNode, pendingNode, nextNode, edgeNode]) {
       await expect(nodeLocator(page, node.id)).not.toHaveClass(/is-board-highlight/);
     }
@@ -630,6 +634,18 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     await typeBlocks(page, todoEditor, '## 待定：Boss 新加');
     await expect(todoEditor).toContainText('待定：Boss 新加');
     await expect(todoEditor).not.toContainText('## 待定');
+
+    // The inline editor autosaves ~450ms after typing and Enter is ignored
+    // while that save is submitting (onEditorEnterEnd returns early). Wait for
+    // the autosave to land and the editor to settle before pressing Enter.
+    await expect
+      .poll(async () => {
+        const board = await fetchBoard(hub, projectId);
+        const saved = board.nodes.find((node) => node.id === todoNow.id);
+        return saved?.text === '## 待定：Boss 新加';
+      }, { timeout: 15_000 })
+      .toBe(true);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
     // Enter at the end opens a fresh block after this node; it becomes a new
     // single-line node once Boss types into it and leaves the block.

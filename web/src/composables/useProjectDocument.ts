@@ -99,6 +99,9 @@ export function useProjectDocument(options: ProjectDocumentOptions) {
 
   // Live highlight ids for the board after an external SSE update.
   const boardHighlightIds = ref<string[]>([])
+  // Board save feedback for the docs header (feedback 218): idle → saving → saved | error.
+  const boardSaveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const boardSaveError = ref('')
   let lastSelfEcho: { ids: string[]; revs: Record<string, number>; expires: number } | null = null
 
   let disposed = false
@@ -242,6 +245,8 @@ export function useProjectDocument(options: ProjectDocumentOptions) {
     saving.value = false
     saveError.value = ''
     externalUpdatePending.value = false
+    boardSaveState.value = 'idle'
+    boardSaveError.value = ''
   }
 
   /** PUT knowledge/file success: apply the projection and refresh tree metadata. */
@@ -315,6 +320,8 @@ export function useProjectDocument(options: ProjectDocumentOptions) {
   async function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
     const pid = projectId.value
     const boardPath = path.value
+    boardSaveState.value = 'saving'
+    boardSaveError.value = ''
     try {
       const result = await editBoard(pid, boardPath, ops)
       lastSelfEcho = {
@@ -327,8 +334,11 @@ export function useProjectDocument(options: ProjectDocumentOptions) {
       } catch {
         // Reload errors are shown by the board's own error state.
       }
+      boardSaveState.value = 'saved'
       return result
     } catch (cause) {
+      boardSaveState.value = 'error'
+      boardSaveError.value = errorMessage(cause)
       if (boardConflictActual(cause)) {
         try {
           await reloadBoard()
@@ -532,6 +542,9 @@ export function useProjectDocument(options: ProjectDocumentOptions) {
     dirty,
     // board live highlight
     boardHighlightIds,
+    // board save status (feedback 218)
+    boardSaveState,
+    boardSaveError,
     // actions
     reloadKnowledge,
     reloadFile,

@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pr-gate:
@@ -22,6 +22,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
+          # make gate diffs the PR against origin/main to pick the checks.
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
@@ -49,15 +51,46 @@ jobs:
         working-directory: web
         run: pnpm install --frozen-lockfile
 
-      - name: Run PR gate
+      - name: Compute check plan
+        env:
+          GATE_BASE: origin/main
         run: |
-          umask 022
-          make check
+          set -euo pipefail
+          node scripts/changed-checks.mjs --json --base "$GATE_BASE" > plan.json
+          cat plan.json
 
-      - name: Run contract suites
+      - name: Detect e2e checks in plan
+        id: plan
+        run: |
+          set -euo pipefail
+          needs_e2e="$(python3 -c 'import json; p=json.load(open("plan.json")); items=p.get("plan") or []; blob=" ".join(str(i.get(k,"")) for i in items for k in ("id","command","reason")).lower(); print("true" if ("e2e" in blob or "playwright" in blob) else "false")')"
+          echo "needs_e2e=$needs_e2e" >> "$GITHUB_OUTPUT"
+          echo "e2e dependencies needed: $needs_e2e"
+
+      - name: Install e2e dependencies
+        if: steps.plan.outputs.needs_e2e == 'true'
+        working-directory: test/e2e
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        if: steps.plan.outputs.needs_e2e == 'true'
+        working-directory: test/e2e
+        run: npx playwright install --with-deps chromium
+
+      # e2e specs start a real hub from bin/agent-groups (test/e2e/global-setup.mjs);
+      # build it once here when the plan runs e2e so `make gate` has the binary.
+      - name: Build hub for e2e
+        if: steps.plan.outputs.needs_e2e == 'true'
         run: |
           umask 022
-          make test-contract
+          make build
+
+      - name: Run gate
+        env:
+          GATE_BASE: origin/main
+        run: |
+          umask 022
+          make gate
 
   main-verify:
     if: github.event_name == 'push'
@@ -66,6 +99,8 @@ jobs:
     env:
       # Hosted runners have few cores; two shards keep the E2E suite from
       # saturating local Hub/Node RPC on slow machines (default is 4 locally).
+      # `make verify` ends in `make test-frontend SKIP_BUILD=1 ONLY=e2e`,
+      # which reads E2E_SHARDS and reuses the build from test-distributed.
       E2E_SHARDS: "2"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -117,6 +152,32 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ci-verify-log
-          path: verify.log
+          path: |
+            verify.log
+            .dev/evidence/verify-*
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Show failed verify stage logs
+        if: failure()
+        run: |
+          set -euo pipefail
+          for d in .dev/evidence/verify-*; do
+            [ -d "$d" ] || continue
+            for f in "$d"/*.log; do
+              [ -f "$f" ] || continue
+              if grep -qE '^(--- FAIL|FAIL[[:space:]]|FAILED stage=|.*\[[0-9]+/[0-9]+\] FAILED)' "$f"; then
+                echo "=== $f ==="
+                tail -n 60 "$f"
+              fi
+            done
+          done
+
+      - name: Upload frontend verification summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-frontend-summary
+          path: .dev/test-frontend
           if-no-files-found: ignore
           retention-days: 14

@@ -606,6 +606,8 @@ function onCardClick(): void {
   margin-bottom: var(--space-1-5);
 }
 .request-kind {
+  flex: 0 0 auto;
+  white-space: nowrap;
   font-family: var(--mono);
   font-size: 9.5px;
   letter-spacing: .08em;
@@ -635,7 +637,7 @@ function onCardClick(): void {
   text-decoration: none;
 }
 .request-title--link:hover { text-decoration: underline; }
-.request-chevron { color: var(--muted); font-size: 12px; margin-left: var(--space-1); }
+.request-chevron { flex: 0 0 auto; color: var(--muted); font-size: 12px; margin-left: var(--space-1); }
 .request-divider { height: 1px; background: var(--hair); margin: var(--space-2-5) 0; }
 .request-body-wrap { min-width: 0; }
 .request-body { font-size: 11px; line-height: 1.6; color: var(--ink-2); overflow-wrap: anywhere; }
@@ -709,6 +711,8 @@ function onCardClick(): void {
   align-items: center;
   gap: var(--space-2);
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   padding: 0;
   border: none;
   background: none;
@@ -718,11 +722,12 @@ function onCardClick(): void {
   text-align: left;
   cursor: pointer;
 }
-.request-verdict { font-weight: 700; }
+.request-verdict { flex: 0 0 auto; font-weight: 700; }
 .request-card--approved .request-verdict { color: var(--green); }
 .request-card--rejected .request-verdict { color: var(--red); }
 .request-decided-line .request-title {
   flex: 1 1 auto;
+  display: block;
   font-weight: 500;
 }
 .request-decided-meta {
@@ -732,7 +737,7 @@ function onCardClick(): void {
   white-space: nowrap;
 }
 .request-decided-by { color: var(--ink-2); }
-.request-withdrawn-label { font-weight: 600; color: var(--muted); }
+.request-withdrawn-label { flex: 0 0 auto; white-space: nowrap; font-weight: 600; color: var(--muted); }
 .request-withdrawn-line .request-title { flex: 1 1 auto; color: var(--muted); }
 .request-reason {
   margin: var(--space-2) 0 0;

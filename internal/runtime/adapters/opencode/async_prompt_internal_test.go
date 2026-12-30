@@ -23,6 +23,11 @@ func writeInternalDelayFile(t *testing.T, path string, ms int) {
 	}
 }
 
+// slowPromptDelayMs holds the fake server's POST /prompt well past the test's
+// setup horizon (waitRecord + delay-file write + cancel/stop under load), so a
+// "slow prompt" is still in flight when the test times it out or stops it.
+const slowPromptDelayMs = 30_000
+
 func waitInternalRecord(t *testing.T, recordPath, typ string, pred func(map[string]any) bool, timeout time.Duration) map[string]any {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -124,7 +129,7 @@ func TestDefaultPromptTimeoutBelowUpstreamAckBudget(t *testing.T) {
 func TestSlowPromptTimesOutWithinBudget(t *testing.T) {
 	recordPath := filepath.Join(t.TempDir(), "record.jsonl")
 	delayFile := filepath.Join(t.TempDir(), "prompt-delay")
-	writeInternalDelayFile(t, delayFile, 3000)
+	writeInternalDelayFile(t, delayFile, slowPromptDelayMs)
 	t.Setenv("FAKE_OPENCODE_RECORD", recordPath)
 	t.Setenv("FAKE_OPENCODE_PROMPT_DELAY_FILE", delayFile)
 
@@ -389,7 +394,7 @@ func TestPromptIDFor(t *testing.T) {
 func TestPromptGoroutineReclaimedOnStop(t *testing.T) {
 	recordPath := filepath.Join(t.TempDir(), "record.jsonl")
 	delayFile := filepath.Join(t.TempDir(), "prompt-delay")
-	writeInternalDelayFile(t, delayFile, 5000)
+	writeInternalDelayFile(t, delayFile, slowPromptDelayMs)
 	t.Setenv("FAKE_OPENCODE_RECORD", recordPath)
 	t.Setenv("FAKE_OPENCODE_PROMPT_DELAY_FILE", delayFile)
 

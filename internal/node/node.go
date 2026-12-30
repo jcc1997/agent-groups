@@ -160,11 +160,130 @@ type runtimeCapability struct {
 	ModelsFetchedAt string   `json:"modelsFetchedAt,omitempty"`
 }
 
+// capabilitiesCacheTTL is how long a runtime CLI detection is reused across
+// Capabilities calls. It matches detect.New()'s 30s cache window; tests may
+// shorten it.
+var capabilitiesCacheTTL = 30 * time.Second
+
+// capabilitiesDetector probes runtime CLIs with detect's default 2s per-CLI
+// timeout.
+var capabilitiesDetector = detect.New()
+
+// capabilitiesProbe performs one runtime CLI detection. Tests may replace it
+// to simulate slow probes without shelling out.
+var capabilitiesProbe = func(ctx context.Context) shared.RuntimeDetection {
+	return capabilitiesDetector.Detect(ctx)
+}
+
+var (
+	capabilitiesMu       sync.Mutex
+	capabilitiesCached   shared.RuntimeDetection
+	capabilitiesCachedAt time.Time
+	capabilitiesInflight chan struct{}
+)
+
+// detectRuntimes returns cached runtime detection and collapses concurrent
+// probes into one (singleflight). The probe is detached from the caller's
+// cancellation so one canceled caller cannot poison the shared cache; detect's
+// own per-CLI timeout still bounds every probe.
+func detectRuntimes(ctx context.Context) shared.RuntimeDetection {
+	capabilitiesMu.Lock()
+	if capabilitiesCached != nil && time.Since(capabilitiesCachedAt) < capabilitiesCacheTTL {
+		out := capabilitiesCached
+		capabilitiesMu.Unlock()
+		return out
+	}
+	if wait := capabilitiesInflight; wait != nil {
+		capabilitiesMu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+		}
+		capabilitiesMu.Lock()
+		out := capabilitiesCached
+		capabilitiesMu.Unlock()
+		if out == nil {
+			return shared.RuntimeDetection{}
+		}
+		return out
+	}
+	wait := make(chan struct{})
+	capabilitiesInflight = wait
+	capabilitiesMu.Unlock()
+
+	out := capabilitiesProbe(context.WithoutCancel(ctx))
+
+	capabilitiesMu.Lock()
+	capabilitiesCached = out
+	capabilitiesCachedAt = time.Now()
+	capabilitiesInflight = nil
+	close(wait)
+	capabilitiesMu.Unlock()
+	return out
+}
+
+// CapabilitiesSnapshot returns the most recent capabilities snapshot without
+// blocking on CLI probes, and kicks off a single asynchronous refresh when the
+// cached detection is missing or stale. Heartbeats use this so a slow runtime
+// probe can never stall the heartbeat loop.
+func CapabilitiesSnapshot() json.RawMessage {
+	capabilitiesMu.Lock()
+	det := capabilitiesCached
+	fresh := det != nil && time.Since(capabilitiesCachedAt) < capabilitiesCacheTTL
+	if !fresh && capabilitiesInflight == nil {
+		wait := make(chan struct{})
+		capabilitiesInflight = wait
+		go func() {
+			out := capabilitiesProbe(context.Background())
+			capabilitiesMu.Lock()
+			capabilitiesCached = out
+			capabilitiesCachedAt = time.Now()
+			capabilitiesInflight = nil
+			close(wait)
+			capabilitiesMu.Unlock()
+		}()
+	}
+	capabilitiesMu.Unlock()
+	if det == nil {
+		det = shared.RuntimeDetection{}
+	}
+	return encodeCapabilities(det)
+}
+
+// resetCapabilitiesCacheForTest clears the shared detection cache (and waits
+// briefly for an in-flight probe) so tests that change PATH or stub runtimes
+// start from a clean slate.
+func resetCapabilitiesCacheForTest() {
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		capabilitiesMu.Lock()
+		wait := capabilitiesInflight
+		capabilitiesMu.Unlock()
+		if wait == nil || time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-wait:
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	capabilitiesMu.Lock()
+	capabilitiesCached = nil
+	capabilitiesCachedAt = time.Time{}
+	capabilitiesInflight = nil
+	capabilitiesMu.Unlock()
+	capabilitiesDetector.Invalidate()
+}
+
 // Capabilities detects local runtime CLIs and packages them for node.hello and
-// HTTP heartbeat. The in-process fake runtime is advertised only when
-// AG_E2E_FAKE_RUNTIME=1 (local E2E / dev); real runtimes are always detected.
+// HTTP heartbeat. Detection is cached, and concurrent callers share one probe.
+// The in-process fake runtime is advertised only when AG_E2E_FAKE_RUNTIME=1
+// (local E2E / dev); real runtimes are always detected.
 func Capabilities(ctx context.Context) json.RawMessage {
-	detection := detect.New().Detect(ctx)
+	return encodeCapabilities(detectRuntimes(ctx))
+}
+
+func encodeCapabilities(detection shared.RuntimeDetection) json.RawMessage {
 	out := struct {
 		Runtimes []runtimeCapability `json:"runtimes"`
 		// ToolOutput advertises support for hub.tool.output.write: the node

@@ -2047,6 +2047,13 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.4em), transparent 100%);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 3.4em), transparent 100%);
 }
+/* Feedback 224: a collapsed bubble in the CoS floating chat paints its own
+   surface, so the transparent bottom mask reads as a dirty gradient there.
+   Keep the clip + expand control, but drop the mask in the CoS timeline. */
+.cos-chat-timeline .msg-collapse.is-collapsed {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
 .msg-expand-btn {
   display: inline-flex;
   align-items: center;

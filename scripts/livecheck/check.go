@@ -160,7 +160,7 @@ type playbookResult struct {
 	LiveBytes     int
 	RepoSHA       string
 	LiveSHA       string
-	BodyEqual     bool
+	RepoIsPointer bool
 	HasProvenance bool
 	SourceCommit  string
 	SourceSHA     string
@@ -169,64 +169,51 @@ type playbookResult struct {
 	Problems      []string
 }
 
-// evaluatePlaybook compares the repo Playbook with the live project-knowledge
-// copy: the live body (after its provenance comment) must equal the repo text,
-// and the provenance must carry the current source sha256/commit/version.
+// evaluatePlaybook checks the Playbook drift contract after 2026-12-29
+// (docs/information-architecture.md §3–§5.4): the Hub project Playbook is the
+// single authoritative source, so the repo Playbook file must be only a short
+// pointer page and the live project Playbook must be present and non-empty.
+// The repo text is no longer compared with the live body. If the live copy
+// still carries an optional provenance block, its fields are syntax-checked
+// only; provenance is not required and its sha256 is not compared to the repo
+// (the repo page is a pointer, not the source text).
 func evaluatePlaybook(repoContent []byte, liveContent string) playbookResult {
 	repoNorm := normalizePlain(string(repoContent))
-	liveNormRaw := normalizePlain(liveContent)
 	res := playbookResult{
-		RepoBytes: len(repoNorm),
-		LiveBytes: len(liveNormRaw),
-		RepoSHA:   sha256Hex(repoContent),
-		LiveSHA:   sha256Hex([]byte(liveNormRaw)),
+		RepoBytes:     len(repoNorm),
+		RepoSHA:       sha256Hex(repoContent),
+		RepoIsPointer: isPlaybookPointerPage(repoContent),
 	}
 	prov, body, has := splitPlaybookProvenance(liveContent)
-	res.HasProvenance = has
 	bodyNorm := normalizePlain(body)
-	res.BodyEqual = repoNorm == bodyNorm
-	if !res.BodyEqual {
-		detail := "body differs"
-		if d := firstDiffLine(repoNorm, bodyNorm); d != "" {
-			detail += " (" + d + ")"
+	res.LiveBytes = len(bodyNorm)
+	res.LiveSHA = sha256Hex([]byte(bodyNorm))
+	res.HasProvenance = has
+	if !res.RepoIsPointer {
+		res.Problems = append(res.Problems, "docs/project/playbook.md must be a short pointer page to the Hub project Playbook (the single authoritative source)")
+	}
+	if bodyNorm == "" {
+		res.Problems = append(res.Problems, "live project Playbook is empty")
+	}
+	if has {
+		res.SourceCommit = prov["source_commit"]
+		res.SourceSHA = prov["source_sha256"]
+		res.Version = prov["playbook_version"]
+		res.SyncedAt = prov["synced_at"]
+		if v := prov["source_commit"]; v != "" && !sourceCommitRe.MatchString(v) {
+			res.Problems = append(res.Problems, fmt.Sprintf("source_commit=%q is not a 7-40 hex git commit", v))
 		}
-		res.Problems = append(res.Problems, detail)
-	}
-	if !has {
-		res.Problems = append(res.Problems, "live playbook has no agent-groups:playbook-source provenance block")
-		return res
-	}
-	for _, k := range []string{"source_path", "source_commit", "source_sha256", "playbook_version", "synced_at"} {
-		if strings.TrimSpace(prov[k]) == "" {
-			res.Problems = append(res.Problems, "provenance missing "+k)
+		if v := prov["source_sha256"]; v != "" && !sourceSHA256Re.MatchString(v) {
+			res.Problems = append(res.Problems, fmt.Sprintf("source_sha256=%q is not a sha256 hex digest", v))
+		}
+		if ts := prov["synced_at"]; ts != "" {
+			if _, err := time.Parse(time.RFC3339, ts); err != nil {
+				res.Problems = append(res.Problems, fmt.Sprintf("synced_at=%q is not RFC3339", ts))
+			}
 		}
 	}
-	res.SourceCommit = prov["source_commit"]
-	res.SourceSHA = prov["source_sha256"]
-	res.Version = prov["playbook_version"]
-	res.SyncedAt = prov["synced_at"]
-	if got, want := prov["source_path"], repoPlaybookPath; got != "" && got != want {
-		res.Problems = append(res.Problems, fmt.Sprintf("source_path=%q want %q", got, want))
-	}
-	if !sourceCommitRe.MatchString(prov["source_commit"]) {
-		res.Problems = append(res.Problems, fmt.Sprintf("source_commit=%q is not a 7-40 hex git commit", prov["source_commit"]))
-	}
-	if !sourceSHA256Re.MatchString(prov["source_sha256"]) {
-		res.Problems = append(res.Problems, fmt.Sprintf("source_sha256=%q is not a sha256 hex digest", prov["source_sha256"]))
-	} else if prov["source_sha256"] != res.RepoSHA {
-		res.Problems = append(res.Problems, fmt.Sprintf("source_sha256=%s does not match current repo sha256=%s (stale sync)", prov["source_sha256"], res.RepoSHA))
-	}
-	if want := playbookVersion(repoContent); want != "" {
-		if got := prov["playbook_version"]; got != want {
-			res.Problems = append(res.Problems, fmt.Sprintf("playbook_version=%q want %q (from repo H1)", got, want))
-		}
-	} else {
-		res.Problems = append(res.Problems, "cannot parse a (vX.Y) version from repo Playbook H1")
-	}
-	if ts := prov["synced_at"]; ts != "" {
-		if _, err := time.Parse(time.RFC3339, ts); err != nil {
-			res.Problems = append(res.Problems, fmt.Sprintf("synced_at=%q is not RFC3339", ts))
-		}
+	if res.Version == "" {
+		res.Version = playbookVersion([]byte(bodyNorm))
 	}
 	res.OK = len(res.Problems) == 0
 	return res
@@ -416,7 +403,8 @@ func runCheck(args []string) int {
 		}
 	}
 
-	// 2) Repo Playbook ↔ live project-knowledge Playbook (after provenance strip).
+	// 2) Repo Playbook must be a pointer page; live Hub project Playbook is the
+	// single authoritative source (must be readable and non-empty).
 	projectID, err := resolveProjectID(ctx, client, cf.projectID)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "livecheck check:", err)
@@ -438,8 +426,8 @@ func runCheck(args []string) int {
 		pbStatus = "DRIFT"
 		drift++
 	}
-	fmt.Printf("PLAYBOOK %-5s project=%s repo=%dB sha256=%s live=%dB sha256=%s provenance=%v source_commit=%s source_sha256=%s version=%s synced_at=%s\n",
-		pbStatus, projectID, pb.RepoBytes, pb.RepoSHA, pb.LiveBytes, pb.LiveSHA, pb.HasProvenance, pb.SourceCommit, pb.SourceSHA, pb.Version, pb.SyncedAt)
+	fmt.Printf("PLAYBOOK %-5s project=%s repo=%dB pointer=%v live=%dB sha256=%s provenance=%v version=%s source_commit=%s synced_at=%s\n",
+		pbStatus, projectID, pb.RepoBytes, pb.RepoIsPointer, pb.LiveBytes, pb.LiveSHA, pb.HasProvenance, pb.Version, pb.SourceCommit, pb.SyncedAt)
 	for _, p := range pb.Problems {
 		fmt.Printf("      problem: %s\n", p)
 	}
@@ -453,6 +441,6 @@ func runCheck(args []string) int {
 		fmt.Printf("RESULT: DRIFT — %d finding(s); exit 1\n", drift)
 		return 1
 	}
-	fmt.Println("RESULT: OK — skill bodies, playbook + provenance, and docs anchors match")
+	fmt.Println("RESULT: OK — skill bodies, Hub Playbook (repo pointer page), and docs anchors match")
 	return 0
 }

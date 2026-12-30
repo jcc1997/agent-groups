@@ -265,7 +265,11 @@ func TestRoomMembersStatusesArchivedDanglingAndOrder(t *testing.T) {
 	niumas := make([]string, 0, 5)
 	officeRoom := ""
 	for i := 0; i < 5; i++ {
+		before := e.app.Bus().LastID()
 		id, room := e.createNiuma(leader, fmt.Sprintf("Niuma %d", i+1))
+		// createNiuma queues an async ready event; let it apply before the
+		// test writes any status directly (a late ready would reset it to idle).
+		waitRuntimeReadyApplied(t, e.app.Bus(), before, id)
 		niumas = append(niumas, id)
 		officeRoom = room
 		waitRoomMemberStatus(t, e, id, shared.AgentIdle)

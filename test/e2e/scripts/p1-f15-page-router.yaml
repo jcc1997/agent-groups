@@ -29,7 +29,9 @@ CoS:
         action: push
         to: "/agents/xiaozhou#model"
       save: 跳转1
-    - wait: 500ms
+    # Leave the config page up long enough for the spec's model-field checks
+    # (~a few assertions) before jumping again under load.
+    - wait: 5s
     - page_router:
         action: push
         to: "/projects/$项目.id/issues/iss_f15_missing"
