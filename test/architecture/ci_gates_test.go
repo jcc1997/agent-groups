@@ -337,6 +337,22 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 		t.Errorf("%s: push.branches = %v, want main (release requires ancestry on main)", rel, branches)
 	}
 
+	// Concurrency: PR runs may cancel older runs of the same PR, but a main
+	// push must not cancel an in-flight main-verify (main must finish its full
+	// verify so tag candidates have a complete main-verify log). Scope the
+	// group by event + ref so pull_request and push runs never share a group.
+	concurrency := mapGet(doc, "concurrency")
+	if concurrency == nil {
+		t.Fatalf("%s: missing concurrency:", rel)
+	}
+	if group := scalarString(mapGet(concurrency, "group")); !strings.Contains(group, "github.ref") || !strings.Contains(group, "github.event_name") {
+		t.Errorf("%s: concurrency.group = %q, want an event+ref scoped group", rel, group)
+	}
+	cancel := scalarString(mapGet(concurrency, "cancel-in-progress"))
+	if !strings.Contains(cancel, "github.event_name") || !strings.Contains(cancel, "pull_request") {
+		t.Errorf("%s: concurrency.cancel-in-progress = %q, want cancel only for pull_request events (a main push must not cancel main-verify)", rel, cancel)
+	}
+
 	jobs := workflowJobs(t, doc)
 	assertJobsHaveTimeout(t, rel, jobs)
 
