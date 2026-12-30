@@ -80,6 +80,15 @@ func (a *App) compactStateFor(agentID string) (compactIntent, bool) {
 	return intent, ok
 }
 
+// compactBlocksDelivery reports whether a compact intent is currently running
+// for agentID (#54 C2b). While compaction runs, new deliveries stay pending in
+// seq order (processReplayRowLocked returns replayDeferred) and are drained by
+// finishCompact; compaction must never interleave with a new turn.
+func (a *App) compactBlocksDelivery(agentID string) bool {
+	intent, ok := a.compactStateFor(agentID)
+	return ok && intent.State == compactStateRunning
+}
+
 // updateCompactIntent applies fn to the agent's existing intent under the lock
 // and returns the updated snapshot (ok=false when no intent exists).
 func (a *App) updateCompactIntent(agentID string, fn func(*compactIntent)) (compactIntent, bool) {
@@ -244,6 +253,10 @@ func (a *App) finishCompact(ctx context.Context, agentID string, cause error) {
 	}
 	a.auditCompact(ctx, compactSystemActor, action, agentID, intent, extra)
 	a.sendCompactNotice(ctx, agentID, intent)
+	// Compaction ended (done or failed): resume deliveries that queued while it
+	// ran (they stayed pending in seq order) and re-check the idle notice push.
+	a.kickPendingDrain(agentID)
+	a.scheduleNoticeCheck(ctx, agentID)
 }
 
 // compactFailureReason turns a Compact error into a short, single-line,
@@ -292,11 +305,17 @@ func compactNoticeText(agent shared.Agent, intent compactIntent) (string, string
 // CoS Chat receipt instead.
 func (a *App) sendCompactNotice(ctx context.Context, agentID string, intent compactIntent) {
 	requester := strings.TrimSpace(intent.RequestedBy)
-	if requester == "" || requester == shared.BossMemberID {
+	if requester == "" {
 		return
 	}
 	agent, found, err := a.store.GetAgent(ctx, agentID)
 	if err != nil || !found {
+		return
+	}
+	if requester == shared.BossMemberID {
+		// The Boss has no agent notice inbox: the /compact completion/failure
+		// feedback is posted visibly in the CoS Chat instead (#54 C2b).
+		a.postBossCompactResult(ctx, agent, intent)
 		return
 	}
 	message, hint := compactNoticeText(agent, intent)
