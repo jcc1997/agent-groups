@@ -195,6 +195,8 @@ curl -fsS https://<domain>/api/v1/health
 
 **常规升级只走 Actions**：推送 `v*` 标签或手动触发 `.github/workflows/release.yml`（唯一常规发布入口；两者都会在 ancestry 与同 SHA verify 通过后进入 `production` environment 再部署到默认主机；需要 `DEPLOY_SSH_KEY`/`DEPLOY_KNOWN_HOSTS` secrets，且管理员已在 GitHub 远端配置 `production` 的 required reviewers；当前 private 仓库 Boss 已确认 2026-12-28 本轮不做这些远端配置，此时以 Actions 同 SHA `make verify` 证据 + Boss 授权为准，**不因此改用本地 deploy.sh 做常规发布**）。本地 `scripts/deploy.sh` **仅作为紧急回退/事故路径**（需 Boss 授权，不用于常规发布，边界见 [release.md](release.md)「发布」）。紧急回退/事故时的本地命令（保留作为应急依据）：
 
+**发布火车（main 不等发布）**：main 持续合并 PR，不被候选发布测试阻塞；授权后在合适节点对 main 的一个 SHA 打**不可变** `v*` tag（用户可见批次先过 preview / Boss 验收；infra/内部修复由 CoS 按同 SHA 证据验收），`release.yml` 自动 `ancestry → verify → build → deploy`，通过即自动发布。tag 失败或部署异常即**放弃该 tag**（不部署/不自动回滚、不复用：不重跑、不重打同名 tag）；修复合入 main 后对新 SHA 打新 tag。tag 与 `workflow_dispatch` 共用 `concurrency: agent-groups-deploy`（`cancel-in-progress: false`）并发锁，一次只允许一个生产部署。详见 [release.md](release.md)「发布火车」与 [ci.md](ci.md)「发布火车语义」。
+
 ```bash
 # 构建机（Linux 或 macOS 均可）：同时生成 bin/agent-groups、node-dist（manifest + 4 平台）、
 # checksum 与 dist/build-info.json
