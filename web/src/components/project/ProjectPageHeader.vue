@@ -36,7 +36,7 @@ const props = defineProps<{
           :aria-label="props.backTitle || props.backLabel"
           @click="props.onBack?.()"
         >
-          <Icon name="arrow-left" :size="20" class="project-back-icon" />
+          <Icon name="arrow-left" :size="24" class="project-back-icon" />
           <span class="project-back-caption" data-testid="project-back-caption">{{ props.backLabel }}</span>
         </button>
       </div>
@@ -82,7 +82,7 @@ const props = defineProps<{
   gap: var(--space-4);
   min-width: 0;
   min-height: 66px;
-  flex: 1 1 auto;
+  flex: 1 1 0;
 }
 .project-page-head-back {
   display: flex;
@@ -101,7 +101,7 @@ const props = defineProps<{
   min-width: 44px;
   height: 48px;
   min-height: 48px;
-  padding: 2px 6px 4px;
+  padding: 2px 2px 4px;
   border: 1px solid transparent;
   border-radius: 10px;
   background: transparent;
@@ -123,13 +123,14 @@ const props = defineProps<{
 }
 .project-back-icon {
   flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
-  margin: 0;
+  width: 24px;
+  height: 24px;
+  /* Pull the arrow to the left edge of the column (221). */
+  margin: 0 0 0 calc(var(--space-3) * -1);
   color: var(--copper-ink);
 }
 .project-back-caption {
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1.3;
   text-align: center;
   color: var(--muted);
@@ -137,6 +138,7 @@ const props = defineProps<{
 }
 .project-page-head-copy {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   min-width: 0;
   flex: 1 1 auto;
@@ -183,10 +185,10 @@ const props = defineProps<{
 }
 @media (max-width: 720px) {
   .project-page-head {
-    flex-wrap: wrap;
+    gap: var(--space-2);
   }
-  .project-locator-actions {
-    margin-left: 0;
+  .project-page-head-main {
+    gap: var(--space-2-5);
   }
 }
 </style>
