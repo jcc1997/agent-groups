@@ -432,7 +432,7 @@ function selectKnowledgeFile(path: string): void {
         <Button size="sm" variant="solid" data-testid="projects-create-empty" :on-click="openCreate">＋ 新建项目</Button>
       </EmptyState>
 
-      <nav v-else class="project-list project-list-page" aria-label="项目列表" data-testid="project-rail">
+      <nav v-else class="project-list project-list-page list-surface" aria-label="项目列表" data-testid="project-rail">
         <div class="project-rail-head">
           <span class="project-rail-label">项目</span>
           <label class="project-rail-filter">
@@ -449,11 +449,13 @@ function selectKnowledgeFile(path: string): void {
           </label>
         </div>
 
-        <p
+        <EmptyState
           v-if="!visibleProjects.length"
           class="project-rail-empty"
+          title="没有显示的项目"
+          description="「状态」选择「全部（含已归档）」可查看已归档项目。"
           data-testid="project-rail-empty"
-        >没有显示的项目；「状态」选择「全部（含已归档）」可查看已归档项目。</p>
+        />
 
         <div
           v-for="item in visibleProjects"
@@ -834,16 +836,23 @@ function selectKnowledgeFile(path: string): void {
   min-width: 0;
 }
 .project-list-page {
-  border-right: 0;
+  border: 1px solid var(--hair);
+  border-radius: var(--list-radius);
+  background: var(--list-surface-bg);
   padding-right: 0;
+}
+@media (min-width: 721px) {
+  .project-list-page {
+    overflow: hidden;
+  }
 }
 .project-rail-head {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: var(--space-2);
-  margin-bottom: var(--space-2);
-  padding-bottom: var(--space-1-5);
+  margin-bottom: 0;
+  padding: var(--space-2) var(--list-row-px) var(--space-1-5);
   border-bottom: 1px solid var(--hair);
 }
 .project-rail-label {
@@ -879,15 +888,14 @@ function selectKnowledgeFile(path: string): void {
   outline-offset: 1px;
 }
 .project-rail-empty {
-  margin: var(--space-2) 0;
-  padding: 0 var(--space-1);
-  font-size: 10.5px;
-  line-height: 1.55;
-  color: var(--muted);
+  margin: var(--space-3) var(--list-row-px);
 }
 .project-group {
   border-bottom: 1px solid var(--hair);
   min-width: 0;
+}
+.project-group:last-child {
+  border-bottom: 0;
 }
 .project-row-item {
   display: flex;
@@ -895,19 +903,25 @@ function selectKnowledgeFile(path: string): void {
   gap: var(--space-2);
   width: 100%;
   min-width: 0;
+  min-height: var(--list-row-min-height);
   border: 0;
   background: none;
-  padding: var(--space-2-25) var(--space-1-5);
+  padding: var(--list-row-py) var(--list-row-px);
   text-align: left;
   color: var(--ink-2);
   cursor: pointer;
+  transition: background .12s var(--ease);
 }
 .project-row-item:hover {
-  background: var(--sheet-2);
+  background: var(--list-row-hover);
 }
 .project-row-item.active {
-  background: var(--sheet-2);
+  background: var(--list-row-hover);
   color: var(--ink);
+}
+.project-row-item:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: -2px;
 }
 .project-row-main {
   display: grid;
@@ -920,13 +934,13 @@ function selectKnowledgeFile(path: string): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: var(--list-title-size);
+  font-weight: var(--list-title-weight);
   color: var(--ink);
 }
 .project-row-counts {
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--list-badge-size);
   line-height: 1.4;
   color: var(--muted);
   white-space: nowrap;
@@ -935,11 +949,11 @@ function selectKnowledgeFile(path: string): void {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  padding: 0 4px;
+  padding: var(--list-pill-py) var(--list-badge-px);
   border: 1px solid var(--hair-strong);
-  border-radius: 3px;
+  border-radius: var(--list-badge-radius);
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: var(--list-badge-size);
   line-height: 1.5;
   color: var(--muted);
   white-space: nowrap;
