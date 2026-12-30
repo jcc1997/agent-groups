@@ -197,7 +197,7 @@ const layoutRef = ref<HTMLElement | null>(null)
 const toolsRef = ref<HTMLElement | null>(null)
 const activeToolId = ref('')
 const toolsStyle = ref<Record<string, string>>({})
-const TOOL_GUTTER = 84
+const TOOL_GUTTER = 60
 /* The pointer briefly leaves the block while crossing the gutter gap towards
    the toolbar (feedback 206); delay the hide so entering the toolbar cancels it. */
 const TOOLS_HIDE_DELAY = 160
@@ -1703,9 +1703,9 @@ function setFlash(id: string): void {
   }, 2000)
 }
 
-function scrollToNode(id: string): boolean {
+function scrollToNode(id: string, flash = false): boolean {
   if (!hasNode(id)) return false
-  setFlash(id)
+  if (flash) setFlash(id)
   void nextTick(() => {
     const target = findNodeElement(id)
     if (target) scrollElementIntoView(target, { behavior: 'smooth', block: 'start' })
@@ -1743,7 +1743,7 @@ function writeHash(id: string): void {
 }
 
 function focusNode(id: string, updateHash = false): void {
-  const ok = scrollToNode(id)
+  const ok = scrollToNode(id, true)
   if (!ok) return
   hashApplied = true
   if (updateHash) writeHash(id)
@@ -2467,8 +2467,8 @@ onBeforeUnmount(() => {
   align-items: start;
   min-width: 0;
   padding-left: var(--board-tools-gutter);
-  --board-tools-gutter: 84px;
-  --board-toc-width: 184px;
+  --board-tools-gutter: 60px;
+  --board-toc-width: 172px;
 }
 /* The TOC floats over the right side; it never reserves a column, so the
    board content grows into the available width (feedback 205). */
@@ -2511,7 +2511,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-1);
-  padding: 2px 0 6px var(--space-2);
+  padding: 2px 0 4px var(--space-2);
   border-bottom: 1px solid var(--hair);
 }
 .board-toc-head--collapsed {
@@ -2718,21 +2718,21 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   flex-wrap: wrap;
   gap: var(--space-1);
-  margin-top: var(--space-1);
+  margin-top: 0;
 }
 .docs-board-append-input {
   flex: 1 1 240px;
   min-width: 0;
   min-height: 24px;
   margin: 0;
-  padding: 4px 0;
+  padding: 2px 0;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--ink);
   font-family: var(--sans);
-  font-size: 13px;
-  line-height: 1.65;
+  font-size: 14px;
+  line-height: 1.55;
   resize: none;
   overflow: hidden;
 }
@@ -2919,8 +2919,8 @@ onBeforeUnmount(() => {
   background: transparent;
   color: inherit;
   font-family: var(--sans);
-  font-size: 13px;
-  line-height: 1.65;
+  font-size: 14px;
+  line-height: 1.55;
   resize: none;
   overflow: hidden;
 }
@@ -3165,10 +3165,10 @@ onBeforeUnmount(() => {
 }
 .board-toc-nav {
   display: grid;
-  gap: 1px;
+  gap: 0;
   min-height: 0;
   overflow-y: auto;
-  padding-top: 6px;
+  padding-top: 4px;
 }
 .board-toc-item {
   appearance: none;
@@ -3179,8 +3179,8 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.45;
   text-align: left;
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

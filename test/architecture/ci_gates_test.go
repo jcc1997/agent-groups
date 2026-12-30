@@ -116,24 +116,26 @@ func jobSteps(job *yaml.Node) []*yaml.Node {
 }
 
 type workflowStep struct {
-	uses   string
-	name   string
-	run    string
-	ifCond string
-	env    *yaml.Node
-	with   *yaml.Node
+	uses            string
+	name            string
+	run             string
+	ifCond          string
+	continueOnError string
+	env             *yaml.Node
+	with            *yaml.Node
 }
 
 func decodeSteps(job *yaml.Node) []workflowStep {
 	var out []workflowStep
 	for _, s := range jobSteps(job) {
 		out = append(out, workflowStep{
-			uses:   scalarString(mapGet(s, "uses")),
-			name:   scalarString(mapGet(s, "name")),
-			run:    scalarString(mapGet(s, "run")),
-			ifCond: scalarString(mapGet(s, "if")),
-			env:    mapGet(s, "env"),
-			with:   mapGet(s, "with"),
+			uses:            scalarString(mapGet(s, "uses")),
+			name:            scalarString(mapGet(s, "name")),
+			run:             scalarString(mapGet(s, "run")),
+			ifCond:          scalarString(mapGet(s, "if")),
+			continueOnError: scalarString(mapGet(s, "continue-on-error")),
+			env:             mapGet(s, "env"),
+			with:            mapGet(s, "with"),
 		})
 	}
 	return out
@@ -601,5 +603,101 @@ func TestReleaseWorkflowGatesDeploy(t *testing.T) {
 	if !jobContainsSubstring(deploy, "${{ secrets.DEPLOY_SSH_KEY }}") ||
 		!jobContainsSubstring(deploy, "${{ secrets.DEPLOY_KNOWN_HOSTS }}") {
 		t.Errorf("%s deploy job: must configure deploy SSH from repository secrets", rel)
+	}
+}
+
+// TestReleaseWorkflowRetainsReleaseRecord guards the release-record wiring
+// added for issue #3 (T3c):
+//   - the deploy step tees scripts/deploy.sh output to deploy.log with
+//     pipefail so a failed deploy still leaves the log and its exit code;
+//   - an `if: always()` step runs scripts/release-record.sh, appends the
+//     Markdown to $GITHUB_STEP_SUMMARY and uploads a release-record-<version>
+//     artifact;
+//   - version/commit/runUrl are passed via env: (no ${{ }} in run:);
+//   - the verify log is downloaded best-effort (continue-on-error), so a
+//     missing artifact degrades verify evidence to 未知/未验证 without
+//     blocking the deploy.
+func TestReleaseWorkflowRetainsReleaseRecord(t *testing.T) {
+	const rel = ".github/workflows/release.yml"
+	doc, _ := loadWorkflowYAML(t, rel)
+	jobs := workflowJobs(t, doc)
+
+	deploy, ok := jobs["deploy"]
+	if !ok {
+		t.Fatalf("%s: missing deploy job", rel)
+	}
+	steps := decodeSteps(deploy)
+
+	// Deploy step: tee output to deploy.log and keep deploy.sh's exit code.
+	deployStep, ok := findStep(steps, func(s workflowStep) bool {
+		return strings.Contains(s.run, "scripts/deploy.sh")
+	})
+	if !ok {
+		t.Fatalf("%s deploy job: missing step running scripts/deploy.sh", rel)
+	}
+	for _, want := range []string{"pipefail", "tee deploy.log"} {
+		if !strings.Contains(deployStep.run, want) {
+			t.Errorf("%s deploy job: deploy step must contain %q (tee deploy.log with pipefail keeps log + exit code)", rel, want)
+		}
+	}
+
+	// Release record step: always() runs the generator and writes the summary.
+	recordStep, ok := findStep(steps, func(s workflowStep) bool {
+		return strings.Contains(s.run, "scripts/release-record.sh")
+	})
+	if !ok {
+		t.Fatalf("%s deploy job: missing step running scripts/release-record.sh", rel)
+	}
+	if recordStep.ifCond != "always()" {
+		t.Errorf("%s deploy job: release-record step if = %q, want always()", rel, recordStep.ifCond)
+	}
+	for _, want := range []string{
+		"--deploy-log deploy.log",
+		"--build-info dist/build-info.json",
+		"--run-url \"$RUN_URL\"",
+		"--out-dir dist/release-record",
+		"GITHUB_STEP_SUMMARY",
+	} {
+		if !strings.Contains(recordStep.run, want) {
+			t.Errorf("%s deploy job: release-record step script must contain %q", rel, want)
+		}
+	}
+	// Version/commit/runUrl must come through env:, never ${{ }} in run:.
+	for _, key := range []string{"VERSION_LABEL", "TARGET_SHA", "RUN_URL"} {
+		if scalarString(mapGet(recordStep.env, key)) == "" {
+			t.Errorf("%s deploy job: release-record step must pass %s via env:", rel, key)
+		}
+	}
+
+	// Verify log is best-effort: downloaded but must not block the deploy.
+	verifyLogDownload, ok := findStep(steps, func(s workflowStep) bool {
+		return usesAction(s, "actions/download-artifact") &&
+			scalarString(mapGet(s.with, "name")) == "release-verify-log"
+	})
+	if !ok {
+		t.Errorf("%s deploy job: must download release-verify-log for verify.logSha256", rel)
+	} else if verifyLogDownload.continueOnError != "true" {
+		t.Errorf("%s deploy job: release-verify-log download must set continue-on-error: true so a missing log cannot block deploy", rel)
+	}
+	if !strings.Contains(recordStep.run, "--verify-log") {
+		t.Errorf("%s deploy job: release-record step must pass --verify-log when the verify log is available", rel)
+	}
+
+	// Release record artifact must be uploaded even when the deploy failed.
+	uploadStep, ok := findStep(steps, func(s workflowStep) bool {
+		return usesAction(s, "actions/upload-artifact") &&
+			strings.Contains(scalarString(mapGet(s.with, "name")), "release-record")
+	})
+	if !ok {
+		t.Fatalf("%s deploy job: must upload release-record artifact", rel)
+	}
+	if uploadStep.ifCond != "always()" {
+		t.Errorf("%s deploy job: release-record upload if = %q, want always()", rel, uploadStep.ifCond)
+	}
+	if name := scalarString(mapGet(uploadStep.with, "name")); !strings.Contains(name, "release-record-") {
+		t.Errorf("%s deploy job: release-record artifact name = %q, want release-record-<version>", rel, name)
+	}
+	if path := scalarString(mapGet(uploadStep.with, "path")); !strings.Contains(path, "dist/release-record") {
+		t.Errorf("%s deploy job: release-record upload path = %q, want dist/release-record/", rel, path)
 	}
 }

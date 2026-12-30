@@ -145,9 +145,14 @@ function messageContextLabel(url: string): string {
 const seenCosIds = new Set<string>()
 let unreadSeeded = false
 watch(
-  () => messages.value,
-  (list) => {
+  [() => messages.value, initialised],
+  ([list, ready]) => {
     if (!unreadSeeded) {
+      // The immediate run happens while the boss room is still loading
+      // (empty list, not initialised yet). Wait for the first load to settle
+      // so existing history becomes the seen baseline instead of counting as
+      // unread after every refresh (feedback 226).
+      if (!ready && list.length === 0) return
       for (const message of list) if (message.id) seenCosIds.add(message.id)
       unreadSeeded = true
       return

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -640,6 +642,136 @@ describe('RequestCard pending state and actions', () => {
     expect(wrapper.find('[data-testid="request-waiting"]').exists()).toBe(false)
     await wrapper.get('[data-testid="request-summary"]').trigger('click')
     expect(wrapper.get('[data-testid="request-detail"]').text()).toContain('line 10')
+  })
+})
+
+describe('RequestCard decided/withdrawn summary line (issue #40)', () => {
+  beforeEach(() => {
+    mockFetch()
+  })
+
+  function requestCardSource(): string {
+    return readFileSync(resolve(process.cwd(), 'src/components/room/RequestCard.vue'), 'utf8')
+  }
+
+  function cssRule(source: string, selector: string): string {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return source.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? ''
+  }
+
+  function summaryChildClasses(wrapper: ReturnType<typeof mountRequest>): string[] {
+    return Array.from(wrapper.get('[data-testid="request-summary"]').element.children).map(
+      (node) => (node as HTMLElement).className,
+    )
+  }
+
+  it('keeps the approved summary line single-line: non-shrinking kind/meta + ellipsized title', async () => {
+    const longTitle = '这是一个非常非常长的标题用来验证截断不会把 kind 或 meta 挤成竖排'
+    const wrapper = mountRequest({
+      part: requestPart({ url: '', body: `${longTitle}\n第二行正文` }),
+      state: {
+        status: 'approved',
+        decidedBy: actorBoss,
+        decidedAt: TODAY_ISO,
+        result: { label: 'task 已完成' },
+      },
+    })
+    await flushPromises()
+
+    const summary = wrapper.get('[data-testid="request-summary"]')
+    expect(summary.element.tagName).toBe('BUTTON')
+    expect(summary.classes()).toContain('request-decided-line')
+    expect(summaryChildClasses(wrapper)).toEqual([
+      'request-verdict',
+      'request-kind',
+      'request-title',
+      'request-decided-meta',
+      'request-chevron',
+    ])
+    expect(summary.get('[data-testid="request-kind"]').text()).toBe('HANDBACK')
+    expect(summary.get('[data-testid="request-title"]').text()).toBe(longTitle)
+    expect(summary.get('[data-testid="request-decided-by"]').text()).toBe('Boss 通过了')
+    expect(summary.get('[data-testid="request-decided-at"]').text()).toBe('15:52')
+
+    // Expand still exposes the full body.
+    await summary.trigger('click')
+    expect(wrapper.get('[data-testid="request-detail"]').text()).toContain('第二行正文')
+
+    // Layout invariants that keep the line single-line at ~320px: the title is
+    // the only flexible child (min-width: 0 + ellipsis) while verdict/kind/meta/
+    // chevron keep their intrinsic width and never wrap.
+    const source = requestCardSource()
+    const line = cssRule(source, '.request-decided-line')
+    expect(line).toMatch(/display:\s*flex/)
+    expect(line).toMatch(/min-width:\s*0/)
+    expect(line).toMatch(/overflow:\s*hidden/)
+    const kind = cssRule(source, '.request-kind')
+    expect(kind).toMatch(/white-space:\s*nowrap/)
+    expect(kind).toMatch(/flex:\s*0 0 auto/)
+    const meta = cssRule(source, '.request-decided-meta')
+    expect(meta).toMatch(/white-space:\s*nowrap/)
+    expect(meta).toMatch(/flex:\s*0 0 auto/)
+    const title = cssRule(source, '.request-title')
+    expect(title).toMatch(/min-width:\s*0/)
+    expect(title).toMatch(/overflow:\s*hidden/)
+    expect(title).toMatch(/text-overflow:\s*ellipsis/)
+    expect(title).toMatch(/white-space:\s*nowrap/)
+    const decidedTitle = cssRule(source, '.request-decided-line .request-title')
+    expect(decidedTitle).toMatch(/flex:\s*1 1 auto/)
+    expect(decidedTitle).toMatch(/display:\s*block/)
+    expect(cssRule(source, '.request-verdict')).toMatch(/flex:\s*0 0 auto/)
+    expect(cssRule(source, '.request-chevron')).toMatch(/flex:\s*0 0 auto/)
+  })
+
+  it('keeps the rejected summary line single-line and still exposes reason and body on expand', async () => {
+    const wrapper = mountRequest({
+      part: requestPart({ url: '', body: '被拒绝的卡片正文\n更多细节' }),
+      state: {
+        status: 'rejected',
+        decidedBy: actorLeader,
+        decidedAt: TODAY_ISO,
+        reason: '横屏时提示被挡住了',
+      },
+    })
+    await flushPromises()
+
+    const summary = wrapper.get('[data-testid="request-summary"]')
+    expect(summary.classes()).toContain('request-decided-line')
+    expect(summaryChildClasses(wrapper)).toEqual([
+      'request-verdict',
+      'request-kind',
+      'request-title',
+      'request-decided-meta',
+      'request-chevron',
+    ])
+    expect(summary.text()).toContain('✕')
+    expect(summary.get('[data-testid="request-decided-by"]').text()).toBe('小周没通过')
+    expect(wrapper.get('[data-testid="request-reason"]').text()).toBe('横屏时提示被挡住了')
+    expect(wrapper.find('[data-testid="request-detail"]').exists()).toBe(false)
+
+    await summary.trigger('click')
+    expect(wrapper.get('[data-testid="request-detail"]').text()).toContain('更多细节')
+    expect(wrapper.get('[data-testid="request-detail-reason"]').text()).toBe('横屏时提示被挡住了')
+  })
+
+  it('keeps the withdrawn summary label non-shrinking and single-line', async () => {
+    const wrapper = mountRequest({
+      part: requestPart({ url: '', body: '已撤回的请求正文' }),
+      state: { status: 'withdrawn' },
+    })
+    await flushPromises()
+
+    const summary = wrapper.get('[data-testid="request-summary"]')
+    expect(summary.classes()).toContain('request-withdrawn-line')
+    expect(summaryChildClasses(wrapper)).toEqual([
+      'request-withdrawn-label',
+      'request-kind',
+      'request-title',
+      'request-chevron',
+    ])
+    const label = cssRule(requestCardSource(), '.request-withdrawn-label')
+    expect(label).toMatch(/white-space:\s*nowrap/)
+    expect(label).toMatch(/flex:\s*0 0 auto/)
   })
 })
 
