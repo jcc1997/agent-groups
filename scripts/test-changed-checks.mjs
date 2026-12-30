@@ -94,7 +94,7 @@ check('web/src/lib change maps to the related vitest file by name', () => {
   // shared styles upgrade to the full vitest suite (CSS assertions are spread
   // across vitest files)
   const styles = buildPlan(['web/src/styles/tokens.css'], {
-    webTestFiles: ['test/smoke/css-tokens.test.ts'],
+    webTestFiles: ['test/contracts/css-contracts.test.ts'],
   });
   assert.equal(planFor(styles.plan, 'web-components-vitest').command, 'cd web && pnpm test:unit');
 });
