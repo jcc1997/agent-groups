@@ -1,6 +1,8 @@
 package work
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -37,6 +39,20 @@ func TestProjectActorCanEdit(t *testing.T) {
 // Handback/Rollup/Proposal guidance, and the empty-content fallback paths.
 func TestStarterPlaybookPRDV10(t *testing.T) {
 	starter := StarterPlaybook()
+	// Byte-identical pin for the embedded starter template output (pre- and
+	// post-template extraction).
+	const wantStarterSHA256 = "7018fe5a3f2b45543d414da11d829311c1c23db691d5bad21a97ace6e20dea6a"
+	const wantStarterLen = 697
+	sum := sha256.Sum256([]byte(starter))
+	if got := hex.EncodeToString(sum[:]); got != wantStarterSHA256 {
+		t.Fatalf("StarterPlaybook sha256 = %s, want %s\n%s", got, wantStarterSHA256, starter)
+	}
+	if len(starter) != wantStarterLen {
+		t.Fatalf("StarterPlaybook length = %d bytes, want %d", len(starter), wantStarterLen)
+	}
+	if starter != strings.TrimSpace(starter) {
+		t.Fatalf("StarterPlaybook must not have leading/trailing whitespace")
+	}
 	wantSections := []struct {
 		heading string
 		wants   []string
