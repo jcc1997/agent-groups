@@ -42,7 +42,7 @@ func registerSkillTools() {
 			"q":{"type":"string"},
 			"includeDisabled":{"type":"boolean"}
 		},"additionalProperties":false}`, toolSkillList)
-	registerTool("skill_get", "读取共享技能仓库中一个条目的完整内容（leader/cos 可用；编辑前先读 body；niuma 不可用）。", `{
+	registerTool("skill_get", "读取共享技能仓库中一个条目的完整内容（leader/cos 可用；编辑前先读 body；platform 行额外返回 defaultName/defaultDescription/defaultBody 与 overridden；niuma 不可用）。", `{
 		"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`, toolSkillGet)
 	registerTool("skill_create", "在共享技能仓库创建一个技能（leader/cos 自建；defaultSelected 仅管理面可设；niuma 不可用）。", `{
 		"type":"object","properties":{
@@ -53,10 +53,10 @@ func registerSkillTools() {
 			"defaultSelected":{"type":"boolean"},
 			"enabled":{"type":"boolean"}
 		},"required":["slug","name","body"],"additionalProperties":false}`, toolSkillCreate)
-	registerTool("skill_update", "更新一个技能（leader/cos 可用：leader 可改任何 leader 创建的技能；cos 可改除 platform（平台固定）外的任何技能；defaultSelected 仅管理面可设；niuma 不可用）。", `{
+	registerTool("skill_update", "更新一个技能（leader/cos 可用：leader 可改任何 leader 创建的技能；cos 可改任何技能，包括内置 platform skill 的 name/description/body（可编辑初始模板，改后标覆盖，id 与 enabled/defaultSelected 仍归管理面）；defaultSelected 仅管理面可设；niuma 不可用）。", `{
 		"type":"object","properties":{
 			"id":{"type":"string"},
-			"slug":{"type":"string","description":"可选：重命名技能 id（slug）；权限同 skill_update：leader 可改任何 leader 创建的技能，cos 可改除 platform 外任何技能"},
+			"slug":{"type":"string","description":"可选：重命名技能 id（slug）；权限同 skill_update：leader 可改任何 leader 创建的技能，cos 可改除 platform 外任何技能（platform skill 的 id 仅管理面可改）"},
 			"name":{"type":"string"},
 			"description":{"type":"string"},
 			"body":{"type":"string"},
@@ -65,25 +65,43 @@ func registerSkillTools() {
 		},"required":["id"],"additionalProperties":false}`, toolSkillUpdate)
 	registerTool("skill_delete", "删除一个技能（leader/cos 可用：leader 可删任何 leader 创建的技能；cos 可删 platform（平台固定）外的任何技能；引用方解析时跳过；niuma 不可用）。", `{
 		"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`, toolSkillDelete)
-	registerTool("platform_skills_resync", "把线上 platform skills 同步到二进制内嵌的仓库版本（只更新漂移项，走既有 skill.publish 自动发布；仅 cos 可调用）。dryRun 只报告不写。", `{
+	registerTool("skill_reset", "把一个内置 platform skill 恢复为二进制内嵌的默认 name/description/body（仅 cos 可用；清除覆盖标记并写 skill.reset 审计；非 platform 行拒绝）。", `{
+		"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`, toolSkillReset)
+	registerTool("platform_skills_resync", "把线上 platform skills 同步到二进制内嵌的仓库版本（只更新未被覆盖的漂移项，走既有 skill.publish 自动发布；被用户覆盖过的内置 skill 会跳过并在 skippedOverridden/warnings 里报告；仅 cos 可调用）。dryRun 只报告不写。", `{
 		"type":"object","properties":{
 			"dryRun":{"type":"boolean","description":"只报告漂移，不写库、不发审计"}
 		},"additionalProperties":false}`, toolPlatformSkillsResync)
 }
 
-// skillKindPlatform marks platform-fixed repository entries (seeded skills).
-// They cannot be mutated by leader/cos MCP tools; only boss overrides.
+// skillKindPlatform marks platform seeded repository entries (initial
+// templates). CoS may edit their name/description/body (marked overridden);
+// delete, rename and enabled/defaultSelected stay with management.
 const skillKindPlatform = "platform"
 
-// skillMutationAllowed implements the corrected M9 permission matrix for
-// skill_update / skill_delete / skill_rename:
+// skillUpdateAllowed implements the M9+ permission matrix for skill_update:
 //   - boss (HTTP) overrides everything;
-//   - cos may manage every non-platform entry (leader-, cos- and
-//     boss-created rows, including entries created by other agents);
+//   - cos may update every entry, including platform initial templates (the
+//     platform content/management field guard lives in
+//     ensurePlatformEditFieldsAllowed);
 //   - leader may manage any entry created by a leader (including other
 //     leaders' entries), never platform-, cos- or boss-created rows;
 //   - anyone else (e.g. niuma) is denied.
-func skillMutationAllowed(actorKind string, current shared.Skill) bool {
+func skillUpdateAllowed(actorKind string, current shared.Skill) bool {
+	switch actorKind {
+	case shared.RoleBoss:
+		return true
+	case shared.RoleCoS:
+		return true
+	case shared.RoleLeader:
+		return current.CreatedByKind == shared.RoleLeader
+	default:
+		return false
+	}
+}
+
+// skillDeleteAllowed keeps platform template rows undeletable by CoS; boss
+// still overrides everything.
+func skillDeleteAllowed(actorKind string, current shared.Skill) bool {
 	switch actorKind {
 	case shared.RoleBoss:
 		return true
@@ -96,6 +114,25 @@ func skillMutationAllowed(actorKind string, current shared.Skill) bool {
 	}
 }
 
+// ensurePlatformEditFieldsAllowed limits a CoS edit of a platform skill to
+// name/description/body: id (slug), enabled and defaultSelected remain
+// management-plane fields for platform rows.
+func ensurePlatformEditFieldsAllowed(actorKind string, current shared.Skill, in SkillPatchInput) *shared.Error {
+	if actorKind == shared.RoleBoss || current.CreatedByKind != skillKindPlatform {
+		return nil
+	}
+	if in.Slug != nil && strings.TrimSpace(*in.Slug) != current.ID {
+		return shared.ForbiddenTool("platform skill id cannot be changed by cos (management only)")
+	}
+	if in.Enabled != nil && *in.Enabled != current.Enabled {
+		return shared.ForbiddenTool("enabled of a platform skill can only be changed by management")
+	}
+	if in.DefaultSelected != nil && *in.DefaultSelected != current.DefaultSelected {
+		return shared.ForbiddenTool("defaultSelected of a platform skill can only be changed by management")
+	}
+	return nil
+}
+
 // skillMutationDeniedMessage renders an actionable TOOL_FORBIDDEN reason for
 // the current actor role.
 func skillMutationDeniedMessage(actorKind string) string {
@@ -103,7 +140,7 @@ func skillMutationDeniedMessage(actorKind string) string {
 	case shared.RoleLeader:
 		return "leader can only update/delete skills created by a leader (not platform, cos or management-created skills)"
 	case shared.RoleCoS:
-		return "cos cannot update/delete platform-fixed skills"
+		return "cos can edit platform skill content but cannot delete platform-fixed skills"
 	default:
 		return "skill repository tools are available to leader and cos only (niuma is forbidden)"
 	}
@@ -197,9 +234,11 @@ func (a *App) CreateRepoSkill(ctx context.Context, actorID, actorKind string, in
 }
 
 // UpdateRepoSkill applies a partial update with the M9 role permission matrix
-// (see skillMutationAllowed). When Slug changes it renames the PK, rewrites
+// (see skillUpdateAllowed). When Slug changes it renames the PK, rewrites
 // every agent config reference and writes both skill.update and skill.rename
-// audit rows in one transaction. Only boss may set defaultSelected=true.
+// audit rows in one transaction. Only boss may set defaultSelected=true, and
+// on platform rows only boss may change id/enabled/defaultSelected. Editing a
+// platform row's content marks it overridden (resync then skips it).
 // After a platform-created skill update commits with an effective change, the
 // new content is published to existing selected agents (see skill_publish.go;
 // audited as skill.publish); publish failures never fail the save.
@@ -211,8 +250,11 @@ func (a *App) UpdateRepoSkill(ctx context.Context, actorID, actorKind, id string
 	if !found {
 		return shared.Skill{}, mapNotFound("skill not found")
 	}
-	if !skillMutationAllowed(actorKind, current) {
+	if !skillUpdateAllowed(actorKind, current) {
 		return shared.Skill{}, shared.ForbiddenTool(skillMutationDeniedMessage(actorKind))
+	}
+	if err := ensurePlatformEditFieldsAllowed(actorKind, current, in); err != nil {
+		return shared.Skill{}, err
 	}
 	if err := ensureBossOnlyDefaultSelected(actorKind, in.DefaultSelected); err != nil {
 		return shared.Skill{}, err
@@ -240,6 +282,14 @@ func (a *App) UpdateRepoSkill(ctx context.Context, actorID, actorKind, id string
 	if strings.TrimSpace(body) == "" {
 		return shared.Skill{}, shared.BadArg("body is required")
 	}
+	overridden := current.PlatformOverridden
+	if current.CreatedByKind == skillKindPlatform {
+		if name != current.Name || description != current.Description || body != current.Body {
+			overridden = true
+		}
+	} else {
+		overridden = false
+	}
 	newID := id
 	renaming := false
 	if in.Slug != nil {
@@ -264,6 +314,7 @@ func (a *App) UpdateRepoSkill(ctx context.Context, actorID, actorKind, id string
 	updateDetail, _ := json.Marshal(map[string]any{
 		"name": name, "enabled": enabled, "defaultSelected": defaultSelected,
 		"oldId": id, "newId": newID,
+		"changedBy": actorID, "actorKind": actorKind, "overridden": overridden,
 	})
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		if renaming {
@@ -301,7 +352,7 @@ func (a *App) UpdateRepoSkill(ctx context.Context, actorID, actorKind, id string
 				return err
 			}
 		}
-		if err := q.UpdateSkill(ctx, newID, name, description, body, defaultSelected, enabled, now); err != nil {
+		if err := q.UpdateSkill(ctx, newID, name, description, body, defaultSelected, enabled, overridden, now); err != nil {
 			return err
 		}
 		return q.InsertAudit(ctx, actorID, "skill.update", newID, string(updateDetail), now)
@@ -377,7 +428,7 @@ func (a *App) DeleteRepoSkill(ctx context.Context, actorID, actorKind, id string
 	if !found {
 		return mapNotFound("skill not found")
 	}
-	if !skillMutationAllowed(actorKind, current) {
+	if !skillDeleteAllowed(actorKind, current) {
 		return shared.ForbiddenTool(skillMutationDeniedMessage(actorKind))
 	}
 	now := nowString()
@@ -392,6 +443,56 @@ func (a *App) DeleteRepoSkill(ctx context.Context, actorID, actorKind, id string
 		return internal(err)
 	}
 	return nil
+}
+
+// ResetPlatformSkill restores one builtin platform skill to the embedded
+// canonical name/description/body, clears the override marker, writes a
+// skill.reset audit row and publishes the restored content to selected agents
+// for next-turn refresh. Only platform rows have an embedded default.
+func (a *App) ResetPlatformSkill(ctx context.Context, actorID, actorKind, id string) (shared.Skill, error) {
+	if actorKind != shared.RoleBoss && actorKind != shared.RoleCoS {
+		return shared.Skill{}, shared.ForbiddenTool("skill_reset is only available to the cos")
+	}
+	current, found, err := a.store.GetSkill(ctx, id)
+	if err != nil {
+		return shared.Skill{}, internal(err)
+	}
+	if !found {
+		return shared.Skill{}, mapNotFound("skill not found")
+	}
+	if current.CreatedByKind != skillKindPlatform {
+		return shared.Skill{}, shared.BadArg("skill_reset only applies to platform skills")
+	}
+	name, description, body, ok := sqlite.PlatformSkillDefaults(id)
+	if !ok {
+		return shared.Skill{}, shared.BadArg("platform skill has no embedded default: " + id)
+	}
+	now := nowString()
+	detail, _ := json.Marshal(map[string]any{
+		"changedBy": actorID, "actorKind": actorKind, "overridden": false,
+		"wasOverridden": current.PlatformOverridden,
+		"oldName":       current.Name, "name": name,
+		"bodySha256Before": bodySHA256(current.Body), "bodySha256After": bodySHA256(body),
+	})
+	err = a.store.WithTx(ctx, func(q ports.Queries) error {
+		if err := q.UpdateSkill(ctx, id, name, description, body,
+			current.DefaultSelected, current.Enabled, false, now); err != nil {
+			return err
+		}
+		return q.InsertAudit(ctx, actorID, "skill.reset", id, string(detail), now)
+	})
+	if err != nil {
+		if e, ok := shared.AsError(err); ok {
+			return shared.Skill{}, e
+		}
+		return shared.Skill{}, internal(err)
+	}
+	updated, gerr := a.GetSkillRepo(ctx, id)
+	if gerr != nil {
+		return shared.Skill{}, gerr
+	}
+	a.publishPlatformSkillUpdate(ctx, actorID, current, updated)
+	return updated, nil
 }
 
 // ----- selection / hydration / next-turn refresh -----
@@ -538,7 +639,15 @@ func compactSkill(skill shared.Skill, includeBody bool) map[string]any {
 		"id": skill.ID, "name": skill.Name, "description": skill.Description,
 		"createdBy": skill.CreatedBy, "createdByKind": skill.CreatedByKind,
 		"defaultSelected": skill.DefaultSelected, "enabled": skill.Enabled,
-		"createdAt": skill.CreatedAt, "updatedAt": skill.UpdatedAt,
+		"overridden": skill.PlatformOverridden,
+		"createdAt":  skill.CreatedAt, "updatedAt": skill.UpdatedAt,
+	}
+	if skill.CreatedByKind == skillKindPlatform {
+		if dn, dd, db, ok := sqlite.PlatformSkillDefaults(skill.ID); ok {
+			out["defaultName"] = dn
+			out["defaultDescription"] = dd
+			out["defaultBody"] = db
+		}
 	}
 	if includeBody {
 		out["body"] = skill.Body
@@ -553,6 +662,7 @@ func compactSkillList(skill shared.Skill) map[string]any {
 	return map[string]any{
 		"id": skill.ID, "name": skill.Name,
 		"enabled": skill.Enabled, "defaultSelected": skill.DefaultSelected,
+		"overridden": skill.PlatformOverridden,
 	}
 }
 
@@ -654,4 +764,28 @@ func toolSkillDelete(ctx context.Context, a *App, agentID string, raw json.RawMe
 		return nil, derr
 	}
 	return map[string]any{"ok": true}, nil
+}
+
+func toolSkillReset(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {
+	var args struct {
+		ID string `json:"id"`
+	}
+	if derr := decodeArgs(raw, &args); derr != nil {
+		return nil, derr
+	}
+	actor, err := loadSkillActor(ctx, a, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if actor.Role != shared.RoleCoS {
+		return nil, shared.ForbiddenTool("skill_reset is only available to the cos")
+	}
+	if strings.TrimSpace(args.ID) == "" {
+		return nil, shared.BadArg("id is required")
+	}
+	skill, rerr := a.ResetPlatformSkill(ctx, actor.ID, actor.Role, args.ID)
+	if rerr != nil {
+		return nil, rerr
+	}
+	return map[string]any{"skill": compactSkill(skill, true)}, nil
 }
