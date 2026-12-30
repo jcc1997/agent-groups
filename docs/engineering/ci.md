@@ -288,9 +288,24 @@ Review 结论固定写三句，并保留未验证项：
 - **环境误报（umask 0077，不是产品回归）**：节点默认 `umask 0077` 时 `internal/node` 的 `TestInstallNodeUpdateFailureKeepsOldBinary` 报 `old exe mode changed to 700, want 755`；以 `umask 022` 执行 `make check` / `make verify`（见「环境与一次性准备」）。
 - Playwright E2E 与 distributed harness 共享端口/单 runner 约定：不要并行跑 `make e2e` 与 `make test-distributed`；`make verify` 已串行。
 
+## 机器级重型检查互斥门禁（heavy-gate）
+
+多个 Leader/Niuma 在同一台机器上并跑重型检查会把 1min load 冲到 40–50，并让测试被负载污染（vitest / node probe 超时、flake）。`scripts/heavy-gate.sh` 是**机器级、跨 worktree 共享**的互斥门禁：同一时刻只允许一个重型检查持锁，其余排队或明确拒绝并打印当前 holder。
+
+- **重型命令必须经 gate**：`make check`、`make verify`、`make test-race`、`make test-distributed`、`make e2e`、`make build` / `make release` 等。入口：
+  - `scripts/heavy-gate.sh run --owner <id> --label verify -- make verify`：拿锁 → 跑命令 → 自动释放；退出码原样返回命令的退出码。
+  - `python3 scripts/check-job.py <check|e2e|verify|test-web>` 已走 gate（后台 job 自动排队；加 `--no-wait` / `--max-wait <sec>` 可覆盖排队策略）。
+  - 需要分回合持锁时用 `scripts/heavy-gate.sh acquire …`，用完 `scripts/heavy-gate.sh release`。
+- **轻量单测不需要 gate**：单包 `go test ./pkg -run <Test> -count=1`、秒级 `bash scripts/test-*.sh`、Web 单测、日常对话/读写文件等不拿锁，保持并发。`make check` 里的 `test-helpers`（含 `scripts/test-heavy-gate.sh`）使用临时目录、不碰真锁。
+- **排队与超时**：默认排队，`--max-wait` 默认 1800s（30 分钟）；等待时周期性（默认 10s，`--print-interval` 可调）打印当前 holder（owner、label、mode、pid、started、剩余 TTL、alive）与已等时间。超时非零退出（124）并打印 hint；`--no-wait` 立即拒绝（退出 75）并打印 holder/预计释放。
+- **锁、TTL 与异常退出**：锁文件 `${AG_HEAVY_GATE_DIR:-${TMPDIR:-/tmp}/agent-groups-heavy-gate}/heavy.lock`（目录 0700、文件 0600；`AG_HEAVY_GATE_DIR` 可覆盖，便于测试）。互斥用内核 `flock`：通过 `python3` 的 `fcntl.flock` 打在继承的 fd 上（macOS 没有 `flock` 命令也能用），持锁进程退出或被 kill 后内核自动释放。holder 元数据 `holder.env` 记录心跳，持有者定期刷新；**异常退出**（PID 不存活）由下一次 acquire 自动清理回收；**TTL 到期**（心跳超过 TTL）的 `acquire` keeper 会被自动终止回收；`run` 模式的 holder 是重型命令本身，绝不自动 kill（lease 过期时只提示，必要时由 CoS/Boss 走 break-glass）。
+- **可见性**：`scripts/heavy-gate.sh status` 显示锁状态、holder（owner、label、mode、pid、started、剩余 TTL、alive）、STALE 提示、等待队列，以及 `lsof`/`fuser` 能查到的持锁进程（残留进程检测）。
+- **break-glass（仅 CoS/Boss）**：`--break-glass --reason "<why>"`（或 `AG_HEAVY_GATE_BREAK_GLASS=1` + `AG_HEAVY_GATE_BREAK_GLASS_REASON`）可绕过 gate 直接跑命令；要求 `AG_AGENT_ROLE` 为 `cos` 或 `boss`（否则退出 3）。每次绕过都写审计到 `$AG_HEAVY_GATE_DIR/audit.log`（时间、role、owner、reason、命令、当时 holder）；普通 Leader/Niuma 不给。`acquire`/`release` 不支持 break-glass。
+- **排障**：`status` 看 holder / STALE / waiters，`audit.log` 看最近 break-glass（`status` 会贴最后一条）；`release` 只释放 `acquire` 模式的 gate keeper，对 `run` 模式的 holder 会拒绝（不 kill 非本 gate 进程）。持锁进程崩溃后内核释放锁，`status` 若显示 `lock: free` 但仍有 `holder.env`，下次 `acquire` 会清掉 stale 元数据。不要在 `make check` 自测里拿真锁（`scripts/test-heavy-gate.sh` 用临时 `AG_HEAVY_GATE_DIR`）。
+
 ## 长检查跨回合
 
-一次回合跑不完的检查，用脚本放到后台，下一回合再取结果。在独立、干净的工作树里运行，一次只跑一个占用同一端口的检查。需要 macOS 或 Linux、Python 3 和 Git。
+一次回合跑不完的检查，用脚本放到后台，下一回合再取结果。`check-job.py` 走机器级 `heavy-gate`（见上节），同机重型检查会自动排队。在独立、干净的工作树里运行，一次只跑一个占用同一端口的检查。需要 macOS 或 Linux、Python 3 和 Git。
 
 ```sh
 job=$(python3 scripts/check-job.py check)  # 或 test-web、e2e、verify
