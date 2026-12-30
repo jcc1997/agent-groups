@@ -230,6 +230,7 @@ Review 结论固定写三句，并保留未验证项：
 - **轻量**（task 内必跑）：对应包的 `gofmt`/`go vet`、`pnpm typecheck`、单包/单文件单测、单条 e2e spec、helper 自测脚本。
 - **重型**（不在 task 里跑）：`go test ./...`、整包 `go test ./internal/app`、`make test-race`、`make test-contract`、`make test-distributed`、`make e2e`、`make check`、`make verify`——放行后由 batch gate owner 在唯一集成分支跑一次，日志留 SHA/命令/结果/耗时；同 SHA 同命令直接复用，不重复跑。
 - 命中多行取并集；不确定命中哪行时按最接近的模块行跑最小候选（或问 Leader），**不允许跳过相关测试**，也不允许把没跑过的重型项写成「全绿」。
+- **fallback 安全网（`scripts/changed-checks.mjs`）**：改动文件超阈值、命中 ≥3 个模块、或任何未知路径 → 回退全量 `make check` + `make test-contract`。其中「>6 文件」阈值**只数非 fixture 文件**：`fixtures/`、`__fixtures__/`、`testdata/`、`snapshots/` 目录下的纯数据文件（`.json/.jsonl/.txt/.csv/.tsv/.yaml/.yml/.sql/.md/.log/.out/.golden/.snap/.png/.jpg/.jpeg/.gif/.webp/.svg`）不计入，单模块的脚本 + fixture 批量改动仍走小 plan（如 `scripts/fixtures/release-record/**` + 脚本 → `arch-test` + `bash scripts/test-release-record.sh`）；同一目录下的源码（`.go/.js/.mjs/.ts/.vue/.sh/.py` 等，如 `testdata` 里的 fake adapter / architecture fixture 包）仍按代码计数。`scripts/fixtures/<name>/**` 变更会并入对应的 `scripts/test-<name>.{sh,py,mjs}` 自测（存在时）。模块数、未知路径、跨模块规则不变，不弱化安全网。
 
 ## 持久证据约定
 
