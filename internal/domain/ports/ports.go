@@ -204,6 +204,9 @@ type Queries interface {
 	ListTasksByOwner(ctx context.Context, agentID string) ([]shared.Task, error)
 	UpdateTask(ctx context.Context, t shared.Task) error
 	InsertTaskNote(ctx context.Context, note shared.TaskNote) error
+	// ListTaskNotes returns one task's notes in chronological order (oldest
+	// first). Implementations may cap the history window.
+	ListTaskNotes(ctx context.Context, taskID string) ([]shared.TaskNote, error)
 
 	// ----- audit -----
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
