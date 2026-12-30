@@ -968,3 +968,26 @@ describe('TeamAvatar fixed grid', () => {
     expect(style).toMatch(/\.team-avatar-cell :deep\(\.avatar\)\s*\{[^}]*display:\s*block/)
   })
 })
+
+describe('room list scrollbar and overflow (issue #37)', () => {
+  it('hides the list scrollbar, keeps it scrollable, and blocks horizontal overflow', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(
+      resolve(process.cwd(), 'src/components/leader/DesktopLeaderIndex.vue'),
+      'utf8',
+    )
+    const style = sfc.slice(sfc.indexOf('<style'))
+    const inner = style.match(/\.leader-index-inner\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(inner).toMatch(/scrollbar-width:\s*none/)
+    expect(inner).toMatch(/overflow-x:\s*hidden/)
+    expect(inner).toMatch(/min-width:\s*0/)
+    expect(style).toMatch(/\.leader-index-inner::-webkit-scrollbar\s*\{[^}]*display:\s*none/)
+
+    // The list still scrolls vertically (wheel / keyboard) in the desktop layout.
+    const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
+    expect(appCss).toMatch(/\.leader-index > \.leader-index-inner \{[^}]*overflow-y:\s*auto/)
+    // Rail labels stay clipped inside the collapsed sidebar.
+    expect(style).toMatch(/:global\(\.leader-layout\.is-open \.leader-rail-meta\)\s*\{[^}]*max-width:\s*100%/)
+  })
+})
