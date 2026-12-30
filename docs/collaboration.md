@@ -99,6 +99,8 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 
 把旧 `PlatformIntro`、`CollaborationWorkflow` 与硬规则里的协作约定合并成一份固定的**共同提示词**（`prompts/common.md`），并新增三份按角色注入的**角色提示词**（`prompts/cos.md`、`leader.md`、`niuma.md`）：
 
+固定层正文（含 L1 硬规则 `prompts/hard_rules.md`）与 9 个内置 skill 全部是嵌入 markdown 模板；新项目 Playbook 起步稿同样来自嵌入模板 `internal/domain/work/templates/starter.md`。
+
 - **共同提示词**：平台能力边界（Hub 提供能力、不规定流程；平台对象；自托管、不依赖云端、不泄露密钥）；上下级（Niuma→Leader→CoS 不越级，Leader 之间不直接商量）；只有 `room_say` 说的话别人看得见，接活先用自己话复述再动手，有新内容才说、没有就 `no_reply`；团队房间双方的事进 thread、主对话派 task/说全员的事；Leader 房间同一件事回复原消息、新事另发；合并/发布/删除/花钱先问上一级（Playbook 许可除外）；「做完了」附打得开的证据，没验证直说；六个词（Track/Frame/Brief/Handback/Rollup/Proposal）与 Swarm 是并行打法、验收 Rollup 是冻结快照。
 - **角色提示词**：CoS 替 Boss 管所有项目、只看不改、先答 Boss、需要时先 `page_router action=current` 确认 Boss 当前页（页面上下文不随消息送达）、等「开工」、停下前看 `notice_list`/`work_overview`、先结论说人话、记 Boss 习惯与各线进展；Leader 对 issue 从 Frame 到验收负责、Frame 等 CoS 批准、不自己新增 issue（发 Proposal）、停下前说清下一步；Niuma 把一个 task 按 Brief 做完整、不清楚先问 Leader、停下前必有 Handback/卡点/在等谁。
 - **人格只写风格**：5 个内置人格（3 leader + `cos-default` + `niuma-default`）去掉职责与协作规则，只保留说话/做事风格；`cos-default` 换成新 CoS 风格，不再是助理/文书；Leader/Niuma 人格不出现 Boss。
