@@ -24,6 +24,12 @@
   max-width: var(--chat-measure);
   margin-inline: auto;
 }
+/* Feedback 224: the CoS floating chat has a single-column, avatar-free
+   timeline, so the shared 76% conversation cap left bubbles noticeably narrow.
+   Let them use the full chat column; every other room keeps 76%. */
+.cos-chat-timeline {
+  --message-max: 100%;
+}
 
 /* Meeting discussion bodies have no horizontal padding of their own; give them
    the same gutter as the room shell so avatars and cards stay off the border. */
