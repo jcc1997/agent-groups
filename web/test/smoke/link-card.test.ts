@@ -137,7 +137,7 @@ describe('LinkCard issue / task / docs', () => {
     expect(card.element.tagName).toBe('BUTTON')
     expect(card.attributes('data-kind')).toBe('issue')
     expect(wrapper.get('[data-testid="link-card-title"]').text()).toBe('断网记账')
-    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('进行中')
+    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('需求讨论 / 定稿中')
     expect(wrapper.get('[data-testid="link-card-owner"]').text()).toBe('小周')
     expect(api.getProject).not.toHaveBeenCalled()
   })
@@ -157,12 +157,12 @@ describe('LinkCard issue / task / docs', () => {
     seedIssue({ title: '旧标题', status: 'open' })
     const wrapper = mountCard('/projects/p1/issues/i1')
     await flushPromises()
-    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('进行中')
+    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('需求讨论 / 定稿中')
 
     projects.details.p1!.issues[0] = issue({ title: '新标题', status: 'accepted' })
     await nextTick()
     expect(wrapper.get('[data-testid="link-card-title"]').text()).toBe('新标题')
-    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('已验收')
+    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('已完成')
   })
 
   it('resolves an issue through getProject when the store has no project detail', async () => {
@@ -193,7 +193,7 @@ describe('LinkCard issue / task / docs', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="link-card"]').attributes('data-kind')).toBe('task')
     expect(wrapper.get('[data-testid="link-card-title"]').text()).toBe('断网提示')
-    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('进行中')
+    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('需求讨论 / 定稿中')
     expect(wrapper.get('[data-testid="link-card-owner"]').text()).toBe('阿牛')
     expect(api.getIssue).not.toHaveBeenCalled()
   })
@@ -349,7 +349,7 @@ describe('LinkCard issue / task / docs', () => {
     const issueCard = mountCard('/projects/p1/issues/i1')
     await flushPromises()
     expect(issueCard.get('[data-testid="link-card-title"]').text()).toBe('旧标题')
-    expect(issueCard.get('[data-testid="link-card-status"]').text()).toBe('进行中')
+    expect(issueCard.get('[data-testid="link-card-status"]').text()).toBe('需求讨论 / 定稿中')
 
     api.getProject.mockResolvedValue({
       project: project(),
@@ -361,7 +361,7 @@ describe('LinkCard issue / task / docs', () => {
     await flushPromises()
     expect(api.getProject).toHaveBeenCalledTimes(2)
     expect(issueCard.get('[data-testid="link-card-title"]').text()).toBe('新标题')
-    expect(issueCard.get('[data-testid="link-card-status"]').text()).toBe('已验收')
+    expect(issueCard.get('[data-testid="link-card-status"]').text()).toBe('已完成')
     expect(issueCard.get('[data-testid="link-card-owner"]').text()).toBe('小周')
 
     projects.details.p1 = { project: project(), issues: [issue()] }
@@ -548,7 +548,7 @@ describe('LinkCard first render without loading flicker and kind icons', () => {
     seedIssue({ title: '断网记账', status: 'open' })
     const wrapper = mountCard('/projects/p1/issues/i1')
     expect(wrapper.get('[data-testid="link-card-title"]').text()).toBe('断网记账')
-    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('进行中')
+    expect(wrapper.get('[data-testid="link-card-status"]').text()).toBe('需求讨论 / 定稿中')
     expect(api.getProject).not.toHaveBeenCalled()
   })
 

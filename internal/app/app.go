@@ -377,6 +377,10 @@ func (a *App) Start(ctx context.Context) {
 	// previous hub process (starting/running → stalled; idle/stopped untouched)
 	// before pending deliveries start waiting for a node hello.
 	a.reconcileAgentsOnStartup(runCtx)
+	// #71: one-time idempotent data migration of legacy issue statuses
+	// (open/accepting/rejected/closed → the issue lifecycle); reports to log
+	// and an issue.status.migrate audit row when rows actually move.
+	a.migrateIssueStatusesOnStartup(runCtx)
 	// Pending "restart when idle" intents are persisted on the agent row and
 	// survive a Hub restart: re-apply them for idle agents now (node mode waits
 	// for the node's hello before touching an unreachable node's agents).

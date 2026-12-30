@@ -173,7 +173,7 @@ func ValidateIssueCreateStatus(status string) *shared.Error {
 		return nil
 	case status == shared.IssueAccepted || status == shared.IssueClosed:
 		return shared.Conflict("issue cannot be created as accepted; accepted only comes from an approved Final Rollup request").
-			WithHint("create it as draft (default), discussing, ready, or cancelled")
+			WithHint("create it as draft (default), discussing, ready, or cancelled; to complete an issue the Leader sends a final_rollup request card via room_say and the CoS approves it with a decision")
 	case status == shared.IssueInProgress:
 		return shared.BadArg("in_progress is not a valid issue_create status").
 			WithHint("create as draft/discussing/ready and move to in_progress when work actually starts")

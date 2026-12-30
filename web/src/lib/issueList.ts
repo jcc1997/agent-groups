@@ -15,7 +15,9 @@ export const ISSUE_FILTER_NONE = '__none__'
 export type IssueStatusFilter =
   | 'incomplete'
   | 'draft'
-  | 'open'
+  | 'discussing'
+  | 'ready'
+  | 'in_progress'
   | 'accepted'
   | 'cancelled'
   | 'archived'
@@ -47,10 +49,12 @@ export interface IssueFilterOption {
 
 export const ISSUE_STATUS_FILTER_OPTIONS: readonly { value: IssueStatusFilter; label: string }[] = [
   { value: 'incomplete', label: '未完成' },
-  { value: 'draft', label: '待处理' },
-  { value: 'open', label: '进行中' },
-  { value: 'accepted', label: '完成' },
-  { value: 'cancelled', label: '取消' },
+  { value: 'draft', label: '草稿' },
+  { value: 'discussing', label: '需求讨论 / 定稿中' },
+  { value: 'ready', label: '定稿待做' },
+  { value: 'in_progress', label: '进行中' },
+  { value: 'accepted', label: '已完成' },
+  { value: 'cancelled', label: '已取消' },
   { value: 'archived', label: '已归档' },
   { value: 'all', label: '全部' },
 ]
@@ -74,11 +78,16 @@ export const ISSUE_PRIORITY_LABELS: Record<string, string> = {
   low: '低',
 }
 
-/** Map legacy/raw statuses onto the four list states (accepting/rejected → open, closed → accepted). */
+/**
+ * Map legacy/raw statuses onto the #71 issue lifecycle: accepting/rejected →
+ * in_progress, closed → accepted, open → discussing (same as backend
+ * work.DisplayIssueStatus).
+ */
 export function canonicalIssueStatus(status: string | undefined): string {
   const raw = (status ?? '').trim().toLowerCase()
-  if (raw === 'accepting' || raw === 'rejected') return 'open'
+  if (raw === 'accepting' || raw === 'rejected') return 'in_progress'
   if (raw === 'closed') return 'accepted'
+  if (raw === 'open') return 'discussing'
   return raw
 }
 
@@ -87,11 +96,11 @@ export function isArchivedIssue(issue: Pick<Issue, 'status' | 'archivedAt'>): bo
   return (issue.status ?? '').trim().toLowerCase() === 'archived'
 }
 
-/** 未完成 = draft + open (legacy accepting counts as open); archived is excluded. */
+/** 未完成 = draft / discussing / ready / in_progress; archived is excluded. */
 export function isIncompleteIssue(issue: Pick<Issue, 'status' | 'archivedAt'>): boolean {
   if (isArchivedIssue(issue)) return false
   const status = canonicalIssueStatus(issue.status)
-  return status === 'draft' || status === 'open'
+  return status === 'draft' || status === 'discussing' || status === 'ready' || status === 'in_progress'
 }
 
 export function hasPendingRequest(issue: Pick<Issue, 'pendingRequest'>): boolean {
@@ -102,10 +111,12 @@ export function hasPendingRequest(issue: Pick<Issue, 'pendingRequest'>): boolean
 export function issueListStatusLabel(status: string | undefined): string {
   const canonical = canonicalIssueStatus(status)
   const labels: Record<string, string> = {
-    draft: '待处理',
-    open: '进行中',
-    accepted: '完成',
-    cancelled: '取消',
+    draft: '草稿',
+    discussing: '需求讨论 / 定稿中',
+    ready: '定稿待做',
+    in_progress: '进行中',
+    accepted: '已完成',
+    cancelled: '已取消',
     archived: '已归档',
   }
   if (labels[canonical]) return labels[canonical]!
@@ -117,8 +128,8 @@ export function issueListStatusTone(status: string | undefined): string {
   const canonical = canonicalIssueStatus(status)
   if (canonical === 'accepted') return 'done'
   if (canonical === 'cancelled') return 'bad'
-  if (canonical === 'open') return 'active'
-  if (canonical === 'draft') return 'draft'
+  if (canonical === 'in_progress') return 'active'
+  if (canonical === 'draft' || canonical === 'discussing' || canonical === 'ready') return 'draft'
   return ''
 }
 
