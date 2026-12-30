@@ -299,6 +299,9 @@ describe('global CoS alert in the desktop shell', () => {
   })
 
   it('shows offline machine/duration, gives resync recovery and error precedence', async () => {
+    // NOW is captured at module load; freeze Date.now so a slow run cannot
+    // drift the 5m30s fixture into "6 分钟".
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(NOW)
     seedCos({
       status: 'idle',
       statusRaw: 'idle',
@@ -328,6 +331,7 @@ describe('global CoS alert in the desktop shell', () => {
     useNodesStore().nodes[0]!.status = 'online'
     await nextTick()
     expect(wrapper.find('[data-testid="cos-alert"]').exists()).toBe(false)
+    nowSpy.mockRestore()
   })
 })
 
@@ -629,6 +633,9 @@ describe('CoS status toggle in the topbar (164)', () => {
   })
 
   it('keeps error/offline state hooks, tooltip reasons and Idle phase text', async () => {
+    // Freeze Date.now for the 3m01s offline fixture so the tooltip duration is
+    // deterministic regardless of how long the spec has been running.
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(NOW)
     resetChat()
     seedIdleCos()
     const wrapper = mount(AppTopbar, { props: { ...handlers, onNavigate: vi.fn() } })
@@ -653,5 +660,6 @@ describe('CoS status toggle in the topbar (164)', () => {
     expect(toggle.text()).toBe(`${shortcutLabel()} CoS site: 老板房 · Idle`)
     expect(toggle.attributes('title')).toContain('CoS 离线')
     expect(toggle.attributes('title')).toContain('Node A')
+    nowSpy.mockRestore()
   })
 })
