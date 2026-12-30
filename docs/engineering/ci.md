@@ -320,7 +320,7 @@ awk -F'\t' 'NR>1{c[$10]++} END{for(k in c) printf "%s=%d\n", k, c[k]}' .dev/evid
 行为与证据：
 
 - **跳过**：`plan.skipped=true` 或 `plan` 为空时打印 `skipReason` 并退出 0（例如只改文档且无对应检查）。
-- **执行**：按 `plan` 顺序逐条跑；每条命令都经 `bash scripts/heavy-gate.sh run --owner <owner> --label gate -- bash -lc '<command>'` 走 #51 机器级互斥门禁（本地与 CI 一致；`owner` 取 `AG_AGENT_ID`，默认 `gate`）。某条失败立即停止并原样返回非零（fail-fast），不再启动后续检查。
+- **执行**：按 `plan` 顺序逐条跑；每条命令都经 `bash scripts/heavy-gate.sh run --owner <owner> --label gate -- bash -c '<command>'` 走 #51 机器级互斥门禁（本地与 CI 一致；`owner` 取 `AG_AGENT_ID`，默认 `gate`）。用非 login shell `bash -c` 保留调用方 PATH（login shell 的 `/etc/profile` `path_helper` 会把 `/opt/homebrew/bin` 排到前面、丢掉 fnm/Node 24）；本地 macOS 先 `. .dev/env.sh` 再 `make gate`。某条失败立即停止并原样返回非零（fail-fast），不再启动后续检查。
 - **记录**：每条检查结束后向 `.dev/evidence/gates/records.tsv` 追加一行 TSV（列顺序见「门禁记录与度量」：`time sha layer gate command result duration_s owner load classify evidence`；`layer=pr`，通过 `classify=clean`、失败 `classify=product-fail`），同时把输出写到 `.dev/evidence/gates/<YYYYMMDDTHHMMSSZ>-<sha12>-<gate>.log`（`sha` 为 `git rev-parse HEAD` 的 40 位值，`load` 为开始时的 1 分钟 load average）。
 - **汇总**：结束时打印 `check / result / duration_s` 汇总表与总耗时（失败时打印已跑项后以非零退出）。
 - **PR 正文**：按 `.github/pull_request_template.md` 填「验证证据（SHA / 命令 / 结果 / 耗时 / 证据路径）」与「未验证项」，与「Review 与验证分层」的结论格式一致。
