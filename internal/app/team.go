@@ -679,6 +679,16 @@ func compactAgent(agent shared.Agent) map[string]any {
 	if agent.LastErrorAt != "" {
 		out["lastErrorAt"] = agent.LastErrorAt
 	}
+	// #54 C4: additive compact intent projection (omitted when no intent).
+	if agent.CompactState != "" {
+		out["compactState"] = agent.CompactState
+	}
+	if agent.CompactAt != "" {
+		out["compactAt"] = agent.CompactAt
+	}
+	if agent.CompactReason != "" {
+		out["compactReason"] = agent.CompactReason
+	}
 	if agent.RestartPending {
 		out["restartPending"] = true
 	}

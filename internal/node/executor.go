@@ -654,6 +654,17 @@ func (e *Executor) Dispatch(frame nodewire.Frame, reply ReplyFunc) {
 			return e.handleCancel(ctx, commandID, p)
 		})
 
+	case nodewire.TypeAgentCompact:
+		var p nodewire.AgentCompact
+		if err := json.Unmarshal(frame.Payload, &p); err != nil {
+			e.reply(reply, nodewire.Ack{CommandID: frame.ID, ErrorCode: shared.CodeBadArg, Error: "invalid agent.compact payload"})
+			return
+		}
+		commandID := effectiveCommandID(frame.ID, p.CommandID)
+		e.enqueue(strings.TrimSpace(p.AgentID), commandID, reply, func(ctx context.Context) nodewire.Ack {
+			return e.handleCompact(ctx, commandID, p)
+		})
+
 	case nodewire.TypeToolOutputWrite:
 		var p nodewire.ToolOutputWrite
 		if err := json.Unmarshal(frame.Payload, &p); err != nil {
@@ -1115,34 +1126,13 @@ func (e *Executor) handleDeliver(ctx context.Context, commandID string, p nodewi
 		}
 		// Wake: resume the preserved session, then deliver. The per-agent FIFO
 		// worker serializes wake and any concurrent deliveries for this agent.
-		sessionID := e.backend.SessionID(agentID)
-		if sessionID == "" {
-			sessionID = cachedSession
-		}
-		wakeSpec := cachedSpec
-		wakeSpec.SessionID = sessionID
-		if err := e.backend.Spawn(ctx, wakeSpec); err != nil {
+		wokenSession, err := e.wakeSleepingAgent(ctx, agentID, cachedSpec, cachedSession)
+		if err != nil {
 			code := ackErrorCode(err, "start")
 			e.log.Warn("agent wake failed", "agentId", agentID, "code", code, "deliveryId", p.DeliveryID)
 			// Stay sleeping so a retry can attempt to wake again.
 			return fail(code, e.sanitizeError(err.Error(), ""))
 		}
-		wokenSession := e.backend.SessionID(agentID)
-		if wokenSession == "" {
-			wokenSession = sessionID
-		}
-		e.mu.Lock()
-		if cur := e.agents[agentID]; cur != nil {
-			cur.processState = nodewire.ProcessStateActive
-			cur.sessionID = wokenSession
-			cur.spec = wakeSpec
-			cur.spec.SessionID = wokenSession
-			cur.hasSpec = true
-			cur.turnRev++
-		}
-		e.mu.Unlock()
-		e.persistState(agentID)
-		e.notifySnapshot()
 		e.log.Info("agent woken from idle sleep", "agentId", agentID, "sessionId", wokenSession, "deliveryId", p.DeliveryID)
 	}
 
@@ -1333,6 +1323,117 @@ func (e *Executor) handleCancel(ctx context.Context, commandID string, p nodewir
 	ack.ProcessState = processState
 	e.stampTurnAck(&ack, agentID)
 	return ack
+}
+
+// handleCompact delegates one hub.agent.compact command to the owning runtime's
+// Compact capability (#54 C1b). It acknowledges ok only after the runtime
+// reports compaction finished; a runtime without the capability (or without an
+// optional compactBackend) acks COMPACT_UNSUPPORTED so the Hub can surface
+// runtime.ErrUnsupported instead of pretending success.
+func (e *Executor) handleCompact(ctx context.Context, commandID string, p nodewire.AgentCompact) nodewire.Ack {
+	ack := nodewire.Ack{CommandID: commandID}
+	agentID := strings.TrimSpace(p.AgentID)
+	if err := validateAgentID(agentID); err != nil {
+		ack.ErrorCode = shared.CodeBadArg
+		ack.Error = err.Error()
+		return ack
+	}
+
+	// An idle-sleeping agent has its runtime stopped after the idle TTL; compact
+	// targets an idle agent, so wake it first (preserving the session) exactly
+	// like deliver does. An explicitly stopped agent is never auto-woken.
+	e.mu.Lock()
+	st := e.agents[agentID]
+	var processState string
+	var cachedSpec runtime.AgentSpec
+	var hasSpec bool
+	var cachedSession string
+	if st != nil {
+		processState = st.processState
+		cachedSpec = st.spec
+		hasSpec = st.hasSpec
+		cachedSession = st.sessionID
+	}
+	e.mu.Unlock()
+	switch processState {
+	case nodewire.ProcessStateStopped:
+		ack.ErrorCode = shared.CodeAgentNotRunning
+		ack.Error = "agent is stopped on this node; start it with hub.agent.start"
+		return ack
+	case nodewire.ProcessStateSleeping:
+		if !hasSpec {
+			ack.ErrorCode = shared.CodeAgentNotRunning
+			ack.Error = "agent is sleeping without a cached spec on this node; start it with hub.agent.start"
+			return ack
+		}
+		wokenSession, err := e.wakeSleepingAgent(ctx, agentID, cachedSpec, cachedSession)
+		if err != nil {
+			code := ackErrorCode(err, "start")
+			e.log.Warn("agent wake failed", "agentId", agentID, "code", code)
+			ack.ErrorCode = code
+			ack.Error = e.sanitizeError(err.Error(), "")
+			return ack
+		}
+		e.log.Info("agent woken from idle sleep", "agentId", agentID, "sessionId", wokenSession, "commandId", commandID)
+	}
+
+	type compactBackend interface {
+		Compact(ctx context.Context, agentID string) error
+	}
+	cb, ok := e.backend.(compactBackend)
+	if !ok {
+		ack.ErrorCode = nodewire.CodeAgentCompactUnsupported
+		ack.Error = "runtime does not support compact"
+		return ack
+	}
+	if err := cb.Compact(ctx, agentID); err != nil {
+		if errors.Is(err, runtime.ErrUnsupported) {
+			ack.ErrorCode = nodewire.CodeAgentCompactUnsupported
+			ack.Error = "runtime does not support compact"
+			return ack
+		}
+		ack.ErrorCode = ackErrorCode(err, "compact")
+		ack.Error = e.sanitizeError(err.Error(), "")
+		e.log.Warn("agent compact failed", "agentId", agentID, "code", ack.ErrorCode)
+		return ack
+	}
+	ack.SessionID = e.backend.SessionID(agentID)
+	ack.RuntimeVersion = e.backend.RuntimeVersion(agentID)
+	e.stampTurnAck(&ack, agentID)
+	e.log.Info("agent compacted", "agentId", agentID, "commandId", commandID)
+	return ack
+}
+
+// wakeSleepingAgent wakes an idle-sleeping agent by resuming its preserved
+// session (the deliver wake path). The caller already read the cached spec and
+// session from e.agents without holding e.mu. Returns the woken session id.
+func (e *Executor) wakeSleepingAgent(ctx context.Context, agentID string, cachedSpec runtime.AgentSpec, cachedSession string) (string, error) {
+	sessionID := e.backend.SessionID(agentID)
+	if sessionID == "" {
+		sessionID = cachedSession
+	}
+	wakeSpec := cachedSpec
+	wakeSpec.SessionID = sessionID
+	if err := e.backend.Spawn(ctx, wakeSpec); err != nil {
+		return "", err
+	}
+	wokenSession := e.backend.SessionID(agentID)
+	if wokenSession == "" {
+		wokenSession = sessionID
+	}
+	e.mu.Lock()
+	if cur := e.agents[agentID]; cur != nil {
+		cur.processState = nodewire.ProcessStateActive
+		cur.sessionID = wokenSession
+		cur.spec = wakeSpec
+		cur.spec.SessionID = wokenSession
+		cur.hasSpec = true
+		cur.turnRev++
+	}
+	e.mu.Unlock()
+	e.persistState(agentID)
+	e.notifySnapshot()
+	return wokenSession, nil
 }
 
 // ---------------------------------------------------------------------------

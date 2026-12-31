@@ -426,7 +426,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
   /* --------------------------- skills / composer -------------------------- */
 
   // An empty `skillIds` makes the shared Composer fall back to every repo skill;
-  // a sentinel keeps `/skill` limited to the leader's own selected skills.
+  // a sentinel keeps `$` skill candidates limited to the leader's own selected skills.
   const leaderSkillIds = computed(() => {
     const ids = leader.value?.skillIds ?? []
     return ids.length ? ids : ['__none__']
