@@ -183,6 +183,11 @@ func (s *Server) Handler() http.Handler {
 	// #70 watchdog callback: external callers authenticate with the
 	// per-watchdog secret (not the boss token), so this bypasses requireBoss.
 	mux.Handle("POST /api/v1/watchdogs/{id}/callback", http.HandlerFunc(s.handleWatchdogCallback))
+	// #70 Boss watchdog management (requireBoss; same semantics as the tools).
+	mux.Handle("GET /api/v1/watchdogs", s.requireBoss(http.HandlerFunc(s.handleListWatchdogs)))
+	mux.Handle("POST /api/v1/watchdogs", s.requireBoss(http.HandlerFunc(s.handleCreateWatchdog)))
+	mux.Handle("PATCH /api/v1/watchdogs/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchWatchdog)))
+	mux.Handle("DELETE /api/v1/watchdogs/{id}", s.requireBoss(http.HandlerFunc(s.handleDeleteWatchdog)))
 	mux.Handle("GET /api/v1/events", s.requireBoss(http.HandlerFunc(s.handleEvents)))
 	mux.Handle("POST /api/v1/ui/commands/{commandId}/result", s.requireBoss(http.HandlerFunc(s.handlePageCommandResult)))
 
