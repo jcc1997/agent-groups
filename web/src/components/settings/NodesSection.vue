@@ -614,7 +614,10 @@ onBeforeUnmount(() => {
           <button type="button" class="create-close" aria-label="关闭" @click="closeJoin">×</button>
         </div>
 
-        <p class="node-join-desc">在目标机器上执行一次 join 命令。token 只显示一次。</p>
+        <p class="node-join-desc">
+          在目标机器上执行一次 join 命令。token 只显示一次。目标机器还没有 <code>ag</code> 时，先用仓库的
+          <code>scripts/install-node.sh</code> 一次装好 CLI、服务和 PATH（macOS launchd / Linux systemd 用户级，见 runbook §9.1）。
+        </p>
 
         <p v-if="joinLoading" class="node-join-status pending" role="status" data-testid="node-join-loading">
           <span class="dot busy"></span><span>正在生成一次性 token…</span>
