@@ -506,8 +506,16 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 /* Let the room fill the page shell instead of stopping at its content height. */
 .leader-layout { flex: 1; min-height: 0; }
 .room { min-height: 0; }
+/* Phones: the fixed 56px MobileNav tab bar sits at the bottom of the viewport.
+   Size the room page to the area above it so the composer is never covered. */
 @media (max-width: 720px) {
-  .room { min-height: calc(100vh - 140px); }
+  .leader-page {
+    height: calc(
+      100dvh - var(--layout-topbar) - var(--space-4-5) - 56px - var(--safe-bottom, 0px) -
+        var(--space-3)
+    );
+  }
+  .room { min-height: 0; }
 }
 
 }
@@ -520,19 +528,24 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .room-subtabs .ui-tab.active { color: var(--ink); }
 .room-tabs-row .ui-tabs:first-child .ui-tab { font-size: 13px; padding-bottom: var(--space-1-5); }
 
-/* Leader desktop: list first; click focuses a row, right pane opens on focus. */
-.leader-layout.is-closed { grid-template-columns: minmax(0, 1fr); gap: 0; }
-.leader-layout.is-closed .ui-split__main { display: none; }
-.leader-layout.is-open { grid-template-columns: 64px minmax(0, 1fr); gap: var(--space-4); }
-.leader-layout.is-open .leader-index { opacity: 1; pointer-events: auto; }
-.leader-layout.is-open .leader-row {
-  grid-template-columns: 1fr;
-  justify-items: center;
-  padding: var(--space-2-5) 0;
-  border-bottom-color: var(--hair);
+/* Leader desktop: list first; click focuses a row, right pane opens on focus.
+   Desktop-only: on phones (<=720) the list is a full-width pane and the room
+   replaces it (see the max-width:720 block above); the rail rules below must
+   not leak into that single-pane layout. */
+@media (min-width: 721px) {
+  .leader-layout.is-closed { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .leader-layout.is-closed .ui-split__main { display: none; }
+  .leader-layout.is-open { grid-template-columns: 64px minmax(0, 1fr); gap: var(--space-4); }
+  .leader-layout.is-open .leader-index { opacity: 1; pointer-events: auto; }
+  .leader-layout.is-open .leader-row {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    padding: var(--space-2-5) 0;
+    border-bottom-color: var(--hair);
+  }
+  .leader-layout.is-open .leader-main { display: none; }
+  .leader-layout.is-open .leader-row .ui-row__leading { margin: 0; }
 }
-.leader-layout.is-open .leader-main { display: none; }
-.leader-layout.is-open .leader-row .ui-row__leading { margin: 0; }
 
 
 .avatar { overflow: hidden; padding: 0; }
@@ -540,9 +553,11 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 .avatar { background: var(--paper); }
 
 /* Focus returns to the list: room narrows, it does not disappear. */
-.leader-layout.is-narrow { grid-template-columns: minmax(0, 1fr) 420px; gap: var(--space-4); }
-.leader-layout.is-narrow .leader-index { opacity: 1; pointer-events: auto; }
-.leader-layout.is-narrow .ui-split__main { min-width: 0; }
+@media (min-width: 721px) {
+  .leader-layout.is-narrow { grid-template-columns: minmax(0, 1fr) 420px; gap: var(--space-4); }
+  .leader-layout.is-narrow .leader-index { opacity: 1; pointer-events: auto; }
+  .leader-layout.is-narrow .ui-split__main { min-width: 0; }
+}
 
 /* Leader list collapse animation: width transitions, row height stays fixed,
    text fades/slides, avatar moves down into the row center. */
