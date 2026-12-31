@@ -404,7 +404,7 @@ func TestDashboardSeriesBucketingAndProjectFilter(t *testing.T) {
 	}
 }
 
-func TestDashboardPendingReuses92AndFiltersByProject(t *testing.T) {
+func TestDashboardPendingMatches92ShapeAndFiltersByProject(t *testing.T) {
 	f := newWorkDecisionEnv(t)
 	p2 := f.seedProject("Project Two")
 	issueA := f.seedIssue(f.p1, f.leader, "Issue A", nil)
@@ -428,60 +428,63 @@ func TestDashboardPendingReuses92AndFiltersByProject(t *testing.T) {
 	})
 	handbackID := messageID(t, handback)
 
-	// All projects: every pending request (2 final rollups + 1 proposal + 1 handback).
+	// All projects: 2 final rollups + 1 proposal + 1 handback, P2b PendingRequest shape.
 	all, err := f.e.app.DashboardPending(f.ctx, "")
 	if err != nil {
 		t.Fatalf("DashboardPending all: %v", err)
 	}
-	if len(all.Requests) != 4 {
-		t.Fatalf("all pending = %d, want 4: %+v", len(all.Requests), all.Requests)
+	if all.Total != 4 || len(all.Items) != 4 || all.Limit != dashboardPendingLimit {
+		t.Fatalf("all pending total=%d len=%d limit=%d, want 4/4/%d", all.Total, len(all.Items), all.Limit, dashboardPendingLimit)
 	}
-	byKind := map[string]shared.DashboardPendingRequest{}
-	byID := map[string]shared.DashboardPendingRequest{}
-	for _, r := range all.Requests {
-		byKind[r.Kind] = r
-		byID[r.ID] = r
+	byID := map[string]shared.DashboardPendingItem{}
+	for _, r := range all.Items {
+		byID[r.RequestMessageID] = r
 	}
 	if r := byID[rollupAID]; r.Kind != shared.RequestKindFinalRollup || r.ProjectID != f.p1 ||
-		len(r.TargetIssueIDs) != 1 || r.TargetIssueIDs[0] != issueA.ID || r.IssueNumber == 0 {
+		len(r.IssueIDs) != 1 || r.IssueIDs[0] != issueA.ID || r.IssueNumber == 0 ||
+		len(r.Targets) != 1 || r.Targets[0].IssueID != issueA.ID {
 		t.Fatalf("rollup A row = %+v", r)
 	}
-	if r := byID[proposalID]; r.Kind != shared.RequestKindProposal || r.Title != "Proposal P1" || r.ProjectID != f.p1 {
+	if r := byID[proposalID]; r.Kind != shared.RequestKindProposal || r.Title != "Proposal P1" ||
+		r.ProjectID != "" || len(r.Targets) != 0 {
+		// Proposals have no target issue → no project attribution (only all-projects).
 		t.Fatalf("proposal row = %+v", r)
 	}
-	if r := byID[handbackID]; r.Kind != shared.RequestKindHandback || r.TargetTaskID != taskA.ID ||
-		r.IssueID != issueA.ID || r.Title != "Task A" || r.ProjectID != f.p1 {
+	if r := byID[handbackID]; r.Kind != shared.RequestKindHandback || r.TaskID != taskA.ID ||
+		r.IssueID != issueA.ID || r.Title != "Task A" || r.ProjectID != f.p1 ||
+		len(r.Targets) != 1 || r.Targets[0].TaskID != taskA.ID {
 		t.Fatalf("handback row = %+v", r)
 	}
-	// Every row carries a clickable room link and an age.
-	for _, r := range all.Requests {
-		if r.Link == "" || r.Age == "" || r.CreatedAt == "" {
-			t.Fatalf("pending row missing link/age/createdAt: %+v", r)
+	for _, r := range all.Items {
+		if r.Status != shared.RequestStatusPending || r.Link == "" || r.Age == "" || r.CreatedAt == "" {
+			t.Fatalf("pending row missing status/link/age/createdAt: %+v", r)
 		}
-		if r.Link != dashboardRequestLink(r.RoomID, r.ID) {
-			t.Fatalf("pending link = %q, want %q", r.Link, dashboardRequestLink(r.RoomID, r.ID))
+		wantLink := "/rooms/" + r.RoomID + "#msg-" + r.RequestMessageID
+		if r.Link != wantLink {
+			t.Fatalf("pending link = %q, want %q", r.Link, wantLink)
 		}
 	}
 
-	// Project p1: rollup A + proposal + handback (rollup D is p2).
+	// Project p1: rollup A + handback (proposal has no project attribution;
+	// rollup D belongs to p2).
 	p1, err := f.e.app.DashboardPending(f.ctx, f.p1)
 	if err != nil {
 		t.Fatalf("DashboardPending p1: %v", err)
 	}
-	if len(p1.Requests) != 3 {
-		t.Fatalf("p1 pending = %d, want 3: %+v", len(p1.Requests), p1.Requests)
+	if p1.Total != 2 || len(p1.Items) != 2 {
+		t.Fatalf("p1 pending total=%d items=%+v, want 2 (rollup A + handback)", p1.Total, p1.Items)
 	}
-	for _, r := range p1.Requests {
-		if r.ID == rollupDID {
-			t.Fatalf("p1 pending leaked p2 rollup: %+v", r)
+	for _, r := range p1.Items {
+		if r.RequestMessageID == rollupDID || r.RequestMessageID == proposalID {
+			t.Fatalf("p1 pending leaked %s: %+v", r.Kind, r)
 		}
 	}
 	p2Rows, err := f.e.app.DashboardPending(f.ctx, p2.ID)
 	if err != nil {
 		t.Fatalf("DashboardPending p2: %v", err)
 	}
-	if len(p2Rows.Requests) != 1 || p2Rows.Requests[0].ID != rollupDID {
-		t.Fatalf("p2 pending = %+v, want only rollup D", p2Rows.Requests)
+	if p2Rows.Total != 1 || len(p2Rows.Items) != 1 || p2Rows.Items[0].RequestMessageID != rollupDID {
+		t.Fatalf("p2 pending = %+v, want only rollup D", p2Rows.Items)
 	}
 }
 

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -18,7 +17,6 @@ const (
 	dashboardGranularity       = "3h"
 	dashboardBucketSecs        = int64(3 * 3600)
 	dashboardDefaultRange      = "7d"
-	dashboardExcerptRunes      = 400
 	dashboardTokenBackfillNote = "token time series is recorded from schema v104 " +
 		"(append-only agent_token_usage_events); earlier cumulative usage stays in " +
 		"agent_token_usage and is not backfilled into the chart."
@@ -585,48 +583,72 @@ func (a *App) DashboardSeries(ctx context.Context, rangeRaw, projectID string) (
 	return out, nil
 }
 
-// ---- pending requests (reusing #92 unified read model) ----
+// ---- pending requests (same source/shape as #92 P2b unified read model) ----
 
-func dashboardRequestLink(roomID, messageID string) string {
+const (
+	dashboardPendingLimit        = 100 // #92 P2b max page size
+	dashboardPendingSnippetRunes = 200 // same excerpt cap as #92 P2b
+)
+
+// dashboardPendingLink is the in-app deep link back to the request card,
+// matching #92 P2b's pendingRequestLink.
+func dashboardPendingLink(roomID, messageID string) string {
 	roomID = strings.TrimSpace(roomID)
 	messageID = strings.TrimSpace(messageID)
-	if roomID == "" {
+	if roomID == "" || messageID == "" {
 		return ""
 	}
-	link := "/rooms/" + url.PathEscape(roomID)
-	if messageID != "" {
-		link += "?thread=" + url.QueryEscape(messageID)
-	}
-	return link
+	return "/rooms/" + roomID + "#msg-" + messageID
 }
 
-func dashboardExcerpt(body string) string {
+func dashboardPendingSnippet(body string) string {
 	body = strings.TrimSpace(body)
 	runes := []rune(body)
-	if len(runes) <= dashboardExcerptRunes {
+	if len(runes) <= dashboardPendingSnippetRunes {
 		return body
 	}
-	return string(runes[:dashboardExcerptRunes]) + "…"
+	return string(runes[:dashboardPendingSnippetRunes]) + "…"
 }
 
-func dashboardAge(createdAt string, now time.Time) (int64, string, bool) {
+func dashboardApplyPendingAge(row *shared.DashboardPendingItem, createdAt string, now time.Time) {
 	created, ok := dashboardParseTime(createdAt)
 	if !ok {
-		return 0, "", false
+		return
 	}
 	secs := int64(now.Sub(created).Seconds())
 	if secs < 0 {
 		secs = 0
 	}
-	return secs, pendingHandbackAge(secs), secs > shared.PendingHandbackStaleAfter
+	row.AgeSeconds = secs
+	row.Age = pendingHandbackAge(secs)
+	row.Stale = secs > shared.PendingHandbackStaleAfter
 }
 
-// DashboardPending returns the currently pending request cards (Final Rollup,
-// Proposal, Handback) from #92's unified pending read model, optionally
-// filtered by project.
+// dashboardPendingMatchesProject matches the projectId filter against any
+// target issue's project (same rule as #92 P2b pendingRequestMatchesProject).
+func dashboardPendingMatchesProject(row shared.DashboardPendingItem, projectID string) bool {
+	if row.ProjectID == projectID {
+		return true
+	}
+	for _, id := range row.ProjectIDs {
+		if id == projectID {
+			return true
+		}
+	}
+	return false
+}
+
+// DashboardPending returns the "当前待审批" list for the dashboard: the same
+// read model as #92 P2b's PendingRequests/PendingRequest (executable-only,
+// oldest first, PendingRequest field shape), narrowed to projectID.
+//
+// Adapter point: #92 P2b (respectful-gene, PR #263) is not merged on this
+// branch yet. Once `App.PendingRequests(ctx, shared.PendingRequestFilter{
+// ProjectID: projectID, ...})` lands, this function can return that
+// PendingRequestsResult directly and the projection below can be deleted.
 func (a *App) DashboardPending(ctx context.Context, projectID string) (shared.DashboardPending, error) {
 	projectID = strings.TrimSpace(projectID)
-	out := shared.DashboardPending{ProjectID: projectID, Requests: []shared.DashboardPendingRequest{}}
+	out := shared.DashboardPending{Items: []shared.DashboardPendingItem{}, Limit: dashboardPendingLimit}
 	snap, err := a.requests.PendingSnapshot(ctx, a.store)
 	if err != nil {
 		return out, internal(err)
@@ -639,79 +661,147 @@ func (a *App) DashboardPending(ctx context.Context, projectID string) (shared.Da
 	for _, iss := range issues {
 		issueByID[iss.ID] = iss
 	}
-	now := dashboardNow()
+	now := pendingHandbackNow()
 
-	for _, entry := range snap.entries {
-		if projectID != "" && entry.projectID != projectID {
+	rows := make([]shared.DashboardPendingItem, 0, len(snap.handback)+len(snap.entries))
+
+	// Handbacks: executable only (task in_progress/blocked, issue not
+	// cancelled/archived). Mirrors #92 P2b pendingRequestRows.
+	for _, entry := range snap.handback {
+		if entry.taskStatus != shared.TaskInProgress && entry.taskStatus != shared.TaskBlocked {
 			continue
 		}
-		row := shared.DashboardPendingRequest{
-			Kind:           entry.kind,
-			ID:             entry.messageID,
-			RoomID:         entry.roomID,
-			Summary:        dashboardExcerpt(entry.body),
-			AuthorID:       entry.authorID,
-			AuthorName:     entry.authorName,
-			TargetIssueIDs: append([]string(nil), entry.issueIDs...),
-			ProjectID:      entry.projectID,
-			CreatedAt:      entry.createdAt,
-			URL:            entry.url,
-			Link:           dashboardRequestLink(entry.roomID, entry.messageID),
-		}
-		row.Title = entry.title
-		if len(entry.issueIDs) > 0 {
-			if iss, ok := issueByID[entry.issueIDs[0]]; ok {
-				row.IssueID = iss.ID
-				row.IssueNumber = iss.Number
-				row.IssueTitle = iss.Title
-				if row.Title == "" {
-					row.Title = iss.Title
-				}
-			}
-		}
-		row.AgeSeconds, row.Age, row.Stale = dashboardAge(entry.createdAt, now)
-		out.Requests = append(out.Requests, row)
-	}
-
-	for _, hb := range snap.handback {
-		if projectID != "" && hb.projectID != projectID {
+		issue, found := issueByID[entry.issueID]
+		if !found || issue.Status == shared.IssueCancelled || strings.TrimSpace(issue.ArchivedAt) != "" {
 			continue
 		}
-		row := shared.DashboardPendingRequest{
-			Kind:         shared.RequestKindHandback,
-			ID:           hb.messageID,
-			RoomID:       hb.roomID,
-			Title:        hb.taskTitle,
-			Summary:      dashboardExcerpt(hb.body),
-			AuthorID:     hb.authorID,
-			AuthorName:   hb.authorName,
-			TargetTaskID: hb.taskID,
-			IssueID:      hb.issueID,
-			IssueNumber:  hb.issueNumber,
-			IssueTitle:   hb.issueTitle,
-			TaskNumber:   hb.taskNumber,
-			TaskTitle:    hb.taskTitle,
-			ProjectID:    hb.projectID,
-			CreatedAt:    hb.createdAt,
-			URL:          hb.url,
-			Link:         dashboardRequestLink(hb.roomID, hb.messageID),
+		row := shared.DashboardPendingItem{
+			Kind:             shared.RequestKindHandback,
+			RequestMessageID: entry.messageID,
+			RoomID:           entry.roomID,
+			Title:            entry.taskTitle,
+			Body:             dashboardPendingSnippet(entry.body),
+			AuthorID:         entry.authorID,
+			AuthorName:       entry.authorName,
+			ProjectID:        issue.ProjectID,
+			Targets: []shared.DashboardPendingTarget{{
+				IssueID: entry.issueID, IssueNumber: entry.issueNumber, IssueTitle: entry.issueTitle,
+				TaskID: entry.taskID, TaskNumber: entry.taskNumber, TaskTitle: entry.taskTitle,
+			}},
+			IssueID:     entry.issueID,
+			IssueNumber: entry.issueNumber,
+			IssueTitle:  entry.issueTitle,
+			TaskID:      entry.taskID,
+			TaskNumber:  entry.taskNumber,
+			TaskTitle:   entry.taskTitle,
+			Status:      shared.RequestStatusPending,
+			CreatedAt:   entry.createdAt,
+			URL:         entry.url,
+		}
+		if issue.ProjectID != "" {
+			row.ProjectIDs = []string{issue.ProjectID}
 		}
 		if row.Title == "" {
-			row.Title = hb.issueTitle
+			row.Title = dashboardPendingSnippet(entry.body)
 		}
-		row.AgeSeconds, row.Age, row.Stale = dashboardAge(hb.createdAt, now)
-		out.Requests = append(out.Requests, row)
+		dashboardApplyPendingAge(&row, entry.createdAt, now)
+		row.Link = dashboardPendingLink(entry.roomID, entry.messageID)
+		rows = append(rows, row)
 	}
 
-	sort.SliceStable(out.Requests, func(i, j int) bool {
-		a, b := out.Requests[i], out.Requests[j]
+	// Final rollups + proposals (Leader room entries).
+	for _, entry := range snap.entries {
+		row := shared.DashboardPendingItem{
+			Kind:             entry.kind,
+			RequestMessageID: entry.messageID,
+			RoomID:           entry.roomID,
+			Body:             dashboardPendingSnippet(entry.body),
+			AuthorID:         entry.authorID,
+			AuthorName:       entry.authorName,
+			Targets:          []shared.DashboardPendingTarget{},
+			Status:           shared.RequestStatusPending,
+			CreatedAt:        entry.createdAt,
+		}
+		switch entry.kind {
+		case shared.RequestKindProposal:
+			row.Title = entry.title
+		case shared.RequestKindFinalRollup:
+			row.IssueIDs = append([]string(nil), entry.issueIDs...)
+			row.Targets = make([]shared.DashboardPendingTarget, 0, len(entry.issueIDs))
+			executable := len(entry.issueIDs) > 0
+			projectSet := map[string]bool{}
+			projectIDs := make([]string, 0, len(entry.issueIDs))
+			for _, issueID := range entry.issueIDs {
+				target := shared.DashboardPendingTarget{IssueID: issueID}
+				issue, found := issueByID[issueID]
+				if !found ||
+					issue.Status == shared.IssueAccepted || issue.Status == shared.IssueClosed ||
+					issue.Status == shared.IssueCancelled || strings.TrimSpace(issue.ArchivedAt) != "" {
+					// A final_rollup can no longer be approved once any target
+					// issue is closed/cancelled/archived (legacy rows).
+					executable = false
+					continue
+				}
+				target.IssueNumber = issue.Number
+				target.IssueTitle = issue.Title
+				if row.ProjectID == "" {
+					row.ProjectID = issue.ProjectID
+				}
+				if issue.ProjectID != "" && !projectSet[issue.ProjectID] {
+					projectSet[issue.ProjectID] = true
+					projectIDs = append(projectIDs, issue.ProjectID)
+				}
+				if row.IssueID == "" {
+					row.IssueID, row.IssueNumber, row.IssueTitle = issue.ID, issue.Number, issue.Title
+				}
+				row.Targets = append(row.Targets, target)
+			}
+			if !executable {
+				continue
+			}
+			row.ProjectIDs = projectIDs
+			row.MultiProject = len(projectIDs) > 1
+			row.Title = row.IssueTitle
+		}
+		if row.Title == "" {
+			row.Title = dashboardPendingSnippet(entry.body)
+		}
+		dashboardApplyPendingAge(&row, entry.createdAt, now)
+		row.Link = dashboardPendingLink(entry.roomID, entry.messageID)
+		rows = append(rows, row)
+	}
+
+	// Oldest first; deterministic tie-break (same order as #92 P2b).
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
 		if a.CreatedAt != b.CreatedAt {
 			return a.CreatedAt < b.CreatedAt
 		}
 		if a.Kind != b.Kind {
 			return a.Kind < b.Kind
 		}
-		return a.ID < b.ID
+		if a.RoomID != b.RoomID {
+			return a.RoomID < b.RoomID
+		}
+		if a.RequestMessageID != b.RequestMessageID {
+			return a.RequestMessageID < b.RequestMessageID
+		}
+		return a.TaskID < b.TaskID
 	})
+
+	// Project filter: match any target issue's project; rows without a project
+	// (e.g. proposals) only appear under "all projects".
+	filtered := make([]shared.DashboardPendingItem, 0, len(rows))
+	for _, row := range rows {
+		if projectID != "" && !dashboardPendingMatchesProject(row, projectID) {
+			continue
+		}
+		filtered = append(filtered, row)
+	}
+	out.Total = len(filtered)
+	if len(filtered) > out.Limit {
+		filtered = filtered[:out.Limit]
+	}
+	out.Items = filtered
 	return out, nil
 }

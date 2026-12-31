@@ -28,9 +28,7 @@ type pendingRequestEntry struct {
 	authorName string
 	body       string
 	title      string
-	url        string
 	issueIDs   []string
-	projectID  string
 	seq        int64
 	createdAt  string
 }
@@ -54,7 +52,6 @@ type pendingHandbackEntry struct {
 	taskTitle   string
 	issueNumber int
 	issueTitle  string
-	projectID   string
 }
 
 type pendingRequestSnapshot struct {
@@ -314,7 +311,6 @@ func (r *Requests) computePendingSnapshot(ctx context.Context, q ports.Queries) 
 						if issueFound {
 							entry.issueNumber = issue.Number
 							entry.issueTitle = issue.Title
-							entry.projectID = issue.ProjectID
 						}
 					}
 					snap.handback = append(snap.handback, entry)
@@ -347,7 +343,6 @@ func (r *Requests) computePendingSnapshot(ctx context.Context, q ports.Queries) 
 					authorID:   msg.AuthorID,
 					authorName: authorName,
 					body:       req.Body,
-					url:        req.URL,
 					seq:        msg.Seq,
 					createdAt:  msg.CreatedAt,
 				}
@@ -356,9 +351,6 @@ func (r *Requests) computePendingSnapshot(ctx context.Context, q ports.Queries) 
 					entry.issueIDs = make([]string, 0, len(v.issues))
 					for _, issue := range v.issues {
 						entry.issueIDs = append(entry.issueIDs, issue.ID)
-					}
-					if len(v.issues) > 0 {
-						entry.projectID = v.issues[0].ProjectID
 					}
 					snap.entries = append(snap.entries, entry)
 					pending := shared.IssuePendingRequest{
@@ -379,7 +371,6 @@ func (r *Requests) computePendingSnapshot(ctx context.Context, q ports.Queries) 
 					}
 				case shared.RequestKindProposal:
 					entry.title = v.title
-					entry.projectID = v.projectID
 					snap.entries = append(snap.entries, entry)
 				}
 			}
