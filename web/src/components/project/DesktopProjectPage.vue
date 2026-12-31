@@ -91,6 +91,10 @@ const {
   issueChanges,
   issueChangesLoading,
   issueChangesError,
+  issueRelatedDocs,
+  addSelectedIssueDoc,
+  removeSelectedIssueDoc,
+  openRelatedDoc,
   pendingTaskId,
   agents,
   createOpen,
@@ -672,6 +676,10 @@ function selectKnowledgeFile(path: string): void {
               :on-retry-action="retryIssueAction"
               :on-update-issue="updateSelectedIssue"
               :on-open-pending-request="openPendingRequest"
+              :related-docs="issueRelatedDocs"
+              :on-add-related-doc="addSelectedIssueDoc"
+              :on-remove-related-doc="removeSelectedIssueDoc"
+              :on-open-related-doc="openRelatedDoc"
             />
 
             <template v-else>
