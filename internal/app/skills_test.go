@@ -97,7 +97,9 @@ func TestSkillRepositoryOwnershipAndAudit(t *testing.T) {
 	}); toolErr != nil {
 		t.Fatalf("owner skill_update: %v", toolErr)
 	}
-	list, toolErr := env.callTool(leader1, "skill_list", map[string]any{})
+	// skill_list now includes the per-skill "overridden" flag, so a full list
+	// can exceed the 1KB inline cap; callToolFull reads the materialized JSON.
+	list, toolErr := env.callToolFull(leader1, "skill_list", map[string]any{})
 	if toolErr != nil {
 		t.Fatalf("skill_list: %v", toolErr)
 	}
@@ -106,7 +108,7 @@ func TestSkillRepositoryOwnershipAndAudit(t *testing.T) {
 			t.Fatalf("disabled skill shown in enabled-only list: %v", item)
 		}
 	}
-	list, _ = env.callTool(leader1, "skill_list", map[string]any{"includeDisabled": true})
+	list, _ = env.callToolFull(leader1, "skill_list", map[string]any{"includeDisabled": true})
 	foundDisabled := false
 	for _, item := range list.(map[string]any)["skills"].([]any) {
 		if item.(map[string]any)["id"] == "team-coding-style" && item.(map[string]any)["enabled"] == false {
