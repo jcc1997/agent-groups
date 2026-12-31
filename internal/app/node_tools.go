@@ -11,7 +11,7 @@ import (
 // registerNodeTools registers the machine/model discovery surface (PRD 4.4).
 // The tool table has no role filtering yet, so every agent sees node_list.
 func registerNodeTools() {
-	registerTool("node_list", "列出所有机器（Node）：id、名字、是否在线，以及每台机器上各 Runtime 的模型（models、modelsStatus、modelsError 如有）。CoS 开工时用它挑机器、Runtime 和模型；没有能力信息的老节点返回空模型列表和 unknown 状态；已撤销的机器不列出。", `{
+	registerTool("node_list", "列出所有机器（Node）：id、名字、是否在线，以及每台机器上各 Runtime 的模型（models、modelsStatus、modelsError 如有）；节点重启/恢复中时带 status=recovering（此时 online=false，稍后自行恢复）。CoS 开工时用它挑机器、Runtime 和模型；没有能力信息的老节点返回空模型列表和 unknown 状态；已撤销的机器不列出。", `{
 		"type":"object","properties":{},"additionalProperties":false}`, toolNodeList)
 }
 
@@ -28,9 +28,13 @@ type nodeRuntimeModels struct {
 
 // nodeListItem is one machine in the node_list result.
 type nodeListItem struct {
-	ID       string              `json:"id"`
-	Name     string              `json:"name"`
-	Online   bool                `json:"online"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Online bool   `json:"online"`
+	// Status is additive: set only while the node is in its transitional
+	// recovering window; omitted for online/offline/legacy nodes so their
+	// existing node_list output stays byte-identical.
+	Status   string              `json:"status,omitempty"`
 	Runtimes []nodeRuntimeModels `json:"runtimes"`
 }
 
@@ -84,12 +88,16 @@ func toolNodeList(ctx context.Context, a *App, _ string, _ json.RawMessage) (any
 		if node.RevokedAt != "" {
 			continue
 		}
-		items = append(items, nodeListItem{
+		item := nodeListItem{
 			ID:       node.ID,
 			Name:     node.Name,
 			Online:   node.Status == shared.NodeOnline,
 			Runtimes: nodeRuntimeModelsFromCaps(node.Capabilities),
-		})
+		}
+		if node.Status == shared.NodeRecovering {
+			item.Status = shared.NodeRecovering
+		}
+		items = append(items, item)
 	}
 	return map[string]any{"nodes": items}, nil
 }

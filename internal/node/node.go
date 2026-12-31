@@ -294,7 +294,11 @@ func encodeCapabilities(detection shared.RuntimeDetection) json.RawMessage {
 		// ModelsRefresh advertises hub.node.models.refresh support. Additive:
 		// old nodes omit it and the Hub refuses refresh cleanly.
 		ModelsRefresh bool `json:"modelsRefresh,omitempty"`
-	}{ToolOutput: true, ModelsRefresh: true}
+		// Compact advertises hub.agent.compact support (#54 C1b). Additive:
+		// old nodes omit it and the Hub refuses compact fast with
+		// runtime.ErrUnsupported instead of sending an unknown frame.
+		Compact bool `json:"compact,omitempty"`
+	}{ToolOutput: true, ModelsRefresh: true, Compact: true}
 	for _, name := range shared.Runtimes() {
 		info := detection[name]
 		if !info.Available {
@@ -315,13 +319,13 @@ func encodeCapabilities(detection shared.RuntimeDetection) json.RawMessage {
 }
 
 // applyRuntimeModels fills the additive model-discovery fields on one runtime
-// capability. OpenCode reports the cached probe snapshot (absent until the
-// first probe finishes); Claude reports its static alias catalog; all other
-// runtimes report unsupported/none.
+// capability. OpenCode and Codex report their cached probe snapshot (absent
+// until the first probe finishes); Claude reports its static alias catalog;
+// all other runtimes report unsupported/none.
 func applyRuntimeModels(rt *runtimeCapability, name string) {
 	switch name {
-	case shared.RuntimeOpencode:
-		res, ok := defaultModelCache.snapshot(shared.RuntimeOpencode)
+	case shared.RuntimeOpencode, shared.RuntimeCodex:
+		res, ok := defaultModelCache.snapshot(name)
 		if !ok {
 			return
 		}
@@ -356,7 +360,7 @@ func (c *Client) Join(ctx context.Context, joinToken, name string) (shared.NodeJ
 
 // Heartbeat refreshes node liveness/capabilities.
 func (c *Client) Heartbeat(ctx context.Context, cfg Config) (shared.Node, error) {
-	ensureOpenCodeModelsAsync()
+	ensureModelsAsync()
 	var out struct {
 		Node shared.Node `json:"node"`
 	}

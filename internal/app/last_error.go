@@ -31,6 +31,9 @@ func classifyLastErrorKind(code string) string {
 		// Adapter process started but never finished its initialize handshake
 		// (usually host load / slow startup) — distinct from generic other.
 		return "init_timeout"
+	case "RATE_LIMITED":
+		// Rate-limited is a distinct, non-retryable failure (#50).
+		return "rate_limited"
 	case "TURN_TIMEOUT", "TURN_TIMEOUT_ESCALATED":
 		return "timeout"
 	case shared.CodeNodeOffline:

@@ -149,6 +149,15 @@ func (a *portAgentRuntime) CancelWithToken(ctx context.Context, agentID, expecte
 	return ErrUnsupported
 }
 
+func (a *portAgentRuntime) Compact(ctx context.Context, agentID string) error {
+	if compactor, ok := a.port.(interface {
+		Compact(ctx context.Context, agentID string) error
+	}); ok {
+		return compactor.Compact(ctx, agentID)
+	}
+	return ErrUnsupported
+}
+
 func (a *portAgentRuntime) SessionID(agentID string) string {
 	if provider, ok := a.port.(interface {
 		SessionID(agentID string) string

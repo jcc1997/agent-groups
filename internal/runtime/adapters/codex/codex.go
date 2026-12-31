@@ -46,6 +46,9 @@ const (
 	turnStartTimeout = 45 * time.Second
 	steerTimeout     = 30 * time.Second
 	interruptTimeout = 10 * time.Second
+	// compactStartTimeout bounds the thread/compact/start RPC; actual
+	// compaction then runs asynchronously until thread/compacted.
+	compactStartTimeout = 30 * time.Second
 	// maxTurnLimit is the ceiling for an explicit opt-in turn timeout; the
 	// default TurnTimeoutMs=0 disables whole-turn wall-clock timers.
 	maxTurnLimit     = 30 * time.Minute
@@ -57,6 +60,20 @@ const (
 // variable only so the runtime conformance suite can shorten it temporarily;
 // production code never changes the default.
 var minTurnLimit = 30 * time.Second
+
+// compactTimeout bounds how long the adapter waits for a thread/compacted
+// notification after thread/compact/start was accepted. A variable only so
+// tests can shorten it; production waits generously since compaction can be
+// slow on a large thread.
+var compactTimeout = 3 * time.Minute
+
+// SetCompactTimeoutForTest lowers the compaction completion timeout for tests
+// and returns the previous value.
+func SetCompactTimeoutForTest(limit time.Duration) time.Duration {
+	old := compactTimeout
+	compactTimeout = limit
+	return old
+}
 
 // SetMinTurnLimitForTest lowers the adapter's minimum turn-timeout floor for a
 // conformance run and returns the previous value. It exists only for the
@@ -201,6 +218,7 @@ const (
 	timerTurnLimit
 	timerForceEnd
 	timerShutdown
+	timerCompact
 )
 
 type timerEvent struct {
@@ -245,14 +263,27 @@ type Adapter struct {
 	turnSeq      int64
 	turnTimedOut bool
 
+	// Compact (#54 C1): at most one in-flight compaction. compactPending marks
+	// that thread/compact/start was accepted and we still owe the hub a
+	// compact_result; compactSeq invalidates stale completion timers.
+	// compactTurnID is the turn id of the in-flight compaction when known;
+	// compactSeenTurns remembers turn ids that already finished or timed out so
+	// a late thread/compacted / contextCompaction item cannot resolve a newer
+	// request.
+	compactPending   bool
+	compactReqID     string
+	compactSeq       int64
+	compactTurnID    string
+	compactSeenTurns map[string]struct{}
+
 	// Token usage: thread-level cumulative counters from app-server
 	// `thread/tokenUsage/updated` notifications, converted to per-turn deltas
 	// against usageBaseline (persisted per thread so a resumed thread after an
 	// adapter restart does not re-count earlier turns). turnUsage accumulates
 	// the current turn's deltas; usageSeen marks a non-zero delta was credited.
-	usageBaseline       tokenCounts
+	usageBaseline       adapterutil.TokenCounts
 	usageBaselineThread string
-	turnUsage           tokenCounts
+	turnUsage           adapterutil.TokenCounts
 	usageSeen           bool
 
 	stopping bool
@@ -741,6 +772,18 @@ func (a *Adapter) onTimer(t timerEvent) {
 			a.turns.FinishTurnData(endData)
 		}
 		a.finish(0, "")
+	case timerCompact:
+		if !a.compactPending || t.token != a.compactSeq {
+			return
+		}
+		reqID := a.compactReqID
+		a.markCompactTurnSeen(a.compactTurnID)
+		a.compactPending = false
+		a.compactReqID = ""
+		a.compactTurnID = ""
+		a.compactSeq++
+		a.emit.CompactResult(reqID, false, "COMPACT_TIMEOUT",
+			fmt.Sprintf("codex did not report thread/compacted within %s", compactTimeout))
 	}
 }
 
@@ -999,6 +1042,8 @@ func (a *Adapter) onHubLine(line []byte) {
 		a.onSend(msg)
 	case "cancel":
 		a.turns.HandleCancel(msg)
+	case "compact":
+		a.handleCompact(msg)
 	case "stop":
 		a.debugf("hub stop command")
 		a.beginShutdown("stop")
@@ -1063,6 +1108,108 @@ func (a *Adapter) handleCancel(msg adapterproto.Inbound) {
 	})
 }
 
+// handleCompact triggers one Codex thread compaction and answers the hub only
+// after thread/compacted confirms completion. It never fakes success: missing
+// thread, an active turn, a rejected start request, or a missing completion
+// notification all produce an explicit compact_result error.
+func (a *Adapter) handleCompact(msg adapterproto.Inbound) {
+	if a.threadID == "" {
+		a.emit.CompactResult(msg.RequestID, false, "NO_SESSION", "codex thread is not ready yet")
+		return
+	}
+	if a.turns != nil && a.turns.ActiveTurn() != nil {
+		a.emit.CompactResult(msg.RequestID, false, "TURN_ACTIVE", "cannot compact while a turn is active")
+		return
+	}
+	if a.compactPending {
+		a.emit.CompactResult(msg.RequestID, false, "COMPACT_IN_PROGRESS", "a compaction is already running for this thread")
+		return
+	}
+	a.compactPending = true
+	a.compactReqID = msg.RequestID
+	a.compactTurnID = ""
+	a.compactSeq++
+	seq := a.compactSeq
+	a.request("thread/compact/start", map[string]any{"threadId": a.threadID}, compactStartTimeout, func(cr callResult) {
+		if cr.failed() {
+			if a.compactPending && a.compactSeq == seq {
+				a.compactPending = false
+				a.compactReqID = ""
+				a.emit.CompactResult(msg.RequestID, false, "COMPACT_START_FAILED", "codex thread/compact/start failed: "+cr.describe())
+			}
+			return
+		}
+		// The start request was accepted; Codex finishes asynchronously with a
+		// thread/compacted notification. Bound the wait so a lost notification
+		// can never leave the hub hanging.
+		a.schedule(timerCompact, seq, compactTimeout)
+	})
+}
+
+// onThreadCompacted completes the in-flight compaction (deprecated codex
+// notification, still emitted by 0.180 alongside the ContextCompaction item).
+func (a *Adapter) onThreadCompacted(params json.RawMessage) {
+	var p struct {
+		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
+	}
+	_ = json.Unmarshal(params, &p)
+	if p.ThreadID != "" && p.ThreadID != a.threadID {
+		a.debugf("ignoring thread/compacted for foreign thread %q", p.ThreadID)
+		return
+	}
+	a.completeCompact(p.TurnID, "thread/compacted")
+}
+
+// completeCompact resolves the in-flight compaction when the completion is
+// attributable to the current request: a completion for a turn that already
+// finished or timed out is ignored, as is one whose known turn id does not
+// match the recorded compact turn.
+func (a *Adapter) completeCompact(turnID, source string) {
+	if !a.compactPending {
+		a.debugf("ignoring out-of-band %s (no compaction in flight)", source)
+		return
+	}
+	if a.compactTurnSeen(turnID) {
+		a.debugf("ignoring stale %s for turn %q (already finished or timed out)", source, turnID)
+		return
+	}
+	if a.compactTurnID != "" && turnID != "" && turnID != a.compactTurnID {
+		a.debugf("ignoring %s for turn %q (pending compact turn %q)", source, turnID, a.compactTurnID)
+		return
+	}
+	reqID := a.compactReqID
+	a.markCompactTurnSeen(a.compactTurnID)
+	a.markCompactTurnSeen(turnID)
+	a.compactPending = false
+	a.compactReqID = ""
+	a.compactTurnID = ""
+	a.compactSeq++
+	a.emit.CompactResult(reqID, true, "", "")
+}
+
+func (a *Adapter) compactTurnSeen(turnID string) bool {
+	if turnID == "" || a.compactSeenTurns == nil {
+		return false
+	}
+	_, ok := a.compactSeenTurns[turnID]
+	return ok
+}
+
+func (a *Adapter) markCompactTurnSeen(turnID string) {
+	if turnID == "" {
+		return
+	}
+	if a.compactSeenTurns == nil {
+		a.compactSeenTurns = map[string]struct{}{}
+	}
+	if len(a.compactSeenTurns) >= 32 {
+		// Timeouts are rare; bound the set rather than grow forever.
+		a.compactSeenTurns = map[string]struct{}{}
+	}
+	a.compactSeenTurns[turnID] = struct{}{}
+}
+
 // ---------------------------------------------------------------------------
 // turns
 // ---------------------------------------------------------------------------
@@ -1073,7 +1220,7 @@ func (a *Adapter) handleCancel(msg adapterproto.Inbound) {
 func (a *Adapter) beginTurn(cmd adapterproto.Inbound) bool {
 	a.turnSeq++
 	a.turnTimedOut = false
-	a.turnUsage = tokenCounts{}
+	a.turnUsage = adapterutil.TokenCounts{}
 	a.usageSeen = false
 	params := map[string]any{
 		"threadId": a.threadID,
@@ -1153,7 +1300,7 @@ func (a *Adapter) abandonActiveTurn(turn *adapterutil.Turn) {
 // active turn.
 func (a *Adapter) turnFinished(turn *adapterutil.Turn) {
 	a.turnTimedOut = false
-	a.turnUsage = tokenCounts{}
+	a.turnUsage = adapterutil.TokenCounts{}
 	a.usageSeen = false
 }
 
@@ -1179,6 +1326,15 @@ func (a *Adapter) onTurnStarted(params json.RawMessage) {
 	_ = json.Unmarshal(params, &p)
 	turn := a.turns.ActiveTurn()
 	if turn == nil {
+		// A manual compaction may run as its own synthetic turn. Remember its
+		// turn id so a late completion from a previous compaction cannot be
+		// mistaken for the in-flight one.
+		if p.Turn.ID != "" && a.compactPending && a.compactTurnID == "" &&
+			(p.ThreadID == "" || p.ThreadID == a.threadID) && !a.compactTurnSeen(p.Turn.ID) {
+			a.compactTurnID = p.Turn.ID
+			a.debugf("recording compact turn id=%s", p.Turn.ID)
+			return
+		}
 		a.debugf("ignoring turn/started for inactive turn %s", p.Turn.ID)
 		return
 	}
@@ -1265,60 +1421,6 @@ func rpcErrorCode(raw json.RawMessage) string {
 // token usage (thread/tokenUsage/updated)
 // ---------------------------------------------------------------------------
 
-// tokenCounts is the per-turn/thread-cumulative token counter shape shared
-// with the other runtimes (tokens only; cost is never tracked).
-type tokenCounts struct {
-	Input      int64
-	Output     int64
-	Reasoning  int64
-	CacheRead  int64
-	CacheWrite int64
-}
-
-func (t *tokenCounts) add(other tokenCounts) {
-	t.Input += other.Input
-	t.Output += other.Output
-	t.Reasoning += other.Reasoning
-	t.CacheRead += other.CacheRead
-	t.CacheWrite += other.CacheWrite
-}
-
-func (t tokenCounts) isZero() bool {
-	return t.Input == 0 && t.Output == 0 && t.Reasoning == 0 && t.CacheRead == 0 && t.CacheWrite == 0
-}
-
-// asMap renders the shared usage shape (cache nested), matching OpenCode.
-func (t tokenCounts) asMap() map[string]any {
-	return map[string]any{
-		"input":     t.Input,
-		"output":    t.Output,
-		"reasoning": t.Reasoning,
-		"cache": map[string]any{
-			"read":  t.CacheRead,
-			"write": t.CacheWrite,
-		},
-	}
-}
-
-// deltaTokenCounts subtracts previous thread-cumulative counters from the
-// current ones. A counter that goes backwards (thread reset/rollback) uses the
-// current value as the delta, matching the OpenCode adapter.
-func deltaTokenCounts(prev, cur tokenCounts) tokenCounts {
-	sub := func(c, p int64) int64 {
-		if c >= p {
-			return c - p
-		}
-		return c
-	}
-	return tokenCounts{
-		Input:      sub(cur.Input, prev.Input),
-		Output:     sub(cur.Output, prev.Output),
-		Reasoning:  sub(cur.Reasoning, prev.Reasoning),
-		CacheRead:  sub(cur.CacheRead, prev.CacheRead),
-		CacheWrite: sub(cur.CacheWrite, prev.CacheWrite),
-	}
-}
-
 // codexTokenUsageBreakdown is the app-server TokenUsageBreakdown shape carried
 // by `thread/tokenUsage/updated` (params.tokenUsage.total / .last).
 type codexTokenUsageBreakdown struct {
@@ -1333,23 +1435,22 @@ type codexTokenUsageBreakdown struct {
 // inputTokens INCLUDES cachedInputTokens, while the shared shape (OpenCode /
 // Anthropic) reports input exclusive of cache.read, so cached tokens are
 // subtracted from input. Codex reports no cache-write counter.
-func (b codexTokenUsageBreakdown) counts() tokenCounts {
-	clamp := func(v int64) int64 {
-		if v < 0 {
-			return 0
-		}
-		return v
-	}
-	input := clamp(b.InputTokens) - clamp(b.CachedInputTokens)
+func (b codexTokenUsageBreakdown) counts() adapterutil.TokenCounts {
+	c := adapterutil.TokenCounts{
+		Input:     b.InputTokens,
+		Output:    b.OutputTokens,
+		Reasoning: b.ReasoningOutputTokens,
+		CacheRead: b.CachedInputTokens,
+	}.ClampNonNegative()
+	input := c.Input - c.CacheRead
 	if input < 0 {
 		input = 0
 	}
-	return tokenCounts{
-		Input:      input,
-		Output:     clamp(b.OutputTokens),
-		Reasoning:  clamp(b.ReasoningOutputTokens),
-		CacheRead:  clamp(b.CachedInputTokens),
-		CacheWrite: 0,
+	return adapterutil.TokenCounts{
+		Input:     input,
+		Output:    c.Output,
+		Reasoning: c.Reasoning,
+		CacheRead: c.CacheRead,
 	}
 }
 
@@ -1374,7 +1475,7 @@ func (a *Adapter) usageBaselinePath() string {
 // loadUsageBaseline restores the persisted cumulative baseline only when it
 // belongs to the current thread; a fresh thread starts from zero.
 func (a *Adapter) loadUsageBaseline() {
-	a.usageBaseline = tokenCounts{}
+	a.usageBaseline = adapterutil.TokenCounts{}
 	a.usageBaselineThread = a.threadID
 	path := a.usageBaselinePath()
 	if path == "" || a.threadID == "" {
@@ -1388,7 +1489,7 @@ func (a *Adapter) loadUsageBaseline() {
 	if err := json.Unmarshal(data, &p); err != nil || p.ThreadID != a.threadID {
 		return
 	}
-	a.usageBaseline = tokenCounts{
+	a.usageBaseline = adapterutil.TokenCounts{
 		Input: p.Input, Output: p.Output, Reasoning: p.Reasoning,
 		CacheRead: p.CacheRead, CacheWrite: p.CacheWrite,
 	}
@@ -1481,21 +1582,21 @@ func (a *Adapter) onTokenUsageUpdated(params json.RawMessage) {
 		return
 	}
 	if a.usageBaselineThread != a.threadID {
-		a.usageBaseline = tokenCounts{}
+		a.usageBaseline = adapterutil.TokenCounts{}
 		a.usageBaselineThread = a.threadID
 	}
 	cur := p.TokenUsage.Total.counts()
-	delta := deltaTokenCounts(a.usageBaseline, cur)
+	delta := cur.Delta(a.usageBaseline)
 	a.usageBaseline = cur
 	a.persistUsageBaseline()
 	activeTurn := a.activeTurnID()
-	if delta.isZero() || activeTurn == "" {
+	if delta.IsZero() || activeTurn == "" {
 		return
 	}
 	if p.TurnID != "" && p.TurnID != activeTurn {
 		return
 	}
-	a.turnUsage.add(delta)
+	a.turnUsage = a.turnUsage.Add(delta)
 	a.usageSeen = true
 }
 
@@ -1505,7 +1606,7 @@ func (a *Adapter) attachTurnUsage(data map[string]any) {
 	if !a.usageSeen {
 		return
 	}
-	data["usage"] = a.turnUsage.asMap()
+	data["usage"] = a.turnUsage.AsMap()
 }
 
 // ---------------------------------------------------------------------------
@@ -1546,6 +1647,8 @@ func (a *Adapter) onNotification(msg *rpcMessage) {
 		a.onTurnStarted(msg.Params)
 	case "turn/completed":
 		a.onTurnCompleted(msg.Params)
+	case "thread/compacted":
+		a.onThreadCompacted(msg.Params)
 	case "thread/tokenUsage/updated":
 		a.onTokenUsageUpdated(msg.Params)
 	case "item/agentMessage/delta":
@@ -1563,6 +1666,8 @@ func (a *Adapter) onNotification(msg *rpcMessage) {
 		}
 	case "item/completed":
 		a.onItemCompleted(msg.Params)
+	case "item/started":
+		a.onItemStarted(msg.Params)
 	case "thread/status/changed":
 		var p struct {
 			ThreadID string `json:"threadId"`
@@ -1588,7 +1693,10 @@ func (a *Adapter) onNotification(msg *rpcMessage) {
 			code = "RUNTIME_ERROR"
 		}
 		code, _ = adapterutil.NormalizeError(code, p.Error.Message, false)
-		if p.WillRetry {
+		// A rate limit must always surface as a terminal error so the platform
+		// does not auto-retry it (and the agent_retry progress signal cannot
+		// swallow it), even when Codex app-server sets willRetry:true.
+		if p.WillRetry && code != adapterutil.CodeRateLimited {
 			// Codex app-server retries transient stream failures itself within
 			// the active turn (willRetry:true). Emitting an `error` event here
 			// would make the supervisor classify it as a terminal error and pin
@@ -1641,6 +1749,12 @@ func (a *Adapter) onItemCompleted(params json.RawMessage) {
 	}
 	item := p.Item
 	switch item.Type {
+	case "contextCompaction":
+		if p.ThreadID != "" && p.ThreadID != a.threadID {
+			a.debugf("ignoring contextCompaction for foreign thread %q", p.ThreadID)
+			return
+		}
+		a.completeCompact(p.TurnID, "item/completed contextCompaction")
 	case "agentMessage":
 		if a.turns != nil {
 			a.turns.MarkTextSeen()
@@ -1663,6 +1777,31 @@ func (a *Adapter) onItemCompleted(params json.RawMessage) {
 			data["durationMs"] = *item.Duration
 		}
 		a.emit.Event("tool", data)
+	}
+}
+
+// onItemStarted records the turn id of an in-flight compaction when codex
+// announces the ContextCompaction item before completing it.
+func (a *Adapter) onItemStarted(params json.RawMessage) {
+	var p struct {
+		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
+		Item     struct {
+			Type string `json:"type"`
+		} `json:"item"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return
+	}
+	if p.Item.Type != "contextCompaction" {
+		return
+	}
+	if p.ThreadID != "" && p.ThreadID != a.threadID {
+		return
+	}
+	if p.TurnID != "" && a.compactPending && a.compactTurnID == "" && !a.compactTurnSeen(p.TurnID) {
+		a.compactTurnID = p.TurnID
+		a.debugf("recording compact turn id=%s (contextCompaction item started)", p.TurnID)
 	}
 }
 

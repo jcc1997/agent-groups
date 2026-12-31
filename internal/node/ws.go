@@ -47,6 +47,24 @@ const (
 // liveness windows). It is a var so unit tests can shorten it.
 var wsHeartbeatInterval = 15 * time.Second
 
+// nodeLifecycleRecoveringWindow bounds how long after process start the node
+// reports lifecycle=recovering over node.hello / node.heartbeat (the Hub shows
+// the node as "recovering" during its restart/recovery window); after that it
+// reports lifecycle=online. Vars so tests can shorten/control the window.
+var (
+	nodeLifecycleRecoveringWindow = 15 * time.Second
+	nodeStartedAt                 = time.Now()
+)
+
+// currentNodeLifecycle returns the lifecycle this node advertises in
+// node.hello / node.heartbeat.
+func currentNodeLifecycle() string {
+	if time.Since(nodeStartedAt) < nodeLifecycleRecoveringWindow {
+		return shared.NodeLifecycleRecovering
+	}
+	return shared.NodeLifecycleOnline
+}
+
 // newConnectionEpoch returns the random hex epoch for one WebSocket
 // connection (fresh on every connect/reconnect; P1).
 func newConnectionEpoch() string {
@@ -128,7 +146,7 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 	}
 	// Kick off model discovery off the handshake path so node.hello is never
 	// delayed by the 10s probe timeout; the result rides the next heartbeat.
-	ensureOpenCodeModelsAsync()
+	ensureModelsAsync()
 	helloPayload, err := json.Marshal(nodewire.Hello{
 		Protocol:     nodewire.ProtocolVersion,
 		Version:      Version,
@@ -136,6 +154,7 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 		Arch:         archName(),
 		Epoch:        epoch,
 		BootID:       bootID,
+		Lifecycle:    currentNodeLifecycle(),
 		Capabilities: Capabilities(ctx),
 		Agents:       agents,
 	})
@@ -247,12 +266,15 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 
 		case <-heartbeat.C:
 			heartbeatSeq++
-			ensureOpenCodeModelsAsync()
+			ensureModelsAsync()
 			payload, _ := json.Marshal(nodewire.Heartbeat{
 				Seq:    heartbeatSeq,
 				Epoch:  epoch,
 				SentAt: time.Now().UTC().Format(time.RFC3339Nano),
 				Agents: exec.HealthDigest(),
+				// Self-reported lifecycle: recovering shortly after process start
+				// (Hub shows "recovering"), then online.
+				Lifecycle: currentNodeLifecycle(),
 				// Never block the heartbeat loop on runtime CLI probes: use the
 				// cached snapshot and let it refresh asynchronously when stale.
 				Capabilities: CapabilitiesSnapshot(),

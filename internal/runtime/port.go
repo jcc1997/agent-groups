@@ -10,9 +10,17 @@ package runtime
 import (
 	"context"
 	"errors"
+	"time"
 
 	"agent-groups/internal/protocol"
 )
+
+// DefaultCompactTimeout bounds how long AgentRuntime.Compact waits for the
+// runtime to confirm compaction finished. Compaction runs asynchronously and
+// can take minutes (the codex adapter allows 3m), so this is deliberately much
+// larger than the delivery/cancel RequestTimeout. In-process and node transports
+// both use it.
+const DefaultCompactTimeout = 4 * time.Minute
 
 // State is the lifecycle state of one supervised runtime agent (D2 §2).
 // Part of the runtime.Port contract consumed by the control plane.
@@ -198,6 +206,11 @@ var ErrUnsupported = errors.New("runtime: unsupported capability")
 //   - CancelWithToken: token-bound cancel. ErrUnsupported means the runtime
 //     cannot bind a cancel to a turn token; callers must refuse the action and
 //     never fall back to an unconditional Cancel.
+//   - Compact: triggers one context compaction for the agent's current session
+//     and returns nil only after the runtime confirms it finished. ErrUnsupported
+//     means the runtime cannot compact its session (it must never pretend
+//     success or fall back to reset_session); an unknown agent is a not-found
+//     error, and no session / not running / adapter failure is an explicit error.
 //   - SessionID / RuntimeVersion: "" means unknown/unsupported.
 //   - ForgetSession: drops any in-memory session cache; a no-op when the
 //     implementation keeps none.
@@ -213,6 +226,7 @@ type AgentRuntime interface {
 	PersistToolOutput(ctx context.Context, agentID, tool, data string) (ToolOutput, error)
 	CancelTurn(ctx context.Context, agentID, expectedTurnID string) (cancelled bool, err error)
 	CancelWithToken(ctx context.Context, agentID, expectedTurnToken string) error
+	Compact(ctx context.Context, agentID string) error
 	SessionID(agentID string) string
 	RuntimeVersion(agentID string) string
 	ForgetSession(agentID string)

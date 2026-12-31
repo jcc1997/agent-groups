@@ -14,6 +14,7 @@ Agent Groups 的仓库文档。**文档放哪、怎么写、怎么同步**见 [�
 | [架构](architecture.md) | Hub 与 Node、数据、权限、MCP 工具 |
 | [UI 语言](ui/README.md) | Web UI 的 tokens（与 `web/src/styles` 同源）、设计原则与交付前 checklist |
 | [协作指引](collaboration.md) | 提示词分层、Persona、内置 skill、协作协议与权限 |
+| [会话压缩](compact.md) | compact 的三种发起方式、`/compact` 命令、状态含义与视图字段 |
 | [内置 skill 索引](skills.md) | 9 个内置 skill 的角色、触发、职责与关键工具、源文件、默认选中与生效方式 |
 | [角色手册（CoS / Leader / Niuma）](project/agent-as-user/role-handbook.md) | 三个角色的职责边界、System Prompt 5 层、默认 skill、工具权限边界与停止前检查 |
 | [Runtime](runtime.md)、[接入标准](runtime-integration-standard.md) | 各 Runtime 的现状和准入要求 |

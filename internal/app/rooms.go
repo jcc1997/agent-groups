@@ -300,6 +300,11 @@ func (a *App) BossSendMessage(ctx context.Context, roomID string, in shared.Boss
 	if verr := validateBossMessageViewContext(in); verr != nil {
 		return shared.Message{}, verr
 	}
+	// #54 C2b: the exact /compact command is handled as a command (no message
+	// row, no delivery); every other input stays an ordinary Boss message.
+	if isBossCompactCommand(in) {
+		return a.runBossCompactCommand(ctx, roomID)
+	}
 	if contentHasDecisionParts(in.Content) {
 		return a.requests.BossDecision(ctx, roomID, in)
 	}

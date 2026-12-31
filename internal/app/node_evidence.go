@@ -19,8 +19,11 @@ import (
 
 // nodeEvidence is the mutable per-node record guarded by App.nodeEvidenceMu.
 type nodeEvidence struct {
-	connected       bool
-	epoch           string
+	connected bool
+	epoch     string
+	// lifecycle is the last node-reported lifecycle ("recovering"/"online";
+	// "" = old node that never reported it).
+	lifecycle       string
 	lastFrameAt     time.Time
 	lastHeartbeatAt time.Time
 	lastDigestAt    time.Time
@@ -36,9 +39,11 @@ type nodeEvidence struct {
 // NodeEvidenceSnapshot is a caller-owned copy of one node's connection
 // evidence. Digest is a fresh map copy; callers may mutate the snapshot.
 type NodeEvidenceSnapshot struct {
-	NodeID          string
-	Connected       bool
-	Epoch           string
+	NodeID    string
+	Connected bool
+	Epoch     string
+	// Lifecycle is the last node-reported lifecycle ("" = old node/unknown).
+	Lifecycle       string
 	LastFrameAt     time.Time
 	LastHeartbeatAt time.Time
 	LastDigestAt    time.Time
@@ -82,6 +87,19 @@ func (a *App) RecordNodeConnected(nodeID, epoch string) {
 		epoch:       strings.TrimSpace(epoch),
 		lastFrameAt: time.Now().UTC(),
 	}
+}
+
+// RecordNodeLifecycle records the lifecycle a node reports in node.hello
+// (additive; empty for old nodes, which keeps their existing projection).
+func (a *App) RecordNodeLifecycle(nodeID, lifecycle string) {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return
+	}
+	a.nodeEvidenceMu.Lock()
+	defer a.nodeEvidenceMu.Unlock()
+	ev := a.nodeEvidenceLocked(nodeID)
+	ev.lifecycle = strings.ToLower(strings.TrimSpace(lifecycle))
 }
 
 // markNodeConnected flags an existing/new connection record connected without
@@ -142,6 +160,9 @@ func (a *App) RecordNodeHeartbeat(nodeID string, hb nodewire.Heartbeat) {
 	ev := a.nodeEvidenceLocked(nodeID)
 	ev.lastFrameAt = now
 	ev.lastHeartbeatAt = now
+	if lifecycle := strings.ToLower(strings.TrimSpace(hb.Lifecycle)); lifecycle != "" {
+		ev.lifecycle = lifecycle
+	}
 	if len(hb.Agents) == 0 {
 		return
 	}
@@ -211,6 +232,7 @@ func (a *App) NodeEvidence(nodeID string) NodeEvidenceSnapshot {
 	}
 	snap.Connected = ev.connected
 	snap.Epoch = ev.epoch
+	snap.Lifecycle = ev.lifecycle
 	snap.LastFrameAt = ev.lastFrameAt
 	snap.LastHeartbeatAt = ev.lastHeartbeatAt
 	snap.LastDigestAt = ev.lastDigestAt

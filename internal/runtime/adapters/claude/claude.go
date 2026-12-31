@@ -462,8 +462,8 @@ func (a *Adapter) emitMCPConfig() bool {
 // model; TestFallbackPlatformToolsMatchesRegistry keeps it in sync and guards
 // against re-adding deleted tools such as memory_capture.
 var fallbackPlatformTools = []string{
-	"agent_create", "agent_delete", "agent_get", "agent_list",
-	"agent_continue", "agent_restart", "agent_reset_session",
+	"agent_compact", "agent_create", "agent_delete", "agent_get", "agent_list",
+	"agent_continue", "agent_request_compact", "agent_restart", "agent_reset_session",
 	"agent_start", "agent_stop", "agent_update",
 	"board_edit", "board_read",
 	"delivery_requeue",
@@ -487,7 +487,7 @@ var fallbackPlatformTools = []string{
 	"task_search", "task_status", "task_update", "token_usage",
 	"watchdog_cancel", "watchdog_create", "watchdog_list", "watchdog_update",
 	"whoami", "work_overview",
-	"worker_archive", "worker_config", "worker_continue", "worker_list",
+	"worker_archive", "worker_compact", "worker_config", "worker_continue", "worker_list",
 	"worker_reset_session", "worker_restart", "worker_spawn", "worker_start", "worker_stop",
 }
 
@@ -1114,15 +1114,20 @@ func (a *Adapter) handleClaudeResult(ctx context.Context, gen int, ev *claudeEve
 		if code == "" {
 			code = "RUNTIME_ERROR"
 		}
+		retryable := false
 		if authFailure {
 			code = "AUTH_REQUIRED"
 		} else {
-			code, _ = adapterutil.NormalizeError(code, message, false)
+			code, retryable = adapterutil.NormalizeError(code, message, false)
 		}
 		// Exactly one terminal error event per failed turn: auth precedence is
 		// decided before classification and FinishTurn emits the sole event.
 		a.turns.SetUsage(usage)
-		a.turns.FinishTurn("error", map[string]any{"code": code, "message": adapterutil.Truncate(redact(message), 2000)}, "")
+		a.turns.FinishTurn("error", map[string]any{
+			"code":      code,
+			"message":   adapterutil.Truncate(redact(message), 2000),
+			"retryable": retryable,
+		}, "")
 		return
 	}
 	if a.turns.ActiveTurn() == nil {
@@ -1179,37 +1184,26 @@ func parseClaudeUsage(raw json.RawMessage) map[string]any {
 			}
 			i = int64(f)
 		}
-		if i < 0 {
-			i = 0
-		}
 		return i, true
 	}
-	var input, output, cacheRead, cacheWrite int64
+	var counts adapterutil.TokenCounts
 	found := false
 	if v, ok := take("input_tokens"); ok {
-		input, found = v, true
+		counts.Input, found = v, true
 	}
 	if v, ok := take("output_tokens"); ok {
-		output, found = v, true
+		counts.Output, found = v, true
 	}
 	if v, ok := take("cache_read_input_tokens"); ok {
-		cacheRead, found = v, true
+		counts.CacheRead, found = v, true
 	}
 	if v, ok := take("cache_creation_input_tokens"); ok {
-		cacheWrite, found = v, true
+		counts.CacheWrite, found = v, true
 	}
 	if !found {
 		return nil
 	}
-	return map[string]any{
-		"input":     input,
-		"output":    output,
-		"reasoning": int64(0),
-		"cache": map[string]any{
-			"read":  cacheRead,
-			"write": cacheWrite,
-		},
-	}
+	return counts.ClampNonNegative().AsMap()
 }
 
 func (a *Adapter) handleTurnTimeout(ctx context.Context) {
