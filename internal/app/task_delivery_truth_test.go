@@ -442,8 +442,16 @@ func TestOfficeMessageToStoppedNiumaFailureVisibleToLeader(t *testing.T) {
 			if msg, _ := np["message"].(string); !strings.Contains(msg, "Fast Diana") || !strings.Contains(msg, "未收到") {
 				t.Fatalf("notice message = %q", msg)
 			}
-			if hint, _ := np["hint"].(string); !strings.Contains(hint, "agent_start") || !strings.Contains(hint, "改派") || !strings.Contains(hint, "不会自动") {
+			if hint, _ := np["hint"].(string); !strings.Contains(hint, "未丢弃") || !strings.Contains(hint, "不会自动") || !strings.Contains(hint, "重放") ||
+				!strings.Contains(hint, "按管理链") || !strings.Contains(hint, "lead-niuma") || !strings.Contains(hint, "talk-to-leaders") ||
+				!strings.Contains(hint, "Niuma 找自己的 Leader") {
 				t.Fatalf("notice hint = %q", hint)
+			} else {
+				for _, stepTool := range []string{"worker_start", "worker_continue", "agent_start", "agent_continue", "delivery_requeue", "agent_retry", "switch_model", "memory_capture", "Boss"} {
+					if strings.Contains(hint, stepTool) {
+						t.Fatalf("notice hint must not expand step tool %q: %q", stepTool, hint)
+					}
+				}
 			}
 			rawIDs, _ := np["messageIds"].([]any)
 			if len(rawIDs) != 1 || rawIDs[0] != firstID {

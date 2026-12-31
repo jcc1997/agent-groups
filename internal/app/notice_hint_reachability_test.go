@@ -115,8 +115,8 @@ func TestNoticeAgentErrorHintReachableToAgent(t *testing.T) {
 			t.Fatalf("leader system lines = %v, want 1", leaderLines)
 		}
 		noticeContainsAll(t, "leader agent.error line", leaderLines[0],
-			[]string{"出错了", "模型", "worker_continue", "worker_restart"},
-			[]string{"Boss", "switch_model", "agent_retry", "memory_capture"})
+			[]string{"出错了", "模型", "你名下 Niuma 出错", "lead-niuma", "「Niuma 出错」"},
+			noticeHintStepToolWords)
 		leaderItems := noticeSystemItems(t, leaderOut)
 		if len(leaderItems) != 1 {
 			t.Fatalf("leader systemNotices = %v, want 1", leaderItems)
@@ -130,8 +130,8 @@ func TestNoticeAgentErrorHintReachableToAgent(t *testing.T) {
 		}
 		leaderHint, _ := leaderItem["hint"].(string)
 		noticeContainsAll(t, "leader item hint", leaderHint,
-			[]string{"worker_list", "worker_config", "worker_continue", "worker_restart"},
-			[]string{"Boss", "switch_model", "agent_retry", "memory_capture"})
+			[]string{"你名下 Niuma 出错", "按管理链", "lead-niuma", "「Niuma 出错」"},
+			noticeHintStepToolWords)
 		if leaderItem["agentId"] != f.niumaA {
 			t.Fatalf("leader item agentId = %v, want %s", leaderItem["agentId"], f.niumaA)
 		}
@@ -149,26 +149,26 @@ func TestNoticeAgentErrorHintReachableToAgent(t *testing.T) {
 			t.Fatalf("cos system lines = %v, want 1", cosLines)
 		}
 		noticeContainsAll(t, "cos agent.error line", cosLines[0],
-			[]string{"出错了", "已通知它的 Leader", "agent_update", "agent_continue"},
-			[]string{"Boss", "switch_model", "agent_retry", "memory_capture"})
+			[]string{"出错了", "已通知它的 Leader", "talk-to-leaders", "兜底"},
+			noticeHintStepToolWords)
 		cosItems := noticeSystemItems(t, cosOut)
 		if len(cosItems) != 1 {
 			t.Fatalf("cos systemNotices = %v, want 1", cosItems)
 		}
 		cosHint, _ := cosItems[0]["hint"].(string)
 		noticeContainsAll(t, "cos item hint", cosHint,
-			[]string{"已通知它的 Leader", "agent_get", "agent_update", "worker_continue"},
-			[]string{"Boss", "switch_model", "agent_retry", "memory_capture"})
+			[]string{"已通知它的 Leader", "talk-to-leaders", "「Niuma 出错」", "兜底"},
+			noticeHintStepToolWords)
 	})
 
 	t.Run("idle push", func(t *testing.T) {
 		f := newManagerFixture(t)
 		managerInjectError(t, f.env, f.niumaA)
 		push := waitNoticePushContaining(t, f.env, f.leaderA,
-			[]string{"system - 1", "出错了", "worker_continue", "worker_restart"})
+			[]string{"system - 1", "出错了", "你名下 Niuma 出错", "lead-niuma"})
 		noticeContainsAll(t, "leader agent.error push", push,
-			[]string{"出错了", "模型", "worker_continue", "worker_restart"},
-			[]string{"Boss", "switch_model", "agent_retry", "memory_capture"})
+			[]string{"出错了", "模型", "你名下 Niuma 出错", "lead-niuma", "「Niuma 出错」"},
+			noticeHintStepToolWords)
 
 		// The push consumed the notice once and must not repeat on the next idle.
 		time.Sleep(120 * time.Millisecond)
@@ -252,8 +252,8 @@ func TestNoticeDeliveryFailedHintReachableToAgent(t *testing.T) {
 			t.Fatalf("system lines = %v, want 1", lines)
 		}
 		noticeContainsAll(t, "delivery.failed line", lines[0],
-			[]string{"未收到消息", "agent is stopped", "agent_start", "delivery_requeue", "不会自动"},
-			[]string{"Boss", "agent_retry", "switch_model", "memory_capture"})
+			[]string{"未收到消息", "agent is stopped", "未丢弃", "不会自动", "lead-niuma", "talk-to-leaders"},
+			noticeHintStepToolWords)
 		items := noticeSystemItems(t, out)
 		if len(items) != 1 {
 			t.Fatalf("systemNotices = %v, want 1", items)
@@ -267,8 +267,8 @@ func TestNoticeDeliveryFailedHintReachableToAgent(t *testing.T) {
 		}
 		hint, _ := item["hint"].(string)
 		noticeContainsAll(t, "delivery.failed item hint", hint,
-			[]string{"worker_start", "agent_start", "agent_continue", "delivery_requeue", "不会自动"},
-			[]string{"Boss", "agent_retry", "switch_model", "memory_capture"})
+			[]string{"未丢弃", "不会自动", "重启", "改派", "重放", "按管理链", "lead-niuma", "talk-to-leaders", "Niuma 找自己的 Leader"},
+			noticeHintStepToolWords)
 		payloadDeliveryID := noticePayloadDeliveryID(t, notice)
 		if item["deliveryId"] != payloadDeliveryID {
 			t.Fatalf("item deliveryId = %v, want %s", item["deliveryId"], payloadDeliveryID)
@@ -287,10 +287,10 @@ func TestNoticeDeliveryFailedHintReachableToAgent(t *testing.T) {
 	t.Run("idle push", func(t *testing.T) {
 		env, leaderID, _, _ := setupStoppedNiumaDeliveryFailure(t, false)
 		push := waitNoticePushContaining(t, env, leaderID,
-			[]string{"system - 1", "未收到消息", "agent is stopped", "agent_start", "delivery_requeue"})
+			[]string{"system - 1", "未收到消息", "agent is stopped", "未丢弃", "不会自动", "lead-niuma"})
 		noticeContainsAll(t, "delivery.failed push", push,
-			[]string{"未收到消息", "agent is stopped", "agent_start", "delivery_requeue", "不会自动"},
-			[]string{"Boss", "agent_retry", "switch_model", "memory_capture"})
+			[]string{"未收到消息", "agent is stopped", "未丢弃", "不会自动", "lead-niuma", "talk-to-leaders", "Niuma 找自己的 Leader"},
+			noticeHintStepToolWords)
 	})
 }
 
