@@ -191,6 +191,62 @@ export function createClient({ base, token, fetchImpl = fetch, log = () => {} })
   return { baseUrl, request, dataOf, log };
 }
 
+export const NODE_ONLINE_TIMEOUT_MS = Number(process.env.PREVIEW_NODE_ONLINE_TIMEOUT_MS || 60_000);
+const NODE_ONLINE_POLL_MS = Number(process.env.PREVIEW_NODE_ONLINE_POLL_MS || 500);
+
+function defaultSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function describeNodes(nodes) {
+  const parts = (nodes ?? [])
+    .map((node) => `${node?.name || node?.id || '?'}=${node?.status || '?'}`)
+    .filter(Boolean);
+  return parts.length > 0 ? parts.join(', ') : 'none';
+}
+
+/**
+ * Wait until the Hub reports at least one node as `status === 'online'`.
+ *
+ * #56 N3: a freshly started node advertises lifecycle=recovering for ~15s and
+ * the Hub projects `status=recovering` (online=false); agent creation (POST
+ * /api/v1/cos, POST /api/v1/agents) is rejected with NODE_OFFLINE until the
+ * node is online again. The preview workflow starts a brand-new Hub and seeds
+ * immediately, so the seed waits for the auto-started local node here rather
+ * than relaxing the Hub's recovering protection.
+ */
+export async function waitForOnlineNode(client, {
+  timeoutMs = NODE_ONLINE_TIMEOUT_MS,
+  pollMs = NODE_ONLINE_POLL_MS,
+  sleepImpl = defaultSleep,
+  now = () => Date.now(),
+  log = () => {},
+} = {}) {
+  const deadline = now() + timeoutMs;
+  let announced = false;
+  for (;;) {
+    const res = await client.request('GET', '/api/v1/nodes', { step: 'GET /api/v1/nodes' });
+    const nodes = client.dataOf(res, 'GET /api/v1/nodes')?.nodes ?? [];
+    const online = nodes.find((node) => node && node.status === 'online');
+    if (online) {
+      const local = online.local ? ' [local]' : '';
+      log(`[nodes] online: ${online.name || online.id} (${online.id})${local}`);
+      return online;
+    }
+    if (!announced) {
+      log(`[nodes] waiting for a node to leave the recovering window (${describeNodes(nodes)})`);
+      announced = true;
+    }
+    if (now() >= deadline) {
+      throw new Error(
+        `no node became online within ${timeoutMs}ms (last statuses: ${describeNodes(nodes)}); ` +
+          'the Hub rejects agent creation while its local node is recovering',
+      );
+    }
+    await sleepImpl(pollMs);
+  }
+}
+
 function errorCode(res) {
   return res?.payload?.error?.code || '';
 }
@@ -218,6 +274,9 @@ export async function seedUiPack({
   token = process.env.PREVIEW_TOKEN,
   fetchImpl = fetch,
   log = (line) => console.log(line),
+  nodeOnlineTimeoutMs = NODE_ONLINE_TIMEOUT_MS,
+  nodeOnlinePollMs = NODE_ONLINE_POLL_MS,
+  sleepImpl = defaultSleep,
 } = {}) {
   const client = createClient({ base, token, fetchImpl, log });
   const { request, dataOf } = client;
@@ -243,6 +302,11 @@ export async function seedUiPack({
       'the preview does not advertise runtime "fake": start it with preview.sh --script p0 (ui-pack) so the seed can create the fake CoS',
     );
   }
+
+  // 0b. A brand-new Hub's auto-started local node reports lifecycle=recovering
+  // for ~15s (#56 N3) and the Hub rejects agent creation until it is online.
+  // Wait for an online node before POST /api/v1/cos creates the fake CoS.
+  await waitForOnlineNode(client, { timeoutMs: nodeOnlineTimeoutMs, pollMs: nodeOnlinePollMs, sleepImpl, log });
 
   // 1. CoS (fake) — 409 COS_EXISTS is the idempotent repeat case.
   const cosRes = await request('POST', '/api/v1/cos', {

@@ -19,12 +19,14 @@ function makeStubHub({
   failAt = null,
   failStatus = 500,
   failBody = 'boom',
+  nodeStatuses = ['online'],
 } = {}) {
   const requests = [];
   let project = existingProject;
   let cosCreated = false;
   let onboarded = false;
   let nodeSeq = 0;
+  let nodePolls = 0;
   const boardNodes = [...existingBoardNodes];
 
   async function fetchImpl(url, init) {
@@ -46,6 +48,14 @@ function makeStubHub({
           onboardingCompleted: onboarded,
           runtimes: { fake: { available: true } },
         },
+      });
+    }
+    if (key === 'GET /api/v1/nodes') {
+      const status = nodeStatuses[Math.min(nodePolls, nodeStatuses.length - 1)];
+      nodePolls += 1;
+      return jsonResponse(200, {
+        ok: true,
+        data: { nodes: [{ id: 'local-node', name: 'local', local: true, status }] },
       });
     }
     if (key === 'POST /api/v1/cos') {
@@ -119,6 +129,7 @@ test('fresh ui-pack seed: onboarding -> project -> 5 board nodes -> knowledge fi
 
   assert.deepEqual(keys(hub.requests), [
     'GET /api/v1/meta',
+    'GET /api/v1/nodes',
     'POST /api/v1/cos',
     'PATCH /api/v1/settings',
     'GET /api/v1/meta',
@@ -190,8 +201,9 @@ test('repeat run is idempotent: existing CoS, project and board nodes are reused
     0,
   );
   assert.equal(hub.requests.filter((r) => r.path.endsWith('/board/ops')).length, 0);
-  assert.deepEqual(keys(hub.requests).slice(0, 6), [
+  assert.deepEqual(keys(hub.requests).slice(0, 7), [
     'GET /api/v1/meta',
+    'GET /api/v1/nodes',
     'POST /api/v1/cos',
     'GET /api/v1/cos',
     'PATCH /api/v1/settings',
@@ -235,4 +247,42 @@ test('a 409 that is not COS_EXISTS fails instead of being treated as idempotent'
     seedUiPack({ base: 'https://preview.test:9000', token: 'boss-token', fetchImpl, log: () => {} }),
     /POST \/api\/v1\/cos failed: HTTP 409/,
   );
+});
+
+test('waits for the local node to leave the recovering window before seeding', async () => {
+  const hub = makeStubHub({ nodeStatuses: ['recovering', 'recovering', 'online'] });
+  const logs = [];
+  const summary = await seedUiPack({
+    base: 'https://preview.test:9000',
+    token: 'boss-token',
+    fetchImpl: hub.fetchImpl,
+    sleepImpl: async () => {},
+    log: (line) => logs.push(line),
+  });
+
+  assert.equal(summary.cosCreated, true);
+  const nodePolls = hub.requests.filter((r) => r.method === 'GET' && r.path === '/api/v1/nodes');
+  assert.equal(nodePolls.length, 3);
+  // No POST /api/v1/cos happens until the node reported online.
+  const firstCos = hub.requests.findIndex((r) => r.method === 'POST' && r.path === '/api/v1/cos');
+  const lastNodePoll = hub.requests.map((r) => `${r.method} ${r.path}`).lastIndexOf('GET /api/v1/nodes');
+  assert.ok(lastNodePoll >= 0 && lastNodePoll < firstCos);
+  assert.ok(logs.some((line) => line.includes('waiting for a node to leave the recovering window')));
+  assert.ok(logs.some((line) => line.includes('[nodes] online: local (local-node)')));
+});
+
+test('fails with a clear error when no node becomes online before the timeout', async () => {
+  const hub = makeStubHub({ nodeStatuses: ['recovering'] });
+  await assert.rejects(
+    seedUiPack({
+      base: 'https://preview.test:9000',
+      token: 'boss-token',
+      fetchImpl: hub.fetchImpl,
+      nodeOnlineTimeoutMs: 0,
+      sleepImpl: async () => {},
+      log: () => {},
+    }),
+    /no node became online within 0ms \(last statuses: local=recovering\)/,
+  );
+  assert.equal(hub.requests.filter((r) => r.method === 'POST' && r.path === '/api/v1/cos').length, 0);
 });
