@@ -227,6 +227,15 @@ type Queries interface {
 	SetImageReference(ctx context.Context, id, roomID, messageID string) error
 	// ImagePoolBytes is the sum of stored image sizes (quota accounting).
 	ImagePoolBytes(ctx context.Context) (int64, error)
+	// ReplaceImageDocRefs replaces every document→image reference recorded for
+	// one knowledge document (write/rewrite) in a single transaction; an empty
+	// imageIDs clears the document's references.
+	ReplaceImageDocRefs(ctx context.Context, root, projectID, agentID, docPath string, imageIDs []string) error
+	// DeleteImageDocRefs removes every document→image reference for one deleted
+	// knowledge document.
+	DeleteImageDocRefs(ctx context.Context, root, projectID, agentID, docPath string) error
+	// ListImageDocRefs returns the knowledge documents that reference imageID.
+	ListImageDocRefs(ctx context.Context, imageID string) ([]shared.ImageDocRef, error)
 
 	// ----- skills repository (v4) -----
 	ListSkills(ctx context.Context, q string, includeDisabled bool) ([]shared.Skill, error)
