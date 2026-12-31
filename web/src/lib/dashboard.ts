@@ -1,10 +1,17 @@
-import type { DashboardPendingRequest, DashboardRange, DashboardSeriesPoint } from '../api/dashboard'
+import type {
+  DashboardLeader,
+  DashboardPendingRequest,
+  DashboardPendingTarget,
+  DashboardRange,
+  DashboardSeriesPoint,
+} from '../api/dashboard'
 import { formatMeetingTime } from './format'
 import { pendingRequestKindLabel, pendingRequestTarget } from './issueDetail'
 
+/** `value: null` is a gap: no data for that bucket, drawn as nothing (never as 0). */
 export interface DashboardChartPoint {
   at: string
-  value: number
+  value: number | null
 }
 
 function trimNumber(value: number): string {
@@ -25,6 +32,38 @@ export function formatTokenTotal(total: number): string {
 export const UPTIME_UNKNOWN_LABEL = '未知'
 export const UPTIME_UNKNOWN_HINT = '从下次启动起记录'
 export const UPTIME_JUST_STARTED_LABEL = '刚启动'
+export const UPTIME_STOPPED_LABEL = '未运行'
+export const UPTIME_STOPPED_HINT = '当前没有运行中的进程'
+
+/** sleeping / stopped processes are not running: that is "未运行", not "未知". */
+export function leaderIsNotRunning(leader: Pick<DashboardLeader, 'processState'>): boolean {
+  const state = (leader.processState ?? '').trim().toLowerCase()
+  return state === 'sleeping' || state === 'stopped'
+}
+
+/** Runtime column copy for one Leader row. */
+export function leaderUptimeLabel(
+  leader: Pick<DashboardLeader, 'processState' | 'uptimeSeconds'>,
+): string {
+  if (leaderIsNotRunning(leader)) return UPTIME_STOPPED_LABEL
+  return formatUptime(leader.uptimeSeconds)
+}
+
+/** Tooltip for the runtime column; explains "未运行" and "未知" differently. */
+export function leaderUptimeHint(
+  leader: Pick<DashboardLeader, 'processState' | 'uptimeSeconds'>,
+): string {
+  if (leaderIsNotRunning(leader)) return UPTIME_STOPPED_HINT
+  if (leader.uptimeSeconds == null) return UPTIME_UNKNOWN_HINT
+  return `${leader.uptimeSeconds} 秒`
+}
+
+/** True only for a row whose runtime is genuinely unknown (not merely stopped). */
+export function leaderUptimeUnknown(
+  leader: Pick<DashboardLeader, 'processState' | 'uptimeSeconds'>,
+): boolean {
+  return !leaderIsNotRunning(leader) && leader.uptimeSeconds == null
+}
 
 /**
  * Runtime/session duration in seconds -> human-readable copy.
@@ -172,21 +211,69 @@ export function dashboardPendingPath(item: DashboardPendingRequest): string {
   return ''
 }
 
-/** Display label for the request target: issue ref/title and/or task ref/title. */
+/** Targets of a request: the explicit list, else the single issue/task fields. */
+function pendingTargetsOf(item: DashboardPendingRequest): DashboardPendingTarget[] {
+  if (item.targets?.length) return item.targets
+  const single: DashboardPendingTarget = {
+    issueId: item.issueId,
+    issueNumber: item.issueNumber,
+    issueTitle: item.issueTitle,
+    taskId: item.taskId,
+    taskNumber: item.taskNumber,
+    taskTitle: item.taskTitle,
+  }
+  const hasAny = Object.values(single).some((value) => value !== undefined && value !== '')
+  return hasAny ? [single] : []
+}
+
+function issuePart(target: DashboardPendingTarget): string {
+  const ref = target.issueNumber ? `#${target.issueNumber}` : ''
+  if (!target.issueTitle) return ref
+  return ref ? `${ref} ${target.issueTitle}` : target.issueTitle
+}
+
+function taskPart(target: DashboardPendingTarget): string {
+  const ref = target.taskNumber ? `task #${target.taskNumber}` : ''
+  if (!target.taskTitle) return ref
+  return ref ? `${ref} ${target.taskTitle}` : target.taskTitle
+}
+
+/** Full label for the request target(s): every issue and task, with titles. Used as tooltip. */
 export function pendingTargetLabel(item: DashboardPendingRequest): string {
-  const issueRef = item.issueNumber ? `#${item.issueNumber}` : ''
-  const issuePart = item.issueTitle
-    ? issueRef
-      ? `${issueRef} ${item.issueTitle}`
-      : item.issueTitle
-    : issueRef
-  const taskRef = item.taskNumber ? `task #${item.taskNumber}` : ''
-  const taskPart = item.taskTitle
-    ? taskRef
-      ? `${taskRef} ${item.taskTitle}`
-      : item.taskTitle
-    : taskRef
-  return [issuePart, taskPart].filter(Boolean).join(' · ')
+  const targets = pendingTargetsOf(item)
+  const issues = unique(targets.map(issuePart).filter(Boolean))
+  const tasks = unique(targets.map(taskPart).filter(Boolean))
+  return [...issues, ...tasks].join(' · ')
+}
+
+/**
+ * Short label shown on the card. A single issue keeps its title; several issues
+ * list every number (so none is hidden) and drop titles, which go in the tooltip.
+ */
+export function pendingTargetDisplay(item: DashboardPendingRequest): string {
+  const targets = pendingTargetsOf(item)
+  const issueNumbers = unique(
+    targets.map((target) => (target.issueNumber ? `#${target.issueNumber}` : '')).filter(Boolean),
+  )
+  const issues =
+    issueNumbers.length > 1
+      ? [issueNumbers.join(' ')]
+      : unique(targets.map(issuePart).filter(Boolean))
+  const tasks = unique(targets.map(taskPart).filter(Boolean))
+  return [...issues, ...tasks].join(' · ')
+}
+
+function unique(values: string[]): string[] {
+  return [...new Set(values)]
+}
+
+/**
+ * "共 N 条，显示最早的 M 条" when the backend returned fewer rows than it has.
+ * Returns '' when everything is shown.
+ */
+export function pendingTotalNote(shown: number, total: number): string {
+  if (!Number.isFinite(total) || total <= shown) return ''
+  return `共 ${total} 条，显示最早的 ${shown} 条`
 }
 
 /** Body summary text (P2b `body`). */
@@ -229,6 +316,32 @@ export function tokenDataNote(
   const rangeStart = range === 'all' ? Number.NEGATIVE_INFINITY : now - RANGE_MS[range]
   if (rangeStart >= start) return ''
   return `数据从 ${formatMeetingTime(tokenDataStart, new Date(now))} 开始记录，之前的时间不计入`
+}
+
+/**
+ * Token curve before its data start is a gap, not a 0. The line starts at the
+ * bucket that contains the start (the last bucket beginning at or before it).
+ * - undefined: old backend, field absent -> points unchanged.
+ * - null: recording has not started -> every point is a gap.
+ * The axis keeps every point the backend returned, so the selected range stays visible.
+ */
+export function maskBeforeDataStart(
+  points: readonly DashboardChartPoint[],
+  tokenDataStart: string | null | undefined,
+): DashboardChartPoint[] {
+  if (tokenDataStart === undefined) return [...points]
+  if (tokenDataStart === null) return points.map((point) => ({ at: point.at, value: null }))
+  const start = Date.parse(tokenDataStart)
+  if (!Number.isFinite(start)) return [...points]
+  let firstDrawn = -1
+  points.forEach((point, index) => {
+    const at = Date.parse(point.at)
+    if (Number.isFinite(at) && at <= start) firstDrawn = index
+  })
+  if (firstDrawn <= 0) return [...points]
+  return points.map((point, index) =>
+    index < firstDrawn ? { at: point.at, value: null } : point,
+  )
 }
 
 /** Caption for the task curve when done tasks lack a done time and were left out. */

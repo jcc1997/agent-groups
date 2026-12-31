@@ -5,7 +5,8 @@ import { chartGeometry, chartTimeLabel, formatTokenTotal } from '../../lib/dashb
 
 const props = defineProps<{
   title: string
-  points: ReadonlyArray<{ at: string; value: number }>
+  /** `value: null` is a gap (no data): nothing is drawn and it adds nothing to totals. */
+  points: ReadonlyArray<{ at: string; value: number | null }>
   range: DashboardRange
   testId: string
   tone?: 'copper' | 'green' | 'ink'
@@ -18,24 +19,45 @@ const WIDTH = 320
 const HEIGHT = 96
 const PADDING = 10
 
+// Gaps scale as 0 for the y-axis but are never drawn.
 const geometry = computed(() =>
   chartGeometry(
-    props.points.map((point) => point.value),
+    props.points.map((point) => point.value ?? 0),
     WIDTH,
     HEIGHT,
     PADDING,
   ),
 )
-const hasData = computed(() => props.points.length > 0)
-const total = computed(() => props.points.reduce((sum, point) => sum + point.value, 0))
+const hasData = computed(() => props.points.some((point) => point.value !== null))
+const total = computed(() =>
+  props.points.reduce((sum, point) => sum + (point.value ?? 0), 0),
+)
 const totalLabel = computed(() =>
   props.unit === 'token' ? formatTokenTotal(total.value) : String(Math.round(total.value)),
 )
-const polyline = computed(() =>
-  geometry.value.points
-    .map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`)
-    .join(' '),
-)
+// Split into runs of consecutive real values: a gap breaks the line instead of
+// bridging it. A run of one real value is drawn as a dot.
+const segments = computed(() => {
+  const out: Array<{ key: number; path?: string; dot?: { x: number; y: number } }> = []
+  let run: Array<{ x: number; y: number }> = []
+  const flush = () => {
+    if (run.length > 1) {
+      out.push({
+        key: out.length,
+        path: run.map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(' '),
+      })
+    } else if (run.length === 1) {
+      out.push({ key: out.length, dot: run[0] })
+    }
+    run = []
+  }
+  props.points.forEach((point, index) => {
+    if (point.value === null) flush()
+    else run.push(geometry.value.points[index]!)
+  })
+  flush()
+  return out
+})
 const baseline = HEIGHT - PADDING
 const stroke = computed(() =>
   props.tone === 'green'
@@ -47,13 +69,10 @@ const stroke = computed(() =>
 const maxLabel = computed(() =>
   props.unit === 'token' ? formatTokenTotal(geometry.value.max) : String(Math.round(geometry.value.max)),
 )
+// Axis labels use the first and last bucket of the range, gaps included, so the
+// selected range always reads as complete.
 const first = computed(() => props.points[0])
 const last = computed(() => props.points[props.points.length - 1])
-const onlyPoint = computed(() =>
-  props.points.length === 1 && geometry.value.points.length === 1
-    ? geometry.value.points[0]
-    : undefined,
-)
 </script>
 
 <template>
@@ -79,22 +98,24 @@ const onlyPoint = computed(() =>
           :y2="baseline"
           class="dash-chart__axis"
         />
-        <polyline
-          v-if="props.points.length > 1"
-          :points="polyline"
-          fill="none"
-          :stroke="stroke"
-          stroke-width="1.8"
-          stroke-linejoin="round"
-          stroke-linecap="round"
-        />
-        <circle
-          v-else-if="onlyPoint"
-          :cx="onlyPoint.x"
-          :cy="onlyPoint.y"
-          r="3"
-          :fill="stroke"
-        />
+        <template v-for="segment in segments" :key="segment.key">
+          <polyline
+            v-if="segment.path"
+            :points="segment.path"
+            fill="none"
+            :stroke="stroke"
+            stroke-width="1.8"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+          />
+          <circle
+            v-else-if="segment.dot"
+            :cx="segment.dot.x"
+            :cy="segment.dot.y"
+            r="3"
+            :fill="stroke"
+          />
+        </template>
       </svg>
       <div class="dash-chart__axis-labels">
         <span>{{ first ? chartTimeLabel(first.at, props.range) : '' }}</span>

@@ -8,7 +8,13 @@ import {
   leaderStatusDot,
   leaderStatusLabel,
   pendingMultiProject,
+  leaderUptimeHint,
+  leaderUptimeLabel,
+  leaderUptimeUnknown,
+  maskBeforeDataStart,
+  pendingTargetDisplay,
   pendingTargetLabel,
+  pendingTotalNote,
   seriesChartValues,
   taskDoneMissingNote,
   tokenDataNote,
@@ -162,5 +168,57 @@ describe('dashboard pending links and targets', () => {
     expect(pendingMultiProject({ projectIds: ['p1', 'p2'] })).toBe(true)
     expect(pendingMultiProject({ multiProject: true })).toBe(true)
     expect(pendingMultiProject({})).toBe(false)
+  })
+})
+
+describe('dashboard #229 helpers', () => {
+  it('shows sleeping and stopped processes as 未运行, and only a running unknown as 未知', () => {
+    expect(leaderUptimeLabel({ processState: 'sleeping', uptimeSeconds: null })).toBe('未运行')
+    expect(leaderUptimeLabel({ processState: 'stopped', uptimeSeconds: 120 })).toBe('未运行')
+    expect(leaderUptimeLabel({ processState: 'active', uptimeSeconds: null })).toBe('未知')
+    expect(leaderUptimeLabel({ processState: null, uptimeSeconds: null })).toBe('未知')
+    expect(leaderUptimeLabel({ processState: 'active', uptimeSeconds: 0 })).toBe('刚启动')
+    expect(leaderUptimeHint({ processState: 'stopped', uptimeSeconds: null })).toBe('当前没有运行中的进程')
+    expect(leaderUptimeUnknown({ processState: 'stopped', uptimeSeconds: null })).toBe(false)
+    expect(leaderUptimeUnknown({ processState: 'active', uptimeSeconds: null })).toBe(true)
+  })
+
+  it('makes the token curve a gap before the start bucket and keeps the start bucket', () => {
+    const points = [
+      { at: '2026-12-31T00:00:00Z', value: 1 },
+      { at: '2026-12-31T03:00:00Z', value: 2 },
+      { at: '2026-12-31T06:00:00Z', value: 3 },
+    ]
+    // Start 04:00 lies in the 03:00 bucket: 00:00 is blank, 03:00 onwards is kept.
+    expect(maskBeforeDataStart(points, '2026-12-31T04:00:00Z').map((p) => p.value)).toEqual([null, 2, 3])
+    // Start exactly on a bucket keeps that bucket.
+    expect(maskBeforeDataStart(points, '2026-12-31T03:00:00Z').map((p) => p.value)).toEqual([null, 2, 3])
+    // Start before every bucket masks nothing.
+    expect(maskBeforeDataStart(points, '2026-12-30T00:00:00Z').map((p) => p.value)).toEqual([1, 2, 3])
+    // Null start blanks everything; absent (old backend) leaves it alone.
+    expect(maskBeforeDataStart(points, null).map((p) => p.value)).toEqual([null, null, null])
+    expect(maskBeforeDataStart(points, undefined).map((p) => p.value)).toEqual([1, 2, 3])
+  })
+
+  it('lists every issue number on multi-issue requests and gives the full label as the tooltip source', () => {
+    const item = {
+      kind: 'final_rollup',
+      body: '',
+      targets: [
+        { issueId: 'i1', issueNumber: 100, issueTitle: 'UI' },
+        { issueId: 'i2', issueNumber: 101, issueTitle: 'API' },
+        { issueId: 'i3', issueNumber: 102 },
+      ],
+    }
+    expect(pendingTargetDisplay(item)).toBe('#100 #101 #102')
+    expect(pendingTargetLabel(item)).toBe('#100 UI · #101 API · #102')
+    // A single issue keeps its title on the card.
+    expect(pendingTargetDisplay({ kind: 'proposal', body: '', issueNumber: 7, issueTitle: 'X' })).toBe('#7 X')
+  })
+
+  it('states the total only when the list is shorter than the pending count', () => {
+    expect(pendingTotalNote(2, 7)).toBe('共 7 条，显示最早的 2 条')
+    expect(pendingTotalNote(3, 3)).toBe('')
+    expect(pendingTotalNote(3, 0)).toBe('')
   })
 })

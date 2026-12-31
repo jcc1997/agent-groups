@@ -135,7 +135,7 @@ beforeEach(() => {
   mocks.getDashboardSummary.mockResolvedValue(SUMMARY)
   mocks.getDashboardLeaders.mockResolvedValue(LEADERS)
   mocks.getDashboardSeries.mockResolvedValue(SERIES)
-  mocks.getDashboardPending.mockResolvedValue(PENDING)
+  mocks.getDashboardPending.mockResolvedValue({ items: PENDING, total: PENDING.length })
 })
 
 describe('DashboardPage', () => {
@@ -257,7 +257,7 @@ describe('DashboardPage', () => {
   })
 
   it('shows the pending empty state and an error banner when the API fails', async () => {
-    mocks.getDashboardPending.mockResolvedValue([])
+    mocks.getDashboardPending.mockResolvedValue({ items: [], total: 0 })
     const empty = mountPage()
     await flushPromises()
     expect(empty.find('[data-testid="dash-pending-empty"]').exists()).toBe(true)
@@ -327,7 +327,7 @@ describe('DashboardPage live refresh', () => {
     mocks.getDashboardSummary.mockClear()
     mocks.getDashboardLeaders.mockClear()
     mocks.getDashboardPending.mockClear()
-    mocks.getDashboardPending.mockResolvedValueOnce([])
+    mocks.getDashboardPending.mockResolvedValueOnce({ items: [], total: 0 })
 
     useEventsStore().dashboardApprovalsSeq += 1
     await flushPromises()
@@ -406,5 +406,179 @@ describe('DashboardPage live refresh', () => {
     expect(wrapper.get('[data-testid="dash-leader-uptime"]').text()).toBe('刚启动')
     expect(wrapper.find('[data-testid="dash-leader-uptime-note"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+})
+
+describe('DashboardPage gaps, states and per-field errors (#229)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('draws the token curve from the bucket that contains tokenDataStart, leaving earlier buckets blank', async () => {
+    // Buckets every 3h; the start (03:00) falls inside the 02:00 bucket, so the line starts there.
+    const at = (hoursFromNow: number) => new Date(NOW - hoursFromNow * HOUR).toISOString()
+    const points = [
+      { at: at(12), issueThroughput: 0, taskThroughput: 0, token: 100 },
+      { at: at(9), issueThroughput: 0, taskThroughput: 0, token: 200 },
+      { at: at(6), issueThroughput: 0, taskThroughput: 0, token: 300 },
+      { at: at(3), issueThroughput: 0, taskThroughput: 0, token: 400 },
+      { at: at(0), issueThroughput: 0, taskThroughput: 0, token: 500 },
+    ]
+    mocks.getDashboardSeries.mockResolvedValue({
+      range: '7d',
+      granularitySeconds: 10800,
+      points,
+      tokenDataStart: at(5),
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const line = wrapper.get('[data-testid="dash-chart-token"] polyline').attributes('points')!
+    const coords = line.trim().split(' ')
+    // Three drawn buckets (the 06h, 03h and now buckets), not five; no dot for 0.
+    expect(coords).toHaveLength(3)
+    expect(wrapper.find('[data-testid="dash-chart-token"] circle').exists()).toBe(false)
+    // First drawn point sits at its own position on the full axis (index 2 of 5), not at the left edge.
+    expect(coords[0]!.startsWith('160.0,')).toBe(true)
+    // Total counts only recorded buckets: 300 + 400 + 500 = 1200 -> 1.2k.
+    expect(wrapper.get('[data-testid="dash-chart-token"]').text()).toContain('1.2k')
+  })
+
+  it('shows no token line at all when recording has not started (tokenDataStart null)', async () => {
+    mocks.getDashboardSeries.mockResolvedValue({
+      range: '7d',
+      granularitySeconds: 10800,
+      points: [{ at: new Date(NOW).toISOString(), issueThroughput: 0, taskThroughput: 0, token: 0 }],
+      tokenDataStart: null,
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="dash-chart-token"] polyline').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="dash-chart-token"] circle').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="dash-chart-token-empty"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="dash-chart-token-note"]').text()).toContain('token 记录尚未开始')
+  })
+
+  it('shows sleeping and stopped Leaders as 未运行, and 未知 only for a real unknown', async () => {
+    mocks.getDashboardLeaders.mockResolvedValue([
+      { id: 'l-sleep', name: '睡眠', status: 'idle', processState: 'sleeping', issueCount: 0, niumaCount: 0, tokenTotal: 0, uptimeSeconds: null },
+      { id: 'l-stop', name: '停止', status: 'stopped', processState: 'stopped', issueCount: 0, niumaCount: 0, tokenTotal: 0, uptimeSeconds: null },
+      { id: 'l-unk', name: '未知', status: 'busy', processState: 'active', issueCount: 0, niumaCount: 0, tokenTotal: 0, uptimeSeconds: null },
+    ])
+    const wrapper = mountPage()
+    await flushPromises()
+    const rows = wrapper.findAll('[data-testid="dash-leader-row"]')
+    expect(rows[0]!.get('[data-testid="dash-leader-uptime"]').text()).toBe('未运行')
+    expect(rows[1]!.get('[data-testid="dash-leader-uptime"]').text()).toBe('未运行')
+    expect(rows[2]!.get('[data-testid="dash-leader-uptime"]').text()).toBe('未知')
+    expect(wrapper.get('[data-testid="dash-leader-uptime-note"]').exists()).toBe(true)
+  })
+
+  it('leaves out the unknown-uptime caption when no row is really unknown', async () => {
+    mocks.getDashboardLeaders.mockResolvedValue([
+      { id: 'l-sleep', name: '睡眠', status: 'idle', processState: 'sleeping', issueCount: 0, niumaCount: 0, tokenTotal: 0, uptimeSeconds: null },
+    ])
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-leader-uptime"]').text()).toBe('未运行')
+    expect(wrapper.find('[data-testid="dash-leader-uptime-note"]').exists()).toBe(false)
+  })
+
+  it('states the total when more requests are pending than listed, marks multi-project cards, and lists every issue number', async () => {
+    mocks.getDashboardPending.mockResolvedValue({
+      total: 7,
+      items: [
+        {
+          kind: 'final_rollup',
+          requestMessageId: 'msg-m',
+          roomId: 'room-1',
+          title: '跨项目验收',
+          body: '跨项目验收',
+          multiProject: true,
+          projectIds: ['proj-1', 'proj-2'],
+          targets: [
+            { issueId: 'i1', issueNumber: 100, issueTitle: 'UI' },
+            { issueId: 'i2', issueNumber: 101, issueTitle: 'API' },
+            { issueId: 'i3', issueNumber: 102 },
+          ],
+          createdAt: new Date(NOW - HOUR).toISOString(),
+          link: '/rooms/room-1?thread=msg-m',
+        },
+        {
+          kind: 'handback',
+          requestMessageId: 'msg-h',
+          roomId: 'room-1',
+          body: '交回',
+          createdAt: new Date(NOW - HOUR).toISOString(),
+        },
+      ],
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="dash-pending-total"]').text()).toBe('共 7 条，显示最早的 2 条')
+    const multi = wrapper.findAll('[data-testid="dash-pending-row"]')[0]!
+    expect(multi.get('[data-testid="dash-pending-multi"]').text()).toBe('多项目')
+    // Every issue number is shown; titles go to the tooltip, which carries the full label.
+    expect(multi.get('[data-testid="dash-pending-target"]').text()).toBe('#100 #101 #102')
+    const fullLabel = multi.get('[data-testid="dash-pending-target"]').attributes('title')!
+    expect(fullLabel).toContain('#100 UI')
+    expect(fullLabel).toContain('#101 API')
+    expect(fullLabel).toContain('#102')
+    expect(wrapper.findAll('[data-testid="dash-pending-row"]')[1]!.find('[data-testid="dash-pending-multi"]').exists()).toBe(false)
+  })
+
+  it('keeps an error until the failing field loads again, without clearing another field’s error', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    // Series fails on a range switch.
+    mocks.getDashboardSeries.mockRejectedValueOnce(new Error('系统繁忙'))
+    await wrapper.get('[data-testid="dash-range-24h"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-error"]').text()).toContain('系统繁忙')
+
+    // Pending fails on an approval event, then succeeds on the next one.
+    mocks.getDashboardPending.mockRejectedValueOnce(new Error('待审批失败'))
+    useEventsStore().dashboardApprovalsSeq += 1
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-error"]').text()).toContain('系统繁忙')
+
+    useEventsStore().dashboardApprovalsSeq += 1
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+    // Pending recovered, but series is still failing: its banner stays.
+    expect(wrapper.get('[data-testid="dash-error"]').text()).toContain('系统繁忙')
+
+    // Series loads again: the banner goes away.
+    await wrapper.get('[data-testid="dash-range-7d"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="dash-error"]').exists()).toBe(false)
+  })
+
+  it('never shows default zeros before the first full load, even when a range change lands first', async () => {
+    let resolveSummary: (value: unknown) => void = () => {}
+    mocks.getDashboardSummary.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSummary = resolve
+      }),
+    )
+    const wrapper = mountPage()
+    await flushPromises()
+    // Summary is still outstanding; a range change finishes its own fetches first.
+    await wrapper.get('[data-testid="dash-range-24h"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="dash-status-working"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="dash-leaders"] .dash-table').exists()).toBe(false)
+
+    resolveSummary(SUMMARY)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-status-working"]').text()).toContain('2')
   })
 })

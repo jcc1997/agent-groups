@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { PageProps } from '../../types'
 import {
   DASHBOARD_RANGES,
@@ -9,6 +9,7 @@ import {
   getDashboardSeries,
   getDashboardSummary,
   type DashboardLeader,
+  type DashboardPendingPage,
   type DashboardPendingRequest,
   type DashboardRange,
   type DashboardSeries,
@@ -20,13 +21,18 @@ import {
   chartRangeLabel,
   dashboardPendingPath,
   formatTokenTotal,
-  formatUptime,
   leaderStatusDot,
   leaderStatusLabel,
+  leaderUptimeHint,
+  leaderUptimeLabel,
+  leaderUptimeUnknown,
+  maskBeforeDataStart,
   pendingKindLabel,
   pendingMultiProject,
   pendingSummaryText,
+  pendingTargetDisplay,
   pendingTargetLabel,
+  pendingTotalNote,
   pendingWaitLabel,
   seriesChartValues,
   taskDoneMissingNote,
@@ -52,6 +58,11 @@ const props = defineProps<PageProps>()
 const projects = useProjectsStore()
 const events = useEventsStore()
 
+type DashboardField = 'summary' | 'leaders' | 'series' | 'pending'
+type DashboardActivityKind = 'agents' | 'approvals'
+
+const DASHBOARD_FIELDS: readonly DashboardField[] = ['summary', 'leaders', 'series', 'pending']
+
 const projectId = ref('')
 const range = ref<DashboardRange>(DEFAULT_DASHBOARD_RANGE)
 const summary = ref<DashboardSummary>({ working: 0, idle: 0, error: 0, stalled: 0, byRole: {} })
@@ -62,13 +73,30 @@ const series = ref<DashboardSeries>({
   points: [],
 })
 const pending = ref<DashboardPendingRequest[]>([])
+const pendingTotal = ref(0)
 const loading = ref(false)
-const ready = ref(false)
-const error = ref('')
 const nowTick = ref(Date.now())
 
+// Each field counts as loaded only after its own fetch succeeded at least once.
+// Until all four are, the page shows skeletons, never a default 0 as real data.
+const loaded = reactive<Record<DashboardField, boolean>>({
+  summary: false,
+  leaders: false,
+  series: false,
+  pending: false,
+})
+const ready = computed(() => DASHBOARD_FIELDS.every((field) => loaded[field]))
+
+// Errors are per field: a field's error clears only when that field loads again.
+const fieldErrors = reactive<Record<DashboardField, string>>({
+  summary: '',
+  leaders: '',
+  series: '',
+  pending: '',
+})
+const error = computed(() => DASHBOARD_FIELDS.map((field) => fieldErrors[field]).find(Boolean) ?? '')
+
 let loadSeq = 0
-let scopedSeq = 0
 let timer: ReturnType<typeof setInterval> | null = null
 
 const projectOptions = computed(() => [
@@ -114,13 +142,21 @@ function roleLabel(role: string): string {
 
 const issuePoints = computed(() => seriesChartValues(series.value.points, 'issueThroughput'))
 const taskPoints = computed(() => seriesChartValues(series.value.points, 'taskThroughput'))
-const tokenPoints = computed(() => seriesChartValues(series.value.points, 'token'))
+// Token curve: buckets before the data start are gaps, not 0.
+const tokenPoints = computed(() =>
+  maskBeforeDataStart(
+    seriesChartValues(series.value.points, 'token'),
+    series.value.tokenDataStart,
+  ),
+)
 // Captions: token curve before its data start, and done tasks left out of the task curve.
 const tokenNote = computed(() =>
   tokenDataNote(series.value.tokenDataStart, series.value.range, nowTick.value),
 )
 const taskNote = computed(() => taskDoneMissingNote(series.value.taskDoneMissing))
-const hasUnknownUptime = computed(() => leaders.value.some((leader) => leader.uptimeSeconds == null))
+// Only a genuinely unknown runtime counts; a stopped Leader is "未运行", not unknown.
+const hasUnknownUptime = computed(() => leaders.value.some(leaderUptimeUnknown))
+const pendingTotalText = computed(() => pendingTotalNote(pending.value.length, pendingTotal.value))
 
 function leaderResource(leader: DashboardLeader): string {
   const parts = [leader.nodeName, leader.runtime, leader.model].filter(Boolean)
@@ -162,9 +198,6 @@ function openPending(item: DashboardPendingRequest): void {
   else window.open(path, '_blank', 'noopener,noreferrer')
 }
 
-type DashboardField = 'summary' | 'leaders' | 'series' | 'pending'
-type DashboardActivityKind = 'agents' | 'approvals'
-
 /**
  * Per-field request counters. Every fetch claims the fields it writes; a
  * response only lands if no newer fetch has claimed that field since. So an
@@ -181,52 +214,66 @@ function isLatest(field: DashboardField, token: number): boolean {
   return fieldSeq[field] === token
 }
 
+/**
+ * Runs one request for one field. Only the newest claim on that field may write
+ * its data, mark it loaded, or set/clear its error, so a stale response never
+ * overwrites newer data and a failure is cleared only by that field's next success.
+ */
+async function settle<T>(
+  field: DashboardField,
+  token: number,
+  job: Promise<T>,
+  apply: (value: T) => void,
+): Promise<void> {
+  try {
+    const value = await job
+    if (!isLatest(field, token)) return
+    apply(value)
+    loaded[field] = true
+    fieldErrors[field] = ''
+  } catch (cause) {
+    if (isLatest(field, token)) fieldErrors[field] = errorMessage(cause)
+  }
+}
+
+function applyPending(page: DashboardPendingPage): void {
+  pending.value = page.items
+  pendingTotal.value = page.total
+}
+
 async function refresh(): Promise<void> {
   const seq = ++loadSeq
   loading.value = true
-  error.value = ''
   const pid = projectId.value || undefined
   const token = claim('summary', 'leaders', 'series', 'pending')
-  try {
-    const [summaryData, leaderList, seriesData, pendingList] = await Promise.all([
-      getDashboardSummary(),
-      getDashboardLeaders(pid),
-      getDashboardSeries(range.value, pid),
-      getDashboardPending(pid),
-    ])
-    if (seq !== loadSeq) return
-    if (isLatest('summary', token.summary)) summary.value = summaryData
-    if (isLatest('leaders', token.leaders)) leaders.value = leaderList
-    if (isLatest('series', token.series)) series.value = seriesData
-    if (isLatest('pending', token.pending)) pending.value = pendingList
-    ready.value = true
-  } catch (cause) {
-    if (seq === loadSeq) error.value = errorMessage(cause)
-  } finally {
-    if (seq === loadSeq) loading.value = false
-  }
+  await Promise.all([
+    settle('summary', token.summary, getDashboardSummary(), (value) => {
+      summary.value = value
+    }),
+    settle('leaders', token.leaders, getDashboardLeaders(pid), (value) => {
+      leaders.value = value
+    }),
+    settle('series', token.series, getDashboardSeries(range.value, pid), (value) => {
+      series.value = value
+    }),
+    settle('pending', token.pending, getDashboardPending(pid), applyPending),
+  ])
+  if (seq === loadSeq) loading.value = false
 }
 
 /** Re-fetch only project-dimensional sections (summary stays global). */
 async function reloadScoped(): Promise<void> {
-  const seq = ++scopedSeq
-  error.value = ''
   const pid = projectId.value || undefined
   const token = claim('leaders', 'series', 'pending')
-  try {
-    const [leaderList, seriesData, pendingList] = await Promise.all([
-      getDashboardLeaders(pid),
-      getDashboardSeries(range.value, pid),
-      getDashboardPending(pid),
-    ])
-    if (seq !== scopedSeq) return
-    if (isLatest('leaders', token.leaders)) leaders.value = leaderList
-    if (isLatest('series', token.series)) series.value = seriesData
-    if (isLatest('pending', token.pending)) pending.value = pendingList
-    ready.value = true
-  } catch (cause) {
-    if (seq === scopedSeq) error.value = errorMessage(cause)
-  }
+  await Promise.all([
+    settle('leaders', token.leaders, getDashboardLeaders(pid), (value) => {
+      leaders.value = value
+    }),
+    settle('series', token.series, getDashboardSeries(range.value, pid), (value) => {
+      series.value = value
+    }),
+    settle('pending', token.pending, getDashboardPending(pid), applyPending),
+  ])
 }
 
 /**
@@ -243,30 +290,22 @@ async function silentRefresh(kinds: ReadonlySet<DashboardActivityKind>): Promise
   const jobs: Array<Promise<void>> = []
   if (fields.includes('summary')) {
     jobs.push(
-      getDashboardSummary().then((data) => {
-        if (isLatest('summary', token.summary)) summary.value = data
+      settle('summary', token.summary, getDashboardSummary(), (value) => {
+        summary.value = value
       }),
     )
   }
   if (fields.includes('leaders')) {
     jobs.push(
-      getDashboardLeaders(pid).then((list) => {
-        if (isLatest('leaders', token.leaders)) leaders.value = list
+      settle('leaders', token.leaders, getDashboardLeaders(pid), (value) => {
+        leaders.value = value
       }),
     )
   }
   if (fields.includes('pending')) {
-    jobs.push(
-      getDashboardPending(pid).then((list) => {
-        if (isLatest('pending', token.pending)) pending.value = list
-      }),
-    )
+    jobs.push(settle('pending', token.pending, getDashboardPending(pid), applyPending))
   }
-  try {
-    await Promise.all(jobs)
-  } catch (cause) {
-    error.value = errorMessage(cause)
-  }
+  await Promise.all(jobs)
 }
 
 // Coalesce SSE bursts: the first event opens a window; everything arriving in it
@@ -442,13 +481,9 @@ onBeforeUnmount(() => {
                 class="dash-cell mono"
                 role="cell"
                 data-testid="dash-leader-uptime"
-                :title="
-                  leader.uptimeSeconds == null
-                    ? UPTIME_UNKNOWN_HINT
-                    : `${leader.uptimeSeconds} 秒`
-                "
+                :title="leaderUptimeHint(leader)"
               >
-                {{ formatUptime(leader.uptimeSeconds) }}
+                {{ leaderUptimeLabel(leader) }}
               </span>
             </div>
           </div>
@@ -531,35 +566,59 @@ onBeforeUnmount(() => {
         title="没有待审批"
         data-testid="dash-pending-empty"
       />
-      <ul v-else class="dash-pending-list">
-        <li v-for="item in pending" :key="pendingKey(item)">
-          <button
-            type="button"
-            class="dash-pending-row"
-            data-testid="dash-pending-row"
-            :disabled="!pendingPath(item)"
-            @click="openPending(item)"
-          >
-            <Tag :alert="item.kind === 'final_rollup'">{{ pendingKindLabel(item.kind) }}</Tag>
-            <span class="dash-pending-main">
-              <span class="dash-pending-title">{{ item.title || item.body || '待审批请求' }}</span>
-              <span v-if="pendingSummary(item)" class="dash-pending-summary">
-                {{ pendingSummary(item) }}
+      <template v-else>
+        <p
+          v-if="pendingTotalText"
+          class="dash-note"
+          data-testid="dash-pending-total"
+        >
+          {{ pendingTotalText }}
+        </p>
+        <ul class="dash-pending-list">
+          <li v-for="item in pending" :key="pendingKey(item)">
+            <button
+              type="button"
+              class="dash-pending-row"
+              data-testid="dash-pending-row"
+              :disabled="!pendingPath(item)"
+              @click="openPending(item)"
+            >
+              <Tag :alert="item.kind === 'final_rollup'">{{ pendingKindLabel(item.kind) }}</Tag>
+              <span class="dash-pending-main">
+                <span class="dash-pending-title">{{ item.title || item.body || '待审批请求' }}</span>
+                <span v-if="pendingSummary(item)" class="dash-pending-summary">
+                  {{ pendingSummary(item) }}
+                </span>
+                <span class="dash-pending-meta">
+                  <span v-if="item.authorName">{{ item.authorName }}</span>
+                  <span
+                    v-if="pendingTargetDisplay(item)"
+                    class="dash-pending-target"
+                    data-testid="dash-pending-target"
+                    :title="pendingTargetLabel(item)"
+                  >
+                    {{ pendingTargetDisplay(item) }}
+                  </span>
+                  <span
+                    v-if="pendingMultiProject(item)"
+                    class="dash-pending-flag"
+                    data-testid="dash-pending-multi"
+                  >多项目</span>
+                  <span
+                    v-if="pendingUnassigned(item)"
+                    class="dash-pending-flag"
+                    data-testid="dash-pending-unassigned"
+                  >未归属</span>
+                  <span v-if="item.createdAt">提交 {{ formatMeetingTime(item.createdAt) }}</span>
+                  <span>等待 {{ pendingWait(item) }}</span>
+                  <span v-if="item.stale">较久未处理</span>
+                </span>
               </span>
-              <span class="dash-pending-meta">
-                <span v-if="item.authorName">{{ item.authorName }}</span>
-                <span v-if="pendingTargetLabel(item)">{{ pendingTargetLabel(item) }}</span>
-                <span v-if="pendingMultiProject(item)" class="dash-pending-flag">多项目</span>
-                <span v-if="pendingUnassigned(item)" class="dash-pending-flag">未归属</span>
-                <span v-if="item.createdAt">提交 {{ formatMeetingTime(item.createdAt) }}</span>
-                <span>等待 {{ pendingWait(item) }}</span>
-                <span v-if="item.stale">较久未处理</span>
-              </span>
-            </span>
-            <Icon v-if="pendingPath(item)" name="chevron-right" :size="14" class="dash-pending-arrow" />
-          </button>
-        </li>
-      </ul>
+              <Icon v-if="pendingPath(item)" name="chevron-right" :size="14" class="dash-pending-arrow" />
+            </button>
+          </li>
+        </ul>
+      </template>
     </section>
   </section>
 </template>
@@ -781,6 +840,12 @@ onBeforeUnmount(() => {
   color: var(--muted);
   min-width: 0;
   overflow: hidden;
+  white-space: nowrap;
+}
+.dash-pending-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .dash-pending-arrow {

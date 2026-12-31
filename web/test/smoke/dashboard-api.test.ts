@@ -5,6 +5,7 @@ import {
   getDashboardSeries,
   getDashboardSummary,
   normalizeDashboardLeader,
+  normalizeDashboardPendingPage,
   normalizeDashboardPendingRequest,
   normalizeDashboardRange,
   normalizeDashboardSeries,
@@ -339,7 +340,8 @@ describe('dashboard API calls', () => {
     expect(leaders).toHaveLength(1)
     expect(leaders[0]?.id).toBe('leader-1')
     const pending = await getDashboardPending('proj-1')
-    expect(pending[0]?.kind).toBe('handback')
+    expect(pending.items[0]?.kind).toBe('handback')
+    expect(pending.total).toBe(1)
 
     const urls = fetchMock.mock.calls.map((call) => call[0] as string)
     expect(urls).toContain('/api/v1/dashboard/leaders?projectId=proj-1')
@@ -356,5 +358,50 @@ describe('dashboard API calls', () => {
     expect(result.range).toBe('30d')
     const [url] = fetchMock.mock.calls[0] as unknown as [string]
     expect(url).toBe('/api/v1/dashboard/series?range=30d&projectId=proj-2')
+  })
+})
+
+describe('dashboard #229 normalizers', () => {
+  it('reads processState (lowercased) and leaves it null when absent', () => {
+    expect(normalizeDashboardLeader({ id: 'l1', processState: 'Sleeping' }).processState).toBe('sleeping')
+    expect(normalizeDashboardLeader({ id: 'l1', process_state: 'stopped' }).processState).toBe('stopped')
+    expect(normalizeDashboardLeader({ id: 'l1' }).processState).toBeNull()
+  })
+
+  it('reads the pending envelope: total from the outer object, items or requests as the list', () => {
+    const fromItems = normalizeDashboardPendingPage({
+      total: 9,
+      items: [{ kind: 'handback', requestMessageId: 'm1', body: 'x' }],
+    })
+    expect(fromItems.total).toBe(9)
+    expect(fromItems.items).toHaveLength(1)
+
+    const fromRequests = normalizeDashboardPendingPage({
+      requests: [{ kind: 'proposal', body: 'y' }],
+    })
+    expect(fromRequests.items).toHaveLength(1)
+    // Without a total the list counts as complete.
+    expect(fromRequests.total).toBe(1)
+  })
+
+  it('reads multiProject, projectIds and targets on a pending request', () => {
+    const item = normalizeDashboardPendingRequest({
+      kind: 'final_rollup',
+      body: 'b',
+      multiProject: true,
+      projectIds: ['p1', 'p2'],
+      targets: [
+        { issueId: 'i1', issueNumber: 100, issueTitle: 'UI' },
+        { issueId: 'i2', issueNumber: 101 },
+        {},
+      ],
+    })
+    expect(item?.multiProject).toBe(true)
+    expect(item?.projectIds).toEqual(['p1', 'p2'])
+    // The empty target object is dropped.
+    expect(item?.targets).toEqual([
+      { issueId: 'i1', issueNumber: 100, issueTitle: 'UI' },
+      { issueId: 'i2', issueNumber: 101 },
+    ])
   })
 })

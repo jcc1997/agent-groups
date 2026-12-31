@@ -36,6 +36,11 @@ export interface DashboardLeader {
   uptimeSeconds: number | null
   /** Runtime/session start (RFC3339); null = unknown. */
   since: string | null
+  /**
+   * Process state: active / sleeping / stopped. null = absent or unknown.
+   * sleeping and stopped mean "未运行", not "未知".
+   */
+  processState: string | null
 }
 
 export interface DashboardSeriesPoint {
@@ -60,6 +65,16 @@ export interface DashboardSeries {
   backfillNote?: string
 }
 
+/** One issue/task a pending request points at (a card can point at several). */
+export interface DashboardPendingTarget {
+  issueId?: string
+  issueNumber?: number
+  issueTitle?: string
+  taskId?: string
+  taskNumber?: number
+  taskTitle?: string
+}
+
 /**
  * Pending Final Rollup / Proposal / Handback request, read-only.
  * Mirrors the #92 P2b `PendingRequest` fields (no invented targetType/targetLabel).
@@ -72,6 +87,7 @@ export interface DashboardPendingRequest {
   body: string
   authorId?: string
   authorName?: string
+  targets?: DashboardPendingTarget[]
   issueId?: string
   issueNumber?: number
   issueTitle?: string
@@ -90,6 +106,12 @@ export interface DashboardPendingRequest {
   unassigned?: boolean
   /** Canonical in-site link (e.g. /rooms/{room}?thread={requestMessageId}). */
   link?: string
+}
+
+/** Pending list envelope: `total` counts every pending request, `items` only the returned ones. */
+export interface DashboardPendingPage {
+  items: DashboardPendingRequest[]
+  total: number
 }
 
 /**
@@ -230,6 +252,7 @@ export function normalizeDashboardLeader(raw: unknown): DashboardLeader {
         'uptime',
       ) ?? null,
     since: nullableStringOf(record, 'since', 'sinceAt', 'since_at') ?? null,
+    processState: pickString(record, 'processState', 'process_state')?.toLowerCase() ?? null,
   }
 }
 
@@ -335,6 +358,21 @@ export function normalizeDashboardSeries(
   }
 }
 
+function normalizeDashboardPendingTarget(raw: unknown): DashboardPendingTarget | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  const target: DashboardPendingTarget = {
+    issueId: pickString(record, 'issueId', 'issue_id'),
+    issueNumber: pickNumber(record, 'issueNumber', 'issue_number'),
+    issueTitle: pickString(record, 'issueTitle', 'issue_title'),
+    taskId: pickString(record, 'taskId', 'task_id'),
+    taskNumber: pickNumber(record, 'taskNumber', 'task_number'),
+    taskTitle: pickString(record, 'taskTitle', 'task_title'),
+  }
+  const empty = Object.values(target).every((value) => value === undefined)
+  return empty ? undefined : target
+}
+
 export function normalizeDashboardPendingRequest(
   raw: unknown,
 ): DashboardPendingRequest | undefined {
@@ -363,7 +401,7 @@ export function normalizeDashboardPendingRequest(
     'project_ids' in record
   const rawProjectIds = pick(record, 'projectIds', 'project_ids')
   const projectIds = Array.isArray(rawProjectIds)
-    ? rawProjectIds.map((value) => String(value)).filter(Boolean)
+    ? rawProjectIds.map((value) => String(value).trim()).filter(Boolean)
     : undefined
   const projectId = pickString(record, 'projectId', 'project_id')
   const explicitUnassigned = pickBool(
@@ -384,6 +422,12 @@ export function normalizeDashboardPendingRequest(
           : undefined
   const multiProject =
     pickBool(record, 'multiProject', 'multi_project') === true || (projectIds?.length ?? 0) > 1
+  const targetsRaw = pick(record, 'targets')
+  const targets = Array.isArray(targetsRaw)
+    ? targetsRaw
+        .map(normalizeDashboardPendingTarget)
+        .filter((item): item is DashboardPendingTarget => Boolean(item))
+    : undefined
   return {
     kind: kind || 'request',
     requestMessageId,
@@ -407,6 +451,7 @@ export function normalizeDashboardPendingRequest(
     ...(projectIds !== undefined ? { projectIds } : {}),
     multiProject,
     ...(unassigned !== undefined ? { unassigned } : {}),
+    ...(targets !== undefined ? { targets } : {}),
     link: pickString(record, 'link', 'url', 'href'),
   }
 }
@@ -437,9 +482,17 @@ export async function getDashboardSeries(
   return normalizeDashboardSeries(data, range)
 }
 
-export async function getDashboardPending(projectId?: string): Promise<DashboardPendingRequest[]> {
-  const data = await api.get<unknown>('/dashboard/pending', { query: projectQuery(projectId) })
-  return listOf(data, 'pending', 'requests', 'items', 'data')
+export function normalizeDashboardPendingPage(raw: unknown): DashboardPendingPage {
+  const record = asRecord(raw)
+  const items = listOf(raw, 'items', 'requests', 'pending', 'data')
     .map(normalizeDashboardPendingRequest)
     .filter((item): item is DashboardPendingRequest => Boolean(item))
+  // Without a total the list is taken as complete.
+  const total = pickNumber(record, 'total', 'totalCount', 'total_count')
+  return { items, total: total !== undefined && total >= items.length ? total : items.length }
+}
+
+export async function getDashboardPending(projectId?: string): Promise<DashboardPendingPage> {
+  const data = await api.get<unknown>('/dashboard/pending', { query: projectQuery(projectId) })
+  return normalizeDashboardPendingPage(data)
 }
