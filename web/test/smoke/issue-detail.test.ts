@@ -1,5 +1,3 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
@@ -545,30 +543,6 @@ describe('issue detail page', () => {
     expect(wrapper.get('[data-testid="issue-frame"]').text()).toContain('改过的 Frame')
   })
 
-  it('118 places the check/cancel icon pair at the bottom-right of the section and keeps the empty Frame copy', async () => {
-    const source = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/project/IssueDetail.vue'),
-      'utf8',
-    )
-    const css = source.slice(source.indexOf('<style scoped>'))
-    expect(css).toMatch(/\.issue-edit-actions\s*\{[^}]*justify-content:\s*space-between/s)
-    expect(css).toMatch(/\.issue-edit-icons\s*\{[^}]*margin-left:\s*auto/s)
-    expect(css).toMatch(/\.issue-direct-edit\s*\{[^}]*cursor:\s*text/s)
-    const goalPart = source.slice(
-      source.indexOf('data-testid="issue-goal-section"'),
-      source.indexOf('data-testid="issue-frame-section"'),
-    )
-    expect(goalPart).not.toContain('issue-goal-edit')
-    expect(goalPart.indexOf('issue-goal-input')).toBeLessThan(goalPart.indexOf('issue-goal-actions'))
-    expect(goalPart.indexOf('issue-goal-actions')).toBeLessThan(goalPart.indexOf('issue-goal-view'))
-    const framePart = source.slice(
-      source.indexOf('data-testid="issue-frame-section"'),
-      source.indexOf('data-testid="issue-tasks"'),
-    )
-    expect(framePart).not.toContain('issue-frame-edit')
-    expect(framePart).toContain('issue-frame-empty')
-  })
-
   it('UI-11: leaves embedded Control/link keyboard activation alone and enters edit only from the block itself', async () => {
     const goal = '背景见 [设计文档](https://example.com/design)'
     const frame = '对照 [验收说明](https://example.com/frame)'
@@ -837,10 +811,6 @@ describe('issue detail page', () => {
 })
 
 describe('issue detail feedback 061-065', () => {
-  const issueDetailSource = () =>
-    fs.readFileSync(path.join(process.cwd(), 'src/components/project/IssueDetail.vue'), 'utf8')
-  const scopedCss = (source: string) => source.slice(source.indexOf('<style scoped>'))
-
   it('061 renders empty Frame as a minimal placeholder instead of a verbose sentence', async () => {
     const hub = makeHub({ issues: [detailIssue({ frame: '' })] })
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
@@ -849,7 +819,7 @@ describe('issue detail feedback 061-065', () => {
     expect(wrapper.get('[data-testid="issue-frame-section"]').text()).not.toContain('还没写 Frame')
   })
 
-  it('062 renders changes inside a bounded card, newest first', async () => {
+  it('062 renders issue changes newest first', async () => {
     const hub = makeHub({
       changes: [
         change({ id: '1', summary: '旧改动', createdAt: '2026-12-26T01:00:00Z' }),
@@ -866,9 +836,6 @@ describe('issue detail feedback 061-065', () => {
       '中间改动',
       '旧改动',
     ])
-    const css = scopedCss(issueDetailSource())
-    expect(css).toMatch(/\.issue-change-card\s*\{[^}]*max-height\s*:/s)
-    expect(css).toMatch(/\.issue-change-card\s*\{[^}]*overflow-y\s*:\s*auto/s)
   })
 
   it('063 drops the redundant owner status chip without losing owner state info', async () => {
@@ -894,16 +861,12 @@ describe('issue detail feedback 061-065', () => {
     expect(healthy.wrapper.text()).not.toContain('在职')
   })
 
-  it('064 keeps a single divider between the header and the first section', async () => {
+  it('064 renders the header and the first issue section with a single divider', async () => {
     const hub = makeHub()
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
     const header = wrapper.get('header.issue-detail-head')
     expect(header.exists()).toBe(true)
     expect(wrapper.get('[data-testid="issue-goal-section"]').classes()).toContain('issue-block')
-    // The shared .issue-detail-head rule draws a bottom border; the component
-    // must remove it so the next section's top border is the only divider.
-    const css = scopedCss(issueDetailSource())
-    expect(css).toMatch(/\.issue-detail-head\s*\{[^}]*border-bottom\s*:\s*(0|none)/s)
   })
 
   it('065 renders the header as a wrapping tag list with clickable leader/status/priority/track tags', async () => {
@@ -954,7 +917,7 @@ describe('issue detail feedback 061-065', () => {
 })
 
 describe('issue tags feedback 148', () => {
-  it('uses one font-size/line-height/height/padding treatment for every tag in issue-tags', async () => {
+  it('148 renders owner/status/priority/Track tags and the task count together', async () => {
     const hub = makeHub()
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
     const tags = wrapper.get('[data-testid="issue-tags"]')
@@ -963,33 +926,5 @@ describe('issue tags feedback 148', () => {
       expect(tags.find(`[data-testid="${testId}"]`).exists()).toBe(true)
     }
     expect(tags.find('.issue-task-count').exists()).toBe(true)
-
-    const source = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/project/IssueDetail.vue'),
-      'utf8',
-    )
-    const css = source.slice(source.indexOf('<style scoped>'))
-    const rule = (selector: string) => {
-      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))
-      expect(match, `${selector} rule`).toBeTruthy()
-      return match![1]!
-    }
-    const sizeOf = (body: string) => Number(body.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 0)
-    const base = rule('.issue-tag')
-    expect(sizeOf(base)).toBe(11.5)
-    expect(base).toMatch(/line-height:\s*1\.4/)
-    expect(base).toMatch(/min-height:\s*28px/)
-    expect(base).toMatch(/padding:\s*2px 10px/)
-    // Status / key / note / select trigger / task count / inflight chip all match.
-    expect(sizeOf(rule('.issue-tag--status'))).toBe(sizeOf(base))
-    expect(sizeOf(rule('.issue-tag-key'))).toBe(sizeOf(base))
-    expect(sizeOf(rule('.issue-tag-note'))).toBe(sizeOf(base))
-    expect(sizeOf(rule('.issue-task-count'))).toBe(sizeOf(base))
-    expect(sizeOf(rule('.issue-tag-list .issue-inflight-chip'))).toBe(sizeOf(base))
-    const trigger = css.match(/\.issue-tag--select :deep\(\.ui-select-trigger\)\s*\{([^}]*)\}/)
-    expect(trigger, '.issue-tag--select trigger rule').toBeTruthy()
-    expect(sizeOf(trigger![1]!)).toBe(sizeOf(base))
-    expect(rule('.issue-tag--select')).toMatch(/padding:\s*2px 10px/)
   })
 })

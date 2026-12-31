@@ -798,3 +798,76 @@ describe('issue #115 T1a Wave2: room-list-page source CSS contracts', () => {
     )
   })
 })
+
+/* -------------------------------------------------------------------------- */
+/* issue #115 T1a Wave2: issue-detail source CSS contracts                    */
+/* -------------------------------------------------------------------------- */
+
+// Moved verbatim from test/smoke/issue-detail.test.ts (pure CSS / source regex
+// assertions that read IssueDetail.vue). Assertions, regexes and messages are
+// unchanged.
+
+describe('issue #115 T1a Wave2: issue-detail source CSS contracts', () => {
+  it('118 places the check/cancel icon pair at the bottom-right of the section and keeps the empty Frame copy', () => {
+    const source = read('src/components/project/IssueDetail.vue')
+    const css = source.slice(source.indexOf('<style scoped>'))
+    expect(css).toMatch(/\.issue-edit-actions\s*\{[^}]*justify-content:\s*space-between/s)
+    expect(css).toMatch(/\.issue-edit-icons\s*\{[^}]*margin-left:\s*auto/s)
+    expect(css).toMatch(/\.issue-direct-edit\s*\{[^}]*cursor:\s*text/s)
+    const goalPart = source.slice(
+      source.indexOf('data-testid="issue-goal-section"'),
+      source.indexOf('data-testid="issue-frame-section"'),
+    )
+    expect(goalPart).not.toContain('issue-goal-edit')
+    expect(goalPart.indexOf('issue-goal-input')).toBeLessThan(goalPart.indexOf('issue-goal-actions'))
+    expect(goalPart.indexOf('issue-goal-actions')).toBeLessThan(goalPart.indexOf('issue-goal-view'))
+    const framePart = source.slice(
+      source.indexOf('data-testid="issue-frame-section"'),
+      source.indexOf('data-testid="issue-tasks"'),
+    )
+    expect(framePart).not.toContain('issue-frame-edit')
+    expect(framePart).toContain('issue-frame-empty')
+  })
+
+  it('062 source: issue change card is bounded and scrolls vertically', () => {
+    const source = read('src/components/project/IssueDetail.vue')
+    const css = source.slice(source.indexOf('<style scoped>'))
+    expect(css).toMatch(/\.issue-change-card\s*\{[^}]*max-height\s*:/s)
+    expect(css).toMatch(/\.issue-change-card\s*\{[^}]*overflow-y\s*:\s*auto/s)
+  })
+
+  it('064 source: issue detail header removes the shared bottom divider', () => {
+    const source = read('src/components/project/IssueDetail.vue')
+    const css = source.slice(source.indexOf('<style scoped>'))
+    // The shared .issue-detail-head rule draws a bottom border; the component
+    // must remove it so the next section's top border is the only divider.
+    expect(css).toMatch(/\.issue-detail-head\s*\{[^}]*border-bottom\s*:\s*(0|none)/s)
+  })
+
+  it('148 issue tags share one font-size/line-height/height/padding treatment', () => {
+    const source = read('src/components/project/IssueDetail.vue')
+    const css = source.slice(source.indexOf('<style scoped>'))
+    const rule = (selector: string) => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))
+      expect(match, `${selector} rule`).toBeTruthy()
+      return match![1]!
+    }
+    const sizeOf = (body: string) => Number(body.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 0)
+    const base = rule('.issue-tag')
+    expect(sizeOf(base)).toBe(11.5)
+    expect(base).toMatch(/line-height:\s*1\.4/)
+    expect(base).toMatch(/min-height:\s*28px/)
+    expect(base).toMatch(/padding:\s*2px 10px/)
+    // Status / key / note / select trigger / task count / inflight chip all match.
+    expect(sizeOf(rule('.issue-tag--status'))).toBe(sizeOf(base))
+    expect(sizeOf(rule('.issue-tag-key'))).toBe(sizeOf(base))
+    expect(sizeOf(rule('.issue-tag-note'))).toBe(sizeOf(base))
+    expect(sizeOf(rule('.issue-task-count'))).toBe(sizeOf(base))
+    expect(sizeOf(rule('.issue-tag-list .issue-inflight-chip'))).toBe(sizeOf(base))
+    const trigger = css.match(/\.issue-tag--select :deep\(\.ui-select-trigger\)\s*\{([^}]*)\}/)
+    expect(trigger, '.issue-tag--select trigger rule').toBeTruthy()
+    expect(sizeOf(trigger![1]!)).toBe(sizeOf(base))
+    expect(rule('.issue-tag--select')).toMatch(/padding:\s*2px 10px/)
+  })
+})
