@@ -47,7 +47,7 @@ Agent Groups 的 Web UI 是一个工作台，不是营销页：信息要能被�
 
 ## 深浅色
 
-- 默认浅色；顶栏与设置页提供主题切换，状态写在 `html[data-theme="dark"]`。深色只覆盖颜色 token（`app.css` 的 dark 块），组件代码不写深浅色分支。
+- 默认浅色；顶栏与设置页提供主题切换，状态写在 `html[data-theme="dark"]`。深色只覆盖颜色 token（`tokens.css` 的 dark 块），组件代码不写深浅色分支。
 - 新组件只用语义 token（`--paper`、`--sheet`、`--sheet-2`、`--ink`、`--muted`、`--hair`、`--copper` 等），颜色落在 token 上就自动获得深色模式。
 - 深色下铜色变浅，所以铜色实心底上的前景用 `--on-copper`（深色下翻成深墨色），不要写死白色。
 - 深色不降低对比度，也不靠把浅色反转了事：surface 三层仍要能区分（`--paper` < `--sheet` < `--sheet-2` < `--sheet-3` 的明度递增）。
