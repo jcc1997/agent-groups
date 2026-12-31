@@ -466,19 +466,20 @@ onBeforeUnmount(() => {
                 />
                 <span>{{ leaderStatusLabel(leader.status, leader.statusRaw) }}</span>
               </span>
-              <span class="dash-cell mono" role="cell" data-testid="dash-leader-issues">
+              <span class="dash-cell mono" role="cell" data-testid="dash-leader-issues" data-label="Issue">
                 {{ leader.issueCount }}
               </span>
-              <span class="dash-cell mono" role="cell" data-testid="dash-leader-niumas">
+              <span class="dash-cell mono" role="cell" data-testid="dash-leader-niumas" data-label="Niuma">
                 {{ leader.niumaCount }}
               </span>
-              <span class="dash-cell dash-cell--resource" role="cell" :title="leaderResource(leader)">
+              <span class="dash-cell dash-cell--resource" role="cell" :title="leaderResource(leader)" data-label="节点">
                 {{ leaderResource(leader) }}
               </span>
               <span
                 class="dash-cell mono"
                 role="cell"
                 data-testid="dash-leader-tokens"
+                data-label="Token"
                 :title="`${leader.tokenTotal} tokens`"
               >
                 {{ formatTokenTotal(leader.tokenTotal) }}
@@ -487,6 +488,7 @@ onBeforeUnmount(() => {
                 class="dash-cell mono"
                 role="cell"
                 data-testid="dash-leader-uptime"
+                data-label="运行"
                 :title="leaderUptimeHint(leader)"
               >
                 {{ leaderUptimeLabel(leader) }}
@@ -891,6 +893,27 @@ onBeforeUnmount(() => {
 @media (max-width: 720px) {
   .dash-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* A-04: the 760px fixed 7-column grid only fits ~2 columns on a phone.
+     Stack each leader row into a card with inline labels (header row hidden). */
+  .dash-table { min-width: 0; }
+  .dash-table__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-2-5) var(--space-1);
+  }
+  /* Must come after the shared row rule so the header row is hidden. */
+  .dash-table__row--head { display: none; }
+  .dash-cell--name { flex: 1 1 auto; min-width: 0; font-size: 13px; }
+  .dash-cell--status { flex: 0 0 auto; }
+  .dash-cell--resource { flex: 1 1 100%; order: 5; }
+  .dash-cell[data-label]::before {
+    content: attr(data-label) " ";
+    font-family: var(--mono);
+    font-size: 9px;
+    color: var(--muted);
   }
 }
 </style>
