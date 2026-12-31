@@ -420,12 +420,12 @@ function submit(): void {
 </template>
 
 <style scoped>
-.dialog-hint { margin: 0; font-size: 11px; color: var(--amber); line-height: 1.6; }
+.dialog-hint { margin: 0; font-size: var(--font-size-sm); color: var(--amber); line-height: var(--line-height-relaxed); }
 .dialog-name-row { display: flex; gap: var(--space-1-5); align-items: stretch; }
 .dialog-name-row .input { flex: 1; min-width: 0; }
 .dialog-name-row :deep(.icon-btn) { width: 38px; height: 38px; flex: 0 0 auto; }
 .dialog-skills { display: grid; gap: var(--space-1-5); }
 .dialog-skills-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
-.dialog-error { margin: 0; font-size: 11px; color: var(--red); line-height: 1.6; }
+.dialog-error { margin: 0; font-size: var(--font-size-sm); color: var(--red); line-height: var(--line-height-relaxed); }
 .dialog-retry { justify-self: start; }
 </style>

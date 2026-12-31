@@ -222,7 +222,7 @@ onBeforeUnmount(() => {
   margin-bottom: 0;
 }
 .issue-action-dialog :deep(.field-label) {
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 .issue-action-dialog :deep(.select),
 .issue-action-dialog :deep(.input),
@@ -233,10 +233,10 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: var(--space-1-5) var(--space-2);
   border: 1px solid var(--red);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--red-soft);
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--red);
 }
 .dialog-error:focus {

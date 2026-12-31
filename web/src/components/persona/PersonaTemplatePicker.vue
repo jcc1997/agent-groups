@@ -249,9 +249,9 @@ onMounted(() => {
 .persona-picker { display: grid; gap: var(--space-1-5); min-width: 0; }
 .persona-picker-row { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
 .persona-picker-row .select { flex: 1 1 200px; min-width: 0; }
-.persona-picker-meta { margin: 0; font-size: 10px; line-height: 1.6; color: var(--muted); }
-.persona-picker-error { margin: 0; font-size: 11px; line-height: 1.6; color: var(--red); }
-.persona-picker-hint { margin: 0; font-size: 11px; line-height: 1.6; color: var(--green); }
+.persona-picker-meta { margin: 0; font-size: var(--font-size-xs); line-height: var(--line-height-relaxed); color: var(--muted); }
+.persona-picker-error { margin: 0; font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); color: var(--red); }
+.persona-picker-hint { margin: 0; font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); color: var(--green); }
 .persona-picker-link {
   border: 0;
   background: none;
@@ -277,16 +277,16 @@ onMounted(() => {
   overflow: auto;
   background: var(--sheet);
   border: 1px solid var(--hair-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-2xl);
   padding: var(--space-5);
   display: grid;
   gap: var(--space-3);
   box-shadow: 0 24px 60px -28px rgba(0, 0, 0, 0.45);
 }
 .persona-save-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
-.persona-save-head h3 { font-family: var(--serif); font-size: 22px; font-weight: 500; margin-top: var(--space-1); }
+.persona-save-head h3 { font-family: var(--serif); font-size: 22px; font-weight: var(--font-weight-medium); margin-top: var(--space-1); }
 .persona-save-close { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: 1; }
-.persona-save-error { margin: 0; font-size: 11px; line-height: 1.6; color: var(--red); }
+.persona-save-error { margin: 0; font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); color: var(--red); }
 .persona-save-actions { display: flex; justify-content: flex-end; gap: var(--space-1-5); }
 @media (max-width: 720px) {
   .persona-save-backdrop { align-items: end; padding: 0; }
