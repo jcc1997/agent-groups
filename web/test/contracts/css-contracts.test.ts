@@ -538,3 +538,124 @@ describe('issue #115 T1a Wave2: issue-list source CSS contracts', () => {
     expect(headRule![1]).toMatch(/background:/)
   })
 })
+
+/* -------------------------------------------------------------------------- */
+/* issue #115 T1a Wave2: project-shell source CSS contracts                   */
+/* -------------------------------------------------------------------------- */
+
+// Moved verbatim from test/smoke/project-shell.test.ts (pure CSS / source
+// regex assertions that read ProjectPageHeader.vue / DesktopProjectPage.vue /
+// ProjectPlaybookPanel.vue / IssueDetail.vue and the UI skill docs).
+// Assertions, regexes and messages are unchanged.
+
+describe('issue #115 T1a Wave2: project-shell source CSS contracts', () => {
+  it('172 header source: shared header dimensions, ghost back column and 40px gear', () => {
+    // The header is one shared component with the same dimensions on every page.
+    const headerSource = read('src/components/project/ProjectPageHeader.vue')
+    const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
+    // 208: the far-right actions (gear) centre vertically against the whole
+    // header; back and title copy stay top-aligned inside the main column.
+    expect(css).toMatch(/\.project-page-head\s*\{[^}]*align-items:\s*center/s)
+    expect(css).toMatch(/\.project-page-head-main\s*\{[^}]*align-items:\s*flex-start/s)
+    expect(css).toMatch(/\.project-locator-actions\s*\{[^}]*align-items:\s*center/s)
+    expect(css).not.toMatch(/align-items:\s*flex-end/)
+    // 208: rounded ghost back column: arrow on top, caption below; no border/background until hover.
+    const backRule = css.match(/\.project-back-button\s*\{([^}]*)\}/)
+    expect(backRule, '.project-back-button rule').toBeTruthy()
+    expect(backRule![1]).toMatch(/flex-direction:\s*column/)
+    expect(backRule![1]).toMatch(/align-items:\s*center/)
+    expect(Number(backRule![1]!.match(/min-height:\s*([\d.]+)px/)?.[1] ?? 0)).toBeGreaterThanOrEqual(40)
+    expect(backRule![1]).toMatch(/border-radius:\s*10px/)
+    expect(backRule![1]).toMatch(/border:\s*1px solid transparent/)
+    expect(backRule![1]).toMatch(/background:\s*transparent/)
+    expect(css).toMatch(/\.project-back-button:hover\s*\{[^}]*background:/s)
+    expect(css).toMatch(/\.project-back-button:focus-visible\s*\{[^}]*outline:/s)
+    const captionRule = css.match(/\.project-back-caption\s*\{([^}]*)\}/)
+    expect(captionRule, '.project-back-caption rule').toBeTruthy()
+    expect(Number(captionRule![1]!.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 0)).toBeLessThanOrEqual(12)
+    // 208: the caption is centred under the arrow inside the vertical back column.
+    expect(captionRule![1]).toMatch(/text-align:\s*center/)
+    expect(captionRule![1]).not.toMatch(/align-self:\s*flex-end/)
+    // 185: the project settings gear shares the same 40px circular ghost look.
+    const menuRule = read('src/components/project/DesktopProjectPage.vue').match(/\.project-menu-button\s*\{([^}]*)\}/)
+    expect(menuRule, '.project-menu-button rule').toBeTruthy()
+    expect(menuRule![1]).toMatch(/width:\s*40px/)
+    expect(menuRule![1]).toMatch(/height:\s*40px/)
+    expect(menuRule![1]).toMatch(/border-radius:\s*999px/)
+    expect(menuRule![1]).toMatch(/border:\s*1px solid transparent/)
+    expect(menuRule![1]).toMatch(/background:\s*transparent/)
+    const pageSource = read('src/components/project/DesktopProjectPage.vue')
+    expect(pageSource).toContain("import ProjectPageHeader from './ProjectPageHeader.vue'")
+    expect(pageSource).toMatch(/<ListToolbar title="列表"[\s\S]*?<Button[\s\S]*?projects-create[\s\S]*?<\/ListToolbar>/)
+  })
+
+  it('193 header source: top-aligned main column keeps a fixed min-height', () => {
+    // Fixed min-height on the main column reserves the description line so the
+    // content below also keeps its place across routes.
+    const headerSource = read('src/components/project/ProjectPageHeader.vue')
+    const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
+    expect(css).toMatch(/\.project-page-head\s*\{[^}]*align-items:\s*center/s)
+    expect(css).toMatch(/\.project-page-head-main\s*\{[^}]*align-items:\s*flex-start/s)
+    expect(css).toMatch(/\.project-page-head-main\s*\{[^}]*min-height:/s)
+    expect(css).toMatch(/\.project-locator-actions\s*\{[^}]*align-items:\s*center/s)
+  })
+
+  it('208 header source: actions centred, main flex-start and a reserved min-height', () => {
+    const headerSource = read('src/components/project/ProjectPageHeader.vue')
+    const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
+    const headRule = css.match(/\.project-page-head\s*\{([^}]*)\}/)
+    expect(headRule?.[1]).toMatch(/align-items:\s*center/)
+    const mainRule = css.match(/\.project-page-head-main\s*\{([^}]*)\}/)
+    expect(mainRule?.[1]).toMatch(/align-items:\s*flex-start/)
+    expect(Number(mainRule?.[1]!.match(/min-height:\s*([\d.]+)px/)?.[1] ?? 0)).toBeGreaterThanOrEqual(60)
+    const actionsRule = css.match(/\.project-locator-actions\s*\{([^}]*)\}/)
+    expect(actionsRule?.[1]).toMatch(/align-items:\s*center/)
+  })
+
+  it('221 header source: enlarged back arrow, left-shifted back column and compact caption', () => {
+    const headerSource = read('src/components/project/ProjectPageHeader.vue')
+    const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
+    const iconRule = css.match(/\.project-back-icon\s*\{([^}]*)\}/)
+    expect(iconRule, '.project-back-icon rule').toBeTruthy()
+    expect(Number(iconRule![1]!.match(/width:\s*([\d.]+)px/)?.[1] ?? 0)).toBeGreaterThanOrEqual(24)
+    // The left shift belongs to the whole back column (not the icon alone) so
+    // the caption stays centred under the enlarged arrow (15-admin-issues e2e).
+    expect(iconRule![1]).toMatch(/margin:\s*0;/)
+    const backRule = css.match(/\.project-page-head-back\s*\{([^}]*)\}/)
+    expect(backRule, '.project-page-head-back rule').toBeTruthy()
+    expect(backRule![1]).toMatch(/margin-left:\s*calc\(var\(--space-3\)\s*\*\s*-1\)/)
+    const captionRule = css.match(/\.project-back-caption\s*\{([^}]*)\}/)
+    expect(captionRule, '.project-back-caption rule').toBeTruthy()
+    expect(Number(captionRule![1]!.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 99)).toBeLessThanOrEqual(10.5)
+    const copyRule = css.match(/\.project-page-head-copy\s*\{([^}]*)\}/)
+    expect(copyRule, '.project-page-head-copy rule').toBeTruthy()
+    expect(copyRule![1]).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+    expect(css).not.toMatch(/flex-wrap:\s*wrap/)
+  })
+
+  it('184 adds a project UI skill banning left-border selected states and removes the remaining left bars', () => {
+    const root = resolve(webRoot, '..')
+    const skill = readFileSync(join(root, '.agents/skills/ui/SKILL.md'), 'utf8')
+    expect(skill).toMatch(/^---\nname: ui\n/)
+    expect(skill).toContain('左侧')
+    expect(skill).toContain('border')
+    expect(skill).toContain('圆角填充')
+    expect(skill).toContain('ghost')
+    expect(skill).toContain('nav-item.active')
+    const agents = readFileSync(join(root, 'AGENTS.md'), 'utf8')
+    expect(agents).toMatch(/\|\s*改 UI[^|]*\|\s*`ui`\s*\|/)
+    const readme = readFileSync(join(root, 'docs/README.md'), 'utf8')
+    expect(readme).toContain('`ui`')
+
+    const playbookSource = read('src/components/project/ProjectPlaybookPanel.vue')
+    const playbookStyle = playbookSource.slice(playbookSource.indexOf('<style scoped>'))
+    expect(playbookStyle).not.toMatch(/\.playbook-toc-item\s*\{[^}]*border-left:/s)
+    expect(playbookStyle).not.toMatch(/\.playbook-toc-item\.active\s*\{[^}]*border-left-color/s)
+    const activeToc = playbookStyle.match(/\.playbook-toc-item\.active\s*\{([^}]*)\}/)
+    expect(activeToc, '.playbook-toc-item.active rule').toBeTruthy()
+    expect(activeToc![1]).toMatch(/background:/)
+
+    const issueDetail = read('src/components/project/IssueDetail.vue')
+    expect(issueDetail).not.toContain('box-shadow: inset 2px 0 0')
+  })
+})
