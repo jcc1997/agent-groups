@@ -31,7 +31,7 @@ make build
 - 不带 `--data-dir` 时，构建出的 binary 默认使用 `~/.agent-groups`，这是正式数据目录，不要用测试数据覆盖。
 - 检查与发布流程见 [验证入口](docs/engineering/ci.md) 和 [发布、回退和事故](docs/engineering/release.md)。
 - 正式部署的安装、凭据注入、备份恢复、升级回滚与卸载见 [运维 runbook](docs/engineering/runbook.md)。
-- 远端执行节点（Node）安装：`scripts/install-node.sh` 一次装好 `ag`/`agent-groups`、macOS launchd 或 Linux systemd 服务和 PATH，并可用 join token 直接接入 Hub，见 [运维 runbook §9](docs/engineering/runbook.md#9-node-部署与升级)。
+- 远端执行节点（Node）安装/卸载：`scripts/install-node.sh` 一次装好 `ag`/`agent-groups`、macOS launchd 或 Linux systemd 服务和 PATH，并可用 join token 直接接入 Hub；`scripts/uninstall-node.sh` 对口卸载（默认保留数据，仅 `--purge-data` 才删），见 [运维 runbook §9](docs/engineering/runbook.md#9-node-部署与升级)（安装 §9.1、卸载/重装 §9.4、逐项检查清单 §12）。
 - 仓库目前没有 LICENSE 文件，添加之前请勿假定可以复制或分发。
 
 安全边界和报告方式见 [SECURITY.md](SECURITY.md)。
