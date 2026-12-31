@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -404,31 +405,35 @@ func TestDashboardSeriesBucketingAndProjectFilter(t *testing.T) {
 	}
 }
 
-func TestDashboardPendingMatches92ShapeAndFiltersByProject(t *testing.T) {
-	f := newWorkDecisionEnv(t)
-	p2 := f.seedProject("Project Two")
-	issueA := f.seedIssue(f.p1, f.leader, "Issue A", nil)
+// seedDashboardPendingScenario builds one final_rollup per project, a
+// proposal in p1 and a handback on a p1 task, and returns their message ids.
+func seedDashboardPendingScenario(t *testing.T, f *workDecisionEnv, p2 string) (issueA shared.Issue, rollupAID, rollupDID, proposalID, handbackID string) {
+	t.Helper()
+	issueA = f.seedIssue(f.p1, f.leader, "Issue A", nil)
 	taskA := f.seedTask(issueA.ID, f.niuma, "Task A", nil)
-	issueD := f.seedIssue(p2.ID, f.leader, "Issue D", nil)
+	issueD := f.seedIssue(p2, f.leader, "Issue D", nil)
 
 	rollupA := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
 		"body": "请批 A", "issueIds": []string{issueA.ID}, "url": "https://example.com/a",
 	})
-	rollupAID := messageID(t, rollupA)
 	rollupD := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
 		"body": "请批 D", "issueIds": []string{issueD.ID},
 	})
-	rollupDID := messageID(t, rollupD)
 	proposal := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, map[string]any{
 		"title": "Proposal P1", "background": "bg", "desiredResult": "dr", "projectId": f.p1,
 	})
-	proposalID := messageID(t, proposal)
 	handback := workSendRequest(t, f.e, f.niuma, f.office, shared.RequestKindHandback, map[string]any{
 		"taskId": taskA.ID, "body": "做完了",
 	})
-	handbackID := messageID(t, handback)
+	return issueA, messageID(t, rollupA), messageID(t, rollupD), messageID(t, proposal), messageID(t, handback)
+}
 
-	// All projects: 2 final rollups + 1 proposal + 1 handback, P2b PendingRequest shape.
+func TestDashboardPendingMatches92ShapeAndFiltersByProject(t *testing.T) {
+	f := newWorkDecisionEnv(t)
+	p2 := f.seedProject("Project Two")
+	issueA, rollupAID, rollupDID, proposalID, handbackID := seedDashboardPendingScenario(t, f, p2.ID)
+
+	// All projects: 2 final rollups + 1 proposal + 1 handback, PendingRequest shape.
 	all, err := f.e.app.DashboardPending(f.ctx, "")
 	if err != nil {
 		t.Fatalf("DashboardPending all: %v", err)
@@ -436,7 +441,7 @@ func TestDashboardPendingMatches92ShapeAndFiltersByProject(t *testing.T) {
 	if all.Total != 4 || len(all.Items) != 4 || all.Limit != dashboardPendingLimit {
 		t.Fatalf("all pending total=%d len=%d limit=%d, want 4/4/%d", all.Total, len(all.Items), all.Limit, dashboardPendingLimit)
 	}
-	byID := map[string]shared.DashboardPendingItem{}
+	byID := map[string]shared.PendingRequest{}
 	for _, r := range all.Items {
 		byID[r.RequestMessageID] = r
 	}
@@ -446,38 +451,36 @@ func TestDashboardPendingMatches92ShapeAndFiltersByProject(t *testing.T) {
 		t.Fatalf("rollup A row = %+v", r)
 	}
 	if r := byID[proposalID]; r.Kind != shared.RequestKindProposal || r.Title != "Proposal P1" ||
-		r.ProjectID != "" || len(r.Targets) != 0 {
-		// Proposals have no target issue → no project attribution (only all-projects).
+		r.ProjectID != f.p1 || len(r.ProjectIDs) != 1 || r.ProjectIDs[0] != f.p1 || len(r.Targets) != 0 {
 		t.Fatalf("proposal row = %+v", r)
 	}
-	if r := byID[handbackID]; r.Kind != shared.RequestKindHandback || r.TaskID != taskA.ID ||
-		r.IssueID != issueA.ID || r.Title != "Task A" || r.ProjectID != f.p1 ||
-		len(r.Targets) != 1 || r.Targets[0].TaskID != taskA.ID {
+	if r := byID[handbackID]; r.Kind != shared.RequestKindHandback || r.TaskTitle != "Task A" ||
+		r.IssueID != issueA.ID || r.ProjectID != f.p1 || len(r.Targets) != 1 {
 		t.Fatalf("handback row = %+v", r)
 	}
 	for _, r := range all.Items {
 		if r.Status != shared.RequestStatusPending || r.Link == "" || r.Age == "" || r.CreatedAt == "" {
 			t.Fatalf("pending row missing status/link/age/createdAt: %+v", r)
 		}
-		wantLink := "/rooms/" + r.RoomID + "#msg-" + r.RequestMessageID
-		if r.Link != wantLink {
+		if wantLink := "/rooms/" + r.RoomID + "#msg-" + r.RequestMessageID; r.Link != wantLink {
 			t.Fatalf("pending link = %q, want %q", r.Link, wantLink)
 		}
 	}
 
-	// Project p1: rollup A + handback (proposal has no project attribution;
-	// rollup D belongs to p2).
+	// Project p1: rollup A + proposal + handback; rollup D belongs to p2 only.
 	p1, err := f.e.app.DashboardPending(f.ctx, f.p1)
 	if err != nil {
 		t.Fatalf("DashboardPending p1: %v", err)
 	}
-	if p1.Total != 2 || len(p1.Items) != 2 {
-		t.Fatalf("p1 pending total=%d items=%+v, want 2 (rollup A + handback)", p1.Total, p1.Items)
+	if p1.Total != 3 || len(p1.Items) != 3 {
+		t.Fatalf("p1 pending total=%d, want 3 (rollup A + proposal + handback): %+v", p1.Total, p1.Items)
 	}
+	seenP1 := map[string]bool{}
 	for _, r := range p1.Items {
-		if r.RequestMessageID == rollupDID || r.RequestMessageID == proposalID {
-			t.Fatalf("p1 pending leaked %s: %+v", r.Kind, r)
-		}
+		seenP1[r.RequestMessageID] = true
+	}
+	if seenP1[rollupDID] || !seenP1[proposalID] || !seenP1[rollupAID] || !seenP1[handbackID] {
+		t.Fatalf("p1 pending set wrong: %+v", p1.Items)
 	}
 	p2Rows, err := f.e.app.DashboardPending(f.ctx, p2.ID)
 	if err != nil {
@@ -485,6 +488,81 @@ func TestDashboardPendingMatches92ShapeAndFiltersByProject(t *testing.T) {
 	}
 	if p2Rows.Total != 1 || len(p2Rows.Items) != 1 || p2Rows.Items[0].RequestMessageID != rollupDID {
 		t.Fatalf("p2 pending = %+v, want only rollup D", p2Rows.Items)
+	}
+}
+
+// Dashboard pending must be exactly PendingRequests (same entries, same order)
+// for every project filter, with the clock pinned so age fields match.
+func TestDashboardPendingEqualsPendingRequests(t *testing.T) {
+	f := newWorkDecisionEnv(t)
+	p2 := f.seedProject("Project Two")
+	seedDashboardPendingScenario(t, f, p2.ID)
+
+	prev := pendingHandbackNow
+	fixed := time.Now().UTC().Add(time.Hour)
+	pendingHandbackNow = func() time.Time { return fixed }
+	t.Cleanup(func() { pendingHandbackNow = prev })
+
+	for _, pid := range []string{"", f.p1, p2.ID} {
+		dash, err := f.e.app.DashboardPending(f.ctx, pid)
+		if err != nil {
+			t.Fatalf("DashboardPending(%q): %v", pid, err)
+		}
+		pr, err := f.e.app.PendingRequests(f.ctx, shared.PendingRequestFilter{ProjectID: pid, Limit: dashboardPendingLimit})
+		if err != nil {
+			t.Fatalf("PendingRequests(%q): %v", pid, err)
+		}
+		if !reflect.DeepEqual(dash, pr) {
+			t.Fatalf("project %q: DashboardPending != PendingRequests\ndash=%+v\npr=%+v", pid, dash, pr)
+		}
+		if len(dash.Items) == 0 {
+			t.Fatalf("project %q: expected pending rows", pid)
+		}
+	}
+}
+
+// A final_rollup targeting issues in two projects is visible under either
+// project filter and shown once when viewing all projects.
+func TestDashboardPendingFinalRollupSpanningProjects(t *testing.T) {
+	f := newWorkDecisionEnv(t)
+	p2 := f.seedProject("Project Two")
+	issueA := f.seedIssue(f.p1, f.leader, "Issue A", nil)
+	issueD := f.seedIssue(p2.ID, f.leader, "Issue D", nil)
+	// final_rollup parts must each be single-project, so the spanning request
+	// is one message carrying one part per project.
+	rollup := workSendRequestParts(t, f.e, f.leader, f.leaderRoom, []map[string]any{
+		workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issueA.ID}}),
+		workReqPart(shared.RequestKindFinalRollup, map[string]any{"issueIds": []string{issueD.ID}}),
+	})
+	rollupID := messageID(t, rollup)
+
+	count := func(res shared.PendingRequestsResult) int {
+		n := 0
+		for _, r := range res.Items {
+			if r.RequestMessageID == rollupID {
+				n++
+				if !r.MultiProject || len(r.ProjectIDs) != 2 || len(r.IssueIDs) != 2 {
+					t.Fatalf("spanning rollup row = %+v, want MultiProject with 2 projects", r)
+				}
+			}
+		}
+		return n
+	}
+	for _, pid := range []string{f.p1, p2.ID} {
+		res, err := f.e.app.DashboardPending(f.ctx, pid)
+		if err != nil {
+			t.Fatalf("DashboardPending(%q): %v", pid, err)
+		}
+		if got := count(res); got != 1 {
+			t.Fatalf("project %q: spanning rollup shown %d times, want 1", pid, got)
+		}
+	}
+	all, err := f.e.app.DashboardPending(f.ctx, "")
+	if err != nil {
+		t.Fatalf("DashboardPending all: %v", err)
+	}
+	if got := count(all); got != 1 || all.Total != 1 {
+		t.Fatalf("all projects: spanning rollup shown %d times (total %d), want once", got, all.Total)
 	}
 }
 
@@ -670,5 +748,51 @@ func TestDashboardTokenDataStartIgnoresArchiveAndProjectFilter(t *testing.T) {
 		if got.TokenDataStart == nil || *got.TokenDataStart != want {
 			t.Fatalf("project=%q tokenDataStart = %v, want %s", project, got.TokenDataStart, want)
 		}
+	}
+}
+
+// A selected range that starts before the first token event still returns the
+// full range of points for every series: the frontend draws its x-axis from
+// these points, so token data starting later must not shorten the window.
+func TestDashboardSeriesRangeBeforeTokenDataStartKeepsFullPoints(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	dashPinNow(t, now)
+
+	if err := env.store.CreateProject(ctx, shared.Project{ID: "p1", Name: "P1", Status: shared.ProjectActive, CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: "2026-12-01T00:00:00Z"}); err != nil {
+		t.Fatalf("seed project: %v", err)
+	}
+	dashSeedAgent(t, env, shared.Agent{ID: "ag_live", Role: shared.RoleNiuma, Name: "Live", Status: shared.AgentIdle}, `{"defaultProjectId":"p1"}`)
+	if err := env.store.AddAgentTokenUsageEvent(ctx, shared.AgentTokenUsageEvent{AgentID: "ag_live", At: "2026-12-31T06:00:00Z", Input: 2}); err != nil {
+		t.Fatalf("seed token event: %v", err)
+	}
+
+	got, err := env.app.DashboardSeries(ctx, "24h", "")
+	if err != nil {
+		t.Fatalf("DashboardSeries 24h: %v", err)
+	}
+	// 24h back from 12:00 on 12-31 is 12:00 on 12-30; 3h buckets give 9 points.
+	const wantLen = 9
+	if len(got.Token) != wantLen || len(got.IssueThroughput) != wantLen || len(got.TaskThroughput) != wantLen {
+		t.Fatalf("series lengths token=%d issue=%d task=%d, want %d each",
+			len(got.Token), len(got.IssueThroughput), len(got.TaskThroughput), wantLen)
+	}
+	if got.Token[0].At != "2026-12-30T12:00:00Z" || got.Token[wantLen-1].At != "2026-12-31T12:00:00Z" {
+		t.Fatalf("token range = %s..%s, want 2026-12-30T12:00:00Z..2026-12-31T12:00:00Z",
+			got.Token[0].At, got.Token[wantLen-1].At)
+	}
+	var sum int64
+	for _, p := range got.Token {
+		sum += p.Value
+		if p.At < "2026-12-31T06:00:00Z" && p.Value != 0 {
+			t.Fatalf("token value before data start at %s = %d, want 0", p.At, p.Value)
+		}
+	}
+	if sum != 2 {
+		t.Fatalf("token sum = %d, want 2", sum)
+	}
+	if got.TokenDataStart == nil || *got.TokenDataStart != "2026-12-31T06:00:00Z" {
+		t.Fatalf("tokenDataStart = %v, want 2026-12-31T06:00:00Z", got.TokenDataStart)
 	}
 }

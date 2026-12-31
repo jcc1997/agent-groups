@@ -94,60 +94,6 @@ type DashboardSeries struct {
 	TokenDataStart *string `json:"tokenDataStart"`
 }
 
-// DashboardPendingTarget is one target of a pending request (an issue, a task,
-// or both for a handback). Shape mirrors #92 P2b's PendingRequestTarget.
-type DashboardPendingTarget struct {
-	IssueID     string `json:"issueId,omitempty"`
-	IssueNumber int    `json:"issueNumber,omitempty"`
-	IssueTitle  string `json:"issueTitle,omitempty"`
-	TaskID      string `json:"taskId,omitempty"`
-	TaskNumber  int    `json:"taskNumber,omitempty"`
-	TaskTitle   string `json:"taskTitle,omitempty"`
-}
-
-// DashboardPendingItem is one "当前待审批" row. It mirrors #92 P2b's unified
-// PendingRequest field-for-field (kind / requestMessageId / roomId / title /
-// body excerpt / author / targets / project / age / stale / status / link) so
-// the dashboard pending endpoint can switch straight to PendingRequests once
-// P2b merges (see the adapter point in internal/app/dashboard.go).
-type DashboardPendingItem struct {
-	Kind             string                   `json:"kind"` // handback|final_rollup|proposal
-	RequestMessageID string                   `json:"requestMessageId"`
-	RoomID           string                   `json:"roomId"`
-	Title            string                   `json:"title,omitempty"`
-	Body             string                   `json:"body,omitempty"`
-	AuthorID         string                   `json:"authorId,omitempty"`
-	AuthorName       string                   `json:"authorName,omitempty"`
-	ProjectID        string                   `json:"projectId,omitempty"`
-	ProjectIDs       []string                 `json:"projectIds,omitempty"`
-	MultiProject     bool                     `json:"multiProject,omitempty"`
-	Targets          []DashboardPendingTarget `json:"targets"`
-	IssueID          string                   `json:"issueId,omitempty"`
-	IssueNumber      int                      `json:"issueNumber,omitempty"`
-	IssueTitle       string                   `json:"issueTitle,omitempty"`
-	IssueIDs         []string                 `json:"issueIds,omitempty"`
-	TaskID           string                   `json:"taskId,omitempty"`
-	TaskNumber       int                      `json:"taskNumber,omitempty"`
-	TaskTitle        string                   `json:"taskTitle,omitempty"`
-	Status           string                   `json:"status"`
-	CreatedAt        string                   `json:"createdAt,omitempty"`
-	AgeSeconds       int64                    `json:"ageSeconds"`
-	Age              string                   `json:"age"`
-	Stale            bool                     `json:"stale"`
-	URL              string                   `json:"url,omitempty"`
-	Link             string                   `json:"link,omitempty"`
-}
-
-// DashboardPending is GET /api/v1/dashboard/pending: the same
-// {total,limit,items} result shape as #92 P2b's PendingRequestsResult, narrowed
-// by the project filter (matches any target issue's project; rows without a
-// project only appear under "all projects").
-type DashboardPending struct {
-	Total int                    `json:"total"`
-	Limit int                    `json:"limit"`
-	Items []DashboardPendingItem `json:"items"`
-}
-
 // MetricsQuerySeries is one dimension group in the metrics_query MCP tool result.
 type MetricsQuerySeries struct {
 	Key    string                 `json:"key"`
