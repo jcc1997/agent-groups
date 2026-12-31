@@ -1240,6 +1240,12 @@ type Task struct {
 	DispatchRoomID    string `json:"dispatchRoomId,omitempty"`
 	CreatedAt         string `json:"createdAt"`
 	UpdatedAt         string `json:"updatedAt"`
+	// DoneAt is the authoritative completion time: set when the task becomes
+	// done, kept while it stays done, cleared when it leaves done. DoneSource
+	// is "recorded" (written by the status path) or "audit" (backfilled from
+	// audit_log by migration). Both are empty when the time is unknown.
+	DoneAt     string `json:"doneAt,omitempty"`
+	DoneSource string `json:"doneSource,omitempty"`
 
 	// Derived task-truth projection (read model; never persisted). Filled by
 	// the application layer on task reads; raw store rows carry zero values.

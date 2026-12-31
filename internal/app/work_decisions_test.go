@@ -281,9 +281,15 @@ func TestWorkDecisionHandback(t *testing.T) {
 		if after.Status != shared.TaskDone || after.UpdatedAt == task.UpdatedAt {
 			t.Fatalf("approved task = status %q updatedAt %q, want done and updated (> %q)", after.Status, after.UpdatedAt, task.UpdatedAt)
 		}
+		// Approval stamps the authoritative completion time (done_at).
+		if after.DoneAt != after.UpdatedAt || after.DoneSource != "recorded" {
+			t.Fatalf("approved task done_at = %q source %q, want %q recorded", after.DoneAt, after.DoneSource, after.UpdatedAt)
+		}
 		wantAfter := task
 		wantAfter.Status = shared.TaskDone
 		wantAfter.UpdatedAt = after.UpdatedAt
+		wantAfter.DoneAt = after.DoneAt
+		wantAfter.DoneSource = after.DoneSource
 		if !reflect.DeepEqual(after, wantAfter) {
 			t.Fatalf("task fields changed beyond status/updatedAt:\n got=%+v\nwant=%+v", after, wantAfter)
 		}

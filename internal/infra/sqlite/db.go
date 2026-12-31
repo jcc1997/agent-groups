@@ -136,7 +136,8 @@ const BaseVersion = 100
 // migrations is append-only for versions after BaseVersion: never edit or
 // remove a released entry. v101 is the knowledge-doc-images migration (#60);
 // v102 is the platform-skill override marker (#58); v103 is the task dispatch
-// anchors migration (#85).
+// anchors migration (#85); v104 is the agent token usage events (#99); v105
+// adds the authoritative task done_at (#99).
 var migrations = []migration{
 	{
 		version: 101,
@@ -183,6 +184,18 @@ CREATE TABLE agent_token_usage_events (
 CREATE INDEX idx_agent_token_usage_events_at ON agent_token_usage_events(at);
 CREATE INDEX idx_agent_token_usage_events_agent_at ON agent_token_usage_events(agent_id, at);
 `,
+	},
+	{
+		version: 105,
+		name:    "task done_at",
+		// Authoritative completion time for the dashboard task throughput.
+		// Backfill prefers the task.complete audit, then the earliest audit that
+		// set status=done. There is no updated_at fallback: a task with no audit
+		// trail keeps done_at NULL and is reported as missing.
+		sql: `ALTER TABLE tasks ADD COLUMN done_at TEXT;
+ALTER TABLE tasks ADD COLUMN done_source TEXT;
+UPDATE tasks SET done_at = (SELECT MIN(a.created_at) FROM audit_log a WHERE a.target = tasks.id AND a.action = 'task.complete'), done_source = 'audit' WHERE status = 'done' AND done_at IS NULL AND EXISTS (SELECT 1 FROM audit_log a WHERE a.target = tasks.id AND a.action = 'task.complete');
+UPDATE tasks SET done_at = (SELECT MIN(a.created_at) FROM audit_log a WHERE a.target = tasks.id AND a.action IN ('task.status', 'task.update') AND json_extract(a.detail, '$.status') = 'done'), done_source = 'audit' WHERE status = 'done' AND done_at IS NULL AND EXISTS (SELECT 1 FROM audit_log a WHERE a.target = tasks.id AND a.action IN ('task.status', 'task.update') AND json_extract(a.detail, '$.status') = 'done');`,
 	},
 }
 

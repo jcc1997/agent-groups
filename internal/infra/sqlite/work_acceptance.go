@@ -281,14 +281,17 @@ func (c *conn) SetIssueOwner(ctx context.Context, id, ownerAgentID, updatedAt st
 
 // ----- tasks -----
 
-const taskColumns = `id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, thread_root_id, dispatch_message_id, dispatch_room_id, created_at, updated_at`
+const taskColumns = `id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, thread_root_id, dispatch_message_id, dispatch_room_id, created_at, updated_at, done_at, done_source`
+
+// taskDoneSourceRecorded marks a done_at written by the live status path.
+const taskDoneSourceRecorded = "recorded"
 
 func scanTask(row scanner) (shared.Task, error) {
 	var t shared.Task
-	var owner, threadRoot, dispatchMessage, dispatchRoom sql.NullString
+	var owner, threadRoot, dispatchMessage, dispatchRoom, doneAt, doneSource sql.NullString
 	err := row.Scan(&t.ID, &t.IssueID, &t.Number, &t.Title, &t.Description, &t.CompletionCriteria, &t.Brief,
 		&t.Status, &owner, &t.Branch, &t.MRURL, &t.DependsOn, &threadRoot, &dispatchMessage, &dispatchRoom,
-		&t.CreatedAt, &t.UpdatedAt)
+		&t.CreatedAt, &t.UpdatedAt, &doneAt, &doneSource)
 	if err != nil {
 		return t, err
 	}
@@ -297,6 +300,8 @@ func scanTask(row scanner) (shared.Task, error) {
 	t.ThreadRootID = nullString(threadRoot)
 	t.DispatchMessageID = nullString(dispatchMessage)
 	t.DispatchRoomID = nullString(dispatchRoom)
+	t.DoneAt = nullString(doneAt)
+	t.DoneSource = nullString(doneSource)
 	return t, nil
 }
 
@@ -339,7 +344,7 @@ func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
 		if n, rerr := res.RowsAffected(); rerr == nil && n == 0 {
 			return shared.NotFound("issue not found")
 		}
-		return nil
+		return c.stampCreatedDone(ctx, t)
 	}
 	// Per-project task numbers start at 1. The INSERT..SELECT computes max+1
 	// atomically in one write statement while SQLite serializes writes, so
@@ -364,7 +369,23 @@ func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
 	if n, rerr := res.RowsAffected(); rerr == nil && n == 0 {
 		return shared.NotFound("issue not found")
 	}
-	return nil
+	return c.stampCreatedDone(ctx, t)
+}
+
+// stampCreatedDone records done_at for a task inserted already done, so the
+// authoritative completion time never depends on the create path.
+func (c *conn) stampCreatedDone(ctx context.Context, t shared.Task) error {
+	if t.Status != shared.TaskDone {
+		return nil
+	}
+	at := t.UpdatedAt
+	if at == "" {
+		at = t.CreatedAt
+	}
+	_, err := c.exec(ctx,
+		`UPDATE tasks SET done_at = ?, done_source = ? WHERE id = ?`,
+		at, taskDoneSourceRecorded, t.ID)
+	return err
 }
 
 func (c *conn) GetTask(ctx context.Context, id string) (shared.Task, bool, error) {
@@ -479,12 +500,20 @@ func (c *conn) UpdateTask(ctx context.Context, t shared.Task) error {
 			t.DependsOn = "[]"
 		}
 	}
+	// done_at is the single write point for completion time. Entering done
+	// stamps it once (kept on later edits while done); leaving done clears it.
 	_, err := c.exec(ctx,
-		`UPDATE tasks SET title = ?, description = ?, completion_criteria = ?, brief = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, thread_root_id = ?, dispatch_message_id = ?, dispatch_room_id = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE tasks SET title = ?, description = ?, completion_criteria = ?, brief = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, thread_root_id = ?, dispatch_message_id = ?, dispatch_room_id = ?, updated_at = ?,
+		        done_at = CASE WHEN ? = 'done' THEN COALESCE(done_at, ?) ELSE NULL END,
+		        done_source = CASE WHEN ? = 'done' THEN COALESCE(done_source, '`+taskDoneSourceRecorded+`') ELSE NULL END
+		 WHERE id = ?`,
 		t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status, nullable(t.OwnerAgentID),
 		t.Branch, t.MRURL, t.DependsOn,
 		nullable(t.ThreadRootID), nullable(t.DispatchMessageID), nullable(t.DispatchRoomID),
-		t.UpdatedAt, t.ID)
+		t.UpdatedAt,
+		t.Status, t.UpdatedAt,
+		t.Status,
+		t.ID)
 	return err
 }
 

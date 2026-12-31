@@ -408,7 +408,9 @@ func dashboardCollectTaskThroughput(tasks []shared.Task, issueProject map[string
 		if projectFilter != "" && projectID != projectFilter {
 			continue
 		}
-		at, ok := dashboardParseTime(t.UpdatedAt)
+		// Completion time is the authoritative done_at only; a done task
+		// without one is counted by dashboardTaskDoneMissing, never bucketed.
+		at, ok := dashboardParseTime(t.DoneAt)
 		if !ok {
 			continue
 		}
@@ -417,6 +419,44 @@ func dashboardCollectTaskThroughput(tasks []shared.Task, issueProject map[string
 		dashboardAddPoint(groups, dashboardGroupKey(dimension, projectID, t.OwnerAgentID), bucket, 1)
 	}
 	return groups, earliest
+}
+
+// dashboardTaskDoneMissing counts done tasks in the project filter that have
+// no done_at, so the page can say how much of task throughput is unknown.
+func dashboardTaskDoneMissing(tasks []shared.Task, issueProject map[string]string, projectFilter string) int {
+	missing := 0
+	for _, t := range tasks {
+		if t.Status != shared.TaskDone {
+			continue
+		}
+		if projectFilter != "" && issueProject[t.IssueID] != projectFilter {
+			continue
+		}
+		if _, ok := dashboardParseTime(t.DoneAt); !ok {
+			missing++
+		}
+	}
+	return missing
+}
+
+// dashboardTokenDataStart is the time of the first recorded token event across
+// non-archived agents, or nil when the series has no data yet.
+func dashboardTokenDataStart(events []shared.AgentTokenUsageEvent) *string {
+	var first time.Time
+	for _, ev := range events {
+		at, ok := dashboardParseTime(ev.At)
+		if !ok {
+			continue
+		}
+		if first.IsZero() || at.Before(first) {
+			first = at
+		}
+	}
+	if first.IsZero() {
+		return nil
+	}
+	s := first.UTC().Format(time.RFC3339)
+	return &s
 }
 
 func dashboardCollectToken(events []shared.AgentTokenUsageEvent, agentProject map[string]string, projectFilter, dimension string) (map[string]map[int64]int64, int64) {
@@ -531,6 +571,8 @@ func (a *App) DashboardSeries(ctx context.Context, rangeRaw, projectID string) (
 	out.IssueThroughput = dashboardWindowPoints(window, dashboardMergeGroups(issueGroups))
 	out.TaskThroughput = dashboardWindowPoints(window, dashboardMergeGroups(taskGroups))
 	out.Token = dashboardWindowPoints(window, dashboardMergeGroups(tokenGroups))
+	out.TaskDoneMissing = dashboardTaskDoneMissing(data.tasks, dashboardIssueProjects(data.issues), projectID)
+	out.TokenDataStart = dashboardTokenDataStart(data.events)
 	out.BackfillNote = dashboardTokenBackfillNote
 	return out, nil
 }

@@ -82,6 +82,12 @@ type DashboardSeries struct {
 	Token           []DashboardSeriesPoint `json:"token"`
 	// BackfillNote explains that token events only exist from schema v104 on.
 	BackfillNote string `json:"backfillNote,omitempty"`
+	// TaskDoneMissing counts done tasks in the project filter that have no
+	// done_at, so they are left out of the task throughput series.
+	TaskDoneMissing int `json:"taskDoneMissing"`
+	// TokenDataStart is the first recorded token event time, or null when the
+	// token series has no data yet.
+	TokenDataStart *string `json:"tokenDataStart"`
 }
 
 // DashboardPendingRequest is one still-pending request card (Final Rollup /

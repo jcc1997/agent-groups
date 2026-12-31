@@ -561,3 +561,69 @@ func TestDashboardNiumaProjectFallbackIgnoresInheritSwitch(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardSeriesUsesDoneAtAndReportsGaps(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	dashPinNow(t, now)
+
+	if err := env.store.CreateProject(ctx, shared.Project{ID: "pd", Name: "PD", Status: shared.ProjectActive, CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: "2026-12-01T00:00:00Z"}); err != nil {
+		t.Fatalf("seed project: %v", err)
+	}
+	if err := env.store.CreateIssue(ctx, shared.Issue{ID: "id1", ProjectID: "pd", Title: "I", OwnerAgentID: "lead", Status: shared.IssueOpen,
+		CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: "2026-12-01T00:00:00Z"}); err != nil {
+		t.Fatalf("seed issue: %v", err)
+	}
+	// done_at (09:20) differs from updated_at (11:00): the bucket must follow done_at.
+	if err := env.store.CreateTask(ctx, shared.Task{ID: "td_at", IssueID: "id1", Title: "A", Status: shared.TaskDone, DependsOn: "[]",
+		CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: "2026-12-31T11:00:00Z"}); err != nil {
+		t.Fatalf("seed task: %v", err)
+	}
+	// Legacy done task with no done_at: excluded from the series and counted as missing.
+	if err := env.store.CreateTask(ctx, shared.Task{ID: "td_gap", IssueID: "id1", Title: "B", Status: shared.TaskDone, DependsOn: "[]",
+		CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: "2026-12-31T11:00:00Z"}); err != nil {
+		t.Fatalf("seed gap task: %v", err)
+	}
+	if _, err := env.db.Exec(`UPDATE tasks SET done_at = NULL, done_source = NULL WHERE id = 'td_gap'`); err != nil {
+		t.Fatalf("clear done_at: %v", err)
+	}
+	// Force the done_at of td_at to 09:20 to prove the bucket follows it.
+	if _, err := env.db.Exec(`UPDATE tasks SET done_at = '2026-12-31T09:20:00Z' WHERE id = 'td_at'`); err != nil {
+		t.Fatalf("set done_at: %v", err)
+	}
+
+	empty, err := env.app.DashboardSeries(ctx, "24h", "")
+	if err != nil {
+		t.Fatalf("DashboardSeries: %v", err)
+	}
+	if empty.TaskDoneMissing != 1 {
+		t.Fatalf("taskDoneMissing = %d, want 1", empty.TaskDoneMissing)
+	}
+	if empty.TokenDataStart != nil {
+		t.Fatalf("tokenDataStart = %v, want nil with no events", *empty.TokenDataStart)
+	}
+	if v := dashSeriesValue(empty.TaskThroughput, "2026-12-31T09:00:00Z"); v != 1 {
+		t.Fatalf("task throughput 09:00 = %d, want 1 (from done_at)", v)
+	}
+	if v := dashSeriesValue(empty.TaskThroughput, "2026-12-31T12:00:00Z"); v != 0 {
+		t.Fatalf("task throughput 12:00 = %d, want 0 (updated_at must not be used)", v)
+	}
+
+	// Once a token event exists, tokenDataStart is its time.
+	if err := env.store.AddAgentTokenUsageEvent(ctx, shared.AgentTokenUsageEvent{AgentID: "ag_none", At: "2026-12-31T07:15:00Z", Input: 1}); err != nil {
+		t.Fatalf("seed token event: %v", err)
+	}
+	dashSeedAgent(t, env, shared.Agent{ID: "ag_tok", Role: shared.RoleNiuma, Name: "T", Status: shared.AgentIdle}, "{}")
+	if err := env.store.AddAgentTokenUsageEvent(ctx, shared.AgentTokenUsageEvent{AgentID: "ag_tok", At: "2026-12-31T07:30:00Z", Input: 1}); err != nil {
+		t.Fatalf("seed live token event: %v", err)
+	}
+	withTok, err := env.app.DashboardSeries(ctx, "24h", "")
+	if err != nil {
+		t.Fatalf("DashboardSeries with tokens: %v", err)
+	}
+	// ag_none is not a Hub agent, so the start is the live agent's first event.
+	if withTok.TokenDataStart == nil || *withTok.TokenDataStart != "2026-12-31T07:30:00Z" {
+		t.Fatalf("tokenDataStart = %v, want 2026-12-31T07:30:00Z", withTok.TokenDataStart)
+	}
+}
