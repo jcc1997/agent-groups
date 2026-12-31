@@ -1620,13 +1620,13 @@ describe('board polish: toolbar hover, TOC, edit parity, compact rows, width and
     expect(richEditorRule).not.toMatch(/min-height:\s*[1-9]/)
     // The WYSIWYG editor shares the read render's exact typography.
     expect(style).toMatch(
-      /\.board-markdown :deep\(h1\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror h1\)\s*\{[^}]*font-size:\s*28px[^}]*line-height:\s*1\.55/s,
+      /\.board-markdown :deep\(h1\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror h1\)\s*\{[^}]*font-size:\s*28px[^}]*line-height:\s*var\(--line-height-1-55\)/s,
     )
     expect(style).toMatch(
-      /\.board-markdown :deep\(h2\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror h2\)\s*\{[^}]*font-size:\s*21px[^}]*line-height:\s*1\.55/s,
+      /\.board-markdown :deep\(h2\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror h2\)\s*\{[^}]*font-size:\s*21px[^}]*line-height:\s*var\(--line-height-1-55\)/s,
     )
     expect(style).toMatch(
-      /\.board-markdown :deep\(p\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror p\)\s*\{[^}]*font-size:\s*14px[^}]*line-height:\s*1\.55/s,
+      /\.board-markdown :deep\(p\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror p\)\s*\{[^}]*font-size:\s*14px[^}]*line-height:\s*var\(--line-height-1-55\)/s,
     )
 
     // Entering edit only toggles the state class; the block keeps no inline box styles.
@@ -1773,10 +1773,10 @@ describe('whiteboard visual pack (feedback 212-216: #27/#28/#29/#30)', () => {
     const style = boardViewStyle()
     const appendRule = cssRule(style, /\.docs-board-append-input\s*\{([^}]*)\}/)
     expect(appendRule).toMatch(/font-size:\s*14px/)
-    expect(appendRule).toMatch(/line-height:\s*1\.55/)
+    expect(appendRule).toMatch(/line-height:\s*var\(--line-height-1-55\)/)
     const editorRule = cssRule(style, /\.docs-board-inline-editor\s*\{([^}]*)\}/)
     expect(editorRule).toMatch(/font-size:\s*14px/)
-    expect(editorRule).toMatch(/line-height:\s*1\.55/)
+    expect(editorRule).toMatch(/line-height:\s*var\(--line-height-1-55\)/)
     // heading / paragraph / list / quote / code share one rule for read + edit.
     for (const selector of ['h1', 'p', 'ul', 'li', 'blockquote', 'pre', 'code']) {
       const readSel = new RegExp(`\\.board-markdown :deep\\(${selector}\\)`)

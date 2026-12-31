@@ -194,7 +194,7 @@ function statusTone(status: string | undefined): PillTone {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   color: var(--ink-2);
 }
 .issue-leader-name.muted {
@@ -207,7 +207,7 @@ function statusTone(status: string | undefined): PillTone {
   white-space: nowrap;
 }
 .issue-priority {
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--muted);
   white-space: nowrap;
 }

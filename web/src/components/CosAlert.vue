@@ -122,7 +122,7 @@ const cosName = computed(() => cos.name || 'CoS')
 }
 .cos-alert-copy { min-width: 0; display: grid; gap: var(--space-0-5); }
 .cos-alert-message { font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); line-height: var(--line-height-base); color: var(--ink); }
-.cos-alert-detail { font-size: 10.5px; line-height: var(--line-height-base); color: var(--ink-2); overflow-wrap: anywhere; }
+.cos-alert-detail { font-size: var(--font-size-10-5); line-height: var(--line-height-base); color: var(--ink-2); overflow-wrap: anywhere; }
 .cos-alert-actions { display: flex; align-items: center; gap: var(--space-1-5); flex: 0 0 auto; }
 .cos-alert-error { font-size: var(--font-size-sm); line-height: var(--line-height-base); color: var(--red); }
 .cos-alert-model {
@@ -147,7 +147,7 @@ const cosName = computed(() => cos.name || 'CoS')
   background: none;
   color: var(--muted);
   font-size: 15px;
-  line-height: 1;
+  line-height: var(--line-height-1);
   padding: 0 var(--space-1);
   cursor: pointer;
 }

@@ -149,7 +149,7 @@ function cellKey(cell: AvatarCell | null, index: number): string {
   color: var(--muted);
   font-family: var(--serif);
   font-size: var(--font-size-lg);
-  line-height: 1;
+  line-height: var(--line-height-1);
 }
 .ui-team-avatar--sm .team-avatar-empty { font-size: var(--font-size-xs); }
 </style>

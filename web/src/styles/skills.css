@@ -101,7 +101,7 @@
     align-items: flex-start;
     gap: var(--space-2);
     padding: var(--space-1-75) var(--space-1-5);
-    border-radius: 4px;
+    border-radius: var(--radius-4);
     cursor: pointer;
   }
   .skill-cfg-row:hover,
@@ -179,7 +179,7 @@
   .skill-editor-body .textarea {
     min-height: 220px;
     resize: vertical;
-    line-height: 1.65;
+    line-height: var(--line-height-1-65);
   }
   .skill-editor-options {
     display: grid;
@@ -357,9 +357,9 @@
     padding-bottom: var(--space-2);
   }
   .doc-section-label {
-    font-size: 12.5px;
+    font-size: var(--font-size-12-5);
     font-weight: var(--font-weight-semibold);
-    line-height: 1.45;
+    line-height: var(--line-height-1-45);
     color: var(--ink);
   }
   .md-tabs {
@@ -373,7 +373,7 @@
     color: var(--muted);
     font-size: var(--font-size-md);
     padding: var(--space-0-5) var(--space-2);
-    border-radius: 4px;
+    border-radius: var(--radius-4);
   }
   .md-tabs button:hover { color: var(--ink); }
   .md-tabs button.active {
@@ -397,12 +397,12 @@
     width: 26px;
     height: 26px;
     border: 1px solid transparent;
-    border-radius: 4px;
+    border-radius: var(--radius-4);
     background: transparent;
     color: var(--muted);
     font-family: var(--mono);
-    font-size: 11.5px;
-    line-height: 1;
+    font-size: var(--font-size-11-5);
+    line-height: var(--line-height-1);
   }
   .md-tools button:hover {
     color: var(--ink);
@@ -423,7 +423,7 @@
     background: transparent;
     color: var(--ink-2);
     font-family: var(--mono);
-    font-size: 12.5px;
+    font-size: var(--font-size-12-5);
     line-height: 1.8;
     padding: var(--space-1) 0 var(--space-3);
     outline: none;
@@ -460,7 +460,7 @@
   .md-preview li { margin-bottom: var(--space-0-5); }
   .md-preview code {
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: var(--font-size-11-5);
     background: var(--sheet-3);
     border-radius: var(--radius-xs);
     padding: var(--space-0-25) var(--space-0-75);
@@ -476,7 +476,7 @@
   .md-preview pre code {
     background: transparent;
     padding: 0;
-    font-size: 11.5px;
+    font-size: var(--font-size-11-5);
   }
   .md-preview blockquote {
     margin: 0 0 var(--space-2-5);
@@ -588,7 +588,7 @@
   border-radius: var(--radius-xs);
   padding: var(--space-0-75) var(--space-1-75);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   white-space: nowrap;
   color: var(--muted);
 }
@@ -619,7 +619,7 @@
   color: var(--amber);
 }
 .node-remember-line {
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: var(--line-height-relaxed);
   color: var(--muted);
 }
@@ -653,7 +653,7 @@
   background: transparent;
   padding: 0 var(--space-1-5);
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   letter-spacing: 0.03em;
   line-height: var(--line-height-loose);
   color: var(--muted);
@@ -690,13 +690,13 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
   font-weight: var(--font-weight-semibold);
   color: var(--ink);
 }
 .leader-env-lock {
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   font-weight: var(--font-weight-regular);
   letter-spacing: .04em;
   color: var(--muted);
@@ -721,8 +721,8 @@
 .leader-env-dot.recent { background: var(--amber); }
 .leader-env-dot.revoked { background: var(--red); }
 .leader-env-node-copy { display: grid; gap: var(--space-0-25); min-width: 0; flex: 1; }
-.leader-env-node-name { display: flex; align-items: center; gap: var(--space-1-5); font-size: 12.5px; font-weight: var(--font-weight-medium); color: var(--ink); }
-.leader-env-node-meta { font-family: var(--mono); font-size: 8.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leader-env-node-name { display: flex; align-items: center; gap: var(--space-1-5); font-size: var(--font-size-12-5); font-weight: var(--font-weight-medium); color: var(--ink); }
+.leader-env-node-meta { font-family: var(--mono); font-size: var(--font-size-8-5); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .leader-env-change { flex: 0 0 auto; font-size: var(--font-size-xs); color: var(--copper); }
 .leader-env-native {
   position: absolute;
@@ -745,7 +745,7 @@
   color: var(--muted);
 }
 .leader-env-workspace code { font-family: var(--mono); font-size: var(--font-size-2xs); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.leader-env-muted { margin-left: auto; flex: 0 0 auto; font-size: 8.5px; color: var(--muted); }
+.leader-env-muted { margin-left: auto; flex: 0 0 auto; font-size: var(--font-size-8-5); color: var(--muted); }
 .leader-env-warn { margin: 0; color: var(--amber); font-size: var(--font-size-xs); line-height: var(--line-height-relaxed); }
 @media (max-width: 720px) {
   .leader-env-grid { grid-template-columns: 1fr; }

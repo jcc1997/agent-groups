@@ -612,12 +612,12 @@ function onCardClick(): void {
   flex: 0 0 auto;
   white-space: nowrap;
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   letter-spacing: .08em;
   color: var(--copper);
 }
 .request-waiting {
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -650,7 +650,7 @@ function onCardClick(): void {
   border: none;
   background: none;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   cursor: pointer;
   padding: 0;
 }
@@ -693,11 +693,11 @@ function onCardClick(): void {
   gap: var(--space-2);
   margin-top: var(--space-2);
   color: var(--red);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
 }
 .request-retry {
   border: 1px solid currentColor;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: none;
   color: inherit;
   font-size: var(--font-size-xs);
@@ -706,7 +706,7 @@ function onCardClick(): void {
 }
 .request-notice {
   margin: var(--space-2) 0 0;
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--copper);
 }
 .request-decided-line {
@@ -736,7 +736,7 @@ function onCardClick(): void {
 .request-decided-meta {
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   white-space: nowrap;
 }
 .request-decided-by { color: var(--ink-2); }
@@ -752,7 +752,7 @@ function onCardClick(): void {
 }
 .request-result {
   margin-top: var(--space-2);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--ink-2);
 }
 .request-result-link {

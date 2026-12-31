@@ -26,8 +26,8 @@
   border-radius: 999px;
   background: var(--sheet);
   color: var(--ink-2);
-  font-size: 10.5px;
-  line-height: 1.45;
+  font-size: var(--font-size-10-5);
+  line-height: var(--line-height-1-45);
   cursor: pointer;
 }
 .msg-reply-button:hover {
@@ -59,7 +59,7 @@
   background: none;
   padding: 5px 8px;
   text-align: left;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   color: var(--ink);
   white-space: nowrap;
   cursor: pointer;
@@ -85,7 +85,7 @@
   background: var(--sheet-2);
   color: var(--ink-2);
   font-size: 11px;
-  line-height: 1.45;
+  line-height: var(--line-height-1-45);
   text-align: left;
   cursor: pointer;
 }
@@ -265,11 +265,11 @@ section.room.thread-open.thread-fullscreen > .thread-panel {
   font-size: 11px;
   font-weight: 600;
 }
-.thread-root-role { color: var(--muted); font-family: var(--mono); font-size: 8.5px; }
-.thread-root-time { margin-left: auto; font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
+.thread-root-role { color: var(--muted); font-family: var(--mono); font-size: var(--font-size-8-5); }
+.thread-root-time { margin-left: auto; font-family: var(--mono); font-size: var(--font-size-8-5); color: var(--muted); }
 .thread-root-text {
-  font-size: 12.5px;
-  line-height: 1.65;
+  font-size: var(--font-size-12-5);
+  line-height: var(--line-height-1-65);
   color: var(--ink);
   overflow-wrap: anywhere;
 }
@@ -300,19 +300,19 @@ section.room.thread-open.thread-fullscreen > .thread-panel {
   gap: var(--space-3);
 }
 .thread-panel .thread-reply.pending { opacity: .55; }
-.thread-panel .thread-reply-state { margin-left: auto; color: var(--muted); font-family: var(--mono); font-size: 8.5px; }
+.thread-panel .thread-reply-state { margin-left: auto; color: var(--muted); font-family: var(--mono); font-size: var(--font-size-8-5); }
 .thread-panel .thread-reply-failure {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-1-5);
   margin-top: var(--space-1-5);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--red);
 }
 .thread-panel .thread-reply-action {
   border: 1px solid currentColor;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: none;
   color: inherit;
   font-size: 10px;
@@ -341,8 +341,8 @@ section.room.thread-open.thread-fullscreen > .thread-panel {
 .thread-panel-missing-hint {
   margin: 0;
   color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1.65;
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-1-65);
 }
 .thread-panel .thread-reply {
   border-radius: 6px;

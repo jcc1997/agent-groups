@@ -210,7 +210,7 @@ function toggleCosChat(): void {
   font-family: var(--sans);
   font-size: 13px;
   font-weight: 500;
-  line-height: 1;
+  line-height: var(--line-height-1);
   white-space: nowrap;
   cursor: pointer;
   transition: background-color .15s ease, border-color .15s ease;
@@ -236,7 +236,7 @@ function toggleCosChat(): void {
   gap: var(--space-2);
   min-width: 0;
   overflow: hidden;
-  line-height: 1;
+  line-height: var(--line-height-1);
   white-space: nowrap;
 }
 /* Keycap / site chip base. */
@@ -252,9 +252,9 @@ function toggleCosChat(): void {
   background: var(--sheet-2);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   font-weight: 500;
-  line-height: 1;
+  line-height: var(--line-height-1);
   white-space: nowrap;
 }
 .cos-status-shortcut {
@@ -273,7 +273,7 @@ function toggleCosChat(): void {
   flex: 0 0 auto;
   color: var(--muted);
   font-size: 13px;
-  line-height: 1;
+  line-height: var(--line-height-1);
 }
 .cos-status-phase {
   display: inline-flex;
@@ -321,9 +321,9 @@ function toggleCosChat(): void {
   background: var(--red);
   color: var(--sheet);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   font-weight: 600;
-  line-height: 1;
+  line-height: var(--line-height-1);
   pointer-events: none;
 }
 </style>

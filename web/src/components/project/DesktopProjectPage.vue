@@ -958,7 +958,7 @@ function selectKnowledgeFile(path: string): void {
   border-radius: 999px;
   background: transparent;
   color: var(--ink-2);
-  line-height: 1;
+  line-height: var(--line-height-1);
   cursor: pointer;
   transition:
     background 0.15s var(--ease),
@@ -994,7 +994,7 @@ function selectKnowledgeFile(path: string): void {
   background: none;
   padding: var(--space-1-5) var(--space-2);
   text-align: left;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   color: var(--ink-2);
   white-space: nowrap;
   cursor: pointer;
@@ -1048,8 +1048,8 @@ function selectKnowledgeFile(path: string): void {
 .project-entry-desc {
   grid-area: desc;
   min-width: 0;
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-1-55);
   color: var(--muted);
 }
 .project-entry-arrow {
@@ -1099,8 +1099,8 @@ function selectKnowledgeFile(path: string): void {
 }
 .project-settings-list dd {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.65;
+  font-size: var(--font-size-12-5);
+  line-height: var(--line-height-1-65);
   color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

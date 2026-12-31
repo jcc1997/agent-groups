@@ -112,7 +112,7 @@ const props = defineProps<{
   background: transparent;
   color: var(--ink-2);
   font: inherit;
-  line-height: 1;
+  line-height: var(--line-height-1);
   cursor: pointer;
   transition:
     background 0.15s var(--ease),
@@ -135,7 +135,7 @@ const props = defineProps<{
 }
 .project-back-caption {
   font-size: 10px;
-  line-height: 1.3;
+  line-height: var(--line-height-1-3);
   text-align: center;
   color: var(--muted);
   white-space: nowrap;

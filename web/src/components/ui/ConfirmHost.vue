@@ -121,7 +121,7 @@ watch(
 }
 .confirm-note-error {
   color: var(--red);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
 }
 .confirm-danger {
   background: var(--red);

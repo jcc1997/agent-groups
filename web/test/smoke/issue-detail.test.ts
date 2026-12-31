@@ -975,9 +975,9 @@ describe('issue tags feedback 148', () => {
       expect(match, `${selector} rule`).toBeTruthy()
       return match![1]!
     }
-    const sizeOf = (body: string) => Number(body.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 0)
+    const sizeOf = (body: string) => body.match(/font-size:\s*([^;]+);/)?.[1]?.trim() ?? ''
     const base = rule('.issue-tag')
-    expect(sizeOf(base)).toBe(11.5)
+    expect(sizeOf(base)).toBe('var(--font-size-11-5)')
     expect(base).toMatch(/line-height:\s*1\.4/)
     expect(base).toMatch(/min-height:\s*28px/)
     expect(base).toMatch(/padding:\s*2px 10px/)

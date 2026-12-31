@@ -90,7 +90,7 @@ const emit = defineEmits<{
 }
 .ui-list-filter__label {
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   letter-spacing: .05em;
   color: var(--muted);
   white-space: nowrap;
@@ -115,7 +115,7 @@ const emit = defineEmits<{
   background: none;
   padding: 0 var(--space-2-5);
   font-family: var(--sans);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--muted);
   white-space: nowrap;
   cursor: pointer;

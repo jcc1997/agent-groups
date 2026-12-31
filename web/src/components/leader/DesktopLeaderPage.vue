@@ -1108,12 +1108,12 @@ function roleOfMessage(message: LeaderMessage): string {
   align-items: center;
   gap: var(--space-2);
   margin: calc(var(--space-1) * -1) 0 var(--space-3) 44px;
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--red);
 }
 .leader-msg-retry {
   border: 1px solid currentColor;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: none;
   color: inherit;
   font-size: var(--font-size-xs);

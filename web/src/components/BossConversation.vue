@@ -682,7 +682,7 @@ defineExpose({ draftHasContent })
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: 1.6;
   padding: 2px var(--space-2);
   cursor: pointer;
@@ -755,7 +755,7 @@ defineExpose({ draftHasContent })
   border-radius: 999px;
   background: var(--sheet-2);
   color: var(--muted);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   line-height: 1.5;
   cursor: pointer;
   text-align: left;
@@ -779,7 +779,7 @@ defineExpose({ draftHasContent })
   background: none;
   color: var(--muted);
   font-size: 10px;
-  line-height: 1.55;
+  line-height: var(--line-height-1-55);
   text-align: left;
   cursor: pointer;
 }
@@ -790,12 +790,12 @@ defineExpose({ draftHasContent })
   align-items: center;
   gap: var(--space-2);
   margin: -6px 0 var(--space-2) 0;
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--red);
 }
 .cos-chat-msg-retry {
   border: 1px solid currentColor;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: none;
   color: inherit;
   font-size: 10px;

@@ -79,7 +79,7 @@ const tone = computed(() => {
   color: inherit;
   border-radius: var(--radius-xs);
   padding: 0 4px;
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   line-height: var(--line-height-base);
 }
 </style>

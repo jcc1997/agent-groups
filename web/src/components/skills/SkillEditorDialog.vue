@@ -476,9 +476,9 @@ function showEditor(): void {
   padding-bottom: var(--space-2);
 }
 .doc-section-label {
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
   font-weight: var(--font-weight-semibold);
-  line-height: 1.45;
+  line-height: var(--line-height-1-45);
   color: var(--ink);
 }
 .md-tabs {
@@ -492,7 +492,7 @@ function showEditor(): void {
   color: var(--muted);
   font-size: var(--font-size-md);
   padding: var(--space-0-5) var(--space-2);
-  border-radius: 4px;
+  border-radius: var(--radius-4);
 }
 .md-tabs button:hover {
   color: var(--ink);
@@ -518,12 +518,12 @@ function showEditor(): void {
   width: 26px;
   height: 26px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: transparent;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 11.5px;
-  line-height: 1;
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-1);
 }
 .md-tools button:hover {
   color: var(--ink);
@@ -546,7 +546,7 @@ function showEditor(): void {
   background: transparent;
   color: var(--ink-2);
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
   line-height: 1.8;
   padding: var(--space-1) 0 var(--space-3);
   outline: none;
@@ -598,7 +598,7 @@ function showEditor(): void {
 }
 .md-preview :deep(code) {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   background: var(--sheet-3);
   border-radius: var(--radius-xs);
   padding: var(--space-0-25) var(--space-0-75);
@@ -614,7 +614,7 @@ function showEditor(): void {
 .md-preview :deep(pre code) {
   background: transparent;
   padding: 0;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
 }
 .md-preview :deep(blockquote) {
   margin: 0 0 var(--space-2-5);
@@ -716,5 +716,5 @@ function showEditor(): void {
   }
 }
 .doc-owner { font-family: var(--mono); font-size: var(--font-size-2xs); color: var(--ink-2); border: 1px solid var(--hair); border-radius: var(--radius-xs); padding: var(--space-0-25) var(--space-1-25); white-space: nowrap; }
-.doc-owner-note { margin: 0; padding: var(--space-1-5) var(--space-6); font-size: var(--font-size-xs); line-height: 1.55; color: var(--muted); }
+.doc-owner-note { margin: 0; padding: var(--space-1-5) var(--space-6); font-size: var(--font-size-xs); line-height: var(--line-height-1-55); color: var(--muted); }
 </style>

@@ -285,7 +285,7 @@ onMounted(() => {
 }
 .persona-save-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
 .persona-save-head h3 { font-family: var(--serif); font-size: 22px; font-weight: var(--font-weight-medium); margin-top: var(--space-1); }
-.persona-save-close { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: 1; }
+.persona-save-close { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: var(--line-height-1); }
 .persona-save-error { margin: 0; font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); color: var(--red); }
 .persona-save-actions { display: flex; justify-content: flex-end; gap: var(--space-1-5); }
 @media (max-width: 720px) {

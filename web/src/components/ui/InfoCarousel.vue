@@ -157,7 +157,7 @@ watch(
   display: grid;
   gap: var(--space-1);
   font-size: var(--font-size-sm);
-  line-height: 1.65;
+  line-height: var(--line-height-1-65);
   color: var(--ink-2);
 }
 

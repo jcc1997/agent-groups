@@ -522,7 +522,7 @@ onBeforeUnmount(() => {
 .cos-chat-project-label {
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: 1.5;
   white-space: nowrap;
 }
@@ -559,10 +559,10 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .cos-chat-error-copy { min-width: 0; display: grid; gap: 2px; flex: 1 1 140px; }
-.cos-chat-error-message { font-size: 11.5px; font-weight: 600; line-height: 1.5; color: var(--ink); }
+.cos-chat-error-message { font-size: var(--font-size-11-5); font-weight: 600; line-height: 1.5; color: var(--ink); }
 .cos-chat-error-detail { font-size: 10px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
 .cos-chat-error-actions { display: flex; align-items: center; gap: var(--space-1-5); flex: 0 0 auto; }
-.cos-chat-error-action { font-size: 10.5px; line-height: 1.5; color: var(--red); }
+.cos-chat-error-action { font-size: var(--font-size-10-5); line-height: 1.5; color: var(--red); }
 .cos-chat-model-panel {
   display: grid;
   gap: var(--space-2);
@@ -580,7 +580,7 @@ onBeforeUnmount(() => {
   background: none;
   color: var(--muted);
   font-size: 15px;
-  line-height: 1;
+  line-height: var(--line-height-1);
   padding: 0 var(--space-1);
   cursor: pointer;
 }
