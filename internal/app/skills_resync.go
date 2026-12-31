@@ -32,14 +32,15 @@ import (
 // NextTurnRefresh lists sorted live selected agents that will receive the
 // updated content on their next delivery.
 type PlatformSkillsResyncResult struct {
-	DryRun          bool     `json:"dryRun"`
-	Checked         int      `json:"checked"`
-	Updated         []string `json:"updated"`
-	Unchanged       []string `json:"unchanged"`
-	Deferred        []string `json:"deferred"`
-	NextTurnRefresh []string `json:"nextTurnRefresh"`
-	Failed          []string `json:"failed"`
-	Warnings        []string `json:"warnings"`
+	DryRun            bool     `json:"dryRun"`
+	Checked           int      `json:"checked"`
+	Updated           []string `json:"updated"`
+	Unchanged         []string `json:"unchanged"`
+	SkippedOverridden []string `json:"skippedOverridden"`
+	Deferred          []string `json:"deferred"`
+	NextTurnRefresh   []string `json:"nextTurnRefresh"`
+	Failed            []string `json:"failed"`
+	Warnings          []string `json:"warnings"`
 }
 
 // ResyncPlatformSkills compares the live platform skills with the embedded
@@ -47,13 +48,14 @@ type PlatformSkillsResyncResult struct {
 // change without writing.
 func (a *App) ResyncPlatformSkills(ctx context.Context, actorID string, dryRun bool) (PlatformSkillsResyncResult, error) {
 	res := PlatformSkillsResyncResult{
-		DryRun:          dryRun,
-		Updated:         []string{},
-		Unchanged:       []string{},
-		Deferred:        []string{},
-		NextTurnRefresh: []string{},
-		Failed:          []string{},
-		Warnings:        []string{},
+		DryRun:            dryRun,
+		Updated:           []string{},
+		Unchanged:         []string{},
+		SkippedOverridden: []string{},
+		Deferred:          []string{},
+		NextTurnRefresh:   []string{},
+		Failed:            []string{},
+		Warnings:          []string{},
 	}
 	nextTurnRefresh := map[string]bool{}
 
@@ -77,6 +79,11 @@ func (a *App) ResyncPlatformSkills(ctx context.Context, actorID string, dryRun b
 		if live.CreatedByKind != skillKindPlatform {
 			res.Failed = append(res.Failed, id)
 			res.Warnings = append(res.Warnings, id+": repository row is not platform-owned (createdByKind="+live.CreatedByKind+"), left untouched")
+			continue
+		}
+		if live.PlatformOverridden {
+			res.SkippedOverridden = append(res.SkippedOverridden, id)
+			res.Warnings = append(res.Warnings, id+": platform skill was overridden; skipped (use skill_reset to restore the embedded default)")
 			continue
 		}
 		if live.Body == canonical {
@@ -108,6 +115,7 @@ func (a *App) ResyncPlatformSkills(ctx context.Context, actorID string, dryRun b
 	}
 	sort.Strings(res.Updated)
 	sort.Strings(res.Unchanged)
+	sort.Strings(res.SkippedOverridden)
 	sort.Strings(res.Deferred)
 	sort.Strings(res.NextTurnRefresh)
 	sort.Strings(res.Failed)
@@ -115,7 +123,8 @@ func (a *App) ResyncPlatformSkills(ctx context.Context, actorID string, dryRun b
 	if !dryRun && (len(res.Updated) > 0 || len(res.Failed) > 0) {
 		a.audit(ctx, a.store, actorID, "skill.resync", "platform-skills", map[string]any{
 			"checked": res.Checked, "updated": res.Updated, "unchanged": len(res.Unchanged),
-			"deferred": res.Deferred, "nextTurnRefresh": res.NextTurnRefresh,
+			"skippedOverridden": res.SkippedOverridden,
+			"deferred":          res.Deferred, "nextTurnRefresh": res.NextTurnRefresh,
 			"failed": res.Failed, "warnings": len(res.Warnings),
 		})
 	}
@@ -134,7 +143,7 @@ func (a *App) resyncPlatformSkillBody(ctx context.Context, actorID string, curre
 	})
 	err := a.store.WithTx(ctx, func(q ports.Queries) error {
 		if err := q.UpdateSkill(ctx, current.ID, current.Name, current.Description, body,
-			current.DefaultSelected, current.Enabled, now); err != nil {
+			current.DefaultSelected, current.Enabled, current.PlatformOverridden, now); err != nil {
 			return err
 		}
 		return q.InsertAudit(ctx, actorID, "skill.update", current.ID, string(detail), now)

@@ -94,7 +94,7 @@ check('web/src/lib change maps to the related vitest file by name', () => {
   // shared styles upgrade to the full vitest suite (CSS assertions are spread
   // across vitest files)
   const styles = buildPlan(['web/src/styles/tokens.css'], {
-    webTestFiles: ['test/smoke/css-tokens.test.ts'],
+    webTestFiles: ['test/contracts/css-contracts.test.ts'],
   });
   assert.equal(planFor(styles.plan, 'web-components-vitest').command, 'cd web && pnpm test:unit');
 });
@@ -170,6 +170,16 @@ check('scripts/Makefile/architecture/workflows map to arch test (+ self-tests)',
 check('preview paths map to preview_test.sh', () => {
   assert.deepEqual(planIds(buildPlan(['deploy/preview/preview.sh']).plan), ['preview-test']);
   assert.deepEqual(planIds(buildPlan(['test/preview/preview_test.sh']).plan), ['preview-test']);
+});
+
+check('scripts/test-frontend.mjs is the unified runner, not a helper self-test', () => {
+  // Changing the unified frontend entry must not make the gate run it: that
+  // would nest a full build + vitest + e2e inside the gate.
+  const out = buildPlan(['scripts/test-frontend.mjs'], {
+    scriptSelfTests: ['scripts/test-frontend.mjs', 'scripts/test-changed-checks.mjs'],
+  });
+  assert.equal(planFor(out.plan, 'helper-selftests'), undefined);
+  assert.ok(planIds(out.plan).includes('node-check'));
 });
 
 check('safety net: >6 changed files fall back to full', () => {

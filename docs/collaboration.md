@@ -135,9 +135,11 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 
 主要内置内容见 [skills.md](skills.md) 与 PRD 8.4–8.6（PRD 为设计稿；以 skill 源文件与本页为准）；新 skill 正文不重复共同/角色提示词里的通用规则。
 
-**权限**：boss 可覆盖一切；**cos 可改/删 platform 固定项之外的一切**（leader/cos/boss 自建项）；**leader 可改/删 leader-created**；niuma 不可读写 skill 仓库；`defaultSelected` 仅 boss 可改；`skill_list/get` 对 leader/cos 可读 enabled 项。UI：`/settings/skills` 与 Leader 配置页 Skills 分区。
+**权限**：boss 可覆盖一切；**cos 可改任何技能**：非 platform 行可改/删（leader/cos/boss 自建项）；内置 platform 行是**可编辑初始模板**，cos 可改其 `name`/`description`/`body`，但 `id`（slug）/`enabled`/`defaultSelected` 仍归管理面，且不能删除/重命名 platform 行；**leader 可改/删 leader-created**；niuma 不可读写 skill 仓库；`skill_list/get` 对 leader/cos 可读 enabled 项。UI：`/settings/skills` 与 Leader 配置页 Skills 分区。
 
-**平台技能更新自动发布（发布到现有选中 agent）**：boss 更新 `createdByKind=platform` 的技能成功后，若对现有选中 agent 有**生效变化**（`body`、`name`、`description`、`enabled` 或 slug rename；仅 `defaultSelected` 变化不算），Hub 自动发布给现有**非 archived** 且原始 `config.skills` 选中该 id（rename 时旧/新 id）的 agent（leader / cos / niuma 均适用），**不逐个改写 agent config**：
+**内置 skill 是可编辑初始模板（覆盖标记 / 默认值 / 恢复默认）**：内置 platform 行不是永久不可改。cos `skill_update` 改 platform 行的 `name`/`description`/`body` 且内容有变化时，该行置 `platform_overridden`（`skills.platform_overridden`，schema v102），`skill.update` 审计 `detail` 记 `changedBy`（及 `actorKind`）/`overridden`；非 platform 行不受影响。`skill_get` 对 platform 行额外返回内嵌 canonical 的 `defaultName`/`defaultDescription`/`defaultBody` 与 `overridden`（`skill_list` 也带 `overridden`）。cos 可用 MCP `skill_reset`（仅 cos、仅 platform 行）把 `name`/`description`/`body` 恢复为内嵌 canonical（`agents.SkillContent` + 现有平台名称/描述来源），清覆盖标记、写 `skill.reset` 审计，并按既有 `skill.publish` 路径刷新选中 agent；非 platform 行返回 `BAD_ARG`。
+
+**平台技能更新自动发布（发布到现有选中 agent）**：boss 或 cos 更新 `createdByKind=platform` 的技能成功后，若对现有选中 agent 有**生效变化**（`body`、`name`、`description`、`enabled` 或 slug rename；仅 `defaultSelected` 变化不算），Hub 自动发布给现有**非 archived** 且原始 `config.skills` 选中该 id（rename 时旧/新 id）的 agent（leader / cos / niuma 均适用），**不逐个改写 agent config**：
 
 - **下一轮生效（8-T3）：不再 Stop/Start 或重载常驻 runtime，不打断当前回合。** 影响有效指令的变更（platform 或自建 skill 的 `body`/`name`/`description`/`enabled`/rename/删除、`config.skills` 选择、prompt/人格，以及 platform resync）都不 Stop→Start 任何 agent，也不改运行中状态/会话/spec；正在运行的 agent 在**下一次真实投递**（普通房间消息 envelope，或 system/notice 文本）收到最新有效指令与 skill，当前回合保持不变。
   - 每个 agent 的「有效指令刷新文本」= 固定 CommonPrompt + RolePrompt + 人格 + 全部已解析 skill 的完整正文（native skill 模式也包含正文与说明）+ 稳定格式 skill 元数据（id/name/description）+ HardRules；版本指纹是这段文本的 sha256（纯 runtime/model 变化不改变指纹）。
@@ -148,7 +150,7 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 - **不追溯**：`defaultSelected` 变化、新建与删除平台技能都不改现有 agent 的 `config.skills`（只影响之后创建的 agent 或显式选择）；删除按既有行为由解析跳过，下一次投递刷新即移除。非平台技能（leader/cos/boss 创建）不写自动 `skill.publish` 审计，但其正文/选择/人格修改同样由下一轮投递刷新覆盖；rename 引用改写与权限矩阵不变。
 - **可观测**：每次有效 platform 发布写一条 `skill.publish` 审计（actor=更新者，target=新 id；detail 保留 `skillId`、rename 时的 `oldId`、`changed`、`eligibleAgents`、`hotReloaded`、`deferred`、`skippedArchived`、`failed`、`warnings` 键，并新增 `nextTurnRefresh`）：`hotReloaded` 恒为空数组（不再热更重启），`deferred` 恒为空数组（不再等 restart），`nextTurnRefresh` 按 id 排序列出将被下一轮刷新覆盖的 live 选中非归档 agent；配置读取/解码/刷新扫描错误仍记入 `warnings`/`failed`，**不使技能保存失败**。`UpdateAgentConfig` / `worker_config` 保存 skill 选择后不再 Stop→Start，`hotReloaded` 不再为 true、不再有热更失败 warning；下一轮投递生效。
 
-**平台内重同步（2026-12-21；8-T3 更新）**：platform skills 的 canonical body 内嵌在二进制（`internal/domain/agents/skills/*.md`）。CoS 可调用 MCP `platform_skills_resync`（可选 `dryRun`）把 live body 与内嵌版本比较，只对漂移项走上面的发布路径（不再 Stop/Start）；返回 `{checked,updated,unchanged,deferred,nextTurnRefresh,failed,warnings}`（`deferred` 保留恒为空数组，`nextTurnRefresh` 汇总 live 选中 agent），幂等，无漂移时零写入。审计保留每项 `skill.update`/`skill.publish`，并写汇总 `skill.resync`（含 `nextTurnRefresh`）。这取代了原先需要 boss token 的外部 PATCH 步骤。
+**平台内重同步（2026-12-21；8-T3 / #58 更新）**：platform skills 的 canonical body 内嵌在二进制（`internal/domain/agents/skills/*.md`）。CoS 可调用 MCP `platform_skills_resync`（可选 `dryRun`）把 live body 与内嵌版本比较，只对**未被覆盖**的漂移项走上面的发布路径（不再 Stop/Start）；被用户覆盖过的内置 skill（`platform_overridden=true`）跳过并在返回的 `skippedOverridden`（按 id 排序）+ `warnings` 里报告（`dryRun` 同样报告且不写库），只有显式 `skill_reset` 才恢复 canonical。返回 `{checked,updated,unchanged,skippedOverridden,deferred,nextTurnRefresh,failed,warnings}`（`deferred` 保留恒为空数组，`nextTurnRefresh` 汇总 live 选中 agent），幂等；无漂移时零写入。审计保留每项 `skill.update`/`skill.publish`，并在有 `updated`/`failed` 时写汇总 `skill.resync`（detail 含 `nextTurnRefresh` 与 `skippedOverridden`；仅跳过覆盖项时只在结果里报告）。这取代了原先需要 boss token 的外部 PATCH 步骤。
 
 ## 5. Boss memory（`knowledge/boss/`）
 

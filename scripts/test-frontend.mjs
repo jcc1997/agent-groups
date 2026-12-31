@@ -321,9 +321,7 @@ const PATH_RULES = [
     name: 'ui-kit',
     match: [/^web\/src\/components\/ui\//, /^web\/src\/styles\/(tokens|ui-kit)\.css$/],
     vitest: [
-      'test/smoke/css-tokens.test.ts',
-      'test/smoke/theme-contrast.test.ts',
-      'test/smoke/reduced-motion.test.ts',
+      'test/contracts/css-contracts.test.ts',
       'test/smoke/components.test.ts',
     ],
     specs: ['p0-happy-flow.spec.mjs'],

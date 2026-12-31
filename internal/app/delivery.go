@@ -710,8 +710,19 @@ func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapsho
 				errText += ": " + le
 			}
 			a.publish("delivery.failed", map[string]any{
-				"agentId": agentID, "roomId": "system", "messages": 0,
-				"error": errText,
+				"agentId":      agentID,
+				"agentName":    agent.Name,
+				"agentStatus":  agent.Status,
+				"role":         agent.Role,
+				"roomId":       "system",
+				"messages":     0,
+				"messageId":    "",
+				"messageIds":   []string{},
+				"error":        errText,
+				"reason":       errText,
+				"hint":         deliveryFailureHint,
+				"autoRestart":  false,
+				"autoReassign": false,
 			})
 			return false
 		}
