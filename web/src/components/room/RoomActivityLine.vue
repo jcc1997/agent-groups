@@ -449,7 +449,7 @@ function changeModel(id: string): void {
   flex: 0 0 auto;
 }
 .activity-avatars .activity-avatar + .activity-avatar {
-  margin-left: -4px;
+  margin-left: calc(var(--space-1) * -1);
 }
 .activity-avatar {
   width: 18px;

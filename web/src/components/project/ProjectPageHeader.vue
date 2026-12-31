@@ -101,14 +101,14 @@ const props = defineProps<{
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: var(--space-0-25);
   width: auto;
   min-width: 44px;
   height: 48px;
   min-height: 48px;
-  padding: 2px 2px 4px;
+  padding: var(--space-0-5) var(--space-0-5) var(--space-1);
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   background: transparent;
   color: var(--ink-2);
   font: inherit;
@@ -134,7 +134,7 @@ const props = defineProps<{
   color: var(--copper-ink);
 }
 .project-back-caption {
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   line-height: var(--line-height-1-3);
   text-align: center;
   color: var(--muted);
@@ -161,8 +161,8 @@ const props = defineProps<{
 }
 .project-desc {
   margin: 0;
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-relaxed);
   color: var(--ink-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

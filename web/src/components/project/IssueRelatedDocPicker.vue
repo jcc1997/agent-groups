@@ -210,7 +210,7 @@ onBeforeUnmount(() => {
   max-height: 320px;
   overflow-y: auto;
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
 }
 .issue-related-doc-picker-note {
@@ -225,7 +225,7 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: var(--space-1);
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
 }
 .issue-related-doc-option {
   display: flex;
@@ -234,7 +234,7 @@ onBeforeUnmount(() => {
   width: 100%;
   padding: var(--space-2) var(--space-2-5);
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink);
   text-align: left;
@@ -248,8 +248,8 @@ onBeforeUnmount(() => {
   cursor: not-allowed;
 }
 .issue-related-doc-option-title {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-medium);
   white-space: nowrap;
 }
 .issue-related-doc-option-path {
@@ -257,7 +257,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -265,6 +265,6 @@ onBeforeUnmount(() => {
 .issue-related-doc-option-tag {
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 </style>

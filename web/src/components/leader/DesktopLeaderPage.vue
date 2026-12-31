@@ -1107,7 +1107,7 @@ function roleOfMessage(message: LeaderMessage): string {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: calc(var(--space-1) * -1) 0 var(--space-3) 44px;
+  margin: calc(var(--space-1) * -1) 0 var(--space-3) var(--space-11);
   font-size: var(--font-size-10-5);
   color: var(--red);
 }

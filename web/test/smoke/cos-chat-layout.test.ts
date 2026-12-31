@@ -132,9 +132,9 @@ describe('CoS Chat message context capsule is compact and centered (220)', () =>
     expect(rule).toMatch(/display:\s*inline-flex/)
     expect(rule).toMatch(/align-self:\s*center/)
     expect(rule).toMatch(/gap:\s*var\(--space-1\)/)
-    expect(rule).toMatch(/padding:\s*1px var\(--space-1-5\)/)
+    expect(rule).toMatch(/padding:\s*var\(--space-0-25\) var\(--space-1-5\)/)
     expect(rule).toMatch(/font-size:\s*var\(--font-size-9-5\)/)
-    expect(rule).toMatch(/line-height:\s*1\.5/)
+    expect(rule).toMatch(/line-height:\s*var\(--line-height-base\)/)
     expect(rule).toMatch(/max-width:\s*100%/)
 
     const label = cssRule(source, '.cos-chat-msg-context > span')

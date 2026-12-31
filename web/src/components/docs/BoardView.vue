@@ -2708,9 +2708,9 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-0-5);
-  padding: 8px 8px 10px;
+  padding: var(--space-2) var(--space-2) var(--space-2-5);
   border: 1px solid var(--hair);
-  border-radius: 12px;
+  border-radius: var(--radius-2xl);
   background: var(--sheet);
   box-shadow: 0 14px 34px -20px rgba(20, 18, 14, 0.42), 0 1px 2px rgba(20, 18, 14, 0.04);
   overflow: hidden;
@@ -2974,7 +2974,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--ink);
   font-family: var(--sans);
-  font-size: 14px;
+  font-size: var(--font-size-xl);
   line-height: var(--line-height-1-55);
   resize: none;
   overflow: hidden;
@@ -3008,7 +3008,7 @@ onBeforeUnmount(() => {
    (headings, list dots, bold, quotes) with no raw markdown syntax shown. */
 .board-markdown :deep(h1),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h1) {
-  font-size: 28px;
+  font-size: var(--font-size-4xl);
   font-weight: 700;
   line-height: var(--line-height-1-55);
   color: var(--ink);
@@ -3016,7 +3016,7 @@ onBeforeUnmount(() => {
 }
 .board-markdown :deep(h2),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h2) {
-  font-size: 21px;
+  font-size: var(--font-size-3xl);
   font-weight: 700;
   line-height: var(--line-height-1-55);
   color: var(--ink);
@@ -3044,7 +3044,7 @@ onBeforeUnmount(() => {
 }
 .board-markdown :deep(p),
 .docs-board-rich-editor :deep(.docs-board-prosemirror p) {
-  font-size: 14px;
+  font-size: var(--font-size-xl);
   line-height: var(--line-height-1-55);
   margin: 0;
 }
@@ -3088,7 +3088,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
   background: var(--sheet-2);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   overflow-x: auto;
 }
 .board-markdown :deep(a),
@@ -3162,7 +3162,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: inherit;
   font-family: var(--sans);
-  font-size: 14px;
+  font-size: var(--font-size-xl);
   line-height: var(--line-height-1-55);
   resize: none;
   overflow: hidden;
@@ -3374,7 +3374,7 @@ onBeforeUnmount(() => {
   height: 36px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font-family: var(--sans);
@@ -3411,7 +3411,7 @@ onBeforeUnmount(() => {
   gap: 0;
   min-height: 0;
   overflow-y: auto;
-  padding-top: 4px;
+  padding-top: var(--space-1);
 }
 .board-toc-item {
   appearance: none;
@@ -3422,7 +3422,7 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-md);
   line-height: var(--line-height-1-45);
   text-align: left;
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   overflow: hidden;
   text-overflow: ellipsis;

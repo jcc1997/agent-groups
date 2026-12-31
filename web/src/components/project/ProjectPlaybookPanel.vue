@@ -612,7 +612,7 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  padding: 1px var(--space-2);
+  padding: var(--space-0-25) var(--space-2);
   border: 1px solid var(--hair-strong);
   border-radius: var(--radius-pill);
   background: var(--sheet);

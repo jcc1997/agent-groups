@@ -20,7 +20,7 @@
   font-family: var(--serif);
   font-size: var(--page-title-size);
   line-height: var(--page-title-lh);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   letter-spacing: -0.02em;
   color: var(--ink);
 }
@@ -58,7 +58,7 @@
   padding: var(--space-1-5) var(--space-2-5);
   border: 0;
   background: none;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   color: var(--muted);
   text-align: left;
   transition: color 120ms var(--ease), border-color 120ms var(--ease);
@@ -83,7 +83,7 @@
 .settings-page .settings-link.active {
   color: var(--ink);
   background: var(--sheet-2);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 .settings-page .settings-link.active::before { background: var(--copper); }
 .settings-page .settings-link.active .n {
@@ -119,7 +119,7 @@
 }
 .settings-page .set-num {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   letter-spacing: 0.06em;
   color: var(--copper-ink);
   padding-top: var(--space-1);
@@ -128,15 +128,15 @@
   font-family: var(--serif);
   font-size: var(--settings-title);
   line-height: var(--line-height-1-2);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   letter-spacing: -0.01em;
   color: var(--ink);
 }
 .settings-page .set-desc {
   grid-column: 2;
   margin-top: var(--space-1);
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-relaxed);
   color: var(--muted);
   max-width: 560px;
 }
@@ -147,11 +147,11 @@
   margin-left: var(--space-2);
   font-family: var(--mono);
   font-size: 8px;
-  font-weight: 400;
+  font-weight: var(--font-weight-regular);
   letter-spacing: 0.12em;
   color: var(--muted);
   border: 1px solid var(--hair);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: var(--space-0-25) var(--space-1);
   vertical-align: 2px;
 }
@@ -161,8 +161,8 @@
 }
 .settings-page .set-hint {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
   color: var(--muted);
 }
 .settings-page .token-hint {
@@ -188,7 +188,7 @@
 }
 .settings-page .def-k {
   font-size: var(--font-size-12-5);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   color: var(--ink);
   line-height: var(--line-height-1-45);
 }
@@ -225,7 +225,7 @@
   flex: 1;
   min-width: 0;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   letter-spacing: 0.01em;
   color: var(--ink-2);
   overflow: hidden;
@@ -263,7 +263,7 @@
   background: var(--sheet);
   color: var(--ink);
   font-size: var(--font-size-12-5);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   white-space: nowrap;
   transition: background 120ms var(--ease), border-color 120ms var(--ease), color 120ms var(--ease);
 }
@@ -299,7 +299,7 @@
 .settings-page .btn-sm {
   height: 28px;
   padding: 0 var(--space-2-25);
-  font-size: 12px;
+  font-size: var(--font-size-md);
 }
 .settings-page .btn .i {
   width: 15px;
@@ -318,7 +318,7 @@
   color: var(--ink-2);
   font-family: var(--serif);
   font-size: 13.5px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-1);
   flex: 0 0 auto;
 }
@@ -330,7 +330,7 @@
 .settings-page .agent-main .avatar {
   width: 28px;
   height: 28px;
-  font-size: 12px;
+  font-size: var(--font-size-md);
 }
 .settings-page .set-tag {
   margin-left: var(--space-1-75);
@@ -343,7 +343,7 @@
   font-size: var(--font-size-9-5);
   padding: var(--space-0-75) var(--space-1-75);
   border: 1px solid var(--hair);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   margin-left: var(--space-1-5);
 }
 .settings-page .status-inline.ok {
@@ -360,7 +360,7 @@
   height: 20px;
   flex: 0 0 auto;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--hair-strong);
   background: var(--sheet-3);
   transition: background 140ms var(--ease), border-color 140ms var(--ease);
@@ -372,7 +372,7 @@
   left: 2px;
   width: 14px;
   height: 14px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--sheet);
   box-shadow: 0 1px 2px rgba(27, 26, 23, 0.22);
   transition: transform 140ms var(--ease), background 140ms var(--ease);
@@ -389,7 +389,7 @@
   width: 120px;
   height: 30px;
   padding: 0 var(--space-7-5) 0 var(--space-2-75);
-  font-size: 13px;
+  font-size: var(--font-size-lg);
 }
 .settings-page .set-select-wide {
   width: 132px;
@@ -405,12 +405,12 @@
 /* ---------------- data / about values ---------------- */
 .settings-page .set-mono {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
 }
 .settings-page .set-mono-sm {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
 }
 
@@ -418,7 +418,7 @@
 .settings-page :focus-visible {
   outline: var(--focus-outline);
   outline-offset: 2px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 
 /* Form controls own a single subtle focus ring; don't stack the page outline
@@ -480,7 +480,7 @@
   .settings-page .settings-link::before { display: none; }
   .settings-page .settings-link.active { background: var(--sheet-2); }
   .settings-page .set-title {
-    font-size: 21px;
+    font-size: var(--font-size-3xl);
   }
   .settings-page .def-row {
     gap: var(--space-4);
@@ -526,9 +526,9 @@
 }
 
 .prompt-fields { display: grid; gap: var(--space-4); }
-.prompt-layer { border: 1px solid var(--hair); border-radius: 6px; padding: var(--space-3) var(--space-3-5); background: var(--sheet-2); }
-.prompt-layer-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1-5); font-size: 12px; font-weight: 600; }
-.prompt-layer p { margin: 0; color: var(--ink-2); font-size: 12px; line-height: 1.7; }
+.prompt-layer { border: 1px solid var(--hair); border-radius: var(--radius-md); padding: var(--space-3) var(--space-3-5); background: var(--sheet-2); }
+.prompt-layer-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1-5); font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); }
+.prompt-layer p { margin: 0; color: var(--ink-2); font-size: var(--font-size-md); line-height: var(--line-height-loose); }
 
 /* ---------------- execution nodes ---------------- */
 .settings-page .node-toolbar {
@@ -563,7 +563,7 @@
   display: grid;
   gap: var(--space-1-5);
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet);
   padding: var(--space-2-75) var(--space-3) var(--space-3);
 }
@@ -585,13 +585,13 @@
   flex-wrap: wrap;
 }
 .settings-page .node-name {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
   color: var(--ink);
 }
 .settings-page .node-heartbeat {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   color: var(--muted);
   letter-spacing: 0.02em;
 }
@@ -605,7 +605,7 @@
   align-items: baseline;
   gap: var(--space-1) var(--space-4);
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--ink-2);
 }
 .settings-page .node-meta-k {
@@ -625,7 +625,7 @@
   align-items: baseline;
   gap: var(--space-2);
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--ink-2);
 }
 .settings-page .node-runtime-chips {
@@ -635,7 +635,7 @@
 }
 .settings-page .node-runtime-chip {
   border: 1px solid var(--hair);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--sheet-2);
   padding: var(--space-0-25) var(--space-1-5);
   font-family: var(--mono);
@@ -644,19 +644,19 @@
 }
 .settings-page .node-config-value {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--ink-2);
   letter-spacing: 0.01em;
 }
 .settings-page .node-config-sep {
   color: var(--hair-strong);
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
 }
 .settings-page .node-tombstone {
   margin-top: var(--space-2);
-  font-size: 10px;
-  line-height: 1.6;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-relaxed);
   color: var(--muted);
 }
 
@@ -671,7 +671,7 @@
 .settings-page .node-join-dialog .create-actions { justify-content: flex-end; flex-wrap: wrap; }
 .settings-page .node-join-desc {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1.75;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -709,7 +709,7 @@
   overflow-wrap: anywhere;
   font-family: var(--mono);
   font-size: var(--font-size-10-5);
-  line-height: 1.6;
+  line-height: var(--line-height-relaxed);
   color: var(--ink-2);
 }
 .settings-page .node-command .btn {
@@ -717,7 +717,7 @@
 }
 .settings-page .node-join-footnote {
   font-size: var(--font-size-10-5);
-  line-height: 1.6;
+  line-height: var(--line-height-relaxed);
   color: var(--muted);
 }
 .settings-page .node-join-footnote code {
@@ -733,8 +733,8 @@
   border-radius: var(--radius-md);
   background: var(--sheet-2);
   padding: var(--space-2) var(--space-2-5);
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--ink-2);
 }
 .settings-page .node-join-status .dot {
@@ -828,8 +828,8 @@
   border: 0;
   border-radius: 7px;
   background: none;
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-snug);
   color: var(--muted);
   text-align: left;
   cursor: pointer;
@@ -845,7 +845,7 @@
 .settings-shell .settings-link.active {
   color: var(--ink);
   background: var(--sheet-2);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 .settings-shell .settings-link.active .n { color: var(--copper-ink); }
 .settings-shell .settings-link:focus-visible {
@@ -882,7 +882,7 @@
 }
 .settings-shell .set-num {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   line-height: var(--line-height-1-2);
   letter-spacing: 0.06em;
   color: var(--copper-ink);
@@ -892,7 +892,7 @@
   font-family: var(--serif);
   font-size: var(--settings-title);
   line-height: var(--line-height-1-2);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   letter-spacing: -0.01em;
   color: var(--ink);
   margin: 0;
@@ -900,17 +900,17 @@
 .settings-shell .ui-section-head > .set-desc,
 .settings-shell .ui-section-head > .config-section-desc {
   margin: var(--space-1-5) 0 0 calc(var(--settings-head-num) + var(--settings-head-gap));
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-relaxed);
   color: var(--muted);
   max-width: 560px;
 }
 .settings-shell .config-head { margin-bottom: var(--space-6); }
 .settings-shell .config-title {
   font-family: var(--serif);
-  font-size: 28px;
+  font-size: var(--font-size-4xl);
   line-height: var(--line-height-1-2);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   letter-spacing: -0.01em;
 }
 
@@ -940,7 +940,7 @@
   background-color: transparent;
   color: var(--ink);
   font-size: var(--font-size-12-5);
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
 }
 .settings-shell .select {
@@ -987,9 +987,9 @@
   border: 0;
   background: none;
   font-family: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.5;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-base);
   color: var(--copper-ink);
   text-decoration: none;
   white-space: nowrap;
@@ -1011,7 +1011,7 @@
   background: var(--sheet);
   color: var(--ink);
   font-size: var(--font-size-12-5);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-1);
   white-space: nowrap;
   cursor: pointer;
@@ -1031,7 +1031,7 @@
 .settings-shell .btn-quiet:hover:not(:disabled) { background: var(--sheet-2); border-color: transparent; color: var(--ink); }
 .settings-shell .btn-danger { border-color: transparent; background: transparent; color: var(--red); padding: 0 var(--space-2); }
 .settings-shell .btn-danger:hover:not(:disabled) { background: var(--red-soft); border-color: transparent; color: var(--red); }
-.settings-shell .btn-sm { height: 28px; padding: 0 var(--space-2-25); font-size: 12px; }
+.settings-shell .btn-sm { height: 28px; padding: 0 var(--space-2-25); font-size: var(--font-size-md); }
 .settings-shell .icon-btn {
   width: 32px;
   height: 32px;
@@ -1055,7 +1055,7 @@
   flex: 0 0 auto;
   padding: 0;
   border: 1px solid var(--hair-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sheet-3);
   cursor: pointer;
   transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
@@ -1067,7 +1067,7 @@
   left: 2px;
   width: 14px;
   height: 14px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--sheet);
   box-shadow: 0 1px 2px rgba(27, 26, 23, .22);
   transition: transform 140ms var(--ease), background-color 140ms var(--ease);
@@ -1100,9 +1100,9 @@
 .settings-shell .cos-space-block .set-hint,
 .settings-shell .config-readonly-note {
   margin: var(--space-1) 0 0;
-  font-size: 11px;
-  font-weight: 400;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--line-height-relaxed);
   color: var(--muted);
 }
 
@@ -1123,10 +1123,10 @@
 .settings-shell .ui-form-row:last-child { border-bottom: 0; padding-bottom: var(--space-1); }
 .settings-shell .ui-field--row > .field-label,
 .settings-shell .ui-form-row > .ui-form-label {
-  padding-top: 8px;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.5;
+  padding-top: var(--space-2);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-base);
   color: var(--ink-2);
 }
 .settings-shell .ui-field--row > .ui-field__control,
@@ -1148,9 +1148,9 @@
   margin: 0;
 }
 .settings-shell .field-label {
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.5;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-base);
   color: var(--ink-2);
 }
 
@@ -1170,9 +1170,9 @@
 .settings-shell .ui-row--setting:last-child,
 .settings-shell .def-row:last-child { border-bottom: 0; }
 .settings-shell .ui-row--setting .ui-row__main { min-width: 0; display: grid; gap: var(--space-0-75); }
-.settings-shell .ui-row__label { font-size: var(--font-size-12-5); font-weight: 500; color: var(--ink); line-height: var(--line-height-1-45); }
+.settings-shell .ui-row__label { font-size: var(--font-size-12-5); font-weight: var(--font-weight-medium); color: var(--ink); line-height: var(--line-height-1-45); }
 .settings-shell .ui-row--setting .ui-row__trailing { display: flex; align-items: center; gap: var(--space-2); margin-left: 0; }
-.settings-shell .def-k { font-size: var(--font-size-12-5); font-weight: 600; line-height: var(--line-height-1-45); color: var(--ink); }
+.settings-shell .def-k { font-size: var(--font-size-12-5); font-weight: var(--font-weight-semibold); line-height: var(--line-height-1-45); color: var(--ink); }
 .settings-shell .def-v { display: flex; align-items: center; gap: var(--space-1-75); flex-wrap: wrap; justify-content: flex-end; }
 
 /* --- collapsible blocks (prompt layers / fallback) --- */
@@ -1195,9 +1195,9 @@
   flex-wrap: wrap;
   list-style: none;
   cursor: pointer;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.5;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-base);
   color: var(--ink);
 }
 .settings-shell .ui-collapse > summary::-webkit-details-marker,
@@ -1239,7 +1239,7 @@
 .settings-shell .config-fallback p {
   margin: var(--space-1-5) 0 0;
   font-size: var(--font-size-11-5);
-  line-height: 1.7;
+  line-height: var(--line-height-loose);
   color: var(--ink-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1248,12 +1248,12 @@
 /* --- page/section misc values --- */
 .settings-shell .set-mono {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
 }
 .settings-shell .set-mono-sm {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
 }
 .settings-shell .config-readonly {
@@ -1265,16 +1265,16 @@
   gap: var(--space-2);
 }
 .settings-shell .config-readonly-head {
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
   letter-spacing: 0;
   text-transform: none;
   color: var(--ink-2);
 }
 .settings-shell .config-readonly-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2) var(--space-4); }
-.settings-shell .config-readonly-row { display: grid; gap: 2px; min-width: 0; font-size: 12px; }
+.settings-shell .config-readonly-row { display: grid; gap: var(--space-0-5); min-width: 0; font-size: var(--font-size-md); }
 .settings-shell .config-readonly-row span { font-family: var(--mono); font-size: var(--font-size-8-5); color: var(--muted); }
-.settings-shell .config-readonly-row b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-shell .config-readonly-row b { font-weight: var(--font-weight-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* --- responsive: directory to a horizontal strip, controls stay full width --- */
 @media (max-width: 1180px) {
