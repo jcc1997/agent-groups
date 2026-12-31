@@ -20,6 +20,16 @@ export const useMetaStore = defineStore('meta', () => {
    * /setup — it creates the cos once from /leaders (or Settings).
    */
   const needsCoS = computed(() => meta.value?.needsCoS === true)
+  /** Dashboard gate: Boss/CoS only; empty when an older hub has no viewer. */
+  const viewerRole = computed(() => {
+    const viewer = meta.value?.viewer
+    const role = (viewer?.role ?? '').trim().toLowerCase()
+    if (role) return role
+    const kind = (viewer?.kind ?? '').trim().toLowerCase()
+    if (kind === 'boss') return 'boss'
+    if (kind === 'cos') return 'cos'
+    return ''
+  })
 
   async function load(force = false): Promise<MetaInfo | null> {
     if (loaded.value && !force && meta.value) return meta.value
@@ -43,5 +53,5 @@ export const useMetaStore = defineStore('meta', () => {
     error.value = ''
   }
 
-  return { meta, loading, error, loaded, runtimes, readyRuntimeCount, version, dataDir, needsCoS, load, reset }
+  return { meta, loading, error, loaded, runtimes, readyRuntimeCount, version, dataDir, needsCoS, viewerRole, load, reset }
 })

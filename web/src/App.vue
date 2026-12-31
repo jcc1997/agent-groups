@@ -8,9 +8,10 @@ import PwaUpdatePrompt from './components/PwaUpdatePrompt.vue'
 import ConfirmHost from './components/ui/ConfirmHost.vue'
 import ToastHost from './components/ui/ToastHost.vue'
 import { onUnauthorized } from './api/client'
-import { routeMeta, viewRouteFromRouter } from './router'
+import { routeMeta, routePath, viewRouteFromRouter } from './router'
 import { setupRedirect, shouldShowSetup } from './lib/setupGate'
 import { isSetupRouteName } from './lib/routeTable'
+import { canViewDashboardRole, setDashboardAccess } from './lib/dashboardAccess'
 import { useViewContextSync } from './composables/useViewContextSync'
 import { useMainScrollReset } from './composables/useMainScrollReset'
 import { nodeOverview } from './lib/teamSummary'
@@ -61,6 +62,8 @@ const splashVisible = computed(
 )
 const onboardingCompleted = computed(() => metaStore.meta?.onboardingCompleted)
 const needsCoS = computed(() => metaStore.needsCoS)
+/** Dashboard is Boss/CoS-only; an older hub without viewer info keeps the Boss UI. */
+const dashboardAllowed = computed(() => canViewDashboardRole(metaStore.viewerRole))
 /**
  * `/setup` only renders for a true first-run instance. A `needsCoS`
  * instance (onboarding finished earlier, cos missing) or a completed
@@ -142,6 +145,18 @@ watch(
   (phase) => {
     if (phase === 'gate') resetAppState()
   },
+)
+
+watch(
+  () => [dashboardAllowed.value, routerRoute.name] as const,
+  ([allowed, routeName]) => {
+    setDashboardAccess(allowed)
+    if (session.phase !== 'ready') return
+    if (!allowed && routeName === 'dashboard') {
+      void router.replace(routePath({ name: 'leaders' }))
+    }
+  },
+  { immediate: true },
 )
 
 // A reconnect may have missed node.health transitions: refresh the node list.

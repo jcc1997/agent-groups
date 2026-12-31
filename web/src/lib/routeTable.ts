@@ -17,7 +17,7 @@ import { formatIssueRef } from './linkCards'
  * comparing route name strings.
  */
 
-export type NavSection = 'leaders' | 'projects' | 'settings'
+export type NavSection = 'dashboard' | 'leaders' | 'projects' | 'settings'
 export type RouteView = 'root' | 'detail'
 export type RouteName = Route['name']
 export type RouteOf<Name extends RouteName> = Extract<Route, { name: Name }>
@@ -25,7 +25,7 @@ export type ProjectDetailRoute = Extract<Route, { projectId: string }>
 export type LeaderDetailRoute = RouteOf<'leader' | 'leader-config'>
 
 /** Which page container renders the route (`RouteContent.vue`). */
-export type PageShell = 'leaders' | 'projects' | 'settings' | 'not-found'
+export type PageShell = 'dashboard' | 'leaders' | 'projects' | 'settings' | 'not-found'
 
 export interface RouteMeta {
   section: NavSection
@@ -211,6 +211,21 @@ type RouteDescriptorTable = { [Name in RouteName]: ViewRouteDescriptor<Name> }
 // before the lenient project/leader prefixes used by the page-context URL
 // matcher. `routes[]` is generated in the same order.
 const routeTable: RouteDescriptorTable = {
+  dashboard: {
+    name: 'dashboard',
+    pattern: '/dashboard',
+    shell: 'dashboard',
+    section: 'dashboard',
+    view: 'root',
+    depth: 0,
+    title: 'Dashboard',
+    pathLabelFallback: true,
+    build: () => '/dashboard',
+    parse: () => ({ name: 'dashboard' }),
+    matchUrlPath: (segments) => (segments[0] === 'dashboard' ? {} : null),
+    label: () => 'Dashboard',
+  },
+
   'project-issue': {
     name: 'project-issue',
     pattern: '/projects/:id/issues/:issueId',
@@ -530,6 +545,10 @@ export function routeShell(route: Route): PageShell {
 
 export function isProjectsRootRoute(route: Route): route is RouteOf<'projects'> {
   return descriptorOf(route).projectSurface === 'root'
+}
+
+export function isDashboardRoute(route: Route): route is RouteOf<'dashboard'> {
+  return descriptorOf(route).shell === 'dashboard'
 }
 
 export function isProjectOverviewRoute(route: Route): route is RouteOf<'project'> {

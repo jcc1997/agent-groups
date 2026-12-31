@@ -7,6 +7,7 @@ import type {
 } from '../../api/types'
 import type { ChatImage } from '../../lib/chatImages'
 import { formatClock, formatFullDateTime } from '../../lib/format'
+import type { IssueRefTarget } from '../../lib/issueRefs'
 import { messageText } from '../../lib/messageContent'
 import { estimateMessageLines, MESSAGE_COLLAPSE_LINES } from '../../lib/messageStream'
 import type { ReferenceCard } from '../../lib/referenceCards'
@@ -36,6 +37,8 @@ const props = withDefaults(defineProps<{
   mentions?: readonly string[]
   /** Explicit project context for `#11` issue references (omitted = plain text). */
   issueProjectId?: string
+  /** Explicit issue refs chosen from `#` search (cross-project links). */
+  issueRefs?: readonly IssueRefTarget[]
   html?: string
   images?: ChatImage[]
   /** Quoted-reference card from message data.ref. */
@@ -218,6 +221,7 @@ function replierSeed(name: string): string {
             :images="props.images"
             :mentions="props.mentions"
             :issue-project-id="props.issueProjectId"
+            :issue-refs="props.issueRefs"
             :message-id="props.messageId"
             :room-id="props.roomId"
             :requests="props.requests"
@@ -254,6 +258,7 @@ function replierSeed(name: string): string {
           :images="props.images"
           :mentions="props.mentions"
           :issue-project-id="props.issueProjectId"
+          :issue-refs="props.issueRefs"
           :message-id="props.messageId"
           :room-id="props.roomId"
           :requests="props.requests"
@@ -322,6 +327,7 @@ function replierSeed(name: string): string {
       :images="props.images"
       :mentions="props.mentions"
       :issue-project-id="props.issueProjectId"
+      :issue-refs="props.issueRefs"
       :message-id="props.messageId"
       :room-id="props.roomId"
       :requests="props.requests"

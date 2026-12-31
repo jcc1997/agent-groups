@@ -1462,6 +1462,7 @@ onBeforeUnmount(() => {
                           <b>1. 如何安装</b>
                           <p class="ob-setup-meta">
                             在目标设备上安装与 Hub 相同版本的 Agent Groups（<code>ag</code>），并确认设备上已安装可用的 Runtime。
+                            没有现成安装包时，可用仓库的 <code>scripts/install-node.sh</code> 一次装好 <code>ag</code>、服务和 PATH（macOS launchd / Linux systemd 用户级，见 runbook §9）。
                           </p>
                         </li>
                         <li>

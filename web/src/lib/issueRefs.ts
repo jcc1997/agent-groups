@@ -27,6 +27,56 @@ export function issueRefHref(projectId: string, issueId: string): string {
   return `/projects/${encodeURIComponent(projectId)}/issues/${encodeURIComponent(issueId)}`
 }
 
+/** Explicit issue reference stored on a message's `data.issueRefs` (from `#` search). */
+export interface IssueRefData {
+  number: number
+  projectId: string
+  issueId: string
+  title?: string
+  status?: string
+}
+
+export function normalizeIssueRefData(raw: unknown): IssueRefData[] {
+  if (!Array.isArray(raw)) return []
+  const out: IssueRefData[] = []
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const record = entry as Record<string, unknown>
+    const projectId = typeof record.projectId === 'string' ? record.projectId.trim() : ''
+    const issueId = typeof record.issueId === 'string' ? record.issueId.trim() : ''
+    const number = Number(record.number)
+    if (!projectId || !issueId || !Number.isInteger(number) || number <= 0) continue
+    const key = `${projectId}:${issueId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({
+      number,
+      projectId,
+      issueId,
+      title: typeof record.title === 'string' ? record.title.trim() : '',
+      status: typeof record.status === 'string' ? record.status.trim() : '',
+    })
+  }
+  return out
+}
+
+/** Build clickable targets from a message's explicit `data.issueRefs`. */
+export function issueRefTargetsFromData(raw: unknown): IssueRefTarget[] {
+  const targets: IssueRefTarget[] = []
+  for (const ref of normalizeIssueRefData(raw)) {
+    const target = issueRefTarget({
+      id: ref.issueId,
+      projectId: ref.projectId,
+      number: ref.number,
+      title: ref.title ?? '',
+      status: ref.status ?? '',
+    })
+    if (target) targets.push(target)
+  }
+  return targets
+}
+
 /** Build one link target from an issue; null when the number/id/project is unusable. */
 export function issueRefTarget(
   issue: Pick<Issue, 'id' | 'projectId' | 'number' | 'title' | 'status'>,

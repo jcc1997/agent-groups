@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { PageProps, Route } from '../types'
 import { routeShell } from '../lib/routeTable'
+import DashboardPage from './dashboard/DashboardPage.vue'
 import DesktopLeaderPage from './leader/DesktopLeaderPage.vue'
 import DesktopProjectPage from './project/DesktopProjectPage.vue'
 import NotFoundPage from './NotFoundPage.vue'
@@ -28,7 +29,10 @@ const shell = computed(() => routeShell(props.route))
 </script>
 
 <template>
-  <template v-if="shell === 'leaders'">
+  <template v-if="shell === 'dashboard'">
+    <DashboardPage v-bind="pageProps" />
+  </template>
+  <template v-else-if="shell === 'leaders'">
     <DesktopLeaderPage v-bind="pageProps" />
   </template>
   <template v-else-if="shell === 'projects'">

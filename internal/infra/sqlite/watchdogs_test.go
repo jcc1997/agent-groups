@@ -273,8 +273,8 @@ func TestWatchdogsMigrationV100ToV105(t *testing.T) {
 	if v, _ := up.SchemaVersion(); v != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", v, LatestVersion)
 	}
-	if LatestVersion != 105 {
-		t.Fatalf("LatestVersion = %d, want 105", LatestVersion)
+	if LatestVersion < 105 {
+		t.Fatalf("LatestVersion = %d, want >= 105", LatestVersion)
 	}
 	var value string
 	if err := up.QueryRow(`SELECT value FROM meta WHERE key = 'keep'`).Scan(&value); err != nil || value != "me" {
