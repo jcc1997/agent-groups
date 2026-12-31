@@ -359,10 +359,13 @@ async function joinAndRunNode2() {
   say(`node2 joined + online: ${node.id} "${node.name}" (independent ag node run, data-dir ${dirs.node2Data})`);
 }
 
-// startNode2 (re)starts the independent node process on the SAME data dir and
-// waits for its WebSocket to actually connect. `/nodes` status can remain
-// `online` for up to 45s after a process dies (lastSeenAt window), so a
-// process-level reconnect signal is required for F6/F7/F8.
+// startNode2 (re)starts the independent node process on the SAME data dir,
+// waits for its WebSocket to actually connect, and then waits for the node to
+// leave the post-restart `recovering` window (#56 N3: a freshly started node
+// reports lifecycle=recovering for ~15s; the Hub rejects agent creation on a
+// non-online node with NODE_OFFLINE). `/nodes` status can remain `online` for
+// up to 45s after a process dies (lastSeenAt window), so a process-level
+// reconnect signal is still required for F6/F7/F8 before the online wait.
 async function startNode2() {
   const proc = makeProc('node2', ctx.binPath, ['node', 'run', '--data-dir', dirs.node2Data], {
     env: childEnv({ AG_NODE_WORKSPACE_ROOT: dirs.node2Ws }),
@@ -372,6 +375,10 @@ async function startNode2() {
   // Give the hub a moment to finish RegisterNodeConnection after the node's
   // hello write; the node prints "connected" right after writing hello.
   await sleep(300);
+  // F7/F8/F9 create agents on node2 right after a restart (F6 tail, F7 tail,
+  // F8 tail), so wait until the node is `online` again before returning. The
+  // 15s recovering window + 15s heartbeat cadence can take up to ~30s.
+  await waitNodeStatus(ctx.api, ctx.ids.node2, 'online', Math.max(opts.timeoutMs, 45_000));
   return proc;
 }
 
