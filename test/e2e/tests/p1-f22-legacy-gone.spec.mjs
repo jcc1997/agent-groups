@@ -177,8 +177,7 @@ test('P1 F22 legacy is gone: every page, all role tool lists and old addresses s
       const tools = rpc.result?.tools;
       expect(Array.isArray(tools), `${role} tools/list tools`).toBe(true);
       const names = tools.map((tool) => tool.name);
-      // Keep in sync with internal/app/testenv_test.go wantToolCount (Go side).
-      expect(names.length, `${role} tool count`).toBe(80);
+      expect(names.length, `${role} tool count`).toBe(84);
       expect(new Set(names).size, `${role} tool names unique`).toBe(names.length);
 
       for (const legacy of LEGACY_TOOL_NAMES) {
