@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -242,14 +243,15 @@ func TestAllowsNewFormatWithWAL(t *testing.T) {
 func TestRefusesNewerVersionUntouched(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "hub.db")
-	future := []migration{{version: 101, name: "future", sql: "CREATE TABLE future (id TEXT);"}}
+	futureVersion := LatestVersion + 1
+	future := []migration{{version: futureVersion, name: "future", sql: "CREATE TABLE future (id TEXT);"}}
 	db, err := openWithMigrations(dbPath, future)
 	if err != nil {
 		t.Fatalf("create future DB: %v", err)
 	}
 	_ = db.Close()
-	if got := headerUserVersion(t, dbPath); got != 101 {
-		t.Fatalf("future DB user_version = %d, want 101", got)
+	if got := headerUserVersion(t, dbPath); got != futureVersion {
+		t.Fatalf("future DB user_version = %d, want %d", got, futureVersion)
 	}
 	before := snapshotDir(t, dir)
 
@@ -258,7 +260,12 @@ func TestRefusesNewerVersionUntouched(t *testing.T) {
 	if !errors.As(err, &ref) {
 		t.Fatalf("CheckDataDir error = %v, want *RefusalError", err)
 	}
-	for _, want := range []string{"v101", "比当前程序支持的 v100 新", dir, "未改动"} {
+	for _, want := range []string{
+		fmt.Sprintf("v%d", futureVersion),
+		fmt.Sprintf("比当前程序支持的 v%d 新", LatestVersion),
+		dir,
+		"未改动",
+	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("CheckDataDir message %q missing %q", err.Error(), want)
 		}
@@ -269,7 +276,7 @@ func TestRefusesNewerVersionUntouched(t *testing.T) {
 	if _, err := Open(dbPath); !errors.As(err, &ref) {
 		t.Fatalf("Open error = %v, want *RefusalError", err)
 	}
-	if !strings.Contains(err.Error(), "比当前程序支持的 v100 新") {
+	if !strings.Contains(err.Error(), fmt.Sprintf("比当前程序支持的 v%d 新", LatestVersion)) {
 		t.Fatalf("Open message = %q", err.Error())
 	}
 	if diff := snapshotDiff(before, snapshotDir(t, dir)); len(diff) > 0 {
@@ -283,8 +290,9 @@ func TestOpenRejectsNewerSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if _, err := db.Exec(`PRAGMA user_version = 101`); err != nil {
-		t.Fatalf("bump user_version: %v", err)
+	futureVersion := LatestVersion + 1
+	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, futureVersion)); err != nil {
+		t.Fatalf("bump user_version to %d: %v", futureVersion, err)
 	}
 	_ = db.Close()
 	_, err = Open(path)
@@ -292,7 +300,7 @@ func TestOpenRejectsNewerSchemaVersion(t *testing.T) {
 	if !errors.As(err, &ref) {
 		t.Fatalf("Open error = %v, want *RefusalError", err)
 	}
-	if !strings.Contains(err.Error(), "比当前程序支持的 v100 新") {
+	if !strings.Contains(err.Error(), fmt.Sprintf("比当前程序支持的 v%d 新", LatestVersion)) {
 		t.Fatalf("unexpected newer-version error: %v", err)
 	}
 }

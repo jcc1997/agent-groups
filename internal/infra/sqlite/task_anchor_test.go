@@ -196,8 +196,8 @@ func TestMigration101AddsTaskAnchorColumnsToV100(t *testing.T) {
 	if v, _ := db2.SchemaVersion(); v != LatestVersion {
 		t.Fatalf("upgraded user_version = %d, want %d", v, LatestVersion)
 	}
-	if LatestVersion != 101 {
-		t.Fatalf("LatestVersion = %d, want 101", LatestVersion)
+	if LatestVersion < 101 {
+		t.Fatalf("LatestVersion = %d, want >= 101 (v101 anchor migration)", LatestVersion)
 	}
 	store2 := db2.NewStore()
 	got, ok, err := store2.GetTask(ctx, "t-old")
