@@ -266,6 +266,11 @@ type Queries interface {
 	// ListAuditEntriesByTargets returns audit_log rows targeting any of the
 	// given ids, newest first (id DESC).
 	ListAuditEntriesByTargets(ctx context.Context, targets []string, limit int) ([]shared.AuditEntry, error)
+	// ListAuditEntriesByActions returns audit_log rows whose action is in
+	// actions, optionally bounded to created_at in [since, until) when the
+	// argument is non-empty, oldest first (id ASC). Read-only aggregate helper
+	// (e.g. issue lead-time stages).
+	ListAuditEntriesByActions(ctx context.Context, actions []string, since, until string, limit int) ([]shared.AuditEntry, error)
 	// CountAuditEntries counts system audit rows for action+target since a
 	// timestamp (durable quota state, e.g. agent error reconciliation).
 	CountAuditEntries(ctx context.Context, action, target, since string) (int, error)

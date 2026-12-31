@@ -125,3 +125,49 @@ func (c *conn) ListAuditEntriesByTargets(ctx context.Context, targets []string, 
 	}
 	return out, rows.Err()
 }
+
+// ListAuditEntriesByActions returns audit_log rows whose action is in actions,
+// optionally bounded to created_at in [since, until) when non-empty, oldest
+// first (id ASC). A read-only aggregate helper (issue lead-time stages).
+func (c *conn) ListAuditEntriesByActions(ctx context.Context, actions []string, since, until string, limit int) ([]shared.AuditEntry, error) {
+	out := []shared.AuditEntry{}
+	if len(actions) == 0 {
+		return out, nil
+	}
+	if limit <= 0 {
+		limit = 5000
+	}
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(actions)), ",")
+	args := make([]any, 0, len(actions)+3)
+	for _, a := range actions {
+		args = append(args, a)
+	}
+	query := `SELECT id, actor_id, action, COALESCE(target, ''), COALESCE(detail, '{}'), COALESCE(trace_id, ''),
+	                 created_at, COALESCE(delegated_by, ''), COALESCE(source_room_id, ''), COALESCE(source_message_id, '')
+	            FROM audit_log
+	           WHERE action IN (` + ph + `)`
+	if strings.TrimSpace(since) != "" {
+		query += ` AND created_at >= ?`
+		args = append(args, since)
+	}
+	if strings.TrimSpace(until) != "" {
+		query += ` AND created_at < ?`
+		args = append(args, until)
+	}
+	query += ` ORDER BY id ASC LIMIT ?`
+	args = append(args, limit)
+	rows, err := c.query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var e shared.AuditEntry
+		if err := rows.Scan(&e.ID, &e.ActorID, &e.Action, &e.Target, &e.Detail, &e.TraceID,
+			&e.CreatedAt, &e.DelegatedBy, &e.SourceRoomID, &e.SourceMessageID); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
