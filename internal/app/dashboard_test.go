@@ -113,13 +113,13 @@ func TestDashboardLeadersProjectFilterAndGlobalFields(t *testing.T) {
 	if err := env.store.CreateNode(ctx, shared.Node{ID: "node1", Name: "node-one", CreatedAt: "2026-12-01T00:00:00Z"}); err != nil {
 		t.Fatalf("seed node: %v", err)
 	}
-	// Leader L1 starts its runtime at 10:00 via starting->idle, so uptime is 7200s at 12:00.
+	// Leader L1 came up at 10:00 (recorded runtime start), so uptime is 7200s at 12:00.
 	dashSeedAgent(t, env, shared.Agent{
-		ID: "lead1", Role: shared.RoleLeader, Name: "Leader One", Status: shared.AgentStarting,
+		ID: "lead1", Role: shared.RoleLeader, Name: "Leader One", Status: shared.AgentIdle,
 		Runtime: shared.RuntimeCodex, Model: "model-x", NodeID: "node1",
 		UpdatedAt: "2026-12-31T09:55:00Z",
 	}, "{}")
-	if _, err := env.store.UpdateAgentStatusFrom(ctx, "lead1", shared.AgentIdle, "", "2026-12-31T10:00:00Z", []string{shared.AgentStarting}); err != nil {
+	if err := env.store.SetAgentRuntimeStartedAt(ctx, "lead1", "2026-12-31T10:00:00Z"); err != nil {
 		t.Fatalf("start lead1 runtime: %v", err)
 	}
 	dashSeedAgent(t, env, shared.Agent{

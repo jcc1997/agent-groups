@@ -30,6 +30,10 @@ type Queries interface {
 	AgentsByLeader(ctx context.Context, leaderID string) ([]shared.Agent, error)
 	UpdateAgentStatus(ctx context.Context, id, status, sessionID, updatedAt string) error
 	UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID, updatedAt string, from []string) (bool, error)
+	// SetAgentRuntimeStartedAt records when the node-reported runtime came up.
+	SetAgentRuntimeStartedAt(ctx context.Context, id, startedAt string) error
+	// ClearAgentRuntimeStartedAt forgets the recorded runtime start.
+	ClearAgentRuntimeStartedAt(ctx context.Context, id string) error
 	SetAgentSession(ctx context.Context, id, sessionID, updatedAt string) error
 	// SetAgentRestartPendingIfActive atomically marks a deferred "restart when
 	// idle" intent only while the agent is active (starting/running/stalled)

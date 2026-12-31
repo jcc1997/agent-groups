@@ -7,7 +7,7 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-func TestAgentRuntimeStartedAtFollowsStatusWriters(t *testing.T) {
+func TestAgentRuntimeStartedAtIsNotDerivedFromStatus(t *testing.T) {
 	_, store := openTaskT3TestStore(t)
 	ctx := context.Background()
 	now := "2026-12-31T00:00:00Z"
@@ -25,52 +25,65 @@ func TestAgentRuntimeStartedAtFollowsStatusWriters(t *testing.T) {
 			t.Fatalf("status %s: runtimeStartedAt = %q, want %q", got.Status, got.RuntimeStartedAt, want)
 		}
 	}
-	setFrom := func(status string, from []string, at string) {
-		t.Helper()
-		moved, err := store.UpdateAgentStatusFrom(ctx, "ag_rs", status, "", at, from)
-		if err != nil || !moved {
-			t.Fatalf("UpdateAgentStatusFrom(%s): moved=%v err=%v", status, moved, err)
-		}
-	}
-	set := func(status, at string) {
+	setStatus := func(status string, at string) {
 		t.Helper()
 		if err := store.UpdateAgentStatus(ctx, "ag_rs", status, "", at); err != nil {
 			t.Fatalf("UpdateAgentStatus(%s): %v", status, err)
 		}
 	}
 
-	// Still starting: no start time yet.
+	// Status changes alone never stamp a start: starting->idle and starting->stalled
+	// do not prove the process came up.
+	setStatus(shared.AgentIdle, "2026-12-31T10:00:00Z")
+	started("")
+	if moved, err := store.UpdateAgentStatusFrom(ctx, "ag_rs", shared.AgentStalled, "", "2026-12-31T10:05:00Z", []string{shared.AgentIdle}); err != nil || !moved {
+		t.Fatalf("idle->stalled: moved=%v err=%v", moved, err)
+	}
 	started("")
 
-	// starting -> idle is the runtime coming up.
-	setFrom(shared.AgentIdle, []string{shared.AgentStarting}, "2026-12-31T10:00:00Z")
-	started("2026-12-31T10:00:00Z")
+	// The start is recorded explicitly by the app, when the node reports active.
+	if err := store.SetAgentRuntimeStartedAt(ctx, "ag_rs", "2026-12-31T10:10:00Z"); err != nil {
+		t.Fatalf("set start: %v", err)
+	}
+	started("2026-12-31T10:10:00Z")
 
-	// Alive-to-alive transitions keep the original start.
-	set(shared.AgentRunning, "2026-12-31T10:30:00Z")
-	started("2026-12-31T10:00:00Z")
-	set(shared.AgentStalled, "2026-12-31T10:40:00Z")
-	started("2026-12-31T10:00:00Z")
-	set(shared.AgentIdle, "2026-12-31T10:50:00Z")
-	started("2026-12-31T10:00:00Z")
+	// Status moves that keep the process alive keep the recorded start.
+	setStatus(shared.AgentRunning, "2026-12-31T10:30:00Z")
+	started("2026-12-31T10:10:00Z")
 
-	// Stopping clears it.
-	set(shared.AgentStopped, "2026-12-31T11:00:00Z")
+	// Entering stopped, error, starting or archived clears it.
+	setStatus(shared.AgentStopped, "2026-12-31T11:00:00Z")
 	started("")
-
-	// A restart moves stopped -> starting -> idle and stamps the new start.
-	setFrom(shared.AgentStarting, []string{shared.AgentStopped}, "2026-12-31T11:05:00Z")
+	if err := store.SetAgentRuntimeStartedAt(ctx, "ag_rs", "2026-12-31T11:06:00Z"); err != nil {
+		t.Fatalf("set start: %v", err)
+	}
+	setStatus(shared.AgentError, "2026-12-31T12:00:00Z")
 	started("")
-	setFrom(shared.AgentIdle, []string{shared.AgentStarting}, "2026-12-31T11:06:00Z")
-	started("2026-12-31T11:06:00Z")
-
-	// An error exit clears it; recovering back to idle stamps again.
-	set(shared.AgentError, "2026-12-31T12:00:00Z")
+	if err := store.SetAgentRuntimeStartedAt(ctx, "ag_rs", "2026-12-31T12:10:00Z"); err != nil {
+		t.Fatalf("set start: %v", err)
+	}
+	setStatus(shared.AgentStarting, "2026-12-31T12:20:00Z")
 	started("")
-	setFrom(shared.AgentIdle, []string{shared.AgentError}, "2026-12-31T12:10:00Z")
-	started("2026-12-31T12:10:00Z")
-
-	// Archiving clears it.
-	set(shared.AgentArchived, "2026-12-31T13:00:00Z")
+	setStatus(shared.AgentArchived, "2026-12-31T13:00:00Z")
 	started("")
+}
+
+func TestClearAgentRuntimeStartedAt(t *testing.T) {
+	_, store := openTaskT3TestStore(t)
+	ctx := context.Background()
+	now := "2026-12-31T00:00:00Z"
+	if err := store.CreateAgent(ctx, shared.Agent{ID: "ag_clr", Role: shared.RoleNiuma, Name: "C", Status: shared.AgentIdle,
+		Runtime: shared.RuntimeDSH, CreatedAt: now, UpdatedAt: now}, "{}"); err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	if err := store.SetAgentRuntimeStartedAt(ctx, "ag_clr", "2026-12-31T10:00:00Z"); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if err := store.ClearAgentRuntimeStartedAt(ctx, "ag_clr"); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	got, _, _ := store.GetAgent(ctx, "ag_clr")
+	if got.RuntimeStartedAt != "" {
+		t.Fatalf("runtimeStartedAt after clear = %q, want empty", got.RuntimeStartedAt)
+	}
 }

@@ -241,13 +241,14 @@ func (a *App) DashboardLeaders(ctx context.Context, projectID string) (shared.Da
 			continue
 		}
 		row := shared.DashboardLeader{
-			ID:       ag.ID,
-			Name:     ag.Name,
-			Status:   ag.Status,
-			NodeID:   ag.NodeID,
-			NodeName: nodeNames[ag.NodeID],
-			Runtime:  ag.Runtime,
-			Model:    ag.Model,
+			ID:           ag.ID,
+			Name:         ag.Name,
+			Status:       ag.Status,
+			NodeID:       ag.NodeID,
+			NodeName:     nodeNames[ag.NodeID],
+			Runtime:      ag.Runtime,
+			Model:        ag.Model,
+			ProcessState: a.agentProcessState(ag.ID),
 		}
 		if knownProject {
 			row.CurrentIssueCount = issueCounts[ag.ID]

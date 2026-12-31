@@ -40,16 +40,19 @@ type DashboardLeaderToken struct {
 // DashboardLeader is one Leader row in GET /api/v1/dashboard/leaders. Only the
 // current-issue and niuma counts follow the project filter; the rest is global.
 type DashboardLeader struct {
-	ID                string               `json:"id"`
-	Name              string               `json:"name"`
-	Status            string               `json:"status"`
-	CurrentIssueCount int                  `json:"currentIssueCount"`
-	NiumaCount        int                  `json:"niumaCount"`
-	NodeID            string               `json:"nodeId,omitempty"`
-	NodeName          string               `json:"nodeName,omitempty"`
-	Runtime           string               `json:"runtime,omitempty"`
-	Model             string               `json:"model,omitempty"`
-	Token             DashboardLeaderToken `json:"token"`
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	Status            string `json:"status"`
+	CurrentIssueCount int    `json:"currentIssueCount"`
+	NiumaCount        int    `json:"niumaCount"`
+	NodeID            string `json:"nodeId,omitempty"`
+	NodeName          string `json:"nodeName,omitempty"`
+	Runtime           string `json:"runtime,omitempty"`
+	Model             string `json:"model,omitempty"`
+	// ProcessState is the node-reported process state (active|sleeping|stopped);
+	// empty means the Hub has no observation yet.
+	ProcessState string               `json:"processState"`
+	Token        DashboardLeaderToken `json:"token"`
 	// UptimeSeconds/Since measure how long the leader's runtime has been up,
 	// from agents.runtime_started_at. Both are null when no start is recorded
 	// (for example agents that predate the column); they are never inferred

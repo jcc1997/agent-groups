@@ -100,6 +100,10 @@ type nodeBroker struct {
 	// ack.ProcessState / event.SessionID. Pure memory, never persisted.
 	snapshots map[string]map[string]nodeAgentProjection
 	nodeBoot  map[string]string
+	// runtimeStarts are queued runtime-start changes, applied after mu is released
+	// (see flushRuntimeStarts). flushMu keeps batches in queue order.
+	runtimeStarts []runtimeStartTransition
+	flushMu       sync.Mutex
 
 	// startAckTimeout is a test seam for nodeStartAckTimeout (wake timeout test).
 	startAckTimeout time.Duration
@@ -689,6 +693,7 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 			b.applyAckCommandLocked(p.agentID, nodeID, ack, p.frameType)
 		}
 		b.mu.Unlock()
+		b.flushRuntimeStarts()
 		if !ok {
 			return
 		}
@@ -921,6 +926,7 @@ func (b *nodeBroker) applySnapshot(nodeID string, agents []nodewire.AgentSnapsho
 }
 
 func (b *nodeBroker) applySnapshotWithBoot(nodeID, bootID string, agents []nodewire.AgentSnapshot) {
+	defer b.flushRuntimeStarts()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	bootID = strings.TrimSpace(bootID)
@@ -1048,6 +1054,7 @@ func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentS
 		if bootID == "" {
 			bootID = prev.BootID
 		}
+		b.queueRuntimeStartLocked(agentID, decideRuntimeStart(prev.ProcessState, strings.TrimSpace(snap.ProcessState), false))
 		next[agentID] = nodeAgentProjection{
 			AgentID:                  agentID,
 			Status:                   snap.Status,
@@ -1191,6 +1198,8 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 			state = nodewire.ProcessStateStopped
 		}
 	}
+	// A start command the Hub sent is direct evidence of a start (see decideRuntimeStart).
+	b.queueRuntimeStartLocked(agentID, decideRuntimeStart(b.snapshots[nodeID][agentID].ProcessState, state, frameType == nodewire.TypeAgentStart))
 	b.upsertProjectionLocked(nodeID, agentID, func(p *nodeAgentProjection) {
 		if state != "" {
 			p.ProcessState = state
