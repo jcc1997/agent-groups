@@ -16,6 +16,7 @@ import {
 } from '../../api/dashboard'
 import { errorMessage } from '../../api/client'
 import {
+  UPTIME_UNKNOWN_HINT,
   chartRangeLabel,
   dashboardPendingPath,
   formatTokenTotal,
@@ -27,6 +28,8 @@ import {
   pendingTargetLabel,
   pendingWaitLabel,
   seriesChartValues,
+  taskDoneMissingNote,
+  tokenDataNote,
 } from '../../lib/dashboard'
 import { formatMeetingTime } from '../../lib/format'
 import { useEventsStore } from '../../stores/events'
@@ -111,6 +114,12 @@ function roleLabel(role: string): string {
 const issuePoints = computed(() => seriesChartValues(series.value.points, 'issueThroughput'))
 const taskPoints = computed(() => seriesChartValues(series.value.points, 'taskThroughput'))
 const tokenPoints = computed(() => seriesChartValues(series.value.points, 'token'))
+// Captions: token curve before its data start, and done tasks left out of the task curve.
+const tokenNote = computed(() =>
+  tokenDataNote(series.value.tokenDataStart, series.value.range, nowTick.value),
+)
+const taskNote = computed(() => taskDoneMissingNote(series.value.taskDoneMissing))
+const hasUnknownUptime = computed(() => leaders.value.some((leader) => leader.uptimeSeconds == null))
 
 function leaderResource(leader: DashboardLeader): string {
   const parts = [leader.nodeName, leader.runtime, leader.model].filter(Boolean)
@@ -334,13 +343,24 @@ onBeforeUnmount(() => {
                 class="dash-cell mono"
                 role="cell"
                 data-testid="dash-leader-uptime"
-                :title="`${leader.uptimeSeconds} 秒`"
+                :title="
+                  leader.uptimeSeconds == null
+                    ? UPTIME_UNKNOWN_HINT
+                    : `${leader.uptimeSeconds} 秒`
+                "
               >
                 {{ formatUptime(leader.uptimeSeconds) }}
               </span>
             </div>
           </div>
         </div>
+        <p
+          v-if="hasUnknownUptime"
+          class="dash-note"
+          data-testid="dash-leader-uptime-note"
+        >
+          运行时间「未知」：该 Leader 还没有启动记录，{{ UPTIME_UNKNOWN_HINT }}。
+        </p>
       </div>
     </section>
 
@@ -380,6 +400,7 @@ onBeforeUnmount(() => {
           :range="series.range"
           test-id="dash-chart-task"
           tone="green"
+          :note="taskNote"
         />
         <DashboardLineChart
           title="Token 消耗"
@@ -388,6 +409,7 @@ onBeforeUnmount(() => {
           test-id="dash-chart-token"
           tone="ink"
           unit="token"
+          :note="tokenNote"
         />
       </div>
     </section>
@@ -506,6 +528,13 @@ onBeforeUnmount(() => {
 }
 .dash-table-wrap {
   overflow-x: auto;
+}
+.dash-note {
+  margin: 0;
+  padding: var(--space-2) var(--space-2-5) var(--space-1);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--muted);
 }
 .dash-table {
   display: grid;

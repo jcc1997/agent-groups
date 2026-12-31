@@ -10,6 +10,8 @@ const props = defineProps<{
   testId: string
   tone?: 'copper' | 'green' | 'ink'
   unit?: 'count' | 'token'
+  /** Optional caption under the chart (e.g. data start / missing done time). */
+  note?: string
 }>()
 
 const WIDTH = 320
@@ -100,6 +102,9 @@ const onlyPoint = computed(() =>
         <span>{{ last ? chartTimeLabel(last.at, props.range) : '' }}</span>
       </div>
     </template>
+    <p v-if="props.note" class="dash-chart__note" :data-testid="`${props.testId}-note`">
+      {{ props.note }}
+    </p>
   </figure>
 </template>
 
@@ -166,6 +171,12 @@ const onlyPoint = computed(() =>
   color: var(--muted);
 }
 .dash-chart__max {
+  color: var(--muted);
+}
+.dash-chart__note {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.5;
   color: var(--muted);
 }
 </style>

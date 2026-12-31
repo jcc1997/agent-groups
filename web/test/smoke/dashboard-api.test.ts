@@ -64,6 +64,45 @@ describe('dashboard normalizers', () => {
     })
   })
 
+  it('keeps uptime and since unknown (null) when the backend has no start record or is an old backend', () => {
+    const noRecord = normalizeDashboardLeader({ id: 'leader-1', uptimeSeconds: null, since: null })
+    expect(noRecord.uptimeSeconds).toBeNull()
+    expect(noRecord.since).toBeNull()
+
+    const oldBackend = normalizeDashboardLeader({ id: 'leader-2', name: '小李' })
+    expect(oldBackend.uptimeSeconds).toBeNull()
+    expect(oldBackend.since).toBeNull()
+
+    const started = normalizeDashboardLeader({
+      id: 'leader-3',
+      uptimeSeconds: 0,
+      since: '2026-12-31T08:00:00Z',
+    })
+    expect(started.uptimeSeconds).toBe(0)
+    expect(started.since).toBe('2026-12-31T08:00:00Z')
+  })
+
+  it('reads tokenDataStart (null vs absent) and taskDoneMissing from the series response', () => {
+    const withStart = normalizeDashboardSeries({
+      range: '7d',
+      tokenDataStart: '2026-12-29T00:00:00Z',
+      taskDoneMissing: 2,
+      points: [],
+    })
+    expect(withStart.tokenDataStart).toBe('2026-12-29T00:00:00Z')
+    expect(withStart.taskDoneMissing).toBe(2)
+
+    const noRecord = normalizeDashboardSeries({ range: '7d', tokenDataStart: null, points: [] })
+    expect(noRecord.tokenDataStart).toBeNull()
+    expect(noRecord.taskDoneMissing).toBeUndefined()
+
+    // Old backend: neither field present -> unknown, and it still normalizes without throwing.
+    const oldBackend = normalizeDashboardSeries({ range: '7d', points: [] })
+    expect(oldBackend.tokenDataStart).toBeUndefined()
+    expect(oldBackend.taskDoneMissing).toBeUndefined()
+    expect(oldBackend.points).toEqual([])
+  })
+
   it('normalizes series points and merges separate per-metric series arrays', () => {
     const points = normalizeDashboardSeries({
       range: '24h',

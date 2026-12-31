@@ -32,7 +32,10 @@ export interface DashboardLeader {
   runtime?: string
   model?: string
   tokenTotal: number
-  uptimeSeconds: number
+  /** Runtime/session seconds; null = unknown (no start record yet, or old backend). */
+  uptimeSeconds: number | null
+  /** Runtime/session start (RFC3339); null = unknown. */
+  since: string | null
 }
 
 export interface DashboardSeriesPoint {
@@ -46,6 +49,13 @@ export interface DashboardSeries {
   range: DashboardRange
   granularitySeconds: number
   points: DashboardSeriesPoint[]
+  /**
+   * First token record time (RFC3339) for the 3h token series.
+   * null = no token records yet; undefined = field absent (old backend, unknown).
+   */
+  tokenDataStart?: string | null
+  /** Done tasks not counted in the task curve because they lack a done time; undefined = absent. */
+  taskDoneMissing?: number
 }
 
 /**
@@ -73,6 +83,20 @@ export interface DashboardPendingRequest {
   status?: string
   /** Canonical in-site link (e.g. /rooms/{room}?thread={requestMessageId}). */
   link?: string
+}
+
+/**
+ * String field that distinguishes "explicit null" (null) from "absent" (undefined).
+ * Empty strings count as absent.
+ */
+function nullableStringOf(record: Record<string, unknown>, ...keys: string[]): string | null | undefined {
+  for (const key of keys) {
+    if (!(key in record)) continue
+    const value = record[key]
+    if (value === null) return null
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return undefined
 }
 
 export function normalizeDashboardRange(value: unknown): DashboardRange {
@@ -186,6 +210,7 @@ export function normalizeDashboardLeader(raw: unknown): DashboardLeader {
     model:
       pickString(record, 'model', 'modelName', 'model_name') ?? pickString(runtimeRaw, 'model'),
     tokenTotal: tokenTotalOf(record),
+    // Missing or null uptime means unknown, never 0.
     uptimeSeconds:
       pickNumber(
         record,
@@ -196,7 +221,8 @@ export function normalizeDashboardLeader(raw: unknown): DashboardLeader {
         'sessionSeconds',
         'session_seconds',
         'uptime',
-      ) ?? 0,
+      ) ?? null,
+    since: nullableStringOf(record, 'since', 'sinceAt', 'since_at') ?? null,
   }
 }
 
@@ -290,7 +316,15 @@ export function normalizeDashboardSeries(
         .filter((point): point is DashboardSeriesPoint => Boolean(point))
     : mergeSeriesArrays(record)
   points.sort((a, b) => a.at.localeCompare(b.at))
-  return { range, granularitySeconds, points }
+  const taskDoneMissingRaw = pickNumber(record, 'taskDoneMissing', 'task_done_missing')
+  return {
+    range,
+    granularitySeconds,
+    points,
+    tokenDataStart: nullableStringOf(record, 'tokenDataStart', 'token_data_start'),
+    taskDoneMissing:
+      taskDoneMissingRaw !== undefined && taskDoneMissingRaw >= 0 ? taskDoneMissingRaw : undefined,
+  }
 }
 
 export function normalizeDashboardPendingRequest(

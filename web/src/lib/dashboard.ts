@@ -3,6 +3,7 @@ import type {
   DashboardRange,
   DashboardSeriesPoint,
 } from '../api/dashboard'
+import { formatMeetingTime } from './format'
 import { pendingRequestKindLabel, pendingRequestTarget } from './issueDetail'
 
 export interface DashboardChartPoint {
@@ -24,9 +25,19 @@ export function formatTokenTotal(total: number): string {
   return String(Math.round(value))
 }
 
-/** Runtime/session duration in seconds -> human-readable copy. */
-export function formatUptime(seconds: number | undefined): string {
-  const value = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds ?? 0)) : 0
+/** Caption under an unknown runtime duration: uptime only starts recording at the next launch. */
+export const UPTIME_UNKNOWN_LABEL = '未知'
+export const UPTIME_UNKNOWN_HINT = '从下次启动起记录'
+
+/**
+ * Runtime/session duration in seconds -> human-readable copy.
+ * null/undefined (no start record, or old backend) is "未知", never 0 seconds.
+ */
+export function formatUptime(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) {
+    return UPTIME_UNKNOWN_LABEL
+  }
+  const value = Math.max(0, Math.floor(seconds))
   if (value <= 0) return '—'
   if (value < 60) return `${value} 秒`
   const minutes = Math.floor(value / 60)
@@ -187,4 +198,37 @@ export function pendingSummaryText(item: DashboardPendingRequest): string {
 
 export function pendingKindLabel(kind: string | undefined): string {
   return pendingRequestKindLabel(kind)
+}
+
+const RANGE_MS: Record<Exclude<DashboardRange, 'all'>, number> = {
+  '24h': 24 * 60 * 60 * 1000,
+  '7d': 7 * 24 * 60 * 60 * 1000,
+  '30d': 30 * 24 * 60 * 60 * 1000,
+}
+
+/**
+ * Caption for the token curve. Before `tokenDataStart` the chart has no data, so
+ * it must not read as a real 0. Returns '' when there is nothing to say.
+ * - undefined: old backend did not send the field -> unknown, say nothing.
+ * - null: no token records yet.
+ * - string: says where recording starts when the selected range begins earlier.
+ */
+export function tokenDataNote(
+  tokenDataStart: string | null | undefined,
+  range: DashboardRange,
+  now: number,
+): string {
+  if (tokenDataStart === undefined) return ''
+  if (tokenDataStart === null) return 'token 记录尚未开始，暂无数据'
+  const start = Date.parse(tokenDataStart)
+  if (!Number.isFinite(start)) return ''
+  const rangeStart = range === 'all' ? Number.NEGATIVE_INFINITY : now - RANGE_MS[range]
+  if (rangeStart >= start) return ''
+  return `数据从 ${formatMeetingTime(tokenDataStart, new Date(now))} 开始记录，之前的时间不计入`
+}
+
+/** Caption for the task curve when done tasks lack a done time and were left out. */
+export function taskDoneMissingNote(count: number | undefined): string {
+  if (count === undefined || !Number.isFinite(count) || count <= 0) return ''
+  return `${count} 个 task 缺完成时间，未计入曲线`
 }

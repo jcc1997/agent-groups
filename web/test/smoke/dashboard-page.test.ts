@@ -61,7 +61,8 @@ const LEADERS = [
     runtime: 'claude',
     model: 'sonnet',
     tokenTotal: 800,
-    uptimeSeconds: 0,
+    uptimeSeconds: null,
+    since: null,
   },
 ]
 
@@ -72,6 +73,8 @@ const SERIES = {
     { at: '2026-12-30T00:00:00Z', issueThroughput: 1, taskThroughput: 2, token: 100 },
     { at: '2026-12-31T00:00:00Z', issueThroughput: 3, taskThroughput: 4, token: 500 },
   ],
+  tokenDataStart: '2026-12-30T00:00:00Z',
+  taskDoneMissing: 2,
 }
 
 const PENDING = [
@@ -156,7 +159,10 @@ describe('DashboardPage', () => {
     expect(rows[0]!.text()).toContain('work-mac · codex · gpt-5')
     expect(rows[0]!.get('[data-testid="dash-leader-tokens"]').text()).toBe('12.3k')
     expect(rows[0]!.get('[data-testid="dash-leader-uptime"]').text()).toBe('1 小时 30 分')
-    expect(rows[1]!.get('[data-testid="dash-leader-uptime"]').text()).toBe('—')
+    // Unknown uptime is 未知 (never 0 seconds) and the explanation is visible
+    expect(rows[1]!.get('[data-testid="dash-leader-uptime"]').text()).toBe('未知')
+    expect(rows[1]!.get('[data-testid="dash-leader-uptime"]').attributes('title')).toBe('从下次启动起记录')
+    expect(wrapper.get('[data-testid="dash-leader-uptime-note"]').text()).toContain('从下次启动起记录')
     expect(wrapper.text()).not.toContain('CoS')
 
     // C. Three charts
@@ -167,6 +173,9 @@ describe('DashboardPage', () => {
     expect(wrapper.get('[data-testid="dash-chart-task"]').text()).toContain('6')
     expect(wrapper.get('[data-testid="dash-chart-token"]').text()).toContain('600')
     expect(wrapper.find('[data-testid="dash-chart-issue-empty"]').exists()).toBe(false)
+    // Done tasks without a done time are called out on the Task chart
+    expect(wrapper.get('[data-testid="dash-chart-task-note"]').text()).toContain('2 个 task 缺完成时间')
+    expect(wrapper.find('[data-testid="dash-chart-issue-note"]').exists()).toBe(false)
 
     // D. Pending requests (read-only list + click jumps to the request message)
     const pendingRows = wrapper.findAll('[data-testid="dash-pending-row"]')
@@ -205,6 +214,38 @@ describe('DashboardPage', () => {
     expect(mocks.getDashboardSeries).toHaveBeenLastCalledWith('24h', 'proj-1')
     expect(mocks.getDashboardPending).toHaveBeenLastCalledWith('proj-1')
     expect(mocks.getDashboardSummary).toHaveBeenCalledTimes(1)
+  })
+
+  it('marks the token data start on the token chart when the range begins before it', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    // 7d starts before the data start only if recording started recently; "all" always reaches before it
+    mocks.getDashboardSeries.mockResolvedValueOnce({ ...SERIES, range: 'all' })
+    await wrapper.get('[data-testid="dash-range-all"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-chart-token-note"]').text()).toContain('数据从')
+    expect(wrapper.get('[data-testid="dash-chart-token-note"]').text()).toContain('开始记录')
+  })
+
+  it('says token recording has not started when tokenDataStart is null', async () => {
+    mocks.getDashboardSeries.mockResolvedValue({ ...SERIES, tokenDataStart: null, points: [] })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-chart-token-note"]').text()).toContain('token 记录尚未开始')
+  })
+
+  it('renders without errors against an old backend that omits the new fields', async () => {
+    mocks.getDashboardSeries.mockResolvedValue({ range: '7d', granularitySeconds: 10800, points: [] })
+    mocks.getDashboardLeaders.mockResolvedValue([
+      { id: 'leader-old', name: '旧 Leader', status: 'idle', issueCount: 0, niumaCount: 0, tokenTotal: 0 },
+    ])
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="dash-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="dash-leader-uptime"]').text()).toBe('未知')
+    expect(wrapper.find('[data-testid="dash-chart-token-note"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="dash-chart-task-note"]').exists()).toBe(false)
   })
 
   it('shows the pending empty state and an error banner when the API fails', async () => {

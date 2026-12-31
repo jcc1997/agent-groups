@@ -9,7 +9,44 @@ import {
   leaderStatusLabel,
   pendingTargetLabel,
   seriesChartValues,
+  taskDoneMissingNote,
+  tokenDataNote,
 } from '../../src/lib/dashboard'
+
+describe('dashboard unknown-data helpers', () => {
+  const now = Date.parse('2026-12-31T08:00:00Z')
+
+  it('shows unknown uptime as 未知 instead of 0 seconds', () => {
+    expect(formatUptime(null)).toBe('未知')
+    expect(formatUptime(undefined)).toBe('未知')
+    expect(formatUptime(Number.NaN)).toBe('未知')
+    expect(formatUptime(0)).toBe('—')
+  })
+
+  it('marks the token data start only when the selected range begins before it', () => {
+    const start = '2026-12-30T00:00:00Z'
+    // 24h window starts 2026-12-30T08:00Z, after the data start -> no caption
+    expect(tokenDataNote(start, '24h', now)).toBe('')
+    // 7d and 30d windows start before the data start -> caption with the local start time
+    expect(tokenDataNote(start, '7d', now)).toContain('数据从')
+    expect(tokenDataNote(start, '7d', now)).toContain('开始记录')
+    expect(tokenDataNote(start, '30d', now)).toContain('开始记录')
+    // "all" always reaches before any data start
+    expect(tokenDataNote(start, 'all', now)).toContain('开始记录')
+  })
+
+  it('says when token recording has not started, and stays silent for an old backend', () => {
+    expect(tokenDataNote(null, '7d', now)).toBe('token 记录尚未开始，暂无数据')
+    expect(tokenDataNote(undefined, '7d', now)).toBe('')
+    expect(tokenDataNote('not-a-date', '7d', now)).toBe('')
+  })
+
+  it('captions the task curve only when done tasks were left out', () => {
+    expect(taskDoneMissingNote(3)).toBe('3 个 task 缺完成时间，未计入曲线')
+    expect(taskDoneMissingNote(0)).toBe('')
+    expect(taskDoneMissingNote(undefined)).toBe('')
+  })
+})
 
 describe('dashboard formatting helpers', () => {
   it('formats token totals, uptimes and waits for humans', () => {
