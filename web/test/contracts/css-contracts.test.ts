@@ -468,3 +468,73 @@ describe('issue #72 T1a Wave2: docs source CSS contracts', () => {
     expect(treeCss).not.toMatch(/\.knowledge-chevron/)
   })
 })
+
+/* -------------------------------------------------------------------------- */
+/* issue #115 T1a Wave2: issue-list source CSS contracts                      */
+/* -------------------------------------------------------------------------- */
+
+// Moved verbatim from test/smoke/issue-list.test.ts (pure CSS regex assertions
+// that read IssueList.vue / DesktopProjectPage.vue / ListSurface.vue /
+// app.css). Assertions, regexes and messages are unchanged.
+
+describe('issue #115 T1a Wave2: issue-list source CSS contracts', () => {
+  const issueListSource = () =>
+    read('src/components/project/IssueList.vue')
+  const desktopProjectSource = () =>
+    read('src/components/project/DesktopProjectPage.vue')
+  const listSurfaceSource = () =>
+    read('src/components/ui/ListSurface.vue')
+  const appCssSource = () =>
+    read('src/styles/app.css')
+  const gridColumns = (source: string): string[] => {
+    const match = source.match(/grid-template-columns:\s*([^;]+);/)
+    if (!match) throw new Error('grid-template-columns missing')
+    return match[1]!.replace(/,\s+/g, ',').split(/\s+/)
+  }
+
+  it('114 gives project-issue-list a stable min-height even with few issues', () => {
+    const source = desktopProjectSource()
+    const block = source.match(/\.project-issue-list-section\s*\{([^}]*)\}/)
+    expect(block, '.project-issue-list-section rule').toBeTruthy()
+    const minHeight = Number(block![1]!.match(/min-height:\s*(\d+)px/)?.[1] ?? 0)
+    expect(minHeight).toBeGreaterThanOrEqual(240)
+  })
+
+  it('115 keeps columns left-to-right in header order and gives spare width only to the title', () => {
+    const columns = gridColumns(issueListSource())
+    expect(columns).toHaveLength(7)
+    // Title is the only flexible column; every deterministic column is fixed.
+    expect(columns[1]).toBe('minmax(0,1fr)')
+    expect(columns.filter((column) => column.includes('fr'))).toEqual(['minmax(0,1fr)'])
+    expect(columns).toEqual(['40px', 'minmax(0,1fr)', '128px', '112px', '48px', '44px', '132px'])
+
+    const source = issueListSource()
+    expect(source).toMatch(/\.issue-list-head,\s*\.issue-row\s*\{[^}]*grid-template-columns:/s)
+    expect(source).toMatch(/\.issue-list-head,\s*\.issue-row\s*\{[^}]*min-width:\s*760px/s)
+    // The shared ListSurface owns the horizontal scroll model.
+    expect(listSurfaceSource()).toMatch(/\.ui-list-surface--scroll\s*\{[^}]*overflow:\s*auto/s)
+    expect(source).toMatch(/\.issue-row-title\s*\{[^}]*min-width:\s*0/s)
+  })
+
+  it('147 gives issue-list its own bounded scroll container with a sticky header', () => {
+    const source = issueListSource()
+    // Surface + sticky-head primitives are now shared (ListSurface + .ui-list-head).
+    const surface = listSurfaceSource()
+    const surfaceRule = surface.match(/\.ui-list-surface\s*\{([^}]*)\}/)
+    expect(surfaceRule, '.ui-list-surface rule').toBeTruthy()
+    expect(surfaceRule![1]!).toMatch(/border:\s*1px solid var\(--hair\)/)
+    expect(surfaceRule![1]!).toMatch(/border-radius:/)
+    expect(surfaceRule![1]!).toMatch(/background:/)
+    const scrollRule = surface.match(/\.ui-list-surface--scroll\s*\{([^}]*)\}/)
+    expect(scrollRule, '.ui-list-surface--scroll rule').toBeTruthy()
+    expect(scrollRule![1]!).toMatch(/max-height:\s*(min\([^)]*\)|\d+px)/)
+    expect(scrollRule![1]!).toMatch(/overflow:\s*auto/)
+    expect(source).toMatch(/<ListSurface[^>]*test-id="issue-list"/s)
+    expect(source).toMatch(/class="ui-list-head issue-list-head"/)
+    const headRule = appCssSource().match(/\.ui-list-head\s*\{([^}]*)\}/)
+    expect(headRule, '.ui-list-head rule').toBeTruthy()
+    expect(headRule![1]).toMatch(/position:\s*sticky/)
+    expect(headRule![1]).toMatch(/top:\s*0/)
+    expect(headRule![1]).toMatch(/background:/)
+  })
+})
