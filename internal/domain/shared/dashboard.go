@@ -84,7 +84,7 @@ type DashboardSeries struct {
 	IssueThroughput []DashboardSeriesPoint `json:"issueThroughput"`
 	TaskThroughput  []DashboardSeriesPoint `json:"taskThroughput"`
 	Token           []DashboardSeriesPoint `json:"token"`
-	// BackfillNote explains that token events only exist from schema v104 on.
+	// BackfillNote explains that token events only exist from schema v105 on.
 	BackfillNote string `json:"backfillNote,omitempty"`
 	// TaskDoneMissing counts done tasks in the project filter that have no
 	// done_at, so they are left out of the task throughput series.
