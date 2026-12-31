@@ -655,4 +655,14 @@ onBeforeUnmount(() => {
     padding-bottom: 0;
   }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .cos-chat-project-label,
+  .cos-chat-error-detail,
+  .cos-chat-error-action,
+  .cos-chat-model-title small {
+    font-size: 11px;
+  }
+}
 </style>

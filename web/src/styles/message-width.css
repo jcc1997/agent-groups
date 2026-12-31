@@ -381,3 +381,11 @@
 .msg > .ui-message__body > .msg-collapse > .reference-card {
   max-width: min(100%, var(--msg-card-max, 440px));
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .msg-quote,
+  .msg-quote-author {
+    font-size: 11px;
+  }
+}

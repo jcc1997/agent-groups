@@ -708,4 +708,11 @@ onBeforeUnmount(() => {
     border-radius: 4px;
   }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .playbook-edit-hint {
+    font-size: 11px;
+  }
+}
 </style>

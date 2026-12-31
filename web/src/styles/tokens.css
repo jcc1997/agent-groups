@@ -200,3 +200,18 @@
     --cover-fg: #1a1916;
   }
 }
+
+/* #125 M13: on phones the two sub-11px meta font sizes floor at 11px.
+   Unlayered on purpose so it wins over the @layer tokens :root declarations
+   above; desktop (>720px) keeps the original 9/10px steps. */
+@media (max-width: 720px) {
+  :root {
+    --font-size-2xs: 11px;
+    --font-size-xs: 11px;
+    /* Literal/token meta sizes that also sit below 11px. */
+    --room-meta-size: 11px;
+    --list-pill-size: 11px;
+    --list-badge-size: 11px;
+    --list-meta-size: 11px;
+  }
+}

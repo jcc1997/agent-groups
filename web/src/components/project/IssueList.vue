@@ -283,4 +283,13 @@ function statusTone(status: string | undefined): PillTone {
     justify-self: end;
   }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .issue-row-number,
+  .issue-row-tasks,
+  .issue-priority {
+    font-size: 11px;
+  }
+}
 </style>

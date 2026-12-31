@@ -2293,4 +2293,23 @@ onBeforeUnmount(() => {
     align-items: flex-start;
   }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .ob-setup-meta,
+  .ob-setup-meta code,
+  .ob-join-steps code,
+  .ob-fact-row,
+  .ob-node-rename-btn,
+  .ob-node-sub {
+    font-size: 11px;
+  }
+}
+
+/* #125 A-15: the data-dir path used to break mid-token beside its label. On
+   phones put the label above the value so the path wraps on its own full line. */
+@media (max-width: 720px) {
+  .ob-fact-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .ob-fact-row dd { text-align: left; }
+}
 </style>

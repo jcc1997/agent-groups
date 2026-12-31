@@ -381,4 +381,14 @@ watch(
   .pt-row { grid-template-columns: 1fr; }
   .pt-row-actions { justify-content: flex-start; }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .kicker,
+  .prompt-link-note,
+  .pt-id,
+  .pt-row-body summary {
+    font-size: 11px;
+  }
+}
 </style>

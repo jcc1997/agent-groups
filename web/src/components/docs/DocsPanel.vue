@@ -597,4 +597,12 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .docs-breadcrumbs,
+  .docs-breadcrumb-kind {
+    font-size: 11px;
+  }
+}
 </style>

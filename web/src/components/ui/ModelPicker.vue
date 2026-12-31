@@ -353,4 +353,12 @@ function onSearchKeydown(event: KeyboardEvent): void {
   padding: 0 var(--space-1);
 }
 .model-clear:hover { color: var(--red); }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .model-note,
+  .model-hint {
+    font-size: 11px;
+  }
+}
 </style>

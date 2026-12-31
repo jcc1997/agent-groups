@@ -370,4 +370,9 @@ onBeforeUnmount(() => {
     height: 44px;
   }
 }
+
+/* #125 M10: keep the close button clear of the topbar theme toggle on phones. */
+@media (max-width: 720px) {
+  .msg-image-viewer-close { top: calc(48px + var(--safe-top, 0px) + 8px); right: 12px; }
+}
 </style>

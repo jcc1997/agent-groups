@@ -1256,5 +1256,19 @@ function selectKnowledgeFile(path: string): void {
     grid-column: 1;
     grid-row: 2;
   }
+  /* #125 A-12/M15: on phones the collapsed tree's restore button sits above
+     the document instead of taking 52px off the content width. */
+  .knowledge-browser.tree-closed .knowledge-browser-main { padding-left: 0; }
+  .knowledge-browser.tree-closed .knowledge-tree-restore {
+    position: static;
+    margin: 0 0 var(--space-1);
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .project-settings-list dt {
+    font-size: 11px;
+  }
 }
 </style>

@@ -153,4 +153,11 @@ const cosName = computed(() => cos.name || 'CoS')
 }
 .cos-alert-model-close:hover { color: var(--ink); }
 .cos-alert-model-busy { font-size: var(--font-size-sm); color: var(--amber); }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .cos-alert-detail {
+    font-size: 11px;
+  }
+}
 </style>

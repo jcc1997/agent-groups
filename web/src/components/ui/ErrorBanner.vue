@@ -57,4 +57,11 @@ const props = defineProps<{
 .error-banner-message { font-size: var(--font-size-md); line-height: 1.55; }
 .error-banner-hint { margin-top: 2px; color: var(--muted); font-size: 10.5px; line-height: var(--line-height-base); }
 .error-banner-retry { flex: 0 0 auto; align-self: center; }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .error-banner-hint {
+    font-size: 11px;
+  }
+}
 </style>
