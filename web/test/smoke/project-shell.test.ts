@@ -430,7 +430,7 @@ describe('desktop project shell', () => {
       ['all', '全部（含已归档）'],
     ])
     expect((archivedSelect.element as HTMLSelectElement).value).toBe('active')
-    expect(wrapper.get('.project-rail-filter-label').text()).toBe('状态')
+    expect(wrapper.get('.ui-list-filter__label').text()).toBe('状态')
     expect(wrapper.find('.project-archived-toggle').exists()).toBe(false)
 
     // Show archived: archived row appears with its tag and remains enterable.
