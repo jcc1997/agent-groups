@@ -1430,13 +1430,13 @@ onBeforeUnmount(() => {
   gap: var(--space-1-5);
   min-height: 28px;
   max-width: 100%;
-  padding: 2px 10px;
+  padding: var(--space-0-5) var(--space-2-5);
   border: 1px solid var(--hair);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sheet);
   color: var(--ink-2);
   font-size: var(--font-size-11-5);
-  line-height: 1.4;
+  line-height: var(--line-height-snug);
   white-space: nowrap;
 }
 .issue-tag-label {
@@ -1448,13 +1448,13 @@ onBeforeUnmount(() => {
   color: var(--muted);
   font-family: var(--mono);
   font-size: var(--font-size-11-5);
-  line-height: 1.4;
+  line-height: var(--line-height-snug);
 }
 .issue-tag-button {
   cursor: pointer;
   color: var(--ink);
   font-size: var(--font-size-11-5);
-  line-height: 1.4;
+  line-height: var(--line-height-snug);
   transition:
     border-color 0.15s var(--ease),
     background 0.15s var(--ease);
@@ -1472,7 +1472,7 @@ onBeforeUnmount(() => {
   gap: var(--space-1-5);
 }
 .issue-tag--leader-avatar {
-  padding-left: 5px;
+  padding-left: var(--space-1-25);
 }
 .issue-tag-static {
   cursor: default;
@@ -1484,7 +1484,7 @@ onBeforeUnmount(() => {
 .issue-tag--status {
   font-family: var(--mono);
   font-size: var(--font-size-11-5);
-  line-height: 1.4;
+  line-height: var(--line-height-snug);
   letter-spacing: 0.02em;
 }
 .issue-tag--status.active {
@@ -1503,8 +1503,8 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 .issue-tag--select {
-  gap: 4px;
-  padding: 2px 10px;
+  gap: var(--space-1);
+  padding: var(--space-0-5) var(--space-2-5);
   cursor: pointer;
 }
 .issue-tag--select:hover {
@@ -1514,7 +1514,7 @@ onBeforeUnmount(() => {
 .issue-tag-key {
   color: var(--muted);
   font-size: var(--font-size-11-5);
-  line-height: 1.4;
+  line-height: var(--line-height-snug);
 }
 .issue-tag--select :deep(.ui-select) {
   min-width: 0;
@@ -1522,12 +1522,12 @@ onBeforeUnmount(() => {
 }
 .issue-tag--select :deep(.ui-select-trigger) {
   height: 22px;
-  padding: 0 2px;
+  padding: 0 var(--space-0-5);
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  gap: 2px;
+  gap: var(--space-0-5);
   font-size: var(--font-size-11-5);
   color: inherit;
 }
@@ -1550,15 +1550,15 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   min-height: 28px;
-  padding: 2px 10px;
+  padding: var(--space-0-5) var(--space-2-5);
   font-size: var(--font-size-11-5);
-  line-height: 1.4;
+  line-height: var(--line-height-snug);
 }
 .issue-task-count {
   margin-left: auto;
   font-family: var(--mono);
   font-size: var(--font-size-11-5);
-  line-height: 1.4;
+  line-height: var(--line-height-snug);
   color: var(--muted);
 }
 .issue-action-error {
@@ -1850,7 +1850,7 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 0;
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
 }
 .issue-related-doc-item {
@@ -1869,30 +1869,30 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 1px var(--space-2);
+  gap: var(--space-0-25) var(--space-2);
   min-width: 0;
   flex: 1 1 auto;
 }
 .issue-related-doc-link {
   font-size: 13.5px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   overflow-wrap: anywhere;
 }
 .issue-related-doc-path {
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   overflow-wrap: anywhere;
 }
 .issue-related-doc-missing {
   display: inline-flex;
   align-items: center;
-  padding: 1px 8px;
+  padding: var(--space-0-25) var(--space-2);
   border-radius: var(--radius-4);
   background: color-mix(in srgb, var(--amber) 14%, transparent);
   color: var(--ink);
   font-size: var(--font-size-11-5);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 .issue-related-doc-meta {
   display: inline-flex;
@@ -1900,7 +1900,7 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 .issue-changes-block {
   margin-top: var(--space-4);
@@ -1936,7 +1936,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 1px var(--space-2);
+  gap: var(--space-0-25) var(--space-2);
   min-width: 0;
   flex: 1 1 auto;
 }

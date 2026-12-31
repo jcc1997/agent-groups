@@ -138,7 +138,7 @@ const last = computed(() => props.points[props.points.length - 1])
   min-width: 0;
   padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
 }
 .dash-chart__head {
@@ -150,7 +150,7 @@ const last = computed(() => props.points[props.points.length - 1])
 }
 .dash-chart__title {
   font-size: var(--font-size-12-5);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   color: var(--ink);
   min-width: 0;
   overflow: hidden;
@@ -160,7 +160,7 @@ const last = computed(() => props.points[props.points.length - 1])
 .dash-chart__total {
   flex: 0 0 auto;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--ink-2);
 }
 .dash-chart__empty {
@@ -168,7 +168,7 @@ const last = computed(() => props.points[props.points.length - 1])
   place-items: center;
   min-height: 96px;
   margin: 0;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
 }
 .dash-chart__svg {
@@ -197,7 +197,7 @@ const last = computed(() => props.points[props.points.length - 1])
 .dash-chart__note {
   margin: 0;
   font-size: var(--font-size-10-5);
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   color: var(--muted);
 }
 </style>

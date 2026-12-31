@@ -258,7 +258,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
 .model-picker { display: grid; gap: var(--space-1-5); }
 .model-list {
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
   max-height: 176px;
   overflow-y: auto;
   border: 1px solid var(--hair);

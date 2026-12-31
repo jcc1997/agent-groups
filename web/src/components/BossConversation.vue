@@ -674,17 +674,17 @@ defineExpose({ draftHasContent })
 }
 .cos-chat-inner { width: 100%; min-width: 0; }
 .cos-chat-loading { display: grid; gap: var(--space-2); padding: var(--space-4) 0; }
-.cos-chat-empty { margin: var(--space-3) 0; font-size: 11px; color: var(--muted); }
+.cos-chat-empty { margin: var(--space-3) 0; font-size: var(--font-size-sm); color: var(--muted); }
 .cos-chat-load-more {
   display: block;
   margin: 0 auto var(--space-2);
   border: 1px solid var(--hair-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font-size: var(--font-size-10-5);
-  line-height: 1.6;
-  padding: 2px var(--space-2);
+  line-height: var(--line-height-relaxed);
+  padding: var(--space-0-5) var(--space-2);
   cursor: pointer;
 }
 .cos-chat-load-more:hover:not(:disabled) { border-color: var(--ink-2); color: var(--ink); }
@@ -708,7 +708,7 @@ defineExpose({ draftHasContent })
 .cos-chat-timeline { gap: var(--space-3); }
 /* CoS and Boss messages carry no avatars in the floating chat. */
 .cos-chat-timeline :deep(.msg-avatar-wrap) { display: none; }
-.cos-chat-timeline :deep(.msg-time) { font-size: 12px; }
+.cos-chat-timeline :deep(.msg-time) { font-size: var(--font-size-md); }
 /* Feedback 223/238: the unread marker is a proper divider (two lines around a
    centered label), not bare text. */
 .new-messages-divider {
@@ -718,9 +718,9 @@ defineExpose({ draftHasContent })
   gap: var(--space-2);
   margin: var(--space-2) 0;
   color: var(--copper-ink);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.4;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-snug);
   letter-spacing: .02em;
 }
 .new-messages-divider::before,
@@ -741,22 +741,22 @@ defineExpose({ draftHasContent })
   align-items: center;
   gap: var(--space-2);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 .cos-chat-msg-context {
   display: inline-flex;
   align-items: center;
   align-self: center;
   gap: var(--space-1);
-  margin: -4px 0 var(--space-2) 0;
-  padding: 1px var(--space-1-5);
+  margin: calc(var(--space-1) * -1) 0 var(--space-2) 0;
+  padding: var(--space-0-25) var(--space-1-5);
   max-width: 100%;
   border: 1px solid var(--hair);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sheet-2);
   color: var(--muted);
   font-size: var(--font-size-9-5);
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   cursor: pointer;
   text-align: left;
 }
@@ -772,24 +772,24 @@ defineExpose({ draftHasContent })
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
-  gap: 5px;
+  gap: var(--space-1-25);
   max-width: 100%;
   padding: 0;
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   line-height: var(--line-height-1-55);
   text-align: left;
   cursor: pointer;
 }
 .cos-chat-page-flip:hover { color: var(--copper-ink); text-decoration: underline; }
-.cos-chat-page-flip:focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; border-radius: 3px; }
+.cos-chat-page-flip:focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; border-radius: var(--radius-xs); }
 .cos-chat-msg-fail {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: -6px 0 var(--space-2) 0;
+  margin: calc(var(--space-1-5) * -1) 0 var(--space-2) 0;
   font-size: var(--font-size-10-5);
   color: var(--red);
 }
@@ -798,8 +798,8 @@ defineExpose({ draftHasContent })
   border-radius: var(--radius-4);
   background: none;
   color: inherit;
-  font-size: 10px;
-  line-height: 1.5;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-base);
   padding: 0 var(--space-1-5);
   cursor: pointer;
 }
@@ -812,7 +812,7 @@ defineExpose({ draftHasContent })
   padding: var(--space-1) var(--space-2-5);
 }
 .cos-chat-composer.is-collapsed { border-top: 0; }
-.cos-chat-send-error { margin: 0 0 var(--space-1-5); font-size: 11px; color: var(--red); line-height: 1.5; }
+.cos-chat-send-error { margin: 0 0 var(--space-1-5); font-size: var(--font-size-sm); color: var(--red); line-height: var(--line-height-base); }
 .cos-chat-input-row {
   display: flex;
   align-items: center;
@@ -825,9 +825,9 @@ defineExpose({ draftHasContent })
 }
 .cos-chat-stopped {
   border: 1px dashed var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   padding: var(--space-2) var(--space-3);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
   background: var(--sheet-2);
 }

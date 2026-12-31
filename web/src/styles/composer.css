@@ -10,7 +10,7 @@
        outer containers add none, so single-line input stays compact. */
     padding: var(--space-0-5) var(--space-1-5);
     border: 1px solid var(--hair-strong);
-    border-radius: 12px;
+    border-radius: var(--radius-2xl);
     background: var(--sheet);
     box-shadow: var(--shadow-md);
     transition: border-color .15s var(--ease), box-shadow .15s var(--ease);
@@ -29,7 +29,7 @@
     height: 30px;
     margin: 0;
     border: 0;
-    border-radius: 50%;
+    border-radius: var(--radius-circle);
     background: var(--copper);
     color: var(--sheet);
   }
@@ -61,7 +61,7 @@
   overflow-x: hidden;
   /* No padding of its own (feedback 140): box/outer container owns spacing. */
   padding: 0;
-  font-size: 13px;
+  font-size: var(--font-size-lg);
   /* Feedback 173: the single-line row is 30px tall (+ / text / send). Matching
      the line box to the 30px buttons centers the text with them. */
   line-height: 30px;
@@ -86,7 +86,7 @@
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: transparent;
   color: var(--muted);
 }
@@ -104,7 +104,7 @@
   gap: var(--space-1);
 }
 /* Once the text wraps, restore the normal 1.5 line-height for readability. */
-.composer--multiline .composer-editor { line-height: 1.5; }
+.composer--multiline .composer-editor { line-height: var(--line-height-base); }
 .composer--multiline .composer-toolbar {
   display: flex;
   align-items: center;
@@ -127,7 +127,7 @@
   width: 64px;
   height: 64px;
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   background: var(--sheet-2);
 }
@@ -143,7 +143,7 @@
   height: 18px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: rgba(27, 26, 23, .68);
   color: #fffdf9;
   font-size: 0;
@@ -163,7 +163,7 @@
   justify-content: center;
   height: 100%;
   padding: var(--space-1);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   line-height: var(--line-height-1-3);
   text-align: center;
   overflow-wrap: anywhere;
@@ -174,7 +174,7 @@
   padding: 0 var(--space-2) var(--space-1);
   color: var(--red);
   font-size: var(--font-size-10-5);
-  line-height: 1.5;
+  line-height: var(--line-height-base);
 }
 .composer-attachment .composer-attachment-error {
   position: absolute;
@@ -221,14 +221,14 @@
   margin: 0 var(--space-1) var(--space-1);
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--hair);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet-2);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
 }
 .composer-reply-label { flex: 0 0 auto; color: var(--copper); font-family: var(--mono); font-size: var(--font-size-8-5); }
 .composer-reply-quote { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer-reply-chip button { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: var(--line-height-1); }
+.composer-reply-chip button { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: var(--font-size-xl); line-height: var(--line-height-1); }
 
 /* Quoted-reference chip: board / knowledge / file card attached to the next message. */
 .composer-reference {
@@ -238,7 +238,7 @@
   margin: 0 var(--space-1) var(--space-1);
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--hair);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet-2);
   color: var(--muted);
 }
@@ -247,9 +247,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
+  font-size: var(--font-size-xs);
 }
-.composer-reference button { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: var(--line-height-1); }
+.composer-reference button { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: var(--font-size-xl); line-height: var(--line-height-1); }
 
 /* Shared candidate popover for "@" mentions and "$" skills, anchored above the
    composer. Teleported to <body> so room/panel overflow never clips it. */
@@ -263,7 +263,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--hair-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-2xl);
   background: var(--sheet);
   box-shadow: var(--shadow);
 }
@@ -285,13 +285,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
   line-height: 1.35;
 }
 .composer-candidate--skill .composer-candidate-name {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--font-size-md);
 }
 .composer-candidate-desc {
   min-width: 0;
@@ -306,7 +306,7 @@
   display: block;
   min-height: 0;
   padding: var(--space-2-5);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   color: var(--muted);
   cursor: default;
 }
@@ -326,7 +326,7 @@
   border-radius: var(--radius-4);
   background: var(--copper-soft);
   color: var(--copper);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   user-select: all;
   white-space: nowrap;
 }
@@ -338,14 +338,14 @@
   color: var(--ink-2);
   border: 1px solid var(--hair);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 .composer-token--issue {
   background: var(--sheet-2);
   color: var(--ink-2);
   border: 1px solid var(--hair);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 .composer-token-kind {
   font-family: var(--mono);
@@ -360,6 +360,6 @@
   margin: var(--space-1) 0 0;
   padding: 0 var(--space-2);
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-snug);
 }

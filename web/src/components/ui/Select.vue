@@ -340,7 +340,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
   left: 0;
   z-index: var(--z-dropdown);
   display: grid;
-  gap: 1px;
+  gap: var(--space-0-25);
   min-width: 100%;
   max-height: 240px;
   margin: 0;

@@ -701,7 +701,7 @@ function onCardClick(): void {
   background: none;
   color: inherit;
   font-size: var(--font-size-xs);
-  padding: 1px var(--space-1-5);
+  padding: var(--space-0-25) var(--space-1-5);
   cursor: pointer;
 }
 .request-notice {

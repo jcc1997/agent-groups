@@ -107,7 +107,7 @@ function cellKey(cell: AvatarCell | null, index: number): string {
   grid-template-rows: repeat(2, minmax(0, 1fr));
   width: 100%;
   height: 100%;
-  gap: 1px;
+  gap: var(--space-0-25);
   background: var(--hair);
   min-width: 0;
   min-height: 0;

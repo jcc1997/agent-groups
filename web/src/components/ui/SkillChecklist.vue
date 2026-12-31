@@ -343,10 +343,10 @@ function ownerLabel(skill: Skill): string {
 }
 .skill-row:hover { background: var(--sheet); border-color: var(--hair); }
 .skill-col--selected .skill-row:hover { background: var(--state-hover-bg); }
-.skill-row :deep(.ui-checkbox) { margin-top: 1px; }
+.skill-row :deep(.ui-checkbox) { margin-top: var(--space-0-25); }
 .skill-row--disabled { opacity: .62; }
 .skill-row--missing { border-style: dashed; border-color: var(--hair); }
-.skill-copy { display: grid; gap: 2px; min-width: 0; }
+.skill-copy { display: grid; gap: var(--space-0-5); min-width: 0; }
 .skill-name { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: var(--font-size-md); font-weight: var(--font-weight-medium); flex-wrap: wrap; min-width: 0; }
 .skill-id { font-size: var(--font-size-8-5); color: var(--muted); }
 .skill-desc {

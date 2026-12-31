@@ -85,7 +85,7 @@ const emit = defineEmits<{
 }
 .ui-list-filter__field {
   display: grid;
-  gap: 3px;
+  gap: var(--space-0-75);
   min-width: 0;
 }
 .ui-list-filter__label {
@@ -102,7 +102,7 @@ const emit = defineEmits<{
   height: 28px;
   padding-top: 0;
   padding-bottom: 0;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 .ui-list-filter__select:focus-visible {
   outline: 2px solid var(--copper);
@@ -111,7 +111,7 @@ const emit = defineEmits<{
 .ui-list-filter__clear {
   height: 28px;
   border: 1px solid var(--hair);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: none;
   padding: 0 var(--space-2-5);
   font-family: var(--sans);

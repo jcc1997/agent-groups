@@ -160,7 +160,7 @@ function statusTone(status: string | undefined): PillTone {
 }
 .issue-row-number {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -177,7 +177,7 @@ function statusTone(status: string | undefined): PillTone {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
 }
 .issue-row-leader {
@@ -202,7 +202,7 @@ function statusTone(status: string | undefined): PillTone {
 }
 .issue-row-tasks {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--ink-2);
   white-space: nowrap;
 }
@@ -213,11 +213,11 @@ function statusTone(status: string | undefined): PillTone {
 }
 .issue-priority--high {
   color: var(--red);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 .issue-priority--medium {
   color: var(--copper);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 .issue-priority--low {
   color: var(--muted);
@@ -225,7 +225,7 @@ function statusTone(status: string | undefined): PillTone {
 .issue-row-updated {
   font-family: var(--mono);
   font-size: var(--list-meta-size);
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   color: var(--muted);
   white-space: nowrap;
 }

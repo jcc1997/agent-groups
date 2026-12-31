@@ -257,14 +257,14 @@ function toggleTheme(): void {
   align-items: center;
   gap: var(--space-2);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   letter-spacing: .04em;
   color: var(--muted);
 }
 .boot-dot {
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--copper);
   animation: boot-pulse 1.2s ease-in-out infinite;
 }

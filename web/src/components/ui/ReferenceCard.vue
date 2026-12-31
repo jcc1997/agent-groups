@@ -174,7 +174,7 @@ async function open(): Promise<void> {
   background: var(--copper-soft);
   color: var(--copper-ink);
 }
-.reference-card-copy { display: grid; gap: 1px; min-width: 0; flex: 1 1 auto; }
+.reference-card-copy { display: grid; gap: var(--space-0-25); min-width: 0; flex: 1 1 auto; }
 .reference-card-title {
   font-family: var(--serif);
   font-size: 13.5px;

@@ -815,7 +815,7 @@ onBeforeUnmount(() => {
 .node-model-chip {
   display: inline-block;
   max-width: 100%;
-  padding: 1px var(--space-1-5);
+  padding: var(--space-0-25) var(--space-1-5);
   border: 1px solid var(--hair);
   border-radius: var(--radius-xs);
   background: var(--sheet);
