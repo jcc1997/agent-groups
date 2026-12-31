@@ -57,7 +57,9 @@ func sayGateNeedsCatchUp(class sayGateClass) bool {
 // sayBatchGateClass classifies a whole room_say batch with the same helper: any
 // conversation or thread-reply message makes the batch conversation, so mixed
 // batches keep the gate; only a batch whose messages are all announcements is
-// announce. Broadcast callers (#88 T2) that gate once per room use this.
+// announce. Decision messages are routed into the request's thread (auto-root),
+// so they stay conversation-class even inside an announce batch. Broadcast
+// callers (#88 T2) that gate once per room use this.
 func sayBatchGateClass(batch rooms.SayBatch) sayGateClass {
 	if len(batch.Messages) == 0 {
 		return sayGateConversation
@@ -66,11 +68,21 @@ func sayBatchGateClass(batch rooms.SayBatch) sayGateClass {
 		threadReply := strings.TrimSpace(firstNonEmpty(
 			in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID,
 		)) != ""
-		if sayGateNeedsCatchUp(sayGateClassOf(in.Kind, batch.Announce, threadReply)) {
+		if sayContentHasDecision(in.Content) ||
+			sayGateNeedsCatchUp(sayGateClassOf(in.Kind, batch.Announce, threadReply)) {
 			return sayGateConversation
 		}
 	}
 	return sayGateAnnounce
+}
+
+func sayContentHasDecision(content shared.Content) bool {
+	for _, part := range content {
+		if part.Type == shared.ContentTypeDecision {
+			return true
+		}
+	}
+	return false
 }
 
 // sayBatchTargets resolves every message's reply target in a room_say batch

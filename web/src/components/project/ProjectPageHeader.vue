@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Icon from '../ui/Icon.vue'
+import StatusPill from '../ui/StatusPill.vue'
 
 /**
  * Unified project page header (feedback 172/146/150-002).
@@ -47,11 +48,12 @@ const props = defineProps<{
             :data-testid="props.titleTestId"
             :title="props.title"
           >{{ props.title }}</h1>
-          <span
+          <StatusPill
             v-if="props.archived"
-            class="project-archived-tag"
+            tone="archived"
+            shape="badge"
             data-testid="project-archived-tag"
-          >已归档</span>
+          >已归档</StatusPill>
         </div>
         <p
           v-if="props.description"
@@ -171,19 +173,6 @@ const props = defineProps<{
   gap: var(--space-2);
   flex: 0 0 auto;
   margin-left: auto;
-}
-.project-archived-tag {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 4px;
-  border: 1px solid var(--hair-strong);
-  border-radius: 3px;
-  font-family: var(--mono);
-  font-size: 8px;
-  line-height: 1.5;
-  color: var(--muted);
-  white-space: nowrap;
 }
 @media (max-width: 720px) {
   .project-page-head {

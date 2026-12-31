@@ -245,24 +245,24 @@ onBeforeUnmount(() => {
   border: 0;
   background: none;
   cursor: zoom-in;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
 }
-.msg-image-button:focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; }
+.msg-image-button:focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
 .msg-image-button img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
   opacity: 0;
-  transition: opacity 0.12s ease;
+  transition: opacity var(--duration-fast) ease;
 }
 .msg-image-button img.msg-image-thumb-loaded { opacity: 1; }
 .msg-image-loading {
   display: block;
   width: 96px;
   height: 72px;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   border: 1px dashed var(--hair, #d5d7dd);
   background: linear-gradient(90deg, transparent, rgba(0, 0, 0, 0.04), transparent);
 }
@@ -275,15 +275,15 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   padding: 0 6px;
   text-align: center;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   border: 1px dashed var(--red, #c0392b);
   color: var(--red, #c0392b);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 .msg-image-viewer {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--z-lightbox);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -294,7 +294,7 @@ onBeforeUnmount(() => {
 .msg-image-viewer img {
   max-width: min(92vw, 1400px);
   max-height: 90vh;
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
 }
 .msg-image-viewer-title {
@@ -316,7 +316,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(0, 0, 0, 0.45);
   transform: translateX(-50%);
   cursor: default;
@@ -324,7 +324,7 @@ onBeforeUnmount(() => {
 .msg-image-viewer-step {
   width: 34px;
   height: 34px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(0, 0, 0, 0.35);
   color: #fff;
@@ -338,13 +338,13 @@ onBeforeUnmount(() => {
 }
 .msg-image-viewer-step:focus-visible,
 .msg-image-viewer-close:focus-visible {
-  outline: 2px solid var(--copper);
+  outline: var(--focus-outline);
   outline-offset: 2px;
 }
 .msg-image-viewer-count {
   min-width: 44px;
   color: #fff;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -354,7 +354,7 @@ onBeforeUnmount(() => {
   right: 18px;
   width: 34px;
   height: 34px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(0, 0, 0, 0.35);
   color: #fff;

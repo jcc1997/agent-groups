@@ -16,12 +16,12 @@ func TestCoSProjectClassTools(t *testing.T) {
 	workerID, _, _ := env.spawnWorker(leaderID, map[string]any{"name": "开发"})
 
 	// project_create / project_update: cos has project-class access.
-	proj, toolErr := env.callTool(secID, "project_create", map[string]any{"name": "sec-proj", "description": "d"})
+	proj, toolErr := env.callToolFull(secID, "project_create", map[string]any{"name": "sec-proj", "description": "d"})
 	if toolErr != nil {
 		t.Fatalf("cos project_create: %v", toolErr)
 	}
 	projectID := proj.(map[string]any)["id"].(string)
-	proj, toolErr = env.callTool(secID, "project_update", map[string]any{
+	proj, toolErr = env.callToolFull(secID, "project_update", map[string]any{
 		"projectId": projectID, "description": "updated", "status": shared.ProjectArchived,
 	})
 	if toolErr != nil || proj.(map[string]any)["status"] != shared.ProjectArchived || proj.(map[string]any)["description"] != "updated" {

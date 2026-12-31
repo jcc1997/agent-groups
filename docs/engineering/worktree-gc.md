@@ -1,8 +1,8 @@
-# work-mac worktree / 分支自动清理（gc-worktrees.sh）
+# worktree / 分支自动清理（gc-worktrees.sh）
 
-2026-12-30 · #81 T81a。背景：work-mac 磁盘曾用到 100%（458MiB free），手工清过一轮（33 个 merged+clean worktree、335 本地已合分支、395 远端已合分支）后到 106Gi free。本页把可重复的部分做成脚本：`scripts/dev/gc-worktrees.sh`。
+背景：worktree、已合分支和缓存会逐渐占满磁盘。本页把可重复的部分做成脚本：`scripts/dev/gc-worktrees.sh`。
 
-> 仓库路径要迁出 Desktop（`~/Desktop/agent/agent-group` → `~/agent-group`，macOS TCC，见 [runbook §9.3](runbook.md) 的「work-mac 仓库路径与 macOS TCC 授权」）：迁移会改 `.worktrees/*` 的 gitdir 指针、`node_modules` 软链和 `.dev/env.sh`，用 `scripts/dev/migrate-repo.sh` 统一修复，不靠本页的 gc 脚本。
+> 仓库路径如果从 macOS 的 Desktop 区迁出（macOS TCC 授权，见 [runbook §9.3](runbook.md)），迁移会改 `.worktrees/*` 的 gitdir 指针、`node_modules` 软链和 `.dev/env.sh`，用 `scripts/dev/migrate-repo.sh` 统一修复，不靠本页的 gc 脚本。
 
 ## 用法
 

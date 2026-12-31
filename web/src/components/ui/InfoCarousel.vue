@@ -116,7 +116,7 @@ watch(
   gap: var(--space-3);
   padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   min-width: 0;
 }
@@ -129,7 +129,7 @@ watch(
 
 .info-carousel-kicker {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   letter-spacing: .08em;
   color: var(--muted);
 }
@@ -138,14 +138,14 @@ watch(
   margin: 0;
   font-family: var(--serif);
   font-size: 17px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   line-height: 1.35;
   color: var(--ink);
 }
 
 .info-carousel-body {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1.75;
   color: var(--ink-2);
   overflow-wrap: anywhere;
@@ -156,7 +156,7 @@ watch(
   padding-left: var(--space-4);
   display: grid;
   gap: var(--space-1);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   line-height: 1.65;
   color: var(--ink-2);
 }
@@ -180,7 +180,7 @@ watch(
   height: 7px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--hair-strong);
   cursor: pointer;
   transition: background .15s var(--ease), transform .15s var(--ease);
@@ -192,12 +192,12 @@ watch(
 }
 
 .info-carousel-dot:focus-visible {
-  outline: 2px solid var(--copper);
+  outline: var(--focus-outline);
   outline-offset: 2px;
 }
 
 .info-carousel-count {
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   color: var(--muted);
   letter-spacing: .06em;
 }

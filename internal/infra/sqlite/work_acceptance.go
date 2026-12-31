@@ -262,18 +262,22 @@ func (c *conn) SetIssueOwner(ctx context.Context, id, ownerAgentID, updatedAt st
 
 // ----- tasks -----
 
-const taskColumns = `id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at`
+const taskColumns = `id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, thread_root_id, dispatch_message_id, dispatch_room_id, created_at, updated_at`
 
 func scanTask(row scanner) (shared.Task, error) {
 	var t shared.Task
-	var owner sql.NullString
+	var owner, threadRoot, dispatchMessage, dispatchRoom sql.NullString
 	err := row.Scan(&t.ID, &t.IssueID, &t.Number, &t.Title, &t.Description, &t.CompletionCriteria, &t.Brief,
-		&t.Status, &owner, &t.Branch, &t.MRURL, &t.DependsOn, &t.CreatedAt, &t.UpdatedAt)
+		&t.Status, &owner, &t.Branch, &t.MRURL, &t.DependsOn, &threadRoot, &dispatchMessage, &dispatchRoom,
+		&t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return t, err
 	}
 	t.OwnerAgentID = nullString(owner)
 	t.DependsOnIDs = work.ParseDependsOnIDs(t.DependsOn)
+	t.ThreadRootID = nullString(threadRoot)
+	t.DispatchMessageID = nullString(dispatchMessage)
+	t.DispatchRoomID = nullString(dispatchRoom)
 	return t, nil
 }
 
@@ -303,11 +307,13 @@ func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
 	}
 	if t.Number > 0 {
 		res, err := c.exec(ctx,
-			`INSERT INTO tasks (id, issue_id, project_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
-			 SELECT ?, i.id, i.project_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			`INSERT INTO tasks (id, issue_id, project_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, thread_root_id, dispatch_message_id, dispatch_room_id, created_at, updated_at)
+			 SELECT ?, i.id, i.project_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 			   FROM issues i WHERE i.id = ?`,
 			t.ID, t.Number, t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status,
-			nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt, t.IssueID)
+			nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn,
+			nullable(t.ThreadRootID), nullable(t.DispatchMessageID), nullable(t.DispatchRoomID),
+			t.CreatedAt, t.UpdatedAt, t.IssueID)
 		if err != nil {
 			return taskNumberConflictError(err)
 		}
@@ -321,16 +327,18 @@ func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
 	// concurrent creates never share a project number; explicit numbers
 	// continue from max. project_id comes from the owning issue.
 	res, err := c.exec(ctx,
-		`INSERT INTO tasks (id, issue_id, project_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
+		`INSERT INTO tasks (id, issue_id, project_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, thread_root_id, dispatch_message_id, dispatch_room_id, created_at, updated_at)
 		 SELECT ?, i.id, i.project_id,
 		        COALESCE((SELECT MAX(t.number)
 		                    FROM tasks t
 		                    JOIN issues ti ON ti.id = t.issue_id
 		                   WHERE ti.project_id = i.project_id), 0) + 1,
-		        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		   FROM issues i WHERE i.id = ?`,
 		t.ID, t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status,
-		nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt, t.IssueID)
+		nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn,
+		nullable(t.ThreadRootID), nullable(t.DispatchMessageID), nullable(t.DispatchRoomID),
+		t.CreatedAt, t.UpdatedAt, t.IssueID)
 	if err != nil {
 		return taskNumberConflictError(err)
 	}
@@ -368,6 +376,53 @@ func (c *conn) ListTasks(ctx context.Context, issueID string) ([]shared.Task, er
 	return out, rows.Err()
 }
 
+// ListAllTasks returns every task row across all issues (task_search read
+// model). Newest-updated first; task_search re-sorts with a stable tie-break.
+func (c *conn) ListAllTasks(ctx context.Context) ([]shared.Task, error) {
+	rows, err := c.query(ctx, `SELECT `+taskColumns+` FROM tasks ORDER BY updated_at DESC, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.Task{}
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ListTaskNotesByTask returns the notes of the given task ids, oldest first.
+func (c *conn) ListTaskNotesByTask(ctx context.Context, taskIDs []string) ([]shared.TaskNote, error) {
+	out := []shared.TaskNote{}
+	if len(taskIDs) == 0 {
+		return out, nil
+	}
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(taskIDs)), ",")
+	args := make([]any, 0, len(taskIDs))
+	for _, id := range taskIDs {
+		args = append(args, id)
+	}
+	rows, err := c.query(ctx,
+		`SELECT id, task_id, author_id, text, created_at FROM task_notes
+		  WHERE task_id IN (`+ph+`) ORDER BY created_at, id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var n shared.TaskNote
+		if err := rows.Scan(&n.ID, &n.TaskID, &n.AuthorID, &n.Text, &n.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
 // ListTasksByOwner returns every task owned by an agent (current task lookup).
 func (c *conn) ListTasksByOwner(ctx context.Context, agentID string) ([]shared.Task, error) {
 	rows, err := c.query(ctx,
@@ -395,6 +450,34 @@ func (c *conn) InsertTaskNote(ctx context.Context, note shared.TaskNote) error {
 	return err
 }
 
+// taskNotesReadLimit bounds ListTaskNotes so a long note history cannot bloat
+// task_read; the most recent notes are kept.
+const taskNotesReadLimit = 100
+
+// ListTaskNotes returns one task's notes in chronological order (oldest first),
+// keeping the most recent taskNotesReadLimit entries.
+func (c *conn) ListTaskNotes(ctx context.Context, taskID string) ([]shared.TaskNote, error) {
+	rows, err := c.query(ctx,
+		`SELECT id, task_id, author_id, text, created_at FROM (
+			SELECT id, task_id, author_id, text, created_at, rowid AS rid
+			FROM task_notes WHERE task_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?
+		) ORDER BY created_at ASC, rid ASC`,
+		taskID, taskNotesReadLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.TaskNote{}
+	for rows.Next() {
+		var note shared.TaskNote
+		if err := rows.Scan(&note.ID, &note.TaskID, &note.AuthorID, &note.Text, &note.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, note)
+	}
+	return out, rows.Err()
+}
+
 func (c *conn) UpdateTask(ctx context.Context, t shared.Task) error {
 	// issue_id/project_id are immutable here: a task stays under its issue
 	// (and therefore project) even if the caller mutates a stale struct.
@@ -406,9 +489,11 @@ func (c *conn) UpdateTask(ctx context.Context, t shared.Task) error {
 		}
 	}
 	_, err := c.exec(ctx,
-		`UPDATE tasks SET title = ?, description = ?, completion_criteria = ?, brief = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE tasks SET title = ?, description = ?, completion_criteria = ?, brief = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, thread_root_id = ?, dispatch_message_id = ?, dispatch_room_id = ?, updated_at = ? WHERE id = ?`,
 		t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status, nullable(t.OwnerAgentID),
-		t.Branch, t.MRURL, t.DependsOn, t.UpdatedAt, t.ID)
+		t.Branch, t.MRURL, t.DependsOn,
+		nullable(t.ThreadRootID), nullable(t.DispatchMessageID), nullable(t.DispatchRoomID),
+		t.UpdatedAt, t.ID)
 	return err
 }
 

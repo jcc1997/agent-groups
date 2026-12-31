@@ -480,7 +480,7 @@ describe('issue list empty states and create dialog', () => {
     expect(hub.writes()).toEqual([])
 
     await titleInput.setValue('  新 issue  ')
-    await dialog.get('[data-testid="issue-goal-input"]').setValue('背景和想要的结果')
+    await dialog.get('[data-testid="issue-goal-input"]').setValue('背景和目标')
     await trackSelect.setValue('前端')
     await prioritySelect.setValue('high')
     await leaderSelect.setValue('leader-a')
@@ -495,7 +495,7 @@ describe('issue list empty states and create dialog', () => {
     expect(writes[0]).toMatchObject({ method: 'POST', path: '/api/v1/projects/proj-1/issues' })
     expect(writes[0]!.body).toEqual({
       title: '新 issue',
-      goal: '背景和想要的结果',
+      goal: '背景和目标',
       track: '前端',
       priority: 'high',
       ownerAgentId: 'leader-a',
@@ -855,6 +855,10 @@ describe('issue list layout feedback 114-115', () => {
     fs.readFileSync(path.join(process.cwd(), 'src/components/project/IssueList.vue'), 'utf8')
   const desktopProjectSource = () =>
     fs.readFileSync(path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'), 'utf8')
+  const listSurfaceSource = () =>
+    fs.readFileSync(path.join(process.cwd(), 'src/components/ui/ListSurface.vue'), 'utf8')
+  const appCssSource = () =>
+    fs.readFileSync(path.join(process.cwd(), 'src/styles/app.css'), 'utf8')
   const gridColumns = (source: string): string[] => {
     const match = source.match(/grid-template-columns:\s*([^;]+);/)
     if (!match) throw new Error('grid-template-columns missing')
@@ -934,22 +938,28 @@ describe('issue list layout feedback 114-115', () => {
     const source = issueListSource()
     expect(source).toMatch(/\.issue-list-head,\s*\.issue-row\s*\{[^}]*grid-template-columns:/s)
     expect(source).toMatch(/\.issue-list-head,\s*\.issue-row\s*\{[^}]*min-width:\s*760px/s)
-    expect(source).toMatch(/\.issue-list\s*\{[^}]*overflow-x:\s*auto/s)
+    // The shared ListSurface owns the horizontal scroll model.
+    expect(listSurfaceSource()).toMatch(/\.ui-list-surface--scroll\s*\{[^}]*overflow:\s*auto/s)
     expect(source).toMatch(/\.issue-row-title\s*\{[^}]*min-width:\s*0/s)
   })
 
   it('147 gives issue-list its own bounded scroll container with a sticky header', async () => {
     const source = issueListSource()
-    const listRule = source.match(/\.issue-list\s*\{([^}]*)\}/)
-    expect(listRule, '.issue-list rule').toBeTruthy()
-    const body = listRule![1]!
-    expect(body).toMatch(/max-height:\s*(min\([^)]*\)|\d+px)/)
-    expect(body).toMatch(/overflow-y:\s*auto/)
-    expect(body).toMatch(/border:\s*1px solid var\(--hair\)/)
-    expect(body).toMatch(/border-radius:/)
-    expect(body).toMatch(/background:/)
-    const headRule = source.match(/\.issue-list-head\s*\{([^}]*)\}/)
-    expect(headRule, '.issue-list-head rule').toBeTruthy()
+    // Surface + sticky-head primitives are now shared (ListSurface + .ui-list-head).
+    const surface = listSurfaceSource()
+    const surfaceRule = surface.match(/\.ui-list-surface\s*\{([^}]*)\}/)
+    expect(surfaceRule, '.ui-list-surface rule').toBeTruthy()
+    expect(surfaceRule![1]!).toMatch(/border:\s*1px solid var\(--hair\)/)
+    expect(surfaceRule![1]!).toMatch(/border-radius:/)
+    expect(surfaceRule![1]!).toMatch(/background:/)
+    const scrollRule = surface.match(/\.ui-list-surface--scroll\s*\{([^}]*)\}/)
+    expect(scrollRule, '.ui-list-surface--scroll rule').toBeTruthy()
+    expect(scrollRule![1]!).toMatch(/max-height:\s*(min\([^)]*\)|\d+px)/)
+    expect(scrollRule![1]!).toMatch(/overflow:\s*auto/)
+    expect(source).toMatch(/<ListSurface[^>]*test-id="issue-list"/s)
+    expect(source).toMatch(/class="ui-list-head issue-list-head"/)
+    const headRule = appCssSource().match(/\.ui-list-head\s*\{([^}]*)\}/)
+    expect(headRule, '.ui-list-head rule').toBeTruthy()
     expect(headRule![1]).toMatch(/position:\s*sticky/)
     expect(headRule![1]).toMatch(/top:\s*0/)
     expect(headRule![1]).toMatch(/background:/)

@@ -1,3 +1,11 @@
+---
+id: chat-requirements
+title: 聊需求
+description: Boss 带来新想法或想改方向时，一问一答聊清目标、范围和白板；首次设置完成后主动开聊，已有项目先自己了解并提 Track 分法和 Playbook 初稿。
+defaultRoles: [cos]
+order: 1
+---
+
 # 聊需求
 
 **什么时候用：** Boss 带来新想法、想改方向，或者首次设置完成要开聊时，要聊清新目标、范围或白板。

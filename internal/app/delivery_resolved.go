@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"sort"
 
 	"agent-groups/internal/domain/rooms"
 	"agent-groups/internal/domain/shared"
@@ -122,10 +121,7 @@ func (a *App) advanceResolvedWatermarkLocked(ctx context.Context, agentID, roomI
 		return
 	}
 
-	newSeq := start
-	prefixCount := 0
-	covered := map[string]bool{}
-	var stopped map[string]any
+	inputs := make([]resolvedPrefixMessage, 0, len(msgs))
 	for _, m := range msgs {
 		// Messages not delivered to this agent (other threads in an office,
 		// or its own messages) must not block the resolved prefix.
@@ -134,52 +130,43 @@ func (a *App) advanceResolvedWatermarkLocked(ctx context.Context, agentID, roomI
 			a.log.Warn("resolved watermark: visibility read failed", "agentId", agentID, "messageId", m.ID, "error", verr)
 			return
 		}
-		if !visible {
-			continue
-		}
-		switch {
-		case cov.pending[m.ID]:
-			stopped = map[string]any{"seq": m.Seq, "messageId": m.ID, "reason": "pending"}
-		case !cov.resolved[m.ID]:
-			stopped = map[string]any{"seq": m.Seq, "messageId": m.ID, "reason": "unresolved"}
-		}
-		if stopped != nil {
-			break
-		}
-		newSeq = m.Seq
-		prefixCount++
-		for _, id := range cov.resolvedBy[m.ID] {
-			covered[id] = true
-		}
+		inputs = append(inputs, resolvedPrefixMessage{
+			ID:         m.ID,
+			Seq:        m.Seq,
+			Visible:    visible,
+			Pending:    cov.pending[m.ID],
+			Resolved:   cov.resolved[m.ID],
+			ResolvedBy: cov.resolvedBy[m.ID],
+		})
 	}
-	if newSeq <= start {
+	outcome := deliveryCoordinatorResolvedPrefix(start, inputs)
+	if outcome.NewSeq <= start {
 		return
 	}
-	if err := a.store.CursorSet(ctx, agentID, resolvedScope(roomID), newSeq, nowString()); err != nil {
+	if err := a.store.CursorSet(ctx, agentID, resolvedScope(roomID), outcome.NewSeq, nowString()); err != nil {
 		a.log.Warn("resolved watermark: persist failed", "agentId", agentID, "roomId", roomID, "error", err)
 		return
 	}
-	deliveryIDs := make([]string, 0, len(covered))
-	for id := range covered {
-		deliveryIDs = append(deliveryIDs, id)
-	}
-	sort.Strings(deliveryIDs)
 	detail := map[string]any{
 		"roomId":             roomID,
 		"from":               start,
-		"to":                 newSeq,
-		"prefixCount":        prefixCount,
-		"coveredDeliveryIds": deliveryIDs,
+		"to":                 outcome.NewSeq,
+		"prefixCount":        outcome.PrefixCount,
+		"coveredDeliveryIds": outcome.CoveredDeliveryIDs,
 		"source":             "dead_letter",
 	}
-	if stopped != nil {
-		detail["stoppedAt"] = stopped
+	if outcome.Stopped != nil {
+		detail["stoppedAt"] = map[string]any{
+			"seq":       outcome.Stopped.Seq,
+			"messageId": outcome.Stopped.MessageID,
+			"reason":    outcome.Stopped.Reason,
+		}
 	}
 	if err := a.auditWith(ctx, a.store, "system", "cursor.resolved_advanced", agentID, roomID, "", detail); err != nil {
 		a.log.Warn("resolved watermark: audit write failed", "agentId", agentID, "roomId", roomID, "error", err)
 	}
 	a.log.Info("resolved watermark advanced", "agentId", agentID, "roomId", roomID,
-		"from", start, "to", newSeq, "coveredDeliveries", len(deliveryIDs))
+		"from", start, "to", outcome.NewSeq, "coveredDeliveries", len(outcome.CoveredDeliveryIDs))
 }
 
 // countMessagesAtOrBelow counts the walked messages whose seq is <= newSeq.
