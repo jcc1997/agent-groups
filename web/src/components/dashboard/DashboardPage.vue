@@ -155,11 +155,31 @@ function openPending(item: DashboardPendingRequest): void {
   else window.open(path, '_blank', 'noopener,noreferrer')
 }
 
+type DashboardField = 'summary' | 'leaders' | 'series' | 'pending'
+type DashboardActivityKind = 'agents' | 'approvals'
+
+/**
+ * Per-field request counters. Every fetch claims the fields it writes; a
+ * response only lands if no newer fetch has claimed that field since. So an
+ * older slow response can never overwrite newer data, whichever path it came from.
+ */
+const fieldSeq: Record<DashboardField, number> = { summary: 0, leaders: 0, series: 0, pending: 0 }
+
+function claim(...fields: DashboardField[]): Record<DashboardField, number> {
+  for (const field of fields) fieldSeq[field] += 1
+  return { ...fieldSeq }
+}
+
+function isLatest(field: DashboardField, token: number): boolean {
+  return fieldSeq[field] === token
+}
+
 async function refresh(): Promise<void> {
   const seq = ++loadSeq
   loading.value = true
   error.value = ''
   const pid = projectId.value || undefined
+  const token = claim('summary', 'leaders', 'series', 'pending')
   try {
     const [summaryData, leaderList, seriesData, pendingList] = await Promise.all([
       getDashboardSummary(),
@@ -168,10 +188,10 @@ async function refresh(): Promise<void> {
       getDashboardPending(pid),
     ])
     if (seq !== loadSeq) return
-    summary.value = summaryData
-    leaders.value = leaderList
-    series.value = seriesData
-    pending.value = pendingList
+    if (isLatest('summary', token.summary)) summary.value = summaryData
+    if (isLatest('leaders', token.leaders)) leaders.value = leaderList
+    if (isLatest('series', token.series)) series.value = seriesData
+    if (isLatest('pending', token.pending)) pending.value = pendingList
     ready.value = true
   } catch (cause) {
     if (seq === loadSeq) error.value = errorMessage(cause)
@@ -185,6 +205,7 @@ async function reloadScoped(): Promise<void> {
   const seq = ++scopedSeq
   error.value = ''
   const pid = projectId.value || undefined
+  const token = claim('leaders', 'series', 'pending')
   try {
     const [leaderList, seriesData, pendingList] = await Promise.all([
       getDashboardLeaders(pid),
@@ -192,14 +213,81 @@ async function reloadScoped(): Promise<void> {
       getDashboardPending(pid),
     ])
     if (seq !== scopedSeq) return
-    leaders.value = leaderList
-    series.value = seriesData
-    pending.value = pendingList
+    if (isLatest('leaders', token.leaders)) leaders.value = leaderList
+    if (isLatest('series', token.series)) series.value = seriesData
+    if (isLatest('pending', token.pending)) pending.value = pendingList
     ready.value = true
   } catch (cause) {
     if (seq === scopedSeq) error.value = errorMessage(cause)
   }
 }
+
+/**
+ * Live refresh after SSE activity. It never shows the skeleton, touches the
+ * loading flag, or resets filters/scroll; it only swaps in the fields it fetched.
+ */
+async function silentRefresh(kinds: ReadonlySet<DashboardActivityKind>): Promise<void> {
+  const fields: DashboardField[] = []
+  if (kinds.has('agents')) fields.push('summary', 'leaders')
+  if (kinds.has('approvals')) fields.push('pending')
+  if (!fields.length) return
+  const pid = projectId.value || undefined
+  const token = claim(...fields)
+  const jobs: Array<Promise<void>> = []
+  if (fields.includes('summary')) {
+    jobs.push(
+      getDashboardSummary().then((data) => {
+        if (isLatest('summary', token.summary)) summary.value = data
+      }),
+    )
+  }
+  if (fields.includes('leaders')) {
+    jobs.push(
+      getDashboardLeaders(pid).then((list) => {
+        if (isLatest('leaders', token.leaders)) leaders.value = list
+      }),
+    )
+  }
+  if (fields.includes('pending')) {
+    jobs.push(
+      getDashboardPending(pid).then((list) => {
+        if (isLatest('pending', token.pending)) pending.value = list
+      }),
+    )
+  }
+  try {
+    await Promise.all(jobs)
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  }
+}
+
+// Coalesce SSE bursts: the first event opens a window; everything arriving in it
+// becomes one refresh per kind when the window closes.
+const ACTIVITY_COALESCE_MS = 1000
+const activityKinds = new Set<DashboardActivityKind>()
+let activityTimer: ReturnType<typeof setTimeout> | null = null
+
+function flushActivity(): void {
+  activityTimer = null
+  const kinds = new Set(activityKinds)
+  activityKinds.clear()
+  if (kinds.size) void silentRefresh(kinds)
+}
+
+function noteActivity(kind: DashboardActivityKind): void {
+  activityKinds.add(kind)
+  if (activityTimer === null) activityTimer = setTimeout(flushActivity, ACTIVITY_COALESCE_MS)
+}
+
+watch(
+  () => events.dashboardAgentsSeq,
+  () => noteActivity('agents'),
+)
+watch(
+  () => events.dashboardApprovalsSeq,
+  () => noteActivity('approvals'),
+)
 
 watch(projectId, () => {
   void reloadScoped()
@@ -227,6 +315,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
   timer = null
+  // Leaving the page cancels any pending live refresh.
+  if (activityTimer !== null) clearTimeout(activityTimer)
+  activityTimer = null
+  activityKinds.clear()
 })
 </script>
 

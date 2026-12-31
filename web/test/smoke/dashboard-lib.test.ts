@@ -20,7 +20,7 @@ describe('dashboard unknown-data helpers', () => {
     expect(formatUptime(null)).toBe('未知')
     expect(formatUptime(undefined)).toBe('未知')
     expect(formatUptime(Number.NaN)).toBe('未知')
-    expect(formatUptime(0)).toBe('—')
+    expect(formatUptime(0)).toBe('刚启动')
   })
 
   it('marks the token data start only when the selected range begins before it', () => {
@@ -56,7 +56,7 @@ describe('dashboard formatting helpers', () => {
     expect(formatTokenTotal(12_345)).toBe('12.3k')
     expect(formatTokenTotal(2_500_000)).toBe('2.5M')
 
-    expect(formatUptime(0)).toBe('—')
+    expect(formatUptime(0)).toBe('刚启动')
     expect(formatUptime(30)).toBe('30 秒')
     expect(formatUptime(90)).toBe('1 分钟')
     expect(formatUptime(5400)).toBe('1 小时 30 分')

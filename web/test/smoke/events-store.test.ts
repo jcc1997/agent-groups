@@ -88,6 +88,63 @@ describe('events store SSE handling', () => {
     events.stop()
   })
 
+  it('signals dashboard activity for agent state and request/decision cards only', async () => {
+    stubGlobalLoaders()
+    const stream = pendingResponse()
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(stream.response)))
+    const events = useEventsStore()
+    events.start()
+    await flush()
+    const agentsBefore = events.dashboardAgentsSeq
+    const approvalsBefore = events.dashboardApprovalsSeq
+
+    stream.push(frame('1', 'agent.status', { agentId: 'agent-x', status: 'idle' }))
+    await flush()
+    expect(events.dashboardAgentsSeq).toBe(agentsBefore + 1)
+
+    stream.push(frame('2', 'agent.working', { agentId: 'agent-x', working: true }))
+    await flush()
+    expect(events.dashboardAgentsSeq).toBe(agentsBefore + 2)
+    expect(events.dashboardApprovalsSeq).toBe(approvalsBefore)
+
+    // Plain text does not touch the approval list.
+    stream.push(
+      frame('3', 'message.created', {
+        roomId: 'room-d',
+        message: { id: 'plain-1', seq: 1, author: 'l', authorKind: 'leader', kind: 'text', content: ['hi'] },
+      }),
+    )
+    await flush()
+    expect(events.dashboardApprovalsSeq).toBe(approvalsBefore)
+
+    stream.push(
+      frame('4', 'message.created', {
+        roomId: 'room-d',
+        message: {
+          id: 'req-1', seq: 2, author: 'l', authorKind: 'leader', kind: 'text',
+          content: [{ type: 'request', kind: 'handback', taskId: 't1', body: 'done' }],
+        },
+      }),
+    )
+    await flush()
+    expect(events.dashboardApprovalsSeq).toBe(approvalsBefore + 1)
+
+    stream.push(
+      frame('5', 'message.updated', {
+        roomId: 'room-d',
+        message: {
+          id: 'dec-1', seq: 3, author: 'boss', authorKind: 'boss', kind: 'text',
+          content: [{ type: 'decision', request: 'req-1', approve: true }],
+        },
+      }),
+    )
+    await flush()
+    expect(events.dashboardApprovalsSeq).toBe(approvalsBefore + 2)
+    expect(events.dashboardAgentsSeq).toBe(agentsBefore + 2)
+
+    events.stop()
+  })
+
   it('does not raise unread when message.updated arrives for a room never loaded', async () => {
     stubGlobalLoaders()
     const stream = pendingResponse()

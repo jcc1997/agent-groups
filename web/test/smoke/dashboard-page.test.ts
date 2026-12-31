@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Project } from '../../src/api/types'
+import { useEventsStore } from '../../src/stores/events'
 import { useProjectsStore } from '../../src/stores/projects'
 
 const mocks = vi.hoisted(() => ({
@@ -261,5 +262,142 @@ describe('DashboardPage', () => {
     const failed = mountPage()
     await flushPromises()
     expect(failed.find('[data-testid="dash-error"]').exists()).toBe(true)
+  })
+})
+
+describe('DashboardPage live refresh', () => {
+  beforeEach(() => {
+    // Fake only the timers the page uses; flushPromises relies on setImmediate.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('re-fetches summary and leaders when agent status or working state changes', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    mocks.getDashboardSummary.mockClear()
+    mocks.getDashboardLeaders.mockClear()
+    mocks.getDashboardPending.mockClear()
+    mocks.getDashboardSeries.mockClear()
+
+    useEventsStore().dashboardAgentsSeq += 1
+    await flushPromises()
+    expect(mocks.getDashboardSummary).not.toHaveBeenCalled() // still inside the coalescing window
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(mocks.getDashboardSummary).toHaveBeenCalledTimes(1)
+    expect(mocks.getDashboardLeaders).toHaveBeenCalledTimes(1)
+    expect(mocks.getDashboardPending).not.toHaveBeenCalled()
+    expect(mocks.getDashboardSeries).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('merges a burst of events into one refresh per kind', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    mocks.getDashboardSummary.mockClear()
+    mocks.getDashboardPending.mockClear()
+
+    const events = useEventsStore()
+    for (let seq = 1; seq <= 5; seq += 1) {
+      events.dashboardAgentsSeq += 1
+      events.dashboardApprovalsSeq += 1
+      await flushPromises()
+    }
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(mocks.getDashboardSummary).toHaveBeenCalledTimes(1)
+    expect(mocks.getDashboardPending).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('re-fetches pending only when a request or decision card arrives', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    mocks.getDashboardSummary.mockClear()
+    mocks.getDashboardLeaders.mockClear()
+    mocks.getDashboardPending.mockClear()
+    mocks.getDashboardPending.mockResolvedValueOnce([])
+
+    useEventsStore().dashboardApprovalsSeq += 1
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+
+    expect(mocks.getDashboardPending).toHaveBeenCalledTimes(1)
+    expect(mocks.getDashboardSummary).not.toHaveBeenCalled()
+    expect(mocks.getDashboardLeaders).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="dash-pending-empty"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('updates counts in place without showing the skeleton', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-status-working"]').text()).toContain('2')
+
+    mocks.getDashboardSummary.mockResolvedValueOnce({ ...SUMMARY, working: 7 })
+    useEventsStore().dashboardAgentsSeq += 1
+    await flushPromises()
+    // Nothing is replaced by the skeleton while the refresh is pending.
+    expect(wrapper.find('[data-testid="dash-status-working"]').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="dash-status-working"]').text()).toContain('7')
+    wrapper.unmount()
+  })
+
+  it('does not let a slower, older response overwrite a newer one', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    let resolveOld!: (value: typeof SUMMARY) => void
+    mocks.getDashboardSummary.mockImplementationOnce(
+      () => new Promise<typeof SUMMARY>((resolve) => { resolveOld = resolve }),
+    )
+    const events = useEventsStore()
+    events.dashboardAgentsSeq += 1
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1000) // first refresh now in flight, unresolved
+
+    mocks.getDashboardSummary.mockResolvedValueOnce({ ...SUMMARY, working: 9 })
+    events.dashboardAgentsSeq += 1
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-status-working"]').text()).toContain('9')
+
+    resolveOld({ ...SUMMARY, working: 1 }) // the older response arrives last
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-status-working"]').text()).toContain('9')
+    wrapper.unmount()
+  })
+
+  it('cancels a pending live refresh when the page is left', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    mocks.getDashboardSummary.mockClear()
+    mocks.getDashboardLeaders.mockClear()
+
+    useEventsStore().dashboardAgentsSeq += 1
+    await flushPromises()
+    wrapper.unmount()
+    await vi.advanceTimersByTimeAsync(5000)
+
+    expect(mocks.getDashboardSummary).not.toHaveBeenCalled()
+    expect(mocks.getDashboardLeaders).not.toHaveBeenCalled()
+  })
+
+  it('shows a just-started Leader as 刚启动 (0 seconds), not 未知', async () => {
+    mocks.getDashboardLeaders.mockResolvedValue([{ ...LEADERS[0], uptimeSeconds: 0 }])
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-leader-uptime"]').text()).toBe('刚启动')
+    expect(wrapper.find('[data-testid="dash-leader-uptime-note"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })

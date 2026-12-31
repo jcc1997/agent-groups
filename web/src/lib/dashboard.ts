@@ -28,6 +28,7 @@ export function formatTokenTotal(total: number): string {
 /** Caption under an unknown runtime duration: uptime only starts recording at the next launch. */
 export const UPTIME_UNKNOWN_LABEL = '未知'
 export const UPTIME_UNKNOWN_HINT = '从下次启动起记录'
+export const UPTIME_JUST_STARTED_LABEL = '刚启动'
 
 /**
  * Runtime/session duration in seconds -> human-readable copy.
@@ -38,7 +39,8 @@ export function formatUptime(seconds: number | null | undefined): string {
     return UPTIME_UNKNOWN_LABEL
   }
   const value = Math.max(0, Math.floor(seconds))
-  if (value <= 0) return '—'
+  // Zero means the runtime was just started, which is a real value, not unknown.
+  if (value <= 0) return UPTIME_JUST_STARTED_LABEL
   if (value < 60) return `${value} 秒`
   const minutes = Math.floor(value / 60)
   if (minutes < 60) return `${minutes} 分钟`
