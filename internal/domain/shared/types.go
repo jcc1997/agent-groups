@@ -1076,7 +1076,7 @@ type WorkOverviewIssue struct {
 	// Derived read-only progress fields (#66 T1). All are optional so existing
 	// consumers keep the old shape when they are empty.
 	//
-	//   stage       developing|awaiting_gate|gate_passed|awaiting_evidence|awaiting_boss|accepted
+	//   stage       developing|awaiting_gate|gate_passed|awaiting_evidence|awaiting_acceptance|accepted
 	//   lastUpdate  newest issue/task updatedAt
 	//   waitingOn   cos|issue|leader (who the issue is blocked on, if anyone)
 	//   branch/mrUrl newest non-empty task branch / PR link

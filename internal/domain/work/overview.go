@@ -7,12 +7,12 @@ import "agent-groups/internal/domain/shared"
 // (StageAwaitingGate, StageGatePassed) stay reserved until the #51 gate
 // projection is wired (WorkOverview.Gate is nil in the MVP).
 const (
-	StageDeveloping       = "developing"
-	StageAwaitingGate     = "awaiting_gate"
-	StageGatePassed       = "gate_passed"
-	StageAwaitingEvidence = "awaiting_evidence"
-	StageAwaitingBoss     = "awaiting_boss"
-	StageAccepted         = "accepted"
+	StageDeveloping         = "developing"
+	StageAwaitingGate       = "awaiting_gate"
+	StageGatePassed         = "gate_passed"
+	StageAwaitingEvidence   = "awaiting_evidence"
+	StageAwaitingAcceptance = "awaiting_acceptance"
+	StageAccepted           = "accepted"
 )
 
 // WorkOverview attention item kinds, ordered from most to least urgent by
@@ -56,7 +56,7 @@ func AttentionKindRank(kind string) int {
 //
 //   - accepted                              -> accepted
 //   - cancelled (not listed as in progress) -> ""
-//   - undecided Final Rollup request         -> awaiting_boss
+//   - undecided Final Rollup request         -> awaiting_acceptance
 //   - every task terminal with >= 1 done     -> awaiting_evidence
 //   - otherwise                              -> developing
 //
@@ -70,7 +70,7 @@ func DeriveIssueStage(issueStatus string, hasPendingFinalRollup bool, tasks []sh
 		return ""
 	}
 	if hasPendingFinalRollup {
-		return StageAwaitingBoss
+		return StageAwaitingAcceptance
 	}
 	if len(tasks) == 0 {
 		return StageDeveloping

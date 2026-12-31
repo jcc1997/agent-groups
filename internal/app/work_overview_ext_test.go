@@ -119,7 +119,7 @@ func TestWorkOverviewIssueStageAndFields(t *testing.T) {
 	}
 
 	c := workOverviewIssueSummary(t, ov, issueC.ID)
-	if c.Stage != work.StageAwaitingBoss || c.WaitingOn != "cos" || c.PendingRequest == nil {
+	if c.Stage != work.StageAwaitingAcceptance || c.WaitingOn != "cos" || c.PendingRequest == nil {
 		t.Fatalf("issue C stage/waitingOn/pending = %q/%q/%+v", c.Stage, c.WaitingOn, c.PendingRequest)
 	}
 
