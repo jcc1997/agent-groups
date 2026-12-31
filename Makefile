@@ -16,8 +16,13 @@ web:
 # Host build for local dev/tests. All flags (CGO_ENABLED=0, -trimpath,
 # -buildvcs=false, ldflags) live in scripts/lib/gobuild.sh and are shared with
 # build-linux, release and node-dist.
+# `ag` and `agent-groups` are the same binary (#107): bin/ag is a relative
+# symlink to bin/agent-groups so either name works from this checkout (the
+# installer creates both names in ~/.local/bin; argv[0] does not change the CLI
+# behaviour — cmd/agent-groups dispatches on os.Args[1:] only).
 build: web
 	GOOS="$(GOOS)" GOARCH="$(GOARCH)" ./scripts/build-binary.sh "$(VERSION)" bin/agent-groups
+	ln -sfn agent-groups bin/ag
 
 # Manual Linux x86_64 build (with embedded web) for another host, e.g. macOS.
 build-linux: web
@@ -91,6 +96,7 @@ test-helpers:
 	bash scripts/test-dev-task-scripts.sh
 	bash scripts/test-dev-gc-worktrees.sh
 	bash scripts/test-dev-migrate-repo.sh
+	bash scripts/test-install-node.sh
 	bash scripts/test-deploy-backup.sh
 	bash scripts/test-release-record.sh
 

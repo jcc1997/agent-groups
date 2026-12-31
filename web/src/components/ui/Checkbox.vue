@@ -84,7 +84,7 @@ function onChange(event: Event): void {
 .ui-checkbox__input:focus-visible {
   outline: none;
   border-color: var(--copper);
-  box-shadow: 0 0 0 3px rgba(160, 78, 44, .16);
+  box-shadow: var(--focus-ring);
 }
 .ui-checkbox__check {
   position: absolute;
@@ -95,7 +95,7 @@ function onChange(event: Event): void {
   pointer-events: none;
 }
 .ui-checkbox__label {
-  font-size: 12px;
+  font-size: var(--font-size-md);
   color: var(--ink);
 }
 </style>

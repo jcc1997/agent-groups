@@ -17,7 +17,12 @@ import (
 //   - the bounded site-change / node-revoke cancellation marker table (TTL
 //     10 minutes, max 4096 entries, oldest evicted first);
 //   - the retry-budget policy (error class, attempts/age limits, requeue
-//     anchor).
+//     anchor);
+//   - the in-flight room set (rooms whose delivery envelope is currently
+//     being handed to a runtime agent);
+//   - the pending-delivery auto-drain scheduling state: pending/kick signal
+//     sets and the per-agent retry state (failures, next attempt, in-flight
+//     flag, pending recheck/kick, exponential backoff policy).
 //
 // Persistent delivery rows and wire sends stay in the App/store/replay paths;
 // this module is the single owner of the in-memory state and pure policy above
@@ -30,6 +35,23 @@ type deliveryCoordinator struct {
 	cancelled map[string]deliveryCancelMarker
 
 	budgetCfg deliveryBudgetConfig
+
+	// inflight tracks rooms whose delivery envelope is currently being handed
+	// to the runtime; agents may call room_say during that turn even though the
+	// cursor catch-up is persisted right after Send returns.
+	inflightMu sync.Mutex
+	inflight   map[string]map[string]bool
+
+	// Auto-drain scheduler state. pendingTracked/pendingKicked are signal sets
+	// filled by notePendingDelivery/kickPendingDrain and drained by the loop via
+	// mergePendingSignals; pendingStates is the per-agent retry state owned by
+	// the single auto-drain loop goroutine. pendingMu guards all three.
+	pendingMu      sync.Mutex
+	pendingTracked map[string]bool
+	pendingKicked  map[string]bool
+	pendingStates  map[string]*pendingRetryState
+	pendingBase    time.Duration
+	pendingMax     time.Duration
 }
 
 // deliveryCancelMarker records why a row was cancelled by a site change /
@@ -90,13 +112,24 @@ type deliveryBudgetConfig struct {
 	backpressureMaxAge      time.Duration
 	transportMaxAttempts    int
 	transportMaxAge         time.Duration
+
+	// pendingRetryBase / pendingRetryMax bound the auto-drain exponential
+	// backoff; zero values fall back to the defaults.
+	pendingRetryBase time.Duration
+	pendingRetryMax  time.Duration
 }
 
 func newDeliveryCoordinator(cfg deliveryBudgetConfig) *deliveryCoordinator {
 	return &deliveryCoordinator{
-		locks:     map[string]*sync.Mutex{},
-		cancelled: map[string]deliveryCancelMarker{},
-		budgetCfg: cfg,
+		locks:          map[string]*sync.Mutex{},
+		cancelled:      map[string]deliveryCancelMarker{},
+		budgetCfg:      cfg,
+		inflight:       map[string]map[string]bool{},
+		pendingTracked: map[string]bool{},
+		pendingKicked:  map[string]bool{},
+		pendingStates:  map[string]*pendingRetryState{},
+		pendingBase:    cfg.pendingRetryBase,
+		pendingMax:     cfg.pendingRetryMax,
 	}
 }
 
@@ -297,4 +330,282 @@ func deliveryBudgetAnchor(row shared.Delivery) (time.Time, bool) {
 		}
 	}
 	return anchor, !anchor.IsZero()
+}
+
+// ----- in-flight rooms -----
+
+// setInflight marks rooms as being delivered to agentID right now.
+func (c *deliveryCoordinator) setInflight(agentID string, rooms ...string) {
+	c.inflightMu.Lock()
+	defer c.inflightMu.Unlock()
+	if c.inflight == nil {
+		c.inflight = map[string]map[string]bool{}
+	}
+	set := c.inflight[agentID]
+	if set == nil {
+		set = map[string]bool{}
+		c.inflight[agentID] = set
+	}
+	for _, roomID := range rooms {
+		if roomID != "" {
+			set[roomID] = true
+		}
+	}
+}
+
+// clearInflight forgets every in-flight room for agentID.
+func (c *deliveryCoordinator) clearInflight(agentID string) {
+	c.inflightMu.Lock()
+	delete(c.inflight, agentID)
+	c.inflightMu.Unlock()
+}
+
+// isInflight reports whether roomID is currently in flight for agentID.
+func (c *deliveryCoordinator) isInflight(agentID, roomID string) bool {
+	c.inflightMu.Lock()
+	defer c.inflightMu.Unlock()
+	return c.inflight[agentID][roomID]
+}
+
+// hasInflight reports whether any room is currently in flight for agentID.
+func (c *deliveryCoordinator) hasInflight(agentID string) bool {
+	c.inflightMu.Lock()
+	defer c.inflightMu.Unlock()
+	return len(c.inflight[agentID]) > 0
+}
+
+// ----- pending-delivery auto-drain scheduling state -----
+
+const (
+	defaultPendingRetryBase = 500 * time.Millisecond
+	defaultPendingRetryMax  = 30 * time.Second
+)
+
+// pendingRetryState is the auto-drain scheduler state for one agent. The
+// single auto-drain loop goroutine is the only writer; pendingMu guards it so
+// signal enqueueing and tests can touch it safely.
+type pendingRetryState struct {
+	failures    int
+	nextAt      time.Time
+	inFlight    bool
+	kickPending bool // fresh capacity event arrived while a drain was in flight
+	recheck     bool // a pending note arrived while a drain was in flight
+}
+
+// pendingDrainResult reports the outcome of one drain goroutine back to the
+// auto-drain loop.
+type pendingDrainResult struct {
+	agentID   string
+	remaining bool
+}
+
+// notePendingDelivery records that agentID has pending rows to retry after a
+// transport-class failure (or new rows persisted behind an older pending one).
+// It only sets the signal; the auto-drain loop folds it into the agent state on
+// its next pass via mergePendingSignals.
+func (c *deliveryCoordinator) notePendingDelivery(agentID string) {
+	c.pendingMu.Lock()
+	if c.pendingTracked == nil {
+		c.pendingTracked = map[string]bool{}
+	}
+	c.pendingTracked[agentID] = true
+	c.pendingMu.Unlock()
+}
+
+// kickPendingDrain records that runtime capacity just freed for agentID so the
+// auto-drain loop rechecks it promptly and resets its backoff.
+func (c *deliveryCoordinator) kickPendingDrain(agentID string) {
+	c.pendingMu.Lock()
+	if c.pendingKicked == nil {
+		c.pendingKicked = map[string]bool{}
+	}
+	c.pendingKicked[agentID] = true
+	c.pendingMu.Unlock()
+}
+
+// pendingRetryDelay returns base * 2^(failures-1), bounded to max.
+func (c *deliveryCoordinator) pendingRetryDelay(failures int) time.Duration {
+	base := c.pendingBase
+	if base <= 0 {
+		base = defaultPendingRetryBase
+	}
+	max := c.pendingMax
+	if max <= 0 {
+		max = defaultPendingRetryMax
+	}
+	if max < base {
+		max = base
+	}
+	if failures < 1 {
+		failures = 1
+	}
+	d := base
+	for i := 1; i < failures; i++ {
+		if d >= max || d > max/2 {
+			return max
+		}
+		d *= 2
+	}
+	if d > max {
+		return max
+	}
+	return d
+}
+
+// mergePendingSignals folds the pending/kick signal sets into the per-agent
+// states map as of now.
+func (c *deliveryCoordinator) mergePendingSignals(now time.Time) {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	tracked := c.pendingTracked
+	kicked := c.pendingKicked
+	c.pendingTracked = map[string]bool{}
+	c.pendingKicked = map[string]bool{}
+	if len(tracked) == 0 && len(kicked) == 0 {
+		return
+	}
+	if c.pendingStates == nil {
+		c.pendingStates = map[string]*pendingRetryState{}
+	}
+	for id := range tracked {
+		st := c.pendingStates[id]
+		if st == nil {
+			c.pendingStates[id] = &pendingRetryState{failures: 1, nextAt: now.Add(c.pendingRetryDelay(1))}
+			continue
+		}
+		if st.inFlight {
+			st.recheck = true
+		}
+	}
+	for id := range kicked {
+		st := c.pendingStates[id]
+		if st == nil {
+			st = &pendingRetryState{}
+			c.pendingStates[id] = st
+		}
+		st.failures = 0
+		if st.inFlight {
+			st.kickPending = true
+			st.recheck = true
+		} else {
+			st.nextAt = time.Time{}
+		}
+	}
+}
+
+// applyDrainResult folds one finished drain outcome into the agent's state as
+// of now.
+func (c *deliveryCoordinator) applyDrainResult(res pendingDrainResult, now time.Time) {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	st := c.pendingStates[res.agentID]
+	if st == nil {
+		return
+	}
+	st.inFlight = false
+	recheck := st.recheck
+	st.recheck = false
+	kick := st.kickPending
+	st.kickPending = false
+	if !res.remaining && !recheck {
+		delete(c.pendingStates, res.agentID)
+		return
+	}
+	if kick {
+		st.failures = 0
+		st.nextAt = time.Time{}
+		return
+	}
+	if !res.remaining {
+		// A new pending row was recorded while the drain was in flight (after
+		// it released the per-agent lock); recheck promptly. If there are no
+		// rows any more the launch pass drops the state.
+		st.nextAt = time.Time{}
+		return
+	}
+	st.failures++
+	st.nextAt = now.Add(c.pendingRetryDelay(st.failures))
+}
+
+// pendingDrainDue lists agents whose state is not in flight and whose retry
+// time is due at now (a zero nextAt means immediately due).
+func (c *deliveryCoordinator) pendingDrainDue(now time.Time) []string {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	var due []string
+	for id, st := range c.pendingStates {
+		if st.inFlight {
+			continue
+		}
+		if !st.nextAt.IsZero() && st.nextAt.After(now) {
+			continue
+		}
+		due = append(due, id)
+	}
+	return due
+}
+
+// dropPendingState forgets agentID's scheduler state (no pending rows left).
+func (c *deliveryCoordinator) dropPendingState(agentID string) {
+	c.pendingMu.Lock()
+	delete(c.pendingStates, agentID)
+	c.pendingMu.Unlock()
+}
+
+// deferPendingDrain reschedules agentID after its target was not ready: bump
+// the failure count and back off from now.
+func (c *deliveryCoordinator) deferPendingDrain(agentID string, now time.Time) {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	st := c.pendingStates[agentID]
+	if st == nil {
+		return
+	}
+	st.failures++
+	st.nextAt = now.Add(c.pendingRetryDelay(st.failures))
+}
+
+// beginPendingDrain marks agentID's state in flight if it is still present and
+// due at now.
+func (c *deliveryCoordinator) beginPendingDrain(agentID string, now time.Time) bool {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	st := c.pendingStates[agentID]
+	if st == nil || st.inFlight {
+		return false
+	}
+	if !st.nextAt.IsZero() && st.nextAt.After(now) {
+		return false
+	}
+	st.inFlight = true
+	st.nextAt = time.Time{}
+	return true
+}
+
+// nextPendingWakeup returns the earliest scheduled retry time among states
+// waiting on their timer, or the zero time when none is waiting.
+func (c *deliveryCoordinator) nextPendingWakeup() time.Time {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	var earliest time.Time
+	for _, st := range c.pendingStates {
+		if st.inFlight || st.nextAt.IsZero() {
+			continue
+		}
+		if earliest.IsZero() || st.nextAt.Before(earliest) {
+			earliest = st.nextAt
+		}
+	}
+	return earliest
+}
+
+// pendingState returns a copy of agentID's scheduler state (test probe).
+func (c *deliveryCoordinator) pendingState(agentID string) (pendingRetryState, bool) {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	st := c.pendingStates[agentID]
+	if st == nil {
+		return pendingRetryState{}, false
+	}
+	return *st, true
 }

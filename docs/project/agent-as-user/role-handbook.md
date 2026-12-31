@@ -1,6 +1,6 @@
 # 角色手册：CoS / Leader / Niuma（as-built）
 
-2026-12-30 · issue #76（`iss_20261230T033356_d845c4d7`）· 以仓库与源码现状为准（`prompt-v10`）。
+以仓库与源码现状为准（`prompt-v10`）。
 
 本页是三个 Agent 角色的**一页式权威手册**：每个角色负责什么、system prompt 怎么拼、默认挂哪些 skill、能用哪些工具、停下前检查什么。分层与权限的完整规则见 [collaboration.md](../../collaboration.md) §1–§4，工具实现见 [architecture.md](../../architecture.md)。
 
@@ -43,7 +43,7 @@
 - **默认 5 个**（`DefaultCoSSkillIDs`）：`chat-requirements`、`kickoff-project`、`talk-to-leaders`、`review-frame`、`show-boss-page`。
 - 新建 CoS 未传 skills 时取这 5 个；被禁用/删除的默认项跳过，全部不可用得 0 个。
 - 当前实现没有独立的「duty skill」注册表：角色默认 = `Default*SkillIDs` 域常量，每个 agent 的 `config.skills` 才是实际挂载。
-- **候选未挂载**：Hub 知识库初稿提到的 `pj-issue-review`、`cos-work-orchestration`、`grill-requirements`、`model-runtime-fallback` 在当前仓库不存在（`internal/domain/agents/skills/` 只有 9 个内置）。
+- **候选未挂载**：`pj-issue-review`、`cos-work-orchestration`、`grill-requirements`、`model-runtime-fallback` 在当前仓库不存在（`internal/domain/agents/skills/` 只有 9 个内置）。
 
 ### 1.4 tools 与权限边界
 
@@ -125,6 +125,6 @@
 
 ## 4. 与初稿/别处的差异（以源码为准）
 
-- Hub 知识库初稿里的「候选 duty skills」（`pj-issue-review`、`cos-work-orchestration`、`grill-requirements`、`model-runtime-fallback`）、「Leader 额外 4 个 duty skill」「live 挂载 16 个 skill」在当前仓库源码里不存在；本页按仓库现状写：9 个内置（CoS 默认 5 / Leader 默认 3 / Niuma 默认 1）。
+- 「候选 duty skills」（`pj-issue-review`、`cos-work-orchestration`、`grill-requirements`、`model-runtime-fallback`）、「Leader 额外 4 个 duty skill」「live 挂载 16 个 skill」在当前仓库源码里不存在；本页按仓库现状写：9 个内置（CoS 默认 5 / Leader 默认 3 / Niuma 默认 1）。
 - 别处提到的「角色专属 duty skill」在当前实现里就是「角色默认 skill（`Default*SkillIDs`）+ agent `config.skills` 选择」。
 - `tools/list` 对所有角色相同、调用时校验：看到 ≠ 可调用。

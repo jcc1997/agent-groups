@@ -597,11 +597,11 @@ function onAuxClick(event: MouseEvent): void {
   min-width: 0;
   padding: var(--space-2) var(--space-2-5);
   border: 1px solid var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   color: var(--ink);
   font-family: var(--sans);
-  font-size: 13px;
+  font-size: var(--font-size-lg);
   line-height: 1.35;
   text-align: left;
   text-decoration: none;
@@ -611,7 +611,7 @@ button.link-card {
   appearance: none;
 }
 .link-card:hover:not(:disabled) { background: var(--sheet-2); }
-.link-card:focus-visible { outline: 2px solid var(--copper); outline-offset: -2px; }
+.link-card:focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
 .link-card-icon {
   flex: 0 0 auto;
   display: inline-flex;
@@ -639,7 +639,7 @@ button.link-card {
   max-width: 48%;
   min-width: 0;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   line-height: 1.45;
   color: var(--muted);
   white-space: nowrap;

@@ -228,7 +228,7 @@ func (r *Requests) BossDecision(ctx context.Context, roomID string, in shared.Bo
 	r.app.recordBossMessageViewContext(in)
 	msg = r.app.DecorateMessage(ctx, msg)
 	r.app.publish("message.created", map[string]any{"roomId": roomID, "message": msg})
-	r.publishMessageUpdates(ctx, requestDecisionIDs(plans)...)
+	r.publishMessageUpdates(ctx, append(requestDecisionIDs(plans), decisionEvents.messageUpdates...)...)
 	r.app.publishDecisionEvents(decisionEvents)
 	r.app.PublishSiteChanges(ctx, changes)
 	// Boss-authored (as CoS): pass no author agent so the CoS remains an unread

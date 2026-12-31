@@ -200,7 +200,8 @@ func TestAgentFacingPromptAndSkillGuidance(t *testing.T) {
 		"lead-niuma":        {"`task_create`", "`task_assign`", "ownerAgentId 填该 Niuma 的 agentId", "`mentions: [niumaAgentId]`", "空 = 全体 Niuma", "文本里的「@名字」不路由", "`worker_list`", "`lastError`", "`worker_config`", "`worker_restart`", "`worker_continue`", "`worker_reset_session`", "`worker_archive`", "换节点/权限找 CoS"},
 		"do-task":           {"`task_read`", "`playbook_read`", "taskId 填自己的任务"},
 		"kickoff-project":   {"`agent_start`", "Niuma 创建即启动"},
-		"advance-issue":     {"`issue_list`", "`hub_search`", "自检表", "交付范围", "字节数/sha"},
+		"advance-issue":     {"`issue_list`", "`hub_search`", "自检表", "交付范围", "字节数/sha", "不自行合 main", "按项目约定", "issue 验收请求"},
+		"review-frame":      {"验收请求", "沿用现有 request 卡", "不新增 kind", "项目侧合入成功后才", "不进 main"},
 		"write-frame":       {"`issue_update`", "只改 frame"},
 		"chat-requirements": {"`board_edit`", "`board_read`"},
 	}
@@ -821,19 +822,19 @@ func TestAgentHintsPutExecutablePathsBeforeBossSteps(t *testing.T) {
 // tool names live in role prompts/skills, and no hint names them or Boss.
 func TestAgentErrorNoticeHintsByRecipientRole(t *testing.T) {
 	banned := noticeHintStepToolWords
-	leaderHint := agentErrorNoticeHint("", shared.RoleNiuma, shared.RoleLeader)
+	leaderHint := agentErrorNoticeHint(shared.RoleNiuma, shared.RoleLeader)
 	guidanceContainsAll(t, "niuma->leader hint", leaderHint,
 		[]string{"你名下 Niuma 出错", "按管理链", "lead-niuma", "「Niuma 出错」"}, banned)
 
-	cosNiumaHint := agentErrorNoticeHint("", shared.RoleNiuma, shared.RoleCoS)
+	cosNiumaHint := agentErrorNoticeHint(shared.RoleNiuma, shared.RoleCoS)
 	guidanceContainsAll(t, "niuma->cos hint", cosNiumaHint,
 		[]string{"已通知它的 Leader", "talk-to-leaders", "「Niuma 出错」", "兜底"}, banned)
 
-	cosLeaderHint := agentErrorNoticeHint("", shared.RoleLeader, shared.RoleCoS)
+	cosLeaderHint := agentErrorNoticeHint(shared.RoleLeader, shared.RoleCoS)
 	guidanceContainsAll(t, "leader->cos hint", cosLeaderHint,
 		[]string{"按管理链", "由你处理", "talk-to-leaders", "「Leader 没回 / 出错」"}, banned)
 
-	defaultHint := agentErrorNoticeHint("", "", "")
+	defaultHint := agentErrorNoticeHint("", "")
 	guidanceContainsAll(t, "default hint", defaultHint,
 		[]string{"按管理链", "Niuma 找 Leader", "Leader 找 CoS"}, banned)
 

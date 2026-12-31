@@ -286,7 +286,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
   height: 30px;
   padding: 0 var(--space-2-5);
   border: 1px solid var(--hair-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--paper);
   color: var(--ink);
   font-size: 12.5px;
@@ -305,7 +305,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
 .ui-select-trigger:focus-visible {
   outline: none;
   border-color: var(--copper);
-  box-shadow: 0 0 0 3px rgba(160, 78, 44, 0.16);
+  box-shadow: var(--focus-ring);
 }
 .ui-select-trigger:disabled {
   opacity: 0.55;
@@ -338,7 +338,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
-  z-index: 50;
+  z-index: var(--z-dropdown);
   display: grid;
   gap: 1px;
   min-width: 100%;
@@ -348,7 +348,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
   overflow: auto;
   list-style: none;
   border: 1px solid var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   box-shadow: var(--shadow);
 }
@@ -358,7 +358,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
   justify-content: space-between;
   gap: var(--space-2);
   padding: var(--space-1-5) var(--space-2);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   color: var(--ink-2);
   font-size: 12.5px;
   white-space: nowrap;
@@ -370,7 +370,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
 }
 .ui-select-option.is-selected {
   color: var(--copper-ink);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 .ui-select-option.is-disabled {
   color: var(--muted);

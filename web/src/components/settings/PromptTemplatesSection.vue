@@ -316,9 +316,9 @@ watch(
 .prompts-section { display: grid; gap: var(--space-4); }
 .prompts-block { display: grid; gap: var(--space-2-5); align-content: start; }
 .prompts-block-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
-.prompts-block-head h3 { font-family: var(--serif); font-size: 16px; font-weight: 500; line-height: 1.3; margin: 0; color: var(--ink); }
+.prompts-block-head h3 { font-family: var(--serif); font-size: var(--font-size-2xl); font-weight: var(--font-weight-medium); line-height: 1.3; margin: 0; color: var(--ink); }
 .kicker { font-family: var(--mono); font-size: 8px; letter-spacing: .1em; color: var(--muted); }
-.prompt-note { margin: 0; font-size: 11px; line-height: 1.65; color: var(--muted); }
+.prompt-note { margin: 0; font-size: var(--font-size-sm); line-height: 1.65; color: var(--muted); }
 .prompt-layer p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt-role-segment { display: grid; gap: var(--space-1); margin-top: var(--space-2); }
 .prompt-role-label { display: flex; }
@@ -329,7 +329,7 @@ watch(
   background: none;
   padding: 0;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--copper-ink);
   text-decoration: underline;
   cursor: pointer;
@@ -342,25 +342,25 @@ watch(
   gap: var(--space-3);
   align-items: start;
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   padding: var(--space-2-5) var(--space-3);
   background: var(--sheet);
 }
 .pt-row-main { min-width: 0; display: grid; gap: var(--space-1); }
 .pt-row-title { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; font-size: 12.5px; }
 .pt-id { font-size: 8.5px; color: var(--muted); }
-.pt-row-desc { margin: 0; font-size: 11px; line-height: 1.6; color: var(--ink-2); }
+.pt-row-desc { margin: 0; font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); color: var(--ink-2); }
 .pt-row-body summary { cursor: pointer; font-size: 10.5px; color: var(--muted); }
 .pt-row-body pre {
   margin: var(--space-1-5) 0 0;
   padding: var(--space-2) var(--space-2-5);
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   line-height: 1.65;
   color: var(--ink-2);
 }
@@ -370,11 +370,11 @@ watch(
   display: grid;
   gap: var(--space-1-5);
   border: 1px dashed var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   padding: var(--space-2-5) var(--space-3);
   background: var(--sheet-2);
 }
-.prompts-apply-copy { display: grid; gap: 2px; }
+.prompts-apply-copy { display: grid; gap: var(--space-0-5); }
 .prompts-apply-row { display: flex; gap: var(--space-1-5); align-items: center; flex-wrap: wrap; }
 .prompts-apply-row .select { flex: 1 1 200px; min-width: 0; }
 @media (max-width: 720px) {

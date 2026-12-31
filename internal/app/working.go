@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/nodewire"
 	"agent-groups/internal/runtime"
 )
 
@@ -233,5 +234,37 @@ func (a *App) clearWorkingForNode(ctx context.Context, nodeID, reason string) {
 			continue
 		}
 		a.agentWorkingStopped(id, reason)
+	}
+}
+
+// reconcileHelloWorking rebuilds or clears the ephemeral working projection
+// after a node hello (#94). A disconnect clears working; the hello snapshot and
+// the reconciled DB row are authoritative. An agent still running with a
+// confirmed active turn re-announces working=true; an agent whose turn ended
+// (or an old node without active-turn evidence) never gets a false positive,
+// and any leftover in-memory indicator is cleared.
+func (a *App) reconcileHelloWorking(ctx context.Context, nodeID string, snapshot []nodewire.AgentSnapshot) {
+	if nodeID == "" {
+		return
+	}
+	present := make(map[string]nodewire.AgentSnapshot, len(snapshot))
+	for _, snap := range snapshot {
+		present[snap.AgentID] = snap
+	}
+	all, err := a.store.ListAgents(ctx)
+	if err != nil {
+		a.log.Warn("hello working reconcile: list agents failed", "nodeId", nodeID, "error", err)
+		return
+	}
+	for _, ag := range all {
+		if ag.NodeID != nodeID {
+			continue
+		}
+		snap, inSnapshot := present[ag.ID]
+		if ag.Status == shared.AgentRunning && snapshotTurnActive(snap, inSnapshot) {
+			a.agentWorkingStarted(ctx, ag.ID, "node.hello")
+			continue
+		}
+		a.agentWorkingStopped(ag.ID, "node.hello")
 	}
 }

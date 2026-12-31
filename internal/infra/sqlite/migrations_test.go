@@ -15,7 +15,7 @@ import (
 	"agent-groups/internal/domain/agents"
 )
 
-func TestOpenFreshIsVersion100(t *testing.T) {
+func TestOpenFreshIsLatestVersion(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "hub.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -29,21 +29,24 @@ func TestOpenFreshIsVersion100(t *testing.T) {
 	if got != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", got, LatestVersion)
 	}
-	if BaseVersion != 100 || LatestVersion != 100 {
-		t.Fatalf("BaseVersion=%d LatestVersion=%d, want 100/100", BaseVersion, LatestVersion)
+	if BaseVersion != 100 {
+		t.Fatalf("BaseVersion = %d, want 100 (base schema)", BaseVersion)
+	}
+	if LatestVersion < 101 {
+		t.Fatalf("LatestVersion = %d, want >= 101 (post-release migrations exist)", LatestVersion)
 	}
 
-	// 28 regular tables + kb_fts (virtual); exclude FTS shadow tables.
+	// 31 regular tables + kb_fts (virtual); exclude FTS shadow tables.
 	var count int
 	err = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'kb_fts_%'`).Scan(&count)
 	if err != nil {
 		t.Fatalf("count tables: %v", err)
 	}
-	if count != 29 {
-		t.Fatalf("table count = %d, want 29 (28 regular + kb_fts)", count)
+	if count != 32 {
+		t.Fatalf("table count = %d, want 32 (31 regular + kb_fts)", count)
 	}
 
-	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "agents", "agent_configs", "agent_config_audits", "agent_error_events", "agent_token_usage", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "persona_templates", "image_pool"} {
+	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "issue_related_docs", "watchdogs", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "agents", "agent_configs", "agent_config_audits", "agent_error_events", "agent_token_usage", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "persona_templates", "image_pool", "knowledge_doc_images"} {
 		var found string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = ?`, name).Scan(&found); err != nil {
 			t.Fatalf("table %q missing: %v", name, err)
@@ -158,6 +161,12 @@ func TestSchemaColumnsAndIndexes(t *testing.T) {
 			t.Fatalf("image_pool missing column %q", c)
 		}
 	}
+	docImages := columns("knowledge_doc_images")
+	for _, c := range []string{"root", "project_id", "agent_id", "doc_path", "image_id"} {
+		if !docImages[c] {
+			t.Fatalf("knowledge_doc_images missing column %q", c)
+		}
+	}
 	usage := columns("agent_token_usage")
 	for _, c := range []string{"agent_id", "input", "output", "reasoning", "cache_read", "cache_write", "updated_at"} {
 		if !usage[c] {
@@ -165,7 +174,7 @@ func TestSchemaColumnsAndIndexes(t *testing.T) {
 		}
 	}
 
-	for _, idx := range []string{"idx_agent_sites_room", "idx_rooms_boss_singleton", "idx_agents_singleton_cos", "idx_messages_room_seq", "idx_messages_thread", "idx_request_decisions_message", "idx_deliveries_agent_seq", "idx_persona_templates_role", "idx_image_pool_room"} {
+	for _, idx := range []string{"idx_agent_sites_room", "idx_rooms_boss_singleton", "idx_agents_singleton_cos", "idx_messages_room_seq", "idx_messages_thread", "idx_request_decisions_message", "idx_deliveries_agent_seq", "idx_persona_templates_role", "idx_image_pool_room", "idx_knowledge_doc_images_image"} {
 		var name string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, idx).Scan(&name); err != nil {
 			t.Fatalf("index %q missing: %v", idx, err)
@@ -222,6 +231,44 @@ func TestOpenIsIdempotent(t *testing.T) {
 	_ = second.QueryRow(`SELECT count(*) FROM persona_templates`).Scan(&personas)
 	if skills != len(agents.BuiltinSkills) || personas != 5 {
 		t.Fatalf("after reopen skills=%d personas=%d, want %d/5", skills, personas, len(agents.BuiltinSkills))
+	}
+}
+
+// TestKnowledgeDocImagesMigrationV101 checks an existing v100 database keeps
+// its data and gains the knowledge_doc_images table + image index when opened
+// by this binary.
+func TestKnowledgeDocImagesMigrationV101(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	pre, err := openWithMigrations(path, nil)
+	if err != nil {
+		t.Fatalf("open v100: %v", err)
+	}
+	if v, _ := pre.SchemaVersion(); v != BaseVersion {
+		t.Fatalf("pre-migration version = %d, want %d", v, BaseVersion)
+	}
+	if _, err := pre.Exec(`INSERT INTO meta (key, value) VALUES ('keep', 'me')`); err != nil {
+		t.Fatalf("insert meta: %v", err)
+	}
+	_ = pre.Close()
+
+	up, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open upgrade: %v", err)
+	}
+	defer func() { _ = up.Close() }()
+	if v, _ := up.SchemaVersion(); v != LatestVersion {
+		t.Fatalf("user_version = %d, want %d", v, LatestVersion)
+	}
+	var value string
+	if err := up.QueryRow(`SELECT value FROM meta WHERE key = 'keep'`).Scan(&value); err != nil || value != "me" {
+		t.Fatalf("existing row lost: value=%q err=%v", value, err)
+	}
+	var name string
+	if err := up.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='knowledge_doc_images'`).Scan(&name); err != nil {
+		t.Fatalf("knowledge_doc_images table missing: %v", err)
+	}
+	if err := up.QueryRow(`SELECT name FROM sqlite_master WHERE type='index' AND name='idx_knowledge_doc_images_image'`).Scan(&name); err != nil {
+		t.Fatalf("knowledge_doc_images index missing: %v", err)
 	}
 }
 

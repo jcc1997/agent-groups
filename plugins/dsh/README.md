@@ -179,7 +179,7 @@ node --test plugins/dsh/test/protocol.test.mjs
 node plugins/dsh/test/dsh-load.mjs
 ```
 
-已验证（2026-12-09，dsh 0.2.2-rc.5 / macOS arm64）：
+已验证（dsh 0.2.2-rc.5 / macOS arm64）：
 
 - 协议测试 19/19 PASS（hello/ready、deliver steer/followup、idle-steer 降级、幂等、
   turn/status/error 事件、cancel、resume、resume 失败降级、factory 重试、重连、

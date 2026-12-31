@@ -146,3 +146,55 @@ func TestImageUploadBodyLimit(t *testing.T) {
 		t.Fatalf("over-limit error = %v", body)
 	}
 }
+
+// TestImageDocReferenceDownloadPermission covers the HTTP download path for
+// standard 3: an agent token may download an image that a project knowledge
+// document it can read embeds, and loses access once the reference is removed.
+func TestImageDocReferenceDownloadPermission(t *testing.T) {
+	env := newTestEnv(t)
+	_, leaderToken, _ := env.createLeader("文档图片 leader", shared.RuntimeDSH, "")
+	_, otherToken, _ := env.createLeader("文档图片 other", shared.RuntimeDSH, "")
+	proj, errPayload := env.createProjectAsBoss(map[string]any{"name": "图片文档权限项目"})
+	if errPayload != nil {
+		t.Fatalf("createProjectAsBoss: %v", errPayload)
+	}
+	projectID := proj.(map[string]any)["id"].(string)
+
+	data := pngPayload(48, 'd')
+	status, body, _ := env.uploadImage(env.boss, data, "image/png")
+	if status != http.StatusOK {
+		t.Fatalf("upload status = %d body=%v", status, body)
+	}
+	imageID := body["data"].(map[string]any)["id"].(string)
+
+	// No document references it yet: agents cannot read it.
+	if status, _, _ := env.getImage(leaderToken, imageID); status != http.StatusForbidden {
+		t.Fatalf("pre-doc download status = %d, want 403", status)
+	}
+
+	writeDoc := func(content string) {
+		t.Helper()
+		status, body := env.do(http.MethodPut, "/api/v1/projects/"+projectID+"/knowledge/file", env.boss, map[string]any{
+			"path": "acceptance/shot.md", "content": content,
+		})
+		if status != http.StatusOK {
+			t.Fatalf("write knowledge doc status = %d body=%v", status, body)
+		}
+	}
+	writeDoc("![shot](/api/v1/images/" + imageID + ")")
+
+	for _, tok := range []string{leaderToken, otherToken} {
+		status, raw, _ := env.getImage(tok, imageID)
+		if status != http.StatusOK || !bytes.Equal(raw, data) {
+			t.Fatalf("doc reader download status=%d len=%d", status, len(raw))
+		}
+	}
+
+	writeDoc("reference removed")
+	if status, _, _ := env.getImage(leaderToken, imageID); status != http.StatusForbidden {
+		t.Fatalf("post-removal download status = %d, want 403", status)
+	}
+	if status, _, _ := env.getImage("", imageID); status != http.StatusUnauthorized {
+		t.Fatalf("anonymous download status = %d, want 401", status)
+	}
+}
