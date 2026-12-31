@@ -279,6 +279,11 @@ type Agent struct {
 	LastErrorKind string `json:"lastErrorKind,omitempty"`
 	LastErrorCode string `json:"lastErrorCode,omitempty"`
 	LastErrorAt   string `json:"lastErrorAt,omitempty"`
+	// InterruptedTurnID is the turn id of the most recent retryable-timeout
+	// interrupted turn (in-memory projection; not persisted). It is set when a
+	// timeout-classified turn.finished leaves the agent stalled and cleared on
+	// the next clean turn.finished/turn.started. Additive: absent when empty.
+	InterruptedTurnID string `json:"interruptedTurnId,omitempty"`
 	// RestartPending marks a persisted "restart when idle" intent (PRD 6.2):
 	// the agent has a newest config that should be applied by an automatic
 	// stop->start once its current turn/start finishes.

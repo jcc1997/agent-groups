@@ -11,3 +11,5 @@
 - 时间目标约 15–20 分钟；卡住约 5 分钟就停下，交回 BLOCKED 并说明知道的。
 - 在自己的分支上小步提交，提交信息用英文，只写标题/正文（不要 `Co-Authored-By` 行）。推送分支，不开 PR、不合并。
 - 交回（Handback）写清：DONE / ISSUES / BLOCKED、提交、每条验收的真实结果和耗时、没验证的。失败就写成失败。
+- 清理：单个 task 完成后用 `scripts/dev/task-done.sh <branch>`；批量回收 merged+clean worktree/已合分支用 `scripts/dev/gc-worktrees.sh`（默认 dry-run，`--apply` 才真删，支持 `--delete-remote` / `--prune-caches` / `--min-free-gb`；安全边界见 `docs/engineering/worktree-gc.md`）。
+- 迁移仓库路径（出 `~/Desktop` TCC 区）：`scripts/dev/migrate-repo.sh` 先做 dry-run 清点（worktree/dirty/unmerged/绝对软链/`.dev/env.sh`），mv 后用 `--apply` 修 `git worktree repair` + 相对软链 + env.sh（#90，窗口内由 CoS 协调执行）。

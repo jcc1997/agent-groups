@@ -745,7 +745,7 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     expect(issuePage.wrapper.get('[data-testid="project-menu"]').exists()).toBe(true)
     expect(issueBack.attributes('title')).toBe('返回项目')
     expect(issueBack.attributes('aria-label')).toBe('返回项目')
-    expect(issueBack.get('svg[data-icon="arrow-left"]').attributes('width')).toBe('20')
+    expect(issueBack.get('svg[data-icon="arrow-left"]').attributes('width')).toBe('24')
     await issueBack.trigger('click')
     await flushPromises()
     expect(issuePage.router.currentRoute.value.path).toBe('/projects/proj-1/issues')
@@ -1001,6 +1001,41 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     expect(Number(mainRule?.[1]!.match(/min-height:\s*([\d.]+)px/)?.[1] ?? 0)).toBeGreaterThanOrEqual(60)
     const actionsRule = css.match(/\.project-locator-actions\s*\{([^}]*)\}/)
     expect(actionsRule?.[1]).toMatch(/align-items:\s*center/)
+  })
+
+  it('221 enlarges and left-shifts the back arrow, shrinks the caption and keeps actions on the title row', async () => {
+    const hub = createProjectHub({
+      projects: [
+        project({ id: 'proj-1', name: '超长项目名称超长项目名称超长项目名称超长项目名称超长项目名称' }),
+      ],
+      issues: {
+        'proj-1': [issue('iss-1', 'open', '同步不重复', { projectId: 'proj-1', number: 2 })],
+      },
+    })
+    const overview = await mountProjectPage('/projects/proj-1/issues', hub)
+    const header = overview.wrapper.get('[data-testid="project-locator-head"]')
+    const icon = header.get('svg[data-icon="arrow-left"]')
+    expect(icon.attributes('width')).toBe('24')
+    expect(icon.attributes('height')).toBe('24')
+    expect(header.get('[data-testid="project-locator-actions"]').element.parentElement).toBe(header.element)
+    overview.wrapper.unmount()
+
+    const headerSource = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/ProjectPageHeader.vue'),
+      'utf8',
+    )
+    const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
+    const iconRule = css.match(/\.project-back-icon\s*\{([^}]*)\}/)
+    expect(iconRule, '.project-back-icon rule').toBeTruthy()
+    expect(Number(iconRule![1]!.match(/width:\s*([\d.]+)px/)?.[1] ?? 0)).toBeGreaterThanOrEqual(24)
+    expect(iconRule![1]).toMatch(/margin:\s*0\s+0\s+0\s+calc\(/)
+    const captionRule = css.match(/\.project-back-caption\s*\{([^}]*)\}/)
+    expect(captionRule, '.project-back-caption rule').toBeTruthy()
+    expect(Number(captionRule![1]!.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 99)).toBeLessThanOrEqual(10.5)
+    const copyRule = css.match(/\.project-page-head-copy\s*\{([^}]*)\}/)
+    expect(copyRule, '.project-page-head-copy rule').toBeTruthy()
+    expect(copyRule![1]).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+    expect(css).not.toMatch(/flex-wrap:\s*wrap/)
   })
 
   it('184 adds a project UI skill banning left-border selected states and removes the remaining left bars', () => {

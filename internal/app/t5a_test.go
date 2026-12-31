@@ -63,7 +63,17 @@ func TestModelUnavailablePersistedAndSurvivesRestart(t *testing.T) {
 	// new last-error fields.
 	env.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: leaderID}
 	waitStatus(t, env, leaderID, shared.AgentRunning)
-	d0, err := env.app.GetAgentDetail(ctx, leaderID)
+	// applyRuntimeStatus persists the running status before applyRuntimeWorking
+	// fills the in-memory working projection, so wait for the projection instead
+	// of reading it right after the status flips (load-time flake).
+	var (
+		d0  shared.AgentDetail
+		err error
+	)
+	waitUntil(t, "agent working projection", func() bool {
+		d0, err = env.app.GetAgentDetail(ctx, leaderID)
+		return err == nil && d0.Agent.Working && d0.Agent.WorkingSince != ""
+	})
 	if err != nil || !d0.Agent.Working || d0.Agent.WorkingSince == "" {
 		t.Fatalf("working projection = %+v err=%v, want workingSince", d0.Agent, err)
 	}

@@ -348,6 +348,9 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 		agent.LastErrorCode = info.Code
 		agent.LastErrorAt = info.At
 	}
+	if id := a.interruptedTurnIDFor(agent.ID); id != "" {
+		agent.InterruptedTurnID = id
+	}
 	return agent
 }
 
