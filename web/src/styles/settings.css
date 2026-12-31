@@ -1353,3 +1353,17 @@
 @media (max-width: 980px) {
   .settings-shell .settings-link::before { display: none; }
 }
+
+/* <=720: the desktop `width: 100%` directory-link rule squeezed every item to
+   a full row inside the horizontal strip (issue #125 M5). Size items to their
+   content and give them a 44px touch target instead. */
+@media (max-width: 720px) {
+  .settings-shell .settings-link {
+    width: auto;
+    flex: 0 0 auto;
+    align-items: center;
+    min-height: 44px;
+    padding: var(--space-2) var(--space-3);
+    white-space: nowrap;
+  }
+}
