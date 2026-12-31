@@ -479,7 +479,7 @@ var fallbackPlatformTools = []string{
 	"project_create", "project_list", "project_read", "project_update",
 	"request_withdraw",
 	"pending_requests",
-	"room_enter", "room_members", "room_read", "room_say",
+	"room_enter", "room_list", "room_members", "room_read", "room_say",
 	"settings_get", "settings_update",
 	"skill_create", "skill_delete", "skill_get", "skill_list", "skill_reset", "skill_update",
 	"task_assign", "task_create", "task_list", "task_note", "task_read",
