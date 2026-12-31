@@ -74,6 +74,15 @@ type Server struct {
 	joinRateWindow        time.Duration
 	joinNow               func() time.Time
 
+	// #70 per-watchdog callback limiter + idempotency state (in-memory; tests
+	// override the limit/window and clock).
+	wdCbMu         sync.Mutex
+	wdCbWindows    map[string][]time.Time
+	wdCbIdem       map[string]time.Time
+	wdCbRateLimit  int
+	wdCbRateWindow time.Duration
+	wdCbNow        func() time.Time
+
 	// sseDone is closed by BeginShutdown so active SSE handlers return
 	// promptly instead of keeping http.Server.Shutdown waiting for its full
 	// timeout (SSE handlers otherwise only watch r.Context()).
@@ -108,6 +117,11 @@ func New(d Deps) *Server {
 		joinRateLimit:    defaultNodeJoinRateLimit,
 		joinRateWindow:   defaultNodeJoinRateWindow,
 		joinNow:          time.Now,
+		wdCbWindows:      map[string][]time.Time{},
+		wdCbIdem:         map[string]time.Time{},
+		wdCbRateLimit:    watchdogCallbackRateLimit,
+		wdCbRateWindow:   watchdogCallbackRateWindow,
+		wdCbNow:          time.Now,
 		sseDone:          make(chan struct{}),
 	}
 }
@@ -166,6 +180,14 @@ func (s *Server) Handler() http.Handler {
 	// (node delivers images to agents) and authorises by room membership.
 	mux.Handle("POST /api/v1/images", s.requireBoss(http.HandlerFunc(s.handleUploadImage)))
 	mux.Handle("GET /api/v1/images/{id}", http.HandlerFunc(s.handleGetImage))
+	// #70 watchdog callback: external callers authenticate with the
+	// per-watchdog secret (not the boss token), so this bypasses requireBoss.
+	mux.Handle("POST /api/v1/watchdogs/{id}/callback", http.HandlerFunc(s.handleWatchdogCallback))
+	// #70 Boss watchdog management (requireBoss; same semantics as the tools).
+	mux.Handle("GET /api/v1/watchdogs", s.requireBoss(http.HandlerFunc(s.handleListWatchdogs)))
+	mux.Handle("POST /api/v1/watchdogs", s.requireBoss(http.HandlerFunc(s.handleCreateWatchdog)))
+	mux.Handle("PATCH /api/v1/watchdogs/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchWatchdog)))
+	mux.Handle("DELETE /api/v1/watchdogs/{id}", s.requireBoss(http.HandlerFunc(s.handleDeleteWatchdog)))
 	mux.Handle("GET /api/v1/events", s.requireBoss(http.HandlerFunc(s.handleEvents)))
 	mux.Handle("POST /api/v1/ui/commands/{commandId}/result", s.requireBoss(http.HandlerFunc(s.handlePageCommandResult)))
 

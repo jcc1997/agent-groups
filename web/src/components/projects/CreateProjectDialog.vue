@@ -350,7 +350,7 @@ onBeforeUnmount(() => {
   margin-bottom: 0;
 }
 .project-dialog :deep(.field-label) {
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 .project-location-fieldset {
   margin: 0;
@@ -361,7 +361,7 @@ onBeforeUnmount(() => {
 .project-location-fieldset > legend {
   padding: 0;
   margin-bottom: var(--space-1-5);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
 }
 .project-location-modes {
@@ -376,7 +376,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   padding: var(--space-1-5) var(--space-2);
   border: 1px solid var(--hair-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet);
   font-size: 11.5px;
   cursor: pointer;
@@ -385,7 +385,7 @@ onBeforeUnmount(() => {
   border-color: var(--copper);
   background: var(--sheet-2);
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 .project-location-option input {
   margin: 0;
@@ -397,17 +397,17 @@ onBeforeUnmount(() => {
   margin-top: var(--space-2-5);
   padding: var(--space-2-5);
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
 }
 .dialog-error {
   margin: 0;
   padding: var(--space-1-5) var(--space-2);
   border: 1px solid var(--red);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--red-soft);
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--red);
 }
 .dialog-error:focus {
