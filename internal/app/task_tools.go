@@ -35,6 +35,10 @@ type TaskReadResult struct {
 	Playbook     string               `json:"playbook"`
 	PlaybookInfo TaskReadPlaybookInfo `json:"playbookInfo"`
 	Issue        shared.Issue         `json:"issue"`
+	// AnchorNote explains the dispatch anchor: the ready-to-use reply entry
+	// when present, or an explicit "no anchor (legacy task), not blocking"
+	// note when threadRootId is empty.
+	AnchorNote string `json:"anchorNote"`
 }
 
 // taskTxBeforeRecheckHook is a test seam invoked at the start of a task
@@ -419,9 +423,13 @@ func toolTaskRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		playbook = res.Playbook
 		info.Hint = "完整 Playbook 已内联在 playbook 字段"
 	}
+	anchorNote := "无派工锚点（旧 task）：threadRootId 为空，不阻塞；照常可读、可发 Handback 请求卡。"
+	if root := strings.TrimSpace(decorated.ThreadRootID); root != "" {
+		anchorNote = "派工锚点：用 room_say 的 reply_to=" + root + "（本 task 的 thread）回复与交 Handback。"
+	}
 	return TaskReadResult{
 		Task: decorated, Project: res.Project, Playbook: playbook,
-		PlaybookInfo: info, Issue: res.Issue,
+		PlaybookInfo: info, Issue: res.Issue, AnchorNote: anchorNote,
 	}, nil
 }
 

@@ -262,18 +262,22 @@ func (c *conn) SetIssueOwner(ctx context.Context, id, ownerAgentID, updatedAt st
 
 // ----- tasks -----
 
-const taskColumns = `id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at`
+const taskColumns = `id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, thread_root_id, dispatch_message_id, dispatch_room_id, created_at, updated_at`
 
 func scanTask(row scanner) (shared.Task, error) {
 	var t shared.Task
-	var owner sql.NullString
+	var owner, threadRoot, dispatchMessage, dispatchRoom sql.NullString
 	err := row.Scan(&t.ID, &t.IssueID, &t.Number, &t.Title, &t.Description, &t.CompletionCriteria, &t.Brief,
-		&t.Status, &owner, &t.Branch, &t.MRURL, &t.DependsOn, &t.CreatedAt, &t.UpdatedAt)
+		&t.Status, &owner, &t.Branch, &t.MRURL, &t.DependsOn, &threadRoot, &dispatchMessage, &dispatchRoom,
+		&t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return t, err
 	}
 	t.OwnerAgentID = nullString(owner)
 	t.DependsOnIDs = work.ParseDependsOnIDs(t.DependsOn)
+	t.ThreadRootID = nullString(threadRoot)
+	t.DispatchMessageID = nullString(dispatchMessage)
+	t.DispatchRoomID = nullString(dispatchRoom)
 	return t, nil
 }
 
@@ -303,11 +307,13 @@ func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
 	}
 	if t.Number > 0 {
 		res, err := c.exec(ctx,
-			`INSERT INTO tasks (id, issue_id, project_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
-			 SELECT ?, i.id, i.project_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			`INSERT INTO tasks (id, issue_id, project_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, thread_root_id, dispatch_message_id, dispatch_room_id, created_at, updated_at)
+			 SELECT ?, i.id, i.project_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 			   FROM issues i WHERE i.id = ?`,
 			t.ID, t.Number, t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status,
-			nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt, t.IssueID)
+			nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn,
+			nullable(t.ThreadRootID), nullable(t.DispatchMessageID), nullable(t.DispatchRoomID),
+			t.CreatedAt, t.UpdatedAt, t.IssueID)
 		if err != nil {
 			return taskNumberConflictError(err)
 		}
@@ -321,16 +327,18 @@ func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
 	// concurrent creates never share a project number; explicit numbers
 	// continue from max. project_id comes from the owning issue.
 	res, err := c.exec(ctx,
-		`INSERT INTO tasks (id, issue_id, project_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
+		`INSERT INTO tasks (id, issue_id, project_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, thread_root_id, dispatch_message_id, dispatch_room_id, created_at, updated_at)
 		 SELECT ?, i.id, i.project_id,
 		        COALESCE((SELECT MAX(t.number)
 		                    FROM tasks t
 		                    JOIN issues ti ON ti.id = t.issue_id
 		                   WHERE ti.project_id = i.project_id), 0) + 1,
-		        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		   FROM issues i WHERE i.id = ?`,
 		t.ID, t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status,
-		nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn, t.CreatedAt, t.UpdatedAt, t.IssueID)
+		nullable(t.OwnerAgentID), t.Branch, t.MRURL, t.DependsOn,
+		nullable(t.ThreadRootID), nullable(t.DispatchMessageID), nullable(t.DispatchRoomID),
+		t.CreatedAt, t.UpdatedAt, t.IssueID)
 	if err != nil {
 		return taskNumberConflictError(err)
 	}
@@ -406,9 +414,11 @@ func (c *conn) UpdateTask(ctx context.Context, t shared.Task) error {
 		}
 	}
 	_, err := c.exec(ctx,
-		`UPDATE tasks SET title = ?, description = ?, completion_criteria = ?, brief = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE tasks SET title = ?, description = ?, completion_criteria = ?, brief = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, thread_root_id = ?, dispatch_message_id = ?, dispatch_room_id = ?, updated_at = ? WHERE id = ?`,
 		t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status, nullable(t.OwnerAgentID),
-		t.Branch, t.MRURL, t.DependsOn, t.UpdatedAt, t.ID)
+		t.Branch, t.MRURL, t.DependsOn,
+		nullable(t.ThreadRootID), nullable(t.DispatchMessageID), nullable(t.DispatchRoomID),
+		t.UpdatedAt, t.ID)
 	return err
 }
 

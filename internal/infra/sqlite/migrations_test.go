@@ -15,7 +15,7 @@ import (
 	"agent-groups/internal/domain/agents"
 )
 
-func TestOpenFreshIsVersion100(t *testing.T) {
+func TestOpenFreshIsLatestSchema(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "hub.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -29,8 +29,8 @@ func TestOpenFreshIsVersion100(t *testing.T) {
 	if got != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", got, LatestVersion)
 	}
-	if BaseVersion != 100 || LatestVersion != 100 {
-		t.Fatalf("BaseVersion=%d LatestVersion=%d, want 100/100", BaseVersion, LatestVersion)
+	if BaseVersion != 100 || LatestVersion != 101 {
+		t.Fatalf("BaseVersion=%d LatestVersion=%d, want 100/101 (first post-release migration is v101)", BaseVersion, LatestVersion)
 	}
 
 	// 28 regular tables + kb_fts (virtual); exclude FTS shadow tables.

@@ -135,7 +135,15 @@ const BaseVersion = 100
 
 // migrations is append-only for versions after BaseVersion: never edit or
 // remove a released entry; the first entry after release is v101.
-var migrations = []migration{}
+var migrations = []migration{
+	{
+		version: 101,
+		name:    "task dispatch anchors",
+		sql: `ALTER TABLE tasks ADD COLUMN thread_root_id TEXT;
+ALTER TABLE tasks ADD COLUMN dispatch_message_id TEXT;
+ALTER TABLE tasks ADD COLUMN dispatch_room_id TEXT;`,
+	},
+}
 
 func latestVersion(migs []migration) int {
 	v := BaseVersion

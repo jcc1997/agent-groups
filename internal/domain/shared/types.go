@@ -1097,8 +1097,14 @@ type Task struct {
 	MRURL              string   `json:"mrUrl"`
 	DependsOn          string   `json:"dependsOn"`
 	DependsOnIDs       []string `json:"dependsOnIds,omitempty"`
-	CreatedAt          string   `json:"createdAt"`
-	UpdatedAt          string   `json:"updatedAt"`
+	// Dispatch anchors (nullable; empty for legacy rows): the message/room
+	// that dispatched this task and the thread to reply in. ThreadRootID is
+	// the designated reply entry (Handback) for the task.
+	ThreadRootID      string `json:"threadRootId,omitempty"`
+	DispatchMessageID string `json:"dispatchMessageId,omitempty"`
+	DispatchRoomID    string `json:"dispatchRoomId,omitempty"`
+	CreatedAt         string `json:"createdAt"`
+	UpdatedAt         string `json:"updatedAt"`
 
 	// Derived task-truth projection (read model; never persisted). Filled by
 	// the application layer on task reads; raw store rows carry zero values.
@@ -1109,12 +1115,16 @@ type Task struct {
 	//                     (delivered work awaiting the Boss decision)
 	//   stale / staleReasons  stored state no longer reflects real work; an
 	//                     explicit audited reconcile or reassignment is needed.
+	//   handbackReplyHint  ready-to-use reply pointer for the dispatch thread
+	//                     ("room_say reply_to=<threadRootId>"); empty when the
+	//                     task has no anchor (legacy data, never blocking).
 	OwnerAgentStatus   string   `json:"ownerAgentStatus,omitempty"`
 	OwnerRunnable      bool     `json:"ownerRunnable"`
 	Unowned            bool     `json:"unowned"`
 	AwaitingAcceptance bool     `json:"awaitingAcceptance"`
 	Stale              bool     `json:"stale"`
 	StaleReasons       []string `json:"staleReasons,omitempty"`
+	HandbackReplyHint  string   `json:"handbackReplyHint,omitempty"`
 }
 
 // RuntimeInfo is the detection result for one runtime (G3 /api/v1/meta).

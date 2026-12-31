@@ -429,8 +429,8 @@ func TestFreshDirStarts(t *testing.T) {
 			t.Fatalf("Open zero-size: %v", err)
 		}
 		defer func() { _ = db.Close() }()
-		if v, _ := db.SchemaVersion(); v != BaseVersion {
-			t.Fatalf("user_version = %d, want %d", v, BaseVersion)
+		if v, _ := db.SchemaVersion(); v != LatestVersion {
+			t.Fatalf("user_version = %d, want %d", v, LatestVersion)
 		}
 	})
 }
@@ -476,8 +476,8 @@ func TestSymlinkedDataDir(t *testing.T) {
 			t.Fatalf("Open via symlink: %v", err)
 		}
 		defer func() { _ = db.Close() }()
-		if v, _ := db.SchemaVersion(); v != BaseVersion {
-			t.Fatalf("user_version = %d, want %d", v, BaseVersion)
+		if v, _ := db.SchemaVersion(); v != LatestVersion {
+			t.Fatalf("user_version = %d, want %d", v, LatestVersion)
 		}
 	})
 }
@@ -517,8 +517,8 @@ func TestVersionZeroIsFresh(t *testing.T) {
 			t.Fatalf("Open v0: %v", err)
 		}
 		defer func() { _ = db.Close() }()
-		if v, _ := db.SchemaVersion(); v != BaseVersion {
-			t.Fatalf("user_version after Open v0 = %d, want %d", v, BaseVersion)
+		if v, _ := db.SchemaVersion(); v != LatestVersion {
+			t.Fatalf("user_version after Open v0 = %d, want %d", v, LatestVersion)
 		}
 	})
 
@@ -568,8 +568,8 @@ func TestVersionZeroIsFresh(t *testing.T) {
 			t.Fatalf("Open v0 wal: %v", err)
 		}
 		defer func() { _ = db.Close() }()
-		if v, _ := db.SchemaVersion(); v != BaseVersion {
-			t.Fatalf("user_version after Open v0 wal = %d, want %d", v, BaseVersion)
+		if v, _ := db.SchemaVersion(); v != LatestVersion {
+			t.Fatalf("user_version after Open v0 wal = %d, want %d", v, LatestVersion)
 		}
 	})
 }
@@ -588,8 +588,8 @@ func TestRefusesTruncatedOrCorruptValidHeader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read full db: %v", err)
 	}
-	if headerUserVersion(t, fullPath) != BaseVersion {
-		t.Fatalf("full db version = %d, want %d", headerUserVersion(t, fullPath), BaseVersion)
+	if headerUserVersion(t, fullPath) != LatestVersion {
+		t.Fatalf("full db version = %d, want %d", headerUserVersion(t, fullPath), LatestVersion)
 	}
 
 	badHeader := append([]byte(nil), full...)
