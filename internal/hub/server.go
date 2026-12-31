@@ -266,6 +266,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/dashboard/leaders", s.requireBoss(http.HandlerFunc(s.handleDashboardLeaders)))
 	mux.Handle("GET /api/v1/dashboard/series", s.requireBoss(http.HandlerFunc(s.handleDashboardSeries)))
 	mux.Handle("GET /api/v1/dashboard/pending", s.requireBoss(http.HandlerFunc(s.handleDashboardPending)))
+	// Lead time metrics read API (issue #128 T2): Boss token only.
+	mux.Handle("GET /api/v1/metrics/lead-time", s.requireBoss(http.HandlerFunc(s.handleLeadTimeMetrics)))
 
 	// Shared MCP endpoint for all runtimes (agent token, D3 §1).
 	mux.Handle("POST /mcp", s.requireAgent(http.HandlerFunc(s.handleMCP)))

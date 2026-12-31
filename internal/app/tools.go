@@ -115,6 +115,7 @@ func init() {
 	registerNodeTools()
 	registerTokenUsageTool()
 	registerMetricsQueryTool()
+	registerLeadTimeTool()
 }
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).
