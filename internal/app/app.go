@@ -130,6 +130,8 @@ type App struct {
 	runtimeFatal     map[string]int64
 	rateMu           sync.Mutex
 	rateWindows      map[string][]time.Time
+	sayGateRetryMu   sync.Mutex
+	sayGateRetry     map[string]time.Time // rejected clientRequestIds that get one gate-free retry (#87 T2)
 	startedAt        time.Time
 	log              *slog.Logger
 
@@ -327,6 +329,7 @@ func New(d Deps) *App {
 		stalledNotifiedTurnIDs: map[string]string{},
 		errClasses:             map[string]agentErrorClass{},
 		rateWindows:            map[string][]time.Time{},
+		sayGateRetry:           map[string]time.Time{},
 		startedAt:              time.Now().UTC(),
 		log:                    logger,
 		inflight:               map[string]map[string]bool{},

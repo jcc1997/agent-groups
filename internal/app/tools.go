@@ -876,12 +876,20 @@ func (a *App) sendRoomSay(ctx context.Context, agent shared.Agent, room shared.R
 		}
 		return nil, internal(terr)
 	}
+	gateScopes := sayGateScopes(targets)
+	// The previous attempt with this clientRequestId was rejected by the gate
+	// (its blockers were already returned in details.messages and marked read).
+	// Let the first retry through once so newer unread messages cannot trap the
+	// caller in a NOT_CAUGHT_UP loop (#87 T2).
+	if a.consumeSayGateRetry(agentID, room.ID, clientRequestID, time.Now()) {
+		gateScopes = GateScopes{Threads: map[string]bool{}}
+	}
 	blocking, berr := a.inbox.BlockingUnread(ctx, a.store, Viewer{
 		Agent:    agent,
 		Room:     room,
 		Floor:    resolved,
 		Inflight: a.isInflight(agentID, room.ID),
-	}, sayGateScopes(targets))
+	}, gateScopes)
 	if berr != nil {
 		if e, ok := shared.AsError(berr); ok {
 			return nil, e
@@ -902,7 +910,8 @@ func (a *App) sendRoomSay(ctx context.Context, agent shared.Agent, room shared.R
 		if merr := a.markSayBlockersRead(ctx, agentID, room.ID, blocking.MainMaxSeq, blocking.ThreadMaxSeq); merr != nil {
 			return nil, internal(merr)
 		}
-		return nil, a.sayNotCaughtUpError(ctx, agent, blockers)
+		a.rememberSayGateRetry(agentID, room.ID, clientRequestID, time.Now())
+		return nil, a.sayNotCaughtUpError(ctx, agent, blockers, clientRequestID)
 	}
 
 	// Mentions are agentIds; non-members are ordinary text (never pulled into

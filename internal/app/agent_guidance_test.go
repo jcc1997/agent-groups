@@ -548,7 +548,7 @@ func TestAgentFacingToolDescriptionsAndHints(t *testing.T) {
 	env := newAppEnv(t)
 	notCaughtUp := env.app.sayNotCaughtUpError(context.Background(), shared.Agent{}, []shared.Message{{
 		ID: "msg_blocking", RoomID: "room_not_caught_up", Seq: 4,
-	}})
+	}}, "")
 	guidanceContainsAll(t, "NOT_CAUGHT_UP hint", notCaughtUp.Hint,
 		[]string{"details.messages", "blocking new message", "already marked read", "room_say", "room_read", "roomId", "room_not_caught_up", "reply_to"},
 		[]string{"wait", "restart", "CoS", "cursor", "dead-letter", "envelope", "delivery", "room_enter", "agent_retry", "switch_model", "memory_capture"},
