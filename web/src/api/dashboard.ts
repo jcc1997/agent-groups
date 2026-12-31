@@ -307,7 +307,13 @@ export function normalizeDashboardPendingRequest(
     'message_id',
     'id',
   )
-  const issueId = pickString(record, 'issueId', 'issue_id')
+  const targetIssueIdsRaw = pick(record, 'targetIssueIds', 'target_issue_ids')
+  const targetIssueIds = Array.isArray(targetIssueIdsRaw)
+    ? targetIssueIdsRaw.map((value) => String(value)).filter(Boolean)
+    : []
+  const issueId =
+    pickString(record, 'issueId', 'issue_id') ??
+    (targetIssueIds.length === 1 ? targetIssueIds[0] : undefined)
   return {
     kind: kind || 'request',
     requestMessageId,
@@ -319,7 +325,7 @@ export function normalizeDashboardPendingRequest(
     issueId,
     issueNumber: pickNumber(record, 'issueNumber', 'issue_number'),
     issueTitle: pickString(record, 'issueTitle', 'issue_title'),
-    taskId: pickString(record, 'taskId', 'task_id'),
+    taskId: pickString(record, 'taskId', 'task_id', 'targetTaskId', 'target_task_id'),
     taskNumber: pickNumber(record, 'taskNumber', 'task_number'),
     taskTitle: pickString(record, 'taskTitle', 'task_title'),
     createdAt: pickString(record, 'createdAt', 'created_at', 'submittedAt', 'submitted_at'),

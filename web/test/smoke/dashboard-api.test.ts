@@ -203,6 +203,45 @@ describe('dashboard normalizers', () => {
       taskTitle: '修 bug',
       status: 'pending',
     })
+
+    // T1's own contract uses id/summary/targetIssueIds/targetTaskId:
+    // tolerate those aliases while keeping the canonical P2b view model.
+    const t1Pending = normalizeDashboardPendingRequest({
+      kind: 'final_rollup',
+      id: 'msg-11',
+      roomId: 'room-3',
+      title: 'T1 验收',
+      summary: 'T1 摘要',
+      authorName: '小王',
+      targetIssueIds: ['iss-9'],
+      targetTaskId: 'task-9',
+      issueNumber: 100,
+      issueTitle: 'UI',
+      taskNumber: 2,
+      taskTitle: '修 bug',
+      projectId: 'proj-1',
+      createdAt: '2026-12-31T06:30:00Z',
+      ageSeconds: 7200,
+      age: '2 小时',
+      stale: true,
+      url: '/rooms/room-3?thread=msg-11',
+      link: '/rooms/room-3?thread=msg-11',
+    })
+    expect(t1Pending).toMatchObject({
+      requestMessageId: 'msg-11',
+      roomId: 'room-3',
+      title: 'T1 验收',
+      body: 'T1 摘要',
+      issueId: 'iss-9',
+      issueNumber: 100,
+      issueTitle: 'UI',
+      taskId: 'task-9',
+      taskNumber: 2,
+      taskTitle: '修 bug',
+      age: '2 小时',
+      stale: true,
+      link: '/rooms/room-3?thread=msg-11',
+    })
   })
 })
 
