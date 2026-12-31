@@ -43,6 +43,12 @@ const props = defineProps<{
   sendLabel?: string
   replyTo?: { name: string; excerpt: string; onCancel: () => void; label?: string }
   tokenSources?: ComposerTokenSource[]
+  /** True while `#` issue results are still loading (shows a loading row). */
+  issueCandidatesLoading?: boolean
+  /** Called when the `#` issue picker opens (parent fetches/caches candidates once). */
+  onIssueRefOpen?: () => void
+  /** Current `#` query (null when the issue picker is closed). */
+  onIssueQuery?: (query: string | null) => void
   /** Selected skill ids for the room's agent(s); omitted = every enabled repo skill. */
   skillIds?: string[]
   /** Real shared skill repository rows (from stores/skills) — drives the `$` skill candidates. */
@@ -142,7 +148,8 @@ function candidatesFromSources(query: string, sources: ComposerTokenSource[]): C
   const rows: ComposerCandidate[] = []
   for (const source of sources) {
     for (const item of source.items) {
-      const haystack = `${item.label}\n${item.description || ''}\n${source.label || ''}`.toLowerCase()
+      const sourceLabel = item.type === 'issue' ? '' : source.label || ''
+      const haystack = `${item.label}\n${item.description || ''}\n${sourceLabel}`.toLowerCase()
       if (lowered && !haystack.includes(lowered)) continue
       const key = `${item.type}:${item.id}`
       if (seen.has(key)) continue
@@ -158,8 +165,8 @@ function candidatesFromSources(query: string, sources: ComposerTokenSource[]): C
   return rows
 }
 
-// `@` opens mention sources (sources without a trigger or with '@'); `#` opens
-// person-reference sources that declare trigger '#'. The two never mix.
+// `@` opens mention/person-reference sources (any source that is not '#');
+// `#` opens issue-search sources that declare trigger '#'. The two never mix.
 const mentionCandidates = computed<ComposerCandidate[]>(() => {
   if (trigger.value?.kind !== 'mention') return []
   return candidatesFromSources(
@@ -168,30 +175,41 @@ const mentionCandidates = computed<ComposerCandidate[]>(() => {
   )
 })
 
-const personRefCandidates = computed<ComposerCandidate[]>(() => {
-  if (trigger.value?.kind !== 'person-ref') return []
+const issueRefCandidates = computed<ComposerCandidate[]>(() => {
+  if (trigger.value?.kind !== 'issue-ref') return []
   return candidatesFromSources(
     trigger.value.query,
     (props.tokenSources || []).filter((source) => source.trigger === '#'),
   )
 })
+const hasIssueSource = computed(() =>
+  (props.tokenSources || []).some((source) => source.trigger === '#'),
+)
 
 const candidates = computed<ComposerCandidate[]>(() => {
   const kind = trigger.value?.kind
   if (kind === 'skill') return skillCandidates.value
   if (kind === 'mention') return mentionCandidates.value
-  if (kind === 'person-ref') return personRefCandidates.value
+  if (kind === 'issue-ref') return issueRefCandidates.value
   return []
 })
-const popoverOpen = computed(() => trigger.value !== null && !dismissed.value && candidates.value.length > 0)
+const popoverOpen = computed(() => {
+  if (trigger.value === null || dismissed.value) return false
+  // Issue search keeps the popover open to show loading / no-result states, but
+  // only when the composer actually provides a '#' source (regular rooms have no
+  // issue picker and should leave a typed `#` silent).
+  if (trigger.value.kind === 'issue-ref' && hasIssueSource.value) return true
+  return candidates.value.length > 0
+})
 const activeOptionId = computed(() => (popoverOpen.value ? `${listboxId}-option-${activeIndex.value}` : undefined))
-const candidatesLabel = computed(() =>
-  trigger.value?.kind === 'skill'
-    ? 'Skill 候选'
-    : trigger.value?.kind === 'person-ref'
-      ? '引用成员候选'
-      : '提及候选',
-)
+const candidatesLabel = computed(() => {
+  if (trigger.value?.kind === 'skill') return 'Skill 候选'
+  if (trigger.value?.kind === 'issue-ref') return 'Issue 候选'
+  if (mentionCandidates.value.some((candidate) => candidate.token.type === 'person-ref')) {
+    return '成员候选'
+  }
+  return '提及候选'
+})
 
 watch(
   () => candidates.value.length,
@@ -381,12 +399,21 @@ watch(
   },
 )
 
+let lastIssueQuery: string | null = null
+function syncIssueQuery(next: string | null) {
+  if (next === lastIssueQuery) return
+  lastIssueQuery = next
+  props.onIssueQuery?.(next)
+}
 function updateTrigger() {
   const text = editor.value?.innerText ?? ''
   trigger.value = parseComposerTrigger(text)
   updateLegacySkillHint(text)
   dismissed.value = false
   activeIndex.value = 0
+  const issueQuery = trigger.value?.kind === 'issue-ref' ? trigger.value.query : null
+  syncIssueQuery(issueQuery)
+  if (trigger.value?.kind === 'issue-ref') props.onIssueRefOpen?.()
 }
 
 function updateLegacySkillHint(text: string) {
@@ -987,6 +1014,8 @@ watch(
       :items="candidates"
       :active-index="activeIndex"
       :anchor="composerBox"
+      :loading="trigger?.kind === 'issue-ref' && hasIssueSource && props.issueCandidatesLoading === true"
+      :empty-text="trigger?.kind === 'issue-ref' && hasIssueSource ? '没有匹配的 issue' : ''"
       :on-hover="setActive"
       :on-select="selectCandidate"
     />

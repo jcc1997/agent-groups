@@ -643,6 +643,19 @@ describe('RequestCard pending state and actions', () => {
     await wrapper.get('[data-testid="request-summary"]').trigger('click')
     expect(wrapper.get('[data-testid="request-detail"]').text()).toContain('line 10')
   })
+
+  it('renders superseded as 已关闭 with no action buttons and expandable body', async () => {
+    const wrapper = mountRequest({ state: { status: 'superseded' } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="request-card"]').attributes('data-request-status')).toBe('superseded')
+    expect(wrapper.get('[data-testid="request-withdrawn"]').text()).toBe('已关闭')
+    expect(wrapper.find('[data-testid="request-approve"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="request-reject"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="request-waiting"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('line 10')
+    await wrapper.get('[data-testid="request-summary"]').trigger('click')
+    expect(wrapper.get('[data-testid="request-detail"]').text()).toContain('line 10')
+  })
 })
 
 describe('RequestCard decided/withdrawn summary line (issue #40)', () => {

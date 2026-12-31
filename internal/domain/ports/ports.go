@@ -30,6 +30,10 @@ type Queries interface {
 	AgentsByLeader(ctx context.Context, leaderID string) ([]shared.Agent, error)
 	UpdateAgentStatus(ctx context.Context, id, status, sessionID, updatedAt string) error
 	UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID, updatedAt string, from []string) (bool, error)
+	// SetAgentRuntimeStartedAt records when the node-reported runtime came up.
+	SetAgentRuntimeStartedAt(ctx context.Context, id, startedAt string) error
+	// ClearAgentRuntimeStartedAt forgets the recorded runtime start.
+	ClearAgentRuntimeStartedAt(ctx context.Context, id string) error
 	SetAgentSession(ctx context.Context, id, sessionID, updatedAt string) error
 	// SetAgentRestartPendingIfActive atomically marks a deferred "restart when
 	// idle" intent only while the agent is active (starting/running/stalled)
@@ -53,6 +57,11 @@ type Queries interface {
 	AddAgentTokenUsage(ctx context.Context, agentID string, usage shared.TokenUsage, updatedAt string) error
 	GetAgentTokenUsage(ctx context.Context, agentID string) (shared.AgentTokenUsage, bool, error)
 	ListAgentTokenUsage(ctx context.Context) ([]shared.AgentTokenUsage, error)
+	// Append-only token usage events behind the dashboard time series (issue 99).
+	AddAgentTokenUsageEvent(ctx context.Context, event shared.AgentTokenUsageEvent) error
+	// ListAgentTokenUsageEvents returns events at or after `since` ("" = all),
+	// ordered by at then id.
+	ListAgentTokenUsageEvents(ctx context.Context, since string) ([]shared.AgentTokenUsageEvent, error)
 
 	// Execution nodes (D8/M6).
 	CreateNodeJoinToken(ctx context.Context, tokenHash, expiresAt, createdAt string) error
@@ -107,6 +116,10 @@ type Queries interface {
 	GetRequestDecision(ctx context.Context, requestMessageID string) (shared.RequestDecisionRecord, bool, error)
 	UpdateRequestDecisionResult(ctx context.Context, requestMessageID string, result shared.RequestResult, updatedAt string) (bool, error)
 	WithdrawRequestDecision(ctx context.Context, requestMessageID, updatedAt string) (bool, error)
+	// SupersedeRequestDecision marks an undecided request message as
+	// superseded (replaced by a newer request or closed when its target was
+	// completed/reassigned). Same no-op rules as WithdrawRequestDecision.
+	SupersedeRequestDecision(ctx context.Context, requestMessageID, updatedAt string) (bool, error)
 	// UndecidedRequestMessages returns every message that carries at least one
 	// request content part and has no request_decisions row yet, ordered by
 	// (room_id, seq). Used by cancel/archive convergence to withdraw requests
@@ -186,6 +199,8 @@ type Queries interface {
 	CreateIssue(ctx context.Context, r shared.Issue) error
 	GetIssue(ctx context.Context, id string) (shared.Issue, bool, error)
 	ListIssues(ctx context.Context, projectID string) ([]shared.Issue, error)
+	// ListAllIssues returns every issue regardless of project (dashboard series).
+	ListAllIssues(ctx context.Context) ([]shared.Issue, error)
 	UpdateIssue(ctx context.Context, r shared.Issue) error
 	// UpdateIssueCAS conditionally updates only the columns that differ
 	// between expected and next, but only when the stored row still matches
@@ -201,9 +216,49 @@ type Queries interface {
 	CreateTask(ctx context.Context, t shared.Task) error
 	GetTask(ctx context.Context, id string) (shared.Task, bool, error)
 	ListTasks(ctx context.Context, issueID string) ([]shared.Task, error)
+	// ListAllTasks returns every task row across all issues (cross-issue
+	// read model for task_search and the dashboard series; read-only).
+	ListAllTasks(ctx context.Context) ([]shared.Task, error)
 	ListTasksByOwner(ctx context.Context, agentID string) ([]shared.Task, error)
 	UpdateTask(ctx context.Context, t shared.Task) error
 	InsertTaskNote(ctx context.Context, note shared.TaskNote) error
+	// Issue related documents (#73): (issue_id, path) is unique; Add is an
+	// idempotent insert (reports whether a row was inserted) and Remove is an
+	// idempotent delete (reports whether a row was removed).
+	ListIssueRelatedDocs(ctx context.Context, issueID string) ([]shared.IssueRelatedDoc, error)
+	AddIssueRelatedDoc(ctx context.Context, doc shared.IssueRelatedDoc) (inserted bool, err error)
+	RemoveIssueRelatedDoc(ctx context.Context, issueID, path string) (removed bool, err error)
+	// ListTaskNotes returns one task's notes in chronological order (oldest
+	// first). Implementations may cap the history window.
+	ListTaskNotes(ctx context.Context, taskID string) ([]shared.TaskNote, error)
+	// ListTaskNotesByTask returns the notes of the given task ids, oldest
+	// first (created_at, id). Empty input returns an empty slice.
+	ListTaskNotesByTask(ctx context.Context, taskIDs []string) ([]shared.TaskNote, error)
+
+	// ----- watchdogs (#70, schema v105) -----
+	CreateWatchdog(ctx context.Context, w shared.Watchdog) error
+	GetWatchdog(ctx context.Context, id string) (shared.Watchdog, bool, error)
+	// ListWatchdogs returns watchdogs ordered by (created_at, id). A non-empty
+	// targetAgentID filters to that target; "" returns every watchdog.
+	ListWatchdogs(ctx context.Context, targetAgentID string) ([]shared.Watchdog, error)
+	// ListDueWatchdogs returns active watchdogs whose next_fire_at is at or
+	// before now (RFC3339 UTC), ordered by (next_fire_at, id). Used by the
+	// scheduler before ClaimDueWatchdog.
+	ListDueWatchdogs(ctx context.Context, now string) ([]shared.Watchdog, error)
+	// UpdateWatchdog replaces the mutable fields of an existing watchdog row.
+	UpdateWatchdog(ctx context.Context, w shared.Watchdog) error
+	// ClaimDueWatchdog atomically claims one due firing using compare-and-set:
+	// it updates a row only while it is still status=active and its
+	// next_fire_at equals expectedNextFireAt, setting status=newStatus,
+	// next_fire_at=nextFireAt (empty clears it), last_fired_at=now,
+	// updated_at=now and incrementing fire_count. It reports whether this call
+	// won; concurrent or repeated claims on the same firing return false.
+	ClaimDueWatchdog(ctx context.Context, id, expectedNextFireAt, now, nextFireAt, newStatus string) (bool, error)
+	// ExpireWatchdog atomically retires an active watchdog whose expiresAt has
+	// passed: compare-and-set on (status=active, next_fire_at=expected) sets
+	// status=expired and clears next_fire_at without firing or touching
+	// fire_count. It reports whether this call won.
+	ExpireWatchdog(ctx context.Context, id, expectedNextFireAt, now string) (bool, error)
 
 	// ----- audit -----
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
@@ -227,13 +282,22 @@ type Queries interface {
 	SetImageReference(ctx context.Context, id, roomID, messageID string) error
 	// ImagePoolBytes is the sum of stored image sizes (quota accounting).
 	ImagePoolBytes(ctx context.Context) (int64, error)
+	// ReplaceImageDocRefs replaces every document→image reference recorded for
+	// one knowledge document (write/rewrite) in a single transaction; an empty
+	// imageIDs clears the document's references.
+	ReplaceImageDocRefs(ctx context.Context, root, projectID, agentID, docPath string, imageIDs []string) error
+	// DeleteImageDocRefs removes every document→image reference for one deleted
+	// knowledge document.
+	DeleteImageDocRefs(ctx context.Context, root, projectID, agentID, docPath string) error
+	// ListImageDocRefs returns the knowledge documents that reference imageID.
+	ListImageDocRefs(ctx context.Context, imageID string) ([]shared.ImageDocRef, error)
 
 	// ----- skills repository (v4) -----
 	ListSkills(ctx context.Context, q string, includeDisabled bool) ([]shared.Skill, error)
 	GetSkill(ctx context.Context, id string) (shared.Skill, bool, error)
 	SkillsByIDs(ctx context.Context, ids []string) ([]shared.Skill, error)
 	CreateSkill(ctx context.Context, s shared.Skill) error
-	UpdateSkill(ctx context.Context, id, name, description, body string, defaultSelected, enabled bool, updatedAt string) error
+	UpdateSkill(ctx context.Context, id, name, description, body string, defaultSelected, enabled, platformOverridden bool, updatedAt string) error
 	RenameSkill(ctx context.Context, oldID, newID, updatedAt string) error
 	DeleteSkill(ctx context.Context, id string) error
 

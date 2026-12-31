@@ -434,8 +434,8 @@ function changeModel(id: string): void {
   margin-top: var(--space-2);
   padding-top: var(--space-1);
   color: var(--muted);
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
 }
 .activity-row {
   display: flex;
@@ -462,7 +462,7 @@ function changeModel(id: string): void {
 }
 .activity-name {
   color: var(--ink-2);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 .activity-duration {
   color: var(--muted);
@@ -480,7 +480,7 @@ function changeModel(id: string): void {
   background: var(--sheet);
   color: var(--ink-2);
   padding: 0 var(--space-1-5);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   line-height: 1.55;
   white-space: nowrap;
   cursor: pointer;

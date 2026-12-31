@@ -1462,6 +1462,7 @@ onBeforeUnmount(() => {
                           <b>1. 如何安装</b>
                           <p class="ob-setup-meta">
                             在目标设备上安装与 Hub 相同版本的 Agent Groups（<code>ag</code>），并确认设备上已安装可用的 Runtime。
+                            没有现成安装包时，可用仓库的 <code>scripts/install-node.sh</code> 一次装好 <code>ag</code>、服务和 PATH（macOS launchd / Linux systemd 用户级，见 runbook §9）。
                           </p>
                         </li>
                         <li>
@@ -1796,9 +1797,9 @@ onBeforeUnmount(() => {
   border: 1px solid var(--red);
   background: var(--red-soft);
   color: var(--red);
-  font-size: 11px;
-  line-height: 1.6;
-  border-radius: 6px;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
+  border-radius: var(--radius-md);
 }
 
 .ob-title:focus {
@@ -1827,7 +1828,7 @@ onBeforeUnmount(() => {
   display: block;
   margin: 0;
   font-size: 10.5px;
-  line-height: 1.6;
+  line-height: var(--line-height-relaxed);
   color: var(--muted);
 }
 
@@ -1835,8 +1836,8 @@ onBeforeUnmount(() => {
 .ob-join-steps code {
   font-family: var(--mono);
   font-size: 9.5px;
-  padding: 0 3px;
-  border-radius: 3px;
+  padding: 0 var(--space-0-75);
+  border-radius: var(--radius-xs);
   background: var(--sheet-2);
   color: var(--ink-2);
 }
@@ -1858,7 +1859,7 @@ onBeforeUnmount(() => {
   gap: var(--space-1-5);
   padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   min-width: 0;
 }
@@ -1867,7 +1868,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-family: var(--serif);
   font-size: 20px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   line-height: 1.25;
 }
 
@@ -1916,7 +1917,7 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   padding: var(--space-2-75) var(--space-3-5);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   min-width: 0;
 }
@@ -1948,7 +1949,7 @@ onBeforeUnmount(() => {
 }
 
 .ob-node-text .kicker {
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   letter-spacing: .08em;
   color: var(--muted);
 }
@@ -1964,7 +1965,7 @@ onBeforeUnmount(() => {
 .ob-node-name-row b {
   font-family: var(--serif);
   font-size: 18px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
@@ -1984,7 +1985,7 @@ onBeforeUnmount(() => {
   max-width: 240px;
   height: 30px;
   padding: 0 var(--space-2);
-  font-size: 12px;
+  font-size: var(--font-size-md);
 }
 
 .ob-node-mark {
@@ -1994,11 +1995,11 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   border: 1px solid var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet-2);
   color: var(--copper);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--font-size-md);
 }
 
 .ob-node-sub {
@@ -2024,7 +2025,7 @@ onBeforeUnmount(() => {
   gap: var(--space-1);
   padding: var(--space-1-5) var(--space-2-5);
   border: 1px dashed var(--hair-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   color: var(--copper-ink);
   font: inherit;
@@ -2061,7 +2062,7 @@ onBeforeUnmount(() => {
   padding-left: var(--space-4);
   display: grid;
   gap: var(--space-1);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   line-height: 1.65;
   color: var(--ink-2);
 }
@@ -2093,7 +2094,7 @@ onBeforeUnmount(() => {
 .ob-link-toggle:focus-visible {
   outline: 2px solid var(--copper);
   outline-offset: 2px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 
 .ob-join {
@@ -2101,7 +2102,7 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   padding: var(--space-3) var(--space-3-5);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet-2);
 }
 
@@ -2120,8 +2121,8 @@ onBeforeUnmount(() => {
 }
 
 .ob-join-steps > li > b {
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
   color: var(--ink);
 }
 
@@ -2136,10 +2137,10 @@ onBeforeUnmount(() => {
   display: block;
   padding: var(--space-2) var(--space-2-5);
   border: 1px solid var(--hair);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet);
   color: var(--ink-2);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   line-height: 1.65;
   overflow-wrap: anywhere;
   user-select: text;
@@ -2168,7 +2169,7 @@ onBeforeUnmount(() => {
   gap: var(--space-1-5);
   padding: var(--space-3);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
 }
 
@@ -2186,7 +2187,7 @@ onBeforeUnmount(() => {
   gap: var(--space-1-5);
   font-family: var(--serif);
   font-size: 17px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   color: var(--ink);
 }
 
@@ -2195,16 +2196,16 @@ onBeforeUnmount(() => {
   place-items: center;
   width: 18px;
   height: 18px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   border: 1px solid var(--copper);
   color: var(--copper);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   line-height: 1;
 }
 
 .ob-done-line {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1.65;
   color: var(--ink-2);
   overflow-wrap: anywhere;
@@ -2230,8 +2231,8 @@ onBeforeUnmount(() => {
 }
 
 .ob-next-hint {
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
   color: var(--muted);
   text-align: right;
   max-width: 560px;

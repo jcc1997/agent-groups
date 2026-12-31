@@ -365,7 +365,7 @@ function showEditor(): void {
 }
 .doc-kicker {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
@@ -387,8 +387,8 @@ function showEditor(): void {
   background: transparent;
   font-family: var(--serif);
   font-size: 36px;
-  line-height: 1.15;
-  font-weight: 500;
+  line-height: var(--line-height-tight);
+  font-weight: var(--font-weight-medium);
   color: var(--ink);
   padding: 0;
   outline: none;
@@ -401,7 +401,7 @@ function showEditor(): void {
   align-items: center;
   gap: var(--space-1);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
   min-height: var(--space-4);
 }
@@ -415,7 +415,7 @@ function showEditor(): void {
   background: transparent;
   padding: 0 0 var(--space-0-25);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--ink-2);
   min-width: 160px;
   outline: none;
@@ -426,12 +426,12 @@ function showEditor(): void {
 }
 .doc-error {
   color: var(--red);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   margin-left: var(--space-2);
 }
 .doc-label {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--muted);
@@ -441,14 +441,14 @@ function showEditor(): void {
   gap: var(--space-1);
   padding: var(--space-2-5) var(--space-3);
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
 }
 .doc-summary-input {
   width: 100%;
   border: 0;
   background: transparent;
-  font-size: 13px;
+  font-size: var(--font-size-lg);
   color: var(--ink-2);
   padding: 0;
   outline: none;
@@ -477,7 +477,7 @@ function showEditor(): void {
 }
 .doc-section-label {
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   line-height: 1.45;
   color: var(--ink);
 }
@@ -490,7 +490,7 @@ function showEditor(): void {
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   padding: var(--space-0-5) var(--space-2);
   border-radius: 4px;
 }
@@ -560,7 +560,7 @@ function showEditor(): void {
   min-height: 280px;
   overflow: auto;
   padding: var(--space-1) 0 var(--space-3);
-  font-size: 14px;
+  font-size: var(--font-size-xl);
   line-height: 1.8;
   color: var(--ink-2);
 }
@@ -569,7 +569,7 @@ function showEditor(): void {
 .md-preview :deep(h3),
 .md-preview :deep(h4) {
   font-family: var(--serif);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   color: var(--ink);
   margin: var(--space-3) 0 var(--space-1-5);
 }
@@ -600,14 +600,14 @@ function showEditor(): void {
   font-family: var(--mono);
   font-size: 11.5px;
   background: var(--sheet-3);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: var(--space-0-25) var(--space-0-75);
 }
 .md-preview :deep(pre) {
   margin: 0 0 var(--space-2-5);
   padding: var(--space-2-5);
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   overflow: auto;
 }
@@ -636,7 +636,7 @@ function showEditor(): void {
 }
 .md-empty {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--font-size-md);
 }
 
 /* meta + footer */
@@ -653,13 +653,13 @@ function showEditor(): void {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   color: var(--ink-2);
   cursor: pointer;
 }
 .doc-meta {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   margin-left: auto;
 }
@@ -675,7 +675,7 @@ function showEditor(): void {
 .doc-save-error {
   min-width: 0;
   color: var(--red);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 .doc-spacer {
   flex: 1;
@@ -701,7 +701,7 @@ function showEditor(): void {
     padding-right: var(--space-4);
   }
   .doc-title {
-    font-size: 28px;
+    font-size: var(--font-size-4xl);
   }
   .md-input,
   .md-preview {
@@ -715,6 +715,6 @@ function showEditor(): void {
     padding-bottom: calc(var(--space-3) + var(--safe-bottom, 0px));
   }
 }
-.doc-owner { font-family: var(--mono); font-size: 9px; color: var(--ink-2); border: 1px solid var(--hair); border-radius: 3px; padding: 1px 5px; white-space: nowrap; }
-.doc-owner-note { margin: 0; padding: var(--space-1-5) var(--space-6); font-size: 10px; line-height: 1.55; color: var(--muted); }
+.doc-owner { font-family: var(--mono); font-size: var(--font-size-2xs); color: var(--ink-2); border: 1px solid var(--hair); border-radius: var(--radius-xs); padding: var(--space-0-25) var(--space-1-25); white-space: nowrap; }
+.doc-owner-note { margin: 0; padding: var(--space-1-5) var(--space-6); font-size: var(--font-size-xs); line-height: 1.55; color: var(--muted); }
 </style>

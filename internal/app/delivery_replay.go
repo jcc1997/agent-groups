@@ -338,6 +338,7 @@ func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, class de
 	if a.consumeDeliveryCancelled(ctx, row.ID) {
 		return
 	}
+	row.FailureClass = class.String()
 	changed, err := a.store.FinalizeDeliveryFailureCAS(ctx, row.ID, class.String(), reason)
 	if err != nil {
 		a.log.Warn("finalize delivery failure failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", err)
@@ -357,14 +358,13 @@ func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, class de
 	if notify {
 		// Surface the failure to the agent sender(s) in a durable inbox
 		// notice + audit + log (who did not receive and why); storage,
-		// replay and cursor semantics are unchanged.
-		a.notifyDeliveryFailure(ctx, row, reason)
-		a.publish("delivery.failed", map[string]any{
-			"agentId":  row.AgentID,
-			"roomId":   row.RoomID,
-			"messages": deliveryMessageCount(row.MessageIDs),
-			"error":    reason,
-		})
+		// replay and cursor semantics are unchanged. The same additive fields
+		// (messageId/messageIds, roomId, agentStatus, reason, hint, ...) feed
+		// the delivery.failed SSE event so senders can link the message to the
+		// failure (#93 T1).
+		fields := a.notifyDeliveryFailure(ctx, row, reason)
+		fields["messages"] = deliveryMessageCount(row.MessageIDs)
+		a.publish("delivery.failed", fields)
 	}
 	if class.isAbandoned() {
 		ids := parseDeliveryMessageIDs(row.MessageIDs)
@@ -509,21 +509,6 @@ func (a *App) cancelDeliveryRow(ctx context.Context, row shared.Delivery, reason
 	return true
 }
 
-// deliveryRowHasSendAttempt reports whether a replay row carries evidence that
-// the Hub actually attempted to send it (attempts counted after a failed wire
-// attempt, or status dispatched left by a pre-send crash / lost ack). Only
-// such rows may be settled applied from lastAppliedSeq.
-func deliveryRowHasSendAttempt(row shared.Delivery) bool {
-	if row.Attempts > 0 {
-		return true
-	}
-	switch row.Status {
-	case shared.DeliveryDispatched, "sent":
-		return true
-	}
-	return false
-}
-
 // ----- replay -----
 
 // threadRootsForMessages loads the root message of every threaded message in
@@ -613,16 +598,10 @@ func (a *App) replaySystemRowLocked(ctx context.Context, row shared.Delivery) re
 		return replayFailed
 	}
 	applied, lastErr := a.sendWithRetry(ctx, row.AgentID, deliveryText, row.ID, row.Seq)
-	if lastErr != nil {
-		if errors.Is(lastErr, errDeliveryCancelled) {
-			return replayFailed
-		}
-		if a.deliveryErrorTerminal(ctx, row.AgentID, lastErr) {
-			a.failDeliveryRow(ctx, row, a.classifyDeliverySendError(ctx, row.AgentID, lastErr), lastErr.Error(), true)
-			return replayFailed
-		}
-		// Transport-class: row stays pending; auto-drain/hello replay retries.
-		return replayDeferred
+	if outcome := a.resolveDeliverySendOutcome(ctx, row, lastErr); outcome != replayApplied {
+		// failed: cancelled or terminal; deferred: transport-class, the row
+		// stays pending and auto-drain/hello replay retries it.
+		return outcome
 	}
 	// Record immediately after the runtime accepted the send, before the
 	// snapshot/finalize DB writes that may fail and leave the row replayable.
@@ -648,7 +627,12 @@ func (a *App) replaySystemRowLocked(ctx context.Context, row shared.Delivery) re
 // processReplayRowLocked handles one pending/dispatched delivery row in seq
 // order. Must be called with the per-agent delivery lock held.
 func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, lastApplied int64) replayOutcome {
-	if a.consumeDeliveryCancelled(ctx, row.ID) {
+	// 0) cancellation marker first (before checkpoint and send); the decision
+	//    is the coordinator's, the idempotent DB failure write + marker clear
+	//    stays here.
+	decision := a.deliveryCoordinator().decideReplayRow(row, lastApplied, time.Now())
+	if decision.action == deliveryReplayCancelled {
+		a.consumeDeliveryCancelled(ctx, row.ID)
 		return replayFailed
 	}
 	// #54 C2b: while a compact intent is running for this agent, keep every
@@ -663,16 +647,14 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 	// 1) ack lost / already applied on the node: settle without re-sending,
 	//    but ONLY when this row carries real send-attempt evidence (attempts or
 	//    ever-dispatched). A requeued/never-attempted row whose seq is already
-	//    at/below the node checkpoint cannot be settled (it was never actually
-	//    delivered) nor sent (the Node dedupes it and fake-ACKs) — dead-letter
-	//    it with the reason instead of fabricating an applied row.
-	if row.Seq > 0 && row.Seq <= lastApplied {
-		if deliveryRowHasSendAttempt(row) {
-			a.settleAppliedDelivery(ctx, row, msgs)
-			return replayApplied
-		}
-		reason := fmt.Sprintf("requeued/unattempted delivery seq %d <= node lastAppliedSeq %d; refusing false applied without a send attempt (resend as a new message)", row.Seq, lastApplied)
-		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, reason, true)
+	//    at/below the node checkpoint is dead-lettered with the coordinator's
+	//    reason instead of fabricating an applied row.
+	switch decision.action {
+	case deliveryReplaySettleApplied:
+		a.settleAppliedDelivery(ctx, row, msgs)
+		return replayApplied
+	case deliveryReplayAbandon:
+		a.failDeliveryRow(ctx, row, deliveryFailureAbandoned, decision.reason, true)
 		return replayFailed
 	}
 
@@ -788,16 +770,10 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 
 	requestedSteer := strings.EqualFold(strings.TrimSpace(row.RequestedMode), string(runtime.ModeSteer))
 	applied, lastErr := a.sendWithRetryInterrupt(ctx, row.AgentID, text, row.ID, row.Seq, interrupt, requestedSteer)
-	if lastErr != nil {
-		if errors.Is(lastErr, errDeliveryCancelled) {
-			return replayFailed
-		}
-		if a.deliveryErrorTerminal(ctx, row.AgentID, lastErr) {
-			a.failDeliveryRow(ctx, row, a.classifyDeliverySendError(ctx, row.AgentID, lastErr), lastErr.Error(), true)
-			return replayFailed
-		}
-		// Transport-class: row stays pending (sendWithRetry recorded last_error).
-		return replayDeferred
+	if outcome := a.resolveDeliverySendOutcome(ctx, row, lastErr); outcome != replayApplied {
+		// failed: cancelled or terminal; deferred: transport-class, the row
+		// stays pending (sendWithRetry recorded last_error).
+		return outcome
 	}
 	// Record the delivered instruction version after the runtime accepted the
 	// send, before cursor/finalize DB writes that may fail and leave the row
@@ -823,7 +799,7 @@ func (a *App) replayPendingForAgentLocked(ctx context.Context, agentID string) b
 			continue
 		}
 		outcome := a.processReplayRowLocked(ctx, row, a.lastAppliedSeqFor(agentID))
-		if outcome == replayDeferred {
+		if a.deliveryCoordinator().mustStopSeqDrain(outcome) {
 			return true
 		}
 	}

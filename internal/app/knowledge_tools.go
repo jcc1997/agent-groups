@@ -66,6 +66,14 @@ const (
 	// preview so the sender would not see it. room_say has no pagination
 	// params.
 	roomSayInlineBytes = 4 * 1024
+	// projectInlineBytes is the inline budget for project_create / project_read.
+	// A project payload carries the starter Playbook (embedded template, ~1.2KB)
+	// plus its issue summaries; the 1KB generic cap would spill a freshly
+	// created project's own payload to node-local tmp, which fails for an agent
+	// that has been created but not started yet (the Node does not own it, so
+	// PersistToolOutput answers TOOL_FORBIDDEN and only a preview survives).
+	// Neither tool has pagination params; both are small metadata surfaces.
+	projectInlineBytes = 8 * 1024
 )
 
 // toolInlineByteBudget returns the inline byte cap for one tool. Every tool
@@ -83,6 +91,8 @@ func toolInlineByteBudget(tool string) int {
 		return roomSayInlineBytes
 	case "node_list":
 		return nodeListInlineBytes
+	case "project_create", "project_read":
+		return projectInlineBytes
 	default:
 		return maxInlineBytes
 	}
@@ -124,6 +134,7 @@ func registerKnowledgeTools() {
 		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolKBIndex)
 	// M7 free knowledge documents (6 tools): knowledge_list/read/write/append/delete/search.
 	registerKnowledgeDocsTools()
+	registerImageTools()
 }
 
 // normalizedKnowledgePath returns the cleaned, slash-separated path that a
@@ -402,6 +413,7 @@ func toolKBWrite(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	unlock := a.lockKnowledgeMutation(root, rel)
 	defer unlock()
 	bytes := len(args.Content)
+	finalContent := args.Content
 	switch mode {
 	case "overwrite":
 		if _, err := a.knowledge.WriteKnowledge(ctx, args.ProjectID, rel, args.Content); err != nil {
@@ -413,6 +425,7 @@ func toolKBWrite(ctx context.Context, a *App, agentID string, raw json.RawMessag
 			merged = append(merged, existing...)
 			merged = append(merged, args.Content...)
 			bytes = len(merged)
+			finalContent = string(merged)
 			return merged, nil
 		})
 		if err != nil {
@@ -421,6 +434,7 @@ func toolKBWrite(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	}
 	a.audit(ctx, a.store, agentID, "kb.write", rel, map[string]any{"projectId": args.ProjectID, "bytes": bytes})
 	a.refreshKnowledgeIndex(ctx, args.ProjectID, rel)
+	a.replaceKnowledgeDocImageRefs(ctx, root, rel, finalContent)
 	a.gitTrigger("kb-write", rel)
 	return map[string]any{"path": rel, "bytes": bytes}, nil
 }
@@ -459,6 +473,7 @@ func toolKBDelete(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		return nil, knowledgeToolError(err, rel)
 	}
 	a.audit(ctx, a.store, agentID, "kb.delete", rel, map[string]any{"projectId": args.ProjectID})
+	a.clearKnowledgeDocImageRefs(ctx, root, rel)
 	if err := a.store.KBIndexDelete(ctx, args.ProjectID, rel); err != nil {
 		a.log.Warn("kb fts incremental delete failed", "path", rel, "error", err)
 	}

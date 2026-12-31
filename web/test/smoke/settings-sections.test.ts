@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -8,13 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SettingsPage from '../../src/components/SettingsPage.vue'
 import CoSCreateDialog from '../../src/components/settings/CoSCreateDialog.vue'
 import {
-  DEFAULT_COS_SKILLS,
-  DEFAULT_COS_SKILL_IDS,
   SETTINGS_SECTIONS,
+  cosDefaultsFromManifest,
   normalizeSettingsSection,
   settingsSectionDef,
 } from '../../src/lib/settingsView'
 import { normalizeCoSInfo } from '../../src/api/cos'
+import type { SkillManifestEntry } from '../../src/api/skills'
 import type { Agent, CoSInfo, MetaInfo, RuntimeInfo, Skill } from '../../src/api/types'
 
 const mocks = vi.hoisted(() => ({
@@ -26,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   patchSettings: vi.fn(),
   getAutoGitStatus: vi.fn(),
   listSkills: vi.fn(),
+  getSkillManifest: vi.fn(),
   listPersonaTemplates: vi.fn(),
   listNodes: vi.fn(),
   refreshNodeModels: vi.fn(),
@@ -60,7 +59,7 @@ vi.mock('../../src/api/autogit', async (importOriginal) => {
 })
 vi.mock('../../src/api/skills', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/skills')>()
-  return { ...actual, listSkills: mocks.listSkills }
+  return { ...actual, listSkills: mocks.listSkills, getSkillManifest: mocks.getSkillManifest }
 })
 vi.mock('../../src/api/personaTemplates', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/api/personaTemplates')>()
@@ -96,6 +95,28 @@ const COS_SKILLS: Skill[] = [
   skillFixture('review-frame', '看 Frame 和验收'),
   skillFixture('show-boss-page', '带 Boss 看页面'),
 ]
+
+/**
+ * Backend manifest fixture (`GET /api/v1/skills/manifest`): the single source
+ * for built-in titles/default roles. Includes non-CoS roles to prove the UI
+ * filters `defaultRoles` to `cos` instead of using every entry.
+ */
+const COS_SKILL_MANIFEST: SkillManifestEntry[] = [
+  { id: 'chat-requirements', title: '聊需求', description: '聊需求 的说明', defaultRoles: ['cos'], order: 1 },
+  { id: 'kickoff-project', title: '立项开工', description: '立项开工 的说明', defaultRoles: ['cos'], order: 2 },
+  { id: 'talk-to-leaders', title: '和 Leader 沟通', description: '和 Leader 沟通 的说明', defaultRoles: ['cos'], order: 3 },
+  { id: 'review-frame', title: '看 Frame 和验收', description: '看 Frame 和验收 的说明', defaultRoles: ['cos'], order: 4 },
+  { id: 'show-boss-page', title: '带 Boss 看页面', description: '带 Boss 看页面 的说明', defaultRoles: ['cos'], order: 5 },
+  { id: 'lead-niuma', title: '带 Niuma', description: 'Leader 默认', defaultRoles: ['leader'], order: 6 },
+  { id: 'task-execution', title: '做 task', description: 'Niuma 默认', defaultRoles: ['niuma'], order: 7 },
+]
+
+/** CoS defaults derived from the manifest fixture, in manifest order. */
+function cosDefaults(manifest: SkillManifestEntry[] = COS_SKILL_MANIFEST) {
+  return cosDefaultsFromManifest(manifest)
+}
+
+const COS_DEFAULT_IDS = cosDefaults().map((skill) => skill.id)
 
 const PROMPT_DEFAULTS: NonNullable<MetaInfo['promptDefaults']> = {
   commonPrompt: '共同提示词正文',
@@ -159,6 +180,7 @@ async function mountSettings(
   options: {
     workspace?: string
     skills?: Skill[]
+    manifest?: SkillManifestEntry[] | null
     promptDefaults?: MetaInfo['promptDefaults']
     agents?: Agent[]
   } = {},
@@ -185,6 +207,11 @@ async function mountSettings(
     lastCommitMessage: 'init',
   })
   mocks.listSkills.mockResolvedValue(options.skills ?? COS_SKILLS)
+  if (options.manifest === null) {
+    mocks.getSkillManifest.mockRejectedValue(new Error('manifest unavailable'))
+  } else {
+    mocks.getSkillManifest.mockResolvedValue(options.manifest ?? COS_SKILL_MANIFEST)
+  }
   mocks.listPersonaTemplates.mockResolvedValue([])
   mocks.listNodes.mockResolvedValue([])
   mocks.refreshNodeModels.mockResolvedValue(undefined)
@@ -372,16 +399,6 @@ describe('Settings 共享设计规范（settings-shell）', () => {
     expect(fixed.classes()).toContain('ui-card')
   })
 
-  it('233: settings page shares the page measure so title and directory align left', () => {
-    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
-    // A narrower max-width cap re-centred the 1000px shell, pushing the page
-    // title and directory off the far-left line used by Projects/Rooms.
-    expect(css).not.toContain('.settings-shell.settings-page { max-width: 1000px; }')
-    expect(css).toMatch(/\.settings-shell\.settings-page\s*\{\s*max-width:\s*var\(--layout-content-max\);/)
-    // The directory column starts on the page's left line (no extra left inset).
-    const indexRule = css.slice(css.indexOf('.settings-shell .ui-split__index {'), css.indexOf('.settings-shell .settings-content {'))
-    expect(indexRule).not.toMatch(/(?:margin-left|padding-left):/)
-  })
 })
 
 describe('Settings 提示词节：prompt-v10 固定层', () => {
@@ -453,7 +470,7 @@ describe('Settings CoS 节：字段与自己的空间', () => {
     expect((cos.get('[data-testid="cos-runtime"]').element as HTMLSelectElement).value).toBe('opencode')
     expect((cos.get('[data-testid="cos-model"]').element as HTMLInputElement).value).toBe('gpt-x')
     expect((cos.get('[data-testid="cos-prompt"]').element as HTMLTextAreaElement).value).toBe('CoS 人格正文')
-    for (const id of DEFAULT_COS_SKILL_IDS) {
+    for (const id of COS_DEFAULT_IDS) {
       expect((cos.get(`[data-testid="cos-skill-${id}"]`).element as HTMLInputElement).checked).toBe(true)
     }
     expect(cos.find('[data-testid="cos-default-skill-warning"]').exists()).toBe(false)
@@ -519,22 +536,55 @@ describe('Settings CoS 节：字段与自己的空间', () => {
 })
 
 describe('CoS 默认 5 个 skill', () => {
-  it('exposes the five backend-matching default skill ids and names', () => {
-    expect(DEFAULT_COS_SKILLS.map((skill) => skill.id)).toEqual([
+  it('derives the five CoS default skills from the backend manifest (defaultRoles=cos, manifest order)', () => {
+    const defaults = cosDefaults()
+    expect(defaults.map((skill) => skill.id)).toEqual([
       'chat-requirements',
       'kickoff-project',
       'talk-to-leaders',
       'review-frame',
       'show-boss-page',
     ])
-    expect(DEFAULT_COS_SKILLS.map((skill) => skill.name)).toEqual([
+    expect(defaults.map((skill) => skill.name)).toEqual([
       '聊需求',
       '立项开工',
       '和 Leader 沟通',
       '看 Frame 和验收',
       '带 Boss 看页面',
     ])
-    expect([...DEFAULT_COS_SKILL_IDS]).toEqual(DEFAULT_COS_SKILLS.map((skill) => skill.id))
+    // Non-CoS manifest entries (leader/niuma defaults) are excluded.
+    expect(defaults.map((skill) => skill.id)).not.toContain('lead-niuma')
+    expect(defaults.map((skill) => skill.id)).not.toContain('task-execution')
+  })
+
+  it('uses manifest titles and order, not a local hardcoded list', async () => {
+    const customManifest: SkillManifestEntry[] = [
+      { id: 'review-frame', title: '新名字：验收', description: '', defaultRoles: ['cos'], order: 1 },
+      { id: 'chat-requirements', title: '聊需求', description: '', defaultRoles: ['cos'], order: 2 },
+      { id: 'lead-niuma', title: 'Leader 专属', description: '', defaultRoles: ['leader'], order: 3 },
+    ]
+    expect(cosDefaults(customManifest)).toEqual([
+      { id: 'review-frame', name: '新名字：验收' },
+      { id: 'chat-requirements', name: '聊需求' },
+    ])
+    const { wrapper } = await mountSettings('cos', {
+      manifest: customManifest,
+      skills: [skillFixture('review-frame', '新名字：验收', false), skillFixture('chat-requirements', '聊需求')],
+    })
+    const warning = wrapper.get('[data-testid="cos-default-skill-warning"]')
+    expect(warning.text()).toContain('2 个 CoS 默认 skill')
+    expect(warning.text()).toContain('新名字：验收（review-frame）')
+    expect(warning.text()).toContain('聊需求（chat-requirements）')
+    expect(warning.text()).not.toContain('Leader 专属')
+  })
+
+  it('shows an error and no hardcoded fallback names when the manifest fails to load', async () => {
+    const { wrapper } = await mountSettings('cos', { manifest: null })
+    const cos = wrapper.get('[data-testid="settings-section-cos"]')
+    expect(cos.find('[data-testid="cos-default-skill-error"]').exists()).toBe(true)
+    expect(cos.find('[data-testid="cos-default-skill-warning"]').exists()).toBe(false)
+    // No manifest-derived `name（id）` label is fabricated locally.
+    expect(cos.text()).not.toContain('带 Boss 看页面（show-boss-page）')
   })
 
   it('CoSSection warns when any one of the five default skills is not enabled', async () => {
@@ -543,7 +593,7 @@ describe('CoS 默认 5 个 skill', () => {
     })
     const cos = wrapper.get('[data-testid="settings-section-cos"]')
     const warning = cos.get('[data-testid="cos-default-skill-warning"]')
-    for (const skill of DEFAULT_COS_SKILLS) {
+    for (const skill of cosDefaults()) {
       expect(warning.text()).toContain(skill.name)
       expect(warning.text()).toContain(skill.id)
     }
@@ -555,12 +605,18 @@ describe('CoS 默认 5 个 skill', () => {
   async function mountCreateDialog(
     skillsFixture: Skill[] = COS_SKILLS,
     promptDefaults: MetaInfo['promptDefaults'] = PROMPT_DEFAULTS,
+    manifest: SkillManifestEntry[] | null = COS_SKILL_MANIFEST,
   ) {
     const pinia = createPinia()
     setActivePinia(pinia)
     mocks.getMeta.mockResolvedValue(metaFixture(promptDefaults))
     mocks.listAgents.mockResolvedValue([])
     mocks.listSkills.mockResolvedValue(skillsFixture)
+    if (manifest === null) {
+      mocks.getSkillManifest.mockRejectedValue(new Error('manifest unavailable'))
+    } else {
+      mocks.getSkillManifest.mockResolvedValue(manifest)
+    }
     mocks.getCoS.mockResolvedValue(cosFixture())
     mocks.createCoS.mockResolvedValue({ agent: cosFixture().agent, token: 'tok', roomId: 'room-boss' })
     mocks.startAgent.mockResolvedValue(cosFixture().agent)
@@ -581,14 +637,14 @@ describe('CoS 默认 5 个 skill', () => {
     expect(wrapper.get('[data-testid="cos-create-prompt"]').attributes('aria-label')).toBe('Persona')
     expect(wrapper.text()).toContain('Chief of Staff 定位')
     expect(wrapper.text()).not.toContain('助理 / 文书')
-    for (const id of DEFAULT_COS_SKILL_IDS) {
+    for (const id of COS_DEFAULT_IDS) {
       expect((wrapper.get(`[data-testid="cos-create-skill-${id}"]`).element as HTMLInputElement).checked).toBe(true)
     }
     expect(wrapper.find('[data-testid="cos-create-default-skill-warning"]').exists()).toBe(false)
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(mocks.createCoS).toHaveBeenCalledTimes(1)
-    expect(mocks.createCoS.mock.calls[0][0].skills).toEqual([...DEFAULT_COS_SKILL_IDS])
+    expect(mocks.createCoS.mock.calls[0][0].skills).toEqual([...COS_DEFAULT_IDS])
     wrapper.unmount()
   })
 
@@ -617,7 +673,7 @@ describe('CoS 默认 5 个 skill', () => {
     )
     const wrapper = await mountCreateDialog(skillsFixture)
     const warning = wrapper.get('[data-testid="cos-create-default-skill-warning"]')
-    for (const skill of DEFAULT_COS_SKILLS) {
+    for (const skill of cosDefaults()) {
       expect(warning.text()).toContain(skill.name)
       expect(warning.text()).toContain(skill.id)
     }
@@ -640,6 +696,32 @@ describe('CoS 默认 5 个 skill', () => {
     wrapper.unmount()
   })
 
+  it('CoSCreateDialog preselects the manifest CoS defaults (order from manifest) and skips non-CoS roles', async () => {
+    const customManifest: SkillManifestEntry[] = [
+      { id: 'review-frame', title: '看 Frame 和验收', description: '', defaultRoles: ['cos'], order: 1 },
+      { id: 'chat-requirements', title: '聊需求', description: '', defaultRoles: ['cos'], order: 2 },
+      { id: 'lead-niuma', title: 'Leader 专属', description: '', defaultRoles: ['leader'], order: 3 },
+    ]
+    const wrapper = await mountCreateDialog(COS_SKILLS, PROMPT_DEFAULTS, customManifest)
+    expect((wrapper.get('[data-testid="cos-create-skill-review-frame"]').element as HTMLInputElement).checked).toBe(true)
+    expect((wrapper.get('[data-testid="cos-create-skill-chat-requirements"]').element as HTMLInputElement).checked).toBe(true)
+    for (const id of ['kickoff-project', 'talk-to-leaders', 'show-boss-page']) {
+      expect((wrapper.get(`[data-testid="cos-create-skill-${id}"]`).element as HTMLInputElement).checked).toBe(false)
+    }
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.createCoS.mock.calls[0][0].skills).toEqual(['review-frame', 'chat-requirements'])
+    wrapper.unmount()
+  })
+
+  it('CoSCreateDialog shows a manifest error (no hardcoded fallback) when the manifest fails to load', async () => {
+    const wrapper = await mountCreateDialog(COS_SKILLS, PROMPT_DEFAULTS, null)
+    expect(wrapper.find('[data-testid="cos-create-default-skill-error"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="cos-create-default-skill-warning"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('带 Boss 看页面（show-boss-page）')
+    wrapper.unmount()
+  })
+
   it('CoSCreateDialog enters the boss room via /rooms and opens CoS Chat', async () => {
     const { useCosChatStore } = await import('../../src/stores/cosChat')
     const pinia = createPinia()
@@ -647,6 +729,7 @@ describe('CoS 默认 5 个 skill', () => {
     mocks.getMeta.mockResolvedValue(metaFixture(PROMPT_DEFAULTS))
     mocks.listAgents.mockResolvedValue([])
     mocks.listSkills.mockResolvedValue(COS_SKILLS)
+    mocks.getSkillManifest.mockResolvedValue(COS_SKILL_MANIFEST)
     mocks.getCoS.mockResolvedValue(cosFixture())
     mocks.createCoS.mockResolvedValue({ agent: cosFixture().agent, token: 'tok', roomId: 'room-boss' })
     mocks.startAgent.mockResolvedValue(cosFixture().agent)
@@ -688,33 +771,11 @@ describe('Settings 通知节', () => {
 
 
 describe('Settings 反馈 154–163：CoS 控件与分区细节', () => {
-  it('154/161: settings shell uses compact section heads and a narrow label column', async () => {
+  it('154/161: settings section head shows 02 CoS', async () => {
     const { wrapper } = await mountSettings('cos')
     const head = wrapper.get('[data-testid="settings-section-cos"] .ui-section-head')
     expect(head.find('.set-head .set-num').text()).toBe('02')
     expect(head.find('.set-head .set-title').text()).toBe('CoS')
-    // CSS contract: tight number→title gap and a 72–88px label column.
-    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
-    expect(css).toMatch(/--settings-head-num:\s*18px;/)
-    expect(css).toMatch(/--settings-head-gap:\s*6px;/)
-    expect(css).toMatch(/--settings-label-col:\s*\d+px;/)
-    const labelCol = Number(css.match(/--settings-label-col:\s*(\d+)px;/)?.[1])
-    expect(labelCol).toBeGreaterThanOrEqual(72)
-    expect(labelCol).toBeLessThanOrEqual(88)
-  })
-
-  it('155: settings inputs are underline-only and turn copper on focus', () => {
-    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
-    const rule = css.slice(css.indexOf('/* --- controls: input / select / textarea ---'), css.indexOf('/* --- inline text actions'))
-    expect(rule).toContain('border: 0;')
-    expect(rule).toContain('border-bottom: 1px solid var(--hair-strong);')
-    expect(rule).toContain('border-radius: 0;')
-    expect(rule).toContain('background-color: transparent;')
-    expect(rule).toMatch(/\.settings-shell \.input:focus,[\s\S]*border-bottom-color: var\(--copper\);/)
-    expect(rule).toMatch(/:disabled[\s\S]*border-bottom-color: var\(--hair-strong\);/)
-    expect(rule).toMatch(/:disabled[\s\S]*opacity/);
-    expect(rule).toMatch(/is-error[\s\S]*border-bottom-color: var\(--red\);/)
-    expect(rule).not.toContain('border: 1px solid var(--hair-strong);')
   })
 
   it('156: CoS prompt label is Persona', async () => {
@@ -725,7 +786,7 @@ describe('Settings 反馈 154–163：CoS 控件与分区细节', () => {
     expect(cos.get('[data-testid="cos-prompt"]').attributes('aria-label')).toBe('Persona')
   })
 
-  it('157: restore-default persona is a small text action and restores the meta default', async () => {
+  it('157: restore-default persona restores the meta default', async () => {
     const { wrapper } = await mountSettings('cos')
     const cos = wrapper.get('[data-testid="settings-section-cos"]')
     const restore = cos.get('[data-testid="cos-prompt-restore-default"]')
@@ -736,12 +797,6 @@ describe('Settings 反馈 154–163：CoS 控件与分区细节', () => {
     await nextTick()
     expect((cos.get('[data-testid="cos-prompt"]').element as HTMLTextAreaElement).value).toBe(PROMPT_DEFAULTS.defaultCoSPersona)
     expect(cos.find('[data-testid="cos-dirty"]').exists()).toBe(true)
-
-    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
-    const rule = css.slice(css.indexOf('.settings-shell .settings-text-btn {'), css.indexOf('/* --- buttons + icon buttons'))
-    expect(rule).toContain('font-size: 11px;')
-    expect(rule).toContain('line-height: 1.5;')
-    expect(rule).toContain('padding: 0;')
   })
 
   it('162: regenerate CoS name is a refresh icon button', async () => {

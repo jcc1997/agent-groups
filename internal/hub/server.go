@@ -74,6 +74,15 @@ type Server struct {
 	joinRateWindow        time.Duration
 	joinNow               func() time.Time
 
+	// #70 per-watchdog callback limiter + idempotency state (in-memory; tests
+	// override the limit/window and clock).
+	wdCbMu         sync.Mutex
+	wdCbWindows    map[string][]time.Time
+	wdCbIdem       map[string]time.Time
+	wdCbRateLimit  int
+	wdCbRateWindow time.Duration
+	wdCbNow        func() time.Time
+
 	// sseDone is closed by BeginShutdown so active SSE handlers return
 	// promptly instead of keeping http.Server.Shutdown waiting for its full
 	// timeout (SSE handlers otherwise only watch r.Context()).
@@ -108,6 +117,11 @@ func New(d Deps) *Server {
 		joinRateLimit:    defaultNodeJoinRateLimit,
 		joinRateWindow:   defaultNodeJoinRateWindow,
 		joinNow:          time.Now,
+		wdCbWindows:      map[string][]time.Time{},
+		wdCbIdem:         map[string]time.Time{},
+		wdCbRateLimit:    watchdogCallbackRateLimit,
+		wdCbRateWindow:   watchdogCallbackRateWindow,
+		wdCbNow:          time.Now,
 		sseDone:          make(chan struct{}),
 	}
 }
@@ -157,6 +171,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/agents/{id}/config/audits", s.requireBoss(http.HandlerFunc(s.handleListConfigAudits)))
 	mux.Handle("POST /api/v1/agents/{id}/config/rollback", s.requireBoss(http.HandlerFunc(s.handleRollbackConfig)))
 	mux.Handle("GET /api/v1/rooms", s.requireBoss(http.HandlerFunc(s.handleListRooms)))
+	mux.Handle("GET /api/v1/pending-requests", s.requireBoss(http.HandlerFunc(s.handlePendingRequests)))
+	mux.Handle("GET /api/v1/attention", s.requireBoss(http.HandlerFunc(s.handleAttention)))
 	mux.Handle("GET /api/v1/rooms/{id}", s.requireBoss(http.HandlerFunc(s.handleGetRoom)))
 	mux.Handle("GET /api/v1/rooms/{id}/messages", s.requireBoss(http.HandlerFunc(s.handleListMessages)))
 	mux.Handle("POST /api/v1/rooms/{id}/messages", s.requireBoss(http.HandlerFunc(s.handlePostMessage)))
@@ -165,6 +181,14 @@ func (s *Server) Handler() http.Handler {
 	// (node delivers images to agents) and authorises by room membership.
 	mux.Handle("POST /api/v1/images", s.requireBoss(http.HandlerFunc(s.handleUploadImage)))
 	mux.Handle("GET /api/v1/images/{id}", http.HandlerFunc(s.handleGetImage))
+	// #70 watchdog callback: external callers authenticate with the
+	// per-watchdog secret (not the boss token), so this bypasses requireBoss.
+	mux.Handle("POST /api/v1/watchdogs/{id}/callback", http.HandlerFunc(s.handleWatchdogCallback))
+	// #70 Boss watchdog management (requireBoss; same semantics as the tools).
+	mux.Handle("GET /api/v1/watchdogs", s.requireBoss(http.HandlerFunc(s.handleListWatchdogs)))
+	mux.Handle("POST /api/v1/watchdogs", s.requireBoss(http.HandlerFunc(s.handleCreateWatchdog)))
+	mux.Handle("PATCH /api/v1/watchdogs/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchWatchdog)))
+	mux.Handle("DELETE /api/v1/watchdogs/{id}", s.requireBoss(http.HandlerFunc(s.handleDeleteWatchdog)))
 	mux.Handle("GET /api/v1/events", s.requireBoss(http.HandlerFunc(s.handleEvents)))
 	mux.Handle("POST /api/v1/ui/commands/{commandId}/result", s.requireBoss(http.HandlerFunc(s.handlePageCommandResult)))
 
@@ -189,11 +213,19 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/tree", s.requireBoss(http.HandlerFunc(s.handleKnowledgeTree)))
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/file", s.requireBoss(http.HandlerFunc(s.handleKnowledgeFile)))
 	mux.Handle("PUT /api/v1/projects/{id}/knowledge/file", s.requireBoss(http.HandlerFunc(s.handleWriteKnowledgeFile)))
+	// Boss read-only view of one agent's private knowledge root (issue 59).
+	mux.Handle("GET /api/v1/agents/{id}/knowledge/tree", s.requireBoss(http.HandlerFunc(s.handleAgentKnowledgeTree)))
+	mux.Handle("GET /api/v1/agents/{id}/knowledge/file", s.requireBoss(http.HandlerFunc(s.handleAgentKnowledgeFile)))
+	mux.Handle("GET /api/v1/agents/{id}/knowledge/search", s.requireBoss(http.HandlerFunc(s.handleAgentKnowledgeSearch)))
 	mux.Handle("POST /api/v1/projects/{id}/issues", s.requireBoss(http.HandlerFunc(s.handleCreateIssue)))
 	mux.Handle("GET /api/v1/issues", s.requireBoss(http.HandlerFunc(s.handleListIssues)))
 	mux.Handle("GET /api/v1/issues/{id}", s.requireBoss(http.HandlerFunc(s.handleGetIssue)))
 	mux.Handle("PATCH /api/v1/issues/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchIssue)))
 	mux.Handle("GET /api/v1/issues/{id}/changes", s.requireBoss(http.HandlerFunc(s.handleIssueChanges)))
+	// Issue related documents (#73): list/add/remove project-knowledge links.
+	mux.Handle("GET /api/v1/issues/{id}/docs", s.requireBoss(http.HandlerFunc(s.handleGetIssueDocs)))
+	mux.Handle("POST /api/v1/issues/{id}/docs", s.requireBoss(http.HandlerFunc(s.handleAddIssueDoc)))
+	mux.Handle("DELETE /api/v1/issues/{id}/docs", s.requireBoss(http.HandlerFunc(s.handleRemoveIssueDoc)))
 	// Ownership lifecycle: claim/transfer/release happen through the
 	// CoS-only MCP tool issue_owner (leaders/Niuma are TOOL_FORBIDDEN; the
 	// CoS is not blocked by in-flight work). The Boss-only owner endpoint is
@@ -214,6 +246,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/projects/{id}/board/ops", s.requireBoss(http.HandlerFunc(s.handleEditProjectBoard)))
 	mux.Handle("GET /api/v1/skills", s.requireBoss(http.HandlerFunc(s.handleListSkills)))
 	mux.Handle("POST /api/v1/skills", s.requireBoss(http.HandlerFunc(s.handleCreateSkill)))
+	mux.Handle("GET /api/v1/skills/manifest", s.requireBoss(http.HandlerFunc(s.handleSkillManifest)))
 	mux.Handle("GET /api/v1/skills/{id}", s.requireBoss(http.HandlerFunc(s.handleGetSkill)))
 	mux.Handle("PATCH /api/v1/skills/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchSkill)))
 	mux.Handle("DELETE /api/v1/skills/{id}", s.requireBoss(http.HandlerFunc(s.handleDeleteSkill)))
@@ -227,6 +260,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PATCH /api/v1/settings", s.requireBoss(http.HandlerFunc(s.handlePatchSettings)))
 	mux.Handle("POST /api/v1/token/rotate", s.requireBoss(http.HandlerFunc(s.handleRotateToken)))
 	mux.Handle("GET /api/v1/autogit/status", s.requireBoss(http.HandlerFunc(s.handleGitStatus)))
+
+	// Dashboard read APIs (issue 99): Boss token only.
+	mux.Handle("GET /api/v1/dashboard/summary", s.requireBoss(http.HandlerFunc(s.handleDashboardSummary)))
+	mux.Handle("GET /api/v1/dashboard/leaders", s.requireBoss(http.HandlerFunc(s.handleDashboardLeaders)))
+	mux.Handle("GET /api/v1/dashboard/series", s.requireBoss(http.HandlerFunc(s.handleDashboardSeries)))
+	mux.Handle("GET /api/v1/dashboard/pending", s.requireBoss(http.HandlerFunc(s.handleDashboardPending)))
 
 	// Shared MCP endpoint for all runtimes (agent token, D3 §1).
 	mux.Handle("POST /mcp", s.requireAgent(http.HandlerFunc(s.handleMCP)))

@@ -1,6 +1,13 @@
 import { api } from './client'
 import { asRecord, asString, listOf, pick, pickBool, pickNumber, pickString, asRecord as recordOf } from './normalize'
-import type { DshDefaults, MetaInfo, PromptDefaults, RuntimeInfo, RuntimeState } from './types'
+import type {
+  DshDefaults,
+  MetaInfo,
+  MetaViewer,
+  PromptDefaults,
+  RuntimeInfo,
+  RuntimeState,
+} from './types'
 
 const RUNTIME_NAMES: Record<string, string> = {
   dsh: 'DSH',
@@ -135,6 +142,7 @@ function normalizeLogs(value: unknown): Record<string, string> {
 function normalizeMeta(payload: unknown): MetaInfo {
   const data = recordOf(payload)
   const runtimes = normalizeRuntimes(data)
+  const viewer = normalizeMetaViewer(data)
   return {
     version: pickString(data, 'version', 'hubVersion', 'hub_version') ?? '',
     apiVersion: pickString(data, 'apiVersion', 'api_version'),
@@ -158,6 +166,26 @@ function normalizeMeta(payload: unknown): MetaInfo {
       asRecord(pick(data, 'onboarding')).needsCoS === true,
     dshDefaults: normalizeDshDefaults(pick(data, 'dshDefaults', 'dsh_defaults')),
     promptDefaults: normalizePromptDefaults(pick(data, 'promptDefaults', 'prompt_defaults')),
+    ...(viewer ? { viewer } : {}),
+  }
+}
+
+function normalizeMetaViewer(data: Record<string, unknown>): MetaViewer | undefined {
+  const record = asRecord(pick(data, 'viewer', 'viewerInfo', 'viewer_info', 'principal'))
+  const kind =
+    pickString(data, 'viewerKind', 'viewer_kind', 'tokenKind', 'token_kind') ??
+    pickString(record, 'kind', 'tokenKind', 'token_kind')
+  const role =
+    pickString(data, 'viewerRole', 'viewer_role') ?? pickString(record, 'role')
+  const agentId = pickString(record, 'agentId', 'agent_id', 'id')
+  if (!kind && !role && !agentId) return undefined
+  const kindLower = (kind ?? '').trim().toLowerCase()
+  const effectiveRole =
+    role ?? (kindLower === 'boss' ? 'boss' : kindLower === 'cos' ? 'cos' : undefined)
+  return {
+    ...(kind ? { kind } : {}),
+    ...(effectiveRole ? { role: effectiveRole } : {}),
+    ...(agentId ? { agentId } : {}),
   }
 }
 

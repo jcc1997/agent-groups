@@ -87,12 +87,6 @@ test('P1 F5: every gate is rejected first, then approved (Frame, Handback, Final
     await page.getByTestId('setup-cos-runtime').selectOption('fake');
     await expect(page.getByTestId('setup-cos-create')).toBeEnabled({ timeout: 15_000 });
     await page.getByTestId('setup-cos-create').click();
-    await expect(page).toHaveURL(/\/rooms$/, { timeout: 30_000 });
-    await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
-    const cosChat = page.locator('[data-testid="cos-chat"]');
-    // Feedback 174: CoS Chat starts hidden on page entry; nothing to close.
-    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'hidden', { timeout: 20_000 });
-    await hideCosChat(page);
 
     /* ------------------- prep built by scripted CoS --------------------- */
     const setup = await waitUntilApi(async () => {
@@ -106,7 +100,11 @@ test('P1 F5: every gate is rejected first, then approved (Frame, Handback, Final
       const projectDetail = (await apiFetch(hub, `/api/v1/projects/${encodeURIComponent(project.id)}`)).body?.data;
       const issue = (projectDetail?.issues || []).find((i) => i.title === '断网也能记账');
       if (!issue || issue.status !== 'in_progress' || issue.ownerAgentId !== leader.id) return null;
-      if (!String(issue.frame || '').includes('弹出报错并阻止')) return null;
+      // Start polling as soon as onboarding kicks off (still in progress with
+      // either Frame revision) so a slow UI render cannot miss a transient
+      // state; the revision itself is asserted at the end (v2 present, v1 gone).
+      const frame = String(issue.frame || '');
+      if (!frame.includes('弹出报错并阻止') && !frame.includes('断网时能继续记账')) return null;
       return {
         project,
         leader,
@@ -115,7 +113,7 @@ test('P1 F5: every gate is rejected first, then approved (Frame, Handback, Final
         leaderRoomId: leader.roomId,
         teamRoomId: niuma.roomId,
       };
-    }, { timeout: 40_000, interval: 150, message: '项目、小周、阿牛、进行中 issue 和 Frame v1 就绪' });
+    }, { timeout: 40_000, interval: 150, message: '项目、小周、阿牛、进行中 issue 和 Frame 就绪' });
     expect(setup.leaderRoomId).toBeTruthy();
     expect(setup.teamRoomId).toBeTruthy();
 
@@ -290,6 +288,14 @@ test('P1 F5: every gate is rejected first, then approved (Frame, Handback, Final
     }, { timeout: 30_000, message: 'p1-f5-rejections.yaml 全部演完' });
     assertNoFakeScriptFailures(iso.state.nodeDataDir);
 
+    /* -------------------- UI landed after onboarding --------------------- */
+    await expect(page).toHaveURL(/\/rooms$/, { timeout: 30_000 });
+    await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
+    const cosChat = page.locator('[data-testid="cos-chat"]');
+    // Feedback 174: CoS Chat starts hidden on page entry; nothing to close.
+    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'hidden', { timeout: 20_000 });
+    await hideCosChat(page);
+
     /* ------------------------------ UI: Leader room --------------------- */
     await page.getByTestId('nav-leaders').click();
     await expect(page).toHaveURL(/\/rooms$/);
@@ -338,14 +344,14 @@ test('P1 F5: every gate is rejected first, then approved (Frame, Handback, Final
     await expect(page.getByTestId('room-name')).toHaveText('小周 的 Office', { timeout: 15_000 });
     const teamRoot = page
       .locator('.room-body [data-testid="message-item"]')
-      .filter({ hasText: '@阿牛 做这个 task「实现断网记账和本地存储」' })
+      .filter({ hasText: '【派工】实现断网记账和本地存储' })
       .first();
     await expect(teamRoot).toBeVisible({ timeout: 20_000 });
     await expect(teamRoot.getByTestId('thread-summary')).toBeVisible({ timeout: 15_000 });
     await teamRoot.getByTestId('thread-summary').click();
     const threadPanel = page.getByTestId('thread-panel');
     await expect(threadPanel).toBeVisible({ timeout: 10_000 });
-    await expect(threadPanel.getByTestId('thread-root')).toContainText('@阿牛 做这个 task');
+    await expect(threadPanel.getByTestId('thread-root')).toContainText('【派工】实现断网记账和本地存储');
 
     const replyTexts = await threadPanel.locator('[data-testid="thread-reply"]').allInnerTexts();
     expect(replyTexts).toHaveLength(4);

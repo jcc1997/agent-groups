@@ -321,6 +321,20 @@ export interface MetaInfo {
   dshDefaults?: DshDefaults
   /** Built-in platform/role prompt copy shown before an override. */
   promptDefaults?: PromptDefaults
+  /**
+   * Viewer identity when the Hub exposes it on `/meta` (Dashboard is
+   * Boss/CoS-only). Absent on older hubs; the frontend then keeps the Boss UI
+   * default. `role` wins over `kind`.
+   */
+  viewer?: MetaViewer
+}
+
+export interface MetaViewer {
+  /** Token principal kind: boss | agent | node. */
+  kind?: string
+  /** Agent role for agent tokens: cos | leader | niuma; `boss` for boss tokens. */
+  role?: string
+  agentId?: string
 }
 
 /**
@@ -593,6 +607,26 @@ export interface Issue {
   archivedAt?: string
 }
 
+/**
+ * #73: one project-knowledge document linked to an issue.
+ *
+ * `available`/`missing` are read-only projections from the Hub:
+ *   - available: the referenced knowledge document exists and is readable
+ *   - missing:   the referenced document was deleted (title withheld,
+ *                path-only stale entry; the UI shows 「已失效」)
+ */
+export interface IssueRelatedDoc {
+  issueId?: string
+  /** Canonical relative path inside the issue's project knowledge root. */
+  path: string
+  title: string
+  addedBy?: string
+  addedAt?: string
+  sortOrder?: number
+  available?: boolean
+  missing?: boolean
+}
+
 export interface Task {
   id: string
   issueId: string
@@ -632,6 +666,25 @@ export interface KnowledgeFileContent {
   content: string
   bytes: number
   updatedAt?: string
+}
+
+/** GET /api/v1/agents/{id}/knowledge/tree → that agent's private knowledge files. */
+export interface AgentKnowledgeTree {
+  agentId: string
+  files: KnowledgeFile[]
+}
+
+export interface AgentKnowledgeHit {
+  path: string
+  snippet?: string
+  line?: number
+}
+
+/** GET /api/v1/agents/{id}/knowledge/search → keyword hits inside one agent root. */
+export interface AgentKnowledgeSearchResult {
+  agentId: string
+  query: string
+  hits: AgentKnowledgeHit[]
 }
 
 /** PUT /api/v1/projects/{id}/knowledge/file → updated ordinary markdown file. */

@@ -134,6 +134,14 @@ func (r *Requests) decideHandbackRequest(ctx context.Context, q ports.Queries, r
 	if err := q.UpdateTask(ctx, task); err != nil {
 		return shared.RequestResult{}, workDecisionQueryErr(err)
 	}
+	// Approving one Handback closes every other undecided Handback for the
+	// same task (auto-supersede) so a done task never keeps stale pending
+	// cards next to the approved one.
+	superseded, serr := r.SupersedePendingHandbacksTx(ctx, q, task.ID, reqMsg.ID, now)
+	if serr != nil {
+		return shared.RequestResult{}, workDecisionQueryErr(serr)
+	}
+	stageRequestMessageUpdate(ctx, superseded...)
 	detail := map[string]any{
 		"issueId":           task.IssueID,
 		"requestMessageId":  reqMsg.ID,
@@ -397,9 +405,10 @@ func (r *Requests) validateProposalRequestTargets(ctx context.Context, q ports.Q
 }
 
 type validatedRequestPart struct {
-	req    shared.RequestContent
-	issues []shared.Issue
-	title  string
+	req       shared.RequestContent
+	issues    []shared.Issue
+	title     string
+	projectID string
 }
 
 // requestPartError attaches the content part index and request kind to a
@@ -489,7 +498,7 @@ func (r *Requests) validateRequestPartsForDecision(ctx context.Context, q ports.
 			if verr != nil {
 				return nil, requestPartError(verr, idx, req.Kind)
 			}
-			parts = append(parts, validatedRequestPart{req: req, title: target.title})
+			parts = append(parts, validatedRequestPart{req: req, title: target.title, projectID: target.projectID})
 		}
 	}
 	return parts, nil

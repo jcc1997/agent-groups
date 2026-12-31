@@ -347,16 +347,16 @@ watch(
 .knowledge-tree-panel {
   position: relative;
   min-width: 0;
-  padding: 4px;
+  padding: var(--space-1);
   border: 1px solid var(--hair);
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   background: var(--sheet);
   box-shadow: 0 1px 2px rgba(20, 18, 14, 0.04);
 }
 .knowledge-tree {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--space-0-25);
   min-height: 40px;
   margin-top: 0;
   border-top: 0;
@@ -365,21 +365,21 @@ watch(
   position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   width: 100%;
   min-height: 32px;
-  padding-top: 4px;
-  padding-bottom: 4px;
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
   padding-right: var(--space-2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--ink-2);
   text-align: left;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1.35;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 .knowledge-node::after {
   display: none;
@@ -394,13 +394,13 @@ watch(
 }
 .knowledge-node.folder {
   color: var(--ink);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 /* 184: selected rows use a rounded tinted fill, never a left highlight bar. */
 .knowledge-node.selected {
   background: color-mix(in srgb, var(--copper) 12%, var(--sheet));
   color: var(--ink);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 /* 199: guides start under the parent folder's icon centre and run through
    every row so nested levels stay continuous; folder-open/folder icons carry
@@ -445,7 +445,7 @@ watch(
 }
 .knowledge-skeleton-row {
   height: 26px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet-2);
   animation: knowledge-pulse 1.3s ease-in-out infinite;
 }
@@ -467,7 +467,7 @@ watch(
   justify-content: center;
   width: 15px;
   height: 15px;
-  font-size: 13px;
+  font-size: var(--font-size-lg);
   line-height: 1;
   color: var(--copper-ink);
   flex: 0 0 auto;
@@ -475,11 +475,11 @@ watch(
 .knowledge-kind {
   flex: 0 0 auto;
   margin-left: auto;
-  padding: 0 4px;
+  padding: 0 var(--space-1);
   border: 1px solid color-mix(in srgb, var(--copper) 35%, var(--hair));
   border-radius: 4px;
-  font-size: 9px;
-  line-height: 1.5;
+  font-size: var(--font-size-2xs);
+  line-height: var(--line-height-base);
   color: var(--copper-ink);
 }
 @media (prefers-reduced-motion: reduce) {

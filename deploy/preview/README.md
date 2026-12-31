@@ -168,6 +168,107 @@ deploy/preview/preview.sh down --name issue10-p0-walk --purge
 deploy/preview/preview.sh down --name issue10-p0-done --purge
 ```
 
+## GitHub Actions: one-click preview (`preview.yml`)
+
+`.github/workflows/preview.yml` wraps the same toolchain as a dispatchable
+workflow, so a preview can be published from GitHub without a local checkout
+(the runner has no `~/.ssh/agent_groups_preview`; the team key comes from the
+`DEPLOY_SSH_KEY` secret). It calls `preview.sh` on the Hub host and never
+touches production data, `internal/`, `web/` or the release pipeline.
+
+### Dispatch
+
+Actions → **preview** → *Run workflow* → branch **main** → fill the inputs:
+
+| input | required | default | meaning |
+| --- | --- | --- | --- |
+| `name` | yes | - | Preview name, `[a-z0-9][a-z0-9._-]*`. Also the branch `preview/<name>`, the container `ag-preview-<name>` and the artifact `preview-<name>-doc`. |
+| `prs` | no | empty | PR numbers (`154`), branch names (`issue/31-whiteboard-drag`), or both, comma/space separated. Empty = `origin/main` only. They are merged into `preview/<name>` in the order given. |
+| `scenario` | no | `ui-pack` | Scenario manifest `deploy/preview/scenarios/<name>.json`, or `none` for an empty Hub (no fake script, no seed). |
+| `action` | no | `up` | `up` = merge + build + start + verify + seed + acceptance doc; `down` = `preview.sh down --name <name> --purge`. |
+
+There is no `/preview` comment trigger, no run on PR open/update and no GitHub
+app binding inside the Hub: a preview is always an explicit manual dispatch on
+a ref that carries the workflow (normally `main`).
+
+### What `up` does
+
+1. Merges the requested `prs` into `preview/<name>` on top of `origin/main`
+   (PR head refs `refs/pull/<N>/head` or `origin/<branch>`; nothing is pushed
+   back to the repo). A merge conflict fails the job with
+   `merge conflict merging <tok> ... aborting (no preview URL is published)`:
+   no preview is started and no URL is printed.
+2. Resolves the scenario manifest (`script`, `seed`, `covers`, ...).
+3. Runs `preview.sh up --pr HEAD --name <name> --script <script>` (local build
+   on the runner, docker build/run over ssh, Caddy on the shared 9000-9100 pool).
+4. Verifies `GET /api/v1/health` returns 200 and `GET /api/v1/meta` reports
+   `version == preview-<first 7 chars of the integration commit>`; the job fails
+   on a mismatch. Then runs the scenario seed with `PREVIEW_URL` and
+   `PREVIEW_TOKEN` (for `ui-pack`: project 「ui-pack 体验项目」,
+   `prd.board.jsonl` with 5 nodes, `docs/ui-pack-guide.md` and
+   `docs/notes/knowledge-tree.md`).
+5. Writes the acceptance doc `previews/<name>.md` (PRs with their linked issues
+   `#NN` from the PR body, scenario covers, cleanup/TTL) and uploads it as the
+   artifact `preview-<name>-doc` (kept 14 days); the same doc is appended to the
+   job summary. The doc is checked to be non-empty before the URL is published.
+
+The one-time `?token=` login link is written **only** to that run's job summary
+and log; it is never put into the doc, the artifact or the repository. The doc
+records the plain base URL (`https://43-153-79-19.sslip.io:<port>`) and says
+where the login link lives.
+
+### Scenario manifests
+
+`deploy/preview/scenarios/<name>.json` lines up a fake-runtime script with an
+optional seed script:
+
+- `script` (required, string): an existing `test/e2e/scripts/<script>.yaml`, or
+  `none` for a plain empty Hub.
+- `covers` (required, array of strings): rendered verbatim into the acceptance
+  doc's “Scenario covers”.
+- `seed` (optional): repo-relative node script run after `up` with
+  `PREVIEW_URL` / `PREVIEW_TOKEN`; must exist in the repo.
+- `name` / `description` (optional): shown in the doc header.
+
+Shipped: `ui-pack` (`script: p0`, `seed: deploy/preview/scenarios/seed-ui-pack.mjs`,
+see [the seed script](scenarios/seed-ui-pack.mjs) and its test).
+
+### Secrets and permissions
+
+The `up`, `down` and `gc` jobs need two repository secrets:
+`DEPLOY_SSH_KEY` (ssh key for `root@43.153.79.19`, written to
+`~/.ssh/preview_key` on the runner) and `DEPLOY_KNOWN_HOSTS` (host key lines
+for that host, written to `~/.ssh/known_hosts`). The workflow only asks for
+`contents: read` and `pull-requests: read` (the latter for `gh pr view`, used
+to fill the “关联 issue” column). `action=down` and `action=up` share the
+`preview-<name>` concurrency group (`cancel-in-progress: false`), so dispatches
+for the same name run one after another.
+
+### TTL and garbage collection
+
+- Manual cleanup: Actions → preview → *Run workflow* → `action=down`, same
+  `name` → `preview.sh down --name <name> --purge` removes container, state,
+  Caddy block, data, build context and image.
+- The `gc` job runs on a schedule (cron `0 */6 * * *`, on `main`) and calls
+  `preview.sh gc`, which reclaims previews older than `PREVIEW_TTL_HOURS`
+  (default 24h) by state-file mtime.
+- `down` is not triggered by merging a PR: until the next `gc`, an abandoned
+  preview keeps serving its URL.
+
+### Boundaries
+
+- Manual `workflow_dispatch` only; no comment trigger, no PR-event trigger.
+- It runs on a GitHub-hosted runner (Node 24 / pnpm 10 / the Go version in
+  `go.mod`, installed by the workflow) and shares the 9000-9100 preview pool
+  and remote lock with local `preview.sh` runs.
+- It is an acceptance environment, not a CI gate: it does not run tests,
+  `make check` or the pr-gate, and it cannot block a merge.
+- It never touches production data or the production systemd unit, and adds no
+  GitHub coupling to the Hub itself.
+- Artifacts are retained 14 days (GitHub default retention applies to the run
+  logs/summary). A merged PR leaves nothing behind besides the preview until
+  `down`/`gc`.
+
 ## Access control
 
 The preview reuses the app's own boss login: the random first-run boss token is
@@ -216,7 +317,7 @@ secret.
 - `deploy/preview/Dockerfile` pin
   `alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc`
   (the multi-arch manifest-list digest verified against Docker Hub / the
-  registry on 2026-12-28); update tag and digest together. The Caddy validate
+  registry); update tag and digest together. The Caddy validate
   log uses a unique `mktemp` file that is removed on exit.
 - `make test-preview` (also part of `make check`) runs the regression suite in
   `test/preview/preview_test.sh`: 25 cases using stubbed

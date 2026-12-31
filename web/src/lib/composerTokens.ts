@@ -8,12 +8,12 @@ export interface ComposerToken {
 export interface ComposerTokenSource {
   type: string
   label?: string
-  /** Prefix that opens this source, e.g. '#' for person references. Defaults to '@' for mentions. */
+  /** Prefix that opens this source, e.g. '@' for person references, '#' for issues. Defaults to '@' for mentions. */
   trigger?: string
   items: ComposerToken[]
 }
 
-export type ComposerTriggerKind = 'mention' | 'person-ref' | 'skill'
+export type ComposerTriggerKind = 'mention' | 'issue-ref' | 'skill'
 
 export interface ComposerTriggerState {
   kind: ComposerTriggerKind
@@ -34,7 +34,8 @@ export interface ComposerCandidate {
 
 /**
  * Detect a pending trigger at the end of the composer text.
- * Mentions keep the existing trailing "@query" rule. Person references use
+ * Mentions keep the existing trailing "@query" rule (person references in CoS
+ * Chat are plain person-ref tokens opened by '@' sources). Issue search uses
  * "#query" at the start of the input or after whitespace, so URL anchors and
  * mid-word "#" stay plain text. Skills open from "$query" at the start of the
  * input or after whitespace; "/" is reserved for commands such as /compact.
@@ -44,8 +45,8 @@ export interface ComposerCandidate {
 export function parseComposerTrigger(text: string): ComposerTriggerState | null {
   const mention = text.match(/@([^\s@]*)$/)
   if (mention) return { kind: 'mention', query: mention[1], raw: mention[0] }
-  const personRef = text.match(/(?:^|[\s\u00a0])(#([^\s#]*))$/)
-  if (personRef) return { kind: 'person-ref', query: personRef[2], raw: personRef[1] }
+  const issueRef = text.match(/(?:^|[\s\u00a0])(#([^\s#]*))$/)
+  if (issueRef) return { kind: 'issue-ref', query: issueRef[2], raw: issueRef[1] }
   const skill = text.match(/(?:^|[\s\u00a0])(\$([^\s$]*))$/)
   if (skill) {
     const query = skill[2]
@@ -86,9 +87,15 @@ export function tokenText(token: ComposerToken): string {
   // Skills read as a labelled tag (`skill: chat-requirements`) instead of a
   // bare `$slug` trigger; the token id stays the slug.
   if (token.type === 'skill') return `skill: ${token.label}`
-  // Person references read as `#小周`: a plain-text name for CoS to read, not
+  // Person references read as `@小周`: a plain-text name for CoS to read, not
   // an @mention (no notification is delivered).
-  if (token.type === 'person-ref') return `#${token.label}`
+  if (token.type === 'person-ref') return `@${token.label}`
+  // Issue tokens display as `#123` even though the candidate label carries
+  // `#123 标题` for the search list; the sent text stays the compact `#123`.
+  if (token.type === 'issue') {
+    const match = token.label.trim().match(/^#\d+/)
+    return match ? match[0] : `#${token.label}`
+  }
   return `@${token.label}`
 }
 
@@ -138,7 +145,7 @@ export interface PersonRefAgent {
 }
 
 /**
- * Build the `#` person-reference source from the team agents (Leaders and
+ * Build the `@` person-reference source from the team agents (Leaders and
  * Niumas only): excludes CoS itself, Boss and archived agents, labels each
  * item with the agent name and describes its real role.
  */
@@ -161,5 +168,119 @@ export function buildPersonRefSource(
     items.push({ type: 'person-ref', id: agent.id, label: agent.name, description })
   }
   items.sort((a, b) => a.label.localeCompare(b.label, 'zh'))
-  return { type: 'person-ref', trigger: '#', label: '成员', items }
+  return { type: 'person-ref', trigger: '@', label: '成员', items }
+}
+
+export interface IssueSearchIssue {
+  id: string
+  projectId: string
+  number?: number
+  title?: string
+  status?: string
+  archivedAt?: string
+}
+
+/** Stable issue-token id: `projectId|issueId` (survives draft reload). */
+export function issueTokenId(projectId: string, issueId: string): string {
+  return `${projectId}|${issueId}`
+}
+
+export function parseIssueTokenId(id: string | undefined): { projectId: string; issueId: string } | null {
+  const raw = (id ?? '').trim()
+  const index = raw.indexOf('|')
+  if (index <= 0 || index === raw.length - 1) return null
+  return { projectId: raw.slice(0, index), issueId: raw.slice(index + 1) }
+}
+
+/**
+ * Build the `#` issue-search source from all accessible projects' issues.
+ * Candidates show `#number title` (label) plus `project · status`
+ * (description); current-project hits sort first.
+ */
+export function buildIssueRefSource(
+  issues: readonly IssueSearchIssue[],
+  options: {
+    projectId?: string
+    /** Current `#` query; an exact issue-number hit may keep a cancelled issue. */
+    query?: string
+    projectName?: (projectId: string) => string | undefined
+    statusLabel?: (status: string) => string
+  } = {},
+): ComposerTokenSource {
+  const currentProject = (options.projectId ?? '').trim()
+  const exactNumber = /^#?(\d+)$/.exec((options.query ?? '').trim())?.[1] ?? ''
+  const collected: Array<{ issue: IssueSearchIssue; token: ComposerToken }> = []
+  const seen = new Set<string>()
+  for (const issue of issues) {
+    if (!issue || !issue.id || !issue.projectId) continue
+    const number = issue.number ?? 0
+    if (!Number.isInteger(number) || number <= 0) continue
+    const archived = Boolean((issue.archivedAt ?? '').trim())
+    const cancelled = (issue.status ?? '').trim().toLowerCase() === 'cancelled'
+    const exactHit = exactNumber !== '' && String(number) === exactNumber
+    if (archived) continue
+    if (cancelled && !exactHit) continue
+    if (seen.has(issue.id)) continue
+    seen.add(issue.id)
+    const title = (issue.title ?? '').trim()
+    const projectName = (options.projectName?.(issue.projectId) ?? '').trim() || issue.projectId
+    const status = (issue.status ?? '').trim()
+    const statusLabel = status ? (options.statusLabel?.(status) ?? status) : ''
+    const description = [projectName, statusLabel].filter(Boolean).join(' · ')
+    collected.push({
+      issue,
+      token: {
+        type: 'issue',
+        id: issueTokenId(issue.projectId, issue.id),
+        label: title ? `#${number} ${title}` : `#${number}`,
+        description,
+      },
+    })
+  }
+  collected.sort((a, b) => {
+    const aCurrent = currentProject && a.issue.projectId === currentProject ? 0 : 1
+    const bCurrent = currentProject && b.issue.projectId === currentProject ? 0 : 1
+    if (aCurrent !== bCurrent) return aCurrent - bCurrent
+    const aNumber = a.issue.number ?? 0
+    const bNumber = b.issue.number ?? 0
+    if (aNumber !== bNumber) return bNumber - aNumber
+    return a.issue.projectId.localeCompare(b.issue.projectId) || a.issue.id.localeCompare(b.issue.id)
+  })
+  return {
+    type: 'issue',
+    trigger: '#',
+    label: 'Issue',
+    items: collected.map((entry) => entry.token),
+  }
+}
+
+/** Rebuild explicit issue refs from composer issue tokens (for message data). */
+export function issueRefsFromTokens(
+  tokens: readonly ComposerToken[] | undefined,
+  issues: readonly IssueSearchIssue[] = [],
+): Array<{ number: number; projectId: string; issueId: string; title: string; status: string }> {
+  const byId = new Map(issues.map((issue) => [issue.id, issue]))
+  const refs: Array<{ number: number; projectId: string; issueId: string; title: string; status: string }> = []
+  const seen = new Set<string>()
+  for (const token of tokens ?? []) {
+    if (token.type !== 'issue') continue
+    const parsed = parseIssueTokenId(token.id)
+    if (!parsed) continue
+    const key = `${parsed.projectId}:${parsed.issueId}`
+    if (seen.has(key)) continue
+    const numberMatch = token.label.trim().match(/^#(\d+)/)
+    const known = byId.get(parsed.issueId)
+    const number = known?.number ?? (numberMatch ? Number(numberMatch[1]) : 0)
+    if (!Number.isInteger(number) || number <= 0) continue
+    seen.add(key)
+    const title = (known?.title ?? token.label.replace(/^#\d+\s*/, '')).trim()
+    refs.push({
+      number,
+      projectId: known?.projectId ?? parsed.projectId,
+      issueId: parsed.issueId,
+      title,
+      status: (known?.status ?? '').trim(),
+    })
+  }
+  return refs
 }
