@@ -629,8 +629,43 @@ func TestDashboardSeriesUsesDoneAtAndReportsGaps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DashboardSeries with tokens: %v", err)
 	}
-	// ag_none is not a Hub agent, so the start is the live agent's first event.
-	if withTok.TokenDataStart == nil || *withTok.TokenDataStart != "2026-12-31T07:30:00Z" {
-		t.Fatalf("tokenDataStart = %v, want 2026-12-31T07:30:00Z", withTok.TokenDataStart)
+	// tokenDataStart is the earliest of all events, including ag_none (07:15, not a Hub agent).
+	if withTok.TokenDataStart == nil || *withTok.TokenDataStart != "2026-12-31T07:15:00Z" {
+		t.Fatalf("tokenDataStart = %v, want 2026-12-31T07:15:00Z", withTok.TokenDataStart)
+	}
+}
+
+// tokenDataStart records when the Hub started recording token usage, so it must
+// not move when an agent is archived or the series is project-filtered.
+func TestDashboardTokenDataStartIgnoresArchiveAndProjectFilter(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	dashPinNow(t, now)
+
+	if err := env.store.CreateProject(ctx, shared.Project{ID: "p1", Name: "P1", Status: shared.ProjectActive, CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: "2026-12-01T00:00:00Z"}); err != nil {
+		t.Fatalf("seed project: %v", err)
+	}
+	// The archived agent holds the earliest event (05:00) in project p1.
+	dashSeedAgent(t, env, shared.Agent{ID: "ag_old", Role: shared.RoleNiuma, Name: "Old", Status: shared.AgentArchived}, `{"defaultProjectId":"p1"}`)
+	dashSeedAgent(t, env, shared.Agent{ID: "ag_live", Role: shared.RoleNiuma, Name: "Live", Status: shared.AgentIdle}, `{"defaultProjectId":"p2"}`)
+	for _, ev := range []shared.AgentTokenUsageEvent{
+		{AgentID: "ag_old", At: "2026-12-31T05:00:00Z", Input: 3},
+		{AgentID: "ag_live", At: "2026-12-31T07:30:00Z", Input: 1},
+	} {
+		if err := env.store.AddAgentTokenUsageEvent(ctx, ev); err != nil {
+			t.Fatalf("seed token event: %v", err)
+		}
+	}
+
+	want := "2026-12-31T05:00:00Z"
+	for _, project := range []string{"", "p1", "p2"} {
+		got, err := env.app.DashboardSeries(ctx, "24h", project)
+		if err != nil {
+			t.Fatalf("DashboardSeries project=%q: %v", project, err)
+		}
+		if got.TokenDataStart == nil || *got.TokenDataStart != want {
+			t.Fatalf("project=%q tokenDataStart = %v, want %s", project, got.TokenDataStart, want)
+		}
 	}
 }

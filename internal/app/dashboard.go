@@ -502,9 +502,12 @@ func dashboardIssueProjects(issues []shared.Issue) map[string]string {
 // dashboardSeriesData loads the raw rows shared by the page series and the
 // metrics_query tool.
 type dashboardSeriesData struct {
-	issues       []shared.Issue
-	tasks        []shared.Task
-	events       []shared.AgentTokenUsageEvent
+	issues []shared.Issue
+	tasks  []shared.Task
+	events []shared.AgentTokenUsageEvent
+	// tokenStart is the earliest recorded token event across all events, before
+	// archived-agent or project filtering: when the Hub started recording.
+	tokenStart   *string
 	agentList    []shared.Agent
 	agentProject map[string]string
 }
@@ -533,6 +536,7 @@ func (a *App) loadDashboardSeriesData(ctx context.Context) (dashboardSeriesData,
 			live[ag.ID] = true
 		}
 	}
+	data.tokenStart = dashboardTokenDataStart(events)
 	data.events = make([]shared.AgentTokenUsageEvent, 0, len(events))
 	for _, ev := range events {
 		if live[ev.AgentID] {
@@ -575,7 +579,7 @@ func (a *App) DashboardSeries(ctx context.Context, rangeRaw, projectID string) (
 	out.TaskThroughput = dashboardWindowPoints(window, dashboardMergeGroups(taskGroups))
 	out.Token = dashboardWindowPoints(window, dashboardMergeGroups(tokenGroups))
 	out.TaskDoneMissing = dashboardTaskDoneMissing(data.tasks, dashboardIssueProjects(data.issues), projectID)
-	out.TokenDataStart = dashboardTokenDataStart(data.events)
+	out.TokenDataStart = data.tokenStart
 	out.BackfillNote = dashboardTokenBackfillNote
 	return out, nil
 }
