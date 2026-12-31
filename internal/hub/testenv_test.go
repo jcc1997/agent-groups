@@ -40,8 +40,9 @@ import (
 // token_usage adds cumulative token usage query (+1) = 64;
 // manager runtime controls add agent_restart/continue/reset_session (+3) and
 // worker_start/restart/continue/reset_session/archive (+5) = 72;
-// skill_reset restores an overridden builtin platform skill (+1) = 73.
-const wantToolCount = 73
+// skill_reset restores an overridden builtin platform skill (+1) = 73;
+// issue 60 adds image_upload (+1) = 74.
+const wantToolCount = 74
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {

@@ -204,6 +204,9 @@ type Queries interface {
 	ListTasksByOwner(ctx context.Context, agentID string) ([]shared.Task, error)
 	UpdateTask(ctx context.Context, t shared.Task) error
 	InsertTaskNote(ctx context.Context, note shared.TaskNote) error
+	// ListTaskNotes returns one task's notes in chronological order (oldest
+	// first). Implementations may cap the history window.
+	ListTaskNotes(ctx context.Context, taskID string) ([]shared.TaskNote, error)
 
 	// ----- audit -----
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
@@ -227,6 +230,15 @@ type Queries interface {
 	SetImageReference(ctx context.Context, id, roomID, messageID string) error
 	// ImagePoolBytes is the sum of stored image sizes (quota accounting).
 	ImagePoolBytes(ctx context.Context) (int64, error)
+	// ReplaceImageDocRefs replaces every document→image reference recorded for
+	// one knowledge document (write/rewrite) in a single transaction; an empty
+	// imageIDs clears the document's references.
+	ReplaceImageDocRefs(ctx context.Context, root, projectID, agentID, docPath string, imageIDs []string) error
+	// DeleteImageDocRefs removes every document→image reference for one deleted
+	// knowledge document.
+	DeleteImageDocRefs(ctx context.Context, root, projectID, agentID, docPath string) error
+	// ListImageDocRefs returns the knowledge documents that reference imageID.
+	ListImageDocRefs(ctx context.Context, imageID string) ([]shared.ImageDocRef, error)
 
 	// ----- skills repository (v4) -----
 	ListSkills(ctx context.Context, q string, includeDisabled bool) ([]shared.Skill, error)

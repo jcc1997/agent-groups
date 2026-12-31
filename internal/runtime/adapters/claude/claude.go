@@ -468,6 +468,7 @@ var fallbackPlatformTools = []string{
 	"board_edit", "board_read",
 	"delivery_requeue",
 	"hub_search",
+	"image_upload",
 	"issue_create", "issue_list", "issue_owner", "issue_read", "issue_update",
 	"kb_context", "kb_delete", "kb_index", "kb_read", "kb_search", "kb_write",
 	"knowledge_append", "knowledge_delete", "knowledge_list",

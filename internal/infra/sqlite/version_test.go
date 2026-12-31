@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -242,14 +243,15 @@ func TestAllowsNewFormatWithWAL(t *testing.T) {
 func TestRefusesNewerVersionUntouched(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "hub.db")
-	future := []migration{{version: 103, name: "future", sql: "CREATE TABLE future (id TEXT);"}}
+	futureVersion := LatestVersion + 1
+	future := []migration{{version: futureVersion, name: "future", sql: "CREATE TABLE future (id TEXT);"}}
 	db, err := openWithMigrations(dbPath, future)
 	if err != nil {
 		t.Fatalf("create future DB: %v", err)
 	}
 	_ = db.Close()
-	if got := headerUserVersion(t, dbPath); got != 103 {
-		t.Fatalf("future DB user_version = %d, want 103", got)
+	if got := headerUserVersion(t, dbPath); got != futureVersion {
+		t.Fatalf("future DB user_version = %d, want %d", got, futureVersion)
 	}
 	before := snapshotDir(t, dir)
 
@@ -258,7 +260,9 @@ func TestRefusesNewerVersionUntouched(t *testing.T) {
 	if !errors.As(err, &ref) {
 		t.Fatalf("CheckDataDir error = %v, want *RefusalError", err)
 	}
-	for _, want := range []string{"v103", "比当前程序支持的 v102 新", dir, "未改动"} {
+	newerLabel := fmt.Sprintf("v%d", futureVersion)
+	supportedLabel := fmt.Sprintf("比当前程序支持的 v%d 新", LatestVersion)
+	for _, want := range []string{newerLabel, supportedLabel, dir, "未改动"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("CheckDataDir message %q missing %q", err.Error(), want)
 		}
@@ -269,7 +273,7 @@ func TestRefusesNewerVersionUntouched(t *testing.T) {
 	if _, err := Open(dbPath); !errors.As(err, &ref) {
 		t.Fatalf("Open error = %v, want *RefusalError", err)
 	}
-	if !strings.Contains(err.Error(), "比当前程序支持的 v102 新") {
+	if !strings.Contains(err.Error(), supportedLabel) {
 		t.Fatalf("Open message = %q", err.Error())
 	}
 	if diff := snapshotDiff(before, snapshotDir(t, dir)); len(diff) > 0 {
@@ -283,7 +287,7 @@ func TestOpenRejectsNewerSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if _, err := db.Exec(`PRAGMA user_version = 103`); err != nil {
+	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, LatestVersion+1)); err != nil {
 		t.Fatalf("bump user_version: %v", err)
 	}
 	_ = db.Close()
@@ -292,7 +296,7 @@ func TestOpenRejectsNewerSchemaVersion(t *testing.T) {
 	if !errors.As(err, &ref) {
 		t.Fatalf("Open error = %v, want *RefusalError", err)
 	}
-	if !strings.Contains(err.Error(), "比当前程序支持的 v102 新") {
+	if !strings.Contains(err.Error(), fmt.Sprintf("比当前程序支持的 v%d 新", LatestVersion)) {
 		t.Fatalf("unexpected newer-version error: %v", err)
 	}
 }
@@ -575,7 +579,7 @@ func TestVersionZeroIsFresh(t *testing.T) {
 }
 
 // A truncated or corrupt file that still starts with a valid SQLite magic and
-// a current header must be refused before the hub creates any files.
+// a v100 header must be refused before the hub creates any files.
 func TestRefusesTruncatedOrCorruptValidHeader(t *testing.T) {
 	fullDir := t.TempDir()
 	fullPath := filepath.Join(fullDir, "hub.db")

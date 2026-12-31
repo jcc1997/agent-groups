@@ -134,9 +134,25 @@ type migration struct {
 const BaseVersion = 100
 
 // migrations is append-only for versions after BaseVersion: never edit or
-// remove a released entry. v101 is reserved for the knowledge-doc-images
-// migration (#60); the platform-skill override marker is v102.
+// remove a released entry. v101 is the knowledge-doc-images migration (#60);
+// v102 is the platform-skill override marker (#58).
 var migrations = []migration{
+	{
+		version: 101,
+		name:    "knowledge doc image references",
+		sql: `
+-- Document -> image references parsed from knowledge documents (issue 60).
+CREATE TABLE knowledge_doc_images (
+  root       TEXT NOT NULL,
+  project_id TEXT NOT NULL DEFAULT '',
+  agent_id   TEXT NOT NULL DEFAULT '',
+  doc_path   TEXT NOT NULL,
+  image_id   TEXT NOT NULL,
+  PRIMARY KEY (root, project_id, agent_id, doc_path, image_id)
+);
+CREATE INDEX idx_knowledge_doc_images_image ON knowledge_doc_images(image_id);
+`,
+	},
 	{version: 102, name: "skills platform override marker", sql: "ALTER TABLE skills ADD COLUMN platform_overridden INTEGER NOT NULL DEFAULT 0;"},
 }
 
