@@ -60,6 +60,7 @@
 | `docs/architecture.md` | 当前代码的 as-built 架构：Hub 与 Node、数据、权限、MCP 工具 |
 | `docs/collaboration.md` | 提示词分层、Persona、内置 skill、协作协议与权限 |
 | `docs/skills.md` | 内置 skill 一页式索引 |
+| `docs/ui/README.md` | Web UI 语言：tokens（与 `web/src/styles` 同源）、设计原则与交付前 checklist |
 | `docs/glossary.md` | 平台术语表 |
 | `docs/runtime.md`、`docs/runtime-integration-standard.md` | 各 Runtime 现状与接入标准 |
 | `docs/project/agent-as-user/role-handbook.md` | CoS / Leader / Niuma 通用角色手册 |

@@ -83,14 +83,18 @@ func registerAgentAdminTools() {
 	registerTool("agent_delete", "软归档一个 agent（停止运行时 + 吊销 token + status=archived，保留历史）。不能删除 cos。仅 cos 可调用。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentDelete)
 
-	registerTool("agent_restart", "重启一个 agent（停止后用最新配置/模型重新启动；runtime 不变时保留同一 session，runtime 改变后用新 session；改 model/runtime/provider 后或 error 恢复时用）。仅 cos 可调用；不能操作 cos；正常管理 Leader 的 runtime，对 Niuma 仅作全局兜底。", `{
-		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentRestart)
-
-	registerTool("agent_continue", "让一个 agent 继续被打断/未完成的工作（error/stopped/created 先按最新配置恢复运行，idle 直接发系统继续提示；可带 note 说明管理者修了什么；每次调用都会发送一条新的继续提示；running/starting/stalled 需等待或先 stop/restart；不重放旧消息）。仅 cos 可调用；不能操作 cos；正常优先让 Leader 用 worker_continue 处理 Niuma。", `{
+	registerTool("agent_restart", "重启一个 agent（停止后用最新配置/模型重新启动；runtime 不变时保留同一 session，runtime 改变后用新 session；改 model/runtime/provider 后或 error 恢复时用）。支持 agentIds 批量（与 agentId 二选一；逐个执行，部分失败不中断；显式操作，不自动、不重放）。仅 cos 可调用；不能操作 cos；正常管理 Leader 的 runtime，对 Niuma 仅作全局兜底。", `{
 		"type":"object","properties":{
-			"agentId":{"type":"string"},
+			"agentId":{"type":"string","description":"单个 agentId（与 agentIds 二选一）"},
+			"agentIds":{"type":"array","items":{"type":"string"},"description":"批量：agentId 列表（与 agentId 二选一；去重后最多 20 个；逐个执行，部分失败不中断）"}
+		},"anyOf":[{"required":["agentId"]},{"required":["agentIds"]}],"additionalProperties":false}`, toolAgentRestart)
+
+	registerTool("agent_continue", "让一个 agent 继续被打断/未完成的工作（error/stopped/created 先按最新配置恢复运行，idle 直接发系统继续提示；可带 note 说明管理者修了什么；每次调用都会发送一条新的继续提示；running/starting/stalled 需等待或先 stop/restart；不重放旧消息）。支持 agentIds 批量（与 agentId 二选一；逐个执行，部分失败不中断；显式操作，不自动、不重放）；返回附 pendingNiuma/hint 提示仍在 error 且其 Leader 已恢复的 Niuma。仅 cos 可调用；不能操作 cos；正常优先让 Leader 用 worker_continue 处理 Niuma。", `{
+		"type":"object","properties":{
+			"agentId":{"type":"string","description":"单个 agentId（与 agentIds 二选一）"},
+			"agentIds":{"type":"array","items":{"type":"string"},"description":"批量：agentId 列表（与 agentId 二选一；去重后最多 20 个；逐个执行，部分失败不中断）"},
 			"note":{"type":"string","description":"可选：给 Agent 的说明（如已修改的 model/配置；最多 1000 字）"}
-		},"required":["agentId"],"additionalProperties":false}`, toolAgentContinue)
+		},"anyOf":[{"required":["agentId"]},{"required":["agentIds"]}],"additionalProperties":false}`, toolAgentContinue)
 
 	registerTool("agent_reset_session", "清空一个 agent 的持久会话（运行中则 stop→清 session→start；未运行只清 session）；不删知识/历史。仅 cos 可调用；不能操作 cos。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentResetSession)

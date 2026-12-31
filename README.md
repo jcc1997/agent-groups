@@ -22,8 +22,10 @@
 
 ```bash
 make build
-./bin/agent-groups --data-dir ./data
+./bin/ag --data-dir ./data
 ```
+
+`bin/ag` 与 `bin/agent-groups` 是同一个二进制（`make build` 同时产出，`ag` 是指向 `agent-groups` 的相对 symlink）——`ag` 与 `agent-groups` 两个名字等价，argv[0] 不影响行为。
 
 - `make dev` 启动 Vite + Hub，固定使用 `.dev/data`（仅测试）；改 `cmd/`、`internal/`（含嵌入的提示词、skill、schema 与 `webdist/files`）或 `go.mod`/`go.sum` 会自动重建重启 Hub。
 - 不带 `--data-dir` 时，构建出的 binary 默认使用 `~/.agent-groups`，这是正式数据目录，不要用测试数据覆盖。

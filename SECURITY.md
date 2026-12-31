@@ -17,7 +17,7 @@
 
 ## 部署运行用户与 root 运行风险（已接受决策）
 
-- **现状（官方默认部署）**：`deploy/agent-groups-hub.service` 以 `User=root`、`Group=root`、`Environment=HOME=/root` 运行 Hub；`scripts/deploy.sh` 默认 `DEPLOY_USER=root`；Hub 派生的本机 Node（`agent-groups node run`）与 Node 启动的所有 Agent runtime CLI（Claude、Codex、OpenCode、Pi、DSH，含 agent 的 shell 与工具调用）继承同一 OS 用户，即全部以 root 执行；远端 Node 若按同一方式配置也是 root。`HOME=/root` 还会让 runtime 的默认全局查找回退到 root 的凭据/配置目录（如 `/root/.claude`、`/root/.codex`、`/root/.config` 等）。平台虽为每个 agent 分配独立 workspace 与 HOME/XDG，且 OpenCode 明确不读全局登录态，但 OS 权限边界仍是 root。
+- **现状（官方默认部署）**：`deploy/agent-groups-hub.service` 以 `User=root`、`Group=root`、`Environment=HOME=/root` 运行 Hub；`scripts/deploy.sh` 默认 `DEPLOY_USER=root`；Hub 派生的本机 Node（`ag node run`）与 Node 启动的所有 Agent runtime CLI（Claude、Codex、OpenCode、Pi、DSH，含 agent 的 shell 与工具调用）继承同一 OS 用户，即全部以 root 执行；远端 Node 若按同一方式配置也是 root。`HOME=/root` 还会让 runtime 的默认全局查找回退到 root 的凭据/配置目录（如 `/root/.claude`、`/root/.codex`、`/root/.config` 等）。平台虽为每个 agent 分配独立 workspace 与 HOME/XDG，且 OpenCode 明确不读全局登录态，但 OS 权限边界仍是 root。
 - **影响与爆炸半径**：任何 agent 的 shell/工具调用（包括 prompt injection、模型误操作或被恶意内容诱导）都以 root 权限执行，可读写 `/root/.ssh`、系统文件、其他用户数据与其他 agent 的 workspace/数据，影响范围是整台主机（Host 级 bypass）；Hub/Node 自身的 web/API 攻击面若被攻破同样直接得到 root 权限。所有角色（CoS/Leader/Niuma）默认 `danger-full-access`（见下文「权限模式与主机级 bypass」）会放大该风险：Claude 跳过 CLI 权限确认、Codex 无沙箱运行。
 - **决策**：官方部署默认以 root 运行 Hub、本地 Node 与所有 Agent runtime 作为当前官方部署方式，不设「必须非 root」的强制要求，也不因此修改 `deploy/agent-groups-hub.service`、`scripts/deploy.sh`、Node/runtime 代码或部署步骤。该风险由部署者自行承担；**不建议**把 Hub 暴露给不受信任的用户/项目共用，也不建议把 root 实例放到不可信网络。这是有意接受的部署取舍，不是待修的越权缺陷；与上文认证/token、凭据注入、auto-git 等安全条目不冲突，其他安全要求仍然生效。
 - **缓解建议（可选，非默认；仓库未启用，见 [runbook §5](docs/engineering/runbook.md#5-运行用户与权限root-已接受可选加固)）**：如需降低爆炸半径，部署者可自行加固：

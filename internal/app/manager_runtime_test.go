@@ -923,6 +923,7 @@ func TestManagerToolsRegisteredAndSchemas(t *testing.T) {
 	type expect struct {
 		hasNote bool
 		family  string
+		batch   bool
 	}
 	want := map[string]expect{
 		"worker_start":         {family: "worker"},
@@ -930,8 +931,8 @@ func TestManagerToolsRegisteredAndSchemas(t *testing.T) {
 		"worker_continue":      {family: "worker", hasNote: true},
 		"worker_reset_session": {family: "worker"},
 		"worker_archive":       {family: "worker"},
-		"agent_restart":        {family: "agent"},
-		"agent_continue":       {family: "agent", hasNote: true},
+		"agent_restart":        {family: "agent", batch: true},
+		"agent_continue":       {family: "agent", hasNote: true, batch: true},
 		"agent_reset_session":  {family: "agent"},
 	}
 	for name, exp := range want {
@@ -950,10 +951,11 @@ func TestManagerToolsRegisteredAndSchemas(t *testing.T) {
 			}
 		}
 		var schema struct {
-			Type                 string                     `json:"type"`
-			Properties           map[string]json.RawMessage `json:"properties"`
-			Required             []string                   `json:"required"`
-			AdditionalProperties *bool                      `json:"additionalProperties"`
+			Type                 string                        `json:"type"`
+			Properties           map[string]json.RawMessage    `json:"properties"`
+			Required             []string                      `json:"required"`
+			AnyOf                []struct{ Required []string } `json:"anyOf"`
+			AdditionalProperties *bool                         `json:"additionalProperties"`
 		}
 		if err := json.Unmarshal(spec.InputSchema, &schema); err != nil {
 			t.Fatalf("%s schema is not JSON: %v", name, err)
@@ -961,7 +963,20 @@ func TestManagerToolsRegisteredAndSchemas(t *testing.T) {
 		if schema.Type != "object" || schema.AdditionalProperties == nil || *schema.AdditionalProperties {
 			t.Fatalf("%s schema must be a closed object: %s", name, spec.InputSchema)
 		}
-		if len(schema.Required) != 1 || schema.Required[0] != "agentId" {
+		if exp.batch {
+			if len(schema.Required) != 0 {
+				t.Fatalf("%s required = %v, want none (anyOf agentId|agentIds)", name, schema.Required)
+			}
+			anyOfSeen := map[string]bool{}
+			for _, alt := range schema.AnyOf {
+				for _, req := range alt.Required {
+					anyOfSeen[req] = true
+				}
+			}
+			if !anyOfSeen["agentId"] || !anyOfSeen["agentIds"] {
+				t.Fatalf("%s anyOf = %v, want agentId and agentIds", name, schema.AnyOf)
+			}
+		} else if len(schema.Required) != 1 || schema.Required[0] != "agentId" {
 			t.Fatalf("%s required = %v, want [agentId]", name, schema.Required)
 		}
 		wantProps := 1
@@ -970,6 +985,12 @@ func TestManagerToolsRegisteredAndSchemas(t *testing.T) {
 			if _, ok := schema.Properties["note"]; !ok {
 				t.Fatalf("%s schema missing note property", name)
 			}
+		}
+		if exp.batch {
+			if _, ok := schema.Properties["agentIds"]; !ok {
+				t.Fatalf("%s schema missing agentIds property", name)
+			}
+			wantProps++
 		}
 		if _, ok := schema.Properties["agentId"]; !ok || len(schema.Properties) != wantProps {
 			t.Fatalf("%s properties = %v, want agentId%s", name, schema.Properties, map[bool]string{true: "+note", false: ""}[exp.hasNote])
