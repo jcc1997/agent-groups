@@ -71,14 +71,14 @@ const ui = useUiStore()
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin: -2px -4px -2px 0;
-  padding: 0 4px;
+  margin: calc(var(--space-0-5) * -1) calc(var(--space-1) * -1) calc(var(--space-0-5) * -1) 0;
+  padding: 0 var(--space-1);
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: transparent;
   color: inherit;
   font: inherit;
-  line-height: 1;
+  line-height: var(--line-height-1);
   cursor: pointer;
   opacity: .75;
 }

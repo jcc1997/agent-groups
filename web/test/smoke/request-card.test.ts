@@ -14,6 +14,7 @@ import { resetOutboxCacheForTests } from '../../src/lib/outbox'
 import MessageBubble from '../../src/components/ui/MessageBubble.vue'
 import MessageContent from '../../src/components/ui/MessageContent.vue'
 import { useRoomsStore } from '../../src/stores/rooms'
+import router from '../../src/router'
 
 const TODAY = new Date()
 TODAY.setHours(15, 52, 0, 0)
@@ -379,6 +380,31 @@ describe('RequestCard pending state and actions', () => {
     await wrapper.get('[data-testid="request-body-toggle"]').trigger('click')
     expect(wrapper.get('[data-testid="request-body"]').text()).toContain('line 10')
     expect(wrapper.get('[data-testid="request-body-toggle"]').text()).toBe('收起')
+  })
+
+  it('opens an in-app request title in the current window via router.push (#119)', async () => {
+    const push = vi.spyOn(router, 'push').mockResolvedValue(undefined as never)
+    const openSpy = vi.spyOn(window, 'open')
+    const wrapper = mountRequest()
+    await flushPromises()
+    const link = wrapper.get('[data-testid="request-title"]')
+    expect(link.attributes('href')).toBe('/projects/p1/issues/issue-32')
+    expect(link.attributes('target')).toBeUndefined()
+    expect(link.attributes('rel')).toBeUndefined()
+    await link.trigger('click')
+    expect(push).toHaveBeenCalledWith('/projects/p1/issues/issue-32')
+    expect(openSpy).not.toHaveBeenCalled()
+    push.mockRestore()
+    openSpy.mockRestore()
+  })
+
+  it('keeps external request titles opening in a new tab (#119)', async () => {
+    const wrapper = mountRequest({ part: requestPart({ url: 'https://example.com/request-doc' }) })
+    await flushPromises()
+    const link = wrapper.get('[data-testid="request-title"]')
+    expect(link.attributes('href')).toBe('https://example.com/request-doc')
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.attributes('rel')).toBe('noopener noreferrer')
   })
 
   it('uses 等 CoS 批 / FINAL ROLLUP and folds only after line 8', async () => {

@@ -217,7 +217,7 @@ describe('ui/Composer adaptive single-line / multiline layout (110/111/133)', ()
     expect(editorRule).toMatch(/line-height:\s*30px/)
     expect(editorRule).toMatch(/padding:\s*0\b/)
     // Multi-line text keeps normal 1.5 line-height once it wraps.
-    expect(multilineEditorRule).toMatch(/line-height:\s*1\.5/)
+    expect(multilineEditorRule).toMatch(/line-height:\s*var\(--line-height-base\)/)
   })
 
   it('switches to the two-row layout when the text needs more than one line and back to single-line when cleared', async () => {
@@ -534,7 +534,7 @@ describe('ui/Composer single padding layer and compact single-line height (138/1
     expect(multiTop + multiBottom).toBeLessThanOrEqual(16)
 
     // The outer rounded container and the auto-growing scroll area are kept.
-    expect(box).toMatch(/border-radius:\s*12px/)
+    expect(box).toMatch(/border-radius:\s*var\(--radius-2xl\)/)
     expect(css).toMatch(/\.composer-editor \{[^}]*max-height:\s*160px/)
     expect(css).toMatch(/\.composer-editor \{[^}]*overflow-y:\s*auto/)
   })

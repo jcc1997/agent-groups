@@ -234,13 +234,13 @@ onBeforeUnmount(clearFlash)
   background: var(--sheet);
   color: var(--ink);
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: var(--line-height-base);
   text-align: left;
   cursor: pointer;
 }
 .approval-decision-card:hover { border-color: var(--ink-2); }
-.decision-verdict { font-weight: 700; white-space: nowrap; }
+.decision-verdict { font-weight: var(--font-weight-bold); white-space: nowrap; }
 .approval-decision-card.approved .decision-verdict { color: var(--green); }
 .approval-decision-card.rejected .decision-verdict { color: var(--red); }
 .decision-kind {

@@ -87,9 +87,9 @@ function retry(): void {
 .connection-banner-retry {
   flex: 0 0 auto;
   margin-left: var(--space-1);
-  padding: 1px var(--space-2);
+  padding: var(--space-0-25) var(--space-2);
   border: 1px solid currentColor;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: transparent;
   color: inherit;
   font: inherit;

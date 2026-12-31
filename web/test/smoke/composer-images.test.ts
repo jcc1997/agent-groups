@@ -141,8 +141,8 @@ describe('Composer image attachments', () => {
     expect(buttonRule).toMatch(/width:\s*18px/)
     expect(buttonRule).toMatch(/height:\s*18px/)
     expect(buttonRule).toMatch(/padding:\s*0/)
-    expect(buttonRule).toMatch(/border-radius:\s*50%/)
-    expect(buttonRule).toMatch(/line-height:\s*1/)
+    expect(buttonRule).toMatch(/border-radius:\s*var\(--radius-circle\)/)
+    expect(buttonRule).toMatch(/line-height:\s*var\(--line-height-1\)/)
     const iconRule = /\.composer-attachment button svg\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
     expect(iconRule).toMatch(/display:\s*block/)
     expect(css).toMatch(/\.composer-attachment button:hover[^{]*\{[^}]*background:/)

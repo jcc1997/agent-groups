@@ -628,3 +628,64 @@ describe('DashboardPage sections load on their own (#228)', () => {
     expect(kinds[0]!.text()).toContain('Final Rollup')
   })
 })
+
+describe('DashboardPage UI language polish (#112 T112-5)', () => {
+  it('uses the shared compact EmptyState for empty sections and charts', async () => {
+    mocks.getDashboardLeaders.mockResolvedValue([])
+    mocks.getDashboardPending.mockResolvedValue({ items: [], total: 0 })
+    mocks.getDashboardSeries.mockResolvedValue({ range: '7d', granularitySeconds: 10800, points: [] })
+    const wrapper = mountPage()
+    await flushPromises()
+
+    for (const id of ['dash-leaders-empty', 'dash-pending-empty', 'dash-chart-issue-empty']) {
+      const el = wrapper.get(`[data-testid="${id}"]`)
+      expect(el.classes()).toContain('ui-empty')
+      expect(el.classes()).toContain('ui-empty--compact')
+    }
+    expect(wrapper.get('[data-testid="dash-chart-issue-empty"]').text()).toContain('暂无数据')
+  })
+
+  it('exposes full text via title and makes the leader table a keyboard-focusable region', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const name = wrapper.get('[data-testid="dash-leader-row"] .dash-cell--name')
+    expect(name.attributes('title')).toBe('小王')
+    expect(wrapper.get('.dash-pending-title').attributes('title')).toBe('验收 #100')
+    expect(wrapper.get('.dash-pending-summary').attributes('title')).toBe('请验收 #100')
+
+    const wrap = wrapper.get('.dash-table-wrap')
+    expect(wrap.attributes('tabindex')).toBe('0')
+    expect(wrap.attributes('role')).toBe('region')
+    expect(wrap.attributes('aria-label')).toBe('Leader 面板')
+  })
+
+  it('keeps the UI language contract in source (max-width, focus-visible, line-height token, disabled opacity)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(
+      resolve(process.cwd(), 'src/components/dashboard/DashboardPage.vue'),
+      'utf8',
+    )
+
+    expect(sfc).toMatch(
+      /\.dash-page\s*\{[^}]*max-width:\s*var\(--layout-content-max\);[^}]*margin:\s*0 auto;/,
+    )
+    for (const selector of ['.dash-range__btn', '.dash-pending-row', '.dash-table-wrap']) {
+      expect(sfc).toMatch(
+        new RegExp(
+          `\\${selector}:focus-visible\\s*\\{[^}]*outline:\\s*2px solid var\\(--copper\\)`,
+        ),
+      )
+    }
+    expect(sfc).toMatch(/line-height:\s*var\(--line-height-1-1\)/)
+    expect(sfc).not.toMatch(/line-height:\s*1\.1\s*;/)
+    expect(sfc).toMatch(
+      /\.dash-pending-row:disabled\s*\{[^}]*opacity:\s*var\(--disabled-opacity\)/,
+    )
+    expect(sfc).not.toMatch(/opacity:\s*0\.75/)
+
+    const tokens = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
+    expect(tokens).toMatch(/--line-height-1-1:\s*1\.1;/)
+  })
+})
