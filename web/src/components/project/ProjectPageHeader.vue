@@ -88,6 +88,9 @@ const props = defineProps<{
   display: flex;
   align-items: flex-start;
   flex: 0 0 auto;
+  /* 221: pull the whole back column left (not just the arrow) so the enlarged
+     arrow stays left while the caption remains centred under it (186/208). */
+  margin-left: calc(var(--space-3) * -1);
 }
 /* 208: vertical ghost back column — large arrow on top, destination caption
    centred below it; one button wraps both so the whole block goes back (186). */
@@ -125,8 +128,7 @@ const props = defineProps<{
   flex: 0 0 auto;
   width: 24px;
   height: 24px;
-  /* Pull the arrow to the left edge of the column (221). */
-  margin: 0 0 0 calc(var(--space-3) * -1);
+  margin: 0;
   color: var(--copper-ink);
 }
 .project-back-caption {
