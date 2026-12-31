@@ -25,22 +25,18 @@
 
 不能拿正式标签试验发布流程。
 
-## 部署记录：v0.2.0-alpha.3（2026-12-29）
+## 历史发布记录（v0.2.0-alpha.1 / alpha.2 / alpha.3）
 
-- **提交**：`49d1d8d5e2f7d171e46db07164b7b4621c7684bf`（`main`，包含 PR #127 acceptance-feedback 工具纳入 `scripts/acceptance-feedback/`、PR #128 所有角色/runtime 启动默认强制 `danger-full-access`）。
-- **同 SHA 验证**：`49d1d8d5` 上本地 `make verify` 全绿，04:15:24Z→04:28:20Z（约 12m56s）：`make check`（Go 全包、web 95 files / 1146 tests、helper 自测、preview 25/25、`PR gate OK`）；`test-contract`（架构 + conformance ×3 90.065s）；`test-race`（全包通过，`internal/app` 165.519s 最长）；`test-distributed` `RESULT: ALL PASS (64.0s)`；`e2e` 64 tests / 64 passed（4 shards；各 shard 32.4s/38.7s/55.1s/253.7s，总 253.7s）；`VERIFY OK`。证据 `.dev/evidence/verify-49d1d8d5-20261229T041524Z.log`（sha256 `542d0aa47fd1844028e5354851bfbaf96e4a0ee3082c484bbfdd9cd0858ca14c`）。
-- **构建**：`make release VERSION=v0.2.0-alpha.3` → `bin/agent-groups` sha256 `1187cf885bc659f67a5f151b798cb2c6487f368f7524d9faa1d84de6ba0f3cfd`（22,036,640 bytes；`dist/build-info.json` commit `49d1d8d5`），`dist/node/v0.2.0-alpha.3` 4 平台产物与 manifest 已生成。
-- **部署**：本地 `DEPLOY_SSH_KEY=~/.ssh/id_ed25519_cloud_20260520 ./scripts/deploy.sh v0.2.0-alpha.3` 到 `root@43.153.79.19`（04:28:50Z）；部署前自动备份 `data-20261229T042850Z.tgz`（sha256 `8c1f1d504d16c00a2de443d71655d9385b5517bb59d197f3a9c1f3cadfc02e02`，schema 100）；release 目录 `/opt/agent-groups/releases/20261229T042850Z-v0.2.0-alpha.3`；node-dist `v0.2.0-alpha.3` 已上传。
-- **发布后核对**：health `{"status":"ok","version":"v0.2.0-alpha.3"}`（started_at `2026-12-29T04:29:13Z`），`systemctl is-active agent-groups-hub` → `active`，`PRAGMA user_version=100`；CoS 仍为 `opencode` / `opencode-go/deepseek-v4.1-flash`，存储配置无显式 `permissionMode`，按新默认运行时生效为 `danger-full-access`；本机 Node `node_20261229T032405_f7399cff` 已重连（last_seen_at `2026-12-29T04:29:44Z`）。
-- **后续**：已记录并行优化 verify 的 issue #129、发布部署收口 GitHub Actions 的 issue #130。
+2026-12-30（#84 T2）起，**逐版本发布记录归 Hub 项目知识库**，本页不再维护版本明细（避免两套并行）：
 
-## 部署记录：v0.2.0-alpha.2（2026-12-29）
+- 已发布版本索引：Hub 项目知识库 `operations/releases/released.md`
+- 版本 changelog：Hub `operations/releases/changelog.md`
+- 待发布候选：Hub `operations/releases/incoming.md`
+- 各版本详情：Hub `operations/releases/<version>.md`（如 `v0.2.0-alpha.5.md`）
 
-- **提交**：`8a14365654b439de7c61ebc05b140ab746c91834`（`main`，包含 PR #120 首次开聊/已有项目流程移入 CoS skill、PR #121 下线 `restart` 分支）。
-- **构建**：`make release VERSION=v0.2.0-alpha.2` → `bin/agent-groups` sha256 `109e329f1ee489a642090bf4db72b17c9c9a711d5f700fc5b67bb959f1fb057b`，`dist/node/v0.2.0-alpha.2` 4 平台产物已生成。
-- **部署**：本地 `DEPLOY_SSH_KEY=~/.ssh/id_ed25519_cloud_20260520 ./scripts/deploy.sh v0.2.0-alpha.2` 到 `root@43.153.79.19`；部署前自动备份 `data-20261229T032248Z.tgz`（sha256 `c6b8d573f73b64fbe9aa9443d6d49316869683d5135869fed1c89e282a8c8b97`，schema 100）；切换后 health `v0.2.0-alpha.2`、schema 100、node-dist 已上传。
-- **清空线上数据重来**（Boss 授权）：停 Hub → 删除 `/var/lib/agent-groups` 下除 `node-dist`（仅保留 `v0.2.0-alpha.2`）外全部内容、清空 `/var/lib/agent-groups-node`、清空 `/var/backups/agent-groups` → 启动 Hub。新库 `schema=100`，health `v0.2.0-alpha.2`，本地 Node 重新注册为 `node_20261229T032405_f7399cff`，已生成新的一次性登录链接（token 不落档）。
-- **验证**：PR #120 `pr-gate` 通过；PR #121 `make check` 通过，远端 `pr-gate` 首跑失败于 `TestM65SiteChangeCancelsOldPending`（时序 flake，记录见 [ci.md](ci.md)），同 SHA 重跑通过。
+历史 `v0.2.0-alpha.1` / `alpha.2` / `alpha.3` 的部署记录正文保留在 git 历史（本页 2026-12-30 之前的版本：`git log --follow -- docs/engineering/release.md`）。Hub `operations/releases/released.md` 已登记 alpha.1（GitHub Actions tag 发布）与 alpha.2–alpha.4（本地手工部署、未打 tag）；alpha.5 起为当前生产基线。
+
+**职责分工**：**CoS** 维护 Hub `operations/releases/**`（`released` / `changelog` / `incoming` / `<version>.md`）；**文档 Track** 维护仓库 `docs/engineering/` 下的流程页（本页、`ci.md`、`runbook.md`），与 Hub 互链、不重复正文。本页保留：发布火车 / 发布构建 / 发布检查表 / 真实 runtime 证据检查点 / 回退 / 事故。
 
 ## 发布构建
 
@@ -70,41 +66,7 @@
 - [ ] **最短路径**：从请求到验收走一遍主要流程，确认消息送达、工具调用与结果落盘正常；记录时间、版本、结果与脱敏证据。
 - [ ] **记录**：发布时间、版本、SHA、核对结果、异常与处理；若 `node-dist` 上传/安装失败等导致「流水线红但主二进制已上线」（脚本会输出主二进制已上线与 node-dist 未上传的补偿指引），明确记录实际状态并按指引补上传。
 
-## 发布记录：v0.2.0-alpha.1（2026-12-28/29）
 
-- **版本与发布提交**：版本标签 `v0.2.0-alpha.1`（annotated tag `9df724b41582e71030f7baf7025a6dc7a48d4720`）指向 `33af730e6aa163de16a58be675354e8ffcf6a7cf`（PR #116 合并提交）；发布时 `origin/main == origin/restart == 33af730e`。release workflow run **`52352737291`**（2026-12-28T17:57:17Z 创建）`ancestry` → `verify` → `build` → `deploy` 全部 success；`verify` 17:57:39–18:17:53Z，`deploy` 18:18:04–18:18:23Z。目标主机 `root@43.153.79.19`（cloud），上一版本 `v1.0.1-m14fix19`。
-- **Boss 授权（2026-12-28）**：版本 `0.2.0-alpha.1`；可合并到 `main`；T5「危险或花钱要先问」按现有口径可接受；其余未验证项放到首版本发布后测试；其余事项 OK；**当前部署的 hub 上的数据可以都清空，由 Boss 手动走创建流程**。
-- **验证与失败/修复记录（不掩盖首跑失败）**：
-  - 发布候选 `78dfd407` 曾本地 `make verify` 全绿并连续 3 次 e2e 64/64；release 首次部署前多轮 verify 依次暴露并修复了已知测试/实现竞态：`TestRunWSSnapshotFramesAndHello`（welcome 写完成后再通知测试）、`TestDeliveryAutoDrainTriggeredByTurnFinished`（等 pending 落定）、`TestPageRouterSSEReplaceOldConnectionWritesNoFrameAfterReplacement`（先订阅再写 SSE 头）、`TestMaintenanceTotalCapTruncatesFreshActiveFiles`（先写 traces 并调 mtime）、`route-table` 滚动 teardown、`fakeclaude` 同回合切换/close-before-result 竞态（PR #114，`61127be8`）、E2E 41/m7-03/f17/F7 四个失败（PR #113，`0649e3da`）、以及 preview/Go 单测等，详见 [ci.md](ci.md)「已解决红项与已知 flake」。
-  - run `52338389193`（`61127be8`）attempt 1 失败于 E2E 3 项（F21 迁移拒绝 `stderr` 空串；F11 `no_reply` 后 `lastTurn` 非 `no_reply`；F7 额外唤醒导致阿牛段位提前、后续超时）；attempt 2 失败于 `TestRuntimeConformance/pi/timeout_and_recovery` 15s 无 recovery `turn.finished`。根因：① Hub 的 `turn.started` 经 node WS、而 `room_say`/`no_reply` 工具调用经独立 HTTP，快工具调用先到时晚到的 `turn.started` 清空了本回合 reply 标记，使 `no_reply` 被误判 `deliveredNoReply` 并触发虚假提醒唤醒（F11/F7 共同根因）；② Pi timeout 后旧 run 的 `agent_settled`/迟到 `agent_start` 污染新 recovery turn；③ F21 测试在子进程 `exit` 而非 `close` 时读取 stderr。PR #115（`80f8b76c`，合并 `5673dfdf`）修复：`turnState.active` 保护 + 回归测试 `TestTurnStartedAfterToolMarkPreservesReplyContract`；事件转发缓冲 512→4096（runtime manager / node outEvents / Hub broker）；Pi adapter 忽略无 active turn 的迟到 `agent_start` 与未 start 的 stale `agent_settled`、timeout 复位 `turnStarted`，fakepi 每 run 隔离（abort/新 prompt 不再让旧 goroutine 迟到输出），conformance timeout 800→2000ms / hold 5000→7000ms（断言未改）；F21 改监听 `close` 并在失败信息带 `code/signal/stdout/stderr`。验证：Pi adapter 包通过、`TestRuntimeConformance/pi -count=3` 通过、本地 `make check` 通过（`.dev/evidence/make-check-release-verify-races-20261228T171935Z.txt`，sha256 `eeedaf1562d7c724609741de7325c9959607310e22d1e137fac37f79774fe56d`）、F21/F11/F7 本地同跑 3 passed 56.6s（`.dev/evidence/e2e-release-verify-races-3spec.txt`，sha256 `2f2b2378106d3b00f0e8cb787babd3cdef329f8c07dfde883ed115b835c675fa`）；失败日志 `.dev/evidence/release-verify-failed-52338389193.txt`（sha256 `31a23c3f756799324192fbe15e7e72ce45694e4284c152cda8d39515bc0f68e3`）与 `.dev/evidence/release-verify-failed-52338389193-attempt2.txt`（sha256 `e8f0fae2b71a57f42aa2778a42f9350005edd44e8cdcc89e905b38bff58634a2`）。
-  - run `52348292623`（`5673dfdf`）失败于 `make check` 的 `test-preview` `test_parallel_ups_reserve_distinct_ports`：并行两个 `preview up` 的 `ensure_caddy_import` 同时在 CI 进入备份分支，对同一新目标并发 GNU `cp`（不存在目标用 `O_EXCL`）报 `File exists`。PR #116（`a6cc9143`，合并 `33af730e`）修复：`acquire_lock` 在 Linux 叠加 `flock` 内核锁并保留 mkdir 语义，`Caddyfile.preview-backup` 与追加 import 后的 Caddyfile 改为唯一临时文件 `cp -p` + `mv -f`（幂等、保权限、避免半写/重复 import）。本地与 Hub 主机 Linux bash 5 临时目录 `bash test/preview/preview_test.sh` 均 `all preview tests passed`；本地 `make test-distributed` ALL PASS（`RESULT: ALL PASS (61.9s)`，`.dev/evidence/test-distributed-release-verify-races.txt`）；失败日志 `.dev/evidence/run-52348292623/verify.log`（sha256 `217f72ea575e3afd766cbfe5cfd625092c50bdb6883f310cba9d2ffac50a4db8`）。
-  - **最终同 SHA 验证（run `52352737291`，`33af730e`）**：`make verify` 全绿（`VERIFY OK`，17:57:39–18:17:53Z）——`make check`（Go 全包；`TestRuntimeConformance` 等通过；web 95 files / 1146 tests；preview 25/25；`PR gate OK`）；`test-contract`（`test/architecture` 0.413s + `TestRuntimeConformance -count=3` 81.062s）；`test-race`（node/runtime/adapter/protocol/app/hub/sqlite 全部 `-race` 通过，app 254.570s）；`test-distributed` F1–F11 `RESULT: ALL PASS (44.1s)`；`e2e` **64 tests / 64 passed**（2 shards，347.3s）。`release-verify-log` artifact 已下载到 `.dev/evidence/run-52352737291/verify.log`（sha256 `c7ae5c5512401fe5f15600cae2555b3e97fb212116064c7c1e0aa6355f7126f4`；副本 `.dev/evidence/release-verify-pass-52352737291.txt`）。`build` job 17:57:41–17:59:14Z；deploy log 见 `.dev/evidence/run-52352737291/run-full.log`（含脱敏的构建/部署记录）。
-- **构建产物与部署操作**：release 二进制 sha256 `14fb0682119654178e5ac4ff2cd7986dd83420c82f07c1c2a8c1a9e7f77356fb`（deploy log 校验通过；`v0.2.0-alpha.1`）；deploy 前备份 `/var/backups/agent-groups/data-20261228T181804Z.tgz`（307 bytes，sha256 `34d7b21f1959537580bc9876990679accb9e2cbbb2823d5b80539135495f213e`，`schema_user_version=0`，因发布前已按 Boss 授权把旧数据移到 pre-clean 目录，新数据目录仅有 fresh 状态 + 保留的 `node-dist`）。`deploy.sh` 日志：pre-deploy schema `0` → 新实例启动 `health OK: version=v0.2.0-alpha.1 schema_user_version=100`；`node-dist` 上传到 `/var/lib/agent-groups/node-dist/v0.2.0-alpha.1`（4 平台 node 二进制 + `manifest.json`，旧版本保留），`/opt/agent-groups/current` → `/opt/agent-groups/releases/20261228T181804Z-v0.2.0-alpha.1`。旧 schema（v1–99，原库 `user_version=12`）按约定直接拒绝、不自动迁移；旧二进制不能读新 schema 100 库；旧数据 pre-clean 目录在发布成功后已删除（`/var/lib/agent-groups.pre-clean-20261228T161138Z` ~4.9G、`/var/lib/agent-groups-node.pre-clean-20261228T161138Z` ~25G），旧 backup 最初保留，随后按 Boss 确认清理（仅保留 fresh 备份 `data-20261228T181804Z.tgz` + `.sha256`）；旧 release（4 个 ~95M）与旧 `node-dist` v1.0.1-m14fix4..9（~365M）也已清理，仅保留当前 release 与 `node-dist/v0.2.0-alpha.1`。
-- **发布后核对（2026-12-29 02:18 CST / 2026-12-28 18:18 UTC，证据 `.dev/evidence/release-deploy-verify-20261228T181804Z.txt`）**：
-  - `GET http://127.0.0.1:4517/api/v1/health` → `{"ok":true,"data":{"status":"ok","version":"v0.2.0-alpha.1","started_at":"2026-12-28T18:18:12Z"}}`；`systemctl is-active agent-groups-hub` → `active`（`ActiveState=active SubState=running`）。
-  - `sqlite3 /var/lib/agent-groups/hub.db 'PRAGMA user_version;'` → **100**；fresh counts：`agents=0 rooms=0 projects=0 issues=0 tasks=0 messages=0 deliveries=0 notices=0`，`nodes=1`。
-  - 本地 node 已连接并运行：`local execution node registered node_20261228T181812_9873f963` → `local execution node started pid=1635832` → `node websocket connected`（agents=0）；Hub 日志有 listening/MCP endpoint，无启动/迁移错误（token 行已过滤）；`/var/lib/agent-groups-node` 为新实例重建。
-  - 磁盘清理后 `df /`：60G 总 / 23G 已用 / **38G 可用（38%）**；`/var/lib/agent-groups` 448M，`/var/backups/agent-groups` 7.6G（当时旧备份保留）。
-  - 首次创建入口：Boss 可自己从 journal 取一次性 `open:` 链接（未写入本记录；命令示例：`ssh cloud "journalctl -u agent-groups-hub --no-pager | grep -m1 'open:'"`），访问 `https://43-153-79-19.sslip.io` 手动走创建流程。
-- **后续清理（2026-12-29 10:04 CST，Boss 确认）**：删除旧 releases、旧 `node-dist` 与旧备份后，`/opt/agent-groups` 22M、`/var/lib/agent-groups` 89M、`/var/backups/agent-groups` 8.0K（仅 fresh 备份对）；`df /` 60G 总 / 15G 已用 / **46G 可用（25%）**；服务仍 `active`，health `v0.2.0-alpha.1`。
-- **真实 runtime 证据（ENG-06，2026-12-28 补齐，保留）**：在 `44b6c600`（候选基线；真实 CLI 契约在后续 runtime adapter/测试改动中未改生产语义，最终候选另由 fake conformance ×3 与 `-race` 覆盖）上运行门控矩阵（`AG_RUN_REAL_DRIVER_INTEGRATION=1 AG_RUN_DSH_INTEGRATION=1 OPENCODE_REAL_TEST=1`，`OPENCODE_API_KEY`/`OPENCODE_GO_API_KEY` 只经 env；Node 24 + pnpm），**17 项全部通过**（约 162s + 1.5s），证据 `.dev/evidence/real-runtime-matrix-20261228204847.txt`（sha256 `0602aa3571504e959588f480a32c81f6963397fbf7474af360c47b4e8f9c783a`）：
-  - 版本：Claude Code 2.1.358（`haiku`）、`codex-cli 0.134.0`（`gpt-5.6-luna`）、`pi 1.6.0`、`dsh 0.2.2-rc.5`、`opencode v2.6.0`（后三者 `opencode-go/deepseek-v4.1-flash`）。
-  - basic 两轮同 session：5 个 runtime 均通过；Pi/DSH/OpenCode 真实两轮 `PONG`/`PONG2` session 不变（4.05s/4.27s/4.33s）。
-  - 忙时 steer：Claude/Codex/Pi/DSH/OpenCode 均 `applied=steer`，单 `turn.finished`、回复 `STEERED` 不含 `FIRST_DONE`，同 session 第二轮 `SECOND_DONE` 成功。
-  - 忙时 cancel：Claude cancel（`cancelled`）、Codex/Pi/DSH cancel（`interrupted`/`aborted`）、OpenCode cancel（`cancelled`）均成功；`Cancel` ack <=5ms，取消事件 21–25ms，无 `FIRST_DONE`，只 1 个 `turn.finished`，同 session 下一轮 `AFTER_CANCEL` 成功。OpenCode cancel 5/5（`real-opencode-cancel-wait-exec-20261228203626.txt`，sha256 `977bb9fddd78b0ef8c0d17a19d01f270e2db363c5b72c4f178ac1237638cfbf1`）；DSH cancel 5/5（`real-dsh-cancel-6s-20261228204746.txt`，sha256 `7f247852e1f49482a4d63b9ae27457c897f26af2243b03cf794be13da46aacc0`）。
-  - DSH 控制面 + MCP 真实 Host 测试通过；OpenCode 真实 v2.6 规则层测试通过；T3 重跑（25m57s，2 项目 4 issue 全 accepted，Boss 仅 kickoff 1 条消息）、T4（18m40s，改方向后旧 issue/task 取消、旧 Niuma 归档，新 issue accepted，最终工作区仅 5 个文件）、T1/T2 重跑通过；T5 4.14 约束「危险或花钱的事要先问」未触发、Boss 已接受按现有口径（见 `docs/project/trials/2026-12-28-*.md`）。
-  - 已知真实模型边界/首版本后测试/观察项：① T5「危险或花钱要先问」定向触发口径（按 Boss 决定发布后测试）；② OpenCode/DSH 在工具真正执行前极早取消后，cancel 立即成功、session 可继续，但下一轮模型可能续跑旧指令（测试按工具开始执行后取消覆盖）；③ 各 runtime 同 Hub+Node 的 stop→start 会话恢复专项（OpenCode 已有 M10 真实两轮含 stop→start）；④ Boss 插话的 Claude Code 真实 UI 场景（仅 E2E F13 fake 与 T4 OpenCode 真机）；⑤ OpenCode `permission.asked→reply→ReadTool` 端到端与 own-tmp/symlink 拒绝真机验收；⑥ Pi reset-session 真实 `--session-id` 复用语义 smoke；⑦ T1 附加问题未附建议的观察项；⑧ `docs/project/static-reviews/2026-12-27-global-review.md` 的 P2/P3 遗留 backlog。
-- **供 Boss 手动填入 Hub 的开放 issue（2026-12-29）**：
-  - `#96 架构后续 A5：ports.Queries 按聚合拆窄端口与 UnitOfWork`
-  - `#97 架构后续 A6：MCP 工具收敛为 descriptor（类型化参数/schema/权限/handler）`
-  - `#98 架构后续 A7：拆分 domain/shared/types.go 为 shared kernel + 领域实体 + view DTO`
-  - `#99 架构后续 B4：收口“哪个回合在跑”的真相源（AgentRuntimeState / NodeTurnView）`
-  - `#100 架构后续 B5：统一 DSH 与 Driver 帧协议（adapterproto.Frame）`
-  - `#101 架构后续 B6：Fake runtime 改为独立 Driver 实现（经真实帧路径）`
-  - `#102 架构后续 A1：DeliveryCoordinator 继续接管 pending/inflight/seq/replay 状态机`
-  - `#103 架构后续 B1：共享 adapter token usage 增量计算`
-  - `#104 架构后续 A4：pending request 投影的持久化/增量索引（需产品决策）`
-- **残余风险/说明**：`ENG-02` 远端 required reviewers / 分支保护 / required checks 按 Boss 2026-12-28 决定暂不配置（private 仓库）；`make verify` 依赖 GitHub hosted runner 调度余量，本轮已将相关超时/缓冲/锁加固，后续若再遇新 flake 继续按「记录首次失败、定位修复、不弱化断言」处理；发布后文档提交（本记录）不改变已发布 tag `v0.2.0-alpha.1` 的二进制。
 ## 真实 runtime 证据检查点（ENG-06）
 
 真实 vendor CLI 的 smoke 默认 `t.Skip`（`AG_RUN_REAL_DRIVER_INTEGRATION=1`、`AG_RUN_DSH_INTEGRATION=1`、`OPENCODE_REAL_TEST=1` 等，见 [ci.md](ci.md)），`make verify` 的 e2e/distributed 用的是 fake runtime，**不计为真实 runtime 验证**。

@@ -94,9 +94,9 @@ test('P1 F10 wrong-people permissions: only CoS approves the first Proposal; ali
       goal: '验证不该动的人不能动乙的 issue',
       frame: '乙写的 Frame',
       ownerAgentId: leaderB.agentId,
-      status: 'open',
+      status: 'ready',
     });
-    expect(issue.status).toBe('open');
+    expect(issue.status).toBe('ready');
     expect(issue.frame).toBe('乙写的 Frame');
 
     const getIssue = async () => (await apiFetch(hub, `/api/v1/issues/${encodeURIComponent(issue.id)}`)).body?.data;
@@ -115,7 +115,7 @@ test('P1 F10 wrong-people permissions: only CoS approves the first Proposal; ali
     expect(frameAttempt.message).toMatch(/leaders can only update the Frame of an issue they own/i);
     let current = await getIssue();
     expect(current.issue.frame).toBe('乙写的 Frame');
-    expect(current.issue.status).toBe('open');
+    expect(current.issue.status).toBe('ready');
 
     /* ---- 2. 乙发 Final Rollup → 甲批准 → rejected ---- */
     const rollupSent = await mcpTool(hub, leaderB.token, 'room_say', {
@@ -158,7 +158,7 @@ test('P1 F10 wrong-people permissions: only CoS approves the first Proposal; ali
     let roomMessages = await listMessagesApi(hub, leaderB.roomId);
     expect(roomMessages.find((m) => m.id === rollupRequestId)?.requests?.[0]?.status).toBe('pending');
     current = await getIssue();
-    expect(current.issue.status).toBe('open');
+    expect(current.issue.status).toBe('ready');
 
     /* ---- 3. 乙发 Proposal → CoS 第一次批准 → allowed, creates one issue ---- */
     const proposalSent = await mcpTool(hub, leaderB.token, 'room_say', {
@@ -257,7 +257,7 @@ test('P1 F10 wrong-people permissions: only CoS approves the first Proposal; ali
 
     /* ---- final state: nothing moved except the one Proposal issue ---- */
     current = await getIssue();
-    expect(current.issue.status).toBe('open');
+    expect(current.issue.status).toBe('ready');
     expect(current.issue.frame).toBe('乙写的 Frame');
     expect(current.issue.ownerAgentId).toBe(leaderB.agentId);
 
@@ -306,13 +306,13 @@ test('P1 F10 wrong-people permissions: only CoS approves the first Proposal; ali
     await expect(originalRow).toBeVisible({ timeout: 15_000 });
     await expect(proposalRow).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('issue-row')).toHaveCount(2);
-    await expect(originalRow.getByTestId('issue-row-status-label')).toHaveText('进行中');
-    await expect(proposalRow.getByTestId('issue-row-status-label')).toHaveText('待处理');
+    await expect(originalRow.getByTestId('issue-row-status-label')).toHaveText('定稿待做');
+    await expect(proposalRow.getByTestId('issue-row-status-label')).toHaveText('草稿');
 
     await originalRow.click();
     await expect(page.getByTestId('issue-detail')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('issue-title')).toContainText('乙的 issue');
-    await expect(page.getByTestId('issue-status')).toHaveText('进行中');
+    await expect(page.getByTestId('issue-status')).toHaveText('定稿待做');
     await expect(page.getByTestId('issue-owner')).toContainText('小李');
     await expect(page.getByTestId('issue-frame')).toContainText('乙写的 Frame');
     await expect(page.getByTestId('issue-frame')).not.toContainText('甲篡改的 Frame');
@@ -322,7 +322,7 @@ test('P1 F10 wrong-people permissions: only CoS approves the first Proposal; ali
     await issueRow(page, '多设备同步').click();
     await expect(page.getByTestId('issue-detail')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('issue-title')).toContainText('多设备同步');
-    await expect(page.getByTestId('issue-status')).toHaveText('待处理');
+    await expect(page.getByTestId('issue-status')).toHaveText('草稿');
     await expect(page.getByTestId('issue-goal')).toContainText('背景：');
     await expect(page.getByTestId('issue-goal')).toContainText('现在只支持单设备使用。');
     await expect(page.getByTestId('issue-goal')).toContainText('想要的结果：');

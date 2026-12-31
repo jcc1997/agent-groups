@@ -14,7 +14,7 @@
 6. **迁移不留两份正文**：迁 Hub 的文档写完并读回确认之前，不删仓库正文；删除后仓库路径只留短指针 / 索引（见 §3、§4）。
 7. **每条规则可判对错**：能用「文件存在 / 链接目标存在 / 两边文本一致 / 检查命令退出码」验证，不写「看情况」。
 
-**当前实例**：`docs/architecture.md` 里写 Hub 与 Node 的通信协议，改协议代码的同一个 PR 里改它（规则 1）；「第一个可用版本要交出什么」写在 Hub 知识库 `project/strategy.md`，仓库 `docs/project/strategy.md` 只留指针（规则 2）；Hub `environment.md` 的工具链段落不再重抄 Go / Node / pnpm 版本，改为指向 `docs/engineering/ci.md`（规则 3）；六个词的写法只在 Hub 项目 Playbook 维护（规则 4）；`docs/glossary.md` 只在仓库，Hub Playbook「术语」节写「以仓库 `docs/glossary.md` 为准」（规则 5）。
+**当前实例**：`docs/architecture.md` 里写 Hub 与 Node 的通信协议，改协议代码的同一个 PR 里改它（规则 1）；需求 / 记录类正文写在 Hub 项目知识库，仓库不再留正文（规则 2）；Hub `environment.md` 的工具链段落不再重抄 Go / Node / pnpm 版本，改为指向 `docs/engineering/ci.md`（规则 3）；六个词的写法只在 Hub 项目 Playbook 维护，仓库 `docs/project/playbook.md` 只留指针（规则 4）；`docs/glossary.md` 只在仓库，Hub Playbook「术语」节写「以仓库 `docs/glossary.md` 为准」（规则 5）。
 
 ## 2. 唯一权威位置表
 
@@ -23,7 +23,7 @@
 | 主题 | 权威位置 | 读者 | 什么时候更新 | 另一侧指针 |
 |---|---|---|---|---|
 | 架构 | 仓库 `docs/architecture.md` | 开发、Agent | 改模块边界、数据、权限、MCP 工具时同 PR 更新 | Hub 知识库入口链接 `docs/architecture.md` |
-| 协作指引与内置 skill | 仓库 `docs/collaboration.md`（内置提示词 / skill 源文件在 `internal/domain/agents/`） | 开发、Agent | 改提示词分层、Persona、内置 skill、权限时同 PR 更新 | Hub 知识库入口链接 `docs/collaboration.md` |
+| 协作指引与内置 skill | 仓库 `docs/collaboration.md`、`docs/skills.md`（9 个内置 skill 一页式索引；内置提示词 / skill 源文件在 `internal/domain/agents/`） | 开发、Agent | 改提示词分层、Persona、内置 skill、权限时同 PR 更新 | Hub 知识库入口链接 `docs/collaboration.md` |
 | 术语（glossary） | 仓库 `docs/glossary.md`（**留仓库**） | 开发、Agent、产品 | 新增或改动平台术语 / 角色术语时同 PR 更新 | Hub 文档写「术语以仓库 `docs/glossary.md` 为准」；Hub Playbook「术语」节已引用 |
 | Runtime 与接入标准 | 仓库 `docs/runtime.md`（现状）、`docs/runtime-integration-standard.md`（接入标准） | 开发、Agent | 接入新 runtime、改常驻 driver / 能力 / 状态时同 PR 更新 | Hub 知识库入口链接两页 |
 | 检查 / 发布 / 运维 | 仓库 `docs/engineering/ci.md`（检查）、`release.md`（发布回退事故）、`runbook.md`（安装升级备份恢复凭据卸载） | 开发、Agent | 改 Makefile / CI / 发布流程 / 部署脚本时同 PR 更新 | Hub `environment.md` 链到 `docs/engineering/ci.md` / `release.md`；Hub 知识库入口列出三页 |
@@ -33,10 +33,10 @@
 | 项目级 skill | 仓库 `.agents/skills/**`（8 个 `SKILL.md` + 2 个 references） | 开发、Agent | 改项目协作习惯 / 流程 skill 时同 PR 更新 | `docs/README.md` 列全 8 个；`AGENTS.md` 列入口表 |
 | Playbook（六个词在本项目的写法） | **Hub 项目 Playbook**（`playbook_read` / `project_read`；**唯一权威源**） | CoS、Leader、Niuma、Agent | 改工作方式 / 六个词 / Track 时由 CoS `playbook_update`；Leader 提文案 | 仓库 `docs/project/playbook.md` 为短指针页；`docs/README.md`、`docs/glossary.md`、`.agents/skills/bootstrap/SKILL.md` 指向它 |
 | 环境与工作区 | Hub 知识库 `environment.md`（运行约定：数据目录、worktree、常用命令、检查与证据归属） | Leader、Niuma、Agent | 改本地工具链 / 工作区约定 / 常用命令时由项目文档 Track 或 CoS 更新 | 仓库 `.agents/skills/bootstrap/references/environment.md` 保留仓库环境准备；**工具链细节以仓库 `docs/engineering/ci.md` 为准并链过去，不重复正文** |
-| 需求 / PRD | Hub 知识库 `project/prd.md` | 产品、开发、Agent | 需求或产品设计变化时（CoS / 产品与工作流 Track） | 仓库 `docs/project/prd.md` 短指针；`README.md`、`docs/README.md` 链指针 |
-| 方法论 / 概念 | Hub 知识库 `concepts.md` | 产品、开发、Agent | 方法论或核心概念变化时（CoS / 知识与方法 Track） | 仓库 `docs/concepts.md` 短指针；`docs/glossary.md`、`README.md` 指指针 |
-| 阶段目标 | Hub 知识库 `project/strategy.md` | 产品、CoS、Leader | 阶段目标变化时（CoS 确认） | 仓库 `docs/project/strategy.md` 短指针；`README.md`、`docs/README.md` 指指针 |
-| Agent 也是用户共识 | Hub 知识库 `project/agent-as-user.md` | 产品、开发、Agent | 共识变化时（Boss 确认） | 仓库 `docs/project/agent-as-user.md` 短指针 |
+| 需求 / PRD | **已过期删除**（2026-12-30；原 Hub `project/prd.md`，历史见 Hub 知识库 git 历史） | 产品、开发、Agent | —（不再维护） | 仓库 `docs/project/prd.md` 指针页已删 |
+| 方法论 / 概念 | **已过期删除**（2026-12-30；原 Hub `concepts.md`，历史见 Hub 知识库 git 历史） | 产品、开发、Agent | —（不再维护） | 仓库 `docs/concepts.md` 指针页已删 |
+| 阶段目标 | **已过期删除**（2026-12-30；原 Hub `project/strategy.md`，历史见 Hub 知识库 git 历史） | 产品、CoS、Leader | —（不再维护） | 仓库 `docs/project/strategy.md` 指针页已删 |
+| Agent 也是用户共识 | **已过期删除**（2026-12-30；原 Hub `project/agent-as-user.md`，历史见 Hub 知识库 git 历史） | 产品、开发、Agent | —（不再维护） | 仓库 `docs/project/agent-as-user.md` 指针页已删 |
 | 创始人来信 | Hub 知识库 `founders-letter.md` | 产品、开发 | 历史文档，仅在明确补充时更新（一般不更新） | 仓库 `FOUNDERS-LETTER.md` 短指针；`README.md`、`docs/README.md` 指指针 |
 | 静态 review 记录 | Hub 知识库 `project/static-reviews/**`（10 篇 + 入库索引） | 开发、Agent | 新 review 结束归档一次，不随代码回改 | 仓库 `docs/project/static-reviews/README.md` 索引（旧路径 → Hub 路径） |
 | 试跑记录 | Hub 知识库 `project/trials/**`（7 篇记录 + README） | 开发、Agent | 新试跑结束归档一次，不随代码回改 | 仓库 `docs/project/trials/README.md` 索引；证据 JSON `docs/project/trials/evidence/**` 留仓库（见 §3 阻塞项） |
@@ -50,10 +50,10 @@
 
 | 旧仓库路径（迁移前） | 新权威位置 | 仓库原路径处置 | 负责 | 说明 |
 |---|---|---|---|---|
-| `docs/concepts.md` | Hub 知识库 `concepts.md` | 短指针页 | T4 写入并读回；T3 改指针 | 正文内链到 `project/prd.md`、`project/strategy.md`、`founders-letter.md` 随迁调整 |
-| `docs/project/strategy.md` | Hub 知识库 `project/strategy.md` | 短指针页 | T4 / T3 | `docs/history.md` 补记记录 |
-| `docs/project/agent-as-user.md` | Hub 知识库 `project/agent-as-user.md` | 短指针页 | T4 / T3 | — |
-| `docs/project/prd.md` | Hub 知识库 `project/prd.md` | 短指针页 | T4 / T3 | 186,848 字节，低于知识库 256 KB 上限 |
+| `docs/concepts.md` | Hub 知识库 `concepts.md` | 已过期删除（2026-12-30；仓库指针页与 Hub 页同删，见 `docs/history.md`） | — | 原指针页已删 |
+| `docs/project/strategy.md` | Hub 知识库 `project/strategy.md` | 已过期删除（2026-12-30，同上） | — | 原指针页已删 |
+| `docs/project/agent-as-user.md` | Hub 知识库 `project/agent-as-user.md` | 已过期删除（2026-12-30，同上） | — | 原指针页已删 |
+| `docs/project/prd.md` | Hub 知识库 `project/prd.md` | 已过期删除（2026-12-30，同上） | — | 原指针页已删 |
 | `FOUNDERS-LETTER.md` | Hub 知识库 `founders-letter.md` | 短指针页 | T4 / T3 | 正文内链 `docs/concepts.md`、`docs/project/strategy.md` 随迁调整 |
 | `docs/project/static-reviews/**`（10 个 md） | Hub 知识库 `project/static-reviews/**`（同相对路径） | 删除正文；新建 `docs/project/static-reviews/README.md` 索引（每篇标题 → 旧仓库路径 → Hub 路径） | T4 写入 10 篇并读回；T3 删除正文、建索引 | 逐项：`docs/project/static-reviews/2026-12-27-agent-surface.md` → Hub `project/static-reviews/2026-12-27-agent-surface.md`；`docs/project/static-reviews/2026-12-27-global-review.md` → Hub `project/static-reviews/2026-12-27-global-review.md`；`docs/project/static-reviews/2026-12-27-global-sections/01-product.md` → Hub `project/static-reviews/2026-12-27-global-sections/01-product.md`；`docs/project/static-reviews/2026-12-27-global-sections/02-ui.md` → Hub `project/static-reviews/2026-12-27-global-sections/02-ui.md`；`docs/project/static-reviews/2026-12-27-global-sections/03-code-backend.md` → Hub `project/static-reviews/2026-12-27-global-sections/03-code-backend.md`；`docs/project/static-reviews/2026-12-27-global-sections/04-runtime-node.md` → Hub `project/static-reviews/2026-12-27-global-sections/04-runtime-node.md`；`docs/project/static-reviews/2026-12-27-global-sections/05-perf-security-reliability.md` → Hub `project/static-reviews/2026-12-27-global-sections/05-perf-security-reliability.md`；`docs/project/static-reviews/2026-12-27-global-sections/06-agent-user.md` → Hub `project/static-reviews/2026-12-27-global-sections/06-agent-user.md`；`docs/project/static-reviews/2026-12-27-global-sections/07-engineering.md` → Hub `project/static-reviews/2026-12-27-global-sections/07-engineering.md`；`docs/project/static-reviews/2026-12-28-architecture.md` → Hub `project/static-reviews/2026-12-28-architecture.md`。正文里引用的 `docs/project/prd.md` 等相对链接在 Hub 版改为 Hub 内路径 |
 | `docs/project/trials/*.md`（7 篇记录 + `README.md`，共 8 个 md） | Hub 知识库 `project/trials/*.md`（同相对路径，含 `README.md`） | 删除 7 篇正文；`docs/project/trials/README.md` 改为索引（每篇标题 → 旧仓库路径 → Hub 路径），保留指向 `test/trials/README.md` 的 harness 说明 | T4 写入并读回；T3 删除正文、改索引 | 逐项：`docs/project/trials/README.md`、`docs/project/trials/2026-12-27-t1.md`、`docs/project/trials/2026-12-27-t2.md`、`docs/project/trials/2026-12-27-t3.md`、`docs/project/trials/2026-12-28-t1-t2-rerun.md`、`docs/project/trials/2026-12-28-t3-rerun.md`、`docs/project/trials/2026-12-28-t4.md`、`docs/project/trials/2026-12-28-t5.md` → Hub `project/trials/<同名>.md`。**阻塞项**：`docs/project/trials/evidence/**`（14 个 JSON，4 个目录：`t1-rerun-20261228/`、`t2-rerun-20261228/`、`t3-rerun-20261228/`、`t4-attempt1-20261228/`）**留仓库**——知识库 `kb_write` 仅收 `.md` / `.markdown`；在 Hub 索引与仓库 `README.md` 索引中都注明该阻塞项，不留两份 md 正文 |
@@ -116,10 +116,6 @@
 仓库入口：`docs/README.md`（架构 / 协作指引 / Runtime / 工程 / 术语等代码相关权威页）
 
 ## 本知识库（Hub 权威页）
-- `project/prd.md` — 需求与设计
-- `project/strategy.md` — 阶段目标
-- `concepts.md` — 方法论
-- `project/agent-as-user.md` — Agent 也是用户共识
 - `founders-letter.md` — 创始人来信
 - `environment.md` — 环境与工作区
 - `project/static-reviews/README.md` — 静态 review 记录
@@ -137,7 +133,7 @@
 1. **跟代码直接相关？**（改代码就要跟着改、或描述代码现在的行为）→ **仓库**，随代码同 PR 更新。
 2. **项目运行约定 / 需求 / 概念 / 方法论 / 理念 / 记录？** → **Hub**（知识库文件、项目 Playbook 或白板）。
 3. **两者都有？** → **正文放 Hub**，仓库只放「代码直接相关部分」并互链；不复制整篇。
-4. 例：新写「如何排查发布失败」→ 仓库 `docs/engineering/runbook.md` / `release.md`；新写「下一阶段目标」→ Hub `project/strategy.md`；新写「本地怎么起 worktree」→ Hub `environment.md`（工具链细节链 `ci.md`）；新写「今天某次试跑的结论」→ Hub `project/trials/`；新写「某模块接口约束」→ 仓库 `docs/architecture.md`。
+4. 例：新写「如何排查发布失败」→ 仓库 `docs/engineering/runbook.md` / `release.md`；新写「下一阶段目标」→ Hub 项目知识库（不要写进仓库）；新写「本地怎么起 worktree」→ Hub `environment.md`（工具链细节链 `ci.md`）；新写「今天某次试跑的结论」→ Hub `project/trials/`；新写「某模块接口约束」→ 仓库 `docs/architecture.md`。
 
 ### 5.2 何时触发同步
 
@@ -158,7 +154,7 @@
 
 1. **仓库内部相对链接 0 broken**：扫描所有 `*.md`（排除代码块内与 Hub 运行时路径如 `/projects/...`）的 `[text](target)`，`#` 锚点、`http(s)://`、`mailto:` 跳过，相对路径目标必须存在。
 2. **`docs/README.md` 列出的项目 skill 与 `.agents/skills/*/SKILL.md` 实际目录一致**：README 中列出的名字集合 == `ls .agents/skills` 的 8 个目录名集合。
-3. **迁移文档在仓库只允许指针 / 索引，不得留正文**：§3 表中「改指针」的每个仓库路径，文件仍存在（或按表改成索引）但不超过短指针 / 索引的判据（例如：指针页除标题/说明/链接外不含正文段落；不出现迁移前正文的独有长段落）。至少断言：`docs/project/static-reviews/` 与 `docs/project/trials/` 下除 `README.md` 外没有 `*.md`；`docs/project/prd.md` 等 5 个单篇指针页文本 < 1500 字节且含「Hub 项目知识库」字样；`docs/project/trials/evidence/` 仍保留 14 个证据 JSON。
+3. **迁移文档在仓库只允许指针 / 索引，不得留正文**：§3 表中「改指针」的每个仓库路径，文件仍存在（或按表改成索引）但不超过短指针 / 索引的判据（例如：指针页除标题/说明/链接外不含正文段落；不出现迁移前正文的独有长段落）。至少断言：`docs/project/static-reviews/` 与 `docs/project/trials/` 下除 `README.md` 外没有 `*.md`；`FOUNDERS-LETTER.md` 仍是指针页（< 1500 字节且含「Hub 项目知识库」），而 `docs/concepts.md`、`docs/project/{strategy,agent-as-user,prd}.md` 已删除（不存在）；`docs/project/trials/evidence/` 仍保留 14 个证据 JSON。
 4. **Playbook 单一源**：仓库 `docs/project/playbook.md` 是指针页（含「Hub 项目 Playbook」且不再含六个二级标题正文）；`prompt_v10_docs_test.go` 的 Rollup 锚点仍在 `docs/glossary.md` 保留。
 5. **Hub 侧（人工 / `kb_read` 读回检查）**：迁移文档可读回、Hub 索引列出的每个路径 `kb_read` 成功、`environment.md` 不重复 `ci.md` 的工具链正文。
 

@@ -53,9 +53,9 @@ export function selectInitialProjectId(
 export interface ProjectIssueCounts {
   /** All non-archived issues of the project. */
   total: number
-  /** 进行中 = open (legacy accepting counts as open). */
+  /** 进行中 = discussing / ready / in_progress (legacy open/accepting count as live). */
   active: number
-  /** 未处理 = draft. */
+  /** 未处理 = draft (草稿). */
   unhandled: number
   /** Issues with a pending request (additive T5 projection; absent → 0). */
   pendingApproval: number
@@ -76,7 +76,7 @@ export function projectIssueCounts(issues: readonly Issue[] | undefined): Projec
   const owners = new Set<string>()
   for (const issue of list) {
     const status = canonicalIssueStatus(issue.status)
-    if (status === 'open') active += 1
+    if (status === 'discussing' || status === 'ready' || status === 'in_progress') active += 1
     if (status === 'draft') unhandled += 1
     if (hasPendingRequest(issue)) pendingApproval += 1
     const owner = (issue.ownerAgentId ?? '').trim()

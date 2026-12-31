@@ -441,7 +441,7 @@ describe('issue actions: edit, cancel, reopen, owner, archive', () => {
     expect(hub.writes()).toEqual([
       expect.objectContaining({ method: 'POST', path: '/api/v1/issues/iss-1/cancel', body: { reason: '方向调整' } }),
     ])
-    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('取消')
+    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('已取消')
     expect(toast).toHaveBeenCalledWith('issue 已取消')
     expect(wrapper.get('[data-testid="issue-change-list"]').text()).toContain('Boss 取消了 issue')
     expect(hub.calls.some((call) => call.method === 'GET' && call.path === '/api/v1/issues/iss-1/changes')).toBe(true)
@@ -463,7 +463,7 @@ describe('issue actions: edit, cancel, reopen, owner, archive', () => {
     await wrapper.get('[data-testid="issue-menu-cancel"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="issue-action-error"]').text()).toContain('cancel rejected by hub')
-    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('进行中')
+    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('需求讨论 / 定稿中')
     expect(hub.issues['proj-1']![0]!.status).toBe('open')
     expect(toast).toHaveBeenCalledWith('取消失败：cancel rejected by hub', 'error')
   })
@@ -489,7 +489,7 @@ describe('issue actions: edit, cancel, reopen, owner, archive', () => {
     expect(hub.writes()).toEqual([
       expect.objectContaining({ method: 'POST', path: '/api/v1/issues/iss-1/reopen' }),
     ])
-    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('进行中')
+    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('需求讨论 / 定稿中')
     expect(hub.issues['proj-1']![0]!.status).toBe('open')
     expect(hub.issues['proj-1']![0]!.closedAt).toBeUndefined()
     expect(toast).toHaveBeenCalledWith('issue 已重开，等待新一轮交付/验收')
@@ -508,7 +508,7 @@ describe('issue actions: edit, cancel, reopen, owner, archive', () => {
     await wrapper.get('[data-testid="issue-menu-reopen"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="issue-action-error"]').text()).toContain('cannot reopen now')
-    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('完成')
+    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('已完成')
     expect(hub.issues['proj-1']![0]!.status).toBe('accepted')
   })
 
@@ -706,7 +706,7 @@ describe('issue actions: edit, cancel, reopen, owner, archive', () => {
     expect(banner.text()).toContain('操作失败，请重试。')
     expect(banner.text()).toContain('cancel rejected by hub')
     expect(banner.get('button').text()).toBe('重试操作')
-    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('进行中')
+    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('需求讨论 / 定稿中')
     expect(cancelWrites()).toHaveLength(1)
 
     // Retry while the server still rejects: re-sends the same request, keeps the error, does not refresh.
@@ -719,7 +719,7 @@ describe('issue actions: edit, cancel, reopen, owner, archive', () => {
     expect(confirm).toHaveBeenCalledTimes(1)
     banner = wrapper.get('[data-testid="issue-action-error"]')
     expect(banner.text()).toContain('cancel rejected by hub')
-    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('进行中')
+    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('需求讨论 / 定稿中')
     expect(cancelWrites()).toHaveLength(2)
 
     // Server recovers: retrying succeeds, clears the error and applies the original action.
@@ -730,7 +730,7 @@ describe('issue actions: edit, cancel, reopen, owner, archive', () => {
     expect(cancelWrites()[2]?.body).toEqual({ reason: '原因' })
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-testid="issue-action-error"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('取消')
+    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('已取消')
     expect(toast).toHaveBeenCalledWith('issue 已取消')
     expect(
       hub.calls.some((call) => call.method === 'GET' && call.path === '/api/v1/issues/iss-1/changes'),

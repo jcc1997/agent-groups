@@ -171,22 +171,57 @@ func TestAutoGitDailySnapshotAndGC(t *testing.T) {
 		t.Fatalf("write b: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	waitScheduler := c.StartScheduler(ctx, 20*time.Millisecond)
-	defer waitScheduler()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	// Cancel must happen before waiting for the scheduler: waitScheduler blocks
+	// until ctx is cancelled, so the old defer order (wait first, cancel second)
+	// turned a failed assertion into a 10m go test timeout.
+	defer func() {
+		cancel()
+		waitScheduler()
+	}()
+	// Wait for the scheduler's daily snapshot instead of a fixed 3s window: git
+	// subprocesses can take far longer than that under load (same budget as the
+	// other auto-git waits, autoGitWaitTimeout).
+	deadline := time.Now().Add(autoGitWaitTimeout)
+	for {
 		log = gitOut(t, dir, "log", "--oneline")
-		if strings.Contains(log, "b.txt") || strings.Count(log, "daily snapshot") >= 2 {
+		if strings.Count(log, "daily snapshot") >= 2 {
 			break
 		}
-		time.Sleep(15 * time.Millisecond)
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if strings.Count(log, "daily snapshot") < 2 {
 		t.Fatalf("scheduler did not commit daily snapshot: %q", log)
 	}
 	cancel()
 	waitScheduler()
+}
+
+// TestSchedulerWaitReturnsAfterCancel pins the shutdown ordering used by
+// TestAutoGitDailySnapshotAndGC: cancelling ctx must release the scheduler so
+// waitScheduler() returns promptly. A defer order that waits before cancelling
+// used to block until the go test timeout on a failed assertion.
+func TestSchedulerWaitReturnsAfterCancel(t *testing.T) {
+	gitAvailable(t)
+	dir := t.TempDir()
+	c := New(dir, true, 5*time.Millisecond, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	waitScheduler := c.StartScheduler(ctx, 20*time.Millisecond)
+	cancel()
+
+	done := make(chan struct{})
+	go func() {
+		waitScheduler()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("scheduler wait did not return after cancel")
+	}
 }
 
 func TestGitignoreAnchorsRuntimeAgentsAndTracksKnowledgeAgents(t *testing.T) {

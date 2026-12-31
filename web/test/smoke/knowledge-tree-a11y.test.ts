@@ -28,7 +28,7 @@ function nodeKey(element: Element): string {
   return (
     element.getAttribute('data-file-path') ??
     element.getAttribute('data-folder-path') ??
-    (element.getAttribute('data-testid') === 'knowledge-root' ? 'root' : '')
+    ''
   )
 }
 
@@ -57,21 +57,22 @@ describe('KnowledgeTree ARIA tree semantics and keyboard navigation', () => {
     expect(tree.attributes('role')).toBe('tree')
     expect(tree.attributes('aria-label')).toBe('知识库文件')
 
+    // 239: no synthetic 根目录 node; top-level folders/files are level 1.
+    expect(wrapper.find('[data-testid="knowledge-root"]').exists()).toBe(false)
     const items = wrapper.findAll('[role="treeitem"]')
     expect(items.length).toBeGreaterThan(0)
     for (const item of items) {
       const depth = Number(item.attributes('data-depth'))
       expect(item.attributes('aria-level')).toBe(String(depth + 1))
     }
-    expect(wrapper.get('[data-testid="knowledge-root"]').attributes('aria-level')).toBe('1')
-    expect(wrapper.get('[data-folder-path="docs"]').attributes('aria-level')).toBe('2')
-    expect(wrapper.get('[data-folder-path="docs/nested"]').attributes('aria-level')).toBe('3')
-    expect(wrapper.get('[data-file-path="docs/nested/deep.md"]').attributes('aria-level')).toBe('4')
+    expect(wrapper.get('[data-folder-path="docs"]').attributes('aria-level')).toBe('1')
+    expect(wrapper.get('[data-folder-path="docs/nested"]').attributes('aria-level')).toBe('2')
+    expect(wrapper.get('[data-file-path="docs/nested/deep.md"]').attributes('aria-level')).toBe('3')
+    expect(wrapper.get('[data-file-path="root.md"]').attributes('aria-level')).toBe('1')
 
     expect(tabStops(wrapper)).toHaveLength(1)
     expect(nodeKey(tabStops(wrapper)[0]!)).toBe('docs/guide.md')
     expect(wrapper.get('[data-file-path="docs/guide.md"]').attributes('aria-selected')).toBe('true')
-    expect(wrapper.get('[data-testid="knowledge-root"]').attributes('tabindex')).toBe('-1')
     expect(wrapper.get('[data-folder-path="docs"]').attributes('tabindex')).toBe('-1')
 
     // Focusing another node moves the single tab stop to it.
@@ -91,7 +92,7 @@ describe('KnowledgeTree ARIA tree semantics and keyboard navigation', () => {
     const { wrapper } = mountTree({ selectedPath: '' })
     await nextTick()
     expect(activeKey()).toBe('')
-    expect(nodeKey(tabStops(wrapper)[0]!)).toBe('root')
+    expect(nodeKey(tabStops(wrapper)[0]!)).toBe('docs')
 
     focusNode(wrapper, '[data-file-path="docs/guide.md"]')
     await nextTick()
@@ -110,16 +111,18 @@ describe('KnowledgeTree ARIA tree semantics and keyboard navigation', () => {
     expect(tabStops(wrapper)).toHaveLength(1)
     expect(nodeKey(tabStops(wrapper)[0]!)).toBe('docs')
 
-    // Left on a collapsed folder moves focus to the parent folder.
+    // Left on a top-level collapsed folder has no parent; focus stays put.
     await pressKey('ArrowLeft')
-    expect(activeKey()).toBe('root')
+    expect(activeKey()).toBe('docs')
 
     // Up on the first item stays there.
     await pressKey('ArrowUp')
-    expect(activeKey()).toBe('root')
+    expect(activeKey()).toBe('docs')
 
     // Down moves to the next visible node.
     await pressKey('ArrowDown')
+    expect(activeKey()).toBe('root.md')
+    await pressKey('ArrowUp')
     expect(activeKey()).toBe('docs')
 
     // Right on a collapsed folder expands it without moving focus.
@@ -148,20 +151,20 @@ describe('KnowledgeTree ARIA tree semantics and keyboard navigation', () => {
 
     // Home jumps to the first visible node; Up stays there.
     await pressKey('Home')
-    expect(activeKey()).toBe('root')
+    expect(activeKey()).toBe('docs')
     await pressKey('ArrowUp')
-    expect(activeKey()).toBe('root')
+    expect(activeKey()).toBe('docs')
 
     // Roving tabindex follows the focused node at every step.
     expect(tabStops(wrapper)).toHaveLength(1)
-    expect(nodeKey(tabStops(wrapper)[0]!)).toBe('root')
+    expect(nodeKey(tabStops(wrapper)[0]!)).toBe('docs')
     await pressKey('End')
     expect(tabStops(wrapper)).toHaveLength(1)
     expect(nodeKey(tabStops(wrapper)[0]!)).toBe('root.md')
 
-    // Left on a root-level file moves to the root folder.
+    // Left on a top-level file has no parent; focus stays put.
     await pressKey('ArrowLeft')
-    expect(activeKey()).toBe('root')
+    expect(activeKey()).toBe('root.md')
   })
 
   it('keeps a single tab stop and correct levels for 200+ files', async () => {
@@ -180,7 +183,7 @@ describe('KnowledgeTree ARIA tree semantics and keyboard navigation', () => {
     expect(nodeKey(tabStops(wrapper)[0]!)).toBe('dir-4/file-219.md')
     focusNode(wrapper, '[data-file-path="dir-4/file-219.md"]')
     await pressKey('Home')
-    expect(activeKey()).toBe('root')
+    expect(activeKey()).toBe('dir-0')
     await pressKey('End')
     expect(activeKey()).toBe('dir-4/file-219.md')
   })

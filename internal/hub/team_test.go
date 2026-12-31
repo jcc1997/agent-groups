@@ -189,8 +189,8 @@ func TestBossIssueCancelReopenEndpoints(t *testing.T) {
 		t.Fatalf("cancel = %d %v", status, body)
 	}
 	if status, body := env.do(http.MethodPost, "/api/v1/issues/"+reqID+"/reopen", env.boss, nil); status != http.StatusOK ||
-		body["data"].(map[string]any)["issue"].(map[string]any)["status"] != shared.IssueOpen {
-		t.Fatalf("reopen cancelled = %d %v, want 200 open", status, body)
+		body["data"].(map[string]any)["issue"].(map[string]any)["status"] != shared.IssueReady {
+		t.Fatalf("reopen cancelled = %d %v, want 200 ready", status, body)
 	}
 	// Force accepted via store, then reopen increments the acceptance round.
 	ctx := context.Background()
@@ -206,7 +206,7 @@ func TestBossIssueCancelReopenEndpoints(t *testing.T) {
 		t.Fatalf("reopen = %d %v", status, body)
 	}
 	reopened := body["data"].(map[string]any)["issue"].(map[string]any)
-	if reopened["status"] != shared.IssueOpen || reopened["closedAt"] != nil {
+	if reopened["status"] != shared.IssueReady || reopened["closedAt"] != nil {
 		t.Fatalf("reopened = %v", reopened)
 	}
 	if int(reopened["acceptanceRound"].(float64)) != before.AcceptanceRound+1 {

@@ -105,7 +105,7 @@ test('P1 F5: every gate is rejected first, then approved (Frame, Handback, Final
       if (!leader || !niuma) return null;
       const projectDetail = (await apiFetch(hub, `/api/v1/projects/${encodeURIComponent(project.id)}`)).body?.data;
       const issue = (projectDetail?.issues || []).find((i) => i.title === '断网也能记账');
-      if (!issue || issue.status !== 'open' || issue.ownerAgentId !== leader.id) return null;
+      if (!issue || issue.status !== 'in_progress' || issue.ownerAgentId !== leader.id) return null;
       if (!String(issue.frame || '').includes('弹出报错并阻止')) return null;
       return {
         project,
@@ -193,7 +193,7 @@ test('P1 F5: every gate is rejected first, then approved (Frame, Handback, Final
     expect(handback1Rejected.state.decidedBy?.name).toBe('小周');
 
     const afterH1Reject = await issueDetail(hub, setup.issue.id);
-    expect(afterH1Reject.issue.status).toBe('open');
+    expect(afterH1Reject.issue.status).toBe('in_progress');
     const task = afterH1Reject.tasks.find((t) => t.title === '实现断网记账和本地存储');
     expect(task).toBeTruthy();
     expect(task.status).toBe('in_progress');
@@ -211,7 +211,7 @@ test('P1 F5: every gate is rejected first, then approved (Frame, Handback, Final
     expect(handback2Pending.secondReq.id).not.toBe(handback1.request.id);
     expect(plainText(handback2Pending.secondReq)).toContain('重启后三笔账都还在');
     const midIssue = await issueDetail(hub, setup.issue.id);
-    expect(midIssue.issue.status).toBe('open');
+    expect(midIssue.issue.status).toBe('in_progress');
     expect(midIssue.tasks.find((t) => t.id === task.id).status).toBe('in_progress');
 
     /* ------- Handback 2 approved: task done, issue still in progress ---- */
@@ -230,9 +230,9 @@ test('P1 F5: every gate is rejected first, then approved (Frame, Handback, Final
 
     const afterH2Approve = await issueDetail(hub, setup.issue.id);
     expect(afterH2Approve.tasks.find((t) => t.id === task.id).status).toBe('done');
-    expect(afterH2Approve.issue.status).toBe('open');
+    expect(afterH2Approve.issue.status).toBe('in_progress');
 
-    /* -------------- Final Rollup 1 rejected: issue still open ----------- */
+    /* -------------- Final Rollup 1 rejected: issue still in progress ---- */
     const rollup1Rejected = await waitUntilApi(async () => {
       const msgs = await listMessagesApi(hub, setup.leaderRoomId);
       const rollups = requestsOfKind(msgs, 'final_rollup');
@@ -245,7 +245,7 @@ test('P1 F5: every gate is rejected first, then approved (Frame, Handback, Final
     expect(rollup1Rejected.state.decidedBy?.name).toBe('CoS');
 
     const afterRollupReject = await issueDetail(hub, setup.issue.id);
-    expect(afterRollupReject.issue.status).toBe('open');
+    expect(afterRollupReject.issue.status).toBe('in_progress');
 
     /* -------- Final Rollup 2 new request, approved: issue accepted ------ */
     const rollup2Approved = await waitUntilApi(async () => {
@@ -390,13 +390,13 @@ test('P1 F5: every gate is rejected first, then approved (Frame, Handback, Final
     await page.getByTestId('issue-filter-status').selectOption('all');
     const issueRow = page.locator('[data-testid="issue-row"]').filter({ hasText: '断网也能记账' }).first();
     await expect(issueRow).toBeVisible({ timeout: 15_000 });
-    await expect(issueRow.getByTestId('issue-row-status-label')).toHaveText('完成');
+    await expect(issueRow.getByTestId('issue-row-status-label')).toHaveText('已完成');
     await expect(issueRow.getByTestId('issue-row-leader')).toHaveText('小周');
     await expect(issueRow.getByTestId('issue-row-tasks')).toHaveText('1/1');
     await issueRow.click();
     await expect(page.getByTestId('issue-detail')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('issue-title')).toHaveText('#1 断网也能记账');
-    await expect(page.getByTestId('issue-status')).toHaveText('完成');
+    await expect(page.getByTestId('issue-status')).toHaveText('已完成');
     await expect(page.getByTestId('issue-owner')).toContainText('小周');
     const issueFrame = page.getByTestId('issue-frame');
     await expect(issueFrame).toContainText('断网时能继续记账，并显示明确的离线提示');
