@@ -203,11 +203,17 @@ function sendFromConversation(payload: ComposerPayload): Promise<string | null> 
   return Promise.resolve(send(withProjectContext(payload), context))
 }
 
+// Feedback #102: the project context travels as structured message data
+// (projectId/projectName), never glued onto the message text. No project is
+// selected -> no context fields are attached.
 function withProjectContext(payload: ComposerPayload): ComposerPayload {
-  const name = selectedProject.value?.name?.trim()
-  const text = payload.text.trim()
-  if (!name || !text) return payload
-  return { ...payload, text: `{project: ${name}} ${text}` }
+  const id = selectedProjectId.value.trim()
+  const name = selectedProject.value?.name?.trim() ?? ''
+  if (!id && !name) return payload
+  const data: Record<string, unknown> = { ...(payload.data ?? {}) }
+  if (id) data.projectId = id
+  if (name) data.projectName = name
+  return { ...payload, data }
 }
 
 function navigateTo(path: string): void {
@@ -278,6 +284,9 @@ function onDocumentPointerDown(event: PointerEvent): void {
   if (chatRoot.value?.contains(target)) return
   // The topbar CoS toggle owns its own click-to-expand behaviour.
   if (target.closest?.('[data-testid="cos-status-toggle"]')) return
+  // The image viewer is teleported to <body>; pointerdowns inside it belong to
+  // the preview (close/overlay/prev/next), not to an outside click (issue 120).
+  if (target.closest?.('[data-testid="msg-image-viewer"]')) return
   chatStore.collapse(draftHasContent())
 }
 
